@@ -279,6 +279,38 @@ pub fn certify<T: SharePoint>(
     })
 }
 
+/// Whether `m`, a validly signed point of the same instance, lies on the polynomial that
+/// `certificate` (at least `f + 1` points known to be on it) defines. `None` if `m` is not a
+/// well-formed, validly signed point of that instance.
+pub fn on_certified_polynomial<T: SharePoint>(
+    setup: &Setup,
+    shamir: &ShamirCtx,
+    roster: &Roster,
+    certificate: &[Arc<Signed<T>>],
+    m: &Signed<T>,
+) -> Option<bool> {
+    let k = setup.degree() + 1;
+    let first = certificate.first()?;
+    let row = m.body.row();
+    if certificate.len() < k
+        || m.signer >= setup.n
+        || !m.body.same_instance(&first.body)
+        || row.len() != T::row_len(setup.params.d)
+        || row.iter().any(|&c| c >= setup.params.q)
+        || !m.verify(roster)
+    {
+        return None;
+    }
+    if let Some(own) = certificate.iter().find(|c| c.signer == m.signer) {
+        return Some(own.body.row() == row);
+    }
+    let parties: Vec<usize> = certificate[..k].iter().map(|c| c.signer).collect();
+    let rows: Vec<Vec<u64>> = certificate[..k].iter().map(|c| c.body.row()).collect();
+    let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
+    let expected = shamir.interpolate_at_party(&parties, &refs, m.signer)?;
+    Some(expected == row)
+}
+
 /// Evidence that `bad`'s signer signed a value off the certified polynomial.
 #[derive(Clone, Debug)]
 pub struct OffPolynomial<T> {

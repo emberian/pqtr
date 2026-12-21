@@ -177,15 +177,6 @@ impl Fx {
         Self(out)
     }
 
-    fn ge(self, o: Self) -> bool {
-        for i in (0..4).rev() {
-            if self.0[i] != o.0[i] {
-                return self.0[i] > o.0[i];
-            }
-        }
-        true
-    }
-
     /// `2^exp2 / den` for `den < 2^107`, truncated.
     fn pow2_over(exp2: i32, den: u128) -> Self {
         assert!(den > 0 && den < (1u128 << 107));

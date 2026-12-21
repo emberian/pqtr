@@ -21,7 +21,7 @@ use crate::release::{SharePoint, VkMsg};
 use crate::ring::RingCtx;
 use crate::shamir::{DecodeError, ShamirCtx};
 use crate::v3s;
-use crate::validator::{Evidence, Extension, NetMsg, Out, SaltReveal, Validator};
+use crate::validator::{DkgError, Evidence, Extension, NetMsg, Out, SaltReveal, Validator};
 use pqtr_core::{keccak, sig};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -106,6 +106,8 @@ pub struct HookCtx<'a> {
     pub roster: &'a Roster,
     /// Headers broadcast by honest dealers in round 1.
     pub honest_headers: &'a [Arc<Signed<DealHeader>>],
+    /// Round 2 only: the envelopes addressed to `me` by the dealers being processed.
+    pub envelopes: Vec<&'a Envelope>,
 }
 
 /// Byte and time accounting of one dealing session.
@@ -329,6 +331,7 @@ impl Sim {
                             shamir: &self.shamir,
                             roster: &self.roster,
                             honest_headers: &honest_headers,
+                            envelopes: Vec::new(),
                         };
                         hook(&ctx, d, send);
                     }
@@ -373,6 +376,11 @@ impl Sim {
                             shamir: &self.shamir,
                             roster: &self.roster,
                             honest_headers: &honest_headers,
+                            envelopes: dealt
+                                .iter()
+                                .filter(|(_, _, send)| send[i])
+                                .map(|(_, d, _)| &d.envelopes[i])
+                                .collect(),
                         };
                         hook(&ctx, &mut cs);
                     }
@@ -394,6 +402,7 @@ impl Sim {
                             shamir: &self.shamir,
                             roster: &self.roster,
                             honest_headers: &honest_headers,
+                            envelopes: Vec::new(),
                         };
                         hook(&ctx, &mut ans);
                     }
@@ -456,7 +465,7 @@ impl Sim {
         hooks: &mut DealingHooks,
         mut salt_hook: Option<&mut dyn FnMut(usize) -> bool>,
         mut vk_hook: Option<&mut dyn FnMut(&Sim, usize, &[Arc<Signed<VkMsg>>], Signed<VkMsg>) -> Option<Signed<VkMsg>>>,
-    ) -> (DealingReport, Vec<Arc<Signed<VkMsg>>>, Result<(), DecodeError>) {
+    ) -> (DealingReport, Vec<Arc<Signed<VkMsg>>>, Result<(), DkgError>) {
         let spec = DealingSpec::dkg(&self.setup);
         let report = self.run_dealing(&spec, hooks);
         // Round 2 also carries the salt reveals; they depend on nothing but the commitments.
@@ -471,15 +480,16 @@ impl Sim {
         let threads = self.threads;
         let headers = &report.headers;
         let salts_ref = &salts;
-        let produced: Vec<Signed<VkMsg>> =
+        let produced: Vec<Result<Signed<VkMsg>, DkgError>> =
             par_map_mut(&mut self.validators, threads, |_, v| v.dkg_round4(headers, salts_ref));
         let mut vks: Vec<Arc<Signed<VkMsg>>> = Vec::new();
         let mut corrupt_vks = Vec::new();
         for (i, m) in produced.into_iter().enumerate() {
-            if self.corrupt.contains(&i) {
-                corrupt_vks.push((i, m));
-            } else {
-                vks.push(Arc::new(m));
+            match m {
+                Ok(m) if self.corrupt.contains(&i) => corrupt_vks.push((i, m)),
+                Ok(m) => vks.push(Arc::new(m)),
+                Err(e) if self.is_honest(i) => return (report, Vec::new(), Err(e)),
+                Err(_) => {}
             }
         }
         let honest_vks = vks.clone();
@@ -492,7 +502,7 @@ impl Sim {
                 vks.push(Arc::new(m));
             }
         }
-        let res = self.dkg_finish(&vks);
+        let res = self.dkg_finish(&vks).map_err(DkgError::Mpk);
         (report, vks, res)
     }
 

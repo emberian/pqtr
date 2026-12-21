@@ -116,18 +116,18 @@ impl ModCtx {
         (v as u64).wrapping_add(neg_mask)
     }
 
-    /// Centered Plover gadget decomposition `Decomp_beta(c) = (c_0, c_1)` with `beta = 2^beta_bits`
-    /// such that `beta * c_0 + c_1 == c (mod q)`, `|c_1| <= beta / 2`, and `|c_0| <= M_decomp`.
+    /// `Decomp_beta` of 2026/021 Algorithm 1 with `beta = 2^beta_bits`:
+    /// `c0 = sgn(c) * round_half_up(|c| / beta)`, `c1 = c - c0 * beta`, on the centred
+    /// representative. Ties round away from zero, so the map is odd and `E[c0] = 0`.
+    /// `|c1| <= beta / 2` and `|c0| <= ceil((q - 1) / (2 beta))`.
     #[inline]
     pub const fn decomp_beta(self, c: u64, beta_bits: u32) -> (i64, i64) {
         let centered = self.to_centered(c);
-        let beta = 1i64 << beta_bits;
-        let half_beta = beta >> 1;
-        // Branchless signed rounding: floor((centered + half_beta) / beta) via arithmetic shift!
-        // Note: for centered = -half_beta, (centered + half_beta) >> beta_bits == 0, giving c_1 = -half_beta;
-        // for centered = +half_beta, (centered + half_beta) >> beta_bits == 1, giving c_1 = -half_beta,
-        // both satisfying |c_1| <= beta / 2 and beta * c_0 + c_1 == centered!
-        let c0 = (centered + half_beta) >> beta_bits;
+        let sign_mask = centered >> 63; // 0 or -1
+        let abs = (centered ^ sign_mask) - sign_mask;
+        let half_beta = 1i64 << (beta_bits - 1);
+        let c0_abs = (abs + half_beta) >> beta_bits;
+        let c0 = (c0_abs ^ sign_mask) - sign_mask;
         let c1 = centered - (c0 << beta_bits);
         (c0, c1)
     }

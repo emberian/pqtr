@@ -569,6 +569,14 @@ impl Tendermint {
             .cloned()
     }
 
+    /// Whether a vote of `signer` is recorded for `(kind, round)` at the current height.
+    pub fn has_vote_from(&self, kind: VoteKind, round: u32, signer: usize) -> bool {
+        self.rounds.get(&round).is_some_and(|rs| match kind {
+            VoteKind::Prevote => rs.prevotes.contains_key(&signer),
+            VoteKind::Precommit => rs.precommits.contains_key(&signer),
+        })
+    }
+
     /// The value this validator is locked on, for tests.
     pub fn locked(&self) -> Option<(Hash, u32)> {
         self.locked.as_ref().map(|(b, r)| (b.id(), *r))

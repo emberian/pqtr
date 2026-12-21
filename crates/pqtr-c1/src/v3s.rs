@@ -316,9 +316,29 @@ pub fn deal_with_blinding(
     y: &[u64],
     rng: &mut ShakeRng,
 ) -> (V3sProof, Vec<V3sOpening>) {
+    deal_cheating(spec, shamir, session, block, dealer, secret, y, None, rng)
+}
+
+/// The most general dealer: `tamper` may rewrite the parties' shares after they are computed
+/// and before they are committed, so the committed shares need not lie on one polynomial.
+#[allow(clippy::too_many_arguments)]
+pub fn deal_cheating(
+    spec: &V3sSpec,
+    shamir: &ShamirCtx,
+    session: &SessionId,
+    block: u8,
+    dealer: usize,
+    secret: &[u64],
+    y: &[u64],
+    tamper: Option<&dyn Fn(&mut [Vec<u64>])>,
+    rng: &mut ShakeRng,
+) -> (V3sProof, Vec<V3sOpening>) {
     let m = shamir.m;
     let n = shamir.n;
-    let (x_shares, x_high) = shamir.share_with_coeffs(secret, spec.degree, rng);
+    let (mut x_shares, x_high) = shamir.share_with_coeffs(secret, spec.degree, rng);
+    if let Some(t) = tamper {
+        t(&mut x_shares);
+    }
     let (y_shares, y_high) = shamir.share_with_coeffs(y, spec.degree, rng);
     let salts: Vec<[u8; 32]> = (0..n).map(|_| rng.next_bytes32()).collect();
     let leaves: Vec<Hash> = (0..n)

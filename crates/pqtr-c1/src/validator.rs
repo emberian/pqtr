@@ -86,6 +86,14 @@ impl Signable for SaltReveal {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DkgError {
+    /// Fewer than `n - f` dealers qualified.
+    TooFewQualifiedDealers { have: usize, need: usize },
+    /// No polynomial has `2f + 1` of the broadcast `vk_i` on it (yet).
+    Mpk(DecodeError),
+}
+
 /// Signed evidence that a validator deviated.
 #[derive(Clone, Debug)]
 pub enum Evidence {
@@ -177,6 +185,8 @@ pub struct HeightRelease {
     pub my_pre: Option<Arc<Signed<PreMsg>>>,
     pub my_rel: Option<Arc<Signed<RelMsg>>>,
     pub key: Option<IdentityKey>,
+    /// The ζ messages the key was decoded from.
+    pub rel_cert: Vec<Arc<Signed<RelMsg>>>,
     pres_tried: usize,
     rels_tried: usize,
     /// The pool refused ζ for this height; do not ask again.
@@ -206,6 +216,8 @@ pub struct Validator {
     /// ω and ζ waiting to ride on a vote of the next height (pipelined mode).
     ext_pre: BTreeMap<u64, Arc<Signed<PreMsg>>>,
     ext_rel: BTreeMap<u64, Arc<Signed<RelMsg>>>,
+    /// `(height, round)` of the last precommit this validator sent.
+    last_precommit: Option<(u64, u32)>,
     pub evidence: Vec<Evidence>,
     pub trace: Vec<Trace>,
 }
@@ -242,6 +254,7 @@ impl Validator {
             early_rels: BTreeMap::new(),
             ext_pre: BTreeMap::new(),
             ext_rel: BTreeMap::new(),
+            last_precommit: None,
             evidence: Vec::new(),
             trace: Vec::new(),
         }
@@ -257,12 +270,13 @@ impl Validator {
         self.sk.as_ref()
     }
 
-    pub fn pool_state(&self, pool: u64) -> Option<&PoolState> {
-        self.pools.get(&pool)
+    /// `a = H_a(rho_a)` once the DKG seeds are fixed.
+    pub fn dkg_a(&self) -> Option<&NttPoly> {
+        self.a.as_ref()
     }
 
-    pub(crate) fn pool_state_mut(&mut self, pool: u64) -> Option<&mut PoolState> {
-        self.pools.get_mut(&pool)
+    pub fn pool_state(&self, pool: u64) -> Option<&PoolState> {
+        self.pools.get(&pool)
     }
 
     pub fn has_decided(&self, height: u64) -> bool {
@@ -402,10 +416,19 @@ impl Validator {
         &mut self,
         headers: &BTreeMap<usize, Arc<Signed<DealHeader>>>,
         salts: &[Arc<Signed<SaltReveal>>],
-    ) -> Signed<VkMsg> {
+    ) -> Result<Signed<VkMsg>, DkgError> {
         let spec = DealingSpec::dkg(&self.setup);
         let run = self.sessions.remove(&spec.session).expect("DKG session ran");
         let qualified = run.state.qualified.clone();
+        // Spec §4 step 2: |V_dkg| >= n - f. With fewer, fewer than f + 1 qualified dealers are
+        // guaranteed honest and the key has too little honest entropy: abort.
+        let need = self.setup.n - self.setup.f;
+        if qualified.len() < need {
+            return Err(DkgError::TooFewQualifiedDealers {
+                have: qualified.len(),
+                need,
+            });
+        }
         let mut h = Hasher::new(b"c1v2/rho").bytes(&spec.session.bytes());
         for &j in &qualified {
             let commit = headers[&j].body.salt_commit;
@@ -435,7 +458,7 @@ impl Validator {
         self.a = Some(a);
         self.dkg_rho = Some(rho);
         self.dkg_seeds = Some((rho_a, rho_t));
-        Signed::sign(
+        Ok(Signed::sign(
             VkMsg {
                 chain: self.setup.chain_id,
                 epoch: self.setup.epoch,
@@ -444,7 +467,7 @@ impl Validator {
             },
             self.index,
             &self.keys.sig_sk,
-        )
+        ))
     }
 
     /// DKG output (spec §4 step 5): `b = beta - P_B(0)` for the one polynomial of degree `<= f`
@@ -516,7 +539,7 @@ impl Validator {
     }
 
     /// Spec §7 steps 2-5: bind the pool of `height` to `id` and compute ω.
-    fn make_pre(&mut self, height: u64, id: &[u8], dc_digest: Hash) -> Result<Arc<Signed<PreMsg>>, PoolError> {
+    pub(crate) fn make_pre(&mut self, height: u64, id: &[u8], dc_digest: Hash) -> Result<Arc<Signed<PreMsg>>, PoolError> {
         let pool = self.setup.pool_of_height(height);
         let relock = !self.setup.mech.on(Mechanism::OneIdentityPerPool);
         let state = self.pools.remove(&pool).ok_or(PoolError::NoPool)?;
@@ -690,7 +713,16 @@ impl Validator {
         {
             return;
         }
-        hr.pres.insert(m.signer, m);
+        hr.pres.insert(m.signer, m.clone());
+        // A value that arrives after w is certified is still checked against the polynomial.
+        if let Some(wc) = hr.wcert.clone() {
+            if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &wc.pres, &m) == Some(false) {
+                self.evidence.push(Evidence::Omega(OffPolynomial {
+                    certificate: wc.pres.clone(),
+                    bad: m,
+                }));
+            }
+        }
     }
 
     fn accept_rel(&mut self, m: Arc<Signed<RelMsg>>) {
@@ -708,7 +740,16 @@ impl Validator {
         {
             return;
         }
-        hr.rels.insert(m.signer, m);
+        hr.rels.insert(m.signer, m.clone());
+        if hr.key.is_some() && !hr.rel_cert.is_empty() {
+            let cert = hr.rel_cert.clone();
+            if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &cert, &m) == Some(false) {
+                self.evidence.push(Evidence::Zeta(OffPolynomial {
+                    certificate: cert,
+                    bad: m,
+                }));
+            }
+        }
     }
 
     /// Advance the release of `height` as far as the messages held allow.
@@ -753,7 +794,13 @@ impl Validator {
                         let hr = self.heights.get_mut(&height).unwrap();
                         hr.rels.insert(self.index, rel.clone());
                         hr.my_rel = Some(rel.clone());
-                        if self.config.pipelined && self.tm.is_running() && self.tm.height == height + 1 {
+                        // Pipelined: ζ rides on this validator's next precommit of height + 1,
+                        // unless that precommit has already gone out (spec §6 (b)).
+                        let can_ride = self.config.pipelined
+                            && self.tm.is_running()
+                            && self.tm.height == height + 1
+                            && self.last_precommit != Some((self.tm.height, self.tm.round));
+                        if can_ride {
                             self.ext_rel.insert(height, rel);
                         } else {
                             out.push(Out::Broadcast(NetMsg::Rel(rel)));
@@ -798,6 +845,7 @@ impl Validator {
                             }));
                         }
                         hr.key = Some(c.key);
+                        hr.rel_cert = c.certificate;
                     }
                     Err(CombineError::NotYetDecodable) | Err(CombineError::Key(_)) => {}
                 }
@@ -889,6 +937,9 @@ impl Validator {
                 TmOut::Schedule(t) => out.push(Out::Timer(t)),
                 TmOut::Vote(v) => {
                     let h = v.body.height;
+                    if v.body.kind == VoteKind::Precommit {
+                        self.last_precommit = Some((h, v.body.round));
+                    }
                     let mut ext = None;
                     if self.config.pipelined && h > 0 {
                         ext = match v.body.kind {
@@ -925,6 +976,10 @@ impl Validator {
     pub fn start_consensus(&mut self, height: u64, last_height: u64) -> Vec<Out> {
         let mut out = Vec::new();
         self.tm.last_height = last_height;
+        if self.tm.decisions.contains_key(&height) || (self.tm.is_running() && self.tm.height >= height) {
+            // Already at or past this height: a decided height is never run again.
+            return out;
+        }
         let tm_out = self.tm.start(&self.keys.sig_sk, height);
         self.absorb(tm_out, &mut out);
         out
@@ -958,14 +1013,17 @@ impl Validator {
                         }
                     }
                 }
-                // The vote counts whatever its extension is.
-                let tm_out = self.tm.on_vote(&self.keys.sig_sk, vm.vote.clone());
-                self.absorb(tm_out, &mut out);
+                // The extension is handled on its own, as the standalone message would be, and
+                // ignored if it is not one. It is handled first so that a ζ it makes possible
+                // can ride on the precommit this vote may trigger.
                 match &vm.ext {
                     Some(Extension::Pre(m)) => self.on_pre(m.clone(), &mut out),
                     Some(Extension::Rel(m)) => self.on_rel(m.clone(), &mut out),
                     Some(Extension::Opaque(_)) | None => {}
                 }
+                // The vote counts whatever its extension is.
+                let tm_out = self.tm.on_vote(&self.keys.sig_sk, vm.vote.clone());
+                self.absorb(tm_out, &mut out);
             }
             NetMsg::Decision(dc) => {
                 let verified = !self.setup.mech.on(Mechanism::VerifyDecisionCert)

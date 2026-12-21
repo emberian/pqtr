@@ -252,6 +252,25 @@ fn kem_encrypt(ring: &RingCtx, mpk: &Mpk, h_id: &NttPoly, seed: &[u8; 32], coins
     out
 }
 
+/// A ciphertext whose KEM part is made with coins of the sender's choosing instead of the
+/// coins derived from the seed. An honest sender never does this; decryption must reject it.
+pub fn encrypt_with_foreign_coins(
+    ring: &RingCtx,
+    mpk: &Mpk,
+    id: &[u8],
+    msg: &[u8],
+    aad: &[u8],
+    seed: [u8; 32],
+    coins: &[u8; 64],
+) -> Ciphertext {
+    let (key, _derived) = fo_expand(&mpk.digest, id, &seed);
+    let h_id = ring.expand_h_id(id);
+    let kem_bytes = kem_encrypt(ring, mpk, &h_id, &seed, coins);
+    let ad = aead_context(&mpk.digest, id, &kem_bytes, aad);
+    let body = body::seal(&key, &ad, msg).expect("seal");
+    Ciphertext { kem_bytes, body }
+}
+
 /// `Enc(mpk, id, msg)`: offline, from `mpk` and the identity string alone.
 pub fn encrypt(ring: &RingCtx, mpk: &Mpk, id: &[u8], msg: &[u8], aad: &[u8], seed: [u8; 32]) -> Ciphertext {
     let seed = Zeroizing::new(seed);

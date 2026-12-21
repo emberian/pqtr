@@ -257,7 +257,8 @@ impl DealingEvidence {
     }
 }
 
-fn session_key(pair_key: &[u8; 32], session: &SessionId, dealer: usize, recipient: usize) -> [u8; 32] {
+/// The key of one envelope: derived from the pairwise key and the session.
+pub fn session_key(pair_key: &[u8; 32], session: &SessionId, dealer: usize, recipient: usize) -> [u8; 32] {
     keccak(&[
         b"c1v2/ske",
         pair_key,
@@ -350,6 +351,29 @@ pub struct Dealt {
     pub openings: Vec<Vec<V3sOpening>>,
 }
 
+impl Dealt {
+    /// Rebuild the envelope tree over the current envelopes and sign a header for it. An
+    /// adversarial dealer uses this to commit to envelopes it has rewritten.
+    pub fn recommit(&mut self, shamir: &ShamirCtx, keys: &ValidatorKeys) {
+        let session = self.header.body.session;
+        let dealer = keys.index;
+        let leaves: Vec<Hash> = self
+            .envelopes
+            .iter()
+            .enumerate()
+            .map(|(i, e)| env_leaf(&session, dealer, i, &e.key_commit, &e.ct))
+            .collect();
+        let tree = MerkleTree::new(leaves).expect("non-empty");
+        for (i, e) in self.envelopes.iter_mut().enumerate() {
+            e.env_path = tree.path(i as u32).expect("leaf");
+        }
+        let mut body = self.header.body.clone();
+        body.env_root = tree.root();
+        debug_assert_eq!(shamir.n, self.envelopes.len());
+        self.header = Signed::sign(body, dealer, &keys.sig_sk);
+    }
+}
+
 /// Sample the secrets of an honest dealer: one Gaussian vector per block.
 pub fn sample_secrets(spec: &DealingSpec, shamir: &ShamirCtx, rng: &mut ShakeRng) -> Vec<Vec<u64>> {
     spec.blocks
@@ -358,9 +382,19 @@ pub fn sample_secrets(spec: &DealingSpec, shamir: &ShamirCtx, rng: &mut ShakeRng
         .collect()
 }
 
-/// Round 1 for the given secrets. `blindings`, if given, replaces the sampled `y` of each block
-/// (a cheating dealer chooses it freely). The honest dealer resamples `y` until its own proof
-/// passes the public check (ENP24 Alg. 7 line 5).
+/// Deviations a dealer may choose. The honest dealer uses `Cheat::default()`.
+#[derive(Default)]
+pub struct Cheat<'a> {
+    /// Replaces the sampled blinding vector `y` of each block.
+    pub blindings: Option<&'a [Vec<u64>]>,
+    /// Rewrites the parties' shares of a block (`block index, shares[party]`) before they are
+    /// committed.
+    #[allow(clippy::type_complexity)]
+    pub tamper: Option<&'a dyn Fn(usize, &mut [Vec<u64>])>,
+}
+
+/// Round 1 for the given secrets. The honest dealer resamples `y` until its own proof passes
+/// the public check (ENP24 Alg. 7 line 5).
 pub fn deal(
     spec: &DealingSpec,
     shamir: &ShamirCtx,
@@ -370,14 +404,56 @@ pub fn deal(
     salt_commit: Hash,
     rng: &mut ShakeRng,
 ) -> Dealt {
+    deal_inner(
+        spec,
+        shamir,
+        keys,
+        secrets,
+        &Cheat {
+            blindings,
+            tamper: None,
+        },
+        true,
+        salt_commit,
+        rng,
+    )
+}
+
+/// Round 1 for an arbitrary dealer. Deals once, whatever the proof looks like.
+pub fn deal_cheating(
+    spec: &DealingSpec,
+    shamir: &ShamirCtx,
+    keys: &ValidatorKeys,
+    secrets: &[Vec<u64>],
+    cheat: &Cheat,
+    salt_commit: Hash,
+    rng: &mut ShakeRng,
+) -> Dealt {
+    deal_inner(spec, shamir, keys, secrets, cheat, false, salt_commit, rng)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deal_inner(
+    spec: &DealingSpec,
+    shamir: &ShamirCtx,
+    keys: &ValidatorKeys,
+    secrets: &[Vec<u64>],
+    cheat: &Cheat,
+    retry: bool,
+    salt_commit: Hash,
+    rng: &mut ShakeRng,
+) -> Dealt {
+    let blindings = cheat.blindings;
     let dealer = keys.index;
     let n = shamir.n;
     assert_eq!(secrets.len(), spec.blocks.len());
     let mut proofs = Vec::with_capacity(spec.blocks.len());
     let mut openings = Vec::with_capacity(spec.blocks.len());
     for (b, block) in spec.blocks.iter().enumerate() {
+        let tamper_b = cheat.tamper.map(|t| move |shares: &mut [Vec<u64>]| t(b, shares));
+        let tamper_ref: Option<&dyn Fn(&mut [Vec<u64>])> = tamper_b.as_ref().map(|t| t as _);
         let (proof, opens) = match blindings {
-            Some(ys) => v3s::deal_with_blinding(
+            Some(ys) => v3s::deal_cheating(
                 block,
                 shamir,
                 &spec.session,
@@ -385,8 +461,24 @@ pub fn deal(
                 dealer,
                 &secrets[b],
                 &ys[b],
+                tamper_ref,
                 rng,
             ),
+            None if tamper_ref.is_some() || !retry => {
+                let y = GaussianSampler::new(v3s::sigma_y(block.rows, block.dim, block.sigma_deal))
+                    .sample_vec_mod_q(shamir.m, block.rows, rng);
+                v3s::deal_cheating(
+                    block,
+                    shamir,
+                    &spec.session,
+                    b as u8,
+                    dealer,
+                    &secrets[b],
+                    &y,
+                    tamper_ref,
+                    rng,
+                )
+            }
             None => loop {
                 let out = v3s::deal(block, shamir, &spec.session, b as u8, dealer, &secrets[b], rng);
                 if v3s::verify_public(shamir.m, block, &out.0).is_ok() {

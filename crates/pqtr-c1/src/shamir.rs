@@ -213,6 +213,40 @@ impl ShamirCtx {
         Some(out)
     }
 
+    /// Exact interpolation of the rows of `parties`, evaluated at party `at`'s point.
+    pub fn interpolate_at_party(&self, parties: &[usize], rows: &[&[u64]], at: usize) -> Option<Vec<u64>> {
+        if parties.len() != rows.len() || parties.is_empty() || at >= self.n {
+            return None;
+        }
+        let m = self.m;
+        let xs = self.points_of(parties)?;
+        let x0 = self.alphas[at];
+        let mut nums = Vec::with_capacity(xs.len());
+        let mut dens = Vec::with_capacity(xs.len());
+        for (i, &xi) in xs.iter().enumerate() {
+            let mut num = 1u64;
+            let mut den = 1u64;
+            for (j, &xj) in xs.iter().enumerate() {
+                if i != j {
+                    num = m.mul(num, m.sub(x0, xj));
+                    den = m.mul(den, m.sub(xi, xj));
+                }
+            }
+            nums.push(num);
+            dens.push(den);
+        }
+        let inv = m.batch_inv(&dens)?;
+        let cols = rows[0].len();
+        let mut out = vec![0u64; cols];
+        for ((&num, &iv), row) in nums.iter().zip(&inv).zip(rows) {
+            let w = m.mul(num, iv);
+            for (dst, &v) in out.iter_mut().zip(row.iter()) {
+                *dst = m.add(*dst, m.mul(w, v));
+            }
+        }
+        Some(out)
+    }
+
     /// Coefficients of `prod (X - x_i)`, lowest first.
     fn vanishing(&self, xs: &[u64]) -> Vec<u64> {
         let m = self.m;
