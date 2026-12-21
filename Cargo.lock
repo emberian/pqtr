@@ -843,6 +843,9 @@ name = "pqtr-c1"
 version = "0.0.0"
 dependencies = [
  "getrandom",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
  "pqtr-core",
  "sha3",
  "subtle",

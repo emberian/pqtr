@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Source-level mutation runs for pqtr-c1.
+
+Each mutation removes one mechanism of the C1 v2 design by editing one source line, runs the
+one regression test that guards it, and expects that test to FAIL. The source file is restored
+after every run, whatever happens.
+
+Usage (from the workspace root):
+    python3 crates/pqtr-c1/scripts/mutate.py [--only NAME] [--backup-dir DIR]
+
+Exit status 0 if every mutation is killed (its test fails), 1 otherwise. Do not run other
+cargo commands on this crate while it runs: the working tree is temporarily mutated.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+SRC = os.path.join("crates", "pqtr-c1", "src")
+
+# (name, file, old text, new text, test filter, what the mutation removes)
+MUTATIONS = [
+    ("agreement-2f", "params.rs",
+     "            2 * self.f + 1\n        } else {\n            2 * self.f\n",
+     "            2 * self.f\n        } else {\n            2 * self.f\n",
+     "c1v2_w_certificate_agreement_rule",
+     "certificates need 2f + 1 agreeing points"),
+    ("degree-2f", "params.rs",
+     "        if self.mech.on(Mechanism::DegreeF) {\n            self.f\n",
+     "        if self.mech.on(Mechanism::DegreeF) {\n            2 * self.f\n",
+     "c1v2_release_robust_to_f_kernel_preserving_shares",
+     "sharing degree f (t = f + 1)"),
+    ("mpk-first-t", "validator.rs",
+     "let pb0 = if self.setup.mech.on(Mechanism::MpkDecode) {",
+     "let pb0 = if false {",
+     "c1v2_dkg_single_corrupt_vk_cannot_set_mpk",
+     "master key from the decoded polynomial"),
+    ("dc-unverified", "validator.rs",
+     "|| dc.verify(&self.setup, &self.roster);",
+     "|| true;",
+     "c1v2_release_rejects_unauthenticated_or_forged_decision",
+     "decision certificates are verified"),
+    ("dc-any-count", "consensus.rs",
+     "        count >= setup.quorum()\n",
+     "        count >= 1\n",
+     "c1v2_release_rejects_unauthenticated_or_forged_decision",
+     "a decision certificate needs a quorum of signatures"),
+    ("wcert-unverified", "validator.rs",
+     "let w = if self.setup.mech.on(Mechanism::VerifyWCert) {",
+     "let w = if false {",
+     "c1v2_release_rejects_unauthenticated_or_forged_decision",
+     "W-certificates are verified"),
+    ("pool-relock", "validator.rs",
+     "let relock = !self.setup.mech.on(Mechanism::OneIdentityPerPool);",
+     "let relock = true;",
+     "c1v2_no_fork2_path_and_one_identity_per_pool",
+     "one identity per pool"),
+    ("erase-on-timeout", "validator.rs",
+     "if !self.setup.mech.on(Mechanism::KeepPoolOnTimeout) {",
+     "if true {",
+     "c1v2_pool_survives_late_round_decision",
+     "pools are kept across round timeouts"),
+    ("omega-on-precommit", "validator.rs",
+     "if !self.setup.mech.on(Mechanism::PreAfterDecision)\n",
+     "if true\n",
+     "c1v2_no_key_material_or_omega_before_decision",
+     "omega only after local decision"),
+    ("omega-on-precommit-l12", "validator.rs",
+     "if !self.setup.mech.on(Mechanism::PreAfterDecision)\n",
+     "if true\n",
+     "c1v2_l12_four_round_schedule_exposes_nothing",
+     "omega only after local decision (L12 schedule)"),
+    ("extension-invalidates-vote", "validator.rs",
+     "if !self.setup.mech.on(Mechanism::VoteIgnoresExtension) {",
+     "if true {",
+     "c1v2_vote_validity_independent_of_extensions",
+     "vote validity independent of extensions"),
+    ("v3s-64-rows", "params.rs",
+     "pub const V3S_ROWS: usize = 384;",
+     "pub const V3S_ROWS: usize = 64;",
+     "c1v2_v3s_384_rows_and_fs_binding",
+     "384 V3S projections"),
+    ("v3s-unbound-challenge", "v3s.rs",
+     "            self.session.domain(),\n            &self.session.bytes(),\n            &[self.block],\n            &dealer,\n",
+     "",
+     "c1v2_v3s_384_rows_and_fs_binding",
+     "Fiat-Shamir challenge bound to the session"),
+    ("v3s-no-norm-check", "v3s.rs",
+     "    if projection_norm(m, spec, proof) > norm_bound(spec.rows, spec.dim, spec.sigma_deal) {",
+     "    if false && projection_norm(m, spec, proof) > norm_bound(spec.rows, spec.dim, spec.sigma_deal) {",
+     "c1v2_v3s_384_rows_and_fs_binding",
+     "V3S norm check"),
+    ("v3s-no-projection-check", "v3s.rs",
+     "        if m.add(rx[j], opening.y_share[j]) != acc[j] {",
+     "        if false && m.add(rx[j], opening.y_share[j]) != acc[j] {",
+     "c1v2_dealing_complaints_blame_only_the_guilty",
+     "V3S share consistency check"),
+    ("complaint-always-blames-dealer", "dealing.rs",
+     "        if open_envelope(spec, shamir, &header.body, c.complainer, key, ct).is_some() {\n            OpenVerdict::ComplainerFault\n        } else {\n            OpenVerdict::DealerFault\n        },",
+     "        if open_envelope(spec, shamir, &header.body, c.complainer, key, ct).is_some() {\n            OpenVerdict::DealerFault\n        } else {\n            OpenVerdict::DealerFault\n        },",
+     "c1v2_dealing_complaints_blame_only_the_guilty",
+     "an Open complaint is judged, not believed"),
+    ("no-dealer-minimum", "validator.rs",
+     "        if qualified.len() < need {\n",
+     "        if false && qualified.len() < need {\n",
+     "c1v2_dkg_needs_n_minus_f_qualified_dealers",
+     "DKG aborts below n - f qualified dealers"),
+    ("no-late-attribution", "validator.rs",
+     "            if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &wc.pres, &m) == Some(false) {",
+     "            if false && release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &wc.pres, &m) == Some(false) {",
+     "c1v2_attribution_of_off_polynomial_shares",
+     "values arriving after the certificate are still attributed"),
+    ("no-fo-check", "ibe.rs",
+     "    if fo_check {\n",
+     "    if false && fo_check {\n",
+     "c1v2_releaser_oblivious_and_subset_agreement",
+     "FO re-encryption check"),
+    ("first-t-combiner", "release.rs",
+     "    let (value, certificate, off) = if setup.mech.on(Mechanism::RobustCombine) {",
+     "    let (value, certificate, off) = if false {",
+     "c1v2_release_robust_to_f_kernel_preserving_shares",
+     "the combiner decodes instead of interpolating the first t"),
+    ("floor-decomp", "field.rs",
+     "        let c0_abs = (abs + half_beta) >> beta_bits;\n        let c0 = (c0_abs ^ sign_mask) - sign_mask;",
+     "        let c0 = (centered + half_beta) >> beta_bits;",
+     "c1v2_decomp_ties_follow_algorithm_1",
+     "Decomp ties round away from zero"),
+    ("cdt-53-bits", "gauss.rs",
+     "                cdf.push((hi, p.0[0]));",
+     "                cdf.push(((hi >> 75) << 75, 0));",
+     "c1v2_gaussian_sampler_precision",
+     "192-bit CDT thresholds (v1 had 53 bits)"),
+    ("ungated-rel", "validator.rs",
+     "            if let (Some(dc), Some(w)) = (hr.dc.clone(), hr.w.clone()) {",
+     "            if let (Some(dc), Some(w)) = (hr.dc.clone().or_else(|| self.tm.decisions.values().next().cloned()), hr.w.clone()) {",
+     "c1v2_slot_bound_release_is_one_message_after_decision",
+     "zeta needs the decision of its own height"),
+]
+
+
+def run_test(test_filter):
+    cmd = ["cargo", "test", "--release", "--offline", "-p", "pqtr-c1", test_filter]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    out = proc.stdout
+    compiled = "error: could not compile" not in out and "error[E" not in out
+    ran = "running 0 tests" not in out and "test result" in out
+    failed = proc.returncode != 0 and "FAILED" in out
+    return compiled, ran, failed, out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only")
+    ap.add_argument("--backup-dir")
+    args = ap.parse_args()
+    backup_dir = args.backup_dir or tempfile.mkdtemp(prefix="pqtr-c1-mutate-")
+    os.makedirs(backup_dir, exist_ok=True)
+    results = []
+    for name, rel, old, new, test_filter, what in MUTATIONS:
+        if args.only and args.only != name:
+            continue
+        path = os.path.join(SRC, rel)
+        with open(path) as fh:
+            original = fh.read()
+        if original.count(old) != 1:
+            results.append((name, "STALE", what, test_filter))
+            print(f"{name}: STALE (pattern found {original.count(old)} times in {rel})", flush=True)
+            continue
+        backup = os.path.join(backup_dir, f"{name}--{rel}")
+        shutil.copyfile(path, backup)
+        try:
+            with open(path, "w") as fh:
+                fh.write(original.replace(old, new))
+            compiled, ran, failed, out = run_test(test_filter)
+        finally:
+            with open(path, "w") as fh:
+                fh.write(original)
+        if not compiled:
+            verdict = "DOES-NOT-COMPILE"
+        elif not ran:
+            verdict = "NO-TEST-RAN"
+        elif failed:
+            verdict = "KILLED"
+        else:
+            verdict = "SURVIVED"
+        results.append((name, verdict, what, test_filter))
+        detail = ""
+        if verdict == "KILLED":
+            lines = [l.strip() for l in out.splitlines() if "panicked at" in l or l.strip().startswith("mutation") or "assertion" in l]
+            detail = " | " + " ".join(lines[:2])[:220]
+        print(f"{name}: {verdict} by {test_filter} ({what}){detail}", flush=True)
+    killed = sum(1 for r in results if r[1] == "KILLED")
+    print(f"summary: {killed} of {len(results)} mutations killed", flush=True)
+    return 0 if killed == len(results) and results else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

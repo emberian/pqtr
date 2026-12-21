@@ -287,9 +287,8 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
 fn c1v2_v3s_384_rows_and_fs_binding() {
     let setup = toy(7, 2);
     assert_eq!(V3S_ROWS, 384);
-    assert_eq!(dealing::v3s_rows(&setup), 384);
     for spec in [DealingSpec::dkg(&setup), DealingSpec::prep(&setup, 3)] {
-        assert!(spec.blocks.iter().all(|b| b.rows == 384 && b.bind_session && b.degree == setup.f));
+        assert!(spec.blocks.iter().all(|b| b.rows == 384 && b.degree == setup.f));
     }
 
     // Binding: change any one input and the matrix changes.
@@ -303,7 +302,6 @@ fn c1v2_v3s_384_rows_and_fs_binding() {
             root: &root,
             rows: 384,
             dim: 512,
-            bind_session: true,
         });
         (0..384).flat_map(|j| c.row(j).to_vec()).collect::<Vec<i8>>()
     };
@@ -398,7 +396,7 @@ fn grind(rows: usize, ratio: f64, tries: usize) -> Option<usize> {
     let setup = toy(4, 1);
     let shamir = crate::shamir::ShamirCtx::new(setup.params.q, setup.n);
     let session = SessionId { kind: SessionKind::Dkg, chain: 1, epoch: 0, pool: 0 };
-    let block = V3sSpec { rows, dim: 512, sigma_deal: 4.0, degree: 1, bind_session: true };
+    let block = V3sSpec { rows, dim: 512, sigma_deal: 4.0, degree: 1 };
     let bound = v3s::norm_bound(rows, block.dim, block.sigma_deal);
     // A flat secret of the wanted norm, and no blinding at all.
     let target = ratio * bound / (rows as f64 / 2.0).sqrt();

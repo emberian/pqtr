@@ -173,7 +173,7 @@ fn l12_schedule(mutate: bool) -> (Sim, Arc<Block>, Arc<Block>) {
     // One round of the schedule: `value` is proposed (by an honest proposer in round 0, by Z
     // afterwards); `voters` see the proposal in time and may prevote it; `polka_to` see the
     // 2f + 1 prevotes for it in time and precommit it; everyone else precommits nil on timeout.
-    let mut round = |sim: &mut Sim, r: u32, value: &Arc<Block>, vr: i32, see_proposal: &[usize], polka_to: &[usize]| {
+    let round = |sim: &mut Sim, r: u32, value: &Arc<Block>, vr: i32, see_proposal: &[usize], polka_to: &[usize]| {
         let id = value.id();
         if r > 0 {
             let proposer = zs[r as usize - 1];

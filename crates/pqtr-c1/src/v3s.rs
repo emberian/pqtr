@@ -94,17 +94,12 @@ pub struct ChallengeInput<'a> {
     pub root: &'a Hash,
     pub rows: usize,
     pub dim: usize,
-    /// Off only under the `V3sSessionBinding` test switch: then only `root` is absorbed.
-    pub bind_session: bool,
 }
 
 impl ChallengeInput<'_> {
     fn digest(&self) -> Hash {
         let rows = (self.rows as u32).to_le_bytes();
         let dim = (self.dim as u32).to_le_bytes();
-        if !self.bind_session {
-            return keccak(&[b"c1v2/H_R/unbound", &rows, &dim, self.root]);
-        }
         let dealer = (self.dealer as u32).to_le_bytes();
         keccak(&[
             b"c1v2/H_R",
@@ -236,7 +231,6 @@ pub struct V3sSpec {
     pub dim: usize,
     pub sigma_deal: f64,
     pub degree: usize,
-    pub bind_session: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -353,7 +347,6 @@ pub fn deal_cheating(
         root: &root,
         rows: spec.rows,
         dim: spec.dim,
-        bind_session: spec.bind_session,
     });
     let mut v_coeffs = Vec::with_capacity(spec.rows * (spec.degree + 1));
     let rx = challenge.apply_mod_q(m, secret);
@@ -411,8 +404,26 @@ pub fn verify_opening(
     proof: &V3sProof,
     opening: &V3sOpening,
 ) -> Result<(), V3sError> {
+    verify_public(shamir.m, spec, proof)?;
+    verify_share(spec, shamir, session, block, dealer, party, proof, opening)
+}
+
+/// The per-party part of [`verify_opening`], for a proof whose public check already passed.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_share(
+    spec: &V3sSpec,
+    shamir: &ShamirCtx,
+    session: &SessionId,
+    block: u8,
+    dealer: usize,
+    party: usize,
+    proof: &V3sProof,
+    opening: &V3sOpening,
+) -> Result<(), V3sError> {
     let m = shamir.m;
-    verify_public(m, spec, proof)?;
+    if proof.v_coeffs.len() != spec.rows * (spec.degree + 1) {
+        return Err(V3sError::Malformed);
+    }
     if opening.x_share.len() != spec.dim
         || opening.y_share.len() != spec.rows
         || opening.x_share.iter().chain(&opening.y_share).any(|&c| c >= m.q)
@@ -439,7 +450,6 @@ pub fn verify_opening(
         root: &proof.root,
         rows: spec.rows,
         dim: spec.dim,
-        bind_session: spec.bind_session,
     });
     let rx = challenge.apply_mod_q(m, &opening.x_share);
     let alpha = shamir.alphas[party];

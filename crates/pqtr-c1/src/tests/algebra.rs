@@ -215,7 +215,6 @@ fn c1v2_v3s_spectral_bound() {
                 root: &root,
                 rows,
                 dim,
-                bind_session: true,
             });
             worst = worst.max(ch.spectral_norm_sq(40));
         }

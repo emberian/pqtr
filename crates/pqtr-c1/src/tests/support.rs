@@ -85,6 +85,17 @@ pub(crate) fn assert_released(sim: &Sim, height: u64) -> Vec<u8> {
         assert_eq!(v.heights[&height].id, id);
         let key = key_of(v, height).unwrap_or_else(|| panic!("validator {i} has no key for {height}"));
         assert_eq!(*key, reference, "combiners agree");
+        // Order of this validator's own steps: decision, then ω (content identities), then ζ.
+        let pos = |want: &dyn Fn(&crate::validator::Trace) -> bool| v.trace.iter().position(|t| want(t));
+        let decided = pos(&|t| matches!(t, crate::validator::Trace::Decided { height: h, .. } if *h == height)).expect("decided");
+        let pre = pos(&|t| matches!(t, crate::validator::Trace::SentPre { height: h, .. } if *h == height));
+        let rel = pos(&|t| matches!(t, crate::validator::Trace::SentRel { height: h, .. } if *h == height));
+        if let Some(rel) = rel {
+            assert!(decided < rel, "validator {i} sent ζ for {height} before deciding it");
+        }
+        if let (Some(pre), false) = (pre, v.config.slot_bound) {
+            assert!(decided < pre, "validator {i} sent ω for {height} before deciding it");
+        }
     }
     let mpk = sim.validators[honest[0]].mpk.clone().unwrap();
     ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), &id, &reference).unwrap();
@@ -233,6 +244,7 @@ use std::sync::Arc;
 
 /// A release message found on the wire before its sender could have decided.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub(crate) struct EarlyRelease {
     pub from: usize,
     pub height: u64,
@@ -262,7 +274,7 @@ pub(crate) fn releases_before_decision(sim: &Sim) -> Vec<EarlyRelease> {
     let mut precommits: Vec<BTreeMap<(u64, u32, pqtr_core::Hash), BTreeSet<usize>>> = vec![BTreeMap::new(); n];
     let mut pres: Vec<BTreeMap<(u64, Vec<u8>), BTreeSet<usize>>> = vec![BTreeMap::new(); n];
     let mut early = Vec::new();
-    let mut absorb = |at: usize, msg: &NetMsg, blocks: &mut Vec<BTreeMap<pqtr_core::Hash, Arc<Block>>>,
+    let absorb = |at: usize, msg: &NetMsg, blocks: &mut Vec<BTreeMap<pqtr_core::Hash, Arc<Block>>>,
                       precommits: &mut Vec<BTreeMap<(u64, u32, pqtr_core::Hash), BTreeSet<usize>>>,
                       pres: &mut Vec<BTreeMap<(u64, Vec<u8>), BTreeSet<usize>>>| {
         match msg {

@@ -46,3 +46,36 @@ fn c1v2_honest_end_to_end_p_r4096_n10() {
     assert_eq!(decrypt_with(&sim, &id, key, &ct).unwrap(), b"real parameters");
     eprintln!("setup {:?}, consensus+release {:?}, traffic {:?}", t1 - t0, t1.elapsed(), sim.net.msgs);
 }
+
+#[test]
+#[ignore]
+fn c1v2_profile_decode() {
+    use crate::gauss::ShakeRng;
+    use crate::params::C1Params;
+    use crate::shamir::ShamirCtx;
+    let q = C1Params::P_R4096.q;
+    for (n, f, bad) in [(302usize, 100usize, 4usize), (302, 100, 100), (2000, 666, 4), (2000, 666, 166)] {
+        let sh = ShamirCtx::new(q, n);
+        let mut rng = ShakeRng::from_parts(&[b"profile"]);
+        let cols = 64;
+        let secret: Vec<u64> = (0..cols).map(|_| rng.next_mod_q(q, 61)).collect();
+        let mut shares = sh.share(&secret, f, &mut rng);
+        let m = n - f + bad;
+        for i in 0..bad {
+            shares[n - f + i][0] ^= 1;
+        }
+        let parties: Vec<usize> = (0..m).collect();
+        let refs: Vec<&[u64]> = shares[..m].iter().map(|r| r.as_slice()).collect();
+        let t0 = std::time::Instant::now();
+        let out = sh.decode_interleaved(f, 2 * f + 1, &parties, &refs, &[1; 32]).unwrap();
+        eprintln!("n={n} f={f} bad={bad}: decode {:?}, off {}", t0.elapsed(), out.off.len());
+        let xs: Vec<u64> = parties.iter().map(|&p| sh.alphas[p]).collect();
+        let ys: Vec<u64> = refs.iter().map(|r| r[0]).collect();
+        let t0 = std::time::Instant::now();
+        let p = sh.interpolate_poly(&xs, &ys).unwrap();
+        eprintln!("   interpolate_poly {:?} (len {})", t0.elapsed(), p.len());
+        let t0 = std::time::Instant::now();
+        let g = sh.gao_decode(&xs, &ys, f + 1).unwrap();
+        eprintln!("   gao {:?} (len {})", t0.elapsed(), g.len());
+    }
+}

@@ -266,6 +266,7 @@ impl Validator {
         &self.keys
     }
 
+    #[cfg(test)]
     pub(crate) fn sk_share(&self) -> Option<&SkShare> {
         self.sk.as_ref()
     }
@@ -328,11 +329,23 @@ impl Validator {
         header: &Signed<DealHeader>,
         envelope: Option<&Envelope>,
     ) -> Option<Signed<Complaint>> {
+        self.deal_round2_with(spec, header, envelope, true)
+    }
+
+    /// As [`Self::deal_round2`]. `check = false` skips the share checks; only the n = 2000
+    /// measurement harness passes it (see `dealing::receive_without_share_check`).
+    pub fn deal_round2_with(
+        &mut self,
+        spec: &DealingSpec,
+        header: &Signed<DealHeader>,
+        envelope: Option<&Envelope>,
+        check: bool,
+    ) -> Option<Signed<Complaint>> {
         let shamir = self.shamir.clone();
         let roster = self.roster.clone();
         self.session_mut(spec);
         let run = self.sessions.get_mut(&spec.session).unwrap();
-        run.state.on_dealing(&shamir, &roster, &self.keys, header, envelope)
+        run.state.on_dealing_with(&shamir, &roster, &self.keys, header, envelope, check)
     }
 
     /// Round 3: answer the `Missing` complaints against this validator's dealing.
@@ -817,7 +830,7 @@ impl Validator {
         let hr = self.heights.get(&height).unwrap();
         if self.config.combine
             && hr.key.is_none()
-            && hr.rels.len() >= self.setup.agree_min().min(self.setup.degree() + 1)
+            && hr.rels.len() >= self.setup.agree_min()
             && hr.rels.len() != hr.rels_tried
         {
             if let (Some(w), Some(mpk)) = (hr.w.clone(), self.mpk.clone()) {

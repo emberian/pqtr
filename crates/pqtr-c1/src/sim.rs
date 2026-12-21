@@ -23,7 +23,7 @@ use crate::shamir::{DecodeError, ShamirCtx};
 use crate::v3s;
 use crate::validator::{DkgError, Evidence, Extension, NetMsg, Out, SaltReveal, Validator};
 use pqtr_core::{keccak, sig};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -152,7 +152,7 @@ pub struct Sim {
     pub shamir: Arc<ShamirCtx>,
     pub validators: Vec<Validator>,
     pub corrupt: BTreeSet<usize>,
-    pub queue: Vec<InFlight>,
+    pub queue: VecDeque<InFlight>,
     pub timers: Vec<(usize, Timeout)>,
     pub events: Vec<Event>,
     pub record_events: bool,
@@ -163,6 +163,9 @@ pub struct Sim {
     /// Compute each dealer's verdict once and hand it to every validator, instead of letting
     /// each validator recompute the same function of the broadcast transcript.
     pub share_verdicts: bool,
+    /// Measurement runs only: validators with an index at or above this number take their
+    /// shares without the per-share checks. `None` (the default): every validator checks.
+    pub verify_sample: Option<usize>,
     pub net: NetStats,
     seq: u64,
 }
@@ -249,13 +252,14 @@ impl Sim {
             shamir,
             validators,
             corrupt: corrupt.iter().copied().collect(),
-            queue: Vec::new(),
+            queue: VecDeque::new(),
             timers: Vec::new(),
             events: Vec::new(),
             record_events: false,
             corrupt_filter: None,
             threads: default_threads(),
             share_verdicts: false,
+            verify_sample: None,
             net: NetStats::default(),
             seq: 0,
         }
@@ -302,6 +306,7 @@ impl Sim {
         let n_honest_dealers = order.len();
         order.extend(spec.dealers.iter().copied().filter(|j| !self.is_honest(*j)));
         let mut honest_headers: Vec<Arc<Signed<DealHeader>>> = Vec::new();
+        let mut early_verdicts: BTreeMap<usize, DealerVerdict> = BTreeMap::new();
         let mut pos = 0usize;
         while pos < order.len() {
             // Do not mix honest and corrupt dealers in one group.
@@ -354,12 +359,14 @@ impl Sim {
             let t0 = Instant::now();
             let dealt_ref = &dealt;
             let headers_ref = &group_headers;
+            let verify_sample = self.verify_sample;
             let new_complaints: Vec<Vec<Signed<Complaint>>> =
                 par_map_mut(&mut self.validators, threads, |i, v| {
                     let mut out = Vec::new();
                     for (h, (_, d, send)) in headers_ref.iter().zip(dealt_ref) {
                         let env: Option<&Envelope> = d.envelopes.get(i).filter(|_| send[i]);
-                        if let Some(c) = v.deal_round2(spec, h, env) {
+                        let check = verify_sample.is_none_or(|k| i < k);
+                        if let Some(c) = v.deal_round2_with(spec, h, env, check) {
                             out.push(c);
                         }
                     }
@@ -387,6 +394,19 @@ impl Sim {
                 }
                 complaints.extend(cs.into_iter().map(Arc::new));
             }
+            // A dealer nobody complained about is settled now: its verdict is the header check.
+            // (All complaints against a dealer are made in this round.) This frees the shares
+            // held pending the verdict.
+            for (j, _, _) in &dealt {
+                if complaints.iter().any(|c| c.body.dealer == *j) {
+                    continue;
+                }
+                let header = &headers[j];
+                let verdict = dealing::judge_dealer(spec, &self.shamir, &self.roster, header, &[], &[]);
+                let v_ref = &verdict;
+                par_map_mut(&mut self.validators, threads, |_, v| v.deal_settle_with(spec, *j, v_ref));
+                early_verdicts.insert(*j, verdict);
+            }
         }
         // Round 3: answers.
         let mut answers: Vec<Arc<Signed<Answer>>> = Vec::new();
@@ -410,16 +430,17 @@ impl Sim {
                 answers.extend(ans.into_iter().map(Arc::new));
             }
         }
-        // Settle every dealer at every validator.
-        let mut verdicts = BTreeMap::new();
+        // Settle the dealers that drew complaints, at every validator.
+        let mut verdicts = early_verdicts;
         for (&j, header) in &headers {
+            if verdicts.contains_key(&j) {
+                continue;
+            }
             let against: Vec<Arc<Signed<Complaint>>> =
                 complaints.iter().filter(|c| c.body.dealer == j).cloned().collect();
             let by: Vec<Arc<Signed<Answer>>> = answers.iter().filter(|a| a.signer == j).cloned().collect();
             let verdict = dealing::judge_dealer(spec, &self.shamir, &self.roster, header, &against, &by);
-            if self.share_verdicts || against.is_empty() {
-                // Without complaints the verdict is the header check, which each validator
-                // already made in round 2.
+            if self.share_verdicts {
                 let v_ref = &verdict;
                 par_map_mut(&mut self.validators, threads, |_, v| v.deal_settle_with(spec, j, v_ref));
             } else {
@@ -556,7 +577,7 @@ impl Sim {
         for to in 0..self.setup.n {
             if to != from {
                 self.seq += 1;
-                self.queue.push(InFlight {
+                self.queue.push_back(InFlight {
                     seq: self.seq,
                     from,
                     to,
@@ -586,6 +607,12 @@ impl Sim {
         }
     }
 
+    /// Put on the wire a message that validator `from` produced outside `handle` (for example
+    /// the ω of a slot-bound pool, sent when the pool is dealt).
+    pub fn inject_or_send(&mut self, from: usize, msg: NetMsg) {
+        self.dispatch(from, vec![Out::Broadcast(msg)]);
+    }
+
     /// Adversary: broadcast `msg` under the name of corrupt validator `from`.
     pub fn inject_broadcast(&mut self, from: usize, msg: NetMsg) {
         assert!(self.corrupt.contains(&from), "only corrupt validators can be spoken for");
@@ -596,7 +623,7 @@ impl Sim {
     pub fn inject_to(&mut self, from: usize, to: usize, msg: NetMsg) {
         assert!(self.corrupt.contains(&from), "only corrupt validators can be spoken for");
         self.seq += 1;
-        self.queue.push(InFlight {
+        self.queue.push_back(InFlight {
             seq: self.seq,
             from,
             to,
@@ -626,7 +653,7 @@ impl Sim {
 
     /// Deliver the queued message at `idx`.
     pub fn deliver_at(&mut self, idx: usize) {
-        let m = self.queue.remove(idx);
+        let m = self.queue.remove(idx).expect("index in range");
         self.deliver_direct(m.from, m.to, &m.msg);
     }
 

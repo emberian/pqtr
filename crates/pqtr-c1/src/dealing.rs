@@ -26,7 +26,7 @@
 use crate::gauss::{GaussianSampler, ShakeRng};
 use crate::msg::{Hasher, Roster, Signable, Signed, ValidatorKeys};
 use crate::pack::{pack_bits, unpack_bits};
-use crate::params::{Mechanism, Setup, V3S_ROWS};
+use crate::params::{Setup, V3S_ROWS};
 use crate::shamir::ShamirCtx;
 use crate::v3s::{self, SessionId, SessionKind, V3sOpening, V3sProof, V3sSpec};
 use pqtr_core::{
@@ -35,15 +35,6 @@ use pqtr_core::{
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-/// Number of V3S rows in force (384; 64 only under the test switch).
-pub fn v3s_rows(setup: &Setup) -> usize {
-    if setup.mech.on(Mechanism::V3sRows384) {
-        V3S_ROWS
-    } else {
-        64
-    }
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DealingSpec {
@@ -56,11 +47,10 @@ pub struct DealingSpec {
 impl DealingSpec {
     fn block(setup: &Setup, dim: usize, sigma_deal: f64) -> V3sSpec {
         V3sSpec {
-            rows: v3s_rows(setup),
+            rows: V3S_ROWS,
             dim,
             sigma_deal,
             degree: setup.degree(),
-            bind_session: setup.mech.on(Mechanism::V3sSessionBinding),
         }
     }
 
@@ -561,8 +551,9 @@ fn open_envelope(
 ) -> Option<Vec<V3sOpening>> {
     let pt = body::open(key, &envelope_aad(&spec.session, header.dealer, recipient), ct).ok()?;
     let openings = decode_openings(spec, shamir.m.q, &pt)?;
+    // Callers have checked the header, which includes the public part of every proof.
     for (b, (block, opening)) in spec.blocks.iter().zip(&openings).enumerate() {
-        v3s::verify_opening(
+        v3s::verify_share(
             block,
             shamir,
             &spec.session,
@@ -623,6 +614,35 @@ pub fn receive(
             env_path: env.env_path.clone(),
             key,
         }),
+    }
+}
+
+/// Measurement harness only. Decrypts the envelope and takes the shares without checking the
+/// envelope commitment or the V3S relation. An honest validator never does this; the n = 2000
+/// measurement run uses it for the validators outside its verifying sample, to bound the
+/// simulation's total CPU time (docs/reports/pqtr-c1-v2.md, measurements).
+pub fn receive_without_share_check(
+    spec: &DealingSpec,
+    shamir: &ShamirCtx,
+    roster: &Roster,
+    keys: &ValidatorKeys,
+    header: &Signed<DealHeader>,
+    envelope: Option<&Envelope>,
+) -> Received {
+    if !header_valid(spec, shamir, roster, header) {
+        return Received::HeaderInvalid;
+    }
+    let (me, dealer) = (keys.index, header.signer);
+    let Some(env) = envelope else {
+        return Received::Complain(ComplaintKind::Missing);
+    };
+    let key = session_key(&keys.pair_in[dealer], &spec.session, dealer, me);
+    let opened = body::open(&key, &envelope_aad(&spec.session, dealer, me), &env.ct)
+        .ok()
+        .and_then(|pt| decode_openings(spec, shamir.m.q, &pt));
+    match opened {
+        Some(openings) => Received::Accepted(openings.into_iter().map(|o| o.x_share).collect()),
+        None => Received::Complain(ComplaintKind::Missing),
     }
 }
 
@@ -839,8 +859,27 @@ impl DealingState {
         header: &Signed<DealHeader>,
         envelope: Option<&Envelope>,
     ) -> Option<Signed<Complaint>> {
+        self.on_dealing_with(shamir, roster, keys, header, envelope, true)
+    }
+
+    /// As [`Self::on_dealing`]; `check = false` is the measurement shortcut of
+    /// [`receive_without_share_check`].
+    pub fn on_dealing_with(
+        &mut self,
+        shamir: &ShamirCtx,
+        roster: &Roster,
+        keys: &ValidatorKeys,
+        header: &Signed<DealHeader>,
+        envelope: Option<&Envelope>,
+        check: bool,
+    ) -> Option<Signed<Complaint>> {
         let dealer = header.signer;
-        let kind = match receive(&self.spec, shamir, roster, keys, header, envelope) {
+        let received = if check {
+            receive(&self.spec, shamir, roster, keys, header, envelope)
+        } else {
+            receive_without_share_check(&self.spec, shamir, roster, keys, header, envelope)
+        };
+        let kind = match received {
             Received::Accepted(shares) => {
                 self.pending.insert(dealer, shares);
                 return None;

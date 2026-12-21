@@ -233,12 +233,6 @@ pub enum Mechanism {
     PreAfterDecision = 1 << 7,
     /// Vote validity ignores extensions (off: a bad extension invalidates the vote).
     VoteIgnoresExtension = 1 << 8,
-    /// V3S uses 384 rows (off: 64 rows, v1).
-    V3sRows384 = 1 << 9,
-    /// The V3S challenge is bound to the session (off: bound to the root only).
-    V3sSessionBinding = 1 << 10,
-    /// FO re-encryption check in decryption.
-    FoCheck = 1 << 11,
     /// The combiner decodes with errors (off: plain interpolation of the first `t` shares).
     RobustCombine = 1 << 12,
 }

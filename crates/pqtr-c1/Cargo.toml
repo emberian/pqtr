@@ -10,3 +10,9 @@ sha3 = { version = "0.10.9", features = ["zeroize"] }
 subtle = "2.6"
 zeroize = "1.9"
 getrandom = "0.4"
+
+[dev-dependencies]
+# Big integers for the NTRU trapdoor test vector (tests.md R-12). Not used by the library.
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"
