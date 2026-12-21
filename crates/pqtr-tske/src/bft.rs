@@ -280,7 +280,10 @@ pub struct Node {
     valid: Option<(u32, Hash)>,
     proposals: BTreeMap<u32, Proposal>,
     blocks: BTreeMap<Hash, Block>,
-    votes: BTreeMap<(VoteKind, u32), BTreeMap<Seat, Vote>>,
+    /// Every distinct signed vote, by seat. A seat that signs two values in
+    /// a round counts for both, as in the algorithm's message sets; that
+    /// keeps a lock provable to everyone, and the pair is evidence.
+    votes: BTreeMap<(VoteKind, u32), BTreeMap<Seat, Vec<Vote>>>,
     polka_handled: BTreeSet<u32>,
     prevote_timer: bool,
     precommit_timer: bool,
@@ -288,6 +291,8 @@ pub struct Node {
     /// Signed releases seen, by digest.
     pub releases: BTreeMap<Hash, SignedRelease>,
     pub evidence: Vec<Evidence>,
+    /// Messages for heights this node has not reached.
+    future: Vec<Msg>,
 }
 
 impl Node {
@@ -314,6 +319,7 @@ impl Node {
             decided: BTreeMap::new(),
             releases: BTreeMap::new(),
             evidence: vec![],
+            future: vec![],
         }
     }
 
@@ -327,8 +333,24 @@ impl Node {
         self.books.iter().any(|b| b.setup.slots.iter().position(|s| s == slot).is_some_and(|i| b.shares.contains_key(&i)))
     }
 
+    /// One line of consensus state, for diagnostics.
+    pub fn status(&self) -> String {
+        format!(
+            "seat {} height {} round {} step {:?} locked {:?} valid {:?} timers {}/{} proposals {:?}",
+            self.seat,
+            self.height,
+            self.round,
+            self.step,
+            self.locked.map(|(r, b)| (r, b[0])),
+            self.valid.map(|(r, b)| (r, b[0])),
+            self.prevote_timer,
+            self.precommit_timer,
+            self.proposals.iter().map(|(r, p)| (*r, p.block.hash()[0], p.valid_round)).collect::<Vec<_>>(),
+        )
+    }
+
     fn count(&self, kind: VoteKind, round: u32, block: Option<Hash>) -> usize {
-        self.votes.get(&(kind, round)).map_or(0, |m| m.values().filter(|v| v.block == block).count())
+        self.votes.get(&(kind, round)).map_or(0, |m| m.values().filter(|vs| vs.iter().any(|v| v.block == block)).count())
     }
 
     fn count_any(&self, kind: VoteKind, round: u32) -> usize {
@@ -337,7 +359,7 @@ impl Node {
 
     fn vote(&mut self, kind: VoteKind, block: Option<Hash>, out: &mut Vec<Msg>) {
         let v = Vote::sign(self.chain.chain_id, &self.key, self.seat, kind, self.height, self.round, block);
-        self.votes.entry((kind, self.round)).or_default().insert(self.seat, v.clone());
+        self.votes.entry((kind, self.round)).or_default().entry(self.seat).or_default().push(v.clone());
         out.push(Msg::Vote(v));
     }
 
@@ -394,6 +416,23 @@ impl Node {
 
     pub fn handle(&mut self, msg: &Msg) -> Vec<Msg> {
         let mut out = vec![];
+        self.absorb(msg, &mut out);
+        self.progress(&mut out);
+        out
+    }
+
+    fn absorb(&mut self, msg: &Msg, out: &mut Vec<Msg>) {
+        let height = match msg {
+            Msg::Proposal(p) => p.block.height,
+            Msg::Vote(v) => v.height,
+            Msg::Decided { block, .. } => block.height,
+            Msg::Release(_) => self.height,
+        };
+        if height > self.height {
+            // Kept until this node reaches that height.
+            self.future.push(msg.clone());
+            return;
+        }
         match msg {
             Msg::Proposal(p) => {
                 if p.block.height == self.height && p.verify(&self.chain) && !self.proposals.contains_key(&p.round) {
@@ -403,27 +442,22 @@ impl Node {
             }
             Msg::Vote(v) => {
                 if v.height == self.height && v.verify(&self.chain) {
-                    let slot = self.votes.entry((v.kind, v.round)).or_default();
-                    match slot.get(&v.seat) {
-                        Some(old) if old.block != v.block => {
-                            self.evidence.push(Evidence::DoubleVote(old.clone(), v.clone()))
+                    let seen = self.votes.entry((v.kind, v.round)).or_default().entry(v.seat).or_default();
+                    if seen.iter().all(|old| old.block != v.block) {
+                        if let Some(old) = seen.first() {
+                            self.evidence.push(Evidence::DoubleVote(old.clone(), v.clone()));
                         }
-                        Some(_) => {}
-                        None => {
-                            slot.insert(v.seat, v.clone());
-                        }
+                        seen.push(v.clone());
                     }
                 }
             }
             Msg::Decided { block, cert } => {
                 if block.height == self.height && block.parent == self.prev && cert.decides(&self.chain, block) {
-                    self.decide(block.clone(), cert.clone(), &mut out);
+                    self.decide(block.clone(), cert.clone(), out);
                 }
             }
             Msg::Release(r) => self.on_release(r),
         }
-        self.progress(&mut out);
-        out
     }
 
     fn on_release(&mut self, r: &SignedRelease) {
@@ -546,7 +580,10 @@ impl Node {
             let decision = self.proposals.iter().find_map(|(r, p)| {
                 let id = p.block.hash();
                 (self.block_ok(&p.block) && self.count(VoteKind::Precommit, *r, Some(id)) >= quorum).then(|| {
-                    let votes = self.votes[&(VoteKind::Precommit, *r)].values().filter(|v| v.block == Some(id)).cloned().collect();
+                    let votes = self.votes[&(VoteKind::Precommit, *r)]
+                        .values()
+                        .filter_map(|vs| vs.iter().find(|v| v.block == Some(id)).cloned())
+                        .collect();
                     (p.block.clone(), Cert { height: self.height, round: *r, block: id, votes })
                 })
             });
@@ -602,6 +639,9 @@ impl Node {
         self.votes.clear();
         self.polka_handled.clear();
         self.enter_round(0, out);
+        for m in std::mem::take(&mut self.future) {
+            self.absorb(&m, out);
+        }
     }
 }
 

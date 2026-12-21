@@ -22,4 +22,10 @@ pub mod validator;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_bft;
+#[cfg(test)]
 mod tests_dkg;
+#[cfg(test)]
+mod tests_measure;
+#[cfg(test)]
+mod tests_release;
