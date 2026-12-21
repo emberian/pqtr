@@ -827,6 +827,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-c1"
+version = "0.0.0"
+dependencies = [
+ "getrandom",
+ "pqtr-core",
+ "sha3",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
 name = "pqtr-core"
 version = "0.0.0"
 dependencies = [

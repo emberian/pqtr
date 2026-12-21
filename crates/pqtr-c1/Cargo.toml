@@ -1,0 +1,12 @@
+[package]
+name = "pqtr-c1"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqtr-core = { path = "../pqtr-core" }
+sha3 = { version = "0.10.9", features = ["zeroize"] }
+subtle = "2.6"
+zeroize = "1.9"
+getrandom = "0.4"
