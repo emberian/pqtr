@@ -22,7 +22,7 @@ use crate::{
     ext::{EXT_BYTES, EXT_DEG, Ext},
     field::{F, Q},
     ring::Matrix,
-    sharing::{dot, dot_base_ext, interpolate, vandermonde_extractor},
+    sharing::{dot, dot_base_ext, interpolate, shamir_shares, vandermonde_extractor},
 };
 use pqtr_core::{Hash, sha3_256};
 use sha3::{
@@ -315,10 +315,6 @@ impl Tape {
     }
 }
 
-fn eval(coeffs: &[F], x: F) -> F {
-    coeffs.iter().rev().fold(F(0), |acc, &c| acc * x + c)
-}
-
 fn ext_from_rows(rows: &[F]) -> Ext {
     let mut e = Ext::ZERO;
     e.0.copy_from_slice(&rows[..EXT_DEG]);
@@ -361,16 +357,18 @@ impl<'p> Party<'p> {
                 .iter()
                 .map(|tg| vec![Vec::with_capacity(chunks); plan.committees[tg.committee].members.len()])
                 .collect();
+            let target_points: Vec<Vec<F>> = spec
+                .targets
+                .iter()
+                .map(|tg| plan.committees[tg.committee].members.iter().map(|m| plan.points[m]).collect())
+                .collect();
             for _ in 0..chunks {
                 let secret = tape.field();
                 for (ti, tg) in spec.targets.iter().enumerate() {
-                    let mut coeffs = vec![F(0); tg.degree + 1];
-                    coeffs[0] = if tg.zero { F(0) } else { secret };
-                    for c in coeffs.iter_mut().skip(1) {
-                        *c = tape.field();
-                    }
-                    for (mi, &member) in plan.committees[tg.committee].members.iter().enumerate() {
-                        per_target[ti][mi].push(eval(&coeffs, plan.points[&member]));
+                    let randomizer: Vec<F> = (0..tg.degree).map(|_| tape.field()).collect();
+                    let shares = shamir_shares(if tg.zero { F(0) } else { secret }, &randomizer, &target_points[ti]);
+                    for (mi, share) in shares.into_iter().enumerate() {
+                        per_target[ti][mi].push(share);
                     }
                 }
             }

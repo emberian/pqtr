@@ -127,33 +127,361 @@ fn honest_keygen_interop_libcrux_and_derived_z() {
     }
 }
 
-/// CBD₂ coefficients of `s` and `e` across generated keys match {1, 4, 6, 4, 1}/16.
-#[test]
-fn cbd2_distribution_chi_square() {
-    let p = Params::new(4).unwrap();
-    let rhos: Vec<[u8; 32]> = (0..6).map(|_| random32()).collect();
-    let out = p.generate_keys(&rhos, &mut Honest).unwrap();
-    let mut hist = [0usize; 5];
-    for key in &out.keys {
-        let dk = p.release(&key.ek, &key.shares).unwrap();
-        let mut s = vec![F(0); 768];
-        assert!(ring::decode_canonical(&dk[..1152], &mut s));
-        let mut neg_e = vec![F(0); 768];
-        for (v, x) in neg_e.iter_mut().zip(key.ek[..1152].chunks_exact(3).flat_map(ring::unpack)) {
-            *v = F(0) - F(x);
+/// Centered coefficients of `s` and of `e = NTT^-1(t̂ - Â ŝ)` for a released key.
+fn centered_s_e(ek: &[u8; 1184], dk: &[u8; 2400]) -> (Vec<i32>, Vec<i32>) {
+    let mut s = vec![F(0); 768];
+    assert!(ring::decode_canonical(&dk[..1152], &mut s));
+    let mut neg_e = vec![F(0); 768];
+    for (v, x) in neg_e.iter_mut().zip(ek[..1152].chunks_exact(3).flat_map(ring::unpack)) {
+        *v = F(0) - F(x);
+    }
+    ring::Matrix::expand(ek[1152..].try_into().unwrap()).add_product(&s, &mut neg_e);
+    ring::inverse(&mut s);
+    ring::inverse(&mut neg_e);
+    let center = |v: F| if v.0 > Q / 2 { v.0 as i32 - Q as i32 } else { v.0 as i32 };
+    (s.iter().map(|&v| center(v)).collect(), neg_e.iter().map(|&v| -center(v)).collect())
+}
+
+/// Key recovery from `ek` alone under the hypothesis `e = sign * s`: then `t̂ = (Â + sign I) ŝ`, a
+/// 3x3 linear system over `GF(3329)[X]/(X^2 - gamma)` in each of the 128 NTT factors. Returns `s` if
+/// the solution is short.
+fn recover_s_assuming_e_pm_s(ek: &[u8; 1184], sign: F) -> Option<Vec<i32>> {
+    type E2 = (F, F);
+    let t: Vec<F> = ek[..1152].chunks_exact(3).flat_map(ring::unpack).map(F).collect();
+    let mat = ring::Matrix::expand(ek[1152..].try_into().unwrap());
+    let mut s_hat = vec![F(0); 768];
+    for pair in 0..128 {
+        let g = ring::base_gamma(pair);
+        let mul = |a: E2, b: E2| -> E2 { (a.0 * b.0 + g * (a.1 * b.1), a.0 * b.1 + a.1 * b.0) };
+        let inv = |a: E2| -> Option<E2> {
+            let norm = a.0 * a.0 - g * (a.1 * a.1);
+            (norm != F(0)).then(|| (a.0 * norm.inv(), (F(0) - a.1) * norm.inv()))
+        };
+        let (k0, k1) = (2 * pair, 2 * pair + 1);
+        let mut aug = [[(F(0), F(0)); 4]; 3];
+        for r in 0..3 {
+            for c in 0..3 {
+                aug[r][c] = (mat.0[3 * r + c][k0], mat.0[3 * r + c][k1]);
+            }
+            aug[r][r].0 = aug[r][r].0 + sign;
+            aug[r][3] = (t[256 * r + k0], t[256 * r + k1]);
         }
-        ring::Matrix::expand(key.ek[1152..].try_into().unwrap()).add_product(&s, &mut neg_e);
-        ring::inverse(&mut s);
-        ring::inverse(&mut neg_e);
-        for v in s.iter().chain(neg_e.iter().map(|x| x)) {
-            let c = if v.0 > Q / 2 { v.0 as i32 - Q as i32 } else { v.0 as i32 };
-            hist[(c + 2) as usize] += 1;
+        for col in 0..3 {
+            let piv = (col..3).find(|&r| aug[r][col] != (F(0), F(0)))?;
+            aug.swap(col, piv);
+            let ip = inv(aug[col][col])?;
+            for cell in &mut aug[col] {
+                *cell = mul(*cell, ip);
+            }
+            let prow = aug[col];
+            for (r, row) in aug.iter_mut().enumerate() {
+                if r != col {
+                    let fac = row[col];
+                    for (d, &pv) in row.iter_mut().zip(&prow) {
+                        let x = mul(fac, pv);
+                        *d = (d.0 - x.0, d.1 - x.1);
+                    }
+                }
+            }
+        }
+        for c in 0..3 {
+            s_hat[256 * c + k0] = aug[c][3].0;
+            s_hat[256 * c + k1] = aug[c][3].1;
         }
     }
-    let total: usize = hist.iter().sum();
-    let expect = [1.0, 4.0, 6.0, 4.0, 1.0].map(|w| w / 16.0 * total as f64);
-    let chi2: f64 = hist.iter().zip(expect).map(|(&o, e)| (o as f64 - e).powi(2) / e).sum();
-    assert!(chi2 < 30.0, "chi2 {chi2} hist {hist:?}");
+    ring::inverse(&mut s_hat);
+    s_hat
+        .iter()
+        .map(|v| if v.0 > Q / 2 { v.0 as i32 - Q as i32 } else { v.0 as i32 })
+        .map(|c| (-2..=2).contains(&c).then_some(c))
+        .collect()
+}
+
+/// Distribution audit of released keys: support `[-2, 2]`, CBD₂ marginals {1, 4, 6, 4, 1}/16 for `s`
+/// and `e` separately, `s` and `e` uncorrelated, and no key recoverable from `ek` under `e = ±s`.
+fn audit_key_distribution(samples: &[([u8; 1184], Zeroizing<[u8; 2400]>)]) -> Result<(), String> {
+    let mut hist = [[0usize; 5]; 2];
+    let (mut dot, mut pairs) = (0i64, 0usize);
+    for (ek, dk) in samples {
+        if recover_s_assuming_e_pm_s(ek, F(1)).is_some() || recover_s_assuming_e_pm_s(ek, F(Q - 1)).is_some() {
+            return Err("ek alone gives s under e = ±s".into());
+        }
+        let (s, e) = centered_s_e(ek, dk);
+        for (&sv, &ev) in s.iter().zip(&e) {
+            if !(-2..=2).contains(&sv) || !(-2..=2).contains(&ev) {
+                return Err("coefficient outside [-2, 2]".into());
+            }
+            hist[0][(sv + 2) as usize] += 1;
+            hist[1][(ev + 2) as usize] += 1;
+            dot += (sv * ev) as i64;
+            pairs += 1;
+        }
+    }
+    for (name, h) in ["s", "e"].iter().zip(&hist) {
+        let total: usize = h.iter().sum();
+        let chi2: f64 = h
+            .iter()
+            .zip([1.0, 4.0, 6.0, 4.0, 1.0])
+            .map(|(&o, w)| {
+                let e = w / 16.0 * total as f64;
+                (o as f64 - e).powi(2) / e
+            })
+            .sum();
+        // 4 degrees of freedom: 30 is beyond the 1e-5 quantile.
+        if chi2 > 30.0 {
+            return Err(format!("{name} rejected against CBD2: chi2 {chi2:.1}, hist {h:?}"));
+        }
+    }
+    // For independent CBD₂ values, s·e has mean 0 and variance 1.
+    let z = dot as f64 / (pairs as f64).sqrt();
+    if z.abs() > 6.0 {
+        return Err(format!("s and e correlated: z = {z:.1}"));
+    }
+    Ok(())
+}
+
+/// 128 generated keys pass the distribution audit. A key with `e = s` (which stock libcrux accepts
+/// and decapsulates with) fails it, and so does a protocol that derives `e` from the bits of `s`
+/// (mutation run in the report).
+#[test]
+fn cbd2_distribution_and_e_equals_s_mutant_caught() {
+    let p = Params::new(4).unwrap();
+    let rhos: Vec<[u8; 32]> = (0..128).map(|_| random32()).collect();
+    let out = p.generate_keys(&rhos, &mut Honest).unwrap();
+    let samples: Vec<_> = out.keys.iter().map(|k| (k.ek, p.release(&k.ek, &k.shares).unwrap())).collect();
+    assert_eq!(audit_key_distribution(&samples), Ok(()));
+
+    let mut mutants = Vec::new();
+    for _ in 0..8 {
+        let rho = random32();
+        let bits = crate::sharing::random(4 * 768);
+        let mut s_hat: Vec<F> = bits.chunks_exact(4).map(|b| F(b[0].0 & 1) + F(b[1].0 & 1) - F(b[2].0 & 1) - F(b[3].0 & 1)).collect();
+        ring::ntt(&mut s_hat);
+        let mut t_hat = s_hat.clone(); // e = s
+        ring::Matrix::expand(rho).add_product(&s_hat, &mut t_hat);
+        let mut ek = [0u8; 1184];
+        ring::encode(&t_hat, &mut ek[..1152]);
+        ek[1152..].copy_from_slice(&rho);
+        let mut dk = Zeroizing::new([0u8; 2400]);
+        ring::encode(&s_hat, &mut dk[..1152]);
+        dk[1152..2336].copy_from_slice(&ek);
+        dk[2336..2368].copy_from_slice(&sha3_256(&[&ek]));
+        let z = derive_z(&ek, &dk[..1152]);
+        dk[2368..].copy_from_slice(&z);
+        // Stock libcrux and `KeyValid` both accept this key.
+        validate_dk_against_ek(&ek, &dk).unwrap();
+        let (ct, ss) = kem::encapsulate(&kem::MlKem768PublicKey::from(ek), random32());
+        assert_eq!(kem::decapsulate(&kem::MlKem768PrivateKey::from(*dk), &ct), ss);
+        // The public key alone gives the secret key.
+        let (s, _) = centered_s_e(&ek, &dk);
+        assert_eq!(recover_s_assuming_e_pm_s(&ek, F(1)), Some(s));
+        mutants.push((ek, dk));
+    }
+    assert!(audit_key_distribution(&mutants).is_err());
+    assert!(audit_key_distribution(&mutants[..1]).is_err());
+}
+
+/// Gaussian-elimination rank over GF(3329).
+fn rank(mut m: Vec<Vec<F>>) -> usize {
+    let (mut r, cols) = (0, m.first().map_or(0, Vec::len));
+    for c in 0..cols {
+        let Some(piv) = (r..m.len()).find(|&i| m[i][c] != F(0)) else { continue };
+        m.swap(r, piv);
+        let inv = m[r][c].inv();
+        let prow: Vec<F> = m[r].iter().map(|&v| v * inv).collect();
+        for (i, row) in m.iter_mut().enumerate() {
+            if i != r && row[c] != F(0) {
+                let fac = row[c];
+                for (d, &pv) in row.iter_mut().zip(&prow) {
+                    *d = *d - fac * pv;
+                }
+            }
+        }
+        m[r] = prow;
+        r += 1;
+    }
+    r
+}
+
+/// Does a coalition's view of a sharing depend on the randomizer bijectively (exact rank `d` of the
+/// randomizer-to-view map, so the view is uniform for every secret) and with full entropy?
+fn audit_coalition_privacy(points: &[F], d: usize, coalition: &[usize], share: &dyn Fn(F, &[F]) -> Vec<F>) -> Result<(), &'static str> {
+    assert_eq!(coalition.len(), d);
+    let base = share(F(1664), &vec![F(0); d]);
+    assert_eq!(base.len(), points.len());
+    let jac: Vec<Vec<F>> = coalition
+        .iter()
+        .map(|&i| {
+            (0..d)
+                .map(|c| {
+                    let mut unit = vec![F(0); d];
+                    unit[c] = F(1);
+                    share(F(1664), &unit)[i] - base[i]
+                })
+                .collect()
+        })
+        .collect();
+    if rank(jac) != d {
+        return Err("randomizer-to-coalition map is rank deficient");
+    }
+    let mut views = BTreeSet::new();
+    for _ in 0..64 {
+        let r = crate::sharing::random(d);
+        views.insert(coalition.iter().map(|&i| share(F(7), &r)[i].0).collect::<Vec<_>>());
+    }
+    if views.len() < 64 {
+        return Err("coalition views repeat");
+    }
+    Ok(())
+}
+
+/// Privacy of the dealt sharings: any `f` shares of a degree-`f` sharing are a bijective image of
+/// the dealer's randomizer for every secret (exact rank), and the dealer program of the protocol
+/// really uses a full-degree random polynomial. A dealer with a zeroed randomizer fails both.
+#[test]
+fn privacy_f_shares_reveal_nothing_and_zero_randomizer_mutant_fails() {
+    use crate::protocol::Party;
+    for n in [7usize, 16, 31] {
+        let p = Params::new(n).unwrap();
+        let f = p.f();
+        let points = crate::sharing::parties(n);
+        for coalition in [(0..f).collect::<Vec<_>>(), (n - f..n).collect(), (0..f).map(|i| (3 * i + 1) % n).collect()] {
+            let real = |s: F, r: &[F]| crate::sharing::shamir_shares(s, r, &points);
+            assert_eq!(audit_coalition_privacy(&points, f, &coalition, &real), Ok(()));
+            let zeroed = |s: F, r: &[F]| crate::sharing::shamir_shares(s, &vec![F(0); r.len()], &points);
+            assert!(audit_coalition_privacy(&points, f, &coalition, &zeroed).is_err());
+            // f + 1 shares determine the secret: the same audit must fail one share above the threshold.
+            let mut bigger = coalition.clone();
+            bigger.push((0..n).find(|i| !coalition.contains(i)).unwrap());
+            let jac: Vec<Vec<F>> = bigger.iter().map(|&i| (1..=f).map(|c| points[i].pow(c as u16)).collect()).collect();
+            assert_eq!(rank(jac), f, "f + 1 shares have only f degrees of freedom left");
+        }
+        // The protocol's own dealer: every dealt polynomial of the x family has degree exactly f
+        // (a zeroed randomizer gives constant shares), and its shares at any f parties differ across seeds.
+        let plan = p.keygen_plan([n as u8; 32], &[[1; 32]], (0..n).collect(), f, BTreeSet::new());
+        let lagrange_top = crate::sharing::weights(&points[..f + 1]);
+        let mut views = BTreeSet::new();
+        let mut full_degree = 0;
+        for trial in 0..64u8 {
+            let deals = Party::new(&plan, 0, [trial; 32]).deal();
+            assert_eq!(deals.len(), n);
+            let first_chunk: Vec<F> = deals.iter().map(|(_, body)| body[0]).collect();
+            // Leading coefficient of the interpolant through the first f + 1 shares.
+            if dot(&lagrange_top, &first_chunk[..f + 1]) != F(0) {
+                full_degree += 1;
+            }
+            assert!(first_chunk.iter().any(|&v| v != first_chunk[0]), "constant shares: no randomizer");
+            views.insert(first_chunk[n - f..].iter().map(|v| v.0).collect::<Vec<_>>());
+        }
+        assert!(full_degree >= 62, "dealt polynomials below degree f: {full_degree}/64");
+        assert_eq!(views.len(), 64);
+    }
+}
+
+/// Privacy of everything a corrupt collector sees, on a recorded transcript and with ground truth.
+/// 1. In a real run, `f` corrupt parties record the square messages honest parties send them. The
+///    messages must look uniform: about half are quadratic non-residues. Without the square mask
+///    every one of them is a square (and `2f + 1` such values plus `f` shares give the key bits).
+/// 2. With every seed known to the test, each honest square message differs from the bare `x_i^2`
+///    by the share of a zero-secret degree-`2f` mask, and each honest check opening differs from the
+///    unblinded combination by a blind that lies on a polynomial of the right degree with a
+///    non-zero secret.
+#[test]
+fn transcript_independence_and_unmasked_mutants_caught() {
+    use crate::protocol::{BLIND, Party, PublicView};
+    let n = 7;
+    let p = Params::new(n).unwrap();
+    let f = p.f();
+    let is_square = |v: F| v == F(0) || canonical_root_inv(v).is_some();
+
+    // 1. Recorded transcript of a real run.
+    let corrupt = BTreeSet::from([0usize, 1]);
+    let mut seen: Vec<F> = Vec::new();
+    let mut adv = adversary(&[0, 1], |ctx, me, out| {
+        if ctx.round == Round::Announce && me == 0 {
+            for c in [0usize, 1] {
+                for m in ctx.inboxes.get(&c).into_iter().flatten() {
+                    if m.round == Round::Square && m.from > 1 {
+                        seen.extend_from_slice(&m.body);
+                    }
+                }
+            }
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_eq!(out.report.attempts.len(), 1);
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    assert!(seen.len() > 5000, "recorded {} square messages", seen.len());
+    let non_squares = seen.iter().filter(|&&v| !is_square(v)).count() as f64 / seen.len() as f64;
+    assert!((0.45..0.55).contains(&non_squares), "square messages are not uniform: {non_squares:.3} non-residues");
+
+    // 2. Ground truth: run the honest programs with seeds the test knows.
+    let plan = p.keygen_plan([9; 32], &[[2; 32]], (0..n).collect(), f, BTreeSet::new());
+    let seeds: Vec<[u8; 32]> = (0..n).map(|_| random32()).collect();
+    let mut parties: Vec<Party<'_>> = (0..n).map(|i| Party::new(&plan, i, seeds[i])).collect();
+    let deals: Vec<Vec<(Pid, Vec<F>)>> = parties.iter().map(Party::deal).collect();
+    for (i, party) in parties.iter_mut().enumerate() {
+        let inbox = deals.iter().enumerate().map(|(d, out)| (d, out[i].1.clone())).collect();
+        party.receive_deals(&inbox);
+        assert!(!party.complaint());
+    }
+    let points = crate::sharing::parties(n);
+    let main = plan.types[0].rows - BLIND;
+    // Square messages to collector 0: rows m = 0, n, 2n, ...
+    let to_king0: Vec<Vec<F>> = parties.iter().map(|party| party.squares().into_iter().find(|(to, _)| *to == 0).unwrap().1).collect();
+    let rows0: Vec<usize> = (0..main).step_by(n).collect();
+    let at0 = interpolate(&points[..2 * f + 1], &[F(0)]);
+    let extend = interpolate(&points[..2 * f + 1], &points[2 * f + 1..]);
+    let mut masked = 0;
+    for (j, &m) in rows0.iter().enumerate() {
+        let mask: Vec<F> = (0..n).map(|i| to_king0[i][j] - parties[i].payload_rows(0)[m] * parties[i].payload_rows(0)[m]).collect();
+        assert_eq!(dot(&at0, &mask[..2 * f + 1]), F(0), "the mask shares zero");
+        for (c, &want) in extend.chunks_exact(2 * f + 1).zip(&mask[2 * f + 1..]) {
+            assert_eq!(dot(c, &mask[..2 * f + 1]), want, "the mask has degree 2f");
+        }
+        masked += usize::from(mask.iter().filter(|&&v| v != F(0)).count() >= n - 1);
+    }
+    assert!(masked >= rows0.len() - 2, "square messages are not masked: {masked}/{}", rows0.len());
+
+    // Check openings under an arbitrary public view.
+    let view = PublicView {
+        y: (0..main).map(|m| F(1 + (m % 3000) as u16)).collect(),
+        gammas: plan.types.iter().enumerate().map(|(t, spec)| Ext::sample_shake(b"test-gamma", &[&[t as u8]], spec.rows - BLIND)).collect(),
+        gamma_sq: Ext::sample_shake(b"test-gamma-sq", &[], main),
+        ..PublicView::default()
+    };
+    let opened: Vec<Vec<Ext>> = parties
+        .iter()
+        .map(|party| match party.check(&view) {
+            PostBody::Check { values, complaint: false } => values,
+            _ => panic!(),
+        })
+        .collect();
+    let degree_and_secret = |d: usize, ys: &[Ext]| -> Ext {
+        let m = interpolate(&points[..d + 1], &[&[F(0)][..], &points[d + 1..]].concat());
+        for (c, want) in m.chunks_exact(d + 1).skip(1).zip(&ys[d + 1..]) {
+            assert_eq!(&crate::sharing::dot_base_ext(c, &ys[..d + 1]), want, "blind above degree {d}");
+        }
+        crate::sharing::dot_base_ext(&m[..d + 1], &ys[..d + 1])
+    };
+    // (family combination, degree, zero secret) for the three openings.
+    let unblinded = |i: usize, which: usize| -> Ext {
+        let party = &parties[i];
+        match which {
+            0 | 1 => view.gammas[which].iter().zip(party.payload_rows(which)).fold(Ext::ZERO, |a, (g, &v)| a + g.scale(v)),
+            _ => (0..main).fold(Ext::ZERO, |a, m| {
+                let x = party.payload_rows(0)[m];
+                a + view.gamma_sq[m].scale(x * x - view.y[m])
+            }),
+        }
+    };
+    for (which, d, zero) in [(0, f, false), (1, 2 * f, true), (2, 2 * f, true)] {
+        let blind: Vec<Ext> = (0..n).map(|i| opened[i][which] - unblinded(i, which)).collect();
+        assert!(blind.iter().all(|b| !b.is_zero()), "opening {which} is not blinded");
+        let secret = degree_and_secret(d, &blind);
+        assert_eq!(secret.is_zero(), zero, "blind of opening {which} has the wrong kind of secret");
+    }
 }
 
 // ============================================================================

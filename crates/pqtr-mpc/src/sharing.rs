@@ -38,6 +38,14 @@ pub fn interpolate(xs: &[F], ys: &[F]) -> Vec<F> {
     }
     out
 }
+/// Shamir shares of `secret` at `points`: evaluations of `secret + r_1 X + ... + r_d X^d` for the
+/// randomizer `r`. Any `d` shares are a bijective image of the randomizer, for every secret.
+pub fn shamir_shares(secret: F, randomizer: &[F], points: &[F]) -> Vec<F> {
+    points
+        .iter()
+        .map(|&x| randomizer.iter().rev().fold(F(0), |acc, &c| acc * x + c) * x + secret)
+        .collect()
+}
 pub fn dot(a: &[F], b: &[F]) -> F {
     debug_assert_eq!(a.len(), b.len());
     let sum: u64 = a.iter().zip(b).map(|(x, y)| x.0 as u64 * y.0 as u64).sum();

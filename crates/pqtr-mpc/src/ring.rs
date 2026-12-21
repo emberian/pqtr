@@ -94,6 +94,12 @@ fn sample_ntt(seed: &[u8; 34]) -> [F; 256] {
     }
 }
 
+/// `gamma` of the degree-2 NTT factor `X^2 - gamma` holding coefficients `2 * pair` and `2 * pair + 1`.
+pub fn base_gamma(pair: usize) -> F {
+    let z = ZETA[pair];
+    z * z * F(17)
+}
+
 pub struct Matrix(pub [[F; 256]; 9]);
 impl Matrix {
     pub fn expand(rho: [u8; 32]) -> Self {
@@ -116,8 +122,7 @@ impl Matrix {
             for (j, b) in s.chunks_exact(256).enumerate() {
                 let a = &self.0[3 * i + j];
                 for k in (0..256).step_by(2) {
-                    let z = ZETA[k / 2];
-                    let gamma = z * z * F(17);
+                    let gamma = base_gamma(k / 2);
                     row[k] = row[k] + a[k] * b[k] + gamma * a[k + 1] * b[k + 1];
                     row[k + 1] = row[k + 1] + a[k] * b[k + 1] + a[k + 1] * b[k];
                 }

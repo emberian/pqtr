@@ -113,28 +113,34 @@ impl Params {
         Generated { ek: k.ek, shares: k.shares, traffic: out.report.traffic }
     }
 
+    /// The key-generation session among `members` (the validators not yet excluded), of which at
+    /// most `corrupt_bound` are corrupt.
+    pub(crate) fn keygen_plan(self, session: pqtr_core::Hash, rhos: &[[u8; 32]], members: Vec<Pid>, corrupt_bound: usize, relay: BTreeSet<(Pid, Pid)>) -> Plan {
+        let f = self.f;
+        let main_rows = main_rows_for(rhos.len());
+        let points: BTreeMap<Pid, F> = (0..self.n).map(|p| (p, F((p + 1) as u16))).collect();
+        let com = Committee { members, degree: f, corrupt_bound };
+        let types = vec![
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false }], rows: BLIND + main_rows },
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true }], rows: 2 * BLIND + main_rows },
+        ];
+        Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay, points)
+    }
+
     /// Dealer-free generation of `rhos.len()` keys in one batch against `adv`, re-running the
     /// abortable preprocessing after each identified deviation. Returns once the output phase is
     /// reached (exactly once per call).
     pub fn generate_keys(self, rhos: &[[u8; 32]], adv: &mut dyn Adversary) -> Result<KeyGenOutput, GenError> {
         assert!(!rhos.is_empty());
         let k = rhos.len();
-        let main_rows = main_rows_for(k);
         let pki = Pki::new(b"keygen", self.n);
         let mut nonce = [0u8; 32];
         getrandom::fill(&mut nonce).expect("OS randomness");
-        let n = self.n;
         let f = self.f;
-        let points: BTreeMap<Pid, F> = (0..n).map(|p| (p, F((p + 1) as u16))).collect();
-        let roster = vec![(0..n).collect::<Vec<_>>()];
+        let roster = vec![(0..self.n).collect::<Vec<_>>()];
         let (value, mut report) = run_with_elimination(&[f], &roster, &pki, adv, |attempt, active, bounds, relay| {
             let session = sha3_256(&[b"pqtr/mpc/v2/keygen", &nonce, &(attempt as u64).to_le_bytes()]);
-            let com = Committee { members: active[0].clone(), degree: f, corrupt_bound: bounds[0] };
-            let types = vec![
-                TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false }], rows: BLIND + main_rows },
-                TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true }], rows: 2 * BLIND + main_rows },
-            ];
-            Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay.clone(), points.clone())
+            self.keygen_plan(session, rhos, active[0].clone(), bounds[0], relay.clone())
         }, || OutputInput::KeyGen)?;
         report.traffic.keys = k;
         let OutputValue::KeyGen { t_hat, s_hat } = value else { unreachable!() };
