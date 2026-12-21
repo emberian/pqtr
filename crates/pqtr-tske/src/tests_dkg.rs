@@ -363,3 +363,131 @@ fn wraparound_vectors_fail_the_projection() {
         assert!(smallest > 100 * BV2, "shape {k}: projection norm^2 {smallest}");
     }
 }
+
+/// A dealer commits to one dealing and, after seeing the others' phase-2
+/// posts, deals a different one. The phase-1 commitment rules it out.
+#[test]
+fn dealing_changed_after_commitment_is_rejected() {
+    let world = World::new("swap", 7, None, slots(1..2, &[0]));
+    let corrupt = [6];
+    let mut adv = Puppets::new(&world, "swap", &corrupt);
+    adv.after = Box::new(|phase, view, vals, moves| {
+        if phase == Phase::Deal {
+            let fresh = Dealing::generate(view.setup, 6, &mut rng("swap-second"));
+            let deal = fresh.deal(view.setup, 6, &view.public.seed1);
+            moves.private = (0..6).map(|to| fresh.opening(view.setup, 6, to)).collect();
+            puppet(vals, 6).dealing = Some(fresh);
+            repost(moves, vals, 6, Body::Deal(deal));
+        }
+    });
+    let mut out = run_dkg(&world.setup, world.honest_except("swap", &corrupt), &mut adv, beacons("swap")).unwrap();
+    assert_eq!(out.faults[&6], vec![Fault::BadDeal("slot roots differ from the commitment")]);
+    assert!(!out.pool.qualified.contains(&6));
+    assert_honest_outcome(&world, &mut out, &corrupt);
+}
+
+/// A dealer withholds an honest receiver's shares. The receiver can prove
+/// nothing, so it asks on the board; the dealer stays in only by opening the
+/// committed shares there.
+#[test]
+fn withheld_shares_must_be_opened_correctly_on_the_board() {
+    for variant in 0..3 {
+        let world = World::new("withheld", 7, None, slots(1..2, &[0]));
+        let corrupt = [6];
+        let mut adv = Puppets::new(&world, "withheld", &corrupt);
+        adv.after = Box::new(move |phase, _, vals, moves| match phase {
+            Phase::Deal => moves.private.retain(|o| o.to != 2),
+            Phase::Answer => match variant {
+                0 => {}
+                1 => {
+                    let Some(Body::Answer { mut openings }) = body_of(moves, 6) else { unreachable!() };
+                    openings[0].shares[OFF_MU] = add(openings[0].shares[OFF_MU], 1);
+                    repost(moves, vals, 6, Body::Answer { openings });
+                }
+                _ => moves.posts.clear(),
+            },
+            _ => {}
+        });
+        let mut out = run_dkg(&world.setup, world.honest_except("withheld", &corrupt), &mut adv, beacons("withheld")).unwrap();
+        match variant {
+            0 => assert!(out.pool.qualified.contains(&6) && out.faults.is_empty()),
+            1 => assert!(!out.pool.qualified.contains(&6) && out.faults[&6] == vec![Fault::BadAnswer { to: 2 }]),
+            _ => assert!(!out.pool.qualified.contains(&6) && out.absent == vec![6] && out.faults.is_empty()),
+        }
+        assert_honest_outcome(&world, &mut out, &corrupt);
+    }
+}
+
+/// A validator that could know the release challenge before committing to
+/// its share could commit to a wrong share that still fits its fingerprint.
+/// The validator below knows both beacons and computes the challenge from
+/// the board as it stands when it moves, last, in phase 5.
+#[test]
+fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
+    let world = World::new("guess", 7, None, slots(1..2, &[0]));
+    let corrupt = [0];
+    let known = beacons("guess");
+    let mut forged_release = None;
+    let keys = world.keys.clone();
+    let mut adv = Puppets::new(&world, "guess", &corrupt);
+    adv.after = Box::new(|phase, view, vals, moves| {
+        if phase != Phase::ShareCommit {
+            return;
+        }
+        let setup = view.setup;
+        let mut board = view.board.clone();
+        board.beacon2 = known.1;
+        let mut guess = Public { seed1: view.public.seed1, ..Public::default() };
+        guess.after_share_commit(setup, &board);
+        // Its true summed share of slot 0, and a wrong one with the mask
+        // adjusted so the guessed fingerprint is unchanged.
+        let me = puppet(vals, 0);
+        let mut s = vec![0u32; KN];
+        let mut mu = [0u32; FP];
+        for &i in &view.public.qualified {
+            let o = me.opening_from(view.public, i).unwrap();
+            for c in 0..KN {
+                s[c] = add(s[c], o.shares[OFF_S + c]);
+            }
+            for a in 0..FP {
+                mu[a] = add(mu[a], o.shares[OFF_MU + a]);
+            }
+        }
+        let mut wrong = s.clone();
+        wrong[0] = add(wrong[0], 1);
+        let shift = fp_sub(&fp_dot(&guess.rho2[0], &wrong), &fp_dot(&guess.rho2[0], &s));
+        let tree = share_tree(vec![share_leaf(setup, 0, 0, &wrong, &fp_sub(&mu, &shift))]);
+        repost(moves, vals, 0, Body::ShareCommit { root: tree.root() });
+        let rel = Release { pool: setup.id, slot: 0, seat: 0, block: [1; 32], cert: [2; 32], share: wrong, path: tree.path(0).unwrap() };
+        let sig = keys[0].sign(&rel.digest());
+        forged_release = Some(SignedRelease { rel, sig });
+    });
+    let mut out = run_dkg(&world.setup, world.honest_except("guess", &corrupt), &mut adv, known).unwrap();
+    drop(adv);
+    let forged = forged_release.unwrap();
+    let honest = release_all(&mut out, &world, 0);
+    let truth = combine(&out.pool, 0, &honest).unwrap();
+    assert_eq!(verify_release(&out.pool, &forged), Err(ReleaseError::Share), "a wrong share passed release verification");
+    let mut all = vec![forged];
+    all.extend(honest);
+    assert_eq!(combine(&out.pool, 0, &all), Ok(truth));
+}
+
+/// The board admits a post only with its sender's signature, and one per
+/// seat and phase.
+#[test]
+fn board_admits_one_signed_post_per_seat_and_phase() {
+    let world = World::new("board", 4, None, slots(1..2, &[0]));
+    let setup = &world.setup;
+    let mut board = Board::default();
+    let body = Body::Commit { root: [7; 32] };
+    let forged = Post { from: 1, body: body.clone(), sig: world.keys[0].sign(&Post::digest(setup, 1, &body)) };
+    assert!(!board.post(setup, forged));
+    let mut moved = Post::sign(setup, 0, &world.keys[0], body.clone());
+    moved.from = 1;
+    assert!(!board.post(setup, moved));
+    assert!(board.post(setup, Post::sign(setup, 1, &world.keys[1], body.clone())));
+    assert!(!board.post(setup, Post::sign(setup, 1, &world.keys[1], Body::Commit { root: [8; 32] })));
+    assert!(!board.post(setup, Post { from: 9, body, sig: vec![] }));
+    assert_eq!(board.phase(Phase::Commit).count(), 1);
+}

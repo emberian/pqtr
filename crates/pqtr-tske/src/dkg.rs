@@ -223,7 +223,7 @@ impl Post {
 
 /// Authenticated broadcast with agreement: every validator sees the same
 /// posts. One post per sender per phase; unsigned posts are not admitted.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Board {
     posts: [BTreeMap<Seat, Post>; PHASES],
     digests: [BTreeMap<Seat, Hash>; PHASES],

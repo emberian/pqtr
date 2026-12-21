@@ -1,0 +1,24 @@
+113 |     let (a, b, c, z) = ([0u16, 1], [2u16, 5], [6u16], [3u16, 4]);
+129 |     z.iter().for_each(|&s| drop(st.vote(s, Prevote, 1, 0, Some(v.hash()))));
+140 |     z.iter().for_each(|&s| drop(st.vote(s, Prevote, 1, 1, Some(v2.hash()))));
+151 |     z.iter().for_each(|&s| drop(st.vote(s, Prevote, 1, 2, Some(v.hash()))));
+162 |     z.iter().for_each(|&s| drop(st.vote(s, Prevote, 1, 3, Some(v2.hash()))));
+164 |     z.iter().for_each(|&s| drop(st.vote(s, Precommit, 1, 3, Some(v2.hash()))));
+n = 16, f = 5, degree = 10, dealers = 16, slots = 4
+worst-case key norm 1736 of capacity 10867
+roster and setup: 0.0 s
+generation: 0.5 s wall for the whole network
+  board commit               53504 B total,     3344.0 B per poster
+  board deal                248448 B total,    15528.0 B per poster
+  board share-commit         53504 B total,     3344.0 B per poster
+  board fingerprint          67072 B total,     4192.0 B per poster
+  private shares           6110208 B total
+per key:
+  a dealer sends                  95.5 kB privately and     5.77 kB to the board
+  a non-dealer sends             0.836 kB (its share commitment, amortised over the pool)
+  average sent per validator     102.1 kB
+  a validator receives            95.5 kB privately and reads    105.6 kB of board
+release: 2731 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
+  sign all 0.01 s, verify one 0.12 ms, verify all and combine 0.00 s
+key norm 177
+test tests_measure::measure_n16 ... ok

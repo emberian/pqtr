@@ -381,3 +381,25 @@ fn random_byzantine_schedules_never_open_a_losing_slot() {
         st.assert_evidence_names_only(&z);
     }
 }
+
+/// A block with precommits from the corrupt seats only is not a decision:
+/// nobody decides it and nothing is released for it.
+#[test]
+fn a_certificate_below_quorum_releases_nothing() {
+    let z = [3u16, 4];
+    let mut st = stage("forged-cert", &z);
+    st.net.start();
+    let block = Block { chain_id: 9, height: 1, parent: st.genesis, outcome: 1, carried: vec![], nonce: 1 };
+    let votes: Vec<Vote> = z
+        .iter()
+        .map(|&s| Vote::sign(9, &st.world.keys[s as usize], s, VoteKind::Precommit, 1, 0, Some(block.hash())))
+        .collect();
+    let cert = Cert { height: 1, round: 0, block: block.hash(), votes };
+    assert!(!cert.verify(&st.net.chain));
+    let idx = st.net.inject(3, Msg::Decided { block, cert });
+    for seat in [0, 1, 2, 5, 6] {
+        st.net.deliver(idx, seat);
+    }
+    assert!(st.net.honest().all(|n| n.decided.is_empty()));
+    assert!(st.net.log.iter().all(|(_, m)| !matches!(m, Msg::Release(_))));
+}
