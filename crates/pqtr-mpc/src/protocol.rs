@@ -8,7 +8,8 @@
 //!
 //! Every session has two phases:
 //! 1. **Preprocessing (abortable).** Deal random sharings, extract with a Vandermonde matrix,
-//!    (key generation only) square-and-open the bit candidates, then draw coins by commit-reveal
+//!    (key generation only) square-and-open the bit candidates through collectors, each square
+//!    share masked by pairwise mask streams that cancel in the collector's sum, then draw coins by commit-reveal
 //!    *after* everything checked is fixed, and open blinded random linear combinations over
 //!    `GF(3329^11)`. If any check fails, the batch is discarded and every party publishes its seed,
 //!    inbox and outbox; everyone replays every party's honest program and blames exactly the parties
@@ -36,6 +37,8 @@ pub type Pid = usize;
 
 /// Rows sacrificed per sharing type as the `GF(3329^11)` blind of its check.
 pub const BLIND: usize = EXT_DEG;
+/// Field elements of a pairwise mask seed (22 * log2(3329) > 257 bits).
+pub const PAIR_SEED: usize = 22;
 /// Bits per ML-KEM-768 key: four bits per CBD₂ coefficient of `s` and `e` (`z` is derived, not shared).
 pub const BITS_PER_KEY: usize = 4 * 1536;
 
@@ -225,6 +228,9 @@ pub struct Plan {
     pub points: BTreeMap<Pid, F>,
     member_of: BTreeMap<Pid, usize>,
     extractors: Vec<(usize, Vec<F>)>,
+    /// Key generation: per collector (by member index), its basis of `2 * degree + 1` members and
+    /// their Lagrange coefficients at 0.
+    square: Vec<(Vec<Pid>, Vec<F>)>,
 }
 
 impl Plan {
@@ -244,7 +250,46 @@ impl Plan {
                 (k, vandermonde_extractor(k, m))
             })
             .collect();
-        Self { session, kind, committees, types, relay, points, member_of, extractors }
+        let square = match kind {
+            Kind::KeyGen { .. } => {
+                let com = &committees[0];
+                let n = com.members.len();
+                let size = 2 * com.degree + 1;
+                assert!(size <= n, "key generation needs 2 * degree + 1 active members");
+                (0..n)
+                    .map(|ki| {
+                        let basis: Vec<Pid> = (0..size).map(|j| com.members[(ki + j) % n]).collect();
+                        let xs: Vec<F> = basis.iter().map(|p| points[p]).collect();
+                        let lambda = interpolate(&xs, &[F(0)]);
+                        (basis, lambda)
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        Self { session, kind, committees, types, relay, points, member_of, extractors, square }
+    }
+
+    /// Key generation: the members that send square shares to the collector with member index
+    /// `king_index`, and their Lagrange coefficients at 0. The basis rotates with the collector.
+    pub fn square_basis(&self, king_index: usize) -> (&[Pid], &[F]) {
+        let (basis, lambda) = &self.square[king_index];
+        (basis, lambda)
+    }
+
+    /// Which member of an unordered pair chooses the pair's mask seed (balanced over all pairs).
+    pub fn pair_seed_sender(a: Pid, b: Pid) -> Pid {
+        let (lo, hi) = (a.min(b), a.max(b));
+        if (lo + hi) % 2 == 0 { lo } else { hi }
+    }
+
+    /// Does `from`'s deal to `to` carry a pairwise mask seed?
+    fn carries_pair_seed(&self, from: Pid, to: Pid) -> bool {
+        matches!(self.kind, Kind::KeyGen { .. })
+            && from != to
+            && self.committee_of(from) == Some(0)
+            && self.committee_of(to) == Some(0)
+            && Self::pair_seed_sender(from, to) == from
     }
 
     pub fn participants(&self) -> Vec<Pid> {
@@ -277,16 +322,44 @@ impl Plan {
         }
     }
 
-    /// The collector ("king") of main row `m` in key generation.
-    fn king(&self, m: usize) -> Pid {
-        let mem = &self.committees[0].members;
-        mem[m % mem.len()]
-    }
 }
 
-struct Tape(sha3::Shake256Reader);
+/// A SHAKE256 output stream, read one rate block at a time.
+struct Tape {
+    reader: sha3::Shake256Reader,
+    buf: [u8; 136],
+    pos: usize,
+}
 
 impl Tape {
+    /// The mask stream of the pair that shares `seed`, towards the collector with member index
+    /// `king_index`: element `j` masks that collector's `j`-th row. The seed is chosen afresh in
+    /// every session (from the chooser's session tape), so the stream needs no session label.
+    fn pair_mask(seed: &[F], king_index: usize) -> Self {
+        let mut h = Shake256::default();
+        h.update(b"pqtr/mpc/v2/pair-mask");
+        for x in seed {
+            h.update(&x.0.to_le_bytes());
+        }
+        h.update(&(king_index as u64).to_le_bytes());
+        Self::from_reader(h.finalize_xof())
+    }
+
+    fn from_reader(reader: sha3::Shake256Reader) -> Self {
+        Self { reader, buf: [0; 136], pos: 136 }
+    }
+
+    fn read(&mut self, out: &mut [u8]) {
+        for b in out {
+            if self.pos == self.buf.len() {
+                self.reader.read(&mut self.buf);
+                self.pos = 0;
+            }
+            *b = self.buf[self.pos];
+            self.pos += 1;
+        }
+    }
+
     fn new(session: &Hash, seed: &[u8; 32], label: &[u8]) -> Self {
         let mut h = Shake256::default();
         h.update(b"pqtr/mpc/v2/tape");
@@ -294,13 +367,13 @@ impl Tape {
         h.update(seed);
         h.update(&(label.len() as u64).to_le_bytes());
         h.update(label);
-        Self(h.finalize_xof())
+        Self::from_reader(h.finalize_xof())
     }
 
     fn field(&mut self) -> F {
         loop {
             let mut b = [0u8; 2];
-            self.0.read(&mut b);
+            self.read(&mut b);
             let v = u16::from_le_bytes(b);
             if v < 19 * Q {
                 return F::reduce_u32(v as u32);
@@ -310,7 +383,7 @@ impl Tape {
 
     fn bytes32(&mut self) -> [u8; 32] {
         let mut b = [0u8; 32];
-        self.0.read(&mut b);
+        self.read(&mut b);
         b
     }
 }
@@ -328,12 +401,22 @@ pub struct Party<'p> {
     seed: [u8; 32],
     /// Per type: this party's extracted rows (empty if it is not a target of the type).
     rows: Vec<Vec<F>>,
+    /// Key generation: the mask seed of each pair this party is in. The seeds this party chooses
+    /// come from its tape; the others arrive with the deals.
+    pair_seeds: BTreeMap<Pid, Vec<F>>,
     complaint: bool,
 }
 
 impl<'p> Party<'p> {
     pub fn new(plan: &'p Plan, me: Pid, seed: [u8; 32]) -> Self {
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], complaint: false }
+        let mut pair_seeds = BTreeMap::new();
+        for other in plan.participants() {
+            if plan.carries_pair_seed(me, other) {
+                let mut tape = Tape::new(&plan.session, &seed, &[b"pair".as_slice(), &(other as u64).to_le_bytes()].concat());
+                pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
+            }
+        }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false }
     }
 
     pub fn complaint(&self) -> bool {
@@ -378,7 +461,21 @@ impl<'p> Party<'p> {
                 }
             }
         }
+        for (&to, body) in out.iter_mut() {
+            if plan.carries_pair_seed(self.me, to) {
+                body.extend_from_slice(&self.pair_seeds[&to]);
+            }
+        }
         out.into_iter().collect()
+    }
+
+    /// The mask stream this party shares with `other` towards collector `king_index` (from an
+    /// all-zero seed if the seed never arrived; the party has then raised a complaint).
+    pub(crate) fn pair_mask(&self, other: Pid, king_index: usize) -> impl FnMut() -> F {
+        let zero = [F(0); PAIR_SEED];
+        let seed = self.pair_seeds.get(&other).map_or(&zero[..], |s| &s[..]);
+        let mut tape = Tape::pair_mask(seed, king_index);
+        move || tape.field()
     }
 
     /// Process deals and Vandermonde-extract this party's rows.
@@ -400,7 +497,7 @@ impl<'p> Party<'p> {
                 continue;
             }
             let dealers = &plan.committees[spec.dealers].members;
-            let want = expected_len[&spec.dealers];
+            let base = expected_len[&spec.dealers];
             let (k, ref vmat) = plan.extractors[t];
             let m = dealers.len();
             let chunks = plan.chunks(t);
@@ -408,6 +505,7 @@ impl<'p> Party<'p> {
             let mut col = vec![F(0); m];
             for c in 0..chunks {
                 for (di, d) in dealers.iter().enumerate() {
+                    let want = base + if plan.carries_pair_seed(*d, self.me) { PAIR_SEED } else { 0 };
                     col[di] = match inbox.get(d) {
                         Some(body) if body.len() == want => body[offsets[t] + c],
                         _ => {
@@ -423,48 +521,80 @@ impl<'p> Party<'p> {
             rows.truncate(spec.rows);
             self.rows[t] = rows;
         }
+        if let Some(&base) = expected_len.get(&0) {
+            for &d in &plan.committees[0].members {
+                if plan.carries_pair_seed(d, self.me)
+                    && let Some(body) = inbox.get(&d)
+                    && body.len() == base + PAIR_SEED
+                {
+                    self.pair_seeds.insert(d, body[base..].to_vec());
+                }
+            }
+        }
     }
 
     fn x(&self, m: usize) -> F {
         self.rows[0][BLIND + m]
     }
 
-    fn o(&self, m: usize) -> F {
-        self.rows[1][2 * BLIND + m]
-    }
-
-    /// Round `Square` (key generation): send `x_m^2 + o_m` to the collector of every main row.
+    /// Round `Square` (key generation): to every collector whose basis contains this party, for
+    /// each of its rows, `lambda * x^2 + z`. `lambda` is this party's Lagrange coefficient at 0 in
+    /// the basis and `z` its share of an additive sharing of zero over the basis: the sum over the
+    /// other basis members of a value from the pair's mask stream, added by the member with the
+    /// smaller index and subtracted by the other. The collector's sum is `x(0)^2`; each message on
+    /// its own is uniform.
     pub fn squares(&self) -> Vec<(Pid, Vec<F>)> {
-        let Some(main) = self.plan.keygen_rows() else { return Vec::new() };
+        let plan = self.plan;
+        let Some(main) = plan.keygen_rows() else { return Vec::new() };
         if self.rows[0].is_empty() {
             return Vec::new();
         }
-        let mut out: BTreeMap<Pid, Vec<F>> = BTreeMap::new();
-        for m in 0..main {
-            let x = self.x(m);
-            out.entry(self.plan.king(m)).or_default().push(x * x + self.o(m));
+        let members = &plan.committees[0].members;
+        let mut out = Vec::new();
+        for (ki, &king) in members.iter().enumerate() {
+            let (basis, lambda) = plan.square_basis(ki);
+            let Some(pos) = basis.iter().position(|&p| p == self.me) else { continue };
+            let mut vals: Vec<F> = (ki..main)
+                .step_by(members.len())
+                .map(|m| {
+                    let x = self.x(m);
+                    lambda[pos] * x * x
+                })
+                .collect();
+            if vals.is_empty() {
+                continue;
+            }
+            for &other in basis {
+                if other == self.me {
+                    continue;
+                }
+                let mut mask = self.pair_mask(other, ki);
+                for v in vals.iter_mut() {
+                    *v = if self.me < other { *v + mask() } else { *v - mask() };
+                }
+            }
+            out.push((king, vals));
         }
-        out.into_iter().collect()
+        out
     }
 
-    /// Round `Announce` (key generation): a collector interpolates `y_m = x_m^2` at 0 from the first
-    /// `2f + 1` members' shares, in member order.
+    /// Round `Announce` (key generation): a collector posts, for each of its rows, the sum of its
+    /// basis members' square messages, which is `y_m = x_m(0)^2`.
     pub fn announce(&mut self, inbox: &BTreeMap<Pid, Vec<F>>) -> Option<PostBody> {
-        let main = self.plan.keygen_rows()?;
-        let com = &self.plan.committees[0];
-        let mine: Vec<usize> = (0..main).filter(|&m| self.plan.king(m) == self.me).collect();
-        if mine.is_empty() {
+        let plan = self.plan;
+        let main = plan.keygen_rows()?;
+        let members = &plan.committees[0].members;
+        let ki = members.iter().position(|&p| p == self.me)?;
+        let count = (ki..main).step_by(members.len()).count();
+        if count == 0 {
             return None;
         }
-        let basis: Vec<Pid> = com.members[..2 * com.degree + 1].to_vec();
-        let xs: Vec<F> = basis.iter().map(|p| self.plan.points[p]).collect();
-        let lambda = interpolate(&xs, &[F(0)]);
-        let mut ys = vec![F(0); mine.len()];
-        for (bi, p) in basis.iter().enumerate() {
+        let mut ys = vec![F(0); count];
+        for p in plan.square_basis(ki).0 {
             match inbox.get(p) {
-                Some(body) if body.len() == mine.len() => {
+                Some(body) if body.len() == count => {
                     for (y, &v) in ys.iter_mut().zip(body) {
-                        *y = *y + lambda[bi] * v;
+                        *y = *y + v;
                     }
                 }
                 _ => self.complaint = true,

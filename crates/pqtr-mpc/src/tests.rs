@@ -379,13 +379,14 @@ fn privacy_f_shares_reveal_nothing_and_zero_randomizer_mutant_fails() {
 }
 
 /// Privacy of everything a corrupt collector sees, on a recorded transcript and with ground truth.
-/// 1. In a real run, `f` corrupt parties record the square messages honest parties send them. The
-///    messages must look uniform: about half are quadratic non-residues. Without the square mask
-///    every one of them is a square (and `2f + 1` such values plus `f` shares give the key bits).
-/// 2. With every seed known to the test, each honest square message differs from the bare `x_i^2`
-///    by the share of a zero-secret degree-`2f` mask, and each honest check opening differs from the
-///    unblinded combination by a blind that lies on a polynomial of the right degree with a
-///    non-zero secret.
+/// 1. In a real run, `f` corrupt parties record the square messages honest parties send them. A
+///    message is `lambda_i x_i^2 + z_i`; divided by the public `lambda_i` it must look uniform:
+///    about half the values are quadratic non-residues. Without the mask `z_i` every one of them is
+///    a square (and `2f + 1` such values plus `f` shares give the key bits).
+/// 2. With every seed known to the test, the masks of a collector's basis are non-zero, sum to
+///    zero (so the collector's sum is `x(0)^2`), and differ between collectors; each honest check
+///    opening differs from the unblinded combination by a blind that lies on a polynomial of the
+///    right degree with the right kind of secret.
 #[test]
 fn transcript_independence_and_unmasked_mutants_caught() {
     use crate::protocol::{BLIND, Party, PublicView};
@@ -400,9 +401,11 @@ fn transcript_independence_and_unmasked_mutants_caught() {
     let mut adv = adversary(&[0, 1], |ctx, me, out| {
         if ctx.round == Round::Announce && me == 0 {
             for c in [0usize, 1] {
+                let (basis, lambda) = ctx.plan.square_basis(c);
                 for m in ctx.inboxes.get(&c).into_iter().flatten() {
                     if m.round == Round::Square && m.from > 1 {
-                        seen.extend_from_slice(&m.body);
+                        let inv = lambda[basis.iter().position(|&p| p == m.from).unwrap()].inv();
+                        seen.extend(m.body.iter().map(|&v| v * inv));
                     }
                 }
             }
@@ -428,21 +431,42 @@ fn transcript_independence_and_unmasked_mutants_caught() {
     }
     let points = crate::sharing::parties(n);
     let main = plan.types[0].rows - BLIND;
-    // Square messages to collector 0: rows m = 0, n, 2n, ...
-    let to_king0: Vec<Vec<F>> = parties.iter().map(|party| party.squares().into_iter().find(|(to, _)| *to == 0).unwrap().1).collect();
-    let rows0: Vec<usize> = (0..main).step_by(n).collect();
-    let at0 = interpolate(&points[..2 * f + 1], &[F(0)]);
-    let extend = interpolate(&points[..2 * f + 1], &points[2 * f + 1..]);
-    let mut masked = 0;
-    for (j, &m) in rows0.iter().enumerate() {
-        let mask: Vec<F> = (0..n).map(|i| to_king0[i][j] - parties[i].payload_rows(0)[m] * parties[i].payload_rows(0)[m]).collect();
-        assert_eq!(dot(&at0, &mask[..2 * f + 1]), F(0), "the mask shares zero");
-        for (c, &want) in extend.chunks_exact(2 * f + 1).zip(&mask[2 * f + 1..]) {
-            assert_eq!(dot(c, &mask[..2 * f + 1]), want, "the mask has degree 2f");
+    // Square messages to collectors 0 and 1 (rows m = k, k + n, k + 2n, ...) from their bases.
+    let secret_at0 = interpolate(&points[..f + 1], &[F(0)]);
+    let mut masks_by_king = Vec::new();
+    for king in [0usize, 1] {
+        let (basis, lambda) = plan.square_basis(king);
+        assert_eq!(basis.len(), 2 * f + 1);
+        let msgs: Vec<Vec<F>> = basis.iter().map(|&i| parties[i].squares().into_iter().find(|(to, _)| *to == king).unwrap().1).collect();
+        assert!((0..n).filter(|i| !basis.contains(i)).all(|i| parties[i].squares().iter().all(|(to, _)| *to != king)), "only the basis sends");
+        let mut masks = vec![Vec::new(); basis.len()];
+        for (j, m) in (king..main).step_by(n).enumerate() {
+            let x: Vec<F> = (0..n).map(|i| parties[i].payload_rows(0)[m]).collect();
+            let x0 = dot(&secret_at0, &x[..f + 1]);
+            let mask: Vec<F> = basis.iter().enumerate().map(|(b, &i)| msgs[b][j] - lambda[b] * x[i] * x[i]).collect();
+            assert_eq!(mask.iter().fold(F(0), |a, &v| a + v), F(0), "the masks of a basis sum to zero");
+            assert_eq!(msgs.iter().fold(F(0), |a, v| a + v[j]), x0 * x0, "the collector's sum is x(0)^2");
+            for (b, &v) in mask.iter().enumerate() {
+                masks[b].push(v);
+            }
         }
-        masked += usize::from(mask.iter().filter(|&&v| v != F(0)).count() >= n - 1);
+        for (b, col) in masks.iter().enumerate() {
+            let nonzero = col.iter().filter(|&&v| v != F(0)).count();
+            assert!(nonzero + 3 >= col.len(), "member {} sends unmasked squares to collector {king}", basis[b]);
+        }
+        masks_by_king.push((basis.to_vec(), masks));
     }
-    assert!(masked >= rows0.len() - 2, "square messages are not masked: {masked}/{}", rows0.len());
+    // Member 2 is in both bases: its masks towards the two collectors are unrelated, and the mask
+    // stream of one pair differs per collector and per pair.
+    let pos = |k: usize| masks_by_king[k].0.iter().position(|&p| p == 2).unwrap();
+    assert_ne!(masks_by_king[0].1[pos(0)], masks_by_king[1].1[pos(1)]);
+    let stream = |a: usize, b: usize, king: usize| -> Vec<F> {
+        let mut next = parties[a].pair_mask(b, king);
+        (0..16).map(|_| next()).collect()
+    };
+    assert_eq!(stream(2, 3, 0), stream(3, 2, 0), "both members of a pair derive the same stream");
+    assert_ne!(stream(2, 3, 0), stream(2, 3, 1));
+    assert_ne!(stream(2, 3, 0), stream(2, 4, 0));
 
     // Check openings under an arbitrary public view.
     let view = PublicView {
@@ -883,6 +907,47 @@ fn coin_withholding_is_blamed_from_the_chain() {
     assert_eq!(out.report.attempts[0].reason, Some(AbortReason::Coin));
     assert!(out.report.excluded.contains(&6));
     assert!(out.keys[0].shares.iter().all(|s| s.index() != 6), "excluded validators hold no share");
+}
+
+/// Pairwise masks under attack. (a) A corrupt basis member shifts one square message (the same as
+/// using a wrong mask): the collector's sum is wrong, the square check fails and the replay blames
+/// exactly that member. (b) A corrupt member sends a pair seed that is not the one its program
+/// derives: the masks of that pair no longer cancel, the check fails, and the replay blames the
+/// sender of the seed, not the honest member who used what it received.
+#[test]
+fn pairwise_mask_deviations_are_blamed_on_the_deviator() {
+    use crate::protocol::PAIR_SEED;
+    let p = Params::new(7).unwrap();
+    for variant in 0..2 {
+        let corrupt = BTreeSet::from([3usize]);
+        let mut attacked = false;
+        let mut adv = adversary(&[3], |ctx, _me, mut out| {
+            if attacked {
+                return out;
+            }
+            if variant == 0 && ctx.round == Round::Square {
+                let (_, body) = out.p2p.iter_mut().find(|(to, _)| *to == 0).unwrap();
+                body[5] = body[5] + F(1);
+                attacked = true;
+            }
+            if variant == 1 && ctx.round == Round::Deal {
+                // A pair whose seed 3 chooses.
+                let to = (0..7).find(|&q| q != 3 && crate::protocol::Plan::pair_seed_sender(3, q) == 3).unwrap();
+                let (_, body) = out.p2p.iter_mut().find(|(t, _)| *t == to).unwrap();
+                let len = body.len();
+                body[len - PAIR_SEED] = body[len - PAIR_SEED] + F(1);
+                attacked = true;
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+        assert!(attacked);
+        assert_blame_sound(&out.report, &corrupt);
+        assert_eq!(out.report.attempts.len(), 2, "variant {variant}");
+        assert!(matches!(out.report.attempts[0].reason, Some(AbortReason::Check(_))));
+        assert_eq!(out.report.attempts[0].dispute.blamed, corrupt, "variant {variant}");
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    }
 }
 
 /// A corrupt recipient consistently behaves as if an honest dealer's message never arrived (it

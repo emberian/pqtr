@@ -9,6 +9,9 @@
 //!   corrupt parties' traffic arbitrarily ([`protocol::Adversary`]); blame is computed only from
 //!   signed messages and chain posts ([`protocol::resolve_dispute`]).
 //! - Every check uses coins drawn by commit-reveal after the checked values are dealt.
+//! - Square shares go only to a rotating basis of `2f + 1` members per collector and are masked by
+//!   pairwise mask streams (an additive sharing of zero over the basis, from seeds exchanged with
+//!   the deals), not by dealt degree-`2f` sharings.
 //! - Nothing aborts after `t̂` shares are posted: `t̂` is Reed–Solomon decoded from the chain.
 //! - `z` is never shared: `z = SHAKE256("pqtr/mpc/v2/z" || ek || ByteEncode12(ŝ))` at release.
 #![forbid(unsafe_code)]
@@ -122,7 +125,9 @@ impl Params {
         let com = Committee { members, degree: f, corrupt_bound };
         let types = vec![
             TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false }], rows: BLIND + main_rows },
-            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true }], rows: 2 * BLIND + main_rows },
+            // Zero-secret degree-2f sharings: only the blind of the square check and their own blind.
+            // The square shares themselves are masked by pairwise mask streams, not by dealt sharings.
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true }], rows: 2 * BLIND },
         ];
         Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay, points)
     }

@@ -1,10 +1,11 @@
 # Dealer-free threshold ML-KEM-768: what is implemented and what it costs
 
-`crates/pqtr-mpc` generates stock FIPS 203 ML-KEM-768 keys with no dealer, among n validators of whom at most f = ⌊(n − 1)/3⌋ are corrupt, with identifiable abort. The design, the threat model, the tests and the open problems are in [reports/pqtr-mpc-fix.md](reports/pqtr-mpc-fix.md). This page is the short version.
+`crates/pqtr-mpc` generates stock FIPS 203 ML-KEM-768 keys with no dealer, among n validators of whom at most f = ⌊(n − 1)/3⌋ are corrupt, with identifiable abort. The design, the threat model, the tests and the open problems are in [reports/pqtr-mpc-fix.md](reports/pqtr-mpc-fix.md); the pairwise square masks, the restored privacy and distribution tests and the packing comparison are in [reports/pqtr-mpc-improve.md](reports/pqtr-mpc-improve.md). This page is the short version.
 
 ## What holds (model: synchronous network, ideal broadcast chain, signatures, static corruption ≤ f, random oracle)
 
 - **Exact CBD₂ keys.** Bits come from square-and-open: b = (x/√(x²) + 1)/2. s and e are sums of verified bits, and t̂ = Â∘ŝ + ê is computed locally. libcrux validates, encapsulates and decapsulates every generated key in the tests.
+- **Square shares are masked without dealing.** Only a rotating basis of 2f + 1 members sends square shares to each collector. Each share carries an additive sharing of zero over the basis, derived from pairwise seeds that travel with the deals, so the collector learns the sum x(0)² and nothing else.
 - **Active security with identifiable abort before the output.**
   - Every dealt sharing is checked for degree, and for zero secret where required. The square relation y = x² is checked too.
   - Each check opens a blinded random linear combination over GF(3329¹¹), with challenges from a commit-reveal coin drawn after the checked values. A check is missed with probability ≤ 3329⁻¹¹ per check.
@@ -18,12 +19,14 @@
 
 | n | f | B per validator per key | of which chain | release B per vote |
 |---:|---:|---:|---:|---:|
-| 16 | 5 | 38,249 | 1,849 | 1,152 |
-| 100 | 33 | 38,553 | 1,361 | 1,152 |
+| 16 | 5 | 22,072 (21,562 in a batch of 8) | 1,849 | 1,152 |
+| 100 | 33 | 23,320 (21,475 in a batch of 8) | 1,361 | 1,152 |
+
+Before the pairwise masks (commit `7f1dcab`): 38,249 and 38,553.
 
 Raw output is in [MPC_BENCH.txt](MPC_BENCH.txt); reproduce with `cargo run --release -p pqtr-mpc --example mpc_bench`.
-- Cost per validator is flat in n (n/(n−f) ≈ 1.5).
-- One dispute plus its re-run costs about 4× an honest run.
+- Cost per validator is flat in n (n/(n−f) ≈ 1.5), plus 33 B per other validator per session for the pairwise seeds (1.6 kB at n = 100, shared by all keys of the batch).
+- One dispute plus its re-run costs about 4× an honest run (88 kB per validator at n = 31, 102 kB at n = 100).
 - n = 2000 was not run: the single-process simulation is O(n³) per key.
 
 ## What is not implemented

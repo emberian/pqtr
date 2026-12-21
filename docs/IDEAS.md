@@ -68,3 +68,12 @@ Opening Merkle-committed `[p_{pi}]_i` leaves after a failed `Comb` to isolate wh
 
 ### 7. Why `q == 1 (mod 4096)` turns `O(n * t)` multi-party dealing into `O(N log N)` radix-2 FFT
 Choosing NTT primes `q == 1 (mod 4096)` (`4096 = 8 * 512`) preserves the `512`-th root `psi` for `Z_q[X]/(X^256 + 1)` while supplying exact `256`-th and `2048`-th roots of unity in `F_q^*`. Assigning validator evaluation points `alpha_i = omega^i` (`1 <= i <= n < N_fft`) turns degree-`(t - 1)` Shamir evaluation across all `n = 2000` validators from `2000 * 1334 = 2.67M` modular multiplications per scalar into a single `2048`-point FFT (`11,264` multiplications — **`237x` faster**).
+
+## 2026-12-21: pqtr-mpc improve lane (pairwise masks; packing comparison)
+
+1. **Pair seeds can ride in the deal.** Pairwise zero masks need no epoch key agreement and no per-session subkey tree: the chooser of each pair puts a fresh 257-bit seed in its deal of the same session. The dispute replay then covers the masks with no new rule, and a dispute exposes only the discarded session's seeds. Cost 33 B per pair per session.
+2. **A mutation with no failing test can mean a redundant mechanism.** Removing the session from the mask-stream label changed nothing, because the seed was already per session. The label input was deleted, not tested harder.
+3. **Per-message signatures may be unnecessary.** If each party posts a Merkle root of its round's outgoing messages on the chain, a recipient's unprovable claim about a message is a disputed pair, which the protocol already resolves. Signatures are then needed on chain posts only (n per round).
+4. **Packing at privacy f and n = 3f + 1 has three costs that do not depend on the layout:** a square check with no opening above degree 2f, a masked and committed public-key opening, and per-share release anchors. Packing at degree f (privacy f − w + 1) needs none of them. This is the real trade behind "packing spends the slack n − 3t".
+5. **The first NTT layers are local on per-key packed shares.** With slot = low index bits, the layers with butterfly distance ≥ w combine whole sharings with one public scalar. Only the last layers, which mix slots inside one sharing, need a dealt linear-map pair.
+6. **Release anchors make share evidence self-contained.** A signed vote that fails its own anchor is the evidence; no witness set and no decoding radius are involved.
