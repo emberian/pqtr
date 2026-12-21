@@ -1,15 +1,16 @@
-//! Unbiasable randomness beacon chaining for ML-KEM matrix seeds `rho`.
+//! Randomness beacon chaining for ML-KEM matrix seeds `rho`.
 //!
-//! Bootstrap options:
-//! 1. Commit-reveal with an explicit withholding-attribution list (`slashed_withholders`).
-//! 2. Sequential iterated SHA3-256 delay proof (`VdfProof`) over finalized chain randomness.
+//! Bootstrap options (both biasable to a limited degree; neither is a VDF):
+//! 1. Commit-reveal with a withholding list (`slashed_withholders`). Up to `f` committers may withhold
+//!    their reveal and the output still finalises with `n - f` reveals, so a coalition of `f` can
+//!    choose among up to `2^f` outputs at the price of being slashed. Slashing deters; it does not
+//!    prevent the bias.
+//! 2. An iterated SHA3-256 delay over finalized chain randomness (`IteratedHashDelay`). Verification
+//!    recomputes every step; it is a sequential delay, not a verifiable delay function.
 //!
-//! Steady-state chaining:
-//! Each finalized slot's released decapsulation key `dk` is validated via `KeyValid`
-//! (`s, e in [-2, 2]^768` against `ek`) and mapped to a `BeaconValue` by hashing
-//! `(slot, ek, dkPKE = ByteEncode12(ŝ))`. Hashing `dkPKE` (rather than the unbound
-//! implicit-rejection bytes `z`) binds the beacon uniquely to `ek` (second-witness
-//! probability 5^1536 / 3329^768 < 2^-5423), preventing post-keygen `z`-grinding bias.
+//! Steady-state chaining hashes `(slot, ek, dkPKE = ByteEncode12(ŝ))` of a released, `KeyValid`-checked
+//! key. `ek` determines `ŝ` uniquely, and `z` is derived from `(ek, ŝ)`, so nothing chosen at release
+//! changes the beacon. Which outcome's key is released is still decided by consensus.
 use crate::release::{ReleaseError, validate_dk_against_ek};
 use pqtr_core::{Hash, Slot, sha3_256};
 use subtle::ConstantTimeEq;
@@ -22,7 +23,7 @@ pub enum BeaconError {
     InvalidRosterSize,
     InsufficientCommits { got: usize, need: usize },
     InsufficientReveals { got: usize, need: usize },
-    InvalidVdfProof,
+    InvalidDelay,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,14 +112,14 @@ impl CommitRevealBootstrap {
     }
 }
 
-/// Sequential iterated-hash delay proof for zero-withholding beacon bootstrap.
+/// Sequential iterated-hash delay for beacon bootstrap (verification recomputes all steps).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VdfProof {
+pub struct IteratedHashDelay {
     pub steps: u64,
     pub output: [u8; 32],
 }
 
-impl VdfProof {
+impl IteratedHashDelay {
     pub fn evaluate(chain_id: u64, epoch: u64, input_seed: &[u8; 32], steps: u64) -> Self {
         let cid = chain_id.to_le_bytes();
         let ep = epoch.to_le_bytes();
@@ -140,11 +141,11 @@ impl VdfProof {
         required_steps: u64,
     ) -> Result<BeaconValue, BeaconError> {
         if self.steps != required_steps {
-            return Err(BeaconError::InvalidVdfProof);
+            return Err(BeaconError::InvalidDelay);
         }
         let expected = Self::evaluate(chain_id, epoch, input_seed, required_steps);
         if !bool::from(expected.output.ct_eq(&self.output)) {
-            return Err(BeaconError::InvalidVdfProof);
+            return Err(BeaconError::InvalidDelay);
         }
         Ok(BeaconValue(sha3_256(&[
             b"pqtr/mpc/v1/beacon-vdf-out",
@@ -162,12 +163,7 @@ pub fn derive_rho(beacon: BeaconValue, slot: Slot) -> [u8; 32] {
     sha3_256(&[b"pqtr/mpc/v1/slot-rho", &beacon.0, &encoded_slot])
 }
 
-/// Expose a reconstructed and `KeyValid`-checked decapsulation key as a fresh
-/// unbiasable `BeaconValue`.
-///
-/// Crucially hashes `(slot, ek, dk[..1152])` (`dkPKE = ByteEncode12(ŝ)`), NOT `dk[2368..2400]` (`z`),
-/// because `ek = (t̂, rho)` uniquely determines `(s, e) in [-2, 2]^1536` and hence `ŝ`,
-/// whereas `z` is unconstrained by `ek` unless an auxiliary `ZTag` is verified.
+/// Beacon value from a released key that passes full `KeyValid` (including the derived `z`).
 pub fn beacon_from_released_key(
     slot: Slot,
     ek: &[u8; 1184],

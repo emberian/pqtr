@@ -1,10 +1,11 @@
 //! Vote-carried threshold release wire format, post-quantum validator signatures
-//! (WOTS+ over SHA3-256 under per-validator Keccak Merkle epoch trees), grief-repellent
+//! (WOTS+ over SHA3-256 under per-validator Keccak Merkle epoch trees), invalid-share
 //! slashable fraud & fork-equivocation evidence, and an end-to-end BFT round harness
 //! interoperating with stock `libcrux-ml-kem` and `pqtr_core::body`.
 use crate::{
     Params,
-    active::AbortReport,
+    GenError,
+    protocol::Adversary,
     beacon::{BeaconValue, beacon_from_released_key},
     field::F,
     pool::{KeyPool, PoolPublicEntry},
@@ -40,11 +41,14 @@ fn wots_nibbles(msg_digest: &Hash) -> [u8; WOTS_CHAINS] {
     out
 }
 
-fn wots_chain(pub_seed: &Hash, chain_idx: u8, start_step: u8, steps: u8, mut cur: Hash) -> Hash {
+/// One WOTS+ chain step. The tweak binds the one-time key index, chain index and step (an address,
+/// as in SPHINCS+ ADRS) so that hash targets differ across leaves.
+fn wots_chain(pub_seed: &Hash, ots_index: u32, chain_idx: u8, start_step: u8, steps: u8, mut cur: Hash) -> Hash {
     for s in start_step..(start_step + steps) {
         cur = sha3_256(&[
-            b"pqtr/mpc/v1/wots-step",
+            b"pqtr/mpc/v2/wots-step",
             pub_seed,
+            &ots_index.to_le_bytes(),
             &[chain_idx, s],
             &cur,
         ]);
@@ -127,7 +131,7 @@ impl EpochSignature {
         let mut ends = [[0u8; 32]; WOTS_CHAINS];
         for j in 0..WOTS_CHAINS {
             let d = nibbles[j];
-            ends[j] = wots_chain(&pk.pub_seed, j as u8, d, WOTS_MAX_STEP - d, self.chains[j]);
+            ends[j] = wots_chain(&pk.pub_seed, self.ots_index, j as u8, d, WOTS_MAX_STEP - d, self.chains[j]);
         }
         let leaf_h = wots_pk_leaf(&pk.pub_seed, self.ots_index, &ends);
         // `Path::verify` checks Merkle path structure; guard final root check in constant time too.
@@ -164,7 +168,7 @@ impl ValidatorSigner {
                     &ots_idx.to_le_bytes(),
                     &[j as u8],
                 ]));
-                *dst_end = wots_chain(&pub_seed, j as u8, 0, WOTS_MAX_STEP, *sk_j);
+                *dst_end = wots_chain(&pub_seed, ots_idx, j as u8, 0, WOTS_MAX_STEP, *sk_j);
             }
             leaves.push(wots_pk_leaf(&pub_seed, ots_idx, &ends));
         }
@@ -206,7 +210,7 @@ impl ValidatorSigner {
                 &ots_index.to_le_bytes(),
                 &[j as u8],
             ]));
-            chains.push(wots_chain(&self.pub_seed, j as u8, 0, d, *sk_j));
+            chains.push(wots_chain(&self.pub_seed, ots_index, j as u8, 0, d, *sk_j));
         }
         let auth_path = self.tree.path(ots_index)?;
         Some(EpochSignature {
@@ -621,15 +625,16 @@ impl ForkEquivocationEvidence {
     }
 }
 
-/// Grief-repellent slashable fraud proof that `accused_vote` carried an invalid Shamir share
-/// for an authenticated pool entry `(slot, ek, z_tag)` under `pool_root`.
+/// Slashable proof that `accused_vote` carried a share inconsistent with the released key of an
+/// authenticated pool entry `(slot, ek)` under `pool_root`.
 ///
-/// Requires `witness_votes.len() >= max(D + 1, 2f)` distinct validly signed votes on the same
-/// `(slot, finalized_block_hash)` that all lie on one degree-`<= D` sharing passing `KeyValid`
-/// (and `ZTag::verify` when `z_tag` is present). Because two distinct degree-`D` polynomials
-/// sharing all `w` secret slots agree at at most `D - w = f - 1` honest points, a coalition of
-/// `f` Byzantine validators can sign at most `(f - 1) + f = 2f - 1 < 2f` votes on a fake
-/// polynomial—making it mathematically impossible to frame an honest validator!
+/// Requires `params.evidence_min_witnesses()` (= `2f`) distinct validly signed votes on the same
+/// `(slot, finalized_block_hash)` that lie on one degree-`f` sharing passing `KeyValid`. Every row of a
+/// release share has exactly one slot (the secret at 0) and `KeyValid` binds it, because `ek`
+/// determines `ŝ`. Among `2f` witnesses at least `f` are honest; `f` honest points plus the bound slot
+/// are `f + 1` points of a degree-`f` polynomial, so the witness polynomial is the true one and an
+/// honest accused share always matches it. (The previous packed version left padding slots unbound,
+/// which let `f` validators frame honest ones; there are no padding slots here.)
 #[derive(Clone, Debug)]
 pub struct InvalidShareEvidence {
     pub pool_entry: PoolPublicEntry,
@@ -646,8 +651,7 @@ impl InvalidShareEvidence {
         pool_root: &Hash,
         roster: &ValidatorRoster,
     ) -> Option<usize> {
-        let min_witnesses = (params.d + 1).max(2 * params.f);
-        if self.witness_votes.len() < min_witnesses {
+        if self.witness_votes.len() < params.evidence_min_witnesses() {
             return None;
         }
         if !KeyPool::verify_inclusion(pool_root, self.pool_count, &self.pool_entry, &self.entry_path)
@@ -690,9 +694,9 @@ impl InvalidShareEvidence {
         }
 
         // All `witness_shares` must lie on ONE clean degree-`<= D` sharing (`bad_validators.is_empty()`),
-        // and its reconstructed `dk` must pass `KeyValid` (+ `ZTag::verify` if present)!
+        // and its reconstructed `dk` must pass `KeyValid`.
         let rep = params
-            .release_attributed(&self.pool_entry.ek, self.pool_entry.z_tag.as_ref(), &witness_shares)
+            .release_attributed(&self.pool_entry.ek, &witness_shares)
             .ok()?;
         if !rep.bad_validators.is_empty() {
             return None;
@@ -701,16 +705,10 @@ impl InvalidShareEvidence {
             return None;
         }
 
-        // Interpolate the unique degree-`D` witness polynomial at `α_{accused}`!
-        // If `z_tag` is None, check only the `s_blocks = params.outputs()` `dkPKE` rows
-        // (which are unconditionally bound by `KeyValid`); with `z_tag`, check all rows!
-        let check_rows = if self.pool_entry.z_tag.is_some() {
-            params.outputs() + params.z_blocks()
-        } else {
-            params.outputs()
-        };
+        // Interpolate the witness polynomial at the accused point and compare all 768 rows.
+        let check_rows = 768;
         let all_xs = parties(params.n);
-        let base_xs: Vec<F> = witness_shares[..params.d + 1]
+        let base_xs: Vec<F> = witness_shares[..params.degree() + 1]
             .iter()
             .map(|s| all_xs[s.index()])
             .collect();
@@ -718,7 +716,7 @@ impl InvalidShareEvidence {
 
         let mut mismatch = false;
         for r in 0..check_rows {
-            let ys: Vec<F> = witness_shares[..params.d + 1]
+            let ys: Vec<F> = witness_shares[..params.degree() + 1]
                 .iter()
                 .map(|s| s.fields()[r])
                 .collect();
@@ -841,8 +839,8 @@ impl BftHarness {
         initial_beacon: BeaconValue,
         rounds: &[u64],
         outcomes_per_round: u32,
-        opts: & crate::active::GenOptions,
-    ) -> Result<Self, AbortReport> {
+        adv: &mut dyn Adversary,
+    ) -> Result<Self, GenError> {
         let mut slot_list = Vec::with_capacity(rounds.len() * outcomes_per_round as usize);
         for &round in rounds {
             for outcome in 0..outcomes_per_round {
@@ -854,7 +852,7 @@ impl BftHarness {
                 });
             }
         }
-        let pool = KeyPool::generate(params, initial_beacon, &slot_list, opts)?;
+        let pool = KeyPool::generate(params, initial_beacon, &slot_list, adv)?;
         let epoch_tag = sha3_256(&[
             b"pqtr/mpc/v1/harness-epoch",
             &chain_id.to_le_bytes(),
@@ -898,7 +896,7 @@ impl BftHarness {
     /// - erases sibling outcomes of `round` so they stay permanently sealed,
     /// - collects wire-encoded `SignedReleaseVote`s from `participating_validators`
     ///   (injecting optional `corrupt_share_senders` who shift their share by `+delta`),
-    /// - decodes & verifies signatures, runs unique RS or Guruswami-Sudan list decoding,
+    /// - decodes & verifies signatures, runs unique Reed-Solomon decoding,
     /// - produces & verifies `InvalidShareEvidence` for every corrupt share sender, and
     /// - updates `self.latest_beacon` from the released `dk`!
     pub fn finalize_outcome(
@@ -945,13 +943,17 @@ impl BftHarness {
             finalized_block_hash,
             commits,
         };
-        assert!(commit_cert.verify(&self.roster, params.n));
+        if !commit_cert.verify(&self.roster, params.n) {
+            return Err(ReleaseError::Insufficient);
+        }
 
         // Step 2 (Height `h + 1 = round + 1` vote extension): Only AFTER verifying `commit_cert`
         // do validators emit wire-encoded `SignedReleaseVote`s!
         let mut wire_packets = Vec::with_capacity(participating_validators.len());
         for &v_idx in participating_validators {
-            let mut sh = raw_shares[v_idx].clone();
+            let Some(mut sh) = raw_shares.iter().find(|s| s.index() == v_idx).cloned() else {
+                continue; // excluded during generation: holds no share
+            };
             if let Some(&delta) = corrupt_map.get(&v_idx) {
                 for x in sh.data.iter_mut() {
                     *x = *x + delta;
@@ -981,21 +983,17 @@ impl BftHarness {
             verified_shares.push(sh);
         }
 
-        // `release_attributed` tries unique multi-block Reed-Solomon decoding first and
-        // automatically falls through to Guruswami-Sudan list decoding when `ZTag` is present!
-        let ReleaseReport { dk, bad_validators } =
-            params.release_attributed(&pool_entry.ek, pool_entry.z_tag.as_ref(), &verified_shares)?;
+        let ReleaseReport { dk, bad_validators } = params.release_attributed(&pool_entry.ek, &verified_shares)?;
 
-        // Construct and self-verify grief-repellent `InvalidShareEvidence` for every bad validator
-        // whenever `>= max(d + 1, 2f)` clean witnesses participated!
+        // Build `InvalidShareEvidence` for every bad validator when enough clean witnesses voted.
+        // Evidence is included only if it verifies; nothing in the release path asserts.
         let clean_witnesses: Vec<SignedReleaseVote> = verified_votes
             .iter()
             .filter(|v| !bad_validators.contains(&(v.validator as usize)))
             .cloned()
             .collect();
-        let min_witnesses = (params.d + 1).max(2 * params.f);
         let mut fraud_proofs = Vec::new();
-        if clean_witnesses.len() >= min_witnesses {
+        if clean_witnesses.len() >= params.evidence_min_witnesses() {
             for &bad_idx in &bad_validators {
                 if let Some(accused_vote) = verified_votes
                     .iter()
@@ -1009,11 +1007,9 @@ impl BftHarness {
                         accused_vote,
                         witness_votes: clean_witnesses.clone(),
                     };
-                    assert_eq!(
-                        evidence.verify(params, &self.pool.root(), &self.roster),
-                        Some(bad_idx)
-                    );
-                    fraud_proofs.push(evidence);
+                    if evidence.verify(params, &self.pool.root(), &self.roster) == Some(bad_idx) {
+                        fraud_proofs.push(evidence);
+                    }
                 }
             }
         }
@@ -1170,7 +1166,7 @@ impl BftHarness {
         let dk_branch_a = if shares_a.len() >= params.threshold() {
             Some(
                 params
-                    .release_attributed(&entry_a.ek, entry_a.z_tag.as_ref(), &shares_a)?
+                    .release_attributed(&entry_a.ek, &shares_a)?
                     .dk,
             )
         } else {
@@ -1179,7 +1175,7 @@ impl BftHarness {
         let dk_branch_b = if shares_b.len() >= params.threshold() {
             Some(
                 params
-                    .release_attributed(&entry_b.ek, entry_b.z_tag.as_ref(), &shares_b)?
+                    .release_attributed(&entry_b.ek, &shares_b)?
                     .dk,
             )
         } else {

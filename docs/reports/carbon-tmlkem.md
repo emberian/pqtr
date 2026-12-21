@@ -1,5 +1,8 @@
 # carbon-tmlkem: actively secure dealer-free threshold ML-KEM-768 release
 
+> **Correction (2026-12-21).** A cold audit found this version was not actively secure: challenges were public constants, transpose/transform pairs and deal degrees were unchecked, padding slots were unbound, identification read the fault list, and aborts could follow the opening of t̂. The claims below ("complete active security", "< 2^-128.7 soundness", grief-repellent evidence, unbiasable beacon, the traffic figures) do not hold for this code. The rewrite and its limits are in [pqtr-mpc-fix.md](pqtr-mpc-fix.md).
+
+
 2026-12-21. Scope: `crates/pqtr-mpc`, `docs/MPC_BENCH.md`, `docs/MPC_BENCH.txt`, and `docs/IDEAS.md` (`pqtr-core` unchanged). Every claim is tagged `[READ source §]`, `[RAN command -> result]`, or `[INFERRED]`.
 
 ## Summary

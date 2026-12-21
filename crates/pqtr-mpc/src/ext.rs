@@ -1,7 +1,7 @@
 //! Degree-11 extension field K = GF(3329^11) = GF(3329)[X] / (X^11 + X + 10).
 //!
-//! |K| = 3329^11 > 2^128.72, providing > 128-bit statistical soundness for
-//! Schwartz-Zippel multiplication, degree, transpose, and public-key checks.
+//! |K| = 3329^11 ≈ 2^128.71. A random linear check with one fresh challenge per checked row misses
+//! a nonzero error with probability 1/|K|; see `docs/reports/pqtr-mpc-fix.md` for the overall bound.
 //! All arithmetic and Itoh-Tsujii Frobenius inversion are constant-time.
 use crate::field::{F, Q};
 use sha3::{
@@ -295,20 +295,14 @@ impl Mul for Ext {
 pub fn dot_ext(a: &[Ext], b: &[Ext]) -> Ext {
     debug_assert_eq!(a.len(), b.len());
     let mut acc = [0u64; 2 * EXT_DEG - 1];
-    for (chunk_a, chunk_b) in a.chunks(1024).zip(b.chunks(1024)) {
-        let mut local = [0u32; 2 * EXT_DEG - 1];
-        for (x, y) in chunk_a.iter().zip(chunk_b) {
-            // Bound per pair per limb: 11 * 3328^2 = 1.218e8; 32 pairs < 3.9e9 < 2^32.
-            for (sub_x, sub_y) in std::iter::once((x, y)) {
-                for i in 0..EXT_DEG {
-                    let xi = sub_x.0[i].0 as u32;
-                    for j in 0..EXT_DEG {
-                        acc[i + j] += (xi * (sub_y.0[j].0 as u32)) as u64;
-                    }
-                }
+    for (x, y) in a.iter().zip(b) {
+        // Per pair per limb at most 11 * 3328^2 < 2^27; u64 accumulators never overflow here.
+        for i in 0..EXT_DEG {
+            let xi = x.0[i].0 as u64;
+            for j in 0..EXT_DEG {
+                acc[i + j] += xi * (y.0[j].0 as u64);
             }
         }
-        let _ = &mut local;
     }
     let mut c = [F(0); 2 * EXT_DEG - 1];
     for (dst, &s) in c.iter_mut().zip(&acc) {

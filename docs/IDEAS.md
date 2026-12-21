@@ -2,6 +2,8 @@
 
 ## 2026-12-21 — carbon-tmlkem
 
+> **Correction (2026-12-21, pqtr-mpc-fix).** §1's ZTag fix and §4's evidence bound were wrong for packed sharing: padding slots are unbound, so f validators could frame honest ones even with ZTag. The rewrite derives z = H(ek, ŝ) (never shared), drops packing for now, and restates the evidence bound on bound slots. See reports/pqtr-mpc-fix.md.
+
 ### 1. Rushing `z`-forgery breaks `z`-oblivious list decoding AND hijacks unique RS decoding
 In stock FIPS 203 ML-KEM-768, the 1,184-byte encapsulation key `ek = ByteEncode_12(t̂) || ρ` commits almost uniquely to `(s, e) in [-2, 2]^1536` (the fraction of `ŝ in R_q^3` whose induced `e = NTT^-1(t̂ - Â ŝ)` lands in `[-2, 2]^768` is `(5 / 3329)^768 < 2^-6580`, so union-bounding over all `5^768` short `s` leaves `< 5^1536 / 3329^768 < 2^-5423` chance of a second valid `dkPKE`). However, `ek` is **completely independent** of the 32-byte implicit-rejection seed `z = dk[2368..2400]`.
 

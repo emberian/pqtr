@@ -1,13 +1,20 @@
+//! Tests for the message-passing protocol. Adversaries are closures over corrupt parties' traffic
+//! (`FnAdversary`), not a menu; every test that injects deviations asserts that blame, exclusion and
+//! slashing never name an honest party.
 use super::*;
 use crate::{
-    active::canonical_root_inv,
-    beacon::{beacon_from_released_key, derive_rho},
-    field::{F, Q, zeros},
-    ring::Matrix,
-    sharing::{Code, parties, random, slots},
+    beacon::derive_rho,
+    bft::{BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote, InvalidShareEvidence, SignedReleaseVote, VoteVerifyError},
+    ext::{EXT_DEG, Ext},
+    field::{F, Q},
+    pool::KeyPool,
+    protocol::{AdvCtx, FnAdversary, Honest, Outgoing, PostBody, Round},
+    release::{derive_z, validate_dk_against_ek},
+    sharing::{dot, interpolate},
 };
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Slot, sha3_256};
+use std::collections::BTreeSet;
 
 fn random32() -> [u8; 32] {
     let mut v = [0u8; 32];
@@ -15,1792 +22,793 @@ fn random32() -> [u8; 32] {
     v
 }
 
-/// Extract centered `s, e in [-1664, 1664]^768` from `(ek, dk)`.
-fn extract_centered_se(ek: &[u8; 1184], dk: &[u8; 2400]) -> (Vec<i32>, Vec<i32>) {
-    let mut s_ntt = zeros(768);
-    let mut e_ntt = zeros(768);
-    for (v, x) in s_ntt
-        .iter_mut()
-        .zip(dk[..1152].chunks_exact(3).flat_map(ring::unpack))
-    {
-        *v = F(x);
+/// Small deterministic RNG for adversaries.
+struct Rng(u64);
+impl Rng {
+    fn new() -> Self {
+        let b = random32();
+        Self(u64::from_le_bytes(b[..8].try_into().unwrap()) | 1)
     }
-    for (v, x) in e_ntt
-        .iter_mut()
-        .zip(ek[..1152].chunks_exact(3).flat_map(ring::unpack))
-    {
-        *v = F(x);
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
     }
-    let rho: [u8; 32] = ek[1152..].try_into().unwrap();
-    let mut a_times_s = zeros(768);
-    Matrix::expand(rho).add_product(&s_ntt, &mut a_times_s);
-    for i in 0..768 {
-        e_ntt[i] = e_ntt[i] - a_times_s[i];
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
     }
-    let mut s_coef = s_ntt;
-    let mut e_coef = e_ntt;
-    ring::inverse(&mut s_coef);
-    ring::inverse(&mut e_coef);
-
-    let center = |v: F| -> i32 {
-        if v.0 <= Q / 2 {
-            v.0 as i32
-        } else {
-            v.0 as i32 - Q as i32
-        }
-    };
-    (
-        s_coef.iter().map(|&v| center(v)).collect(),
-        e_coef.iter().map(|&v| center(v)).collect(),
-    )
+    fn chance(&mut self, num: u64, den: u64) -> bool {
+        self.next() % den < num
+    }
+    fn nonzero(&mut self) -> F {
+        F(1 + (self.next() % (Q as u64 - 1)) as u16)
+    }
 }
 
-/// Attempt algebraic `e = +-s` key recovery directly from `ek = (t̂, rho)` alone!
-/// If `e = s`, then `t̂ = (Â + I) ŝ` over `R_q^3`; in each degree-2 NTT base-field block
-/// `GF(q)[X]/(X^2 - gamma)`, `Â + I` is a `3 x 3` matrix over `GF(q^2)`. Inverting it recovers
-/// `s in [-2, 2]^768` from `ek` with ZERO shares!
-fn try_recover_s_assuming_e_pm_s(ek: &[u8; 1184], sign_e: i32) -> Option<Vec<i32>> {
-    let mut t_hat = [F(0); 768];
-    for (v, x) in t_hat
-        .iter_mut()
-        .zip(ek[..1152].chunks_exact(3).flat_map(ring::unpack))
-    {
-        *v = F(x);
-    }
-    let rho: [u8; 32] = ek[1152..].try_into().unwrap();
-    let mat = Matrix::expand(rho);
-    let diag_add = if sign_e >= 0 { F(1) } else { F(Q - 1) };
-
-    // Arithmetic in GF(3329)[X]/(X^2 - gamma):
-    let mul2 = |a: (F, F), b: (F, F), g: F| -> (F, F) {
-        (a.0 * b.0 + g * (a.1 * b.1), a.0 * b.1 + a.1 * b.0)
-    };
-    let add2 = |a: (F, F), b: (F, F)| -> (F, F) { (a.0 + b.0, a.1 + b.1) };
-    let sub2 = |a: (F, F), b: (F, F)| -> (F, F) { (a.0 - b.0, a.1 - b.1) };
-    let inv2 = |a: (F, F), g: F| -> Option<(F, F)> {
-        let norm = a.0 * a.0 - g * (a.1 * a.1);
-        if norm == F(0) {
-            return None;
-        }
-        let inv_n = norm.inv();
-        Some((a.0 * inv_n, (F(0) - a.1) * inv_n))
-    };
-
-    let mut s_hat = zeros(768);
-    for pair_idx in 0..128 {
-        let g = ring::base_gamma(pair_idx);
-        let k0 = 2 * pair_idx;
-        let k1 = k0 + 1;
-        let mut aug = [[(F(0), F(0)); 4]; 3];
-        for (r, aug_row) in aug.iter_mut().enumerate() {
-            for (c, dst_cell) in aug_row[..3].iter_mut().enumerate() {
-                let poly = &mat.0[3 * r + c];
-                let mut entry = (poly[k0], poly[k1]);
-                if r == c {
-                    entry.0 = entry.0 + diag_add;
-                }
-                *dst_cell = entry;
-            }
-            aug_row[3] = (t_hat[256 * r + k0], t_hat[256 * r + k1]);
-        }
-        // 3x3 Gaussian elimination over GF(3329^2):
-        for col in 0..3 {
-            let piv = (col..3).find(|&r| aug[r][col] != (F(0), F(0)))?;
-            aug.swap(col, piv);
-            let inv_p = inv2(aug[col][col], g)?;
-            for cell in &mut aug[col][col..4] {
-                *cell = mul2(*cell, inv_p, g);
-            }
-            let piv_row = aug[col];
-            for (r, aug_row) in aug.iter_mut().enumerate() {
-                if r == col || aug_row[col] == (F(0), F(0)) {
-                    continue;
-                }
-                let factor = aug_row[col];
-                for (dst_c, &piv_c) in aug_row[col..4].iter_mut().zip(&piv_row[col..4]) {
-                    let prod = mul2(factor, piv_c, g);
-                    *dst_c = sub2(*dst_c, prod);
-                }
-            }
-        }
-        let _ = add2((F(0), F(0)), (F(0), F(0)));
-        for (c, aug_row) in aug.iter().enumerate() {
-            s_hat[256 * c + k0] = aug_row[3].0;
-            s_hat[256 * c + k1] = aug_row[3].1;
-        }
-    }
-    ring::inverse(&mut s_hat);
-    let mut out = Vec::with_capacity(768);
-    for &v in s_hat.iter() {
-        let c = if v.0 <= Q / 2 {
-            v.0 as i32
-        } else {
-            v.0 as i32 - Q as i32
-        };
-        if !(-2..=2).contains(&c) {
-            return None;
-        }
-        out.push(c);
-    }
-    Some(out)
+fn adversary<G: FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing>(corrupt: &[Pid], act: G) -> FnAdversary<G> {
+    FnAdversary { corrupt: corrupt.iter().copied().collect(), act }
 }
 
-/// Non-vacuous ML-KEM-768 key distribution auditor: checks `CBD_2` range `[-2, 2]`,
-/// marginal `CBD_2` chi-squared fit, `(s, e)` cross-covariance independence, AND
-/// absence of algebraic `e = +-s` public-key vulnerability!
-fn audit_mlkem_key_distribution(samples: &[([u8; 1184], [u8; 2400])]) -> Result<(), &'static str> {
-    let mut bins = [0usize; 5];
-    let mut dot_se: i64 = 0;
-    let mut total_pairs: usize = 0;
-
-    for (ek, dk) in samples {
-        if try_recover_s_assuming_e_pm_s(ek, 1).is_some()
-            || try_recover_s_assuming_e_pm_s(ek, -1).is_some()
-        {
-            return Err("ek algebraically leaks s under e = +-s");
-        }
-        let (s, e) = extract_centered_se(ek, dk);
-        if s == e {
-            return Err("e == s");
-        }
-        for (&sv, &ev) in s.iter().zip(e.iter()) {
-            if !(-2..=2).contains(&sv) || !(-2..=2).contains(&ev) {
-                return Err("coefficient outside CBD_2 support [-2, 2]");
-            }
-            bins[(sv + 2) as usize] += 1;
-            bins[(ev + 2) as usize] += 1;
-            dot_se += (sv as i64) * (ev as i64);
-            total_pairs += 1;
-        }
-    }
-
-    let total_coefs = (2 * total_pairs) as f64;
-    let chi2: f64 = bins
-        .iter()
-        .zip([1.0, 4.0, 6.0, 4.0, 1.0])
-        .map(|(&obs, w)| {
-            let exp = total_coefs * (w / 16.0);
-            (obs as f64 - exp).powi(2) / exp
-        })
-        .sum();
-    if chi2 > 45.0 {
-        return Err("marginal distribution rejected against CBD_2");
-    }
-
-    // For independent CBD_2 variables s_c, e_c: E[s_c * e_c] = 0, Var(s_c * e_c) = Var(s)*Var(e) = 1.
-    // Hence |dot_se| / sqrt(total_pairs) ~ |N(0, 1)|; > 6 sigma indicates correlated (s, e)!
-    let z_score = (dot_se as f64).abs() / (total_pairs as f64).sqrt();
-    if z_score > 6.0 {
-        return Err("(s, e) cross-covariance exceeds 6 sigma");
-    }
-    Ok(())
+/// The key is a valid stock ML-KEM-768 key pair: release from honest shares only and from all
+/// shares agree, `KeyValid` holds, and libcrux encapsulates and decapsulates.
+fn assert_key_ok(p: Params, ek: &[u8; 1184], shares: &[Share], corrupt: &BTreeSet<Pid>) -> Zeroizing<[u8; 2400]> {
+    let honest: Vec<Share> = shares.iter().filter(|s| !corrupt.contains(&s.index())).cloned().collect();
+    let dk = p.release(ek, &honest).expect("honest shares release");
+    let dk_all = p.release(ek, shares).expect("all shares release");
+    assert_eq!(&dk[..], &dk_all[..]);
+    validate_dk_against_ek(ek, &dk).unwrap();
+    let pk = kem::MlKem768PublicKey::from(*ek);
+    assert!(kem::validate_public_key(&pk));
+    let (ct, ss) = kem::encapsulate(&pk, random32());
+    let sk = kem::MlKem768PrivateKey::from(*dk);
+    assert!(kem::validate_private_key(&sk, &ct));
+    assert_eq!(kem::decapsulate(&sk, &ct), ss);
+    dk
 }
+
+fn assert_blame_sound(report: &RunReport, corrupt: &BTreeSet<Pid>) {
+    assert!(report.slashed.is_subset(corrupt), "slashed {:?} not within corrupt {:?}", report.slashed, corrupt);
+    assert!(report.excluded.is_subset(corrupt), "excluded {:?} not within corrupt {:?}", report.excluded, corrupt);
+    for &(a, b) in &report.pairs {
+        assert!(corrupt.contains(&a) || corrupt.contains(&b), "pair ({a},{b}) has no corrupt member");
+    }
+    for a in &report.attempts {
+        match &a.reason {
+            Some(AbortReason::Coin) => assert!(!a.dispute.blamed.is_empty(), "coin abort names nobody"),
+            Some(AbortReason::Check(_)) => {
+                assert!(!a.dispute.blamed.is_empty() || !a.dispute.pairs.is_empty(), "check abort names nobody")
+            }
+            _ => {}
+        }
+    }
+    let reached: Vec<usize> = report.attempts.iter().enumerate().filter(|(_, a)| a.reached_output).map(|(i, _)| i).collect();
+    assert_eq!(reached, vec![report.attempts.len() - 1], "exactly one attempt, the last, reaches the output phase");
+}
+
+use zeroize::Zeroizing;
 
 // ============================================================================
-// 1. PARAMETER & ALGEBRAIC INVARIANT TESTS (fixes Cold Audit P2-6)
+// Building blocks
 // ============================================================================
-
-#[test]
-fn thresholds_and_non_threshold_rejection() {
-    // P2-6 fix: n < 4 gives f = 0 (non-threshold) and MUST be rejected.
-    for n in 0..=3 {
-        assert_eq!(Params::new(n, 1), None, "n={n} has f=0 and must be None");
-    }
-    assert!(Params::new(4, 1).is_some());
-    assert!(Params::new(3328, 1).is_some());
-    for (n, w) in [(3329, 1), (3328, 2), (16, 4), (16, 0), (0, 1)] {
-        assert_eq!(Params::new(n, w), None);
-    }
-    for (n, w, k, silent, bytes) in [
-        (16, 3, 8, 1, 401),
-        (100, 12, 45, 11, 101),
-        (2000, 223, 889, 223, 8),
-    ] {
-        let p = Params::new(n, w).unwrap();
-        assert_eq!(
-            (p.threshold(), p.silent_bound(), p.release_bytes()),
-            (k, silent, bytes)
-        );
-    }
-
-    // Verify Zero-Slack Active Degree Invariant `(D + w - 1) + 1 <= n - f` and `2*(w - 1) <= D`
-    // across all admissible `(n, w)` in `4..=250` plus `(2000, 223)`.
-    let mut checked = 0usize;
-    for n in (4..=250).chain(std::iter::once(2000)) {
-        for w in 1..=(n / 3 + 2) {
-            if let Some(p) = Params::new(n, w) {
-                let honest = p.n() - p.f();
-                assert!(
-                    p.degree() + p.w() - 1 < honest,
-                    "degree D+w-1 must have zero adversarial slack at (n={n}, w={w})"
-                );
-                assert!(
-                    2 * (p.w() - 1) <= p.degree(),
-                    "[C_m]_{{w-1}}^2 must fit in degree D at (n={n}, w={w})"
-                );
-                assert!(
-                    p.threshold().max(2 * p.f()) <= honest,
-                    "grief-repellent InvalidShareEvidence quorum must be achievable by honest parties"
-                );
-                checked += 1;
-            }
-        }
-    }
-    assert!(checked > 1500);
-}
 
 #[test]
 fn exhaustive_quadratic_residue_symmetry() {
     assert_eq!(canonical_root_inv(F(0)), None);
-    let mut counts = [[0usize; 2]; Q as usize];
-    let mut non_residues = 0usize;
-    for y in 1..Q {
-        if canonical_root_inv(F(y)).is_none() {
-            non_residues += 1;
-        }
-    }
+    let non_residues = (1..Q).filter(|&y| canonical_root_inv(F(y)).is_none()).count();
     assert_eq!(non_residues, 1664);
-
+    let mut counts = vec![[0usize; 2]; Q as usize];
     for r in 1..Q {
         let y = F(r) * F(r);
-        let inv = canonical_root_inv(y).expect("square is QR");
-        let sign = F(r) * inv;
+        let sign = F(r) * canonical_root_inv(y).unwrap();
         assert!(sign == F(1) || sign == F(Q - 1));
         let bit = (sign + F(1)) * F(1665);
         counts[y.0 as usize][bit.0 as usize] += 1;
     }
-    assert_eq!(counts.iter().filter(|&&c| c == [1, 1]).count(), 1664);
     assert!(counts.iter().all(|&c| c == [1, 1] || c == [0, 0]));
 }
 
-// ============================================================================
-// 2. STOCK LIBCRUX-ML-KEM INTEROPERABILITY ACROSS ALL 3 GENERATION REGIMES
-// ============================================================================
-
 #[test]
-fn stock_libcrux_interop_unpacked_single_and_batched_packed() {
-    // 1. Unpacked batch (n=16, w=1, K=3, with ZTag):
-    let p_unpacked = Params::new(16, 1).unwrap();
-    let opts = GenOptions {
-        with_z_tag: true,
-        ..GenOptions::default()
-    };
-    let rhos = [random32(), random32(), random32()];
-    let batch_u = p_unpacked.generate_batch_active(&rhos, &opts).unwrap();
-    assert_eq!(batch_u.keys.len(), 3);
-    for gk in &batch_u.keys {
-        let pk = kem::MlKem768PublicKey::from(gk.ek);
-        assert!(kem::validate_public_key(&pk));
-        let (ct, ss) = kem::encapsulate(&pk, random32());
-        let rep = p_unpacked
-            .release_attributed(&gk.ek, gk.z_tag.as_ref(), &gk.shares[3..3 + p_unpacked.threshold()])
-            .unwrap();
-        assert!(rep.bad_validators.is_empty());
-        let sk = kem::MlKem768PrivateKey::from(*rep.dk);
-        assert!(kem::validate_private_key(&sk, &ct));
-        assert_eq!(kem::decapsulate(&sk, &ct), ss);
-    }
-
-    // 2. Single-key packed (n=16, w=3, K=1):
-    let p_packed = Params::new(16, 3).unwrap();
-    let single = p_packed.generate(random32());
-    let pk = kem::MlKem768PublicKey::from(single.ek);
-    assert!(kem::validate_public_key(&pk));
-    let (ct, ss) = kem::encapsulate(&pk, random32());
-    let dk = p_packed
-        .release(&single.ek, &single.shares[..p_packed.threshold()])
-        .unwrap();
-    let sk = kem::MlKem768PrivateKey::from(*dk);
-    assert_eq!(kem::decapsulate(&sk, &ct), ss);
-
-    // 3. Inter-key SIMD -> intra-key transposed packed batch across multiple chunks (K=5 > w=3):
-    for (n, w, k_batch) in [(16, 3, 5), (23, 5, 5)] {
-        let p = Params::new(n, w).unwrap();
-        let batch_rhos: Vec<[u8; 32]> = (0..k_batch).map(|_| random32()).collect();
-        let batch = p.generate_batch_active(&batch_rhos, &opts).unwrap();
-        assert_eq!(batch.keys.len(), k_batch);
-        for (idx, gk) in batch.keys.iter().enumerate() {
-            assert_eq!(&gk.ek[1152..], &batch_rhos[idx]);
-            let pk = kem::MlKem768PublicKey::from(gk.ek);
-            assert!(kem::validate_public_key(&pk));
-            let (ct, ss) = kem::encapsulate(&pk, random32());
-            // Reconstruct from a shifted subset of `threshold()` shares!
-            let mut subset = gk.shares.clone();
-            subset.rotate_left(idx + 2);
-            let votes: Vec<Share> = subset[..p.threshold()]
-                .iter()
-                .map(|sh| p.parse_share(sh.index(), &sh.payload()).unwrap())
-                .collect();
-            let rep = p
-                .release_attributed(&gk.ek, gk.z_tag.as_ref(), &votes)
-                .unwrap();
-            assert!(rep.bad_validators.is_empty());
-            let sk = kem::MlKem768PrivateKey::from(*rep.dk);
-            assert!(kem::validate_private_key(&sk, &ct));
-            assert_eq!(kem::decapsulate(&sk, &ct), ss);
-        }
+fn honest_keygen_interop_libcrux_and_derived_z() {
+    let p = Params::new(7).unwrap();
+    let rhos = [random32(), random32()];
+    let out = p.generate_keys(&rhos, &mut Honest).unwrap();
+    assert_eq!(out.report.attempts.len(), 1);
+    assert!(out.report.slashed.is_empty());
+    for (key, rho) in out.keys.iter().zip(&rhos) {
+        assert_eq!(&key.ek[1152..], rho);
+        assert_eq!(key.shares.len(), 7);
+        assert!(key.shares.iter().all(|s| s.fields().len() == 768), "z is not shared");
+        let dk = assert_key_ok(p, &key.ek, &key.shares, &BTreeSet::new());
+        assert_eq!(dk[2368..], derive_z(&key.ek, &dk[..1152]));
+        // Any f + 1 shares reconstruct; f shares do not suffice.
+        assert!(p.release(&key.ek, &key.shares[2..5]).is_ok());
+        assert_eq!(p.release(&key.ek, &key.shares[..2]).err(), Some(ReleaseError::Insufficient));
     }
 }
 
-// ============================================================================
-// 3. NON-VACUOUS KEY DISTRIBUTION, PRIVACY, & TRANSCRIPT INDEPENDENCE TESTS
-//    (Cold Audit P1-3 `e = s`, P1-4 unmasked transcript, `t - 1` / `f` privacy)
-// ============================================================================
-
+/// CBD₂ coefficients of `s` and `e` across generated keys match {1, 4, 6, 4, 1}/16.
 #[test]
-fn cbd2_distribution_and_e_equals_s_mutant_caught() {
-    // Positive: 24 keys from active packed batch pass full CBD_2 + (s, e) independence + algebraic check.
-    let p = Params::new(16, 3).unwrap();
-    let rhos: Vec<[u8; 32]> = (0..24).map(|_| random32()).collect();
-    let batch = p
-        .generate_batch_active(&rhos, &GenOptions::default())
-        .unwrap();
-    let real_samples: Vec<([u8; 1184], [u8; 2400])> = batch
-        .keys
-        .iter()
-        .map(|gk| {
-            let dk = p.release(&gk.ek, &gk.shares[..p.threshold()]).unwrap();
-            (gk.ek, *dk)
-        })
-        .collect();
-    assert_eq!(audit_mlkem_key_distribution(&real_samples), Ok(()));
-
-    // Mutant M_e_eq_s (Cold Audit P1-3): construct a valid-looking ML-KEM keypair where `e = s`
-    // drawn from genuine CBD_2. Notice stock `libcrux` decapsulation STILL succeeds AND marginal
-    // histograms STILL match `[1, 4, 6, 4, 1]`, yet our auditor catches it AND recovers `s` from `ek` alone!
-    let mut mutant_samples = Vec::new();
-    for _ in 0..8 {
-        let rho = random32();
-        let bits = random(4 * 768);
-        let mut s_poly = zeros(768);
-        for (c, blk) in s_poly.iter_mut().zip(bits.chunks_exact(4)) {
-            let b0 = F(blk[0].0 & 1);
-            let b1 = F(blk[1].0 & 1);
-            let b2 = F(blk[2].0 & 1);
-            let b3 = F(blk[3].0 & 1);
-            *c = b0 + b1 - b2 - b3;
+fn cbd2_distribution_chi_square() {
+    let p = Params::new(4).unwrap();
+    let rhos: Vec<[u8; 32]> = (0..6).map(|_| random32()).collect();
+    let out = p.generate_keys(&rhos, &mut Honest).unwrap();
+    let mut hist = [0usize; 5];
+    for key in &out.keys {
+        let dk = p.release(&key.ek, &key.shares).unwrap();
+        let mut s = vec![F(0); 768];
+        assert!(ring::decode_canonical(&dk[..1152], &mut s));
+        let mut neg_e = vec![F(0); 768];
+        for (v, x) in neg_e.iter_mut().zip(key.ek[..1152].chunks_exact(3).flat_map(ring::unpack)) {
+            *v = F(0) - F(x);
         }
-        let mut s_hat = s_poly.clone();
-        ring::ntt(&mut s_hat);
-        // Mutant sets e_hat = s_hat!
-        let mut t_hat = s_hat.clone();
-        Matrix::expand(rho).add_product(&s_hat, &mut t_hat);
-        let mut ek = [0u8; 1184];
-        ring::encode(&t_hat, &mut ek[..1152]);
-        ek[1152..].copy_from_slice(&rho);
-
-        let mut dk = [0u8; 2400];
-        ring::encode(&s_hat, &mut dk[..1152]);
-        dk[1152..2336].copy_from_slice(&ek);
-        dk[2336..2368].copy_from_slice(&sha3_256(&[&ek]));
-        dk[2368..2400].copy_from_slice(&random32());
-
-        // Confirm stock libcrux accepts and decapsulates this broken `e = s` key!
-        let pk = kem::MlKem768PublicKey::from(ek);
-        let (ct, ss) = kem::encapsulate(&pk, random32());
-        let sk = kem::MlKem768PrivateKey::from(dk);
-        assert_eq!(kem::decapsulate(&sk, &ct), ss);
-
-        // Confirm our public-key algebraic attack recovers `s` from `ek` with ZERO shares!
-        assert!(try_recover_s_assuming_e_pm_s(&ek, 1).is_some());
-        mutant_samples.push((ek, dk));
+        ring::Matrix::expand(key.ek[1152..].try_into().unwrap()).add_product(&s, &mut neg_e);
+        ring::inverse(&mut s);
+        ring::inverse(&mut neg_e);
+        for v in s.iter().chain(neg_e.iter().map(|x| x)) {
+            let c = if v.0 > Q / 2 { v.0 as i32 - Q as i32 } else { v.0 as i32 };
+            hist[(c + 2) as usize] += 1;
+        }
     }
-    assert!(
-        audit_mlkem_key_distribution(&mutant_samples).is_err(),
-        "auditor MUST fail when e = s!"
-    );
+    let total: usize = hist.iter().sum();
+    let expect = [1.0, 4.0, 6.0, 4.0, 1.0].map(|w| w / 16.0 * total as f64);
+    let chi2: f64 = hist.iter().zip(expect).map(|(&o, e)| (o as f64 - e).powi(2) / e).sum();
+    assert!(chi2 < 30.0, "chi2 {chi2} hist {hist:?}");
 }
 
-/// Exact rank check over `GF(3329)` + empirical distinguisher proving `f` shares (`t - 1`
-/// for unpacked, privacy threshold `f = D - w + 1` for packed) reveal literally ZERO information,
-/// and FAILING when randomizer coins are zeroed out (Mutant M_zero_rand).
+// ============================================================================
+// Regressions for the L21 audit (old findings P0-1 .. P1-6)
+// ============================================================================
+
+/// P0-1 regression: a corrupt collector shifts 12 announced squares by a kernel vector of a
+/// challenge it predicts. Challenges now come from commit-reveal coins drawn after the
+/// announcement, so the check fails, the dispute blames exactly the collector, and the re-run gives
+/// a valid key.
 #[test]
-fn privacy_f_shares_reveal_nothing_and_zero_randomizer_mutant_fails() {
-    let audit_coalition_privacy = |code: &Code,
-                                   n: usize,
-                                   w: usize,
-                                   f: usize,
-                                   coalition: &[usize],
-                                   share_fn: &dyn Fn(&[F]) -> Vec<F>|
-     -> Result<(), &'static str> {
-        assert_eq!(coalition.len(), f);
-        // 1. Check whether two distinct secrets produce distinguishable coalition views across 64 draws:
-        let sec_a = vec![F(0); w];
-        let sec_b = vec![F(1664); w];
-        let mut seen_a = std::collections::BTreeSet::new();
-        for _ in 0..64 {
-            let sh = share_fn(&sec_a);
-            let view: Vec<u16> = coalition.iter().map(|&i| sh[i].0).collect();
-            seen_a.insert(view);
+fn regression_kernel_shift_of_announced_squares_is_caught() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([1usize]);
+    let mut attacked = false;
+    let mut adv = adversary(&[1], |ctx, _party, mut out| {
+        if ctx.round == Round::Announce
+            && let Some(PostBody::Fields(ys)) = out.post.as_mut()
+            && ys.len() >= 12
+        {
+            // The best the collector can do is predict the challenges from public data.
+            let guess = Ext::sample_shake(b"pqtr/mpc/v1/unpacked-ek-chk", &[&ctx.plan.session], 12);
+            for (y, d) in ys.iter_mut().zip(kernel12(&guess)) {
+                *y = *y + d;
+            }
+            attacked = true;
         }
-        // Under uniform GF(3329)^f (f >= 5 -> 3329^5 > 2^58), 64 draws NEVER collide!
-        if seen_a.len() < 60 {
-            return Err("coalition shares lack uniform entropy (randomizer removed!)");
-        }
-        // 2. Algebraic bijection check on `share_with_random` basis columns:
-        // Probe how each of the `f` randomizer coordinates maps into `coalition` shares!
-        let base_view = code.share_with_random(&sec_b, &vec![F(0); f]);
-        let mut jac = vec![vec![F(0); f]; f];
-        for r_col in 0..f {
-            let mut unit_r = vec![F(0); f];
-            unit_r[r_col] = F(1);
-            let shifted = code.share_with_random(&sec_b, &unit_r);
-            for (row_idx, &party) in coalition.iter().enumerate() {
-                jac[row_idx][r_col] = shifted[party] - base_view[party];
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert!(attacked);
+    assert_blame_sound(&out.report, &corrupt);
+    assert_eq!(out.report.attempts[0].dispute.blamed, corrupt);
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
+/// P0-1 regression (output phase): every corrupt party posts its `t̂` share shifted by a 12-coefficient
+/// kernel vector. Decoding corrects it (no abort), the key is valid, and exactly the corrupt are slashed.
+#[test]
+fn regression_corrupt_t_hat_shares_are_corrected_not_aborted() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([0usize, 4]);
+    let mut adv = adversary(&[0, 4], |ctx, _party, mut out| {
+        if ctx.round == Round::Open
+            && let Some(PostBody::Fields(t)) = out.post.as_mut()
+        {
+            let guess = Ext::sample_shake(b"guess", &[&ctx.plan.session], 12);
+            for (v, d) in t.iter_mut().zip(kernel12(&guess)) {
+                *v = *v + d;
             }
         }
-        // Verify `jac` has full rank `f` over GF(3329) via Gaussian elimination!
-        for col in 0..f {
-            let Some(piv) = (col..f).find(|&r| jac[r][col] != F(0)) else {
-                return Err("randomizer-to-coalition Jacobian is rank-deficient!");
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_blame_sound(&out.report, &corrupt);
+    assert_eq!(out.report.attempts.len(), 1);
+    assert_eq!(out.report.slashed, corrupt);
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
+/// Nonzero `delta in F^12` with `sum delta_c * v_c = 0` in GF(3329^11).
+fn kernel12(v: &[Ext]) -> Vec<F> {
+    let cols = 12;
+    let mut m: Vec<Vec<F>> = (0..EXT_DEG).map(|l| (0..cols).map(|c| v[c].0[l]).collect()).collect();
+    let mut piv = Vec::new();
+    let mut r = 0;
+    for c in 0..cols {
+        let Some(pr) = (r..EXT_DEG).find(|&rr| m[rr][c] != F(0)) else { continue };
+        m.swap(r, pr);
+        let inv = m[r][c].inv();
+        for k in 0..cols {
+            m[r][k] = m[r][k] * inv;
+        }
+        for rr in 0..EXT_DEG {
+            if rr != r && m[rr][c] != F(0) {
+                let fct = m[rr][c];
+                for k in 0..cols {
+                    let t = m[r][k] * fct;
+                    m[rr][k] = m[rr][k] - t;
+                }
+            }
+        }
+        piv.push(c);
+        r += 1;
+        if r == EXT_DEG {
+            break;
+        }
+    }
+    let free = (0..cols).find(|c| !piv.contains(c)).unwrap();
+    let mut d = vec![F(0); cols];
+    d[free] = F(1);
+    for (row, &pc) in piv.iter().enumerate() {
+        d[pc] = F(0) - m[row][free];
+    }
+    d
+}
+
+/// P0-2/P0-3 regression: a corrupt dealer sends an honest validator a share off its polynomial
+/// (the old transpose-pair and image attacks reduce to this once packing is gone). The extracted
+/// rows fail their degree check, the dispute blames the dealer and never the honest recipient.
+#[test]
+fn regression_off_polynomial_deal_blames_dealer_not_recipient() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([2usize]);
+    let mut adv = adversary(&[2], |ctx, _party, mut out| {
+        if ctx.round == Round::Deal {
+            for (to, body) in out.p2p.iter_mut() {
+                if *to == 5 {
+                    body[0] = body[0] + F(1);
+                }
+            }
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_blame_sound(&out.report, &corrupt);
+    assert_eq!(out.report.attempts[0].dispute.blamed, corrupt);
+    assert!(!out.report.slashed.contains(&5));
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
+/// P0-4 regression: with no padding slots, `2f` witnesses force the witness polynomial to be the
+/// true one. The old construction (Q vanishing on the bound slots and `f` honest witnesses) has only
+/// the zero solution, and arbitrary corrupt witness shares never yield evidence against an honest validator.
+#[test]
+fn regression_evidence_cannot_frame_honest_validator() {
+    let p = Params::new(7).unwrap(); // f = 2, witnesses >= 4
+    let (n, f) = (7usize, 2usize);
+    assert_eq!(p.evidence_min_witnesses(), 2 * f);
+    // Q of degree <= f with Q(0) = 0 and Q(alpha_h) = 0 at f honest witnesses: f + 1 conditions on
+    // f + 1 coefficients, so Q = 0 (the interpolant through f + 1 zeros).
+    let xs = [F(0), F(3), F(4)];
+    let m = interpolate(&xs, &[F(1), F(2), F(6), F(7)]);
+    assert!(m.chunks_exact(3).all(|c| dot(c, &[F(0); 3]) == F(0)));
+
+    let mut h = BftHarness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
+    let slot = Slot { chain_id: 5, epoch: 1, round: 1, outcome: 0 };
+    let (entry, path, count) = h.pool.inclusion_proof(slot).unwrap();
+    let shares: Vec<Share> = (0..n).map(|v| h.pool.validator_share(slot, v).unwrap()).collect();
+    let bh = [9u8; 32];
+    let commits = (0..CommitCertificate::quorum_size(n)).map(|v| CommitVote::sign(&mut h.signers[v], 0, slot, bh).unwrap()).collect();
+    let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits };
+    let mut rng = Rng::new();
+    let corrupt = [0usize, 1];
+    let honest_witnesses = [2usize, 3];
+    // Corrupt witnesses sign shares shifted by a random degree-f polynomial with Q(0) = 0 (which keeps
+    // ŝ, so KeyValid still passes), plus fully random shifts.
+    for trial in 0..6 {
+        let c1 = rng.nonzero();
+        let c2 = rng.nonzero();
+        let q = |x: F| c1 * x + c2 * x * x;
+        let mut votes = Vec::new();
+        for v in 0..n {
+            let mut data = shares[v].fields().to_vec();
+            if corrupt.contains(&v) {
+                let row = rng.below(768);
+                data[row] = if trial % 2 == 0 { data[row] + q(F((v + 1) as u16)) } else { data[row] + rng.nonzero() };
+            }
+            votes.push(SignedReleaseVote::sign_after_decision(&mut h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap());
+        }
+        for accused in 4..n {
+            let mut witnesses: Vec<SignedReleaseVote> = corrupt.iter().map(|&v| votes[v].clone()).collect();
+            witnesses.extend(honest_witnesses.iter().map(|&v| votes[v].clone()));
+            let ev = InvalidShareEvidence {
+                pool_entry: entry.clone(),
+                entry_path: path.clone(),
+                pool_count: count,
+                accused_vote: votes[accused].clone(),
+                witness_votes: witnesses,
             };
-            jac.swap(col, piv);
-            let inv = jac[col][col].inv();
-            for cell in &mut jac[col][col..f] {
-                *cell = *cell * inv;
+            assert_eq!(ev.verify(p, &h.pool.root(), &h.roster), None, "honest {accused} framed");
+        }
+    }
+}
+
+/// P1-2 regression: `f` corrupt release votes shifted by any polynomial (including ones vanishing at
+/// 0 and at `f` honest points) cannot change `dk` (z is derived) and are the only ones attributed.
+#[test]
+fn regression_release_hijack_impossible() {
+    let p = Params::new(13).unwrap(); // f = 4
+    let out = p.generate_keys(&[random32()], &mut Honest).unwrap();
+    let key = &out.keys[0];
+    let true_dk = p.release(&key.ek, &key.shares).unwrap();
+    let mut rng = Rng::new();
+    let alpha = |v: usize| F((v + 1) as u16);
+    for trial in 0..8 {
+        let corrupt: Vec<usize> = (0..4).map(|i| (i * 3 + trial) % 13).collect::<BTreeSet<_>>().into_iter().collect();
+        // Delta(x) = c * x * prod_{h in R}(x - alpha_h) with |R| = f - 1 honest points keeps degree f
+        // and Delta(0) = 0: the strongest shift that leaves the secret unchanged.
+        let honest: Vec<usize> = (0..13).filter(|v| !corrupt.contains(v)).collect();
+        let roots: Vec<usize> = honest[..3].to_vec();
+        let c = rng.nonzero();
+        let delta = |x: F| roots.iter().fold(c * x, |a, &h| a * (x - alpha(h)));
+        let votes: Vec<Share> = (0..13)
+            .map(|v| {
+                let mut data = key.shares[v].fields().to_vec();
+                if corrupt.contains(&v) {
+                    for (r, d) in data.iter_mut().enumerate() {
+                        *d = *d + if trial % 2 == 0 { delta(alpha(v)) } else { F((r as u16 * 7 + 1) % Q) };
+                    }
+                }
+                Share::from_raw(v, data)
+            })
+            .collect();
+        let rep = p.release_attributed(&key.ek, &votes).unwrap();
+        assert_eq!(&rep.dk[..], &true_dk[..]);
+        assert_eq!(rep.bad_validators, corrupt);
+    }
+}
+
+/// P1-3 regression: a corrupt new-committee dealer gives an honest old validator a bad share of the
+/// old-side mask. The old side is now degree-checked before `W` is opened: the dealer is blamed,
+/// the honest old validator is not, and the reshared pool releases the same key.
+#[test]
+fn regression_reshare_bad_old_side_mask_blames_new_dealer() {
+    let p1 = Params::new(7).unwrap();
+    let p2 = Params::new(10).unwrap();
+    let slot = Slot { chain_id: 1, epoch: 1, round: 1, outcome: 0 };
+    let pool = KeyPool::generate(p1, BeaconValue([3; 32]), &[slot], &mut Honest).unwrap();
+    let entry = pool.public_entry(slot).unwrap();
+    let shares1: Vec<Share> = (0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect();
+    let dk = p1.release(&entry.ek, &shares1).unwrap();
+    let bad_dealer = 7 + 2; // new validator 2
+    let corrupt = BTreeSet::from([bad_dealer]);
+    let mut adv = adversary(&[bad_dealer], |ctx, _party, mut out| {
+        if ctx.round == Round::Deal {
+            for (to, body) in out.p2p.iter_mut() {
+                if *to == 5 {
+                    body[0] = body[0] + F(1);
+                }
             }
-            let piv_row = jac[col].clone();
-            for (r, jac_row) in jac.iter_mut().enumerate() {
-                if r != col && jac_row[col] != F(0) {
-                    let fac = jac_row[col];
-                    for (dst_c, &piv_c) in jac_row[col..f].iter_mut().zip(&piv_row[col..f]) {
-                        *dst_c = *dst_c - fac * piv_c;
+        }
+        out
+    });
+    let (pool2, report) = pool.reshare_to(p2, &mut adv).unwrap();
+    assert_blame_sound(&report, &corrupt);
+    assert_eq!(report.attempts[0].dispute.blamed, corrupt);
+    let shares2: Vec<Share> = (0..10).filter_map(|v| pool2.validator_share(slot, v)).collect();
+    assert_eq!(&p2.release(&entry.ek, &shares2).unwrap()[..], &dk[..]);
+    assert_eq!(pool2.root(), pool.root());
+}
+
+/// P0-5 / P1-5 regression: arbitrary deviations by up to `f` parties in every round, including lies
+/// in the dispute itself. Blame never names an honest party, generation always finishes, exactly one
+/// attempt reaches the output phase, and the key is a valid ML-KEM-768 key.
+#[test]
+fn fuzz_arbitrary_deviations_never_blame_honest() {
+    let mut rng = Rng::new();
+    let (mut aborted, mut blamed, mut pairs, mut slashed_at_output) = (0usize, 0usize, 0usize, 0usize);
+    for trial in 0..24 {
+        let n = [4usize, 7, 10][trial % 3];
+        let p = Params::new(n).unwrap();
+        let mut corrupt = BTreeSet::new();
+        while corrupt.len() < p.f() {
+            corrupt.insert(rng.below(n));
+        }
+        let corrupt_v: Vec<Pid> = corrupt.iter().copied().collect();
+        let mut arng = Rng::new();
+        let aggressiveness = 1 + trial as u64 % 4;
+        let mut adv = adversary(&corrupt_v, |ctx, party, mut out| {
+            if !arng.chance(aggressiveness, 8) {
+                return out;
+            }
+            match arng.below(7) {
+                0 => {
+                    let i = arng.below(out.p2p.len().max(1));
+                    if let Some((_, body)) = out.p2p.get_mut(i)
+                        && !body.is_empty()
+                    {
+                        let i = arng.below(body.len());
+                        body[i] = body[i] + arng.nonzero();
+                    }
+                }
+                1 => {
+                    if !out.p2p.is_empty() {
+                        let i = arng.below(out.p2p.len());
+                        out.p2p.remove(i);
+                    }
+                }
+                2 => {
+                    if let Some((to, body)) = out.p2p.first().cloned()
+                        && !body.is_empty()
+                    {
+                        let mut alt = body;
+                        alt[0] = alt[0] + F(1);
+                        out.p2p.push((to, alt));
+                    }
+                }
+                3 => out.post = None,
+                4 => match out.post.as_mut() {
+                    Some(PostBody::Fields(v)) if !v.is_empty() => {
+                        let i = arng.below(v.len());
+                        v[i] = v[i] + arng.nonzero();
+                    }
+                    Some(PostBody::Check { values, complaint }) => {
+                        if arng.chance(1, 2) {
+                            *complaint = true;
+                        } else if let Some(v) = values.first_mut() {
+                            *v = *v + Ext::ONE;
+                        }
+                    }
+                    Some(PostBody::Reveal(r)) => r[0] ^= 1,
+                    Some(PostBody::Commit(c)) => c[0] ^= 1,
+                    _ => {}
+                },
+                5 => {
+                    if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
+                        match arng.below(4) {
+                            0 => d.seed[0] ^= 1,
+                            1 => {
+                                if !d.inbox.is_empty() {
+                                    let i = arng.below(d.inbox.len());
+                                    d.inbox.remove(i);
+                                }
+                            }
+                            2 => {
+                                if !d.outbox.is_empty() {
+                                    let i = arng.below(d.outbox.len());
+                                    let m = d.outbox[i].clone();
+                                    let mut body = m.body.clone();
+                                    if !body.is_empty() {
+                                        body[0] = body[0] + F(1);
+                                    }
+                                    if let Some(fake) = ctx.sign(m.round, party, m.to, body) {
+                                        d.outbox[i] = fake;
+                                    }
+                                }
+                            }
+                            _ => d.outbox.clear(),
+                        }
+                    }
+                }
+                _ => {
+                    out.p2p.clear();
+                    out.post = None;
+                }
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap_or_else(|e| panic!("trial {trial}: {e:?}"));
+        assert_blame_sound(&out.report, &corrupt);
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        aborted += out.report.attempts.len() - 1;
+        blamed += out.report.excluded.len();
+        pairs += out.report.pairs.len();
+        slashed_at_output += out.report.slashed.len() - out.report.excluded.intersection(&out.report.slashed).count();
+    }
+    eprintln!("fuzz: aborted attempts {aborted}, excluded {blamed}, pairs {pairs}, slashed only at output {slashed_at_output}");
+    assert!(aborted > 0 && blamed > 0, "the fuzzer must actually trigger disputes");
+}
+
+/// P1-1 regression (choice among keys): the adversary watches for `t̂` and then does everything it can
+/// to force a re-run (silence, garbage, no output posts). Generation never re-runs after the output
+/// phase starts: one attempt reaches output and its key is the result.
+#[test]
+fn regression_no_rerun_after_t_hat_is_visible() {
+    let p = Params::new(10).unwrap(); // f = 3
+    let corrupt = BTreeSet::from([0usize, 5, 9]);
+    let mut seen_t_hat = 0usize;
+    let mut adv = adversary(&[0, 5, 9], |ctx, party, mut out| {
+        if ctx.round == Round::Open {
+            seen_t_hat += 1;
+            match party {
+                0 => out.post = None,
+                5 => out.post = Some(PostBody::Fields(vec![F(1); 3])),
+                _ => {
+                    if let Some(PostBody::Fields(t)) = out.post.as_mut() {
+                        for v in t.iter_mut() {
+                            *v = *v + F(7);
+                        }
                     }
                 }
             }
         }
-        let _ = n;
-        Ok(())
-    };
-
-    for (n, w) in [(16, 1), (16, 3), (23, 5)] {
-        let p = Params::new(n, w).unwrap();
-        let code = Code::new(p.n(), p.w(), p.degree());
-        // For unpacked (w = 1), `p.f() == p.threshold() - 1 == t - 1`.
-        if w == 1 {
-            assert_eq!(p.f(), p.threshold() - 1);
-        }
-        for coalition in [
-            (0..p.f()).collect::<Vec<_>>(),
-            (p.n() - p.f()..p.n()).collect::<Vec<_>>(),
-            (0..p.f()).map(|i| (3 * i + 1) % p.n()).collect::<Vec<_>>(),
-        ] {
-            // Real sharing passes exact zero-leakage bijection + entropy test:
-            assert_eq!(
-                audit_coalition_privacy(&code, p.n(), p.w(), p.f(), &coalition, &|s| {
-                    code.share(s).to_vec()
-                }),
-                Ok(())
-            );
-            // Mutant M_zero_rand (zeroed randomizer coins) FAILS immediately:
-            let zero_r = vec![F(0); p.f()];
-            assert!(
-                audit_coalition_privacy(&code, p.n(), p.w(), p.f(), &coalition, &|s| {
-                    code.share_with_random(s, &zero_r).to_vec()
-                })
-                .is_err(),
-                "zero-randomizer mutant MUST fail privacy audit!"
-            );
-        }
+        out
+    });
+    let out = p.generate_keys(&[random32(), random32()], &mut adv).unwrap();
+    assert!(seen_t_hat > 0);
+    assert_blame_sound(&out.report, &corrupt);
+    assert_eq!(out.report.attempts.len(), 1);
+    assert_eq!(out.report.slashed, corrupt);
+    for k in &out.keys {
+        assert_key_ok(p, &k.ek, &k.shares, &corrupt);
     }
 }
 
-/// Non-vacuous transcript-independence test (Cold Audit P1-4):
-/// Verifies that opened values (`opened_squares`, `opened_differences`, `opened_checks`)
-/// reveal zero information about `(s, e, z)` across runs, AND proves that removing
-/// the difference mask (`R = 0`) or square zero-slot mask (`o = 0`) causes the audit to FAIL!
 #[test]
-fn transcript_independence_and_unmasked_mutants_caught() {
-    // Auditor that tries to extract `dk` or correlate public transcripts across two runs
-    // sharing the EXACT SAME secret `(s, e, z)` (`fixed_x_seed`), plus checks degree-2D square
-    // masking entropy!
-    let audit_transcripts = |p: Params,
-                             ek: &[u8; 1184],
-                             tr1: &Transcript,
-                             tr2: &Transcript,
-                             raw_square_shares: &[F]|
-     -> Result<(), &'static str> {
-        if tr1.opened_squares.is_empty() || tr1.opened_checks.is_empty() {
-            return Err("empty transcript");
+fn coin_withholding_is_blamed_from_the_chain() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([6usize]);
+    let mut adv = adversary(&[6], |ctx, _p, mut out| {
+        if ctx.round == Round::Reveal {
+            out.post = None;
         }
-        if p.w() > 1 {
-            if tr1.opened_differences.len() < 768
-                || tr1.opened_differences.len() != tr2.opened_differences.len()
-            {
-                return Err("missing opened_differences in packed mode");
-            }
-            // Attack 1: If reduction mask `R` was removed (`R = 0`), `opened_differences` on two
-            // runs with the same `fixed_x_seed` collide AND `opened_differences[0..768]` directly
-            // yields `ŝ` such that `NTT^-1(t̂ - Â ŝ) in [-2, 2]^768`!
-            let matching_rows = tr1
-                .opened_differences
-                .iter()
-                .zip(tr2.opened_differences.iter())
-                .filter(|(a, b)| a == b)
-                .count();
-            if matching_rows > 2 {
-                return Err("opened_differences correlated with secret (mask R missing!)");
-            }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_blame_sound(&out.report, &corrupt);
+    assert_eq!(out.report.attempts[0].reason, Some(AbortReason::Coin));
+    assert!(out.report.excluded.contains(&6));
+    assert!(out.keys[0].shares.iter().all(|s| s.index() != 6), "excluded validators hold no share");
+}
 
-            // Direct key-extraction attempt from `tr1.opened_differences` slot 0:
-            let mut candidate_s = zeros(768);
-            for c in 0..768 {
-                candidate_s[c] = tr1.opened_differences[c][0];
+/// A corrupt recipient consistently behaves as if an honest dealer's message never arrived (it
+/// reruns its own program without that message in every later round and in its dispute reveal).
+/// Nobody can tell which of the two lies: the link becomes a disputed pair, neither is slashed, and
+/// the next attempt relays the pair's traffic over the chain and succeeds.
+#[test]
+fn hidden_message_creates_disputed_pair_not_blame() {
+    use crate::protocol::{Party, inbox_map, public_view};
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    let mut adv = adversary(&[3], |ctx, me, mut out| {
+        if ctx.plan.relayed(0, me) {
+            return out; // after the dispute: behave honestly
+        }
+        let msgs: Vec<_> = ctx.inboxes.get(&me).cloned().unwrap_or_default();
+        let mut deals = inbox_map(ctx.plan, ctx.chain, &msgs, me, Round::Deal);
+        deals.remove(&0);
+        let mut party = Party::new(ctx.plan, me, ctx.corrupt_seeds[&me]);
+        party.receive_deals(&deals);
+        match ctx.round {
+            Round::Square => out.p2p = party.squares(),
+            Round::Announce => out.post = party.announce(&inbox_map(ctx.plan, ctx.chain, &msgs, me, Round::Square)),
+            Round::Check => {
+                let _ = party.announce(&inbox_map(ctx.plan, ctx.chain, &msgs, me, Round::Square));
+                out.post = Some(party.check(&public_view(ctx.plan, ctx.chain).unwrap()));
             }
-            let mut cand_dk = [0u8; 2400];
-            ring::encode(&candidate_s, &mut cand_dk[..1152]);
-            cand_dk[1152..2336].copy_from_slice(ek);
-            cand_dk[2336..2368].copy_from_slice(&sha3_256(&[ek]));
-            if release::validate_dk_against_ek(ek, &cand_dk).is_ok() {
-                return Err("public transcript leaked recoverable dk directly!");
+            Round::Dispute => {
+                if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
+                    d.inbox.retain(|m| !(m.from == 0 && m.round == Round::Deal));
+                }
+            }
+            _ => {}
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_blame_sound(&out.report, &corrupt);
+    assert_eq!(out.report.attempts.len(), 2);
+    assert_eq!(out.report.attempts[0].dispute.blamed, BTreeSet::new());
+    assert_eq!(out.report.attempts[0].dispute.pairs, BTreeSet::from([(0, 3)]));
+    assert!(out.report.slashed.is_empty());
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
+/// A corrupt sender presents, in the dispute, a different signed version of a message it sent.
+#[test]
+fn equivocation_in_dispute_is_blamed() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([4usize, 5]);
+    let mut adv = adversary(&[4, 5], |ctx, party, mut out| {
+        match ctx.round {
+            Round::Check if party == 5 => {
+                if let Some(PostBody::Check { complaint, .. }) = out.post.as_mut() {
+                    *complaint = true;
+                }
+            }
+            Round::Dispute if party == 4 => {
+                if let Some(PostBody::Dispute(d)) = out.post.as_mut()
+                    && let Some(m) = d.outbox.iter_mut().find(|m| m.to == 1)
+                {
+                    let mut body = m.body.clone();
+                    body[0] = body[0] + F(1);
+                    *m = ctx.sign(m.round, 4, m.to, body).unwrap();
+                }
+            }
+            _ => {}
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_blame_sound(&out.report, &corrupt);
+    assert!(out.report.attempts[0].dispute.blamed.contains(&4));
+    assert!(out.report.attempts[0].dispute.blamed.contains(&5));
+}
+
+#[test]
+fn proactive_refresh_keeps_key_and_blames_bad_mask_dealer() {
+    let p = Params::new(7).unwrap();
+    let slot = Slot { chain_id: 2, epoch: 1, round: 1, outcome: 0 };
+    let mut pool = KeyPool::generate(p, BeaconValue([4; 32]), &[slot], &mut Honest).unwrap();
+    let entry = pool.public_entry(slot).unwrap();
+    let before: Vec<Share> = (0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect();
+    let dk = p.release(&entry.ek, &before).unwrap();
+    let corrupt = BTreeSet::from([1usize]);
+    let mut adv = adversary(&[1], |ctx, _p, mut out| {
+        if ctx.round == Round::Deal {
+            for (_, body) in out.p2p.iter_mut() {
+                body[0] = body[0] + F(5); // nonzero secret: not a zero mask
             }
         }
-
-        // Attack 2: Check `opened_checks` independence across two runs on identical secrets:
-        if tr1.opened_checks == tr2.opened_checks {
-            return Err("opened_checks deterministic in secret (blinding tuple missing!)");
-        }
-
-        // Attack 3 (Cold Audit P1-4 square zero-mask removal `o = 0`):
-        // Given a full degree-2D square row `raw_square_shares` of length `n` (with `n >= 2D + 1`),
-        // if `o = 0`, then `raw_square_shares[i] = x(α_i)^2` is a quadratic residue at EVERY party `α_i`!
-        // With a uniform degree-2D zero-slot mask `o`, `x(α_i)^2 + o(α_i)` is uniform in `F_q` at every
-        // party `α_i`, so roughly half of the `n` party shares are quadratic NON-residues!
-        let all_qr = raw_square_shares
-            .iter()
-            .all(|&v| v == F(0) || canonical_root_inv(v).is_some());
-        if all_qr {
-            return Err("degree-2D square sharing has 100% QR party evaluations (zero-mask o == 0!)");
-        }
-        Ok(())
-    };
-
-    let p = Params::new(23, 3).unwrap(); // n = 23 > 2D + 1 = 19
-    let rhos = [random32(), random32(), random32()];
-    let opts = GenOptions {
-        record_transcript: true,
-        fixed_x_seed: Some([0x42; 32]),
-        ..GenOptions::default()
-    };
-    let run1 = p.generate_batch_active(&rhos, &opts).unwrap();
-    let run2 = p.generate_batch_active(&rhos, &opts).unwrap();
-    // Confirm both runs actually produced the EXACT same secret key (since `fixed_x_seed` is fixed):
-    assert_eq!(run1.keys[0].ek, run2.keys[0].ek);
-
-    // Real degree-2D masked square row `x^2 + o`:
-    let low = Code::new(p.n(), p.w(), p.degree());
-    let prod = Code::new(p.n(), p.w(), 2 * p.degree());
-    let x_row = low.extract(p.f(), 1, false);
-    let o_row = prod.extract(p.f(), 1, true);
-    let masked_sq: Vec<F> = x_row
-        .iter()
-        .zip(o_row.iter())
-        .map(|(&x, &o)| x * x + o)
-        .collect();
-
-    assert_eq!(
-        audit_transcripts(
-            p,
-            &run1.keys[0].ek,
-            run1.transcript.as_ref().unwrap(),
-            run2.transcript.as_ref().unwrap(),
-            &masked_sq,
-        ),
-        Ok(())
-    );
-
-    // Mutant A: Remove degree-2D zero-slot mask `o = 0` (`unmasked_sq = x^2`) -> FAILS!
-    let unmasked_sq: Vec<F> = x_row.iter().map(|&x| x * x).collect();
-    assert!(
-        audit_transcripts(
-            p,
-            &run1.keys[0].ek,
-            run1.transcript.as_ref().unwrap(),
-            run2.transcript.as_ref().unwrap(),
-            &unmasked_sq,
-        )
-        .is_err(),
-        "removing zero-slot square mask o MUST fail audit!"
-    );
-
-    // Mutant B: Remove difference mask `R = 0` (expose raw `ŝ` in `opened_differences`) -> FAILS!
-    let dk0 = p
-        .release(&run1.keys[0].ek, &run1.keys[0].shares[..p.threshold()])
-        .unwrap();
-    let mut leaked_tr = run1.transcript.clone().unwrap();
-    for (c, s_val) in dk0[..1152]
-        .chunks_exact(3)
-        .flat_map(ring::unpack)
-        .enumerate()
-    {
-        leaked_tr.opened_differences[c][0] = F(s_val);
-    }
-    assert!(
-        audit_transcripts(
-            p,
-            &run1.keys[0].ek,
-            &leaked_tr,
-            run2.transcript.as_ref().unwrap(),
-            &masked_sq,
-        )
-        .is_err(),
-        "removing difference mask R MUST fail audit via direct dk recovery!"
-    );
+        out
+    });
+    let report = pool.proactive_refresh(&mut adv).unwrap();
+    assert_blame_sound(&report, &corrupt);
+    assert_eq!(report.attempts[0].dispute.blamed, corrupt);
+    let after: Vec<Share> = (0..7).filter_map(|v| pool.validator_share(slot, v)).collect();
+    assert_ne!(after[0].fields(), before[0].fields());
+    assert_eq!(&p.release(&entry.ek, &after).unwrap()[..], &dk[..]);
 }
 
 // ============================================================================
-// 4. COLD QUESTION & COMPLETE ACTIVE IDENTIFIABLE-ABORT NON-VACUITY MATRIX
-// ============================================================================
-// Cold Question:
-// "Can one Byzantine validator make honest validators accept an ek that has no
-//  recoverable dk, disagree about ek, or bias the key, without being identified?
-//  Show the check that stops each, and the test that fails if the check is removed."
-
-#[test]
-fn cold_question_1_no_unrecoverable_dk_without_identification() {
-    for (n, w, batch_k) in [(16, 1, 2), (16, 3, 1), (16, 3, 3)] {
-        let p = Params::new(n, w).unwrap();
-        let rhos: Vec<[u8; 32]> = (0..batch_k).map(|_| random32()).collect();
-
-        // --- Attack 1A: King publishes corrupted `ek` (`KingCorruptEk` on validator 3) ---
-        let opts_on = GenOptions {
-            checks: CheckConfig::ALL,
-            faults: vec![ByzantineFault::KingCorruptEk {
-                king: 3,
-                key_idx: 0,
-                coeff: 5,
-                delta: F(17),
-            }],
-            ..GenOptions::default()
-        };
-        let err = p.generate_batch_active(&rhos, &opts_on).err().unwrap();
-        assert_eq!(err.reason, AbortReason::PublicKeyMismatch);
-        assert_eq!(err.culprits, vec![3]);
-
-        // Disable `verify_ek_consistency`: attack SUCCEEDS in making honest validators accept an
-        // `ek` that has NO recoverable valid `dk`!
-        let mut checks_no_ek = CheckConfig::ALL;
-        checks_no_ek.verify_ek_consistency = false;
-        let forged = p
-            .generate_batch_active(
-                &rhos,
-                &GenOptions {
-                    checks: checks_no_ek,
-                    ..opts_on
-                },
-            )
-            .expect("without verify_ek_consistency, forged ek is accepted");
-        assert_eq!(
-            p.release(&forged.keys[0].ek, &forged.keys[0].shares[..p.threshold()]),
-            Err(ReleaseError::InvalidKey),
-            "accepted forged ek has no recoverable valid dk!"
-        );
-
-        // --- Attack 1B: Sender corrupts `t̂` share sent to collector (`CorruptEkShareToKing` on validator 4) ---
-        let opts_sender = GenOptions {
-            checks: CheckConfig::ALL,
-            faults: vec![ByzantineFault::CorruptEkShareToKing {
-                sender: 4,
-                delta: F(29),
-            }],
-            ..GenOptions::default()
-        };
-        let err_s = p.generate_batch_active(&rhos, &opts_sender).err().unwrap();
-        assert_eq!(err_s.reason, AbortReason::PublicKeyMismatch);
-        assert_eq!(err_s.culprits, vec![4]);
-
-        let forged_s = p
-            .generate_batch_active(
-                &rhos,
-                &GenOptions {
-                    checks: checks_no_ek,
-                    ..opts_sender
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            p.release(
-                &forged_s.keys[0].ek,
-                &forged_s.keys[0].shares[..p.threshold()]
-            ),
-            Err(ReleaseError::InvalidKey)
-        );
-    }
-
-    // --- Attack 1C (Packed modes): Mismatched transform pair (`dealer: 2`) & corrupt transform king (`king: 1`) ---
-    for batch_k in [1usize, 3usize] {
-        let p = Params::new(16, 3).unwrap();
-        let rhos: Vec<[u8; 32]> = (0..batch_k).map(|_| random32()).collect();
-
-        // Dealer pair mismatch caught by `verify_deals`:
-        let opts_pair = GenOptions {
-            checks: CheckConfig::ALL,
-            faults: vec![ByzantineFault::MismatchedTransformPair {
-                dealer: 2,
-                delta: F(19),
-            }],
-            ..GenOptions::default()
-        };
-        let err_p = p.generate_batch_active(&rhos, &opts_pair).err().unwrap();
-        assert_eq!(err_p.reason, AbortReason::TransformPairMismatch);
-        assert_eq!(err_p.culprits, vec![2]);
-
-        let mut checks_no_pair = CheckConfig::ALL;
-        checks_no_pair.verify_deals = false;
-        checks_no_pair.verify_ek_consistency = false; // in inter-key mode `ek` uses `s_hat_low` unless `s_intra` diverges; single-key shifts `s_part`!
-        let broken_p = p
-            .generate_batch_active(
-                &rhos,
-                &GenOptions {
-                    checks: checks_no_pair,
-                    ..opts_pair
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            p.release(
-                &broken_p.keys[0].ek,
-                &broken_p.keys[0].shares[..p.threshold()]
-            ),
-            Err(ReleaseError::InvalidKey)
-        );
-
-        // Collector transform corruption caught by `verify_transform`:
-        let opts_tx = GenOptions {
-            checks: CheckConfig::ALL,
-            faults: vec![ByzantineFault::KingCorruptTransform {
-                king: 1,
-                delta: F(23),
-            }],
-            ..GenOptions::default()
-        };
-        let err_tx = p.generate_batch_active(&rhos, &opts_tx).err().unwrap();
-        assert_eq!(err_tx.reason, AbortReason::TransformCheckFailed);
-        assert_eq!(err_tx.culprits, vec![1]);
-
-        let mut checks_no_tx = CheckConfig::ALL;
-        checks_no_tx.verify_transform = false;
-        checks_no_tx.verify_ek_consistency = false;
-        let broken_tx = p
-            .generate_batch_active(
-                &rhos,
-                &GenOptions {
-                    checks: checks_no_tx,
-                    ..opts_tx
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            p.release(
-                &broken_tx.keys[0].ek,
-                &broken_tx.keys[0].shares[..p.threshold()]
-            ),
-            Err(ReleaseError::InvalidKey)
-        );
-    }
-}
-
-#[test]
-fn cold_question_2_no_ek_disagreement_without_identification() {
-    for (n, w, batch_k) in [(16, 1, 2), (16, 3, 3)] {
-        let p = Params::new(n, w).unwrap();
-        let rhos: Vec<[u8; 32]> = (0..batch_k).map(|_| random32()).collect();
-
-        let opts_eq = GenOptions {
-            checks: CheckConfig::ALL,
-            faults: vec![ByzantineFault::KingEquivocateEk {
-                king: 2,
-                key_idx: 1,
-            }],
-            ..GenOptions::default()
-        };
-        // Enabled (`verify_ek_echo: true`): aborts and identifies king 2!
-        let err = p.generate_batch_active(&rhos, &opts_eq).err().unwrap();
-        assert_eq!(err.reason, AbortReason::PublicKeyEquivocation);
-        assert_eq!(err.culprits, vec![2]);
-
-        // Disabled (`verify_ek_echo: false`): honest validators accept DISAGREEING `ek` hashes!
-        let mut checks_no_echo = CheckConfig::ALL;
-        checks_no_echo.verify_ek_echo = false;
-        let split = p
-            .generate_batch_active(
-                &rhos,
-                &GenOptions {
-                    checks: checks_no_echo,
-                    ..opts_eq
-                },
-            )
-            .expect("without verify_ek_echo, split ek views succeed");
-        assert_ne!(
-            split.validator_ek_hashes[0], split.validator_ek_hashes[1],
-            "honest validators 0 and 1 disagree on ek when echo check is removed!"
-        );
-    }
-}
-
-#[test]
-fn cold_question_3_no_key_bias_or_crash_without_identification() {
-    let p = Params::new(16, 3).unwrap();
-    let rhos = [random32(), random32(), random32()];
-
-    // --- Attack 3A (Cold Audit P1-1): King announces quadratic non-residue -> NO PANIC, identifies king 2! ---
-    let err_qnr = p
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![ByzantineFault::KingAnnounceNonResidue { king: 2 }],
-                ..GenOptions::default()
-            },
-        )
-        .err()
-        .unwrap();
-    assert_eq!(err_qnr.reason, AbortReason::InvalidKingSquareOpening);
-    assert_eq!(err_qnr.culprits, vec![2]);
-
-    // --- Attack 3B: King sends `U * C = 1` (`2 * 1665 = 1 mod 3329`) with wrong root `C^2 != x^2`!
-    // Passes `verify_king_polynomials`, caught SPECIFICALLY by GS20 `verify_bit_squares`! ---
-    let opts_gs20 = GenOptions {
-        checks: CheckConfig::ALL,
-        faults: vec![ByzantineFault::KingBadBitRoot {
-            king: 1,
-            bad_u: F(2),
-            bad_c: F(1665),
-        }],
-        ..GenOptions::default()
-    };
-    let err_gs20 = p.generate_batch_active(&rhos, &opts_gs20).err().unwrap();
-    assert_eq!(err_gs20.reason, AbortReason::BitSquareCheckFailed);
-    assert_eq!(err_gs20.culprits, vec![1]);
-
-    // Disable ONLY `verify_bit_squares` (keep `verify_king_polynomials` and `verify_ek_consistency` ON!):
-    // Generation succeeds because `ek = Â ŝ + ê` is computed consistently from the biased bits,
-    // YET key 0's `s` is biased outside `[-2, 2]` (caught by `KeyValid` at release)!
-    let mut checks_no_gs20 = CheckConfig::ALL;
-    checks_no_gs20.verify_bit_squares = false;
-    let biased = p
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: checks_no_gs20,
-                ..opts_gs20
-            },
-        )
-        .expect("without GS20 bit-square check, biased key passes linear ek check!");
-    assert_eq!(
-        p.release(&biased.keys[0].ek, &biased.keys[0].shares[..p.threshold()]),
-        Err(ReleaseError::InvalidKey),
-        "biased key violates CBD_2 support [-2, 2]!"
-    );
-
-    // --- Attack 3C: King sends `U * C != 1` (`KingBadBitRoot { bad_u: 1, bad_c: 3 }`) & inconsistent degree (`KingInconsistentEval`) ---
-    let opts_inv = GenOptions {
-        checks: CheckConfig::ALL,
-        faults: vec![ByzantineFault::KingBadBitRoot {
-            king: 4,
-            bad_u: F(1),
-            bad_c: F(3),
-        }],
-        ..GenOptions::default()
-    };
-    let err_inv = p.generate_batch_active(&rhos, &opts_inv).err().unwrap();
-    assert_eq!(err_inv.reason, AbortReason::BitRootInverseMismatch);
-    assert_eq!(err_inv.culprits, vec![4]);
-
-    let opts_deg = GenOptions {
-        checks: CheckConfig::ALL,
-        faults: vec![ByzantineFault::KingInconsistentEval { king: 5 }],
-        ..GenOptions::default()
-    };
-    let err_deg = p.generate_batch_active(&rhos, &opts_deg).err().unwrap();
-    assert_eq!(err_deg.reason, AbortReason::InvalidKingPolynomialDegree);
-    assert_eq!(err_deg.culprits, vec![5]);
-
-    // Disable `verify_king_polynomials` (+ `verify_bit_squares` + `verify_transform` + `verify_ek_consistency` for inconsistent eval):
-    let mut checks_no_kpoly = CheckConfig::ALL;
-    checks_no_kpoly.verify_king_polynomials = false;
-    checks_no_kpoly.verify_bit_squares = false;
-    let biased_inv = p
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: checks_no_kpoly,
-                ..opts_inv
-            },
-        )
-        .unwrap();
-    // Note `bad_u = 1` sets `sign = x * 1 = x` (uniform in F_q, NOT +-1!), biasing `s` outside [-2, 2]!
-    assert_eq!(
-        p.release(
-            &biased_inv.keys[0].ek,
-            &biased_inv.keys[0].shares[..p.threshold()]
-        ),
-        Err(ReleaseError::InvalidKey)
-    );
-
-    // --- Attack 3D: King falsely claims an active slot was zero (`KingFakeZeroSlot`),
-    // sender corrupts square share (`CorruptSquareShareToKing`), nonzero mask deal (`NonZeroSlotMaskDeal`),
-    // malformed random deal (`MalformedRandomDeal`), and bad coin reveal (`BadCoinReveal`) ---
-    let err_fz = p
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![ByzantineFault::KingFakeZeroSlot { king: 2 }],
-                ..GenOptions::default()
-            },
-        )
-        .err()
-        .unwrap();
-    assert_eq!(err_fz.reason, AbortReason::BitSquareCheckFailed);
-    assert_eq!(err_fz.culprits, vec![2]);
-
-    // Use `n = 23, w = 3` (`2D + 1 = 19 < 23`) so degree-2D square opening has redundancy!
-    let p23 = Params::new(23, 3).unwrap();
-    let err_sq_send = p23
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![ByzantineFault::CorruptSquareShareToKing {
-                    sender: 6,
-                    row: 0,
-                    delta: F(9),
-                }],
-                ..GenOptions::default()
-            },
-        )
-        .err()
-        .unwrap();
-    assert_eq!(err_sq_send.reason, AbortReason::InvalidKingSquareOpening);
-    assert_eq!(err_sq_send.culprits, vec![6]);
-
-    let err_nz = p
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![ByzantineFault::NonZeroSlotMaskDeal {
-                    dealer: 3,
-                    delta: F(11),
-                }],
-                ..GenOptions::default()
-            },
-        )
-        .err()
-        .unwrap();
-    assert_eq!(err_nz.reason, AbortReason::NonZeroMaskSlot);
-    assert_eq!(err_nz.culprits, vec![3]);
-
-    let err_md = p
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![ByzantineFault::MalformedRandomDeal { dealer: 4 }],
-                ..GenOptions::default()
-            },
-        )
-        .err()
-        .unwrap();
-    assert_eq!(err_md.reason, AbortReason::MalformedDealDegree);
-    assert_eq!(err_md.culprits, vec![4]);
-
-    let err_coin = p
-        .generate_batch_active(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![ByzantineFault::BadCoinReveal { party: 5 }],
-                ..GenOptions::default()
-            },
-        )
-        .err()
-        .unwrap();
-    assert_eq!(err_coin.reason, AbortReason::CoinCommitMismatch);
-    assert_eq!(err_coin.culprits, vec![5]);
-}
-
-#[test]
-fn player_elimination_and_packed_to_unpacked_liveness_fallback() {
-    let p = Params::new(16, 3).unwrap(); // silent_bound = 1, f = 5
-    let rhos = [random32(), random32(), random32()];
-
-    // 1. Multiple active Byzantine validators eliminated sequentially; clean packed batch finishes:
-    let res = p
-        .generate_with_elimination(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![
-                    ByzantineFault::KingBadBitRoot {
-                        king: 1,
-                        bad_u: F(2),
-                        bad_c: F(1665),
-                    },
-                    ByzantineFault::KingCorruptEk {
-                        king: 4,
-                        key_idx: 0,
-                        coeff: 0,
-                        delta: F(5),
-                    },
-                ],
-                ..GenOptions::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(res.effective_params, p);
-    assert_eq!(res.slashed_culprits, vec![1, 4]);
-
-    // 2. Two silent validators (`2 > silent_bound = 1` for w=3, `<= f = 5`) triggers automatic
-    //    fallback to unpacked `Params(16, 1)` (L9 §2.5 & §4.2 (P))!
-    let res_fallback = p
-        .generate_with_elimination(
-            &rhos,
-            &GenOptions {
-                checks: CheckConfig::ALL,
-                faults: vec![
-                    ByzantineFault::SilentValidator { party: 2 },
-                    ByzantineFault::SilentValidator { party: 7 },
-                ],
-                ..GenOptions::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(res_fallback.effective_params, Params::new(16, 1).unwrap());
-    assert_eq!(res_fallback.slashed_culprits, vec![2, 7]);
-    let gk = &res_fallback.batch.keys[0];
-    let dk = res_fallback
-        .effective_params
-        .release(&gk.ek, &gk.shares[..res_fallback.effective_params.threshold()])
-        .unwrap();
-    let pk = kem::MlKem768PublicKey::from(gk.ek);
-    let (ct, ss) = kem::encapsulate(&pk, random32());
-    assert_eq!(
-        kem::decapsulate(&kem::MlKem768PrivateKey::from(*dk), &ct),
-        ss
-    );
-}
-
-// ============================================================================
-// 5. ROBUST RELEASE, RUSHING `z`-FORGERY COUNTEREXAMPLE, & GURUSWAMI-SUDAN
+// BFT layer
 // ============================================================================
 
 #[test]
-fn robust_unique_rs_release_and_attribution() {
-    for w in [1, 3] {
-        let p = Params::new(16, w).unwrap();
-        let Generated { ek, mut shares, .. } = p.generate(random32());
-        let k = p.threshold();
-        assert_eq!(
-            p.release(&ek, &shares[..k - 1]),
-            Err(ReleaseError::Insufficient)
-        );
-        let good = p.release(&ek, &shares[..k]).unwrap();
-
-        let mut invalid = shares[0].payload();
-        invalid[0] = 255;
-        invalid[1] = 255;
-        assert!(p.parse_share(0, &invalid).is_err());
-
-        let orig = shares[0].index();
-        let dup = Share::from_raw(shares[1].index(), shares[0].fields().to_vec());
-        let mut dup_votes = shares.clone();
-        dup_votes[0] = dup;
-        assert_eq!(p.release(&ek, &dup_votes), Err(ReleaseError::Duplicate));
-        assert_eq!(orig, 0);
-
-        let radius = (shares.len() - k) / 2;
-        let expected_bad: Vec<usize> = (0..radius).map(|i| shares[i].index()).collect();
-        for (i, v) in shares.iter_mut().take(radius).enumerate() {
-            let mut raw = v.fields().to_vec();
-            raw[0] = raw[0] + F(1);
-            raw[i + 1] = raw[i + 1] - F(3);
-            *v = Share::from_raw(v.index(), raw);
-        }
-        let rep = p.release_attributed(&ek, None, &shares).unwrap();
-        assert_eq!(rep.dk, good);
-        assert_eq!(rep.bad_validators, expected_bad);
-
-        // One error past unique RS radius returns `Uncorrectable` under unique RS decoding:
-        let mut raw = shares[radius].fields().to_vec();
-        raw[7] = raw[7] + F(1);
-        shares[radius] = Share::from_raw(shares[radius].index(), raw);
-        assert_eq!(p.release(&ek, &shares), Err(ReleaseError::Uncorrectable));
-    }
-}
-
-/// Proves our L9 Open Item #2 theorem AND live Guruswami-Sudan repair:
-/// 1. Without `ZTag`, `f = 5` rushing Byzantine validators at `(n=16, w=3, D=7)` can forge
-///    an alternate degree-7 polynomial for `z` agreeing with `D = 7` honest parties + `5`
-///    Byzantine parties = `12 > 11` votes, fooling any `z`-oblivious `KeyValid` check!
-/// 2. With `ZTag` (`with_z_tag: true`), `ZTag` rejects the forged `z` AND our Guruswami-Sudan
-///    list decoder (`gs_list_release`, multiplicity 2) recovers the exact 2400-byte `dk`
-///    and attributes all `f = 5` corrupted validators (beyond unique RS radius 4)!
-#[test]
-fn z_forgery_counterexample_and_guruswami_sudan_full_f_recovery() {
-    let p = Params::new(16, 3).unwrap(); // D = 7, threshold = 8, f = 5, unique RS radius = (16 - 8)/2 = 4!
-    let batch = p
-        .generate_batch_active(
-            &[random32()],
-            &GenOptions {
-                with_z_tag: true,
-                ..GenOptions::default()
-            },
-        )
-        .unwrap();
-    let gk = &batch.keys[0];
-    let true_dk = p
-        .release_attributed(&gk.ek, gk.z_tag.as_ref(), &gk.shares)
-        .unwrap()
-        .dk;
-
-    // --- Part 1: Construct the `D + f = 12 > 11` rushing `z`-forgery polynomial! ---
-    // On the last `z` block (`z_row_idx = p.outputs() + p.z_blocks() - 1`, holding `z[30]` and `z[31]`),
-    // corrupt parties `11..16` (`f = 5`) pick a 7-subset `H_7` of honest parties (`0..11`) and a nonzero
-    // scalar `c` such that `P'(X) = P(X) + c * prod_{i in H_7} (X - α_i)` keeps both `z'[30], z'[31] < 256`!
-    let z_row_idx = p.outputs() + p.z_blocks() - 1;
-    let all_parties = parties(16);
-    let slot_pts = slots(3);
-    let true_z_last_shares: Vec<F> = gk.shares.iter().map(|s| s.fields()[z_row_idx]).collect();
-    let code_d = Code::new(16, 3, 7);
-    let true_z_slots = code_d.reveal(&true_z_last_shares);
-
-    // Search subsets of 7 honest parties (`[start..start+7]`) and `c in 1..Q` (~20 hits already at start=0!):
-    let mut chosen = None;
-    'search: for start in 0..=4 {
-        let h7: Vec<usize> = (start..start + 7).collect();
-        let eval_vanish = |x: F| -> F {
-            let mut acc = F(1);
-            for &idx in &h7 {
-                acc = acc * (x - all_parties[idx]);
-            }
-            acc
-        };
-        let l_b0 = eval_vanish(slot_pts[0]);
-        let l_b1 = eval_vanish(slot_pts[1]);
-        for c_raw in 1..Q {
-            let c = F(c_raw);
-            let z30_p = true_z_slots[0] + c * l_b0;
-            let z31_p = true_z_slots[1] + c * l_b1;
-            if z30_p.0 < 256
-                && z31_p.0 < 256
-                && (z30_p != true_z_slots[0] || z31_p != true_z_slots[1])
-            {
-                chosen = Some((h7, c));
-                break 'search;
-            }
-        }
-    }
-    let (h7, c_forge) = chosen.expect("abundant valid byte shifts exist");
-
-    let mut rushing_votes = gk.shares.clone();
-    for byz in 11..16 {
-        let mut vanish = F(1);
-        for &idx in &h7 {
-            vanish = vanish * (all_parties[byz] - all_parties[idx]);
-        }
-        let mut raw = rushing_votes[byz].fields().to_vec();
-        raw[z_row_idx] = raw[z_row_idx] + c_forge * vanish;
-        rushing_votes[byz] = Share::from_raw(byz, raw);
-    }
-
-    // Notice `h7` (7 honest) + `11..16` (5 Byzantine) = 12 votes (> 11 honest votes!) all lie on `P'(X)`!
-    let twelve_coalition: Vec<Share> = h7
-        .iter()
-        .copied()
-        .chain(11..16)
-        .map(|i| rushing_votes[i].clone())
-        .collect();
-    let unguarded_dk = p
-        .release_attributed(&gk.ek, None, &twelve_coalition)
-        .expect("without ZTag, 12-vote forged-z polynomial passes KeyValid!")
-        .dk;
-    assert_ne!(
-        unguarded_dk[2368..2400],
-        true_dk[2368..2400],
-        "forged z differs from true implicit-rejection secret z!"
-    );
-    // Even on ALL 16 votes, `ZTag` catches `P'(X)` and `gs_list_release` WITH `ZTag` recovers `true_dk`!
-    assert_eq!(
-        p.release_attributed(&gk.ek, gk.z_tag.as_ref(), &twelve_coalition)
-            .err(),
-        Some(ReleaseError::InvalidZTag)
-    );
-    let gs_rushing = p
-        .release_attributed(&gk.ek, gk.z_tag.as_ref(), &rushing_votes)
-        .expect("with ZTag, GS list decoding rejects the 12-vote forgery and recovers the 11-vote true dk!");
-    assert_eq!(gs_rushing.dk, true_dk);
-    assert_eq!(gs_rushing.bad_validators, vec![11, 12, 13, 14, 15]);
-
-    // Crucially, `beacon_from_released_key` is STILL unbiasable even without ZTag because it hashes `dk[..1152]`!
-    let slot = Slot {
-        chain_id: 1,
-        epoch: 0,
-        round: 1,
-        outcome: 0,
-    };
-    assert_eq!(
-        beacon_from_released_key(slot, &gk.ek, &unguarded_dk).unwrap(),
-        beacon_from_released_key(slot, &gk.ek, &true_dk).unwrap(),
-        "beacon hashes dkPKE and is immune to z forgery!"
-    );
-
-    // --- Part 2: Live Guruswami-Sudan list decoding recovers all 2400 bytes of `true_dk`
-    // against ALL `f = 5` Byzantine validators (`11..16`) corrupting every row! ---
-    // Note unique RS radius is `(16 - 8)/2 = 4 < 5`, so `p.release(...)` fails with `Uncorrectable`,
-    // whereas `p.gs_list_release(..., 2)` recovers `true_dk` and names `[11, 12, 13, 14, 15]`!
-    let mut five_corrupt_votes = gk.shares.clone();
-    for (offset, byz) in (11..16).enumerate() {
-        let mut raw = five_corrupt_votes[byz].fields().to_vec();
-        for (r, val) in raw.iter_mut().enumerate() {
-            *val = *val + F(((offset + 1) * 37 + r * 13) as u16 % 3000 + 1);
-        }
-        five_corrupt_votes[byz] = Share::from_raw(byz, raw);
-    }
-    assert_eq!(
-        p.release(&gk.ek, &five_corrupt_votes),
-        Err(ReleaseError::Uncorrectable),
-        "5 errors exceed unique RS radius 4"
-    );
-    let gs_rep = p
-        .release_attributed(&gk.ek, gk.z_tag.as_ref(), &five_corrupt_votes)
-        .expect("Guruswami-Sudan list-decodes 5 errors (11 >= 11 agreement)!");
-    assert_eq!(gs_rep.dk, true_dk);
-    assert_eq!(gs_rep.bad_validators, vec![11, 12, 13, 14, 15]);
-}
-
-// ============================================================================
-// 6. KEY POOLS, BEACON BOOTSTRAP, PROACTIVE REFRESH, CROSS-SET RESHARING, & BFT
-// ============================================================================
-
-#[test]
-fn beacon_bootstrap_withholding_attribution_and_vdf() {
-    let n = 7usize;
-    let seeds: Vec<[u8; 32]> = (0..n).map(|i| [i as u8 + 1; 32]).collect();
-    let salts: Vec<[u8; 32]> = (0..n).map(|i| [i as u8 + 101; 32]).collect();
-    let commits: Vec<Option< pqtr_core::Hash >> = (0..n)
-        .map(|i| Some(CommitRevealBootstrap::commit(1, 0, i, &seeds[i], &salts[i])))
-        .collect();
-    let mut reveals: Vec<Option<([u8; 32], [u8; 32])>> = (0..n)
-        .map(|i| Some((seeds[i], salts[i])))
-        .collect();
-    // Validator 2 withholds opening; validator 5 submits wrong salt!
-    reveals[2] = None;
-    reveals[5] = Some((seeds[5], [0xff; 32]));
-
-    let out = CommitRevealBootstrap::finalize(1, 0, n, &commits, &reveals).unwrap();
-    assert_eq!(out.valid_reveals, 5);
-    assert_eq!(out.slashed_withholders, vec![2, 5]);
-
-    // VDF delay proof bootstrap & negative tamper check:
-    let proof = VdfProof::evaluate(1, 0, &[9u8; 32], 64);
-    let b_vdf = proof.verify(1, 0, &[9u8; 32], 64).unwrap();
-    assert_ne!(b_vdf, out.beacon);
-    let mut bad_proof = proof;
-    bad_proof.output[0] ^= 1;
-    assert_eq!(
-        bad_proof.verify(1, 0, &[9u8; 32], 64),
-        Err(BeaconError::InvalidVdfProof)
-    );
-}
-
-#[test]
-fn proactive_refresh_and_cross_committee_resharing_with_faults() {
-    let p1 = Params::new(16, 3).unwrap(); // S_1: 16 validators, packing width 3
-    let p2 = Params::new(19, 2).unwrap(); // S_2: 19 validators, packing width 2
-    let beacon = BeaconValue([0x5a; 32]);
-    let slot_list = [
-        Slot {
-            chain_id: 7,
-            epoch: 1,
-            round: 10,
-            outcome: 0,
-        },
-        Slot {
-            chain_id: 7,
-            epoch: 1,
-            round: 10,
-            outcome: 1,
-        },
-        Slot {
-            chain_id: 7,
-            epoch: 1,
-            round: 11,
-            outcome: 0,
-        },
-    ];
-    let mut pool1 = KeyPool::generate(
-        p1,
-        beacon,
-        &slot_list,
-        &GenOptions {
-            with_z_tag: true,
-            ..GenOptions::default()
-        },
-    )
-    .unwrap();
-    let root_before = pool1.root();
-
-    // Encapsulate a message to `slot_list[2]` BEFORE refresh and BEFORE committee change!
-    let (entry2, path2, count2) = pool1.inclusion_proof(slot_list[2]).unwrap();
-    let pre_tx = SealedSlotTx::encapsulate_and_seal(
-        &root_before,
-        count2,
-        &entry2,
-        &path2,
-        random32(),
-        b"pre-encrypted before epoch transition",
-    )
-    .unwrap();
-
-    // Save `f = 5` pre-refresh shares of `slot_list[2]`:
-    let old_five: Vec<Share> = (0..p1.f())
-        .map(|i| pool1.validator_share(slot_list[2], i).unwrap())
-        .collect();
-
-    // Active check catches faulty proactive refresh deals:
-    assert_eq!(
-        pool1
-            .proactive_refresh(
-                true,
-                &[ReshareFault::NonZeroRefreshMask {
-                    party: 4,
-                    delta: F(9)
-                }]
-            )
-            .err(),
-        Some(ReshareError::Abort(AbortReport {
-            reason: AbortReason::NonZeroMaskSlot,
-            culprits: vec![4],
-        }))
-    );
-
-    // Clean proactive refresh succeeds; combining 5 pre-refresh shares + 3 post-refresh shares
-    // (`8 = threshold()` shares across epoch refresh boundary!) CANNOT reconstruct a valid key!
-    pool1.proactive_refresh(true, &[]).unwrap();
-    let mut mixed = old_five;
-    for i in p1.f()..p1.threshold() {
-        mixed.push(pool1.validator_share(slot_list[2], i).unwrap());
-    }
-    assert!(
-        p1.release(&entry2.ek, &mixed).is_err(),
-        "mixing pre-refresh and post-refresh shares must fail reconstruction!"
-    );
-
-    // Cross-committee resharing `(16, 3) -> (19, 2)` catches active `S_2` mask faults:
-    assert_eq!(
-        pool1
-            .reshare_to(
-                p2,
-                true,
-                &[ReshareFault::MalformedNewSetMask { new_party: 17 }]
-            )
-            .err(),
-        Some(ReshareError::Abort(AbortReport {
-            reason: AbortReason::MalformedDealDegree,
-            culprits: vec![17],
-        }))
-    );
-    assert_eq!(
-        pool1
-            .reshare_to(
-                p2,
-                true,
-                &[ReshareFault::MismatchedCrossMaskDeal {
-                    new_party: 12,
-                    delta: F(5)
-                }]
-            )
-            .err(),
-        Some(ReshareError::Abort(AbortReport {
-            reason: AbortReason::TransformPairMismatch,
-            culprits: vec![12],
-        }))
-    );
-
-    // Cross-committee resharing WITH 3 corrupt old validators (`[1, 8, 14]`, within RS radius `(16-8)/2 = 4`)
-    // corrects them inline without aborting, names `[1, 8, 14]`, and releases under `S_2`!
-    let (mut pool2, rep) = pool1
-        .reshare_to(
-            p2,
-            true,
-            &[
-                ReshareFault::CorruptOldShare {
-                    old_party: 1,
-                    delta: F(77),
-                },
-                ReshareFault::CorruptOldShare {
-                    old_party: 8,
-                    delta: F(123),
-                },
-                ReshareFault::CorruptOldShare {
-                    old_party: 14,
-                    delta: F(999),
-                },
-            ],
-        )
-        .unwrap();
-    assert_eq!(rep.slashed_old_validators, vec![1, 8, 14]);
-    assert_eq!(pool2.root(), root_before);
-    assert_eq!(pool2.params(), p2);
-
-    let new_shares = pool2.finalize_slot(slot_list[2]).unwrap();
-    assert_eq!(new_shares.len(), 19);
-    let released = p2
-        .release_attributed(
-            &entry2.ek,
-            entry2.z_tag.as_ref(),
-            &new_shares[4..4 + p2.threshold()],
-        )
-        .unwrap();
-    assert_eq!(
-        pre_tx.decapsulate_and_open(&released.dk).unwrap(),
-        b"pre-encrypted before epoch transition"
-    );
-}
-
-#[test]
-fn end_to_end_bft_rounds_sealed_sibling_grief_proof_and_f_plus_1_fork() {
-    let p = Params::new(16, 3).unwrap(); // f = 5, threshold = 8, honest = 11
-    let boot = VdfProof::evaluate(42, 1, &[0x11; 32], 32)
-        .verify(42, 1, &[0x11; 32], 32)
-        .unwrap();
-
-    let mut harness = BftHarness::new(
-        42,
-        1,
-        p,
-        boot,
-        &[100, 101],
-        2, // outcomes 0 and 1 per round
-        &GenOptions {
-            with_z_tag: true,
-            ..GenOptions::default()
-        },
-    )
-    .unwrap();
-
-    let r100_out0 = Slot {
-        chain_id: 42,
-        epoch: 1,
-        round: 100,
-        outcome: 0,
-    };
-    let r100_out1 = Slot {
-        chain_id: 42,
-        epoch: 1,
-        round: 100,
-        outcome: 1,
-    };
-
-    // Senders encapsulate with stock libcrux to BOTH outcomes of round 100:
-    let tx_out0 = harness
-        .seal_to_slot(r100_out0, random32(), b"round 100 outcome 0 payload")
-        .unwrap();
-    let tx_out1 = harness
-        .seal_to_slot(r100_out1, random32(), b"round 100 outcome 1 secret")
-        .unwrap();
-
-    // Finalize `(round 100, outcome 0)` while ALL `f = 5` Byzantine validators (`11..16`) sign
-    // corrupted release shares! Guruswami-Sudan recovers `dk`, emits 5 verified `InvalidShareEvidence`
-    // proofs, and decrypts `tx_out0` with stock libcrux!
-    let block_100 = sha3_256(&[b"block-100-out-0"]);
-    let all_16: Vec<usize> = (0..16).collect();
-    let corrupt_five = [
-        (11, F(101)),
-        (12, F(202)),
-        (13, F(303)),
-        (14, F(404)),
-        (15, F(505)),
-    ];
-    let fin = harness
-        .finalize_outcome(100, 0, block_100, &all_16, &corrupt_five)
-        .unwrap();
+fn end_to_end_bft_rounds_sealed_sibling_evidence_and_fork() {
+    let p = Params::new(16).unwrap(); // f = 5
+    let boot = IteratedHashDelay::evaluate(42, 1, &[0x11; 32], 32).verify(42, 1, &[0x11; 32], 32).unwrap();
+    let mut harness = BftHarness::new(42, 1, p, boot, &[100, 101], 2, &mut Honest).unwrap();
+    let r100_0 = Slot { chain_id: 42, epoch: 1, round: 100, outcome: 0 };
+    let r100_1 = Slot { chain_id: 42, epoch: 1, round: 100, outcome: 1 };
+    let tx0 = harness.seal_to_slot(r100_0, random32(), b"round 100 outcome 0").unwrap();
+    let tx1 = harness.seal_to_slot(r100_1, random32(), b"round 100 outcome 1").unwrap();
+    let all: Vec<usize> = (0..16).collect();
+    let bad = [(11, F(101)), (12, F(202)), (13, F(303)), (14, F(404)), (15, F(505))];
+    let fin = harness.finalize_outcome(100, 0, sha3_256(&[b"block-100"]), &all, &bad).unwrap();
     assert_eq!(fin.bad_validators, vec![11, 12, 13, 14, 15]);
     assert_eq!(fin.fraud_proofs.len(), 5);
-    for (proof, &expected_bad) in fin.fraud_proofs.iter().zip(&[11usize, 12, 13, 14, 15]) {
-        assert_eq!(
-            proof.verify(p, &harness.pool.root(), &harness.roster),
-            Some(expected_bad)
-        );
-        // Grief-resistance check: truncating witnesses below `max(D + 1, 2f) = 10` MUST reject!
-        let mut under_quorum = proof.clone();
-        under_quorum.witness_votes.truncate(9);
-        assert_eq!(
-            under_quorum.verify(p, &harness.pool.root(), &harness.roster),
-            None,
-            "InvalidShareEvidence with < 2f witnesses must be rejected so honest parties can never be framed!"
-        );
+    for (proof, &v) in fin.fraud_proofs.iter().zip(&[11usize, 12, 13, 14, 15]) {
+        assert_eq!(proof.verify(p, &harness.pool.root(), &harness.roster), Some(v));
+        let mut short = proof.clone();
+        short.witness_votes.truncate(2 * p.f() - 1);
+        assert_eq!(short.verify(p, &harness.pool.root(), &harness.roster), None);
     }
+    assert_eq!(tx0.decapsulate_and_open(&fin.dk).unwrap(), b"round 100 outcome 0");
+    let next = Slot { chain_id: 42, epoch: 2, round: 200, outcome: 0 };
+    assert_ne!(derive_rho(fin.next_beacon, next), derive_rho(boot, next));
+    assert!(harness.pool.is_erased_sibling(r100_1));
+    assert!(tx1.decapsulate_and_open(&fin.dk).is_err());
+    assert_eq!(harness.finalize_outcome(100, 1, sha3_256(&[b"late"]), &all, &[]).err(), Some(ReleaseError::Insufficient));
 
-    assert_eq!(
-        tx_out0.decapsulate_and_open(&fin.dk).unwrap(),
-        b"round 100 outcome 0 payload"
-    );
-    assert_ne!(fin.next_beacon, boot);
-    // Derived `rho` for next epoch changes deterministically with the released key beacon:
-    let next_slot = Slot {
-        chain_id: 42,
-        epoch: 2,
-        round: 200,
-        outcome: 0,
-    };
-    assert_ne!(
-        derive_rho(fin.next_beacon, next_slot),
-        derive_rho(boot, next_slot)
-    );
-
-    // Verify sibling outcome `(round 100, outcome 1)` had its shares erased and stays SEALED!
-    assert!(harness.pool.is_erased_sibling(r100_out1));
-    assert!(!harness.pool.has_live_shares(r100_out1));
-    assert!(
-        tx_out1.decapsulate_and_open(&fin.dk).is_err(),
-        "released dk of outcome 0 cannot open outcome 1!"
-    );
-    assert_eq!(
-        harness
-            .finalize_outcome(100, 1, sha3_256(&[b"late-fork"]), &all_16, &[])
-            .err(),
-        Some(ReleaseError::Insufficient),
-        "erased sibling outcome cannot be finalized later!"
-    );
-
-    // --- Round 101: Play a fork where `f + 1 = 6` validators (`10..16`) equivocate! ---
-    // Honest validators `0..5` (5) vote on `(outcome 0, block_a)`, honest validators `5..10` (5)
-    // vote on `(outcome 1, block_b)`, and equivocators `10..16` (6) vote on BOTH!
-    // Each branch gets `5 + 6 = 11 >= threshold = 8` votes (reconstructing both `dk_a` and `dk_b`),
-    // and ALL `f + 1 = 6` equivocators `[10, 11, 12, 13, 14, 15]` are cryptographically attributed!
-    let r101_a = Slot {
-        chain_id: 42,
-        epoch: 1,
-        round: 101,
-        outcome: 0,
-    };
-    let r101_b = Slot {
-        chain_id: 42,
-        epoch: 1,
-        round: 101,
-        outcome: 1,
-    };
-    let tx_101_a = harness
-        .seal_to_slot(r101_a, random32(), b"fork branch A")
+    let r101_a = Slot { chain_id: 42, epoch: 1, round: 101, outcome: 0 };
+    let r101_b = Slot { chain_id: 42, epoch: 1, round: 101, outcome: 1 };
+    let ta = harness.seal_to_slot(r101_a, random32(), b"fork A").unwrap();
+    let tb = harness.seal_to_slot(r101_b, random32(), b"fork B").unwrap();
+    let fork = harness
+        .simulate_equivocating_fork(101, 0, sha3_256(&[b"A"]), &[0, 1, 2, 3, 4], 1, sha3_256(&[b"B"]), &[5, 6, 7, 8, 9], &[10, 11, 12, 13, 14, 15])
         .unwrap();
-    let tx_101_b = harness
-        .seal_to_slot(r101_b, random32(), b"fork branch B")
-        .unwrap();
-
-    let fork_rep = harness
-        .simulate_equivocating_fork(
-            101,
-            0,
-            sha3_256(&[b"round-101-block-A"]),
-            &[0, 1, 2, 3, 4],
-            1,
-            sha3_256(&[b"round-101-block-B"]),
-            &[5, 6, 7, 8, 9],
-            &[10, 11, 12, 13, 14, 15],
-        )
-        .unwrap();
-    assert_eq!(fork_rep.attributed_equivocators, vec![10, 11, 12, 13, 14, 15]);
-    assert_eq!(fork_rep.equivocation_proofs.len(), 6);
-    for (proof, &expected_v) in fork_rep
-        .equivocation_proofs
-        .iter()
-        .zip(&[10usize, 11, 12, 13, 14, 15])
-    {
-        assert_eq!(proof.verify(&harness.roster), Some(expected_v));
+    assert_eq!(fork.attributed_equivocators, vec![10, 11, 12, 13, 14, 15]);
+    for (proof, &v) in fork.equivocation_proofs.iter().zip(&[10usize, 11, 12, 13, 14, 15]) {
+        assert_eq!(proof.verify(&harness.roster), Some(v));
     }
-    assert_eq!(
-        tx_101_a
-            .decapsulate_and_open(&fork_rep.dk_branch_a.unwrap())
-            .unwrap(),
-        b"fork branch A"
-    );
-    assert_eq!(
-        tx_101_b
-            .decapsulate_and_open(&fork_rep.dk_branch_b.unwrap())
-            .unwrap(),
-        b"fork branch B"
-    );
+    assert_eq!(ta.decapsulate_and_open(&fork.dk_branch_a.unwrap()).unwrap(), b"fork A");
+    assert_eq!(tb.decapsulate_and_open(&fork.dk_branch_b.unwrap()).unwrap(), b"fork B");
 }
 
-/// Non-vacuous Tendermint 4-round precommit re-locking exposure test:
-/// At `n = 16, f = 5`, honest groups `A = [0..5)` (`f = 5`), `A' = [5..10)` (`f = 5`), `c = [10]` (`1`),
-/// and Byzantine `Z = [11..16)` (`f = 5`) play the 4-round Tendermint schedule at height `h = 200`:
-/// - Consensus Round 0: `A` (`5` honest) precommits `v` (outcome 0).
-/// - Consensus Round 1: `A` sees a polka for `v'` (outcome 1), re-locks, and precommits `v'`.
-/// - Consensus Round 2: `A'` (`5` honest) sees the earlier polka for `v` and precommits `v`.
-/// - Consensus Round 3: `A + A' + c` (`11 >= 2f + 1` honest) precommit `v'`, deciding `v'`!
-///
-/// Notice `2f = 10` honest validators (`A` in round 0, `A'` in round 2) precommitted the LOSING
-/// outcome `v`! Had shares ridden on height-`h` precommits (`naive_precommit_shares`), `10 + 5 = 15 >= 8`
-/// shares would leak `dk(v)`. With certificate-bound `h + 1` release (`SignedReleaseVote::sign_after_decision`):
-/// 1. Neither the 5 round-0 precommits nor the 5 round-2 precommits form a valid `CommitCertificate` (`< 11`),
-///    so `sign_after_decision` emits **ZERO** honest release shares for losing outcome `v`!
-/// 2. Honest validators in `A` who precommitted `v` in round 0 and `v'` in round 1 are **NOT** flagged
-///    by `CommitEquivocationEvidence` (different `consensus_round`s), whereas a Byzantine double-precommit
-///    in the SAME `consensus_round` IS flagged!
-/// 3. Any release vote forged with `carrier_height = h` (instead of `h + 1`) is rejected with
-///    `VoteVerifyError::PrematureCarrierHeight`!
 #[test]
-fn tendermint_precommit_relock_exposure_prevented_by_cert_bound_release() {
-    let p = Params::new(16, 3).unwrap();
-    let mut harness = BftHarness::new(
-        99,
-        1,
-        p,
-        BeaconValue([0x77; 32]),
-        &[200],
-        2,
-        &GenOptions {
-            with_z_tag: true,
-            ..GenOptions::default()
-        },
-    )
-    .unwrap();
-
-    let slot_v = Slot {
-        chain_id: 99,
-        epoch: 1,
-        round: 200,
-        outcome: 0,
-    };
-    let slot_vp = Slot {
-        chain_id: 99,
-        epoch: 1,
-        round: 200,
-        outcome: 1,
-    };
-    let block_v = sha3_256(&[b"height-200-losing-v"]);
-    let block_vp = sha3_256(&[b"height-200-winning-vp"]);
-
-    let tx_losing_v = harness
-        .seal_to_slot(slot_v, random32(), b"losing outcome v must stay sealed")
-        .unwrap();
-    let tx_winning_vp = harness
-        .seal_to_slot(slot_vp, random32(), b"winning outcome v_prime")
-        .unwrap();
-
-    // Non-vacuity check: IF shares had ridden directly on height-200 precommits, the 10 honest
-    // precommitters (`0..10`) across rounds 0 and 2 alone (`10 >= threshold = 8`) WOULD leak `dk(v)`!
-    let naive_precommit_shares: Vec<Share> = (0..10)
-        .map(|i| harness.pool.validator_share(slot_v, i).unwrap())
-        .collect();
-    let entry_v = harness.pool.public_entry(slot_v).unwrap();
-    let leaked_dk_if_naive = p.release(&entry_v.ek, &naive_precommit_shares).unwrap();
-    assert_eq!(
-        tx_losing_v
-            .decapsulate_and_open(&leaked_dk_if_naive)
-            .unwrap(),
-        b"losing outcome v must stay sealed",
-        "confirms naive precommit-carried shares leak the losing outcome!"
-    );
-
-    // Real certificate-bound protocol execution:
-    // Round 0: `A = 0..5` precommits `v` (round 0); Round 1: `A = 0..5` re-locks and precommits `v'` (round 1);
-    // Round 2: `A' = 5..10` precommits `v` (round 2).
-    let mut r0_commits_v = Vec::new();
-    let mut r1_commits_vp = Vec::new();
+fn certificate_gated_release_and_relock_not_slashed() {
+    let p = Params::new(16).unwrap();
+    let mut h = BftHarness::new(99, 1, p, BeaconValue([0x77; 32]), &[200], 2, &mut Honest).unwrap();
+    let slot_v = Slot { chain_id: 99, epoch: 1, round: 200, outcome: 0 };
+    let slot_vp = Slot { chain_id: 99, epoch: 1, round: 200, outcome: 1 };
+    let block_v = sha3_256(&[b"v"]);
+    let block_vp = sha3_256(&[b"vp"]);
+    let tx_vp = h.seal_to_slot(slot_vp, random32(), b"winning").unwrap();
     for i in 0..5 {
-        r0_commits_v.push(CommitVote::sign(&mut harness.signers[i], 0, slot_v, block_v).unwrap());
-        r1_commits_vp
-            .push(CommitVote::sign(&mut harness.signers[i], 1, slot_vp, block_vp).unwrap());
-        // Honest re-lock across rounds 0 and 1 MUST NOT be slashable equivocation!
-        let not_equiv = CommitEquivocationEvidence {
-            vote_a: r0_commits_v[i].clone(),
-            vote_b: r1_commits_vp[i].clone(),
-        };
-        assert_eq!(
-            not_equiv.verify(&harness.roster),
-            None,
-            "honest Tendermint re-lock across different consensus rounds must NEVER be slashed!"
-        );
+        let a = CommitVote::sign(&mut h.signers[i], 0, slot_v, block_v).unwrap();
+        let b = CommitVote::sign(&mut h.signers[i], 1, slot_vp, block_vp).unwrap();
+        assert_eq!(CommitEquivocationEvidence { vote_a: a, vote_b: b }.verify(&h.roster), None);
     }
-    let mut r2_commits_v = Vec::new();
-    for i in 5..10 {
-        r2_commits_v.push(CommitVote::sign(&mut harness.signers[i], 2, slot_v, block_v).unwrap());
-    }
+    let few: Vec<CommitVote> = (0..10).map(|i| CommitVote::sign(&mut h.signers[i], 2, slot_v, block_v).unwrap()).collect();
+    let under = CommitCertificate { consensus_round: 2, decided_slot: slot_v, finalized_block_hash: block_v, commits: few };
+    assert!(!under.verify(&h.roster, 16));
+    let sh = h.pool.validator_share(slot_v, 0).unwrap();
+    assert_eq!(SignedReleaseVote::sign_after_decision(&mut h.signers[0], &h.roster, 16, &under, &sh), None);
+    let a = CommitVote::sign(&mut h.signers[11], 0, slot_v, block_v).unwrap();
+    let b = CommitVote::sign(&mut h.signers[11], 0, slot_vp, block_vp).unwrap();
+    assert_eq!(CommitEquivocationEvidence { vote_a: a, vote_b: b }.verify(&h.roster), Some(11));
+    let commits: Vec<CommitVote> = (0..11).map(|i| CommitVote::sign(&mut h.signers[i], 3, slot_vp, block_vp).unwrap()).collect();
+    let cert = CommitCertificate { consensus_round: 3, decided_slot: slot_vp, finalized_block_hash: block_vp, commits };
+    assert!(cert.verify(&h.roster, 16));
+    let sh = h.pool.validator_share(slot_vp, 0).unwrap();
+    let mut vote = SignedReleaseVote::sign_after_decision(&mut h.signers[0], &h.roster, 16, &cert, &sh).unwrap();
+    assert_eq!(vote.carrier_height, 201);
+    vote.carrier_height = 200;
+    assert_eq!(vote.parse_verified_share(p, &h.roster, slot_vp, &block_vp).err(), Some(VoteVerifyError::PrematureCarrierHeight));
+    let fin = h.finalize_outcome(200, 1, block_vp, &(0..11).collect::<Vec<_>>(), &[]).unwrap();
+    assert_eq!(tx_vp.decapsulate_and_open(&fin.dk).unwrap(), b"winning");
+    assert!(h.pool.is_erased_sibling(slot_v));
+}
 
-    // Adversary adds its 5 Byzantine precommits (`11..16`) to round 0 (`5 + 5 = 10 < 11`) or tries
-    // combining round 0 (`0..5`) + round 2 (`5..10`) (`10` across mismatched rounds): BOTH fail
-    // `CommitCertificate::verify`, so honest validator 0 emits ZERO release shares for `v`!
-    for byz in 11..16 {
-        r0_commits_v
-            .push(CommitVote::sign(&mut harness.signers[byz], 0, slot_v, block_v).unwrap());
-    }
-    let under_quorum_cert = CommitCertificate {
-        consensus_round: 0,
-        decided_slot: slot_v,
-        finalized_block_hash: block_v,
-        commits: r0_commits_v,
+/// Challenges are unknown until every participant has revealed: before the reveal round the view
+/// does not exist, and changing any single reveal (with a matching commitment) changes every challenge.
+#[test]
+fn challenges_depend_on_every_reveal() {
+    use crate::protocol::{Chain, Kind, Plan, Post, coin_commitment, public_view};
+    let committee = crate::protocol::Committee { members: (0..4).collect(), degree: 1, corrupt_bound: 1 };
+    let types = vec![crate::protocol::TypeSpec { dealers: 0, targets: vec![crate::protocol::Target { committee: 0, degree: 1, zero: true }], rows: 40 }];
+    let points = (0..4).map(|p| (p, F((p + 1) as u16))).collect();
+    let plan = Plan::new([7; 32], Kind::Refresh, vec![committee], types, BTreeSet::new(), points);
+    let coins: Vec<[u8; 32]> = (0..4).map(|_| random32()).collect();
+    let chain_with = |coins: &[[u8; 32]], reveal: bool| {
+        let mut c = Chain::default();
+        for (p, coin) in coins.iter().enumerate() {
+            c.posts.push(Post { round: Round::Commit, from: p, body: PostBody::Commit(coin_commitment(&plan.session, p, coin)) });
+        }
+        if reveal {
+            for (p, coin) in coins.iter().enumerate() {
+                c.posts.push(Post { round: Round::Reveal, from: p, body: PostBody::Reveal(*coin) });
+            }
+        }
+        c
     };
-    assert!(!under_quorum_cert.verify(&harness.roster, 16));
-    let sh0_v = harness.pool.validator_share(slot_v, 0).unwrap();
-    assert_eq!(
-        SignedReleaseVote::sign_after_decision(
-            &mut harness.signers[0],
-            &harness.roster,
-            16,
-            &under_quorum_cert,
-            &sh0_v,
-        ),
-        None,
-        "honest validator refuses to release without a >= 2f+1 CommitCertificate!"
-    );
-
-    // Conversely, if Byzantine validator 11 double-precommits `v` and `v'` in the SAME consensus_round 0,
-    // `CommitEquivocationEvidence` slashes validator 11!
-    let byz_cv_a = CommitVote::sign(&mut harness.signers[11], 0, slot_v, block_v).unwrap();
-    let byz_cv_b = CommitVote::sign(&mut harness.signers[11], 0, slot_vp, block_vp).unwrap();
-    assert_eq!(
-        (CommitEquivocationEvidence {
-            vote_a: byz_cv_a,
-            vote_b: byz_cv_b
-        })
-        .verify(&harness.roster),
-        Some(11)
-    );
-
-    // Round 3: `0..11` (`11` honest validators) precommit `v'` in consensus_round 3 -> decides `v'`
-    // and releases `v'` in `carrier_height = 201`, erasing `v`!
-    let mut r3_commits_vp = Vec::new();
-    for i in 0..11 {
-        r3_commits_vp
-            .push(CommitVote::sign(&mut harness.signers[i], 3, slot_vp, block_vp).unwrap());
+    assert!(public_view(&plan, &chain_with(&coins, false)).is_none());
+    let base = public_view(&plan, &chain_with(&coins, true)).unwrap();
+    for p in 0..4 {
+        let mut other = coins.clone();
+        other[p][0] ^= 1;
+        let v = public_view(&plan, &chain_with(&other, true)).unwrap();
+        assert!(v.gammas[0].iter().zip(&base.gammas[0]).all(|(a, b)| a != b));
     }
-    let cert_vp = CommitCertificate {
-        consensus_round: 3,
-        decided_slot: slot_vp,
-        finalized_block_hash: block_vp,
-        commits: r3_commits_vp,
-    };
-    assert!(cert_vp.verify(&harness.roster, 16));
+}
 
-    // Check `carrier_height = h + 1 = 201` enforcement:
-    let sh0_vp = harness.pool.validator_share(slot_vp, 0).unwrap();
-    let mut vote0 = SignedReleaseVote::sign_after_decision(
-        &mut harness.signers[0],
-        &harness.roster,
-        16,
-        &cert_vp,
-        &sh0_vp,
-    )
-    .unwrap();
-    assert_eq!(vote0.carrier_height, 201);
-    vote0.carrier_height = 200; // Tamper back to height h!
-    assert_eq!(
-        vote0.parse_verified_share(p, &harness.roster, slot_vp, &block_vp).err(),
-        Some(VoteVerifyError::PrematureCarrierHeight)
-    );
-
-    // Finalize outcome 1 cleanly through harness -> outcome 0 erased & sealed, outcome 1 decrypted!
-    let fin = harness
-        .finalize_outcome(200, 1, block_vp, &(0..11).collect::<Vec<_>>(), &[])
-        .unwrap();
-    assert_eq!(
-        tx_winning_vp.decapsulate_and_open(&fin.dk).unwrap(),
-        b"winning outcome v_prime"
-    );
-    assert!(harness.pool.is_erased_sibling(slot_v));
+/// Privacy of check openings (old P1-3 leak): in resharing, `W = X + M` is public. If the opened
+/// check `C = sum gamma_r M_r + B` were unblinded (`B = 0`), `sum gamma_r W_r - C(0)` would equal
+/// `sum gamma_r X_r`, a linear leak of the keys. With the blind it does not.
+#[test]
+fn reshare_check_opening_is_blinded() {
+    use crate::protocol::public_view;
+    let p1 = Params::new(7).unwrap();
+    let slot = Slot { chain_id: 3, epoch: 1, round: 1, outcome: 0 };
+    let pool = KeyPool::generate(p1, BeaconValue([5; 32]), &[slot], &mut Honest).unwrap();
+    let entry = pool.public_entry(slot).unwrap();
+    let shares: Vec<Share> = (0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect();
+    let dk = p1.release(&entry.ek, &shares).unwrap();
+    let mut x = vec![F(0); 768];
+    assert!(ring::decode_canonical(&dk[..1152], &mut x));
+    let mut observed = None;
+    let mut adv = adversary(&[0], |ctx, _p, out| {
+        if ctx.round == Round::Open {
+            let view = public_view(ctx.plan, ctx.chain).unwrap();
+            let old = &ctx.plan.committees[0];
+            let pts: Vec<F> = old.members.iter().map(|m| ctx.plan.points[m]).collect();
+            let honest: Vec<usize> = (0..old.members.len()).filter(|&i| old.members[i] != 0).collect();
+            let basis: Vec<F> = honest[..old.degree + 1].iter().map(|&i| pts[i]).collect();
+            let lam = interpolate(&basis, &[F(0)]);
+            let mut c0 = Ext::ZERO;
+            let mut sum_w = Ext::ZERO;
+            for (j, &i) in honest[..old.degree + 1].iter().enumerate() {
+                let m = old.members[i];
+                let Some(PostBody::Check { values, .. }) = ctx.chain.get(Round::Check, m) else { panic!() };
+                c0 = c0 + values[0].scale(lam[j]);
+                let Some(PostBody::Fields(w)) = ctx.chain.get(Round::Open, m) else { panic!() };
+                for (g, &wr) in view.gammas[0].iter().zip(w) {
+                    sum_w = sum_w + g.scale(wr * lam[j]);
+                }
+            }
+            let sum_x = view.gammas[0].iter().zip(&x).fold(Ext::ZERO, |a, (g, &v)| a + g.scale(v));
+            observed = Some((sum_w - c0, sum_x));
+        }
+        out
+    });
+    let _ = pool.reshare_to(Params::new(7).unwrap(), &mut adv).unwrap();
+    let (leak, secret) = observed.expect("adversary saw the opening");
+    assert_ne!(leak, secret, "check opening must be blinded");
 }

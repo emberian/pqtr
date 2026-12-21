@@ -1,7 +1,7 @@
-//! Rows are packed polynomials, columns are validators. The first free
-//! coordinates of an encoding are evaluations, not monomial coefficients.
+//! Shamir sharing helpers over GF(3329): interpolation, Vandermonde extraction, and Reed–Solomon
+//! error location and decoding (Berlekamp–Massey) over GF(3329) and GF(3329^11).
 use crate::{
-    ext::{EXT_DEG, Ext, dot_ext},
+    ext::{EXT_DEG, Ext},
     field::{Buffer, F, Q, zeros},
 };
 use zeroize::Zeroizing;
@@ -9,10 +9,6 @@ use zeroize::Zeroizing;
 pub fn parties(n: usize) -> Vec<F> {
     (1..=n).map(|i| F(i as u16)).collect()
 }
-pub fn slots(w: usize) -> Vec<F> {
-    (0..w).map(|i| F((Q - i as u16) % Q)).collect()
-}
-
 // Barycentric denominators. All points and dimensions are public.
 pub fn weights(xs: &[F]) -> Vec<F> {
     xs.iter()
@@ -65,32 +61,6 @@ pub fn dot_base_ext(a: &[F], b: &[Ext]) -> Ext {
     Ext(out)
 }
 
-// A public matrix times a secret matrix with contiguous rows. Bound a
-// partial sum by 256*(q-1)^2 + q-1 < 2^32 for vectorizable accumulation.
-pub fn multiply(a: &[F], b: &[F], width: usize) -> Buffer {
-    let inner = b.len() / width;
-    assert_eq!(a.len() % inner, 0);
-    let mut result = zeros(a.len() / inner * width);
-    let mut sums = Zeroizing::new(vec![0u32; width]);
-    for (row, out) in a.chunks_exact(inner).zip(result.chunks_mut(width)) {
-        sums.fill(0);
-        for (coefs, rows) in row.chunks(256).zip(b.chunks(256 * width)) {
-            for (&F(x), values) in coefs.iter().zip(rows.chunks_exact(width)) {
-                for (s, &F(y)) in sums.iter_mut().zip(values) {
-                    *s += x as u32 * y as u32;
-                }
-            }
-            for s in sums.iter_mut() {
-                *s = F::reduce_u32(*s).0 as u32;
-            }
-        }
-        for (r, &s) in out.iter_mut().zip(sums.iter()) {
-            *r = F(s as u16);
-        }
-    }
-    result
-}
-
 // Fresh independent OS coins for every dealer. Only the rejection flag
 // affects timing. It is independent of the retained uniform field element.
 pub fn random(len: usize) -> Buffer {
@@ -127,207 +97,6 @@ pub fn vandermonde_extractor(k: usize, m: usize) -> Vec<F> {
         }
     }
     mat
-}
-
-pub struct Code {
-    n: usize,
-    w: usize,
-    degree: usize,
-    free: usize,
-    // From [slots, first free parties] to the rest.
-    extend: Vec<F>,
-    pub open: Vec<F>,
-    // From first `degree + 1` parties to the remaining `n - (degree + 1)` parties.
-    verify_tail: Vec<F>,
-}
-impl Code {
-    pub fn new(n: usize, w: usize, degree: usize) -> Self {
-        assert!(degree + 1 >= w && degree < n);
-        let free = degree + 1 - w;
-        let xs = parties(n);
-        let beta = slots(w);
-        let mut src = beta;
-        src.extend_from_slice(&xs[..free]);
-        let extend = interpolate(&src, &xs[free..]);
-        let open = interpolate(&xs[..degree + 1], &beta_slots(w));
-        let verify_tail = if degree + 1 < n {
-            interpolate(&xs[..degree + 1], &xs[degree + 1..])
-        } else {
-            Vec::new()
-        };
-        Self {
-            n,
-            w,
-            degree,
-            free,
-            extend,
-            open,
-            verify_tail,
-        }
-    }
-    #[inline]
-    pub fn n(&self) -> usize {
-        self.n
-    }
-    #[inline]
-    pub fn w(&self) -> usize {
-        self.w
-    }
-    #[inline]
-    pub fn degree(&self) -> usize {
-        self.degree
-    }
-    #[inline]
-    pub fn free(&self) -> usize {
-        self.free
-    }
-
-    // values is row-major (`count` rows of `w` slots each). Return one
-    // polynomial per row, evaluated at all n validators.
-    pub fn share(&self, values: &[F]) -> Buffer {
-        self.share_with_random(values, &random(self.free * (values.len() / self.w)))
-    }
-
-    /// Deterministic sharing given explicit `free * count` randomizer coordinates
-    /// (row-major: `count` rows of `free` coordinates).
-    pub fn share_with_random(&self, values: &[F], free_coords: &[F]) -> Buffer {
-        let count = values.len() / self.w;
-        assert_eq!(count * self.w, values.len());
-        assert_eq!(free_coords.len(), self.free * count);
-        if count == 0 {
-            return zeros(0);
-        }
-        let mut coords = zeros((self.w + self.free) * count);
-        for (i, &x) in values.iter().enumerate() {
-            coords[(i % self.w) * count + (i / self.w)] = x;
-        }
-        if self.free > 0 {
-            for (row_idx, r_row) in free_coords.chunks_exact(self.free).enumerate() {
-                for (f_idx, &rv) in r_row.iter().enumerate() {
-                    coords[(self.w + f_idx) * count + row_idx] = rv;
-                }
-            }
-        }
-        let rest = multiply(&self.extend, &coords, count);
-        let mut out = zeros(count * self.n);
-        for (j, col) in coords[self.w * count..]
-            .chunks_exact(count)
-            .chain(rest.chunks_exact(count))
-            .enumerate()
-        {
-            for (row, &v) in out.chunks_exact_mut(self.n).zip(col) {
-                row[j] = v;
-            }
-        }
-        out
-    }
-
-    /// Share `count` extension-field packed rows (`count * w` slots in `Ext`).
-    pub fn share_ext(&self, values: &[Ext]) -> Zeroizing<Vec<Ext>> {
-        let count = values.len() / self.w;
-        assert_eq!(count * self.w, values.len());
-        let mut limbs_in = zeros(values.len());
-        let mut out = Zeroizing::new(vec![Ext::ZERO; count * self.n]);
-        for l in 0..EXT_DEG {
-            for (dst, src) in limbs_in.iter_mut().zip(values) {
-                *dst = src.0[l];
-            }
-            let shared_limb = self.share(&limbs_in);
-            for (dst, &sv) in out.iter_mut().zip(shared_limb.iter()) {
-                dst.0[l] = sv;
-            }
-        }
-        out
-    }
-
-    pub fn reveal(&self, row: &[F]) -> Vec<F> {
-        let k = self.degree + 1;
-        self.open
-            .chunks_exact(k)
-            .map(|c| dot(c, &row[..k]))
-            .collect()
-    }
-
-    pub fn reveal_ext(&self, row: &[Ext]) -> Vec<Ext> {
-        let k = self.degree + 1;
-        self.open
-            .chunks_exact(k)
-            .map(|c| dot_base_ext(c, &row[..k]))
-            .collect()
-    }
-
-    /// Check that all `n` party shares lie on a polynomial of degree `<= self.degree`.
-    pub fn check_degree(&self, row: &[F]) -> bool {
-        if row.len() != self.n {
-            return false;
-        }
-        let k = self.degree + 1;
-        if k == self.n {
-            return true;
-        }
-        let prefix = &row[..k];
-        for (c, &expected) in self.verify_tail.chunks_exact(k).zip(&row[k..]) {
-            if dot(c, prefix) != expected {
-                return false;
-            }
-        }
-        true
-    }
-
-    pub fn check_degree_ext(&self, row: &[Ext]) -> bool {
-        if row.len() != self.n {
-            return false;
-        }
-        let k = self.degree + 1;
-        if k == self.n {
-            return true;
-        }
-        let prefix = &row[..k];
-        for (c, &expected) in self.verify_tail.chunks_exact(k).zip(&row[k..]) {
-            if dot_base_ext(c, prefix) != expected {
-                return false;
-            }
-        }
-        true
-    }
-
-    // Vandermonde extraction supports full `n - f` capacity up to n <= 3328.
-    pub fn capacity(&self, f: usize) -> usize {
-        self.n - f
-    }
-
-    pub fn extract(&self, f: usize, count: usize, zero_slots: bool) -> Buffer {
-        let mut out = zeros(count * self.n);
-        let cap = self.capacity(f);
-        for chunk in out.chunks_mut(cap * self.n) {
-            let k = chunk.len() / self.n;
-            let m = k + f;
-            let values = if zero_slots {
-                zeros(m * self.w)
-            } else {
-                random(m * self.w)
-            };
-            let dealt = self.share(&values);
-            let matrix = vandermonde_extractor(k, m);
-            chunk.copy_from_slice(&multiply(&matrix, &dealt, self.n));
-        }
-        out
-    }
-}
-
-fn beta_slots(w: usize) -> Vec<F> {
-    slots(w)
-}
-
-/// Evaluate the unique degree-(w - 1) polynomial with slot values `slot_vals`
-/// at all `n` party points (using a precomputed `n x w` basis from `interpolate(&slots(w), &parties(n))`).
-pub fn public_share_from_basis(basis_party_major: &[F], n: usize, w: usize, slot_vals: &[F]) -> Vec<F> {
-    debug_assert_eq!(slot_vals.len(), w);
-    debug_assert_eq!(basis_party_major.len(), n * w);
-    basis_party_major
-        .chunks_exact(w)
-        .map(|b| dot(b, slot_vals))
-        .collect()
 }
 
 /// Berlekamp-Massey over GF(3329): return monic error-locator polynomial (highest degree first)
@@ -454,7 +223,6 @@ pub fn rs_locate_errors_ext(xs: &[F], k: usize, combined_row: &[Ext]) -> Option<
             }
         }
     }
-    let _ = dot_ext;
     Some(bad)
 }
 

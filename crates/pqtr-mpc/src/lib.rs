@@ -1,40 +1,165 @@
-//! Actively secure, dealer-free threshold ML-KEM-768 key generation, packed pool batching,
-//! beacon chaining, cross-committee resharing, and signed BFT vote-carried release.
+//! Dealer-free threshold ML-KEM-768 key generation with identifiable abort, key pools, proactive
+//! refresh, cross-committee resharing, and certificate-gated BFT release.
+//!
+//! Scope of this version (see `docs/reports/pqtr-mpc-fix.md`):
+//! - **Unpacked Shamir sharing only** (degree `f = floor((n - 1) / 3)`). The packed (`w > 1`)
+//!   paths of the previous version were removed: their transpose and transform pairs were never
+//!   verified and their padding slots were unbound. Packing is an open item.
+//! - Every party is a [`protocol::Party`] holding only its own state; the adversary replaces
+//!   corrupt parties' traffic arbitrarily ([`protocol::Adversary`]); blame is computed only from
+//!   signed messages and chain posts ([`protocol::resolve_dispute`]).
+//! - Every check uses coins drawn by commit-reveal after the checked values are dealt.
+//! - Nothing aborts after `t̂` shares are posted: `t̂` is Reed–Solomon decoded from the chain.
+//! - `z` is never shared: `z = SHAKE256("pqtr/mpc/v2/z" || ek || ByteEncode12(ŝ))` at release.
 #![forbid(unsafe_code)]
 
-pub mod active;
 pub mod beacon;
 pub mod bft;
 pub mod ext;
 pub mod field;
 pub mod pool;
+pub mod protocol;
 pub mod release;
 pub mod ring;
 pub mod sharing;
-pub mod traffic;
 
-pub use active::{
-    AbortReason, AbortReport, BatchGenerated, ByzantineFault, CheckConfig, GenOptions,
-    GeneratedKey, ResilientBatchGenerated,
-};
-pub use beacon::{BeaconError, BeaconValue, BootstrapOutcome, CommitRevealBootstrap, VdfProof};
+pub use beacon::{BeaconError, BeaconValue, BootstrapOutcome, CommitRevealBootstrap, IteratedHashDelay};
 pub use bft::{
     BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote, EpochSignature,
     FinalizedRoundOutcome, ForkEquivocationEvidence, ForkSimulationReport, InvalidShareEvidence,
     SealedSlotTx, SignedReleaseVote, ValidatorPubKey, ValidatorRoster, ValidatorSigner,
     VoteVerifyError,
 };
-pub use pool::{KeyPool, PoolPublicEntry, ReshareError, ReshareFault, ReshareReport};
+pub use pool::{KeyPool, PoolPublicEntry};
+pub use protocol::{AbortReason, Adversary, AdvCtx, FnAdversary, Honest, Outgoing, Pid, Round, Traffic};
 pub use release::{ReleaseError, ReleaseReport, Share};
-pub use ring::ZTag;
-pub use traffic::{Counts, Traffic, Transcript};
+
+use field::{F, Q};
+use protocol::{
+    BITS_PER_KEY, BLIND, Committee, DisputeResult, Kind, OutputInput, OutputValue, Pki, Plan,
+    SessionResult, Target, TypeSpec,
+};
+use pqtr_core::sha3_256;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
+
+static ROOT_INV: LazyLock<Vec<F>> = LazyLock::new(|| {
+    let mut t = vec![F(0); Q as usize];
+    for c in 1..=Q / 2 {
+        t[(F(c) * F(c)).0 as usize] = F(c).inv();
+    }
+    t
+});
+
+/// `1 / c` for the canonical square root `c in [1, 1664]` of a nonzero quadratic residue `y`.
+pub(crate) fn canonical_root_inv(y: F) -> Option<F> {
+    if y == F(0) {
+        return None;
+    }
+    let inv = ROOT_INV[y.0 as usize];
+    (inv != F(0)).then_some(inv)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
     pub(crate) n: usize,
-    pub(crate) w: usize,
     pub(crate) f: usize,
-    pub(crate) d: usize,
+}
+
+impl Params {
+    /// `n` validators, privacy and corruption threshold `f = floor((n - 1) / 3) >= 1`.
+    pub fn new(n: usize) -> Option<Self> {
+        (4..=3328).contains(&n).then_some(Self { n, f: (n - 1) / 3 })
+    }
+
+    pub fn n(self) -> usize {
+        self.n
+    }
+
+    pub fn f(self) -> usize {
+        self.f
+    }
+
+    /// Sharing degree of stored keys (= `f`).
+    pub fn degree(self) -> usize {
+        self.f
+    }
+
+    /// Shares needed to reconstruct (`f + 1`).
+    pub fn threshold(self) -> usize {
+        self.f + 1
+    }
+
+    /// Release share: 768 canonical 12-bit coefficients of `ŝ`.
+    pub fn release_bytes(self) -> usize {
+        1152
+    }
+
+    /// Minimum witnesses for [`InvalidShareEvidence`]: `f + (degree + 1 - bound_slots)`, where every
+    /// one of the 768 rows has exactly one slot (the secret at 0) and it is bound by `KeyValid`.
+    /// With at least `f` honest witnesses plus the bound slot, the witness polynomial is the true one.
+    pub fn evidence_min_witnesses(self) -> usize {
+        self.f + (self.degree() + 1 - 1)
+    }
+
+    /// Generate one key with no corruption (convenience).
+    pub fn generate(self, rho: [u8; 32]) -> Generated {
+        let mut out = self
+            .generate_keys(&[rho], &mut Honest)
+            .expect("honest generation succeeds");
+        let k = out.keys.pop().expect("one key");
+        Generated { ek: k.ek, shares: k.shares, traffic: out.report.traffic }
+    }
+
+    /// Dealer-free generation of `rhos.len()` keys in one batch against `adv`, re-running the
+    /// abortable preprocessing after each identified deviation. Returns once the output phase is
+    /// reached (exactly once per call).
+    pub fn generate_keys(self, rhos: &[[u8; 32]], adv: &mut dyn Adversary) -> Result<KeyGenOutput, GenError> {
+        assert!(!rhos.is_empty());
+        let k = rhos.len();
+        let main_rows = main_rows_for(k);
+        let pki = Pki::new(b"keygen", self.n);
+        let mut nonce = [0u8; 32];
+        getrandom::fill(&mut nonce).expect("OS randomness");
+        let n = self.n;
+        let f = self.f;
+        let points: BTreeMap<Pid, F> = (0..n).map(|p| (p, F((p + 1) as u16))).collect();
+        let roster = vec![(0..n).collect::<Vec<_>>()];
+        let (value, mut report) = run_with_elimination(&[f], &roster, &pki, adv, |attempt, active, bounds, relay| {
+            let session = sha3_256(&[b"pqtr/mpc/v2/keygen", &nonce, &(attempt as u64).to_le_bytes()]);
+            let com = Committee { members: active[0].clone(), degree: f, corrupt_bound: bounds[0] };
+            let types = vec![
+                TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false }], rows: BLIND + main_rows },
+                TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true }], rows: 2 * BLIND + main_rows },
+            ];
+            Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay.clone(), points.clone())
+        }, || OutputInput::KeyGen)?;
+        report.traffic.keys = k;
+        let OutputValue::KeyGen { t_hat, s_hat } = value else { unreachable!() };
+        let keys = (0..k)
+            .map(|key| {
+                let mut ek = [0u8; 1184];
+                ring::encode(&t_hat[key * 768..(key + 1) * 768], &mut ek[..1152]);
+                ek[1152..].copy_from_slice(&rhos[key]);
+                let shares = s_hat
+                    .iter()
+                    .map(|(&p, s)| Share::from_raw(p, s[key * 768..(key + 1) * 768].to_vec()))
+                    .collect();
+                GeneratedKey { ek, shares }
+            })
+            .collect();
+        Ok(KeyGenOutput { keys, report })
+    }
+}
+
+/// Main bit-candidate rows for `k` keys: `k * 6144` plus a margin for rows with `y = 0`
+/// (probability `1/3329` each). The margin is mean + 10 standard deviations + 32.
+pub(crate) fn main_rows_for(k: usize) -> usize {
+    let need = k * BITS_PER_KEY;
+    let mean = need as f64 / Q as f64;
+    need + (mean + 10.0 * mean.sqrt()).ceil() as usize + 32
 }
 
 pub struct Generated {
@@ -43,72 +168,106 @@ pub struct Generated {
     pub traffic: Traffic,
 }
 
-impl Params {
-    /// Construct privacy-first Shamir / packed-Shamir parameters with
-    /// `f = floor((n - 1) / 3) >= 1` (`n >= 4`), `d = f + w - 1`, and `2 * d < n`.
-    pub fn new(n: usize, w: usize) -> Option<Self> {
-        if !(4..=3328).contains(&n) || w == 0 || w > 3329 - n {
-            return None;
+pub struct GeneratedKey {
+    pub ek: [u8; 1184],
+    /// Shares of `ŝ` of every validator that took part (excluded validators hold none).
+    pub shares: Vec<Share>,
+}
+
+pub struct KeyGenOutput {
+    pub keys: Vec<GeneratedKey>,
+    pub report: RunReport,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GenError {
+    /// More deviations than `f` corrupt parties could produce, or the attempt budget ran out.
+    TooManyFaults,
+    /// The output phase could not decode (only if a check was passed, probability at most 3329^-11 per check).
+    OutputUndecodable,
+}
+
+#[derive(Clone, Debug)]
+pub struct AttemptLog {
+    pub reason: Option<AbortReason>,
+    pub dispute: DisputeResult,
+    /// Whether this attempt reached the output phase (at most one attempt per run does).
+    pub reached_output: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RunReport {
+    pub attempts: Vec<AttemptLog>,
+    /// Parties excluded as provably deviating (`blamed`) or in disputes with more than the corrupt bound.
+    pub excluded: BTreeSet<Pid>,
+    /// Parties with slashable evidence: blamed in a dispute, or wrong/silent in the output phase.
+    pub slashed: BTreeSet<Pid>,
+    /// Disputed pairs (one of each pair is corrupt; neither is slashed).
+    pub pairs: BTreeSet<(Pid, Pid)>,
+    pub traffic: Traffic,
+}
+
+/// Drive sessions until one reaches its output phase. `roster[c]` lists committee `c`'s parties,
+/// `f[c]` its corruption threshold. After an abort: blamed parties are excluded; disputed pairs talk
+/// over the chain from then on; a party disputed by more parties than could be corrupt is excluded.
+pub(crate) fn run_with_elimination<'i>(
+    f: &[usize],
+    roster: &[Vec<Pid>],
+    pki: &Pki,
+    adv: &mut dyn Adversary,
+    mut make_plan: impl FnMut(usize, &[Vec<Pid>], &[usize], &BTreeSet<(Pid, Pid)>) -> Plan,
+    mut input: impl FnMut() -> OutputInput<'i>,
+) -> Result<(OutputValue, RunReport), GenError> {
+    let mut report = RunReport::default();
+    let total_f: usize = f.iter().sum();
+    let max_attempts = (total_f + 1) * (total_f + 2) + 8;
+    for attempt in 0..max_attempts {
+        let active: Vec<Vec<Pid>> = roster
+            .iter()
+            .map(|c| c.iter().copied().filter(|p| !report.excluded.contains(p)).collect())
+            .collect();
+        let mut bounds = Vec::with_capacity(f.len());
+        for (c, members) in roster.iter().enumerate() {
+            let gone = members.len() - active[c].len();
+            if gone > f[c] {
+                return Err(GenError::TooManyFaults);
+            }
+            bounds.push(f[c] - gone);
         }
-        let f = (n - 1) / 3;
-        let d = f + w - 1;
-        (2 * d < n).then_some(Self { n, w, f, d })
-    }
-
-    pub fn n(self) -> usize {
-        self.n
-    }
-
-    pub fn w(self) -> usize {
-        self.w
-    }
-
-    pub fn f(self) -> usize {
-        self.f
-    }
-
-    pub fn degree(self) -> usize {
-        self.d
-    }
-
-    pub fn threshold(self) -> usize {
-        self.d + 1
-    }
-
-    pub fn silent_bound(self) -> usize {
-        self.n - 2 * self.d - 1
-    }
-
-    pub(crate) fn inputs(self) -> usize {
-        1536usize.div_ceil(self.w)
-    }
-
-    pub(crate) fn outputs(self) -> usize {
-        768usize.div_ceil(self.w)
-    }
-
-    pub(crate) fn z_blocks(self) -> usize {
-        32usize.div_ceil(self.w)
-    }
-
-    pub fn release_bytes(self) -> usize {
-        ((self.outputs() + self.z_blocks()) * 12).div_ceil(8)
-    }
-
-    /// Actively secure single-key generation with default `CheckConfig::ALL`.
-    /// For multi-key slot pools (where packed mode amortizes via inter-key SIMD + transpose),
-    /// use [`Params::generate_batch_active`] or [`KeyPool::generate`].
-    pub fn generate(self, rho: [u8; 32]) -> Generated {
-        let mut batch = self
-            .generate_batch_active(&[rho], &GenOptions::default())
-            .expect("honest active generation must succeed");
-        let gk = batch.keys.pop().expect("1 key requested");
-        Generated {
-            ek: gk.ek,
-            shares: gk.shares,
-            traffic: batch.traffic,
+        let plan = make_plan(attempt, &active, &bounds, &report.pairs);
+        let result = protocol::run_session(&plan, pki, adv, input(), &mut report.traffic);
+        match result {
+            SessionResult::Done { value, slashed } => {
+                report.slashed.extend(slashed);
+                report.attempts.push(AttemptLog { reason: None, dispute: DisputeResult::default(), reached_output: true });
+                return Ok((value, report));
+            }
+            SessionResult::OutputUndecodable => {
+                report.attempts.push(AttemptLog { reason: None, dispute: DisputeResult::default(), reached_output: true });
+                return Err(GenError::OutputUndecodable);
+            }
+            SessionResult::Aborted { reason, dispute } => {
+                report.excluded.extend(dispute.blamed.iter().copied());
+                report.slashed.extend(dispute.blamed.iter().copied());
+                report.pairs.extend(dispute.pairs.iter().copied());
+                let remaining_bound: usize = total_f - report.excluded.len().min(total_f);
+                let mut count: BTreeMap<Pid, usize> = BTreeMap::new();
+                for &(a, b) in &report.pairs {
+                    if !report.excluded.contains(&a) && !report.excluded.contains(&b) {
+                        *count.entry(a).or_default() += 1;
+                        *count.entry(b).or_default() += 1;
+                    }
+                }
+                for (p, c) in count {
+                    if c > remaining_bound {
+                        report.excluded.insert(p);
+                    }
+                }
+                report.attempts.push(AttemptLog { reason: Some(reason), dispute, reached_output: false });
+            }
         }
     }
+    Err(GenError::TooManyFaults)
 }
 
 #[cfg(test)]
