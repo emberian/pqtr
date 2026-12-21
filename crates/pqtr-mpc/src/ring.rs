@@ -59,6 +59,50 @@ pub fn unpack(b: &[u8]) -> [u16; 2] {
     ]
 }
 
+pub fn decode_canonical(bytes: &[u8], out: &mut [F]) -> bool {
+    if out.len() * 3 != bytes.len() * 2 {
+        return false;
+    }
+    for (pair, b) in out.chunks_exact_mut(2).zip(bytes.chunks_exact(3)) {
+        let [x, y] = unpack(b);
+        if x >= Q || y >= Q {
+            return false;
+        }
+        pair[0] = F(x);
+        pair[1] = F(y);
+    }
+    true
+}
+
+#[inline]
+pub fn base_gamma(pair_idx: usize) -> F {
+    let z = ZETA[pair_idx];
+    z * z * F(17)
+}
+
+/// Apply forward NTT across `polys * 256` row sharings, each of length `stride` (validator columns).
+pub fn ntt_strided(rows: &mut [F], stride: usize) {
+    assert_eq!(rows.len() % (256 * stride), 0);
+    for poly in rows.chunks_exact_mut(256 * stride) {
+        let mut idx = 1;
+        for h in (1..=7).rev() {
+            let len = 1 << h;
+            for block in poly.chunks_exact_mut(2 * len * stride) {
+                let z = ZETA[idx];
+                idx += 1;
+                let (a, b) = block.split_at_mut(len * stride);
+                for (ra, rb) in a.chunks_exact_mut(stride).zip(b.chunks_exact_mut(stride)) {
+                    for (x, y) in ra.iter_mut().zip(rb.iter_mut()) {
+                        let t = z * *y;
+                        *y = *x - t;
+                        *x = *x + t;
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn sample_ntt(seed: &[u8; 34]) -> [F; 256] {
     // Public rejection sampling. Grow and replay the XOF prefix on short reads.
     let mut bytes = vec![0; 504];
@@ -78,7 +122,55 @@ fn sample_ntt(seed: &[u8; 34]) -> [F; 256] {
         bytes.resize(bytes.len() + 168, 0);
     }
 }
-pub struct Matrix([[F; 256]; 9]);
+
+/// Auxiliary Ring-LWE commitment t̂_z = â_z ∘ NTT(bits(z)) + NTT(e_z) in T_3329 (384 bytes)
+/// that binds the 32-byte implicit-rejection seed `z` for list decoding beyond the unique
+/// Reed-Solomon radius without altering the stock 1,184-byte FIPS 203 `ek`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ZTag(pub [u8; 384]);
+
+impl ZTag {
+    pub fn expand_a(rho: [u8; 32]) -> [F; 256] {
+        let mut seed = [0u8; 34];
+        seed[..32].copy_from_slice(&rho);
+        seed[32] = 0xff;
+        seed[33] = 0x00;
+        sample_ntt(&seed)
+    }
+
+    pub fn mul_add_ntt(a_z: &[F; 256], b_hat: &[F], out_hat: &mut [F]) {
+        for k in (0..256).step_by(2) {
+            let gamma = base_gamma(k / 2);
+            out_hat[k] = out_hat[k] + a_z[k] * b_hat[k] + gamma * a_z[k + 1] * b_hat[k + 1];
+            out_hat[k + 1] = out_hat[k + 1] + a_z[k] * b_hat[k + 1] + a_z[k + 1] * b_hat[k];
+        }
+    }
+
+    pub fn verify(&self, rho: [u8; 32], z_bytes: &[u8; 32]) -> bool {
+        let mut t_z = [F(0); 256];
+        if !decode_canonical(&self.0, &mut t_z) {
+            return false;
+        }
+        let mut b_hat = crate::field::zeros(256);
+        for (i, &byte) in z_bytes.iter().enumerate() {
+            for bit in 0..8 {
+                b_hat[8 * i + bit] = F(((byte >> bit) & 1) as u16);
+            }
+        }
+        ntt(&mut b_hat);
+        let a_z = Self::expand_a(rho);
+        let mut prod = [F(0); 256];
+        Self::mul_add_ntt(&a_z, &b_hat, &mut prod);
+        let mut e_z = crate::field::zeros(256);
+        for i in 0..256 {
+            e_z[i] = t_z[i] - prod[i];
+        }
+        inverse(&mut e_z);
+        e_z.iter().all(|v| v.0 <= 2 || v.0 >= Q - 2)
+    }
+}
+
+pub struct Matrix(pub [[F; 256]; 9]);
 impl Matrix {
     pub fn expand(rho: [u8; 32]) -> Self {
         let mut seed = [0; 34];

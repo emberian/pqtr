@@ -854,6 +854,9 @@ dependencies = [
  "getrandom",
  "libcrux-ml-kem",
  "libcrux-sha3",
+ "pqtr-core",
+ "sha3",
+ "subtle",
  "zeroize",
 ]
 
