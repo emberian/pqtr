@@ -1,6 +1,6 @@
 """Independent generator for the equivocation test vector in tests/protocol.rs.
 
-Uses hashlib SHAKE256, PyCryptodome original Keccak-256 and kyber-py ML-KEM
+Uses hashlib SHAKE256 (including the GGM seed tree), PyCryptodome original Keccak-256 and kyber-py ML-KEM
 key derivation, none of which share code with the Rust implementation.
 
 Run: uv run --with pycryptodome --with kyber-py python3 -I vectors.py
@@ -20,12 +20,28 @@ def keccak(*parts):
     return h.digest()
 
 
-def slot(chain, epoch, rnd, outcome):
-    return b"pqtr/v1/slot" + struct.pack("<QQQI", chain, epoch, rnd, outcome)
+KIND_OWN_CHAIN = 0
 
 
-def seed(master, member, s):
-    return hashlib.shake_256(b"pqtr/v2/seed" + master + struct.pack("<I", member) + s).digest(64)
+def tag(chain, epoch, lane, outcome, kind=KIND_OWN_CHAIN):
+    """(encoding, GGM path) of a tag."""
+    enc = bytes([kind]) + b"pqtr/v1/slot" + struct.pack("<QQQI", chain, epoch, lane, outcome)
+    path = struct.pack(">QQ", chain, epoch) + bytes([kind]) + struct.pack(">QI", lane, outcome)
+    return enc, path
+
+
+def ggm_leaf(master, path):
+    v = master
+    for byte in path:
+        for i in range(8):
+            b = (byte >> (7 - i)) & 1
+            v = hashlib.shake_256(b"pqtr/v2/ggm" + v).digest(64)[32 * b: 32 * (b + 1)]
+    return v
+
+
+def seed(master, member, t):
+    enc, path = t
+    return hashlib.shake_256(b"pqtr/v2/seed" + ggm_leaf(master, path) + struct.pack("<I", member) + enc).digest(64)
 
 
 def leaf(member, s, seed_hash, key_hash):
@@ -55,17 +71,17 @@ def path(levels, index):
 def main():
     master, member = bytes([0x31]) * 32, 10
     # Canonical order: (round, outcome) ascending.
-    slots = [slot(42, 7, 100, 0), slot(42, 7, 100, 1), slot(42, 7, 101, 1)]
+    slots = [tag(42, 7, 100, 0), tag(42, 7, 100, 1), tag(42, 7, 101, 1)]
     seeds = [seed(master, member, s) for s in slots]
     keys = [ML_KEM_768.key_derive(sd)[0] for sd in seeds]
     assert all(len(k) == 1184 for k in keys)
-    leaves = [leaf(member, s, keccak(sd), keccak(k)) for s, sd, k in zip(slots, seeds, keys)]
+    leaves = [leaf(member, s[0], keccak(sd), keccak(k)) for s, sd, k in zip(slots, seeds, keys)]
     levels = tree(leaves)
     root = levels[-1][0]
 
     def release(i):
         sib = path(levels, i)
-        return (struct.pack("<I", member) + slots[i] + seeds[i] + keccak(keys[i])
+        return (struct.pack("<I", member) + slots[i][0] + seeds[i] + keccak(keys[i])
                 + struct.pack("<I", i) + bytes([len(sib)]) + b"".join(sib))
 
     wire = release(0) + release(1)

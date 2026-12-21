@@ -3,13 +3,21 @@
 //! independently of the evidence or ciphertext being checked.
 #![forbid(unsafe_code)]
 mod envelope;
+mod lanes;
+mod linear;
+mod master;
 mod policy;
 mod schedule;
 mod sharing;
-pub use envelope::Access;
+mod tag;
+pub use envelope::{Access, open_branch, seal_branches};
+pub use lanes::{Clock, Evidence, Resolution, Resolver};
+pub use linear::{LinearPolicy, SumRelease};
+pub use master::Master;
 pub use policy::{Formula, Roster};
 pub use pqtr_core::Slot;
 pub use schedule::*;
+pub use tag::{Kind, Tag};
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +44,16 @@ pub enum Error {
     Inconsistent,
     KeyCommitment,
     BodyAuthentication,
+    /// The master no longer holds this tag's subtree.
+    Punctured,
+    /// Aggregate tags are used privately and never released.
+    NotReleasable,
+    /// The policy layer checked out; the body needs the recipient's key.
+    RecipientOnly,
+    /// A lane is unknown, already founded, or already resolved.
+    WrongLane,
+    /// Evidence of the wrong kind, or evidence its verifier rejects.
+    RejectedEvidence,
 }
 
 impl std::fmt::Display for Error {

@@ -1,17 +1,14 @@
-use super::{Error, Slot, random};
+use super::Error;
+use crate::tag::Tag;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{
     Hash, keccak,
     merkle::{Path, Tree},
-    shake256, take,
+    take,
 };
-use zeroize::Zeroizing;
 
 pub type Member = u32;
 pub type PublicKey = [u8; 1184];
-
-/// Use an independent, uniformly random master for each member.
-pub struct Master(Zeroizing<[u8; 32]>);
 
 /// The registry must authenticate this entire record. One tree commits,
 /// per slot, the member, the slot, the seed hash and the key hash together.
@@ -26,11 +23,11 @@ pub struct Commitment {
 
 /// Public schedule. Holds seed hashes but no unreleased seed.
 pub struct Epoch {
-    commitment: Commitment,
-    slots: Vec<Slot>,
-    tree: Tree,
-    public: Vec<PublicKey>,
-    seed_hashes: Vec<Hash>,
+    pub(crate) commitment: Commitment,
+    pub(crate) tags: Vec<Tag>,
+    pub(crate) tree: Tree,
+    pub(crate) public: Vec<PublicKey>,
+    pub(crate) seed_hashes: Vec<Hash>,
 }
 
 /// Opening of one leaf with the encapsulation key. Senders use it before
@@ -38,7 +35,7 @@ pub struct Epoch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedKey {
     pub member: Member,
-    pub slot: Slot,
+    pub tag: Tag,
     pub key: PublicKey,
     pub seed_hash: Hash,
     pub path: Path,
@@ -51,7 +48,7 @@ pub struct PublishedKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub member: Member,
-    pub slot: Slot,
+    pub tag: Tag,
     pub seed: [u8; 64],
     pub key_hash: Hash,
     pub path: Path,
@@ -61,7 +58,7 @@ pub struct Release {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LeafOpening {
     pub member: Member,
-    pub slot: Slot,
+    pub tag: Tag,
     pub seed_hash: Hash,
     pub key_hash: Hash,
     pub path: Path,
@@ -70,115 +67,31 @@ pub struct LeafOpening {
 /// The committed leaf. Binding member and slot stops one member from
 /// reusing another's tree; binding both hashes in one leaf stops a seed and
 /// its key from sitting at different positions.
-pub fn slot_leaf(member: Member, slot: Slot, seed_hash: &Hash, key_hash: &Hash) -> Hash {
+pub fn slot_leaf(member: Member, tag: Tag, seed_hash: &Hash, key_hash: &Hash) -> Hash {
     keccak(&[
         b"pqtr/v2/slot-leaf",
         &member.to_le_bytes(),
-        &slot.encode(),
+        &tag.encode(),
         seed_hash,
         key_hash,
     ])
-}
-
-impl Master {
-    pub fn generate() -> Result<Self, Error> {
-        Ok(Self(random()?))
-    }
-    pub fn from_secret(secret: Zeroizing<[u8; 32]>) -> Self {
-        Self(secret)
-    }
-
-    fn seed(&self, member: Member, slot: Slot) -> Zeroizing<[u8; 64]> {
-        let mut seed = Zeroizing::new([0; 64]);
-        shake256(
-            &[
-                b"pqtr/v2/seed",
-                self.0.as_ref(),
-                &member.to_le_bytes(),
-                &slot.encode(),
-            ],
-            &mut *seed,
-        );
-        seed
-    }
-
-    /// Sort by (round, outcome) within one chain and epoch, generate every
-    /// key and commit one leaf per slot.
-    pub fn commit(&self, member: Member, slots: &[Slot]) -> Result<Epoch, Error> {
-        let slots = ordered(slots)?;
-        let mut public = Vec::with_capacity(slots.len());
-        let mut seed_hashes = Vec::with_capacity(slots.len());
-        let mut leaves = Vec::with_capacity(slots.len());
-        for &s in &slots {
-            let seed = self.seed(member, s);
-            let seed_hash = keccak(&[seed.as_ref()]);
-            let kp = kem::generate_key_pair(*seed);
-            leaves.push(slot_leaf(member, s, &seed_hash, &keccak(&[kp.pk()])));
-            public.push(*kp.pk());
-            seed_hashes.push(seed_hash);
-        }
-        let tree = Tree::new(leaves).ok_or(Error::InvalidEpoch)?;
-        let commitment = Commitment {
-            member,
-            chain_id: slots[0].chain_id,
-            epoch: slots[0].epoch,
-            count: slots.len() as u32,
-            root: tree.root(),
-        };
-        Ok(Epoch {
-            commitment,
-            slots,
-            tree,
-            public,
-            seed_hashes,
-        })
-    }
-
-    /// Call only after the application authorizes disclosure for this outcome.
-    pub fn release(&self, epoch: &Epoch, slot: Slot) -> Result<Release, Error> {
-        let index = epoch.index(slot)?;
-        let seed = self.seed(epoch.commitment.member, slot);
-        if keccak(&[seed.as_ref()]) != epoch.seed_hashes[index as usize] {
-            return Err(Error::WrongRoot);
-        }
-        Ok(Release {
-            member: epoch.commitment.member,
-            slot,
-            seed: *seed,
-            key_hash: keccak(&[&epoch.public[index as usize]]),
-            path: epoch.tree.path(index).unwrap(),
-        })
-    }
-}
-
-fn ordered(slots: &[Slot]) -> Result<Vec<Slot>, Error> {
-    let mut v = slots.to_vec();
-    v.sort_unstable();
-    if v.is_empty()
-        || v.len() > u32::MAX as usize
-        || v.windows(2)
-            .any(|p| p[0] == p[1] || p[0].chain_id != p[1].chain_id || p[0].epoch != p[1].epoch)
-    {
-        return Err(Error::InvalidEpoch);
-    }
-    Ok(v)
 }
 
 impl Epoch {
     pub fn commitment(&self) -> Commitment {
         self.commitment
     }
-    fn index(&self, slot: Slot) -> Result<u32, Error> {
-        self.slots
-            .binary_search(&slot)
+    pub(crate) fn index(&self, tag: Tag) -> Result<u32, Error> {
+        self.tags
+            .binary_search(&tag)
             .map(|i| i as u32)
             .map_err(|_| Error::WrongSlot)
     }
-    pub fn publish(&self, slot: Slot) -> Result<PublishedKey, Error> {
-        let index = self.index(slot)?;
+    pub fn publish(&self, tag: Tag) -> Result<PublishedKey, Error> {
+        let index = self.index(tag)?;
         Ok(PublishedKey {
             member: self.commitment.member,
-            slot,
+            tag,
             key: self.public[index as usize],
             seed_hash: self.seed_hashes[index as usize],
             path: self.tree.path(index).unwrap(),
@@ -187,11 +100,11 @@ impl Epoch {
 }
 
 impl Commitment {
-    fn check(&self, member: Member, slot: Slot, expected: Slot) -> Result<(), Error> {
+    fn check(&self, member: Member, tag: Tag, expected: Tag) -> Result<(), Error> {
         if member != self.member {
             return Err(Error::WrongMember);
         }
-        if slot != expected || slot.chain_id != self.chain_id || slot.epoch != self.epoch {
+        if tag != expected || tag.slot.chain_id != self.chain_id || tag.slot.epoch != self.epoch {
             return Err(Error::WrongSlot);
         }
         Ok(())
@@ -200,9 +113,9 @@ impl Commitment {
 
 impl LeafOpening {
     /// Keccak only. Check against the expected slot, not just the claimed slot.
-    pub fn verify(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
-        c.check(self.member, self.slot, expected)?;
-        let leaf = slot_leaf(self.member, self.slot, &self.seed_hash, &self.key_hash);
+    pub fn verify(&self, c: &Commitment, expected: Tag) -> Result<(), Error> {
+        c.check(self.member, self.tag, expected)?;
+        let leaf = slot_leaf(self.member, self.tag, &self.seed_hash, &self.key_hash);
         if !self.path.verify(&c.root, c.count, leaf) {
             return Err(Error::WrongRoot);
         }
@@ -212,20 +125,20 @@ impl LeafOpening {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         encode_opening(
             self.member,
-            self.slot,
+            self.tag,
             &[&self.seed_hash, &self.key_hash],
             &self.path,
         )
     }
 
     fn read(b: &mut &[u8]) -> Option<Self> {
-        let (member, slot) = read_head(b)?;
+        let (member, tag) = read_head(b)?;
         let seed_hash = take(b)?;
         let key_hash = take(b)?;
         let path = read_path(b)?;
         Some(Self {
             member,
-            slot,
+            tag,
             seed_hash,
             key_hash,
             path,
@@ -243,7 +156,7 @@ impl From<&Release> for LeafOpening {
     fn from(r: &Release) -> Self {
         Self {
             member: r.member,
-            slot: r.slot,
+            tag: r.tag,
             seed_hash: keccak(&[&r.seed]),
             key_hash: r.key_hash,
             path: r.path.clone(),
@@ -255,7 +168,7 @@ impl From<&PublishedKey> for LeafOpening {
     fn from(p: &PublishedKey) -> Self {
         Self {
             member: p.member,
-            slot: p.slot,
+            tag: p.tag,
             seed_hash: p.seed_hash,
             key_hash: keccak(&[&p.key]),
             path: p.path.clone(),
@@ -267,7 +180,7 @@ impl From<&PublishedKey> for LeafOpening {
 // reading an untrusted path, and reject trailing bytes at the boundary.
 fn encode_opening(
     member: Member,
-    slot: Slot,
+    tag: Tag,
     payload: &[&[u8]],
     path: &Path,
 ) -> Result<Vec<u8>, Error> {
@@ -278,7 +191,7 @@ fn encode_opening(
     let size: usize = payload.iter().map(|p| p.len()).sum();
     let mut out = Vec::with_capacity(49 + size + 32 * depth);
     out.extend(member.to_le_bytes());
-    out.extend(slot.encode());
+    out.extend(tag.encode());
     for p in payload {
         out.extend_from_slice(p);
     }
@@ -288,10 +201,10 @@ fn encode_opening(
     Ok(out)
 }
 
-fn read_head(b: &mut &[u8]) -> Option<(Member, Slot)> {
+fn read_head(b: &mut &[u8]) -> Option<(Member, Tag)> {
     let member = u32::from_le_bytes(take(b)?);
-    let slot = Slot::decode(&take::<{ Slot::LEN }>(b)?)?;
-    Some((member, slot))
+    let tag = Tag::read(b)?;
+    Some((member, tag))
 }
 
 fn read_path(b: &mut &[u8]) -> Option<Path> {
@@ -308,19 +221,19 @@ impl PublishedKey {
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         encode_opening(
             self.member,
-            self.slot,
+            self.tag,
             &[&self.key, &self.seed_hash],
             &self.path,
         )
     }
     fn read(b: &mut &[u8]) -> Option<Self> {
-        let (member, slot) = read_head(b)?;
+        let (member, tag) = read_head(b)?;
         let key = take(b)?;
         let seed_hash = take(b)?;
         let path = read_path(b)?;
         Some(Self {
             member,
-            slot,
+            tag,
             key,
             seed_hash,
             path,
@@ -334,7 +247,7 @@ impl PublishedKey {
     }
 
     /// Keccak path check plus libcrux key validation.
-    pub fn verify(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
+    pub fn verify(&self, c: &Commitment, expected: Tag) -> Result<(), Error> {
         LeafOpening::from(self).verify(c, expected)?;
         if !kem::validate_public_key(&self.key.into()) {
             return Err(Error::InvalidKey);
@@ -345,27 +258,27 @@ impl PublishedKey {
 
 impl Release {
     /// Keccak only. Check against the expected slot, not just the claimed slot.
-    pub fn verify(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
+    pub fn verify(&self, c: &Commitment, expected: Tag) -> Result<(), Error> {
         LeafOpening::from(self).verify(c, expected)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         encode_opening(
             self.member,
-            self.slot,
+            self.tag,
             &[&self.seed, &self.key_hash],
             &self.path,
         )
     }
 
     fn read(b: &mut &[u8]) -> Option<Self> {
-        let (member, slot) = read_head(b)?;
+        let (member, tag) = read_head(b)?;
         let seed = take(b)?;
         let key_hash = take(b)?;
         let path = read_path(b)?;
         Some(Self {
             member,
-            slot,
+            tag,
             seed,
             key_hash,
             path,
@@ -379,17 +292,21 @@ impl Release {
     }
 }
 
-/// Two releases for different outcomes of one round. Keccak only.
+/// Two releases for different outcomes of one lane. Keccak only. Sound as
+/// slashing evidence only if operators release after their local decision
+/// (see the crate's timing rule): an honest Tendermint validator may
+/// precommit two values of one height in different rounds, so releases
+/// attached to precommits would make honest operators slashable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Equivocation(pub Release, pub Release);
 
 impl Equivocation {
     /// Both openings must verify against the *same* trusted registry record.
     pub fn verify(&self, c: &Commitment) -> Result<(), Error> {
-        let (a, b) = (self.0.slot, self.1.slot);
+        let (a, b) = (self.0.tag, self.1.tag);
         self.0.verify(c, a)?;
         self.1.verify(c, b)?;
-        if a.round != b.round || a.outcome == b.outcome {
+        if !a.conflicts(&b) {
             return Err(Error::NotEquivocation);
         }
         Ok(())
@@ -416,9 +333,9 @@ pub struct DuplicateSlot(pub LeafOpening, pub LeafOpening);
 
 impl DuplicateSlot {
     pub fn verify(&self, c: &Commitment) -> Result<(), Error> {
-        let slot = self.0.slot;
-        self.0.verify(c, slot)?;
-        self.1.verify(c, slot)?;
+        let tag = self.0.tag;
+        self.0.verify(c, tag)?;
+        self.1.verify(c, tag)?;
         if self.0.path.index == self.1.path.index {
             return Err(Error::NotDuplicate);
         }
@@ -452,7 +369,7 @@ impl FraudProof {
     }
 
     pub fn verify(&self, c: &Commitment) -> Result<(), Error> {
-        self.0.verify(c, self.0.slot)?;
+        self.0.verify(c, self.0.tag)?;
         if keccak(&[kem::generate_key_pair(self.0.seed).pk()]) == self.0.key_hash {
             return Err(Error::NotFraud);
         }

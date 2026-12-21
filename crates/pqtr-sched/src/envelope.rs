@@ -2,10 +2,16 @@
 //! K and the header digest, so an opener who reconstructs K re-encrypts the
 //! whole ciphertext and compares bytes. Any qualified set of valid releases
 //! therefore yields the same plaintext or the same error.
-use super::{Error, Release, Slot, random};
+//!
+//! A ciphertext may name a recipient: one extra ML-KEM ciphertext to the
+//! recipient's key, with fresh coins, and a body key derived from both K and
+//! the recipient's shared secret. Anyone holding the releases can still
+//! check the policy layer; only the recipient opens the body.
+use super::{Error, Release, random};
 use crate::policy::{Compiled, Formula, Roster};
-use crate::schedule::{Commitment, Member, PublishedKey};
+use crate::schedule::{Commitment, Member, PublicKey, PublishedKey};
 use crate::sharing::Word;
+use crate::tag::Tag;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Hash, body, sha3_256, shake256};
 use std::collections::BTreeMap;
@@ -15,6 +21,8 @@ const KEM: usize = 1088;
 const WRAP: usize = KEM + 32;
 const TAG: &[u8] = b"pqtr/v2/sched";
 const MAX_ROSTERS: usize = 255;
+const PUBLIC: u8 = 0;
+const TO_RECIPIENT: u8 = 1;
 
 /// An access policy: rosters plus a formula over their members. Senders and
 /// openers must construct it from the same registry records and keys; the
@@ -22,8 +30,8 @@ const MAX_ROSTERS: usize = 255;
 pub struct Access {
     rosters: Vec<Roster>,
     formula: Compiled,
-    by_member: BTreeMap<(Slot, Member), Vec<(usize, usize)>>,
-    /// Tag, roster slots and policy digest.
+    by_member: BTreeMap<(Tag, Member), Vec<(usize, usize)>>,
+    /// Tag, roster tags and policy digest.
     header: Vec<u8>,
 }
 
@@ -53,6 +61,16 @@ impl Derived<'_> {
         self.xof(b"pqtr/v2/body", 0, &mut *k);
         k
     }
+    /// The combiner: neither K alone nor the recipient's secret alone
+    /// gives the body key. The recipient's KEM ciphertext is in the digest.
+    fn recipient_body_key(&self, ss: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+        let mut k = Zeroizing::new([0u8; 32]);
+        shake256(
+            &[b"pqtr/v2/recipient-body", self.key, ss, &self.digest],
+            &mut *k,
+        );
+        k
+    }
 }
 
 fn mask(secret: &[u8; 32], digest: &Hash, leaf: usize, share: &mut Word) {
@@ -71,10 +89,27 @@ fn mask(secret: &[u8; 32], digest: &Hash, leaf: usize, share: &mut Word) {
     }
 }
 
+fn body_error(e: body::Error) -> Error {
+    match e {
+        body::Error::KeyCommitment => Error::KeyCommitment,
+        body::Error::Authentication => Error::BodyAuthentication,
+    }
+}
+
 /// Lets a test play a malicious sender at chosen leaves: it may change a
 /// leaf's share or encapsulation coins before wrapping. Private; the public
 /// API always passes None.
 type Tamper<'a> = &'a dyn Fn(usize, &mut Word, &mut [u8; 32]);
+
+/// The policy layer of a ciphertext after a successful check.
+struct Opened<'a> {
+    key: Zeroizing<Word>,
+    digest: Hash,
+    mode: u8,
+    recipient_ct: &'a [u8],
+    authenticated: &'a [u8],
+    body: &'a [u8],
+}
 
 impl Access {
     pub fn new(rosters: Vec<Roster>, formula: &Formula) -> Result<Self, Error> {
@@ -88,7 +123,7 @@ impl Access {
         let mut policy = b"pqtr/v2/policy".to_vec();
         policy.push(rosters.len() as u8);
         for (r, roster) in rosters.iter().enumerate() {
-            policy.extend(roster.slot.encode());
+            policy.extend(roster.tag.encode());
             policy.extend((roster.len() as u16).to_le_bytes());
             for (p, m) in roster.members.iter().enumerate() {
                 let c = &m.commitment;
@@ -97,7 +132,7 @@ impl Access {
                     return Err(Error::InvalidAccess);
                 }
                 by_member
-                    .entry((roster.slot, c.member))
+                    .entry((roster.tag, c.member))
                     .or_default()
                     .push((r, p));
                 policy.extend(c.member.to_le_bytes());
@@ -110,7 +145,7 @@ impl Access {
         let mut header = TAG.to_vec();
         header.push(rosters.len() as u8);
         for roster in &rosters {
-            header.extend(roster.slot.encode());
+            header.extend(roster.tag.encode());
         }
         header.extend(sha3_256(&[&policy]));
         Ok(Self {
@@ -121,14 +156,14 @@ impl Access {
         })
     }
 
-    /// t of the given members for one slot.
+    /// t of the given members for one tag.
     pub fn threshold(
-        slot: Slot,
+        tag: impl Into<Tag>,
         t: usize,
         members: &[(Commitment, PublishedKey)],
     ) -> Result<Self, Error> {
         let n = members.len();
-        Self::new(vec![Roster::new(slot, members)?], &Formula::roster(0, t, n))
+        Self::new(vec![Roster::new(tag, members)?], &Formula::roster(0, t, n))
     }
 
     /// Number of wraps, one per formula leaf.
@@ -136,9 +171,16 @@ impl Access {
         self.formula.leaves.len()
     }
 
-    fn prefix(&self, ctx: &[u8]) -> Vec<u8> {
+    /// The roster tags, in roster order.
+    pub fn tags(&self) -> Vec<Tag> {
+        self.rosters.iter().map(|r| r.tag).collect()
+    }
+
+    fn prefix(&self, ctx: &[u8], mode: u8, recipient_ct: &[u8]) -> Vec<u8> {
         let mut h = self.header.clone();
+        h.push(mode);
         h.extend(sha3_256(&[b"pqtr/v2/context", ctx]));
+        h.extend_from_slice(recipient_ct);
         h
     }
 
@@ -147,8 +189,8 @@ impl Access {
         &self.rosters[r].members[p]
     }
 
-    /// The canonical ciphertext for message key `key`. Decryption accepts
-    /// only these bytes, so building them is also the opener's check.
+    /// The canonical wraps for message key `key`. Decryption accepts only
+    /// these bytes, so building them is also the opener's check.
     fn wraps_for(&self, d: &Derived, tamper: Option<Tamper>) -> Result<Vec<u8>, Error> {
         let mut shares = self
             .formula
@@ -168,10 +210,30 @@ impl Access {
         Ok(out)
     }
 
-    /// Returns the canonical wire bytes. Fresh K per call.
+    /// Returns the canonical wire bytes. Fresh K per call. Anyone holding a
+    /// qualified set of releases opens it.
     pub fn encrypt(&self, ctx: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
         let key = random()?;
-        self.seal(ctx, plaintext, &key, None)
+        self.seal(ctx, plaintext, &key, None, None)
+    }
+
+    /// Like [Access::encrypt], but only the holder of `recipient`'s seed
+    /// opens the body, and only after the policy is met.
+    pub fn encrypt_to(
+        &self,
+        ctx: &[u8],
+        recipient: &PublicKey,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let ek = kem::MlKem768PublicKey::from(*recipient);
+        if !kem::validate_public_key(&ek) {
+            return Err(Error::InvalidKey);
+        }
+        let coins = random()?;
+        let (ct, ss) = kem::encapsulate(&ek, *coins);
+        let ss = Zeroizing::new(ss);
+        let key = random()?;
+        self.seal(ctx, plaintext, &key, Some((ct.as_ref(), &ss)), None)
     }
 
     fn seal(
@@ -179,16 +241,25 @@ impl Access {
         ctx: &[u8],
         plaintext: &[u8],
         key: &Word,
+        recipient: Option<(&[u8], &[u8; 32])>,
         tamper: Option<Tamper>,
     ) -> Result<Vec<u8>, Error> {
-        let mut out = self.prefix(ctx);
+        let (mode, ct) = match recipient {
+            Some((ct, _)) => (TO_RECIPIENT, ct),
+            None => (PUBLIC, &[][..]),
+        };
+        let mut out = self.prefix(ctx, mode, ct);
         let d = Derived {
             key,
             digest: sha3_256(&[&out]),
         };
         out.extend(self.wraps_for(&d, tamper)?);
+        let body_key = match recipient {
+            Some((_, ss)) => d.recipient_body_key(ss),
+            None => d.body_key(),
+        };
         let sealed =
-            body::seal(&d.body_key(), &out, plaintext).map_err(|_| Error::BodyAuthentication)?;
+            body::seal(&body_key, &out, plaintext).map_err(|_| Error::BodyAuthentication)?;
         out.extend(sealed);
         Ok(out)
     }
@@ -209,38 +280,92 @@ impl Access {
         Ok(share)
     }
 
-    /// Check the header, then admit releases until the formula is met.
-    /// Invalid, duplicate or surplus releases are skipped. On a shortfall
-    /// the first failure is reported, else InsufficientReleases.
+    /// Open a public ciphertext. Invalid, duplicate or surplus releases are
+    /// skipped. On a shortfall the first failure is reported, else
+    /// InsufficientReleases. A recipient ciphertext whose policy layer
+    /// checks out gives RecipientOnly.
     pub fn decrypt(
         &self,
         ctx: &[u8],
         ciphertext: &[u8],
         releases: &[Release],
     ) -> Result<Vec<u8>, Error> {
-        self.open(ctx, ciphertext, releases, true)
+        let o = self.open(ctx, ciphertext, releases, true)?;
+        if o.mode != PUBLIC {
+            return Err(Error::RecipientOnly);
+        }
+        let d = Derived {
+            key: &o.key,
+            digest: o.digest,
+        };
+        body::open(&d.body_key(), o.authenticated, o.body).map_err(body_error)
     }
 
-    fn open(
+    /// Open a recipient ciphertext with the recipient's 64-byte ML-KEM seed.
+    pub fn decrypt_as(
         &self,
         ctx: &[u8],
         ciphertext: &[u8],
         releases: &[Release],
-        check: bool,
+        recipient_seed: &[u8; 64],
     ) -> Result<Vec<u8>, Error> {
-        let prefix = self.prefix(ctx);
-        let end = prefix.len() + WRAP * self.wraps();
-        if ciphertext.len() < end + body::OVERHEAD || !ciphertext.starts_with(TAG) {
+        let o = self.open(ctx, ciphertext, releases, true)?;
+        if o.mode != TO_RECIPIENT {
             return Err(Error::InvalidEncoding);
         }
-        let slots = TAG.len() + 1 + Slot::LEN * self.rosters.len();
-        if prefix[..slots] != ciphertext[..slots] {
+        let pair = kem::generate_key_pair(*recipient_seed);
+        let ct = kem::MlKem768Ciphertext::try_from(o.recipient_ct)
+            .map_err(|_| Error::InvalidEncoding)?;
+        let ss = Zeroizing::new(kem::decapsulate(pair.private_key(), &ct));
+        let d = Derived {
+            key: &o.key,
+            digest: o.digest,
+        };
+        body::open(&d.recipient_body_key(&ss), o.authenticated, o.body).map_err(body_error)
+    }
+
+    /// The public check of the policy layer: the releases satisfy the
+    /// formula and every wrap is the canonical one for the key they give.
+    /// For a recipient ciphertext this is all a third party can confirm.
+    pub fn check(&self, ctx: &[u8], ciphertext: &[u8], releases: &[Release]) -> Result<(), Error> {
+        self.open(ctx, ciphertext, releases, true).map(|_| ())
+    }
+
+    fn open<'a>(
+        &self,
+        ctx: &[u8],
+        ciphertext: &'a [u8],
+        releases: &[Release],
+        check: bool,
+    ) -> Result<Opened<'a>, Error> {
+        if !ciphertext.starts_with(TAG) {
+            return Err(Error::InvalidEncoding);
+        }
+        let tags = TAG.len() + 1 + Tag::LEN * self.rosters.len();
+        let h = self.header.len();
+        if ciphertext.len() < h + 1 + 32 + body::OVERHEAD {
+            return Err(Error::InvalidEncoding);
+        }
+        if self.header[..tags] != ciphertext[..tags] {
             return Err(Error::WrongSlot);
         }
-        if self.header != ciphertext[..self.header.len()] {
+        if self.header != ciphertext[..h] {
             return Err(Error::WrongPolicy);
         }
-        if prefix != ciphertext[..prefix.len()] {
+        let mode = ciphertext[h];
+        let rct = match mode {
+            PUBLIC => 0,
+            TO_RECIPIENT => KEM,
+            _ => return Err(Error::InvalidEncoding),
+        };
+        let start = h + 1 + 32 + rct;
+        let end = start + WRAP * self.wraps();
+        if ciphertext.len() < end + body::OVERHEAD {
+            return Err(Error::InvalidEncoding);
+        }
+        let recipient_ct = &ciphertext[h + 1 + 32..start];
+        let prefix = self.prefix(ctx, mode, recipient_ct);
+        if prefix != ciphertext[..start] {
             return Err(Error::WrongContext);
         }
         let digest = sha3_256(&[&prefix]);
@@ -249,8 +374,8 @@ impl Access {
         let mut failure = None;
         let mut plan = None;
         for r in releases {
-            let Some(candidates) = self.by_member.get(&(r.slot, r.member)) else {
-                failure.get_or_insert(if self.rosters.iter().any(|ro| ro.slot == r.slot) {
+            let Some(candidates) = self.by_member.get(&(r.tag, r.member)) else {
+                failure.get_or_insert(if self.rosters.iter().any(|ro| ro.tag == r.tag) {
                     Error::WrongMember
                 } else {
                     Error::WrongSlot
@@ -276,21 +401,25 @@ impl Access {
         };
         let mut shares = vec![None; leaves.len()];
         for &l in &plan.leaves {
-            let start = prefix.len() + WRAP * l;
+            let at = start + WRAP * l;
             let sk = keys[&leaves[l]].private_key();
-            shares[l] = Some(self.unwrap(l, sk, &digest, &ciphertext[start..start + WRAP])?);
+            shares[l] = Some(self.unwrap(l, sk, &digest, &ciphertext[at..at + WRAP])?);
         }
         let key = self.formula.reconstruct(&plan, &shares)?;
         shares.iter_mut().for_each(|s| *s = None);
         let d = Derived { key: &key, digest };
         // The check that makes every qualified opener agree. Only tests
         // turn it off, to show what it prevents.
-        if check && self.wraps_for(&d, None)? != ciphertext[prefix.len()..end] {
+        if check && self.wraps_for(&d, None)? != ciphertext[start..end] {
             return Err(Error::Inconsistent);
         }
-        body::open(&d.body_key(), &ciphertext[..end], &ciphertext[end..]).map_err(|e| match e {
-            body::Error::KeyCommitment => Error::KeyCommitment,
-            body::Error::Authentication => Error::BodyAuthentication,
+        Ok(Opened {
+            key,
+            digest,
+            mode,
+            recipient_ct,
+            authenticated: &ciphertext[..end],
+            body: &ciphertext[end..],
         })
     }
 
@@ -306,7 +435,7 @@ impl Access {
         let mut failure = Error::WrongRoot;
         for &(ro, p) in candidates {
             let m = &self.rosters[ro].members[p];
-            if let Err(e) = r.verify(&m.commitment, self.rosters[ro].slot) {
+            if let Err(e) = r.verify(&m.commitment, self.rosters[ro].tag) {
                 failure = e;
                 continue;
             }
@@ -328,18 +457,120 @@ impl Access {
     }
 }
 
+const PRESENT: u8 = 1;
+const ABSENT: u8 = 0;
+
+/// Seal one payload per outcome of the same lanes. Branch i is encrypted
+/// under `branches[i]`, whose rosters must name the same lanes as every
+/// other branch with a different outcome each. Every ciphertext has the
+/// same length: payloads are framed as flag || length:u32 || payload and
+/// padded to the longest; a `None` payload is a dummy of that length.
+/// With `recipient`, every branch is sealed to that recipient.
+pub fn seal_branches(
+    branches: &[&Access],
+    ctx: &[u8],
+    payloads: &[Option<&[u8]>],
+    recipient: Option<&PublicKey>,
+) -> Result<Vec<Vec<u8>>, Error> {
+    if branches.len() < 2 || branches.len() != payloads.len() {
+        return Err(Error::InvalidAccess);
+    }
+    let first = branches[0];
+    for (i, a) in branches.iter().enumerate() {
+        if a.rosters.len() != first.rosters.len() || a.wraps() != first.wraps() {
+            return Err(Error::InvalidAccess);
+        }
+        for b in &branches[..i] {
+            if a.rosters
+                .iter()
+                .zip(&b.rosters)
+                .any(|(x, y)| !x.tag.conflicts(&y.tag))
+            {
+                return Err(Error::InvalidAccess);
+            }
+        }
+    }
+    let longest = payloads
+        .iter()
+        .flatten()
+        .map(|p| p.len())
+        .max()
+        .unwrap_or(0);
+    if longest > u32::MAX as usize {
+        return Err(Error::InvalidEncoding);
+    }
+    branches
+        .iter()
+        .zip(payloads)
+        .map(|(a, p)| {
+            let mut framed = Zeroizing::new(vec![0u8; 5 + longest]);
+            if let Some(p) = p {
+                framed[0] = PRESENT;
+                framed[1..5].copy_from_slice(&(p.len() as u32).to_le_bytes());
+                framed[5..5 + p.len()].copy_from_slice(p);
+            }
+            match recipient {
+                Some(r) => a.encrypt_to(ctx, r, &framed),
+                None => a.encrypt(ctx, &framed),
+            }
+        })
+        .collect()
+}
+
+/// Open the realized branch. `None` means the sender sealed no payload for
+/// this outcome.
+pub fn open_branch(
+    access: &Access,
+    ctx: &[u8],
+    ciphertext: &[u8],
+    releases: &[Release],
+    recipient_seed: Option<&[u8; 64]>,
+) -> Result<Option<Vec<u8>>, Error> {
+    let framed = match recipient_seed {
+        Some(s) => access.decrypt_as(ctx, ciphertext, releases, s)?,
+        None => access.decrypt(ctx, ciphertext, releases)?,
+    };
+    let framed = Zeroizing::new(framed);
+    let (&flag, rest) = framed.split_first().ok_or(Error::InvalidEncoding)?;
+    let (len, payload) = rest
+        .split_first_chunk::<4>()
+        .ok_or(Error::InvalidEncoding)?;
+    let len = u32::from_le_bytes(*len) as usize;
+    match flag {
+        ABSENT if len == 0 => Ok(None),
+        PRESENT if len <= payload.len() => Ok(Some(payload[..len].to_vec())),
+        _ => Err(Error::InvalidEncoding),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{DuplicateSlot, FraudProof, LeafOpening, Master, slot_leaf};
-    use pqtr_core::{keccak, merkle::Tree};
+    use pqtr_core::{Slot, keccak, merkle::Tree};
 
-    const S: Slot = Slot {
+    const S: Tag = Tag::round(Slot {
         chain_id: 1,
         epoch: 1,
         round: 1,
         outcome: 0,
-    };
+    });
+
+    /// Open a public ciphertext with the consistency check on or off.
+    fn plain(
+        a: &Access,
+        ctx: &[u8],
+        ct: &[u8],
+        rs: &[Release],
+        check: bool,
+    ) -> Result<Vec<u8>, Error> {
+        let o = a.open(ctx, ct, rs, check)?;
+        let d = Derived {
+            key: &o.key,
+            digest: o.digest,
+        };
+        body::open(&d.body_key(), o.authenticated, o.body).map_err(body_error)
+    }
 
     struct Fixture {
         access: Access,
@@ -384,7 +615,7 @@ mod tests {
         let mut seen: Vec<Result<Vec<u8>, Error>> = Vec::new();
         for s in sequences(f.releases.len(), t) {
             let rs: Vec<Release> = s.iter().map(|&i| f.releases[i].clone()).collect();
-            let got = f.access.open(b"ctx", ct, &rs, check);
+            let got = plain(&f.access, b"ctx", ct, &rs, check);
             if !seen.contains(&got) {
                 seen.push(got);
             }
@@ -394,7 +625,7 @@ mod tests {
 
     fn malicious(f: &Fixture, tamper: Tamper) -> Vec<u8> {
         f.access
-            .seal(b"ctx", b"sealed bid", &[9; 32], Some(tamper))
+            .seal(b"ctx", b"sealed bid", &[9; 32], None, Some(tamper))
             .unwrap()
     }
 
@@ -417,7 +648,7 @@ mod tests {
         assert!(unchecked.contains(&Err(Error::KeyCommitment)));
         let order = |o: [usize; 4]| {
             let rs: Vec<_> = o.iter().map(|&i| f.releases[i].clone()).collect();
-            f.access.open(b"ctx", &ct, &rs, false)
+            plain(&f.access, b"ctx", &ct, &rs, false)
         };
         assert_ne!(order([0, 1, 2, 3]), order([3, 2, 1, 0]));
     }
@@ -436,7 +667,7 @@ mod tests {
             let rs: Vec<_> = rs.iter().map(|&i| f.releases[i].clone()).collect();
             assert_eq!(f.access.decrypt(b"ctx", &ct, &rs), Err(Error::Inconsistent));
             assert_eq!(
-                f.access.open(b"ctx", &ct, &rs, false).unwrap(),
+                plain(&f.access, b"ctx", &ct, &rs, false).unwrap(),
                 b"sealed bid"
             );
         }
@@ -480,8 +711,8 @@ mod tests {
         for (n, t) in [(3, 2), (5, 3), (7, 5)] {
             let f = fixture(n, t);
             let key = [0x42; 32];
-            let ct = f.access.seal(b"ctx", b"m", &key, None).unwrap();
-            let prefix = f.access.prefix(b"ctx");
+            let ct = f.access.seal(b"ctx", b"m", &key, None, None).unwrap();
+            let prefix = f.access.prefix(b"ctx", PUBLIC, &[]);
             let digest = sha3_256(&[&prefix]);
             let end = prefix.len() + WRAP * f.access.wraps();
             let points: Vec<(u16, Word)> = (0..t - 1)
@@ -537,14 +768,14 @@ mod tests {
         };
         let published = PublishedKey {
             member: id,
-            slot: S,
+            tag: S,
             key: pairs[0].1,
             seed_hash: keccak(&[&pairs[0].0]),
             path: tree.path(0).unwrap(),
         };
         let release = Release {
             member: id,
-            slot: S,
+            tag: S,
             seed: pairs[1].0,
             key_hash: keccak(&[&pairs[1].1]),
             path: tree.path(1).unwrap(),
@@ -606,14 +837,14 @@ mod tests {
         };
         let published = PublishedKey {
             member: id,
-            slot: S,
+            tag: S,
             key,
             seed_hash: keccak(&[&junk]),
             path: tree.path(0).unwrap(),
         };
         let release = Release {
             member: id,
-            slot: S,
+            tag: S,
             seed: junk,
             key_hash: keccak(&[&key]),
             path: tree.path(0).unwrap(),
@@ -628,5 +859,36 @@ mod tests {
         let proof = FraudProof(release);
         assert_eq!(proof.verify(&c), Ok(()));
         assert_eq!(FraudProof::decode(&proof.encode().unwrap()).unwrap(), proof);
+    }
+
+    /// With every release public, K is public; the body still needs the
+    /// recipient's shared secret, and the recipient's secret alone needs K.
+    #[test]
+    fn recipient_body_needs_both_secrets() {
+        let f = fixture(3, 2);
+        let seed = [3u8; 64];
+        let pair = kem::generate_key_pair(seed);
+        let ct = f
+            .access
+            .encrypt_to(b"ctx", pair.pk(), b"owner only")
+            .unwrap();
+        let o = f.access.open(b"ctx", &ct, &f.releases, true).unwrap();
+        let d = Derived {
+            key: &o.key,
+            digest: o.digest,
+        };
+        assert!(body::open(&d.body_key(), o.authenticated, o.body).is_err());
+        assert!(body::open(&d.recipient_body_key(&[0; 32]), o.authenticated, o.body).is_err());
+        let rct = kem::MlKem768Ciphertext::try_from(o.recipient_ct).unwrap();
+        let ss = kem::decapsulate(pair.private_key(), &rct);
+        let wrong = Derived {
+            key: &[0; 32],
+            digest: o.digest,
+        };
+        assert!(body::open(&wrong.recipient_body_key(&ss), o.authenticated, o.body).is_err());
+        assert_eq!(
+            body::open(&d.recipient_body_key(&ss), o.authenticated, o.body).unwrap(),
+            b"owner only"
+        );
     }
 }

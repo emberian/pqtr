@@ -2,13 +2,14 @@
 //! them. Each threshold gate with k of c children shares its secret with a
 //! fresh degree k-1 polynomial per limb at x = 1..c; a child gate shares
 //! what it receives. The root receives the message key.
+use crate::tag::Tag;
 use crate::{
     Error,
     schedule::{Commitment, Member, PublishedKey},
     sharing::{self, MAX_X, Word},
 };
 use libcrux_ml_kem::mlkem768 as kem;
-use pqtr_core::{Hash, Slot, keccak};
+use pqtr_core::{Hash, keccak};
 use std::collections::BTreeSet;
 use zeroize::Zeroizing;
 
@@ -21,24 +22,25 @@ pub(crate) struct Recipient {
     pub(crate) key_hash: Hash,
 }
 
-/// One registry's members for one slot, with keys checked against their
+/// One registry's members for one tag, with keys checked against their
 /// registry records. Different rosters may use different slots, chains and
 /// registries; nothing is shared between them.
 pub struct Roster {
-    pub(crate) slot: Slot,
+    pub(crate) tag: Tag,
     pub(crate) members: Vec<Recipient>,
 }
 
 impl Roster {
     /// Each pair is (authenticated registry record, untrusted key opening).
-    pub fn new(slot: Slot, members: &[(Commitment, PublishedKey)]) -> Result<Self, Error> {
+    pub fn new(tag: impl Into<Tag>, members: &[(Commitment, PublishedKey)]) -> Result<Self, Error> {
+        let tag = tag.into();
         if members.is_empty() || members.len() > MAX_X {
             return Err(Error::InvalidAccess);
         }
         let mut ids = BTreeSet::new();
         let mut out = Vec::with_capacity(members.len());
         for (c, p) in members {
-            p.verify(c, slot)?;
+            p.verify(c, tag)?;
             if !ids.insert(c.member) {
                 return Err(Error::InvalidAccess);
             }
@@ -48,11 +50,11 @@ impl Roster {
                 key_hash: keccak(&[&p.key]),
             });
         }
-        Ok(Self { slot, members: out })
+        Ok(Self { tag, members: out })
     }
 
-    pub fn slot(&self) -> Slot {
-        self.slot
+    pub fn tag(&self) -> Tag {
+        self.tag
     }
     pub fn len(&self) -> usize {
         self.members.len()
