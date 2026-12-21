@@ -112,7 +112,9 @@ impl Setup {
         if slots.is_empty()
             || slots.len() > u32::MAX as usize
             || sorted.windows(2).any(|w| w[0] == w[1])
-            || slots.iter().any(|s| s.chain_id != chain_id || s.epoch != epoch)
+            || slots
+                .iter()
+                .any(|s| s.chain_id != chain_id || s.epoch != epoch)
         {
             return Err(SetupError::Slots);
         }
@@ -162,7 +164,10 @@ impl Setup {
 
     /// Slots of this pool that belong to `round`.
     pub fn slots_of_round(&self, round: u64) -> impl Iterator<Item = (usize, &Slot)> {
-        self.slots.iter().enumerate().filter(move |(_, s)| s.round == round)
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(move |(_, s)| s.round == round)
     }
 }
 

@@ -2,11 +2,14 @@
 //! signing key, its own dealing and the shares addressed to it, and reads
 //! everything else from the board.
 use crate::dkg::{
-    Board, Body, Deal, Opening, Phase, Post, Projection, Public, commit_root, deal_challenge, deal_leaf, deal_weights,
-    opening_committed, opening_fingerprint, opening_shape_ok, point, share_leaf, share_tree,
+    Board, Body, Deal, Opening, Phase, Post, Projection, Public, commit_root, deal_challenge,
+    deal_leaf, deal_weights, fingerprint_well_formed, opening_committed, opening_fingerprint,
+    opening_shape_ok, point, share_leaf, share_tree,
 };
 use crate::field::{Fp, Xof, add, center, from_i64};
-use crate::params::{BV2, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, Q, ROWS, SLOT_COORDS, Seat, Setup};
+use crate::params::{
+    BV2, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, Q, ROWS, SLOT_COORDS, Seat, Setup,
+};
 use crate::ring::{PolyVec, mat_vec, ntt, vec_add};
 use crate::shamir::fp_poly_eval;
 use crate::sig::SigningKey;
@@ -61,16 +64,24 @@ impl Dealing {
         let mut coef = vec![0u32; coords * w];
         let mut shares = vec![0u32; n * coords];
         let mut buf = vec![0u32; setup.domain.size];
-        let mut out = Self { coef: vec![], shares: vec![], salts: vec![], trees: vec![], slot_roots: vec![], v: vec![] };
-        let mut share_coord = |coef: &mut [u32], shares: &mut [u32], c: usize, secret: u32, rng: &mut Xof| {
-            let row = &mut coef[c * w..(c + 1) * w];
-            row[0] = secret;
-            row[1..].copy_from_slice(&rng.fq_vec(w - 1));
-            setup.domain.eval_all(row, &mut buf);
-            for j in 0..n {
-                shares[j * coords + c] = buf[j];
-            }
+        let mut out = Self {
+            coef: vec![],
+            shares: vec![],
+            salts: vec![],
+            trees: vec![],
+            slot_roots: vec![],
+            v: vec![],
         };
+        let mut share_coord =
+            |coef: &mut [u32], shares: &mut [u32], c: usize, secret: u32, rng: &mut Xof| {
+                let row = &mut coef[c * w..(c + 1) * w];
+                row[0] = secret;
+                row[1..].copy_from_slice(&rng.fq_vec(w - 1));
+                setup.domain.eval_all(row, &mut buf);
+                for j in 0..n {
+                    shares[j * coords + c] = buf[j];
+                }
+            };
         for b in 0..slots {
             let base = b * SLOT_COORDS;
             let chosen = secret(b);
@@ -92,8 +103,11 @@ impl Dealing {
                     share_coord(&mut coef, &mut shares, base + OFF_Y + r, secret, rng);
                 }
                 let salts: Vec<[u8; 32]> = (0..n).map(|_| rng.bytes()).collect();
-                let mut rows: Vec<u32> =
-                    (0..n).flat_map(|j| shares[j * coords + base..j * coords + base + SLOT_COORDS].to_vec()).collect();
+                let mut rows: Vec<u32> = (0..n)
+                    .flat_map(|j| {
+                        shares[j * coords + base..j * coords + base + SLOT_COORDS].to_vec()
+                    })
+                    .collect();
                 tweak(b, &mut rows);
                 for j in 0..n {
                     shares[j * coords + base..j * coords + base + SLOT_COORDS]
@@ -107,8 +121,12 @@ impl Dealing {
                     .collect();
                 let tree = Tree::new(leaves).expect("n >= 4");
                 let rx = Projection::derive(setup, dealer, b, &tree.root()).apply(&x);
-                let v: Vec<i32> = (0..ROWS).map(|r| center(add(rx[r], coef[(base + OFF_Y + r) * w]))).collect();
-                if v.iter().map(|&a| (a as i64 * a as i64) as u64).sum::<u64>() <= BV2 || attempt >= tries {
+                let v: Vec<i32> = (0..ROWS)
+                    .map(|r| center(add(rx[r], coef[(base + OFF_Y + r) * w])))
+                    .collect();
+                if v.iter().map(|&a| (a as i64 * a as i64) as u64).sum::<u64>() <= BV2
+                    || attempt >= tries
+                {
                     out.slot_roots.push(tree.root());
                     out.trees.push(tree);
                     out.salts.push(salts);
@@ -130,7 +148,11 @@ impl Dealing {
             to,
             shares: self.shares[j * coords..(j + 1) * coords].to_vec(),
             salts: self.salts.iter().map(|s| s[j]).collect(),
-            paths: self.trees.iter().map(|t| t.path(to as u32).expect("receiver seat is below n")).collect(),
+            paths: self
+                .trees
+                .iter()
+                .map(|t| t.path(to as u32).expect("receiver seat is below n"))
+                .collect(),
         }
     }
 
@@ -138,7 +160,9 @@ impl Dealing {
     pub fn secret(&self, setup: &Setup, b: usize) -> (PolyVec, PolyVec) {
         let w = setup.d + 1;
         let at = |off: usize| -> PolyVec {
-            std::array::from_fn(|k| std::array::from_fn(|i| self.coef[(b * SLOT_COORDS + off + k * N + i) * w]))
+            std::array::from_fn(|k| {
+                std::array::from_fn(|i| self.coef[(b * SLOT_COORDS + off + k * N + i) * w])
+            })
         };
         (at(OFF_S), at(crate::params::OFF_E))
     }
@@ -159,7 +183,9 @@ impl Dealing {
                 }
             }
         }
-        acc.iter().map(|f| std::array::from_fn(|a| (f[a] % Q as u64) as u32)).collect()
+        acc.iter()
+            .map(|f| std::array::from_fn(|a| (f[a] % Q as u64) as u32))
+            .collect()
     }
 
     /// Per slot, A s + e in the transform domain.
@@ -178,8 +204,21 @@ impl Dealing {
     /// fingerprint polynomials computed from the shares under the challenge
     /// that (t, v) induces; and the constant term that the claimed (t, v)
     /// requires of `w`. For an honest dealer the two agree.
-    pub fn deal_with(&self, setup: &Setup, dealer: Seat, seed1: &Hash, t: Vec<PolyVec>, v: Vec<Vec<i32>>) -> (Deal, Fp) {
-        let mut deal = Deal { slot_roots: self.slot_roots.clone(), t, v, g: vec![], w: vec![] };
+    pub fn deal_with(
+        &self,
+        setup: &Setup,
+        dealer: Seat,
+        seed1: &Hash,
+        t: Vec<PolyVec>,
+        v: Vec<Vec<i32>>,
+    ) -> (Deal, Fp) {
+        let mut deal = Deal {
+            slot_roots: self.slot_roots.clone(),
+            t,
+            v,
+            g: vec![],
+            w: vec![],
+        };
         let challenge = deal_challenge(setup, seed1, dealer, &deal);
         let (wg, ww, w0) = deal_weights(setup, dealer, &challenge, &deal);
         deal.g = self.combine(setup, &wg);
@@ -188,7 +227,8 @@ impl Dealing {
     }
 
     pub fn deal(&self, setup: &Setup, dealer: Seat, seed1: &Hash) -> Deal {
-        self.deal_with(setup, dealer, seed1, self.public_t(setup), self.v.clone()).0
+        self.deal_with(setup, dealer, seed1, self.public_t(setup), self.v.clone())
+            .0
     }
 
     /// Phase 6: per slot, <rho, S(Y)> + M(Y).
@@ -209,7 +249,9 @@ impl Dealing {
                         acc[l][a] += x as u64;
                     }
                 }
-                acc.iter().map(|f| std::array::from_fn(|a| (f[a] % Q as u64) as u32)).collect()
+                acc.iter()
+                    .map(|f| std::array::from_fn(|a| (f[a] % Q as u64) as u32))
+                    .collect()
             })
             .collect()
     }
@@ -248,7 +290,15 @@ pub struct Validator {
 
 impl Validator {
     pub fn new(setup: Arc<Setup>, seat: Seat, key: Arc<SigningKey>, seed: [u8; 32]) -> Self {
-        Self { setup, seat, key, seed, dealing: None, inbox: BTreeMap::new(), shares: BTreeMap::new() }
+        Self {
+            setup,
+            seat,
+            key,
+            seed,
+            dealing: None,
+            inbox: BTreeMap::new(),
+            shares: BTreeMap::new(),
+        }
     }
 
     pub(crate) fn post(&self, body: Body) -> Post {
@@ -270,7 +320,11 @@ impl Validator {
     /// The public phase-2 post. The private openings come from [Self::opening_for].
     pub fn deal(&mut self, public: &Public) -> Option<Post> {
         let dealing = self.dealing.as_ref()?;
-        Some(self.post(Body::Deal(dealing.deal(&self.setup, self.seat, &public.seed1))))
+        Some(self.post(Body::Deal(dealing.deal(
+            &self.setup,
+            self.seat,
+            &public.seed1,
+        ))))
     }
 
     pub fn opening_for(&self, to: Seat) -> Option<Opening> {
@@ -287,7 +341,10 @@ impl Validator {
         let (mut missing, mut bad) = (vec![], vec![]);
         for (&i, dp) in &public.dealers {
             match self.inbox.get(&i) {
-                Some(o) if opening_shape_ok(&self.setup, o) && opening_committed(&self.setup, &dp.deal, o) => {
+                Some(o)
+                    if opening_shape_ok(&self.setup, o)
+                        && opening_committed(&self.setup, &dp.deal, o) =>
+                {
                     if !(dp.degree_ok(&self.setup, o) && dp.value_ok(&self.setup, o)) {
                         bad.push(o.clone());
                     }
@@ -312,8 +369,15 @@ impl Validator {
 
     /// This validator's shares from a qualified dealer: the ones opened on
     /// the board for it, else the ones it received.
-    pub(crate) fn opening_from<'a>(&'a self, public: &'a Public, dealer: Seat) -> Option<&'a Opening> {
-        public.overrides.get(&(dealer, self.seat)).or_else(|| self.inbox.get(&dealer))
+    pub(crate) fn opening_from<'a>(
+        &'a self,
+        public: &'a Public,
+        dealer: Seat,
+    ) -> Option<&'a Opening> {
+        public
+            .overrides
+            .get(&(dealer, self.seat))
+            .or_else(|| self.inbox.get(&dealer))
     }
 
     /// Phase 5: sum the qualified dealers' shares and commit to the result.
@@ -339,7 +403,13 @@ impl Validator {
         }
         let tree = share_tree(leaves);
         for (b, s) in sums.into_iter().enumerate() {
-            self.shares.insert(b, KeyShare { s, path: tree.path(b as u32).expect("slot index") });
+            self.shares.insert(
+                b,
+                KeyShare {
+                    s,
+                    path: tree.path(b as u32).expect("slot index"),
+                },
+            );
         }
         Some(self.post(Body::ShareCommit { root: tree.root() }))
     }
@@ -348,19 +418,26 @@ impl Validator {
         if !public.qualified.contains(&self.seat) {
             return None;
         }
-        let h = self.dealing.as_ref()?.fingerprints(&self.setup, &public.rho2);
+        let h = self
+            .dealing
+            .as_ref()?
+            .fingerprints(&self.setup, &public.rho2);
         Some(self.post(Body::Fingerprint { h }))
     }
 
     pub fn fp_complain(&mut self, board: &Board, public: &Public) -> Option<Post> {
         let mut bad = vec![];
         for &i in &public.qualified {
-            let Some(Body::Fingerprint { h }) = board.get(Phase::Fingerprint, i) else { continue };
-            let Some(o) = self.opening_from(public, i) else { continue };
-            let well_formed = h.len() == self.setup.slots.len() && h.iter().all(|p| p.len() == self.setup.d + 1);
-            if well_formed
+            let Some(Body::Fingerprint { h }) = board.get(Phase::Fingerprint, i) else {
+                continue;
+            };
+            let Some(o) = self.opening_from(public, i) else {
+                continue;
+            };
+            if fingerprint_well_formed(&self.setup, h)
                 && (0..h.len()).any(|b| {
-                    fp_poly_eval(&h[b], point(&self.setup, self.seat)) != opening_fingerprint(&public.rho2[b], o, b)
+                    fp_poly_eval(&h[b], point(&self.setup, self.seat))
+                        != opening_fingerprint(&public.rho2[b], o, b)
                 })
             {
                 bad.push(o.clone());
@@ -370,14 +447,21 @@ impl Validator {
     }
 
     pub fn reveal(&mut self, public: &Public) -> Option<Post> {
-        let openings: Vec<Opening> =
-            public.rebuild.iter().filter_map(|&i| self.opening_from(public, i).cloned()).collect();
+        let openings: Vec<Opening> = public
+            .rebuild
+            .iter()
+            .filter_map(|&i| self.opening_from(public, i).cloned())
+            .collect();
         (!openings.is_empty()).then(|| self.post(Body::Reveal { openings }))
     }
 
     /// Drop everything but the key shares.
     pub fn finish(mut self) -> ShareBook {
         self.inbox.values_mut().for_each(|o| o.shares.zeroize());
-        ShareBook { setup: self.setup.clone(), seat: self.seat, shares: std::mem::take(&mut self.shares) }
+        ShareBook {
+            setup: self.setup.clone(),
+            seat: self.seat,
+            shares: std::mem::take(&mut self.shares),
+        }
     }
 }

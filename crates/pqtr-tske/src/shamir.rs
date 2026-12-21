@@ -24,7 +24,12 @@ impl Domain {
             w = mul(w, omega);
         }
         let points = (0..n).map(|j| pow(omega, j as u64)).collect();
-        Self { n, size, points, twiddles }
+        Self {
+            n,
+            size,
+            points,
+            twiddles,
+        }
     }
 
     /// Evaluate the polynomial with these coefficients at every seat's point.
@@ -80,7 +85,10 @@ pub fn poly_eval(coeffs: &[u32], x: u32) -> u32 {
 }
 
 pub fn fp_poly_eval(coeffs: &[Fp], x: u32) -> Fp {
-    coeffs.iter().rev().fold([0; FP], |acc, c| fp_add(&fp_scale(&acc, x), c))
+    coeffs
+        .iter()
+        .rev()
+        .fold([0; FP], |acc, c| fp_add(&fp_scale(&acc, x), c))
 }
 
 /// Coefficients of the polynomial of degree below xs.len() through the points

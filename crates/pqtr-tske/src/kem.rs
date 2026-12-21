@@ -5,8 +5,8 @@ use crate::field::{Xof, add, center, mul, sub};
 use crate::params::{DV, ETA, K, N, NOISE_CAP, Q, Q_BITS};
 use crate::pool::PublicKey;
 use crate::ring::{
-    PolyVec, cbd_poly, cbd_vec, flat, inner_hat, intt, intt_vec, mat_t_vec, mat_vec, norm2, ntt_vec, pack_bits,
-    packed_len, poly_sub, vec_add,
+    PolyVec, cbd_poly, cbd_vec, flat, inner_hat, intt, intt_vec, mat_t_vec, mat_vec, norm2,
+    ntt_vec, pack_bits, packed_len, poly_sub, vec_add,
 };
 use pqtr_core::{Slot, body, keccak};
 
@@ -63,15 +63,28 @@ fn encapsulate(pk: &PublicKey, m: &[u8; 32]) -> ([u8; 32], PolyVec, [u8; N]) {
 fn aad(slot: &Slot, u: &PolyVec, v: &[u8; N], ad: &[u8]) -> [u8; 32] {
     let mut packed = vec![];
     pack_bits(flat(u), Q_BITS, &mut packed);
-    keccak(&[b"pqtr/tske/v1/aad", &slot.encode(), &packed, v, &(ad.len() as u64).to_le_bytes(), ad])
+    keccak(&[
+        b"pqtr/tske/v1/aad",
+        &slot.encode(),
+        &packed,
+        v,
+        &(ad.len() as u64).to_le_bytes(),
+        ad,
+    ])
 }
 
 /// Encrypt with caller-supplied entropy. `ad` is authenticated, not sent.
 pub fn encrypt_with(pk: &PublicKey, msg: &[u8], ad: &[u8], entropy: &[u8; 32]) -> Ciphertext {
     let m: [u8; 32] = Xof::new(&[b"pqtr/tske/v1/m", entropy]).bytes();
     let (key, u, v) = encapsulate(pk, &m);
-    let body = body::seal(&key, &aad(&pk.slot, &u, &v, ad), msg).expect("message within the AEAD length limit");
-    Ciphertext { slot: pk.slot, u, v, body }
+    let body = body::seal(&key, &aad(&pk.slot, &u, &v, ad), msg)
+        .expect("message within the AEAD length limit");
+    Ciphertext {
+        slot: pk.slot,
+        u,
+        v,
+        body,
+    }
 }
 
 pub fn encrypt(pk: &PublicKey, msg: &[u8], ad: &[u8]) -> Ciphertext {
@@ -81,7 +94,12 @@ pub fn encrypt(pk: &PublicKey, msg: &[u8], ad: &[u8]) -> Ciphertext {
 }
 
 /// `s` is the released slot key in the coefficient domain.
-pub fn decrypt(pk: &PublicKey, s: &PolyVec, ct: &Ciphertext, ad: &[u8]) -> Result<Vec<u8>, DecError> {
+pub fn decrypt(
+    pk: &PublicKey,
+    s: &PolyVec,
+    ct: &Ciphertext,
+    ad: &[u8],
+) -> Result<Vec<u8>, DecError> {
     if ct.slot != pk.slot {
         return Err(DecError::WrongSlot);
     }

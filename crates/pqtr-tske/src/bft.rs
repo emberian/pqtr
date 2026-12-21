@@ -88,7 +88,13 @@ pub struct Vote {
 }
 
 impl Vote {
-    fn digest(chain_id: u64, kind: VoteKind, height: u64, round: u32, block: &Option<Hash>) -> Hash {
+    fn digest(
+        chain_id: u64,
+        kind: VoteKind,
+        height: u64,
+        round: u32,
+        block: &Option<Hash>,
+    ) -> Hash {
         keccak(&[
             b"pqtr/tske/v1/vote",
             &chain_id.to_le_bytes(),
@@ -99,15 +105,38 @@ impl Vote {
         ])
     }
 
-    pub fn sign(chain_id: u64, key: &SigningKey, seat: Seat, kind: VoteKind, height: u64, round: u32, block: Option<Hash>) -> Self {
+    pub fn sign(
+        chain_id: u64,
+        key: &SigningKey,
+        seat: Seat,
+        kind: VoteKind,
+        height: u64,
+        round: u32,
+        block: Option<Hash>,
+    ) -> Self {
         let sig = key.sign(&Self::digest(chain_id, kind, height, round, &block));
-        Self { kind, height, round, block, seat, sig }
+        Self {
+            kind,
+            height,
+            round,
+            block,
+            seat,
+            sig,
+        }
     }
 
     pub fn verify(&self, chain: &Chain) -> bool {
         (self.seat as usize) < chain.n()
-            && chain.roster[self.seat as usize]
-                .verify(&Self::digest(chain.chain_id, self.kind, self.height, self.round, &self.block), &self.sig)
+            && chain.roster[self.seat as usize].verify(
+                &Self::digest(
+                    chain.chain_id,
+                    self.kind,
+                    self.height,
+                    self.round,
+                    &self.block,
+                ),
+                &self.sig,
+            )
     }
 }
 
@@ -123,18 +152,32 @@ pub struct Proposal {
 
 impl Proposal {
     fn digest(round: u32, block: &Block, valid_round: i64) -> Hash {
-        keccak(&[b"pqtr/tske/v1/proposal", &round.to_le_bytes(), &block.hash(), &valid_round.to_le_bytes()])
+        keccak(&[
+            b"pqtr/tske/v1/proposal",
+            &round.to_le_bytes(),
+            &block.hash(),
+            &valid_round.to_le_bytes(),
+        ])
     }
 
     pub fn sign(key: &SigningKey, seat: Seat, round: u32, block: Block, valid_round: i64) -> Self {
         let sig = key.sign(&Self::digest(round, &block, valid_round));
-        Self { round, block, valid_round, seat, sig }
+        Self {
+            round,
+            block,
+            valid_round,
+            seat,
+            sig,
+        }
     }
 
     pub fn verify(&self, chain: &Chain) -> bool {
         self.block.chain_id == chain.chain_id
             && self.seat == chain.proposer(self.block.height, self.round)
-            && chain.roster[self.seat as usize].verify(&Self::digest(self.round, &self.block, self.valid_round), &self.sig)
+            && chain.roster[self.seat as usize].verify(
+                &Self::digest(self.round, &self.block, self.valid_round),
+                &self.sig,
+            )
     }
 }
 
@@ -174,7 +217,10 @@ impl Cert {
 
     /// The certificate decides exactly this block.
     pub fn decides(&self, chain: &Chain, block: &Block) -> bool {
-        block.chain_id == chain.chain_id && block.height == self.height && block.hash() == self.block && self.verify(chain)
+        block.chain_id == chain.chain_id
+            && block.height == self.height
+            && block.hash() == self.block
+            && self.verify(chain)
     }
 }
 
@@ -201,10 +247,18 @@ pub enum Evidence {
     DoubleVote(Vote, Vote),
     /// A signed release whose slot the decided block of that height does not
     /// realise, or that names another block than the decided one.
-    LosingRelease { release: SignedRelease, block: Block, cert: Cert },
+    LosingRelease {
+        release: SignedRelease,
+        block: Block,
+        cert: Cert,
+    },
     /// A signed release carried by a decided block at or below the slot's
     /// own height: it existed before that height was decided.
-    EarlyRelease { release: SignedRelease, block: Block, cert: Cert },
+    EarlyRelease {
+        release: SignedRelease,
+        block: Block,
+        cert: Cert,
+    },
     /// A signed release whose share is not the one committed at generation.
     BadRelease(SignedRelease),
 }
@@ -232,7 +286,11 @@ impl Evidence {
                 && a.verify(chain)
                 && b.verify(chain))
             .then_some(a.seat),
-            Evidence::LosingRelease { release, block, cert } => {
+            Evidence::LosingRelease {
+                release,
+                block,
+                cert,
+            } => {
                 let slot = release_signed(pools, release)?;
                 let realised = slot.outcome == block.outcome || slot.outcome == OUTCOME_ANY;
                 (slot.chain_id == chain.chain_id
@@ -241,7 +299,11 @@ impl Evidence {
                     && (release.rel.block != cert.block || !realised))
                     .then_some(release.rel.seat)
             }
-            Evidence::EarlyRelease { release, block, cert } => {
+            Evidence::EarlyRelease {
+                release,
+                block,
+                cert,
+            } => {
                 let slot = release_signed(pools, release)?;
                 (slot.chain_id == chain.chain_id
                     && cert.decides(chain, block)
@@ -296,7 +358,13 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn new(seat: Seat, key: Arc<SigningKey>, chain: Arc<Chain>, genesis: Hash, first_height: u64) -> Self {
+    pub fn new(
+        seat: Seat,
+        key: Arc<SigningKey>,
+        chain: Arc<Chain>,
+        genesis: Hash,
+        first_height: u64,
+    ) -> Self {
         Self {
             seat,
             key,
@@ -330,7 +398,13 @@ impl Node {
 
     /// Whether this node still holds its share of the slot.
     pub fn holds_share(&self, slot: &pqtr_core::Slot) -> bool {
-        self.books.iter().any(|b| b.setup.slots.iter().position(|s| s == slot).is_some_and(|i| b.shares.contains_key(&i)))
+        self.books.iter().any(|b| {
+            b.setup
+                .slots
+                .iter()
+                .position(|s| s == slot)
+                .is_some_and(|i| b.shares.contains_key(&i))
+        })
     }
 
     /// One line of consensus state, for diagnostics.
@@ -345,12 +419,19 @@ impl Node {
             self.valid.map(|(r, b)| (r, b[0])),
             self.prevote_timer,
             self.precommit_timer,
-            self.proposals.iter().map(|(r, p)| (*r, p.block.hash()[0], p.valid_round)).collect::<Vec<_>>(),
+            self.proposals
+                .iter()
+                .map(|(r, p)| (*r, p.block.hash()[0], p.valid_round))
+                .collect::<Vec<_>>(),
         )
     }
 
     fn count(&self, kind: VoteKind, round: u32, block: Option<Hash>) -> usize {
-        self.votes.get(&(kind, round)).map_or(0, |m| m.values().filter(|vs| vs.iter().any(|v| v.block == block)).count())
+        self.votes.get(&(kind, round)).map_or(0, |m| {
+            m.values()
+                .filter(|vs| vs.iter().any(|v| v.block == block))
+                .count()
+        })
     }
 
     fn count_any(&self, kind: VoteKind, round: u32) -> usize {
@@ -358,8 +439,21 @@ impl Node {
     }
 
     fn vote(&mut self, kind: VoteKind, block: Option<Hash>, out: &mut Vec<Msg>) {
-        let v = Vote::sign(self.chain.chain_id, &self.key, self.seat, kind, self.height, self.round, block);
-        self.votes.entry((kind, self.round)).or_default().entry(self.seat).or_default().push(v.clone());
+        let v = Vote::sign(
+            self.chain.chain_id,
+            &self.key,
+            self.seat,
+            kind,
+            self.height,
+            self.round,
+            block,
+        );
+        self.votes
+            .entry((kind, self.round))
+            .or_default()
+            .entry(self.seat)
+            .or_default()
+            .push(v.clone());
         out.push(Msg::Vote(v));
     }
 
@@ -435,24 +529,36 @@ impl Node {
         }
         match msg {
             Msg::Proposal(p) => {
-                if p.block.height == self.height && p.verify(&self.chain) && !self.proposals.contains_key(&p.round) {
+                if p.block.height == self.height
+                    && p.verify(&self.chain)
+                    && !self.proposals.contains_key(&p.round)
+                {
                     self.blocks.insert(p.block.hash(), p.block.clone());
                     self.proposals.insert(p.round, p.clone());
                 }
             }
             Msg::Vote(v) => {
                 if v.height == self.height && v.verify(&self.chain) {
-                    let seen = self.votes.entry((v.kind, v.round)).or_default().entry(v.seat).or_default();
+                    let seen = self
+                        .votes
+                        .entry((v.kind, v.round))
+                        .or_default()
+                        .entry(v.seat)
+                        .or_default();
                     if seen.iter().all(|old| old.block != v.block) {
                         if let Some(old) = seen.first() {
-                            self.evidence.push(Evidence::DoubleVote(old.clone(), v.clone()));
+                            self.evidence
+                                .push(Evidence::DoubleVote(old.clone(), v.clone()));
                         }
                         seen.push(v.clone());
                     }
                 }
             }
             Msg::Decided { block, cert } => {
-                if block.height == self.height && block.parent == self.prev && cert.decides(&self.chain, block) {
+                if block.height == self.height
+                    && block.parent == self.prev
+                    && cert.decides(&self.chain, block)
+                {
                     self.decide(block.clone(), cert.clone(), out);
                 }
             }
@@ -461,7 +567,9 @@ impl Node {
     }
 
     fn on_release(&mut self, r: &SignedRelease) {
-        let Some(slot) = release_signed(&self.pools, r) else { return };
+        let Some(slot) = release_signed(&self.pools, r) else {
+            return;
+        };
         if self.releases.insert(r.rel.digest(), r.clone()).is_some() {
             return;
         }
@@ -474,8 +582,16 @@ impl Node {
             .range(..=slot.round)
             .flat_map(|(_, (block, cert))| {
                 [
-                    Evidence::LosingRelease { release: r.clone(), block: block.clone(), cert: cert.clone() },
-                    Evidence::EarlyRelease { release: r.clone(), block: block.clone(), cert: cert.clone() },
+                    Evidence::LosingRelease {
+                        release: r.clone(),
+                        block: block.clone(),
+                        cert: cert.clone(),
+                    },
+                    Evidence::EarlyRelease {
+                        release: r.clone(),
+                        block: block.clone(),
+                        cert: cert.clone(),
+                    },
                 ]
             })
             .filter(|ev| ev.verify(&self.chain, &self.pools).is_some())
@@ -497,7 +613,9 @@ impl Node {
                 self.step = Step::Precommit;
             }
             // Line 65.
-            Timeout::Precommit if self.precommit_timer => self.enter_round(self.round + 1, &mut out),
+            Timeout::Precommit if self.precommit_timer => {
+                self.enter_round(self.round + 1, &mut out)
+            }
             _ => {}
         }
         self.progress(&mut out);
@@ -513,10 +631,13 @@ impl Node {
                 .votes
                 .iter()
                 .filter(|((_, r), _)| *r > self.round)
-                .fold(BTreeMap::<u32, BTreeSet<Seat>>::new(), |mut acc, ((_, r), m)| {
-                    acc.entry(*r).or_default().extend(m.keys());
-                    acc
-                })
+                .fold(
+                    BTreeMap::<u32, BTreeSet<Seat>>::new(),
+                    |mut acc, ((_, r), m)| {
+                        acc.entry(*r).or_default().extend(m.keys());
+                        acc
+                    },
+                )
                 .into_iter()
                 .find(|(_, seats)| seats.len() > self.chain.f());
             if let Some((r, _)) = ahead {
@@ -536,7 +657,9 @@ impl Node {
                     continue;
                 }
                 let vr = p.valid_round;
-                if (0..round as i64).contains(&vr) && self.count(VoteKind::Prevote, vr as u32, Some(id)) >= quorum {
+                if (0..round as i64).contains(&vr)
+                    && self.count(VoteKind::Prevote, vr as u32, Some(id)) >= quorum
+                {
                     // Line 28.
                     let vote = ok && self.locked.is_none_or(|(lr, b)| lr as i64 <= vr || b == id);
                     self.vote(VoteKind::Prevote, vote.then_some(id), out);
@@ -579,13 +702,22 @@ impl Node {
             // Line 49: a quorum of precommits for a proposed block of any round.
             let decision = self.proposals.iter().find_map(|(r, p)| {
                 let id = p.block.hash();
-                (self.block_ok(&p.block) && self.count(VoteKind::Precommit, *r, Some(id)) >= quorum).then(|| {
-                    let votes = self.votes[&(VoteKind::Precommit, *r)]
-                        .values()
-                        .filter_map(|vs| vs.iter().find(|v| v.block == Some(id)).cloned())
-                        .collect();
-                    (p.block.clone(), Cert { height: self.height, round: *r, block: id, votes })
-                })
+                (self.block_ok(&p.block) && self.count(VoteKind::Precommit, *r, Some(id)) >= quorum)
+                    .then(|| {
+                        let votes = self.votes[&(VoteKind::Precommit, *r)]
+                            .values()
+                            .filter_map(|vs| vs.iter().find(|v| v.block == Some(id)).cloned())
+                            .collect();
+                        (
+                            p.block.clone(),
+                            Cert {
+                                height: self.height,
+                                round: *r,
+                                block: id,
+                                votes,
+                            },
+                        )
+                    })
             });
             if let Some((block, cert)) = decision {
                 self.decide(block, cert, out);
@@ -599,11 +731,18 @@ impl Node {
     /// the slots this block realises go out, bound to the block and the
     /// certificate; the shares of the height's other slots are destroyed.
     fn decide(&mut self, block: Block, cert: Cert, out: &mut Vec<Msg>) {
-        out.push(Msg::Decided { block: block.clone(), cert: cert.clone() });
+        out.push(Msg::Decided {
+            block: block.clone(),
+            cert: cert.clone(),
+        });
         let (id, cert_digest) = (cert.block, cert.digest());
         let mut books = std::mem::take(&mut self.books);
         for book in &mut books {
-            let slots: Vec<(usize, u32)> = book.setup.slots_of_round(block.height).map(|(i, s)| (i, s.outcome)).collect();
+            let slots: Vec<(usize, u32)> = book
+                .setup
+                .slots_of_round(block.height)
+                .map(|(i, s)| (i, s.outcome))
+                .collect();
             for (i, outcome) in slots {
                 if outcome == block.outcome || outcome == OUTCOME_ANY {
                     if let Some(r) = book.release(&self.key, i, id, cert_digest) {
@@ -622,8 +761,16 @@ impl Node {
             .values()
             .flat_map(|r| {
                 [
-                    Evidence::LosingRelease { release: r.clone(), block: block.clone(), cert: cert.clone() },
-                    Evidence::EarlyRelease { release: r.clone(), block: block.clone(), cert: cert.clone() },
+                    Evidence::LosingRelease {
+                        release: r.clone(),
+                        block: block.clone(),
+                        cert: cert.clone(),
+                    },
+                    Evidence::EarlyRelease {
+                        release: r.clone(),
+                        block: block.clone(),
+                        cert: cert.clone(),
+                    },
                 ]
             })
             .filter(|ev| ev.verify(&self.chain, &self.pools).is_some())
@@ -655,7 +802,12 @@ pub struct Net {
 
 impl Net {
     pub fn new(chain: Arc<Chain>, nodes: Vec<Option<Node>>) -> Self {
-        Self { chain, nodes, log: vec![], delivered: BTreeSet::new() }
+        Self {
+            chain,
+            nodes,
+            log: vec![],
+            delivered: BTreeSet::new(),
+        }
     }
 
     fn append(&mut self, from: Seat, msgs: Vec<Msg>) {
@@ -674,7 +826,10 @@ impl Net {
 
     /// Log a message for a corrupt seat. Returns its index.
     pub fn inject(&mut self, from: Seat, msg: Msg) -> usize {
-        assert!(self.nodes[from as usize].is_none(), "only corrupt seats inject");
+        assert!(
+            self.nodes[from as usize].is_none(),
+            "only corrupt seats inject"
+        );
         self.log.push((from, msg));
         self.log.len() - 1
     }
@@ -726,7 +881,9 @@ impl Net {
         self.log
             .iter()
             .filter_map(|(_, m)| match m {
-                Msg::Release(r) if r.rel.pool == pool.setup.id && r.rel.slot as usize == slot => Some(r.clone()),
+                Msg::Release(r) if r.rel.pool == pool.setup.id && r.rel.slot as usize == slot => {
+                    Some(r.clone())
+                }
                 _ => None,
             })
             .collect()

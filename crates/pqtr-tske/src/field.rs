@@ -46,7 +46,11 @@ pub fn inv(a: u32) -> u32 {
 /// Representative in (-q/2, q/2].
 #[inline]
 pub fn center(a: u32) -> i32 {
-    if a > Q / 2 { a as i32 - Q as i32 } else { a as i32 }
+    if a > Q / 2 {
+        a as i32 - Q as i32
+    } else {
+        a as i32
+    }
 }
 
 #[inline]
@@ -57,7 +61,11 @@ pub fn from_i64(x: i64) -> u32 {
 /// A generator of Z_q^*. q - 1 = 2^14 * 3 * 13.
 static GENERATOR: LazyLock<u32> = LazyLock::new(|| {
     (2..Q)
-        .find(|&g| [2u64, 3, 13].iter().all(|p| pow(g, (Q as u64 - 1) / p) != 1))
+        .find(|&g| {
+            [2u64, 3, 13]
+                .iter()
+                .all(|p| pow(g, (Q as u64 - 1) / p) != 1)
+        })
         .unwrap()
 });
 

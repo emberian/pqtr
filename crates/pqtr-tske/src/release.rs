@@ -47,7 +47,10 @@ pub enum ReleaseError {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CombineError {
-    TooFew { valid: usize, need: usize },
+    TooFew {
+        valid: usize,
+        need: usize,
+    },
     /// 2f+1 verified shares interpolate to a key that fails the norm check.
     /// Generation soundness rules this out.
     InvalidKey,
@@ -73,13 +76,22 @@ impl SignedRelease {
     /// release that rides in a signed vote extension shares the vote's.
     pub fn wire_len(&self) -> (usize, usize) {
         let r = &self.rel;
-        (32 + 4 + 2 + 64 + packed_len(r.share.len(), Q_BITS) + 5 + 32 * r.path.siblings.len(), SIG_LEN)
+        (
+            32 + 4 + 2 + 64 + packed_len(r.share.len(), Q_BITS) + 5 + 32 * r.path.siblings.len(),
+            SIG_LEN,
+        )
     }
 }
 
 impl ShareBook {
     /// Sign and hand out the share of `slot`, removing it from the book.
-    pub fn release(&mut self, key: &SigningKey, slot: usize, block: Hash, cert: Hash) -> Option<SignedRelease> {
+    pub fn release(
+        &mut self,
+        key: &SigningKey,
+        slot: usize,
+        block: Hash,
+        cert: Hash,
+    ) -> Option<SignedRelease> {
         let mut share = self.shares.remove(&slot)?;
         let rel = Release {
             pool: self.setup.id,
@@ -117,7 +129,10 @@ pub fn verify_release(pp: &PoolPublic, r: &SignedRelease) -> Result<(), ReleaseE
     if !setup.roster[rel.seat as usize].verify(&rel.digest(), &r.sig) {
         return Err(ReleaseError::Signature);
     }
-    let root = pp.share_roots.get(&rel.seat).ok_or(ReleaseError::NoCommitment)?;
+    let root = pp
+        .share_roots
+        .get(&rel.seat)
+        .ok_or(ReleaseError::NoCommitment)?;
     // The mask share is not sent: it is whatever makes the fingerprint hold,
     // and the commitment fixed it before the fingerprint challenge existed.
     let psi: Fp = fp_poly_eval(&pp.psi[b], setup.domain.points[rel.seat as usize]);
@@ -132,17 +147,27 @@ pub fn verify_release(pp: &PoolPublic, r: &SignedRelease) -> Result<(), ReleaseE
 /// Reconstruct the slot key from any 2f+1 verified releases. Releases that
 /// fail verification are ignored; the result does not depend on which valid
 /// ones are present.
-pub fn combine(pp: &PoolPublic, slot: usize, releases: &[SignedRelease]) -> Result<PolyVec, CombineError> {
+pub fn combine(
+    pp: &PoolPublic,
+    slot: usize,
+    releases: &[SignedRelease],
+) -> Result<PolyVec, CombineError> {
     let setup = &pp.setup;
     let mut valid: BTreeMap<Seat, &Release> = BTreeMap::new();
     for r in releases {
-        if r.rel.slot as usize == slot && !valid.contains_key(&r.rel.seat) && verify_release(pp, r).is_ok() {
+        if r.rel.slot as usize == slot
+            && !valid.contains_key(&r.rel.seat)
+            && verify_release(pp, r).is_ok()
+        {
             valid.insert(r.rel.seat, &r.rel);
         }
     }
     let need = setup.d + 1;
     if valid.len() < need {
-        return Err(CombineError::TooFew { valid: valid.len(), need });
+        return Err(CombineError::TooFew {
+            valid: valid.len(),
+            need,
+        });
     }
     let seats: Vec<Seat> = valid.keys().copied().take(need).collect();
     let lambda = setup.domain.lagrange_at_zero(&seats);
@@ -153,7 +178,11 @@ pub fn combine(pp: &PoolPublic, slot: usize, releases: &[SignedRelease]) -> Resu
         }
     }
     let s = vec_from_flat(&s);
-    if key_valid(&pp.public_key(slot), &s) { Ok(s) } else { Err(CombineError::InvalidKey) }
+    if key_valid(&pp.public_key(slot), &s) {
+        Ok(s)
+    } else {
+        Err(CombineError::InvalidKey)
+    }
 }
 
 /// A public random value from a released key. Nobody with fewer than 2f+1
@@ -162,5 +191,10 @@ pub fn combine(pp: &PoolPublic, slot: usize, releases: &[SignedRelease]) -> Resu
 pub fn beacon(pp: &PoolPublic, slot: usize, s: &PolyVec) -> Hash {
     let mut packed = vec![];
     pack_fq(&flat(s).collect::<Vec<_>>(), &mut packed);
-    keccak(&[b"pqtr/tske/v1/beacon", &pp.setup.id, &pp.public_key(slot).digest, &packed])
+    keccak(&[
+        b"pqtr/tske/v1/beacon",
+        &pp.setup.id,
+        &pp.public_key(slot).digest,
+        &packed,
+    ])
 }

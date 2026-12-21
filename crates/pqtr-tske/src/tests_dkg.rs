@@ -58,9 +58,16 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
     let dealer: Seat = 0;
     let real = Dealing::generate(setup, dealer, &mut rng("privacy-dealer"));
     let seed1 = keccak(&[b"any seed"]);
-    let rho2: Vec<Vec<u32>> = (0..setup.slots.len()).map(|b| rng(&format!("rho2-{b}")).fq_vec(FP * KN)).collect();
+    let rho2: Vec<Vec<u32>> = (0..setup.slots.len())
+        .map(|b| rng(&format!("rho2-{b}")).fq_vec(FP * KN))
+        .collect();
     let deal = real.deal(setup, dealer, &seed1);
-    let (wg, _, _) = deal_weights(setup, dealer, &deal_challenge(setup, &seed1, dealer, &deal), &deal);
+    let (wg, _, _) = deal_weights(
+        setup,
+        dealer,
+        &deal_challenge(setup, &seed1, dealer, &deal),
+        &deal,
+    );
 
     // L(Y) = prod over the coalition of (1 - Y / x_j): L(0) = 1, zero at
     // every coalition point, degree 2f.
@@ -121,25 +128,40 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
         v: real.v.clone(),
     };
 
-    assert_ne!(real.secret(setup, 0).0, other.secret(setup, 0).0, "the two worlds have different keys");
+    assert_ne!(
+        real.secret(setup, 0).0,
+        other.secret(setup, 0).0,
+        "the two worlds have different keys"
+    );
     assert_eq!(real.public_t(setup), other.public_t(setup));
     for b in 0..setup.slots.len() {
         let base = b * SLOT_COORDS;
         let xs: Vec<u32> = (0..2 * KN).map(|c| other.coef[(base + c) * w]).collect();
         let proj = Projection::derive(setup, dealer, b, &real.slot_roots[b]);
-        let v: Vec<i32> = (0..ROWS).map(|r| center(add(proj.apply(&xs)[r], other.coef[(base + OFF_Y + r) * w]))).collect();
+        let v: Vec<i32> = (0..ROWS)
+            .map(|r| center(add(proj.apply(&xs)[r], other.coef[(base + OFF_Y + r) * w])))
+            .collect();
         assert_eq!(v, real.v[b]);
     }
     let deal2 = other.deal(setup, dealer, &seed1);
     assert_eq!(deal.g, deal2.g);
     assert_eq!(deal.w, deal2.w);
-    assert_eq!(real.fingerprints(setup, &rho2), other.fingerprints(setup, &rho2));
+    assert_eq!(
+        real.fingerprints(setup, &rho2),
+        other.fingerprints(setup, &rho2)
+    );
     for &j in &coalition {
         let j = j as usize;
-        assert_eq!(real.shares[j * coords..(j + 1) * coords], other.shares[j * coords..(j + 1) * coords]);
+        assert_eq!(
+            real.shares[j * coords..(j + 1) * coords],
+            other.shares[j * coords..(j + 1) * coords]
+        );
     }
     // One more receiver would tell the worlds apart.
-    assert_ne!(real.shares[2 * coords..3 * coords], other.shares[2 * coords..3 * coords]);
+    assert_ne!(
+        real.shares[2 * coords..3 * coords],
+        other.shares[2 * coords..3 * coords]
+    );
 }
 
 /// 2f seats that hold their own key shares cannot open a slot; 2f+1 can.
@@ -148,10 +170,19 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
 #[test]
 fn collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_otherwise() {
     let world = World::new("threshold", 7, None, slots(1..2, &[0]));
-    let mut out = run_dkg(&world.setup, world.honest_except("threshold", &[]), &mut Silent, beacons("threshold")).unwrap();
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("threshold", &[]),
+        &mut Silent,
+        beacons("threshold"),
+    )
+    .unwrap();
     let pk = out.pool.public_key(0);
     let releases = release_all(&mut out, &world, 0);
-    assert_eq!(combine(&out.pool, 0, &releases[..4]), Err(CombineError::TooFew { valid: 4, need: 5 }));
+    assert_eq!(
+        combine(&out.pool, 0, &releases[..4]),
+        Err(CombineError::TooFew { valid: 4, need: 5 })
+    );
     assert!(combine(&out.pool, 0, &releases[..5]).is_ok());
 
     let committee: Vec<Seat> = vec![0, 2, 5];
@@ -166,7 +197,10 @@ fn collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_ot
     }
     let mut out = run_dkg(&world.setup, vals, &mut Silent, beacons("committee")).unwrap();
     let pk2 = out.pool.public_key(0);
-    assert!(key_valid(&pk2, &pooled), "f+1 = 3 colluding dealers hold the key of a 3-dealer pool");
+    assert!(
+        key_valid(&pk2, &pooled),
+        "f+1 = 3 colluding dealers hold the key of a 3-dealer pool"
+    );
     let releases = release_all(&mut out, &world, 0);
     assert_eq!(combine(&out.pool, 0, &releases).unwrap(), pooled);
     assert!(!key_valid(&pk, &pooled));
@@ -187,7 +221,14 @@ fn oversized_contribution_is_excluded_and_blamed() {
         adv.before = Box::new(|phase, view, vals| {
             if phase == Phase::Commit {
                 // Every coefficient 8: norm 8 * sqrt(2048) = 362 > 311.
-                let d = Dealing::generate_with(view.setup, 6, &mut rng("oversized"), &aligned_secret(8), 1, &|_, _| {});
+                let d = Dealing::generate_with(
+                    view.setup,
+                    6,
+                    &mut rng("oversized"),
+                    &aligned_secret(8),
+                    1,
+                    &|_, _| {},
+                );
                 puppet(vals, 6).dealing = Some(d);
             }
         });
@@ -199,19 +240,37 @@ fn oversized_contribution_is_excluded_and_blamed() {
             // Variants 1 and 2: claim an all-zero projection.
             let d = puppet(vals, 6).dealing.as_ref().unwrap();
             let zero = vec![vec![0i32; ROWS]; view.setup.slots.len()];
-            let (mut deal, w0) = d.deal_with(view.setup, 6, &view.public.seed1, d.public_t(view.setup), zero);
+            let (mut deal, w0) = d.deal_with(
+                view.setup,
+                6,
+                &view.public.seed1,
+                d.public_t(view.setup),
+                zero,
+            );
             if variant == 2 {
                 // Make the public constant fit the claim; the receivers' points then do not.
                 deal.w[0] = w0;
             }
             repost(moves, vals, 6, Body::Deal(deal));
         });
-        let mut out = run_dkg(&world.setup, world.honest_except("oversized", &corrupt), &mut adv, beacons("oversized")).unwrap();
-        assert!(!out.pool.qualified.contains(&6), "variant {variant}: a contribution of norm 362 > {BETA_D} was accepted");
+        let mut out = run_dkg(
+            &world.setup,
+            world.honest_except("oversized", &corrupt),
+            &mut adv,
+            beacons("oversized"),
+        )
+        .unwrap();
+        assert!(
+            !out.pool.qualified.contains(&6),
+            "variant {variant}: a contribution of norm 362 > {BETA_D} was accepted"
+        );
         let fault = &out.faults[&6][0];
         match variant {
             0 => assert_eq!(*fault, Fault::BadDeal("projection over the norm bound")),
-            1 => assert_eq!(*fault, Fault::BadDeal("fingerprint constant differs from (t, v)")),
+            1 => assert_eq!(
+                *fault,
+                Fault::BadDeal("fingerprint constant differs from (t, v)")
+            ),
             _ => assert!(matches!(fault, Fault::BadShare { .. })),
         }
         assert_honest_outcome(&world, &mut out, &corrupt);
@@ -235,7 +294,10 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
                 return;
             }
             let setup = view.setup;
-            let target = vec_add(&mat_vec(&slot_matrix(&setup.slots[0]), &ntt_vec(&s_star)), &ntt_vec(&e_star));
+            let target = vec_add(
+                &mat_vec(&slot_matrix(&setup.slots[0]), &ntt_vec(&s_star)),
+                &ntt_vec(&e_star),
+            );
             // Everyone else's contribution to slot 0: the honest posts on the
             // board and the other puppet's.
             let mut others = [[0u32; N]; K];
@@ -254,9 +316,18 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
             }
             repost(moves, vals, 6, Body::Deal(deal));
         });
-        let mut out = run_dkg(&world.setup, world.honest_except("trapdoor", &corrupt), &mut adv, beacons("trapdoor")).unwrap();
+        let mut out = run_dkg(
+            &world.setup,
+            world.honest_except("trapdoor", &corrupt),
+            &mut adv,
+            beacons("trapdoor"),
+        )
+        .unwrap();
         let pk = out.pool.public_key(0);
-        assert!(!key_valid(&pk, &s_star), "variant {variant}: the slot key is the dealer's trapdoor");
+        assert!(
+            !key_valid(&pk, &s_star),
+            "variant {variant}: the slot key is the dealer's trapdoor"
+        );
         assert!(!out.pool.qualified.contains(&6));
         assert!(out.faults.contains_key(&6));
         assert_honest_outcome(&world, &mut out, &corrupt);
@@ -276,7 +347,9 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         if phase != Phase::Deal {
             return;
         }
-        let Some(Body::Deal(deal)) = body_of(moves, 6) else { unreachable!() };
+        let Some(Body::Deal(deal)) = body_of(moves, 6) else {
+            unreachable!()
+        };
         let stale = deal_challenge(view.setup, &view.public.seed1, 6, &deal);
         let w0 = |d: &Deal| deal_weights(view.setup, 6, &stale, d).2;
         let base = w0(&deal);
@@ -288,7 +361,9 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
                 fp_sub(&w0(&d), &base)
             })
             .collect();
-        let a: Vec<Vec<u32>> = (0..FP).map(|r| (0..FP).map(|c| cols[c][r]).collect()).collect();
+        let a: Vec<Vec<u32>> = (0..FP)
+            .map(|r| (0..FP).map(|c| cols[c][r]).collect())
+            .collect();
         let b: Vec<u32> = (0..FP).map(|r| neg(cols[FP][r])).collect();
         let mut shift = solve(a, b);
         shift.push(1);
@@ -296,11 +371,24 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         for (i, s) in shift.iter().enumerate() {
             forged.t[0][0][i] = add(forged.t[0][0][i], *s);
         }
-        assert_eq!(w0(&forged), base, "the shift is invisible to the stale challenge");
+        assert_eq!(
+            w0(&forged),
+            base,
+            "the shift is invisible to the stale challenge"
+        );
         repost(moves, vals, 6, Body::Deal(forged));
     });
-    let mut out = run_dkg(&world.setup, world.honest_except("kernel", &corrupt), &mut adv, beacons("kernel")).unwrap();
-    assert_eq!(out.faults[&6], vec![Fault::BadDeal("fingerprint constant differs from (t, v)")]);
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("kernel", &corrupt),
+        &mut adv,
+        beacons("kernel"),
+    )
+    .unwrap();
+    assert_eq!(
+        out.faults[&6],
+        vec![Fault::BadDeal("fingerprint constant differs from (t, v)")]
+    );
     assert_honest_outcome(&world, &mut out, &corrupt);
 }
 
@@ -318,7 +406,9 @@ fn committing_a_kernel_vector_of_a_guessed_projection_is_caught() {
         guessed.apply(&e)
     };
     let cols: Vec<[u32; ROWS]> = (0..ROWS + 1).map(unit).collect();
-    let a: Vec<Vec<u32>> = (0..ROWS).map(|r| (0..ROWS).map(|c| cols[c][r]).collect()).collect();
+    let a: Vec<Vec<u32>> = (0..ROWS)
+        .map(|r| (0..ROWS).map(|c| cols[c][r]).collect())
+        .collect();
     let b: Vec<u32> = (0..ROWS).map(|r| neg(cols[ROWS][r])).collect();
     let mut kernel = solve(a, b);
     kernel.push(1);
@@ -331,12 +421,28 @@ fn committing_a_kernel_vector_of_a_guessed_projection_is_caught() {
     let secret = kernel.clone();
     adv.before = Box::new(move |phase, view, vals| {
         if phase == Phase::Commit {
-            let d = Dealing::generate_with(view.setup, 6, &mut rng("projection"), &|_| Some(secret.clone()), 1, &|_, _| {});
+            let d = Dealing::generate_with(
+                view.setup,
+                6,
+                &mut rng("projection"),
+                &|_| Some(secret.clone()),
+                1,
+                &|_, _| {},
+            );
             puppet(vals, 6).dealing = Some(d);
         }
     });
-    let mut out = run_dkg(&world.setup, world.honest_except("projection", &corrupt), &mut adv, beacons("projection")).unwrap();
-    assert!(!out.pool.qualified.contains(&6), "a contribution of norm {length:.0} was accepted");
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("projection", &corrupt),
+        &mut adv,
+        beacons("projection"),
+    )
+    .unwrap();
+    assert!(
+        !out.pool.qualified.contains(&6),
+        "a contribution of norm {length:.0} was accepted"
+    );
     assert!(matches!(out.faults[&6][0], Fault::BadDeal(_)));
     assert_honest_outcome(&world, &mut out, &corrupt);
 }
@@ -349,10 +455,16 @@ fn wraparound_vectors_fail_the_projection() {
     let mut x = rng("wrap");
     let shapes: Vec<Vec<u32>> = vec![
         (0..2 * KN).map(|i| if i < 2 { half } else { 0 }).collect(),
-        (0..2 * KN).map(|i| if i < 64 { half + (i as u32 % 3) } else { 0 }).collect(),
-        (0..2 * KN).map(|i| if i % 2 == 0 { Q / 3 } else { Q - Q / 3 }).collect(),
+        (0..2 * KN)
+            .map(|i| if i < 64 { half + (i as u32 % 3) } else { 0 })
+            .collect(),
+        (0..2 * KN)
+            .map(|i| if i % 2 == 0 { Q / 3 } else { Q - Q / 3 })
+            .collect(),
         (0..2 * KN).map(|_| 2 * 793).collect(),
-        (0..2 * KN).map(|_| from_i64(x.cbd(ETA_Y) as i64 * 40)).collect(),
+        (0..2 * KN)
+            .map(|_| from_i64(x.cbd(ETA_Y) as i64 * 40))
+            .collect(),
     ];
     for (k, shape) in shapes.iter().enumerate() {
         let mut smallest = u64::MAX;
@@ -360,7 +472,10 @@ fn wraparound_vectors_fail_the_projection() {
             let proj = Projection::derive(&world.setup, 0, k, &keccak(&[&trial.to_le_bytes()]));
             smallest = smallest.min(norm2(proj.apply(shape)));
         }
-        assert!(smallest > 100 * BV2, "shape {k}: projection norm^2 {smallest}");
+        assert!(
+            smallest > 100 * BV2,
+            "shape {k}: projection norm^2 {smallest}"
+        );
     }
 }
 
@@ -380,8 +495,17 @@ fn dealing_changed_after_commitment_is_rejected() {
             repost(moves, vals, 6, Body::Deal(deal));
         }
     });
-    let mut out = run_dkg(&world.setup, world.honest_except("swap", &corrupt), &mut adv, beacons("swap")).unwrap();
-    assert_eq!(out.faults[&6], vec![Fault::BadDeal("slot roots differ from the commitment")]);
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("swap", &corrupt),
+        &mut adv,
+        beacons("swap"),
+    )
+    .unwrap();
+    assert_eq!(
+        out.faults[&6],
+        vec![Fault::BadDeal("slot roots differ from the commitment")]
+    );
     assert!(!out.pool.qualified.contains(&6));
     assert_honest_outcome(&world, &mut out, &corrupt);
 }
@@ -400,7 +524,9 @@ fn withheld_shares_must_be_opened_correctly_on_the_board() {
             Phase::Answer => match variant {
                 0 => {}
                 1 => {
-                    let Some(Body::Answer { mut openings }) = body_of(moves, 6) else { unreachable!() };
+                    let Some(Body::Answer { mut openings }) = body_of(moves, 6) else {
+                        unreachable!()
+                    };
                     openings[0].shares[OFF_MU] = add(openings[0].shares[OFF_MU], 1);
                     repost(moves, vals, 6, Body::Answer { openings });
                 }
@@ -408,11 +534,22 @@ fn withheld_shares_must_be_opened_correctly_on_the_board() {
             },
             _ => {}
         });
-        let mut out = run_dkg(&world.setup, world.honest_except("withheld", &corrupt), &mut adv, beacons("withheld")).unwrap();
+        let mut out = run_dkg(
+            &world.setup,
+            world.honest_except("withheld", &corrupt),
+            &mut adv,
+            beacons("withheld"),
+        )
+        .unwrap();
         match variant {
             0 => assert!(out.pool.qualified.contains(&6) && out.faults.is_empty()),
-            1 => assert!(!out.pool.qualified.contains(&6) && out.faults[&6] == vec![Fault::BadAnswer { to: 2 }]),
-            _ => assert!(!out.pool.qualified.contains(&6) && out.absent == vec![6] && out.faults.is_empty()),
+            1 => assert!(
+                !out.pool.qualified.contains(&6)
+                    && out.faults[&6] == vec![Fault::BadAnswer { to: 2 }]
+            ),
+            _ => assert!(
+                !out.pool.qualified.contains(&6) && out.absent == vec![6] && out.faults.is_empty()
+            ),
         }
         assert_honest_outcome(&world, &mut out, &corrupt);
     }
@@ -437,7 +574,10 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
         let setup = view.setup;
         let mut board = view.board.clone();
         board.beacon2 = known.1;
-        let mut guess = Public { seed1: view.public.seed1, ..Public::default() };
+        let mut guess = Public {
+            seed1: view.public.seed1,
+            ..Public::default()
+        };
         guess.after_share_commit(setup, &board);
         // Its true summed share of slot 0, and a wrong one with the mask
         // adjusted so the guessed fingerprint is unchanged.
@@ -458,16 +598,34 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
         let shift = fp_sub(&fp_dot(&guess.rho2[0], &wrong), &fp_dot(&guess.rho2[0], &s));
         let tree = share_tree(vec![share_leaf(setup, 0, 0, &wrong, &fp_sub(&mu, &shift))]);
         repost(moves, vals, 0, Body::ShareCommit { root: tree.root() });
-        let rel = Release { pool: setup.id, slot: 0, seat: 0, block: [1; 32], cert: [2; 32], share: wrong, path: tree.path(0).unwrap() };
+        let rel = Release {
+            pool: setup.id,
+            slot: 0,
+            seat: 0,
+            block: [1; 32],
+            cert: [2; 32],
+            share: wrong,
+            path: tree.path(0).unwrap(),
+        };
         let sig = keys[0].sign(&rel.digest());
         forged_release = Some(SignedRelease { rel, sig });
     });
-    let mut out = run_dkg(&world.setup, world.honest_except("guess", &corrupt), &mut adv, known).unwrap();
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("guess", &corrupt),
+        &mut adv,
+        known,
+    )
+    .unwrap();
     drop(adv);
     let forged = forged_release.unwrap();
     let honest = release_all(&mut out, &world, 0);
     let truth = combine(&out.pool, 0, &honest).unwrap();
-    assert_eq!(verify_release(&out.pool, &forged), Err(ReleaseError::Share), "a wrong share passed release verification");
+    assert_eq!(
+        verify_release(&out.pool, &forged),
+        Err(ReleaseError::Share),
+        "a wrong share passed release verification"
+    );
     let mut all = vec![forged];
     all.extend(honest);
     assert_eq!(combine(&out.pool, 0, &all), Ok(truth));
@@ -481,13 +639,27 @@ fn board_admits_one_signed_post_per_seat_and_phase() {
     let setup = &world.setup;
     let mut board = Board::default();
     let body = Body::Commit { root: [7; 32] };
-    let forged = Post { from: 1, body: body.clone(), sig: world.keys[0].sign(&Post::digest(setup, 1, &body)) };
+    let forged = Post {
+        from: 1,
+        body: body.clone(),
+        sig: world.keys[0].sign(&Post::digest(setup, 1, &body)),
+    };
     assert!(!board.post(setup, forged));
     let mut moved = Post::sign(setup, 0, &world.keys[0], body.clone());
     moved.from = 1;
     assert!(!board.post(setup, moved));
     assert!(board.post(setup, Post::sign(setup, 1, &world.keys[1], body.clone())));
-    assert!(!board.post(setup, Post::sign(setup, 1, &world.keys[1], Body::Commit { root: [8; 32] })));
-    assert!(!board.post(setup, Post { from: 9, body, sig: vec![] }));
+    assert!(!board.post(
+        setup,
+        Post::sign(setup, 1, &world.keys[1], Body::Commit { root: [8; 32] })
+    ));
+    assert!(!board.post(
+        setup,
+        Post {
+            from: 9,
+            body,
+            sig: vec![]
+        }
+    ));
     assert_eq!(board.phase(Phase::Commit).count(), 1);
 }

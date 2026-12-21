@@ -71,7 +71,10 @@ fn domain_evaluation_and_interpolation() {
         }
         let seats: Vec<Seat> = (0..n as Seat).rev().take(d + 1).collect();
         let lam = dom.lagrange_at_zero(&seats);
-        let at0 = seats.iter().zip(&lam).fold(0, |acc, (&s, &l)| add(acc, mul(l, buf[s as usize])));
+        let at0 = seats
+            .iter()
+            .zip(&lam)
+            .fold(0, |acc, (&s, &l)| add(acc, mul(l, buf[s as usize])));
         assert_eq!(at0, coeffs[0]);
         let fc: Vec<Fp> = (0..d + 1).map(|_| x.fp()).collect();
         let xs: Vec<u32> = seats.iter().map(|&s| dom.points[s as usize]).collect();
@@ -84,7 +87,9 @@ fn domain_evaluation_and_interpolation() {
 fn samplers_have_the_stated_widths() {
     let mut x = rng("widths");
     let m = 20_000;
-    let var = |eta: usize, x: &mut Xof| (0..m).map(|_| (x.cbd(eta) as f64).powi(2)).sum::<f64>() / m as f64;
+    let var = |eta: usize, x: &mut Xof| {
+        (0..m).map(|_| (x.cbd(eta) as f64).powi(2)).sum::<f64>() / m as f64
+    };
     let v2 = var(ETA, &mut x);
     assert!((v2 - 1.0).abs() < 0.05, "{v2}");
     let vy = var(ETA_Y, &mut x);
@@ -110,7 +115,14 @@ pub(crate) struct World {
 
 pub(crate) fn slots(rounds: std::ops::Range<u64>, outcomes: &[u32]) -> Vec<Slot> {
     rounds
-        .flat_map(|round| outcomes.iter().map(move |&outcome| Slot { chain_id: 9, epoch: 1, round, outcome }))
+        .flat_map(|round| {
+            outcomes.iter().map(move |&outcome| Slot {
+                chain_id: 9,
+                epoch: 1,
+                round,
+                outcome,
+            })
+        })
         .collect()
 }
 
@@ -124,7 +136,12 @@ impl World {
 
     pub fn validator(&self, tag: &str, seat: Seat) -> Validator {
         let seed = keccak(&[b"test-validator-seed", tag.as_bytes(), &seat.to_le_bytes()]);
-        Validator::new(self.setup.clone(), seat, self.keys[seat as usize].clone(), seed)
+        Validator::new(
+            self.setup.clone(),
+            seat,
+            self.keys[seat as usize].clone(),
+            seed,
+        )
     }
 
     pub fn validators(&self, tag: &str, seats: impl IntoIterator<Item = Seat>) -> Vec<Validator> {
@@ -132,12 +149,18 @@ impl World {
     }
 
     pub fn honest_except(&self, tag: &str, corrupt: &[Seat]) -> Vec<Validator> {
-        self.validators(tag, (0..self.setup.n as Seat).filter(|s| !corrupt.contains(s)))
+        self.validators(
+            tag,
+            (0..self.setup.n as Seat).filter(|s| !corrupt.contains(s)),
+        )
     }
 }
 
 pub(crate) fn beacons(tag: &str) -> (Hash, Hash) {
-    (keccak(&[b"beacon1", tag.as_bytes()]), keccak(&[b"beacon2", tag.as_bytes()]))
+    (
+        keccak(&[b"beacon1", tag.as_bytes()]),
+        keccak(&[b"beacon2", tag.as_bytes()]),
+    )
 }
 
 pub(crate) fn release_all(out: &mut Outcome, world: &World, slot: usize) -> Vec<SignedRelease> {
@@ -151,32 +174,63 @@ pub(crate) fn release_all(out: &mut Outcome, world: &World, slot: usize) -> Vec<
 #[test]
 fn honest_generation_release_and_decryption() {
     let world = World::new("honest", 7, None, slots(1..3, &[0, 1]));
-    let mut out = run_dkg(&world.setup, world.honest_except("honest", &[]), &mut Silent, beacons("honest")).unwrap();
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("honest", &[]),
+        &mut Silent,
+        beacons("honest"),
+    )
+    .unwrap();
     assert!(out.faults.is_empty() && out.absent.is_empty() && out.rebuilt.is_empty());
     assert_eq!(out.pool.qualified, (0..7).collect::<Vec<Seat>>());
     let pk = out.pool.public_key(2);
-    let ct = encrypt_with(&pk, b"sealed until round 2 decides outcome 0", b"sender", &[5; 32]);
+    let ct = encrypt_with(
+        &pk,
+        b"sealed until round 2 decides outcome 0",
+        b"sender",
+        &[5; 32],
+    );
     let releases = release_all(&mut out, &world, 2);
     assert_eq!(releases.len(), 7);
     for r in &releases {
         assert_eq!(verify_release(&out.pool, r), Ok(()));
     }
     let need = world.setup.d + 1;
-    assert_eq!(combine(&out.pool, 2, &releases[..need - 1]), Err(CombineError::TooFew { valid: need - 1, need }));
+    assert_eq!(
+        combine(&out.pool, 2, &releases[..need - 1]),
+        Err(CombineError::TooFew {
+            valid: need - 1,
+            need
+        })
+    );
     let sk = combine(&out.pool, 2, &releases[..need]).unwrap();
     assert_eq!(combine(&out.pool, 2, &releases[2..]).unwrap(), sk);
     assert!(key_valid(&pk, &sk));
-    assert_eq!(decrypt(&pk, &sk, &ct, b"sender").unwrap(), b"sealed until round 2 decides outcome 0");
-    assert_eq!(decrypt(&pk, &sk, &ct, b"other"), Err(DecError::Body(pqtr_core::body::Error::Authentication)));
+    assert_eq!(
+        decrypt(&pk, &sk, &ct, b"sender").unwrap(),
+        b"sealed until round 2 decides outcome 0"
+    );
+    assert_eq!(
+        decrypt(&pk, &sk, &ct, b"other"),
+        Err(DecError::Body(pqtr_core::body::Error::Authentication))
+    );
     let mut bad = ct.clone();
     bad.u[0][0] = add(bad.u[0][0], 1);
-    assert_eq!(decrypt(&pk, &sk, &bad, b"sender"), Err(DecError::Reencryption));
+    assert_eq!(
+        decrypt(&pk, &sk, &bad, b"sender"),
+        Err(DecError::Reencryption)
+    );
     // The key of another slot does not open it.
     let rel3 = release_all(&mut out, &world, 3);
     let other = combine(&out.pool, 3, &rel3).unwrap();
     assert!(decrypt(&pk, &other, &ct, b"sender").is_err());
     assert_ne!(beacon(&out.pool, 2, &sk), beacon(&out.pool, 3, &other));
-    println!("traffic {:?} ct {} B release {:?}", out.traffic, ct.wire_len(), releases[0].wire_len());
+    println!(
+        "traffic {:?} ct {} B release {:?}",
+        out.traffic,
+        ct.wire_len(),
+        releases[0].wire_len()
+    );
 }
 
 /// Corrupt seats as validator objects that follow the protocol unless a hook
@@ -208,11 +262,17 @@ pub(crate) fn puppet(vals: &mut [Validator], seat: Seat) -> &mut Validator {
 /// Replace the post of `seat` in `moves` with a freshly signed one.
 pub(crate) fn repost(moves: &mut Moves, vals: &[Validator], seat: Seat, body: Body) {
     moves.posts.retain(|p| p.from != seat);
-    moves.posts.push(vals.iter().find(|v| v.seat == seat).unwrap().post(body));
+    moves
+        .posts
+        .push(vals.iter().find(|v| v.seat == seat).unwrap().post(body));
 }
 
 pub(crate) fn body_of(moves: &Moves, seat: Seat) -> Option<Body> {
-    moves.posts.iter().find(|p| p.from == seat).map(|p| p.body.clone())
+    moves
+        .posts
+        .iter()
+        .find(|p| p.from == seat)
+        .map(|p| p.body.clone())
 }
 
 impl Adversary for Puppets<'_> {
@@ -233,7 +293,9 @@ impl Adversary for Puppets<'_> {
                 let own: Vec<Seat> = vals.iter().map(|v| v.seat).collect();
                 for d in 0..vals.len() {
                     for to in 0..view.setup.n as Seat {
-                        let Some(o) = vals[d].opening_for(to) else { continue };
+                        let Some(o) = vals[d].opening_for(to) else {
+                            continue;
+                        };
                         match own.iter().position(|&s| s == to) {
                             Some(r) => vals[r].receive(o),
                             None => moves.private.push(o),
@@ -243,10 +305,22 @@ impl Adversary for Puppets<'_> {
                 posts
             }
             Phase::Complain => vals.iter_mut().map(|v| v.complain(view.public)).collect(),
-            Phase::Answer => vals.iter_mut().map(|v| v.answer(view.board, view.public)).collect(),
-            Phase::ShareCommit => vals.iter_mut().map(|v| v.share_commit(view.public)).collect(),
-            Phase::Fingerprint => vals.iter_mut().map(|v| v.fingerprint(view.public)).collect(),
-            Phase::FpComplain => vals.iter_mut().map(|v| v.fp_complain(view.board, view.public)).collect(),
+            Phase::Answer => vals
+                .iter_mut()
+                .map(|v| v.answer(view.board, view.public))
+                .collect(),
+            Phase::ShareCommit => vals
+                .iter_mut()
+                .map(|v| v.share_commit(view.public))
+                .collect(),
+            Phase::Fingerprint => vals
+                .iter_mut()
+                .map(|v| v.fingerprint(view.public))
+                .collect(),
+            Phase::FpComplain => vals
+                .iter_mut()
+                .map(|v| v.fp_complain(view.board, view.public))
+                .collect(),
             Phase::Reveal => vals.iter_mut().map(|v| v.reveal(view.public)).collect(),
         };
         moves.posts = posts.into_iter().flatten().collect();
@@ -262,10 +336,17 @@ impl Adversary for Puppets<'_> {
 pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &[Seat]) {
     let setup = &world.setup;
     for seat in out.faults.keys().chain(&out.absent).chain(&out.rebuilt) {
-        assert!(corrupt.contains(seat), "honest seat {seat} blamed, excluded or rebuilt: {:?}", out.faults.get(seat));
+        assert!(
+            corrupt.contains(seat),
+            "honest seat {seat} blamed, excluded or rebuilt: {:?}",
+            out.faults.get(seat)
+        );
     }
     for d in &setup.dealers {
-        assert!(corrupt.contains(d) || out.pool.qualified.contains(d), "honest dealer {d} not qualified");
+        assert!(
+            corrupt.contains(d) || out.pool.qualified.contains(d),
+            "honest dealer {d} not qualified"
+        );
     }
     let bound = inflation_bound(out.pool.qualified.len(), setup.f);
     for slot in 0..setup.slots.len() {
@@ -273,11 +354,20 @@ pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &
         let ct = encrypt_with(&pk, b"payload", b"", &[slot as u8; 32]);
         let releases = release_all(out, world, slot);
         for r in &releases {
-            assert_eq!(verify_release(&out.pool, r), Ok(()), "honest release of seat {} rejected", r.rel.seat);
+            assert_eq!(
+                verify_release(&out.pool, r),
+                Ok(()),
+                "honest release of seat {} rejected",
+                r.rel.seat
+            );
         }
-        let sk = combine(&out.pool, slot, &releases).expect("honest releases reconstruct a valid key");
+        let sk =
+            combine(&out.pool, slot, &releases).expect("honest releases reconstruct a valid key");
         let norm = (key_norm2(&pk, &sk) as f64).sqrt();
-        assert!(norm <= bound, "key norm {norm} over the inflation bound {bound}");
+        assert!(
+            norm <= bound,
+            "key norm {norm} over the inflation bound {bound}"
+        );
         assert_eq!(decrypt(&pk, &sk, &ct, b"").unwrap(), b"payload");
     }
 }

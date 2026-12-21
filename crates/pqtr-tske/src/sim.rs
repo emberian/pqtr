@@ -70,21 +70,32 @@ pub struct Outcome {
 
 /// Apply `f` to every item on all cores, preserving order.
 pub fn par_map<T: Send, R: Send>(items: &mut [T], f: impl Fn(&mut T) -> R + Sync) -> Vec<R> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len().max(1));
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(items.len().max(1));
     let chunk = items.len().div_ceil(threads).max(1);
     std::thread::scope(|s| {
         let handles: Vec<_> = items
             .chunks_mut(chunk)
             .map(|c| s.spawn(|| c.iter_mut().map(&f).collect::<Vec<R>>()))
             .collect();
-        handles.into_iter().flat_map(|h| h.join().expect("worker panicked")).collect()
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("worker panicked"))
+            .collect()
     })
 }
 
 /// Deterministic signing keys for a test roster.
 pub fn roster(tag: &[u8], n: usize) -> (Vec<VerifyKey>, Vec<Arc<SigningKey>>) {
     let mut seats: Vec<usize> = (0..n).collect();
-    let keys = par_map(&mut seats, |&mut i| keygen(&keccak(&[b"pqtr/tske/v1/test-roster", tag, &(i as u32).to_le_bytes()])));
+    let keys = par_map(&mut seats, |&mut i| {
+        keygen(&keccak(&[
+            b"pqtr/tske/v1/test-roster",
+            tag,
+            &(i as u32).to_le_bytes(),
+        ]))
+    });
     let (vks, sks): (Vec<_>, Vec<_>) = keys.into_iter().unzip();
     (vks, sks.into_iter().map(Arc::new).collect())
 }
@@ -101,7 +112,11 @@ pub fn run_dkg(
     let mut board = Board::default();
     let mut traffic = Traffic::default();
     let mut adv_inbox: Vec<Opening> = vec![];
-    let seat_index: BTreeMap<Seat, usize> = honest.iter().enumerate().map(|(i, v)| (v.seat, i)).collect();
+    let seat_index: BTreeMap<Seat, usize> = honest
+        .iter()
+        .enumerate()
+        .map(|(i, v)| (v.seat, i))
+        .collect();
     let mut public = Public::default();
 
     macro_rules! phase {
@@ -110,7 +125,15 @@ pub fn run_dkg(
             for p in posts.into_iter().flatten() {
                 assert!(board.post(setup, p), "an honest post is admitted");
             }
-            let moves = adv.act($phase, &View { setup, board: &board, public: &public, inbox: &adv_inbox });
+            let moves = adv.act(
+                $phase,
+                &View {
+                    setup,
+                    board: &board,
+                    public: &public,
+                    inbox: &adv_inbox,
+                },
+            );
             for p in moves.posts {
                 if p.body.phase() == $phase && !seat_index.contains_key(&p.from) {
                     board.post(setup, p);
@@ -142,6 +165,11 @@ pub fn run_dkg(
     }
     let private = phase!(Phase::Deal, deals);
     for o in private {
+        // Private channels are authenticated: an opening cannot arrive in an
+        // honest dealer's name.
+        if seat_index.contains_key(&o.dealer) {
+            continue;
+        }
         traffic.private += o.wire_len() as u64;
         if let Some(&r) = seat_index.get(&o.to) {
             honest[r].receive(o);
@@ -149,16 +177,31 @@ pub fn run_dkg(
     }
     public.after_deal(setup, &board);
 
-    phase!(Phase::Complain, par_map(&mut honest, |v| v.complain(&public)));
-    phase!(Phase::Answer, par_map(&mut honest, |v| v.answer(&board, &public)));
+    phase!(
+        Phase::Complain,
+        par_map(&mut honest, |v| v.complain(&public))
+    );
+    phase!(
+        Phase::Answer,
+        par_map(&mut honest, |v| v.answer(&board, &public))
+    );
     public.after_answer(setup, &board);
 
-    phase!(Phase::ShareCommit, par_map(&mut honest, |v| v.share_commit(&public)));
+    phase!(
+        Phase::ShareCommit,
+        par_map(&mut honest, |v| v.share_commit(&public))
+    );
     board.beacon2 = beacons.1;
     public.after_share_commit(setup, &board);
 
-    phase!(Phase::Fingerprint, par_map(&mut honest, |v| v.fingerprint(&public)));
-    phase!(Phase::FpComplain, par_map(&mut honest, |v| v.fp_complain(&board, &public)));
+    phase!(
+        Phase::Fingerprint,
+        par_map(&mut honest, |v| v.fingerprint(&public))
+    );
+    phase!(
+        Phase::FpComplain,
+        par_map(&mut honest, |v| v.fp_complain(&board, &public))
+    );
     public.after_fp_complain(setup, &board);
 
     phase!(Phase::Reveal, par_map(&mut honest, |v| v.reveal(&public)));
@@ -169,5 +212,13 @@ pub fn run_dkg(
     let rebuilt = public.rebuild.iter().copied().collect();
     let pool = Arc::new(PoolPublic::new(setup.clone(), public));
     let books = honest.into_iter().map(Validator::finish).collect();
-    Ok(Outcome { board, pool, faults, absent, rebuilt, books, traffic })
+    Ok(Outcome {
+        board,
+        pool,
+        faults,
+        absent,
+        rebuilt,
+        books,
+        traffic,
+    })
 }

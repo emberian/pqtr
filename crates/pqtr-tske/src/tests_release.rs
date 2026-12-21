@@ -26,7 +26,13 @@ fn corrupt_release_shares_are_rejected_and_attributed() {
     let world = World::new("bad-release", 7, None, slots(1..2, &[0, 1]));
     let corrupt = [0, 1];
     let mut adv = Puppets::new(&world, "bad-release", &corrupt);
-    let mut out = run_dkg(&world.setup, world.honest_except("bad-release", &corrupt), &mut adv, beacons("bad-release")).unwrap();
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("bad-release", &corrupt),
+        &mut adv,
+        beacons("bad-release"),
+    )
+    .unwrap();
     assert!(out.faults.is_empty());
     let mut books: Vec<ShareBook> = adv.vals.into_iter().map(Validator::finish).collect();
     let (block, cert) = (keccak(&[b"block"]), keccak(&[b"cert"]));
@@ -39,7 +45,9 @@ fn corrupt_release_shares_are_rejected_and_attributed() {
     // and at f+1 honest points (the framing shift of a degree-2f code).
     let mut r0 = books[0].release(&world.keys[0], 0, block, cert).unwrap();
     let x0 = point(setup, 0);
-    let delta = [2u16, 3, 4].iter().fold(x0, |acc, &j| mul(acc, sub(x0, point(setup, j))));
+    let delta = [2u16, 3, 4]
+        .iter()
+        .fold(x0, |acc, &j| mul(acc, sub(x0, point(setup, j))));
     for (i, s) in r0.rel.share.iter_mut().enumerate() {
         *s = add(*s, mul(delta, 1 + i as u32));
     }
@@ -51,11 +59,17 @@ fn corrupt_release_shares_are_rejected_and_attributed() {
     r1.sig = world.keys[1].sign(&r1.rel.digest());
     forged.push(r1);
 
-    let chain = Chain { chain_id: 9, roster: setup.roster.clone() };
+    let chain = Chain {
+        chain_id: 9,
+        roster: setup.roster.clone(),
+    };
     let pools = [out.pool.clone()];
     for r in &forged {
         assert_eq!(verify_release(&out.pool, r), Err(ReleaseError::Share));
-        assert_eq!(Evidence::BadRelease(r.clone()).verify(&chain, &pools), Some(r.rel.seat));
+        assert_eq!(
+            Evidence::BadRelease(r.clone()).verify(&chain, &pools),
+            Some(r.rel.seat)
+        );
     }
     for r in &honest {
         assert_eq!(Evidence::BadRelease(r.clone()).verify(&chain, &pools), None);
@@ -63,7 +77,10 @@ fn corrupt_release_shares_are_rejected_and_attributed() {
     // A share nobody signed is not evidence against anyone.
     let mut unsigned = honest[0].clone();
     unsigned.rel.share[0] = add(unsigned.rel.share[0], 1);
-    assert_eq!(verify_release(&out.pool, &unsigned), Err(ReleaseError::Signature));
+    assert_eq!(
+        verify_release(&out.pool, &unsigned),
+        Err(ReleaseError::Signature)
+    );
     assert_eq!(Evidence::BadRelease(unsigned).verify(&chain, &pools), None);
 
     let mut all = forged;
@@ -89,7 +106,14 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
                         rows[OFF_S] = add(rows[OFF_S], 1);
                     }
                 };
-                let d = Dealing::generate_with(view.setup, 6, &mut rng("off-poly"), &|_| None, usize::MAX, &tweak);
+                let d = Dealing::generate_with(
+                    view.setup,
+                    6,
+                    &mut rng("off-poly"),
+                    &|_| None,
+                    usize::MAX,
+                    &tweak,
+                );
                 puppet(vals, 6).dealing = Some(d);
             }
         });
@@ -97,7 +121,9 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
             // Seat 0 does not report the off-polynomial share it received.
             Phase::Complain => moves.posts.retain(|p| p.from != 0),
             Phase::Fingerprint => {
-                let Some(Body::Fingerprint { mut h }) = body_of(moves, 6) else { unreachable!() };
+                let Some(Body::Fingerprint { mut h }) = body_of(moves, 6) else {
+                    unreachable!()
+                };
                 match variant {
                     0 => {
                         h[1][2][3] = add(h[1][2][3], 1);
@@ -112,7 +138,13 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
             }
             _ => {}
         });
-        let mut out = run_dkg(&world.setup, world.honest_except("fingerprint", &corrupt), &mut adv, beacons("fingerprint")).unwrap();
+        let mut out = run_dkg(
+            &world.setup,
+            world.honest_except("fingerprint", &corrupt),
+            &mut adv,
+            beacons("fingerprint"),
+        )
+        .unwrap();
         assert_eq!(out.rebuilt, vec![6], "variant {variant}");
         assert!(out.pool.qualified.contains(&6));
         match variant {
@@ -139,7 +171,10 @@ fn false_complaints_blame_the_complainer() {
                 let genuine = me.inbox[&0].clone();
                 let mut forged = me.inbox[&2].clone();
                 forged.shares[5] = add(forged.shares[5], 1);
-                let body = Body::Complain { missing: vec![1], bad: vec![genuine, forged] };
+                let body = Body::Complain {
+                    missing: vec![1],
+                    bad: vec![genuine, forged],
+                };
                 repost(moves, vals, 6, body);
             }
             Phase::FpComplain => {
@@ -149,7 +184,13 @@ fn false_complaints_blame_the_complainer() {
             _ => {}
         }
     });
-    let mut out = run_dkg(&world.setup, world.honest_except("accuse", &corrupt), &mut adv, beacons("accuse")).unwrap();
+    let mut out = run_dkg(
+        &world.setup,
+        world.honest_except("accuse", &corrupt),
+        &mut adv,
+        beacons("accuse"),
+    )
+    .unwrap();
     assert_eq!(
         out.faults[&6],
         vec![
@@ -192,7 +233,9 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
         let mut adv = Puppets::new(&world, &tag, &corrupt);
         adv.after = Box::new(|phase, view, vals, moves| {
             let setup = view.setup;
-            let honest: Vec<Seat> = (0..setup.n as Seat).filter(|s| !corrupt.contains(s)).collect();
+            let honest: Vec<Seat> = (0..setup.n as Seat)
+                .filter(|s| !corrupt.contains(s))
+                .collect();
             let pick = |x: &mut Xof, set: &[Seat]| set[x.below(set.len() as u64) as usize];
             if phase == Phase::Deal {
                 let mut kept = vec![];
@@ -214,8 +257,14 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                     let from_honest = pick(&mut x, &honest);
                     let genuine = me.opening_from(view.public, from_honest).cloned();
                     let extra = match (phase, genuine, x.below(3)) {
-                        (Phase::Complain, Some(o), 0) => Some(Body::Complain { missing: honest.clone(), bad: vec![o] }),
-                        (Phase::Complain, _, 1) => Some(Body::Complain { missing: vec![from_honest, 99], bad: vec![] }),
+                        (Phase::Complain, Some(o), 0) => Some(Body::Complain {
+                            missing: honest.clone(),
+                            bad: vec![o],
+                        }),
+                        (Phase::Complain, _, 1) => Some(Body::Complain {
+                            missing: vec![from_honest, 99],
+                            bad: vec![],
+                        }),
                         (Phase::FpComplain, Some(o), 0) => Some(Body::FpComplain { bad: vec![o] }),
                         (Phase::FpComplain, Some(mut o), 1) => {
                             corrupt_opening(&mut o, &mut x);
@@ -260,7 +309,10 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                         }
                         Body::Deal(d)
                     }
-                    Body::Complain { mut missing, mut bad } => {
+                    Body::Complain {
+                        mut missing,
+                        mut bad,
+                    } => {
                         missing.push(pick(&mut x, &honest));
                         if let Some(o) = puppet(vals, seat).inbox.get(&pick(&mut x, &honest)) {
                             let mut o = o.clone();
@@ -273,7 +325,11 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                     }
                     Body::Answer { mut openings } | Body::Reveal { mut openings } => {
                         openings.iter_mut().for_each(|o| corrupt_opening(o, &mut x));
-                        if phase == Phase::Answer { Body::Answer { openings } } else { Body::Reveal { openings } }
+                        if phase == Phase::Answer {
+                            Body::Answer { openings }
+                        } else {
+                            Body::Reveal { openings }
+                        }
                     }
                     Body::Fingerprint { mut h } => {
                         match x.below(3) {
@@ -293,8 +349,13 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                 repost(moves, vals, seat, altered);
             }
         });
-        let mut out = run_dkg(&world.setup, world.honest_except(&tag, &corrupt), &mut adv, beacons(&tag))
-            .unwrap_or_else(|e| panic!("seed {seed}: stalled {e:?}"));
+        let mut out = run_dkg(
+            &world.setup,
+            world.honest_except(&tag, &corrupt),
+            &mut adv,
+            beacons(&tag),
+        )
+        .unwrap_or_else(|e| panic!("seed {seed}: stalled {e:?}"));
         assert_honest_outcome(&world, &mut out, &corrupt);
     }
 }
@@ -304,7 +365,12 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
 /// printed is the largest decoding noise seen against q/4.
 #[test]
 fn decryption_survives_a_key_at_the_inflation_bound() {
-    let slot = pqtr_core::Slot { chain_id: 9, epoch: 1, round: 1, outcome: 0 };
+    let slot = pqtr_core::Slot {
+        chain_id: 9,
+        epoch: 1,
+        round: 1,
+        outcome: 0,
+    };
     let mut x = rng("worst-key");
     let mut s = [[0u32; N]; K];
     let mut e = [[0u32; N]; K];
@@ -337,6 +403,9 @@ fn decryption_survives_a_key_at_the_inflation_bound() {
             worst = worst.max(w.min(Q / 2 - w.min(Q / 2)));
         }
     }
-    println!("key norm {norm:.0}; worst decoding noise {worst} = {:.3} of q/4", worst as f64 / (Q as f64 / 4.0));
+    println!(
+        "key norm {norm:.0}; worst decoding noise {worst} = {:.3} of q/4",
+        worst as f64 / (Q as f64 / 4.0)
+    );
     assert!(worst < Q / 4);
 }

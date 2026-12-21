@@ -75,14 +75,29 @@ pub struct Deal {
 
 #[derive(Clone, Debug)]
 pub enum Body {
-    Commit { root: Hash },
+    Commit {
+        root: Hash,
+    },
     Deal(Deal),
-    Complain { missing: Vec<Seat>, bad: Vec<Opening> },
-    Answer { openings: Vec<Opening> },
-    ShareCommit { root: Hash },
-    Fingerprint { h: Vec<Vec<Fp>> },
-    FpComplain { bad: Vec<Opening> },
-    Reveal { openings: Vec<Opening> },
+    Complain {
+        missing: Vec<Seat>,
+        bad: Vec<Opening>,
+    },
+    Answer {
+        openings: Vec<Opening>,
+    },
+    ShareCommit {
+        root: Hash,
+    },
+    Fingerprint {
+        h: Vec<Vec<Fp>>,
+    },
+    FpComplain {
+        bad: Vec<Opening>,
+    },
+    Reveal {
+        openings: Vec<Opening>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -115,7 +130,11 @@ impl Opening {
     pub fn wire_len(&self) -> usize {
         8 + packed_len(self.shares.len(), Q_BITS)
             + 32 * self.salts.len()
-            + self.paths.iter().map(|p| 5 + 32 * p.siblings.len()).sum::<usize>()
+            + self
+                .paths
+                .iter()
+                .map(|p| 5 + 32 * p.siblings.len())
+                .sum::<usize>()
     }
 }
 
@@ -270,7 +289,10 @@ impl Board {
     }
 
     pub fn wire_bytes(&self, phase: Phase) -> u64 {
-        self.posts[phase as usize].values().map(|p| p.wire_len() as u64).sum()
+        self.posts[phase as usize]
+            .values()
+            .map(|p| p.wire_len() as u64)
+            .sum()
     }
 }
 
@@ -283,7 +305,14 @@ pub fn slot_rho(slot: &Slot) -> [u8; 32] {
     keccak(&[b"pqtr/tske/v1/rho", &slot.encode()])
 }
 
-pub fn deal_leaf(setup: &Setup, dealer: Seat, slot: usize, to: Seat, shares: &[u32], salt: &[u8; 32]) -> Hash {
+pub fn deal_leaf(
+    setup: &Setup,
+    dealer: Seat,
+    slot: usize,
+    to: Seat,
+    shares: &[u32],
+    salt: &[u8; 32],
+) -> Hash {
     let mut packed = Vec::with_capacity(packed_len(shares.len(), Q_BITS));
     pack_fq(shares, &mut packed);
     keccak(&[
@@ -298,14 +327,25 @@ pub fn deal_leaf(setup: &Setup, dealer: Seat, slot: usize, to: Seat, shares: &[u
 }
 
 pub fn commit_root(setup: &Setup, dealer: Seat, slot_roots: &[Hash]) -> Hash {
-    keccak(&[b"pqtr/tske/v1/deal-root", &setup.id, &dealer.to_le_bytes(), slot_roots.as_flattened()])
+    keccak(&[
+        b"pqtr/tske/v1/deal-root",
+        &setup.id,
+        &dealer.to_le_bytes(),
+        slot_roots.as_flattened(),
+    ])
 }
 
 pub fn share_leaf(setup: &Setup, slot: usize, seat: Seat, s: &[u32], mu: &Fp) -> Hash {
     let mut packed = Vec::with_capacity(packed_len(KN + FP, Q_BITS));
     pack_fq(s, &mut packed);
     pack_fq(mu, &mut packed);
-    keccak(&[b"pqtr/tske/v1/share-leaf", &setup.id, &(slot as u32).to_le_bytes(), &seat.to_le_bytes(), &packed])
+    keccak(&[
+        b"pqtr/tske/v1/share-leaf",
+        &setup.id,
+        &(slot as u32).to_le_bytes(),
+        &seat.to_le_bytes(),
+        &packed,
+    ])
 }
 
 /// The shortness projection R in {0, +1, -1}^(256 x 2048): an entry is zero
@@ -327,7 +367,11 @@ impl Projection {
             &(slot as u32).to_le_bytes(),
             slot_root,
         ]);
-        let words = |x: &mut Xof| (0..ROWS * WORDS).map(|_| u64::from_le_bytes(x.bytes())).collect();
+        let words = |x: &mut Xof| {
+            (0..ROWS * WORDS)
+                .map(|_| u64::from_le_bytes(x.bytes()))
+                .collect()
+        };
         let nonzero = words(&mut x);
         let sign = words(&mut x);
         Self { nonzero, sign }
@@ -369,7 +413,11 @@ impl Projection {
                 let cr = c[a * ROWS + r];
                 self.row(r, |col, negative| {
                     let w = &mut weights[at(a, col)];
-                    *w = if negative { crate::field::sub(*w, cr) } else { add(*w, cr) };
+                    *w = if negative {
+                        crate::field::sub(*w, cr)
+                    } else {
+                        add(*w, cr)
+                    };
                 });
             }
         }
@@ -399,11 +447,22 @@ pub fn deal_challenge(setup: &Setup, seed1: &Hash, dealer: Seat, deal: &Deal) ->
     for v in &deal.v {
         v.iter().for_each(|x| enc.extend(x.to_le_bytes()));
     }
-    keccak(&[b"pqtr/tske/v1/deal-challenge", &setup.id, seed1, &dealer.to_le_bytes(), &enc])
+    keccak(&[
+        b"pqtr/tske/v1/deal-challenge",
+        &setup.id,
+        seed1,
+        &dealer.to_le_bytes(),
+        &enc,
+    ])
 }
 
 /// Weights of the two functionals and the public constant term of `w`.
-pub fn deal_weights(setup: &Setup, dealer: Seat, challenge: &Hash, deal: &Deal) -> (Vec<u32>, Vec<u32>, Fp) {
+pub fn deal_weights(
+    setup: &Setup,
+    dealer: Seat,
+    challenge: &Hash,
+    deal: &Deal,
+) -> (Vec<u32>, Vec<u32>, Fp) {
     let slots = setup.slots.len();
     let coords = setup.coords();
     let mut wg = Xof::new(&[b"pqtr/tske/v1/cx", challenge]).fq_vec(FP * coords);
@@ -450,7 +509,9 @@ pub fn deal_weights(setup: &Setup, dealer: Seat, challenge: &Hash, deal: &Deal) 
             w0[a] = add(w0[a], (acc % crate::params::Q as u64) as u32);
         }
         let proj = Projection::derive(setup, dealer, b, &deal.slot_roots[b]);
-        let cvb: Vec<u32> = (0..FP).flat_map(|a| cv[(a * slots + b) * ROWS..][..ROWS].iter().copied()).collect();
+        let cvb: Vec<u32> = (0..FP)
+            .flat_map(|a| cv[(a * slots + b) * ROWS..][..ROWS].iter().copied())
+            .collect();
         proj.add_transpose(&cvb, &mut ww, |a, col| a * coords + base + col);
     }
     (wg, ww, w0)
@@ -463,7 +524,10 @@ impl Deal {
             && self.t.len() == slots
             && self.t.iter().all(|t| t.iter().all(|p| all_reduced(p)))
             && self.v.len() == slots
-            && self.v.iter().all(|v| v.len() == ROWS && v.iter().all(|x| (-1024..1024).contains(x)))
+            && self
+                .v
+                .iter()
+                .all(|v| v.len() == ROWS && v.iter().all(|x| (-1024..1024).contains(x)))
             && self.g.len() == setup.d + 1
             && self.w.len() == setup.d + 1
             && self.g.iter().chain(&self.w).all(|f| all_reduced(f))
@@ -483,8 +547,16 @@ pub fn opening_shape_ok(setup: &Setup, o: &Opening) -> bool {
 /// The opening is what the dealer committed to for this receiver.
 pub fn opening_committed(setup: &Setup, deal: &Deal, o: &Opening) -> bool {
     (0..setup.slots.len()).all(|b| {
-        let leaf = deal_leaf(setup, o.dealer, b, o.to, &o.shares[b * SLOT_COORDS..(b + 1) * SLOT_COORDS], &o.salts[b]);
-        o.paths[b].index == o.to as u32 && o.paths[b].verify(&deal.slot_roots[b], setup.n as u32, leaf)
+        let leaf = deal_leaf(
+            setup,
+            o.dealer,
+            b,
+            o.to,
+            &o.shares[b * SLOT_COORDS..(b + 1) * SLOT_COORDS],
+            &o.salts[b],
+        );
+        o.paths[b].index == o.to as u32
+            && o.paths[b].verify(&deal.slot_roots[b], setup.n as u32, leaf)
     })
 }
 
@@ -504,11 +576,21 @@ impl DealerPublic {
     }
 }
 
+/// One polynomial of degree at most 2f per slot, with reduced coefficients.
+pub fn fingerprint_well_formed(setup: &Setup, h: &[Vec<Fp>]) -> bool {
+    h.len() == setup.slots.len()
+        && h.iter()
+            .all(|p| p.len() == setup.d + 1 && p.iter().all(|f| all_reduced(f)))
+}
+
 /// <rho, s> + mu for one slot of an opening.
 pub fn opening_fingerprint(rho: &[u32], o: &Opening, slot: usize) -> Fp {
     let base = slot * SLOT_COORDS;
     let mu: Fp = std::array::from_fn(|a| o.shares[base + OFF_MU + a]);
-    fp_add(&fp_dot(rho, &o.shares[base + OFF_S..base + OFF_S + KN]), &mu)
+    fp_add(
+        &fp_dot(rho, &o.shares[base + OFF_S..base + OFF_S + KN]),
+        &mu,
+    )
 }
 
 /// Misbehaviour that the board proves: the signed posts involved are the
@@ -519,14 +601,24 @@ pub enum Fault {
     /// projection over the bound, or a fingerprint with the wrong constant.
     BadDeal(&'static str),
     /// Committed shares for `to` contradict the dealer's own fingerprints.
-    BadShare { to: Seat },
+    BadShare {
+        to: Seat,
+    },
     /// Complaint whose opening is not committed or is in fact correct.
-    FalseComplaint { dealer: Seat },
+    FalseComplaint {
+        dealer: Seat,
+    },
     /// Answer to a missing-share complaint that is not a correct opening.
-    BadAnswer { to: Seat },
+    BadAnswer {
+        to: Seat,
+    },
     /// Release fingerprint contradicted by a committed, on-polynomial share.
-    BadFingerprint { to: Seat },
-    FalseFpComplaint { dealer: Seat },
+    BadFingerprint {
+        to: Seat,
+    },
+    FalseFpComplaint {
+        dealer: Seat,
+    },
     MalformedFingerprint,
 }
 
@@ -570,8 +662,16 @@ impl Public {
     }
 
     pub fn after_commit(setup: &Setup, board: &Board) -> Self {
-        let seed1 = keccak(&[b"pqtr/tske/v1/seed1", &setup.id, &board.digest(Phase::Commit), &board.beacon1]);
-        Self { seed1, ..Self::default() }
+        let seed1 = keccak(&[
+            b"pqtr/tske/v1/seed1",
+            &setup.id,
+            &board.digest(Phase::Commit),
+            &board.beacon1,
+        ]);
+        Self {
+            seed1,
+            ..Self::default()
+        }
     }
 
     pub fn after_deal(&mut self, setup: &Setup, board: &Board) {
@@ -592,24 +692,40 @@ impl Public {
                 self.fault(i, Fault::BadDeal("slot roots differ from the commitment"));
                 continue;
             }
-            if deal.v.iter().any(|v| v.iter().map(|&x| (x as i64 * x as i64) as u64).sum::<u64>() > BV2) {
+            if deal
+                .v
+                .iter()
+                .any(|v| v.iter().map(|&x| (x as i64 * x as i64) as u64).sum::<u64>() > BV2)
+            {
                 self.fault(i, Fault::BadDeal("projection over the norm bound"));
                 continue;
             }
             let challenge = deal_challenge(setup, &self.seed1, i, deal);
             let (wg, ww, w0) = deal_weights(setup, i, &challenge, deal);
             if deal.w[0] != w0 {
-                self.fault(i, Fault::BadDeal("fingerprint constant differs from (t, v)"));
+                self.fault(
+                    i,
+                    Fault::BadDeal("fingerprint constant differs from (t, v)"),
+                );
                 continue;
             }
-            self.dealers.insert(i, DealerPublic { deal: deal.clone(), wg, ww });
+            self.dealers.insert(
+                i,
+                DealerPublic {
+                    deal: deal.clone(),
+                    wg,
+                    ww,
+                },
+            );
         }
     }
 
     /// The opening is committed by `dealer` and consistent with its
     /// fingerprints.
     fn opening_correct(&self, setup: &Setup, dealer: Seat, to: Seat, o: &Opening) -> bool {
-        let Some(dp) = self.dealers.get(&dealer) else { return false };
+        let Some(dp) = self.dealers.get(&dealer) else {
+            return false;
+        };
         opening_shape_ok(setup, o)
             && o.dealer == dealer
             && o.to == to
@@ -622,14 +738,20 @@ impl Public {
         let mut out = BTreeSet::new();
         for post in board.phase(Phase::Complain) {
             let j = post.from;
-            let Body::Complain { missing, bad } = &post.body else { continue };
+            let Body::Complain { missing, bad } = &post.body else {
+                continue;
+            };
             let mut seen = BTreeSet::new();
             for o in bad {
-                let Some(dp) = self.dealers.get(&o.dealer) else { continue };
+                let Some(dp) = self.dealers.get(&o.dealer) else {
+                    continue;
+                };
                 if !seen.insert(o.dealer) {
                     continue;
                 }
-                let committed = opening_shape_ok(setup, o) && o.to == j && opening_committed(setup, &dp.deal, o);
+                let committed = opening_shape_ok(setup, o)
+                    && o.to == j
+                    && opening_committed(setup, &dp.deal, o);
                 if committed && !(dp.degree_ok(setup, o) && dp.value_ok(setup, o)) {
                     self.fault(o.dealer, Fault::BadShare { to: j });
                     out.insert(o.dealer);
@@ -660,13 +782,20 @@ impl Public {
                 }
             }
         }
-        self.qualified = self.dealers.keys().copied().filter(|i| !out.contains(i)).collect();
+        self.qualified = self
+            .dealers
+            .keys()
+            .copied()
+            .filter(|i| !out.contains(i))
+            .collect();
         self.overrides.retain(|(i, _), _| !out.contains(i));
         self.t = (0..setup.slots.len())
             .map(|b| {
                 self.qualified
                     .iter()
-                    .fold([[0; N]; crate::params::K], |acc, i| vec_add(&acc, &self.dealers[i].deal.t[b]))
+                    .fold([[0; N]; crate::params::K], |acc, i| {
+                        vec_add(&acc, &self.dealers[i].deal.t[b])
+                    })
             })
             .collect();
     }
@@ -685,33 +814,44 @@ impl Public {
             &board.beacon2,
         ]);
         self.rho2 = (0..setup.slots.len())
-            .map(|b| Xof::new(&[b"pqtr/tske/v1/rho2", &self.seed2, &(b as u32).to_le_bytes()]).fq_vec(FP * KN))
+            .map(|b| {
+                Xof::new(&[b"pqtr/tske/v1/rho2", &self.seed2, &(b as u32).to_le_bytes()])
+                    .fq_vec(FP * KN)
+            })
             .collect();
     }
 
-    fn fingerprint_of<'a>(&self, setup: &Setup, board: &'a Board, dealer: Seat) -> Option<&'a Vec<Vec<Fp>>> {
+    fn fingerprint_of<'a>(
+        &self,
+        setup: &Setup,
+        board: &'a Board,
+        dealer: Seat,
+    ) -> Option<&'a Vec<Vec<Fp>>> {
         match board.get(Phase::Fingerprint, dealer) {
-            Some(Body::Fingerprint { h })
-                if h.len() == setup.slots.len()
-                    && h.iter().all(|p| p.len() == setup.d + 1 && p.iter().all(|f| all_reduced(f))) =>
-            {
-                Some(h)
-            }
+            Some(Body::Fingerprint { h }) if fingerprint_well_formed(setup, h) => Some(h),
             _ => None,
         }
     }
 
     /// The opening is committed and on the dealer's sharing, and some slot's
     /// fingerprint polynomial disagrees with it.
-    fn contradicts(&self, setup: &Setup, h: &[Vec<Fp>], dealer: Seat, to: Seat, o: &Opening) -> bool {
+    fn contradicts(
+        &self,
+        setup: &Setup,
+        h: &[Vec<Fp>],
+        dealer: Seat,
+        to: Seat,
+        o: &Opening,
+    ) -> bool {
         let dp = &self.dealers[&dealer];
         opening_shape_ok(setup, o)
             && o.dealer == dealer
             && o.to == to
             && opening_committed(setup, &dp.deal, o)
             && dp.degree_ok(setup, o)
-            && (0..setup.slots.len())
-                .any(|b| fp_poly_eval(&h[b], point(setup, to)) != opening_fingerprint(&self.rho2[b], o, b))
+            && (0..setup.slots.len()).any(|b| {
+                fp_poly_eval(&h[b], point(setup, to)) != opening_fingerprint(&self.rho2[b], o, b)
+            })
     }
 
     pub fn after_fp_complain(&mut self, setup: &Setup, board: &Board) {
@@ -729,13 +869,17 @@ impl Public {
         }
         for post in board.phase(Phase::FpComplain) {
             let j = post.from;
-            let Body::FpComplain { bad } = &post.body else { continue };
+            let Body::FpComplain { bad } = &post.body else {
+                continue;
+            };
             let mut seen = BTreeSet::new();
             for o in bad {
                 if !self.qualified.contains(&o.dealer) || !seen.insert(o.dealer) {
                     continue;
                 }
-                let Some(h) = self.fingerprint_of(setup, board, o.dealer) else { continue };
+                let Some(h) = self.fingerprint_of(setup, board, o.dealer) else {
+                    continue;
+                };
                 if self.contradicts(setup, h, o.dealer, j, o) {
                     self.fault(o.dealer, Fault::BadFingerprint { to: j });
                     self.rebuild.insert(o.dealer);
@@ -754,7 +898,9 @@ impl Public {
         let mut psi = vec![vec![[0u32; FP]; setup.d + 1]; slots];
         for &i in &self.qualified {
             if !self.rebuild.contains(&i) {
-                let h = self.fingerprint_of(setup, board, i).expect("checked in after_fp_complain");
+                let h = self
+                    .fingerprint_of(setup, board, i)
+                    .expect("checked in after_fp_complain");
                 for b in 0..slots {
                     fp_poly_add(&mut psi[b], &h[b]);
                 }
@@ -770,7 +916,10 @@ impl Public {
             });
             for (from, openings) in revealed {
                 for o in openings.iter().filter(|o| o.dealer == i && o.to == from) {
-                    if opening_shape_ok(setup, o) && opening_committed(setup, &dp.deal, o) && dp.degree_ok(setup, o) {
+                    if opening_shape_ok(setup, o)
+                        && opening_committed(setup, &dp.deal, o)
+                        && dp.degree_ok(setup, o)
+                    {
                         found.entry(from).or_insert(o);
                     }
                 }
@@ -784,7 +933,10 @@ impl Public {
             let chosen: Vec<(&Seat, &&Opening)> = found.iter().take(setup.d + 1).collect();
             let xs: Vec<u32> = chosen.iter().map(|(j, _)| point(setup, **j)).collect();
             for b in 0..slots {
-                let ys: Vec<Fp> = chosen.iter().map(|(_, o)| opening_fingerprint(&self.rho2[b], o, b)).collect();
+                let ys: Vec<Fp> = chosen
+                    .iter()
+                    .map(|(_, o)| opening_fingerprint(&self.rho2[b], o, b))
+                    .collect();
                 fp_poly_add(&mut psi[b], &fp_interpolate(&xs, &ys));
             }
         }
