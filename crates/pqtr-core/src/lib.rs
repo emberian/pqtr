@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 pub mod body;
 pub mod merkle;
+pub mod sig;
 
 use sha3::{
     Digest, Keccak256, Sha3_256, Shake256,

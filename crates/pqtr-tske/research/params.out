@@ -1,0 +1,38 @@
+== sanity: Kyber-768 (published primal Core-SVP block size about 625) ==
+usvp beta = 624 bits classical/quantum = 182 / 165
+
+== shortness proof (random projection, ENP24 Lemma 2 constants) ==
+log2 Pr[Bin(256,1/2) < 26] = -141.3
+m = 2048, sigma_d = 1.00, sigma_y = 32.0, E||v||^2 = 524288
+accept bound B_v = 793.2 (B_v^2 = 629146)
+proven bound beta_d = 2 B_v / sqrt(26) = 311.1; honest norm 45.3; slack gamma = 6.87
+honest dealer resample probability about Q(2.26) = 0.012
+ENP24 Lemma 2 stated range needs q >= 41*m*beta_d = 26123581 (2^24.6); see report for the gap
+hint leakage: s1(R^T R) about 1876; isotropic width factor (1 + s1/lam^2)^-1/2 = 0.594
+volume heuristic: 256 of 2048 directions shrink by sqrt(0.500); geometric-mean width factor 0.9576
+
+== inflation bound and modulus ==
+tau(2^-128) = 13.78
+n=16 all deal (f=5)          B_x =     1736   q >    102058 (2^16.64)
+n=100 all deal (f=33)        B_x =    10711   q >    629821 (2^19.26)
+committee of 34, 33 bad      B_x =    10321   q >    606877 (2^19.21)
+n=2000 all deal (f=666)      B_x =   209185   q >  12300066 (2^23.55)
+committee of 81, 80 bad      B_x =    24943   q >   1466669 (2^20.48)
+chosen q = 638977 (2^19.285), q-1 = 2^14 * 39
+noise capacity of q: B_x <= 10867; corrupt dealers supported with 1 honest: 34, with 67 honest: 33
+
+== Core-SVP (hand formula) for the chosen q ==
+k=4: ciphertext side beta=500 (146/132); key side one honest dealer beta=500 (146/132); with hint (volume heuristic) beta=496; with hint (isotropic bound) beta=454 (133/120)
+     share = 2560 B, ciphertext KEM part = 2720 B (u at 20 bits, v at 5 bits)
+k=5: ciphertext side beta=662 (193/175); key side one honest dealer beta=662 (193/175); with hint (volume heuristic) beta=657; with hint (isotropic bound) beta=603 (176/160)
+     share = 3200 B, ciphertext KEM part = 3360 B (u at 20 bits, v at 5 bits)
+
+== KeyValid uniqueness: expected number of (ds, de) of norm <= 2 B_x with A ds + de = 0 ==
+log2(count) about 2638 (positive: KeyValid alone does not make the key unique)
+Gaussian heuristic of the q-ary lattice: 8753; a second key needs a vector of norm <= 21423 = 2.45 GH
+
+== dealer sampling ==
+n=100 f=33 committee=34: Pr[no honest dealer] = 2^-inf
+n=2000 f=666 committee=34: Pr[no honest dealer] = 2^-54.8
+n=2000 f=666 committee=81: Pr[no honest dealer] = 2^-133.4
+sign trick: tau*sqrt(c) beats c only when c > tau^2; tau(2^-40 one-shot) = 7.5 -> c > 57; tau(2^-128) = 13.4 -> c > 179

@@ -9,3 +9,4 @@ chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["
 zeroize = "1.9"
 sha3 = { version = "0.10.9", features = ["zeroize"] }
 subtle = "2.6"
+fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-65"] }

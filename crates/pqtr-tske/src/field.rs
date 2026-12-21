@@ -1,0 +1,186 @@
+//! Arithmetic in Z_q, the fingerprint space Z_q^8, and the hash-to-stream helper.
+use crate::params::{FP, Q};
+use sha3::{
+    Shake256,
+    digest::{ExtendableOutput, Update, XofReader},
+};
+use std::sync::LazyLock;
+
+#[inline]
+pub fn add(a: u32, b: u32) -> u32 {
+    let s = a + b;
+    if s >= Q { s - Q } else { s }
+}
+
+#[inline]
+pub fn sub(a: u32, b: u32) -> u32 {
+    if a >= b { a - b } else { a + Q - b }
+}
+
+#[inline]
+pub fn neg(a: u32) -> u32 {
+    if a == 0 { 0 } else { Q - a }
+}
+
+#[inline]
+pub fn mul(a: u32, b: u32) -> u32 {
+    ((a as u64 * b as u64) % Q as u64) as u32
+}
+
+pub fn pow(mut b: u32, mut e: u64) -> u32 {
+    let mut r = 1;
+    while e > 0 {
+        if e & 1 == 1 {
+            r = mul(r, b);
+        }
+        b = mul(b, b);
+        e >>= 1;
+    }
+    r
+}
+
+pub fn inv(a: u32) -> u32 {
+    pow(a, Q as u64 - 2)
+}
+
+/// Representative in (-q/2, q/2].
+#[inline]
+pub fn center(a: u32) -> i32 {
+    if a > Q / 2 { a as i32 - Q as i32 } else { a as i32 }
+}
+
+#[inline]
+pub fn from_i64(x: i64) -> u32 {
+    x.rem_euclid(Q as i64) as u32
+}
+
+/// A generator of Z_q^*. q - 1 = 2^14 * 3 * 13.
+static GENERATOR: LazyLock<u32> = LazyLock::new(|| {
+    (2..Q)
+        .find(|&g| [2u64, 3, 13].iter().all(|p| pow(g, (Q as u64 - 1) / p) != 1))
+        .unwrap()
+});
+
+/// A primitive root of unity of the given order, which must divide q - 1.
+pub fn root_of_unity(order: u64) -> u32 {
+    assert!((Q as u64 - 1).is_multiple_of(order));
+    pow(*GENERATOR, (Q as u64 - 1) / order)
+}
+
+pub type Fp = [u32; FP];
+
+#[inline]
+pub fn fp_add(a: &Fp, b: &Fp) -> Fp {
+    std::array::from_fn(|i| add(a[i], b[i]))
+}
+
+#[inline]
+pub fn fp_sub(a: &Fp, b: &Fp) -> Fp {
+    std::array::from_fn(|i| sub(a[i], b[i]))
+}
+
+#[inline]
+pub fn fp_scale(a: &Fp, c: u32) -> Fp {
+    std::array::from_fn(|i| mul(a[i], c))
+}
+
+/// sum_c weights[a][c] * values[c] for each of the FP functionals.
+/// `weights` is FP rows of `values.len()` entries, row-major.
+pub fn fp_dot(weights: &[u32], values: &[u32]) -> Fp {
+    let m = values.len();
+    debug_assert_eq!(weights.len(), FP * m);
+    std::array::from_fn(|a| {
+        let row = &weights[a * m..(a + 1) * m];
+        let mut acc = 0u64;
+        for (chunk_w, chunk_v) in row.chunks(1 << 20).zip(values.chunks(1 << 20)) {
+            let mut part = 0u64;
+            for (w, v) in chunk_w.iter().zip(chunk_v) {
+                part += *w as u64 * *v as u64;
+            }
+            acc = (acc + part % Q as u64) % Q as u64;
+        }
+        acc as u32
+    })
+}
+
+/// SHAKE256 over length-prefixed parts, read as a stream.
+pub struct Xof(sha3::Shake256Reader);
+
+impl Xof {
+    pub fn new(parts: &[&[u8]]) -> Self {
+        let mut h = Shake256::default();
+        for p in parts {
+            h.update(&(p.len() as u64).to_le_bytes());
+            h.update(p);
+        }
+        Self(h.finalize_xof())
+    }
+
+    pub fn fill(&mut self, out: &mut [u8]) {
+        self.0.read(out);
+    }
+
+    pub fn bytes<const M: usize>(&mut self) -> [u8; M] {
+        let mut out = [0; M];
+        self.0.read(&mut out);
+        out
+    }
+
+    /// Uniform in Z_q by rejection from 20 bits.
+    pub fn fq(&mut self) -> u32 {
+        loop {
+            let c: [u8; 3] = self.bytes();
+            let x = (c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16) & 0xF_FFFF;
+            if x < Q {
+                return x;
+            }
+        }
+    }
+
+    pub fn fq_vec(&mut self, len: usize) -> Vec<u32> {
+        let mut out = Vec::with_capacity(len);
+        let mut buf = [0u8; 3 * 512];
+        while out.len() < len {
+            self.0.read(&mut buf);
+            for c in buf.chunks_exact(3) {
+                let x = (c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16) & 0xF_FFFF;
+                if x < Q && out.len() < len {
+                    out.push(x);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn fp(&mut self) -> Fp {
+        std::array::from_fn(|_| self.fq())
+    }
+
+    /// Uniform in [0, bound) by rejection.
+    pub fn below(&mut self, bound: u64) -> u64 {
+        assert!(bound > 0);
+        let zone = u64::MAX - u64::MAX % bound;
+        loop {
+            let x = u64::from_le_bytes(self.bytes());
+            if x < zone {
+                return x % bound;
+            }
+        }
+    }
+
+    /// Centered binomial with parameter eta: the difference of two sums of
+    /// eta fair bits. eta must be a multiple of 4.
+    pub fn cbd(&mut self, eta: usize) -> i32 {
+        debug_assert!(eta.is_multiple_of(4) || eta == 2);
+        if eta == 2 {
+            let b: [u8; 1] = self.bytes();
+            let b = b[0];
+            return ((b & 1) + ((b >> 1) & 1)) as i32 - (((b >> 2) & 1) + ((b >> 3) & 1)) as i32;
+        }
+        let mut buf = vec![0u8; eta / 4];
+        self.0.read(&mut buf);
+        let (a, b) = buf.split_at(eta / 8);
+        let ones = |s: &[u8]| s.iter().map(|x| x.count_ones() as i32).sum::<i32>();
+        ones(a) - ones(b)
+    }
+}
