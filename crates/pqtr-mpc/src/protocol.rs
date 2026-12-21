@@ -126,30 +126,52 @@ pub struct Post {
 }
 
 /// The public broadcast channel (the BFT chain). Every party sees the same ordered posts; a post's
-/// author is authenticated by the chain. For each `(round, author)` only the first non-relay post counts.
+/// author is authenticated by the chain. For each `(round, author)` only the first non-relay post
+/// counts, and only if every field element in it is canonical.
+///
+/// [`Chain::get`] and [`Chain::relay`] are the only readers of posts. The parties during a session
+/// and the dispute resolver afterwards both go through them, so they read the same thing.
 #[derive(Clone, Debug, Default)]
 pub struct Chain {
     pub posts: Vec<Post>,
 }
 
 impl Chain {
+    /// `from`'s post of `round`: its first non-relay post made in that round. A post that carries a
+    /// value outside `[0, q)` is malformed and counts as no post.
     pub fn get(&self, round: Round, from: Pid) -> Option<&PostBody> {
         self.posts
             .iter()
             .find(|p| p.round == round && p.from == from && !matches!(p.body, PostBody::Relay(_)))
             .map(|p| &p.body)
+            .filter(|body| match body {
+                PostBody::Fields(v) => canonical(v),
+                PostBody::Check { values, .. } => values.iter().all(|e| canonical(&e.0)),
+                _ => true,
+            })
     }
 
-    fn relay(&self, session: &Hash, round: Round, from: Pid, to: Pid) -> Option<&Msg> {
+    /// The message `from` sent to `to` in `round` over the chain (a disputed pair's link): the first
+    /// relay post that `from` made **in that round** and that is readable (this session, canonical
+    /// body, valid signature). Anything else `from` posts as a relay is ignored: a relay with a bad
+    /// signature, of another session, or posted after the round in which the recipient needed it.
+    pub fn relay(&self, plan: &Plan, pki: &Pki, round: Round, from: Pid, to: Pid) -> Option<&Msg> {
         self.posts.iter().find_map(|p| match &p.body {
-            PostBody::Relay(m)
-                if p.from == from && m.from == from && m.to == to && m.round == round && &m.session == session =>
-            {
-                Some(m)
-            }
+            PostBody::Relay(m) if p.round == round && p.from == from && m.round == round && m.from == from && m.to == to && readable(plan, pki, m) => Some(m),
             _ => None,
         })
     }
+}
+
+/// Are all values field elements in canonical form?
+fn canonical(v: &[F]) -> bool {
+    v.iter().all(|x| x.0 < Q)
+}
+
+/// A point-to-point message a party may act on, and the only kind the dispute resolver considers:
+/// of this session, with a canonical body and a valid signature of its sender.
+fn readable(plan: &Plan, pki: &Pki, m: &Msg) -> bool {
+    m.session == plan.session && canonical(&m.body) && pki.verify(m)
 }
 
 /// Signing keys of all participants. Honest keys never leave the engine; an adversary can sign only
@@ -747,22 +769,22 @@ pub fn public_view(plan: &Plan, chain: &Chain) -> Option<PublicView> {
     public_coin(plan, chain).ok().map(|c| derive_view(plan, chain, c))
 }
 
-/// `p`'s received point-to-point bodies of `round` (first per sender, relays included).
-pub fn inbox_map(plan: &Plan, chain: &Chain, msgs: &[Msg], p: Pid, round: Round) -> BTreeMap<Pid, Vec<F>> {
+/// The point-to-point bodies `p` acts on in `round`, one per sender: on a direct link the first
+/// readable message among `msgs` (what `p` received), on a relayed link [`Chain::relay`]. Unreadable
+/// messages are ignored, so the sender counts as silent. [`resolve_dispute`] rebuilds a party's inbox
+/// by the same two rules from the party's presented inbox and the chain.
+pub fn inbox_map(plan: &Plan, pki: &Pki, chain: &Chain, msgs: &[Msg], p: Pid, round: Round) -> BTreeMap<Pid, Vec<F>> {
     let mut map = BTreeMap::new();
     for m in msgs {
-        if m.round == round && m.to == p && !plan.relayed(m.from, p) {
+        if m.round == round && m.to == p && !plan.relayed(m.from, p) && readable(plan, pki, m) {
             map.entry(m.from).or_insert_with(|| m.body.clone());
         }
     }
-    for post in &chain.posts {
-        if let PostBody::Relay(m) = &post.body
-            && post.from == m.from
-            && m.to == p
-            && m.round == round
-            && plan.relayed(m.from, p)
+    for from in plan.participants() {
+        if plan.relayed(from, p)
+            && let Some(m) = chain.relay(plan, pki, round, from, p)
         {
-            map.entry(m.from).or_insert_with(|| m.body.clone());
+            map.insert(from, m.body.clone());
         }
     }
     map
@@ -957,7 +979,7 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
             }
         }
     }
-    let valid = |m: &Msg| m.session == plan.session && rounds.contains(&m.round) && pki.verify(m);
+    let valid = |m: &Msg| rounds.contains(&m.round) && readable(plan, pki, m);
     let mut sent: BTreeMap<(Round, Pid, Pid), &Vec<F>> = BTreeMap::new();
     let mut recv: BTreeMap<(Round, Pid, Pid), &Vec<F>> = BTreeMap::new();
     for (&p, d) in &reveals {
@@ -1007,8 +1029,7 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
         for &round in rounds {
             for from in plan.participants() {
                 if plan.relayed(from, p)
-                    && let Some(m) = chain.relay(&plan.session, round, from, p)
-                    && pki.verify(m)
+                    && let Some(m) = chain.relay(plan, pki, round, from, p)
                 {
                     inbox.entry(round).or_default().insert(from, m.body.clone());
                 }
@@ -1017,8 +1038,8 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
         let (exp_p2p, exp_posts) = replay(plan, p, d.seed, &inbox, chain, coin);
         for ((round, to), body) in &exp_p2p {
             if plan.relayed(p, *to) {
-                match chain.relay(&plan.session, *round, p, *to) {
-                    Some(m) if pki.verify(m) && &m.body == body => {}
+                match chain.relay(plan, pki, *round, p, *to) {
+                    Some(m) if &m.body == body => {}
                     _ => {
                         res.blamed.insert(p);
                     }
@@ -1067,6 +1088,11 @@ pub struct AdvCtx<'a> {
 }
 
 impl AdvCtx<'_> {
+    /// The point-to-point bodies `party` acts on in `round`, as its honest program reads them.
+    pub fn inbox(&self, party: Pid, round: Round) -> BTreeMap<Pid, Vec<F>> {
+        inbox_map(self.plan, self.pki, self.chain, self.inboxes.get(&party).map_or(&[][..], |v| &v[..]), party, round)
+    }
+
     /// Sign an arbitrary message as a corrupt party (`None` for honest senders).
     pub fn sign(&self, round: Round, from: Pid, to: Pid, body: Vec<F>) -> Option<Msg> {
         self.corrupt
@@ -1260,7 +1286,7 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
     };
 
     let inbox_of = |p: Pid, round: Round, inboxes: &BTreeMap<Pid, Vec<Msg>>, chain: &Chain| -> BTreeMap<Pid, Vec<F>> {
-        inbox_map(plan, chain, inboxes.get(&p).map_or(&[][..], |v| &v[..]), p, round)
+        inbox_map(plan, pki, chain, inboxes.get(&p).map_or(&[][..], |v| &v[..]), p, round)
     };
 
     // Deal.

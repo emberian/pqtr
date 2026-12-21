@@ -950,29 +950,194 @@ fn pairwise_mask_deviations_are_blamed_on_the_deviator() {
     }
 }
 
+/// Relay posts under attack (found by modelling `resolve_dispute` in Isabelle: lemma
+/// `unverified_relay_blames_honest`). Attempt 1 makes the link between corrupt 3 and honest 0 a
+/// disputed pair, so attempt 2 carries it on the chain. There, 3 posts its deal to 0 as a relay
+/// that every reader must ignore, in one of three ways, and forces a dispute:
+/// 0. the signature is invalid;
+/// 1. the relay is valid but posted one round late, after 0 has processed its deals;
+/// 2. the relay is a validly signed message of the previous session.
+/// The recipient and the dispute resolver must read the same inbox. If they do not, the honest
+/// recipient's posts differ from its replay and it is blamed.
+#[test]
+fn regression_unreadable_relay_never_blames_honest_recipient() {
+    use crate::protocol::Msg;
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    for variant in 0..3 {
+        let mut withheld: Option<Msg> = None;
+        let mut late: Option<Msg> = None;
+        let mut adv = adversary(&[3], |ctx, me, mut out| {
+            let relayed = ctx.plan.relayed(0, me);
+            match ctx.round {
+                Round::Deal => {
+                    let i = out.p2p.iter().position(|(to, _)| *to == 0).unwrap();
+                    let (_, body) = out.p2p.remove(i);
+                    let signed = ctx.sign(Round::Deal, me, 0, body).unwrap();
+                    if !relayed {
+                        withheld = Some(signed);
+                    } else {
+                        match variant {
+                            0 => out.post = Some(PostBody::Relay(Msg { sig: [0u8; 32], ..signed })),
+                            1 => late = Some(signed),
+                            _ => out.post = Some(PostBody::Relay(withheld.clone().unwrap())),
+                        }
+                    }
+                }
+                Round::Square if relayed => {
+                    if let Some(m) = late.take() {
+                        out.post = Some(PostBody::Relay(m));
+                    }
+                }
+                Round::Check if relayed => {
+                    if let Some(PostBody::Check { complaint, .. }) = out.post.as_mut() {
+                        *complaint = true;
+                    }
+                }
+                Round::Dispute if !relayed => {
+                    if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
+                        d.outbox.push(withheld.clone().unwrap());
+                    }
+                }
+                _ => {}
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+        let report = &out.report;
+        assert_eq!(report.attempts[0].dispute.pairs, BTreeSet::from([(0, 3)]), "variant {variant}");
+        for (i, a) in report.attempts.iter().enumerate() {
+            assert!(a.dispute.blamed.is_subset(&corrupt), "variant {variant}, attempt {i}: honest party blamed: {:?}", a.dispute.blamed);
+        }
+        assert_blame_sound(report, &corrupt);
+        assert_eq!(report.attempts[1].dispute.blamed, corrupt, "variant {variant}: the sender of the unreadable relay is blamed");
+        assert_eq!(report.attempts.len(), 3, "variant {variant}");
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    }
+}
+
+/// Messages a party could not have acted on are ignored in a dispute. Corrupt 3 forces a first
+/// dispute and is excluded; corrupt 4 forces a second one and presents, ahead of the real deal it
+/// got from honest 0, either
+/// 0. a copy with a changed body under the old signature, or
+/// 1. the validly signed deal 0 sent it in the previous session.
+/// If the resolver took either as what 0 sent, 0's replay would contradict it and 0 would be blamed.
+#[test]
+fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
+    use crate::protocol::Msg;
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize, 4]);
+    for variant in 0..2 {
+        let mut previous: Option<Msg> = None;
+        let mut adv = adversary(&[3, 4], |ctx, me, mut out| {
+            let first_session = ctx.plan.committees[0].members.contains(&3);
+            let deal_from_0 = || ctx.inboxes[&4].iter().find(|m| m.from == 0 && m.round == Round::Deal).cloned().unwrap();
+            match ctx.round {
+                Round::Check if (me == 3) == first_session => {
+                    if let Some(PostBody::Check { complaint, .. }) = out.post.as_mut() {
+                        *complaint = true;
+                    }
+                    if first_session {
+                        previous = Some(deal_from_0());
+                    }
+                }
+                Round::Dispute if me == 4 && !first_session => {
+                    let Some(PostBody::Dispute(d)) = out.post.as_mut() else { panic!() };
+                    let planted = if variant == 0 {
+                        let mut forged = deal_from_0();
+                        forged.body[0] = forged.body[0] + F(1);
+                        forged
+                    } else {
+                        previous.clone().unwrap()
+                    };
+                    d.inbox.insert(0, planted);
+                }
+                _ => {}
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+        let report = &out.report;
+        for (i, a) in report.attempts.iter().enumerate() {
+            assert!(a.dispute.blamed.is_subset(&corrupt), "variant {variant}, attempt {i}: honest party blamed: {:?}", a.dispute.blamed);
+        }
+        assert_blame_sound(report, &corrupt);
+        assert_eq!(report.attempts.len(), 3, "variant {variant}");
+        assert_eq!(report.attempts[0].dispute.blamed, BTreeSet::from([3]), "variant {variant}");
+        assert_eq!(report.attempts[1].dispute.blamed, BTreeSet::from([4]), "variant {variant}");
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    }
+}
+
+/// Field elements outside `[0, q)` are not field elements. A corrupt basis member sends its square
+/// shares, or a corrupt collector posts its squares, with `q` added to every value (the same
+/// residues). Honest parties must ignore such input, never compute on it, and never post a
+/// non-canonical value themselves; the deviator is blamed.
+#[test]
+fn regression_non_canonical_field_elements_are_rejected() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    for variant in 0..2 {
+        let mut attacked = false;
+        let mut honest_non_canonical = Vec::new();
+        let mut adv = adversary(&[3], |ctx, _me, mut out| {
+            if !attacked && variant == 0 && ctx.round == Round::Square {
+                for (_, body) in out.p2p.iter_mut() {
+                    body.iter_mut().for_each(|v| v.0 += Q);
+                }
+                attacked = true;
+            }
+            if !attacked && variant == 1 && ctx.round == Round::Announce {
+                let Some(PostBody::Fields(ys)) = out.post.as_mut() else { panic!() };
+                ys.iter_mut().for_each(|v| v.0 += Q);
+                attacked = true;
+            }
+            if matches!(ctx.round, Round::Check | Round::Open | Round::Dispute) {
+                for post in &ctx.chain.posts {
+                    let bad = match &post.body {
+                        PostBody::Fields(v) => v.iter().any(|x| x.0 >= Q),
+                        PostBody::Check { values, .. } => values.iter().any(|e| e.0.iter().any(|x| x.0 >= Q)),
+                        _ => false,
+                    };
+                    if bad && post.from != 3 {
+                        honest_non_canonical.push((post.round, post.from));
+                    }
+                }
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+        assert!(attacked);
+        assert!(honest_non_canonical.is_empty(), "variant {variant}: honest posts with values >= q: {honest_non_canonical:?}");
+        assert_blame_sound(&out.report, &corrupt);
+        assert_eq!(out.report.attempts.len(), 2, "variant {variant}");
+        assert_eq!(out.report.attempts[0].dispute.blamed, corrupt, "variant {variant}");
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    }
+}
+
 /// A corrupt recipient consistently behaves as if an honest dealer's message never arrived (it
 /// reruns its own program without that message in every later round and in its dispute reveal).
 /// Nobody can tell which of the two lies: the link becomes a disputed pair, neither is slashed, and
 /// the next attempt relays the pair's traffic over the chain and succeeds.
 #[test]
 fn hidden_message_creates_disputed_pair_not_blame() {
-    use crate::protocol::{Party, inbox_map, public_view};
+    use crate::protocol::{Party, public_view};
     let p = Params::new(7).unwrap();
     let corrupt = BTreeSet::from([3usize]);
     let mut adv = adversary(&[3], |ctx, me, mut out| {
         if ctx.plan.relayed(0, me) {
             return out; // after the dispute: behave honestly
         }
-        let msgs: Vec<_> = ctx.inboxes.get(&me).cloned().unwrap_or_default();
-        let mut deals = inbox_map(ctx.plan, ctx.chain, &msgs, me, Round::Deal);
+        let mut deals = ctx.inbox(me, Round::Deal);
         deals.remove(&0);
         let mut party = Party::new(ctx.plan, me, ctx.corrupt_seeds[&me]);
         party.receive_deals(&deals);
         match ctx.round {
             Round::Square => out.p2p = party.squares(),
-            Round::Announce => out.post = party.announce(&inbox_map(ctx.plan, ctx.chain, &msgs, me, Round::Square)),
+            Round::Announce => out.post = party.announce(&ctx.inbox(me, Round::Square)),
             Round::Check => {
-                let _ = party.announce(&inbox_map(ctx.plan, ctx.chain, &msgs, me, Round::Square));
+                let _ = party.announce(&ctx.inbox(me, Round::Square));
                 out.post = Some(party.check(&public_view(ctx.plan, ctx.chain).unwrap()));
             }
             Round::Dispute => {
