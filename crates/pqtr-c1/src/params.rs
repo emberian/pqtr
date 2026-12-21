@@ -36,8 +36,9 @@ pub struct C1Params {
     pub nu_v: u32,
     /// `log2` of the number of releases one master key is budgeted for.
     pub log2_releases: u32,
-    /// Slack (accepted norm over honest norm) that the decryption-noise budget assumes for a
-    /// malicious dealer (params.md §1 item 6).
+    /// Slack (accepted norm over honest norm) of a malicious dealer that the decryption-noise
+    /// budget covers (params.md §1 item 6). 20.6 is what the V3S check proves at 384 rows and
+    /// 2^-192 per challenge (`v3s::proven_slack`).
     pub gamma_dec: f64,
     /// Slack used for the `KeyValid` norm bound. It is the largest secret a V3S proof can hide
     /// under the scaled large-norm lemma (IMPLEMENTATION_NOTES §V3S), so no dealing that passes
@@ -46,7 +47,9 @@ pub struct C1Params {
 }
 
 impl C1Params {
-    /// params.md §3. `q = 2^61 - 139263`.
+    /// The profile of params.md §3 with the release budget lowered from 2^40 to 2^36, so that
+    /// the decryption-noise budget holds at the slack the V3S proof actually gives
+    /// (IMPLEMENTATION_NOTES §2.2). `q = 2^61 - 139263`. Sizes are those of params.md §4.
     pub const P_R4096: Self = Self {
         name: "P-R4096",
         d: 4096,
@@ -54,18 +57,28 @@ impl C1Params {
         q_bits: 61,
         beta_bits: 49,
         sigma_s_deal: 6.324_555_320_336_759, // 4 * sqrt(2.5)
-        sigma_p_deal: 568_973_516_166.0,     // 2^39.05
-        sigma_p_prime_deal: 6_790_924_710.0, // 2^32 * sqrt(2.5)
+        sigma_p_deal: 142_396_757_250.0,     // 2^37.05
+        sigma_p_prime_deal: 6_790_939_566.0, // 2^32 * sqrt(2.5)
         sigma_r: 1.0,
         nu_u1: 33,
         nu_u2: 5,
         nu_v: 56,
-        log2_releases: 40,
-        gamma_dec: 8.0,
+        log2_releases: 36,
+        gamma_dec: 20.6,
         gamma_key: 23.0,
     };
 
-    /// Derived for `n = 2000, f = 666` (IMPLEMENTATION_NOTES §n2000). `q = 2^62 - 65535`.
+    /// params.md §3 exactly as written (release budget 2^40, slack budget 8). Kept to measure
+    /// its margin; not used by the protocol tests.
+    pub const P_R4096_SPEC_Q40: Self = Self {
+        name: "P-R4096-spec-Q40",
+        sigma_p_deal: 568_979_464_215.0, // 2^39.05
+        log2_releases: 40,
+        gamma_dec: 8.0,
+        ..Self::P_R4096
+    };
+
+    /// Derived for `n = 2000, f = 666` (IMPLEMENTATION_NOTES §5). `q = 2^62 - 65535`.
     pub const P_R4096_N2000: Self = Self {
         name: "P-R4096-N2000",
         d: 4096,
@@ -73,14 +86,14 @@ impl C1Params {
         q_bits: 62,
         beta_bits: 50,
         sigma_s_deal: 6.324_555_320_336_759,
-        sigma_p_deal: 70_436_541_487.0,      // 2^36.04
-        sigma_p_prime_deal: 9_603_817_814.0, // 2^32.5 * sqrt(2.5)
+        sigma_p_deal: 19_934_814_683.0,      // 2^34.22
+        sigma_p_prime_deal: 9_603_838_836.0, // 2^32.5 * sqrt(2.5)
         sigma_r: 1.0,
         nu_u1: 33,
         nu_u2: 2,
         nu_v: 57,
-        log2_releases: 34,
-        gamma_dec: 8.0,
+        log2_releases: 30,
+        gamma_dec: 20.6,
         gamma_key: 23.0,
     };
 

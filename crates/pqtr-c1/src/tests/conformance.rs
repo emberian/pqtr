@@ -148,6 +148,15 @@ fn c1v2_slot_bound_release_is_one_message_after_decision() {
     // Consensus; after each decision the only release message is ζ.
     sim.record_events = true;
     sim.start_consensus(1, 2);
+    // Height 1 only. w for height 2 is already certified, but ζ(2) must wait for the decision
+    // of height 2: a retransmitted ω for height 2 arriving now triggers nothing.
+    sim.deliver_where(|m| is_consensus(&m.msg) && height_of(&m.msg) == Some(1));
+    for i in 0..setup.n {
+        assert!(sim.validators[i].has_decided(1) && !sim.validators[i].has_decided(2));
+        let again = sim.validators[(i + 1) % setup.n].heights[&2].my_pre.clone().unwrap();
+        sim.deliver_direct((i + 1) % setup.n, i, &crate::validator::NetMsg::Pre(again));
+        assert_eq!(sent_rel(&sim.validators[i], 2), 0, "ζ(2) before the decision of height 2");
+    }
     sim.run(1_000_000);
     let after: Vec<&'static str> = sim
         .events

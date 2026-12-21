@@ -420,7 +420,7 @@ fn grind(rows: usize, ratio: f64, tries: usize) -> Option<usize> {
 
 /// tests.md R-10, mutation: with 64 rows a dealer grinds a secret 1.4 times above the typical
 /// acceptance threshold past the check in a few thousand tries; with 384 rows the same budget
-/// finds nothing (the chance per try is about 2^-65).
+/// finds nothing (the chance per try is about 2^-50 in the chi-square model).
 #[test]
 fn c1v2_v3s_64_rows_is_grindable() {
     let budget = 6000;

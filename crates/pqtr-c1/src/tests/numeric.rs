@@ -170,59 +170,76 @@ fn decryption_noise(ring: &RingCtx, mpk: &ibe::Mpk, key: &IdentityKey, id: &[u8]
     (max, (sum_sq / (per * threads * KEM_MSG_BITS) as f64).sqrt())
 }
 
-/// tests.md R-13. `C1_NOISE_ENC_LOG2` sets the number of encryptions (default 2^12; the report
-/// records a 2^16 run).
+/// Noise of one profile with `f = 33` committee members at slack `gamma`. Returns the margin in
+/// bits of the split bound (Gaussian-like part at the 2^-128 tail plus the bounded rounding of v).
+fn noise_margin(params: C1Params, gamma: f64, encs: usize) -> f64 {
+    let setup = Setup::new(params, 100, 33);
+    let ring = RingCtx::new(params);
+    let id = b"noise-identity";
+    let quarter = (params.q / 4) as f64;
+    let tail = (2.0 * (2.0f64.powi(128) * params.d as f64).ln()).sqrt(); // 13.93, as params.md
+    let (mpk, key) = worst_case_key(&ring, &setup, gamma, id);
+    ibe::key_valid(&ring, &mpk, setup.b_z(), id, &key).expect("worst-case key is KeyValid");
+    let ct = ibe::encrypt(&ring, &mpk, id, b"worst case", b"", [5; 32]);
+    assert_eq!(ibe::decrypt(&ring, &mpk, setup.b_z(), id, &key, &ct, b"").unwrap(), b"worst case");
+    let (max, rms) = decryption_noise(&ring, &mpk, &key, id, encs);
+    // The rounding of v contributes a bounded term (|delta_v| <= 2^(nu_v - 1), variance
+    // 2^(2 nu_v) / 12); the rest is a sum of many products and is treated as Gaussian.
+    let dv_var = 2.0f64.powi(2 * params.nu_v as i32) / 12.0;
+    let gauss_rms = (rms * rms - dv_var).max(0.0).sqrt();
+    let split_bound = tail * gauss_rms + 2.0f64.powi(params.nu_v as i32 - 1);
+    let margin = quarter.log2() - split_bound.log2();
+    eprintln!(
+        "{} gamma = {gamma:.2}: {encs} encryptions: max |noise| = 2^{:.2}, rms = 2^{:.2}; bound {tail:.2} x 2^{:.2} + 2^{} = 2^{:.2}; q/4 = 2^{:.2}; margin {margin:+.2} bits; {tail:.2} x rms = 2^{:.2}; key norm 2^{:.2} (B_z 2^{:.2})",
+        params.name,
+        max.log2(),
+        rms.log2(),
+        gauss_rms.log2(),
+        params.nu_v - 1,
+        split_bound.log2(),
+        quarter.log2(),
+        (tail * rms).log2(),
+        ring.norm_sq(&[&key.z_full0, &key.z1, &key.c0, &key.z3]).sqrt().log2(),
+        setup.b_z().log2()
+    );
+    assert!(max < quarter, "a decryption failure was observed");
+    margin
+}
+
+/// tests.md R-13, at the slack the V3S check proves. `C1_NOISE_ENC_LOG2` sets the number of
+/// encryptions per case (default 2^11; the report records a 2^16 run).
 #[test]
 fn c1v2_decryption_noise_worst_case_dealers() {
     let params = C1Params::P_R4096;
     let setup = Setup::new(params, 100, 33);
-    let ring = RingCtx::new(params);
-    let id = b"noise-identity";
-    let encs = 1usize << env_log2("C1_NOISE_ENC_LOG2", 12);
-
-    // What the V3S really lets through for the mask dealing, without grinding.
-    // (The acceptance test does not depend on the sharing degree; use a 4-party sharing.)
+    let encs = 1usize << env_log2("C1_NOISE_ENC_LOG2", 11);
     let block = V3sSpec { degree: 1, ..crate::dealing::DealingSpec::prep(&setup, 0).blocks[0] };
-    let slack = largest_accepted_slack(&block, params.q, 6);
-    eprintln!("largest flat secret accepted by V3S with zero blinding: {slack:.2} x honest norm (budget gamma_dec = {})", params.gamma_dec);
-    assert!(slack >= 3.0 && slack < params.gamma_dec, "the budgeted slack covers what V3S accepts");
 
-    let quarter = (params.q / 4) as f64;
-    let tail = (2.0 * (2.0f64.powi(128) * params.d as f64).ln()).sqrt(); // 13.93, as params.md
-    for gamma in [slack, params.gamma_dec] {
-        let (mpk, key) = worst_case_key(&ring, &setup, gamma, id);
-        ibe::key_valid(&ring, &mpk, setup.b_z(), id, &key).expect("worst-case key is KeyValid");
-        let ct = ibe::encrypt(&ring, &mpk, id, b"worst case", b"", [5; 32]);
-        assert_eq!(ibe::decrypt(&ring, &mpk, setup.b_z(), id, &key, &ct, b"").unwrap(), b"worst case");
-        let (max, rms) = decryption_noise(&ring, &mpk, &key, id, encs);
-        let bound128 = tail * rms;
-        // The rounding of v contributes a bounded term (|delta_v| <= 2^(nu_v - 1), variance
-        // 2^(2 nu_v) / 12); the rest is a sum of many products and is treated as Gaussian.
-        let dv_var = 2.0f64.powi(2 * params.nu_v as i32) / 12.0;
-        let gauss_rms = (rms * rms - dv_var).max(0.0).sqrt();
-        let split_bound = tail * gauss_rms + 2.0f64.powi(params.nu_v as i32 - 1);
-        eprintln!(
-            "gamma = {gamma:.2}: split bound: {tail:.2} x 2^{:.2} (all but v's rounding) + 2^{} (v's rounding) = 2^{:.2}, margin {:+.2} bits",
-            gauss_rms.log2(),
-            params.nu_v - 1,
-            split_bound.log2(),
-            quarter.log2() - split_bound.log2()
-        );
-        eprintln!(
-            "gamma = {gamma:.2}: {encs} encryptions: max |noise| = 2^{:.2}, rms = 2^{:.2}, {tail:.2} x rms = 2^{:.2}, q/4 = 2^{:.2}, margin {:+.2} bits; key norm 2^{:.2} (B_z 2^{:.2})",
-            max.log2(),
-            rms.log2(),
-            bound128.log2(),
-            quarter.log2(),
-            quarter.log2() - bound128.log2(),
-            ring.norm_sq(&[&key.z_full0, &key.z1, &key.c0, &key.z3]).sqrt().log2(),
-            setup.b_z().log2()
-        );
-        assert!(max < quarter, "a decryption failure was observed");
-        // params.md §3 predicts 2^57.73 for the main term and about 2^58.5 with bit-dropping.
-        assert!(bound128 < quarter, "no margin at the 2^-128 tail");
-        assert!(bound128.log2() < 58.6, "noise above the params.md prediction");
+    // The slack the check proves, at 2^-128 and at 2^-192 per challenge.
+    let slack_128 = v3s::proven_slack(block.rows, block.dim, 128);
+    let slack_192 = v3s::proven_slack(block.rows, block.dim, 192);
+    eprintln!("proven slack of the mask dealing: {slack_128:.2} at 2^-128 per challenge, {slack_192:.2} at 2^-192");
+    assert!((slack_128 - 15.64).abs() < 0.05 && (slack_192 - 20.43).abs() < 0.05);
+    assert!(slack_192 <= params.gamma_dec, "the noise budget covers the proven slack");
+    assert!(v3s::proven_slack(384, 4096, 192) <= params.gamma_key, "the KeyValid bound covers it too");
+
+    // What the check really lets through for the mask dealing, without retrying.
+    // (The acceptance test does not depend on the sharing degree; use a 4-party sharing.)
+    let measured = largest_accepted_slack(&block, params.q, 6);
+    eprintln!("largest flat secret accepted by V3S with zero blinding: {measured:.2} x honest norm");
+    assert!(measured >= 3.0 && measured < slack_128);
+
+    // The profile in use: positive margin at every slack up to the proven one.
+    for gamma in [measured, 8.0, slack_128, params.gamma_dec] {
+        let margin = noise_margin(params, gamma, encs);
+        assert!(margin > 1.0, "less than one bit of margin at slack {gamma}");
     }
+    // params.md's profile (release budget 2^40) for comparison: about a bit at the slack it
+    // budgets, almost nothing at the proven one.
+    let spec = C1Params::P_R4096_SPEC_Q40;
+    assert!(noise_margin(spec, 8.0, encs) > 0.8);
+    let at_proven = noise_margin(spec, slack_192, encs);
+    assert!(at_proven < 0.4, "params.md's profile has margin {at_proven} at the proven slack");
 }
 
 // ------------------------------------------------------------------ R-14
@@ -266,9 +283,12 @@ fn c1v2_hint_bound_tail() {
     eprintln!("Q' = 2^{log_q}: max_j sum |c_i(zeta_j)|^2 / (Q' d (2M+1)^2 / 12) = {ratio:.5}; tail allowance 1 + {delta:.5}");
     assert!(ratio < 1.0 + delta, "hint bound exceeded");
     assert!(ratio > 0.99, "the bound is not loose by more than 1%");
-    // At the release budget Q = 2^40 the same allowance is 1 + 1.3e-5.
-    let delta_q = (2.0 * (2.0f64.powi(128) * d as f64).ln() / 2.0f64.powi(params.log2_releases as i32)).sqrt();
-    assert!(delta_q < 2e-5);
+    // At the release budgets in use the same allowance is 1 + 5.3e-5 (Q = 2^36) and
+    // 1 + 4.3e-4 (Q = 2^30): below 0.03 % of the mask width.
+    for p in [C1Params::P_R4096, C1Params::P_R4096_N2000] {
+        let delta_q = (2.0 * (2.0f64.powi(128) * d as f64).ln() / 2.0f64.powi(p.log2_releases as i32)).sqrt();
+        assert!(delta_q < 5e-4);
+    }
 }
 
 // ------------------------------------------------------------------ R-12
@@ -359,6 +379,7 @@ fn reduce(f: &[Z], g: &[Z], big_f: &mut Vec<Z>, big_g: &mut Vec<Z>) {
     let fe = embed(&to_scaled(f, sh_fg));
     let ge = embed(&to_scaled(g, sh_fg));
     let denom: Vec<f64> = fe.iter().zip(&ge).map(|(a, b)| a.0 * a.0 + a.1 * a.1 + b.0 * b.0 + b.1 * b.1).collect();
+    let mut stalls = 0;
     loop {
         let size_big = max_bits(big_f, big_g).max(53);
         if size_big < size {
@@ -377,16 +398,27 @@ fn reduce(f: &[Z], g: &[Z], big_f: &mut Vec<Z>, big_g: &mut Vec<Z>) {
                 (num.0 / denom[j], num.1 / denom[j])
             })
             .collect();
-        let k: Vec<Z> = unembed(k_hat).into_iter().map(|x| Z::from(x.round() as i64)).collect();
+        // k 2^e ~ F / f. Take up to 25 bits of the floating-point quotient per round.
+        let gap = sh_big - sh_fg;
+        let extra = gap.min(25);
+        let e = gap - extra;
+        let scale = 2.0f64.powi(extra as i32);
+        let k: Vec<Z> = unembed(k_hat).into_iter().map(|x| Z::from((x * scale).round() as i64)).collect();
         if k.iter().all(|x| x.is_zero()) {
             break;
         }
-        let e = sh_big - sh_fg;
         let kf = zmul(&k, f);
         let kg = zmul(&k, g);
         for i in 0..f.len() {
             big_f[i] -= &kf[i] << e;
             big_g[i] -= &kg[i] << e;
+        }
+        // Stop if a round made no progress (the quotient is below the float precision).
+        if max_bits(big_f, big_g).max(53) >= size_big && e == 0 {
+            stalls += 1;
+            if stalls > 2 {
+                break;
+            }
         }
     }
 }

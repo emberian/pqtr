@@ -90,6 +90,8 @@ impl Signable for SaltReveal {
 pub enum DkgError {
     /// Fewer than `n - f` dealers qualified.
     TooFewQualifiedDealers { have: usize, need: usize },
+    /// This validator holds no share from a qualified dealer.
+    MissingShare,
     /// No polynomial has `2f + 1` of the broadcast `vk_i` on it (yet).
     Mpk(DecodeError),
 }
@@ -433,6 +435,11 @@ impl Validator {
         let spec = DealingSpec::dkg(&self.setup);
         let run = self.sessions.remove(&spec.session).expect("DKG session ran");
         let qualified = run.state.qualified.clone();
+        if !run.state.without_share.is_empty() {
+            // Unreachable for a validator that followed the protocol; never publish a vk
+            // computed from an incomplete share.
+            return Err(DkgError::MissingShare);
+        }
         // Spec §4 step 2: |V_dkg| >= n - f. With fewer, fewer than f + 1 qualified dealers are
         // guaranteed honest and the key has too little honest entropy: abort.
         let need = self.setup.n - self.setup.f;
@@ -528,7 +535,8 @@ impl Validator {
         let Some(run) = self.sessions.remove(&spec.session) else {
             return;
         };
-        if run.state.qualified.is_empty() {
+        if run.state.qualified.is_empty() || !run.state.without_share.is_empty() {
+            // No qualified dealing, or this validator lacks a share of one: no pool here.
             return;
         }
         let d = self.ring.d;

@@ -77,6 +77,52 @@ pub fn norm_bound(rows: usize, dim: usize, sigma_deal: f64) -> f64 {
     1.6 * ((rows as f64) * (0.5 * dim as f64 + 4.0 * b_r(rows, dim))).sqrt() * sigma_deal
 }
 
+/// `log2` of the chi-square distribution function with `k` degrees of freedom at `x`, for `x`
+/// below the mean (series of the lower incomplete gamma function).
+fn log2_chi2_cdf(k: usize, x: f64) -> f64 {
+    let a = k as f64 / 2.0;
+    let z = x / 2.0;
+    let (mut term, mut sum) = (1.0f64, 1.0f64);
+    for n in 1..10_000 {
+        term *= z / (a + n as f64);
+        sum += term;
+        if term < 1e-18 * sum {
+            break;
+        }
+    }
+    // ln Gamma(a + 1) by Stirling's series; a >= 32 here.
+    let b = a + 1.0;
+    let ln_gamma = (b - 0.5) * b.ln() - b + 0.5 * (2.0 * std::f64::consts::PI).ln() + 1.0 / (12.0 * b)
+        - 1.0 / (360.0 * b * b * b);
+    (-z + a * z.ln() - ln_gamma + sum.ln()) / std::f64::consts::LN_2
+}
+
+/// The slack the V3S check proves: every accepted dealing has
+/// `||x||_2 < proven_slack * sigma_deal * sqrt(dim)`, except with probability `2^-lambda` per
+/// challenge.
+///
+/// From the projection lemma in the form of 2026/1920 Lemma 4.1: if `||x|| >= B` then
+/// `||R x + y mod q|| >= sqrt(2 alpha) B / 2` except with probability `2^-lambda`, where
+/// `2 alpha` is the `2^-(2 lambda + 1)` quantile of the chi-square distribution with `rows`
+/// degrees of freedom (the lemma's heuristic model of `||R' x||^2`). The lemma also needs
+/// `B <= q / (4 sqrt(alpha beta dim))`, which the mask dealings do not meet modulo `q`
+/// (IMPLEMENTATION_NOTES §2.1).
+pub fn proven_slack(rows: usize, dim: usize, lambda: u32) -> f64 {
+    let target = -((2 * lambda + 1) as f64);
+    let (mut lo, mut hi) = (1e-6f64, rows as f64);
+    for _ in 0..200 {
+        let mid = 0.5 * (lo + hi);
+        if log2_chi2_cdf(rows, mid) < target {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let two_alpha = lo;
+    // B' in units of sigma_deal, over the honest norm sqrt(dim) in the same units.
+    2.0 * norm_bound(rows, dim, 1.0) / two_alpha.sqrt() / (dim as f64).sqrt()
+}
+
 /// The ternary challenge matrix, one `i8` per entry, row-major.
 pub struct Challenge {
     pub rows: usize,
