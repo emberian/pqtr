@@ -3,9 +3,11 @@
 //! independently of the evidence or ciphertext being checked.
 #![forbid(unsafe_code)]
 mod envelope;
+mod policy;
 mod schedule;
 mod sharing;
 pub use envelope::Access;
+pub use policy::{Formula, Roster};
 pub use pqtr_core::Slot;
 pub use schedule::*;
 use zeroize::Zeroizing;
@@ -19,16 +21,19 @@ pub enum Error {
     Random,
     WrongSlot,
     WrongMember,
-    WrongSeedRoot,
-    WrongKeyRoot,
-    WrongIndex,
+    WrongRoot,
     KeyMismatch,
     NotFraud,
     NotEquivocation,
+    NotDuplicate,
+    WrongPolicy,
     WrongContext,
     InsufficientReleases,
     DuplicateRelease,
-    ShareAuthentication,
+    /// The ciphertext is not the deterministic encryption of the key that
+    /// a qualified set of its wraps reconstructs. Every opener holding any
+    /// qualified set of valid releases gets this same error.
+    Inconsistent,
     KeyCommitment,
     BodyAuthentication,
 }

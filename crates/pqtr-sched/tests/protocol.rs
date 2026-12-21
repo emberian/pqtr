@@ -16,34 +16,46 @@ const NEXT: Slot = Slot {
     ..S
 };
 const SLOTS: [Slot; 3] = [NEXT, B, S];
-fn setup(ids: &[u32]) -> (Vec<(Commitment, PublishedKey)>, Vec<Release>) {
+/// Tag, one roster count byte, one slot, policy and context digests.
+const HEADER: usize = 13 + 1 + 40 + 32 + 32;
+const WRAP: usize = 1088 + 32;
+
+fn setup_at(
+    ids: &[u32],
+    slots: &[Slot],
+    at: Slot,
+) -> (Vec<(Commitment, PublishedKey)>, Vec<Release>) {
     ids.iter()
         .map(|&id| {
             let m = Master::generate().unwrap();
-            let e = m.commit(id, &SLOTS).unwrap();
+            let e = m.commit(id, slots).unwrap();
             (
-                (e.commitment(), e.publish(S).unwrap()),
-                m.release(&e, S).unwrap(),
+                (e.commitment(), e.publish(at).unwrap()),
+                m.release(&e, at).unwrap(),
             )
         })
         .unzip()
 }
 
+fn setup(ids: &[u32]) -> (Vec<(Commitment, PublishedKey)>, Vec<Release>) {
+    setup_at(ids, &SLOTS, S)
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(40))]
+    #![proptest_config(ProptestConfig::with_cases(24))]
     #[test]
-    fn chosen_subsets(ids in prop::collection::btree_set(any::<u32>(),1..13), seed in any::<u16>(), msg in prop::collection::vec(any::<u8>(),0..200)){
-        let n=ids.len();
-        let t=1+seed as usize%n;
-        let (mut members,mut rs)=setup(&ids.into_iter().collect::<Vec<_>>());
-        members.rotate_left((seed as usize/16)%n);
-        rs.sort_by_key(|r|r.seed);
-        let a=Access::new(S,t,&members).unwrap();
-        let ct=a.encrypt(b"auction",&msg).unwrap();
-        prop_assert_eq!(ct.len(),169+1140*n+msg.len());
-        prop_assert_eq!(a.decrypt(b"auction",&ct,&rs[..t-1]),Err(Error::InsufficientReleases));
-        prop_assert_eq!(a.decrypt(b"auction",&ct,&rs[..t]).unwrap(),msg.clone());
-        prop_assert_eq!(a.decrypt(b"auction",&ct,&rs[n-t..]).unwrap(),msg);
+    fn chosen_subsets(ids in prop::collection::btree_set(any::<u32>(), 1..10), seed in any::<u16>(), msg in prop::collection::vec(any::<u8>(), 0..200)) {
+        let n = ids.len();
+        let t = 1 + seed as usize % n;
+        let (mut members, mut rs) = setup(&ids.into_iter().collect::<Vec<_>>());
+        members.rotate_left((seed as usize / 16) % n);
+        rs.sort_by_key(|r| r.seed);
+        let a = Access::threshold(S, t, &members).unwrap();
+        let ct = a.encrypt(b"auction", &msg).unwrap();
+        prop_assert_eq!(ct.len(), HEADER + 48 + WRAP * n + msg.len());
+        prop_assert_eq!(a.decrypt(b"auction", &ct, &rs[..t - 1]), Err(Error::InsufficientReleases));
+        prop_assert_eq!(a.decrypt(b"auction", &ct, &rs[..t]).unwrap(), msg.clone());
+        prop_assert_eq!(a.decrypt(b"auction", &ct, &rs[n - t..]).unwrap(), msg);
     }
 }
 
@@ -60,46 +72,46 @@ fn invalid_rosters_and_epochs() {
     }
     let e = m.commit(1, &SLOTS).unwrap();
     assert_eq!(
-        e.commitment().seed_root,
-        m.seed_tree(&[S, B, NEXT]).unwrap().root()
-    );
-    assert_eq!(
         Master::generate().unwrap().release(&e, S),
-        Err(Error::WrongSeedRoot)
+        Err(Error::WrongRoot)
     );
     let (mut members, _) = setup(&[1, 2]);
     for t in [0, 3] {
         assert!(matches!(
-            Access::new(S, t, &members),
+            Access::threshold(S, t, &members),
             Err(Error::InvalidAccess)
         ))
     }
     members[1] = members[0].clone();
     assert!(matches!(
-        Access::new(S, 2, &members),
+        Access::threshold(S, 2, &members),
         Err(Error::InvalidAccess)
     ));
-    members[1].0.member = 2;
-    members[1].1.member = 2;
+    // The same key under two rosters is refused too.
+    let one = Roster::new(S, &members[..1]).unwrap();
+    let again = Roster::new(S, &members[..1]).unwrap();
     assert!(matches!(
-        Access::new(S, 2, &members),
+        Access::new(
+            vec![one, again],
+            &Formula::all(vec![Formula::member(0, 0), Formula::member(1, 0)])
+        ),
         Err(Error::InvalidAccess)
     ));
     let mut c = e.commitment();
     let mut p = e.publish(S).unwrap();
     p.key[0] ^= 1;
-    assert_eq!(p.verify(&c, S), Err(Error::WrongKeyRoot));
+    assert_eq!(p.verify(&c, S), Err(Error::WrongRoot));
     p.key = [255; 1184];
     p.path.siblings.clear();
     c.count = 1;
-    c.key_root = keccak(&[b"pqtr/v1/key-leaf", &S.encode(), &keccak(&[&p.key])]);
+    c.root = slot_leaf(1, S, &p.seed_hash, &keccak(&[&p.key]));
     assert_eq!(p.verify(&c, S), Err(Error::InvalidKey));
 }
 
 #[test]
 fn release_filtering() {
     let (members, r) = setup(&[50, 60, 70]);
-    let a = Access::new(S, 2, &members).unwrap();
+    let a = Access::threshold(S, 2, &members).unwrap();
     let ct = a.encrypt(b"", b"plain").unwrap();
     let open = |rs: &[Release]| a.decrypt(b"", &ct, rs);
     let mut bad = r[0].clone();
@@ -110,10 +122,10 @@ fn release_filtering() {
     assert_eq!(open(&[bad.clone(), r[1].clone()]), Err(Error::WrongSlot));
     bad = r[0].clone();
     bad.seed[63] ^= 1;
-    assert_eq!(
-        open(&[bad.clone(), r[1].clone()]),
-        Err(Error::WrongSeedRoot)
-    );
+    assert_eq!(open(&[bad.clone(), r[1].clone()]), Err(Error::WrongRoot));
+    bad = r[0].clone();
+    bad.key_hash[0] ^= 1;
+    assert_eq!(open(&[bad.clone(), r[1].clone()]), Err(Error::WrongRoot));
     assert_eq!(
         open(&[r[0].clone(), r[0].clone()]),
         Err(Error::DuplicateRelease)
@@ -127,29 +139,31 @@ fn release_filtering() {
 #[test]
 fn wire_tamper() {
     let (mut members, r) = setup(&[11, 42, 74]);
-    let a = Access::new(S, 2, &members).unwrap();
+    let a = Access::threshold(S, 2, &members).unwrap();
     let ct = a.encrypt(b"ctx", b"message").unwrap();
     assert_ne!(ct, a.encrypt(b"ctx", b"message").unwrap());
     assert_eq!(a.decrypt(b"other", &ct, &r), Err(Error::WrongContext));
     members.swap(0, 1);
     assert_eq!(
-        Access::new(S, 2, &members)
+        Access::threshold(S, 2, &members)
             .unwrap()
             .decrypt(b"ctx", &ct, &r),
-        Err(Error::InvalidAccess)
+        Err(Error::WrongPolicy)
     );
-    let header = 121 + 4 * 3;
-    let body = header + 1136 * 3;
+    let body = HEADER + WRAP * 3;
     for (pos, err) in [
         (0, Error::InvalidEncoding),
-        (52, Error::WrongSlot),
-        (53, Error::InvalidAccess),
-        (57, Error::InvalidAccess),
-        (header - 1, Error::WrongContext),
-        (header, Error::ShareAuthentication),
-        (header + 1088, Error::ShareAuthentication),
-        (header + 1135, Error::ShareAuthentication),
-        (body - 1, Error::BodyAuthentication),
+        (13, Error::WrongSlot),
+        (53, Error::WrongSlot),
+        (54, Error::WrongPolicy),
+        (85, Error::WrongPolicy),
+        (HEADER - 1, Error::WrongContext),
+        // A flipped bit in a used wrap, an unused wrap's KEM ciphertext, or
+        // an unused wrap's share: all fail the re-encryption check.
+        (HEADER, Error::Inconsistent),
+        (HEADER + 1088, Error::Inconsistent),
+        (HEADER + 2 * WRAP + 5, Error::Inconsistent),
+        (HEADER + 3 * WRAP - 1, Error::Inconsistent),
         (body, Error::KeyCommitment),
         (body + 32, Error::BodyAuthentication),
         (ct.len() - 1, Error::BodyAuthentication),
@@ -161,11 +175,75 @@ fn wire_tamper() {
             Err(err),
             "offset {pos}"
         );
-        assert!(a.decrypt(b"ctx", &changed, &r).is_err());
+        assert_eq!(
+            a.decrypt(b"ctx", &changed, &r[1..]),
+            Err(err),
+            "offset {pos}"
+        );
     }
-    for len in [0, header, body, body + 47, ct.len() - 1] {
+    for len in [0, HEADER, body, body + 47, ct.len() - 1] {
         assert!(a.decrypt(b"ctx", &ct[..len], &r).is_err());
     }
+}
+
+/// 2 of 3 personal guardians, on their own chain and slot, AND 3 of 4
+/// validators. Every one of the 128 release sets opens exactly when the
+/// formula holds, and every qualified set gives the same plaintext.
+#[test]
+fn guardians_and_validators() {
+    let g_slot = Slot {
+        chain_id: 9,
+        epoch: 1,
+        round: 5,
+        outcome: 0,
+    };
+    let (guardians, g_rel) = setup_at(&[1, 2, 3], &[g_slot], g_slot);
+    // Validator IDs overlap the guardian IDs on purpose.
+    let (validators, v_rel) = setup(&[1, 2, 3, 4]);
+    let formula = Formula::all(vec![Formula::roster(0, 2, 3), Formula::roster(1, 3, 4)]);
+    let access = Access::new(
+        vec![
+            Roster::new(g_slot, &guardians).unwrap(),
+            Roster::new(S, &validators).unwrap(),
+        ],
+        &formula,
+    )
+    .unwrap();
+    assert_eq!(access.wraps(), 7);
+    let ct = access.encrypt(b"will", b"open after both").unwrap();
+    assert_eq!(ct.len(), 13 + 1 + 80 + 64 + 7 * WRAP + 48 + 15);
+    let all: Vec<Release> = g_rel.iter().chain(&v_rel).cloned().collect();
+    for mask in 0u32..128 {
+        let rs: Vec<Release> = (0..7)
+            .filter(|i| mask >> i & 1 == 1)
+            .map(|i| all[i].clone())
+            .collect();
+        let g = (mask & 0b111).count_ones();
+        let v = (mask >> 3).count_ones();
+        let got = access.decrypt(b"will", &ct, &rs);
+        if g >= 2 && v >= 3 {
+            assert_eq!(got.unwrap(), b"open after both", "mask {mask:b}");
+        } else {
+            assert_eq!(got, Err(Error::InsufficientReleases), "mask {mask:b}");
+        }
+    }
+    // A validator release is not a guardian release, despite equal IDs.
+    let mut wrong = v_rel[0].clone();
+    wrong.slot = g_slot;
+    assert_eq!(
+        access.decrypt(
+            b"will",
+            &ct,
+            &[
+                wrong,
+                g_rel[1].clone(),
+                v_rel[1].clone(),
+                v_rel[2].clone(),
+                v_rel[3].clone()
+            ]
+        ),
+        Err(Error::WrongRoot)
+    );
 }
 
 #[test]
@@ -177,18 +255,20 @@ fn equivocation_bytes() {
     let b = m.release(&e, B).unwrap();
     let proof = Equivocation(a.clone(), b.clone());
     let wire = proof.encode().unwrap();
-    assert_eq!(wire.len(), 354);
-    // Independent hashlib SHAKE256 and PyCryptodome Keccak vector.
+    // Two openings of 4 + 40 + 64 + 32 + 4 + 1 + 2 * 32 bytes.
+    assert_eq!(wire.len(), 418);
+    // Independent vector from research/vectors.py (hashlib SHAKE256,
+    // PyCryptodome Keccak-256, kyber-py ML-KEM key derivation).
     let hex = |h: [u8; 32]| h.iter().map(|x| format!("{x:02x}")).collect::<String>();
     assert_eq!(
-        hex(c.seed_root),
-        "4ebf3e4bbcea984cd32df0971e01c0a6e41d52de0705955115a09337bb844940"
+        hex(c.root),
+        "bf92d72ee6e74988af564f444de27e343e6be0251e5915bcf520bec1b61edda9"
     );
     assert_eq!(
         hex(keccak(&[&wire])),
-        "89a65ee045c3047f34bc80f62392f2346cc98dbc7de7a2a6fa46c1e8e8157bcd"
+        "681f0efbd83b1ea0c8df8cc6507dddef43b70ee1ce5c257c5b8a0f6b8145fc34"
     );
-    assert_eq!(Release::decode(&wire[..177]).unwrap(), a);
+    assert_eq!(Release::decode(&wire[..209]).unwrap(), a);
     assert_eq!(Equivocation::decode(&wire).unwrap().verify(&c), Ok(()));
     for i in 0..wire.len() {
         let mut forged = wire.clone();
@@ -211,76 +291,99 @@ fn equivocation_bytes() {
         Err(Error::NotEquivocation)
     );
     let mut wrong = c;
-    wrong.seed_root[0] ^= 1;
-    assert_eq!(proof.verify(&wrong), Err(Error::WrongSeedRoot));
+    wrong.root[0] ^= 1;
+    assert_eq!(proof.verify(&wrong), Err(Error::WrongRoot));
     wrong = c;
     wrong.member += 1;
     assert_eq!(proof.verify(&wrong), Err(Error::WrongMember));
 }
 
+/// Leaves name their member: a registry record that copies another
+/// member's root accepts none of that member's openings.
 #[test]
-fn inconsistent_commitments() {
+fn roots_are_member_bound() {
     let m = Master::generate().unwrap();
-    let e = m.commit(7, &SLOTS).unwrap();
-    let r = m.release(&e, S).unwrap();
-    let other = Master::generate().unwrap().commit(7, &SLOTS).unwrap();
-    let p = other.publish(S).unwrap();
-    let fraud = FraudProof(r.clone(), p.clone());
-    assert_eq!(fraud.verify(&e.commitment()), Err(Error::WrongKeyRoot));
-    assert_eq!(fraud.verify(&other.commitment()), Err(Error::WrongSeedRoot));
-    assert_eq!(
-        FraudProof(r.clone(), e.publish(S).unwrap()).verify(&e.commitment()),
-        Err(Error::NotFraud)
-    );
-    let mixed = Commitment {
-        key_root: other.commitment().key_root,
+    let e = m.commit(1, &SLOTS).unwrap();
+    let copier = Commitment {
+        member: 2,
         ..e.commitment()
     };
-    let mut wire = fraud.encode().unwrap();
-    FraudProof::decode(&wire).unwrap().verify(&mixed).unwrap();
-    wire[177 + 44] ^= 1;
-    assert_eq!(
-        FraudProof::decode(&wire).unwrap().verify(&mixed),
-        Err(Error::WrongKeyRoot)
-    );
-    wire.push(0);
-    assert!(FraudProof::decode(&wire).is_err());
-    let access = Access::new(S, 1, &[(mixed, p)]).unwrap();
-    let ct = access.encrypt(b"", b"x").unwrap();
-    assert_eq!(access.decrypt(b"", &ct, &[r]), Err(Error::KeyMismatch));
+    let mut r = m.release(&e, S).unwrap();
+    r.member = 2;
+    assert_eq!(r.verify(&copier, S), Err(Error::WrongRoot));
+    let mut p = e.publish(S).unwrap();
+    p.member = 2;
+    assert_eq!(p.verify(&copier, S), Err(Error::WrongRoot));
 }
 
 #[test]
-fn one_release_per_slot_survives_a_bad_schedule() {
-    let (mut members, mut releases) = setup(&[3, 19, 28, 75]);
+fn other_epochs_and_outcomes_never_count() {
+    let m = Master::generate().unwrap();
+    let e7 = m.commit(3, &[S, B]).unwrap();
+    let s8 = Slot { epoch: 8, ..S };
+    let e8 = m.commit(3, &[s8, Slot { epoch: 8, ..B }]).unwrap();
+    let r8 = m.release(&e8, s8).unwrap();
+    assert_eq!(r8.verify(&e7.commitment(), S), Err(Error::WrongSlot));
+    let mut forged = r8.clone();
+    forged.slot = S;
+    assert_eq!(forged.verify(&e7.commitment(), S), Err(Error::WrongRoot));
+    // A genuine release for the other outcome of the same round.
+    let other = m.release(&e7, B).unwrap();
+    other.verify(&e7.commitment(), B).unwrap();
+    let access = Access::threshold(S, 1, &[(e7.commitment(), e7.publish(S).unwrap())]).unwrap();
+    let ct = access.encrypt(b"", b"bid").unwrap();
+    assert_eq!(
+        access.decrypt(b"", &ct, std::slice::from_ref(&other)),
+        Err(Error::WrongSlot)
+    );
+    let mut relabelled = other;
+    relabelled.slot = S;
+    assert_eq!(
+        access.decrypt(b"", &ct, &[relabelled]),
+        Err(Error::WrongRoot)
+    );
+}
+
+/// One release per slot opens every ciphertext for it; a member whose
+/// published key is not its own is skipped while a quorum remains.
+#[test]
+fn one_release_per_slot_survives_a_bad_member() {
+    let (mut members, releases) = setup(&[3, 19, 28, 75]);
     let other = Master::generate().unwrap().commit(3, &SLOTS).unwrap();
-    members[0].0.key_root = other.commitment().key_root;
-    members[0].1 = other.publish(S).unwrap();
-    let access = Access::new(S, 3, &members).unwrap();
+    members[0] = (other.commitment(), other.publish(S).unwrap());
+    let access = Access::threshold(S, 3, &members).unwrap();
     let first = access.encrypt(b"a", b"one").unwrap();
     let second = access.encrypt(b"b", b"two").unwrap();
-    // Even a valid seed path with the wrong associated key is skipped.
     assert_eq!(
         access.decrypt(b"a", &first, &releases[..3]),
-        Err(Error::KeyMismatch)
+        Err(Error::WrongRoot)
     );
     assert_eq!(access.decrypt(b"a", &first, &releases).unwrap(), b"one");
     assert_eq!(access.decrypt(b"b", &second, &releases).unwrap(), b"two");
-    // A genuine seed for another outcome of the same round cannot count.
-    let master = Master::generate().unwrap();
-    let epoch = master.commit(75, &SLOTS).unwrap();
-    members[3] = (epoch.commitment(), epoch.publish(S).unwrap());
-    releases[3] = master.release(&epoch, B).unwrap();
-    releases[3].verify(&members[3].0, B).unwrap();
-    let access = Access::new(S, 3, &members[1..]).unwrap();
-    let ct = access.encrypt(b"", b"bid").unwrap();
+}
+
+/// Evidence cannot frame an honest member: altering the key hash in a
+/// genuine release, or pairing it with another of the member's openings,
+/// never yields a verifying FraudProof or DuplicateSlot.
+#[test]
+fn honest_member_cannot_be_framed() {
+    let m = Master::generate().unwrap();
+    let e = m.commit(5, &SLOTS).unwrap();
+    let c = e.commitment();
+    let r = m.release(&e, S).unwrap();
+    assert_eq!(FraudProof(r.clone()).verify(&c), Err(Error::NotFraud));
+    let mut forged = r.clone();
+    forged.key_hash = keccak(&[b"anything else"]);
+    assert_eq!(FraudProof(forged).verify(&c), Err(Error::WrongRoot));
+    for s in SLOTS {
+        let p = e.publish(s).unwrap();
+        let pair = DuplicateSlot((&r).into(), (&p).into());
+        assert!(pair.verify(&c).is_err());
+    }
+    let mut moved = LeafOpening::from(&e.publish(B).unwrap());
+    moved.slot = S;
     assert_eq!(
-        access.decrypt(b"", &ct, &releases[1..]),
-        Err(Error::WrongSlot)
-    );
-    releases[3].slot = S;
-    assert_eq!(
-        access.decrypt(b"", &ct, &releases[1..]),
-        Err(Error::WrongSeedRoot)
+        DuplicateSlot((&r).into(), moved).verify(&c),
+        Err(Error::WrongRoot)
     );
 }

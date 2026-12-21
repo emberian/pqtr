@@ -10,52 +10,74 @@ use zeroize::Zeroizing;
 pub type Member = u32;
 pub type PublicKey = [u8; 1184];
 
-/// Use an independent, uniformly random master for each validator.
+/// Use an independent, uniformly random master for each member.
 pub struct Master(Zeroizing<[u8; 32]>);
 
-/// The staking registry must authenticate this entire record.
+/// The registry must authenticate this entire record. One tree commits,
+/// per slot, the member, the slot, the seed hash and the key hash together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Commitment {
     pub member: Member,
     pub chain_id: u64,
     pub epoch: u64,
     pub count: u32,
-    pub seed_root: Hash,
-    pub key_root: Hash,
+    pub root: Hash,
 }
 
-/// Public schedule. No unreleased seed is retained here.
+/// Public schedule. Holds seed hashes but no unreleased seed.
 pub struct Epoch {
     commitment: Commitment,
     slots: Vec<Slot>,
-    seeds: Tree,
-    keys: Tree,
+    tree: Tree,
     public: Vec<PublicKey>,
+    seed_hashes: Vec<Hash>,
 }
 
+/// Opening of one leaf with the encapsulation key. Senders use it before
+/// the slot finalizes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedKey {
     pub member: Member,
     pub slot: Slot,
     pub key: PublicKey,
+    pub seed_hash: Hash,
     pub path: Path,
 }
 
-/// Public disclosure. Anyone who sees this can open the member's share
-/// in every ciphertext for this slot.
+/// Opening of one leaf with the seed. Anyone who sees this can open the
+/// member's shares in every ciphertext for this slot. Checking it costs
+/// Keccak only; whether the seed generates the committed key is the
+/// [FraudProof] question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub member: Member,
     pub slot: Slot,
     pub seed: [u8; 64],
+    pub key_hash: Hash,
     pub path: Path,
 }
 
-fn seed_leaf(slot: Slot, seed: &[u8; 64]) -> Hash {
-    keccak(&[b"pqtr/v1/seed-leaf", &slot.encode(), &keccak(&[seed])])
+/// Opening of one leaf by its two hashes, from either kind of opening.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeafOpening {
+    pub member: Member,
+    pub slot: Slot,
+    pub seed_hash: Hash,
+    pub key_hash: Hash,
+    pub path: Path,
 }
-fn key_leaf(slot: Slot, key: &PublicKey) -> Hash {
-    keccak(&[b"pqtr/v1/key-leaf", &slot.encode(), &keccak(&[key])])
+
+/// The committed leaf. Binding member and slot stops one member from
+/// reusing another's tree; binding both hashes in one leaf stops a seed and
+/// its key from sitting at different positions.
+pub fn slot_leaf(member: Member, slot: Slot, seed_hash: &Hash, key_hash: &Hash) -> Hash {
+    keccak(&[
+        b"pqtr/v2/slot-leaf",
+        &member.to_le_bytes(),
+        &slot.encode(),
+        seed_hash,
+        key_hash,
+    ])
 }
 
 impl Master {
@@ -66,72 +88,65 @@ impl Master {
         Self(secret)
     }
 
-    fn seed(&self, slot: Slot) -> Zeroizing<[u8; 64]> {
+    fn seed(&self, member: Member, slot: Slot) -> Zeroizing<[u8; 64]> {
         let mut seed = Zeroizing::new([0; 64]);
         shake256(
-            &[b"pqtr/v1/seed", self.0.as_ref(), &slot.encode()],
+            &[
+                b"pqtr/v2/seed",
+                self.0.as_ref(),
+                &member.to_le_bytes(),
+                &slot.encode(),
+            ],
             &mut *seed,
         );
         seed
     }
 
-    /// Seed-only tree for the same canonical ordering as [Self::commit].
-    pub fn seed_tree(&self, slots: &[Slot]) -> Result<Tree, Error> {
-        let slots = ordered(slots)?;
-        Tree::new(slots.iter().map(|&s| seed_leaf(s, &self.seed(s))).collect())
-            .ok_or(Error::InvalidEpoch)
-    }
-
-    /// Sort by (round, outcome) within one chain and epoch. Generate both
-    /// trees in a single pass over the secret material.
+    /// Sort by (round, outcome) within one chain and epoch, generate every
+    /// key and commit one leaf per slot.
     pub fn commit(&self, member: Member, slots: &[Slot]) -> Result<Epoch, Error> {
         let slots = ordered(slots)?;
         let mut public = Vec::with_capacity(slots.len());
-        let mut seeds = Vec::with_capacity(slots.len());
-        let mut keys = Vec::with_capacity(slots.len());
+        let mut seed_hashes = Vec::with_capacity(slots.len());
+        let mut leaves = Vec::with_capacity(slots.len());
         for &s in &slots {
-            let seed = self.seed(s);
-            seeds.push(seed_leaf(s, &seed));
+            let seed = self.seed(member, s);
+            let seed_hash = keccak(&[seed.as_ref()]);
             let kp = kem::generate_key_pair(*seed);
-            keys.push(key_leaf(s, kp.pk()));
+            leaves.push(slot_leaf(member, s, &seed_hash, &keccak(&[kp.pk()])));
             public.push(*kp.pk());
+            seed_hashes.push(seed_hash);
         }
-        let seeds = Tree::new(seeds).ok_or(Error::InvalidEpoch)?;
-        let keys = Tree::new(keys).ok_or(Error::InvalidEpoch)?;
+        let tree = Tree::new(leaves).ok_or(Error::InvalidEpoch)?;
         let commitment = Commitment {
             member,
             chain_id: slots[0].chain_id,
             epoch: slots[0].epoch,
             count: slots.len() as u32,
-            seed_root: seeds.root(),
-            key_root: keys.root(),
+            root: tree.root(),
         };
         Ok(Epoch {
             commitment,
             slots,
-            seeds,
-            keys,
+            tree,
             public,
+            seed_hashes,
         })
     }
 
     /// Call only after the application authorizes disclosure for this outcome.
     pub fn release(&self, epoch: &Epoch, slot: Slot) -> Result<Release, Error> {
         let index = epoch.index(slot)?;
-        let seed = self.seed(slot);
-        let path = epoch.seeds.path(index).unwrap();
-        if !path.verify(
-            &epoch.commitment.seed_root,
-            epoch.commitment.count,
-            seed_leaf(slot, &seed),
-        ) {
-            return Err(Error::WrongSeedRoot);
+        let seed = self.seed(epoch.commitment.member, slot);
+        if keccak(&[seed.as_ref()]) != epoch.seed_hashes[index as usize] {
+            return Err(Error::WrongRoot);
         }
         Ok(Release {
             member: epoch.commitment.member,
             slot,
             seed: *seed,
-            path,
+            key_hash: keccak(&[&epoch.public[index as usize]]),
+            path: epoch.tree.path(index).unwrap(),
         })
     }
 }
@@ -165,7 +180,8 @@ impl Epoch {
             member: self.commitment.member,
             slot,
             key: self.public[index as usize],
-            path: self.keys.path(index).unwrap(),
+            seed_hash: self.seed_hashes[index as usize],
+            path: self.tree.path(index).unwrap(),
         })
     }
 }
@@ -182,99 +198,36 @@ impl Commitment {
     }
 }
 
-// The opening type determines the fixed payload length. Bound allocation
-// before reading an untrusted path, and reject trailing bytes at the boundary.
-fn encode_opening(
-    member: Member,
-    slot: Slot,
-    payload: &[u8],
-    path: &Path,
-) -> Result<Vec<u8>, Error> {
-    let depth = path.siblings.len();
-    if depth > 32 {
-        return Err(Error::InvalidEncoding);
-    }
-    let mut out = Vec::with_capacity(49 + payload.len() + 32 * depth);
-    out.extend(member.to_le_bytes());
-    out.extend(slot.encode());
-    out.extend_from_slice(payload);
-    out.extend(path.index.to_le_bytes());
-    out.push(depth as u8);
-    out.extend_from_slice(path.siblings.as_flattened());
-    Ok(out)
-}
-
-fn read_opening<const N: usize>(b: &mut &[u8]) -> Option<(Member, Slot, [u8; N], Path)> {
-    let member = u32::from_le_bytes(take(b)?);
-    let slot = Slot::decode(&take::<{ Slot::LEN }>(b)?)?;
-    let payload = take(b)?;
-    let index = u32::from_le_bytes(take(b)?);
-    let [depth] = take(b)?;
-    if depth > 32 {
-        return None;
-    }
-    let siblings = (0..depth).map(|_| take(b)).collect::<Option<_>>()?;
-    Some((member, slot, payload, Path { index, siblings }))
-}
-
-impl PublishedKey {
-    pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        encode_opening(self.member, self.slot, &self.key, &self.path)
-    }
-    pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
-        let (member, slot, key, path) = read_opening(&mut data)
-            .filter(|_| data.is_empty())
-            .ok_or(Error::InvalidEncoding)?;
-        Ok(Self {
-            member,
-            slot,
-            key,
-            path,
-        })
-    }
-
-    fn inclusion(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
-        c.check(self.member, self.slot, expected)?;
-        if !self
-            .path
-            .verify(&c.key_root, c.count, key_leaf(self.slot, &self.key))
-        {
-            return Err(Error::WrongKeyRoot);
-        }
-        Ok(())
-    }
-    pub fn verify(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
-        self.inclusion(c, expected)?;
-        if !kem::validate_public_key(&self.key.into()) {
-            return Err(Error::InvalidKey);
-        }
-        Ok(())
-    }
-}
-
-impl Release {
+impl LeafOpening {
     /// Keccak only. Check against the expected slot, not just the claimed slot.
     pub fn verify(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
         c.check(self.member, self.slot, expected)?;
-        if !self
-            .path
-            .verify(&c.seed_root, c.count, seed_leaf(self.slot, &self.seed))
-        {
-            return Err(Error::WrongSeedRoot);
+        let leaf = slot_leaf(self.member, self.slot, &self.seed_hash, &self.key_hash);
+        if !self.path.verify(&c.root, c.count, leaf) {
+            return Err(Error::WrongRoot);
         }
         Ok(())
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
-        encode_opening(self.member, self.slot, &self.seed, &self.path)
+        encode_opening(
+            self.member,
+            self.slot,
+            &[&self.seed_hash, &self.key_hash],
+            &self.path,
+        )
     }
 
     fn read(b: &mut &[u8]) -> Option<Self> {
-        let (member, slot, seed, path) = read_opening(b)?;
+        let (member, slot) = read_head(b)?;
+        let seed_hash = take(b)?;
+        let key_hash = take(b)?;
+        let path = read_path(b)?;
         Some(Self {
             member,
             slot,
-            seed,
+            seed_hash,
+            key_hash,
             path,
         })
     }
@@ -286,6 +239,147 @@ impl Release {
     }
 }
 
+impl From<&Release> for LeafOpening {
+    fn from(r: &Release) -> Self {
+        Self {
+            member: r.member,
+            slot: r.slot,
+            seed_hash: keccak(&[&r.seed]),
+            key_hash: r.key_hash,
+            path: r.path.clone(),
+        }
+    }
+}
+
+impl From<&PublishedKey> for LeafOpening {
+    fn from(p: &PublishedKey) -> Self {
+        Self {
+            member: p.member,
+            slot: p.slot,
+            seed_hash: p.seed_hash,
+            key_hash: keccak(&[&p.key]),
+            path: p.path.clone(),
+        }
+    }
+}
+
+// Each opening type has fixed-size payload fields. Bound allocation before
+// reading an untrusted path, and reject trailing bytes at the boundary.
+fn encode_opening(
+    member: Member,
+    slot: Slot,
+    payload: &[&[u8]],
+    path: &Path,
+) -> Result<Vec<u8>, Error> {
+    let depth = path.siblings.len();
+    if depth > 32 {
+        return Err(Error::InvalidEncoding);
+    }
+    let size: usize = payload.iter().map(|p| p.len()).sum();
+    let mut out = Vec::with_capacity(49 + size + 32 * depth);
+    out.extend(member.to_le_bytes());
+    out.extend(slot.encode());
+    for p in payload {
+        out.extend_from_slice(p);
+    }
+    out.extend(path.index.to_le_bytes());
+    out.push(depth as u8);
+    out.extend_from_slice(path.siblings.as_flattened());
+    Ok(out)
+}
+
+fn read_head(b: &mut &[u8]) -> Option<(Member, Slot)> {
+    let member = u32::from_le_bytes(take(b)?);
+    let slot = Slot::decode(&take::<{ Slot::LEN }>(b)?)?;
+    Some((member, slot))
+}
+
+fn read_path(b: &mut &[u8]) -> Option<Path> {
+    let index = u32::from_le_bytes(take(b)?);
+    let [depth] = take(b)?;
+    if depth > 32 {
+        return None;
+    }
+    let siblings = (0..depth).map(|_| take(b)).collect::<Option<_>>()?;
+    Some(Path { index, siblings })
+}
+
+impl PublishedKey {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        encode_opening(
+            self.member,
+            self.slot,
+            &[&self.key, &self.seed_hash],
+            &self.path,
+        )
+    }
+    fn read(b: &mut &[u8]) -> Option<Self> {
+        let (member, slot) = read_head(b)?;
+        let key = take(b)?;
+        let seed_hash = take(b)?;
+        let path = read_path(b)?;
+        Some(Self {
+            member,
+            slot,
+            key,
+            seed_hash,
+            path,
+        })
+    }
+
+    pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
+        Self::read(&mut data)
+            .filter(|_| data.is_empty())
+            .ok_or(Error::InvalidEncoding)
+    }
+
+    /// Keccak path check plus libcrux key validation.
+    pub fn verify(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
+        LeafOpening::from(self).verify(c, expected)?;
+        if !kem::validate_public_key(&self.key.into()) {
+            return Err(Error::InvalidKey);
+        }
+        Ok(())
+    }
+}
+
+impl Release {
+    /// Keccak only. Check against the expected slot, not just the claimed slot.
+    pub fn verify(&self, c: &Commitment, expected: Slot) -> Result<(), Error> {
+        LeafOpening::from(self).verify(c, expected)
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        encode_opening(
+            self.member,
+            self.slot,
+            &[&self.seed, &self.key_hash],
+            &self.path,
+        )
+    }
+
+    fn read(b: &mut &[u8]) -> Option<Self> {
+        let (member, slot) = read_head(b)?;
+        let seed = take(b)?;
+        let key_hash = take(b)?;
+        let path = read_path(b)?;
+        Some(Self {
+            member,
+            slot,
+            seed,
+            key_hash,
+            path,
+        })
+    }
+
+    pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
+        Self::read(&mut data)
+            .filter(|_| data.is_empty())
+            .ok_or(Error::InvalidEncoding)
+    }
+}
+
+/// Two releases for different outcomes of one round. Keccak only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Equivocation(pub Release, pub Release);
 
@@ -295,7 +389,7 @@ impl Equivocation {
         let (a, b) = (self.0.slot, self.1.slot);
         self.0.verify(c, a)?;
         self.1.verify(c, b)?;
-        if a.round != b.round || a.outcome == b.outcome || self.0.path.index == self.1.path.index {
+        if a.round != b.round || a.outcome == b.outcome {
             return Err(Error::NotEquivocation);
         }
         Ok(())
@@ -313,29 +407,53 @@ impl Equivocation {
     }
 }
 
-/// Off-chain check. Both leaves must be authenticated, even if the published
-/// bytes are themselves an invalid ML-KEM key.
-pub struct FraudProof(pub Release, pub PublishedKey);
+/// Two leaves for the same slot at different positions of one tree. An
+/// honest tree has one leaf per slot, so this costs a Keccak second
+/// preimage to forge. Keccak only. Build it from a release and a published
+/// key that disagree on the key hash, or from any two openings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateSlot(pub LeafOpening, pub LeafOpening);
 
-impl FraudProof {
+impl DuplicateSlot {
+    pub fn verify(&self, c: &Commitment) -> Result<(), Error> {
+        let slot = self.0.slot;
+        self.0.verify(c, slot)?;
+        self.1.verify(c, slot)?;
+        if self.0.path.index == self.1.path.index {
+            return Err(Error::NotDuplicate);
+        }
+        Ok(())
+    }
+
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let mut out = self.0.encode()?;
         out.extend(self.1.encode()?);
         Ok(out)
     }
     pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
-        let release = Release::read(&mut data).ok_or(Error::InvalidEncoding)?;
-        let key = PublishedKey::decode(data)?;
-        Ok(Self(release, key))
+        let a = LeafOpening::read(&mut data).ok_or(Error::InvalidEncoding)?;
+        let b = LeafOpening::decode(data)?;
+        Ok(Self(a, b))
+    }
+}
+
+/// A release whose seed does not generate the key whose hash its own leaf
+/// commits. Needs ML-KEM key generation, so it is an off-chain check unless
+/// the chain offers ML-KEM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FraudProof(pub Release);
+
+impl FraudProof {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        self.0.encode()
+    }
+    pub fn decode(data: &[u8]) -> Result<Self, Error> {
+        Release::decode(data).map(Self)
     }
 
     pub fn verify(&self, c: &Commitment) -> Result<(), Error> {
-        self.0.verify(c, self.1.slot)?;
-        self.1.inclusion(c, self.0.slot)?;
-        if self.0.path.index != self.1.path.index {
-            return Err(Error::WrongIndex);
-        }
-        if kem::generate_key_pair(self.0.seed).pk() == &self.1.key {
+        self.0.verify(c, self.0.slot)?;
+        if keccak(&[kem::generate_key_pair(self.0.seed).pk()]) == self.0.key_hash {
             return Err(Error::NotFraud);
         }
         Ok(())
