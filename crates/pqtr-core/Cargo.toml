@@ -1,0 +1,11 @@
+[package]
+name = "pqtr-core"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+zeroize = "1.9"
+sha3 = { version = "0.10.9", features = ["zeroize"] }
+subtle = "2.6"
