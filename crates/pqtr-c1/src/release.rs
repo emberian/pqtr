@@ -1,0 +1,436 @@
+//! Post-decision messages and their certificates (spec §7-§9): `PreMsg` (ω), the W-certificate,
+//! `RelMsg` (ζ), and the robust, attributable combiner.
+//!
+//! Every certificate is the same object: at least `2f + 1` signed values from distinct
+//! validators that lie on one polynomial of degree `<= f`. A signed value off that polynomial is
+//! evidence against its signer ([`OffPolynomial`]).
+
+use crate::ibe::{self, C1Error, IdentityKey, Mpk};
+use crate::msg::{Hasher, Roster, Signable, Signed};
+use crate::pack::pack_bits;
+use crate::params::{Mechanism, Setup};
+use crate::ring::{Poly, RingCtx};
+use crate::shamir::{DecodeError, ShamirCtx};
+use pqtr_core::Hash;
+use std::sync::Arc;
+use zeroize::Zeroize;
+
+/// `id_h = (chain_id, epoch, h, X)` (spec §6).
+pub fn identity(setup: &Setup, height: u64, outcome: &Hash) -> Vec<u8> {
+    let mut id = Vec::with_capacity(8 + 24 + 32);
+    id.extend_from_slice(b"c1v2/id:");
+    id.extend_from_slice(&setup.chain_id.to_le_bytes());
+    id.extend_from_slice(&setup.epoch.to_le_bytes());
+    id.extend_from_slice(&height.to_le_bytes());
+    id.extend_from_slice(outcome);
+    id
+}
+
+/// The identity of a slot-bound pool: a public function of the height alone, known when the
+/// pool is dealt (IMPLEMENTATION_NOTES §slot-bound).
+pub fn slot_identity(setup: &Setup, height: u64) -> Vec<u8> {
+    let mut id = Vec::with_capacity(10 + 24);
+    id.extend_from_slice(b"c1v2/slot:");
+    id.extend_from_slice(&setup.chain_id.to_le_bytes());
+    id.extend_from_slice(&setup.epoch.to_le_bytes());
+    id.extend_from_slice(&height.to_le_bytes());
+    id
+}
+
+/// One validator's share of a pool: `([p0]_i, [p1]_i, [p3]_i)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolShare {
+    pub p0: Poly,
+    pub p1: Poly,
+    pub p3: Poly,
+}
+
+impl Drop for PoolShare {
+    fn drop(&mut self) {
+        self.p0.zeroize();
+        self.p1.zeroize();
+        self.p3.zeroize();
+    }
+}
+
+/// Status of a pool at one validator (spec §5 step 4, §7, §8).
+#[derive(Debug, PartialEq, Eq)]
+pub enum PoolState {
+    Unused(PoolShare),
+    /// Bound to one identity; ω has been sent for it.
+    Locked { id: Vec<u8>, share: PoolShare },
+    /// ζ has been sent and the share erased.
+    Consumed { id: Vec<u8> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolError {
+    NoPool,
+    /// The pool is bound to another identity.
+    LockedToOther,
+    Consumed,
+}
+
+/// `PreMsg = Sign_i(h, pool, id_h, digest(DC_h), omega_i)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreMsg {
+    pub height: u64,
+    pub pool: u64,
+    pub id: Vec<u8>,
+    /// Digest of the sender's own decision certificate (zero for a slot-bound pool, whose ω is
+    /// sent before the decision).
+    pub dc_digest: Hash,
+    pub omega: Poly,
+}
+
+impl Signable for PreMsg {
+    const CTX: &'static [u8] = b"c1v2/pre";
+    fn body_digest(&self) -> Hash {
+        Hasher::new(Self::CTX)
+            .u64(self.height)
+            .u64(self.pool)
+            .bytes(&self.id)
+            .hash(&self.dc_digest)
+            .u64s(&self.omega.0)
+            .finish()
+    }
+}
+
+/// `RelMsg = Sign_i(h, id_h, digest(DC_h), digest(WC_h), z1_i, z3_i)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelMsg {
+    pub height: u64,
+    pub id: Vec<u8>,
+    pub dc_digest: Hash,
+    /// [`w_digest`] of the certified `w_h`. Every W-certificate of a height gives the same value.
+    pub wc_digest: Hash,
+    pub z1: Poly,
+    pub z3: Poly,
+}
+
+impl Signable for RelMsg {
+    const CTX: &'static [u8] = b"c1v2/rel";
+    fn body_digest(&self) -> Hash {
+        Hasher::new(Self::CTX)
+            .u64(self.height)
+            .bytes(&self.id)
+            .hash(&self.dc_digest)
+            .hash(&self.wc_digest)
+            .u64s(&self.z1.0)
+            .u64s(&self.z3.0)
+            .finish()
+    }
+}
+
+pub fn w_digest(height: u64, id: &[u8], w: &Poly) -> Hash {
+    Hasher::new(b"c1v2/w")
+        .u64(height)
+        .bytes(id)
+        .u64s(&w.0)
+        .finish()
+}
+
+/// `vk_i = [s']_i + a [s]_i`, broadcast at the end of the DKG (spec §4 step 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VkMsg {
+    pub chain: u64,
+    pub epoch: u64,
+    /// Seed digest the sender derived; binds the value to `a`.
+    pub rho: Hash,
+    pub vk: Poly,
+}
+
+impl Signable for VkMsg {
+    const CTX: &'static [u8] = b"c1v2/vk";
+    fn body_digest(&self) -> Hash {
+        Hasher::new(Self::CTX)
+            .u64(self.chain)
+            .u64(self.epoch)
+            .hash(&self.rho)
+            .u64s(&self.vk.0)
+            .finish()
+    }
+}
+
+/// A signed value that is one validator's evaluation of a shared polynomial.
+pub trait SharePoint: Signable {
+    /// The evaluation, as one row.
+    fn row(&self) -> Vec<u64>;
+    /// Whether two messages claim to be points of the same polynomial.
+    fn same_instance(&self, other: &Self) -> bool;
+    /// Packed wire size of the body.
+    fn wire_bytes(&self, q_bits: u32) -> usize;
+    /// Row length at ring degree `d`.
+    fn row_len(d: usize) -> usize;
+}
+
+fn packed_len(count: usize, q_bits: u32) -> usize {
+    (count * q_bits as usize).div_ceil(8)
+}
+
+impl SharePoint for PreMsg {
+    fn row(&self) -> Vec<u64> {
+        self.omega.0.clone()
+    }
+    fn same_instance(&self, o: &Self) -> bool {
+        self.height == o.height && self.pool == o.pool && self.id == o.id
+    }
+    fn wire_bytes(&self, q_bits: u32) -> usize {
+        8 + 8 + 2 + self.id.len() + 32 + packed_len(self.omega.0.len(), q_bits)
+    }
+    fn row_len(d: usize) -> usize {
+        d
+    }
+}
+
+impl SharePoint for RelMsg {
+    fn row(&self) -> Vec<u64> {
+        let mut r = Vec::with_capacity(self.z1.0.len() + self.z3.0.len());
+        r.extend_from_slice(&self.z1.0);
+        r.extend_from_slice(&self.z3.0);
+        r
+    }
+    fn same_instance(&self, o: &Self) -> bool {
+        self.height == o.height && self.id == o.id && self.wc_digest == o.wc_digest
+    }
+    fn wire_bytes(&self, q_bits: u32) -> usize {
+        8 + 2 + self.id.len() + 64 + packed_len(self.z1.0.len() + self.z3.0.len(), q_bits)
+    }
+    fn row_len(d: usize) -> usize {
+        2 * d
+    }
+}
+
+impl SharePoint for VkMsg {
+    fn row(&self) -> Vec<u64> {
+        self.vk.0.clone()
+    }
+    fn same_instance(&self, o: &Self) -> bool {
+        self.chain == o.chain && self.epoch == o.epoch && self.rho == o.rho
+    }
+    fn wire_bytes(&self, q_bits: u32) -> usize {
+        16 + 32 + packed_len(self.vk.0.len(), q_bits)
+    }
+    fn row_len(d: usize) -> usize {
+        d
+    }
+}
+
+/// Actual packed encoding of a ring element, for size measurements.
+pub fn pack_poly(p: &Poly, q_bits: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    pack_bits(&p.0, q_bits, &mut out);
+    out
+}
+
+/// The result of decoding a set of signed points.
+#[derive(Clone, Debug)]
+pub struct Certified<T> {
+    /// The polynomial at 0.
+    pub value: Vec<u64>,
+    /// At least `2f + 1` messages on the polynomial: the certificate.
+    pub agree: Vec<Arc<Signed<T>>>,
+    /// Validly signed messages off the polynomial.
+    pub off: Vec<Arc<Signed<T>>>,
+}
+
+/// Decode signed points. Messages with a bad signature, a repeated signer, a malformed row, or
+/// a different instance than `reference` are ignored, so no single message can block decoding.
+/// Returns `NotYetDecodable` until at least [`Setup::agree_min`] of the points lie on one
+/// polynomial of degree [`Setup::degree`].
+pub fn certify<T: SharePoint>(
+    setup: &Setup,
+    shamir: &ShamirCtx,
+    roster: &Roster,
+    reference: &T,
+    msgs: &[Arc<Signed<T>>],
+) -> Result<Certified<T>, DecodeError> {
+    let row_len = T::row_len(setup.params.d);
+    let q = setup.params.q;
+    let mut seen = vec![false; setup.n];
+    let mut used: Vec<(&Arc<Signed<T>>, Vec<u64>)> = Vec::with_capacity(msgs.len());
+    for m in msgs {
+        if m.signer >= setup.n || seen[m.signer] || !m.body.same_instance(reference) {
+            continue;
+        }
+        let row = m.body.row();
+        if row.len() != row_len || row.iter().any(|&c| c >= q) || !m.verify(roster) {
+            continue;
+        }
+        seen[m.signer] = true;
+        used.push((m, row));
+    }
+    used.sort_by_key(|(m, _)| m.signer);
+    let parties: Vec<usize> = used.iter().map(|(m, _)| m.signer).collect();
+    let refs: Vec<&[u64]> = used.iter().map(|(_, r)| r.as_slice()).collect();
+    // The combination coefficients depend on every signed row.
+    let mut h = Hasher::new(b"c1v2/certify-seed").u64(used.len() as u64);
+    for (m, _) in &used {
+        h = h.hash(&m.digest());
+    }
+    let seed = h.finish();
+    let decoded = shamir
+        .decode_interleaved(setup.degree(), setup.agree_min(), &parties, &refs, &seed)
+        .map_err(|_| DecodeError::NotYetDecodable)?;
+    Ok(Certified {
+        value: decoded.value_at_zero,
+        agree: decoded.agree.iter().map(|&i| used[i].0.clone()).collect(),
+        off: decoded.off.iter().map(|&i| used[i].0.clone()).collect(),
+    })
+}
+
+/// Evidence that `bad`'s signer signed a value off the certified polynomial.
+#[derive(Clone, Debug)]
+pub struct OffPolynomial<T> {
+    pub certificate: Vec<Arc<Signed<T>>>,
+    pub bad: Arc<Signed<T>>,
+}
+
+impl<T: SharePoint> OffPolynomial<T> {
+    pub fn culprit(&self) -> usize {
+        self.bad.signer
+    }
+
+    /// The certificate alone decodes with every member on the polynomial, and adding `bad`
+    /// puts exactly `bad` off it.
+    pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster) -> bool {
+        let Some(first) = self.certificate.first() else {
+            return false;
+        };
+        if self.certificate.iter().any(|m| m.signer == self.bad.signer) {
+            return false;
+        }
+        let Ok(alone) = certify(setup, shamir, roster, &first.body, &self.certificate) else {
+            return false;
+        };
+        if !alone.off.is_empty() || alone.agree.len() < setup.agree_min() {
+            return false;
+        }
+        let mut with_bad = self.certificate.clone();
+        with_bad.push(self.bad.clone());
+        match certify(setup, shamir, roster, &first.body, &with_bad) {
+            Ok(c) => c.off.len() == 1 && c.off[0].signer == self.bad.signer && c.value == alone.value,
+            Err(_) => false,
+        }
+    }
+}
+
+/// A W-certificate: `>= 2f + 1` PreMsgs for one `(h, id_h)` on one polynomial (spec §7).
+#[derive(Clone, Debug)]
+pub struct WCert {
+    pub height: u64,
+    pub id: Vec<u8>,
+    pub pres: Vec<Arc<Signed<PreMsg>>>,
+}
+
+impl WCert {
+    /// `w_h` if the certificate is valid: every message is validly signed by a distinct
+    /// validator for `(height, id)`, there are at least `2f + 1`, and all lie on one polynomial.
+    pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster) -> Option<Poly> {
+        let first = self.pres.first()?;
+        if first.body.height != self.height || first.body.id != self.id {
+            return None;
+        }
+        let c = certify(setup, shamir, roster, &first.body, &self.pres).ok()?;
+        (c.off.is_empty() && c.agree.len() == self.pres.len()).then_some(Poly(c.value))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombineError {
+    NotYetDecodable,
+    Key(C1Error),
+}
+
+pub struct Combined {
+    pub key: IdentityKey,
+    pub certificate: Vec<Arc<Signed<RelMsg>>>,
+    pub off: Vec<Arc<Signed<RelMsg>>>,
+}
+
+/// `Comb(h)` (spec §9): decode `(z1, z3)` from any set of RelMsgs for `(h, id, w)`, rebuild the
+/// first block, and return the key if `KeyValid` holds.
+#[allow(clippy::too_many_arguments)]
+pub fn combine(
+    setup: &Setup,
+    ring: &RingCtx,
+    shamir: &ShamirCtx,
+    roster: &Roster,
+    mpk: &Mpk,
+    height: u64,
+    id: &[u8],
+    w: &Poly,
+    rels: &[Arc<Signed<RelMsg>>],
+) -> Result<Combined, CombineError> {
+    let d = ring.d;
+    let wc_digest = w_digest(height, id, w);
+    let reference = RelMsg {
+        height,
+        id: id.to_vec(),
+        dc_digest: [0; 32],
+        wc_digest,
+        z1: Poly(Vec::new()),
+        z3: Poly(Vec::new()),
+    };
+    let well_formed = rels;
+    let (value, certificate, off) = if setup.mech.on(Mechanism::RobustCombine) {
+        let c = certify(setup, shamir, roster, &reference, well_formed)
+            .map_err(|_| CombineError::NotYetDecodable)?;
+        (c.value, c.agree, c.off)
+    } else {
+        // v1 behaviour: interpolate the first t shares that arrive.
+        let k = setup.degree() + 1;
+        let mut used: Vec<Arc<Signed<RelMsg>>> = Vec::new();
+        for m in well_formed {
+            if m.body.z1.0.len() == d
+                && m.body.z3.0.len() == d
+                && m.body.same_instance(&reference)
+                && m.verify(roster)
+                && !used.iter().any(|u| u.signer == m.signer)
+            {
+                used.push(m.clone());
+            }
+            if used.len() == k {
+                break;
+            }
+        }
+        if used.len() < k {
+            return Err(CombineError::NotYetDecodable);
+        }
+        let parties: Vec<usize> = used.iter().map(|m| m.signer).collect();
+        let rows: Vec<Vec<u64>> = used.iter().map(|m| m.body.row()).collect();
+        let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
+        let value = shamir
+            .interpolate_at_zero(&parties, &refs)
+            .ok_or(CombineError::NotYetDecodable)?;
+        (value, used, Vec::new())
+    };
+    let z1 = Poly(value[..d].to_vec());
+    let z3 = Poly(value[d..].to_vec());
+    let (c0, _c1) = ring.decomp(&ring.sub(&mpk.t, w));
+    let h_id = ring.expand_h_id(id);
+    let key = IdentityKey::complete(ring, mpk, &h_id, z1, c0, z3);
+    ibe::key_valid(ring, mpk, setup.b_z(), id, &key).map_err(CombineError::Key)?;
+    Ok(Combined {
+        key,
+        certificate,
+        off,
+    })
+}
+
+/// A key posted by one combiner. Anyone checks it with `KeyValid`; no shares are needed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostedKey {
+    pub height: u64,
+    pub id: Vec<u8>,
+    /// [`IdentityKey::to_posted_bytes`].
+    pub bytes: Vec<u8>,
+}
+
+impl PostedKey {
+    pub fn verify(&self, setup: &Setup, ring: &RingCtx, mpk: &Mpk) -> Option<IdentityKey> {
+        let key = IdentityKey::from_posted_bytes(ring, mpk, &self.id, &self.bytes).ok()?;
+        ibe::key_valid(ring, mpk, setup.b_z(), &self.id, &key).ok()?;
+        Some(key)
+    }
+}

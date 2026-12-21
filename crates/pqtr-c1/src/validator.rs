@@ -1,0 +1,985 @@
+//! One validator: its keys, its shares, its consensus state and its release state.
+//!
+//! A [`Validator`] sees only what is delivered to it. Dealing sessions (DKG, Prep) are driven
+//! round by round over a broadcast channel; consensus and the post-decision messages are driven
+//! by [`Validator::handle`] and [`Validator::on_timeout`] under any delivery order.
+//!
+//! The release rules (spec §6-§8):
+//! - ω for height `h` is sent only after this validator has decided `h` with a certificate it
+//!   verified; ζ only after it also holds a W-certificate. Nothing else triggers either.
+//! - One pool per height, bound to the first identity it is used for, kept until ζ is sent.
+//!   No timeout erases a pool.
+//! - A vote counts on its own signature. Its extension is processed separately and ignored if
+//!   it is not a valid ω or ζ message.
+
+use crate::consensus::{
+    Block, DecisionCert, Proposal, Tendermint, Timeout, TmOut, Vote, VoteKind,
+};
+use crate::dealing::{
+    self, Answer, Complaint, DealHeader, DealerVerdict, DealingEvidence, DealingSpec, DealingState,
+    Dealt, Envelope,
+};
+use crate::gauss::ShakeRng;
+use crate::ibe::{IdentityKey, MasterPubKey, Mpk};
+use crate::msg::{Hasher, Roster, Signable, Signed, ValidatorKeys};
+use crate::params::{Mechanism, Setup};
+use crate::release::{
+    self, Certified, CombineError, OffPolynomial, PoolError, PoolShare, PoolState, PostedKey,
+    PreMsg, RelMsg, VkMsg, WCert,
+};
+use crate::ring::{NttPoly, Poly, RingCtx};
+use crate::shamir::{DecodeError, ShamirCtx};
+use crate::v3s::{SessionId, SessionKind};
+use pqtr_core::{Hash, keccak};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use zeroize::Zeroize;
+
+/// A vote extension (spec §6 option (b)).
+#[derive(Clone, Debug)]
+pub enum Extension {
+    Pre(Arc<Signed<PreMsg>>),
+    Rel(Arc<Signed<RelMsg>>),
+    /// Bytes that are not a message at all.
+    Opaque(Vec<u8>),
+}
+
+#[derive(Clone, Debug)]
+pub struct VoteMsg {
+    pub vote: Arc<Signed<Vote>>,
+    pub ext: Option<Extension>,
+}
+
+#[derive(Clone, Debug)]
+pub enum NetMsg {
+    Proposal(Arc<Signed<Proposal>>),
+    Vote(VoteMsg),
+    Decision(Arc<DecisionCert>),
+    Pre(Arc<Signed<PreMsg>>),
+    WCert(Arc<WCert>),
+    Rel(Arc<Signed<RelMsg>>),
+    Key(Arc<PostedKey>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Out {
+    Broadcast(NetMsg),
+    Timer(Timeout),
+}
+
+/// The dealer's salt, revealed after every header is on the channel (DKG round 2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SaltReveal {
+    pub session: SessionId,
+    pub dealer: usize,
+    pub salt: [u8; 32],
+}
+
+impl Signable for SaltReveal {
+    const CTX: &'static [u8] = b"c1v2/salt";
+    fn body_digest(&self) -> Hash {
+        Hasher::new(Self::CTX)
+            .bytes(&self.session.bytes())
+            .u64(self.dealer as u64)
+            .hash(&self.salt)
+            .finish()
+    }
+}
+
+/// Signed evidence that a validator deviated.
+#[derive(Clone, Debug)]
+pub enum Evidence {
+    Dealing(DealingSpec, DealingEvidence),
+    Vk(OffPolynomial<VkMsg>),
+    Omega(OffPolynomial<PreMsg>),
+    Zeta(OffPolynomial<RelMsg>),
+}
+
+impl Evidence {
+    pub fn culprit(&self) -> usize {
+        match self {
+            Self::Dealing(_, e) => e.culprit(),
+            Self::Vk(e) => e.culprit(),
+            Self::Omega(e) => e.culprit(),
+            Self::Zeta(e) => e.culprit(),
+        }
+    }
+
+    /// Check the evidence from public data alone.
+    pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster) -> bool {
+        match self {
+            Self::Dealing(spec, e) => e.verify(spec, shamir, roster),
+            Self::Vk(e) => e.verify(setup, shamir, roster),
+            Self::Omega(e) => e.verify(setup, shamir, roster),
+            Self::Zeta(e) => e.verify(setup, shamir, roster),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// Carry ω and ζ of height `h` on the votes of `h + 1` (spec §6 option (b)).
+    pub pipelined: bool,
+    /// Combine keys locally from RelMsgs.
+    pub combine: bool,
+    /// Identities are a function of the height alone; ω is exchanged when the pool is dealt
+    /// and ζ is the only message after the decision (IMPLEMENTATION_NOTES §slot-bound).
+    pub slot_bound: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            pipelined: false,
+            combine: true,
+            slot_bound: false,
+        }
+    }
+}
+
+/// State-transition trace, for the tests that instrument the message layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trace {
+    Decided { height: u64, block: Hash },
+    SentPre { height: u64, id: Vec<u8> },
+    SentRel { height: u64, id: Vec<u8> },
+    PoolRefused { height: u64, reason: PoolError },
+}
+
+struct SessionRun {
+    state: DealingState,
+    /// Seed of this validator's own dealing in the session, if it is a dealer.
+    deal_seed: Option<[u8; 32]>,
+}
+
+/// Long-term key share `([s']_i, [s]_i)`.
+pub struct SkShare {
+    pub s_prime: Poly,
+    pub s: Poly,
+}
+
+impl Drop for SkShare {
+    fn drop(&mut self) {
+        self.s_prime.zeroize();
+        self.s.zeroize();
+    }
+}
+
+/// Release state of one height.
+#[derive(Default)]
+pub struct HeightRelease {
+    pub dc: Option<Arc<DecisionCert>>,
+    pub id: Vec<u8>,
+    pub pres: BTreeMap<usize, Arc<Signed<PreMsg>>>,
+    pub rels: BTreeMap<usize, Arc<Signed<RelMsg>>>,
+    pub w: Option<Poly>,
+    pub wcert: Option<Arc<WCert>>,
+    pub my_pre: Option<Arc<Signed<PreMsg>>>,
+    pub my_rel: Option<Arc<Signed<RelMsg>>>,
+    pub key: Option<IdentityKey>,
+    pres_tried: usize,
+    rels_tried: usize,
+    /// The pool refused ζ for this height; do not ask again.
+    rel_refused: bool,
+}
+
+pub struct Validator {
+    pub setup: Setup,
+    pub index: usize,
+    pub config: Config,
+    keys: ValidatorKeys,
+    pub roster: Arc<Roster>,
+    pub ring: Arc<RingCtx>,
+    pub shamir: Arc<ShamirCtx>,
+    seed: [u8; 32],
+    sessions: BTreeMap<SessionId, SessionRun>,
+    dkg_rho: Option<Hash>,
+    dkg_seeds: Option<([u8; 32], [u8; 32])>,
+    a: Option<NttPoly>,
+    sk: Option<SkShare>,
+    pub mpk: Option<Arc<Mpk>>,
+    pools: BTreeMap<u64, PoolState>,
+    pub tm: Tendermint,
+    pub heights: BTreeMap<u64, HeightRelease>,
+    early_pres: BTreeMap<u64, BTreeMap<usize, Arc<Signed<PreMsg>>>>,
+    early_rels: BTreeMap<u64, BTreeMap<usize, Arc<Signed<RelMsg>>>>,
+    /// ω and ζ waiting to ride on a vote of the next height (pipelined mode).
+    ext_pre: BTreeMap<u64, Arc<Signed<PreMsg>>>,
+    ext_rel: BTreeMap<u64, Arc<Signed<RelMsg>>>,
+    pub evidence: Vec<Evidence>,
+    pub trace: Vec<Trace>,
+}
+
+impl Validator {
+    pub fn new(
+        setup: Setup,
+        keys: ValidatorKeys,
+        roster: Arc<Roster>,
+        ring: Arc<RingCtx>,
+        shamir: Arc<ShamirCtx>,
+        seed: [u8; 32],
+    ) -> Self {
+        let index = keys.index;
+        Self {
+            tm: Tendermint::new(&setup, index),
+            setup,
+            index,
+            config: Config::default(),
+            keys,
+            roster,
+            ring,
+            shamir,
+            seed,
+            sessions: BTreeMap::new(),
+            dkg_rho: None,
+            dkg_seeds: None,
+            a: None,
+            sk: None,
+            mpk: None,
+            pools: BTreeMap::new(),
+            heights: BTreeMap::new(),
+            early_pres: BTreeMap::new(),
+            early_rels: BTreeMap::new(),
+            ext_pre: BTreeMap::new(),
+            ext_rel: BTreeMap::new(),
+            evidence: Vec::new(),
+            trace: Vec::new(),
+        }
+    }
+
+    /// This validator's keys. Only the simulator's adversary interface reads them, and only for
+    /// corrupt validators.
+    pub(crate) fn keys(&self) -> &ValidatorKeys {
+        &self.keys
+    }
+
+    pub(crate) fn sk_share(&self) -> Option<&SkShare> {
+        self.sk.as_ref()
+    }
+
+    pub fn pool_state(&self, pool: u64) -> Option<&PoolState> {
+        self.pools.get(&pool)
+    }
+
+    pub(crate) fn pool_state_mut(&mut self, pool: u64) -> Option<&mut PoolState> {
+        self.pools.get_mut(&pool)
+    }
+
+    pub fn has_decided(&self, height: u64) -> bool {
+        self.tm.decisions.contains_key(&height)
+    }
+
+    // ---------------------------------------------------------------- dealing sessions
+
+    fn deal_seed(&self, session: &SessionId) -> [u8; 32] {
+        keccak(&[b"c1v2/deal-seed", &self.seed, &session.bytes()])
+    }
+
+    fn dkg_salt(&self, session: &SessionId) -> [u8; 32] {
+        keccak(&[b"c1v2/dkg-salt", &self.seed, &session.bytes()])
+    }
+
+    fn session_mut(&mut self, spec: &DealingSpec) -> &mut SessionRun {
+        self.sessions.entry(spec.session).or_insert_with(|| SessionRun {
+            state: DealingState::new(spec.clone()),
+            deal_seed: None,
+        })
+    }
+
+    /// The dealing of this validator in a session, a deterministic function of its seed. The
+    /// validator does not store the dealing; it recomputes it to answer complaints.
+    fn my_dealing(&self, spec: &DealingSpec, seed: &[u8; 32]) -> Dealt {
+        let mut rng = ShakeRng::from_parts(&[b"c1v2/dealing", seed]);
+        let secrets = dealing::sample_secrets(spec, &self.shamir, &mut rng);
+        let salt_commit = if spec.session.kind == SessionKind::Dkg {
+            dealing::salt_commitment(&spec.session, self.index, &self.dkg_salt(&spec.session))
+        } else {
+            [0u8; 32]
+        };
+        dealing::deal(spec, &self.shamir, &self.keys, &secrets, None, salt_commit, &mut rng)
+    }
+
+    /// Round 1 of a dealing session, for a dealer of that session.
+    pub fn deal_round1(&mut self, spec: &DealingSpec) -> Dealt {
+        assert!(spec.is_dealer(self.index));
+        let seed = self.deal_seed(&spec.session);
+        self.session_mut(spec).deal_seed = Some(seed);
+        self.my_dealing(spec, &seed)
+    }
+
+    /// Round 2 for one dealer: check its header and this validator's envelope.
+    pub fn deal_round2(
+        &mut self,
+        spec: &DealingSpec,
+        header: &Signed<DealHeader>,
+        envelope: Option<&Envelope>,
+    ) -> Option<Signed<Complaint>> {
+        let shamir = self.shamir.clone();
+        let roster = self.roster.clone();
+        self.session_mut(spec);
+        let run = self.sessions.get_mut(&spec.session).unwrap();
+        run.state.on_dealing(&shamir, &roster, &self.keys, header, envelope)
+    }
+
+    /// Round 3: answer the `Missing` complaints against this validator's dealing.
+    pub fn deal_round3(
+        &mut self,
+        spec: &DealingSpec,
+        complaints: &[Arc<Signed<Complaint>>],
+    ) -> Vec<Signed<Answer>> {
+        let Some(seed) = self.sessions.get(&spec.session).and_then(|r| r.deal_seed) else {
+            return Vec::new();
+        };
+        let mine: Vec<Arc<Signed<Complaint>>> = complaints
+            .iter()
+            .filter(|c| c.body.dealer == self.index && c.body.kind == dealing::ComplaintKind::Missing)
+            .cloned()
+            .collect();
+        if mine.is_empty() {
+            return Vec::new();
+        }
+        let dealt = self.my_dealing(spec, &seed);
+        dealing::answer_complaints(spec, &self.roster, &self.keys, &dealt.openings, &mine)
+    }
+
+    /// Judge one dealer from the broadcast messages about it and fold the result in.
+    pub fn deal_settle(
+        &mut self,
+        spec: &DealingSpec,
+        header: &Arc<Signed<DealHeader>>,
+        complaints: &[Arc<Signed<Complaint>>],
+        answers: &[Arc<Signed<Answer>>],
+    ) -> DealerVerdict {
+        let verdict = dealing::judge_dealer(spec, &self.shamir, &self.roster, header, complaints, answers);
+        self.deal_settle_with(spec, header.signer, &verdict);
+        verdict
+    }
+
+    /// As [`Self::deal_settle`] with a verdict computed once for many validators. The verdict is
+    /// a function of broadcast messages, so every validator computes the same one.
+    pub fn deal_settle_with(&mut self, spec: &DealingSpec, dealer: usize, verdict: &DealerVerdict) {
+        let shamir = self.shamir.clone();
+        let me = self.index;
+        self.session_mut(spec);
+        let run = self.sessions.get_mut(&spec.session).unwrap();
+        if run.state.settled.contains(&dealer) {
+            return;
+        }
+        run.state.settle(&shamir, me, dealer, verdict);
+        for e in &verdict.evidence {
+            self.evidence.push(Evidence::Dealing(spec.clone(), e.clone()));
+        }
+    }
+
+    pub fn qualified(&self, session: &SessionId) -> Vec<usize> {
+        self.sessions
+            .get(session)
+            .map(|r| r.state.qualified.clone())
+            .unwrap_or_default()
+    }
+
+    /// DKG round 2: reveal the salt committed in this validator's header.
+    pub fn dkg_salt_reveal(&self) -> Signed<SaltReveal> {
+        let session = DealingSpec::dkg(&self.setup).session;
+        Signed::sign(
+            SaltReveal {
+                session,
+                dealer: self.index,
+                salt: self.dkg_salt(&session),
+            },
+            self.index,
+            &self.keys.sig_sk,
+        )
+    }
+
+    /// DKG round 4, after every dealer is settled: derive the seeds from the salts of the
+    /// qualified dealers, aggregate the shares and broadcast `vk_i = [s']_i + a [s]_i`.
+    ///
+    /// A qualified dealer that did not reveal its salt contributes the zero salt. Its choice to
+    /// reveal or not gives the adversary one bit per corrupt dealer over the seed, the same
+    /// power as withdrawing the dealing, and does not change the shares.
+    pub fn dkg_round4(
+        &mut self,
+        headers: &BTreeMap<usize, Arc<Signed<DealHeader>>>,
+        salts: &[Arc<Signed<SaltReveal>>],
+    ) -> Signed<VkMsg> {
+        let spec = DealingSpec::dkg(&self.setup);
+        let run = self.sessions.remove(&spec.session).expect("DKG session ran");
+        let qualified = run.state.qualified.clone();
+        let mut h = Hasher::new(b"c1v2/rho").bytes(&spec.session.bytes());
+        for &j in &qualified {
+            let commit = headers[&j].body.salt_commit;
+            let salt = salts
+                .iter()
+                .find(|s| {
+                    s.signer == j
+                        && s.body.dealer == j
+                        && s.body.session == spec.session
+                        && dealing::salt_commitment(&spec.session, j, &s.body.salt) == commit
+                        && s.verify(&self.roster)
+                })
+                .map(|s| s.body.salt)
+                .unwrap_or([0u8; 32]);
+            h = h.u64(j as u64).hash(&salt);
+        }
+        let rho = h.finish();
+        let rho_a = keccak(&[b"c1v2/rho_a", &rho]);
+        let rho_t = keccak(&[b"c1v2/rho_t", &rho]);
+        let a = self.ring.expand_a(&rho_a);
+        let d = self.ring.d;
+        let agg = run.state.into_aggregate();
+        let s_prime = Poly(agg[0][..d].to_vec());
+        let s = Poly(agg[0][d..].to_vec());
+        let vk = self.ring.add(&s_prime, &self.ring.mul(&a, &s));
+        self.sk = Some(SkShare { s_prime, s });
+        self.a = Some(a);
+        self.dkg_rho = Some(rho);
+        self.dkg_seeds = Some((rho_a, rho_t));
+        Signed::sign(
+            VkMsg {
+                chain: self.setup.chain_id,
+                epoch: self.setup.epoch,
+                rho,
+                vk,
+            },
+            self.index,
+            &self.keys.sig_sk,
+        )
+    }
+
+    /// DKG output (spec §4 step 5): `b = beta - P_B(0)` for the one polynomial of degree `<= f`
+    /// that at least `2f + 1` broadcast `vk_i` lie on. Never interpolates a fixed subset.
+    pub fn dkg_finish(&mut self, vks: &[Arc<Signed<VkMsg>>]) -> Result<(), DecodeError> {
+        let rho = self.dkg_rho.expect("round 4 ran");
+        let (rho_a, rho_t) = self.dkg_seeds.expect("round 4 ran");
+        let reference = VkMsg {
+            chain: self.setup.chain_id,
+            epoch: self.setup.epoch,
+            rho,
+            vk: Poly(Vec::new()),
+        };
+        let pb0 = if self.setup.mech.on(Mechanism::MpkDecode) {
+            let c: Certified<VkMsg> =
+                release::certify(&self.setup, &self.shamir, &self.roster, &reference, vks)?;
+            for bad in &c.off {
+                self.evidence.push(Evidence::Vk(OffPolynomial {
+                    certificate: c.agree.clone(),
+                    bad: bad.clone(),
+                }));
+            }
+            c.value
+        } else {
+            // v1: interpolate the first t broadcast values, unchecked.
+            let k = self.setup.degree() + 1;
+            let mut first: Vec<&Arc<Signed<VkMsg>>> = vks.iter().collect();
+            first.sort_by_key(|m| m.signer);
+            first.truncate(k);
+            let parties: Vec<usize> = first.iter().map(|m| m.signer).collect();
+            let rows: Vec<&[u64]> = first.iter().map(|m| m.body.vk.0.as_slice()).collect();
+            self.shamir
+                .interpolate_at_zero(&parties, &rows)
+                .ok_or(DecodeError::NotYetDecodable)?
+        };
+        let beta = self.ring.constant(self.ring.m.reduce_u64(self.setup.params.beta()));
+        let b = self.ring.sub(&beta, &Poly(pb0));
+        self.mpk = Some(Arc::new(Mpk::new(&self.ring, MasterPubKey { rho_a, rho_t, b })));
+        Ok(())
+    }
+
+    /// End of Prep for `pool`: install the aggregated share as an unused pool.
+    pub fn prep_finish(&mut self, pool: u64) {
+        let spec = DealingSpec::prep(&self.setup, pool);
+        let Some(run) = self.sessions.remove(&spec.session) else {
+            return;
+        };
+        if run.state.qualified.is_empty() {
+            return;
+        }
+        let d = self.ring.d;
+        let agg = run.state.into_aggregate();
+        let share = PoolShare {
+            p0: Poly(agg[0][..d].to_vec()),
+            p1: Poly(agg[0][d..].to_vec()),
+            p3: Poly(agg[1].clone()),
+        };
+        self.pools.insert(pool, PoolState::Unused(share));
+    }
+
+    // ---------------------------------------------------------------- release
+
+    fn identity_of(&self, height: u64, block: &Block) -> Vec<u8> {
+        if self.config.slot_bound {
+            release::slot_identity(&self.setup, height)
+        } else {
+            release::identity(&self.setup, height, &block.outcome())
+        }
+    }
+
+    /// Spec §7 steps 2-5: bind the pool of `height` to `id` and compute ω.
+    fn make_pre(&mut self, height: u64, id: &[u8], dc_digest: Hash) -> Result<Arc<Signed<PreMsg>>, PoolError> {
+        let pool = self.setup.pool_of_height(height);
+        let relock = !self.setup.mech.on(Mechanism::OneIdentityPerPool);
+        let state = self.pools.remove(&pool).ok_or(PoolError::NoPool)?;
+        let (share, result) = match state {
+            PoolState::Unused(share) => (Some(share), Ok(())),
+            PoolState::Locked { id: bound, share } if bound == id || relock => (Some(share), Ok(())),
+            PoolState::Locked { id: bound, share } => {
+                self.pools.insert(pool, PoolState::Locked { id: bound, share });
+                (None, Err(PoolError::LockedToOther))
+            }
+            PoolState::Consumed { id: bound } => {
+                self.pools.insert(pool, PoolState::Consumed { id: bound });
+                (None, Err(PoolError::Consumed))
+            }
+        };
+        result?;
+        let share = share.unwrap();
+        let ring = &self.ring;
+        let a = self.a.as_ref().expect("DKG finished");
+        let h_id = ring.expand_h_id(id);
+        let omega = ring.add(
+            &share.p0,
+            &ring.add(&ring.mul(a, &share.p1), &ring.mul(&h_id, &share.p3)),
+        );
+        self.pools.insert(
+            pool,
+            PoolState::Locked {
+                id: id.to_vec(),
+                share,
+            },
+        );
+        Ok(Arc::new(Signed::sign(
+            PreMsg {
+                height,
+                pool,
+                id: id.to_vec(),
+                dc_digest,
+                omega,
+            },
+            self.index,
+            &self.keys.sig_sk,
+        )))
+    }
+
+    /// Spec §8: with `w_h` certified, compute ζ and erase the pool share.
+    fn make_rel(&mut self, height: u64, id: &[u8], dc_digest: Hash, w: &Poly) -> Result<Arc<Signed<RelMsg>>, PoolError> {
+        let pool = self.setup.pool_of_height(height);
+        let state = self.pools.remove(&pool).ok_or(PoolError::NoPool)?;
+        let share = match state {
+            PoolState::Locked { id: bound, share } if bound == id => share,
+            PoolState::Unused(share) => share,
+            PoolState::Locked { id: bound, share } => {
+                self.pools.insert(pool, PoolState::Locked { id: bound, share });
+                return Err(PoolError::LockedToOther);
+            }
+            PoolState::Consumed { id: bound } => {
+                self.pools.insert(pool, PoolState::Consumed { id: bound });
+                return Err(PoolError::Consumed);
+            }
+        };
+        let ring = &self.ring;
+        let mpk = self.mpk.as_ref().expect("DKG finished");
+        let sk = self.sk.as_ref().expect("DKG finished");
+        let (c0, _c1) = ring.decomp(&ring.sub(&mpk.t, w));
+        let z1 = ring.add(&share.p1, &ring.mul(&ring.ntt(&sk.s), &c0));
+        let z3 = share.p3.clone();
+        drop(share);
+        self.pools.insert(pool, PoolState::Consumed { id: id.to_vec() });
+        Ok(Arc::new(Signed::sign(
+            RelMsg {
+                height,
+                id: id.to_vec(),
+                dc_digest,
+                wc_digest: release::w_digest(height, id, w),
+                z1,
+                z3,
+            },
+            self.index,
+            &self.keys.sig_sk,
+        )))
+    }
+
+    /// Slot-bound mode: the identity of the pool of `height` is public once the pool exists, so
+    /// ω can be sent now.
+    pub fn slot_pre(&mut self, height: u64) -> Vec<Out> {
+        assert!(self.config.slot_bound);
+        let mut out = Vec::new();
+        let id = release::slot_identity(&self.setup, height);
+        let hr = self.heights.entry(height).or_default();
+        hr.id = id.clone();
+        match self.make_pre(height, &id, [0u8; 32]) {
+            Ok(pre) => {
+                self.trace.push(Trace::SentPre { height, id });
+                let hr = self.heights.get_mut(&height).unwrap();
+                hr.pres.insert(self.index, pre.clone());
+                hr.my_pre = Some(pre.clone());
+                out.push(Out::Broadcast(NetMsg::Pre(pre)));
+            }
+            Err(reason) => self.trace.push(Trace::PoolRefused { height, reason }),
+        }
+        self.progress(height, &mut out);
+        out
+    }
+
+    fn on_decided(&mut self, dc: Arc<DecisionCert>, out: &mut Vec<Out>) {
+        let height = dc.height;
+        self.trace.push(Trace::Decided {
+            height,
+            block: dc.block.id(),
+        });
+        let id = self.identity_of(height, &dc.block);
+        let hr = self.heights.entry(height).or_default();
+        hr.id = id.clone();
+        hr.dc = Some(dc.clone());
+        if !self.config.slot_bound && hr.my_pre.is_none() {
+            match self.make_pre(height, &id, dc.digest()) {
+                Ok(pre) => {
+                    self.trace.push(Trace::SentPre {
+                        height,
+                        id: id.clone(),
+                    });
+                    let hr = self.heights.get_mut(&height).unwrap();
+                    hr.pres.insert(self.index, pre.clone());
+                    hr.my_pre = Some(pre.clone());
+                    if self.config.pipelined && self.tm.is_running() && self.tm.height == height + 1 {
+                        self.ext_pre.insert(height, pre);
+                    } else {
+                        out.push(Out::Broadcast(NetMsg::Pre(pre)));
+                    }
+                }
+                Err(reason) => self.trace.push(Trace::PoolRefused { height, reason }),
+            }
+        }
+        // Messages that arrived before this validator decided.
+        if let Some(buf) = self.early_pres.remove(&height) {
+            for (_, m) in buf {
+                self.accept_pre(m);
+            }
+        }
+        if let Some(buf) = self.early_rels.remove(&height) {
+            for (_, m) in buf {
+                self.accept_rel(m);
+            }
+        }
+        // Extensions that were waiting for a vote of this height and never got one.
+        if height > 0 {
+            if let Some(pre) = self.ext_pre.remove(&(height - 1)) {
+                out.push(Out::Broadcast(NetMsg::Pre(pre)));
+            }
+            if let Some(rel) = self.ext_rel.remove(&(height - 1)) {
+                out.push(Out::Broadcast(NetMsg::Rel(rel)));
+            }
+        }
+        self.progress(height, out);
+    }
+
+    /// Store a PreMsg for a height whose identity this validator knows.
+    fn accept_pre(&mut self, m: Arc<Signed<PreMsg>>) {
+        let height = m.body.height;
+        let pool = self.setup.pool_of_height(height);
+        let d = self.ring.d;
+        let Some(hr) = self.heights.get_mut(&height) else {
+            return;
+        };
+        if m.signer >= self.setup.n
+            || hr.pres.contains_key(&m.signer)
+            || m.body.id != hr.id
+            || m.body.pool != pool
+            || m.body.omega.0.len() != d
+            || !m.verify(&self.roster)
+        {
+            return;
+        }
+        hr.pres.insert(m.signer, m);
+    }
+
+    fn accept_rel(&mut self, m: Arc<Signed<RelMsg>>) {
+        let height = m.body.height;
+        let d = self.ring.d;
+        let Some(hr) = self.heights.get_mut(&height) else {
+            return;
+        };
+        if m.signer >= self.setup.n
+            || hr.rels.contains_key(&m.signer)
+            || m.body.id != hr.id
+            || m.body.z1.0.len() != d
+            || m.body.z3.0.len() != d
+            || !m.verify(&self.roster)
+        {
+            return;
+        }
+        hr.rels.insert(m.signer, m);
+    }
+
+    /// Advance the release of `height` as far as the messages held allow.
+    fn progress(&mut self, height: u64, out: &mut Vec<Out>) {
+        let Some(hr) = self.heights.get(&height) else {
+            return;
+        };
+        let id = hr.id.clone();
+        // W-certificate: 2f + 1 signed ω on one polynomial.
+        if hr.w.is_none() && hr.pres.len() >= self.setup.agree_min() && hr.pres.len() != hr.pres_tried {
+            let msgs: Vec<Arc<Signed<PreMsg>>> = hr.pres.values().cloned().collect();
+            let reference = msgs[0].body.clone();
+            let tried = msgs.len();
+            let res = release::certify(&self.setup, &self.shamir, &self.roster, &reference, &msgs);
+            let hr = self.heights.get_mut(&height).unwrap();
+            hr.pres_tried = tried;
+            if let Ok(c) = res {
+                for bad in &c.off {
+                    self.evidence.push(Evidence::Omega(OffPolynomial {
+                        certificate: c.agree.clone(),
+                        bad: bad.clone(),
+                    }));
+                }
+                hr.w = Some(Poly(c.value));
+                hr.wcert = Some(Arc::new(WCert {
+                    height,
+                    id: id.clone(),
+                    pres: c.agree,
+                }));
+            }
+        }
+        // ζ: needs the decision certificate and the W-certificate.
+        let hr = self.heights.get(&height).unwrap();
+        if hr.my_rel.is_none() && !hr.rel_refused {
+            if let (Some(dc), Some(w)) = (hr.dc.clone(), hr.w.clone()) {
+                match self.make_rel(height, &id, dc.digest(), &w) {
+                    Ok(rel) => {
+                        self.trace.push(Trace::SentRel {
+                            height,
+                            id: id.clone(),
+                        });
+                        let hr = self.heights.get_mut(&height).unwrap();
+                        hr.rels.insert(self.index, rel.clone());
+                        hr.my_rel = Some(rel.clone());
+                        if self.config.pipelined && self.tm.is_running() && self.tm.height == height + 1 {
+                            self.ext_rel.insert(height, rel);
+                        } else {
+                            out.push(Out::Broadcast(NetMsg::Rel(rel)));
+                        }
+                    }
+                    Err(reason) => {
+                        self.heights.get_mut(&height).unwrap().rel_refused = true;
+                        self.trace.push(Trace::PoolRefused { height, reason });
+                    }
+                }
+            }
+        }
+        // Combine.
+        let hr = self.heights.get(&height).unwrap();
+        if self.config.combine
+            && hr.key.is_none()
+            && hr.rels.len() >= self.setup.agree_min().min(self.setup.degree() + 1)
+            && hr.rels.len() != hr.rels_tried
+        {
+            if let (Some(w), Some(mpk)) = (hr.w.clone(), self.mpk.clone()) {
+                let msgs: Vec<Arc<Signed<RelMsg>>> = hr.rels.values().cloned().collect();
+                let tried = msgs.len();
+                let res = release::combine(
+                    &self.setup,
+                    &self.ring,
+                    &self.shamir,
+                    &self.roster,
+                    &mpk,
+                    height,
+                    &id,
+                    &w,
+                    &msgs,
+                );
+                let hr = self.heights.get_mut(&height).unwrap();
+                hr.rels_tried = tried;
+                match res {
+                    Ok(c) => {
+                        for bad in &c.off {
+                            self.evidence.push(Evidence::Zeta(OffPolynomial {
+                                certificate: c.certificate.clone(),
+                                bad: bad.clone(),
+                            }));
+                        }
+                        hr.key = Some(c.key);
+                    }
+                    Err(CombineError::NotYetDecodable) | Err(CombineError::Key(_)) => {}
+                }
+            }
+        }
+    }
+
+    fn on_pre(&mut self, m: Arc<Signed<PreMsg>>, out: &mut Vec<Out>) {
+        let height = m.body.height;
+        if self.config.slot_bound
+            && !self.heights.contains_key(&height)
+            && self.pools.contains_key(&self.setup.pool_of_height(height))
+        {
+            // The identity of a slot-bound pool is known before the decision.
+            self.heights.entry(height).or_default().id = release::slot_identity(&self.setup, height);
+        }
+        if self.heights.contains_key(&height) {
+            self.accept_pre(m);
+            self.progress(height, out);
+        } else if height >= self.tm.height && height < self.tm.height + 2 && m.signer < self.setup.n {
+            self.early_pres.entry(height).or_default().entry(m.signer).or_insert(m);
+        }
+    }
+
+    fn on_rel(&mut self, m: Arc<Signed<RelMsg>>, out: &mut Vec<Out>) {
+        let height = m.body.height;
+        if self.heights.contains_key(&height) {
+            self.accept_rel(m);
+            self.progress(height, out);
+        } else if height >= self.tm.height && height < self.tm.height + 2 && m.signer < self.setup.n {
+            self.early_rels.entry(height).or_default().entry(m.signer).or_insert(m);
+        }
+    }
+
+    /// A W-certificate from someone else. Adopted only if it verifies.
+    fn on_wcert(&mut self, wc: Arc<WCert>, out: &mut Vec<Out>) {
+        let Some(hr) = self.heights.get(&wc.height) else {
+            return;
+        };
+        if hr.w.is_some() || hr.id != wc.id {
+            return;
+        }
+        let w = if self.setup.mech.on(Mechanism::VerifyWCert) {
+            wc.verify(&self.setup, &self.shamir, &self.roster)
+        } else {
+            // v1: take w from whatever the certificate carries.
+            let k = self.setup.degree() + 1;
+            let parties: Vec<usize> = wc.pres.iter().take(k).map(|m| m.signer).collect();
+            let rows: Vec<&[u64]> = wc.pres.iter().take(k).map(|m| m.body.omega.0.as_slice()).collect();
+            self.shamir.interpolate_at_zero(&parties, &rows).map(Poly)
+        };
+        if let Some(w) = w {
+            let hr = self.heights.get_mut(&wc.height).unwrap();
+            hr.w = Some(w);
+            hr.wcert = Some(wc.clone());
+            self.progress(wc.height, out);
+        }
+    }
+
+    fn on_key(&mut self, k: &PostedKey) {
+        let Some(mpk) = self.mpk.clone() else {
+            return;
+        };
+        let Some(hr) = self.heights.get_mut(&k.height) else {
+            return;
+        };
+        if hr.key.is_some() || hr.dc.is_none() || hr.id != k.id {
+            return;
+        }
+        if let Some(key) = k.verify(&self.setup, &self.ring, &mpk) {
+            hr.key = Some(key);
+        }
+    }
+
+    // ---------------------------------------------------------------- consensus glue
+
+    fn extension_valid(&self, ext: &Extension) -> bool {
+        match ext {
+            Extension::Pre(m) => m.verify(&self.roster),
+            Extension::Rel(m) => m.verify(&self.roster),
+            Extension::Opaque(_) => false,
+        }
+    }
+
+    fn absorb(&mut self, tm_out: Vec<TmOut>, out: &mut Vec<Out>) {
+        for o in tm_out {
+            match o {
+                TmOut::Proposal(p) => out.push(Out::Broadcast(NetMsg::Proposal(p))),
+                TmOut::Schedule(t) => out.push(Out::Timer(t)),
+                TmOut::Vote(v) => {
+                    let h = v.body.height;
+                    let mut ext = None;
+                    if self.config.pipelined && h > 0 {
+                        ext = match v.body.kind {
+                            VoteKind::Prevote => self.ext_pre.remove(&(h - 1)).map(Extension::Pre),
+                            VoteKind::Precommit => self.ext_rel.remove(&(h - 1)).map(Extension::Rel),
+                        };
+                    }
+                    if !self.setup.mech.on(Mechanism::PreAfterDecision)
+                        && v.body.kind == VoteKind::Precommit
+                    {
+                        // v1 timing: ω for the block rides on this height's own precommit.
+                        if let Some(block) = v.body.block_id.and_then(|id| self.tm.proposal_block(h, &id)) {
+                            let id = self.identity_of(h, &block);
+                            if let Ok(pre) = self.make_pre(h, &id, [0u8; 32]) {
+                                self.trace.push(Trace::SentPre { height: h, id });
+                                ext = Some(Extension::Pre(pre));
+                            }
+                        }
+                    }
+                    out.push(Out::Broadcast(NetMsg::Vote(VoteMsg { vote: v, ext })));
+                }
+                TmOut::RoundTimedOut { height, .. } => {
+                    if !self.setup.mech.on(Mechanism::KeepPoolOnTimeout) {
+                        // v1: erase the pool when the view times out.
+                        self.pools.remove(&self.setup.pool_of_height(height));
+                    }
+                }
+                TmOut::Decided(dc) => self.on_decided(dc, out),
+            }
+        }
+    }
+
+    /// Start consensus at `height` and run until `last_height` is decided.
+    pub fn start_consensus(&mut self, height: u64, last_height: u64) -> Vec<Out> {
+        let mut out = Vec::new();
+        self.tm.last_height = last_height;
+        let tm_out = self.tm.start(&self.keys.sig_sk, height);
+        self.absorb(tm_out, &mut out);
+        out
+    }
+
+    pub fn on_timeout(&mut self, t: Timeout) -> Vec<Out> {
+        let mut out = Vec::new();
+        let tm_out = self.tm.on_timeout(&self.keys.sig_sk, t);
+        self.absorb(tm_out, &mut out);
+        out
+    }
+
+    /// Process one delivered message.
+    pub fn handle(&mut self, msg: &NetMsg) -> Vec<Out> {
+        let mut out = Vec::new();
+        match msg {
+            NetMsg::Proposal(p) => {
+                if p.verify(&self.roster) {
+                    let tm_out = self.tm.on_proposal(&self.keys.sig_sk, p.clone());
+                    self.absorb(tm_out, &mut out);
+                }
+            }
+            NetMsg::Vote(vm) => {
+                if !vm.vote.verify(&self.roster) {
+                    return out;
+                }
+                if !self.setup.mech.on(Mechanism::VoteIgnoresExtension) {
+                    if let Some(ext) = &vm.ext {
+                        if !self.extension_valid(ext) {
+                            return out;
+                        }
+                    }
+                }
+                // The vote counts whatever its extension is.
+                let tm_out = self.tm.on_vote(&self.keys.sig_sk, vm.vote.clone());
+                self.absorb(tm_out, &mut out);
+                match &vm.ext {
+                    Some(Extension::Pre(m)) => self.on_pre(m.clone(), &mut out),
+                    Some(Extension::Rel(m)) => self.on_rel(m.clone(), &mut out),
+                    Some(Extension::Opaque(_)) | None => {}
+                }
+            }
+            NetMsg::Decision(dc) => {
+                let verified = !self.setup.mech.on(Mechanism::VerifyDecisionCert)
+                    || dc.verify(&self.setup, &self.roster);
+                if verified {
+                    let tm_out = self.tm.on_decision_cert(&self.keys.sig_sk, dc.clone());
+                    self.absorb(tm_out, &mut out);
+                }
+            }
+            NetMsg::Pre(m) => self.on_pre(m.clone(), &mut out),
+            NetMsg::Rel(m) => self.on_rel(m.clone(), &mut out),
+            NetMsg::WCert(wc) => self.on_wcert(wc.clone(), &mut out),
+            NetMsg::Key(k) => self.on_key(k),
+        }
+        out
+    }
+}

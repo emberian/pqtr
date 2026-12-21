@@ -1,0 +1,726 @@
+//! Execution harness: `n` [`Validator`] objects, a broadcast channel for the dealing sessions, a
+//! message queue whose delivery order the caller controls, and the adversary's interface.
+//!
+//! Corrupt validators are also `Validator` objects ("puppets"). The adversary reads their whole
+//! state, signs with their keys, rewrites or drops anything they would send, and injects any
+//! message under their names. It has no access to honest validators' keys: every signature in an
+//! injected message is made with a corrupt key or is not a valid signature.
+//!
+//! Delivery is reliable and its order is arbitrary: [`Sim::deliver_where`] and
+//! [`Sim::fire_timers_where`] let a test play any schedule; [`Sim::run`] plays the synchronous
+//! one and [`Sim::run_random`] a random one.
+
+use crate::consensus::{Timeout, VoteKind};
+use crate::dealing::{
+    self, Answer, Complaint, DealHeader, DealerVerdict, DealingSpec, Dealt, Envelope,
+};
+use crate::gauss::ShakeRng;
+use crate::msg::{Roster, Signable, Signed, ValidatorKeys, trusted_setup};
+use crate::params::Setup;
+use crate::release::{SharePoint, VkMsg};
+use crate::ring::RingCtx;
+use crate::shamir::{DecodeError, ShamirCtx};
+use crate::v3s;
+use crate::validator::{Evidence, Extension, NetMsg, Out, SaltReveal, Validator};
+use pqtr_core::{keccak, sig};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Run `f` on every item, on up to `threads` threads, and collect the results in order.
+pub fn par_map_mut<T: Send, R: Send>(
+    items: &mut [T],
+    threads: usize,
+    f: impl Fn(usize, &mut T) -> R + Sync,
+) -> Vec<R> {
+    let threads = threads.max(1).min(items.len().max(1));
+    if threads == 1 {
+        return items.iter_mut().enumerate().map(|(i, t)| f(i, t)).collect();
+    }
+    let chunk = items.len().div_ceil(threads);
+    let f = &f;
+    let mut out: Vec<Vec<R>> = Vec::new();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = items
+            .chunks_mut(chunk)
+            .enumerate()
+            .map(|(c, part)| {
+                scope.spawn(move || {
+                    part.iter_mut()
+                        .enumerate()
+                        .map(|(i, t)| f(c * chunk + i, t))
+                        .collect::<Vec<R>>()
+                })
+            })
+            .collect();
+        for h in handles {
+            out.push(h.join().expect("worker thread"));
+        }
+    });
+    out.into_iter().flatten().collect()
+}
+
+pub fn default_threads() -> usize {
+    if let Some(n) = std::env::var("C1_THREADS").ok().and_then(|v| v.parse().ok()) {
+        return n;
+    }
+    std::thread::available_parallelism()
+        .map(|n| n.get() / 2)
+        .unwrap_or(1)
+        .clamp(1, 6)
+}
+
+#[derive(Clone, Debug)]
+pub struct InFlight {
+    pub seq: u64,
+    pub from: usize,
+    pub to: usize,
+    pub msg: NetMsg,
+}
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    Emit { from: usize, msg: NetMsg },
+    Deliver { from: usize, to: usize, msg: NetMsg },
+    Timer { at: usize, timeout: Timeout },
+}
+
+/// What the adversary may rewrite in a dealing session. Each hook sees the corrupt validator's
+/// keys and the honestly computed output of its puppet, after the honest validators' broadcast
+/// messages of the same round exist (a rushing adversary).
+#[derive(Default)]
+pub struct DealingHooks<'a> {
+    #[allow(clippy::type_complexity)]
+    pub round1: Option<Box<dyn FnMut(&HookCtx, &mut Dealt, &mut Vec<bool>) + 'a>>,
+    #[allow(clippy::type_complexity)]
+    pub round2: Option<Box<dyn FnMut(&HookCtx, &mut Vec<Signed<Complaint>>) + 'a>>,
+    #[allow(clippy::type_complexity)]
+    pub round3: Option<Box<dyn FnMut(&HookCtx, &mut Vec<Signed<Answer>>) + 'a>>,
+}
+
+pub struct HookCtx<'a> {
+    pub me: usize,
+    pub keys: &'a ValidatorKeys,
+    pub spec: &'a DealingSpec,
+    pub shamir: &'a ShamirCtx,
+    pub roster: &'a Roster,
+    /// Headers broadcast by honest dealers in round 1.
+    pub honest_headers: &'a [Arc<Signed<DealHeader>>],
+}
+
+/// Byte and time accounting of one dealing session.
+#[derive(Clone, Debug, Default)]
+pub struct DealingStats {
+    pub dealers: usize,
+    /// Bytes of one dealer's broadcast header (proofs, roots, signature).
+    pub header_bytes: usize,
+    /// Bytes of one envelope (one dealer to one party).
+    pub envelope_bytes: usize,
+    /// Bytes a validator receives in the session: every header and its own envelopes.
+    pub received_per_validator: usize,
+    /// Bytes a dealer sends: its header to everyone once (broadcast) and `n` envelopes.
+    pub sent_per_dealer: usize,
+    pub complaint_bytes: usize,
+    pub answer_bytes: usize,
+    pub deal_time: Duration,
+    pub receive_time: Duration,
+    pub wall: Duration,
+}
+
+pub struct DealingReport {
+    pub spec: DealingSpec,
+    pub headers: BTreeMap<usize, Arc<Signed<DealHeader>>>,
+    pub complaints: Vec<Arc<Signed<Complaint>>>,
+    pub answers: Vec<Arc<Signed<Answer>>>,
+    /// The verdict on each dealer as computed by validator 0's code path on the broadcast
+    /// transcript. Every honest validator computes its own; they agree.
+    pub verdicts: BTreeMap<usize, DealerVerdict>,
+    pub stats: DealingStats,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct NetStats {
+    pub msgs: BTreeMap<&'static str, (usize, usize)>,
+}
+
+pub struct Sim {
+    pub setup: Setup,
+    pub roster: Arc<Roster>,
+    pub ring: Arc<RingCtx>,
+    pub shamir: Arc<ShamirCtx>,
+    pub validators: Vec<Validator>,
+    pub corrupt: BTreeSet<usize>,
+    pub queue: Vec<InFlight>,
+    pub timers: Vec<(usize, Timeout)>,
+    pub events: Vec<Event>,
+    pub record_events: bool,
+    /// Rewrites every message a corrupt validator's puppet would broadcast.
+    #[allow(clippy::type_complexity)]
+    pub corrupt_filter: Option<Box<dyn FnMut(usize, NetMsg) -> Vec<NetMsg>>>,
+    pub threads: usize,
+    /// Compute each dealer's verdict once and hand it to every validator, instead of letting
+    /// each validator recompute the same function of the broadcast transcript.
+    pub share_verdicts: bool,
+    pub net: NetStats,
+    seq: u64,
+}
+
+fn header_wire_bytes(spec: &DealingSpec) -> usize {
+    25 + 8 + 64 + sig::SIG_LEN
+        + spec
+            .blocks
+            .iter()
+            .map(|b| v3s::proof_wire_bytes(b, spec.q_bits))
+            .sum::<usize>()
+}
+
+fn complaint_wire_bytes(c: &Complaint) -> usize {
+    let base = 25 + 16 + 1 + sig::SIG_LEN;
+    match &c.kind {
+        dealing::ComplaintKind::Missing => base,
+        dealing::ComplaintKind::Open { ct, env_path, .. } => {
+            base + 64 + ct.len() + 4 + 32 * env_path.siblings.len()
+        }
+    }
+}
+
+impl NetMsg {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            NetMsg::Proposal(_) => "proposal",
+            NetMsg::Vote(v) => match (&v.vote.body.kind, &v.ext) {
+                (VoteKind::Prevote, None) => "prevote",
+                (VoteKind::Precommit, None) => "precommit",
+                (VoteKind::Prevote, Some(_)) => "prevote+ext",
+                (VoteKind::Precommit, Some(_)) => "precommit+ext",
+            },
+            NetMsg::Decision(_) => "decision-cert",
+            NetMsg::Pre(_) => "pre",
+            NetMsg::WCert(_) => "w-cert",
+            NetMsg::Rel(_) => "rel",
+            NetMsg::Key(_) => "posted-key",
+        }
+    }
+
+    /// Wire size with ring elements packed at `q_bits` and ML-DSA-65 signatures.
+    pub fn wire_bytes(&self, q_bits: u32) -> usize {
+        let s = sig::SIG_LEN + 4;
+        match self {
+            NetMsg::Proposal(p) => 8 + 4 + 4 + 8 + p.body.block.payload.len() + s,
+            NetMsg::Vote(v) => {
+                let ext = match &v.ext {
+                    None => 0,
+                    Some(Extension::Pre(m)) => m.body.wire_bytes(q_bits) + s,
+                    Some(Extension::Rel(m)) => m.body.wire_bytes(q_bits) + s,
+                    Some(Extension::Opaque(b)) => b.len(),
+                };
+                1 + 8 + 4 + 33 + s + ext
+            }
+            NetMsg::Decision(dc) => dc.wire_bytes(),
+            NetMsg::Pre(m) => m.body.wire_bytes(q_bits) + s,
+            NetMsg::WCert(wc) => wc.pres.iter().map(|m| m.body.wire_bytes(q_bits) + s).sum(),
+            NetMsg::Rel(m) => m.body.wire_bytes(q_bits) + s,
+            NetMsg::Key(k) => 8 + 2 + k.id.len() + k.bytes.len(),
+        }
+    }
+}
+
+impl Sim {
+    pub fn new(setup: Setup, corrupt: &[usize], seed: &[u8]) -> Self {
+        let seed32 = keccak(&[b"c1v2/sim-seed", seed]);
+        let (roster, keys) = trusted_setup(setup.n, &seed32);
+        let roster = Arc::new(roster);
+        let ring = Arc::new(RingCtx::new(setup.params));
+        let shamir = Arc::new(ShamirCtx::new(setup.params.q, setup.n));
+        let validators = keys
+            .into_iter()
+            .map(|k| {
+                let vseed = keccak(&[b"c1v2/validator-seed", &seed32, &(k.index as u32).to_le_bytes()]);
+                Validator::new(setup, k, roster.clone(), ring.clone(), shamir.clone(), vseed)
+            })
+            .collect();
+        assert!(corrupt.len() <= setup.f || cfg!(test), "at most f corrupt validators");
+        Self {
+            setup,
+            roster,
+            ring,
+            shamir,
+            validators,
+            corrupt: corrupt.iter().copied().collect(),
+            queue: Vec::new(),
+            timers: Vec::new(),
+            events: Vec::new(),
+            record_events: false,
+            corrupt_filter: None,
+            threads: default_threads(),
+            share_verdicts: false,
+            net: NetStats::default(),
+            seq: 0,
+        }
+    }
+
+    pub fn honest(&self) -> Vec<usize> {
+        (0..self.setup.n).filter(|i| !self.corrupt.contains(i)).collect()
+    }
+
+    pub fn is_honest(&self, i: usize) -> bool {
+        !self.corrupt.contains(&i)
+    }
+
+    /// Keys of a corrupt validator. Panics for an honest one: the adversary never holds those.
+    pub fn adv_keys(&self, i: usize) -> &ValidatorKeys {
+        assert!(self.corrupt.contains(&i), "validator {i} is honest");
+        self.validators[i].keys()
+    }
+
+    /// Sign a body as a corrupt validator.
+    pub fn adv_sign<T: Signable>(&self, i: usize, body: T) -> Signed<T> {
+        Signed::sign(body, i, &self.adv_keys(i).sig_sk)
+    }
+
+    // ------------------------------------------------------------ dealing sessions
+
+    /// Run one dealing session over the broadcast channel: round 1 (headers and envelopes),
+    /// round 2 (complaints), round 3 (answers), then every validator settles every dealer.
+    /// Dealers are processed in groups to bound memory; a corrupt dealer's round-1 output is
+    /// produced after all honest headers of the session exist.
+    pub fn run_dealing(&mut self, spec: &DealingSpec, hooks: &mut DealingHooks) -> DealingReport {
+        let n = self.setup.n;
+        let threads = self.threads;
+        let t_start = Instant::now();
+        let mut stats = DealingStats {
+            dealers: spec.dealers.len(),
+            header_bytes: header_wire_bytes(spec),
+            ..Default::default()
+        };
+        let mut headers: BTreeMap<usize, Arc<Signed<DealHeader>>> = BTreeMap::new();
+        let mut complaints: Vec<Arc<Signed<Complaint>>> = Vec::new();
+        // Honest dealers first, so that corrupt dealers can be given every honest header.
+        let mut order: Vec<usize> = spec.dealers.iter().copied().filter(|j| self.is_honest(*j)).collect();
+        let n_honest_dealers = order.len();
+        order.extend(spec.dealers.iter().copied().filter(|j| !self.is_honest(*j)));
+        let mut honest_headers: Vec<Arc<Signed<DealHeader>>> = Vec::new();
+        let mut pos = 0usize;
+        while pos < order.len() {
+            // Do not mix honest and corrupt dealers in one group.
+            let limit = if pos < n_honest_dealers { n_honest_dealers } else { order.len() };
+            let group: Vec<usize> = order[pos..(pos + threads.max(1)).min(limit)].to_vec();
+            pos += group.len();
+            // Round 1.
+            let t0 = Instant::now();
+            let mut dealt: Vec<(usize, Dealt, Vec<bool>)> = {
+                let mut dealers: Vec<&mut Validator> = self
+                    .validators
+                    .iter_mut()
+                    .filter(|v| group.contains(&v.index))
+                    .collect();
+                par_map_mut(&mut dealers, threads, |_, v| {
+                    (v.index, v.deal_round1(spec), vec![true; n])
+                })
+            };
+            stats.deal_time += t0.elapsed();
+            for (j, d, send) in dealt.iter_mut() {
+                if self.corrupt.contains(j) {
+                    if let Some(hook) = hooks.round1.as_mut() {
+                        let ctx = HookCtx {
+                            me: *j,
+                            keys: self.validators[*j].keys(),
+                            spec,
+                            shamir: &self.shamir,
+                            roster: &self.roster,
+                            honest_headers: &honest_headers,
+                        };
+                        hook(&ctx, d, send);
+                    }
+                }
+            }
+            let group_headers: Vec<Arc<Signed<DealHeader>>> = dealt
+                .iter()
+                .map(|(_, d, _)| Arc::new(d.header.clone()))
+                .collect();
+            for (h, (j, d, _)) in group_headers.iter().zip(&dealt) {
+                headers.insert(*j, h.clone());
+                if self.is_honest(*j) {
+                    honest_headers.push(h.clone());
+                }
+                if stats.envelope_bytes == 0 {
+                    stats.envelope_bytes = d.envelopes[0].wire_bytes();
+                }
+            }
+            // Round 2: every validator checks every dealer of the group.
+            let t0 = Instant::now();
+            let dealt_ref = &dealt;
+            let headers_ref = &group_headers;
+            let new_complaints: Vec<Vec<Signed<Complaint>>> =
+                par_map_mut(&mut self.validators, threads, |i, v| {
+                    let mut out = Vec::new();
+                    for (h, (_, d, send)) in headers_ref.iter().zip(dealt_ref) {
+                        let env: Option<&Envelope> = d.envelopes.get(i).filter(|_| send[i]);
+                        if let Some(c) = v.deal_round2(spec, h, env) {
+                            out.push(c);
+                        }
+                    }
+                    out
+                });
+            stats.receive_time += t0.elapsed();
+            for (i, mut cs) in new_complaints.into_iter().enumerate() {
+                if self.corrupt.contains(&i) {
+                    if let Some(hook) = hooks.round2.as_mut() {
+                        let ctx = HookCtx {
+                            me: i,
+                            keys: self.validators[i].keys(),
+                            spec,
+                            shamir: &self.shamir,
+                            roster: &self.roster,
+                            honest_headers: &honest_headers,
+                        };
+                        hook(&ctx, &mut cs);
+                    }
+                }
+                complaints.extend(cs.into_iter().map(Arc::new));
+            }
+        }
+        // Round 3: answers.
+        let mut answers: Vec<Arc<Signed<Answer>>> = Vec::new();
+        if !complaints.is_empty() {
+            for &j in &spec.dealers {
+                let mut ans = self.validators[j].deal_round3(spec, &complaints);
+                if self.corrupt.contains(&j) {
+                    if let Some(hook) = hooks.round3.as_mut() {
+                        let ctx = HookCtx {
+                            me: j,
+                            keys: self.validators[j].keys(),
+                            spec,
+                            shamir: &self.shamir,
+                            roster: &self.roster,
+                            honest_headers: &honest_headers,
+                        };
+                        hook(&ctx, &mut ans);
+                    }
+                }
+                answers.extend(ans.into_iter().map(Arc::new));
+            }
+        }
+        // Settle every dealer at every validator.
+        let mut verdicts = BTreeMap::new();
+        for (&j, header) in &headers {
+            let against: Vec<Arc<Signed<Complaint>>> =
+                complaints.iter().filter(|c| c.body.dealer == j).cloned().collect();
+            let by: Vec<Arc<Signed<Answer>>> = answers.iter().filter(|a| a.signer == j).cloned().collect();
+            let verdict = dealing::judge_dealer(spec, &self.shamir, &self.roster, header, &against, &by);
+            if self.share_verdicts || against.is_empty() {
+                // Without complaints the verdict is the header check, which each validator
+                // already made in round 2.
+                let v_ref = &verdict;
+                par_map_mut(&mut self.validators, threads, |_, v| v.deal_settle_with(spec, j, v_ref));
+            } else {
+                let (against, by) = (&against, &by);
+                par_map_mut(&mut self.validators, threads, |_, v| {
+                    v.deal_settle(spec, header, against, by);
+                });
+            }
+            verdicts.insert(j, verdict);
+        }
+        stats.complaint_bytes = complaints.iter().map(|c| complaint_wire_bytes(&c.body)).sum();
+        stats.answer_bytes = answers
+            .iter()
+            .map(|a| {
+                25 + 16 + sig::SIG_LEN
+                    + spec
+                        .blocks
+                        .iter()
+                        .map(|b| v3s::opening_wire_bytes(b, spec.q_bits, n))
+                        .sum::<usize>()
+                    + a.body.openings.len()
+            })
+            .sum();
+        stats.received_per_validator =
+            stats.dealers * (stats.header_bytes + stats.envelope_bytes) + stats.complaint_bytes + stats.answer_bytes;
+        stats.sent_per_dealer = stats.header_bytes + n * stats.envelope_bytes;
+        stats.wall = t_start.elapsed();
+        DealingReport {
+            spec: spec.clone(),
+            headers,
+            complaints,
+            answers,
+            verdicts,
+            stats,
+        }
+    }
+
+    /// The DKG (spec §4). `vk_hook` lets the adversary replace a corrupt validator's `vk`
+    /// message after seeing the honest ones; `salt_hook` lets it withhold a salt.
+    #[allow(clippy::type_complexity)]
+    pub fn run_dkg_with(
+        &mut self,
+        hooks: &mut DealingHooks,
+        mut salt_hook: Option<&mut dyn FnMut(usize) -> bool>,
+        mut vk_hook: Option<&mut dyn FnMut(&Sim, usize, &[Arc<Signed<VkMsg>>], Signed<VkMsg>) -> Option<Signed<VkMsg>>>,
+    ) -> (DealingReport, Vec<Arc<Signed<VkMsg>>>, Result<(), DecodeError>) {
+        let spec = DealingSpec::dkg(&self.setup);
+        let report = self.run_dealing(&spec, hooks);
+        // Round 2 also carries the salt reveals; they depend on nothing but the commitments.
+        let mut salts: Vec<Arc<Signed<SaltReveal>>> = Vec::new();
+        for v in &self.validators {
+            let reveal = !self.corrupt.contains(&v.index)
+                || salt_hook.as_mut().map(|h| h(v.index)).unwrap_or(true);
+            if reveal {
+                salts.push(Arc::new(v.dkg_salt_reveal()));
+            }
+        }
+        let threads = self.threads;
+        let headers = &report.headers;
+        let salts_ref = &salts;
+        let produced: Vec<Signed<VkMsg>> =
+            par_map_mut(&mut self.validators, threads, |_, v| v.dkg_round4(headers, salts_ref));
+        let mut vks: Vec<Arc<Signed<VkMsg>>> = Vec::new();
+        let mut corrupt_vks = Vec::new();
+        for (i, m) in produced.into_iter().enumerate() {
+            if self.corrupt.contains(&i) {
+                corrupt_vks.push((i, m));
+            } else {
+                vks.push(Arc::new(m));
+            }
+        }
+        let honest_vks = vks.clone();
+        for (i, m) in corrupt_vks {
+            let replaced = match vk_hook.as_mut() {
+                Some(h) => h(self, i, &honest_vks, m),
+                None => Some(m),
+            };
+            if let Some(m) = replaced {
+                vks.push(Arc::new(m));
+            }
+        }
+        let res = self.dkg_finish(&vks);
+        (report, vks, res)
+    }
+
+    pub fn run_dkg(&mut self) -> DealingReport {
+        let (report, _, res) = self.run_dkg_with(&mut DealingHooks::default(), None, None);
+        res.expect("an honest DKG completes");
+        report
+    }
+
+    /// Deliver a set of `vk` messages to every validator and let each derive the master key.
+    pub fn dkg_finish(&mut self, vks: &[Arc<Signed<VkMsg>>]) -> Result<(), DecodeError> {
+        let threads = self.threads;
+        let results = par_map_mut(&mut self.validators, threads, |_, v| v.dkg_finish(vks));
+        for (i, r) in results.iter().enumerate() {
+            if self.is_honest(i) {
+                (*r)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Prep of one pool (spec §5).
+    pub fn run_prep_with(&mut self, pool: u64, hooks: &mut DealingHooks) -> DealingReport {
+        let spec = DealingSpec::prep(&self.setup, pool);
+        let report = self.run_dealing(&spec, hooks);
+        let threads = self.threads;
+        par_map_mut(&mut self.validators, threads, |_, v| v.prep_finish(pool));
+        report
+    }
+
+    pub fn run_prep(&mut self, pool: u64) -> DealingReport {
+        self.run_prep_with(pool, &mut DealingHooks::default())
+    }
+
+    // ------------------------------------------------------------ network
+
+    fn account(&mut self, msg: &NetMsg, copies: usize) {
+        let e = self.net.msgs.entry(msg.kind()).or_insert((0, 0));
+        e.0 += copies;
+        e.1 += copies * msg.wire_bytes(self.setup.params.q_bits);
+    }
+
+    fn enqueue_broadcast(&mut self, from: usize, msg: NetMsg) {
+        if self.record_events {
+            self.events.push(Event::Emit {
+                from,
+                msg: msg.clone(),
+            });
+        }
+        self.account(&msg, 1);
+        for to in 0..self.setup.n {
+            if to != from {
+                self.seq += 1;
+                self.queue.push(InFlight {
+                    seq: self.seq,
+                    from,
+                    to,
+                    msg: msg.clone(),
+                });
+            }
+        }
+    }
+
+    fn dispatch(&mut self, from: usize, outs: Vec<Out>) {
+        for o in outs {
+            match o {
+                Out::Timer(t) => self.timers.push((from, t)),
+                Out::Broadcast(msg) => {
+                    if self.corrupt.contains(&from) {
+                        if let Some(filter) = self.corrupt_filter.as_mut() {
+                            let replaced = filter(from, msg);
+                            for m in replaced {
+                                self.enqueue_broadcast(from, m);
+                            }
+                            continue;
+                        }
+                    }
+                    self.enqueue_broadcast(from, msg);
+                }
+            }
+        }
+    }
+
+    /// Adversary: broadcast `msg` under the name of corrupt validator `from`.
+    pub fn inject_broadcast(&mut self, from: usize, msg: NetMsg) {
+        assert!(self.corrupt.contains(&from), "only corrupt validators can be spoken for");
+        self.enqueue_broadcast(from, msg);
+    }
+
+    /// Adversary: send `msg` to one validator under the name of corrupt validator `from`.
+    pub fn inject_to(&mut self, from: usize, to: usize, msg: NetMsg) {
+        assert!(self.corrupt.contains(&from), "only corrupt validators can be spoken for");
+        self.seq += 1;
+        self.queue.push(InFlight {
+            seq: self.seq,
+            from,
+            to,
+            msg,
+        });
+    }
+
+    /// Hand `msg` to validator `to` now, as if it came off the wire.
+    pub fn deliver_direct(&mut self, from: usize, to: usize, msg: &NetMsg) {
+        if self.record_events {
+            self.events.push(Event::Deliver {
+                from,
+                to,
+                msg: msg.clone(),
+            });
+        }
+        let outs = self.validators[to].handle(msg);
+        self.dispatch(to, outs);
+    }
+
+    pub fn start_consensus(&mut self, height: u64, last_height: u64) {
+        for i in 0..self.setup.n {
+            let outs = self.validators[i].start_consensus(height, last_height);
+            self.dispatch(i, outs);
+        }
+    }
+
+    /// Deliver the queued message at `idx`.
+    pub fn deliver_at(&mut self, idx: usize) {
+        let m = self.queue.remove(idx);
+        self.deliver_direct(m.from, m.to, &m.msg);
+    }
+
+    /// Deliver, oldest first, every queued message that satisfies `pred`, including messages
+    /// produced along the way. Returns the number delivered.
+    pub fn deliver_where(&mut self, pred: impl Fn(&InFlight) -> bool) -> usize {
+        let mut count = 0;
+        while let Some(idx) = self.queue.iter().position(&pred) {
+            self.deliver_at(idx);
+            count += 1;
+        }
+        count
+    }
+
+    /// Remove queued messages that satisfy `pred`. A test uses this to model messages the
+    /// adversary delays past the end of the test, or its own messages it chooses not to send.
+    pub fn drop_where(&mut self, pred: impl Fn(&InFlight) -> bool) -> usize {
+        let before = self.queue.len();
+        self.queue.retain(|m| !pred(m));
+        before - self.queue.len()
+    }
+
+    /// Fire the pending timers that satisfy `pred`.
+    pub fn fire_timers_where(&mut self, pred: impl Fn(usize, &Timeout) -> bool) -> usize {
+        let mut fired = 0;
+        let mut i = 0;
+        while i < self.timers.len() {
+            let (at, t) = self.timers[i];
+            if pred(at, &t) {
+                self.timers.remove(i);
+                self.fire(at, t);
+                fired += 1;
+            } else {
+                i += 1;
+            }
+        }
+        fired
+    }
+
+    fn fire(&mut self, at: usize, t: Timeout) {
+        if self.record_events {
+            self.events.push(Event::Timer { at, timeout: t });
+        }
+        let outs = self.validators[at].on_timeout(t);
+        self.dispatch(at, outs);
+    }
+
+    fn drop_stale_timers(&mut self) {
+        let vals = &self.validators;
+        self.timers.retain(|(at, t)| {
+            let tm = &vals[*at].tm;
+            tm.is_running() && t.height == tm.height && t.round == tm.round
+        });
+    }
+
+    /// Synchronous schedule: deliver in send order; when nothing is in flight, fire the pending
+    /// timers. Stops when nothing is left or after `max_steps` deliveries.
+    pub fn run(&mut self, max_steps: usize) -> usize {
+        let mut steps = 0;
+        loop {
+            while !self.queue.is_empty() && steps < max_steps {
+                self.deliver_at(0);
+                steps += 1;
+            }
+            self.drop_stale_timers();
+            if steps >= max_steps || self.timers.is_empty() {
+                return steps;
+            }
+            let pending = std::mem::take(&mut self.timers);
+            for (at, t) in pending {
+                self.fire(at, t);
+            }
+        }
+    }
+
+    /// Random schedule: at each step deliver a random queued message, or with probability
+    /// `timer_permille / 1000` fire a random pending timer.
+    pub fn run_random(&mut self, rng: &mut ShakeRng, max_steps: usize, timer_permille: u64) -> usize {
+        let mut steps = 0;
+        while steps < max_steps {
+            self.drop_stale_timers();
+            if self.queue.is_empty() && self.timers.is_empty() {
+                break;
+            }
+            let fire = !self.timers.is_empty()
+                && (self.queue.is_empty() || rng.next_below(1000) < timer_permille);
+            if fire {
+                let i = rng.next_below(self.timers.len() as u64) as usize;
+                let (at, t) = self.timers.remove(i);
+                self.fire(at, t);
+            } else {
+                let i = rng.next_below(self.queue.len() as u64) as usize;
+                self.deliver_at(i);
+            }
+            steps += 1;
+        }
+        steps
+    }
+
+    /// Every piece of evidence held by honest validators.
+    pub fn honest_evidence(&self) -> Vec<&Evidence> {
+        self.honest()
+            .into_iter()
+            .flat_map(|i| self.validators[i].evidence.iter())
+            .collect()
+    }
+}

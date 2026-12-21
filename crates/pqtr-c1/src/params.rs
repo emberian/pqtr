@@ -1,207 +1,275 @@
-//! Verified C1 lattice parameter sets over `R_q = Z_q[X]/(X^256 + 1)`.
+//! C1 v2 parameters (Profile R: threshold `t = f + 1`, rank 1).
 //!
-//! All four presets are derived and verified with `malb/lattice-estimator`
-//! (see `docs/c1/parameters.md`), with primes `q == 1 (mod 4096)` (`q < 2^62`)
-//! supporting both 256-point negacyclic ring NTTs and radix-2 FFT Shamir sharing
-//! up to `N_fft = 2048` validators.
+//! The ring is `R_q = Z_q[X]/(X^d + 1)` with `d` a power of two and `q ≡ 1 (mod 2d)`; both are
+//! fields of [`C1Params`], not constants. `P_R4096` is the profile of `docs/c1/v2/params.md` §3.
+//! `P_R4096_N2000` is derived in `docs/c1/v2/IMPLEMENTATION_NOTES.md` for `n = 2000`.
+//! `TOY_D256` keeps every width of `P_R4096` at degree 256; it has no security and exists so that
+//! protocol-logic tests are fast.
 
-pub const RING_DEG: usize = 256;
+/// Number of ternary projections in every V3S proof (spec §0 #8).
+pub const V3S_ROWS: usize = 384;
+/// Bits dropped from the public key element `b`. v2 sends `b` at full precision (spec §0 #9).
+pub const NU_B: u32 = 0;
+/// Number of coefficients of `v` that are sent: one per bit of the encapsulated seed.
+pub const KEM_MSG_BITS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct C1Params {
     pub name: &'static str,
-    /// Module rank `k` (`D = k * 256`).
-    pub k: usize,
-    /// Prime modulus `q == 1 (mod 4096)` with `q < 2^62`.
+    /// Ring degree `d` (power of two, `256 <= d <= 4096`).
+    pub d: usize,
+    /// Prime modulus, `q ≡ 1 (mod 8192)`, `2^50 < q < 2^62`.
     pub q: u64,
-    /// `ceil(log2(q))` in bits.
     pub q_bits: u32,
-    /// Primitive 512-th root of unity `psi` (`psi^256 == q - 1 mod q`) for `R_q` negacyclic NTT.
-    pub psi_512: u64,
-    /// Primitive 256-th root of unity (`omega_256^256 == 1`) for Shamir FFT when `n < 256`.
-    pub omega_256: u64,
-    /// Primitive 2048-th root of unity (`omega_2048^2048 == 1`) for Shamir FFT when `n < 2048`.
-    pub omega_2048: u64,
-    /// `log2(beta)` for the Plover decomposition radix `beta = 2^beta_bits`.
+    /// `log2(beta)`; `M = ceil((q - 1) / (2 beta))`.
     pub beta_bits: u32,
-    /// Per-dealer trapdoor Gaussian width `sigma_{s,deal}`.
+    /// Per-dealer width of the trapdoor dealing `(s', s)`.
     pub sigma_s_deal: f64,
-    /// Per-dealer perturbation width `sigma_{p,deal}` for `(p_0, p_1)`.
+    /// Per-dealer width of the mask dealing `(p0, p1)`.
     pub sigma_p_deal: f64,
-    /// Per-dealer identity-column perturbation width `sigma_{p',deal}` for `p_3`.
+    /// Per-dealer width of the identity-block mask dealing `p3`.
     pub sigma_p_prime_deal: f64,
-    /// Offline encryption Gaussian width `sigma_r`.
+    /// Encryption width.
     pub sigma_r: f64,
-    /// Public-key bit-dropping count `nu_b` on `hat_B`.
-    pub nu_b: u32,
-    /// Ciphertext bit-dropping count `nu_{u_1}` on `u_1`.
     pub nu_u1: u32,
-    /// Ciphertext bit-dropping count `nu_{u_2}` on `u_2`.
     pub nu_u2: u32,
-    /// Ciphertext bit-dropping count `nu_v` on `v`.
     pub nu_v: u32,
-    /// Maximum Euclidean norm `B_z` accepted by `KeyValid` (`2 * B_z < q`).
-    pub b_z_max: f64,
-    /// V3S soundness slack multiplier `gamma_v3s`.
-    pub gamma_v3s: f64,
-    /// Number of random ternary V3S projections `l_v3s`.
-    pub v3s_projections: usize,
+    /// `log2` of the number of releases one master key is budgeted for.
+    pub log2_releases: u32,
+    /// Slack (accepted norm over honest norm) that the decryption-noise budget assumes for a
+    /// malicious dealer (params.md §1 item 6).
+    pub gamma_dec: f64,
+    /// Slack used for the `KeyValid` norm bound. It is the largest secret a V3S proof can hide
+    /// under the scaled large-norm lemma (IMPLEMENTATION_NOTES §V3S), so no dealing that passes
+    /// V3S makes an honest combination fail the norm check.
+    pub gamma_key: f64,
 }
 
 impl C1Params {
-    /// `k = 8, d = 256` (`D = 2048`), 53-bit prime `q`, verified under `2026/021`
-    /// `amber_sec.py` conventions (`ek = 129.3b, ct = 128.3b, msis = 160.2b`, `Q = 2^46`).
-    pub const K8_TIGHT_128: Self = Self {
-        name: "K8_TIGHT_128",
-        k: 8,
-        q: 0x001f_ffff_fffe_1001, // 9007199254614017
-        q_bits: 53,
-        psi_512: 1_127_293_743_770_373,
-        omega_256: 2_404_887_984_752_757,
-        omega_2048: 4_156_503_839_710_694,
-        beta_bits: 42,
-        sigma_s_deal: 8.0,
-        sigma_p_deal: 137_438_953_472.0, // 2^37
-        sigma_p_prime_deal: 536_870_912.0, // 2^29
-        sigma_r: 1.5,
-        nu_b: 23,
-        nu_u1: 28,
-        nu_u2: 10,
-        nu_v: 42,
-        b_z_max: 140_737_488_355_328.0, // 2^47 (> 2^46.73, 2*B_z = 2^48 < q = 2^53)
-        gamma_v3s: 8.0,
-        v3s_projections: 64,
-    };
-
-    /// `k = 9, d = 256` (`D = 2304`), 56-bit prime `q`, strict Theorem 1 provable smoothing
-    /// (`sigma_0 = 3.28 >= 3.10`, `kappa = 128`, `ek = 143.4b, ct = 135.8b, msis = 172.3b`, `Q = 2^46`).
-    pub const K9_PROVABLE_TIGHT_128: Self = Self {
-        name: "K9_PROVABLE_TIGHT_128",
-        k: 9,
-        q: 0x00ff_ffff_fffb_a001, // 72057594037641217
-        q_bits: 56,
-        psi_512: 9_694_209_717_969_882,
-        omega_256: 63_766_173_023_450_837,
-        omega_2048: 22_941_627_126_652_745,
-        beta_bits: 44,
-        sigma_s_deal: 4.0,
-        sigma_p_deal: 742_170_348_748.8, // 1.35 * 2^39
-        sigma_p_prime_deal: 2_147_483_648.0, // 2^31
-        sigma_r: 1.25,
-        nu_b: 24,
-        nu_u1: 30,
-        nu_u2: 10,
-        nu_v: 44,
-        b_z_max: 1_125_899_906_842_624.0, // 2^50 (> 2^49.40, 2*B_z = 2^51 < q = 2^56)
-        gamma_v3s: 8.0,
-        v3s_projections: 64,
-    };
-
-    /// `k = 10, d = 256` (`D = 2560`), 61-bit prime `q`, full active malicious V3S dealing
-    /// at `(n, t, f) = (100, 67, 33)` (`gamma_v3s = 8`, V3S leakage `sqrt(2.5)`,
-    /// `sigma_0 = 3.32 >= 3.10`, `kappa = 128`, `ek = 146.1b, ct = 136.3b, msis = 168.8b`, `Q = 2^46`).
-    pub const K10_ACTIVE_V3S_128: Self = Self {
-        name: "K10_ACTIVE_V3S_128",
-        k: 10,
-        q: 0x1fff_ffff_fffe_d001, // 2305843009213616129
+    /// params.md §3. `q = 2^61 - 139263`.
+    pub const P_R4096: Self = Self {
+        name: "P-R4096",
+        d: 4096,
+        q: 0x1fff_ffff_fffd_e001,
         q_bits: 61,
-        psi_512: 2_218_765_806_715_868_784,
-        omega_256: 172_694_679_746_249_389,
-        omega_2048: 755_233_914_061_268_820,
         beta_bits: 49,
-        sigma_s_deal: 4.0,
-        sigma_p_deal: 1_209_462_790_553.6, // 1.1 * 2^40
-        sigma_p_prime_deal: 17_179_869_184.0, // 2^34
-        sigma_r: 0.85,
-        nu_b: 24,
-        nu_u1: 31,
-        nu_u2: 6,
-        nu_v: 45,
-        b_z_max: 72_057_594_037_927_936.0, // 2^56 (> 2^54.94, 2*B_z = 2^57 < q = 2^61)
-        gamma_v3s: 8.0,
-        v3s_projections: 64,
-    };
-
-    /// `k = 10, d = 256` (`D = 2560`), 62-bit prime `q`, full active malicious V3S dealing
-    /// at `(n, t, f) = (2000, 1334, 666)` (`ek = 143.3b, ct = 135.0b, msis = 167.7b`, `Q = 2^38`).
-    pub const K10_ACTIVE_V3S_N2000: Self = Self {
-        name: "K10_ACTIVE_V3S_N2000",
-        k: 10,
-        q: 0x3fff_ffff_ffff_0001, // 4611686018427322369
-        q_bits: 62,
-        psi_512: 3_117_707_069_289_357_666,
-        omega_256: 1_133_784_386_581_535_406,
-        omega_2048: 2_953_159_431_647_451_165,
-        beta_bits: 50,
-        sigma_s_deal: 2.0,
-        sigma_p_deal: 75_591_424_409.6, // 1.1 * 2^36
-        sigma_p_prime_deal: 21_474_836_480.0, // 1.25 * 2^34
+        sigma_s_deal: 6.324_555_320_336_759, // 4 * sqrt(2.5)
+        sigma_p_deal: 568_973_516_166.0,     // 2^39.05
+        sigma_p_prime_deal: 6_790_924_710.0, // 2^32 * sqrt(2.5)
         sigma_r: 1.0,
-        nu_b: 24,
-        nu_u1: 31,
-        nu_u2: 3,
-        nu_v: 45,
-        b_z_max: 144_115_188_075_855_872.0, // 2^57 (> 2^55.57, 2*B_z = 2^58 < q = 2^62)
-        gamma_v3s: 8.0,
-        v3s_projections: 64,
+        nu_u1: 33,
+        nu_u2: 5,
+        nu_v: 56,
+        log2_releases: 40,
+        gamma_dec: 8.0,
+        gamma_key: 23.0,
+    };
+
+    /// Derived for `n = 2000, f = 666` (IMPLEMENTATION_NOTES §n2000). `q = 2^62 - 65535`.
+    pub const P_R4096_N2000: Self = Self {
+        name: "P-R4096-N2000",
+        d: 4096,
+        q: 0x3fff_ffff_ffff_0001,
+        q_bits: 62,
+        beta_bits: 50,
+        sigma_s_deal: 6.324_555_320_336_759,
+        sigma_p_deal: 70_436_541_487.0,      // 2^36.04
+        sigma_p_prime_deal: 9_603_817_814.0, // 2^32.5 * sqrt(2.5)
+        sigma_r: 1.0,
+        nu_u1: 33,
+        nu_u2: 2,
+        nu_v: 57,
+        log2_releases: 34,
+        gamma_dec: 8.0,
+        gamma_key: 23.0,
+    };
+
+    /// Degree-256 copy of `P_R4096` for fast protocol tests. Not a security profile.
+    pub const TOY_D256: Self = Self {
+        name: "TOY-D256",
+        d: 256,
+        ..Self::P_R4096
     };
 
     #[inline]
-    pub const fn dim(self) -> usize {
-        self.k * RING_DEG
-    }
-
-    #[inline]
-    pub const fn beta(self) -> u64 {
+    pub const fn beta(&self) -> u64 {
         1u64 << self.beta_bits
     }
 
+    /// `M = ceil((q - 1) / (2 beta))`, the bound on `|c0|`.
     #[inline]
-    pub const fn m_decomp(self) -> u64 {
+    pub const fn m_decomp(&self) -> u64 {
         (self.q - 1).div_ceil(2 * self.beta())
     }
 
-    /// Serialized master public key size: `32 B (rho_A) + 32 B (rho_t) + packed hat_B`.
     #[inline]
-    pub const fn mpk_bytes(self) -> usize {
-        let b_bits = (self.k * self.k * RING_DEG) * ((self.q_bits - self.nu_b) as usize);
-        64 + b_bits.div_ceil(8)
+    pub const fn ring_elem_bytes(&self) -> usize {
+        (self.d * self.q_bits as usize).div_ceil(8)
     }
 
-    /// Serialized KEM ciphertext header `(u_0, u_1, u_2, v)` size in bytes (excluding AEAD body).
+    /// `rho_a || rho_t || b`, with `b` at full precision.
     #[inline]
-    pub const fn ct_kem_bytes(self) -> usize {
-        let d = self.dim();
-        let bits = d * (self.q_bits as usize)
-            + d * ((self.q_bits - self.nu_u1) as usize)
-            + d * ((self.q_bits - self.nu_u2) as usize)
-            + RING_DEG * ((self.q_bits - self.nu_v) as usize);
+    pub const fn mpk_bytes(&self) -> usize {
+        64 + self.ring_elem_bytes()
+    }
+
+    /// Packed `(u0, u1, u2, v)`.
+    #[inline]
+    pub const fn ct_kem_bytes(&self) -> usize {
+        let d = self.d;
+        let qb = self.q_bits as usize;
+        let bits = d * qb
+            + d * (qb - self.nu_u1 as usize)
+            + d * (qb - self.nu_u2 as usize)
+            + KEM_MSG_BITS * (qb - self.nu_v as usize);
         bits.div_ceil(8)
     }
+}
 
-    /// Prevote commitment size in `C1-Commit` (32-byte hash).
-    #[inline]
-    pub const fn pre_commit_bytes(self) -> usize {
-        32
+/// Smoothing parameter of `Z` in standard-deviation units at `eps = 2^-128`:
+/// `sqrt(ln(2 (1 + 1/eps)) / pi) / sqrt(2 pi)`.
+pub const ETA_Z_SIGMA: f64 = 2.128_5;
+
+/// A deployment: the parameter set and the validator set shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Setup {
+    pub params: C1Params,
+    pub n: usize,
+    /// Byzantine bound, `n >= 3f + 1`.
+    pub f: usize,
+    pub chain_id: u64,
+    pub epoch: u64,
+    /// Mechanism switches. Every switch is on outside `cfg(test)`.
+    pub mech: Mech,
+}
+
+impl Setup {
+    pub fn new(params: C1Params, n: usize, f: usize) -> Self {
+        assert!(n > 3 * f, "need n >= 3f + 1");
+        assert!(n < 2048, "evaluation domain supports at most 2047 validators");
+        Self {
+            params,
+            n,
+            f,
+            chain_id: 1,
+            epoch: 0,
+            mech: Mech::ALL_ON,
+        }
     }
 
-    /// Serialized pre-finality syndrome share `omega_i in R_q^k` size in bytes.
+    /// Sharing degree. Spec §1: `t - 1 = f`.
     #[inline]
-    pub const fn pre_share_bytes(self) -> usize {
-        (self.dim() * (self.q_bits as usize)).div_ceil(8)
+    pub fn degree(&self) -> usize {
+        if self.mech.on(Mechanism::DegreeF) {
+            self.f
+        } else {
+            2 * self.f
+        }
     }
 
-    /// Serialized full post-finality release share `(z_{0,i}, z_{1,i}, z_{3,i}) in R_q^{3k}`
-    /// supporting `VerParity`.
+    /// Number of signed values that must lie on one polynomial before it is accepted (vk, ω, ζ).
     #[inline]
-    pub const fn rel_share_bytes(self) -> usize {
-        (3 * self.dim() * (self.q_bits as usize)).div_ceil(8)
+    pub fn agree_min(&self) -> usize {
+        if self.mech.on(Mechanism::AgreementQuorum) {
+            2 * self.f + 1
+        } else {
+            2 * self.f
+        }
     }
 
-    /// Serialized compact post-finality release share `(z_{1,i}, z_{3,i}) in R_q^{2k}`
-    /// when `z_{full,0}` is recovered algebraically (`definitions_and_games.md` §2.7).
+    /// Consensus quorum: the smallest `Q` with `2Q - n >= f + 1`. Equals `2f + 1` at `n = 3f + 1`.
     #[inline]
-    pub const fn rel_compact_bytes(self) -> usize {
-        (2 * self.dim() * (self.q_bits as usize)).div_ceil(8)
+    pub fn quorum(&self) -> usize {
+        (self.n + self.f + 2) / 2
+    }
+
+    /// Prep committee of pool `pool`: `f + 1` validators, round-robin from `pool mod n`.
+    pub fn committee(&self, pool: u64) -> Vec<usize> {
+        let start = (pool % self.n as u64) as usize;
+        (0..=self.f).map(|j| (start + j) % self.n).collect()
+    }
+
+    /// Pool used by height `h` (spec §3: one pool per height).
+    #[inline]
+    pub fn pool_of_height(&self, h: u64) -> u64 {
+        h
+    }
+
+    /// Euclidean bound of `KeyValid`. It covers `f` committee dealers at `gamma_key` times the
+    /// honest norm plus one honest dealer, the `c1` part of the first block and `c0`.
+    pub fn b_z(&self) -> f64 {
+        let p = &self.params;
+        let d = p.d as f64;
+        let worst = (self.f as f64) * p.gamma_key + 1.5;
+        let l_p = worst * p.sigma_p_deal * d.sqrt();
+        let l_p3 = worst * p.sigma_p_prime_deal * d.sqrt();
+        let c1 = (p.beta() as f64) * 0.5 * d.sqrt();
+        let c0 = (p.m_decomp() as f64) * d.sqrt();
+        // z_full0 = p0 + s' c0 + c1, z1 = p1 + s c0; the s-terms are below 2^-10 of l_p.
+        1.01 * (2.0 * l_p * l_p + c1 * c1 + 2.0 * l_p * c1 + c0 * c0 + l_p3 * l_p3).sqrt()
+    }
+}
+
+/// Mechanisms of the v2 design that the regression tests switch off one at a time to show that
+/// each test fails without its mechanism. The switches exist only under `cfg(test)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Mechanism {
+    /// Sharing degree `f` (off: `2f`, v1's threshold).
+    DegreeF = 1 << 0,
+    /// `2f + 1` agreeing points to accept a polynomial (off: `2f`).
+    AgreementQuorum = 1 << 1,
+    /// Master public key from the decoded polynomial (off: interpolate the first `t`, v1).
+    MpkDecode = 1 << 2,
+    /// Decision certificates are verified (off: accepted as given, v1).
+    VerifyDecisionCert = 1 << 3,
+    /// W-certificates are verified (off: `w` taken from the message, v1).
+    VerifyWCert = 1 << 4,
+    /// A pool stays bound to its first identity (off: re-lockable).
+    OneIdentityPerPool = 1 << 5,
+    /// Pools are kept until release (off: erased on a precommit timeout, v1).
+    KeepPoolOnTimeout = 1 << 6,
+    /// ω and ζ only after local decision (off: ω rides on the height's own precommit).
+    PreAfterDecision = 1 << 7,
+    /// Vote validity ignores extensions (off: a bad extension invalidates the vote).
+    VoteIgnoresExtension = 1 << 8,
+    /// V3S uses 384 rows (off: 64 rows, v1).
+    V3sRows384 = 1 << 9,
+    /// The V3S challenge is bound to the session (off: bound to the root only).
+    V3sSessionBinding = 1 << 10,
+    /// FO re-encryption check in decryption.
+    FoCheck = 1 << 11,
+    /// The combiner decodes with errors (off: plain interpolation of the first `t` shares).
+    RobustCombine = 1 << 12,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Mech {
+    #[cfg(test)]
+    off: u32,
+}
+
+impl Mech {
+    pub const ALL_ON: Self = Self {
+        #[cfg(test)]
+        off: 0,
+    };
+
+    #[inline]
+    pub fn on(&self, _m: Mechanism) -> bool {
+        #[cfg(test)]
+        {
+            self.off & (_m as u32) == 0
+        }
+        #[cfg(not(test))]
+        {
+            true
+        }
+    }
+
+    #[cfg(test)]
+    pub fn without(mut self, m: Mechanism) -> Self {
+        self.off |= m as u32;
+        self
     }
 }

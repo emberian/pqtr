@@ -1,243 +1,154 @@
-//! Radix-2 FFT Shamir secret sharing over `F_q`, Lagrange interpolation with batch inversion,
-//! and joint punctured Berlekamp-Welch Reed-Solomon error-and-erasure decoding.
+//! Shamir sharing over `F_q` on a radix-2 evaluation domain, exact Lagrange combination, and
+//! Reed-Solomon decoding with an agreement threshold (spec §4 step 5, §7, §9).
+//!
+//! The decoder is Gao's: extended Euclid on the vanishing polynomial and the interpolant. It
+//! returns a polynomial only when at least `agree_min` of the supplied points lie on it. With at
+//! most `f` wrong points and `agree_min >= 2f + 1`, a returned polynomial of degree `<= f` is the
+//! honest one (theorem.md Lemma A): it shares `f + 1` honest points with the honest polynomial.
 
 use crate::field::ModCtx;
 use crate::gauss::ShakeRng;
-use crate::params::C1Params;
+use crate::ring::primitive_root_of_unity;
+use pqtr_core::Hash;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RsDecodeError {
-    InsufficientShares { have: usize, need: usize },
-    InvalidPartyIndex,
-    DuplicatePartyIndex,
-    TooManyErrors,
+pub enum DecodeError {
+    /// No polynomial of the required degree has enough agreement among the points supplied so
+    /// far. More points may change this.
+    NotYetDecodable,
+    /// An index is out of range or repeated, or the rows have different lengths.
+    BadInput,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decoded {
+    /// The decoded polynomial vector evaluated at 0.
+    pub value_at_zero: Vec<u64>,
+    /// Positions (in the input order) whose rows lie on the decoded polynomial.
+    pub agree: Vec<usize>,
+    /// Positions whose rows do not.
+    pub off: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ShamirCtx {
     pub m: ModCtx,
-    pub n_parties: usize,
-    pub threshold: usize,
+    pub n: usize,
     n_fft: usize,
     log_fft: u32,
-    omega_fft: u64,
-    /// Nonzero evaluation point `alpha[i] = omega_fft^(i + 1) mod q` for party `i in 0..n_parties`.
+    omega: u64,
+    /// Party `i` holds the evaluation at `alphas[i] = omega^(i + 1)`.
     pub alphas: Vec<u64>,
 }
 
-impl ShamirCtx {
-    pub fn new(params: C1Params, n_parties: usize, threshold: usize) -> Self {
-        assert!(n_parties >= threshold && threshold >= 1);
-        assert!(n_parties < 2048, "FFT Shamir supports up to 2047 parties");
-        let m = ModCtx::new(params.q);
-        let (n_fft, log_fft, omega_fft) = if n_parties < 256 {
-            (256usize, 8u32, params.omega_256)
-        } else {
-            (2048usize, 11u32, params.omega_2048)
-        };
-        assert_eq!(m.pow_ct(omega_fft, n_fft as u64, 16), 1);
-        assert_eq!(m.pow_ct(omega_fft, (n_fft / 2) as u64, 16), params.q - 1);
+fn trim(p: &mut Vec<u64>) {
+    while p.len() > 1 && *p.last().unwrap() == 0 {
+        p.pop();
+    }
+}
 
-        let mut alphas = Vec::with_capacity(n_parties);
-        let mut cur = omega_fft;
-        for _ in 0..n_parties {
+fn is_zero(p: &[u64]) -> bool {
+    p.iter().all(|&c| c == 0)
+}
+
+impl ShamirCtx {
+    pub fn new(q: u64, n: usize) -> Self {
+        assert!((1..2048).contains(&n));
+        let m = ModCtx::new(q);
+        let n_fft = (n + 1).next_power_of_two().max(4);
+        let log_fft = n_fft.trailing_zeros();
+        let omega = primitive_root_of_unity(m, n_fft as u64);
+        let mut alphas = Vec::with_capacity(n);
+        let mut cur = omega;
+        for _ in 0..n {
             alphas.push(cur);
-            cur = m.mul(cur, omega_fft);
+            cur = m.mul(cur, omega);
         }
         Self {
             m,
-            n_parties,
-            threshold,
+            n,
             n_fft,
             log_fft,
-            omega_fft,
+            omega,
             alphas,
         }
     }
 
-    /// Cyclic power-of-2 Cooley-Tukey radix-2 FFT evaluating `P(X) = sum_{j} coeffs[j] X^j`
-    /// at `[1, omega_fft, omega_fft^2, ..., omega_fft^(n_fft - 1)]`.
-    pub fn fft_eval(&self, coeffs: &[u64]) -> Vec<u64> {
-        assert!(coeffs.len() <= self.n_fft);
-        let mut a = vec![0u64; self.n_fft];
-        a[..coeffs.len()].copy_from_slice(coeffs);
-
+    /// Evaluate the polynomial with coefficients `a` (zero-padded to the domain size) at
+    /// `1, omega, ..., omega^(n_fft - 1)`, in place.
+    fn fft_in_place(&self, a: &mut [u64], twiddles: &[u64]) {
+        let n = self.n_fft;
         let shift = usize::BITS - self.log_fft;
-        for i in 0..self.n_fft {
+        for i in 0..n {
             let j = i.reverse_bits() >> shift;
             if i < j {
                 a.swap(i, j);
             }
         }
-
         let mut len = 1usize;
-        while len < self.n_fft {
-            let step_exp = (self.n_fft / (2 * len)) as u64;
-            let w_step = self.m.pow_ct(self.omega_fft, step_exp, 16);
+        while len < n {
+            let stride = n / (2 * len);
             let mut start = 0usize;
-            while start < self.n_fft {
-                let mut w = 1u64;
+            while start < n {
                 for j in 0..len {
+                    let w = twiddles[j * stride];
                     let u = a[start + j];
                     let v = self.m.mul(w, a[start + j + len]);
                     a[start + j] = self.m.add(u, v);
                     a[start + j + len] = self.m.sub(u, v);
-                    w = self.m.mul(w, w_step);
                 }
                 start += 2 * len;
             }
             len <<= 1;
         }
-        a
     }
 
-    /// Share a slice of `F_q` secrets using independent random degree-`degree` polynomials
-    /// (`degree = threshold - 1` normally; configurable for mutation testing!).
-    /// Returns `shares[party][coord]` for `party in 0..n_parties`.
-    pub fn share_scalars_with_degree(
+    fn twiddles(&self) -> Vec<u64> {
+        let mut t = Vec::with_capacity(self.n_fft / 2);
+        let mut cur = 1u64;
+        for _ in 0..self.n_fft / 2 {
+            t.push(cur);
+            cur = self.m.mul(cur, self.omega);
+        }
+        t
+    }
+
+    /// Share each entry of `secrets` with an independent uniform polynomial of degree `degree`.
+    /// Returns `shares[party][coord]` and the non-constant coefficients `high[j][coord]`
+    /// (coefficient of `X^(j+1)`).
+    pub fn share_with_coeffs(
         &self,
         secrets: &[u64],
         degree: usize,
         rng: &mut ShakeRng,
-    ) -> Vec<Vec<u64>> {
+    ) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
         assert!(degree < self.n_fft);
-        let mut out = vec![vec![0u64; secrets.len()]; self.n_parties];
-        let mut poly = vec![0u64; degree + 1];
-        for (c_idx, &sec) in secrets.iter().enumerate() {
-            poly[0] = sec;
-            for coeff in &mut poly[1..] {
-                *coeff = rng.next_mod_q(self.m.q, self.m.q_bits);
+        let tw = self.twiddles();
+        let mut shares = vec![vec![0u64; secrets.len()]; self.n];
+        let mut high = vec![vec![0u64; secrets.len()]; degree];
+        let mut buf = vec![0u64; self.n_fft];
+        for (c, &sec) in secrets.iter().enumerate() {
+            buf.fill(0);
+            buf[0] = sec;
+            for j in 1..=degree {
+                let coeff = rng.next_mod_q(self.m.q, self.m.q_bits);
+                buf[j] = coeff;
+                high[j - 1][c] = coeff;
             }
-            let evals = self.fft_eval(&poly);
-            // Party `i` sits at evaluation point `omega_fft^(i + 1) = evals[i + 1]`.
-            for p in 0..self.n_parties {
-                out[p][c_idx] = evals[p + 1];
+            self.fft_in_place(&mut buf, &tw);
+            for (p, row) in shares.iter_mut().enumerate() {
+                row[c] = buf[p + 1];
             }
         }
-        out
+        (shares, high)
     }
 
-    pub fn share_scalars(&self, secrets: &[u64], rng: &mut ShakeRng) -> Vec<Vec<u64>> {
-        self.share_scalars_with_degree(secrets, self.threshold - 1, rng)
-    }
-
-    /// Compute Lagrange interpolation weights at `X = 0` for `parties` (`0-indexed`),
-    /// using a single batch inversion.
-    pub fn lagrange_weights_at_zero(&self, parties: &[usize]) -> Result<Vec<u64>, RsDecodeError> {
-        let k = parties.len();
-        if k == 0 {
-            return Ok(Vec::new());
-        }
-        let mut xs = Vec::with_capacity(k);
-        for (idx, &p) in parties.iter().enumerate() {
-            if p >= self.n_parties {
-                return Err(RsDecodeError::InvalidPartyIndex);
-            }
-            if parties[..idx].contains(&p) {
-                return Err(RsDecodeError::DuplicatePartyIndex);
-            }
-            xs.push(self.alphas[p]);
-        }
-        // Numerator prefix product: prod_{s} (-x_s)
-        // For each r: lambda_r = (prod_{s != r} (-x_s)) / (prod_{s != r} (x_r - x_s))
-        // Note prod_{s != r} (-x_s) = (prod_all (-x_s)) * (-x_r)^{-1}, so we can fold `-x_r`
-        // directly into the denominator `d_r = (-x_r) * prod_{s != r} (x_r - x_s)` and invert once!
-        let mut prod_all_neg_x = 1u64;
-        for &x in &xs {
-            prod_all_neg_x = self.m.mul(prod_all_neg_x, self.m.neg(x));
-        }
-        let mut denoms = Vec::with_capacity(k);
-        for r in 0..k {
-            let xr = xs[r];
-            let mut d = self.m.neg(xr);
-            for (s, &xs_val) in xs.iter().enumerate() {
-                if s != r {
-                    d = self.m.mul(d, self.m.sub(xr, xs_val));
-                }
-            }
-            denoms.push(d);
-        }
-        let inv_denoms = self
-            .m
-            .batch_inv(&denoms)
-            .ok_or(RsDecodeError::DuplicatePartyIndex)?;
-        Ok(inv_denoms
-            .into_iter()
-            .map(|inv_d| self.m.mul(prod_all_neg_x, inv_d))
-            .collect())
-    }
-
-    /// Interpolate `C`-coordinate vectors at `X = 0` from an exact subset `parties` (`|parties| >= 1`).
-    pub fn interpolate_subset_at_zero(
-        &self,
-        parties: &[usize],
-        shares: &[&[u64]],
-    ) -> Result<Vec<u64>, RsDecodeError> {
-        assert_eq!(parties.len(), shares.len());
-        let weights = self.lagrange_weights_at_zero(parties)?;
-        let cols = shares.first().map_or(0, |s| s.len());
-        let mut out = vec![0u64; cols];
-        for (&w, row) in weights.iter().zip(shares) {
-            assert_eq!(row.len(), cols);
-            for (dst, &val) in out.iter_mut().zip(*row) {
-                let term = self.m.mul(w, val);
-                *dst = self.m.add(*dst, term);
-            }
-        }
-        Ok(out)
-    }
-
-    /// Interpolate a single scalar polynomial of degree `<= k - 1` through `(xs[i], ys[i])`
-    /// into power-basis coefficients `c[0..k]` (`O(k^2)`).
-    fn interpolate_scalar_poly(&self, xs: &[u64], ys: &[u64]) -> Option<Vec<u64>> {
-        let k = xs.len();
-        assert_eq!(k, ys.len());
-        // Master polynomial M(X) = prod_{i=0}^{k-1} (X - x_i) of degree k
-        let mut master = vec![0u64; k + 1];
-        master[0] = 1;
-        for (deg, &x) in xs.iter().enumerate() {
-            let neg_x = self.m.neg(x);
-            for j in (1..=deg + 1).rev() {
-                let term = self.m.mul(master[j], neg_x);
-                master[j] = self.m.add(master[j - 1], term);
-            }
-            master[0] = self.m.mul(master[0], neg_x);
-        }
-        let mut denoms = Vec::with_capacity(k);
-        for i in 0..k {
-            let mut d = 1u64;
-            for j in 0..k {
-                if i != j {
-                    d = self.m.mul(d, self.m.sub(xs[i], xs[j]));
-                }
-            }
-            denoms.push(d);
-        }
-        let inv_denoms = self.m.batch_inv(&denoms)?;
-        let mut poly = vec![0u64; k];
-        let mut quot = vec![0u64; k];
-        for i in 0..k {
-            let scale = self.m.mul(ys[i], inv_denoms[i]);
-            if scale == 0 {
-                continue;
-            }
-            // Synthetic division of master(X) by (X - xs[i])
-            let xi = xs[i];
-            quot[k - 1] = master[k];
-            for j in (0..k - 1).rev() {
-                let prod = self.m.mul(quot[j + 1], xi);
-                quot[j] = self.m.add(master[j + 1], prod);
-            }
-            for j in 0..k {
-                let term = self.m.mul(scale, quot[j]);
-                poly[j] = self.m.add(poly[j], term);
-            }
-        }
-        Some(poly)
+    pub fn share(&self, secrets: &[u64], degree: usize, rng: &mut ShakeRng) -> Vec<Vec<u64>> {
+        self.share_with_coeffs(secrets, degree, rng).0
     }
 
     #[inline]
-    fn eval_poly(&self, coeffs: &[u64], x: u64) -> u64 {
+    pub fn eval_poly(&self, coeffs: &[u64], x: u64) -> u64 {
         let mut acc = 0u64;
         for &c in coeffs.iter().rev() {
             acc = self.m.add(self.m.mul(acc, x), c);
@@ -245,212 +156,269 @@ impl ShamirCtx {
         acc
     }
 
-    /// Joint punctured Berlekamp-Welch Reed-Solomon decoder across `C`-column vectors.
-    /// Corrects up to `floor((m - threshold) / 2)` arbitrary corrupted parties and rejects
-    /// whenever more errors are present.
-    pub fn decode_joint_rs(
-        &self,
-        parties: &[usize],
-        shares: &[&[u64]],
-    ) -> Result<Vec<u64>, RsDecodeError> {
-        let m_cnt = parties.len();
-        let t = self.threshold;
-        if m_cnt < t {
-            return Err(RsDecodeError::InsufficientShares {
-                have: m_cnt,
-                need: t,
-            });
-        }
-        assert_eq!(m_cnt, shares.len());
-        // Validate party indices & uniqueness
-        let mut xs = Vec::with_capacity(m_cnt);
-        for (idx, &p) in parties.iter().enumerate() {
-            if p >= self.n_parties {
-                return Err(RsDecodeError::InvalidPartyIndex);
+    fn points_of(&self, parties: &[usize]) -> Option<Vec<u64>> {
+        let mut seen = vec![false; self.n];
+        let mut xs = Vec::with_capacity(parties.len());
+        for &p in parties {
+            if p >= self.n || seen[p] {
+                return None;
             }
-            if parties[..idx].contains(&p) {
-                return Err(RsDecodeError::DuplicatePartyIndex);
-            }
+            seen[p] = true;
             xs.push(self.alphas[p]);
         }
-        if m_cnt == t {
-            return self.interpolate_subset_at_zero(parties, shares);
-        }
+        Some(xs)
+    }
 
-        let cols = shares[0].len();
-        // Build two deterministic independent F_q linear combinations across all columns
-        // from the input transcript so decoding is 100% deterministic and joint across all 3kd columns.
-        let mut seed_material = Vec::with_capacity(32);
-        seed_material.extend_from_slice(&(m_cnt as u64).to_le_bytes());
-        seed_material.extend_from_slice(&(cols as u64).to_le_bytes());
-        if let Some(&first_val) = shares[0].first() {
-            seed_material.extend_from_slice(&first_val.to_le_bytes());
+    /// Lagrange weights at 0 for distinct points `xs`.
+    pub fn lagrange_at_zero_points(&self, xs: &[u64]) -> Option<Vec<u64>> {
+        let m = self.m;
+        let mut prod_all = 1u64;
+        for &x in xs {
+            prod_all = m.mul(prod_all, m.neg(x));
         }
-        let mut rng = ShakeRng::from_parts(&[b"pqtr/c1/rs-joint", &seed_material]);
-        let mut y1 = vec![0u64; m_cnt];
-        let mut y2 = vec![0u64; m_cnt];
-        for c in 0..cols {
-            let r1 = rng.next_mod_q(self.m.q, self.m.q_bits);
-            let r2 = rng.next_mod_q(self.m.q, self.m.q_bits);
-            for r in 0..m_cnt {
-                let v = shares[r][c];
-                y1[r] = self.m.add(y1[r], self.m.mul(r1, v));
-                y2[r] = self.m.add(y2[r], self.m.mul(r2, v));
+        let mut denoms = Vec::with_capacity(xs.len());
+        for (r, &xr) in xs.iter().enumerate() {
+            let mut d = m.neg(xr);
+            for (s, &x) in xs.iter().enumerate() {
+                if s != r {
+                    d = m.mul(d, m.sub(xr, x));
+                }
+            }
+            denoms.push(d);
+        }
+        let inv = m.batch_inv(&denoms)?;
+        Some(inv.into_iter().map(|i| m.mul(prod_all, i)).collect())
+    }
+
+    pub fn lagrange_at_zero(&self, parties: &[usize]) -> Option<Vec<u64>> {
+        self.lagrange_at_zero_points(&self.points_of(parties)?)
+    }
+
+    /// Exact interpolation at 0 of the rows of `parties`. No consistency check.
+    pub fn interpolate_at_zero(&self, parties: &[usize], rows: &[&[u64]]) -> Option<Vec<u64>> {
+        if parties.len() != rows.len() || parties.is_empty() {
+            return None;
+        }
+        let weights = self.lagrange_at_zero(parties)?;
+        let cols = rows[0].len();
+        let mut out = vec![0u64; cols];
+        for (&w, row) in weights.iter().zip(rows) {
+            if row.len() != cols {
+                return None;
+            }
+            for (dst, &v) in out.iter_mut().zip(row.iter()) {
+                *dst = self.m.add(*dst, self.m.mul(w, v));
             }
         }
+        Some(out)
+    }
 
-        // Fast happy-path check: interpolate degree <= t - 1 from first `t` shares and check remaining `m_cnt - t`
-        let p1_fast = self
-            .interpolate_scalar_poly(&xs[..t], &y1[..t])
-            .ok_or(RsDecodeError::DuplicatePartyIndex)?;
-        let p2_fast = self
-            .interpolate_scalar_poly(&xs[..t], &y2[..t])
-            .ok_or(RsDecodeError::DuplicatePartyIndex)?;
-        let all_clean = (t..m_cnt).all(|r| {
-            self.eval_poly(&p1_fast, xs[r]) == y1[r] && self.eval_poly(&p2_fast, xs[r]) == y2[r]
-        });
-        if all_clean {
-            return self.interpolate_subset_at_zero(&parties[..t], &shares[..t]);
-        }
-
-        // Error path: homogeneous Berlekamp-Welch solver `Q(x_r) - y1_r * E(x_r) = 0`
-        let e_max = (m_cnt - t) / 2;
-        if e_max == 0 {
-            // m_cnt == t + 1 can detect 1 error (`all_clean == false`), cannot uniquely correct 1 error!
-            return Err(RsDecodeError::TooManyErrors);
-        }
-        let q_len = t + e_max; // deg(Q) <= t - 1 + e_max
-        let e_len = e_max + 1; // deg(E) <= e_max
-        let num_vars = q_len + e_len; // = t + 2 * e_max + 1 (either m_cnt + 1 or m_cnt)
-
-        let mut mat = vec![vec![0u64; num_vars]; m_cnt];
-        for r in 0..m_cnt {
-            let x = xs[r];
-            let mut xp = 1u64;
-            for c in 0..q_len {
-                mat[r][c] = xp;
-                xp = self.m.mul(xp, x);
+    /// Coefficients of `prod (X - x_i)`, lowest first.
+    fn vanishing(&self, xs: &[u64]) -> Vec<u64> {
+        let m = self.m;
+        let mut master = vec![0u64; xs.len() + 1];
+        master[0] = 1;
+        for (deg, &x) in xs.iter().enumerate() {
+            let neg_x = m.neg(x);
+            for j in (1..=deg + 1).rev() {
+                master[j] = m.add(master[j - 1], m.mul(master[j], neg_x));
             }
-            let neg_y = self.m.neg(y1[r]);
-            let mut yxp = neg_y;
-            for c in 0..e_len {
-                mat[r][q_len + c] = yxp;
-                yxp = self.m.mul(yxp, x);
-            }
+            master[0] = m.mul(master[0], neg_x);
         }
+        master
+    }
 
-        // Row-reduced echelon form over F_q
-        let mut pivot_col_of_row = Vec::new();
-        let mut is_pivot_col = vec![false; num_vars];
-        let mut row = 0usize;
-        for col in 0..num_vars {
-            if row >= m_cnt {
-                break;
+    /// Coefficients of the polynomial of degree `< xs.len()` through `(xs[i], ys[i])`.
+    pub fn interpolate_poly(&self, xs: &[u64], ys: &[u64]) -> Option<Vec<u64>> {
+        let m = self.m;
+        let k = xs.len();
+        assert_eq!(k, ys.len());
+        if k == 0 {
+            return Some(vec![0]);
+        }
+        let master = self.vanishing(xs);
+        let mut denoms = Vec::with_capacity(k);
+        for i in 0..k {
+            let mut d = 1u64;
+            for j in 0..k {
+                if i != j {
+                    d = m.mul(d, m.sub(xs[i], xs[j]));
+                }
             }
-            let Some(piv) = (row..m_cnt).find(|&r| mat[r][col] != 0) else {
+            denoms.push(d);
+        }
+        let inv = m.batch_inv(&denoms)?;
+        let mut poly = vec![0u64; k];
+        let mut quot = vec![0u64; k];
+        for i in 0..k {
+            let scale = m.mul(ys[i], inv[i]);
+            if scale == 0 {
                 continue;
-            };
-            mat.swap(row, piv);
-            let inv_piv = self.m.inv(mat[row][col]).ok_or(RsDecodeError::TooManyErrors)?;
-            for c in col..num_vars {
-                mat[row][c] = self.m.mul(mat[row][c], inv_piv);
             }
-            for r in 0..m_cnt {
-                if r != row && mat[r][col] != 0 {
-                    let factor = mat[r][col];
-                    for c in col..num_vars {
-                        let sub = self.m.mul(factor, mat[row][c]);
-                        mat[r][c] = self.m.sub(mat[r][c], sub);
-                    }
+            quot[k - 1] = master[k];
+            for j in (0..k - 1).rev() {
+                quot[j] = m.add(master[j + 1], m.mul(quot[j + 1], xs[i]));
+            }
+            for j in 0..k {
+                poly[j] = m.add(poly[j], m.mul(scale, quot[j]));
+            }
+        }
+        Some(poly)
+    }
+
+    /// `(quotient, remainder)` of `a / b` for trimmed `b != 0`.
+    fn divrem(&self, a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
+        let m = self.m;
+        let db = b.len() - 1;
+        if a.len() <= db {
+            return (vec![0], a.to_vec());
+        }
+        let inv_lead = m.inv(b[db]).expect("trimmed divisor");
+        let mut rem = a.to_vec();
+        let mut quot = vec![0u64; a.len() - db];
+        for shift in (0..quot.len()).rev() {
+            let coeff = m.mul(rem[shift + db], inv_lead);
+            quot[shift] = coeff;
+            if coeff != 0 {
+                for j in 0..=db {
+                    rem[shift + j] = m.sub(rem[shift + j], m.mul(coeff, b[j]));
                 }
             }
-            pivot_col_of_row.push(col);
-            is_pivot_col[col] = true;
-            row += 1;
         }
+        rem.truncate(db.max(1));
+        trim(&mut rem);
+        trim(&mut quot);
+        (quot, rem)
+    }
 
-        // Pick highest non-pivot column inside the E-block `[q_len..num_vars)` as free variable = 1
-        let Some(free_col) = (q_len..num_vars).rev().find(|&c| !is_pivot_col[c]) else {
-            return Err(RsDecodeError::TooManyErrors);
-        };
-        let mut sol = vec![0u64; num_vars];
-        sol[free_col] = 1;
-        for (r_idx, &pcol) in pivot_col_of_row.iter().enumerate() {
-            if pcol < free_col {
-                sol[pcol] = self.m.neg(mat[r_idx][free_col]);
+    fn poly_mul_sub(&self, a: &[u64], q: &[u64], b: &[u64]) -> Vec<u64> {
+        // a - q * b
+        let m = self.m;
+        let mut out = vec![0u64; a.len().max(q.len() + b.len() - 1)];
+        out[..a.len()].copy_from_slice(a);
+        for (i, &qi) in q.iter().enumerate() {
+            if qi == 0 {
+                continue;
+            }
+            for (j, &bj) in b.iter().enumerate() {
+                out[i + j] = m.sub(out[i + j], m.mul(qi, bj));
             }
         }
+        trim(&mut out);
+        out
+    }
 
-        let mut q_poly = sol[..q_len].to_vec();
-        let mut e_poly = sol[q_len..].to_vec();
-        while q_poly.len() > 1 && *q_poly.last().unwrap() == 0 {
-            q_poly.pop();
+    /// Gao decoding: the polynomial of degree `< k` within the unique-decoding radius
+    /// `floor((m - k) / 2)` of the points, if there is one.
+    pub fn gao_decode(&self, xs: &[u64], ys: &[u64], k: usize) -> Option<Vec<u64>> {
+        let m_pts = xs.len();
+        if m_pts < k {
+            return None;
         }
-        while e_poly.len() > 1 && *e_poly.last().unwrap() == 0 {
-            e_poly.pop();
+        let mut g1 = self.interpolate_poly(xs, ys)?;
+        trim(&mut g1);
+        if g1.len() <= k {
+            return Some(g1);
         }
-        if e_poly.len() == 1 && e_poly[0] == 0 {
-            return Err(RsDecodeError::TooManyErrors);
+        let mut r0 = self.vanishing(xs);
+        let mut r1 = g1;
+        let mut v0 = vec![0u64];
+        let mut v1 = vec![1u64];
+        // Stop at the first remainder of degree < (m + k) / 2.
+        let stop = (m_pts + k).div_ceil(2);
+        while r1.len() > stop && !is_zero(&r1) {
+            let (q, r2) = self.divrem(&r0, &r1);
+            let v2 = self.poly_mul_sub(&v0, &q, &v1);
+            r0 = r1;
+            r1 = r2;
+            v0 = v1;
+            v1 = v2;
         }
+        if is_zero(&v1) {
+            return None;
+        }
+        let (f, rem) = self.divrem(&r1, &v1);
+        if !is_zero(&rem) || f.len() > k {
+            return None;
+        }
+        Some(f)
+    }
 
-        // Exact polynomial long division `P(X) = Q(X) / E(X)` over F_q
-        let e_deg = e_poly.len() - 1;
-        let q_deg = q_poly.len() - 1;
-        if q_deg < e_deg && !(q_deg == 0 && q_poly[0] == 0) {
-            return Err(RsDecodeError::TooManyErrors);
+    /// Decode interleaved rows (one row per party, all of the same length) as evaluations of a
+    /// vector polynomial of degree `<= degree`, accepting only if at least `agree_min` rows lie on
+    /// it. The error positions are found on three random linear combinations of the columns
+    /// whose coefficients are derived from `seed`; `seed` must bind every row (callers pass a
+    /// hash of the signed messages), so a row cannot be chosen after the coefficients.
+    pub fn decode_interleaved(
+        &self,
+        degree: usize,
+        agree_min: usize,
+        parties: &[usize],
+        rows: &[&[u64]],
+        seed: &Hash,
+    ) -> Result<Decoded, DecodeError> {
+        let m = self.m;
+        let k = degree + 1;
+        if parties.len() != rows.len() {
+            return Err(DecodeError::BadInput);
         }
-        let p_poly = if q_deg == 0 && q_poly[0] == 0 {
-            vec![0u64; 1]
-        } else {
-            let p_deg = q_deg - e_deg;
-            if p_deg >= t {
-                return Err(RsDecodeError::TooManyErrors);
-            }
-            let inv_lead = self
-                .m
-                .inv(*e_poly.last().unwrap())
-                .ok_or(RsDecodeError::TooManyErrors)?;
-            let mut rem = q_poly;
-            let mut quot = vec![0u64; p_deg + 1];
-            for shift in (0..=p_deg).rev() {
-                let coeff = self.m.mul(rem[shift + e_deg], inv_lead);
-                quot[shift] = coeff;
-                if coeff != 0 {
-                    for j in 0..=e_deg {
-                        let sub = self.m.mul(coeff, e_poly[j]);
-                        rem[shift + j] = self.m.sub(rem[shift + j], sub);
-                    }
-                }
-            }
-            if rem.iter().any(|&v| v != 0) {
-                return Err(RsDecodeError::TooManyErrors);
-            }
-            quot
-        };
-
-        // Identify all clean indices agreeing with P(x_r) == y1_r
-        let clean_indices: Vec<usize> = (0..m_cnt)
-            .filter(|&r| self.eval_poly(&p_poly, xs[r]) == y1[r])
+        let xs = self.points_of(parties).ok_or(DecodeError::BadInput)?;
+        let m_pts = xs.len();
+        if m_pts < agree_min || m_pts < k {
+            return Err(DecodeError::NotYetDecodable);
+        }
+        let cols = rows[0].len();
+        if rows.iter().any(|r| r.len() != cols) {
+            return Err(DecodeError::BadInput);
+        }
+        const COMBOS: usize = 3;
+        let mut rng = ShakeRng::from_parts(&[b"c1v2/rs-combine", seed]);
+        let coeffs: Vec<u64> = (0..COMBOS * cols)
+            .map(|_| rng.next_mod_q(m.q, m.q_bits))
             .collect();
-        if clean_indices.len() < m_cnt - e_max || clean_indices.len() < t {
-            return Err(RsDecodeError::TooManyErrors);
-        }
-
-        // Cross-check second independent projection `y2` across ALL clean indices!
-        let clean_xs: Vec<u64> = clean_indices[..t].iter().map(|&r| xs[r]).collect();
-        let clean_y2: Vec<u64> = clean_indices[..t].iter().map(|&r| y2[r]).collect();
-        let p2_recovered = self
-            .interpolate_scalar_poly(&clean_xs, &clean_y2)
-            .ok_or(RsDecodeError::TooManyErrors)?;
-        for &r in &clean_indices[t..] {
-            if self.eval_poly(&p2_recovered, xs[r]) != y2[r] {
-                return Err(RsDecodeError::TooManyErrors);
+        let mut ys = vec![vec![0u64; m_pts]; COMBOS];
+        for (r, row) in rows.iter().enumerate() {
+            for j in 0..COMBOS {
+                let cj = &coeffs[j * cols..(j + 1) * cols];
+                let mut acc = 0u64;
+                for (&c, &v) in cj.iter().zip(row.iter()) {
+                    acc = m.add(acc, m.mul(c, v));
+                }
+                ys[j][r] = acc;
             }
         }
-
-        // Interpolate full C-coordinate vector at 0 from the first `t` verified-clean shares
-        let chosen_parties: Vec<usize> = clean_indices[..t].iter().map(|&r| parties[r]).collect();
-        let chosen_shares: Vec<&[u64]> = clean_indices[..t].iter().map(|&r| shares[r]).collect();
-        self.interpolate_subset_at_zero(&chosen_parties, &chosen_shares)
+        let mut agree_mask = vec![true; m_pts];
+        for y in &ys {
+            // Fast path: the first k points determine a polynomial that all points lie on.
+            let head = self
+                .interpolate_poly(&xs[..k], &y[..k])
+                .ok_or(DecodeError::BadInput)?;
+            let poly = if (k..m_pts).all(|r| self.eval_poly(&head, xs[r]) == y[r]) {
+                head
+            } else {
+                self.gao_decode(&xs, y, k)
+                    .ok_or(DecodeError::NotYetDecodable)?
+            };
+            for r in 0..m_pts {
+                if self.eval_poly(&poly, xs[r]) != y[r] {
+                    agree_mask[r] = false;
+                }
+            }
+        }
+        let agree: Vec<usize> = (0..m_pts).filter(|&r| agree_mask[r]).collect();
+        let off: Vec<usize> = (0..m_pts).filter(|&r| !agree_mask[r]).collect();
+        if agree.len() < agree_min || agree.len() < k {
+            return Err(DecodeError::NotYetDecodable);
+        }
+        let chosen: Vec<usize> = agree[..k].iter().map(|&r| parties[r]).collect();
+        let chosen_rows: Vec<&[u64]> = agree[..k].iter().map(|&r| rows[r]).collect();
+        let value_at_zero = self
+            .interpolate_at_zero(&chosen, &chosen_rows)
+            .ok_or(DecodeError::BadInput)?;
+        Ok(Decoded {
+            value_at_zero,
+            agree,
+            off,
+        })
     }
 }

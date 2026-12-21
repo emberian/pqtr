@@ -1,0 +1,200 @@
+//! Signed messages, the validator roster and per-validator key material.
+//!
+//! Every protocol message is a [`Signed<T>`]: a body, the signer's index and an ML-DSA-65
+//! signature (`pqtr_core::sig`) over a domain-separated digest of the body and the signer.
+//! Blame is derived only from such messages.
+
+use pqtr_core::{Hash, keccak, sig};
+use sha3::{Digest, Keccak256};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Incremental keccak with unambiguous framing: every variable-length field is length-prefixed.
+pub struct Hasher(Keccak256);
+
+impl Hasher {
+    pub fn new(tag: &'static [u8]) -> Self {
+        let mut h = Keccak256::default();
+        Digest::update(&mut h, (tag.len() as u32).to_le_bytes());
+        Digest::update(&mut h, tag);
+        Self(h)
+    }
+
+    pub fn bytes(mut self, b: &[u8]) -> Self {
+        Digest::update(&mut self.0, (b.len() as u64).to_le_bytes());
+        Digest::update(&mut self.0, b);
+        self
+    }
+
+    pub fn hash(mut self, h: &Hash) -> Self {
+        Digest::update(&mut self.0, h);
+        self
+    }
+
+    pub fn u64(mut self, v: u64) -> Self {
+        Digest::update(&mut self.0, v.to_le_bytes());
+        self
+    }
+
+    pub fn u64s(mut self, vals: &[u64]) -> Self {
+        Digest::update(&mut self.0, (vals.len() as u64).to_le_bytes());
+        let mut buf = [0u8; 8 * 512];
+        for chunk in vals.chunks(512) {
+            for (i, v) in chunk.iter().enumerate() {
+                buf[8 * i..8 * i + 8].copy_from_slice(&v.to_le_bytes());
+            }
+            Digest::update(&mut self.0, &buf[..8 * chunk.len()]);
+        }
+        self
+    }
+
+    pub fn finish(self) -> Hash {
+        self.0.finalize().into()
+    }
+}
+
+/// Counters for the measurements in `docs/reports/pqtr-c1-v2.md`.
+pub static SIGN_CALLS: AtomicU64 = AtomicU64::new(0);
+/// Signature verifications requested by validators.
+pub static VERIFY_CALLS: AtomicU64 = AtomicU64::new(0);
+/// Signature verifications actually computed (the result is memoised per message object).
+pub static VERIFY_COMPUTED: AtomicU64 = AtomicU64::new(0);
+
+pub struct Roster {
+    pub vks: Vec<sig::VerifyKey>,
+    /// Hash of all verification keys; identifies the roster.
+    pub id: Hash,
+}
+
+impl Roster {
+    pub fn new(vks: Vec<sig::VerifyKey>) -> Self {
+        let mut h = Hasher::new(b"c1v2/roster").u64(vks.len() as u64);
+        for vk in &vks {
+            h = h.bytes(&vk.bytes());
+        }
+        Self { id: h.finish(), vks }
+    }
+
+    pub fn n(&self) -> usize {
+        self.vks.len()
+    }
+}
+
+/// A body that can be signed: a context string and a digest binding every field.
+pub trait Signable {
+    const CTX: &'static [u8];
+    fn body_digest(&self) -> Hash;
+}
+
+pub struct Signed<T> {
+    pub body: T,
+    pub signer: usize,
+    pub sig: Vec<u8>,
+    digest: OnceLock<Hash>,
+    verified: OnceLock<(Hash, bool)>,
+}
+
+impl<T: Clone> Clone for Signed<T> {
+    fn clone(&self) -> Self {
+        Self::from_parts(self.body.clone(), self.signer, self.sig.clone())
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Signed<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Signed {{ signer: {}, body: {:?} }}", self.signer, self.body)
+    }
+}
+
+impl<T> Signed<T> {
+    /// Assemble a message from parts. The signature is not checked here.
+    pub fn from_parts(body: T, signer: usize, sig: Vec<u8>) -> Self {
+        Self {
+            body,
+            signer,
+            sig,
+            digest: OnceLock::new(),
+            verified: OnceLock::new(),
+        }
+    }
+}
+
+impl<T: Signable> Signed<T> {
+    pub fn sign(body: T, signer: usize, sk: &sig::SigningKey) -> Self {
+        let digest = signing_digest(&body, signer);
+        SIGN_CALLS.fetch_add(1, Ordering::Relaxed);
+        let sig = sk.sign(T::CTX, &digest);
+        let out = Self::from_parts(body, signer, sig);
+        let _ = out.digest.set(digest);
+        out
+    }
+
+    /// The signed digest: context, signer and body.
+    pub fn digest(&self) -> Hash {
+        *self
+            .digest
+            .get_or_init(|| signing_digest(&self.body, self.signer))
+    }
+
+    pub fn verify(&self, roster: &Roster) -> bool {
+        VERIFY_CALLS.fetch_add(1, Ordering::Relaxed);
+        if let Some((id, ok)) = self.verified.get() {
+            if *id == roster.id {
+                return *ok;
+            }
+        }
+        let ok = self.signer < roster.n() && {
+            VERIFY_COMPUTED.fetch_add(1, Ordering::Relaxed);
+            roster.vks[self.signer].verify(T::CTX, &self.digest(), &self.sig)
+        };
+        let _ = self.verified.set((roster.id, ok));
+        ok
+    }
+}
+
+fn signing_digest<T: Signable>(body: &T, signer: usize) -> Hash {
+    keccak(&[
+        b"c1v2/signed",
+        T::CTX,
+        &(signer as u32).to_le_bytes(),
+        &body.body_digest(),
+    ])
+}
+
+/// One validator's long-term keys.
+pub struct ValidatorKeys {
+    pub index: usize,
+    pub sig_sk: sig::SigningKey,
+    /// `pair_out[j] = K_{index -> j}`: the key this validator uses to send to `j`.
+    pub pair_out: Vec<[u8; 32]>,
+    /// `pair_in[j] = K_{j -> index}`.
+    pub pair_in: Vec<[u8; 32]>,
+}
+
+/// The setup ENP24 §5 assumes: a signature key per validator and pairwise symmetric keys.
+/// In a deployment `K_{i -> j}` is chosen by `i` and sent to `j` under a KEM; here it is derived
+/// from `seed` and handed to both ends. Each returned [`ValidatorKeys`] goes to one validator.
+pub fn trusted_setup(n: usize, seed: &[u8; 32]) -> (Roster, Vec<ValidatorKeys>) {
+    let mut vks = Vec::with_capacity(n);
+    let mut keys = Vec::with_capacity(n);
+    for i in 0..n {
+        let sk_seed = keccak(&[b"c1v2/setup/sig", seed, &(i as u32).to_le_bytes()]);
+        let (vk, sk) = sig::keygen(&sk_seed);
+        vks.push(vk);
+        let pair = |from: usize, to: usize| {
+            keccak(&[
+                b"c1v2/setup/pair",
+                seed,
+                &(from as u32).to_le_bytes(),
+                &(to as u32).to_le_bytes(),
+            ])
+        };
+        keys.push(ValidatorKeys {
+            index: i,
+            sig_sk: sk,
+            pair_out: (0..n).map(|j| pair(i, j)).collect(),
+            pair_in: (0..n).map(|j| pair(j, i)).collect(),
+        });
+    }
+    (Roster::new(vks), keys)
+}

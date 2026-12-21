@@ -1,8 +1,6 @@
-//! Canonical bit-packed wire encodings for C1 master public keys, ciphertexts,
-//! pre-finality syndrome shares, and post-finality release shares.
+//! Bit-packed wire encodings.
 
-use crate::params::{C1Params, RING_DEG};
-use crate::ring::{Poly, PolyMat, PolyVec};
+use crate::field::ModCtx;
 
 /// Pack `vals` (each strictly `< 2^width`, `1 <= width <= 62`) LSB-first into `out`.
 pub fn pack_bits(vals: &[u64], width: u32, out: &mut Vec<u8>) {
@@ -26,6 +24,7 @@ pub fn pack_bits(vals: &[u64], width: u32, out: &mut Vec<u8>) {
         out.push((acc & 0xff) as u8);
     }
 }
+
 
 /// Unpack `count` values of `width` bits each, rejecting non-zero padding bits
 /// or values `>= upper_exclusive`.
@@ -69,170 +68,41 @@ pub fn unpack_bits(
     Some(out)
 }
 
-pub fn pack_poly_vec(v: &PolyVec, width: u32, out: &mut Vec<u8>) {
-    let mut flat = Vec::with_capacity(v.0.len() * RING_DEG);
-    for p in &v.0 {
-        flat.extend_from_slice(&p.0);
-    }
-    pack_bits(&flat, width, out);
+/// Pack centred values with the smallest two's-complement width that holds all of them.
+/// Layout: one width byte, then `vals.len()` values of that width.
+pub fn pack_centered(m: ModCtx, vals: &[u64], out: &mut Vec<u8>) {
+    let max_abs = vals
+        .iter()
+        .map(|&v| m.to_centered(v).unsigned_abs())
+        .max()
+        .unwrap_or(0);
+    let width = (65 - max_abs.leading_zeros()).clamp(2, 62);
+    out.push(width as u8);
+    let mask = (1u64 << width) - 1;
+    let enc: Vec<u64> = vals
+        .iter()
+        .map(|&v| (m.to_centered(v) as u64) & mask)
+        .collect();
+    pack_bits(&enc, width, out);
 }
 
-pub fn unpack_poly_vec(
-    bytes: &[u8],
-    k: usize,
-    width: u32,
-    upper_exclusive: u64,
-) -> Option<PolyVec> {
-    let flat = unpack_bits(bytes, k * RING_DEG, width, upper_exclusive)?;
-    let mut polys = Vec::with_capacity(k);
-    for chunk in flat.chunks_exact(RING_DEG) {
-        let mut arr = [0u64; RING_DEG];
-        arr.copy_from_slice(chunk);
-        polys.push(Poly(arr));
-    }
-    Some(PolyVec(polys))
-}
-
-pub fn pack_poly_mat(mat: &PolyMat, width: u32, out: &mut Vec<u8>) {
-    let mut flat = Vec::with_capacity(mat.entries.len() * RING_DEG);
-    for p in &mat.entries {
-        flat.extend_from_slice(&p.0);
-    }
-    pack_bits(&flat, width, out);
-}
-
-pub fn unpack_poly_mat(
-    bytes: &[u8],
-    rows: usize,
-    cols: usize,
-    width: u32,
-    upper_exclusive: u64,
-) -> Option<PolyMat> {
-    let count = rows.checked_mul(cols)?.checked_mul(RING_DEG)?;
-    let flat = unpack_bits(bytes, count, width, upper_exclusive)?;
-    let mut entries = Vec::with_capacity(rows * cols);
-    for chunk in flat.chunks_exact(RING_DEG) {
-        let mut arr = [0u64; RING_DEG];
-        arr.copy_from_slice(chunk);
-        entries.push(Poly(arr));
-    }
-    Some(PolyMat {
-        rows,
-        cols,
-        entries,
-    })
-}
-
-/// Bit-packed KEM ciphertext header `(u_0, u_1, u_2, v)` in a single exact-length byte buffer
-/// matching [`C1Params::ct_kem_bytes`].
-pub fn pack_ct_kem(
-    params: C1Params,
-    u0: &PolyVec,
-    u1_dropped: &PolyVec,
-    u2_dropped: &PolyVec,
-    v_dropped: &Poly,
-) -> Vec<u8> {
-    let k = params.k;
-    assert_eq!(u0.0.len(), k);
-    assert_eq!(u1_dropped.0.len(), k);
-    assert_eq!(u2_dropped.0.len(), k);
-    let mut out = Vec::with_capacity(params.ct_kem_bytes());
-    let mut acc = 0u128;
-    let mut bits = 0u32;
-    let mut push_sym = |val: u64, w: u32| {
-        acc |= (val as u128) << bits;
-        bits += w;
-        while bits >= 8 {
-            out.push((acc & 0xff) as u8);
-            acc >>= 8;
-            bits -= 8;
-        }
-    };
-    let w0 = params.q_bits;
-    let w1 = params.q_bits - params.nu_u1;
-    let w2 = params.q_bits - params.nu_u2;
-    let wv = params.q_bits - params.nu_v;
-    for p in &u0.0 {
-        for &c in &p.0 {
-            push_sym(c, w0);
-        }
-    }
-    for p in &u1_dropped.0 {
-        for &c in &p.0 {
-            push_sym(c, w1);
-        }
-    }
-    for p in &u2_dropped.0 {
-        for &c in &p.0 {
-            push_sym(c, w2);
-        }
-    }
-    for &c in &v_dropped.0 {
-        push_sym(c, wv);
-    }
-    if bits > 0 {
-        out.push((acc & 0xff) as u8);
-    }
-    debug_assert_eq!(out.len(), params.ct_kem_bytes());
-    out
-}
-
-pub fn unpack_ct_kem(
-    params: C1Params,
-    bytes: &[u8],
-) -> Option<(PolyVec, PolyVec, PolyVec, Poly)> {
-    if bytes.len() != params.ct_kem_bytes() {
+/// Inverse of [`pack_centered`]; returns the values mod `q` and the number of bytes consumed.
+pub fn unpack_centered(m: ModCtx, bytes: &[u8], count: usize) -> Option<(Vec<u64>, usize)> {
+    let width = *bytes.first()? as u32;
+    if !(2..=62).contains(&width) {
         return None;
     }
-    let k = params.k;
-    let w0 = params.q_bits;
-    let w1 = params.q_bits - params.nu_u1;
-    let w2 = params.q_bits - params.nu_u2;
-    let wv = params.q_bits - params.nu_v;
-    let max1 = ((params.q - 1) >> params.nu_u1) + 1;
-    let max2 = ((params.q - 1) >> params.nu_u2) + 1;
-    let maxv = ((params.q - 1) >> params.nu_v) + 1;
-
-    let mut acc = 0u128;
-    let mut bits = 0u32;
-    let mut idx = 0usize;
-    let mut pull = |w: u32, upper: u64| -> Option<u64> {
-        while bits < w {
-            let b = *bytes.get(idx)?;
-            idx += 1;
-            acc |= (b as u128) << bits;
-            bits += 8;
-        }
-        let val = (acc & ((1u128 << w) - 1)) as u64;
-        if val >= upper {
+    let len = (count * width as usize).div_ceil(8);
+    let raw = unpack_bits(bytes.get(1..1 + len)?, count, width, 1u64 << width)?;
+    let sign = 1u64 << (width - 1);
+    let half = (m.q >> 1) as i64;
+    let mut out = Vec::with_capacity(count);
+    for v in raw {
+        let c = ((v ^ sign) as i64) - sign as i64;
+        if c > half || c < -half {
             return None;
         }
-        acc >>= w;
-        bits -= w;
-        Some(val)
-    };
-
-    let mut read_vec = |w: u32, upper: u64| -> Option<PolyVec> {
-        let mut vec = Vec::with_capacity(k);
-        for _ in 0..k {
-            let mut arr = [0u64; RING_DEG];
-            for slot in &mut arr {
-                *slot = pull(w, upper)?;
-            }
-            vec.push(Poly(arr));
-        }
-        Some(PolyVec(vec))
-    };
-
-    let u0 = read_vec(w0, params.q)?;
-    let u1 = read_vec(w1, max1)?;
-    let u2 = read_vec(w2, max2)?;
-    let mut v_arr = [0u64; RING_DEG];
-    for slot in &mut v_arr {
-        *slot = pull(wv, maxv)?;
+        out.push(m.from_centered(c));
     }
-    if acc != 0 || idx != bytes.len() {
-        return None;
-    }
-    Some((u0, u1, u2, Poly(v_arr)))
+    Some((out, 1 + len))
 }
