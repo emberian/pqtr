@@ -1,0 +1,97 @@
+//! The public result of one generation: a pool of slot public keys with the
+//! data that makes every release share checkable.
+use crate::dkg::{Public, slot_matrix};
+use crate::field::Fp;
+use crate::params::{Q_BITS, Seat, Setup};
+use crate::ring::{Matrix, PolyVec, flat, pack_bits};
+use pqtr_core::{Hash, Slot, keccak};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub struct PoolPublic {
+    pub setup: Arc<Setup>,
+    /// Dealers whose contributions are in the keys.
+    pub qualified: Vec<Seat>,
+    /// Per slot, t = A s + e in the transform domain.
+    pub t: Vec<PolyVec>,
+    /// Per slot, the release-fingerprint challenge.
+    pub rho2: Vec<Vec<u32>>,
+    /// Per slot, Psi(Y) = <rho2, S(Y)> + M(Y) for the summed sharing.
+    pub psi: Vec<Vec<Fp>>,
+    /// Each validator's commitment to its shares of the pool's slots.
+    pub share_roots: BTreeMap<Seat, Hash>,
+}
+
+/// A slot's encryption key. The matrix is derived from the slot identity.
+#[derive(Clone)]
+pub struct PublicKey {
+    pub slot: Slot,
+    pub t: PolyVec,
+    pub digest: Hash,
+}
+
+impl PublicKey {
+    pub fn new(slot: Slot, t: PolyVec) -> Self {
+        let mut packed = vec![];
+        pack_bits(flat(&t), Q_BITS, &mut packed);
+        let digest = keccak(&[b"pqtr/tske/v1/pk", &slot.encode(), &packed]);
+        Self { slot, t, digest }
+    }
+
+    pub fn matrix(&self) -> Matrix {
+        slot_matrix(&self.slot)
+    }
+}
+
+impl PoolPublic {
+    pub fn new(setup: Arc<Setup>, public: Public) -> Self {
+        Self {
+            setup,
+            qualified: public.qualified,
+            t: public.t,
+            rho2: public.rho2,
+            psi: public.psi,
+            share_roots: public.share_roots,
+        }
+    }
+
+    pub fn public_key(&self, slot: usize) -> PublicKey {
+        PublicKey::new(self.setup.slots[slot], self.t[slot])
+    }
+
+    pub fn slot_index(&self, slot: &Slot) -> Option<usize> {
+        self.setup.slots.iter().position(|s| s == slot)
+    }
+}
+
+/// Pools generated ahead of time, looked up by slot. A sender needs only
+/// this to encrypt.
+#[derive(Default)]
+pub struct Directory {
+    pools: Vec<Arc<PoolPublic>>,
+    index: BTreeMap<Slot, (usize, usize)>,
+}
+
+impl Directory {
+    /// Returns false, adding nothing, if any slot is already present.
+    pub fn add(&mut self, pool: Arc<PoolPublic>) -> bool {
+        if pool.setup.slots.iter().any(|s| self.index.contains_key(s)) {
+            return false;
+        }
+        for (b, s) in pool.setup.slots.iter().enumerate() {
+            self.index.insert(*s, (self.pools.len(), b));
+        }
+        self.pools.push(pool);
+        true
+    }
+
+    pub fn locate(&self, slot: &Slot) -> Option<(&Arc<PoolPublic>, usize)> {
+        let &(p, b) = self.index.get(slot)?;
+        Some((&self.pools[p], b))
+    }
+
+    pub fn public_key(&self, slot: &Slot) -> Option<PublicKey> {
+        let (pool, b) = self.locate(slot)?;
+        Some(pool.public_key(b))
+    }
+}

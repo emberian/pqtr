@@ -6,11 +6,20 @@
 //! Nothing here is audited. `docs/reports/pqtr-tske.md` states what is and is
 //! not established.
 #![forbid(unsafe_code)]
+pub mod bft;
+pub mod dkg;
 pub mod field;
+pub mod kem;
 pub mod params;
+pub mod pool;
+pub mod release;
 pub mod ring;
 pub mod shamir;
 pub mod sig;
+pub mod sim;
+pub mod validator;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_dkg;
