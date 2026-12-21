@@ -1,0 +1,52 @@
+KILLED   projection norm bound not checked
+           dkg.rs; ran 1, failed: oversized_contribution_is_excluded_and_blamed
+KILLED   public constant of w not checked against (t, v)
+           dkg.rs; ran 3, failed: oversized_contribution_is_excluded_and_blamed, rushing_dealer_cannot_plant_a_trapdoor, shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
+KILLED   receivers do not check their point of w
+           dkg.rs; ran 2, failed: oversized_contribution_is_excluded_and_blamed, rushing_dealer_cannot_plant_a_trapdoor
+KILLED   degree test g not checked
+           dkg.rs; ran 2, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   fingerprint challenge does not depend on the posted (t, v)
+           dkg.rs; ran 1, failed: shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
+KILLED   projection does not depend on the committed shares
+           dkg.rs; ran 1, failed: committing_a_kernel_vector_of_a_guessed_projection_is_caught
+KILLED   phase-2 post not checked against the phase-1 commitment
+           dkg.rs; ran 1, failed: dealing_changed_after_commitment_is_rejected
+KILLED   a complaint with any committed opening convicts the dealer
+           dkg.rs; ran 2, failed: false_complaints_blame_the_complainer, honest_validators_are_never_blamed_under_random_misbehaviour
+KILLED   an answer to a missing-share complaint is accepted unchecked
+           dkg.rs; ran 2, failed: withheld_shares_must_be_opened_correctly_on_the_board, honest_validators_are_never_blamed_under_random_misbehaviour
+KILLED   openings not checked against the dealer's Merkle roots
+           dkg.rs; ran 2, failed: false_complaints_blame_the_complainer
+KILLED   release challenge fixed before the share commitments
+           dkg.rs; ran 1, failed: a_share_committed_against_a_guessed_release_challenge_is_rejected
+KILLED   a refuted release fingerprint is not rebuilt
+           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   board admits posts without a valid signature
+           dkg.rs; ran 1, failed: board_admits_one_signed_post_per_seat_and_phase
+KILLED   release share not checked against the share commitment
+           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
+KILLED   release signature not checked
+           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
+KILLED   shares dealt at degree f instead of 2f
+           params.rs; ran 2, failed: collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_otherwise, pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
+KILLED   release fingerprint not masked
+           validator.rs; ran 1, failed: pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
+KILLED   degree test not masked
+           dkg.rs; ran 1, failed: pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
+KILLED   share released with the precommit instead of after the decision
+           bft.rs; ran 1, failed: a_precommitted_block_that_loses_stays_sealed
+KILLED   shares of losing outcomes not erased at decision
+           bft.rs; ran 1, failed: a_precommitted_block_that_loses_stays_sealed
+KILLED   a certificate needs only one precommit
+           bft.rs; ran 1, failed: a_certificate_below_quorum_releases_nothing
+KILLED   LosingRelease accepts a release of the decided outcome
+           bft.rs; ran 1, failed: losing_and_early_releases_are_evidence_and_honest_releases_are_not
+KILLED   EarlyRelease accepts a release carried one height later
+           bft.rs; ran 2, failed: random_byzantine_schedules_never_open_a_losing_slot
+KILLED   decryption skips the re-encryption check
+           kem.rs; ran 1, failed: honest_generation_release_and_decryption
+KILLED   a locked node prevotes any fresh proposal
+           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed
+25 of 25 mutations killed
+source restored; control run: ok

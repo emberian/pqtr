@@ -1,0 +1,250 @@
+# pqtr-tske: threshold slot-key encryption
+
+21 December 2026. Crate `crates/pqtr-tske`. Nothing here is audited or proved.
+
+Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and the output is quoted or saved next to it. **[INFERRED]** my own derivation or arithmetic, not checked by anyone else.
+
+Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
+
+## 0. The question, answered first
+
+> Can f+1 colluding validators who pool everything they saw during generation learn anything about an unreleased slot key, and can one corrupt dealer bias or trapdoor the key without being identified?
+
+**Pooling.**
+- With every validator dealing (the default, and what the parameter set admits up to n = 100): up to 2f colluders learn nothing beyond each dealer's public contribution (t_i, v_i). f+1 is inside that range.
+  - What is tested: for an honest dealer and a coalition of 2f receivers, a second dealing with a different secret and the same (t_i, v_i) gives the coalition identical shares, identical phase-2 fingerprint polynomials and identical release fingerprints. Test `pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key`. [RAN]
+  - What is not tested and rests on assumptions: the hashes of other receivers' salted leaves hide their preimages (random oracle), and (A, t_i) with the 256 noisy projections v_i is a hard Module-LWE instance with hints (§7, items 1–3). [INFERRED]
+  - 2f+1 colluders hold the key: they can combine their shares. Test `collusion_threshold_is_2f_plus_one_...`. [RAN]
+- With a dealer committee smaller than 2f+1: the committee members know every contribution, so a coalition containing all qualified dealers holds the key whatever its size. With 3 dealers at n = 7, the f+1 = 3 dealers reconstruct the key from their own secrets. Same test, second half. [RAN] The committee is public, so it is also the bribery target.
+
+**One corrupt dealer.**
+- Trapdoor: no. A dealer that moves last in phase 2, sees every honest t and posts the contribution that would make the slot key one it knows is excluded and named, in both ways of dressing the false post. Test `rushing_dealer_cannot_plant_a_trapdoor`. [RAN]
+- Norm: a contribution longer than the proven bound is excluded and named, whether the dealer posts the true projection, a false one, or a false one with a matching public constant. Tests `oversized_contribution_is_excluded_and_blamed`, `committing_a_kernel_vector_of_a_guessed_projection_is_caught`, `shifting_t_in_the_kernel_of_a_stale_challenge_is_caught`. [RAN] The bound itself rests on a lemma used outside its stated range (§7 item 1).
+- Choice after seeing others: a dealer cannot change its dealing after phase 1. Test `dealing_changed_after_commitment_is_rejected`. [RAN]
+- **Residual bias, not closed:** a corrupt dealer that has seen the honest t values can still withdraw its own committed contribution (post nothing in phase 2, or fail to answer a complaint). It is then excluded, and the board shows it as absent, but absence is not transferable evidence. Each corrupt dealer therefore has one bit of influence: the key is the honest sum plus a subset of the corrupt contributions fixed in phase 1, at most 2^f candidates, each within the norm bound. [INFERRED] The exclusion path is exercised by `withheld_shares_must_be_opened_correctly_on_the_board` (variant 2). [RAN]
+
+## 1. What I built
+
+`crates/pqtr-tske/src/`:
+
+| file | contents |
+|---|---|
+| `params.rs` | the one parameter set, `Setup` (roster, dealers, slots), the inflation bound, dealer sampling |
+| `field.rs`, `ring.rs`, `shamir.rs` | Z_q, R_q = Z_q[X]/(X^256+1) with its transform and the transform's transpose, a share domain of roots of unity (dealing is one transform per coordinate), interpolation |
+| `dkg.rs` | message types, the broadcast board, the projection, the fingerprint challenges and weights, and `Public`: the verdict every validator computes from the board (qualified set, public keys, faults) |
+| `validator.rs` | one validator's side of generation: its dealing, the shares it received, its posts |
+| `pool.rs` | `PoolPublic` (keys and release-verification data of one pool), `PublicKey`, `Directory` of pools by slot |
+| `kem.rs` | encryption to a slot (FO-style KEM with re-encryption check, key-committing AEAD from `pqtr-core`), decryption, `key_valid` |
+| `release.rs` | signed release bound to (pool, slot, block hash, certificate digest), public verification, combination, beacon |
+| `bft.rs` | Tendermint-style nodes that release after their own decision, the message log, evidence types |
+| `sim.rs` | runs generation among validator objects with an adversary that moves last in every phase |
+| `tests*.rs` | 26 fast tests and 4 ignored measurements |
+| `research/params.py`, `mutations.py` | parameter derivation; mutation runner; their saved outputs |
+
+Also `crates/pqtr-core/src/sig.rs`: an ML-DSA-65 wrapper (fips204) shared with the other crates, at the coordinator's request.
+
+Each validator is an object with its own signing key and state. In generation the adversary receives the board, including the honest posts of the current phase, and the private messages addressed to corrupt seats, and returns arbitrary typed messages (any field, any length, any subset). In consensus the test driver chooses every delivery and timeout and may log any message for a corrupt seat. Blame in generation is a pure function of the signed posts on the board (`Public`); blame at release and in consensus is an `Evidence` value with a `verify` that takes only public data.
+
+## 2. Design decisions
+
+### 2.1 Threshold: degree 2f, release at 2f+1, shares verified one by one
+
+- Chosen: Shamir degree d = 2f. Any 2f shares are independent of the key; 2f+1 reconstruct.
+- Reason: a linear generation has no multiplication of secrets, so the privacy of generation is the privacy of the sharing. Degree f would cap the collusion threshold at f+1 for no gain in generation cost. [INFERRED from L12 §4, which shows the cap comes from multiplications]
+- Price, compared with degree f and Reed–Solomon decoding at radius f:
+  - At degree 2f the 2f+1 honest shares carry no redundancy, so a wrong share can be neither located nor attributed from shares alone [READ L12 §2.1]. Each share must be checked against data fixed at generation. That costs phases 5–8 of generation (one 32-byte commitment per validator per pool, one polynomial of 2f+1 fingerprints per dealer per key) and a Merkle path in each release.
+  - Release needs 2f+1 valid shares. With f validators silent, every honest validator's release is needed.
+- Combination is therefore "verify each share, interpolate any 2f+1, check the key norm". There is no Reed–Solomon decoder in the crate.
+
+### 2.2 Verification route
+
+Phases (`dkg.rs` module comment): 1 Commit, 2 Deal, 3 Complain, 4 Answer, 5 ShareCommit, 6 Fingerprint, 7 FpComplain, 8 Reveal.
+
+- **Per slot, a dealer shares** s and e (2·1024 coordinates), a projection mask y (256), a release mask mu (8) and a degree-test mask z (8): 2320 field elements per receiver per slot, each on its own degree-2f polynomial. e is shared at the same degree as s, as L12 §2.3 requires for opening anything linear in the shares.
+- **Commitment.** One Merkle tree per slot over the receivers' salted share vectors; phase 1 posts a hash of the slot roots.
+- **Norm.** v = R·(s, e) + y with R in {0, ±1}^(256×2048), accepted iff ‖v‖² ≤ 629146 [READ ENP24 §2.1, §4.2 Fig. 4, §6 Lemma 2]. R is derived from the dealer's own slot root, so the dealer can resample y until its proof passes (about 1.2% of slots need a retry [INFERRED, `params.out`]) and nobody can know R before the shares are committed.
+- **Consistency.** Two polynomials over Z_q^8 per dealer per pool:
+  - g(Y) = ⟨c, X(Y)⟩ + Z(Y) for a random functional c of every shared coordinate. A receiver checks its point. This is the degree test; the mask z keeps g(0) uniform.
+  - w(Y) = the functional whose value at the secret is ⟨c_t, t⟩ + ⟨c_v, v⟩. A receiver checks its point; everyone checks w(0) against the posted (t, v). It needs no mask: w is determined by w(0) and the coalition's own points.
+  - The challenge for c, c_t, c_v is a hash of every dealer's commitment, a beacon published after phase 1, and the dealer's posted (t, v). This is the fix for L21 P0-1: no checked value can be chosen after its challenge.
+- **Public key.** t_slot = Σ over qualified dealers of t_i. It is never interpolated from validators' broadcasts, which is the L20 P0-1 hole.
+- **Deviation from the L6 spec:** the spec publishes only the sum t (§3.1 step 5). I publish each t_i, because that lets every t_i be checked against the dealer's own committed shares with one polynomial. Cost: the key side rests on one honest dealer's instance (A, t_i) with its hint v_i, and not on the wider sum. `params.out` puts that at Core-SVP block size 496 (volume heuristic for the hint) or 454 (isotropic bound), against 500 for the ciphertext side. [RAN `params.py`; hand formulas]
+- **Complaints.** A receiver with committed but wrong shares posts them: the Merkle paths tie them to the dealer's signed root, so the complaint is checkable by everyone and no signature on private messages is needed. A receiver with missing or uncommitted shares can prove nothing and says so; the dealer must open that receiver's shares on the board or is excluded. A complaint whose opening is uncommitted or correct turns on the complainer.
+- **Release verification (L12 route F, adapted).** After the qualified set is fixed, every validator commits to its summed shares (leaf = hash of share and summed mask, per slot). Then the challenge rho is drawn, and each qualified dealer posts h_i(Y) = ⟨rho, S_i(Y)⟩ + M_i(Y) per slot. Psi = Σ h_i is public. A release carries the share and a Merkle path; the verifier computes the mask as Psi(x_j) − ⟨rho, share⟩ and checks the leaf. Soundness: the leaf was fixed before rho.
+  - Difference from L12 §3.2: there the validators post their fingerprints and dealers open only on dispute. Here the dealers always post (L12's dispute path). That is simpler and always attributable; it costs (2f+1)·20 B per dealer per key on the board (§4).
+  - A dealer whose h_i is missing, malformed or refuted is not removed (the keys are already fixed). Every validator opens its shares from that dealer, and h_i is rebuilt from 2f+1 openings that are committed and pass the degree test. This reveals that dealer's contribution, which is the adversary's own.
+
+### 2.3 Dealing
+
+- **Default: all validators deal.** At least n − f ≥ 2f+1 dealers are honest and every honest dealer is qualified, so no coalition of 2f contains every qualified dealer.
+- **Capacity.** A contribution is proven to have norm at most 311.1 against 45.3 for an honest one (slack 6.87; the spec's 1.5 was a placeholder). q = 638977 carries 33 aligned corrupt contributions. `Setup::new` rejects rosters whose worst case exceeds that: all-validator dealing is admitted up to n = 100. [RAN `params.py`]
+- **Committee dealing** (`sample_dealers`): at most 34 dealers at this q, at any n. Trade-off, stated plainly: the collusion threshold drops to the committee's qualified size; a public committee is a bribery target; with a corrupt fraction of 1/3 the committee has no honest member with probability 2^-54.8 at n = 2000. [RAN `params.py`]
+- **Beacon signs (O3): analysed, not built.** Random ±1 signs replace the aligned term c·γ by τ·√c·γ, where τ is the tail factor of the sign sum. That is smaller only when c > τ²: more than 57 corrupt dealers at a one-shot failure probability of 2^-40, more than 179 at 2^-128. At capacity 33 it does nothing. [INFERRED; `params.out` last line]
+- **Batching.** Slots are generated in pools. Signatures, g and w are per dealer per pool; the share commitment is per validator per pool. The norm proof is per slot and cannot be batched across slots: one projection over K slots proves only the total norm, so a dealer could put √K times the bound into one slot. The spec's "the shortness proofs can be batched across the slots of an epoch" (§3.1) is wrong for the ℓ2 proof. [INFERRED]
+
+### 2.4 Release timing and evidence
+
+- A node sends its share of (height, outcome) only inside `Node::decide`, after it holds the block and a quorum certificate, and the release names the block hash and certificate digest [READ L19 §2.1, §6 item 1; L12 §1.3 V6]. A precommit carries nothing.
+- At the same moment the node destroys its shares of the height's other outcomes (spec O8).
+- A slot with outcome `OUTCOME_ANY` is released when its height decides anything. Its key gives the beacon (`release::beacon`).
+- Evidence (`bft::Evidence`), each with a public `verify` [READ L19 §6 item 3]:
+  - `LosingRelease`: a signed release whose slot the decided block of that height does not realise, or that names a block other than the decided one. The signature alone suffices; the share need not be valid.
+  - `EarlyRelease`: a signed release whose digest is carried by a decided block at or below the slot's own height.
+  - `BadRelease`: a signed release whose share fails verification against the generation commitments.
+  - `DoubleVote`.
+- Riding on a vote with a (round, digest) binding (L19 §2.1) is not built. Slot keys are named by (height, outcome), for which L19 says to release after local decision.
+
+## 3. Parameters
+
+All numbers from `research/params.py`, output in `research/params.out`. [RAN] The script reproduces Kyber-768's primal block size (624 against a published 625) as a check of the formula.
+
+| | value | reason |
+|---|---|---|
+| ring | N = 256, k = 4 | spec §7 |
+| q | 638977 = 39·2^14 + 1 (19.29 bits) | smallest prime ≡ 1 mod 4096 that carries 33 aligned contributions at slack 6.87 with v at 5 bits; the spec's 151553 assumed slack 1.5 |
+| dealer secret, sender coins | centered binomial, σ = 1 | spec §7 row 3 |
+| projection | 256 rows, mask σ_y = 32, accept ‖v‖² ≤ 1.2·E | ENP24 §6; σ_y chosen so each hint halves the variance along its row |
+| proven contribution norm | 311.1 = 2·793.2/√26 | ENP24 Lemma 2 constant |
+| key norm capacity | 10867 | τ(2^-128) = 13.78, condition (C) of the spec with the joint norm of (s, e) |
+| fingerprints | 8 elements of Z_q | q^-8 < 2^-154 per attempt |
+| ciphertext | 2720 B KEM part (u at 20 bits, v at 5), +48 B AEAD, +40 B slot | measured 2808 B for an empty message [RAN] |
+| release | 2560 B share + path, + 3309 B signature if not carried in a signed vote | measured 2667–2731 B [RAN] |
+| Core-SVP, hand formula | ciphertext side 500 (146 classical / 132 quantum bits); key side 496 or 454 as above | must be rerun |
+
+**To rerun with the lattice estimator before any use:** [INFERRED]
+- MLWE with n = 1024, q = 638977, secret and error σ = 1, with 1024 samples (one dealer's key) and with 1280 (ciphertext), including dual and hybrid attacks, with the binomial distributions.
+- The same key instance with 256 approximate hints of noise σ_y = 32 on (s, e) (an LWE-with-hints estimate).
+- MSIS at norm 2·10711 in the q-ary lattice of dimension 2048 (2.45 times the Gaussian heuristic): `key_valid` does not make the key unique by counting (about 2^2638 short pairs are expected to exist), so uniqueness of a released key is computational.
+- Condition (C) with the exact distributions instead of the sub-Gaussian bound.
+
+## 4. Measurements
+
+Honest executions, one process, 12 cores. Commands: `cargo test --release -p pqtr-tske measure_n16 -- --ignored --nocapture` and likewise `measure_n100` (two tests), `measure_n2000` (run once). Outputs: `research/measure-n16.out`, `measure-n100.out`, `measure-n2000.out`. [RAN]
+
+| | n = 16 | n = 100 | n = 100 | n = 2000 |
+|---|---|---|---|---|
+| dealers | 16 (all) | 100 (all) | 34 | 34 |
+| slots in the pool | 4 | 2 | 2 | 1 |
+| generation, whole network, wall | 0.5 s | 1.5 s | 0.6 s | 2.6 s |
+| a dealer sends privately, per key | 95.5 kB | 606.5 kB | 606.5 kB | 12,394 kB |
+| a dealer posts, per key | 5.77 kB | 10.61 kB | 10.61 kB | 92.9 kB |
+| average sent per validator, per key | 102.1 kB | 618.8 kB | 211.5 kB | 215.6 kB |
+| a validator receives privately, per key | 95.5 kB | 606.5 kB | 206.2 kB | 210.7 kB |
+| a validator reads from the board, per key | 105.6 kB | 1,228 kB | 527.9 kB | 9,846 kB |
+| release share | 2731 B | 2699 B | 2699 B | 2667 B |
+| verify one release | 0.12 ms | 0.12 ms | 0.12 ms | 0.14 ms |
+| verify all and combine | < 0.01 s | 0.01 s | 0.01 s | 0.26 s |
+
+What the board figures contain: [INFERRED from the encodings in `dkg.rs`; the totals are RAN]
+- Per dealer per key: t 2560 B, v 352 B, slot root 32 B, release fingerprint (2f+1)·20 B (220 B, 1340 B, 26,660 B at n = 16, 100, 2000).
+- Per dealer per pool: g and w, 2·(2f+1)·20 B; three signatures of 3309 B.
+- Per validator per pool: a 32 B share commitment and its signature.
+- The measured pools are small, so the per-pool parts weigh heavily. At n = 2000, 6,688 kB of the 9,846 kB is the 2000 share-commitment signatures. In a large pool the board per key tends to 34 × 29.6 kB ≈ 1.0 MB, of which 0.9 MB is release fingerprints. L12's optimistic variant (validators post 20 B each, dealers open on dispute) would bring that to about 40 kB; it is not built.
+- A private share vector is 5800 B per key per receiver, 2.3 times a key share, because e, y and the masks are shared too.
+
+Against the spec's O1: its lower bound of n² key shares is 21 MB per slot at n = 100. This protocol sends 60.7 MB privately per slot with all 100 dealing, 20.6 MB with 34. [RAN]
+
+Decryption at the worst key norm: a key of norm 10457 (67 honest contributions plus 33 aligned ones of norm 317 each) decrypted 300 ciphertexts; the largest decoding noise over 76,800 coefficients was 0.329 of q/4. Test `decryption_survives_a_key_at_the_inflation_bound`. [RAN] That is consistent with a 2^-128 budget at 13.78 standard deviations, and is not evidence for it.
+
+## 5. Tests and mutations
+
+`cargo test --release -p pqtr-tske`: 26 passed, 4 ignored. [RAN]
+
+`python3 -I crates/pqtr-tske/research/mutations.py` removes one mechanism at a time, runs the named tests, and restores the file. Output: `research/mutations.out`. **25 of 25 mutations made at least one test fail.** [RAN]
+
+| mechanism removed | file | tests that failed |
+|---|---|---|
+| projection norm bound not checked | `dkg.rs` | `oversized_contribution_is_excluded_and_blamed` |
+| public constant of w not checked against (t, v) | `dkg.rs` | `oversized_…`, `rushing_dealer_cannot_plant_a_trapdoor`, `shifting_t_in_the_kernel_of_a_stale_challenge_is_caught` |
+| receivers do not check their point of w | `dkg.rs` | `oversized_…`, `rushing_dealer_…` |
+| degree test g not checked | `dkg.rs` | `wrong_or_missing_release_fingerprints_are_rebuilt` |
+| fingerprint challenge does not depend on the posted (t, v) | `dkg.rs` | `shifting_t_…` |
+| projection does not depend on the committed shares | `dkg.rs` | `committing_a_kernel_vector_of_a_guessed_projection_is_caught` |
+| phase-2 post not checked against the phase-1 commitment | `dkg.rs` | `dealing_changed_after_commitment_is_rejected` |
+| a complaint with any committed opening convicts the dealer | `dkg.rs` | `false_complaints_blame_the_complainer`, `honest_validators_are_never_blamed_under_random_misbehaviour` |
+| an answer to a missing-share complaint is accepted unchecked | `dkg.rs` | `withheld_shares_must_be_opened_correctly_on_the_board`, `honest_validators_are_never_blamed_…` |
+| openings not checked against the dealer's Merkle roots | `dkg.rs` | `false_complaints_blame_the_complainer` |
+| release challenge fixed before the share commitments | `dkg.rs` | `a_share_committed_against_a_guessed_release_challenge_is_rejected` |
+| a refuted release fingerprint is not rebuilt | `dkg.rs` | `wrong_or_missing_release_fingerprints_are_rebuilt` |
+| board admits posts without a valid signature | `dkg.rs` | `board_admits_one_signed_post_per_seat_and_phase` |
+| release share not checked against the share commitment | `release.rs` | `corrupt_release_shares_are_rejected_and_attributed` |
+| release signature not checked | `release.rs` | `corrupt_release_shares_…` |
+| shares dealt at degree f instead of 2f | `params.rs` | `pooled_view_…`, `collusion_threshold_…` |
+| release fingerprint not masked | `validator.rs` | `pooled_view_…` |
+| degree test not masked | `dkg.rs` | `pooled_view_…` |
+| share released with the precommit instead of after the decision | `bft.rs` | `a_precommitted_block_that_loses_stays_sealed` |
+| shares of losing outcomes not erased at decision | `bft.rs` | `a_precommitted_block_…` |
+| a certificate needs only one precommit | `bft.rs` | `a_certificate_below_quorum_releases_nothing` |
+| LosingRelease accepts a release of the decided outcome | `bft.rs` | `losing_and_early_releases_are_evidence_and_honest_releases_are_not` |
+| EarlyRelease accepts a release carried one height later | `bft.rs` | `random_byzantine_schedules_never_open_a_losing_slot` |
+| decryption skips the re-encryption check | `kem.rs` | `honest_generation_release_and_decryption` |
+| a locked node prevotes any fresh proposal | `bft.rs` | `a_precommitted_block_…` |
+
+What the table does not show: [RAN, same output]
+- The random-misbehaviour test did **not** fail when the degree test or the Merkle check was removed; the targeted tests did. Its 24 seeds are a smoke test, not coverage.
+- The last row is killed because the scripted schedule's premise breaks, not because a safety violation was found. The random-schedule test did not catch it.
+- The mutations for predictable challenges are killed by adversaries written for exactly that weakness: each computes the challenge the mutated protocol would use. They show the mechanism is necessary; they do not bound an adversary who grinds.
+
+The four requirements of the brief:
+- *t−1 colluders' pooled views independent of the key*: `pooled_view_…` (§0).
+- *A corrupt dealer cannot plant a trapdoor or bias the key past the inflation bound*: `rushing_dealer_…`, `oversized_…`, the two predicted-challenge tests, `dealing_changed_…`. Every adversarial run also passes through `assert_honest_outcome` (`tests.rs`), which checks the reconstructed key norm against `inflation_bound`.
+- *An honest validator is never blamed*: `assert_honest_outcome` checks that every blamed, excluded or rebuilt seat is corrupt and that every honest release verifies, in the nine adversarial generation tests that run to a pool; `assert_evidence_names_only` does the same for consensus evidence; `losing_and_early_…` tries every honest release against every decided block under both release rules.
+- *Losing outcomes stay sealed*: `a_precommitted_block_that_loses_stays_sealed` replays the four-round execution of L12 §1.3 against the real nodes: 2f honest validators precommit v, v′ is decided, no share of v's slot is sent, none is left, and the adversary holds 2 of the 5 it needs. `random_byzantine_schedules_never_open_a_losing_slot` checks the same over 12 random schedules of two heights.
+
+## 6. Consensus harness
+
+- Vote rules follow arXiv:1807.04938, Algorithm 1, lines 11–67; the comments in `bft.rs` give the line numbers. [READ the algorithm listing, fetched from arXiv]
+- Two things the first version got wrong and the random-schedule test found: [RAN]
+  - A node that kept only the first vote per seat could be locked on a value whose 2f+1 prevotes no other node counted, after a corrupt seat signed two values. Nodes now count a seat for every value it signed, as the algorithm's message sets do, and record the pair as evidence.
+  - Messages for a height a node had not reached were dropped. They are now kept.
+- Quorum is n − f, not 2f+1: at n = 3f+2 two sets of 2f+1 share only f seats. [INFERRED]
+
+## 7. What is unproven
+
+1. **The norm proof at this modulus.** ENP24 Lemma 2 is stated for bounds b ≤ q/(82n), which for 2048 coordinates and b = 311 needs q ≥ 2^24.6. Here q = 2^19.3. [READ ENP24 §6 Lemma 2; RAN `params.py`] My argument for why detection still holds: [INFERRED, not a proof]
+   - If some coordinate exceeds 2·793 in absolute value, each row lands within 793 of zero with probability at most 1/2, independently, by conditioning on the other entries of the row: 2^-256.
+   - Otherwise, if ‖x‖₁ < q/2 − 793 there is no wrap-around and the integer lemma applies.
+   - Otherwise x has at least about 200 coordinates and norm above 7000, and I only sketch that each row then lands in the window with probability below 1/2 (an anti-concentration bound with explicit constants is missing).
+   - `wraparound_vectors_fail_the_projection` checks five wrap-around shapes over 200 projections each. That is a sanity check.
+   - The conservative alternatives are q ≥ 2^24.6, which needs a larger module rank and ciphertext that I did not size, or one projection per ring element (8 times the projection and mask traffic, and q ≥ 41·256·110 ≈ 2^20.1 by the same arithmetic).
+2. **Hint leakage.** Each honest dealer publishes 256 noisy linear functions of (s_i, e_i). ENP24's reduction needs Gaussian secrets above smoothing; I use a centered binomial of σ = 1. The isotropic bound gives width 0.59 and block size 454; a volume heuristic gives 496. Neither is a proof for these distributions. [INFERRED]
+3. **No security reduction is written.** Not for slot secrecy with this generation protocol, not for the simulation of the eight phases, not for adaptive corruption, not in the QROM. The Fiat–Shamir challenges are argued per attempt (2^-128 for the projection under item 1, q^-8 for fingerprints) with no grinding analysis beyond that.
+4. **The residual bias of §0.** Closing it needs the shares to be delivered, encrypted, in phase 1, so that a withdrawn contribution can be reconstructed.
+5. **Correctness** uses the sub-Gaussian bound of the spec. I argue but do not prove that the worst-case δ matters less here than in the spec's P8: nothing is decrypted before the key is public, so a decryption failure can leak nothing about a key that is still secret. [INFERRED]
+6. **Synchrony.** Generation assumes every honest post reaches the board in its phase. An honest dealer whose post is missing would be excluded, and if its phase-6 post is missing its contribution would be rebuilt in public.
+7. **Consensus.** The nodes are tested, not proved. Vote storage per equivocating seat is unbounded. Liveness is exercised only by the random-schedule test.
+8. **Griefing costs** are not bounded in the code: f corrupt receivers can make every honest dealer open f share vectors on the board (about 6 kB each per key).
+9. **Uniqueness of the released key** is computational (§3).
+
+## 8. What I did not do
+
+- No lattice-estimator run; no Sage.
+- No optimistic release-fingerprint path; no beacon signs; no cover-free extension (spec §3.5); no stock ML-KEM compatibility (O3); no compression of u.
+- No resharing to a new validator set, no weighted stake, no proactive refresh.
+- No encryption of private messages: the harness delivers them point to point and treats the channel as confidential and authenticated.
+- No wire decoders. Messages are typed values; the encoders exist for signing and for byte counts, and every received value is shape-checked before use.
+- No n = 2000 run with all validators dealing: the parameter set does not admit it (the worst-case norm would be 209,185 against a capacity of 10,867).
+- No release riding on a vote; no HotStuff-family or Alpenglow rules.
+- No constant-time review. Dealer secrets and received shares are zeroised on drop; nothing else was checked.
+- No integration with `pqtr-mpc` or `pqtr-c1`.
+- Coordination: the edits to `crates/pqtr-core/Cargo.toml` and `src/lib.rs` (one added line each) were made without the file lock I meant to hold. The lock command failed on a shell quoting error and I noticed only afterwards. I checked the diffs; nothing else had changed in those files. The `Cargo.lock` lock for the first build was held.
+
+## 9. What I did not read
+
+- ENP24: I read §2, §4.1–4.3, §5.1 with Fig. 5, and §6 (Lemmas 2–4 and the slack and leakage paragraphs). Not the proofs in the appendices, not §5.2–5.3, not Theorems 4–7 beyond their statements.
+- The source of Lemma 2 (Nguyen's thesis, LNP22). The constants are taken from ENP24's statement.
+- eprint 2026/1585, 2023/623, 2023/404 and the other papers the spec cites.
+- The spec's scripts (`inst*.py`, `est.py`). My estimator is written from the standard formula.
+- The existing `pqtr-mpc` and `pqtr-c1` crates, beyond their manifests and one grep for a signature scheme.
+- arXiv:1807.04938 beyond Algorithm 1 and the paragraph after it.
+
+I read the L6 spec, L12, L19, and the L20 and L21 audits in full.
+
+## 10. Reproduce
+
+```
+cargo test --release -p pqtr-tske
+cargo test --release -p pqtr-tske measure_n100 -- --ignored --nocapture
+python3 -I crates/pqtr-tske/research/params.py
+python3 -I crates/pqtr-tske/research/mutations.py
+```
