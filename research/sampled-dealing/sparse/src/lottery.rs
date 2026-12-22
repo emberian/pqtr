@@ -58,7 +58,9 @@ fn wots_secret(sk_seed: &Hash, chain: usize) -> Hash {
 }
 
 fn wots_public(sk_seed: &Hash, pk_seed: &Hash) -> Hash {
-    let tops: Vec<Hash> = (0..W_CHAINS).map(|c| wots_chain(pk_seed, c, 0, W_MAX, wots_secret(sk_seed, c))).collect();
+    let tops: Vec<Hash> = (0..W_CHAINS)
+        .map(|c| wots_chain(pk_seed, c, 0, W_MAX, wots_secret(sk_seed, c)))
+        .collect();
     h(b"wots-pk", &[pk_seed, tops.as_flattened()])
 }
 
@@ -70,7 +72,11 @@ pub const ONE_TIME_SIG_BYTES: usize = W_CHAINS * 32;
 
 fn wots_sign(sk_seed: &Hash, pk_seed: &Hash, digest: &Hash) -> OneTimeSig {
     let d = wots_digits(digest);
-    OneTimeSig((0..W_CHAINS).map(|c| wots_chain(pk_seed, c, 0, d[c], wots_secret(sk_seed, c))).collect())
+    OneTimeSig(
+        (0..W_CHAINS)
+            .map(|c| wots_chain(pk_seed, c, 0, d[c], wots_secret(sk_seed, c)))
+            .collect(),
+    )
 }
 
 fn wots_recover(pk_seed: &Hash, digest: &Hash, sig: &OneTimeSig) -> Option<Hash> {
@@ -78,7 +84,9 @@ fn wots_recover(pk_seed: &Hash, digest: &Hash, sig: &OneTimeSig) -> Option<Hash>
         return None;
     }
     let d = wots_digits(digest);
-    let tops: Vec<Hash> = (0..W_CHAINS).map(|c| wots_chain(pk_seed, c, d[c], W_MAX, sig.0[c])).collect();
+    let tops: Vec<Hash> = (0..W_CHAINS)
+        .map(|c| wots_chain(pk_seed, c, d[c], W_MAX, sig.0[c]))
+        .collect();
     Some(h(b"wots-pk", &[pk_seed, tops.as_flattened()]))
 }
 
@@ -113,7 +121,11 @@ fn g_next(state: &Hash) -> Hash {
 /// Per-index secrets from the generator state: the chain start, the signature seed, and the
 /// public seed of the signature's hash chains.
 fn per_index(state: &Hash) -> (Hash, Hash, Hash) {
-    (h(b"x0", &[state]), h(b"sig-seed", &[state]), h(b"sig-pub", &[h(b"sig-seed", &[state]).as_slice()]))
+    (
+        h(b"x0", &[state]),
+        h(b"sig-seed", &[state]),
+        h(b"sig-pub", &[h(b"sig-seed", &[state]).as_slice()]),
+    )
 }
 
 fn leaf(x_last: &Hash, sig_pk: &Hash) -> Hash {
@@ -161,17 +173,34 @@ pub fn keygen(seed: Hash, params: Params) -> (PublicKey, SecretKey) {
     let mut leaves = Vec::with_capacity(params.indices as usize);
     for _ in 0..params.indices {
         let (x0, sig_sk, sig_pub) = per_index(&state);
-        leaves.push(leaf(&chain_to(&x0, params.iterations - 1), &wots_public(&sig_sk, &sig_pub)));
+        leaves.push(leaf(
+            &chain_to(&x0, params.iterations - 1),
+            &wots_public(&sig_sk, &sig_pub),
+        ));
         state = g_next(&state);
     }
     let tree = Tree::new(leaves).expect("at least one index");
-    (PublicKey { root: tree.root(), params }, SecretKey { params, index: 0, state: seed, tree })
+    (
+        PublicKey {
+            root: tree.root(),
+            params,
+        },
+        SecretKey {
+            params,
+            index: 0,
+            state: seed,
+            tree,
+        },
+    )
 }
 
 impl SecretKey {
     /// Step the generator to `index`, erasing the states of all earlier indices.
     pub fn update_to(&mut self, index: u32) {
-        assert!(index >= self.index && index < self.params.indices, "the key only moves forward");
+        assert!(
+            index >= self.index && index < self.params.indices,
+            "the key only moves forward"
+        );
         while self.index < index {
             self.state = g_next(&self.state);
             self.index += 1;
@@ -206,7 +235,11 @@ impl PublicKey {
         ticket.index < self.params.indices
             && ticket.iteration < self.params.iterations
             && ticket.path.index == ticket.index
-            && ticket.path.verify(&self.root, self.params.indices, leaf(&chain_to(&ticket.y, ticket.iteration), &ticket.sig_pk))
+            && ticket.path.verify(
+                &self.root,
+                self.params.indices,
+                leaf(&chain_to(&ticket.y, ticket.iteration), &ticket.sig_pk),
+            )
     }
 
     /// Is `sig` a signature on `digest` under the one-time key bound to `ticket`'s index?
@@ -220,7 +253,10 @@ impl PublicKey {
 mod tests {
     use super::*;
 
-    const P: Params = Params { indices: 16, iterations: 3 };
+    const P: Params = Params {
+        indices: 16,
+        iterations: 3,
+    };
 
     #[test]
     fn ivrf_evaluates_verifies_and_is_unique_per_index() {
@@ -283,13 +319,19 @@ mod tests {
     fn ivrf_lottery_rate_matches_the_threshold() {
         // 4,000 tickets at probability 400 / 4,000: the count is Binomial(4000, 0.1), mean 400,
         // standard deviation 19. Fixed seeds, so this is a regression on the threshold arithmetic.
-        let p = Params { indices: 1, iterations: 1 };
+        let p = Params {
+            indices: 1,
+            iterations: 1,
+        };
         let mut winners = 0;
         for v in 0..4000u32 {
             let (_, sk) = keygen(keccak(&[b"rate", &v.to_le_bytes()]), p);
             winners += wins(&sk.evaluate(0).value(b"beacon"), 400, 4000) as usize;
         }
-        assert!((400 - 6 * 19..=400 + 6 * 19).contains(&winners), "{winners}");
+        assert!(
+            (400 - 6 * 19..=400 + 6 * 19).contains(&winners),
+            "{winners}"
+        );
         assert!(wins(&[0; 32], 1, 4000) && !wins(&[0xff; 32], 3999, 4000));
     }
 }

@@ -89,7 +89,10 @@ impl Fe for F2 {
     fn mul(self, o: Self) -> Self {
         // One lazy reduction per coordinate: every product is below 2^24.
         let (a, b, c, d) = (self.0.0 as u32, self.1.0 as u32, o.0.0 as u32, o.1.0 as u32);
-        F2(F::reduce_u32(a * c + 3 * F::reduce_u32(b * d).0 as u32), F::reduce_u32(a * d + b * c))
+        F2(
+            F::reduce_u32(a * c + 3 * F::reduce_u32(b * d).0 as u32),
+            F::reduce_u32(a * d + b * c),
+        )
     }
     fn inv(self) -> Self {
         // (a + bu)^-1 = (a - bu) / (a^2 - 3 b^2); the norm is nonzero because 3 is a non-residue.
@@ -182,7 +185,10 @@ pub fn sample<E: Fe>(parts: &[&[u8]], count: usize) -> Vec<E> {
 
 /// `sum_k coeffs[k] x^k`.
 pub fn eval<E: Fe>(coeffs: &[E], x: E) -> E {
-    coeffs.iter().rev().fold(E::ZERO, |acc, &c| acc.mul(x).add(c))
+    coeffs
+        .iter()
+        .rev()
+        .fold(E::ZERO, |acc, &c| acc.mul(x).add(c))
 }
 
 /// Rank of a matrix given by rows.
@@ -190,7 +196,9 @@ pub fn rank<E: Fe>(mut rows: Vec<Vec<E>>) -> usize {
     let cols = rows.first().map_or(0, |r| r.len());
     let mut rank = 0;
     for c in 0..cols {
-        let Some(p) = (rank..rows.len()).find(|&r| !rows[r][c].is_zero()) else { continue };
+        let Some(p) = (rank..rows.len()).find(|&r| !rows[r][c].is_zero()) else {
+            continue;
+        };
         rows.swap(rank, p);
         let inv = rows[rank][c].inv();
         for r in rank + 1..rows.len() {

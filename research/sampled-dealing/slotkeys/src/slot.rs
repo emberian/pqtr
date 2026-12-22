@@ -46,7 +46,12 @@ pub struct Lane {
 
 impl Lane {
     pub fn tag(&self, outcome: u32) -> Tag {
-        Tag::round(Slot { chain_id: self.chain_id, epoch: self.epoch, round: self.lane, outcome })
+        Tag::round(Slot {
+            chain_id: self.chain_id,
+            epoch: self.epoch,
+            round: self.lane,
+            outcome,
+        })
     }
     pub fn tags(&self) -> Vec<Tag> {
         (0..self.outcomes).map(|o| self.tag(o)).collect()
@@ -64,7 +69,11 @@ pub struct Keyed {
 
 impl Keyed {
     fn digest(&self, p: &Params) -> Hash {
-        let lens: Vec<u8> = self.envelopes.iter().flat_map(|e| (e.len() as u32).to_le_bytes()).collect();
+        let lens: Vec<u8> = self
+            .envelopes
+            .iter()
+            .flat_map(|e| (e.len() as u32).to_le_bytes())
+            .collect();
         sha3_256(&[
             b"slotkeys/v1/keyed",
             &self.statement.digest(p),
@@ -89,7 +98,12 @@ pub struct Post {
 }
 
 fn envelope_aad(statement: &Hash, holder: u16) -> Vec<u8> {
-    [b"slotkeys/v1/envelope".as_slice(), statement, &holder.to_le_bytes()].concat()
+    [
+        b"slotkeys/v1/envelope".as_slice(),
+        statement,
+        &holder.to_le_bytes(),
+    ]
+    .concat()
 }
 
 /// The maker's registry record for the lane and the opening of each leaf.
@@ -153,18 +167,39 @@ pub struct Cheat {
 
 /// The maker's algorithm. `pairs[h]` is its pair with holder `h`; the tags'
 /// leaves are erased from each before returning.
-pub fn make(lane: &Lane, maker: u32, signer: &SigningKey, pairs: &mut [Pair], rng: &mut Drbg, cheat: &Cheat) -> Post {
+pub fn make(
+    lane: &Lane,
+    maker: u32,
+    signer: &SigningKey,
+    pairs: &mut [Pair],
+    rng: &mut Drbg,
+    cheat: &Cheat,
+) -> Post {
     let p = &lane.params;
     assert_eq!(pairs.len(), p.holders);
     let mut keys = Vec::with_capacity(lane.outcomes as usize);
     for tag in lane.tags() {
         let pair = kem::generate_key_pair(rng.bytes());
         let s = deal::secret_of(pair.sk());
-        let shared = if cheat.other_secret { deal::secret_of(kem::generate_key_pair(rng.bytes()).sk()) } else { s.clone() };
-        let statement = Statement { maker, tag, ek: *pair.pk(), holders: lane.holders };
+        let shared = if cheat.other_secret {
+            deal::secret_of(kem::generate_key_pair(rng.bytes()).sk())
+        } else {
+            s.clone()
+        };
+        let statement = Statement {
+            maker,
+            tag,
+            ek: *pair.pk(),
+            holders: lane.holders,
+        };
         let stmt = statement.digest(p);
-        let pair_keys: Vec<Zeroizing<[u8; 32]>> = pairs.iter().map(|pair| pair.key(tag).expect("an unused pair key")).collect();
-        let dealt = deal::deal_with(p, &statement, &s, &shared, rng, &cheat.tamper, &|h| *pair_keys[h as usize]);
+        let pair_keys: Vec<Zeroizing<[u8; 32]>> = pairs
+            .iter()
+            .map(|pair| pair.key(tag).expect("an unused pair key"))
+            .collect();
+        let dealt = deal::deal_with(p, &statement, &s, &shared, rng, &cheat.tamper, &|h| {
+            *pair_keys[h as usize]
+        });
         // Derived holders compute their own shares; only the others get an envelope.
         let envelopes = dealt.shares[p.derived()..]
             .iter()
@@ -182,11 +217,19 @@ pub fn make(lane: &Lane, maker: u32, signer: &SigningKey, pairs: &mut [Pair], rn
             .collect();
         drop(pair_keys);
         pairs.iter_mut().for_each(|pair| pair.erase(tag));
-        keys.push(Keyed { statement, dealing: dealt.dealing, envelopes });
+        keys.push(Keyed {
+            statement,
+            dealing: dealt.dealing,
+            envelopes,
+        });
     }
     let (commitment, _) = register(lane, maker, &keys);
     let signature = signer.sign(SIG_CTX, &signing_digest(lane, &commitment));
-    Post { maker, keys, signature }
+    Post {
+        maker,
+        keys,
+        signature,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -194,7 +237,11 @@ pub enum Named {
     /// The maker's signed post does not verify. The post is the evidence.
     MakerPost { maker: u32, fault: Fault },
     /// A holder's complaint held. The complaint and the post are the evidence.
-    MakerShare { maker: u32, holder: u16, outcome: u32 },
+    MakerShare {
+        maker: u32,
+        holder: u16,
+        outcome: u32,
+    },
     /// A holder complained about an envelope that opens to a good share.
     Holder { holder: u16, maker: u32 },
     /// Shares that pass every check rebuilt something that is not the
@@ -223,10 +270,20 @@ struct Entry {
 /// the tag computes it: derived from the key, or opened from its envelope.
 fn share_for(p: &Params, entry: &Entry, h: u16, pair_key: &[u8; 32]) -> Option<Share> {
     if p.is_derived(h) {
-        return Some(deal::derived_share(pair_key, &entry.checked.statement, h, p));
+        return Some(deal::derived_share(
+            pair_key,
+            &entry.checked.statement,
+            h,
+            p,
+        ));
     }
     let envelope = entry.keyed.envelopes.get(h as usize - p.derived())?;
-    let plain = body::open(pair_key, &envelope_aad(&entry.checked.statement, h), envelope).ok()?;
+    let plain = body::open(
+        pair_key,
+        &envelope_aad(&entry.checked.statement, h),
+        envelope,
+    )
+    .ok()?;
     Share::decode(h, &plain, p)
 }
 
@@ -284,7 +341,10 @@ impl Board {
     }
 
     fn name(&mut self, n: Named) -> Named {
-        if let Named::MakerPost { maker, .. } | Named::MakerShare { maker, .. } | Named::MakerKey { maker, .. } = n {
+        if let Named::MakerPost { maker, .. }
+        | Named::MakerShare { maker, .. }
+        | Named::MakerKey { maker, .. } = n
+        {
             self.excluded.insert(maker);
         }
         self.named.push(n.clone());
@@ -306,20 +366,30 @@ impl Board {
         let well_formed = !post.keys.is_empty()
             && post.keys.len() == lane.outcomes as usize
             && post.keys.iter().zip(lane.tags()).all(|(k, tag)| {
-                k.statement.maker == post.maker && k.statement.tag == tag && k.statement.holders == lane.holders
+                k.statement.maker == post.maker
+                    && k.statement.tag == tag
+                    && k.statement.holders == lane.holders
             });
         if !well_formed {
             return Err(Rejected::Shape);
         }
         // A copied key would give one secret two positions in a sender's
         // policy. Who copied is not decidable, so nobody is named.
-        let key_hashes: BTreeSet<Hash> = post.keys.iter().map(|k| keccak(&[&k.statement.ek])).collect();
+        let key_hashes: BTreeSet<Hash> = post
+            .keys
+            .iter()
+            .map(|k| keccak(&[&k.statement.ek]))
+            .collect();
         if key_hashes.len() != post.keys.len() || !key_hashes.is_disjoint(&self.seen) {
             return Err(Rejected::Duplicate);
         }
         let (commitment, published) = register(&lane, post.maker, &post.keys);
         let signer = self.signers.get(&post.maker).ok_or(Rejected::Unsigned)?;
-        if !signer.verify(SIG_CTX, &signing_digest(&lane, &commitment), &post.signature) {
+        if !signer.verify(
+            SIG_CTX,
+            &signing_digest(&lane, &commitment),
+            &post.signature,
+        ) {
             return Err(Rejected::Unsigned);
         }
         // From here the post is the maker's own, and a failure is evidence.
@@ -330,15 +400,34 @@ impl Board {
             } else if k.envelopes.len() != p.holders - p.derived() {
                 Some(Fault::Shape)
             } else {
-                deal::verify(p, &k.statement, &k.dealing).map(|c| checked.push(c)).err()
+                deal::verify(p, &k.statement, &k.dealing)
+                    .map(|c| checked.push(c))
+                    .err()
             };
             if let Some(fault) = fault {
-                return Err(Rejected::Named(self.name(Named::MakerPost { maker: post.maker, fault })));
+                return Err(Rejected::Named(self.name(Named::MakerPost {
+                    maker: post.maker,
+                    fault,
+                })));
             }
         }
         self.seen.extend(key_hashes);
-        for (o, ((keyed, checked), published)) in post.keys.into_iter().zip(checked).zip(published).enumerate() {
-            self.entries.insert((o as u32, post.maker), Entry { keyed, checked, commitment, published });
+        for (o, ((keyed, checked), published)) in post
+            .keys
+            .into_iter()
+            .zip(checked)
+            .zip(published)
+            .enumerate()
+        {
+            self.entries.insert(
+                (o as u32, post.maker),
+                Entry {
+                    keyed,
+                    checked,
+                    commitment,
+                    published,
+                },
+            );
         }
         Ok(())
     }
@@ -350,8 +439,15 @@ impl Board {
         }
         let entry = self.entries.get(&(c.outcome, c.maker))?;
         let tag = self.lane.tag(c.outcome);
-        let holder_at_fault = Named::Holder { holder: c.holder, maker: c.maker };
-        let Some(key) = self.pairs.get(&(c.maker, c.holder)).and_then(|pc| revealed(pc, tag, &c.reveal)) else {
+        let holder_at_fault = Named::Holder {
+            holder: c.holder,
+            maker: c.maker,
+        };
+        let Some(key) = self
+            .pairs
+            .get(&(c.maker, c.holder))
+            .and_then(|pc| revealed(pc, tag, &c.reveal))
+        else {
             return Some(self.name(holder_at_fault));
         };
         let good = share_for(&self.lane.params, entry, c.holder, &key)
@@ -359,7 +455,11 @@ impl Board {
         Some(self.name(if good {
             holder_at_fault
         } else {
-            Named::MakerShare { maker: c.maker, holder: c.holder, outcome: c.outcome }
+            Named::MakerShare {
+                maker: c.maker,
+                holder: c.holder,
+                outcome: c.outcome,
+            }
         }))
     }
 
@@ -385,12 +485,16 @@ impl Board {
     }
 
     fn entry(&self, outcome: u32, maker: u32) -> Option<&Entry> {
-        self.entries.get(&(outcome, maker)).filter(|_| !self.excluded.contains(&maker))
+        self.entries
+            .get(&(outcome, maker))
+            .filter(|_| !self.excluded.contains(&maker))
     }
 
     /// The dealing alone (commitments, combinations, proof), in bytes.
     pub fn dealing_bytes(&self, outcome: u32, maker: u32) -> Option<usize> {
-        self.entries.get(&(outcome, maker)).map(|e| e.keyed.dealing.encode().len())
+        self.entries
+            .get(&(outcome, maker))
+            .map(|e| e.keyed.dealing.encode().len())
     }
 
     /// The posted key of a maker, as bytes on the chain.
@@ -400,20 +504,31 @@ impl Board {
 
     /// Does a published share pass the public checks?
     pub fn share_ok(&self, r: &Released) -> bool {
-        self.entry(r.outcome, r.maker).is_some_and(|e| e.checked.share_ok(&e.keyed.dealing, &r.share))
+        self.entry(r.outcome, r.maker)
+            .is_some_and(|e| e.checked.share_ok(&e.keyed.dealing, &r.share))
     }
 
     /// The policy "need of these makers' keys for this outcome". A sender
     /// may name only usable keys. An opener rebuilds the policy of a
     /// ciphertext as it was sealed, whatever happened to its makers since.
-    fn access(&self, outcome: u32, makers: &[u32], need: usize, sealing: bool) -> Result<Access, OpenError> {
+    fn access(
+        &self,
+        outcome: u32,
+        makers: &[u32],
+        need: usize,
+        sealing: bool,
+    ) -> Result<Access, OpenError> {
         if !self.closed {
             return Err(OpenError::NotUsable);
         }
         let members: Vec<(Commitment, PublishedKey)> = makers
             .iter()
             .map(|&m| {
-                let e = if sealing { self.entry(outcome, m) } else { self.entries.get(&(outcome, m)) };
+                let e = if sealing {
+                    self.entry(outcome, m)
+                } else {
+                    self.entries.get(&(outcome, m))
+                };
                 e.map(|e| (e.commitment, e.published.clone()))
             })
             .collect::<Option<_>>()
@@ -424,7 +539,12 @@ impl Board {
     /// Rebuild one maker's decapsulation key from published shares. Shares
     /// that fail the public checks are skipped; `threshold` good ones
     /// suffice, whichever they are.
-    pub fn rebuild(&mut self, outcome: u32, maker: u32, released: &[Released]) -> Result<KeyOpening, OpenError> {
+    pub fn rebuild(
+        &mut self,
+        outcome: u32,
+        maker: u32,
+        released: &[Released],
+    ) -> Result<KeyOpening, OpenError> {
         let p = self.lane.params;
         let entry = self.entry(outcome, maker).ok_or(OpenError::NotUsable)?;
         let mut seen = BTreeSet::new();
@@ -437,17 +557,30 @@ impl Board {
             .take(p.threshold)
             .collect();
         if good.len() < p.threshold {
-            return Err(OpenError::TooFewShares { maker, have: good.len() });
+            return Err(OpenError::TooFewShares {
+                maker,
+                have: good.len(),
+            });
         }
         let ek = entry.keyed.statement.ek;
         let tag = entry.keyed.statement.tag;
         let xs: Vec<F> = good.iter().map(|s| s.point()).collect();
         let weights = lagrange_at_zero(&xs);
         let y: Vec<F> = (0..deal::PACKED)
-            .map(|m| red(good.iter().zip(&weights).map(|(s, w)| s.values[m].0 as u64 * w.0 as u64).sum()))
+            .map(|m| {
+                red(good
+                    .iter()
+                    .zip(&weights)
+                    .map(|(s, w)| s.values[m].0 as u64 * w.0 as u64)
+                    .sum())
+            })
             .collect();
         match deal::unpack(&y).and_then(|s| decapsulation_key(&ek, &s)) {
-            Some(key) => Ok(KeyOpening { member: maker, tag, key }),
+            Some(key) => Ok(KeyOpening {
+                member: maker,
+                tag,
+                key,
+            }),
             None => {
                 self.name(Named::MakerKey { maker, outcome });
                 Err(OpenError::Forged { maker })
@@ -490,7 +623,12 @@ pub struct Holder {
 
 impl Holder {
     pub fn new(index: u16) -> Self {
-        Self { index, pairs: BTreeMap::new(), held: BTreeMap::new(), read: BTreeSet::new() }
+        Self {
+            index,
+            pairs: BTreeMap::new(),
+            held: BTreeMap::new(),
+            read: BTreeSet::new(),
+        }
     }
 
     pub fn add_pair(&mut self, maker: u32, pair: Pair) {
@@ -507,7 +645,9 @@ impl Holder {
                 continue;
             }
             let tag = board.lane.tag(outcome);
-            let Some(pair) = self.pairs.get_mut(&maker) else { continue };
+            let Some(pair) = self.pairs.get_mut(&maker) else {
+                continue;
+            };
             let Ok(key) = pair.key(tag) else { continue };
             let share = share_for(&board.lane.params, entry, self.index, &key)
                 .filter(|share| entry.checked.share_ok(&entry.keyed.dealing, share));
@@ -517,7 +657,12 @@ impl Holder {
                 }
                 None => {
                     let reveal = pair.reveal(tag).expect("the key was just derived");
-                    complaints.push(Complaint { holder: self.index, maker, outcome, reveal });
+                    complaints.push(Complaint {
+                        holder: self.index,
+                        maker,
+                        outcome,
+                        reveal,
+                    });
                 }
             }
             pair.erase(tag);
@@ -527,7 +672,8 @@ impl Holder {
 
     /// Drop the shares of makers the board has excluded.
     pub fn prune(&mut self, board: &Board) {
-        self.held.retain(|&(_, maker), _| !board.excluded.contains(&maker));
+        self.held
+            .retain(|&(_, maker), _| !board.excluded.contains(&maker));
     }
 
     pub fn holds(&self, outcome: u32, maker: u32) -> bool {
@@ -543,7 +689,11 @@ impl Holder {
         let held = std::mem::take(&mut self.held);
         held.into_iter()
             .filter(|&((o, _), _)| o == outcome)
-            .map(|((outcome, maker), share)| Released { outcome, maker, share })
+            .map(|((outcome, maker), share)| Released {
+                outcome,
+                maker,
+                share,
+            })
             .collect()
     }
 }
@@ -553,10 +703,17 @@ pub enum OpenError {
     /// A named key is not usable for this outcome (not posted, excluded, or
     /// the complaint window is still open).
     NotUsable,
-    TooFewKeys { usable: usize },
-    TooFewShares { maker: u32, have: usize },
+    TooFewKeys {
+        usable: usize,
+    },
+    TooFewShares {
+        maker: u32,
+        have: usize,
+    },
     /// Checked shares rebuilt a wrong secret; the maker is named.
-    Forged { maker: u32 },
+    Forged {
+        maker: u32,
+    },
     Envelope(pqtr_sched::Error),
 }
 
@@ -577,7 +734,15 @@ impl Sealed {
 }
 
 /// Seal to `need` of `k` usable keys of the outcome, chosen by the sender.
-pub fn seal(board: &Board, outcome: u32, k: usize, need: usize, ctx: &[u8], msg: &[u8], rng: &mut Drbg) -> Result<Sealed, OpenError> {
+pub fn seal(
+    board: &Board,
+    outcome: u32,
+    k: usize,
+    need: usize,
+    ctx: &[u8],
+    msg: &[u8],
+    rng: &mut Drbg,
+) -> Result<Sealed, OpenError> {
     let mut pool = board.usable(outcome);
     if pool.len() < k {
         return Err(OpenError::TooFewKeys { usable: pool.len() });
@@ -593,14 +758,34 @@ pub fn seal(board: &Board, outcome: u32, k: usize, need: usize, ctx: &[u8], msg:
 }
 
 /// Seal to named makers.
-pub fn seal_to(board: &Board, outcome: u32, makers: &[u32], need: usize, ctx: &[u8], msg: &[u8]) -> Result<Sealed, OpenError> {
-    let ciphertext = board.access(outcome, makers, need, true)?.encrypt(ctx, msg).map_err(OpenError::Envelope)?;
-    Ok(Sealed { outcome, makers: makers.to_vec(), need, ciphertext })
+pub fn seal_to(
+    board: &Board,
+    outcome: u32,
+    makers: &[u32],
+    need: usize,
+    ctx: &[u8],
+    msg: &[u8],
+) -> Result<Sealed, OpenError> {
+    let ciphertext = board
+        .access(outcome, makers, need, true)?
+        .encrypt(ctx, msg)
+        .map_err(OpenError::Envelope)?;
+    Ok(Sealed {
+        outcome,
+        makers: makers.to_vec(),
+        need,
+        ciphertext,
+    })
 }
 
 /// Open with the shares the holders published. Keys that cannot be rebuilt
 /// are skipped; `need` rebuilt keys open the ciphertext.
-pub fn open(board: &mut Board, sealed: &Sealed, ctx: &[u8], released: &[Released]) -> Result<Vec<u8>, OpenError> {
+pub fn open(
+    board: &mut Board,
+    sealed: &Sealed,
+    ctx: &[u8],
+    released: &[Released],
+) -> Result<Vec<u8>, OpenError> {
     let access = board.access(sealed.outcome, &sealed.makers, sealed.need, false)?;
     let mut openings = Vec::new();
     let mut failure = None;
@@ -618,7 +803,9 @@ pub fn open(board: &mut Board, sealed: &Sealed, ctx: &[u8], released: &[Released
     if openings.len() < sealed.need {
         return Err(failure.unwrap_or(OpenError::NotUsable));
     }
-    access.decrypt(ctx, &sealed.ciphertext, &openings).map_err(OpenError::Envelope)
+    access
+        .decrypt(ctx, &sealed.ciphertext, &openings)
+        .map_err(OpenError::Envelope)
 }
 
 #[cfg(test)]
@@ -639,8 +826,16 @@ mod tests {
                 holders: sha3_256(&[b"holder body"]),
             };
             let mut board = Board::new(lane);
-            let post = Post { maker: 1, keys: Vec::new(), signature: Vec::new() };
-            assert_eq!(board.submit(post), Err(Rejected::Shape), "outcomes {outcomes}");
+            let post = Post {
+                maker: 1,
+                keys: Vec::new(),
+                signature: Vec::new(),
+            };
+            assert_eq!(
+                board.submit(post),
+                Err(Rejected::Shape),
+                "outcomes {outcomes}"
+            );
             assert!(board.named.is_empty() && !board.is_excluded(1));
         }
     }

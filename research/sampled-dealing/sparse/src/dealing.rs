@@ -58,10 +58,25 @@ pub fn reps_for<E: Fe>() -> usize {
 
 impl<E: Fe> Setup<E> {
     pub fn new(session: Hash, n: usize, chunks: usize, reps: usize) -> Self {
-        assert!(n >= 4 && n <= E::MAX_POINTS, "{} has too few points for {n} recipients", E::NAME);
+        assert!(
+            n >= 4 && n <= E::MAX_POINTS,
+            "{} has too few points for {n} recipients",
+            E::NAME
+        );
         let f = (n - 1) / 3;
-        let threads = std::thread::available_parallelism().map_or(4, |p| p.get()).min(8);
-        Self { session, n, f, chunks, reps, points: (1..=n).map(E::point).collect(), pair_master: keccak(&[b"pair-master", &session]), threads }
+        let threads = std::thread::available_parallelism()
+            .map_or(4, |p| p.get())
+            .min(8);
+        Self {
+            session,
+            n,
+            f,
+            chunks,
+            reps,
+            points: (1..=n).map(E::point).collect(),
+            pair_master: keccak(&[b"pair-master", &session]),
+            threads,
+        }
     }
 
     fn payload_len(&self) -> usize {
@@ -73,7 +88,12 @@ impl<E: Fe> Setup<E> {
     }
 
     fn aad(&self, dealer: Vid, to: Vid) -> Vec<u8> {
-        [&self.session[..], &(dealer as u32).to_le_bytes(), &(to as u32).to_le_bytes()].concat()
+        [
+            &self.session[..],
+            &(dealer as u32).to_le_bytes(),
+            &(to as u32).to_le_bytes(),
+        ]
+        .concat()
     }
 
     /// The key of the pair `(dealer, recipient)` for this batch.
@@ -82,7 +102,14 @@ impl<E: Fe> Setup<E> {
     }
 
     fn key_leaf(&self, dealer: Vid, to: Vid) -> Hash {
-        merkle::leaf(&[b"sparse/pair-key".as_slice(), &self.aad(dealer, to), &keccak(&[b"key-commit", &self.pair_key(dealer, to)])].concat())
+        merkle::leaf(
+            &[
+                b"sparse/pair-key".as_slice(),
+                &self.aad(dealer, to),
+                &keccak(&[b"key-commit", &self.pair_key(dealer, to)]),
+            ]
+            .concat(),
+        )
     }
 
     /// The dealer's registered commitment to the pair keys it shares with each recipient in this
@@ -121,21 +148,38 @@ impl<E: Fe> Setup<E> {
 pub enum DealerPlan {
     Honest,
     /// One dealt polynomial has degree `f + 1`.
-    WrongDegree { chunk: usize },
+    WrongDegree {
+        chunk: usize,
+    },
     /// Two dealt polynomials have degree `f + 1` with opposite leading coefficients, so their sum
     /// has degree `f`.
-    Cancelling { a: usize, b: usize },
+    Cancelling {
+        a: usize,
+        b: usize,
+    },
     /// The committed share of one recipient is off its polynomial.
-    OffShare { to: Vid, chunk: usize },
+    OffShare {
+        to: Vid,
+        chunk: usize,
+    },
     /// The committed body of one recipient is not a sealed payload at all.
-    GarbageBody { to: Vid },
+    GarbageBody {
+        to: Vid,
+    },
     /// The committed body is sealed under a key other than the pair key.
-    WrongKey { to: Vid },
+    WrongKey {
+        to: Vid,
+    },
     /// The committed body is a correctly sealed payload of the wrong length.
-    Malformed { to: Vid },
+    Malformed {
+        to: Vid,
+    },
     /// The recipient is sent bytes that do not open under the root. `answer`: whether the
     /// committed body appears on the chain when the recipient complains.
-    Withhold { to: Vid, answer: bool },
+    Withhold {
+        to: Vid,
+        answer: bool,
+    },
 }
 
 /// What is left of a dealer after its message: public data only.
@@ -157,7 +201,11 @@ impl Dealing {
 /// not kept.
 pub fn deal<E: Fe>(setup: &Setup<E>, dealer: Vid, seed: &[u8; 32], plan: &DealerPlan) -> Dealing {
     let (f, len) = (setup.f, setup.payload_len());
-    let mut polys: Vec<Vec<E>> = sample::<E>(&[b"sparse/deal-coins", &setup.session, seed], len * (f + 1)).chunks(f + 1).map(|c| c.to_vec()).collect();
+    let mut polys: Vec<Vec<E>> =
+        sample::<E>(&[b"sparse/deal-coins", &setup.session, seed], len * (f + 1))
+            .chunks(f + 1)
+            .map(|c| c.to_vec())
+            .collect();
     if let DealerPlan::WrongDegree { chunk } = plan {
         polys[*chunk].push(E::ONE);
     }
@@ -173,7 +221,9 @@ pub fn deal<E: Fe>(setup: &Setup<E>, dealer: Vid, seed: &[u8; 32], plan: &Dealer
         let mut key = setup.pair_key(dealer, to);
         let mut sealed = None;
         match plan {
-            DealerPlan::OffShare { to: t, chunk } if *t == to => payload[*chunk] = payload[*chunk].add(E::ONE),
+            DealerPlan::OffShare { to: t, chunk } if *t == to => {
+                payload[*chunk] = payload[*chunk].add(E::ONE)
+            }
             DealerPlan::WrongKey { to: t } if *t == to => key[0] ^= 1,
             DealerPlan::Malformed { to: t } if *t == to => {
                 let mut bytes = pack(&payload);
@@ -189,7 +239,8 @@ pub fn deal<E: Fe>(setup: &Setup<E>, dealer: Vid, seed: &[u8; 32], plan: &Dealer
             }
             _ => {}
         }
-        let sealed = sealed.unwrap_or_else(|| body::seal(&key, &setup.aad(dealer, to), &pack(&payload)).unwrap());
+        let sealed = sealed
+            .unwrap_or_else(|| body::seal(&key, &setup.aad(dealer, to), &pack(&payload)).unwrap());
         assert_eq!(sealed.len(), body_len);
         leaves.push(setup.deal_leaf(dealer, to, &sealed));
         bodies.extend_from_slice(&sealed);
@@ -199,7 +250,13 @@ pub fn deal<E: Fe>(setup: &Setup<E>, dealer: Vid, seed: &[u8; 32], plan: &Dealer
         DealerPlan::Withhold { to, answer } => Some((*to, *answer)),
         _ => None,
     };
-    Dealing { dealer, root: tree.root(), bodies, tree, withhold }
+    Dealing {
+        dealer,
+        root: tree.root(),
+        bodies,
+        tree,
+        withhold,
+    }
 }
 
 /// The chain post that makes a dealing count.
@@ -212,12 +269,22 @@ pub struct DealPost {
 }
 
 pub fn post_digest(session: &Hash, dealer: Vid, root: &Hash) -> Hash {
-    keccak(&[b"sparse/deal-post", session, &(dealer as u32).to_le_bytes(), root])
+    keccak(&[
+        b"sparse/deal-post",
+        session,
+        &(dealer as u32).to_le_bytes(),
+        root,
+    ])
 }
 
 impl DealPost {
     pub fn new(session: &Hash, dealer: Vid, sk: &SecretKey, root: Hash) -> Self {
-        Self { dealer, ticket: sk.evaluate(0), root, sig: sk.sign(&post_digest(session, dealer, &root)) }
+        Self {
+            dealer,
+            ticket: sk.evaluate(0),
+            root,
+            sig: sk.sign(&post_digest(session, dealer, &root)),
+        }
     }
 
     pub fn bytes(&self) -> usize {
@@ -243,7 +310,9 @@ impl Lottery {
     }
 
     pub fn won(&self, session: &Hash, ticket: &Ticket) -> bool {
-        ticket.index == self.index && ticket.iteration == 0 && wins(&ticket.value(&self.input(session)), self.expected, self.n)
+        ticket.index == self.index
+            && ticket.iteration == 0
+            && wins(&ticket.value(&self.input(session)), self.expected, self.n)
     }
 }
 
@@ -251,15 +320,25 @@ impl Lottery {
 /// if its ticket is that validator's ticket for this batch, wins the lottery, and its root is
 /// signed by the one-time key bound to the ticket. Returns the accepted dealers in ascending order
 /// with the index of their post.
-pub fn accepted(session: &Hash, registry: &[PublicKey], lottery: &Lottery, posts: &[DealPost]) -> Vec<(Vid, usize)> {
+pub fn accepted(
+    session: &Hash,
+    registry: &[PublicKey],
+    lottery: &Lottery,
+    posts: &[DealPost],
+) -> Vec<(Vid, usize)> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for (k, p) in posts.iter().enumerate() {
         if !seen.insert(p.dealer) {
             continue;
         }
-        let Some(pk) = registry.get(p.dealer) else { continue };
-        if pk.verify_ticket(&p.ticket) && lottery.won(session, &p.ticket) && pk.verify_signature(&p.ticket, &post_digest(session, p.dealer, &p.root), &p.sig) {
+        let Some(pk) = registry.get(p.dealer) else {
+            continue;
+        };
+        if pk.verify_ticket(&p.ticket)
+            && lottery.won(session, &p.ticket)
+            && pk.verify_signature(&p.ticket, &post_digest(session, p.dealer, &p.root), &p.sig)
+        {
             out.push((p.dealer, k));
         }
     }
@@ -272,13 +351,19 @@ pub fn accepted(session: &Hash, registry: &[PublicKey], lottery: &Lottery, posts
 pub enum RecipientPlan {
     Honest,
     /// Posts a wrong combined value, and per-dealer values consistent with it.
-    LieInCheck { about: Vid },
+    LieInCheck {
+        about: Vid,
+    },
     /// Posts a wrong combined value and honest per-dealer values.
     LieInSum,
     /// Complains that a body it can open is bad, revealing the pair key.
-    FalseBadBody { dealer: Vid },
+    FalseBadBody {
+        dealer: Vid,
+    },
     /// Complains that a body it received is missing.
-    FalseMissing { dealer: Vid },
+    FalseMissing {
+        dealer: Vid,
+    },
     /// Posts nothing in the check.
     Silent,
 }
@@ -352,7 +437,9 @@ pub enum Stopped {
     /// value. A polynomial of degree `f` passes through any such values, so they check nothing.
     /// It takes more than `f` deviating recipients, which is outside the fault bound; they are
     /// the ones named here.
-    TooFewChecks { named: BTreeMap<Vid, RecipientFault> },
+    TooFewChecks {
+        named: BTreeMap<Vid, RecipientFault>,
+    },
 }
 
 /// Whether a dealer dropped for unavailability counts against the bound on corrupt dealers. Under
@@ -392,7 +479,13 @@ enum Problem {
     Bad,
 }
 
-fn open_payload<E: Fe>(setup: &Setup<E>, dealer: Vid, to: Vid, key: &[u8; 32], sealed: &[u8]) -> Option<Vec<E>> {
+fn open_payload<E: Fe>(
+    setup: &Setup<E>,
+    dealer: Vid,
+    to: Vid,
+    key: &[u8; 32],
+    sealed: &[u8],
+) -> Option<Vec<E>> {
     let bytes = body::open(key, &setup.aad(dealer, to), sealed).ok()?;
     unpack::<E>(&bytes, setup.payload_len())
 }
@@ -402,7 +495,10 @@ fn combine<E: Fe>(setup: &Setup<E>, gammas: &[E], payload: &[E]) -> Vec<E> {
     (0..setup.reps)
         .map(|r| {
             let g = &gammas[r * setup.chunks..(r + 1) * setup.chunks];
-            payload[..setup.chunks].iter().zip(g).fold(payload[setup.chunks + r], |acc, (&s, &c)| acc.add(s.mul(c)))
+            payload[..setup.chunks]
+                .iter()
+                .zip(g)
+                .fold(payload[setup.chunks + r], |acc, (&s, &c)| acc.add(s.mul(c)))
         })
         .collect()
 }
@@ -422,7 +518,10 @@ pub fn run<E: Fe>(
     assert!(dealings.windows(2).all(|w| w[0].dealer < w[1].dealer));
     let (n, g, body_len) = (setup.n, dealings.len(), setup.body_len());
     let plan = |v: Vid| recipients.get(&v).unwrap_or(&RecipientPlan::Honest);
-    let mut traffic = Traffic { chain_dealers: post_bytes, ..Traffic::default() };
+    let mut traffic = Traffic {
+        chain_dealers: post_bytes,
+        ..Traffic::default()
+    };
     traffic.p2p = n * g * (body_len + setup.path_bytes());
     traffic.p2p_payload = n * g * body_len;
     let mut dropped: BTreeMap<Vid, DealerFault> = BTreeMap::new();
@@ -446,7 +545,8 @@ pub fn run<E: Fe>(
                 if !path.verify(&d.root, n as u32, setup.deal_leaf(d.dealer, to, sealed)) {
                     return Err(Problem::Missing);
                 }
-                open_payload(setup, d.dealer, to, &setup.pair_key(d.dealer, to), sealed).ok_or(Problem::Bad)
+                open_payload(setup, d.dealer, to, &setup.pair_key(d.dealer, to), sealed)
+                    .ok_or(Problem::Bad)
             })
             .collect(),
     });
@@ -462,11 +562,19 @@ pub fn run<E: Fe>(
             if state == Some(Problem::Missing) {
                 // Anyone holding the committed body may post it. Here only the dealer's leftovers do.
                 if matches!(d.withhold, Some((t, false)) if t == to) {
-                    dropped.entry(d.dealer).or_insert(DealerFault::Unavailable { to });
+                    dropped
+                        .entry(d.dealer)
+                        .or_insert(DealerFault::Unavailable { to });
                     continue;
                 }
                 traffic.chain_disputes += body_len + setup.path_bytes() + 8;
-                let opened = open_payload(setup, d.dealer, to, &setup.pair_key(d.dealer, to), d.body(body_len, to));
+                let opened = open_payload(
+                    setup,
+                    d.dealer,
+                    to,
+                    &setup.pair_key(d.dealer, to),
+                    d.body(body_len, to),
+                );
                 state = opened.is_none().then_some(Problem::Bad);
                 received[to].shares[j] = opened.ok_or(Problem::Bad);
             }
@@ -477,10 +585,14 @@ pub fn run<E: Fe>(
                 traffic.chain_disputes += key_reveal_bytes;
                 match public_opening(setup, d, to) {
                     Some(_) => {
-                        named.entry(to).or_insert(RecipientFault::FalseComplaint { dealer: d.dealer });
+                        named
+                            .entry(to)
+                            .or_insert(RecipientFault::FalseComplaint { dealer: d.dealer });
                     }
                     None => {
-                        dropped.entry(d.dealer).or_insert(DealerFault::BadBody { to });
+                        dropped
+                            .entry(d.dealer)
+                            .or_insert(DealerFault::BadBody { to });
                     }
                 }
             }
@@ -490,15 +602,42 @@ pub fn run<E: Fe>(
     // Degree check. Coins after every root; one set of coefficients per dealer and repetition.
     let gammas: Vec<Vec<E>> = dealings
         .iter()
-        .map(|d| sample(&[b"sparse/gamma", &setup.session, coin, &(d.dealer as u32).to_le_bytes(), &d.root], setup.reps * setup.chunks))
+        .map(|d| {
+            sample(
+                &[
+                    b"sparse/gamma",
+                    &setup.session,
+                    coin,
+                    &(d.dealer as u32).to_le_bytes(),
+                    &d.root,
+                ],
+                setup.reps * setup.chunks,
+            )
+        })
         .collect();
-    let live = |dropped: &BTreeMap<Vid, DealerFault>| -> Vec<usize> { (0..g).filter(|&j| !dropped.contains_key(&dealings[j].dealer)).collect() };
+    let live = |dropped: &BTreeMap<Vid, DealerFault>| -> Vec<usize> {
+        (0..g)
+            .filter(|&j| !dropped.contains_key(&dealings[j].dealer))
+            .collect()
+    };
     let kept = live(&dropped);
     // What each recipient holds of each kept dealer: its true per-dealer values.
-    let per_dealer = |to: Vid, j: usize| -> Vec<E> { combine(setup, &gammas[j], received[to].shares[j].as_ref().expect("kept dealers' bodies opened")) };
+    let per_dealer = |to: Vid, j: usize| -> Vec<E> {
+        combine(
+            setup,
+            &gammas[j],
+            received[to].shares[j]
+                .as_ref()
+                .expect("kept dealers' bodies opened"),
+        )
+    };
     let posted_per_dealer = |to: Vid, j: usize| -> Vec<E> {
         let mut w = per_dealer(to, j);
-        if *plan(to) == (RecipientPlan::LieInCheck { about: dealings[j].dealer }) {
+        if *plan(to)
+            == (RecipientPlan::LieInCheck {
+                about: dealings[j].dealer,
+            })
+        {
             w[0] = w[0].add(E::ONE);
         }
         w
@@ -535,7 +674,11 @@ pub fn run<E: Fe>(
         escalated = true;
         // Every posting recipient posts its values per dealer.
         traffic.chain_disputes += posting.len() * kept.len() * (check_post - 1);
-        let detail: Vec<Vec<Vec<E>>> = setup.par(posting.len(), |k| kept.iter().map(|&j| posted_per_dealer(posting[k], j)).collect());
+        let detail: Vec<Vec<Vec<E>>> = setup.par(posting.len(), |k| {
+            kept.iter()
+                .map(|&j| posted_per_dealer(posting[k], j))
+                .collect()
+        });
         for (k, &to) in posting.iter().enumerate() {
             let mut sum = vec![E::ZERO; setup.reps];
             for w in &detail[k] {
@@ -578,11 +721,16 @@ pub fn run<E: Fe>(
                     for k in off {
                         let to = posting[k];
                         traffic.chain_disputes += key_reveal_bytes;
-                        let committed = public_opening(setup, d, to).map(|p| combine(setup, &gammas[kept[kj]], &p));
+                        let committed = public_opening(setup, d, to)
+                            .map(|p| combine(setup, &gammas[kept[kj]], &p));
                         if committed.as_ref() == Some(&detail[k][kj]) {
-                            dropped.entry(d.dealer).or_insert(DealerFault::OffPolynomial { to });
+                            dropped
+                                .entry(d.dealer)
+                                .or_insert(DealerFault::OffPolynomial { to });
                         } else {
-                            named.entry(to).or_insert(RecipientFault::LiedInCheck { dealer: d.dealer });
+                            named
+                                .entry(to)
+                                .or_insert(RecipientFault::LiedInCheck { dealer: d.dealer });
                         }
                     }
                 }
@@ -592,7 +740,13 @@ pub fn run<E: Fe>(
 
     // Extraction over the dealers that remain, for the recipients that remain.
     let kept = live(&dropped);
-    let proven = dropped.values().filter(|f| unavailability == Unavailability::CountsAsCorrupt || !matches!(f, DealerFault::Unavailable { .. })).count();
+    let proven = dropped
+        .values()
+        .filter(|f| {
+            unavailability == Unavailability::CountsAsCorrupt
+                || !matches!(f, DealerFault::Unavailable { .. })
+        })
+        .count();
     let t_left = t_d.saturating_sub(proven);
     let per_chunk = kept.len().saturating_sub(t_left);
     let matrix = extractor(per_chunk, kept.len().clamp(1, F::MAX_POINTS));
@@ -601,9 +755,17 @@ pub fn run<E: Fe>(
         let to = remaining[k];
         let mut out = Vec::with_capacity(setup.chunks * per_chunk);
         for c in 0..setup.chunks {
-            let column: Vec<E> = kept.iter().map(|&j| received[to].shares[j].as_ref().unwrap()[c]).collect();
+            let column: Vec<E> = kept
+                .iter()
+                .map(|&j| received[to].shares[j].as_ref().unwrap()[c])
+                .collect();
             for row in &matrix {
-                out.push(column.iter().zip(row).fold(E::ZERO, |acc, (&s, &m)| acc.add(s.scale(m))));
+                out.push(
+                    column
+                        .iter()
+                        .zip(row)
+                        .fold(E::ZERO, |acc, (&s, &m)| acc.add(s.scale(m))),
+                );
             }
         }
         out
@@ -628,12 +790,19 @@ pub fn run<E: Fe>(
 fn public_opening<E: Fe>(setup: &Setup<E>, d: &Dealing, to: Vid) -> Option<Vec<E>> {
     let sealed = d.body(setup.body_len(), to);
     let path = d.tree.path(to as u32)?;
-    if !path.verify(&d.root, setup.n as u32, setup.deal_leaf(d.dealer, to, sealed)) {
+    if !path.verify(
+        &d.root,
+        setup.n as u32,
+        setup.deal_leaf(d.dealer, to, sealed),
+    ) {
         return None;
     }
     let key = setup.pair_key(d.dealer, to);
     let book = setup.key_book(d.dealer);
-    if !book.path(to as u32)?.verify(&book.root(), setup.n as u32, setup.key_leaf(d.dealer, to)) {
+    if !book
+        .path(to as u32)?
+        .verify(&book.root(), setup.n as u32, setup.key_leaf(d.dealer, to))
+    {
         return None;
     }
     open_payload(setup, d.dealer, to, &key, sealed)

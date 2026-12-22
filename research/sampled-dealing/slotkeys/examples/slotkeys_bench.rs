@@ -30,15 +30,33 @@ fn one_dealing(holders: usize, threshold: usize, bits: u32, log_n: u32) {
     let p = Params::new(holders, threshold, bits, log_n);
     let pair = kem::generate_key_pair([7; 64]);
     let s = secret_of(pair.sk());
-    let lane = Lane { params: p, chain_id: 1, epoch: 1, lane: 1, outcomes: 1, holders: [0; 32] };
-    let st = Statement { maker: 1, tag: lane.tag(0), ek: *pair.pk(), holders: lane.holders };
+    let lane = Lane {
+        params: p,
+        chain_id: 1,
+        epoch: 1,
+        lane: 1,
+        outcomes: 1,
+        holders: [0; 32],
+    };
+    let st = Statement {
+        maker: 1,
+        tag: lane.tag(0),
+        ek: *pair.pk(),
+        holders: lane.holders,
+    };
     let mut rng = Drbg::new([1; 32]);
     let (t_deal, dealt) = time(9, || deal(&p, &st, &s, &mut rng, &test_pair_key));
     let (t_verify, checked) = time(9, || verify(&p, &st, &dealt.dealing).expect("verifies"));
-    let (t_share, ok) = time(99, || checked.share_ok(&dealt.dealing, &dealt.shares[holders / 2]));
+    let (t_share, ok) = time(99, || {
+        checked.share_ok(&dealt.dealing, &dealt.shares[holders / 2])
+    });
     assert!(ok);
     let d = &dealt.dealing;
-    let combos: usize = d.combos.iter().map(|c| slotkeys::fq::packed_len(c.len())).sum();
+    let combos: usize = d
+        .combos
+        .iter()
+        .map(|c| slotkeys::fq::packed_len(c.len()))
+        .sum();
     println!(
         "({holders:4}, {threshold:4}) {bits:3}-bit N={:4} tau={:2} rho={:3} | proof {:6} B, combinations {:6} B, commitments {:6} B, share {:3} B | deal {:7.2} ms, verify {:7.2} ms, check one share {:6.3} ms | proof 2^-{:.1}, link 2^-{:.1}",
         1 << log_n,
@@ -58,7 +76,14 @@ fn one_dealing(holders: usize, threshold: usize, bits: u32, log_n: u32) {
 
 fn lane(holders: usize, threshold: usize, makers: usize, outcomes: u32, k: usize, need: usize) {
     let params = Params::new(holders, threshold, 64, 8);
-    let lane = Lane { params, chain_id: 1, epoch: 1, lane: 9, outcomes, holders: sha3_256(&[b"body"]) };
+    let lane = Lane {
+        params,
+        chain_id: 1,
+        epoch: 1,
+        lane: 9,
+        outcomes,
+        holders: sha3_256(&[b"body"]),
+    };
     let tags = lane.tags();
     let mut board = Board::new(lane.clone());
     let mut hs: Vec<Holder> = (0..holders as u16).map(Holder::new).collect();
@@ -80,8 +105,16 @@ fn lane(holders: usize, threshold: usize, makers: usize, outcomes: u32, k: usize
         posts.push(make(&lane, m, &sk, &mut mine, &mut rng, &Cheat::default()));
         t_make.push(t.elapsed().as_secs_f64() * 1e3);
     }
-    let posted: usize = posts.iter().map(|p| p.signature.len() + p.keys.iter().map(|k| k.bytes()).sum::<usize>()).sum();
-    let envelopes: usize = posts.iter().flat_map(|p| &p.keys).flat_map(|k| &k.envelopes).map(Vec::len).sum();
+    let posted: usize = posts
+        .iter()
+        .map(|p| p.signature.len() + p.keys.iter().map(|k| k.bytes()).sum::<usize>())
+        .sum();
+    let envelopes: usize = posts
+        .iter()
+        .flat_map(|p| &p.keys)
+        .flat_map(|k| &k.envelopes)
+        .map(Vec::len)
+        .sum();
     let t = Instant::now();
     for p in posts {
         board.submit(p).unwrap();
@@ -93,12 +126,16 @@ fn lane(holders: usize, threshold: usize, makers: usize, outcomes: u32, k: usize
     assert_eq!(complaints, 0);
     board.close();
     let msg = vec![0u8; 256];
-    let (t_seal, sealed) = time(9, || seal(&board, 0, k, need, b"bench", &msg, &mut rng).unwrap());
+    let (t_seal, sealed) = time(9, || {
+        seal(&board, 0, k, need, b"bench", &msg, &mut rng).unwrap()
+    });
     let t = Instant::now();
     let released: Vec<Released> = hs.iter_mut().flat_map(|h| h.resolve(&board, 0)).collect();
     let t_release = t.elapsed().as_secs_f64() * 1e3 / holders as f64;
     let released_bytes: usize = released.iter().map(|r| r.share.encode().len()).sum();
-    let (t_open, plain) = time(5, || open(&mut board, &sealed, b"bench", &released).unwrap());
+    let (t_open, plain) = time(5, || {
+        open(&mut board, &sealed, b"bench", &released).unwrap()
+    });
     assert_eq!(plain, msg);
     println!(
         "lane: {makers} makers x {outcomes} outcomes, holders ({holders}, {threshold}), {k} keys need {need}\n  maker: {:.1} ms for its {outcomes} dealings; posted {} B per maker ({} B per key, of which envelopes {} B)\n  board: {:.1} ms to check one maker's post\n  holder: {:.2} ms to open and check its {} envelopes; publishes {} B at release ({:.3} ms)\n  sender: {:.2} ms to seal; ciphertext {} B for a 256 B message\n  opener: {:.1} ms to check shares, rebuild {need} keys and open",

@@ -25,7 +25,10 @@ fn header(label: &[u8], salt: &[u8; 32], rep: u16, index: u32, seed: &Seed) -> V
 
 fn children(salt: &[u8; 32], rep: u16, node: u32, seed: &Seed) -> (Seed, Seed) {
     let both: [u8; 32] = libcrux_sha3::shake128(&header(b"slotkeys/v1/ggm", salt, rep, node, seed));
-    (both[..16].try_into().unwrap(), both[16..].try_into().unwrap())
+    (
+        both[..16].try_into().unwrap(),
+        both[16..].try_into().unwrap(),
+    )
 }
 
 fn leaf_commitment(salt: &[u8; 32], rep: u16, leaf: u32, seed: &Seed) -> Hash {
@@ -75,7 +78,13 @@ pub fn commit_rep(salt: &[u8; 32], rep: u16, root: Seed, log_n: u32, m: usize) -
     }
     let h = sha3_256(&[coms.as_flattened()]);
     let v = reduce(&v).into_iter().map(|x| F(0) - x).collect();
-    RepCommit { nodes, coms, h, u: reduce(&u), v }
+    RepCommit {
+        nodes,
+        coms,
+        h,
+        u: reduce(&u),
+        v,
+    }
 }
 
 impl RepCommit {
@@ -85,7 +94,9 @@ impl RepCommit {
         let n = self.coms.len();
         let log_n = n.trailing_zeros();
         let node = n + i_star;
-        let copath = (1..=log_n).map(|l| self.nodes[(node >> (log_n - l)) ^ 1]).collect();
+        let copath = (1..=log_n)
+            .map(|l| self.nodes[(node >> (log_n - l)) ^ 1])
+            .collect();
         (copath, self.coms[i_star])
     }
 }
@@ -127,7 +138,10 @@ pub fn rebuild_rep(
         coms.push(leaf_commitment(salt, rep, i as u32, &seed));
         // (D - e_i) mod q, as a non-negative integer.
         let c = (delta + Q as u64 - (i as u64 + 1)) % Q as u64;
-        for (j, x) in leaf_vector(salt, rep, i as u32, &seed, m).iter().enumerate() {
+        for (j, x) in leaf_vector(salt, rep, i as u32, &seed, m)
+            .iter()
+            .enumerate()
+        {
             q[j] += c * x.0 as u64;
         }
     }

@@ -14,7 +14,13 @@ pub struct Code<E: Fe> {
 fn barycentric<E: Fe>(xs: &[E]) -> Vec<E> {
     xs.iter()
         .enumerate()
-        .map(|(i, &x)| xs.iter().enumerate().filter(|&(l, _)| l != i).fold(E::ONE, |a, (_, &y)| a.mul(x.sub(y))).inv())
+        .map(|(i, &x)| {
+            xs.iter()
+                .enumerate()
+                .filter(|&(l, _)| l != i)
+                .fold(E::ONE, |a, (_, &y)| a.mul(x.sub(y)))
+                .inv()
+        })
         .collect()
 }
 
@@ -26,7 +32,11 @@ impl<E: Fe> Code<E> {
             return None;
         }
         let weights = barycentric(&xs);
-        Some(Self { xs, degree, weights })
+        Some(Self {
+            xs,
+            degree,
+            weights,
+        })
     }
 
     pub fn redundancy(&self) -> usize {
@@ -39,7 +49,11 @@ impl<E: Fe> Code<E> {
     }
 
     fn syndromes(&self, y: &[E], count: usize) -> Vec<E> {
-        let mut acc: Vec<E> = y.iter().zip(&self.weights).map(|(&a, &w)| a.mul(w)).collect();
+        let mut acc: Vec<E> = y
+            .iter()
+            .zip(&self.weights)
+            .map(|(&a, &w)| a.mul(w))
+            .collect();
         let mut out = Vec::with_capacity(count);
         for _ in 0..count {
             out.push(acc.iter().fold(E::ZERO, |s, &a| s.add(a)));
@@ -53,7 +67,9 @@ impl<E: Fe> Code<E> {
     /// Exact: do all values lie on one polynomial of degree at most `degree`?
     pub fn is_codeword(&self, y: &[E]) -> bool {
         assert_eq!(y.len(), self.xs.len());
-        self.syndromes(y, self.redundancy()).iter().all(|s| s.is_zero())
+        self.syndromes(y, self.redundancy())
+            .iter()
+            .all(|s| s.is_zero())
     }
 
     /// `count` vectors of the dual code from public coins, for [`Code::passes`].
@@ -64,7 +80,11 @@ impl<E: Fe> Code<E> {
                 let mut parts: Vec<&[u8]> = coins.to_vec();
                 parts.push(&index);
                 let r: Vec<E> = crate::field::sample(&parts, self.redundancy());
-                self.xs.iter().zip(&self.weights).map(|(&x, &w)| w.mul(eval(&r, x))).collect()
+                self.xs
+                    .iter()
+                    .zip(&self.weights)
+                    .map(|(&x, &w)| w.mul(eval(&r, x)))
+                    .collect()
             })
             .collect()
     }
@@ -72,7 +92,12 @@ impl<E: Fe> Code<E> {
     /// Is `y` orthogonal to every given dual vector? A non-codeword fixed before the coins passes
     /// with probability `|E|^-count`.
     pub fn passes(&self, y: &[E], dual: &[Vec<E>]) -> bool {
-        dual.iter().all(|u| y.iter().zip(u).fold(E::ZERO, |s, (&a, &b)| s.add(a.mul(b))).is_zero())
+        dual.iter().all(|u| {
+            y.iter()
+                .zip(u)
+                .fold(E::ZERO, |s, (&a, &b)| s.add(a.mul(b)))
+                .is_zero()
+        })
     }
 
     /// The positions at which `y` differs from the codeword nearest to it, if that codeword is
@@ -121,13 +146,20 @@ impl<E: Fe> Code<E> {
         c.resize(l + 1, E::ZERO);
         // L(z) = prod (1 - x_k z): x_i is an error position iff sum_m L_m x_i^(l-m) = 0.
         let reversed: Vec<E> = c.iter().rev().copied().collect();
-        let bad: Vec<usize> = (0..self.xs.len()).filter(|&i| eval(&reversed, self.xs[i]).is_zero()).collect();
+        let bad: Vec<usize> = (0..self.xs.len())
+            .filter(|&i| eval(&reversed, self.xs[i]).is_zero())
+            .collect();
         if bad.len() != l {
             return None;
         }
         // Check the claim directly on the remaining positions.
-        let good: Vec<usize> = (0..self.xs.len()).filter(|i| bad.binary_search(i).is_err()).collect();
-        let base: Vec<E> = good[..self.degree + 1].iter().map(|&i| self.xs[i]).collect();
+        let good: Vec<usize> = (0..self.xs.len())
+            .filter(|i| bad.binary_search(i).is_err())
+            .collect();
+        let base: Vec<E> = good[..self.degree + 1]
+            .iter()
+            .map(|&i| self.xs[i])
+            .collect();
         let w = barycentric(&base);
         for &i in &good[self.degree + 1..] {
             // Lagrange evaluation at x_i from the base points.
@@ -184,7 +216,11 @@ mod tests {
         // Up to the radius, the off positions are found exactly.
         for errors in [1, code.radius()] {
             let mut y = word.clone();
-            let bad: Vec<usize> = (0..errors).map(|k| (k * 7 + 3) % n).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+            let bad: Vec<usize> = (0..errors)
+                .map(|k| (k * 7 + 3) % n)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
             for &i in &bad {
                 y[i] = y[i].add(E::ONE);
             }

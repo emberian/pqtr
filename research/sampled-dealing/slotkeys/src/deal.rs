@@ -60,7 +60,9 @@ pub struct Params {
 }
 
 fn log2_binomial(n: usize, k: usize) -> f64 {
-    (0..k).map(|i| ((n - i) as f64 / (i + 1) as f64).log2()).sum()
+    (0..k)
+        .map(|i| ((n - i) as f64 / (i + 1) as f64).log2())
+        .sum()
 }
 
 impl Params {
@@ -79,7 +81,14 @@ impl Params {
         // until some repetitions need no guess, then grinds the third for
         // the rest, and pays the sum of the two costs, not the product.
         let rho_gamma = (bits as f64 / (Q as f64).log2()).ceil() as usize;
-        Self { holders, threshold, rho, log_n, tau, rho_gamma }
+        Self {
+            holders,
+            threshold,
+            rho,
+            log_n,
+            tau,
+            rho_gamma,
+        }
     }
 
     pub fn degree(&self) -> usize {
@@ -139,7 +148,14 @@ impl Statement {
         v.extend(self.tag.encode());
         v.extend(self.ek);
         v.extend(self.holders);
-        for x in [p.holders, p.threshold, p.rho, p.log_n as usize, p.tau, p.rho_gamma] {
+        for x in [
+            p.holders,
+            p.threshold,
+            p.rho,
+            p.log_n as usize,
+            p.tau,
+            p.rho_gamma,
+        ] {
             v.extend((x as u32).to_le_bytes());
         }
         sha3_256(&[&v])
@@ -180,7 +196,12 @@ impl Share {
     }
 
     pub fn commitment(&self, statement: &Hash) -> Hash {
-        sha3_256(&[b"slotkeys/v1/share", statement, &self.index.to_le_bytes(), &self.encode()])
+        sha3_256(&[
+            b"slotkeys/v1/share",
+            statement,
+            &self.index.to_le_bytes(),
+            &self.encode(),
+        ])
     }
 }
 
@@ -329,7 +350,10 @@ impl Key {
             return None;
         }
         ring::inverse(&mut t);
-        Some(Self { matrix: Matrix::expand(ek[1152..].try_into().unwrap()), t })
+        Some(Self {
+            matrix: Matrix::expand(ek[1152..].try_into().unwrap()),
+            t,
+        })
     }
 
     /// A x for x in the coefficient domain.
@@ -355,7 +379,13 @@ fn combine(d: &[Vec<F>], polys: &[Vec<F>], blinds: &[Vec<F>], coeffs: usize) -> 
         .zip(blinds)
         .map(|(row, b)| {
             (0..coeffs)
-                .map(|k| b[k] + red(row.iter().zip(polys).map(|(c, f)| c.0 as u64 * f[k].0 as u64).sum()))
+                .map(|k| {
+                    b[k] + red(row
+                        .iter()
+                        .zip(polys)
+                        .map(|(c, f)| c.0 as u64 * f[k].0 as u64)
+                        .sum())
+                })
                 .collect()
         })
         .collect()
@@ -405,9 +435,24 @@ fn dot(a: &[F], b: &[F]) -> F {
     red(a.iter().zip(b).map(|(x, y)| x.0 as u64 * y.0 as u64).sum())
 }
 
-fn first_challenge(st: &Hash, commitments: &[Hash], salt: &[u8; 32], hs: &[Hash], corrs: &[&[F]]) -> Hash {
+fn first_challenge(
+    st: &Hash,
+    commitments: &[Hash],
+    salt: &[u8; 32],
+    hs: &[Hash],
+    corrs: &[&[F]],
+) -> Hash {
     let packed: Vec<u8> = corrs.iter().flat_map(|c| pack12(c)).collect();
-    hash_parts(b"slotkeys/v1/ch1", &[&st[..], commitments.as_flattened(), &salt[..], hs.as_flattened(), &packed])
+    hash_parts(
+        b"slotkeys/v1/ch1",
+        &[
+            &st[..],
+            commitments.as_flattened(),
+            &salt[..],
+            hs.as_flattened(),
+            &packed,
+        ],
+    )
 }
 
 fn second_challenge(ch1: &Hash, combos: &[Vec<F>]) -> Hash {
@@ -424,10 +469,20 @@ fn third_challenge(ch2: &Hash, responses: &[Vec<F>]) -> Hash {
 /// the statement and its index. The holder computes it itself; nothing is
 /// sent. Anyone given the pair key's revealed leaf can compute it too.
 pub fn derived_share(pair_key: &[u8; 32], statement: &Hash, index: u16, p: &Params) -> Share {
-    let input = [b"slotkeys/v1/derived".as_slice(), pair_key, statement, &index.to_le_bytes()].concat();
+    let input = [
+        b"slotkeys/v1/derived".as_slice(),
+        pair_key,
+        statement,
+        &index.to_le_bytes(),
+    ]
+    .concat();
     let values = sample(&input, p.share_len());
     let salt: [u8; 16] = libcrux_sha3::shake256(&[input.as_slice(), b"salt"].concat());
-    Share { index, values, salt }
+    Share {
+        index,
+        values,
+        salt,
+    }
 }
 
 /// The Lagrange basis on `xs` in coefficient form: row i is the polynomial
@@ -461,7 +516,13 @@ fn lagrange_basis(xs: &[F]) -> Vec<Vec<F>> {
 
 /// Deal `s`, the secret vector of `st.ek`. `pair_key(h)` is the key the
 /// maker shares with holder h for this tag.
-pub fn deal(p: &Params, st: &Statement, s: &[F], rng: &mut Drbg, pair_key: &dyn Fn(u16) -> [u8; 32]) -> Dealt {
+pub fn deal(
+    p: &Params,
+    st: &Statement,
+    s: &[F],
+    rng: &mut Drbg,
+    pair_key: &dyn Fn(u16) -> [u8; 32],
+) -> Dealt {
     deal_with(p, st, s, s, rng, &Tamper::default(), pair_key)
 }
 
@@ -492,7 +553,9 @@ pub fn deal_with(
 
     let y = pack(s_shared);
     let beta = rng.field(p.rho);
-    let derived: Vec<Share> = (0..p.derived() as u16).map(|h| derived_share(&pair_key(h), &stmt, h, p)).collect();
+    let derived: Vec<Share> = (0..p.derived() as u16)
+        .map(|h| derived_share(&pair_key(h), &stmt, h, p))
+        .collect();
     let mut xs = vec![ZERO];
     xs.extend(derived.iter().map(Share::point));
     let basis = lagrange_basis(&xs);
@@ -507,7 +570,11 @@ pub fn deal_with(
     let interpolate = |at_zero: F, j: usize| -> Vec<F> {
         let mut acc = vec![0u64; p.threshold];
         for (i, row) in basis.iter().enumerate() {
-            let v = if i == 0 { at_zero } else { derived[i - 1].values[j] };
+            let v = if i == 0 {
+                at_zero
+            } else {
+                derived[i - 1].values[j]
+            };
             for (a, c) in acc.iter_mut().zip(row) {
                 *a += v.0 as u64 * c.0 as u64;
             }
@@ -522,15 +589,27 @@ pub fn deal_with(
         }
         f
     };
-    let polys: Vec<Vec<F>> = y.iter().enumerate().map(|(j, &c)| interpolate(c, j)).collect();
-    let blinds: Vec<Vec<F>> = beta.iter().enumerate().map(|(u, &c)| interpolate(c, PACKED + u)).collect();
+    let polys: Vec<Vec<F>> = y
+        .iter()
+        .enumerate()
+        .map(|(j, &c)| interpolate(c, j))
+        .collect();
+    let blinds: Vec<Vec<F>> = beta
+        .iter()
+        .enumerate()
+        .map(|(u, &c)| interpolate(c, PACKED + u))
+        .collect();
     let mut shares: Vec<Share> = derived.clone();
     shares.extend((p.derived() as u16..p.holders as u16).map(|index| Share {
         index,
         values: evaluate(&polys, &blinds, F(index + 1)),
         salt: rng.bytes(),
     }));
-    debug_assert!(derived.iter().all(|d| evaluate(&polys, &blinds, d.point()) == d.values));
+    debug_assert!(
+        derived
+            .iter()
+            .all(|d| evaluate(&polys, &blinds, d.point()) == d.values)
+    );
     if let Some(i) = tamper.off_polynomial {
         let v = &mut shares[i as usize].values[0];
         *v = *v + ONE;
@@ -628,14 +707,27 @@ pub fn deal_with(
                 .chunks(5)
                 .flat_map(|c| c[1..].to_vec())
                 .collect();
-            Rep { corr: corrs[k].clone(), a_hi, copath, com_star }
+            Rep {
+                corr: corrs[k].clone(),
+                a_hi,
+                copath,
+                com_star,
+            }
         })
         .collect();
     for c in combos.iter_mut() {
         c.truncate(p.threshold);
     }
     Dealt {
-        dealing: Dealing { commitments, combos, proof: Proof { salt, ch3, reps: proof_reps } },
+        dealing: Dealing {
+            commitments,
+            combos,
+            proof: Proof {
+                salt,
+                ch3,
+                reps: proof_reps,
+            },
+        },
         shares,
     }
 }
@@ -647,7 +739,10 @@ pub fn verify(p: &Params, st: &Statement, dealing: &Dealing) -> Result<Checked, 
     let proof = &dealing.proof;
     if dealing.commitments.len() != p.holders
         || dealing.combos.len() != p.rho
-        || dealing.combos.iter().any(|c| c.len() != p.threshold || c.iter().any(|x| x.0 >= Q))
+        || dealing
+            .combos
+            .iter()
+            .any(|c| c.len() != p.threshold || c.iter().any(|x| x.0 >= Q))
         || proof.reps.len() != p.tau
         || proof.reps.iter().any(|r| {
             r.corr.len() != p.witness_len()
@@ -663,8 +758,16 @@ pub fn verify(p: &Params, st: &Statement, dealing: &Dealing) -> Result<Checked, 
     let mut hs = Vec::with_capacity(p.tau);
     let mut qs = Vec::with_capacity(p.tau);
     for (k, r) in proof.reps.iter().enumerate() {
-        let (h, q) = rebuild_rep(&proof.salt, k as u16, p.log_n, p.vole_len(), closed[k], &r.copath, &r.com_star)
-            .ok_or(Fault::Shape)?;
+        let (h, q) = rebuild_rep(
+            &proof.salt,
+            k as u16,
+            p.log_n,
+            p.vole_len(),
+            closed[k],
+            &r.copath,
+            &r.com_star,
+        )
+        .ok_or(Fault::Shape)?;
         hs.push(h);
         qs.push(q);
     }
@@ -683,11 +786,20 @@ pub fn verify(p: &Params, st: &Statement, dealing: &Dealing) -> Result<Checked, 
         let delta = F((closed[k] + 1) as u16);
         // The verifier's point of each witness line: Q + D corr = V + D w.
         let q = &qs[k];
-        let q_w: Vec<F> = q[..p.witness_len()].iter().zip(&r.corr).map(|(&q, &c)| q + delta * c).collect();
+        let q_w: Vec<F> = q[..p.witness_len()]
+            .iter()
+            .zip(&r.corr)
+            .map(|(&q, &c)| q + delta * c)
+            .collect();
         let (q_s, q_beta) = q_w.split_at(N_S);
         let q_mask = &q[p.witness_len()..];
         // e = t - A s, so its line passes through D t - A q_s.
-        let q_e: Vec<F> = key.mul(q_s).iter().zip(&key.t).map(|(&x, &t)| delta * t - x).collect();
+        let q_e: Vec<F> = key
+            .mul(q_s)
+            .iter()
+            .zip(&key.t)
+            .map(|(&x, &t)| delta * t - x)
+            .collect();
         let (d2, d4) = (delta * delta, delta.pow(4));
         let mut acc = vec![0u64; p.rho_gamma];
         for (j, &x) in q_s.iter().chain(&q_e).enumerate() {
@@ -700,7 +812,9 @@ pub fn verify(p: &Params, st: &Statement, dealing: &Dealing) -> Result<Checked, 
         }
         let mut response = Vec::with_capacity(5 * p.rho_gamma + p.rho);
         for (c, &a) in acc.iter().enumerate() {
-            let mask = (0..4).rev().fold(ZERO, |m, h| m * delta + q_mask[4 * c + h]);
+            let mask = (0..4)
+                .rev()
+                .fold(ZERO, |m, h| m * delta + q_mask[4 * c + h]);
             let hi = &r.a_hi[4 * c..4 * c + 4];
             // The constant coefficient is whatever makes the polynomial
             // pass through the verifier's value; ch3 binds it.
@@ -738,7 +852,8 @@ impl Checked {
     fn on_combos(&self, dealing: &Dealing, share: &Share) -> bool {
         let x = share.point();
         self.d.iter().enumerate().all(|(u, row)| {
-            eval(&dealing.combos[u], x) == share.values[PACKED + u] + dot(row, &share.values[..PACKED])
+            eval(&dealing.combos[u], x)
+                == share.values[PACKED + u] + dot(row, &share.values[..PACKED])
         })
     }
 }
@@ -764,12 +879,23 @@ mod tests {
 
     #[test]
     fn parameters() {
-        for (c, r, bits, log_n) in [(171, 137, 64, 8), (171, 137, 128, 8), (111, 92, 64, 11), (7, 5, 64, 8)] {
+        for (c, r, bits, log_n) in [
+            (171, 137, 64, 8),
+            (171, 137, 128, 8),
+            (111, 92, 64, 11),
+            (7, 5, 64, 8),
+        ] {
             let p = Params::new(c, r, bits, log_n);
-            assert!(p.proof_bits() >= bits as f64 && p.link_bits() >= bits as f64, "{p:?}");
+            assert!(
+                p.proof_bits() >= bits as f64 && p.link_bits() >= bits as f64,
+                "{p:?}"
+            );
             assert!(p.combination_bits() >= bits as f64);
             // One fewer of either would fall short.
-            let less = Params { tau: p.tau - 1, ..p };
+            let less = Params {
+                tau: p.tau - 1,
+                ..p
+            };
             assert!(less.proof_bits() < bits as f64);
         }
         assert_eq!(Params::new(171, 137, 64, 8).tau, 12);
@@ -787,7 +913,11 @@ mod tests {
     fn fewer_than_threshold_shares_and_the_combinations_hide_the_secret() {
         let (threshold, rho, packed) = (6usize, 3usize, 4usize);
         let mut rng = Drbg::new([21; 32]);
-        for exposed in [vec![1u16, 2, 3, 4, 5], vec![9, 2, 30, 4, 17], vec![3328, 1, 77, 500, 2]] {
+        for exposed in [
+            vec![1u16, 2, 3, 4, 5],
+            vec![9, 2, 30, 4, 17],
+            vec![3328, 1, 77, 500, 2],
+        ] {
             let polys: Vec<Vec<F>> = (0..packed).map(|_| rng.field(threshold)).collect();
             let blinds: Vec<Vec<F>> = (0..rho).map(|_| rng.field(threshold)).collect();
             let d: Vec<Vec<F>> = (0..rho).map(|_| rng.field(packed)).collect();
@@ -804,7 +934,10 @@ mod tests {
             }
             assert_eq!((l.len(), l[0]), (threshold, ONE));
             let view = |polys: &[Vec<F>], blinds: &[Vec<F>]| {
-                let shares: Vec<Vec<F>> = exposed.iter().map(|&x| evaluate(polys, blinds, F(x))).collect();
+                let shares: Vec<Vec<F>> = exposed
+                    .iter()
+                    .map(|&x| evaluate(polys, blinds, F(x)))
+                    .collect();
                 (shares, combine(&d, polys, blinds, threshold))
             };
             let before = view(&polys, &blinds);
@@ -824,7 +957,10 @@ mod tests {
             let mut points: Vec<F> = exposed.iter().map(|&x| F(x)).collect();
             points.push(F(1234));
             let w = crate::fq::lagrange_at_zero(&points);
-            let got = points.iter().zip(&w).fold(ZERO, |acc, (&x, &w)| acc + w * eval(&polys[0], x));
+            let got = points
+                .iter()
+                .zip(&w)
+                .fold(ZERO, |acc, (&x, &w)| acc + w * eval(&polys[0], x));
             assert_eq!(got, polys[0][0]);
         }
     }
@@ -834,15 +970,33 @@ mod tests {
     /// passes exactly when the bet is right. One repetition, eight leaves.
     #[test]
     fn a_false_range_claim_passes_exactly_when_the_closed_leaf_is_guessed() {
-        let p = Params { holders: 4, threshold: 3, rho: 2, log_n: 3, tau: 1, rho_gamma: 2 };
+        let p = Params {
+            holders: 4,
+            threshold: 3,
+            rho: 2,
+            log_n: 3,
+            tau: 1,
+            rho_gamma: 2,
+        };
         let (ek, s) = stock_key(5);
         let st = statement(ek);
         let mut w = s.clone();
         w[100] = w[100] + small(7);
-        let bet = Tamper { guess: Some(3), ..Tamper::default() };
+        let bet = Tamper {
+            guess: Some(3),
+            ..Tamper::default()
+        };
         let (mut passed, mut hits) = (0, 0);
         for i in 0..240u32 {
-            let dealt = deal_with(&p, &st, &w, &w, &mut Drbg::new(sha3_256(&[&i.to_le_bytes()])), &bet, &test_pair_key);
+            let dealt = deal_with(
+                &p,
+                &st,
+                &w,
+                &w,
+                &mut Drbg::new(sha3_256(&[&i.to_le_bytes()])),
+                &bet,
+                &test_pair_key,
+            );
             let hit = closed_leaves(&dealt.dealing.proof.ch3, &p)[0] + 1 == 3;
             assert_eq!(verify(&p, &st, &dealt.dealing).is_ok(), hit, "attempt {i}");
             passed += usize::from(hit);
@@ -851,7 +1005,15 @@ mod tests {
         // 240 attempts at 1/8: 30 expected.
         assert!((15..=48).contains(&passed), "{passed} of {hits}");
         // The same bet with an honest witness changes nothing.
-        let dealt = deal_with(&p, &st, &s, &s, &mut Drbg::new([0; 32]), &bet, &test_pair_key);
+        let dealt = deal_with(
+            &p,
+            &st,
+            &s,
+            &s,
+            &mut Drbg::new([0; 32]),
+            &bet,
+            &test_pair_key,
+        );
         assert!(verify(&p, &st, &dealt.dealing).is_ok());
     }
 
@@ -861,8 +1023,18 @@ mod tests {
     }
 
     fn statement(ek: [u8; 1184]) -> Statement {
-        let slot = pqtr_core::Slot { chain_id: 1, epoch: 2, round: 3, outcome: 0 };
-        Statement { maker: 9, tag: Tag::round(slot), ek, holders: [4; 32] }
+        let slot = pqtr_core::Slot {
+            chain_id: 1,
+            epoch: 2,
+            round: 3,
+            outcome: 0,
+        };
+        Statement {
+            maker: 9,
+            tag: Tag::round(slot),
+            ek,
+            holders: [4; 32],
+        }
     }
 
     #[test]
@@ -881,10 +1053,16 @@ mod tests {
         }
         // The derived holders' shares are what they compute alone.
         for h in 0..p.derived() as u16 {
-            assert_eq!(dealt.shares[h as usize], derived_share(&test_pair_key(h), &checked.statement, h, &p));
+            assert_eq!(
+                dealt.shares[h as usize],
+                derived_share(&test_pair_key(h), &checked.statement, h, &p)
+            );
         }
         // Bound to its statement.
-        let other = Statement { maker: 10, ..st.clone() };
+        let other = Statement {
+            maker: 10,
+            ..st.clone()
+        };
         assert_eq!(verify(&p, &other, &dealt.dealing).err(), Some(Fault::Proof));
     }
 
@@ -910,7 +1088,11 @@ mod tests {
         for (i, m) in mutations.iter().enumerate() {
             let mut bad = dealt.dealing.clone();
             m(&mut bad);
-            assert_eq!(verify(&p, &st, &bad).err(), Some(Fault::Proof), "mutation {i}");
+            assert_eq!(
+                verify(&p, &st, &bad).err(),
+                Some(Fault::Proof),
+                "mutation {i}"
+            );
         }
         let mut bad = dealt.dealing.clone();
         bad.proof.reps.pop();
@@ -926,12 +1108,32 @@ mod tests {
         for (j, delta) in [(0usize, 1i32), (17, 3), (767, -1)] {
             let mut w = s.clone();
             w[j] = w[j] + small(delta);
-            let dealt = deal_with(&p, &st, &w, &w, &mut Drbg::new([j as u8; 32]), &Tamper::default(), &test_pair_key);
-            assert_eq!(verify(&p, &st, &dealt.dealing).err(), Some(Fault::Proof), "j = {j}");
+            let dealt = deal_with(
+                &p,
+                &st,
+                &w,
+                &w,
+                &mut Drbg::new([j as u8; 32]),
+                &Tamper::default(),
+                &test_pair_key,
+            );
+            assert_eq!(
+                verify(&p, &st, &dealt.dealing).err(),
+                Some(Fault::Proof),
+                "j = {j}"
+            );
         }
         // The secret of another key.
         let (_, other) = stock_key(4);
-        let dealt = deal_with(&p, &st, &other, &other, &mut Drbg::new([1; 32]), &Tamper::default(), &test_pair_key);
+        let dealt = deal_with(
+            &p,
+            &st,
+            &other,
+            &other,
+            &mut Drbg::new([1; 32]),
+            &Tamper::default(),
+            &test_pair_key,
+        );
         assert_eq!(verify(&p, &st, &dealt.dealing).err(), Some(Fault::Proof));
     }
 }

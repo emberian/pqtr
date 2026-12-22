@@ -64,14 +64,26 @@ mod tests {
 
     #[test]
     fn reveal_checks_against_the_registered_commitment_and_erasure_is_final() {
-        let tags: Vec<Tag> = (0..3).map(|o| Tag::round(Slot { chain_id: 1, epoch: 1, round: 5, outcome: o })).collect();
+        let tags: Vec<Tag> = (0..3)
+            .map(|o| {
+                Tag::round(Slot {
+                    chain_id: 1,
+                    epoch: 1,
+                    round: 5,
+                    outcome: o,
+                })
+            })
+            .collect();
         let mut a = Pair::new([9; 32], pair_id(7, 3), &tags).unwrap();
         let b = Pair::new([9; 32], pair_id(7, 3), &tags).unwrap();
         assert_eq!(a.public(), b.public());
         assert_eq!(*a.key(tags[1]).unwrap(), *b.key(tags[1]).unwrap());
         assert_ne!(*a.key(tags[1]).unwrap(), *a.key(tags[0]).unwrap());
         let reveal = b.reveal(tags[1]).unwrap();
-        assert_eq!(*revealed(&a.public(), tags[1], &reveal).unwrap(), *a.key(tags[1]).unwrap());
+        assert_eq!(
+            *revealed(&a.public(), tags[1], &reveal).unwrap(),
+            *a.key(tags[1]).unwrap()
+        );
         assert!(revealed(&a.public(), tags[0], &reveal).is_none());
         let other = Pair::new([8; 32], pair_id(7, 3), &tags).unwrap();
         assert!(revealed(&other.public(), tags[1], &reveal).is_none());

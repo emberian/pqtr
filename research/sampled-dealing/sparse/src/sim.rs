@@ -1,7 +1,7 @@
 //! Harness: a validator set with registered lottery keys, one batch's lottery, and the winners'
 //! dealings and posts.
 use crate::{
-    dealing::{DealPost, Dealing, DealerPlan, Lottery, Setup, Vid, accepted, deal},
+    dealing::{DealPost, DealerPlan, Dealing, Lottery, Setup, Vid, accepted, deal},
     field::Fe,
     lottery::{Params, PublicKey, SecretKey, keygen},
 };
@@ -23,10 +23,21 @@ impl<E: Fe> World<E> {
     /// `n` validators register lottery keys with `indices` batches of life; then a beacon value
     /// fixes the lottery of batch `index`, in which each validator wins with probability
     /// `expected / n`.
-    pub fn new(tag: &[u8], n: usize, chunks: usize, reps: usize, expected: u64, indices: u32, index: u32) -> Self {
+    pub fn new(
+        tag: &[u8],
+        n: usize,
+        chunks: usize,
+        reps: usize,
+        expected: u64,
+        indices: u32,
+        index: u32,
+    ) -> Self {
         let session = keccak(&[b"sparse/session", tag, &(n as u32).to_le_bytes()]);
         let setup = Setup::new(session, n, chunks, reps);
-        let params = Params { indices, iterations: 1 };
+        let params = Params {
+            indices,
+            iterations: 1,
+        };
         let keys = setup.par(n, |v| {
             let (pk, mut sk) = keygen(seed(b"lottery", &session, v), params);
             sk.update_to(index);
@@ -34,27 +45,57 @@ impl<E: Fe> World<E> {
         });
         let (registry, secrets) = keys.into_iter().unzip();
         let beacon = keccak(&[b"sparse/beacon", &session]);
-        Self { setup, registry, secrets, lottery: Lottery { beacon, index, expected, n: n as u64 } }
+        Self {
+            setup,
+            registry,
+            secrets,
+            lottery: Lottery {
+                beacon,
+                index,
+                expected,
+                n: n as u64,
+            },
+        }
     }
 
     /// The validators holding a winning ticket, ascending. Only each validator knows its own.
     pub fn winners(&self) -> Vec<Vid> {
         let input = self.lottery.input(&self.setup.session);
-        (0..self.setup.n).filter(|&v| crate::lottery::wins(&self.secrets[v].evaluate(0).value(&input), self.lottery.expected, self.lottery.n)).collect()
+        (0..self.setup.n)
+            .filter(|&v| {
+                crate::lottery::wins(
+                    &self.secrets[v].evaluate(0).value(&input),
+                    self.lottery.expected,
+                    self.lottery.n,
+                )
+            })
+            .collect()
     }
 
     /// Every listed validator deals (by `plans`, honest if absent) and posts. Returns the
     /// dealings the chain accepts, ascending by dealer, and the bytes of all posts.
-    pub fn deal(&self, dealers: &[Vid], plans: &BTreeMap<Vid, DealerPlan>) -> (Vec<Dealing>, usize) {
+    pub fn deal(
+        &self,
+        dealers: &[Vid],
+        plans: &BTreeMap<Vid, DealerPlan>,
+    ) -> (Vec<Dealing>, usize) {
         let made = self.setup.par(dealers.len(), |k| {
             let d = dealers[k];
-            let dealing = deal(&self.setup, d, &seed(b"dealer", &self.setup.session, d), plans.get(&d).unwrap_or(&DealerPlan::Honest));
+            let dealing = deal(
+                &self.setup,
+                d,
+                &seed(b"dealer", &self.setup.session, d),
+                plans.get(&d).unwrap_or(&DealerPlan::Honest),
+            );
             let post = DealPost::new(&self.setup.session, d, &self.secrets[d], dealing.root);
             (dealing, post)
         });
         let (dealings, posts): (Vec<Dealing>, Vec<DealPost>) = made.into_iter().unzip();
         let bytes = posts.iter().map(|p| p.bytes()).sum();
-        let ok: Vec<usize> = accepted(&self.setup.session, &self.registry, &self.lottery, &posts).into_iter().map(|(_, k)| k).collect();
+        let ok: Vec<usize> = accepted(&self.setup.session, &self.registry, &self.lottery, &posts)
+            .into_iter()
+            .map(|(_, k)| k)
+            .collect();
         let mut keep: Vec<Option<Dealing>> = dealings.into_iter().map(Some).collect();
         let mut out: Vec<Dealing> = ok.into_iter().map(|k| keep[k].take().unwrap()).collect();
         out.sort_by_key(|d| d.dealer);

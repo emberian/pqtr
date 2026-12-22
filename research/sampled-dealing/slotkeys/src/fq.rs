@@ -12,7 +12,11 @@ pub fn small(x: i32) -> F {
 
 /// The centred representative in `(-q/2, q/2]`.
 pub fn centred(x: F) -> i32 {
-    if x.0 > Q / 2 { x.0 as i32 - Q as i32 } else { x.0 as i32 }
+    if x.0 > Q / 2 {
+        x.0 as i32 - Q as i32
+    } else {
+        x.0 as i32
+    }
 }
 
 /// Reduce a sum of products. Plain remainder: `F::reduce_u64` in pqtr-mpc
@@ -183,7 +187,9 @@ mod tests {
     #[test]
     fn packing_is_canonical() {
         for n in [0usize, 1, 2, 3, 170, 771] {
-            let v: Vec<F> = (0..n).map(|i| F(((i * 2671 + 5) % Q as usize) as u16)).collect();
+            let v: Vec<F> = (0..n)
+                .map(|i| F(((i * 2671 + 5) % Q as usize) as u16))
+                .collect();
             let b = pack12(&v);
             assert_eq!(b.len(), packed_len(n));
             assert_eq!(unpack12(&b, n).unwrap(), v);
@@ -218,7 +224,10 @@ mod tests {
         let poly: Vec<F> = (0..7).map(|i| F(100 + 37 * i)).collect();
         let xs: Vec<F> = [3u16, 9, 1, 250, 3328, 17, 44].map(F).to_vec();
         let w = lagrange_at_zero(&xs);
-        let got = xs.iter().zip(&w).fold(ZERO, |acc, (&x, &w)| acc + w * eval(&poly, x));
+        let got = xs
+            .iter()
+            .zip(&w)
+            .fold(ZERO, |acc, (&x, &w)| acc + w * eval(&poly, x));
         assert_eq!(got, poly[0]);
     }
 }

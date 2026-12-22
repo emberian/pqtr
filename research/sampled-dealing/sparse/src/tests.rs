@@ -1,7 +1,8 @@
 use crate::{
     code::Code,
     dealing::{
-        DealerFault, DealerPlan, Outcome, RecipientFault, RecipientPlan, Stopped, Unavailability, Vid, accepted, extractor, reps_for, run,
+        DealerFault, DealerPlan, Outcome, RecipientFault, RecipientPlan, Stopped, Unavailability,
+        Vid, accepted, extractor, reps_for, run,
     },
     field::{F2, Fe, eval, rank, sample},
     sim::World,
@@ -20,7 +21,11 @@ fn assert_rows_consistent<E: Fe>(w: &World<E>, out: &Outcome<E>) {
     let step = (count / 24).max(1);
     for m in (0..count).step_by(step) {
         let y: Vec<E> = vids.iter().map(|v| out.rows[v][m]).collect();
-        assert!(code.is_codeword(&y), "extracted row {m} is not a degree-{} sharing", w.setup.f);
+        assert!(
+            code.is_codeword(&y),
+            "extracted row {m} is not a degree-{} sharing",
+            w.setup.f
+        );
     }
 }
 
@@ -32,11 +37,25 @@ fn small<E: Fe>(tag: &[u8]) -> World<E> {
 const DEALERS: [Vid; 9] = [0, 1, 3, 4, 6, 7, 9, 11, 12];
 const T_D: usize = 3;
 
-fn go<E: Fe>(w: &World<E>, dealers: &[(Vid, DealerPlan)], recipients: &[(Vid, RecipientPlan)], unavailability: Unavailability) -> Outcome<E> {
+fn go<E: Fe>(
+    w: &World<E>,
+    dealers: &[(Vid, DealerPlan)],
+    recipients: &[(Vid, RecipientPlan)],
+    unavailability: Unavailability,
+) -> Outcome<E> {
     let plans: BTreeMap<Vid, DealerPlan> = dealers.iter().cloned().collect();
     let (dealings, post_bytes) = w.deal(&DEALERS, &plans);
     assert_eq!(dealings.len(), DEALERS.len());
-    let out = run(&w.setup, &dealings, post_bytes, &recipients.iter().cloned().collect(), &w.coin(&dealings), T_D, unavailability).unwrap();
+    let out = run(
+        &w.setup,
+        &dealings,
+        post_bytes,
+        &recipients.iter().cloned().collect(),
+        &w.coin(&dealings),
+        T_D,
+        unavailability,
+    )
+    .unwrap();
     assert_rows_consistent(w, &out);
     out
 }
@@ -53,7 +72,8 @@ fn honest_run<E: Fe>() {
     let secrets: BTreeSet<Vec<u16>> = (0..w.setup.chunks * out.per_chunk)
         .map(|m| {
             let mut limbs = Vec::new();
-            code.at_zero(&(0..13).map(|v| out.rows[&v][m]).collect::<Vec<E>>()).limbs(&mut limbs);
+            code.at_zero(&(0..13).map(|v| out.rows[&v][m]).collect::<Vec<E>>())
+                .limbs(&mut limbs);
             limbs.iter().map(|x| x.0).collect()
         })
         .collect();
@@ -68,7 +88,12 @@ fn honest_run_extracts_degree_f_sharings() {
 
 fn wrong_degree<E: Fe>() {
     let w = small::<E>(b"wrong-degree");
-    let out = go(&w, &[(4, DealerPlan::WrongDegree { chunk: 1 })], &[], Unavailability::CostsYieldOnly);
+    let out = go(
+        &w,
+        &[(4, DealerPlan::WrongDegree { chunk: 1 })],
+        &[],
+        Unavailability::CostsYieldOnly,
+    );
     assert!(out.escalated && out.named.is_empty());
     assert_eq!(out.dropped, BTreeMap::from([(4, DealerFault::Undecodable)]));
     assert!(!out.dealers.contains(&4));
@@ -77,8 +102,16 @@ fn wrong_degree<E: Fe>() {
     // The blinds are checked like everything else.
     let w = small::<E>(b"wrong-degree-blind");
     let blind = w.setup.chunks + 1;
-    let out = go(&w, &[(11, DealerPlan::WrongDegree { chunk: blind })], &[], Unavailability::CostsYieldOnly);
-    assert_eq!(out.dropped, BTreeMap::from([(11, DealerFault::Undecodable)]));
+    let out = go(
+        &w,
+        &[(11, DealerPlan::WrongDegree { chunk: blind })],
+        &[],
+        Unavailability::CostsYieldOnly,
+    );
+    assert_eq!(
+        out.dropped,
+        BTreeMap::from([(11, DealerFault::Undecodable)])
+    );
 }
 
 #[test]
@@ -86,7 +119,12 @@ fn cancelling_errors_are_caught_by_the_random_coefficients() {
     // Two sharings whose errors cancel in a plain sum. The check weighs each sharing with its own
     // coefficient, fixed after the root, so the combination is still off.
     let w = small::<F2>(b"cancelling");
-    let out = go(&w, &[(6, DealerPlan::Cancelling { a: 0, b: 2 })], &[], Unavailability::CostsYieldOnly);
+    let out = go(
+        &w,
+        &[(6, DealerPlan::Cancelling { a: 0, b: 2 })],
+        &[],
+        Unavailability::CostsYieldOnly,
+    );
     assert_eq!(out.dropped, BTreeMap::from([(6, DealerFault::Undecodable)]));
 }
 
@@ -99,28 +137,79 @@ fn wrong_degree_dealer_is_named_from_public_data() {
 fn bad_share<E: Fe>() {
     // A committed share that is off its polynomial: found by decoding, settled by a key reveal.
     let w = small::<E>(b"off-share");
-    let out = go(&w, &[(7, DealerPlan::OffShare { to: 5, chunk: 0 })], &[], Unavailability::CostsYieldOnly);
+    let out = go(
+        &w,
+        &[(7, DealerPlan::OffShare { to: 5, chunk: 0 })],
+        &[],
+        Unavailability::CostsYieldOnly,
+    );
     assert!(out.escalated && out.named.is_empty());
-    assert_eq!(out.dropped, BTreeMap::from([(7, DealerFault::OffPolynomial { to: 5 })]));
+    assert_eq!(
+        out.dropped,
+        BTreeMap::from([(7, DealerFault::OffPolynomial { to: 5 })])
+    );
     assert_eq!(out.rows.len(), 13);
     // A committed body that is not a payload under the pair key: three ways.
-    for plan in [DealerPlan::GarbageBody { to: 2 }, DealerPlan::WrongKey { to: 2 }, DealerPlan::Malformed { to: 2 }] {
+    for plan in [
+        DealerPlan::GarbageBody { to: 2 },
+        DealerPlan::WrongKey { to: 2 },
+        DealerPlan::Malformed { to: 2 },
+    ] {
         let w = small::<E>(b"bad-body");
         let out = go(&w, &[(9, plan)], &[], Unavailability::CostsYieldOnly);
         assert!(!out.escalated && out.named.is_empty());
-        assert_eq!(out.dropped, BTreeMap::from([(9, DealerFault::BadBody { to: 2 })]));
+        assert_eq!(
+            out.dropped,
+            BTreeMap::from([(9, DealerFault::BadBody { to: 2 })])
+        );
         assert_eq!(out.per_chunk, DEALERS.len() - T_D);
     }
     // A body that does not open under the root and never appears on the chain.
     let w = small::<E>(b"withheld");
-    let out = go(&w, &[(0, DealerPlan::Withhold { to: 8, answer: false })], &[], Unavailability::CostsYieldOnly);
-    assert_eq!(out.dropped, BTreeMap::from([(0, DealerFault::Unavailable { to: 8 })]));
+    let out = go(
+        &w,
+        &[(
+            0,
+            DealerPlan::Withhold {
+                to: 8,
+                answer: false,
+            },
+        )],
+        &[],
+        Unavailability::CostsYieldOnly,
+    );
+    assert_eq!(
+        out.dropped,
+        BTreeMap::from([(0, DealerFault::Unavailable { to: 8 })])
+    );
     assert_eq!((out.t_d, out.per_chunk), (T_D, DEALERS.len() - 1 - T_D));
-    let out = go(&w, &[(0, DealerPlan::Withhold { to: 8, answer: false })], &[], Unavailability::CountsAsCorrupt);
+    let out = go(
+        &w,
+        &[(
+            0,
+            DealerPlan::Withhold {
+                to: 8,
+                answer: false,
+            },
+        )],
+        &[],
+        Unavailability::CountsAsCorrupt,
+    );
     assert_eq!((out.t_d, out.per_chunk), (T_D - 1, DEALERS.len() - T_D));
     // The same, but the committed body is posted when the recipient complains: nothing is dropped
     // and the recipient has its share.
-    let out = go(&w, &[(0, DealerPlan::Withhold { to: 8, answer: true })], &[], Unavailability::CostsYieldOnly);
+    let out = go(
+        &w,
+        &[(
+            0,
+            DealerPlan::Withhold {
+                to: 8,
+                answer: true,
+            },
+        )],
+        &[],
+        Unavailability::CostsYieldOnly,
+    );
     assert!(out.dropped.is_empty() && out.named.is_empty() && out.rows.contains_key(&8));
     assert!(out.traffic.chain_disputes > 0);
 }
@@ -141,7 +230,11 @@ fn lying_recipients<E: Fe>() {
         (10, RecipientPlan::Silent),
     ];
     let out = go(&w, &[], &liars, Unavailability::CostsYieldOnly);
-    assert!(out.dropped.is_empty(), "an honest dealer was dropped: {:?}", out.dropped);
+    assert!(
+        out.dropped.is_empty(),
+        "an honest dealer was dropped: {:?}",
+        out.dropped
+    );
     assert_eq!(
         out.named,
         BTreeMap::from([
@@ -153,7 +246,12 @@ fn lying_recipients<E: Fe>() {
     );
     assert_eq!((out.per_chunk, out.rows.len()), (DEALERS.len() - T_D, 9));
     // A false "missing" complaint is answered from the dealer's leftovers and changes nothing.
-    let out = go(&w, &[], &[(3, RecipientPlan::FalseMissing { dealer: 12 })], Unavailability::CostsYieldOnly);
+    let out = go(
+        &w,
+        &[],
+        &[(3, RecipientPlan::FalseMissing { dealer: 12 })],
+        Unavailability::CostsYieldOnly,
+    );
     assert!(out.dropped.is_empty() && out.named.is_empty() && !out.escalated);
     assert!(out.traffic.chain_disputes > 0);
 }
@@ -171,16 +269,25 @@ fn mixed_deviations_blame_only_the_deviators() {
         let w = small::<F2>(&[b"mixed".as_slice(), &trial.to_le_bytes()].concat());
         let coins: Vec<F> = sample(&[b"mixed-coins", &trial.to_le_bytes()], 64);
         let pick = |k: usize, m: usize| coins[k].0 as usize % m;
-        let bad_recipients: BTreeSet<Vid> = (0..pick(0, w.setup.f + 1)).map(|k| pick(1 + k, 13)).collect();
-        let bad_dealers: BTreeSet<Vid> = (0..pick(8, T_D + 1)).map(|k| DEALERS[pick(9 + k, DEALERS.len())]).collect();
+        let bad_recipients: BTreeSet<Vid> = (0..pick(0, w.setup.f + 1))
+            .map(|k| pick(1 + k, 13))
+            .collect();
+        let bad_dealers: BTreeSet<Vid> = (0..pick(8, T_D + 1))
+            .map(|k| DEALERS[pick(9 + k, DEALERS.len())])
+            .collect();
         let dealer_plans: Vec<(Vid, DealerPlan)> = bad_dealers
             .iter()
             .enumerate()
             .map(|(k, &d)| {
                 let to = pick(16 + k, 13);
                 let plan = match pick(24 + k, 6) {
-                    0 => DealerPlan::WrongDegree { chunk: pick(32 + k, 5) },
-                    1 => DealerPlan::OffShare { to, chunk: pick(32 + k, 5) },
+                    0 => DealerPlan::WrongDegree {
+                        chunk: pick(32 + k, 5),
+                    },
+                    1 => DealerPlan::OffShare {
+                        to,
+                        chunk: pick(32 + k, 5),
+                    },
                     2 => DealerPlan::GarbageBody { to },
                     3 => DealerPlan::WrongKey { to },
                     4 => DealerPlan::Malformed { to },
@@ -204,21 +311,46 @@ fn mixed_deviations_blame_only_the_deviators() {
                 (v, plan)
             })
             .collect();
-        let out = go(&w, &dealer_plans, &recipient_plans, Unavailability::CostsYieldOnly);
-        assert!(out.dropped.keys().all(|d| bad_dealers.contains(d)), "trial {trial}: honest dealer dropped: {:?}", out.dropped);
-        assert!(out.named.keys().all(|v| bad_recipients.contains(v)), "trial {trial}: honest recipient named: {:?}", out.named);
+        let out = go(
+            &w,
+            &dealer_plans,
+            &recipient_plans,
+            Unavailability::CostsYieldOnly,
+        );
+        assert!(
+            out.dropped.keys().all(|d| bad_dealers.contains(d)),
+            "trial {trial}: honest dealer dropped: {:?}",
+            out.dropped
+        );
+        assert!(
+            out.named.keys().all(|v| bad_recipients.contains(v)),
+            "trial {trial}: honest recipient named: {:?}",
+            out.named
+        );
         // A deviating dealer stays only if its deviation touched nobody who remains: its one bad
         // share went to a recipient that was named.
         for (d, plan) in &dealer_plans {
             let touched = match plan {
                 DealerPlan::WrongDegree { .. } | DealerPlan::Cancelling { .. } => None,
-                DealerPlan::OffShare { to, .. } | DealerPlan::GarbageBody { to } | DealerPlan::WrongKey { to } | DealerPlan::Malformed { to } | DealerPlan::Withhold { to, .. } => Some(*to),
+                DealerPlan::OffShare { to, .. }
+                | DealerPlan::GarbageBody { to }
+                | DealerPlan::WrongKey { to }
+                | DealerPlan::Malformed { to }
+                | DealerPlan::Withhold { to, .. } => Some(*to),
                 DealerPlan::Honest => unreachable!(),
             };
-            assert!(out.dropped.contains_key(d) || touched.is_some_and(|to| out.named.contains_key(&to)), "trial {trial}: {plan:?} of dealer {d} went unnoticed");
+            assert!(
+                out.dropped.contains_key(d)
+                    || touched.is_some_and(|to| out.named.contains_key(&to)),
+                "trial {trial}: {plan:?} of dealer {d} went unnoticed"
+            );
         }
         // Every honest recipient holds its rows.
-        assert!((0..13).filter(|v| !bad_recipients.contains(v)).all(|v| out.rows.contains_key(&v)));
+        assert!(
+            (0..13)
+                .filter(|v| !bad_recipients.contains(v))
+                .all(|v| out.rows.contains_key(&v))
+        );
     }
 }
 
@@ -231,11 +363,19 @@ fn only_first_signed_winning_posts_count() {
     let loser = (0..13).find(|v| !winners.contains(v)).unwrap();
     let (dealings, _) = w.deal(&(0..13).collect::<Vec<_>>(), &BTreeMap::new());
     // Losers' posts are not accepted, whatever they deal.
-    assert_eq!(dealings.iter().map(|d| d.dealer).collect::<Vec<_>>(), winners);
+    assert_eq!(
+        dealings.iter().map(|d| d.dealer).collect::<Vec<_>>(),
+        winners
+    );
     let root = dealings[0].root;
     let (a, b) = (winners[0], *winners.last().unwrap());
     let good = w.post(a, root);
-    let ids = |posts: &[crate::dealing::DealPost]| accepted(&w.setup.session, &w.registry, &w.lottery, posts).into_iter().map(|(d, _)| d).collect::<Vec<_>>();
+    let ids = |posts: &[crate::dealing::DealPost]| {
+        accepted(&w.setup.session, &w.registry, &w.lottery, posts)
+            .into_iter()
+            .map(|(d, _)| d)
+            .collect::<Vec<_>>()
+    };
     assert_eq!(ids(std::slice::from_ref(&good)), vec![a]);
     assert_eq!(ids(&[w.post(loser, root)]), Vec::<Vid>::new());
     // A root the one-time key did not sign.
@@ -248,7 +388,12 @@ fn only_first_signed_winning_posts_count() {
     assert_eq!(ids(&[stolen]), Vec::<Vid>::new());
     // The first post of a validator is the one that counts, valid or not.
     let second = w.post(a, dealings[1].root);
-    let got = accepted(&w.setup.session, &w.registry, &w.lottery, &[good.clone(), second.clone(), w.post(b, root)]);
+    let got = accepted(
+        &w.setup.session,
+        &w.registry,
+        &w.lottery,
+        &[good.clone(), second.clone(), w.post(b, root)],
+    );
     assert_eq!(got, vec![(a, 0), (b, 2)]);
     assert_eq!(ids(&[forged, good]), Vec::<Vid>::new());
     // A ticket for another batch index does not win this batch.
@@ -258,7 +403,12 @@ fn only_first_signed_winning_posts_count() {
 
 /// Rank over GF(3329) of the columns `cols` of the extraction matrix.
 fn column_rank(matrix: &[Vec<F>], cols: &[usize]) -> usize {
-    rank(matrix.iter().map(|row| cols.iter().map(|&j| row[j]).collect()).collect())
+    rank(
+        matrix
+            .iter()
+            .map(|row| cols.iter().map(|&j| row[j]).collect())
+            .collect(),
+    )
 }
 
 #[test]
@@ -268,7 +418,11 @@ fn extraction_hides_outputs_from_t_d_dealers_exact_rank() {
     let k = g - t_d;
     let m = extractor(k, g);
     let coins: Vec<F> = sample(&[b"rank-coins"], 4 * g);
-    let mut corrupt_sets: Vec<BTreeSet<usize>> = vec![(0..t_d).collect(), (g - t_d..g).collect(), (0..g).filter(|j| j % 2 == 0).chain([1, 3]).collect()];
+    let mut corrupt_sets: Vec<BTreeSet<usize>> = vec![
+        (0..t_d).collect(),
+        (g - t_d..g).collect(),
+        (0..g).filter(|j| j % 2 == 0).chain([1, 3]).collect(),
+    ];
     for s in 0..3 {
         // A pseudorandom set of t_d dealers.
         let mut order: Vec<usize> = (0..g).collect();
@@ -303,7 +457,12 @@ fn extraction_with_recipient_shares_joint_rank_exhaustive() {
     let (n, f, g, t_d) = (7usize, 2usize, 5usize, 2usize);
     let k = g - t_d;
     let m = extractor(k, g);
-    let subsets = |size: usize, of: usize| -> Vec<Vec<usize>> { (0u32..1 << of).filter(|x| x.count_ones() as usize == size).map(|x| (0..of).filter(|j| x >> j & 1 == 1).collect()).collect() };
+    let subsets = |size: usize, of: usize| -> Vec<Vec<usize>> {
+        (0u32..1 << of)
+            .filter(|x| x.count_ones() as usize == size)
+            .map(|x| (0..of).filter(|j| x >> j & 1 == 1).collect())
+            .collect()
+    };
     for corrupt_dealers in subsets(t_d, g).into_iter().chain(subsets(t_d + 1, g)) {
         let honest: Vec<usize> = (0..g).filter(|j| !corrupt_dealers.contains(j)).collect();
         let vars = honest.len() * (f + 1);
@@ -336,7 +495,11 @@ fn extraction_with_recipient_shares_joint_rank_exhaustive() {
             if corrupt_dealers.len() <= t_d {
                 assert_eq!(joint, base + k, "outputs depend on the view");
             } else {
-                assert_eq!(joint, base + k - 1, "one output combination should be known");
+                assert_eq!(
+                    joint,
+                    base + k - 1,
+                    "one output combination should be known"
+                );
             }
         }
     }
@@ -351,7 +514,11 @@ fn check_values_reveal_nothing_about_dealt_secrets_exact_rank() {
     let (n, f, chunks) = (7usize, 2usize, 3usize);
     let xs: Vec<F> = (1..=n).map(F::point).collect();
     let gammas: Vec<F> = sample(&[b"rank-gamma"], chunks);
-    let powers = |x: F| -> Vec<F> { (0..=f).scan(F(1), |p, _| Some(std::mem::replace(p, *p * x))).collect() };
+    let powers = |x: F| -> Vec<F> {
+        (0..=f)
+            .scan(F(1), |p, _| Some(std::mem::replace(p, *p * x)))
+            .collect()
+    };
     for with_blind in [true, false] {
         let polys = chunks + usize::from(with_blind);
         let vars = polys * (f + 1);
@@ -435,8 +602,18 @@ fn degree_2f_zero_blind_from_degree_f_rows_exact_rank() {
         assert_eq!(gain(&[1, f], &corrupt), 2);
     }
     // And o has degree at most 2f with o(0) = 0.
-    let polys: Vec<Vec<F>> = sample::<F>(&[b"zero-blind"], f * (f + 1)).chunks(f + 1).map(|c| c.to_vec()).collect();
-    let o: Vec<F> = xs.iter().map(|&x| (0..f).fold(F(0), |acc, j| acc + (0..=j).fold(F(1), |p, _| p * x) * eval(&polys[j], x))).collect();
+    let polys: Vec<Vec<F>> = sample::<F>(&[b"zero-blind"], f * (f + 1))
+        .chunks(f + 1)
+        .map(|c| c.to_vec())
+        .collect();
+    let o: Vec<F> = xs
+        .iter()
+        .map(|&x| {
+            (0..f).fold(F(0), |acc, j| {
+                acc + (0..=j).fold(F(1), |p, _| p * x) * eval(&polys[j], x)
+            })
+        })
+        .collect();
     let code = Code::new(xs.clone(), 2 * f).unwrap();
     assert!(code.is_codeword(&o));
     assert_eq!(code.at_zero(&o), F(0));
@@ -458,7 +635,16 @@ fn control<E: Fe>(n: usize, chunks: usize) -> (f64, f64, usize) {
     let dealers: Vec<Vid> = (0..400).map(|k| k * n / 400).collect();
     let (dealings, post_bytes) = w.deal(&dealers, &BTreeMap::new());
     assert_eq!(dealings.len(), 400);
-    let out = run(&w.setup, &dealings, post_bytes, &BTreeMap::new(), &w.coin(&dealings), 202, Unavailability::CostsYieldOnly).unwrap();
+    let out = run(
+        &w.setup,
+        &dealings,
+        post_bytes,
+        &BTreeMap::new(),
+        &w.coin(&dealings),
+        202,
+        Unavailability::CostsYieldOnly,
+    )
+    .unwrap();
     assert!(out.dropped.is_empty() && out.named.is_empty() && !out.escalated);
     assert_eq!(out.per_chunk, 198);
     assert_rows_consistent(&w, &out);
@@ -474,7 +660,11 @@ fn control<E: Fe>(n: usize, chunks: usize) -> (f64, f64, usize) {
         per(out.traffic.chain_dealers),
         per(out.traffic.chain_checks),
     );
-    (per(out.traffic.honest_total()), per(out.traffic.p2p_payload), out.traffic.p2p - out.traffic.p2p_payload)
+    (
+        per(out.traffic.honest_total()),
+        per(out.traffic.p2p_payload),
+        out.traffic.p2p - out.traffic.p2p_payload,
+    )
 }
 
 #[test]
@@ -492,7 +682,9 @@ fn real_size_bytes_per_validator_do_not_rise_with_n() {
     assert!(total_4k <= total_2k + level + 1e-9 && total_4k >= total_2k);
     // Crossing 3,328 validators costs the step from GF(3329) to GF(3329^2): at most twice.
     assert!(payload_2k > payload_2k_f && payload_2k < 2.0 * payload_2k_f);
-    println!("n=2000: GF(3329) {total_2k_f:.3} B, GF(3329^2) {total_2k:.3} B; n=4000: GF(3329^2) {total_4k:.3} B; one Merkle level = {level:.3} B at {chunks} chunks");
+    println!(
+        "n=2000: GF(3329) {total_2k_f:.3} B, GF(3329^2) {total_2k:.3} B; n=4000: GF(3329^2) {total_4k:.3} B; one Merkle level = {level:.3} B at {chunks} chunks"
+    );
 }
 
 fn real_size_faults<E: Fe>(n: usize) {
@@ -500,23 +692,60 @@ fn real_size_faults<E: Fe>(n: usize) {
     let winners = w.winners();
     let f = w.setup.f as u64;
     let t_d = t_d_private(f, 400.0 / n as f64, 40.0);
-    println!("n={n} {}: {} winners of an expected 400; t_D = {t_d}", E::NAME, winners.len());
+    println!(
+        "n={n} {}: {} winners of an expected 400; t_D = {t_d}",
+        E::NAME,
+        winners.len()
+    );
     assert!(winners.len() > t_d + 8);
     let honest_recipient = |k: usize| (0..n).filter(|v| !winners.contains(v)).nth(k).unwrap();
-    let (r1, r2, r3) = (honest_recipient(10), honest_recipient(500), honest_recipient(900));
+    let (r1, r2, r3) = (
+        honest_recipient(10),
+        honest_recipient(500),
+        honest_recipient(900),
+    );
     let dealer_plans = BTreeMap::from([
         (winners[3], DealerPlan::WrongDegree { chunk: 5 }),
         (winners[40], DealerPlan::OffShare { to: r1, chunk: 2 }),
         (winners[77], DealerPlan::GarbageBody { to: r2 }),
-        (winners[150], DealerPlan::Withhold { to: r3, answer: false }),
+        (
+            winners[150],
+            DealerPlan::Withhold {
+                to: r3,
+                answer: false,
+            },
+        ),
     ]);
     let liar = honest_recipient(1200);
-    let recipient_plans = BTreeMap::from([(liar, RecipientPlan::LieInCheck { about: winners[9] }), (honest_recipient(1201), RecipientPlan::FalseBadBody { dealer: winners[10] })]);
+    let recipient_plans = BTreeMap::from([
+        (liar, RecipientPlan::LieInCheck { about: winners[9] }),
+        (
+            honest_recipient(1201),
+            RecipientPlan::FalseBadBody {
+                dealer: winners[10],
+            },
+        ),
+    ]);
     let (dealings, post_bytes) = w.deal(&winners, &dealer_plans);
     assert_eq!(dealings.len(), winners.len());
     let start = std::time::Instant::now();
-    let out = run(&w.setup, &dealings, post_bytes, &recipient_plans, &w.coin(&dealings), t_d, Unavailability::CostsYieldOnly).unwrap();
-    println!("  checks and extraction: {:.1} s; escalated: {}; dropped: {:?}; named: {:?}", start.elapsed().as_secs_f64(), out.escalated, out.dropped, out.named);
+    let out = run(
+        &w.setup,
+        &dealings,
+        post_bytes,
+        &recipient_plans,
+        &w.coin(&dealings),
+        t_d,
+        Unavailability::CostsYieldOnly,
+    )
+    .unwrap();
+    println!(
+        "  checks and extraction: {:.1} s; escalated: {}; dropped: {:?}; named: {:?}",
+        start.elapsed().as_secs_f64(),
+        out.escalated,
+        out.dropped,
+        out.named
+    );
     assert_eq!(
         out.dropped,
         BTreeMap::from([
@@ -526,7 +755,18 @@ fn real_size_faults<E: Fe>(n: usize) {
             (winners[150], DealerFault::Unavailable { to: r3 }),
         ])
     );
-    assert_eq!(out.named, BTreeMap::from([(liar, RecipientFault::LiedInCheck { dealer: winners[9] }), (honest_recipient(1201), RecipientFault::FalseComplaint { dealer: winners[10] })]));
+    assert_eq!(
+        out.named,
+        BTreeMap::from([
+            (liar, RecipientFault::LiedInCheck { dealer: winners[9] }),
+            (
+                honest_recipient(1201),
+                RecipientFault::FalseComplaint {
+                    dealer: winners[10]
+                }
+            )
+        ])
+    );
     // Three proven faults leave the bound; the unavailable dealing costs one output per chunk.
     assert_eq!((out.t_d, out.per_chunk), (t_d - 3, winners.len() - t_d - 1));
     assert_eq!(out.rows.len(), n - 2);
@@ -561,8 +801,22 @@ fn too_few_check_values_stop_the_batch_and_name_the_silent() {
     let silent: Vec<(Vid, RecipientPlan)> = (0..8).map(|v| (v, RecipientPlan::Silent)).collect();
     let (dealings, post_bytes) = w.deal(&DEALERS, &BTreeMap::new());
     let plans: BTreeMap<Vid, RecipientPlan> = silent.iter().cloned().collect();
-    let stopped = run(&w.setup, &dealings, post_bytes, &plans, &w.coin(&dealings), T_D, Unavailability::CountsAsCorrupt).err();
-    assert_eq!(stopped, Some(Stopped::TooFewChecks { named: (0..8).map(|v| (v, RecipientFault::Silent)).collect() }));
+    let stopped = run(
+        &w.setup,
+        &dealings,
+        post_bytes,
+        &plans,
+        &w.coin(&dealings),
+        T_D,
+        Unavailability::CountsAsCorrupt,
+    )
+    .err();
+    assert_eq!(
+        stopped,
+        Some(Stopped::TooFewChecks {
+            named: (0..8).map(|v| (v, RecipientFault::Silent)).collect()
+        })
+    );
     // One silent recipient fewer leaves f + 2 values: one more than a polynomial is free to meet.
     let out = go(&w, &[], &silent[..7], Unavailability::CountsAsCorrupt);
     assert_eq!(out.named.len(), 7);
@@ -579,8 +833,20 @@ fn a_body_that_is_not_under_the_dealers_root_is_the_dealers_fault_at_a_reveal() 
     let dealer = dealings[1].dealer;
     dealings[1].root[0] ^= 1;
     let plans = BTreeMap::from([(8, RecipientPlan::FalseBadBody { dealer })]);
-    let out = run(&w.setup, &dealings, post_bytes, &plans, &w.coin(&dealings), T_D, Unavailability::CountsAsCorrupt).unwrap();
-    assert_eq!(out.dropped, BTreeMap::from([(dealer, DealerFault::BadBody { to: 8 })]));
+    let out = run(
+        &w.setup,
+        &dealings,
+        post_bytes,
+        &plans,
+        &w.coin(&dealings),
+        T_D,
+        Unavailability::CountsAsCorrupt,
+    )
+    .unwrap();
+    assert_eq!(
+        out.dropped,
+        BTreeMap::from([(dealer, DealerFault::BadBody { to: 8 })])
+    );
     assert!(out.named.is_empty());
     assert_rows_consistent(&w, &out);
 }
