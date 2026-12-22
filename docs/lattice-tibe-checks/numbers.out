@@ -1,0 +1,50 @@
+== parameter sets (crates/pqtr-c1/src/params.rs)
+P-R4096: n = 100, f = 33, committee 2f + 1 = 67, echo quorum n - f = 67, n - 2f = 34
+  d = 4096; q = 2^61 - 139263; q mod 2d = 1; beta = 2^49; M = 2048
+  Q = 2^36; sigma_s = 6.32; sigma_p = 2^37.05; sigma_p' = 2^32.66; sigma_r = 1
+  bits dropped: 33, 5, 56; slack covered 12.6; m_h = 34
+  one ring element 31,232 B; three mask shares 93,696 B; master public key 64 + 31,232 = 31,296 B
+  ciphertext, key part: u0 31,232 + u1 14,336 + u2 28,672 + v 160 = 74,400 B
+  budget at one assignment per second: 2,178 years
+P-R4096-N2000: n = 2000, f = 666, committee 2f + 1 = 1333, echo quorum n - f = 1334, n - 2f = 668
+  d = 4096; q = 2^62 - 65535; q mod 2d = 1; beta = 2^50; M = 2048
+  Q = 2^30; sigma_s = 6.32; sigma_p = 2^34.21; sigma_p' = 2^33.16; sigma_r = 1
+  bits dropped: 33, 2, 57; slack covered 12.6; m_h = 667
+  one ring element 31,744 B; three mask shares 95,232 B; master public key 64 + 31,744 = 31,808 B
+  ciphertext, key part: u0 31,744 + u1 14,848 + u2 30,720 + v 160 = 77,472 B
+  budget at one assignment per second: 34 years
+== counts
+P-R4096: log2 C(n-1, f+2) = 89.2; t1 (pool, L = 13,056) = 6; t1 (key generation, L = 8,576) = 6
+  two sets of 2f + 1 = 67 among 100 share at least 34 (f = 33); two sets of n - f = 67 share at least 34 = n - 2f
+P-R4096-N2000: log2 C(n-1, f+2) = 1831.6; t1 (pool, L = 13,056) = 42; t1 (key generation, L = 8,576) = 42
+  two sets of 2f + 1 = 1333 among 2000 share at least 666 (f = 666); two sets of n - f = 1334 share at least 668 = n - 2f
+replicated sharing at n = 100: C(99, 33) = 2^87.4 keys per validator
+sets of f + 2 accepting four projected combinations at n = 2000: 2^(1831.6 - 8 * 62) = 2^1336
+== sizes at n = 100 (bench-n100.out)
+master public key 31,296 B; ciphertext, key part 74,400 B (both equal to the formulas above)
+signed messages: syndrome share 34,691 B, echo 3,427 B, key share 65,923 B; sent after the decision 104,041 B
+signature 3,309 B
+posted key 48,643 B; transaction that records it 48,717 B; decision certificate 222,015 B
+key generation: header 8,928 B, ciphertext 66,008 B, received per validator 100 x (8,928 + 66,008) = 7,493,600 B = 7.15 MiB
+pool: header 12,863 B, ciphertext 100,168 B, received per validator 67 x (12,863 + 100,168) = 7,573,077 B = 7.22 MiB; sent per committee member 9.57 MiB
+extraction: syndrome and key shares received per validator 9.6 MiB; echoes received 100 x 3,427 B = 0.33 MiB (2000 x 3,427 B = 6.54 MiB)
+== times of the run at n = 100, shared machine (bench-n100.out)
+key generation, all validators 6.5 s; one pool, all validators 7.5 s
+certify w 8.3 ms (71 shares, 4 wrong); combine 20.6 ms
+check of a recorded key 0.70 ms; encrypt 2.40 ms; decrypt 3.22 ms; evidence 49.3 ms
+ML-DSA-65 sign 0.49 ms, verify 0.119 ms
+== times on one reserved core (prof-pool.out)
+n = 100, pool of 67 dealings, one core: 0.172, 0.172 s; per dealing 2.55 ms; three cores, elapsed: 0.062 s
+  of which header digest and signature 0.13 ms per dealing
+  one dealing, dealer: 0.121 s
+n = 2000, 96 dealings of one pool, one core: 3.76 ms per dealing, of which header digest and signature 0.63 ms; 1333 x 3.76 ms = 5.0 s; one dealing, dealer: 1.82 s
+== sizes by formula (docs/c1/v2/small-dealing-proof/bounds.out, the lines of the proof as built)
+pool, n = 100: header 12,863 B, ciphertext 100,168 B, received per validator 7.22 MiB, sent per dealer 9.57 MiB; with 384 polynomials per block: header 202,574 B, received 19.36 MiB; header ratio 15.7
+pool, n = 2000: header 267,791 B, ciphertext 102,336 B, received per validator 470.52 MiB, sent per dealer 195.45 MiB; with 384 polynomials per block: header 3,973,454 B, received 5.06 GiB; header ratio 14.8
+key generation, n = 2000: header 244,169 B, ciphertext 67,616 B, received per validator 594.68 MiB, sent per dealer 129.20 MiB; with 384 polynomials per block: header 1,988,430 B, received 3.83 GiB; header ratio 8.1
+n = 2000: 1333 x (267,791 + 102,336) = 493,379,291 B = 470.5 MiB
+n = 2000: masked combinations 42 x 667 elements of 62 bits = 217 kB of a header of 268 kB; 1333 x that = 276.0 MiB
+n = 2000 (formulas above): master public key 31,808 B; ciphertext, key part 77,472 B
+== statistical terms (docs/c1/v2/scripts/bound_terms.out)
+P-R4096: total 2^-83.73 (2^-83.7); honest proofs 2^43.07 (2^43) at 2^-126.83 (2^-126.8) each: 2^-83.76
+P-R4096-N2000: total 2^-85.44 (2^-85.4); honest proofs 2^41.38 (2^41) at 2^-126.83 (2^-126.8) each: 2^-85.45

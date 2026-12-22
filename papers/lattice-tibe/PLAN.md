@@ -70,7 +70,7 @@ structural propositions with proofs; one table of status. Appendix B, *Parameter
 two parameter sets and what fixes them, hardness estimates, decryption failure and the mean of the rounding, sizes
 of every object, times, the variants that were tried, and the comparison with releases that are not identity-based.
 
-**Where everything in the old draft goes.** The old draft is `../main.tex` (17 pages), written before the echo,
+**Where everything in the old draft goes.** The old draft is `old/main-2026-12-22.tex` (17 pages), written before the echo,
 the dealing proof with masked combinations and the chain rules.
 
 | Old draft | Goes to |

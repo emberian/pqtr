@@ -875,19 +875,110 @@
    ]
   },
   "not_references": {},
-  "superseded_sections": [],
+  "superseded_sections": [
+   "Notes on the old draft \\(superseded\\)"
+  ],
   "exclude": {
    "ethresear-.*\\.txt$": "third-party text",
-   "^papers/": "another paper of the series"
+   "^papers/(?!lattice-tibe/)": "another paper of the series"
   },
   "sessions": [
    "C1_Release"
   ],
   "crates": [
-   "crates/pqtr-c1"
+   "crates/pqtr-c1",
+   "crates/pqtr-arith",
+   "crates/pqtr-core",
+   "crates/pqtr-bench",
+   "crates/pqtr-conformance"
   ],
-  "files": {},
-  "reproduce": []
+  "files": {
+   "pqtr:docs/lattice-tibe-checks/numbers.py": "prints the numbers of the text from the constants of the implementation and the saved measurements",
+   "pqtr:docs/lattice-tibe-checks/numbers.out": "its output",
+   "pqtr:docs/lattice-tibe-checks/bench-n100.out": "one run of the whole protocol at n = 100: sizes and times",
+   "pqtr:docs/lattice-tibe-checks/prof-pool.out": "dealing and checking a pool on reserved cores, n = 100 and n = 2000",
+   "pqtr:papers/lattice-tibe/NOTES.md": "which theorem, document or output each statement of the paper was checked against",
+   "pqtr:papers/lattice-tibe/OUTLINE-NOTES.md": "evidence list and what is pending",
+   "pqtr:papers/lattice-tibe/PLAN.md": "the plan of the paper",
+   "pqtr:papers/lattice-tibe/TERMS.md": "vocabulary",
+   "pqtr:papers/lattice-tibe/RELATED-WORK-NOTES.md": "literature notes",
+   "pqtr:papers/lattice-tibe/old/main-2026-12-22.tex": "the draft that this paper replaces"
+  },
+  "reproduce": [
+   {
+    "id": "numbers",
+    "shows": "sizes, times, counts and parameters of the text, from params.rs and the saved measurements",
+    "cwd": "code/docs/lattice-tibe-checks",
+    "cmd": "python3 -I numbers.py",
+    "saved": "numbers.out"
+   },
+   {
+    "id": "bound-terms",
+    "shows": "Table 3: the statistical terms of the secrecy bound at both parameter sets",
+    "cwd": "code/docs/c1/v2/scripts",
+    "cmd": "python3 bound_terms.py",
+    "saved": "bound_terms.out"
+   },
+   {
+    "id": "samplers",
+    "shows": "the distance of the implemented Gaussian samplers from exact ones",
+    "cwd": "code/docs/c1/v2/scripts",
+    "cmd": "python3 -I gauss_tables.py",
+    "saved": "gauss_tables.out"
+   },
+   {
+    "id": "detection",
+    "shows": "the constants of the detection lemma: slack 11.05 and 12.46, the bound on the challenge matrix",
+    "cwd": "code",
+    "cmd": "python3 -I docs/c1/v2/scripts/detection.py",
+    "saved": "docs/c1/v2/scripts/detection.out"
+   },
+   {
+    "id": "decryption-failure",
+    "shows": "the bound on decryption failure for both parameter sets",
+    "cwd": "code/docs/c1/v2/scripts",
+    "cmd": "python3 -I decfail.py --check-params ../../../../crates/pqtr-c1/src/params.rs",
+    "saved": "out/decfail.txt"
+   },
+   {
+    "id": "dealing-sizes",
+    "shows": "sizes of a dealing by the implementation's formulas, n = 100 to 2000, with and without masked combinations; the counts of subsets",
+    "cwd": "code",
+    "cmd": "python3 -I docs/c1/v2/small-dealing-proof/bounds.py",
+    "saved": "docs/c1/v2/small-dealing-proof/bounds.out"
+   },
+   {
+    "id": "rules",
+    "shows": "the three attacks with the rule switched off and with it on; the conditions of the theorem at the code's constants; the size formulas against real messages",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-c1 --lib -- c1v2_prep_pool_needs_an_honest_qualified_dealer c1v2_shares_on_two_polynomials c1v2_release_budget_is_enforced c1v2_theorem_conditions_hold_at_the_profiles c1v2_dealproof_sizes_match_bounds_py c1v2_dealing_message_sizes_at_n100_match_bounds_py",
+    "by_name": "tests without a saved output; run by name on a build host"
+   },
+   {
+    "id": "bench-n100",
+    "shows": "the run of the whole protocol at n = 100 behind Tables 2, 7 and 8",
+    "cwd": "code",
+    "cmd": "cargo run --release -p pqtr-c1 --example c1v2_bench -- --n 100 --f 33 --params r4096 --threads 8",
+    "saved": "docs/lattice-tibe-checks/bench-n100.out",
+    "by_name": "a measurement: its times depend on the machine; the byte counts must come out the same"
+   },
+   {
+    "id": "prof-pool",
+    "shows": "dealing and checking a pool, per dealing, behind Tables 2 and 8",
+    "cwd": "code",
+    "cmd": "cargo run --profile bench -p pqtr-bench --bin pqtr-prof -- c1-prep-pool --n 100 --threads 1,3 --gen-threads 3",
+    "saved": "docs/lattice-tibe-checks/prof-pool.out",
+    "by_name": "a time measurement on reserved cores; the saved file lists the five commands"
+   },
+   {
+    "id": "estimates",
+    "shows": "Table 5: the lattice-estimator runs",
+    "cwd": "code/docs/c1/scripts/rerun",
+    "cmd": "sage -python est.py",
+    "saved": "out/c1v2_ek_sigma0.jsonl",
+    "by_name": "needs SageMath and the lattice estimator; the saved outputs are the .jsonl files named in the notes"
+   }
+  ]
  },
  "tske": {
   "title": "Slot Keys That 2f Validators Cannot Read",

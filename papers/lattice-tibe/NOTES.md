@@ -1,9 +1,10 @@
-# Notes for the rewrite of "One Master Key for Every Future Block"
+# Notes for "One Master Key for Every Future Block"
 
-Working notes, not part of the paper. "Old draft" is the text of 22 December written before the echo, the dealing
+Working notes, not part of the paper. "Old draft" is `old/main-2026-12-22.tex`, the text of 22 December written before the echo, the dealing
 proof with masked combinations and the pool assignment by the chain (17 pages). The paper is `main.tex` with
 `appendix.tex`. Sources, in this repository: `docs/c1/v2/` (`theorem.md`, `spec.md`, `params.md` section 7,
-`small-dealing-proof.md` with its `REFEREE.md`, `REFEREE.md`, `consistency-liveness.md`),
+`small-dealing-proof.md`, `consistency-liveness.md`, and the two referee reports
+`docs/c1/v2/REFEREE.md` and `docs/c1/v2/small-dealing-proof/REFEREE.md`),
 `docs/reports/pqtr-c1-v2.md`, `crates/pqtr-c1`. In the workshop repository: the Isabelle session `C1_Release`
 (`docs/papers/consensus-release/isabelle/c1/`, with `lattice/`) and the reports `report-isa-c1.md`,
 `report-isa-c1-2.md`, `report-isa-c1-3.md` of the CryptHOL lane. Numbers: `docs/lattice-tibe-checks/` (see
@@ -22,8 +23,8 @@ Read as statements in the theory files for this rewrite (not rebuilt):
 | Result 7 (ii), identities | `star_relation`, `two_openings_kernel` (`C1_Algebra`) |
 
 Read in the documents for this rewrite: `theorem.md` in full (game, lemmas, bound, proof, order of key generation,
-status table); `spec.md` in full; `params.md` section 7; `REFEREE.md` sections 0, 7 to 10; `small-dealing-proof.md`
-sections 0, 2.4 to 2.7 and 10; its `REFEREE.md` sections 0 to 2, 7 to 10; `consistency-liveness.md` sections 0,
+status table); `spec.md` in full; `params.md` section 7; `docs/c1/v2/REFEREE.md` sections 0, 7 to 10; `small-dealing-proof.md`
+sections 0, 2.4 to 2.7 and 10; `docs/c1/v2/small-dealing-proof/REFEREE.md` sections 0 to 2, 7 to 10; `consistency-liveness.md` sections 0,
 1.4, 1.5, 1.7 and 2.4 to 2.10; the report, sections 0, 4 and 7 to 13; the crate's README; `params.rs` constants.
 
 Taken from those documents and not re-derived: every lemma of `theorem.md` section 2 and the proofs of Theorems
@@ -62,7 +63,7 @@ Proposition A.11 follows `theorem.md` section 8, which no referee read.
 
 ## 3. True, in the old draft, and not in the paper
 
-Each is in the old draft (`old/main-2026-12-22.tex` after promotion) at the place given.
+Each is in the old draft at the place given.
 
 - **Sizes and estimates of the variants** (old section 8, Table 5): the nonce-matrix variant's 50.5 MiB, 18.2 MiB,
   34.5 kB and 70.3 kB were measured with the earlier dealing proof and are not current; the silent-setup
@@ -103,3 +104,13 @@ with the earlier proof), `docs/c1/v2/scripts/bound_terms.out` (Table 3), `detect
   it changes if the theory is restated for assignment by the chain.
 - "109 single-line mutations": the list at the crate's current commit.
 - The tests of the assignment rules "run seven validators at ring degree 256".
+
+## 6. References
+
+Checked for this paper against a local copy (first two pages: every title word and every author's surname): the
+21 entries with an ePrint number, in the ePrint mirror. Opened in the paper library: Buchman, Kwon and Milosevic;
+Albrecht, Player and Scott; the Anthropic manuscript; the CIRG statement (its sentence on 2^1000 operations);
+Herold's post (its sentence on threshold IBE), in the workshop repository. Quoted figures checked at the source:
+16.02 MB for three parties in Garg et al. (ePrint 2026/1300). No local copy, taken from the companion paper's
+bibliography: Basin, Lochbihler and Sefidgar (CryptHOL); Shamir; FIPS 204. Entries are cited as ePrints; venues
+are not given. `refs.bib` keeps the entries that only the old draft cites.

@@ -1,4 +1,86 @@
-# Lattice threshold IBE paper (C1): claims, evidence, pending
+# Lattice threshold IBE paper: claims, evidence, pending
+
+"One Master Key for Every Future Block", `main.tex` with `appendix.tex`, v0.1.0. A working note, not part of the
+paper. The paper is the rewrite of 22 December (plan `PLAN.md`, old against new `COMPARE.md`, vocabulary
+`TERMS.md`); `NOTES.md` maps each statement of the paper to the theorem, document or output it was checked
+against. The old draft is `old/main-2026-12-22.tex`, and everything below the heading "Notes on the old draft
+(superseded)" is the record of that draft and of the passes that changed the scheme under it.
+
+## Revision 2 (22 December 2026: the paper is the rewrite; finished for deposit)
+
+### Evidence
+
+Paths are in this repository unless a line says otherwise.
+
+- Proofs on paper: `docs/c1/v2/theorem.md` (game, lemmas, the secrecy theorem and its proof, robustness, the
+  one-message barrier, the table of status), `docs/c1/v2/small-dealing-proof.md` (Theorem A; section 10 is the
+  proof as built), `docs/c1/v2/consistency-liveness.md` (Theorems K1 and R, the two schedules, the assignment
+  rules), `docs/c1/v2/spec.md`, `docs/c1/v2/params.md` (section 7), `docs/c1/v2/IMPLEMENTATION_NOTES.md`.
+- Referee reports: `docs/c1/v2/REFEREE.md`, `docs/c1/v2/small-dealing-proof/REFEREE.md`.
+- Implementation report: `docs/reports/pqtr-c1-v2.md` (tests, mutation runs, earlier measurements).
+  Conformance of model definitions and code: `docs/CONFORMANCE.md`.
+- Numbers of the text: `docs/lattice-tibe-checks/numbers.py` with `docs/lattice-tibe-checks/numbers.out`, and
+  the measurements it reads, `docs/lattice-tibe-checks/bench-n100.out` and `docs/lattice-tibe-checks/prof-pool.out`.
+- Sizes by formula: `docs/c1/v2/small-dealing-proof/bounds.py`, `docs/c1/v2/small-dealing-proof/bounds.out`;
+  the toy model of the dealing proof, `docs/c1/v2/small-dealing-proof/model.py`, `docs/c1/v2/small-dealing-proof/model.out`.
+- Terms of the bound (Table 3): `docs/c1/v2/scripts/bound_terms.py`, `docs/c1/v2/scripts/bound_terms.out`;
+  samplers `docs/c1/v2/scripts/gauss_tables.py`, `docs/c1/v2/scripts/gauss_tables.out`.
+- Slack of the dealing proof: `docs/c1/v2/scripts/detection.py`, `docs/c1/v2/scripts/detection.out`.
+- Decryption failure: `docs/c1/v2/scripts/decfail.py`, `docs/c1/v2/scripts/out/decfail.txt`.
+- Trapdoor candidates within 1.24 sqrt(q): `docs/c1/v2/scripts/ntru_gs.py`, `docs/c1/v2/scripts/out/ntru_gs_solvable_400.txt`,
+  `docs/c1/v2/scripts/out/ntru_gs_replay_200.txt`.
+- Hardness estimates (Table 5): `docs/c1/scripts/ESTIMATES.md` section 10, `docs/c1/scripts/rerun/est.py`, and the
+  estimator outputs `docs/c1/scripts/rerun/out/c1v2_ek_sigma0.jsonl`, `docs/c1/scripts/rerun/out/v2_ct_full.jsonl`,
+  `docs/c1/scripts/rerun/out/c1v2_msis_bz.jsonl`, `docs/c1/scripts/rerun/out/c1v2_n2000_ek_sigma0.jsonl`,
+  `docs/c1/scripts/rerun/out/c1v2_n2000_ct_full.jsonl`, `docs/c1/scripts/rerun/out/ntru.jsonl`,
+  `docs/c1/scripts/rerun/out/v2_r2048.jsonl`. They need SageMath and the lattice estimator to run again.
+- Variants (Appendix B.6): `research/c1-nonce-matrix/REPORT.md` with `research/c1-nonce-matrix/out/forks.out`;
+  `research/tprf-ibe/REPORT.md` with `research/tprf-ibe/out/tprf_literal.out`; `research/silent-tibe/REPORT.md`;
+  `research/ef-beyond/REPORT.md`.
+- Machine-checked: session `C1_Release` of the workshop repository, `docs/papers/consensus-release/isabelle/c1/`
+  with `lattice/`, as committed there; the reports `report-isa-c1.md`, `report-isa-c1-2.md` and
+  `report-isa-c1-3.md` of the CryptHOL lane. Every theorem name in the paper was resolved against that tree and its
+  statement read (`NOTES.md`, section 1).
+
+### What this pass established
+
+- Sizes at n = 100 and all times were measured again on the scheme as built (`docs/lattice-tibe-checks/`): the
+  n = 100 run once, in a build slot of a shared machine; the dealing rows on reserved cores. The pool check agrees
+  with the report's figures (0.172 s; 3.76 against 3.85 ms per dealing at n = 2000, here on 96 dealings).
+- The posted key is 48,643 bytes and its transaction 48,717; signed messages carry a 4-byte signer index.
+- Every cited ePrint entry was checked against the mirror (`NOTES.md`, section 6).
+
+### Pending before deposit (the one list; every item still open, once)
+
+1. **No second reader.** Nobody who did not write them has read `docs/c1/v2/theorem.md` against the paper, the
+   Isabelle statements against the paper's wording, Propositions A.10 and A.11, or `v3s.rs` against section 10 of
+   `docs/c1/v2/small-dealing-proof.md`. The one-message barrier (`theorem.md` section 8) was not refereed.
+2. **The pool map in `C1_Pool`** is an injective function of the height; pools assigned by the chain are covered
+   on paper only. The machine-checked parts are not composed.
+3. **Measurements not made**: a run of the whole protocol at n = 2000; the check of a whole pool of 1333 dealings
+   at the current commit (96 measured here; 5.12 s for the whole pool in `docs/reports/pqtr-c1-v2.md` section 12);
+   extraction at n = 2000; extraction at n = 100 on reserved cores.
+4. **The master key is not replaced** when the budget is spent; not specified, not built.
+5. **Chain parameters** (blocks per round, pools kept ready, sessions per block, blocks before a second pool,
+   the retransmission interval) are not derived from measured delays; the assignment rules are tested at seven
+   validators and ring degree 256; the echo record is kept in memory and handed to the deployment; the carriage
+   on vote extensions was not analysed with a second pool.
+6. **Hardness**: NTRU is estimated for Gaussian keys, not for the generator's output; no quantum cost model.
+7. **A second valid key** for at most f corruptions is excluded by assumption only; the key that fails to decrypt
+   under the earlier validity check was built on a degree-256 model, not on the Rust code.
+8. **Bibliography**: venues are not given; the Anthropic manuscript and the CIRG statement have no identifier; no
+   local copy of the CryptHOL article, Shamir's paper and FIPS 204. ePrint 2026/3449 (three-party threshold Falcon
+   with distributed key generation, by its title) is not in the mirror and was not read: if it generates a
+   trapdoor of the Gentry-Peikert-Vaikuntanathan type without a dealer, the novelty paragraph needs a clause.
+9. **Literature not searched**: secret sharing, for the statement that exact shares are affine; distributed key
+   generation, for the size of the qualified set. Not cited: the threshold signatures of ePrint 2026/793,
+   2025/1789, 2026/419 and 2022/634 that `RELATED-WORK-NOTES.md` lists.
+10. **The archive** must be assembled against a build record of the committed theories; the record used for the
+    dry run of this pass is named in `DEPOSIT.md`.
+11. **Subtitle.** Title and subtitle are those of the old draft, whose notes say the author had not seen them.
+12. **Not reviewed for constant time.**
+
+## Notes on the old draft (superseded)
 
 Draft v0.1.0 of "One Master Key for Every Future Block" (`main.tex`, `refs.bib`, `main.pdf`, 17 pages), 22 December 2026.
 A working note, not part of the paper.
@@ -13,7 +95,7 @@ In the dregg-winter-workshop repository, under `docs/papers/consensus-release/`:
 Tags. **RAN-ME** I ran it for this draft. **READ-ME** I read the source for this draft. **RAN-LANE** a lane's report says it ran it;
 I did not rerun it. **READ-LANE** a lane read it; I did not. **ARITH** my arithmetic. **INFERRED-LANE** a lane's reasoning that nobody checked.
 
-## 1. What I checked myself
+### 1. What I checked myself
 
 1. **The Isabelle session builds, after three proof repairs that I made.** RAN-ME locally, Isabelle2026, in private copies with
    private session names (`LT_Base`, `LT_C1`, `LT_C1_Core`, `LT_C1v`).
@@ -41,7 +123,7 @@ I did not rerun it. **READ-LANE** a lane read it; I did not. **ARITH** my arithm
 5. **Two proofs written for this draft** (paper-proofs, mine): Proposition 9 (exact shares are affine) and the write-up of
    Proposition 10. See §3.
 
-## 2. Machine-checked and paper-proved, as the paper states them
+### 2. Machine-checked and paper-proved, as the paper states them
 
 Machine-checked (session builds, item 1):
 - `C1_Algebra`: `decomp_recompose`, `decomp1_bound`, `decomp0_bound`, `decomp0_tie`; `key_relation`; `first_block_recovered`;
@@ -63,15 +145,15 @@ transcript); Theorem 8 (release and attribution); the decoder's `m q^-3` bound; 
 Cited and not formalized: Hint-RLWE ≤ RLWE, smoothing, convolution, preimage sampling, V3S soundness and leakage.
 Not proved at all: ciphertext consistency (FO check); any liveness property.
 
-## 3. Claims and evidence
+### 3. Claims and evidence
 
-### Abstract, §1
+#### Abstract, §1
 - Sizes and the 19.4 MiB / 5.1 GiB figures: `REP` §4.1 (RAN-LANE, at `bd3400f`), `V2/IMPLEMENTATION_NOTES.md` §4.
 - "any f+1 validators hold the trapdoor": `V2/spec.md` §1; test `c1v2_f_plus_1_long_term_shares_are_the_trapdoor` (RAN-LANE).
 - Herold's requirements: `L1/ethresear-26040-herold-post.txt`, first 9,000 characters READ-ME; the list of requirements as
   `STIBE` and `EFB` quote it (READ-LANE).
 
-### §2 The scheme
+#### §2 The scheme
 - Follows `V2/spec.md` as revised after `AUD` (READ-ME in full), and the code where the two differ
   (`V2/IMPLEMENTATION_NOTES.md` §1, READ-ME): complaints with committed ciphertexts; salts committed then revealed; ω when
   decision and pool are both present; consensus signatures over chain, epoch, roster.
@@ -89,13 +171,13 @@ Not proved at all: ciphertext consistency (FO check); any liveness property.
 - "An earlier version interpolated b from the first t values": `L20` P0-1; test `c1v2_dkg_single_corrupt_vk_cannot_set_mpk`
   with its mutation branch (RAN-LANE).
 
-### §3 Timing
+#### §3 Timing
 - The rule: companion paper `papers/consensus-release/main.tex` §3.3 (READ-ME).
 - The earlier design's three faults: `V2/spec.md` §0 rows 4 and the `L20` findings it cites (READ-ME of the table; `L20` head only).
 - Theorem 1: `C1_Pool.thy` (READ-ME statements, RAN-ME build). "Random difference is a unit except with probability about d/q":
   `ISAREP` finding 4 (INFERRED-LANE; it is the union bound over d slots).
 
-### §4 Security
+#### §4 Security
 - Game: `V2/theorem.md` §1 (READ-ME).
 - Theorem 2: `V2/theorem.md` §2 with two changes, both recorded in §4 of this note.
 - Hybrids: `V2/theorem.md` proof sketch; `ISAREP` §5 and finding 1.
@@ -108,12 +190,12 @@ Not proved at all: ciphertext consistency (FO check); any liveness property.
   `decoder-no-column-check`.
 - §4.5 gaps: `V2/IMPLEMENTATION_NOTES.md` A1, A7, A8; `AUD` P2-8; `ISAREP` finding 2.
 
-### §5 Committee size
+#### §5 Committee size
 - `AUD` P0-1 (READ-ME in full), `V2/IMPLEMENTATION_NOTES.md` §2.6, `REP` §0 second answer; test
   `c1v2_prep_pool_needs_an_honest_qualified_dealer` (RAN-LANE, attack fails with the rule and succeeds without).
   The second path (share opened in answer to a complaint): `REP` §0, `V2/IMPLEMENTATION_NOTES.md` §1 item 1.
 
-### §6 Cost
+#### §6 Cost
 - Table 3: `REP` §4.1; `V2/IMPLEMENTATION_NOTES.md` §4 for n = 2000 (arithmetic on message sizes measured at `6e3af93`).
 - Table 4: `REP` §4.1. **It mixes two code states**: certify, combine and evidence rows are the `19ebaa3` figures (random
   combinations in the decoder); the rest are `bd3400f`. Both runs were on loaded hosts.
@@ -121,7 +203,7 @@ Not proved at all: ciphertext consistency (FO check); any liveness property.
   figures: `BD` §4 (RAN-LANE on an idle core, after the kernel change `b886610`).
 - "Where the bytes go" for the ciphertext: `V2/params.md` §4; `L22` §2.1 for the role of each block.
 
-### §7 Structure
+#### §7 Structure
 - The four requirements on a mask: `C1_Algebra` (two releases, known pool), `V2/theorem.md` C4, `V2/spec.md` §7.
 - Proposition 9: `TPRF` §3.2 states it with a three-point argument that is valid only for f = 1 (for f ≥ 2 any three values lie
   on a polynomial of degree f). The paper's proof uses f + 2 points and the hyperplane of the punctured code. Mine, checked by
@@ -132,7 +214,7 @@ Not proved at all: ciphertext consistency (FO check); any liveness property.
   `L22` §4 (INFERRED-LANE). **Left out on purpose**: `L22`'s remark that the simulator of Bendlin–Krehbiel–Peikert Theorem 3.3
   looks distinguishable. Nobody read their Appendix A; the paper makes no claim about that proof.
 
-### §8 Variants
+#### §8 Variants
 - C1″: `NM` (READ-ME in full). C1′ as defined in the paper is `V2/theorem.md` §5's (hashed x_id, identity column kept);
   `L22`'s C1′ has no identity block and its 22 KiB figure is not used.
 - Threshold PRF, C1-S, C1-R, large modulus: `TPRF` (READ-ME in full).
@@ -140,20 +222,20 @@ Not proved at all: ciphertext consistency (FO check); any liveness property.
   (READ-ME; sizes are INFERRED-LANE from the published parameters with an inferred rank).
 - Slot-bound mode: `V2/IMPLEMENTATION_NOTES.md` §1 item 11; `L22` §3.1; `AUD` P2-10 (outside Theorem 1).
 
-### §9 Comparison
+#### §9 Comparison
 - Companion figures from the abstracts of `papers/threshold-mlkem/main.tex` and `papers/silent-release/main.tex` (READ-ME).
   ML-KEM-768 ciphertext 1,088 B is FIPS 203 (from memory; the companion's "1,120 bytes with the share" agrees).
 
-### §11 What would change the picture
+#### §11 What would change the picture
 - Smaller proofs, and why one combination across dealers fails: `BD` §2, §5 (INFERRED-LANE; no proof, no code).
 - Extraction dealing, inter-pool packing leak: `L22` §3.2, §3.3 (packing leak RAN-LANE; the rest INFERRED-LANE).
 - Smaller ring: `L22` §3.4 and `EST` §4. Keys independent of the trapdoor: `L22` §5.3 (sketch).
 
-### §12 Limits, quantum paragraph
+#### §12 Limits, quantum paragraph
 - `EST` §8; `AUD` P2-11. READ-ME: the abstract of the Anthropic manuscript in paperbin, the relevant passages of the CIRG
   statement in paperbin, the abstract of 2026/3208. The "q ≥ 2^72 H²" condition: `EST` §8 (READ-LANE of Theorem 1 there).
 
-## 4. Where the paper departs from `V2/theorem.md`, and other defects to fix
+### 4. Where the paper departs from `V2/theorem.md`, and other defects to fix
 
 Record these as defects in the documents or the code; the paper describes the state it could support.
 
@@ -176,7 +258,7 @@ Record these as defects in the documents or the code; the paper describes the st
    isomorphism; `C1_Hybrid` has a round-machine adversary and ideal V3S. All stated in the paper.
 9. **Liveness** A7 and A8 are open.
 
-## 5. Pending before deposit
+### 5. Pending before deposit
 
 1. **Re-measure.** The crate moved onto new arithmetic kernels (`b886610`) after every figure in Table 4 and the n = 2000
    paragraph was taken, and the code lane is still changing it. Rerun `c1v2_bench` at n = 100 on a quiet machine at one
@@ -236,18 +318,18 @@ Record these as defects in the documents or the code; the paper describes the st
     estimator run are open and not mentioned in the paper.
 11. **Title.** Mine; ember has not seen it.
 
-## 6. Not read for this draft
+### 6. Not read for this draft
 
 `docs/c1/proof_and_attacks.md`, `definitions_and_games.md`, `parameters.md` (v1); `docs/reports/carbon-c1.md`;
 `docs/c1/v2-2f/`; the audits `L6`, `L11`, and the reports `L13`, `L15`, `L16`; `L20` beyond its first 45 lines; `L1/report.md`
 beyond its first 40 lines and `L1/attack.md`; the crate's source beyond `params.rs` and the head of `ibe.rs`; the test files;
 any cited paper beyond its first page, except the three abstracts named in §3. `BD` beyond §0 to §5.
 
-## 7. After the proof-and-fix pass (22 December 2026, later the same day)
+### 7. After the proof-and-fix pass (22 December 2026, later the same day)
 
 Written by the lane that closed §4 and §5 items 3 to 6 of this note. `main.tex` is unchanged and now describes an earlier state of the code and of the proof in the places listed here. Sources: `V2/theorem.md` (rewritten), `V2/params.md` §7, `V2/IMPLEMENTATION_NOTES.md` §7, `V2/consistency-liveness.md`, `EST` §10, and in the workshop repository `lanes/L4-crypthol-games/report-isa-c1-2.md` with its logs.
 
-### 7.1 What the paper may now state
+#### 7.1 What the paper may now state
 
 1. **Theorem 2 (secrecy) is a complete paper proof**, `V2/theorem.md` §2 to §4 (there it is Theorem 1). Every hybrid is written out; each cited lemma was read against its source and its hypothesis checked at the parameters by a test (`c1v2_theorem_conditions_hold_at_the_profiles`). Sources read for it: 2026/021 Lemmas 1, 3, 4, 5, 10, Def. 11, Fig. 3 and the proof of Theorem 2; 2023/623 Lemmas 3, 5, 7 and the whole proof of Theorem 1; 2024/959 Theorem 1, Lemma 1, Theorem 2's proof, Theorem 3 and Algorithms 1, 2, 5, 6; GPV08 (2007/432) Lemmas 2.7, 3.1, 4.4, Corollary 2.8 and the proof of 4.5. The bound to print:
    Adv ≤ ε_setup + Q_id·Adv^NTRU + Q·(2ε_conv + ε_smp) + Adv^RLWE_{σ0} + 4ε + 2δ_hint + Q_id·[Adv^NTRU + Adv^RLWE_{σr,4} + Q_G·2^-256 + Adv^AEAD],
@@ -261,7 +343,7 @@ Written by the lane that closed §4 and §5 items 3 to 6 of this note. `main.tex
 6. **Ciphertext consistency** (`V2/consistency-liveness.md` Part 1): two holders of valid keys never obtain two different plaintexts, nor a plaintext against an AEAD failure, except with probability C(Q_G+2, 2)·μ, μ = 2^-512 in the random-oracle model for the coin expansion (Theorem K1; holds even against a trapdoor holder). Under |C| ≤ f all honest combiners hold the same key, so they agree on everything.
 7. **Liveness** (Part 2): under a synchronous Prep session every decided height below the budget is released (Lemma U, Theorem R0, with a delivery condition the paper must state). Under partial synchrony A7 and A8 are real: the schedules are given, and a rule set (numbered sessions, records final at the close, pools assigned to heights by the chain, a chain counter for the budget, retransmission) with proofs that release then holds and Lemmas P, S, Q are kept.
 
-### 7.2 What the paper must not state, or must state as open
+#### 7.2 What the paper must not state, or must state as open
 
 1. **"One key accepts, another rejects" is not excluded.** `KeyValid` bounds only the total norm. A second valid key for an identity is a short kernel vector of F_id; a trapdoor holder (f+1 colluders) has one and can make it fail decryption with probability about 1 (Proposition K3 (b), run on a degree-256 model of the decryption path, not on the Rust code). For |C| ≤ f the absence of a second key is an assumption with no reduction ("2KEY"); a posted key (`PostedKey`) is accepted on `KeyValid` alone. Reading the key from one agreed place removes the split. Two checks in `key_valid` (‖c₀‖∞ ≤ M, ‖z₃‖₂ ≤ B₃) would make the decryption bound hold for every vector that passes; **not implemented**.
 2. **Guaranteed release under partial synchrony is not a property of the code.** The rules of `consistency-liveness.md` §2.7 are not implemented. Two schedules found there let the adversary alone obtain a key while no honest combiner does (corrupt validators send ω and withhold ζ when one honest validator lacks the pool; a validator two heights behind drops the others' ω). Both are read from the code paths, neither is a test yet.
@@ -270,13 +352,13 @@ Written by the lane that closed §4 and §5 items 3 to 6 of this note. `main.tex
 5. NTRU is estimated for Gaussian (f, g), not for the law after the generator's three acceptance tests.
 6. No cold reading by a second reader of `V2/theorem.md` or of the new Isabelle statements has happened. §5 items 4 and 5 of this note stand; item 6 is done by one lane and wants that reading.
 
-### 7.3 Numbers in the paper that moved
+#### 7.3 Numbers in the paper that moved
 
 - Table 1 (σ_p,deal; slack; B_z), the slack sentence, Table 2, the MSIS and n = 2000 estimator figures, the decryption-margin sentence, the DKG header size (32 bytes smaller, no reveal message).
 - Table 4 and the n = 2000 timings: the blinding width rose 12 to 15 % (B_R) and the dealing digests changed; sizes are unchanged, times are not re-measured (§5 item 1 stands).
 - Tests: 55 in the crate's library; mutations 43. §5 item 2 is done at the commit of this pass: `REP` §10.2 (50 fast tests passed, 2 slow by name, 6 pin tests, 43 of 43 mutations killed: 39 in the full run and the four added after it in a second run).
 
-## 8. After the fix pass (22 December 2026, evening)
+### 8. After the fix pass (22 December 2026, evening)
 
 Sources: `V2/spec.md` §0.3 and §8, `V2/IMPLEMENTATION_NOTES.md` §8, `V2/consistency-liveness.md` §2.11, `V2/REFEREE.md`, `REP` §11. `main.tex` is unchanged.
 
@@ -291,13 +373,13 @@ Sources: `V2/spec.md` §0.3 and §8, `V2/IMPLEMENTATION_NOTES.md` §8, `V2/consi
 
 **Numbers that moved.** Per release, per validator: +3.4 KB sent, +0.34 MB received at n = 100 (+6.9 MB at n = 2000); one more message delay. Certificate decoder: the term is (n − 2f)·n·q⁻³ per certificate per validator, not Q_H·q⁻³. Tests in the crate's library and the mutation count: `REP` §11.3. Timings (Table 4, n = 2000): still not re-measured since the blinding width rose.
 
-## 9. After the referee's report and the echo (22 December 2026, proof lane `c1-proof2`)
+### 9. After the referee's report and the echo (22 December 2026, proof lane `c1-proof2`)
 
 `main.tex` is not edited by this lane. Sources: `V2/REFEREE.md` (§9 has the twelve changes), `V2/theorem.md` as rewritten for it, `V2/small-dealing-proof.md` and its `REFEREE.md`, the crate at `111f99f` (the echo and the decoder salt), `V2/scripts/gauss_tables.py` and `bound_terms.py`, and the session `C1_Release` with the new theories `C1_Decoder`, `C1_Decoder_Prob` and the rewritten `C1_Pool`, `C1_Quorum`, `C1_Instances` (report `ISA`-side: `lanes/L4-crypthol-games/report-isa-c1-3.md`).
 
 Two states of the protocol are distinguished in `V2/theorem.md` and must be in the paper: **State E** (the crate at `111f99f`: the 384-projection dealing proof, and ζ only under a w that n − f validators echoed) and **State D** (State E with the dealing proof with masked combinations, `small-dealing-proof.md` §1; a module with tests at `19c0c89`, not yet used by `dealing.rs` when this was written). The paper should be written for State D once its commit exists and say in one paragraph what held in State E.
 
-### 9.1 The referee's twelve changes, and what is true now
+#### 9.1 The referee's twelve changes, and what is true now
 
 1. **Theorem 2, the bound.** True as the referee wrote it, with two more terms inside the bracket: Q_id multiplies [Adv^NTRU(B3) + Adv^RLWE_{σr,4} + (Q_G + Q_X)·2^-256 + ε_gauss^enc + Adv^AEAD], where Q_X counts queries to SHAKE256 as the expansion of the encryption coins and ε_gauss^enc = 2^-170.6 is the narrow sampler on 5d samples. The NTRU term is Q_id·Adv^NTRU(B1) + Q_id·Adv^NTRU(B3); RLWE at σ₀ is one sample; 4ε + 2δ_hint. `V2/theorem.md` §3 has the bound with every term.
 2. **ε_setup.** Now: n·Adv^SIG + N_e·(Adv^SKE + Q_H·2^-256) + N_h·ε_L + n·ε_gauss^dkg + P(2f+1)·ε_gauss^prep + 2(m_h − 1)·ε_conv + ε_cons + ε_dec. The soundness term is for consistency only, as the referee said, and its form depends on the state: State D, ε_cons = Q_O²·2^-255 + Q_O·C(n−1, f+2)·(M/q)^{t₁} (Theorem A's combination term; at most Q_O·2^-192 by the choice of t₁; 2^-194.8 and 2^-198.1 per query for Prep dealings at the profiles, with M = 13056 coordinates per dealing as built in `dealproof.rs`, `19c0c89`); State E, Q_O²·2^-255 + Q_O·C(n−1, f+2)·2^-384 at n = 100 and no proved term at n = 2000 outside Hold = H. The decoder term is ε_dec = N_dec·f·q^-3 + Q_O·n·2^-256 with the private salt of `111f99f` (N_dec decodings, online), not Q_H·q^-3. N_dec is not bounded by the code (`on_wcert` decodes every certificate it is sent until w is agreed); the figures take 2^64. The sampler terms are computed from a rebuild of the code's tables: 2^-138.9 per DKG dealing, 2^-133.1 (2^-133.5 at n = 2000) per Prep dealing; the referee's estimate was 2^-131. N_d = n + P(2f+1) dealings, two proofs per Prep dealing, one envelope per pair: as the referee wrote.
@@ -312,13 +394,13 @@ Two states of the protocol are distinguished in `V2/theorem.md` and must be in t
 11. **Game section.** Slot-bound mode excluded; signature and pairwise keys taken as given; the echo step is part of honest behaviour, with the echo record assumed durable (the crate keeps it in memory); statistical total at the full budget **2^-83.73 (P-R4096) and 2^-85.44 (N2000)**, dominated by N_h·ε_L (2^43 honest proofs at 2^-126.8 each), computed by `V2/scripts/bound_terms.py` at Q_O = Q_H = N_dec = 2^64.
 12. **Table 4 and n = 2000 timings.** Not touched by this lane. They move again in State D (header 3.97 MB → 485 kB at n = 2000; `small-dealing-proof.md` §1.6, §5), and the echo adds a message.
 
-### 9.2 Machine-checked statements the paper may now cite (in addition to §7.1 item 2)
+#### 9.2 Machine-checked statements the paper may now cite (in addition to §7.1 item 2)
 
 - **Proposition 7 at any n.** `quorum_intersection_gen` (no relation between n and f); `certificate_unique` now reads: among n received values at most one polynomial of degree ≤ f has q agreements when 2q ≥ n + f + 1 (the old statement, n ≤ 3f + 1 with 2f + 1 agreements, is `certificate_unique_tight`). The code asks for 2f + 1 agreements at every n, so at n = 2000 uniqueness of a certificate's value rests on the honest values lying on one polynomial, not on counting; `inconsistent_shares_two_certificates` is the algebra of the referee's two certificates.
 - **Theorem 1 of the paper (pool machine) at any n ≥ 3f + 1, with the echo.** `C1_Pool` is no longer over locale `bft` (n = 3f + 1) but over a locale `consensus` with n a parameter; every `bft` model is one (`bft_consensus`). New: `one_echo_per_validator`, `double_echo_is_corrupt`, `quorum_digest_unique`, `one_digest_per_pool`, `unique_w`, `honest_echo_decided`, `honest_release_shares_one_high_part`, `two_releases_unreachable`, `honest_quorum`. `certificate_slot_unique` is now proved from agreement (true at every n); `two_certificates_need_equivocators` keeps its count only for n ≤ 3f + 1. Instances: `c1_pool_tendermint` (n = 3f + 1), `c1_pool_decide_oracle` (any n, the game's Decide oracle), `c1_pool_profiles` ((100, 33) and (2000, 666)), `release_reachable`.
 - **The decoder** (new theories `C1_Decoder` and `C1_Decoder_Prob`, for Theorem 8 and for ε_dec): `decode_comb_exact`, `decode_comb_honest`, `decode_comb_wrong_prob` (f·q^-k for k uniform combinations), `decode_comb_complete`. Table 2's row "Agreement at degree f … Not the decoder" changes: the decoder's rule is modelled as coded and exported for the conformance tests; what is not checked is that the coefficients are uniform and independent of the rows (random oracle, salted seed) and that `gao_decode` meets its specification.
 
-### 9.3 Proposition 10 (the one-message barrier) after the related-work revision `ec7de3d`
+#### 9.3 Proposition 10 (the one-message barrier) after the related-work revision `ec7de3d`
 
 Verdict on the revised closing sentence of §7.3 ("It applies to any scheme in which release is one message and a key is a mask dealt before the identity is known plus the long-term secret times a public challenge, with one identity per pool, because every such scheme has a relation of the form above"):
 
@@ -327,17 +409,17 @@ Verdict on the revised closing sentence of §7.3 ("It applies to any scheme in w
 - `V2/theorem.md` §8 now says this under "What the proof uses of C1′", and its MSIS norm is corrected to 2B_z + β√d, the paper's figure (the file had 2B_z, which forgot the public low parts c₁).
 - The proposition and its proof in `main.tex` need no change.
 
-## 10. After the small dealing proof (22 December 2026, lane `c1-dealproof`)
+### 10. After the small dealing proof (22 December 2026, lane `c1-dealproof`)
 
 `main.tex` is not edited by this lane. Sources: `V2/small-dealing-proof.md` (§10 is the proof as built), its `REFEREE.md`, `V2/IMPLEMENTATION_NOTES.md` §9, `V2/spec.md` §0.4 and §4 step 2, `REP` §12; the crate at `acc1c61`. This is the "State D" of §9: it is now the code.
 
-### 10.1 What changed in the scheme the paper describes
+#### 10.1 What changed in the scheme the paper describes
 
 - **The dealing proof.** A dealer no longer publishes the 384 projection polynomials of each sharing. It commits to every party's shares of all its secrets, their blinding vectors and t₁ uniform masks in one Merkle tree, and publishes: t₁ *masked combinations* g_c = μ_c(X) + Σ_j γ_c^j·z_j(X) of all M committed coordinates, with γ derived from the root; then, per secret block, the *norm vector* v₀ = R·x + y with R derived from the root and the digest of g; then four *projected combinations* D_c·(R·x(X) + y(X)) without their constant terms, with D derived from the root, g and v₀. A receiver checks its leaf, the t₁ masked combinations of its own shares against g at its point, and the four projected combinations of R·x_i + y_i against D·v₀ plus the published polynomials at its point. Anyone checks lengths, ranges and ‖v₀‖ ≤ B′.
 - t₁ is the least t with C(n−1, f+2)·M^t·2^192 ≤ q^t: **6 at n = 100, 42 at n = 2000** (M = 13,056 for a Prep dealing, 8,576 for a DKG dealing).
 - Complaints, answers, qualification, blame, the matrices, the blinding widths, B′, the detection lemma and the slack (11.05 and 12.46) are unchanged.
 
-### 10.2 What the paper may state
+#### 10.2 What the paper may state
 
 1. **Share consistency for every schedule, at both profiles** (Theorem A of `V2/small-dealing-proof.md`, as built in its §10.2; the referee found no gap). Except with probability Q²/2^255 + Q·(2^-191 + q⁻⁴) over the random oracles, Q the number of hash queries: for every header, all honest validators that ever accept the dealing (directly, through an answer, or late) hold shares of one polynomial of degree ≤ f, provided f + 1 of them accept; that polynomial is fixed by the root and g before any matrix is drawn; the published norm vector is its projection; and its secret has norm below B′/√41.80. No assumption on who accepts or when. With the 384-polynomial proof this was proved for an adversarially chosen set of acceptors only at n = 100.
 2. **Consequences**, stated in `V2/theorem.md` (State D): one w per pool and the norm bound of every qualified dealer with f + 1 honest holders hold under partial synchrony too, and the n = 2000 restriction of §9.1 item 3 goes for the code as it is. The echo remains in the release path.
@@ -346,21 +428,21 @@ Verdict on the revised closing sentence of §7.3 ("It applies to any scheme in w
 5. **Traffic per validator per pool** (committee 2f + 1): **19.36 MiB → 7.22 MiB at n = 100; 5.06 GiB → 470.5 MiB at n = 2000** (headers 340.4 MiB, of which the masked combinations 276.0 MiB; envelopes 130.1 MiB). DKG: 16.1 → 7.15 MiB and 3.83 GiB → 594.7 MiB. A committee member still sends about what it did (9.57 MiB, 195.5 MiB): the envelopes dominate what a dealer sends.
 6. **Times** [one isolated x86 core at 4.0 GHz, before and after in turn; `REP` §12.3]: checking one Prep dealing from the network 2.78 → 2.57 ms at n = 100 and 10.82 → 3.85 ms at n = 2000; a pool on one core 0.186 → 0.172 s and 14.4 → 5.12 s; on three cores 0.071 → 0.067 s and 5.15 → 1.79 s (the 5.15 s is the earlier measurement, not run again). Dealer: 128.6 → 121.3 ms and 1.84 s → 1.84 s.
 
-### 10.3 What the paper must not state
+#### 10.3 What the paper must not state
 
 - That the proof is ENP24's V3S with 384 rows: the matrices and the norm test are, the published polynomials and the soundness argument are not. ENP24's theorem is for a set of acceptors fixed before the sharing.
 - That the search for an accepting inconsistent set against four projected combinations alone "has no known algorithm": the referee gives one at about 2^112 for n = 2000. The paper should not present a proof without masked combinations as an option at n ≥ 1000 unless every honest validator is assumed to accept.
 - That the 470.5 MiB is a floor: two ideas are not designed (digests of g on the board with the polynomials in the envelopes; a matrix shared by a pool).
 - Figures for the nonce-matrix variant (`research/c1-nonce-matrix/REPORT.md`) as current: they were taken with the old proof.
 
-### 10.4 Numbers in the paper that moved
+#### 10.4 Numbers in the paper that moved
 
 - Table 4 and every header, envelope and per-pool traffic figure; §1 item 4's arithmetic (67 × (202,574 + 100,383) B and 1333 × (3.97 MB + 102.4 kB)) becomes 67 × (12,863 + 100,168) B = 7.22 MiB and 1333 × (267,791 + 102,336) B = 470.5 MiB.
 - The dealing timings above; this also re-measures the dealer and the check after the blinding width rose (§5 item 1, §7.3, §8), for the dealing rows only. Release-path rows were not measured by this lane.
 - Tests in the crate's library: 76 (72 run by the `c1v2_` filter with the slow ones, 3 ignored, 1 outside the filter). Mutations: 84 entries, 84 killed (`REP` §12.5).
 - The switching commit is `acc1c61`. `V2/theorem.md`'s State D is the crate from that commit on; its State E is the crate before it.
 
-## 11. After the chain rules (22 December 2026, code lane `c1-rules`)
+### 11. After the chain rules (22 December 2026, code lane `c1-rules`)
 
 `main.tex` is not edited by this lane. Sources: the crate at `b87366f` (`chain.rs`, `validator.rs`), `V2/consistency-liveness.md` (§2.7 the rules, §2.7.1 the rules as built, §2.8 and §2.9 the proofs, §2.11 the tests), `V2/spec.md` §0.4, `REP` §13.
 

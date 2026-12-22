@@ -1,0 +1,73 @@
+# cargo run --release -p pqtr-c1 --example c1v2_bench -- --n 100 --f 33 --params r4096 --threads 8
+# one run, in a build slot of a shared x86 machine (24 threads, other builds running); pqtr at 86cdc8e
+params = P-R4096 (d = 4096, q bits = 61), n = 100, f = 33, t = 34
+quorum = 67, agree_min = 67, prep committee = 67, qualified minimum = 34
+op.dkg_deal_s = 0.109 (one dealer, one thread)
+op.dkg_receive_ms = 3.38 (one validator, one dealing alone, with its challenge matrices)
+op.dkg_challenge_expand_ms = 3.37 (part of the figure above)
+op.prep_deal_s = 0.232 (one dealer, one thread)
+op.prep_receive_ms = 5.03 (one validator, one dealing alone, with its challenge matrices)
+op.prep_challenge_expand_ms = 4.32 (part of the figure above)
+op.mldsa65_sign_ms = 0.49, verify_ms = 0.119
+threads = 8
+setup.keys_wall_s = 0.5
+dkg.dealers = 100
+dkg.header_bytes = 8928 (0.009 MiB, broadcast by each dealer)
+dkg.envelope_bytes = 66008 (one dealer to one validator)
+dkg.received_per_validator = 7493600 (7.15 MiB: 100 headers + 100 envelopes)
+dkg.sent_per_dealer = 6609728 (6.30 MiB: 1 header + 100 envelopes)
+dkg.wall_s = 6.5
+dkg.deal_cpu_s_per_dealer ~ 0.181 (wall 2.3 s on 8 threads)
+dkg.receive_cpu_ms_per_dealer_per_validator ~ 3.322 (wall 4.2 s on 8 threads)
+dkg.verify_cpu_s_per_validator ~ 0.33
+dkg.vk_msg_bytes = 34589 (broadcast by each validator)
+dkg.total_received_per_validator = 10.45 MiB
+elapsed_s = 7
+prep.dealers = 67
+prep.header_bytes = 12863 (0.012 MiB, broadcast by each dealer)
+prep.envelope_bytes = 100168 (one dealer to one validator)
+prep.received_per_validator = 7573077 (7.22 MiB: 67 headers + 67 envelopes)
+prep.sent_per_dealer = 10029663 (9.57 MiB: 1 header + 100 envelopes)
+prep.wall_s = 7.5
+prep.deal_cpu_s_per_dealer ~ 0.382 (wall 3.2 s on 8 threads)
+prep.receive_cpu_ms_per_dealer_per_validator ~ 5.036 (wall 4.2 s on 8 threads)
+prep.verify_cpu_s_per_validator ~ 0.34
+elapsed_s = 15
+mpk_bytes = 31296
+consensus.wall_s = 0.2 (all 100 validators, one round)
+decision_cert_bytes = 222015 (67 precommits)
+pre_msg_bytes = 31378 (+ 3309 signature)
+pre.wall_s = 1.7 (every validator certifies w)
+pre.honest_with_w = 67 of 67
+echo_msg_bytes = 114 (+ 3309 signature)
+echo.wall_s = 0.11 (every validator checks n - f echoes)
+rel_msg_bytes = 62610 (+ 3309 signature)
+rel.wall_s = 0.1 (3 validators combine)
+key_norm_log2 = 53.21, b_z_log2 = 54.40
+posted_key_bytes = 48643
+posted_key.verify_ms_per_validator = 0.70
+honest_with_key = 67 of 67
+chain.assignment_of_height_1 = [(1, 1, 0)] (attempt, pool, number)
+tx_done_bytes = 48717
+chain.apply_block_with_done_ms = 0.77 (done: true)
+chain.apply_empty_block_us = 2.12
+evidence.at_validator_0 = 8 items against 4 validators, all corrupt: true
+evidence.verify_ms_each = 49.3 (ok: true)
+op.certify_w_ms = 8.3 (71 messages, 4 off the polynomial)
+op.combine_ms = 20.6 (71 messages, 4 off the polynomial)
+op.encrypt_ms = 2.40
+ciphertext_bytes = 74465 (KEM 74400 + AEAD body 65)
+op.decrypt_ms = 3.22 (KeyValid + decode + re-encryption + AEAD)
+op.key_valid_ms = 0.31
+net traffic (kind: broadcasts, bytes per broadcast):
+  echo: 100 x 3427
+  pre: 104 x 34691
+  precommit: 100 x 3359
+  prevote: 100 x 3359
+  proposal: 1 x 3361
+  rel: 104 x 65923
+  tx-done: 1 x 48717
+release.received_per_validator_all_shares = 9.60 MiB (omega from 100, zeta from 100)
+release.received_per_validator_posted_key = 3.35 MiB (omega from 100, one posted key)
+signatures: 778 made, 75153 verifications requested by validators, 1470 computed (memoised per message)
+total_wall_s = 17
