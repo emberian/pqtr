@@ -53,6 +53,16 @@ It is not a record of the work. Four rules, each taken from an author who practi
   written. Anything true that does not belong in the body goes to an appendix, a companion paper or the notes, and the plan says which.
 - Limits: one short section, only limits a reader must know to use the result.
 
+## Vocabulary and headings, everywhere
+The derivation is the structure of the paper, not a licence for a private language.
+- Use the field's terms: validator set, correct or honest participant, safety, liveness, accountability, lower bound,
+  light client, trusted checkpoint, reconstruction threshold, adaptive corruption. A reader who knows the area should
+  recognise every noun on first sight.
+- Coin a term only when no standard one exists, define it at first use, and keep the number of coined terms to a handful.
+- Headings name their content in standard terms ("A lower bound on liveness"), never a slogan ("Why every arbiter must
+  answer"), a question, or a metaphor.
+- No aphorisms, no personified protocols ("the price it pays"), no sentence that is clever instead of exact.
+
 ## The abstract
 The abstract is written last, in the standard register of the field, for a reader deciding whether to open the paper.
 - About 150 to 200 words, one paragraph: the setting and the problem; "We present ..."; the results, each in the
