@@ -6,9 +6,9 @@ Roots: `FR/` = `research/function-release/`, `RS/` = `research/function-release-
 `HOST` = `docs/design/venue-hosting.md` in the pqois repository. `L18` = `docs/papers/consensus-release/lanes/L18-demand-types/report.md`
 in dregg-winter-workshop. `DARK` = the dark-coordination preprint v0.3.0.
 
-Tags: **RAN** a lane's script or test produced it (I did not rerun any). **PAPER-PROOF** proved in a manuscript. **MODEL** computed from
+Tags: **RAN** a lane's script or test produced it (I did not rerun it). **PAPER-PROOF** proved in a manuscript. **MODEL** computed from
 unit costs. **ARITH** my arithmetic for this draft. **READ-ME** I read the source for this draft. **READ-LANE** a lane read it.
-**MEMORY** not opened by anyone in this project, as far as I know.
+**RAN-ME** I ran it for this draft. **MEMORY** not opened by anyone in this project, as far as I know.
 
 "Measured revision" = 6567189 (code and `RS/REPORT.md`). "Later revision" = 2713488.
 
@@ -26,13 +26,16 @@ unit costs. **ARITH** my arithmetic for this draft. **READ-ME** I read the sourc
 | 3.3 | "about fourfold" with the cubic extension | ARITH from `FR/cost_model.py:order_bytes`: 419 B of coordinates, 1,692 B in all. FR/REPORT.md says "doubles", which counts elements, not bytes |
 | 3.4 | Comparison, search, 16-way variant | FR/REPORT.md 2.3; PAPER-PROOF Lemmas 7, 8; the 16-way search is costed and not built |
 | 3.5 | Two fill modes; certificate; error 1/(P-1) = 1/8190 | FR/REPORT.md 2.4; PROOF.md 7; RS/REPORT.md "What runs" |
-| Thm 1, 2 | Simulation bound; correctness | PAPER-PROOF FR/PROOF.md Theorems 1 and 3, as the file stood 00:08 on 22 Dec (untracked, still being edited) |
-| 4.3 | 6% if the challenge were in the base field | ARITH: D = 518 by PROOF.md's count, over 8,190. The manuscript had this until 00:08, when its lane changed the term to the extension field |
-| 4.3 | 9.4e-10 and 1.9e-9 | RS/REPORT.md (first figure; D = 1,038); second is ARITH 1,038/(8191^3 - 1) |
-| 4.3 | Manuscript condition (F4) not met by the block run; weaker one enough | ARITH: 2*1000*255^2 = 130,050,000 > 524,287, while 2*1000*255+1 = 510,001 fits. `Order::read` in RS/src/lib.rs divides first |
-| 4.3 | Isabelle theory exists, no recorded build | `Function_Release.thy` has no `sorry`; PROOF.md 10.2 is still a placeholder |
-| Thm 5(a), (b) | Equilibrium interval, someone's limit | PAPER-PROOF PROOF.md 6.1; proof repeated in the paper |
-| Thm 5(c) | No-cross batch publishes the highest bid | **New in this draft.** Proved in the paper; no lane has checked it |
+| Thm 1, 2 | Simulation bound; correctness | PAPER-PROOF FR/PROOF.md Theorems 1 and 3 at 420e1bc |
+| 4.3 | 13% if the challenge were in the base field | PROOF.md 1.1 at 420e1bc: D = 1,038 with cubic proof limbs, over 8,190. The first draft's 6% (D = 518) was for a proof living in the base field too |
+| 4.3 | 9.4e-10 and 1.9e-9 | RS/REPORT.md (first figure; D = 1,038); second is ARITH 1,038/(8191^3 - 1); PROOF.md 5.3 gives 2^-30 and 2^-29 |
+| 4.1 | Field conditions | PROOF.md 1.1 (F1) to (F4) at 420e1bc; the paper folds (F3) into its last condition |
+| 3.3 | Synchrony essential in the validity round | PROOF.md 7 "Late posts"; RAN-ME `FR/late_posts.py` (n = 4): on time rejected, late accepted and opened as limit 1 or 3. The "known bound on delay" is my wording of the synchrony assumption |
+| 4.3 | Adaptive corruption open; key must outlive the validity check | PROOF.md 8 at 420e1bc (conjecture with a sketch) |
+| 4.3 | Isabelle theory exists, no recorded build | PROOF.md 10.2 at 420e1bc: one full run failed at four steps, since rewritten and not rebuilt |
+| Thm 5(a), (b), (d) | Equilibrium interval, someone's limit, trade not visible | PAPER-PROOF PROOF.md Theorem 2(a) to (d); proof repeated in the paper |
+| Thm 5(c) | No bid above any ask: price is the highest bid; strictly below: no trade | PAPER-PROOF PROOF.md Theorem 2(e). The proof lane reports an enumeration of 11,592 non-crossing books (no script at 420e1bc). RAN-ME a separate throwaway enumeration of 5,095 (up to four orders of 1 or 2 units on 5 levels); the paper cites neither |
+| 5.1 | Posterior given the price | PAPER-PROOF PROOF.md Theorem 2(f) |
 | 5.1 | Differences of E give units per level; mixed difference gives the dots | first: ARITH; second: RAN L18 3.1 (K = 1 to 4) |
 | 5.2 | Owner's view in each mode | PAPER-PROOF Prop. 2'; RAN `view_with_the_adversarys_own_orders` |
 | 5.3 | 34 read, 34 change, 34 stop; no evidence | FR/REPORT.md 6 |
@@ -55,9 +58,9 @@ Polychroniadou et al., Hsu et al.: abstract and introduction only (READ-ME). Bud
 
 1. **Later revision's costs.** Table 3 is from the measured revision. When the implementation lane reports, replace the table and the
    signature arithmetic in 6.2, and rerun the 43 tests at one named commit.
-2. **Proof.** PROOF.md is untracked and changing. Freeze and commit it, fix (F4), and get a cold review of Theorem 1.
-3. **Isabelle build.** Record a build. Then 4.3 can say what is machine-checked.
-4. **Theorem 5(c)** needs a second reader; it is easy to mechanise.
+2. **Proof.** PROOF.md is committed at 420e1bc. Theorem 1 still needs a cold review.
+3. **Isabelle build.** Record a clean build. Then 4.3 can say what is machine-checked.
+4. **Synchrony.** The later revision must wait for all honest posts in the validity round, not for 2f + 1. Not checked in the Rust code. Adaptive corruption stays open.
 5. **Preprocessing.** No simulation proof for the implemented protocol. The later revision's challenge has commit-reveal bias (factor f + 1, per `prep.rs`).
 6. **Literature.** Double auctions by multiparty computation were not surveyed (Zahedani et al., ARES 2023, is known from a search result only). Do this
    before any novelty claim. Open Beaver, Han-Lin-Yu and Chiang et al.

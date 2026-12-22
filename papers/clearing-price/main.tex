@@ -65,8 +65,8 @@ signs met by a bisection for the least equilibrium price. The public learns the 
 which orders were rejected. It does not learn volume, sides, depth, or whether anything traded. Each owner recovers
 its own fill from a public padded value. In the cheaper of two modes, an owner whose limit equals the price also
 learns how many units were left at its turn. We prove on paper that the view of up to $f$ validators and any set of
-traders can be simulated from these outputs, given ideal preprocessing, share delivery and beacon. We
-characterise what the price reveals by itself: when every bid is below every ask, it is the highest bid. A
+traders can be simulated from these outputs, given ideal preprocessing, share delivery and beacon, and synchronous rounds. We
+characterise what the price reveals by itself: when no bid is above any ask, it is the highest bid. A
 single-process Rust run with 100 validators, 1,000 orders and 256 price levels posted 26 to 37\kB{} per
 validator per batch, excluding orders, signatures and consensus traffic, after 38\kB{} to 1.5\,MB of
 preprocessing. The clearing took 27 or 31 rounds.
@@ -156,8 +156,7 @@ buyers first would need two more secret multiplications per order.
 
 \para{Parties.} There are $n = 3f+1$ validators, of whom at most $f$ are corrupt. Our figures use $n = 100$ and
 $f = 33$. A \emph{post} is one field element published by one validator. An \emph{opening} is one post from every
-validator, decoded by anyone. Posts are signed and rounds are synchronous: a validator posts for a round after it has
-seen the previous one settled. On a chain that would mean one round per height. The batch is fixed before the first
+validator, decoded by anyone. Posts are signed and rounds are synchronous: every honest post of a round is on the board before anyone posts for the next. An honest validator whose post is late counts among the $f$ faulty ones. Section~\ref{sec:validity} shows where this assumption is essential. On a chain that would mean one round per height. The batch is fixed before the first
 opening. The companion preprint~\cite{arlynx2026release} studies when a validator may release a share.
 
 \section{The protocol}\label{sec:protocol}
@@ -211,6 +210,14 @@ all honest posts of a consistent sharing agree.
 
 The degree check closes a real hole. Without it, an owner can deal shares of two different polynomials to different validators, and the corrupt validators then choose at each opening which one decodes. In a test at $n=4$, one dealt order opened with limit 1 or
 with limit 3, each time with $2f+1$ agreeing posts. Such an order could move while the search was running.
+
+\para{Why every honest post must arrive.} The degree check depends on synchrony. Suppose the owner deals one polynomial to $f+1$ honest validators and something else to the other
+$f$, and the network delays the posts of the second group. The $f$ corrupt validators back the first polynomial. Then
+$2f+1$ posts agree, nobody is seen off the polynomial, and the order is accepted. The adversary decides afterwards how it decodes. In the Python model at $n=4$, one late honest post was enough:
+the order was accepted and then opened with limit 1 or with limit 3. With the post on time it was rejected. So
+acceptance must wait for all honest posts, and waiting for any $2f+1$ is not enough. We assume a known bound on delay for this round. Once an
+order is known to be consistently dealt, its later openings may be decoded as posts arrive, since any $2f+1$ that agree determine the
+right polynomial. Timing then affects only liveness.
 
 \subsection{Finding the price}\label{sec:search}
 
@@ -270,11 +277,11 @@ ticket, and cannot misreport it.
 are unknown to any $f$ validators.
 \item \emph{Beacon.} The challenges are uniform and are published after every order of the batch has been dealt.
 \end{itemize}
-The bulletin board is synchronous and authenticated. The adversary may see honest posts of a round before choosing its
+The bulletin board is authenticated and synchronous, as in Section~\ref{sec:setting}. The privacy and correctness statements both use synchrony, through the validity round. The adversary may see honest posts of a round before choosing its
 own. With $q_{\max}$ the largest quantity, the field satisfies $n < P$, $N < P$, $2^b\le P$ and
 $2Bq_{\max}+1 \le P$.
 
-\begin{thm}[Privacy]\label{thm:privacy}
+\begin{thm}[Privacy; manuscript Theorem 1]\label{thm:privacy}
 Let a static adversary corrupt at most $f$ of $n \ge 3f+1$ validators and any set $A$ of traders, and let it deviate
 arbitrarily. Under the assumptions above, its view of one batch, jointly with the honest traders' outputs, can be
 simulated from $(B, R, \ps)$, the orders of $A$ and their results $(y_o)_{o\in A}$, up to statistical distance
@@ -284,7 +291,7 @@ simulated from $(B, R, \ps)$, the orders of $A$ and their results $(y_o)_{o\in A
 If no trader is corrupt the simulation is perfect.
 \end{thm}
 
-\begin{thm}[Correctness]\label{thm:correct}
+\begin{thm}[Correctness; manuscript Theorem 3]\label{thm:correct}
 Under the same assumptions every opening decodes correctly, no honest order is rejected, the batch does not abort, and
 the published price is~\eqref{eq:price} for the accepted orders. A malformed or inconsistently dealt order is
 accepted with probability at most its term in~\eqref{eq:eps}. If none is, the fills are an equilibrium allocation at
@@ -365,26 +372,27 @@ $w[k]\in\{0,q\}$ and $\sum_k w[k] = q \neq 0$ leave one nonzero entry when $N<P$
 
 \subsection{Status of the proof}\label{sec:status}
 
-The proof is a manuscript in the companion archive and nobody outside the project has reviewed it. It covers the
-protocol above, not the Rust code. Two points deserve attention.
+The proof is a manuscript in the companion archive and nobody outside the project has reviewed it. Its Theorems 1, 2 and 3 are our Theorems~\ref{thm:privacy}, \ref{thm:price} and~\ref{thm:correct}, and its Lemmas 1, 2 and 9 are our Lemmas~\ref{lem:shift} and~\ref{lem:masked}. It covers the protocol above, not the Rust code. Three points deserve attention.
 
-\emph{Parameters.} The challenge $\lambda$ has to come from the extension field. Drawn from the 13-bit base field at 256
-levels, it would miss a bad order with probability up to about 6\%. The implementation draws it from the cubic extension, and
+\emph{Parameters.} The challenge $\lambda$ has to come from the extension field. At 256 levels, with a proof in the cubic extension of the 13-bit field, the degree check
+covers 1,038 base-field coordinates. A challenge from the base field would miss a bad order with probability up to
+$1038/8190$, about 13\%. The implementation draws it from the extension, and
 its two error terms are about $9.4\times10^{-10}$ and $1.9\times10^{-9}$ per unit order. These are not cryptographic error
 rates. They are tolerable only if a rejected order costs its owner something, such as a forfeited admission key. A proof
-field of $2^{128}$ elements or more would remove that condition. For blocks the manuscript also assumes
-$2Bq_{\max}^2 < P$, which our measured block run does not satisfy. The weaker condition above suffices, because the owner divides by
-$q_o$ in the field before reading $\turn_o$ as an integer, and $|\turn_o| \le Bq_{\max}$.
+field of $2^{128}$ elements or more would remove that condition.
 
 \emph{Mechanisation.} An Isabelle theory accompanies the manuscript. It states that the bisection returns the threshold
 and that its run depends only on the threshold, the price facts of Theorem~\ref{thm:price}, and the case of
 Lemma~\ref{lem:masked} needed for the search, for any number of validators and orders. It takes the sign as opened directly after the masked
-excess. The comparison's internal products, the validity check, the fills and the composition are on paper only. We
+excess. The comparison's internal products, the validity check, the delivery of fills and the composition are on paper only. We
 have no recorded build of this theory, so we do not count it as evidence in this version.
 
-\emph{Adaptive corruption.} If validators erase ticket keys, shares and used preprocessing on time, the same masking
-argument appears to extend to an adversary that corrupts during the batch. We have a sketch. Without erasure it breaks at the
-channel, because the ciphertexts stay public and a later corruption reveals their keys.
+\emph{Adaptive corruption is open.} The theorem is for corruption fixed before the batch. The obstacle is the channel. Ciphertexts stay public, so corrupting a
+validator later reveals its ticket keys, and a simulator would have to open them to shares it had not yet chosen. Erasing ticket keys early is not
+available as a remedy, because blame works by releasing that same key. The key must survive until the order's validity
+check has ended. Erasure can therefore help only against corruption after that point. Corruption before it needs a
+non-committing wrap, or one whose key derivation is a programmable random oracle. With both measures we conjecture the
+same bound plus a term for the channel. We have a sketch and no proof.
 
 \section{What the outputs say}\label{sec:leak}
 
@@ -394,15 +402,14 @@ the price.
 
 \subsection{The public}
 
-\begin{thm}\label{thm:price}
+\begin{thm}[The price; manuscript Theorem 2]\label{thm:price}
 For any book of blocks:
 \begin{enumerate}[label=(\alph*),leftmargin=1.9em]
 \item The prices at which some choice of fills in every order's demand set conserves units are exactly those with
   $\Dg(p) \le S \le \Dge(p)$, and $\ps$ is the least of them.
 \item If $\ps > 0$, some order with positive quantity has its limit exactly at $\ps$, and
   $\Dg(\ps-1) > S \ge \Dg(\ps)$.
-\item Count orders of positive quantity. If every bid of a buyer is below every ask of a seller, or there is no seller, then $\ps$ is the highest bid, or $0$ if
-  there is no buyer.
+\item Count orders of positive quantity. If no buyer's bid is above any seller's ask, then $\ps$ is the highest bid, or $0$ if there is no buyer. If every bid is strictly below every ask, nothing trades.
 \item There are books with the same $B$ and $\ps$ of which one trades and the other does not.
 \end{enumerate}
 \end{thm}
@@ -411,12 +418,12 @@ For any book of blocks:
 (a) At price $p$, orders above $p$ must be filled, those below must not, and those at $p$ may take any amount. This gives the
 interval. A price below $\ps$ has $\Dg(p) > S$. At $\ps$ itself, if $\ps>0$ then
 $\Dge(\ps) = \Dg(\ps-1) > S$. If $\ps = 0$ then $\Dge(0)$ counts every order and so includes the buy-back of every unit
-supplied. (b) $U(\ps) = \Dg(\ps-1) - \Dg(\ps) > 0$. (c) Below every ask, $\Dg(p)$ is $S$ plus the buyers' units above $p$, so
-$\Dg(p)\le S$ exactly when no buyer is above $p$. The highest bid is such a price if there is a buyer, and otherwise $0$
-is. With no seller $S=0$ and the argument is the same. (d) The two batches in the introduction.
+supplied. (b) $U(\ps) = \Dg(\ps-1) - \Dg(\ps) > 0$. (c) Let $h$ be the highest bid. Only sellers are above $h$, so $\Dg(h)\le S$. At $p<h$ every seller is above $p$, and so is
+some buyer, so $\Dg(p) > S$. With no buyer $\Dg(0)\le S$. If every ask is above $h$, then $\Dg(h)=S$ and $\lft = 0$, so no buyer is filled.
+(d) The two batches in the introduction.
 \end{proof}
 
-By Theorem~\ref{thm:privacy}, with no corrupt trader the public view adds nothing to $(B,R,\ps)$. An observer with any prior over books
+By Theorem~\ref{thm:privacy}, with no corrupt trader the public view adds nothing to $(B,R,\ps)$ (manuscript Theorem 2(f)). An observer with any prior over books
 ends with that prior conditioned on the price, the count and the rejected set. This holds for the public together with any $f$
 validators.
 
@@ -455,7 +462,7 @@ Any $f+1$ validators who pool shares & every order in the batch \\
 \end{tabularx}
 \end{table}
 
-Table~\ref{tab:learn} summarises the outputs. The clamp mode is cheap because the owner does the last comparison. The
+Table~\ref{tab:learn} summarises the outputs (manuscript Proposition 2$'$). The clamp mode is cheap because the owner does the last comparison. The
 first order at the price, in ticket order, learns $\lft = S - \Dg(\ps)$ exactly. A later one can learn a negative number,
 which says how far the units ahead of it exceeded what was left. Its fill, zero, would not have said that. A
 trader who keeps a small order at every level always has one at the price. It then reads one integer about the margin in each
@@ -468,7 +475,7 @@ existed~\cite{arlynx2026dark}.
 
 Thirty-four of 100 validators can pool their shares and read every order, including before the batch closes. They leave no
 evidence. They could trade on what they read. Thirty-four who post wrong values can change an opened value, and
-thirty-four who stay silent stop the batch. Erasure limits the damage of later corruption and does nothing about
+thirty-four who stay silent stop the batch. Erasure after the batch limits the damage of later corruption and does nothing about
 collusion at the time.
 
 This threshold is lower than for a plain sealed message, where a sender may require up to 67 shares. Correcting $f$ wrong posts out of $3f+1$ needs polynomials of degree $f$. At degree $2f$ a single wrong post
@@ -662,7 +669,9 @@ unimodular~\cite{baldwin2019understanding}. In one good none of that machinery i
 
 \para{The composed system.} Theorem~\ref{thm:privacy} assumes ideal preprocessing, delivery and beacon. The implemented preprocessing has an argument, fault-injection tests
 and no simulation proof. If corrupt preprocessing makes a sign wrong, the certificate mode can abort, and whether it does may depend on the book. The clamp mode has no such check. Aborts
-before the clearing are possible. Durable erasure is not implemented.
+before the clearing are possible. Durable erasure is not implemented. Synchrony is assumed and not tested: one late honest post during the validity check can admit a two-faced order.
+
+\para{Adaptive corruption.} The theorem is static. Section~\ref{sec:status} says what an adaptive one would need.
 
 \para{Threshold.} One third of the committee reads everything. No mechanism here detects or deters it.
 
