@@ -120,7 +120,7 @@ Listed with reasons in `docs/c1/v2/IMPLEMENTATION_NOTES.md` §1. In short:
 | R-15 | `c1v2_releaser_oblivious_and_subset_agreement` | no FO check: a ciphertext with foreign coins opens |
 | R-16 | `c1v2_gaussian_sampler_precision` | — |
 
-Tests beyond tests.md: `c1v2_dealing_complaints_blame_only_the_guilty`; `c1v2_f_plus_1_long_term_shares_are_the_trapdoor`; `c1v2_honest_end_to_end` and `…_p_r4096_n10`; `c1v2_rs_decoder_radius_and_agreement`; `c1v2_v3s_spectral_bound`; `c1v2_ring_ntt_matches_schoolbook`; `c1v2_ibe_roundtrip_with_central_trapdoor`; and the regressions for the v1 conformance failures (`c1v2_decomp_ties_follow_algorithm_1`, `c1v2_dkg_needs_n_minus_f_qualified_dealers`, `c1v2_prep_committee_has_f_plus_1_and_needs_one_qualified`; the missed-Pre case is in R-15, the timeout case is R-7, the Gaussian-width case is in R-16), `c1v2_slot_bound_release_is_one_message_after_decision`.
+Tests beyond tests.md: `c1v2_dealing_complaints_blame_only_the_guilty`; `c1v2_f_plus_1_long_term_shares_are_the_trapdoor`; `c1v2_honest_end_to_end` and `…_p_r4096_n10`; `c1v2_rs_decoder_radius_and_agreement`; `c1v2_decoder_catches_a_single_bad_column`, `c1v2_decoder_combinations_need_a_bound_seed`, `c1v2_combination_seed_binds_every_digest`, `c1v2_combination_count_meets_2_128`; `c1v2_v3s_spectral_bound`; `c1v2_ring_ntt_matches_schoolbook`; `c1v2_ibe_roundtrip_with_central_trapdoor`; and the regressions for the v1 conformance failures (`c1v2_decomp_ties_follow_algorithm_1`, `c1v2_dkg_needs_n_minus_f_qualified_dealers`, `c1v2_prep_committee_has_f_plus_1_and_needs_one_qualified`; the missed-Pre case is in R-15, the timeout case is R-7, the Gaussian-width case is in R-16), `c1v2_slot_bound_release_is_one_message_after_decision`.
 
 The three audit attacks (R-1, R-2, R-3) are ported as attacks: the adversary does what the audit's tests did, and the assertions are that it fails.
 
@@ -128,7 +128,7 @@ R-8 is checked from outside the validators: the event log is replayed, and every
 
 ### 3.1 Source-level mutation runs
 
-`crates/pqtr-c1/scripts/mutate.py` edits one line, runs one test, expects it to fail, and restores the file. [RAN at commit `bd3400f` in one run on a 24-thread host, in a copy of the tree synced from git; the crate's source digest was `f109cceeefe6dc5e` before and after the run, the same as the tree's. Output below, one line per mutation. The eleven mutations added since the previous run cover the audit fixes.]
+`crates/pqtr-c1/scripts/mutate.py` edits one line, runs one test, expects it to fail, and restores the file. [RAN at commit `bd3400f` in one run on a 24-thread host, in a copy of the tree synced from git; the crate's source digest was `f109cceeefe6dc5e` before and after the run, the same as the tree's. Output below, one line per mutation. The eleven mutations added since the previous run cover the audit fixes. At `19ebaa3` the decoder's exact column check was replaced by bound random combinations (§4.1), and the two mutations of the new check were run.]
 
 - In the first full run (commit `800a455`) `ungated-rel` survived: `c1v2_slot_bound_release_is_one_message_after_decision` did not try to release before the height's own decision. The test now does, and the mutation is killed.
 - A run interrupted by a session restart kept running unseen, and a second run overlapped it. Both mutated the same files, and three mutations were left in the tree. The tree was restored to the commit and both runs' later results were discarded. The runner now holds a lock, refuses to start when the crate's sources differ from git, and restores the file and stops cargo on SIGTERM.
@@ -160,7 +160,7 @@ dc-domain-unchecked: KILLED by c1v2_certificates_are_bound_to_chain_epoch_and_ro
 profile-unchecked: KILLED by c1v2_profile_must_cover_n_and_f (a profile covers only the f it was derived for)
 no-release-budget: KILLED by c1v2_release_budget_is_enforced (the release budget is enforced)
 encrypt-fixed-seed: KILLED by c1v2_encrypt_draws_a_fresh_seed (encrypt draws a fresh seed)
-decoder-no-column-check: KILLED by c1v2_decoder_checks_every_column (the decoder checks every column)
+decoder-no-column-check: KILLED by c1v2_decoder_checks_every_column (the decoder checks every column; replaced at 19ebaa3, below)
 no-dealer-minimum: KILLED by c1v2_dkg_needs_n_minus_f_qualified_dealers (DKG aborts below n - f qualified dealers)
 no-late-attribution: KILLED by c1v2_attribution_of_off_polynomial_shares (values arriving after the certificate are still attributed)
 no-fo-check: KILLED by c1v2_releaser_oblivious_and_subset_agreement (FO re-encryption check)
@@ -170,6 +170,10 @@ cdt-53-bits: KILLED by c1v2_gaussian_sampler_precision (192-bit CDT thresholds (
 no-rounding-bias-correction: KILLED by c1v2_decryption_noise_worst_case_dealers (the mean of the rounding terms is removed at decryption)
 ungated-rel: KILLED by c1v2_slot_bound_release_is_one_message_after_decision (zeta needs the decision of its own height)
 summary: 35 of 35 mutations killed
+== at 19ebaa3 (source digest 0eb2567b57a87add), --only the two that replace decoder-no-column-check
+two-combinations: KILLED by c1v2_decoder_combinations_need_a_bound_seed (three random column combinations)
+combination-seed-unbound: KILLED by c1v2_combination_seed_binds_every_digest (the combination seed hashes every signed digest)
+summary: 2 of 2 mutations killed
 ```
 
 ## 4. Measurements
@@ -206,16 +210,16 @@ Sizes are exact: ring elements packed at ⌈log₂ q⌉ bits, ML-DSA-65 signatur
 | one DKG dealing / one Prep dealing (dealer, one thread) | 0.35 / 0.96 s |
 | check one DKG / Prep dealing (one validator) | 5.5 / 10.7 ms, plus 9.3 / 15.9 ms once per dealing to expand the challenge |
 | consensus, one round, 100 validators | 0.7 s wall |
-| ω phase, all validators certify w | 10.8 s wall |
-| certify w (71 messages, 4 off) | 69.6 ms |
-| combine (71 messages, 4 off) | 215.2 ms |
+| ω phase, all validators certify w | 10.8 s wall (2.8 s at `19ebaa3`) |
+| certify w (71 messages, 4 off) | 69.6 ms (17.9 ms at `19ebaa3`) |
+| combine (71 messages, 4 off) | 215.2 ms (61.9 ms at `19ebaa3`) |
 | check a posted key | 9.8 ms |
 | encrypt / decrypt / KeyValid | 7.0 / 13.0 / 4.4 ms |
-| check one evidence object | 351 ms |
+| check one evidence object | 351 ms (35.5 ms at `19ebaa3`) |
 | ML-DSA-65 sign / verify | 0.54 / 0.29 ms |
 | whole run | 209 s wall |
 
-Certify and combine take 15 and 23 times as long as at commit `6e3af93` (4.5 and 9.3 ms then), against about three times for the single-thread dealing figures, so host load does not explain it. The decoder now checks every column of the received words against the decoded polynomial (audit P2-2): about (m − k)·k·d multiply-adds, 5 × 10⁶ here. At n = 2000 that is about 1.8 × 10⁹ per ω certification and 3.6 × 10⁹ per ζ combine [INFERRED arithmetic, not measured]: seconds per height on one thread. A deployment can keep the exact check or replace it by a few random linear combinations of the columns, drawn after the messages are fixed (each one misses an off-polynomial column with probability at most 1/q); the code keeps the exact check.
+At `bd3400f` the decoder checked every agreeing row in every column (audit P2-2): about (m − k)·k·d multiply-adds per decoding, 1.8 × 10⁹ per ω certification at n = 2000 [INFERRED arithmetic]. Certify and combine took 15 and 23 times as long as at `6e3af93`, against about three times for the single-thread dealing figures. At `19ebaa3` the decoder compares rows on three random linear combinations of the columns, with coefficients from a hash of the signed digest of every message decoded, so they are fixed only after the rows; with at most f rows off the honest polynomial a decoding goes wrong with probability at most m·q⁻³ (below 2⁻¹²⁸ for every profile up to 2¹⁶ rows). [RAN `c1v2_bench`, same arguments, at `19ebaa3` on the second 24-thread host at a load average of 65–110: certify 17.9 ms, combine 61.9 ms, evidence check 35.5 ms, ω phase 2.8 s wall; the dealing figures, 0.44 / 0.70 s, are close to the `bd3400f` run's.] The two runs were on different hosts, so the factor of 3.5–4 is approximate. The exact check is kept as a test-only function; `c1v2_decoder_catches_a_single_bad_column` checks the combinations' verdict against it.
 
 The harness memoises signature verification per message object: 78,588 verifications were requested by validators and 1,035 were computed. A deployment computes each one; at 0.29 ms that is 0.23 s per validator for the whole run.
 
@@ -314,7 +318,7 @@ Audit: `c1v2-audit/audit.md` in the consensus-release lanes, with four tests wri
 - **P0-1** (Prep pool without an honest dealer reveals s): committee 2f + 1, f + 1 qualified dealers required, qualified set recorded and named in ω. The dealing protocol no longer opens any share in public.
 - **P1-1** (forged early messages block release): verify before buffering.
 - **P1-2** (ω only at the moment of decision): ω when decision and pool are both present.
-- **P2**, fixed: certificate domain (chain, epoch, roster); profile tied to (n, f); release counter; `encrypt` draws the seed; a pool is never replaced; the decoder checks every column; a per-signer cap on buffered future votes; the rounding correction is now in spec.md §10, params.md §1 and theorem.md C5.
+- **P2**, fixed: certificate domain (chain, epoch, roster); profile tied to (n, f); release counter; `encrypt` draws the seed; a pool is never replaced; the decoder checks every column (exactly at `bd3400f`, on bound random combinations from `19ebaa3`); a per-signer cap on buffered future votes; the rounding correction is now in spec.md §10, params.md §1 and theorem.md C5.
 - **P2**, not changed: the V3S modulus (A1), memoised verification on objects with public fields, DKG seed selection, the slot-bound mode's proof status, zeroization of aggregates.
 - **Open after the fixes**: A7 and A8 (§0, first answer).
 

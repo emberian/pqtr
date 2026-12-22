@@ -131,7 +131,7 @@ The audit (`c1v2-audit/audit.md`, at `bffd646`) found one P0, two P1 and eleven 
 | (found in the same pass) a late envelope made an honest dealer publish a share | The dealing protocol's secrecy depended on timing in a second place | Answers carry ciphertexts; theorem.md Lemma S | `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody` |
 | P1-1: a junk-signed message in the early buffer blocks release | Validity was checked at use, not at storage | Signature, pool and shape are checked before a message is buffered | `c1v2_forged_early_messages_do_not_block_release`, `c1v2_forged_early_rel_does_not_block_a_late_validator` |
 | P1-2: ω only at the moment of decision | Release was tied to an order of events (pool, then decision) nothing enforces | ω when both are present; spec §6 lists what release depends on in time | `c1v2_omega_is_sent_when_the_pool_arrives_after_the_decision` |
-| P2-2: decoder trusts three random combinations | Spec §9 asked for a check on all columns | Exact check of every agreeing row in every column; retry with fresh coefficients on a mismatch | `c1v2_decoder_checks_every_column` |
+| P2-2: decoder trusts three random combinations | Spec §9 asked for a check on all columns, and the coefficients came from a seed the caller chose | Three random linear combinations of the columns, coefficients from `combination_seed`, a hash of the signed digest of every message decoded; misses with probability at most m·q⁻³ when at most f rows are off (an exact check of every column replaced at `19ebaa3`, kept as a test-only function) | `c1v2_decoder_catches_a_single_bad_column`, `c1v2_decoder_combinations_need_a_bound_seed`, `c1v2_combination_seed_binds_every_digest`, `c1v2_combination_count_meets_2_128` |
 | P2-3: `prep_finish` overwrites a pool | — | A pool index is dealt once | `c1v2_prep_never_replaces_a_pool` |
 | P2-4: votes not bound to chain or epoch | "No other DC_h exists" needed it | Votes and proposals sign (chain, epoch, roster digest) | `c1v2_certificates_are_bound_to_chain_epoch_and_roster` |
 | P2-5: profile not tied to (n, f); no release counter | C4 and C5 are per (n, f) and per Q | `Setup::try_new` refuses a profile outside its f and its honest-dealer count; each validator counts its ζ and stops at Q | `c1v2_profile_must_cover_n_and_f`, `c1v2_release_budget_is_enforced` |
@@ -183,7 +183,8 @@ Each row was run by `crates/pqtr-c1/scripts/mutate.py`, which edits one line, ru
 | certificate domain | `c1v2_certificates_are_bound_to_chain_epoch_and_roster` |
 | profile covers (n, f); release budget | `c1v2_profile_must_cover_n_and_f`; `c1v2_release_budget_is_enforced` |
 | fresh KEM seed | `c1v2_encrypt_draws_a_fresh_seed` |
-| exact column check in the decoder | `c1v2_decoder_checks_every_column` |
+| three column combinations in the decoder | `c1v2_decoder_combinations_need_a_bound_seed` |
+| combination seed hashes every signed digest | `c1v2_combination_seed_binds_every_digest` |
 
 ## 4. Traffic, counted per receiver (A5)
 
