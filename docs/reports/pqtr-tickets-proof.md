@@ -7,6 +7,39 @@ Isabelle session `Consensus_Release_A` (theories `GGM`, `Secrecy_GGM`,
 [READ] source or theory read, [RAN] a test that exercises the fact,
 [INFERRED] my argument.
 
+## Update, 2026-12-22: §4.3 for plain events is machine-checked; the fact about the seed is checked against FIPS 203
+
+Added by a later lane. The text below is unchanged.
+
+**The fact** (§4.3 had it "from memory"). FIPS 203, Algorithm 16, `ML-KEM.KeyGen_internal(d, z)`:
+"1: (ek_PKE, dk_PKE) ← K-PKE.KeyGen(d)  2: ek ← ek_PKE  3: dk ← (dk_PKE ‖ ek ‖ H(ek) ‖ z)". Algorithm 18 uses z
+only in "7: K̄ ← J(z ‖ c)", the implicit-rejection value. `libcrux-ml-kem` 0.0.13, `ind_cca::generate_keypair`,
+splits its 64 bytes at 32 the same way: the first half goes to `ind_cpa::generate_keypair`, the second is
+`implicit_rejection_value`, copied into the private key. So the encapsulation key is a function of the first 32
+bytes of the seed.
+
+**The theorem.** Theory `Leaf_Hiding` does not go through `labelled_cpa` and a separate hiding lemma. It takes
+the static game of `Secrecy_ROM` with every public key a pair (ek, label), the label of atom a the value
+F(tw a, seed a) of a uniformly random function F, and F given to both stages as an oracle. `tw a` is the public
+value hashed with the seed: nothing for a plain key, the ticket index for a ticket key. Theorem `leaf_secrecy`:
+the advantage is at most the bound of `rom_secrecy` for the KEM whose public key is ek alone, plus, for each
+challenge bit, (number of honest atoms) × (number of atoms + number of hash queries) / |Z|. `leaf_ggm_secrecy`
+is the same with tree-derived seeds and the two forest terms of `ggm_secrecy`.
+
+**The count.** One hiding term per honest atom and bit. Substituting `labelled_cpa` into each IND-CPA term of
+`rom_bound` would give eight per honest leaf occurrence (four IND-CPA terms per leaf, two hiding terms each);
+the hash is instead removed once, in the outer game, before any hybrid.
+
+**What this does not replace.** `ticket_static_secrecy` still carries `lh_adv` as a named term: its game is the
+leak game, not `rom_game`, and the random-oracle step was not redone for it. The pieces it needs (a uniform
+function resampled at chosen points, a logging hash oracle beside another oracle, the bound for an unread z)
+are lemmas of `Leaf_Hiding`. The assumption that the seed hash is independent of ML-KEM's internal hashing and
+of the seed derivation is a modelling assumption in both.
+
+**Keys a member decapsulates with.** The argument "no party decapsulates under an unopened key" does not hold
+for summed release: a member's sum contains a pad derived from J(z ‖ c) for a malformed ciphertext. The code no
+longer publishes a seed hash for those keys (Aggregate leaves), so no statement is needed there.
+
 ## 0. The claim, and what it leaves out
 
 **Claim.** An order sealed to ticket j* of a ticketed tag stays sealed if

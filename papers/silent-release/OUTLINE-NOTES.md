@@ -496,3 +496,49 @@ part report `report-isa-consA-sync.adapt.md`. Theories `Secrecy_Adaptive`, `Secr
 
 Pending before deposit, added by this lane: the adaptive hash-oracle step (bad event: the hash is asked at
 the seed of a key that is not opened; bound (q_H + n)/2^256 per hiding term, four hiding terms per leaf).
+
+## Revision 5 input, part 1 (22 December, lane consA-sync: seed hashes; recipient and mixer keys; `main.tex` not edited by that lane)
+
+Sources: `docs/reports/pqtr-tickets-proof.md`, "Update, 2026-12-22"; `docs/reports/pqtr-a-2.md`, "Addition,
+2026-12-22"; the lane's part report `report-isa-consA-sync.leaf.md` (workshop tree), which has the theorem
+statements, the FIPS 203 and library quotes, and the build lines.
+
+### What the paper may now state
+
+1. **Static secrecy covers the published seed hashes** (closes "Pending before deposit" item 3, last two
+   clauses, for plain events). Theorem `leaf_secrecy` / `leaf_ggm_secrecy`: in the game every public key is
+   the pair (encapsulation key, hash of the seed), the hash is a random oracle the adversary queries, and the
+   advantage is the bound of Theorem `thm:static` for ML-KEM's own public key plus
+   2 · h · (a + q_H) / 2^256, with h the number of honest keys in the policy, a the number of keys in the
+   policy and q_H the number of hash queries. No lattice assumption enters the added term. The sentence at
+   §6.4 (l. 996–1003 at `6884b69`) that bounds the hiding term "on paper" can be replaced by a citation of
+   the theorem; "two hiding terms per key" (l. 586) becomes "one term per honest key and challenge bit".
+2. **The fact it rests on, with its source**: the ML-KEM seed is d ‖ z; FIPS 203 Algorithm 16 computes the
+   encapsulation key from d alone and puts z into the decapsulation key, where Algorithm 18 uses it only for
+   the rejection value J(z ‖ c). Cite FIPS 203 for this; the library splits the 64 bytes the same way.
+3. **Why this needs "no decapsulation before release"**, and what was done where that fails: for summed
+   release members decapsulate under unreleased keys, the argument does not apply, and the code no longer
+   publishes a seed hash for those keys. (The parent lane's notes say what the leaf holds instead.)
+4. **Release to a recipient holds under chosen-ciphertext attack on the recipient**: Theorem
+   `recipient_cca_secrecy`. A party without the recipient's key, holding every member's seed, choosing the
+   message key and the policy layer, and given the recipient's decryption of any other ciphertext before and
+   after the challenge, has advantage at most 2 δ + 2 Adv^{ind-cca}_{KEM} + 2 Adv^{prf} + Adv^{ot-cca}_{body},
+   with δ the decapsulation-failure probability. Row for Table 5; §6.6 / §9 may drop "a recipient's key …
+   also decapsulate[s] chosen ciphertexts" from the open points.
+5. **One honest mixer hides which purchase a listed key came from**: `mixer_unlinkable` and
+   `cascade_layer_unlinkable`, for two honest items and one honest mixer, with the layers' coins expanded from
+   the buyer's 32 bytes as the code does. Assumptions: the recipient bound above, and that the expansion's
+   outputs for one commitment are indistinguishable from independent coins.
+
+### What it may not state
+
+- That ticket keys' seed leaves are covered by a checked random-oracle bound: `ticket_static_secrecy` keeps the
+  hiding term as a named assumption (unless the ticket part of the lane reports otherwise).
+- That the late-corruption theorem covers the seed hash, on the strength of this part (see the lane's adaptive
+  part).
+- Anything about the cascade as a whole: several mixers, more than two buyers, robustness. A batch that holds
+  one honest item without the other is outside the game.
+- Several challenge ciphertexts to one recipient key; recipient anonymity.
+- Modelling assumptions to name once: the seed hash (Keccak-256) is a random oracle independent of ML-KEM's
+  internal hashing and of the SHAKE256 seed derivation; SHAKE256 under different labels is treated as
+  independent functions.
