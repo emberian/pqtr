@@ -41,6 +41,13 @@ the editorial pass, "Pending before Zenodo") are superseded by it.
 10. **Times are single runs on a loaded machine.** Byte counts are exact.
 11. **At the deposit:** the DOI line under the affiliation, the licence of the paper, and the companion papers
     cited by DOI.
+12. **The archive's dry run** (22 December, against the newest finished build record of the theories) finds every
+    number of the paper in the output of a rerun or in a saved output, and lists three things. (a) Theorems and
+    theories that are in no archived session, and theories changed since the build: the record predates the
+    theories of the packed protocol, the messages of a round, the staged lemma and the opening with wrong posts,
+    and item 1 above. A record made from a commit that holds all of them clears these. (b) Files of another
+    crate that the conformance tests depend on and that are not committed. (c) Nothing else, once the two build
+    logs named below are read as replaced by the build record (the manifest says so).
 
 Roots:
 - `PQTR/` = this repository, branch `dev`.
