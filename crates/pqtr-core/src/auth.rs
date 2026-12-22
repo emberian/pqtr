@@ -41,7 +41,7 @@
 use crate::{
     Hash, keccak,
     merkle::{Tree, multiproof_root},
-    sig,
+    sig, take,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use subtle::ConstantTimeEq;
@@ -202,6 +202,77 @@ impl Opening {
     /// index and a count per tree, and the hashes.
     pub fn len(&self) -> usize {
         1 + 8 * (1 + usize::from(self.group.is_some())) + 32 * self.hashes()
+    }
+
+    /// The wire form of that length, for an opening whose branches have
+    /// their [branch_len] hashes: flags (salt, group, other half), index and
+    /// count of the leaf's tree and of the group's, then the hashes in the
+    /// order salt, leaf siblings, group siblings, other half.
+    pub fn encode(&self) -> Vec<u8> {
+        let flags = u8::from(self.salt.is_some())
+            | u8::from(self.group.is_some()) << 1
+            | u8::from(self.other.is_some()) << 2;
+        let mut out = vec![flags];
+        let branches = || std::iter::once(&self.leaf).chain(&self.group);
+        for b in branches() {
+            out.extend(b.index.to_le_bytes());
+            out.extend(b.count.to_le_bytes());
+        }
+        out.extend(self.salt.iter().flatten());
+        for b in branches() {
+            out.extend(b.siblings.iter().flatten());
+        }
+        out.extend(self.other.iter().flatten());
+        out
+    }
+
+    /// Consume one opening. On a malformed or truncated one the cursor
+    /// stays put.
+    pub fn decode(input: &mut &[u8]) -> Option<Self> {
+        let mut b = *input;
+        let [flags] = take(&mut b)?;
+        if flags > 7 {
+            return None;
+        }
+        let shape = |b: &mut &[u8]| {
+            let index = u32::from_le_bytes(take(b)?);
+            let count = u32::from_le_bytes(take(b)?);
+            (index < count).then_some((index, count))
+        };
+        let leaf = shape(&mut b)?;
+        let group = if flags & 2 != 0 {
+            Some(shape(&mut b)?)
+        } else {
+            None
+        };
+        let hash = |b: &mut &[u8], present: bool| match present {
+            true => take::<32>(b).map(Some),
+            false => Some(None),
+        };
+        let branch = |b: &mut &[u8], (index, count)| {
+            let siblings = (0..branch_len(count, index))
+                .map(|_| take(b))
+                .collect::<Option<_>>()?;
+            Some(Branch {
+                index,
+                count,
+                siblings,
+            })
+        };
+        let salt = hash(&mut b, flags & 1 != 0)?;
+        let leaf = branch(&mut b, leaf)?;
+        let group = match group {
+            Some(shape) => Some(branch(&mut b, shape)?),
+            None => None,
+        };
+        let other = hash(&mut b, flags & 4 != 0)?;
+        *input = b;
+        Some(Self {
+            salt,
+            leaf,
+            group,
+            other,
+        })
     }
 }
 
@@ -401,6 +472,11 @@ impl Closed {
         })
     }
 
+    /// The recipients of the round's private messages, ascending.
+    pub fn recipients(&self) -> impl Iterator<Item = u32> + '_ {
+        self.groups.iter().map(|g| g.0)
+    }
+
     /// What `to`, or with [PUBLIC] every reader of the broadcasts, needs
     /// beside the messages themselves to check all of them at once.
     pub fn delivery(&self, to: u32) -> Option<Delivery> {
@@ -462,6 +538,13 @@ impl Delivery {
             .collect::<Option<Vec<_>>>()?;
         let root = openings[0].root(sender, &messages[0].0, messages[0].1)?;
         Some((root, openings))
+    }
+
+    /// Hashes carried: the group's salt and path, and the other half.
+    pub fn hashes(&self) -> usize {
+        usize::from(self.salt.is_some())
+            + self.group.as_ref().map_or(0, |g| g.siblings.len())
+            + usize::from(self.other.is_some())
     }
 
     /// Bytes on a wire that derives nothing from context.
@@ -738,6 +821,32 @@ mod tests {
                     o.leaf.siblings.len() + if private { 4 } else { 1 }
                 );
                 assert_eq!(o.len(), 32 * o.hashes() + if private { 17 } else { 9 });
+                // One wire form: nothing shorter, nothing longer, no other flags.
+                let bytes = o.encode();
+                assert_eq!(bytes.len(), o.len());
+                let mut rest = &bytes[..];
+                assert_eq!(Opening::decode(&mut rest), Some(o.clone()));
+                assert!(rest.is_empty());
+                let mut longer = bytes.clone();
+                longer.push(7);
+                let mut rest = &longer[..];
+                assert_eq!(Opening::decode(&mut rest), Some(o.clone()));
+                assert_eq!(rest, [7]);
+                let mut rest = &bytes[..bytes.len() - 1];
+                assert_eq!(Opening::decode(&mut rest), None);
+                assert_eq!(rest.len(), bytes.len() - 1);
+                let mut flagged = bytes.clone();
+                flagged[0] |= 8;
+                assert_eq!(Opening::decode(&mut &flagged[..]), None);
+                let mut outside = bytes.clone();
+                outside[1..5].copy_from_slice(&o.leaf.count.to_le_bytes());
+                assert_eq!(Opening::decode(&mut &outside[..]), None);
+                for flag in [1, 2, 4] {
+                    let mut other = bytes.clone();
+                    other[0] ^= flag;
+                    let read = Opening::decode(&mut &other[..]);
+                    assert!(read.is_none_or(|read| !roots.readable(sender, 4, a, body, &read)));
+                }
                 // A third party needs the sender's key and nothing else.
                 let proof = roots.proof(sender, 4, a, body, &o).unwrap();
                 assert!(proof.verify(&vks[sender as usize]));
@@ -780,6 +889,7 @@ mod tests {
                     assert_eq!(*o, closed.opening(s.2).unwrap());
                 }
                 assert_eq!(d.len(), if to == PUBLIC { 33 } else { 1 + 64 + 8 + 64 });
+                assert_eq!(d.hashes(), if to == PUBLIC { 1 } else { 4 });
                 // One missing, reordered or foreign message and nothing opens.
                 let root_of = |m: &[_]| d.openings(sender, to, m).map(|r| r.0);
                 assert_ne!(root_of(&given[1..]), Some(root));
@@ -792,6 +902,8 @@ mod tests {
                 assert_eq!(root_of(&[]), None);
                 assert_eq!(d.openings(sender, to ^ 1, &given), None);
             }
+            let others: Vec<_> = (0..N).filter(|&to| to != sender).collect();
+            assert_eq!(closed.recipients().collect::<Vec<_>>(), others);
             assert!(closed.delivery(sender).is_none());
             assert!(closed.opening(Handle { to: sender, at: 0 }).is_none());
             assert!(closed.opening(Handle { to: PUBLIC, at: 6 }).is_none());

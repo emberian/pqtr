@@ -71,6 +71,12 @@ def instrument(root):
     disable('opening: empty half spelled out', 'self.other == Some(empty(!private))')
     disable('delivery: recipient', 'messages.iter().any(|m| m.0.to != to)')
 
+    # The wire form.
+    disable('decode: unknown flags', 'flags > 7')
+    waive('decode: index inside the tree', 'index < count')
+    change('decode: cursor moves on success only', '*input = b;\n        Some(Self {',
+           '*input = b;\n        if @ { *input = &[]; }\n        Some(Self {')
+
     # Admission and reading.
     disable('admit: signature', '!signed.verify(key)')
     disable('admit: known statement', 'known.is_some_and(|k| k.statement == signed.statement)')
