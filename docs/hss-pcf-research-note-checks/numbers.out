@@ -1,0 +1,63 @@
+## ag_estimate.py
+binary-error LWE, dimension n, m samples, q irrelevant to the algebraic attack
+     n      m     C |  ACFP bits w=2   w=2.37 | d_reg log2 binom  bits w=2
+   512   6144  12.0 |             89      105 |    10         68       137
+   768   6144   8.0 |            189      224 |    19        126       251
+  1024   6144   6.0 |            323      382 |    30        193       386
+  1536   6144   4.0 |            691      819 |    64        383       767
+   768   3072   4.0 |            346      410 |    35        204       407
+   768   1536   2.0 |            665      788 |    76        364       728
+   256   6144  24.0 |             25       29 |     4         27        55
+   384   6144  16.0 |             52       62 |     7         48        96
+   768  12288  16.0 |            104      123 |    11         80       161
+
+## stretch_attack.py
+nk = public-key coefficients, k = seed dimension, m = 8 nk sign bits
+nk= 12 k=  6 m=  96: rank=  6 free dims=  0  seed recovered by linear algebra: True
+nk= 12 k= 12 m=  96: rank= 12 free dims=  0  seed recovered by linear algebra: True
+nk= 12 k= 13 m=  96: rank= 12 free dims=  1  seed recovered by linear algebra: False
+nk= 12 k= 24 m=  96: rank= 12 free dims= 12  seed recovered by linear algebra: False
+nk= 16 k= 16 m= 128: rank= 16 free dims=  0  seed recovered by linear algebra: True
+nk= 16 k= 32 m= 128: rank= 16 free dims= 16  seed recovered by linear algebra: False
+With k <= nk the public key alone determines the seed, hence every sign bit and the secret key.
+With k > nk, k - nk dimensions stay free; what is left is a binary-error LWE instance of that dimension.
+
+## sims.py
+S1  additive PRZS square opening: 200/200 rows give y = x^2 (n=10, f=3, 7 senders, 0 dealt mask sharings)
+S4  exact view check in F_7: 21 (corrupt share, y) classes, 21 with two candidate x, 0 classes where the view distribution differs between candidates
+S2  dot utility as degree-1 local evaluation: 40/40 correct (order = 1 unary vectors of length 26; 1*d+1 = 3 shares reconstruct)
+S2  dot utility as degree-2 local evaluation: 40/40 correct (order = 2 unary vectors of length 26; 2*d+1 = 5 shares reconstruct)
+S2  dot utility as degree-3 local evaluation: 40/40 correct (order = 3 unary vectors of length 26; 3*d+1 = 7 shares reconstruct)
+S3  sign from two one-hot digit tables (64+128 entries), two triples, degree-f releases only, field 2^13-1, |E| <= 4095: 400/400 correct
+
+## cost_model.py
+A. exact ML-KEM-768 key generation, bytes per validator per key (average over validators)
+variant                                                       n  x deal  o deal  squares  t-hat   total
+V0 pqtr-mpc as built (model; measured 38.1-38.6 kB)         100   13755   13755     9216   1152   37878
+V1 + pairwise-PRF zero masks (no o)                         100   13755       0     9216   1152   24123
+V2 + only the 2f+1 basis sends squares                      100   13755       0     6175   1152   21082
+V3 + linear stretch, k=1536 seeds (new assumption)          100    3439       0     6175   1152   10766
+V3' + t-hat posted by f+1 only (optimistic)                 100    3439       0     6175    392   10005
+V3'' same with k=1792 seeds                                 100    4012       0     6175    392   10578
+V0 pqtr-mpc as built (model; measured 38.1-38.6 kB)        2000   13817   13817     9216   1152   38002
+V1 + pairwise-PRF zero masks (no o)                        2000   13817       0     9216   1152   24185
+V2 + only the 2f+1 basis sends squares                     2000   13817       0     6142   1152   21112
+V3 + linear stretch, k=1536 seeds (new assumption)         2000    3454       0     6142   1152   10749
+V3' + t-hat posted by f+1 only (optimistic)                2000    3454       0     6142    384    9981
+V3'' same with k=1792 seeds                                2000    4030       0     6142    384   10557
+
+B. committee of f+1 with additive sharing and silent square pairs (D3), per key
+n=100: committee member 18432 B, average over all validators 6267 B, additive->Shamir conversion 2111 B, t-hat 392 B, total avg 8770 B; pairwise PCG seeds per member: 66
+n=2000: committee member 18432 B, average over all validators 6147 B, additive->Shamir conversion 2111 B, t-hat 384 B, total avg 8643 B; pairwise PCG seeds per member: 1332
+
+C. keys a party must hold for pseudorandom sharings (count of minimal-support codewords it is in)
+n=100, f=33: degree-f Shamir PRSS: C(n-1,f) = 2^87; additive zero sharing over the 2f+1 basis: 66 pairwise keys; zero sharing for 2 packed slots: C(2f,2) = 2145; 3 slots: C(2f,3) = 45760
+n=2000, f=666: degree-f Shamir PRSS: C(n-1,f) = 2^1829; additive zero sharing over the 2f+1 basis: 1332 pairwise keys; zero sharing for 2 packed slots: C(2f,2) = 886446; 3 slots: C(2f,3) = 392991060
+
+D. preprocessing for one sign test [E >= 0] (design C3), field 2^b - 1
+   mult cost per validator: 2.2 elements (PRZS masks, basis sends) to 4 elements (as built)
+   2^13-1: tables 64+128, ~194 mults: 0.7-1.3 kB per comparison; 256 ticks: 0.18-0.32 MB; 8-step bisection: 6-10 kB; release 9.8 B per validator per comparison
+   2^17-1: tables 512+256, ~770 mults: 3.6-6.5 kB per comparison; 256 ticks: 0.92-1.68 MB; 8-step bisection: 29-52 kB; release 12.8 B per validator per comparison
+   2^19-1: tables 1024+512, ~1538 mults: 8.0-14.6 kB per comparison; 256 ticks: 2.06-3.74 MB; 8-step bisection: 64-117 kB; release 14.2 B per validator per comparison
+   2^31-1: tables 65536+32768, ~98306 mults: 838.1-1523.7 kB per comparison; 256 ticks: 214.54-390.08 MB; 8-step bisection: 6704-12190 kB; release 23.2 B per validator per comparison
+   bitwise variant (b bits, ~2b triples, ~log2(b)+2 linear rounds): 2^13-1: 0.14-0.25 kB, 2^17-1: 0.24-0.43 kB, 2^19-1: 0.30-0.54 kB, 2^31-1: 0.79-1.44 kB
