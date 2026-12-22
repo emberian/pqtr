@@ -77,12 +77,11 @@ Paths are in this repository unless a line says otherwise.
    2025/1789, 2026/419 and 2022/634 that `RELATED-WORK-NOTES.md` lists.
 10. **The archive** must be assembled against a build record of the committed theories. The dry run of this pass
     (record `2026-12-22-pm`; named in `papers/lattice-tibe/DEPOSIT.md`) finds every number of the paper in the
-    output of a script it ran again, resolves every name in these notes, and lists three things that are not this
+    output of a script it ran again, resolves every name in these notes, and lists two things that are not this
     paper's to settle: one theory of an imported session (`Dispute.thy` of the coupling session) changed after the
-    record was made, and a record of the committed tree was queued by the lane that committed it; the session file
-    of the workshop repository carries another lane's uncommitted session entries; and two files of the slot-key
-    crate, which the archive takes because the measurement crate depends on that crate, are another lane's
-    uncommitted work.
+    record was made, and a record of the committed tree was queued by the lane that committed it; and the session
+    file of the workshop repository carries another lane's uncommitted session entries (the entry of `C1_Release`
+    is as committed).
 11. **Subtitle.** Title and subtitle are those of the old draft, whose notes say the author had not seen them.
 12. **Not reviewed for constant time.**
 
