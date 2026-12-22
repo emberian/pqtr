@@ -27,7 +27,8 @@ kept for paper 2's lane. 14 pages.
 
 New section and table numbers: §3.1 six rounds (Tables 1, 2), §3.2 binding (Propositions 1, 2), §3.3 the rule,
 §3.4 per-round key layer (Lemma 3, Table 3), §3.5 other protocols (Table 4), §3.6 earlier statements, §4 proofs
-(Table 5 sessions, Table 6 chain; Theorems 4 release, 5 Tendermint, 6 counterexample, 7 end-to-end), §5 related work
+(Table 5 sessions, Table 6 chain; Theorems 4 release, 5 Tendermint, 6 counterexample, 7 end-to-end for rule (a),
+8 end-to-end for rule (b), Corollary 9 termination), §5 related work
 (§5.1 comparison, Table 7), §6 limits, §7 conclusion.
 
 Inputs: `CR/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md` (P0 0, P1 1, P2 5), `audit-3.md` §6 (build),
@@ -35,6 +36,9 @@ Inputs: `CR/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md` (P0 0, P1 1,
 `Round_Pad.thy`, `report-isa-adaptive-2.md` (§0 only; paper 2 material).
 
 ### Corrections applied
+
+"Revision 3b" below supersedes three rows of this table: Proposition 2 is now an Isabelle theorem, rule (b) is lifted
+to the random oracle, and the build cited in §4.5 is the later one.
 
 | Source | Change |
 |---|---|
@@ -68,7 +72,7 @@ Inputs: `CR/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md` (P0 0, P1 1,
 | Related work on Lie–Marsh, ABC++, Orcaella, Lewis-Pye–Roughgarden, Fast Tendermint, and §5.1 | Pasted from `related-work-draft.tex` (READ-LANE; that file's header lists what was read). My edits: citations of Proposition 2 where the draft cited Proposition 1 for a later-state claim; the Boneh et al. paragraph now uses "by the count in the proof of Proposition 2"; the ABC++ sampled-committee sentence is shortened; "Models of Tendermint" merged with the Ivy/TLA+ sentences and hvanz. |
 | Ladon: threshold KEM for key management in confidential computing | READ-ME the abstract in paperbin (old row said nobody had read it) |
 | SHAKE256 input lengths 33 and 1,120 bytes in ML-KEM-768 | READ-ME FIPS 203 eqs. (4.3), (4.4) and the decapsulation line `K̄ ← J(z‖c)` (32 + 1,088). Closes that part of old pending item 11. |
-| Session sizes 4,569 lines in 11 theories and 2,438 in 6; layer theories 603 lines in 2 | RAN `wc -l` on 22 Dec; the two sessions' files are committed at `273000b4d`, the revision the build used |
+| Session sizes; layer theories | Superseded by Revision 3b (4,629 and 2,799 lines). The layer theories are now 322 + 287 lines; the paper says "about 600". |
 
 Unchanged claims (six rounds, Tables 1, 2, 4, Theorems 4–7 and their caveats, Xiang et al., TrX, Aptos, FairyRing) keep
 their rows in the sections below.
@@ -79,20 +83,22 @@ their rows in the sections below.
 2. **Companion archive does not exist.** The two sessions are committed in the workshop repository; `Round_Key.thy` and
    `Round_Pad.thy` are untracked there; the scripts are in lane directories; the review reports contain machine names
    and local paths and need a pass.
-3. **`Round_Key.thy` / `Round_Pad.thy` are unbuilt.** A lane's build of them (session `A3R_Coupling`) failed at 23:43
-   on 21 Dec on two proof steps of `Round_Key.thy`; a rebuild with the files as they now are (checksums match the local
-   copies) was still waiting for a slot at 00:20 on 22 Dec. When it is green: add them to a session in `ROOT`, change
-   the "had not completed" sentences in §3.4 and §4.5, and Lemma 3 can carry its theorem name.
-4. **Rule (b) is not lifted to the random oracle** (§4.4). The paper expects the lift to reuse the rule (a) argument.
-5. **Proposition 2 is not an Isabelle theorem.** It should be a short corollary of `tm_locking` and the corruption
-   bound, stated over the history of precommits sent while honest (`Round_Key.thy` already has that history).
+3. **`Round_Key.thy` / `Round_Pad.thy` are unbuilt.** A lane's build of them failed at 23:43 on 21 Dec on two proof
+   steps; its rebuild waited half an hour for a slot and never ran. Since then `Round_Key.thy` was edited (322 lines,
+   00:42 on 22 Dec), `Round_Pad.thy` moved up one directory (287 lines), and the proof lane `isa-small` changed
+   theories that `Round_Key.thy` imports without rebuilding it. Neither file is in `ROOT`. The paper says "No build has
+   checked them". When one has: add them to a session, change that sentence in §3.4 and §4.5, and Lemma 3 can carry its
+   theorem name.
+4. *Closed (Revision 3b).* Rule (b) is lifted to the random oracle.
+5. *Closed (Revision 3b).* Proposition 2 is an Isabelle theorem.
 6. **Pseudocode-to-model refinement is by hand** (crosscheck P2-1), and so is the claim that the 60 events are a run of
    the pseudocode (P2-3). The CometBFT transfer is an unchecked reading (P2-2).
 7. **The claim about Boneh et al. names authors.** It is conditional in the text ("read with the precommit as the
    commit vote and the block hash as the context"). The proceedings version is unread. ember decides whether to write
    to the authors before the deposit; I have not contacted anyone.
-8. **No composed statement with key generation** (audit-3 P1-3). Key-recovery and non-termination terms are unbounded
-   or not shown zero at protocol level. No ML-KEM-768-shaped instance of the oracle and Tendermint locales. All stated.
+8. **No composed statement with key generation** (audit-3 P1-3). Key-recovery terms are unbounded. No
+   ML-KEM-768-shaped instance of the oracle and Tendermint locales. All stated. (The non-termination terms are closed,
+   Revision 3b.)
 9. **Per-round layer figures were not repeated by me**, and its inner share in the measurement is not the ML-KEM share.
    The layer is not wired to the key generation of paper 2.
 10. **Table 4 rows outside Tendermint are unchecked arguments**, for static corruption. MonadBFT is left out.
@@ -100,9 +106,48 @@ their rows in the sections below.
 12. **Aptos statements are a snapshot** of 21 December 2026; consider pinning a commit hash.
 13. **Not read by me**: the Ivy and TLA+ Tendermint developments (summaries only); Lie–Marsh, ABC++, Orcaella,
     Lewis-Pye–Roughgarden and Fast Tendermint (read by the related-work lane); the hvanz proofs beyond the README.
-14. **Length.** 14 pages, the top of the target. First candidates to cut: "Toward a quantum statement" (§5.1) and the
-    ABC++ paragraph, about half a page together.
-15. **DOI line** under the affiliation once the deposit exists; **disclosure wording** is ember's to set.
+14. **Length.** 15 pages after Revision 3b: the text ends on page 14 and the references run one column onto page 15.
+    To return to 14, cut about 1.2 columns; first candidates are "Toward a quantum statement" (§5.1) and the ABC++
+    paragraph, which give about two thirds of that.
+15. **DOI line** under the affiliation once the deposit exists. The disclosure paragraph names Claude, Gemini and
+    Codex since `3d2c0af`; kept as it is.
+16. **No cold reader for the Revision 3b statements**: `tm_exposed_binding_cannot_lose` (is the hypothesis on S the
+    paper's "holds 2f+1 shares"?), `release_on_locked_vote_rom` and its Tendermint instance, and the changed
+    hypothesis of `rom_red_lossless`. The paper says so in §4.5, §6 and the abstract.
+17. **The two sessions are uncommitted in their current form.** `threshold_mlkem/` and `coupling/` differ from
+    `273000b4d` by the proof lane's additions. The paper's Table 5 has the new counts and names no revision. The
+    companion archive (item 2) must take the theories as built on 22 Dec at 01:15, or a later build.
+
+### Revision 3b (four proof items closed; paper updated)
+
+Input: `CR/lanes/L4-crypthol-games/report-isa-small.md` (lane `isa-small`). It appended a note here saying the paper
+text was not yet changed; this section replaces that note. **What I checked myself:** I read each statement below in
+the theory files on 22 Dec, read the `Finished` lines of the lane's build log (`Finished Threshold_MLKEM_Release`,
+`Finished Consensus_Coupling`, `Finished MPC_Adaptive`, `Finished MPC_Active`, 01:15:56), and compared checksums of
+`Coupled_ROM.thy`, `Tendermint_Model.thy`, `Consensus_Coupling.thy`, `ROM_Release.thy` and `Random_Function.thy` on the
+build machine with the local tree: identical. I did not rebuild.
+
+| Paper | Theory statement (READ-ME) |
+|---|---|
+| Proposition 2, restated: S a set of 2f+1 validators, each corrupted, or having precommitted (r, v), or having decided v, in some state; every decision in that or any later state is v | `tm_exposed_binding_cannot_lose` (`Tendermint_Model.thy`): `S ⊆ {..<n}`, `2*f+1 ≤ card S`, the three-way disjunction per member with "decided v" in any round, `later st st'` (reflexive), `dec (ps st' q) = Some (r', w)` gives `w = v`. The paper's proof sketch follows the Isabelle proof (stability by `later_mono`; decided case by `tm_agreement`; otherwise `honest_part` and `tm_locking`). |
+| "a form of it for any protocol with the state-local locking property" | `exposed_binding_cannot_lose` in locale `release_on_locked_vote` (`Consensus_Coupling.thy`): `2*f < card (exposed st s)`, `later st st'`, `s' ∈ decided st' i` give `¬ conflict s s'`. Also cited in §4.3. |
+| "The hypothesis is met in a reachable state: … three shares of (round 5, w)" | `six_w_cannot_lose`, with `S = {0, 1, 3}`, `r = 5`, from `six_round5` (parties 0 and 1 precommitted True in round 5) and party 3 corrupted |
+| The sentence "not itself a theorem of the Isabelle development" | removed. Table 4's Tendermint row was already "checked". |
+| Theorem 8 (rule (b) in the random-oracle model) | `tendermint_locked_vote_sealed_once_decided_otherwise` in locale `tendermint_locked_vote_rom` (`Coupled_ROM.thy`): `rom_release` at n = 3f+1 and degree `2*f`; slots `(nat × 'v) list`; decided = `{(r, v). dec = Some (r, v)}`; conflict = values differ; shared = lvoted = the precommits. Bound `length slot_list * rom_bound …`, the same `rom_bound` as rule (a). The paper says "readable once the party has precommitted v in round r or is corrupted": that is this instance (no release after a decision in another round). |
+| "no sealed-while-undecided form, and none is true" | the theory text of the section "Rule (b) and a BFT consensus" says so, with the f+1 honest precommits reason; the paper repeats the reason |
+| "The list of bindings that have keys is fixed before the game" | `slot_list` is a locale parameter; report §2 "Limits" |
+| "assumes nothing beyond the release game at degree 2f and the rule (b) locale" | `release_on_locked_vote_rom = rom_release … + release_on_locked_vote …` with no `assumes`; the sublocale proof discharges `coupled_rom_stable` from `locked_vote_exposure(2)` |
+| Corollary 9 (termination) | `tendermint_sealed_lossless` (both forms of rule (a)) and `tendermint_locked_vote_sealed_lossless`, with `rom_bound0` = `rom_bound` without the two `1 − weight_spmf` terms (`ROM_Release.thy`). Hypotheses: `plossless_gpv (ℐ_full ⊕ ℐ_full) (𝒜 sqs)`, `lossless_spmf (encaps ek)` on `set_spmf keys`, `lossless_spmf kem_key_gen`. Paper wording: "terminates with probability one whenever its protocol queries receive protocol answers and its hash queries receive hash values", "encapsulation terminates on honestly generated keys", "the session-key distribution is lossless". |
+| "rests on … ends with probability one" | `prot_red_lossless` |
+| Key-recovery terms remain unbounded | `rom_bound0` keeps both `kz.kr_adv` terms |
+| Table 5 counts: 4,629 lines in 11 theories; 2,799 in 6 | RAN `wc -l` on 22 Dec 01:19 over the theories of the two sessions as listed in `ROOT` (the same files the build checked). The earlier 4,569 / 2,438 were at `273000b4d`. |
+| Table 6 caption and row 4 | caption now: steps 1–5 compose into Theorem 7 (rule (a)) and Theorem 8 (rule (b), bindings, degree 2f, second form only); row 4's cost names Corollary 9 |
+| §4.5 build sentence: 2 min 5 s and 51 s elapsed, six threads | build log lines quoted in the report §5 and read by me. The earlier build (7:38, 2:17) is no longer cited. |
+| §4.5: "Three statements are newer than every review … No cold reader has examined them" | report §0 last paragraph |
+| Abstract, introduction, §6 "Rule (b)" and "Review" | reworded to match: the bound holds for both rules for a terminating adversary; rule (b) keys are named by round and value; nothing holds before a decision; the newest statements are unreviewed |
+
+Not taken into the paper: the report's item 1 (`Core_Active`, paper 2), and `tm_exposed_precommits_cannot_lose`
+(the same statement with the set written out).
 
 ### Revision 3a (companion papers exist)
 

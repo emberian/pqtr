@@ -29,6 +29,7 @@
 \newtheorem{thm}{Theorem}
 \newtheorem{prop}[thm]{Proposition}
 \newtheorem{lem}[thm]{Lemma}
+\newtheorem{cor}[thm]{Corollary}
 
 \newcommand{\GF}{\mathrm{GF}}
 \newcommand{\Adv}{\mathrm{Adv}}
@@ -67,13 +68,15 @@ Otherwise it must follow the validator's local decision. A sender-named key can 
 key layer per round, which we built. That layer seals a key only until its outcome can no longer lose, which is
 before any decision, and its setup sends 3.3\,MB per validator per 1,024 rounds at $n = 100$. It has no proof.
 Isabelle/CryptHOL proves agreement and a locking property for a Tendermint model with adaptive corruption, checks
-the six-round execution, and proves the consensus side of both rules. For release after decision it composes them
-with Shamir sharing over $\GF(3329)$ and a random-oracle step into one bound: the adversary's advantage is at most
-the number of slots times an IND-CCA advantage against a KEM with the shape of uniform-$z$ ML-KEM key generation,
-plus explicit pseudorandomness, key-recovery and non-termination terms. That theorem assumes ideal key generation and
-a classical random oracle, its ML-KEM algorithms are abstract functions, and its key-recovery terms are not bounded.
-Release on a locked vote is proved for a fixed decapsulation function only. The correspondence between the
-Tendermint pseudocode and the model is argued by hand. Key generation is the subject of a companion
+the six-round execution, and proves the consensus side of both rules. It composes each rule with Shamir sharing
+over $\GF(3329)$ and a random-oracle step into one bound: for an adversary that terminates, the advantage is at
+most the number of slots times an IND-CCA advantage against a KEM with the shape of uniform-$z$ ML-KEM key
+generation, plus explicit pseudorandomness and key-recovery terms. For release on a locked vote the keys are named
+by round and value, and the bound holds once a conflicting value is decided. No bound holds before a decision,
+because such a key may open then. The theorems
+assume ideal key generation and a classical random oracle, their ML-KEM algorithms are abstract functions, and
+their key-recovery terms are not bounded. The latest of them have had no independent reader. The correspondence
+between the Tendermint pseudocode and the model is argued by hand. Key generation is the subject of a companion
 paper.\par}
 \vspace{2.5ex}
 }]
@@ -125,16 +128,16 @@ They explain why the sender, and not the chain, names the slot.
   against the six-round execution, measured, and unproved (Section~\ref{sec:roundkey}).
 \item \textbf{A machine-checked reduction.} Isabelle/CryptHOL~\cite{basin2020crypthol} proves agreement and
   locking for a Tendermint model with adaptive corruption, checks the six-round execution for $f = 1$, and composes
-  release after decision with Shamir sharing over $\GF(3329)$ and a random-oracle step for the implicit-rejection
-  secret $z$. The end-to-end bound is the number of slots times the IND-CCA advantage against uniform-$z$ ML-KEM
-  key generation, plus explicit terms (Section~\ref{sec:proofs}).
+  each rule with Shamir sharing over $\GF(3329)$ and a random-oracle step for the implicit-rejection secret $z$.
+  The end-to-end bound is the number of slots times the IND-CCA advantage against uniform-$z$ ML-KEM key
+  generation, plus explicit terms (Section~\ref{sec:proofs}).
 \end{enumerate}
 
 The parts are connected by one reduction and separated by several gaps, and the paper states both. The end-to-end
-theorem treats key generation as an ideal functionality. A companion paper~\cite{arlynx2026keygen} describes a
-dealer-free protocol that generates the keys and what is proved about it. The two are not composed. The theorem
-covers release after decision. Release on a locked vote is proved through the release game for a fixed
-decapsulation function and stops before the random oracle. The Tendermint results concern a model of the algorithm
+theorems treat key generation as an ideal functionality. A companion paper~\cite{arlynx2026keygen} describes a
+dealer-free protocol that generates the keys and what is proved about it. The two are not composed. For release
+on a locked vote the bound concerns keys named by round and value, which a sender cannot name, and it says nothing
+before a conflicting decision. The Tendermint results concern a model of the algorithm
 in~\cite{buchman2018latest}, one height at a time. That the model covers the pseudocode is argued and not
 mechanized, and CometBFT runs a different lock rule that the model does not cover. Liveness is not proved
 anywhere. Section~\ref{sec:limits} lists what is not established.
@@ -314,21 +317,26 @@ validator~0 adds the third prevote and the third precommit, and $w$ is decided.
 What rule~(b) needs about later states does hold, because the adversary's own shares count against its
 corruptions.
 
-\begin{prop}[the exposed binding cannot lose]\label{prop:later}
-Let shares bound to $(h, r, v)$ leave an honest validator only with its precommit of $v$ in round $r$ or after it
-has decided $v$. In any state in which the adversary holds $2f+1$ shares of $(h, r, v)$, every value decided at
-$h$ is $v$, and the same is true in every later state.
+\begin{prop}[the exposed binding cannot lose; \isa{tm\_exposed\_binding\_cannot\_lose}]\label{prop:later}
+In Tendermint, let $S$ be a set of $2f+1$ validators such that, in some state, each member of $S$ is corrupted,
+or has precommitted $v$ in round $r$, or has decided $v$. Then every value decided at that height, in that state
+or in any later state, is $v$.
 \end{prop}
 
-\begin{proof}
-If some share was released after a decision of $v$, agreement gives the claim. Otherwise let $c \le f$ validators
-be corrupt in the state. At most $c$ of the shares are theirs, so at least $2f+1-c$ come from validators that are
-honest now and have precommitted $(r, v)$. At most $f - c$ further corruptions are possible. In every later state
-at least $f+1$ of those validators are still honest, and Proposition~\ref{prop:lock} applies to that state.
+\begin{proof}[Proof sketch]
+Each of the three conditions is permanent, so $S$ satisfies the hypothesis in every later state. Take such a
+state. If a member of $S$ has decided $v$ there, agreement gives the claim. Otherwise at most $f$ members of $S$
+are corrupted, so at least $f+1$ members are still honest and have precommitted $(r, v)$, and
+Proposition~\ref{prop:lock} applies to that state.
 \end{proof}
 
-Proposition~\ref{prop:later} is an argument on top of the machine-checked state-local theorem, applied at each
-state. It is not itself a theorem of the Isabelle development.
+The set $S$ is the set of validators whose share the adversary holds. If a share bound to $(h, r, v)$ leaves an
+honest validator only with its precommit of $v$ in round $r$ or after it has decided $v$, then the holders of any
+$2f+1$ shares in the adversary's hands form such a set, and $v$ can no longer lose. Isabelle proves the
+proposition for every $f$, and a form of it for any protocol with the state-local locking property
+(\isa{exposed\_binding\_cannot\_lose}). Decisions are those taken by a validator while it was honest. The
+hypothesis is met in a reachable state: at the end of the six-round execution for $f = 1$ the adversary holds three
+shares of (round~5, $w$), and no later state decides anything but $w$ (\isa{six\_w\_cannot\_lose}).
 
 It follows that $E(h, r, v) \le f$ for a binding that conflicts with a decision, and the search attains $f$. With
 $k = 2f+1$ the adversary holds at most $2f$ shares of any such binding. A larger $k$ would stop the honest
@@ -453,8 +461,8 @@ is arithmetic and is not built. Timings were single runs and are not reported.
 \para{Limits.} The layer seals a slot until its outcome can no longer lose, which may be long before any validator
 decides. It has no security proof. Three Isabelle statements are written: Lemma~\ref{lem:round}, the layer as an
 instance of the rule~(b) exposure bound of Section~\ref{sec:coupling}, and the fact that fewer than $2f+1$ pads
-leave the value at zero uniform given the corrections. Their build had not completed when this version was
-written, and we claim nothing from them. The step from pads as hash outputs to uniform pads, the tags, and the
+leave the value at zero uniform given the corrections. No build has checked them, and we claim nothing from
+them. The step from pads as hash outputs to uniform pads, the tags, and the
 hybrid from sealing keys to slot keys are not written at all. A validator that grants false pads loses its own
 share of the fast path and cannot be shown to have lied. The private channel for grants is assumed. The argument
 needs the erasure of seeds at decision, which the harness performs in memory only. We do not rely on this layer
@@ -564,18 +572,19 @@ about dispute resolution that belongs to~\cite{arlynx2026keygen}.}\label{tab:ses
 \toprule
 Session & Theories & Lines & Content \\
 \midrule
-Release & 11 & 4,569 & game, Shamir, key\\
+Release & 11 & 4,629 & game, Shamir, key\\
  & & & distribution, oracle steps \\
-Coupling & 6 & 2,438 & Tendermint model, rules,\\
+Coupling & 6 & 2,799 & Tendermint model, rules,\\
  & & & end-to-end bound \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{table*}[t]
-\caption{The chain of machine-checked statements. Steps 1 to 5 compose into Theorem~\ref{thm:e2e}, which is for
-rule~(a). For rule~(b) steps 1 to 3 are proved and steps 4 and 5 are not. No step relates the ideal key generation
-of step~2 to a protocol.}\label{tab:chain}
+\caption{The chain of machine-checked statements. Steps 1 to 5 compose into Theorem~\ref{thm:e2e} for rule~(a)
+and into Theorem~\ref{thm:e2eb} for rule~(b). For rule~(b) the slots are (round, value) bindings, the degree is
+$2f$, and only the form ``sealed once decided otherwise'' exists. No step relates the ideal key generation of
+step~2 to a protocol.}\label{tab:chain}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}r>{\RR}p{4.6cm}>{\RR}p{3.3cm}>{\RR}X@{}}
 \toprule
@@ -584,7 +593,7 @@ of step~2 to a protocol.}\label{tab:chain}
 1 & Protocol game with adversarial consensus to the budgeted release game & none (equal games) & the release rule; agreement, and for rule~(b) the locking property, both proved for the Tendermint model \\
 2 & Release game to single-key IND-CCA & factor $M$ (equality) & ideal key generation; Shamir over $\GF(3329)$ with $d < n \le 3328$; at most $d$ openings of the challenge slot \\
 3 & Opened squares added to the adversary's view & none (independent) & each squared value uniform and nonzero; nothing else opened \\
-4 & Derived $z$ to uniform $z$ & key-recovery and non-termination terms & $H$ a random oracle on $(ek, \shat)$, independent of the KEM's own hashing \\
+4 & Derived $z$ to uniform $z$ & key-recovery terms; non-termination terms, zero for an adversary that terminates (Corollary~\ref{cor:term}) & $H$ a random oracle on $(ek, \shat)$, independent of the KEM's own hashing \\
 5 & Keys from fair bits to keys from an expanded seed & two distinguishing terms & nothing; the terms are explicit \\
 \bottomrule
 \end{tabularx}
@@ -666,7 +675,9 @@ property. The second uses agreement.
 Rule~(b) adds a record of locked votes and assumes the \emph{locking property} in its state-local form: if more
 than $f$ currently honest parties have cast a locked vote for a binding, no conflicting decision exists. A share
 may ride on a locked vote or follow a decision. Then, in every state, for a binding that conflicts with a decision
-at most $f$ honest shares are out and the adversary holds at most $2f$ (\isa{locked\_vote\_exposure}).
+at most $f$ honest shares are out and the adversary holds at most $2f$ (\isa{locked\_vote\_exposure}). The
+shares the adversary holds only grow in number. So once it holds more than $2f$ shares of a binding, no conflicting
+slot is decided, then or later (\isa{exposed\_binding\_cannot\_lose}).
 
 \para{The Tendermint model.} The model covers one height with $n = 3f+1$ parties of unit weight. A party has a
 round, a step, a locked value and round, and a decision. The events are a prevote for a value with a valid round,
@@ -767,10 +778,9 @@ Each term has a caveat.
 \item \emph{Key recovery is stated and not bounded.} The table also holds the reduction's own queries at the other
   slots' keys, so $\kappa_b$ includes the event that two slots draw the same key pair. Bounding it by a hardness
   assumption needs structure that the abstract KEM lacks.
-\item \emph{Termination.} $\nu_b = 0$ is proved for the reduction of the release game when the adversary terminates
-  on every answer, encapsulation terminates on honest keys and the session-key distribution is lossless
-  (\isa{rom\_red\_lossless}). It is not proved for the protocol game, whose wrapped adversary fails on ill-typed
-  answers. We expect the terms to vanish for terminating adversaries.
+\item \emph{Termination.} Corollary~\ref{cor:term} removes $\nu_b$ for an adversary that terminates with
+  probability one when its queries are answered with values of the right type. An adversary that may run forever
+  keeps the terms. The hypothesis does not bound running time.
 \item \emph{The oracle.} $H$ is an independent random function on pairs $(ek, \shat)$. The implementation computes
   SHAKE256 on a 13-byte tag, the 1,184-byte key and the 1,152-byte vector. ML-KEM-768 itself calls SHAKE256 on
   inputs of 33 and 1,120 bytes, so the inputs are disjoint by length. Treating the tagged use as an independent
@@ -780,11 +790,37 @@ Each term has a caveat.
 \item \emph{Classical model.} The oracle is classical, and no running time is stated for $\mathcal{B}$.
 \end{itemize}
 
-The theorem covers rule~(a). For rule~(b) the consensus side is proved (Theorem~\ref{thm:tm} and
-\isa{locked\_vote\_exposure}), and so is the coupled game in the form ``sealed once decided otherwise'' for a
-fixed decapsulation function, that is, with the IND-CCA advantage of the derived-$z$ KEM on the right. The
-random-oracle step has not been carried out for rule~(b), so no statement reaches uniform-$z$ key generation
-there. We expect the lift to follow the one above, since it used nothing about the rule. It is not written.
+Theorem~\ref{thm:e2e} is for rule~(a), where a slot is a value. For rule~(b) a slot is a binding.
+
+\begin{thm}[\isa{tendermint\_locked\_vote\_\allowbreak sealed\_\allowbreak once\_\allowbreak decided\_\allowbreak otherwise}]\label{thm:e2eb}
+Let $n = 3f+1$ parties run the Tendermint model under the same adversary. Let each binding $(r, v)$ of a fixed
+list of $M$ bindings have a key pair from the ideal key generation of Section~\ref{sec:keys}, shared at degree
+exactly $2f$, with every opened square given to the adversary. Let a party's share of the key of $(r, v)$ be
+readable once the party has precommitted $v$ in round $r$ or is corrupted, and let decapsulation use
+$z = H(ek, \shat)$ for a random oracle $H$. Then for a challenge on a binding $(r, v)$ such that some party has
+decided a value other than $v$, the adversary's advantage is at most the bound of Theorem~\ref{thm:e2e}.
+\end{thm}
+
+No step of the adversary is refused in this game, and it has read every share that left with a precommit before
+any decision. The theorem assumes nothing beyond the release game at degree $2f$ and the rule~(b) locale, which
+the Tendermint model instantiates through its locking property. Three limits are specific to it. There is no
+``sealed while undecided'' form, and none is true: with $f+1$ honest precommits of $(r, v)$ and no decision yet,
+the adversary holds $2f+1$ shares. The list of bindings that have keys is fixed before the game. The adversary may
+run more rounds, and they have no keys. And the keys are per round, which is the binding that
+Section~\ref{sec:binding} requires and a sender cannot name. The theorem is not a statement about the layer of
+Section~\ref{sec:roundkey}, whose per-round keys are hash-derived and are not KEM keys.
+
+\begin{cor}[termination]\label{cor:term}
+Suppose that the adversary terminates with probability one whenever its protocol queries receive protocol answers
+and its hash queries receive hash values, that encapsulation terminates on honestly generated keys, and that the
+session-key distribution is lossless. Then Theorems~\ref{thm:e2e} and~\ref{thm:e2eb} hold with
+$\nu_0 = \nu_1 = 0$: the advantage is at most
+$M\,(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \varepsilon_0 + \varepsilon_1 + \kappa_0 + \kappa_1)$.
+\end{cor}
+
+The corollary is \isa{tendermint\_sealed\_lossless} for rule~(a) and
+\isa{tendermint\_locked\_\allowbreak vote\_\allowbreak sealed\_lossless} for rule~(b). It rests on the fact that the IND-CCA game
+against the reduction then ends with probability one (\isa{prot\_red\_lossless}). The key-recovery terms remain, and remain unbounded.
 
 \subsection{Trust in the development}
 
@@ -799,15 +835,20 @@ no term on the right-hand side of Theorem~\ref{thm:e2e} hides an advantage. Its 
 applied, and its remaining finding for this paper is the missing composition with a key-generation protocol. The
 third compared the Tendermint model with the pseudocode and with CometBFT. It found the model no narrower than the
 pseudocode, found that a draft of this paper stated Proposition~\ref{prop:lock} with ``ever'', which is false,
-and found that the model does not cover CometBFT's lock rule. All three are reflected above. The reviews were carried out by AI agents within the
-project, and none is an external review.
+and found that the model does not cover CometBFT's lock rule. All three are reflected above. The reviews were
+carried out by AI agents within the project, and none is an external review.
 
-The sessions were built with Isabelle2026 and the Archive of Formal Proofs. One build of both sessions at a single
-revision, under their own names and together with the key-generation session of the companion paper, completed
-without error. It took 7 minutes 38 seconds for the release session and 2 minutes 17 seconds for the coupling
+Three statements are newer than every review: the theorem behind Proposition~\ref{prop:later},
+Theorem~\ref{thm:e2eb}, and Corollary~\ref{cor:term} with the changed termination hypothesis it depends on. No
+cold reader has examined them. They are checked by the prover, and we compared the wording here with the theory
+text.
+
+The sessions were built with Isabelle2026 and the Archive of Formal Proofs. The last build covered both sessions
+as described here, under their own names, together with the key-generation sessions of the companion paper, and
+completed without error. It took 2 minutes 5 seconds for the release session and 51 seconds for the coupling
 session, elapsed, with six threads on a shared server. The statements about the per-round layer
-(Section~\ref{sec:roundkey}) are in two further theories of 603 lines that are in neither session and had not been
-checked.
+(Section~\ref{sec:roundkey}) are in two further theories of about 600 lines that are in neither session and have
+not been checked by a build.
 
 \section{Related work}\label{sec:related}
 
@@ -997,9 +1038,10 @@ terms bounded. The third is that deployed consensus code satisfies the model's g
 hand. CometBFT's lock rule is different and outside the model. An internal reading suggests that both the
 conclusions and the six-round execution transfer to it by a separate argument. That reading is unchecked.
 
-\para{Rule (b).} Proposition~\ref{prop:later} is argued from a machine-checked statement and is not one. The
-coupled game for rule~(b) is proved for a fixed decapsulation function and not in the random-oracle model. The
-per-round layer has no proof, and the theories that state its consensus side were not yet checked. Rule~(b) needs a
+\para{Rule (b).} Theorem~\ref{thm:e2eb} holds only once a conflicting value is decided. Before that a slot under
+rule~(b) can open with no decision, and no theorem can exclude it. The theorem is for a fixed list of
+(round, value) bindings with one KEM key each, which is not what a sender names. The per-round layer that would
+connect the two has no proof, and the theories that state its consensus side are unchecked. Rule~(b) needs a
 sharing of degree $2f$. The companion protocol produces degree $f$, and reports two prototypes that aim at
 $2f$~\cite{arlynx2026keygen}.
 
@@ -1024,7 +1066,7 @@ single-process harness with a modelled network. They exclude transport framing a
 channel for pad grants.
 
 \para{Review.} The code and proofs were produced in a few days. Apart from the internal reviews described, nothing
-here has been reviewed by anyone outside the project.
+here has been reviewed by anyone outside the project, and the newest statements have had no reviewer at all.
 
 \section{Conclusion}
 
