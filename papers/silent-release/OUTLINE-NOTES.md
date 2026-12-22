@@ -1,6 +1,6 @@
 # Paper 3: claims, evidence, pending
 
-Draft v0.1.0 of "Threshold Release Without a Ceremony" (`main.tex`, `refs.bib`, `main.pdf`, 17 pages), written
+Draft v0.1.0 of "Threshold Release Without a Ceremony" (`main.tex`, `refs.bib`, `main.pdf`, 18 pages), written
 22 December 2026 and revised the same night after summed release was repaired in the code (see "Revision 2" at the
 end; where it and an older row disagree, it is current). This file lists every claim in the draft with where its evidence is, then everything pending. It
 is a working note for going through the draft, not part of the paper.
@@ -185,18 +185,21 @@ working title); "A Key for Every Event". Ember decides.
 ## 3. Pending before Zenodo
 
 **Would change a claim.**
-1. **Pass-3 Isabelle build.** `Route_M.thy` and `Tickets.thy` need a clean build and a place in `ROOT`. Until
-   then §3.8, §4.8, §6.4 and §6.5 say "unbuilt". When built: state `route_m_secure` and `ticket_static_secrecy`,
-   `branch_secrecy`, `labelled_cpa` as theorems and update the abstract.
+1. **Rebuild `Consensus_Release_A` under its own name.** `Route_M`, `Route_M_CCA` and `Tickets` are in `ROOT`
+   and built clean on 22 Dec 01:23 under a lane-private session name (`A3F_A`) on a second build host, from files
+   the report says are byte-identical (md5). The session has not been rebuilt under its own name since. No cold
+   reader has seen the new statements. Still unwritten: the sum over the 2^bits tickets (adaptive bound), leaf
+   hiding in the random-oracle model, several challenge ciphertexts, a link from `cca1_game` to the threshold
+   session's `kem.cca_game`, more than one batch per tag, late corruption.
 2. **Summed release: repaired in the code, proof still unbuilt.** Done in `3ed4f9d` (pad added in the field,
    public range check, 19 tests, 15 of 15 mutations); the paper now tells the leak as history. Still pending and
    stated in the limits: `route_m_secure` unbuilt (item 1); its game is static, one batch per tag, and does not
    model decoding; no verifiable sharing, so a batch builder can shift a member's sum by a known amount and spoil
    a batch or get an honest member blamed; inputs unvalidated; sums unauthenticated; timings not re-measured after
    either repair (`docs/BENCH.md` predates both).
-3. **Seed hashes in the secrecy game.** Put the labelled KEM into the built session, add the random-oracle
-   leaf-hiding lemma, and restate Theorem 3 for what the code publishes. Verify against FIPS 203 that the
-   encapsulation key depends on d alone.
+3. **Seed hashes in the secrecy game.** `labelled_cpa` is built and the ticket theorems are stated over the
+   labelled KEM. Left: restate Theorem 3 (plain events) over it; the random-oracle leaf-hiding lemma; verify
+   against FIPS 203 that the encapsulation key depends on d alone.
 4. **Agreement's failure term.** State or cite a bound for decapsulation failure under adversarially generated
    keys, or keep the sentence that says it is open.
 5. **Hashed slot keys** are arithmetic from an audit script. Build them in `pqtr-sched` (an index function over
@@ -227,7 +230,6 @@ working title); "A Key for Every Event". Ember decides.
 16. Title, and the AI-assistance wording (copied from paper 1's house style).
 17. No figures yet. A picture of the schedule tree with a cover, and one of the three-block flow with the
     delivery and holding messages, would carry §4.2 and §5.4.
-18. Length: 17 pages (the last holds eight references) against paper 1's 14. Candidates to cut: §3.7 detail, §4.6, the second half of §5.3.
 19. The final citation of the companion paper (title and version).
 20. The recipient mode's checked statement is an IND-CPA game with no decryption oracle, while a recipient's key
     answers chosen ciphertexts in use. Either state the mode's IND-CCA need as a theorem or keep the limit.
@@ -250,3 +252,29 @@ I ran nothing.
 
 Not changed: Table 5 (the built theorems are the same). The mutation count "7 of 7" for the first repair stays in
 Table 7; the 22 December list of 15 supersedes it for the current code but was run on a different source.
+
+## Revision 3 (22 December, after the construction-A proof lane finished)
+
+Input: the coordinator's message; `CR/lanes/L4-crypthol-games/report-isa-consA3.md` (answer table, §1.3–1.5, §2, §3
+and Build read; §4 on the round key not read, it belongs to the companion construction). I ran nothing.
+
+Statements read in the `.thy` files: `route_m_ind_cca`, `mcca_le_cca1`, `length_hp`, the head of `cca1_game`
+(`Route_M_CCA.thy`); `branch_secrecy`, `ticket_static_secrecy`, `adj_leak`, `ticket_cpa_term`, the `ticket_static`
+locale header, which instantiates the KEM with public key (ek, label) (`Tickets.thy`). Read only as quoted in the
+report: `route_m_secure`, `resolved_forward_secure` (I had read an earlier copy of it), `labelled_cpa` (likewise),
+`leak_secrecy`, `cover_exact`, `off_path`. `ROOT` lists `Route_M`, `Route_M_CCA`, `Tickets` and `Round_Pad` in
+`Consensus_Release_A` (READ-ME). The three have no `sorry` (grep). Lines of the 16 theories that concern this paper:
+6,964 (`wc`; `Round_Pad` excluded). The clean build is the report's claim (log on the second build host, not read
+by me).
+
+| Place | Change |
+|---|---|
+| Abstract | limits: adaptive ticket choice unproved; seed hashes omitted for plain events and an assumed term for tickets; newest theories built under private session names, no cold reader |
+| §1 (ii) | sixteen theories; the three built last and what they add |
+| §3.8 | points to Theorem 6 (`route_m_ind_cca`) |
+| §4.8 | what is a theorem (fixed ticket, included set after the ciphertext, corruption after resolution, `adj_leak`, `resolved_forward_secure`, seed-leaf hashes shown) and what is a sketch (the sum over tickets, leaf hiding in the ROM, several ciphertexts) |
+| §6 | counts; Table 5 gains four rows below a rule; new §6.5 with Theorem 6, the generic leak step, and how the three were built; §6.4 says `labelled_cpa` is checked and what remains; "branch that lost" now cites `branch_secrecy`; Trust keeps "no cold reader has seen these statements" |
+| §9 | summed release, tickets and "the secrecy theorem and the code" paragraphs updated |
+
+Claims added and their evidence: Theorem 6 = `route_m_ind_cca` with `length_hp` (statement READ-ME; meaning of the
+game from the report §1.2–1.3); "nothing is assumed about the adversary" (report §1.3); exclusions (report §1.5).
