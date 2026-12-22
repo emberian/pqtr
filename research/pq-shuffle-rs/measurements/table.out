@@ -1,0 +1,47 @@
+TABLE 2: MB sent by one validator, M = 4,096, n = 100, t = 33 (n100.out)
+  setup: keys, MAC keys                                                0.91     0.91     0.91     0.91     0.91
+  preprocessing: shares and opened values (values + board values)     17.04    17.04    17.04     8.73    23.14
+  preprocessing: seals, paths, signed roots                            0.92     0.92     0.92     0.92     0.92
+  masks to senders, sent                                               0.20     0.20     0.20     0.13     0.20
+  online: shares and symbols                                          24.05    16.45     8.79     4.56    11.67
+  online: MACs                                                         0.20     0.14     0.17     0.17     0.23
+  sent, total (setup + preprocessing + masks + online)                 43.3     35.7     28.0     15.4     37.1
+  received from senders                                                5.39     5.39     5.39     5.39     5.39
+  message steps after the input deadline                                126      126      189      189      255
+  columns: full, on n - t, systematic, 16-byte items, 2^-64
+
+IF t VALIDATORS WITHHOLD (n100-silent.out; full reconstruction has nothing to fall back to)
+  on n - t     online 24.25 MB, 252 message steps, 63 of 63 reconstructions fell back
+  systematic   online 24.25 MB, 252 message steps, 63 of 63 reconstructions fell back
+  full         online 24.25 MB, 126 message steps (the run without withholding)
+  at most, if wrong symbols force the check as well: 63 x 5 = 315 steps
+
+TEXT, n = 100
+  total, systematic: 28.0 MB; preprocessing 18.0 MB; online 9.0 MB; online, full 24.25 MB
+  signed roots in preprocessing: 0.76 MB; received from senders 5.4 MB
+  one opened element per exchanged element: 61 layers x 2,048 switches x 32 B = 3,997,696 B = 4.0 MB
+  elements sent per opened value: full 2n/(n-2t) = 5.9, on n - t symbols 2(n-t)/(n-2t) = 3.9, systematic 2
+  preprocessing per switch and element: 17.04 MB / 3.998 MB = 4.26 elements; online, systematic: 2.20
+  steps: (61 layers + public randomness + output) = 63 reconstructions; x 2 = 126, x 3 = 189; 83 layers: 255
+  a validator's answer to a sender: 32-byte share + 16-byte tag = 48 bytes; an ML-KEM-768 ciphertext is 1,088 bytes
+  16-byte items: second preimage among 4,096 targets of a 128-bit hash: 2^116
+
+APPENDIX, other settings at n = 100 (n100.out)
+  24-byte items, total: 21.7 MB
+  signed online messages, full reconstruction: online 67.2 MB, of which signed roots 41.7 MB
+  one identified fault in preprocessing: 36.1 MB of preprocessing in place of 18.0 MB
+  senders publish on the log, all together: 2.9 MB = 4,096 x (68 + 644) B = 2,916,352 B
+    a reservation: 4-byte slot + 32-byte root + 32-byte key commitment = 68 B; a masked input: 4 + 608 (one-time signature) + 32 = 644 B
+
+APPENDIX, n = 1,000, t = 333, GF(2^10), 26 elements per item (n1000.out)
+  online 13.6 MB in 189 steps; preprocessing shares and opened values 20.0 MB
+  seals, paths and signed roots of twelve parts: 114.7 MB; one twelfth: 9.6 MB; the same three in the 6-layer run in one part: 9.6 MB
+  preprocessing restated for one part: 29.6 MB; setup 9.3 MB; total 52.6 MB
+  the check: 15 combinations and a 256-bit hash are 41 elements of 10 bits, 52 B, to 999 validators in 63 reconstructions: 3.3 MB
+  one ML-DSA-65 signature (3,309 B) to 999 validators: 3.3 MB; signed roots in setup and preprocessing (one part): 14.4 MB, 27 % of the total
+  full reconstruction, computed and not measured: 3,354,650 opened elements x 10/8 B x 2n/(n-2t) = 25.1 MB, and MACs 2.0 MB: about 27 MB
+
+TABLE 1, floor: ceil(log2(M!) / (M/2))
+  M = 1024: 17.13 -> 18
+  M = 4096: 21.12 -> 22
+  M = 16384: 25.12 -> 26

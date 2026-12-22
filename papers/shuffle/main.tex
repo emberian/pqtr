@@ -53,7 +53,7 @@
 \newcommand{\tSys}{28.0}
 \newcommand{\pSys}{18.0}
 \newcommand{\oSys}{9.0}
-\newcommand{\oFull}{24.3}
+\newcommand{\oFull}{24.25}
 \newcommand{\asksHundred}{5.4}
 \newcommand{\rootsHundred}{0.76}
 \newcommand{\stepsSys}{189}
@@ -84,8 +84,8 @@ opens one vector per switch and reconstructs optimistically, sending the redunda
 on fallback. We prove that its online phase realises an ideal shuffle against an adaptive adversary without
 erasures, assuming ideal preprocessing, and in the random-oracle model with a KEM-based channel to the senders. All
 proofs are on paper. In a single-process implementation with 100 validators and 32-byte items, each validator sends
-28\MB{} including preprocessing, in 189 message rounds; the published design in the same model requires several
-hundred megabytes by our evaluation of its formulas.
+28\MB{} including preprocessing, in 189 message rounds; the published design in this model requires over
+400\MB{} by our evaluation.
 \par}
 \vspace{2.5ex}
 }]
@@ -478,37 +478,35 @@ $n-1$ times. There is no network, so rounds are counted and not timed. One megab
 
 \begin{table*}[t]
 \centering\small
-\begin{tabular}{@{}lrrrrrr@{}}
+\begin{tabular}{@{}lrrrrr@{}}
 \toprule
- & before & \multicolumn{3}{c}{32-byte items, reconstruction:} & 16-byte items & $2^{-64}$\\
-\cmidrule(lr){3-5}
-MB per validator & & full & on $n-t$ & systematic & systematic & systematic\\
+ & \multicolumn{3}{c}{32-byte items, reconstruction:} & 16-byte items & $2^{-64}$\\
+\cmidrule(lr){2-4}
+MB per validator & full & on $n-t$ & systematic & systematic & systematic\\
 \midrule
-Setup: keys, MAC keys & 0.91 & 0.91 & 0.91 & 0.91 & 0.91 & 0.91\\
-Preprocessing: shares and opened values & 17.04 & 17.04 & 17.04 & 17.04 & 8.73 & 23.14\\
-Preprocessing: seals, paths, signed roots & 2.51 & 0.92 & 0.92 & 0.92 & 0.92 & 0.92\\
-Masks to senders, sent & 6.70 & 0.20 & 0.20 & 0.20 & 0.13 & 0.20\\
-Online: shares and symbols & 24.05 & 24.05 & 16.45 & 8.79 & 4.56 & 11.67\\
-Online: MACs & 0.20 & 0.20 & 0.14 & 0.17 & 0.17 & 0.23\\
+Setup: keys, MAC keys & 0.91 & 0.91 & 0.91 & 0.91 & 0.91\\
+Preprocessing: shares and opened values & 17.04 & 17.04 & 17.04 & 8.73 & 23.14\\
+Preprocessing: seals, paths, signed roots & 0.92 & 0.92 & 0.92 & 0.92 & 0.92\\
+Masks to senders, sent & 0.20 & 0.20 & 0.20 & 0.13 & 0.20\\
+Online: shares and symbols & 24.05 & 16.45 & 8.79 & 4.56 & 11.67\\
+Online: MACs & 0.20 & 0.14 & 0.17 & 0.17 & 0.23\\
 \midrule
-\textbf{Sent, total} & \textbf{51.4} & \textbf{43.3} & \textbf{35.7} & \textbf{28.0} & \textbf{15.4} & \textbf{37.1}\\
-Received from senders (ciphertexts, paths) & 0 & 5.39 & 5.39 & 5.39 & 5.39 & 5.39\\
-Message steps after the input deadline & 126 & 126 & 126 & 189 & 189 & 255\\
-Online, if $t$ validators withhold & 24.25 & 24.25 & 24.25 & 24.25 & & \\
-Steps, if $t$ validators withhold & 126 & 126 & 252 & 252 & & \\
+\textbf{Sent, total} & \textbf{43.3} & \textbf{35.7} & \textbf{28.0} & \textbf{15.4} & \textbf{37.1}\\
+Received from senders (ciphertexts, paths) & 5.39 & 5.39 & 5.39 & 5.39 & 5.39\\
+Message steps after the input deadline & 126 & 126 & 189 & 189 & 255\\
+Online, if $t$ validators withhold & 24.25 & 24.25 & 24.25 & & \\
+Steps, if $t$ validators withhold & 126 & 252 & 252 & & \\
 \bottomrule
 \end{tabular}
 \caption{Measured bytes sent by one validator for one shuffle of $M = 4{,}096$ items, $n = 100$, $t = 33$,
 $\GF(2^8)$, 61 layers ($2^{-40}$; last column 83 layers), message authentication codes online. The validator that
-sent most is shown. ``Before'' is the protocol with full reconstruction, input masks encrypted by the validators
-under a signed root, and seven ML-DSA signatures per preprocessing attempt. In the last two rows a third of the
-validators send nothing online.}\label{tab:cost}
+sent most is shown. In the last two rows a third of the validators send nothing online; a timer per
+reconstruction is not counted as a step.}\label{tab:cost}
 \end{table*}
 
 
-Table~\ref{tab:cost} gives the measurement for $M = 4{,}096$ and $n = 100$. The column ``before'' is the protocol
-with full reconstruction, input masks encrypted by the validators to a key of the sender under a signed root, and an
-ML-DSA signature on every preprocessing round.
+Table~\ref{tab:cost} gives the measurement for $M = 4{,}096$ and $n = 100$, with each of the three reconstruction
+variants.
 
 \para{Online.} One opened element per exchanged element is 4.0\MB{} for 61 layers. Full reconstruction multiplies
 this by $2n/(n-2t) = 5.9$, the optimistic variants by 3.9 and 2. The third step of the systematic variant raises the
@@ -517,12 +515,12 @@ back after a timer: the online cost is that of full reconstruction, in 252 messa
 that send wrong symbols instead can force the third step as well, 315 steps.
 
 \para{Inputs.} A validator sends a sender its share and a tag, 48 bytes. The $n$ ciphertexts of 1,088 bytes are sent
-by the sender, so each validator receives \asksHundred\MB{} from all senders. Compared with the earlier design this
-moves the ciphertexts from the validators to the senders and removes only the Merkle paths and signatures.
+by the sender, so each validator receives \asksHundred\MB{} from all senders.
 
-\para{Preprocessing.} Per switch and element a validator sends about 1.0 element for $v$, 1.5 for the pair and 1.7
-for the opened product, and 3.1 per control bit. Signed roots cost \rootsHundred\MB{} with one-time signatures
-chained to one ML-DSA signature, down from 2.3\MB.
+\para{Preprocessing.} Per switch and element a validator sends 4.26 elements, against 2.20 online: a random sharing
+for $v$, a pair of sharings at degrees $t$ and $2t$ and an opened product for $sv$, and the pair and the opening of
+the control bit divided among the $\ell$ elements. Signed roots cost \rootsHundred\MB{} with one-time signatures
+chained to one ML-DSA signature.
 
 \para{Item length.} All large terms are linear in $\ell$. Where the items are commitments to one-time keys, a
 16-byte commitment halves the cost and leaves about $2^{116}$ hash evaluations for a second preimage among $M$
@@ -535,9 +533,8 @@ preprocessing fault.
 
 \para{Committee shuffles at equal parameters.} Table~\ref{tab:compare} evaluates the published designs at
 $M = 4{,}096$ items of 32 bytes. Only the first two rows were measured by us at these parameters. For the others we
-evaluate the formulas of the cited papers; a figure marked as our estimate is computed from the paper's description
-with the stated reconstruction protocol and field, and is not the authors'. The designs do not share a model, which
-the second column records.
+give the cited papers' measurements where they exist, evaluate their formulas, or estimate from their descriptions,
+and the table says which. The designs do not share a model, which the second column records.
 
 \begin{table*}[t]
 \centering\footnotesize
@@ -547,33 +544,38 @@ Design & Model and guarantee & Rounds online & Online, per validator, $n = 100$ 
 \midrule
 This work, optimistic reconstruction on systematic symbols & $t < n/3$. Online: asynchronous, guaranteed output. Preprocessing: synchronous, identifiable abort, $\le t$ retries. & \stepsSys{} steps (63 reconstructions of 3); 252 and 63 timers if $t$ validators withhold, at most 315 & \oSys\MB{} / \oSysK\MB{} measured; \oFull\MB{} at 100 if $t$ validators withhold & \pSys\MB{} measured / \pSysK\MB{} measured in twelve parts and restated for one & within $2^{-40}$, proved; linear\\
 \addlinespace
-This work, full reconstruction & same; no timer & 126 steps & \oFull\MB{} measured / about 27\MB{} extrapolated from 6 layers & same & same\\
+This work, full reconstruction & same; no timer & 126 steps & \oFull\MB{} measured / about 27\MB{} computed from the number of opened elements & same & same\\
 \addlinespace
-AsynchroMix, switching network~\cite{lu2019honeybadgermpc} & $t < n/3$, asynchronous. Online robust; offline ``makes progress only when all $n$ nodes are responsive'' (\S4.4). & 144 layers ($\log^2 M$, Table~2), 288 steps & 111 / 113\MB{} from $2n/(t{+}1)$ per opening and two openings per switch; ``nearly 30 kilobytes'' per input measured at $n = 100$ (\S6.2), 123\MB & $1.75\,M\log^2 M$ random double sharings and $M\log^2 M$ openings (Table~3); 300 to 435\MB, our estimate & ``nearly uniform'', no bound (\S5.1); linear\\
+AsynchroMix, switching network~\cite{lu2019honeybadgermpc} & $t < n/3$, asynchronous. Online robust; offline ``makes progress only when all $n$ nodes are responsive'' (\S4.4). & 144 layers ($\log^2 M$, Table~2), 290 steps at two per reconstruction (Fig.~2) & 111 / 113\MB: its formula, $2n/(t{+}1)$ elements per opened value (Fig.~2, \S6.2) and two openings per switch (\S2.2), evaluated by us. Its measurement at $n = 100$: ``nearly 30 kilobytes'' per input (\S6.2), at most 123\MB & $1.75\,M\log^2 M$ random double sharings and $M\log^2 M$ openings (Table~3); 435 / 443\MB{} at the cost of its Fig.~3 and Fig.~2, our estimate (305 / 311\MB{} without the degree check of Fig.~3) & ``nearly uniform'', no bound (\S5.1); linear\\
 \addlinespace
-PowerMix~\cite{lu2019honeybadgermpc} & same & 2 openings & 1.5\MB; ``around 400 bytes'' per message measured (\S6.2) & $M^2$ double sharings and openings (Table~3); about 8.4\,GB, our estimate & exact; $M^3/2$ multiplications\\
+PowerMix~\cite{lu2019honeybadgermpc} & same & 2 reconstructions & 1.5\MB{} by its formula; its measurement: ``around 400 bytes'' per message (\S6.2), 1.6\MB & $M^2$ double sharings and openings (Table~3); 8.4\,GB, our estimate & exact; $M^3/2$ multiplications\\
 \addlinespace
-DumboMix2$^\star$~\cite{tang2026dumbomix} & $t < n/3$, asynchronous, static; guaranteed output in both phases; discrete logarithms & constant & about 10\MB: 2.5\kB{} per server and input measured at $N = 512$ (\S5.1) & $8.285N^2 + N + N\log L$ triples (Table~4): $1.4\times10^{8}$; bytes not stated & exact; $O(N^2)$\\
+DumboMix2$^\star$~\cite{tang2026dumbomix} & $t < n/3$, asynchronous, static; guaranteed output in both phases; discrete logarithms & constant & about 10\MB: its measurement of 2.5\kB{} per server and input at $N = 512$ and $n \le 31$ (\S5.1), multiplied by $M$; not measured at $n = 100$ & $8.285N^2 + N + N\log L$ triples (Table~4): $1.4\times10^{8}$; bytes per triple are given in a figure only & exact; $O(N^2)$\\
 \addlinespace
-RPM, variant~3~\cite{lu2022rpm} & online robust at $n \ge 3t+1$ under synchrony; offline aborts; static & 16 openings & 208\MB{} / 2.1\,GB as built (plain openings); 12\MB{} with batched openings, our estimate & $O(nM^{1.5})$ (\S4.7); about 4\,GB at 16-byte elements, our estimate & approximate, no bound at this size; $O(M^{1.5})$ online\\
+RPM, variant~3~\cite{lu2022rpm} & online robust at $n \ge 3t+1$ under synchrony; offline aborts; static & 15 layers (\S5.2) & 208\MB{} / 2.1\,GB as built, every share sent to every party: the formula that reproduces its Tables~4 and~5, evaluated by us; 12 / 13\MB{} with batch reconstruction, our estimate & $O(nM^{1.5})$ (\S4.7); 4.2 / 42\,GB, its Table~7 scaled by $t$, our estimate & approximate, no bound at this size; $O(M^{1.5})$ online\\
 \addlinespace
-SLIDE~\cite{gao2026slide} & $t < n/2$, static, synchronous with broadcast; guaranteed output by dispute control, up to $O(n^2)$ rollbacks & $O(n)$ (Thm.~5.2) & $O(nM\ell + n^2)$ in total: about 0.3 to 0.5\MB, and 26 / 262\MB{} for the last permuter, our estimate & $O(\frac{k+\ell}{\log k} n^2 M\log M)$ in total; 0.65 to 1.6\,GB / 6 to 15\,GB, our estimate & exact; benchmarks are semi-honest\\
+SLIDE~\cite{gao2026slide} & $t < n/2$, static, synchronous with broadcast; guaranteed output by dispute control, up to $O(n^2)$ rollbacks & $O(n)$ (Thm.~5.2) & $O(nM\ell + n^2)$ in total (Thm.~5.2): about 0.5\MB{} and one vector multiplication, and 26 / 262\MB{} for the party that broadcasts the result, our estimate from its Algorithm~12 & $O(\frac{k+\ell}{\log k} n^2 M\log M)$ in total (Cor.~5.3), without constants; 1.9 to 4.6\,GB / 19 to 46\,GB, our estimate & exact; benchmarks are semi-honest\\
 \addlinespace
-Blinder~\cite{abraham2020blinder} & $t < n/4$, synchronous, robust; not a shuffle & constant & about 70 to 80\MB{} / 0.7 to 0.8\,GB, our estimate & not evaluated & at least 95\% of messages delivered; $O(M^2\ell)$\\
+Blinder~\cite{abraham2020blinder} & $t < n/4$, synchronous, robust; not a shuffle & constant & 79 / 795\MB{} with every share sent to every server, our estimate & not evaluated & at least 95\% of messages delivered; $O(M^2\ell)$\\
 \bottomrule
 \end{tabularx}
-\caption{Committee shuffles at $M = 4{,}096$ items of 32 bytes. Section and table numbers are those of the cited
-papers. ``Our estimate'' means computed by us from the paper's description, with the stated opening protocol and
-field; these figures are not the authors'.}\label{tab:compare}
+\caption{Committee shuffles at $M = 4{,}096$ items of 32 bytes; two figures separated by a slash are for
+$n = 100$ and $n = 1{,}000$. Section, figure and table numbers are those of the cited papers. Each figure for
+another design is one of three kinds: the cited paper's measurement at its own parameters, multiplied by $M$ where
+it is per item; a formula or count of the cited paper evaluated by us; or ``our estimate'', our own count from the
+paper's description of its protocol. Only the first kind is the authors'.}\label{tab:compare}
 \end{table*}
 
 
 In total bytes this design is the cheapest in the table among those with $t < n/3$ and a robust online phase:
-\tSys\MB{} per validator at $n = 100$, against 400 to 560\MB{} for the switching network of AsynchroMix by our
-evaluation of its formulas. Online, the difference is the product of three factors: 61 layers for 144, one opened
-vector per switch for two, and the systematic symbols for the whole codeword. The other designs need preprocessing
-that grows as $M^{1.5}$ or $M^2$, which is gigabytes per validator at this size by our estimates. These estimates
-are the least certain entries of the table; the ordering does not depend on a factor of two in any of them.
+\tSys\MB{} per validator at $n = 100$, against 416 to 558\MB{} for the switching network of AsynchroMix. Of that
+figure the online part, 111 to 123\MB, is its formula and its measurement; the preprocessing part, 305 to 435\MB,
+is our estimate, because that paper reports its offline phase as a count of random double sharings and not in
+bytes. Online, the difference is the product of three factors, 13.9 in all: 61 layers for 144, one opened vector
+per switch for two, and the systematic symbols for the whole codeword. The other designs need gigabytes of
+preprocessing per validator at this size by our estimates, growing as $M^{1.5}$ or $M^2$, or, for SLIDE, with $n$
+per validator. These estimates are the least certain entries of the table, SLIDE's most of all; the ordering does
+not depend on a factor of two in any of them.
 
 The prior designs are better in the following respects. PowerMix, RPM, DumboMix and Blinder need a constant number
 of rounds, against 126 to 189 message steps here. PowerMix and SLIDE send less online, and DumboMix about as much.
@@ -613,9 +615,12 @@ validator that sends a wrong share is corrected but cannot be identified to thir
 KEM ciphertexts per input slot. The schedule requires public randomness that the adversary cannot select; the
 implementation obtains it from preprocessed sharings.
 
-\para{Reproducibility and disclosure.} The companion archive contains the proof manuscript, the scripts that compute
-the layer counts and check the lemmas, the Rust implementation with its tests and mutation list, and saved outputs. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with the design, derivations, proofs, software, analysis and drafting. This preprint has not undergone external peer review
-or a production security audit, and the software must not be used to protect anything of value.
+\para{Reproducibility and disclosure.} The companion archive contains the proof manuscript with its readers'
+reports, the scripts that compute the layer counts, check the lemmas at small sizes and derive every figure of the
+cost table and of the comparison, with their saved outputs, and the Rust implementation with its tests, saved
+measurements and mutation list. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with the design, derivations, proofs, software, analysis
+and drafting. This preprint has not undergone external peer review or a production security audit, and the
+software must not be used to protect anything of value.
 
 {\footnotesize
 \bibliographystyle{abbrvunsrt}

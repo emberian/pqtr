@@ -173,7 +173,10 @@ $c = G(h)$, whatever candidate its author held, because a candidate enters a che
 shares fix the polynomial, so its constant term is $\sum_k c_k e_k$, and a validator with candidate $e'$ accepts
 only if
 \begin{equation}\label{eq:check}
-\textstyle\sum_k c_k(e'_k - e_k) = 0 \text{ in every repetition},\quad c = G(\mathrm{Hash}(a, \mathrm{round}, e')).
+\begin{gathered}
+\textstyle\sum_k c_k(e'_k - e_k) = 0 \text{ in every repetition},\\
+c = G(\mathrm{Hash}(a, \mathrm{round}, e')).
+\end{gathered}
 \end{equation}
 For a fixed non-zero $e' - e$ and uniform $c$ this has probability at most $(2/|\F|)^\rho \le 2^{-133}$; the factor 2
 is for the coefficients of the implementation, which are products of one coefficient per block of 512 elements and
@@ -372,7 +375,7 @@ public log in all, 68 bytes to reserve a slot and 644 bytes for a masked input w
 
 \subsection{A verifiable mix-net at the same size (computed from~\cite{kimura2026karuta})}\label{app:mixnet}
 
-In Karuta each mix server publishes 11.8\kB{} of ciphertext and 23.0\kB{} of proof per item (its Table~1), 142\MB{}
+In Karuta each mix server publishes 11.8\kB{} of ciphertext and 23.0\kB{} of proof per item (its Table~1), 143\MB{}
 for 4,096 items. Privacy against $t$ corrupt servers requires $t+1$ servers in sequence, 34 at $n = 100$, which is
 about 4.8\,GB of public data and 34 sequential proofs by our arithmetic.
 
