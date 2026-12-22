@@ -647,3 +647,19 @@ python3 -I scripts/costs.py                       # out/costs.txt
 python3 -I scripts/mutate.py                      # out/mutations.txt
 cargo test --release -p pqtr-sched --test tickets # at the workspace root, for sealed_under
 ```
+
+## 8. Keys that decapsulate are keys of sealed lanes (22 December 2026)
+
+[READ `src/slot.rs`, `src/shares.rs`, `src/private.rs`, `pqtr-sched` `tickets.rs`, `master.rs`; RAN the tests named below.]
+
+**What was wrong.** `shares` (§2.5) and `private` (§7) used the committed keys of `slot`: ticketed own-chain lanes, whose leaf commits a hash of every ticket's 64-byte seed, and `Member::seed` took a ticket's seed out of a ticket release that the member built and kept. In `slot` nobody decapsulates with a ticket's key before its seed is public, and the argument that the seed hash hides the key's secret is about such keys. In `shares` and `private` a member decapsulates ciphertexts that senders chose and publishes a function of the result (a pad; whether it accepted a delivery). Half of an ML-KEM seed is the value z that decapsulation hashes with a malformed ciphertext, so with a hash of the seed in the leaf these keys had a published function of z beside a decapsulation oracle, which no statement about the scheme covers. Summed release in `pqtr-sched` had the same shape and dropped the hash from its leaf.
+
+**What changed.** No honest member of `shares` or `private` ever releases a seed (a pad or a symmetric key is released, then the lane is erased), so the two uses separate cleanly:
+- `Member::new` commits released lanes, as before (`lane(slot)`, kind own-chain): `slot`'s binding, `Member::act`, the cover.
+- `Member::sealed` commits lanes of `pqtr-sched`'s sealed kind (`sealed_lane(slot)`): the leaf commits the ticket keys and one fixed value in place of the seed commitment, no tree over the seeds is built, and nothing of the lane can be released (`Master::ticket_release` refuses). `Member::seed` is `Master::sealed_seed` and exists for such a member only; `Member::pad` and `private::Keeper` need it. A keeper is built from a sealed member or not at all.
+- The sealed kind is used at the level of the schedule and the master. The lane's life is still the chain rule of §1.3 (`Member::judge`), not a `Resolver` lane closed by a clock.
+- Wire: a published ticket key has the same format; for a sealed lane its seed field is the fixed value and a sender's check refuses anything else.
+
+**What it costs.** The members of `shares` or `private` cannot also release covers for the same slots: a deployment chooses the binding per lane. The refinement at the end of §2.3 (an informed member answers with pads instead of refusing, "seeds and pads combine at the opener") would use one key both ways and is no longer expressible; it would need the hiding statement for a key with a decapsulation oracle, which is not a consequence of IND-CCA of ML-KEM taken as a black box. `Master::sealed_seed` checks the master against the schedule by generating the key pair, one ML-KEM key generation more per pad or delivery.
+
+**Tests.** `pad_keys_commit_no_seed_and_released_keys_answer_no_pad` (`tests/shares.rs`), `delivery_keys_commit_no_seed` and `a_keeper_of_released_lanes_is_refused` (`tests/private.rs`); every earlier test of the two bindings runs on sealed members. Mutations `sealed-member-commits-seeds`, `pad-from-a-released-lane`, `keeper-of-released-lanes` are added to `scripts/mutate.py`; two older entries (`void-keeps-lane`, `rejected-keeps-lane`) were re-anchored. [RAN on the final sources: `cargo test --release`, 12 unit, 12 flow, 11 private, 3 shares, 2 ticketbound, none failed; `python3 -I scripts/mutate.py`, 57 of 57 killed, `out/mutations.txt`.]

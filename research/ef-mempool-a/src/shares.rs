@@ -13,7 +13,10 @@
 //! This is the partial decryption of a threshold scheme by replication:
 //! each member acts alone on the ciphertext, its key and public data, and
 //! anyone combines t pads. It needs IND-CCA security of ML-KEM, because a
-//! member decapsulates what a sender chose. A pad is not secret from the
+//! member decapsulates what a sender chose. For the same reason the keys
+//! are those of a sealed lane ([crate::slot::Member::sealed]): the member's
+//! leaf commits the keys and no function of a seed, where the leaf of a
+//! released lane commits a hash of each seed. A pad is not secret from the
 //! sender, so it names a member only under that member's signature.
 //!
 //! The envelope here is a toy of its own (bytewise Shamir over GF(2^8), at

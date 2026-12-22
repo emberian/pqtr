@@ -66,10 +66,14 @@ fn main() {
             .len();
 
         // Pads. The toy envelope shares over GF(2^8): at most 255 members.
+        // The keys of a pad are those of sealed lanes: no seed of theirs is released.
         let (pad_ct, pad_len) = if m <= 255 {
-            let raw: Vec<[u8; 1184]> = keys.iter().map(|k| k.key).collect();
+            let sealed: Vec<Member> = (0..m)
+                .map(|id| Member::sealed(id, SLOT..SLOT + 1, BITS).unwrap())
+                .collect();
+            let raw: Vec<[u8; 1184]> = sealed.iter().map(|x| x.key(SLOT, 0).unwrap().key).collect();
             let c = shares::seal(&label, t, &raw, &[7; 32]).unwrap();
-            let r = members[0].pad(SLOT, 0, 0, label, &c).unwrap();
+            let r = sealed[0].pad(SLOT, 0, 0, label, &c).unwrap();
             (
                 c.len().to_string(),
                 (4 + 4 + 32 + 32 + r.signature.len()).to_string(),

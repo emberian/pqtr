@@ -3,8 +3,9 @@
 //! chain.
 use ef_mempool_a::chain::context;
 use ef_mempool_a::shares::{self, Error, HEAD, KEM, PadRelease, WRAP};
-use ef_mempool_a::slot::Member;
+use ef_mempool_a::slot::{Member, sealed_lane};
 use pqtr_core::Hash;
+use pqtr_sched::{Error as SchedError, Kind, sealed_seeds};
 
 const BITS: u8 = 2;
 const M: u32 = 7;
@@ -12,7 +13,7 @@ const T: usize = 5;
 
 fn members() -> Vec<Member> {
     (0..M)
-        .map(|id| Member::new(id, 10..11, BITS).unwrap())
+        .map(|id| Member::sealed(id, 10..11, BITS).unwrap())
         .collect()
 }
 
@@ -128,4 +129,35 @@ fn a_pad_for_one_block_opens_nothing_sealed_for_its_twin() {
         shares::open(&victim, T, &k, &ct, &pairs(&truth[..5])).map(|o| o.plaintext),
         Ok(b"transfer 1".to_vec())
     );
+}
+
+/// The keys that answer pads are those of sealed lanes. Their leaf commits
+/// the keys and the fixed value, no function of a seed; nothing of such a
+/// lane can be released; and a member whose lanes are released, whose leaf
+/// commits its seeds, answers no pad.
+#[test]
+fn pad_keys_commit_no_seed_and_released_keys_answer_no_pad() {
+    let ms = members();
+    for m in &ms {
+        assert!(m.is_sealed() && m.tag(10) == sealed_lane(10));
+        let key = m.key(10, 0).unwrap();
+        assert_eq!(key.ticket.tag.kind, Kind::Sealed);
+        assert_eq!(key.seeds, sealed_seeds());
+        assert_eq!(key.verify(&m.commitment(), key.ticket), Ok(()));
+        assert_eq!(m.leak(10, &[0]).err(), Some(SchedError::NotReleasable));
+    }
+    let label = context(&[1; 32], 0, &[2; 32]);
+    let ct = shares::seal(&label, T, &keys(&ms, 10, 0), b"transfer 1").unwrap();
+    assert!(ms[0].pad(10, 0, 0, label, &ct).is_ok());
+
+    let released = Member::new(0, 10..11, BITS).unwrap();
+    let key = released.key(10, 0).unwrap();
+    assert_eq!(key.ticket.tag.kind, Kind::OwnChain);
+    assert_ne!(key.seeds, sealed_seeds());
+    // Sealed to the released member's key in position 0: it still answers nothing.
+    let mut k = keys(&ms, 10, 0);
+    k[0] = key.key;
+    let ct = shares::seal(&label, T, &k, b"transfer 1").unwrap();
+    assert_eq!(released.pad(10, 0, 0, label, &ct).err(), Some(Error::Key));
+    assert!(released.leak(10, &[0]).is_ok());
 }

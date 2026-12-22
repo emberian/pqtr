@@ -51,5 +51,8 @@ pk-evidence-ignores-seen: KILLED by a_signed_key_for_a_block_that_lost_names_its
 pk-evidence-unsigned: KILLED by a_signed_key_for_a_block_that_lost_names_its_member_and_no_honest_one (a key names a member only under that member's signature)
 pk-evidence-any-key: KILLED by a_signed_key_for_a_block_that_lost_names_its_member_and_no_honest_one (the signed key is the one the ticket's header commits to for that member)
 pk-withheld-ignores-holding: KILLED by members_without_their_delivery_are_tolerated_up_to_n_minus_t (a member is named for a missing key only if it said it held it)
+sealed-member-commits-seeds: KILLED by pad_keys_commit_no_seed_and_released_keys_answer_no_pad (the lanes whose keys answer pads and deliveries commit no seed)
+pad-from-a-released-lane: KILLED by pad_keys_commit_no_seed_and_released_keys_answer_no_pad (a key whose seed is committed and may be released answers no decapsulation)
+keeper-of-released-lanes: KILLED by a_keeper_of_released_lanes_is_refused (a keeper's lanes are sealed)
 pk-bad-without-proof: KILLED by seen_tickets_open_with_t_of_n_and_the_block_carries_one_key (a ciphertext is held to be badly made only on t keys with paths)
-summary: 54 of 54 mutations killed
+summary: 57 of 57 mutations killed

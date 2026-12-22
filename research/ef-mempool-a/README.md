@@ -18,7 +18,10 @@ Keys fixed before a block exists are shared by two blocks of one proposer in one
 builds four ways to bind a ciphertext to a fork (`src/lib.rs`): keys per slot with a refusal rule
 (`slot`), keys per ticket fetched from each member (`ticketbound`), a pad per ciphertext
 (`shares`), and private delivery of a symmetric key per member with 32 bytes per member in the
-public ciphertext (`private`).
+public ciphertext (`private`). In the first two a member releases seeds, and its leaves commit a
+hash of each seed. In the last two a member decapsulates what senders chose and never releases a
+seed; its lanes are of `pqtr-sched`'s sealed kind, whose leaves commit the keys and no function
+of a seed (`Member::sealed`; REPORT.md §8).
 
 The parties are the N committee members, senders who hold tickets, block proposers, the
 timeliness committee, and validators who check a block's keys. A separate workspace: nothing in
@@ -121,7 +124,7 @@ private-delivery variant; without arguments N is 16, 128, 256 and 512, and its h
 2048 takes about t times N signature checks. `python3 -I scripts/costs.py` (from the crate
 directory) is arithmetic on those sizes; its saved output is `out/costs.txt`.
 
-Mutation list: `research/ef-mempool-a/scripts/mutate.py`, 54 mutations, each of which removes one
+Mutation list: `research/ef-mempool-a/scripts/mutate.py`, 57 mutations, each of which removes one
 mechanism and names the test that must then fail. Run it from the crate directory:
 
 ```sh
@@ -132,4 +135,4 @@ It edits one source file in place per mutation, runs `cargo test` filtered to th
 restores the file and compares it byte for byte. A mutation whose text is not found exactly once
 is reported `STALE` and one that does not compile `BROKEN`; neither counts as killed. When it ends
 it removes this crate's build products. Do not edit the sources while it runs. The saved output of
-the last recorded run is `out/mutations.txt` (54 of 54 killed).
+the last recorded run is `out/mutations.txt` (57 of 57 killed).

@@ -28,7 +28,9 @@
 //! A k_i belongs to one sender's context, so the release for one block
 //! opens nothing of its twin. The seed of the committed key is never
 //! published. ML-KEM must be IND-CCA here: a member decapsulates what a
-//! sender chose and says whether it accepted.
+//! sender chose and says whether it accepted. The committed keys are
+//! therefore those of a sealed lane ([Member::sealed]), whose leaf commits
+//! the keys and no function of a seed.
 //!
 //! What a member publishes, the sender could publish too: k_i is the
 //! sender's own. A k_i therefore names a member only under that member's
@@ -636,7 +638,10 @@ pub struct Keeper {
 }
 
 impl Keeper {
+    /// `member` must be of sealed lanes ([Member::sealed]): a keeper
+    /// decapsulates deliveries with its ticket keys.
     pub fn new(member: Member, position: usize) -> Self {
+        assert!(member.is_sealed(), "a keeper's lanes are sealed");
         Self {
             member,
             position,
@@ -793,7 +798,7 @@ impl Keeper {
             }
             Verdict::Resolve { slot, seen, .. } => (slot, seen),
         };
-        if self.member.seed(slot, 0).is_err() {
+        if !self.member.holds(slot) {
             return Err(Error::Erased);
         }
         let included = seen.included();

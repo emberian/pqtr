@@ -2,7 +2,7 @@
 //! unseen tickets, missing deliveries, bad deliveries and evidence.
 use ef_mempool_a::chain::{Block, Bound, Chain, KeyPart, Seen, TicketTx, bounds, context};
 use ef_mempool_a::private::*;
-use ef_mempool_a::slot::{Committee, Member, Reason, Refusal, View, lane};
+use ef_mempool_a::slot::{Committee, Member, Reason, Refusal, View, sealed_lane};
 use pqtr_core::{Hash, sha3_256};
 use pqtr_sched::{Error as SchedError, OneTimeKey, Ticket};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,7 +62,7 @@ fn id(position: usize) -> u32 {
 
 fn world(hold: usize) -> World {
     let members: Vec<Member> = (0..N)
-        .map(|i| Member::new(id(i), 8..15, BITS).unwrap())
+        .map(|i| Member::sealed(id(i), 8..15, BITS).unwrap())
         .collect();
     let committee = Committee::of(&members, BITS, T);
     World {
@@ -112,7 +112,7 @@ impl World {
     /// record, seal under the context, and sign with the ticket's key.
     fn seal(&self, u: &User, block: Hash, index: u32) -> Sent {
         let slot = self.chain.get(&block).unwrap().slot;
-        let ticket = Ticket::new(lane(slot), BITS, index).unwrap();
+        let ticket = Ticket::new(sealed_lane(slot), BITS, index).unwrap();
         let keys: Vec<[u8; 1184]> = self
             .keepers
             .iter()
@@ -219,14 +219,16 @@ fn votes(chain: &Chain, block: Hash, etxs: &[&Sent], reach: &[usize]) -> Vec<Vec
         .collect()
 }
 
+/// The first ticket of a slot's lane.
+fn first(slot: u64) -> Ticket {
+    Ticket::new(sealed_lane(slot), BITS, 0).unwrap()
+}
+
 fn erased(k: &Keeper, slot: u64) -> bool {
     let (master, keys) = k.stolen();
     keys.is_empty()
         && k.state() == 0
-        && master
-            .ticket_release(k.member.schedule(), lane(slot), &[0])
-            .err()
-            == Some(SchedError::Punctured)
+        && master.sealed_seed(k.member.schedule(), first(slot)).err() == Some(SchedError::Punctured)
 }
 
 #[test]
@@ -345,7 +347,7 @@ fn seen_tickets_open_with_t_of_n_and_the_block_carries_one_key() {
             Err(Error::Erased)
         );
         // Later slots are untouched.
-        assert!(k.member.leak(11, &[0]).is_ok());
+        assert!(k.member.holds(11) && !k.member.holds(10));
     }
 }
 
@@ -1022,7 +1024,31 @@ fn finality_a_void_and_a_rejected_payload_erase_what_was_delivered() {
 fn erased_slot(k: &Keeper, slot: u64) -> bool {
     k.stolen()
         .0
-        .ticket_release(k.member.schedule(), lane(slot), &[0])
+        .sealed_seed(k.member.schedule(), first(slot))
         .err()
         == Some(SchedError::Punctured)
+}
+
+/// A keeper decapsulates deliveries with its ticket keys, so its lanes are
+/// sealed: a member whose leaves commit its seeds cannot be a keeper.
+#[test]
+#[should_panic(expected = "a keeper's lanes are sealed")]
+fn a_keeper_of_released_lanes_is_refused() {
+    Keeper::new(Member::new(id(0), 8..15, BITS).unwrap(), 0);
+}
+
+/// Every keeper's key for a ticket is under a leaf that commits no seed.
+#[test]
+fn delivery_keys_commit_no_seed() {
+    let w = world(T);
+    for (k, (record, _)) in w.keepers.iter().zip(&w.panel.committee.records) {
+        let key = k.member.key(10, 0).unwrap();
+        assert_eq!(key.ticket, first(10));
+        assert_eq!(key.seeds, pqtr_sched::sealed_seeds());
+        assert_eq!(key.verify(record, first(10)), Ok(()));
+        assert_eq!(
+            k.member.leak(10, &[0]).err(),
+            Some(SchedError::NotReleasable)
+        );
+    }
 }

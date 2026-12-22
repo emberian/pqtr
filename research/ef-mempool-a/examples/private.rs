@@ -40,7 +40,7 @@ fn main() {
     for n in sizes {
         let t = (2 * n).div_ceil(3);
         let members: Vec<Member> = (0..n as u32)
-            .map(|id| Member::new(id, SLOT..SLOT + 1, BITS).unwrap())
+            .map(|id| Member::sealed(id, SLOT..SLOT + 1, BITS).unwrap())
             .collect();
         let committee = Committee::of(&members, BITS, t);
         let keys: Vec<[u8; 1184]> = members

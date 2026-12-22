@@ -13,6 +13,16 @@
 //! release. Two blocks of one proposer in one slot share their keys: see
 //! [Member::refuse_twins] for the rule that answers it, and `ticketbound`
 //! and `shares` for the two bindings that do not need a rule.
+//!
+//! A member's lanes are of one of two kinds, fixed when it commits. The
+//! lanes of [Member::new] are released: their leaves commit the tickets'
+//! seeds, and nothing decapsulates with a ticket's key before its seed is
+//! public. The lanes of [Member::sealed] are of `pqtr-sched`'s sealed kind,
+//! for `shares` and `private`: the member decapsulates what senders chose
+//! with a ticket's key, no seed is ever released, and the leaf commits the
+//! keys alone. A key that answers decapsulations must not have a hash of
+//! its seed in public: half of an ML-KEM seed is the rejection value that
+//! decapsulation uses on a malformed ciphertext.
 use crate::chain::{
     Block, Bound, Chain, KeyPart, ProposerEquivocation, Seen, SignedHeader, bounds, context,
     seen_valid,
@@ -31,7 +41,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const CHAIN_ID: u64 = 1;
 pub const EPOCH: u64 = 0;
 
-/// The lane of the tickets of the block of `slot`.
+/// The lane of the tickets of the block of `slot`, for a member that
+/// releases seeds.
 pub fn lane(slot: u64) -> Tag {
     Tag::round(Slot {
         chain_id: CHAIN_ID,
@@ -39,6 +50,12 @@ pub fn lane(slot: u64) -> Tag {
         round: slot,
         outcome: 0,
     })
+}
+
+/// The lane of the tickets of the block of `slot`, for a member that
+/// decapsulates with its ticket keys and never releases a seed.
+pub fn sealed_lane(slot: u64) -> Tag {
+    Tag::new(Kind::Sealed, lane(slot).slot)
 }
 
 /// The reservation that a ticket at `index` of the block of `slot` gives
@@ -189,6 +206,8 @@ pub struct Member {
     signer: SigningKey,
     pub verify: VerifyKey,
     headers: BTreeMap<u64, Vec<SignedHeader>>,
+    /// The kind of this member's lanes: released, or sealed.
+    kind: Kind,
     /// The end (exclusive) of the slots this member committed lanes for; 0 if it committed none.
     end: u64,
     /// Refuse, for good, a slot for which this member holds two signed
@@ -198,12 +217,26 @@ pub struct Member {
 }
 
 impl Member {
-    /// A fresh member with ticketed lanes for `slots`. No other member
-    /// takes part: this is the whole setup.
+    /// A fresh member with ticketed lanes for `slots`, whose seeds it
+    /// releases ([Member::act]). No other member takes part: this is the
+    /// whole setup.
     pub fn new(id: u32, slots: std::ops::Range<u64>, bits: u8) -> Result<Self, Error> {
+        Self::of_kind(Kind::OwnChain, id, slots, bits)
+    }
+
+    /// A fresh member with sealed lanes for `slots`: it decapsulates with
+    /// its ticket keys ([Member::pad], `private`) and never releases a
+    /// seed. Its leaves hold no function of a seed.
+    pub fn sealed(id: u32, slots: std::ops::Range<u64>, bits: u8) -> Result<Self, Error> {
+        Self::of_kind(Kind::Sealed, id, slots, bits)
+    }
+
+    fn of_kind(kind: Kind, id: u32, slots: std::ops::Range<u64>, bits: u8) -> Result<Self, Error> {
         let master = Master::generate()?;
         let end = if slots.is_empty() { 0 } else { slots.end };
-        let lanes: Vec<(Tag, u8)> = slots.map(|s| (lane(s), bits)).collect();
+        let lanes: Vec<(Tag, u8)> = slots
+            .map(|s| (Tag::new(kind, lane(s).slot), bits))
+            .collect();
         let epoch = master.commit_ticketed(id, &[], &lanes)?;
         let mut seed = [0u8; 32];
         getrandom::fill(&mut seed).map_err(|_| Error::Random)?;
@@ -215,6 +248,7 @@ impl Member {
             signer,
             verify,
             headers: BTreeMap::new(),
+            kind,
             end,
             refuse_twins: true,
         })
@@ -224,10 +258,20 @@ impl Member {
         self.epoch.commitment()
     }
 
+    /// This member's lane for the tickets of the block of `slot`.
+    pub fn tag(&self, slot: u64) -> Tag {
+        Tag::new(self.kind, lane(slot).slot)
+    }
+
+    /// Whether this member's lanes are sealed ([Member::sealed]).
+    pub fn is_sealed(&self) -> bool {
+        self.kind == Kind::Sealed
+    }
+
     /// The member's key for one ticket, with its paths. Public data: any
     /// holder of the member's table can serve it.
     pub fn key(&self, slot: u64, index: u32) -> Result<PublishedTicketKey, Error> {
-        let tag = lane(slot);
+        let tag = self.tag(slot);
         let bits = self.epoch.ticket_bits(tag).ok_or(Error::WrongSlot)?;
         self.epoch.publish_ticket(Ticket::new(tag, bits, index)?)
     }
@@ -371,20 +415,21 @@ impl Member {
 
     /// The release rule for the tickets of `block`. A member releases only
     /// if [Member::judge] resolves the lane, it holds no second block for
-    /// the slot, and it holds a valid cell for every seen ticket.
+    /// the slot, and it holds a valid cell for every seen ticket. A member
+    /// of sealed lanes has no release: for it a resolved lane is an error.
     pub fn act(&mut self, view: &View, block: Hash) -> Result<Action, Error> {
         let (slot, child, seen) = match self.judge(view, block) {
             Verdict::Wait => return Ok(Action::Wait),
             Verdict::Refuse(reason) => return Ok(Action::Refuse(self.refusal(block, reason))),
             Verdict::Void => {
                 let slot = view.chain.get(&block).expect("judged").slot;
-                self.master.puncture_lane(lane(slot));
+                self.master.puncture_lane(self.tag(slot));
                 return Ok(Action::Empty);
             }
             Verdict::Resolve { slot, child, seen } => (slot, child, seen),
         };
         if self.refuse_twins && self.equivocation(slot).is_some() {
-            self.master.puncture_lane(lane(slot));
+            self.master.puncture_lane(self.tag(slot));
             return Ok(Action::Refuse(self.refusal(block, Reason::Equivocation)));
         }
         let b = view.chain.get(&block).expect("judged");
@@ -411,32 +456,43 @@ impl Member {
         };
         for slot in 1..=last.min(self.end.saturating_sub(1)) {
             if chain.at_slot(finalized, slot).is_none() {
-                self.master.puncture_lane(lane(slot));
+                self.master.puncture_lane(self.tag(slot));
             }
         }
     }
 
     /// The circuit breaker voided the pending tickets of `slot`.
     pub fn void(&mut self, slot: u64) {
-        self.master.puncture_lane(lane(slot));
+        self.master.puncture_lane(self.tag(slot));
     }
 
-    /// What a corrupt member can publish while it still holds a lane: the
-    /// cover of any ticket set. An honest member never calls this.
+    /// Whether this member's master still derives the keys of `slot`.
+    pub fn holds(&self, slot: u64) -> bool {
+        self.master.covers(self.tag(slot))
+    }
+
+    /// What a corrupt member can publish while it still holds a released
+    /// lane: the cover of any ticket set. An honest member never calls
+    /// this. A sealed lane has no release to publish.
     pub fn leak(&self, slot: u64, tickets: &[u32]) -> Result<TicketRelease, Error> {
-        self.master.ticket_release(&self.epoch, lane(slot), tickets)
+        self.master
+            .ticket_release(&self.epoch, self.tag(slot), tickets)
     }
 
-    /// The decapsulation seed of one ticket, for the member's own use in
-    /// `shares`. It never leaves the member.
+    /// The decapsulation seed of one ticket of a sealed lane, for the
+    /// member's own use in `shares` and `private`. It never leaves the
+    /// member. A member of released lanes has none: a key whose seed will
+    /// be public, and whose leaf commits that seed, answers no
+    /// decapsulation.
     pub(crate) fn seed(
         &self,
         slot: u64,
         index: u32,
     ) -> Result<zeroize::Zeroizing<[u8; 64]>, Error> {
-        self.leak(slot, &[index])?
-            .seed(index)
-            .ok_or(Error::NotIncluded)
+        let tag = self.tag(slot);
+        let bits = self.epoch.ticket_bits(tag).ok_or(Error::WrongSlot)?;
+        self.master
+            .sealed_seed(&self.epoch, Ticket::new(tag, bits, index)?)
     }
 
     /// The `shares` release for one seen ticket: decapsulate this member's
