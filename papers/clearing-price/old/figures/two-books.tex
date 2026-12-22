@@ -1,4 +1,4 @@
-% The two auctions of the introduction. Bids: Alice 4. Bob's ask: 5 on the left, 4 on the right. One unit each.
+% The two batches of the introduction. Bids: Alice 4. Bob's ask: 5 on the left, 4 on the right. One lot each.
 \begin{tikzpicture}[x=1cm,y=1cm]
 \def\axes{%
   \draw[->] (0,0) -- (3.55,0); \node[lbl,anchor=north] at (3.5,-0.06) {$p$};
@@ -23,9 +23,9 @@
   \node[op] at (1.8,1.5) {}; \node[cl] at (1.8,0) {};
   \node[lbl,anchor=south] at (0.7,1.53) {$\Dg(p)$};
   \node[lbl,anchor=south] at (0.55,0.77) {$S$};
-  \node[lbl,align=center] at (1.7,-0.75) {Alice bids 4, then Bob asks 4\\\textbf{one unit, Bob to Alice}};
+  \node[lbl,align=center] at (1.7,-0.75) {Alice bids 4, then Bob asks 4\\\textbf{one lot, Bob to Alice}};
 \end{scope}
-\node[draw,line width=0.9pt,inner sep=4pt,font=\scriptsize] (pub) at (3.9,-1.95) {Public, for both: price 4, two orders, no unused slot};
+\node[draw,line width=0.9pt,inner sep=4pt,font=\scriptsize] (pub) at (3.9,-1.95) {Public, for both: price 4, two orders, no blank ticket};
 \draw[->] (1.7,-1.1) -- (1.7,-1.68);
 \draw[->] (6.1,-1.1) -- (6.1,-1.68);
 \end{tikzpicture}

@@ -1,18 +1,18 @@
-% Who sends what in one batch, unit orders in the clamp mode.
+% Who sends what in one batch, unit orders in the residual mode.
 \begin{tikzpicture}[x=1cm,y=1cm]
 \def\xo{0.75}\def\xc{4.1}\def\xv{7.45}
-\foreach \x/\t in {\xo/Owner,\xc/Chain,\xv/Validators} {
+\foreach \x/\t in {\xo/Trader,\xc/Chain,\xv/Validators} {
   \node[draw,font=\scriptsize\bfseries,inner sep=3pt,fill=white] at (\x,0.1) {\t};
   \draw[black!40] (\x,-0.13) -- (\x,-9.75);}
 \tikzset{m/.style={lbl,above=0.5pt,align=center},self/.style={draw,fill=white,align=center,font=\scriptsize,inner sep=2.5pt}}
-\node[self,anchor=east] at (8.2,-0.75) {among themselves: a random order and a pad $\rho$\\behind each ticket, comparison tables, triples};
-\draw[->] (\xo,-1.95) -- node[m] {request: funding, root\\of the KEM ciphertexts} (\xc,-1.95);
+\node[self,anchor=east] at (8.2,-0.75) {preprocessing: a random order and a mask $\rho$\\for each slot, comparison masks, triples};
+\draw[->] (\xo,-1.95) -- node[m] {reservation: funding, root\\of the KEM ciphertexts} (\xc,-1.95);
 \draw[->] (\xv,-2.35) -- node[m] {quorum's receipt} (\xc,-2.35);
 \draw[->,densely dashed] (\xo,-2.95) -- node[m,pos=0.5,fill=white] {ML-KEM ciphertext, one to each validator} (\xv,-2.95);
-\draw[->,densely dashed] (\xv,-3.6) -- node[m,pos=0.5,fill=white] {its shares of the ticket's random order and pad} (\xo,-3.6);
-\draw[->] (\xo,-4.4) -- node[m] {$\Delta$ = order minus random\\order, 9 bits, signed} (\xc,-4.4);
+\draw[->,densely dashed] (\xv,-3.6) -- node[m,pos=0.5,fill=white] {its shares of the slot's random order and mask} (\xo,-3.6);
+\draw[->] (\xo,-4.4) -- node[m] {masked order $\Delta$, 9 bits,\\signed} (\xc,-4.4);
 \draw[densely dotted,line width=0.8pt] (0,-4.8) -- (8.2,-4.8);
-\node[lbl,fill=white] at (\xc,-4.8) {batch fixed; ticket keys erased};
+\node[lbl,fill=white] at (\xc,-4.8) {batch fixed; slot keys erased};
 \node[self,densely dashed] at (\xo+0.2,-6.6) {offline};
 \draw[->] (\xv,-5.75) -- node[m] {next digit:\\$y_{o,j-1}-a_j$ per order} (\xc,-5.75);
 \draw[->] (\xv,-6.35) -- node[m] {$E(m)+r$} (\xc,-6.35);
@@ -22,5 +22,5 @@
 \node[self,line width=0.9pt] at (\xc,-7.8) {price $\ps$};
 \draw[->] (\xv,-8.45) -- node[m] {masked factors} (\xc,-8.45);
 \draw[->] (\xv,-8.95) -- node[m] {$y_o\cdot\turn_o+\rho_o$ per order} (\xc,-8.95);
-\draw[->] (\xc,-9.5) -- node[m] {reads its fill with $\rho_o$} (\xo,-9.5);
+\draw[->] (\xc,-9.5) -- node[m] {computes its fill with $\rho_o$} (\xo,-9.5);
 \end{tikzpicture}

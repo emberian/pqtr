@@ -307,7 +307,7 @@ fn openings_are_the_models() {
         return;
     };
     let mut rng = Rng::new(0xf7e1_0003);
-    let mut skipped = 0;
+    let (mut books, mut skipped) = (0, 0);
     for (p, bits) in [(P, 0), (524287, 3)] {
         for (fan, digit) in [
             (1, 4),
@@ -344,6 +344,7 @@ fn openings_are_the_models() {
                 );
                 let lookups = model.iter().filter(|e| e.0 == "lookup-a").count();
                 skipped += 2 * masked.len() - lookups;
+                books += 1;
                 // Control: another fan, where it changes the search, is another list.
                 if fan < digit {
                     let other = Config {
@@ -364,7 +365,9 @@ fn openings_are_the_models() {
             }
         }
     }
-    println!("{skipped} lookups needed no product");
+    println!(
+        "{books} books at {LEVELS} levels: the openings are the model's; {skipped} lookups needed no product"
+    );
     // The input that pinned the old difference: six signs at four-way steps, and one opening
     // per order before the second of two digits.
     let orders = vec![

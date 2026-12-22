@@ -25,27 +25,30 @@
 \setlist{nosep,leftmargin=1.6em}
 \setlength{\emergencystretch}{2em}
 
-\newtheoremstyle{plainish}{0.6ex}{0.6ex}{\itshape}{}{\bfseries}{.}{0.5em}{}
+\newtheoremstyle{result}{0.9ex}{0.6ex}{}{}{\bfseries}{.}{0.5em}{}
+\theoremstyle{result}
+\newtheorem{res}{Result}
+\newtheoremstyle{plainish}{0.7ex}{0.6ex}{\itshape}{}{\bfseries}{.}{0.5em}{}
 \theoremstyle{plainish}
 \newtheorem{thm}{Theorem}
-\newtheorem{prop}[thm]{Proposition}
+\renewcommand{\thethm}{A\arabic{thm}}
 \newtheorem{lem}[thm]{Lemma}
-\newtheorem{claim}[thm]{Claim}
+\newtheorem{cor}[thm]{Corollary}
 
-\newcommand{\GF}{\mathrm{GF}}
 \newcommand{\F}{\mathbb{F}}
-\newcommand{\K}{\mathbb{K}}
 \newcommand{\ps}{p^{\star}}
 \newcommand{\Dg}{D_{>}}
 \newcommand{\Dge}{D_{\ge}}
-\newcommand{\lft}{\mathit{left}}
-\newcommand{\turn}{\mathit{turn}}
+\newcommand{\lft}{S_{\star}}
+\newcommand{\turn}{\mathit{rem}}
 \newcommand{\sh}[1]{[#1]}
 \newcommand{\ind}[1]{\mathbf{1}[#1]}
+\newcommand{\eps}{\varepsilon}
 \newcommand{\kB}{\,kB}
-\newcommand{\B}{\,B}
+\newcommand{\isa}[1]{\texttt{\small #1}}
 \newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
 \newcommand{\RR}{\raggedright\arraybackslash}
+\newcommand{\rpart}[1]{\par\smallskip\noindent\emph{#1}\ }
 
 \begin{document}
 
@@ -53,7 +56,7 @@
 \begin{center}
 {\LARGE\bfseries A Clearing Price Without a Book\par}
 \vspace{0.6ex}
-{\large What a committee has to open, and what the price still says\par}
+{\large A committee protocol for uniform-price batch auctions, and what an exact price reveals\par}
 \vspace{1.6ex}
 {\large Ember Arlynx\par}
 \vspace{0.3ex}
@@ -61,723 +64,460 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A batch auction that publishes one price still discloses its whole book if the price is computed from published
-totals. In our clearing, $n = 3f+1$ validators hold Shamir shares of sealed orders and open masked values and the
-signs of a search for the least equilibrium price. The public learns the price, the order count and which
-tickets stayed blank, not volume, sides, or whether anything traded. We argue on paper that the view of a
-static adversary with up to $f$ validators and any traders is simulated exactly from these outputs and those
-traders' own results, given ideal preprocessing and private channels. The price alone reveals a limit: with a
-buyer present and no bid above any ask, it is the highest bid. In a single-process run with 100 validators,
-1,000 unit orders and 256 price levels, each validator sent 394\kB{} per batch in the cheaper fill mode.\par}
+A uniform-price batch auction that computes its clearing price from published aggregate demand and supply reveals the
+order book, since the curves' increments are the quantities resting at each level. We present a
+clearing protocol whose only public outputs are the price and the number of orders. A committee of $n = 3f+1$ validators
+holds Shamir shares of sealed orders, computes the least equilibrium price by a search that opens only comparison
+results, and returns to each trader its own fill; every opened value is either uniformly distributed or determined by
+the public output. We prove that a static malicious adversary corrupting up to $f$ validators
+and any set of traders learns only the price, the number of orders, which reserved order slots went unused, and the
+corrupted traders' own results, assuming ideal preprocessing and private channels. Privacy and correctness are
+machine-checked in Isabelle/CryptHOL; the preprocessing and adaptive corruption are analyzed on paper. We characterize what the
+price itself reveals: when no bid exceeds any ask, it equals the highest bid. In a single-process implementation with
+100 validators, 1,000 unit orders and 256 price levels, each validator sends 0.78\,MB per batch and an order occupies
+94 bytes on chain.\par}
 \vspace{2.5ex}
 }]
 
-\section{Introduction}
+\section{Introduction}\label{sec:problem}
 
-Alice bids 4 for one lot. Bob offers one lot and asks 5. The batch clears at 4 and nothing trades. In another batch
-Bob asks 4, and his ticket comes after Alice's. This batch also clears at 4, and Bob's lot goes to Alice. Alice and
-Bob each know what happened to them. What should everyone else be able to tell?
+Two batch auctions close at noon. In the first, Alice bids 4 for one unit and Bob asks 5 for the unit he owns. They do
+not trade, and the price is 4. In the second, Bob asks 4. The price is again 4, and Alice receives the unit. An observer who
+sees only the price cannot distinguish the two auctions. We want this to remain true for an observer who also
+sees every message of the protocol that computes the price.
 
-If the venue announces demand and supply at every price, as the proposal that made frequent batch auctions a
-standard design does~\cite{budish2013hft}, everyone can tell the two batches apart and can read both limits. If
-each trader's quantity at the clearing price is opened, as it was to the three computing parties of a deployed
-secure auction~\cite{bogetoft2008live}, whoever sees those quantities can still tell them apart. If only the
-number 4 is published, nobody can. We want the last answer without a party that knows the first.
+The usual way of computing a uniform price does not have this property. It adds up the units demanded and supplied at each
+price level and finds the crossing of the two curves. The proposal that made frequent batch auctions a standard design announces both
+curves after each batch~\cite{budish2013hft}. The difference between neighbouring points of such a curve is the
+number of units resting at that level, so the curves reveal the order book except for the traders' names. The aggregate quantities must therefore
+remain hidden, also from the parties that compute with them.
 
-An earlier preprint in this series~\cite{arlynx2026dark} tried a cheaper route and recorded why it failed. Factoring
-the encoding of a price tick shrank an encrypted order from 33,076 to 1,036 bytes, and the clearing then computed a
-histogram. The histogram gave a price. It ``had discarded the data needed to rank ties, carry positions and issue
-payments'', and it was itself a disclosure of the book. That section was called ``A price without an allocation''. This
-paper supplies part of the allocation, for one batch of one good, and removes the histogram.
+We delegate the computation to an existing committee, such as the validators of a Byzantine fault-tolerant
+chain. There are $n = 3f+1$ validators, of which an adversary controls up to $f$, together with any number of
+traders. Traders submit their orders in secret-shared form and then go offline. We require three properties.
+\begin{itemize}
+\item \emph{Privacy.} An adversary that observes all public messages and controls up to $f$ validators and any traders learns the price, the
+  number of orders and the results of the traders it controls. Its view reveals nothing else about the orders.
+\item \emph{Output delivery.} Each trader can compute its own fill from public data at any later time.
+\item \emph{Robustness.} Wrong, missing or late messages from $f$ validators neither change a result nor prevent the protocol from terminating.
+\end{itemize}
+Our main result is a protocol with these properties (Sections~\ref{sec:open} to~\ref{sec:why}). Robustness holds in full if the honest
+validators met the deadlines of a preprocessing phase that ends before any order is submitted. Privacy
+is relative to the outputs, so we also determine what the exact price itself reveals about the orders of Alice and Bob
+(Section~\ref{sec:says}).
 
-The setting is a committee that already exists, such as the validators of a Byzantine fault-tolerant chain. Owners
-post sealed orders to it and go offline. Once the batch is fixed, the validators open a sequence of values, each one a
-single field element per validator that could ride on a vote. Anyone can decode the openings. The design question is
-which values may be opened. Our rule is that every opened value must be either masked by fresh randomness or
-determined by the outputs we have decided to release. The contributions follow from applying that rule and then
-asking what the permitted outputs themselves give away.
+\section{Auction format}\label{sec:price}
 
-Two earlier designs already release less than the book. Jutla's call market by multiparty computation outputs
-the order counts, the price and the filled orders, and a remark proposes a variant that reveals only the price
-and the volume~\cite{jutla2015upending}. Chiang et al.\ give a double auction whose public output is a clearing
-price alone, with each result returned privately. Their price is sampled, their fills are randomized, and a
-liquidity provider absorbs the imbalance~\cite{chiang2023correlated}. Ours publishes the exact least equilibrium
-price, needs no liquidity provider, and does not publish the volume. To our knowledge it is the first clearing of
-a batch double auction whose only public outputs about the book are the exact uniform price and the order count.
+\para{Orders.} Prices are levels $0, \dots, N-1$. An order $o$ is a triple $(L_o, q_o, \varsigma_o)$ of a limit price, a
+quantity, and a side. A buyer ($\varsigma_o = 0$) bids for $q_o$ units at $L_o$. A seller ($\varsigma_o = 1$)
+supplies $q_o$ units and at the same time bids to buy them back below its reserve price $L_o$. A seller thus sells exactly when it is
+outbid for its own units, and only one kind of demand remains. This is the one-good case of the language of
+positive dot bids~\cite{klemperer2018product,baldwin2023solving}. A \emph{unit order} has $q_o = 1$. \emph{Multi-unit orders} may be filled in part.
 
-\begin{enumerate}[label=(\roman*),leftmargin=2.1em]
-\item \textbf{A protocol} that finds the least equilibrium price of a sealed book by opening the $\log_2 N$ signs of a
-  bisection over $N$ levels. An order is a short public string, and no such string can be malformed. The protocol breaks ties by ticket number and delivers each
-  owner's fill under the owner's own pad. Every opening survives $f$ wrong or missing posts, and none has a deadline
-  (Section~\ref{sec:protocol}). The search with public signs is that of Bogetoft et
-  al.~\cite{bogetoft2008live}, and masking an input by a prepared shared random value is
-  standard~\cite{lu2019honeybadger}. New in this setting are the outputs, which omit volume, sides and whether
-  anything traded, and the fills that only their owners can read. We did not find an auction protocol in which
-  the mask is itself a well-formed order, so that no proof of validity is needed.
-\item \textbf{A security statement} with named ideal resources. The joint view of at most $f$ validators and any
-  traders is simulatable from the price, the count, the blank tickets, and those traders' own orders and results
-  (Section~\ref{sec:security}). The argument is on paper. Its
-  core for the price search is machine-checked in Isabelle.
-\item \textbf{An account of what the outputs say.} A positive price names somebody's limit. It does not say whether there was
-  a trade. One of the two ways to deliver fills tells an owner at the price more than its fill
-  (Section~\ref{sec:leak}). Jutla remarks informally on what a revealed volume or rationing fraction tells
-  informed traders~\cite{jutla2015upending}. We did not find the leakage of an exact price stated as a result.
-\item \textbf{A simulator and its costs}, with exact view checks at small sizes and byte counts at 100
-  validators (Section~\ref{sec:eval}).
-\item \textbf{The surrounding costs}: the value of walking away, the size of an order, who has to run the committee,
-  and what an escrow deposit discloses (Section~\ref{sec:around}).
-\end{enumerate}
-
-Section~\ref{sec:limits} lists what is missing. The largest items are settlement, a proof for the preprocessing
-that we actually run, and any measurement on a network.
-
-\section{Orders, price and fills}\label{sec:setting}
-
-\para{Orders as dots.} There are $N = 2^k$ price levels $0,\dots,N-1$. An order is a block $(L, q, \varsigma)$. It bids
-for $q$ units at limit $L$. If $\varsigma = 1$ it also supplies $q$ units, and its bid is then the offer to buy its own
-units back below its reserve. A seller at reserve $L$ thus keeps its units when the price is below $L$. A
-\emph{unit dot} is a block with $q=1$. This is the one-good case of the language of positive dots used in product-mix
-auctions~\cite{klemperer2018product,baldwin2023solving}, where every list of positive dots is a valid order. A
-block may be filled in part. All-or-none lots and minimum fills cannot be expressed.
-
-For a book write
-\[
- \Dg(p) = \sum_o q_o\ind{L_o > p},\qquad U(p) = \sum_o q_o\ind{L_o = p},
-\]
-\[
- S = \sum_o q_o\varsigma_o,\qquad \Dge = \Dg + U,\qquad E(p) = \Dg(p) - S .
-\]
-
-\para{Price.} The published price is
-\begin{equation}
- \ps = \min\{p \ge 0 : \Dg(p) \le S\}. \label{eq:price}
+\para{Price.} Let $\Dg(p) = \sum_o q_o\ind{L_o > p}$ be the number of units bid above $p$, let $S = \sum_o q_o\varsigma_o$ be the
+supply, and let $E(p) = \Dg(p) - S$ be the \emph{excess demand}. The price is
+\begin{equation}\label{eq:price}
+  \ps = \min\{\,p \ge 0 : E(p) \le 0\,\}.
 \end{equation}
-It is the least price at which the units demanded at or above it can absorb the supply exactly
-(Theorem~\ref{thm:price}).
-
-Figure~\ref{fig:books} draws the two batches of the introduction.
+It is the least equilibrium price, that is, the least price at which the supply can be allocated so that every order receives a quantity it demands
+(Result~\ref{res:price}).
 
 \begin{figure}[t]
 \centering
 \input{figures/two-books}
-\caption{The two batches of the introduction. $\Dg(p)$ (heavy) counts the units bid above $p$, a seller's buy-back
-included, and $S$ (dashed) is the supply. A filled dot is the value at a step. The price is the first level at which $\Dg$ is no longer above
-$S$. The books differ, and so does what happens, but the public sees only the line at the
-bottom.}\label{fig:books}
+\caption{The two auctions of the introduction. The heavy line is $\Dg(p)$, the units bid above $p$, including Bob's bid to buy back. The
+dashed line is the supply $S$. A filled dot is the value at a step. The price is the first level at which the heavy
+line is not above the dashed one.}\label{fig:books}
 \end{figure}
 
-\para{Fills.} Orders above $\ps$ are filled and orders below it are not. Let $\lft = S - \Dg(\ps)$. Each order has a
-ticket, and tickets have a public order fixed before any order is sealed. An order at the price has
-\[
- \turn_o = \lft - \!\!\sum_{o' < o,\ L_{o'} = \ps}\!\! q_{o'}
-\]
-and receives $\min(\max(\turn_o,0), q_o)$. A seller's buy-back is treated like any other bid, so a seller whose bid is
-filled keeps its units. The rule does not look at the side, and it need not maximise volume. If a buyer and a seller
-both sit at the price and the seller's ticket comes first, the seller keeps its lot and there is no trade. Putting
-buyers first would need two more secret multiplications per order.
+\para{Fills.} An order with a limit above the price is filled and an order with a limit below it is not. The \emph{residual supply} for the orders at the price
+is $\lft = S - \Dg(\ps)$ units. It is allocated by priority. Each order occupies an \emph{order slot}, which is
+reserved before any order is submitted, and the sequence of the slots is the priority. An order at the price receives
+$\min(\max(\turn_o, 0), q_o)$ units, where
+\begin{equation}\label{eq:turn}
+  \turn_o = \lft - \!\!\sum_{o' < o,\ L_{o'} = \ps}\!\! q_{o'}
+\end{equation}
+is the supply that remains for $o$ after the orders with higher priority.
 
-\para{Parties.} There are $n = 3f+1$ validators, of whom at most $f$ are corrupt. Our figures use $n = 100$ and
-$f = 33$. A \emph{post} is one field element published by one validator. An \emph{opening} is one post from every
-validator, decoded by anyone. Posts are signed. A round ends when its openings decode, and on a chain that would take at least one height per round. The preprocessing, which runs before any order
-exists, assumes a bound on message delay. The clearing does not (Section~\ref{sec:timing}). The batch is fixed before the first
-opening. The companion preprint~\cite{arlynx2026release} studies when a validator may release a share.
+Let Alice hold the first slot and Bob the second. In the first auction Bob's buy-back bid at 5 is above the price, so he keeps his
+unit, the residual supply is zero, and $\turn = 0$ for Alice. In the second auction one unit remains. Alice has $\turn = 1$ and is
+filled. Bob has $\turn = 0$, his buy-back bid is not filled, and his unit is sold. The priority rule does not depend on the side of an order. If Bob held the
+first slot in the second auction, he would keep his unit and no trade would occur.
 
-\section{The protocol}\label{sec:protocol}
+The committee thus has to compute the sign of $E$ at some levels, and one number for each order, using only public broadcasts.
 
-Write $\sh{x}$ for a Shamir sharing~\cite{shamir1979share} of $x$ by a polynomial of degree at most $f$ over a prime
-field $\F$ of size $P$. Sums and public multiples of shared values are computed locally. Products use Beaver
-triples~\cite{beaver1991efficient}.
+\section{Secret sharing and admissible openings}\label{sec:open}
 
-Figure~\ref{fig:flow} shows one batch from the preprocessing to the fills.
+Write $\sh{x}$ for a Shamir sharing of $x$~\cite{shamir1979share}: a random polynomial $F$ of degree at most $f$ over a prime field $\F$ of size $P$, with
+$F(0) = x$, of which validator $j$ holds the share $F(\alpha_j)$. Linear combinations with public coefficients need no
+communication. To \emph{open} $\sh{x}$, every validator publishes its share. The value is that of the polynomial of degree at most $f$ that agrees with at
+least $2f+1$ of the published shares.
+
+\para{Robustness of openings.} Among $2f+1$ agreeing shares at least $f+1$ are honest, and $f+1$ points determine the
+polynomial. So every decoded value is correct, and decoding succeeds once the $2f+1$ honest shares have arrived. Up to $f$ shares
+may be wrong or missing, in any combination, and no timeout for late shares is needed. This is why we use polynomials of
+degree $f$. With a higher degree, $f$ wrong shares among $3f+1$ could no longer be corrected.
+
+\para{Privacy of openings.} The value and the shares of $f$ corrupt validators are $f+1$ points
+of the polynomial, so they determine every honest share. An observer who knows the value can therefore compute all published
+shares.
+
+It follows that only the opened \emph{values} need to be analyzed. If each of them is either uniform and independent of
+the orders, or a function of the intended outputs, then the messages reveal nothing beyond the outputs.
+The protocol follows this rule:
+\begin{quote}
+\emph{A value may be opened if it is masked by a uniform secret that masks no other opened value, or if it is determined by the intended
+outputs.}
+\end{quote}
+The rule excludes opening the aggregate demand or supply, even at a single level. At level 4 the excess demand is 0 in the first auction and
+$-1$ in the second.
+
+\section{The clearing protocol}\label{sec:clearing}
+
+The protocol handles order submission, the price, and the fills in this sequence. The masks come from a
+\emph{preprocessing} phase, which the validators run before any order is submitted (Section~\ref{sec:why}).
+No value of the clearing is opened until the
+chain has fixed the set of orders in the batch. A companion paper~\cite{arlynx2026whenmay} studies when a validator may release its share. Figure~\ref{fig:flow} shows a complete batch.
+
+\subsection{Order submission}
+
+A trader has to submit its order in shared form. If it computed the shares itself, it would have to prove that they lie on one polynomial and
+encode a valid order. Instead, the validators prepare a random order for each slot during preprocessing. For each slot they
+share a uniformly random order that none of them knows: a random level $\lambda$, as the vector of
+sharings $\sh{\ind{\lambda = h}}$ for $h < N$, and a random side bit. The trader reserves the slot on the chain, with
+a commitment to one ML-KEM-768~\cite{nist2024fips203} ciphertext per validator. Each validator replies, encrypted under the
+encapsulated key, with its shares of the random order and of a random mask $\rho$ for the result. The trader decodes them like any
+opening, and so tolerates $f$ wrong or missing replies.
+
+The trader then publishes the difference between its order and the random one: $\Delta = L - \lambda \bmod N$ for the level,
+and one bit that indicates whether to flip the side. We call this string the \emph{masked order}. The validators rotate the shared vector by $\Delta$ and flip the
+shared bit. Both operations are linear. They now hold shares of the trader's order (Figure~\ref{fig:ticket}).
+
+\begin{figure}[t]
+\centering
+\input{figures/ticket}
+\caption{Submission of Alice's order. The boxes are shared among the validators, and only Alice knows the contents of the upper row. She publishes the masked order in the middle,
+signed with the slot's one-time key. The validators rotate their shares by three positions and flip the side bit.}\label{fig:ticket}
+\end{figure}
+
+The masked order is uniform, because the random order is, so publishing it satisfies the opening rule. It is also always well formed. For a
+fixed slot, masked orders and orders are in bijection: whatever Alice publishes, the validators hold shares of exactly one valid
+order, and all of them hold shares of the same one. No proof of validity is needed. If Bob copies Alice's masked order into
+his own slot, he obtains a random order. A trader that cannot decode the replies publishes nothing, and the slot remains \emph{unused}.
+
+\subsection{Price computation}
+
+By~\eqref{eq:price} the excess demand is positive exactly at the levels below the price. So the bit
+$\ind{E(m) > 0}$ equals $\ind{m < \ps}$. It is determined by the price and may be opened. A binary search needs no other information
+(Table~\ref{tab:search}). Each level it tests depends only on earlier bits, so the whole sequence can be computed from
+the price. Bogetoft et al.\ used this search, with public comparison results for the same reason, in a deployed auction~\cite{bogetoft2008live}.
+
+\begin{table}[t]
+\caption{The search in the two auctions. The excess demand at level 4 distinguishes them. The opened bits do not.}\label{tab:search}
+\centering\small\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lrrrl@{}}
+\toprule
+Level $m$ & \multicolumn{2}{c}{$E(m)$, not opened} & Opened & Price range \\
+ & Bob asks 5 & Bob asks 4 & $\ind{E(m)>0}$ & \\
+\midrule
+3 & $1$ & $1$ & 1 & 4 to 7 \\
+5 & $-1$ & $-1$ & 0 & 4 to 5 \\
+4 & $0$ & $-1$ & 0 & 4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The excess demand at a level is a sum of entries of the shared vectors and side bits, so $\sh{E(m)}$ is computed without communication.
+It remains to compute its sign without revealing its magnitude. Let $\beta \ge 1$ bound $|E|$, with $2\beta+1 \le P$. The preprocessing supplies a uniform
+$\sh{r}$, together with the two digits of $r$ as shared vectors like those above. The validators open
+$c = E(m) + r$, which is uniform. Now $E(m)$ is positive exactly when $r$ is one of the $\beta$ values preceding $c$
+cyclically. With two orders, $\beta = 2$, and the test is whether $r \in \{c-1, c-2\}$. The result is a
+difference of two tests of the form $r < a$ with $a$ public. Each is a sum of entries of the shared vectors and at most
+one product. A product of two shared values $x$ and $y$ uses a preprocessed triple $\sh{a}, \sh{b}, \sh{ab}$ and opens
+$x - a$ and $y - b$~\cite{beaver1991efficient}, which are again uniform. One step of the search takes three rounds of
+openings: $c$, the masked factors, and the bit.
+
+\para{Digit decomposition.} A vector over 256 levels is expensive to preprocess. The level is therefore written in $\ell$
+digits, with one short vector for each, and the search determines the price digit by digit. To move from one digit to the next, the validators need the products of the vector of digit $j$ with $y_{o,j-1}$, which is the quantity of
+order $o$ if its first $j-1$ digits are those of the price, and $0$ otherwise. They open $y_{o,j-1} - a_j$
+for a uniform scalar $a_j$ of the slot, which was preprocessed together with its products with the vector. This adds one masked
+value for each order and digit. Several signs may also be opened in one step. Appendix~\ref{app:search} gives both trade-offs.
 
 \begin{figure}[t]
 \centering
 \input{figures/flow}
-\caption{One batch of unit orders at 256 levels, with owner clamps. Solid arrows are public and dashed ones are private. After the
-batch is fixed the owner sends nothing, and each arrow from the validators is one round of openings. They are masked, except the signs, which follow from the price. Every
-search step needs the three posts in the brace. A digit after the first needs one more round before its first
-step.}\label{fig:flow}
+\caption{One batch of unit orders at 256 levels, in residual mode. Solid arrows are public, dashed ones private. After the
+batch is fixed the trader sends nothing, and every arrow from the validators is a round of openings. Each digit after the
+first needs one additional round before its first step.}\label{fig:flow}
 \end{figure}
 
-\subsection{Openings}
+\subsection{Fill computation}
 
-An opening decodes to the polynomial of degree at most $f$ that agrees with at least $2f+1$ posts. The $2f+1$ honest
-posts determine such a polynomial. Any other candidate would share at least $f+1$ points with it and so be equal to
-it. Up to $f$ posts can therefore be wrong or missing, in any mixture. Nor does an opening have to wait. Every sharing we open lies on one polynomial (Lemma~\ref{lem:string}), so as soon as $2f+1$ posts agree, the value is final, however
-late the others are. With $f+1$ wrong posts another value can
-be decoded. This correction is why the privacy threshold is $f$ and not $2f$ (Section~\ref{sec:collusion}).
-
-\subsection{Tickets and orders}\label{sec:order}
-
-\para{A random order behind each ticket.} The level is written in $\ell$ digits of $g$ bits, $k = \ell g$. Before any ticket is reserved, the validators prepare for each one sharings of
-\begin{itemize}
-\item $\ell$ uniform digits, each as an indicator vector $\sh{u_j}$ of length $2^g$;
-\item a uniform side bit, and for blocks $b$ uniform quantity bits;
-\item a uniform pad $\rho$ for the answer;
-\item for each digit after the first, and for blocks also for the first, a uniform scalar $a_j$ and the products of $a_j$ with the entries of $u_j$. For blocks they also share the product of $a_1$ with the side bit.
-\end{itemize}
-No single party knows these values, and no $f$ validators do.
-
-\para{Handing it out.} The owner reserves a ticket with a funded request on chain. It encapsulates to each validator's ML-KEM-768~\cite{nist2024fips203} key for that ticket, and the request carries the Merkle
-root of the ciphertexts. When a quorum has acknowledged the reservation, each validator answers the ciphertext under the recorded root. The answer is the validator's shares of the ticket's random order and pad, encrypted and
-authenticated under the encapsulated key. The owner decodes as in any opening and so corrects up to $f$ wrong or missing answers. If it cannot decode, it posts nothing and its ticket stays blank.
-
-\para{The order.} The owner posts the difference between its order and the random one: for each digit the difference modulo $2^g$, and for the side and quantity bits the exclusive or. For a unit order at 256 levels that is 9 bits, and for a block of up to 255 units 17.
-It signs them with the ticket's one-time key. Each validator rotates its indicator vectors by the public differences and flips its bits. It then holds shares of the owner's order. Masking an input by a shared random value is
-standard in multiparty computation as a service~\cite{lu2019honeybadger}. Here the mask is a whole random order, already in the form that the clearing needs.
-
-\begin{lem}\label{lem:string}
-Suppose the ticket is correctly shared. Then for every string $\Delta$ of the right length, the rotated sharings lie on polynomials of degree at most $f$ and share exactly one well-formed order. The map from strings to
-well-formed orders is a bijection.
-\end{lem}
-
-\begin{proof}
-Rotation permutes sharings, and flipping a bit is an affine map with public coefficients, so degrees do not grow. A rotated indicator vector is an indicator vector, a flipped bit is a bit, and $b$ bits give a quantity below $2^b$. For a fixed random order,
-subtraction modulo $2^g$ and exclusive or are invertible.
-\end{proof}
-
-There is thus no malformed order to catch. A string of the wrong length, or with a nonzero spare bit, is visibly not an order and is dropped before anything is opened. Nor can an owner give two groups of validators two different orders. Its whole move is
-one public string. A block with $q=0$ is valid and can be used to pad the count. A unit order cannot be null.
-
-The alternative is an owner that deals the shares itself. It must then prove them well formed, for which fully linear proofs~\cite{boneh2019fully} are a good fit, and the validators must check that all honest shares
-lie on one polynomial. We built that version too. An order took 278\kB{} on chain. The check was sound only if every honest post arrived in time, because an owner and $f$ corrupt validators could otherwise have an order accepted that decoded in two ways.
-Preparing the order in advance moves the bytes from the chain to the committee and removes the check.
-
-\subsection{Finding the price}\label{sec:search}
-
-\para{One digit at a time.} The search finds the digits of $\ps$ from the top. Let $y_{o,j}$ be $q_o$ if the first $j$ digits of $L_o$ equal those of $\ps$, and $0$ otherwise, so $y_{o,0}=q_o$. To treat digit $j$ the validators need the products of $y_{o,j-1}$ with the indicator
-$e_{o,j}$ of the order's own digit. They open $x = y_{o,j-1} - a_j$, one post per order, and compute
+After the search the validators hold, for each order, a sharing of $y_o = q_o\ind{L_o = \ps}$. By~\eqref{eq:turn} the
+quantity $\turn_o$ is linear in values that they hold in shared form. They compute the product $y_o\cdot\turn_o$ and open it masked by the trader's
+$\rho_o$:
 \[
- \sh{y_{o,j-1}\,e_{o,j}} = x\,\sh{e_{o,j}} + \sh{a_j\, e_{o,j}} ,
+  z_o = y_o\cdot\turn_o + \rho_o .
 \]
-where the last term is the prepared table, rotated. For unit orders the first digit needs no opening, since $y_{o,0}=1$ is public. The opened $x$ is masked by $a_j$, which is used once.
+The opened value is uniform. The trader subtracts $\rho_o$. If its limit is not the price it obtains $0$, and its fill follows from the
+price alone. If its limit is the price, it divides by its own $q_o$, obtains $\turn_o$, and truncates it to the range from $0$ to $q_o$.
+Alice obtains 0 in the first auction and 1 in the second. She can compute this at any time, from public data and one stored number.
 
-\para{Signs only.} The excess $E(p)$ at any level that shares the digits found so far is now a linear function of the shares, so each validator can compute its share of it. Opening $E$
-would disclose depth. Instead the validators bisect: at each of $k$ steps they open the single bit $\ind{E(m)>0}$ at the
-midpoint $m$ and nothing else about $E(m)$.
+We call this the \emph{residual mode}. The trader learns $\turn_o$, which is more than its fill: an order that
+is not filled because of its priority learns how many units it missed. For unit orders there is a second mode, the \emph{fill-only mode}, in which the validators compute
+$\ind{\turn_o > 0}$ in shared form and return only the fill. Before they do, they open one random linear combination that is zero if
+the fills are an equilibrium allocation (Appendix~\ref{app:cert}). This mode takes one more comparison for each order and
+four times the traffic.
 
-The comparison uses preprocessed material: a uniform secret $r$ and sharings of the one-hot vectors of its two digits.
-The validators open $c = E(m) + r$. Since $|E(m)|$ is at most a known bound $\beta$ with $2\beta + 1 \le P$, the
-excess is positive exactly when $r$ lies in the cyclic interval $[c-\beta,\, c-1]$. That is a difference of two
-threshold tests on $r$, up to a public constant. Each test is a table sum and at most one product. A step takes three rounds: $c$, the masked
-factors of the products, and the bit. Comparison from preprocessed masks is standard, and Rabbit~\cite{makri2021rabbit}
-is a recent example. Our requirement was that every post have degree $f$.
-
-$E$ does not increase with $p$, and $E(p) > 0$ exactly when $p < \ps$. Every bit is then the
-answer to ``is $m$ below the price?''. The midpoints follow from earlier bits. So the whole run of the search can be
-written down from $\ps$. It is a transcript that contains no news. A search can also split
-the remaining levels into $2^s$ parts and open $2^s-1$ signs at once. They are ones up to the part that holds the price and zeros after it, so the same argument applies. At 256 levels a 4-way search
-takes 12 rounds of comparisons in place of 24, and a 16-way search takes 6, each with more preprocessing.
-
-Figure~\ref{fig:search} follows a 4-way search.
-
-\begin{figure}[t]
-\centering
-\input{figures/search}
-\caption{A 4-way search over 256 levels with 2-bit digits, for the price 156. A circle at a boundary is an opened sign: 1 if the price lies
-to its right, and 0 if not. Each step opens three and goes on in the grey part. The twelve signs are the only values about
-the book that the search opens unmasked, and the price determines all of them.}\label{fig:search}
-\end{figure}
-
-\subsection{Delivering fills}\label{sec:fills}
-
-\para{Owner clamps.} After the last digit the validators hold shares of $y_o = q_o\ind{L_o=\ps}$, and $\turn_o$ is linear in what they hold. They compute $y_o\cdot \turn_o$ with one product and open it plus the pad $\rho_o$.
-An owner away from the price finds zero, and already knows its fill from $\ps$. An owner at the price divides by its
-own $q_o$, reads $\turn_o$ and clamps it to $[0,q_o]$. The public sees a uniform value. This mode handles blocks. Its
-cost is that the owner learns $\turn_o$ and not just the clamped result.
-
-\para{Hidden bit and certificate.} For unit dots the validators can compute $t_o = \ind{\turn_o > 0}$ by a
-comparison whose result is never opened, and then the fill $c_o = \ind{L_o>\ps} + y_o\,t_o$. Before delivering
-$c_o + \rho_o$ they open, with random coefficients $\gamma$,
-\begin{multline*}
- \gamma_0\Big(\sum_o c_o - S\Big) \\
- + \sum_o \gamma_o\,\big(c_o - \ind{L_o{>}\ps}\big)\big(\ind{L_o{\ge}\ps} - c_o\big).
-\end{multline*}
-The coefficients are expanded from preprocessed random sharings, which are opened only when the fills can no longer change.
-The value is zero when every fill lies in its order's demand set and units are conserved. If the preprocessed tables were
-wrong and the fills are not an equilibrium at $\ps$, it is nonzero except with probability at most $1/(P-1)$, which is
-only $1/8190$ in the field we use for unit dots. It does not check ticket priority. The use of an optimality
-certificate in place of a check on the computation follows de Hoogh et al.~\cite{dehoogh2015certificate}. Theirs
-convinces outsiders. Ours is checked inside the sharing, so it convinces only those who trust the committee's
-threshold.
-
-In both modes the owner needs only public data and its pad to recover its fill. It can be offline during the clearing, and the
-validators can be gone when it returns.
-
-\subsection{Where time matters}\label{sec:timing}
-
-After the batch is decided, nothing depends on when a post arrives. Every sharing that is opened was made by the preprocessing, so any $2f+1$ agreeing posts determine its value. A late validator is not excluded. The batch ends, with its price and all fills, once
-the honest posts have arrived. Time matters in two places before that.
-
-\para{Preprocessing.} The validators run it among themselves on a synchronous board, and whoever misses a round is out of that attempt. Two properties are at stake.
-\begin{itemize}
-\item \emph{Every sharing lies on one polynomial.} This needs no bound on delay. A dealer's sharings are accepted only when every party that remains has checked them, and a party that did not check holds no share.
-\item \emph{Every ticket is a well-formed random order.} This does need the bound. Products open words of degree $2f$, which only $2f+1$ honest posts determine. With $n = 3f+1$, one honest validator excluded for lateness lets the corrupt ones add errors of
-their choice to products, and an ``indicator'' need not be one. The order is then still one fixed vector, but not a well-formed one. If at most $e$ honest validators are ever excluded, $n \ge 3f+1+e$ suffices.
-\end{itemize}
-The bound can be generous. No order exists yet, so waiting minutes or hours delays no batch.
-
-\para{Getting an order in.} An owner needs $2f+1$ agreeing answers and must have its string on chain before the batch closes. If the network prevents that, the ticket stays blank and nothing about the intended order is exposed. But whoever can cut honest owners off can thin a
-batch down to one honest order beside its own, and read that order's limit from the price (Section~\ref{sec:leak}). Any batch with a deadline has this weakness.
-
-\section{Security}\label{sec:security}
-
-\subsection{Statement}
-
-The ideal functionality receives a well-formed block or $\bot$ for each ticket. It gives everyone the number of orders
-$B$, the set $R$ of tickets that sent $\bot$, and the price $\ps$ of the remaining book. To the owner of each
-order it gives $y_o$. In the first mode $y_o = \ind{L_o=\ps}\,q_o\turn_o$. In the second, $y_o$ is the fill.
-
-We assume two ideal resources, and a third for the certificate mode.
-\begin{itemize}
-\item \emph{Preprocessing.} Tickets, uniform masks, triples and comparison tables arrive correctly shared, are used once, and
-their secrets are uniform given what any $f$ validators hold.
-\item \emph{Private channels.} Each validator can answer a ticket's owner privately and authentically, and honest owners receive their answers and post before the batch closes.
-\item \emph{Weights.} The certificate's coefficients are uniform and nonzero, and are published after the fills are fixed. Privacy does not depend on them.
-\end{itemize}
-The bulletin board is authenticated. The adversary may see honest posts of a round before choosing its
-own. With $q_{\max}$ the largest quantity, the field satisfies $n < P$, $N < P$, $2^b\le P$ and
-$2Bq_{\max}+1 \le P$.
-
-\begin{claim}[Privacy]\label{thm:privacy}
-Let a static adversary corrupt at most $f$ of $n \ge 3f+1$ validators and any set $A$ of traders, and let it deviate
-arbitrarily. Under the assumptions above, its view of one batch, jointly with the honest traders' outputs, can be
-simulated perfectly from $(B, R, \ps)$, the orders of $A$ and their results $(y_o)_{o\in A}$.
-\end{claim}
-
-\begin{claim}[Correctness]\label{thm:correct}
-Under the same assumptions every opening that decodes has its correct value, however late any post is. Every string of the right form is accepted as the order it encodes, and no other string is.
-The published price is~\eqref{eq:price} for the accepted orders, and the fills are an equilibrium allocation at
-$\ps$ and conserve units. Once all honest posts have arrived, the batch has ended with the price and every fill.
-\end{claim}
-
-We give the argument for both and do not claim a full proof. Replacing the ideal resources by protocols adds their own errors, which we have not bounded.
-
-\subsection{Why it holds}
-
-The argument has one idea. A Shamir sharing can be moved without disturbing the coalition.
-
-\begin{lem}\label{lem:shift}
-Let $C$ be a set of at most $f$ validators with points $\alpha_c$, and $h(X) = \prod_{c\in C}(1 - X/\alpha_c)$. Then
-$F \mapsto F + \delta h$ is a bijection on polynomials of degree at most $f$. It changes the secret by $\delta$ and leaves
-every share in $C$ fixed. If $|C| = f$, the secret and the shares in $C$ determine all other shares.
-\end{lem}
-
-\begin{proof}
-$h(0)=1$ and $h(\alpha_c)=0$, and the inverse subtracts $\delta h$. For the last claim, interpolate at the $f+1$
-distinct points $0$ and $\alpha_c$.
-\end{proof}
-
-So an honest post carries nothing beyond the opened value and what the coalition holds. It remains to classify the
-opened values. Call an opening \emph{masked} if it equals $\kappa\zeta + \phi$ with $\kappa \ne 0$ public and
-$\zeta$ a uniform secret assigned to this opening alone, where $\phi$ depends only on the inputs and on secrets that come
-earlier in a fixed order. Call it \emph{determined} if it is a function of the ideal outputs, earlier openings and the
-adversary's own data.
-
-\begin{lem}\label{lem:masked}
-If every opening is masked or determined, then any two inputs with equal ideal outputs give identically distributed
-views.
-\end{lem}
-
-\begin{proof}
-Fix the coins of a run on the first input. In the given order, move each assigned secret by the amount that keeps its opening
-unchanged on the second input, and move its polynomial by Lemma~\ref{lem:shift}. Each move depends only on earlier
-ones, so the map on coins is triangular and hence a bijection. By induction over the rounds the adversary sees
-the same values and acts the same way. Masked openings agree by construction, determined ones because their arguments do, and
-honest posts by Lemma~\ref{lem:shift}. A bijection preserves the uniform distribution.
-\end{proof}
+\section{Security}\label{sec:why}
 
 \begin{table}[t]
-\caption{Every opened value and why it may be opened. ``Assigned secret'' is the fresh randomness that hides a masked
-opening.}\label{tab:openings}
+\caption{All values opened in the residual mode, and why each satisfies the opening rule.}\label{tab:openings}
 \small
-\begin{tabularx}{\columnwidth}{@{}>{\RR}p{0.40\columnwidth}>{\RR}X@{}}
+\begin{tabularx}{\columnwidth}{@{}>{\RR}p{0.42\columnwidth}>{\RR}X@{}}
 \toprule
-Value & Assigned secret, or what determines it \\
+Opened value & Masked by, or determined by \\
 \midrule
-an honest order's string & the ticket's random order \\
-$x = y_{o,j-1} - a_j$ & the ticket's scalar $a_j$ \\
-$c = E(m)+r$ & the comparison's $r$ \\
-Beaver differences & the triple's two factors \\
-search bit & $\ind{m<\ps}$ \\
-the certificate's coins & themselves \\
-certificate & zero \\
-padded result & the owner's pad $\rho_o$ \\
+masked order of an honest trader & the slot's random order \\
+$y_{o,j-1} - a_j$, between digits & the slot's scalar $a_j$ \\
+$c = E(m) + r$ & the comparison's $r$ \\
+$x - a$ and $y - b$ of a product & the triple's $a$ and $b$ \\
+$z_o$ of an honest trader & the mask $\rho_o$ \\
 \midrule
-padded result of a corrupt trader & $y_o$ and its own pad \\
+sign at level $m$ & $\ind{m < \ps}$ \\
+$z_o$ of a corrupt trader & its own result and mask \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\para{Privacy.} Table~\ref{tab:openings} is the classification. The string is not a field element but is masked in the same way: given the shares of $f$ validators, the random order is uniform, so by Lemma~\ref{lem:string} the string is uniform and independent of the owner's
-order. The simulator plays the preprocessing, so it knows every ticket's random order. It publishes uniform strings for honest owners. It reads a corrupt owner's order off its string by inverting the bijection, and this is
-exact. That is why no error term appears. A corrupt owner that copies an honest string obtains an order shifted by its own ticket's independent mask. The simulator then samples the masked rows uniformly, computes the others, and
-fills in honest posts by interpolation.
+\para{Privacy.} Table~\ref{tab:openings} lists the openings. Consider them in protocol order. Each masked value is its own mask plus
+a term determined by the orders and by earlier masks. The map from masks to masked values is
+therefore triangular, hence a bijection, and the masked values are jointly uniform for every set of orders. The remaining values are functions of the outputs. A simulator that knows only the
+outputs can thus sample every opened value, and by Section~\ref{sec:open} it can compute every honest share.
 
-\para{Correctness.} By Lemma~\ref{lem:string} every sharing that the clearing uses is consistent and every order in it is well formed. Each later sharing is an affine function of prepared ones, with coefficients fixed by earlier openings. So an opening with $2f+1$
-agreeing posts has the right value. The search, the fills and the certificate then compute what Section~\ref{sec:setting} defines.
+A malicious adversary gains no advantage. The shares it publishes change no opened value, since openings decode correctly
+for any messages of $f$ validators. Its own orders may depend on the masked orders of honest traders, but those are uniform. The simulator controls the
+preprocessing, so it knows the random order in each corrupt slot and extracts the adversary's order from its masked order
+exactly. No step introduces an error, and the simulation is perfect (Result~\ref{res:privacy}). In the two auctions of the introduction,
+an observer, even one that controls one of the four validators, sees the same distribution of messages in both.
 
-\subsection{Scope}\label{sec:status}
+\para{Correctness.} Every sharing that is opened is a linear combination of preprocessed sharings, with coefficients determined by earlier
+openings. It lies on one polynomial by construction, for any behavior of the traders. By Section~\ref{sec:open} it decodes
+to its correct value at every party and at any time. After the batch is fixed, no result depends on when a message
+arrives (Result~\ref{res:correct}).
 
-\emph{Mechanisation.} Part of the argument is machine-checked in Isabelle, for a coalition fixed in advance that
-follows the protocol, with ideal sharings and masks.
-\begin{itemize}
-\item \emph{Search.} The bisection returns the price, and the bits it meets are a function of the price.
-\item \emph{View of the search.} Take two books of the same number of orders with the same price, both within the
-bounds on levels and units. Then the joint
-distribution of three things is the same for both: the shares that up to $f$ validators hold of every order and search mask, every
-validator's post of every masked excess, and the signs. This is the case of Lemma~\ref{lem:masked} that the search needs. It
-is exact, and it holds for any number of validators, orders and levels, in a field large enough for the excess.
-\item \emph{Price.} For books of blocks in one good, the equilibrium prices are exactly the interval in Theorem~\ref{thm:price}(a), $\ps$ is the least of them, the tie rule gives an equilibrium allocation at it, a positive price is
-the limit of some order of positive quantity, and $\ps$ is the highest bid when some buyer has positive quantity
-and no bid is above any ask. If every bid is strictly below every ask, every seller keeps its units and no buyer is filled. The two kinds of batch in the introduction are checked as examples.
-\end{itemize}
-The rest is on paper only. The theory treats the level as a single digit, so the openings between digits are not covered. The sign is opened directly after the masked excess, so the comparison's tables and products are not covered either. Nor are the tickets
-and strings, the search that opens several signs at once, decoding with wrong posts, the protocol that computes and delivers fills, or the simulator. No
-machine-checked theorem states Claim~\ref{thm:privacy}.
+\para{Preprocessing.} The argument assumes that the random orders, masks and triples are uniform, unknown to any $f$
+validators, and well formed. The validators generate them in a distributed protocol. Every validator deals random sharings,
+the dealings are audited, and a public matrix combines them into sharings whose secrets are unknown to any $f$ validators. Products are computed with masked openings
+of degree $2f$, as in Damg{\aa}rd and Nielsen~\cite{damgard2007scalable}, and all of them are then verified together with
+openings of degree $f$, following Goyal and Song~\cite{goyal2020malicious}. If a check fails or the random bits are exhausted, the parties publish their seeds and
+the attempt is recomputed publicly. Every party that deviated is identified and excluded, and the attempt is repeated. No order
+has been submitted at this point, so a failed attempt reveals nothing about one. Result~\ref{res:built} bounds the error.
 
-\emph{Adaptive corruption is open.} The claims are for corruption fixed before the batch. No order is encrypted on chain, and ticket keys have no use once the owners have their answers, so validators erase them at the decision,
-before the first opening. What remains is the traffic between owners and validators. A validator corrupted before the erasure reveals its ticket keys, and a simulator would have to explain ciphertexts it had already produced.
+The rounds of the preprocessing have deadlines. A validator that misses one holds no shares for the batch. This affects neither
+privacy nor correctness, but it reduces the fault tolerance: with $n = 3f+1$, one honest validator excluded
+and $f$ silent ones, no opening reaches $2f+1$ shares and the batch does not terminate.
 
-\section{What the outputs say}\label{sec:leak}
+\section{Information revealed by the price}\label{sec:says}
 
-Claim~\ref{thm:privacy} moves the question from the protocol to its outputs. The earlier preprint asked what a
-participant can deduce ``from the authorized answers of a perfectly faithful service''~\cite{arlynx2026dark}. We ask it of
-the price.
+The protocol reveals nothing beyond its outputs. An observer with any prior belief about the orders ends with that belief conditioned on
+the price, the order count and the unused slots. The remaining question concerns the outputs alone, and Result~\ref{res:price} answers it for the price.
 
-\subsection{The public}
+\para{Existence of a trade.} The price does not reveal whether a trade took place. The two auctions of the introduction are an example.
 
-\begin{thm}[The price]\label{thm:price}
-For any book of blocks:
-\begin{enumerate}[label=(\alph*),leftmargin=1.9em]
-\item The prices at which some choice of fills in every order's demand set conserves units are exactly those with
-  $\Dg(p) \le S \le \Dge(p)$, and $\ps$ is the least of them.
-\item If $\ps > 0$, some order with positive quantity has its limit exactly at $\ps$, and
-  $\Dg(\ps-1) > S \ge \Dg(\ps)$.
-\item Count orders of positive quantity. If no buyer's bid is above any seller's ask, then $\ps$ is the highest bid, or $0$ if there is no buyer. If every bid is strictly below every ask, nothing trades.
-\item There are books with the same $B$ and $\ps$ of which one trades and the other does not.
-\end{enumerate}
-\end{thm}
+\para{Limits equal to the price.} A positive price equals the limit of some order. If no order had its limit at $\ps$, the units bid above $\ps - 1$ and above $\ps$ would
+be equal, and $\ps$ would not be the first level without excess demand.
 
-\begin{proof}
-(a) At price $p$, orders above $p$ must be filled, those below must not, and those at $p$ may take any amount. This gives the
-interval. A price below $\ps$ has $\Dg(p) > S$. At $\ps$ itself, if $\ps>0$ then
-$\Dge(\ps) = \Dg(\ps-1) > S$. If $\ps = 0$ then $\Dge(0)$ counts every order and so includes the buy-back of every unit
-supplied. (b) $U(\ps) = \Dg(\ps-1) - \Dg(\ps) > 0$. (c) Let $h$ be the highest bid. Only sellers are above $h$, so $\Dg(h)\le S$. At $p<h$ every seller is above $p$, and so is
-some buyer, so $\Dg(p) > S$. With no buyer $\Dg(0)\le S$. If every ask is above $h$, then $\Dg(h)=S$ and $\lft = 0$, so no buyer is filled.
-(d) The two batches in the introduction.
-\end{proof}
+\para{Auctions without crossing orders.} If no bid is above any ask, the price is the highest bid. Below that bid, every seller and at least one buyer bid for units, so
+demand exceeds supply. In the first auction the published price 4 is Alice's limit, although she bought nothing. If there is a trade, the seller's limit can be
+revealed instead: with a bid of 5 and a single ask of 2, the published price is 2.
 
-By Claim~\ref{thm:privacy}, with no corrupt trader the public view adds nothing to $(B,R,\ps)$. An observer with any prior over books
-ends with that prior conditioned on the price, the count and the blank tickets. This holds for the public together with any $f$
-validators.
+In a deep market the limit revealed in this way cannot be attributed to a trader. In a thin market it may be. A trader who knows that only one other order is in the batch can submit a high ask and learn the bid.
+No protocol that publishes this price can prevent this. A market rule could, for example by requiring a minimum
+depth before a price is published. The order count does not reliably indicate a thin batch, because it can be inflated with multi-unit orders of quantity $q = 0$.
 
-Parts (b) and (c) are the price's own leakage, and no protocol that publishes this price can remove them. A
-positive price is always somebody's exact limit. In a thin market it can be a particular person's. If Alice is the
-only buyer and nobody asks 4 or less, the publication of 4 is the publication of her bid, although she did not trade.
-The seller's side has the same exposure when there is a trade: a bid of 5 against one seller who asks 2 prints 2. A trader who knows it is the only other participant can ask high and read the bid. The count $B$ warns of a thin batch, unless null orders have
-padded it. Raising the count this way hides the thinness and does nothing for Alice. A venue could withhold the price of
-a batch with no trade, but it would then announce that nothing traded.
+\para{Information revealed to traders.} A filled buyer learns that a seller existed. In the residual mode, a trader whose limit is the price also learns
+$\turn_o$. The trader with the highest priority at the price learns $\lft$ exactly. A trader who submits a small order at every level obtains
+one such integer in every batch, where the fill-only mode would reveal one bit.
 
-\para{Against publishing totals.} In one dimension, a release of $E$ at every level looks modest, since it contains only aggregates.
-Budish, Cramton and Shim propose a larger one for frequent batch auctions: the exchange announces the aggregate supply and demand functions after each batch, which they liken to announcing the state of a limit order book~\cite{budish2013hft}.
-But $E(p-1) - E(p) = U(p)$ and $-E(N-1) = S$, so it lists the units resting at each level above zero, and the total supply. With separate curves
-for the two sides it is the book without names. The same holds with several goods. If each owner contributes a table of
-its indirect utility and the sum is opened on the full grid, a mixed difference of the sum returns the count of dots at every
-point. We checked this for one to four goods on random lists with positive and negative dots. This is the
-histogram shortcut of the earlier preprint in general form.
+\section{Formal results}\label{sec:proved}
 
-\para{Over time.} Nothing here bounds what a sequence of prices reveals. Orders resubmitted over many batches are
-exposed to that sequence.
-
-\subsection{The owners}
+Table~\ref{tab:status} gives the status of the six results. Machine-checked means proved in an Isabelle/HOL
+development with CryptHOL~\cite{basin2020crypthol}. Appendix~\ref{app:statements} contains the exact statements.
 
 \begin{table}[t]
-\caption{What each party learns from one batch, beyond its own orders. Claim~\ref{thm:privacy} covers coalitions of traders with up to $f$ validators.}\label{tab:learn}
+\caption{Status of the results.}\label{tab:status}
 \small
-\begin{tabularx}{\columnwidth}{@{}>{\RR}p{0.36\columnwidth}>{\RR}X@{}}
+\begin{tabularx}{\columnwidth}{@{}r>{\RR}p{0.36\columnwidth}>{\RR}X@{}}
 \toprule
-Party & Learns \\
+ & Result & Status \\
 \midrule
-Public, and any $f$ validators & price, order count, blank tickets \\
-Owner away from the price & the same \\
-Owner at the price, certificate mode & also its fill, one bit \\
-Owner at the price, clamp mode & also $\turn_o$: units left after strict demand, less the units at the price ahead of it \\
-Any $f+1$ validators who pool shares & every order in the batch, as soon as it is posted \\
+\ref{res:price} & Price and priority rule & machine-checked \\
+\ref{res:privacy} & Privacy against malicious adversaries & machine-checked, both modes \\
+\ref{res:view} & Distribution of the view, semi-honest validators & machine-checked, residual mode \\
+\ref{res:correct} & Correctness and robustness & machine-checked, both modes \\
+\ref{res:built} & Security with the implemented preprocessing and channels & proved on paper; error of the product check machine-checked \\
+\ref{res:adaptive} & Adaptive corruption after preprocessing & proved on paper \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-Table~\ref{tab:learn} summarises the outputs. The clamp mode is cheap because the owner does the last comparison. The
-first order at the price, in ticket order, learns $\lft = S - \Dg(\ps)$ exactly. A later one can learn a negative number,
-which says how far the units ahead of it exceeded what was left. Its fill, zero, would not have said that. A
-trader who keeps a small order at every level always has one at the price. It then reads one integer about the margin in each
-batch, where the certificate mode would give it one bit.
+\begin{res}[price]\label{res:price}
+$\ps$ is the least price at which some allocation, in which each order receives a quantity it demands, adds up to the supply, and the fills
+of Section~\ref{sec:price} are such an allocation. If $\ps > 0$, some order of positive quantity has the limit $\ps$. If a buyer is
+present and no bid is above any ask, $\ps$ is the highest bid. If all bids are strictly below all asks, no trade occurs.
+\rpart{Assumes.} Orders for one good at integer levels. Orders of quantity zero are not counted as buyers or sellers.
+\rpart{Does not cover.} The strategic behavior of traders, and what a sequence of prices reveals.
+\end{res}
 
-No mode helps with what a fill reveals to its owner. A buyer who is filled knows that a seller
-existed~\cite{arlynx2026dark}.
+\begin{res}[privacy]\label{res:privacy}
+In both modes, and for digits and search steps of any width, the view of an adversary that controls up to $f$ validators and any traders, jointly with the honest traders' outputs, is simulated
+perfectly from: the reservations and the times at which masked orders are published, the order count, the unused slots, the price, and the
+corrupt traders' own orders and results. The result of an order is its fill in the fill-only mode, and $y_o\cdot\turn_o$ in the residual mode.
+\rpart{Assumes.} $n \ge 3f+1$. The adversary is malicious and static. The preprocessing is ideal, and
+so are the private channels from validators to traders. The field is large enough for the batch: $2\beta+1 \le P$ limits
+the number of orders, to 4,095 unit orders for the field we use.
+\rpart{Machine-checked.} The adversary's view and the honest traders' outputs have the same joint distribution in the real and the ideal execution. The simulator extracts a corrupt trader's order from its masked order.
+\rpart{Does not cover.} In the machine-checked model an adversary is a deterministic function; a randomized one is a mixture of these. The ideal channels and the rule of one string per slot are built into the model, and the public data of a reservation are not part of the view. The adversary may exclude an honest order from the batch, for instance by disconnecting the trader. It does so without learning
+the order. The identity of the party that reserves a slot is as public as the chain makes it.
+\end{res}
 
-\subsection{Collusion}\label{sec:collusion}
+\begin{res}[distribution of the view]\label{res:view}
+Consider two sets of orders with the same number of orders and the same price, and a set of traders whose orders and results are the same in both. In the
+residual mode, the joint distribution of the shares held by up to $f$ validators, of every validator's published share in every
+opening, and of all opened values is the same for both. This holds for unit and multi-unit orders and for digits and search steps of
+any width. The two auctions of Section~\ref{sec:problem}, moved to levels 1 and 2, are an instance with four validators.
+\rpart{Assumes.} Levels and quantities within the bounds of the field. The coalition is static and follows the protocol. Sharings and masks are ideal and independent.
+\rpart{Does not cover.} The fill-only mode and validators or traders that deviate, which Result~\ref{res:privacy} covers. In the implementation the entries of a preprocessed vector add up to 1, which the independent sharings of this model do not. The step from one to
+the other is proved on paper; the model of Result~\ref{res:privacy} includes these relations and does not need it.
+\end{res}
 
-Thirty-four of 100 validators can pool their shares and read every order, including before the batch closes. They leave no
-evidence. They could trade on what they read. Thirty-four who post wrong values can change an opened value, and
-thirty-four who stay silent stop the batch. Erasure after the batch limits the damage of later corruption and does nothing about
-collusion at the time.
+\begin{res}[correctness and robustness]\label{res:correct}
+Every masked order of the right form is accepted as the one order it encodes, and no other string is accepted. Every opening that decodes has the correct value, however late any
+share is. The price is~\eqref{eq:price} for the accepted orders, and the fills are those of Section~\ref{sec:price}. If $2f+1$ honest
+validators hold shares, the batch terminates with the price and every fill once their shares have arrived.
+\rpart{Assumes.} Ideal preprocessing and private channels, at most $f$ corrupt validators, fixed in advance, that deviate arbitrarily, and a chain that fixes one string for each slot before the first opening.
+\rpart{Does not cover.} Termination when an honest validator was excluded in the preprocessing and $n = 3f+1$. The
+adversary can then abort the batch, also after it has learned the price and the corrupt traders' results. After an abort the honest parties output neither a price nor a fill.
+\end{res}
 
-This threshold is lower than for a plain sealed message, where a sender may require up to 67 shares. Correcting $f$ wrong posts out of $3f+1$ needs polynomials of degree $f$. At degree $2f$ a single wrong post
-could stall an opening, and without verifiable shares nobody could say whose it was. We do not have a construction with
-both properties.
+\begin{res}[implemented protocol]\label{res:built}
+With the preprocessing and the ML-KEM channel in place of the ideal ones, Results~\ref{res:privacy} and~\ref{res:correct} hold
+up to an error $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$, given in Appendix~\ref{app:statements}. The
+preprocessed material is well formed and secret up to $\eps_{\mathrm{prep}}$ even if honest validators were excluded as late. If all honest
+messages are in time, no honest validator is excluded, and the adversary can cause at most $f(f+1)$ failed attempts.
+\rpart{Assumes.} SHA3-256, SHAKE256 and Keccak-256 are random oracles, ML-KEM is IND-CCA secure, signatures are unforgeable, and corruption is static.
+\rpart{Machine-checked.} Only the error bound for the check of the products, and that a product fixed by $2f+1$ honest shares has no error. The rest is proved on paper.
+\rpart{Does not cover.} The chain. Quantum queries to the oracles.
+\end{res}
 
-\section{Implementation and measurements}\label{sec:eval}
+\begin{res}[adaptive corruption]\label{res:adaptive}
+The same error bounds the advantage of an adversary that is static during the preprocessing and afterwards adaptively corrupts traders and
+further validators, at most $f$ validators in all while the shares of the batch exist.
+\rpart{Assumes.} The assumptions of Result~\ref{res:built}. Validators erase the secrets of the preprocessing when it ends, their slot keys when the batch is fixed, and their shares when the batch has terminated.
+\rpart{Does not cover.} Adaptive corruption during the preprocessing.
+\end{res}
 
-\subsection{What was run}
-
-A Rust simulator implements both fill modes, blocks, digits of any width, and searches that split the levels 2, 4 or 16 ways, with all
-parties in one process. The parts that the security statement idealises are protocol messages in it.
+\para{Correspondence between proofs and code.} The protocol is implemented in Rust, with all parties in one process. The round-by-round model of Results~\ref{res:privacy} and~\ref{res:correct} was written to follow the code's rounds. This correspondence was established by reading the code; no test compares the two. Two tests relate the code to the older model of Result~\ref{res:view} and to the proof of privacy.
 \begin{itemize}
-\item \emph{Preprocessing.} The validators deal and audit double sharings in the style of Damg{\aa}rd and Nielsen~\cite{damgard2007scalable} and build tickets, comparison tables and triples from them. When a check fails, all publish their
-seeds and what they received, everyone replays every program, and the attempt is repeated without the parties whose signed messages differ from the replay.
-\item \emph{Reservations.} One receipt covers all requests in a block. Each of 51 validators signs the Merkle root of the block's grants once.
-\item \emph{Handing out.} A validator answers only a ciphertext under the root on record, at its own place. Ticket keys are erased at the decision.
-\item \emph{Posts.} Each validator signs one Merkle root over all its posts of a round, with ML-DSA-65~\cite{nist2024fips204}. Forged or misplaced posts are unreadable and blame nobody.
+\item The list of openings to which Result~\ref{res:view} applies is exported from Isabelle. On 54 random sets of orders at 16
+  levels, unit and multi-unit, with nine choices of digit and step width, the shares published by the code are exactly those that the list predicts. The
+  fill-only mode has no such test, and no theorem relates this list to the model of Results~\ref{res:privacy} and~\ref{res:correct}.
+\item For small sets of orders the bijection of Section~\ref{sec:why} is computed in the code. The test clears one set of orders, computes the
+  validators' random coins under which another set with the same price gives the same view, and runs the whole protocol
+  with them, including the preprocessing. All 4,096 pairs of three unit orders or two small multi-unit orders agree, with one of four validators corrupt. If the
+  excess demand is opened deliberately, 284 of 512 pairs differ. The comparison omits hashes and ciphertexts
+  between honest parties.
 \end{itemize}
 
-A validator that answers an owner wrongly is corrected but not convicted. The authenticator's key is shared, so the owner cannot prove who sent what.
+\section{Performance}\label{sec:cost}
 
-The following is still modelled. The network is a function call that delivers every honest message, with chosen delays online. The
-ticketing library has no kind of ticket whose keys are never released, so the simulator uses its kind for timed release and replaces the release rule. Funding is a model ledger. Shares and used preprocessing are not erased after a batch. There is no consensus and no settlement.
-
-\subsection{Cost}
-
-\begin{table*}[t]
-\caption{Kilobytes sent per validator per batch at $n=100$, $f=33$, 1,000 orders and 256 levels: one fault-free run per row. Values are packed at 13 bits (units) or 19 bits
-(blocks). A signed root is 3,353 bytes. ``Paths'' are the Merkle paths of private deals. A broadcast is counted once.
-Excluded: 20\kB{} of answers to owners, orders, receipts, framing, consensus traffic, replication of broadcasts, retransmission.}\label{tab:cost}
-\centering\small\setlength{\tabcolsep}{4.2pt}
-\begin{tabular}{@{}llrrrrrrrr@{}}
+\begin{table}[t]
+\caption{Kilobytes sent per validator and batch to the committee, for $n = 100$, 1,000 orders, 256 levels in 2-bit digits, and
+a search that opens three signs per step. Measured on one run without faults. Multi-unit orders have up to 255 units. ``Signed messages'' are signed Merkle roots and
+Merkle paths.}\label{tab:cost}
+\centering\small\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrr@{}}
 \toprule
-& & & & \multicolumn{2}{c}{Online} & \multicolumn{3}{c}{Preprocessing} & \\
-Mode & Search & Digit bits & Rounds & values & signed roots & values & signed roots & paths & Total \\
+ & Unit, & Multi-unit, & Unit, \\
+ & residual & residual & fill-only \\
 \midrule
-Units, owner clamps & 4-way & 2 & 17 & 9.9 & 57.0 & 261.0 & 43.6 & 22.6 & 394.1 \\
-Units, owner clamps & bisection & 2 & 29 & 9.8 & 97.2 & 255.8 & 43.6 & 22.6 & 429.1 \\
-Units, owner clamps & 16-way & 4 & 9 & 6.8 & 30.2 & 430.0 & 43.6 & 22.6 & 533.1 \\
-Units, owner clamps & bisection & 8 & 26 & 5.0 & 87.2 & 1,745.5 & 46.9 & 22.6 & 1,907.1 \\
+Rounds of openings & 17 & 18 & 21 \\
 \midrule
-Units, hidden bit and certificate & 4-way & 2 & 21 & 21.2 & 70.4 & 1,630.0 & 43.6 & 22.6 & 1,787.8 \\
-Units, hidden bit and certificate & 16-way & 4 & 13 & 18.1 & 43.6 & 1,798.9 & 43.6 & 22.6 & 1,926.8 \\
+Clearing, values & 9.9 & 16.8 & 21.2 \\
+Preprocessing, values & 235.5 & 663.8 & 1,556.9 \\
+Signed messages & 164.5 & 178.0 & 184.8 \\
+\textbf{Total} & \textbf{409.9} & \textbf{858.7} & \textbf{1,762.9} \\
 \midrule
-Blocks up to 255 units, owner clamps & bisection & 2 & 30 & 16.7 & 100.6 & 692.8 & 53.6 & 22.6 & 886.4 \\
-Blocks up to 255 units, owner clamps & 4-way & 2 & 18 & 16.8 & 60.4 & 751.4 & 53.6 & 22.6 & 904.7 \\
-Blocks up to 255 units, owner clamps & 16-way & 4 & 10 & 12.3 & 33.5 & 1,338.9 & 53.6 & 22.6 & 1,460.9 \\
+Total, roots in votes & 275.7 & 711.1 & 1,608.6 \\
 \bottomrule
 \end{tabular}
-\end{table*}
-
-Table~\ref{tab:cost} gives the traffic. In the first row the 17 rounds are three for each of four search steps, one for each of three further digits, and
-two for fills. Preprocessing takes 13 further rounds for units and 16 for blocks in the rows with 2-bit and 4-bit digits, before any order exists.
-
-Preprocessing is the largest cost, 327\kB{} of the 394\kB{} in the first row, and most of it is tickets. The width of a digit sets the balance. One indicator vector over all 256 levels takes 247 secret products per ticket, two 4-bit digits take 37, and four 2-bit digits take 13. Each further digit adds a round and one post per
-order. The certificate mode pays for one hidden comparison per order.
-
-Online, signatures cost more than the values they protect. In the first row they are 57\kB{} against 10. The posts of a round depend on the values decoded in the round before, so one signature cannot cover
-several rounds. If the roots rode in votes that are signed anyway, the
-marginal cost would be about 32\B{} per round. That is not built.
-
-Compared with orders dealt by their owners, as in Section~\ref{sec:order}, the committee does more and the chain far less. For unit orders in the clamp mode the least total per validator was 195\kB{} there and is 394\kB{} here.
-
-The whole batch took 31 to 62\,s for all parties together, and preprocessing took 6 to 82\,s more. These times say nothing about latency or about one
-validator's load. The inputs were synthetic, and prices and fills matched a clear reference.
-
-\subsection{The size of an order}\label{sec:size}
-
-\begin{table}[t]
-\caption{Bytes per order at $n=100$ with 1,000 requests in one block.}\label{tab:size}
-\small
-\begin{tabularx}{\columnwidth}{@{}>{\RR}Xrr@{}}
-\toprule
-& Unit & Block \\
-\midrule
-Order with its header & 94\B & 95\B \\
-Cell: order, reservation, one-time signature & 780\B & 781\B \\
-Request: reservation, funding, contact & 142\B & 142\B \\
-Share of the receipt & 279\B & 279\B \\
-\midrule
-Owner sends privately & 131.2\kB & 131.2\kB \\
-Owner receives privately & 2.0\kB & 2.1\kB \\
-\bottomrule
-\end{tabularx}
 \end{table}
 
-Table~\ref{tab:size} gives the sizes. A batch of 1,000 orders puts 1.20\,MB on chain, everything included. The header names the ticket, the committee and the rules, and the order proper is 2 or 3 bytes. The receipt is 168.9\kB{} for each block that holds requests, plus 110\B{} per request. Requests should therefore share
-blocks: with 100 in a block, each carries 1.8\kB{} of receipt.
+Table~\ref{tab:cost} gives the traffic among validators, with each broadcast counted once. Each validator also sends 373\kB{} of replies to the traders, so for unit
+orders it sends 0.78\,MB per batch in total. It receives 1.31\,MB of the traders' ciphertexts.
 
-The owner's private traffic is one ML-KEM ciphertext and Merkle path per validator. Fetching the validators' ticket keys, about 1.2\kB{} each, is not counted. Each validator receives 1.31\,MB of these ciphertexts per batch. An owner that kept a session with each validator would
-send almost nothing per order, but its tickets could then be linked to each other. That is not built.
+Most of the traffic is due to the preprocessing of the slots. Computing the price and all fills takes 10\kB{} of values. In each
+round a validator signs one Merkle root over all messages it sends, with ML-DSA-65~\cite{nist2024fips204}, and in the clearing
+of unit orders these signatures are six times as large as the values they authenticate. The last row assumes that a consensus vote, which is signed in any case, contains the
+root. This is not implemented.
 
-\subsection{Exact checks of the view}
-
-Claim~\ref{thm:privacy} predicts that same-price books give identical views. At small sizes this can be tested
-exactly, by constructing the map of Lemma~\ref{lem:masked}. The test runs one book, moves the coins, runs the second book, and compares every
-post of every validator. Table~\ref{tab:tests} lists the results. The last two rows are controls. When the implementation leaks on purpose, the test finds it.
-
-\begin{table}[t]
-\caption{Exact view checks at $n=4$, $f=1$ and four price levels, with tickets and other preprocessing from an ideal dealer. The runs use the real reservations, private answers, admission and signed rounds, and the comparison includes the published strings. Pair counts include both modes (for units) and two choices of corrupt validator.}\label{tab:tests}
-\small
-\begin{tabularx}{\columnwidth}{@{}>{\RR}X>{\RR}p{0.40\columnwidth}@{}}
-\toprule
-Books compared & Result \\
-\midrule
-All 512 books of three unit dots, same price & 2,048 pairs identical \\
-All 1,024 books of two blocks of 0--3 units, same price & 2,048 pairs identical \\
-Different prices & 72 of 72 distinguished \\
-Same price, with a string that is not an order in the batch & 208 pairs identical \\
-An adversary's own order in the batch & views agree exactly within (price, own result) \\
-\midrule
-Control: open $E(m)$ itself & 284 of 512 pairs differ \\
-Control: omit the pads & 448 of 512 pairs differ \\
-\bottomrule
-\end{tabularx}
-\end{table}
-
-The simulator has 48 tests. Among them, the price search and the comparison were enumerated over every random draw in
-$\GF(7)$, including all 584 books of up to three dots. The search over two digits was enumerated in the same way for all books of one and two dots, and the published string over every mask. For small price grids, every string was checked to give one well-formed order, on ideal tickets and on tickets from
-the validators' own preprocessing, and every string of a unit order gave the same price and fills with any one honest validator late in every round and the corrupt one correct, wrong, silent or backing another order. At $n = 100$ on a three-order book, 33 wrong posts, 33 silent validators, or 17 wrong and 16 silent changed no decoded
-value. Every deviation tried in preprocessing was traced to its author, in some cases after a second attempt, and no honest party was blamed.
-
-We also broke the code on purpose in 50 ways, one at a time. The tests caught 48. Of the other two, one removed half of a check that was made twice, and one gave another correct search.
-
-These checks compare views under correct preprocessing. They say nothing about a deviating validator who tries to learn more, which Claim~\ref{thm:privacy} is about, or about preprocessing that is not ideal, which neither covers. For the real preprocessing we checked two parts exactly at toy size: the view of the random-bit gadget, and the
-rank of the extraction matrix.
-
-\section{Around the clearing}\label{sec:around}
-
-\subsection{The option to walk away}\label{sec:abort}
-
-A trader who learns the result first and can cancel holds an option. We computed its value exactly in the two-seat fixture of the earlier
-preprint, extended to private values that are uniform on six ticks. That fixture prints the greater of ask and bid, so a fill trades at
-the bid. It is not the price rule~\eqref{eq:price} of this paper, under which a fill trades at the ask. The table measures the size of
-the option. Which seat it favours depends on the price rule. The seller asks its cost and the buyer bids its best response. A common shock then moves both values between admission and reveal, and one
-seat learns the result first.
-
-\begin{table}[t]
-\caption{Value of aborting to the seat that learns first, in ticks, and the smallest deposit (grid 0.25) that stops every abort.
-``Fixed'': the book is frozen and an abort cancels it. ``Rerun'': the first learner may resubmit once against the same counterparty
-order. Exact enumeration of a six-tick model in which the printed price is the greater of ask and bid.}\label{tab:abort}
-\small
-\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}llrrrr@{}}
-\toprule
-Shock & First & \multicolumn{2}{c}{Fixed} & \multicolumn{2}{c}{Rerun} \\
-(s.d., max) & learner & value & deposit & value & deposit \\
-\midrule
-none & buyer & 0 & 0 & 0.222 & 2 \\
-none & seller & 0 & 0 & 0 & 0 \\
-1.00, $\pm2$ & buyer & 0.002 & 1 & 0.330 & 4 \\
-1.00, $\pm2$ & seller & 0.057 & 2 & 0.066 & 2 \\
-2.00, $\pm8$ & buyer & 0.031 & 7 & 0.546 & 10 \\
-2.00, $\pm8$ & seller & 0.145 & 8 & 0.229 & 8 \\
-\bottomrule
-\end{tabular*}
-\end{table}
-
-Table~\ref{tab:abort} separates two effects. If fills are fixed at admission and prices do not move, the option is worth
-nothing. With a move, it is a free option on that move, and the deposit has to cover the largest move less the holder's margin.
-If the first learner can rerun against the same order, it also earns an information rent. With three reruns and no move the buyer gains
-0.361 ticks, which is all the surplus it did not already have, the seller's included. The free option in atomic swaps is the same quantity in another
-setting~\cite{han2019optionality}.
-
-In price terms, a Gaussian move at 100\% annual volatility over 12 seconds is exceeded with probability $10^{-3}$ at 19 basis points
-and $10^{-9}$ at 37. Over 60 seconds the figures are 43 and 83. Real moves have fatter tails, so these are floors.
-
-Our clearing fixes fills at admission. Tickets are ordered before orders are posted, the order set is decided before the first
-opening, and from then on no trader is needed. A trader therefore has no message to withhold during the clearing. It can still
-refuse to settle, unless its order locked the funds. And 34 silent validators can stop a batch after seeing part of the
-search. The fixture does not price that. The same 34 could already read the book.
-
-\subsection{Who runs it, and where}
-
-The committee works in every batch. It is not a key holder that wakes up once. So the clearing can exist without an operator chosen by its
-author, but not without operators. Nor can each trader choose its own committee, as it could for a message that opens alone. A price is a function
-of all the orders, so all of them must be shared to the same validators. Choice moves up a level: a market is defined by its committee, a trader
-picks a market, and liquidity divides among them.
-
-On-chain bytes do not limit the choice of host. A batch of 1,000 is 1.20\,MB with its reservations and receipt, or 10 of Ethereum's blobs, and a block could carry 21 on 22 December 2026. The
-fees we modelled for such a batch at that day's prices were about 2 cents on Sui, 9 on Solana with orders packed together, and 38 on Ethereum with blobs. Settlement is extra. The
-chain would need to fix the order set and check that enough validators signed the result. It would not need to check a
-share. No contract on these chains can check the reservation receipt itself, which is 51 ML-DSA signatures, so members and traders would have to. Rounds set the latency. At one round per height and one to three seconds per height, 17 rounds take 17 to 51 seconds and 9 rounds take 9 to 27.
-
-What the design asks of a committee is work. Its members must be online for every batch and must prepare tickets ahead of it.
-
-\subsection{Deposits undo the hiding}
-
-A binding order needs funds behind it. A buyer locks $L\cdot q$ of money and a seller locks $q$ units. On a
-transparent chain either deposit shows the side, and shows the size or a bound on it. The clearing then hides from the
-public what the escrow has already published. The ways out we see are deposits in notes of fixed denominations, made well before
-the order, or a shielded pool. Both need a proof that links the shares of an order to a committed note, and that proof does not exist yet. Withdrawals raise the same problem in the other direction. This matters more for the choice of a host than fees do.
+An order occupies 94 bytes on the chain, of which 2 are the masked order. With its reservation, its one-time signature and
+its share of the validators' receipt, 1,000 orders take 1.20\,MB. The trader sends 131\kB{} to the validators and receives 37\kB{}.
+If each round takes one block of one to three seconds, 17 rounds take 17 to 51 seconds. Preprocessing takes 22 to 27 additional
+rounds before the batch opens. The protocol has not been run on a network. Appendices~\ref{app:costs} and~\ref{app:sizes} give the other settings and the sizes in detail.
 
 \section{Related work}\label{sec:related}
 
-\para{Secure auctions.} Bogetoft et al.~\cite{bogetoft2008live} cleared a market of 1,229 bidders over 4,000 prices with three
-servers. Our search is theirs: a binary search whose comparison results may be public because the price is. Their functionality sends every opened value to all servers, and it opens each bidder's quantity at the clearing price. The three computing parties were Danisco, which is the only processor of the beets, the growers' association and the research project, so each of them saw every bidder's quantity at the price. They chose not to protect against cheating bidders. We keep each fill with its owner, use an order format in which nothing can be malformed, fix a rule
-for ties, and correct wrong posts.
+\para{Auctions by multiparty computation.} Bogetoft et al.~\cite{bogetoft2008live} cleared a market of 1,229 bidders at 4,000 possible prices with three servers. We use
+their search. They open each bidder's quantity at the price to the servers, one of which belonged to the only buyer. Jutla~\cite{jutla2015upending} proposes
+periodic double auctions that output the order counts, the price and the filled orders, and remarks that a more advanced mechanism would reveal only price and volume. The same paper warns that a published
+rationing fraction may leak the signal of informed traders. Cartlidge et al.~\cite{cartlidge2018mpc} run three market mechanisms under two- and three-party computation.
 
-Jutla~\cite{jutla2015upending} proposes periodic clearing-price double auctions by multiparty computation as a structure for stock markets. His functionality outputs the number of buy and of sell orders, the clearing price, and every filled order with its allotment. One remark proposes ``a more advanced mechanism'' that reveals only the clearing price and the volume of trade and sends each fill encrypted to its broker. Another warns that revealing the rationing fraction at the price shows the size of the order left there and may leak the signal of informed traders. Price and volume alone is therefore a proposal of 2015. We publish the price without the volume, and Theorem~\ref{thm:price} states what the price alone still says. Cartlidge et al.~\cite{cartlidge2018mpc} run a periodic auction, a continuous double auction and a volume match under two- and three-party computation.
+\para{Price-only outputs.} The double auction of Chiang et al.~\cite{chiang2023correlated} is the closest in its public output: a
+clearing price, with trades returned privately. The price is sampled for differential privacy, fills are randomized, and a liquidity provider covers the imbalance. Our protocol publishes the exact price, fills orders exactly and needs no such provider, at the cost of the leakage of
+an exact price. COMMON~\cite{garreta2023common} decrypts aggregated amounts. Polychroniadou et al.~\cite{polychroniadou2025indifferential} reveal a volume once it is matched. In a survey of 22
+families of private order matching, 15 deliver the match at least partly in plaintext~\cite{arote2026sok}. The histogram construction of our earlier
+preprint~\cite{arlynx2026dark} published the aggregate quantities, and did not retain the information needed to ration orders at the price.
 
-\para{Batch auctions.} Budish, Cramton and Shim~\cite{budish2013hft} propose frequent batch auctions: uniform-price sealed-bid double auctions in which orders are hidden during the batch interval and the exchange announces the aggregate supply and demand functions at its end. Section~\ref{sec:leak} shows that these functions are the book without names. Our clearing computes a uniform price without them. COMMON~\cite{garreta2023common} batches encrypted orders, and a committee decrypts their aggregated amounts before clearing.
+\para{Building blocks.} Masking a client's input with a preprocessed random value that the servers send to the client is standard~\cite{lu2019honeybadger}, and rotating a shared table by a public difference is the idea of one-time truth tables~\cite{bruggemann2023flute}. Comparison from
+preprocessed masks is also standard~\cite{makri2021rabbit}. The check in the fill-only mode follows certificate validation~\cite{dehoogh2015certificate}, but it is evaluated on shared values and convinces only parties that trust the
+committee.
 
-\para{Dark pools.} Chiang et al.~\cite{chiang2023correlated} start from the fact that a trader's own output is correlated with others'
-inputs, and add differential privacy. Their double auction is the nearest design to ours in what it publishes: a clearing price is released, and trade outputs return privately to each client, with the curator emulated by multiparty computation with an honest majority. The price is drawn by an exponential mechanism over the price range, weighted by the number of matches at each price, and is not the equilibrium price. Orders are unit orders, matching is randomized, and a liquidity provider covers the difference between buys and sells. We release the exact price and exact fills, need no liquidity provider, and accept the correlation, which Section~\ref{sec:leak} measures for the price. Polychroniadou et
-al.~\cite{polychroniadou2025indifferential} reveal a volume once it is matched. They describe earlier systems that match under threshold fully homomorphic encryption. We hide the volume from the public
-after the match as well. Arote et al.~\cite{arote2026sok} survey 22 families of order-matching protocols and find that 15 deliver the matching output at least partly in plaintext. The priority claim of the introduction is made to our knowledge. It rests on the works named here and on that survey's account of what each family outputs.
+\para{Novelty.} To our knowledge this is the first clearing protocol for a batch double auction whose only public outputs about the orders are the
+exact uniform price and the number of orders. New for auctions, as far as we found, is an input mask that is itself a complete
+order, so that no submitted order can be malformed. We found no earlier statement of what an exact price alone reveals. The techniques themselves are known.
 
-\para{Validity of shared inputs.} Boneh et al.~\cite{boneh2019fully} give short proofs that an input shared by its owner is well formed. We avoid the need for one by letting the committee make the sharing. Masked inputs of this kind are used
-in HoneyBadgerMPC~\cite{lu2019honeybadger}. The aim of checking a certificate and not the computation is from~\cite{dehoogh2015certificate}.
+\section{Limitations}\label{sec:limits}
 
-\para{Prices and allocations.} That the least equilibrium prices create ties, so that prices alone do not allocate, is a theme of Hsu et
-al.~\cite{hsu2016prices}. For several indivisible goods, equilibrium is guaranteed for concave valuations of a fixed demand type exactly when the type is
-unimodular~\cite{baldwin2019understanding}. In one good none of that machinery is needed. Batch auctions for portfolios of many assets are developed in~\cite{budish2025flow}.
+\para{Corruption threshold.} Any $f+1$ validators that pool their shares, 34 of 100, can read every order as
+soon as it is submitted, before the batch closes, and leave no evidence. With $f+1$ wrong shares they can change a
+value, and by withholding shares they can abort a batch. A higher privacy threshold would prevent the correction of wrong shares, and we have no construction
+that achieves both.
 
-\section{What is not established}\label{sec:limits}
+\para{Funding of orders.} A binding order must be funded. A buyer who locks $L\cdot q$ in money, or a
+seller who locks $q$ units, reveals its side and its size on a transparent chain. Our protocol neither links an order to a hidden
+deposit nor settles trades.
 
-\para{Settlement.} No order is linked to funds, no balance moves, and no claim is proved. Positions do not carry from one batch to the next.
+\para{Repeated batches.} The results are for one batch. An order that is submitted repeatedly is exposed to the
+sequence of prices.
 
-\para{The security argument.} Claims~\ref{thm:privacy} and~\ref{thm:correct} are argued and not fully proved. They assume ideal preprocessing and channels. The implemented preprocessing has an argument, fault-injection tests
-and no simulation proof. If corrupt preprocessing makes a sign wrong, the certificate mode can abort, and whether it does may depend on the book. The clamp mode has no such check. The implemented channel and coefficients also rest on ML-KEM, SHAKE256 and SHA3-256. Shares, used preprocessing and durable storage are not erased.
+\para{Exclusion of honest traders.} A trader needs $2f+1$ replies, and its masked order on the chain, before the batch closes. An adversary that can delay
+honest traders can reduce a batch to one honest order beside its own, and read that limit from the price. Every batch auction with a deadline has this
+weakness.
 
-\para{Synchrony before the batch.} If an honest validator is excluded from preprocessing for lateness, corrupt ones can make a ticket whose orders are not well formed (Section~\ref{sec:timing}). Checking all products afterwards with openings of degree $f$ would remove
-the assumption. It is not built. Owners cut off before the deadline are left out of the batch.
-
-\para{Adaptive corruption.} The claims are for static corruption (Section~\ref{sec:status}).
-
-\para{Threshold.} One third of the committee reads everything. No mechanism here detects or deters it.
-
-\para{Measurement.} There was one run per row, in one process, with synthetic orders and no faults. There was no network and no real consensus. The host fees are models.
-
-\para{More than one good.} A two-good order has a compact shared form in which demand at a public price is a product of two entries, and checking a price is
-cheap. We do not have a search for it whose opened values depend only on the final price. Steepest descent shows which
-coordinates moved. Electricity over several periods is a case of this, and unit commitment with minimum output or start-up cost falls outside the order language altogether.
-
-\para{Strategy.} We do not analyse incentives. Thin batches invite probing. The option of Section~\ref{sec:abort} is priced under another price rule than ours.
-
-\section{Conclusion}
-
-The earlier preprint found a price by discarding the data needed for an allocation. Here the data stay shared, the committee opens a short run of
-signs that the price already implies, and each owner removes a pad to find its fill. What leaves the committee is a number, a count and a
-list of blank tickets.
-
-The number is still somebody's limit. It does not say whether that person traded, but in a thin market it may say who they
-are. A protocol cannot repair that. A market rule might, by requiring depth before it prints or by choosing a different price.
-
-The decisive test is a funded batch. An owner would lock value without showing its side or size, post an order, leave, and later collect from
-public data alone. Until the lock is as quiet as the clearing, the book has only moved to the escrow.
-
-\para{Reproducibility and disclosure.} The companion archive contains the Rust simulator, a demonstration of it that runs in a browser, saved
-outputs, the proof manuscript and Isabelle theory, and the abort-option and hosting calculations. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with the design, derivations, proofs, software, analysis and drafting. This preprint has not undergone external peer review
-or a production security audit, and the software must not be used to protect anything of value.
+\para{Reproducibility and disclosure.} The companion archive contains the Isabelle theories with their session
+file, the proof manuscript, the Rust simulator with its tests and the saved output of the measurements, a demonstration of it that runs in a
+browser, the scripts for the computed figures, the abort option and the hosting costs with their saved outputs, and the internal review reports. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with derivations, proofs, software, audits, analysis
+and drafting. This preprint has not undergone external peer review or a production security audit, and the
+software must not be used to protect anything of value.
 
 {\footnotesize
 \bibliographystyle{abbrvunsrt}
 \bibliography{refs}
 }
+
+\appendix
+\input{appendix}
 
 \end{document}

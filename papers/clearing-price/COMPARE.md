@@ -1,6 +1,6 @@
 # Old against new
 
-`../main.tex` is the old draft, untouched. `main.tex` with `appendix.tex` is the rewrite, from `PLAN.md`. Words by
+`old/main-2026-12-22.tex` is the old draft. `main.tex` with `appendix.tex` is the rewrite, from `PLAN.md`. Words by
 `texcount -merge -1 -sum` (text, headers, captions, formulas; not table bodies).
 
 | | Old | New |

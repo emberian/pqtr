@@ -21,6 +21,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
+from pathlib import Path
+
+# Isolated mode leaves the script's own directory off the path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from abort_option import NULL, Fixture, binom_shock, buyer_bid, fmt
 

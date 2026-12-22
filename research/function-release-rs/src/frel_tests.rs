@@ -495,6 +495,15 @@ fn view_classes(
             }
         }
     }
+    let (kind, late, lost) = (
+        if c.bits == 0 { "unit" } else { "block" },
+        adv.late.len(),
+        adv.lost.len(),
+    );
+    println!(
+        "books of {n} {kind} orders, digits of {} bits, {late} late, {lost} deals lost: {same} pairs with one price agree, {cross} with two prices do not",
+        c.digit
+    );
     (same, cross)
 }
 #[test]
@@ -619,8 +628,9 @@ fn view_with_a_malformed_order_in_the_batch() {
 #[test]
 fn mutations_change_the_view() {
     for (mutation, expected) in [("excess", 284), ("pad", 448)] {
-        let mut changed = 0;
+        let (mut changed, mut pairs) = (0, 0);
         for g in classes(3, 0).values() {
+            pairs += g.len();
             first(
                 small(Bit, 0),
                 &g[0],
@@ -639,6 +649,7 @@ fn mutations_change_the_view() {
                 },
             )
         }
+        println!("mutation {mutation}: {changed} of {pairs} pairs differ");
         assert_eq!(changed, expected)
     }
 }

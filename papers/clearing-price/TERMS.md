@@ -1,6 +1,6 @@
 # Terms: what the rewrite said, what it says now
 
-"Source" is a work that uses the replacement in this sense, read for this paper (see `NOTES.md` section 2 and `../RELATED-WORK-NOTES.md`).
+"Source" is a work that uses the replacement in this sense, read for this paper (see `NOTES.md` section 2 and `RELATED-WORK-NOTES.md`).
 Theorem names in typewriter font are identifiers and stay as they are.
 
 | Was | Now | Source |

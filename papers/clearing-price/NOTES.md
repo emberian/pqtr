@@ -4,7 +4,9 @@ Working notes, not part of the paper. PROOF = `research/function-release/PROOF.m
 RS = `research/function-release-rs/REPORT.md`, last section, with its uncommitted text; THY = the theories of
 `isabelle/function_release` in the workshop repository.
 
-## 1. Sentences that depend on work in flight
+Superseded parts: section 1 (all of it is settled, see section 6 and `OUTLINE-NOTES.md`) and, in section 2, the build state. "Old draft" is `old/main-2026-12-22.tex`; "`old/OUTLINE-NOTES-2026-12-22.md`" is its notes file.
+
+## 1. Sentences that depended on work in flight
 
 | Where | Sentence | Depends on |
 |---|---|---|
@@ -25,7 +27,7 @@ RS = `research/function-release-rs/REPORT.md`, last section, with its uncommitte
 - Results 2, 4, 5, 6: PROOF 3, 5, 6, 8.2, 9, 10 and the referee's lists of what may and must not be stated.
 - Table 1: excess and signs recomputed for both books (levels 3, 5, 4).
 - Traffic: RS. 0.78 MB = 410.3 + 373 kB. "Statements" in Table 4 = signed statements of both phases plus paths. 7.1 and 1.05 MB in B.4 are
-  100 x (9.9 + 60.9) and 100 x (9.9 + 18 x 0.032) kB.
+  100 x (9.9 + 60.9) and 100 x (9.9 + 18 x 0.032) kB. (Recomputed from the unrounded values: 1.04.)
 - Option to walk away: `research/day-one/REPORT.md` 1.3 and 1.5. Host fees: the hosting note's 0 and 3; they are a model.
 - Related work: opened again for this rewrite: Bogetoft et al. 3 to 5, Jutla 2 with Remarks 2 and 4, Chiang et al. 4.2, Budish et al. 7.1,
   HoneyBadgerMPC 4.1, FLUTE 3.1.1 (for one-time truth tables), Polychroniadou et al. 1, the survey's section on outputs. Goyal and Song:
@@ -66,19 +68,19 @@ RS = `research/function-release-rs/REPORT.md`, last section, with its uncommitte
 ## 5. For ember
 
 - The disclosure paragraph is the old one with "theory" made plural.
-- (Done: `refs-new.bib` is merged into `../refs.bib`.)
+- (Done: `refs-new.bib` is merged into `refs.bib`.)
 - The companion paper is cited by title without its subtitle, because its rewrite changes the subtitle.
 
 ## 6. Language pass (22 December 2026)
 
 The sections above use the old vocabulary; `TERMS.md` maps it to the paper's ("owner clamps" is the residual mode, "hidden-bit mode" the fill-only mode).
 
-- **Traffic.** Tables 4 and 6 now have the measurement at e3a8102 (`../OUTLINE-NOTES.md`, "New numbers from the code"; the last section of RS). The text had the one at f457cff, before the number of spares was computed. This settles the row on traffic in section 1.
+- **Traffic.** Tables 4 and 6 now have the measurement at e3a8102 (`old/OUTLINE-NOTES-2026-12-22.md`, "New numbers from the code"; the last section of RS). The text had the one at f457cff, before the number of spares was computed. This settles the row on traffic in section 1.
   The abstract's 0.78 MB is unchanged (409.9 + 373 kB).
-- **Mechanization.** The paper states what `report-isa-frel-3.md` of the mechanization lane and the last section of `../OUTLINE-NOTES.md` record: privacy and correctness for both modes against deviating validators and owners (`malicious_private`, `malicious_correct`), and of Theorem A8 only `product_check_sound` and `word_exact`.
-  Statements were read in the theories; the session was not rebuilt for this. The theories are not committed: cite a commit and a build at it before deposit. PROOF section 11 still describes the earlier state. This supersedes the first three rows of section 1.
-- **Abort, settled from the code.** A.1 now says what the code and the machine-checked functionality do: after an abort honest parties output no price and no fill. The remark in A.7 is gone. Details and sources: `../OUTLINE-NOTES.md`, "What the code does when a batch aborts".
+- **Mechanization.** The paper states what `report-isa-frel-3.md` of the mechanization lane and the last section of `old/OUTLINE-NOTES-2026-12-22.md` record: privacy and correctness for both modes against deviating validators and owners (`malicious_private`, `malicious_correct`), and of Theorem A8 only `product_check_sound` and `word_exact`.
+  Statements were read in the theories; the session was not rebuilt for this. The theories are committed at bb29f66bf. This supersedes the first three rows of section 1.
+- **Abort, settled from the code.** A.1 now says what the code and the machine-checked functionality do: after an abort honest parties output no price and no fill. The remark in A.7 is gone. Details and sources: `old/OUTLINE-NOTES-2026-12-22.md`, "What the code does when a batch aborts".
 - **Subtitle** changed from "What a committee has to open, and what the price still says". The title is unchanged.
-- **References.** `refs-new.bib` is merged into `../refs.bib`.
-- **Figures** with the new terms are in `figures/`; those in `../figures/` belong to the old draft.
-- The corrections of `../RELATED-WORK-NOTES.md` (its sections 3 and 4) were checked against the related work and are all still applied.
+- **References.** `refs-new.bib` is merged into `refs.bib`.
+- **Figures** with the new terms are in `figures/`; those in `old/figures/` belong to the old draft.
+- The corrections of `RELATED-WORK-NOTES.md` (its sections 3 and 4) were checked against the related work and are all still applied.

@@ -1,0 +1,31 @@
+Check of the committed page and engine: LARGE=1 node check.mjs, Chromium. Running times are of one run on a loaded laptop.
+ready 65 ms after navigation
+default: 12 + 113 + 166 ms (keys + preprocessing + clearing)
+same seed: 4 + 79 + 147 ms (keys + preprocessing + clearing)
+new seed: 4 + 82 + 151 ms (keys + preprocessing + clearing)
+one wrong: 4 + 92 + 180 ms (keys + preprocessing + clearing)
+one silent: 4 + 96 + 147 ms (keys + preprocessing + clearing)
+preprocessing cheat: 5 + 95 + 149 ms (keys + preprocessing + clearing)
+one late, nobody waits: 6 + 82 + 146 ms (keys + preprocessing + clearing)
+f faulty: 4 + 73 + 139 ms (keys + preprocessing + clearing)
+f faulty and one late: 4 + 83 + 143 ms (keys + preprocessing + clearing)
+f + 1 faulty: 4 + 74 + 53 ms (keys + preprocessing + clearing)
+order 3: bad bytes: 4 + 82 + 156 ms (keys + preprocessing + clearing)
+certificate, search 16-way: 4 + 100 + 141 ms (keys + preprocessing + clearing)
+certificate, search 4-way: 5 + 85 + 153 ms (keys + preprocessing + clearing)
+certificate, search 2-way: 4 + 85 + 177 ms (keys + preprocessing + clearing)
+blocks, search 16-way: 4 + 156 + 134 ms (keys + preprocessing + clearing)
+blocks, search 4-way: 4 + 119 + 132 ms (keys + preprocessing + clearing)
+blocks, search 2-way: 4 + 112 + 160 ms (keys + preprocessing + clearing)
+clamp, search 16-way: 4 + 92 + 115 ms (keys + preprocessing + clearing)
+clamp, search 4-way: 4 + 79 + 132 ms (keys + preprocessing + clearing)
+clamp, search 2-way: 4 + 78 + 147 ms (keys + preprocessing + clearing)
+two books: ok
+24 random books: ok
+100 validators, 8 orders: 56 + 1374 + 1215 ms (keys + preprocessing + clearing)
+100 validators, 33 faulty: 56 + 1380 + 1629 ms (keys + preprocessing + clearing)
+100 validators, 256 orders, 256 levels, clamp: 929 + 2384 + 12067 ms (keys + preprocessing + clearing)
+100 validators, 256 orders, 256 levels, certificate: 906 + 6724 + 13069 ms (keys + preprocessing + clearing)
+100 validators, 256 orders, 256 levels, blocks: 930 + 4136 + 12468 ms (keys + preprocessing + clearing)
+dark: 4 + 85 + 155 ms (keys + preprocessing + clearing)
+no console output, no outside requests

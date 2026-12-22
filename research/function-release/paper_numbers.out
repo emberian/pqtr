@@ -1,0 +1,52 @@
+Products per slot, 256 levels
+  digits of 8 bits: 247
+  digits of 4 bits: 37
+  digits of 2 bits: 13
+Rounds of comparisons at 256 levels
+  bisection: 24
+  4-way: 12
+  16-way: 6
+Largest batch of unit orders, 2 beta + 1 <= 8191: 4,095
+Preprocessing, 1,000 unit orders, 2-bit digits, residual mode, f = 33
+  products 25,709; levels of the check [16, 16, 16, 8]; audits 11; degree of the extension 13
+  check, per attempt: 2^-162.3
+  attempts f(f + 1) + 1 = 1,123; audits over all: 2^-127.8
+  guessing a challenge: q * 2^-140.7
+Random bits run out, per attempt: everybody honest; zero squares at twice the rate
+  1,000 orders, 2^8 levels, residual: spare masks 2, spare squares 11; 2^-28.0; 4e-06
+  4,095 orders, 2^8 levels, fill-only: spare masks 8, spare squares 33; 2^-25.2; 0.01
+  4,095 orders, 2^16 levels, fill-only: spare masks 8, spare squares 40; 2^-25.0; 0.03
+  4,095 orders, 2^24 levels, fill-only: spare masks 8, spare squares 47; 2^-25.4; 0.07
+Certificate passes with a wrong allocation: at most 1/8190
+
+Traffic per validator and batch, kB: rounds; clearing values, signed roots; preprocessing values, signed roots, paths; total; roots in votes
+  residual, 2-way, 8-bit digits: 26; 5.0, 91.4; 1,729.3, 84.6, 29.1; 1,939.4; 1,765.0
+  residual, 2-way, 4-bit digits: 27; 6.6, 94.8; 380.7, 74.5, 29.1; 585.6; 418.0
+  residual, 2-way, 2-bit digits: 29; 9.8, 101.5; 230.5, 74.5, 29.1; 445.4; 271.0
+  residual, 4-way, 2-bit digits: 17; 9.9, 60.9; 235.5, 74.5, 29.1; 409.9; 275.7
+  residual, 16-way, 4-bit digits: 9; 6.8, 33.9; 409.7, 74.5, 29.1; 553.9; 446.6
+  fill-only, 2-way, 4-bit digits: 31; 17.9, 108.3; 1,701.2, 81.2, 29.1; 1,937.8; 1,750.0
+  fill-only, 4-way, 2-bit digits: 21; 21.2, 74.5; 1,556.9, 81.2, 29.1; 1,762.9; 1,608.6
+  fill-only, 16-way, 4-bit digits: 13; 18.1, 47.4; 1,729.7, 81.2, 29.1; 1,905.5; 1,778.1
+  multi-unit, 2-way, 4-bit digits: 28; 12.0, 98.2; 937.1, 91.4, 29.1; 1,167.8; 980.0
+  multi-unit, 2-way, 2-bit digits: 30; 16.7, 104.9; 605.5, 84.6, 29.1; 840.9; 653.1
+  multi-unit, 4-way, 2-bit digits: 18; 16.8, 64.3; 663.8, 84.6, 29.1; 858.7; 711.1
+  multi-unit, 16-way, 4-bit digits: 10; 12.3, 37.2; 1,257.6, 91.4, 29.1; 1,427.6; 1,300.2
+Signed messages (roots of both phases and paths), 2-bit digits, 4-way
+  unit, residual: 164.5 kB
+  multi-unit, residual: 178.0 kB
+  unit, fill-only: 184.8 kB
+Unit orders in the residual mode
+  sent per validator, replies of 373 kB included: 0.78 MB; received from traders 1.31 MB
+  signatures of the clearing over its values: 6.2; fill-only over residual: 4.3
+  clearing written to the chain by 100 validators: 7.1 MB, with roots in votes 1.04 MB
+  one signed root: 76 + 3,309 = 3,385 bytes; rounds of preprocessing over all settings: 22 to 27
+Bytes per order, unit and multi-unit
+  masked order with header: 94, 95
+  with reservation and one-time signature: 780, 781
+  reservation request: 142, 142
+  share of the receipt: 279, 279
+  trader sends 131.2, 131.2 kB; receives 37.3, 37.4 kB, 373 bytes from each validator
+  on the chain for 1,000 orders: 1.20 MB
+  receipt: 51 signatures, 168.9 kB for each block and 110 bytes for each request; at 100 requests in a block 1.8 kB each
+  rounds at 1 to 3 s: 17 to 51 s

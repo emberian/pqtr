@@ -379,7 +379,7 @@ With the buyer's ticket first this is the paper's Table 6 with the seats exchang
 
 ### Measured costs
 
-[RAN `cargo run --release -- 1000 33` at e3a8102: n = 100, f = 33, 1,000 orders, 256 levels, seed 20261221, no faults. The driver checks the price and every fill against clear arithmetic.] Per validator per batch, sent, kB:
+[RAN `cargo run --release -- 1000 33` at e3a8102, and again on 22 December at 6611c06, whose sources of this crate are those of 5a3afb6; every count is the same; output in `traffic.out`: n = 100, f = 33, 1,000 orders, 256 levels, seed 20261221, no faults. The driver checks the price and every fill against clear arithmetic.] Per validator per batch, sent, kB:
 
 | Mode | `fan` | `digit` | Rounds | Online values | Online signed | Offline values | Offline signed | Paths of deals | Total | Before | Total, roots in votes |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|

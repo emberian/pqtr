@@ -164,6 +164,9 @@ Theorem~\ref{thm:correct} holds except with that probability. Without those hypo
 With ideal preprocessing, and with SHAKE256 as a programmable random oracle, the protocol realizes the functionality within $\eps_{\mathrm{ch}}$ against an adversary that corrupts traders at any time and, from the first
 reservation on, validators at any time, at most $f$ in all while shares of the batch exist.
 \end{thm}
+When a trader is corrupted, the simulator receives the trader's order and, if the price has been determined, its result $v_o$. It receives the result also after an abort, when an honest trader outputs none. The trader's state then
+still contains its order and its mask, and the published shares may determine the opening from which its result can be computed.
+
 \begin{cor}\label{cor:adaptive}
 For the implemented protocol, against an adversary that is static during the preprocessing and adaptive in this sense afterwards, the error is at most $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$, under the hypotheses of
 Corollary~\ref{cor:built}.
@@ -317,10 +320,10 @@ Trader receives privately & 37.3\kB & 37.4\kB \\
 \end{tabularx}
 \end{table}
 
-The receipt certifies that a quorum of 51 validators received the reservations. It takes 168.9\kB{} for each block that contains requests and 110 bytes for each request, so requests should share blocks. With 100 in a block, each accounts for 1.8\kB{} of it. A trader's
+Table~\ref{tab:size} gives the size of an order. The receipt certifies that a quorum of 51 validators received the reservations. It takes 168.9\kB{} for each block that contains requests and 110 bytes for each request, so requests should share blocks. With 100 in a block, each accounts for 1.8\kB{} of it. A trader's
 private traffic is one ML-KEM ciphertext and one Merkle path for each validator, and in return 4 bytes of shares (for a unit order) with 369 bytes that authenticate them under the validator's signed root. The validators' keys, about 1.2\kB{} each, are not counted.
 
-\emph{Computed.} If the openings and signed roots of the clearing are also written to the chain, 100 validators add 7.1\,MB per batch of unit orders in the setting of Table~\ref{tab:cost}, or 1.05\,MB if votes contain the roots.
+\emph{Computed.} If the openings and signed roots of the clearing are also written to the chain, 100 validators add 7.1\,MB per batch of unit orders in the setting of Table~\ref{tab:cost}, or 1.04\,MB if votes contain the roots.
 
 A variant in which each trader shares its order and proves it well formed was also built, with a proof in the style of~\cite{boneh2019fully}. It took 278\kB{} on the chain. The least total per
 validator was 195\kB{}. Its check was sound only if every honest share arrived in time. The preprocessed random order moves traffic from the chain to the committee and removes that condition.
@@ -364,7 +367,8 @@ The committee works in every batch: it preprocesses slots, replies to traders an
 it could for a message that is decrypted independently of others, because a price is a function of all orders and all of them must be shared to the same validators. A market is defined by its committee, a trader chooses a market, and liquidity is divided among them.
 
 \emph{Modelled}, with prices of 22 December 2026. The orders of a batch of 1,000 with reservations and receipt fill 10 Ethereum blobs, of which a block could contain 21. The base fees for them and for a signed result, with the openings exchanged off the chain, came to about 2 cents on Sui, 9 on
-Solana with orders packed together, and 38 on Ethereum with blobs. Settlement is not included. The chain has to fix the set of orders and check that enough validators signed the result. It does not verify shares. No contract on these chains can verify the receipt, which consists of 51
+Solana with orders packed together, and 38 on Ethereum with blobs. The inputs are the exchange rates of that day (1,506 US dollars for ETH, 58 for SOL and 0.56 for SUI), a gas price of 0.084 gwei on Ethereum, and the fee rules of each chain. The figures are illustrative, because fees on
+these chains change continually. Settlement is not included. The chain has to fix the set of orders and check that enough validators signed the result. It does not verify shares. No contract on these chains can verify the receipt, which consists of 51
 ML-DSA signatures, so validators and traders would have to.
 
 \subsection{Hiding deposits}\label{app:deposits}
