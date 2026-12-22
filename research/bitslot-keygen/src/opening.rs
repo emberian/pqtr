@@ -43,16 +43,25 @@ fn judge(
     board: &Board,
     v: usize,
     commit: &Message,
-    post: &Message,
+    posts: &[Message],
     r: &[K],
     expected: K,
 ) -> Verdict {
-    if !board.readable(Kind::Open, v, PUBLIC, post)
-        || !board.readable(Kind::Commit, v, PUBLIC, commit)
-    {
+    let authentic = match posts {
+        [post] => board.readable(Kind::Open, v, PUBLIC, post),
+        parts => {
+            parts.len() == board.private.len()
+                && parts
+                    .iter()
+                    .enumerate()
+                    .all(|(i, msg)| board.readable(Kind::Slice, v, i, msg))
+        }
+    };
+    if !authentic || !board.readable(Kind::Commit, v, PUBLIC, commit) {
         return Verdict::Ignore;
     }
-    let b = &post.body;
+    let body: Vec<u8> = posts.iter().flat_map(|m| m.body.iter().copied()).collect();
+    let b = &body;
     if digest(b).as_slice() != commit.body || b.len() != 32 + EXT_BYTES + r.len() * 3 / 2 {
         return Verdict::Blame;
     }
@@ -145,9 +154,11 @@ impl Round<'_> {
         let a = Assignment::new(self.p, dealers.len(), seed);
         let mut shares = vec![];
         let mut pending = vec![];
+        let mut local = vec![];
         for v in 0..self.p.n {
             let (s, mut t, blind) = a.local(dealers.iter().map(|d| &d.inbox[v]));
             shares.push(s);
+            local.push(t.clone());
             if self.faults.contains(&Fault::CommittedWrong(v)) {
                 let last = t.len() - 1;
                 t[last] = t[last] + F(1);
@@ -167,27 +178,59 @@ impl Round<'_> {
         )?;
         let r = K::sample_shake(b"bitslot/project", &[&coin], self.p.keys * 768);
         let total = self.projections(dealers, &a, &r)?;
-        let mut valid = vec![];
-        let mut blamed = vec![];
+        let striped = crate::stripes::use_stripes(self.p);
+        let mut posts = vec![];
+        let mut commits = vec![];
         for (v, (commit, body)) in pending.into_iter().enumerate() {
-            let mut post = self.board.post(Kind::Open, v, &self.keys[v], body);
+            let mut msgs = if striped {
+                self.board.publish(
+                    Kind::Slice,
+                    v,
+                    &self.keys[v],
+                    crate::stripes::split(self.p, &body),
+                )
+            } else {
+                vec![self.board.post(Kind::Open, v, &self.keys[v], body)]
+            };
             if self.faults.contains(&Fault::Forged(v)) {
-                post.body[0] ^= 1;
+                msgs[0].body[0] ^= 1;
             }
-            match judge(
-                self.board,
-                v,
-                &commit,
-                &post,
-                &r,
-                at(&total, F(v as u16 + 1)),
-            ) {
-                Verdict::Ignore => (),
-                Verdict::Blame => blamed.push(v),
-                Verdict::Valid(t) => valid.push((v, t)),
-            }
+            posts.push(msgs);
+            commits.push(commit);
         }
-        let t = reconstruct(self.p.k(), &valid)?;
+        let mut blamed = vec![];
+        let fast = if striped {
+            self.striped(chain, &posts, &local)?
+        } else {
+            None
+        };
+        let t = if let Some(t) = fast {
+            t
+        } else {
+            let mut valid = vec![];
+            for (v, post) in posts.iter().enumerate() {
+                if striped {
+                    // Disputes relay every original packet with its original path.
+                    self.board.public += post
+                        .iter()
+                        .map(|m| m.body.len() + 32 * m.path.siblings.len())
+                        .sum::<usize>();
+                }
+                match judge(
+                    self.board,
+                    v,
+                    &commits[v],
+                    post,
+                    &r,
+                    at(&total, F(v as u16 + 1)),
+                ) {
+                    Verdict::Ignore => (),
+                    Verdict::Blame => blamed.push(v),
+                    Verdict::Valid(t) => valid.push((v, t)),
+                }
+            }
+            reconstruct(self.p.k(), &valid)?
+        };
         let rejected: Vec<_> = (0..self.p.n)
             .filter(|v| !dealers.iter().any(|d| d.id == *v))
             .collect();
@@ -251,7 +294,9 @@ mod tests {
                 &keys,
                 bodies.into_iter().map(|b| (v, b)).collect(),
             );
-            let decide = |c: &Message, b: &Message| judge(&board, v, c, b, &r, K::ZERO);
+            let decide = |c: &Message, b: &Message| {
+                judge(&board, v, c, std::slice::from_ref(b), &r, K::ZERO)
+            };
             let commit = &commits[0].1;
             let post = &posts[0].1;
             assert_eq!(decide(commit, post), Verdict::Valid(vec![F(0); 768]));
@@ -277,11 +322,11 @@ fn bitslot_forged_message_blames_nobody() {
     let fake = board.post(Kind::Open, 3, &keys[3], vec![1]);
     assert!(!board.readable(Kind::Open, 0, PUBLIC, &fake));
     assert_eq!(
-        judge(&board, 0, &c, &fake, &[K::ONE; 768], K::ZERO),
+        judge(&board, 0, &c, &[fake], &[K::ONE; 768], K::ZERO),
         Verdict::Ignore
     );
     assert!(matches!(
-        judge(&board, 0, &c, &real, &[K::ONE; 768], K::ZERO),
+        judge(&board, 0, &c, &[real], &[K::ONE; 768], K::ZERO),
         Verdict::Valid(_)
     ));
 }

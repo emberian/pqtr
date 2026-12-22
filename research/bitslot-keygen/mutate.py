@@ -60,7 +60,7 @@ def instrument(root):
            'K::decode(b.try_into().unwrap()).or_else(|| @.then_some(K::ZERO))')
 
     for name, expr in [
-        ('open signature', '!board.readable(Kind::Open, v, PUBLIC, post)'),
+        ('open signature', '!authentic'),
         ('commit signature', '!board.readable(Kind::Commit, v, PUBLIC, commit)'),
         ('commitment', 'digest(b).as_slice() != commit.body'),
         ('opening length', 'b.len() != 32 + EXT_BYTES + r.len() * 3 / 2'),
@@ -72,6 +72,10 @@ def instrument(root):
            'K::decode(b[32..32 + EXT_BYTES].try_into().unwrap()).or_else(|| @.then_some(K::ZERO))')
     disable('opening', 'projection_complaint', 'dealer tag', 'mismatch(row)')
     disable('opening', 'projection_complaint', 'tag complaint', 'evidence.as_ref().is_some_and(mismatch)')
+    change('stripes','stripe_replay','stripe path','!board.readable(Kind::Slice, v, i, msg)','!@ && !board.readable(Kind::Slice, v, i, msg)')
+    change('stripes','stripe_replay','claim','confirms(p, &values, dot_base_ext(&candidate, &weights))',
+           '(@ || confirms(p, &values, dot_base_ext(&candidate, &weights)))')
+    change('stripes','stripe_replay','surplus confirmations','&values[k..]', 'if @ { &[] } else {&values[k..]}')
     for name, expr in [
         ('threshold', 'points.len() < k'),
         ('degree', 'row != points[k + i - 1].1'),

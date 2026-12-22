@@ -10,6 +10,7 @@ pub enum Stage {
     Answers,
     Qualified,
     CommittedT,
+    Claims,
 }
 
 #[derive(Clone, Copy, Debug)]

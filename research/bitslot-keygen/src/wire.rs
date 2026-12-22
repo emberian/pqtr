@@ -36,6 +36,9 @@ pub enum Kind {
     Projection,
     ProjectionComplaint,
     Open,
+    Slice,
+    Claim,
+    Confirm,
 }
 
 #[derive(Clone)]
@@ -165,14 +168,14 @@ impl Board {
         )
     }
 
-    fn publish(
+    pub fn publish(
         &mut self,
         kind: Kind,
         sender: usize,
         key: &sig::SigningKey,
         entries: Vec<(usize, Vec<u8>)>,
     ) -> Vec<Message> {
-        let private = matches!(kind, Kind::Bits | Kind::Quotient);
+        let private = matches!(kind, Kind::Bits | Kind::Quotient | Kind::Slice);
         let (root, msgs) = self.seal(kind, sender, key, entries);
         self.public += root.signature.len();
         // The public board can derive a singleton root and count from
