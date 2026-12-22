@@ -59,30 +59,15 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A committee of $n = 3f+1$ validators wants ML-KEM-768 key pairs that nobody has ever held whole. Senders should run
-stock FIPS~203 encapsulation, and the committee should later release a decapsulation key by revealing shares. We
-describe a protocol, with no dealer, that outputs such keys with the secret vector Shamir-shared over $\GF(3329)$.
-Random bits come from square roots of opened squares, so the coefficients have exactly the centred binomial
-distribution of the standard, and the implicit-rejection value is derived from the key. Checks open blinded random
-combinations over $\GF(3329^{13})$ under coins fixed after the checked values. A failed check discards the batch and
-blames by replaying every party's program on its published seed and signed messages. A message that does not
-arrive is asked for and answered on the chain, so every aborted session excludes a corrupt validator and at most
-$f$ sessions abort. After the checks nothing can abort, and the public key opens by error-corrected
-reconstruction. In a single-process simulation the protocol sent
-26.8\kB{} per validator per key at $n = 100$ in a session of eight keys, signatures included, with a 1,152-byte
-release share. A variant that packs across keys sent 4.5\kB{} at $n = 100$ in a session of 96 keys and 943 bytes
-at $n = 2000$ in a session of 1,536, with release shares of 144 and 9 bytes and release by list decoding.
-Isabelle/CryptHOL proves that the key distribution is exact given every opened square, and that a core session with
-erasures is perfectly simulated under adaptive corruption, including aborted attempts and the blinded check values.
-A bound against parties that deviate before the key opens is proved from a stated hypothesis on the checks, and
-the hypothesis is discharged for one narrow family of deviations. The first version of the protocol passed its
-own tests and was broken in five ways. Fifteen further defects were found afterwards: by mutation runs, by new
-adversarial tests, by trying to state a theorem, and by a review that read the code before its author's account.
-Among them were a release that $f$ validators could block and aborts that cost the adversary nothing. That
-review also found ten weakened checks that no test noticed. The network and the chain
-are modelled, the code's adversary is static, the packed variant has no proof, and
-privacy holds against $f$ colluding validators only. Two prototypes that aim at $2f$ are reported with their costs
-and gaps.\par}
+A committee of $n = 3f+1$ validators wants ML-KEM-768 key pairs that nobody ever held whole, so that senders
+run stock FIPS~203 encapsulation and the committee releases a decapsulation key by revealing shares. We describe
+a dealer-free protocol, private against $f$ colluding validators, that draws the key's random bits in shares, as
+square roots of opened squares, so the coefficients are exactly centred binomial, and computes the key by linear
+maps over $\GF(3329)$. A failed check discards the batch, and replay assigns blame. In a single-process
+simulation a validator sent 26.8\kB{} per key at $n = 100$ in a session of eight keys, and 4.5\kB{} in a session
+of 96 with sharings packed across keys. Isabelle/CryptHOL proves that the key distribution is exact given every
+opened square, and that a model of the unpacked core session with erasures is perfectly simulated against an
+adversary that corrupts adaptively, observes and aborts.\par}
 \vspace{2.5ex}
 }]
 
