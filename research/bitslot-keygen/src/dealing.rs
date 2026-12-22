@@ -8,7 +8,6 @@ use pqtr_core::{Hash, sig::SigningKey};
 use pqtr_mpc::{
     ext::{Ext as K, dot_ext},
     field::F,
-    sharing::parties,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -101,13 +100,18 @@ impl Round<'_> {
             if self.faults.contains(&Fault::NonBit(d)) {
                 polynomial[0].bits[0] = F(2);
             }
-            let mut rows: Vec<_> = parties(p.n)
-                .into_iter()
-                .map(|x| evaluate(&polynomial, x))
-                .collect();
+            let (polynomial, mut rows) =
+                crate::seeded::share(p, d, Kind::Bits, polynomial.remove(0));
             for (v, row) in rows.iter_mut().enumerate() {
                 if self.faults.contains(&Fault::OffRow(d, v)) {
-                    row.bits[0] = row.bits[0] + F(1);
+                    if crate::seeded::free(p, d, v) {
+                        row[0] ^= 1;
+                    } else {
+                        let x = (u16::from_le_bytes([row[32], row[33]]) & 4095) % 3329;
+                        let y = (x + 1) % 3329;
+                        row[32] = y as u8;
+                        row[33] = (row[33] & 240) | (y >> 8) as u8;
+                    }
                 }
             }
             first.insert(d, commit(self.board, Kind::Bits, d, &self.keys[d], rows));
@@ -122,8 +126,8 @@ impl Round<'_> {
         let mut quotients = BTreeMap::new();
         let mut second = BTreeMap::new();
         for &d in inboxes.keys() {
-            let h = quotient(p, &polynomials[&d][0], &rho);
-            let rows = parties(p.n).into_iter().map(|x| evaluate(&h, x)).collect();
+            let mut h = quotient(p, &polynomials[&d][0], &rho);
+            let (h, rows) = crate::seeded::share(p, d, Kind::Quotient, h.remove(0));
             second.insert(
                 d,
                 commit(self.board, Kind::Quotient, d, &self.keys[d], rows),
@@ -159,6 +163,7 @@ impl Round<'_> {
         let mut complaints = vec![];
         for (d, inbox, answers, post) in pending {
             let mut poly: Vec<_> = answers.iter().map(|y| dot_ext(&beta, y)).collect();
+            crate::seeded::coefficients(p, d, &mut poly);
             if self.faults.contains(&Fault::Constant(d)) {
                 poly[0] = poly[0] + K::ONE
             }
@@ -241,7 +246,7 @@ fn uphold(
     let Some(body) = msg.body.strip_prefix(&(d as u16).to_le_bytes()) else {
         return false;
     };
-    let Some((b, h)) = body.split_at_checked(size(p, Kind::Bits)) else {
+    let Some((b, h)) = body.split_at_checked(size(p, Kind::Bits, d, v)) else {
         return false;
     };
     let Some(b) = read(p, Kind::Bits, d, v, board, b) else {
@@ -259,19 +264,25 @@ fn bitslot_complaint_evidence() {
     let (mut board, keys) = crate::setup(p.n);
     let b = deal(p);
     let h = quotient(p, &b[0], &vec![K::ONE; p.l]);
-    let packets = |rows: &[Row]| {
-        parties(p.n)
-            .into_iter()
-            .map(|x| evaluate(rows, x))
-            .collect()
-    };
-    let first = commit(&mut board, Kind::Bits, 1, &keys[1], packets(&b));
-    let second = commit(&mut board, Kind::Quotient, 1, &keys[1], packets(&h));
+    let first = commit(
+        &mut board,
+        Kind::Bits,
+        1,
+        &keys[1],
+        crate::seeded::share(p, 1, Kind::Bits, b[0].clone()).1,
+    );
+    let second = commit(
+        &mut board,
+        Kind::Quotient,
+        1,
+        &keys[1],
+        crate::seeded::share(p, 1, Kind::Quotient, h[0].clone()).1,
+    );
     let mut body = 1u16.to_le_bytes().to_vec();
     body.extend(&first.packets[2]);
     body.extend(&second.packets[2]);
     let mut notices = vec![(2, body.clone())];
-    for offset in [0, 2, 2 + size(p, Kind::Bits)] {
+    for offset in [0, 2, 2 + size(p, Kind::Bits, 1, 2)] {
         let mut bad = body.clone();
         bad[offset] ^= 1;
         notices.push((2, bad));

@@ -263,18 +263,9 @@ pub fn commit(
     kind: Kind,
     dealer: usize,
     key: &sig::SigningKey,
-    rows: Vec<Row>,
+    rows: Vec<Vec<u8>>,
 ) -> Deal {
-    let entries = rows
-        .into_iter()
-        .enumerate()
-        .map(|(v, row)| {
-            let mut body = fresh().to_vec();
-            body.extend(fields(&row.bits));
-            body.extend(encode(&row.aux));
-            (v, body)
-        })
-        .collect();
+    let entries = rows.into_iter().enumerate().collect();
     let packets = board
         .publish(kind, dealer, key, entries)
         .into_iter()
@@ -286,7 +277,10 @@ pub fn commit(
     Deal { packets }
 }
 
-pub fn size(p: Params, kind: Kind) -> usize {
+pub fn size(p: Params, kind: Kind, dealer: usize, v: usize) -> usize {
+    if crate::seeded::free(p, dealer, v) {
+        return 32 + 32 * p.n.next_power_of_two().ilog2() as usize;
+    }
     32 + 32 * p.n.next_power_of_two().ilog2() as usize
         + match kind {
             Kind::Bits => p.bits() * 3 / 2 + (p.l + 1) * EXT_BYTES,
@@ -303,7 +297,7 @@ pub fn read(
     board: &Board,
     packet: &[u8],
 ) -> Option<Row> {
-    if packet.len() != size(p, kind) {
+    if packet.len() != size(p, kind, dealer, v) {
         return None;
     }
     let path_len = 32 * p.n.next_power_of_two().ilog2() as usize;
@@ -321,6 +315,9 @@ pub fn read(
     };
     if !board.readable(kind, dealer, v, &msg) {
         return None;
+    }
+    if crate::seeded::free(p, dealer, v) {
+        return Some(crate::seeded::expand(p, kind, body.try_into().ok()?));
     }
     let count = if kind == Kind::Bits { p.bits() } else { 0 };
     let mut bits = vec![F(0); count];
@@ -381,7 +378,13 @@ mod tests {
         assert!(board.admit(Kind::Complaint, 3, root.clone()));
         assert!(!board.admit(Kind::Complaint, 3, root));
         assert!(!board.readable(Kind::Complaint, 3, 2, &msgs[0]));
-        let msg = commit(&mut board, kind, 3, &keys[3], rows.clone());
+        let msg = commit(
+            &mut board,
+            kind,
+            3,
+            &keys[3],
+            rows.iter().map(crate::seeded::explicit).collect(),
+        );
         let ok = |d, v, b: &[u8]| read(p, kind, d, v, &board, b).is_some();
         let mut packet = msg.packets[0].clone();
         assert!(ok(3, 0, &packet));
@@ -395,11 +398,23 @@ mod tests {
         packet.push(0);
         assert!(!ok(3, 0, &packet));
         rows[0].aux.push(K::ONE);
-        let long = commit(&mut board, kind, 4, &keys[4], rows.clone());
+        let long = commit(
+            &mut board,
+            kind,
+            4,
+            &keys[4],
+            rows.iter().map(crate::seeded::explicit).collect(),
+        );
         assert!(read(p, kind, 4, 0, &board, &long.packets[0]).is_none());
         rows[0].aux.pop();
         rows[0].bits[0] = F(3329);
-        let msg = commit(&mut board, kind, 5, &keys[5], rows);
+        let msg = commit(
+            &mut board,
+            kind,
+            5,
+            &keys[5],
+            rows.iter().map(crate::seeded::explicit).collect(),
+        );
         assert!(read(p, kind, 5, 0, &board, &msg.packets[0]).is_none());
         assert!(decode(&[0; EXT_BYTES + 1], 1).is_none());
         assert!(decode(&[255; EXT_BYTES], 1).is_none());

@@ -108,6 +108,7 @@ mod tests {
 
 mod key;
 mod opening;
+mod seeded;
 mod stripes;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,7 +214,9 @@ pub fn honest_bytes(n: usize) -> Bytes {
 pub fn batch_bytes(n: usize, keys: usize) -> Bytes {
     use pqtr_mpc::ext::EXT_BYTES;
     let p = Params::batch(n, keys);
-    let private = n * (wire::size(p, Kind::Bits) + wire::size(p, Kind::Quotient));
+    let private = (0..n)
+        .map(|d| wire::size(p, Kind::Bits, d, 0) + wire::size(p, Kind::Quotient, d, 0))
+        .sum::<usize>();
     let posted = n
         * (7 * sig::SIG_LEN
             + 2 * 32

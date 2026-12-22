@@ -62,7 +62,7 @@ pub struct Row {
 }
 
 pub fn deal(p: Params) -> Vec<Row> {
-    let mut rows = random_rows(p.k(), p.bits(), p.l + 1);
+    let mut rows = random_rows(1, p.bits(), p.l + 1);
     let mut buf = vec![0; p.bits() / 8];
     getrandom::fill(&mut buf).unwrap();
     for (i, v) in rows[0].bits.iter_mut().enumerate() {
@@ -85,6 +85,7 @@ fn random_rows(count: usize, bits: usize, aux: usize) -> Vec<Row> {
         .collect()
 }
 
+#[cfg(test)]
 pub fn evaluate(rows: &[Row], x: F) -> Row {
     let (top, rest) = rows.split_last().unwrap();
     let mut y = top.clone();
@@ -120,7 +121,7 @@ fn gate(rho: &[K], values: impl Iterator<Item = K>) -> K {
 /// these M+1 samples still define a polynomial, but the identity fails at r.
 pub fn quotient(p: Params, first: &Row, rho: &[K]) -> Vec<Row> {
     let m = p.m;
-    let mut h = random_rows(p.k(), 0, m + 1);
+    let mut h = random_rows(1, 0, m + 1);
     let xs = nodes(m, false);
     let ys = nodes(m, true);
     for (j, lam) in interpolate(&xs, &ys).chunks_exact(m + 1).enumerate() {
@@ -206,7 +207,9 @@ mod tests {
         let beta = K::sample_shake(b"beta", &[], p.l + 1);
         let ch = Challenge::new(m, &[1; 32]);
         let mut first = deal(p);
-        let h = quotient(p, &first[0], &rho);
+        first.extend(random_rows(p.k() - 1, p.bits(), p.l + 1));
+        let mut h = quotient(p, &first[0], &rho);
+        h.extend(random_rows(p.k() - 1, 0, p.m + 1));
         let a = ch.answers(&first[0], &h[0]);
         assert!(ch.identity(&rho, &a));
         let poly: Vec<_> = first

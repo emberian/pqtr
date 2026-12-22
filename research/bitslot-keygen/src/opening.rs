@@ -95,9 +95,9 @@ impl Round<'_> {
             let mut poly: Vec<_> = dealer
                 .polynomial
                 .iter()
-                .enumerate()
-                .map(|(i, row)| a.projected(j, row, i == 0, &dual))
+                .map(|row| a.projected(j, row, true, &dual))
                 .collect();
+            crate::seeded::coefficients(self.p, d, &mut poly);
             if self.faults.contains(&Fault::BadTag(d)) {
                 poly[0] = poly[0] + K::ONE;
             }

@@ -53,7 +53,7 @@ def instrument(root):
     change('wire', 'wire', 'receiver', '&id(to),', '&id(if @ {0} else {to}),')
     change('wire', 'wire', 'count', '&count.to_le_bytes()', '&(if @ {0} else {count}).to_le_bytes()')
     disable('wire', 'wire', 'root replacement', 'self.roots.contains_key(&(kind, sender))')
-    disable('wire', 'wire', 'packet length', 'packet.len() != size(p, kind)')
+    disable('wire', 'wire', 'packet length', 'packet.len() != size(p, kind, dealer, v)')
     disable('wire', 'wire', 'limbs', '!ring::decode_canonical(base, &mut bits)')
     disable('wire', 'wire', 'degree by format', 'bytes.len() != count * EXT_BYTES')
     change('wire', 'wire', 'extension encoding', 'K::decode(b.try_into().unwrap())',
