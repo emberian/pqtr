@@ -301,3 +301,11 @@ board.readable(&e.session, round, m.from, &m.item, &m.path))
         let start = self.opened * outer;
 ---
         let start = 0;
+=== opening: the check's hash does not cover the earlier openings @ online.rs
+            Some(v) => sha3_256(&[b"pqtr/shuffle/v1/accepted", &before[q], &F::pack(v)]),
+---
+            Some(_) => before[q],
+=== online: a timer that runs out counts as a message step @ online.rs
+        self.report.steps += sent as usize;
+---
+        self.report.steps += 1;

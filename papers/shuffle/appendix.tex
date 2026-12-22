@@ -145,32 +145,61 @@ $b'$, at most $\binom{N}{b'}^2 (N-b')!$.
 
 \subsection{Reconstruction}\label{app:open}
 
-\begin{lem}[openings]\label{lem:open}
-(a) A value accepted by full reconstruction or by the optimistic rule on $n-t$ symbols is the value that the shares determine. (b) If the hash,
-of 256 bits, and the expansion of $h$ are random oracles, the probability that some honest validator accepts a
-wrong candidate by the rule on the systematic symbols is at most $q\cdot 2^{-133} + q^2\cdot 2^{-256}$ for $q$ oracle queries. (c) If the validators
-that take part first are honest and their messages arrive, every honest validator accepts without the remaining symbols. (d)
-Otherwise every honest validator accepts the right value once the honest validators' remaining messages have
-arrived. A timer decides only when the remaining symbols are requested.
+In the rule on the systematic symbols, validator $q$ keeps a digest $a_q$ of the values it has accepted: $a_q$ is
+the session identifier before the first reconstruction, and $a_q \leftarrow \mathrm{Hash}''(a_q, e)$ when $q$ accepts
+$e$, on either path. Its check message for a candidate $e'$ carries $h = \mathrm{Hash}(a_q, \mathrm{round}, e')$ and
+its share of $\sum_k c_k\sh{e_k}$ for $c = G(h)$, in $\rho$ repetitions.
+
+\begin{lem}[reconstruction]\label{lem:open}
+(a) A value accepted by full reconstruction or by the optimistic rule on $n-t$ symbols is the value $e$ that the
+shares determine. (b) Let $\mathrm{Hash}$, $\mathrm{Hash}''$ (256 bits each) and $G$ be random oracles, and let the
+first layer be reconstructed after the input deadline. The probability that in some reconstruction of a shuffle
+some honest validator accepts a candidate $e' \ne e$ by the rule on the systematic symbols is at most
+$q\cdot 2^{-133} + 2q^2\cdot 2^{-256}$, where $q$ counts the oracle queries of the adversary and of the honest
+validators. (c) If the validators that send first are honest and their messages arrive, every honest validator
+accepts without the remaining symbols, after two message steps, or three on the systematic symbols. (d) Otherwise
+every honest validator accepts $e$ once the honest validators' remaining messages have arrived, at most two
+message steps after its timer. A timer decides only when the remaining symbols are requested.
 \end{lem}
 
 \begin{proof}
 (a) $n-t$ agreeing symbols include $n-2t$ from honest validators, each decoded by the $2t+1$ rule and therefore
-right, and $n-2t$ right symbols fix the codeword. (b) Among $2t+1$ agreeing check messages with hash $h$, at least $t+1$ are
-from honest validators. Each is a true share of $\sum_k c_k\sh{e_k}$ for the $c$ of $h$, whatever candidate its
-author held, because a candidate enters a check message through $h$ only. These fix the polynomial, so its constant term is
-$\sum_k c_k e_k$, and a validator with candidate $e'$ accepts only if $\sum_k c_k(e'_k - e_k) = 0$ in every
-repetition for the $c$ of the hash of $e'$. If the coefficients were not asked for before $e'$ was hashed, this has
-probability at most $(2/|\F|)^\rho$ for $e' \ne e$; the two is for the two-level coefficients that the
-implementation uses. Otherwise a hash hit an earlier query. (c) The honest check messages carry
-one hash and lie on the right polynomial, and $t$ wrong ones among $n$ are within the decoding radius. (d) is the
-full opening, with at most $t$ of the $n$ symbols wrong. Both paths end with the value that the shares determine,
-so validators on different paths agree and nobody has to agree on the path.
+right, and $n-2t$ right symbols fix the codeword.
+
+(b) By induction over the reconstructions we may assume that every honest validator has accepted the right value
+in all earlier ones, so that all honest validators hold the same digest $a$. Among $2t+1$ agreeing check messages
+with hash $h$, at least $t+1$ are from honest validators. Each is a true share of $\sum_k c_k\sh{e_k}$ for
+$c = G(h)$, whatever candidate its author held, because a candidate enters a check message through $h$ only. These
+shares fix the polynomial, so its constant term is $\sum_k c_k e_k$, and a validator with candidate $e'$ accepts
+only if
+\begin{equation}\label{eq:check}
+\textstyle\sum_k c_k(e'_k - e_k) = 0 \text{ in every repetition},\quad c = G(\mathrm{Hash}(a, \mathrm{round}, e')).
+\end{equation}
+For a fixed non-zero $e' - e$ and uniform $c$ this has probability at most $(2/|\F|)^\rho \le 2^{-133}$; the factor 2
+is for the coefficients of the implementation, which are products of one coefficient per block of 512 elements and
+one per position in a block. It remains to show that $e' - e$ is fixed, or uniform, when $c$ is drawn. Except with
+probability $q^2 2^{-256}$ no hash value equals a point at which an oracle was queried earlier, so $G$ is queried at
+$h$ after $e'$ and $a$ are fixed. Every $e$ is a function of the preprocessed sharings, the agreed inputs and the
+public randomness. If $G$ is queried at $h$ after the input deadline, $e$ is fixed at that time. If it is queried
+before and the reconstruction is the first one, $e$ is uniform given everything the adversary has seen or chosen:
+it is a preprocessed uniform value or $d + v$ with $v$ uniform and unused. If it is queried before and the
+reconstruction is a later one, then $a$ depends through $\mathrm{Hash}''$ on the value of the first reconstruction,
+which has at least 256 bits of min-entropy for the adversary before the deadline, so the adversary has queried
+$\mathrm{Hash}$ at a point containing $a$ before the deadline with probability at most $2q\cdot 2^{-256}$. The adversary tries one $e'$ per query.
+
+(c) The honest validators hold the same candidate and the same digest, their check messages carry one hash and lie
+on the right polynomial, and $t$ wrong ones among $n$ are within the decoding radius. (d) is full reconstruction,
+with at most $t$ of the $n$ symbols wrong; symbols already received are kept. Both paths end with the value that
+the shares determine, so validators on different paths agree and need not agree on the path.
 \end{proof}
 
-The hash travels with the share so that check messages made for other candidates are not counted. Without it, honest messages
-for candidates of the adversary's choice would be shares of combinations it can compute in advance, and fitting
-$t+1$ of them to one polynomial is a generalised birthday problem.
+Two attacks show what the rule needs. If check messages made for other candidates were counted, honest messages for
+candidates of the adversary's choice would be shares of combinations it can compute in advance, and fitting $t+1$
+of them to one polynomial is a generalised birthday problem; the hash in the message excludes them. If the hash
+covered the candidate alone, the last reconstruction, whose values are the items, would fall under none of the
+three cases of~(b): corrupt senders could fix a wrong list $e'$, obtain its coefficients, and choose their items so
+that the true list satisfies~\eqref{eq:check}, which is $\rho$ linear conditions. The implementation's test suite
+constructs this attack against a hash without the digest and checks that the rule with the digest refuses it.
 
 
 \subsection{The online protocol}\label{app:protocol}
@@ -183,7 +212,7 @@ party erases anything. After the input deadline every honest validator outputs t
 input exactly once, whatever the corrupt validators do; the number of openings is fixed, and each ends once the
 honest validators' messages have arrived and their timers have run. With optimistic reconstruction on the systematic symbols the same holds against
 adversaries that make at most $q$ queries to the random oracles of the check, with error
-$\varepsilon + (R+2)(q\cdot 2^{-133} + q^2\cdot 2^{-256})$.
+$\varepsilon + q\cdot 2^{-133} + 2q^2\cdot 2^{-256}$, where $q$ includes the validators' queries.
 \end{thm}
 
 
@@ -229,28 +258,54 @@ polynomial from its shares at $T$; with ideal channels nothing shown earlier dep
 the view given $\tau$. In the ideal one $\pi$ is uniform. The rest of the view and the honest outputs are the same
 randomised function of $(\tau, x, y)$ in both. So the distance is at most $\E_\tau\TV(P_\tau, U) \le \varepsilon$, for
 any inputs, including inputs chosen as a function of $\tau$. With systematic openings, add the probability that a
-wrong candidate is accepted in some opening (Lemma~\ref{lem:open}). \qed
+wrong candidate is accepted in some reconstruction (Lemma~\ref{lem:open}); the digest is a function of opened
+values and adds nothing to the view. \qed
 
 
 \subsection{The channel to senders}\label{app:channel}
 
 \begin{cor}[real channels]\label{cor:channel}
 Replace the ideal channels to senders by the channel of Section~\ref{sec:protocol}, with its two hashes modelled
-as random oracles and the KEM IND-CCA secure. Then Theorem~\ref{thm:protocol} holds, with no erasure, against
-polynomial-time adversaries that make at most $q$ classical oracle queries and send at most $q_f$ forged answers,
-with the additional error $\sum \mathrm{Adv}^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + q/2^{256} + q_f/2^{128}$ plus the
-KEM's decryption errors. The sum is over the at most $nM$ ciphertexts between honest senders and honest validators.
+as random oracles, the KEM IND-CCA secure, the hash of the Merkle tree collision resistant and the one-time
+signature unforgeable for one message; the public log attributes a reservation to its sender. Then
+Theorem~\ref{thm:protocol} holds, with no erasure, against polynomial-time adversaries that make at most $q$
+classical oracle queries and send at most $q_f$ forged answers, with the additional error
+$\sum \mathrm{Adv}^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + q/2^{256} + q_f/2^{128} + \mathrm{Adv}^{\mathrm{cr}} +
+\sum \mathrm{Adv}^{\mathrm{euf}}_{\mathrm{OTS}}$ plus the KEM's decryption errors. The first sum is over the at most
+$nM$ ciphertexts between honest senders and honest validators, the second over the honest senders.
 \end{cor}
 
-\begin{proof}[Proof sketch]
+\begin{proof}
 With an ordinary cipher the adversary holds $n$ ciphertexts of shares of $r_i$ before the simulator knows $x_i$,
-and a later corruption of the sender would open them to fixed values. Here the masked share and its tag are
-uniform strings until the adversary queries an oracle at the shared secret, which before the sender or the
-validator is corrupted breaks the KEM: a reduction embeds its challenge key as the validator's key and its
-challenge ciphertext as the sender's, answers the validator's other ciphertexts by its decapsulation oracle, and
-stops when either end is corrupted. On corruption the simulator sets the pad oracle to the masked share XOR the
-share it needs. The tag is a function of the masked share, so it stays as sent. A copy of an honest ciphertext in
-another request has another context.
+and a later corruption of the sender would open them to fixed values. Call a pair of an honest sender $i$ and an
+honest validator $j$ \emph{exposed} once either is corrupted; the adversary then has their shared secret, from the
+sender's seed or the validator's decapsulation key.
+
+\emph{Only the sender's ciphertexts and input count.} A validator answers, for the slot of an honest sender, a
+ciphertext other than the sender's only if two ciphertexts open under the reserved root at one leaf, a collision
+in the tree: a leaf names the session, the slot and the validator. An input other than the sender's is taken for
+its slot only by a forgery under its one-time key, which signs once. Otherwise a validator would give its share of
+$r_i$ under a secret the adversary knows, or the adversary would enter the item $c' + r_i$ for a $c'$ of its choice.
+
+\emph{Unexposed secrets are not queried.} Let \emph{bad} be the event that the adversary queries an oracle at a
+point containing the shared secret and ciphertext of a pair that is not exposed. For one pair $(i,j)$, a reduction
+receives $(pk^*, ct^*, k^*)$, uses $pk^*$ as the key of validator $j$ and $ct^*$ as the ciphertext of the pair,
+computes pad and tag from $k^*$, and makes everything else itself, including the other honest senders' ciphertexts
+to $j$. It answers the ciphertexts that corrupt senders address to $j$ through its decapsulation oracle; a copy of
+$ct^*$ in another reservation has another context and is answered at $(k^*, \text{context}', ct^*)$. It stops when
+the pair is exposed and outputs whether a query containing $(k^*, ct^*)$ was made. If $k^*$ is the real secret this
+is \emph{bad} for the pair; if $k^*$ is random it is independent of the view until such a query, which then has
+probability at most $q_{ij}/2^{256}$ for the $q_{ij}$ queries containing $ct^*$.
+
+\emph{Forged answers.} Without \emph{bad}, a masked share other than the validator's passes the sender's check
+only with a tag that is an unqueried oracle value, probability $2^{-128}$ per attempt.
+
+\emph{Simulation.} Without \emph{bad}, the masked share and its tag between an unexposed pair are uniform strings
+independent of the share. When the pair is exposed, the simulator sets the pad oracle at the pair's point to the
+masked share XOR the share that the simulator of Theorem~\ref{thm:protocol} supplies: the validator's share on its
+corruption, or the share of the polynomial of $r_i = x_i + c_i$ on the sender's. The tag is a function of the
+masked share and stays as sent. A delayed or dropped answer is a late or missing share, which the sender's
+reconstruction rule tolerates.
 \end{proof}
 
 
@@ -273,11 +328,18 @@ consecutive bits can be evaluated several per round, so the conjecture would cut
 do not rely on it, and the implementation refuses to mint keys with that schedule.
 
 
-A recent preprint~\cite{openai2026signed} bounds $f_\lambda\operatorname{Tr}((B^*B)^r)$ for every $\lambda$, where
-$B = \hat\nu_B(\lambda)$, and concludes that a fixed number of passes without relabelling brings the squared $\ell^2$
-distance to zero as $M \to \infty$. Since $B^*B$ is positive semidefinite with trace $f_\lambda b_\lambda$, convexity
-gives $f_\lambda^2 b_\lambda^r \le f_\lambda\operatorname{Tr}((B^*B)^r)$, so the same would hold for relabelled passes.
-That result has no explicit constants and gives nothing at $M = 4{,}096$; we have not verified its proof.
+A recent preprint~\cite{openai2026signed} bounds $f_\lambda\operatorname{Tr}((B^*B)^r)$ for one fixed $r$ and every
+$\lambda$ (its Theorem~1.1), where $B = \hat\nu_B(\lambda)$, and concludes that a fixed number of passes without
+relabelling brings the squared $\ell^2$ distance of the full permutation to zero as $M = 2^L \to \infty$ (its
+Corollary~1.2). The transform $B$ is not normal, so this trace is not the contribution of $\lambda$ after some
+number of passes; it bounds that contribution for $r$ passes, and it bounds ours: $B^*B$ is positive semidefinite
+with trace $f_\lambda b_\lambda$, so $f_\lambda^2 b_\lambda^r \le f_\lambda\operatorname{Tr}((B^*B)^r)$ by Jensen's
+inequality. The proof of that corollary shows $\lVert B\rVert_{\mathrm{op}}^{2r} \le f_\lambda^{-1/2}$ for $M$ large
+enough and every $\lambda \ne (M)$ on which $B$ does not vanish. Since $b_\lambda \le \lVert B\rVert_{\mathrm{op}}^2$,
+it follows that $f_\lambda^2 b_\lambda^{6r} \le f_\lambda^{-1}$, and $6r$ relabelled passes also bring
+$\E_\tau\chi^2_\tau$ to zero. This is the asymptotic consequence of Conjecture~\ref{conj:pass}, not the conjecture.
+Neither $r$ nor the threshold on $M$ is explicit, there is no rate, and nothing follows at $M = 4{,}096$; we have
+not verified the proof of that preprint.
 
 \subsection{Numerical checks of the mixing statements (computed)}\label{app:checks}
 

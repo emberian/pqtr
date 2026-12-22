@@ -40,7 +40,13 @@
 //! sharings, with coefficients hashed from the values it was given, and a
 //! validator accepts when 2t + 1 posts made for the same values lie on a
 //! polynomial of degree t whose constant is that combination of the
-//! values. In both, a validator that has not accepted when its timer ends
+//! values. The hash covers a digest of the values the validator accepted
+//! in every earlier opening. Without it the output opening, whose values
+//! are the items themselves, could be attacked by senders who choose their
+//! items after computing the coefficients of a wrong list; with it the
+//! coefficients are fixed only after the last layer's opened values, which
+//! are uniform and unknown until the inputs are closed (PROOF.md, Lemma 9).
+//! In both, a validator that has not accepted when its timer ends
 //! asks for the remaining symbols, and the opening ends as the full one
 //! does. The value does not depend on the path taken, so nobody has to
 //! agree on the path, and no step waits for a timer to be safe.
@@ -255,6 +261,11 @@ fn input_digest(session: &Hash, slot: u32, masked: &[u8]) -> Hash {
 fn ask_leaf(session: &Hash, slot: u32, to: Pid, ct: &[u8; KEM]) -> Hash {
     merkle::leaf(&sha3_256(&[b"pqtr/shuffle/v1/ask", session, &slot.to_le_bytes(), &(to as u32).to_le_bytes(), ct]))
 }
+/// The hash of a candidate in the check of a systematic opening. `before`
+/// is the digest of what its holder accepted in the earlier openings.
+fn opened_hash(before: &Hash, round: u32, values: &[u8]) -> Hash {
+    sha3_256(&[b"pqtr/shuffle/v1/opened", before, &round.to_le_bytes(), values])
+}
 fn mask_ad(session: &Hash, from: Pid, slot: u32) -> Vec<u8> {
     [b"mask", &session[..], &(from as u32).to_le_bytes(), &slot.to_le_bytes()].concat()
 }
@@ -338,6 +349,10 @@ pub struct Committee<F: Gf> {
     round: u32,
     /// Openings so far: where the set that carries the values starts.
     opened: usize,
+    /// Per validator, a digest of the values it accepted in every opening
+    /// so far; the session at the start. The check of a systematic opening
+    /// hashes it with the candidate.
+    accepted: Vec<Hash>,
     pub report: Report,
     /// Every message of every opening, for the exact view tests.
     #[cfg(test)]
@@ -423,6 +438,7 @@ impl<F: Gf> Committee<F> {
             holders: BTreeMap::new(),
             round: 0,
             opened: 0,
+            accepted: vec![session; n],
             report,
             #[cfg(test)]
             log: None,
@@ -595,19 +611,28 @@ impl<F: Gf> Committee<F> {
                 }
             }
         }
-        got.into_iter()
+        let got: Vec<Option<Vec<F::E>>> = got
+            .into_iter()
             .map(|v| {
                 let mut v = v?;
                 v.truncate(len);
                 Some(v)
             })
-            .collect()
+            .collect();
+        let before = std::mem::take(&mut self.accepted);
+        self.accepted = par::map(n, |q| match &got[q] {
+            Some(v) => sha3_256(&[b"pqtr/shuffle/v1/accepted", &before[q], &F::pack(v)]),
+            None => before[q],
+        });
+        got
     }
 
     /// The third step of a systematic opening. Validator q takes the
     /// symbols it holds of the validators that carry the values as the
     /// values, hashes them to a challenge, and posts its share of the
-    /// challenge's combinations of the opened sharings, with the hash. It accepts its values when 2t + 1 posts with its own tag lie
+    /// challenge's combinations of the opened sharings, with the hash. The
+    /// hash also covers what q accepted in the earlier openings
+    /// ([Committee::accepted]). It accepts its values when 2t + 1 posts with its own tag lie
     /// on a polynomial of degree t whose constant is the same combination
     /// of the values: t + 1 of them are honest shares of the sharings and
     /// were made for these very values. A wrong vector passes with the
@@ -625,12 +650,12 @@ impl<F: Gf> Committee<F> {
         let reps = prep::repetitions::<F>();
         let tag_len = 256usize.div_ceil(F::W);
         let round = self.round + 1;
-        let session = self.session;
+        let accepted = &self.accepted;
         // What q holds for the values, and what it posts.
         let mine = par::map(n, |q| {
             let x = shares[q].as_ref()?;
             let values: Vec<F::E> = carriers.iter().map(|&k| held[q][k].as_deref()).collect::<Option<Vec<_>>>()?.concat();
-            let h = sha3_256(&[b"pqtr/shuffle/v1/opened", &session, &round.to_le_bytes(), &F::pack(&values)]);
+            let h = opened_hash(&accepted[q], round, &F::pack(&values));
             let combine = prep::Combine::<F>::new(&h, b"opening", reps, 1, values.len());
             let mut post: Vec<F::E> = (0..reps).map(|j| combine.apply(j, &[x])).collect();
             let want: Vec<F::E> = (0..reps).map(|j| combine.apply(j, &[&values])).collect();
@@ -675,7 +700,6 @@ impl<F: Gf> Committee<F> {
     ) -> Vec<Option<Vec<F::E>>> {
         let n = self.cfg.n;
         self.round += 1;
-        self.report.steps += 1;
         let round = self.round;
         let this = &*self;
         let public = out.iter().flatten().next().is_some_and(|v| v.len() == 1);
@@ -684,6 +708,9 @@ impl<F: Gf> Committee<F> {
         // separate leaves addressed to their readers, which no reader of a
         // public symbol accepts.
         let honest = |p: usize| !adv.who.contains(&p);
+        // A step in which no honest validator has anything to send is a
+        // timer running out, not a message step.
+        let sent = (0..n).any(|p| honest(p) && out[p].as_ref().is_some_and(|b| b.iter().any(|x| !x.is_empty())));
         let sheaves: Vec<Option<(Sheaf, Root)>> = par::map(n, |p| {
             if this.cfg.auth == Auth::Mac {
                 return None;
@@ -814,6 +841,7 @@ impl<F: Gf> Committee<F> {
             };
             (Some((got.values.concat(), evidence)), rows)
         });
+        self.report.steps += sent as usize;
         // Bytes.
         for p in 0..n {
             let sent = match (&sheaves[p], &out[p]) {
@@ -1163,6 +1191,16 @@ mod tests {
             assert_eq!(got, want, "{name}");
             assert_eq!((r.completed, r.steps), (completed, 30 + 2 * completed), "{name}");
         }
+        // A carrier that sends no symbol leaves the honest validators
+        // without a candidate: they send no check, wait for their timers
+        // and ask for the rest. Two message steps, then two more.
+        let silent: &Tamper = &|r, _, _, b| {
+            if r == 3 {
+                *b = None
+            }
+        };
+        let (got, r) = run(cfg, &quiet, &Corrupt { who: &[1], tamper: silent }, B);
+        assert_eq!((got, r.completed, r.steps), (want.clone(), 1, 31));
         // Validator 5 carries nothing in the first layer: its lies in the
         // check stop nobody.
         let (got, r) = run(cfg, &quiet, &Corrupt { who: &[5], tamper: and_check }, B);
@@ -1465,7 +1503,8 @@ mod tests {
         let width = log[49].len();
         held[width] ^= 1;
         let reps = prep::repetitions::<F>();
-        let h = sha3_256(&[b"pqtr/shuffle/v1/opened", &session, &4u32.to_le_bytes(), &held]);
+        // The first opening: nothing was accepted before it.
+        let h = opened_hash(&session, 4, &held);
         let combine = prep::Combine::<F>::new(&h, b"opening", reps, 1, held.len());
         // Through (0, the constant reader 5 expects), (5, its own post) and
         // (1, zero): the value at validator 4.
@@ -1484,6 +1523,102 @@ mod tests {
         let (got, r) = run(cfg, &quiet, &Corrupt { who: &[1, 4], tamper }, B);
         assert_eq!(got, want);
         assert_eq!(r.completed, 1);
+    }
+
+    /// The check of the output opening against senders who choose their
+    /// items after the coefficients. All sixteen senders and two of the
+    /// three validators that carry the output are corrupt. The output is
+    /// then the same item sixteen times, whatever the coins, so its list is
+    /// known before the inputs close. The senders fix a wrong list, compute
+    /// the coefficients that a hash of the session, the round and that list
+    /// alone would give, and solve for an item whose list has the same
+    /// nineteen combinations: a linear system in the 26 elements of the item
+    /// that the honest carrier does not show. Such a hash would accept the
+    /// wrong list. The check's hash also covers the values opened in the
+    /// last layer, which nobody knows before the inputs are closed, so the
+    /// wrong list is refused and the remaining symbols give the right one.
+    #[test]
+    fn systematic_check_coefficients_follow_the_inputs() {
+        let limbs = 40;
+        let cfg = Config { opening: Opening::Systematic, item_bits: 8 * limbs, ..cfg(Auth::Mac) };
+        let (m, outer) = (cfg.schedule.m, cfg.n - 2 * cfg.t);
+        let width = (m * limbs).div_ceil(outer);
+        let mut c = Committee::<F>::new(cfg, b"t", &[5; 32], &prep::Adversary::default()).unwrap();
+        // The output is opening 9 after nine layers: validators 6, 0 and 1
+        // carry it, in this order, and its steps are rounds 29, 30 and 31.
+        let who = [0, 1];
+        let chunk = |p: usize| (p + 1) * width..(p + 2) * width;
+        // What the honest carrier shows of the list fixes the first limbs
+        // of the item; the others are free.
+        let free: Vec<usize> = (width.div_ceil(m)..limbs).collect();
+        let list_of = |x: &[u8]| {
+            let mut e: Vec<u8> = x.iter().flat_map(|&v| vec![v; m]).collect();
+            e.resize(outer * width, 0);
+            e
+        };
+        let x0: Vec<u8> = (0..limbs).map(|k| 3 * k as u8 + 1).collect();
+        let mut wrong = list_of(&x0);
+        for (i, v) in wrong[width..m * limbs].iter_mut().enumerate() {
+            *v ^= 1 + (i % 250) as u8
+        }
+        let reps = prep::repetitions::<F>();
+        let h = opened_hash(&c.session, 31, &wrong);
+        let combine = prep::Combine::<F>::new(&h, b"opening", reps, 1, wrong.len());
+        // Rows: one combination each. Columns: the free limbs, then the
+        // combination of the wrong list minus that of the list of x0.
+        let mut a: Vec<Vec<u8>> = (0..reps)
+            .map(|j| {
+                let mut row: Vec<u8> = free
+                    .iter()
+                    .map(|&k| {
+                        let mut unit = vec![0; limbs];
+                        unit[k] = 1;
+                        combine.apply(j, &[&list_of(&unit)])
+                    })
+                    .collect();
+                row.push(combine.apply(j, &[&wrong]) ^ combine.apply(j, &[&list_of(&x0)]));
+                row
+            })
+            .collect();
+        let mut pivots = vec![];
+        for col in 0..free.len() {
+            let r = pivots.len();
+            let Some(p) = (r..reps).find(|&i| a[i][col] != 0) else { continue };
+            a.swap(r, p);
+            let inv = F::inv(a[r][col]);
+            a[r].iter_mut().for_each(|v| *v = F::mul(*v, inv));
+            for i in (0..reps).filter(|&i| i != r) {
+                let f = a[i][col];
+                let pivot = a[r].clone();
+                F::axpy(&mut a[i], f, &pivot);
+            }
+            pivots.push(col);
+            if pivots.len() == reps {
+                break;
+            }
+        }
+        assert_eq!(pivots.len(), reps, "nineteen independent conditions on 26 elements");
+        let mut x = x0.clone();
+        for (r, &col) in pivots.iter().enumerate() {
+            x[free[col]] ^= a[r][free.len()];
+        }
+        let right = list_of(&x);
+        assert_ne!(right, wrong);
+        assert_eq!(right[..width], wrong[..width], "the honest carrier's symbol is the right one");
+        for j in 0..reps {
+            assert_eq!(combine.apply(j, &[&right]), combine.apply(j, &[&wrong]), "the attack on a hash of the list alone");
+        }
+        let list: Vec<(u32, Vec<u8>)> = (0..m as u32).map(|i| (i, x.clone())).collect();
+        let tamper: &Tamper = &|r, p, _, b| {
+            if r == 30 && who.contains(&p) {
+                *b = Some(wrong[chunk(p)].to_vec())
+            }
+        };
+        let adv = Corrupt { who: &who, tamper };
+        let inputs = send(&mut c, &list, &adv);
+        let out = c.close(&inputs).mix(B, &adv).ok().expect("an output");
+        assert_eq!(out.items, vec![x; m]);
+        assert_eq!(out.report.completed, 1);
     }
 
     /// Exact privacy at toy size, over the protocol's own code, in GF(2^8),
@@ -1591,6 +1726,7 @@ mod tests {
                 holders: BTreeMap::new(),
                 round: 0,
                 opened: 0,
+                accepted: vec![[3; 32]; n],
                 report: Report { online: vec![Sent::default(); n], ..Default::default() },
                 log: Some(vec![]),
             };

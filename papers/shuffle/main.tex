@@ -289,14 +289,20 @@ A validator accepts when all $n-t$ symbols lie on one codeword. A validator send
 3.9, in two steps.
 
 \emph{On the systematic symbols.} Only the systematic positions receive shares and send symbols. A validator that
-holds all $n-2t$ symbols has a candidate $e'$. It hashes $e'$ to $h$, expands $h$ to coefficients $c$, and in a third
-step sends $h$ together with its own share of $\sum_k c_k\sh{e_k}$, in $\rho$ independent repetitions. It accepts $e'$
-when $2t+1$ received messages carrying its own $h$ lie on a polynomial of degree at most $t$ with constant term
-$\sum_k c_k e'_k$. A validator sends 2 elements per value, and $\rho$ elements and a hash to each validator once per
-reconstruction; $\rho = 19$ over $\GF(2^8)$.
+holds all $n-2t$ symbols has a candidate $e'$. It hashes $e'$, together with a digest of the values it accepted in
+all earlier reconstructions, to $h$, expands $h$ to coefficients $c$, and in a third step sends $h$ together with
+its own share of $\sum_k c_k\sh{e_k}$, in $\rho$ independent repetitions. It accepts $e'$ when $2t+1$ received
+messages carrying its own $h$ lie on a polynomial of degree at most $t$ with constant term $\sum_k c_k e'_k$. A
+validator without a candidate sends nothing in the third step. A validator sends 2 elements per value, and $\rho$
+elements and a hash to each validator once per reconstruction; $\rho = 19$ over $\GF(2^8)$. The digest is needed
+for the last reconstruction, whose values are the items: if $h$ depended on $e'$ alone, corrupt senders could
+compute the coefficients of a wrong list before the input deadline and then choose items for which the check
+passes. With the digest the coefficients depend on the values opened in the first layer, which are uniform and
+unknown until after the deadline.
 
 In both variants a validator that has not accepted when a local timer expires requests the remaining symbols, every
-validator then sends them, and the reconstruction completes by the rule of the previous subsection. The accepted
+validator then sends them in two further steps, and the reconstruction completes by the rule of the previous
+subsection. The accepted
 value is the same on either path (Result~\ref{res:open}), so validators need not agree on the path. A validator
 never computes on a candidate before accepting it: otherwise a corrupt validator at a systematic position could give
 two honest validators values that differ by $\delta$, and their shares in the next layer would be shares of $e$ and
@@ -409,11 +415,16 @@ In all three variants, a value accepted by an honest validator is the value dete
 shares, and every honest validator accepts once the honest validators' messages have been delivered and its timer,
 if any, has expired. If the validators that send first are honest and their messages are delivered, every honest
 validator accepts without the remaining symbols.
+A reconstruction takes two message steps, or three on the systematic symbols, when it does not fall back, and
+otherwise at most two more after one timer.
 \rpart{Assumes.} At most $t < n/3$ corrupt validators; authenticated channels. For the variant on the systematic
-symbols, the hash and its expansion are random oracles, and correctness holds except with probability
-$q\cdot2^{-133} + q^2\cdot2^{-256}$ for $q$ oracle queries.
+symbols, the hash, the digest and the expansion are random oracles, the first layer is reconstructed after the
+input deadline, and correctness of all reconstructions of a shuffle holds except with probability
+$q\cdot2^{-133} + 2q^2\cdot2^{-256}$, where $q$ counts the oracle queries of the adversary and of the validators.
 \rpart{Does not cover.} A bound on the number of reconstructions that fall back: $t$ corrupt validators can force
-the fallback in almost every reconstruction.
+the fallback in almost every reconstruction. Identification of a validator that sent a wrong symbol in the
+optimistic part: the symbol is corrected, and the implementation produces evidence against a signed wrong message
+for full reconstruction only.
 \end{res}
 
 \begin{res}[online protocol]\label{res:protocol}
@@ -424,7 +435,7 @@ adversary that adaptively corrupts at most $t < n/3$ validators and any number o
 state. Every honest validator outputs the same list, which contains every agreed input exactly once.
 \rpart{Assumes.} The input phase is synchronous. After the deadline, eventual delivery. With reconstruction on the
 systematic symbols the adversary is bounded in its oracle queries and the error grows by the term of
-Result~\ref{res:open} for each of the $R+2$ reconstructions.
+Result~\ref{res:open}.
 \rpart{Does not cover.} More than $t$ corruptions over the lifetime of the shares: the threshold counts all
 corruptions until the shares are deleted. The identities of the senders and the times of their messages, which
 $\Fshuf$ leaks. Public verifiability of the output.
@@ -433,10 +444,12 @@ $\Fshuf$ leaks. Public verifiability of the output.
 \begin{res}[channel to senders]\label{res:channel}
 With the channel of Section~\ref{sec:protocol} in place of the ideal channels, Result~\ref{res:protocol} holds,
 without erasures, with additional error $\sum\mathrm{Adv}^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + q/2^{256} +
-q_f/2^{128}$ plus the decryption error of the KEM, where the sum is over at most $nM$ ciphertexts, $q$ counts oracle
-queries and $q_f$ forged answers.
-\rpart{Assumes.} The two hashes of the channel are random oracles, queried classically, and the KEM is IND-CCA
-secure. The adversary is polynomially bounded.
+q_f/2^{128}$, plus the advantage against the collision resistance of the Merkle tree, the advantage against the
+one-time signature of each honest sender, and the decryption error of the KEM. The sum is over at most $nM$
+ciphertexts, $q$ counts oracle queries and $q_f$ forged answers.
+\rpart{Assumes.} The two hashes of the channel are random oracles, queried classically, the KEM is IND-CCA
+secure, the Merkle tree is collision resistant and the one-time signature is unforgeable for one message. The
+public log attributes a reservation to its sender. The adversary is polynomially bounded.
 \rpart{Does not cover.} Quantum queries to the oracles.
 \end{res}
 
@@ -482,7 +495,7 @@ Online: MACs & 0.20 & 0.20 & 0.14 & 0.17 & 0.17 & 0.23\\
 Received from senders (ciphertexts, paths) & 0 & 5.39 & 5.39 & 5.39 & 5.39 & 5.39\\
 Message steps after the input deadline & 126 & 126 & 126 & 189 & 189 & 255\\
 Online, if $t$ validators withhold & 24.25 & 24.25 & 24.25 & 24.25 & & \\
-Steps, if $t$ validators withhold & 126 & 126 & 252 & 315 & & \\
+Steps, if $t$ validators withhold & 126 & 126 & 252 & 252 & & \\
 \bottomrule
 \end{tabular}
 \caption{Measured bytes sent by one validator for one shuffle of $M = 4{,}096$ items, $n = 100$, $t = 33$,
@@ -500,7 +513,8 @@ ML-DSA signature on every preprocessing round.
 \para{Online.} One opened element per exchanged element is 4.0\MB{} for 61 layers. Full reconstruction multiplies
 this by $2n/(n-2t) = 5.9$, the optimistic variants by 3.9 and 2. The third step of the systematic variant raises the
 number of message steps from 126 to \stepsSys. If $t$ validators withhold their messages, every reconstruction falls
-back, and the online cost is that of full reconstruction.
+back after a timer: the online cost is that of full reconstruction, in 252 message steps and 63 timers. Validators
+that send wrong symbols instead can force the third step as well, 315 steps.
 
 \para{Inputs.} A validator sends a sender its share and a tag, 48 bytes. The $n$ ciphertexts of 1,088 bytes are sent
 by the sender, so each validator receives \asksHundred\MB{} from all senders. Compared with the earlier design this
@@ -531,7 +545,7 @@ the second column records.
 \toprule
 Design & Model and guarantee & Rounds online & Online, per validator, $n = 100$ / $1{,}000$ & Preprocessing, per validator & Output order; local work\\
 \midrule
-This work, optimistic reconstruction on systematic symbols & $t < n/3$. Online: asynchronous, guaranteed output. Preprocessing: synchronous, identifiable abort, $\le t$ retries. & \stepsSys{} steps (63 reconstructions of 3); 315 if $t$ validators withhold & \oSys\MB{} / \oSysK\MB{} measured; \oFull\MB{} at 100 if $t$ validators withhold & \pSys\MB{} measured / \pSysK\MB{} measured in twelve parts and restated for one & within $2^{-40}$, proved; linear\\
+This work, optimistic reconstruction on systematic symbols & $t < n/3$. Online: asynchronous, guaranteed output. Preprocessing: synchronous, identifiable abort, $\le t$ retries. & \stepsSys{} steps (63 reconstructions of 3); 252 and 63 timers if $t$ validators withhold, at most 315 & \oSys\MB{} / \oSysK\MB{} measured; \oFull\MB{} at 100 if $t$ validators withhold & \pSys\MB{} measured / \pSysK\MB{} measured in twelve parts and restated for one & within $2^{-40}$, proved; linear\\
 \addlinespace
 This work, full reconstruction & same; no timer & 126 steps & \oFull\MB{} measured / about 27\MB{} extrapolated from 6 layers & same & same\\
 \addlinespace

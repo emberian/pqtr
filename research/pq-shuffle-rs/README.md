@@ -36,7 +36,8 @@ The crate is a workspace of its own. It uses `pqtr-core` (hashes, Merkle trees, 
 - Paper: `papers/shuffle`.
 - Proofs: `research/pq-shuffle/PROOF.md`. Theorem 2 bounds the distance from a uniform order, Theorem 3
   is the security of the online phase, Corollary 4 and Lemma 9 cover the channel to senders and the
-  cheaper openings. All of it is on paper; nothing is machine-checked.
+  cheaper openings; `REFEREE-2.md` there is a reading of the last two against this code. All of it is on
+  paper; nothing is machine-checked.
 - Design and comparison: `research/pq-shuffle/REPORT.md`. Readers' reports: `REFEREE.md`,
   `SECOND-READER.md` and `READER-3.md` there. PROOF.md says which parts no second person has read.
 - Measurements and tests: `REPORT.md` beside this file; saved runs in `measurements/`.
@@ -83,7 +84,7 @@ Open defects, found by reading and not demonstrated by a run
 From this directory:
 
 ```sh
-cargo test                                               # 33 tests; the test profile is optimised
+cargo test                                               # 37 tests; the test profile is optimised
 cargo run --release -- 100 4096 40 mac 1 systematic      # the measurement program
 ```
 
@@ -95,7 +96,7 @@ No test is ignored and `scripts/check-all.sh` skips none. The slow ones are
 `t_validators_view_is_the_same_for_every_coin_vector`, `prep_random_deviations_never_name_an_honest_party`
 and `output_is_the_coin_permutation_whatever_t_validators_do`. There are no examples and no benches.
 
-Mutation list: `mutations/list.txt`, 67 entries. The runner applies each one to private copies of the
+Mutation list: `mutations/list.txt`, 68 entries. The runner applies each one to private copies of the
 crate under WORKDIR and leaves the sources here alone. It replaces the `copy<i>` directories there:
 
 ```sh

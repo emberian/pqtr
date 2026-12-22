@@ -18,7 +18,7 @@ Asked: can the costs go down further, soundly? Yes, by 45 % at the same items an
 | Received from senders | 0 | 5.39 | 5.39 | 5.39 | 5.39 |
 | Message steps online | 126 | 126 | 126 | 189 | 189 |
 | Online, t validators silent | 24.25 | 24.25 | 24.25 | 24.25 | |
-| Steps, t validators silent | 126 | 126 | 252 | 315 | |
+| Steps, t validators silent (a timer per opening is not a step; the first runs counted it: 315) | 126 | 126 | 252 | 252 | |
 
 At λ = 64 with systematic openings: 37.1 MB (was 66.0). With 24-byte items at λ = 40: 21.7 MB.
 
