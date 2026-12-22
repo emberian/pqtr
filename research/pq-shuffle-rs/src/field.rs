@@ -4,7 +4,7 @@
 //!
 //! The kernels are `axpy` (a public or fixed coefficient times a vector)
 //! and `hadamard` (elementwise). `axpy` multiplies by table lookup on the
-//! nibbles of the *data* in a register (NEON `tbl`), so its time does not
+//! nibbles of the *data* in a register (NEON `tbl`, AVX2 `pshufb`), so its time does not
 //! depend on the data; the coefficient picks which tables are loaded and is
 //! public everywhere in this crate. `hadamard` and `dot` multiply by shifts
 //! and masks, for products of two shares. `mul` and `inv` use log tables in
@@ -222,6 +222,54 @@ field!(G8, u8, 8, 0x11d, 1);
 field!(G10, u16, 10, 0x409, 2);
 
 mod kernel {
+    #[cfg(target_arch = "x86_64")]
+    mod x86 {
+        use std::arch::x86_64::*;
+        #[target_feature(enable = "avx2")]
+        fn table(t: [u8; 16]) -> __m256i {
+            // SAFETY: sixteen readable bytes.
+            _mm256_broadcastsi128_si256(unsafe { _mm_loadu_si128(t.as_ptr().cast()) })
+        }
+        /// Both return how many elements they did, a multiple of the width.
+        #[target_feature(enable = "avx2")]
+        pub fn bytes(dst: &mut [u8], lo: &[u8; 16], hi: &[u8; 16], src: &[u8]) -> usize {
+            let (tl, th, m) = (table(*lo), table(*hi), _mm256_set1_epi8(15));
+            for (d, s) in dst.chunks_exact_mut(32).zip(src.chunks_exact(32)) {
+                // SAFETY: 32 readable, and writable, bytes each.
+                unsafe {
+                    let x = _mm256_loadu_si256(s.as_ptr().cast());
+                    let l = _mm256_shuffle_epi8(tl, _mm256_and_si256(x, m));
+                    let h = _mm256_shuffle_epi8(th, _mm256_and_si256(_mm256_srli_epi16::<4>(x), m));
+                    let y = _mm256_loadu_si256(d.as_ptr().cast());
+                    _mm256_storeu_si256(d.as_mut_ptr().cast(), _mm256_xor_si256(y, _mm256_xor_si256(l, h)));
+                }
+            }
+            dst.len() / 32 * 32
+        }
+        #[target_feature(enable = "avx2")]
+        pub fn words(dst: &mut [u16], t: &[[u16; 16]; 3], src: &[u16]) -> usize {
+            // The nibble sits in the low byte of each word; the high byte's
+            // index is 0x80, which gives zero.
+            let low = [0, 1, 2].map(|k| table(std::array::from_fn(|i| t[k][i] as u8)));
+            let high = [0, 1, 2].map(|k| table(std::array::from_fn(|i| (t[k][i] >> 8) as u8)));
+            let (m, z) = (_mm256_set1_epi16(15), _mm256_set1_epi16(0x8000u16 as i16));
+            for (d, s) in dst.chunks_exact_mut(16).zip(src.chunks_exact(16)) {
+                // SAFETY: 32 readable, and writable, bytes each.
+                unsafe {
+                    let x = _mm256_loadu_si256(s.as_ptr().cast());
+                    let n = [x, _mm256_srli_epi16::<4>(x), _mm256_srli_epi16::<8>(x)];
+                    let mut y = _mm256_loadu_si256(d.as_ptr().cast());
+                    for k in 0..3 {
+                        let i = _mm256_or_si256(_mm256_and_si256(n[k], m), z);
+                        y = _mm256_xor_si256(y, _mm256_shuffle_epi8(low[k], i));
+                        y = _mm256_xor_si256(y, _mm256_slli_epi16::<8>(_mm256_shuffle_epi8(high[k], i)));
+                    }
+                    _mm256_storeu_si256(d.as_mut_ptr().cast(), y);
+                }
+            }
+            dst.len() / 16 * 16
+        }
+    }
     pub trait Word: Copy {
         fn axpy(dst: &mut [Self], t: &[[u16; 16]; 3], src: &[Self]);
     }
@@ -248,6 +296,12 @@ mod kernel {
                     at += 16;
                 }
             }
+            #[cfg(target_arch = "x86_64")]
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: the feature was just detected.
+                at = unsafe { x86::bytes(dst, &lo, &hi, src) };
+            }
+            // The tail, and machines with neither: table lookups in memory.
             for (d, &x) in dst[at..].iter_mut().zip(&src[at..]) {
                 *d ^= lo[x as usize & 15] ^ hi[x as usize >> 4]
             }
@@ -280,6 +334,11 @@ mod kernel {
                     vst2q_u8(d, y);
                     at += 16;
                 }
+            }
+            #[cfg(target_arch = "x86_64")]
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: the feature was just detected.
+                at = unsafe { x86::words(dst, t, src) };
             }
             for (d, &x) in dst[at..].iter_mut().zip(&src[at..]) {
                 let x = x as usize;

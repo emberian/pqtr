@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Apply each mutation of list.txt alone to a private copy of the crate and
-run the library tests. Usage: run.py WORKDIR [WORKERS] [NAME-PART].
+run the library tests. Usage: run.py WORKDIR [WORKERS] [NAME-REGEX].
 Prints one table row per mutation: the tests that fail, or SURVIVES."""
-import pathlib, queue, re, shutil, subprocess, sys, threading
+import os, pathlib, queue, re, shutil, subprocess, sys, threading
 
 crate = pathlib.Path(__file__).resolve().parent.parent
 work = pathlib.Path(sys.argv[1]).resolve()
@@ -18,7 +18,7 @@ for block in (crate / "mutations/list.txt").read_text().split("\n=== ")[1:]:
 for name, file, old, _ in muts:
     n = (crate / "src" / file).read_text().count(old)
     assert n == 1, f"{name}: {n} places in {file}"
-muts = [m for m in muts if part in m[0]]
+muts = [m for m in muts if re.search(part, m[0])]
 
 todo = queue.Queue()
 for m in enumerate(muts):
@@ -42,6 +42,7 @@ def worker(w):
         path.write_text(clean.replace(old, new))
         try:
             r = subprocess.run(["cargo", "test", "--lib", "--target-dir", str(home / "target")], cwd=home,
+                               env=dict(os.environ, SHUFFLE_THREADS="2"),
                                capture_output=True, text=True, timeout=900)
             failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", r.stdout, re.M)))
             if "error" in r.stderr and "Running" not in r.stderr:

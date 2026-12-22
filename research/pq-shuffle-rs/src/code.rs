@@ -101,8 +101,9 @@ pub fn gao<F: Gf>(xs: &[F::E], ys: &[F::E], k: usize) -> Option<Vec<F::E>> {
         F::axpy(&mut b[s..], c, &v);
         b = trim(b);
     }
-    let wrong = xs.iter().zip(ys).filter(|&(&x, &y)| eval(&f, x) != y).count();
-    (b.is_empty() && 2 * wrong <= m - k).then_some(f)
+    // At every point v(x) f(x) = v(x) y, so f misses y only at roots of v,
+    // and deg v <= (m - k)/2: no count of the wrong posts is needed.
+    b.is_empty().then_some(f)
 }
 
 /// What a batch of words decoded to.
@@ -239,6 +240,15 @@ mod tests {
         more[extra][0] = F::add(more[extra][0], F::one());
         let view: Vec<Option<&[F::E]>> = more.iter().map(|r| Some(&r[..])).collect();
         assert!(decode::<F>(&view, t + 1, 2 * t + 1, &[F::E::default()]).is_none());
+        // The decoder alone: t wrong of n are corrected, t + 1 are refused.
+        let xs: Vec<F::E> = (0..n).map(point::<F>).collect();
+        let mut y = words[0].clone();
+        for (i, y) in y.iter_mut().take(t).enumerate() {
+            *y = F::add(*y, F::el(1 + i % 7));
+        }
+        assert_eq!(gao::<F>(&xs, &y, t + 1).as_ref(), Some(&polys[0]));
+        y[t] = F::add(y[t], F::one());
+        assert_eq!(gao::<F>(&xs, &y, t + 1), None);
     }
 
     #[test]

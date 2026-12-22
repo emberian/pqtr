@@ -4,10 +4,10 @@ the replacement.
         if good.len() < agree {
 ---
         if good.len() < k + 1 {
-=== decoder: accept any quotient, however many posts disagree @ code.rs
-    (b.is_empty() && 2 * wrong <= m - k).then_some(f)
+=== decoder: accept a quotient that leaves a remainder @ code.rs
+    b.is_empty().then_some(f)
 ---
-    (b.is_empty() && wrong <= m).then_some(f)
+    Some(f)
 === readable: no path check @ net.rs
             .is_some_and(|(root, count)| path.verify(&root, count, leaf(session, round, from, item)))
 ---

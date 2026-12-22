@@ -143,6 +143,13 @@ mod tests {
                 seen.sort_unstable();
                 assert_eq!(seen, (0..64).collect::<Vec<_>>());
             }
+            // Every pass and every random layer draws its own permutation.
+            let distinct: std::collections::BTreeSet<&Matching> = all.iter().collect();
+            assert_eq!(distinct.len(), all.len());
+            if s.kind == Kind::UnprovedButterflyOnly {
+                let edges = |m: &Matching| -> std::collections::BTreeSet<(u32, u32)> { m.iter().map(|&(a, b)| (a.min(b), a.max(b))).collect() };
+                assert_ne!(edges(&all[0]), edges(&all[6]));
+            }
             // The first pass: the union of its six layers is one connected
             // 6-cube, so with every coin set position x goes to its opposite.
             let far = network(64, &all[..6], &[true; 192]);
