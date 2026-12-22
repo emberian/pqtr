@@ -15,7 +15,7 @@ decryption share, decryption context, shares "combine", publish a decryption sha
 
 | Was | Is |
 |---|---|
-| 1 The problem | 1 Setting and problem statement |
+| 1 The problem | 1 Introduction |
 | 2 Six rounds | 2 An attack on release with the precommit |
 | 3 What the six rounds force | 3 Two safe release rules |
 | 4 Why the two rules suffice | 4 Security of the two rules |
