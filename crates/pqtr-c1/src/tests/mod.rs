@@ -11,3 +11,4 @@ mod numeric;
 mod protocol;
 mod release_tests;
 mod support;
+mod unique_w;

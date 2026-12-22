@@ -35,7 +35,7 @@ use crate::gauss::{GaussianSampler, ShakeRng};
 use crate::msg::{Hasher, PAIR_KEY_CTX, Roster, Signable, Signed, ValidatorKeys, pair_key_digest};
 use crate::pack::{pack_bits, unpack_bits};
 use crate::par;
-use crate::params::{Setup, V3S_ROWS};
+use crate::params::Setup;
 use crate::shamir::ShamirCtx;
 use crate::v3s::{self, SessionId, SessionKind, V3sOpening, V3sProof, V3sSpec};
 use pqtr_core::{
@@ -57,7 +57,7 @@ pub struct DealingSpec {
 impl DealingSpec {
     fn block(setup: &Setup, dim: usize, sigma_deal: f64) -> V3sSpec {
         V3sSpec {
-            rows: V3S_ROWS,
+            rows: setup.v3s_rows(),
             dim,
             sigma_deal,
             degree: setup.degree(),

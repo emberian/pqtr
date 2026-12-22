@@ -336,6 +336,16 @@ impl Setup {
         }
     }
 
+    /// Projections per V3S proof ([`V3S_ROWS`]).
+    #[inline]
+    pub fn v3s_rows(&self) -> usize {
+        if self.mech.on(Mechanism::V3sRows384) {
+            V3S_ROWS
+        } else {
+            8
+        }
+    }
+
     /// Releases one master key is budgeted for (theorem.md C4).
     #[inline]
     pub fn release_budget(&self) -> u64 {
@@ -413,6 +423,9 @@ pub enum Mechanism {
     /// ω is sent when decision and pool are both present, whichever comes last (off: only at
     /// the moment of decision).
     LateOmega = 1 << 15,
+    /// A V3S proof has 384 projections (off: 8, so that a test can find by trial a challenge
+    /// under which shares that are not on one polynomial pass).
+    V3sRows384 = 1 << 16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
