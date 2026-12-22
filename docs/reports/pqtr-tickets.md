@@ -524,3 +524,409 @@ On `dev`, unsigned, not pushed:
 - `42b148e` pqtr-sched: the ticket mutation runner needs positive evidence
   for a survival
 - this report
+
+## Round 2, parallel lane (2026-12-21), items 4 to 6: bandwidth, unlinkable admission, proof sketch
+
+A second lane, in the same tree and at the same time as the lane that did
+items 1 to 3. Scope: new `src/rows.rs`, `src/mint.rs`, `tests/rows.rs`,
+`tests/anon.rs`, `examples/ticket_bandwidth.rs`,
+`research/mutate_admission.py`, and `docs/reports/pqtr-tickets-proof.md`.
+In shared files: `Access::sealed_len`, six helpers of `tickets.rs` and
+`Roster::build` made visible in the crate, two error values, two README
+sections. Tags as above.
+
+### P0 Summary
+
+- **Sender fetch: 165,500 B to 118,836 B** at n = 100, 4,096 tickets
+  [RAN]. A ticket row commits all members' key hashes of one ticket, so
+  the sender needs one path of 12 hashes in place of 100. What is left is
+  100 keys and 436 B. The cost: the row root is a registry record that the
+  registry derives, where a member's own root is one the member posts
+  (P1).
+- **Ciphertext: 112,205 B, unchanged for 67 of 100.** 1,088 of the 1,120
+  bytes per member are one ML-KEM ciphertext, and nothing in the remaining
+  32 can be shared without sharing encapsulation randomness, which L17 §1
+  rules out at q = 3329. A roster of fewer members is smaller and weaker:
+  93,165 B for 50 of 83, 75,245 B for 34 of 67 (P2).
+- **Key table: 4.85 MB per member and tag, unchanged.** What shrinks is
+  who must hold it: the registry needs 131,155 B of key hashes per member,
+  not the keys (P2).
+- **Unlinkable admission is built up to the network.** Keys are bought in
+  public, listed by a mint in an order that says nothing, and spent to
+  fund a reservation; cells have one length per class. The mint that the
+  exact test uses is a stub; a cascade of ML-KEM mixers is also there
+  (P3).
+- **The anonymity test is exact** at four keys and three accounts: under a
+  bijection of the pads, the whole public view is byte for byte the same
+  for all 24 ways of giving the keys to the buyers (P4).
+- **The proof sketch** is `docs/reports/pqtr-tickets-proof.md`. The
+  adaptive choice of the challenge ticket costs a sum over the tickets
+  (a factor of at most 4,096); the adaptive choice of the included set
+  costs nothing more; corruption of everyone after resolution is an
+  instance of `puncture_forward_secure`. It also finds that the Isabelle
+  secrecy game gives the adversary no seed hash, for plain tags too (P6).
+- **Tests.** 5 unit tests and 4 integration tests are new. 27 mutations
+  (P5).
+
+### P1 Ticket rows
+
+[READ `src/rows.rs`]
+
+**Mechanism.** For a ticketed tag and members m_0 < m_1 < …:
+- a *column* is one member's 2^bits key hashes with the tag's leaf path.
+  It is checked against the member's registry record with Keccak alone;
+- *row* j is a tree over the entries H(member ‖ H(key of that member for
+  ticket j)), and one tree holds the rows;
+- the *row record* is (tag, bits, members, rows root). `TicketRows::derive`
+  computes it from checked columns;
+- a *row opening* is the keys of some or all members for one ticket, one
+  multiproof inside the row and the row's path.
+  `Roster::ticketed_row` checks it and builds the roster.
+
+**Same ciphertext.** A roster from a row opening and a roster from the
+members' own paths give one policy digest: a ciphertext sealed by either
+opens under the other [RAN `a_row_gives_the_roster_that_the_members_paths_give`].
+A ciphertext does not say how its sender checked the keys.
+
+**The security cost, stated.**
+- A sender that checks each key against its member's tree trusts the
+  registry for the members' records. A sender that uses a row trusts the
+  registry also to carry the *derived* row record.
+- A wrong row record is worse than a wrong fetch answer: a record that
+  names a key of the attacker's for a member gives the attacker that
+  member's share in every ciphertext sealed by it
+  [RAN `a_record_that_is_not_derived_is_refuted`, first half].
+- The check is cheap and public. Deriving needs 131 kB per member and no
+  key. A record that is not the derived one is refuted by `RowFraud`: the
+  record's entry against the member's own key path, 1,142 B, Keccak only
+  [RAN, same test]. Every member can check its own column of the record.
+- The marked-key attack is refused in a row as it is on a path: a key of
+  the server's making, another member's key, another ticket's row, a
+  changed proof, a record with other members
+  [RAN `a_marked_key_in_a_row_is_refused`].
+
+I did not find a way to shorten the 100 paths without a second commitment
+that someone other than the member computes. Truncating the path hashes
+is not one: a member that can find collisions in its own key tree can show
+two keys for one ticket, which is the marked-key attack [INFERRED].
+
+### P2 Measurements: before and after
+
+[RAN `cargo run --release -p pqtr-sched --example ticket_bandwidth` on an
+x86-64 machine at a load average near 70; byte counts are lengths of
+encoded messages, times are upper bounds of unknown slack.]
+n = 100 members, 4,096 tickets, 32 B of plaintext.
+
+| Roster | Fetch before | Fetch after | Ciphertext | Colluders needed to open | Silent members tolerated |
+|---|---:|---:|---:|---|---|
+| 67 of 100 | 165,500 B | 118,836 B | 112,205 B | 67 | 33 |
+| 50 of the first 83 | 137,365 B | 99,002 B | 93,165 B | 50 | 33 |
+| 34 of the first 67 | 110,885 B | 80,058 B | 75,245 B | 34 | 33 |
+
+- "Before" is one `PublishedTicketKey` per roster member (1,655 B each;
+  the 83 and 67 rows are that figure times the roster size [INFERRED]).
+  "After" is one `RowOpening`.
+- The smaller rosters are a parameter, not a technique. Against 33 corrupt
+  members out of 100 all three rows keep secrecy and liveness. What the
+  smaller ones give up is the margin: 67 of 100 stays sealed against 66
+  colluders, 34 of 67 against 33 and no more. The roster must then be a
+  fixed public rule of the lane (the example takes the first m; a rule
+  that rotates with the ticket spreads the load), never the sender's
+  choice, which would mark the cell. It is not a sampled committee, but it
+  is a step towards one, and I would not take it without a reason.
+
+| Other quantities | |
+|---|---:|
+| checking 100 fetched keys, by paths / by a row | 1.60 ms / 1.58 ms |
+| column, per member | 131,155 B |
+| key table, per member | 4,849,664 B |
+| row record | 476 B |
+| deriving the record from 100 columns | 2.96 s |
+| row fraud proof | 1,142 B |
+
+**What did not shrink.**
+- *The ciphertext.* The envelope already has the shared structure: one
+  body, coefficients derived from K, and per member one KEM ciphertext
+  (1,088 B) and one masked share (32 B). The masked share could be saved
+  for a pure threshold by letting the KEM secrets define the polynomial
+  and publishing n − k + 1 values: 2.1 kB of 112 kB, and nothing for
+  formulas [INFERRED; not built]. Sharing the 960-byte first component
+  across members is the shared-randomness scheme that L17 §1 broke and
+  could not repair at q = 3329 [READ].
+- *The key table.* 2^bits independent ML-KEM-768 keys are 1,184 B each,
+  and 1,152 of those encode a vector that is pseudorandom modulo q, so
+  they do not compress [INFERRED]. One
+  matrix seed per member would save 32 B per key (2.7%) and leave FIPS 203
+  key generation; I did not build it. Deriving ticket keys from one base
+  key by a public offset would make one released key reveal the others.
+- *What can change instead is who holds what* [INFERRED]. The registry
+  holds columns: 13.1 MB for 100 members in place of 485 MB. Keys are
+  needed one row at a time, by the sender and the opener of that ticket.
+  With tickets issued lowest first, a member (or anyone it gave the table
+  to) need serve only the rows of reserved tickets. A member that
+  withholds a row after the reservation blocks that sender, so the first
+  rows should be published eagerly.
+
+**The strongest variant I found, not built** [INFERRED throughout].
+The reservation is already an interaction. If the claim carries a
+one-time ML-KEM key of the sender's, each member can answer it with its
+*symmetric* ticket key (a hash of the ticket's GGM leaf), encapsulated to
+that key. The sender then wraps each share under a 32-byte key:
+- cell ciphertext about 6.6 kB at n = 100 (a share and a share commitment
+  per member) in place of 112 kB;
+- no ticket key table and no 4,096 key generations per member and tag;
+  the member commits hashes;
+- the 112 kB do not vanish: they become the members' answers to the
+  reservation, sent to the holder and not carried in the block.
+Costs: members act once per reservation; the opener can no longer
+re-encrypt the wraps of members that did not release, so "every qualified
+set opens the same thing or fails the same way" weakens to "everyone who
+opens gets the same plaintext" unless shares are committed and the chain
+fixes the release set; the holder must still receive its answers without
+showing which ticket it holds. It is a different construction and needs
+its own analysis before any code.
+
+### P3 Unlinkable admission
+
+[READ `src/mint.rs`; L24 §5.2 to §5.5 for the design it follows]
+
+| Step | What is public | Built |
+|---|---|---|
+| Buy | account, class, epoch, one hidden value per key (`Purchase`) | yes; payment is the chain's |
+| Mint | per class and epoch one list of key commitments, ascending (`KeyList::mint`) | yes |
+| Spend | a listed key's one-time signature naming a tag and a second key, the cell's holder (`Spend`, 691 B) | yes |
+| Reserve | the lane's request charges the list through `Funding`; the key is spent when the charge succeeds | yes, on the other lane's `Resolver` |
+| Fetch | the keys of the ticket, checked against the row record | check yes, private fetch no |
+| Cell | reservation, one-time signature, ciphertext of the class's one length (`Class`) | yes |
+
+- **Two keys, one primitive.** A one-time key signs once. The listed key
+  signs the spend; the spend names the holder, a second one-time key, which
+  signs the cell. Both are the other lane's `OneTimeKey`. No tree of
+  one-time keys is needed.
+- **The list is sorted.** Its order is a function of the set, so a mint has
+  nothing to randomize and nothing to prove about a permutation. What a
+  mint must hide is which hidden value opened to which commitment.
+- **Refused actions cost nothing.** A spend is posted first and charged
+  when the chain records the reservation. A reservation for another holder
+  or tag is `Unfunded` and leaves the key unspent
+  [RAN `a_listed_key_pays_once_and_for_what_it_signed`].
+- **Uniform cells.** A class pads the payload to its length. Every
+  ciphertext of a class under one policy has one length, and one of
+  another length is not a cell of it: 112,433 B for the class of 256-byte
+  payloads at 67 of 100 [RAN `a_class_fixes_the_length_of_a_cell`].
+
+**The two mints.**
+- `PadMint` is a **stub**. One party holds a one-time pad per key and
+  knows every link. It stands for the mint of L24 §5.2, in which the
+  validators hold the pad in shared form and open the list jointly. It is
+  exact towards everyone but itself, which is what the test needs.
+- `Cascade` is a chain of mixers. A buyer wraps the commitment in one
+  ML-KEM layer per mixer; each mixer peels its layer from the whole batch,
+  drops what does not open or is repeated, sorts, and erases its key.
+  - With one mixer that follows the protocol and erases, no one else links
+    a listed key to its purchase [INFERRED: the layers are ML-KEM with a
+    key-committing one-time body; no proof written].
+  - A mixer that drops or replaces items is noticed by the buyers whose
+    keys are missing [RAN `a_mint_lists_each_key_once_and_in_order`]. The
+    complaint can be public at no cost to the buyer: the commitment and
+    the coins reproduce the hidden value, and the key was never used. The
+    list must then be discarded and bought again. That procedure is not
+    built.
+  - It is not robust: any mixer can stop it. A hidden value is 3,440 B
+    with three mixers; a list of 4,096 keys is minted in 0.9 s [RAN].
+- The interface for a real mint is the trait `Mint` (`hide`, `open`), with
+  the four properties it must state. Both mints implement it, and
+  `KeyList::mint` sorts whatever a mint returns.
+
+**How it fits the other lane's work** [RAN
+`a_listed_key_reserves_a_ticket_and_its_cell_is_uniform`]. `KeyList`
+implements `Funding`, and `Spend::reference` is the funding reference that
+the acknowledgers sign. The test buys three keys through a cascade, has
+the resolver charge the list for three reservations, admits two cells of
+equal length, and opens those two after `resolve_tickets`; the third
+stays sealed. A key that was never listed, a spent key and a spend used
+for another holder reserve nothing.
+
+**What stays linkable.**
+- *The network.* A spend, a request and a cell that reach the chain from
+  the buyer's address are linked by that address. Nothing here carries
+  them (L24 §5.3).
+- *The fetch.* Whoever serves a row learns that the asking address holds
+  that ticket. A row is one record of fixed size, which is the shape a
+  private fetch needs; the fetch itself is not built, and L24 sizes it as
+  heavy at 4,096 tickets.
+- *Counts and timing.* How many keys an account bought is public, and so
+  is every opened payload. The anonymity set of a spend is the unspent
+  keys of its class and epoch.
+- *The mint.* The stub knows everything. Against the cascade, every mixer
+  colluding links everything.
+- *The sender context.* It is in the header in digest form. A lane should
+  fix it; a context of the sender's choosing is a fingerprint.
+
+### P4 The anonymity test
+
+[RAN `mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer`]
+
+- **Setting.** Three accounts post four hidden keys (the first buys two).
+  Four orders each have a listed key, a holder key, a payload of its own
+  length and its own sealing randomness. Three members, four tickets.
+- **View.** Every public byte: the purchases, the key list, the four
+  spends, the funding references, and the four cells with their
+  reservations, signatures and ciphertexts.
+- **Statement.** For uniform pads the view has the same distribution for
+  all 24 assignments of the orders' keys to the purchase slots.
+- **Check.** For each assignment the map pad[s] → pad[s] ⊕ c[s] ⊕
+  c[owner(s)] is a bijection of the pad space (the test checks that it is
+  its own inverse), and under it the view equals the view of the identity
+  assignment byte for byte. All 24 are run.
+- **That it can fail.** With keys posted in the clear the 24 views are
+  pairwise different, while their cells are the same bytes: the purchases
+  are the only place where the buyer shows.
+- **What it does not say.** It is exact for the pad mint and for the code
+  that follows it. It says nothing of a mint that is not a one-time pad,
+  of the network, or of the fetch.
+
+### P5 Tests and mutations
+
+[RAN `cargo test --release -p pqtr-sched --lib --test tickets --test anon
+--test rows --test protocol --test extensions` on x86-64 Linux: 36 unit tests, 15 in `tickets`, 11 in `protocol`, 9 in `extensions`, 3 in `rows`,
+1 in `anon`; each count is the number of tests the target holds. `--doc`:
+2 pass. `cargo clippy -p pqtr-sched --all-targets`: no warning.]
+
+New tests:
+- `rows::tests::a_record_that_is_not_derived_is_refuted` (unit),
+  `a_row_gives_the_roster_that_the_members_paths_give`,
+  `a_marked_key_in_a_row_is_refused`,
+  `rows_are_derived_from_checked_columns_only`.
+- `mint::tests::` `a_cell_and_its_reservation_do_not_reveal_the_buyer`,
+  `a_class_fixes_the_length_of_a_cell`,
+  `a_listed_key_pays_once_and_for_what_it_signed`,
+  `a_mint_lists_each_key_once_and_in_order` (unit),
+  and `a_listed_key_reserves_a_ticket_and_its_cell_is_uniform`.
+
+**Mutations.** `research/mutate_admission.py` is a list for the runner of
+§3, with the unit tests, `tests/rows.rs` and `tests/anon.rs` as targets.
+Run in a synced copy of the tree with a build directory of its own.
+
+**Result** [RAN]. All 27 mutations are killed, each on the runner's
+positive evidence (three fresh test binaries ran and a named test failed).
+- The run was split over two machines because both were heavily loaded:
+  12 mutations on one, 14 on the other, and `mint-keeps-duplicates` on both.
+- The source was commit `5958741`, except for the last two runs
+  (`mint-keeps-duplicates`, `pad-identity`), which had `9e8804f`. That
+  commit changes one derivation line that no mutation touches.
+
+| Mutation | Removes | Killed by |
+|---|---|---|
+| `row-open-any-root` | a row opening is checked against the pinned record | `a_marked_key_in_a_row_is_refused`, `rows::tests::a_record_that_is_not_derived_is_refuted` |
+| `row-entry-unbound-member` | a row entry names its member | `a_marked_key_in_a_row_is_refused` |
+| `row-roster-any-member` | a row roster takes each key with the registry record of the row's member | `a_marked_key_in_a_row_is_refused` |
+| `row-roster-any-epoch` | a row roster takes registry records of the ticket's chain and epoch only | `a_marked_key_in_a_row_is_refused` |
+| `row-open-unvalidated-key` | a key from a row is validated as an ML-KEM key | `rows::tests::a_record_that_is_not_derived_is_refuted` |
+| `column-unchecked` | the registry derives rows from columns it checked against the members' records | `rows_are_derived_from_checked_columns_only` |
+| `column-any-order` | a row record's members are ascending and distinct | `rows_are_derived_from_checked_columns_only` |
+| `row-fraud-same-hash` | a row is refuted only by a key hash that differs from its entry | `rows::tests::a_record_that_is_not_derived_is_refuted` |
+| `row-fraud-any-member` | a row entry is refuted only by the key path of the member it names | `rows::tests::a_record_that_is_not_derived_is_refuted` |
+| `row-fraud-any-entry` | the refuted entry is in the record | `rows::tests::a_record_that_is_not_derived_is_refuted` |
+| `mint-unsorted` | the key list is in ascending order, not in the order of the purchases | `mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer`, `mint::tests::a_listed_key_pays_once_and_for_what_it_signed`, `mint::tests::a_mint_lists_each_key_once_and_in_order` |
+| `mint-keeps-duplicates` | a commitment that opens twice is one key | `mint::tests::a_mint_lists_each_key_once_and_in_order` |
+| `pad-identity` | a purchase posts its keys under a pad | `mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer`, `mint::tests::a_mint_lists_each_key_once_and_in_order` |
+| `pad-reusable` | a hidden value opens once | `mint::tests::a_mint_lists_each_key_once_and_in_order` |
+| `mixer-keeps-key` | a mixer erases its key after one batch | `mint::tests::a_mint_lists_each_key_once_and_in_order` |
+| `mixer-unsorted` | a mixer hands on its batch sorted | `mint::tests::a_mint_lists_each_key_once_and_in_order` |
+| `class-no-pad` | a cell's payload is padded to its class | `a_listed_key_reserves_a_ticket_and_its_cell_is_uniform`, `mint::tests::a_class_fixes_the_length_of_a_cell` |
+| `class-any-length` | a ciphertext of another length is not a cell of the class | `mint::tests::a_class_fixes_the_length_of_a_cell` |
+| `unpad-any-fill` | the fill of a padded payload is zero | `mint::tests::a_class_fixes_the_length_of_a_cell` |
+| `spend-any-holder` | a spend pays for the holder it names | `a_listed_key_reserves_a_ticket_and_its_cell_is_uniform`, `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+| `spend-any-tag` | a spend pays for the tag it names | `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+| `spend-twice` | a key with two posted spends pays for one | `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+| `post-spent-key` | a spent key posts no further spend | `a_listed_key_reserves_a_ticket_and_its_cell_is_uniform`, `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+| `post-unlisted` | a spend is signed by a key of the list | `a_listed_key_reserves_a_ticket_and_its_cell_is_uniform`, `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+| `post-any-list` | a spend names the list's class and epoch | `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+| `spend-digest-omits-holder` | the listed key signs the holder it pays for | `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+| `spend-digest-omits-tag` | the listed key signs the tag it pays for | `mint::tests::a_listed_key_pays_once_and_for_what_it_signed` |
+
+**How the properties map onto it.**
+- *A fetched key is checked against commitments:* `row-open-any-root`,
+  `row-entry-unbound-member`, `row-roster-any-member`,
+  `row-roster-any-epoch`, `row-open-unvalidated-key`.
+- *The row record is the derived one, or is refuted:* `column-unchecked`,
+  `column-any-order`, `row-fraud-same-hash`, `row-fraud-any-member`,
+  `row-fraud-any-entry`.
+- *The view does not reveal the buyer:* `mint-unsorted` and `pad-identity`
+  (both fail the exact test), `mint-keeps-duplicates`, `pad-reusable`,
+  `mixer-keeps-key`, `mixer-unsorted`.
+- *Uniform cells:* `class-no-pad`, `class-any-length`, `unpad-any-fill`.
+- *A listed key pays once, for what it signed:* the eight `spend-` and
+  `post-` mutations.
+
+**What the runs taught.**
+- *Three assertions were written for the list.* While writing the list I
+  found no test for a mixer's sorted output, for a duplicate that a mint
+  itself returns, or for another member's genuine key path used against a
+  row entry. `mixer-unsorted`, `mint-keeps-duplicates` and
+  `row-fraud-any-member` are killed by the assertions added then
+  [INFERRED that they would have survived: I did not run the list against
+  the earlier tests].
+- *A lock that times out returns success.* I chained an edit of `lib.rs`
+  on the lanes' file lock. The lock timed out, the chain went on, and the
+  edit landed while the other lane held the lock. It was additive and
+  nothing was lost. I check the lock's printed result since.
+- *A build directory must see one tree.* I checked the first commit's
+  exported tree in this lane's build directory. The next sync brought
+  source times older than the library built in between, cargo took the
+  library for fresh, and one test target failed to compile against it.
+  Touching the sources fixed it; a lane of its own for each tree avoids
+  it.
+
+### P6 The proof sketch
+
+`docs/reports/pqtr-tickets-proof.md`, written against theories `GGM`,
+`Secrecy_GGM` and `Secrecy_ROM`. Nothing in it is machine-checked.
+
+- **Game.** Static corruption of members; all ticket keys and seed-leaf
+  hashes public; the challenge ticket and the included set chosen after
+  that, the set also after the ciphertext; every honest release; then
+  every honest member's kept state.
+- **Result.** The advantage is at most the sum, over the tickets, of the
+  static advantage with that ticket fixed. No guess is sampled. With the
+  ticket fixed the adversary may be handed the cuts beside the path to it;
+  every cover that omits the ticket, every other seed and the kept state
+  are public functions of those cuts (two facts about covers, both
+  deterministic). So the adaptive included set costs nothing.
+- **After resolution.** For a fixed included set, the kept state, the
+  release and the seeds of all excluded tickets are jointly an instance of
+  `puncture_forward_secure`, with a shape whose cuts are the cover.
+- **A gap it finds in the existing theory.** The Isabelle secrecy game
+  shows the adversary public keys only. The code publishes a hash of every
+  unopened seed (`seed_hash`, and the seed leaves here). The repair is a
+  KEM whose public key carries the hash, one lemma, and a hiding
+  assumption that holds in the random-oracle model with a bound of
+  q / 2^256, because half of an ML-KEM seed never enters the public key.
+- **Not covered.** Corruption between the ciphertext and the resolution;
+  that the challenge ticket is in fact left out (the admission rule);
+  quantum queries.
+
+### P7 What is open
+
+- A robust mint with a threshold of honest parties, and the complaint
+  procedure for the cascade.
+- How spends, requests and cells travel, and a private fetch of one row.
+- The interactive variant of P2.
+- A rule that fixes the roster of a lane, if smaller rosters are wanted.
+- The formalization of P6; items 1 to 4 of its plan are small.
+- `Class` is checked by whoever calls `Class::check`. The resolver does
+  not know classes; a lane's founding record should name its class,
+  policy shape and context.
+
+### Commits of this section
+
+On `dev`, unsigned, not pushed:
+- `8c42050` pqtr-sched: ticket rows, one path for all members' keys of a
+  ticket
+- `7def9b0` docs: the selective-opening argument for ticketed lanes
+- `9848907` pqtr-sched: unlinkable admission keys and cells of one size
+- `5958741` pqtr-sched: bandwidth example and mutation list for rows and
+  admission
+- `9e8804f` pqtr-sched: a mint layer's coins depend on the commitment
+- this section
