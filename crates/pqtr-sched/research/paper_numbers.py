@@ -71,3 +71,10 @@ for n, t, f, L in ((128, 86, 42, 32), (512, 342, 170, 8)):
     honest, need = n - f, t - f
     p = sum(comb(honest, k) * (1 / L) ** k * (1 - 1 / L) ** (honest - k) for k in range(need, honest + 1))
     print(f"   n = {n}, t = {t}, f = {f}, L = {L}: at least {need} of {honest} positions, probability 2^{log2(p):.1f}; after 2^80 pairs 2^{log2(p) + 80:.1f}")
+
+print("\n5. The benchmark's medians in milliseconds (out/schedule-bench.out)")
+bench = (OUT / "schedule-bench.out").read_text()
+unit = {"ns": 1e-6, "µs": 1e-3, "us": 1e-3, "ms": 1.0, "s": 1000.0}
+for name, lo, mid, u in re.findall(r"^(\S+)\s*\n?\s*time:\s+\[([\d.]+) \S+ ([\d.]+) (\S+) [\d.]+ \S+\]", bench, re.M):
+    ms = float(mid) * unit[u]
+    print(f"   {name:<45} {ms:.2f} ms" if ms < 10 else f"   {name:<45} {ms:.1f} ms")

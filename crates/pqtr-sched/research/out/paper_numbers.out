@@ -23,3 +23,33 @@
 4. Two block hashes that select the same key at t - f honest members (hashed slot keys, L keys per slot)
    n = 128, t = 86, f = 42, L = 32: at least 44 of 86 positions, probability 2^-139.5; after 2^80 pairs 2^-59.5
    n = 512, t = 342, f = 170, L = 8: at least 172 of 342 positions, probability 2^-211.1; after 2^80 pairs 2^-131.1
+
+5. The benchmark's medians in milliseconds (out/schedule-bench.out)
+   messages/encrypt/16                           0.25 ms
+   messages/decrypt/16                           0.58 ms
+   messages/encrypt/32                           0.50 ms
+   messages/decrypt/32                           1.17 ms
+   messages/encrypt/100                          1.60 ms
+   messages/decrypt/100                          3.67 ms
+   messages/encrypt/128                          2.07 ms
+   messages/decrypt/128                          4.74 ms
+   messages/encrypt/2000                         52.9 ms
+   messages/decrypt/2000                         128.4 ms
+   messages/encrypt/2of3+67of100                 1.65 ms
+   messages/decrypt/2of3+67of100                 3.79 ms
+   epoch/commit/10000                            281.1 ms
+   epoch/verify/10000                            0.00 ms
+   epoch/commit/100000                           2815.3 ms
+   epoch/verify/100000                           0.01 ms
+   epoch/resolve                                 0.38 ms
+   extensions/encrypt_to/100                     1.62 ms
+   extensions/decrypt_as/100                     3.69 ms
+   extensions/seal_branches/3x100                4.81 ms
+   linear/seal/16x256                            0.46 ms
+   linear/release_sum/16x256/batch100            15.1 ms
+   linear/combine/16x256/batch100                35.0 ms
+   linear/combine_with_errors/16x256/batch100    34.9 ms
+   linear/seal/100x256                           8.93 ms
+   linear/release_sum/100x256/batch100           52.6 ms
+   linear/combine/100x256/batch100               221.1 ms
+   linear/combine_with_errors/100x256/batch100   219.1 ms

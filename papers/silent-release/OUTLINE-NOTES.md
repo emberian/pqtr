@@ -66,9 +66,9 @@ after the field-additive pad and the signature); private delivery, both time col
 0.9 to 5 and 0.3 ms; "2.3 ms without the check" is now "1.4 ms of the 3.7 are the encapsulations". One value was wrong
 by one: public encrypted shares are below 430 kB up to n = 383, not 384.
 
-**The attestation assumption, checked.** `specs/phase0/validator.md` of the Ethereum consensus specifications (fetched
+**The attestation assumption, checked.** The validator guide of the Ethereum consensus specifications (phase 0, fetched
 22 December 2026): "A validator is expected to create, sign, and broadcast an attestation during each epoch", at the
-slot of its one committee assignment (`get_committee_assignment`); the Gasper paper says the same ("asked to attest
+slot of its one committee assignment (the helper that returns a validator's committee, index and slot for an epoch); the Gasper paper says the same ("asked to attest
 exactly once per epoch", proof of Proposition 4.12, read in the library's copy). So the projection of 0.60 MB per
 slot, which needs every member to sign a vote in two consecutive slots, does not hold for Ethereum as specified. The
 paper now states it for a protocol in which every member votes in every slot, and gives 0.81 MB, the figure with two
@@ -858,7 +858,7 @@ Built under the sessions' own names on 22 December 07:27, from a copy whose theo
 `CR/isabelle/` and its `ROOT`; that tree is not committed. Parts still in work when this was written are marked
 "in work"; a dated addition below this section says how each ended.
 
-### Theorem names, by sentence of the rewrite (`rewrite/NOTES.md` section 3)
+### Theorem names, by sentence of the rewrite (`NOTES.md` section 3)
 
 | Piece | Theory: theorems | The paper may state | The paper must not state |
 |---|---|---|---|
