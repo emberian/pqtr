@@ -232,7 +232,7 @@ Reading a transaction early takes t colluding members; stopping the keys takes N
 **Where the cost lands.**
 - On the critical path. The PTC votes at 75% of the slot and attestations are due at 25% [READ gloas `validator.md`], so a sender has about half a slot to fetch N keys (249 kB at N = 128 with paths, `out/costs.txt` table 3), seal, and get about one blob's worth of bytes to the PTC. The post's key encapsulation takes the transaction off that path; here the threshold layer itself is the large object.
 - In the mempool, not on the chain. Encrypted transactions are gossip that every validator must hold until B[n+2]. What goes into B[n+2] is t covers (52 kB at N = 128: 86 covers of 608 B) and the decrypted transactions.
-- At the member: 2^bits key generations per slot, 84 s per period of 8,192 slots with 256 tickets per slot, and one 56-byte record [INFERRED from 40 µs per key generation, pqtr-tickets §4]. The key table is 2.5 GB per member per period if anyone materialises it; a member can regenerate one slot's table in about 10 ms instead.
+- At the member: 2^bits key generations per slot, 38 s per period of 8,192 slots with 256 tickets per slot, and one 56-byte record [INFERRED from 18.2 µs per ticket key with both trees, the measured 74.4 ms for 4,096 in `crates/pqtr-sched/research/out/ticket_sizes.out`; `scripts/costs.py` §4. Correction, 22 December 2026: an earlier text used 40 µs per key and gave 84 s and 10 ms]. The key table is 2.5 GB per member per period if anyone materialises it; a member can regenerate one slot's table in about 5 ms instead.
 - "The whole validator set" as committee is out of reach: at 10^6 members one encrypted transaction is 1.1 GB.
 
 **Constructions over the full committee that would shrink it.**

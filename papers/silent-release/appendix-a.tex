@@ -91,7 +91,8 @@ tree's terms for those paths.
 The two statements above in the game where a seed is a pair whose second component $z$ is uniform over a finite
 set $Z$, the encapsulation key is a function of the first component, every public key is shown with the value
 of a uniformly random function on its seed, and both stages query that function, at no more than $q_H$ points.
-With both stages terminating, $a$ atoms and $a'$ of them unopened, the bound gains
+With both stages terminating, $a$ the length of the model's list of atoms, which contains every
+atom at a leaf and may list each once, and $a'$ the number of distinct unopened atoms, the bound gains
 $2\,a'(a + q_H)/|Z|$. The IND-CPA advantages are against the KEM whose public key is the encapsulation key
 alone.
 \src{Leaf\_Hiding, Leaf\_Hiding\_GGM}{\isa{leaf\_secrecy}, \isa{leaf\_ggm\_secrecy}}
@@ -141,7 +142,8 @@ Statements~\ref{stm:adaptive} and~\ref{stm:adaptiveggm} in the game where a seed
 component $z$ is uniform over a finite set $Z$, the encapsulation key is a function of the first component,
 every public key is shown with the value of a uniformly random function on its seed, and both stages query that
 function beside the other two oracles, at no more than $q_H$ points. An opening returns the seeds of the atoms
-that it covers. With both stages terminating and $a$ atoms, the advantage is at most the bound of
+that it covers. With both stages terminating and $a$ the length of the list of atoms, as in the
+static case, the advantage is at most the bound of
 Statement~\ref{stm:adaptive} for the KEM whose public key is the encapsulation key alone, plus, for each atom
 that is not opened from the start and each challenge bit, $(a + q_H)/|Z|$ and one advantage against that atom's
 punctured view. With seeds from the trees the latter is the tree's terms for the atom's path. This is

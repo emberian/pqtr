@@ -1,9 +1,11 @@
 \section{Secondary material}\label{app:secondary}
 
 Each part says whether its content is proved, argued, measured or arithmetic. Sizes are lengths of encoded
-messages produced by the code and are exact. Times are of one thread on one x86 core (Zen~5) held at 4.0\,GHz, with
-no other work on that core: medians of ten or more samples in Tables~\ref{tab:a} and for summed release, single runs
-elsewhere. They exclude networks, consensus and any cost of putting data on a chain.
+messages produced by the code and are exact. Times of the library, in Appendices~\ref{app:sum}, \ref{app:tickets}
+and~\ref{app:eval}, are of one thread on one x86 core (Zen~5) held at 4.0\,GHz, with no other work on that core:
+medians of ten or more samples in Table~\ref{tab:a} and for summed release, single runs elsewhere. Times of the
+mempool prototype, in Appendix~\ref{app:mempool} and Table~\ref{tab:req}, are single runs for which no record of
+the machine's state was kept. They exclude networks, consensus and any cost of putting data on a chain.
 
 \subsection{Summed release}\label{app:sum}
 
@@ -101,7 +103,8 @@ the public check. The mode adds 1,088 bytes: 113,288 bytes at $n = 100$. The rec
 decapsulates whatever is sent to it, and Statement~\ref{stm:recipient} is for that attack, with the adversary
 choosing $K$, which covers a party that holds every member's seed. For $k$ ciphertexts to one recipient key the
 bound is $k$ times that of one (Statement~\ref{stm:recipientmulti}). A recipient that holds no satisfying set
-of releases is covered on paper only. Nothing is claimed about hiding who the recipient is.
+of releases is not covered by Statement~\ref{stm:recipient}, and no argument that its key then adds nothing is
+written out. Nothing is claimed about hiding who the recipient is.
 
 \para{Encryption per outcome.} A sender encrypts one payload per outcome of an instance. Each payload is framed
 with a flag and a length and padded to the longest, and a missing outcome is a dummy of the same length. After
@@ -208,16 +211,17 @@ arrives from, the party that serves a row, and the number of keys that an accoun
 
 \subsection{The mempool}\label{app:mempool}
 
-\para{Member cost} (arithmetic from the measured key-generation time). One key per ticket per slot is about 84
-seconds of one core for a period of 8,192 slots with 256 tickets each. The full key table would be 2.5\,GB per
-member per period; a member can regenerate one slot's table in about 10\,ms and need not store it.
+\para{Member cost} (arithmetic from the measured time to commit one ticketed tag, 74\,ms for 4,096 keys with both
+trees). One key per ticket per slot is about 38 seconds of one core for a period of 8,192 slots with 256 tickets
+each. The full key table would be 2.5\,GB per member per period; a member can regenerate one slot's table in about
+5\,ms and need not store it.
 
 \para{Countermeasures against two blocks in one slot} (built and tested, unless said otherwise; none has a
-proof). A counting argument suggests that a scheme from committed keys cannot have all of: keys fixed before the
-block exists; no message from a member between the block and the encryption; a release that does not depend on
-the ciphertext; and a release for one block that decrypts nothing encrypted for another block of the same slot.
-With finitely many keys two block hashes must share a key, and the proposer chooses both. The argument is
-wrong: two block hashes that share one member's key expose one share, and decryption needs $t$.
+proof). One might expect that a scheme from committed keys cannot have all of: keys fixed before the block exists; no
+message from a member between the block and the encryption; a release that does not depend on the ciphertext;
+and a release for one block that decrypts nothing encrypted for another block of the same slot, since with
+finitely many keys two block hashes must share a key, and the proposer chooses both. That does not follow: two
+block hashes that share one member's key expose one share, and decryption needs $t$.
 \begin{itemize}
 \item \emph{Hashed slot keys} (not built; arithmetic). Each member commits to $L$ keys per slot and uses, for a
   block with hash $\mathit{id}$, the key at index $H(i \cat s \cat \mathit{id}) \bmod L$. A release for the
@@ -228,8 +232,8 @@ wrong: two block hashes that share one member's key expose one share, and decryp
   computationally. The cost is $L$ key generations and $L$ times the tables, and the release decrypts every
   ciphertext addressed to the block, so unseen tickets are no longer confidential unless leaves are nested per
   ticket.
-\item \emph{A refusal rule.} A member that holds two signed headers for a slot refuses the slot permanently and
-  erases its instance. It is effective if $n - t + 1$ members learn of both blocks before they release: with
+\item \emph{A refusal rule.} A member that holds two signed headers for a slot refuses the slot permanently and,
+  unlike after an ordinary refusal, erases its instance at once. It is effective if $n - t + 1$ members learn of both blocks before they release: with
   seven members at threshold five, three informed members keep the ticket of the other block confidential and
   two do not.
 \item \emph{Keys per ticket, fetched when the ticket is made.} A member derives a key from the ticket's hash and
@@ -312,6 +316,6 @@ $3 + 100$ & & 115,601 & 1.65 & 3.79 \\
 Table~\ref{tab:a} gives ciphertext sizes and times. Decryption costs about twice encryption because it
 regenerates the keys of the releasing members and re-encapsulates every encrypted share. Times exclude key
 retrieval, the checks of key paths and the creation of releases. A release is 594 bytes in a key schedule of
-10,000 tags and 690 in one of 100,000, and verifying one took 5 to 6 microseconds. Committing to 10,000 tags
+10,000 tags and 690 in one of 100,000, and verifying one took 4.7 and 5.5 microseconds. Committing to 10,000 tags
 took 281\,ms, almost all of it key generation, and 100,000 took 2.8 seconds. Processing the decision of an
 instance took 0.4\,ms. After the decisions of 1,000 instances a member's state was 192 nodes, about 12.9\kB.

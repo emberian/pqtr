@@ -207,6 +207,16 @@ refuses a repeated key among roster members, but a formula may put one member at
 is N times the largest number of leaves one key holds, not N.) We know no way
 around the factor N; it is the usual cost of many keys with corruption.
 
+The answer of `Der` holds coefficients per gate and coins per leaf, so its form depends on the
+shape of the policy, and `Secrecy_Adaptive_Hash_Policy` restricts its family to one shape for
+that reason. For a policy of any shape the point (K', h') already separates them: h is the digest
+of the header, the header contains D(policy), and the policy encoding contains the formula
+(`crates/pqtr-sched/README.md`, "Policy = ... || formula"). Two policies of different shapes
+therefore query different points unless the header map collides, and `Der` can be read as one
+random oracle whose answer at (K', h') is parsed by the shape that h commits to. The bound gains
+the collision advantage of the header map. `Tickets_Policy` makes the shape part of the oracle
+point for the same reason (22 December 2026).
+
 ### 5.4 Many ciphertexts
 
 * *Other ciphertexts with known plaintexts*, by any sender, to the same keys: the adversary can

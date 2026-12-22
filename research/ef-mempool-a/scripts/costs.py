@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Arithmetic on sizes for REPORT.md section 3. No measurement here: the
 formulas are those of the pqtr-sched wire contract, checked against the
-sizes that examples/sizes.rs measures (out/sizes.txt).
+sizes that examples/sizes.rs measures (out/sizes.txt). The one time used,
+KEYGEN_S, is taken from a saved measurement of pqtr-sched.
 
 Run: python3 -I scripts/costs.py > out/costs.txt
 """
@@ -11,6 +12,9 @@ HEADER = 127 + 46      # one ticket-named roster
 KEY = 32               # the post's key encapsulation: the threshold layer carries a key
 BLOB = 131072
 SLOT_S = 12
+# Time per ticket key, from crates/pqtr-sched/research/out/ticket_sizes.out:
+# "commit one ticketed tag: 74.4 ms per member (4096 key generations, two trees)".
+KEYGEN_S = 74.4e-3 / 4096
 
 
 def etx(n, wrap=WRAP):
@@ -69,11 +73,11 @@ for n in (128, 256, 512):
 
 print()
 print("4. What a member computes and publishes alone, per period of 8,192 slots")
-print("| tickets per slot | ML-KEM key generations | at 40 us each | registry record | key table if materialised |")
-print("|---:|---:|---:|---:|---:|")
+print(f"| tickets per slot | ML-KEM key generations | at {KEYGEN_S * 1e6:.1f} us each (both trees) | one slot's table | registry record | key table if materialised |")
+print("|---:|---:|---:|---:|---:|---:|")
 for bits in (6, 8, 10):
     gens = 8192 * 2 ** bits
-    print(f"| {2 ** bits} | {gens:,} | {gens * 40e-6:,.0f} s | 56 B | {gens * 1184 / 1e9:,.2f} GB |")
+    print(f"| {2 ** bits} | {gens:,} | {gens * KEYGEN_S:,.0f} s | {2 ** bits * KEYGEN_S * 1e3:.1f} ms | 56 B | {gens * 1184 / 1e9:,.2f} GB |")
 
 # ---------------------------------------------------------------------------
 # Private key delivery, public symmetric wraps (src/private.rs). The formulas

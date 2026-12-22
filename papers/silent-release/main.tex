@@ -56,18 +56,18 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-Threshold encryption to a committee normally begins with a distributed key generation, which fixes the committee and
-its access structure in advance. We study a construction with no joint setup. Each member independently derives one
-ML-KEM-768 key pair per named future event from a 32-byte master secret and publishes a Merkle commitment to this
-key schedule. A sender chooses a monotone formula of threshold gates over members and events,
-secret-shares a message key along it, and encapsulates one share to
-each selected public key. To release the key of an event, a member publishes a 64-byte seed that anyone can verify against the
-commitment. We prove in Isabelle/CryptHOL that all parties
-who decrypt a ciphertext obtain the same result, also for a maliciously formed one, and that the scheme is
-confidential in the random-oracle model under the IND-CPA security of the KEM, including, for a single challenge
-ciphertext, when members are corrupted adaptively after the ciphertext is published. An extension with one key per
-reserved ticket keeps transactions that a block omits confidential. As an encrypted mempool for Ethereum, the scheme
-meets every requirement stated by Herold except bandwidth: a ciphertext grows by 1,120 bytes per committee member.\par}
+Threshold encryption to a committee normally begins with a distributed key generation that fixes the committee and
+its access structure. We study a construction with no joint setup. Each member independently derives one ML-KEM-768
+key pair per named future event from a 32-byte master secret and publishes a Merkle commitment to these keys. A
+sender chooses a monotone formula of threshold gates over members and events, secret-shares a message key along it,
+and encapsulates one share to each selected key. To release an event's key, a member publishes a 64-byte seed,
+publicly verifiable against the commitment. We prove in Isabelle/CryptHOL that all decryptors of a ciphertext, even
+a maliciously formed one, obtain the same result, and that the scheme is confidential in the random-oracle model
+under the IND-CPA security of the KEM, also under adaptive corruption after publication of one challenge ciphertext,
+for a policy fixed before key generation or chosen from a fixed family. With one key per reserved ticket,
+transactions that a block omits stay confidential. As an encrypted mempool for Ethereum, the scheme meets every
+requirement stated by Herold except bandwidth: a ciphertext grows by 1,120 bytes per committee member. The mempool
+flow has no security proof.\par}
 \vspace{2.5ex}
 }]
 
@@ -79,7 +79,7 @@ have never exchanged a message, and none of them knows that Alice exists. Each o
 commitment some weeks ago. Alice fetches seven public keys, checks each against its member's commitment, and
 encrypts the bid. When the auction closes, each party publishes a 64-byte seed with a short Merkle path. Anyone
 who holds two guardian seeds and three validator seeds can decrypt the bid. Nobody ran a key-generation
-protocol, and no party ever saw Alice's ciphertext.
+protocol, and no member ever saw Alice's ciphertext.
 
 We require five properties of such a scheme.
 \begin{itemize}
@@ -89,7 +89,7 @@ We require five properties of such a scheme.
   event, and may span committees that do not know of each other.
 \item \emph{Short, publicly verifiable release.} One message of fixed size per member and event serves every
   ciphertext encrypted to that event, and anyone can verify it.
-\item \emph{Accountability.} A release that does not decrypt what was encrypted to it is evidence against its
+\item \emph{Accountability.} A release that does not yield the committed key is evidence against its
   member.
 \item \emph{Secrecy.} Members and releases that do not satisfy the policy reveal nothing, also when the
   adversary chooses whom to corrupt after it has seen the ciphertext. A message encrypted to an event that did
@@ -115,8 +115,8 @@ result once, with its assumptions and what it does not cover.
 \section{The construction}\label{sec:scheme}
 
 \para{Members, events, policies.} A \emph{member} $i$ is a party with an identifier in some registry, such as a
-validator set or a list of guardians. A \emph{tag} $T$ identifies an event in 41 bytes: the kind of evidence
-that determines whether it occurred (the chain's own consensus, a clock, a light client, signed packets, a
+validator set or a list of guardians. A \emph{tag} $T$ identifies an event in 41 bytes: a constant label of
+12 bytes, and the kind of evidence that determines whether it occurred (the chain's own consensus, a clock, a light client, signed packets, a
 notary), a chain, an epoch, an instance and an outcome. An \emph{instance} is the set of tags that differ only
 in the outcome, and at most one of them occurs. Two tags of one instance \emph{conflict}. An \emph{atom} is a
 pair $(i, T)$. A sender chooses \emph{committees}, each a list of members with one tag, and a formula of
@@ -209,7 +209,8 @@ along the path, with $d + 2$ calls of $H$ and no ML-KEM operation.
 \end{enumerate}
 
 \para{Decisions and puncturing.} A \emph{decision source} stands for the chain. For each instance it accepts at
-most one outcome, only on evidence of the instance's kind, and it accepts failure at a deadline. A
+most one outcome, only on evidence of the instance's kind, and at a deadline it accepts, for an instance with no
+accepted outcome, the outcome that the instance failed. A
 \emph{decision} for an instance exists once the block that accepted its outcome is committed locally. Given a
 decision, a member releases the seed of the accepted outcome and \emph{punctures} the instance. Its state is a
 set of disjoint subtree roots. Puncturing replaces the root that covers the instance by the siblings along the
@@ -249,8 +250,9 @@ kinds of evidence are accepted against a member.
 The first two are checked with $H$ alone and the third with one key generation. Consider a release that
 verifies against the commitment. If it is at the index of the published key it has that key's hash, and its
 seed then either regenerates the key, so that it decrypts the shares encrypted under that key, or is a fraud
-proof. If it is at another index it is one half of a duplicate leaf. So a verified release decrypts its
-encrypted shares or is evidence against its member. Conversely, evidence against an honest member requires a
+proof. If it is at another index it is one half of a duplicate leaf. So a verified release yields the
+committed key, and decrypts the shares encrypted under it, or is evidence against its member. This direction is the
+argument just given and is not among the formal results. Conversely, evidence against an honest member requires a
 hash collision, or is an equivocation made of seeds that the member really released
 (Result~\ref{res:evidence}). The release rule excludes the latter, since under it an honest member releases one
 outcome per instance.
@@ -314,7 +316,7 @@ opened, the adversary learns the seed, can decapsulate $c_l$ and may query the p
 the second part of the encrypted share minus the share that it now chooses. For a leaf whose atom is never
 opened, querying the pad requires computing $\mathit{ss}_l$ from $ek_l$ and $c_l$, which IND-CPA security
 excludes. An encrypted share is thus non-committing in the random-oracle model, the property from which
-security under receiver opening is obtained in general~\cite{hazay2015selective}. The proof requires no more
+security under receiver opening is obtained in general~\cite{hazay2015selective,yang2020possibility}. The proof requires no more
 than IND-CPA security of the KEM: no party decapsulates on request, and the reduction plays the sender and
 knows every KEM secret but the one at its own leaf.
 
@@ -327,21 +329,24 @@ until that point is queried, and querying it requires knowing $K$, which the ope
 
 \para{Corruption of tree nodes.} Corrupting a member returns the tree nodes that it holds, and every seed below
 a node can be derived from it. In the game the adversary asks for any seed, or for any single node of any
-honest member's tree, and is refused only when the atoms that it could then derive, with those already opened,
-would satisfy the formula. A corruption is one such query per node that the member holds, so an atom whose path
+honest member's tree, and is refused only when the atoms that the node covers, with those already opened, would
+satisfy the formula. A node covers the atoms below it, whose seeds it derives, and in the model also every atom
+above it. No state of a member holds a node below the node of a key, so a corruption is never refused on account
+of an atom above a node. A corruption is one such query per node that the member holds, so an atom whose path
 the member erased earlier is not opened by corrupting it. Each reduction is for one leaf, hence for one fixed
 position in one tree, and needs that tree without one seed. That is Result~\ref{res:tree} at a fixed position,
 so the loss that a puncture point chosen by the adversary would bring~\cite{fuchsbauer2014adaptive} does not
 arise.
 
 This gives Result~\ref{res:late}. Let $O_0$ be the set of atoms opened from the start, and $q_P$ and $q_D$
-the numbers of queries to the pad oracle and to the oracle on $(K, h)$. Apart from the terms for the published
+the numbers of queries to the pad oracle and to the oracle on $(K, h)$. The bound takes KEM secrets and message keys to be
+uniform among $2^{256}$ values. Apart from the terms for the published
 seed hashes, which are given below, the advantage is at most
 \begin{equation}\label{eq:late}
   \sum_{b}\,\sum_{l \notin O_0} \Bigl(\Adv^{\mathrm{cpa}}_{l,b} + \Adv^{\mathrm{tree}}_{l,b}
    + \frac{q_P}{2^{256}}\Bigr) + \frac{2 q_D}{2^{256}} + \Adv^{\mathrm{body}} ,
 \end{equation}
-where $b$ ranges over the two challenge bits and $l$ over the leaves whose atom is outside $O_0$. The loss is
+where $b$ ranges over the two values of the challenge bit and $l$ over the leaves whose atom is outside $O_0$. The loss is
 linear in the number of leaves, and no computational term is multiplied by a number of queries. For Alice's
 ciphertext, with nothing opened at the start, that is fourteen IND-CPA advantages.
 
@@ -353,7 +358,8 @@ halves. The encapsulation key is a function of the first. The second half, $z$, 
 key, where it serves only to compute the value that decapsulation returns on a malformed
 ciphertext~\cite{nist2024fips203}. So while nobody decapsulates under a key, $z$ is uniform and hidden, and a
 random oracle evaluated on the seed reveals nothing until it is queried at a point that contains $z$. With $a$
-keys in the policy, $a'$ of them unopened, and $q_H$ queries to the seed hash, the static theorem gains the term
+atoms in the policy, each counted once however many leaves hold it, $a'$ of them unopened, and $q_H$ queries to
+the seed hash, the static theorem gains the term
 $2 a' (a + q_H)/2^{256}$ and no lattice assumption (Result~\ref{res:static}). Result~\ref{res:late} treats the
 seed hash in the same way, as a random oracle that the adversary queries before and after the ciphertext: for
 each atom outside $O_0$ the bound~\eqref{eq:late} gains $2(a + q_H)/2^{256}$ and, for each challenge bit, the
@@ -404,8 +410,8 @@ tree over key hashes, verifying a cover of 1,024 tickets would cost 1,024 key ge
 A release is 91 bytes, plus 37 per cover node and 32 per proof hash and per level of the key schedule. A prefix
 of 1,024 tickets is one node, 192 bytes. The same number of tickets scattered at random is about 892 nodes and
 82\kB{} per member. Tickets are therefore issued lowest first, so that a block that takes what was reserved
-releases a prefix, and each omitted order adds about 0.7\kB{} to every member's release
-(Appendix~\ref{app:tickets}).
+releases a prefix. The first omitted order adds about 0.7\kB{} to every member's release, and further
+ones about 0.2 to 0.3\kB{} each (Appendix~\ref{app:tickets}).
 
 \para{Exclusive reservation of a ticket.} The keys of a listed ticket are released to everyone. If two parties
 could claim one ticket, the second would have it listed with a ciphertext of its own and decrypt the first
@@ -420,8 +426,9 @@ height.
   ticket. The chain accepts one submission per ticket.
 \end{enumerate}
 The decided list is the set of tickets of the accepted outcome that have a submission. The charge precedes the
-acknowledgment: if a signature cost nothing, a request would reserve a ticket in an honest acknowledger's view,
-and anyone could block an instance without paying. Two grant certificates that give one ticket to two holders
+acknowledgment. A request reserves a ticket in an honest acknowledger's view, so if requests cost nothing, anyone
+could reserve every ticket of an instance for holders that never submit, and so block the instance without
+paying. Two grant certificates that give one ticket to two holders
 each carry a quorum, the quorums intersect, and one grant of each identifies the acknowledgers that signed
 both. The one-time signature is hash-based, 608 bytes, and a submission adds 686 bytes to its
 ciphertext~\cite{hulsing2022sphincsc}.
@@ -449,12 +456,12 @@ Post-quantum & yes, in its primitives & ML-KEM-768, SHAKE256 and Keccak-256, wit
   queries to the random oracles. \\
 Silent setup, so that the committee can rotate & yes, among members & One 56-byte commitment per member per period,
   computed alone. Members or mirrors must still serve keys to senders: $n$ keys per ticket, 249\kB{} with paths
-  at $n = 128$, between the block and the deadline. \\
+  at $n = 128$ and 256 tickets per slot, between the block and the deadline. \\
 Each member computes its part alone & yes & A cover, from the member's state and the chain. With private
   delivery, the keys it was sent, after one message from each sender. \\
 Public combination & yes & Counting releases is hashing only. Decrypting one ticket is $t$ key generations and $n$
   encapsulations, 5\,ms at $n = 128$; with private delivery about $2n$ hash calls and one interpolation,
-  0.3\,ms. \\
+  0.4\,ms, and 0.3\,ms to check the result against the public ciphertext. \\
 Threshold a parameter & yes & Any $1 \le t \le n$, exact, with no gap between secrecy and reconstruction. \\
 Bandwidth & \textbf{no} with public encrypted shares & 1,120 bytes per member per transaction on the critical path:
   143.6\kB{} at $n = 128$, 286.9\kB{} at 256. With private delivery 32 bytes per member in public and 2.1\kB{}
@@ -468,7 +475,7 @@ No batch decryption needed & yes & One cover per member decrypts the slot's seen
 \para{Evidence.} An opening of one ticket's seed with its Merkle path is 535 bytes. It is evidence against its
 member if the ticket is outside the decided list or belongs to an outcome that was not decided. Two different
 covers from one member for one tag are not evidence and cannot be: anyone who holds an honest release can
-compute a smaller cover from it.
+compute from it a different cover, of the same tickets or of fewer.
 
 As before, the statements of this section concern members that erased. In the test every member processes the
 decision of an instance with one reserved ticket omitted, and every exported state is then given to the
@@ -502,9 +509,11 @@ block of slot $s$ is ticket $j$ of that instance. The block's own list assigns t
 signs a grant certificate. The sender fetches the $n$ keys for $(s, j)$, checks them, and encrypts a 32-byte
 key to $t$ of $n$ under the context $H(\text{hash of } B_0 \cat j \cat \text{ticket})$. The transaction itself
 is sent beforehand, encrypted under that key, as the post proposes. The bitfield is the instance's outcome. A
-member releases the cover of the set bits once it holds $B_1$ as confirmed, and erases the instance, or it
-signs a refusal and keeps the instance. $B_2$ contains $t$ releases that are exactly the cover of the bitfield,
-or more than $n - t$ refusals.
+member releases the cover of the set bits once it holds $B_1$ as confirmed, and erases the instance. Otherwise
+it signs a refusal and keeps the instance, so that the key can follow in a later block. $B_2$ contains $t$
+releases that are exactly the cover of the bitfield, or more than $n - t$ refusals. A member erases an instance
+that it has not released when the payload of $B_0$ is rejected, when a chain with no block in slot $s$ is
+finalized, or when a run of slots without a key voids the pending tickets.
 
 A prototype runs this flow on a model chain with seven members at threshold five, without fork choice, gossip
 or gas. Three points required additions. A submission does not identify a block, so the context in the header
@@ -515,17 +524,16 @@ encrypted transactions.
 
 \para{Requirements.} Table~\ref{tab:req} lists them. All are met but one. Two properties go beyond what the
 post's scheme would give. A ticket whose bit is not set remains confidential, where one identity key decrypts
-every ciphertext under the block hash. And a ticket whose block was voided, refused or orphaned cannot be
-decrypted later by any number of corrupted members that erased, where a share of an identity-based master key
-decrypts for every identity for as long as it exists.
+every ciphertext under the block hash. And once the members have erased the instance, a ticket whose block was
+voided or orphaned cannot be decrypted by any number of corrupted members, where a share of an identity-based
+master key decrypts for every identity for as long as it exists.
 
 \para{Bandwidth.} The one requirement that is not met is the cost identified in Section~\ref{sec:why}: 1,120
-bytes per member in every encrypted transaction, 143.6\kB{} at 128 members and 286.9\kB{} at 256. A ciphertext
-that does not grow with the committee is not smaller at these sizes. Hall-Andersen, Simkin and Wagner share to
+bytes per member in every encrypted transaction, 143.6\kB{} at 128 members and 286.9\kB{} at 256. Hall-Andersen, Simkin and Wagner share to
 a sampled committee, and their post-quantum instantiation, by the sizes they report, adds about 430\kB{} to a ciphertext for any
 committee, at up to a third of the members corrupted~\cite{hallandersen2025silent}. It is the one post-quantum
 scheme with silent setup, a ciphertext independent of the committee and concrete sizes that we know of. Public
-encrypted shares are below it up to $n = 383$ and above it for every larger committee. The two are not the same
+encrypted shares are smaller up to about $n = 384$ and larger beyond. The two are not the same
 object: theirs has a soft threshold, a second assumption and a release per ciphertext
 (Section~\ref{sec:related}). A lattice threshold identity-based scheme of ours has, as its paper reports, a ciphertext of 74.4\kB{}
 for any committee, which public encrypted shares exceed from 67 members on, and needs an interactive key
@@ -593,7 +601,7 @@ specification holds under synchrony and at most 25\% Byzantine stake, and its te
 ``confirmed blocks can be reorged without any adversarial behavior and without
 slashing''~\cite{ethereum2026specs}. The post acknowledges this and accepts the failure cases. The construction
 does not change the risk: without synchrony every honest member can release for a block that is later
-reorganized, and no threshold helps. It does mean that evidence is only as final as the release. The evidence
+reorganized, and no threshold helps. The evidence
 that a member released a ticket outside the final bitfield also incriminates an honest member that released on
 a confirmed block which was later reorganized. Evidence is fit for slashing only if release waits for finality.
 
@@ -601,7 +609,8 @@ a confirmed block which was later reorganized. Evidence is fit for slashing only
 
 Table~\ref{tab:status} gives the status of each result. Machine-checked means a theorem of an Isabelle/HOL
 development with CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol}, in which every reduction is an
-explicit definition. Appendix~\ref{app:statements} gives each statement in full, with those that the appendices use, and names its
+explicit definition. The development is checked with Isabelle2026 and the Archive of Formal Proofs of 20 December
+2026, and the companion archive contains the record of a build of all its sessions. Appendix~\ref{app:statements} gives each statement in full, with those that the appendices use, and names its
 theory. The
 model is as follows. A formula is a tree of atoms and threshold gates. Shares are vectors over any finite field
 with enough distinct nonzero points. The KEM is abstract: key generation from a seed, encapsulation with given
@@ -649,7 +658,7 @@ a seed held by one decryptor does not decapsulate the encapsulation made to its 
 the key $K$ that the other decryptor reconstructed. In the game the adversary outputs a ciphertext and two
 decryptors, each with a policy whose keys it chose, a context and a list of releases. It wins if both hold
 enough admitted releases, both accept the header, and their results differ. It wins with probability at most
-that of a collision in the header map plus that of exhibiting a failing leaf.
+that of a collision in the map from policy and context to header plus that of exhibiting a failing leaf.
 \rpart{Assumes.} A well-formed formula. The adversary is the sender and every member.
 \rpart{Does not cover.} A bound on the second term. It is a search for a failing ciphertext against a key pair
 that the adversary generated, so what matters is the worst case over such key pairs and not the $2^{-164.8}$ of
@@ -663,7 +672,7 @@ real seeds for two conflicting tags. In the game the adversary sees every key an
 chooses a set of tags without a conflict, receives their seeds and outputs evidence. It wins with probability
 at most the advantage of a collision finder plus, for each tag, that of finding a fresh seed $\sigma$ from
 $(H(\sigma), ek)$.
-\rpart{Assumes.} The Merkle tree of the implementation. That the released tags are without a conflict is the
+\rpart{Assumes.} The Merkle tree of the implementation, with domain-separated inputs. That the released tags are without a conflict is the
 release rule. With seeds from the tree, the terms of Result~\ref{res:tree} are added.
 \rpart{Does not cover.} More than one round of releases chosen by the adversary. The evidence of
 Section~\ref{sec:tickets} and of the appendices. When a release was made.
@@ -686,7 +695,8 @@ satisfy the formula. The first stage of the adversary receives every honest key 
 seeds of the opened atoms, and every node of each honest member's tree beside the paths to the policy's atoms.
 It outputs its own keys, a context and two messages. The second stage receives the ciphertext of one of them and
 guesses which. Both stages query the oracle on $(K, h)$, at no more than $q_D$ points, and the seed hash, at no
-more than $q_H$ points. With $a$ keys in the policy, $a'$ of them unopened, the advantage is at most
+more than $q_H$ points. With $a$ atoms in the policy, each counted once, and $a'$ of them unopened, the advantage is at
+most
 \begin{multline*}
  \sum_{l}\,\sum_{b}\,\sum_{D} \bigl(\Adv^{\mathrm{cpa}}_{l,b,D} + \Adv^{\mathrm{mask}}_{l,b,D}\bigr)
    + \Adv^{\mathrm{body}} + \frac{2 q_D}{2^{256}} \\
@@ -711,8 +721,8 @@ with the hash of its seed and the seeds of $O_0$, and outputs a context, its own
 second stage receives the ciphertext. Both stages query the pad oracle, the oracle on $(K, h)$ and the seed
 hash, the last at no more than $q_H$ points. The second stage also has an opening oracle, which returns the
 seed of any atom or any single node of any honest member's tree, unless the atoms then opened would satisfy the
-formula. A node opens every atom that can be derived from it. With $a$ keys in the policy, the advantage is at
-most~\eqref{eq:late} plus, for each atom outside $O_0$, $2(a + q_H)/2^{256}$ and, for each challenge bit, the
+formula. A node opens every atom that can be derived from it, and every atom above it. With $a$ atoms in the
+policy, each counted once, the advantage is at most~\eqref{eq:late} plus, for each atom outside $O_0$, $2(a + q_H)/2^{256}$ and, for each challenge bit, the
 tree's terms for the path to that atom. In~\eqref{eq:late} each advantage is that of an explicit reduction that
 runs the adversary once, the IND-CPA advantages are against the KEM whose public key is the encapsulation key
 alone, and $\Adv^{\mathrm{tree}}_{l,b}$ is the tree's terms for the path to the atom of $l$.
@@ -732,7 +742,9 @@ among $N$ policies of one shape, which have the same gates and leaf positions an
 leaf, and the bound is the sum of the $N$ bounds for a fixed policy (Statement~\ref{stm:policy}). Argued, in the
 archive's report on corruption after the ciphertext: for any policy over the committed keys, the bound with one term
 for each pair of an honest committed key in scope and a leaf at which a policy may hold it, in place of one term per
-leaf. A policy may hold one key at several leaves, so this number can exceed the number of keys. A ticketed instance
+leaf. The shape of the policy enters each point of the oracle on $(K, h)$ through the policy digest in $h$, so
+that policies of different shapes use different points unless the map from policy and context to header
+collides, which adds one collision term; in Statement~\ref{stm:ticketpolicy} the shape is part of the point for the same reason. A policy may hold one key at several leaves, so this number can exceed the number of keys. A ticketed instance
 with corruption between the ciphertext and the decision is machine-checked for a ticket fixed before the keys
 (Statement~\ref{stm:ticketlate}) and for a ticket that the adversary chooses after it has seen them
 (Statement~\ref{stm:ticketlatenamed}).
@@ -742,9 +754,9 @@ with corruption between the ciphertext and the decision is machine-checked for a
 In the game of Section~\ref{sec:tickets}, let every stage terminate, and let all stages together query the
 oracle on $(K, h)$ at no more than $q_D$ points and the hash of the seed leaves, a random oracle, at no more
 than $q_H$ points. With $m$ honest and $c$ corrupted members in the committee, the advantage is at most the
-sum, over the $M$ tickets $j$, of the bound of Result~\ref{res:static} without its last term, for the policy of
-ticket $j$, for a reduction that holds every node beside the paths to ticket $j$, and for the KEM whose public
-key is the encapsulation key alone, plus $2\,m\,(m + c + mM + q_H)/2^{256}$. For $k$
+sum, over the $M$ tickets $j$, of two terms: the bound of Result~\ref{res:static} without its last term, for the
+policy of ticket $j$, for a reduction that holds every node beside the paths to ticket $j$, and for the KEM whose
+public key is the encapsulation key alone; and $2\,m\,(m + c + mM + q_H)/2^{256}$. For $k$
 ciphertexts encrypted one after another to tickets of one tag under one policy, with one decision whose list
 contains none of them, the bound is $k$ such sums, each with $k - 1$ more points of each oracle.
 \rpart{Assumes.} The corrupted set is fixed before the keys. A seed leaf hashes the ticket's index with the seed,
@@ -811,7 +823,7 @@ adaptive notion.
 
 \para{Selective opening.} Result~\ref{res:late} is receiver selective opening. IND-CPA security
 does not imply it~\cite{bellare2011standard}; it follows from variants of non-committing
-encryption~\cite{hazay2015selective}, and our encrypted share is non-committing in the way that a random oracle
+encryption~\cite{hazay2015selective,yang2020possibility}, and our encrypted share is non-committing in the way that a random oracle
 makes possible. With several ciphertexts per key, security in the non-programmable random-oracle model needs long
 secret keys~\cite{yang2020possibility}; the proof for several ciphertexts programs the pad oracle. In
 the quantum random-oracle model, reprogramming after a corruption is the hard step~\cite{pan2023selective}.
@@ -846,8 +858,8 @@ and erasure; consistency of decryption against a malicious sender, by a check th
 as an answer to pending transaction privacy; and a bound for share-and-encrypt against corruption chosen
 adaptively after the ciphertext, by a known technique. \emph{New:} the machine-checked proofs; the account of
 the post's requirements with the bandwidth measured; and the countermeasures against two blocks in one slot.
-Among published papers and preprints we know of no earlier machine-checked security proof of a threshold
-encryption or threshold decryption scheme, with or without joint setup. The nearest machine-checked work is on
+Among published papers and preprints other than the companion papers, we know of no earlier machine-checked
+security proof of a threshold encryption or threshold decryption scheme, with or without joint setup. The nearest machine-checked work is on
 other threshold primitives: EasyCrypt proofs for stake-based threshold multisignatures under adaptive
 corruption~\cite{wuyunsiqin2026every}, and for secret sharing and proactive multiparty
 computation~\cite{eldefrawy2019high}.

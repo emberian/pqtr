@@ -29,11 +29,11 @@
 | 512 | 994.8 kB | 2.42 MB | 894.0 kB |
 
 4. What a member computes and publishes alone, per period of 8,192 slots
-| tickets per slot | ML-KEM key generations | at 40 us each | registry record | key table if materialised |
-|---:|---:|---:|---:|---:|
-| 64 | 524,288 | 21 s | 56 B | 0.62 GB |
-| 256 | 2,097,152 | 84 s | 56 B | 2.48 GB |
-| 1024 | 8,388,608 | 336 s | 56 B | 9.93 GB |
+| tickets per slot | ML-KEM key generations | at 18.2 us each (both trees) | one slot's table | registry record | key table if materialised |
+|---:|---:|---:|---:|---:|---:|
+| 64 | 524,288 | 10 s | 1.2 ms | 56 B | 0.62 GB |
+| 256 | 2,097,152 | 38 s | 4.6 ms | 56 B | 2.48 GB |
+| 1024 | 8,388,608 | 152 s | 18.6 ms | 56 B | 9.93 GB |
 
 5. Private delivery: one encrypted transaction
 | N | t | public ciphertext | against 1,120 B per member | delivery, one member | sender upstream, N deliveries | the same without the signed header | member state per ticket | proved key (key and path) |

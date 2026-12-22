@@ -307,3 +307,123 @@ The paper is careful and largely honest. Its theorems say what the paper says th
 programs that print them, and its limitations are written down. The problems are in what the abstract leaves out,
 one stale constant, one misplaced term, and a missing build log for the central "machine-checked" claim. With the
 seven fixes above it is fit to deposit as a first-draft preprint.
+
+---
+
+## Resolution
+
+Applied by the editor on 22 December 2026. Each finding was checked against the source the review cites before the
+text was changed. Paper rebuilt (22 pages); abstract 200 words.
+
+### Must fix before deposit
+
+1. **F1, fixed.** Confirmed: `costs.py` multiplied by a fixed 40 µs; `ticket_sizes.out` has 74.4 ms for 4,096 ticket
+   keys with both trees (18.2 µs each). `research/ef-mempool-a/scripts/costs.py` now derives `KEYGEN_S = 74.4e-3 / 4096`
+   from that output and prints a per-slot column; `out/costs.txt` regenerated with `python3 -I` (only its section 4
+   changed: 38 s, 4.6 ms at 256 tickets per slot); the same sentence in the prototype's `REPORT.md` corrected.
+   Before: "Member cost (arithmetic from the measured key-generation time). One key per ticket per slot is about 84
+   seconds … a member can regenerate one slot's table in about 10 ms and need not store it."
+   After: "Member cost (arithmetic from the measured time to commit one ticketed tag, 74 ms for 4,096 keys with both
+   trees). One key per ticket per slot is about 38 seconds … a member can regenerate one slot's table in about 5 ms and
+   need not store it."
+2. **F2a, F2b, fixed.** Confirmed against `adaptive_hash_secrecy_ggm`, `policy_secrecy` and Table 1's caption.
+   Before: "… including, for a single challenge ciphertext, when members are corrupted adaptively after the ciphertext
+   is published. … As an encrypted mempool for Ethereum, the scheme meets every requirement stated by Herold except
+   bandwidth: a ciphertext grows by 1,120 bytes per committee member."
+   After: "… also under adaptive corruption after publication of one challenge ciphertext, for a policy fixed before
+   key generation or chosen from a fixed family. … As an encrypted mempool for Ethereum, the scheme meets every
+   requirement stated by Herold except bandwidth: a ciphertext grows by 1,120 bytes per committee member. The mempool
+   flow has no security proof." Other sentences of the abstract were shortened to keep it at 200 words; no claim
+   changed.
+3. **F3, fixed.** Confirmed: `hbound j` contains `2·|mems|·(|mems| + |cmems| + |mems|·2^bits + qH)/|Z|` and
+   `hticket_adaptive_secrecy` sums `hbound j` over j.
+   Before: "… the advantage is at most the sum, over the M tickets j, of the bound of Result 4 without its last term, for
+   the policy of ticket j, …, and for the KEM whose public key is the encapsulation key alone, plus 2m(m + c + mM +
+   q_H)/2^256."
+   After: "… the advantage is at most the sum, over the M tickets j, of two terms: the bound of Result 4 without its
+   last term, for the policy of ticket j, …, and for the KEM whose public key is the encapsulation key alone; and
+   2m(m + c + mM + q_H)/2^256."
+4. **F4, fixed in the text; the record itself comes from the build of all sessions that is being made separately.**
+   Isabelle2026 and the AFP of 2026-12-20 are read from the build records of 22 December (`sources.txt` of each run;
+   the archive scripts' README records no version).
+   Before (Section 7): "Machine-checked means a theorem of an Isabelle/HOL development with CryptHOL, in which every
+   reduction is an explicit definition."
+   After: the same, followed by "The development is checked with Isabelle2026 and the Archive of Formal Proofs of 20
+   December 2026, and the companion archive contains the record of a build of all its sessions."
+5. **F5, fixed.** Confirmed in the prototype (`Member::act`, `finalize`, `void`; test
+   `three_blocks_open_the_seen_tickets_in_ticket_order`, "a refusal is 'not now'"): an ordinary refusal keeps the
+   instance; the instance is erased on release, on a rejected payload, when a chain without a block in the slot is
+   finalized, or when the circuit breaker voids the pending tickets; the rule against two blocks punctures at once.
+   Before (Instantiation): "… and erases the instance, or it signs a refusal and keeps the instance."
+   After: "… and erases the instance. Otherwise it signs a refusal and keeps the instance, so that the key can follow
+   in a later block. … A member erases an instance that it has not released when the payload of B_0 is rejected, when a
+   chain with no block in slot s is finalized, or when a run of slots without a key voids the pending tickets."
+   Before (Requirements): "And a ticket whose block was voided, refused or orphaned cannot be decrypted later by any
+   number of corrupted members that erased, …"
+   After: "And once the members have erased the instance, a ticket whose block was voided or orphaned cannot be
+   decrypted by any number of corrupted members, …" (a refused block's tickets are either released in a later block or
+   voided). B.5's refusal rule now reads "refuses the slot permanently and, unlike after an ordinary refusal, erases its
+   instance at once."
+6. **F6, fixed as directed for a source that cannot be opened.** Nielsen (CRYPTO 2002) could not be opened (IACR
+   archive behind a browser check, Springer paywalled), so no entry for it was added. Hazay–Patra–Warinschi (ePrint
+   2015/860, §1.2) and Yang et al. (ePrint 2020/1080, §1), both read in the mirror, state that non-committing
+   encryption implies receiver selective-opening security and cite Nielsen among the sources; the paper now cites both.
+   Before: "… the property from which security under receiver opening is obtained in general [Hazay et al.]." and "it
+   follows from variants of non-committing encryption [Hazay et al.]".
+   After: "… obtained in general [Hazay et al.; Yang et al.]." and "it follows from variants of non-committing encryption
+   [Hazay et al.; Yang et al.]". Citing Nielsen at the random-oracle masking stays on the pending list (OUTLINE-NOTES,
+   item 11).
+7. **F8, F9a, F9b, fixed.**
+   F8 before: "A recipient that holds no satisfying set of releases is covered on paper only."
+   F8 after: "A recipient that holds no satisfying set of releases is not covered by Statement A.34, and no argument
+   that its key then adds nothing is written out."
+   F9a before: "Nobody ran a key-generation protocol, and no party ever saw Alice's ciphertext."
+   F9a after: "Nobody ran a key-generation protocol, and no member ever saw Alice's ciphertext."
+   F9b before: "Accountability. A release that does not decrypt what was encrypted to it is evidence against its member."
+   F9b after: "Accountability. A release that does not yield the committed key is evidence against its member."
+
+### The other findings
+
+- F2c, not fixed: the abstract is at 200 words and the term is stated in Result 1; the review leaves it to the author.
+  Listed in OUTLINE-NOTES (item 13).
+- F7, fixed: the step is added to §5.3 of `docs/reports/pqtr-a-late-corruption.md` (the formula is inside the policy
+  encoding, hence inside h, per the wire contract), and Result 5's argued clause now says that the shape enters each
+  oracle point through the policy digest in h, at one collision term, as in Statement A.24.
+- F8b, fixed: Section 3 now says the direction "a verified release yields the committed key … or is evidence against
+  its member" is the argument given there and not a formal result; DEPOSIT.md lists it.
+- F10, fixed: Section 4 says a node covers the atoms below it and, in the model, every atom above it, and that no
+  member's state holds a node below a key's node (`Secrecy_Adaptive_Hash_GGM` header); Result 5 says the same.
+- F11, fixed: "atoms" throughout, "each counted once however many leaves hold it" in Section 4 and Results 4 and 5;
+  A.10 and A.15 state a as the length of the model's list of atoms (`length atoms`, a list that covers every leaf and
+  may list each atom once) and a' as the number of distinct unopened atoms (`hs = remdups …`).
+- F12, fixed: "smaller up to about n = 384 and larger beyond". `paper_numbers.out` is right for its rounded comparator
+  and was not changed.
+- F13, fixed: "4.7 and 5.5 microseconds" (`schedule-bench.out`).
+- F14, fixed: "The first omitted order adds about 0.7 kB …, and further ones about 0.2 to 0.3 kB each".
+- F15, fixed: "0.4 ms, and 0.3 ms to check the result against the public ciphertext" (`private.txt`, n = 128).
+- "Tables~\ref{tab:a}", fixed: "Table".
+- Environment of the prototype's timings, fixed by limiting the sentence: Appendix B now says the library's times are
+  from the isolated core and the prototype's are single runs with no record of the machine's state. No record was
+  added, because none exists. DEPOSIT.md and OUTLINE-NOTES (item 12) say so.
+- Two key-with-path sizes, fixed: Table 1 now says "at n = 128 and 256 tickets per slot".
+- "No earlier machine-checked proof", fixed: "Among published papers and preprints other than the companion papers".
+- DEPOSIT.md's v0.3.0 line: gone; the licence section now states CC BY 4.0 for the text.
+- Result 2 "domain-separated inputs" (item 1 table), fixed: added to its Assumes.
+- F16, fixed: "the map from policy and context to header" in Result 1.
+- F17, fixed, from the wire contract's resolution rule: "at a deadline it accepts, for an instance with no accepted
+  outcome, the outcome that the instance failed."
+- F18, fixed: "over the two values of the challenge bit"; Section 4 now says the bound takes KEM secrets and message
+  keys to be uniform among 2^256 values before equation (1).
+- F19, fixed: "compute from it a different cover, of the same tickets or of fewer".
+- F20, fixed: requests that cost nothing would let anyone reserve every ticket of an instance for holders that never
+  submit.
+- F21, fixed: "One might expect that … That does not follow: …".
+- F22, fixed by deleting both sentences. The review's replacement for the first ("the committee-independent
+  ciphertexts we know of are larger at n = 128 and 256") is false: the companion lattice scheme's 74.4 kB is smaller
+  than 143.6 kB. The sentences that follow carry the content. For the second, the next sentence already states the
+  reorganization case plainly.
+- F23, fixed: "41 bytes: a constant label of 12 bytes, and the kind …" (`crates/pqtr-sched/README.md`, wire contract).
+
+The deposit still waits on the build record of F4, which is not an edit to the paper.
+
+MUST-FIX OPEN: 0

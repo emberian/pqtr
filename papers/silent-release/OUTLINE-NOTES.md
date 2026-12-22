@@ -50,10 +50,10 @@ The status table of the paper now has two statuses, machine-checked and argued, 
 | Table of the scheme (bytes, encrypt, decrypt); 594 and 690 bytes; 281 ms, 2.8 s; 0.4 ms; 192 nodes, 12.9 kB; 113,288 bytes; summed release 34.9 and 212 kB, 15 and 53 ms, 35 and 221 ms | `cargo bench -p pqtr-sched --bench schedule`; `crates/pqtr-sched/research/out/schedule-bench.out` |
 | Table of ticket releases; 74 ms; 1,655 bytes; 1.6 and 3.8 ms; 8 and 2 ms; 535 bytes; 686 bytes; 2 ms per submission | `cargo run --release -p pqtr-sched --example ticket_sizes`; `crates/pqtr-sched/research/out/ticket_sizes.out` |
 | 165.5 and 118.8 kB; 131 kB; 1,142 bytes; 0.5 s; 4.85 MB; 0.3 s for the cascade | `cargo run --release -p pqtr-sched --example ticket_bandwidth`; `crates/pqtr-sched/research/out/ticket_bandwidth.out` |
-| 168.9 kB; 5,339 bytes; 1.1 GB; n = 383 and 67; 257 kB; 430 times; 0.7 kB per omitted order; two seconds per block; 118.4 kB; 2^-139.5, 2^-60, 2^-211 | `crates/pqtr-sched/research/paper_numbers.py`; `crates/pqtr-sched/research/out/paper_numbers.out` |
+| 168.9 kB; 5,339 bytes; 1.1 GB; about n = 384 (383 against the rounded 430.0 kB, 384 against the cited bound) and 67; 257 kB; 430 times; 0.7 kB per omitted order; two seconds per block; 118.4 kB; 2^-139.5, 2^-60, 2^-211 | `crates/pqtr-sched/research/paper_numbers.py`; `crates/pqtr-sched/research/out/paper_numbers.out` |
 | 537, 765 and 768 of 768 coefficients; three rogue keys | `crates/pqtr-sched/research/shared_randomness.py`; `crates/pqtr-sched/research/out/shared_randomness.out` |
-| Table of private delivery; 5 ms and 0.3 ms to decrypt a ticket; 2 ms per delivery | `research/ef-mempool-a/examples/private.rs`, `research/ef-mempool-a/examples/sizes.rs`; `research/ef-mempool-a/out/private.txt`, `research/ef-mempool-a/out/sizes.txt` |
-| 1.43, 9.31, 0.31, 0.85, 17 MB; 84 s; 2.5 GB | `research/ef-mempool-a/scripts/costs.py`; `research/ef-mempool-a/out/costs.txt` |
+| Table of private delivery; 5 ms to decrypt a ticket, and with private delivery 0.4 ms and 0.3 ms to check it; 2 ms per delivery | `research/ef-mempool-a/examples/private.rs`, `research/ef-mempool-a/examples/sizes.rs`; `research/ef-mempool-a/out/private.txt`, `research/ef-mempool-a/out/sizes.txt` |
+| 1.43, 9.31, 0.31, 0.85, 17 MB; 38 s per period and 5 ms per slot (from 74.4 ms per 4,096 ticket keys in `ticket_sizes.out`; was 84 s and 10 ms from a fixed 40 µs); 2.5 GB | `research/ef-mempool-a/scripts/costs.py`; `research/ef-mempool-a/out/costs.txt` |
 | 0.60 and 0.81 MB | `docs/authentication-layer-checks/costs.py`; `docs/authentication-layer-checks/costs.out` |
 | 430 kB (500 entries of 860 bytes); 74.4 kB | not ours: the cited paper (ePrint 2025/1384, read in the mirror) and the companion paper on the lattice scheme. The text says "by the sizes they report" and "as its paper reports" |
 
@@ -103,6 +103,21 @@ Sources
 8. **Web sources are not pinned to a commit**: the Ethereum specifications (1/4096, the fast confirmation rule, the
    attestation duty), Herold's post, the drand documentation, Seal.
 9. **DOI line** once the deposit exists.
+
+After the cold review (`REVIEW-COLD.md`, section "Resolution")
+10. **Build record**: the paper names Isabelle2026 and the AFP of 2026-12-20 (as recorded in the build records of
+    22 December) and says the archive contains the record of a build of all sessions. That record, at the
+    committed tree `103ef9ef3` or whatever is deposited, is being produced separately and must be in the archive
+    before deposit.
+11. **Nielsen (CRYPTO 2002)** could not be opened here (the IACR archive is behind a browser check, Springer is
+    paywalled); the paper cites Hazay et al. and Yang et al. for "non-committing implies receiver selective
+    opening". To cite Nielsen at the random-oracle masking, ember can download
+    https://link.springer.com/content/pdf/10.1007/3-540-45708-9_8.pdf by hand; this supersedes the Nielsen half of item 7.
+12. **Times of the mempool prototype** (Table 1, Appendix B.5, the private-delivery table) have no record of the
+    machine's state; the paper now says so. A rerun on the isolated core with `environment.txt` would remove the
+    caveat.
+13. **Consistent decryption in the abstract** is stated without its decapsulation-failure term (review F2c, left as
+    the usual shorthand; Result 1 states the term).
 
 ## Revision 6 (22 December 2026): prior work and what is claimed as new
 
