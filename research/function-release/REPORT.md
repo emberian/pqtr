@@ -6,6 +6,8 @@ Tags. [READ source, place] = I read it there in this lane. [RAN] = I ran it; scr
 
 Names. n validators, at most f corrupt, n = 3f + 1; figures are for n = 100, f = 33. N price levels 0..N−1, k = log₂N. B orders in a batch. A *post* is one field element from one validator, carried on a vote after the batch is final. An *opening* is one post from each validator, decoded by anyone. "The preprint" is ember's dark-coordination paper v0.3.0. L13, L17, L18, L19, L24, L25 are the consensus-release lane reports. Route M is `crates/pqtr-sched/src/linear.rs`.
 
+**Later, 22 December 2026.** The mask tickets of §7 are built, in digits rather than one table of N entries: 37 or 13 secret products per order instead of about 250. They replace the owner's dealing and the validity round of §2.2. See the last section of `../function-release-rs/REPORT.md` and `PROOF.md` §11.
+
 ## 0. Answers in brief
 
 **The function.** Orders are blocks of positive dots: q units at one limit L, and q units of supply if the order sells (a sell order is its units plus the dots that buy them back below its reserve). The release computes

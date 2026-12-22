@@ -159,3 +159,23 @@ Polychroniadou et al., Hsu et al.: abstract and introduction only (READ-ME). Bud
 9. **Hosting.** Redo HOST's fees with receipts, or with a certificate per block of reservations.
 10. **For ember:** title and subtitle; the disclosure wording (names Claude, Gemini and Codex since 3d2c0af); whether to keep the dated chain
    figures in 7.2; whether the browser demonstration should exist before publication.
+
+## Changed after the draft: mask tickets and block receipts (22 December 2026)
+
+For the editor of `main.tex`. The implementation no longer works as sections 3.2, 3.3, 3.5, 4.1, 4.3, 6.1 to 6.4 and 7.2 describe. Source: `RS/REPORT.md`, last section; `FR/PROOF.md` §11 (a sketch); `HOST` (revised). All figures n = 100, 1,000 orders, 256 levels, RAN by the driver unless marked.
+
+| Paper | Was | Is |
+|---|---|---|
+| 3.2, 3.3 | Owner deals Shamir shares, one ML-KEM wrap per validator on chain, a validity proof, a degree check, blame by showing a key | Validators preprocess a random order per ticket. The owner learns it privately and posts the difference. No proof, no check, no blame: every string of the right length is a well-formed order (PROOF.md Lemma 10; RAN `every_payload_is_a_well_formed_order`) |
+| 3.3, 4.1, 6.4, 9 | Synchrony essential in the validity round; exclusion rule; "about 2^66", "142 bits" | There is no validity round. After the decision nothing depends on when a post arrives, and nobody is excluded (Proposition 11). Synchrony remains in preprocessing, where a late honest validator can cost the products their correctness but not the sharings their consistency, and in getting an order on chain before the deadline |
+| Thm 1, 4.3 | Error 9.4e-10 per corrupted order (units), 1.9e-9 (degree check) | No error term from orders: perfect in the hybrid model. What remains is preprocessing and the owner's channel. SKETCH |
+| 4.3 | Ticket key must outlive the validity check | Erased at the decision, before the first opening. Adaptive corruption is still open |
+| 3.4 | Search over a vector of 256 sharings | The same search, digit by digit. One more round and one more post per order for each further digit |
+| 3.5 | Beacon opened first | Coins for the certificate only, opened with the fills. Cheap mode uses no beacon |
+| 6.3 | Order 278.8 kB (300.8), receipt 168.8 kB, batch 279 MB without receipts | Order 94 B (95), cell 780 B (781), request 142 B, receipt 168.9 kB per block of requests plus 110 B each. Batch 1.20 MB, all in; 448 MB before, receipts included (ARITH) |
+| 6.3 | – | Owner's private traffic: sends 131.2 kB, gets 2.0 kB (2.1) |
+| 6.2, Table 3 | Units 224.2 kB (bisection) and 195.3 kB (16-way) per validator; hidden bit 1,688.9; blocks 381.5 | New rows in `RS/REPORT.md`, by digit size. Units: 394.1 kB with the 4-way search on 2-bit digits (17 rounds), 429.1 with bisection (29), 533.1 with the 16-way search on 4-bit digits (9). Blocks 886.4 (30 rounds) and 1,460.9 (10). Hidden bit 1,787.8 (21 rounds) and 1,926.8 (13). Preprocessing is the difference. Online values fall from 26.1 to 9.8 or 6.6 kB |
+| 6.4 | 47 tests, 33 of 34 mutations | See `RS/REPORT.md`: tests and mutations rerun on the new code |
+| 7.2 | 104 blocks of blob capacity; 1 to 40 cents; fees leave out receipts | 10 blobs; Solana $0.09 packed, Ethereum blobs $0.38, Sui $0.02 (MODEL); requests and one receipt included. No contract on these hosts can check the ML-DSA receipt itself |
+
+Worth saying in the paper: what the traders no longer publish, the validators now prepare. On-chain bytes fall about 370 times, each validator sends about twice as much per batch in the cheap mode, and an order stops being something that can be wrong.

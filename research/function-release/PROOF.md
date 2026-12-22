@@ -2,6 +2,8 @@
 
 Proof lane, 21 December 2026. Companion to `REPORT.md`, `frel.py` and `test_frel.py` in this directory. The protocol proved here is the one in `REPORT.md` §2 as modelled by `frel.py` (`Engine.run`). The core lemma is stated in Isabelle; §10 says exactly which statements, and §10.2 whether they have been built.
 
+**The protocol changed on 22 December 2026.** Sections 1 to 10 are about owner-dealt orders. Orders are now made from mask tickets, which removes the validity check. Section 11 says what each result becomes.
+
 Tags as in `REPORT.md`: [READ source, place], [RAN], [INFERRED]. Every lemma below is either proved here, cited with its source, or marked as a sketch. "Mechanized" names an Isabelle theorem in `dregg-winter-workshop/docs/papers/consensus-release/isabelle/function_release/Function_Release.thy` (session `Function_Release`, parent `Consensus_Release_A`).
 
 ## 0. Results in brief
@@ -447,3 +449,74 @@ The theorem is information-theoretic and exact, with no error term, matching The
 Clean build, 22 December 2026: `isabelle build -v -d . -o threads=6 Function_Release` on Isabelle2026 with AFP afp-2026-12-20 finished the session (`Finished Function_Release`, 17 s elapsed for the one theory, after its parents `Consensus_Release_Base` and `Consensus_Release_A` were built from the same tree). Every theorem named in §10.1 is checked by that build, `equilibrium_iff_interval`, `separated_no_trade` and `no_trade_when_separated` included.
 
 Four earlier runs failed: one on a syntax error, then three on eight proof steps in all (in `bisect_threshold`, `sum_list_map_nth`, `price_exists`, `offered_less_strict` and `search_view_depends_only_on_run`). Those proofs were rewritten.
+
+## 11. Mask tickets: what the results become
+
+22 December 2026. The Rust port no longer has owners deal shares [READ `function-release-rs/src/mask.rs`, `clear.rs`, `prep.rs`]. This section restates the results for the new protocol. Theorem 1' and Proposition 11 are **sketches**: short arguments from the lemmas above, not machine-checked and not read by anyone else.
+
+### 11.1 The change
+
+Write the price levels in digits of $g$ bits, $\ell$ digits from the top. $Q_o$ is the order's quantity, 1 for unit orders.
+
+**Tickets.** Before any reservation, preprocessing deals for every ticket $o$, at degree $f$:
+- uniform digits $\rho_{o,1},\dots,\rho_{o,\ell}$ as indicator vectors $[u_{o,j}]$, a uniform side bit $[\beta_o]$, uniform quantity bits $[r_{o,i}]$ (blocks), a uniform pad $[\pi_o]$;
+- for each digit $j\ge2$, and for $j=1$ with blocks, a uniform scalar $[a_{o,j}]$ and the products $[a_{o,j}\,u_{o,j}]$; for blocks also $[a_{o,1}\beta_o]$.
+
+**Handing out.** When the chain has finalized and acknowledged the reservation of ticket $o$, each validator sends the owner its shares of $(\rho_o,\beta_o,r_o,\pi_o)$ over a private authenticated channel. The owner decodes by the rule of Lemma 3. If it cannot, it posts nothing.
+
+**The order** is the public string $\Delta_o=(L_o-\rho_o \text{ digit by digit},\ \varsigma_o\oplus\beta_o,\ q_o\oplus r_o)$ under the ticket's one-time signature. There is no dealing, no proof and no validity round.
+
+**Clearing.** Each validator rotates the indicator vectors by $\Delta_o$ and flips the bits. This gives sharings of the indicators $e_{o,j}$ of the digits of $L_o$, of $\varsigma_o$ and of $q_o$. Let $y_{o,0}=Q_o$ and let $y_{o,j}$ be $Q_o$ if the first $j$ digits of $L_o$ are the price's, else 0. Before digit $j$ the validators open $x_{o,j}=y_{o,j-1}-a_{o,j}$ and compute $[y_{o,j-1}e_{o,j}]=x_{o,j}[e_{o,j}]+[a_{o,j}e_{o,j}]$, where the last term is the rotated table. For $j=1$ with unit orders no opening is needed. Strict demand at every level of this digit is then linear, and the search, the fills and the certificate are those of §2.
+
+### 11.2 Assumptions
+
+- **(A1')** Private authenticated channels from each validator to the ticket's owner, before the order is posted. No show, no binding. *Realization:* the owner encapsulates to the validator's per-ticket ML-KEM key; the request on chain carries the Merkle root of the ciphertexts, and a validator answers only a ciphertext under that root. $\varepsilon_{\rm ch}$ comes from IND-CCA of ML-KEM, as before, and from SHAKE256 as a keystream and SHA3-256 as an authenticator.
+- **(A2')** $\mathcal F_{\rm prep}$ also deals the tickets above.
+- **(A3')** A beacon only for the certificate's weights $\gamma$, in certificate mode. Cheap mode uses none.
+
+### 11.3 Every string is an order, and every sharing is consistent
+
+**Lemma 10.** Under (A2'), for every string $\Delta$ of the right length: (a) all sharings of $\S11.1$ made from $\Delta$ are consistent on all validators; (b) they share exactly one well-formed order $o(\Delta)$; (c) $\Delta\mapsto o(\Delta)$ is a bijection from strings to well-formed orders.
+
+*Proof.* (a) Rotation permutes rows, and flipping is an affine map with public coefficients. (b) A rotated indicator vector is an indicator vector; a flipped bit is a bit; $q=\sum2^i(r_i\oplus c_i)$ is below $2^b$. (c) Subtraction in $\mathbb Z_{2^g}$ and XOR are invertible for fixed $(\rho,\beta,r)$. $\square$
+[RAN `every_payload_is_a_well_formed_order`: every string, two digit sizes, units and blocks, on ideal tickets and on tickets of the validators' own preprocessing. `every_honest_subset_reads_the_same_order`.]
+
+So Lemmas 4 and 5 have no counterpart. A malformed order is a string of the wrong length or with nonzero spare bits; anyone sees that and drops it, and no opening concerns it.
+
+### 11.4 Theorem 1
+
+**Theorem 1' (sketch).** Under (A1')–(A3') and (F1)–(F4), the new protocol is *perfectly* secure for $\mathcal F_{\rm price}^{\rm mode}$ against static malicious adversaries corrupting at most $f$ validators and any set of traders. The term $\varepsilon=\sum_{o\in A}(\frac{2M}{|\mathbb K|-M-1}+\frac D{|\mathbb K|-1})$ of Theorem 1 is gone. What remains is $\varepsilon_{\rm prep}+\varepsilon_{\rm ch}$, and the certificate's weights are not used for privacy.
+
+*Argument.*
+- *Extraction.* $\mathcal S$ plays $\mathcal F_{\rm prep}$, so it knows every mask and reads a corrupted owner's order off its string by Lemma 10(c), exactly. Tickets without a string, and malformed strings, are $R$, a function of public bytes.
+- *Honest strings.* Given the corrupted validators' shares, $(\rho_o,\beta_o,r_o)$ is uniform (Lemma 1), so $\Delta_o$ is uniform and independent of the order. $\mathcal S$ publishes a uniform string. A corrupted owner that copies an honest string gets an order shifted by its own independent mask.
+- *New openings.* $x_{o,j}$ is masked by $a_{o,j}$, which is used once: a fresh opening in the classification of §5.1. The other openings are classified as before, with the rows f, g, Q, sum, bits and degree removed. Lemma 9 applies.
+- *Outputs.* Lemmas 6 to 8 and Theorem 3(d) use only that the sharings are consistent and well formed. $\square$
+
+[RAN, exactly, on all posts, all strings and the corrupted validator's shares: the pairs of `view_depends_only_on_the_price` and its companions; `published_order_view_exhaustive` over every mask at GF(7); `digit_search_exhaustive` over every scalar and comparison mask at GF(7) for all one- and two-dot books on two digits.] As before these runs use the ideal dealer. The Isabelle theorems about the search do not mention where the sharings come from and still apply to one digit; the digit openings are not in them.
+
+### 11.5 Proposition 10
+
+**Proposition 11 (sketch).** Assume (A2').
+- (a) *Nothing to equivocate.* No accepted order has two contents, whatever the owner, the network and at most $f$ validators do. The attack of `late_posts.py` cannot be set up, because its first step, an owner that gives two groups of validators two orders, does not exist.
+- (b) *Safety after the decision needs no time bound.* An opening may be decoded as soon as $2f+1$ posts agree. Every opening that decodes has its correct value (Lemma 3), at every honest party, however late any post is. Nobody is excluded.
+- (c) *Liveness after the decision needs only eventual delivery.* When all honest posts have arrived every opening decodes, so the batch ends with the price and all fills.
+
+*Argument.* Lemma 10(a) and Lemma 3; every row opened is an affine function of ideal sharings with coefficients fixed by earlier decoded values. $\square$
+
+So the three losses of Proposition 10(c) are gone after the decision: the factor $|\mathcal T|$, because there is no soundness error to multiply; rejection of honest orders ticket by ticket; and the permanent stop. [RAN `late_honest_post_does_not_admit_a_two_faced_order`: all 8 strings of a unit order at four levels and two digit sizes, each honest validator late in every round by 1, 4 or 1,000 blocks, and the corrupted one correct, wrong, silent or backing another order: always the same price and fills. RAN `late_posts_change_nothing`.]
+
+**Where synchrony still enters.** Two places, both before the decision.
+
+1. *Preprocessing.* It realizes (A2') on a synchronous board: a party without a post in time is excluded. The two halves of (A2') need different things. Let $H'$ be the honest parties left in the attempt that succeeds.
+   - *Consistency needs no bound.* The audit is accepted only on exact words from every party left, so all of $H'$ was checked, and every output row is an affine function of audited degree-$f$ sharings and public values. The error is the audit's, whoever was late. A party that was not checked holds no share. This is the exclusion rule of Proposition 10 in a place where it costs nothing: no order exists yet, and a failed attempt is thrown away. [RAN `frel_two_faced_dealer_and_a_late_audit`: a dealer gives one honest party a share off its polynomial and that party's audit post is late. The party is out, the dealer deals badly again, a complete audit names it, and the shares of all who are left agree.]
+   - *Well-formedness needs the bound.* A product opens a word of degree $2f$, which only $2f+1$ honest posts determine. At $n=3f+1$ one honest party excluded for lateness leaves $|H'|\le2f$. The corrupted parties can then add a constant of their choice to any product, so a "random indicator" need not be one. The order is still one fixed vector, but not a well-formed one. If at most $e$ honest parties are ever excluded, $n\ge3f+1+e$ suffices.
+   - The bound can be as long as one likes, minutes or hours, because it delays no batch. Checking all products afterwards with degree-$f$ openings, as protocols for $n=2f+1$ do, would remove it. That is not built.
+2. *Handing out and posting.* An owner must collect $2f+1$ agreeing answers and get its order on chain before the lane closes. If the network prevents that, its ticket stays blank. No order content is exposed, and the choice of whom to delay is made before any order is posted. But whoever can cut honest owners off can still thin a batch to one honest order next to its own, and Theorem 2(e) then gives it that order's limit. This is the censorship that any batch with a deadline has; the validity round no longer adds to it.
+
+### 11.6 Theorem 3, adaptive corruption, blame
+
+- *Theorem 3* holds with (b) replaced by: every string of the right form is accepted, and only those. The word "aborts" in (e) now covers late posts as well, by Proposition 11(c). In certificate mode the certificate still speaks only about faulty preprocessing.
+- *Adaptive corruption (§8).* The selective-opening problem narrows. Orders are no longer encrypted on chain, and the ticket keys have no use after the answers, so every validator erases them at the decision, before the first opening [RAN `keys_are_erased_at_the_decision`]. Item 2(i) of §8, the key that must outlive the validity check, is gone. The ciphertexts between owners and validators remain, until erasure. Theorem 1' is for static corruption only.
+- *Blame.* There are no shows. A validator that answers an owner wrongly is corrected; the owner knows who it was and cannot prove it, because the answer is authenticated with a key the owner also holds. The same holds for an owner that claims to have had no answer.
+
