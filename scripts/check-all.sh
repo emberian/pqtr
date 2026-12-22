@@ -13,7 +13,8 @@
 #         wasm    cargo check of the browser demo for wasm32-unknown-unknown
 #
 # A workspace is any tracked Cargo.toml with a [workspace] table: the root (crates/*) and each
-# standalone crate under research/ and demo/. Untracked copies are not checked.
+# standalone crate under research/ and demo/. Untracked copies are not checked (in a copy of
+# the tree that has no .git directory, every manifest found is taken).
 #
 # check and clippy fail on a compile error and on any warning in one of the workspace's own
 # packages. When cargo stops at a compile error, the packages it reported no warnings for are
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --only) only="$2"; shift 2 ;;
     check|clippy|fmt|test|wasm) stages="$stages $1"; shift ;;
-    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -73,8 +74,17 @@ test_args() { # workspace
   esac
 }
 
+# Tracked manifests; in a copy of the tree without its .git directory, every manifest found.
+manifests() {
+  if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+    git ls-files '*Cargo.toml'
+  else
+    find . -name Cargo.toml -not -path '*/target/*' -not -path './target-*' | sed 's|^\./||' | sort
+  fi
+}
+
 workspaces() {
-  git ls-files '*Cargo.toml' | while read -r m; do
+  manifests | while read -r m; do
     if grep -q '^\[workspace\]' "$m"; then dirname "$m"; fi
   done
 }
