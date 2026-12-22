@@ -68,7 +68,7 @@ Superseded parts: section 1 (all of it is settled, see section 6 and `OUTLINE-NO
 ## 5. For ember
 
 - The disclosure paragraph is the old one with "theory" made plural.
-- (Done: `refs-new.bib` is merged into `refs.bib`.)
+- (Done: the added references are merged into `refs.bib`.)
 - The companion paper is cited by title without its subtitle, because its rewrite changes the subtitle.
 
 ## 6. Language pass (22 December 2026)
@@ -81,6 +81,6 @@ The sections above use the old vocabulary; `TERMS.md` maps it to the paper's ("o
   Statements were read in the theories; the session was not rebuilt for this. The theories are committed at bb29f66bf. This supersedes the first three rows of section 1.
 - **Abort, settled from the code.** A.1 now says what the code and the machine-checked functionality do: after an abort honest parties output no price and no fill. The remark in A.7 is gone. Details and sources: `old/OUTLINE-NOTES-2026-12-22.md`, "What the code does when a batch aborts".
 - **Subtitle** changed from "What a committee has to open, and what the price still says". The title is unchanged.
-- **References.** `refs-new.bib` is merged into `refs.bib`.
+- **References.** The added references are merged into `refs.bib`.
 - **Figures** with the new terms are in `figures/`; those in `old/figures/` belong to the old draft.
 - The corrections of `RELATED-WORK-NOTES.md` (its sections 3 and 4) were checked against the related work and are all still applied.
