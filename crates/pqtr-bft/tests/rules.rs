@@ -105,7 +105,8 @@ fn timeout(timer: Timer, round: u32) -> Rule {
 #[test]
 fn line_11_start_round() {
     let mut m = at(LockRule::Algorithm1, 0);
-    m.refuse(Rule::L44);
+    m.prop(0, A, None).unwrap();
+    m.refuse(Rule::L22 { id: A });
     let fresh = Effect::Propose {
         round: 0,
         value: None,
@@ -173,6 +174,9 @@ fn line_28() {
     m.refuse(rule);
     m.votes(Prevote, 1, &[3], Some(A));
     m.refuse(Rule::L28 { id: A, vr: 0 });
+    // B has its quorum there, and is not proposed.
+    m.votes(Prevote, 1, &[0, 2], Some(B));
+    m.refuse(Rule::L28 { id: B, vr: 1 });
     m.refuse(Rule::L22 { id: A });
     for (locked, vote) in [
         (None, Some(A)),
@@ -577,14 +581,16 @@ fn the_log_keeps_what_the_limits_say() {
     assert_eq!(m.prop(1, [3; 32], Some(0)), Ok(true));
     assert_eq!(m.prop(1, [3; 32], Some(7)), Err(LogError::Proposals));
     // Far rounds: each seat's latest two, and the round skip still works.
-    for r in [10, 11, 12] {
+    // Seat 2 leads rounds 10 and 14.
+    vote(&mut m, 10, 0, 1, false).unwrap();
+    m.prop(10, A, None).unwrap();
+    for r in [11, 12] {
         vote(&mut m, r, 0, 1, false).unwrap();
     }
     assert_eq!(vote(&mut m, 9, 0, 1, false), Err(LogError::Round));
     vote(&mut m, 10, 3, 1, false).unwrap();
-    // Seat 2 leads rounds 10 and 14. Seat 0's messages do not displace its
-    // proposal; its own later ones do.
-    m.prop(10, A, None).unwrap();
+    // Seat 0's messages have not displaced seat 2's proposal; its own later
+    // ones do.
     vote(&mut m, 13, 0, 1, false).unwrap();
     assert_eq!(m.0.log.proposals(10).len(), 1);
     assert!(m.can(Rule::L55 { round: 10 }));

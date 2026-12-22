@@ -118,6 +118,8 @@ pub struct Sim<A> {
     /// Members in different groups do not reach each other. Empty: whole.
     groups: Vec<usize>,
     behind: BTreeMap<usize, u64>,
+    /// Every message before this one has reached everybody it can.
+    settled: usize,
 }
 
 /// One member's side of the simulated network.
@@ -189,6 +191,7 @@ impl<A: App> Sim<A> {
             delivered: BTreeSet::new(),
             groups: vec![],
             behind: BTreeMap::new(),
+            settled: 0,
         })
     }
 
@@ -325,6 +328,7 @@ impl<A: App> Sim<A> {
         };
         self.nodes[m] = Some(node);
         self.delivered.retain(|d| d.1 != m);
+        self.settled = 0;
         self.take(m, out);
         Ok(())
     }
@@ -350,16 +354,18 @@ impl<A: App> Sim<A> {
     }
 
     /// Undelivered messages, as (index, member).
-    pub fn pending(&self) -> Vec<(usize, usize)> {
-        let to = |i: usize| (0..self.nodes.len()).map(move |m| (i, m));
-        (0..self.log.len())
+    pub fn pending(&mut self) -> Vec<(usize, usize)> {
+        let waits = |s: &Self, i: usize, m: usize| {
+            s.nodes[m].is_some() && s.log[i].0 != m && !s.delivered.contains(&(i, m))
+        };
+        let n = self.nodes.len();
+        while self.settled < self.log.len() && !(0..n).any(|m| waits(self, self.settled, m)) {
+            self.settled += 1;
+        }
+        let to = |i: usize| (0..n).map(move |m| (i, m));
+        (self.settled..self.log.len())
             .flat_map(to)
-            .filter(|(i, m)| {
-                self.nodes[*m].is_some()
-                    && self.log[*i].0 != *m
-                    && !self.delivered.contains(&(*i, *m))
-                    && self.connected(self.log[*i].0, *m)
-            })
+            .filter(|(i, m)| waits(self, *i, *m) && self.connected(self.log[*i].0, *m))
             .collect()
     }
 

@@ -361,3 +361,62 @@ fn a_certificate_forms_at_the_threshold_asked() {
         assert_eq!(sim.log.iter().filter(shares).count() > 0, forms);
     }
 }
+
+#[test]
+fn a_restarted_member_repeats_its_votes() {
+    let mut sim = idle(4, |_| {});
+    sim.start();
+    // Height 1, led by member 1: member 0 prevotes, crashes, is offered
+    // the proposal again, sees the quorum, precommits, crashes.
+    sim.deliver_where(&[0, 2, 3], |_, m| matches!(m, Msg::Proposal(_)));
+    sim.crash(0);
+    sim.restart(0, Idle).unwrap();
+    sim.deliver_where(&[0], |_, m| match m {
+        Msg::Proposal(_) => true,
+        Msg::Vote(v) => v.kind == Kind::Prevote,
+        _ => false,
+    });
+    assert!(sim.nodes[0].as_ref().unwrap().control().locked.is_some());
+    sim.crash(0);
+    let before = sim.log.len();
+    sim.restart(0, Idle).unwrap();
+    let kinds: Vec<_> = sim.log[before..]
+        .iter()
+        .filter_map(|(m, x)| match x {
+            Msg::Vote(v) => Some((*m, v.kind)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(kinds, [(0, Kind::Prevote), (0, Kind::Precommit)]);
+}
+
+#[test]
+fn a_commit_must_decide_its_block() {
+    let mut sim = idle(4, |_| {});
+    sim.start();
+    sim.partition(vec![0, 0, 0, 1]);
+    let ahead = |s: &Sim<Idle>| s.nodes[0].as_ref().unwrap().height() > 2;
+    sim.run(&mut Rng(4), 3, 50_000, ahead).unwrap();
+    let get = |h| match sim.nodes[0].as_ref().unwrap().commit(h) {
+        Some(Msg::Commit { block, commit }) => (block, commit),
+        _ => unreachable!(),
+    };
+    let ((b1, c1), (b2, c2)) = (get(1), get(2));
+    let node = sim.nodes[3].as_mut().unwrap();
+    let mut give = |block: &std::sync::Arc<pqtr_bft::msg::Block>,
+                    commit: &pqtr_bft::msg::Commit| {
+        let msg = Msg::Commit {
+            block: block.clone(),
+            commit: commit.clone(),
+        };
+        node.handle(&msg).map(|_| node.height())
+    };
+    let mut few = c1.clone();
+    few.votes.pop();
+    assert_eq!(give(&b1, &few), Err(Reject::Commit));
+    assert_eq!(give(&b1, &c2), Err(Reject::Commit));
+    assert_eq!(give(&b2, &c2), Err(Reject::Ahead));
+    assert_eq!(give(&b1, &c1), Ok(2));
+    assert_eq!(give(&b1, &c1), Err(Reject::Old));
+    assert_eq!(give(&b2, &c2), Ok(3));
+}

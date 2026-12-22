@@ -143,6 +143,13 @@ fn every_vote_goes_on_record() {
         .map(|v| (v.kind, v.seat, v.value.is_some()))
         .collect();
     assert!(votes.contains(&(Kind::Prevote, 0, false)));
+    // Those who had decided took it for the next block.
+    let next = chain.at(2).unwrap().block.record();
+    assert!(
+        next.votes
+            .iter()
+            .any(|v| v.seat == 0 && v.kind == Kind::Prevote)
+    );
     for h in 1..=4 {
         assert_eq!(chain.ratifies(h).count(), 4, "height {h}");
         let precommits = |s| {
@@ -545,6 +552,17 @@ fn following_the_hand_offs() {
     );
     assert_eq!(f.accept(&old), Err(FollowError::Opening));
     assert_eq!(f.accept(&item(1, w.cert(&x, 2, &[0, 1, 2]))), Ok(()));
+    // Members of the newest roster that sign for another epoch number.
+    let relabelled: Vec<_> = (0..5)
+        .map(|s| {
+            let mut r = w.ratify(&x, 3, s);
+            r.epoch = 0;
+            r.signed_by(&w.members.secret[B[s as usize]])
+        })
+        .collect();
+    let odd = item(3, Certificate::collect(&relabelled).unwrap());
+    assert_eq!(odd.cert.signed_by(&roster(3)).len(), 5);
+    assert_eq!(f.accept(&odd), Err(FollowError::Certificate));
     // A retired roster continues its chain another way.
     let y = w.chain(&["a", "q"]);
     let stale = y.receipt(2, 0, w.cert(&y, 2, &[0, 1, 2, 3])).unwrap();
@@ -584,7 +602,13 @@ fn two_hand_offs_of_one_epoch_convict() {
     // A hand-off below the last block closes nothing.
     let after = x.receipt(2, 1, w.cert(&x, 3, &[0, 1, 2])).unwrap();
     assert!(after.closes().is_none());
+    let mut after = after;
+    after.cert.epoch = 0;
+    assert!(after.opens() && after.closes().is_none());
     // Its epoch must follow the certificate's.
+    let mut old = close(&y, &[0, 2, 3]);
+    old.cert.epoch = 3;
+    assert!(old.opens() && old.closes().is_none());
     let mut odd = close(&y, &[0, 2, 3]);
     if let Claim::Handoff(h) = &mut odd.claim {
         h.epoch = 2;
