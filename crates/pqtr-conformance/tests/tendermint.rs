@@ -14,7 +14,7 @@ use pqtr_conformance::{Rng, Runner};
 use pqtr_tske::bft::{Msg, Timeout, VoteKind};
 use pqtr_tske::params::Seat;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use tm::{FIRST_HEIGHT, Stats, Tm, proposal, votes};
+use tm::{FIRST_HEIGHT, HONEST, Stats, Tm, proposal, votes};
 
 const H: u64 = FIRST_HEIGHT;
 
@@ -80,117 +80,12 @@ fn the_model_runs_its_six_rounds() {
     }
 }
 
-const G0: [Seat; 2] = [1, 3];
-const G1: [Seat; 2] = [2, 5];
-const G2: [Seat; 1] = [0];
-const Z: [Seat; 2] = [4, 6];
-const HONEST: [Seat; 5] = [0, 1, 2, 3, 5];
-
-/// The schedule of `six_rounds` in pqtr-tske's `tests_roundkey.rs` (n = 7, f = 2): honest
-/// proposers lead rounds 0, 1, 2 and 4 and propose what the algorithm tells them, Z leads
-/// rounds 3 and 5. Every honest validator precommits u in some round and w is decided.
-/// Run beside the model under the strict guards. Two changes from that test: a locked
-/// validator is handed the proposal it must refuse, in rounds 1 and 3, where the Rust test
-/// lets its propose timer fire. Returns the harness, u and w.
-fn six_rounds(tag: &str) -> Option<(Tm, pqtr_tske::bft::Block, pqtr_tske::bft::Block)> {
-    use VoteKind::*;
-    let mut st = Tm::new(tag, 7, true)?;
-    Z.iter().for_each(|&z| st.corrupt(z));
-    let g01: Vec<Seat> = G0.iter().chain(&G1).copied().collect();
-    let g02: Vec<Seat> = G0.iter().chain(&G2).copied().collect();
-    let g12: Vec<Seat> = G1.iter().chain(&G2).copied().collect();
-    let with_z = |seats: &[Seat]| -> Vec<Seat> { seats.iter().chain(&Z).copied().collect() };
-    let z_prevotes = |st: &mut Tm, round: u32, block: &pqtr_tske::bft::Block| {
-        Z.iter().for_each(|&s| {
-            st.byz_vote(s, Prevote, H, round, Some(block.hash()));
-        });
-    };
-    let time_out =
-        |st: &mut Tm, seats: &[Seat], t: Timeout| seats.iter().for_each(|&s| st.timeout(s, t));
-    let advance = |st: &mut Tm, round: u32| {
-        st.deliver_where(&HONEST, votes(Precommit, H, round, &HONEST));
-        time_out(st, &HONEST, Timeout::Precommit);
-        for s in HONEST {
-            let v = st.view(s);
-            assert_eq!((v.height, v.round), (H, round + 1));
-        }
-    };
-    let miss_the_polka = |st: &mut Tm, round: u32, seats: &[Seat]| {
-        st.deliver_where(seats, votes(Prevote, H, round, &HONEST));
-        time_out(st, seats, Timeout::Prevote);
-    };
-    st.nodes[1].as_mut().unwrap().outcome = 0;
-    st.nodes[2].as_mut().unwrap().outcome = 1;
-    st.start();
-
-    // Round 0. Seat 1 proposes u. G0, G1 and Z prevote it; G0 sees the polka and locks u.
-    let u = st.block_of(H, 0);
-    st.deliver_where(&g01, proposal(H, 0));
-    time_out(&mut st, &G2, Timeout::Propose);
-    z_prevotes(&mut st, 0, &u);
-    st.deliver_where(&G0, votes(Prevote, H, 0, &with_z(&g01)));
-    miss_the_polka(&mut st, 0, &g12);
-    advance(&mut st, 0);
-
-    // Round 1. Seat 2 proposes w. G1, G2 and Z prevote it: a polka no honest validator sees.
-    let w = st.block_of(H, 1);
-    assert_eq!((u.outcome, w.outcome), (0, 1));
-    // G0 holds its lock on u and refuses w (line 22), where the Rust test lets it time out.
-    st.deliver_where(&HONEST, proposal(H, 1));
-    z_prevotes(&mut st, 1, &w);
-    miss_the_polka(&mut st, 1, &HONEST);
-    advance(&mut st, 1);
-
-    // Round 2. Seat 3 (G0) re-proposes u, its valid value, justified by round 0. G1 locks u.
-    assert_eq!(st.proposed_in(H, 2), (u.clone(), 0));
-    st.deliver_where(&G1, votes(Prevote, H, 0, &Z));
-    st.deliver_where(&g01, proposal(H, 2));
-    time_out(&mut st, &G2, Timeout::Propose);
-    z_prevotes(&mut st, 2, &u);
-    st.deliver_where(&G1, votes(Prevote, H, 2, &with_z(&g01)));
-    miss_the_polka(&mut st, 2, &g02);
-    advance(&mut st, 2);
-
-    // Round 3. Z re-proposes w, justified by round 1. G0 (locked in round 0) and G2 prevote it.
-    st.byz_propose(4, 3, w.clone(), 1);
-    // G1, locked in round 2, sees the same polka of round 1 and refuses (line 28).
-    st.deliver_where(&HONEST, votes(Prevote, H, 1, &Z));
-    st.deliver_where(&HONEST, proposal(H, 3));
-    z_prevotes(&mut st, 3, &w);
-    miss_the_polka(&mut st, 3, &HONEST);
-    advance(&mut st, 3);
-
-    // Round 4. Seat 5 (G1) re-proposes u, justified by round 2. G2, which prevoted nil, sees
-    // the polka and locks u.
-    assert_eq!(st.proposed_in(H, 4), (u.clone(), 2));
-    st.deliver_where(&G0, votes(Prevote, H, 2, &Z));
-    st.deliver_where(&g01, proposal(H, 4));
-    time_out(&mut st, &G2, Timeout::Propose);
-    z_prevotes(&mut st, 4, &u);
-    st.deliver_where(&G2, proposal(H, 4));
-    st.deliver_where(&G2, votes(Prevote, H, 4, &with_z(&g01)));
-    miss_the_polka(&mut st, 4, &g01);
-    advance(&mut st, 4);
-
-    // Round 5. Z re-proposes w, justified by round 3. G0 and G1 precommit w; Z completes.
-    st.byz_propose(6, 5, w.clone(), 3);
-    st.deliver_where(&g01, votes(Prevote, H, 3, &Z));
-    st.deliver_where(&g01, proposal(H, 5));
-    time_out(&mut st, &G2, Timeout::Propose);
-    z_prevotes(&mut st, 5, &w);
-    st.deliver_where(&g01, votes(Prevote, H, 5, &with_z(&g01)));
-    Z.iter().for_each(|&s| {
-        st.byz_vote(s, Precommit, H, 5, Some(w.hash()));
-    });
-    st.flood();
-    Some((st, u, w))
-}
-
 #[test]
 fn six_rounds_of_relocking_are_steps_of_the_strict_model() {
-    let Some((mut st, u, w)) = six_rounds("conf-six") else {
+    let Some(mut st) = Tm::new("conf-six", 7, true) else {
         return;
     };
+    let (u, w) = tm::six_rounds(&mut st);
     // Every honest validator decided w on the round-5 certificate, in the code and in the model.
     let wid = st.id(w.hash());
     for s in HONEST {
@@ -217,6 +112,8 @@ fn six_rounds_of_relocking_are_steps_of_the_strict_model() {
         "{s:?}"
     );
     assert!(s.decide >= 5, "{s:?}");
+    // Z signed one value per round: no evidence against anyone.
+    assert_eq!(st.check_evidence(), 0);
 }
 
 fn expect_panic(what: &str, f: impl FnOnce()) -> String {
@@ -444,6 +341,7 @@ fn random_run(tag: &str, n: usize, seed: u64, steps: usize) -> Option<Stats> {
             _ => {}
         }
     }
+    st.stats.evidence = st.check_evidence();
     Some(st.stats.clone())
 }
 
@@ -475,6 +373,7 @@ fn seeded_schedules_n4() {
         total.prevote_valid_round > 0 && total.nil_by_lock > 0 && total.round_skip > 0,
         "{total:?}"
     );
+    assert!(total.evidence > 0, "{total:?}");
 }
 
 #[test]

@@ -120,6 +120,13 @@ val () = register "tm_six" (fn ts =>
     done ts;
     case run s f strict es of NONE => "1" | SOME k => words ["0", wsmall k]
   end)
+(* <handle> <f> <i> <r> <v> -> how many seats' shares of dealer i's layer for (r, v) the
+   adversary holds: corrupt seats and seats whose seed of round r is out *)
+val () = register "rk_exposed" (fn ts =>
+  let
+    val (s, ts) = state ts
+    val (f, ts) = int ts val (i, ts) = int ts val (r, ts) = int ts val (v, ts) = int ts
+  in done ts; wint (T.conf_rk_exposed f (!s) i r v) end)
 (* <f> <list of (seat round value)> <round> <value>: may a party decide (round, value) when
    exactly these precommits have been sent? *)
 val () = register "cert_decides" (fn ts =>
