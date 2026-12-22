@@ -63,17 +63,20 @@ validator may release its share. If the share rides on a Tendermint precommit an
 outcome alone, a six-round execution with $f$ of $3f+1$ validators corrupt makes every honest validator precommit a
 value that loses. The adversary then holds all $n$ shares, so no threshold helps. A share may ride on a vote only if it
 is bound to the protocol's own decision unit, sent by a validator that is already locked, and reconstructed at exactly
-the quorum. Otherwise it must follow the validator's local decision. Isabelle/CryptHOL checks both rules for a
-Tendermint model with adaptive corruption and composes release after decision with Shamir sharing over
-$\GF(3329)$. The adversary's advantage is at most the number of slots times an IND-CCA advantage against
-uniform-$z$ ML-KEM key generation, plus explicit pseudorandomness, key-recovery and non-termination terms. That
-theorem assumes ideal key generation, a random oracle and abstract ML-KEM algorithms. A separate theorem gives a
+the quorum. Otherwise it must follow the validator's local decision. Isabelle/CryptHOL proves the consensus side
+of both rules for a Tendermint model with adaptive corruption. It composes one of them, release after decision,
+with Shamir sharing over $\GF(3329)$ into one bound: the adversary's advantage is at most the number of slots times
+an IND-CCA advantage against a KEM with the shape of uniform-$z$ ML-KEM key generation, plus explicit
+pseudorandomness, key-recovery and non-termination terms. That theorem assumes ideal key generation and a random
+oracle, and its ML-KEM algorithms are abstract functions. A separate theorem gives a
 perfect simulation of a core key-generation session under adaptive corruption with erasures, for an adversary that only
 observes before the public key opens. We also describe a dealer-free protocol that outputs stock FIPS~203
 ML-KEM-768 key pairs with identifiable abort. An internal audit broke its first version in five ways. In a
-single-process simulation the current version sent 26.8\kB{} per validator per key at $n=100$ in a batch of eight,
-signatures included, and a release vote carries a 1,152-byte share. The network and the chain are modelled,
-$n=2000$ was not run, and the protocol's active security rests on tests and has no proof.\par}
+single-process simulation the current version sent 26.8\kB{} per validator per key at $n=100$ in a session of eight
+keys, signatures included, with a 1,152-byte release share. A packed variant sent 4.5\kB{} at $n = 100$ in a session
+of 96 keys and 0.9\kB{} at $n = 2000$ in a session of 1,536, with shares of 144 and 9 bytes. The network and the
+chain are modelled, the large sessions ran once, and the protocols' active security rests on tests and has no
+proof.\par}
 \vspace{2.5ex}
 }]
 
@@ -118,13 +121,15 @@ This choice moves the difficulty to three places, which give the three contribut
   property for a Tendermint model with adaptive corruption, checks the six-round execution, and composes release
   after decision with Shamir sharing over $\GF(3329)$ and a random-oracle step for the implicit-rejection secret
   $z$. The end-to-end bound is the number of slots times the IND-CCA advantage against uniform-$z$ ML-KEM key
-  generation, plus explicit terms. The key distribution is exact given every value the key-generation protocol
-  opens. A further theorem simulates a core key-generation session under adaptive corruption with erasures
-  (Section~\ref{sec:proofs}).
+  generation, plus explicit terms. The key distribution is exact given every square that the key-generation
+  protocol opens. The protocol's other openings, which are blinded check values, coins and after a dispute a whole
+  discarded batch, are not in that statement. A further theorem simulates a core key-generation session under
+  adaptive corruption with erasures (Section~\ref{sec:proofs}).
 \item \textbf{Dealer-free key generation.} A protocol among the validators produces stock FIPS~203 ML-KEM-768 key
   pairs with no dealer, with blame assigned by replaying every party's program on its published seed and signed
-  messages. We report its measured traffic, the audit that broke its first version, and the defects that the formal
-  model and the tests found afterwards (Sections~\ref{sec:keygen} and~\ref{sec:eval}).
+  messages. We report its measured traffic, the audit that broke its first version, the defects that the formal
+  model and the tests found afterwards, and a packed variant that shrinks the release share from 1,152 to 144 bytes
+  at $n = 100$ (Sections~\ref{sec:keygen} and~\ref{sec:eval}).
 \end{enumerate}
 
 The three parts are connected by one reduction and separated by several gaps, and the paper states both. The
@@ -397,7 +402,7 @@ FairyRing~\cite{fairblock2026fairyring} carries per-height key shares in CometBF
 height. We did not analyse its timing.
 
 To our knowledge the execution that exposes every honest validator, the resulting statement that no threshold
-repairs a round-free binding in Tendermint, and the machine-checked forms of both rules are new. The rule itself is
+repairs a round-free binding in Tendermint, and the machine-checked consensus statements for both rules are new. The rule itself is
 a restatement of~\cite{xiang2024latency} with the binding made explicit.
 
 \section{Machine-checked security}\label{sec:proofs}
@@ -425,7 +430,7 @@ Adaptive & 5 & 2,213 & key generation with\\
 
 \begin{table*}[t]
 \caption{The chain of machine-checked statements. Steps 1 to 5 compose into Theorem~\ref{thm:e2e}. Step~6 composes
-with steps 2 and 3 only.}\label{tab:chain}
+with steps 2 and 3 only: it is not joined to the consensus game of step~1 or to the oracle of step~4.}\label{tab:chain}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}r>{\RR}p{4.6cm}>{\RR}p{3.3cm}>{\RR}X@{}}
 \toprule
@@ -436,7 +441,7 @@ with steps 2 and 3 only.}\label{tab:chain}
 3 & Opened squares added to the adversary's view & none (independent) & each $x$ uniform and nonzero; nothing else opened \\
 4 & Derived $z$ to uniform $z$ & key-recovery and non-termination terms & $H$ a random oracle on $(ek, \shat)$, independent of the KEM's own hashing \\
 5 & Keys from fair bits to keys from an expanded seed & two distinguishing terms & nothing; the terms are explicit \\
-6 & Core key-generation session with erasures to ideal key generation & none (perfect simulation) & erasure of all but the kept share before any opening; no wrong messages before the opening \\
+6 & Core key-generation session with erasures to ideal key generation & none (perfect simulation) & every honest party has erased all but its kept share before any share of $\that$ is visible; the adversary is passive before the opening; a party corrupted before the opening yields its shares of $x$ and nothing else; no abort or retry; each $x$ uniform and nonzero by assumption; all sessions open before any release \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -499,8 +504,12 @@ square before its first query.
 \end{thm}
 
 The key generation in this statement is K-PKE key generation with ideal randomness: a public $\rho$, and $s$ and $e$
-with exact $\mathrm{CBD}_2$ coefficients. It is the distribution of FIPS~203 key generation when its PRF is replaced
-by fair coins. The map from $(\rho, s, e)$ to the key pair, which stands for matrix expansion, the number-theoretic
+with exact $\mathrm{CBD}_2$ coefficients. It is the distribution of FIPS~203 key generation when both its hash $G$
+and its PRF are replaced: $\rho$ is drawn from a separate public distribution, independently for each slot, and the
+bits are fair coins. In the protocol $\rho$ is a hash of a beacon value and the slot. The distinguishing terms below
+therefore also absorb any distance between that $\rho$ and the seed FIPS~203 would derive, and they are small only if
+the beacon-derived $\rho$ is close to uniform. The beacon's bootstrap can be biased by withholding, and nothing here
+models it. The map from $(\rho, s, e)$ to the key pair, which stands for matrix expansion, the number-theoretic
 transform and encoding, is an abstract function in the theorems. A further step (\isa{seeded\_keygen\_step}) bounds the
 IND-CCA advantage for keys from fair bits by the advantage for keys expanded from a short seed, plus the advantages
 of two explicit distinguishers between the expansion and fair bits. No pseudorandomness assumption is made. It
@@ -602,8 +611,11 @@ $(ek, \shat)$. The terms $\nu_b$ are the probabilities that this game does not e
 Each term has a caveat.
 \begin{itemize}[leftmargin=1.2em]
 \item \emph{ML-KEM is abstract.} Encapsulation, decapsulation and the map from randomness to keys are arbitrary
-  fixed functions. ``ML-KEM'' on the right-hand side means the IND-CCA advantage of whatever is supplied. Linking it
-  to FIPS~203 as specified, for instance through~\cite{almeida2024formally}, is not done.
+  fixed functions. ``ML-KEM'' on the right-hand side means the IND-CCA advantage of whatever is supplied, for a key
+  generation with the shape of FIPS~203. The shape of ML-KEM-768 itself, 6,144 bits grouped into $\mathrm{CBD}_2$
+  coefficients, is instantiated only for the statements of Section~\ref{sec:sqrt}. No instance of the random-oracle
+  or Tendermint locales at that shape has been written, and the instances that exist use a one-bit toy. Linking the
+  right-hand side to FIPS~203 as specified, for instance through~\cite{almeida2024formally}, is not done.
 \item \emph{Key recovery is stated and not bounded.} The table also holds the reduction's own queries at the other
   slots' keys, so $\kappa_b$ includes the event that two slots draw the same key pair. Bounding it by a hardness
   assumption needs structure that the abstract KEM lacks.
@@ -652,20 +664,35 @@ outside the set contributes only its shares of $\shat$ and $\that$, and that pai
 The proof exposes an ordering condition on erasure. Every honest party must have erased before any honest share of
 $\that$ is visible. If one party erases and posts, and the adversary reads the post and then corrupts a second party
 that has not yet erased, the second party's state fixes values of the simulator's own run while the simulated
-opening is already pinned by the key. Erasing and then posting, party by party, is therefore not enough. Shares of
-$\that$ may be posted only after the check round is final on the chain, and a party erases when it sees that
-finality. The implementation had no erasure step when the theorem was proved. It now erases in this order, and a
-test in which the adversary inspects what every party still holds in every round asserts that all honest seeds,
-rows, pair seeds and stored messages are gone before any share of $\that$ is visible. The simulation erases memory.
-Durable storage and a real chain's notion of finality are outside it.
+opening is already pinned by the key. Erasing and then posting, party by party, is therefore not enough. Nor is
+the rule ``erase on seeing that the check round is final, then post''. A slow honest party may not yet have seen
+that finality when another party's share appears, and it can be corrupted at that moment with its state intact.
 
-The model stops short of the protocol in four ways. Before the opening the adversary observes and corrupts but
+The theorem's hypothesis is global, and a party cannot enforce it alone. We turn it into a rule with an explicit
+timing assumption. Let $\Delta$ be a bound such that, once the first honest party observes that the check round is
+final, every honest party observes it and has erased within $\Delta$. No honest party posts a share of $\that$ until
+$\Delta$ has passed since its own observation. Under this assumption every honest party has erased before any
+honest share is visible. The bound is an assumption about the network and the chain and is not proved of anything.
+It is in keeping with the synchrony that the protocol already needs, and it adds $\Delta$ to every session.
+
+The implementation had no erasure step when the theorem was proved. Its simulation now erases every honest party in
+one step of the driver, after the check round and before the opening, and a test in which the adversary inspects
+what every party still holds in every round asserts that all honest seeds, rows, pair seeds and stored messages are
+gone before any share of $\that$ is visible. That test checks the lockstep driver. It does not check a rule that each
+party enforces for itself, the wait of $\Delta$ is not implemented, and the adversary in the code is static. The
+simulation erases memory. Durable storage and a real chain's notion of finality are outside it.
+
+The model stops short of the protocol in five ways. Before the opening the adversary observes and corrupts but
 sends no wrong message, so the soundness of the checks is outside it. A corrupted party's state before the opening
 is its shares of the $x$ values. Its dealt polynomials, mask shares, blinds and the check openings are not in the
 proved instance. Abort and retry is not an adversary move. The session samples $x$ on the nonzero residues, and the
-argument that discarding rows with $y = 0$ yields that distribution is not formalized. The pairwise masks of
+argument that discarding rows with $y = 0$ yields that distribution is not formalized. All sessions of the pool
+finish before any of them opens, and all open before the release game starts, so an adversary that chooses its
+corruptions in one pool after interacting with the keys of an earlier pool is not covered. The pairwise masks of
 Section~\ref{sec:keygen} are pseudorandom, so a version that includes them needs an error term where this theorem has
-an equality.
+an equality. Theories that add aborts as adversary moves, an active adversary under a stated hypothesis on the
+checks, more of the pre-opening state and the selection of nonzero rows are being written. They are unaudited and
+we claim nothing from them here.
 
 \subsection{Disputes}\label{sec:dispute}
 
@@ -684,14 +711,22 @@ blamed by the rules (\isa{unverified\_relay\_blames\_honest}). Section~\ref{sec:
 \subsection{Trust in the development}
 
 Small instances show that each set of locale assumptions is satisfiable. They use a deliberately insecure toy KEM,
-so that no advantage is forced to zero. A separate internal audit read the first six theories before reading any
-report and rebuilt them. It found no error in the release theorem. It raised the two limits above and eight smaller points,
-of which seven were then addressed and the eighth is the scope of the game listed in Section~\ref{sec:limits}. No
-independent reader has yet examined the statements of
-Sections~\ref{sec:sqrt} to~\ref{sec:adaptive} beyond the squares lemma. The definitions most worth a second reading are the
-random-oracle games and the erasure model. The sessions were built with Isabelle2026 and the Archive of Formal
-Proofs. The last two additions were built from sources identical to the released ones under temporary session names,
-and one build of all three sessions together at a single revision is still owed.
+so that no advantage is forced to zero. Two internal audits by cold readers have examined the statements. The first
+read the six theories behind Theorem~\ref{thm:release} and the squares lemma before reading any report, and
+rebuilt them. It found no error in the release theorem. It raised the two limits named in Section~\ref{sec:game}
+and eight smaller points, of which seven were then addressed and the eighth is the scope of the game listed in
+Section~\ref{sec:limits}. The second read the statements of Sections~\ref{sec:sqrt} to~\ref{sec:adaptive}, the code
+they describe and an earlier version of this paper. It found that the theorems mean what their names say and that
+no term on the right-hand side of Theorem~\ref{thm:e2e} hides an advantage. It ranked three limits above the rest:
+the erasure rule that the earlier text gave did not imply the theorem's hypothesis, one sentence overstated what
+the key distribution is exact against, and no statement composes Theorem~\ref{thm:adaptive} with
+Theorem~\ref{thm:e2e}. The first two are corrected in this version and the third stands. Both audits were carried
+out by AI agents within the project, and neither is an external review.
+
+The sessions were built with Isabelle2026 and the Archive of Formal Proofs. The random-oracle and adaptive theories
+were built from sources identical to the released ones under temporary session names. One build of all three
+sessions together at a single revision was queued by the second audit and had not completed when this version was
+written.
 
 \section{Dealer-free key generation}\label{sec:keygen}
 
@@ -782,7 +817,8 @@ signed root has sent nothing.
 \subsection{Release}
 
 A validator's release is its share of the 768 coefficients of $\shat$. With all $n$ votes of which $f$ are wrong,
-Reed--Solomon decoding at degree $f$ returns $\shat$ and identifies the wrong voters. The result is accepted only if
+Reed--Solomon decoding at degree $f$ returns $\shat$ and identifies the wrong voters. Wrong voters are named only
+when $2f$ votes agree with the decoded polynomial. The result is accepted only if
 $s$ and $e = \that - \Ahat\shat$, taken back from the transform domain, have all coefficients in $[-2, 2]$. The
 decapsulation key is then assembled with the derived $z$. Nothing submitted at release can change it, since $ek$
 fixes $\shat$ and $z$ is a function of both. Proactive refresh and resharing to a new committee use the same checked
@@ -821,31 +857,57 @@ signed with a hash-based one-time scheme whose leaf counter lived in memory, so 
 was replaced by ML-DSA-65. A mutation run showed that removing signature verification from certificates failed only
 one test, and tests for the three consumers were added.
 
+The tests written for the packed variant of Section~\ref{sec:packing} then found two more defects in this protocol.
+A corrupt sender could commit to a message under its signed root, withhold it and deliver it one round late. The
+honest recipient kept the late message and presented it in the dispute, its replay differed from what it had done,
+and it was blamed. A message that arrives after its round is now dropped. At release, with few honest votes present,
+$f$ corrupt votes on a polynomial with the true secret through some of the honest votes could be the unique
+decoding. The key was right, and the honest voters off that polynomial were named as wrong. This is the reason for
+the rule of $2f$ agreeing votes above. Each of these defects passed the tests that existed when it was found.
+
 \subsection{Packing}\label{sec:packing}
 
-Packed sharing~\cite{franklin1992communication} would put $w$ secrets in one sharing and cut both generation and
-release. It is in progress and nothing here is measured. A study with a Python prototype isolated what a sound
-packed version needs at $n = 3f+1$ with privacy $f$, where sharings have degree $f + w - 1$.
+Packed sharing~\cite{franklin1992communication} puts $w$ secrets in one sharing. After the protocol above was
+measured, a packed variant was built on the same engine, with the same chain, coins, signed roots, replay and
+erasure. A sharing holds one coefficient of $w$ different keys, and each key is stored in blocks of $w_s$ of its own
+coefficients, with $(w, w_s) = (12, 8)$ at $n = 100$ and $(192, 128)$ at $n = 2000$. A session has 22 rounds
+where the unpacked one has seven.
 
-First, only polynomials of degree at most $2f$ can be checked by posting shares. A product of two packed sharings has
-degree $2f + 2w - 2$. The present square check, applied to packed rows, is forgeable: in a script, corrupt parties
-forged 20 of 20 openings at each tested $(n, w)$ with $w \ge 2$, and 0 of 20 at $w = 1$. The replacement is a
-compressed inner-product check in the style of Goyal and Song~\cite{goyal2020malicious}. Second, a sharing that was
-multiplied by a public interpolant must be re-randomized before any share of it is opened. Third, the public key
-must be opened from hash-committed shares bound by a fingerprint, because Reed--Solomon decoding no longer corrects
-$f$ errors. Fourth, release needs a per-share anchor committed at generation for the same reason. These follow the
-structure of packed honest-majority protocols~\cite{escudero2022turbopack,goyal2022sharing,escudero2023superpack}.
+A study with a Python prototype first isolated what packing needs at $n = 3f+1$ with privacy $f$, where a fresh
+sharing has degree $f + w - 1$. Only polynomials of degree at most $2f$ can be checked by posting shares, since
+above that the honest shares no longer fix the polynomial. A product of two packed sharings has degree
+$2f + 2w - 2$, and the unpacked square check applied to packed rows is forgeable: in a script, corrupt parties forged
+20 of 20 openings at each tested $(n, w)$ with $w \ge 2$, and 0 of 20 at $w = 1$. The packed protocol replaces it by
+three levels of a compressed inner-product check in the style of Goyal and Song~\cite{goyal2020malicious}, each run
+through a designated party. A sharing that was multiplied by a public interpolant is re-randomized before any share of it is opened. Secrets
+move from the across-key layout to per-key blocks in one masked step, and a single check relates the stored blocks
+to the rows from which the public key is computed. The public key is opened from hash-committed shares bound by a blinded
+fingerprint, with the committed openings posted on the chain if the opener misbehaves, because Reed--Solomon
+decoding no longer corrects $f$ wrong posts. No configuration with unused slots is admitted. These steps follow the
+structure of packed honest-majority
+protocols~\cite{escudero2022turbopack,goyal2022sharing,escudero2023superpack}.
 
-A cost model, which is a model and not a measurement, puts a design that packs across keys at 3.5 to 5.3\kB{} sent
-per validator per key at $n = 100$ with $w = 12$, and at 0.2 to 0.3\kB{} at $n = 2000$ with $w = 192$, in batches of
-about 7,200 keys, with release shares of 96 and 6 bytes.
+Release changes as well. Stored blocks have degree $f + w_s - 1$, and unique decoding of $n$ votes no longer covers
+$f$ wrong ones. The implementation falls back to Guruswami--Sudan list decoding~\cite{guruswami1999improved} and
+selects the candidate that passes the key check. With $f$ wrong votes this needs $(m - f)^2 > m(f + w_s - 1)$ among
+the $m$ votes present, which is 95 of 100 votes and 1,891 of 2,000. With fewer votes the release fails and names
+nobody.
+
+Besides the two defects reported in Section~\ref{sec:history}, the packed tests found two in the packed protocol
+itself. After every corrupt validator had been excluded, a session ran at privacy zero, where the square of a
+root interpolant no longer fits the degree, and sessions of honest parties failed their square check forever. A
+refresh of packed shares would have added masks that vanish on one slot only and destroyed every key.
+
+Nothing about the packed protocol is proved. Theorem~\ref{thm:adaptive} does not cover its session, the soundness
+of its checks is argued, and its mutation runs were not yet reported when this version was written.
 
 \section{Evaluation}\label{sec:eval}
 
 \subsection{What was measured}
 
-The key-generation crate is about 6,400 lines of Rust including its tests. A single process runs all $n$ parties
-and passes messages as function calls. Bytes are counted per message actually sent to another party: 12 bits per field element, 20 bytes
+The key-generation crate was about 6,400 lines of Rust including its tests when the unpacked protocol was
+measured, and is about 10,000 with the packed one. A single process runs all $n$ parties and passes messages as
+function calls. Bytes are counted per message actually sent to another party: 12 bits per field element, 20 bytes
 per extension-field element, 32 bytes per hash, a Merkle path for every point-to-point message, and a 36-byte root
 post with a 3,309-byte signature for every signed round. The counts exclude transport framing, the chain's own
 authentication of posts other than round roots, and the beacon. The measurements were taken on an Apple M2~Max that
@@ -885,14 +947,59 @@ keys. The batch of eight at $n = 100$ costs 26.8\kB{} per validator per key. Lar
 One dispute and its re-run, caused by a single wrong dealt share, cost 129\kB{} per validator at $n = 31$ and
 255\kB{} at $n = 100$, since every party posts its inbox and outbox with paths. A release share is 1,152\B. With an
 ML-DSA-65 signature and framing a release vote is 4,593\B{} by the lengths of the encoding. Simulating all 100
-parties took 0.13 to 0.21 seconds of elapsed time per key on several threads. The simulation's cost per key grows as
-the cube of $n$, which puts one key at $n = 2000$ at tens of minutes, and that run was not made. By arithmetic from
-the message counts, the cost per key at $n = 2000$ would be unchanged, with seeds of about 33\kB{} and Merkle paths
-of about 1.2\,MB per validator per session. These figures are extrapolations.
+parties took 0.13 to 0.21 seconds of elapsed time per key on several threads. The unpacked protocol was not run
+above $n = 100$. By arithmetic from the message counts, its cost per key at $n = 2000$ would be unchanged, with
+seeds of about 33\kB{} and Merkle paths of about 1.2\,MB per validator per session. These figures are
+extrapolations.
+
+\subsection{Packed sessions}
+
+Table~\ref{tab:packed} gives the packed protocol's traffic. These figures come from the packed protocol's own
+measurement report, with one run per size at $n = 2000$, on a machine other than the one used for
+Table~\ref{tab:cost}. They were not independently repeated, and the code was still changing when this version was
+written.
+
+\begin{table}[t]
+\caption{Measured traffic of honest packed key generation, in bytes sent per validator per key. ``Bodies'' are
+message contents. The total also includes a party's own chain posts other than roots. The last column is the
+release share.}\label{tab:packed}
+\centering\small
+\begin{tabular}{@{}rrrrrrr@{}}
+\toprule
+$n$ & Keys & Total & Bodies & Paths & Roots & Share \\
+\midrule
+16   & 16    & 24,590 & 22,137 & 538   & 1,803 & 1,152 \\
+100  & 12    & 9,371  & 4,648  & 2,788 & 1,876 & 144 \\
+100  & 96    & 4,514  & 3,913  & 349   & 235   & 144 \\
+2000 & 192   & 5,872  & 2,031  & 3,734 & 104   & 9 \\
+2000 & 1,536 & 943    & 456    & 473   & 13    & 9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At $n = 100$ with 96 keys a validator sends 4.5\kB{} per key, against 26.8\kB{} unpacked in a session of eight. The
+message bodies are 3.9\kB, where the prototype study's cost model predicted 3.7\kB. At $n = 16$ packing does not
+pay: the width is two, and the storage step and the compression cost more than they save.
+
+Three costs stand out. The transport is larger than the protocol in small sessions. The packed protocol has seven
+rounds in which every validator sends point-to-point messages, each with a signed root and a path per message. Per
+session this is 33.5\kB{} of paths and 22.5\kB{} of signed roots per validator at $n = 100$, and 717\kB{} and
+20\kB{} at $n = 2000$. Every validator also downloads all signed roots, which is 2.25\,MB per session at $n = 100$
+and 39.9\,MB at $n = 2000$. Second, the storage step does not amortize at $n = 2000$ in sessions of this size. It
+deals whole tiles and needs more than $f$ dealers, so 195 of the 456 bytes of bodies per key in the session of 1,536
+keys are storage triples, where the model predicted 10. Third, the largest sender in that session, a collector, sent
+13.7\kB{} per key.
+
+The sessions at $n = 2000$ took 215 and 378 seconds with 6.7 and 11.7\,GB of memory for all 2,000 parties in one
+process, on about 1.7 processor cores, and are not benchmarks. Release with $f$ wrong votes among all $n$ took 14 to
+29\,ms at $n = 100$ and 3.6 seconds at $n = 2000$, and in each run the key was unchanged and exactly the wrong voters
+were named. A dispute with one wrong dealt share cost 33.2\kB{} per validator per key at $n = 100$ in a session of
+12 keys.
 
 \subsection{Tests and mutations}
 
-The crate has 33 tests. A fuzz test runs 24 trials at $n \in \{4, 7, 10\}$ in which $f$ corrupt parties tamper at
+The crate had 33 tests when the unpacked protocol was measured and has 66 with the packed protocol. A fuzz test of
+the unpacked protocol runs 24 trials at $n \in \{4, 7, 10\}$ in which $f$ corrupt parties tamper at
 random with point-to-point messages, roots, chain posts, coins, check values and dispute reveals, commit to messages
 they do not deliver, and inject messages in other parties' names. It asserts that every blamed, excluded or slashed
 party is corrupt, that every disputed pair has a corrupt member, and that exactly one attempt reaches the opening.
@@ -987,8 +1094,9 @@ pools generation views. Raising this to the quorum needs a generation with priva
 information-theoretic multiplication stops, so it needs a computational one. Bribery, evidence of early release and
 slashing are not treated in this paper.
 
-\para{Measurement.} One machine, one process, a modelled network and chain, no measurement above $n = 100$ or above
-eight keys per session, and packing unmeasured.
+\para{Measurement.} One process, a modelled network and chain, and single runs for the large sessions. The unpacked
+protocol was not measured above $n = 100$ or above eight keys per session. The packed figures were not repeated by
+us. No session was large enough for the per-session transport to fall below the protocol's own traffic.
 
 \para{Review.} The code and proofs were produced in a few days. Apart from the two internal audits described, nothing
 here has been reviewed by anyone outside the project.
@@ -1014,7 +1122,7 @@ research. Anthropic Claude, Google Gemini and collaborating AI agents assisted w
 audits, analysis and drafting. This preprint has not undergone external peer review or a
 production security audit, and the software must not be used to protect anything of value.
 
-{\small
+{\footnotesize
 \bibliographystyle{abbrvunsrt}
 \bibliography{refs}
 }

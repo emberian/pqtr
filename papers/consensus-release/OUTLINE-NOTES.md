@@ -1,6 +1,8 @@
 # Paper 1: claims, evidence, pending
 
-Draft v0.1.0 of "When May a Validator Release Its Share?" (`main.tex`, `refs.bib`, `main.pdf`), written 21 December 2026.
+Draft v0.1.0 of "When May a Validator Release Its Share?" (`main.tex`, `refs.bib`, `main.pdf`), written 21 December 2026
+and revised the same night after the second Isabelle audit and the landing of the packed protocol (see "Revision 2" below;
+where that section and an older row disagree, the section is current).
 This file lists every claim in the draft with where its evidence is, then everything still pending. It is a working
 note for going through the draft, not part of the paper.
 
@@ -14,11 +16,68 @@ grepped every name cited in the paper against the `.thy` files on 21 Dec; I did 
 the primary source for this draft. **READ-LANE** a research lane read it and I rely on its report. **ARGUED** reasoning
 only. **MEMORY** from my own recall, not checked against a source in this session.
 
+## Revision 2 (after `a6daaa5`)
+
+Inputs: `CR/lanes/L4-crypthol-games/audit/audit-3.md` (cold audit of the ROM, key-generation and adaptive statements and of
+the paper at `a6daaa5`: P0 0, P1 3, P2 10) and `PQTR/docs/reports/pqtr-mpc-pk.md` (packed protocol built and measured).
+Table numbers below are the revised paper's: 1 six rounds, 2 search, 3 protocols, 4 sessions, 5 chain, 6 unpacked traffic,
+7 packed traffic. The audit calls the chain table "Table 2".
+
+### Audit corrections made
+
+| Audit item | Change in the paper |
+|---|---|
+| P1-2, line 121 | Contribution (ii) now says "exact given every square that the key-generation protocol opens" and lists what else is opened and not covered (blinded check values, coins, a discarded batch). |
+| P1-1, lines 655–659 | §4.5 now says the per-party rule "erase on seeing finality, then post" does **not** give the theorem's hypothesis, and states a synchrony bound Δ as an explicit assumption: once the first honest party observes the check round final, every honest party observes it and erases within Δ; nobody posts a share of t̂ until Δ after its own observation. Says the bound is assumed, adds Δ per session, and is not implemented. The test is described as checking the lockstep driver, and the code's adversary as static. |
+| P2-6, chain table row 6 | Row now lists: all honest parties erased before any t̂ share is visible; passive before the opening; pre-opening corruption yields shares of x only; no abort or retry; x uniform nonzero by assumption; all sessions open before any release. Caption says step 6 is not joined to the consensus game or the oracle. |
+| P2-4, lines 501–503 | Now "when both its hash G and its PRF are replaced": ρ from a separate public distribution per slot; the distinguishing terms absorb the distance between the beacon-derived ρ and FIPS 203's; small only if that ρ is near uniform; beacon bootstrap biasable by withholding and unmodelled. |
+| P2-7, line 66 | Abstract: "proves the consensus side of both rules ... composes one of them, release after decision, ... into one bound". §3.5's novelty sentence now says "machine-checked consensus statements for both rules". |
+| P2-3 | Abstract: "a KEM with the shape of uniform-z ML-KEM key generation ... its ML-KEM algorithms are abstract functions". §4.4 first caveat: the ML-KEM-768 shape is instantiated only for the §4.2 statements; no instance of the random-oracle or Tendermint locales at that shape exists; existing instances are one-bit toys. |
+| P2-8, lines 690–694 | Trust paragraph rewritten: two internal audits, what the second found, which two of its three P1s are corrected here and that the third (no composed statement) stands; both audits by AI agents within the project. The single-revision build is described as queued by the second audit and not completed. |
+| P2-5 | §4.5 limitations: "five ways" now, adding that all sessions finish and open before the release game starts (pools interleaved with releases are not covered). |
+| P1-3 | Already disclosed; no new text beyond the table caption and the trust paragraph. |
+| P2-1, P2-2 | No change (audit: accurate as written). |
+
+Also added to §4.5: one sentence that theories for aborts, an active adversary under a hypothesis on the checks, more
+pre-opening state and row selection are being written, are unaudited, and that the paper claims nothing from them
+(`CR/isabelle/mpc_active/`, audit-3 §5). No report from that lane existed when I finished.
+
+Not changed although the audit mentions it: `Coupled_ROM.thy` stale scope text (P2-9) and the lemma name in P2-10 are
+theory edits for the Isabelle lane, not paper edits.
+
+### Packed protocol (new §5.6, §6.3, Table 7, abstract, intro (iii), §8 "Measurement")
+
+Every packed figure is from `PQTR/docs/reports/pqtr-mpc-pk.md` (tagged RAN there). **I did not re-run any of them**: the
+`crates/pqtr-mpc` tree had uncommitted edits (`packed.rs`, `protocol.rs`, `tests_packed.rs`) both times I looked, so a run of
+mine would not have been at a commit. The report itself still had unfilled placeholders (mutation table, commit list, a
+3,840-key column) when I read it. The paper says the figures "come from the packed protocol's own measurement report",
+"were not independently repeated", and that "the code was still changing".
+
+| Claim | Evidence (sections of `pqtr-mpc-pk.md`) |
+|---|---|
+| Widths (12, 8) at n = 100 and (192, 128) at n = 2000; 22 rounds against 7 | §0 item 1, §1.1 |
+| Degree-2f rule; forged unpacked check on packed rows 20/20 at w ≥ 2, 0/20 at w = 1 | `pqtr-mpc-improve.md` §5.1; packing study §1 |
+| Three-level compressed square check through level kings; re-randomisation; one storage check; committed opening with fingerprint and chain fallback; no padding slots | §1.1, §1.2, §1.3 items 1–5 |
+| Release by Guruswami–Sudan list decoding with the key check as selector; needs (m − f)² > m·D_s; 95 of 100 and 1,891 of 2,000 | §0 item 2, §5.4 (the two thresholds are INFERRED there from the inequality; tested at n = 16) |
+| Two defects in the unpacked protocol found by the packed tests (late-delivered committed message; attribution with few honest votes, hence "named only when 2f votes agree") | §3.3 items 1–2 |
+| Two defects in the packed protocol (privacy 0 after exclusions; refresh destroying keys) | §3.3 items 3–4 |
+| Nothing proved; Theorem 8 does not cover the packed session; mutation runs not reported | §7 item 1; §2.3 last line; the ⟨MUTTABLE⟩ placeholder |
+| Table 7 rows | §0 table, §5.1, §5.2, §5.3 (192- and 1,536-key columns). The n = 16 row's "other posts" is my subtraction. |
+| Bodies 3.9 kB measured against 3.7 kB modelled at n = 100, 96 keys; packing does not pay at n = 16 | §5.1, §5.2 |
+| Per-session transport: 33.5 / 22.5 kB (n = 100) and 717 / 20 kB (n = 2000) sent; 2.25 MB and 39.9 MB of signed roots downloaded | §6 table |
+| Storage triples 195 of 456 B per key at n = 2000, 1,536 keys, against 10 in the model; largest sender 13.7 kB per key | §5.3 |
+| 215 s / 6.7 GB and 378 s / 11.7 GB, about 1.7 cores; release 14–29 ms and 3.6 s with f wrong votes; dispute 33.2 kB per validator per key | §5.3, §5.4, §5.1 |
+| 66 tests; crate about 10,000 lines | §0 item 5 and `grep -c '#[test]'` (66) / `wc -l` (9,995) on the working tree at 22:35, which was dirty |
+
+Unpacked figures (Table 6) are unchanged and still mine, at `7718848`. The working-tree `docs/MPC_BENCH.md` now shows the
+same unpacked numbers (30,686 / 21,399 / 67,405 / 26,784), so the stale-doc note in "Measurements" below is resolved once
+that file is committed.
+
 ## Title, style, build
 
 - Title is new ("When May a Validator Release Its Share?"); the working title became the subtitle's first clause. Open to change.
 - Style follows the dark-coordination preprint v0.3.0: two-column letter, newtx fonts, pdfTeX + hyperref, same title block
-  and affiliation line, limits in the abstract, a "Reproducibility and disclosure" paragraph. 14 pages.
+  and affiliation line, limits in the abstract, a "Reproducibility and disclosure" paragraph. 15 pages after revision 2.
 - References are numbered in order of first citation, as in that preprint. `abbrvunsrt.bst` is the standard `abbrv.bst`
   with its `SORT` line removed.
 - Build: `latexmk -pdf main.tex` in this directory (TeX Live 2022, pdfTeX).
@@ -208,16 +267,23 @@ Items marked (blocks v0.1.0?) are my judgement; ember decides.
 1. **Companion archive does not exist yet.** The paper says it contains the Rust workspace, 22 theories with the session
    file, the timing and packing scripts with outputs, and the audit reports. The theories are uncommitted in `CR/isabelle/`;
    the scripts are in lane directories; the reports contain machine names and local paths and need a pass before release.
-2. **One build of all three Isabelle sessions under their real names at one revision** (the paper says it is owed).
-   `ROM_Release`, `Coupled_ROM` and `mpc_adaptive/` were only built under temporary session names.
-3. **Cold audit of the statements in `MLKEM_Keygen`, `KEM_Steps`, `Random_Function`, `ROM_Release`, `Coupled_ROM`, `mpc_adaptive/`.**
-   The paper says no independent reader has examined them. (blocks peer review, not necessarily Zenodo)
-4. **`report-isa-adaptive-2.md` had not appeared** when this draft was finished. If the active-adversary, full-state,
+2. **One build of all three Isabelle sessions under their real names at one revision.** Queued by the second audit on the
+   build server (lane `isa-audit3`); at 22:40 on 21 Dec it was still waiting for a slot. The paper says it "had not
+   completed when this version was written". When it is green, change that sentence in §4.7.
+3. **Done: cold audit of `MLKEM_Keygen`, `KEM_Steps`, `Random_Function`, `ROM_Release`, `Coupled_ROM`, `mpc_adaptive/`** (audit-3).
+   Its paper corrections are in (Revision 2). Still open from it: P1-3 (no composed theorem), P2-1 (ν terms over a typed
+   interface), P2-3 (an ML-KEM-768-shaped instance of the ROM/Tendermint locales), P2-9 and P2-10 (theory text).
+   The Δ rule of §4.5 is an assumption I wrote to satisfy P1-1; the auditor's alternative (erase on committing to the check
+   values, if the dispute path can do without the seed afterwards) is not explored. **ember or the proof lane should
+   confirm the Δ statement implies the hypothesis as worded.**
+4. **`report-isa-adaptive-2.md` had not appeared** when this draft was finished (theories exist in `CR/isabelle/mpc_active/`,
+   in progress, unaudited; the paper mentions them in one sentence and claims nothing from them). If the active-adversary, full-state,
    abort-retry and x = 0 gaps close, §4.5 (the "four ways" paragraph), Table 5 row 6, the abstract's "only observes" clause
    and §8 "End-to-end security" all change.
-5. **Packing (PK) has no implementation numbers.** No `pqtr-mpc-pk.md` exists. §5.6 quotes a cost model only. When PK lands:
-   replace the model paragraph with measurements, update the abstract's per-key figure and the release-share size, and
-   add the packed protocol's tests to §6.3.
+5. **Packing (PK) has landed and is in the paper from its report, unrepeated by me.** Before v0.1.0: re-run
+   `mpc_bench --n 100 --packed --keys 96 --detail` (seconds) at a clean commit and compare with Table 7; fill in the
+   mutation count and the 3,840-key row once the report has them; decide whether the abstract should carry the packed
+   figures at all while that protocol has no proof and no cold audit. **The packed protocol has not been audited.**
 6. **Rule (b) is not lifted to the random-oracle model**, and no single theorem composes key generation (Theorem 8) with the
    consensus model and the oracle (Theorem 7). Stated in the paper.
 7. **Key-recovery and non-termination terms** are unbounded / not shown zero at protocol level. Stated in the paper.
@@ -231,8 +297,9 @@ Items marked (blocks v0.1.0?) are my judgement; ember decides.
 11. **Citations from memory or search, not read**: Damgård–Nielsen 2007, Ishai–Ostrovsky–Zikas 2014, the two Tendermint
     verification references, Ladon, the FIPS 203 SHAKE256 input lengths. The J. Cryptology correction to Rotaru et al. is unread.
 12. **Novelty sentence in §3.5** needs a reader who knows the Tendermint and encrypted-mempool literature.
-13. **n = 2000 and batches above eight were not run.** The new multi-threaded runner (commit `f06459b`) may make n = 2000
-    feasible; the paper currently says it was not run.
+13. **Unpacked: n above 100 and sessions above eight keys were not run.** Packed: n = 2000 ran once per size. No session was
+    large enough for per-session transport to fall below the protocol's bodies; the PK report lists two transport changes
+    (unsigned roots, messages without paths) as ember's decisions, and the paper does not discuss them.
 14. **Table 3 rows outside Tendermint are unchecked arguments.** A model check for AptosBFT order votes and HotStuff-2 would
     turn "argued" into "checked". MonadBFT was left out.
 15. **Second and third papers.** Left out of this one on purpose: construction A (per-operator ML-KEM calendars), the
