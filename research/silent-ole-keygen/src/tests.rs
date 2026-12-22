@@ -4,8 +4,8 @@ use crate::{
     mlkem::{MlKem768, Toy, decapsulation_key, encapsulation_key},
     pcg::{DealtPcg, QaParams, Set, Tamper},
     protocol::{
-        Abort, Adversary, Blame, Commitments, FnAdversary, Honest, Msg, Outcome, PrfCoins, ProductOpen, Public, Session, Setup,
-        Shape, SharedCoins, Stage, check_products, lagrange_rows, run,
+        Abort, Adversary, Blame, Commitments, FnAdversary, Honest, Msg, Outcome, PrfCoins, ProductOpen, Public, Session,
+        Setup, Shape, SharedCoins, Stage, check_products, lagrange_rows, run,
     },
     rng::{Hash, Rng, Tape, h256},
 };
@@ -17,13 +17,12 @@ use std::collections::{BTreeMap, BTreeSet};
 const BLIND: usize = 2 * pqtr_mpc::ext::EXT_DEG;
 
 fn slots_for(keys: usize) -> usize {
-    // 6,144 sign slots and two blinds per key, and room for the slots whose square or mask square
-    // is zero (2 in 3,329).
+    // 6,144 sign slots and two blinds per key, and room for the slots whose square is zero.
     (keys * (6144 + BLIND) + 64).next_power_of_two()
 }
 
-fn ideal(members: usize, keys: usize, reps: usize, seed: &[u8]) -> IdealCorr<F, Ext> {
-    IdealCorr::sample(members, slots_for(keys), reps, keys * BLIND, &mut Rng::new(&[b"ideal", seed]))
+fn ideal(members: usize, keys: usize, d: usize, seed: &[u8]) -> IdealCorr<F, Ext> {
+    IdealCorr::sample(members, slots_for(keys), d, keys * BLIND, &mut Rng::new(&[b"ideal", seed]))
 }
 
 fn setup<'a>(
@@ -86,7 +85,7 @@ fn assert_keys_ok(s: &mut Session<F, Ext>, adv: &mut dyn Adversary<F, Ext>) -> V
 fn honest_run_ideal_correlations_gives_valid_keys() {
     let shape = MlKem768::new();
     for (n, members, keys) in [(4, 3, 1), (7, 5, 2), (10, 10, 1)] {
-        let corr = ideal(members, keys, 1, b"a");
+        let corr = ideal(members, keys, 4, b"a");
         let mut s = run(&setup(n, members, keys, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
         let eks = assert_keys_ok(&mut s, &mut Honest::new());
         assert_eq!(eks.len(), keys);
@@ -109,7 +108,7 @@ fn honest_run_with_expanded_seeds_gives_a_valid_key() {
 fn coefficients_follow_the_centred_binomial() {
     // 4 keys, 6,144 coefficients of s and e: chi-square against (1, 4, 6, 4, 1) / 16.
     let shape = MlKem768::new();
-    let corr = ideal(3, 4, 1, b"cbd");
+    let corr = ideal(3, 4, 4, b"cbd");
     let s = run(&setup(4, 3, 4, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
     let mut counts = [0f64; 5];
     for signs in &s.debug_signs {
@@ -119,7 +118,11 @@ fn coefficients_follow_the_centred_binomial() {
     }
     let total: f64 = counts.iter().sum();
     assert_eq!(total as usize, 4 * 1536);
-    let chi: f64 = counts.iter().zip([1.0, 4.0, 6.0, 4.0, 1.0]).map(|(&c, w)| (c - total * w / 16.0).powi(2) / (total * w / 16.0)).sum();
+    let chi: f64 = counts
+        .iter()
+        .zip([1.0, 4.0, 6.0, 4.0, 1.0])
+        .map(|(&c, w)| (c - total * w / 16.0).powi(2) / (total * w / 16.0))
+        .sum();
     // 4 degrees of freedom: 18.47 is the 0.1 % point.
     assert!(chi < 18.47, "chi-square {chi} counts {counts:?}");
 }
@@ -146,11 +149,18 @@ fn only(v: usize) -> BTreeSet<Blame> {
 #[test]
 fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
     let shape = MlKem768::new();
-    let corr = ideal(5, 1, 1, b"dev");
+    let corr = ideal(5, 1, 4, b"dev");
     let st = setup(7, 5, 1, &shape, &corr);
     let coins = || PrfCoins(h256(&[b"k"]));
     // A shifted share of x^2 in one slot.
-    let mut adv = adversary(&[1], Box::new(|_, msg, _| if let Msg::Products(m) = msg { m.w[100] = m.w[100] + F(1) }));
+    let mut adv = adversary(
+        &[1],
+        Box::new(|_, msg, _| {
+            if let Msg::Products(m) = msg {
+                m.w[100] = m.w[100] + F(1)
+            }
+        }),
+    );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(1)));
     // A shift of x^2 with the matching shift of the mask square guessed blind: still caught.
     let mut adv = adversary(
@@ -158,22 +168,39 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
         Box::new(|_, msg, _| {
             if let Msg::Products(m) = msg {
                 m.w[7] = m.w[7] + F(5);
-                m.w_mm[0][7] = m.w_mm[0][7] + F(9);
-                m.w_xm[0][7] = m.w_xm[0][7] + F(1234);
+                m.total[0] = m.total[0] + F(9);
+                m.c[0][7] = m.c[0][7] + F(1234);
             }
         }),
     );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(1)));
     // An opening that differs from the commitment, and a withheld one: blamed without an audit.
-    let mut adv =
-        adversary(&[2], Box::new(|_, msg, _| if let Msg::ProductsOpening(Some(m)) = msg { m.w[0] = m.w[0] + F(1) }));
+    let mut adv = adversary(
+        &[2],
+        Box::new(|_, msg, _| {
+            if let Msg::ProductsOpening(Some(m)) = msg {
+                m.w[0] = m.w[0] + F(1)
+            }
+        }),
+    );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)));
-    let mut adv = adversary(&[2], Box::new(|_, msg, _| if let Msg::ProductsOpening(m) = msg { *m = None }));
+    let mut adv = adversary(
+        &[2],
+        Box::new(|_, msg, _| {
+            if let Msg::ProductsOpening(m) = msg {
+                *m = None
+            }
+        }),
+    );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)));
     // A wrong explicit share in one dealing: the fingerprints leave degree 2f.
     let mut adv = adversary(
         &[6],
-        Box::new(|_, msg, _| if let Msg::Deal { round: 3, to: 4, share } = msg { *share = *share + F(1) }),
+        Box::new(|_, msg, _| {
+            if let Msg::Deal { round: 3, to: 4, share } = msg {
+                *share = *share + F(1)
+            }
+        }),
     );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Fingerprint, only(6)));
     // A dealer moves the secret of one dealing and keeps its shares on a polynomial of degree 2f
@@ -184,25 +211,60 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
     let shift: BTreeMap<usize, F> = [(6, rows[0][0]), (0, rows[1][0]), (1, rows[2][0])].into();
     let mut adv = adversary(
         &[6],
-        Box::new(move |_, msg, _| if let Msg::Deal { round: 0, to, share } = msg { *share = *share + shift[&to] }),
+        Box::new(move |_, msg, _| {
+            if let Msg::Deal { round: 0, to, share } = msg {
+                *share = *share + shift[&to]
+            }
+        }),
     );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(6)));
     // A member opens value - R shifted: the sharing is consistent, the MAC check fails.
-    let mut adv = adversary(&[3], Box::new(|_, msg, _| if let Msg::ConvOpen(d) = msg { d[5] = d[5] + F(2) }));
+    let mut adv = adversary(
+        &[3],
+        Box::new(|_, msg, _| {
+            if let Msg::ConvOpen(d) = msg {
+                d[5] = d[5] + F(2)
+            }
+        }),
+    );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(3)));
     // A validator lies in a fingerprint.
     let mut adv = adversary(
         &[5],
-        Box::new(|_, msg, _| if let Msg::Fingerprint { public, .. } = msg { public[0] = public[0] + Ext::ONE }),
+        Box::new(|_, msg, _| {
+            if let Msg::Fingerprint { public, .. } = msg {
+                public[0] = public[0] + Ext::ONE
+            }
+        }),
     );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Fingerprint, only(5)));
     // A member lies in the MAC check value, or opens a different one, or withholds it.
-    let mut adv = adversary(&[0], Box::new(|_, msg, _| if let Msg::Sigma(s) = msg { *s = *s + Ext::ONE }));
+    let mut adv = adversary(
+        &[0],
+        Box::new(|_, msg, _| {
+            if let Msg::Sigma(s) = msg {
+                *s = *s + Ext::ONE
+            }
+        }),
+    );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(0)));
-    let mut adv =
-        adversary(&[0], Box::new(|_, msg, _| if let Msg::SigmaOpening(Some(s)) = msg { *s = *s + Ext::ONE }));
+    let mut adv = adversary(
+        &[0],
+        Box::new(|_, msg, _| {
+            if let Msg::SigmaOpening(Some(s)) = msg {
+                *s = *s + Ext::ONE
+            }
+        }),
+    );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(0)));
-    let mut adv = adversary(&[0], Box::new(|_, msg, _| if let Msg::SigmaOpening(s) = msg { *s = None }));
+    let mut adv = adversary(
+        &[0],
+        Box::new(|_, msg, _| {
+            if let Msg::SigmaOpening(s) = msg {
+                *s = None
+            }
+        }),
+    );
     assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(0)));
     // Two members shift the conversion openings so that the opened sum is unchanged: nothing is
     // wrong with any shared value, the run completes, and the key is valid.
@@ -235,9 +297,12 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
 fn a_tampered_correlation_is_caught_and_traced_to_its_pair() {
     let shape = MlKem768::new();
     let params = QaParams { log_n: 13, c: 2, log_t: 2 };
-    for (set, stage) in
-        [(Set::Product, Stage::Products), (Set::Conjugate, Stage::Products), (Set::MacLow, Stage::Mac), (Set::MacHigh, Stage::Mac)]
-    {
+    for (set, stage) in [
+        (Set::Product(0), Stage::Products),
+        (Set::Product(1), Stage::Products),
+        (Set::MacLow, Stage::Mac),
+        (Set::MacHigh, Stage::Mac),
+    ] {
         let tamper = Tamper { pair: (0, 2), set, key: 1 };
         let corr = DealtPcg::deal(params, 3, b"public", b"dealer", Some(tamper), 4);
         let s = run(&setup(4, 3, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
@@ -245,11 +310,11 @@ fn a_tampered_correlation_is_caught_and_traced_to_its_pair() {
         assert_eq!(blamed(&s), (stage, [Blame::SeedPair(0, 2)].into()), "{set:?}");
     }
     // The same in the ideal model: one member's share of a product is wrong at the source.
-    let mut corr = ideal(3, 1, 1, b"bad");
-    corr.corr[1].w_xm[0][50] = corr.corr[1].w_xm[0][50] + F(1);
+    let mut corr = ideal(3, 1, 4, b"bad");
+    corr.corr[1].c[0][50] = corr.corr[1].c[0][50] + F(1);
     let s = run(&setup(4, 3, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
     assert_eq!(blamed(&s), (Stage::Products, [Blame::SeedSource].into()));
-    let mut corr = ideal(3, 1, 1, b"bad");
+    let mut corr = ideal(3, 1, 4, b"bad");
     corr.corr[2].mac[10] = corr.corr[2].mac[10] + Ext::ONE;
     let s = run(&setup(4, 3, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
     assert_eq!(blamed(&s), (Stage::Mac, [Blame::SeedSource].into()));
@@ -258,7 +323,7 @@ fn a_tampered_correlation_is_caught_and_traced_to_its_pair() {
 #[test]
 fn output_and_release_never_abort_and_cannot_be_steered() {
     let shape = MlKem768::new();
-    let corr = ideal(7, 1, 1, b"out");
+    let corr = ideal(7, 1, 4, b"out");
     let st = setup(10, 7, 1, &shape, &corr);
     let mut honest = run(&st, &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
     let ek = assert_keys_ok(&mut honest, &mut Honest::new());
@@ -293,9 +358,16 @@ fn output_and_release_never_abort_and_cannot_be_steered() {
 #[test]
 fn a_coalition_of_2f_can_stall_the_output_and_is_named() {
     let shape = MlKem768::new();
-    let corr = ideal(5, 1, 1, b"stall");
+    let corr = ideal(5, 1, 4, b"stall");
     let st = setup(7, 5, 1, &shape, &corr);
-    let mut adv = adversary(&[0, 1, 2, 3], Box::new(|_, msg, _| if let Msg::TOpen(post) = msg { *post = None }));
+    let mut adv = adversary(
+        &[0, 1, 2, 3],
+        Box::new(|_, msg, _| {
+            if let Msg::TOpen(post) = msg {
+                *post = None
+            }
+        }),
+    );
     let s = run(&st, &mut PrfCoins(h256(&[b"k"])), &mut adv);
     assert_eq!(s.outcome, Outcome::Stalled([0, 1, 2, 3].into()));
 }
@@ -309,7 +381,7 @@ fn fuzz_deviations_never_blame_an_honest_validator() {
         let n = [4usize, 7, 10][(trial % 3) as usize];
         let f = (n - 1) / 3;
         let members = 2 * f + 1;
-        let corr = ideal(members, 1, 1, &trial.to_le_bytes());
+        let corr = ideal(members, 1, 4, &trial.to_le_bytes());
         let st = setup(n, members, 1, &shape, &corr);
         // Up to 2f corrupt validators: a dishonest majority of the committee in most trials.
         let count = 1 + rng.below(2 * f as u64) as usize;
@@ -329,8 +401,8 @@ fn fuzz_deviations_never_blame_an_honest_validator() {
                     let k = pick.below(m.w.len() as u64) as usize;
                     match pick.below(3) {
                         0 => bump(&mut m.w[k]),
-                        1 => bump(&mut m.w_mm[0][k]),
-                        _ => bump(&mut m.w_xm[0][k]),
+                        1 => bump(&mut m.total[0]),
+                        _ => bump(&mut m.c[0][k]),
                     }
                 }
                 Msg::ProductsOpening(m) if kinds[1] && pick.below(4) == 0 => {
@@ -405,7 +477,10 @@ impl SharedCoins<T5> for TapeCoins<'_> {
     fn draw(&mut self, dealer: usize, other: usize, round: usize, additive: bool) -> T5 {
         if self.corrupt.contains(&dealer) || self.corrupt.contains(&other) {
             let seed = self.seed;
-            *self.fixed.entry((dealer, other, round, additive)).or_insert_with(|| PrfCoins(seed).draw(dealer, other, round, additive))
+            *self
+                .fixed
+                .entry((dealer, other, round, additive))
+                .or_insert_with(|| PrfCoins(seed).draw(dealer, other, round, additive))
         } else {
             crate::rng::Coins::<T5>::field(self.tape)
         }
@@ -458,7 +533,12 @@ fn enumerate_views(committee: &[usize], coalition: &BTreeSet<usize>, seed: u8, p
                 let weight = (TOY_P as u128).pow(24 - tape.used.max(prefix.len()) as u32);
                 let public: Vec<u32> = keys[0].public.iter().map(|v| v.0).collect();
                 let secret: Vec<u32> = s.debug_signs[0].iter().map(|v| v.0).collect();
-                *out.entry(public).or_default().entry(secret).or_default().entry(h256(&[&s.view(coalition)])).or_default() += weight;
+                *out.entry(public)
+                    .or_default()
+                    .entry(secret)
+                    .or_default()
+                    .entry(h256(&[&s.view(coalition)]))
+                    .or_default() += weight;
             }
             Outcome::TooFewSlots => {}
             other => panic!("an honest run did not finish: {other:?}"),
@@ -524,7 +604,11 @@ fn compare_views(committee: &[usize], coalition: &[usize], seed: u8) -> Result<S
     }
     // Not vacuous: both signs occur under the one public output, and the views do vary.
     if by_secret.len() != 2 || all.len() != 1 || distinct_views < 100 {
-        return Err(format!("degenerate enumeration: {} secrets, {} outputs, {distinct_views} views", by_secret.len(), all.len()));
+        return Err(format!(
+            "degenerate enumeration: {} secrets, {} outputs, {distinct_views} views",
+            by_secret.len(),
+            all.len()
+        ));
     }
     let w: Vec<u128> = by_secret.values().copied().collect();
     if w[0] != w[1] {
@@ -534,7 +618,6 @@ fn compare_views(committee: &[usize], coalition: &[usize], seed: u8) -> Result<S
 }
 
 /// The committee is 2f + 1 = 3 validators and both colluders are members: one honest member.
-/// 31,251,125 protocol runs.
 #[test]
 #[ignore = "minutes of CPU; run by name, see REPORT.md section 6"]
 fn exhaustive_privacy_two_of_three_members_collude() {
@@ -556,57 +639,69 @@ fn exhaustive_comparison_fails_for_a_full_quorum() {
     assert!(err.contains("differ") || err.contains("one secret only"), "{err}");
 }
 
-/// Soundness of the product check, exactly, at toy size: whatever a member adds to the opened
-/// shares of one slot, with a nonzero shift of `x^2`, the check passes for at most `(2 / p)^reps`
-/// of the honest members' values.
+/// Exhaust all nonzero y shifts and all c, M shifts for one used slot.
 #[test]
 fn exhaustive_product_check_soundness() {
-    fn worst<const P: u32>(reps: usize) -> (u64, u64) {
-        let mut worst = 0u64;
-        let honest_values = (P as u64).pow(1 + reps as u32);
-        let shifts = (P as u64).pow(1 + 2 * reps as u32);
-        for shift in 0..shifts {
-            let digit = |i: u32| Fp::<P>(((shift / (P as u64).pow(i)) % P as u64) as u32);
-            if digit(0) == Fp(0) {
-                continue;
-            }
-            let mut passes = 0;
-            let mut tape = Tape::new();
-            loop {
-                tape.used = 0;
-                // Member 0 is corrupt with fixed values; member 1's x and masks run over the field.
-                let corr = IdealCorr::<Fp<P>, Fp<P>>::sample_split(2, 1, reps, 0, &[0].into(), &mut Rng::new(&[b"s"]), &mut tape);
-                let mut opens: Vec<ProductOpen<Fp<P>>> = corr
-                    .corr
-                    .iter()
-                    .map(|c| ProductOpen { w: c.w.clone(), w_mm: c.w_mm.clone(), w_xm: c.w_xm.clone() })
-                    .collect();
-                opens[0].w[0] = opens[0].w[0] + digit(0);
-                for a in 0..reps {
-                    opens[0].w_mm[a][0] = opens[0].w_mm[a][0] + digit(1 + 2 * a as u32);
-                    opens[0].w_xm[a][0] = opens[0].w_xm[a][0] + digit(2 + 2 * a as u32);
-                }
-                let refs: Vec<&ProductOpen<Fp<P>>> = opens.iter().collect();
-                // A slot whose mask square opens to zero is never used, so it does not count.
-                let (ok, _, usable) = check_products(&refs, 1, reps);
-                passes += (ok && !usable.is_empty()) as u64;
-                // Only the first 1 + reps digits (x, masks) matter; the MAC key digit precedes them.
-                if !tape.advance(P) {
-                    break;
+    fn worst<const P: u32>(d: usize) {
+        let mut worst = 0;
+        let q = (P as u64).pow(d as u32);
+        let limbs = |v: u64| (0..d).map(|l| Fp::<P>(((v / (P as u64).pow(l as u32)) % P as u64) as u32)).collect::<Vec<_>>();
+        for dy in 1..P {
+            for dc in (0..q).map(limbs) {
+                for dm in (0..q).map(limbs) {
+                    let mut passes = 0;
+                    for x in (0..P).map(Fp::<P>) {
+                        let y = x * x + Fp(dy);
+                        if y == Fp(0) {
+                            continue;
+                        }
+                        for m in (0..q).map(limbs) {
+                            let mu = crate::field::mask_mul(&m, &m, crate::field::least_non_residue());
+                            let open = ProductOpen {
+                                w: vec![y],
+                                root: [0; 32],
+                                c: (0..d).map(|l| vec![x * m[l] + dc[l]]).collect(),
+                                total: (0..d).map(|l| mu[l] + dm[l]).collect(),
+                            };
+                            passes += check_products(&[&open], &[y], &[], d) as u64;
+                        }
+                    }
+                    worst = worst.max(passes);
                 }
             }
-            worst = worst.max(passes);
         }
-        (worst, honest_values)
+        assert!(worst > 0 && worst <= 2 * P as u64, "p={P}, d={d}: {worst} of {}", P as u64 * q);
     }
-    // The honest member's tape also holds its MAC key digit, which does not affect the check:
-    // each (x, masks) value is counted P times.
-    let (w, total) = worst::<5>(1);
-    assert!(w <= 5 * 2 * total / 5, "p = 5, one mask: {w} of {}", 5 * total);
-    let (w, total) = worst::<7>(1);
-    assert!(w <= 7 * 2 * total / 7, "p = 7, one mask: {w} of {}", 7 * total);
-    let (w, total) = worst::<5>(2);
-    assert!(w <= 5 * 4 * total / 25, "p = 5, two masks: {w} of {}", 5 * total);
-    let (w7, t7) = worst::<7>(1);
-    println!("worst pass fraction at p = 7, one mask: {w7} of {} (bound {})", 7 * t7, 2 * t7);
+    worst::<5>(1);
+    worst::<7>(1);
+    worst::<5>(2);
+}
+
+#[test]
+fn zero_slots_require_bound_mask_openings() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"zero slots");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"zero coins"]));
+    let mut honest = run(&st, &mut coins(), &mut Honest::new());
+    assert_keys_ok(&mut honest, &mut Honest::new());
+    let count = (0..corr.slots() - BLIND).filter(|&k| corr.corr.iter().fold(F(0), |a, m| a + m.x[k]) == F(0)).count();
+    assert!(count > 0);
+    assert!(honest.public.zero_opens.iter().all(|p| p.len() == count));
+    for which in 0..4 {
+        let mut adv = adversary(
+            &[2],
+            Box::new(move |_, msg, _| {
+                if let Msg::ZeroOpenings(p) = msg {
+                    match which {
+                        0 => p[0].value[3] = p[0].value[3] + F(1),
+                        1 => p[0].path[0][0] ^= 1,
+                        2 => p[0].salt[0] ^= 1,
+                        _ => p.clear(),
+                    }
+                }
+            }),
+        );
+        assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)));
+    }
 }

@@ -9,6 +9,7 @@ version = "0.0.0"
 publish = false
 
 [dependencies]
+getrandom = "0.4"
 pqtr-mpc = { path = "../../crates/pqtr-mpc" }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
 sha3 = "0.10.9"

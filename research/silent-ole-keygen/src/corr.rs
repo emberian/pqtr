@@ -1,21 +1,21 @@
 //! What one committee member holds after expanding its seeds, and an ideal source of it.
 use crate::{
-    field::{ExtField, PrimeField},
+    field::{ExtField, PrimeField, least_non_residue, mask_mul},
     rng::{Coins, Hash, Rng, h256},
 };
 use std::collections::BTreeSet;
 
-/// One member's expanded correlations over `slots` positions. With `x = sum_i x_i` and
-/// `m_a = sum_i m_{a,i}` (all slot-wise):
-/// `sum_i w_i = x^2`, `sum_i w_mm[a]_i = m_a^2`, `sum_i w_xm[a]_i = x m_a`, `sum_i mac_i = Delta x`
-/// with `Delta = sum_i delta_i`.
+/// One member's expanded correlations over `slots` positions. Every slot has a sign source `x`
+/// and a mask `m` in `GF(p^d)`, `d = mask_deg`, stored by limbs: `m[l][slot]`. With sums over
+/// members (slot-wise): `sum w = x^2`, `sum c = x m`, `sum mu = m^2` (in `GF(p^d)`),
+/// `sum mac = Delta x`, `Delta = sum delta`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemberCorr<F, K> {
     pub x: Vec<F>,
     pub m: Vec<Vec<F>>,
     pub w: Vec<F>,
-    pub w_mm: Vec<Vec<F>>,
-    pub w_xm: Vec<Vec<F>>,
+    pub c: Vec<Vec<F>>,
+    pub mu: Vec<Vec<F>>,
     pub mac: Vec<K>,
     pub delta: K,
 }
@@ -23,21 +23,24 @@ pub struct MemberCorr<F, K> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CorrAudit {
     Consistent,
-    /// Pairs whose opened seeds do not expand to a valid correlation.
+    /// Members whose seed-generation messages differ from what their committed seeds give.
+    Deviators(BTreeSet<usize>),
     BadPairs(Vec<(usize, usize)>),
-    /// The source as a whole is inconsistent (no pair structure to point at).
+    /// The ideal source is inconsistent (test sources only).
     BadSource,
 }
 
 pub trait Correlations<F: PrimeField, K: ExtField<F>>: Sync {
     fn members(&self) -> usize;
     fn slots(&self) -> usize;
-    fn reps(&self) -> usize;
+    fn mask_deg(&self) -> usize;
     /// What member `i` derives from the seed material it is committed to.
     fn member(&self, i: usize) -> &MemberCorr<F, K>;
     /// The commitment to member `i`'s seed material, public before the session.
     fn commitment(&self, i: usize) -> Hash;
-    /// Recompute from the opened seeds whether the correlations are valid. Only run on abort.
+    /// Private salt key for the mask tree. Never broadcast.
+    fn salt_key(&self, i: usize) -> Hash;
+    /// Replay seed generation from the opened seeds. Only run on abort.
     fn audit(&self) -> CorrAudit;
 }
 
@@ -46,15 +49,16 @@ pub trait Correlations<F: PrimeField, K: ExtField<F>>: Sync {
 pub struct IdealCorr<F, K> {
     pub corr: Vec<MemberCorr<F, K>>,
     pub slots: usize,
-    pub reps: usize,
+    pub mask_deg: usize,
     /// The last `blind` slots carry `x` and its MAC only.
     pub blind: usize,
+    salts: Vec<Hash>,
 }
 
 impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
-    pub fn sample(members: usize, slots: usize, reps: usize, blind: usize, rng: &mut Rng) -> Self {
+    pub fn sample(members: usize, slots: usize, mask_deg: usize, blind: usize, rng: &mut Rng) -> Self {
         let mut fixed = Rng::new(&[b"unused"]);
-        Self::sample_split(members, slots, reps, blind, &BTreeSet::new(), &mut fixed, rng)
+        Self::sample_split(members, slots, mask_deg, blind, &BTreeSet::new(), &mut fixed, rng)
     }
 
     /// Corrupt members' values come from `fixed`; honest members' free values from `honest`, and
@@ -62,19 +66,20 @@ impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
     pub fn sample_split(
         members: usize,
         slots: usize,
-        reps: usize,
+        d: usize,
         blind: usize,
         corrupt: &BTreeSet<usize>,
         fixed: &mut Rng,
         honest: &mut dyn Coins<F>,
     ) -> Self {
         let masked = slots - blind;
+        let nu = least_non_residue::<F>();
         let zero = MemberCorr {
             x: vec![F::ZERO; slots],
-            m: vec![vec![F::ZERO; slots]; reps],
+            m: vec![vec![F::ZERO; slots]; d],
             w: vec![F::ZERO; slots],
-            w_mm: vec![vec![F::ZERO; slots]; reps],
-            w_xm: vec![vec![F::ZERO; slots]; reps],
+            c: vec![vec![F::ZERO; slots]; d],
+            mu: vec![vec![F::ZERO; slots]; d],
             mac: vec![K::ZERO; slots],
             delta: K::ZERO,
         };
@@ -92,17 +97,17 @@ impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
                 for k in 0..slots {
                     corr[i].x[k] = src.field();
                     if k < masked {
-                        for a in 0..reps {
-                            corr[i].m[a][k] = src.field();
+                        for l in 0..d {
+                            corr[i].m[l][k] = src.field();
                         }
                     }
                     if i != last_honest {
                         corr[i].mac[k] = ext(src);
                         if k < masked {
                             corr[i].w[k] = src.field();
-                            for a in 0..reps {
-                                corr[i].w_mm[a][k] = src.field();
-                                corr[i].w_xm[a][k] = src.field();
+                            for l in 0..d {
+                                corr[i].mu[l][k] = src.field();
+                                corr[i].c[l][k] = src.field();
                             }
                         }
                     }
@@ -118,26 +123,53 @@ impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
             let mac_others =
                 corr.iter().enumerate().filter(|(i, _)| *i != last_honest).fold(K::ZERO, |s, (_, c)| s + c.mac[k]);
             let mac = delta.scale(x) - mac_others;
-            let w = if k < masked { x * x - others(&|c| c.w[k]) } else { F::ZERO };
-            let mut mm = vec![F::ZERO; reps];
-            let mut xm = vec![F::ZERO; reps];
+            let (mut w, mut cc, mut mu) = (F::ZERO, vec![F::ZERO; d], vec![F::ZERO; d]);
             if k < masked {
-                for a in 0..reps {
-                    let m = corr.iter().fold(F::ZERO, |s, c| s + c.m[a][k]);
-                    mm[a] = m * m - others(&|c| c.w_mm[a][k]);
-                    xm[a] = x * m - others(&|c| c.w_xm[a][k]);
+                w = x * x - others(&|c| c.w[k]);
+                let m: Vec<F> = (0..d).map(|l| corr.iter().fold(F::ZERO, |s, c| s + c.m[l][k])).collect();
+                let m2 = mask_mul(&m, &m, nu);
+                for l in 0..d {
+                    cc[l] = x * m[l] - others(&|c| c.c[l][k]);
+                    mu[l] = m2[l] - others(&|c| c.mu[l][k]);
                 }
             }
             let c = &mut corr[last_honest];
             c.mac[k] = mac;
             c.w[k] = w;
-            for a in 0..reps {
-                c.w_mm[a][k] = mm[a];
-                c.w_xm[a][k] = xm[a];
+            for l in 0..d {
+                c.c[l][k] = cc[l];
+                c.mu[l][k] = mu[l];
             }
         }
-        IdealCorr { corr, slots, reps, blind }
+        // Independent simulator-local randomness. Never consume the enumerated toy tape.
+        let mut salts = vec![[0; 32]; members];
+        if F::P == 3329 {
+            for salt in &mut salts {
+                getrandom::fill(salt).expect("private salt key");
+            }
+        }
+        IdealCorr { corr, slots, mask_deg: d, blind, salts }
     }
+}
+
+/// Whether summed member correlations are valid on the first `masked` slots (the MACs on all).
+pub fn consistent<F: PrimeField, K: ExtField<F>>(corr: &[&MemberCorr<F, K>], slots: usize, masked: usize, d: usize) -> bool {
+    let nu = least_non_residue::<F>();
+    let delta = corr.iter().fold(K::ZERO, |s, c| s + c.delta);
+    let sum = |f: &dyn Fn(&MemberCorr<F, K>) -> F| corr.iter().fold(F::ZERO, |s, c| s + f(c));
+    (0..slots).all(|k| {
+        let x = sum(&|c| c.x[k]);
+        let mut ok = corr.iter().fold(K::ZERO, |s, c| s + c.mac[k]) == delta.scale(x);
+        if k < masked {
+            let m: Vec<F> = (0..d).map(|l| sum(&|c| c.m[l][k])).collect();
+            let m2 = mask_mul(&m, &m, nu);
+            ok &= sum(&|c| c.w[k]) == x * x;
+            for l in 0..d {
+                ok &= sum(&|c| c.c[l][k]) == x * m[l] && sum(&|c| c.mu[l][k]) == m2[l];
+            }
+        }
+        ok
+    })
 }
 
 impl<F: PrimeField, K: ExtField<F>> Correlations<F, K> for IdealCorr<F, K> {
@@ -147,8 +179,8 @@ impl<F: PrimeField, K: ExtField<F>> Correlations<F, K> for IdealCorr<F, K> {
     fn slots(&self) -> usize {
         self.slots
     }
-    fn reps(&self) -> usize {
-        self.reps
+    fn mask_deg(&self) -> usize {
+        self.mask_deg
     }
     fn member(&self, i: usize) -> &MemberCorr<F, K> {
         &self.corr[i]
@@ -156,24 +188,15 @@ impl<F: PrimeField, K: ExtField<F>> Correlations<F, K> for IdealCorr<F, K> {
     fn commitment(&self, i: usize) -> Hash {
         h256(&[b"ideal-correlation", &(i as u64).to_le_bytes()])
     }
+    fn salt_key(&self, i: usize) -> Hash {
+        self.salts[i]
+    }
     fn audit(&self) -> CorrAudit {
-        let delta = self.corr.iter().fold(K::ZERO, |s, c| s + c.delta);
-        let sum = |f: &dyn Fn(&MemberCorr<F, K>) -> F| self.corr.iter().fold(F::ZERO, |s, c| s + f(c));
-        for k in 0..self.slots {
-            let x = sum(&|c| c.x[k]);
-            let mac = self.corr.iter().fold(K::ZERO, |s, c| s + c.mac[k]);
-            let mut ok = mac == delta.scale(x);
-            if k < self.slots - self.blind {
-                ok &= sum(&|c| c.w[k]) == x * x;
-                for a in 0..self.reps {
-                    let m = sum(&|c| c.m[a][k]);
-                    ok &= sum(&|c| c.w_mm[a][k]) == m * m && sum(&|c| c.w_xm[a][k]) == x * m;
-                }
-            }
-            if !ok {
-                return CorrAudit::BadSource;
-            }
+        let refs: Vec<&MemberCorr<F, K>> = self.corr.iter().collect();
+        if consistent(&refs, self.slots, self.slots - self.blind, self.mask_deg) {
+            CorrAudit::Consistent
+        } else {
+            CorrAudit::BadSource
         }
-        CorrAudit::Consistent
     }
 }

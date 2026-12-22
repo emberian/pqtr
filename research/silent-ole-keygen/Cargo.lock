@@ -792,6 +792,7 @@ name = "silent-ole-keygen"
 version = "0.0.0"
 dependencies = [
  "aes",
+ "getrandom",
  "libcrux-ml-kem",
  "pqtr-mpc",
  "sha3",

@@ -4,10 +4,8 @@
 //! Parties: `n = 3f + 1` validators, of which a committee holds the correlations additively.
 //! A session produces `keys` keys from one batch of correlations and has four phases.
 //!
-//! 1. **Products.** Every member commits to, then opens, its shares of `x^2`, `m_a^2` and
-//!    `x m_a` for every non-blind slot. Anyone checks `(x m_a)^2 = x^2 m_a^2` per slot. A member
-//!    that shifts a share does so without knowing the honest members' `x` and `m_a`, so the check
-//!    fails except with probability `(2 / |F|)^reps` per shifted slot.
+//! 1. **Products.** Commit to y=x², c=xm, the sum of mu=m² and a Merkle root of mu shares.
+//!    Check the sum using c²/y wherever y is nonzero and authenticated mu openings elsewhere.
 //! 2. **Signs.** `u = 1 / sqrt(x^2)` is public, `u x` is a shared sign, and a key's secret values
 //!    are public linear maps of signs (`Shape`).
 //! 3. **Conversion.** All validators deal random double sharings `R` (degree `2f` among the
@@ -23,7 +21,7 @@
 //! Release of the stored vector works like phase 4 on the other fingerprint.
 use crate::{
     corr::{CorrAudit, Correlations},
-    field::{ExtField, PrimeField},
+    field::{ExtField, PrimeField, least_non_residue, mask_mul},
     rng::{Hash, Rng, h256},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,8 +57,67 @@ impl<F: PrimeField> SharedCoins<F> for PrfCoins {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProductOpen<F> {
     pub w: Vec<F>,
-    pub w_mm: Vec<Vec<F>>,
-    pub w_xm: Vec<Vec<F>>,
+    pub c: Vec<Vec<F>>,
+    pub total: Vec<F>,
+    pub root: Hash,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MuProof<F> {
+    pub value: Vec<F>,
+    pub salt: Hash,
+    pub path: Vec<Hash>,
+}
+
+fn leaf<F: PrimeField>(slot: usize, value: &[F], salt: &Hash) -> Hash {
+    let mut bytes = Vec::new();
+    enc_f(&mut bytes, value);
+    h256(&[b"mu leaf", &(slot as u64).to_le_bytes(), salt, &bytes])
+}
+
+struct MuTree {
+    nodes: Vec<Hash>,
+    salts: Vec<Hash>,
+}
+impl MuTree {
+    fn new<F: PrimeField>(mu: &[Vec<F>], slots: usize, key: Hash, session: Hash) -> Self {
+        let n = slots.next_power_of_two();
+        let mut nodes = vec![[0; 32]; 2 * n];
+        let mut salts = vec![[0; 32]; slots];
+        let mut rng = Rng::new(&[b"mu salts", &key, &session]);
+        for (k, salt) in salts.iter_mut().enumerate() {
+            rng.bytes(salt);
+            let value: Vec<F> = mu.iter().map(|row| row[k]).collect();
+            nodes[n + k] = leaf(k, &value, salt);
+        }
+        for j in (1..n).rev() {
+            nodes[j] = h256(&[b"mu node", &nodes[2 * j], &nodes[2 * j + 1]]);
+        }
+        Self { nodes, salts }
+    }
+    fn open<F: PrimeField>(&self, mu: &[Vec<F>], slot: usize) -> MuProof<F> {
+        let mut j = self.nodes.len() / 2 + slot;
+        let mut path = Vec::new();
+        while j > 1 {
+            path.push(self.nodes[j ^ 1]);
+            j /= 2;
+        }
+        MuProof { value: mu.iter().map(|row| row[slot]).collect(), salt: self.salts[slot], path }
+    }
+}
+impl<F: PrimeField> MuProof<F> {
+    fn verifies(&self, mut k: usize, slots: usize, d: usize, root: Hash) -> bool {
+        if self.value.len() != d || self.path.len() != slots.next_power_of_two().ilog2() as usize {
+            return false;
+        }
+        let mut h = leaf(k, &self.value, &self.salt);
+        for sibling in &self.path {
+            let (l, r) = if k % 2 == 0 { (&h, sibling) } else { (sibling, &h) };
+            h = h256(&[b"mu node", l, r]);
+            k /= 2;
+        }
+        h == root
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,11 +141,23 @@ pub enum Msg<'a, F, K> {
     Products(&'a mut ProductOpen<F>),
     /// The opening, after every honest opening is visible.
     ProductsOpening(&'a mut Option<ProductOpen<F>>),
+    /// Ordered by the publicly determined zero slots.
+    ZeroOpenings(&'a mut Vec<MuProof<F>>),
     /// One explicit share of one dealing.
-    Deal { round: usize, to: usize, share: &'a mut F },
+    Deal {
+        round: usize,
+        to: usize,
+        share: &'a mut F,
+    },
     ConvOpen(&'a mut Vec<F>),
-    ShareCommit { stored: &'a mut Vec<Hash>, public: &'a mut Vec<Hash> },
-    Fingerprint { stored: &'a mut Vec<K>, public: &'a mut Vec<K> },
+    ShareCommit {
+        stored: &'a mut Vec<Hash>,
+        public: &'a mut Vec<Hash>,
+    },
+    Fingerprint {
+        stored: &'a mut Vec<K>,
+        public: &'a mut Vec<K>,
+    },
     Sigma(&'a mut K),
     SigmaOpening(&'a mut Option<K>),
     TOpen(&'a mut Option<TOpen<F, K>>),
@@ -184,6 +253,7 @@ pub enum Outcome<F> {
 pub struct Public<F, K> {
     pub product_commits: Vec<Hash>,
     pub product_opens: Vec<Option<ProductOpen<F>>>,
+    pub zero_opens: Vec<Vec<MuProof<F>>>,
     pub conv_opens: Vec<Vec<F>>,
     pub share_commits: Vec<(Vec<Hash>, Vec<Hash>)>,
     pub fingerprints: Vec<(Vec<K>, Vec<K>)>,
@@ -280,10 +350,11 @@ fn enc_k<F: PrimeField, K: ExtField<F>>(out: &mut Vec<u8>, v: &[K]) {
 fn hash_products<F: PrimeField>(m: &ProductOpen<F>) -> Hash {
     let mut b = Vec::new();
     enc_f(&mut b, &m.w);
-    for v in m.w_mm.iter().chain(&m.w_xm) {
+    for v in &m.c {
         enc_f(&mut b, v);
     }
-    h256(&[b"products", &b])
+    enc_f(&mut b, &m.total);
+    h256(&[b"products", &b, &m.root])
 }
 fn hash_share<F: PrimeField, K: ExtField<F>>(mode: Commitments, tag: &[u8], v: &[F], blind: K, nonce: &Hash) -> Hash {
     if mode == Commitments::Ideal {
@@ -366,26 +437,36 @@ fn degree_check<F: PrimeField, K: ExtField<F>>(points: &[F], ys: &[K], deg: usiz
     Some(l.iter().zip(ys).fold(K::ZERO, |s, (&l, &y)| s + y.scale(l)))
 }
 
-/// Sum the opened product shares and test `(x m_a)^2 = x^2 m_a^2` in every slot. Returns whether
-/// every slot passes, the squares `x^2`, and the slots whose square and mask squares are nonzero.
-pub fn check_products<F: PrimeField>(opened: &[&ProductOpen<F>], slots: usize, reps: usize) -> (bool, Vec<F>, Vec<usize>) {
-    let sum = |get: &dyn Fn(&ProductOpen<F>) -> F| opened.iter().fold(F::ZERO, |s, m| s + get(m));
-    let mut y = vec![F::ZERO; slots];
-    let mut usable = Vec::new();
-    let mut ok = true;
-    for k in 0..slots {
-        y[k] = sum(&|m| m.w[k]);
-        let mut all_masks_nonzero = true;
-        for a in 0..reps {
-            let (mm, xm) = (sum(&|m| m.w_mm[a][k]), sum(&|m| m.w_xm[a][k]));
-            ok &= xm * xm == y[k] * mm;
-            all_masks_nonzero &= mm != F::ZERO;
-        }
-        if y[k] != F::ZERO && all_masks_nonzero {
-            usable.push(k);
+/// Check the aggregate after authentication. Proofs are in increasing zero-slot order.
+pub fn check_products<F: PrimeField>(opened: &[&ProductOpen<F>], y: &[F], proofs: &[Vec<MuProof<F>>], d: usize) -> bool {
+    let nu = least_non_residue::<F>();
+    let mut balance = vec![F::ZERO; d];
+    for m in opened {
+        for (v, &x) in balance.iter_mut().zip(&m.total) {
+            *v = *v - x;
         }
     }
-    (ok, y, usable)
+    let mut z = 0;
+    for (k, &square) in y.iter().enumerate() {
+        let c: Vec<F> = (0..d).map(|l| opened.iter().fold(F::ZERO, |v, m| v + m.c[l][k])).collect();
+        if square == F::ZERO {
+            if c.iter().any(|&v| v != F::ZERO) {
+                return false;
+            }
+            for member in proofs {
+                for (v, &x) in balance.iter_mut().zip(&member[z].value) {
+                    *v = *v + x;
+                }
+            }
+            z += 1;
+        } else {
+            let inv = square.inv();
+            for (v, x) in balance.iter_mut().zip(mask_mul(&c, &c, nu)) {
+                *v = *v + x * inv;
+            }
+        }
+    }
+    balance.iter().all(|&v| v == F::ZERO)
 }
 
 struct Deviations(BTreeSet<usize>);
@@ -409,7 +490,8 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     let members = setup.committee.len();
     assert_eq!(members, corr.members());
     let corrupt = adv.corrupt().clone();
-    let reps = corr.reps();
+    let d = corr.mask_deg();
+    assert!(matches!(d, 1 | 2 | 4) && (d != 4 || F::P % 4 == 1));
     let slots = corr.slots();
     let masked = slots - setup.blind_slots();
     let bits = shape.bits();
@@ -423,6 +505,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     let mut public = Public {
         product_commits: Vec::new(),
         product_opens: Vec::new(),
+        zero_opens: Vec::new(),
         conv_opens: Vec::new(),
         share_commits: Vec::new(),
         fingerprints: Vec::new(),
@@ -457,6 +540,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
         match corr.audit() {
             CorrAudit::Consistent => {}
+            CorrAudit::Deviators(ids) => blamed.extend(ids.into_iter().map(|i| Blame::Validator(setup.committee[i]))),
             CorrAudit::BadPairs(pairs) => blamed.extend(pairs.into_iter().map(|(i, j)| Blame::SeedPair(i, j))),
             CorrAudit::BadSource => {
                 blamed.insert(Blame::SeedSource);
@@ -465,21 +549,20 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         Outcome::Abort(Abort { stage, blamed, public_key_visible: false })
     };
     let direct = |stage: Stage, who: BTreeSet<usize>| {
-        Outcome::Abort(Abort {
-            stage,
-            blamed: who.into_iter().map(Blame::Validator).collect(),
-            public_key_visible: false,
-        })
+        Outcome::Abort(Abort { stage, blamed: who.into_iter().map(Blame::Validator).collect(), public_key_visible: false })
     };
 
     // ---- 1. Products -------------------------------------------------------------------------
+    let trees: Vec<_> =
+        (0..members).map(|i| MuTree::new(&corr.member(i).mu, masked, corr.salt_key(i), setup.session)).collect();
     let honest_products: Vec<ProductOpen<F>> = (0..members)
         .map(|i| {
             let c = corr.member(i);
             ProductOpen {
                 w: c.w[..masked].to_vec(),
-                w_mm: c.w_mm.iter().map(|v| v[..masked].to_vec()).collect(),
-                w_xm: c.w_xm.iter().map(|v| v[..masked].to_vec()).collect(),
+                c: c.c.iter().map(|v| v[..masked].to_vec()).collect(),
+                total: c.mu.iter().map(|v| v[..masked].iter().fold(F::ZERO, |a, &b| a + b)).collect(),
+                root: trees[i].nodes[1],
             }
         })
         .collect();
@@ -489,7 +572,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             adv.act(v, Msg::Products(&mut intended[i]), &public);
         }
         public.product_commits.push(hash_products(&intended[i]));
-        traffic.add(Stage::Products, v, n, 256 + (masked * (1 + 2 * reps)) as u64 * fbits);
+        traffic.add(Stage::Products, v, n, 512 + (masked * (1 + d) + d) as u64 * fbits);
     }
     public.product_opens = intended.iter().cloned().map(Some).collect();
     for (i, &v) in setup.committee.iter().enumerate() {
@@ -501,13 +584,15 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
     }
     let unopened: BTreeSet<usize> = (0..members)
-        .filter(|&i| public.product_opens[i].as_ref().is_none_or(|m| {
-            m.w.len() != masked
-                || m.w_mm.len() != reps
-                || m.w_xm.len() != reps
-                || m.w_mm.iter().chain(&m.w_xm).any(|v| v.len() != masked)
-                || hash_products(m) != public.product_commits[i]
-        }))
+        .filter(|&i| {
+            public.product_opens[i].as_ref().is_none_or(|m| {
+                m.w.len() != masked
+                    || m.total.len() != d
+                    || m.c.len() != d
+                    || m.c.iter().any(|v| v.len() != masked)
+                    || hash_products(m) != public.product_commits[i]
+            })
+        })
         .map(|i| setup.committee[i])
         .collect();
     if !unopened.is_empty() {
@@ -517,8 +602,27 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         dev.note(v, public.product_opens[i].as_ref() != Some(&honest_products[i]));
     }
     let opened: Vec<&ProductOpen<F>> = public.product_opens.iter().map(|m| m.as_ref().unwrap()).collect();
-    let (gram_ok, y, mut usable) = check_products(&opened, masked, reps);
-    if !gram_ok {
+    let y: Vec<F> = (0..masked).map(|k| opened.iter().fold(F::ZERO, |a, m| a + m.w[k])).collect();
+    let (zeros, mut usable): (Vec<_>, Vec<_>) = (0..masked).partition(|&k| y[k] == F::ZERO);
+    let mut invalid = BTreeSet::new();
+    for (i, &v) in setup.committee.iter().enumerate() {
+        let mut proofs: Vec<_> = zeros.iter().map(|&k| trees[i].open(&corr.member(i).mu, k)).collect();
+        if corrupt.contains(&v) {
+            adv.act(v, Msg::ZeroOpenings(&mut proofs), &public);
+        }
+        if proofs.len() != zeros.len() || proofs.iter().zip(&zeros).any(|(p, &k)| !p.verifies(k, masked, d, opened[i].root))
+        {
+            invalid.insert(v);
+        }
+        let proof_bits = d as u64 * fbits + 256 * (1 + masked.next_power_of_two().ilog2() as u64);
+        traffic.add(Stage::Products, v, n, zeros.len() as u64 * proof_bits);
+        public.zero_opens.push(proofs);
+    }
+    drop(trees);
+    if !invalid.is_empty() {
+        return session(direct(Stage::Products, invalid), traffic, public, Vec::new());
+    }
+    if !check_products(&opened, &y, &public.zero_opens, d) {
         let out = audit(Stage::Products, &dev, adv, &public);
         return session(out, traffic, public, Vec::new());
     }
@@ -527,7 +631,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     }
     usable.truncate(keys * bits);
     // With honest openings `y` is a nonzero square and `u x` is a sign. Shifted openings can pass
-    // the check with a non-residue (probability at most `(2 / |F|)^reps`); that is caught here.
+    // the aggregate check with a non-residue. Reject it before conversion.
     let roots: Vec<Option<F>> = usable.iter().map(|&k| y[k].canonical_root_inv()).collect();
     if roots.iter().any(|r| r.is_none()) {
         let out = audit(Stage::Products, &dev, adv, &public);
@@ -567,8 +671,8 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             let ys: Vec<F> = explicit.iter().map(|&j| points[j]).collect();
             let rows = lagrange_rows(&xs, &ys);
             for (row, &j) in rows.iter().zip(&explicit) {
-                let honest = row[0] * secret
-                    + row[1..].iter().zip(&implicit).fold(F::ZERO, |s, (&l, &i)| s + l * share[d][round][i]);
+                let honest =
+                    row[0] * secret + row[1..].iter().zip(&implicit).fold(F::ZERO, |s, (&l, &i)| s + l * share[d][round][i]);
                 let mut sent = honest;
                 if corrupt.contains(&d) {
                     adv.act(d, Msg::Deal { round, to: j, share: &mut sent }, &public);
@@ -625,8 +729,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         traffic.add(Stage::Conversion, v, n, (keys * conv) as u64 * fbits);
         public.conv_opens.push(d);
     }
-    let opened: Vec<F> =
-        (0..keys * conv).map(|g| public.conv_opens.iter().fold(F::ZERO, |s, d| s + d[g])).collect();
+    let opened: Vec<F> = (0..keys * conv).map(|g| public.conv_opens.iter().fold(F::ZERO, |s, d| s + d[g])).collect();
     // Each validator's shares of the converted values, then of the stored and public vectors.
     let mut stored = vec![Vec::new(); n];
     let mut public_share = vec![Vec::new(); n];
@@ -738,14 +841,12 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             let mut sigma = K::ZERO;
             for key in 0..keys {
                 let seed = setup.key_seed(key);
-                let mac_signs: Vec<K> =
-                    (0..bits).map(|b| c.mac[usable[key * bits + b]].scale(u[key * bits + b])).collect();
+                let mac_signs: Vec<K> = (0..bits).map(|b| c.mac[usable[key * bits + b]].scale(u[key * bits + b])).collect();
                 let mac_vals = lift(&mac_signs, |s| shape.vals_from_signs(s));
                 let mac_stored = lift(&mac_vals, |v| shape.stored_from_vals(&seed, v));
                 let mac_public = lift(&mac_vals, |v| shape.public_from_vals(&seed, v));
-                let mac_blind = |which: usize| {
-                    (0..K::DEG).fold(K::ZERO, |s, l| s + basis[l] * c.mac[blind_slot(key, which, l)])
-                };
+                let mac_blind =
+                    |which: usize| (0..K::DEG).fold(K::ZERO, |s, l| s + basis[l] * c.mac[blind_slot(key, which, l)]);
                 let dot = |g: &[K], m: &[K]| g.iter().zip(m).fold(K::ZERO, |s, (&g, &m)| s + g * m);
                 let m_s = dot(&gs[key], &mac_stored) + mac_blind(0);
                 let m_t = dot(&gt[key], &mac_public) + mac_blind(1);
@@ -836,9 +937,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             seed: setup.key_seed(key),
             public: (0..public_len)
                 .map(|r| {
-                    good.iter().zip(&l).fold(F::ZERO, |s, (&j, &l)| {
-                        s + l * public.t_opens[j].as_ref().unwrap().public[key][r]
-                    })
+                    good.iter()
+                        .zip(&l)
+                        .fold(F::ZERO, |s, (&j, &l)| s + l * public.t_opens[j].as_ref().unwrap().public[key][r])
                 })
                 .collect(),
         })
@@ -874,8 +975,11 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
         let mut posts = Vec::new();
         let mut bad = BTreeSet::new();
         for j in 0..self.n {
-            let honest =
-                Release { stored: self.stored[j][key].clone(), blind: self.stored_blind[j][key], nonce: self.stored_nonce[j][key] };
+            let honest = Release {
+                stored: self.stored[j][key].clone(),
+                blind: self.stored_blind[j][key],
+                nonce: self.stored_nonce[j][key],
+            };
             let mut post = Some(honest.clone());
             if corrupt.contains(&j) {
                 adv.act(j, Msg::Release(&mut post), &self.public);
@@ -925,8 +1029,17 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
         }
         for m in p.product_opens.iter().flatten() {
             enc_f(&mut b, &m.w);
-            for v in m.w_mm.iter().chain(&m.w_xm) {
+            for v in &m.c {
                 enc_f(&mut b, v);
+            }
+            enc_f(&mut b, &m.total);
+            b.extend_from_slice(&m.root);
+        }
+        for proof in p.zero_opens.iter().flatten() {
+            enc_f(&mut b, &proof.value);
+            b.extend_from_slice(&proof.salt);
+            for h in &proof.path {
+                b.extend_from_slice(h);
             }
         }
         for d in &p.conv_opens {

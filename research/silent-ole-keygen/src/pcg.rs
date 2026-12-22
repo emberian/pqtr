@@ -1,22 +1,20 @@
 //! A pseudorandom correlation generator for the committee's correlations, from quasi-abelian
 //! syndrome decoding (Bombar, Couteau, Couvreur, Ducros, ePrint 2023/845) over
-//! `L = GF(3329^2)` with the group `Z_2^n`.
+//! `L = GF(3329^5)` with the group `Z_2^n`.
 //!
 //! Each member holds one sparse vector `e_i` in `L[G]^c` (regular noise: `t` positions per block of
 //! `N / t`, one block per coset) and the pseudorandom `xi_i = <a, e_i>`, read slot by slot through
-//! the Walsh-Hadamard transform. A slot of `xi = sum_i xi_i` is `x + theta m`: `x` is a bit source
-//! and `m` its one-time mask. Each pair of members shares two sets of point functions:
-//! `xi_i xi_j` and `xi_i conj(xi_j)`. Their slot values give the three products
-//! `x^2 = (Re xi^2 + xi conj(xi)) / 2`, `m^2 = (Re xi^2 - xi conj(xi)) / 6` and `x m = Im xi^2 / 2`.
-//! Each ordered pair also shares `Delta_j Re(xi_i)` over the MAC field (the MAC on `x`).
+//! the Walsh-Hadamard transform. Limb zero is x, the other four limbs form m.
+//! Five ordered Frobenius products per pair suffice to recover all fifteen quadratic monomials.
+//! Each ordered pair also shares Delta_j times limb zero of xi_i.
 //!
 //! **Seed generation here is a trusted dealer.** It is an interim stub: the dealer sees every
 //! member's noise and MAC key. `REPORT.md` section 5 gives the dealer-free design and its cost.
 use crate::{
     corr::{CorrAudit, Correlations, MemberCorr},
     dpf::{self, DpfKey, Prg, Scratch},
-    field::{L2, NU},
-    rng::{Hash, Rng},
+    field::{L_DEG, L5, least_non_residue},
+    rng::{Hash, Rng, h256},
 };
 use pqtr_mpc::{
     ext::{EXT_DEG, Ext},
@@ -74,14 +72,14 @@ pub fn wht(v: &mut [F]) {
 }
 
 /// The public multipliers `a_1 .. a_{c-1}`, uniform in `L[G]`, stored by their slot values.
-pub struct PublicA(pub Vec<Vec<L2>>);
+pub struct PublicA(pub Vec<Vec<L5>>);
 
 impl PublicA {
     pub fn derive(p: &QaParams, seed: &[u8]) -> Self {
         let mut rng = Rng::new(&[b"qa-sd public multipliers", seed]);
-        let mut a = vec![vec![L2(F(1), F(0)); p.n()]];
+        let mut a = vec![vec![L5::basis(0); p.n()]];
         for _ in 1..p.c {
-            a.push((0..p.n()).map(|_| L2(rng.field(), rng.field())).collect());
+            a.push((0..p.n()).map(|_| L5(std::array::from_fn(|_| rng.field()))).collect());
         }
         PublicA(a)
     }
@@ -92,7 +90,7 @@ impl PublicA {
 #[derive(Clone)]
 pub struct Sparse {
     pub pos: Vec<Vec<u32>>,
-    pub val: Vec<Vec<L2>>,
+    pub val: Vec<Vec<L5>>,
 }
 
 impl Sparse {
@@ -101,10 +99,12 @@ impl Sparse {
         let val = (0..p.c)
             .map(|_| {
                 (0..p.t())
-                    .map(|_| loop {
-                        let v = L2(rng.field(), rng.field());
-                        if v != L2(F(0), F(0)) {
-                            break v;
+                    .map(|_| {
+                        loop {
+                            let v = L5(std::array::from_fn(|_| rng.field()));
+                            if !v.is_zero() {
+                                break v;
+                            }
                         }
                     })
                     .collect()
@@ -116,35 +116,100 @@ impl Sparse {
         for (ps, vs) in self.pos.iter().zip(&self.val) {
             for (p, v) in ps.iter().zip(vs) {
                 h.update(p.to_le_bytes());
-                h.update(v.0.0.to_le_bytes());
-                h.update(v.1.0.to_le_bytes());
+                for limb in v.0 {
+                    h.update(limb.0.to_le_bytes());
+                }
             }
         }
     }
     /// Seed bits of the noise itself: a position and a coefficient per noisy coordinate.
     fn bits(&self, p: &QaParams) -> u64 {
-        (p.c * p.t()) as u64 * ((p.log_n - p.log_t) as u64 + 24)
+        (p.c * p.t()) as u64 * ((p.log_n - p.log_t) as u64 + 60)
     }
 }
 
 /// `xi = <a, e>` at every slot.
-pub fn expand_own(p: &QaParams, a: &PublicA, e: &Sparse) -> Vec<L2> {
-    let mut xi = vec![L2(F(0), F(0)); p.n()];
+pub fn expand_own(p: &QaParams, a: &PublicA, e: &Sparse) -> Vec<L5> {
+    let mut xi = vec![L5::ZERO; p.n()];
     for blk in 0..p.c {
-        let mut re = vec![F(0); p.n()];
-        let mut im = vec![F(0); p.n()];
+        let mut u = vec![vec![F(0); p.n()]; L_DEG];
         for k in 0..p.t() {
             let at = k * p.coset() + e.pos[blk][k] as usize;
-            re[at] = e.val[blk][k].0;
-            im[at] = e.val[blk][k].1;
+            for (row, v) in u.iter_mut().zip(e.val[blk][k].0) {
+                row[at] = v;
+            }
         }
-        wht(&mut re);
-        wht(&mut im);
+        for row in &mut u {
+            wht(row);
+        }
         for s in 0..p.n() {
-            xi[s] = xi[s] + a.0[blk][s] * L2(re[s], im[s]);
+            xi[s] = xi[s] + a.0[blk][s] * L5(std::array::from_fn(|i| u[i][s]));
         }
     }
     xi
+}
+
+type Products = [L5; 3];
+fn squares(x: L5) -> Products {
+    std::array::from_fn(|k| x * x.frob(k))
+}
+
+// Columns are the diagonal coefficients and the polarizations on pairs of basis vectors.
+// Invert once to map the three products back to monomials in upper-triangular order.
+const TERMS: usize = 15;
+static INVERSE: std::sync::LazyLock<[[F; TERMS]; TERMS]> = std::sync::LazyLock::new(|| {
+    let mut a = [[F(0); TERMS * 2]; TERMS];
+    let mut col = 0;
+    for i in 0..5 {
+        for j in i..5 {
+            let (x, y) = (L5::basis(i), L5::basis(j));
+            for k in 0..3 {
+                let mut v = x * y.frob(k);
+                if i != j {
+                    v = v + y * x.frob(k);
+                }
+                for l in 0..5 {
+                    a[5 * k + l][col] = v.0[l];
+                }
+            }
+            a[col][TERMS + col] = F(1);
+            col += 1;
+        }
+    }
+    for j in 0..TERMS {
+        let pivot = (j..TERMS).find(|&i| a[i][j] != F(0)).expect("invertible product map");
+        a.swap(j, pivot);
+        let scale = a[j][j].inv();
+        for x in &mut a[j] {
+            *x = *x * scale;
+        }
+        let row = a[j];
+        for (i, r) in a.iter_mut().enumerate() {
+            if i != j {
+                let scale = r[j];
+                for (x, y) in r.iter_mut().zip(row) {
+                    *x = *x - y * scale;
+                }
+            }
+        }
+    }
+    a.map(|r| r[TERMS..].try_into().unwrap())
+});
+
+fn unpack(p: Products, nu: F) -> (F, [F; 4], [F; 4]) {
+    let products =
+        INVERSE.map(|row| F::reduce_u64(row.iter().enumerate().map(|(i, x)| x.0 as u64 * p[i / 5].0[i % 5].0 as u64).sum()));
+    let mut mu = [F(0); 4];
+    let mut idx = 5;
+    for i in 0..4 {
+        for j in i..4 {
+            let v = products[idx] * if i == j { F(1) } else { F(2) };
+            let l = (i + j) % 4;
+            mu[l] = mu[l] + if i + j < 4 { v } else { v * nu };
+            idx += 1;
+        }
+    }
+    (products[0], products[1..5].try_into().unwrap(), mu)
 }
 
 fn leaf(offset: u32, limbs: &[F]) -> (usize, Vec<F>) {
@@ -157,10 +222,8 @@ fn leaf(offset: u32, limbs: &[F]) -> (usize, Vec<F>) {
 /// Which product of the two members' vectors a set of point functions shares.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Set {
-    /// `xi_i xi_j`
-    Product,
-    /// `xi_i conj(xi_j)`
-    Conjugate,
+    /// xi_i sigma^k(xi_j)
+    Product(usize),
     /// `Delta_j Re(xi_i)`, the lower member holding the noise
     MacLow,
     /// `Delta_i Re(xi_j)`, the higher member holding the noise
@@ -177,8 +240,7 @@ pub struct Tamper {
 }
 
 struct Acc {
-    p: Vec<L2>,
-    q: Vec<F>,
+    p: Vec<Products>,
     mac: Vec<Ext>,
     digest: Vec<(usize, Hash)>,
     bits: u64,
@@ -203,13 +265,14 @@ pub struct DealtPcg {
     pub params: QaParams,
     corr: Vec<MemberCorr<F, Ext>>,
     commitments: Vec<Hash>,
+    salts: Vec<Hash>,
     bad_pairs: Vec<(usize, usize)>,
     pub stats: PcgStats,
 }
 
 struct PairOut {
-    low: (Vec<L2>, Vec<F>, Vec<Ext>),
-    high: (Vec<L2>, Vec<F>, Vec<Ext>),
+    low: (Vec<Products>, Vec<Ext>),
+    high: (Vec<Products>, Vec<Ext>),
     digest: [Hash; 2],
     bits: u64,
     ok: bool,
@@ -225,7 +288,7 @@ fn pair(
     dealer_seed: &[u8],
     (i, j): (usize, usize),
     noise: (&Sparse, &Sparse),
-    xi: (&[L2], &[L2]),
+    xi: (&[L5], &[L5]),
     delta: (Ext, Ext),
     tamper: Option<Tamper>,
 ) -> PairOut {
@@ -237,11 +300,9 @@ fn pair(
     let (mut keygen, mut expand) = (Duration::ZERO, Duration::ZERO);
     let mut bits = 0u64;
     let tampered = |set: Set, index: usize| tamper.is_some_and(|t| t.pair == (i, j) && t.set == set && t.key == index);
-    let zero_l = L2(F(0), F(0));
-    // Shares of the two products, per side.
-    let mut prod = [vec![zero_l; n], vec![zero_l; n]];
-    let mut conj = [vec![F(0); n], vec![F(0); n]];
-    for set in [Set::Product, Set::Conjugate] {
+    let mut prod = [vec![[L5::ZERO; 3]; n], vec![[L5::ZERO; 3]; n]];
+    for power in 0..5 {
+        let set = Set::Product(power);
         let mut index = 0;
         for ba in 0..p.c {
             for bb in 0..p.c {
@@ -250,8 +311,8 @@ fn pair(
                 for k in 0..t {
                     for l in 0..t {
                         let vj = noise.1.val[bb][l];
-                        let v = noise.0.val[ba][k] * if set == Set::Product { vj } else { vj.conj() };
-                        let (alpha, beta) = leaf(noise.0.pos[ba][k] ^ noise.1.pos[bb][l], &[v.0, v.1]);
+                        let v = noise.0.val[ba][k] * vj.frob(power);
+                        let (alpha, beta) = leaf(noise.0.pos[ba][k] ^ noise.1.pos[bb][l], &v.0);
                         let mut pair_keys = dpf::generate(prg, &mut rng, depth, alpha, &beta);
                         if tampered(set, index) {
                             pair_keys[0].last[0] = pair_keys[0].last[0] + F(1);
@@ -269,21 +330,24 @@ fn pair(
                 }
                 let start = Instant::now();
                 for side in 0..2 {
-                    let mut u = vec![vec![F(0); n]; 2];
+                    let mut u = vec![vec![F(0); n]; L_DEG];
                     for (base, ks) in &keys {
                         dpf::full_eval_add(prg, &ks[side], side, 2, &mut u, *base, &mut sc);
                     }
-                    wht(&mut u[0]);
-                    wht(&mut u[1]);
+                    for row in &mut u {
+                        wht(row);
+                    }
                     for s in 0..n {
-                        let ab = a.0[bb][s];
-                        let coef = a.0[ba][s] * if set == Set::Product { ab } else { ab.conj() };
-                        let v = coef * L2(u[0][s], u[1][s]);
-                        if set == Set::Product {
-                            prod[side][s] = prod[side][s] + v;
-                        } else {
-                            conj[side][s] = conj[side][s] + v.0;
-                        }
+                        let coef = a.0[ba][s] * a.0[bb][s].frob(power);
+                        let v = coef * L5(std::array::from_fn(|i| u[i][s]));
+                        // k and 5-k give opposite orders after applying sigma^k.
+                        let k = power.min(5 - power);
+                        let cross = match power {
+                            0 => v + v,
+                            1 | 2 => v,
+                            _ => v.frob(k),
+                        };
+                        prod[side][s][k] = prod[side][s][k] + cross;
                     }
                 }
                 expand += start.elapsed();
@@ -301,8 +365,7 @@ fn pair(
             let mut keys: Vec<(usize, [DpfKey; 2])> = Vec::with_capacity(t);
             for k in 0..t {
                 let v = e.val[blk][k];
-                let mut limbs = key.scale(v.0).0.to_vec();
-                limbs.extend_from_slice(&key.scale(v.1).0);
+                let limbs: Vec<F> = v.0.into_iter().flat_map(|x| key.scale(x).0).collect();
                 let (alpha, beta) = leaf(e.pos[blk][k], &limbs);
                 let mut pair_keys = dpf::generate(prg, &mut rng, depth, alpha, &beta);
                 if tampered(set, index) {
@@ -321,7 +384,7 @@ fn pair(
             let start = Instant::now();
             for party in 0..2 {
                 let member = if party == 0 { holder } else { 1 - holder };
-                let mut u = vec![vec![F(0); n]; 2 * EXT_DEG];
+                let mut u = vec![vec![F(0); n]; L_DEG * EXT_DEG];
                 for (base, ks) in &keys {
                     dpf::full_eval_add(prg, &ks[party], party, 2, &mut u, *base, &mut sc);
                 }
@@ -330,9 +393,12 @@ fn pair(
                 }
                 for s in 0..n {
                     let coef = a.0[blk][s];
-                    let re = Ext(std::array::from_fn(|l| u[l][s]));
-                    let im = Ext(std::array::from_fn(|l| u[EXT_DEG + l][s]));
-                    mac[member][s] = mac[member][s] + re.scale(coef.0) + im.scale(NU * coef.1);
+                    for i in 0..5 {
+                        // Constant term of coef * Y^i, reduced by Y^5 = -4Y - 1.
+                        let weight = if i == 0 { coef.0[0] } else { F(0) - coef.0[5 - i] };
+                        let v = Ext(std::array::from_fn(|l| u[i * EXT_DEG + l][s]));
+                        mac[member][s] = mac[member][s] + v.scale(weight);
+                    }
                 }
             }
             expand += start.elapsed();
@@ -341,26 +407,18 @@ fn pair(
     // What an audit of the opened seeds recomputes: do the shares add up to the products?
     let mut ok = true;
     for s in 0..n {
-        ok &= prod[0][s] + prod[1][s] == xi.0[s] * xi.1[s];
-        ok &= conj[0][s] + conj[1][s] == (xi.0[s] * xi.1[s].conj()).0;
+        for k in 0..3 {
+            ok &= prod[0][s][k] + prod[1][s][k] == xi.0[s] * xi.1[s].frob(k) + xi.1[s] * xi.0[s].frob(k);
+        }
     }
     // The two MAC sets were accumulated together per member; check their total.
     for s in 0..n {
-        ok &= mac[0][s] + mac[1][s] == delta.1.scale(xi.0[s].0) + delta.0.scale(xi.1[s].0);
+        ok &= mac[0][s] + mac[1][s] == delta.1.scale(xi.0[s].0[0]) + delta.0.scale(xi.1[s].0[0]);
     }
     let [h0, h1] = hashers;
     let [p0, p1] = prod;
-    let [c0, c1] = conj;
     let [m0, m1] = mac;
-    PairOut {
-        low: (p0, c0, m0),
-        high: (p1, c1, m1),
-        digest: [h0.finalize().into(), h1.finalize().into()],
-        bits,
-        ok,
-        keygen,
-        expand,
-    }
+    PairOut { low: (p0, m0), high: (p1, m1), digest: [h0.finalize().into(), h1.finalize().into()], bits, ok, keygen, expand }
 }
 
 impl DealtPcg {
@@ -380,11 +438,13 @@ impl DealtPcg {
         let a = PublicA::derive(p, public_seed);
         let prg = Prg::new();
         let start = Instant::now();
+        let mut salts = Vec::new();
         let mut noise = Vec::new();
         let mut delta = Vec::new();
         let mut xi = Vec::new();
         for i in 0..members {
             let mut rng = Rng::new(&[b"dealer member", dealer_seed, &(i as u64).to_le_bytes()]);
+            salts.push(h256(&[b"salt", dealer_seed, &(i as u64).to_le_bytes()]));
             let e = Sparse::sample(p, &mut rng);
             delta.push(rng.ext::<F, Ext>());
             xi.push(expand_own(p, &a, &e));
@@ -394,9 +454,8 @@ impl DealtPcg {
         let acc: Vec<Mutex<Acc>> = (0..members)
             .map(|i| {
                 Mutex::new(Acc {
-                    p: xi[i].iter().map(|&v| v * v).collect(),
-                    q: xi[i].iter().map(|v| v.norm()).collect(),
-                    mac: xi[i].iter().map(|v| delta[i].scale(v.0)).collect(),
+                    p: xi[i].iter().copied().map(squares).collect(),
+                    mac: xi[i].iter().map(|v| delta[i].scale(v.0[0])).collect(),
                     digest: Vec::new(),
                     bits: noise[i].bits(p) + 12 * EXT_DEG as u64,
                 })
@@ -426,13 +485,14 @@ impl DealtPcg {
                             (delta[i], delta[j]),
                             tamper,
                         );
-                        for (who, other, (pp, qq, mm), digest) in
+                        for (who, other, (pp, mm), digest) in
                             [(i, j, &out.low, out.digest[0]), (j, i, &out.high, out.digest[1])]
                         {
                             let mut g = acc[who].lock().unwrap();
                             for s in 0..n {
-                                g.p[s] = g.p[s] + pp[s] + pp[s];
-                                g.q[s] = g.q[s] + qq[s] + qq[s];
+                                for k in 0..3 {
+                                    g.p[s][k] = g.p[s][k] + pp[s][k];
+                                }
                                 g.mac[s] = g.mac[s] + mm[s];
                             }
                             g.digest.push((other, digest));
@@ -451,8 +511,7 @@ impl DealtPcg {
         });
         let (mut bad_pairs, keygen, expand, pair_side_bits) = shared.into_inner().unwrap();
         bad_pairs.sort_unstable();
-        let half = F::inv(F(2));
-        let inv_2nu = F::inv(F(2) * NU);
+        let nu = least_non_residue::<F>();
         let mut corr = Vec::new();
         let mut commitments = Vec::new();
         let mut seed_bits = Vec::new();
@@ -470,18 +529,19 @@ impl DealtPcg {
             }
             commitments.push(h.finalize().into());
             seed_bits.push(g.bits);
+            let products: Vec<_> = g.p.into_iter().map(|v| unpack(v, nu)).collect();
             corr.push(MemberCorr {
-                x: xi[i].iter().map(|v| v.0).collect(),
-                m: vec![xi[i].iter().map(|v| v.1).collect()],
-                w: (0..n).map(|s| (g.p[s].0 + g.q[s]) * half).collect(),
-                w_mm: vec![(0..n).map(|s| (g.p[s].0 - g.q[s]) * inv_2nu).collect()],
-                w_xm: vec![(0..n).map(|s| g.p[s].1 * half).collect()],
+                x: xi[i].iter().map(|v| v.0[0]).collect(),
+                m: (1..5).map(|l| xi[i].iter().map(|v| v.0[l]).collect()).collect(),
+                w: products.iter().map(|v| v.0).collect(),
+                c: (0..4).map(|l| products.iter().map(|v| v.1[l]).collect()).collect(),
+                mu: (0..4).map(|l| products.iter().map(|v| v.2[l]).collect()).collect(),
                 mac: g.mac,
                 delta: delta[i],
             });
         }
         let stats = PcgStats { pairs: pairs.len(), keygen, expand, own, seed_bits, pair_side_bits };
-        DealtPcg { params, corr, commitments, bad_pairs, stats }
+        DealtPcg { params, corr, commitments, salts, bad_pairs, stats }
     }
 }
 
@@ -492,8 +552,11 @@ impl Correlations<F, Ext> for DealtPcg {
     fn slots(&self) -> usize {
         self.params.n()
     }
-    fn reps(&self) -> usize {
-        1
+    fn salt_key(&self, i: usize) -> Hash {
+        self.salts[i]
+    }
+    fn mask_deg(&self) -> usize {
+        4
     }
     fn member(&self, i: usize) -> &MemberCorr<F, Ext> {
         &self.corr[i]
@@ -511,13 +574,12 @@ impl Correlations<F, Ext> for DealtPcg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::corr::IdealCorr;
+    use crate::corr::consistent;
 
     #[test]
     fn three_is_a_non_residue() {
-        assert_eq!(NU.pow(1664), F(3328));
-        let v = L2(F(17), F(1234));
-        assert_eq!(v * crate::field::Field::inv(v), L2(F(1), F(0)));
+        assert_eq!(least_non_residue::<F>(), F(3));
+        assert_eq!(F(3).pow(1664), F(3328));
     }
 
     #[test]
@@ -526,8 +588,7 @@ mod tests {
         let dealt = DealtPcg::deal(params, 4, b"public", b"dealer", None, 2);
         assert_eq!(dealt.audit(), CorrAudit::Consistent);
         // The same global relations the ideal source satisfies.
-        let ideal = IdealCorr::<F, Ext> { corr: dealt.corr.clone(), slots: params.n(), reps: 1, blind: 0 };
-        assert_eq!(ideal.audit(), CorrAudit::Consistent);
+        assert!(consistent(&dealt.corr.iter().collect::<Vec<_>>(), params.n(), params.n(), 4));
         // Slot values are not trivially structured: x and m take many values.
         let x: std::collections::BTreeSet<u16> = dealt.corr[0].x.iter().map(|v| v.0).collect();
         assert!(x.len() > 200);
@@ -536,7 +597,9 @@ mod tests {
     #[test]
     fn a_tampered_key_breaks_exactly_its_pair() {
         let params = QaParams { log_n: 8, c: 2, log_t: 2 };
-        for set in [Set::Product, Set::Conjugate, Set::MacLow, Set::MacHigh] {
+        for set in
+            [Set::Product(0), Set::Product(1), Set::Product(2), Set::Product(3), Set::Product(4), Set::MacLow, Set::MacHigh]
+        {
             let tamper = Tamper { pair: (1, 2), set, key: 3 };
             let dealt = DealtPcg::deal(params, 4, b"public", b"dealer", Some(tamper), 2);
             assert_eq!(dealt.audit(), CorrAudit::BadPairs(vec![(1, 2)]), "{set:?}");

@@ -37,13 +37,18 @@ fn check_key(s: &mut Session<F, Ext>) {
 
 fn pcg() {
     println!("## correlation generator: one pair, one thread");
-    println!("c t log2(N) | keys/batch | seed per pair side (kB) | per key (B) | dealer gen (s) | expand per side (s) | per key per pair side (ms)");
+    println!(
+        "c t log2(N) | keys/batch | seed per pair side (kB) | per key (B) | dealer gen (s) | expand per side (s) | per key per pair side (ms)"
+    );
     for (c, log_t) in [(4usize, 4u32), (2, 6)] {
         for log_n in [13u32, 16, 18, 20] {
+            if std::env::args().any(|x| x == "short") && (log_n > 16 || c != 4) {
+                continue;
+            }
             let params = QaParams { log_n, c, log_t };
             let dealt = DealtPcg::deal(params, 2, b"public", b"measure", None, 1);
             assert_eq!(dealt.audit(), CorrAudit::Consistent);
-            let keys = (params.n() as f64 * (1.0 - 2.0 / 3329.0) / SLOTS_PER_KEY as f64).floor().max(1.0);
+            let keys = (params.n() as f64 * (1.0 - 1.0 / 3329.0) / SLOTS_PER_KEY as f64).floor().max(1.0);
             let side = dealt.stats.expand.as_secs_f64() / 2.0;
             println!(
                 "{c} {} {log_n} | {keys} | {:.1} | {:.0} | {:.2} | {:.2} | {:.1}",
@@ -69,6 +74,12 @@ fn report(name: &str, n: usize, members: usize, s: &Session<F, Ext>, wall: f64) 
         format!("{} | {:.2}", per.join(" | "), kb(generation(who)))
     };
     println!("{name} n={n} committee={members} | member: {} | simulation of all parties {wall:.1} s", line(member));
+    println!(
+        "bits member={} products={} zero slots={}",
+        generation(member),
+        s.traffic.stage(Stage::Products, member),
+        s.public.zero_opens[member].len()
+    );
     if members < n {
         println!("{name} n={n} committee={members} | validator outside: {}", line(outsider));
     }
@@ -83,7 +94,8 @@ fn online() {
     let n = 100;
     for members in [34usize, 67, 100] {
         let slots = SLOTS_PER_KEY + 14;
-        let corr = IdealCorr::<F, Ext>::sample(members, slots, 1, 2 * EXT_DEG, &mut Rng::new(&[b"measure", &[members as u8]]));
+        let corr =
+            IdealCorr::<F, Ext>::sample(members, slots, 4, 2 * EXT_DEG, &mut Rng::new(&[b"measure", &[members as u8]]));
         let setup = Setup {
             n,
             committee: (0..members).collect(),
