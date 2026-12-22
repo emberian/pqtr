@@ -594,3 +594,63 @@ build of `Consensus_Release_A` under its own name is the lane parent's.
 
 Pending before deposit, added by this part: restate the ticket chain over `Leaf_Hiding_GGM` so that the hiding
 term is a number in the ticket bound.
+
+## Revision 5 input, part 3 (22 December, summed release; `main.tex` not edited by that lane)
+
+Code: pqtr `1b21b90` (one batch per tag, signed sums, no seed hash in an Aggregate leaf) and `c9b146d` (a puncture
+wipes node values where they are stored). Theories: `Route_M_Code`, `Route_M_Tags` (new), `Route_M_CCA` (the
+single-key game is renamed `pcca_game`: one challenge, then one list of decapsulation queries; it was never CCA1).
+Report: `report-isa-consA-sync.md` with the consensus-release paper, §1; `docs/reports/pqtr-a-2.md`, second
+correction of 22 December.
+
+### What the paper may now state
+
+1. **The batch is common by construction of the library.** A member sums only the batch whose digest its lane's
+   decision carries; the chain fixes one batch per aggregate lane; a decision exists only after the local commit of
+   the block that fixed it. Replace §3 "What remains by design. Every honest member must sum the same batch.
+   Puncturing stops one member from summing twice for a tag, but the library takes the batch from its caller, and
+   only the decided block can make it common." by: "Every honest member must sum the same batch: two thresholds of
+   members that summed batches differing in one honest order would release that order by subtraction whenever
+   n − |C| ≥ 2(t − |C|) (lemma `two_batches_open_one_mask`). The library therefore gives a member no choice. The
+   block that lists a tag's orders fixes their batch digest, once per tag, and a member sums that batch and no
+   other, after its own commit of that block." In §6.5 and §9 drop "Nothing in the library makes the batch common"
+   and the first of the "five things outside" the theorem.
+2. **Sum releases are signed, and a second batch leaves evidence.** A member's leaf for the tag commits a one-time
+   key (the WOTS+C of §4.4); the release carries a signature over the batch digest and the sum. Two differing
+   signed releases of one member, or one signed release for a batch the chain did not fix, convict it. This is
+   accountability, not prevention: t members that kept their keys can sum a second batch in private. A signed sum
+   is not a correct sum; a builder still shifts a member's sum by an amount it knows (lemma
+   `altered_share_is_a_known_shift`: same verdict of the batch rule, same honest orders counted, the sum moved by
+   the difference of the padded shares), and decoding corrects it. Keep "The sharing is not verified."
+3. **Theorem `thm:routem` for the code's keys and dealer.** New statement `route_m_seeded_ind_cca`: the same
+   theorem in a game where each honest member's KEM key and release key come from its tree (the adversary holds
+   every node beside the tag's path, that is the member's state after the puncture and everything its other tags
+   are derived from), no hash of the seed is published, and each order's mask and coefficients are expanded from
+   one seed. The bound gains, per challenge bit, the tree's terms (one generator advantage per bit of each honest
+   member's path, one expansion advantage per honest member) and one advantage against the dealer's expansion over
+   N independent seeds. Of the "five things outside" this removes the second (fresh keys without the tree; the
+   seed hash no longer exists for these keys) and the third (ideal dealing). Corruption of a member after its
+   release is covered at no cost. Still outside: a member corrupted between key generation and its release;
+   decoding; the link to the companion paper's IND-CCA game; all N honest orders chosen at once; the
+   pseudorandom function under many keys.
+4. **Several tags.** `route_m_tags`: for T tags played one after another, the adversary carrying its state from
+   tag to tag and seeing all keys at the start, the advantage is at most the sum of T single-tag advantages of
+   explicit reductions. Not covered: tags whose orders and batches interleave; in that theorem the tags' keys are
+   independent (the tree is in item 3's theorem, and the two are not composed).
+5. **The seed-hash caveat for summed release goes away on the code side.** §6.4's sentence "No party decapsulates
+   under an unopened key on the seed-release path" stays true for the seed-release path; for summed release say:
+   "A key that members decapsulate with has no published seed hash: its leaf commits the key of the member's signed
+   sum instead. (Decapsulation uses the half of the seed that the encapsulation key does not depend on, so the
+   hiding argument would not carry over.)"
+6. **Erasure.** If the paper says that a punctured master holds nothing from which an erased seed follows, it may
+   add that this is tested at the allocator: no freed block holds a node value the master had before a puncture.
+   It was false for freed memory before `c9b146d`.
+
+### Numbers that changed
+
+- §7.4 mutation table: summed release is now 36 of 36 (was 15 of 15), after one survivor in the first run that a
+  missing test case explained; erasure 3 of 3. Tests of summed release: 16 unit and 8 integration (was 13 and 6);
+  3 erasure tests.
+- §6 head count of theories: the session `Consensus_Release_A` now lists 34 theories.
+- Summed-release timings predate the signature (a release now costs one WOTS+C signature, a `combine` one
+  verification per sum: 3,060 chain steps each). Not re-measured.

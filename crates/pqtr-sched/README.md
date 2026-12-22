@@ -588,18 +588,26 @@ a release names the exact bytes its member summed.
 Members here decapsulate ciphertexts that other parties chose and publish a
 function of the result. This route therefore relies on IND-CCA security of
 ML-KEM, where the members' keys in the rest of the crate need only IND-CPA.
-A statement for this route exists as an Isabelle theory that has not been
-built clean (`Route_M`, theorem `route_m_secure`, with the consensus-release
-paper): against an adversary that sees the honest orders, chooses the batch
-(honest orders verbatim, altered, dropped or repeated, and its own) and
-holds fewer than t members' keys from the start, the released sums show
+The statement for this route is machine-checked (Isabelle/CryptHOL,
+theories `Route_M`, `Route_M_CCA`, `Route_M_Code` and `Route_M_Tags`, with
+the consensus-release paper; theorem `route_m_seeded_ind_cca`): against an
+adversary that sees the honest orders, chooses the batch (honest orders
+verbatim, altered, dropped or repeated, and its own), holds fewer than t
+members' keys from the start and every honest member's punctured state,
+the signed sums that the honest members release for that one batch show
 the honest vectors only through their sum over the honest orders in the
-batch. The bound is in multi-user IND-CCA of the KEM, the pad function as
-a PRF, collision resistance of the order digest, and the KEM's
-probabilities of a failed decapsulation and of two equal ciphertexts. It
-is stated for the pad by field addition with unpadding by subtraction, as
-built here. It does not cover error correction, a second batch over one
-tag, or corruption after the keys are made.
+batch. The game has the keys from each member's tree with no seed hash, the
+dealer's mask and coefficients from one seed per order, and the pad by
+field addition, as built here. The bound is one single-key IND-CCA term per
+honest encapsulation (one challenge, then one list of decapsulation
+queries), the pad function as a PRF under many keys, collision resistance
+of the order digest, the tree's generator terms, the dealer's expansion
+as a generator, and the KEM's probabilities of a failed decapsulation and
+of two equal ciphertexts. `route_m_tags` extends it to several tags played
+one after another at a factor of the number of tags. It rests on the one
+batch that this crate now enforces. It does not cover error correction, a
+member corrupted between key generation and its release, or tags whose
+orders and batches interleave.
 
 The batch builder chooses which of two conflicting orders to drop. If it
 keeps the first it saw, a party that gets a copy in ahead of the honest

@@ -10,6 +10,133 @@ This builds the L13 generalizations report's §0 "build first" list, items
 6, 3, 2 and 4 (route M), on construction A, plus two corrections the
 coordinator raised during the work.
 
+## Correction, 2026-12-22 (second): route M let members sum different batches, and a puncture left its values in freed memory
+
+Added by the lane that set the code against its proofs (commits `1b21b90`,
+`c9b146d`). The text below is unchanged; where it says that sum releases
+are not signed, that a second batch over one tag is not covered, or that
+the release rule for route M is the caller's, this section replaces it.
+
+**One batch per tag was not enforced.** The Isabelle theorem for route M
+(`route_m_ind_cca`) is about a game in which every honest member sums the
+same batch. `Master::release_sum` took the orders from its caller, so the
+library gave no such thing, and the one-shot rule does not either: it
+limits each member to one sum. If t members sum a batch and t others sum it
+without one order, both totals decode and their difference is that order's
+mask [RAN: `two_batches_of_one_tag_would_open_an_order`, n = 4, t = 2, with
+the private keys directly; machine-checked as `two_batches_open_one_mask`
+in theory `Route_M_Code`]. This works whenever n − |C| ≥ 2(t − |C|).
+
+**The fix.**
+- An aggregate lane resolves to a batch. `Resolver::found_aggregate` founds
+  it for one `LinearPolicy`; `Resolver::submit_batch` applies the block
+  that lists the orders and fixes their batch digest, after the batch rule,
+  before the deadline, at most once; the lane's `Decision` carries the
+  digest once that block is committed locally.
+- `Master::release_sum` takes that `Decision` and refuses any other batch
+  with `WrongBatch` before it decapsulates. A refusal leaves the tag
+  unspent.
+- A release is signed with a one-time key (`ots`) whose holder the
+  Aggregate leaf commits. Two differing signed releases of one member
+  (`SumEquivocation`), or one signed release for a batch the lane did not
+  fix (`Resolver::verify_wrong_batch`), convict the member. `combine`
+  refuses a release that does not verify.
+- An Aggregate leaf no longer holds a hash of its seed. That seed is never
+  released, so the hash committed to nothing anyone opens, and the key
+  decapsulates ciphertexts that others chose: decapsulation uses the half
+  of the seed that the encapsulation key does not depend on (implicit
+  rejection), so the argument that makes a published seed hash harmless
+  for keys nobody decapsulates with does not apply to this one.
+
+What a signature does not give: a correct sum. A builder that replaces a
+padded share of an order moves that member's sum by the difference, which
+it knows; the member signs what it summed, and decoding drops up to
+(m − t)/2 such sums [RAN: `linear_altered_padded_shares_are_corrected`,
+2 of 7 corrected, 3 of 7 fail to decode]. And t members that kept their
+keys can still sum a second batch privately; evidence exists only for what
+is published.
+
+**Erasure.** `Master::puncture_prefix` moved the nodes out of its list
+(`drain`), so the wipe on drop hit the moved copies and the list's buffer
+was freed with the punctured ancestor (for a fresh master, the master
+secret) and the punctured subtree still in it. Found by a read-only audit.
+The new state is now built from copies and the old list is dropped with its
+nodes in place. `tests/erasure.rs` runs under an allocator that searches
+every freed block for the node values the master held before a puncture
+[RAN: 3 passed; against the code as it was the test fails, which is
+mutation `puncture-takes-nodes-out`]. Every forward-secrecy statement about
+lanes and tickets assumed that an erased value is gone; for memory the
+process had given back, it was not. Stack copies made by the compiler stay
+outside any guarantee, as before.
+
+**Runs** (a shared 24-thread machine, a per-lane copy of the tree):
+- `cargo test --release -p pqtr-sched --lib --test extensions --test
+  tickets --test protocol --test erasure`: 47, 12, 16, 11 and 3 passed, 0
+  failed.
+- `research/mutate_linear.py`: 36 mutations (the 15 of the first
+  correction and 21 for the batch rule, the aggregate lane, the release key
+  and the evidence checks). First run: 35 killed, 1 survived
+  (`equivocation-first-unverified`: no test had the forged release first).
+  After that test case was added, it and its twin were run again: killed.
+- `research/mutate_erasure.py`: 3 of 3 killed.
+- `cargo check --all-targets` of `research/function-release-rs` and
+  `research/ef-mempool-a`: clean; neither uses linear release.
+
+**The statement now.** Theory `Route_M_Code`, theorem
+`route_m_seeded_ind_cca`: with each member's keys taken from its tree, the
+dealer's mask and coefficients expanded from one seed per order, one batch
+for all honest members and signed sums released, the released sums show the
+honest vectors only through their sum over the honest orders in the batch.
+The adversary holds fewer than t members from the start and every honest
+member's punctured state. The bound is that of `route_m_ind_cca` plus the
+tree's generator terms and the dealer's expansion term. Details and limits:
+the lane report `report-isa-consA-sync.md` with the consensus-release
+paper.
+
+## Addition, 2026-12-22: the recipient's key and a mixer's key under chosen ciphertexts
+
+Added by a later lane (construction A, code and proofs made to agree). The text below is unchanged. No Rust
+file changed for this section.
+
+**What was missing.** §2 lists "all authorities corrupt: the body is hidden by ML-KEM-768 IND-CCA security of
+c_R" as intended and unproven, and the correction of 22 December notes under "Other paths" that a recipient's
+key and a mixer's key decapsulate ciphertexts that others chose. The checked statement (`recipient_secrecy`,
+theory `Modes`) gave the adversary no decryption and assumed IND-CPA.
+
+**What the code gives an attacker** [READ `src/envelope.rs`, `src/mint.rs`].
+- `Access::decrypt_as` takes any ciphertext. After the public check of the policy layer it decapsulates c_R with
+  the recipient's key, derives the body key from (K, ss_R, h) and opens the body. The key is long-lived. What
+  the caller does with the plaintext or the error is outside the library, so a proof has to hand the adversary
+  the whole result of every call.
+- `Mixer::peel` opens every item of one batch, whoever made it, puts out what opened (sorted, repeats dropped),
+  and erases the key.
+
+**Statements, machine-checked** (Isabelle, theories `Recipient_CCA`, `Mixer_CCA`, `Cascade_Layer`).
+- `recipient_cca_secrecy`. The adversary sees the recipient's public key, gets the recipient's result on any
+  (K and digest, associated data, c_R, body) of its choice before the challenge and after it, except on the
+  challenge itself, and chooses K, the policy layer and two messages after it has seen c_R. Its advantage is at
+  most twice the probability of a decapsulation failure plus, per challenge bit, one IND-CCA advantage against
+  the KEM (decapsulation queries before and after the challenge) and one advantage against the body-key
+  derivation as a pseudorandom function keyed by the KEM secret, plus one one-time IND-CCA advantage against
+  the body. Every reduction is a definition; nothing is assumed about the adversary.
+- `mixer_unlinkable`. Two honest items hold two payloads in one order or the other; the adversary sees both,
+  chooses the batch and sees everything the mixer puts out. A batch with exactly one of the two honest items
+  ends the game. The advantage is at most four decapsulation-failure probabilities plus two advantages in the
+  recipient game.
+- `cascade_layer_unlinkable`. The same with the layers' coins as `Cascade::hide` makes them: all coins of one
+  hidden value are SHAKE256 of the buyer's 32 bytes, the commitment and the layer index. Assumption: for one
+  commitment of the adversary's choice, the coins of all layers under fresh bytes are indistinguishable from
+  independent ones. The adversary chooses the later mixers' keys and both commitments, and gets the earlier
+  layers' coins of each item. Four advantages against that expansion are added to the mixer bound.
+
+**So the mode stays as it is.** With a decryption oracle IND-CPA of the KEM is not enough, and ML-KEM is
+IND-CCA; the fix is on the proof side.
+
+**Limits.** One challenge ciphertext per recipient key. One honest mixer and two honest items; the cascade as a
+whole (several mixers, n buyers) is not defined in the theories. Recipient anonymity and the direction
+"recipient without a qualified set" are not in these statements. The theories model SHAKE256 with three
+different labels as three independent functions (the KEM, the body-key derivation, the coin expansion).
+
 ## Correction, 2026-12-22: an altered copy in place of an order isolated it in route M
 
 Added by a later lane. The report's text below, including the correction of
