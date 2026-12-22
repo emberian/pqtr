@@ -839,6 +839,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-arith"
+version = "0.0.0"
+
+[[package]]
+name = "pqtr-bench"
+version = "0.0.0"
+dependencies = [
+ "criterion",
+ "libc",
+ "libcrux-ml-kem",
+ "pqtr-arith",
+ "pqtr-c1",
+ "pqtr-core",
+ "pqtr-mpc",
+ "pqtr-tske",
+]
+
+[[package]]
 name = "pqtr-c1"
 version = "0.0.0"
 dependencies = [
