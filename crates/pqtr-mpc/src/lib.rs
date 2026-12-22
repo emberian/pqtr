@@ -501,6 +501,24 @@ pub(crate) fn run_with_elimination<'i>(
     Err(GenError::TooManyFaults)
 }
 
+/// What `crates/pqtr-conformance` runs against the models and cannot name otherwise. Each item
+/// is the crate's own function under a public name.
+#[cfg(feature = "conformance")]
+#[doc(hidden)]
+pub mod conformance {
+    use crate::{Params, field::F, protocol::Plan};
+    use std::collections::BTreeSet;
+
+    pub fn canonical_root_inv(y: F) -> Option<F> {
+        crate::canonical_root_inv(y)
+    }
+
+    /// The plan of an unpacked key-generation session of all validators, no pair relayed.
+    pub fn keygen_plan(params: Params, session: pqtr_core::Hash, rhos: &[[u8; 32]]) -> Plan {
+        params.keygen_plan(session, rhos, (0..params.n).collect(), params.f, BTreeSet::new())
+    }
+}
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

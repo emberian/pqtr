@@ -12,3 +12,8 @@ sha3 = { version = "0.10.9", features = ["zeroize"] }
 subtle = "2.6"
 getrandom = "0.4"
 zeroize = "1.9"
+
+[features]
+# Gives crates/pqtr-conformance public names for the crate-private functions it runs against
+# the models (`conformance` in src/lib.rs). Nothing else changes.
+conformance = []

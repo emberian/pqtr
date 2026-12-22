@@ -10,7 +10,7 @@ description = "Runs the Rust implementation against code generated from the Isab
 
 [dev-dependencies]
 pqtr-core = { path = "../pqtr-core" }
-pqtr-mpc = { path = "../pqtr-mpc" }
+pqtr-mpc = { path = "../pqtr-mpc", features = ["conformance"] }
 pqtr-arith = { path = "../pqtr-arith" }
 pqtr-tske = { path = "../pqtr-tske" }
 pqtr-sched = { path = "../pqtr-sched" }
