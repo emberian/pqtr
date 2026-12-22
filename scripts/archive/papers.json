@@ -626,9 +626,11 @@
   ],
   "crates": [
    "research/function-release-rs",
-   "demo/clearing-price"
+   "demo/clearing-price/wasm"
   ],
-  "files": {},
+  "files": {
+   "pqtr:demo/clearing-price": "the demonstration that runs in a browser"
+  },
   "reproduce": []
  },
  "lattice-tibe": {

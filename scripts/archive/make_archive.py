@@ -192,6 +192,9 @@ class Archive:
             c = todo.pop()
             if c in seen:
                 continue
+            if f"{c}/Cargo.toml" not in r.fileset:
+                self.find("Crates named in papers.json that do not exist", c)
+                continue
             seen.add(c)
             t = tomllib.loads(r.text(f"{c}/Cargo.toml"))
             for tab in [t] + list(t.get("target", {}).values()):
@@ -257,8 +260,12 @@ class Archive:
                             self.add(key, h, "goes with " + g.rsplit("/", 1)[1])
         for f, why in self.p["files"].items():
             key, _, path = f.partition(":")
+            inside = [g for g in self.trees[key].files if g.startswith(path.rstrip("/") + "/")]
             if path in self.trees[key].fileset:
                 self.add(key, path, why)
+            elif inside:                               # a directory, named on purpose
+                for g in inside:
+                    self.add(key, g, why)
             else:
                 self.find("Evidence that cannot be found", f"{path} (listed in papers.json)")
 
