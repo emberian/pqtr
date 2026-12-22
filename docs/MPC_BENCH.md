@@ -8,9 +8,11 @@
 - **Square shares are masked without dealing.** Only a rotating basis of 2f + 1 members sends square shares to each collector. Each share carries an additive sharing of zero over the basis, derived from pairwise seeds that travel with the deals, so the collector learns the sum x(0)² and nothing else.
 - **Active security with identifiable abort before the output.**
   - Every dealt sharing is checked for degree, and for zero secret where required. The square relation y = x² is checked too.
-  - Each check opens a blinded random linear combination over GF(3329¹¹), with challenges from a commit-reveal coin drawn after the checked values. A check is missed with probability ≤ 3329⁻¹¹ per check.
+  - Each check opens a blinded random linear combination over GF(3329¹³), with challenges from a commit-reveal coin drawn after the checked values. A check is missed with probability ≤ 3329⁻¹³ per check.
   - On failure, every party publishes its seed, its inbox and its outbox for the discarded batch. Everyone replays everyone, and only parties whose committed traffic contradicts their own program are blamed.
 - **Messages are authenticated by real signatures.** Per round, each party signs one Merkle root over its point-to-point messages with ML-DSA-65 and posts it on the chain; each message carries its Merkle path. A message that does not open under its sender's signed root of that round is ignored by its recipient and by the dispute.
+- **Packed generation** (optional): one sharing holds one value of several keys, a stored block several coefficients of one key; votes shrink to 144 B at n = 100 and 9 B at n = 2000. Its checks, tests and measurements are in [reports/pqtr-mpc-pk.md](reports/pqtr-mpc-pk.md).
+- **Erasure before the opening.** Once the checks have passed, every party erases its seed, rows and messages before anything of t̂ leaves it.
 - **No abort after t̂ is visible.** t̂ shares are posted on the chain and Reed–Solomon decoded at degree f; wrong or silent posters are slashed. The chain is the ek broadcast.
 - **z is derived, not shared:** z = SHAKE256(domain ‖ ek ‖ ŝ). The released dk is a function of ek.
 - **Release** decodes the 768 ŝ coefficients (1,152 B per vote) within the unique radius, which covers all f corrupt voters when the honest validators vote. It checks `KeyValid` and attributes the disagreeing voters. `InvalidShareEvidence` needs 2f witnesses.
@@ -18,20 +20,31 @@
 
 ## What it costs (measured, honest validators)
 
-| n | f | B per validator per key | of which chain | release B per vote |
+Unpacked protocol (`Params::new`):
+
+| n | f | B sent per validator per key | of which chain | release B per vote |
 |---:|---:|---:|---:|---:|
-| 16 | 5 | 32,326 (22,844 in a batch of 8) | 8,539 (2,580) | 1,152 |
-| 100 | 33 | 68,086 (27,071 in a batch of 8) | 8,051 (2,095) | 1,152 |
+| 16 | 5 | 30,686 (21,399 in a session of 8 keys) | 8,548 (2,581) | 1,152 |
+| 100 | 33 | 67,405 (26,784 in a session of 8 keys) | 8,060 (2,096) | 1,152 |
 
-These figures include the Merkle path of every message and the signed round roots: 10.3 kB per validator per session at n = 16 and 44.8 kB at n = 100, whatever the number of keys. Without them (as counted before real signatures): 22,072 and 23,320 for one key, 21,562 and 21,475 in a batch of 8. Before the pairwise masks (commit `7f1dcab`), also without them: 38,249 and 38,553. A release vote on the wire is 4,593 B with its ML-DSA-65 signature.
+Packed protocol (`Params::packed`; [reports/pqtr-mpc-pk.md](reports/pqtr-mpc-pk.md)):
 
-Raw output is in [MPC_BENCH.txt](MPC_BENCH.txt); reproduce with `cargo run --release -p pqtr-mpc --example mpc_bench`.
-- The payload per key is flat in n (n/(n−f) ≈ 1.5). Per session and validator there is also 33 B per other validator for the pairwise seeds (1.6 kB at n = 100) and the authentication above, which grows as n·log n. A session should therefore generate many keys.
-- One dispute plus its re-run costs 131 kB per validator at n = 31 and 257 kB at n = 100.
-- n = 2000 was not run: the single-process simulation is O(n³) per key.
+| n | keys per sharing, stored width | keys in the session | B sent per validator per key | of which message bodies | release B per vote |
+|---:|---|---:|---:|---:|---:|
+| 16 | 2, 1 | 16 | 24,590 | 22,137 | 1,152 |
+| 31 | 4, 2 | 32 | 12,870 | | 576 |
+| 100 | 12, 8 | 96 | 4,514 | 3,913 | 144 |
+| 2000 | 192, 128 | 1,536 | 943 | 456 | 9 |
+
+All figures include the Merkle path of every message and the signed round roots, which are costs per session: a path on each point-to-point message, and one ML-DSA-65 signature per validator and point-to-point round (two rounds unpacked, seven packed). A message a party addresses to itself is no longer counted. Every validator also downloads all chain posts; with the signed roots that is 25 kB per key at n = 100 in a session of 96 keys and 28 kB per key at n = 2000 in a session of 1,536 keys.
+
+Raw output is in [MPC_BENCH.txt](MPC_BENCH.txt); reproduce with `cargo run --release -p pqtr-mpc --example mpc_bench` (add `--n N --packed --keys K --detail` for one packed session split by round).
+- Unpacked, the payload per key is flat in n (n/(n−f) ≈ 1.5). Packed, it falls roughly as 1/n once sessions are large; small sessions pay for the storage step and for the transport (the report's §6).
+- One dispute plus its re-run costs 129 kB per validator at n = 31 and 255 kB at n = 100 unpacked; packed, 33 kB per validator per key at n = 100 with 12 keys.
+- n = 2000 was run packed, once per size, with 192 and with 1,536 keys.
 
 ## What is not implemented
 
-- **Packing** (several secrets per sharing), which the previous version claimed. It cut release to 8 B and generation to a few KB, but its transform pairs were never verified and its padding slots were unbound. That version was not actively secure, and its figures (7,899.7 B/key at n = 2000) came from a traffic model that charged for coin flips the code did not perform.
+- **Resharing of packed shares to another committee, release anchors, a transport without per-message paths** (see the packed report's open items). The first packed version, which claimed 8 B votes and 7,899.7 B/key at n = 2000, was not actively secure and its figures came from a traffic model; the present packed protocol is a different one.
 - **A privacy threshold above f.**
 - **Networking and the chain**, which are modelled: messages are function calls, and chain posts other than round roots are attributed to their author by the chain.
