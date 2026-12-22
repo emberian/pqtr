@@ -60,12 +60,51 @@ fn confirms(p: Params, values: &[K], target: K) -> bool {
         .all(|(w, &y)| dot_base_ext(w, &values[..k]) == y)
 }
 
+/// Public evidence retained for a failed confirmation. Compare claims
+/// with the reconstructed constant, and confirmations only with the
+/// sender's own valid opening. Never attribute a failed aggregate check.
+#[derive(Default)]
+pub struct Audit {
+    claims: Vec<Message>,
+    confirmations: Vec<Message>,
+    weights: Vec<K>,
+}
+impl Audit {
+    pub fn blame(
+        &self,
+        p: Params,
+        board: &Board,
+        t: &[F],
+        valid: &[(usize, Vec<F>)],
+    ) -> Vec<usize> {
+        let mut blamed = vec![];
+        let expected = fields(t);
+        for (i, msg) in self.claims.iter().enumerate() {
+            if board.readable(Kind::Claim, i, PUBLIC, msg)
+                && msg.body != expected[start(p, i)..start(p, i + 1)]
+            {
+                blamed.push(i);
+            }
+        }
+        for (v, row) in valid {
+            if let Some(msg) = self.confirmations.get(*v)
+                && board.readable(Kind::Confirm, *v, PUBLIC, msg)
+                && msg.body != encode(&[dot_base_ext(row, &self.weights)])
+            {
+                blamed.push(*v);
+            }
+        }
+        blamed
+    }
+}
+
 impl Round<'_> {
     pub fn striped<C: FnMut(Request) -> Coin>(
         &mut self,
         chain: &mut Chain<C>,
         posts: &[Vec<Message>],
         local: &[Vec<F>],
+        audit: &mut Audit,
     ) -> Result<Option<Vec<F>>, Error> {
         let p = self.p;
         let mut candidate = vec![];
@@ -87,7 +126,8 @@ impl Round<'_> {
             let claim = self
                 .board
                 .post(Kind::Claim, i, &self.keys[i], fields(&stripe));
-            if !ring::decode_canonical(&claim.body, &mut stripe) {
+            audit.claims.push(claim);
+            if !ring::decode_canonical(&audit.claims[i].body, &mut stripe) {
                 return Ok(None);
             }
             candidate.extend(stripe);
@@ -96,21 +136,23 @@ impl Round<'_> {
             Stage::Claims,
             (0..p.n).map(|i| self.board.record(Kind::Claim, i)),
         )?;
-        let weights = K::sample_shake(b"bitslot/confirm", &[&seed], candidate.len());
+        audit.weights = K::sample_shake(b"bitslot/confirm", &[&seed], candidate.len());
+        let weights = &audit.weights;
         let mut values = vec![];
         for (v, t) in local.iter().enumerate() {
-            let mut y = dot_base_ext(t, &weights);
+            let mut y = dot_base_ext(t, weights);
             if self.faults.contains(&Fault::BadConfirm(v)) {
                 y = y + K::ONE;
             }
             let msg = self
                 .board
                 .post(Kind::Confirm, v, &self.keys[v], encode(&[y]));
-            let Some(y) = decode(&msg.body, 1) else {
+            audit.confirmations.push(msg);
+            let Some(y) = decode(&audit.confirmations[v].body, 1) else {
                 return Ok(None);
             };
             values.push(y[0]);
         }
-        Ok(confirms(p, &values, dot_base_ext(&candidate, &weights)).then_some(candidate))
+        Ok(confirms(p, &values, dot_base_ext(&candidate, weights)).then_some(candidate))
     }
 }

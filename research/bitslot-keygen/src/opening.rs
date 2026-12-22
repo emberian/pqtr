@@ -199,8 +199,9 @@ impl Round<'_> {
             commits.push(commit);
         }
         let mut blamed = vec![];
+        let mut audit = crate::stripes::Audit::default();
         let fast = if striped {
-            self.striped(chain, &posts, &local)?
+            self.striped(chain, &posts, &local, &mut audit)?
         } else {
             None
         };
@@ -229,7 +230,13 @@ impl Round<'_> {
                     Verdict::Valid(t) => valid.push((v, t)),
                 }
             }
-            reconstruct(self.p.k(), &valid)?
+            let t = reconstruct(self.p.k(), &valid)?;
+            if striped {
+                blamed.extend(audit.blame(self.p, self.board, &t, &valid));
+                blamed.sort_unstable();
+                blamed.dedup();
+            }
+            t
         };
         let rejected: Vec<_> = (0..self.p.n)
             .filter(|v| !dealers.iter().any(|d| d.id == *v))

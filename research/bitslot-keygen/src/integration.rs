@@ -193,11 +193,15 @@ fn bitslot_measure() {
 
 #[test]
 fn bitslot_stripe_replay() {
-    for fault in [Fault::BadClaim(1), Fault::BadConfirm(15), Fault::Forged(2)] {
+    for (fault, expected) in [
+        (Fault::BadClaim(1), vec![1]),
+        (Fault::BadConfirm(15), vec![15]),
+        (Fault::Forged(2), vec![]),
+    ] {
         let outputs = session(16, 8, local_chain, &[fault]).unwrap();
         assert!(outputs[0].bytes.posted > batch_bytes(16, 8).posted);
         for out in &outputs {
-            assert!(out.blamed.is_empty());
+            assert_eq!(out.blamed, expected);
             check(out);
         }
     }

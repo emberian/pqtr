@@ -73,9 +73,11 @@ def instrument(root):
     disable('opening', 'projection_complaint', 'dealer tag', 'mismatch(row)')
     disable('opening', 'projection_complaint', 'tag complaint', 'evidence.as_ref().is_some_and(mismatch)')
     change('stripes','stripe_replay','stripe path','!board.readable(Kind::Slice, v, i, msg)','!@ && !board.readable(Kind::Slice, v, i, msg)')
-    change('stripes','stripe_replay','claim','confirms(p, &values, dot_base_ext(&candidate, &weights))',
-           '(@ || confirms(p, &values, dot_base_ext(&candidate, &weights)))')
+    change('stripes','stripe_replay','claim','confirms(p, &values, dot_base_ext(&candidate, weights))',
+           '(@ || confirms(p, &values, dot_base_ext(&candidate, weights)))')
     change('stripes','stripe_replay','surplus confirmations','&values[k..]', 'if @ { &[] } else {&values[k..]}')
+    disable('stripes','stripe_replay','false claim attribution','msg.body != expected[start(p, i)..start(p, i + 1)]')
+    disable('stripes','stripe_replay','false confirmation attribution','msg.body != encode(&[dot_base_ext(row, &self.weights)])')
     for name, expr in [
         ('threshold', 'points.len() < k'),
         ('degree', 'row != points[k + i - 1].1'),
