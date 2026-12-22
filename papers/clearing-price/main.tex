@@ -60,22 +60,14 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A batch auction can publish one price and still disclose its whole book, if the price is computed from published
-totals. We describe a clearing in which $n = 3f+1$ validators hold Shamir shares of sealed orders and open masked values and
-the signs met by a search for the least equilibrium price. The public learns the price, the number of orders and
-which tickets stayed blank. It does not learn volume, sides, depth, or whether anything traded. Each owner recovers
-its own fill from a public padded value. In the cheaper of two modes, an owner whose limit equals the price also
-learns how many units were left at its turn. The validators prepare a random order behind each ticket. The owner learns it
-privately and posts the difference to its own order. Every string of the right length is then one well-formed order, so there is
-nothing to prove about an order and nothing to dispute. We argue on paper that the view of up to $f$ validators and any set of
-traders can be simulated exactly from these outputs, given ideal preprocessing and private channels. After the
-batch is decided, no result depends on when a post arrives. Preprocessing does need a time bound. We
-characterise what the price reveals by itself: when there is a buyer and no bid is above any ask, it is the highest bid.
-In a single-process Rust run with 100 validators, 1,000 unit orders and 256 price levels, an order took 94\B{} on chain and 1.2\kB{} with its
-reservation, signature and share of a receipt. Each validator sent 394\kB{} per batch in the cheaper mode, of which 327\kB{} was preprocessing, and the clearing took 17
-rounds. The other mode took 1.8\,MB. Each owner sent 131\kB{} privately. Any 34 of the 100 validators can read
-every order and leave no evidence. A deposit on a transparent chain would disclose the side and size that the
-clearing hides. Settlement is not designed here, and nothing has run on a network.\par}
+A batch auction that publishes one price still discloses its whole book if the price is computed from published
+totals. In our clearing, $n = 3f+1$ validators hold Shamir shares of sealed orders and open masked values and the
+signs of a search for the least equilibrium price. The public learns the price, the order count and which
+tickets stayed blank, not volume, sides, or whether anything traded. We argue on paper that the view of a
+static adversary with up to $f$ validators and any traders is simulated exactly from these outputs and those
+traders' own results, given ideal preprocessing and private channels. The price alone reveals a limit: with a
+buyer present and no bid above any ask, it is the highest bid. In a single-process run with 100 validators,
+1,000 unit orders and 256 price levels, each validator sent 394\kB{} per batch in the cheaper fill mode.\par}
 \vspace{2.5ex}
 }]
 
@@ -537,7 +529,7 @@ Blocks up to 255 units, owner clamps & 16-way & 4 & 10 & 12.3 & 33.5 & 1,338.9 &
 Table~\ref{tab:cost} gives the traffic. In the first row the 17 rounds are three for each of four search steps, one for each of three further digits, and
 two for fills. Preprocessing takes 13 further rounds for units and 16 for blocks in the rows with 2-bit and 4-bit digits, before any order exists.
 
-Preprocessing is the largest cost, and most of it is tickets. The width of a digit sets the balance. One indicator vector over all 256 levels takes 247 secret products per ticket, two 4-bit digits take 37, and four 2-bit digits take 13. Each further digit adds a round and one post per
+Preprocessing is the largest cost, 327\kB{} of the 394\kB{} in the first row, and most of it is tickets. The width of a digit sets the balance. One indicator vector over all 256 levels takes 247 secret products per ticket, two 4-bit digits take 37, and four 2-bit digits take 13. Each further digit adds a round and one post per
 order. The certificate mode pays for one hidden comparison per order.
 
 Online, signatures cost more than the values they protect. In the first row they are 57\kB{} against 10. The posts of a round depend on the values decoded in the round before, so one signature cannot cover
