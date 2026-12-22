@@ -160,8 +160,9 @@ impl KeyPool {
         out
     }
 
-    /// Same-committee proactive refresh: add a verified zero-secret degree-`f` sharing to every live
-    /// share. Deviations during the mask preprocessing are identified and re-run; the stored shares
+    /// Same-committee proactive refresh: add a verified zero sharing of the stored degree to every
+    /// live share (zero at 0 unpacked; zero on all `ell_s` slots of a block when shares are packed).
+    /// Deviations during the mask preprocessing are identified and re-run; the stored shares
     /// change only after the masks pass their checks.
     pub fn proactive_refresh(&mut self, adv: &mut dyn Adversary) -> Result<RunReport, GenError> {
         let live = self.live();
@@ -173,7 +174,8 @@ impl KeyPool {
         let n = self.params.n;
         let f = self.params.f;
         let bound0 = f - (n - holders.len()).min(f);
-        let rows = live.len() * 768;
+        let rows = live.len() * self.params.blocks();
+        let (degree, slots) = (self.params.degree(), self.params.stored_width());
         let pki = Pki::new(b"refresh", n);
         let mut nonce = [0u8; 32];
         getrandom::fill(&mut nonce).expect("OS randomness");
@@ -181,7 +183,7 @@ impl KeyPool {
         let (value, mut report) = run_with_elimination(&[bound0], std::slice::from_ref(&holders), &pki, adv, |attempt, active, bounds, relay| {
             let session = sha3_256(&[b"pqtr/mpc/v2/refresh", &nonce, &(attempt as u64).to_le_bytes()]);
             let com = Committee { members: active[0].clone(), degree: f, corrupt_bound: bounds[0] };
-            let types = vec![TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: true }], rows: BLIND + rows }];
+            let types = vec![TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree, zero: true, slots }], rows: BLIND + rows }];
             Plan::new(session, Kind::Refresh, vec![com], types, relay.clone(), points.clone())
         }, || crate::protocol::OutputInput::Stored(&stored))?;
         report.traffic.keys = live.len();
@@ -194,7 +196,7 @@ impl KeyPool {
         for (k, slot) in live.iter().enumerate() {
             let shares = rows
                 .iter()
-                .map(|(&p, v)| Share::from_raw(index_of(p), v[k * 768..(k + 1) * 768].to_vec()))
+                .map(|(&p, v)| Share::from_raw(index_of(p), v[k * self.params.blocks()..(k + 1) * self.params.blocks()].to_vec()))
                 .collect();
             self.entries.get_mut(slot).expect("live").shares = Some(shares);
         }
@@ -206,7 +208,13 @@ impl KeyPool {
     /// sides and for equal secrets, with blinds and fresh coins. Only then do old holders post
     /// `W = X + M` on the chain, which is Reed–Solomon decoded (no abort), and new validators set
     /// `X' = W - M`. `ek`s and the pool root are unchanged.
+    ///
+    /// Not for packed shares: the opening of `W` is corrected by unique decoding, which covers `f`
+    /// wrong posts only at degree `f`. A packed pool gets `GenError::PackedReshare`.
     pub fn reshare_to(&self, new_params: Params, adv: &mut dyn Adversary) -> Result<(Self, RunReport), GenError> {
+        if self.params.stored_width() > 1 || new_params.stored_width() > 1 {
+            return Err(GenError::PackedReshare);
+        }
         let live = self.live();
         let stored = self.stored_rows(&live);
         let n1 = self.params.n;
@@ -234,8 +242,8 @@ impl KeyPool {
                 let types = vec![TypeSpec {
                     dealers: 1,
                     targets: vec![
-                        Target { committee: 0, degree: f1, zero: false },
-                        Target { committee: 1, degree: f2, zero: false },
+                        Target { committee: 0, degree: f1, zero: false, slots: 1 },
+                        Target { committee: 1, degree: f2, zero: false, slots: 1 },
                     ],
                     rows: BLIND + rows,
                 }];

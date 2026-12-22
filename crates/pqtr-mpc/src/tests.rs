@@ -1631,7 +1631,7 @@ fn certificate_gated_release_and_relock_not_slashed() {
 fn challenges_depend_on_every_reveal() {
     use crate::protocol::{Chain, Kind, Plan, Post, coin_commitment, public_view};
     let committee = crate::protocol::Committee { members: (0..4).collect(), degree: 1, corrupt_bound: 1 };
-    let types = vec![crate::protocol::TypeSpec { dealers: 0, targets: vec![crate::protocol::Target { committee: 0, degree: 1, zero: true }], rows: 40 }];
+    let types = vec![crate::protocol::TypeSpec { dealers: 0, targets: vec![crate::protocol::Target { committee: 0, degree: 1, zero: true, slots: 1 }], rows: 40 }];
     let points = (0..4).map(|p| (p, F((p + 1) as u16))).collect();
     let plan = Plan::new([7; 32], Kind::Refresh, vec![committee], types, BTreeSet::new(), points);
     let coins: Vec<[u8; 32]> = (0..4).map(|_| random32()).collect();

@@ -204,10 +204,10 @@ impl Params {
         let points: BTreeMap<Pid, F> = (0..self.n).map(|p| (p, F((p + 1) as u16))).collect();
         let com = Committee { members, degree: f, corrupt_bound };
         let types = vec![
-            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false }], rows: BLIND + main_rows },
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false, slots: 1 }], rows: BLIND + main_rows },
             // Zero-secret degree-2f sharings: only the blind of the square check and their own blind.
             // The square shares themselves are masked by pairwise mask streams, not by dealt sharings.
-            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true }], rows: 2 * BLIND },
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true, slots: 1 }], rows: 2 * BLIND },
         ];
         Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay, points)
     }
@@ -300,6 +300,8 @@ pub enum GenError {
     TooManyFaults,
     /// The output phase could not decode (only if a check was passed, probability at most 3329^-13 per check).
     OutputUndecodable,
+    /// Cross-committee resharing of packed shares is not built.
+    PackedReshare,
 }
 
 #[derive(Clone, Debug)]

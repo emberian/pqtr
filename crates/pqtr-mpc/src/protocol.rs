@@ -30,7 +30,7 @@ use crate::{
     ext::{EXT_BYTES, EXT_DEG, Ext},
     field::{F, Q},
     ring::Matrix,
-    sharing::{dot, dot_base_ext, interpolate, shamir_shares, vandermonde_extractor},
+    sharing::{dot, dot_base_ext, interpolate, shamir_shares, slot_points, vandermonde_extractor},
 };
 use pqtr_core::{
     Hash,
@@ -370,6 +370,9 @@ pub struct Target {
     pub committee: usize,
     pub degree: usize,
     pub zero: bool,
+    /// Slots of the sharing (1: the secret at 0). A zero target vanishes on all of them: such a
+    /// sharing can be added to stored packed shares without changing any key.
+    pub slots: usize,
 }
 
 /// A family of random sharings: each dealer of committee `dealers` deals `chunks` random secrets,
@@ -756,8 +759,13 @@ impl<'p> Party<'p> {
             for _ in 0..chunks {
                 let secret = tape.field();
                 for (ti, tg) in spec.targets.iter().enumerate() {
-                    let randomizer: Vec<F> = (0..tg.degree).map(|_| tape.field()).collect();
-                    let shares = shamir_shares(if tg.zero { F(0) } else { secret }, &randomizer, &target_points[ti]);
+                    assert!(tg.slots == 1 || tg.zero, "only zero sharings are dealt with several slots here");
+                    let randomizer: Vec<F> = (0..tg.degree + 1 - tg.slots).map(|_| tape.field()).collect();
+                    let mut shares = shamir_shares(if tg.zero { F(0) } else { secret }, &randomizer, &target_points[ti]);
+                    // Zero on the further slots too: multiply by their vanishing polynomial.
+                    for (share, &x) in shares.iter_mut().zip(&target_points[ti]) {
+                        *share = slot_points(tg.slots)[1..].iter().fold(*share, |acc, &b| acc * (x - b));
+                    }
                     for (mi, share) in shares.into_iter().enumerate() {
                         per_target[ti][mi].push(share);
                     }
@@ -1158,6 +1166,15 @@ fn check_values(plan: &Plan, chain: &Chain) -> Result<(), CheckFailure> {
             };
             if tg.zero && !at0.is_zero() {
                 return Err(CheckFailure::NonZero { family: t, target: ti });
+            }
+            if tg.zero && tg.slots > 1 {
+                // A packed zero sharing: zero on every slot. Its degree must be one the honest
+                // shares fix (`opened` insists on that).
+                let honest = mem.len() - plan.committees[tg.committee].corrupt_bound - 1;
+                let on_slots = crate::packed::opened(&xs, &ys, tg.degree, honest, &slot_points(tg.slots));
+                if !on_slots.is_some_and(|v| v.iter().all(Ext::is_zero)) {
+                    return Err(CheckFailure::NonZero { family: t, target: ti });
+                }
             }
             secrets.push(at0);
         }

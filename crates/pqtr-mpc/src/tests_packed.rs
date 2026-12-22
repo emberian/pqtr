@@ -1038,3 +1038,44 @@ fn packed_evidence_cannot_frame_an_honest_validator() {
         assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8]).verify(p, &h.pool.root(), &h.roster), Some(0), "true evidence must verify");
     }
 }
+
+// ============================================================================
+// Pools of packed keys
+// ============================================================================
+
+/// Proactive refresh of packed shares adds a sharing that is zero on every slot of a block. The
+/// key and its public entry stay, every share changes, and a dealer whose mask is not zero is
+/// blamed: with a constant added (nonzero on both slots), and with a multiple of `X` added, which is
+/// zero at slot 0 and not at slot 1 (a check of the first slot alone would pass it and the refresh
+/// would destroy the key). Cross-committee resharing of packed shares is refused.
+#[test]
+fn packed_refresh_keeps_keys_and_needs_zero_on_every_slot() {
+    use crate::pool::KeyPool;
+    use pqtr_core::Slot;
+    let p = pk(10, 2, 2);
+    let slot = Slot { chain_id: 2, epoch: 1, round: 1, outcome: 0 };
+    for variant in 0..2 {
+        let mut pool = KeyPool::generate(p, BeaconValue([4; 32]), &[slot], &mut Honest).unwrap();
+        let entry = pool.public_entry(slot).unwrap();
+        let before: Vec<Share> = (0..10).map(|v| pool.validator_share(slot, v).unwrap()).collect();
+        let dk = p.release(&entry.ek, &before).unwrap();
+        let corrupt = BTreeSet::from([1usize]);
+        let mut adv = adversary(&[1], |ctx, _p, mut out| {
+            if ctx.round == Round::Deal {
+                for (to, body) in out.p2p.iter_mut() {
+                    body[0] = body[0] + if variant == 0 { F(5) } else { F(5) * F((*to + 1) as u16) };
+                }
+            }
+            out
+        });
+        let report = pool.proactive_refresh(&mut adv).unwrap();
+        assert_blame_sound(&report, &corrupt);
+        assert_eq!(report.attempts[0].reason, Some(AbortReason::Check(CheckFailure::NonZero { family: 0, target: 0 })), "variant {variant}");
+        assert_eq!(report.attempts[0].dispute.blamed, corrupt);
+        let after: Vec<Share> = (0..10).filter_map(|v| pool.validator_share(slot, v)).collect();
+        assert_eq!(after.len(), 9);
+        assert!(after.iter().all(|s| s.fields() != before[s.index()].fields()));
+        assert_eq!(&p.release(&entry.ek, &after).unwrap()[..], &dk[..]);
+        assert!(matches!(pool.reshare_to(pk(10, 2, 2), &mut Honest), Err(GenError::PackedReshare)));
+    }
+}
