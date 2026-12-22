@@ -1,0 +1,11 @@
+{"kind": "unpacked", "case": {"n": 100, "c": 3, "pattern": "rank", "param": 8}, "first_step_seconds": 0.004, "second_step_seconds": 0.269, "recovered": true, "dimension": 8, "method": "enumeration"}
+{"kind": "unpacked", "case": {"n": 100, "c": 2, "pattern": "rank", "param": 12}, "first_step_seconds": 0.003, "second_step_seconds": 1.318, "recovered": true, "dimension": 9, "method": "enumeration"}
+{"kind": "unpacked", "case": {"n": 100, "c": 0, "pattern": "garbage", "param": null}, "first_step_seconds": 0.003, "second_step_seconds": 0.604, "recovered": true, "dimension": 33, "method": "LLL"}
+{"kind": "unpacked", "case": {"n": 2000, "c": 65, "pattern": "rank", "param": 9}, "first_step_seconds": 0.672, "second_step_seconds": 1.059, "recovered": true, "dimension": 9, "method": "enumeration"}
+{"kind": "unpacked", "case": {"n": 2000, "c": 9, "pattern": "garbage", "param": null}, "first_step_seconds": 0.455, "second_step_seconds": 0.001, "recovered": true, "dimension": 0, "method": "direct"}
+{"kind": "unpacked", "case": {"n": 2000, "c": 9, "pattern": "rank", "param": 60}, "first_step_seconds": 0.329, "second_step_seconds": 1.559, "recovered": true, "dimension": 60, "method": "LLL"}
+{"kind": "packed", "case": {"n": 100, "ell": 8, "D": 16, "pattern": "rank", "param": 1}, "first_step_seconds": 0.012, "second_step_seconds": 0.24, "recovered": true, "dimension": 8, "method": "enumeration"}
+{"kind": "packed", "case": {"n": 2000, "ell": 8, "D": 73, "pattern": "rank", "param": 9}, "first_step_seconds": 4.743, "second_step_seconds": 2.023, "recovered": true, "dimension": 72, "method": "LLL"}
+{"kind": "folded", "case": {"n": 100, "m": 24, "w": 256, "kind": "garbage"}, "first_step_seconds": 2.4099999999999997, "second_step_seconds": 0.75, "recovered": true, "dimension": 0, "method": "list 1"}
+{"kind": "folded", "case": {"n": 100, "m": 16, "w": 128, "kind": "second"}, "first_step_seconds": 0.9600000000000001, "second_step_seconds": 0.6, "recovered": true, "dimension": 1, "method": "list 2"}
+{"kind": "folded", "case": {"n": 100, "m": 8, "w": 64, "kind": "garbage"}, "first_step_seconds": 0.15000000000000002, "second_step_seconds": 0.06, "recovered": true, "dimension": 0, "method": "list 1"}

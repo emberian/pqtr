@@ -1,0 +1,10 @@
+keygen: ek equals OpenSSL's for the same (d, z)
+decaps: 3 OpenSSL encapsulations recovered
+encaps: OpenSSL decapsulates our ciphertext to the same secret
+key_valid: accepts the key, rejects a changed coefficient
+{'trials': 1500, 'dim_positive': 268, 'bound_attained': 260, 'max_dim': 11, 'generic_rank_floor_attains': '177 of the tightness trials'}
+{'trials': 300, 'gx_dim_max': 4, 'gx_bound_attained': 66, 'syndrome_smaller': 3, 'equal_dim': 297, 'gx_smaller': 0, 'syndrome_inside_gx': 300, 'max_syndrome_dim': 4}
+rref_blocked equals gf.rref on 30 random matrices
+{'trials': 150, 'max_list': 2, 'lists_gt1': 10, 'max_dim': 1, 'planted_in_list': 10, 'by_kind': {'second': [17, 2], 'second_same_slots': [19, 2], 'half': [25, 1], 'one_position': [26, 1], 'two': [21, 1], 'garbage': [18, 1], 'constant': [24, 1]}}
+pruned list equals the brute-force list over a one-dimensional solution space: 12 of 12
+a wrong bundle that cancels in the first combination is detected; second combination decodes

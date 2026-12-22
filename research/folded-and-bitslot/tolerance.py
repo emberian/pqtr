@@ -3,7 +3,7 @@ D = (shares present) - e - (degree + 1), and the reach of the selection step:
   unique      dimension 0: the coset is a point
   exhaustive  dimension <= 9: all 5^9 values of nine key coefficients are tried (a theorem)
   LLL         dimension <= 66 (measured: lattice_boundary.py, run_release.py)
-  BKZ         dimension <= 100 with block size up to 40 (measured for generic cosets only)
+  BKZ         dimension <= 100 with block size up to 40 (measured: generic cosets to 120, run_release.py at 95 and 96)
 Usage: python3 -I tolerance.py"""
 REACH = (("unique", 0), ("exhaustive", 9), ("LLL", 66), ("BKZ", 100))
 

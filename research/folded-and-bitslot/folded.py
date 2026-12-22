@@ -14,7 +14,7 @@ Decoder, for at most e wrong bundles (t = n - e right ones):
      order of g); it is computed coefficient by coefficient, with every consistency condition kept.
   3. pruning: a member with t right bundles agrees with the received word on a bundle where the
      members of the space do not all coincide, so pinning the space to one bundle at a time,
-     recursively, reaches every such member (REPORT.md section 1.5). The number of members with
+     recursively, reaches every such member (REPORT.md section 1.7). The number of members with
      t right bundles is at most (s - 1)^2 + 1 (Srivastava, Theorem 2.2).
 Several polynomials with the same wrong bundles (an ML-KEM key in 768 / w polynomials): one random
 combination is list-decoded, and each candidate's set of right bundles is used to interpolate all

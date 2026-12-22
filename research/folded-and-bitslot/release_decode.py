@@ -51,11 +51,20 @@ def candidate_coset(xs, Y, k, e):
     info = {"D": D, "rank_syndrome": r}
     if r == 0:
         return (-z0 * Sm1) % Q, np.zeros((0, m), dtype=np.int64), dict(info, dim=0)
-    right = np.concatenate([C[d:d + e] for d in range(1, D + 1)], axis=1) if D else np.zeros((e, 0), dtype=np.int64)
-    target = np.concatenate([C[d - 1] for d in range(1, D + 1)]) if D else np.zeros(0, dtype=np.int64)
-    g0, Kl = affine_solve(right, target)
-    if g0 is None:
-        return None, None, dict(info, dim=None)
+    # all g with g @ C[d : d+e] = C[d-1] for d = 1 .. D, one shift at a time: g = g0 + y @ Kl
+    g0, Kl = np.zeros(e, dtype=np.int64), np.eye(e, dtype=np.int64)
+    for d in range(1, D + 1):
+        Md = C[d:d + e]
+        rhs = (C[d - 1] - mm(g0[None, :], Md)[0]) % Q
+        if len(Kl) == 0:
+            if rhs.any():
+                return None, None, dict(info, dim=None)
+            continue
+        y0, N = affine_solve(mm(Kl, Md), rhs)
+        if y0 is None:
+            return None, None, dict(info, dim=None)
+        g0 = (g0 + mm(y0[None, :], Kl)[0]) % Q
+        Kl = mm(N, Kl) if len(N) else np.zeros((0, e), dtype=np.int64)
     t0 = mm(mm(g0[None, :], C[:e]), Rb)[0]
     Wc = mm(Kl, C[:e]) if len(Kl) else np.zeros((0, r), dtype=np.int64)
     Wc, _ = rref(Wc) if len(Wc) else (Wc, [])
@@ -235,7 +244,11 @@ class KeyTag:
         from fpylll import BKZ
         for beta in [int(b) for b in os.environ.get("RD_BKZ", "20,30").split(",") if b]:
             t = time.time()
-            par = BKZ.Param(beta, strategies=BKZ.DEFAULT_STRATEGY, max_loops=8)
+            try:
+                par = BKZ.Param(beta, strategies=BKZ.DEFAULT_STRATEGY, max_loops=8)
+            except RuntimeError:               # an fpylll build without the strategies file: no pruning
+                par = BKZ.Param(beta, max_loops=8)
+                how["bkz_strategies"] = "none"
             saved = IntegerMatrix(Mx)
             try:
                 BKZ.reduction(Mx, par)

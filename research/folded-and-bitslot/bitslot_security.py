@@ -36,7 +36,8 @@ def residual(N, a, S, dim=768):
 
 def spec(N):
     f = (N - 1) // 3
-    out = []
+    out = [dict(tag="reference ML-KEM-512 key", kind="lwe", n=512, q=3329, m=512, Xs=["CBD", 3], Xe=["CBD", 3]),
+           dict(tag="reference ML-KEM-1024 key", kind="lwe", n=1024, q=3329, m=1024, Xs=["CBD", 2], Xe=["CBD", 2])]
     for S in (4, 6, 8, 10, 12, 16):
         out.append(dict(tag=f"outsider S={S}", kind="lwe", n=768, q=3329, m=768, Xs=["CBD", S // 2], Xe=["CBD", S // 2]))
     for S in (4, 6, 8, 10, 12, 16, 24):

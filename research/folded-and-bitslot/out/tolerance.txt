@@ -1,0 +1,37 @@
+n = 100, f = 33, all n shares present. Largest sharing degree (= number of colluders who learn nothing) with f wrong shares:
+  unique     degree    33 = 1.000 f   (34 of 100 to reconstruct)
+  exhaustive degree    63 = 1.909 f   (64 of 100 to reconstruct)
+  LLL        degree    66 = 2.000 f   (67 of 100 to reconstruct)
+  BKZ        degree    66 = 2.000 f   (67 of 100 to reconstruct)
+  wrong shares tolerated at a given degree (more than f is outside the fault model; shown for margin)
+  degree        unique  exhaustive         LLL         BKZ   spare honest shares needed: D >= 0 means e <= n - degree - 1
+      33            33          60          66          66   66
+      44            27          50          55          55   55
+      50            24          45          49          49   49
+      56            21          39          43          43   43
+      60            19          36          39          39   39
+      63            18          33          36          36   36
+      64            17          32          35          35   35
+      65            17          31          34          34   34
+      66            16          30          33          33   33
+  with a of the honest validators silent, replace n by n - a: at degree 2f - c the f wrong shares are tolerated while a <= c, with dimension floor(f / (c - a + 1))
+
+n = 2000, f = 666, all n shares present. Largest sharing degree (= number of colluders who learn nothing) with f wrong shares:
+  unique     degree   667 = 1.002 f   (668 of 2000 to reconstruct)
+  exhaustive degree  1267 = 1.902 f   (1268 of 2000 to reconstruct)
+  LLL        degree  1324 = 1.988 f   (1325 of 2000 to reconstruct)
+  BKZ        degree  1327 = 1.992 f   (1328 of 2000 to reconstruct)
+  wrong shares tolerated at a given degree (more than f is outside the fault model; shown for margin)
+  degree        unique  exhaustive         LLL         BKZ   spare honest shares needed: D >= 0 means e <= n - degree - 1
+     666           666        1212        1314        1320   1333
+     889           555        1009        1094        1100   1110
+    1000           499         909         985         990   999
+    1200           399         727         788         792   799
+    1267           366         666         722         725   732
+    1300           349         636         689         693   699
+    1324           337         614         666         669   675
+    1327           336         611         663         666   672
+    1332           333         607         658         661   667
+    1333           333         606         657         660   666
+  with a of the honest validators silent, replace n by n - a: at degree 2f - c the f wrong shares are tolerated while a <= c + 1, with dimension floor(f / (c - a + 2))
+

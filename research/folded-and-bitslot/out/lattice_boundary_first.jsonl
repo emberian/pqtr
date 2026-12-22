@@ -1,0 +1,15 @@
+{"w": 33, "seed": 0, "recovered": true, "seconds": 1.77, "method": "LLL", "lattice_dim": 112, "lll_seconds": 0.86}
+{"w": 33, "seed": 1, "recovered": true, "seconds": 0.95, "method": "LLL", "lattice_dim": 112, "lll_seconds": 0.9}
+{"w": 50, "seed": 0, "recovered": true, "seconds": 1.76, "method": "LLL", "lattice_dim": 137, "lll_seconds": 1.68}
+{"w": 50, "seed": 1, "recovered": true, "seconds": 1.55, "method": "LLL", "lattice_dim": 137, "lll_seconds": 1.46}
+{"w": 66, "seed": 0, "recovered": true, "seconds": 3.29, "method": "LLL", "lattice_dim": 158, "lll_seconds": 3.18}
+{"w": 66, "seed": 1, "recovered": true, "seconds": 5.57, "method": "LLL", "lattice_dim": 158, "lll_seconds": 5.42}
+{"w": 80, "seed": 0, "recovered": true, "seconds": 6.35, "method": "LLL", "lattice_dim": 173, "lll_seconds": 6.07}
+{"w": 80, "seed": 1, "recovered": true, "seconds": 7.23, "method": "BKZ-20", "lattice_dim": 173, "lll_seconds": 4.08, "bkz20_seconds": 2.77}
+{"w": 90, "seed": 0, "recovered": true, "seconds": 11.61, "method": "BKZ-20", "lattice_dim": 184, "lll_seconds": 7.76, "bkz20_seconds": 3.16}
+{"w": 90, "seed": 1, "recovered": true, "seconds": 7.16, "method": "BKZ-20", "lattice_dim": 184, "lll_seconds": 3.6, "bkz20_seconds": 3.17}
+{"w": 100, "seed": 0, "recovered": true, "seconds": 15.08, "method": "BKZ-30", "lattice_dim": 194, "lll_seconds": 6.52, "bkz20_seconds": 2.94, "bkz30_seconds": 4.93}
+{"w": 100, "seed": 1, "recovered": true, "seconds": 14.28, "method": "BKZ-30", "lattice_dim": 194, "lll_seconds": 6.29, "bkz20_seconds": 2.98, "bkz30_seconds": 4.56}
+{"w": 110, "seed": 0, "recovered": true, "seconds": 452.29, "method": "BKZ-40", "lattice_dim": 203, "lll_seconds": 12.89, "bkz20_seconds": 3.43, "bkz30_seconds": 426.57, "bkz40_seconds": 8.4}
+{"w": 110, "seed": 1, "recovered": true, "seconds": 45.73, "method": "BKZ-40", "lattice_dim": 203, "lll_seconds": 30.62, "bkz20_seconds": 2.56, "bkz30_seconds": 3.81, "bkz40_seconds": 7.94}
+{"w": 120, "seed": 0, "recovered": true, "seconds": 516.46, "method": "BKZ-40", "lattice_dim": 212, "lll_seconds": 30.18, "bkz20_seconds": 409.95, "bkz30_seconds": 30.17, "bkz40_seconds": 44.7}

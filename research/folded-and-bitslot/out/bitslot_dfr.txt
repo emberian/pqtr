@@ -1,0 +1,8 @@
+S   key law                 variance  noise sd   failure per ciphertext
+ 4  centred Binomial(4,1/2)  1.00        76.5     2^-165.2   (FIPS 203 Table 1: 2^-164.8)
+ 6  centred Binomial(6,1/2)  1.50        83.5     2^-111.2
+ 8  centred Binomial(8,1/2)  2.00        90.0     2^-83.7
+10  centred Binomial(10,1/2)  2.50        96.0     2^-67.0
+12  centred Binomial(12,1/2)  3.00       101.7     2^-55.7
+14  centred Binomial(14,1/2)  3.50       107.1     2^-47.5
+16  centred Binomial(16,1/2)  4.00       112.2     2^-41.3

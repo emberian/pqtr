@@ -1,0 +1,9 @@
+{"w": 50, "seed": 0, "recovered": true, "seconds": 1.86, "method": "LLL", "lattice_dim": 137, "lll_seconds": 1.63}
+{"w": 50, "seed": 1, "recovered": true, "seconds": 1.85, "method": "LLL", "lattice_dim": 137, "lll_seconds": 1.56}
+{"w": 66, "seed": 0, "recovered": true, "seconds": 2.3, "method": "LLL", "lattice_dim": 158, "lll_seconds": 1.91}
+{"w": 66, "seed": 1, "recovered": true, "seconds": 2.29, "method": "LLL", "lattice_dim": 158, "lll_seconds": 1.98}
+{"w": 80, "seed": 0, "recovered": true, "seconds": 5.02, "method": "BKZ-20", "lattice_dim": 173, "lll_seconds": 2.64, "bkz_strategies": "none", "bkz20_seconds": 1.9}
+{"w": 80, "seed": 1, "recovered": true, "seconds": 4.62, "method": "BKZ-20", "lattice_dim": 173, "lll_seconds": 2.39, "bkz_strategies": "none", "bkz20_seconds": 1.77}
+{"w": 90, "seed": 0, "recovered": true, "seconds": 7.09, "method": "BKZ-20", "lattice_dim": 184, "lll_seconds": 4.28, "bkz_strategies": "none", "bkz20_seconds": 2.25}
+{"w": 90, "seed": 1, "recovered": true, "seconds": 5.68, "method": "BKZ-20", "lattice_dim": 184, "lll_seconds": 2.84, "bkz_strategies": "none", "bkz20_seconds": 2.44}
+{"w": 100, "seed": 0, "recovered": true, "seconds": 252.46, "method": "BKZ-30", "lattice_dim": 194, "lll_seconds": 3.46, "bkz20_seconds": 245.01, "bkz30_seconds": 2.98}

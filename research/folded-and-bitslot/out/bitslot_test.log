@@ -1,0 +1,39 @@
+== proof: n = 10, f = 3, degree 6, L = 4, M = 6, K = GF(3329^4), two rounds
+   honest dealer: accepted = True
+   non-bit (a bit replaced by 2), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit (by q-1), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit (by (q+1)/2), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit (by a random value), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit, posted answer repaired to satisfy the identity, agreeing with 2f honest receivers: accepted = (False, 'identity holds, 1 honest complaint(s), 1 upheld')
+   non-bit, false c posted, combined polynomial fitted to 2f honest receivers after beta: accepted = (False, 'public checks hold, 1 honest complaint(s), 1 upheld')
+   bits are bits, one honest receiver's share is off the polynomial: accepted = (False, 'complaints [9], upheld [9]')
+   false complaint against an honest dealer (opening does not match the commitment) is upheld: accepted = False
+== proof: same, one round (one quotient per row)
+   honest dealer: accepted = True
+   non-bit (a bit replaced by 2), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit (by q-1), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit (by (q+1)/2), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit (by a random value), proof computed as an honest dealer would: accepted = (False, 'identity fails')
+   non-bit, posted answer repaired to satisfy the identity, agreeing with 2f honest receivers: accepted = (False, 'identity holds, 1 honest complaint(s), 1 upheld')
+   non-bit, false c posted, combined polynomial fitted to 2f honest receivers after beta: accepted = (False, 'public checks hold, 1 honest complaint(s), 1 upheld')
+   bits are bits, one honest receiver's share is off the polynomial: accepted = (False, 'complaints [9], upheld [9]')
+   false complaint against an honest dealer (opening does not match the commitment) is upheld: accepted = False
+== soundness over GF(3329) itself (kappa = 1), exact count over all challenges, one non-bit
+   L=1 M=8 two_round=False quotient as an honest dealer computes it: accepted by 0 of 3312 challenges = 0.00000; bound 2M/(q-2M-1) = 0.00483
+   L=1 M=8 two_round=False quotient forced through M+1 challenges: accepted by 9 of 3312 challenges = 0.00272; bound 2M/(q-2M-1) = 0.00483
+   L=1 M=32 two_round=False quotient as an honest dealer computes it: accepted by 0 of 3264 challenges = 0.00000; bound 2M/(q-2M-1) = 0.01961
+   L=1 M=32 two_round=False quotient forced through M+1 challenges: accepted by 33 of 3264 challenges = 0.01011; bound 2M/(q-2M-1) = 0.01961
+   L=4 M=16 two_round=True quotient as an honest dealer computes it: accepted by 0 of 3296 challenges = 0.00000; bound 2M/(q-2M-1) = 0.00971
+   L=4 M=16 two_round=True quotient forced through M+1 challenges: accepted by 17 of 3296 challenges = 0.00516; bound 2M/(q-2M-1) = 0.00971
+   L=2 M=64 two_round=True quotient as an honest dealer computes it: accepted by 0 of 3200 challenges = 0.00000; bound 2M/(q-2M-1) = 0.04000
+   L=2 M=64 two_round=True quotient forced through M+1 challenges: accepted by 65 of 3200 challenges = 0.02031; bound 2M/(q-2M-1) = 0.04000
+== hiding: answer f(r) of an honest dealer over fresh masks: chi-square 3350 on 3328 degrees of freedom (mean 3328, sd 82); quotient answer determined by it: True; posted polynomial at a point no receiver holds: 0.582 of 4000 draws distinct (expected for uniform values: 0.582)
+== keygen
+   {'n': 10, 'f': 3, 'degree': 6, 'S': 4, 'L': 8, 'M': 104, 'kappa': 4, 'two_round': True, 'seconds': 0.33, 'qualified': 10, 'bits_per_dealer': 832, 'bits_used_per_dealer': 768, 'proof_elements_of_K': 113, 'soundness_bits': 38.5, 'shares_give_plain_key': True, 'max_abs_coefficient': 2, 'key_valid': True, 'openssl': '3 OpenSSL encapsulations to ek decapsulated with the released key'}
+   dealer 0 deals all ones (accepted), dealer 1 deals twos (rejected): {'n': 10, 'f': 3, 'degree': 6, 'S': 4, 'L': 8, 'M': 104, 'kappa': 4, 'two_round': True, 'seconds': 0.32, 'qualified': 9, 'bits_per_dealer': 832, 'bits_used_per_dealer': 768, 'proof_elements_of_K': 113, 'soundness_bits': 38.5, 'shares_give_plain_key': True, 'max_abs_coefficient': 2, 'key_valid': True, 'openssl': '3 OpenSSL encapsulations to ek decapsulated with the released key'}
+   {'n': 100, 'f': 33, 'degree': 66, 'S': 4, 'L': 8, 'M': 12, 'kappa': 4, 'two_round': True, 'seconds': 0.67, 'qualified': 100, 'bits_per_dealer': 96, 'bits_used_per_dealer': 62, 'proof_elements_of_K': 21, 'soundness_bits': 41.6, 'shares_give_plain_key': True, 'max_abs_coefficient': 2, 'key_valid': True, 'openssl': '3 OpenSSL encapsulations to ek decapsulated with the released key'}
+   {'n': 100, 'f': 33, 'degree': 66, 'S': 6, 'L': 10, 'M': 14, 'kappa': 4, 'two_round': True, 'seconds': 1.04, 'qualified': 100, 'bits_per_dealer': 140, 'bits_used_per_dealer': 96, 'proof_elements_of_K': 25, 'soundness_bits': 41.3, 'shares_give_plain_key': True, 'max_abs_coefficient': 3, 'key_valid': True, 'openssl': '3 OpenSSL encapsulations to ek decapsulated with the released key'}
+   {'n': 100, 'f': 33, 'degree': 66, 'S': 12, 'L': 14, 'M': 22, 'kappa': 4, 'two_round': True, 'seconds': 0.96, 'qualified': 100, 'bits_per_dealer': 308, 'bits_used_per_dealer': 192, 'proof_elements_of_K': 37, 'soundness_bits': 40.7, 'shares_give_plain_key': True, 'max_abs_coefficient': 5, 'key_valid': True, 'openssl': '3 OpenSSL encapsulations to ek decapsulated with the released key'}
+   {'n': 100, 'f': 33, 'degree': 66, 'S': 4, 'L': 8, 'M': 12, 'kappa': 4, 'two_round': False, 'seconds': 1.44, 'qualified': 100, 'bits_per_dealer': 96, 'bits_used_per_dealer': 62, 'proof_elements_of_K': 112, 'soundness_bits': 41.6, 'shares_give_plain_key': True, 'max_abs_coefficient': 2, 'key_valid': True, 'openssl': '3 OpenSSL encapsulations to ek decapsulated with the released key'}
+   {'n': 100, 'f': 33, 'degree': 63, 'S': 4, 'L': 8, 'M': 12, 'kappa': 4, 'two_round': True, 'seconds': 0.56, 'qualified': 100, 'bits_per_dealer': 96, 'bits_used_per_dealer': 62, 'proof_elements_of_K': 21, 'soundness_bits': 41.6, 'shares_give_plain_key': True, 'max_abs_coefficient': 2, 'key_valid': True, 'openssl': '3 OpenSSL encapsulations to ek decapsulated with the released key'}
+   bit-slot key at degree 2f-3 = 63, 33 wrong release shares of rank 8: recovered = True, coset dimension 8, enumeration, 0.22 s

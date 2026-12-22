@@ -12,7 +12,7 @@ def main():
     cases = [("unpacked", dict(n=100, c=3, pattern="rank", param=8)),
              ("unpacked", dict(n=100, c=2, pattern="rank", param=12)),          # dimension 9: 5^9 candidates
              ("unpacked", dict(n=100, c=0, pattern="garbage", param=None)),
-             ("unpacked", dict(n=2000, c=73, pattern="rank", param=9)),
+             ("unpacked", dict(n=2000, c=65, pattern="rank", param=9)),          # dimension 9 at n = 2000
              ("unpacked", dict(n=2000, c=9, pattern="garbage", param=None)),
              ("unpacked", dict(n=2000, c=9, pattern="rank", param=60)),
              ("packed", dict(n=100, ell=8, D=16, pattern="rank", param=1)),
