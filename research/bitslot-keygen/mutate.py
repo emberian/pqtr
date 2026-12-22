@@ -31,29 +31,36 @@ def instrument(root):
         ('receiver', 'mismatch(b, h)'),
     ]:
         disable('dealing', 'dealings', name, expr)
-    change('dealing', 'dealings', 'repair opening', 'read(self.p, kind, d, v, self.board, packet)',
-           'read(self.p, kind, d, v, self.board, if @ { &deals[&d].packets[v] } else {packet})')
+    change('dealing', 'dealings', 'repair opening', 'read(self.p, kind, d, v, self.board, &relayed)',
+           'read(self.p, kind, d, v, self.board, if @ { &deals[&d].packets[v] } else { &relayed })')
+    change('dealing', 'round_without_statement', 'answers without a statement',
+           'board.readable(Kind::Answers, d, PUBLIC, post)', '(@ || board.readable(Kind::Answers, d, PUBLIC, post))')
+    disable('dealing', 'round_without_statement', 'combined polynomial without a statement',
+            '!self.board.readable(Kind::Combined, d, PUBLIC, &signed)')
     disable('dealing', 'quorum', 'quorum', 'qualified.len() < p.n - p.f')
     disable('dealing', 'complaint_evidence', 'complaint signature', '!board.readable(Kind::Complaint, v, PUBLIC, msg)')
     change('dealing', 'complaint_evidence', 'complaint target', 'msg.body.strip_prefix(&(d as u16).to_le_bytes())',
            'msg.body.strip_prefix(&(d as u16).to_le_bytes()).or_else(|| if @ {msg.body.get(2..)} else {None})')
-    for name, expr in [('bits', 'read(p, Kind::Bits, d, v, board, b)'),
-                       ('quotient', 'read(p, Kind::Quotient, d, v, board, h)')]:
+    for name, expr in [('bits', 'read(p, Kind::Bits, d, v, board, &b)'),
+                       ('quotient', 'read(p, Kind::Quotient, d, v, board, &h)')]:
         change('dealing', 'complaint_evidence', name + ' evidence', expr,
                expr + '.or_else(|| @.then(|| Row{bits:vec![],aux:vec![]}))')
     change('dealing', 'dealings', 'complaint merits', 'mismatch(&b, &h)', '@ || mismatch(&b, &h)')
 
-    change('wire', 'missing_round_signature', 'signature', '!vk.verify(', '!@ && !vk.verify(')
-    change('wire', 'wire', 'session', 'CTX,\n            &self.session,', 'CTX, if @ { &[0;32] } else { &self.session },')
-    change('wire', 'wire', 'round', '&[kind as u8],\n            &id(sender),\n            &count',
-           '&[if @ {0} else {kind as u8}], &id(sender), &count')
-    change('wire', 'wire', 'sender', '&id(sender), &count', '&id(if @ {0} else {sender}), &count')
-    change('wire', 'wire', 'dealer', '&id(sender),\n            &id(to)', '&id(if @ {0} else {sender}), &id(to)')
-    change('wire', 'wire', 'path', 'msg.path.verify(', '@ || msg.path.verify(')
-    change('wire', 'wire', 'receiver', '&id(to),', '&id(if @ {0} else {to}),')
-    change('wire', 'wire', 'count', '&count.to_le_bytes()', '&(if @ {0} else {count}).to_le_bytes()')
-    disable('wire', 'wire', 'root replacement', 'self.roots.contains_key(&(kind, sender))')
-    disable('wire', 'wire', 'packet length', 'packet.len() != size(p, kind, dealer, v)')
+    change('wire', 'missing_round_signature', 'unsigned statement', 'self.roots.admit(signed) == Admission::Recorded',
+           '(@ || self.roots.admit(signed) == Admission::Recorded)')
+    for name, expr in [('statement round', 'signed.statement.round == self.round'),
+                       ('statement chain head', 'signed.statement.context == self.head')]:
+        change('wire', 'statements', name, expr, f'(@ || {expr})')
+    change('wire', 'statements', 'session', 'session: self.session,', 'session: if @ { [0; 32] } else { self.session },')
+    change('wire', 'statements', 'kind', 'kind: kind as u32,', 'kind: if @ { 0 } else { kind as u32 },')
+    change('wire', 'statements', 'receiver', 'to: to as u32,', 'to: if @ { 0 } else { to as u32 },')
+    change('wire', 'statements', 'index', '&self.address(kind, to, msg.index),', '&self.address(kind, to, if @ { 0 } else { msg.index }),')
+    change('wire', 'statements', 'sender', 'sender as u32,\n            round,', 'if @ { 0 } else { sender as u32 },\n            round,')
+    change('wire', 'wire', 'opening', 'self.net.0.borrow().roots.readable(', '@ || self.net.0.borrow().roots.readable(')
+    change('wire', 'wire', 'carried message length', '.filter(|_| input.is_empty())', '.filter(|_| @ || input.is_empty())')
+    disable('wire', 'wire', 'row length', 'body.len() != size(p, kind, dealer, v)')
+    change('wire', 'wire', 'row statement', '!board.readable(kind, dealer, v, packet)', '!@ && !board.readable(kind, dealer, v, packet)')
     disable('wire', 'wire', 'limbs', '!ring::decode_canonical(base, &mut bits)')
     disable('wire', 'wire', 'degree by format', 'bytes.len() != count * EXT_BYTES')
     change('wire', 'wire', 'extension encoding', 'K::decode(b.try_into().unwrap())',
@@ -70,13 +77,27 @@ def instrument(root):
         disable('opening', 'judgment', name, expr)
     change('opening', 'judgment', 'blind encoding', 'K::decode(b[32..32 + EXT_BYTES].try_into().unwrap())',
            'K::decode(b[32..32 + EXT_BYTES].try_into().unwrap()).or_else(|| @.then_some(K::ZERO))')
+    disable('opening', 'round_without_statement', 'projection without a statement',
+            '!self.board.readable(Kind::Projection, d, PUBLIC, &msg)')
+    change('opening', 'round_without_statement', 'commitment in the checkpoint',
+           '.filter(|&v| self.board.readable(Kind::Commit, v, PUBLIC, &commits[v]))',
+           '.filter(|&v| @ || self.board.readable(Kind::Commit, v, PUBLIC, &commits[v]))')
     disable('opening', 'projection_complaint', 'dealer tag', 'mismatch(row)')
     disable('opening', 'projection_complaint', 'tag complaint', 'evidence.as_ref().is_some_and(mismatch)')
     change('stripes','stripe_replay','stripe path','!board.readable(Kind::Slice, v, i, msg)','!@ && !board.readable(Kind::Slice, v, i, msg)')
     change('stripes','stripe_replay','claim','confirms(p, &values, dot_base_ext(&candidate, weights))',
            '(@ || confirms(p, &values, dot_base_ext(&candidate, weights)))')
     change('stripes','stripe_replay','surplus confirmations','&values[k..]', 'if @ { &[] } else {&values[k..]}')
-    disable('stripes','stripe_replay','false claim attribution','msg.body != expected[start(p, i)..start(p, i + 1)]')
+    disable('stripes','stripe_replay','false claim attribution','msg.body != expected[start(p, *i)..start(p, *i + 1)]')
+    change('stripes','round_without_statement','claim without a statement','!self.board.readable(Kind::Claim, *i, PUBLIC, msg)',
+           '!@ && !self.board.readable(Kind::Claim, *i, PUBLIC, msg)')
+    change('stripes','round_without_statement','confirmation without a statement','!self.board.readable(Kind::Confirm, v, PUBLIC, msg)',
+           '!@ && !self.board.readable(Kind::Confirm, v, PUBLIC, msg)')
+    change('stripes','round_without_statement','claim blamed without a statement','if board.readable(Kind::Claim, *i, PUBLIC, msg)',
+           'if (@ || board.readable(Kind::Claim, *i, PUBLIC, msg))')
+    change('stripes','round_without_statement','confirmation blamed without a statement','board.readable(Kind::Confirm, *v, PUBLIC, msg)',
+           '(@ || board.readable(Kind::Confirm, *v, PUBLIC, msg))')
+    change('stripes','stripe_replay','every claim','audit.claims.len() != p.n','!@ && audit.claims.len() != p.n')
     disable('stripes','stripe_replay','false confirmation attribution','msg.body != encode(&[dot_base_ext(row, &self.weights)])')
     for name, expr in [
         ('threshold', 'points.len() < k'),
@@ -115,7 +136,7 @@ def run(root):
 
     def trial(test, i):
         r = subprocess.run([binary, test], env=dict(os.environ, MUTATION=str(i)),
-                           capture_output=True, text=True, timeout=90)
+                           capture_output=True, text=True, timeout=600)
         if r.returncode == 0 and '1 passed; 0 failed' in r.stdout:
             return False
         if r.returncode == 101 and '0 passed; 1 failed' in r.stdout:

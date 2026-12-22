@@ -50,7 +50,9 @@ impl<C: FnMut(Request) -> Coin> Chain<C> {
         for record in records {
             checkpoint = keccak(&[&checkpoint, record.as_ref()]);
         }
-        let finalized = self.height + 1;
+        // `height` is the last coin's `known_at`, the provider's word: at its largest value no
+        // later height exists, and no coin can be drawn.
+        let finalized = self.height.checked_add(1).ok_or(stage)?;
         let coin = (self.provider)(Request {
             stage,
             checkpoint,
@@ -63,5 +65,33 @@ impl<C: FnMut(Request) -> Coin> Chain<C> {
         self.height = coin.known_at;
         self.head = keccak(&[b"bitslot/coin", &checkpoint, &coin.value]);
         Ok(self.head)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A provider that dates its coin at the last height there is leaves no height for the next
+    /// one. The next draw is refused; before, it overflowed.
+    #[test]
+    fn bitslot_coin_at_the_last_height_ends_the_chain() {
+        let mut next = 0u8;
+        let mut chain = Chain {
+            height: 0,
+            head: [0; 32],
+            provider: |_: Request| {
+                next += 1;
+                Coin {
+                    known_at: u64::MAX,
+                    value: [next; 32],
+                }
+            },
+            seen: vec![],
+        };
+        assert!(chain.draw(Stage::Bits, [b"root"]).is_ok());
+        assert_eq!(chain.height, u64::MAX);
+        assert_eq!(chain.draw(Stage::Quotient, [b"root"]), Err(Stage::Quotient));
+        assert_eq!(chain.seen.len(), 1);
     }
 }

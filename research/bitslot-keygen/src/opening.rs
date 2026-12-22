@@ -79,7 +79,7 @@ fn judge(
 }
 
 impl Round<'_> {
-    fn projections(
+    async fn projections(
         &mut self,
         dealers: &[Accepted],
         a: &Assignment,
@@ -88,8 +88,7 @@ impl Round<'_> {
         let dual = a.dual(r);
         let mut total = vec![K::ZERO; self.p.k()];
         total[0] = dual.iter().fold(K::ZERO, |s, &w| s - w.scale(F(4)));
-        let mut complaints = vec![];
-        let mut published = vec![];
+        let mut bodies = vec![];
         for (j, dealer) in dealers.iter().enumerate() {
             let d = dealer.id;
             let mut poly: Vec<_> = dealer
@@ -101,9 +100,16 @@ impl Round<'_> {
             if self.faults.contains(&Fault::BadTag(d)) {
                 poly[0] = poly[0] + K::ONE;
             }
-            let msg = self
-                .board
-                .post(Kind::Projection, d, &self.keys[d], encode(&poly));
+            bodies.push((d, encode(&poly)));
+        }
+        let posts = self.board.posts(Kind::Projection, bodies).await;
+        let mut complaints = vec![];
+        let mut published = vec![];
+        for ((j, dealer), msg) in dealers.iter().enumerate().zip(posts) {
+            let d = dealer.id;
+            if !self.board.readable(Kind::Projection, d, PUBLIC, &msg) {
+                return Err(Error::BadProjection(d));
+            }
             let poly = decode(&msg.body, self.p.k()).ok_or(Error::BadProjection(d))?;
             for (v, row) in dealer.inbox.iter().enumerate() {
                 let mismatch =
@@ -112,9 +118,9 @@ impl Round<'_> {
                 if mismatch(row) || forged || self.faults.contains(&Fault::FalseTagComplaint(d, v))
                 {
                     let mut body = (d as u16).to_le_bytes().to_vec();
-                    body.extend(&dealer.first.packets[v]);
+                    body.extend(dealer.first.packets[v].encode());
                     if forged {
-                        body[34] ^= 1;
+                        body[2] ^= 1;
                     }
                     complaints.push((v, body));
                 }
@@ -124,10 +130,8 @@ impl Round<'_> {
             }
             published.push(poly);
         }
-        for (v, msg) in self
-            .board
-            .notices(Kind::ProjectionComplaint, self.keys, complaints)
-        {
+        let complaints = self.board.notices(Kind::ProjectionComplaint, complaints);
+        for (v, msg) in complaints.await {
             let Some((id, b)) = msg.body.split_first_chunk::<2>() else {
                 continue;
             };
@@ -135,7 +139,8 @@ impl Round<'_> {
             let Ok(j) = dealers.binary_search_by_key(&d, |a| a.id) else {
                 continue;
             };
-            let evidence = read(self.p, Kind::Bits, d, v, self.board, b);
+            let evidence = Message::decode(b, size(self.p, Kind::Bits, d, v))
+                .and_then(|m| read(self.p, Kind::Bits, d, v, self.board, &m));
             let mismatch =
                 |row: &Row| a.projected(j, row, true, &dual) != at(&published[j], F(v as u16 + 1));
             if evidence.as_ref().is_some_and(mismatch) {
@@ -145,7 +150,7 @@ impl Round<'_> {
         Ok(total)
     }
 
-    pub fn open<C: FnMut(Request) -> Coin>(
+    pub async fn open<C: FnMut(Request) -> Coin>(
         &mut self,
         chain: &mut Chain<C>,
         dealers: &[Accepted],
@@ -153,7 +158,7 @@ impl Round<'_> {
     ) -> Result<Vec<super::Output>, Error> {
         let a = Assignment::new(self.p, dealers.len(), seed);
         let mut shares = vec![];
-        let mut pending = vec![];
+        let mut bodies = vec![];
         let mut local = vec![];
         for v in 0..self.p.n {
             let (s, mut t, blind) = a.local(dealers.iter().map(|d| &d.inbox[v]));
@@ -163,45 +168,46 @@ impl Round<'_> {
                 let last = t.len() - 1;
                 t[last] = t[last] + F(1);
             }
-            let mut body = opening(&t, blind);
-            let commit = self
-                .board
-                .post(Kind::Commit, v, &self.keys[v], digest(&body).to_vec());
+            bodies.push(opening(&t, blind));
+        }
+        let digests = bodies.iter().map(|b| digest(b).to_vec()).enumerate();
+        let commits = self.board.posts(Kind::Commit, digests.collect()).await;
+        for (v, body) in bodies.iter_mut().enumerate() {
             if self.faults.contains(&Fault::Wrong(v)) {
                 body[32 + EXT_BYTES] ^= 1;
             }
-            pending.push((commit, body));
         }
         let coin = chain.draw(
             Stage::CommittedT,
-            (0..self.p.n).map(|v| self.board.record(Kind::Commit, v)),
+            (0..self.p.n)
+                .filter(|&v| self.board.readable(Kind::Commit, v, PUBLIC, &commits[v]))
+                .map(|v| self.board.record(Kind::Commit, v)),
         )?;
         let r = K::sample_shake(b"bitslot/project", &[&coin], self.p.keys * 768);
-        let total = self.projections(dealers, &a, &r)?;
+        let total = self.projections(dealers, &a, &r).await?;
         let striped = crate::stripes::use_stripes(self.p);
-        let mut posts = vec![];
-        let mut commits = vec![];
-        for (v, (commit, body)) in pending.into_iter().enumerate() {
-            let mut msgs = if striped {
-                self.board.publish(
-                    Kind::Slice,
-                    v,
-                    &self.keys[v],
-                    crate::stripes::split(self.p, &body),
-                )
-            } else {
-                vec![self.board.post(Kind::Open, v, &self.keys[v], body)]
+        let mut posts: Vec<Vec<Message>> = if striped {
+            let split = |(v, body): (usize, &Vec<u8>)| {
+                let slices = crate::stripes::split(self.p, body);
+                (v, slices.into_iter().map(|s| s.1).collect())
             };
+            let slices = bodies.iter().enumerate().map(split).collect();
+            let dealt = self.board.deal(Kind::Slice, slices).await;
+            dealt.into_values().map(|d| d.packets).collect()
+        } else {
+            let bodies = bodies.into_iter().enumerate().collect();
+            let opened = self.board.posts(Kind::Open, bodies).await;
+            opened.into_iter().map(|m| vec![m]).collect()
+        };
+        for (v, msgs) in posts.iter_mut().enumerate() {
             if self.faults.contains(&Fault::Forged(v)) {
                 msgs[0].body[0] ^= 1;
             }
-            posts.push(msgs);
-            commits.push(commit);
         }
         let mut blamed = vec![];
         let mut audit = crate::stripes::Audit::default();
         let fast = if striped {
-            self.striped(chain, &posts, &local, &mut audit)?
+            self.striped(chain, &posts, &local, &mut audit).await?
         } else {
             None
         };
@@ -214,7 +220,7 @@ impl Round<'_> {
                     // Disputes relay every original packet with its original path.
                     self.board.public += post
                         .iter()
-                        .map(|m| m.body.len() + 32 * m.path.siblings.len())
+                        .map(|m| m.body.len() + 32 * m.opening.hashes())
                         .sum::<usize>();
                 }
                 match judge(
@@ -272,7 +278,8 @@ mod tests {
     use super::*;
     #[test]
     fn bitslot_judgment() {
-        let (mut board, keys) = crate::setup(16);
+        let mut board = crate::setup(16);
+        let net = board.net.clone();
         let r = vec![K::ONE; 768];
         for v in 0..16 {
             let good = opening(&[F(0); 768], K::ZERO);
@@ -287,20 +294,14 @@ mod tests {
             let mut long = good.clone();
             long.push(0);
             let bodies = [good.clone(), changed, wrong, bad_blind, bad_t, long, vec![]];
-            let commits = board.notices(
-                Kind::Commit,
-                &keys,
-                bodies
-                    .iter()
-                    .enumerate()
-                    .map(|(i, b)| (v, digest(if i == 1 { &good } else { b }).to_vec()))
-                    .collect(),
-            );
-            let posts = board.notices(
-                Kind::Open,
-                &keys,
-                bodies.into_iter().map(|b| (v, b)).collect(),
-            );
+            let digests = bodies
+                .iter()
+                .enumerate()
+                .map(|(i, b)| (v, digest(if i == 1 { &good } else { b }).to_vec()))
+                .collect();
+            let commits = block(&net, board.notices(Kind::Commit, digests));
+            let bodies = bodies.into_iter().map(|b| (v, b)).collect();
+            let posts = block(&net, board.notices(Kind::Open, bodies));
             let decide = |c: &Message, b: &Message| {
                 judge(&board, v, c, std::slice::from_ref(b), &r, K::ZERO)
             };
@@ -322,11 +323,15 @@ mod tests {
 
 #[test]
 fn bitslot_forged_message_blames_nobody() {
-    let (mut board, keys) = crate::setup(16);
+    let mut board = crate::setup(16);
+    let net = board.net.clone();
     let body = opening(&[F(0); 768], K::ZERO);
-    let c = board.post(Kind::Commit, 0, &keys[0], digest(&body).to_vec());
-    let real = board.post(Kind::Open, 0, &keys[0], body);
-    let fake = board.post(Kind::Open, 3, &keys[3], vec![1]);
+    let c = block(&net, board.post(Kind::Commit, 0, digest(&body).to_vec()));
+    // In one round 0 opens, and 3 sends an opening of its own making. Each
+    // is under its own sender's statement.
+    let mut posts = block(&net, board.posts(Kind::Open, vec![(0, body), (3, vec![1])]));
+    let (fake, real) = (posts.pop().unwrap(), posts.pop().unwrap());
+    assert!(board.readable(Kind::Open, 3, PUBLIC, &fake));
     assert!(!board.readable(Kind::Open, 0, PUBLIC, &fake));
     assert_eq!(
         judge(&board, 0, &c, &[fake], &[K::ONE; 768], K::ZERO),

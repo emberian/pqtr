@@ -40,8 +40,7 @@ pub fn expand(p: Params, kind: Kind, seed: &Hash) -> Row {
 }
 
 pub fn explicit(row: &Row) -> Vec<u8> {
-    let mut b = fresh().to_vec();
-    b.extend(fields(&row.bits));
+    let mut b = fields(&row.bits);
     b.extend(encode(&row.aux));
     b
 }
@@ -101,20 +100,26 @@ pub fn coefficients(p: Params, d: usize, ys: &mut [K]) {
 fn bitslot_seeded_rows() {
     use crate::{
         proof::{at, deal},
-        wire::{commit, read, size},
+        wire::{block, read, size},
     };
     let p = Params::new(16);
-    let (mut board, keys) = crate::setup(p.n);
+    let mut board = crate::setup(p.n);
+    let net = board.net.clone();
+    let mut polys = vec![];
+    let mut dealt = vec![];
     for d in 0..p.n {
         let (rows, bodies) = share(p, d, Kind::Bits, deal(p).remove(0));
         let mut poly: Vec<_> = rows.iter().map(|r| K::from_base(r.bits[0])).collect();
         coefficients(p, d, &mut poly);
         assert_eq!(poly[0], K::from_base(rows[0].bits[0]));
-        let out = commit(&mut board, Kind::Bits, d, &keys[d], bodies);
+        polys.push(poly);
+        dealt.push((d, bodies));
+    }
+    for (d, out) in block(&net, board.deal(Kind::Bits, dealt)) {
         for (v, b) in out.packets.iter().enumerate() {
-            assert_eq!(b.len(), size(p, Kind::Bits, d, v));
+            assert_eq!(b.body.len(), size(p, Kind::Bits, d, v));
             let row = read(p, Kind::Bits, d, v, &board, b).unwrap();
-            assert_eq!(K::from_base(row.bits[0]), at(&poly, F(v as u16 + 1)));
+            assert_eq!(K::from_base(row.bits[0]), at(&polys[d], F(v as u16 + 1)));
         }
     }
     assert!(board.private.windows(2).all(|b| b[0] == b[1]));

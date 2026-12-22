@@ -1,4 +1,12 @@
 //! Bit-slot key generation prototype.
+//!
+//! **This crate describes the earlier `z`.** The decapsulation key it assembles
+//! (`key.rs`) takes ML-KEM's implicit-rejection value as
+//! `z = SHAKE256("pqtr/mpc/v2/z", ek, s-hat)`, which is how `pqtr-mpc` derived it
+//! before it took `z` from shared randomness (`pqtr_mpc::release::z_from_shared`,
+//! 34 shared elements of GF(3329) per key). This prototype shares no such
+//! randomness; generating it would add 34 shared values per key to the dealing
+//! and to every size in `REPORT.md`, and has not been done.
 #![forbid(unsafe_code)]
 
 mod coin;
@@ -8,7 +16,9 @@ mod wire;
 pub use coin::{Coin, Request, Stage, local_chain};
 use pqtr_core::sig;
 use proof::Params;
-use wire::{Board, Kind, fresh};
+use std::cell::RefCell;
+pub use wire::Shared;
+use wire::{Board, Kind, Net, fresh};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -43,11 +53,12 @@ enum Fault {
     CommittedWrong(usize),
     Wrong(usize),
     Forged(usize),
+    Unsigned(usize, Kind),
 }
 
-fn setup(n: usize) -> (Board, Vec<sig::SigningKey>) {
-    let (keys, secret) = (0..n).map(|_| sig::keygen(&fresh())).unzip();
-    (Board::new(keys), secret)
+#[cfg(test)]
+fn setup(n: usize) -> Board {
+    Board::new(Net::new(n))
 }
 
 #[cfg(test)]
@@ -58,7 +69,8 @@ mod tests {
     #[test]
     fn bitslot_dealings() {
         let p = Params::new(16);
-        let (mut board, keys) = setup(p.n);
+        let mut board = setup(p.n);
+        let net = board.net.clone();
         let mut chain = coin::Chain {
             height: 0,
             head: board.session,
@@ -78,12 +90,11 @@ mod tests {
         let mut round = dealing::Round {
             p,
             board: &mut board,
-            keys: &keys,
             faults: &faults,
             complaints: 0,
             repairs: 0,
         };
-        let (ok, _) = round.qualify(&mut chain).unwrap();
+        let (ok, _) = wire::block(&net, round.qualify(&mut chain)).unwrap();
         assert_eq!(
             ok.iter().map(|d| d.id).collect::<Vec<_>>(),
             (4..16).collect::<Vec<_>>()
@@ -161,11 +172,7 @@ impl Output {
 
 /// Run one complete session with a finality-aware external coin provider.
 pub fn generate(n: usize, provider: impl FnMut(Request) -> Coin) -> Result<Output, Error> {
-    run(n, provider, &[])
-}
-
-fn run(n: usize, provider: impl FnMut(Request) -> Coin, faults: &[Fault]) -> Result<Output, Error> {
-    Ok(session(n, 1, provider, faults)?.pop().unwrap())
+    Ok(generate_batch(n, 1, provider)?.pop().unwrap())
 }
 
 /// Generate 1..=96 keys in one dealing and opening session (11..=3328 parties).
@@ -174,17 +181,68 @@ pub fn generate_batch(
     keys: usize,
     provider: impl FnMut(Request) -> Coin,
 ) -> Result<Vec<Output>, Error> {
-    session(n, keys, provider, &[])
+    generate_sessions(n, keys, 1, provider)
+        .sessions
+        .pop()
+        .unwrap()
 }
 
-fn session(
+/// The sessions of one run, and what they share.
+pub struct Run {
+    pub sessions: Vec<Result<Vec<Output>, Error>>,
+    pub shared: Shared,
+}
+
+/// Run several sessions of `keys` keys each side by side on one chain. A
+/// validator signs one statement per round for all of them.
+pub fn generate_sessions(
     n: usize,
+    keys: usize,
+    sessions: usize,
+    provider: impl FnMut(Request) -> Coin,
+) -> Run {
+    run(n, keys, provider, &vec![&[][..]; sessions])
+}
+
+fn run(n: usize, keys: usize, provider: impl FnMut(Request) -> Coin, faults: &[&[Fault]]) -> Run {
+    run_on(&Net::new(n), keys, provider, faults)
+}
+
+fn run_on(
+    net: &std::rc::Rc<Net>,
+    keys: usize,
+    provider: impl FnMut(Request) -> Coin,
+    faults: &[&[Fault]],
+) -> Run {
+    let provider = RefCell::new(provider);
+    let draw = |req| (provider.borrow_mut())(req);
+    let tasks = faults
+        .iter()
+        .map(|faults| Box::pin(session(Board::new(net.clone()), keys, draw, faults)) as _)
+        .collect();
+    Run {
+        sessions: wire::drive(net, tasks),
+        shared: net.shared(),
+    }
+}
+
+#[cfg(test)]
+fn faulty(n: usize, keys: usize, faults: &[Fault]) -> Result<Vec<Output>, Error> {
+    run(n, keys, local_chain, &[faults]).sessions.pop().unwrap()
+}
+
+async fn session(
+    mut board: Board,
     keys: usize,
     provider: impl FnMut(Request) -> Coin,
     faults: &[Fault],
 ) -> Result<Vec<Output>, Error> {
-    let p = Params::batch(n, keys);
-    let (mut board, keys) = setup(n);
+    let p = Params::batch(board.private.len(), keys);
+    let unsigned = |fault: &Fault| match fault {
+        Fault::Unsigned(v, kind) => Some((*v, *kind)),
+        _ => None,
+    };
+    board.unsigned = faults.iter().filter_map(unsigned).collect();
     let mut chain = coin::Chain {
         height: 0,
         head: board.session,
@@ -194,43 +252,65 @@ fn session(
     let mut round = dealing::Round {
         p,
         board: &mut board,
-        keys: &keys,
         faults,
         repairs: 0,
         complaints: 0,
     };
-    let (dealers, seed) = round.qualify(&mut chain)?;
-    round.open(&mut chain, &dealers, seed)
+    let (dealers, seed) = round.qualify(&mut chain).await?;
+    round.open(&mut chain, &dealers, seed).await
 }
 
 #[cfg(test)]
 mod integration;
 
-/// Per receiver, including local slots. The chain provides addressing,
-/// finality and randomness. Every signed payload and private path is counted.
+/// One session's own bytes per receiver, including local slots: the bodies
+/// of every message. The chain provides addressing, finality and randomness.
+/// What authenticates the messages is in [shared_bytes].
 pub fn honest_bytes(n: usize) -> Bytes {
     batch_bytes(n, 1)
 }
 pub fn batch_bytes(n: usize, keys: usize) -> Bytes {
     use pqtr_mpc::ext::EXT_BYTES;
     let p = Params::batch(n, keys);
-    let private = (0..n)
+    let header = 32 + EXT_BYTES;
+    let dealt = (0..n)
         .map(|d| wire::size(p, Kind::Bits, d, 0) + wire::size(p, Kind::Quotient, d, 0))
         .sum::<usize>();
-    let posted = n
-        * (7 * sig::SIG_LEN
-            + 2 * 32
-            + (p.l + 1 + 2 * p.k()) * EXT_BYTES
-            + 32
-            + 32
-            + EXT_BYTES
-            + 1152 * keys);
+    // Answers, two polynomials and a commitment per validator.
+    let posted = n * ((p.l + 1 + 2 * p.k()) * EXT_BYTES + 32);
     if stripes::use_stripes(p) {
-        let (incoming, public) = stripes::extra(p);
+        // A slice of every opening in private; the claims add up to one
+        // opening without its header; a confirmation per validator.
+        let slice = stripes::split(p, &vec![0; header + 1152 * keys])[0].1.len();
         return Bytes {
-            private: private + incoming,
-            posted: posted - n * (32 + EXT_BYTES + 1152 * keys) + public,
+            private: dealt + n * slice,
+            posted: posted + 1152 * keys + n * EXT_BYTES,
         };
     }
-    Bytes { private, posted }
+    Bytes {
+        private: dealt,
+        posted: posted + n * (header + 1152 * keys),
+    }
+}
+
+/// What an honest run of any number of such sessions shares: seven rounds
+/// with a statement of every validator, nine with stripes, and for every
+/// private round one salt and one path from each sender.
+pub fn shared_bytes(n: usize, keys: usize) -> Shared {
+    let striped = stripes::use_stripes(Params::batch(n, keys));
+    let (statements, private) = if striped { (9, 3) } else { (7, 2) };
+    let path = 1 + pqtr_core::auth::branch_len(n as u32, 0);
+    Shared {
+        rounds: if striped { 15 } else { 13 },
+        statements: n * statements,
+        posted: 32 * n * statements,
+        private: 32 * n * private * path,
+    }
+}
+
+impl Shared {
+    /// Bytes of signatures when each statement carries one of its own.
+    pub fn signatures(&self) -> usize {
+        self.statements * sig::SIG_LEN
+    }
 }

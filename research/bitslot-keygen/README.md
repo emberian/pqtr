@@ -20,8 +20,9 @@ coins, and a sender. A separate workspace: nothing in `crates/` depends on it.
 
 ## What it backs
 
-- Report: `research/bitslot-keygen/REPORT.md` (two dated sections: the single-key prototype, and
-  "Round 2", batching across a session of up to 96 keys).
+- Report: `research/bitslot-keygen/REPORT.md` (three dated sections: the single-key prototype,
+  "Round 2", batching across a session of up to 96 keys, and "Round 3", one signed statement per
+  validator per chain round for all sessions).
 - Design study it implements: `research/folded-and-bitslot/REPORT.md` §2.
 - Paper: `papers/threshold-mlkem/main.tex`, section "Toward privacy 2f", subsection "Dealt bits".
   Its paragraphs "Status" and "Gaps" describe this crate; `papers/threshold-mlkem/OUTLINE-NOTES.md`
@@ -35,10 +36,11 @@ ML-KEM 0.0.13 (`Cargo.toml`).
 
 Real (computed and checked by this code):
 
-- Messages are bytes. Each sender signs one Merkle root per round with ML-DSA-65 over the session,
-  round, sender, leaf count and root; a private packet carries its path; a reader accepts a packet
-  only against the root admitted for that slot (`src/wire.rs`, REPORT.md Round 2, "Changes in
-  protocol order" 1).
+- Messages are bytes. Each validator signs one statement per chain round with ML-DSA-65 over a
+  root of everything it sent in that round, in every session running on the chain
+  (`pqtr_core::auth`); a message carries an opening under that root; a reader accepts a message
+  only against the statement on record for its sender in the round of the message's kind
+  (`src/wire.rs`, REPORT.md Round 3, `docs/authentication-layer.md`).
 - Each party's private randomness is drawn from the operating system (`wire::fresh` here and
   `pqtr_mpc::sharing::random`).
 - The proof that the dealt values are bits is computed and verified: the gate identity at a random
@@ -101,17 +103,20 @@ cargo test --manifest-path research/bitslot-keygen/Cargo.toml --release --locked
 ```
 
 Every test name starts with `bitslot_`. `Cargo.toml` sets `opt-level = 3` for the test profile as
-well. One test is marked `#[ignore]`: `bitslot_measure`, the bandwidth sweep over six sessions
-(n = 16 and 100, each with 1, 8 and 96 keys), which prints bytes per key and seconds per session:
+well. Two tests are marked `#[ignore]`. `bitslot_measure` is the bandwidth sweep over six sessions
+(n = 16 and 100, each with 1, 8 and 96 keys), which prints bytes per key and seconds per session.
+`bitslot_measure_sessions` runs 2, 4 and 8 sessions side by side on one chain, at the size given
+by `BITSLOT_N` and `BITSLOT_KEYS` (16 and 96 if unset), up to `BITSLOT_SESSIONS`:
 
 ```sh
-cargo test --manifest-path research/bitslot-keygen/Cargo.toml --release --locked --lib bitslot_measure -- --ignored --nocapture --test-threads=1
+cargo test --manifest-path research/bitslot-keygen/Cargo.toml --release --locked --lib -- --ignored --nocapture --test-threads=1 --exact integration::bitslot_measure
+BITSLOT_N=100 BITSLOT_SESSIONS=4 cargo test --manifest-path research/bitslot-keygen/Cargo.toml --release --locked --lib -- --ignored --nocapture --test-threads=1 --exact integration::bitslot_measure_sessions
 ```
 
 Of the others, `bitslot_honest_100` runs a full session at n = 100; REPORT.md gives 42.5 s for the
 100-validator, 96-key session of the sweep as a single sample. There are no examples.
 
-Mutation list: `research/bitslot-keygen/mutate.py`, 48 selected omissions of a check. Run it from
+Mutation list: `research/bitslot-keygen/mutate.py`, 59 selected omissions of a check. Run it from
 the crate directory:
 
 ```sh
@@ -122,4 +127,6 @@ It copies `src/` into a temporary directory inside the crate, rewrites each list
 an environment variable can switch it off, builds that copy once, runs each named test without a
 mutation, and then runs one test per omission in its own process. It prints `killed` or `SURVIVED`
 for each and exits with the list of survivors if there are any. It does not edit the real sources
-and does not mutate the dependencies. REPORT.md records 48 of 48 killed.
+and does not mutate the dependencies (the signature check and the trees are `pqtr-core`'s, with a
+list of their own in `crates/pqtr-core/research/mutate_auth.py`). REPORT.md records 59 of 59
+killed.

@@ -65,7 +65,7 @@ fn confirms(p: Params, values: &[K], target: K) -> bool {
 /// sender's own valid opening. Never attribute a failed aggregate check.
 #[derive(Default)]
 pub struct Audit {
-    claims: Vec<Message>,
+    claims: Vec<(usize, Message)>,
     confirmations: Vec<Message>,
     weights: Vec<K>,
 }
@@ -79,11 +79,11 @@ impl Audit {
     ) -> Vec<usize> {
         let mut blamed = vec![];
         let expected = fields(t);
-        for (i, msg) in self.claims.iter().enumerate() {
-            if board.readable(Kind::Claim, i, PUBLIC, msg)
-                && msg.body != expected[start(p, i)..start(p, i + 1)]
+        for (i, msg) in &self.claims {
+            if board.readable(Kind::Claim, *i, PUBLIC, msg)
+                && msg.body != expected[start(p, *i)..start(p, *i + 1)]
             {
-                blamed.push(i);
+                blamed.push(*i);
             }
         }
         for (v, row) in valid {
@@ -99,7 +99,7 @@ impl Audit {
 }
 
 impl Round<'_> {
-    pub fn striped<C: FnMut(Request) -> Coin>(
+    pub async fn striped<C: FnMut(Request) -> Coin>(
         &mut self,
         chain: &mut Chain<C>,
         posts: &[Vec<Message>],
@@ -107,27 +107,34 @@ impl Round<'_> {
         audit: &mut Audit,
     ) -> Result<Option<Vec<F>>, Error> {
         let p = self.p;
-        let mut candidate = vec![];
+        // Every receiver that can rebuild its stripe claims it.
+        let mut claims = vec![];
         for i in 0..p.n {
             let points: Option<Vec<_>> = posts
                 .iter()
                 .enumerate()
-                .map(|(v, msgs)| Some((v, slice(p, self.board, v, i, &msgs[i])?)))
+                .map(|(v, msgs)| Some((v, slice(p, self.board, v, i, msgs.get(i)?)?)))
                 .collect();
-            let Some(points) = points else {
-                return Ok(None);
-            };
-            let Ok(mut stripe) = reconstruct(p.k(), &points) else {
-                return Ok(None);
+            let Some(Ok(mut stripe)) = points.map(|points| reconstruct(p.k(), &points)) else {
+                continue;
             };
             if self.faults.contains(&Fault::BadClaim(i)) {
                 stripe[0] = stripe[0] + F(1);
             }
-            let claim = self
-                .board
-                .post(Kind::Claim, i, &self.keys[i], fields(&stripe));
-            audit.claims.push(claim);
-            if !ring::decode_canonical(&audit.claims[i].body, &mut stripe) {
+            claims.push((i, fields(&stripe)));
+        }
+        let senders: Vec<_> = claims.iter().map(|c| c.0).collect();
+        let posted = self.board.posts(Kind::Claim, claims).await;
+        audit.claims = senders.into_iter().zip(posted).collect();
+        if audit.claims.len() != p.n {
+            return Ok(None);
+        }
+        let mut candidate = vec![];
+        for (i, msg) in &audit.claims {
+            let mut stripe = vec![F(0); (start(p, *i + 1) - start(p, *i)) * 2 / 3];
+            if !self.board.readable(Kind::Claim, *i, PUBLIC, msg)
+                || !ring::decode_canonical(&msg.body, &mut stripe)
+            {
                 return Ok(None);
             }
             candidate.extend(stripe);
@@ -138,17 +145,21 @@ impl Round<'_> {
         )?;
         audit.weights = K::sample_shake(b"bitslot/confirm", &[&seed], candidate.len());
         let weights = &audit.weights;
-        let mut values = vec![];
+        let mut bodies = vec![];
         for (v, t) in local.iter().enumerate() {
             let mut y = dot_base_ext(t, weights);
             if self.faults.contains(&Fault::BadConfirm(v)) {
                 y = y + K::ONE;
             }
-            let msg = self
-                .board
-                .post(Kind::Confirm, v, &self.keys[v], encode(&[y]));
-            audit.confirmations.push(msg);
-            let Some(y) = decode(&audit.confirmations[v].body, 1) else {
+            bodies.push((v, encode(&[y])));
+        }
+        audit.confirmations = self.board.posts(Kind::Confirm, bodies).await;
+        let mut values = vec![];
+        for (v, msg) in audit.confirmations.iter().enumerate() {
+            if !self.board.readable(Kind::Confirm, v, PUBLIC, msg) {
+                return Ok(None);
+            }
+            let Some(y) = decode(&msg.body, 1) else {
                 return Ok(None);
             };
             values.push(y[0]);

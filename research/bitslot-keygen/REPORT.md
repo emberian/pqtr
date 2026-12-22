@@ -144,3 +144,70 @@ The root-only mutation run detected 43/43 omissions. The seeded and striped run 
 ### Remaining work
 
 The simulation assumes finalized chain slots, trusted coin availability heights and private channels. It holds all participants in memory, handles up to 96 keys, and replays every signed opening packet on a dispute. The benchmark covers honest sessions. It does not price worst-case replay, prove transcript privacy or implement Byzantine secret-share release. The next bandwidth experiment I recommend is a larger streamed session that retains round authentication while amortizing the nine signatures per party over more keys. At 96 keys those signatures alone exceed the earlier model at n = 100.
+
+## 2026-12-22 · Round 3 · One statement per validator per round
+
+The signed root per (round, sender) is replaced by `pqtr_core::auth`: a validator signs one statement per chain round over a root of everything it sent in that round, in every session on the chain, and a message carries an opening under that root. Sessions now run side by side on one chain (`generate_sessions`). At n = 100 with 96 keys a session, a key costs **20,213 bytes when the statements ride in votes that are signed anyway**, against 50,958 in round 2. **With a signature of its own on every statement one session costs 51,235 bytes per key, 0.5% more than round 2; two sessions side by side cost 35,174 and four cost 27,143.** 26 tests pass and the tests catch 59 of 59 check omissions. The design, the other protocols and what a consensus harness must provide are in [the authentication note](../../docs/authentication-layer.md).
+
+### What changed
+
+1. **The chain's shared part** (`wire.rs`, `Net`). It holds the round counter, each validator's open transcript and the record of statements. A statement is the validator's vote of the round: its context is the chain head it extends, and it is admitted only for the open round, on that head, under the key of the validator it names. The first statement of a validator for a round stands. The model has no proposer, quorum or late vote.
+2. **A session's view** (`Board`). It registers a session's messages in the validators' transcripts under addresses (session, kind, receiver, index), remembers the round in which the session sent each kind, and reads a message only against the statement on record for that sender and round. Delivery, repair, both complaint types, opening and replay use that one lookup.
+3. **Sessions are tasks.** A session waits at the end of each round; the round ends when every running session waits. Messages that sessions send in one round fall under one statement. An honest session takes 13 rounds, 15 with stripes; 7 and 9 of them carry statements.
+4. **Wire.** A dealing row has no salt and no path of its own. Its receiver gets one salt and one path per dealer and round, for all sessions together. A repair or a complaint carries the original message with its opening in `Opening::encode`'s form, and nothing after it.
+5. **Readers check the statement where the old board asserted it.** Answers, combined polynomials, commitments, projections, claims and confirmations are read only if readable. A dealer without a statement for one of its rounds is excluded; an opening or commitment without one is ignored and blames nobody; a projection without one aborts and names its dealer; an unreadable claim or confirmation sends the opening back to the signed packets. Every receiver that can rebuild its stripe now claims it, where the earlier driver stopped at the first receiver that could not.
+
+### Measurements
+
+Per receiver (the busiest), bytes. "Own" is one session's message bodies. "Shared" is per run whatever the number of sessions: 32 bytes of root per statement, and one salt and one path per sender per private round. Signatures are counted apart.
+
+| n | Keys | Sessions | Own posted | Own private | Shared posted | Shared private | Statements | B/key, own signatures | B/key, in votes | Round 2 peak B/key |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 1 | 37,376 | 24,304 | 3,584 | 5,120 | 112 | 440,992 | 70,384 | 437,792 |
+| 16 | 8 | 1 | 43,328 | 149,696 | 4,608 | 7,680 | 144 | 85,226 | 25,664 | 84,698 |
+| 16 | 96 | 1 | 210,944 | 1,535,408 | 4,608 | 7,680 | 144 | 23,283 | 18,319 | 23,239 |
+| 16 | 96 | 2 | 210,944 | 1,535,408 | 4,608 | 7,680 | 144 | 20,737 | 18,255 | |
+| 16 | 96 | 4 | 210,944 | 1,535,408 | 4,608 | 7,680 | 144 | 19,464 | 18,223 | |
+| 16 | 96 | 8 | 210,944 | 1,535,408 | 4,608 | 7,680 | 144 | 18,828 | 18,207 | |
+| 100 | 1 | 1 | 417,600 | 34,416 | 22,400 | 51,200 | 700 | 2,841,916 | 525,616 | 2,821,692 |
+| 100 | 8 | 1 | 348,416 | 152,520 | 28,800 | 76,800 | 900 | 448,080 | 75,817 | 444,752 |
+| 100 | 96 | 1 | 577,792 | 1,257,056 | 28,800 | 76,800 | 900 | 51,235 | 20,213 | 50,958 |
+| 100 | 96 | 2 | 577,792 | 1,257,056 | 28,800 | 76,800 | 900 | 35,174 | 19,663 | |
+| 100 | 96 | 4 | 577,792 | 1,257,056 | 28,800 | 76,800 | 900 | 27,143 | 19,388 | |
+
+The sweep asserts each session's bytes against `batch_bytes(n, keys)` and the shared counts against `shared_bytes(n, keys)`, which does not take the number of sessions. Every key of every session is distinct within its run and passes the checks of round 2 (two threshold subsets, the whole committee, three libcrux round trips). Single wall-clock samples on a loaded Apple laptop, all parties in one process: 20.6 s, 34.8 s and 74.2 s for one, two and four sessions at n = 100 with 96 keys; 7.1 s, 15.3 s, 32.3 s and 45.8 s for one, two, four and eight at n = 16.
+
+One session with its own signatures is 26,624 bytes larger than in round 2 at n = 100 with 96 keys. Every statement carries its 32-byte root, where the round 2 board derived the root of a single broadcast from its body (19,200 bytes over six rounds). Receiver zero gets a salt per dealer and private round, where seeded rows and slices had none (7,424 bytes).
+
+```text
+own private = sum over dealers of the two rows' bodies  [+ n slices with stripes]
+own posted  = n × [20(L + 1 + 2k) + 32] + n(52 + 1152B)         direct
+            = n × [20(L + 1 + 2k) + 32] + 1152B + 20n            stripes
+shared      = 32 × statements + 32 × n × private rounds × (1 + path)
+statements  = 7n direct, 9n with stripes; private rounds 2 or 3; path = 7 hashes at n = 100, 4 at 16
+```
+
+### Verification
+
+```sh
+cargo test --release --locked --lib bitslot_ -- --test-threads=1
+python3 mutate.py
+cargo test --release --locked --lib -- --ignored --nocapture --test-threads=1 --exact integration::bitslot_measure
+BITSLOT_N=100 BITSLOT_SESSIONS=4 cargo test --release --locked --lib -- --ignored --nocapture --test-threads=1 --exact integration::bitslot_measure_sessions
+```
+
+The filtered suite passed 26 tests with the two measurement tests reserved. The 20 tests of round 2 pass with their expectations of who is rejected and who is blamed unchanged; `bitslot_wire`, `bitslot_missing_round_signature`, `bitslot_complaint_evidence` and `bitslot_forged_message_blames_nobody` were rewritten for the new board. One test of a coin dated at the last height came from the integration pass. Added here:
+
+| Test | Result |
+| --- | --- |
+| `bitslot_statements` | A statement is admitted only for the open round, on the chain's head, under its validator's key; a planted first statement stands and what its validator then sends in that round opens under nothing. A message does not open as another kind, session, receiver, sender or index, including another kind with the same body to the same receiver in the same round, nor after its kind's round has moved. |
+| `bitslot_sessions_share_statements` | One and three sessions, direct and striped: the shared counts are equal and match the formula; all keys are distinct and open. |
+| `bitslot_sessions_fail_apart` | On one chain: a clean session; one with a lost packet, a false complaint and a wrong committed share, which blames exactly 7; one that ends with too few dealers. |
+| `bitslot_unsigned_validator_is_silent_in_every_session` | Validator 7 never signs. It is rejected as a dealer in both sessions, nobody is blamed, all keys open from the other fifteen openings. |
+| `bitslot_round_without_statement` | One unsigned statement at each step: dealing, quotient, answers and combined polynomial exclude the dealer; commitment and opening leave fifteen and blame nobody, also when the unreadable opening is wrong; projection aborts naming the dealer; claim and confirmation force replay and blame nobody, also when false. The validator is silent in the session beside it. |
+
+The mutation run detected **59 of 59**. Of the 48 of round 2, 38 are kept as they were. The ten that named the old board's signature, digest, leaf, path, root replacement and packet length are replaced by twelve on the new board: an unsigned statement admitted; a statement of another round or of another chain head; an address without its session, kind, receiver, index or sender; a message read without its opening; a row read without its statement or at another length; a carried message followed by further bytes. Nine more cover item 5: the six readers, a false claim and a false confirmation blamed without a statement, and a claim missing from the set. The signature check and the trees are in `pqtr-core`, whose own list of 50 omissions is `crates/pqtr-core/research/mutate_auth.py`.
+
+### Remaining work
+
+No consensus protocol carries the statements: `Net` is a hash chain of them. `stripes::use_stripes` still decides with a signature priced per round. Pairwise tags, which would let a round's messages travel before its statement, are not used. The round 2 list of remaining work stands otherwise.
