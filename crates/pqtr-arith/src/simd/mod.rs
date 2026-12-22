@@ -390,13 +390,13 @@ impl<W> Xor<'_, W> {
 }
 
 macro_rules! linear_map {
-    ($name:ident, $word:ty, $nibbles:literal) => {
+    ($name:ident, $word:ty, $tables:literal) => {
         /// Runs [crate::linear2]'s map on a prefix of `dst` that is a whole
         /// number of vectors and returns its length; the caller does the
-        /// rest. `tables[k][v]` is the image of `v << 4k`.
+        /// rest. For the tables, see there.
         #[inline]
         pub(crate) fn $name(
-            tables: &[[$word; 16]; $nibbles],
+            tables: &[[u8; 16]; $tables],
             x: Xor<$word>,
             dst: &mut [$word],
         ) -> usize {
@@ -420,7 +420,7 @@ macro_rules! linear_map {
     };
 }
 linear_map!(map8, u8, 2);
-linear_map!(map16, u16, 4);
+linear_map!(map16, u16, 8);
 
 #[cfg(test)]
 mod tests {

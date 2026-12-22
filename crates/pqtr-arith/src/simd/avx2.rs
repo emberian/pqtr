@@ -983,7 +983,7 @@ pub(super) unsafe fn zq32_dot_fixed(zq: Zq32, factors: &[Factor32], values: &[u3
 
 /// The same sixteen bytes in both halves, for `_mm256_shuffle_epi8`.
 #[inline(always)]
-unsafe fn table(t: [u8; 16]) -> __m256i {
+unsafe fn table(t: &[u8; 16]) -> __m256i {
     unsafe { _mm256_broadcastsi128_si256(_mm_loadu_si128(t.as_ptr().cast())) }
 }
 
@@ -992,7 +992,7 @@ unsafe fn table(t: [u8; 16]) -> __m256i {
 #[target_feature(enable = "avx2")]
 pub unsafe fn map8(tables: &[[u8; 16]; 2], x: &[u8], maps_x: bool, dst: &mut [u8]) -> usize {
     unsafe {
-        let (low, high, m) = (table(tables[0]), table(tables[1]), _mm256_set1_epi8(15));
+        let (low, high, m) = (table(&tables[0]), table(&tables[1]), _mm256_set1_epi8(15));
         let n = dst.len() / 32 * 32;
         for at in (0..n).step_by(32) {
             let p = dst.as_mut_ptr().add(at).cast::<__m256i>();
@@ -1011,10 +1011,12 @@ pub unsafe fn map8(tables: &[[u8; 16]; 2], x: &[u8], maps_x: bool, dst: &mut [u8
 
 /// [map8] on 16-bit words.
 #[target_feature(enable = "avx2")]
-pub unsafe fn map16(tables: &[[u16; 16]; 4], x: &[u16], maps_x: bool, dst: &mut [u16]) -> usize {
+pub unsafe fn map16(tables: &[[u8; 16]; 8], x: &[u16], maps_x: bool, dst: &mut [u16]) -> usize {
     unsafe {
-        let low = tables.map(|t| table(t.map(|w| w as u8)));
-        let high = tables.map(|t| table(t.map(|w| (w >> 8) as u8)));
+        // Tables of the low and the high byte of each nibble's image.
+        let t = |k: usize| table(&tables[k]);
+        let low = [t(0), t(2), t(4), t(6)];
+        let high = [t(1), t(3), t(5), t(7)];
         // The nibble sits in the low byte of each word; the high byte's
         // index has its top bit set, which looks up zero.
         let (m, z) = (_mm256_set1_epi16(15), _mm256_set1_epi16(i16::MIN));

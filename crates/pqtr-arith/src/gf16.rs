@@ -31,6 +31,39 @@ pub fn mul(mut a: u16, mut b: u16) -> u16 {
     z
 }
 
+/// Sixteen elements in four words of four 16-bit lanes each, which gives a
+/// product of two variables lane by lane without vector instructions, and
+/// with them where the compiler finds them.
+type Lanes = [u64; 4];
+/// The lowest bit of every lane.
+const LOW: u64 = 0x0001_0001_0001_0001;
+
+fn splat(x: u16) -> Lanes {
+    [u64::from(x) * LOW; 4]
+}
+
+fn lane(v: &Lanes, k: usize) -> u16 {
+    (v[k / 4] >> (16 * (k % 4))) as u16
+}
+
+/// `a * b` in every lane, in constant time.
+#[inline(always)]
+fn mul_lanes(a: &Lanes, b: &Lanes) -> Lanes {
+    let (mut a, mut b, mut z) = (*a, *b, [0; 4]);
+    for _ in 0..16 {
+        for i in 0..4 {
+            let bit = b[i] & LOW;
+            z[i] ^= a[i] & ((bit << 16).wrapping_sub(bit));
+            // Doubling: the bit that leaves the lane comes back as
+            // X^12 + X^3 + X + 1.
+            let top = (a[i] >> 15) & LOW;
+            a[i] = ((a[i] & !(LOW << 15)) << 1) ^ top ^ (top << 1) ^ (top << 3) ^ (top << 12);
+            b[i] >>= 1;
+        }
+    }
+    z
+}
+
 /// `a^(2^16 - 2)`: the inverse of a nonzero `a`, and zero for zero.
 pub fn inv(a: u16) -> u16 {
     let mut r = a;
@@ -75,32 +108,45 @@ impl Factor {
 }
 
 /// `sum_j weights[j] * rows[j]` for public weights and secret rows of `L`
-/// elements. Row `j` is added to the sum of every bit its weight has; the
-/// sixteen sums are then folded by doubling, so no product is prepared per
-/// weight.
+/// elements. Each row is added to four of 64 sums, chosen by the four
+/// nibbles of its weight; the sums are then folded by doubling. So the cost
+/// per row is four additions, and memory is indexed by the weights only.
+///
+/// # Panics
+/// If there are not as many weights as rows.
 pub fn combine<'a, const L: usize>(
-    weights: &[u16],
+    weights: impl IntoIterator<Item = u16>,
     rows: impl IntoIterator<Item = &'a [u16; L]>,
 ) -> [u16; L] {
-    let mut sums = [[0u16; L]; 16];
+    let mut sums = [[[0u16; L]; 16]; 4];
     let mut rows = rows.into_iter();
-    for &w in weights {
+    for w in weights {
         let row = rows.next().expect("a row for every weight");
-        for (bit, sum) in sums.iter_mut().enumerate() {
-            let mask = 0u16.wrapping_sub((w >> bit) & 1);
-            for (s, &v) in sum.iter_mut().zip(row) {
-                *s ^= v & mask;
-            }
+        for (k, sums) in sums.iter_mut().enumerate() {
+            add(&mut sums[usize::from(w >> (4 * k)) & 15], row);
         }
     }
     assert!(rows.next().is_none(), "a weight for every row");
     let mut out = [0u16; L];
-    for sum in sums.iter().rev() {
-        for (o, &s) in out.iter_mut().zip(sum) {
-            *o = double(*o) ^ s;
+    for bit in (0..16).rev() {
+        out = out.map(double);
+        for (nibble, sum) in sums[bit / 4].iter().enumerate() {
+            if nibble >> (bit % 4) & 1 == 1 {
+                add(&mut out, sum);
+            }
         }
     }
+    // Partial sums of secret rows do not stay on the stack.
+    sums.as_flattened_mut().fill([0; L]);
+    std::hint::black_box(&mut sums);
     out
+}
+
+#[inline(always)]
+fn add<const L: usize>(dst: &mut [u16; L], src: &[u16; L]) {
+    for (d, &s) in dst.iter_mut().zip(src) {
+        *d ^= s;
+    }
 }
 
 /// Interpolation from fixed distinct public points.
@@ -142,22 +188,50 @@ impl Nodes {
         })
     }
 
-    /// The `w` with `p(at) = sum_i w[i] p(x_i)` for every polynomial `p` of
-    /// degree below the number of points. `at` may be one of the points.
-    pub fn weights(&self, at: u16) -> Vec<u16> {
+    /// For each point `i`, the `w` with `p(at) = sum_i w[i] p(x_i)` for
+    /// every polynomial `p` of degree below the number of points, at sixteen
+    /// places `at` side by side. A place may be one of the points.
+    fn weights16(&self, at: &Lanes) -> Vec<Lanes> {
         // w[i] = inverse_denominators[i] * prod_{j != i} (at - x_j).
-        let mut weights = self.inverse_denominators.clone();
-        let mut product = 1;
-        for (w, &x) in weights.iter_mut().zip(&self.xs) {
-            *w = mul(*w, product);
-            product = mul(product, at ^ x);
+        let minus = |x: u16| std::array::from_fn(|i| at[i] ^ splat(x)[i]);
+        let mut weights: Vec<Lanes> = Vec::with_capacity(self.xs.len());
+        let mut product = splat(1);
+        for (&x, &d) in self.xs.iter().zip(&self.inverse_denominators) {
+            weights.push(mul_lanes(&product, &splat(d)));
+            product = mul_lanes(&product, &minus(x));
         }
-        product = 1;
+        product = splat(1);
         for (w, &x) in weights.iter_mut().zip(&self.xs).rev() {
-            *w = mul(*w, product);
-            product = mul(product, at ^ x);
+            *w = mul_lanes(w, &product);
+            product = mul_lanes(&product, &minus(x));
         }
         weights
+    }
+
+    /// The Lagrange weights at one place, which may be one of the points.
+    pub fn weights(&self, at: u16) -> Vec<u16> {
+        let weights = self.weights16(&splat(at));
+        weights.iter().map(|w| lane(w, 0)).collect()
+    }
+
+    /// The values at the public `targets` of the `L` polynomials that take
+    /// the secret values `rows[i]` at point `i`. A target may be a point.
+    ///
+    /// # Panics
+    /// If there is not one row per point.
+    pub fn evaluate<const L: usize>(&self, rows: &[[u16; L]], targets: &[u16]) -> Vec<[u16; L]> {
+        let mut out = Vec::with_capacity(targets.len());
+        for group in targets.chunks(16) {
+            let mut at = [0; 4];
+            for (k, &x) in group.iter().enumerate() {
+                at[k / 4] |= u64::from(x) << (16 * (k % 4));
+            }
+            let weights = self.weights16(&at);
+            for k in 0..group.len() {
+                out.push(combine(weights.iter().map(|w| lane(w, k)), rows));
+            }
+        }
+        out
     }
 }
 
@@ -243,7 +317,15 @@ mod tests {
             for target in [0, 1, next(), xs[0], xs[t - 1]] {
                 let w = nodes.weights(target);
                 assert_eq!(Some(&w), lagrange(&xs, target).as_ref());
-                assert_eq!(combine(&w, &rows), value(target), "t {t} at {target}");
+                assert_eq!(combine(w, &rows), value(target), "t {t} at {target}");
+            }
+            for count in [0, 1, 15, 16, 17, 40] {
+                let mut targets: Vec<u16> = (0..count).map(|_| next()).collect();
+                if let Some(first) = targets.first_mut() {
+                    *first = xs[0];
+                }
+                let want: Vec<[u16; 3]> = targets.iter().map(|&x| value(x)).collect();
+                assert_eq!(nodes.evaluate(&rows, &targets), want);
             }
             // At a point of its own, the weights select that point.
             let own = nodes.weights(xs[t / 2]);

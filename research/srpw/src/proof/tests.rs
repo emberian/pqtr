@@ -1,24 +1,51 @@
 use super::*;
 use crate::Epoch;
 
-pub(crate) const TOY: Shape = Shape { ell: 16, h: 256, cosets: 2, t: 4 };
-const EPOCH: Epoch = Epoch { number: 7, first_slot: 100, slots: 8 };
+pub(crate) const TOY: Shape = Shape {
+    ell: 16,
+    h: 256,
+    cosets: 2,
+    t: 4,
+};
+const EPOCH: Epoch = Epoch {
+    number: 7,
+    first_slot: 100,
+    slots: 8,
+};
 
 /// A statement digest, the public columns and their witness.
 fn instance(s: &Setup, member: usize) -> (Hash, Vec<Vec<u32>>, Vec<Vec<u32>>) {
     let samples = s.samples(&EPOCH, member, [member as u8; 32]);
     let (pairs, _, witness) = s.build(&EPOCH, member, samples);
-    (s.statement(&EPOCH, member, &pairs), s.columns(&pairs).unwrap(), witness)
+    (
+        s.statement(&EPOCH, member, &pairs),
+        s.columns(&pairs).unwrap(),
+        witness,
+    )
 }
 
 #[test]
 fn the_standard_shape_gives_128_bits_at_each_stage() {
     let shape = Shape::standard();
-    assert_eq!((shape.t, shape.k(), shape.n(), shape.passing()), (145, 657, 8192, 4424));
+    assert_eq!(
+        (shape.t, shape.k(), shape.n(), shape.passing()),
+        (145, 657, 8192, 4424)
+    );
     assert!(shape.query_bits() >= 128.0);
-    assert!(Shape { t: shape.t - 1, ..shape }.query_bits() < 128.0);
+    assert!(
+        Shape {
+            t: shape.t - 1,
+            ..shape
+        }
+        .query_bits()
+            < 128.0
+    );
     for q in [16_760_833, 33_550_337, 67_104_769] {
-        assert!(shape.challenge_bits(q) >= 128.0, "{}", shape.challenge_bits(q));
+        assert!(
+            shape.challenge_bits(q) >= 128.0,
+            "{}",
+            shape.challenge_bits(q)
+        );
     }
     // Five base elements would not do.
     assert!(5.0 * 16_760_833f64.log2() < 128.0);
@@ -43,7 +70,22 @@ fn every_part_of_a_proof_is_checked() {
         let second = path + 32 * 9;
         // Four queries; two of them may coincide.
         assert!((proof.len() - column) / (second - column) >= TOY.t - 1);
-        for at in [0, 31, w, g - 1, g, column - 1, column, masks, salt - 1, salt, path, second - 1, second, proof.len() - 1] {
+        for at in [
+            0,
+            31,
+            w,
+            g - 1,
+            g,
+            column - 1,
+            column,
+            masks,
+            salt - 1,
+            salt,
+            path,
+            second - 1,
+            second,
+            proof.len() - 1,
+        ] {
             let mut bad = proof.clone();
             bad[at] ^= 1;
             assert!(!ctx.verify(&statement, &cols, &bad), "byte {at}");
@@ -102,7 +144,11 @@ fn a_second_encoding_of_a_proof_is_refused() {
     let spare = (1 << f.bits) - f.q;
     let (w_len, g_len) = (shape.k() * EXT, shape.g_len() * EXT);
     assert!(!(w_len * f.bits).is_multiple_of(8) && !(g_len * f.bits).is_multiple_of(8));
-    let lenient = |raw: &[u8]| crate::wire::unpack(raw, f.bits).map(|v| v as u32).collect::<Vec<_>>();
+    let lenient = |raw: &[u8]| {
+        crate::wire::unpack(raw, f.bits)
+            .map(|v| v as u32)
+            .collect::<Vec<_>>()
+    };
     let (mut plus_q, mut padded) = (0, 0);
     assert!(spare > 0);
     for seed in 0..=255u8 {
@@ -210,7 +256,10 @@ fn interpolate(f: &Field, xs: &[u32], ys: &[Ext]) -> Vec<Ext> {
             carry = f.add(z[d], f.mul(carry, x));
             quotient[d - 1] = carry;
         }
-        let at = quotient.iter().rev().fold(0, |acc, &c| f.add(f.mul(acc, x), c));
+        let at = quotient
+            .iter()
+            .rev()
+            .fold(0, |acc, &c| f.add(f.mul(acc, x), c));
         let scale = f.ext_scale(y, f.inv(at));
         for (o, &c) in out.iter_mut().zip(&quotient) {
             *o = f.ext_add(o, &f.ext_scale(&scale, c));
@@ -231,7 +280,11 @@ fn times(f: &Field, a: &[Ext], b: &[u32]) -> Vec<Ext> {
 fn plus(f: &Field, a: &[Ext], b: &[Ext], subtract: bool) -> Vec<Ext> {
     let mut out = a.to_vec();
     for (o, x) in out.iter_mut().zip(b) {
-        *o = if subtract { f.ext_sub(o, x) } else { f.ext_add(o, x) };
+        *o = if subtract {
+            f.ext_sub(o, x)
+        } else {
+            f.ext_add(o, x)
+        };
     }
     out
 }
@@ -287,8 +340,18 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
             .map(|(&eta, x)| f.ext_scale(&x.1, f.inv(f.sub(f.pow(eta, ell as u64), 1))))
             .collect();
         let mut free = |len| (0..len).map(|_| f.sample_ext(&mut rng)).collect::<Vec<_>>();
-        let w = plus(f, &times(f, &free(k - t), &z), &interpolate(f, &points, &w_at), false);
-        let g = plus(f, &times(f, &free(g_len - t), &z), &interpolate(f, &points, &g_at), false);
+        let w = plus(
+            f,
+            &times(f, &free(k - t), &z),
+            &interpolate(f, &points, &w_at),
+            false,
+        );
+        let g = plus(
+            f,
+            &times(f, &free(g_len - t), &z),
+            &interpolate(f, &points, &g_at),
+            false,
+        );
         assert_eq!((w.len(), g.len()), (k, g_len));
         for (&p, x) in picks.iter().zip(&targets) {
             assert!(ctx.passes(&w, &g, p, x));
@@ -306,25 +369,40 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
                     .iter()
                     .zip(&columns)
                     .map(|(&eta, column)| {
-                        let at = message.iter().rev().fold(0, |acc, &c| f.add(f.mul(acc, eta), c));
+                        let at = message
+                            .iter()
+                            .rev()
+                            .fold(0, |acc, &c| f.add(f.mul(acc, eta), c));
                         let vanish = f.sub(f.pow(eta, ell as u64), 1);
                         f.ext(f.mul(f.sub(column[r], at), f.inv(vanish)))
                     })
                     .collect();
-                interpolate(f, &points, &values).iter().map(|x| x[0]).collect()
+                interpolate(f, &points, &values)
+                    .iter()
+                    .map(|x| x[0])
+                    .collect()
             })
             .collect();
         // Without masks the prover's answers are sum alpha p and the bare quotient.
         let n = TOY.n();
-        let bare = Randomness { rho: rho.clone(), blind: vec![vec![0; k]; BLIND], salts: vec![[0; SALT]; n] };
+        let bare = Randomness {
+            rho: rho.clone(),
+            blind: vec![vec![0; k]; BLIND],
+            salts: vec![[0; SALT]; n],
+        };
         let (w0, g0, exact) = ctx.respond(&cols, &ctx.commit(&xs, &bare), &alpha, &gamma);
         assert!(exact);
         // b_i = (interpolant of its opened entries) + Z_T b'_i, and the
         // b'_i are the three blocks of (g - g0 - interpolants) / Z_T.
         let opened = |i: usize| -> Vec<Ext> {
-            columns.iter().map(|c| std::array::from_fn(|l| c[m + EXT * i + l])).collect()
+            columns
+                .iter()
+                .map(|c| std::array::from_fn(|l| c[m + EXT * i + l]))
+                .collect()
         };
-        let through: Vec<Vec<Ext>> = (1..4).map(|i| interpolate(f, &points, &opened(i))).collect();
+        let through: Vec<Vec<Ext>> = (1..4)
+            .map(|i| interpolate(f, &points, &opened(i)))
+            .collect();
         let mut rest = plus(f, &g, &g0, true);
         for (i, poly) in through.iter().enumerate() {
             for (d, c) in poly.iter().enumerate() {
@@ -342,7 +420,14 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
         }
         assert!(rest.iter().all(|x| *x == ZERO));
         let mut masks: Vec<Vec<Ext>> = (0..3)
-            .map(|i| plus(f, &times(f, &quotient[i * ell..(i + 1) * ell], &z), &through[i], false))
+            .map(|i| {
+                plus(
+                    f,
+                    &times(f, &quotient[i * ell..(i + 1) * ell], &z),
+                    &through[i],
+                    false,
+                )
+            })
             .collect();
         let mut first = plus(f, &w, &w0, true);
         for (i, b) in masks.iter().enumerate() {
@@ -358,7 +443,11 @@ fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
         assert!(blind.iter().all(|row| row.len() == k));
 
         // The prover, on those coins, gives the view.
-        let coins = Randomness { rho, blind, salts: vec![[0; SALT]; n] };
+        let coins = Randomness {
+            rho,
+            blind,
+            salts: vec![[0; SALT]; n],
+        };
         let committed = ctx.commit(&xs, &coins);
         let (w1, g1, exact) = ctx.respond(&cols, &committed, &alpha, &gamma);
         assert!(exact);

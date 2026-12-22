@@ -172,6 +172,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-arith"
+version = "0.0.0"
+
+[[package]]
 name = "r-efi"
 version = "7.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -203,6 +207,7 @@ dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.4",
  "libm",
+ "pqtr-arith",
  "sha3",
 ]
 

@@ -17,7 +17,9 @@ CASES = [
     ("lib.rs", [("if seen[r.member]", "if false")], "tests::release_mutations"),
     ("cipher.rs", [("if c.header(&self.id, &tape) != header", "if false")],
      "cipher::tests::reauthenticated_absent_wrap"),
-    ("field.rs", [("if v != 0 {", "if v != 0 && x != 49 {")], "field::tests::privacy_rank"),
+    # Shares 2 and 3 are the same evaluation.
+    ("field.rs", [("(rows, targets)", "(rows, &targets.iter().map(|x| x & !1).collect::<Vec<_>>())")],
+     "field::tests::privacy_rank"),
     # Registration. The first is the prototype's assumption: no proof checked.
     ("lib.rs", [("if !proof::Ctx::new(self, self.shape).verify(&statement, &columns, &posted.proof) {",
                  "if false {")], "tests::malformed_registrations_name_their_member"),
@@ -87,7 +89,10 @@ with tempfile.TemporaryDirectory(dir=HERE) as scratch:
         # for the unmodified package after the scratch tree is removed.
         data = (HERE / file).read_text()
         assert data.count('name = "srpw"') == 1
-        (root / file).write_text(data.replace('name = "srpw"', 'name = "srpw-mutant"'))
+        data = data.replace('name = "srpw"', 'name = "srpw-mutant"')
+        # The scratch crate sits elsewhere, so paths into the repository are absolute there.
+        data = data.replace('path = "../../', f'path = "{HERE.parent.parent}/')
+        (root / file).write_text(data)
     # Give the baseline sources fresh mtimes on repeated runs.
     shutil.copytree(HERE / "src", root / "src", copy_function=shutil.copy)
     for name in dict.fromkeys(case[-1] for case in CASES):

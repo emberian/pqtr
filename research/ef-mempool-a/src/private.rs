@@ -177,7 +177,7 @@ fn interpolate(points: &[(u16, Key)]) -> Zeroizing<Key> {
     let xs: Vec<u16> = points.iter().map(|p| p.0).collect();
     let weights = gf16::lagrange(&xs, 0).expect("distinct positions");
     let rows: Vec<_> = points.iter().map(|p| limbs(&p.1)).collect();
-    let k = Zeroizing::new(gf16::combine(&weights, rows.iter().map(|r| &**r)));
+    let k = Zeroizing::new(gf16::combine(weights, rows.iter().map(|r| &**r)));
     bytes(&k)
 }
 

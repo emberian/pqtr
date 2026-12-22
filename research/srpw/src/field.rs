@@ -1,77 +1,30 @@
-//! Barycentric interpolation in the reference GF(2^16).
-//! Log tables are variable-time. Each row contains one or eight independent
-//! evaluations at the same point. The first 16 input words carry the key.
-use std::sync::LazyLock;
-
-const ORDER: usize = 65535;
-struct Field {
-    exp: Vec<u16>,
-    log: Vec<usize>,
-}
-static FIELD: LazyLock<Field> = LazyLock::new(|| {
-    let mut log = vec![0; ORDER + 1];
-    let mut exp = Vec::with_capacity(ORDER * 2);
-    let mut x = 1u16;
-    for i in 0..ORDER {
-        log[x as usize] = i;
-        exp.push(x);
-        x = (x << 1) ^ (0x100b * (x >> 15));
-    }
-    exp.extend_from_within(..);
-    Field { exp, log }
-});
+//! Barycentric interpolation in GF(2^16), constant-time in the values. Each
+//! row contains one or eight independent evaluations at the same point. The
+//! first 16 input words carry the key.
+use pqtr_arith::gf16::Nodes;
 
 /// Disjoint, internally distinct point sets. The caller validates member
 /// indices and uses points 1..=n for shares and n+1..=n+t for values.
 pub fn interpolate(xs: &[u16], values: &[u16], targets: &[u16], width: usize) -> Vec<u16> {
-    let Field { exp, log } = &*FIELD;
     assert_eq!(values.len(), xs.len() * width);
-    assert!(width == 1 || width == 8);
-    // Log of the inverse denominator of each basis polynomial.
-    let weights: Vec<_> = xs
-        .iter()
-        .map(|&x| {
-            let sum: usize = xs
-                .iter()
-                .filter(|&&y| y != x)
-                .map(|&y| log[(x ^ y) as usize])
-                .sum();
-            ORDER - sum % ORDER
-        })
-        .collect();
-    let mut result = vec![0; targets.len() * width];
-    for (&target, row) in targets.iter().zip(result.chunks_exact_mut(width)) {
-        let mut product = 0;
-        for ((&x, &weight), words) in xs.iter().zip(&weights).zip(values.chunks_exact(width)) {
-            let dx = log[(x ^ target) as usize];
-            product += dx;
-            let factor = (ORDER + weight - dx) % ORDER;
-            for (acc, &v) in row.iter_mut().zip(words) {
-                if v != 0 {
-                    *acc ^= exp[log[v as usize] + factor];
-                }
-            }
-        }
-        let scale = product % ORDER;
-        for v in row {
-            if *v != 0 {
-                *v = exp[log[*v as usize] + scale];
-            }
-        }
+    let nodes = Nodes::new(xs).expect("distinct points");
+    match width {
+        1 => at_targets::<1>(&nodes, values, targets),
+        8 => at_targets::<8>(&nodes, values, targets),
+        _ => panic!("a row holds one or eight values"),
     }
-    result
+}
+
+fn at_targets<const W: usize>(nodes: &Nodes, values: &[u16], targets: &[u16]) -> Vec<u16> {
+    let (rows, _) = values.as_chunks::<W>();
+    nodes.evaluate(rows, targets).into_flattened()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pqtr_arith::gf16::mul;
 
-    fn mul(x: u16, y: u16) -> u16 {
-        if x == 0 || y == 0 {
-            return 0;
-        }
-        FIELD.exp[FIELD.log[x as usize] + FIELD.log[y as usize]]
-    }
     fn rank(mut rows: Vec<Vec<u16>>) -> usize {
         let mut r = 0;
         for c in 0..rows[0].len() {

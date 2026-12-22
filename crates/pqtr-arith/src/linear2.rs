@@ -11,12 +11,14 @@
 use crate::simd;
 
 macro_rules! map {
-    ($(#[$doc:meta])* $name:ident, $word:ty, $bits:literal, $nibbles:literal, $kernel:path) => {
+    ($(#[$doc:meta])* $name:ident, $word:ty, $bits:literal, $tables:literal, $kernel:path) => {
         $(#[$doc])*
         #[derive(Clone, Debug)]
         pub struct $name {
             columns: [$word; $bits],
-            tables: [[$word; 16]; $nibbles],
+            /// Byte `t % (word bytes)` of the image of `v << 4 (t / (word bytes))`
+            /// is `tables[t][v]`.
+            tables: [[u8; 16]; $tables],
         }
 
         impl $name {
@@ -24,11 +26,18 @@ macro_rules! map {
             /// `columns[k]`.
             #[inline]
             pub fn new(columns: [$word; $bits]) -> Self {
-                let mut tables = [[0; 16]; $nibbles];
-                for (table, c) in tables.iter_mut().zip(columns.chunks_exact(4)) {
+                let mut tables = [[0; 16]; $tables];
+                let nibbles = tables.chunks_exact_mut(size_of::<$word>());
+                for (tables, c) in nibbles.zip(columns.chunks_exact(4)) {
+                    let mut image: [$word; 16] = [0; 16];
                     for b in 0..4 {
                         for i in 0..1 << b {
-                            table[i | 1 << b] = table[i] ^ c[b];
+                            image[i | 1 << b] = image[i] ^ c[b];
+                        }
+                    }
+                    for (byte, table) in tables.iter_mut().enumerate() {
+                        for (t, w) in table.iter_mut().zip(image) {
+                            *t = w.to_le_bytes()[byte];
                         }
                     }
                 }
@@ -114,7 +123,7 @@ map!(
 );
 map!(
     /// A GF(2)-linear map on 16-bit words.
-    Map16, u16, 16, 4, simd::map16
+    Map16, u16, 16, 8, simd::map16
 );
 
 #[cfg(test)]

@@ -10,12 +10,21 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 fn main() {
     let slots = std::env::args().nth(1).map_or(256, |x| x.parse().unwrap());
-    let epoch = Epoch { number: 1, first_slot: 1000, slots };
+    let epoch = Epoch {
+        number: 1,
+        first_slot: 1000,
+        slots,
+    };
     println!("K,N,slots,pair_B,pairs_B,proof_B,proof_B_per_slot,register_ms,keygen_ms,admit_ms");
     // Rank 5 is the specified set; rank 4 is printed for comparison.
     for k in [5, 4] {
         for n in [128usize, 512, 2048] {
-            let s = if k == 5 { Setup::new([1; 32], n) } else { Setup::comparison_rank_4([1; 32], n) }.unwrap();
+            let s = if k == 5 {
+                Setup::new([1; 32], n)
+            } else {
+                Setup::comparison_rank_4([1; 32], n)
+            }
+            .unwrap();
             let (mut register, mut admit) = (vec![], vec![]);
             let mut sizes = (0, 0, 0);
             for run in 0..5 {

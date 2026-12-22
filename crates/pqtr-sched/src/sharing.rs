@@ -65,7 +65,7 @@ pub(crate) fn reconstruct(points: &[(u16, Word)], t: usize) -> Result<Zeroizing<
     let weights = gf16::lagrange(&xs, 0).ok_or(Error::InvalidAccess)?;
     let shares = Zeroizing::new(points.iter().map(|p| *limbs(&p.1)).collect::<Vec<_>>());
     let mut key = Zeroizing::new([0u8; 32]);
-    put(&Zeroizing::new(gf16::combine(&weights, &*shares)), &mut key);
+    put(&Zeroizing::new(gf16::combine(weights, &*shares)), &mut key);
     Ok(key)
 }
 

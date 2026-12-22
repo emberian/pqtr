@@ -54,7 +54,11 @@ impl Field {
     pub fn red(&self, x: u64) -> u32 {
         let t = ((x as u128 * self.mu as u128) >> 64) as u64;
         let r = x - t * self.q as u64;
-        (if r >= self.q as u64 { r - self.q as u64 } else { r }) as u32
+        (if r >= self.q as u64 {
+            r - self.q as u64
+        } else {
+            r
+        }) as u32
     }
     pub fn add(&self, x: u32, y: u32) -> u32 {
         let s = x + y;
@@ -300,7 +304,14 @@ mod tests {
     fn reduction_and_transform() {
         for (q, bits) in MODULI {
             let f = Field::new(q, bits);
-            for x in [0, 1, q as u64 - 1, q as u64, u64::MAX, (q as u64).pow(2) - 1] {
+            for x in [
+                0,
+                1,
+                q as u64 - 1,
+                q as u64,
+                u64::MAX,
+                (q as u64).pow(2) - 1,
+            ] {
                 assert_eq!(f.red(x) as u64, x % q as u64);
             }
             assert_eq!(f.pow(f.generator, (q as u64 - 1) / 2), q - 1);
@@ -311,10 +322,16 @@ mod tests {
             let values = d.evaluate(&f, &coeffs, shift);
             for (j, &v) in values.iter().enumerate() {
                 let x = f.mul(shift, d.w[j]);
-                let direct = coeffs.iter().rev().fold(0, |acc, &c| f.add(f.mul(acc, x), c));
+                let direct = coeffs
+                    .iter()
+                    .rev()
+                    .fold(0, |acc, &c| f.add(f.mul(acc, x), c));
                 assert_eq!(v, direct);
             }
-            assert_eq!(d.interpolate(&f, &d.evaluate(&f, &coeffs[..64], shift), shift), coeffs[..64]);
+            assert_eq!(
+                d.interpolate(&f, &d.evaluate(&f, &coeffs[..64], shift), shift),
+                coeffs[..64]
+            );
         }
     }
 
@@ -333,7 +350,11 @@ mod tests {
             assert!(!f.irreducible(62));
             let mut rng = xof(&[b"zq ext"]);
             for _ in 0..50 {
-                let (x, y, z) = (f.sample_ext(&mut rng), f.sample_ext(&mut rng), f.sample_ext(&mut rng));
+                let (x, y, z) = (
+                    f.sample_ext(&mut rng),
+                    f.sample_ext(&mut rng),
+                    f.sample_ext(&mut rng),
+                );
                 let left = f.ext_mul(&f.ext_mul(&x, &y), &z);
                 assert_eq!(left, f.ext_mul(&x, &f.ext_mul(&y, &z)));
                 let sum = f.ext_mul(&x, &f.ext_add(&y, &z));

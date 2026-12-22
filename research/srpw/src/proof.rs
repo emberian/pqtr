@@ -86,7 +86,12 @@ impl Shape {
     }
     /// Up to 256 slots, at 2^-128 per stage for the three moduli.
     pub fn standard() -> Self {
-        let mut shape = Self { ell: 512, h: 4096, cosets: 2, t: 128 };
+        let mut shape = Self {
+            ell: 512,
+            h: 4096,
+            cosets: 2,
+            t: 128,
+        };
         while shape.query_bits() < 128.0 {
             shape.t += 1;
         }
@@ -205,7 +210,8 @@ impl<'s> Ctx<'s> {
     }
     /// Column p of the code sits at a point outside the subgroup.
     fn point(&self, p: usize) -> u32 {
-        self.f().mul(self.shift(p / self.shape.h), self.big.w[p % self.shape.h])
+        self.f()
+            .mul(self.shift(p / self.shape.h), self.big.w[p % self.shape.h])
     }
     /// A^T v, the map of registration.
     fn apply(&self, v: &[u32]) -> Vec<u32> {
@@ -285,7 +291,8 @@ impl<'s> Ctx<'s> {
     ) -> (Vec<Ext>, Vec<Ext>, bool) {
         let (f, sh, m) = (self.f(), self.shape, self.m);
         let (k, h) = (sh.k(), sh.h);
-        let blind = |i: usize, d: usize| -> Ext { std::array::from_fn(|l| c.coef[m + EXT * i + l][d]) };
+        let blind =
+            |i: usize, d: usize| -> Ext { std::array::from_fn(|l| c.coef[m + EXT * i + l][d]) };
         let w: Vec<Ext> = (0..k)
             .map(|d| {
                 let mut acc = [0u64; EXT];
@@ -338,7 +345,10 @@ impl<'s> Ctx<'s> {
         let mut cubic = vec![ZERO; h];
         for l in 0..EXT {
             let lane: Vec<u32> = acc.iter().map(|a| f.red(a[l])).collect();
-            for (slot, x) in cubic.iter_mut().zip(self.big.interpolate(f, &lane, self.shift(0))) {
+            for (slot, x) in cubic
+                .iter_mut()
+                .zip(self.big.interpolate(f, &lane, self.shift(0)))
+            {
                 slot[l] = x;
             }
         }
@@ -359,7 +369,14 @@ impl<'s> Ctx<'s> {
 
     /// What w(eta) and Z_S(eta) g(eta) must be at column p, from the
     /// opened column alone.
-    fn targets(&self, cols: &[Vec<u32>], alpha: &[Ext], gamma: &[Ext], p: usize, column: &[u32]) -> (Ext, Ext) {
+    fn targets(
+        &self,
+        cols: &[Vec<u32>],
+        alpha: &[Ext],
+        gamma: &[Ext],
+        p: usize,
+        column: &[u32],
+    ) -> (Ext, Ext) {
         let (f, sh, m) = (self.f(), self.shape, self.m);
         let eta = self.point(p);
         let eta_l = f.pow(eta, sh.ell as u64);
@@ -403,7 +420,10 @@ impl<'s> Ctx<'s> {
         }
         let mask = f.ext_add(
             &blind(1),
-            &f.ext_add(&f.ext_scale(&blind(2), eta_l), &f.ext_scale(&blind(3), f.mul(eta_l, eta_l))),
+            &f.ext_add(
+                &f.ext_scale(&blind(2), eta_l),
+                &f.ext_scale(&blind(3), f.mul(eta_l, eta_l)),
+            ),
         );
         let for_g = f.ext_add(&acc.map(|x| f.red(x)), &f.ext_scale(&mask, vanish));
         (for_w, for_g)
@@ -421,7 +441,11 @@ impl<'s> Ctx<'s> {
     fn first(&self, statement: &Hash, root: &Hash) -> (Hash, Vec<Ext>, Vec<Ext>) {
         let ch: Hash = read(&mut xof(&[b"srpw/1/keyproof/ch1", statement, root]));
         let mut rng = xof(&[b"srpw/1/keyproof/combine", &ch]);
-        let mut draw = |len| (0..len).map(|_| self.f().sample_ext(&mut rng)).collect::<Vec<_>>();
+        let mut draw = |len| {
+            (0..len)
+                .map(|_| self.f().sample_ext(&mut rng))
+                .collect::<Vec<_>>()
+        };
         let alpha = draw(self.m + 3);
         let gamma = draw(2 * self.m);
         (ch, alpha, gamma)
@@ -441,7 +465,14 @@ impl<'s> Ctx<'s> {
         c.evals.iter().map(|row| row[p]).collect()
     }
 
-    fn assemble(&self, c: &Committed, rand: &Randomness, w: &[u8], g: &[u8], picks: &[usize]) -> Vec<u8> {
+    fn assemble(
+        &self,
+        c: &Committed,
+        rand: &Randomness,
+        w: &[u8],
+        g: &[u8],
+        picks: &[usize],
+    ) -> Vec<u8> {
         let n = self.shape.n();
         let mut out = c.nodes[1].to_vec();
         out.extend_from_slice(w);
@@ -460,7 +491,13 @@ impl<'s> Ctx<'s> {
 
     /// None if the witness is not one: the caller's keys are not what it
     /// thinks they are.
-    pub fn prove(&self, statement: &Hash, cols: &[Vec<u32>], xs: &[Vec<u32>], seed: &Hash) -> Option<Vec<u8>> {
+    pub fn prove(
+        &self,
+        statement: &Hash,
+        cols: &[Vec<u32>],
+        xs: &[Vec<u32>],
+        seed: &Hash,
+    ) -> Option<Vec<u8>> {
         let (proof, exact) = self.prove_any(statement, cols, xs, seed, |_, _| ());
         exact.then_some(proof)
     }

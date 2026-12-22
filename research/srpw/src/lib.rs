@@ -185,19 +185,33 @@ impl Setup {
 
     /// Member numbers are zero-based roster indices. The registration is
     /// bound to (setup, epoch, member) by its proof. One secret per slot.
-    pub fn register(&self, epoch: &Epoch, member: usize) -> Result<(Registration, Vec<Secret>), Error> {
+    pub fn register(
+        &self,
+        epoch: &Epoch,
+        member: usize,
+    ) -> Result<(Registration, Vec<Secret>), Error> {
         if !self.fits(epoch, member) {
             return Err(Error::Registration(member));
         }
         Ok(self.register_seeded(epoch, member, entropy()?))
     }
 
-    fn register_seeded(&self, epoch: &Epoch, member: usize, seed: Hash) -> (Registration, Vec<Secret>) {
+    fn register_seeded(
+        &self,
+        epoch: &Epoch,
+        member: usize,
+        seed: Hash,
+    ) -> (Registration, Vec<Secret>) {
         let samples = self.samples(epoch, member, seed);
         let (pairs, secrets, witness) = self.build(epoch, member, samples);
         let columns = self.columns(&pairs).unwrap();
         let proof = proof::Ctx::new(self, self.shape)
-            .prove(&self.statement(epoch, member, &pairs), &columns, &witness, &seed)
+            .prove(
+                &self.statement(epoch, member, &pairs),
+                &columns,
+                &witness,
+                &seed,
+            )
             .expect("ternary samples");
         (Registration { pairs, proof }, secrets)
     }
@@ -207,7 +221,11 @@ impl Setup {
     #[doc(hidden)]
     pub fn keygen_only(&self, epoch: &Epoch, member: usize) -> usize {
         let samples = self.samples(epoch, member, [0; 32]);
-        self.build(epoch, member, samples).0.iter().map(Vec::len).sum()
+        self.build(epoch, member, samples)
+            .0
+            .iter()
+            .map(Vec::len)
+            .sum()
     }
 
     fn samples(&self, epoch: &Epoch, member: usize, seed: Hash) -> Vec<Samples> {
@@ -239,12 +257,18 @@ impl Setup {
     }
 
     /// Pairs, secrets and the proof's witness (x then y of every slot).
-    fn build(&self, epoch: &Epoch, member: usize, samples: Vec<Samples>) -> (Vec<Vec<u8>>, Vec<Secret>, Vec<Vec<u32>>) {
+    fn build(
+        &self,
+        epoch: &Epoch,
+        member: usize,
+        samples: Vec<Samples>,
+    ) -> (Vec<Vec<u8>>, Vec<Secret>, Vec<Vec<u32>>) {
         let mut out = (vec![], vec![], vec![]);
         for (slot, [x, x1, y, y1]) in (epoch.first_slot..).zip(samples) {
             let a = self.product_plus(&x, &x1, true);
             let b = self.product_plus(&y, &y1, true);
-            out.0.push(pack(a.into_iter().chain(b).flatten(), self.bits));
+            out.0
+                .push(pack(a.into_iter().chain(b).flatten(), self.bits));
             for v in [&x, &y] {
                 let column = v.iter().flatten().map(|&c| self.field.signed(c as i64));
                 out.2.push(column.collect());
@@ -291,7 +315,12 @@ impl Setup {
 
     /// Check a posted registration. A failure names the member, and
     /// nothing of the registration is usable.
-    pub fn admit(&self, epoch: &Epoch, member: usize, posted: &Registration) -> Result<Admitted, Error> {
+    pub fn admit(
+        &self,
+        epoch: &Epoch,
+        member: usize,
+        posted: &Registration,
+    ) -> Result<Admitted, Error> {
         let refuse = Err(Error::Registration(member));
         if !self.fits(epoch, member) || posted.pairs.len() != epoch.slots {
             return refuse;
@@ -321,17 +350,31 @@ impl Setup {
     /// For tests: the prover's algorithm run on pairs and a witness that
     /// need not match, with a pair encoding that need not be canonical.
     #[cfg(test)]
-    fn register_with(&self, epoch: &Epoch, member: usize, pairs: Vec<Vec<u8>>, witness: &[Vec<u32>]) -> Registration {
+    fn register_with(
+        &self,
+        epoch: &Epoch,
+        member: usize,
+        pairs: Vec<Vec<u8>>,
+        witness: &[Vec<u32>],
+    ) -> Registration {
         let half = self.k * D;
         let columns: Vec<Vec<u32>> = pairs
             .iter()
             .flat_map(|raw| {
-                let values: Vec<u32> = unpack(raw, self.bits).map(|v| v as u32 % self.field.q).collect();
+                let values: Vec<u32> = unpack(raw, self.bits)
+                    .map(|v| v as u32 % self.field.q)
+                    .collect();
                 [values[..half].to_vec(), values[half..].to_vec()]
             })
             .collect();
         let statement = self.statement(epoch, member, &pairs);
-        let (proof, _) = proof::Ctx::new(self, self.shape).prove_any(&statement, &columns, witness, &[9; 32], |_, _| ());
+        let (proof, _) = proof::Ctx::new(self, self.shape).prove_any(
+            &statement,
+            &columns,
+            witness,
+            &[9; 32],
+            |_, _| (),
+        );
         Registration { pairs, proof }
     }
 
@@ -345,7 +388,13 @@ impl Setup {
 
     /// The committee of a slot, from admitted registrations in roster
     /// order, all of one epoch.
-    pub fn committee(&self, slot: u64, roster: &[Admitted], t: usize, mode: Mode) -> Result<Committee<'_>, Error> {
+    pub fn committee(
+        &self,
+        slot: u64,
+        roster: &[Admitted],
+        t: usize,
+        mode: Mode,
+    ) -> Result<Committee<'_>, Error> {
         let Some(first) = roster.first() else {
             return Err(Error::Parameters);
         };
@@ -354,17 +403,28 @@ impl Setup {
         if index >= epoch.slots as u64 {
             return Err(Error::Parameters);
         }
-        if let Some(i) = (0..roster.len()).find(|&i| roster[i].member != i || roster[i].epoch != epoch) {
+        if let Some(i) =
+            (0..roster.len()).find(|&i| roster[i].member != i || roster[i].epoch != epoch)
+        {
             return Err(Error::Registration(i));
         }
-        let pairs: Vec<&[u8]> = roster.iter().map(|a| &a.pairs[index as usize][..]).collect();
+        let pairs: Vec<&[u8]> = roster
+            .iter()
+            .map(|a| &a.pairs[index as usize][..])
+            .collect();
         self.committee_of(slot, &pairs, t, mode)
     }
 
     /// Decode full precision columns, in roster order. This checks syntax
     /// only: with shared sender randomness, columns that nobody proved
     /// well formed let their owners read every other member's wrap.
-    fn committee_of(&self, slot: u64, roster: &[&[u8]], t: usize, mode: Mode) -> Result<Committee<'_>, Error> {
+    fn committee_of(
+        &self,
+        slot: u64,
+        roster: &[&[u8]],
+        t: usize,
+        mode: Mode,
+    ) -> Result<Committee<'_>, Error> {
         if roster.len() != self.n || t > self.n || t < 16 / mode.width() {
             return Err(Error::Parameters);
         }

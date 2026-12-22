@@ -470,9 +470,12 @@ pub unsafe fn map8(tables: &[[u8; 16]; 2], x: &[u8], maps_x: bool, dst: &mut [u8
 }
 
 /// [map8] on 16-bit words, low and high bytes in separate registers.
-pub unsafe fn map16(tables: &[[u16; 16]; 4], x: &[u16], maps_x: bool, dst: &mut [u16]) -> usize {
+pub unsafe fn map16(tables: &[[u8; 16]; 8], x: &[u16], maps_x: bool, dst: &mut [u16]) -> usize {
     unsafe {
-        let planes = tables.map(|t| vld2q_u8(t.as_ptr().cast()));
+        // Tables of the low and the high byte of each nibble's image.
+        let t = |k: usize| vld1q_u8(tables[k].as_ptr());
+        let low = [t(0), t(2), t(4), t(6)];
+        let high = [t(1), t(3), t(5), t(7)];
         let m = vdupq_n_u8(15);
         let n = dst.len() / 16 * 16;
         for at in (0..n).step_by(16) {
@@ -486,8 +489,8 @@ pub unsafe fn map16(tables: &[[u16; 16]; 4], x: &[u16], maps_x: bool, dst: &mut 
                 vshrq_n_u8::<4>(v.1),
             ];
             for k in 0..4 {
-                y.0 = veorq_u8(y.0, vqtbl1q_u8(planes[k].0, nibbles[k]));
-                y.1 = veorq_u8(y.1, vqtbl1q_u8(planes[k].1, nibbles[k]));
+                y.0 = veorq_u8(y.0, vqtbl1q_u8(low[k], nibbles[k]));
+                y.1 = veorq_u8(y.1, vqtbl1q_u8(high[k], nibbles[k]));
             }
             vst2q_u8(p, y);
         }

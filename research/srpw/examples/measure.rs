@@ -17,7 +17,10 @@ fn main() {
     let id = [17; 32];
     let payload = [0x42; 256];
     // `measure [N...]`, the three reference sizes by default.
-    let mut sizes: Vec<usize> = std::env::args().skip(1).map(|x| x.parse().unwrap()).collect();
+    let mut sizes: Vec<usize> = std::env::args()
+        .skip(1)
+        .map(|x| x.parse().unwrap())
+        .collect();
     if sizes.is_empty() {
         sizes = vec![128, 512, 2048];
     }
@@ -26,10 +29,19 @@ fn main() {
     for k in [5, 4] {
         for &n in &sizes {
             let t = (2 * n).div_ceil(3);
-            let s = if k == 5 { Setup::new([1; 32], n) } else { Setup::comparison_rank_4([1; 32], n) }.unwrap();
+            let s = if k == 5 {
+                Setup::new([1; 32], n)
+            } else {
+                Setup::comparison_rank_4([1; 32], n)
+            }
+            .unwrap();
             // One slot per member here: the proof's cost is measured at
             // the reference epoch in the keyproof example.
-            let epoch = Epoch { number: 0, first_slot: 42, slots: 1 };
+            let epoch = Epoch {
+                number: 0,
+                first_slot: 42,
+                slots: 1,
+            };
             let workers = std::thread::available_parallelism().map_or(1, |p| p.get());
             let mut posted: Vec<_> = (0..n).map(|_| None).collect();
             std::thread::scope(|scope| {
@@ -40,7 +52,8 @@ fn main() {
                             let i = w * n.div_ceil(workers) + j;
                             let (reg, mut secrets) = s.register(epoch, i).unwrap();
                             let pair = reg.pairs[0].len();
-                            *slot = Some((s.admit(epoch, i, &reg).unwrap(), secrets.remove(0), pair));
+                            *slot =
+                                Some((s.admit(epoch, i, &reg).unwrap(), secrets.remove(0), pair));
                         }
                     });
                 }
