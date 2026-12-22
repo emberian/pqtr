@@ -392,15 +392,15 @@ Five points from this report that bear on alternatives to the square-root bit tr
 
 ## Files
 
-- This report: `/private/tmp/claude-501/-Users-ember-dev-dwwn/aed5a233-ff15-47d4-8c8e-7587ce98cf0a/scratchpad/consensus-release/L25-hss-pcf/report.md`
-- Scripts (Python, no dependencies) in `/private/tmp/claude-501/-Users-ember-dev-dwwn/aed5a233-ff15-47d4-8c8e-7587ce98cf0a/scratchpad/consensus-release/L25-hss-pcf/scripts/`:
+- This report: `docs/hss-pcf-research-note.md`.
+- Scripts (Python, no dependencies) in `docs/hss-pcf-research-note-checks/`:
   - `ag_estimate.py`: algebraic attack cost for binary-error LWE;
   - `stretch_attack.py`: the linear-algebra attack of §4.4;
   - `sims.py`: S1 and S4 (D1), S2 (F3), S3 (C3);
   - `cost_model.py`: every byte figure in §0, §3.4 and §4.
-- Their output: `/private/tmp/claude-501/-Users-ember-dev-dwwn/aed5a233-ff15-47d4-8c8e-7587ce98cf0a/scratchpad/consensus-release/L25-hss-pcf/numbers.out`
-- Search results: `/private/tmp/claude-501/-Users-ember-dev-dwwn/aed5a233-ff15-47d4-8c8e-7587ce98cf0a/scratchpad/consensus-release/L25-hss-pcf/search/`
+- Their output: `docs/hss-pcf-research-note-checks/numbers.out`
+- Search results: not kept in the repository.
 - Added to `~/paperbin`: `2026-boyle-gilboa-ishai-scholl-dpf-fss-survey-2607.27696.pdf` and `.txt`.
-- Added three lines to `/private/tmp/claude-501/-Users-ember-dev-dwwn/aed5a233-ff15-47d4-8c8e-7587ce98cf0a/scratchpad/consensus-release/WANTED.md` (none is an eprint paper).
+- Added three lines to the consensus-release list of wanted papers, which is outside the repository (none is an eprint paper).
 - Sources: eprint papers from the local IACR ePrint mirror; others from the local paper library; two arXiv papers by `curl`.
 - Code read: `crates/pqtr-mpc/src/protocol.rs` lines 428–476; reports `docs/reports/pqtr-mpc-fix.md` and `pqtr-a-2.md` §4.
