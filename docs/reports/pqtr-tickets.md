@@ -1179,3 +1179,27 @@ On `dev`, unsigned, not pushed:
   admission
 - `9e8804f` pqtr-sched: a mint layer's coins depend on the commitment
 - this section
+
+## 2026-12-22: the secrecy argument, checked against the code (lane consA-sync)
+
+No code changed in this round. The proof side did: the Isabelle game for ticketed lanes was missing three things
+the code does, and the adaptive bound is now a theorem. Details and corrections to the sketch:
+`pqtr-tickets-proof.md`, section of the same date.
+
+| Code | Was in the game | Now |
+|---|---|---|
+| `seed_leaf(j, seed)` hashes the index with the seed (`src/tickets.rs`) | one label function for every ticket | a label per index |
+| a member commits every tag of an epoch from one master (`Master::commit_ticketed`) | only the tag's tables shown | also any function of the nodes beside the tag's path |
+| `Master::resolve_tickets` releases the cover for the decided outcome, then punctures the lane | the adversary named a set for the challenge's tag | it names the outcome and the set; stage 3 gets each release and kept state |
+
+Machine-checked, for corruption fixed before the keys and of everyone after the resolution:
+- the challenge ticket chosen after all tables are seen, at the sum over the 2^bits tickets
+  (`ticket_adaptive_secrecy`);
+- n + 1 ciphertexts to tickets of one tag, at the factor n + 1 (`ticket_multi_secrecy`).
+
+§6 says "There is no proof" and expects a loss of the ticket-space size "by guessing the challenge ticket".
+There is now a checked proof for the adversary described there, and the loss is a sum over the tickets with no
+guess. The random-oracle argument for the seed-leaf hashes that §6 asks for is written and checked for plain
+tags in the same lane; it is not yet part of the ticket theorems, which keep the hiding term as a named
+quantity. Still open: corruption between ciphertext and resolution, and policies that differ between
+challenges.

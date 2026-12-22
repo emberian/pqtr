@@ -542,3 +542,55 @@ statements, the FIPS 203 and library quotes, and the build lines.
 - Modelling assumptions to name once: the seed hash (Keccak-256) is a random oracle independent of ML-KEM's
   internal hashing and of the SHAKE256 seed derivation; SHAKE256 under different labels is treated as
   independent functions.
+
+## Revision 5 input, part 2 (22 December, lane consA-sync: tickets; `main.tex` not edited by that lane)
+
+Source: `lanes/L4-crypthol-games/report-isa-consA-sync.tix.md` (workshop tree); theories `Tickets`,
+`Tickets_Adaptive`, `Tickets_Multi`. Built in one session beside their ancestors under a lane-private name. The
+build of `Consensus_Release_A` under its own name is the lane parent's.
+
+### What the paper may now state
+
+1. **Proposition `prop:ticket` is machine-checked** (`ticket_adaptive_secrecy`). The game: corrupted members fixed
+   before the keys, not satisfying the policy; the adversary sees every honest member's ticket keys and seed-leaf
+   hashes for the tag and anything else derived from the same masters beside the tag's path; it names the
+   challenge ticket; after the ciphertext it names the lane's outcome and the included set; it receives every
+   honest release and every kept state; it loses if the resolution includes its ticket. All stages query the
+   key-derivation oracle. Bound: the sum over the M tickets of the fixed-ticket bound, for lossless later stages
+   and at most q oracle points.
+2. **Several ciphertexts** (`ticket_multi_secrecy`): n + 1 challenges to tickets of one tag, chosen one after
+   another, one resolution that spares all of them; the bound is n + 1 times the single-challenge bound, with n
+   more oracle points in the budget.
+3. The checked game hashes the ticket's index with the seed, as the code does. "as an abstraction of the code's
+   indexed seed-leaf hashes" can go: the labels are indexed. What remains an abstraction is that the game shows
+   every leaf hash, where the code shows them through a Merkle root.
+4. The adversary may name the lane's outcome, not only the included set.
+
+### What it may not state
+
+* That the hiding term is bounded inside the ticket theorems. They carry the IND-CPA term of the KEM whose key
+  has the seed-leaf hash; `labelled_cpa` turns it into IND-CPA plus two hiding terms; there are four such IND-CPA
+  terms per honest leaf, hence **eight hiding terms per honest leaf and ticket**. The random-oracle bound for a
+  hiding term is checked for the static theorem on plain tags (`Leaf_Hiding_GGM`), not for tickets.
+* Corruption between the ciphertext and the resolution; a different policy per challenge; challenges to
+  tickets of different outcomes of one lane.
+* "No factor at all" for S fixed in advance, as a secrecy claim (Revision 4 already narrowed this to the tree).
+* A sum over outcomes for branches: `branch_secrecy` has both outcomes fixed before the keys.
+
+### Sentences
+
+| Place (`main.tex` at `0122b70`) | Becomes |
+|---|---|
+| 555-556, "The statement for a ticket fixed in advance is machine-checked. The step from there … is argued on paper." | "The statement is machine-checked, for a ticket fixed in advance and for a ticket the adversary picks." |
+| 558-559, the game | add "and whatever else those members publish from the same master" after "seed-leaf hash of every honest member"; replace "the included set S" by "the lane's outcome and the included set S" |
+| 561, the proposition's label "the sum is argued on paper; each term is machine-checked" | "machine-checked" |
+| 577-585, "What is checked … several challenge ciphertexts." | keep the list; add `ticket_adaptive_secrecy` (the sum) and `ticket_multi_secrecy` (n + 1 ciphertexts, factor n + 1); "Not machine-checked:" keeps only "the bound for the hiding term in the random-oracle model, as part of the ticket bound" |
+| 582-583, "as an abstraction of the code's indexed seed-leaf hashes" | "indexed as in the code; the game shows every leaf hash, the code a Merkle root over them" |
+| Table row 908 | add the two theorems; assumptions column: "the bound of `ggm_secrecy` for the KEM whose key carries the seed leaf, summed over the M tickets (and over the challenges)" |
+| Table row 907, `branch_secrecy` | add "both outcomes fixed in advance" (audit-4, still pending if not yet applied) |
+| Table row 909, `labelled_cpa`, "costs two hiding terms on top of IND-CPA" | add "per IND-CPA term; the static bound has four per honest leaf" |
+| 1229, "The sum in Proposition `prop:ticket` is argued on paper and not machine-checked." | "The random-oracle bound for the seed-leaf hash is not part of the checked ticket statements, and corruption between the ciphertext and the resolution is not covered for tickets." |
+| 998 and 1210, lists that name "several ciphertexts" and "tickets" as paper arguments | for static corruption, tickets and several ciphertexts to tickets are now checked; under late corruption they remain paper arguments |
+
+Pending before deposit, added by this part: restate the ticket chain over `Leaf_Hiding_GGM` so that the hiding
+term is a number in the ticket bound.

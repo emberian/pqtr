@@ -370,3 +370,54 @@ theorem above. The bound is Q times as large. [INFERRED]
 Not assumptions of this argument: collision resistance of the trees (it
 is binding, used for evidence and for the sender's key check, not for
 secrecy) and anything about the admission signature.
+
+## 2026-12-22: the sum and several ciphertexts are machine-checked
+
+Lane consA-sync. Session `Consensus_Release_A`, theories `Tickets` (changed), `Tickets_Adaptive` and
+`Tickets_Multi` (new). This section corrects §0, §3, §4 and §6 above; the text there is left as written.
+
+**What is now checked.**
+
+- *The adaptive game, defined once* (`ticket_adaptive.atk_game`). Masters are drawn. Stage 1 sees every honest
+  member's table for the tag and anything else that member publishes from the same master, and names j*, a
+  context with the corrupted members' keys, and two messages. Stage 2 sees the ciphertext and names the
+  resolution of the lane: an outcome and an included set. Stage 3 receives every honest release and every kept
+  state. A resolution that includes j*, and a ticket outside the space, are losses. All three stages query the
+  key-derivation oracle.
+- *The sum of §4.1* (`ticket_adaptive_secrecy`):
+  `atk_adv 𝒜1 𝒜2 𝒜3 ≤ Σ_{j < 2^bits} tk_bound_j q (A1of_j 𝒜1) (A2of_j 𝒜2 𝒜3)`, for lossless stages 2 and 3 and
+  at most q oracle points in a run. `tk_bound_j` is the bound of `ggm_secrecy` at ticket j. The per-ticket
+  oracles are one function (`ro_agree`), and the lossless and query premises of the static theorem are derived
+  for the reductions (`A2of_lossless`, `derived_budget`).
+- *Several challenge ciphertexts* (`multi_hybrid`, `ticket_multi_secrecy`): n + 1 challenges, each at a ticket
+  chosen after the earlier ciphertexts, all left or all right, one resolution at the end that must spare every
+  challenge ticket. The bound is the single-challenge bound once per challenge, with n more oracle points. So the
+  factor of §6 ("Q times as large") holds, by the hybrid described there.
+
+**Corrections to the sketch.**
+
+1. §1 wrote the seed leaf as `H1(j ‖ σ)` and §4.3 then used one labelling function `lf`. The label depends on
+   the index. The theory now has `lfi j σ`, and the labelled KEM of ticket j is the one with `lfi j`.
+2. §3's adaptive game let the adversary name S for the challenge's tag. `resolve_tickets` releases for the
+   decided outcome, whichever it is. The checked game lets the adversary name the outcome too; a challenge
+   survives when the outcome is another one or S omits j*.
+3. §3 gave the adversary `pub_i` only. A member's commitment covers its other tags, derived from the same
+   master. The checked game also gives any function of the nodes beside the path to the tag.
+4. §4.1 says "Pr[A outputs 1 in aTKT ∧ j* = j ∧ j ∉ S] = Pr[A_j outputs 1 in sTKT[j]]". That equality of one
+   event's probability is what is proved (`adj_leak`); the two games are not equal as distributions.
+5. §0, "For S fixed in advance there is no such factor": true of the tree outputs
+   (`resolved_forward_secure`), which contain no ciphertext. A ticket chosen among the excluded ones after the
+   keys are seen still costs the sum.
+6. The count of hiding terms. §4.3's Lemma adds two to one IND-CPA term. `rom_bound` has four IND-CPA terms for
+   an honest leaf, so the substitution gives eight per honest leaf and ticket.
+
+**Still not checked.**
+
+- Leaf hiding inside the ticket bound. The lane's theory `Leaf_Hiding_GGM` proves the static theorem with the
+  seed hash as a random oracle (one term (|atoms| + q_H)/|Z| per honest atom and bit, and a tweak that takes the
+  ticket index). The ticket theorems are not restated over it; their bound keeps `lh_adv` as a named term.
+- Corruption between the ciphertext and the resolution (§0, first item under "Left out").
+- A different policy per challenge or per ticket; challenges to tickets of different outcomes of one lane.
+
+Build: the three theories in one session beside their ancestors, lane-private name, `Finished` on
+22 December 04:25. Report: `lanes/L4-crypthol-games/report-isa-consA-sync.tix.md` in the workshop tree.
