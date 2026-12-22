@@ -1,0 +1,1074 @@
+{
+ "consensus-release": {
+  "title": "When May a Validator Release Its Share?",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/consensus-release"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ],
+   "params.rs": [
+    "pqtr",
+    "crates/pqtr-tske/src/params.rs"
+   ],
+   "bft.rs": [
+    "pqtr",
+    "crates/pqtr-tske/src/bft.rs"
+   ],
+   "roundkey.rs": [
+    "pqtr",
+    "crates/pqtr-tske/src/roundkey.rs"
+   ],
+   "release.rs": [
+    "pqtr",
+    "crates/pqtr-mpc/src/release.rs"
+   ],
+   "audit.md": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit.md"
+   ],
+   "packing study": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/packing-study/report.md"
+   ],
+   "tests.rs": [
+    "pqtr",
+    "crates/pqtr-mpc/src/tests.rs"
+   ]
+  },
+  "not_references": {
+   "safety_rules_2chain.rs": "a file of the Aptos repository",
+   "secret_share_manager.rs": "a file of the Aptos repository",
+   "fast-confirmation.md": "a file of the Ethereum consensus specifications",
+   "isa-audit3": "a lane name; its report is audit-3.md",
+   "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
+  },
+  "superseded_sections": [
+   "Section 5 \\(key generation\\)",
+   "Section 6 \\(evaluation\\)",
+   "Packed protocol",
+   "Pending \\(superseded\\)"
+  ],
+  "exclude": {
+   "ethresear-.*\\.txt$": "third-party text",
+   "OUTLINE\\.md$|refs-notes\\.md$|refs\\.bib$|related-work-draft\\.tex$|WANTED\\.md$": "working notes of the paper, not evidence",
+   "^papers/(?!critiques/)": "another paper of the series"
+  },
+  "sessions": [
+   "Release_E2E",
+   "Consensus_Models",
+   "Consensus_Release_A",
+   "Conformance_Coupling",
+   "Conformance_E2E",
+   "Conformance_Shared_Z",
+   "Conformance_Keybits"
+  ],
+  "crates": [
+   "crates/pqtr-tske",
+   "crates/pqtr-mpc",
+   "crates/pqtr-conformance"
+  ],
+  "files": {},
+  "reproduce": [
+   {
+    "id": "six-rounds",
+    "shows": "Table 1 (the six rounds) and the replay rows of Table 2",
+    "cwd": "evidence/lanes/L19-timing-bribery/scripts",
+    "cmd": "python3 -I tendermint_six_rounds.py",
+    "saved": "tendermint_six_rounds.out"
+   },
+   {
+    "id": "search",
+    "shows": "the search rows of Table 2 (about three minutes)",
+    "cwd": "evidence/lanes/L19-timing-bribery/scripts",
+    "cmd": "python3 -I tendermint_search.py",
+    "saved": "tendermint_search.out"
+   },
+   {
+    "id": "four-rounds",
+    "shows": "the first execution: four rounds expose 2f honest validators",
+    "cwd": "evidence/lanes/L12-full-quorum/scripts",
+    "cmd": "python3 -I tendermint_exposure.py",
+    "saved": "tendermint_exposure.out"
+   },
+   {
+    "id": "aptosbft",
+    "shows": "the replayed AptosBFT rows of the table of protocols",
+    "cwd": "evidence/lanes/L19-timing-bribery/scripts",
+    "cmd": "python3 -I aptosbft_exposure.py",
+    "saved": "aptosbft_exposure.out"
+   },
+   {
+    "id": "layer-n100",
+    "shows": "the table of layer sizes, n = 100",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib measure_layer_n100 -- --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-layer-n100.out",
+    "mixed": true
+   },
+   {
+    "id": "layer-n2000",
+    "shows": "the table of layer sizes, n = 2000",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib measure_layer_n2000 -- --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-layer-n2000.out",
+    "mixed": true
+   },
+   {
+    "id": "harness",
+    "shows": "the six rounds in the Rust harness, with and without the round in the key",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib six_rounds"
+   },
+   {
+    "id": "conformance",
+    "shows": "the tests that run the exported model functions beside the Rust code",
+    "cwd": "code",
+    "cmd": "crates/pqtr-conformance/scripts/test.sh",
+    "by_name": "needs Isabelle and the archive's isabelle/ directory; see the crate's README"
+   }
+  ]
+ },
+ "silent-release": {
+  "title": "Threshold Release Without a Ceremony",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/silent-release"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ],
+   "BENCH": [
+    "pqtr",
+    "docs/BENCH.md"
+   ],
+   "AUDIT": [
+    "pqtr",
+    "research/ef-lateral-carbon/AUDIT.md"
+   ],
+   "pqtr-a": [
+    "pqtr",
+    "docs/reports/pqtr-a.md"
+   ],
+   "ef-mempool-a": [
+    "pqtr",
+    "research/ef-mempool-a/REPORT.md"
+   ],
+   "silent-tibe": [
+    "pqtr",
+    "research/silent-tibe/REPORT.md"
+   ],
+   "srpw": [
+    "pqtr",
+    "research/srpw/REPORT.md"
+   ],
+   "tests/erasure.rs": [
+    "pqtr",
+    "crates/pqtr-sched/tests/erasure.rs"
+   ],
+   "costs.out": [
+    "pqtr",
+    "docs/authentication-layer-checks/costs.out"
+   ],
+   "scripts/costs.py": [
+    "pqtr",
+    "research/ef-mempool-a/scripts/costs.py"
+   ],
+   "README": [
+    "pqtr",
+    "crates/pqtr-sched/README.md"
+   ]
+  },
+  "not_references": {
+   "safety_rules_2chain.rs": "a file of the Aptos repository",
+   "secret_share_manager.rs": "a file of the Aptos repository",
+   "fast-confirmation.md": "a file of the Ethereum consensus specifications",
+   "isa-audit3": "a lane name; its report is audit-3.md",
+   "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
+  },
+  "superseded_sections": [],
+  "exclude": {
+   "ethresear-.*\\.txt$": "third-party text",
+   "OUTLINE\\.md$|refs-notes\\.md$|refs\\.bib$|related-work-draft\\.tex$": "working notes of the paper, not evidence",
+   "^papers/": "another paper of the series"
+  },
+  "sessions": [
+   "Consensus_Release_A"
+  ],
+  "crates": [
+   "crates/pqtr-sched",
+   "research/ef-mempool-a"
+  ],
+  "files": {},
+  "reproduce": [
+   {
+    "id": "access-sizes",
+    "shows": "the Bytes column of the table of construction A",
+    "cwd": "code",
+    "cmd": "cargo bench -p pqtr-sched --bench schedule -- --test messages"
+   },
+   {
+    "id": "ticket-sizes",
+    "shows": "the table of ticket release sizes",
+    "cwd": "code",
+    "cmd": "cargo run --release -p pqtr-sched --example ticket_sizes"
+   },
+   {
+    "id": "ticket-bandwidth",
+    "shows": "what a sender downloads, by key path and by row",
+    "cwd": "code",
+    "cmd": "cargo run --release -p pqtr-sched --example ticket_bandwidth"
+   },
+   {
+    "id": "mempool-sizes",
+    "shows": "sizes of the mempool flow with public wraps",
+    "cwd": "code/research/ef-mempool-a",
+    "cmd": "cargo run --release --example sizes",
+    "saved": "out/sizes.txt",
+    "mixed": true
+   },
+   {
+    "id": "private-delivery",
+    "shows": "the Public and Delivery columns of the table of private delivery",
+    "cwd": "code/research/ef-mempool-a",
+    "cmd": "cargo run --release --example private -- 16 128 256 512 2048",
+    "saved": "out/private.txt",
+    "mixed": true
+   },
+   {
+    "id": "mempool-arithmetic",
+    "shows": "per-slot totals and the size rows of the comparison",
+    "cwd": "code/research/ef-mempool-a",
+    "cmd": "python3 -I scripts/costs.py",
+    "saved": "out/costs.txt"
+   },
+   {
+    "id": "receipts",
+    "shows": "receipt sizes and the per-slot total with certificates",
+    "cwd": "code/docs/authentication-layer-checks",
+    "cmd": "python3 -I costs.py",
+    "saved": "costs.out"
+   },
+   {
+    "id": "shared-randomness",
+    "shows": "the two attacks on shared encryption randomness (needs numpy)",
+    "cwd": "code/crates/pqtr-sched/research",
+    "cmd": "python3 shared_randomness.py"
+   },
+   {
+    "id": "library-tests",
+    "shows": "the tests of the library, by name (the test column counts them)",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-sched -- --list"
+   },
+   {
+    "id": "mempool-tests",
+    "shows": "the tests of the prototype, by name",
+    "cwd": "code/research/ef-mempool-a",
+    "cmd": "cargo test --release -- --list"
+   },
+   {
+    "id": "bench",
+    "shows": "the time columns of the table of construction A",
+    "cwd": "code",
+    "cmd": "cargo bench -p pqtr-sched --bench schedule",
+    "by_name": "measures time"
+   },
+   {
+    "id": "mutations",
+    "shows": "the mutation counts (hours; each mutation is a rebuild and a test run)",
+    "cwd": "code/crates/pqtr-sched/research",
+    "cmd": "for m in mutate_linear mutate_tickets mutate_erasure mutate_admission; do python3 $m.py; done",
+    "by_name": "hours: each mutation is a rebuild and a test run"
+   }
+  ]
+ },
+ "threshold-mlkem": {
+  "title": "Stock ML-KEM Keys Without a Dealer",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/threshold-mlkem"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ]
+  },
+  "not_references": {
+   "safety_rules_2chain.rs": "a file of the Aptos repository",
+   "secret_share_manager.rs": "a file of the Aptos repository",
+   "fast-confirmation.md": "a file of the Ethereum consensus specifications",
+   "isa-audit3": "a lane name; its report is audit-3.md",
+   "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
+  },
+  "superseded_sections": [],
+  "exclude": {
+   "^papers/": "another paper of the series"
+  },
+  "sessions": [
+   "Release_E2E"
+  ],
+  "crates": [
+   "crates/pqtr-mpc"
+  ],
+  "files": {},
+  "reproduce": []
+ },
+ "clearing-price": {
+  "title": "A Clearing Price Without a Book",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/clearing-price"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ],
+   "FR/": [
+    "pqtr",
+    "research/function-release/"
+   ],
+   "RS/": [
+    "pqtr",
+    "research/function-release-rs/"
+   ],
+   "D1/": [
+    "pqtr",
+    "research/day-one/"
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ],
+   "HOST": [
+    "pqois",
+    "docs/design/venue-hosting.md"
+   ],
+   "L18": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L18-demand-types/report.md"
+   ],
+   "PROOF.md": [
+    "pqtr",
+    "research/function-release/PROOF.md"
+   ]
+  },
+  "not_references": {},
+  "superseded_sections": [],
+  "exclude": {
+   "^papers/": "another paper of the series"
+  },
+  "sessions": [
+   "Function_Release"
+  ],
+  "crates": [
+   "research/function-release-rs",
+   "demo/clearing-price"
+  ],
+  "files": {},
+  "reproduce": []
+ },
+ "lattice-tibe": {
+  "title": "One Master Key for Every Future Block",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/lattice-tibe"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ],
+   "V2/": [
+    "pqtr",
+    "docs/c1/v2/"
+   ],
+   "ISA/": [
+    "workshop",
+    "docs/papers/consensus-release/isabelle/"
+   ],
+   "L1/": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/"
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [
+   "crates/pqtr-c1/"
+  ],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ],
+   "REP": [
+    "pqtr",
+    "docs/reports/pqtr-c1-v2.md"
+   ],
+   "EST": [
+    "pqtr",
+    "docs/c1/scripts/ESTIMATES.md"
+   ],
+   "NM": [
+    "pqtr",
+    "research/c1-nonce-matrix/REPORT.md"
+   ],
+   "TPRF": [
+    "pqtr",
+    "research/tprf-ibe/REPORT.md"
+   ],
+   "STIBE": [
+    "pqtr",
+    "research/silent-tibe/REPORT.md"
+   ],
+   "EFB": [
+    "pqtr",
+    "research/ef-beyond/REPORT.md"
+   ],
+   "BD": [
+    "pqtr",
+    "docs/c1/v2/batched-dealing.md"
+   ],
+   "ISAREP": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/report-isa-c1.md"
+   ],
+   "AUD": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/c1v2-audit/audit.md"
+   ],
+   "L22": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L22-beyond-c1/report.md"
+   ]
+  },
+  "not_references": {},
+  "superseded_sections": [],
+  "exclude": {
+   "ethresear-.*\\.txt$": "third-party text",
+   "^papers/": "another paper of the series"
+  },
+  "sessions": [
+   "C1_Release"
+  ],
+  "crates": [
+   "crates/pqtr-c1"
+  ],
+  "files": {},
+  "reproduce": []
+ },
+ "tske": {
+  "title": "Slot Keys That 2f Validators Cannot Read",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/tske"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [
+   "crates/pqtr-tske/"
+  ],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ]
+  },
+  "not_references": {},
+  "superseded_sections": [],
+  "exclude": {
+   "^papers/": "another paper of the series"
+  },
+  "sessions": [
+   "TSKE_Release",
+   "TSKE_CCA",
+   "TSKE_Compose",
+   "TSKE_E2E"
+  ],
+  "crates": [
+   "crates/pqtr-tske"
+  ],
+  "files": {},
+  "reproduce": []
+ },
+ "shuffle": {
+  "title": "Shuffling Shamir Shares with Public Matchings",
+  "version": "0.1.0",
+  "source": [
+   "pqtr",
+   "papers/shuffle"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ],
+   "PS/": [
+    "pqtr",
+    "research/pq-shuffle/"
+   ],
+   "RS/": [
+    "pqtr",
+    "research/pq-shuffle-rs/"
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ],
+   "L24": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L24-anon-pir/report.md"
+   ]
+  },
+  "not_references": {},
+  "superseded_sections": [],
+  "exclude": {
+   "^papers/": "another paper of the series"
+  },
+  "sessions": [],
+  "crates": [
+   "research/pq-shuffle-rs"
+  ],
+  "files": {},
+  "reproduce": []
+ },
+ "atomic-commit": {
+  "title": "Who Must Be Safe for an Atomic Step?",
+  "version": "0.1.0",
+  "source": [
+   "pqois",
+   "papers/atomic-commit"
+  ],
+  "roots": {
+   "PQTR/": [
+    "pqtr",
+    ""
+   ],
+   "CR/": [
+    "workshop",
+    "docs/papers/consensus-release/"
+   ],
+   "dregg-winter-workshop/": [
+    "workshop",
+    ""
+   ],
+   "M/": [
+    "pqois",
+    "docs/design/scripts/atomic-commit/"
+   ]
+  },
+  "search": [
+   "docs/reports/",
+   "docs/",
+   "docs/papers/consensus-release/",
+   "docs/papers/consensus-release/isabelle/",
+   "docs/papers/consensus-release/lanes/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
+   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+  ],
+  "prefer": [
+   "docs/design/scripts/atomic-commit/"
+  ],
+  "aliases": {
+   "L1": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
+   ],
+   "L9": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
+   ],
+   "L12": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
+   ],
+   "L16": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
+   ],
+   "L19": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
+   ],
+   "L20": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
+   ],
+   "L21": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
+   ],
+   "crosscheck": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
+   ],
+   "audit-3": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
+   ],
+   "audit-4": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
+   ],
+   "audit-4-astra": [
+    "workshop",
+    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
+   ],
+   "D": [
+    "pqois",
+    "docs/design/atomic-commit.md"
+   ]
+  },
+  "not_references": {},
+  "superseded_sections": [],
+  "exclude": {},
+  "sessions": [
+   "Atomic_Commit_Rosters"
+  ],
+  "crates": [],
+  "files": {},
+  "reproduce": []
+ }
+}

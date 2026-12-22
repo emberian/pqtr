@@ -1,0 +1,57 @@
+{
+ "archives": "~/archives",
+ "repos": {
+  "pqtr": {
+   "root": "~/src/pqtr"
+  },
+  "workshop": {
+   "root": "~/src/dregg-winter-workshop",
+   "prefix": "docs/papers/consensus-release"
+  },
+  "pqois": {
+   "root": "~/src/pqois"
+  }
+ },
+ "build_hosts": {
+  "HOST": {
+   "ssh": "name in the ssh configuration",
+   "isabelle": "/path/to/Isabelle2026/bin/isabelle",
+   "base_user_dir": "/path/to/a/home/.isabelle/Isabelle2026 (its etc/components registers the AFP)",
+   "base_sessions": [
+    "HOL-Analysis",
+    "HOL-Probability",
+    "Probabilistic_While",
+    "CryptHOL",
+    "Game_Based_Crypto"
+   ],
+   "work": "/path/for/runs",
+   "launch_env": "",
+   "launcher": "a wrapper that limits memory, or empty",
+   "limit": "4h",
+   "threads": 6,
+   "timeout_scale": 3
+  }
+ },
+ "scrub": [
+  [
+   "regular expression for a machine name",
+   "server-A"
+  ],
+  [
+   "regular expression for a local path",
+   "PQTR"
+  ]
+ ],
+ "flag": [
+  "regular expression for text a person has to read"
+ ],
+ "reproduce": {
+  "ssh": "name in the ssh configuration",
+  "work": "/path/for/runs",
+  "cargo_target": "/path/for/build/output",
+  "path": "/path/to/cargo/bin",
+  "launch_env": "",
+  "launcher": "a wrapper that limits memory, or empty",
+  "limit": "3h"
+ }
+}

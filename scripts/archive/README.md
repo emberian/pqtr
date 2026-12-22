@@ -1,0 +1,50 @@
+# Companion archives
+
+Tools that make the archive each paper's "Reproducibility and disclosure" paragraph describes. They write to a
+directory outside the repositories and upload nothing.
+
+    export PQTR_ARCHIVE_CONFIG=...           # default: pqtr-archives/config.json beside this repository; see config.example.json
+    A=../pqtr-archives
+
+    # 1. Freeze the theories and build every session under its own name.
+    ./isabelle_snapshot.py export  $A/isabelle/RUN --tree consensus-release=REPO@COMMIT:docs/papers/consensus-release/isabelle
+    ./isabelle_snapshot.py start   $A/isabelle/RUN --host HOST
+    ./isabelle_snapshot.py status  $A/isabelle/RUN
+    ./isabelle_snapshot.py collect $A/isabelle/RUN      # result.json and table.md
+
+    # 2. One paper, at pinned commits.
+    ./make_archive.py consensus-release --isabelle $A/isabelle/RUN --pin pqtr=COMMIT --pin workshop=COMMIT --pin pqois=COMMIT
+
+    # 3. The archive's own session file against the heaps of the run: nothing may need a rebuild.
+    ./isabelle_snapshot.py verify $A/isabelle/RUN ARCHIVE/archive/isabelle
+
+A build host is an entry of the configuration. `start` refuses a Mac, a host without free cores (`--wait HOURS` waits
+for them) and a second run at a time; the build runs at the lowest priority with its own heap store.
+
+While work is in progress, `--tree NAME=DIR` exports a working tree and `make_archive.py PAPER --dry-run` reads the
+working trees; both record every file that is not committed.
+
+| File | Does |
+|---|---|
+| `isabelle_snapshot.py` | Freezes theory trees, builds all their sessions on a build host with a private heap store, and records per session: result, first error, time, theories, lines, and the sha256 of each theory. `--fresh-base` builds the library sessions too; otherwise their heaps are copied, and Isabelle rebuilds one whose sources differ. |
+| `evidence.py` | Reads a paper's `OUTLINE-NOTES.md`, resolves every file, report, commit, theorem and test it names, and lists what cannot be found. Also checks each theorem name set in typewriter in the paper. |
+| `scrub.py` | Replaces machine names and local paths in reports and saved outputs by neutral words, with a summary and a diff. It never alters code or theories: a hit there is a finding, to be fixed in the source. |
+| `make_archive.py` | Assembles the archive, reruns what can be rerun, compares, and writes the findings. |
+| `papers.json` | Per paper: where its notes' abbreviations point, its sessions and crates, its reproduction commands, and what is left out and why. |
+
+## What to read before a deposit
+
+`review/` beside each archive is for the person who checks it and is not part of the archive.
+
+- `FINDINGS.md`: everything that blocks the archive. An archive is complete when each item is fixed or consciously waived.
+- `SCRUB.md` and `SCRUB.diff`: every altered line, and lines that were left alone but need eyes (addresses, process
+  numbers, names of agents).
+- `CLAIMS.md`: each row of the notes with the evidence found for it.
+- `reproduced/`, `reproduce.log`: the outputs of the reruns.
+
+The number check looks up every number with a unit, and every table entry of at least 100 or with a decimal point, in
+the reruns, then in saved outputs, then in reports, allowing for the paper's rounding. A match says that the number
+occurs there, not that it is the same quantity.
+
+A theory or report changed after the build record shows up as "Theories that differ from the build record": make the
+record again. Machine names live only in the local configuration, never in this directory.
