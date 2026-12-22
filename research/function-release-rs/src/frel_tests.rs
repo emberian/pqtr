@@ -34,6 +34,8 @@ fn cfg(p: u32, f: usize, levels: usize, bits: usize, mode: Mode) -> Config {
         bits,
         mode,
         tickets: 4,
+        fan: 1,
+        delta: 3,
     }
 }
 fn dot(l: usize, s: bool) -> Order {
@@ -438,8 +440,12 @@ fn opened(e: &Engine) -> Row {
 // The test is on the entire observed view, including every individual
 // post. Replay has no targets, only the resulting private draw tape.
 fn pair(a: &Book, b: &Book, mode: Mode, seed: u64, member: usize, mutation: &str) -> Result<()> {
+    let c = cfg(31, 1, 4, b[0].bits.len(), mode);
+    pair_in(c, a, b, seed, member, mutation)
+}
+fn pair_in(c: Config, a: &Book, b: &Book, seed: u64, member: usize, mutation: &str) -> Result<()> {
     let new = || {
-        let mut e = Engine::new(cfg(31, 1, 4, b[0].bits.len(), mode), seed);
+        let mut e = Engine::new(c, seed);
         e.set_corrupt(vec![member - 1]);
         e.fixture.leak = mutation == "excess";
         e.fixture.no_pad = mutation == "pad";
@@ -806,7 +812,7 @@ fn forged_posts_are_unreadable_and_blame_nobody() {
         let mut e = Engine::new(c, 9);
         e.fixture.badsig = vec![5, 6];
         let r = e.run(&b).unwrap();
-        assert!(r.posts.iter().all(|p| p.sent[5].is_none() && p.sent[6].is_none()));
+        assert!(e.view.posts.iter().all(|p| p.sent[5].is_none() && p.sent[6].is_none()));
         check(&e, &b, &r, None);
     }
 }
@@ -822,7 +828,7 @@ fn equivocation_is_evidence() {
     let r = e.run(&b).unwrap();
     check(&e, &b, &r, None);
     assert_eq!(faulty(&r), vec![7]);
-    assert!(r.posts.iter().filter(|p| p.sent[6].is_none()).count() >= r.rounds());
+    assert!(e.view.posts.iter().filter(|p| p.sent[6].is_none()).count() >= 17);
 }
 
 /// An owner that seals a column that does not open to field elements is
@@ -900,6 +906,11 @@ fn sealed_orders_name_their_ticket_and_do_not_move() {
         Err(seal::Bad::Repeated)
     );
     assert_eq!(seal::Roster::check_batch(&[&r0, &r1], &[&a, &b]), Ok(()));
+    // A value outside the field is refused on receipt.
+    let mut wide = cols.clone();
+    wide[1][2] = 8191;
+    let wide = r0.seal(&wide, &mut || coins.bytes32());
+    assert_eq!(r0.open(&wide, 1, w.ticket_key(1, 0).private_key()), Err(seal::Bad::Value));
     // The pad is keyed to the header: the same wraps under a header for
     // another column policy open to nothing.
     let other = w.roster(t0, b"y", 8191, 5);
@@ -913,19 +924,23 @@ fn sealed_orders_name_their_ticket_and_do_not_move() {
 
 /// A show counts only as the shower's own key for that very ticket.
 #[test]
-fn shows_are_checked_against_the_record() {
+fn shows_are_checked_against_the_published_key() {
     let c = cfg(8191, 1, 4, 0, Bit);
     let reg = world::Registry::get(c.tag, 4, c.tickets);
     let mut w = World::new(reg.clone());
     w.derive(&[0, 1]);
     let t0 = pqtr_sched::Ticket::new(c.tag, 4, 0).unwrap();
-    assert!(world::check_show(&reg, 2, t0, &w.show(2, 0)).is_ok());
+    let key = |t: u32| {
+        let t = pqtr_sched::Ticket { index: t, ..t0 };
+        reg.epochs[2].publish_ticket(t).unwrap()
+    };
+    assert!(world::check_show(&key(0), &w.show(2, 0)).is_ok());
     // Another member's key, another ticket's key, a damaged seed.
-    assert_eq!(world::check_show(&reg, 2, t0, &w.show(1, 0)).err(), Some(world::Fault::Member));
-    assert_eq!(world::check_show(&reg, 2, t0, &w.show(2, 1)).err(), Some(world::Fault::Member));
+    assert_eq!(world::check_show(&key(0), &w.show(1, 0)).err(), Some(world::Fault::Member));
+    assert_eq!(world::check_show(&key(0), &w.show(2, 1)).err(), Some(world::Fault::Member));
     let mut bad = w.show(2, 0);
     bad.seed[0] ^= 1;
-    assert_eq!(world::check_show(&reg, 2, t0, &bad).err(), Some(world::Fault::Member));
+    assert_eq!(world::check_show(&key(0), &bad).err(), Some(world::Fault::Member));
 }
 
 /// The challenges are a function of the opened coins: other coins, other
@@ -975,7 +990,106 @@ fn faulty_preprocessing_names_its_author_and_the_batch_clears() {
             let mut ideal = Engine::new(c, 3);
             ideal.pads = e.pads.clone();
             check(&ideal, &b, &r, None);
-            assert!(r.posts.iter().all(|p| p.sent[who].is_none()));
+            assert!(e.view.posts.iter().all(|p| p.sent[who].is_none()));
         }
     }
+}
+
+/// Wider search steps find the same price in three rounds per step, and the
+/// signs they open are a function of the price: exactly for every draw of
+/// the search at GF(7), and for the whole view on every same-price pair of
+/// two-dot books.
+#[test]
+fn wide_search_matches_and_opens_only_the_price() {
+    for (levels, fan, rounds) in [(16, 4, 7), (16, 3, 10), (8, 2, 10), (4, 8, 7)] {
+        for mode in [Bit, Value] {
+            for i in 0..6 {
+                let c = Config { fan, ..cfg(8191, 1, levels, 0, mode) };
+                let b = random(c, 6, i);
+                let mut e = Engine::new(c, i);
+                checked(&mut e, &b);
+                let last = e.view.posts.iter().map(|p| p.round).max().unwrap();
+                assert_eq!(last, rounds + if mode == Bit { 4 } else { 0 });
+            }
+        }
+    }
+    let c = Config { fan: 2, ..toy(4, 0) };
+    let mut groups: BTreeMap<usize, Dist> = BTreeMap::new();
+    for b in books(4, 2, 0) {
+        let p = reference(&b).0;
+        let live: Vec<_> = b
+            .iter()
+            .enumerate()
+            .map(|(i, o)| proof::Dealt::plain(i, o.w.iter().map(|&v| vec![v]).collect(), vec![o.supply]))
+            .collect();
+        let d = distribution(c, 3, |e| {
+            e.width = 7;
+            assert_eq!(e.search(&live, 2).unwrap(), p)
+        });
+        assert_eq!(&d, groups.entry(p).or_insert_with(|| d.clone()));
+    }
+    assert_eq!(groups.len(), 4);
+    let c = Config { fan: 2, ..cfg(31, 1, 4, 0, Value) };
+    let groups = classes(2, 0);
+    for (p, g) in &groups {
+        for b in g {
+            pair_in(c, &g[0], b, 1, 4, "").unwrap();
+        }
+        for (q, h) in &groups {
+            if q != p {
+                assert_eq!(pair_in(c, &g[0], &h[0], 1, 4, ""), Err(Error::Forcing));
+            }
+        }
+    }
+}
+
+/// The scenario of `late_posts.py`: an order on two polynomials (limit 1 or
+/// limit 3), and the honest validator that would expose it posts late.
+#[test]
+fn late_honest_post_does_not_admit_a_two_faced_order() {
+    let c = cfg(8191, 1, 4, 0, Value);
+    let mut o = dot(1, false);
+    o.split = vec![2];
+    let run = |blocks: u64, turn: bool| {
+        let mut e = Engine::new(c, 3);
+        e.fixture.late = vec![(2, 2, blocks)];
+        if turn {
+            e.fixture.turn = vec![(0, 3)];
+        }
+        let r = e.run(&vec![o.clone()]);
+        let waited = e.net.as_ref().unwrap().traffic.waited;
+        (r, waited, e.absent)
+    };
+    // Within the bound: the round waits for it, and the order is refused.
+    for blocks in 0..=3 {
+        for turn in [false, true] {
+            let (r, waited, absent) = run(blocks, turn);
+            let r = r.unwrap();
+            assert_eq!(r.rejected, vec![(0, Error::Inconsistent)]);
+            assert_eq!(r.exposed, vec![(0, 3)]);
+            assert!(r.faulty.is_empty() && absent.is_empty());
+            assert_eq!(waited, blocks);
+        }
+    }
+    // Past the bound synchrony has failed and the order is accepted, but
+    // the late validator is out: the order opens at limit 1 or not at all.
+    let (r, waited, absent) = run(4, false);
+    let r = r.unwrap();
+    assert!(r.rejected.is_empty());
+    assert_eq!((r.price, waited, absent), (1, 3, vec![2]));
+    assert_eq!(run(4, true).0.unwrap_err(), Error::Undecodable);
+}
+
+/// Late honest posts in other rounds change nothing: those rounds go on as
+/// soon as they decode, and nobody is excluded or blamed.
+#[test]
+fn late_posts_elsewhere_change_nothing() {
+    let c = cfg(8191, 1, 4, 0, Bit);
+    let b = random(c, 4, 6);
+    let mut e = Engine::new(c, 6);
+    e.fixture.late = (1..20).map(|r| (r % 3, r, 2)).collect();
+    let r = e.run(&b).unwrap();
+    check(&e, &b, &r, None);
+    assert!(e.absent.is_empty() && r.faulty.is_empty() && r.exposed.is_empty());
+    assert_eq!(e.net.as_ref().unwrap().traffic.waited, 2);
 }

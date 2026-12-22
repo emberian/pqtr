@@ -46,7 +46,15 @@ impl Engine {
         } else {
             self.validity(2, dealt, &dom)?
         };
-        // Shows are settled: every validator erases the lane's keys.
+        let mut live = live;
+        for d in &mut live {
+            for &(_, j) in self.fixture.turn.iter().filter(|t| t.0 == d.i) {
+                d.w[1][j] = self.k.add(d.w[1][j], 1);
+                d.w[3][j] = self.k.sub(d.w[3][j], 1);
+            }
+        }
+        // Every show of the batch is settled, and a show needs the ticket
+        // key: only now does every validator erase the lane's keys.
         if let Some(net) = &mut self.net {
             net.world.erase()
         }
@@ -161,6 +169,20 @@ impl Engine {
         let total = items.len();
         let opened = self.open_round(round, items)?;
         let first = self.view.posts.len() - total;
+        // A validator with a validity post missing at the close takes no
+        // further part in the batch. Every honest validator that does was
+        // checked, so an accepted order has one polynomial that 2f + 1 of
+        // the remaining posts can back: another agrees with it at no more
+        // than f honest points. Were an honest post later than delta, the
+        // batch could stall, but nobody could choose what the order says.
+        for j in 0..self.n {
+            let gone = self.view.posts[first..]
+                .iter()
+                .any(|p| p.sent[j].is_none() && !self.mute.contains(&(p.index, j)));
+            if gone && !self.absent.contains(&j) {
+                self.absent.push(j)
+            }
+        }
         let mut live = vec![];
         for (d, (base, lens, c)) in ds.into_iter().zip(spans) {
             match self.judge(&d, &opened, first, base, &lens, &c) {
@@ -224,9 +246,10 @@ impl Engine {
         let net = self.net.as_ref().expect("a show needs the transport");
         let s = net.sealed[d.i].as_ref().unwrap();
         let ticket = Ticket::new(net.reg.tag, net.reg.bits, s.ticket).unwrap();
+        let published = net.reg.epochs[j].publish_ticket(ticket).unwrap();
         let opening = net.world.show(j, s.ticket);
         self.stats.exposed.push((d.i, member(j)));
-        let pair = match world::check_show(&net.reg, j, ticket, &opening) {
+        let pair = match world::check_show(&published, &opening) {
             Ok(p) => p,
             Err(f) => return Some(f),
         };
@@ -251,24 +274,36 @@ impl Engine {
         }
         ex
     }
+    /// Three rounds per step: open one sign at the end of every block but
+    /// the last. The signs of a step are ones up to the price's block and
+    /// zeros after it, so all of them are a function of the price.
     pub(crate) fn search(&mut self, live: &[Dealt], bound: u32) -> Result<usize> {
-        let (mut lo, mut hi) = (0, self.cfg.levels - 1);
-        for i in 0..self.cfg.levels.ilog2() as usize {
+        let mut lo = 0;
+        let mut size = self.cfg.levels;
+        let mut tested = 0;
+        for (i, s) in self.cfg.steps().into_iter().enumerate() {
             let round = 3 + 3 * i;
-            let mid = (lo + hi) / 2;
-            let x = self.excess(live, mid);
-            let bit = if self.fixture.leak {
-                let v = self.open_one(round, "excess", i, &x)?;
-                (v > 0 && v <= self.k.p / 2) as u32
+            size >>= s;
+            let xs: Vec<(usize, Row)> = (1..1usize << s)
+                .map(|b| (tested + b - 1, self.excess(live, lo + b * size - 1)))
+                .collect();
+            tested += xs.len();
+            let signs: Row = if self.fixture.leak {
+                let items = xs.into_iter().map(|(q, x)| open("excess", q, x)).collect();
+                let half = self.k.p / 2;
+                let values = self.open_all(round, items)?;
+                values.into_iter().map(|v| u32::from(v > 0 && v <= half)).collect()
             } else {
-                let b = self.gt(round, i, &x, bound)?;
-                self.open_one(round + 2, "sign", i, &b)?
+                let index: Vec<usize> = xs.iter().map(|x| x.0).collect();
+                let bits = self.gts(round, xs, bound)?;
+                let items = index.into_iter().zip(bits).map(|(q, b)| open("sign", q, b)).collect();
+                self.open_all(round + 2, items)?
             };
-            match bit {
-                0 => hi = mid,
-                1 => lo = mid + 1,
-                _ => return Err(Error::Sign),
+            let above = signs.iter().take_while(|&&b| b == 1).count();
+            if signs[above..].iter().any(|&b| b != 0) {
+                return Err(Error::Sign);
             }
+            lo += above * size;
         }
         Ok(lo)
     }
@@ -285,7 +320,7 @@ impl Engine {
     fn allocate(&mut self, live: Vec<Dealt>, bound: u32, p: usize) -> Result<()> {
         let k = self.k;
         let bit = self.cfg.mode == Mode::Bit;
-        let round = 3 + 3 * self.cfg.levels.ilog2() as usize;
+        let round = 3 + 3 * self.cfg.steps().len();
         let mut turn = self.sub(&self.constant(0), &self.excess(&live, p));
         let mut turns = vec![];
         let mut stricts = vec![];

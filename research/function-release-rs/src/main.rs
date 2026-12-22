@@ -20,10 +20,13 @@ fn main() {
         },
     );
     let tickets = (orders_n.max(2) - 1).ilog2() as u8 + 1;
-    for (c, (bits, mode, p, d)) in [
-        (0, Mode::Value, 8191, 3),
-        (0, Mode::Bit, 8191, 3),
-        (8, Mode::Value, 524287, 2),
+    for (c, (bits, mode, p, d, fan)) in [
+        (0, Mode::Value, 8191, 3, 1),
+        (0, Mode::Value, 8191, 3, 4),
+        (0, Mode::Bit, 8191, 3, 1),
+        (0, Mode::Bit, 8191, 3, 4),
+        (8, Mode::Value, 524287, 2, 1),
+        (8, Mode::Value, 524287, 2, 4),
     ]
     .into_iter()
     .enumerate()
@@ -39,6 +42,8 @@ fn main() {
             bits,
             mode,
             tickets,
+            fan,
+            delta: 1,
         };
         let orders: Vec<_> = (0..orders_n)
             .map(|i| {
@@ -87,7 +92,7 @@ fn main() {
         let offline_values = ((t.private + t.broadcasts) * width).div_ceil(8);
         let offline_roots = t.rounds * (44 + SIG);
         println!(
-            "{mode:?} b={bits} n={} B={} p*={} rounds={} cmp={} mul={}",
+            "{mode:?} b={bits} fan={fan} n={} B={} p*={} rounds={} cmp={} mul={}",
             3 * f + 1,
             orders_n,
             out.price,

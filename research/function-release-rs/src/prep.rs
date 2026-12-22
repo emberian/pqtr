@@ -33,11 +33,14 @@
 //! claims a deal is missing while the dealer committed it puts the pair on
 //! the relay list: in later attempts their deals go over the board. Either
 //! the dealer or the recipient of such a pair is corrupt, so the relayed
-//! shares are already the adversary's.
+//! shares are already the adversary's. An honest party is in at most f such
+//! pairs, so a party in more than f is excluded.
 //!
 //! The challenge has commit-reveal bias: a coalition that withholds reveals
-//! forces another attempt and is excluded for it, so it chooses among at
-//! most f + 1 challenges. Every audit bound is multiplied by f + 1.
+//! forces another attempt and is excluded for it. A false complaint, made
+//! after the challenge is known, also forces one and uses up one of the
+//! complainer's f pairs. So a coalition of f sees at most (f + 1)^2
+//! challenges, and every audit bound is multiplied by that.
 use crate::{
     draw::Draw,
     field::*,
@@ -94,9 +97,12 @@ pub enum Deviation {
     Reveal,
     /// No coin reveal.
     Withhold,
+    /// A reveal of another coin than the committed one.
+    Recoin,
     /// No post in the first product round.
     Silent,
-    /// A deal committed but not delivered to one party.
+    /// A deal committed but not delivered to one party, another one in
+    /// every attempt.
     Hide,
     /// A received deal claimed missing.
     Complain,
@@ -104,6 +110,8 @@ pub enum Deviation {
     Forge,
     /// Another seed presented in the dispute.
     Lie,
+    /// No received deal presented in the dispute.
+    Conceal,
 }
 
 /// Corrupt parties and what each does. A party not listed is honest.
@@ -127,6 +135,8 @@ pub enum Failure {
     Missing(u32),
     /// A failed audit or word in this round, settled by replay.
     Dispute(u32),
+    /// Too many rejected candidates or zero squares: chance, nobody's fault.
+    Short,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,10 +164,11 @@ impl Params {
         assert_eq!(k.p, (1 << bits) - 1);
         let split = bits.div_ceil(2);
         let entries = (1 << split) + (1 << (bits - split));
-        // Two spare tables for small batches where a reject has
-        // probability <= 1/8192. Shortages fail closed before release.
+        // Two spare tables for up to 64 comparisons where a reject has
+        // probability <= 1/8191: three rejects in 66 have probability below
+        // 10^-7. A shortage costs a fresh attempt before any order exists.
         let candidates =
-            self.comparisons + if self.comparisons <= 8 && bits >= 13 { 2 } else { 8 };
+            self.comparisons + if self.comparisons <= 64 && bits >= 13 { 2 } else { 8 };
         let draws = bits * candidates + 32;
         let count = 3 * self.triples + 2 * draws + candidates * (entries - 3) + self.coins;
         Shape {
@@ -352,10 +363,10 @@ impl Live<'_, '_> {
             }
             let items = vec![Item::post(0, label, me, body)];
             let committed = net::commit(c.pki, &c.session, round, me, items);
-            self.board.post(committed.root.clone());
+            self.board.post(c.pki, &c.session, committed.root.clone());
             if self
                 .board
-                .readable_all(c.pki, &c.session, round, me, &committed.items, bound)
+                .readable_all(&c.session, round, me, &committed.items, bound)
             {
                 read.push(Some(committed.items[0].body.clone()));
             } else {
@@ -749,7 +760,9 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
     let mut active: Vec<Pid> = (0..n).collect();
     let mut relay = BTreeSet::new();
     let mut attempts = vec![];
-    for attempt in 0..=p.f + 1 {
+    // Every failed attempt excludes a party or adds a pair to the relay list
+    // (or was short by chance), so this ends.
+    for attempt in 0u64.. {
         if active.len() < 2 * p.f + 1 {
             return None;
         }
@@ -757,7 +770,7 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
         let session = sha3_256(&[
             b"pqtr/frel/v1/prep-session",
             tag,
-            &(attempt as u64).to_le_bytes(),
+            &attempt.to_le_bytes(),
             &active.iter().flat_map(|&q| (q as u32).to_le_bytes()).collect::<Vec<_>>(),
         ]);
         let c = Ctx {
@@ -767,9 +780,7 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
             high: Code::on(p.k, &xs, 2 * p.f),
             seeds: active
                 .iter()
-                .map(|&q| {
-                    Draw::new(seed, b"prep-party", q * 1000 + attempt).bytes32()
-                })
+                .map(|&q| Draw::new(seed, &session, q).bytes32())
                 .collect(),
             active: active.clone(),
             session,
@@ -777,6 +788,21 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
             relay: &relay,
         };
         let (result, blamed, pairs) = c.attempt(adv);
+        let result = result.and_then(|s| {
+            if s.tables.len() < p.comparisons { Err(Failure::Short) } else { Ok(s) }
+        });
+        let known = pairs.is_subset(&relay);
+        let mut blamed = blamed;
+        if result.is_err() {
+            relay.extend(pairs.iter().copied());
+            // Every pair holds a corrupt party, so an honest party is in at
+            // most f pairs: more than f convict.
+            for &q in &active {
+                if relay.iter().filter(|(a, b)| *a == q || *b == q).count() > p.f {
+                    blamed.insert(q);
+                }
+            }
+        }
         attempts.push(Attempt {
             active: active.clone(),
             failure: result.as_ref().err().cloned(),
@@ -785,9 +811,6 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
         });
         match result {
             Ok(mut stock) => {
-                if stock.tables.len() < p.comparisons {
-                    return None;
-                }
                 stock.tables.truncate(p.comparisons);
                 let expand = |r: Row| -> Row {
                     let mut out = vec![0; n];
@@ -814,12 +837,13 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
                 stock.attempts = attempts;
                 return Some(stock);
             }
-            Err(_) => {
-                if blamed.is_empty() && pairs.is_empty() {
+            Err(why) => {
+                // Eight shortages in a row are a defect, not chance.
+                let short = attempts.iter().rev().take_while(|a| a.failure == Some(Failure::Short)).count();
+                if short >= 8 || (why != Failure::Short && blamed.is_empty() && known) {
                     return None;
                 }
                 active.retain(|q| !blamed.contains(q));
-                relay.extend(pairs);
             }
         }
     }
@@ -848,7 +872,7 @@ impl Ctx<'_> {
             let (lo, hi, items) = dealing(self, di, &self.seeds[di], adv, false);
             recv[di][di] = Some(lo.iter().zip(&hi).flat_map(|(l, h)| [l[di], h[di]]).collect());
             let committed = net::commit(self.pki, &self.session, DEAL, me, items);
-            live.board.post(committed.root.clone());
+            live.board.post(self.pki, &self.session, committed.root.clone());
             if di == 0 {
                 live.traffic.private = committed.items[..na - 1].iter().map(|i| i.body.len()).sum();
                 live.traffic.path_bytes = (na - 1) * net::path_bytes(na);
@@ -863,7 +887,11 @@ impl Ctx<'_> {
                         let ri = self.active.iter().position(|&x| x == to).unwrap();
                         // A relayed pair's deal is on the board; it cannot be hidden.
                         let relayed = self.relay.contains(&(me.min(to), me.max(to)));
-                        if !relayed && adv.does(me, Deviation::Hide) && Some(ri) == victim {
+                        let hidden = (0..na).find(|&i| {
+                            let q = self.active[i];
+                            !adv.corrupt(q) && !self.relay.contains(&(me.min(q), me.max(q)))
+                        });
+                        if !relayed && adv.does(me, Deviation::Hide) && Some(ri) == hidden {
                             continue;
                         }
                         deliveries[ri].push(m)
@@ -890,7 +918,7 @@ impl Ctx<'_> {
                 };
                 let me = self.active[ri];
                 let wanted = m.round == DEAL && m.item.label == "deal" && m.item.to == Some(me) && m.item.index == m.from as u32;
-                if di != ri && wanted && recv[di][ri].is_none() && live.board.readable(self.pki, &self.session, m, k.p) {
+                if di != ri && wanted && recv[di][ri].is_none() && live.board.readable(&self.session, m, k.p) {
                     recv[di][ri] = Some(m.item.body.clone())
                 }
             }
@@ -903,7 +931,10 @@ impl Ctx<'_> {
         }
         // Reveal.
         let reveals: Vec<Option<Row>> = (0..na)
-            .map(|di| (!adv.does(self.active[di], Deviation::Withhold)).then(|| words(&coin(&self.seeds[di]))))
+            .map(|di| (!adv.does(self.active[di], Deviation::Withhold)).then(|| {
+                let c = coin(&self.seeds[di]);
+                words(&if adv.does(self.active[di], Deviation::Recoin) { coin(&c) } else { c })
+            }))
             .collect();
         let read = match live.post_all(REVEAL, "reveal", 1 << 16, reveals) {
             Ok(r) => r,
@@ -914,7 +945,7 @@ impl Ctx<'_> {
         for di in 0..na {
             let ok = commits[di]
                 .as_ref()
-                .is_some_and(|m| live.board.readable(self.pki, &self.session, m, 1 << 16));
+                .is_some_and(|m| live.board.readable(&self.session, m, 1 << 16));
             let committed = commits[di].as_ref().map(|m| m.item.body.clone());
             let reveal: Option<[u8; 32]> = (read[di].len() == 16).then(|| {
                 let mut out = [0u8; 32];
@@ -1001,7 +1032,7 @@ impl Ctx<'_> {
                     .iter()
                     .filter(|m| {
                         let di = self.active.iter().position(|&x| x == m.from);
-                        di.is_some_and(|di| used.recv[di][ri].as_ref() == Some(&m.item.body))
+                        !adv.does(self.active[ri], Deviation::Conceal) && di.is_some_and(|di| used.recv[di][ri].as_ref() == Some(&m.item.body))
                     })
                     .cloned()
                     .collect()
@@ -1013,7 +1044,7 @@ impl Ctx<'_> {
             let (lo, hi, items) = dealing(self, di, &seeds[di], adv, true);
             let me = self.active[di];
             let root = net::commit(self.pki, &self.session, DEAL, me, items).root;
-            if live.board.signed(self.pki, &self.session, DEAL, me) != Some((root.root, root.count)) {
+            if live.board.signed(DEAL, me) != Some((root.root, root.count)) {
                 blamed.insert(me);
             }
             replayed.push((lo, hi));
@@ -1039,7 +1070,7 @@ impl Ctx<'_> {
                         && m.item.to == Some(self.active[ri])
                         && m.item.label == "deal"
                         && m.item.index == m.from as u32
-                        && live.board.readable(self.pki, &self.session, m, k.p)
+                        && live.board.readable(&self.session, m, k.p)
                 });
                 // The flag r posted for d in the audit, if the audit was posted.
                 let w = 1 + 2 * self.s.checks;
@@ -1139,6 +1170,7 @@ mod tests {
             (6, Product),
             (1, Reveal),
             (3, Withhold),
+            (3, Recoin),
             (4, Silent),
         ] {
             let adv = Adversary { acts: vec![(who, dev)] };
@@ -1258,6 +1290,11 @@ mod tests {
         let adv = Adversary { acts: vec![(1, Deal), (1, Lie)] };
         let s = prepare(params(2, 3, 4), &pki, b"t", 6, &adv).unwrap();
         assert_eq!(s.attempts[0].blamed, vec![1]);
+        // Presenting no inbox after using it blames the party, not a pair.
+        let adv = Adversary { acts: vec![(2, Product), (2, Conceal)] };
+        let s = prepare(params(2, 3, 4), &pki, b"t", 6, &adv).unwrap();
+        assert_eq!(s.attempts[0].blamed, vec![2]);
+        assert!(s.attempts[0].relayed.is_empty());
         // A forged deal in an honest dealer's name is unreadable: nothing
         // fails and nobody is blamed.
         let adv = Adversary { acts: vec![(6, Forge)] };
@@ -1268,17 +1305,16 @@ mod tests {
         // the attempt complete.
         // A complaint about a relayed deal contradicts the board: the next
         // dispute blames the complainer.
-        for (dev, attempts) in [(Hide, 2), (Complain, 3)] {
+        // Hiding from another party each time ends at f + 1 pairs.
+        for (dev, attempts) in [(Hide, 4), (Complain, 3)] {
             let adv = Adversary { acts: vec![(2, dev)] };
             let s = prepare(params(2, 3, 4), &pki, b"t", 7, &adv).unwrap();
             assert_eq!(s.attempts.len(), attempts, "{dev:?}");
             assert!(s.attempts[0].blamed.is_empty());
             assert_eq!(s.attempts[0].relayed.len(), 1);
             assert!(s.attempts[0].relayed[0].0 == 2 || s.attempts[0].relayed[0].1 == 2);
-            if dev == Complain {
-                assert_eq!(s.attempts[1].blamed, vec![2]);
-                assert_eq!(s.absent, vec![2]);
-            }
+            assert_eq!(s.attempts[attempts - 2].blamed, vec![2]);
+            assert_eq!(s.absent, vec![2]);
             check(&s, 2);
         }
         // Two corrupt parties deviating at once are both excluded.

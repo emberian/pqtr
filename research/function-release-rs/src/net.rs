@@ -2,7 +2,8 @@
 //! `commit_round`, `readable`). In every round each party builds one Merkle
 //! tree over everything it sends in that round, posts and private messages
 //! alike, and signs (session, round, sender, leaf count, root) once with
-//! ML-DSA-65. The board keeps the first root per sender and round. A message
+//! ML-DSA-65. The board keeps the first validly signed root per sender and
+//! round, so nobody can occupy another party's place on it. A message
 //! travels with its path. A reader acts on it only if it is readable: every
 //! value canonical, and its leaf opens under the root its sender signed for
 //! that round. A forged message is unreadable and blames nobody; a sender
@@ -190,25 +191,28 @@ pub fn commit(pki: &Pki, session: &Hash, round: u32, from: Pid, items: Vec<Item>
     }
 }
 
-/// The public board: for each (round, sender) the first root posted.
+/// The public board of one session: for each (round, sender) the first root
+/// posted with that sender's valid signature. Anything else is ignored.
 #[derive(Default)]
 pub struct Board {
     roots: HashMap<(u32, Pid), Root>,
 }
 
 impl Board {
-    pub fn post(&mut self, r: Root) {
-        self.roots.entry((r.round, r.from)).or_insert(r);
+    pub fn post(&mut self, pki: &Pki, session: &Hash, r: Root) {
+        if pki.verify(session, &r) {
+            self.roots.entry((r.round, r.from)).or_insert(r);
+        }
     }
-    /// The root `from` signed for `round`, if its first root verifies.
-    pub fn signed(&self, pki: &Pki, session: &Hash, round: u32, from: Pid) -> Option<(Hash, u32)> {
+    /// The root `from` signed for `round`.
+    pub fn signed(&self, round: u32, from: Pid) -> Option<(Hash, u32)> {
         let r = self.roots.get(&(round, from))?;
-        pki.verify(session, r).then_some((r.root, r.count))
+        Some((r.root, r.count))
     }
-    pub fn readable(&self, pki: &Pki, session: &Hash, m: &Message, p: u32) -> bool {
+    pub fn readable(&self, session: &Hash, m: &Message, p: u32) -> bool {
         m.item.body.iter().all(|&x| x < p)
             && self
-                .signed(pki, session, m.round, m.from)
+                .signed(m.round, m.from)
                 .is_some_and(|(root, count)| {
                     m.path
                         .verify(&root, count, m.item.leaf(session, m.round, m.from))
@@ -218,14 +222,13 @@ impl Board {
     /// rebuild its signed root, i.e. when every path would open.
     pub fn readable_all(
         &self,
-        pki: &Pki,
         session: &Hash,
         round: u32,
         from: Pid,
         items: &[Item],
         p: u32,
     ) -> bool {
-        let Some((root, count)) = self.signed(pki, session, round, from) else {
+        let Some((root, count)) = self.signed(round, from) else {
             return false;
         };
         if count as usize != items.len() || items.iter().any(|i| i.body.iter().any(|&x| x >= p)) {
@@ -261,41 +264,48 @@ mod tests {
         let s = [9; 32];
         let mut board = Board::default();
         let honest = round(&pki, &s, 0, &[5, 6, 7]);
-        board.post(honest.root.clone());
+        // Someone else's root in 0's name arrives first: it is ignored.
+        let mut early = round(&pki, &s, 2, &[5, 9, 7]).root;
+        early.from = 0;
+        board.post(&pki, &s, early);
+        board.post(&pki, &s, honest.root.clone());
         let m = honest.message(1);
-        assert!(board.readable(&pki, &s, &m, P));
-        assert!(board.readable_all(&pki, &s, 1, 0, &honest.items, P));
+        assert!(board.readable(&s, &m, P));
+        assert!(board.readable_all(&s, 1, 0, &honest.items, P));
         let mut tampered = honest.items.clone();
         tampered[2].body[0] = 9;
-        assert!(!board.readable_all(&pki, &s, 1, 0, &tampered, P));
-        assert!(!board.readable_all(&pki, &s, 1, 0, &honest.items[..2], P));
+        assert!(!board.readable_all(&s, 1, 0, &tampered, P));
+        assert!(!board.readable_all(&s, 1, 0, &honest.items[..2], P));
         // Changed value under the honest path.
         let mut bad = m.clone();
         bad.item.body[0] = 9;
-        assert!(!board.readable(&pki, &s, &bad, P));
+        assert!(!board.readable(&s, &bad, P));
         // A forger's own tree, signed with its own key, claiming party 0.
         let forged = round(&pki, &s, 2, &[5, 9, 7]);
         let mut f = forged.message(1);
         f.from = 0;
-        assert!(!board.readable(&pki, &s, &f, P));
+        assert!(!board.readable(&s, &f, P));
         // The forger posts a root in 0's name: the board keeps 0's.
         let mut root = forged.root.clone();
         root.from = 0;
-        board.post(root);
-        assert!(!board.readable(&pki, &s, &f, P));
+        board.post(&pki, &s, root);
+        assert!(!board.readable(&s, &f, P));
+        // A second root signed by 0 itself does not replace its first.
+        board.post(&pki, &s, round(&pki, &s, 0, &[1, 1, 1]).root);
+        assert!(board.readable(&s, &m, P));
         // Another round, another slot, another session.
         let mut r = m.clone();
         r.round = 2;
-        assert!(!board.readable(&pki, &s, &r, P));
+        assert!(!board.readable(&s, &r, P));
         let mut r = m.clone();
         r.item.slot = 0;
-        assert!(!board.readable(&pki, &s, &r, P));
-        assert!(!board.readable(&pki, &[8; 32], &m, P));
+        assert!(!board.readable(&s, &r, P));
+        assert!(!board.readable(&[8; 32], &m, P));
         // Non-canonical values are unreadable even when committed.
         let wide = round(&pki, &s, 1, &[P]);
-        board.post(wide.root.clone());
-        assert!(!board.readable(&pki, &s, &wide.message(0), P));
-        assert!(!board.readable_all(&pki, &s, 1, 1, &wide.items, P));
+        board.post(&pki, &s, wide.root.clone());
+        assert!(!board.readable(&s, &wide.message(0), P));
+        assert!(!board.readable_all(&s, 1, 1, &wide.items, P));
     }
 
     #[test]
@@ -311,9 +321,9 @@ mod tests {
                 1 => root.sig = pki.sign(&s, 2, 0, root.count, &root.root),
                 _ => root.sig = pki.sign(&s, 1, 1, root.count, &root.root),
             }
-            board.post(root);
-            assert!(!board.readable(&pki, &s, &c.message(0), P));
-            assert!(!board.readable_all(&pki, &s, 1, 0, &c.items, P));
+            board.post(&pki, &s, root);
+            assert!(!board.readable(&s, &c.message(0), P));
+            assert!(!board.readable_all(&s, 1, 0, &c.items, P));
         }
     }
 }

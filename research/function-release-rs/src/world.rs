@@ -18,8 +18,8 @@ use crate::seal::Roster;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Hash, keccak, sha3_256};
 use pqtr_sched::{
-    Acknowledger, Admission, Cell, Commitment, Decision, Epoch, Error, Funding, Kind, Master,
-    Member, OneTimeKey, Receipt, Reservation, Resolution, Resolver, Tag, Ticket, TicketOpening,
+    Acknowledger, Admission, Cell, Decision, Epoch, Error, Funding, Kind, Master,
+    Member, OneTimeKey, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Tag, Ticket, TicketOpening,
     TicketRelease,
 };
 use std::collections::{BTreeSet, HashMap};
@@ -71,9 +71,6 @@ impl Registry {
         });
         cache.lock().unwrap().insert(key, r.clone());
         r
-    }
-    pub fn commitment(&self, j: usize) -> Commitment {
-        self.epochs[j].commitment()
     }
 }
 
@@ -279,22 +276,15 @@ impl World {
     }
 }
 
-/// The public check of a show: the opening is j's, for this ticket, verifies
-/// against j's record, and its seed generates the key the owner sealed to.
-/// Any failure is j's fault. Returns the key pair to decapsulate with.
+/// The public check of a show against the validator's published key for the
+/// ticket, which the owner checked against the validator's record and sealed
+/// to (`Roster::new`). The shown seed must generate that key; this binds
+/// member and ticket, and no path is needed. Otherwise the validator is at
+/// fault. Returns the key pair to decapsulate with.
 pub fn check_show(
-    reg: &Registry,
-    j: usize,
-    ticket: Ticket,
+    published: &PublishedTicketKey,
     opening: &TicketOpening,
 ) -> Result<kem::MlKem768KeyPair, Fault> {
-    if opening.member != member(j) || opening.ticket != ticket {
-        return Err(Fault::Member);
-    }
-    opening
-        .verify(&reg.commitment(j), ticket.tag)
-        .map_err(|_| Fault::Member)?;
-    let published = reg.epochs[j].publish_ticket(ticket).map_err(|_| Fault::Member)?;
     let pair = kem::generate_key_pair(opening.seed);
     if pair.pk() != &published.key {
         return Err(Fault::Member);

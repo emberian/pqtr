@@ -146,6 +146,8 @@ pub struct Online {
     /// acknowledgments for reservations.
     pub signatures: usize,
     pub acknowledgments: usize,
+    /// Blocks spent waiting for posts, over all rounds.
+    pub waited: u64,
     /// Bytes of all sealed orders and of all cells on chain.
     pub order_bytes: usize,
     pub cell_bytes: usize,
@@ -162,6 +164,13 @@ pub struct Config {
     pub mode: Mode,
     /// Ticket space of the lane: at most 2^tickets orders.
     pub tickets: u8,
+    /// Each search step splits the remaining levels 2^fan ways: 1 is
+    /// bisection. More comparisons, fewer rounds and signatures.
+    pub fan: u32,
+    /// Synchrony bound: every honest post of a round is on the board within
+    /// this many blocks. The validity round waits this long for anybody
+    /// missing; the other rounds go on as soon as they decode.
+    pub delta: u64,
 }
 
 /// Field elements of the opened beacon: at least 128 bits.
@@ -178,6 +187,7 @@ impl Config {
             || self.f > (p - 2) / 3
             || !self.levels.is_power_of_two()
             || self.levels < 2
+            || !(1..=8).contains(&self.fan)
             || self.levels >= p
             || self.bits >= 20
             || (self.bits > 0 && self.mode == Mode::Bit)
@@ -185,8 +195,19 @@ impl Config {
             || orders > 1 << self.tickets
             || orders.max(1) > (p / 2) / ((1usize << self.bits) - 1).max(1))
     }
+    /// log2 of the ways of each search step; the last takes the remainder.
+    fn steps(&self) -> Vec<u32> {
+        let mut left = self.levels.ilog2();
+        let mut out = vec![];
+        while left > 0 {
+            out.push(left.min(self.fan));
+            left -= left.min(self.fan);
+        }
+        out
+    }
     fn comparisons(&self, b: usize) -> usize {
-        self.levels.ilog2() as usize + if self.mode == Mode::Bit { b } else { 0 }
+        let search: usize = self.steps().iter().map(|s| (1 << s) - 1).sum();
+        search + if self.mode == Mode::Bit { b } else { 0 }
     }
     fn triples(&self, b: usize) -> usize {
         let c = self.comparisons(b);
@@ -270,6 +291,11 @@ struct Fixture {
     garble: Vec<(usize, usize)>,
     /// Corrupt validators that complain about order 0's wrap.
     complain: Vec<usize>,
+    /// (validator, round, blocks): a post that arrives late.
+    late: Vec<(usize, usize, u64)>,
+    /// (order, validator): after validity this corrupt validator backs the
+    /// other polynomial of a `split` order.
+    turn: Vec<(usize, usize)>,
     /// Corrupt wrong posters show their ticket key anyway.
     show: bool,
 }
@@ -491,7 +517,7 @@ impl Engine {
                     .collect()
             })
             .collect();
-        let got = match &mut self.net {
+        let mut got = match &mut self.net {
             None => sent,
             Some(net) => {
                 let (got, conflicts) = Self::transport(net, &self.fixture, &self.corrupt, k.p, round, &items, &sent);
@@ -501,6 +527,7 @@ impl Engine {
                 got
             }
         };
+        self.close(round, &items, &mut got);
         let mut out = Vec::with_capacity(items.len());
         for (it, posts) in items.iter().zip(got) {
             let decoded = self.code.decode(&posts);
@@ -525,6 +552,47 @@ impl Engine {
             out.push(decoded);
         }
         Ok(out)
+    }
+
+    /// Close a round: drop the posts that are not on the board by then.
+    ///
+    /// Decoding from 2f + 1 agreeing posts is safe as soon as it succeeds
+    /// when the dealing is known to be consistent. The validity round is
+    /// what establishes that, and an honest post still missing there may be
+    /// the one that is off the polynomial. So it closes only when every
+    /// validator's posts are in or delta blocks have passed.
+    fn close(&mut self, round: usize, items: &[Open], got: &mut [Vec<Option<u32>>]) {
+        let late = |j: usize| {
+            let l = self.fixture.late.iter().find(|l| l.0 == j && l.1 == round);
+            l.map_or(0, |l| l.2)
+        };
+        let arrival: Vec<u64> = (0..self.n).map(late).collect();
+        let at = |posts: &[Option<u32>], t: u64| -> Vec<Option<u32>> {
+            posts.iter().zip(&arrival).map(|(&v, &a)| v.filter(|_| a <= t)).collect()
+        };
+        let done = |t: u64| {
+            items.iter().zip(&*got).all(|(it, posts)| {
+                let seen = at(posts, t);
+                match it.order {
+                    Some(i) => (0..self.n).all(|j| seen[j].is_some() || self.mute.contains(&(i, j))),
+                    None => self.code.decode(&seen).is_some(),
+                }
+            })
+        };
+        let delta = self.cfg.delta;
+        let validity = items.iter().any(|it| it.order.is_some());
+        // With nothing late, only the validity round can have to wait.
+        let t = if !validity && arrival.iter().all(|&a| a == 0) {
+            0
+        } else {
+            (0..delta).find(|&t| done(t)).unwrap_or(delta)
+        };
+        for posts in got.iter_mut() {
+            *posts = at(posts, t)
+        }
+        if let Some(net) = &mut self.net {
+            net.traffic.waited += t
+        }
     }
 
     /// Sign, post and read one round. Returns the readable post of every
@@ -585,8 +653,8 @@ impl Engine {
             if fx.badsig.contains(&j) {
                 root.sig[0] ^= 1;
             }
-            net.board.post(root);
-            if net.board.readable_all(&pki, &net.session, r, j, &c.items, p) {
+            net.board.post(&pki, &net.session, root);
+            if net.board.readable_all(&net.session, r, j, &c.items, p) {
                 for it in &c.items {
                     record(&mut got, it.slot as usize, j, it.body[0]);
                 }
@@ -605,7 +673,7 @@ impl Engine {
                 for q in 0..items.len() {
                     let mut m = c.message(q);
                     m.from = victim;
-                    if net.board.readable(&pki, &net.session, &m, p) {
+                    if net.board.readable(&net.session, &m, p) {
                         record(&mut got, q, victim, m.item.body[0]);
                     }
                 }
@@ -769,6 +837,7 @@ impl Engine {
             })
             .collect())
     }
+    #[cfg(test)]
     fn gt(&mut self, round: usize, i: usize, x: &Row, bound: u32) -> Result<Row> {
         Ok(self.gts(round, vec![(i, x.clone())], bound)?.pop().unwrap())
     }
