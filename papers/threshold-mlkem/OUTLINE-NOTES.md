@@ -1,10 +1,46 @@
 # Paper 2: claims, evidence, pending
 
-Draft v0.1.0 of "Stock ML-KEM Keys Without a Dealer" (`main.tex`, `refs.bib`, `main.pdf`, 18 pages), written
-22 December 2026 and revised the same day after the cold audit of the packed protocol and after paper 1 was rebuilt
-(see "Revision 2"; where that section and an older row disagree, the section is current). This file maps every
-claim in the draft to its evidence and lists what is pending before Zenodo. It is a working note, not part of the
-paper.
+"Stock ML-KEM Keys Without a Dealer". The paper was written again from a blank page on 22 December 2026 and that
+text is the paper: `main.tex`, `appendix.tex`, `figures/`, `refs.bib`, `main.pdf`, with `PLAN.md`, `NOTES.md`,
+`TERMS.md` and `COMPARE.md` beside this file. `NOTES.md` maps the claims of the paper to their evidence. The
+earlier draft is `old/main-2026-12-22.tex`; every section of this file below "Pending before deposit (current)"
+was written about that draft, except the two sections headed "mpc-proof4", which state what the proofs allow and
+which the paper follows. This file is a working note, not part of the paper.
+
+## Pending before deposit (current)
+
+22 December 2026, after the rewrite was promoted. One list; the older lists below ("Pending before deposit" under
+the editorial pass, "Pending before Zenodo") are superseded by it.
+
+1. **Two theories are not committed and are in no archived build record.** `e2e/Release_Packed_Avail.thy` and
+   `mpc_adaptive/Packed_Storage.thy`, with one line each in `ROOT`, are in the working tree of the proofs and not
+   in its last commit; the proof lane built them under the real session names on 22 December. Result 8 and the
+   storage paragraph of Appendix A.8 cite them. Commit them and make the build record again.
+2. **Key generation at n = 2000 was not measured again** after the elements r, the leaf salts and the complaint
+   rounds were added. Table 3 says so; its row is the run of 21 December.
+3. **Corruption between the coin and the check posts.** Theorem A.16 is proved on paper (Appendix A.4). Its
+   Isabelle text exists and is not checked; the staged game that would use it is not built; the proof was not
+   compared line by line with the proximity-gap proofs of the literature.
+4. **The packed protocol has no theorem as a whole.** Open: the packed session as an instance of the theorem for
+   several keys (written, two proof steps failing), the three assumptions of `packed_static` for the squaring
+   step, the dealing from seeds, privacy against a deviating designated validator of the storage step, rows of the
+   wrong degree under the square check, one statement about the view.
+5. **"A run in which everyone follows the protocol passes the checks"** is a hypothesis of
+   `failed_check_names_someone` and is not proved for the programs of the implementation.
+6. **No test binds the dispute and blame model to the code**, and none binds the session models or the packed
+   models (`PQTR/docs/CONFORMANCE.md`).
+7. **Argued only:** the pairwise masks from pair seeds and the dealing from seeds (a pseudorandomness assumption on
+   SHAKE256); the bound for a slot with more zero squares than spare rows is a union bound on paper.
+8. **Reading owed.** The origin of the square-root bit (Damgård, Fitzi, Kiltz, Nielsen, Toft, TCC 2006) is not on
+   disk; the paper cites the 2013 form only. The correction notice to Rotaru et al. is unread; the paper no
+   longer describes the attack on their check. The novelty sentence rests on a title search of the ePrint archive
+   through 2026/3410; the coding literature on decoding with side information was not surveyed.
+9. **Decisions left open by the code lanes** (`PQTR/docs/reports/pqtr-mpc-improve.md` §12.10, §13.9): commitments
+   to stored shares as the alternative to the count rule; validators that stay out of every packed opening; the
+   privacy of a session after a validator was excluded as absent; when a committee's fault record ends.
+10. **Times are single runs on a loaded machine.** Byte counts are exact.
+11. **At the deposit:** the DOI line under the affiliation, the licence of the paper, and the companion papers
+    cited by DOI.
 
 Roots:
 - `PQTR/` = this repository, branch `dev`.
@@ -504,3 +540,120 @@ Closed on 22 Dec by the proof lane `isa-small` (`CR/lanes/L4-crypthol-games/repo
 Closed on 22 Dec by the proof lane `isa-noroacle` (`CR/lanes/L4-crypthol-games/report-isa-noroacle.md`). The paper text is not yet changed.
 - **"No single statement composes these results … with the consensus model" (§8.5) closed for the passive-adaptive result.** `core_tendermint_sealed_while_undecided`, `core_tendermint_sealed_once_decided_otherwise` (session `Release_E2E`, `e2e/Composed_Keygen.thy`): the core session with the `Full_State` view, aborts and erasure, then the Tendermint model with release after decision, at most f corruptions in total. Inherited restrictions are in the report §2.5. The deviation bound (`core_active_secure`) is not composed, and sessions for later keys during release of earlier ones are still not modelled.
 - **"… or with its random-oracle step" is replaced, not closed.** With z = G(r) for a second shared vector r there is no oracle step: `core_tendermint_shared_z_while_undecided` / `_once_decided_otherwise` (`e2e/Composed_Shared_Z.thy`) bound the composed game by M·(IND-CCA of the uniform-z KEM + 2 PRG terms). The core-session locale cannot keep r without publishing something in r's coordinates, so the only instance publishes one unrelated bit per coordinate of r; removing it needs two index types in `core_session` (report §2.4). Built under lane-private session names only; no cold reader.
+
+## mpc-proof4: dispute theorem names (what the text may cite)
+
+22 December 2026, fork `mpc-proof4-disp`. Four theorem names cited in `papers/threshold-mlkem/main.tex` (lines 411, 421, 806) and in `papers/consensus-release/OUTLINE-NOTES.md` (the row "Dispute theorems and the relay defect…") exist in no theory. They are from the dispute model of the rules before complaints and answers (`coupling/Dispute.thy` as committed in dregg-winter-workshop `273000b4d`; `abort_names_corrupt` was never committed, its statement is in `lanes/L4-crypthol-games/report-isa-adaptive-2.md` §3.4). The model was rewritten for the code's rules of `2c69eea` by `mpc-proof-sync` and brought to `13cf42d` by this lane (`coupling/Dispute.thy`, `mpc_active/Abort_Blame.thy`, `mpc_adaptive/Replay_Read.thy`). No old name is kept as an alias: none of the four statements survives unchanged. The names in the right column exist in the model as this lane leaves it (theories in the workshop tree, uncommitted there).
+
+| Cited name | What it stated (old model) | Now | Cite instead |
+|---|---|---|---|
+| `unverified_relay_blames_honest` | An instance: on a relayed link, a party that reads a relay post without checking that it verifies, and follows its program on that inbox, is in `blamed`, because the resolver replays it on verified relays only. | **Does not exist.** The defect it showed was fixed in the code before `f98527c`, and since then the party and the resolver read through one rule (`inbox_map`, `Chain::relay`: only a readable relay posted in its round is read), so the model has one reading rule and no "unverified inbox" to state the instance about. | For "an unreadable relay is read by nobody": `reading.unreadable_or_late_relay_ignored` (`Replay_Read.thy`): `(⋀q m. q ∈ set posts ⟹ pfrom q = a ⟹ pbody q = Relay m ⟹ mto m = p ⟹ pround q ≠ r ∨ mround m ≠ r ∨ ¬ readable posts m) ⟹ crelay posts r a p = None`. For "the resolver replays a party on what it read": `dispute_rules.read_is_rinbox`: `honest_run C p s held ⟹ expects r a p ⟹ reading C (held r) p r a = rinbox C p r a`. For a theorem of the same kind about the current rules (an honest party is blamed when a hypothesis about what it saw fails): `stale_view_blames_honest` (`Dispute.thy`): `toy.honest_late stale_chain stale_view True True (λ_. [])`, `¬ toy.view_current stale_chain stale_view True`, `toy.post_differs stale_chain True`, `toy.blamed stale_chain True` (a party stepped on a chain that lacks a later-final answer round; true of the code up to `cc352b8`, excluded by `Party::step` since `13cf42d`: `stale_view_is_not_final`). The sentence of main.tex line 410–411 can only cite the old theory at its commit. |
+| `disputed_pair_not_delivered` | `disputed C p q ⟹ ¬ (delivered C p q ∧ delivered C q p)`: a pair made by a message that only its sender presents has an undelivered direction. | **Does not exist; its rule left the code.** `DisputeReveal` has no outbox since `9838691`, a sender's copy is never presented, and a pair is now the two members of a complaint on the chain (`Plan::complaint_pairs`, from `14dae8e`). The old kind of pair cannot arise: `dispute_rules.no_pair_from_a_replay`: `¬ odd_pair C p q`. | `dispute_rules.no_complaint_about_a_delivered_message`: `honest_live C b s held ⟹ (expects r a b ⟹ ¬ relayed a b ⟹ pick (held r) r a b ≠ None) ⟹ ¬ complained C r a b` (a party in time does not complain about a message it holds). |
+| `disputed_pair_has_corrupt` | `disputed C p q ⟹ (⋀a b. a ∈ H ⟹ b ∈ H ⟹ delivered C a b) ⟹ p ∉ H ∨ q ∉ H`. | **Replaced** (different notion of pair, and H is now "honest and in time", so the member outside H is corrupt or late). | `dispute_rules.pair_has_corrupt`: `(⋀p. p ∈ H ⟹ honest_live C p (sd p) (held p)) ⟹ (⋀a b r. a ∈ H ⟹ b ∈ H ⟹ expects r a b ⟹ ¬ relayed a b ⟹ pick (held b r) r a b ≠ None) ⟹ cpair C a b ⟹ a ∉ H ∨ b ∉ H`. Also `dispute_rules.complaint_has_corrupt_end` (same for one complaint) and `dispute.abort_pairs_have_corrupt` (for the pairs an abort reports). |
+| `abort_names_corrupt` | `check_fails (posts C) ⟹ (⋀p. p ∈ H ⟹ honest_view C p) ⟹ (⋀a b. a ∈ H ⟹ b ∈ H ⟹ delivered C a b) ⟹ (∃p. blamed C p ∧ p ∉ H) ∨ (∃p q. disputed C p q ∧ (p ∉ H ∨ q ∉ H))`. | **Replaced** (renamed and restated by `mpc-proof-sync` for the two sets `blamed`/`silent` of `9838691` and the three aborts). An abort now always names a party; a pair is never the only outcome. | `dispute.abort_names_faulty` (`Abort_Blame.thy`): `abort_fires w C ⟹ (⋀p. p ∈ H ⟹ honest_live_view C p) ⟹ (w = ACheck ⟹ (⋀p. p ∈ H ⟹ honest_view C p)) ⟹ abort_excluded w C ≠ {}` and `… ⟹ abort_excluded w C ∩ H = {}` (H = honest and in time; for `ACheck` the first conclusion rests on the locale hypothesis `complete`). That only corrupt parties are *blamed*: `dispute.abort_blames_corrupt`: `(⋀p. p ∈ Hl ⟹ late_live_view C p) ⟹ (w = ACheck ⟹ (⋀p. p ∈ Hl ⟹ late_view C p)) ⟹ abort_blamed w C ∩ Hl = {}`, and under the finality rule of `13cf42d` `dispute_ordered.abort_blames_corrupt_final`: `(⋀p. p ∈ Hl ⟹ final_view C p) ⟹ abort_blamed w C ∩ Hl = {}`. |
+
+Still valid names cited beside them: `honest_never_blamed` (`honest_view C p ⟹ ¬ blamed C p`; the party is honest and in time), `failed_check_names_someone` (now `check_fails (posts C) ⟹ ∃p. blamed C p ∨ silent C p`, under `complete`), `abort_spares_honest` (for `abort_excluded`, with the pair count).
+
+What the text can no longer say with these: Theorem "dispute rules" of main.tex (lines 414–419) and the sentence at 805–807 describe the earlier rules ("blames a party or yields a disputed pair"). For the rules as coded the three parts are: an honest party in time is in neither `blamed` nor `silent` (`honest_never_blamed`, `honest_never_silent`); no honest party, late ones included, is in `blamed` (`final_never_blamed`, for a party that acts only on final rounds, which `Party::step` enforces since `13cf42d`); every pair has a member that is corrupt or late (`pair_has_corrupt`); a failed check puts somebody into `blamed` or `silent` (`failed_check_names_someone`, given `complete`). The run: `run_of_sessions` (at most Σf sessions aborted for a reason, no honest party in time excluded, no honest party slashed).
+
+## mpc-proof4: what the papers may state (22 December 2026, close of the lane)
+
+Source: `CR/lanes/L4-crypthol-games/report-isa-mpc-4.md` (sections 0–5 by the lane, then one section per fork with every statement in full). Code: `crates/pqtr-mpc`, last source commit `6f4ec59` (rules of `13cf42d` finality, release acceptance and opening quorum; `615b990` draws per multiplicity and the abort on an exposing fold challenge; `6f4ec59` when a pass of the list decoder is repeated). Theories: `CR/isabelle/`, tree commit `bb29f66bf` plus two uncommitted files (`e2e/Release_Packed_Avail.thy`, `mpc_adaptive/Packed_Storage.thy`) and their two `ROOT` lines.
+
+Three levels, used in every row below:
+- **MC** = machine-checked: the theorem is in a session that built under its real name on 22 December (`MPC_Adaptive`, `Consensus_Coupling`, `MPC_Active`, `Release_E2E`, `Consensus_Models_E2E`; logs `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/real-1.log`, `real-2.log`).
+- **PAPER** = proved on paper, or written in Isabelle and not checked; not to be called machine-checked.
+- **NOT** = not proved.
+A name in backticks is a theorem that exists under that name in the tree. A statement without a name is not to be given one.
+
+### A. Unpacked mode (one key per session)
+
+| The paper may state | Level | Where |
+|---|---|---|
+| The predecessor's theorems for the unpacked session stand unchanged and were rebuilt today: `core_real_is_ideal`, `core_adaptive_secure`, `attempts_real_is_ideal`, `full_state_real_is_ideal`, `select_bits_fair`, `degree_check_sound`, `active_secure` | MC | `mpc_adaptive/`, `mpc_active/` (rows of §8 above; `Core_Active` now builds, so row 10's "build 8 failed" is history) |
+| With deviating parties and attempts: advantage ≤ (number of keys)·(IND-CCA advantage of the reduction) + 2·M·(κ+1)/3329¹³. The deviations now include errors on honest members' shares of the rows of r (a fifth component). **Scope: the deviating set is fixed before the attempt** (see F below). | MC | `core_active_secure`, `valid_honest_r_share`, `r_stays_uniform` (`mpc_active/Core_Active.thy`) |
+| Posted check vectors that pass both checks imply the model's pass predicate; corrupted members' posts are arbitrary | MC | `accepted_only_if_apass`, `c1_accept_only_if`, `c3_accept_only_if` (`Core_Active.thy`) |
+| The dealers are parties of the session: with every member dealing (a corrupted dealer's sharings in the view), the bit candidates are the selected extracted rows and the session is the ideal one. For dealers that follow the protocol. The blinds and masks are still drawn, not dealt. | MC | `dealt_ext`, `dealt_real_is_ideal`, `dealt_secure`, `dealt_base_shape` (`mpc_active/Dealt_Session.thy`); with consensus and the code's z: `e2e/Composed_Dealt.thy` |
+| Deal round, on messages: a deal message on degree is an input choice (the dealt randomness keeps its law), one off degree is caught by the first check except with probability 1/3329¹³; late dealers are dealt honestly | MC | `wire_valid_rows`, `wsh_measure`, `wire_invalid_caught`, `late_dealers_dealt_honestly` (`mpc_active/Wire_Active.thy`); `wire_row`, `wire_on_degree`, `wire_comb` (`Wire_Errors.thy`) |
+| Square and announce rounds with the code's pair masks: the announced value is the square plus the sum of the deviating members' errors | MC | `announce_is_square_plus_error` (`Wire_Active.thy`) |
+| These per-round facts as one theorem about messages (the `active_checks` instance on the session with dealers) | NOT | needs the dealt session with the code's first check over every extracted row |
+| The opening decodes to the key with wrong posts: with 2d + 1 honest posts and at most d others the decoder returns the key's t̂ and names no honest poster (the row decoder's locator is a parameter) | MC | `opening_decodes_to_the_key`, `opening_with_honest_quorum` (`e2e/Open_Wrong_Posts.thy`) |
+| Oracle-free chain (z = int(r) mod 2²⁵⁶, no random oracle) for rule (a) at Tendermint, CometBFT and Algorithm 1, and for rule (b) at all three, with ideal key generation: advantage ≤ (keys)·`int_bound` | MC | `sealed_while_undecided_int_z`, `sealed_once_decided_otherwise_int_z`, `locked_vote_sealed_once_decided_otherwise_int_z` and the nine instances (`consensus_models_e2e/Int_Z_Models.thy`, session `Consensus_Models_E2E`) |
+| Session key generation composed with Tendermint and rule (a), with seed expansion in the bound | MC | `core_tendermint_int_z_seeded_while_undecided`, `core_tendermint_int_z_seeded_once_decided_otherwise` (`e2e/Composed_Seeded_Z.thy`) |
+| Session key generation composed with rule (b), or with the CometBFT or Algorithm 1 models; rule (b) with keys at degree 2f produced by the committee (the code shares at degree f; rule (b) takes a degree-2f sharing from the ideal functionality) | NOT | |
+
+### B. Packed mode (ℓ keys per session), round by round
+
+There is **no machine-checked security theorem for the packed mode as a whole.** What exists is the generic theorem for sessions that yield ℓ keys, the session-level fact for the packed session, and a law for most rounds. The paper may state each row at its level and must not join them into "the packed mode is proved secure".
+
+| The paper may state | Level | Where |
+|---|---|---|
+| For any session that yields ℓ keys and meets `pre_open_chunk`: the real game with adaptive corruptions, erasures and up to κ + 1 attempts per session is the release game run by a simulator; advantage ≤ (keys)·(IND-CCA advantage). With checks: + 2·S·(κ+1)·ε, ε paid once per attempt of a session, not per key. The one-key theorems are the case ℓ = 1. | MC | `chunk_real_is_ideal`, `chunk_secure` (`mpc_active/Chunk_Keygen.thy`), `chunk_active_secure` (`Chunk_Ext.thy`), `session_leak_ext`, `session_active`, `pool_close` (`Session_Pool.thy`); instance with two linked keys `toy_chunk`, `toy_chunk_keys_linked` (`Chunk_Instances.thy`) |
+| The packed session, for a fixed set of at most f corrupted members: the seeds, the set's view before the opening, the opening, the ℓ keys and everybody's stored blocks are distributed as an independent run's view with ℓ independent ideal keys whose sharings are moved onto what the set holds. For the secret-vector part of a key; the session's sharings drawn as uniform sharings; no checks; the opening as its largest disclosure (every member's share of the public vector). | MC, in a locale without a checked instance | `packed_static` (`mpc_adaptive/Packed_Session.thy`, locale `packed_session`) |
+| That the packed session is an instance of the ℓ-key theorem (so that the adaptive theorem holds for it) | PAPER (written, two proof steps failing, never green) | `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/unfinished/Packed_Chunk.thy` |
+| That the code's squaring step meets the three assumptions of `packed_session` | PAPER (shapes compared by hand) | `refill_S1_lists`, `refill_S2`, `bsh_slot` are MC in `mpc_active/Packed_Refill.thy`; the interpretation is not written |
+| One packed sharing: the shares of any set of as many members as the sharing has free values are uniform whatever the slot values; the same law whichever members' values are drawn; kept shares of a fixed secret can be exchanged for those of another secret plus a translation | MC | `fsh_at_uniform`, `fsh_recoord`, `packed_kept_static` (`mpc_adaptive/Packed_Sharing.thy`) |
+| **Dealing** (linked families, seeded dealing): the triple a dealer deals is, to at most t members, independent fresh sharings linked only through their slot values | NOT (argument: `Packed::deal` draws a fresh stream value for every free member of every component) | |
+| **Squaring step and dead-slot refill** (collector honest, column sufficient): the public squares and the bits of the ℓ keys are independent and the bits are fair coins; the bit rows are polynomials of degree τ + 2ℓ − 2 whose value at slot u is key u's bit vector | MC | `refill_bits_fair`, `refill_fair_cond`, `refill_S1_lists`, `refill_S2` (`Packed_Refill.thy`) |
+| Probability that a column is insufficient | PAPER: union bound C(6192, 49)/3329⁴⁹ ≈ 2⁻¹⁶⁵ per column (the code comment says 2⁻¹⁶⁷) | no theorem |
+| Public-data check (values 0, 1): complete; a wrong degree or a wrong product is caught | MC | `public_data_complete`, `public_data_degree_caught`, `public_data_product_caught` (`Packed_Refill.thy`) |
+| **Square-check compression** (values 6, 7, 8): if some row's square is wrong on a slot the check passes with probability at most (1 + Σ over levels of (2·total − 2))/\|K\|, whatever the kings return and whatever members outside the honest set post after seeing everything; 109/3329¹³ < 2⁻¹⁴⁵ at one chunk (6,192 rows, three levels). For rows and the random pair of degree ≤ D on the honest set. | MC | `packed_square_sound`, `square_bound_6192`, `gs_shape_6192` (`mpc_active/Packed_Square.thy`) |
+| Square check, completeness: all rows right and honest reduced shares at every level ⟹ it passes | MC (the per-level step for a concrete run, `king_reduced`, is proved; a whole concrete run is not instantiated) | `packed_square_complete` |
+| Square check, what is seen: each mask is uniform, the random pair is a pad, the opened pair is unblinded exactly on a challenge of weight zero, which has probability ≤ n_in/\|K\| and on which the code aborts since `615b990` | MC per message; not one view statement | `mask_uniform`, `random_pair_pad`, `exposing_iff_weight_zero`, `exposing_prob` |
+| Square check against off-degree rows of FX | NOT | |
+| **Storage step (transpose)**, kings following the step: what the king reads, the reduced rows and the stored blocks are independent: a uniform polynomial, a fresh degree-D sharing of the rows' slot values, a fresh degree-D_s sharing of the columns. The view of a set that contains the king is a function of the ideal step's outputs. For at most τ and at most f members the view has the same law for any two rows of which they hold the same shares. | MC | `storage_step_law`, `storage_values_uniform`, `storage_sim`, `storage_view_law`, `storage_view_private` (`mpc_adaptive/Packed_Storage.thy`); the halves `king_reads_uniform`, `fresh_from_masked` (`Packed_Sharing.thy`) |
+| Storage step, its three check values (2, 3, 4): complete, two soundness bounds on opened slot values; and they show nothing: blinded by a triple of the same linked shape | MC | `storage_complete` and the two bounds (`mpc_active/Packed_Checks.thy`); `blinded_triple_law`, `blinded_view`, `blinded_view_private` (`Packed_Storage.thy`) |
+| Storage step against a deviating king (privacy) | NOT | |
+| Randomness behind z (value 9) | MC | `Packed_Checks.thy` |
+| **Re-randomisation before the opening**: t̂ + Z·r with r uniform is a fresh sharing of the slot values of t̂: the opened row shows the public keys and nothing else | MC | `rerand_opened` (`Packed_Sharing.thy`) |
+| **King opening** (as coded at `13cf42d`): the king's post is the interpolant of any D_c + 1 openings on the row polynomials; the fingerprint (value 5) binds an authentic opening except with probability 3329⁻¹³ per member | MC | `king_post_correct`, `authentic_opening_bound` (`mpc_active/Packed_Open.thy`) |
+| Opening quorum and claim: a claim is accepted only if more than t take part and they plus benched members' authentic chain openings are ≥ t + D_c + 1; a wrong claim is accepted with probability ≤ 3329⁻¹³ (|K|⁻¹ in the model's K), with **no hypothesis on late honest members** | MC; "every authentic chain opening is on the row polynomials" is a hypothesis (the union over members of `authentic_opening_bound` is not assembled) | `opening_quorum`, `claim_accepted_complete`, `claim_accepted_sound` |
+| Fallback (`chain_open`): its value; an honest member is not slashed; who is benched, including: when too few take part, a late honest member not yet benched is benched | MC | `chain_open_value`, `chain_open_spares_honest`, `chain_open_benched`, `chain_open_present_not_benched`, `chain_open_stayed_out_benched`, `chain_open_late_not_benched` |
+| **Programmed commitment** (the game hop of the predecessor): the hit event has probability ≤ q/(number of salts): q/3329²² for the opening commitment, q/2²⁵⁶ for the coin and the salted Merkle leaf | MC | `commit_hit_bound`, `commit_program_bound` (`mpc_active/Commit_Hit.thy`) |
+| The checks in the ℓ-key theorem's form (`cext`, `csound`), the king's view composed with `packed_static`, one view statement for a whole packed session | NOT | |
+| Check values 0–9 pass on honest polynomials (the algebraic half of `complete`) | MC: 0, 1, 2–4, 5, 9 in `mpc_active/Check_Complete.thy`; 6–8 = `packed_square_complete`, outside the exposing challenge | |
+
+### C. Release
+
+| The paper may state | Level | Where |
+|---|---|---|
+| Unpacked release as coded (`release_attributed`, `decode_columns`), soundness and availability with 2f + 1 true shares | MC (predecessor; `Release_Decoder.thy` moved in place to the rule of `13cf42d`, every theorem name kept) | `e2e/Release_Decoder.thy` |
+| Packed release, acceptance on 2f + 1 agreeing columns is a property of the function, not a hypothesis | MC | `list_decode_columns_Some`, `list_decode_columns_available` |
+| **Packed release availability.** With at least 2f + 1 votes present that are true shares and at most f that are not, a stage the right votes reach, and weights that do not hide too many wrong columns in any draw: the release returns the key, names exactly the wrong voters and counts the right ones. At the default widths of n = 100 and n = 2000 the hypothesis on the stages is discharged. | MC, with two assumptions: the list decoder returns every polynomial with the asked agreement (Guruswami–Sudan, locale `list_decoder`) and the row decoder decodes within the unique radius (Berlekamp–Massey, locale `row_decoder`). Both locales have instances (`ld_spec`, `rd_spec`, `found`). | `release_packed_available`, `release_available_100`, `release_available_2000` (`e2e/Release_Packed_Avail.thy`) |
+| The draws: one draw loses the true candidate with probability ≤ e/((a − d)·3329) (e wrong block columns, a right votes, d = f + ℓ_s − 1). With eight fresh draws at each multiplicity the right votes reach (the loop of `6f4ec59`), the release fails with probability ≤ that bound to the eighth power: ≤ (33/(27·3329))⁸ at n = 100 and ≤ (666/(540·3329))⁸ at n = 2000, both < 2⁻⁹¹. For weights uniform and independent between draws. Liveness only. | MC | `not_hid_prob`, `ldc_loop_fail_prob`, `release_packed_fails_rarely`, `release_packed_fails_at_most_eight_draws`, `release_fails_rarely_100`, `release_fails_rarely_2000`, `eight_draws_100`, `eight_draws_2000` |
+| **Do not state** C(e, 14)·3329⁻¹⁴ per draw: false against chosen votes (wrong votes that are multiples of one vector hide together with probability 1/3329) | MC countermodel | `parallel_errors_hide_together`, `parallel_errors_defeat_one_draw`; corrected in `docs/reports/pqtr-mpc-pk.md` §9.1 (`3f95e3f`) |
+| The release linked to the consensus model (a decided value releases); zero syndromes ⟺ codeword for `rs_parity_checks`; a concrete board on which the acceptance rule before `13cf42d` fails | NOT | |
+| Idealised in C: the weights of a draw and the opening salt are SHAKE expansions of the party seed, taken as independent randomness; classical adversary | | |
+
+### D. Dispute and blame (rules of `13cf42d`)
+
+The mapping for the four dead theorem names is the section "mpc-proof4: dispute theorem names" above; it stands. In addition:
+
+| The paper may state | Level | Where |
+|---|---|---|
+| An honest party in time is in neither `blamed` nor `silent` | MC | `honest_never_blamed`, `honest_never_silent` (`coupling/Dispute.thy`) |
+| No honest party, late ones included, is blamed, for a party that acts only on final rounds, which `Party::step` enforces since `13cf42d` | MC, under two assumptions on the programs (`causal_posts`, `causal_msgs`: the output of a round reads earlier rounds only; read off the code, proved for the toy instance only) | `final_never_blamed`, `final_reads_the_chain` (locale `dispute_final`) |
+| A party handed a chain that is not final can be blamed, and such a party breaks the finality rule | MC | `stale_view_blames_honest`, `stale_view_is_not_final` |
+| Complaint lists as posted (a list that is not strictly increasing counts as empty); the bounded inbox (`Party::receive` line by line); a final round reads the same on every later chain | MC | `malformed_complaint_run` (`Dispute.thy`); `party_run_bounded`, `two_versions_kept`, `closed_round_kept`, `final_round_read`, `guarded_reads_final` (`mpc_adaptive/Replay_Read.thy`) |
+| The run: at most Σf sessions abort for a reason, no honest party in time is excluded, no honest party is slashed, no committee goes over its threshold; the old hypothesis `ok_run` is derived from the sessions | MC | `run_of_sessions`, `sessions_ok_run`, `good_session_outcome`, `abort_blames_corrupt_final` (`mpc_active/Abort_Blame.thy`) |
+| A failed check names somebody | MC **given `complete`** (an honest run passes the checks) | `failed_check_names_someone` |
+| `complete` itself, for either mode | NOT. The algebraic half exists (B, last row; `unpacked_checks_complete`). The programs as functions are not modelled. For the packed mode it can hold only outside the exposing fold challenge. | |
+| The model's `blamed` and `silent` are executable: exported SML answers worked requests as computed by hand | MC for the export theory under a lane-private session name; **not bound to the code**: no Rust test runs both sides, `docs/CONFORMANCE.md` has no row for it | `export/coupling/Conf_Dispute.thy` |
+| The abort `ExposingChallenge` of `615b990` names nobody; the model's nobody-named abort covers it | read, not a theorem | |
+
+### E. The active bound and its scope (F1)
+
+- `core_active_secure`: … + 2·M·(κ+1)/3329¹³, **for a deviating set fixed before the attempt.** MC.
+- The code allows a member to be corrupted between the check coin (`Reveal`) and the check posts (`Check`). For that adversary the term 1/3329¹³ per first check is **false**: MC countermodel `late_corruption_second_shot` (two rows wrong at one honest position each; corrupt one of the two positions according to which row's challenge vanishes). MC upper bound: (number of sets still reachable)/3329¹³, `c1_error_caught_later_sets`, a binomial, not usable at real sizes.
+- The bound that covers it: (R·((2e + f + 1)·e + 1) + e)/3329¹³ per first check, R the rows of the check and e the corruptions left; below 2⁻¹¹⁸ at n = 2000. **PAPER**: a proximity gap for Reed–Solomon codes inside the unique-decoding radius (full proof in `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/unfinished/late-corruption-proof.md`; Isabelle text written, not green, `unfinished/Proximity_Gap.thy`). Not compared line by line with Ben-Sasson et al. (ePrint 2020/654, Theorem 4.1). The staged game it would plug into is not built; the lift lemma for it is MC (`staged_from_static`, `sview_res`, `staged_coincide`, `mpc_adaptive/Staged_Index.thy`).
+- Wording that is exact: "The active-security theorem is machine-checked for a deviating set fixed before an attempt. A member corrupted between the check coin and the check posts is not covered by it; for that case we have a proof on paper with a term larger by a factor polynomial in n, not machine-checked." No protocol change is proposed: binding the check inputs by signed roots does not help while nothing is opened on a passing check.
+- The same scope applies to `chunk_active_secure` (its ε is a parameter; the packed checks are not instantiated in it).
+
+### F. Sentences to change or avoid
+
+- §8 row 10 above ("build 8 FAILED"): `Core_Active` and `active_secure` are built under `MPC_Active` (real build 2).
+- "The packed mode is proved" in any form: see B. The headline numbers are for the packed mode; its proof status is: generic ℓ-key theorem MC, session-level fact MC in a locale, instance not checked, most rounds' laws MC, dealing and `insufficient` not.
+- "Guruswami–Sudan as the one assumption" for the packed release: there are two (list decoder, row decoder).
+- "An honest run passes the checks" as a theorem: it is the hypothesis `complete`.
+- Any per-draw figure of the form C(e, 14)·3329⁻¹⁴.
+- Rule (b) at privacy 2f as something the committee produces: the code shares at degree f.

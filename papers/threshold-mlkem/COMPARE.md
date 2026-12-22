@@ -1,6 +1,6 @@
 # Old against new
 
-`../main.tex` is the old draft (after promotion `old/main-2026-12-22.tex`). `main.tex` with `appendix.tex` is the
+`old/main-2026-12-22.tex` is the old draft. `main.tex` with `appendix.tex` is the
 paper, written from `PLAN.md` on a blank page. Words are counted by `texcount -sum -1` (text, headers and
 captions).
 
@@ -43,3 +43,5 @@ what is true and not in the paper.
   the paper.
 - The numbers of the text come from one script and one saved measurement file (`NOTES.md`, 2).
 - Title and subtitle are unchanged.
+- One copy of the bibliography and the style file, at the paper's top level. The old draft in `old/` reads them
+  from there and builds in place.

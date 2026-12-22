@@ -87,8 +87,7 @@ parameter sets, what an honest-session figure leaves out (aborted sessions, comp
 opening, the largest sender), release timings, refresh, resharing and the release guard, each labelled as
 machine-checked, argued or measured.
 
-**Where everything in the old draft goes.** The old draft is `../main.tex` (after promotion
-`old/main-2026-12-22.tex`).
+**Where everything in the old draft goes.** The old draft is `old/main-2026-12-22.tex`.
 
 | Old draft | Goes to |
 |---|---|

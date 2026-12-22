@@ -66,7 +66,7 @@ and CryptHOL. Entries changed: `ta2026threshold` (title as printed), and `rotaru
 
 ## 3. True, in the old draft, and not in the paper
 
-The old draft keeps the text. A reader who looks for these finds them there or in the report named.
+The old draft (`old/main-2026-12-22.tex`) keeps the text. A reader who looks for these finds them there or in the report named.
 - The history of defects (the first version, the table of fifteen defects, mutation runs as a method, the review
   made without the builder's account): `PQTR/docs/reports/pqtr-mpc-fix.md`, `pqtr-mpc-improve.md`,
   `pqtr-mpc-pk.md`. Four failures are results and are in the paper (stale view, chosen z, corruption after the
