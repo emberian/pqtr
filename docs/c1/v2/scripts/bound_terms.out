@@ -1,0 +1,24 @@
+P-R4096: n = 100, f = 33, Q = 2^36, log2 q = 61.0000
+  eps_L 2^-126.83; N_h 2^43.07; N_h eps_L 2^-83.76
+  eps_gauss: DKG dealing 2^-138.94, Prep dealing 2^-133.09, challenge 2^-170.61; all honest dealings 2^-91.03
+  releases Q(2 eps_conv + eps_smp) 2^-89.42; 4 eps + 2 delta_hint 2^-125.42; 2(m_h - 1) eps_conv 2^-121.96
+  N_e 2^48.71; N_e Q_H 2^-256 2^-143.29
+  log2 C(n-1, f+2) = 89.2; combination term per query 2^-194.8
+  eps_cons (masked combinations, t1 = 6) 2^-126.90
+  eps_cons (384 rows, union over subsets) 2^-127.00   [per query 2^-294.8]
+  eps_cons (384 rows, Hold = H) 2^-127.00
+  eps_dec = N_dec f q^-3 2^-113.96  (q^-4: 2^-174.96)
+  statistical total, new dealing proof: 2^-83.73
+  statistical total, echo only (every schedule): 2^-83.73
+P-R4096-N2000: n = 2000, f = 666, Q = 2^30, log2 q = 62.0000
+  eps_L 2^-126.83; N_h 2^41.38; N_h eps_L 2^-85.45
+  eps_gauss: DKG dealing 2^-138.94, Prep dealing 2^-133.50, challenge 2^-170.61; all honest dealings 2^-93.12
+  releases Q(2 eps_conv + eps_smp) 2^-95.42; 4 eps + 2 delta_hint 2^-125.42; 2(m_h - 1) eps_conv 2^-117.62
+  N_e 2^51.35; N_e Q_H 2^-256 2^-140.65
+  log2 C(n-1, f+2) = 1831.6; combination term per query 2^-198.1
+  eps_cons (masked combinations, t1 = 42) 2^-126.99
+  eps_cons (384 rows, union over subsets) 2^1511.61   [per query 2^1447.6]
+  eps_cons (384 rows, Hold = H) 2^-127.00
+  eps_dec = N_dec f q^-3 2^-112.62  (q^-4: 2^-174.62)
+  statistical total, new dealing proof: 2^-85.44
+  statistical total, echo only (Hold = H only): 2^-85.44

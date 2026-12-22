@@ -1,0 +1,27 @@
+base tables: sigma_base, cut, SD(table, D_Z,sigma_base), tail mass of D beyond the cut (log2)
+
+P-R4096
+  sigma_r (encryption)   sigma = 1  base 1.000000  L  1  cut  15  SD_base 2^-184.93  tail 2^-184.99  conv 2^-inf  per sample 2^-184.93
+  sigma_s,deal           sigma = 6.32456  base 6.324555  L  1  cut  90  SD_base 2^-152.17  tail 2^-152.17  conv 2^-inf  per sample 2^-152.17
+  sigma_p,deal           sigma = 1.42401e+11  base 7.178337  L 35  cut 102  SD_base 2^-151.48  tail 2^-151.48  conv 2^-287.39  per sample 2^-146.35
+  sigma_p',deal          sigma = 6.79094e+09  base 5.477226  L 31  cut  78  SD_base 2^-152.74  tail 2^-152.74  conv 2^-164.96  per sample 2^-147.78
+  y of (s',s)            sigma = 1239.49  base 8.386205  L  8  cut 120  SD_base 2^-153.28  tail 2^-153.28  conv 2^-396.75  per sample 2^-150.28
+  y of (p0,p1)           sigma = 2.79077e+13  base 5.495350  L 43  cut  79  SD_base 2^-155.55  tail 2^-155.55  conv 2^-165.61  per sample 2^-150.13
+  y of p3                sigma = 1.07329e+12  base 6.762997  L 38  cut  97  SD_base 2^-154.37  tail 2^-154.37  conv 2^-254.29  per sample 2^-149.13
+  eps_gauss per DKG dealing  2^-138.94
+  eps_gauss per Prep dealing 2^-133.09
+  eps_gauss of one encryption (5d samples) 2^-170.61
+  all honest dealings at the full budget, n DKG + Q(2f+1) Prep dealings, + the challenge: 2^-91.03
+
+P-R4096-N2000
+  sigma_r (encryption)   sigma = 1  base 1.000000  L  1  cut  15  SD_base 2^-184.93  tail 2^-184.99  conv 2^-inf  per sample 2^-184.93
+  sigma_s,deal           sigma = 6.32456  base 6.324555  L  1  cut  90  SD_base 2^-152.17  tail 2^-152.17  conv 2^-inf  per sample 2^-152.17
+  sigma_p,deal           sigma = 1.99381e+10  base 8.040527  L 32  cut 115  SD_base 2^-153.21  tail 2^-153.21  conv 2^-362.26  per sample 2^-148.21
+  sigma_p',deal          sigma = 9.60384e+09  base 7.745967  L 31  cut 110  SD_base 2^-151.16  tail 2^-151.16  conv 2^-335.83  per sample 2^-146.21
+  y of (s',s)            sigma = 1239.49  base 8.386205  L  8  cut 120  SD_base 2^-153.28  tail 2^-153.28  conv 2^-396.75  per sample 2^-150.28
+  y of (p0,p1)           sigma = 3.90747e+12  base 6.155397  L 40  cut  88  SD_base 2^-153.61  tail 2^-153.61  conv 2^-209.51  per sample 2^-148.29
+  y of p3                sigma = 1.51787e+12  base 9.564323  L 38  cut 136  SD_base 2^-151.23  tail 2^-151.23  conv 2^-514.80  per sample 2^-145.98
+  eps_gauss per DKG dealing  2^-138.94
+  eps_gauss per Prep dealing 2^-133.50
+  eps_gauss of one encryption (5d samples) 2^-170.61
+  all honest dealings at the full budget, n DKG + Q(2f+1) Prep dealings, + the challenge: 2^-93.12
