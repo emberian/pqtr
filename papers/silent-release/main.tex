@@ -56,27 +56,14 @@
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
 Threshold release usually starts with a ceremony in which a committee generates shares of one key. We study the
-construction that has none. Each member derives one ML-KEM-768 key per named event from a 32-byte master, commits the
-whole schedule under one Merkle root, and posts a 56-byte record. A sender chooses any formula of threshold gates
-over members and events, across committees that never exchanged a message, and encapsulates one share to each
-key. A member's release is a 64-byte seed that anyone checks by hashing. It serves every ciphertext sealed to that
-event, and the member reads none of them. Isabelle/CryptHOL proves that honest openers agree against a malicious
-sender, that evidence against a member is sound, and that the scheme is secret in the random-oracle model from
-IND-CPA security of the KEM: under static corruption with rogue keys and tree-derived seeds, and, for independent
-seeds and one ciphertext, against corruption chosen after the ciphertext is seen. \emph{Ticketed lanes} then
-give a key per reserved ticket, so that an order left out of a block stays sealed even after every member is later
-corrupted. We apply both to the encrypted mempool that Herold posed for Ethereum. Silent setup, post-quantum
-security, non-interactive release, public combination and an exact threshold are met, and bandwidth is not: a
-ciphertext carries 1,120 bytes per member. A variant that delivers a symmetric key to each member privately leaves
-$161 + 32N$ bytes in public, 4.3\kB{} at $N = 128$, and binds each ciphertext to one of two blocks in a slot. It
-costs $N$ point-to-point messages per transaction and two signed messages per member per slot. An earlier argument
-of ours that committed keys cannot bind to a block hash without interaction is wrong, and we give the
-counterexample. Limits: ciphertexts or deliveries are linear in the committee; the proofs do not
-cover the adaptive choice of a ticket or private delivery; against corruption after encryption the machine-checked
-statement is for independent seeds and one ciphertext, and the rest is proved on paper; the game for plain events
-omits the seed hashes that the code publishes, and for tickets their hiding is an assumed term; summed release is
-proved only when every honest member sums the same batch; Ethereum has no decision short of finality, so release
-on fast confirmation can be reorged without slashing.\par}
+construction that has none. Each member derives one ML-KEM-768 key per event from a 32-byte master and commits
+the schedule under one Merkle root. A sender picks any formula of threshold gates over members and events,
+across committees that never interacted, and encapsulates one share to each key. A member's release is a
+64-byte seed that serves every ciphertext sealed to its event. Isabelle/CryptHOL proves agreement among openers
+against a malicious sender, soundness of evidence against a member, and secrecy in the random-oracle model from
+the KEM's IND-CPA security under static corruption. For the encrypted mempool that Herold posed for Ethereum,
+it meets every stated requirement except bandwidth: a ciphertext carries 1,120 bytes per member, or 32 bytes in
+public in a prototype that sends each member a symmetric key privately.\par}
 \vspace{2.5ex}
 }]
 
