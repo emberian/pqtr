@@ -76,7 +76,13 @@ fn main() {
         let out = sim.public;
         assert!(out.rejected.is_empty() && out.faulty.is_empty());
         let mut supply: u32 = orders.iter().filter(|o| o.sell).map(|o| o.quantity).sum();
-        let above = |j: usize| orders.iter().filter(|o| o.limit > j).map(|o| o.quantity).sum::<u32>();
+        let above = |j: usize| {
+            orders
+                .iter()
+                .filter(|o| o.limit > j)
+                .map(|o| o.quantity)
+                .sum::<u32>()
+        };
         assert_eq!(out.price, (0..256).find(|&j| above(j) <= supply).unwrap());
         supply -= above(out.price);
         for (i, o) in orders.iter().enumerate() {
@@ -89,7 +95,16 @@ fn main() {
             } else {
                 0
             };
-            assert_eq!(o.read(cfg.field, mode, out.price, out.padded[i].unwrap(), sim.pads[i]), fill);
+            assert_eq!(
+                o.read(
+                    cfg.field,
+                    mode,
+                    out.price,
+                    out.padded[i].unwrap(),
+                    sim.pads[i]
+                ),
+                fill
+            );
         }
         assert_eq!(supply, 0);
         let width = p.ilog2() as usize + 1;
@@ -149,10 +164,7 @@ fn main() {
             kb(on.owner_sends / (3 * f + 1) * orders_n),
             kb(on.owner_gets / (3 * f + 1) * orders_n)
         );
-        println!(
-            "  acknowledgments: {}",
-            on.acknowledgments
-        );
+        println!("  acknowledgments: {}", on.acknowledgments);
         println!(
             "  signatures: {} statements online (all validators), offline {} per validator; time offline {:?}, rest {:?}",
             on.signatures,

@@ -45,7 +45,10 @@ impl Draw {
     }
     pub fn bytes32(&mut self) -> [u8; 32] {
         let mut out = [0; 32];
-        pqtr_core::shake256(&[&self.seed, b"bytes", &self.counter.to_le_bytes()], &mut out);
+        pqtr_core::shake256(
+            &[&self.seed, b"bytes", &self.counter.to_le_bytes()],
+            &mut out,
+        );
         self.counter += 1;
         out
     }

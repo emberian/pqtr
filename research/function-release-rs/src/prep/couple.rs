@@ -144,12 +144,19 @@ impl Ctx<'_> {
     /// The tapes, by dealer, with which the honest dealers of `trace` make
     /// the moved values and the same view for `corrupt`: exactly f active
     /// parties. None if there are none.
-    pub(super) fn couple(&self, trace: &Trace, corrupt: &[Pid], moves: &Moves) -> Option<BTreeMap<Pid, Row>> {
+    pub(super) fn couple(
+        &self,
+        trace: &Trace,
+        corrupt: &[Pid],
+        moves: &Moves,
+    ) -> Option<BTreeMap<Pid, Row>> {
         let (k, s, f) = (self.p.k, self.s, self.p.f);
         let na = self.active.len();
         let rows = na - f;
         let xs: Row = self.active.iter().map(|&p| p as u32 + 1).collect();
-        let honest: Vec<usize> = (0..na).filter(|&i| !corrupt.contains(&self.active[i])).collect();
+        let honest: Vec<usize> = (0..na)
+            .filter(|&i| !corrupt.contains(&self.active[i]))
+            .collect();
         if honest.len() != rows {
             return None;
         }
@@ -158,8 +165,17 @@ impl Ctx<'_> {
         let w: Row = xs.iter().map(|&x| k.lagrange(&nodes, x)[0]).collect();
         // Column d of the inverse of the extraction matrix on the honest
         // dealers: how dealer d takes part in a move of output row j.
-        let inverse = invert(k, (0..rows).map(|j| honest.iter().map(|&d| k.pow(xs[d], j as u32)).collect()).collect())?;
-        let mut recv: Vec<Vec<Row>> = trace.recv.iter().map(|r| r.iter().map(|b| b.clone().unwrap()).collect()).collect();
+        let inverse = invert(
+            k,
+            (0..rows)
+                .map(|j| honest.iter().map(|&d| k.pow(xs[d], j as u32)).collect())
+                .collect(),
+        )?;
+        let mut recv: Vec<Vec<Row>> = trace
+            .recv
+            .iter()
+            .map(|r| r.iter().map(|b| b.clone().unwrap()).collect())
+            .collect();
         // Move output row j of a chunk, whose places in a deal are `at`.
         let lift = |recv: &mut Vec<Vec<Row>>, j: usize, at: usize, by: &Row| {
             for (h, &d) in honest.iter().enumerate() {
@@ -170,7 +186,12 @@ impl Ctx<'_> {
         };
         let base = 2 * (s.chunks + s.checks);
         // The t-th single or pair to leave the stock is the t-th from the end.
-        let place = |t: usize, chunks: usize| ((rows * chunks - 1 - t) / chunks, (rows * chunks - 1 - t) % chunks);
+        let place = |t: usize, chunks: usize| {
+            (
+                (rows * chunks - 1 - t) / chunks,
+                (rows * chunks - 1 - t) % chunks,
+            )
+        };
         let single = |recv: &mut Vec<Vec<Row>>, t: usize, by: u32| {
             let (j, i) = place(t, s.lone);
             let row = w.iter().map(|&x| k.mul(x, by)).collect();
@@ -183,10 +204,30 @@ impl Ctx<'_> {
         // tuple takes it up. Second pass: nothing is short.
         let mut highs = vec![];
         for pass in 0..2 {
-            let inbox = Received { recv: recv.iter().map(|r| r.iter().cloned().map(Some).collect()).collect() };
-            let mut fit = Fit { c: self, trace, w: &w, at: 2, highs: vec![], short: vec![], point: None, failed: false };
+            let inbox = Received {
+                recv: recv
+                    .iter()
+                    .map(|r| r.iter().cloned().map(Some).collect())
+                    .collect(),
+            };
+            let mut fit = Fit {
+                c: self,
+                trace,
+                w: &w,
+                at: 2,
+                highs: vec![],
+                short: vec![],
+                point: None,
+                failed: false,
+            };
             self.compute(&inbox, &trace.coin, &mut fit).ok()?;
-            let Fit { failed, short, highs: moved, point, .. } = fit;
+            let Fit {
+                failed,
+                short,
+                highs: moved,
+                point,
+                ..
+            } = fit;
             if failed {
                 return None;
             }
@@ -225,7 +266,9 @@ impl Ctx<'_> {
             for (r, body) in recv[d].iter_mut().enumerate() {
                 let old = trace.recv[d][r].as_ref().unwrap();
                 let mut absorb = |at: usize, step: usize, sacrifice: usize, weights: &Row| {
-                    let moved: Row = (0..weights.len()).map(|i| k.sub(body[at + step * i], old[at + step * i])).collect();
+                    let moved: Row = (0..weights.len())
+                        .map(|i| k.sub(body[at + step * i], old[at + step * i]))
+                        .collect();
                     body[sacrifice] = k.sub(body[sacrifice], k.dot(weights, &moved))
                 };
                 for j in 0..s.checks {
@@ -242,7 +285,10 @@ impl Ctx<'_> {
             let mut out = vec![];
             for i in 0..s.chunks + s.checks {
                 let (lo, hi) = (word(2 * i), word(2 * i + 1));
-                let x = self.low.checked(&lo).filter(|&x| self.high.checked(&hi) == Some(x))?;
+                let x = self
+                    .low
+                    .checked(&lo)
+                    .filter(|&x| self.high.checked(&hi) == Some(x))?;
                 out.push(x);
                 out.extend(&lo[..f]);
                 out.extend(&hi[..2 * f])
@@ -254,7 +300,10 @@ impl Ctx<'_> {
             }
             Some(out)
         };
-        honest.iter().map(|&d| Some((self.active[d], tape(d)?))).collect()
+        honest
+            .iter()
+            .map(|&d| Some((self.active[d], tape(d)?)))
+            .collect()
     }
 
     /// Products the check covers.
@@ -267,7 +316,9 @@ impl Ctx<'_> {
     /// ticket's scalars and pad.
     fn singles(&self, trace: &Trace, moves: &Moves) -> Option<Vec<(usize, u32)>> {
         let (k, s, p) = (self.p.k, self.s, self.p);
-        let inbox = Received { recv: trace.recv.clone() };
+        let inbox = Received {
+            recv: trace.recv.clone(),
+        };
         let (_, singles) = self.extract(&inbox);
         let value = |t: usize| self.low.checked(&singles[singles.len() - 1 - t]);
         let mut out = vec![];
@@ -293,7 +344,9 @@ impl Ctx<'_> {
             }
             Some(())
         };
-        let kept: Vec<usize> = (0..s.candidates).filter(|c| pool[c * s.bits..][..s.bits].iter().any(|b| b.1 == 0)).collect();
+        let kept: Vec<usize> = (0..s.candidates)
+            .filter(|c| pool[c * s.bits..][..s.bits].iter().any(|b| b.1 == 0))
+            .collect();
         for (q, r) in moves.masks.iter().enumerate() {
             let c = kept[p.comparisons.checked_sub(q + 1)?];
             for i in 0..s.bits {
@@ -303,8 +356,16 @@ impl Ctx<'_> {
         for (t, m) in moves.tickets.iter().enumerate() {
             let mut at = s.bits * s.candidates + t * p.order.order_bits();
             if let Some(fields) = &m.fields {
-                let ones = std::iter::once(&fields.side).chain(&fields.quantity).map(|&v| (v, 1));
-                for (v, w) in fields.digits.iter().copied().zip(p.order.digits()).chain(ones) {
+                let ones = std::iter::once(&fields.side)
+                    .chain(&fields.quantity)
+                    .map(|&v| (v, 1));
+                for (v, w) in fields
+                    .digits
+                    .iter()
+                    .copied()
+                    .zip(p.order.digits())
+                    .chain(ones)
+                {
                     for b in 0..w {
                         set(at, v >> b & 1)?;
                         at += 1

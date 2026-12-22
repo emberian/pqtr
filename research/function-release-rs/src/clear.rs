@@ -1,8 +1,8 @@
 use super::*;
-use mask::{Answer, Channel, Hello, Mask, Roster, Scale, WrongAnswer, read_answer};
+use mask::{Answer, Channel, Hello, Mask, Record, Roster, Scale, WrongAnswer, read_answer};
 use pqtr_core::auth::Transcript;
-use view::At;
 use pqtr_sched::{Cell, Reservation, Ticket};
+use view::At;
 use world::World;
 
 /// One posted order as the validators hold it: the ticket's sharings,
@@ -36,14 +36,27 @@ pub(crate) struct Ideal {
 
 impl Placed {
     /// A mask rotated by what the owner published.
-    pub fn new(k: Field, i: usize, mask: Mask, public: &Fields, one: Row, ideal: Option<Ideal>) -> Self {
+    pub fn new(
+        k: Field,
+        i: usize,
+        mask: Mask,
+        public: &Fields,
+        one: Row,
+        ideal: Option<Ideal>,
+    ) -> Self {
         let turn = |table: Vec<Row>, by: u32| -> Vec<Row> {
             let size = table.len();
-            (0..size).map(|h| table[(h + size - by as usize) % size].clone()).collect()
+            (0..size)
+                .map(|h| table[(h + size - by as usize) % size].clone())
+                .collect()
         };
         // c XOR r = c + (1 - 2c) r; the scaled side bit likewise, from a.
         let flip = |c: u32, r: &Row, one: &Row| -> Row {
-            if c == 0 { r.clone() } else { one.iter().zip(r).map(|(&a, &r)| k.sub(a, r)).collect() }
+            if c == 0 {
+                r.clone()
+            } else {
+                one.iter().zip(r).map(|(&a, &r)| k.sub(a, r)).collect()
+            }
         };
         let lot = mask.lot.as_ref().map(|l| {
             let a = &mask.scale[0].as_ref().expect("blocks scale every digit").a;
@@ -61,12 +74,22 @@ impl Placed {
         Self {
             i,
             supply: flip(public.side, &mask.side, &one),
-            digits: mask.digits.into_iter().zip(&public.digits).map(|(t, &d)| turn(t, d)).collect(),
+            digits: mask
+                .digits
+                .into_iter()
+                .zip(&public.digits)
+                .map(|(t, &d)| turn(t, d))
+                .collect(),
             scale: mask
                 .scale
                 .into_iter()
                 .zip(&public.digits)
-                .map(|(s, &d)| s.map(|s| Scale { a: s.a, table: turn(s.table, d) }))
+                .map(|(s, &d)| {
+                    s.map(|s| Scale {
+                        a: s.a,
+                        table: turn(s.table, d),
+                    })
+                })
                 .collect(),
             lot,
             at,
@@ -110,9 +133,12 @@ pub(crate) struct Accusation {
 impl Accusation {
     /// The validator that the chain's record and this evidence convict.
     pub fn judge(&self, cfg: &Config, board: &Board) -> Option<usize> {
-        let len = cfg.shape().answer_len(cfg.field);
-        let round = board.at(ANSWERS);
-        self.roster.convicts(&board.roots, round, &self.contact, cfg.field, cfg.f, len, &self.evidence)
+        let on = Record {
+            roots: &board.roots,
+            round: board.at(ANSWERS),
+            contact: &self.contact,
+        };
+        self.roster.convicts(on, cfg.terms(), &self.evidence)
     }
 }
 
@@ -154,7 +180,12 @@ impl Engine {
         let Config { levels, bits, .. } = self.cfg;
         let max = if bits == 0 { 1 } else { (1 << bits) - 1 };
         let fits = |o: &Order| {
-            o.limit < levels && if bits == 0 { o.quantity == 1 } else { o.quantity <= max as u32 }
+            o.limit < levels
+                && if bits == 0 {
+                    o.quantity == 1
+                } else {
+                    o.quantity <= max as u32
+                }
         };
         if orders.len().max(1) * max > self.k.p as usize / 2 || !orders.iter().all(fits) {
             return Err(Error::Invalid);
@@ -192,9 +223,18 @@ impl Engine {
             quantity: (0..s.bits).map(|_| self.draw_bits(1)).collect(),
         };
         let real = Fields::of(&s, o.limit, o.sell, o.quantity);
-        if let Some(want) = self.fixture.forced_orders.get(i).and_then(|b| Fields::decode(&s, b)) {
+        if let Some(want) = self
+            .fixture
+            .forced_orders
+            .get(i)
+            .and_then(|b| Fields::decode(&s, b))
+        {
             fields = real.minus(&s, &want);
-            let flat = fields.digits.iter().chain([&fields.side]).chain(&fields.quantity);
+            let flat = fields
+                .digits
+                .iter()
+                .chain([&fields.side])
+                .chain(&fields.quantity);
             for (at, &v) in flat.enumerate() {
                 self.tape[start + at] = v
             }
@@ -223,7 +263,13 @@ impl Engine {
                 let pos = self.tape.len();
                 let x = self.draw();
                 let a = self.share(x);
-                (Some(pos), Some(Scale { table: table(self, x, a.clone(), w, z), a }))
+                (
+                    Some(pos),
+                    Some(Scale {
+                        table: table(self, x, a.clone(), w, z),
+                        a,
+                    }),
+                )
             } else {
                 (None, None)
             };
@@ -248,7 +294,17 @@ impl Engine {
             scalars: scalars.into_iter().map(|p| p.map(At::Tape)).collect(),
             pad: if o.mine { At::Fixed } else { At::Tape(pad_pos) },
         };
-        (Mask { digits, side, quantity, scale, lot, pad }, ideal)
+        (
+            Mask {
+                digits,
+                side,
+                quantity,
+                scale,
+                lot,
+                pad,
+            },
+            ideal,
+        )
     }
 
     /// Every owner reserves a ticket, learns its mask, and posts its order;
@@ -257,7 +313,10 @@ impl Engine {
         let k = self.k;
         let s = self.cfg.shape();
         // Masks leave the stock whether or not their tickets bring an order.
-        let mut stock = self.stock.as_mut().map(|s| std::mem::take(&mut s.masks).into_iter());
+        let mut stock = self
+            .stock
+            .as_mut()
+            .map(|s| std::mem::take(&mut s.masks).into_iter());
         let mut masks = vec![];
         for (i, o) in orders.iter().enumerate() {
             masks.push(match &mut stock {
@@ -268,7 +327,9 @@ impl Engine {
                     let ideal = Ideal {
                         digits: real.digits,
                         side: real.side,
-                        scalars: (0..s.digits().len()).map(|j| s.scaled(j).then_some(At::Stock)).collect(),
+                        scalars: (0..s.digits().len())
+                            .map(|j| s.scaled(j).then_some(At::Stock))
+                            .collect(),
                         pad: if o.mine { At::Fixed } else { At::Stock },
                     };
                     (mask, Some(ideal))
@@ -305,21 +366,40 @@ impl Engine {
                     let columns: Vec<Vec<Option<u32>>> = (0..rows.len())
                         .map(|q| read.iter().map(|r| r.as_ref().map(|r| r[q])).collect())
                         .collect();
-                    let decoded: Option<Vec<_>> = columns.iter().map(|c| self.code.decode(c)).collect();
+                    let decoded: Option<Vec<_>> =
+                        columns.iter().map(|c| self.code.decode(c)).collect();
                     decoded.map(|decoded| {
-                        let bad: BTreeSet<usize> = decoded.iter().flat_map(|d| d.1.iter().copied()).collect();
-                        let right: Vec<usize> = (0..self.n).filter(|j| read[*j].is_some() && !bad.contains(j)).collect();
+                        let bad: BTreeSet<usize> =
+                            decoded.iter().flat_map(|d| d.1.iter().copied()).collect();
+                        let right: Vec<usize> = (0..self.n)
+                            .filter(|j| read[*j].is_some() && !bad.contains(j))
+                            .collect();
                         for j in (0..self.n).filter(|j| got[*j].is_some() && !right.contains(j)) {
-                            let e = w.roster.accuse(k, self.cfg.f, &w.channel, &w.hellos, &got, j, &right, len);
+                            let e = w.roster.accuse(
+                                self.cfg.terms(),
+                                &w.channel,
+                                &w.hellos,
+                                &got,
+                                j,
+                                &right,
+                            );
                             if let (Some(evidence), Some(net)) = (e, &self.net) {
                                 let roster = net.world.roster(w.ticket, &self.policy());
-                                self.accusations.push(Accusation { order: i, roster, contact: w.channel.contact, evidence })
+                                self.accusations.push(Accusation {
+                                    order: i,
+                                    roster,
+                                    contact: w.channel.contact,
+                                    evidence,
+                                })
                             }
                         }
                         decoded.into_iter().map(|d| d.0).collect::<Row>()
                     })
                 }
-                _ => rows.iter().map(|r| self.code.checked(r)).collect::<Option<Row>>(),
+                _ => rows
+                    .iter()
+                    .map(|r| self.code.checked(r))
+                    .collect::<Option<Row>>(),
             };
             posts.push(match values {
                 Some(values) => {
@@ -351,7 +431,9 @@ impl Engine {
             let public = Fields::decode(&s, &bytes);
             self.view.orders.push(bytes);
             match public {
-                Some(public) => live.push(Placed::new(k, i, mask, &public, self.constant(1), ideal)),
+                Some(public) => {
+                    live.push(Placed::new(k, i, mask, &public, self.constant(1), ideal))
+                }
                 None => self.stats.rejected.push((i, Error::Invalid)),
             }
         }
@@ -374,10 +456,19 @@ impl Engine {
             let roster = net.world.roster(ticket, &policy);
             let (channel, hellos) = roster.hello(&mut || coins.bytes32());
             let r = Reservation { ticket, holder };
-            net.world.request(r, channel.contact).map_err(|_| Error::Admission)?;
+            net.world
+                .request(r, channel.contact)
+                .map_err(|_| Error::Admission)?;
             // Reservation, funding reference, contact.
             net.traffic.request_bytes += Reservation::LEN + 64;
-            out.push(Waiting { ticket, holder, key, roster, channel, hellos })
+            out.push(Waiting {
+                ticket,
+                holder,
+                key,
+                roster,
+                channel,
+                hellos,
+            })
         }
         net.world.acknowledge().map_err(|_| Error::Admission)?;
         Ok(Some(out))
@@ -388,7 +479,14 @@ impl Engine {
     /// in one transcript, and signs its statement; every owner takes the
     /// answers that open under the statements on the board. Returns, per
     /// owner, each validator's answer.
-    fn answers(net: &mut Net, fx: &Fixture, absent: &[usize], k: Field, waiting: &[Waiting], rows: &[Vec<Row>]) -> Vec<Vec<Option<Answer>>> {
+    fn answers(
+        net: &mut Net,
+        fx: &Fixture,
+        absent: &[usize],
+        k: Field,
+        waiting: &[Waiting],
+        rows: &[Vec<Row>],
+    ) -> Vec<Vec<Option<Answer>>> {
         let n = net.reg.pki.len();
         let mut got: Vec<Vec<Option<Answer>>> = waiting.iter().map(|_| vec![None; n]).collect();
         let round = net.board.at(ANSWERS);
@@ -410,28 +508,45 @@ impl Engine {
                     shares[0] = k.p
                 }
                 let pair = net.world.ticket_key(j, w.ticket);
-                let Ok(body) = w.roster.answer(k, j, pair.private_key(), &contact, &w.hellos[j], &shares) else {
+                let Ok(body) =
+                    w.roster
+                        .answer(k, j, pair.private_key(), &contact, &w.hellos[j], &shares)
+                else {
                     continue;
                 };
-                let handle = t.register(w.roster.address(&contact), &body).expect("one answer per ticket");
+                let handle = t
+                    .register(w.roster.address(&contact), &body)
+                    .expect("one answer per ticket");
                 sent.push((i, contact, body, handle))
             }
             let closed = t.close([0; 32]);
             net.board.post(net.reg.pki.sign(closed.statement()));
             net.traffic.signatures += 1;
             for (i, contact, body, handle) in sent {
-                let mut answer = Answer { body, opening: closed.opening(handle).unwrap() };
+                let mut answer = Answer {
+                    body,
+                    opening: closed.opening(handle).unwrap(),
+                };
                 let w = &waiting[i];
                 if w.ticket.index == 0 {
                     let hello = &w.hellos[j];
-                    net.traffic.owner_sends += hello.ciphertext.len() + 32 * hello.path.siblings.len();
+                    net.traffic.owner_sends +=
+                        hello.ciphertext.len() + 32 * hello.path.siblings.len();
                     net.traffic.owner_gets += answer.body.len() + answer.opening.wire_len();
                 }
                 // Someone on the path changes it: unreadable.
                 if fx.tamper.contains(&j) && fx.only.is_none_or(|i| i == w.ticket.index as usize) {
                     answer.body[0] ^= 1
                 }
-                if w.roster.is_from(&net.board.roots, round, &contact, j, &answer) {
+                if w.roster.is_from(
+                    Record {
+                        roots: &net.board.roots,
+                        round,
+                        contact: &contact,
+                    },
+                    j,
+                    &answer,
+                ) {
                     got[i][j] = Some(answer)
                 }
             }
@@ -440,7 +555,11 @@ impl Engine {
     }
 
     /// The owners' cells, the decision, and the order bytes it includes.
-    fn admit(&mut self, waiting: Option<Vec<Waiting>>, posts: Vec<Option<Vec<u8>>>) -> Result<Vec<Option<Vec<u8>>>> {
+    fn admit(
+        &mut self,
+        waiting: Option<Vec<Waiting>>,
+        posts: Vec<Option<Vec<u8>>>,
+    ) -> Result<Vec<Option<Vec<u8>>>> {
         let (Some(net), Some(waiting)) = (self.net.as_mut(), waiting) else {
             return Ok(posts);
         };
@@ -452,12 +571,18 @@ impl Engine {
                 continue;
             };
             let bytes = w.roster.order(&payload);
-            let r = Reservation { ticket: w.ticket, holder: w.holder };
+            let r = Reservation {
+                ticket: w.ticket,
+                holder: w.holder,
+            };
             let cell = Cell::new(r, w.key, bytes.clone()).map_err(|_| Error::Admission)?;
             net.traffic.cell_bytes += cell.encode().len();
             net.traffic.order_bytes += bytes.len();
             net.world.admit(&cell).map_err(|_| Error::Admission)?;
-            net.posted.push(Some(Posted { bytes, ticket: w.ticket.index }));
+            net.posted.push(Some(Posted {
+                bytes,
+                ticket: w.ticket.index,
+            }));
             rosters.push(w.roster)
         }
         let decision = net.world.decide().map_err(|_| Error::Admission)?;
@@ -473,7 +598,8 @@ impl Engine {
         // A header for another ticket, roster or policy is no order either:
         // it leaves an empty payload.
         let payload = |(p, r): (&Option<Posted>, &Roster)| {
-            p.as_ref().map(|p| r.payload(&p.bytes).unwrap_or(&[]).to_vec())
+            p.as_ref()
+                .map(|p| r.payload(&p.bytes).unwrap_or(&[]).to_vec())
         };
         Ok(net.posted.iter().zip(&rosters).map(payload).collect())
     }
@@ -510,7 +636,11 @@ impl Engine {
                     self.nudge(lot, change)
                 }
             }
-            items.push(open(if j == 0 { "quantity" } else { "digit" }, d.i, self.sub(&d.at, &s.a)));
+            items.push(open(
+                if j == 0 { "quantity" } else { "digit" },
+                d.i,
+                self.sub(&d.at, &s.a),
+            ));
         }
         if items.is_empty() {
             return Ok(());
@@ -567,11 +697,18 @@ impl Engine {
                     let items = xs.into_iter().map(|(q, x)| open("excess", q, x)).collect();
                     let half = k.p / 2;
                     let values = self.open_all(items)?;
-                    values.into_iter().map(|v| u32::from(v > 0 && v <= half)).collect()
+                    values
+                        .into_iter()
+                        .map(|v| u32::from(v > 0 && v <= half))
+                        .collect()
                 } else {
                     let index: Vec<usize> = xs.iter().map(|x| x.0).collect();
                     let bits = self.gts(xs, bound)?;
-                    let items = index.into_iter().zip(bits).map(|(q, b)| open("sign", q, b)).collect();
+                    let items = index
+                        .into_iter()
+                        .zip(bits)
+                        .map(|(q, b)| open("sign", q, b))
+                        .collect();
                     self.open_all(items)?
                 };
                 let above = signs.iter().take_while(|&&b| b == 1).count();
@@ -626,7 +763,11 @@ impl Engine {
                     break x;
                 }
             };
-            let fills: Vec<Row> = live.iter().zip(takes).map(|(d, t)| self.add(&d.strict, &t)).collect();
+            let fills: Vec<Row> = live
+                .iter()
+                .zip(takes)
+                .map(|(d, t)| self.add(&d.strict, &t))
+                .collect();
             let mut conservation = self.constant(0);
             for (d, fill) in live.iter().zip(&fills) {
                 k.axpy(&mut conservation, 1, &self.sub(fill, &d.supply));

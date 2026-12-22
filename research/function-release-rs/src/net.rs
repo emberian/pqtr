@@ -16,7 +16,10 @@
 //! validator key: a board starts at a base of its own ([Board::new]).
 use pqtr_core::{
     Hash,
-    auth::{Address, Admission, Closed, Delivery, Evidence, Handle, Opening, PUBLIC, Proof, Roots, Signed, Statement, Transcript},
+    auth::{
+        Address, Admission, Closed, Delivery, Evidence, Handle, Opening, PUBLIC, Proof, Roots,
+        Signed, Statement, Transcript,
+    },
     sha3_256,
     sig::{self, SigningKey, VerifyKey},
 };
@@ -84,7 +87,7 @@ pub struct Committed {
 }
 
 enum Source {
-    Round(Closed, Vec<Handle>),
+    Round(Box<Closed>, Vec<Handle>),
     /// A tree no transcript makes: a corrupt party's.
     Listed(Vec<Opening>),
 }
@@ -106,7 +109,11 @@ impl Committed {
     pub fn delivery(&self, to: Option<Pid>) -> Option<Delivery> {
         match &self.source {
             Source::Round(closed, _) => closed.delivery(to.map_or(PUBLIC, |t| t as u32)),
-            Source::Listed(_) => Some(Delivery { salt: None, group: None, other: None }),
+            Source::Listed(_) => Some(Delivery {
+                salt: None,
+                group: None,
+                other: None,
+            }),
         }
     }
 }
@@ -150,7 +157,10 @@ impl Pki {
         let digest = statement.digest();
         let mut cache = self.signed.lock().unwrap();
         if let Some(s) = cache.get(&(from, digest)) {
-            return Signed { statement, signature: s.clone() };
+            return Signed {
+                statement,
+                signature: s.clone(),
+            };
         }
         drop(cache);
         let signed = Signed::sign(statement, &self.keys[from].1);
@@ -187,34 +197,74 @@ impl Board {
     }
     /// The root `from` signed for `round`.
     pub fn root(&self, round: u32, from: Pid) -> Option<Hash> {
-        Some(self.roots.signed(from as u32, self.at(round))?.statement.root)
+        Some(
+            self.roots
+                .signed(from as u32, self.at(round))?
+                .statement
+                .root,
+        )
     }
     /// Register a party's messages of one round, close it and sign. `seed`
     /// salts the private ones: a secret of the sender, or anything when
     /// there are none.
-    pub fn commit(&self, pki: &Pki, session: &Hash, round: u32, from: Pid, items: Vec<Item>, seed: Hash) -> Committed {
+    pub fn commit(
+        &self,
+        pki: &Pki,
+        session: &Hash,
+        round: u32,
+        from: Pid,
+        items: Vec<Item>,
+        seed: Hash,
+    ) -> Committed {
         let mut t = Transcript::new(from as u32, self.at(round), seed);
         let handles = items
             .iter()
-            .map(|i| t.register(i.address(session, round), &i.bytes()).expect("one message per place"))
+            .map(|i| {
+                t.register(i.address(session, round), &i.bytes())
+                    .expect("one message per place")
+            })
             .collect();
         let closed = t.close([0; 32]);
         Committed {
             signed: pki.sign(closed.statement()),
             items,
             round,
-            source: Source::Round(closed, handles),
+            source: Source::Round(Box::new(closed), handles),
         }
     }
     /// A corrupt party's posts, which may hold two at one place: a
     /// [Transcript] refuses that, a hand-made tree does not.
-    pub fn commit_any(&self, pki: &Pki, session: &Hash, round: u32, from: Pid, items: Vec<Item>) -> Committed {
-        let bodies: Vec<_> = items.iter().map(|i| (i.address(session, round), i.bytes())).collect();
+    pub fn commit_any(
+        &self,
+        pki: &Pki,
+        session: &Hash,
+        round: u32,
+        from: Pid,
+        items: Vec<Item>,
+    ) -> Committed {
+        let bodies: Vec<_> = items
+            .iter()
+            .map(|i| (i.address(session, round), i.bytes()))
+            .collect();
         let list: Vec<_> = bodies.iter().map(|(a, b)| (*a, &b[..])).collect();
-        let empty = Delivery { salt: None, group: None, other: None };
+        let empty = Delivery {
+            salt: None,
+            group: None,
+            other: None,
+        };
         let (root, openings) = empty.openings(from as u32, PUBLIC, &list).expect("posts");
-        let statement = Statement { validator: from as u32, round: self.at(round), root, context: [0; 32] };
-        Committed { signed: pki.sign(statement), items, round, source: Source::Listed(openings) }
+        let statement = Statement {
+            validator: from as u32,
+            round: self.at(round),
+            root,
+            context: [0; 32],
+        };
+        Committed {
+            signed: pki.sign(statement),
+            items,
+            round,
+            source: Source::Listed(openings),
+        }
     }
     pub fn readable(&self, session: &Hash, m: &Message, p: u32) -> bool {
         m.item.body.iter().all(|&x| x < p)
@@ -228,16 +278,32 @@ impl Board {
     }
     /// All of one sender's posts of a round, in order: readable when they
     /// rebuild its signed root, i.e. when every opening would hold.
-    pub fn readable_all(&self, session: &Hash, round: u32, from: Pid, items: &[Item], delivery: &Delivery, p: u32) -> bool {
+    pub fn readable_all(
+        &self,
+        session: &Hash,
+        round: u32,
+        from: Pid,
+        items: &[Item],
+        delivery: &Delivery,
+        p: u32,
+    ) -> bool {
         let Some(root) = self.root(round, from) else {
             return false;
         };
-        if items.iter().any(|i| i.to.is_some() || i.body.iter().any(|&x| x >= p)) {
+        if items
+            .iter()
+            .any(|i| i.to.is_some() || i.body.iter().any(|&x| x >= p))
+        {
             return false;
         }
-        let bodies: Vec<_> = items.iter().map(|i| (i.address(session, round), i.bytes())).collect();
+        let bodies: Vec<_> = items
+            .iter()
+            .map(|i| (i.address(session, round), i.bytes()))
+            .collect();
         let list: Vec<_> = bodies.iter().map(|(a, b)| (*a, &b[..])).collect();
-        delivery.openings(from as u32, PUBLIC, &list).is_some_and(|o| o.0 == root)
+        delivery
+            .openings(from as u32, PUBLIC, &list)
+            .is_some_and(|o| o.0 == root)
     }
     /// A readable message as evidence for anyone who holds its sender's key.
     pub fn proof(&self, session: &Hash, m: &Message) -> Option<Proof> {
@@ -258,7 +324,11 @@ mod tests {
     const S: Hash = [9; 32];
 
     fn round(b: &Board, pki: &Pki, from: Pid, values: &[u32]) -> Committed {
-        let items = values.iter().enumerate().map(|(i, &v)| Item::post(i, "x", i, vec![v])).collect();
+        let items = values
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| Item::post(i, "x", i, vec![v]))
+            .collect();
         b.commit(pki, &S, 1, from, items, [0; 32])
     }
 
@@ -267,7 +337,9 @@ mod tests {
         let pki = Pki::new(&[1; 32], 3);
         let mut board = Board::new(&pki, 7);
         let honest = round(&board, &pki, 0, &[5, 6, 7]);
-        let all = |b: &Board, items: &[Item]| b.readable_all(&S, 1, 0, items, &honest.delivery(None).unwrap(), P);
+        let all = |b: &Board, items: &[Item]| {
+            b.readable_all(&S, 1, 0, items, &honest.delivery(None).unwrap(), P)
+        };
         // Someone else's statement in 0's name arrives first: it is ignored.
         let mut early = round(&board, &pki, 2, &[5, 9, 7]).signed;
         early.statement.validator = 0;
@@ -293,7 +365,14 @@ mod tests {
         board.post(round(&board, &pki, 0, &[1, 1, 1]).signed);
         assert!(board.readable(&S, &m, P));
         let keys: Vec<_> = (0..3).map(|i| pki.verifying_key(i)).collect();
-        assert_eq!(board.evidence.iter().map(|e| e.convicts(&keys)).collect::<Vec<_>>(), [Some(0)]);
+        assert_eq!(
+            board
+                .evidence
+                .iter()
+                .map(|e| e.convicts(&keys))
+                .collect::<Vec<_>>(),
+            [Some(0)]
+        );
         // Another round, slot, label, index or session.
         for change in 0..4 {
             let mut r = m.clone();
@@ -322,8 +401,22 @@ mod tests {
             let mut s = c.signed.clone();
             match mutate {
                 0 => s.signature[10] ^= 1,
-                1 => s.signature = pki.sign(Statement { round: 2, ..s.statement }).signature,
-                _ => s.signature = pki.sign(Statement { validator: 1, ..s.statement }).signature,
+                1 => {
+                    s.signature = pki
+                        .sign(Statement {
+                            round: 2,
+                            ..s.statement
+                        })
+                        .signature
+                }
+                _ => {
+                    s.signature = pki
+                        .sign(Statement {
+                            validator: 1,
+                            ..s.statement
+                        })
+                        .signature
+                }
             }
             board.post(s);
             assert!(!board.readable(&S, &c.message(0), P));

@@ -15,6 +15,7 @@
 //! No order is checked, because none can be wrong (`mask`), and no round
 //! waits for a missing post: a sharing is on one polynomial by
 //! construction, so an opening is good as soon as it decodes.
+#![deny(unsafe_code)]
 mod clear;
 mod draw;
 mod field;
@@ -23,6 +24,7 @@ mod net;
 pub mod prep;
 mod trial;
 mod view;
+#[allow(unsafe_code)]
 mod wipe;
 mod world;
 #[cfg(test)]
@@ -36,10 +38,10 @@ use pqtr_core::{Hash, auth::Evidence, sha3_256};
 use pqtr_sched::{Kind, Member, Tag};
 pub use prep::{Adversary, Deviation, Stock, Traffic};
 use prep::{Table, Triple};
-pub use trial::{Faults, Trial};
-pub use wipe::Wiping;
 use std::collections::BTreeSet;
 use std::sync::Arc;
+pub use trial::{Faults, Trial};
+pub use wipe::Wiping;
 use world::{Registry, World};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +62,13 @@ pub struct Order {
 impl Order {
     /// Unit orders have quantity 1.
     pub fn new(limit: usize, sell: bool, quantity: u32) -> Self {
-        Self { limit, sell, quantity, mine: false, malformed: false }
+        Self {
+            limit,
+            sell,
+            quantity,
+            mine: false,
+            malformed: false,
+        }
     }
     /// This order, posted as bytes that are no order.
     pub fn malformed(mut self) -> Self {
@@ -211,6 +219,7 @@ impl Config {
             || self.digit == 0
             || self.digit.min(self.levels.ilog2()) > self.field.p.ilog2()
             || self.levels.ilog2() > 24
+            || self.tickets > 20
             || self.bits >= 20
             || (self.bits > 0 && self.mode == Mode::Bit)
             || orders > 1 << self.tickets
@@ -221,6 +230,13 @@ impl Config {
             price_bits: self.levels.ilog2(),
             digit: self.digit,
             bits: self.bits,
+        }
+    }
+    fn terms(&self) -> mask::Terms {
+        mask::Terms {
+            k: self.field,
+            f: self.f,
+            len: self.shape().answer_len(self.field),
         }
     }
     /// For each price digit, log2 of the ways of each search step in it.
@@ -244,7 +260,11 @@ impl Config {
             comparisons: self.comparisons(b),
             triples: self.triples(b),
             // Only the certificate needs coins.
-            coins: if self.mode == Mode::Bit { coins(self.field) } else { 0 },
+            coins: if self.mode == Mode::Bit {
+                coins(self.field)
+            } else {
+                0
+            },
             tickets: b,
             order: self.shape(),
             fold: prep::FOLD,
@@ -252,19 +272,52 @@ impl Config {
         }
     }
     fn pki(&self) -> Arc<net::Pki> {
-        Registry::get(self.tag, 3 * self.f + 1, self.tickets).pki.clone()
+        Registry::get(self.tag, 3 * self.f + 1, self.tickets)
+            .pki
+            .clone()
     }
     /// Run preprocessing among the validators for a batch of `b` orders.
+    /// None for parameters that [Config::accepts] refuses, or when too few
+    /// validators are left.
     pub fn prepare(&self, b: usize, seed: u64, adv: &Adversary) -> Option<Stock> {
+        if !self.valid(b) {
+            return None;
+        }
         prep::prepare(self.params(b), &self.pki(), &self.tag.encode(), seed, adv)
     }
     /// The same, looked at.
-    fn traced(&self, b: usize, seed: u64, adv: &Adversary, mut look: prep::Look) -> Result<(Stock, prep::Look)> {
-        let stock = prep::attempts(self.params(b), &self.pki(), &self.tag.encode(), seed, adv, Some(&mut look));
+    fn traced(
+        &self,
+        b: usize,
+        seed: u64,
+        adv: &Adversary,
+        mut look: prep::Look,
+    ) -> Result<(Stock, prep::Look)> {
+        let stock = prep::attempts(
+            self.params(b),
+            &self.pki(),
+            &self.tag.encode(),
+            seed,
+            adv,
+            Some(&mut look),
+        );
         Ok((stock.map_err(|_| Error::Offline)?, look))
     }
-    fn couple(&self, b: usize, trace: &prep::couple::Trace, corrupt: &[usize], moves: &prep::couple::Moves) -> Option<prep::Look> {
-        prep::couple(self.params(b), &self.pki(), &self.tag.encode(), trace, corrupt, moves)
+    fn couple(
+        &self,
+        b: usize,
+        trace: &prep::couple::Trace,
+        corrupt: &[usize],
+        moves: &prep::couple::Moves,
+    ) -> Option<prep::Look> {
+        prep::couple(
+            self.params(b),
+            &self.pki(),
+            &self.tag.encode(),
+            trace,
+            corrupt,
+            moves,
+        )
     }
     /// Run preprocessing, then the batch. The seed stands for every party's
     /// private randomness in this simulation and must never be treated as a
@@ -434,9 +487,7 @@ impl Engine {
             ..
         } = cfg;
         assert!(levels.is_power_of_two() && levels > 1);
-        assert!(
-            bits < 20 && (bits == 0 || mode == Mode::Value)
-        );
+        assert!(bits < 20 && (bits == 0 || mode == Mode::Value));
         let n = 3 * f + 1;
         let mut e = Self {
             cfg,
@@ -545,14 +596,13 @@ impl Engine {
     /// The move that makes `row` open to the forced value `offset` posts
     /// after everything already posted.
     fn delta(&self, row: &Row, offset: usize) -> u32 {
-        if let Some(want) = &self.fixture.forced {
-            self.k.sub(
-                want[self.view.posts.len() + offset],
-                self.secret(row),
-            )
-        } else {
-            0
-        }
+        // A run that opens more than the forced one stops at its round.
+        let want = self
+            .fixture
+            .forced
+            .as_ref()
+            .and_then(|f| f.get(self.view.posts.len() + offset));
+        want.map_or(0, |&want| self.k.sub(want, self.secret(row)))
     }
     fn faulty(&mut self, j: usize) {
         self.stats.faulty.insert(world::member(j));
@@ -586,7 +636,8 @@ impl Engine {
         let mut got = match &mut self.net {
             None => sent,
             Some(net) => {
-                let (got, conflicts) = Self::transport(net, &self.fixture, &self.corrupt, k.p, round, &items, &sent);
+                let (got, conflicts) =
+                    Self::transport(net, &self.fixture, &self.corrupt, k.p, round, &items, &sent);
                 for j in conflicts {
                     self.stats.faulty.insert(world::member(j));
                 }
@@ -604,7 +655,9 @@ impl Engine {
                 return Err(Error::Forcing);
             }
             if self.record {
-                self.view.corrupt.push(self.corrupt.iter().map(|&i| it.row[i]).collect());
+                self.view
+                    .corrupt
+                    .push(self.corrupt.iter().map(|&i| it.row[i]).collect());
             }
             self.view.posts.push(Post {
                 round,
@@ -625,24 +678,35 @@ impl Engine {
     /// post is enters. A round that never decodes stops the batch.
     fn close(&mut self, got: &mut [Vec<Option<u32>>]) {
         let late = |j: usize| {
-            let l = self.fixture.late.iter().find(|l| l.0 == j && l.1 == self.round);
+            let l = self
+                .fixture
+                .late
+                .iter()
+                .find(|l| l.0 == j && l.1 == self.round);
             l.map_or(0, |l| l.2)
         };
         let arrival: Vec<u64> = (0..self.n).map(late).collect();
         let at = |posts: &[Option<u32>], t: u64| -> Vec<Option<u32>> {
-            posts.iter().zip(&arrival).map(|(&v, &a)| v.filter(|_| a <= t)).collect()
+            posts
+                .iter()
+                .zip(&arrival)
+                .map(|(&v, &a)| v.filter(|_| a <= t))
+                .collect()
         };
         let mut times = arrival.clone();
         times.sort_unstable();
         times.dedup();
         let last = times.pop().unwrap_or(0);
-        let decodes = |t: &u64| got.iter().all(|posts| self.code.decode(&at(posts, *t)).is_some());
+        let decodes = |t: &u64| {
+            got.iter()
+                .all(|posts| self.code.decode(&at(posts, *t)).is_some())
+        };
         let t = times.into_iter().find(decodes).unwrap_or(last);
         for posts in got.iter_mut() {
             *posts = at(posts, t)
         }
         if let Some(net) = &mut self.net {
-            net.traffic.waited += t
+            net.traffic.waited = net.traffic.waited.saturating_add(t)
         }
     }
 
@@ -680,8 +744,11 @@ impl Engine {
         for j in 0..n {
             let mut leaves: Vec<Item> = items
                 .iter()
+                .zip(sent)
                 .enumerate()
-                .filter_map(|(q, it)| sent[q][j].map(|v| Item::post(q, it.label, it.index, vec![v])))
+                .filter_map(|(q, (it, sent))| {
+                    sent[j].map(|v| Item::post(q, it.label, it.index, vec![v]))
+                })
                 .collect();
             if leaves.is_empty() {
                 continue;
@@ -710,21 +777,36 @@ impl Engine {
             net.board.post(signed);
             if fx.tworoots.contains(&j) {
                 let other = vec![Item::post(0, items[0].label, items[0].index, vec![0])];
-                net.board.post(net.board.commit(&pki, &net.session, r, j, other, [0; 32]).signed)
+                net.board.post(
+                    net.board
+                        .commit(&pki, &net.session, r, j, other, [0; 32])
+                        .signed,
+                )
             }
             // One value per slot, at the place the protocol gives the slot.
             let placed = c.items.iter().all(|it| {
                 let want = items.get(it.slot as usize);
-                it.body.len() == 1 && want.is_some_and(|w| w.label == it.label && w.index as u32 == it.index)
+                it.body.len() == 1
+                    && want.is_some_and(|w| w.label == it.label && w.index as u32 == it.index)
             });
-            if placed && net.board.readable_all(&net.session, r, j, &c.items, &c.delivery(None).unwrap(), p) {
+            if placed
+                && net.board.readable_all(
+                    &net.session,
+                    r,
+                    j,
+                    &c.items,
+                    &c.delivery(None).unwrap(),
+                    p,
+                )
+            {
                 let mut first = vec![None; items.len()];
                 for (at, it) in c.items.iter().enumerate() {
                     let q = it.slot as usize;
                     record(&mut got, q, j, it.body[0]);
                     let one = *first[q].get_or_insert(at);
                     if c.items[one].body != it.body {
-                        let [a, b] = [one, at].map(|i| net.board.proof(&net.session, &c.message(i)));
+                        let [a, b] =
+                            [one, at].map(|i| net.board.proof(&net.session, &c.message(i)));
                         let twice = Evidence::double_message(&a.unwrap(), &b.unwrap());
                         net.board.evidence.push(twice);
                     }
@@ -738,9 +820,13 @@ impl Engine {
                 let leaves: Vec<Item> = items
                     .iter()
                     .enumerate()
-                    .map(|(q, it)| Item::post(q, it.label, it.index, vec![(it.row[victim] + 1) % p]))
+                    .map(|(q, it)| {
+                        Item::post(q, it.label, it.index, vec![(it.row[victim] + 1) % p])
+                    })
                     .collect();
-                let c = net.board.commit(&pki, &net.session, r, forger, leaves, [0; 32]);
+                let c = net
+                    .board
+                    .commit(&pki, &net.session, r, forger, leaves, [0; 32]);
                 for q in 0..items.len() {
                     let mut m = c.message(q);
                     m.from = victim;
@@ -752,12 +838,27 @@ impl Engine {
         }
         // Whom the evidence so far convicts: two statements for a round, or
         // two posts at one place.
-        let convicted = net.board.evidence.iter().filter_map(|e| e.convicts(net.board.roots.keys()));
-        (got, convicted.map(|j| j as usize).collect::<BTreeSet<_>>().into_iter().collect())
+        let convicted = net
+            .board
+            .evidence
+            .iter()
+            .filter_map(|e| e.convicts(net.board.roots.keys()));
+        (
+            got,
+            convicted
+                .map(|j| j as usize)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+        )
     }
 
     fn open_one(&mut self, label: &'static str, index: usize, row: &Row) -> Result<u32> {
-        match self.open_round(vec![open(label, index, row.clone())])?.pop().unwrap() {
+        match self
+            .open_round(vec![open(label, index, row.clone())])?
+            .pop()
+            .unwrap()
+        {
             Some((v, bad)) => {
                 for j in bad {
                     self.faulty(j)
@@ -840,7 +941,10 @@ impl Engine {
     }
     #[cfg(test)]
     fn product(&mut self, label: &'static str, i: usize, x: &Row, y: &Row) -> Result<Row> {
-        Ok(self.products(vec![(label, i, x.clone(), y.clone())])?.pop().unwrap())
+        Ok(self
+            .products(vec![(label, i, x.clone(), y.clone())])?
+            .pop()
+            .unwrap())
     }
 
     /// [r < a] from the digit tables: a sum, plus one product unless the

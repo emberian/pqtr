@@ -95,9 +95,9 @@ fn prime_factors(mut n: u32) -> Vec<u32> {
     let mut out = vec![];
     let mut q = 2;
     while q * q <= n {
-        if n % q == 0 {
+        if n.is_multiple_of(q) {
             out.push(q);
-            while n % q == 0 {
+            while n.is_multiple_of(q) {
                 n /= q
             }
         }
@@ -118,7 +118,8 @@ impl Ext {
             .expect("a generator");
         let least = (bits as f64 / (p as f64).log2()).ceil() as usize;
         let fits = |d: &usize| {
-            prime_factors(*d as u32).iter().all(|q| qs.contains(q)) && (d % 4 != 0 || p % 4 == 1)
+            prime_factors(*d as u32).iter().all(|q| qs.contains(q))
+                && (!d.is_multiple_of(4) || p % 4 == 1)
         };
         let d = (least.max(2)..).find(fits).expect("a degree");
         Self { k, d, g }
@@ -158,7 +159,9 @@ impl Ext {
     pub fn lagrange(&self, m: usize, at: &[u32]) -> Vec<Wide> {
         let k = self.k;
         // (at - j) for every node, and the products of all but one.
-        let terms: Vec<Wide> = (1..=m as u32).map(|j| self.sub(at, &self.embed(j))).collect();
+        let terms: Vec<Wide> = (1..=m as u32)
+            .map(|j| self.sub(at, &self.embed(j)))
+            .collect();
         let mut before = vec![self.embed(1)];
         for t in &terms {
             before.push(self.mul(before.last().unwrap(), t))
@@ -191,7 +194,12 @@ impl Ext {
             })
             .collect();
         let mut m: Vec<Row> = (0..d)
-            .map(|i| cols.iter().map(|c| c[i]).chain([u32::from(i == 0)]).collect())
+            .map(|i| {
+                cols.iter()
+                    .map(|c| c[i])
+                    .chain([u32::from(i == 0)])
+                    .collect()
+            })
             .collect();
         for col in 0..d {
             let piv = (col..d).find(|&r| m[r][col] != 0)?;
@@ -368,14 +376,19 @@ mod tests {
         let e = Ext::new(Field::new(31), 9);
         let at = vec![5, 17];
         let l = e.lagrange(4, &at);
-        let sum = l.iter().fold(e.embed(0), |s, x| e.sub(&s, &e.sub(&e.embed(0), x)));
+        let sum = l
+            .iter()
+            .fold(e.embed(0), |s, x| e.sub(&s, &e.sub(&e.embed(0), x)));
         assert_eq!(sum, e.embed(1));
         // A polynomial of degree 3 over K is recovered at the point.
         let poly = |x: &Wide| -> Wide {
             let x2 = e.mul(x, x);
             let x3 = e.mul(&x2, x);
             let add = |a: &Wide, b: &Wide| e.sub(a, &e.sub(&e.embed(0), b));
-            add(&add(&e.embed(4), &e.mul(&e.embed(7), x)), &add(&e.mul(&e.embed(2), &x2), &e.mul(&e.embed(9), &x3)))
+            add(
+                &add(&e.embed(4), &e.mul(&e.embed(7), x)),
+                &add(&e.mul(&e.embed(2), &x2), &e.mul(&e.embed(9), &x3)),
+            )
         };
         let mut got = e.embed(0);
         for (j, c) in l.iter().enumerate() {

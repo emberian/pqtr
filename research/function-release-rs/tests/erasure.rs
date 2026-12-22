@@ -33,7 +33,10 @@ fn locked<T>(f: impl FnOnce() -> T) -> T {
 fn padded(l: Layout) -> (Layout, usize) {
     let align = l.align().max(align_of::<Head>());
     let room = size_of::<Head>().next_multiple_of(align);
-    (Layout::from_size_align(room + l.size(), align).unwrap(), room)
+    (
+        Layout::from_size_align(room + l.size(), align).unwrap(),
+        room,
+    )
 }
 
 // SAFETY: a block is a System block with `room` bytes before it that hold
@@ -50,7 +53,11 @@ unsafe impl GlobalAlloc for Probe {
             let p = p.add(room);
             let head = p.sub(size_of::<Head>()) as *mut Head;
             locked(|| {
-                *head = Head { next: FIRST, prev: std::ptr::null_mut(), size: l.size() };
+                *head = Head {
+                    next: FIRST,
+                    prev: std::ptr::null_mut(),
+                    size: l.size(),
+                };
                 if !FIRST.is_null() {
                     (*FIRST).prev = head
                 }
@@ -65,13 +72,20 @@ unsafe impl GlobalAlloc for Probe {
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         let (whole, room) = padded(l);
         unsafe {
-            if std::slice::from_raw_parts(p, l.size()).iter().any(|&b| b != 0) {
+            if std::slice::from_raw_parts(p, l.size())
+                .iter()
+                .any(|&b| b != 0)
+            {
                 DIRTY.fetch_add(1, SeqCst);
             }
             let head = p.sub(size_of::<Head>()) as *mut Head;
             locked(|| {
                 let Head { next, prev, .. } = *head;
-                if prev.is_null() { FIRST = next } else { (*prev).next = next }
+                if prev.is_null() {
+                    FIRST = next
+                } else {
+                    (*prev).next = next
+                }
                 if !next.is_null() {
                     (*next).prev = prev
                 }
@@ -106,7 +120,14 @@ fn rows(s: &Stock) -> Vec<&Row> {
         out.extend(t.hi.iter().chain(&t.lo))
     }
     for m in &s.masks {
-        out.extend(m.digits.iter().flatten().chain(&m.quantity).chain(&m.lot).chain([&m.side, &m.pad]));
+        out.extend(
+            m.digits
+                .iter()
+                .flatten()
+                .chain(&m.quantity)
+                .chain(&m.lot)
+                .chain([&m.side, &m.pad]),
+        );
         for x in m.scale.iter().flatten() {
             out.push(&x.a);
             out.extend(&x.table)
@@ -125,7 +146,12 @@ fn nothing_of_a_batch_outlives_it() {
         Probe.dealloc(p, l);
     }
     assert_eq!(DIRTY.swap(0, SeqCst), 1);
-    let slot = Slot { chain_id: 3, epoch: 1, round: 1, outcome: 0 };
+    let slot = Slot {
+        chain_id: 3,
+        epoch: 1,
+        round: 1,
+        outcome: 0,
+    };
     for (p, bits, mode) in [(8191, 0, Mode::Bit), (524287, 3, Mode::Value)] {
         let cfg = Config {
             tag: Tag::new(Kind::Sealed, slot),
@@ -160,17 +186,29 @@ fn nothing_of_a_batch_outlives_it() {
         // Search by the complement, so that the list searched for is not found.
         wanted.iter_mut().flatten().for_each(|b| *b = !*b);
         let holds = |b: &[u8]| {
-            wanted.iter().any(|w| b.len() >= w.len() && b.windows(w.len()).step_by(4).any(|v| v.iter().zip(w).all(|(x, y)| *x == !*y)))
+            wanted.iter().any(|w| {
+                b.len() >= w.len()
+                    && b.windows(w.len())
+                        .step_by(4)
+                        .any(|v| v.iter().zip(w).all(|(x, y)| *x == !*y))
+            })
         };
         assert!(live(holds) >= n);
-        let faults = Faults { wrong: vec![6], silent: vec![5], late: vec![] };
+        let faults = Faults {
+            wrong: vec![6],
+            silent: vec![5],
+            late: vec![],
+        };
         let t = cfg.trial(&orders, 2, stock, &faults, 0).unwrap();
         assert_eq!(t.stopped, None);
         assert_eq!(live(holds), 0);
         // A batch that stops erases as well.
         let stock = cfg.prepare(5, 2, &Adversary::default()).unwrap();
         assert!(live(holds) >= n);
-        let faults = Faults { wrong: vec![4, 5, 6], ..Faults::default() };
+        let faults = Faults {
+            wrong: vec![4, 5, 6],
+            ..Faults::default()
+        };
         let t = cfg.trial(&orders, 2, stock, &faults, 0).unwrap();
         assert!(t.stopped.is_some());
         assert_eq!(live(holds), 0);

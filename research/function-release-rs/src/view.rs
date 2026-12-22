@@ -10,8 +10,8 @@
 //! value behind the stock has to move; `prep::couple` turns that into the
 //! honest dealers' draws.
 use super::*;
-use prep::couple::{Seen, TicketMove, Trace};
 use prep::Look;
+use prep::couple::{Seen, TicketMove, Trace};
 
 /// Where the value behind a sharing can be moved to fit a forced opening.
 #[derive(Clone, Copy)]
@@ -27,7 +27,10 @@ pub(crate) enum At {
 impl Engine {
     /// The value of a sharing that every validator with shares agrees on.
     pub(crate) fn secret(&self, row: &Row) -> u32 {
-        let here: Vec<usize> = (0..self.n).filter(|j| !self.absent.contains(j)).take(self.cfg.f + 1).collect();
+        let here: Vec<usize> = (0..self.n)
+            .filter(|j| !self.absent.contains(j))
+            .take(self.cfg.f + 1)
+            .collect();
         let xs: Row = here.iter().map(|&j| j as u32 + 1).collect();
         let ys: Row = here.iter().map(|&j| row[j]).collect();
         self.k.dot(&self.k.lagrange(&xs, 0), &ys)
@@ -70,8 +73,16 @@ impl Engine {
         }
         let k = self.k;
         let s = self.cfg.shape();
-        let mut now = TicketMove { scalars: vec![0; s.randoms() - 1], ..TicketMove::default() };
-        if let Some(want) = self.fixture.forced_orders.get(i).and_then(|b| Fields::decode(&s, b)) {
+        let mut now = TicketMove {
+            scalars: vec![0; s.randoms() - 1],
+            ..TicketMove::default()
+        };
+        if let Some(want) = self
+            .fixture
+            .forced_orders
+            .get(i)
+            .and_then(|b| Fields::decode(&s, b))
+        {
             let values: Row = m.answer(k, &s).iter().map(|r| self.secret(r)).collect();
             let old = mask::read_answer(k, &s, &values).0;
             let new = Fields::of(&s, o.limit, o.sell, o.quantity).minus(&s, &want);
@@ -91,7 +102,11 @@ impl Engine {
                 let x = self.secret(&m.scale[0].as_ref().unwrap().a);
                 self.nudge(lot, k.mul(x, flip(old.side, new.side)))
             }
-            for (row, (&a, &b)) in m.quantity.iter_mut().zip(old.quantity.iter().zip(&new.quantity)) {
+            for (row, (&a, &b)) in m
+                .quantity
+                .iter_mut()
+                .zip(old.quantity.iter().zip(&new.quantity))
+            {
                 self.nudge(row, flip(a, b))
             }
             now.fields = Some(new)
@@ -124,15 +139,39 @@ pub(crate) struct Second {
 impl<'a> First<'a> {
     /// `corrupt` are exactly f validators; `setup` prepares every engine
     /// used. `adv` acts in preprocessing.
-    pub fn run(cfg: Config, book: &[Order], seed: u64, corrupt: &[usize], adv: &'a Adversary, setup: &'a dyn Fn(&mut Engine)) -> Result<Self> {
+    pub fn run(
+        cfg: Config,
+        book: &[Order],
+        seed: u64,
+        corrupt: &[usize],
+        adv: &'a Adversary,
+        setup: &'a dyn Fn(&mut Engine),
+    ) -> Result<Self> {
         let (stock, look) = cfg.traced(book.len(), seed, adv, Look::default())?;
         let trace = look.trace.expect("kept");
         let mut engine = Self::engine(cfg, seed, corrupt, setup, stock.clone());
         let outcome = engine.run(book)?;
         let seen = trace.seen(corrupt);
-        Ok(Self { cfg, seed, adv, corrupt: corrupt.to_vec(), setup, stock, trace, seen, engine, outcome })
+        Ok(Self {
+            cfg,
+            seed,
+            adv,
+            corrupt: corrupt.to_vec(),
+            setup,
+            stock,
+            trace,
+            seen,
+            engine,
+            outcome,
+        })
     }
-    fn engine(cfg: Config, seed: u64, corrupt: &[usize], setup: &dyn Fn(&mut Engine), stock: Stock) -> Engine {
+    fn engine(
+        cfg: Config,
+        seed: u64,
+        corrupt: &[usize],
+        setup: &dyn Fn(&mut Engine),
+        stock: Stock,
+    ) -> Engine {
         let mut e = Engine::new(cfg, seed);
         e.set_corrupt(corrupt.to_vec());
         e.record = true;
@@ -145,15 +184,33 @@ impl<'a> First<'a> {
     /// price gives.
     pub fn against(&self, book: &[Order]) -> Result<Second> {
         let values: Option<Row> = self.engine.view.posts.iter().map(|p| p.value).collect();
-        let mut moved = Self::engine(self.cfg, self.seed, &self.corrupt, self.setup, self.stock.clone());
+        let mut moved = Self::engine(
+            self.cfg,
+            self.seed,
+            &self.corrupt,
+            self.setup,
+            self.stock.clone(),
+        );
         moved.fixture.forced = Some(values.ok_or(Error::Undecodable)?);
         moved.fixture.forced_orders = self.engine.view.orders.clone();
         moved.run(book)?;
-        let look = self.cfg.couple(self.stock.masks.len(), &self.trace, &self.corrupt, &moved.moves).ok_or(Error::Forcing)?;
+        let look = self
+            .cfg
+            .couple(
+                self.stock.masks.len(),
+                &self.trace,
+                &self.corrupt,
+                &moved.moves,
+            )
+            .ok_or(Error::Forcing)?;
         let (stock, look) = self.cfg.traced(book.len(), self.seed, self.adv, look)?;
         let mut engine = Self::engine(self.cfg, self.seed, &self.corrupt, self.setup, stock);
         let outcome = engine.run(book)?;
         let same_preprocessing = look.trace.expect("kept").seen(&self.corrupt) == self.seen;
-        Ok(Second { engine, outcome, same_preprocessing })
+        Ok(Second {
+            engine,
+            outcome,
+            same_preprocessing,
+        })
     }
 }

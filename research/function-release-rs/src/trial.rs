@@ -49,11 +49,19 @@ impl Config {
     }
     /// Generate and commit every validator's keys, kept for the calls after.
     pub fn commit(&self) {
+        assert!(self.valid(0), "parameters out of range");
         Registry::get(self.tag, 3 * self.f + 1, self.tickets);
     }
     /// One batch on a stock from `prepare`, watching validator `watch`.
-    pub fn trial(self, orders: &[Order], seed: u64, stock: Stock, faults: &Faults, watch: usize) -> Result<Trial> {
-        if !self.valid(orders.len()) {
+    pub fn trial(
+        self,
+        orders: &[Order],
+        seed: u64,
+        stock: Stock,
+        faults: &Faults,
+        watch: usize,
+    ) -> Result<Trial> {
+        if !self.valid(orders.len()) || watch > 3 * self.f {
             return Err(Error::Invalid);
         }
         let mut e = Engine::new(self, seed);
@@ -73,7 +81,13 @@ impl Config {
     /// one of the last f validators, whose view the construction holds
     /// fixed. `Err(Forcing)` if no coins exist, which is what books with
     /// different prices give.
-    pub fn same_view(self, a: &[Order], b: &[Order], seed: u64, watch: usize) -> Result<[Trial; 2]> {
+    pub fn same_view(
+        self,
+        a: &[Order],
+        b: &[Order],
+        seed: u64,
+        watch: usize,
+    ) -> Result<[Trial; 2]> {
         let n = 3 * self.f + 1;
         if !self.valid(a.len()) || a.len() != b.len() || !(n - self.f..n).contains(&watch) {
             return Err(Error::Invalid);
@@ -86,7 +100,10 @@ impl Config {
         if !second.same_preprocessing || second.engine.view != first.engine.view {
             return Err(Error::Forcing);
         }
-        Ok([first.engine.finish(Ok(first.outcome)), second.engine.finish(Ok(second.outcome))])
+        Ok([
+            first.engine.finish(Ok(first.outcome)),
+            second.engine.finish(Ok(second.outcome)),
+        ])
     }
 }
 
@@ -108,7 +125,11 @@ impl Engine {
             absent: self.absent,
             pads: self.pads,
             column: self.columns,
-            posted: net.posted.into_iter().map(|s| s.map(|s| (s.ticket, s.bytes))).collect(),
+            posted: net
+                .posted
+                .into_iter()
+                .map(|s| s.map(|s| (s.ticket, s.bytes)))
+                .collect(),
         }
     }
 }

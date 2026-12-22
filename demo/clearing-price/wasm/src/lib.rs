@@ -1,7 +1,9 @@
 //! The browser's door to `function_release`: JSON in, JSON and one array of
 //! posted values out. No protocol logic lives here.
 use function_release::prep::Failure;
-use function_release::{Adversary, Config, Deviation, Error, Faults, Field, Mode, Order, Stock, Trial, Wiping};
+use function_release::{
+    Adversary, Config, Deviation, Error, Faults, Field, Mode, Order, Stock, Trial, Wiping,
+};
 use pqtr_core::{Slot, sha3_256};
 use pqtr_sched::{Kind, Tag};
 use serde::{Deserialize, Serialize};
@@ -144,10 +146,21 @@ impl Batch {
     #[wasm_bindgen(constructor)]
     pub fn new(json: &str) -> Result<Batch, String> {
         let i: Input = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        let seed = u64::from_str_radix(&i.seed, 16).map_err(|_| "the seed is 1 to 16 hex digits")?;
+        let seed =
+            u64::from_str_radix(&i.seed, 16).map_err(|_| "the seed is 1 to 16 hex digits")?;
         let n = 3 * i.f + 1;
-        let ids = i.wrong.iter().chain(&i.silent).chain(&i.cheats).chain(i.late.iter().map(|l| &l.0));
-        if i.f == 0 || i.watch >= n || ids.into_iter().any(|&j| j >= n) || !i.levels.is_power_of_two() || i.levels < 4 {
+        let ids = i
+            .wrong
+            .iter()
+            .chain(&i.silent)
+            .chain(&i.cheats)
+            .chain(i.late.iter().map(|l| &l.0));
+        if i.f == 0
+            || i.watch >= n
+            || ids.into_iter().any(|&j| j >= n)
+            || !i.levels.is_power_of_two()
+            || i.levels < 4
+        {
             return Err("parameters out of range".into());
         }
         // The validators' keys follow from the tag, so the tag follows from
@@ -156,15 +169,28 @@ impl Batch {
         let word = |k: usize| u64::from_le_bytes(h[k..k + 8].try_into().unwrap());
         let tag = Tag::new(
             Kind::Sealed,
-            Slot { chain_id: 1, epoch: word(0) >> 1, round: word(8) >> 1, outcome: 0 },
+            Slot {
+                chain_id: 1,
+                epoch: word(0) >> 1,
+                round: word(8) >> 1,
+                outcome: 0,
+            },
         );
         let cfg = Config {
             tag,
-            field: if i.bits == 0 { Field::new(8191) } else { Field::new(524287) },
+            field: if i.bits == 0 {
+                Field::new(8191)
+            } else {
+                Field::new(524287)
+            },
             f: i.f,
             levels: i.levels,
             bits: i.bits,
-            mode: if i.certificate { Mode::Bit } else { Mode::Value },
+            mode: if i.certificate {
+                Mode::Bit
+            } else {
+                Mode::Value
+            },
             tickets: (i.orders.len().max(2) - 1).ilog2() as u8 + 1,
             fan: i.fan,
             digit: 4,
@@ -172,7 +198,11 @@ impl Batch {
         if i.orders.is_empty() || !cfg.accepts(i.orders.len()) {
             return Err("the protocol does not accept these parameters".into());
         }
-        let faults = Faults { wrong: i.wrong, silent: i.silent, late: i.late };
+        let faults = Faults {
+            wrong: i.wrong,
+            silent: i.silent,
+            late: i.late,
+        };
         Ok(Batch {
             cfg,
             seed,
@@ -191,7 +221,10 @@ impl Batch {
     /// Step 2: preprocessing. Returns its traffic and its attempts.
     pub fn prepare(&mut self) -> Result<String, String> {
         let acts = self.cheats.iter().map(|&j| (j, Deviation::Deal)).collect();
-        let adv = Adversary { acts, ..Adversary::default() };
+        let adv = Adversary {
+            acts,
+            ..Adversary::default()
+        };
         let stock = self
             .cfg
             .prepare(self.orders.len(), self.seed, &adv)
@@ -240,11 +273,18 @@ impl Batch {
     pub fn same_view(&mut self, other: &str) -> Result<String, String> {
         let o: Vec<OrderIn> = serde_json::from_str(other).map_err(|e| e.to_string())?;
         let other = orders(&o, self.cfg.levels, self.cfg.bits)?;
-        match self.cfg.same_view(&self.orders, &other, self.seed, self.watch) {
+        match self
+            .cfg
+            .same_view(&self.orders, &other, self.seed, self.watch)
+        {
             Ok([a, b]) => {
                 self.posted = flat(&a);
                 self.posted.extend(flat(&b));
-                Ok(format!("[{},{}]", self.output(&self.orders, &a), self.output(&other, &b)))
+                Ok(format!(
+                    "[{},{}]",
+                    self.output(&self.orders, &a),
+                    self.output(&other, &b)
+                ))
             }
             Err(Error::Forcing) => Ok("\"none\"".into()),
             Err(e) => Err(format!("{e:?}")),
@@ -253,7 +293,11 @@ impl Batch {
 }
 
 fn flat(t: &Trial) -> Vec<i32> {
-    t.public.posts.iter().flat_map(|p| p.sent.iter().map(|v| v.map_or(-1, |v| v as i32))).collect()
+    t.public
+        .posts
+        .iter()
+        .flat_map(|p| p.sent.iter().map(|v| v.map_or(-1, |v| v as i32)))
+        .collect()
 }
 
 impl Batch {
@@ -273,7 +317,11 @@ impl Batch {
             stopped: t.stopped.map(|e| format!("{e:?}")),
             price,
             certificate: p.certificate,
-            rejected: p.rejected.iter().map(|(i, e)| (*i, format!("{e:?}"))).collect(),
+            rejected: p
+                .rejected
+                .iter()
+                .map(|(i, e)| (*i, format!("{e:?}")))
+                .collect(),
             faulty: p.faulty.iter().map(|&m| m as usize).collect(),
             provable: t.provable.iter().map(|&(i, j)| (i, j + 1)).collect(),
             absent: t.absent.iter().map(|&j| j + 1).collect(),
@@ -283,13 +331,23 @@ impl Batch {
             posts: p
                 .posts
                 .iter()
-                .map(|p| PostOut { round: p.round, label: p.label, index: p.index, value: p.value })
+                .map(|p| PostOut {
+                    round: p.round,
+                    label: p.label,
+                    index: p.index,
+                    value: p.value,
+                })
                 .collect(),
             column: t.column.clone(),
             posted: t
                 .posted
                 .iter()
-                .map(|s| s.as_ref().map(|(ticket, b)| PostedOut { ticket: *ticket, order: hex(b) }))
+                .map(|s| {
+                    s.as_ref().map(|(ticket, b)| PostedOut {
+                        ticket: *ticket,
+                        order: hex(b),
+                    })
+                })
                 .collect(),
             comparisons: p.comparisons,
             products: p.products,

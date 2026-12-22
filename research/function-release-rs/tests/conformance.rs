@@ -12,7 +12,12 @@ const P: u32 = 8191;
 const LEVELS: usize = 16;
 
 fn config(p: u32, bits: usize, mode: Mode, fan: u32, digit: u32) -> Config {
-    let slot = Slot { chain_id: 1, epoch: 1, round: 1, outcome: 0 };
+    let slot = Slot {
+        chain_id: 1,
+        epoch: 1,
+        round: 1,
+        outcome: 0,
+    };
     Config {
         tag: Tag::new(Kind::Sealed, slot),
         field: Field::new(p),
@@ -27,7 +32,9 @@ fn config(p: u32, bits: usize, mode: Mode, fan: u32, digit: u32) -> Config {
 }
 
 fn book(req: Req, orders: &[Order]) -> Req {
-    orders.iter().fold(req.tok(orders.len()), |r, o| r.tok(o.limit).tok(o.quantity).flag(o.sell))
+    orders.iter().fold(req.tok(orders.len()), |r, o| {
+        r.tok(o.limit).tok(o.quantity).flag(o.sell)
+    })
 }
 
 fn random_book(rng: &mut Rng, bits: usize) -> Vec<Order> {
@@ -41,7 +48,11 @@ fn random_book(rng: &mut Rng, bits: usize) -> Vec<Order> {
                 1 => (centre + rng.below(3) as usize).min(LEVELS - 1),
                 _ => rng.below(LEVELS as u64) as usize,
             };
-            let quantity = if bits == 0 { 1 } else { rng.below(1 << bits) as u32 };
+            let quantity = if bits == 0 {
+                1
+            } else {
+                rng.below(1 << bits) as u32
+            };
             Order::new(limit, rng.coin(), quantity)
         })
         .collect()
@@ -63,13 +74,36 @@ fn run(cfg: Config, orders: &[Order], seed: u64) -> Run {
     let fills = orders
         .iter()
         .enumerate()
-        .map(|(i, o)| o.read(cfg.field, cfg.mode, out.price, out.padded[i].unwrap(), sim.pads[i]))
+        .map(|(i, o)| {
+            o.read(
+                cfg.field,
+                cfg.mode,
+                out.price,
+                out.padded[i].unwrap(),
+                sim.pads[i],
+            )
+        })
         .collect();
-    let signs = out.posts.iter().filter(|p| p.label == "sign").map(|p| p.value.unwrap()).collect();
+    let signs = out
+        .posts
+        .iter()
+        .filter(|p| p.label == "sign")
+        .map(|p| p.value.unwrap())
+        .collect();
     let mut labels: Vec<&'static str> = out.posts.iter().map(|p| p.label).collect();
     labels.dedup();
-    let digit_openings = out.posts.iter().filter(|p| p.label == "digit" || p.label == "quantity").count();
-    Run { price: out.price, fills, signs, labels, digit_openings }
+    let digit_openings = out
+        .posts
+        .iter()
+        .filter(|p| p.label == "digit" || p.label == "quantity")
+        .count();
+    Run {
+        price: out.price,
+        fills,
+        signs,
+        labels,
+        digit_openings,
+    }
 }
 
 fn model_clear(r: &mut Runner, orders: &[Order]) -> (usize, Vec<u32>) {
@@ -94,7 +128,9 @@ fn model_bisect(r: &mut Runner, orders: &[Order]) -> (Vec<(usize, bool)>, usize)
 /// and for each shape of the search.
 #[test]
 fn price_and_fills_agree() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xf7e1_0001);
     let mut ties = 0;
     for (p, bits, mode, fan, digit) in [
@@ -116,13 +152,20 @@ fn price_and_fills_agree() {
             assert_eq!(code.fills, fills, "{orders:?} at {price}");
             // The model's search over the levels ends at the same price.
             assert_eq!(model_bisect(&mut r, &orders).1, price, "{orders:?}");
-            ties += orders.iter().filter(|o| o.limit == price).count().saturating_sub(1);
+            ties += orders
+                .iter()
+                .filter(|o| o.limit == price)
+                .count()
+                .saturating_sub(1);
             // Control: a buyer of one more unit above every limit moves a fill or the price.
             if orders.len() < 8 && orders.iter().all(|o| o.limit < LEVELS - 1) {
                 let mut more = orders.clone();
                 more.push(Order::new(LEVELS - 1, false, 1));
                 let (p2, f2) = model_clear(&mut r, &more);
-                assert!(p2 != price || f2[..orders.len()] != fills[..], "control {orders:?}");
+                assert!(
+                    p2 != price || f2[..orders.len()] != fills[..],
+                    "control {orders:?}"
+                );
             }
         }
     }
@@ -133,7 +176,9 @@ fn price_and_fills_agree() {
 /// in order, whatever the digit size.
 #[test]
 fn two_way_search_opens_the_bisections_signs() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xf7e1_0002);
     for digit in [4, 2, 1] {
         let cfg = config(P, 0, Mode::Value, 1, digit);
@@ -164,15 +209,30 @@ fn two_way_search_opens_the_bisections_signs() {
 /// ("high", "low") and the fill phase ("take", "fill") are outside the theory by its own text.
 #[test]
 fn differs_search_shape_and_digit_openings() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
-    let orders = vec![Order::new(9, false, 1), Order::new(6, true, 1), Order::new(12, false, 1), Order::new(3, true, 1)];
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
+    let orders = vec![
+        Order::new(9, false, 1),
+        Order::new(6, true, 1),
+        Order::new(12, false, 1),
+        Order::new(3, true, 1),
+    ];
     let (steps, price) = model_bisect(&mut r, &orders);
     assert_eq!(steps.len(), 4);
-    let kinds = |run: &Run| run.labels.iter().copied().collect::<std::collections::BTreeSet<_>>();
+    let kinds = |run: &Run| {
+        run.labels
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
     // One digit, two-way steps: the model's run, and no opening per order before a digit.
     let plain = run(config(P, 0, Mode::Value, 1, 4), &orders, 7);
     assert_eq!(plain.signs.len(), 4);
-    assert_eq!(kinds(&plain), ["masked", "high", "low", "sign", "take", "fill"].into());
+    assert_eq!(
+        kinds(&plain),
+        ["masked", "high", "low", "sign", "take", "fill"].into()
+    );
     // (1) Four-way steps: three signs a step, six in all.
     let wide = run(config(P, 0, Mode::Value, 2, 4), &orders, 7);
     assert_eq!(wide.price, price);

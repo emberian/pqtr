@@ -139,14 +139,21 @@ impl Fields {
                 .map(|((&a, &b), w)| a.wrapping_sub(b) & ((1 << w) - 1))
                 .collect(),
             side: self.side ^ mask.side,
-            quantity: self.quantity.iter().zip(&mask.quantity).map(|(a, b)| a ^ b).collect(),
+            quantity: self
+                .quantity
+                .iter()
+                .zip(&mask.quantity)
+                .map(|(a, b)| a ^ b)
+                .collect(),
         }
     }
     /// The fields packed low bit first; spare bits are zero.
     pub fn encode(&self, s: &Shape) -> Vec<u8> {
         let mut out = vec![0; s.payload_len()];
         let mut at = 0;
-        let ones = std::iter::once(&self.side).chain(&self.quantity).map(|&v| (v, 1));
+        let ones = std::iter::once(&self.side)
+            .chain(&self.quantity)
+            .map(|&v| (v, 1));
         for (v, w) in self.digits.iter().copied().zip(s.digits()).chain(ones) {
             for b in 0..w {
                 out[at / 8] |= ((v >> b & 1) as u8) << (at % 8);
@@ -214,7 +221,14 @@ impl Mask {
                 })
             })
             .collect();
-        Self { digits, side, quantity, scale, lot, pad }
+        Self {
+            digits,
+            side,
+            quantity,
+            scale,
+            lot,
+            pad,
+        }
     }
     /// What the owner is told: every random field, packed, and the pad.
     pub fn answer(&self, k: Field, s: &Shape) -> Vec<Row> {
@@ -244,7 +258,11 @@ pub fn read_answer(k: Field, s: &Shape, values: &[u32]) -> (Fields, u32) {
         .collect();
     let quantity = fields.split_off(digits.len() + 1);
     let side = fields.pop().unwrap();
-    let mask = Fields { digits: fields, side, quantity };
+    let mask = Fields {
+        digits: fields,
+        side,
+        quantity,
+    };
     (mask, *values.last().unwrap())
 }
 
@@ -302,6 +320,24 @@ pub struct Shown {
     coins: [u8; 32],
     hello: Hello,
     answer: Answer,
+}
+
+/// What an answer is measured against: the field, f and its length in
+/// elements.
+#[derive(Clone, Copy)]
+pub struct Terms {
+    pub k: Field,
+    pub f: usize,
+    pub len: usize,
+}
+
+/// What the chain has on record about a ticket's answers: the validators'
+/// statements, the round of the answers and the ticket's contact.
+#[derive(Clone, Copy)]
+pub struct Record<'a> {
+    pub roots: &'a Roots,
+    pub round: u64,
+    pub contact: &'a Hash,
 }
 
 /// Evidence that a validator answered an owner wrongly. If its answer holds
@@ -370,7 +406,11 @@ impl Roster {
         header.push(1);
         header.extend(ticket.encode());
         header.extend(sha3_256(&[b"pqtr/frel/v2/order", &bind]));
-        Ok(Self { ticket, keys, header })
+        Ok(Self {
+            ticket,
+            keys,
+            header,
+        })
     }
     /// The order's bytes: header and public fields.
     pub fn order(&self, payload: &[u8]) -> Vec<u8> {
@@ -407,13 +447,26 @@ impl Roster {
                 path: tree.path(j as u32).unwrap(),
             })
             .collect();
-        (Channel { contact: tree.root(), secrets, coins }, hellos)
+        (
+            Channel {
+                contact: tree.root(),
+                secrets,
+                coins,
+            },
+            hellos,
+        )
     }
     /// Validator j's shares under the shared secret, or back.
     fn crypt(&self, ss: &[u8], contact: &Hash, j: usize, body: &mut [u8]) {
         let mut stream = Zeroizing::new(vec![0u8; body.len()]);
         shake256(
-            &[b"pqtr/frel/v4/answer", ss, &self.header, contact, &(j as u32).to_le_bytes()],
+            &[
+                b"pqtr/frel/v4/answer",
+                ss,
+                &self.header,
+                contact,
+                &(j as u32).to_le_bytes(),
+            ],
             &mut stream,
         );
         for (a, b) in body.iter_mut().zip(stream.iter()) {
@@ -431,7 +484,10 @@ impl Roster {
     }
     fn on_record(&self, j: usize, contact: &Hash, hello: &Hello) -> bool {
         let count = self.keys.len() as u32;
-        hello.path.index == j as u32 && hello.path.verify(contact, count, self.leaf(&hello.ciphertext))
+        hello.path.index == j as u32
+            && hello
+                .path
+                .verify(contact, count, self.leaf(&hello.ciphertext))
     }
     /// Validator j's answer to a hello, given the contact the chain has on
     /// record for the ticket. The caller checks that the reservation is
@@ -449,7 +505,8 @@ impl Roster {
         if !self.on_record(j, contact, hello) {
             return Err(Bad::Contact);
         }
-        let ct = kem::MlKem768Ciphertext::try_from(&hello.ciphertext[..]).map_err(|_| Bad::Encoding)?;
+        let ct =
+            kem::MlKem768Ciphertext::try_from(&hello.ciphertext[..]).map_err(|_| Bad::Encoding)?;
         let ss = Zeroizing::new(kem::decapsulate(sk, &ct));
         let mut body = pack(shares, width(k));
         self.crypt(ss.as_ref(), contact, j, &mut body);
@@ -457,10 +514,24 @@ impl Roster {
     }
     /// Whether an answer is validator j's: it opens under j's statement of
     /// the answers' `round`. Whatever does not is no answer.
-    pub fn is_from(&self, roots: &Roots, round: u64, contact: &Hash, j: usize, answer: &Answer) -> bool {
-        roots.readable(j as u32, round, &self.address(contact), &answer.body, &answer.opening)
+    pub fn is_from(&self, on: Record, j: usize, answer: &Answer) -> bool {
+        on.roots.readable(
+            j as u32,
+            on.round,
+            &self.address(on.contact),
+            &answer.body,
+            &answer.opening,
+        )
     }
-    fn open(&self, k: Field, ss: &[u8], contact: &Hash, j: usize, body: &[u8], len: usize) -> Option<Row> {
+    fn open(
+        &self,
+        k: Field,
+        ss: &[u8],
+        contact: &Hash,
+        j: usize,
+        body: &[u8],
+        len: usize,
+    ) -> Option<Row> {
         let mut plain = Zeroizing::new(body.to_vec());
         if plain.len() != answer_bytes(k, len) {
             return None;
@@ -472,7 +543,14 @@ impl Roster {
     }
     /// The owner's reading of validator j's answer: None if it is not `len`
     /// field elements.
-    pub fn read(&self, k: Field, ch: &Channel, j: usize, answer: &Answer, len: usize) -> Option<Row> {
+    pub fn read(
+        &self,
+        k: Field,
+        ch: &Channel,
+        j: usize,
+        answer: &Answer,
+        len: usize,
+    ) -> Option<Row> {
         self.open(k, &ch.secrets[j][..], &ch.contact, j, &answer.body, len)
     }
     /// The owner's evidence against `accused`, from the answers it holds
@@ -480,14 +558,12 @@ impl Roster {
     /// answer of the accused, or too few right ones to show it wrong.
     pub fn accuse(
         &self,
-        k: Field,
-        f: usize,
+        t: Terms,
         ch: &Channel,
         hellos: &[Hello],
         answers: &[Option<Answer>],
         accused: usize,
         right: &[usize],
-        len: usize,
     ) -> Option<WrongAnswer> {
         let show = |j: usize| {
             Some(Shown {
@@ -498,29 +574,40 @@ impl Roster {
             })
         };
         let shown = show(accused)?;
-        if self.read(k, ch, accused, &shown.answer, len).is_none() {
-            return Some(WrongAnswer { accused: shown, others: vec![] });
+        if self.read(t.k, ch, accused, &shown.answer, t.len).is_none() {
+            return Some(WrongAnswer {
+                accused: shown,
+                others: vec![],
+            });
         }
-        let others = right.iter().filter_map(|&j| show(j)).take(2 * f + 1).collect::<Vec<_>>();
-        (others.len() == 2 * f + 1).then_some(WrongAnswer { accused: shown, others })
+        let others = right
+            .iter()
+            .filter_map(|&j| show(j))
+            .take(2 * t.f + 1)
+            .collect::<Vec<_>>();
+        (others.len() == 2 * t.f + 1).then_some(WrongAnswer {
+            accused: shown,
+            others,
+        })
     }
     /// What a shown answer says: None if it is not that validator's answer
     /// to this ticket's contact, Some(None) if it holds no field elements.
-    fn shown(&self, roots: &Roots, round: u64, contact: &Hash, k: Field, s: &Shown, len: usize) -> Option<Option<Row>> {
+    fn shown(&self, on: Record, t: Terms, s: &Shown) -> Option<Option<Row>> {
         let j = s.validator;
         let (ct, ss) = kem::encapsulate(self.keys.get(j)?, s.coins);
         let right = ct.as_ref()[..] == s.hello.ciphertext[..]
-            && self.on_record(j, contact, &s.hello)
-            && self.is_from(roots, round, contact, j, &s.answer);
-        right.then(|| self.open(k, &ss, contact, j, &s.answer.body, len))
+            && self.on_record(j, on.contact, &s.hello)
+            && self.is_from(on, j, &s.answer);
+        right.then(|| self.open(t.k, &ss, on.contact, j, &s.answer.body, t.len))
     }
     /// The validator this evidence convicts, judged from the chain's record
     /// alone: the ticket's contact and the statements of the answers' round.
     /// At most f of the 2f + 1 others are corrupt, so f + 1 honest ones fix
     /// the polynomial, and an honest answer lies on it.
-    pub fn convicts(&self, roots: &Roots, round: u64, contact: &Hash, k: Field, f: usize, len: usize, e: &WrongAnswer) -> Option<usize> {
+    pub fn convicts(&self, on: Record, t: Terms, e: &WrongAnswer) -> Option<usize> {
+        let Terms { k, f, .. } = t;
         let j = e.accused.validator;
-        let Some(values) = self.shown(roots, round, contact, k, &e.accused, len)? else {
+        let Some(values) = self.shown(on, t, &e.accused)? else {
             return Some(j);
         };
         let mut seen = std::collections::BTreeSet::from([j]);
@@ -530,7 +617,7 @@ impl Roster {
         let rows: Vec<Row> = e
             .others
             .iter()
-            .map(|o| self.shown(roots, round, contact, k, o, len)?)
+            .map(|o| self.shown(on, t, o)?)
             .collect::<Option<_>>()?;
         let xs: Row = e.others.iter().map(|o| o.validator as u32 + 1).collect();
         let code = Code::on(k, &xs, f);
@@ -552,7 +639,9 @@ mod tests {
     #[test]
     fn frel_pack_roundtrip() {
         for width in [3, 13, 19] {
-            let vals: Row = (0..37).map(|i| (i * 2654435761u64 % (1 << width)) as u32).collect();
+            let vals: Row = (0..37)
+                .map(|i| (i * 2654435761u64 % (1 << width)) as u32)
+                .collect();
             assert_eq!(unpack(&pack(&vals, width), width, vals.len()), vals);
         }
     }
@@ -562,7 +651,11 @@ mod tests {
     #[test]
     fn frel_every_payload_is_an_order() {
         for (price_bits, digit, bits) in [(2, 4, 0), (2, 1, 2), (3, 2, 1), (5, 2, 2)] {
-            let s = Shape { price_bits, digit, bits };
+            let s = Shape {
+                price_bits,
+                digit,
+                bits,
+            };
             let mask = Fields::of(&s, 1, true, 1);
             let mut seen = std::collections::BTreeSet::new();
             for x in 0u32..1 << (8 * s.payload_len()) {

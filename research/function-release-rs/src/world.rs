@@ -19,8 +19,8 @@
 //! closed by the clock, and never released. A validator takes a ticket's key
 //! for its own use while the lane is open, and the crate's release rule, run
 //! on the decision, publishes nothing and erases the lane.
-use crate::net::Pki;
 use crate::mask::Roster;
+use crate::net::Pki;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Hash, keccak, sha3_256};
 use pqtr_sched::{
@@ -47,8 +47,8 @@ pub struct Registry {
 
 impl Registry {
     pub fn get(tag: Tag, n: usize, bits: u8) -> Arc<Self> {
-        static CACHE: OnceLock<Mutex<HashMap<(Vec<u8>, usize, u8), Arc<Registry>>>> =
-            OnceLock::new();
+        type Known = HashMap<(Vec<u8>, usize, u8), Arc<Registry>>;
+        static CACHE: OnceLock<Mutex<Known>> = OnceLock::new();
         let key = (tag.encode().to_vec(), n, bits);
         let cache = CACHE.get_or_init(Mutex::default);
         if let Some(r) = cache.lock().unwrap().get(&key) {
@@ -191,7 +191,9 @@ impl World {
     }
     /// The lowest free ticket, for an owner to request.
     pub fn next_free(&self) -> Result<Ticket, Error> {
-        self.resolver.next_free(self.reg.tag).ok_or(Error::TicketTaken)
+        self.resolver
+            .next_free(self.reg.tag)
+            .ok_or(Error::TicketTaken)
     }
     /// A funded request in the open block. Records the contact beside it.
     pub fn request(&mut self, r: Reservation, contact: Hash) -> Result<(), Error> {
@@ -199,7 +201,10 @@ impl World {
         let h = self.height.max(1);
         self.resolver.request(h, &r, &funding, &mut self.funds)?;
         self.contacts.insert(r.ticket.index, contact);
-        self.pending.push(Grant { reservation: r, funding });
+        self.pending.push(Grant {
+            reservation: r,
+            funding,
+        });
         Ok(())
     }
     /// Close the block of requests; the next block carries one quorum
@@ -228,7 +233,9 @@ impl World {
     /// The contact a validator answers for a ticket: the one on record, once
     /// a quorum has acknowledged the reservation.
     pub fn contact(&self, ticket: u32) -> Option<&Hash> {
-        self.contacts.get(&ticket).filter(|_| self.acknowledged.contains(&ticket))
+        self.contacts
+            .get(&ticket)
+            .filter(|_| self.acknowledged.contains(&ticket))
     }
     pub fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {
         let h = self.block();
@@ -255,7 +262,11 @@ impl World {
     }
     /// Validator j's private key for a ticket, while the lane is open.
     pub fn ticket_key(&self, j: usize, ticket: Ticket) -> kem::MlKem768KeyPair {
-        kem::generate_key_pair(*self.masters[j].sealed_seed(&self.reg.epochs[j], ticket).unwrap())
+        kem::generate_key_pair(
+            *self.masters[j]
+                .sealed_seed(&self.reg.epochs[j], ticket)
+                .unwrap(),
+        )
     }
     /// Validator j's fresh secret for the salts of its answers' round.
     pub fn salt(&self, j: usize) -> Hash {
