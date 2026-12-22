@@ -22,6 +22,65 @@ Tags:
 Title alternatives considered: "Seeds, Not Shares"; "Silent post-quantum release from committed key schedules" (the
 working title); "A Key for Every Event". Ember decides.
 
+## Revision 5 (22 December 2026): the paper as it now stands
+
+Takes in "Revision 5 input" (four parts, end of this file), the block-wide receipt (`7949932`) and the shared
+authentication layer (`4eada17`). Where an older section disagrees, this one is current. I read the theorem
+statements and game definitions in the `.thy` files, the code at `73ccdea` (and the diff of `a63548f`) and the reports. I ran no test, no
+mutation and no Isabelle build. `CR/` theories are the working tree's (not committed there).
+
+### Claims and evidence
+
+| Paper | Evidence |
+|---|---|
+| Abstract, secrecy sentence | `leaf_ggm_secrecy` (static), `adaptive_secrecy_ggm` (one ciphertext, later corruption). The seed hash is not an oracle in the second; scope is in the late-corruption subsection and the limits |
+| Schedule: an aggregate leaf holds a one-time key and no seed hash | `master.rs`, `linear.rs` (READ); README "Linear release"; test `a_sum_release_is_signed_by_the_leaf_key` |
+| Lanes: wiping of punctured nodes, the defect | `c9b146d`; `tests/erasure.rs` (3 tests); `mutate_erasure.py` 3 of 3 (pqtr-a-2, second correction) |
+| Summed release: three rules, signed sums | `release_sum`, `verify_sum`, `verify_equivocation`, `combine` (READ); `Resolver::submit_batch`, `verify_wrong_batch`; `two_batches_open_one_mask`, `altered_share_is_a_known_shift`; tests named in report-isa-consA-sync 1.1 (n = 4, t = 2; 2 and 3 of 7 altered at t = 3) |
+| Theorem `thm:leaf` | `leaf_ggm_secrecy`, theory `Leaf_Hiding_GGM`; FIPS 203 Algorithms 16 and 18 as quoted in the LEAF report |
+| Theorem `thm:late` | `adaptive_secrecy_ggm`; per leaf and bit q_P/2^256 (the theory's 2(qp0+qp1)δ per leaf); `adaptive_secrecy_labelled`; `cpa_redA_random`; `act_is_enc_with` |
+| Proposition `prop:ticket`, several ciphertexts | `ticket_adaptive_secrecy`; `ticket_multi_secrecy` (the theory's n + 1 is the paper's k); eight hiding terms: TIX report section 3 |
+| Theorem `thm:routem`, several tags | `route_m_seeded_ind_cca`; `route_m_tags`, whose locale is `route_m`: independent keys, uniform dealing, unsigned raw sums |
+| Theorem `thm:recipient`, mixers | `recipient_cca_secrecy`, `mixer_unlinkable`, `cascade_layer_unlinkable` |
+| Receipts: 14 + 110R + 3,311a bytes; 168.9 kB at a = 51 | `Receipt::encode`, `Grant::LEN`, `encode_acks` (READ; ARITH) |
+| Mempool: 0.85 MB to 8 kB, total 0.60 MB, 0.81 MB with certificates | `docs/authentication-layer.md` sections 8, 9; `costs.out` item 4. A projection; the paper says so. The attestation signatures are not counted |
+| Mempool prototype signs its own receipt | `research/ef-mempool-a/src/slot.rs`, `decide` (READ) |
+| Tests 24 (16 unit, 8 integration), 36 of 36 | pqtr-a-2, second correction. The 36 contain the 15 of the earlier correction. First run 35 of 36; the survivor and its twin were killed after a test case was added |
+| Library about 13,000 lines | `wc` at HEAD, `src` and `tests` |
+
+### Pending before deposit
+
+1. **Ticket mutation list is stale.** 7 of the 48 mutations in `mutate_tickets.py` no longer match
+   `reservation.rs` exactly once since `7949932`: `receipt-dated-after-freeze` (2 matches), and with no match
+   `receipt-short-quorum`, `receipt-repeated-signer`, `receipt-other-holder`, `receipt-other-funding`,
+   `honest-ack-reassigns`, `honest-ack-after-freeze`. Repair the list, add mutations for the new rules (whole
+   receipt or none, excerpt path, grant count), re-run, and drop the footnote of the test table.
+2. **Seed hashes of ticket keys that decapsulate.** Pads and private delivery (`ef-mempool-a`) decapsulate chosen
+   ciphertexts under ticket keys whose leaf commits to seed-leaf hashes. The hiding argument does not cover such a
+   key. Summed release was fixed by dropping the hash. Decide the same here, or prove it. The `Sealed`
+   lanes of `a63548f` (committed while this revision was written) have the same shape: seed leaves committed,
+   `Master::sealed_seed` used privately. The paper names them only as a key use that no theorem covers.
+3. **Checked theory still open**: the seed hash as an oracle in the adaptive game and in the ticket chain; for
+   summed release a member corrupted between key generation and its release, interleaved tags, tree-derived keys
+   and several tags in one statement, evidence soundness; for tickets a policy per challenge, challenges across
+   outcomes, late corruption; for late corruption a policy chosen after the keys and several ciphertexts; several
+   challenges per recipient key; the whole cascade; the sum over outcomes for `branch_secrecy`.
+4. **Paper proofs to check**: the four extensions listed after Theorem `thm:late`; (q_H + n)/2^256 per hiding term
+   in the adaptive game and for tickets.
+5. **No cold reader** has read the theories of the consA-sync lane. The workshop tree that holds them is not
+   committed. `Consensus_Release_A` was built under its own name (34 theories, 15,142 lines, 22 Dec 04:36; from
+   the report, log not read by me). Items 1 and 2 of the older pending list are closed to that extent; its items
+   3 (first and third clause) and 4 are closed.
+6. **Measurements**: summed-release times precede the field-additive pad, the signature and its check; no time for
+   a one-time signature inside `release_sum` or `combine`. Items 7 and 8 of the older list stand.
+7. **Test counts**: a run of 89 library tests is reported at `c9b146d`; the 4 tests of `tests/anon.rs` and
+   `tests/rows.rs` are not in it, and `anon.rs` changed in `7949932`.
+8. **Authentication layer**: not wired into the mempool prototype. The projection needs every member to sign an
+   attestation in two consecutive slots; check that against Ethereum's attestation duties before leaning on it.
+9. **Related work to add**: 2015/860, 2011/581, 2020/765 (item 5 of the older list). Items 6 and 9 there stand.
+10. The README's "Threshold argument and limits" still says there is "no completed proof for this code and no
+    adaptive post-ciphertext opening bound"; that sentence is out of date.
+
 ## Editorial pass (22 December 2026, after `6884b69`; takes in "Revision 4 input")
 
 ember's instruction: process narration comes out of the paper. Results are stated as machine-checked in
