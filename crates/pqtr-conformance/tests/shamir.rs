@@ -37,7 +37,9 @@ fn check(r: &mut Runner, s: &[u16], cs: &[Vec<u16>], points: &[F], what: &str) {
 
 #[test]
 fn evaluation_points_agree() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     for n in [0usize, 1, 2, 4, 7, 100, 3328] {
         let want = r.ints(Req::new("gf_points").tok(n).as_str());
         // the reply is a list: its length, then the points
@@ -49,27 +51,51 @@ fn evaluation_points_agree() {
 
 #[test]
 fn fixed_sharings_agree() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let pts = parties(7);
     // degree 0: every share is the secret
     check(&mut r, &[5, 0, 3328], &[], &pts, "degree 0");
     // a zero top coefficient, a zero secret, the largest residues
-    check(&mut r, &[0, 1], &[vec![7, 3328], vec![0, 0]], &pts, "zero top coefficient");
-    check(&mut r, &[3328], &[vec![3328], vec![3328], vec![3328]], &pts, "largest residues");
+    check(
+        &mut r,
+        &[0, 1],
+        &[vec![7, 3328], vec![0, 0]],
+        &pts,
+        "zero top coefficient",
+    );
+    check(
+        &mut r,
+        &[3328],
+        &[vec![3328], vec![3328], vec![3328]],
+        &pts,
+        "largest residues",
+    );
     // the last point the model allows
-    check(&mut r, &[17, 2000], &[vec![1, 2], vec![3, 4]], &[F(3327), F(3328)], "last points");
+    check(
+        &mut r,
+        &[17, 2000],
+        &[vec![1, 2], vec![3, 4]],
+        &[F(3327), F(3328)],
+        "last points",
+    );
 }
 
 #[test]
 fn seeded_sharings_agree() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0x5a_0001);
     for case in 0..300 {
         let n = rng.range(1, 14) as usize;
         let d = rng.below(n as u64) as usize;
         let w = rng.range(1, 5) as usize;
         let s: Vec<u16> = (0..w).map(|_| field(&mut rng)).collect();
-        let cs: Vec<Vec<u16>> = (0..d).map(|_| (0..w).map(|_| field(&mut rng)).collect()).collect();
+        let cs: Vec<Vec<u16>> = (0..d)
+            .map(|_| (0..w).map(|_| field(&mut rng)).collect())
+            .collect();
         check(&mut r, &s, &cs, &parties(n), &format!("case {case}"));
     }
 }
@@ -78,7 +104,9 @@ fn seeded_sharings_agree() {
 /// comparison sees it at every point (the two polynomials differ by a monomial).
 #[test]
 fn a_changed_coefficient_is_seen() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0x5a_0002);
     for _ in 0..50 {
         let n = rng.range(3, 10) as usize;

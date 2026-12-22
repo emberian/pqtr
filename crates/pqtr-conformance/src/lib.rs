@@ -35,7 +35,10 @@ impl Runner {
             let msg = format!(
                 "SKIPPED: {why}. Build the runner with crates/pqtr-conformance/scripts/build-runner.sh"
             );
-            assert!(std::env::var_os("PQTR_CONFORMANCE_REQUIRE").is_none(), "{msg}");
+            assert!(
+                std::env::var_os("PQTR_CONFORMANCE_REQUIRE").is_none(),
+                "{msg}"
+            );
             eprintln!("{msg}");
             None
         };
@@ -49,11 +52,18 @@ impl Runner {
             .unwrap_or_else(|e| panic!("cannot start {}: {e}", path.display()));
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut r = Self { child, stdin, stdout };
+        let mut r = Self {
+            child,
+            stdin,
+            stdout,
+        };
         let have = r.call("commands");
         let have: Vec<&str> = have.split_whitespace().collect();
         if let Some(missing) = needs.iter().find(|c| !have.contains(c)) {
-            return skip(format!("the runner at {} has no command {missing}", path.display()));
+            return skip(format!(
+                "the runner at {} has no command {missing}",
+                path.display()
+            ));
         }
         Some(r)
     }
@@ -65,7 +75,10 @@ impl Runner {
             Err(e) => {
                 // a request can be thousands of tokens: show its start
                 let shown: String = request.chars().take(400).collect();
-                panic!("runner: {e}\nrequest ({} characters): {shown}", request.len())
+                panic!(
+                    "runner: {e}\nrequest ({} characters): {shown}",
+                    request.len()
+                )
             }
         }
     }
@@ -76,7 +89,11 @@ impl Runner {
         self.stdin.flush().expect("runner stdin");
         let mut line = String::new();
         let n = self.stdout.read_line(&mut line).expect("runner stdout");
-        assert!(n > 0, "the runner exited on a request of {} characters", request.len());
+        assert!(
+            n > 0,
+            "the runner exited on a request of {} characters",
+            request.len()
+        );
         let line = line.trim_end();
         match line.strip_prefix("ok") {
             Some(rest) => Ok(rest.trim_start().to_string()),
@@ -100,7 +117,10 @@ impl Drop for Runner {
 pub fn parse_ints(reply: &str) -> Vec<i128> {
     reply
         .split_whitespace()
-        .map(|t| t.parse().unwrap_or_else(|_| panic!("not an integer: {t} in {reply}")))
+        .map(|t| {
+            t.parse()
+                .unwrap_or_else(|_| panic!("not an integer: {t} in {reply}"))
+        })
         .collect()
 }
 
@@ -125,9 +145,14 @@ impl Req {
         self = self.tok(items.len());
         items.into_iter().fold(self, Req::tok)
     }
-    pub fn lists<T: Display, I: IntoIterator<Item = T>>(mut self, xss: impl IntoIterator<Item = I>) -> Self {
-        let rows: Vec<Vec<String>> =
-            xss.into_iter().map(|r| r.into_iter().map(|x| x.to_string()).collect()).collect();
+    pub fn lists<T: Display, I: IntoIterator<Item = T>>(
+        mut self,
+        xss: impl IntoIterator<Item = I>,
+    ) -> Self {
+        let rows: Vec<Vec<String>> = xss
+            .into_iter()
+            .map(|r| r.into_iter().map(|x| x.to_string()).collect())
+            .collect();
         self = self.tok(rows.len());
         rows.into_iter().fold(self, Req::list)
     }

@@ -33,8 +33,22 @@ fn error(code: i128) -> ReleaseError {
 
 fn model(r: &mut Runner, located: &[usize], p: Params, key: &[u16], votes: &[Share]) -> Out {
     let key_tokens = format!("1 {}", Req::default().list(key).as_str().trim());
-    let votes = votes.iter().map(|v| format!("{} {}", v.index(), Req::default().list(v.fields().iter().map(|x| x.0)).as_str().trim()));
-    let req = Req::new("release_unpacked").list(located).tok(p.n()).tok(p.f()).tok(key_tokens).list(votes);
+    let votes = votes.iter().map(|v| {
+        format!(
+            "{} {}",
+            v.index(),
+            Req::default()
+                .list(v.fields().iter().map(|x| x.0))
+                .as_str()
+                .trim()
+        )
+    });
+    let req = Req::new("release_unpacked")
+        .list(located)
+        .tok(p.n())
+        .tok(p.f())
+        .tok(key_tokens)
+        .list(votes);
     let reply = r.call(req.as_str());
     let mut reply = Reply::new(&reply);
     let out = if reply.flag() {
@@ -60,7 +74,11 @@ fn code(p: Params, ek: &[u8; 1184], votes: &[Share], want: &Out) -> Out {
             let mut v: Vec<u16> = s_hat.iter().map(|x| x.0).collect();
             if let Out::Key(w, _, _) = want {
                 let r: Vec<F> = w[768..].iter().map(|&x| F(x)).collect();
-                assert_eq!(rep.dk[2368..], z_from_shared(&r), "z is that of the model's r");
+                assert_eq!(
+                    rep.dk[2368..],
+                    z_from_shared(&r),
+                    "z is that of the model's r"
+                );
                 v.extend(&w[768..]);
             }
             Out::Key(v, rep.bad_validators, rep.agreeing)
@@ -94,15 +112,40 @@ fn key(r: &mut Runner, n: usize, seed: u8) -> Key {
     let mut s_hat = vec![F(0); 768];
     assert!(ring::decode_canonical(&rep.dk[..1152], &mut s_hat));
     // r is not in the key bytes: ask the model, with no key predicate, and check z.
-    let votes = k.shares.iter().map(|v| format!("{} {}", v.index(), Req::default().list(v.fields().iter().map(|x| x.0)).as_str().trim()));
-    let reply = r.call(Req::new("release_unpacked").list([0u8; 0]).tok(n).tok(p.f()).tok(0).list(votes).as_str());
+    let votes = k.shares.iter().map(|v| {
+        format!(
+            "{} {}",
+            v.index(),
+            Req::default()
+                .list(v.fields().iter().map(|x| x.0))
+                .as_str()
+                .trim()
+        )
+    });
+    let reply = r.call(
+        Req::new("release_unpacked")
+            .list([0u8; 0])
+            .tok(n)
+            .tok(p.f())
+            .tok(0)
+            .list(votes)
+            .as_str(),
+    );
     let mut reply = Reply::new(&reply);
     assert!(reply.flag(), "the model releases from all votes");
     let vector: Vec<u16> = reply.ints().into_iter().map(|x| x as u16).collect();
-    assert_eq!(vector[..768], s_hat.iter().map(|x| x.0).collect::<Vec<_>>()[..]);
+    assert_eq!(
+        vector[..768],
+        s_hat.iter().map(|x| x.0).collect::<Vec<_>>()[..]
+    );
     let rr: Vec<F> = vector[768..].iter().map(|&x| F(x)).collect();
     assert_eq!(rep.dk[2368..], z_from_shared(&rr));
-    Key { p, ek: k.ek, shares: k.shares, vector }
+    Key {
+        p,
+        ek: k.ek,
+        shares: k.shares,
+        vector,
+    }
 }
 
 fn check(r: &mut Runner, k: &Key, votes: &[Share], what: &str) -> Out {
@@ -111,8 +154,14 @@ fn check(r: &mut Runner, k: &Key, votes: &[Share], what: &str) -> Out {
     let got = code(k.p, &k.ek, votes, &slow);
     assert_eq!(got, slow, "{what}");
     if let Out::Key(_, bad, _) = &slow {
-        let located: Vec<usize> = (0..votes.len()).filter(|&i| bad.contains(&votes[i].index())).collect();
-        assert_eq!(model(r, &located, k.p, &k.vector, votes), slow, "{what}: the located set does not matter");
+        let located: Vec<usize> = (0..votes.len())
+            .filter(|&i| bad.contains(&votes[i].index()))
+            .collect();
+        assert_eq!(
+            model(r, &located, k.p, &k.vector, votes),
+            slow,
+            "{what}: the located set does not matter"
+        );
     }
     slow
 }
@@ -121,7 +170,9 @@ const NEEDS: &[&str] = &["release_unpacked", "gs_params", "smallest_agreement"];
 
 #[test]
 fn release_agrees_on_every_kind_of_board() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     for (n, seed) in [(4usize, 1u8), (7, 2)] {
         let k = key(&mut r, n, seed);
         let f = k.p.f();
@@ -144,31 +195,52 @@ fn release_agrees_on_every_kind_of_board() {
         votes[1] = wrong(&votes[1], &[9]);
         assert!(ok(check(&mut r, &k, &votes, "reversed")));
         // Insufficient: fewer than 2f + 1 votes, though f + 1 right votes determine the vector
-        assert_eq!(check(&mut r, &k, &s[..2 * f], "2f votes"), Out::Err(ReleaseError::Insufficient));
-        assert_eq!(check(&mut r, &k, &s[..f + 1], "f + 1 votes"), Out::Err(ReleaseError::Insufficient));
+        assert_eq!(
+            check(&mut r, &k, &s[..2 * f], "2f votes"),
+            Out::Err(ReleaseError::Insufficient)
+        );
+        assert_eq!(
+            check(&mut r, &k, &s[..f + 1], "f + 1 votes"),
+            Out::Err(ReleaseError::Insufficient)
+        );
         // InvalidShare: an index out of range (checked after the count, before duplicates)
         let mut votes = s.clone();
         votes[2] = Share::from_raw(n, votes[2].fields().to_vec());
         votes[3] = votes[0].clone();
-        assert_eq!(check(&mut r, &k, &votes, "index n"), Out::Err(ReleaseError::InvalidShare));
+        assert_eq!(
+            check(&mut r, &k, &votes, "index n"),
+            Out::Err(ReleaseError::InvalidShare)
+        );
         // Duplicate, and a duplicate before an index out of range
         let mut votes = s.clone();
         votes[3] = votes[0].clone();
-        assert_eq!(check(&mut r, &k, &votes, "duplicate"), Out::Err(ReleaseError::Duplicate));
+        assert_eq!(
+            check(&mut r, &k, &votes, "duplicate"),
+            Out::Err(ReleaseError::Duplicate)
+        );
         let mut votes = s.clone();
         votes[1] = votes[0].clone();
         votes[3] = Share::from_raw(n + 5, votes[3].fields().to_vec());
-        assert_eq!(check(&mut r, &k, &votes, "duplicate first"), Out::Err(ReleaseError::Duplicate));
+        assert_eq!(
+            check(&mut r, &k, &votes, "duplicate first"),
+            Out::Err(ReleaseError::Duplicate)
+        );
         // Uncorrectable: f + 1 wrong votes
         let mut votes = s.clone();
         for v in votes.iter_mut().take(f + 1) {
             *v = wrong(v, &[768 + 1]);
         }
-        assert_eq!(check(&mut r, &k, &votes, "f + 1 wrong"), Out::Err(ReleaseError::Uncorrectable));
+        assert_eq!(
+            check(&mut r, &k, &votes, "f + 1 wrong"),
+            Out::Err(ReleaseError::Uncorrectable)
+        );
         // InvalidKey: every vote moved to one other polynomial, so the votes agree on a
         // vector that is not the key
         let votes: Vec<Share> = s.iter().map(|v| wrong(v, &[0])).collect();
-        assert_eq!(check(&mut r, &k, &votes, "another vector"), Out::Err(ReleaseError::InvalidKey));
+        assert_eq!(
+            check(&mut r, &k, &votes, "another vector"),
+            Out::Err(ReleaseError::InvalidKey)
+        );
     }
 }
 
@@ -176,21 +248,31 @@ fn release_agrees_on_every_kind_of_board() {
 /// the decoder has the vector and names the wrong vote, and neither side releases.
 #[test]
 fn a_decoding_on_2f_agreeing_votes_is_not_released() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let k = key(&mut r, 7, 4);
     let f = k.p.f();
     let mut votes = k.shares[..2 * f + 1].to_vec();
     votes[0] = wrong(&votes[0], &[768 + 7]);
-    assert_eq!(check(&mut r, &k, &votes, "four right, one wrong"), Out::Err(ReleaseError::Uncorrectable));
+    assert_eq!(
+        check(&mut r, &k, &votes, "four right, one wrong"),
+        Out::Err(ReleaseError::Uncorrectable)
+    );
     votes.push(k.shares[2 * f + 1].clone());
-    assert_eq!(check(&mut r, &k, &votes, "five right, one wrong"), Out::Key(k.vector.clone(), vec![0], 2 * f + 1));
+    assert_eq!(
+        check(&mut r, &k, &votes, "five right, one wrong"),
+        Out::Key(k.vector.clone(), vec![0], 2 * f + 1)
+    );
 }
 
 /// Negative control: the model is given one more wrong vote than the code, and the two
 /// results must differ in the validators named.
 #[test]
 fn a_changed_vote_is_seen() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let k = key(&mut r, 7, 5);
     let mut votes = k.shares.clone();
     votes[4] = wrong(&votes[4], &[700]);
@@ -203,7 +285,9 @@ fn a_changed_vote_is_seen() {
 /// The multiplicity of the list decoder and the smallest agreement it reaches.
 #[test]
 fn list_decoding_parameters_agree() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let opt = |r: &mut Runner, req: Req| {
         let reply = r.call(req.as_str());
         let mut reply = Reply::new(&reply);
@@ -212,7 +296,14 @@ fn list_decoding_parameters_agree() {
     let mut rng = Rng::new(0x65_0001);
     let mut cases: Vec<(usize, usize, usize, usize)> = vec![];
     // the code's own uses: n votes, degree f + ell_s - 1, agreement n - f, cap 24
-    for (n, ell_s) in [(10usize, 2usize), (13, 2), (100, 8), (100, 12), (400, 32), (2000, 128)] {
+    for (n, ell_s) in [
+        (10usize, 2usize),
+        (13, 2),
+        (100, 8),
+        (100, 12),
+        (400, 32),
+        (2000, 128),
+    ] {
         let f = (n - 1) / 3;
         cases.push((n, f + ell_s - 1, n - f, 24));
         cases.push((n - f, f + ell_s - 1, n - 2 * f, 24));
@@ -237,8 +328,19 @@ fn list_decoding_parameters_agree() {
         }
         // floors from 1 (the code's callers pass at least d + 1) to past m
         for fl in [1, d + 1, a, m, m + 1] {
-            let want = opt(&mut r, Req::new("smallest_agreement").tok(m).tok(d).tok(fl).tok(cap));
-            assert_eq!(smallest_agreement(m, d, fl, cap), want, "smallest_agreement {m} {d} {fl} {cap}");
+            let want = opt(
+                &mut r,
+                Req::new("smallest_agreement")
+                    .tok(m)
+                    .tok(d)
+                    .tok(fl)
+                    .tok(cap),
+            );
+            assert_eq!(
+                smallest_agreement(m, d, fl, cap),
+                want,
+                "smallest_agreement {m} {d} {fl} {cap}"
+            );
         }
     }
     assert!(some > 100 && none > 50, "{some} {none}");

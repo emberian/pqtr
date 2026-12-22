@@ -579,11 +579,11 @@ impl Tm {
         for (r, b, vr) in &before.proposals {
             held.insert((before.height, *r), (*b, *vr));
         }
-        if let Cause::Handle(Msg::Proposal(p)) = cause {
-            if p.verify(&self.chain) {
-                held.entry((p.block.height, p.round))
-                    .or_insert((p.block.hash(), p.valid_round));
-            }
+        if let Cause::Handle(Msg::Proposal(p)) = cause
+            && p.verify(&self.chain)
+        {
+            held.entry((p.block.height, p.round))
+                .or_insert((p.block.hash(), p.valid_round));
         }
         for (r, b, vr) in &after.proposals {
             held.insert((after.height, *r), (*b, *vr));

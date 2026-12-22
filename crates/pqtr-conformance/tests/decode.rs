@@ -32,8 +32,18 @@ fn opt_tokens(v: &Option<u16>) -> String {
 }
 
 /// The model's decoding of a board: `board[j]` is shown at `xs[j]`.
-fn model_row(r: &mut Runner, xs: &[u16], d: usize, board: &[Option<u16>], targets: &[u16]) -> Decoding {
-    let req = Req::new("rs_decode").list(xs).tok(d).list(board.iter().map(opt_tokens)).list(targets);
+fn model_row(
+    r: &mut Runner,
+    xs: &[u16],
+    d: usize,
+    board: &[Option<u16>],
+    targets: &[u16],
+) -> Decoding {
+    let req = Req::new("rs_decode")
+        .list(xs)
+        .tok(d)
+        .list(board.iter().map(opt_tokens))
+        .list(targets);
     let reply = r.call(req.as_str());
     let mut reply = Reply::new(&reply);
     let out = read_decoding(&mut reply);
@@ -48,11 +58,18 @@ fn code_row(xs: &[u16], d: usize, board: &[Option<u16>], targets: &[u16]) -> Dec
     let row: Vec<F> = present.iter().map(|&j| F(board[j].unwrap())).collect();
     let targets: Vec<F> = targets.iter().map(|&t| F(t)).collect();
     let (vals, bad) = rs_decode_row_f(&pxs, d + 1, &targets, &row)?;
-    Some((vals.iter().map(|v| v.0).collect(), bad.iter().map(|&i| present[i]).collect()))
+    Some((
+        vals.iter().map(|v| v.0).collect(),
+        bad.iter().map(|&i| present[i]).collect(),
+    ))
 }
 
 fn eval(coeffs: &[u16], x: u16) -> u16 {
-    coeffs.iter().rev().fold(F(0), |acc, &c| acc * F(x) + F(c)).0
+    coeffs
+        .iter()
+        .rev()
+        .fold(F(0), |acc, &c| acc * F(x) + F(c))
+        .0
 }
 
 fn field(rng: &mut Rng) -> u16 {
@@ -89,7 +106,9 @@ fn check_row(r: &mut Runner, xs: &[u16], d: usize, board: &[Option<u16>], what: 
 /// A codeword with `e` wrong values and `a` missing ones, for every count around the radius.
 #[test]
 fn errors_up_to_and_past_the_radius() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xdec0_0001);
     let (mut inside, mut outside) = (0, 0);
     for case in 0..400 {
@@ -123,14 +142,19 @@ fn errors_up_to_and_past_the_radius() {
             outside += 1;
         }
     }
-    assert!(inside > 100 && outside > 50, "{inside} inside, {outside} outside");
+    assert!(
+        inside > 100 && outside > 50,
+        "{inside} inside, {outside} outside"
+    );
 }
 
 /// The wrong values lie on a second polynomial of the same degree, so past the radius the
 /// board may be within the radius of that one instead, or of neither.
 #[test]
 fn two_codewords_on_one_board() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xdec0_0002);
     let (mut first, mut second, mut neither) = (0, 0, 0);
     for case in 0..300 {
@@ -141,8 +165,9 @@ fn two_codewords_on_one_board() {
         let q = poly(&mut rng, d);
         let how_many = rng.below(n as u64 + 1) as usize;
         let from_q = rng.subset(n, how_many);
-        let board: Vec<Option<u16>> =
-            (0..n).map(|j| Some(eval(if from_q.contains(&j) { &q } else { &p }, xs[j]))).collect();
+        let board: Vec<Option<u16>> = (0..n)
+            .map(|j| Some(eval(if from_q.contains(&j) { &q } else { &p }, xs[j])))
+            .collect();
         match check_row(&mut r, &xs, d, &board, &format!("case {case}")) {
             Some((vals, _)) if vals[0] == eval(&p, 0) && p[0] != q[0] => first += 1,
             Some((vals, _)) if vals[0] == eval(&q, 0) => second += 1,
@@ -150,14 +175,19 @@ fn two_codewords_on_one_board() {
             None => neither += 1,
         }
     }
-    assert!(first > 20 && second > 20 && neither > 20, "{first} {second} {neither}");
+    assert!(
+        first > 20 && second > 20 && neither > 20,
+        "{first} {second} {neither}"
+    );
 }
 
 /// Exactly at the radius and one past it, for every n and d of a small range, with the wrong
 /// values at the first positions, the last, and spread.
 #[test]
 fn the_radius_is_exact() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xdec0_0003);
     for n in 1..=10usize {
         for d in 0..n {
@@ -170,7 +200,8 @@ fn the_radius_is_exact() {
                 }
                 let spread: Vec<usize> = (0..e).map(|i| i * n / e.max(1)).collect();
                 for wrong in [(0..e).collect::<Vec<_>>(), (n - e..n).collect(), spread] {
-                    let mut board: Vec<Option<u16>> = xs.iter().map(|&x| Some(eval(&p, x))).collect();
+                    let mut board: Vec<Option<u16>> =
+                        xs.iter().map(|&x| Some(eval(&p, x))).collect();
                     for &j in &wrong {
                         board[j] = Some((board[j].unwrap() + 1) % Q);
                     }
@@ -188,7 +219,9 @@ fn the_radius_is_exact() {
 /// the radius, and must then disagree about which positions are wrong.
 #[test]
 fn a_changed_board_is_seen() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xdec0_0004);
     for _ in 0..40 {
         let n = rng.range(4, 12) as usize;
@@ -210,7 +243,9 @@ fn a_changed_board_is_seen() {
 /// each coordinate is decoded within its own radius.
 #[test]
 fn vector_boards_agree() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xdec0_0005);
     let (mut decoded, mut refused, mut split) = (0, 0, 0);
     for case in 0..250 {
@@ -219,7 +254,10 @@ fn vector_boards_agree() {
         let w = rng.range(1, 5) as usize;
         let xs = points(&mut rng, n);
         let polys: Vec<Vec<u16>> = (0..w).map(|_| poly(&mut rng, d)).collect();
-        let mut cols: Vec<Vec<u16>> = xs.iter().map(|&x| polys.iter().map(|p| eval(p, x)).collect()).collect();
+        let mut cols: Vec<Vec<u16>> = xs
+            .iter()
+            .map(|&x| polys.iter().map(|p| eval(p, x)).collect())
+            .collect();
         let radius = (n - d - 1) / 2;
         // Three shapes: whole votes wrong (jointly within or past the radius); each coordinate
         // wrong at its own positions, so that the union is past the radius and no coordinate is;
@@ -238,7 +276,11 @@ fn vector_boards_agree() {
             }
         } else {
             for m in 0..w {
-                let e = if shape == 2 && m == w - 1 { radius + 1 } else { rng.below(radius as u64 + 1) as usize };
+                let e = if shape == 2 && m == w - 1 {
+                    radius + 1
+                } else {
+                    rng.below(radius as u64 + 1) as usize
+                };
                 for j in rng.subset(n, e.min(n)) {
                     cols[j][m] = (cols[j][m] + rng.range(1, Q as u64) as u16) % Q;
                     union.insert(j);
@@ -254,32 +296,55 @@ fn vector_boards_agree() {
             .list(&xs)
             .tok(d)
             .tok(w)
-            .list(cols.iter().map(|c| format!("1 {}", Req::default().list(c).as_str().trim())))
+            .list(
+                cols.iter()
+                    .map(|c| format!("1 {}", Req::default().list(c).as_str().trim())),
+            )
             .list(targets);
         let reply = r.call(req.as_str());
         let mut reply = Reply::new(&reply);
         let per_coord: Vec<Decoding> = reply.list(read_decoding);
         reply.end();
         assert_eq!(per_coord.len(), w);
-        let want: Option<(Vec<u16>, Vec<usize>)> = per_coord.iter().cloned().collect::<Option<Vec<_>>>().map(|rows| {
-            let vals = rows.iter().flat_map(|(v, _)| v.clone()).collect();
-            let bad: std::collections::BTreeSet<usize> = rows.iter().flat_map(|(_, b)| b.clone()).collect();
-            (vals, bad.into_iter().collect())
-        });
+        let want: Option<(Vec<u16>, Vec<usize>)> = per_coord
+            .iter()
+            .cloned()
+            .collect::<Option<Vec<_>>>()
+            .map(|rows| {
+                let vals = rows.iter().flat_map(|(v, _)| v.clone()).collect();
+                let bad: std::collections::BTreeSet<usize> =
+                    rows.iter().flat_map(|(_, b)| b.clone()).collect();
+                (vals, bad.into_iter().collect())
+            });
         // code
         let fxs: Vec<F> = xs.iter().map(|&x| F(x)).collect();
-        let fcols: Vec<Vec<F>> = cols.iter().map(|c| c.iter().map(|&v| F(v)).collect()).collect();
+        let fcols: Vec<Vec<F>> = cols
+            .iter()
+            .map(|c| c.iter().map(|&v| F(v)).collect())
+            .collect();
         let refs: Vec<&[F]> = fcols.iter().map(|c| &c[..]).collect();
         let ftargets: Vec<F> = targets.iter().map(|&t| F(t)).collect();
-        let got = decode_columns(&fxs, d + 1, &ftargets, &refs, &(case as u64).to_le_bytes())
-            .map(|(vals, bad)| (vals.iter().map(|v| v.0).collect::<Vec<_>>(), bad.into_iter().collect::<Vec<_>>()));
-        assert_eq!(got, want, "case {case}: xs = {xs:?}, d = {d}, cols = {cols:?}");
+        let got = decode_columns(&fxs, d + 1, &ftargets, &refs, &(case as u64).to_le_bytes()).map(
+            |(vals, bad)| {
+                (
+                    vals.iter().map(|v| v.0).collect::<Vec<_>>(),
+                    bad.into_iter().collect::<Vec<_>>(),
+                )
+            },
+        );
+        assert_eq!(
+            got, want,
+            "case {case}: xs = {xs:?}, d = {d}, cols = {cols:?}"
+        );
         match want {
             Some(_) => decoded += 1,
             None => refused += 1,
         }
     }
-    assert!(decoded > 80 && refused > 20 && split > 40, "{decoded} decoded, {refused} refused, {split} split");
+    assert!(
+        decoded > 80 && refused > 20 && split > 40,
+        "{decoded} decoded, {refused} refused, {split} split"
+    );
 }
 
 /// The joint decoder against the model of it (`decode_columns` of Release_Decoder.thy, whose
@@ -288,7 +353,9 @@ fn vector_boards_agree() {
 /// located, and an arbitrary set located.
 #[test]
 fn joint_decoder_agrees_with_its_model() {
-    let Some(mut r) = Runner::start(&["decode_columns4"]) else { return };
+    let Some(mut r) = Runner::start(&["decode_columns4"]) else {
+        return;
+    };
     let mut rng = Rng::new(0xdec0_0007);
     let (mut decoded, mut refused) = (0, 0);
     for case in 0..200 {
@@ -296,7 +363,10 @@ fn joint_decoder_agrees_with_its_model() {
         let k = rng.range(1, n as u64 + 2) as usize;
         let xs = points(&mut rng, n);
         let polys: Vec<Vec<u16>> = (0..4).map(|_| poly(&mut rng, k - 1)).collect();
-        let mut cols: Vec<Vec<u16>> = xs.iter().map(|&x| polys.iter().map(|p| eval(p, x)).collect()).collect();
+        let mut cols: Vec<Vec<u16>> = xs
+            .iter()
+            .map(|&x| polys.iter().map(|p| eval(p, x)).collect())
+            .collect();
         let radius = n.saturating_sub(k) / 2;
         let mut touched = std::collections::BTreeSet::new();
         for m in 0..4 {
@@ -310,36 +380,61 @@ fn joint_decoder_agrees_with_its_model() {
             }
         }
         let fxs: Vec<F> = xs.iter().map(|&x| F(x)).collect();
-        let fcols: Vec<Vec<F>> = cols.iter().map(|c| c.iter().map(|&v| F(v)).collect()).collect();
+        let fcols: Vec<Vec<F>> = cols
+            .iter()
+            .map(|c| c.iter().map(|&v| F(v)).collect())
+            .collect();
         let refs: Vec<&[F]> = fcols.iter().map(|c| &c[..]).collect();
-        let got = decode_columns(&fxs, k, &[F(0), F(7)], &refs, b"model")
-            .map(|(vals, bad)| (vals.iter().map(|v| v.0).collect::<Vec<_>>(), bad.into_iter().collect::<Vec<_>>()));
+        let got = decode_columns(&fxs, k, &[F(0), F(7)], &refs, b"model").map(|(vals, bad)| {
+            (
+                vals.iter().map(|v| v.0).collect::<Vec<_>>(),
+                bad.into_iter().collect::<Vec<_>>(),
+            )
+        });
         let arbitrary = rng.subset(n, rng.clone().below(n as u64 + 1) as usize);
         let touched: Vec<usize> = touched.into_iter().collect();
         for located in [&[][..], &touched[..], &arbitrary[..]] {
-            let req = Req::new("decode_columns4").list(located).list(&xs).tok(k).lists(&cols).list([0, 7]);
+            let req = Req::new("decode_columns4")
+                .list(located)
+                .list(&xs)
+                .tok(k)
+                .lists(&cols)
+                .list([0, 7]);
             let reply = r.call(req.as_str());
             let mut reply = Reply::new(&reply);
             let want = reply.opt(|r| {
-                let vals: Vec<u16> = r.list(|r| r.ints()).into_iter().flatten().map(|v| v as u16).collect();
+                let vals: Vec<u16> = r
+                    .list(|r| r.ints())
+                    .into_iter()
+                    .flatten()
+                    .map(|v| v as u16)
+                    .collect();
                 let bad: Vec<usize> = r.ints().into_iter().map(|j| j as usize).collect();
                 (vals, bad)
             });
             reply.end();
-            assert_eq!(got, want, "case {case}: located = {located:?}, xs = {xs:?}, k = {k}, cols = {cols:?}");
+            assert_eq!(
+                got, want,
+                "case {case}: located = {located:?}, xs = {xs:?}, k = {k}, cols = {cols:?}"
+            );
         }
         match got {
             Some(_) => decoded += 1,
             None => refused += 1,
         }
     }
-    assert!(decoded > 60 && refused > 30, "{decoded} decoded, {refused} refused");
+    assert!(
+        decoded > 60 && refused > 30,
+        "{decoded} decoded, {refused} refused"
+    );
 }
 
 /// The interpolation matrix against the Lagrange interpolation polynomial.
 #[test]
 fn interpolation_agrees() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xdec0_0006);
     for case in 0..200 {
         let n = rng.range(1, 12) as usize;
@@ -354,7 +449,11 @@ fn interpolation_agrees() {
         for (row, &t) in m.chunks_exact(n).zip(&targets) {
             let pts = xs.iter().zip(&ys).map(|(x, y)| format!("{x} {y}"));
             let want = r.ints(Req::new("lagrange").list(pts).tok(t).as_str())[0];
-            assert_eq!(dot(row, &fys).0 as i128, want, "case {case}: xs = {xs:?}, ys = {ys:?}, t = {t}");
+            assert_eq!(
+                dot(row, &fys).0 as i128,
+                want,
+                "case {case}: xs = {xs:?}, ys = {ys:?}, t = {t}"
+            );
         }
     }
 }

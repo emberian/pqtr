@@ -27,13 +27,25 @@ struct Board {
 }
 
 /// Rows of the honest polynomials for `who`, with the rows at `wrong` replaced.
-fn board(ctx: &ShamirCtx, honest: &[Vec<u64>], who: Vec<usize>, wrong: &[usize], mut replace: impl FnMut(usize, usize) -> u64) -> Board {
+fn board(
+    ctx: &ShamirCtx,
+    honest: &[Vec<u64>],
+    who: Vec<usize>,
+    wrong: &[usize],
+    mut replace: impl FnMut(usize, usize) -> u64,
+) -> Board {
     let rows = who
         .iter()
         .enumerate()
         .map(|(k, &i)| {
             (0..honest.len())
-                .map(|col| if wrong.contains(&k) { replace(k, col) } else { ctx.eval_poly(&honest[col], ctx.alphas[i]) })
+                .map(|col| {
+                    if wrong.contains(&k) {
+                        replace(k, col)
+                    } else {
+                        ctx.eval_poly(&honest[col], ctx.alphas[i])
+                    }
+                })
                 .collect()
         })
         .collect();
@@ -44,13 +56,37 @@ fn column(b: &Board, col: usize) -> Vec<u64> {
     b.rows.iter().map(|r| r[col]).collect()
 }
 
-fn model_certified(r: &mut Runner, ctx: &ShamirCtx, f: usize, need: usize, cfs: &[u64], b: &Board, col: usize) -> bool {
-    let req = Req::new("c1_certified").tok(f).tok(need).list(&ctx.alphas).list(cfs).list(&b.who).list(column(b, col));
+fn model_certified(
+    r: &mut Runner,
+    ctx: &ShamirCtx,
+    f: usize,
+    need: usize,
+    cfs: &[u64],
+    b: &Board,
+    col: usize,
+) -> bool {
+    let req = Req::new("c1_certified")
+        .tok(f)
+        .tok(need)
+        .list(&ctx.alphas)
+        .list(cfs)
+        .list(&b.who)
+        .list(column(b, col));
     r.ints(req.as_str())[0] == 1
 }
 
-fn model_agreeing(r: &mut Runner, ctx: &ShamirCtx, cfs: &[u64], b: &Board, col: usize) -> Vec<usize> {
-    let req = Req::new("c1_agreeing").list(&ctx.alphas).list(cfs).list(&b.who).list(column(b, col));
+fn model_agreeing(
+    r: &mut Runner,
+    ctx: &ShamirCtx,
+    cfs: &[u64],
+    b: &Board,
+    col: usize,
+) -> Vec<usize> {
+    let req = Req::new("c1_agreeing")
+        .list(&ctx.alphas)
+        .list(cfs)
+        .list(&b.who)
+        .list(column(b, col));
     let reply = r.call(req.as_str());
     let mut reply = Reply::new(&reply);
     let out = reply.ints().into_iter().map(|k| k as usize).collect();
@@ -59,7 +95,15 @@ fn model_agreeing(r: &mut Runner, ctx: &ShamirCtx, cfs: &[u64], b: &Board, col: 
 }
 
 /// Run the decoder and hold its answer against the model. Returns whether it decoded.
-fn check(r: &mut Runner, ctx: &ShamirCtx, f: usize, honest: &[Vec<u64>], b: &Board, seed: u8, what: &str) -> bool {
+fn check(
+    r: &mut Runner,
+    ctx: &ShamirCtx,
+    f: usize,
+    honest: &[Vec<u64>],
+    b: &Board,
+    seed: u8,
+    what: &str,
+) -> bool {
     let need = 2 * f + 1;
     let rows: Vec<&[u64]> = b.rows.iter().map(|r| r.as_slice()).collect();
     match ctx.decode_interleaved(f, need, &b.who, &rows, &[seed; 32]) {
@@ -67,18 +111,28 @@ fn check(r: &mut Runner, ctx: &ShamirCtx, f: usize, honest: &[Vec<u64>], b: &Boa
             assert!(dec.agree.len() >= need, "{what}");
             let mut all: Vec<usize> = dec.agree.iter().chain(&dec.off).copied().collect();
             all.sort();
-            assert_eq!(all, (0..b.who.len()).collect::<Vec<_>>(), "{what}: every row is agreeing or off");
+            assert_eq!(
+                all,
+                (0..b.who.len()).collect::<Vec<_>>(),
+                "{what}: every row is agreeing or off"
+            );
             let basis = &dec.agree[..f + 1];
             let xs: Vec<u64> = basis.iter().map(|&k| ctx.alphas[b.who[k]]).collect();
             let mut on_all: Vec<usize> = (0..b.who.len()).collect();
             for col in 0..honest.len() {
                 let ys: Vec<u64> = basis.iter().map(|&k| b.rows[k][col]).collect();
                 let cfs = ctx.interpolate_poly(&xs, &ys).expect("distinct points");
-                assert!(model_certified(r, ctx, f, need, &cfs, b, col), "{what}: column {col} is certified");
+                assert!(
+                    model_certified(r, ctx, f, need, &cfs, b, col),
+                    "{what}: column {col} is certified"
+                );
                 let agreeing = model_agreeing(r, ctx, &cfs, b, col);
                 on_all.retain(|k| agreeing.contains(k));
                 let at0 = r.ints(Req::new("c1_poly").list(&cfs).tok(0).as_str())[0] as u64;
-                assert_eq!(dec.value_at_zero[col], at0, "{what}: the value at 0, column {col}");
+                assert_eq!(
+                    dec.value_at_zero[col], at0,
+                    "{what}: the value at 0, column {col}"
+                );
             }
             let mut agree = dec.agree.clone();
             agree.sort();
@@ -87,8 +141,12 @@ fn check(r: &mut Runner, ctx: &ShamirCtx, f: usize, honest: &[Vec<u64>], b: &Boa
         }
         Err(DecodeError::NotYetDecodable) => {
             // The honest polynomial at least is not certified.
-            let certified = (0..honest.len()).all(|col| model_certified(r, ctx, f, need, &honest[col], b, col));
-            assert!(!certified, "{what}: the honest polynomial has 2f + 1 agreements and was not decoded");
+            let certified =
+                (0..honest.len()).all(|col| model_certified(r, ctx, f, need, &honest[col], b, col));
+            assert!(
+                !certified,
+                "{what}: the honest polynomial has 2f + 1 agreements and was not decoded"
+            );
             false
         }
         Err(e) => panic!("{what}: {e:?}"),
@@ -97,7 +155,9 @@ fn check(r: &mut Runner, ctx: &ShamirCtx, f: usize, honest: &[Vec<u64>], b: &Boa
 
 #[test]
 fn decoder_agrees_with_the_rule() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xc1a9_0001);
     for (n, f) in [(4usize, 1usize), (7, 2), (10, 3), (13, 4)] {
         let ctx = ShamirCtx::new(Q, n);
@@ -110,19 +170,33 @@ fn decoder_agrees_with_the_rule() {
             // Everybody, exactly f wrong: decoded, and the f rows are off.
             let wrong: Vec<usize> = rng.subset(n, f);
             let mut junk = Rng::new(rng.next());
-            let b = board(&ctx, &honest, order(&mut rng, n), &wrong, |_, _| junk.below(Q));
+            let b = board(&ctx, &honest, order(&mut rng, n), &wrong, |_, _| {
+                junk.below(Q)
+            });
             assert!(check(&mut r, &ctx, f, &honest, &b, 2, "f wrong of n"));
             // Everybody, f + 1 wrong: 2f agree, one short.
             if n == 3 * f + 1 {
                 let wrong: Vec<usize> = rng.subset(n, f + 1);
-                let b = board(&ctx, &honest, order(&mut rng, n), &wrong, |_, _| junk.below(Q));
+                let b = board(&ctx, &honest, order(&mut rng, n), &wrong, |_, _| {
+                    junk.below(Q)
+                });
                 assert!(!check(&mut r, &ctx, f, &honest, &b, 3, "f + 1 wrong of n"));
             }
             // Exactly 2f + 1 received: all right decodes, one wrong does not.
             let b = board(&ctx, &honest, order(&mut rng, 2 * f + 1), &[], |_, _| 0);
             assert!(check(&mut r, &ctx, f, &honest, &b, 4, "2f + 1 received"));
-            let b = board(&ctx, &honest, order(&mut rng, 2 * f + 1), &[f], |_, _| junk.below(Q));
-            assert!(!check(&mut r, &ctx, f, &honest, &b, 5, "2f + 1 received, one wrong"));
+            let b = board(&ctx, &honest, order(&mut rng, 2 * f + 1), &[f], |_, _| {
+                junk.below(Q)
+            });
+            assert!(!check(
+                &mut r,
+                &ctx,
+                f,
+                &honest,
+                &b,
+                5,
+                "2f + 1 received, one wrong"
+            ));
             // 2f received: never enough.
             let b = board(&ctx, &honest, order(&mut rng, 2 * f), &[], |_, _| 0);
             assert!(!check(&mut r, &ctx, f, &honest, &b, 6, "2f received"));
@@ -144,14 +218,33 @@ fn decoder_agrees_with_the_rule() {
                         }
                         v = next;
                     }
-                    v.iter().zip(&honest[col]).map(|(&x, &h)| ctx.m.add(x, h)).collect()
+                    v.iter()
+                        .zip(&honest[col])
+                        .map(|(&x, &h)| ctx.m.add(x, h))
+                        .collect()
                 })
                 .collect();
-            let b = board(&ctx, &honest, who.clone(), &wrong, |k, col| ctx.eval_poly(&second[col], ctx.alphas[who[k]]));
-            assert!(check(&mut r, &ctx, f, &honest, &b, 7, "f rows on a second polynomial"));
+            let b = board(&ctx, &honest, who.clone(), &wrong, |k, col| {
+                ctx.eval_poly(&second[col], ctx.alphas[who[k]])
+            });
+            assert!(check(
+                &mut r,
+                &ctx,
+                f,
+                &honest,
+                &b,
+                7,
+                "f rows on a second polynomial"
+            ));
             for col in 0..cols {
-                assert!(!model_certified(&mut r, &ctx, f, 2 * f + 1, &second[col], &b, col), "the second polynomial is not certified");
-                assert_eq!(model_agreeing(&mut r, &ctx, &second[col], &b, col).len(), 2 * f);
+                assert!(
+                    !model_certified(&mut r, &ctx, f, 2 * f + 1, &second[col], &b, col),
+                    "the second polynomial is not certified"
+                );
+                assert_eq!(
+                    model_agreeing(&mut r, &ctx, &second[col], &b, col).len(),
+                    2 * f
+                );
             }
         }
     }
@@ -162,20 +255,42 @@ fn decoder_agrees_with_the_rule() {
 /// of degree f + 1 is refused whatever agrees with it.
 #[test]
 fn control_stricter_rule_disagrees() {
-    let Some(mut r) = Runner::start(NEEDS) else { return };
+    let Some(mut r) = Runner::start(NEEDS) else {
+        return;
+    };
     let mut rng = Rng::new(0xc1a9_0002);
     let (n, f) = (7usize, 2usize);
     let ctx = ShamirCtx::new(Q, n);
     let honest = vec![random_poly(&mut rng, f)];
     let mut junk = Rng::new(7);
-    let b = board(&ctx, &honest, (0..n).collect(), &[1, 4], |_, _| junk.below(Q));
+    let b = board(&ctx, &honest, (0..n).collect(), &[1, 4], |_, _| {
+        junk.below(Q)
+    });
     let rows: Vec<&[u64]> = b.rows.iter().map(|r| r.as_slice()).collect();
-    let dec = ctx.decode_interleaved(f, 2 * f + 1, &b.who, &rows, &[9; 32]).expect("decodes");
+    let dec = ctx
+        .decode_interleaved(f, 2 * f + 1, &b.who, &rows, &[9; 32])
+        .expect("decodes");
     assert_eq!(dec.agree.len(), n - f);
     assert!(model_certified(&mut r, &ctx, f, n - f, &honest[0], &b, 0));
-    assert!(!model_certified(&mut r, &ctx, f, n - f + 1, &honest[0], &b, 0));
+    assert!(!model_certified(
+        &mut r,
+        &ctx,
+        f,
+        n - f + 1,
+        &honest[0],
+        &b,
+        0
+    ));
     let high = vec![random_poly(&mut rng, f + 1)];
     let b = board(&ctx, &high, (0..n).collect(), &[], |_, _| 0);
-    assert!(!model_certified(&mut r, &ctx, f, 2 * f + 1, &high[0], &b, 0));
+    assert!(!model_certified(
+        &mut r,
+        &ctx,
+        f,
+        2 * f + 1,
+        &high[0],
+        &b,
+        0
+    ));
     assert_eq!(model_agreeing(&mut r, &ctx, &high[0], &b, 0).len(), n);
 }
