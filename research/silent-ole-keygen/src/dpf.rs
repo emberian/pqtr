@@ -82,6 +82,10 @@ impl DpfKey {
 /// Keys for the point function with value `beta` (a leaf vector) at leaf `alpha`.
 pub fn generate(prg: &Prg, rng: &mut Rng, depth: u32, alpha: usize, beta: &[F]) -> [DpfKey; 2] {
     let root = [rng.u128() & !1, rng.u128() & !1];
+    reference(prg, root, depth, alpha, beta)
+}
+
+pub(crate) fn reference(prg: &Prg, root: [u128; 2], depth: u32, alpha: usize, beta: &[F]) -> [DpfKey; 2] {
     let (mut s, mut t) = (root, [false, true]);
     let mut cw_seed = Vec::with_capacity(depth as usize);
     let mut cw_t = Vec::with_capacity(depth as usize);
@@ -128,6 +132,61 @@ pub struct Scratch {
     conv: Vec<Block>,
 }
 
+impl Scratch {
+    pub(crate) fn start(&mut self, root: u128, party: usize) {
+        self.seeds.clear();
+        self.ts.clear();
+        self.seeds.push(root);
+        self.ts.push(party == 1);
+    }
+    fn expand_layer(&mut self, prg: &Prg) {
+        self.left.clear();
+        self.left.extend(self.seeds.iter().map(|s| Block::from(s.to_le_bytes())));
+        self.right.clear();
+        self.right.extend_from_slice(&self.left);
+        prg.left.encrypt_blocks(&mut self.left);
+        prg.right.encrypt_blocks(&mut self.right);
+    }
+    /// XOR all raw children by branch, retaining the low control bit.
+    pub(crate) fn branches(&mut self, prg: &Prg) -> [u128; 2] {
+        self.expand_layer(prg);
+        let parent = self.seeds.iter().fold(0, |v, s| v ^ s);
+        [&self.left, &self.right].map(|nodes| nodes.iter().fold(parent, |v, b| v ^ u128::from_le_bytes((*b).into())))
+    }
+    pub(crate) fn descend(&mut self, scw: u128, (tl, tr): (bool, bool)) {
+        let n = self.seeds.len();
+        self.next_seeds.clear();
+        self.next_ts.clear();
+        for i in 0..n {
+            let s = self.seeds[i];
+            let t = self.ts[i];
+            let l = u128::from_le_bytes(self.left[i].into()) ^ s;
+            let r = u128::from_le_bytes(self.right[i].into()) ^ s;
+            let mask = if t { scw } else { 0 };
+            self.next_seeds.push((l & !1) ^ mask);
+            self.next_ts.push((l & 1 == 1) ^ (t & tl));
+            self.next_seeds.push((r & !1) ^ mask);
+            self.next_ts.push((r & 1 == 1) ^ (t & tr));
+        }
+        std::mem::swap(&mut self.seeds, &mut self.next_seeds);
+        std::mem::swap(&mut self.ts, &mut self.next_ts);
+    }
+
+    pub(crate) fn totals<const N: usize>(&self, prg: &Prg) -> (F, [F; N]) {
+        let mut sum = [F(0); N];
+        let mut t = F(0);
+        let mut v = [F(0); N];
+        for (&seed, &control) in self.seeds.iter().zip(&self.ts) {
+            prg.convert(seed, &mut v);
+            t = t + F(control as u16);
+            for j in 0..N {
+                sum[j] = sum[j] + v[j];
+            }
+        }
+        (t, sum)
+    }
+}
+
 /// Evaluate `key` on every leaf and add the result into `out`.
 ///
 /// A leaf holds `slots` consecutive positions with `out.len()` limbs each: limb `l` of position
@@ -145,35 +204,10 @@ pub fn full_eval_add(
     let w = out.len();
     let leaf_len = slots * w;
     debug_assert_eq!(key.last.len(), leaf_len);
-    sc.seeds.clear();
-    sc.ts.clear();
-    sc.seeds.push(key.root);
-    sc.ts.push(party == 1);
+    sc.start(key.root, party);
     for level in 0..depth {
-        let n = sc.seeds.len();
-        sc.left.clear();
-        sc.left.extend(sc.seeds.iter().map(|s| Block::from(s.to_le_bytes())));
-        sc.right.clear();
-        sc.right.extend_from_slice(&sc.left);
-        prg.left.encrypt_blocks(&mut sc.left);
-        prg.right.encrypt_blocks(&mut sc.right);
-        sc.next_seeds.clear();
-        sc.next_ts.clear();
-        let scw = key.cw_seed[level];
-        let (tl, tr) = key.cw_t[level];
-        for i in 0..n {
-            let s = sc.seeds[i];
-            let t = sc.ts[i];
-            let l = u128::from_le_bytes(sc.left[i].into()) ^ s;
-            let r = u128::from_le_bytes(sc.right[i].into()) ^ s;
-            let mask = if t { scw } else { 0 };
-            sc.next_seeds.push((l & !1) ^ mask);
-            sc.next_ts.push((l & 1 == 1) ^ (t & tl));
-            sc.next_seeds.push((r & !1) ^ mask);
-            sc.next_ts.push((r & 1 == 1) ^ (t & tr));
-        }
-        std::mem::swap(&mut sc.seeds, &mut sc.next_seeds);
-        std::mem::swap(&mut sc.ts, &mut sc.next_ts);
+        sc.expand_layer(prg);
+        sc.descend(key.cw_seed[level], key.cw_t[level]);
     }
     let blocks_per_leaf = leaf_len.div_ceil(2);
     const CHUNK: usize = 1024;

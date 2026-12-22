@@ -11,6 +11,7 @@ pub mod mlkem;
 pub mod pcg;
 pub mod protocol;
 pub mod rng;
+pub mod setup;
 
 #[cfg(test)]
 mod tests;
