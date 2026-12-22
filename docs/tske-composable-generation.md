@@ -119,7 +119,7 @@ Summed with signs over the dealers the same holds for the slot key: the adversar
 
 The 2f forms are for degree 2f: f seats corrupted adaptively and f further readers, 2f shares of every slot in the adversary's hands at any time. If more than f seats outside the readers are corrupted before the consensus starts, the game has no output.
 
-Instances, so that no assumption is empty: `toy_tske`, `toy_tske_2f` (k = (s, e), four seats, degree 2) and `shape_tske` (k = (s, e, y, mu) with the three public values above, seat 0 a reader).
+Instances, so that no assumption is empty: `toy_tske` (k = (s, e), four seats, degree 2) and, for the 2f form, `shape_tske` (k = (s, e, y, mu) with the three public values above, seat 0 a reader).
 
 **The degree test.** `g` is on the board before the post and is not in the game. `degree_test_pad` [PROVED]: the session's randomness together with a polynomial F(randomness) + Z, for any F and a uniform Z, is distributed as the randomness with an independent uniform polynomial. So `g` can be read as a part of π. That a seat's z-share is then a function of its row and `g`, and that the weights of F do not depend on the dealing, is [ARGUED].
 
