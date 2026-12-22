@@ -59,6 +59,7 @@ The derivation is the structure of the paper, not a licence for a private langua
   light client, trusted checkpoint, reconstruction threshold, adaptive corruption. A reader who knows the area should
   recognise every noun on first sight.
 - Coin a term only when no standard one exists, define it at first use, and keep the number of coined terms to a handful.
+- Titles and subtitles are ember's. Leave them as they are; the rule below is for section headings only.
 - Headings name their content in standard terms ("A lower bound on liveness"), never a slogan ("Why every arbiter must
   answer"), a question, or a metaphor.
 - No aphorisms, no personified protocols ("the price it pays"), no sentence that is clever instead of exact.
