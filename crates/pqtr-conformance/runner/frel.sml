@@ -1,5 +1,5 @@
 (* requires: conf_frel *)
-(* Driver for Conf_Frel: the clearing price, the fills and the bisection of function release.
+(* Driver for Conf_Frel: the clearing price, the fills, the bisection and the openings of function release.
    A block is "<limit> <quantity> <1 if it sells>"; a book is a list of blocks. *)
 local
   open Conf
@@ -24,4 +24,12 @@ val () = register "frel_clear" (fn ts =>
 val () = register "frel_bisect" (fn ts =>
   let val (k, ts) = int ts val (b, ts) = book ts val (run, p) = F.conf_bisect k b
   in done ts; words [wlist (wpair wint wbool) run, wint p] end)
+(* frel_opens <field size> <low digit size> <bound> <price bits> <digit bits> <step bits>
+   <1 if unit orders> <opened masked excesses> <book> -> the openings, (tag, index, index or sign) *)
+val () = register "frel_opens" (fn ts =>
+  let
+    val (p, ts) = int ts val (l, ts) = int ts val (b, ts) = int ts
+    val (k, ts) = int ts val (g, ts) = int ts val (fan, ts) = int ts
+    val (unit, ts) = bool ts val (cs, ts) = list int ts val (bk, ts) = book ts
+  in done ts; wlist (wpair wint (wpair wint wint)) (F.conf_opens p l b k g fan unit cs bk) end)
 end

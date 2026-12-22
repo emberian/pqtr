@@ -1,13 +1,20 @@
 //! Conformance with the Isabelle model: what a batch publishes and what its owners read
-//! against `price`, `fills` and `bisect` of Function_Release.thy. The port is a protocol
+//! against `price`, `fills` and `bisect` of Function_Release.thy, and every opening of a
+//! clamp-mode run against `opens` of Function_Release_Openings.thy. The port is a protocol
 //! among validators, so the code side is a whole run (`Config::simulate`): the price it
-//! decides, the fill each owner reads from its padded post, and the signs it opens.
+//! decides, the fill each owner reads from its padded post, and its openings.
 //! Without a built runner the tests say so and pass.
-use function_release::{Config, Field, Mode, Order};
+use function_release::{Config, Field, Mode, Order, Post};
 use pqtr_conformance::{Reply, Req, Rng, Runner};
 use pqtr_sched::{Kind, Slot, Tag};
 
-const NEEDS: &[&str] = &["frel_clear", "frel_bisect", "frel_fills", "frel_excess"];
+const NEEDS: &[&str] = &[
+    "frel_clear",
+    "frel_bisect",
+    "frel_fills",
+    "frel_excess",
+    "frel_opens",
+];
 const P: u32 = 8191;
 const LEVELS: usize = 16;
 
@@ -62,9 +69,7 @@ struct Run {
     price: usize,
     fills: Vec<u32>,
     signs: Vec<u32>,
-    labels: Vec<&'static str>,
-    /// Openings labelled "digit" or "quantity".
-    digit_openings: usize,
+    posts: Vec<Post>,
 }
 
 fn run(cfg: Config, orders: &[Order], seed: u64) -> Run {
@@ -90,19 +95,11 @@ fn run(cfg: Config, orders: &[Order], seed: u64) -> Run {
         .filter(|p| p.label == "sign")
         .map(|p| p.value.unwrap())
         .collect();
-    let mut labels: Vec<&'static str> = out.posts.iter().map(|p| p.label).collect();
-    labels.dedup();
-    let digit_openings = out
-        .posts
-        .iter()
-        .filter(|p| p.label == "digit" || p.label == "quantity")
-        .count();
     Run {
         price: out.price,
         fills,
         signs,
-        labels,
-        digit_openings,
+        posts: out.posts,
     }
 }
 
@@ -198,50 +195,187 @@ fn two_way_search_opens_the_bisections_signs() {
     }
 }
 
-/// DIFFERS. The theory's search is `bisect`: one sign a step, over one digit, and its view
-/// (`sview`) holds the order shares, the posts of each masked excess and the signs. The port
-/// (1) with `fan` above 1 opens 2^fan - 1 signs a step, which is not a run of `bisect`;
-/// (2) with digits narrower than the price opens one masked value per order before each
-/// further digit (label "digit"; "quantity" before the first for blocks), openings that are
-/// not in the theory's view.
-/// The price and the fills still agree (the test above). This test states the two
-/// differences as they are and fails when either side moves. The comparison's own openings
-/// ("high", "low") and the fill phase ("take", "fill") are outside the theory by its own text.
+/// An opening: what it is, its order or level, and which of the level's two table lookups, the
+/// digit, or the sign.
+type Entry = (&'static str, usize, usize);
+
+/// The model's openings (`opens`), given the masked excesses the code opened.
+fn model_opens(
+    r: &mut Runner,
+    p: u32,
+    cfg: Config,
+    orders: &[Order],
+    masked: &[u32],
+) -> Vec<Entry> {
+    // The low digit of a comparison mask, and the comparisons' bound.
+    let low = 1u32 << (p.ilog2() + 1).div_ceil(2);
+    let bound = orders.len().max(1) * ((1usize << cfg.bits) - 1).max(1);
+    let req = Req::new("frel_opens")
+        .tok(p)
+        .tok(low)
+        .tok(bound)
+        .tok(LEVELS.ilog2())
+        .tok(cfg.digit)
+        .tok(cfg.fan)
+        .flag(cfg.bits == 0)
+        .list(masked.iter());
+    let got = r.call(book(req, orders).as_str());
+    let mut got = Reply::new(&got);
+    let kinds = [
+        "digit", "masked", "lookup-a", "lookup-b", "sign", "take-a", "take-b", "fill",
+    ];
+    let out = got.list(|g| (kinds[g.int() as usize], g.int() as usize, g.int() as usize));
+    got.end();
+    out
+}
+
+/// The code's openings in the model's order: the openings of a round of comparisons one
+/// comparison after another, and the comparisons by level. A post names its comparison by its
+/// count; the levels are the model's, in that count's order.
+fn code_opens(posts: &[Post], levels: &[usize]) -> Vec<Entry> {
+    let of = |label: &str, i: usize| {
+        posts
+            .iter()
+            .filter(|p| p.label == label && p.index == i)
+            .count()
+    };
+    let mut out = vec![];
+    let mut digit = 0;
+    let mut at = 0;
+    while at < posts.len() {
+        let round = posts[at].round;
+        let here: Vec<&Post> = posts[at..]
+            .iter()
+            .take_while(|p| p.round == round)
+            .collect();
+        at += here.len();
+        match here[0].label {
+            "digit" | "quantity" => {
+                digit = if here[0].label == "quantity" {
+                    0
+                } else {
+                    digit + 1
+                };
+                assert!(here.iter().all(|p| p.label == here[0].label));
+                out.extend(here.iter().map(|p| ("digit", p.index, digit)))
+            }
+            "masked" => {
+                for p in here {
+                    assert_eq!(p.label, "masked");
+                    let level = levels[p.index];
+                    out.push(("masked", level, 0));
+                    for (i, label) in ["high", "low"].into_iter().enumerate() {
+                        match of(label, p.index) {
+                            0 => (),
+                            2 => out.extend([("lookup-a", level, i), ("lookup-b", level, i)]),
+                            n => panic!("{n} posts of one lookup"),
+                        }
+                    }
+                    let sign = posts
+                        .iter()
+                        .find(|q| q.label == "sign" && q.index == p.index)
+                        .unwrap();
+                    out.push(("sign", level, sign.value.unwrap() as usize))
+                }
+            }
+            "high" | "low" => assert!(here.iter().all(|p| p.label == "high" || p.label == "low")),
+            "sign" => assert!(here.iter().all(|p| p.label == "sign")),
+            "take" => {
+                assert!(here.iter().all(|p| p.label == "take"));
+                for (i, label) in ["take-a", "take-b"].into_iter().enumerate() {
+                    out.extend(here.iter().skip(i).step_by(2).map(|p| (label, p.index, 0)))
+                }
+            }
+            "fill" => {
+                assert!(here.iter().all(|p| p.label == "fill"));
+                out.extend(here.iter().map(|p| ("fill", p.index, 0)))
+            }
+            other => panic!("an opening the model does not have: {other}"),
+        }
+    }
+    out
+}
+
+/// Every opening of a clamp-mode clearing is one of the model's and the other way round, for
+/// two-, four- and sixteen-way steps and digits of one, two and four bits, units and blocks:
+/// the digit openings, the masked excess at each level tested, the two openings of each table
+/// lookup that needs a product (which depends on the masked value), the signs, the fills'
+/// products and the padded fills. `clearing_view` is about this list (`simout_opens`).
 #[test]
-fn differs_search_shape_and_digit_openings() {
+fn openings_are_the_models() {
     let Some(mut r) = Runner::start(NEEDS) else {
         return;
     };
+    let mut rng = Rng::new(0xf7e1_0003);
+    let mut skipped = 0;
+    for (p, bits) in [(P, 0), (524287, 3)] {
+        for (fan, digit) in [
+            (1, 4),
+            (1, 2),
+            (1, 1),
+            (2, 4),
+            (2, 2),
+            (2, 1),
+            (4, 4),
+            (1, 3),
+            (2, 3),
+        ] {
+            let cfg = config(p, bits, Mode::Value, fan, digit);
+            for case in 0..3 {
+                let orders = random_book(&mut rng, bits);
+                let code = run(cfg, &orders, 3000 + case);
+                let masked: Vec<u32> = code
+                    .posts
+                    .iter()
+                    .filter(|p| p.label == "masked")
+                    .map(|p| p.value.unwrap())
+                    .collect();
+                let model = model_opens(&mut r, p, cfg, &orders, &masked);
+                let levels: Vec<usize> = model
+                    .iter()
+                    .filter(|e| e.0 == "masked")
+                    .map(|e| e.1)
+                    .collect();
+                assert_eq!(levels.len(), masked.len(), "fan {fan} digit {digit}");
+                assert_eq!(
+                    code_opens(&code.posts, &levels),
+                    model,
+                    "fan {fan} digit {digit} {orders:?}"
+                );
+                let lookups = model.iter().filter(|e| e.0 == "lookup-a").count();
+                skipped += 2 * masked.len() - lookups;
+                // Control: another fan, where it changes the search, is another list.
+                if fan < digit {
+                    let other = Config {
+                        fan: fan + 1,
+                        ..cfg
+                    };
+                    let shape = |es: &[Entry]| {
+                        es.iter()
+                            .filter(|e| e.0 == "sign")
+                            .map(|e| e.1)
+                            .collect::<Vec<_>>()
+                    };
+                    assert_ne!(
+                        shape(&model_opens(&mut r, p, other, &orders, &masked)),
+                        shape(&model)
+                    )
+                }
+            }
+        }
+    }
+    println!("{skipped} lookups needed no product");
+    // The input that pinned the old difference: six signs at four-way steps, and one opening
+    // per order before the second of two digits.
     let orders = vec![
         Order::new(9, false, 1),
         Order::new(6, true, 1),
         Order::new(12, false, 1),
         Order::new(3, true, 1),
     ];
-    let (steps, price) = model_bisect(&mut r, &orders);
-    assert_eq!(steps.len(), 4);
-    let kinds = |run: &Run| {
-        run.labels
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-    };
-    // One digit, two-way steps: the model's run, and no opening per order before a digit.
-    let plain = run(config(P, 0, Mode::Value, 1, 4), &orders, 7);
-    assert_eq!(plain.signs.len(), 4);
-    assert_eq!(
-        kinds(&plain),
-        ["masked", "high", "low", "sign", "take", "fill"].into()
-    );
-    // (1) Four-way steps: three signs a step, six in all.
-    let wide = run(config(P, 0, Mode::Value, 2, 4), &orders, 7);
-    assert_eq!(wide.price, price);
-    assert_eq!(wide.signs.len(), 6);
-    // (2) Two digits: the same signs, and an opening per order before the second digit.
-    let digits = run(config(P, 0, Mode::Value, 1, 2), &orders, 7);
-    assert_eq!(digits.price, price);
-    assert_eq!(digits.signs, plain.signs);
-    assert!(kinds(&digits).contains("digit"), "{:?}", digits.labels);
-    assert_eq!(digits.digit_openings, orders.len());
-    assert_eq!(plain.digit_openings, 0);
+    let count = |es: &[Entry], kind: &str| es.iter().filter(|e| e.0 == kind).count();
+    let wide = model_opens(&mut r, P, config(P, 0, Mode::Value, 2, 4), &orders, &[0; 6]);
+    assert_eq!((count(&wide, "sign"), count(&wide, "digit")), (6, 0));
+    let digits = model_opens(&mut r, P, config(P, 0, Mode::Value, 1, 2), &orders, &[0; 4]);
+    assert_eq!((count(&digits, "sign"), count(&digits, "digit")), (4, 4));
 }

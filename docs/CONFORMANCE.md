@@ -117,7 +117,8 @@ at it with the code's points.
 | Route_M, Route_M_CCA, Secrecy*, Framing_GGM, the game parts of Tickets and Linear_Release | — | not executable: games | | |
 | Function_Release: `price`, `fills` | `Config::simulate` (`Outcome.price`), `Order::read` | bound by `frel::price_and_fills_agree` (40 books, 8 configurations) | 89dae4d† | faults, late posts, certificate mode, levels ≠ 16, more than 6 orders |
 | Function_Release: `bisect`, `excess` | the sign posts of `Engine::search` at `fan = 1` | bound by `frel::two_way_search_opens_the_bisections_signs` | 89dae4d† | the levels tested (only the signs are posted) |
-| Function_Release: `search_release.run`, `sview`, `block_release.enc` | `Engine::search` at `fan > 1`, or with `digit` below the price bits | **differs** (D2, D3) | 89dae4d† | |
+| Function_Release_Openings: `opens` (by `simout_opens` the openings of `clearing_view`), with `Function_Release_Coded`'s `tests`, `kstep`, `dsearch`, `csplit` | every post of a clamp-mode run: `Engine::{reach, search, gts, below, allocate}` | bound by `frel::openings_are_the_models` (fan 1, 2, 4; digits of 1 to 4 bits; units and blocks; 54 books) | 49566aa‡ | certificate mode; the values of masked openings; the order of posts inside a round; levels ≠ 16 |
+| Function_Release: `search_release.run`, `sview`, `block_release.enc` | — | the one-digit bisection, superseded for the code by the row above | | |
 
 ## Key bits and the shared `z` (pqtr-mpc)
 
@@ -173,14 +174,10 @@ Each was sent to the owning lane with its input.
   one for round r + 1. The code is the narrower side, so no safety theorem is affected; a
   statement that a quorum of precommits suffices to decide is not true of the code's
   certificate check. Pinned in `coupling_cert` (the `refused_with_quorum` cases).
-- **D2, function release, fan-out.** At `fan = 2, digit = 4` the search opens six signs, three
-  a step; the theory's `run` and `sview` are `bisect`, four steps of one sign. So
-  `search_view_depends_only_on_run` says nothing for `fan > 1`. Input: orders (limit, side,
-  quantity) = (9, buy, 1), (6, sell, 1), (12, buy, 1), (3, sell, 1), p = 8191, 16 levels,
-  seed 7. Pinned by `differs_search_shape_and_digit_openings` in the function-release crate.
-- **D3, function release, digits.** At `fan = 1, digit = 2` the code opens four posts labelled
-  `digit`, one per order before the second digit. `sview` has no such opening and
-  `block_release.enc` is the one-digit encoding. Same input and test.
+- **D2 and D3, function release: closed.** The theory's search was a bisection over one digit;
+  the code opens 2^fan − 1 signs a step and one value per order before each further digit.
+  `Function_Release_Clearing.clearing_view` is now about the clearing as coded, and
+  `openings_are_the_models` binds every opening, on the input that pinned the difference too.
 - **D4, C1 agreement.** `C1_Quorum.agreeing` counts rows on which the polynomial equals the
   share exactly; `shamir::agreeing_rows` counts rows that agree on three random combinations
   of the columns. With more than three columns a row in the kernel of the combinations counts
@@ -200,20 +197,24 @@ them on the decoding. `Release_Decoder.thy` now models the function as coded
 
 ## Summary
 
-65 rows. Last run of every test: 22 December 2026, pqtr `89dae4d` (76 tests in 19 files,
+66 rows. Last run of every test: 22 December 2026, pqtr `89dae4d` (76 tests in 19 files,
 all passing, with `PQTR_CONFORMANCE_REQUIRE=1`), against the theory tree as it was on disk
 at that time (digests in `generated/MANIFEST.theories` of that build).
 † The tree then held uncommitted edits by the crate's owners (pqtr-tske: `dkg.rs`, `field.rs`,
 `ring.rs`, `shamir.rs`, `validator.rs`; function-release-rs: `clear.rs`, `lib.rs`, `prep.rs`,
 `trial.rs`), and the tests ran on the tree.
 
+‡ Run on 22 December 2026 with three function-release tests passing, on a tree with uncommitted
+edits to that crate's `prep.rs`, `net.rs` and tests; the runner was built from the frel export alone.
+
 | Status | Rows |
 |---|---|
-| bound | 38 |
-| differs | 3 (four differences, D1 to D4; D2 and D3 share a row) |
+| bound | 39 |
+| differs | 2 (D1 and D4) |
 | not bound (both sides are functions) | 12 |
 | not executable | 8 |
 | assumption (checked on executions where it says so) | 3 |
+| superseded | 1 |
 | not classified | 1 |
 
 What is not bound, in the order of what it carries: the dispute and blame judgment
