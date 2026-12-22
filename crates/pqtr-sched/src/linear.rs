@@ -68,8 +68,10 @@ use crate::schedule::{Commitment, Epoch, Member, PublishedKey};
 use crate::tag::{Kind, Tag};
 use crate::{Error, random};
 use libcrux_ml_kem::mlkem768 as kem;
+use pqtr_arith::rs;
 use pqtr_core::{Hash, sha3_256, shake256};
 use std::collections::BTreeSet;
+use std::marker::PhantomData;
 use zeroize::Zeroizing;
 
 const KEM: usize = 1088;
@@ -169,107 +171,34 @@ fn lagrange_at<F: Field>(xs: &[u64], at: u64) -> Vec<u64> {
         .collect()
 }
 
-/// Solve A·z = b over F (Gaussian elimination, free variables zero).
-fn solve<F: Field>(mut a: Vec<Vec<u64>>, mut b: Vec<u64>) -> Option<Vec<u64>> {
-    let (rows, cols) = (a.len(), a.first().map_or(0, |r| r.len()));
-    let mut pivots = Vec::new();
-    let mut r = 0;
-    for c in 0..cols {
-        let Some(p) = (r..rows).find(|&i| a[i][c] != 0) else {
-            continue;
-        };
-        a.swap(r, p);
-        b.swap(r, p);
-        let iv = inv::<F>(a[r][c]);
-        for v in &mut a[r][c..] {
-            *v = mul::<F>(*v, iv);
-        }
-        b[r] = mul::<F>(b[r], iv);
-        let pivot = a[r].clone();
-        for i in 0..rows {
-            if i != r && a[i][c] != 0 {
-                let f = a[i][c];
-                for (v, &pv) in a[i][c..].iter_mut().zip(&pivot[c..]) {
-                    *v = sub::<F>(*v, mul::<F>(f, pv));
-                }
-                b[i] = sub::<F>(b[i], mul::<F>(f, b[r]));
-            }
-        }
-        pivots.push(c);
-        r += 1;
-        if r == rows {
-            break;
-        }
-    }
-    if b[r..].iter().any(|&v| v != 0) {
-        return None;
-    }
-    let mut z = vec![0; cols];
-    for (i, &c) in pivots.iter().enumerate() {
-        z[c] = b[i];
-    }
-    Some(z)
-}
+/// F as pqtr-arith's decoder takes it.
+struct Prime<F>(PhantomData<F>);
 
-/// Berlekamp–Welch on scalars: the positions that disagree with the unique
-/// degree < t polynomial within distance e, or None.
-fn error_positions<F: Field>(xs: &[u64], ys: &[u64], t: usize, e: usize) -> Option<Vec<usize>> {
-    let m = xs.len();
-    // Unknowns: Q (e + t coefficients), E without its leading 1 (e).
-    let mut a = Vec::with_capacity(m);
-    let mut b = Vec::with_capacity(m);
-    for (&x, &y) in xs.iter().zip(ys) {
-        let pw: Vec<u64> = (0..=e + t)
-            .scan(1, |p, _| {
-                let v = *p;
-                *p = mul::<F>(*p, x);
-                Some(v)
-            })
-            .collect();
-        let mut row: Vec<u64> = pw[..e + t].to_vec();
-        row.extend(pw[..e].iter().map(|&p| sub::<F>(0, mul::<F>(y, p))));
-        a.push(row);
-        b.push(mul::<F>(y, pw[e]));
+impl<F: Field> rs::Field for Prime<F> {
+    type Element = u64;
+    fn zero(&self) -> u64 {
+        0
     }
-    let z = solve::<F>(a, b)?;
-    let (q, el) = z.split_at(e + t);
-    let mut ep = el.to_vec();
-    ep.push(1);
-    // Divide Q by E; require no remainder and degree < t.
-    let mut rem = q.to_vec();
-    let mut quot = vec![0; t.max(1)];
-    for d in (e..rem.len()).rev() {
-        let c = rem[d];
-        if c == 0 {
-            continue;
-        }
-        let k = d - e;
-        if k >= t {
-            return None;
-        }
-        quot[k] = c;
-        for (i, &ec) in ep.iter().enumerate() {
-            rem[k + i] = sub::<F>(rem[k + i], mul::<F>(c, ec));
-        }
+    fn one(&self) -> u64 {
+        1
     }
-    if rem.iter().any(|&v| v != 0) {
-        return None;
+    fn add(&self, a: u64, b: u64) -> u64 {
+        add::<F>(a, b)
     }
-    let bad: Vec<usize> = (0..m)
-        .filter(|&i| {
-            let v = quot
-                .iter()
-                .rev()
-                .fold(0, |acc, &c| add::<F>(mul::<F>(acc, xs[i]), c));
-            v != ys[i]
-        })
-        .collect();
-    (bad.len() <= e).then_some(bad)
+    fn sub(&self, a: u64, b: u64) -> u64 {
+        sub::<F>(a, b)
+    }
+    fn mul(&self, a: u64, b: u64) -> u64 {
+        mul::<F>(a, b)
+    }
+    fn inv(&self, a: u64) -> u64 {
+        inv::<F>(a)
+    }
 }
 
 /// Σ masks from member sums: interpolate from t points and require every
 /// other point to agree; on disagreement, locate up to (m − t)/2 wrong
-/// sums with Berlekamp–Welch on a public random combination of ticks, drop
+/// sums on a public random combination of ticks ([rs::Points::errors]), drop
 /// them, and require the rest to agree on every tick.
 pub(crate) fn decode<F: Field>(
     points: &[(u64, Vec<u64>)],
@@ -304,8 +233,7 @@ pub(crate) fn decode<F: Field>(
     if let Some(v) = fit(&all) {
         return Ok(v);
     }
-    let e = (m - t) / 2;
-    if e == 0 {
+    if (m - t) / 2 == 0 {
         return Err(Error::Inconsistent);
     }
     let ticks = points[0].1.len();
@@ -323,7 +251,9 @@ pub(crate) fn decode<F: Field>(
         })
         .collect();
     let xs: Vec<u64> = points.iter().map(|p| p.0).collect();
-    let bad = error_positions::<F>(&xs, &combo, t, e).ok_or(Error::Inconsistent)?;
+    let bad = rs::Points::new(Prime::<F>(PhantomData), xs)
+        .and_then(|points| points.errors(t, &combo))
+        .ok_or(Error::Inconsistent)?;
     let good: Vec<&(u64, Vec<u64>)> = points
         .iter()
         .enumerate()
@@ -1210,7 +1140,13 @@ pub(crate) mod tests {
         let released: Vec<Vec<u64>> = (0..n)
             .map(|j| {
                 let r = f.masters[j]
-                    .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
+                    .release_sum(
+                        &f.epochs[j],
+                        &f.policy,
+                        b"",
+                        &batch,
+                        &fixed(&f.policy, &batch),
+                    )
                     .unwrap();
                 (0..ticks)
                     .map(|i| sub::<F32>(u64::from(r.sum[i]), mine[j][i]))
@@ -1312,7 +1248,13 @@ pub(crate) mod tests {
                 );
                 for j in 0..n {
                     assert_eq!(
-                        f.masters[j].release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch)),
+                        f.masters[j].release_sum(
+                            &f.epochs[j],
+                            &f.policy,
+                            b"",
+                            &batch,
+                            &fixed(&f.policy, &batch)
+                        ),
                         Err(Error::InvalidEncoding),
                         "word at {at}, member {j}"
                     );
@@ -1323,7 +1265,13 @@ pub(crate) mod tests {
         let releases: Vec<SumRelease> = (0..n)
             .map(|j| {
                 f.masters[j]
-                    .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
+                    .release_sum(
+                        &f.epochs[j],
+                        &f.policy,
+                        b"",
+                        &batch,
+                        &fixed(&f.policy, &batch),
+                    )
                     .unwrap()
             })
             .collect();
@@ -1343,7 +1291,13 @@ pub(crate) mod tests {
         let releases: Vec<SumRelease> = (0..n)
             .map(|j| {
                 f.masters[j]
-                    .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
+                    .release_sum(
+                        &f.epochs[j],
+                        &f.policy,
+                        b"",
+                        &batch,
+                        &fixed(&f.policy, &batch),
+                    )
                     .unwrap()
             })
             .collect();
@@ -1458,7 +1412,13 @@ pub(crate) mod tests {
             assert_eq!(published.seed_hash, f.policy.signers[j]);
             assert_eq!(pair.pk(), &published.key);
             let r = f.masters[j]
-                .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
+                .release_sum(
+                    &f.epochs[j],
+                    &f.policy,
+                    b"",
+                    &batch,
+                    &fixed(&f.policy, &batch),
+                )
                 .unwrap();
             let msg = SumRelease::message(&r.batch, &r.sum);
             assert!(r.signature.verify(&published.seed_hash, &msg));
