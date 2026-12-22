@@ -12,6 +12,40 @@ Status of each part:
 - §7.3 was rewritten on 22 December for the channel the Rust build now uses (the sender encapsulates to the validators' long-term keys; an answer carries a tag). §7.4, on openings that send part of the codeword first, is new on the same day. Both were then refereed once, against the code (`REFEREE-2.md`): Corollary 4 lacked two terms (the binding of the request's Merkle root and the unforgeability of the sender's one-time signature) and has them now; Lemma 9(b) was false for the output opening as first built, because senders could choose their items after the check's coefficients, and the check's hash now covers the earlier openings, in the code and here; the remark on the "Signed tensor densities" preprint in §3.2 misdescribed the quantity that preprint bounds. The repairs have had no reader.
 - §8 says what is new and what is not. §9 is mostly a corollary of published work, and says so.
 
+## Concordance with the preprint
+
+The preprint "Shuffling Shamir Shares with Public Matchings" (v0.1.0) numbers its results with one counter and uses the
+field's terms. This document keeps its own numbers and its working vocabulary.
+
+| Here | Preprint |
+|---|---|
+| Theorem 1 (identity) | Theorem 1 |
+| Lemmas 2 and 3 (matching layer; exact values for j ≤ 2) | Lemma 2 |
+| Lemmas 4 and 5 (first-row and sequential bounds) | Lemmas 3 and 4 |
+| Lemmas 6 and 7 (the pass) | Lemma 5 |
+| Lemma 8 (mass) | Lemma 6 |
+| Theorem 2 (the bound) | Theorem 7 |
+| Lemma 9 (§7.4) | Lemma 8 |
+| Theorem 3 (protocol) | Theorem 9 |
+| Corollary 4 (§7.3) | Corollary 10 |
+| Conjecture 1′ | Conjecture 11 |
+| §9.1 | Corollary 12 |
+| §9.2 | Proposition 13 |
+
+| Word here | Word in the preprint |
+|---|---|
+| coin | control bit |
+| post | message, published share |
+| the close | input deadline |
+| carriers | systematic positions |
+| majority opening; systematic opening | optimistic reconstruction on n − t symbols; on the systematic symbols |
+| opening | reconstruction |
+| silent | withholding its messages |
+| seal | KEM ciphertext |
+| board | broadcast channel |
+| G (the coefficients' oracle); Hash″; round | Expand; Hash′; index ι |
+| ρ (repetitions); λ (target exponent) | ω; κ |
+
 ## 0. Results
 
 **The schedule that is proved (schedule P).** One butterfly pass relabelled by a uniform public permutation (log₂M layers), then R′ layers each on a fresh uniformly random public matching. Every matched pair is swapped by its own secret fair coin.
@@ -341,9 +375,9 @@ An opening of n − 2t values per batch sends n symbols of a codeword of dimensi
 
 **Systematic.** Only the carriers' symbols are sent first. Then, in a third step, each validator q that holds a symbol from every carrier takes them as a candidate e′, computes h = Hash(a_q, round, e′) and coefficients c = G(h), and posts (h, χ_q), where χ_q is its share of Σ_k c_k·[e_k], repeated ρ times with independent coefficients (ρ = 19 over GF(2⁸), 15 over GF(2¹⁰)). It accepts e′ when 2t + 1 posts with its own h lie on a polynomial of degree at most t whose constant is Σ_k c_k·e′_k. Here a_q is a digest of everything q has accepted so far: a_q = session before the first opening, and a_q ← Hash″(a_q, e) when q accepts e in an opening, by either path. A validator that holds no candidate posts nothing in the third step.
 
-A validator that has not accepted when a local timer ends asks for the rest. Validators that have accepted send the rest too.
+A validator that has not accepted when a local timer ends sends every validator a request for the rest. Validators that have accepted send the rest too, once the request reaches them; the request is a message step of its own.
 
-**Lemma 9.** (a) A value accepted by the majority rule is the right one. (b) Let Hash, Hash″ (256 bits each) and G be random oracles, and let the first layer be opened only after the inputs are closed and the beacon is fixed, as in the protocol. The probability that in some opening of a run some honest validator accepts a wrong candidate by the systematic rule is at most q·2^−133 + 2q²·2^−256, where q counts the queries to the three oracles by the adversary and by the honest validators (these make at most 3n per opening). (c) If the validators whose symbols are sent first are honest and their messages arrive, every honest validator accepts without the rest: in two message steps (majority) or three (systematic). (d) Otherwise every honest validator ends with the right value once the honest posts of the rest have arrived: after the steps of the first part, of which the third is sent only by validators that hold a candidate, one local timer, and two more steps. So an opening takes at most four message steps (majority) or five (systematic), and four when the first validators merely withhold. Nothing but the time of asking depends on a timer.
+**Lemma 9.** (a) A value accepted by the majority rule is the right one. (b) Let Hash, Hash″ (256 bits each) and G be random oracles, and let the first layer be opened only after the inputs are closed and the beacon is fixed, as in the protocol. The probability that in some opening of a run some honest validator accepts a wrong candidate by the systematic rule is at most q·2^−133 + 2q²·2^−256, where q counts the queries to the three oracles by the adversary and by the honest validators (these make at most 3n per opening). (c) If the validators whose symbols are sent first are honest and their messages arrive, every honest validator accepts without the rest: in two message steps (majority) or three (systematic). (d) Otherwise every honest validator ends with the right value once the honest posts of the rest have arrived: after the steps of the first part, of which the third is sent only by validators that hold a candidate, one local timer, and three more steps: the request, the remaining shares and the remaining symbols. So an opening takes at most five message steps (majority) or six (systematic), and five when the first validators merely withhold. Nothing but the time of asking depends on a timer.
 
 *Proof.* (a) n − t symbols on one codeword contain n − 2t from validators that are never corrupted, and each of those decoded its symbol by the opening rule, so it is right; n − 2t right symbols fix the codeword.
 
@@ -372,7 +406,7 @@ The adversary can try one e′ per query, and an honest validator's own query fo
 - *Privacy and adaptive corruption.* Every message of either way is a public linear function of shares of the opened sharings, with coefficients computed from public values: the posts χ_q are shares of public combinations of the [e_k]. The view analysis of Theorem 3 already gives the adversary the whole polynomial of every opened sharing, so nothing changes, and no private randomness is drawn. A candidate that is not accepted is never used: a validator sends nothing that depends on a value before it has accepted it. This is why the check comes before the next layer and costs a step. (If validators computed on unchecked values, a carrier could give two honest validators values that differ by δ, and their next shares would be shares of e₂ + δ·s on one and of e₂ on the other, which reveals the coin s.)
 - *With majority openings* the statement of Theorem 3 is unchanged, unbounded adversary included.
 - *With systematic openings* the error grows by the bound of Lemma 9(b), once for the whole run, and the adversary is bounded in its queries to the oracles of the check. The digest a_q is a function of opened values, which are public.
-- *Output.* Item 3 of Theorem 3 holds as stated. The number of openings is fixed; an opening takes two steps (majority) or three (systematic) when the first validators answer rightly, and two more after a timer otherwise. t corrupt validators can make every opening take the longer path, at the full opening's bytes plus the check: 63 openings of 61 layers take 189 message steps at best, 252 and 63 timers when the first validators withhold, and at most 315 [RAN, Rust build, `measurements/n100.out` and `n100-silent.out`].
+- *Output.* Item 3 of Theorem 3 holds as stated. The number of openings is fixed; an opening takes two steps (majority) or three (systematic) when the first validators answer rightly, and three more after a timer otherwise (the request and the two steps of the rest). t corrupt validators can make every opening take the longer path, at the full opening's bytes plus the check: 63 openings of 61 layers take 189 message steps at best, 315 and 63 timers when the first validators withhold, and at most 378 [RAN, Rust build, `measurements/n100.out` and `n100-silent.out`, which show 252 under withholding because the single process sends no request; `measurements/table.py` adds one step per fallback].
 - *Evidence.* A wrong symbol in the first part of an opening is corrected and leaves nothing a third party can check, whether posts are signed or carry MACs: the build assembles evidence against a signed wrong post for full openings only.
 
 **Cost.** Per opened value a validator sends 2n/(n − 2t) elements for the full opening, 2(n − t)/(n − 2t) for the majority and 2 for the systematic one, plus ρ elements and the 32-byte hash to each validator per opening for the check.

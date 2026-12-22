@@ -11,10 +11,16 @@ TABLE 2: MB sent by one validator, M = 4,096, n = 100, t = 33 (n100.out)
   columns: full, on n - t, systematic, 16-byte items, 2^-64
 
 IF t VALIDATORS WITHHOLD (n100-silent.out; full reconstruction has nothing to fall back to)
-  on n - t     online 24.25 MB, 252 message steps, 63 of 63 reconstructions fell back
-  systematic   online 24.25 MB, 252 message steps, 63 of 63 reconstructions fell back
+  A reconstruction that falls back starts with a request for the remaining symbols, from each validator
+  whose timer has expired to all. The single process does not send it (src/online.rs, after the first
+  wave), so the run's step count lacks it; each fallback adds one message step here.
+  on n - t     online 24.25 MB, 63 of 63 reconstructions fell back; message steps: 252 measured + 63 requests = 315
+  systematic   online 24.25 MB, 63 of 63 reconstructions fell back; message steps: 252 measured + 63 requests = 315
   full         online 24.25 MB, 126 message steps (the run without withholding)
-  at most, if wrong symbols force the check as well: 63 x 5 = 315 steps
+  per reconstruction that falls back: the optimistic steps (2 on n - t symbols, 3 on the systematic symbols),
+  then the request, the remaining shares and the remaining symbols
+  on n - t symbols, at most 63 x (2 + 3) = 315 steps; on the systematic symbols, if wrong symbols force the check
+  as well, at most 63 x (3 + 3) = 378 steps; if the systematic positions withhold, no check is sent: 63 x (2 + 3) = 315
 
 TEXT, n = 100
   total, systematic: 28.0 MB; preprocessing 18.0 MB; online 9.0 MB; online, full 24.25 MB

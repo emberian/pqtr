@@ -1358,6 +1358,13 @@
     "saved": "compare.out"
    },
    {
+    "id": "cardshuffles",
+    "shows": "the layer counts that swap-or-not, mix-and-cut, sometimes-recurse and the Thorp shuffle bounds give for a whole permutation at 4,096 items",
+    "cwd": "code/research/pq-shuffle",
+    "cmd": "python3 -I cardshuffles.py",
+    "saved": "cardshuffles.out"
+   },
+   {
     "id": "table",
     "shows": "every figure of the cost table and of the appendix on other settings, from the saved runs",
     "cwd": "code/research/pq-shuffle-rs/measurements",

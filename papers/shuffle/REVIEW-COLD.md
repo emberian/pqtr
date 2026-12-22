@@ -311,3 +311,170 @@ over 400 MB by our evaluation of its formulas and our estimate of its preprocess
 - The paper's one false sentence is about the literature, and the fix makes the contribution easier to defend,
   because about fifty times fewer layers than the known explicit route is a real result.
 - With the nine items above fixed, it is a respectable first preprint.
+
+## Resolution
+
+Applied on 22 December 2026, headless. Each finding was checked against its source before the text was changed.
+Sources opened: HMR12 (`PB/`, Theorem 3 and its proof, which bounds E‖τ_r^K − π‖, the distance given the round keys);
+RY13 (the first author's copy, Theorems 3 to 5; not on ePrint and not in the library); MR14 (ePrint 2013/560, Theorem 3
+and equations (1) and (2)); MRS09 (`PB/`, Theorems 1, 3 and 5); DumboMix (ePrint 2026/1699, Algorithm 5, §5 footnote 6,
+appendix K.4); `PROOF.md` §§7.4 and 9.1; `READER-3.md` §1.2; `PRIOR-ART.md`; `REPORT.md`; `src/online.rs` (the fallback
+and the view test) and `src/net.rs` (the pad). New or changed scripts, all `python3 -I`, outputs regenerated:
+`research/pq-shuffle/cardshuffles.py` (new), `compare.py`, `research/pq-shuffle-rs/measurements/table.py`. No compiler
+was run; no measured number had to change.
+
+### Must fix before deposit
+
+1. **W1, fixed.** The layer counts were computed (`cardshuffles.out`): swap-or-not alone needs 2^59 layers at q = M;
+   mix-and-cut needs 3,036 layers by RY13 Theorem 5 (2,976 with the rounds allotted to the stages; the review's 2,982
+   was the even split); sometimes-recurse needs 2,668 layers in sequence, whose switches amount to 508 layers of M/2;
+   MRS09 exceeds one above 85 cards and so is vacuous at q = M and at q = M/2. At 2⁻⁶⁴: 4,392, 4,333, 4,021 and 734.
+   Schedule P is 44 to 53 times fewer layers in sequence, and 8.3 to 8.8 times fewer switches than sometimes-recurse,
+   not "about fifty times" across the board. The review's reading that the compositions keep the conditioning on the
+   keys is stated in the paper as our reading.
+   - Before (abstract): "The matchings of such a network are public, and no bound on the distance of its output from
+     uniform, conditioned on the matchings, was known at concrete sizes."
+   - After: "The matchings are public, so the output must be near uniform given them; the explicit bounds from
+     swap-or-not under mix-and-cut or sometimes-recurse need at least 2,668 layers for M = 4,096 and 2⁻⁴⁰."
+   - Before (§8, New): "explicit layer counts at finite M with a proof."
+   - After: "a proved layer count at M = 4,096 that is 44 to 53 times smaller than those that follow from swap-or-not
+     under mix-and-cut or sometimes-recurse, with 8.3 to 8.8 times fewer switches than the latter." The four works are
+     cited (BibTeX checked against the copies), §1 names them, §8 has a paragraph "Bounds for networks of public
+     matchings" with every count, and "Known" lists them.
+2. **O1, fixed.**
+   - Before (abstract): "…assuming ideal preprocessing, and in the random-oracle model with a KEM-based channel to the
+     senders."
+   - After: "…assuming ideal preprocessing, and with a KEM-based channel to the senders in the random-oracle model;
+     the implemented preprocessing is claimed against static corruption only."
+   - Before (§1): "The online phase realises an ideal shuffle with the stated error against an adaptive adversary,
+     without erasures."
+   - After: "With ideal preprocessing, the online phase realises an ideal shuffle … without erasures, and so meets
+     the requirement for validators corrupted after the shuffle. The preprocessing as implemented keeps the seeds and
+     polynomials that each validator dealt and is claimed against static corruption only, so the system as built meets
+     the requirement for a corrupt set fixed in advance."
+   - Before (Result 5, Does not cover): "Adaptive corruption during preprocessing."
+   - After: "Adaptive corruption at any time: the implementation keeps the seeds and polynomials that each validator
+     dealt, so a validator corrupted after the shuffle hands them over. The system as implemented is claimed against
+     static corruption only." Limitations, first item, says the same. No erasure remedy is named: none is intended in
+     `REPORT.md` or `PROOF.md`.
+3. **W3, fixed by counting the request** (protocol and code unchanged, as decided). Confirmed in `src/online.rs`: the
+   single process sends the rest as soon as one honest validator lacks a result, with no request message.
+   - Before (Result 2): "…and otherwise at most two more after one timer."
+   - After: "…and otherwise at most three more after one timer: the request for the remaining symbols and the two
+     steps that send them."
+   - Before (Lemma 8(d)): "at most two message steps after its timer."
+   - After: "at most three message steps after its timer: its request for the remaining symbols, the remaining shares,
+     and the remaining symbols."
+   - Before (§7): "in 252 message steps and 63 timers. … can force the third step as well, 315 steps."
+   - After: "in 315 message steps, of which 63 are requests, and 63 timers. … at most 378 steps on the systematic
+     symbols, and 315 on n − t symbols, which have no third step."
+   - Cost table, steps under withholding: 252, 252 → 315, 315; its caption now says the steps are the measured count
+     plus one request per fallback, and that every honest validator's timer expires at once. Comparison table: "252
+     and 63 timers …, at most 315" → "315 and 63 timers …, at most 378". §4.3 says the fallback takes three steps.
+     The arithmetic is in `table.py` and `compare.py`; `PROOF.md` §7.4 and `REPORT.md` are corrected to match.
+4. **O2, fixed.**
+   - Before (Result 3): "…agreement on the published inputs and ideal private authenticated channels from validators
+     to senders…"
+   - After: "…agreement on the published inputs, ideal authenticated channels between validators and ideal private
+     authenticated channels from validators to senders…"
+   - Result 2's Assumes now says "authenticated channels between validators"; Theorem 9 and Appendix A.1 name the
+     channels; Result 4's Does not cover: "The channels between validators, which remain ideal: the implementation
+     authenticates them with message authentication codes under keys exchanged with ML-KEM at setup, and neither a
+     forgery nor the security of that key exchange under adaptive corruption is in the error."
+5. **O3, fixed with a lower limit.** DumboMix's Algorithm 5 (lines 5 to 7 and 12) has every server broadcast three
+   Pedersen commitments per triple; its evaluation uses BLS12-381 (48-byte compressed points). 1.4·10⁸ × 3 × 48 B
+   = 20 GB per server, a lower limit that counts nothing else (`compare.py`).
+   - Before (comparison table): "…$1.4\times10^{8}$; bytes per triple are given in a figure only"
+   - After: "…$1.4\times10^{8}$; at least 20 GB, our lower bound from its Algorithm 5: three 48-byte commitments per
+     triple broadcast by each server". §8 adds "DumboMix at least 20 GB"; §1 and §8 now say the ordering holds "by
+     their formulas and our estimates of their preprocessing".
+6. **W2, W4, W5, fixed.**
+   - W2. Before: "5.9 at n = 3t+1"; after: "5.9 at n = 100". Before: "3.9, in two steps"; after: "3.9 at n = 100, in
+     two steps".
+   - W4. Before (§5): "The implementation's test suite verifies the first paragraph exhaustively at this size. For
+     n = 4, t = 1 and for n = 7, t = 2, with four items, it constructs for every corrupt set…". After: "…exhaustively
+     at four items, half the example: with full reconstruction for n = 4, t = 1 and for n = 7, t = 2, and with both
+     optimistic variants for n = 4. For every static corrupt set … The test replaces the seed-derived shares by
+     uniform ones and omits the ciphertexts between honest parties." (Checked against the test: five cases, all with
+     four items.) Result 5's Status: "at the size of the running example" → "the exhaustive comparison of views of
+     Section 5 at four items".
+   - W5. Before: "The items at 000 and 011 differ first in bit 1." After: "Two items whose labels are 000 and 011 have
+     highest differing bit 1." The next sentence says "labels" for "positions".
+7. **U1, U4.** U4 fixed: "queried classically" in Result 2's Assumes, "classical oracle queries" in Result 3, and the
+   same in Lemma 8(b) and Theorem 9. U1 resolved outside the paper: the brief for this pass forbids process narration
+   in the paper (who read what, dates of repairs), so the Status table is unchanged and `DEPOSIT.md`'s limitations
+   carry it ("the repairs have had no second reader. The mixing appendix … has not been compared with it line by
+   line"), as does `OUTLINE-NOTES.md` (pending 1 and 13).
+8. **C10, C11.** C11 fixed: Limitations is now a list of eight items covering the preprocessing (unproved, static,
+   composition), the random oracle with classical queries and the ideal channels between validators, t over the
+   lifetime, the conjecture, the measurement setting, the optimistic reconstruction, the senders' ciphertexts and the
+   schedule's randomness, and the comparison's estimates. C10 partly fixed: the paragraph now says "The companion
+   archive, deposited in the same record as this preprint and reached by the identifier on its first page, contains…".
+   The DOI itself is not yet printed: it is reserved when the deposit draft is created, which is ember's step in
+   `scripts/archive/deposit.py`. **Open.**
+9. **C1, C2, C3, fixed.** C1: the target exponent λ is now κ (the partition in the sequential lemma became η to make
+   room); also renamed: the coefficients' oracle G(h) → Expand(h), the reconstruction index "round" → ι, the
+   repetitions ρ → ω, the content ratio in Proposition 13's proof ρ → r, the subgroup G → Γ, Hash″ → Hash′. Not
+   renamed: c (c_λ, c_k, c_i, constants), T and t, which subscripts and context separate; listed in
+   `OUTLINE-NOTES.md` (pending 18). C2: "189 message rounds" → "189 message steps after the input deadline". C3:
+   "seals" → "KEM ciphertexts" (cost table, Appendix B.3); "Masks to senders" → "Input masks to senders"; §4.6 names
+   "the switch masks v" and "the input masks".
+
+### The other findings
+
+- **O4, fixed.** §4.1 now derives the switch in any characteristic and says characteristic two is needed for the
+  control bit, not the switch; §8 moves "a switch with one opened vector" to Known ("a Beaver multiplication one of
+  whose factors is itself a preprocessed random value"). No citation added: no first source was opened.
+- **O5, fixed.** "at M = 1,024 and 4,096, Bernstein's bounds could be used instead at a cost of at most one layer"
+  (`READER-3.md` §1.2 checks those two sizes).
+- **O6, fixed.** "The known construction" → "One known construction".
+- **O7, fixed.** The sentence "Butterfly layers on consecutive bits … a factor near four" is deleted.
+- **U2, fixed.** Lemma 8(b) now assumes that the public randomness and the first layer are reconstructed after the
+  deadline; case 2 names both; case 3 uses the first layer's value e₁ on F^{Mℓ/2}, as `PROOF.md` §7.4 does, with its
+  two terms, and the sum is shown below the stated bound (q ≥ n). §4.3 already said "the values opened in the first
+  layer" and now agrees with the proof.
+- **U3, fixed.** Appendix B.6's heading says Corollary 12 uses an inequality from the proof of a published theorem;
+  the statement and proof say "about M ≥ 4·10⁵"; "works citing … give depth O(log² M)" → "the 25 of 35 works citing
+  … whose citing passage we read". §8 adds "for M above about 4·10⁵".
+- **U4, fixed** (item 7).
+- **U5, fixed.** Result 4's Assumes: "The schedule is uniform: the implementation expands it from the public
+  randomness with SHAKE256, which is then a random oracle as well."
+- **U6, fixed.** Abstract: "would send over 400 MB by its formulas and our estimate of its preprocessing".
+- **C4, fixed.** §4.6 introduces the seeds ("the shares that a polynomial leaves free are derived from a seed that
+  the dealer shares with their holder"), the double sharing of w, the rotating opener that receives 2t + 1 shares,
+  and "Two final rounds check".
+- **C5, fixed.** "refuses to mint keys with that schedule" → "refuses that schedule"; "Where the items are
+  commitments to one-time keys" → "Where the items are hash commitments"; the sentence on a committee that votes is
+  deleted.
+- **C6, fixed.** The error probability moved from Result 2's Assumes into its statement.
+- **C7, fixed.** The cost table's caption says the withholding row includes the MACs and that its full-reconstruction
+  cell is the run without withholding.
+- **C8, fixed.** The comparison's caption explains DumboMix2⋆ (its §4: placement by the servers, two-message
+  collisions handled directly).
+- **C9, fixed in the archive.** The archive's README is generated by `make_archive.py` from `papers.json`, so the
+  concordance (numbers and vocabulary) is at the head of `PROOF.md`.
+- **C10, C11** (item 8).
+- **C12, fixed.** §8: "Known in substance, new as a written deduction: Corollary 12; Proposition 13 is an elementary
+  version with an explicit constant."
+- **C13, fixed.** "targets of 2⁻⁴⁵ and below"; Table 1's caption attributes "matchings only" to the second statement
+  of Theorem 7.
+- **C14, fixed.** §4.4 states the inputs of the pad (shared secret, context of session, slot and validator, and the
+  ciphertext) and of the tag (the same three and the masked share), as `src/net.rs` computes them. Hash″ is now Hash′.
+- **C15, fixed.** "…the factor c_{(M−1,1)} enters once per layer, exactly, and the contribution of a single item falls
+  by about one half per layer."
+- **C16, fixed.** The comparison's caption: "For this work the total of 28.0 MB adds setup (0.91 MB) and input masks
+  (0.20 MB) to the two columns."
+- **Cosmetic, refs.bib: fixed.** Morris: SIAM J. Comput. 38(2) 2008 (pages from MR14's reference list), Ann. Probab.
+  2009, Combin. Probab. Comput. 2013, each with its arXiv number; Bernstein: Electron. J. Probab. 23 (2018); the two
+  OpenAI preprints carry their DOIs (10.83295/dyq7-nj99, 10.83295/cmby-fjxc, from `PRIOR-ART.md`; each resolves to a
+  landing page with the same title). The volume of the Ann. Probab. paper was not checked and is left out.
+- **Cosmetic, DEPOSIT.md licence: fixed.** "Text: Creative Commons Attribution 4.0 International."
+- **Hostile reviewer 1** is answered by W1's counts. **2**: the scope is fixed by O1 and O2; "realises" still names no
+  framework (the proofs are simulation arguments with adaptive corruption and a rushing adversary); not changed.
+  **3**: §8 now says "Only the first factor rests on the mixing bound; the other two would apply to the network of
+  AsynchroMix unchanged."
+
+Rebuilt: 16 pages, no undefined references, two overfull boxes under 2 pt. Abstract: 198 words (a formula counted as
+one word).
+
+MUST-FIX OPEN: 1

@@ -1,6 +1,6 @@
 \section{Full statements}\label{app:statements}
 
-All results are proved on paper. Result~\ref{res:mixing} is Theorems~\ref{thm:identity} and~\ref{thm:bound} with
+Results~\ref{res:mixing} to~\ref{res:channel} are proved on paper. Result~\ref{res:mixing} is Theorems~\ref{thm:identity} and~\ref{thm:bound} with
 Lemmas~\ref{lem:c} to~\ref{lem:mass}; Result~\ref{res:open} is Lemma~\ref{lem:open}; Result~\ref{res:protocol} is
 Theorem~\ref{thm:protocol}; Result~\ref{res:channel} is Corollary~\ref{cor:channel}.
 
@@ -14,6 +14,8 @@ draws $\pi$ uniformly, gives $y = (x_{\pi^{-1}(1)},\dots,x_{\pi^{-1}(M)})$ to th
 validator when the adversary allows, but eventually. \emph{Corruption:} when sender $i$ is corrupted it reveals $x_i$.
 The hybrid functionalities are $\Fprep$, which deals the sharings of Section~\ref{sec:protocol} with the corrupt
 validators choosing their own shares, and $\Fbeacon$, which outputs uniform public randomness after the deadline.
+Channels between validators are ideal and authenticated; channels from validators to senders are ideal, private and
+authenticated.
 
 \subsection{Mixing}\label{app:mixing}
 
@@ -51,8 +53,8 @@ round fewer, and induction on $T$ gives $\E_\tau \operatorname{tr}(\hat P_\tau \
 \prod_i \beta_i(\lambda)$. The trivial representation $(M)$ contributes $1$, which $\chi^2$ subtracts.
 \end{proof}
 
-If $\nu$ is uniform on a subgroup $G$, then $\hat\nu(\lambda)$ is the orthogonal projector onto the $G$-invariant
-vectors of $\rho_\lambda$, and $\beta(\lambda) = \dim\rho_\lambda^G/f_\lambda$. Averaged over a hidden $\tau$, the
+If $\nu$ is uniform on a subgroup $\Gamma$, then $\hat\nu(\lambda)$ is the orthogonal projector onto the $\Gamma$-invariant
+vectors of $\rho_\lambda$, and $\beta(\lambda) = \dim\rho_\lambda^\Gamma/f_\lambda$. Averaged over a hidden $\tau$, the
 same round would contribute the square of this number; conditioned on $\tau$ it contributes the number itself,
 because a projector equals its square.
 
@@ -119,9 +121,9 @@ $\frac{k-b+2}{k+1}\binom{k+b-1}{b-1}$, and the part after is free. For $b = j \l
 \end{proof}
 
 \begin{lem}[sequential bound]\label{lem:seq}
-Let $\lambda_1 \le a$ and $\lambda_2 \le b$. For a partition $\kappa$ let $r(\kappa)$ be the sum of the contents of
-its cells (column index minus row index) divided by $\binom{|\kappa|}{2}$, and let $r_{a,b}(k) = r(\kappa)$ for the
-partition $\kappa$ of $k$ with first row $a$, then rows of length $b$, then a remainder shorter than $b$. Then
+Let $\lambda_1 \le a$ and $\lambda_2 \le b$. For a partition $\eta$ let $r(\eta)$ be the sum of the contents of
+its cells (column index minus row index) divided by $\binom{|\eta|}{2}$, and let $r_{a,b}(k) = r(\eta)$ for the
+partition $\eta$ of $k$ with first row $a$, then rows of length $b$, then a remainder shorter than $b$. Then
 \[
 c_\lambda \le \prod_{k \in \{M, M-2, \dots\},\; k > a} \tfrac12\bigl(1 + r_{a,b}(k)\bigr).
 \]
@@ -133,12 +135,12 @@ $D_0 = f_\lambda$ and, by Lemma~\ref{lem:c}, $D_m = K_{\lambda,(2^m)}$. A tablea
 tableau of some shape $\nu \vdash 2i$ on the entries up to $2i$, with no odd descent, and a standard filling of the
 skew shape $\lambda/\nu$ with the remaining $k = M - 2i$ entries; whether $2i+1$ is a descent depends only on the
 two smallest entries of that filling. The number of fillings in which it is not is
-$\sum_\kappa c^\lambda_{\nu\kappa} K_{\kappa,(2,1^{k-2})}$, with Littlewood--Richardson coefficients
-$c^\lambda_{\nu\kappa}$, against $\sum_\kappa c^\lambda_{\nu\kappa} f_\kappa$ fillings in all. Now
-$K_{\kappa,(2,1^{k-2})}$ is the dimension of the invariants of one transposition in $\rho_\kappa$, which is
-$f_\kappa(1 + r(\kappa))/2$: the normalised character at a transposition is $r(\kappa)$ by Frobenius's formula. A
-coefficient $c^\lambda_{\nu\kappa}$ is non-zero only if $\kappa \subseteq \lambda$, so $\kappa_1 \le a$ and
-$\kappa_i \le b$ for $i \ge 2$. Moving a cell to a higher row increases the content sum, so among these $\kappa$ the
+$\sum_\eta c^\lambda_{\nu\eta} K_{\eta,(2,1^{k-2})}$, with Littlewood--Richardson coefficients
+$c^\lambda_{\nu\eta}$, against $\sum_\eta c^\lambda_{\nu\eta} f_\eta$ fillings in all. Now
+$K_{\eta,(2,1^{k-2})}$ is the dimension of the invariants of one transposition in $\rho_\eta$, which is
+$f_\eta(1 + r(\eta))/2$: the normalised character at a transposition is $r(\eta)$ by Frobenius's formula. A
+coefficient $c^\lambda_{\nu\eta}$ is non-zero only if $\eta \subseteq \lambda$, so $\eta_1 \le a$ and
+$\eta_i \le b$ for $i \ge 2$. Moving a cell to a higher row increases the content sum, so among these $\eta$ the
 sum is largest at the partition of the statement when $k > a$; when $k \le a$ a single row is allowed and the
 factor is $1$. Hence $D_{i+1} \le \tfrac12(1 + r_{a,b}(M-2i)) D_i$.
 \end{proof}
@@ -245,20 +247,22 @@ $\chi^2$ distance of the positions of two items alone is smaller by the factor $
 \subsection{Reconstruction}\label{app:open}
 
 In the rule on the systematic symbols, validator $q$ keeps a digest $a_q$ of the values it has accepted: $a_q$ is
-the session identifier before the first reconstruction, and $a_q \leftarrow \mathrm{Hash}''(a_q, e)$ when $q$ accepts
-$e$, on either path. Its check message for a candidate $e'$ carries $h = \mathrm{Hash}(a_q, \mathrm{round}, e')$ and
-its share of $\sum_k c_k\sh{e_k}$ for $c = G(h)$, in $\rho$ repetitions.
+the session identifier before the first reconstruction, and $a_q \leftarrow \mathrm{Hash}'(a_q, e)$ when $q$ accepts
+$e$, on either path. Its check message for a candidate $e'$ in the reconstruction with index $\iota$ carries
+$h = \mathrm{Hash}(a_q, \iota, e')$ and its share of $\sum_k c_k\sh{e_k}$ for $c = \mathrm{Expand}(h)$, in $\omega$
+repetitions.
 
 \begin{lem}[reconstruction]\label{lem:open}
 (a) A value accepted by full reconstruction or by the optimistic rule on $n-t$ symbols is the value $e$ that the
-shares determine. (b) Let $\mathrm{Hash}$, $\mathrm{Hash}''$ (256 bits each) and $G$ be random oracles, and let the
-first layer be reconstructed after the input deadline. The probability that in some reconstruction of a shuffle
-some honest validator accepts a candidate $e' \ne e$ by the rule on the systematic symbols is at most
-$q\cdot 2^{-133} + 2q^2\cdot 2^{-256}$, where $q$ counts the oracle queries of the adversary and of the honest
-validators. (c) If the validators that send first are honest and their messages arrive, every honest validator
-accepts without the remaining symbols, after two message steps, or three on the systematic symbols. (d) Otherwise
-every honest validator accepts $e$ once the honest validators' remaining messages have arrived, at most two
-message steps after its timer. A timer decides only when the remaining symbols are requested.
+shares determine. (b) Let $\mathrm{Hash}$, $\mathrm{Hash}'$ (256 bits each) and $\mathrm{Expand}$ be random oracles,
+queried classically, and let the public randomness and the first layer be reconstructed after the input deadline.
+The probability that in some reconstruction of a shuffle some honest validator accepts a candidate $e' \ne e$ by the
+rule on the systematic symbols is at most $q\cdot 2^{-133} + 2q^2\cdot 2^{-256}$, where $q$ counts the oracle queries
+of the adversary and of the honest validators. (c) If the validators that send first are honest and their messages
+arrive, every honest validator accepts without the remaining symbols, after two message steps, or three on the
+systematic symbols. (d) Otherwise every honest validator accepts $e$ once the honest validators' remaining messages
+have arrived, at most three message steps after its timer: its request for the remaining symbols, the remaining
+shares, and the remaining symbols. A timer decides only when the remaining symbols are requested.
 \end{lem}
 
 \begin{proof}
@@ -268,26 +272,29 @@ right, and $n-2t$ right symbols fix the codeword.
 (b) By induction over the reconstructions we may assume that every honest validator has accepted the right value
 in all earlier ones, so that all honest validators hold the same digest $a$. Among $2t+1$ agreeing check messages
 with hash $h$, at least $t+1$ are from honest validators. Each is a true share of $\sum_k c_k\sh{e_k}$ for
-$c = G(h)$, whatever candidate its author held, because a candidate enters a check message through $h$ only. These
+$c = \mathrm{Expand}(h)$, whatever candidate its author held, because a candidate enters a check message through $h$ only. These
 shares fix the polynomial, so its constant term is $\sum_k c_k e_k$, and a validator with candidate $e'$ accepts
 only if
 \begin{equation}\label{eq:check}
 \begin{gathered}
 \textstyle\sum_k c_k(e'_k - e_k) = 0 \text{ in every repetition},\\
-c = G(\mathrm{Hash}(a, \mathrm{round}, e')).
+c = \mathrm{Expand}(\mathrm{Hash}(a, \iota, e')).
 \end{gathered}
 \end{equation}
-For a fixed non-zero $e' - e$ and uniform $c$ this has probability at most $(2/|\F|)^\rho \le 2^{-133}$; the factor 2
+For a fixed non-zero $e' - e$ and uniform $c$ this has probability at most $(2/|\F|)^\omega \le 2^{-133}$; the factor 2
 is for the coefficients of the implementation, which are products of one coefficient per block of 512 elements and
 one per position in a block. It remains to show that $e' - e$ is fixed, or uniform, when $c$ is drawn. Except with
-probability $q^2 2^{-256}$ no hash value equals a point at which an oracle was queried earlier, so $G$ is queried at
-$h$ after $e'$ and $a$ are fixed. Every $e$ is a function of the preprocessed sharings, the agreed inputs and the
-public randomness. If $G$ is queried at $h$ after the input deadline, $e$ is fixed at that time. If it is queried
-before and the reconstruction is the first one, $e$ is uniform given everything the adversary has seen or chosen:
-it is a preprocessed uniform value or $d + v$ with $v$ uniform and unused. If it is queried before and the
-reconstruction is a later one, then $a$ depends through $\mathrm{Hash}''$ on the value of the first reconstruction,
-which has at least 256 bits of min-entropy for the adversary before the deadline, so the adversary has queried
-$\mathrm{Hash}$ at a point containing $a$ before the deadline with probability at most $2q\cdot 2^{-256}$. The adversary tries one $e'$ per query.
+probability $q^2 2^{-256}$ no hash value equals a point at which an oracle was queried earlier, so $\mathrm{Expand}$
+is queried at $h$ after $e'$ and $a$ are fixed. Every $e$ is a function of the preprocessed sharings, the agreed
+inputs and the public randomness. If $\mathrm{Expand}$ is queried at $h$ after the input deadline, $e$ is fixed at
+that time. If it is queried before and the reconstruction is that of the public randomness or of the first layer,
+$e$ is uniform given everything the adversary has seen or chosen: it is a preprocessed uniform value or $d + v$ with
+$v$ uniform and unused. If it is queried before and the reconstruction is a later one, then $a$ depends through
+$\mathrm{Hash}'$ on the value $e_1$ of the first layer, which is uniform on $\F^{M\ell/2}$ for the adversary before
+the deadline. So the adversary has queried $\mathrm{Hash}'$ at a point containing $e_1$ before the deadline with
+probability at most $q|\F|^{-M\ell/2}$, and otherwise $\mathrm{Hash}$ at a point containing $a$ with probability at
+most $q\cdot 2^{-256}$. The adversary tries one $e'$ per query. The sum
+$q\cdot2^{-133} + q^2 2^{-256} + q\cdot 2^{-256} + q|\F|^{-M\ell/2}$ is below the bound stated, since $q \ge n$.
 
 (c) The honest validators hold the same candidate and the same digest, their check messages carry one hash and lie
 on the right polynomial, and $t$ wrong ones among $n$ are within the decoding radius. (d) is full reconstruction,
@@ -300,20 +307,20 @@ candidates of the adversary's choice would be shares of combinations it can comp
 of them to one polynomial is a generalised birthday problem; the hash in the message excludes them. If the hash
 covered the candidate alone, the last reconstruction, whose values are the items, would fall under none of the
 three cases of~(b): corrupt senders could fix a wrong list $e'$, obtain its coefficients, and choose their items so
-that the true list satisfies~\eqref{eq:check}, which is $\rho$ linear conditions. The implementation's test suite
+that the true list satisfies~\eqref{eq:check}, which is $\omega$ linear conditions. The implementation's test suite
 constructs this attack against a hash without the digest and checks that the rule with the digest refuses it.
 
 
 \subsection{The online protocol}\label{app:protocol}
 
 \begin{thm}[protocol]\label{thm:protocol}
-In this hybrid model, the protocol with schedule P and full reconstruction, or optimistic reconstruction on $n-t$ symbols, realises $\Fshuf$ with statistical
+In this hybrid model, which includes ideal authenticated channels between validators, the protocol with schedule P and full reconstruction, or optimistic reconstruction on $n-t$ symbols, realises $\Fshuf$ with statistical
 error at most $\varepsilon = \tfrac12\sqrt{\E_\tau\chi^2_\tau}$ of Theorem~\ref{thm:bound}, against an unbounded,
 rushing adversary that adaptively corrupts at most $t < n/3$ validators over all time and any number of senders. No
 party erases anything. After the input deadline every honest validator outputs the same list, which contains every agreed
 input exactly once, whatever the corrupt validators do; the number of openings is fixed, and each ends once the
 honest validators' messages have arrived and their timers have run. With optimistic reconstruction on the systematic symbols the same holds against
-adversaries that make at most $q$ queries to the random oracles of the check, with error
+adversaries that make at most $q$ classical queries to the random oracles of the check, with error
 $\varepsilon + q\cdot 2^{-133} + 2q^2\cdot 2^{-256}$, where $q$ includes the validators' queries.
 \end{thm}
 
@@ -425,9 +432,8 @@ $b_\lambda \le \max(c_\lambda, 2^{-m})^{L}$ for every $\lambda \vdash M$.
 \end{conj}
 
 It has been checked on every shape at $M = 8$ and on the two-row shapes and four others at $M = 16$. If it holds, five
-relabelled passes (60 layers) reach $2^{-40}$ at $M = 4{,}096$ and six reach $2^{-64}$. Butterfly layers on
-consecutive bits can be evaluated several per round, so the conjecture would cut rounds by a factor near four. We
-do not rely on it, and the implementation refuses to mint keys with that schedule.
+relabelled passes (60 layers) reach $2^{-40}$ at $M = 4{,}096$ and six reach $2^{-64}$. We do not rely on it, and
+the implementation refuses that schedule.
 
 
 A recent preprint~\cite{openai2026signed} bounds $f_\lambda\operatorname{Tr}((B^*B)^r)$ for one fixed $r$ and every
@@ -458,10 +464,10 @@ At $n = 1{,}000$, $t = 333$, the field is $\GF(2^{10})$ and an item is 26 elemen
 full run with systematic openings sent \oSysK\MB{} per validator online in 189 steps, of which 3.3\MB{} is the
 check: its messages go from every validator to every other in every reconstruction, so its cost grows with $n$ while the
 symbols' does not. Preprocessing sent 20.0\MB{} of shares and opened values. To fit in memory the run preprocessed
-the layers in twelve parts, each with its own seals and chain of signed roots, 114.7\MB{} in all; one part would
+the layers in twelve parts, each with its own KEM ciphertexts and chain of signed roots, 114.7\MB{} in all; one part would
 carry one twelfth of that, 9.6\MB, which gives \pSysK\MB{} of preprocessing and 52.6\MB{} in total with 9.3\MB{}
 of setup. At this size a signed root, sent to 999 validators, costs 3.3\MB, and signatures are a quarter of the
-total. A committee that already votes in rounds could carry the 32-byte roots in its votes.
+total.
 
 
 \subsection{Other settings at $n = 100$ (measured)}\label{app:settings}
@@ -478,7 +484,7 @@ In Karuta each mix server publishes 11.8\kB{} of ciphertext and 23.0\kB{} of pro
 for 4,096 items. Privacy against $t$ corrupt servers requires $t+1$ servers in sequence, 34 at $n = 100$, which is
 about 4.8\,GB of public data and 34 sequential proofs by our arithmetic.
 
-\subsection{Random networks of logarithmic depth (proved on paper)}\label{app:logdepth}
+\subsection{Random networks of logarithmic depth (proved on paper; Corollary~\ref{cor:czumaj} uses an inequality from the proof of a published theorem)}\label{app:logdepth}
 
 Czumaj~\cite{czumaj2015random} conjectured that almost every switching network of logarithmic depth generates an
 almost random permutation of all $n$ elements; his theorem covers $(1-\varepsilon)n$ of them. In his model a network is
@@ -486,20 +492,21 @@ a sequence of perfect matchings and each matched pair is exchanged with probabil
 with uniform matchings and no pass.
 
 \begin{cor}\label{cor:czumaj}
-For $M$ large enough, all but an $M^{-c_2}$ fraction of the networks of depth $R \ge 2(1 + 2c_1 + 2c_2)\log_{4/3}
+For $M$ large enough (about $M \ge 4\cdot10^5$), all but an $M^{-c_2}$ fraction of the networks of depth $R \ge 2(1 + 2c_1 + 2c_2)\log_{4/3}
 M$ are within $M^{-c_1}$ of uniform in total variation on all $M$ elements.
 \end{cor}
 
 \begin{proof}
-The proof of Theorem~17 of~\cite{bernstein2016random} at parameter $\frac12$ shows, through the upper-bound lemma,
-that $\frac14\sum_{\lambda\ne(M)} f_\lambda^2 c_\lambda^{2t} \le e^{-c}$ for $t = \log_{4/3} M + c/\ln(4/3)$. By
+The proof of Theorem~17 of~\cite{bernstein2016random} at parameter $\frac12$ shows, through the upper-bound lemma
+and for $M$ above the threshold of that theorem, that $\frac14\sum_{\lambda\ne(M)} f_\lambda^2 c_\lambda^{2t} \le e^{-c}$ for $t = \log_{4/3} M + c/\ln(4/3)$. By
 Theorem~\ref{thm:identity} with Lemma~\ref{lem:c}, which here is the identity
 of~\cite{anari2026sampling,mironov2026mixing} with a matching for a transposition, the left side at $R = 2t$ is
 $\frac14\E_\tau\chi^2_\tau$. So $\E_\tau\TV \le e^{-c/2}$; take $c = 2(c_1+c_2)\ln M$ and apply Markov's inequality.
 \end{proof}
 
-So the statement follows from published work. We found no paper that states it; works citing
-\cite{czumaj2015random} up to December 2026 give depth $O(\log^2 M)$ as the state of the art. The following version is elementary and explicit, with a worse constant.
+So the statement follows from published work. We found no paper that states it; the 25 of 35 works citing
+\cite{czumaj2015random} whose citing passage we read, up to December 2026, give depth $O(\log^2 M)$ as the state of
+the art. The following version is elementary and explicit, with a worse constant.
 
 \begin{prop}\label{prop:elementary}
 Let $M \ge 8$ be even, $s \ge 0$ and $R \ge 150(\log_2 M + s)$. For $R$ independent uniform public matchings,
@@ -516,7 +523,7 @@ $\E[4^d] \le \exp(3j^2/4m) \le \exp(3j/8)$. Also $N(M,j,b) \ge N(M,j,j) \ge \fra
 Lemma~\ref{lem:first}, $c_\lambda \le 1.5\cdot 2^{-0.458 j} \le 2^{-j/7}$, and by Lemma~\ref{lem:mass} the mass at $j$
 is at most $M^{2j}$; these shapes contribute at most $\sum_{j \ge 2} (M^2 2^{-R/7})^j$.
 \emph{$j > m/2$:} then $\lambda_1 < 3M/4$. In Lemma~\ref{lem:seq} with $b = a$, a shape of size $k$ with rows at most
-$a$ has $\rho \le a/k$; for the at least $M/16$ values $k \in [7M/8, M]$ the factor is at most $13/14$. So
+$a$ has $r \le a/k$; for the at least $M/16$ values $k \in [7M/8, M]$ the factor is at most $13/14$. So
 $c_\lambda \le (13/14)^{M/16} \le 2^{-M/150}$ and these shapes contribute at most $M!\,2^{-MR/150}$.
 With $R \ge 150(\log_2 M + s)$ the three parts are at most $M^{-148}2^{-150s}$, $2M^{-38}2^{-42s}$ and
 $0.0024\cdot 2^{-8s}$. For the consequence take $s = (c_1 + c_2)\log_2 M$ and apply Markov's inequality.

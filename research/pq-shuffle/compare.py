@@ -92,7 +92,14 @@ def dumbomix(n, t):
     print(f"  [FORMULA]  preprocessing: 8.285 N^2 + N + N log2 L = {triples:.2g} triples and {rand:.2g} random sharings (Table 4)")
     # p. 48, appendix K.4: communication per triple is reported in Figure 15 only (about 4 group elements and
     # 7 field elements per triple for the proofs); no byte count is stated in the text.
-    print("  bytes per triple: given in a figure only; not evaluated")
+    print("  bytes per triple: given in a figure only (Figure 15)")
+    # p. 28, appendix D.7, Algorithm 5 (AsyTriGen), lines 5 to 7 and 12: for every triple k each server i computes
+    # the Pedersen commitments Ped^i_ak, Ped^i_bk, Ped^i_ck and disseminates them by reliable broadcast, which
+    # sends at least the message once. Section 5, footnote 6: the evaluation uses BLS12-381 throughout; a
+    # compressed point of its group G1 is 48 bytes. This counts nothing else: not the resharing of the product
+    # share to every other server (line 8), not the proofs, not the shared randomness.
+    low = triples * 3 * 48
+    print(f"  [ESTIMATE] preprocessing, a lower limit: {triples:.2g} triples x 3 commitments x 48 B, each sent at least once by each server = {low / GB:.0f} GB")
 
 
 def rpm(n, t):
@@ -184,4 +191,11 @@ for n, t in SIZES:
         print("  the three factors between AsynchroMix's online formula and ours (61 layers, one opening per switch, systematic symbols):")
         print(f"    {layers}/61 = {layers / 61:.2f}; 2 openings for 1; 2n/(t+1) = {2 * n / (t + 1):.2f} elements per value for 2: {2 * n / (t + 1) / 2:.2f}; product {layers / 61 * 2 * n / (t + 1):.1f}")
         print(f"    {online / MB:.0f} MB / {layers / 61 * 2 * n / (t + 1):.1f} = {ours_online / MB:.1f} MB of shares and symbols for the layers (measured, with the output, the public randomness and the check: 8.79 MB)")
+        # This work's message steps: 61 layers, the public randomness and the output are 63 reconstructions. A
+        # reconstruction on the systematic symbols takes 3 steps; one that falls back adds the request for the
+        # remaining symbols and the two steps that send them (2 + 3 when the systematic positions withhold, since
+        # then no check is sent; 3 + 3 when wrong symbols force the check first).
+        rec = 61 + 2
+        print("  this work, message steps after the input deadline (systematic symbols, 61 layers):")
+        print(f"    {rec} reconstructions x 3 = {rec * 3}; if t validators withhold, {rec} x (2 + 1 + 2) = {rec * 5} with {rec} timers; at most {rec} x (3 + 1 + 2) = {rec * 6}")
     print()

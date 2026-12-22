@@ -12,12 +12,16 @@ Tags: **RAN-ME** I ran it for this draft. **RAN** an earlier pass ran it; I did 
 
 What the finishing pass changed, with its evidence:
 - **A cold reading of the two new arguments and of the remark at the conjecture**: `PS/REFEREE-2.md`. Lemma 9(b) of `PS/PROOF.md` was false for the output opening as built (senders could choose items after the check's coefficients); the check's hash now covers the earlier openings, in `RS/src/online.rs` (`opened_hash`, `Committee::accepted`), in `PS/PROOF.md` §7.4 and in the paper (Section 4.3, Result 2, Lemma on reconstruction). Corollary 4 has two more terms (Merkle root, one-time signature), in `PS/PROOF.md` §7.3 and in Result 4. The remark on the "Signed tensor densities" preprint is corrected in `PS/PROOF.md` §3.2 and Appendix B.1.
-- **Steps under withholding**: 252, not 315; the build counted a timer as a message step (`RS/measurements/n100-silent.out`, rerun).
+- **Steps under withholding**: the run shows 252 (a timer is not a step). The fallback's request is a step that the single process does not send; counted, the paper says 315 under withholding and at most 378 (`RS/measurements/table.py`, `PS/compare.py`; cold review W3).
 - **The comparison** was derived again from the cited papers: `PS/compare.py` has the page of every input and the kind of every figure; `PS/compare.out`.
 - **Every figure of the cost table and of Appendix B.3 and B.4** is printed by `RS/measurements/table.py` from the saved runs: `RS/measurements/table.out`.
 - **Removed from the paper**: the column "before" of the cost table (51.4 MB in total; 2.51 MB of seals, paths and signed roots; 6.70 MB of masks) and the sentence "down from 2.3 MB". They describe an earlier version of the protocol whose runs were not saved; the figures are in `RS/REPORT.md` ("State after the first pass") and nothing reproduces them. Also removed: the split of preprocessing into 1.0, 1.5, 1.7 and 3.1 elements, which no output prints; the paper gives the total of 4.26 elements per switch and element, which `table.py` derives.
 
 - **Archive.** The dry run of the archive tool on this state reran `bound.py`, `spectrum.py`, `compare.py`, `table.py`, the two runs with withholding and the list of tests, each the same as its saved output, and found every number of the paper in a script's output. It lists nothing but the paper's own working files, which are left out on purpose. `n100` and `n1000` are reruns by name and were not rerun by it.
+
+## The cold review (`REVIEW-COLD.md`), applied 22 December 2026
+
+Its section "Resolution" lists every finding with what was done. New evidence: `PS/cardshuffles.py` and `.out` (layer counts of swap-or-not, mix-and-cut, sometimes-recurse and MRS09 at M = 4,096, from HMR12 Theorem 3, RY13 Theorem 5, MR14 Theorem 3, MRS09 Theorem 1; the RY13 text was fetched from the first author's page, the others are in `PB/` and the ePrint mirror); `PS/compare.py` gains DumboMix's lower limit (20 GB, its Algorithm 5) and this work's step counts; `RS/measurements/table.py` adds the fallback's request; `PS/PROOF.md` has a concordance with the paper and the corrected step counts. Licence: CC BY 4.0.
 
 ## Pending before deposit
 
@@ -34,7 +38,11 @@ What the finishing pass changed, with its evidence:
 11. **Preprocessing has no proof** as a whole, and is claimed for static corruption. The paper says so (Result 5).
 12. **Signed online messages with the optimistic reconstructions** assemble no evidence against a wrong symbol of the first part. The paper says so (Result 2, "Does not cover"). Chaining online roots to one-time keys (about 9 MB instead of 41.7 MB of signatures) is not built.
 13. **Appendix A.2 (mixing)** was rewritten in this pass from `PS/PROOF.md` §§1 to 4, in the paper's notation and in the order statement, proof (identity; matching layer; first-row bound; sequential bound; the pass; mass; the bound). Nobody has compared the rewritten proofs with the manuscript line by line. Figure 1 (the schedule on eight positions) is drawn from one fixed relabelling and two fixed matchings chosen for the drawing, not sampled by the implementation.
-14. DOI, licence of the paper.
+14. DOI. The paper says the archive is reached by the identifier on its first page; the DOI goes into the title block when the deposit draft is created (`scripts/archive/deposit.py`, NEXT.md). The licence is decided: CC BY 4.0.
+15. **Mix-and-cut and sometimes-recurse conditioned on the keys.** The paper's counts for them (2,668 to 3,036 layers at 2⁻⁴⁰) read their hybrid arguments as holding for an adversary that sees the round keys (HMR12's own bound is an expectation of the conditional distance, which its proof says). Ask Rogaway or Ristenpart whether that reading is right.
+16. **DumboMix's preprocessing** is now a lower limit of ours: three 48-byte BLS12-381 commitments per triple, broadcast by each server (its Algorithm 5), 20 GB. Its Figure 15 has the bytes per triple and was not read off; the resharing to every server would add about n field elements per triple.
+17. **The fallback's request is not sent by the implementation.** The code and its comment (`RS/src/online.rs`, after the first wave) send the rest as soon as one honest validator lacks a result; the step counts add the request by arithmetic. A deployment must send it, and a variant in which the request carries the requester's remaining shares would save that step; not built.
+18. **Symbols still overloaded** (cold review C1, not fixed): c (c_λ, coefficients c_k, masked inputs c_i, constants), T (rounds, a set of validators, T(m, j)), t (threshold, Bernstein's time). The target exponent, the coefficients' oracle, the reconstruction index, the repetitions and the content ratio are renamed (κ, Expand, ι, ω, r).
 
 ## Defects recorded (code or proof, not worded around)
 
@@ -74,6 +82,8 @@ What the finishing pass changed, with its evidence:
 | Table 3, SLIDE | Theorem 5.2 and Corollary 5.3; t < n/2, static, broadcast; O(n²) rollbacks; semi-honest benchmark | `PB/2026-gao-…-2608.27129.txt` lines 551, 1314, 1323, 1421 | READ-ME (those lines), READ-LANE |
 | Table 3, RPM, Blinder | as stated | ePrint 2022/1037, 2020/248 | READ-LANE |
 | §6 Karuta | 11.8 kB + 23.0 kB per item per mixer | ePrint 2026/3154 Table 1 | READ-LANE |
+| Abstract, §1, §8 | swap-or-not alone vacuous at q = M; mix-and-cut 3,036 (RY13 Thm 5) and 2,976 layers, sometimes-recurse 2,668 in sequence and 508 layers of switches, at 2⁻⁴⁰; 4,392, 4,333, 4,021 and 734 at 2⁻⁶⁴; MRS09 vacuous above 85 cards | `PS/cardshuffles.out`; HMR12 Thm 3 and its proof (`PB/`), RY13 Thms 4 and 5 (author's copy), MR14 Thm 3 and eq. (1) (ePrint 2013/560), MRS09 Thm 1 (`PB/`) | RAN-ME, READ-ME |
+| Table 4, DumboMix preprocessing ≥ 20 GB | 1.4·10⁸ triples × 3 commitments × 48 B | ePrint 2026/1699 Algorithm 5 (p. 28), §5 footnote 6 (BLS12-381); `PS/compare.out` | READ-ME, EST |
 | §7 Thorp bounds | orders of the bounds | `PS/PROOF.md` §8 [READ there]; titles and authors checked against `PB/` | READ-LANE |
 | App. C | Corollary 12, Proposition 13 | `PS/PROOF.md` §9; `PS/SECOND-READER.md` | PAPER-PROOF |
 

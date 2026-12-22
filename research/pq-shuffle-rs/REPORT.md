@@ -28,7 +28,7 @@ Asked: can the costs go down further, soundly? Yes, by 45 % at the same items an
 | Received from senders | 0 | 5.39 | 5.39 | 5.39 | 5.39 |
 | Message steps online | 126 | 126 | 126 | 189 | 189 |
 | Online, t validators silent | 24.25 | 24.25 | 24.25 | 24.25 | |
-| Steps, t validators silent (a timer per opening is not a step; the first runs counted it: 315) | 126 | 126 | 252 | 252 | |
+| Steps, t validators silent (a timer per opening is not a step; the request for the rest is, and the single process does not send it: measured 252, with the 63 requests 315) | 126 | 126 | 315 | 315 | |
 
 At λ = 64 with systematic openings: 37.1 MB (was 66.0). With 24-byte items at λ = 40: 21.7 MB.
 
@@ -39,7 +39,7 @@ At λ = 64 with systematic openings: 37.1 MB (was 66.0). With 24-byte items at �
    - The values now sit at the points of n − 2t validators, which move from opening to opening, so those validators' symbols *are* the values. `Majority` sends n − t symbols first (3.9 elements per value, two steps). `Systematic` sends n − 2t (2 elements per value) and adds a third step that checks them: every validator posts its share of a random combination of the opened sharings, with coefficients from the hash of the values it holds, and the hash. A validator accepts when 2t + 1 posts with its own hash lie on a polynomial of degree t with the right constant.
    - A validator that has not accepted asks for the rest, and the opening ends as before. The value does not depend on the path.
    - Soundness of the check: 2⁻¹³³ per oracle query. Privacy: every message is a public linear function of shares of sharings that are opened anyway. A validator never computes on a value it has not accepted; otherwise a carrier could shift one validator's value by δ and the next layer's shares would differ by δ·s.
-   - Costs that come with it. A third step per layer (189 against 126). A timer, for liveness only. t corrupt validators can force the full cost in nearly every opening (measured: 24.25 MB, 315 steps with systematic openings). With signed posts, evidence is assembled for full openings only.
+   - Costs that come with it. A third step per layer (189 against 126). A timer, for liveness only. t corrupt validators can force the full cost in nearly every opening (measured: 24.25 MB; 315 steps with systematic openings, counting the 63 requests for the rest that the single process does not send). With signed posts, evidence is assembled for full openings only.
    - Without the hash in the post the check would be breakable: honest posts made for other candidates would give the adversary a generalised birthday problem. A mutation that counts such posts is in the list.
 2. **The sender encapsulates, not the validator** (`online.rs`, `Sender`, `Committee::answer`; `net.rs`, `wrap`). A sender encapsulates to each validator's long-term ML-KEM key and commits to the n ciphertexts by a Merkle root in its request. A validator answers only a ciphertext under that root, with its share under the SHAKE256 pad and a 16-byte tag of the shared secret. No signature, no path, no ciphertext from the validator: 48 bytes per sender at 32-byte items.
    - This **moves** most of the bytes; it does not remove them. A sender now sends n × 1,088 bytes of ciphertexts for its slot (it used to receive as many), and each validator receives 5.39 MB from all senders (1,088 + 228 bytes per slot). Removed in total: the validators' paths and signed root, about 1.6 MB per validator.

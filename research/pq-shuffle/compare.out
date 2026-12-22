@@ -17,7 +17,8 @@ PowerMix [2019/883]
 DumboMix2* [2026/1699]
   [MEASURED] 2.5 kB per server and input at N = 512 and n <= 31; times M: 10 MB (not measured at n = 100)
   [FORMULA]  preprocessing: 8.285 N^2 + N + N log2 L = 1.4e+08 triples and 3.3e+05 random sharings (Table 4)
-  bytes per triple: given in a figure only; not evaluated
+  bytes per triple: given in a figure only (Figure 15)
+  [ESTIMATE] preprocessing, a lower limit: 1.4e+08 triples x 3 commitments x 48 B, each sent at least once by each server = 20 GB
 RPM, variant 3 [2022/1037]
   opened elements: (q + 1) M = 65536 with q = 15 layers
   [FORMULA]  online as built, every share to every party (fits its Tables 4 and 5): 65536 x 32 B x (n - 1) = 208 MB
@@ -39,6 +40,8 @@ Karuta, a verifiable mix-net [2026/3154]
   the three factors between AsynchroMix's online formula and ours (61 layers, one opening per switch, systematic symbols):
     144/61 = 2.36; 2 openings for 1; 2n/(t+1) = 5.88 elements per value for 2: 2.94; product 13.9
     111 MB / 13.9 = 8.0 MB of shares and symbols for the layers (measured, with the output, the public randomness and the check: 8.79 MB)
+  this work, message steps after the input deadline (systematic symbols, 61 layers):
+    63 reconstructions x 3 = 189; if t validators withhold, 63 x (2 + 1 + 2) = 315 with 63 timers; at most 63 x (3 + 1 + 2) = 378
 
 ===== n = 1000, t = 333; 2n/(t+1) = 5.99; 2n/(n-2t) = 5.99
 AsynchroMix, switching network [2019/883]
@@ -57,7 +60,8 @@ PowerMix [2019/883]
 DumboMix2* [2026/1699]
   [MEASURED] 2.5 kB per server and input at N = 512 and n <= 31; times M: 10 MB (not measured at n = 1000)
   [FORMULA]  preprocessing: 8.285 N^2 + N + N log2 L = 1.4e+08 triples and 3.3e+05 random sharings (Table 4)
-  bytes per triple: given in a figure only; not evaluated
+  bytes per triple: given in a figure only (Figure 15)
+  [ESTIMATE] preprocessing, a lower limit: 1.4e+08 triples x 3 commitments x 48 B, each sent at least once by each server = 20 GB
 RPM, variant 3 [2022/1037]
   opened elements: (q + 1) M = 65536 with q = 15 layers
   [FORMULA]  online as built, every share to every party (fits its Tables 4 and 5): 65536 x 32 B x (n - 1) = 2095 MB

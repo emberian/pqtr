@@ -53,11 +53,18 @@ print(f"  {'message steps after the input deadline':<66}" + "  ".join(f"{a[c]['s
 print("  columns: " + ", ".join(n for n, _ in cols))
 full = a["100 4096 40 mac 1"]
 print("\nIF t VALIDATORS WITHHOLD (n100-silent.out; full reconstruction has nothing to fall back to)")
+print("  A reconstruction that falls back starts with a request for the remaining symbols, from each validator")
+print("  whose timer has expired to all. The single process does not send it (src/online.rs, after the first")
+print("  wave), so the run's step count lacks it; each fallback adds one message step here.")
 for name, c in (("on n - t", "100 4096 40 mac 1 majority withhold"), ("systematic", "100 4096 40 mac 1 systematic withhold")):
     r = s[c]
-    print(f"  {name:<12} online {q(r['online']['total'])} MB, {r['steps']} message steps, {r['fallbacks']} of 63 reconstructions fell back")
+    print(f"  {name:<12} online {q(r['online']['total'])} MB, {r['fallbacks']} of 63 reconstructions fell back; message steps:"
+          f" {r['steps']} measured + {r['fallbacks']} requests = {r['steps'] + r['fallbacks']}")
 print(f"  {'full':<12} online {q(full['online']['total'])} MB, {full['steps']} message steps (the run without withholding)")
-print(f"  at most, if wrong symbols force the check as well: 63 x 5 = {63 * 5} steps")
+print("  per reconstruction that falls back: the optimistic steps (2 on n - t symbols, 3 on the systematic symbols),")
+print("  then the request, the remaining shares and the remaining symbols")
+print(f"  on n - t symbols, at most 63 x (2 + 3) = {63 * 5} steps; on the systematic symbols, if wrong symbols force the check")
+print(f"  as well, at most 63 x (3 + 3) = {63 * 6} steps; if the systematic positions withhold, no check is sent: 63 x (2 + 3) = {63 * 5}")
 
 sysr = a["100 4096 40 mac 1 systematic"]
 print("\nTEXT, n = 100")

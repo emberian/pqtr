@@ -1,0 +1,28 @@
+M = N = 4096 items; schedule P: 61 layers for 2^-40, 83 for 2^-64, each of 2048 switches
+
+===== target 2^-40
+swap-or-not alone, HMR12 Theorem 3 at q = N: the bound is 2 N^1.5 / (r + 2), below 2^-40 from r = 5.765e+17 = 2^59.0 layers
+Thorp shuffle, MRS09 Theorem 1 at q = N: 4 n q / N = 48 > 1, so the bound exceeds 1 for every r
+Thorp shuffle, MRS09 Theorem 1 at q = N/2: 4 n q / N = 24 > 1, so the bound exceeds 1 for every r
+  (it is below 1 only for q < N / (4n) = 85.3 cards, so it cannot serve as the inner shuffle of mix-and-cut or sometimes-recurse either)
+mix-and-cut, RY13 Theorem 5 (r rounds in each of 12 stages): r = 253, 3036 layers of 2048 switches; 49.8 times schedule P
+mix-and-cut, RY13's per-stage bound with the rounds allotted to the stages: 2976 layers; 48.8 times schedule P
+  rounds per stage, 4096 points first: [261, 259, 256, 254, 252, 249, 247, 244, 242, 240, 237, 235]
+sometimes-recurse, MR14 Theorem 3 with HMR12 per stage: 2668 layers in sequence; 43.7 times schedule P
+  switches: 507.9 layers' worth of 2048, 8.3 times schedule P
+  rounds per stage, 4096 points first: [261, 254, 247, 240, 233, 226, 218, 211, 205, 198, 191, 184]
+  MR14 equation (2) for the first stage alone at 2^-40: r >= 7.23 x 12 + 4.82 x 40 = 279.6
+
+===== target 2^-64
+swap-or-not alone, HMR12 Theorem 3 at q = N: the bound is 2 N^1.5 / (r + 2), below 2^-64 from r = 9.671e+24 = 2^83.0 layers
+Thorp shuffle, MRS09 Theorem 1 at q = N: 4 n q / N = 48 > 1, so the bound exceeds 1 for every r
+Thorp shuffle, MRS09 Theorem 1 at q = N/2: 4 n q / N = 24 > 1, so the bound exceeds 1 for every r
+  (it is below 1 only for q < N / (4n) = 85.3 cards, so it cannot serve as the inner shuffle of mix-and-cut or sometimes-recurse either)
+mix-and-cut, RY13 Theorem 5 (r rounds in each of 12 stages): r = 366, 4392 layers of 2048 switches; 52.9 times schedule P
+mix-and-cut, RY13's per-stage bound with the rounds allotted to the stages: 4333 layers; 52.2 times schedule P
+  rounds per stage, 4096 points first: [374, 372, 369, 367, 365, 362, 360, 358, 355, 353, 350, 348]
+sometimes-recurse, MR14 Theorem 3 with HMR12 per stage: 4021 layers in sequence; 48.4 times schedule P
+  switches: 733.8 layers' worth of 2048, 8.8 times schedule P
+  rounds per stage, 4096 points first: [374, 367, 360, 353, 346, 339, 332, 324, 317, 310, 303, 296]
+  MR14 equation (2) for the first stage alone at 2^-64: r >= 7.23 x 12 + 4.82 x 64 = 395.2
+
