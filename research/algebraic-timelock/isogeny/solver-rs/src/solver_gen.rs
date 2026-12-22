@@ -145,7 +145,10 @@ macro_rules! define_solver {
                     let mut K2 = P;
                     if K2.X.iszero() != 0 {
                         // Kernel (0,0): move another point of order two to (0,0) first.
-                        assert!(first, "kernel (0,0) after the first step: backtracking walk");
+                        assert!(
+                            first,
+                            "kernel (0,0) after the first step: backtracking walk"
+                        );
                         let A = cur.to_affine();
                         let (r, ok) = (&A.square() - &Fq::FOUR).sqrt();
                         assert!(ok != 0);
@@ -219,7 +222,10 @@ macro_rules! define_solver {
             if !XZ::from_point(&D).equals(PmQ) {
                 Qf = neg(&Qf);
                 let D2 = sub(E, &Pf, &Qf);
-                assert!(XZ::from_point(&D2).equals(PmQ), "lift_pair: inconsistent triple");
+                assert!(
+                    XZ::from_point(&D2).equals(PmQ),
+                    "lift_pair: inconsistent triple"
+                );
             }
             (Pf, Qf)
         }
@@ -235,7 +241,14 @@ macro_rules! define_solver {
         }
 
         /// [a]P + [b]Q, simultaneous double-and-add.
-        pub fn dsmul(E: &Curve, P: &Point, a: &BigUint, Q: &Point, b: &BigUint, nbits: usize) -> Point {
+        pub fn dsmul(
+            E: &Curve,
+            P: &Point,
+            a: &BigUint,
+            Q: &Point,
+            b: &BigUint,
+            nbits: usize,
+        ) -> Point {
             let PQ = E.add(P, Q);
             let mut R = Point::INFINITY;
             for i in (0..nbits).rev() {
@@ -327,7 +340,10 @@ macro_rules! define_solver {
             }
             cn = cn.square();
             cd = cd.square();
-            n.iter().zip(d.iter()).map(|(a, b)| (a * &cn, b * &cd)).collect()
+            n.iter()
+                .zip(d.iter())
+                .map(|(a, b)| (a * &cn, b * &cd))
+                .collect()
         }
 
         /// Reduced Tate pairings from Miller values: (n/d)^((p^2-1)/2^f) = (conj(g)/g)^3, g = n/d.
@@ -357,7 +373,10 @@ macro_rules! define_solver {
                     g = g.square();
                 }
                 assert!(g.equals(&Fq::ONE) != 0, "dlog base is not in mu_{{2^f}}");
-                assert!(pows[F_EXP - 1].equals(&Fq::ONE) == 0, "dlog base has order below 2^f");
+                assert!(
+                    pows[F_EXP - 1].equals(&Fq::ONE) == 0,
+                    "dlog base has order below 2^f"
+                );
                 DlogTable { pows }
             }
 
@@ -367,7 +386,10 @@ macro_rules! define_solver {
                     if h.equals(&Fq::ONE) != 0 {
                         return BigUint::zero();
                     }
-                    assert!(h.equals(&Fq::MINUS_ONE) != 0, "dlog: element outside the subgroup");
+                    assert!(
+                        h.equals(&Fq::MINUS_ONE) != 0,
+                        "dlog: element outside the subgroup"
+                    );
                     return BigUint::one();
                 }
                 let e1 = e / 2;
@@ -458,14 +480,14 @@ macro_rules! define_solver {
         /// What a solver can compute once for a public walk, before any puzzle on it exists.
         pub struct WalkChunk {
             pub E: Curve,
-            pub P: Point,   // (P, Q): the public basis of E[2^f]
+            pub P: Point, // (P, Q): the public basis of E[2^f]
             pub Q: Point,
             pub PmQ: Point,
             pub qPa: Point, // [q 2^(f-a)] P and Q: the E-side of the kernel of the 2D isogeny
             pub qQa: Point,
-            pub s: BigUint,     // chunk kernel = 2^(f-u) (P + s Q)
+            pub s: BigUint,      // chunk kernel = 2^(f-u) (P + s Q)
             pub m: [BigUint; 4], // dual(phi)(P', Q') in the basis (P, Q); absent on the last chunk
-            pub tE_q: Fq,       // t(P, Q)^q, to tell the two factors of the 2D codomain apart
+            pub tE_q: Fq,        // t(P, Q)^q, to tell the two factors of the 2D codomain apart
             pub last: bool,
         }
 
@@ -523,7 +545,12 @@ macro_rules! define_solver {
                 qPa,
                 qQa,
                 s: s.clone(),
-                m: m.unwrap_or([BigUint::zero(), BigUint::zero(), BigUint::zero(), BigUint::zero()]),
+                m: m.unwrap_or([
+                    BigUint::zero(),
+                    BigUint::zero(),
+                    BigUint::zero(),
+                    BigUint::zero(),
+                ]),
                 tE_q,
                 last,
             }
@@ -592,7 +619,10 @@ macro_rules! define_solver {
                 } else {
                     let nb = neg(&b);
                     let t2 = sub(&C1, &a, &nb);
-                    assert!(XZ::from_point(&t2).equals(&XZ::from_point(&d)), "2D images inconsistent");
+                    assert!(
+                        XZ::from_point(&t2).equals(&XZ::from_point(&d)),
+                        "2D images inconsistent"
+                    );
                     (a, nb)
                 }
             };
@@ -633,14 +663,20 @@ macro_rules! define_solver {
             let (q1, q2) = mm(1);
             let mut WP = dsmul(&F, &BP, &p1, &BQ, &p2, F_EXP);
             let mut WQ = dsmul(&F, &BP, &q1, &BQ, &q2, F_EXP);
-            for c in [&mut WP.X, &mut WP.Y, &mut WP.Z, &mut WQ.X, &mut WQ.Y, &mut WQ.Z] {
+            for c in [
+                &mut WP.X, &mut WP.Y, &mut WP.Z, &mut WQ.X, &mut WQ.Y, &mut WQ.Z,
+            ] {
                 depth_floor(c); // the scalars were read out of field elements
             }
             let WD = sub(&F, &WP, &WQ);
             stage_mark("7 double scalar mults");
 
             // (8) phi'_i and the three images
-            let mut push = [XZ::from_point(&WP), XZ::from_point(&WQ), XZ::from_point(&WD)];
+            let mut push = [
+                XZ::from_point(&WP),
+                XZ::from_point(&WQ),
+                XZ::from_point(&WD),
+            ];
             let c2 = isog_2e_chain(&cF, &K, U_EXP, &mut push);
             let F2 = Curve::new(&c2.to_affine());
             let (imgP, imgQ) = lift_pair(&F2, &push[0], &push[1], &push[2]);

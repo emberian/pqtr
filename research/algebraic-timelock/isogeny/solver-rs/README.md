@@ -60,8 +60,12 @@ Assumed, or not here:
   parameters of the counter.
 - The gap to custom hardware in the report multiplies the measured width by a multiplier latency
   ratio taken by analogy; nothing was measured on hardware (NOTES.md §4.6).
-- Timings were taken on busy machines and the reports use minima (NOTES.md §4.4). CPU time comes
-  from the C function `clock` with a tick of one microsecond assumed (`src/run.rs`).
+- Timings were taken on busy machines and the reports use minima (NOTES.md §4.4). The saved runs
+  took CPU time from the C function `clock`, with a tick of one microsecond assumed; the code now
+  reads the process CPU time through the `cpu-time` crate (`src/run.rs`), and no run has been
+  saved since that change.
+- The only `unsafe` is in the vendored field code (`src/theta_rs`, x86-64 carry and multiply
+  intrinsics); the crate denies it everywhere else.
 - The solver is single-threaded. The code handles public puzzle data and makes no constant-time
   claim.
 

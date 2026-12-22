@@ -2,8 +2,13 @@
 #![allow(non_upper_case_globals)]
 #![allow(dead_code)]
 #![allow(clippy::all)]
+// The vendored field code uses x86-64 carry and multiply intrinsics; nothing else is unsafe.
+#![deny(unsafe_code)]
 
 mod solver_gen;
+// Vendored: kept as upstream wrote it (two of its intrinsics no longer need `unsafe`).
+#[allow(unsafe_code, unused_unsafe)]
+#[rustfmt::skip]
 mod theta_rs;
 
 /// The solver over GF(p^2), p = 3*2^324 - 1.

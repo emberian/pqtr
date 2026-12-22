@@ -19,13 +19,9 @@ fn hex_bytes(hex: &str) -> Vec<u8> {
         .collect()
 }
 
-extern "C" {
-    fn clock() -> std::os::raw::c_ulong;
-}
-
-/// Process CPU time in seconds (CLOCKS_PER_SEC is 10^6 on the platforms used).
+/// Process CPU time in seconds.
 fn cpu_s() -> f64 {
-    (unsafe { clock() }) as f64 / 1e6
+    cpu_time::ProcessTime::now().as_duration().as_secs_f64()
 }
 
 pub struct Export {
@@ -51,7 +47,14 @@ pub fn parse(path: &str) -> Export {
             "params" => {}
             "q" => q = Some(big(w[1])),
             "F0" => f0 = Some(w[1].to_string()),
-            "img0" => img0 = Some([w[1].to_string(), w[2].to_string(), w[3].to_string(), w[4].to_string()]),
+            "img0" => {
+                img0 = Some([
+                    w[1].to_string(),
+                    w[2].to_string(),
+                    w[3].to_string(),
+                    w[4].to_string(),
+                ])
+            }
             "chunk" => chunks.push(HashMap::new()),
             "j_final" => j_final = Some(w[1].to_string()),
             "time" => {
@@ -62,7 +65,10 @@ pub fn parse(path: &str) -> Export {
             "phase" => sage.push((format!("phase {}", w[1]), w[2].to_string())),
             key => {
                 let c = chunks.last_mut().expect("record outside a chunk");
-                c.insert(key.to_string(), w[1..].iter().map(|s| s.to_string()).collect());
+                c.insert(
+                    key.to_string(),
+                    w[1..].iter().map(|s| s.to_string()).collect(),
+                );
             }
         }
     }
@@ -94,7 +100,9 @@ macro_rules! define_driver {
                     let p = Point::new_xy(&fq(&c["EP"][0]), &fq(&c["EP"][1]));
                     let q = Point::new_xy(&fq(&c["EQ"][0]), &fq(&c["EQ"][1]));
                     let s = big(&c["s"][0]);
-                    let m = c.get("M").map(|v| [big(&v[0]), big(&v[1]), big(&v[2]), big(&v[3])]);
+                    let m = c
+                        .get("M")
+                        .map(|v| [big(&v[0]), big(&v[1]), big(&v[2]), big(&v[3])]);
                     precompute_chunk(&a, &p, &q, &s, m, cs)
                 })
                 .collect()
@@ -134,10 +142,17 @@ fn time_mode(path: &str, repeats: usize) {
     let mut st = initial_state(&ex);
     for (i, w) in walk.iter().enumerate() {
         let j = j_invariant(&st.F.A);
-        assert!(j.equals(&fq(&ex.chunks[i]["jF_expect"][0])) != 0, "chunk {i}: j(F_i) differs from the prototype");
+        assert!(
+            j.equals(&fq(&ex.chunks[i]["jF_expect"][0])) != 0,
+            "chunk {i}: j(F_i) differs from the prototype"
+        );
         if w.last {
             let ok = final_step(&st, w).equals(&j_expect) != 0;
-            println!("chunks {} result {}", walk.len(), if ok { "MATCH" } else { "MISMATCH" });
+            println!(
+                "chunks {} result {}",
+                walk.len(),
+                if ok { "MATCH" } else { "MISMATCH" }
+            );
             if !ok {
                 std::process::exit(1);
             }
@@ -219,16 +234,27 @@ fn count_mode(path: &str) {
             if w.last {
                 break;
             }
-            let d_in = [st.F.A.d, st.imgP.X.d, st.imgP.Y.d, st.imgQ.X.d, st.imgQ.Y.d].into_iter().max().unwrap();
+            let d_in = [st.F.A.d, st.imgP.X.d, st.imgP.Y.d, st.imgQ.X.d, st.imgQ.Y.d]
+                .into_iter()
+                .max()
+                .unwrap();
             // the chunk starts from fresh inputs: only the dependence on the state counts
             reset();
             MARKS.with(|m| m.borrow_mut().clear());
             st = step(&st, w, &cs);
             let c = counts();
-            let d_out = [st.F.A.d, st.imgP.X.d, st.imgP.Y.d, st.imgP.Z.d, st.imgQ.X.d, st.imgQ.Y.d, st.imgQ.Z.d]
-                .into_iter()
-                .max()
-                .unwrap();
+            let d_out = [
+                st.F.A.d,
+                st.imgP.X.d,
+                st.imgP.Y.d,
+                st.imgP.Z.d,
+                st.imgQ.X.d,
+                st.imgQ.Y.d,
+                st.imgQ.Z.d,
+            ]
+            .into_iter()
+            .max()
+            .unwrap();
             let work = 3 * c.mul + 2 * c.sq;
             println!(
                 "chunk {i}: GF(p^2) mul {} sq {} inv {} sqrt {} legendre {}; depth in {d_in} out {d_out} (+{})",
@@ -321,11 +347,22 @@ fn field_mode(iters: u64) {
 pub fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(|s| s.as_str()) {
-        Some("time") if args.len() >= 3 => time_mode(&args[2], args.get(3).map(|s| s.parse().expect("repeats")).unwrap_or(5)),
+        Some("time") if args.len() >= 3 => time_mode(
+            &args[2],
+            args.get(3)
+                .map(|s| s.parse().expect("repeats"))
+                .unwrap_or(5),
+        ),
         Some("count") if args.len() >= 3 => count_mode(&args[2]),
-        Some("field") => field_mode(args.get(2).map(|s| s.parse().expect("iterations")).unwrap_or(2_000_000)),
+        Some("field") => field_mode(
+            args.get(2)
+                .map(|s| s.parse().expect("iterations"))
+                .unwrap_or(2_000_000),
+        ),
         _ => {
-            eprintln!("usage: pqtlp-solver time <export> [repeats] | count <export> | field [iterations]");
+            eprintln!(
+                "usage: pqtlp-solver time <export> [repeats] | count <export> | field [iterations]"
+            );
             std::process::exit(2);
         }
     }

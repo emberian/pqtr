@@ -76,9 +76,15 @@ impl CFq {
     pub const TWO: Self = Self { v: P2::TWO, d: 0 };
     pub const THREE: Self = Self { v: P2::THREE, d: 0 };
     pub const FOUR: Self = Self { v: P2::FOUR, d: 0 };
-    pub const MINUS_ONE: Self = Self { v: P2::MINUS_ONE, d: 0 };
+    pub const MINUS_ONE: Self = Self {
+        v: P2::MINUS_ONE,
+        d: 0,
+    };
     pub const ZETA: Self = Self { v: P2::ZETA, d: 0 };
-    pub const MINUS_ZETA: Self = Self { v: P2::MINUS_ZETA, d: 0 };
+    pub const MINUS_ZETA: Self = Self {
+        v: P2::MINUS_ZETA,
+        d: 0,
+    };
     pub const ENCODED_LENGTH: usize = P2::ENCODED_LENGTH;
 
     pub fn from_plain(v: P2) -> Self {
@@ -88,7 +94,10 @@ impl CFq {
     #[inline]
     fn bin_mul(a: &CFq, b: &CFq) -> CFq {
         bump(|c| c.mul += 1);
-        CFq { v: a.v * b.v, d: a.d.max(b.d) + 1 }
+        CFq {
+            v: a.v * b.v,
+            d: a.d.max(b.d) + 1,
+        }
     }
 
     pub fn iszero(self) -> u32 {
@@ -101,11 +110,17 @@ impl CFq {
     }
     pub fn square(self) -> Self {
         bump(|c| c.sq += 1);
-        CFq { v: self.v.square(), d: self.d + 1 }
+        CFq {
+            v: self.v.square(),
+            d: self.d + 1,
+        }
     }
     pub fn invert(self) -> Self {
         bump(|c| c.inv += 1);
-        CFq { v: self.v.invert(), d: self.d + 2 + INV_D.with(|c| c.get()) }
+        CFq {
+            v: self.v.invert(),
+            d: self.d + 2 + INV_D.with(|c| c.get()),
+        }
     }
     pub fn set_sqrt(&mut self) -> u32 {
         bump(|c| c.sqrt += 1);
@@ -125,22 +140,40 @@ impl CFq {
         self.v.legendre()
     }
     pub fn conj(self) -> Self {
-        CFq { v: self.v.conj(), d: self.d }
+        CFq {
+            v: self.v.conj(),
+            d: self.d,
+        }
     }
     pub fn half(self) -> Self {
-        CFq { v: self.v.half(), d: self.d }
+        CFq {
+            v: self.v.half(),
+            d: self.d,
+        }
     }
     pub fn mul2(self) -> Self {
-        CFq { v: self.v.mul2(), d: self.d }
+        CFq {
+            v: self.v.mul2(),
+            d: self.d,
+        }
     }
     pub fn mul3(self) -> Self {
-        CFq { v: self.v.mul3(), d: self.d }
+        CFq {
+            v: self.v.mul3(),
+            d: self.d,
+        }
     }
     pub fn mul4(self) -> Self {
-        CFq { v: self.v.mul4(), d: self.d }
+        CFq {
+            v: self.v.mul4(),
+            d: self.d,
+        }
     }
     pub fn mul_small(self, k: i32) -> Self {
-        CFq { v: self.v.mul_small(k), d: self.d }
+        CFq {
+            v: self.v.mul_small(k),
+            d: self.d,
+        }
     }
     pub fn set_neg(&mut self) {
         self.v.set_neg();
@@ -207,7 +240,10 @@ impl Add<CFq> for CFq {
     type Output = CFq;
     #[inline]
     fn add(self, rhs: CFq) -> CFq {
-        CFq { v: self.v + rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v + rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -215,7 +251,10 @@ impl Add<&CFq> for CFq {
     type Output = CFq;
     #[inline]
     fn add(self, rhs: &CFq) -> CFq {
-        CFq { v: self.v + rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v + rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -223,7 +262,10 @@ impl Add<CFq> for &CFq {
     type Output = CFq;
     #[inline]
     fn add(self, rhs: CFq) -> CFq {
-        CFq { v: self.v + rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v + rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -231,7 +273,10 @@ impl Add<&CFq> for &CFq {
     type Output = CFq;
     #[inline]
     fn add(self, rhs: &CFq) -> CFq {
-        CFq { v: self.v + rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v + rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -239,7 +284,10 @@ impl Sub<CFq> for CFq {
     type Output = CFq;
     #[inline]
     fn sub(self, rhs: CFq) -> CFq {
-        CFq { v: self.v - rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v - rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -247,7 +295,10 @@ impl Sub<&CFq> for CFq {
     type Output = CFq;
     #[inline]
     fn sub(self, rhs: &CFq) -> CFq {
-        CFq { v: self.v - rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v - rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -255,7 +306,10 @@ impl Sub<CFq> for &CFq {
     type Output = CFq;
     #[inline]
     fn sub(self, rhs: CFq) -> CFq {
-        CFq { v: self.v - rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v - rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -263,7 +317,10 @@ impl Sub<&CFq> for &CFq {
     type Output = CFq;
     #[inline]
     fn sub(self, rhs: &CFq) -> CFq {
-        CFq { v: self.v - rhs.v, d: self.d.max(rhs.d) }
+        CFq {
+            v: self.v - rhs.v,
+            d: self.d.max(rhs.d),
+        }
     }
 }
 
@@ -303,7 +360,8 @@ impl Div<CFq> for CFq {
     type Output = CFq;
     #[inline]
     fn div(self, rhs: CFq) -> CFq {
-        let r = rhs.invert(); CFq::bin_mul(&self, &r)
+        let r = rhs.invert();
+        CFq::bin_mul(&self, &r)
     }
 }
 
@@ -311,7 +369,8 @@ impl Div<&CFq> for CFq {
     type Output = CFq;
     #[inline]
     fn div(self, rhs: &CFq) -> CFq {
-        let r = rhs.invert(); CFq::bin_mul(&self, &r)
+        let r = rhs.invert();
+        CFq::bin_mul(&self, &r)
     }
 }
 
@@ -319,7 +378,8 @@ impl Div<CFq> for &CFq {
     type Output = CFq;
     #[inline]
     fn div(self, rhs: CFq) -> CFq {
-        let r = rhs.invert(); CFq::bin_mul(&self, &r)
+        let r = rhs.invert();
+        CFq::bin_mul(&self, &r)
     }
 }
 
@@ -327,7 +387,8 @@ impl Div<&CFq> for &CFq {
     type Output = CFq;
     #[inline]
     fn div(self, rhs: &CFq) -> CFq {
-        let r = rhs.invert(); CFq::bin_mul(&self, &r)
+        let r = rhs.invert();
+        CFq::bin_mul(&self, &r)
     }
 }
 
@@ -391,7 +452,10 @@ impl Neg for CFq {
     type Output = CFq;
     #[inline]
     fn neg(self) -> CFq {
-        CFq { v: -self.v, d: self.d }
+        CFq {
+            v: -self.v,
+            d: self.d,
+        }
     }
 }
 
@@ -399,6 +463,9 @@ impl Neg for &CFq {
     type Output = CFq;
     #[inline]
     fn neg(self) -> CFq {
-        CFq { v: -self.v, d: self.d }
+        CFq {
+            v: -self.v,
+            d: self.d,
+        }
     }
 }
