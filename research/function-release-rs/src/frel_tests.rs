@@ -400,3 +400,293 @@ fn checked_stock_end_to_end() {
         assert_eq!(sim.public.rounds(), if mode == Bit { 16 } else { 12 })
     }
 }
+
+use std::collections::BTreeMap;
+fn classes(n: usize, bits: usize) -> BTreeMap<usize, Vec<Book>> {
+    let mut groups = BTreeMap::new();
+    for b in books(4, n, bits) {
+        groups
+            .entry(reference(&b).0)
+            .or_insert_with(Vec::new)
+            .push(b)
+    }
+    groups
+}
+fn opened(e: &Engine) -> Row {
+    e.view.posts.iter().map(|p| p.value.unwrap()).collect()
+}
+
+// The test is on the entire observed view, including every individual
+// post. Replay has no targets, only the resulting private draw tape.
+fn pair(a: &Book, b: &Book, mode: Mode, seed: u64, member: usize, mutation: &str) -> Result<()> {
+    let new = || {
+        let mut e = Engine::new(cfg(31, 1, 4, b[0].bits.len(), mode), seed);
+        e.set_corrupt(vec![member - 1]);
+        e.fixture.leak = mutation == "excess";
+        e.fixture.no_pad = mutation == "pad";
+        e
+    };
+    let mut first = new();
+    let r = first.run(a)?;
+    let mut moved = new();
+    moved.fixture.forced = Some(opened(&first));
+    moved.run(b)?;
+    let mut replay = new();
+    replay.fixture.replay = Some(moved.tape.clone());
+    let got = replay.run(b)?;
+    assert_eq!(replay.tape, moved.tape);
+    assert_eq!(moved.view, first.view);
+    assert_eq!(replay.view, first.view);
+    assert_eq!(r.rejected, got.rejected);
+    assert_eq!(got.exposed, r.exposed);
+    let bad = if b.len() == 4 { Some(1) } else { None };
+    if bad.is_some() {
+        assert_eq!(got.rejected, vec![(1, Error::Invalid)]);
+        assert!(got.exposed.is_empty())
+    }
+    check(&replay, b, &got, bad);
+    Ok(())
+}
+fn view_classes(n: usize, bits: usize, modes: &[Mode], second: usize) -> (usize, usize) {
+    let groups = classes(n, bits);
+    let (mut same, mut cross) = (0, 0);
+    for &mode in modes {
+        for (seed, member) in [(1, 4), (2, second)] {
+            for (p, group) in &groups {
+                let a = &group[seed as usize % group.len()];
+                for b in group {
+                    pair(a, b, mode, seed, member, "").unwrap();
+                    same += 1
+                }
+                for (q, others) in &groups {
+                    if q != p {
+                        assert_eq!(
+                            pair(a, &others[0], mode, seed, member, ""),
+                            Err(Error::Forcing)
+                        );
+                        cross += 1
+                    }
+                }
+            }
+        }
+    }
+    (same, cross)
+}
+#[test]
+fn view_depends_only_on_the_price() {
+    assert_eq!(view_classes(3, 0, &[Bit, Value], 1), (2048, 48))
+}
+#[test]
+fn view_of_blocks_depends_only_on_the_price() {
+    assert_eq!(view_classes(2, 2, &[Value], 2), (2048, 24))
+}
+#[test]
+fn view_with_the_adversarys_own_orders() {
+    let mut mine = dot(2, false);
+    mine.mine = true;
+    for mode in [Bit, Value] {
+        let mut groups = BTreeMap::new();
+        for mut b in books(4, 2, 0) {
+            b.insert(0, mine.clone());
+            let (p, f, t) = reference(&b);
+            let told = if mode == Bit {
+                Some(f[0])
+            } else {
+                (p == 2).then_some(t)
+            };
+            groups.entry((p, told)).or_insert_with(Vec::new).push(b)
+        }
+        let mut count = 0;
+        let mut split = 0;
+        for (key, g) in &groups {
+            for b in g {
+                pair(&g[0], b, mode, 3, 4, "").unwrap();
+                count += 1
+            }
+            for (k, h) in &groups {
+                if k != key && k.0 == key.0 {
+                    assert_eq!(pair(&g[0], &h[0], mode, 3, 4, ""), Err(Error::Forcing));
+                    split += 1
+                }
+            }
+        }
+        assert_eq!(count, 64);
+        assert!(split > 0)
+    }
+}
+#[test]
+fn view_with_a_malformed_order_in_the_batch() {
+    let mut pairs = 0;
+    for j in [0, 3] {
+        for mut g in classes(3, 0).into_values() {
+            for b in &mut g {
+                b.insert(1, malformed(31, 0)[j].clone())
+            }
+            for b in g.iter().step_by(5) {
+                pair(&g[0], b, Bit, 4, 4, "").unwrap();
+                pairs += 1
+            }
+        }
+    }
+    assert_eq!(pairs, 208)
+}
+#[test]
+fn mutations_change_the_view() {
+    for (mutation, expected) in [("excess", 284), ("pad", 448)] {
+        let mut changed = 0;
+        for g in classes(3, 0).values() {
+            for b in g {
+                match pair(&g[0], b, Bit, 1, 4, mutation) {
+                    Ok(()) => (),
+                    Err(Error::Forcing) => changed += 1,
+                    Err(e) => panic!("{e:?}"),
+                }
+            }
+        }
+        assert_eq!(changed, expected)
+    }
+}
+
+// Exact probabilities in units of 1/7^depth. Adaptive-length transcripts
+// (e.g. a threshold falling on a digit boundary) receive their full mass.
+type Dist = BTreeMap<Vec<(&'static str, usize, u32)>, u64>;
+fn distribution(c: Config, depth: usize, mut run: impl FnMut(&mut Engine)) -> Dist {
+    let mut e = Engine::new(c, 0);
+    let mut dist = Dist::new();
+    let mut digits = vec![];
+    loop {
+        e.fixture.replay = Some(digits);
+        e.tape.clear();
+        e.view.posts.clear();
+        e.pads.clear();
+        run(&mut e);
+        let key = e
+            .view
+            .posts
+            .iter()
+            .map(|p| (p.label, p.index, p.value.unwrap()))
+            .collect();
+        *dist.entry(key).or_default() += 7u64.pow((depth - e.tape.len()) as u32);
+        digits = e.tape.clone();
+        while digits.last() == Some(&6) {
+            digits.pop();
+        }
+        if let Some(x) = digits.last_mut() {
+            *x += 1
+        } else {
+            break;
+        }
+    }
+    assert_eq!(dist.values().sum::<u64>(), 7u64.pow(depth as u32));
+    dist
+}
+fn toy(levels: usize, bits: usize) -> Config {
+    let mut c = cfg(7, 0, levels, bits, Value);
+    c.field = Field::new(7, 1);
+    c
+}
+#[test]
+fn valid_order_validity_view_exhaustive() {
+    for bits in [0, 1] {
+        let c = toy(2, bits);
+        let dom = Domain::new(c.field, 3 + bits);
+        for t in 4 + bits..7 {
+            for lam in [1, 3] {
+                let mut prev = None;
+                for b in books(2, 1, bits) {
+                    let d = distribution(c, 4, |e| {
+                        e.fixture.script = vec![lift(lam), lift(t as u32)];
+                        e.deal(0, &b[0], &dom).unwrap();
+                    });
+                    assert_eq!(d.len(), 343);
+                    assert!(
+                        d.keys()
+                            .flatten()
+                            .all(|&(name, _, v)| !matches!(name, "bits" | "sum") || v == 0)
+                    );
+                    assert_eq!(&d, prev.get_or_insert_with(|| d.clone()))
+                }
+            }
+        }
+    }
+}
+#[test]
+fn gadgets_exhaustive() {
+    let c = toy(2, 0);
+    for width in [2, 3, 4, 7] {
+        let mut hidden = None;
+        let mut shown = [None, None];
+        for x in 0..7 {
+            let bit = u32::from(x > 0 && x <= 3);
+            for show in [false, true] {
+                let d = distribution(c, 5, |e| {
+                    e.width = width;
+                    let b = e.gt(1, 0, &[x].to_vec(), 3).unwrap();
+                    assert_eq!(b, [bit]);
+                    if show {
+                        e.open(3, "sign", 0, &b).unwrap();
+                    }
+                });
+                let group = if show {
+                    &mut shown[bit as usize]
+                } else {
+                    &mut hidden
+                };
+                assert_eq!(&d, group.get_or_insert_with(|| d.clone()))
+            }
+        }
+        assert_ne!(shown[0], shown[1]);
+    }
+    let mut prev = None;
+    for x in 0..7 {
+        for y in 0..7 {
+            let d = distribution(c, 2, |e| {
+                assert_eq!(
+                    e.product(1, "mul", 0, &vec![x], &vec![y]).unwrap(),
+                    [x * y % 7]
+                )
+            });
+            assert_eq!(d.len(), 49);
+            assert_eq!(&d, prev.get_or_insert_with(|| d.clone()))
+        }
+    }
+}
+#[test]
+fn price_search_exhaustive() {
+    let c = toy(4, 0);
+    let mut count = 0;
+    for n in 1..=3 {
+        let mut groups = BTreeMap::new();
+        for b in books(4, n, 0) {
+            let p = reference(&b).0;
+            let live: Vec<_> = b
+                .iter()
+                .enumerate()
+                .map(|(i, o)| proof::Dealt {
+                    i,
+                    w: o.w.iter().map(|&v| vec![v]).collect(),
+                    supply: vec![o.supply],
+                    pad: vec![],
+                    pad_pos: 0,
+                    mu_pos: 0,
+                    coef: ZERO,
+                    mine: false,
+                })
+                .collect();
+            let d = distribution(c, 2, |e| {
+                e.width = 7;
+                assert_eq!(e.search(&live, n as u32).unwrap(), p)
+            });
+            assert_eq!(&d, groups.entry(p).or_insert_with(|| d.clone()));
+            count += 1
+        }
+        for (p, a) in &groups {
+            for (q, b) in &groups {
+                if p != q {
+                    assert_ne!(a, b)
+                }
+            }
+        }
+    }
+    assert_eq!(count, 584)
+}
