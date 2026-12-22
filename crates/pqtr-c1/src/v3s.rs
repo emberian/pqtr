@@ -470,11 +470,16 @@ pub fn projection_norm(m: ModCtx, spec: &V3sSpec, proof: &V3sProof) -> f64 {
         .sqrt()
 }
 
+/// The number of coefficients a proof of this shape has: `rows * (degree + 1)`, or `None` if
+/// that does not fit a `usize`. Every length comparison goes through this, so a shape with a
+/// huge degree cannot wrap around to a small product.
+fn proof_len(spec: &V3sSpec) -> Option<usize> {
+    spec.rows.checked_mul(spec.degree.checked_add(1)?)
+}
+
 /// The checks every party can make on a proof without a share.
 pub fn verify_public(m: ModCtx, spec: &V3sSpec, proof: &V3sProof) -> Result<(), V3sError> {
-    if proof.v_coeffs.len() != spec.rows * (spec.degree + 1)
-        || proof.v_coeffs.iter().any(|&c| c >= m.q)
-    {
+    if Some(proof.v_coeffs.len()) != proof_len(spec) || proof.v_coeffs.iter().any(|&c| c >= m.q) {
         return Err(V3sError::Malformed);
     }
     if projection_norm(m, spec, proof) > norm_bound(spec.rows, spec.dim, spec.sigma_deal) {
@@ -526,15 +531,19 @@ pub fn verify_share(
 /// checks at one degree.
 pub struct PartyPoint {
     party: usize,
-    /// `1, alpha, ..., alpha^degree`; empty for an index outside the validator set.
+    /// `1, alpha, ..., alpha^degree`; empty for an index outside the validator set, and for a
+    /// degree that is not a sharing degree among `n` parties.
     powers: Vec<Factor>,
 }
 
 impl PartyPoint {
+    /// Nothing is allocated for a degree of `n` or more: a sharing among `n` parties has a
+    /// degree below `n`, so such a spec is refused by [`verify_shares`] and the table would
+    /// only be as large as the caller's number says.
     pub fn new(shamir: &ShamirCtx, party: usize, degree: usize) -> Self {
         let powers = match shamir.alphas.get(party) {
-            Some(&alpha) => Zq62::new(shamir.m.q).powers(alpha, degree + 1),
-            None => Vec::new(),
+            Some(&alpha) if degree < shamir.n => Zq62::new(shamir.m.q).powers(alpha, degree + 1),
+            _ => Vec::new(),
         };
         Self { party, powers }
     }
@@ -578,8 +587,14 @@ pub fn verify_shares(
     if committed.is_empty() {
         return verdicts;
     }
-    // A committed share has an index inside the validator set.
-    assert_eq!(point.powers.len(), spec.degree + 1, "the point's degree is the spec's");
+    // A committed share has an index inside the validator set. A point made for another degree,
+    // or for a degree no sharing among `n` parties has, checks nothing: refuse, do not panic.
+    if spec.degree >= shamir.n || point.powers.len() != spec.degree + 1 {
+        for &i in &committed {
+            verdicts[i] = Err(V3sError::Malformed);
+        }
+        return verdicts;
+    }
     let zq = Zq62::new(shamir.m.q);
     for group in committed.chunks(shake_lanes::width()) {
         let inputs: Vec<ChallengeInput> = group
@@ -633,7 +648,7 @@ fn committed_share(
     opening: &V3sOpening,
 ) -> Result<(), V3sError> {
     let m = shamir.m;
-    if proof.v_coeffs.len() != spec.rows * (spec.degree + 1) {
+    if Some(proof.v_coeffs.len()) != proof_len(spec) {
         return Err(V3sError::Malformed);
     }
     if opening.x_share.len() != spec.dim
