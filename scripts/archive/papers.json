@@ -1140,9 +1140,7 @@
    ]
   },
   "not_references": {},
-  "superseded_sections": [
-   "True, in the old draft, and not in"
-  ],
+  "superseded_sections": [],
   "exclude": {
    "^papers/": "another paper of the series"
   },
@@ -1168,14 +1166,30 @@
    },
    {
     "id": "compare",
-    "shows": "our estimates in the comparison with earlier committee shuffles",
+    "shows": "every figure of the comparison with earlier committee shuffles: the cited papers' measurements, their formulas evaluated, and our estimates",
     "cwd": "code/research/pq-shuffle",
     "cmd": "python3 -I compare.py",
     "saved": "compare.out"
    },
    {
+    "id": "table",
+    "shows": "every figure of the cost table and of the appendix on other settings, from the saved runs",
+    "cwd": "code/research/pq-shuffle-rs/measurements",
+    "cmd": "python3 -I table.py",
+    "saved": "table.out"
+   },
+   {
+    "id": "n100",
+    "shows": "n = 100 with the three reconstructions, 16- and 24-byte items, 83 layers, signed messages and a preprocessing fault: bytes and steps, and times that depend on the machine (about 25 minutes, 4 GB)",
+    "cwd": "code/research/pq-shuffle-rs",
+    "cmd": "sh measurements/run.sh n100",
+    "saved": "measurements/n100.out",
+    "mixed": true,
+    "by_name": "eight runs of about three minutes"
+   },
+   {
     "id": "n100-silent",
-    "shows": "n = 100 with validators that withhold, with systematic and with majority openings: bytes, and times that depend on the machine",
+    "shows": "n = 100 with validators that withhold, with systematic and with majority openings: bytes and steps, and times that depend on the machine",
     "cwd": "code/research/pq-shuffle-rs",
     "cmd": "cargo run --release -- 100 4096 40 mac 1 systematic withhold && cargo run --release -- 100 4096 40 mac 1 majority withhold",
     "saved": "measurements/n100-silent.out",
@@ -1194,7 +1208,9 @@
     "id": "tests",
     "shows": "the tests, by name",
     "cwd": "code/research/pq-shuffle-rs",
-    "cmd": "cargo test -- --list"
+    "cmd": "cargo test -- --list",
+    "saved": "measurements/tests.out",
+    "mixed": true
    }
   ]
  },
