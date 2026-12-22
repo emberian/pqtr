@@ -20,9 +20,10 @@
 //!    square masks `r` (the mask is `Z r` with `Z` the vanishing polynomial of the slots, so it is
 //!    zero on the slots whatever a dealer does); storage triples (a tile of `ell_s` rows at `Dc`,
 //!    the same rows at `D`, and the tile's `ell` columns at `Ds`); double sharings for the square
-//!    check; re-randomisers for `t̂`; a blind for the opening fingerprint. No family has a check of
-//!    its own: an error in any of them surfaces in one of the checks below, and the replay then
-//!    names its author.
+//!    check; re-randomisers for `t̂`; a blind for the opening fingerprint; per key the sharings of
+//!    the randomness `r` behind `z` (degree `f`, one secret each, stored as dealt). Only the last
+//!    family has a check of its own (its degree), because nothing else uses it: an error in any
+//!    other surfaces in one of the checks below, and the replay then names its author.
 //! 2. `Square`, `Announce`, `Roots`: a basis of `2D + 1` members sends `x^2 + Z r` to the row's
 //!    collector, which learns the slot values `y = x^2`, posts which slots are zero (and the
 //!    squares of the spare rows), and sends every member one evaluation of `U` and of `C`, the
@@ -37,9 +38,10 @@
 //! 5. `Coin(0)`, then the square check: all relations `x^2 = C^2` are compressed, level by level,
 //!    into one product of three opened degree-`D` sharings (Goyal–Song 2020). Each level's
 //!    products go through a king (`MulSend`, `MulReturn`) and are fixed before that level's coin.
-//! 6. `Check`: one post per member with nine values of the challenge field:
+//! 6. `Check`: one post per member with ten values of the challenge field:
 //!    the public data `U, C` (two), the storage step (three), the fingerprint of the committed
-//!    `t̂` shares, and the three openings of the square check.
+//!    `t̂` shares, the three openings of the square check, and the degree check of the randomness
+//!    behind `z`.
 //!
 //! After the check passes comes the wait `Δ` (`Round::Erase`): every member that sees the check
 //! round final erases all but its stored blocks and its committed opening. Nothing of the opening
@@ -77,13 +79,14 @@ const COEF: usize = 768;
 pub const ROWS_PER_CHUNK: usize = BITS + SPARES;
 
 /// Dealt families, in the order of the deal message: bit candidates; storage triples;
-/// re-randomisers of `t̂`; the fingerprint blind; then one family of square masks per collector and
-/// one of double sharings per compression level.
+/// re-randomisers of `t̂`; the fingerprint blind; the randomness behind `z`; then one family of
+/// square masks per collector and one of double sharings per compression level.
 pub(crate) const FX: usize = 0;
 pub(crate) const FTILE: usize = 1;
 pub(crate) const FTM: usize = 2;
 pub(crate) const FFP: usize = 3;
-pub(crate) const FMASK: usize = 4;
+pub(crate) const FZ: usize = 4;
+pub(crate) const FMASK: usize = 5;
 
 /// How one component of a dealt object is laid out. Shared by all components of the same shape.
 pub struct Class {
@@ -229,6 +232,8 @@ pub struct Pub0 {
     pub psi: Vec<Ext>,
     /// One weight per row of `t̂` for the fingerprint.
     pub eta: Vec<Ext>,
+    /// One weight per sharing of the randomness behind `z`.
+    pub zeta: Vec<Ext>,
 }
 
 fn rotate(start: usize, len: usize, m: usize) -> Vec<usize> {
@@ -379,6 +384,11 @@ impl Packed {
         shapes.push((vec![free_comp(class(&all, dc - ell, 0, 0))], chunks * COEF));
         // FFP: the blind of the fingerprint.
         shapes.push((vec![free_comp(class(&all, dc, 0, 0))], EXT_DEG));
+        // FZ: per key, the sharings of the randomness `r` behind `z`, then the blind of their
+        // degree check. They are not packed: each has degree `f` and one secret, at 0, whatever
+        // the privacy of this session, because they are stored as they are and nothing public
+        // binds them at release (`Params::release_quorum`).
+        shapes.push((vec![free_comp(class(&all, f, 0, 0))], chunks * ell * crate::release::Z_ELEMS + EXT_DEG));
         // FMASK: square masks on each collector's basis (multiplied by Z when used).
         for c in &collectors {
             shapes.push((vec![free_comp(class(&c.basis, 2 * d - ell, 0, 0))], c.rows.len()));
@@ -495,10 +505,10 @@ impl Packed {
     }
 
     /// Field elements sent in the deal round (to other members), by what they are for: seeds,
-    /// bit candidates, storage triples, re-randomisers of `t̂`, the fingerprint blind, square
-    /// masks, and the double sharings of the square check. It is the sum of `deal_len` for this
+    /// bit candidates, storage triples, re-randomisers of `t̂`, the fingerprint blind, the
+    /// randomness behind `z`, square masks, and the double sharings of the square check. It is the sum of `deal_len` for this
     /// layout; which members get seeds, and so the first entry, moves a little with the session.
-    pub fn deal_breakdown(&self) -> [(&'static str, usize); 7] {
+    pub fn deal_breakdown(&self) -> [(&'static str, usize); 8] {
         let m = self.m();
         let fam_elements = |fam: &Family| -> usize {
             let per_recipient: usize = (0..m).map(|j| fam.n_explicit[j] + if self.prf { 0 } else { fam.n_free[j] }).sum();
@@ -514,6 +524,7 @@ impl Packed {
             ("storage triples", fam_elements(&self.fams[FTILE])),
             ("re-randomisers", fam_elements(&self.fams[FTM])),
             ("fingerprint blind", fam_elements(&self.fams[FFP])),
+            ("randomness of z", fam_elements(&self.fams[FZ])),
             ("square masks", self.fams[FMASK..FMASK + nc].iter().map(fam_elements).sum()),
             ("double sharings", self.fams[FMASK + nc..].iter().map(fam_elements).sum()),
         ]
@@ -534,6 +545,7 @@ impl Packed {
             theta: s(b"pqtr/mpc/v2/pk-theta", self.ell_s),
             psi: s(b"pqtr/mpc/v2/pk-psi", self.ell),
             eta: s(b"pqtr/mpc/v2/pk-eta", self.chunks * COEF),
+            zeta: s(b"pqtr/mpc/v2/pk-zeta", self.chunks * self.ell * crate::release::Z_ELEMS),
         });
         *guard = Some((*coin, p.clone()));
         p
@@ -747,7 +759,8 @@ impl Packed {
 /// What a member keeps after the erasure step.
 #[derive(Clone, Default)]
 pub struct Kept {
-    /// Its shares of the stored blocks: per generated key, `768 / ell_s` values.
+    /// What it stores per requested key: its shares of the `768 / ell_s` blocks, then its shares
+    /// of the randomness behind `z`.
     pub stored: Vec<F>,
     /// Its committed opening: salt, blind share, shares of the rows of `t̂`. Needed until the public
     /// keys are fixed; everything in it is opened to the king anyway.
@@ -1352,11 +1365,15 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
                 let phi_out = combine(&p0.psi, &|tile, key| st.stored[(tile / pk.tpc * ell + key) * pk.tpc + tile % pk.tpc], 2 * ell_s);
                 // Fingerprint of the committed shares of t̂.
                 let phi_fp = st.t_hat.iter().zip(&p0.eta).fold(st.fp_blind, |a, (&t, eta)| a + eta.scale(t));
-                let values = vec![p1, p2, phi_in, phi_red, phi_out, phi_fp, st.ga[0], st.gb[0], st.gz];
+                // The randomness behind `z`: a blinded combination of its sharings, to be of degree `f`.
+                let zr = &st.ext[FZ][0];
+                let phi_z = zr.iter().zip(&p0.zeta).fold(ext_of(&zr[p0.zeta.len()..]), |a, (&r, zeta)| a + zeta.scale(r));
+                let values = vec![p1, p2, phi_in, phi_red, phi_out, phi_fp, st.ga[0], st.gb[0], st.gz, phi_z];
                 post = Some(PostBody::Check { values, complaint: party.complaint | complaint });
-                // What survives the erasure step.
+                // What survives the erasure step: per requested key, its blocks and its shares of `r`.
+                let z = crate::release::Z_ELEMS;
                 st.kept = Some(Kept {
-                    stored: st.stored[..pk.keys * pk.tpc].to_vec(),
+                    stored: (0..pk.keys).flat_map(|key| st.stored[key * pk.tpc..(key + 1) * pk.tpc].iter().chain(&zr[key * z..(key + 1) * z]).copied()).collect(),
                     opening: opening_body(&st.salt, st.fp_blind, &st.t_hat),
                     claim_coin: coin_value(&session, &party.seed, pk.claim_coin()),
                 });
@@ -1481,16 +1498,18 @@ pub enum PackedCheck {
     Storage,
     /// The committed shares of `t̂` do not lie on one polynomial of degree `Dc`.
     Fingerprint,
+    /// Some sharing of the randomness behind `z` is not of degree `f`.
+    Randomness,
 }
 
-/// The nine posted values per member, checked.
+/// The ten posted values per member, checked.
 pub fn check_values(plan: &Plan, pk: &Packed, chain: &Chain) -> Result<(), crate::protocol::CheckFailure> {
     use crate::protocol::CheckFailure;
-    let mut cols: Vec<Vec<Ext>> = vec![Vec::with_capacity(pk.m()); 9];
+    let mut cols: Vec<Vec<Ext>> = vec![Vec::with_capacity(pk.m()); 10];
     for &p in &pk.mem {
         match chain.get(Round::Check, p) {
             Some(PostBody::Check { complaint: true, .. }) => return Err(CheckFailure::Complaint(p)),
-            Some(PostBody::Check { values, .. }) if values.len() == 9 => cols.iter_mut().zip(values).for_each(|(c, &v)| c.push(v)),
+            Some(PostBody::Check { values, .. }) if values.len() == 10 => cols.iter_mut().zip(values).for_each(|(c, &v)| c.push(v)),
             _ => return Err(CheckFailure::Missing(p)),
         }
     }
@@ -1521,6 +1540,9 @@ pub fn check_values(plan: &Plan, pk: &Packed, chain: &Chain) -> Result<(), crate
     }
     if open(5, pk.dc, 0).is_none() {
         return fail(PackedCheck::Fingerprint);
+    }
+    if open(9, pk.f, 0).is_none() {
+        return fail(PackedCheck::Randomness);
     }
     Ok(())
 }

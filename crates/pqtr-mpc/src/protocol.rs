@@ -72,7 +72,8 @@ pub type Pid = usize;
 pub const BLIND: usize = EXT_DEG;
 /// Field elements of a pairwise mask seed (22 * log2(3329) > 257 bits).
 pub const PAIR_SEED: usize = 22;
-/// Bits per ML-KEM-768 key: four bits per CBD₂ coefficient of `s` and `e` (`z` is derived, not shared).
+/// Bits per ML-KEM-768 key: four bits per CBD₂ coefficient of `s` and `e` (`z` comes from
+/// rows of its own, [`crate::release::Z_ELEMS`] per key, which are not bits).
 pub const BITS_PER_KEY: usize = 4 * 1536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -891,9 +892,9 @@ impl<'p> Party<'p> {
             }
             Round::Erase => {
                 // Refresh and resharing: on seeing the check round final and passed, keep the rows
-                // of the checked masks and erase everything else.
+                // of the checked masks (of every type, in order) and erase everything else.
                 if plan.check_passed(chain) && !self.erased {
-                    self.output = self.rows.first().map(|_| (self.payload_rows(0).to_vec(), Vec::new()));
+                    self.output = self.rows.first().map(|_| ((0..self.rows.len()).flat_map(|t| self.payload_rows(t).to_vec()).collect(), Vec::new()));
                     self.erase();
                 }
                 (Vec::new(), None)
@@ -932,7 +933,8 @@ impl<'p> Party<'p> {
         self.erased = true;
     }
 
-    /// What this party keeps once it has erased. Unpacked key generation: its shares of `ŝ`.
+    /// What this party keeps once it has erased. Unpacked key generation: its shares of `ŝ` and of
+    /// the randomness behind `z`.
     /// Refresh and resharing: its rows of the checked masks.
     pub fn kept_shares(&self) -> Option<&Vec<F>> {
         self.output.as_ref().map(|(s, _)| s)
@@ -1183,15 +1185,17 @@ impl<'p> Party<'p> {
         PostBody::Check { values, complaint }
     }
 
-    /// Key generation output phase: this party's shares of `ŝ` (stored) and `t̂` (posted) per key.
+    /// Key generation output phase: per key, what this party stores (its shares of `ŝ`, then its
+    /// shares of the randomness `r` behind `z`) and what it posts (its shares of `t̂`).
     pub fn keygen_output(&self, view: &PublicView) -> Option<(Vec<F>, Vec<F>)> {
-        let Kind::KeyGen { ref rhos, .. } = self.plan.kind else { return None };
+        let Kind::KeyGen { ref rhos, main_rows } = self.plan.kind else { return None };
+        let z = crate::release::Z_ELEMS;
         if self.rows[0].is_empty() {
             return None;
         }
         let valid = view.valid_rows.as_ref()?;
         let inv2 = F(2).inv();
-        let mut s_hat = Vec::with_capacity(rhos.len() * 768);
+        let mut s_hat = Vec::with_capacity(rhos.len() * (768 + z));
         let mut t_hat = Vec::with_capacity(rhos.len() * 768);
         for (k, rho) in rhos.iter().enumerate() {
             let bits: Vec<F> = valid[k * BITS_PER_KEY..(k + 1) * BITS_PER_KEY]
@@ -1204,6 +1208,8 @@ impl<'p> Party<'p> {
             }
             Matrix::expand(*rho).apply(&mut se);
             s_hat.extend_from_slice(&se[..768]);
+            // The rows of `r` come after the bit candidates: extracted sharings, used as they are.
+            s_hat.extend((0..z).map(|i| self.x(main_rows + k * z + i)));
             t_hat.extend_from_slice(&se[768..]);
         }
         Some((s_hat, t_hat))

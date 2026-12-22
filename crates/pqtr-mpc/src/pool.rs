@@ -154,19 +154,25 @@ impl KeyPool {
         self.entries.iter().filter_map(|(&s, e)| e.shares.is_some().then_some(s)).collect()
     }
 
-    /// Stored rows per holder: for each live key in `live` order, its 768 values.
+    /// Stored rows per holder: the blocks of every live key in `live` order, then their rows of
+    /// the randomness behind `z` (the two kinds differ in degree when shares are packed, so a
+    /// refresh masks them with two families).
     fn stored_rows(&self, live: &[Slot]) -> BTreeMap<Pid, Vec<F>> {
+        let blocks = self.params.blocks();
         let mut out: BTreeMap<Pid, Vec<F>> = BTreeMap::new();
-        for slot in live {
-            for s in self.entries[slot].shares.as_ref().expect("live") {
-                out.entry(s.index).or_default().extend_from_slice(&s.data);
+        for part in [0..blocks, blocks..self.params.share_len()] {
+            for slot in live {
+                for s in self.entries[slot].shares.as_ref().expect("live") {
+                    out.entry(s.index).or_default().extend_from_slice(&s.data[part.clone()]);
+                }
             }
         }
         out
     }
 
     /// Same-committee proactive refresh: add a verified zero sharing of the stored degree to every
-    /// live share (zero at 0 unpacked; zero on all `ell_s` slots of a block when shares are packed).
+    /// live share (zero at 0 unpacked; zero on all `ell_s` slots of a block when shares are packed;
+    /// zero at 0 and of degree `f` for the rows of the randomness behind `z`).
     /// Deviations during the mask preprocessing are identified and re-run; the stored shares
     /// change only after the masks pass their checks.
     pub fn proactive_refresh(&mut self, adv: &mut dyn Adversary) -> Result<RunReport, GenError> {
@@ -179,7 +185,7 @@ impl KeyPool {
         let n = self.params.n;
         let f = self.params.f;
         let bound0 = f - (n - holders.len()).min(f);
-        let rows = live.len() * self.params.blocks();
+        let (rows, z_rows) = (live.len() * self.params.blocks(), live.len() * crate::release::Z_ELEMS);
         let (degree, slots) = (self.params.degree(), self.params.stored_width());
         let pki = Pki::new(b"refresh", n);
         // Public: the pool's root and how many sessions have run on it.
@@ -189,7 +195,10 @@ impl KeyPool {
         let (value, mut report) = run_with_elimination(&[bound0], std::slice::from_ref(&holders), &pki, adv, |attempt, active, bounds, relay| {
             let session = sha3_256(&[b"pqtr/mpc/v2/refresh", &nonce, &(attempt as u64).to_le_bytes()]);
             let com = Committee { members: active[0].clone(), degree: f, corrupt_bound: bounds[0] };
-            let types = vec![TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree, zero: true, slots }], rows: BLIND + rows }];
+            let types = vec![
+                TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree, zero: true, slots }], rows: BLIND + rows },
+                TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: true, slots: 1 }], rows: BLIND + z_rows },
+            ];
             Plan::new(session, Kind::Refresh, vec![com], types, relay.clone(), points.clone())
         }, || crate::protocol::OutputInput::Stored(&stored))?;
         report.traffic.keys = live.len();
@@ -199,10 +208,13 @@ impl KeyPool {
     }
 
     fn install(&mut self, live: &[Slot], rows: &BTreeMap<Pid, Vec<F>>, index_of: impl Fn(Pid) -> usize) {
+        // The layout of `stored_rows`.
+        let (blocks, z) = (self.params.blocks(), crate::release::Z_ELEMS);
+        let z_base = live.len() * blocks;
         for (k, slot) in live.iter().enumerate() {
             let shares = rows
                 .iter()
-                .map(|(&p, v)| Share::from_raw(index_of(p), v[k * self.params.blocks()..(k + 1) * self.params.blocks()].to_vec()))
+                .map(|(&p, v)| Share::from_raw(index_of(p), [&v[k * blocks..(k + 1) * blocks], &v[z_base + k * z..z_base + (k + 1) * z]].concat()))
                 .collect();
             self.entries.get_mut(slot).expect("live").shares = Some(shares);
         }
@@ -230,7 +242,7 @@ impl KeyPool {
         let old: Vec<Pid> = stored.keys().copied().collect();
         let new: Vec<Pid> = (n1..n1 + n2).collect();
         let bound_old = f1 - (n1 - old.len()).min(f1);
-        let rows = live.len() * 768;
+        let rows = live.len() * self.params.share_len();
         let pki = Pki::new(b"reshare", n1 + n2);
         let nonce = sha3_256(&[&self.root(), &self.sessions.to_le_bytes(), &(n2 as u64).to_le_bytes()]);
         let mut points: BTreeMap<Pid, F> = (0..n1).map(|p| (p, F((p + 1) as u16))).collect();

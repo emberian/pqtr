@@ -35,6 +35,11 @@ fn synthetic_packed_key(p: Params) -> ([u8; 1184], Vec<Share>, Vec<F>) {
             data[j].push(dot(row, &vals));
         }
     }
+    // The rows of the randomness behind z: degree f, secret at 0.
+    for _ in 0..crate::release::Z_ELEMS {
+        let row = crate::sharing::shamir_shares(random(1)[0], &random(f), &parties(n));
+        data.iter_mut().zip(row).for_each(|(d, v)| d.push(v));
+    }
     let shares = data.into_iter().enumerate().map(|(j, d)| Share::from_raw(j, d)).collect();
     (ek, shares, s_hat)
 }
@@ -89,7 +94,9 @@ fn release_with_every_honest_vote_succeeds_however_the_corrupt_divide() {
     let mut votes = votes_with(&shares, &(0..6).collect::<Vec<_>>(), &[]);
     for v in votes.iter_mut().filter(|v| v.index() < 33) {
         let x = F((v.index() + 1) as u16);
-        *v = Share::from_raw(v.index(), other.iter().map(|c| c.iter().rev().fold(F(0), |acc, &c| acc * x + c)).collect());
+        // (Their shares of the randomness behind z stay as they are.)
+        let blocks = other.iter().map(|c| c.iter().rev().fold(F(0), |acc, &c| acc * x + c));
+        *v = Share::from_raw(v.index(), blocks.chain(v.fields()[p.blocks()..].iter().copied()).collect());
     }
     let rep = p.release_attributed(&ek, &votes).unwrap();
     assert_eq!(&rep.dk[..], &true_dk[..]);
@@ -111,7 +118,7 @@ fn a_wrong_column_hidden_in_the_decoded_combination_is_corrected() {
     let wrong = [0usize, 1, 2, 3];
     let votes = votes_with(&key.shares, &[], &wrong);
     let xs: Vec<F> = votes.iter().map(|v| F((v.index() + 1) as u16)).collect();
-    let cols: Vec<&[F]> = votes.iter().map(|v| v.fields()).collect();
+    let cols: Vec<&[F]> = votes.iter().map(|v| &v.fields()[..p.blocks()]).collect();
     let truth = crate::release::decode_agreeing(&xs, d, &slot_points(2), &cols, &(4..16).collect::<Vec<_>>(), &key.ek).unwrap();
     assert_eq!(truth.1, (4..16).collect::<BTreeSet<_>>());
     assert!(validate_short_s_and_e(&key.ek, &mut truth.0.clone()).is_ok());

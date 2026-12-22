@@ -216,6 +216,11 @@ fn release(p: Params) {
             data[j].push(sharing::dot(row, &vals));
         }
     }
+    // The rows of the randomness behind z: degree f, secret at 0.
+    for _ in 0..pqtr_mpc::release::Z_ELEMS {
+        let row = sharing::shamir_shares(sharing::random(1)[0], &sharing::random(f), &sharing::parties(n));
+        data.iter_mut().zip(row).for_each(|(d, v)| d.push(v));
+    }
     let shares: Vec<Share> = data.into_iter().enumerate().map(|(j, d)| Share::from_raw(j, d)).collect();
     let dk = p.release(&ek, &shares).unwrap();
     println!("release, n = {n}, f = {f}, stored width {w}, degree {d}, vote {} B\n", p.release_bytes());
@@ -230,6 +235,12 @@ fn release(p: Params) {
         let (m, right) = (votes.len(), votes.len() - wrong);
         let unique = 2 * wrong + d + 1 <= m;
         let mult = (1..=24).find(|&s| gs_params(m, d, right, s).is_some());
+        // The work of a decoding grows with the fourth power of the multiplicity; at a large n the
+        // rows near the decoder's limit would run for hours.
+        if !unique && n > 500 && mult.is_none_or(|s| s > 5) {
+            println!("| {silent} | {wrong} | {m} | {right} | {} | not run | |", mult.map_or("above 24".into(), |s| s.to_string()));
+            return;
+        }
         let t0 = Instant::now();
         let res = p.release_attributed(&ek, &votes);
         let ms = t0.elapsed().as_secs_f64() * 1000.0;

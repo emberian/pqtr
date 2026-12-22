@@ -163,9 +163,10 @@ fn protocol(c: &mut C) {
         g.bench_function(format!("release/n{n}/all-votes"), |b| {
             b.iter(|| p.release(black_box(&key.ek), &key.shares).unwrap())
         });
-        g.bench_function(format!("release/n{n}/threshold-votes"), |b| {
+        // The fewest votes that release: 2f + 1, which is what fixes z.
+        g.bench_function(format!("release/n{n}/quorum-votes"), |b| {
             b.iter(|| {
-                p.release(black_box(&key.ek), &key.shares[..p.threshold()])
+                p.release(black_box(&key.ek), &key.shares[..p.release_quorum()])
                     .unwrap()
             })
         });

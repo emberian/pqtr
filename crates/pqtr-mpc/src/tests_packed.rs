@@ -13,7 +13,7 @@ use super::*;
 use crate::{
     ext::{EXT_DEG, Ext},
     field::{F, Q},
-    packed::{self, FMASK, FTILE, FTM, FX, Packed, PackedCheck, SEED_LEN},
+    packed::{self, FMASK, FTILE, FTM, FX, FZ, Packed, PackedCheck, SEED_LEN},
     protocol::{AbortReason, AdvCtx, Chain, CheckFailure, Outgoing, Party, Post, PostBody, Round},
     sharing::{dot, interpolate},
 };
@@ -115,13 +115,16 @@ fn packed_honest_keygen_gives_valid_keys() {
             assert_eq!(out.report.attempts.len(), 1, "n = {n}, ell = {ell}: {:?}", out.report.attempts[0].reason);
             assert!(out.report.slashed.is_empty());
             assert_eq!(out.keys.len(), keys);
+            let mut zs = BTreeSet::new();
             for (key, rho) in out.keys.iter().zip(&rhos) {
                 assert_eq!(&key.ek[1152..], rho);
-                assert!(key.shares.iter().all(|s| s.fields().len() == 768 / ell_s));
-                assert_key_ok(p, &key.ek, &key.shares, &BTreeSet::new());
-                // Any degree + 1 shares reconstruct; fewer do not.
-                assert!(p.release(&key.ek, &key.shares[..p.threshold()]).is_ok());
-                assert_eq!(p.release(&key.ek, &key.shares[..p.threshold() - 1]).err(), Some(ReleaseError::Insufficient));
+                assert!(key.shares.iter().all(|s| s.fields().len() == 768 / ell_s + crate::release::Z_ELEMS));
+                let dk = assert_key_ok(p, &key.ek, &key.shares, &BTreeSet::new());
+                assert_z_is_from_shared_randomness(p, &key.ek, &key.shares, &dk);
+                assert!(zs.insert(dk[2368..].to_vec()), "two keys of a session have the same z");
+                // Any 2f + 1 shares release; fewer do not, though degree + 1 determine the key.
+                assert!(p.release(&key.ek, &key.shares[..p.release_quorum()]).is_ok());
+                assert_eq!(p.release(&key.ek, &key.shares[..p.release_quorum() - 1]).err(), Some(ReleaseError::Insufficient));
             }
         }
     }
@@ -133,13 +136,15 @@ fn packed_honest_keygen_gives_valid_keys() {
 fn widths_admit_no_padding_and_keep_every_posted_degree_at_most_2f() {
     let w = |n: usize| Params::packed(n).map(|p| (p.width(), p.stored_width()));
     assert_eq!([w(100), w(2000), w(31), w(16), w(10), w(7)], [Some((12, 8)), Some((192, 128)), Some((4, 2)), Some((2, 1)), Some((2, 1)), Some((1, 1))]);
-    assert_eq!(Params::packed(100).unwrap().release_bytes(), 144);
-    assert_eq!(Params::packed(2000).unwrap().release_bytes(), 9);
+    // 144 and 9 bytes of blocks, and 51 bytes for the 34 elements behind z.
+    assert_eq!(Params::packed(100).unwrap().release_bytes(), 144 + 51);
+    assert_eq!(Params::packed(2000).unwrap().release_bytes(), 9 + 51);
+    assert_eq!(Params::new(100).unwrap().release_bytes(), 1152 + 51);
     for (n, ell, ell_s) in [(100, 12, 8), (100, 16, 8), (2000, 256, 128), (10, 2, 2)] {
         let p = pk(n, ell, ell_s);
         let f = p.f();
         assert!(f + 2 * ell - 2 <= 2 * f && 2 * (f + ell - 1) + 1 <= n && p.degree() <= 2 * f);
-        assert_eq!(p.evidence_min_witnesses(), 2 * f);
+        assert_eq!(p.evidence_min_witnesses(), 2 * f + 1);
     }
     for (n, ell, ell_s, why) in [
         (100, 5, 5, "5 does not divide 768"),
@@ -563,6 +568,52 @@ fn off_polynomial_re_randomiser_is_caught_before_t_hat_is_visible() {
     assert_caught(&out, PackedCheck::Fingerprint, &[2]);
 }
 
+/// The randomness behind `z`. Its sharings are not packed and keep degree `f` in a session that
+/// runs at a lower privacy after exclusions (they are stored, and stored shares have privacy `f`).
+/// A corrupt dealer's sharing that is off its polynomial at an honest party is caught by the
+/// degree check of that family and the dealer is blamed: in a row of `r`, and in the blind of
+/// the check. The keys of the next attempt have a `z` that is the integer of their shared `r`.
+#[test]
+fn randomness_of_z_keeps_degree_f_and_an_off_polynomial_sharing_blames_its_dealer() {
+    use crate::release::Z_ELEMS;
+    let p = fixed();
+    for (members, t) in [(10usize, 3usize), (9, 2), (8, 1)] {
+        let plan = p.keygen_plan_packed([7; 32], &[[1; 32]; 3], (0..members).collect(), t, BTreeSet::new());
+        let pk = plan.packed();
+        let fam = &pk.fams[FZ];
+        assert_eq!((fam.comps.len(), fam.comps[0].class.degree, fam.comps[0].class.fixed), (1, 3, 0), "{members} members");
+        assert_eq!(fam.comps[0].class.free.len(), 4, "f + 1 values define a sharing: any f shares are free");
+        assert_eq!(fam.count, pk.chunks * pk.ell * Z_ELEMS + EXT_DEG);
+        assert_eq!(fam.k, fam.dealers.len() - t, "as many sharings extracted as there are honest dealers");
+    }
+    for object in [5, 2 * Z_ELEMS] {
+        let (out, corrupt) = run(p, 2, &[2], |ctx, me, mut out| {
+            if ctx.round == Round::Deal && first(ctx) {
+                let pk = ctx.plan.packed();
+                // Dealer 2's own object number `object / k` feeds extracted sharing `object`.
+                let at = pk.deal_offset(me, 7, FZ, object / pk.fams[FZ].k, 0).unwrap();
+                out.p2p[7].1[at] = out.p2p[7].1[at] + F(1);
+            }
+            out
+        });
+        assert_caught(&out, PackedCheck::Randomness, &[2]);
+        for key in &out.keys {
+            let dk = p.release(&key.ek, &key.shares).unwrap();
+            assert_z_is_from_shared_randomness(p, &key.ek, &key.shares.iter().filter(|s| !corrupt.contains(&s.index())).cloned().collect::<Vec<_>>(), &dk);
+            // Two voters wrong in one element of r and right in every block: corrected and named
+            // on the 2f + 1 = 7 other votes (the excluded dealer holds no share).
+            let mut votes = key.shares.clone();
+            for v in votes.iter_mut().take(2) {
+                let mut data = v.fields().to_vec();
+                data[p.blocks() + 9] = data[p.blocks() + 9] + F(1);
+                *v = Share::from_raw(v.index(), data);
+            }
+            let rep = p.release_attributed(&key.ek, &votes).unwrap();
+            assert_eq!((&rep.dk[..], rep.agreeing, rep.bad_validators), (&dk[..], 7, vec![0, 1]));
+        }
+    }
+}
+
 // ============================================================================
 // The storage step
 // ============================================================================
@@ -835,7 +886,8 @@ fn square_shares_to_a_corrupt_collector_are_masked() {
 }
 
 /// The values posted in the check round that depend on secrets are blinded: the fingerprint by a
-/// dealt sharing of full degree, the three openings of the storage step by a tile nothing else uses.
+/// dealt sharing of full degree, the three openings of the storage step by a tile nothing else
+/// uses, the degree check of the randomness behind `z` by sharings of that family that no key uses.
 #[test]
 fn check_openings_are_blinded() {
     let plan = fixed().keygen_plan_packed(random32(), &[random32(), random32()], (0..10).collect(), 3, BTreeSet::new());
@@ -848,7 +900,8 @@ fn check_openings_are_blinded() {
     };
     assert!(packed::check_values(&plan, pk, &chain).is_ok());
     let row_at = |tile: usize, r: usize| tile / pk.tpc * 768 + tile % pk.tpc * pk.ell_s + r;
-    let mut blinds: Vec<Vec<Ext>> = vec![Vec::new(); 3];
+    let mut blinds: Vec<Vec<Ext>> = vec![Vec::new(); 4];
+    let z = crate::release::Z_ELEMS;
     for (j, party) in parties.iter().enumerate() {
         let st = party.pk.as_deref().unwrap();
         let kept = st.kept.as_ref().unwrap();
@@ -859,8 +912,12 @@ fn check_openings_are_blinded() {
         };
         blinds[1].push(posted(j, 2) - weighted(&|tile, r| st.s_hat[row_at(tile, r)], &p0.theta));
         blinds[2].push(posted(j, 4) - weighted(&|tile, key| st.stored[(tile / pk.tpc * pk.ell + key) * pk.tpc + tile % pk.tpc], &p0.psi));
+        // What the party stores of r: after the blocks of each of the two keys.
+        let r = (0..2 * z).map(|o| kept.stored[(o / z) * (pk.tpc + z) + pk.tpc + o % z]);
+        blinds[3].push(posted(j, 9) - r.zip(&p0.zeta).fold(Ext::ZERO, |a, (r, zeta)| a + zeta.scale(r)));
     }
-    for (which, degree) in [(0, pk.dc), (1, pk.dc), (2, pk.ds)] {
+    assert_eq!(p0.zeta.len(), 2 * z);
+    for (which, degree) in [(0, pk.dc), (1, pk.dc), (2, pk.ds), (3, pk.f)] {
         let b = &blinds[which];
         assert!(b.iter().all(|v| !v.is_zero()), "opening {which} is not blinded");
         assert!(packed::opened(&pk.alpha, b, degree, 6, &[]).is_some(), "blind {which} above its degree");
@@ -1055,12 +1112,11 @@ fn packed_release_corrects_f_wrong_votes_and_names_only_them() {
         let rep = p.release_attributed(&key.ek, &votes).unwrap();
         assert_eq!(&rep.dk[..], &true_dk[..]);
         assert_eq!(rep.bad_validators, corrupt, "trial {trial}");
-        // One honest vote missing: (15 - 5)^2 > 15 * 6.
+        // One honest vote missing: the blocks still decode ((15 - 5)^2 > 15 * 6), but 2f agreeing
+        // votes do not fix the randomness behind z. No key, nobody named.
         let fewer: Vec<Share> = votes.iter().filter(|s| s.index() != honest[0]).cloned().collect();
-        let rep = p.release_attributed(&key.ek, &fewer).unwrap();
-        assert_eq!(&rep.dk[..], &true_dk[..]);
-        assert_eq!(rep.bad_validators, corrupt);
-        // Three honest votes missing: not decodable against f wrong votes. No key, nobody named.
+        assert_eq!(p.release_attributed(&key.ek, &fewer).err(), Some(ReleaseError::Uncorrectable));
+        // Three honest votes missing: the blocks are not decodable either.
         let few: Vec<Share> = votes.iter().filter(|s| !honest[..3].contains(&s.index())).cloned().collect();
         assert_eq!(p.release_attributed(&key.ek, &few).err(), Some(ReleaseError::Uncorrectable));
 
@@ -1082,17 +1138,27 @@ fn packed_release_corrects_f_wrong_votes_and_names_only_them() {
         let rep = p.release_attributed(&key.ek, &votes).unwrap();
         assert_eq!(&rep.dk[..], &true_dk[..]);
         assert_eq!(rep.bad_validators, corrupt, "trial {trial}: tie");
+        // The decoder alone on those 15 votes: it does not stop at the wrong polynomial.
         let fewer: Vec<Share> = votes.iter().filter(|s| s.index() != honest[d]).cloned().collect();
-        let rep = p.release_attributed(&key.ek, &fewer).unwrap();
-        assert_eq!(&rep.dk[..], &true_dk[..]);
-        assert_eq!(rep.bad_validators, corrupt, "trial {trial}: wrong polynomial within the unique radius");
+        let xs: Vec<F> = fewer.iter().map(|s| alpha(s.index())).collect();
+        let cols: Vec<&[F]> = fewer.iter().map(|s| &s.fields()[..p.blocks()]).collect();
+        let slots = crate::sharing::slot_points(p.stored_width());
+        let valid = |s_hat: &[F]| crate::release::validate_short_s_and_e(&key.ek, &mut s_hat.to_vec()).is_ok();
+        let (wrong, _) = crate::release::decode_columns(&xs, d + 1, &slots, &cols, &key.ek).expect("within the unique radius");
+        assert!(!valid(&wrong), "trial {trial}: the unique decoding is the wrong polynomial");
+        let (s_hat, bad) = crate::release::list_decode_columns(&xs, d, &slots, &cols, d + 1, &valid, &key.ek).expect("list decoding finds the key");
+        assert!(valid(&s_hat));
+        assert_eq!(bad.iter().map(|&i| fewer[i].index()).collect::<Vec<_>>(), corrupt, "trial {trial}");
+        // The release has 2f agreeing votes there: no key.
+        assert_eq!(p.release_attributed(&key.ek, &fewer).err(), Some(ReleaseError::Uncorrectable));
     }
 }
 
-/// Attribution needs `2f` agreeing votes, packed or not. Unpacked, `n = 13`, `f = 4`, nine votes:
-/// four corrupt votes on a polynomial with the true secret that passes through three of the five
-/// honest votes. It is within the unique radius of the nine, so it is what decoding returns; the
-/// key is right, and the two honest voters off it must not be listed.
+/// Nothing is released or attributed below `2f + 1` agreeing votes, packed or not. Unpacked,
+/// `n = 13`, `f = 4`, nine votes: four corrupt votes on polynomials with the true secrets that pass
+/// through three of the five honest votes. They are within the unique radius of the nine, so they
+/// are what decoding returns, and the two honest voters off them would be listed. There is no key
+/// and no list. With every honest vote the same four are corrected and named.
 #[test]
 fn few_votes_never_attribute_an_honest_voter() {
     let p = Params::new(13).unwrap();
@@ -1103,26 +1169,29 @@ fn few_votes_never_attribute_an_honest_voter() {
     let corrupt = [0usize, 1, 2, 3];
     let honest = [4usize, 5, 6, 7, 8];
     let delta = |x: F| honest[..3].iter().fold(F(5) * x, |a, &h| a * (x - alpha(h)));
-    let votes: Vec<Share> = corrupt
-        .iter()
-        .chain(&honest)
-        .map(|&v| {
-            let mut data = key.shares[v].fields().to_vec();
-            if corrupt.contains(&v) {
-                data.iter_mut().for_each(|x| *x = *x + delta(alpha(v)));
-            }
-            Share::from_raw(v, data)
-        })
-        .collect();
-    let rep = p.release_attributed(&key.ek, &votes).unwrap();
+    let vote = |v: usize| {
+        let mut data = key.shares[v].fields().to_vec();
+        if corrupt.contains(&v) {
+            data.iter_mut().for_each(|x| *x = *x + delta(alpha(v)));
+        }
+        Share::from_raw(v, data)
+    };
+    let votes: Vec<Share> = corrupt.iter().chain(&honest).map(|&v| vote(v)).collect();
+    // The decoder returns the wrong polynomials, with 7 of the 9 votes on them.
+    let xs: Vec<F> = votes.iter().map(|s| alpha(s.index())).collect();
+    let cols: Vec<&[F]> = votes.iter().map(|s| s.fields()).collect();
+    let (_, off) = crate::release::decode_columns(&xs, p.f() + 1, &[F(0)], &cols, &key.ek).unwrap();
+    assert_eq!(off.iter().map(|&i| votes[i].index()).collect::<Vec<_>>(), vec![7, 8], "the wrong polynomial is the one within the unique radius");
+    assert_eq!(p.release_attributed(&key.ek, &votes).err(), Some(ReleaseError::Uncorrectable));
+    let all: Vec<Share> = (0..13).map(vote).collect();
+    let rep = p.release_attributed(&key.ek, &all).unwrap();
     assert_eq!(&rep.dk[..], &true_dk[..]);
-    assert_eq!(rep.agreeing, 7, "the wrong polynomial is the one within the unique radius");
-    assert!(rep.bad_validators.is_empty(), "honest voters {:?} listed on 7 < 2f agreeing votes", rep.bad_validators);
+    assert_eq!((rep.agreeing, rep.bad_validators), (9, corrupt.to_vec()));
 }
 
 /// Evidence against packed shares (audit P0-4, the padding attack). Every slot of every stored
 /// block is a coefficient of the key, so a polynomial that `2f` witnesses agree on and that passes
-/// `KeyValid` is the true one. The corrupt witnesses sign shares shifted by a polynomial that keeps
+/// `KeyValid` is the true one (evidence takes `2f + 1`, for the rows of the randomness behind `z`). The corrupt witnesses sign shares shifted by a polynomial that keeps
 /// all slots and passes through `f - 1` honest witnesses (the most there is): the evidence does not
 /// verify against any honest validator. Evidence against a validator that did vote a wrong share does.
 #[test]
@@ -1131,7 +1200,7 @@ fn packed_evidence_cannot_frame_an_honest_validator() {
     use pqtr_core::Slot;
     let p = pk(10, 2, 2);
     let (n, f) = (10usize, 3usize);
-    assert_eq!(p.evidence_min_witnesses(), 2 * f);
+    assert_eq!(p.evidence_min_witnesses(), 2 * f + 1);
     let h = BftHarness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
     let slot = Slot { chain_id: 5, epoch: 1, round: 1, outcome: 0 };
     let (entry, path, count) = h.pool.inclusion_proof(slot).unwrap();
@@ -1141,7 +1210,7 @@ fn packed_evidence_cannot_frame_an_honest_validator() {
     let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits };
     let alpha = |v: usize| F((v + 1) as u16);
     let corrupt = [0usize, 1, 2];
-    let honest_witnesses = [3usize, 4, 5];
+    let honest_witnesses = [3usize, 4, 5, 6];
     let mut rng = Rng::new();
     for trial in 0..4 {
         let c = rng.nonzero();
@@ -1149,11 +1218,11 @@ fn packed_evidence_cannot_frame_an_honest_validator() {
         let delta = |x: F| c * x * (x + F(1)) * (x - alpha(3)) * (x - alpha(4));
         // All corrupt witnesses shift the same block, so that their votes and two honest ones lie
         // on one wrong polynomial (even trials); or each shifts a block of its own (odd trials).
-        let common = rng.below(shares[0].fields().len());
+        let common = rng.below(p.blocks());
         let vote = |v: usize| {
             let mut data = shares[v].fields().to_vec();
             if corrupt.contains(&v) {
-                let block = if trial % 2 == 0 { common } else { rng.below(data.len()) };
+                let block = if trial % 2 == 0 { common } else { rng.below(p.blocks()) };
                 data[block] = data[block] + if trial % 2 == 0 { delta(alpha(v)) } else { F(1) };
             }
             SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap()
@@ -1166,11 +1235,12 @@ fn packed_evidence_cannot_frame_an_honest_validator() {
             accused_vote: votes[accused].clone(),
             witness_votes: witnesses.iter().map(|&v| votes[v].clone()).collect(),
         };
-        for accused in 6..n {
+        for accused in 7..n {
             let witnesses: Vec<usize> = corrupt.iter().chain(&honest_witnesses).copied().collect();
             assert_eq!(evidence(accused, &witnesses).verify(p, &h.pool.root(), &h.roster), None, "honest {accused} framed");
         }
-        assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8]).verify(p, &h.pool.root(), &h.roster), Some(0), "true evidence must verify");
+        assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8, 9]).verify(p, &h.pool.root(), &h.roster), Some(0), "true evidence must verify");
+        assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8]).verify(p, &h.pool.root(), &h.roster), None, "2f witnesses are not enough");
     }
 }
 

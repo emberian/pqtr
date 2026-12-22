@@ -163,7 +163,8 @@ pub fn derive_rho(beacon: BeaconValue, slot: Slot) -> [u8; 32] {
     sha3_256(&[b"pqtr/mpc/v1/slot-rho", &beacon.0, &encoded_slot])
 }
 
-/// Beacon value from a released key that passes full `KeyValid` (including the derived `z`).
+/// Beacon value from a released key that passes `KeyValid`. It hashes `ek` and `ŝ` only: `z` is
+/// not determined by `ek`, so it stays out of the beacon.
 pub fn beacon_from_released_key(
     slot: Slot,
     ek: &[u8; 1184],

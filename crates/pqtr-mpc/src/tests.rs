@@ -9,7 +9,7 @@ use crate::{
     field::{F, Q},
     pool::KeyPool,
     protocol::{AdvCtx, FnAdversary, Honest, Outgoing, PostBody, RootPost, Round},
-    release::{derive_z, validate_dk_against_ek},
+    release::{Z_ELEMS, validate_dk_against_ek, z_from_shared},
     sharing::{dot, interpolate},
 };
 use libcrux_ml_kem::mlkem768 as kem;
@@ -106,23 +106,225 @@ fn exhaustive_quadratic_residue_symmetry() {
     assert!(counts.iter().all(|&c| c == [1, 1] || c == [0, 0]));
 }
 
+/// The randomness `r` behind `z`, interpolated at 0 from the first `f + 1` of `shares` (not through
+/// the release code).
+pub(crate) fn shared_r(p: Params, shares: &[Share]) -> Vec<F> {
+    let basis = &shares[..p.f() + 1];
+    let xs: Vec<F> = basis.iter().map(|s| F((s.index() + 1) as u16)).collect();
+    let at0 = interpolate(&xs, &[F(0)]);
+    (p.blocks()..p.share_len()).map(|i| dot(&at0, &basis.iter().map(|s| s.fields()[i]).collect::<Vec<_>>())).collect()
+}
+
+/// `z` of the released key is the integer of the shared `r` modulo `2^256`, and stock libcrux
+/// answers an invalid ciphertext with the implicit-rejection key `J(z || c)` of FIPS 203.
+pub(crate) fn assert_z_is_from_shared_randomness(p: Params, ek: &[u8; 1184], shares: &[Share], dk: &[u8; 2400]) {
+    let r = shared_r(p, shares);
+    assert_eq!(r.len(), Z_ELEMS);
+    let z = z_from_shared(&r);
+    assert_eq!(dk[2368..], z);
+    let (ct, ss) = kem::encapsulate(&kem::MlKem768PublicKey::from(*ek), random32());
+    let mut bad = [0u8; 1088];
+    bad.copy_from_slice(ct.as_ref());
+    bad[17] ^= 0x40;
+    let rejected = kem::decapsulate(&kem::MlKem768PrivateKey::from(*dk), &kem::MlKem768Ciphertext::from(bad));
+    let mut expect = [0u8; 32];
+    pqtr_core::shake256(&[&z, &bad], &mut expect);
+    assert_eq!(rejected, expect, "decapsulation of an invalid ciphertext is J(z || c)");
+    assert_ne!(rejected, ss);
+}
+
 #[test]
-fn honest_keygen_interop_libcrux_and_derived_z() {
+fn honest_keygen_interop_libcrux_and_z_from_shared_randomness() {
     let p = Params::new(7).unwrap();
     let rhos = [random32(), random32()];
     let out = p.generate_keys(&rhos, &mut Honest).unwrap();
     assert_eq!(out.report.attempts.len(), 1);
     assert!(out.report.slashed.is_empty());
+    let mut zs = BTreeSet::new();
     for (key, rho) in out.keys.iter().zip(&rhos) {
         assert_eq!(&key.ek[1152..], rho);
         assert_eq!(key.shares.len(), 7);
-        assert!(key.shares.iter().all(|s| s.fields().len() == 768), "z is not shared");
+        assert!(key.shares.iter().all(|s| s.fields().len() == 768 + Z_ELEMS), "a share is 768 elements of ŝ and 34 of r");
         let dk = assert_key_ok(p, &key.ek, &key.shares, &BTreeSet::new());
-        assert_eq!(dk[2368..], derive_z(&key.ek, &dk[..1152]));
-        // Any f + 1 shares reconstruct; f shares do not suffice.
-        assert!(p.release(&key.ek, &key.shares[2..5]).is_ok());
-        assert_eq!(p.release(&key.ek, &key.shares[..2]).err(), Some(ReleaseError::Insufficient));
+        assert_z_is_from_shared_randomness(p, &key.ek, &key.shares, &dk);
+        // The same `r` from another set of f + 1 shares: the rows have degree f.
+        assert_eq!(shared_r(p, &key.shares), shared_r(p, &key.shares[4..]));
+        zs.insert(dk[2368..].to_vec());
+        // Any 2f + 1 shares release; 2f do not, though f + 1 determine the key.
+        assert!(p.release(&key.ek, &key.shares[2..7]).is_ok());
+        assert_eq!(p.release(&key.ek, &key.shares[..4]).err(), Some(ReleaseError::Insufficient));
     }
+    assert_eq!(zs.len(), 2, "every key has its own z");
+}
+
+/// The map from `r` to `z` against values computed with another implementation (Python integers).
+#[test]
+fn z_from_shared_is_the_integer_of_r_modulo_2_to_256() {
+    assert_eq!(z_from_shared(&[F(0); Z_ELEMS]), [0u8; 32]);
+    let unit = |i: usize| -> Vec<F> { (0..Z_ELEMS).map(|j| F(u16::from(i == j))).collect() };
+    assert_eq!(z_from_shared(&unit(0))[..2], [1, 0]);
+    assert_eq!(z_from_shared(&unit(1))[..3], [0x01, 0x0d, 0]);
+    // r_i = 7 i^2 + 3 i + 11 mod q: sum(r_i q^i) mod 2^256, little-endian.
+    let r: Vec<F> = (0..Z_ELEMS as u32).map(|i| F(((7 * i * i + 3 * i + 11) % Q as u32) as u16)).collect();
+    let hex = "918a9be2ed6532b29cf785c5e1522af4f5ff75242f9ff5a56234866a9dc86446";
+    let want: Vec<u8> = (0..32).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+    assert_eq!(z_from_shared(&r)[..], want[..]);
+    // Against schoolbook arithmetic on random inputs: digits of sum(r_i q^i) in base 256.
+    for _ in 0..50 {
+        let r = crate::sharing::random(Z_ELEMS);
+        let mut digits = vec![0u32; 64];
+        for x in r.iter().rev() {
+            let mut carry = x.0 as u32;
+            for d in digits.iter_mut() {
+                let v = *d * Q as u32 + carry;
+                *d = v & 0xff;
+                carry = v >> 8;
+            }
+        }
+        assert_eq!(z_from_shared(&r)[..], digits[..32].iter().map(|&d| d as u8).collect::<Vec<_>>()[..]);
+        // The highest element matters: the map uses all of r.
+        let mut other = r.to_vec();
+        other[Z_ELEMS - 1] = other[Z_ELEMS - 1] + F(1);
+        assert_ne!(z_from_shared(&r), z_from_shared(&other));
+    }
+}
+
+/// What nothing public can check is fixed by `2f + 1` agreeing votes and by nothing less.
+/// `f` wrong votes among all are corrected and named. `f` corrupt voters that see `f` honest votes
+/// and put their own on a polynomial through them, with an `r` of their choice, get no key out:
+/// not with those `2f` votes, and not when one more honest vote makes their polynomial the unique
+/// decoding of the `2f + 1`.
+#[test]
+fn release_fixes_z_by_2f_plus_1_agreeing_votes_and_never_releases_a_forged_r() {
+    for n in [7usize, 10, 13] {
+        let p = Params::new(n).unwrap();
+        let f = p.f();
+        let key = p.generate_keys(&[random32()], &mut Honest).unwrap().keys.remove(0);
+        let dk = p.release(&key.ek, &key.shares).unwrap();
+        // f wrong shares of r (the shares of ŝ are right): corrected, and their voters named.
+        let mut votes = key.shares.clone();
+        for v in votes.iter_mut().take(f) {
+            let mut data = v.fields().to_vec();
+            data[768 + 5] = data[768 + 5] + F(1);
+            *v = Share::from_raw(v.index(), data);
+        }
+        let rep = p.release_attributed(&key.ek, &votes).unwrap();
+        assert_eq!(&rep.dk[..], &dk[..]);
+        assert_eq!(rep.bad_validators, (0..f).collect::<Vec<_>>());
+        assert_eq!(rep.agreeing, n - f);
+        // Without one honest vote there are 2f agreeing votes: no key, though ŝ decodes.
+        assert_eq!(p.release_attributed(&key.ek, &votes[..n - 1]).err(), Some(ReleaseError::Uncorrectable));
+        // The forgery. Corrupt voters 0..f, honest voters f..2f seen by them: for every row of r
+        // the polynomial through the f honest shares with another value at 0.
+        let honest = &key.shares[f..2 * f];
+        let mut xs: Vec<F> = honest.iter().map(|s| F((s.index() + 1) as u16)).collect();
+        xs.push(F(0));
+        let mut forged: Vec<Share> = (0..f)
+            .map(|c| {
+                let at = interpolate(&xs, &[F((c + 1) as u16)]);
+                let mut data = key.shares[c].fields().to_vec();
+                for i in 768..768 + Z_ELEMS {
+                    let mut ys: Vec<F> = honest.iter().map(|s| s.fields()[i]).collect();
+                    ys.push(F(1234));
+                    data[i] = dot(&at, &ys);
+                }
+                Share::from_raw(c, data)
+            })
+            .collect();
+        forged.extend_from_slice(honest);
+        assert_eq!(shared_r(p, &forged), vec![F(1234); Z_ELEMS], "the 2f votes lie on the forged polynomials");
+        assert_eq!(p.release_attributed(&key.ek, &forged).err(), Some(ReleaseError::Insufficient));
+        forged.push(key.shares[2 * f].clone());
+        assert_eq!(p.release_attributed(&key.ek, &forged).err(), Some(ReleaseError::Uncorrectable));
+        // With every honest vote the forgers are corrected and named.
+        forged.extend_from_slice(&key.shares[2 * f + 1..]);
+        let rep = p.release_attributed(&key.ek, &forged).unwrap();
+        assert_eq!(&rep.dk[..], &dk[..]);
+        assert_eq!(rep.bad_validators, (0..f).collect::<Vec<_>>());
+    }
+}
+
+/// What a corrupt party sees of the randomness `r` behind `z`, at toy size (`n = 4`, `f = 1`,
+/// party 3 corrupt), on the protocol's own extraction and check code.
+///
+/// The honest dealers' polynomials that feed the rows of `r` and the blind of the degree check are
+/// the variables. The view is: every share party 3 receives from them, the check value `C1` that
+/// each of the four parties posts, and (more than the adversary has) the whole polynomial of
+/// every bit candidate that shares a dealt chunk with those rows. Everything else party 3 sees
+/// is a function of that and of values that do not depend on the variables. All of it is linear,
+/// so `r` is uniform given the view exactly if adding the 34 secrets to the view raises the rank
+/// by 34. With the shares of a second party in the view (`f + 1` shares) the secrets are
+/// determined and the rank does not move.
+#[test]
+fn a_corrupt_party_s_view_leaves_the_randomness_of_z_uniform() {
+    use crate::protocol::{BLIND, Party, PublicView};
+    let (n, f) = (4usize, 1usize);
+    let p = Params::new(n).unwrap();
+    let plan = p.keygen_plan([9; 32], &[[1; 32]], (0..n).collect(), f, BTreeSet::new());
+    let main = main_rows_for(1);
+    let rows = BLIND + main + Z_ELEMS;
+    let per_chunk = n - f;
+    // Lengths of the deal messages, from an honest dealing.
+    let lens: Vec<Vec<usize>> = (0..n).map(|d| Party::new(&plan, d, [d as u8; 32]).deal().iter().map(|(_, b)| b.len()).collect()).collect();
+    // Chunks that hold a blind row or a row of r, and the other rows in them.
+    let touched: Vec<usize> = (0..rows.div_ceil(per_chunk)).filter(|c| (c * per_chunk..(c + 1) * per_chunk).any(|r| r < BLIND || (BLIND + main..rows).contains(&r))).collect();
+    let bystanders: Vec<usize> = touched.iter().flat_map(|c| c * per_chunk..(c + 1) * per_chunk).filter(|r| (BLIND..BLIND + main).contains(r)).collect();
+    assert!(touched.len() >= (BLIND + Z_ELEMS) / per_chunk && !bystanders.is_empty());
+    let view = PublicView {
+        y: vec![F(0); main],
+        missing_y: false,
+        coin: [0; 32],
+        gammas: vec![Ext::sample_shake(b"test-gamma", &[&[0]], rows - BLIND), Ext::sample_shake(b"test-gamma", &[&[1]], BLIND)],
+        gamma_sq: Ext::sample_shake(b"test-gamma-sq", &[], main),
+        valid_rows: None,
+    };
+    // One column per variable: dealer d < 3 adds `a + b x` to its polynomial of chunk c. Party 3
+    // sees one share per (dealer, chunk).
+    let pairs = (n - 1) * touched.len();
+    let (mut seen, mut second, mut secrets) = (Vec::new(), Vec::new(), Vec::new());
+    for d in 0..n - 1 {
+        for (ci, &c) in touched.iter().enumerate() {
+            for slope in [false, true] {
+                let share = |j: usize| if slope { F((j + 1) as u16) } else { F(1) };
+                let parties: Vec<Party<'_>> = (0..n)
+                    .map(|j| {
+                        let mut inbox: BTreeMap<Pid, Vec<F>> = (0..n).map(|from| (from, vec![F(0); lens[from][j]])).collect();
+                        inbox.get_mut(&d).unwrap()[c] = share(j);
+                        let mut party = Party::new(&plan, j, [0; 32]);
+                        party.receive_deals(&inbox);
+                        assert!(!party.complaint());
+                        party
+                    })
+                    .collect();
+                let row = |j: usize, r: usize| parties[j].payload_rows(0)[r - BLIND];
+                // The view: party 3's share from this dealer; C1 of everybody; the bystanders' polynomials.
+                let mut col = vec![F(0); pairs];
+                col[d * touched.len() + ci] = share(3);
+                for party in &parties {
+                    let PostBody::Check { values, .. } = party.check(&view) else { unreachable!() };
+                    col.extend(values[0].0);
+                }
+                col.extend(bystanders.iter().flat_map(|&r| [row(0, r), row(1, r)]));
+                seen.push(col);
+                // A second party's shares of the rows of r, and their secrets (points 1 and 2: 2 s_0 - s_1).
+                second.push((BLIND + main..rows).map(|r| row(0, r)).collect::<Vec<_>>());
+                secrets.push((BLIND + main..rows).map(|r| F(2) * row(0, r) - row(1, r)).collect::<Vec<_>>());
+            }
+        }
+    }
+    let vars = seen.len();
+    let transpose = |cols: &[Vec<F>]| -> Vec<Vec<F>> { (0..cols[0].len()).map(|i| cols.iter().map(|col| col[i]).collect()).collect() };
+    let (view_rows, secret_rows, second_rows) = (transpose(&seen), transpose(&secrets), transpose(&second));
+    assert_eq!(rank(secret_rows.clone()), Z_ELEMS);
+    let base = rank(view_rows.clone());
+    let with = |extra: &[&Vec<Vec<F>>]| rank(view_rows.iter().chain(extra.iter().flat_map(|m| m.iter())).cloned().collect());
+    assert_eq!(with(&[&secret_rows]), base + Z_ELEMS, "the view of one party says nothing about r");
+    // Nothing else is left free, but the rows of the last chunk beyond the last row of r, which
+    // the extraction drops.
+    let dropped = touched.iter().flat_map(|c| c * per_chunk..(c + 1) * per_chunk).filter(|&r| r >= rows).count();
+    assert_eq!(base + Z_ELEMS + dropped, vars);
+    let two = with(&[&second_rows]);
+    assert_eq!(with(&[&second_rows, &secret_rows]), two, "f + 1 shares determine r");
 }
 
 /// Centered coefficients of `s` and of `e = NTT^-1(t̂ - Â ŝ)` for a released key.
@@ -264,7 +466,7 @@ fn cbd2_distribution_and_e_equals_s_mutant_caught() {
         ring::encode(&s_hat, &mut dk[..1152]);
         dk[1152..2336].copy_from_slice(&ek);
         dk[2336..2368].copy_from_slice(&sha3_256(&[&ek]));
-        let z = derive_z(&ek, &dk[..1152]);
+        let z = random32();
         dk[2368..].copy_from_slice(&z);
         // Stock libcrux and `KeyValid` both accept this key.
         validate_dk_against_ek(&ek, &dk).unwrap();
@@ -428,7 +630,8 @@ fn transcript_independence_and_unmasked_mutants_caught() {
         assert!(!party.complaint());
     }
     let points = crate::sharing::parties(n);
-    let main = plan.types[0].rows - BLIND;
+    // One key: the rows of the randomness behind z come after the bit candidates.
+    let main = plan.types[0].rows - BLIND - Z_ELEMS;
     // Square messages to collectors 0 and 1 (rows m = k, k + n, k + 2n, ...) from their bases.
     let secret_at0 = interpolate(&points[..f + 1], &[F(0)]);
     let mut masks_by_king = Vec::new();
@@ -625,14 +828,17 @@ fn regression_off_polynomial_deal_blames_dealer_not_recipient() {
     assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
 }
 
-/// P0-4 regression: with no padding slots, `2f` witnesses force the witness polynomial to be the
-/// true one. The old construction (Q vanishing on the bound slots and `f` honest witnesses) has only
-/// the zero solution, and arbitrary corrupt witness shares never yield evidence against an honest validator.
+/// P0-4 regression: with no padding slots, `2f` witnesses force the witness polynomial of a block
+/// to be the true one. The old construction (Q vanishing on the bound slots and `f` honest
+/// witnesses) has only the zero solution, and arbitrary corrupt witness shares never yield
+/// evidence against an honest validator. A row of the randomness behind `z` has no bound slot, so
+/// there `2f` witnesses can lie on a polynomial of the corrupt witnesses' choosing: evidence
+/// takes `2f + 1`.
 #[test]
 fn regression_evidence_cannot_frame_honest_validator() {
-    let p = Params::new(7).unwrap(); // f = 2, witnesses >= 4
+    let p = Params::new(7).unwrap(); // f = 2, witnesses >= 5
     let (n, f) = (7usize, 2usize);
-    assert_eq!(p.evidence_min_witnesses(), 2 * f);
+    assert_eq!(p.evidence_min_witnesses(), 2 * f + 1);
     // Q of degree <= f with Q(0) = 0 and Q(alpha_h) = 0 at f honest witnesses: f + 1 conditions on
     // f + 1 coefficients, so Q = 0 (the interpolant through f + 1 zeros).
     let xs = [F(0), F(3), F(4)];
@@ -648,7 +854,40 @@ fn regression_evidence_cannot_frame_honest_validator() {
     let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits };
     let mut rng = Rng::new();
     let corrupt = [0usize, 1];
-    let honest_witnesses = [2usize, 3];
+    let honest_witnesses = [2usize, 3, 4];
+    // On a row of r: the corrupt witnesses shift by a polynomial of degree f that vanishes at the
+    // honest witnesses 2 and 3. The four votes lie on one polynomial of degree f, off which every
+    // other honest share is. Four witnesses are not evidence.
+    {
+        let c = rng.nonzero();
+        let q = |x: F| c * (x - F(3)) * (x - F(4));
+        let vote = |v: usize| {
+            let mut data = shares[v].fields().to_vec();
+            if corrupt.contains(&v) {
+                data[768 + 3] = data[768 + 3] + q(F((v + 1) as u16));
+            }
+            SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap()
+        };
+        let four: Vec<Share> = [0usize, 1, 2, 3].iter().map(|&v| p.parse_share(v, &vote(v).share_payload).unwrap()).collect();
+        assert_ne!(shared_r(p, &four[1..])[3], shared_r(p, &shares)[3], "the four witnesses agree on another r");
+        assert_eq!(shared_r(p, &four[1..]), shared_r(p, &four[..3]));
+        for accused in 4..n {
+            let ev = InvalidShareEvidence {
+                pool_entry: entry.clone(),
+                entry_path: path.clone(),
+                pool_count: count,
+                accused_vote: vote(accused),
+                witness_votes: [0usize, 1, 2, 3].iter().map(|&v| vote(v)).collect(),
+            };
+            assert_eq!(ev.verify(p, &h.pool.root(), &h.roster), None, "honest {accused} framed on a row of r");
+        }
+        // Five witnesses, three of them honest, fix the row: a validator whose share of it is off
+        // is convicted (voter 0, by the honest five), and nobody else is.
+        let honest_five: Vec<SignedReleaseVote> = (2..7).map(vote).collect();
+        let ev = |accused: usize| InvalidShareEvidence { pool_entry: entry.clone(), entry_path: path.clone(), pool_count: count, accused_vote: vote(accused), witness_votes: honest_five.clone() };
+        assert_eq!(ev(0).verify(p, &h.pool.root(), &h.roster), Some(0));
+        assert_eq!(ev(6).verify(p, &h.pool.root(), &h.roster), None);
+    }
     // Corrupt witnesses sign shares shifted by a random degree-f polynomial with Q(0) = 0 (which keeps
     // ŝ, so KeyValid still passes), plus fully random shifts.
     for trial in 0..6 {
@@ -664,7 +903,7 @@ fn regression_evidence_cannot_frame_honest_validator() {
             }
             votes.push(SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap());
         }
-        for accused in 4..n {
+        for accused in 5..n {
             let mut witnesses: Vec<SignedReleaseVote> = corrupt.iter().map(|&v| votes[v].clone()).collect();
             witnesses.extend(honest_witnesses.iter().map(|&v| votes[v].clone()));
             let ev = InvalidShareEvidence {
@@ -680,7 +919,7 @@ fn regression_evidence_cannot_frame_honest_validator() {
 }
 
 /// P1-2 regression: `f` corrupt release votes shifted by any polynomial (including ones vanishing at
-/// 0 and at `f` honest points) cannot change `dk` (z is derived) and are the only ones attributed.
+/// 0 and at `f` honest points) cannot change `dk` and are the only ones attributed.
 #[test]
 fn regression_release_hijack_impossible() {
     let p = Params::new(13).unwrap(); // f = 4

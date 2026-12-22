@@ -3,7 +3,6 @@
 use crate::{protocol::Shape, rng::Hash};
 use pqtr_mpc::{
     field::F,
-    release::derive_z,
     ring::{self, Matrix},
 };
 use std::{
@@ -61,7 +60,15 @@ pub fn encapsulation_key(rho: &Hash, t_hat: &[F]) -> [u8; 1184] {
     ek
 }
 
-/// `dk = ByteEncode12(s) || ek || H(ek) || z`, with `z` derived from `ek` and `s` as in `pqtr-mpc`.
+/// `z` as a hash of the key. This prototype shares no randomness for `z`; `pqtr-mpc` derived `z`
+/// this way until it took `z` from shared randomness (`pqtr_mpc::release::z_from_shared`).
+fn derive_z(ek: &[u8; 1184], s_hat_bytes: &[u8]) -> [u8; 32] {
+    let mut z = [0u8; 32];
+    pqtr_core::shake256(&[b"pqtr/mpc/v2/z", ek, s_hat_bytes], &mut z);
+    z
+}
+
+/// `dk = ByteEncode12(s) || ek || H(ek) || z`, with `z` derived from `ek` and `s`.
 pub fn decapsulation_key(ek: &[u8; 1184], s_hat: &[F]) -> [u8; 2400] {
     let mut dk = [0u8; 2400];
     ring::encode(s_hat, &mut dk[..1152]);

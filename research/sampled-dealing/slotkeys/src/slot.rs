@@ -24,7 +24,7 @@ use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::merkle::Tree;
 use pqtr_core::sig::{SigningKey, VerifyKey};
 use pqtr_core::{Hash, Slot, body, keccak, sha3_256};
-use pqtr_mpc::release::{derive_z, validate_dk_against_ek};
+use pqtr_mpc::release::validate_dk_against_ek;
 use pqtr_mpc::ring;
 use pqtr_sched::{Access, Commitment, KeyOpening, PublishedKey, Release, Tag, slot_leaf};
 use std::collections::{BTreeMap, BTreeSet};
@@ -455,7 +455,15 @@ impl Board {
 }
 
 /// dk = ByteEncode12(s-hat) || ek || H(ek) || z with the derived z of
-/// pqtr-mpc's release, checked against ek (s and t - A s in -2..=2).
+/// `z` as a hash of the key. This prototype shares no randomness for `z`; `pqtr-mpc` derived `z`
+/// this way until it took `z` from shared randomness (`pqtr_mpc::release::z_from_shared`).
+fn derive_z(ek: &[u8; 1184], s_hat_bytes: &[u8]) -> [u8; 32] {
+    let mut z = [0u8; 32];
+    pqtr_core::shake256(&[b"pqtr/mpc/v2/z", ek, s_hat_bytes], &mut z);
+    z
+}
+
+/// A decapsulation key in pqtr-mpc's layout, checked against ek (s and t - A s in -2..=2).
 pub fn decapsulation_key(ek: &[u8; 1184], s: &[F]) -> Option<Zeroizing<[u8; 2400]>> {
     let mut s_hat = s.to_vec();
     ring::ntt(&mut s_hat);

@@ -25,9 +25,14 @@
 //!   does anything of `t̂` leave it. Nothing aborts after that. A party that posts something wrong
 //!   in the output phase is slashed; one that posts nothing (as a party does that finality
 //!   reached late) is listed as absent.
-//! - `z` is never shared: `z = SHAKE256("pqtr/mpc/v2/z" || ek || ByteEncode12(ŝ))` at release.
+//! - `z` comes from shared randomness: with every key the session makes 34 sharings of degree `f`
+//!   of uniform field elements `r` (dealt and extracted like every other sharing, never opened),
+//!   which are stored and released with the shares of `ŝ`, and `z` is `r` read as an integer
+//!   modulo `2^256` ([`release::z_from_shared`]). No hash and no assumption is involved: to an
+//!   adversary with at most `f` shares `z` is uniform up to a statistical distance of `2^-143`.
 //! - Release ([`release`]) decodes stored shares (uniquely, or by list decoding when they are
-//!   packed), checks `KeyValid`, and names wrong voters only on `2f` agreeing votes.
+//!   packed), checks `KeyValid`, and gives out a key only when `2f + 1` votes agree, which is
+//!   what fixes `z`.
 #![forbid(unsafe_code)]
 
 pub mod beacon;
@@ -176,22 +181,35 @@ impl Params {
         self.degree() + 1
     }
 
-    /// Blocks per stored key: a release share has one element per block.
+    /// Blocks per stored key: a release share has one element per block, then those of `r`.
     pub fn blocks(self) -> usize {
         768 / self.ell_s
     }
 
-    /// Release share: `768 / ell_s` canonical 12-bit values.
-    pub fn release_bytes(self) -> usize {
-        1152 / self.ell_s
+    /// Elements of a stored share of one key, which are those of a release share: one per block,
+    /// then one per element of the shared randomness behind `z`.
+    pub fn share_len(self) -> usize {
+        self.blocks() + release::Z_ELEMS
     }
 
-    /// Minimum witnesses for [`InvalidShareEvidence`]: `f + (degree + 1 - bound_slots)`. Every
-    /// block has `ell_s` slots and `KeyValid` binds all of them (there are no padding slots), so
-    /// this is `2f`: with at least `f` honest witnesses plus the bound slots, the witness
-    /// polynomial is the true one.
+    /// Release share: [`Params::share_len`] canonical 12-bit values.
+    pub fn release_bytes(self) -> usize {
+        self.share_len() * 3 / 2
+    }
+
+    /// Agreeing votes a release needs: `2f + 1`. Fewer could be `f` wrong votes and `f` honest
+    /// ones on a polynomial of the corrupt validators' choosing, which `KeyValid` catches for `ŝ`
+    /// and nothing catches for the shared randomness behind `z`.
+    pub fn release_quorum(self) -> usize {
+        2 * self.f + 1
+    }
+
+    /// Minimum witnesses for [`InvalidShareEvidence`]: `2f + 1`. A block has `ell_s` slots that
+    /// `KeyValid` binds (there are no padding slots), so `f` honest witnesses fix it, which is
+    /// `2f` witnesses. A row of the shared randomness behind `z` has degree `f` and no bound slot,
+    /// so it takes `f + 1` honest witnesses to fix it.
     pub fn evidence_min_witnesses(self) -> usize {
-        self.f + (self.degree() + 1 - self.ell_s)
+        self.release_quorum()
     }
 
     /// Generate one key with no corruption (convenience).
@@ -219,7 +237,9 @@ impl Params {
         let points: BTreeMap<Pid, F> = (0..self.n).map(|p| (p, F((p + 1) as u16))).collect();
         let com = Committee { members, degree: f, corrupt_bound };
         let types = vec![
-            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false, slots: 1 }], rows: BLIND + main_rows },
+            // The bit candidates, then per key the rows of the shared randomness behind `z`: uniform
+            // sharings like the others, covered by the same degree check, never squared or opened.
+            TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: f, zero: false, slots: 1 }], rows: BLIND + main_rows + rhos.len() * release::Z_ELEMS },
             // Zero-secret degree-2f sharings: only the blind of the square check and their own blind.
             // The square shares themselves are masked by pairwise mask streams, not by dealt sharings.
             TypeSpec { dealers: 0, targets: vec![Target { committee: 0, degree: 2 * f, zero: true, slots: 1 }], rows: 2 * BLIND },
@@ -278,7 +298,7 @@ impl Params {
         }, || OutputInput::KeyGen)?;
         report.traffic.keys = k;
         let OutputValue::KeyGen { t_hat, s_hat } = value else { unreachable!() };
-        let blocks = self.blocks();
+        let len = self.share_len();
         let keys = (0..k)
             .map(|key| {
                 let mut ek = [0u8; 1184];
@@ -286,7 +306,7 @@ impl Params {
                 ek[1152..].copy_from_slice(&rhos[key]);
                 let shares = s_hat
                     .iter()
-                    .map(|(&p, s)| Share::from_raw(p, s[key * blocks..(key + 1) * blocks].to_vec()))
+                    .map(|(&p, s)| Share::from_raw(p, s[key * len..(key + 1) * len].to_vec()))
                     .collect();
                 GeneratedKey { ek, shares }
             })
@@ -311,7 +331,8 @@ pub struct Generated {
 
 pub struct GeneratedKey {
     pub ek: [u8; 1184],
-    /// Shares of `ŝ` of every validator that took part (excluded validators hold none).
+    /// Shares of `ŝ` and of the randomness behind `z` of every validator that took part (excluded
+    /// validators hold none).
     pub shares: Vec<Share>,
 }
 

@@ -1,17 +1,20 @@
-//! Robust threshold release: Reed–Solomon decoding of the `ŝ` shares, `KeyValid`, derived `z`,
-//! and attribution of every validator whose share disagrees with the decoded key.
+//! Robust threshold release: Reed–Solomon decoding of the `ŝ` shares, `KeyValid`, `z` from the
+//! shared randomness `r`, and attribution of every validator whose share disagrees.
 //!
 //! A stored key is `768 / ell_s` blocks, each a sharing of degree `f + ell_s - 1` with `ell_s`
-//! coefficients of `ŝ` in its slots (`ell_s = 1`: plain Shamir with the secret at 0). Decoding
-//! tries, in this order: unique decoding (one error location for all blocks; if all votes agree
-//! this is a single interpolation), then, for packed shares, list decoding of a random combination
-//! of the blocks with `KeyValid` as the selector. Wrong votes are attributed only when at least
-//! `2f` votes agree with the decoded polynomials: a wrong polynomial with the right slots agrees
-//! with at most `f - 1` honest votes, so it never gathers `2f`.
+//! coefficients of `ŝ` in its slots (`ell_s = 1`: plain Shamir with the secret at 0), followed by
+//! [`Z_ELEMS`] sharings of degree `f` whose secrets are the uniform field elements `r`. Decoding
+//! of the blocks tries, in this order: unique decoding (one error location for all blocks; if all
+//! votes agree this is a single interpolation), then, for packed shares, list decoding of a random
+//! combination of the blocks with `KeyValid` as the selector. Wrong votes are attributed only when
+//! at least `2f` votes agree with the decoded polynomials: a wrong polynomial with the right slots
+//! agrees with at most `f - 1` honest votes, so it never gathers `2f`.
 //!
-//! `z` is never shared. The released key is `dk = ByteEncode12(ŝ) || ek || H(ek) || z` with
-//! `z = SHAKE256("pqtr/mpc/v2/z" || ek || ByteEncode12(ŝ))[..32]`. Because `ek` determines `ŝ` uniquely
-//! (`KeyValid`), `dk` is a function of `ek` and nothing an adversary submits at release can change it.
+//! The released key is `dk = ByteEncode12(ŝ) || ek || H(ek) || z` with `z = `[`z_from_shared`]`(r)`.
+//! `ek` determines `ŝ` (`KeyValid`) and says nothing about `z`, so nothing public tells a right `r`
+//! from a wrong one. `r` is therefore accepted only when at least `2f + 1` votes lie on its decoded
+//! polynomials: `f + 1` of them are honest, and `f + 1` points fix a polynomial of degree `f`. With
+//! that rule `dk` is the same for everyone who releases, whatever the other votes are.
 use crate::{
     Params,
     ext::Ext,
@@ -19,10 +22,9 @@ use crate::{
     ring,
     sharing::{dot, interpolate, rs_decode_row_f, rs_locate_errors_ext, slot_points},
 };
-use pqtr_core::shake256;
 use std::collections::BTreeSet;
 use subtle::ConstantTimeEq;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Debug)]
 pub struct Share {
@@ -43,7 +45,7 @@ impl Share {
         &self.data
     }
 
-    /// One value per block (768 unpacked), 12 bits each, little-endian pairs. The authenticated sender supplies the index.
+    /// One value per block (768 unpacked) and per element of `r`, 12 bits each, little-endian pairs. The authenticated sender supplies the index.
     pub fn payload(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(vec![0; (12 * self.data.len()).div_ceil(8)]);
         ring::encode(&self.data, &mut out);
@@ -63,16 +65,39 @@ pub enum ReleaseError {
 pub struct ReleaseReport {
     pub dk: Zeroizing<[u8; 2400]>,
     /// Validators whose shares disagree with the decoded key (slashable: their signed votes plus `ek`
-    /// prove it, see `bft::InvalidShareEvidence`). Empty unless at least `2f` votes agree.
+    /// prove it, see `bft::InvalidShareEvidence`).
     pub bad_validators: Vec<usize>,
     /// Number of votes that lie on the decoded polynomials.
     pub agreeing: usize,
 }
 
-/// `z` for a released key.
-pub fn derive_z(ek: &[u8; 1184], s_hat_bytes: &[u8]) -> [u8; 32] {
+/// Field elements of the shared randomness `r` behind `z`. With 34 the map [`z_from_shared`] is
+/// within `2^-143` of uniform, and a release share keeps an even number of elements.
+pub const Z_ELEMS: usize = 34;
+
+/// `z` of a released key from the shared randomness `r`: the integer `sum r_i q^i`, reduced
+/// modulo `2^256`, as 32 little-endian bytes.
+///
+/// No hash is involved. For `r` uniform in `[0, q)^k` the integer is uniform below `N = q^k`, and
+/// a uniform value below `N` reduced modulo `2^256` is at statistical distance at most
+/// `2^256 / (4 N)` from uniform: `2^-143.8` for `k = 34`. An adversary that holds at most `f`
+/// shares of `r` has no information about it, so `z` is uniform to it up to that distance.
+pub fn z_from_shared(r: &[F]) -> [u8; 32] {
+    // Horner in the ring of integers modulo 2^256 (four 64-bit limbs, least significant first).
+    let mut acc = [0u64; 4];
+    for x in r.iter().rev() {
+        let mut carry = x.0 as u128;
+        for limb in acc.iter_mut() {
+            let v = *limb as u128 * Q as u128 + carry;
+            *limb = v as u64;
+            carry = v >> 64;
+        }
+    }
     let mut z = [0u8; 32];
-    shake256(&[b"pqtr/mpc/v2/z", ek, s_hat_bytes], &mut z);
+    for (bytes, limb) in z.chunks_exact_mut(8).zip(acc) {
+        bytes.copy_from_slice(&limb.to_le_bytes());
+    }
+    acc.zeroize();
     z
 }
 
@@ -81,7 +106,7 @@ impl Params {
         if index >= self.n || bytes.len() != self.release_bytes() {
             return Err(ReleaseError::InvalidShare);
         }
-        let mut data = zeros(self.blocks());
+        let mut data = zeros(self.share_len());
         if !ring::decode_canonical(bytes, &mut data) {
             return Err(ReleaseError::InvalidShare);
         }
@@ -92,26 +117,33 @@ impl Params {
         Ok(self.release_attributed(ek, votes)?.dk)
     }
 
-    /// Decode `ŝ` from `votes`, check `KeyValid`, derive `z`, and list the validators whose shares
-    /// disagree.
+    /// Decode `ŝ` and `r` from `votes`, check `KeyValid`, compute `z`, and list the validators
+    /// whose shares disagree.
     ///
-    /// With `m` votes of which `e` are wrong: unique decoding succeeds if `2e <= m - degree - 1`.
-    /// Packed shares are then list decoded, which succeeds if `e <= f` and the `m - e` right votes
-    /// are within reach of a multiplicity up to [`MAX_MULTIPLICITY`] (`gs::gs_params`; a little
-    /// more than `(m - e)^2 > m * degree`). With every honest validator voting that holds however
-    /// the `f` corrupt ones divide into silent and wrong, at the multiplicity that `f` wrong votes
-    /// among all `n` need or a smaller one, for every width `Params` admits. With honest votes
-    /// missing it may fail (`Uncorrectable`), and it then names nobody.
-    /// `bad_validators` is empty unless at least `2f` votes agree with the decoded polynomials.
+    /// The blocks of `ŝ`: with `m` votes of which `e` are wrong, unique decoding succeeds if
+    /// `2e <= m - degree - 1`. Packed shares are then list decoded, which succeeds if `e <= f` and
+    /// the `m - e` right votes are within reach of a multiplicity up to [`MAX_MULTIPLICITY`]
+    /// (`gs::gs_params`; a little more than `(m - e)^2 > m * degree`). With every honest validator
+    /// voting that holds however the `f` corrupt ones divide into silent and wrong, at the
+    /// multiplicity that `f` wrong votes among all `n` need or a smaller one, for every width
+    /// `Params` admits.
+    ///
+    /// The rows of `r` have degree `f` and are decoded uniquely. The key is released only if at
+    /// least `2f + 1` votes ([`Params::release_quorum`]) lie on every decoded polynomial, of `ŝ`
+    /// and of `r`. Whenever that many votes are right, unique decoding of `r` finds them
+    /// (`2 (m - a) <= m - f - 1` for `a >= 2f + 1` and `m <= 3f + 1`). So the votes of all honest
+    /// validators always release, and fewer than `2f + 1` agreeing votes never do: the result is
+    /// `Insufficient` below `2f + 1` votes and `Uncorrectable` otherwise, and names nobody.
     pub fn release_attributed(self, ek: &[u8; 1184], votes: &[Share]) -> Result<ReleaseReport, ReleaseError> {
         let k = self.threshold();
-        if votes.len() < k {
+        if votes.len() < self.release_quorum() {
             return Err(ReleaseError::Insufficient);
         }
+        let blocks = self.blocks();
         let mut seen = vec![false; self.n];
         let mut xs = Vec::with_capacity(votes.len());
         for v in votes {
-            if v.index >= self.n || v.data.len() != self.blocks() || v.data.iter().any(|x| x.0 >= Q) {
+            if v.index >= self.n || v.data.len() != self.share_len() || v.data.iter().any(|x| x.0 >= Q) {
                 return Err(ReleaseError::InvalidShare);
             }
             if seen[v.index] {
@@ -120,25 +152,43 @@ impl Params {
             seen[v.index] = true;
             xs.push(F((v.index + 1) as u16));
         }
-        let cols: Vec<&[F]> = votes.iter().map(|v| &v.data[..]).collect();
         let slots = slot_points(self.ell_s);
         let key_valid = |s_hat: &[F]| validate_short_s_and_e(ek, &mut s_hat.to_vec()).is_ok();
-        let (s_hat, bad) = match decode_columns(&xs, k, &slots, &cols, ek) {
-            // A unique decoding whose key is not valid may be a wrong polynomial within the unique
-            // radius of the votes (possible once packing puts the degree above f): look further.
-            Some((s, bad)) if key_valid(&s) || self.ell_s == 1 => (s, bad),
-            _ if self.ell_s == 1 => return Err(ReleaseError::Uncorrectable),
-            _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k), &key_valid, ek).ok_or(ReleaseError::Uncorrectable)?,
+        let (s_hat, r, bad) = if self.ell_s == 1 {
+            // Unpacked: `(ŝ, r)` is one vector shared at one degree, and it is decoded as one. A
+            // vote that is wrong in any coordinate counts once, and the radius is that of the
+            // votes present: the codeword `p` with `f + 2 e(p) < m`, if there is one.
+            let cols: Vec<&[F]> = votes.iter().map(|v| &v.data[..]).collect();
+            let (mut all, bad) = decode_columns(&xs, k, &slots, &cols, ek).ok_or(ReleaseError::Uncorrectable)?;
+            let r = all.split_off(blocks);
+            (all, r, bad)
+        } else {
+            let cols: Vec<&[F]> = votes.iter().map(|v| &v.data[..blocks]).collect();
+            let (s_hat, mut bad) = match decode_columns(&xs, k, &slots, &cols, ek) {
+                // A unique decoding whose key is not valid may be a wrong polynomial within the
+                // unique radius of the votes (the degree is above f): look further.
+                Some((s, bad)) if key_valid(&s) => (s, bad),
+                _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k), &key_valid, ek).ok_or(ReleaseError::Uncorrectable)?,
+            };
+            // The rows of `r` have degree `f` and are decoded uniquely, by the same rule.
+            let r_cols: Vec<&[F]> = votes.iter().map(|v| &v.data[blocks..]).collect();
+            let (r, bad_r) = decode_columns(&xs, self.f + 1, &[F(0)], &r_cols, ek).ok_or(ReleaseError::Uncorrectable)?;
+            bad.extend(bad_r);
+            (s_hat, r, bad)
         };
+        let r = Zeroizing::new(r);
         validate_short_s_and_e(ek, &mut Zeroizing::new(s_hat.clone()))?;
+        // Nothing public binds `r`: a decoding stands only on `2f + 1` votes that lie on it.
+        let agreeing = votes.len() - bad.len();
+        if agreeing < self.release_quorum() {
+            return Err(ReleaseError::Uncorrectable);
+        }
         let mut dk = Zeroizing::new([0u8; 2400]);
         ring::encode(&s_hat, &mut dk[..1152]);
         dk[1152..2336].copy_from_slice(ek);
         dk[2336..2368].copy_from_slice(&libcrux_sha3::sha256(ek));
-        let z = derive_z(ek, &dk[..1152]);
-        dk[2368..].copy_from_slice(&z);
-        let agreeing = votes.len() - bad.len();
-        let mut bad_validators: Vec<usize> = if agreeing >= 2 * self.f { bad.into_iter().map(|i| votes[i].index).collect() } else { Vec::new() };
+        dk[2368..].copy_from_slice(&z_from_shared(&r));
+        let mut bad_validators: Vec<usize> = bad.into_iter().map(|i| votes[i].index).collect();
         bad_validators.sort_unstable();
         Ok(ReleaseReport { dk, bad_validators, agreeing })
     }
@@ -265,16 +315,13 @@ pub(crate) fn decode_agreeing(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], 
     Some((out, agree.iter().enumerate().filter(|(pos, _)| !hidden.contains(pos)).map(|(_, &i)| i).collect()))
 }
 
-/// Full `KeyValid` on a serialized `(ek, dk)`: embedded `ek`, `H(ek)`, canonical `ŝ`, `s, e in [-2, 2]`,
-/// and `z` equal to the derived value.
+/// `KeyValid` on a serialized `(ek, dk)`: embedded `ek`, `H(ek)`, canonical `ŝ`, `s, e in [-2, 2]`.
+/// It says nothing about `z`: no public value determines it (see the module documentation).
 pub fn validate_dk_against_ek(ek: &[u8; 1184], dk: &[u8; 2400]) -> Result<(), ReleaseError> {
     if !bool::from(dk[1152..2336].ct_eq(ek)) {
         return Err(ReleaseError::InvalidKey);
     }
     if !bool::from(dk[2336..2368].ct_eq(&libcrux_sha3::sha256(ek))) {
-        return Err(ReleaseError::InvalidKey);
-    }
-    if !bool::from(dk[2368..].ct_eq(&derive_z(ek, &dk[..1152]))) {
         return Err(ReleaseError::InvalidKey);
     }
     let mut s_hat = zeros(768);

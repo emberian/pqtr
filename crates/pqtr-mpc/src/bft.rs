@@ -501,14 +501,16 @@ impl ForkEquivocationEvidence {
 /// Slashable proof that `accused_vote` carried a share inconsistent with the released key of an
 /// authenticated pool entry `(slot, ek)` under `pool_root`.
 ///
-/// Requires `params.evidence_min_witnesses()` (= `2f`) distinct validly signed votes on the same
-/// `(slot, finalized_block_hash)` that all lie on one sharing of the stored degree `f + ell_s - 1`
-/// passing `KeyValid`. Every block of a release share has `ell_s` slots and `KeyValid` binds all of
-/// them, because `ek` determines `ŝ` and `ell_s` divides 768 (no padding slots). Among `2f`
-/// witnesses at least `f` are honest; `f` honest points plus the `ell_s` bound slots are
-/// `degree + 1` points, so the witness polynomial is the true one and an honest accused share
-/// always matches it. (The first packed version left padding slots unbound, which let `f`
-/// validators frame honest ones.)
+/// Requires `params.evidence_min_witnesses()` (= `2f + 1`) distinct validly signed votes on the
+/// same `(slot, finalized_block_hash)` that all lie on one sharing: blocks of the stored degree
+/// `f + ell_s - 1` passing `KeyValid`, and rows of the randomness behind `z` of degree `f`. Among
+/// `2f + 1` witnesses at least `f + 1` are honest. A block has `ell_s` slots that `KeyValid`
+/// binds (`ek` determines `ŝ`, and `ell_s` divides 768, so there are no padding slots), and `f`
+/// honest points with those are `degree + 1` points. A row of the randomness has no bound slot,
+/// and `f + 1` honest points fix its polynomial of degree `f`. So the witness polynomials are the
+/// true ones and an honest accused share always matches them. (The first packed version left
+/// padding slots unbound, which let `f` validators frame honest ones; with `2f` witnesses the
+/// same would be possible on the rows of the randomness.)
 #[derive(Clone, Debug)]
 pub struct InvalidShareEvidence {
     pub pool_entry: PoolPublicEntry,
@@ -579,8 +581,9 @@ impl InvalidShareEvidence {
             return None;
         }
 
-        // Interpolate the witness polynomials at the accused point and compare every block.
-        let check_rows = params.blocks();
+        // Interpolate the witness polynomials at the accused point and compare every block and
+        // every row of the randomness (all of degree at most `degree()`).
+        let check_rows = params.share_len();
         let all_xs = parties(params.n);
         let base_xs: Vec<F> = witness_shares[..params.degree() + 1]
             .iter()
@@ -903,7 +906,7 @@ impl BftHarness {
     /// release votes on BOTH branches.
     ///
     /// Extracts and verifies `ForkEquivocationEvidence` for every equivocating validator, and
-    /// reconstructs whichever branch(es) reached `>= threshold()` votes.
+    /// reconstructs whichever branch(es) reached `>= release_quorum()` votes.
     #[allow(clippy::too_many_arguments)]
     pub fn simulate_equivocating_fork(
         &mut self,
@@ -1034,7 +1037,7 @@ impl BftHarness {
             })
             .collect();
 
-        let dk_branch_a = if shares_a.len() >= params.threshold() {
+        let dk_branch_a = if shares_a.len() >= params.release_quorum() {
             Some(
                 params
                     .release_attributed(&entry_a.ek, &shares_a)?
@@ -1043,7 +1046,7 @@ impl BftHarness {
         } else {
             None
         };
-        let dk_branch_b = if shares_b.len() >= params.threshold() {
+        let dk_branch_b = if shares_b.len() >= params.release_quorum() {
             Some(
                 params
                     .release_attributed(&entry_b.ek, &shares_b)?
