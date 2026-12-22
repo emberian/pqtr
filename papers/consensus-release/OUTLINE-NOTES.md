@@ -83,19 +83,16 @@ their rows in the sections below.
 2. **Companion archive does not exist.** The two sessions are committed in the workshop repository; `Round_Key.thy` and
    `Round_Pad.thy` are untracked there; the scripts are in lane directories; the review reports contain machine names
    and local paths and need a pass.
-3. **`Round_Key.thy` / `Round_Pad.thy` are unbuilt.** A lane's build of them failed at 23:43 on 21 Dec on two proof
-   steps; its rebuild waited half an hour for a slot and never ran. Since then `Round_Key.thy` was edited (322 lines,
-   00:42 on 22 Dec), `Round_Pad.thy` moved up one directory (287 lines), and the proof lane `isa-small` changed
-   theories that `Round_Key.thy` imports without rebuilding it. Neither file is in `ROOT`. The paper says "No build has
-   checked them". When one has: add them to a session, change that sentence in §3.4 and §4.5, and Lemma 3 can carry its
-   theorem name.
+3. **Rebuild `Consensus_Coupling` under its own name with `Round_Key`.** Both layer theories now build clean under
+   lane-private session names and are in `ROOT` (Revision 3c). The paper says the coupling session "has not been
+   rebuilt under its own name" with the added theory; change that sentence in §3.4 and §4.5 when it has, and recount
+   Table 5 (the session would then have 7 theories and 3,121 lines).
 4. *Closed (Revision 3b).* Rule (b) is lifted to the random oracle.
 5. *Closed (Revision 3b).* Proposition 2 is an Isabelle theorem.
 6. **Pseudocode-to-model refinement is by hand** (crosscheck P2-1), and so is the claim that the 60 events are a run of
    the pseudocode (P2-3). The CometBFT transfer is an unchecked reading (P2-2).
-7. **The claim about Boneh et al. names authors.** It is conditional in the text ("read with the precommit as the
-   commit vote and the block hash as the context"). The proceedings version is unread. ember decides whether to write
-   to the authors before the deposit; I have not contacted anyone.
+7. *Closed (Revision 3c).* ember's decision: the point about Boneh et al. is one footnote for implementers, and
+   nobody is contacted before the deposit.
 8. **No composed statement with key generation** (audit-3 P1-3). Key-recovery terms are unbounded. No
    ML-KEM-768-shaped instance of the oracle and Tendermint locales. All stated. (The non-termination terms are closed,
    Revision 3b.)
@@ -106,17 +103,50 @@ their rows in the sections below.
 12. **Aptos statements are a snapshot** of 21 December 2026; consider pinning a commit hash.
 13. **Not read by me**: the Ivy and TLA+ Tendermint developments (summaries only); Lie–Marsh, ABC++, Orcaella,
     Lewis-Pye–Roughgarden and Fast Tendermint (read by the related-work lane); the hvanz proofs beyond the README.
-14. **Length.** 15 pages after Revision 3b: the text ends on page 14 and the references run one column onto page 15.
-    To return to 14, cut about 1.2 columns; first candidates are "Toward a quantum statement" (§5.1) and the ABC++
-    paragraph, which give about two thirds of that.
 15. **DOI line** under the affiliation once the deposit exists. The disclosure paragraph names Claude, Gemini and
     Codex since `3d2c0af`; kept as it is.
-16. **No cold reader for the Revision 3b statements**: `tm_exposed_binding_cannot_lose` (is the hypothesis on S the
+16. **No cold reader for the Revision 3b statements, or for the per-round layer's theories**: `tm_exposed_binding_cannot_lose` (is the hypothesis on S the
     paper's "holds 2f+1 shares"?), `release_on_locked_vote_rom` and its Tendermint instance, and the changed
     hypothesis of `rom_red_lossless`. The paper says so in §4.5, §6 and the abstract.
 17. **The two sessions are uncommitted in their current form.** `threshold_mlkem/` and `coupling/` differ from
     `273000b4d` by the proof lane's additions. The paper's Table 5 has the new counts and names no revision. The
     companion archive (item 2) must take the theories as built on 22 Dec at 01:15, or a later build.
+
+### Revision 3c (per-round layer built; Boneh et al. reduced to a footnote)
+
+**Per-round layer.** Input: `CR/lanes/L4-crypthol-games/report-isa-consA3.md` §4 and "Build". Checked by me on
+22 Dec: I read the statements in `CR/isabelle/coupling/Round_Key.thy` (322 lines) and `CR/isabelle/Round_Pad.thy`
+(287 lines); read the build log lines `A3F_A.Round_Pad 100%`, `Finished A3F_A`, `A3F_Coupling.Round_Key 100%`,
+`Finished A3F_Coupling` (01:23:23); and compared the checksums of both files on the build machine with the local
+tree: identical. `ROOT` lists `Round_Key` in `Consensus_Coupling` and `Round_Pad` in `Consensus_Release_A` (paper 3's
+session). Neither session was rebuilt under its own name by that lane, and the last own-name build of
+`Consensus_Coupling` (Revision 3b) predates the `ROOT` change.
+
+| Paper (§3.4 "What is proved", §4.5, §6 "Rule (b)") | Theory statement (READ-ME) |
+|---|---|
+| Lemma 3 carries `honest_precommits_agree`; "also for precommits sent while honest by a validator that was corrupted later" | `honest_precommits_agree`: reachable `st`, `i, j ∉ corr st`, both have a non-nil precommit of round r, so the values are equal. `history_agrees`: the same over the history `snd x` of precommits sent while honest. |
+| "an instance of the rule (b) locale … a round seed is modelled as a share toward every layer of its round" | `round_key_rule_b`: `release_on_locked_vote hinit (hstep f) f (λx. corr (fst x)) rk_decided rk_conflict rk_shared rk_lvoted`. `rk_shared x = {(j, (i, r, v)). seed_out x j r ∧ (i, r, v) ∈ snd x}` does not mention the value j voted for. |
+| "the seeds that are out are exactly the locked votes" | `seed_exposure_is_locked_vote`: `rk_shared x = rk_lvoted x` for reachable x |
+| "once w is decided, at most 2f seats' shares of any honest layer for another value can be computed" | `losing_layers_sealed`: second conclusion, `card {j. j < 3*f+1 ∧ (j ∈ corr (fst x) ∨ seed_out x j r)} ≤ 2*f`, for a layer `(i, r, v) ∈ snd x` with `v ≠ w` |
+| "with the pads of fewer than t seats known and the others uniform, the value at zero is uniform and independent of the corrections" | `pad_sharing_hides_secret` in locale `round_pad` (any finite field, `t ≤ n`): `K ⊆ {..<n}`, `card K < t`; the pair (corrections, secret) equals the corrections paired with an independent uniform value |
+| Not done: random-oracle step for pads, adaptively growing known set, hybrid to the release game | report §4 "Not proved"; closing text of `Round_Pad.thy` |
+| The tags: a hash of every seat's share under a salt public once the layer is sent; not modelled | report §4 "Found in the code"; closing text of `Round_Pad.thy`. I did not read `roundkey.rs` for this; `pqtr-roundkey.md` §2 says the tags "are keyed by a hash of i's own seed", and the seed is in the vote. |
+| Abstract and contribution (iii): "its security is proved only in part" | the rows above |
+
+`height_seed_exposes_losing_layer` (the per-height-seed counterexample in the model) is built too and is not cited in
+the paper; the Rust test of the same fact is.
+
+**Boneh et al. (ePrint 2025/279).** At ember's direction the point is no longer a result of the paper. Removed: the
+two sentences in the abstract, the sentence in contribution (i), and the long paragraph of §3.6 with the Commit
+Inclusion Condition, the reading of both versions and "the condition fails". Added: one footnote at condition 3 of
+§3.3, worded for implementers (a block-hash context is not enough in Tendermint because a re-proposed block keeps its
+hash; the context must include the round; their construction is unaffected; their text allows "any other necessary
+data"). §3.6 keeps a short paragraph on what their paper contributes (contexts, release with the commit vote, the
+pooling argument, the layered compiler). Evidence for the footnote is unchanged: the header-hash row and the §7.1.2
+quote in the table above ("Claims new in this revision"). The six-round execution stays in the abstract as our own
+result. `related-work-draft.tex` still holds the long paragraph; it is not input by `main.tex`.
+
+The length item is dropped from the pending list: ember set no page limit. The PDF has 15 pages.
 
 ### Revision 3b (four proof items closed; paper updated)
 

@@ -60,13 +60,11 @@ outcome $X$ and stays sealed otherwise. Validators hold Shamir shares of one ML-
 ask when a validator may release its share. If the share rides on a Tendermint precommit and the key is named by
 height and outcome alone, a six-round execution with $f$ of $3f+1$ validators corrupt makes every honest validator
 precommit a value that loses. The adversary then holds all $n$ shares, so no threshold helps, and it has signed
-nothing slashable. Boneh et al.\ state that their commit condition for releasing shares with a vote applies to
-Tendermint. Read with the block hash as the decryption context, it does not: this execution violates it. A share
-may ride on a vote only if it is bound to the
-protocol's own decision unit, sent by a validator that is already locked, and reconstructed at exactly the quorum.
+nothing slashable. A share may ride on a vote only if it is bound to the protocol's own decision unit, sent by a validator that is already locked, and reconstructed at exactly the quorum.
 Otherwise it must follow the validator's local decision. A sender-named key can still use the vote through a second
 key layer per round, which we built. That layer seals a key only until its outcome can no longer lose, which is
-before any decision, and its setup sends 3.3\,MB per validator per 1,024 rounds at $n = 100$. It has no proof.
+before any decision, and its setup sends 3.3\,MB per validator per 1,024 rounds at $n = 100$. Its security is
+proved only in part.
 Isabelle/CryptHOL proves agreement and a locking property for a Tendermint model with adaptive corruption, checks
 the six-round execution, and proves the consensus side of both rules. It composes each rule with Shamir sharing
 over $\GF(3329)$ and a random-oracle step into one bound: for an adversary that terminates, the advantage is at
@@ -115,9 +113,7 @@ They explain why the sender, and not the chain, names the slot.
 \item \textbf{An execution.} For Tendermint~\cite{buchman2018latest} and every $f$, six rounds in which all $2f+1$
   honest validators precommit a value that loses, with at most $f$ of them in any one round
   (Section~\ref{sec:six}). Release on the precommit under a key named by (height, outcome) therefore fails at every
-  threshold. The execution also shows that the Commit Inclusion Condition of Boneh et
-  al.~\cite{boneh2025context} does not hold for Tendermint when the context is the block hash
-  (Section~\ref{sec:prior-timing}).
+  threshold.
 \item \textbf{A rule.} A share may ride on a vote only if it is bound to the protocol's decision unit (the round or
   view together with the block digest), carried on the vote of a validator that is already locked, and
   reconstructed at exactly the quorum. Otherwise it is released after the validator's local decision. We state
@@ -125,7 +121,8 @@ They explain why the sender, and not the chain, names the slot.
   (Section~\ref{sec:binding}), and apply the rule to other protocols (Section~\ref{sec:others}).
 \item \textbf{A per-round key layer.} A sender cannot name the round. We built a second, hash-based key layer
   that the validators name per round, so that a sender-named share rides on the precommit after all. It is tested
-  against the six-round execution, measured, and unproved (Section~\ref{sec:roundkey}).
+  against the six-round execution and measured, and its security is proved only in part
+  (Section~\ref{sec:roundkey}).
 \item \textbf{A machine-checked reduction.} Isabelle/CryptHOL~\cite{basin2020crypthol} proves agreement and
   locking for a Tendermint model with adaptive corruption, checks the six-round execution for $f = 1$, and composes
   each rule with Shamir sharing over $\GF(3329)$ and a random-oracle step for the implicit-rejection secret $z$.
@@ -352,7 +349,12 @@ hold.
 \item In any state in which $f+1$ validators that are still honest have sent $V$ for $\beta$, nothing that
   conflicts with $\beta$ has been decided. In practice $V$ is the vote of a validator that has already locked:
   the Tendermint precommit, or the second-phase vote of a two-phase protocol.
-\item $\beta$ contains everything that indexes the decision unit: the round or view and the block digest.
+\item $\beta$ contains everything that indexes the decision unit: the round or view and the block
+  digest.\footnote{A note for implementers of context-dependent threshold decryption~\cite{boneh2025context}. In
+  Tendermint a decryption context that is only the block hash is not enough: a block that is proposed again keeps
+  its hash across rounds, since the header hash covers no round field~\cite{tendermintrs2026header}. The context
+  must include the round. The construction of~\cite{boneh2025context} is unaffected, and its text allows adding
+  ``any other necessary data'' to the context.}
 \item The reconstruction threshold equals the finalization quorum. With stake weights whose secrecy and
   reconstruction thresholds differ, a second sharing is needed~\cite{xiang2024latency}.
 \item A slow path releases after the local decision whenever too few votes carried valid shares.
@@ -402,7 +404,7 @@ A seed must be committed before any block exists, so it is indexed by the round 
 share toward every layer of its round, whatever value that layer is for. The binding to the value comes from the
 vote rule alone.
 
-\begin{lem}[honest precommits of one round agree]\label{lem:round}
+\begin{lem}[honest precommits of one round agree; \isa{honest\_precommits\_agree}]\label{lem:round}
 In Tendermint, the non-nil precommits that validators send in one round while honest are all for the same value.
 \end{lem}
 
@@ -458,12 +460,27 @@ each share under a per-round ML-KEM key from a committed schedule~\cite{arlynx20
 pairwise setup at 1,120 bytes per recipient in every vote, which is 112\kB{} per vote at $n = 100$. That variant
 is arithmetic and is not built. Timings were single runs and are not reported.
 
+\para{What is proved.} Four Isabelle statements cover parts of the argument. Lemma~\ref{lem:round} is proved for
+the Tendermint model, also for precommits sent while honest by a validator that was corrupted later
+(\isa{history\_agrees}). The construction is an instance of the rule~(b) locale of Section~\ref{sec:coupling}
+(\isa{round\_key\_rule\_b}). In it a slot is an honest dealer's layer, and a round seed is modelled as a share
+toward every layer of its round, whatever its owner voted for. The step that makes this an instance is that the
+seeds that are out are exactly the locked votes (\isa{seed\_exposure\_is\_locked\_vote}). It follows that once $w$
+is decided, at most $2f$ seats' shares of any honest layer for another value can be computed
+(\isa{losing\_layers\_sealed}). The fourth statement is about the sharing itself and is information-theoretic:
+with the pads of fewer than $t$ seats known and the others uniform, the polynomial's value at zero is uniform and
+independent of the corrections (\isa{pad\_sharing\_hides\_secret}). The two theories were built without error
+under private session names. One of them has since been added to the coupling session, and that session has not
+been rebuilt under its own name with it.
+
 \para{Limits.} The layer seals a slot until its outcome can no longer lose, which may be long before any validator
-decides. It has no security proof. Three Isabelle statements are written: Lemma~\ref{lem:round}, the layer as an
-instance of the rule~(b) exposure bound of Section~\ref{sec:coupling}, and the fact that fewer than $2f+1$ pads
-leave the value at zero uniform given the corrections. No build has checked them, and we claim nothing from
-them. The step from pads as hash outputs to uniform pads, the tags, and the
-hybrid from sealing keys to slot keys are not written at all. A validator that grants false pads loses its own
+decides. Its security is not proved. Three steps are missing: the random-oracle step that makes the pads of
+unpublished seeds uniform, a set of known seats that grows adaptively after the corrections are public, and the
+hybrid from sealing keys to slot keys that would end in the game of Section~\ref{sec:coupling}. Writing the
+statements also found something in the code that the earlier argument had not considered. Each layer publishes a
+hash tag of every seat's share, keyed by a salt that is public once the layer is sent. Every share therefore has a
+public hash, including the shares of seats whose seeds are unpublished. The pad-sharing statement does not model
+the tags, and only a random-oracle argument could cover them. A validator that grants false pads loses its own
 share of the fast path and cannot be shown to have lied. The private channel for grants is assumed. The argument
 needs the erasure of seeds at decision, which the harness performs in memory only. We do not rely on this layer
 elsewhere in the paper.
@@ -519,27 +536,14 @@ definition ``or can be easily adapted'' to it, which holds at round granularity.
 mempool design on Tendermint~\cite{bebel2022ferveo}, which reveals shares when voting for a block, is insecure
 because its description of Tendermint ``mistakenly assumes only a single round of consensus voting.''
 
-Boneh et al.~\cite{boneh2025context} introduce decryption contexts and apply them to atomic broadcast in their
-Section~7.1. A party sends its decryption share under a context derived from a block when it casts a commit vote for
-the block or identifies it as committed, at threshold $n - f$. Confidentiality follows from a Commit Inclusion
-Condition: if at least $n - f - f'$ honest parties vote to commit a block $B$, where $f'$ parties are actually corrupt,
-then $B$ is eventually committed. The framework is stated for a tree of locked blocks in which different blocks give
-different contexts. The text derives the context by hashing the payload ``and any other necessary data to distinguish
-that block from other blocks in the tree'', notes that a block hash is often at hand, and lists Tendermint among the
-protocols to which the framework applies. Their own explanation of why a context is needed is the argument of
-this section: shares of one ciphertext sent for two blocks $B_1$ and $B_2$ must not pool. In Tendermint the
-same pooling happens across rounds for a single block. A proposer that re-proposes its valid value sends the same
-block, and the block's header hash covers no round field~\cite{tendermintrs2026header}. Read with the precommit as the
-commit vote and the block hash as the context, the condition fails: in Table~\ref{tab:six} every honest validator votes
-to commit $u$, in rounds 0, 2 and 4, and $u$ is never committed. Read with a block of the tree meaning the proposal of
-one round, the part of the condition that the confidentiality argument uses does hold. Once $n - f - f'$ honest
-validators have precommitted $(r, v)$, no value other than $v$ is decided at that height, by the count in the proof
-of Proposition~\ref{prop:later}. That $v$ is eventually committed needs liveness as well. We read Section~7.1 in the
-first version (February 2025) and in the revision of 9 September 2025, which ePrint listed as the latest on
-22 December 2026. The
-revision adds a proof of the confidentiality property from the condition and otherwise leaves the section as it was,
-and neither version mentions rounds. Their construction is unaffected. The remark concerns which context an
-implementer must choose for Tendermint.
+Boneh et al.~\cite{boneh2025context} introduce decryption contexts: shares generated for one ciphertext under
+different contexts cannot be combined. They apply them to atomic broadcast. A party sends its decryption share
+under a context derived from a block when it casts a commit vote for the block or identifies it as committed, at
+threshold $n - f$, so that release adds no message in the good case. Their explanation of why a context is needed
+is the argument of this section: shares of one ciphertext sent for two blocks must not pool. A context is a
+binding in our terms, and condition~3 of Section~\ref{sec:rule} says what it has to contain. The same paper
+compiles a low-threshold scheme into a context-dependent high-threshold one, which is the source of the layered
+design of Section~\ref{sec:roundkey}.
 
 TrX~\cite{fernando2025trx} integrates batched threshold encryption into AptosBFT and releases shares optimistically
 with the final vote, citing~\cite{xiang2024latency}. Its shares are bound to a context per block, and the
@@ -560,7 +564,7 @@ binding made explicit.
 \section{Machine-checked security}\label{sec:proofs}
 
 The statements of this section are in two Isabelle sessions built on
-CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol} (Table~\ref{tab:sessions}). Every statement cited by a
+CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol} (Table~\ref{tab:sessions}). Every statement cited in this section by a
 name in typewriter is proved in full in those sessions. This section says what the theorems state, in the order in
 which they compose (Table~\ref{tab:chain}).
 
@@ -847,8 +851,11 @@ The sessions were built with Isabelle2026 and the Archive of Formal Proofs. The 
 as described here, under their own names, together with the key-generation sessions of the companion paper, and
 completed without error. It took 2 minutes 5 seconds for the release session and 51 seconds for the coupling
 session, elapsed, with six threads on a shared server. The statements about the per-round layer
-(Section~\ref{sec:roundkey}) are in two further theories of about 600 lines that are in neither session and have
-not been checked by a build.
+(Section~\ref{sec:roundkey}) are in two further theories of 609 lines, which are not counted in
+Table~\ref{tab:sessions}. One is now listed in the coupling session, and the other in the session of the companion
+paper on committed key schedules~\cite{arlynx2026ceremony}. Both were built without error under private session
+names, from files identical to the released ones. The coupling session has not been rebuilt under its own name
+since the theory was added. No cold reader has examined these statements either.
 
 \section{Related work}\label{sec:related}
 
@@ -1041,8 +1048,9 @@ conclusions and the six-round execution transfer to it by a separate argument. T
 \para{Rule (b).} Theorem~\ref{thm:e2eb} holds only once a conflicting value is decided. Before that a slot under
 rule~(b) can open with no decision, and no theorem can exclude it. The theorem is for a fixed list of
 (round, value) bindings with one KEM key each, which is not what a sender names. The per-round layer that would
-connect the two has no proof, and the theories that state its consensus side are unchecked. Rule~(b) needs a
-sharing of degree $2f$. The companion protocol produces degree $f$, and reports two prototypes that aim at
+connect the two has no security proof. Its consensus side and the information-theoretic core of its sharing are
+machine-checked. The random-oracle step for its pads, the adaptive growth of the known set, its published tags
+and the hybrid to the release game are not. Rule~(b) needs a sharing of degree $2f$. The companion protocol produces degree $f$, and reports two prototypes that aim at
 $2f$~\cite{arlynx2026keygen}.
 
 \para{Liveness and availability.} No theorem says that a decided slot's key becomes available. The slow path and
