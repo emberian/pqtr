@@ -1,0 +1,222 @@
+# Paper 3: claims, evidence, pending
+
+Draft v0.1.0 of "Threshold Release Without a Ceremony" (`main.tex`, `refs.bib`, `main.pdf`, 16 pages), written
+22 December 2026. This file lists every claim in the draft with where its evidence is, then everything pending. It
+is a working note for going through the draft, not part of the paper.
+
+Roots used below:
+- `PQTR/` = this repository (HEAD `7c907c0` when the draft was written).
+- `CR/` = `docs/papers/consensus-release/` in the dregg-winter-workshop repository.
+- `mirror` = the local IACR ePrint mirror; `paperbin` = the local paper library.
+
+Tags:
+- **LANE-RAN**: a lane's report says it ran this and gives the result. I read the report. I ran nothing: no test,
+  no bench, no mutation run, no Isabelle build.
+- **BUILT**: an Isabelle theorem of that name is in a session whose clean build log I read on the build machine on
+  22 Dec (`isa-consA2/build-b6.log`, finished 21 Dec 20:02, 13 theories, 4,076 lines, no `sorry`).
+- **UNBUILT**: the theory file exists and has no `sorry`, but I saw no clean build.
+- **READ-ME**: I read the primary source for this draft. **READ-LANE**: a lane read it and I rely on its report.
+- **ARGUED**: reasoning only. **ARITH**: arithmetic from measured sizes. **MEMORY**: from recall, not checked.
+
+Title alternatives considered: "Seeds, Not Shares"; "Silent post-quantum release from committed key schedules" (the
+working title); "A Key for Every Event". Ember decides.
+
+## 1. What I checked myself
+
+- Read in full: `PQTR/docs/reports/pqtr-a.md`, `pqtr-a-2.md`, `pqtr-tickets.md`, `pqtr-tickets-proof.md`;
+  `PQTR/crates/pqtr-sched/README.md`; `PQTR/research/ef-mempool-a/REPORT.md`;
+  `PQTR/research/ef-lateral-carbon/AUDIT.md`; `CR/lanes/L1-trapdoor-ibe/ethresear-26040-herold-post.txt`;
+  `CR/lanes/L4-crypthol-games/report-isa-consA.md` and `report-isa-consA3.md`; `PQTR/docs/BENCH.md` (first 80 lines).
+- Read in part: `PQTR/research/silent-tibe/REPORT.md` (§0, §1 table), `research/ef-beyond/REPORT.md` (§0),
+  `research/srpw/REPORT.md` (first 80 lines), `docs/reports/pqtr-roundkey.md` (§0), `research/pq-shuffle/REPORT.md`
+  (§0 head). I did not read `research/ef-lateral-carbon/REPORT.md` itself, only its audit.
+- Theorem statements read in the `.thy` files: `agreement_core`, `agreement`, `evidence_sound`, `framing_bound`,
+  `rom_secrecy`, `rom_bound`, `rom_secrecy_bound`, `rogue_leaf_free`, the `secrecy` locale assumptions
+  (`unauthorized`, `rogue_opened`), `puncture_forward_secure`, `ggm_secrecy`, `ggm_framing`, `ggm_framing_bound`,
+  `enc_with_is_seal`, `challenge_opens`, `recipient_secrecy`, `view_depends_only_on_sum`, `ciphertext_once`,
+  `copy_refused`. Read only as quoted in the report: `recon_dist`, `share_private`, `merkle_binding`,
+  `fresh_secrecy`, `rom_until_bad`, `member_sum_split`.
+- `crates/pqtr-sched/src/linear.rs` at HEAD: the pad is still XOR (`*a ^= b`, line 416) and the module comment
+  still says error correction absorbs changed padded shares. Last commit touching the file is `b47171a`.
+- `CR/isabelle/ROOT`: session `Consensus_Release_A` lists 13 theories. `Route_M.thy` and `Tickets.thy` are not
+  listed. The working-tree `Instances.thy` (modified, uncommitted) imports `Route_M`.
+- Build machine, 22 Dec 00:08 and 00:20: the pass-3 lane (`isa-consA3`) had failed builds at 23:35 and 23:44 and
+  then only logs of waiting for a build slot. No clean build of `Route_M` or `Tickets` existed.
+- Bibliography: titles and authors of every ePrint entry checked against page 1 of the mirror copy; 3SF against the
+  paperbin text. HSW25 (2025/1384): abstract and introduction read. Line counts by `wc`: `pqtr-sched` 11,175 lines
+  (src + tests), `ef-mempool-a` 4,890.
+
+## 2. Claims and evidence
+
+### Abstract, §1, §2
+
+| Claim | Evidence |
+|---|---|
+| One ML-KEM-768 key per tag from a 32-byte master via a GGM tree; one Merkle root; 56-byte record | README wire contract (READ-ME); record size: ef-mempool-a §1.1 and the field widths 4+8+8+4+32 (ARITH) |
+| Release is a 64-byte seed checked by hashing, 146 + 32d B | README "Keccak-only evidence"; BENCH "Per validator" |
+| Guardians-and-validators example (2 of 3 on one chain AND 3 of 4 on another, overlapping IDs, all 128 release sets) | pqtr-a §4, test `guardians_and_validators` (LANE-RAN) |
+| drand's documentation says no widespread PQ replacement | carried over from paper 1's citation (READ-LANE via paper 1 notes) |
+| Release only after the local decision; Tendermint precommits | README "Trust boundary"; pqtr-a-2 §5; paper 1 (companion) |
+| Primitives: Keccak-256, SHA3-256, SHAKE256, ChaCha20-Poly1305 with key commitment, ML-DSA-65 | README wire contract |
+
+### §3 Construction A
+
+| Claim | Evidence |
+|---|---|
+| Tree, path of 232 bits, seed = X(node ‖ member ‖ tag) used whole as keygen coins, leaf formula | README wire contract |
+| Earlier version without one-leaf binding broken by an internal audit (permuted tree) | pqtr-a Summary (LANE-RAN; I did not read the audit itself) |
+| Commit 10,000 tags 244 ms; public keys 11.8 MB; release 594 B, verify 4.3–4.6 µs | BENCH "Per validator" (LANE-RAN) |
+| Sealing: K-derived coefficients and coins, wrap 1,120 B, size 168 + 1,120n | README; BENCH; pqtr-a §2 |
+| GF(2^16), 16 limbs, fan-out to 65,535 | pqtr-a §4 |
+| Deterministic encapsulation is the standard's internal function | AUDIT §1.5 caveat (READ-LANE); FIPS 203 naming MEMORY |
+| Opening steps 1–5; re-encryption of all wraps | README "Opening"; pqtr-a §2 with the quoted code |
+| Without the check: 4 members, threshold 2, disagreement by selection and order; with it all 60 ordered selections agree | pqtr-a "The cold question"; fixture `(4, 2)` in `src/envelope.rs` (READ-ME); 60 = 12 + 24 + 24 (ARITH) |
+| Decrypt 2.3 → 3.7 ms at n = 100 | BENCH |
+| Proposition 1 | `agreement_core` (BUILT, statement READ-ME) |
+| Three evidence types and the case analysis | README; pqtr-a §1 (ARGUED there); Theorem 5 |
+| Resolver, decision, resolve = release + puncture lane | pqtr-a-2 §1, §3; pqtr-tickets R2.1 |
+| t pre-resolution copies open a losing branch, t − 1 do not | pqtr-a-2 §3 `branch_sealing_and_forward_secrecy` (LANE-RAN) |
+| Resolve 0.3 ms; 192 nodes, 12.9 kB after 1,000 lanes | BENCH; pqtr-a-2 §3 (the 12.9 kB is computed there, not measured) |
+| Recipient mode: +1,088 B, public check, sender can seal to another key | pqtr-a-2 §2 |
+| Branch sealing | pqtr-a-2 §3 |
+| Shared randomness: sizes, the two attacks and their numbers | pqtr-a §3 (LANE-RAN `shared_randomness.py`, seed 1) |
+| What KKPP and BBS cover | pqtr-a §3 "Papers read" (READ-LANE); the remark on reproducibility of LWE is the lane's inference |
+| Summed release: field, Berlekamp–Welch, exact enumeration in GF(5) | pqtr-a-2 §4 |
+| Copy attack, three variants, the repair, 7 mutations | pqtr-a-2 "Correction" (LANE-RAN at `800a455`, repair in `b47171a`) |
+| XOR-pad malleation: mechanism, test at n = 4, t = 2 | report-isa-consA3 §1.5 (LANE-RAN on a copy of the code at `49ca2a2`); pad still XOR at HEAD (READ-ME) |
+| Theory for the additive pad exists, unbuilt | `CR/isabelle/Route_M.thy` (UNBUILT) |
+
+### §4 Ticketed lanes
+
+| Claim | Evidence |
+|---|---|
+| 2^b keys per member per ticketed tag, covers, puncture whole lane, two trees | pqtr-tickets §0.1–0.7; README "Tickets" |
+| Cover exactness: 65,535 subsets of 16; 45 sets in 64 against a real master | pqtr-tickets §2 (LANE-RAN) |
+| Full-corruption test and the t / t − 1 copies | pqtr-tickets §5 (LANE-RAN) |
+| Table 1 (release sizes), 430×, 0.7 kB per hole, 18 ms / 4 ms | pqtr-tickets §4 (LANE-RAN); means rounded to integers in the table |
+| 144–212 ms per ticketed tag; 4.85 MB table; 1,655 B per key; +5 B ciphertext | pqtr-tickets §4 (4.85 MB is INFERRED there) |
+| Reservation order, the wrong first ordering, double assignment | pqtr-tickets R2.2 (LANE-RAN) |
+| WOTS+C parameters, 608 B, 686 B cell, 5,339 B before | pqtr-tickets R2.3; README |
+| Security estimate 2^192 / 2^182 | pqtr-tickets R2.3 (INFERRED there) |
+| 4 ms per cell, 4 s per 1,024 cells; w = 16 figures | pqtr-tickets R2.3 (measured on a loaded machine; w = 16 INFERRED there) |
+| Rows: 165.5 → 118.8 kB, 131 kB column, 1,142 B fraud proof, trust cost | pqtr-tickets P1, P2 (LANE-RAN) |
+| Mint interface, pad stub, exact test over 24 assignments, cascade | pqtr-tickets P3, P4 (LANE-RAN); "one honest mixer suffices" is INFERRED there |
+| A fair PQ shuffle is separate research | `PQTR/research/pq-shuffle/REPORT.md` exists (head READ-ME); the paper claims nothing from it |
+| Evidence for tickets; two covers are not evidence | pqtr-tickets §0.5, R2.1 |
+| Proposition 2 and its exclusions | pqtr-tickets-proof §0, §4, §5 (ARGUED; nothing checked). Parts of it are in `Tickets.thy` (UNBUILT); the adaptive sum is not formalized |
+
+### §5 Encrypted mempool
+
+| Claim | Evidence |
+|---|---|
+| The post's flow, the quoted caveat, N of 128 or 256 | the saved post text (READ-ME) |
+| Mapping, the three points, the two extra properties | ef-mempool-a §0, §1 (LANE-RAN prototype) |
+| Table 2 | ef-mempool-a §3.1, §3.2, §7.5 |
+| 84 s per period, 2.5 GB, 10 ms, 1.1 GB at 10^6 | ef-mempool-a §3.2 (INFERRED there) |
+| Twin blocks: the leak, the attack, 1/4096 | ef-mempool-a §2.1 (test `two_blocks_in_one_slot_share_their_keys`; slashing constant READ-LANE from consensus-specs) |
+| The impossibility argument as first made | ef-mempool-a §2.2 |
+| It is wrong; hashed slot keys; the probabilities; RS unnecessary; what the proposal's script tests | AUDIT §1.2, §1.3, §1.6, §4 (the audit lane ran `audit_checks.py`; nothing is built) |
+| Refusal rule, per-ticket keys, pads | ef-mempool-a §2.3–2.5 (LANE-RAN) |
+| Private delivery: construction, six checks, 17 cases, 5 ms | ef-mempool-a §7.1, §7.2 |
+| Table 3 and the 34× | ef-mempool-a §7.7 (LANE-RAN `examples/private.rs`) |
+| Holdings rule, the split tolerance, hold = 107 | ef-mempool-a §7.4 (run at N = 7; the N = 128 figures INFERRED there) |
+| A released key names nobody; why | ef-mempool-a §7.6 (ARGUED there) |
+| IND-CCA needed | ef-mempool-a §7.2 (INFERRED there) |
+| Per slot 1.43 vs 9.31 MB, 0.85 MB signatures, 17 MB deliveries | ef-mempool-a §7.7 (ARITH, `scripts/costs.py`) |
+| Paths on failure; bad sender shown by t proved keys | ef-mempool-a §7.5 |
+| 34 tests, 54 mutations | ef-mempool-a §7.9 |
+| Table 4: S and RPW columns | silent-tibe §0; srpw measurements (rank 5, ramp: 2,448 / 10,128 B; pair 7,680 B; release 480 B); "about 1 MB" = 128 × 7,680 (ARITH); "a leaked share convicts" is ef-mempool-a's inference |
+| Table 4: C1 column | ef-mempool-a §3.3 quoting `docs/reports/pqtr-c1-v2.md` (I did not read that report) |
+| Below C1's ciphertext up to N ≈ 2,300 | ef-mempool-a §7.8 (ARITH) |
+| Gasper has no decision short of finality; 64–95 slots | ef-mempool-a §4.5; 3SF abstract (READ-ME) |
+| Fast confirmation quote and its assumptions | ef-mempool-a §4.5 (READ-LANE from `fast-confirmation.md`) |
+| Evidence only as final as the release; test | ef-mempool-a §4.4 (`the_evidence_is_only_as_final_as_the_confirmation`) |
+| 3SF: keys in the fourth or fifth block | ef-mempool-a §4.5 (INFERRED there) |
+
+### §6 Proofs
+
+| Claim | Evidence |
+|---|---|
+| 13 theories, 4,076 lines, clean build | build log and `wc -l` on the built copy (READ-ME) |
+| Model follows `Access::open`; earlier adaptive model with 9 `sorry` set aside | report-isa-consA "Files" |
+| Table 5 rows | theorem names as in §1 above (BUILT) |
+| Theorem 3 | `rom_secrecy` (BUILT, statement READ-ME); 2^256 is the report's reading of `CARD('m ⇒ 'f)` |
+| Theorem 4 | `puncture_forward_secure` (BUILT, READ-ME) |
+| Theorem 5 | `evidence_sound`, `framing_bound` (BUILT, READ-ME) |
+| Failure term unbounded; 2^−164 is an average | report-isa-consA §3 |
+| The seed-hash gap and its repair | pqtr-tickets-proof §4.3 (ARGUED); `labelled_cpa` in `Tickets.thy` (UNBUILT); "ek depends on d alone, z only in dk" is from FIPS 203 by MEMORY (the sketch says so too) |
+| Pass 3 in flight | report-isa-consA3 (its Build section says pending); build machine logs (READ-ME) |
+| Not audited | I found no audit of `Consensus_Release_A`; the audits in `CR/lanes/L4-crypthol-games/audit/` are of other sessions (not read for this paper) |
+
+### §7 Evaluation
+
+| Claim | Evidence |
+|---|---|
+| Table 6 | BENCH "Per message" |
+| Summed release sizes and times | pqtr-a-2 §4 (times precede the repair) |
+| Ticket timings, row derivation 3 s, mint 0.9 s | pqtr-tickets §4, P2, P3 |
+| Table 7 | pqtr-a §5 (26 tests, 9 mutations); pqtr-a-2 Summary (39, 13) and Correction (7); pqtr-tickets R2.4 (31 + 15 + 9 + 11 + 2 = 68; 48 of 48); P5 (36 + 15 + 11 + 9 + 3 + 1 + 2 = 77; 27 of 27); ef-mempool-a §7.9 |
+| Survivors and false survivors | pqtr-a-2 §6 (N13); pqtr-tickets §3; ef-mempool-a §5.3, §7.9 |
+| Independent Python vectors | pqtr-a §1; pqtr-tickets §1 |
+
+### §8 Related work: reading status
+
+| Entry | Status |
+|---|---|
+| Herold, ethresear.ch 26040 | READ-ME (saved text). Author initial and date from ef-mempool-a; URL form is a guess at the forum's short link |
+| Garg et al. 2024/263 | title page and HSW25's description READ-ME; paper not read |
+| Hall-Andersen–Simkin–Wagner 2025/1384 | abstract and introduction READ-ME; "partial decryption per ciphertext" READ-LANE (silent-tibe §1, via L17) |
+| Champion–Wu–Yamada 2026/1716 | first lines of the abstract READ-ME; "no concrete parameters" READ-LANE |
+| Lapiha–Prest 2025/1958; Boudgoust et al. 2026/021 | title pages READ-ME; content READ-LANE (silent-tibe §1) |
+| KKPP 2020/1107; BBS03 | READ-LANE (pqtr-a §3); BBS title and venue MEMORY |
+| mmCipher 2025/1000 | title page READ-ME; content READ-LANE |
+| GGM86; BW13; KPTZ13; BGI14; FKPR14 | MEMORY for content and venues; title pages of the four ePrints READ-ME |
+| SPHINCS+C 2022/778 | READ-LANE (pqtr-tickets R2.3) |
+| 3SF 2411.00558 | abstract READ-ME; introduction READ-LANE |
+| consensus-specs | READ-LANE (ef-mempool-a, fetched 21 Dec) |
+| Ferveo, TrX, FairyRing, tlock, drand docs, CryptHOL, EasyCrypt ML-KEM | carried from paper 1's bibliography |
+
+## 3. Pending before Zenodo
+
+**Would change a claim.**
+1. **Pass-3 Isabelle build.** `Route_M.thy` and `Tickets.thy` need a clean build and a place in `ROOT`. Until
+   then §3.8, §4.8, §6.4 and §6.5 say "unbuilt". When built: state `route_m_secure` and `ticket_static_secrecy`,
+   `branch_secrecy`, `labelled_cpa` as theorems and update the abstract.
+2. **Summed release is broken in the code.** Either change the pad in `linear.rs` to field addition (and re-run
+   its tests, mutations and timings) or cut the mode from the paper's contributions. The abstract carries the
+   defect as a limit today.
+3. **Seed hashes in the secrecy game.** Put the labelled KEM into the built session, add the random-oracle
+   leaf-hiding lemma, and restate Theorem 3 for what the code publishes. Verify against FIPS 203 that the
+   encapsulation key depends on d alone.
+4. **Agreement's failure term.** State or cite a bound for decapsulation failure under adversarially generated
+   keys, or keep the sentence that says it is open.
+5. **Hashed slot keys** are arithmetic from an audit script. Build them in `pqtr-sched` (an index function over
+   the schedule) or keep the "not built" wording. The original proposal (`research/ef-lateral-carbon/REPORT.md`)
+   is untracked; I read only its audit.
+
+**Measurements.**
+6. Re-run on a quiet machine: ticket timings, one-time-key verification (and w = 16), private delivery (Table 3
+   times are single noisy runs), n = 2,000 decryption, summed release after its repair.
+7. Private delivery on a network: N point-to-point messages inside half a slot. Not started.
+8. The holding rule was run at N = 7 only.
+
+**Sources to read or confirm.**
+9. Herold's given name, the post's date, the URL, and the quoted sentence with its dash.
+10. HSW25 in full, to confirm how its members' partial decryptions work before the sentence in §8 stands.
+11. The five constrained-PRF citations and BBS03 are from memory. LUCID, FOCIL (EIP-7805), EIP-7732 and the fast
+    confirmation paper (arXiv 2405.00549) were not read by anyone; the paper says so for the proposals.
+12. `docs/reports/pqtr-c1-v2.md` and the full `silent-tibe` and `srpw` reports, before Table 4 is final. S and C1
+    are internal constructions: decide whether they are cited as archive reports or get their own write-up.
+13. Ethereum constants (1/4096, the 25% and 75% deadlines) come from one lane's reading of `consensus-specs` on
+    21 Dec. Pin a commit hash.
+
+**Archive and text.**
+14. Assemble the companion archive at pinned commits (pqtr and the Isabelle tree; the working-tree `Instances.thy`
+    imports the unbuilt `Route_M`). Scrub machine names and local paths from the reports that go in.
+15. Rebuild `Consensus_Release_A` at the archived commit and keep the log. Get the session audited: it has had no
+    audit at all.
+16. Title, and the AI-assistance wording (copied from paper 1's house style).
+17. No figures yet. A picture of the schedule tree with a cover, and one of the three-block flow with the
+    delivery and holding messages, would carry §4.2 and §5.4.
+18. Length: 16 pages against paper 1's 14. Candidates to cut: §3.7 detail, §4.6, the second half of §5.3.
+19. The final citation of the companion paper (title and version).
