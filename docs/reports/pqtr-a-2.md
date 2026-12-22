@@ -10,6 +10,74 @@ This builds the L13 generalizations report's §0 "build first" list, items
 6, 3, 2 and 4 (route M), on construction A, plus two corrections the
 coordinator raised during the work.
 
+## Correction, 2026-12-22 (third): sealed ticket keys committed a hash of their seeds
+
+Added by the lane that closes what the code-against-proofs lane left
+(commits `48e58b3`, `12435bf`, `25f2e2d`).
+
+**What was wrong.** A ticket key of a `Sealed` lane (`a63548f`) decapsulates
+what the ticket's holder sends its member, while the lane is open. The
+tag's leaf committed, like every ticketed leaf, the root of a tree over
+H(`pqtr/v2/ticket-seed-leaf` ‖ j ‖ Seed_j). An ML-KEM seed is d ‖ z; the
+encapsulation key is a function of d, and z is the value that
+decapsulation hashes with a malformed ciphertext (FIPS 203, Algorithms 16
+and 18). The statement that a published seed hash costs nothing
+(`leaf_secrecy`: the hash is a random oracle, z is never used) is about a
+key nobody decapsulates with before its seed is public. A sealed key has a
+decapsulation oracle from the start, so a function of z stood in public
+beside it and no statement covered the pair. Nothing was broken by a test:
+this is a gap between the code and what is proved, the one `1b21b90`
+closed for Aggregate leaves. The same shape was in `research/ef-mempool-a`,
+whose `shares` and `private` bindings decapsulated with ticket keys of
+released lanes, taking the seed out of a ticket release kept private.
+
+**The fix.** No seed of a sealed lane is ever released, so its seed
+leaves committed to nothing that anyone opens: `SealedOpening` convicts by
+regenerating the key, not by a seed leaf.
+- A sealed tag's table builds no seed tree. The seed-hash field of its
+  leaf is `sealed_seeds()` = H(`pqtr/v2/sealed-no-seed`), one value for
+  every member, tag and ticket space; the key-hash field binds the space
+  as before. The leaf is then a function of the public keys alone [RAN:
+  `a_sealed_leaf_commits_no_seed`, which rebuilds it from them, and
+  `sealed_lane_is_never_released`, which opens it with a column made of
+  the key hashes and the fixed value].
+- `PublishedTicketKey::verify` (a sender's check, and with it
+  `Access::ticket_threshold`) and `TicketColumn::verify` (a registry
+  deriving rows) refuse a sealed tag's keys under a leaf with anything
+  else in that field: `Error::SeedCommitted` [RAN, same unit test, with a
+  table that commits a released tag's seed tree under a sealed tag].
+  `DuplicateSlot` and `RowFraud` still judge a leaf by its path alone.
+- `Master::sealed_seed` keeps its signature and errors. With no seed hash
+  to compare, it recognizes a master that is not the schedule's by
+  generating the key pair and comparing the public key with the
+  committed one: one ML-KEM key generation more per call.
+- Wire formats are unchanged; the seed field of a sealed ticket's
+  published key holds the fixed value. Commitment roots of schedules with
+  sealed tags change.
+- `ef-mempool-a`: `Member::sealed` commits sealed lanes for `shares` and
+  `private`; `Member::new` keeps released lanes for `slot` and answers no
+  pad (its REPORT.md §8).
+
+**What no kind allows.** A key that decapsulates others' ciphertexts and
+whose seed is released later. The crate has none: `Master::release` and
+`ticket_release` are for publication, `sealed_seed` and the Aggregate key
+are for private use, and the two sets of tags are disjoint by kind. A
+caller can still build a release and keep it (that is what `ef-mempool-a`
+did); the doc of `ticket_release` now says why not. Recipient keys
+(`decrypt_as`) and mixer keys come from fresh random seeds and no hash of
+them is published anywhere.
+
+[RAN, 24-thread build host at load 90, `cargo test --release -p pqtr-sched
+--lib --test tickets --test anon --test rows --test extensions --test
+protocol --test erasure`: 48, 17, 1, 3, 12, 11 and 3 passed, none failed
+(48 and 17 were 47 and 17 before: one unit test added, two integration
+tests extended). `research/ef-mempool-a`, `cargo test --release`: 12, 12,
+11, 3 and 2 passed. `research/function-release-rs`: `cargo check --release
+--all-targets` clean and `keys_are_erased_at_the_decision` passes, on its
+working tree of 05:40.] The mutations for these rules are the `sealed-*`
+entries of `research/mutate_tickets.py`; the run is recorded with the
+commit of that list.
+
 ## Correction, 2026-12-22 (second): route M let members sum different batches, and a puncture left its values in freed memory
 
 Added by the lane that set the code against its proofs (commits `1b21b90`,
