@@ -6,12 +6,14 @@ use crate::field::{Fp, add, fp_dot, fp_sub, mul};
 use crate::kem::key_valid;
 use crate::params::{KN, Q_BITS, Seat};
 use crate::pool::PoolPublic;
-use crate::ring::{PolyVec, all_reduced, flat, pack_bits, pack_fq, packed_len, vec_from_flat};
+use crate::ring::{
+    PolyVec, all_reduced, flat, pack_bits, pack_fq, packed_len, unpack_bits, vec_from_flat,
+};
 use crate::shamir::fp_poly_eval;
 use crate::sig::{SIG_LEN, SigningKey};
 use crate::validator::ShareBook;
 use pqtr_core::merkle::Path;
-use pqtr_core::{Hash, keccak};
+use pqtr_core::{Hash, keccak, take};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,7 +85,63 @@ impl SignedRelease {
     }
 }
 
+/// A key share with no signature of its own: it rides inside a signed vote.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoteShare {
+    pub pool: Hash,
+    pub slot: u32,
+    pub share: Vec<u32>,
+    pub path: Path,
+}
+
+pub fn encode_vote_shares(shares: &[VoteShare]) -> Vec<u8> {
+    let mut out = vec![shares.len() as u8];
+    for s in shares {
+        out.extend(s.pool);
+        out.extend(s.slot.to_le_bytes());
+        pack_bits(s.share.iter().copied(), Q_BITS, &mut out);
+        out.extend(s.path.index.to_le_bytes());
+        out.push(s.path.siblings.len() as u8);
+        s.path.siblings.iter().for_each(|h| out.extend(h));
+    }
+    out
+}
+
+pub fn decode_vote_shares(mut input: &[u8]) -> Option<Vec<VoteShare>> {
+    let [count] = take(&mut input)?;
+    let mut out = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        let pool = take(&mut input)?;
+        let slot = u32::from_le_bytes(take(&mut input)?);
+        let share = unpack_bits(&mut input, Q_BITS, KN)?;
+        let index = u32::from_le_bytes(take(&mut input)?);
+        let [depth] = take(&mut input)?;
+        let siblings = (0..depth)
+            .map(|_| take(&mut input))
+            .collect::<Option<_>>()?;
+        out.push(VoteShare {
+            pool,
+            slot,
+            share,
+            path: Path { index, siblings },
+        });
+    }
+    input.is_empty().then_some(out)
+}
+
 impl ShareBook {
+    /// A copy of the share of `slot` for a vote. The book keeps the share:
+    /// the vote may not decide, and the slow path needs it then.
+    pub fn vote_share(&self, slot: usize) -> Option<VoteShare> {
+        let share = self.shares.get(&slot)?;
+        Some(VoteShare {
+            pool: self.setup.id,
+            slot: slot as u32,
+            share: share.s.clone(),
+            path: share.path.clone(),
+        })
+    }
+
     /// Sign and hand out the share of `slot`, removing it from the book.
     pub fn release(
         &mut self,
@@ -129,16 +187,37 @@ pub fn verify_release(pp: &PoolPublic, r: &SignedRelease) -> Result<(), ReleaseE
     if !setup.roster[rel.seat as usize].verify(&rel.digest(), &r.sig) {
         return Err(ReleaseError::Signature);
     }
+    verify_share(pp, b, rel.seat, &rel.share, &rel.path)
+}
+
+/// The share is the one the seat committed to at generation and lies on the
+/// key's sharing. Whoever vouches for it (a release signature, a signed
+/// vote) is the caller's to check.
+pub fn verify_share(
+    pp: &PoolPublic,
+    slot: usize,
+    seat: Seat,
+    share: &[u32],
+    path: &Path,
+) -> Result<(), ReleaseError> {
+    let setup = &pp.setup;
+    if slot >= setup.slots.len()
+        || seat as usize >= setup.n
+        || share.len() != KN
+        || !all_reduced(share)
+    {
+        return Err(ReleaseError::Shape);
+    }
     let root = pp
         .share_roots
-        .get(&rel.seat)
+        .get(&seat)
         .ok_or(ReleaseError::NoCommitment)?;
     // The mask share is not sent: it is whatever makes the fingerprint hold,
     // and the commitment fixed it before the fingerprint challenge existed.
-    let psi: Fp = fp_poly_eval(&pp.psi[b], setup.domain.points[rel.seat as usize]);
-    let mu = fp_sub(&psi, &fp_dot(&pp.rho2[b], &rel.share));
-    let leaf = share_leaf(setup, b, rel.seat, &rel.share, &mu);
-    if rel.path.index != rel.slot || !rel.path.verify(root, setup.slots.len() as u32, leaf) {
+    let psi: Fp = fp_poly_eval(&pp.psi[slot], setup.domain.points[seat as usize]);
+    let mu = fp_sub(&psi, &fp_dot(&pp.rho2[slot], share));
+    let leaf = share_leaf(setup, slot, seat, share, &mu);
+    if path.index != slot as u32 || !path.verify(root, setup.slots.len() as u32, leaf) {
         return Err(ReleaseError::Share);
     }
     Ok(())
@@ -152,16 +231,26 @@ pub fn combine(
     slot: usize,
     releases: &[SignedRelease],
 ) -> Result<PolyVec, CombineError> {
-    let setup = &pp.setup;
-    let mut valid: BTreeMap<Seat, &Release> = BTreeMap::new();
+    let mut valid: BTreeMap<Seat, &[u32]> = BTreeMap::new();
     for r in releases {
         if r.rel.slot as usize == slot
             && !valid.contains_key(&r.rel.seat)
             && verify_release(pp, r).is_ok()
         {
-            valid.insert(r.rel.seat, &r.rel);
+            valid.insert(r.rel.seat, &r.rel.share);
         }
     }
+    interpolate(pp, slot, &valid)
+}
+
+/// Reconstruct the slot key from shares that each passed [verify_share],
+/// however they arrived: in releases, in votes, or both.
+pub fn interpolate(
+    pp: &PoolPublic,
+    slot: usize,
+    valid: &BTreeMap<Seat, &[u32]>,
+) -> Result<PolyVec, CombineError> {
+    let setup = &pp.setup;
     let need = setup.d + 1;
     if valid.len() < need {
         return Err(CombineError::TooFew {
@@ -173,7 +262,7 @@ pub fn combine(
     let lambda = setup.domain.lagrange_at_zero(&seats);
     let mut s = vec![0u32; KN];
     for (seat, l) in seats.iter().zip(&lambda) {
-        for (acc, x) in s.iter_mut().zip(&valid[seat].share) {
+        for (acc, x) in s.iter_mut().zip(valid[seat]) {
             *acc = add(*acc, mul(*l, *x));
         }
     }

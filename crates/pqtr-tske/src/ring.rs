@@ -183,6 +183,29 @@ pub fn pack_bits(vals: impl IntoIterator<Item = u32>, bits: u32, out: &mut Vec<u
     }
 }
 
+/// Read `count` values of `bits` bits each, as [pack_bits] wrote them, and
+/// advance past them. None if the input is too short.
+pub fn unpack_bits(input: &mut &[u8], bits: u32, count: usize) -> Option<Vec<u32>> {
+    let (packed, rest) = input.split_at_checked(packed_len(count, bits))?;
+    *input = rest;
+    let (mut acc, mut have) = (0u64, 0u32);
+    let mut bytes = packed.iter();
+    Some(
+        (0..count)
+            .map(|_| {
+                while have < bits {
+                    acc |= (*bytes.next().expect("length checked") as u64) << have;
+                    have += 8;
+                }
+                let v = (acc & ((1u64 << bits) - 1)) as u32;
+                acc >>= bits;
+                have -= bits;
+                v
+            })
+            .collect(),
+    )
+}
+
 pub fn pack_fq(vals: &[u32], out: &mut Vec<u8>) {
     pack_bits(vals.iter().copied(), Q_BITS, out);
 }

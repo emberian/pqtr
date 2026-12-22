@@ -1,0 +1,656 @@
+//! A second key layer that lets a slot-key share ride on the locked vote.
+//!
+//! A sender names a slot as (height, outcome). A share of that key may not
+//! ride bare on a precommit: an honest validator can precommit different
+//! values in different rounds of one height, and the precommits for a value
+//! that loses, taken over all rounds, can come from every honest validator.
+//! Within one round they cannot: honest non-nil precommits of a round are all
+//! for the one value that had 2f+1 prevotes, and f+1 of them fix the decision.
+//!
+//! So the share is sealed once more, under a key that belongs to the round.
+//! Each validator commits ahead of time to one seed per (height, round) and
+//! puts that seed, opened against its commitment, in its non-nil precommit of
+//! that round. A validator's sealing key for the round is shared at threshold
+//! 2f+1 with seat m's share derived from seat m's seed, so the key appears
+//! exactly when 2f+1 seats have released the seed of this round. Nothing here
+//! depends on the value voted for: the binding to the value comes from the
+//! vote rule, the binding to the round from the seed.
+//!
+//! Only hashes are used. The price is paid at setup: each validator hands
+//! every other one, privately, the pad its seed will yield for that dealer in
+//! every enumerated round. A dealer cannot check a pad it was handed, so its
+//! layer carries a short tag per seat and an opener drops the shares whose
+//! tags fail.
+use crate::field::{Xof, add, inv, mul, sub};
+use crate::params::{Q_BITS, Seat};
+use crate::ring::{pack_bits, packed_len};
+use crate::shamir::Domain;
+use pqtr_core::merkle::{Path, Tree};
+use pqtr_core::{Hash, body, keccak};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use zeroize::Zeroize;
+
+/// Field elements per sealing key and per share of it: 13 elements of Z_q
+/// carry more than 250 bits for every q above 2^19.3.
+pub const LIMBS: usize = 13;
+pub const TAG_LEN: usize = 8;
+pub type Limbs = [u32; LIMBS];
+type Seed = [u8; 32];
+
+/// Public description of one epoch of round keys.
+pub struct RoundSetup {
+    pub chain_id: u64,
+    pub epoch: u64,
+    pub n: usize,
+    pub f: usize,
+    pub first_height: u64,
+    pub heights: u32,
+    /// Rounds of each height that have a round key. A later round has none
+    /// and its votes carry no layer.
+    pub rounds: u32,
+    pub id: Hash,
+    domain: Domain,
+    /// Row 0: the Lagrange basis of the first 2f+1 seats at zero. Row k > 0:
+    /// the same basis at the point of seat 2f+k.
+    basis: Vec<u32>,
+    #[cfg(test)]
+    per_height: bool,
+}
+
+/// Seeds that reconstruct a sealing key: the commit quorum of 3f+1 seats.
+/// With at most f corrupt seats, a key appears only if f+1 honest
+/// validators sent the locked vote of its round.
+fn threshold_of(f: usize) -> usize {
+    2 * f + 1
+}
+
+/// Inverses of nonzero elements with one field inversion.
+fn batch_inv(xs: &[u32]) -> Vec<u32> {
+    let mut prefix = Vec::with_capacity(xs.len());
+    let mut acc = 1;
+    for &x in xs {
+        prefix.push(acc);
+        acc = mul(acc, x);
+    }
+    let mut tail = inv(acc);
+    let mut out = vec![0; xs.len()];
+    for i in (0..xs.len()).rev() {
+        out[i] = mul(tail, prefix[i]);
+        tail = mul(tail, xs[i]);
+    }
+    out
+}
+
+impl RoundSetup {
+    pub fn new(
+        chain_id: u64,
+        epoch: u64,
+        n: usize,
+        first_height: u64,
+        heights: u32,
+        rounds: u32,
+    ) -> Option<Self> {
+        if !(4..=1 << 14).contains(&n) || heights == 0 || rounds == 0 {
+            return None;
+        }
+        heights.checked_mul(rounds)?;
+        let f = (n - 1) / 3;
+        let t = threshold_of(f);
+        let domain = Domain::new(n);
+        let xs = &domain.points[..t];
+        let weights = batch_inv(
+            &(0..t)
+                .map(|j| {
+                    (0..t)
+                        .filter(|&k| k != j)
+                        .fold(1, |acc, k| mul(acc, sub(xs[j], xs[k])))
+                })
+                .collect::<Vec<_>>(),
+        );
+        let mut basis = Vec::with_capacity((n - t + 1) * t);
+        for x in std::iter::once(0).chain(domain.points[t..].iter().copied()) {
+            let diffs: Vec<u32> = xs.iter().map(|&xj| sub(x, xj)).collect();
+            let all = diffs.iter().fold(1, |acc, &d| mul(acc, d));
+            let inverse = batch_inv(&diffs);
+            basis.extend((0..t).map(|j| mul(mul(all, weights[j]), inverse[j])));
+        }
+        let mut enc = vec![];
+        enc.extend(chain_id.to_le_bytes());
+        enc.extend(epoch.to_le_bytes());
+        enc.extend((n as u32).to_le_bytes());
+        enc.extend(first_height.to_le_bytes());
+        enc.extend(heights.to_le_bytes());
+        enc.extend(rounds.to_le_bytes());
+        Some(Self {
+            chain_id,
+            epoch,
+            n,
+            f,
+            first_height,
+            heights,
+            rounds,
+            id: keccak(&[b"pqtr/tske/v1/round-setup", &enc]),
+            domain,
+            basis,
+            #[cfg(test)]
+            per_height: false,
+        })
+    }
+
+    /// The broken variant the round binding exists to exclude: one seed per
+    /// height, released with the precommit of any round.
+    #[cfg(test)]
+    pub(crate) fn round_free(mut self) -> Self {
+        self.per_height = true;
+        self
+    }
+
+    /// Seeds that reconstruct a sealing key.
+    pub fn threshold(&self) -> usize {
+        threshold_of(self.f)
+    }
+
+    pub fn count(&self) -> u32 {
+        self.heights * self.rounds
+    }
+
+    /// Position of (height, round) in every validator's seed commitment.
+    pub fn index(&self, height: u64, round: u32) -> Option<u32> {
+        let h = height.checked_sub(self.first_height)?;
+        #[cfg(test)]
+        let round = if self.per_height { 0 } else { round };
+        (h < self.heights as u64 && round < self.rounds).then(|| h as u32 * self.rounds + round)
+    }
+
+    fn leaf(&self, seat: Seat, index: u32, seed: &Seed) -> Hash {
+        keccak(&[
+            b"pqtr/tske/v1/round-seed",
+            &self.id,
+            &seat.to_le_bytes(),
+            &index.to_le_bytes(),
+            seed,
+        ])
+    }
+
+    /// The share of `dealer`'s sealing key that `holder`'s seed stands for,
+    /// before the dealer's correction.
+    pub(crate) fn pad(&self, seed: &Seed, holder: Seat, dealer: Seat, index: u32) -> Limbs {
+        let mut x = Xof::new(&[
+            b"pqtr/tske/v1/round-pad",
+            &self.id,
+            seed,
+            &holder.to_le_bytes(),
+            &dealer.to_le_bytes(),
+            &index.to_le_bytes(),
+        ]);
+        std::array::from_fn(|_| x.fq())
+    }
+
+    fn tag(
+        &self,
+        salt: &Hash,
+        index: u32,
+        dealer: Seat,
+        holder: Seat,
+        share: &Limbs,
+    ) -> [u8; TAG_LEN] {
+        let mut packed = Vec::with_capacity(packed_len(LIMBS, Q_BITS));
+        pack_bits(share.iter().copied(), Q_BITS, &mut packed);
+        let h = keccak(&[
+            b"pqtr/tske/v1/round-tag",
+            salt,
+            &self.id,
+            &index.to_le_bytes(),
+            &dealer.to_le_bytes(),
+            &holder.to_le_bytes(),
+            &packed,
+        ]);
+        std::array::from_fn(|i| h[i])
+    }
+
+    fn sealing_key(&self, index: u32, dealer: Seat, secret: &Limbs) -> [u8; 32] {
+        let mut packed = Vec::with_capacity(packed_len(LIMBS, Q_BITS));
+        pack_bits(secret.iter().copied(), Q_BITS, &mut packed);
+        let key = Xof::new(&[
+            b"pqtr/tske/v1/layer-key",
+            &self.id,
+            &index.to_le_bytes(),
+            &dealer.to_le_bytes(),
+            &packed,
+        ])
+        .bytes();
+        packed.zeroize();
+        key
+    }
+}
+
+/// The tags of a layer are keyed by a value nobody but the dealer knows
+/// before the layer is sent, so a holder cannot have prepared a wrong pad
+/// that passes.
+fn tag_salt(seed: &Seed) -> Hash {
+    keccak(&[b"pqtr/tske/v1/round-tag-salt", seed])
+}
+
+/// What a vote is bound to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub chain_id: u64,
+    pub height: u64,
+    pub round: u32,
+    pub seat: Seat,
+    pub block: Hash,
+}
+
+impl Binding {
+    fn aad(&self) -> Vec<u8> {
+        let mut out = b"pqtr/tske/v1/layer".to_vec();
+        out.extend(self.chain_id.to_le_bytes());
+        out.extend(self.height.to_le_bytes());
+        out.extend(self.round.to_le_bytes());
+        out.extend(self.seat.to_le_bytes());
+        out.extend(self.block);
+        out
+    }
+}
+
+/// A seed with the path that opens the validator's commitment at its round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeedOpening {
+    pub seed: Seed,
+    pub path: Path,
+}
+
+/// What a locked vote carries: the voter's share of everyone's sealing key
+/// for the round, and the voter's own payload sealed under its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layer {
+    pub opening: SeedOpening,
+    /// For each seat after the first 2f+1: its share of the voter's sealing
+    /// key minus its pad. The first 2f+1 seats' shares are their pads.
+    pub corrections: Vec<Limbs>,
+    /// One per seat, over that seat's share.
+    pub tags: Vec<[u8; TAG_LEN]>,
+    /// The payload under the voter's sealing key (`pqtr_core::body`).
+    pub inner: Vec<u8>,
+}
+
+impl Layer {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = vec![];
+        out.extend(self.opening.seed);
+        out.extend(self.opening.path.index.to_le_bytes());
+        out.push(self.opening.path.siblings.len() as u8);
+        self.opening
+            .path
+            .siblings
+            .iter()
+            .for_each(|h| out.extend(h));
+        out.extend((self.corrections.len() as u16).to_le_bytes());
+        pack_bits(self.corrections.iter().flatten().copied(), Q_BITS, &mut out);
+        out.extend((self.tags.len() as u16).to_le_bytes());
+        self.tags.iter().for_each(|t| out.extend(t));
+        out.extend((self.inner.len() as u32).to_le_bytes());
+        out.extend(&self.inner);
+        out
+    }
+
+    pub fn digest(&self) -> Hash {
+        keccak(&[b"pqtr/tske/v1/layer-digest", &self.encode()])
+    }
+
+    /// Bytes on the wire: (seed and path, corrections, tags, sealed payload).
+    pub fn wire_len(&self) -> (usize, usize, usize, usize) {
+        (
+            32 + 5 + 32 * self.opening.path.siblings.len(),
+            2 + packed_len(self.corrections.len() * LIMBS, Q_BITS),
+            2 + TAG_LEN * self.tags.len(),
+            4 + self.inner.len(),
+        )
+    }
+}
+
+/// One validator's seeds for the epoch. A seed leaves only inside a layer.
+pub struct RoundSeeds {
+    setup: Arc<RoundSetup>,
+    pub seat: Seat,
+    seeds: Vec<Option<Seed>>,
+    /// Never released. Stands in for the pad of a holder that granted none.
+    spare: Seed,
+    tree: Tree,
+}
+
+impl Drop for RoundSeeds {
+    fn drop(&mut self) {
+        self.seeds.iter_mut().flatten().for_each(|s| s.zeroize());
+        self.spare.zeroize();
+    }
+}
+
+impl RoundSeeds {
+    /// Derive every seed from `master`, which the caller then destroys.
+    pub fn generate(setup: Arc<RoundSetup>, seat: Seat, master: &[u8; 32]) -> Self {
+        let seeds: Vec<Option<Seed>> = (0..setup.count())
+            .map(|index| {
+                Some(
+                    Xof::new(&[
+                        b"pqtr/tske/v1/round-seed-derive",
+                        master,
+                        &setup.id,
+                        &seat.to_le_bytes(),
+                        &index.to_le_bytes(),
+                    ])
+                    .bytes(),
+                )
+            })
+            .collect();
+        let leaves = seeds
+            .iter()
+            .zip(0u32..)
+            .map(|(s, index)| setup.leaf(seat, index, s.as_ref().expect("fresh")))
+            .collect();
+        let tree = Tree::new(leaves).expect("at least one round");
+        let spare = Xof::new(&[b"pqtr/tske/v1/round-spare", master, &setup.id]).bytes();
+        Self {
+            setup,
+            seat,
+            seeds,
+            spare,
+            tree,
+        }
+    }
+
+    /// The commitment the registry publishes for this validator.
+    pub fn root(&self) -> Hash {
+        self.tree.root()
+    }
+
+    /// The pads this validator's seeds yield for `dealer`, one per enumerated
+    /// round. Sent to that dealer alone, over a private authenticated channel.
+    pub fn grant(&self, dealer: Seat) -> Vec<Limbs> {
+        self.seeds
+            .iter()
+            .zip(0u32..)
+            .map(|(s, index)| {
+                s.as_ref()
+                    .map_or([0; LIMBS], |s| self.setup.pad(s, self.seat, dealer, index))
+            })
+            .collect()
+    }
+
+    /// The seed of one round with its proof. Honest code reaches this only
+    /// through [RoundBook::layer].
+    pub(crate) fn open(&self, index: u32) -> Option<SeedOpening> {
+        Some(SeedOpening {
+            seed: (*self.seeds.get(index as usize)?)?,
+            path: self.tree.path(index)?,
+        })
+    }
+
+    /// Destroy the seeds of a height that needs them no more.
+    pub fn erase_height(&mut self, height: u64) {
+        for round in 0..self.setup.rounds {
+            if let Some(index) = self.setup.index(height, round)
+                && let Some(mut s) = self.seeds[index as usize].take()
+            {
+                s.zeroize();
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerError {
+    /// The round has no round key.
+    NoRoundKey,
+    /// The voter's own seed does not open its commitment.
+    Seed,
+    Shape,
+    /// Fewer than 2f+1 of the seeds at hand give a share whose tag verifies.
+    TooFew {
+        valid: usize,
+        need: usize,
+    },
+    /// 2f+1 tagged shares interpolate to a key the payload was not sealed
+    /// under: the voter's sharing is inconsistent.
+    Key,
+    Payload,
+}
+
+/// The commitments of every validator: what anyone needs to check and open
+/// layers.
+pub struct RoundKeys {
+    pub setup: Arc<RoundSetup>,
+    pub roots: BTreeMap<Seat, Hash>,
+}
+
+/// Lagrange coefficients at zero by seat set. Openers of one round mostly
+/// use one set.
+pub type LagrangeCache = BTreeMap<Vec<Seat>, Vec<u32>>;
+
+/// A layer's payload, and the sealing key as proof of what it held.
+pub struct Opened {
+    pub payload: Vec<u8>,
+    pub key: [u8; 32],
+}
+
+impl RoundKeys {
+    /// Whether the opening is the seat's committed seed for (height, round).
+    pub fn seed_ok(&self, seat: Seat, height: u64, round: u32, o: &SeedOpening) -> bool {
+        let (Some(index), Some(root)) = (self.setup.index(height, round), self.roots.get(&seat))
+        else {
+            return false;
+        };
+        o.path.index == index
+            && o.path.verify(
+                root,
+                self.setup.count(),
+                self.setup.leaf(seat, index, &o.seed),
+            )
+    }
+
+    /// The seeds of (height, round) that these layers release, by seat.
+    pub fn seeds<'a>(
+        &self,
+        height: u64,
+        round: u32,
+        layers: impl IntoIterator<Item = (Seat, &'a Layer)>,
+    ) -> BTreeMap<Seat, [u8; 32]> {
+        layers
+            .into_iter()
+            .filter(|(seat, l)| self.seed_ok(*seat, height, round, &l.opening))
+            .map(|(seat, l)| (seat, l.opening.seed))
+            .collect()
+    }
+
+    /// Open the layer of the vote `bind` with the round's seeds at hand. The
+    /// result does not depend on which 2f+1 valid seeds are used, unless the
+    /// voter shared its key inconsistently.
+    pub fn open(
+        &self,
+        bind: &Binding,
+        layer: &Layer,
+        seeds: &BTreeMap<Seat, [u8; 32]>,
+        cache: &mut LagrangeCache,
+    ) -> Result<Opened, LayerError> {
+        let index = self
+            .setup
+            .index(bind.height, bind.round)
+            .ok_or(LayerError::NoRoundKey)?;
+        let pads = seeds
+            .iter()
+            .map(|(&m, seed)| (m, self.setup.pad(seed, m, bind.seat, index)));
+        self.open_with_pads(bind, layer, pads, cache)
+    }
+
+    /// As [Self::open], from candidate pads by holder. A seat counts once,
+    /// with the first candidate whose share carries the voter's tag.
+    pub(crate) fn open_with_pads(
+        &self,
+        bind: &Binding,
+        layer: &Layer,
+        pads: impl IntoIterator<Item = (Seat, Limbs)>,
+        cache: &mut LagrangeCache,
+    ) -> Result<Opened, LayerError> {
+        let setup = &self.setup;
+        let (n, t) = (setup.n, setup.threshold());
+        let index = setup
+            .index(bind.height, bind.round)
+            .ok_or(LayerError::NoRoundKey)?;
+        if layer.corrections.len() != n - t
+            || layer.tags.len() != n
+            || layer
+                .corrections
+                .iter()
+                .flatten()
+                .any(|&c| c >= crate::params::Q)
+        {
+            return Err(LayerError::Shape);
+        }
+        if !self.seed_ok(bind.seat, bind.height, bind.round, &layer.opening) {
+            return Err(LayerError::Seed);
+        }
+        let salt = tag_salt(&layer.opening.seed);
+        let mut valid: BTreeMap<Seat, Limbs> = BTreeMap::new();
+        for (m, mut share) in pads {
+            if m as usize >= n || valid.contains_key(&m) || valid.len() == t {
+                continue;
+            }
+            if let Some(c) = (m as usize).checked_sub(t) {
+                share = std::array::from_fn(|l| add(share[l], layer.corrections[c][l]));
+            }
+            if setup.tag(&salt, index, bind.seat, m, &share) == layer.tags[m as usize] {
+                valid.insert(m, share);
+            }
+        }
+        if valid.len() < t {
+            return Err(LayerError::TooFew {
+                valid: valid.len(),
+                need: t,
+            });
+        }
+        let lambda = cache
+            .entry(valid.keys().copied().collect())
+            .or_insert_with_key(|seats| setup.domain.lagrange_at_zero(seats));
+        let mut secret = [0u32; LIMBS];
+        for (share, &l) in valid.values().zip(lambda.iter()) {
+            for (acc, &x) in secret.iter_mut().zip(share) {
+                *acc = add(*acc, mul(l, x));
+            }
+        }
+        let key = setup.sealing_key(index, bind.seat, &secret);
+        let payload = open_inner(bind, layer, &key)?;
+        Ok(Opened { payload, key })
+    }
+}
+
+/// Open a layer's payload with its sealing key. The sealing commits to the
+/// key, so a layer has one payload whoever opens it.
+pub fn open_inner(bind: &Binding, layer: &Layer, key: &[u8; 32]) -> Result<Vec<u8>, LayerError> {
+    body::open(key, &bind.aad(), &layer.inner).map_err(|e| match e {
+        body::Error::KeyCommitment => LayerError::Key,
+        body::Error::Authentication => LayerError::Payload,
+    })
+}
+
+/// One validator's round-key state: its own seeds and the pads the others
+/// granted it.
+pub struct RoundBook {
+    pub keys: Arc<RoundKeys>,
+    pub seeds: RoundSeeds,
+    /// By holder, then by round index.
+    pads: BTreeMap<Seat, Vec<Limbs>>,
+}
+
+impl Drop for RoundBook {
+    fn drop(&mut self) {
+        self.pads
+            .values_mut()
+            .for_each(|p| p.as_flattened_mut().zeroize());
+    }
+}
+
+impl RoundBook {
+    /// The pad `holder` granted for the round at `index`, if any.
+    #[cfg(test)]
+    pub(crate) fn granted(&self, holder: Seat, index: u32) -> Option<Limbs> {
+        self.pads.get(&holder)?.get(index as usize).copied()
+    }
+
+    pub fn new(keys: Arc<RoundKeys>, seeds: RoundSeeds) -> Self {
+        let own = seeds.grant(seeds.seat);
+        let pads = BTreeMap::from([(seeds.seat, own)]);
+        Self { keys, seeds, pads }
+    }
+
+    /// Store the pads `holder` granted this validator. The first grant
+    /// counts. A grant cannot be checked against the holder's commitment; a
+    /// false one costs the holder its own share of this validator's keys.
+    pub fn receive(&mut self, holder: Seat, grant: Vec<Limbs>) {
+        let setup = &self.keys.setup;
+        if (holder as usize) < setup.n
+            && grant.len() == setup.count() as usize
+            && grant.iter().flatten().all(|&x| x < crate::params::Q)
+        {
+            self.pads.entry(holder).or_insert(grant);
+        }
+    }
+
+    /// The layer for this validator's locked vote `bind`: its seed of the
+    /// round, and `payload` sealed under a key that any 2f+1 seeds of the
+    /// round recover. None when the round has no round key or its seed is
+    /// gone. An honest validator calls this at most once per round.
+    pub fn layer(&self, bind: &Binding, payload: &[u8]) -> Option<Layer> {
+        let setup = &self.keys.setup;
+        let (n, t) = (setup.n, setup.threshold());
+        let index = setup.index(bind.height, bind.round)?;
+        let opening = self.seeds.open(index)?;
+        // A holder that granted nothing gets a pad nobody can derive, now or
+        // after this vote: its share never verifies, and the others still
+        // carry the key.
+        let pads: Vec<Limbs> = (0..n as Seat)
+            .map(|m| match self.pads.get(&m) {
+                Some(grant) => grant[index as usize],
+                None => setup.pad(&self.seeds.spare, m, bind.seat, index),
+            })
+            .collect();
+        // The sharing polynomial of degree 2f goes through the first 2f+1
+        // pads. Its value at zero is the secret; at every later seat's point
+        // it differs from that seat's pad by the correction.
+        let at = |row: usize| -> Limbs {
+            let basis = &setup.basis[row * t..(row + 1) * t];
+            let mut acc = [0u64; LIMBS];
+            for (pad, &b) in pads[..t].iter().zip(basis) {
+                for (a, &x) in acc.iter_mut().zip(pad) {
+                    *a += mul(b, x) as u64;
+                }
+            }
+            acc.map(|a| (a % crate::params::Q as u64) as u32)
+        };
+        let salt = tag_salt(&opening.seed);
+        let mut corrections = Vec::with_capacity(n - t);
+        let mut tags = Vec::with_capacity(n);
+        for (m, pad) in (0..n as Seat).zip(&pads) {
+            let share = match (m as usize).checked_sub(t) {
+                None => *pad,
+                Some(k) => {
+                    let share = at(1 + k);
+                    corrections.push(std::array::from_fn(|l| sub(share[l], pad[l])));
+                    share
+                }
+            };
+            tags.push(setup.tag(&salt, index, bind.seat, m, &share));
+        }
+        let mut secret = at(0);
+        let mut key = setup.sealing_key(index, bind.seat, &secret);
+        secret.zeroize();
+        let inner = body::seal(&key, &bind.aad(), payload).ok();
+        key.zeroize();
+        Some(Layer {
+            opening,
+            corrections,
+            tags,
+            inner: inner?,
+        })
+    }
+}

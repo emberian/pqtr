@@ -6,6 +6,7 @@ use crate::kem::*;
 use crate::params::*;
 use crate::pool::{Directory, PoolPublic};
 use crate::release::*;
+use crate::roundkey::{RoundBook, RoundKeys, RoundSeeds, RoundSetup};
 use crate::sim::*;
 use crate::tests::*;
 use crate::validator::ShareBook;
@@ -13,21 +14,64 @@ use pqtr_core::{Hash, Slot, keccak};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-struct Stage {
-    world: World,
-    pool: Arc<PoolPublic>,
-    net: Net,
+pub(crate) struct Stage {
+    pub world: World,
+    pub pool: Arc<PoolPublic>,
+    pub net: Net,
     /// The corrupt seats' key shares.
-    loot: BTreeMap<Seat, ShareBook>,
-    genesis: Hash,
+    pub loot: BTreeMap<Seat, ShareBook>,
+    pub genesis: Hash,
+    /// With round keys: the public commitments, and the corrupt seats' seeds
+    /// and pads.
+    pub round_keys: Option<Arc<RoundKeys>>,
+    pub round_loot: BTreeMap<Seat, RoundBook>,
 }
 
-const ANY: u32 = OUTCOME_ANY;
+pub(crate) const ANY: u32 = OUTCOME_ANY;
 
 /// Generate a pool for rounds 1 and 2 with outcomes 0, 1 and "any", then
 /// stand up consensus nodes for the honest seats.
-fn stage(tag: &str, corrupt: &[Seat]) -> Stage {
+pub(crate) fn stage(tag: &str, corrupt: &[Seat]) -> Stage {
+    stage_with(tag, corrupt, None)
+}
+
+/// As [stage]. With a round setup every seat also commits to round seeds and
+/// grants every other seat its pads, and the honest nodes' precommits carry
+/// layers.
+pub(crate) fn stage_with(tag: &str, corrupt: &[Seat], rounds: Option<RoundSetup>) -> Stage {
     let world = World::new(tag, 7, None, slots(1..3, &[0, 1, ANY]));
+    let (round_keys, mut round_books) = match rounds {
+        Some(setup) => {
+            let setup = Arc::new(setup);
+            let seeds: Vec<RoundSeeds> = (0..7)
+                .map(|seat: Seat| {
+                    let master =
+                        keccak(&[b"test-round-master", tag.as_bytes(), &seat.to_le_bytes()]);
+                    RoundSeeds::generate(setup.clone(), seat, &master)
+                })
+                .collect();
+            let keys = Arc::new(RoundKeys {
+                setup,
+                roots: seeds.iter().map(|s| (s.seat, s.root())).collect(),
+            });
+            let grants: Vec<Vec<_>> = seeds
+                .iter()
+                .map(|holder| (0..7).map(|dealer| holder.grant(dealer)).collect())
+                .collect();
+            let mut books: BTreeMap<Seat, RoundBook> = seeds
+                .into_iter()
+                .map(|s| (s.seat, RoundBook::new(keys.clone(), s)))
+                .collect();
+            for (holder, per_dealer) in grants.into_iter().enumerate() {
+                for (dealer, grant) in per_dealer.into_iter().enumerate() {
+                    let book = books.get_mut(&(dealer as Seat)).unwrap();
+                    book.receive(holder as Seat, grant);
+                }
+            }
+            (Some(keys), books)
+        }
+        None => (None, BTreeMap::new()),
+    };
     let out = run_dkg(
         &world.setup,
         world.honest_except(tag, &[]),
@@ -56,6 +100,7 @@ fn stage(tag: &str, corrupt: &[Seat]) -> Stage {
                 1,
             );
             node.add_pool(out.pool.clone(), book);
+            node.round_book = round_books.remove(&seat);
             nodes.push(Some(node));
         }
     }
@@ -65,11 +110,13 @@ fn stage(tag: &str, corrupt: &[Seat]) -> Stage {
         net: Net::new(chain, nodes),
         loot,
         genesis,
+        round_keys,
+        round_loot: round_books,
     }
 }
 
 impl Stage {
-    fn slot(&self, round: u64, outcome: u32) -> usize {
+    pub(crate) fn slot(&self, round: u64, outcome: u32) -> usize {
         self.pool
             .slot_index(&Slot {
                 chain_id: 9,
@@ -80,7 +127,7 @@ impl Stage {
             .unwrap()
     }
 
-    fn vote(
+    pub(crate) fn vote(
         &mut self,
         seat: Seat,
         kind: VoteKind,
@@ -100,7 +147,13 @@ impl Stage {
         self.net.inject(seat, Msg::Vote(v))
     }
 
-    fn propose(&mut self, seat: Seat, round: u32, block: Block, valid_round: i64) -> usize {
+    pub(crate) fn propose(
+        &mut self,
+        seat: Seat,
+        round: u32,
+        block: Block,
+        valid_round: i64,
+    ) -> usize {
         let p = Proposal::sign(
             &self.world.keys[seat as usize],
             seat,
@@ -113,7 +166,10 @@ impl Stage {
 
     /// Everything the adversary can put together for a slot: its own shares
     /// and every release in the log.
-    fn adversary_opens(&mut self, slot: usize) -> Result<crate::ring::PolyVec, CombineError> {
+    pub(crate) fn adversary_opens(
+        &mut self,
+        slot: usize,
+    ) -> Result<crate::ring::PolyVec, CombineError> {
         let mut have = self.net.releases(&self.pool, slot);
         for (seat, book) in &mut self.loot {
             have.extend(book.release(&self.world.keys[*seat as usize], slot, [0; 32], [0; 32]));
@@ -121,7 +177,7 @@ impl Stage {
         combine(&self.pool, slot, &have)
     }
 
-    fn assert_evidence_names_only(&self, corrupt: &[Seat]) {
+    pub(crate) fn assert_evidence_names_only(&self, corrupt: &[Seat]) {
         let pools = [self.pool.clone()];
         for node in self.net.honest() {
             for ev in &node.evidence {
@@ -137,18 +193,18 @@ impl Stage {
     }
 }
 
-fn votes(kind: VoteKind, round: u32, from: &[Seat]) -> impl Fn(Seat, &Msg) -> bool + '_ {
+pub(crate) fn votes(kind: VoteKind, round: u32, from: &[Seat]) -> impl Fn(Seat, &Msg) -> bool + '_ {
     move |sender, m| {
         matches!(m, Msg::Vote(v) if v.kind == kind && v.round == round && v.height == 1)
             && from.contains(&sender)
     }
 }
 
-fn proposal(round: u32) -> impl Fn(Seat, &Msg) -> bool {
+pub(crate) fn proposal(round: u32) -> impl Fn(Seat, &Msg) -> bool {
     move |_, m| matches!(m, Msg::Proposal(p) if p.round == round && p.block.height == 1)
 }
 
-fn block_of(net: &Net, round: u32) -> Block {
+pub(crate) fn block_of(net: &Net, round: u32) -> Block {
     net.log
         .iter()
         .find_map(|(_, m)| match m {
@@ -479,13 +535,24 @@ fn losing_and_early_releases_are_evidence_and_honest_releases_are_not() {
 /// the adversary holds only its own two shares.
 #[test]
 fn random_byzantine_schedules_never_open_a_losing_slot() {
+    random_schedules(None);
+}
+
+/// Without round keys: release after decision only. With round keys on the
+/// first `rounds` rounds of each height: honest precommits of those rounds
+/// carry layers, and so does every other corrupt precommit for a known block.
+pub(crate) fn random_schedules(rounds: Option<u32>) {
+    // Decided slots opened without any release, with releases, and runs.
+    let mut paths = (0, 0, 0);
     for seed in 0..12u32 {
         let tag = format!("sched-{seed}");
         let mut x = Xof::new(&[b"test-bft", tag.as_bytes()]);
         let first = x.below(7) as Seat;
         let z = [first, (first + 1 + x.below(6) as Seat) % 7];
         let honest: Vec<Seat> = (0..7).filter(|s| !z.contains(s)).collect();
-        let mut st = stage(&tag, &z);
+        let setup = rounds.map(|r| RoundSetup::new(9, 1, 7, 1, 2, r).unwrap());
+        let mut st = stage_with(&tag, &z, setup);
+        paths.2 += 1;
         for (i, &s) in honest.iter().enumerate() {
             st.net.nodes[s as usize].as_mut().unwrap().outcome = (i % 2) as u32;
         }
@@ -520,14 +587,31 @@ fn random_byzantine_schedules_never_open_a_losing_slot() {
                         } else {
                             VoteKind::Precommit
                         };
-                        let block = match x.below(4) {
+                        let known = match x.below(4) {
                             0 => None,
                             _ if !blocks.is_empty() => {
-                                Some(blocks[x.below(blocks.len() as u64) as usize].hash())
+                                Some(blocks[x.below(blocks.len() as u64) as usize].clone())
                             }
-                            _ => Some(x.bytes()),
+                            _ => None,
                         };
-                        st.vote(seat, kind, height, round + x.below(2) as u32, block);
+                        let block = match &known {
+                            Some(b) => Some(b.hash()),
+                            None if x.below(4) == 0 => None,
+                            None => Some(x.bytes()),
+                        };
+                        let r = round + x.below(2) as u32;
+                        match known {
+                            Some(b)
+                                if rounds.is_some()
+                                    && kind == VoteKind::Precommit
+                                    && x.below(2) == 0 =>
+                            {
+                                st.precommit_with_layer(seat, r, &b);
+                            }
+                            _ => {
+                                st.vote(seat, kind, height, r, block);
+                            }
+                        }
                     }
                     8 if h == height => {
                         let r = round + x.below(2) as u32;
@@ -593,13 +677,24 @@ fn random_byzantine_schedules_never_open_a_losing_slot() {
             for o in [0, 1, ANY] {
                 let slot = st.slot(height, o);
                 if o == outcome || o == ANY {
-                    assert!(
-                        combine(&st.pool, slot, &st.net.releases(&st.pool, slot)).is_ok(),
-                        "seed {seed}"
-                    );
+                    let released = st.net.releases(&st.pool, slot);
+                    let opened = match rounds {
+                        None => combine(&st.pool, slot, &released),
+                        Some(_) => st.public_opens(slot),
+                    };
+                    assert!(opened.is_ok(), "seed {seed}");
+                    if released.is_empty() {
+                        paths.0 += 1;
+                    } else {
+                        paths.1 += 1;
+                    }
                 } else {
+                    let stolen = match rounds {
+                        None => st.adversary_opens(slot),
+                        Some(_) => st.adversary_opens_layers(slot),
+                    };
                     assert_eq!(
-                        st.adversary_opens(slot),
+                        stolen,
                         Err(CombineError::TooFew { valid: 2, need: 5 }),
                         "seed {seed}"
                     );
@@ -608,6 +703,16 @@ fn random_byzantine_schedules_never_open_a_losing_slot() {
         }
         st.assert_evidence_names_only(&z);
     }
+    // Without round keys every decided slot needs releases. With them some
+    // decisions carry their own key and some fall back.
+    println!(
+        "opened from votes alone: {}, with releases: {}, runs: {}",
+        paths.0, paths.1, paths.2
+    );
+    assert!(
+        paths.1 > 0 && (paths.0 > 0) == rounds.is_some(),
+        "{paths:?}"
+    );
 }
 
 /// A block with precommits from the corrupt seats only is not a decision:

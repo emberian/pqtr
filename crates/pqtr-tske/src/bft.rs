@@ -1,8 +1,14 @@
 //! A Tendermint-style consensus among validator objects, with release wired
-//! in: a node sends its share of slot (height, outcome) only after it has
-//! itself decided a block of that height with that outcome, and the release
-//! names the block and the commit certificate. Shares of the other outcomes
-//! of the height are erased at that moment.
+//! in: a node sends its share of slot (height, outcome) bare only after it
+//! has itself decided a block of that height with that outcome, and the
+//! release names the block and the commit certificate. Shares of the other
+//! outcomes of the height are erased at that moment.
+//!
+//! A node that holds round keys (`roundkey`) also puts the share in its
+//! non-nil precommit, sealed under its key of that round, with its seed of
+//! that round. A certificate whose votes carry 2f+1 valid layers opens the
+//! slot by itself, and a node that decides on such a certificate sends no
+//! release. Otherwise it releases after the decision as before.
 //!
 //! The network is a message log. Whoever drives it chooses which logged
 //! message reaches which node and when, fires timeouts, and may log any
@@ -13,7 +19,12 @@
 //! comments give its line numbers.
 use crate::params::{OUTCOME_ANY, Seat};
 use crate::pool::PoolPublic;
-use crate::release::{ReleaseError, SignedRelease, verify_release};
+use crate::release::{
+    ReleaseError, SignedRelease, VoteShare, decode_vote_shares, encode_vote_shares, interpolate,
+    verify_release, verify_share,
+};
+use crate::ring::PolyVec;
+use crate::roundkey::{Binding, LagrangeCache, Layer, RoundBook, RoundKeys, open_inner};
 use crate::sig::{SigningKey, VerifyKey};
 use crate::validator::ShareBook;
 use pqtr_core::{Hash, keccak};
@@ -84,6 +95,9 @@ pub struct Vote {
     /// None is a vote for nil.
     pub block: Option<Hash>,
     pub seat: Seat,
+    /// On a non-nil precommit: the voter's seed of the round and its shares
+    /// of the slots the block realises, sealed under its key of the round.
+    pub layer: Option<Layer>,
     pub sig: Vec<u8>,
 }
 
@@ -94,14 +108,16 @@ impl Vote {
         height: u64,
         round: u32,
         block: &Option<Hash>,
+        layer: &Option<Layer>,
     ) -> Hash {
         keccak(&[
             b"pqtr/tske/v1/vote",
             &chain_id.to_le_bytes(),
-            &[kind as u8, block.is_some() as u8],
+            &[kind as u8, block.is_some() as u8, layer.is_some() as u8],
             &height.to_le_bytes(),
             &round.to_le_bytes(),
             &block.unwrap_or_default(),
+            &layer.as_ref().map(Layer::digest).unwrap_or_default(),
         ])
     }
 
@@ -114,13 +130,28 @@ impl Vote {
         round: u32,
         block: Option<Hash>,
     ) -> Self {
-        let sig = key.sign(&Self::digest(chain_id, kind, height, round, &block));
+        Self::sign_with_layer(chain_id, key, seat, kind, height, round, block, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sign_with_layer(
+        chain_id: u64,
+        key: &SigningKey,
+        seat: Seat,
+        kind: VoteKind,
+        height: u64,
+        round: u32,
+        block: Option<Hash>,
+        layer: Option<Layer>,
+    ) -> Self {
+        let sig = key.sign(&Self::digest(chain_id, kind, height, round, &block, &layer));
         Self {
             kind,
             height,
             round,
             block,
             seat,
+            layer,
             sig,
         }
     }
@@ -134,9 +165,21 @@ impl Vote {
                     self.height,
                     self.round,
                     &self.block,
+                    &self.layer,
                 ),
                 &self.sig,
             )
+    }
+
+    /// What this vote's layer is bound to. None for a vote for nil.
+    pub fn binding(&self, chain_id: u64) -> Option<Binding> {
+        Some(Binding {
+            chain_id,
+            height: self.height,
+            round: self.round,
+            seat: self.seat,
+            block: self.block?,
+        })
     }
 }
 
@@ -243,8 +286,17 @@ pub enum Timeout {
 /// data and returns the seat; it never returns an honest one.
 #[derive(Clone, Debug)]
 pub enum Evidence {
-    /// Two different votes of one kind in one round.
+    /// Two different votes of one kind in one round: for two values, or for
+    /// one value with two different layers. A validator that seals shares
+    /// for two values under one round's key has signed such a pair.
     DoubleVote(Vote, Vote),
+    /// A precommit whose layer holds a share of a slot that the block voted
+    /// for does not realise. The sealing key opens the layer for anyone.
+    WrongLayer {
+        vote: Vote,
+        block: Block,
+        key: [u8; 32],
+    },
     /// A signed release whose slot the decided block of that height does not
     /// realise, or that names another block than the decided one.
     LosingRelease {
@@ -268,6 +320,13 @@ fn pool_of<'a>(pools: &'a [Arc<PoolPublic>], r: &SignedRelease) -> Option<&'a Ar
     ((r.rel.slot as usize) < p.setup.slots.len() && (r.rel.seat as usize) < p.setup.n).then_some(p)
 }
 
+/// Whether deciding `block` realises `slot`.
+fn realises(block: &Block, slot: &pqtr_core::Slot) -> bool {
+    slot.chain_id == block.chain_id
+        && slot.round == block.height
+        && (slot.outcome == block.outcome || slot.outcome == OUTCOME_ANY)
+}
+
 fn release_signed(pools: &[Arc<PoolPublic>], r: &SignedRelease) -> Option<pqtr_core::Slot> {
     let p = pool_of(pools, r)?;
     p.setup.roster[r.rel.seat as usize]
@@ -282,10 +341,29 @@ impl Evidence {
                 && a.kind == b.kind
                 && a.height == b.height
                 && a.round == b.round
-                && a.block != b.block
+                && (a.block != b.block || a.layer != b.layer)
                 && a.verify(chain)
                 && b.verify(chain))
             .then_some(a.seat),
+            Evidence::WrongLayer { vote, block, key } => {
+                let bind = vote.binding(chain.chain_id)?;
+                let payload = open_inner(&bind, vote.layer.as_ref()?, key).ok()?;
+                let shares = decode_vote_shares(&payload)?;
+                let foreign = |s: &VoteShare| {
+                    pools
+                        .iter()
+                        .find(|p| p.setup.id == s.pool)
+                        .and_then(|p| p.setup.slots.get(s.slot as usize))
+                        .is_some_and(|slot| !realises(block, slot))
+                };
+                (vote.kind == VoteKind::Precommit
+                    && bind.block == block.hash()
+                    && block.chain_id == chain.chain_id
+                    && block.height == vote.height
+                    && vote.verify(chain)
+                    && shares.iter().any(foreign))
+                .then_some(vote.seat)
+            }
             Evidence::LosingRelease {
                 release,
                 block,
@@ -319,6 +397,78 @@ impl Evidence {
     }
 }
 
+/// What the votes of a certificate open on their own.
+#[derive(Default)]
+pub struct CertOpening {
+    /// By pool (position in the list given) and slot: the slot key.
+    pub keys: BTreeMap<(usize, usize), PolyVec>,
+    /// Per slot, how many votes carried a valid share of it.
+    pub valid: BTreeMap<(usize, usize), usize>,
+    pub evidence: Vec<Evidence>,
+}
+
+/// Open the slots `block` realises from the votes of a certificate for it,
+/// with nothing but public data. A slot opens when 2f+1 of the votes carry
+/// a valid share of it. Whether the certificate decides the block is the
+/// caller's to check; a key returned here is the slot's key either way,
+/// because every share is checked against the pool.
+pub fn open_cert(
+    chain: &Chain,
+    keys: &RoundKeys,
+    pools: &[Arc<PoolPublic>],
+    block: &Block,
+    cert: &Cert,
+) -> CertOpening {
+    let id = block.hash();
+    let mut layers: BTreeMap<Seat, (&Vote, &Layer, Binding)> = BTreeMap::new();
+    for v in &cert.votes {
+        if let (VoteKind::Precommit, Some(layer), Some(bind)) =
+            (v.kind, &v.layer, v.binding(chain.chain_id))
+            && (bind.block, bind.height, bind.round) == (id, block.height, cert.round)
+        {
+            layers.entry(v.seat).or_insert((v, layer, bind));
+        }
+    }
+    let seeds = keys.seeds(
+        block.height,
+        cert.round,
+        layers.iter().map(|(seat, (_, l, _))| (*seat, *l)),
+    );
+    let mut shares: BTreeMap<(usize, usize), BTreeMap<Seat, Vec<u32>>> = BTreeMap::new();
+    let mut out = CertOpening::default();
+    let mut cache = LagrangeCache::new();
+    for (&seat, (vote, layer, bind)) in &layers {
+        let Ok(opened) = keys.open(bind, layer, &seeds, &mut cache) else {
+            continue;
+        };
+        for s in decode_vote_shares(&opened.payload).unwrap_or_default() {
+            let Some(p) = pools.iter().position(|p| p.setup.id == s.pool) else {
+                continue;
+            };
+            let slot = s.slot as usize;
+            match pools[p].setup.slots.get(slot) {
+                Some(named) if !realises(block, named) => out.evidence.push(Evidence::WrongLayer {
+                    vote: (*vote).clone(),
+                    block: block.clone(),
+                    key: opened.key,
+                }),
+                Some(_) if verify_share(&pools[p], slot, seat, &s.share, &s.path).is_ok() => {
+                    shares.entry((p, slot)).or_default().insert(seat, s.share);
+                }
+                _ => {}
+            }
+        }
+    }
+    for ((p, slot), by_seat) in shares {
+        out.valid.insert((p, slot), by_seat.len());
+        let valid = by_seat.iter().map(|(s, x)| (*s, x.as_slice())).collect();
+        if let Ok(key) = interpolate(&pools[p], slot, &valid) {
+            out.keys.insert((p, slot), key);
+        }
+    }
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Step {
     Propose,
@@ -334,6 +484,10 @@ pub struct Node {
     pub outcome: u32,
     pub pools: Vec<Arc<PoolPublic>>,
     pub books: Vec<ShareBook>,
+    /// With round keys the node's non-nil precommits carry a layer.
+    pub round_book: Option<RoundBook>,
+    /// Slot keys this node read off a commit certificate.
+    pub fast_keys: BTreeMap<pqtr_core::Slot, PolyVec>,
     pub height: u64,
     pub round: u32,
     step: Step,
@@ -372,6 +526,8 @@ impl Node {
             outcome: 0,
             pools: vec![],
             books: vec![],
+            round_book: None,
+            fast_keys: BTreeMap::new(),
             height: first_height,
             round: 0,
             step: Step::Propose,
@@ -439,7 +595,17 @@ impl Node {
     }
 
     fn vote(&mut self, kind: VoteKind, block: Option<Hash>, out: &mut Vec<Msg>) {
-        let v = Vote::sign(
+        self.vote_with_layer(kind, block, None, out)
+    }
+
+    fn vote_with_layer(
+        &mut self,
+        kind: VoteKind,
+        block: Option<Hash>,
+        layer: Option<Layer>,
+        out: &mut Vec<Msg>,
+    ) {
+        let v = Vote::sign_with_layer(
             self.chain.chain_id,
             &self.key,
             self.seat,
@@ -447,6 +613,7 @@ impl Node {
             self.height,
             self.round,
             block,
+            layer,
         );
         self.votes
             .entry((kind, self.round))
@@ -455,6 +622,33 @@ impl Node {
             .or_default()
             .push(v.clone());
         out.push(Msg::Vote(v));
+    }
+
+    /// What the precommit for `block` in the current round carries: this
+    /// node's seed of the round, and its shares of the slots the block
+    /// realises under its sealing key of the round. The seed goes out even
+    /// when the node holds no share, because the others' keys need it.
+    fn layer_for(&self, block: &Block) -> Option<Layer> {
+        let shares: Vec<VoteShare> = self
+            .books
+            .iter()
+            .flat_map(|book| {
+                book.setup
+                    .slots_of_round(block.height)
+                    .filter(|(_, slot)| realises(block, slot))
+                    .filter_map(|(i, _)| book.vote_share(i))
+            })
+            .collect();
+        let bind = Binding {
+            chain_id: self.chain.chain_id,
+            height: self.height,
+            round: self.round,
+            seat: self.seat,
+            block: block.hash(),
+        };
+        self.round_book
+            .as_ref()?
+            .layer(&bind, &encode_vote_shares(&shares))
     }
 
     fn block_ok(&self, b: &Block) -> bool {
@@ -545,7 +739,10 @@ impl Node {
                         .or_default()
                         .entry(v.seat)
                         .or_default();
-                    if seen.iter().all(|old| old.block != v.block) {
+                    if seen
+                        .iter()
+                        .all(|old| old.block != v.block || old.layer != v.layer)
+                    {
                         if let Some(old) = seen.first() {
                             self.evidence
                                 .push(Evidence::DoubleVote(old.clone(), v.clone()));
@@ -678,11 +875,15 @@ impl Node {
                     && self.count(VoteKind::Prevote, round, Some(id)) >= quorum
                     && self.polka_handled.insert(round)
                 {
-                    // Line 36: lock and precommit. No share leaves here: a
-                    // precommitted block may still lose the height.
+                    // Line 36: lock and precommit. No bare share leaves here:
+                    // a precommitted block may still lose the height. The
+                    // sealed one opens only if 2f+1 seats release their seed
+                    // of this round, and f+1 honest ones do so only for a
+                    // value that can no longer lose.
                     if self.step == Step::Prevote {
                         self.locked = Some((round, id));
-                        self.vote(VoteKind::Precommit, Some(id), out);
+                        let layer = self.layer_for(&p.block);
+                        self.vote_with_layer(VoteKind::Precommit, Some(id), layer, out);
                         self.step = Step::Precommit;
                     }
                     self.valid = Some((round, id));
@@ -727,34 +928,51 @@ impl Node {
         }
     }
 
-    /// The node has decided `block`. Only now does it release: the shares of
-    /// the slots this block realises go out, bound to the block and the
-    /// certificate; the shares of the height's other slots are destroyed.
+    /// The node has decided `block`. A slot the block realises is open
+    /// already if the certificate's votes carry 2f+1 valid shares of it.
+    /// For any other the node now releases its share, bound to the block and
+    /// the certificate. The shares of the height's other slots, and the
+    /// node's round seeds of the height, are destroyed.
     fn decide(&mut self, block: Block, cert: Cert, out: &mut Vec<Msg>) {
         out.push(Msg::Decided {
             block: block.clone(),
             cert: cert.clone(),
         });
         let (id, cert_digest) = (cert.block, cert.digest());
+        let fast = match &self.round_book {
+            Some(rb) => open_cert(&self.chain, &rb.keys, &self.pools, &block, &cert),
+            None => CertOpening::default(),
+        };
+        let found: Vec<Evidence> = fast
+            .evidence
+            .into_iter()
+            .filter(|ev| ev.verify(&self.chain, &self.pools).is_some())
+            .collect();
+        self.evidence.extend(found);
         let mut books = std::mem::take(&mut self.books);
-        for book in &mut books {
-            let slots: Vec<(usize, u32)> = book
+        for (p, book) in books.iter_mut().enumerate() {
+            let slots: Vec<(usize, pqtr_core::Slot)> = book
                 .setup
                 .slots_of_round(block.height)
-                .map(|(i, s)| (i, s.outcome))
+                .map(|(i, s)| (i, *s))
                 .collect();
-            for (i, outcome) in slots {
-                if outcome == block.outcome || outcome == OUTCOME_ANY {
+            for (i, slot) in slots {
+                if let Some(key) = fast.keys.get(&(p, i)) {
+                    self.fast_keys.insert(slot, *key);
+                } else if realises(&block, &slot) {
                     if let Some(r) = book.release(&self.key, i, id, cert_digest) {
                         self.releases.insert(r.rel.digest(), r.clone());
                         out.push(Msg::Release(r));
                     }
-                } else {
-                    book.erase(i);
+                    continue;
                 }
+                book.erase(i);
             }
         }
         self.books = books;
+        if let Some(rb) = &mut self.round_book {
+            rb.seeds.erase_height(block.height);
+        }
         // Releases already seen are now judged against the decision.
         let found: Vec<Evidence> = self
             .releases
