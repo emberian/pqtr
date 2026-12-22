@@ -11,7 +11,10 @@
 //!
 //! Every function here runs the same instructions whatever the values of its
 //! field-element arguments. Moduli, factors, lengths and transform sizes are
-//! public.
+//! public. The vector kernels of [crate::simd] are used where the CPU has
+//! them and give the same values.
+
+use crate::simd;
 
 /// `x - m` if `x >= m`, else `x`, without a branch on `x`.
 #[inline(always)]
@@ -32,6 +35,7 @@ pub struct Zq62 {
 
 /// A public factor with its Shoup companion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[repr(C)]
 pub struct Factor {
     pub w: u64,
     pub shoup: u64,
@@ -135,6 +139,9 @@ impl Zq62 {
     /// coefficient. Start from zeros and finish with [Self::finish_lazy].
     pub fn mul_add_lazy(self, acc: &mut [u64], f: Factor, v: &[u64]) {
         assert_eq!(acc.len(), v.len());
+        if simd::zq62_mul_add_lazy(self, acc, (f.w, f.shoup), v) {
+            return;
+        }
         for (a, &x) in acc.iter_mut().zip(v) {
             *a = csub(*a + self.mul_lazy(f, x), self.two_q);
         }
@@ -163,6 +170,12 @@ impl Zq62 {
     /// secret values. The values may be anything below `2^64`.
     pub fn dot_fixed(self, factors: &[Factor], values: &[u64]) -> u64 {
         assert_eq!(factors.len(), values.len());
+        simd::zq62_dot_fixed(self, factors, values)
+            .unwrap_or_else(|| self.dot_fixed_portable(factors, values))
+    }
+
+    pub fn dot_fixed_portable(self, factors: &[Factor], values: &[u64]) -> u64 {
+        assert_eq!(factors.len(), values.len());
         let mut total = 0u64;
         // Each term is below 2q < 2^63, so two fit in a u64 before folding.
         for (fs, vs) in factors.chunks(2).zip(values.chunks(2)) {
@@ -184,9 +197,16 @@ impl Zq62 {
 pub struct Ntt62 {
     pub zq: Zq62,
     pub d: usize,
-    zetas: Vec<Factor>,
-    zetas_inv: Vec<Factor>,
+    /// `zetas[k]` split into factors and Shoup companions, for vector loads.
+    zw: Vec<u64>,
+    zs: Vec<u64>,
+    zw_inv: Vec<u64>,
+    zs_inv: Vec<u64>,
     inv_d: Factor,
+}
+
+fn split(table: Vec<Factor>) -> (Vec<u64>, Vec<u64>) {
+    table.into_iter().map(|f| (f.w, f.shoup)).unzip()
 }
 
 impl Ntt62 {
@@ -206,13 +226,15 @@ impl Ntt62 {
             cur = zq.mul(cur, psi);
         }
         let at = |k: usize| pows[k.reverse_bits() >> (usize::BITS - log_d)];
-        let zetas = (0..d).map(|k| zq.factor(at(k))).collect();
-        let zetas_inv = (0..d).map(|k| zq.factor(zq.inv_public(at(k)))).collect();
+        let (zw, zs) = split((0..d).map(|k| zq.factor(at(k))).collect());
+        let (zw_inv, zs_inv) = split((0..d).map(|k| zq.factor(zq.inv_public(at(k)))).collect());
         Self {
             zq,
             d,
-            zetas,
-            zetas_inv,
+            zw,
+            zs,
+            zw_inv,
+            zs_inv,
             inv_d: zq.factor(zq.inv_public(d as u64 % q)),
         }
     }
@@ -220,11 +242,21 @@ impl Ntt62 {
     /// Coefficients in `[0, q)` to evaluations in `[0, q)`, in place.
     pub fn forward(&self, a: &mut [u64]) {
         assert_eq!(a.len(), self.d);
+        if !simd::ntt62_forward(self.zq, &self.zw, &self.zs, a) {
+            self.forward_portable(a);
+        }
+    }
+
+    pub fn forward_portable(&self, a: &mut [u64]) {
+        assert_eq!(a.len(), self.d);
         let zq = self.zq;
         let (mut k, mut len) = (1usize, self.d / 2);
         while len >= 1 {
             for block in a.chunks_exact_mut(2 * len) {
-                let zeta = self.zetas[k];
+                let zeta = Factor {
+                    w: self.zw[k],
+                    shoup: self.zs[k],
+                };
                 k += 1;
                 let (lo, hi) = block.split_at_mut(len);
                 for (x, y) in lo.iter_mut().zip(hi) {
@@ -245,12 +277,23 @@ impl Ntt62 {
     /// The inverse of [Self::forward].
     pub fn inverse(&self, a: &mut [u64]) {
         assert_eq!(a.len(), self.d);
+        let inv_d = (self.inv_d.w, self.inv_d.shoup);
+        if !simd::ntt62_inverse(self.zq, &self.zw_inv, &self.zs_inv, inv_d, a) {
+            self.inverse_portable(a);
+        }
+    }
+
+    pub fn inverse_portable(&self, a: &mut [u64]) {
+        assert_eq!(a.len(), self.d);
         let zq = self.zq;
         let mut len = 1usize;
         while len < self.d {
             let mut k = self.d / (2 * len);
             for block in a.chunks_exact_mut(2 * len) {
-                let zeta = self.zetas_inv[k];
+                let zeta = Factor {
+                    w: self.zw_inv[k],
+                    shoup: self.zs_inv[k],
+                };
                 k += 1;
                 let (lo, hi) = block.split_at_mut(len);
                 for (x, y) in lo.iter_mut().zip(hi) {
@@ -274,9 +317,10 @@ impl Ntt62 {
 pub struct Fft62 {
     pub zq: Zq62,
     pub n: usize,
-    /// `layers[len + j] = omega^(j * n / (2 len))` for each power of two
-    /// `len < n` and `j < len`.
-    layers: Vec<Factor>,
+    /// `omega^(j * n / (2 len))` at `len + j` for each power of two
+    /// `len < n` and `j < len`, split into factors and Shoup companions.
+    lw: Vec<u64>,
+    ls: Vec<u64>,
 }
 
 impl Fft62 {
@@ -302,27 +346,35 @@ impl Fft62 {
             }
             len <<= 1;
         }
-        Self { zq, n, layers }
+        let (lw, ls) = split(layers);
+        Self { zq, n, lw, ls }
     }
 
     /// Coefficients in `[0, q)` (lowest first, `n` of them) to the values at
     /// `1, omega, ..., omega^(n - 1)` in `[0, q)`, in place.
     pub fn evaluate(&self, a: &mut [u64]) {
         assert_eq!(a.len(), self.n);
-        let zq = self.zq;
-        let shift = usize::BITS - self.n.trailing_zeros();
-        for i in 0..self.n {
-            let j = i.reverse_bits() >> shift;
-            if i < j {
-                a.swap(i, j);
-            }
+        crate::zq32::bit_reverse(a);
+        if !simd::fft62_layers(self.zq, &self.lw, &self.ls, a) {
+            self.layers_portable(a);
         }
+    }
+
+    pub fn evaluate_portable(&self, a: &mut [u64]) {
+        assert_eq!(a.len(), self.n);
+        crate::zq32::bit_reverse(a);
+        self.layers_portable(a);
+    }
+
+    fn layers_portable(&self, a: &mut [u64]) {
+        let zq = self.zq;
         let mut len = 1usize;
         while len < self.n {
-            let tw = &self.layers[len..2 * len];
+            let (tw, ts) = (&self.lw[len..2 * len], &self.ls[len..2 * len]);
             for block in a.chunks_exact_mut(2 * len) {
                 let (lo, hi) = block.split_at_mut(len);
-                for ((x, y), &w) in lo.iter_mut().zip(hi).zip(tw) {
+                for (((x, y), &w), &shoup) in lo.iter_mut().zip(hi).zip(tw).zip(ts) {
+                    let w = Factor { w, shoup };
                     let u = csub(*x, zq.two_q);
                     let t = zq.mul_lazy(w, *y);
                     *x = u + t;
@@ -532,6 +584,57 @@ mod tests {
                 }
             }
             assert_eq!(prod, want);
+        }
+    }
+
+    #[test]
+    fn dispatched_matches_portable() {
+        // The C1 moduli at their sizes, and the smallest sizes with vector code.
+        for (q, d) in [
+            (0x1fff_ffff_fffd_e001u64, 4096usize),
+            (0x3fff_ffff_ffff_0001, 4096),
+            (prime_below(62), 8),
+        ] {
+            let zq = Zq62::new(q);
+            let ntt = Ntt62::new(q, d, root(q, 2 * d as u64));
+            let fft = Fft62::new(q, d, root(q, d as u64));
+            for seed in 0..20 {
+                let mut next = rng(q ^ d as u64 ^ seed << 32);
+                let a: Vec<u64> = (0..d)
+                    .map(|i| match i % 5 {
+                        0 => q - 1,
+                        1 => 0,
+                        _ => next() % q,
+                    })
+                    .collect();
+                let (mut fast, mut slow) = (a.clone(), a.clone());
+                ntt.forward(&mut fast);
+                ntt.forward_portable(&mut slow);
+                assert_eq!(fast, slow);
+                ntt.inverse(&mut fast);
+                ntt.inverse_portable(&mut slow);
+                assert_eq!(fast, slow);
+                assert_eq!(fast, a);
+                let (mut fast, mut slow) = (a.clone(), a.clone());
+                fft.evaluate(&mut fast);
+                fft.evaluate_portable(&mut slow);
+                assert_eq!(fast, slow);
+                for len in [0usize, 3, 4, 5, d] {
+                    let fs: Vec<Factor> = a[..len].iter().map(|&w| zq.factor(w)).collect();
+                    let vs: Vec<u64> = (0..len).map(|_| next()).collect();
+                    assert_eq!(zq.dot_fixed(&fs, &vs), zq.dot_fixed_portable(&fs, &vs));
+                    let f = zq.factor(next() % q);
+                    let start: Vec<u64> = (0..len).map(|_| next() % (2 * q)).collect();
+                    let mut fast = start.clone();
+                    zq.mul_add_lazy(&mut fast, f, &vs);
+                    let slow: Vec<u64> = start
+                        .iter()
+                        .zip(&vs)
+                        .map(|(&s, &v)| csub(s + zq.mul_lazy(f, v), zq.two_q))
+                        .collect();
+                    assert_eq!(fast, slow);
+                }
+            }
         }
     }
 

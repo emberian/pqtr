@@ -5,6 +5,7 @@
 //! `-1`, `10` and `11` are `0`. The matrix is public; the vectors it acts on
 //! are secret, and every function here does the same work whatever they hold.
 
+use crate::simd;
 use crate::zq62::{Zq62, csub};
 
 /// The four entries of each packed byte.
@@ -43,41 +44,107 @@ pub fn unpack_row(packed: &[u8], row: &mut [i8]) {
 const LIMB: u32 = 31;
 const LIMB_MASK: u64 = (1 << LIMB) - 1;
 
-/// A secret vector split once into 31-bit limbs, for any number of rows.
+/// A secret vector split once for any number of rows: into two 31-bit
+/// limbs for the portable code, or into byte planes (plane `p` holds byte
+/// `p` of every entry) for the vector kernel.
 pub struct Limbs {
-    lo: Vec<i32>,
-    hi: Vec<i32>,
+    len: usize,
+    repr: Repr,
+}
+
+enum Repr {
+    Wide { lo: Vec<i32>, hi: Vec<i32> },
+    Planes { planes: Vec<u8>, count: usize },
 }
 
 impl Limbs {
     /// Every entry of `x` must be below `2^62`; reduced elements are.
     pub fn new(x: &[u64]) -> Self {
-        assert!(x.iter().fold(0, |acc, &v| acc | v) >> (2 * LIMB) == 0);
-        Self {
-            lo: x.iter().map(|&v| (v & LIMB_MASK) as i32).collect(),
-            hi: x.iter().map(|&v| (v >> LIMB) as i32).collect(),
-        }
+        Self::with_bits(x, 2 * LIMB)
+    }
+
+    /// For entries below `2^bits` (`bits <= 62`), such as reduced elements
+    /// modulo a `bits`-bit `q`: fewer planes for a smaller modulus.
+    pub fn with_bits(x: &[u64], bits: u32) -> Self {
+        assert!(bits <= 2 * LIMB);
+        assert!(x.iter().fold(0, |acc, &v| acc | v) >> bits == 0);
+        let repr = if simd::ternary_planes_available() {
+            let count = bits.div_ceil(8).max(1) as usize;
+            let mut planes = vec![0u8; count * x.len()];
+            for (p, plane) in planes.chunks_exact_mut(x.len().max(1)).enumerate() {
+                for (b, &v) in plane.iter_mut().zip(x) {
+                    *b = (v >> (8 * p)) as u8;
+                }
+            }
+            Repr::Planes { planes, count }
+        } else {
+            Repr::Wide {
+                lo: x.iter().map(|&v| (v & LIMB_MASK) as i32).collect(),
+                hi: x.iter().map(|&v| (v >> LIMB) as i32).collect(),
+            }
+        };
+        Self { len: x.len(), repr }
     }
 
     pub fn len(&self) -> usize {
-        self.lo.len()
+        self.len
     }
 
     pub fn is_empty(&self) -> bool {
-        self.lo.is_empty()
+        self.len == 0
     }
+
+    /// `sum_i row[i] * x[i]` as an exact integer.
+    fn dot(&self, row: &[i8]) -> i128 {
+        match &self.repr {
+            Repr::Planes { planes, count } => simd::ternary_dot_planes(row, planes, *count)
+                .unwrap_or_else(|| dot_planes_portable(row, planes, *count)),
+            Repr::Wide { lo, hi } => {
+                let (mut l, mut h) = (0i64, 0i64);
+                for ((&r, &a), &b) in row.iter().zip(lo).zip(hi) {
+                    l += r as i64 * a as i64;
+                    h += r as i64 * b as i64;
+                }
+                l as i128 + ((h as i128) << LIMB)
+            }
+        }
+    }
+}
+
+fn dot_planes_portable(row: &[i8], planes: &[u8], count: usize) -> i128 {
+    let len = row.len();
+    (0..count)
+        .map(|p| {
+            let plane = &planes[p * len..(p + 1) * len];
+            let sum: i64 = row
+                .iter()
+                .zip(plane)
+                .map(|(&r, &b)| r as i64 * b as i64)
+                .sum();
+            (sum as i128) << (8 * p)
+        })
+        .sum()
 }
 
 impl Drop for Limbs {
     fn drop(&mut self) {
         // Best effort: the limbs are a copy of a secret vector.
-        self.lo.fill(0);
-        self.hi.fill(0);
-        std::hint::black_box((&self.lo, &self.hi));
+        match &mut self.repr {
+            Repr::Wide { lo, hi } => {
+                lo.fill(0);
+                hi.fill(0);
+                std::hint::black_box((lo, hi));
+            }
+            Repr::Planes { planes, .. } => {
+                planes.fill(0);
+                std::hint::black_box(planes);
+            }
+        }
     }
 }
 
-/// `<row, x> mod q` for reduced `x` and a row of at most `2^31` entries
+/// `<row, x> mod q` for a row of entries in `{-1, 0, 1}`, reduced `x` and a
+/// row of at most `2^31` entries
 /// (and at most `2^bits` of them, which only matters for a modulus below
 /// `2^31`).
 pub fn row_dot(zq: Zq62, row: &[i8], x: &Limbs) -> u64 {
@@ -85,13 +152,8 @@ pub fn row_dot(zq: Zq62, row: &[i8], x: &Limbs) -> u64 {
     // Each limb sum stays below 2^31 * 2^31, and the whole sum below
     // len * q <= q * 2^bits, the range of `reduce_wide`.
     assert!(row.len() as u64 <= 1 << zq.bits().min(31));
-    let (mut lo, mut hi) = (0i64, 0i64);
-    for ((&r, &a), &b) in row.iter().zip(&x.lo).zip(&x.hi) {
-        lo += r as i64 * a as i64;
-        hi += r as i64 * b as i64;
-    }
     // Reduce the absolute value and restore the sign.
-    let total = lo as i128 + ((hi as i128) << LIMB);
+    let total = x.dot(row);
     let sign = (total >> 127) as u128;
     let abs = ((total as u128) ^ sign).wrapping_sub(sign);
     let r = zq.reduce_wide(abs);
@@ -105,7 +167,7 @@ pub fn row_dot(zq: Zq62, row: &[i8], x: &Limbs) -> u64 {
 pub fn apply(zq: Zq62, mat: &[i8], dim: usize, x: &[u64]) -> Vec<u64> {
     assert_eq!(x.len(), dim);
     assert!(dim > 0 && mat.len() % dim == 0);
-    let limbs = Limbs::new(x);
+    let limbs = Limbs::with_bits(x, zq.bits());
     mat.chunks_exact(dim)
         .map(|row| row_dot(zq, row, &limbs))
         .collect()
@@ -157,8 +219,10 @@ impl Accumulator {
                 1 => values,
                 _ => &self.negated[..],
             };
-            for (a, &v) in row.iter_mut().zip(addend) {
-                *a = csub(*a + v, q);
+            if !simd::add_mod_u64(q, row, addend) {
+                for (a, &v) in row.iter_mut().zip(addend) {
+                    *a = csub(*a + v, q);
+                }
             }
         }
         assert!(column.next().is_none(), "one sign per row");
@@ -252,6 +316,60 @@ mod tests {
                 }
                 assert_eq!(apply(zq, &mat, dim, &vec![0; dim]), vec![0; rows]);
             }
+        }
+    }
+
+    #[test]
+    fn every_layout_gives_the_same_sum() {
+        let mut next = rng(4);
+        for (bits, len) in [
+            (62u32, 8192usize),
+            (61, 1000),
+            (20, 4097),
+            (12, 33),
+            (62, 31),
+            (8, 2),
+            (62, 0),
+        ] {
+            let x: Vec<u64> = (0..len)
+                .map(|i| {
+                    if i % 3 == 0 {
+                        (1 << bits) - 1
+                    } else {
+                        next() >> (64 - bits)
+                    }
+                })
+                .collect();
+            let mut row: Vec<i8> = (0..len)
+                .map(|_| [1, -1, 0, 0][(next() & 3) as usize])
+                .collect();
+            // A long run of one sign, to fill the 16-bit partial sums.
+            for r in row.iter_mut().take(len / 2) {
+                *r = 1;
+            }
+            let want: i128 = row
+                .iter()
+                .zip(&x)
+                .map(|(&r, &v)| r as i128 * v as i128)
+                .sum();
+            let wide = Limbs {
+                len,
+                repr: Repr::Wide {
+                    lo: x.iter().map(|&v| (v & LIMB_MASK) as i32).collect(),
+                    hi: x.iter().map(|&v| (v >> LIMB) as i32).collect(),
+                },
+            };
+            assert_eq!(wide.dot(&row), want);
+            let count = bits.div_ceil(8) as usize;
+            let planes: Vec<u8> = (0..count)
+                .flat_map(|p| x.iter().map(move |&v| (v >> (8 * p)) as u8))
+                .collect();
+            assert_eq!(dot_planes_portable(&row, &planes, count), want);
+            if let Some(fast) = simd::ternary_dot_planes(&row, &planes, count) {
+                assert_eq!(fast, want, "bits {bits} len {len}");
+            }
+            assert_eq!(Limbs::with_bits(&x, bits).dot(&row), want);
+            assert_eq!(Limbs::new(&x).dot(&row), want);
         }
     }
 
