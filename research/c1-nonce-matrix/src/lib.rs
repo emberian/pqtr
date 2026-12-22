@@ -134,7 +134,8 @@ impl Ctx {
     pub fn b_z(&self) -> f64 {
         let p = &self.setup.params;
         let d = self.d() as f64;
-        let worst = (self.setup.f as f64) * p.gamma_key + 1.5;
+        // As `Setup::b_z`: f dealers at the V3S slack plus f + 1 honest ones.
+        let worst = (self.setup.f as f64) * p.gamma_key + 1.5 * ((self.setup.f + 1) as f64).sqrt();
         let l_p = worst * p.sigma_p_deal * d.sqrt();
         // ||P u|| <= ||P||_F sqrt(tau d) sigma_u under the cap on u.
         let narrow = worst
@@ -637,7 +638,7 @@ pub fn decryption_noise(ctx: &Ctx, mpk: &Mpk, key: &IdentityKey, id: &[u8], tria
     let half = (ctx.setup.params.q / 2) as f64;
     let (mut max, mut sum_sq, mut count) = (0.0f64, 0.0f64, 0usize);
     for _ in 0..trials {
-        let ct = ibe::encrypt(&ctx.ring, mpk, id, b"", b"", rng.next_bytes32());
+        let ct = ibe::encrypt_with_seed(&ctx.ring, mpk, id, b"", b"", rng.next_bytes32());
         let raw = ibe::kem_decaps_raw(&ctx.ring, key, &ct.kem_bytes).expect("well-formed");
         for c in raw {
             let a = (c as f64).abs();

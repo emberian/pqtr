@@ -21,20 +21,20 @@ Prototype lane, 21 December 2026. Nothing in `crates/` was changed; the prototyp
 
    | | C1 v2 | C1″, d̄ = 5 | C1″, d̄ = 10 | 48 columns |
    |---|---|---|---|---|
-   | Dealing received | 9.82 MiB | 25.60 MiB (2.6×) | 42.40 MiB (4.3×) | 182.7 MiB (18.6×) |
-   | Syndrome certification, at dealing | none | 18.2 MiB (or 6.1, see §5.3) | 33.1 MiB | 146 MiB |
+   | Dealing received (67 dealers) | 19.36 MiB | 50.45 MiB (2.6×) | 83.54 MiB (4.3×) | 360 MiB (18.6×) |
+   | Syndrome certification, at dealing | none | 18.2 MiB | 33.1 MiB | 146 MiB |
    | After the decision: sent | 100,314 B in 2 messages | **34,541 B in 1 message** | same | same |
    | After the decision: received | 9.57 MiB | 3.29 MiB | same | same |
-   | Everything, per pool | 19.4 MiB | 47.1 MiB (2.4×), or 35.0 (1.8×) | 78.8 MiB (4.1×) | 332 MiB (17×) |
+   | Everything, per pool | 28.9 MiB | 71.9 MiB (2.5×) | 119.9 MiB (4.1×) | 510 MiB (17.6×) |
    | Ciphertext header | 74,400 B | 70,304 B | same | same |
    | Modulus | 2^61 | **unchanged** | unchanged | +2.6 bits of mask |
 
-4. **Proof obligations against Ringtail's appendix** (§2). Three of the five dissolve or get easier with jointly dealt Shamir sharings. The "offline oracle must know the signing coalition" caveat disappears. There is no rank condition on W₁. One trapdoored honest dealer plus a known short shift replaces "a trapdoor for the sum".
+4. **Proof obligations against Ringtail's appendix** (§2). Three of the five dissolve or get easier with jointly dealt Shamir sharings. The "offline oracle must know the signing coalition" caveat disappears. There is no rank condition on W₁. A trapdoor in the summed fresh part of the qualified honest dealers, planted when W is certified, plus a known short shift, replaces "a trapdoor for the sum".
 5. **What the first sketch got wrong** (§3). Its simulator solved z0 from the key relation. That z0 is uniform in R_q, not short [RAN: 2^38.97 against q/2 = 2^39 in the toy]. Ringtail does not have this problem because its challenge is a random-oracle output and its error term is hidden by rounding. C1's challenge is Decomp(t − w_id), a public deterministic function. The repair needs **two trapdoors in the proof**: one in the nonce matrix (re-opens w₀ to a fresh mask) and v2's NTRU trapdoor on h_id (steers the public challenge through the hashed x_id). I ran this simulator at toy size: all relations hold and the marginals match the real protocol. [RAN `scripts/sim_toy.py`]
 6. **The hole** (§4). The reduction that removes s needs one Hint-RLWE hint per *hash query*, not per release. Ringtail has the same gap and sets the two counts equal by argument. For C1 the honest count would cost 14 bits of mask. On top of that, in C1″ the adversary sees the challenge of every candidate identity before the decision and can choose among them, which v2 does not allow. That is worth about 2.7 bits of mask, or a release budget of 2^30.5 instead of 2^36 at the same modulus.
-7. **Forks** (§6). d̄ + 2 identities released on one pool give s by linear algebra [RAN: 7 identities at d̄ = 5]. d̄ + 1 should give it by rounding. Up to d̄ − 1 identities (d̄ − 2 at d̄ = 10) it is a lattice problem that a crude estimate puts above plain RLWE. So fork tolerance is bought one column per fork. The 2f+1 design's hope that 34 forks stay hard needs about 40 columns, which is the 17× column.
+7. **Forks** (§6). d̄ + 2 identities released on one pool give s by linear algebra [RAN: 7 identities at d̄ = 5]. d̄ + 1 should give it by rounding. Up to d̄ − 1 identities (d̄ − 2 at d̄ = 10) it is a lattice problem that a crude estimate puts above plain RLWE. So fork tolerance is bought one column per fork. The 2f+1 design's hope that 34 forks stay hard needs about 40 columns, which is the 17.6× column.
 
-**Does C1″ beat v2 for content identities?** On the hot path, yes: one message instead of two, a third of the bytes, one message delay less, a ciphertext 4 KiB smaller, and no W-certificate after the decision. It pays 1.8× to 2.4× of v2's total traffic per pool, all of it before the decision, about 0.1 s of hashing to Gaussians per validator per release, and a security argument that is weaker than v2's in two named ways (item 6). I would not adopt it over v2 until item 6 has a written answer. I would keep it as the leading candidate for content identities, because the cost objection is gone.
+**Does C1″ beat v2 for content identities?** On the hot path, yes: one message instead of two, a third of the bytes, one message delay less, a ciphertext 4 KiB smaller, and no W-certificate after the decision. It pays about 2.5× of v2's total traffic per pool (2.0× if the narrow pairs shared one V3S proof), all of it before the decision, about 0.2 s of hashing to Gaussians per validator per release, and a security argument that is weaker than v2's in two named ways (item 6). I would not adopt it over v2 until item 6 has a written answer. I would keep it as the leading candidate for content identities, because the cost objection is gone.
 
 ---
 
@@ -42,7 +42,7 @@ Prototype lane, 21 December 2026. Nothing in `crates/` was changed; the prototyp
 
 [RAN; `src/lib.rs`]
 
-**Prep(π), identity-independent.** The committee of f+1 dealers deals, with v2's V3S proofs and envelopes:
+**Prep(π), identity-independent.** The committee deals, with v2's V3S proofs and envelopes (2f+1 dealers, of which f+1 must qualify, as in v2 since its audit fixes):
 - one wide pair (p0, p1)⁽⁰⁾ at v2's width σ_p,deal;
 - d̄ narrow pairs (p0, p1)⁽ʲ⁾ at width σ_E,deal = 9.95;
 - no p3.
@@ -105,7 +105,7 @@ In Ringtail the first-round oracle takes T, and the proof needs it for three rea
 - the pairwise masks are derived from T.
 
 With jointly dealt Shamir sharings none of the three exists:
-- A pool has one matrix W, the sum over the committee. The simulator plants the trapdoor in the contribution of **one honest committee member**, chosen by a public rule (the committee has f+1 members, so one is honest). That is fixed when the pool is dealt.
+- A pool has one matrix W, the sum over the qualified dealers. W becomes public only when it is certified, after the qualified set is fixed, and it is the value at 0 of polynomials whose other points the simulator controls. So the simulator plants the trapdoor **in the sum of the qualified honest dealers' fresh parts, at certification time**. It never has to know in advance which honest dealers will qualify. (This depends on how W is certified: see §5.3.)
 - A release share is a point on a degree-f polynomial. It is determined by the value at 0 and the f corrupt points, exactly as in v2's Hyb2. There are no Lagrange coefficients and no co-releaser set.
 - The uniform coefficients of the sharing polynomials play the role of the pairwise masks, with no PRF assumption.
 
@@ -121,9 +121,9 @@ The Hint-MLWE step on W₁ itself transposes directly: one pool is one release, 
 
 [INFERRED]
 - V3S soundness and the 2f+1 honest share-holders let the simulator extract every corrupt dealer's perturbations (v2's Hyb1; it needs degree f).
-- For the one trapdoored honest dealer, ENP24's splitting gives P = P_known + P_fresh, with P_fresh a Gaussian of width σ_E,deal/√2.5 = 6.29 that is independent of the dealing transcript.
-- Under Hint-RLWE, [1 | a]·P_fresh becomes uniform (§2.1, step s,6).
-- So W₁ = D′ + [1 | a]·S, where D′ is uniform and S is short and **known to the simulator**: the other dealers' perturbations plus P_known. This is Ringtail's step s,7, with a shift that happens to contain the other dealers.
+- For each qualified honest dealer, ENP24's splitting gives P = P_known + P_fresh, with P_fresh a Gaussian of width σ_E,deal/√2.5 = 6.29 that is independent of the dealing transcript. At least one honest dealer is qualified.
+- Under Hint-RLWE, [1 | a]·ΣP_fresh becomes uniform (§2.1, step s,6).
+- So W₁ = D′ + [1 | a]·S, where D′ is uniform and S is short and **known to the simulator**: the corrupt dealers' perturbations plus the honest dealers' P_known. This is Ringtail's step s,7, with a shift that happens to contain the other dealers.
 - D′ is replaced by a matrix with a trapdoor. The preimage is taken under D′ alone, and S·u is added to the response. No trapdoor for a sum is ever needed, and corrupt dealers may choose their part after seeing the honest part without harm.
 
 **Trapdoor shape at rank 1.** D′ = [d₁ | d₂ | G − [d₁ | d₂]·T] ∈ R_q^{1×(2+k)}, k = ⌈log_b q⌉, T ∈ R^{2×k} [READ Ringtail Thm 2.8, lines 643–685, with m = 1]. With 2019/1029's approximate gadget, the l low gadget entries are dropped: d̄ = 2 + k − l, and a preimage satisfies D′·u = y − e for a Gaussian e of width σ_g·√((b^{2l} − 1)/(b² − 1)) [READ 2019/1029 Thm 4.1 and Thm B.2, lines 1131–1160, 2540–2646 of 2,646; the theorem is for uniform targets, which is our case]. The error is subtracted from the simulated z0, so the wide perturbation must be wide enough to hide it. It is: 2^34 against 2^36.4.
@@ -198,58 +198,59 @@ The widths in §5 use σ_g = √(b² + 1)·η for the gadget lattice, the Gram�
 | Variant (trapdoor in the proof) | d̄ | log₂ σ_u | preimage error | wide mask needed (fresh, log₂) | change to σ_p,deal | worst-case noise (log₂; q/4 = 59) |
 |---|---|---|---|---|---|---|
 | v2 | — | — | — | 36.39 | — | 57.40 |
-| **G5**: approximate gadget, b = 2^11, 3 of 6 entries cut | 5 | 21.65 | 2^34.2 | 36.42 | **+0.03 bits** | 57.53 |
-| **G6**: approximate gadget, b = 2^9, 3 of 7 cut | 6 | 19.76 | 2^28.2 | 36.39 | none | 57.43 |
-| **G10**: exact gadget, b = 2^8 (Ringtail's shape) | 10 | 19.07 | 0 | 36.39 | none | 57.43 |
-| approximate gadget, b = 2^15.25, 2 of 4 cut | 4 | 25.74 | 2^31.7 | 36.47 | +0.08 bits | 58.83 |
-| Ringtail's 128-bit row carried over | 48 | 27.20 | 0 | 39.03 | +2.64 bits | 62.83 (does not fit) |
+| **G5**: approximate gadget, b = 2^11, 3 of 6 entries cut | 5 | 21.65 | 2^34.2 | 36.42 | **+0.03 bits** | 57.54 |
+| **G6**: approximate gadget, b = 2^9, 3 of 7 cut | 6 | 19.76 | 2^28.2 | 36.39 | none | 57.44 |
+| **G10**: exact gadget, b = 2^8 (Ringtail's shape) | 10 | 19.07 | 0 | 36.39 | none | 57.44 |
+| approximate gadget, b = 2^15.25, 2 of 4 cut | 4 | 25.74 | 2^31.7 | 36.47 | +0.08 bits | 58.84 |
+| Ringtail's 128-bit row carried over | 48 | 27.20 | 0 | 39.03 | +2.64 bits | 62.84 (does not fit) |
 
 - The wide mask has two jobs in two different hybrids: hiding P_fresh·u (floor 2^10.8·σ_u at d̄ = 5) and hiding c0·s over the release budget (2^36.39 at Q = 2^36). The requirement is the larger of the two, not the sum. For d̄ ≤ 10 the second dominates, so **q, β, M and the ciphertext moduli do not move**.
 - New widths: σ_E,deal = 9.95 for the narrow pairs; σ_x = 2^31.89 for x_id (v2's bound for p3, without the V3S factor). The p3 dealing at 2^32.7 is gone.
 - ν_u2 goes from 5 to 13: z3 = x_id is a hash output of honest width, where v2 had to budget for a dealt p3 at the V3S slack (worst case 2^46.6). The ciphertext header shrinks from 74,400 to 70,304 B. [RAN: decryption succeeds; measured noise below]
-- The hardness instances are v2's: RLWE at (4096, 2^61, σ = 3.147) for the columns of W₁ and for the trapdoor's pseudorandomness is the instance v2 estimates for its key (222.8 bits Core-SVP, quoted in `docs/c1/v2/params.md`). B_z is 2^54.64 against v2's 2^54.54. **I ran no estimator.** [INFERRED]
+- The hardness instances are v2's: RLWE at (4096, 2^61, σ = 3.147) for the columns of W₁ and for the trapdoor's pseudorandomness is the instance v2 estimates for its key (222.8 bits Core-SVP, quoted in `docs/c1/v2/params.md`). B_z is 2^54.65 against v2's 2^54.54. **I ran no estimator.** [INFERRED]
 - §4.2 is not in the table. With it: budget 2^30.5, or +2.7 bits.
-- The script also has rows for NTRU-type trapdoors (d̄ = 2 or 3). I found no source for such a trapdoor on a 1×3 matrix at this degree and did not vet them. If one exists, C1″ costs about 1.3× v2 in total.
+- The script also has rows for NTRU-type trapdoors (d̄ = 2 or 3). I found no source for such a trapdoor on a 1×3 matrix at this degree and did not vet them. If one exists, C1″ costs 1.3× to 1.8× v2 in total.
 
 ### 5.2 Measured at real parameters
 
-[RAN `c1nm_measure --params r4096 --n 100 --f 33 --variant g5 --v2-prep --threads 4 --enc-trials 256`, and the other variants; outputs `out/measure-*.out`. Built against the working tree of `crates/pqtr-c1` on 21 December (commit `61e79b0` plus the v2 lane's uncommitted edits at that time). The machine was heavily loaded by other jobs, so times are upper estimates; bytes are exact.]
+[RAN `sh scripts/measure_all.sh`; outputs `out/measure-*.out`. Built against `crates/pqtr-c1` at commit `4f280da` (v2 with its audit fixes: a Prep committee of 2f+1 = 67 dealers). Run on a 24-thread Linux build machine that was itself busy (load 25–40), so times are upper estimates and only their ratios mean much; bytes are exact. An earlier run on the 34-dealer committee gave the same bytes per dealer to within 32 B.]
 
 | | C1 v2 Prep | C1″ G5 | C1″ G6 | C1″ G10 | 48 columns (1 dealing, 8 receivers) |
 |---|---|---|---|---|---|
 | Header per dealer (B) | 202,570 | 401,738 | 401,738 | 600,906 | 2,493,002 |
-| Envelope per dealer per validator (B) | 100,415 | 387,881 | 450,345 | 706,579 | 3,140,802 |
-| Received per validator per pool | 9.82 MiB | 25.60 MiB | 27.63 MiB | 42.40 MiB | 182.68 MiB |
-| Dealing CPU per dealer | 0.33–0.40 s | 0.95–1.04 s | 0.78 s | 1.32 s | 6.8 s |
-| Check one dealing (one validator) | ≤ 3.0 ms | ≤ 11.4 ms | ≤ 12.7 ms | ≤ 21.7 ms | ≤ 74 ms |
+| Envelope per dealer per validator (B) | 100,383 | 387,849 | 450,313 | 706,547 | 3,140,770 |
+| Received per validator per pool | 19.36 MiB | 50.45 MiB | 54.44 MiB | 83.54 MiB | 359.98 MiB |
+| Dealing CPU per dealer | 0.58 s | 1.96–2.06 s | 2.48 s | 3.77 s | 16.5 s |
+| Check one dealing (one validator) | ≤ 16.6 ms | ≤ 57–67 ms | ≤ 82 ms | ≤ 112 ms | ≤ 575 ms |
 | Pool state per validator (B) | 93,696 | 374,784 | 437,248 | 687,104 | 3,060,736 |
 | Syndrome share, once per pool (B) | — | 187,392 | 218,624 | 343,552 | 1,530,368 |
 
-- The v2 column reproduces v2's own report (9.82 MiB). Two thirds of it is V3S proofs.
-- `pqtr-c1`'s V3S challenge supports at most 16,384 coordinates per block, which is two narrow pairs at d = 4096. So the prototype deals the narrow pairs in blocks of two, each with its own 99.6 kB proof. With one proof for all narrow pairs, G5's dealing would be 18.9 MiB (1.93×). [INFERRED arithmetic in `params.py`]
+- Two thirds of v2's Prep traffic is V3S proofs.
+- `pqtr-c1`'s V3S challenge supports at most 16,384 coordinates per block, which is two narrow pairs at d = 4096. So the prototype deals the narrow pairs in blocks of two, each with its own 99.6 kB proof. With one proof for all narrow pairs, G5's dealing would be 37.3 MiB (1.93×) and its total 2.0× v2. [INFERRED arithmetic in `params.py`]
+- A dealer and a checker each do about 3.5 times v2's work at d̄ = 5.
 
-Release of one identity, G5 [RAN]:
+Release of one identity, G5 [RAN, same run and the `--worst-dealers` run]:
 
 | Step | Measured |
 |---|---|
-| Certify W (84 shares present, 17 of them wrong, 16 validators silent) | 56–131 ms |
-| Hash to (u, x_id), cap check, w_id, Decomp | 100–147 ms |
-| One validator's release share, after that | 0.5–0.8 ms |
+| Certify W (84 shares present, 17 of them wrong, 16 validators silent) | 0.54–0.58 s |
+| Hash to (u, x_id), cap check, w_id, Decomp | 210–244 ms |
+| One validator's release share, after that | 3.7–3.8 ms |
 | Release message | 31,232 B + 3,309 B signature |
-| Combine (84 shares, 17 wrong) | 10–13 ms |
-| Decrypt | 3.0 ms, correct |
-| Key norm, honest dealers | 2^53.19 (B_z = 2^54.64) |
-| Decryption noise, honest dealers, 65,536 coefficients | max 2^55.98, rms 2^54.37; q/4 = 2^59 |
-| Same, plus one extra dealing at 680 times the honest widths | key norm 2^53.64; max 2^56.44 |
+| Combine (84 shares, 17 wrong) | 97–100 ms |
+| Decrypt | 12.5–13.5 ms, correct |
+| Key norm, honest dealers | 2^53.20 (B_z = 2^54.65) |
+| Decryption noise, honest dealers, 65,536 coefficients | max 2^56.03, rms 2^54.36; q/4 = 2^59 |
+| Same, plus one extra dealing at 680 times the honest widths | key norm 2^53.61; max 2^56.22 |
 
-- The hashing step is the new CPU cost: about 25,000 wide discrete Gaussians per release per validator. v2's release steps are a few milliseconds.
+- The hashing step is the new CPU cost: about 25,000 wide discrete Gaussians per release per validator, roughly 17 decryptions' worth on this machine.
 - The "680 times" run stands in for 33 malicious dealers at V3S slack 20.6. Its extra perturbation is random, not lined up with u, so it is a sanity check. The worst case is the bound in §5.1.
-- Toy size (degree 256, n = 7, f = 2): `out/measure-toy-n7-g5.out`, and four tests [RAN `cargo test --release --lib -- c1nm`: 4 passed].
+- Toy size (degree 256, n = 7, f = 2): `out/measure-toy-n7-g5.out`, and four tests [RAN `cargo test --release --lib -- c1nm`: 4 passed, at `4f280da`].
 
 ### 5.3 Certifying W
 
-- Built: every validator broadcasts its share of the 1 + d̄ syndromes and W is decoded with v2's agreement rule. It needs no synchrony beyond v2's. It costs each validator n·((1 + d̄)·31,232 + 3,309) B of inbound traffic per pool: 18.2 MiB for G5. [RAN for correctness; traffic INFERRED]
-- Not built: each dealer publishes the syndromes of its own dealing in its header, with one fingerprint polynomial that every receiver checks at its own point (the mechanism of `docs/c1/v2-2f/design.md` §4.2 for b_j). Then W is a sum of broadcast values and no validator broadcasts shares: 34·(1 + d̄)·31,232 B = 6.1 MiB for G5. At degree f, 2f+1 acknowledgements pin the polynomial. [INFERRED]
+- Built: after the qualified set is fixed, every validator broadcasts its share of the 1 + d̄ syndromes, and W is decoded with v2's agreement rule. It needs no synchrony beyond v2's. It costs each validator n·((1 + d̄)·31,232 + 3,309) B of inbound traffic per pool: 18.2 MiB for G5. [RAN for correctness; traffic INFERRED]
+- Not built, and **not compatible with the proof sketch as it stands**: each dealer publishes the syndromes of its own dealing in its header, with a fingerprint polynomial that every receiver checks at its own point (the mechanism of `docs/c1/v2-2f/design.md` §4.2 for b_j). That would cost 67·(1 + d̄)·31,232 B = 12.0 MiB for G5. But then an honest dealer's syndromes are public before anyone knows which honest dealers qualify, and the simulator would have to put the trapdoor into one of them in advance. A trapdoor secret shared by all honest dealers does not work: without a fresh error per dealer two of their matrices reveal it by linear algebra. This option needs a Prep in which every honest dealer is certain to qualify. [INFERRED]
 
 ---
 
@@ -267,13 +268,13 @@ This holds over the integers, since every term is far below q. Each extra identi
 | 2 … d̄ − 1 (d̄ − 2 at d̄ = 10) | fewer equations than unknowns by at least 3 (4 at d̄ = 10) | lattice problem; crude estimate above plain RLWE [RAN `scripts/forks.py`] |
 | d̄ (and d̄ − 1 at d̄ = 10) | short by 2 (or 3) | crude estimate **below 128 bits**: 2^93 at d̄ = 5, 2^72 at d̄ = 6, 2^119 and 2^25 at d̄ = 10 |
 | d̄ + 1 | short by 1 | rank-1 solution module; the short solution should fall to rounding [INFERRED, not run] |
-| d̄ + 2 | square system | **s by linear algebra** [RAN: test `c1nm_d_bar_plus_two_releases_on_one_pool_give_s_by_linear_algebra`; at real size 7 identities for G5, 8 for G6, 12 for G10, in 1 to 3 seconds] |
+| d̄ + 2 | square system | **s by linear algebra** [RAN: test `c1nm_d_bar_plus_two_releases_on_one_pool_give_s_by_linear_algebra`; at real size 7 identities for G5, 8 for G6, 12 for G10, in 2 to 6 seconds] |
 
 - For comparison, v2 and C1′ lose s to **two** identities on one pool.
 - The estimate in `forks.py` is the primal attack on the lattice cut out by the exact equations, with the RLWE relations added, under the geometric-series assumption. It ignores ring structure and other attack families. It is a first look.
 - There is no proof for two identities. The difference of two releases is a hint with no fresh mask, so Hint-MLWE does not apply.
 - **At t = f+1 this does not matter**: a coalition that can fork already holds s (v2 spec §0 #6).
-- **At t = 2f+1 it matters, and it changes the weighing in `docs/c1/v2-2f/design.md` §4.9.** That section assumes 48 columns and notes that 34 forks stay below d̄ + 2 = 50. With the cheap variants, 7 to 12 forks give s. Tolerating 34 forks needs about 40 columns [RAN `forks.py`: at 48 columns the estimate holds up to 40 identities], which costs about 17× v2's traffic at degree f. So at 2f+1 the two benefits of C1″ trade against each other: one message is cheap, fork tolerance costs one column per fork.
+- **At t = 2f+1 it matters, and it changes the weighing in `docs/c1/v2-2f/design.md` §4.9.** That section assumes 48 columns and notes that 34 forks stay below d̄ + 2 = 50. With the cheap variants, 7 to 12 forks give s. Tolerating 34 forks needs about 40 columns [RAN `forks.py`: at 48 columns the estimate holds up to 40 identities], which costs about 17.6× v2's traffic at degree f. So at 2f+1 the two benefits of C1″ trade against each other: one message is cheap, fork tolerance costs one column per fork.
 
 ---
 
@@ -284,8 +285,8 @@ This holds over the integers, since every term is far below q. Each extra identi
 | Messages after the decision | 2 (ω, then ζ once 2f+1 ω agree) | 1 |
 | Latency | decision + 2 delays, or the decision of h+1 | decision + 1 delay |
 | Bytes sent after the decision | 100,314 | 34,541 |
-| Work before the decision, received per pool | 9.82 MiB | 43.8 MiB as built; 31.7 MiB with per-dealer syndromes; less with one V3S proof for the narrow block |
-| Validator CPU per release | milliseconds | about 0.1–0.3 s |
+| Work before the decision, received per pool | 19.36 MiB | 68.6 MiB as built; 55.5 MiB with one V3S proof for the narrow pairs |
+| Validator CPU per release | milliseconds | about 0.2 s (17 decryptions' worth) |
 | Ciphertext header | 74,400 B | 70,304 B |
 | Modulus | 2^61 | 2^61 |
 | Release budget | 2^36 | 2^36 if candidates are not searched; 2^30.5 against a searching proposer |
@@ -304,7 +305,7 @@ For identities that are a function of the slot, L22 §3.1 already gives one mess
 3. **§4.2.** Decide between the smaller budget and the wider mask, or find a way to hide c0 until the decision without a second message.
 4. **§4.3.** Confirm the gadget width for a prime modulus.
 5. **Run the lattice estimator** on the fork lattices of §6 and on the instances of §5.1.
-6. **Per-dealer syndromes** (§5.3) and a V3S challenge over 40,960 coordinates would bring the dealing to about 1.9× and the total to about 1.5× v2.
+6. **A V3S challenge over 40,960 coordinates** would bring the dealing to 1.9× and the total to 2.0× v2. Per-dealer syndromes (§5.3) would take it to 1.8×, if the proof can be made to fit them.
 7. **An NTRU-type trapdoor for a 1×3 matrix** would bring d̄ to 2 or 3.
 
 ## 9. What I read and did not
@@ -324,13 +325,13 @@ For identities that are a function of the slot, L22 §3.1 already gives one mess
 ## Files
 
 - `src/lib.rs`: the prototype. `src/tests.rs`: four toy-size tests. `src/bin/c1nm_measure.rs`: measurements.
-- `scripts/params.py`: parameters and byte counts. `scripts/sim_toy.py`: the simulator at toy size (needs SageMath). `scripts/forks.py`: fork estimates.
+- `scripts/measure_all.sh`: the measurement runs. `scripts/params.py`: parameters and byte counts. `scripts/sim_toy.py`: the simulator at toy size (needs SageMath). `scripts/forks.py`: fork estimates.
 - `out/`: outputs of all of the above.
 
 Rerun:
 ```
 cargo test --release --lib -- c1nm
-cargo run --release --bin c1nm_measure -- --params r4096 --n 100 --f 33 --variant g5 --v2-prep
+sh scripts/measure_all.sh        # prints every measurement; split at the "====" lines into out/
 python3 -I scripts/params.py
 python3 -I scripts/forks.py
 sage -python scripts/sim_toy.py 200

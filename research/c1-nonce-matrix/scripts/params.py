@@ -40,7 +40,7 @@ MBITS = 11
 M = 2.0 ** MBITS
 BETA = 2.0 ** 49
 N, F = 100, 33
-DEALERS = F + 1
+DEALERS = 2 * F + 1                      # Prep committee; a pool needs f + 1 of them qualified
 V3S_ROWS = 384
 SIG_BYTES = 3309  # ML-DSA-65
 GAMMA_DEC = 20.6
@@ -182,7 +182,7 @@ def report(qlog, sigma_p_deal):
     post = sigma_p_deal / sqrt(2.5)
     print(f"\n== release budget Q = 2^{qlog}: v2 needs sigma~_p = 2^{log2(st):.2f}; "
           f"v2 deals 2^{log2(sigma_p_deal):.2f}, fresh after V3S 2^{log2(post):.2f}")
-    l2_worst = (F * GAMMA_DEC + 1) * sigma_p_deal * sqrt(D)
+    l2_worst = (F * GAMMA_DEC + sqrt(F + 1)) * sigma_p_deal * sqrt(D)
     base_noise = noise(l2_worst)
     print(f"   v2 decryption noise, worst-case dealers: 2^{log2(base_noise):.2f} (q/4 = 2^{QB - 2})")
     print(f"   {'trapdoor in W1 (proof only)':44s} {'d_bar':>5s} {'tau':>5s} {'lg su':>6s} {'lg err':>6s} {'floor':>6s} "
@@ -199,7 +199,8 @@ def report(qlog, sigma_p_deal):
         scale = 2.0 ** grow
         # worst case, by Cauchy-Schwarz in every embedding: ||P u|| <= ||P||_F sqrt(tau d) sigma_u, with the
         # whole V3S-bounded block norm of every malicious dealer in one half and lined up
-        narrow_l2 = (F * GAMMA_DEC + 1) * SIGMA_E_DEAL * sqrt(2 * D * v["d_bar"]) * sqrt(tau * D) * v["sigma_u"]
+        narrow_l2 = (F * GAMMA_DEC + sqrt(F + 1)) * SIGMA_E_DEAL * sqrt(2 * D * v["d_bar"]) * sqrt(tau * D) \
+            * v["sigma_u"]
         nz = noise(scale * l2_worst + narrow_l2)   # lined up with the wide part
         v["tau"] = tau
         print(f"   {v['name']:44s} {v['d_bar']:5d} {tau:5.1f} {log2(v['sigma_u']):6.2f} "
@@ -211,7 +212,7 @@ def report(qlog, sigma_p_deal):
 
 
 def sizes(rows):
-    print("\n== bytes per validator, n = 100, f = 33, 34 dealers per pool, explicit shares")
+    print(f"\n== bytes per validator, n = {N}, f = {F}, {DEALERS} dealers per pool, explicit shares")
     env, hdr = dealing_bytes([2 * D, D])
     v2_total = env + hdr
     print(f"   ring element {E} B; V3S proof per block {proof_bytes()} B")

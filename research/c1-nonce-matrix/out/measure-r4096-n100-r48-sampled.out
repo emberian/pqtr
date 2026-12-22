@@ -4,10 +4,10 @@ d_bar = 48, log2 sigma_u = 27.20, log2 sigma_x = 31.89, sigma_e_deal = 9.95, log
 ring_element_bytes = 31232, signature_bytes = 3309
 c1nm.prep.dealers_run = 1
 c1nm.prep.header_bytes = 2493002 (broadcast by each dealer)
-c1nm.prep.envelope_bytes = 3140802 (one dealer to one validator)
-c1nm.prep.deal_cpu_s_per_dealer = 6.778
-c1nm.prep.check_cpu_ms_per_dealing_per_validator <= 74.25 (wall time times threads, 8 checks)
-c1nm.prep.received_per_validator_per_pool = 191549336 (182.68 MiB, 34 dealers)
+c1nm.prep.envelope_bytes = 3140770 (one dealer to one validator)
+c1nm.prep.deal_cpu_s_per_dealer = 16.509
+c1nm.prep.check_cpu_ms_per_dealing_per_validator <= 574.62 (wall time times threads, 8 checks)
+c1nm.prep.received_per_validator_per_pool = 377462724 (359.98 MiB, 67 dealers)
 c1nm.prep.pool_state_bytes_per_validator = 3060736
 c1nm.w_share_bytes = 1530368 (+ signature), once per pool at dealing time
 sampled run: stopping before release

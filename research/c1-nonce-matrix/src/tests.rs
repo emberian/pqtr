@@ -18,7 +18,7 @@ fn world(nm: NmParams, seed: &[u8]) -> World {
     let mk = trusted_master_key(&ctx, &mut rng);
     let pool = 5;
     let (shares, stats) = run_prep(&ctx, &roster, &keys, pool, 2, &mut rng);
-    assert_eq!(stats.dealers, ctx.setup.f + 1);
+    assert_eq!(stats.dealers, ctx.setup.committee(pool).len());
     let parties: Vec<usize> = (0..ctx.setup.n).collect();
     let w_shares: Vec<Vec<Poly>> = shares.iter().map(|s| w_share(&ctx, &mk.mpk, s)).collect();
     let (w, off) = certify_w(&ctx, &parties, &w_shares).expect("W certifies");
@@ -46,7 +46,7 @@ fn c1nm_one_message_release_decrypts_despite_f_wrong_shares() {
     let ctx = &wd.ctx;
     let id = b"height 9, block 0xabc".to_vec();
     // The sender needs only mpk and the identity; the ciphertext is v2's.
-    let ct = ibe::encrypt(&ctx.ring, &wd.mk.mpk, &id, b"sealed until decided", b"", [3u8; 32]);
+    let ct = ibe::encrypt_with_seed(&ctx.ring, &wd.mk.mpk, &id, b"sealed until decided", b"", [3u8; 32]);
     let (rc, mut z1) = release(&wd, &id);
     // f validators send values off the polynomial.
     let mut rng = ShakeRng::from_parts(&[b"c1nm/garbage"]);

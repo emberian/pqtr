@@ -57,7 +57,7 @@ fn main() {
         _ => NmParams::G5,
     };
     let ctx = Ctx::new(base, n, f, nm);
-    let committee = f + 1;
+    let committee = ctx.setup.committee(0).len();
     let dealers: usize = arg("--dealers").map(|s| s.parse().unwrap()).unwrap_or(committee);
     let receivers: usize = arg("--receivers").map(|s| s.parse().unwrap()).unwrap_or(n);
     let enc_trials: usize = arg("--enc-trials").map(|s| s.parse().unwrap()).unwrap_or(64);
@@ -140,7 +140,7 @@ fn main() {
 
     // ---- one decided identity: one message ----
     let id = pqtr_c1::release::identity(&ctx.setup, 7, &[0xabu8; 32]);
-    let ct = ibe::encrypt(&ctx.ring, &mk.mpk, &id, b"sealed until decided", b"", [9u8; 32]);
+    let ct = ibe::encrypt_with_seed(&ctx.ring, &mk.mpk, &id, b"sealed until decided", b"", [9u8; 32]);
     println!("ciphertext.kem_bytes = {} (v2 at nu_u2 = 5: {})", ct.kem_bytes.len(), C1Params { nu_u2: 5, ..p }.ct_kem_bytes());
     let t = Instant::now();
     let rc = release_ctx(&ctx, &mk.mpk, pool, &w, &id);

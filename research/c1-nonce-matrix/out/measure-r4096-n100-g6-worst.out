@@ -3,22 +3,22 @@ variant = G6 (approximate gadget b=2^9, k=7, l=3)
 d_bar = 6, log2 sigma_u = 19.76, log2 sigma_x = 31.89, sigma_e_deal = 9.95, log2 sigma_p_deal = 37.05, nu_u2 = 13
 ring_element_bytes = 31232, signature_bytes = 3309
 worst-dealers: added one dealing at 679.8 times the honest widths
-c1nm.prep.dealers_run = 34
+c1nm.prep.dealers_run = 67
 c1nm.prep.header_bytes = 401738 (broadcast by each dealer)
-c1nm.prep.envelope_bytes = 450345 (one dealer to one validator)
-c1nm.prep.deal_cpu_s_per_dealer = 0.783
-c1nm.prep.check_cpu_ms_per_dealing_per_validator <= 12.71 (wall time times threads, 3400 checks)
-c1nm.prep.received_per_validator_per_pool = 28970822 (27.63 MiB, 34 dealers)
+c1nm.prep.envelope_bytes = 450313 (one dealer to one validator)
+c1nm.prep.deal_cpu_s_per_dealer = 2.478
+c1nm.prep.check_cpu_ms_per_dealing_per_validator <= 82.38 (wall time times threads, 6700 checks)
+c1nm.prep.received_per_validator_per_pool = 57087417 (54.44 MiB, 67 dealers)
 c1nm.prep.pool_state_bytes_per_validator = 437248
 c1nm.w_share_bytes = 218624 (+ 3309 signature), once per pool at dealing time
-c1nm.w_share_cpu_ms = 0.94
-c1nm.certify_w_ms = 61.9 (84 shares, 17 off the polynomial, 16 silent)
+c1nm.w_share_cpu_ms = 8.09
+c1nm.certify_w_ms = 725.3 (84 shares, 17 off the polynomial, 16 silent)
 ciphertext.kem_bytes = 70304 (v2 at nu_u2 = 5: 74400)
-c1nm.derive_ms = 69.9 (hash to u, x_id, w_id, c0; 0 re-hash)
-c1nm.release_share_cpu_ms = 0.505 (after derive)
+c1nm.derive_ms = 170.4 (hash to u, x_id, w_id, c0; 0 re-hash)
+c1nm.release_share_cpu_ms = 5.294 (after derive)
 c1nm.release_message_bytes = 31232 (+ 3309 signature): the only message after the decision
-c1nm.combine_ms = 10.0 (84 shares, 17 off the polynomial)
-decrypt_ms = 3.0: ok
-key_norm = 2^53.59 (B_z = 2^54.57)
-decryption_noise = max 2^56.18, rms 2^54.47 over 65536 coefficients; q/4 = 2^59.00
-forks: 7 identities on one pool: linear algebra gives s: false; 8 identities: true (0.8 s)
+c1nm.combine_ms = 98.8 (84 shares, 17 off the polynomial)
+decrypt_ms = 15.0: ok
+key_norm = 2^53.58 (B_z = 2^54.57)
+decryption_noise = max 2^56.44, rms 2^54.47 over 65536 coefficients; q/4 = 2^59.00
+forks: 7 identities on one pool: linear algebra gives s: false; 8 identities: true (2.5 s)

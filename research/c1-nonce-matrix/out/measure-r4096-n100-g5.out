@@ -2,30 +2,30 @@ profile = P-R4096 (d = 4096, q bits = 61), n = 100, f = 33, degree = 33
 variant = G5 (approximate gadget b=2^11, k=6, l=3)
 d_bar = 5, log2 sigma_u = 21.65, log2 sigma_x = 31.89, sigma_e_deal = 9.95, log2 sigma_p_deal = 37.08, nu_u2 = 13
 ring_element_bytes = 31232, signature_bytes = 3309
-v2.prep.dealers_run = 34
+v2.prep.dealers_run = 67
 v2.prep.header_bytes = 202570 (broadcast by each dealer)
-v2.prep.envelope_bytes = 100415 (one dealer to one validator)
-v2.prep.deal_cpu_s_per_dealer = 0.398
-v2.prep.check_cpu_ms_per_dealing_per_validator <= 2.79 (wall time times threads, 3400 checks)
-v2.prep.received_per_validator_per_pool = 10301490 (9.82 MiB, 34 dealers)
+v2.prep.envelope_bytes = 100383 (one dealer to one validator)
+v2.prep.deal_cpu_s_per_dealer = 0.575
+v2.prep.check_cpu_ms_per_dealing_per_validator <= 16.57 (wall time times threads, 6700 checks)
+v2.prep.received_per_validator_per_pool = 20297851 (19.36 MiB, 67 dealers)
 v2.prep.pool_state_bytes_per_validator = 93696
 v2.hot_path_bytes_per_validator = 100314 (omega 31232 + zeta 62464 + 2 signatures), 2 messages
-c1nm.prep.dealers_run = 34
+c1nm.prep.dealers_run = 67
 c1nm.prep.header_bytes = 401738 (broadcast by each dealer)
-c1nm.prep.envelope_bytes = 387881 (one dealer to one validator)
-c1nm.prep.deal_cpu_s_per_dealer = 0.947
-c1nm.prep.check_cpu_ms_per_dealing_per_validator <= 11.41 (wall time times threads, 3400 checks)
-c1nm.prep.received_per_validator_per_pool = 26847046 (25.60 MiB, 34 dealers)
+c1nm.prep.envelope_bytes = 387849 (one dealer to one validator)
+c1nm.prep.deal_cpu_s_per_dealer = 1.961
+c1nm.prep.check_cpu_ms_per_dealing_per_validator <= 57.00 (wall time times threads, 6700 checks)
+c1nm.prep.received_per_validator_per_pool = 52902329 (50.45 MiB, 67 dealers)
 c1nm.prep.pool_state_bytes_per_validator = 374784
 c1nm.w_share_bytes = 187392 (+ 3309 signature), once per pool at dealing time
-c1nm.w_share_cpu_ms = 0.82
-c1nm.certify_w_ms = 55.6 (84 shares, 17 off the polynomial, 16 silent)
+c1nm.w_share_cpu_ms = 5.39
+c1nm.certify_w_ms = 536.2 (84 shares, 17 off the polynomial, 16 silent)
 ciphertext.kem_bytes = 70304 (v2 at nu_u2 = 5: 74400)
-c1nm.derive_ms = 147.4 (hash to u, x_id, w_id, c0; 0 re-hash)
-c1nm.release_share_cpu_ms = 0.774 (after derive)
+c1nm.derive_ms = 243.5 (hash to u, x_id, w_id, c0; 1 re-hash)
+c1nm.release_share_cpu_ms = 3.662 (after derive)
 c1nm.release_message_bytes = 31232 (+ 3309 signature): the only message after the decision
-c1nm.combine_ms = 13.0 (84 shares, 17 off the polynomial)
-decrypt_ms = 3.0: ok
-key_norm = 2^53.19 (B_z = 2^54.64)
-decryption_noise = max 2^55.98, rms 2^54.37 over 65536 coefficients; q/4 = 2^59.00
-forks: 6 identities on one pool: linear algebra gives s: false; 7 identities: true (1.4 s)
+c1nm.combine_ms = 96.8 (84 shares, 17 off the polynomial)
+decrypt_ms = 12.5: ok
+key_norm = 2^53.20 (B_z = 2^54.65)
+decryption_noise = max 2^56.03, rms 2^54.36 over 65536 coefficients; q/4 = 2^59.00
+forks: 6 identities on one pool: linear algebra gives s: false; 7 identities: true (1.6 s)
