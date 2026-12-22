@@ -258,7 +258,12 @@ impl Mint for Cascade {
                 return Err(Error::InvalidKey);
             }
             let mut layer = Zeroizing::new([0u8; 32]);
-            shake256(&[LAYER, coins, &(i as u32).to_le_bytes()], &mut *layer);
+            // The commitment is in the derivation so that coins used twice
+            // by mistake do not give two items one layer key.
+            shake256(
+                &[LAYER, coins, commitment, &(i as u32).to_le_bytes()],
+                &mut *layer,
+            );
             let (ct, ss) = kem::encapsulate(&key, *layer);
             let ss = Zeroizing::new(ss);
             let sealed = body::seal(&layer_key(&ss, ct.as_ref()), LAYER, &item)

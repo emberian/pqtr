@@ -465,7 +465,7 @@ from public data and adds nothing to a member's own commitment.
   under X(`pqtr/v2/mint-layer` || shared secret || c, 32 bytes) with
   associated data `pqtr/v2/mint-layer`, around the 32-byte holder;
   32 + 1136m bytes. Layer i's encapsulation coins are
-  X(`pqtr/v2/mint-layer` || coins || i:u32, 32 bytes).
+  X(`pqtr/v2/mint-layer` || coins || holder || i:u32, 32 bytes).
 * Key list of a class and epoch: the opened holders in ascending order,
   each once.
 * Spend = class:u16 || epoch:u64 || T || holder (32) || one-time signature
