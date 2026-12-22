@@ -19,12 +19,23 @@
 //! issues a [Decision] only for an outcome whose admitting block is locally
 //! committed, and [crate::Master::resolve] takes nothing else.
 //!
+//! An aggregate lane resolves to a batch, not to an outcome: the block
+//! that lists the orders of a linear release fixes their batch digest
+//! ([Resolver::submit_batch]), at most once per lane, and a member sums
+//! that batch and no other ([crate::Master::release_sum] takes the
+//! [Decision]). Members that summed different batches of one tag would
+//! release shares of two totals, and the difference of two totals can be
+//! one order. Agreement on the committed block is what gives every honest
+//! member the same batch; a signed sum for any other batch is evidence
+//! ([Resolver::verify_wrong_batch]).
+//!
 //! This module is a model of the home chain's state machine. Verifying a
 //! foreign chain's finality, a signer threshold or a TLS notary is the
 //! integrator's [Evidence] implementation; only the clock is built in.
 use crate::Error;
+use crate::linear::{LinearPolicy, SumRelease};
 use crate::reservation::{Admission, Cell, Funding, Receipt, Reservation, TicketBook};
-use crate::schedule::Commitment;
+use crate::schedule::{Commitment, Member};
 use crate::tag::{Kind, Tag};
 use crate::tickets::{ExcludedTicket, MAX_TICKET_BITS};
 use pqtr_core::{Hash, Slot, sha3_256};
@@ -60,8 +71,9 @@ impl Resolution {
     }
     fn valid(&self) -> bool {
         match self.kind {
-            Kind::Clock => self.outcomes == 1,
-            Kind::Aggregate => false,
+            // An aggregate lane has one outcome, "summed"; what it resolves
+            // to is the batch.
+            Kind::Clock | Kind::Aggregate => self.outcomes == 1,
             _ => self.outcomes >= 2,
         }
     }
@@ -96,6 +108,9 @@ struct Lane {
     admitted: Option<(u32, u64)>,
     /// Set for a ticketed lane.
     book: Option<TicketBook>,
+    /// For an aggregate lane: the batch its admitting block fixed. None
+    /// after admission means the deadline came with no batch.
+    batch: Option<Hash>,
 }
 
 /// A lane's admitted outcome, once the block that admitted it is committed
@@ -109,6 +124,8 @@ pub struct Decision {
     /// For a ticketed lane: the ticket space and the admitted outcome's
     /// tickets that have a cell, ascending.
     tickets: Option<(u8, Vec<u32>)>,
+    /// For an aggregate lane: the digest of the one batch to sum.
+    batch: Option<Hash>,
 }
 
 impl Decision {
@@ -132,6 +149,24 @@ impl Decision {
     /// all that a member reads before it releases.
     pub fn included(&self) -> Option<&[u32]> {
         self.tickets.as_ref().map(|t| t.1.as_slice())
+    }
+    /// For an aggregate lane, the digest of the batch its block fixed: the
+    /// only batch a member sums for this tag. None if the lane closed at
+    /// its deadline with no batch, or is not an aggregate lane.
+    pub fn batch(&self) -> Option<Hash> {
+        self.batch
+    }
+    /// A decision as [Resolver::decision] would issue it for an aggregate
+    /// tag and batch, for tests of the member's own checks.
+    #[cfg(test)]
+    pub(crate) fn for_batch(tag: Tag, batch: Option<Hash>) -> Self {
+        Self {
+            tag,
+            height: 0,
+            founding: [0; 32],
+            tickets: None,
+            batch,
+        }
     }
 }
 
@@ -187,7 +222,86 @@ impl Resolver {
             height,
             founding: l.digest,
             tickets: l.book.as_ref().map(|b| (b.bits, b.included(outcome))),
+            batch: l.batch,
         })
+    }
+
+    /// Found an aggregate lane for one linear policy. The founding record
+    /// names the policy, so the lane's batch is a batch of that policy.
+    pub fn found_aggregate(
+        &mut self,
+        lane: u64,
+        deadline: u64,
+        policy: &LinearPolicy,
+    ) -> Result<Hash, Error> {
+        if policy.tag() != self.tag(Kind::Aggregate, lane, 0) {
+            return Err(Error::WrongSlot);
+        }
+        let resolution = Resolution {
+            kind: Kind::Aggregate,
+            outcomes: 1,
+            deadline,
+            verifier: policy.id().to_vec(),
+        };
+        self.found(lane, resolution)
+    }
+
+    /// The key of a policy's aggregate lane, if the lane was founded for
+    /// that policy.
+    fn aggregate(&self, policy: &LinearPolicy) -> Result<(Kind, u64), Error> {
+        let tag = policy.tag();
+        if tag != self.tag(Kind::Aggregate, tag.lane(), 0) {
+            return Err(Error::WrongSlot);
+        }
+        let key = (Kind::Aggregate, tag.lane());
+        let l = self.lanes.get(&key).ok_or(Error::WrongLane)?;
+        if l.resolution.verifier != policy.id() {
+            return Err(Error::WrongPolicy);
+        }
+        Ok(key)
+    }
+
+    /// Apply a block at `height` that lists the orders of an aggregate
+    /// lane: fix their batch digest, before the deadline and at most once.
+    /// The batch rule is checked here, so the fixed batch is one that every
+    /// member will sum. A second batch for the lane is refused, as is a
+    /// committed height.
+    pub fn submit_batch(
+        &mut self,
+        height: u64,
+        policy: &LinearPolicy,
+        ctx: &[u8],
+        orders: &[&[u8]],
+    ) -> Result<Hash, Error> {
+        self.open(height)?;
+        let key = self.aggregate(policy)?;
+        let l = self.lanes.get_mut(&key).ok_or(Error::WrongLane)?;
+        if l.admitted.is_some() || height >= l.resolution.deadline {
+            return Err(Error::WrongLane);
+        }
+        let batch = policy.batch(ctx, orders)?;
+        l.admitted = Some((0, height));
+        l.batch = Some(batch);
+        Ok(batch)
+    }
+
+    /// Check a sum release against the lane's own decision: evidence that
+    /// its member signed a sum for a batch other than the one the chain
+    /// fixed (or for any batch, when the lane closed without one). An
+    /// honest member signs one sum, for the decided batch. Returns the
+    /// member.
+    pub fn verify_wrong_batch(
+        &self,
+        policy: &LinearPolicy,
+        release: &SumRelease,
+    ) -> Result<Member, Error> {
+        let (kind, lane) = self.aggregate(policy)?;
+        let d = self.decision(kind, lane)?;
+        policy.verify_sum(release)?;
+        if d.batch == Some(release.batch) {
+            return Err(Error::NotEquivocation);
+        }
+        Ok(release.member)
     }
 
     /// Found a ticketed lane: the resolution, a ticket space of 2^bits per
@@ -342,6 +456,7 @@ impl Resolver {
                 digest,
                 admitted: None,
                 book,
+                batch: None,
             },
         );
         Ok(digest)

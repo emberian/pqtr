@@ -12,7 +12,15 @@
 //! seed is X(`pqtr/v2/seed` || node || ...) and a ticket's is
 //! X(`pqtr/v2/ticket-seed` || node || ...), both domain-separated from the
 //! children X(`pqtr/v2/ggm` || node), so no two uses share a value.
+//!
+//! An Aggregate tag's seed is never released. Its leaf commits, in the
+//! place of a seed hash, the holder of a one-time signing key from
+//! X(`pqtr/v2/sum-key` || node || ...), which signs the member's one sum
+//! release for the tag (`linear`). No hash of an Aggregate seed exists
+//! anywhere: the key a member decapsulates with is published as its
+//! encapsulation key and nothing else.
 use crate::lanes::Decision;
+use crate::ots::OneTimeKey;
 use crate::schedule::{Commitment, Entry, Epoch, Member, Release, slot_leaf};
 use crate::tag::{Kind, PATH, Tag};
 use crate::tickets::{CoverNode, MAX_TICKET_BITS, TicketRelease, TicketTable, cover, position};
@@ -105,6 +113,21 @@ fn seed_from(leaf: &[u8; 32], member: Member, tag: Tag) -> Zeroizing<[u8; 64]> {
         &mut *seed,
     );
     seed
+}
+
+/// The one-time key that signs a member's sum release for an Aggregate tag.
+fn sum_key_from(leaf: &[u8; 32], member: Member, tag: Tag) -> OneTimeKey {
+    let mut seed = Zeroizing::new([0; 32]);
+    shake256(
+        &[
+            b"pqtr/v2/sum-key",
+            leaf,
+            &member.to_le_bytes(),
+            &tag.encode(),
+        ],
+        &mut *seed,
+    );
+    OneTimeKey::from_seed(seed)
 }
 
 impl Master {
@@ -209,7 +232,13 @@ impl Master {
                 continue;
             }
             let seed = seed_from(&values[BITS], member, t);
-            let seed_hash = keccak(&[seed.as_ref()]);
+            // What the leaf holds beside the key hash: the hash of the seed
+            // that a release will open, or, for a seed that is never
+            // released, the holder of the key that signs the sum release.
+            let seed_hash = match t.kind {
+                Kind::Aggregate => sum_key_from(&values[BITS], member, t).holder(),
+                _ => keccak(&[seed.as_ref()]),
+            };
             let kp = kem::generate_key_pair(*seed);
             leaves.push(slot_leaf(member, t, &seed_hash, &keccak(&[kp.pk()])));
             entries.push(Entry::Key {
@@ -350,15 +379,26 @@ impl Master {
         Ok(r)
     }
 
-    /// The private key of a tag, for private use (linear release). The
-    /// caller must puncture the tag afterwards.
-    pub(crate) fn key_pair(&self, epoch: &Epoch, tag: Tag) -> Result<kem::MlKem768KeyPair, Error> {
-        let (_, _, seed_hash) = epoch.key(tag)?;
-        let seed = self.seed(epoch.commitment.member, tag)?;
-        if keccak(&[seed.as_ref()]) != *seed_hash {
+    /// The private key of an Aggregate tag and the one-time key that signs
+    /// its sum release, for private use (linear release). The caller must
+    /// puncture the tag afterwards. A master that is not this epoch's
+    /// derives another signing key and is refused.
+    pub(crate) fn key_pair(
+        &self,
+        epoch: &Epoch,
+        tag: Tag,
+    ) -> Result<(kem::MlKem768KeyPair, OneTimeKey), Error> {
+        if tag.kind != Kind::Aggregate {
+            return Err(Error::WrongSlot);
+        }
+        let (_, _, holder) = epoch.key(tag)?;
+        let member = epoch.commitment.member;
+        let node = self.node(&wide(tag), BITS)?;
+        let signer = sum_key_from(&node, member, tag);
+        if signer.holder() != *holder {
             return Err(Error::WrongRoot);
         }
-        Ok(kem::generate_key_pair(*seed))
+        Ok((kem::generate_key_pair(*seed_from(&node, member, tag)), signer))
     }
 
     /// Erase one tag.

@@ -494,7 +494,10 @@ last outcome (failure; for a clock lane its only outcome). Admission means
 the block that admits the outcome is decided. Operators release exactly the
 admitted tag with `Master::resolve`, after their own local commit of that
 block (see the timing rule above), which then punctures the lane. Aggregate
-tags are never released.
+tags are never released. An aggregate lane (`Resolver::found_aggregate`) has
+one outcome and resolves to a batch: the block that lists the orders of a
+linear release fixes their batch digest (`Resolver::submit_batch`), before
+the deadline and at most once, and the lane's `Decision` carries it.
 
 ### Linear release
 
@@ -524,6 +527,29 @@ refusal depends on what it decrypted. Combining interpolates Σr from t
 sums, checks the rest, corrects up to (m − t)/2 wrong sums by
 Berlekamp–Welch on a public random combination of ticks, and returns
 Σy − Σr.
+
+One batch per tag, the same for every member. `Master::release_sum` takes
+the `Decision` of the tag's aggregate lane and refuses, with `WrongBatch`
+and before it decapsulates, every batch whose digest is not the one the
+decision carries. A decision exists only after the local commit of the
+block that fixed the batch, so agreement on that block gives every honest
+member the same batch. Without this rule t members that summed a batch and
+t members that summed it without one order would between them release that
+order: both totals decode and their difference is its mask. Puncturing does
+not prevent that; it limits each member to one sum, not all members to one
+batch.
+
+A release is signed. The leaf of an Aggregate tag commits, where other
+leaves commit a seed hash, the holder of a one-time key (`ots`) derived as
+X(`pqtr/v2/sum-key` || node || member || tag) from the tag's node; no hash
+of an Aggregate seed is published. The signature covers D(`pqtr/v2/linear-
+sum` || batch digest || sum). `LinearPolicy::verify_sum` checks one release,
+`combine` refuses a release that does not verify, two differing releases of
+one member are a `SumEquivocation`, and `Resolver::verify_wrong_batch`
+convicts a member by one signed release for a batch its lane did not fix.
+A signed sum is its member's statement, not a correct sum: a builder that
+replaces a padded share of an order moves that member's sum by the
+difference, which it knows, and the decoder drops the sum.
 
 Three rules answer two attacks. A member's sum must hold each order's mask
 share once, and whatever else the batch builder makes it hold must be

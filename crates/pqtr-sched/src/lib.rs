@@ -18,7 +18,7 @@ mod tag;
 mod tickets;
 pub use envelope::{Access, Disclosure, open_branch, seal_branches, sealed_to, sealed_under};
 pub use lanes::{Clock, Decision, Evidence, Resolution, Resolver};
-pub use linear::{LinearPolicy, SumRelease};
+pub use linear::{LinearPolicy, SumEquivocation, SumRelease};
 pub use master::Master;
 pub use mint::{Cascade, Class, KeyList, Mint, Mixer, PadMint, Purchase, Spend};
 pub use opening::KeyOpening;
@@ -102,6 +102,9 @@ pub enum Error {
     NotListed,
     /// The listed key has paid for a reservation already.
     KeySpent,
+    /// The orders are not the batch that the aggregate lane's decision
+    /// fixed. A member sums that batch and no other.
+    WrongBatch,
 }
 
 impl std::fmt::Display for Error {

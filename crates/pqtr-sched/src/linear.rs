@@ -1,10 +1,30 @@
 //! Linear function release over construction A (route M). A trader with a
 //! vector x over T ticks publishes y = x + r mod p and Shamir-shares the
 //! mask r among the n members of an Aggregate tag, one ML-KEM wrap each.
-//! For a finalized batch, member j decapsulates its wraps privately, adds
-//! its shares and releases only that sum, then punctures the tag. Any t
-//! correct sums give the sum of the masks, hence the sum of the vectors;
-//! with more sums, up to (m − t)/2 wrong ones are corrected.
+//! For the batch that the tag's lane fixed, member j decapsulates its wraps
+//! privately, adds its shares and releases only that sum, signed, then
+//! punctures the tag. Any t correct sums give the sum of the masks, hence
+//! the sum of the vectors; with more sums, up to (m − t)/2 wrong ones are
+//! corrected.
+//!
+//! One batch per tag, the same for every member. The secrecy of an order
+//! is the secrecy of its mask given the sum of the masks of one batch. If
+//! some members summed a batch B and others B without one order, t sums of
+//! each would give both totals, and their difference is that order. So a
+//! member does not choose its batch: it sums the batch whose digest its
+//! lane's [Decision] carries, which exists only after the local commit of
+//! the block that listed the orders, and it refuses every other batch
+//! before it decapsulates anything. Puncturing then makes the release the
+//! member's only one.
+//!
+//! A sum release is signed with a one-time key that the member's schedule
+//! commits in the tag's leaf (an aggregate seed is never released, so the
+//! leaf holds this key's holder where other leaves hold a seed hash, and
+//! no hash of an aggregate seed is published). The signature covers the
+//! batch digest and the sum, under a key that is this member's for this
+//! tag alone. Two releases of one
+//! member that differ ([SumEquivocation]), or one for a batch the chain
+//! did not fix ([crate::Resolver::verify_wrong_batch]), convict the member.
 //!
 //! A member's sum must hold each order's mask share once, and whatever
 //! else a batch builder makes it hold must be something the builder could
@@ -33,11 +53,16 @@
 //!
 //! Not provided: verifiable sharing (a trader can deal an inconsistent
 //! sharing and spoil the batch, and correction then blames honest members),
-//! input validity (nothing proves x is in range or funded), authentication
-//! of sum releases (left to the vote signature), protection against a
-//! batch stuffed with the adversary's own orders, and any rule for which
-//! of two orders that share a ciphertext a batch builder should keep.
+//! input validity (nothing proves x is in range or funded), protection
+//! against a batch stuffed with the adversary's own orders, and any rule
+//! for which of two orders that share a ciphertext a batch builder should
+//! keep. A signed sum is the member's statement, not a correct sum: a
+//! member can sign a wrong one, and a builder that alters a padded share
+//! moves an honest member's signed sum by the public difference. Decoding
+//! corrects both.
+use crate::lanes::Decision;
 use crate::master::Master;
+use crate::ots::OneTimeSignature;
 use crate::policy::Roster;
 use crate::schedule::{Commitment, Epoch, Member, PublishedKey};
 use crate::tag::{Kind, Tag};
@@ -362,19 +387,38 @@ fn unpadded(wire: &[u64], pad: &[u64]) -> Zeroizing<Vec<u64>> {
     )
 }
 
-/// Released by one member for one batch: the sum of its mask shares.
+/// Released by one member for one batch: the sum of its mask shares,
+/// signed with the one-time key of the member's leaf for the tag.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SumRelease {
     pub member: Member,
     pub tag: Tag,
     pub batch: Hash,
     pub sum: Vec<u32>,
+    pub signature: OneTimeSignature,
 }
+
+impl SumRelease {
+    /// What the signature covers: the batch digest and the sum. The key is
+    /// the one of the member's leaf for the tag and signs nothing else, so
+    /// the signature names both.
+    fn message(batch: &Hash, sum: &[u32]) -> Hash {
+        let words: Vec<u8> = sum.iter().flat_map(|v| v.to_le_bytes()).collect();
+        sha3_256(&[b"pqtr/v2/linear-sum", batch, &words])
+    }
+}
+
+/// Two releases of one member for one tag that differ in batch or sum,
+/// both signed with the leaf's one-time key. An honest member signs once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SumEquivocation(pub SumRelease, pub SumRelease);
 
 /// The sharing policy for one Aggregate tag: a roster, a threshold and the
 /// vector length.
 pub struct LinearPolicy {
     roster: Roster,
+    /// Per member, the holder of the one-time key that signs its release.
+    signers: Vec<Hash>,
     t: usize,
     ticks: usize,
     header: Vec<u8>,
@@ -408,11 +452,16 @@ impl LinearPolicy {
             policy.extend(m.commitment.root);
             policy.extend(m.key_hash);
         }
+        // The roster keeps the members in the order given. In an aggregate
+        // leaf the first hash is the release key's holder; the roster has
+        // checked it against the member's root, which the policy names.
+        let signers: Vec<Hash> = members.iter().map(|(_, p)| p.seed_hash).collect();
         let mut header = NAME.to_vec();
         header.extend(tag.encode());
         header.extend(sha3_256(&[&policy]));
         Ok(Self {
             roster,
+            signers,
             t,
             ticks,
             header,
@@ -421,6 +470,48 @@ impl LinearPolicy {
 
     pub fn tag(&self) -> Tag {
         self.roster.tag
+    }
+
+    /// The policy's name: a digest of the tag, the threshold, the vector
+    /// length and every member's record and key. An aggregate lane is
+    /// founded for it.
+    pub fn id(&self) -> Hash {
+        sha3_256(&[b"pqtr/v2/linear-policy-id", &self.header])
+    }
+
+    /// Check one release on its own: a member of the roster, this tag, a
+    /// sum of field elements of the policy's length, and the signature of
+    /// the member's release key. Returns the member's position.
+    pub fn verify_sum(&self, s: &SumRelease) -> Result<usize, Error> {
+        let j = self
+            .roster
+            .members
+            .iter()
+            .position(|m| m.commitment.member == s.member)
+            .ok_or(Error::WrongMember)?;
+        if s.tag != self.tag() || s.sum.len() != self.ticks {
+            return Err(Error::WrongPolicy);
+        }
+        if s.sum.iter().any(|&v| u64::from(v) >= F32::P) {
+            return Err(Error::InvalidEncoding);
+        }
+        let msg = SumRelease::message(&s.batch, &s.sum);
+        if !s.signature.verify(&self.signers[j], &msg) {
+            return Err(Error::BadSignature);
+        }
+        Ok(j)
+    }
+
+    /// Check evidence that a member signed two different releases for this
+    /// tag. Returns the member.
+    pub fn verify_equivocation(&self, e: &SumEquivocation) -> Result<Member, Error> {
+        let (a, b) = (&e.0, &e.1);
+        if a.member != b.member || (a.batch == b.batch && a.sum == b.sum) {
+            return Err(Error::NotEquivocation);
+        }
+        self.verify_sum(a)?;
+        self.verify_sum(b)?;
+        Ok(a.member)
     }
 
     fn prefix(&self, ctx: &[u8]) -> Vec<u8> {
@@ -562,7 +653,9 @@ impl LinearPolicy {
         Ok(acc)
     }
 
-    /// Σx over the batch from the members' sums.
+    /// Σx over the batch from the members' sums. Every release must be
+    /// signed by its member for this batch; a release that is not refuses
+    /// the call, so a caller drops it and may keep it as evidence.
     pub fn combine(
         &self,
         ctx: &[u8],
@@ -573,22 +666,12 @@ impl LinearPolicy {
         let mut members = BTreeSet::new();
         let mut points = Vec::new();
         for s in sums {
-            let Some(j) = self
-                .roster
-                .members
-                .iter()
-                .position(|m| m.commitment.member == s.member)
-            else {
-                return Err(Error::WrongMember);
-            };
-            if s.tag != self.tag() || s.batch != batch || s.sum.len() != self.ticks {
+            let j = self.verify_sum(s)?;
+            if s.batch != batch {
                 return Err(Error::WrongPolicy);
             }
             if !members.insert(s.member) {
                 return Err(Error::DuplicateRelease);
-            }
-            if s.sum.iter().any(|&v| u64::from(v) >= F32::P) {
-                return Err(Error::InvalidEncoding);
             }
             points.push((
                 (j + 1) as u64,
@@ -616,14 +699,20 @@ impl LinearPolicy {
 }
 
 impl Master {
-    /// Decapsulate this member's wraps in the batch, release only their
-    /// sum, then puncture the tag. A second call for the tag fails.
+    /// The release rule for an aggregate lane: decapsulate this member's
+    /// wraps in the decided batch, release only their sum, signed, then
+    /// puncture the tag. `orders` must be the batch the decision fixed;
+    /// any other batch is refused before anything is decapsulated, and
+    /// leaves the member able to release for the right one. A [Decision]
+    /// exists only after the local commit of the block that fixed the
+    /// batch. A second call for the tag fails.
     pub fn release_sum(
         &mut self,
         epoch: &Epoch,
         policy: &LinearPolicy,
         ctx: &[u8],
         orders: &[&[u8]],
+        decision: &Decision,
     ) -> Result<SumRelease, Error> {
         let member = epoch.commitment().member;
         let tag = policy.tag();
@@ -633,19 +722,28 @@ impl Master {
             .iter()
             .position(|m| m.commitment.member == member)
             .ok_or(Error::WrongMember)?;
+        if decision.tag() != tag {
+            return Err(Error::WrongSlot);
+        }
         let (batch, keyed) = policy.digests(ctx, orders)?;
-        let pair = self.key_pair(epoch, tag)?;
+        if decision.batch() != Some(batch) {
+            return Err(Error::WrongBatch);
+        }
+        let (pair, signer) = self.key_pair(epoch, tag)?;
         if pair.pk() != policy.roster.members[j].key.as_ref() {
             return Err(Error::KeyMismatch);
         }
         let sum = policy.member_sum(j, pair.private_key(), orders, &keyed)?;
         drop(pair);
+        let sum: Vec<u32> = sum.iter().map(|&v| v as u32).collect();
+        let signature = signer.sign(&SumRelease::message(&batch, &sum));
         self.puncture(tag);
         Ok(SumRelease {
             member,
             tag,
             batch,
-            sum: sum.iter().map(|&v| v as u32).collect(),
+            sum,
+            signature,
         })
     }
 }
@@ -797,11 +895,17 @@ pub(crate) mod tests {
         }
     }
 
+    /// The decision of a lane that fixed this batch; of one that closed
+    /// with no batch if the batch rule refuses it.
+    fn fixed(policy: &LinearPolicy, batch: &[&[u8]]) -> Decision {
+        Decision::for_batch(policy.tag(), policy.batch(b"", batch).ok())
+    }
+
     /// What member j unpads from an order standing alone.
     fn share_of(f: &Fixture, j: usize, order: &[u8]) -> Result<Vec<u64>, Error> {
         let batch = [order];
         let (_, keyed) = f.policy.digests(b"", &batch)?;
-        let pair = f.masters[j].key_pair(&f.epochs[j], f.policy.tag())?;
+        let (pair, _) = f.masters[j].key_pair(&f.epochs[j], f.policy.tag())?;
         f.policy
             .member_sum(j, pair.private_key(), &batch, &keyed)
             .map(|s| s.to_vec())
@@ -920,7 +1024,7 @@ pub(crate) mod tests {
         let (_, keyed) = f.policy.digests(b"", batch).unwrap();
         (0..f.masters.len())
             .map(|j| {
-                let pair = f.masters[j].key_pair(&f.epochs[j], f.policy.tag()).unwrap();
+                let (pair, _) = f.masters[j].key_pair(&f.epochs[j], f.policy.tag()).unwrap();
                 f.policy
                     .member_sum(j, pair.private_key(), batch, &keyed)
                     .unwrap()
@@ -954,7 +1058,7 @@ pub(crate) mod tests {
             let (_, keyed) = f.policy.digests(b"", &[&order]).unwrap();
             let pads: Vec<Vec<u64>> = (0..n)
                 .map(|j| {
-                    let pair = f.masters[j].key_pair(&f.epochs[j], f.policy.tag()).unwrap();
+                    let (pair, _) = f.masters[j].key_pair(&f.epochs[j], f.policy.tag()).unwrap();
                     let ct = kem::MlKem768Ciphertext::try_from(f.policy.wrap(&order, j).0).unwrap();
                     let ss = kem::decapsulate(pair.private_key(), &ct);
                     let mut stream = vec![0u8; 4 * ticks];
@@ -1106,7 +1210,7 @@ pub(crate) mod tests {
         let released: Vec<Vec<u64>> = (0..n)
             .map(|j| {
                 let r = f.masters[j]
-                    .release_sum(&f.epochs[j], &f.policy, b"", &batch)
+                    .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
                     .unwrap();
                 (0..ticks)
                     .map(|i| sub::<F32>(u64::from(r.sum[i]), mine[j][i]))
@@ -1208,7 +1312,7 @@ pub(crate) mod tests {
                 );
                 for j in 0..n {
                     assert_eq!(
-                        f.masters[j].release_sum(&f.epochs[j], &f.policy, b"", &batch),
+                        f.masters[j].release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch)),
                         Err(Error::InvalidEncoding),
                         "word at {at}, member {j}"
                     );
@@ -1219,7 +1323,7 @@ pub(crate) mod tests {
         let releases: Vec<SumRelease> = (0..n)
             .map(|j| {
                 f.masters[j]
-                    .release_sum(&f.epochs[j], &f.policy, b"", &batch)
+                    .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
                     .unwrap()
             })
             .collect();
@@ -1239,7 +1343,7 @@ pub(crate) mod tests {
         let releases: Vec<SumRelease> = (0..n)
             .map(|j| {
                 f.masters[j]
-                    .release_sum(&f.epochs[j], &f.policy, b"", &batch)
+                    .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
                     .unwrap()
             })
             .collect();
@@ -1255,5 +1359,135 @@ pub(crate) mod tests {
                 "member {j}"
             );
         }
+    }
+
+    /// Why every member must sum the same batch. Two members sum a batch of
+    /// two orders and the other two sum it without the first order; each
+    /// pair is a threshold, so both totals decode, and their difference is
+    /// the first order's vector. The sums here are taken with the private
+    /// keys directly: `release_sum` never produces the second pair.
+    #[test]
+    fn two_batches_of_one_tag_would_open_an_order() {
+        let (n, t, ticks) = (4, 2, 2);
+        let f = fixture(n, t, ticks);
+        let (x1, x2) = ([123_456_789u32, 5], [987_654_321u32, 7]);
+        let o1 = f.policy.seal(b"", &x1).unwrap();
+        let o2 = f.policy.seal(b"", &x2).unwrap();
+        let (both, one): ([&[u8]; 2], [&[u8]; 1]) = ([&o1, &o2], [&o2]);
+        let masks = |batch: &[&[u8]], members: [usize; 2]| -> Vec<u64> {
+            let s = sums(&f, batch);
+            let points: Vec<(u64, Vec<u64>)> = members
+                .iter()
+                .map(|&j| ((j + 1) as u64, s[j].clone()))
+                .collect();
+            decode::<F32>(&points, t, &[0; 32]).unwrap()
+        };
+        let y_at = f.policy.prefix(b"").len();
+        let y1: Vec<u64> = words(&o1[y_at..f.policy.wraps_at()]).collect();
+        let (r_both, r_one) = (masks(&both, [0, 1]), masks(&one, [2, 3]));
+        let opened: Vec<u64> = (0..ticks)
+            .map(|i| sub::<F32>(y1[i], sub::<F32>(r_both[i], r_one[i])))
+            .collect();
+        assert_eq!(opened, [u64::from(x1[0]), u64::from(x1[1])]);
+    }
+
+    /// The rule that prevents it: a member sums the batch its lane's
+    /// decision carries and refuses every other one before it decapsulates,
+    /// so the refusal leaves its one release unspent.
+    #[test]
+    fn a_member_sums_only_the_decided_batch() {
+        let (n, t, ticks) = (4, 2, 2);
+        let mut f = fixture(n, t, ticks);
+        let o1 = f.policy.seal(b"", &[3, 4]).unwrap();
+        let o2 = f.policy.seal(b"", &[10, 20]).unwrap();
+        let (both, one, swapped): ([&[u8]; 2], [&[u8]; 1], [&[u8]; 2]) =
+            ([&o1, &o2], [&o2], [&o2, &o1]);
+        let decision = fixed(&f.policy, &both);
+        assert_eq!(decision.batch(), Some(f.policy.batch(b"", &both).unwrap()));
+        let closed = Decision::for_batch(f.policy.tag(), None);
+        let mut elsewhere = f.policy.tag();
+        elsewhere.slot.round += 1;
+        let other_lane = Decision::for_batch(elsewhere, decision.batch());
+        let mut releases = Vec::new();
+        for j in 0..n {
+            let (m, e) = (&mut f.masters[j], &f.epochs[j]);
+            assert_eq!(
+                m.release_sum(e, &f.policy, b"", &one, &decision),
+                Err(Error::WrongBatch)
+            );
+            assert_eq!(
+                m.release_sum(e, &f.policy, b"", &swapped, &decision),
+                Err(Error::WrongBatch)
+            );
+            assert_eq!(
+                m.release_sum(e, &f.policy, b"", &both, &closed),
+                Err(Error::WrongBatch)
+            );
+            assert_eq!(
+                m.release_sum(e, &f.policy, b"", &both, &other_lane),
+                Err(Error::WrongSlot)
+            );
+            releases.push(m.release_sum(e, &f.policy, b"", &both, &decision).unwrap());
+            assert_eq!(
+                m.release_sum(e, &f.policy, b"", &both, &decision),
+                Err(Error::Punctured)
+            );
+        }
+        assert!(releases.iter().all(|r| Some(r.batch) == decision.batch()));
+        assert_eq!(f.policy.combine(b"", &both, &releases).unwrap(), [13, 24]);
+    }
+
+    /// An aggregate leaf holds the release key's holder where other leaves
+    /// hold a seed hash, and the release is signed with that key over the
+    /// batch and the sum. The key is the member's own: under another
+    /// member's name the signature fails.
+    #[test]
+    fn a_sum_release_is_signed_by_the_leaf_key() {
+        use pqtr_core::keccak;
+        let (n, t, ticks) = (4, 2, 2);
+        let mut f = fixture(n, t, ticks);
+        let tag = f.policy.tag();
+        let o1 = f.policy.seal(b"", &[3, 4]).unwrap();
+        let batch: [&[u8]; 1] = [&o1];
+        for j in 0..n {
+            let published = f.epochs[j].publish(tag).unwrap();
+            let seed = f.masters[j].seed(j as Member, tag).unwrap();
+            assert_ne!(published.seed_hash, keccak(&[seed.as_ref()]));
+            let (pair, signer) = f.masters[j].key_pair(&f.epochs[j], tag).unwrap();
+            assert_eq!(published.seed_hash, signer.holder());
+            assert_eq!(published.seed_hash, f.policy.signers[j]);
+            assert_eq!(pair.pk(), &published.key);
+            let r = f.masters[j]
+                .release_sum(&f.epochs[j], &f.policy, b"", &batch, &fixed(&f.policy, &batch))
+                .unwrap();
+            let msg = SumRelease::message(&r.batch, &r.sum);
+            assert!(r.signature.verify(&published.seed_hash, &msg));
+            assert_eq!(f.policy.verify_sum(&r), Ok(j));
+            // Each signed field is covered.
+            let mut other = r.clone();
+            other.sum[1] = (other.sum[1] + 1) % F32::P as u32;
+            assert_eq!(f.policy.verify_sum(&other), Err(Error::BadSignature));
+            let mut other = r.clone();
+            other.batch[31] ^= 1;
+            assert_eq!(f.policy.verify_sum(&other), Err(Error::BadSignature));
+            let mut other = r.clone();
+            other.member = ((j + 1) % n) as Member;
+            assert_eq!(f.policy.verify_sum(&other), Err(Error::BadSignature));
+            let mut other = r.clone();
+            other.sum[0] = F32::P as u32;
+            assert_eq!(f.policy.verify_sum(&other), Err(Error::InvalidEncoding));
+            let mut other = r.clone();
+            other.tag.slot.round += 1;
+            assert_eq!(f.policy.verify_sum(&other), Err(Error::WrongPolicy));
+            let mut other = r.clone();
+            other.member = n as Member;
+            assert_eq!(f.policy.verify_sum(&other), Err(Error::WrongMember));
+        }
+        // A master of another schedule holds another signing key.
+        let stranger = Master::generate().unwrap();
+        assert_eq!(
+            stranger.key_pair(&f.epochs[0], tag).err(),
+            Some(Error::WrongRoot)
+        );
     }
 }

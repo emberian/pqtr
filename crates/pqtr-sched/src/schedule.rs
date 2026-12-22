@@ -46,6 +46,9 @@ pub struct PublishedKey {
     pub member: Member,
     pub tag: Tag,
     pub key: PublicKey,
+    /// The hash of the seed a release will open. For an Aggregate tag,
+    /// whose seed is never released, this is not a hash of the seed: it is
+    /// the holder of the one-time key that signs the member's sum release.
     pub seed_hash: Hash,
     pub path: Path,
 }

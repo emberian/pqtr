@@ -467,6 +467,27 @@ fn linear_setup(n: u32, t: usize, ticks: usize) -> (Vec<Operator>, LinearPolicy)
     (ops, LinearPolicy::new(agg, t, ticks, &members).unwrap())
 }
 
+/// A one-lane chain for the policy's tag, deadline at height 10.
+fn aggregate_chain(policy: &LinearPolicy) -> Resolver {
+    let mut chain = Resolver::new(CHAIN, EPOCH);
+    chain
+        .found_aggregate(policy.tag().lane(), 10, policy)
+        .unwrap();
+    chain
+}
+
+/// The chain lists the batch in the block at height 1 and commits it: the
+/// decision every operator sums against. A batch the rule refuses is never
+/// fixed.
+fn fixed(policy: &LinearPolicy, ctx: &[u8], batch: &[&[u8]]) -> Result<Decision, Error> {
+    let mut chain = aggregate_chain(policy);
+    chain.submit_batch(1, policy, ctx, batch)?;
+    let lane = policy.tag().lane();
+    assert_eq!(chain.decision(Kind::Aggregate, lane), Err(Error::NotDecided));
+    chain.commit(1).unwrap();
+    chain.decision(Kind::Aggregate, lane)
+}
+
 fn vector(seed: u32, ticks: usize) -> Vec<u32> {
     (0..ticks as u32)
         .map(|i| (seed * 7919 + i * 104729) % 1000)
@@ -496,33 +517,47 @@ fn linear_release() {
     let want: Vec<u32> = (0..ticks)
         .map(|i| xs[..5].iter().map(|x| x[i]).sum())
         .collect();
+    let decision = fixed(&policy, b"grid", &batch).unwrap();
     let sums: Vec<SumRelease> = ops
         .iter_mut()
         .map(|o| {
             o.master
-                .release_sum(&o.epoch, &policy, b"grid", &batch)
+                .release_sum(&o.epoch, &policy, b"grid", &batch, &decision)
                 .unwrap()
         })
         .collect();
     assert_eq!(sums[0].sum.len(), ticks);
+    assert!(sums.iter().all(|s| policy.verify_sum(s).is_ok()));
     assert_eq!(policy.combine(b"grid", &batch, &sums).unwrap(), want);
     assert_eq!(policy.combine(b"grid", &batch, &sums[2..5]).unwrap(), want);
     assert_eq!(
         policy.combine(b"grid", &batch, &sums[..2]),
         Err(Error::InsufficientReleases)
     );
-    // Up to (7 - 3) / 2 = 2 wrong sums are corrected; 3 are not.
+    // A sum is its member's signed statement: nobody else can change it,
+    // move it to another batch or put another member's name on it.
     let mut bad = sums.clone();
     bad[1].sum[0] ^= 1;
-    bad[5].sum[7] = bad[5].sum[7].wrapping_add(9);
-    assert_eq!(policy.combine(b"grid", &batch, &bad).unwrap(), want);
-    bad[3].sum[4] ^= 0x100;
-    assert!(policy.combine(b"grid", &batch, &bad).is_err());
+    assert_eq!(policy.verify_sum(&bad[1]), Err(Error::BadSignature));
+    assert_eq!(
+        policy.combine(b"grid", &batch, &bad),
+        Err(Error::BadSignature)
+    );
+    let mut bad = sums.clone();
+    bad[1].batch[0] ^= 1;
+    assert_eq!(policy.verify_sum(&bad[1]), Err(Error::BadSignature));
+    let mut bad = sums.clone();
+    bad[1].member = sums[2].member;
+    assert_eq!(policy.verify_sum(&bad[1]), Err(Error::BadSignature));
+    let mut bad = sums.clone();
+    bad[1].signature = sums[2].signature.clone();
+    assert_eq!(policy.verify_sum(&bad[1]), Err(Error::BadSignature));
     // One shot: a punctured operator cannot release again, for any batch.
     let one: Vec<&[u8]> = vec![&orders[0]];
+    let other_decision = fixed(&policy, b"grid", &one).unwrap();
     let Operator { master, epoch } = &mut ops[0];
     assert_eq!(
-        master.release_sum(epoch, &policy, b"grid", &one),
+        master.release_sum(epoch, &policy, b"grid", &one, &other_decision),
         Err(Error::Punctured)
     );
     // Releases bind the batch.
@@ -555,17 +590,24 @@ fn linear_release_needs_one_shot_and_erasure() {
         .iter()
         .map(|o| Master::import(&o.master.export()).unwrap())
         .collect();
-    for o in ops.iter_mut() {
-        o.master
-            .release_sum(&o.epoch, &policy, b"g", &batch)
-            .unwrap();
-    }
+    let decision = fixed(&policy, b"g", &batch).unwrap();
+    let honest: Vec<SumRelease> = ops
+        .iter_mut()
+        .map(|o| {
+            o.master
+                .release_sum(&o.epoch, &policy, b"g", &batch, &decision)
+                .unwrap()
+        })
+        .collect();
+    // A second batch for the tag needs a second decision, which the chain
+    // that fixed the first never issues; this one is from another chain.
     let single: Vec<&[u8]> = vec![&order];
+    let forked = fixed(&policy, b"g", &single).unwrap();
     for o in &ops {
         let stolen = Master::import(&o.master.export()).unwrap();
         let mut stolen = stolen;
         assert_eq!(
-            stolen.release_sum(&o.epoch, &policy, b"g", &single),
+            stolen.release_sum(&o.epoch, &policy, b"g", &single, &forked),
             Err(Error::Punctured)
         );
     }
@@ -573,9 +615,214 @@ fn linear_release_needs_one_shot_and_erasure() {
         .into_iter()
         .zip(&ops)
         .take(t)
-        .map(|(mut m, o)| m.release_sum(&o.epoch, &policy, b"g", &single).unwrap())
+        .map(|(mut m, o)| {
+            m.release_sum(&o.epoch, &policy, b"g", &single, &forked)
+                .unwrap()
+        })
         .collect();
     assert_eq!(policy.combine(b"g", &single, &leaked).unwrap(), x);
+    // Each of those second releases convicts its member twice over: beside
+    // the first it is an equivocation, and alone it is a signed sum for a
+    // batch that the chain did not fix.
+    let mut chain = aggregate_chain(&policy);
+    chain.submit_batch(1, &policy, b"g", &batch).unwrap();
+    assert_eq!(
+        chain.verify_wrong_batch(&policy, &leaked[0]),
+        Err(Error::NotDecided)
+    );
+    chain.commit(1).unwrap();
+    for (second, first) in leaked.iter().zip(&honest) {
+        assert_eq!(chain.verify_wrong_batch(&policy, second), Ok(second.member));
+        assert_eq!(
+            chain.verify_wrong_batch(&policy, first),
+            Err(Error::NotEquivocation)
+        );
+        let pair = SumEquivocation(first.clone(), second.clone());
+        assert_eq!(policy.verify_equivocation(&pair), Ok(first.member));
+        let same = SumEquivocation(first.clone(), first.clone());
+        assert_eq!(
+            policy.verify_equivocation(&same),
+            Err(Error::NotEquivocation)
+        );
+        let mut forged = second.clone();
+        forged.sum[0] ^= 1;
+        assert_eq!(
+            chain.verify_wrong_batch(&policy, &forged),
+            Err(Error::BadSignature)
+        );
+        let pair = SumEquivocation(first.clone(), forged);
+        assert_eq!(policy.verify_equivocation(&pair), Err(Error::BadSignature));
+    }
+    let mixed = SumEquivocation(honest[0].clone(), leaked[1].clone());
+    assert_eq!(
+        policy.verify_equivocation(&mixed),
+        Err(Error::NotEquivocation)
+    );
+}
+
+/// The lane's rule: one batch per tag, fixed by a block, sums only after
+/// that block is committed locally, and only for that batch.
+#[test]
+fn linear_lane_fixes_one_batch() {
+    let (n, t, ticks) = (5, 3, 4);
+    let (mut ops, policy) = linear_setup(n, t, ticks);
+    let xs: Vec<Vec<u32>> = (0..3).map(|i| vector(i, ticks)).collect();
+    let orders: Vec<Vec<u8>> = xs.iter().map(|x| policy.seal(b"g", x).unwrap()).collect();
+    let all: Vec<&[u8]> = orders.iter().map(|o| o.as_slice()).collect();
+    let fewer: Vec<&[u8]> = all[..2].to_vec();
+    let lane = policy.tag().lane();
+    // A lane is founded for one policy, at the policy's own tag.
+    let (_, elsewhere) = linear_setup(n, t, ticks);
+    let mut chain = Resolver::new(CHAIN, EPOCH);
+    assert_eq!(
+        chain.submit_batch(1, &policy, b"g", &all),
+        Err(Error::WrongLane)
+    );
+    chain.found_aggregate(lane, 10, &policy).unwrap();
+    assert_eq!(
+        chain.found_aggregate(lane, 10, &policy),
+        Err(Error::WrongLane)
+    );
+    // It has one outcome, and no evidence can name another.
+    let two = Resolution {
+        kind: Kind::Aggregate,
+        outcomes: 2,
+        deadline: 10,
+        verifier: policy.id().to_vec(),
+    };
+    assert_eq!(chain.found(lane + 1, two), Err(Error::InvalidAccess));
+    assert_eq!(
+        chain.submit_batch(1, &elsewhere, b"g", &all),
+        Err(Error::WrongPolicy)
+    );
+    // Evidence never resolves an aggregate lane, and nothing is decided
+    // before a batch is fixed.
+    assert_eq!(
+        chain.submit(Kind::Aggregate, lane, 1, &[0], &Named(Kind::Aggregate)),
+        Err(Error::RejectedEvidence)
+    );
+    assert_eq!(chain.decision(Kind::Aggregate, lane), Err(Error::NotDecided));
+    // The batch rule holds at the chain: a refused batch is not fixed.
+    let dup: Vec<&[u8]> = vec![all[0], all[0]];
+    assert_eq!(
+        chain.submit_batch(1, &policy, b"g", &dup),
+        Err(Error::RepeatedCiphertext)
+    );
+    let digest = chain.submit_batch(1, &policy, b"g", &all).unwrap();
+    assert_eq!(digest, policy.batch(b"g", &all).unwrap());
+    // At most once: no second batch, the same one included.
+    for again in [&fewer, &all] {
+        assert_eq!(
+            chain.submit_batch(1, &policy, b"g", again),
+            Err(Error::WrongLane)
+        );
+        assert_eq!(
+            chain.submit_batch(2, &policy, b"g", again),
+            Err(Error::WrongLane)
+        );
+    }
+    // Applied is not committed: no member has a decision yet.
+    assert_eq!(chain.decision(Kind::Aggregate, lane), Err(Error::NotDecided));
+    chain.commit(1).unwrap();
+    let decision = chain.decision(Kind::Aggregate, lane).unwrap();
+    assert_eq!(decision.batch(), Some(digest));
+    assert_eq!(decision.tag(), policy.tag());
+    // A member sums the decided batch and no other, and a refusal costs it
+    // nothing: it still releases for the decided batch afterwards.
+    let other_ctx = fixed(&policy, b"h", &all);
+    assert_eq!(other_ctx.err(), Some(Error::InvalidEncoding));
+    let mut sums = Vec::new();
+    for o in ops.iter_mut() {
+        assert_eq!(
+            o.master
+                .release_sum(&o.epoch, &policy, b"g", &fewer, &decision),
+            Err(Error::WrongBatch)
+        );
+        let reordered: Vec<&[u8]> = vec![all[1], all[0], all[2]];
+        assert_eq!(
+            o.master
+                .release_sum(&o.epoch, &policy, b"g", &reordered, &decision),
+            Err(Error::WrongBatch)
+        );
+        sums.push(
+            o.master
+                .release_sum(&o.epoch, &policy, b"g", &all, &decision)
+                .unwrap(),
+        );
+    }
+    let want: Vec<u32> = (0..ticks).map(|i| xs.iter().map(|x| x[i]).sum()).collect();
+    assert_eq!(policy.combine(b"g", &all, &sums).unwrap(), want);
+    assert!(sums.iter().all(|s| s.batch == digest));
+    // A decision of an exclusive lane is no decision for this tag.
+    let (mut late, policy2) = linear_setup(n, t, ticks);
+    let o2 = policy2.seal(b"g", &xs[0]).unwrap();
+    let b2: Vec<&[u8]> = vec![&o2];
+    let foreign = decided(tag(Kind::OwnChain, 7, 0));
+    let Operator { master, epoch } = &mut late[0];
+    assert_eq!(
+        master.release_sum(epoch, &policy2, b"g", &b2, &foreign),
+        Err(Error::WrongSlot)
+    );
+    // The deadline without a batch closes the lane: nothing is ever summed.
+    let mut chain = aggregate_chain(&policy2);
+    assert_eq!(chain.tick(10).unwrap(), vec![policy2.tag()]);
+    assert_eq!(
+        chain.submit_batch(10, &policy2, b"g", &b2),
+        Err(Error::WrongLane)
+    );
+    chain.commit(10).unwrap();
+    let closed = chain.decision(Kind::Aggregate, lane).unwrap();
+    assert_eq!(closed.batch(), None);
+    assert_eq!(
+        master.release_sum(epoch, &policy2, b"g", &b2, &closed),
+        Err(Error::WrongBatch)
+    );
+    // At the deadline or after a commit of the height, no batch is fixed.
+    let mut chain = aggregate_chain(&policy2);
+    assert_eq!(
+        chain.submit_batch(10, &policy2, b"g", &b2),
+        Err(Error::WrongLane)
+    );
+    chain.commit(3).unwrap();
+    assert_eq!(
+        chain.submit_batch(3, &policy2, b"g", &b2),
+        Err(Error::WrongLane)
+    );
+    chain.submit_batch(4, &policy2, b"g", &b2).unwrap();
+}
+
+/// A builder that alters padded shares of an honest order moves those
+/// members' sums by the public difference. The members sign what they
+/// summed; decoding drops up to (7 − 3) / 2 = 2 such sums and fails on 3.
+#[test]
+fn linear_altered_padded_shares_are_corrected() {
+    let (n, t, ticks) = (7usize, 3, 4);
+    for (altered, corrected) in [(vec![1, 5], true), (vec![1, 3, 5], false)] {
+        let (mut ops, policy) = linear_setup(n as u32, t, ticks);
+        let xs: Vec<Vec<u32>> = (0..3).map(|i| vector(i, ticks)).collect();
+        let mut orders: Vec<Vec<u8>> = xs.iter().map(|x| policy.seal(b"g", x).unwrap()).collect();
+        let (_, wraps_at) = layout(&policy, n, ticks);
+        for &j in &altered {
+            let at = wraps_at + j * (KEM + 4 * ticks) + KEM;
+            let u = words(&orders[0][at..at + 4])[0];
+            orders[0][at..at + 4].copy_from_slice(&(((u + 9) % P) as u32).to_le_bytes());
+        }
+        let batch: Vec<&[u8]> = orders.iter().map(|o| o.as_slice()).collect();
+        let decision = fixed(&policy, b"g", &batch).unwrap();
+        let sums: Vec<SumRelease> = ops
+            .iter_mut()
+            .map(|o| {
+                o.master
+                    .release_sum(&o.epoch, &policy, b"g", &batch, &decision)
+                    .unwrap()
+            })
+            .collect();
+        assert!(sums.iter().all(|s| policy.verify_sum(s).is_ok()));
+        let want: Vec<u32> = (0..ticks).map(|i| xs.iter().map(|x| x[i]).sum()).collect();
+        let got = policy.combine(b"g", &batch, &sums);
+        assert_eq!(got == Ok(want), corrected, "{altered:?}: {got:?}");
+        assert_eq!(got.is_err(), !corrected);
+    }
 }
 
 const P: u64 = (1 << 32) - 5;
@@ -595,18 +842,20 @@ fn words(bytes: &[u8]) -> Vec<u64> {
         .collect()
 }
 
-/// Ask every operator for its sum over the batch and combine what comes
-/// back. If no operator releases, the first refusal.
+/// Have the chain fix the batch, ask every operator for its sum over it
+/// and combine what comes back. The chain's refusal if it fixes nothing;
+/// if no operator releases, the first refusal.
 fn settle(
     ops: &mut [Operator],
     policy: &LinearPolicy,
     ctx: &[u8],
     batch: &[&[u8]],
 ) -> Result<Vec<u32>, Error> {
+    let decision = fixed(policy, ctx, batch)?;
     let mut refusal = None;
     let mut sums = Vec::new();
     for o in ops.iter_mut() {
-        match o.master.release_sum(&o.epoch, policy, ctx, batch) {
+        match o.master.release_sum(&o.epoch, policy, ctx, batch, &decision) {
             Ok(s) => sums.push(s),
             Err(e) => {
                 refusal.get_or_insert(e);
@@ -757,9 +1006,16 @@ fn linear_batch_refuses_a_repeated_ciphertext() {
                 policy.combine(b"g", &batch, &[]),
                 Err(Error::RepeatedCiphertext)
             );
+            assert_eq!(
+                fixed(&policy, b"g", &batch).err(),
+                Some(Error::RepeatedCiphertext)
+            );
+            // A member checks the rule itself, whatever decision it is shown.
+            let shown = fixed(&policy, b"g", &[&first[..], &between[..]]).unwrap();
             for o in ops.iter_mut() {
                 assert_eq!(
-                    o.master.release_sum(&o.epoch, &policy, b"g", &batch),
+                    o.master
+                        .release_sum(&o.epoch, &policy, b"g", &batch, &shown),
                     Err(Error::RepeatedCiphertext)
                 );
             }

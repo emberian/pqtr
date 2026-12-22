@@ -253,6 +253,15 @@ fn extensions(c: &mut Criterion) {
         let x: Vec<u32> = (0..ticks as u32).collect();
         let orders: Vec<Vec<u8>> = (0..batch).map(|_| policy.seal(CTX, &x).unwrap()).collect();
         let refs: Vec<&[u8]> = orders.iter().map(|o| o.as_slice()).collect();
+        // The lane's block lists the batch; members sum against its decision.
+        let fix = |batch: &[&[u8]]| {
+            let mut chain = Resolver::new(SLOT.chain_id, SLOT.epoch);
+            chain.found_aggregate(agg.lane(), 10, &policy).unwrap();
+            chain.submit_batch(1, &policy, CTX, batch).unwrap();
+            chain.commit(1).unwrap();
+            chain.decision(Kind::Aggregate, agg.lane()).unwrap()
+        };
+        let decision = fix(&refs);
         println!("linear/{n} t={t} order_bytes={}", policy.order_len());
         lin.bench_function(format!("seal/{n}x{ticks}"), |b| {
             b.iter(|| policy.seal(CTX, black_box(&x)).unwrap())
@@ -260,7 +269,10 @@ fn extensions(c: &mut Criterion) {
         lin.bench_function(format!("release_sum/{n}x{ticks}/batch{batch}"), |b| {
             b.iter_batched(
                 || Master::import(&ops[0].0.export()).unwrap(),
-                |mut m| m.release_sum(&ops[0].1, &policy, CTX, &refs).unwrap(),
+                |mut m| {
+                    m.release_sum(&ops[0].1, &policy, CTX, &refs, &decision)
+                        .unwrap()
+                },
                 BatchSize::SmallInput,
             )
         });
@@ -269,7 +281,7 @@ fn extensions(c: &mut Criterion) {
             .map(|(m, e)| {
                 Master::import(&m.export())
                     .unwrap()
-                    .release_sum(e, &policy, CTX, &refs)
+                    .release_sum(e, &policy, CTX, &refs, &decision)
                     .unwrap()
             })
             .collect();
@@ -278,11 +290,30 @@ fn extensions(c: &mut Criterion) {
         lin.bench_function(format!("combine/{n}x{ticks}/batch{batch}"), |b| {
             b.iter(|| policy.combine(CTX, &refs, black_box(&sums)).unwrap())
         });
-        // The worst correctable case: (n - t) / 2 wrong sums.
-        let mut bad = sums.clone();
-        for s in bad.iter_mut().take((n - t) / 2) {
-            s.sum[0] ^= 1;
+        // The worst correctable case: (n - t) / 2 wrong sums. A sum is
+        // signed, so a wrong one is its member's own: here the builder
+        // alters those members' padded shares in the first order (a word
+        // that is 0 becomes 1, any other becomes 0) and they sum what they
+        // were given.
+        let mut altered = orders.clone();
+        let wrap = 1088 + 4 * ticks;
+        let wraps_at = policy.order_len() - n * wrap;
+        for j in 0..(n - t) / 2 {
+            let at = wraps_at + j * wrap + 1088;
+            let zero = altered[0][at..at + 4] == [0; 4];
+            altered[0][at..at + 4].copy_from_slice(&u32::from(zero).to_le_bytes());
         }
+        let refs: Vec<&[u8]> = altered.iter().map(|o| o.as_slice()).collect();
+        let decision = fix(&refs);
+        let bad: Vec<SumRelease> = ops
+            .iter()
+            .map(|(m, e)| {
+                Master::import(&m.export())
+                    .unwrap()
+                    .release_sum(e, &policy, CTX, &refs, &decision)
+                    .unwrap()
+            })
+            .collect();
         assert_eq!(policy.combine(CTX, &refs, &bad).unwrap(), want);
         lin.bench_function(
             format!("combine_with_errors/{n}x{ticks}/batch{batch}"),
