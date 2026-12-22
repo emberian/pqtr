@@ -1140,6 +1140,78 @@ fn seeds_are_erased_by_height_and_absent_outside_the_epoch() {
     assert!(RoundSetup::new(9, 1, 4, 1, 1 << 20, 1 << 20).is_none());
 }
 
+/// A holder that granted nothing gets a stand-in pad from a secret of the
+/// dealer's. That secret is one per round and goes with the height, so the
+/// dealer's state after the decision does not open its layer even when
+/// enough holders granted nothing.
+#[test]
+fn stand_in_pads_are_erased_with_the_height() {
+    let setup = Arc::new(RoundSetup::new(9, 1, 4, 1, 2, 2).unwrap());
+    let seeds: Vec<RoundSeeds> = (0..4 as Seat)
+        .map(|seat| {
+            let master = keccak(&[b"test-round-master", &seat.to_le_bytes()]);
+            RoundSeeds::generate(setup.clone(), seat, &master)
+        })
+        .collect();
+    let keys = Arc::new(RoundKeys {
+        setup,
+        roots: seeds.iter().map(|s| (s.seat, s.root())).collect(),
+    });
+    // Holders 2 and 3 grant the dealer, seat 0, nothing.
+    let grant = seeds[1].grant(0);
+    let mut dealer = RoundBook::new(keys.clone(), seeds.into_iter().next().unwrap());
+    dealer.receive(1, grant);
+    let later = Binding {
+        height: 2,
+        ..bind(0, 1)
+    };
+    let sent = dealer.layer(&bind(0, 1), b"payload").unwrap();
+    let sent_later = dealer.layer(&later, b"payload").unwrap();
+    let (first, second) = (
+        keys.setup.index(1, 1).unwrap(),
+        keys.setup.index(2, 1).unwrap(),
+    );
+    let mut cache = LagrangeCache::new();
+    // Its two granted pads are below the threshold of three.
+    let granted = (0..2).map(|m| (m, dealer.granted(m, first).unwrap()));
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 1), &sent, granted, &mut cache)
+            .err(),
+        Some(LayerError::TooFew { valid: 2, need: 3 })
+    );
+    assert_eq!(dealer.held(first).len(), 4);
+    let stood_in = dealer.held(first)[2].1;
+    assert_eq!(dealer.seeds.stand_in_from(first, 2, first), Some(stood_in));
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 1), &sent, dealer.held(first), &mut cache)
+            .unwrap()
+            .payload,
+        b"payload"
+    );
+    dealer.erase_height(1);
+    assert_eq!(
+        dealer.held(first),
+        vec![(0, [0; LIMBS]), (1, [0; LIMBS])],
+        "no stand-in pad after the erasure"
+    );
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 1), &sent, dealer.held(first), &mut cache)
+            .err(),
+        Some(LayerError::TooFew { valid: 0, need: 3 })
+    );
+    assert!(dealer.layer(&bind(0, 1), b"").is_none());
+    // Nor does a stand-in seed it still holds give the erased pad back.
+    for kept in 0..keys.setup.count() {
+        assert_ne!(dealer.seeds.stand_in_from(kept, 2, first), Some(stood_in));
+    }
+    assert_eq!(
+        keys.open_with_pads(&later, &sent_later, dealer.held(second), &mut cache)
+            .unwrap()
+            .payload,
+        b"payload"
+    );
+}
+
 /// The inner payload codec.
 #[test]
 fn vote_shares_round_trip() {

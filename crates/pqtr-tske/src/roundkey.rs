@@ -315,15 +315,16 @@ pub struct RoundSeeds {
     setup: Arc<RoundSetup>,
     pub seat: Seat,
     seeds: Vec<Option<Seed>>,
-    /// Never released. Stands in for the pad of a holder that granted none.
-    spare: Seed,
+    /// One per round, never released. Stands in for the seed of a holder
+    /// that granted no pad, and is destroyed with the round's seed.
+    spares: Vec<Option<Seed>>,
     tree: Tree,
 }
 
 impl Drop for RoundSeeds {
     fn drop(&mut self) {
         self.seeds.iter_mut().flatten().for_each(|s| s.zeroize());
-        self.spare.zeroize();
+        self.spares.iter_mut().flatten().for_each(|s| s.zeroize());
     }
 }
 
@@ -350,12 +351,24 @@ impl RoundSeeds {
             .map(|(s, index)| setup.leaf(seat, index, s.as_ref().expect("fresh")))
             .collect();
         let tree = Tree::new(leaves).expect("at least one round");
-        let spare = Xof::new(&[b"pqtr/tske/v1/round-spare", master, &setup.id]).bytes();
+        let spares = (0..setup.count())
+            .map(|index| {
+                Some(
+                    Xof::new(&[
+                        b"pqtr/tske/v1/round-spare",
+                        master,
+                        &setup.id,
+                        &index.to_le_bytes(),
+                    ])
+                    .bytes(),
+                )
+            })
+            .collect();
         Self {
             setup,
             seat,
             seeds,
-            spare,
+            spares,
             tree,
         }
     }
@@ -387,15 +400,32 @@ impl RoundSeeds {
         })
     }
 
-    /// Destroy the seeds of a height that needs them no more.
+    /// Destroy the seeds of a height that needs them no more, and the
+    /// stand-in seeds of its rounds.
     pub fn erase_height(&mut self, height: u64) {
         for round in 0..self.setup.rounds {
-            if let Some(index) = self.setup.index(height, round)
-                && let Some(mut s) = self.seeds[index as usize].take()
-            {
+            let Some(index) = self.setup.index(height, round) else {
+                continue;
+            };
+            if let Some(mut s) = self.seeds[index as usize].take() {
+                s.zeroize();
+            }
+            if let Some(mut s) = self.spares[index as usize].take() {
                 s.zeroize();
             }
         }
+    }
+
+    /// The pad that stands in for `holder`'s in this validator's sharing of
+    /// the round at `index`, while the round's stand-in seed exists.
+    fn stand_in(&self, holder: Seat, index: u32) -> Option<Limbs> {
+        self.stand_in_from(index, holder, index)
+    }
+
+    /// As [Self::stand_in], from the stand-in seed of the round at `kept`.
+    pub(crate) fn stand_in_from(&self, kept: u32, holder: Seat, index: u32) -> Option<Limbs> {
+        let spare = self.spares.get(kept as usize)?.as_ref()?;
+        Some(self.setup.pad(spare, holder, self.seat, index))
     }
 }
 
@@ -579,6 +609,20 @@ impl RoundBook {
         self.pads.get(&holder)?.get(index as usize).copied()
     }
 
+    /// Every pad this validator's state yields for the round at `index`: a
+    /// granted one, or the stand-in for a holder that granted none.
+    #[cfg(test)]
+    pub(crate) fn held(&self, index: u32) -> Vec<(Seat, Limbs)> {
+        (0..self.keys.setup.n as Seat)
+            .filter_map(|m| {
+                let pad = self
+                    .granted(m, index)
+                    .or_else(|| self.seeds.stand_in(m, index))?;
+                Some((m, pad))
+            })
+            .collect()
+    }
+
     pub fn new(keys: Arc<RoundKeys>, seeds: RoundSeeds) -> Self {
         let own = seeds.grant(seeds.seat);
         let pads = BTreeMap::from([(seeds.seat, own)]);
@@ -599,11 +643,12 @@ impl RoundBook {
     }
 
     /// Destroy what this validator holds for a decided height: its own seeds
-    /// of the height's rounds and every pad it was granted for them, its own
-    /// included. The pads of a round are every seat's share of this
-    /// validator's sealing key of that round, so while they are kept a later
-    /// corruption reads the layers this validator sent at the height. After
-    /// this call its state says nothing about them.
+    /// of the height's rounds, the stand-in seeds of those rounds and every
+    /// pad it was granted for them, its own included. The pads of a round
+    /// are every seat's share of this validator's sealing key of that round,
+    /// so while they are kept a later corruption reads the layers this
+    /// validator sent at the height. After this call its state says nothing
+    /// about them.
     pub fn erase_height(&mut self, height: u64) {
         let setup = self.keys.setup.clone();
         for round in 0..setup.rounds {
@@ -630,10 +675,10 @@ impl RoundBook {
         // carry the key.
         let pads: Vec<Limbs> = (0..n as Seat)
             .map(|m| match self.pads.get(&m) {
-                Some(grant) => grant[index as usize],
-                None => setup.pad(&self.seeds.spare, m, bind.seat, index),
+                Some(grant) => Some(grant[index as usize]),
+                None => self.seeds.stand_in(m, index),
             })
-            .collect();
+            .collect::<Option<_>>()?;
         // The sharing polynomial of degree 2f goes through the first 2f+1
         // pads. Its value at zero is the secret; at every later seat's point
         // it differs from that seat's pad by the correction.
