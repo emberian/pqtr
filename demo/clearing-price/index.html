@@ -128,9 +128,12 @@
       <li>Each ticket's random order is Shamir-shared by the preprocessing. Its owner gets the shares over ML-KEM-768,
       decodes them, and posts the difference to its own order under a one-time signature. Tickets are reserved with
       one receipt for the whole batch, signed with ML-DSA-65 by a majority of validators.</li>
-      <li>In every round each validator signs the Merkle root of its posts with ML-DSA-65. Every signature is
-      verified and every root is recomputed before a post counts.</li>
-      <li>Preprocessing runs as a protocol among the validators and names a validator that cheats.</li>
+      <li>In every round each validator signs the Merkle root of everything it sent with ML-DSA-65. Every signature is
+      verified and every root is recomputed before a message counts. An owner can prove who answered it wrongly.</li>
+      <li>Preprocessing runs as a protocol among the validators and names a validator that cheats. All its products are
+      checked again at the end, so a ticket is well formed even if honest validators were late.</li>
+      <li>Two books, one price: both books run through the validators' own preprocessing. The program finds the honest
+      validators' random numbers for the second book, and the protocol then runs on them unaided.</li>
       <li>Wrong, missing and late posts, malformed bytes and a preprocessing cheat go through the protocol's own checks.
       Every string of the right length is a well-formed order, so nothing else about an order needs a check.</li>
       <li>Order sizes are the lengths of the actual byte strings. Traffic is counted from the messages of the run,
@@ -146,12 +149,10 @@
       <li>All parties' randomness is expanded from one 64-bit seed so that a run can be repeated. In use, each party
       would draw its own.</li>
       <li>Payments for tickets are a counter. Nothing settles: no order is tied to funds.</li>
-      <li>The privacy proof is on paper and assumes ideal preprocessing and private channels. The rounds after
-      the orders need no time bound; the preprocessing does.
-      The preprocessing that runs here has an argument and tests, and no full proof.</li>
+      <li>The privacy proof is on paper and assumes ideal preprocessing and private channels.
+      The preprocessing that runs here has an argument and tests, and no full proof. A validator that is late in
+      preprocessing is left out of the batch, which then tolerates fewer faulty ones.</li>
       <li>More than a third of the validators acting together can read every order and leave no evidence.</li>
-      <li>The comparison of two books uses preprocessing dealt by the program instead of the validators' protocol,
-      because the construction has to choose it.</li>
     </ul>
     </div>
     </div>

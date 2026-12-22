@@ -15,7 +15,7 @@ const secs = (ms) => (ms < 1000 ? Math.round(ms) + " ms" : (ms / 1000).toFixed(1
 const members = (xs) => (xs.length ? xs.map((j) => "V" + j).join(", ") : "none");
 
 const SIG = 3309; // ML-DSA-65 signature
-const ROOT = 44; // round, sender, leaf count, root
+const ROOT = 76; // the signed statement: validator, round, root, context
 const DIGIT = 4; // bits of a price digit, as in wasm/src/lib.rs
 const REASONS = {
   Invalid: "its bytes are not an order",
@@ -434,7 +434,7 @@ function drawValidator() {
     <p class="sub">It also holds shares of the same random orders written out level by level, which it uses for the clearing.</p>`
     : `<p>V${watch + 1} was excluded in preprocessing, so it received no shares it could use.</p>`}
     <p>In this batch V${watch + 1} posted ${int(posts)} readable values under ${plural(roots, "signature")}.
-    It also saw the public board. It learned the price and no order.</p>`;
+    It also saw the public board. It learned the price and no order.${(() => { const k = out.provable.filter((x) => x[1] === watch + 1).length; return k ? ` It answered ${plural(k, "owner")} wrongly, and each of them can prove it.` : ""; })()}</p>`;
   $("watch").addEventListener("change", (e) => busy(async () => { await show({ ...last.input, watch: +e.target.value }); $("watch").focus(); return `Repeated in ${secs(total(last.times))}.`; }));
 }
 
@@ -492,14 +492,14 @@ function drawTraffic() {
   const t = prep.traffic;
   const offv = pack(t.private + t.broadcasts), offs = t.rounds * (ROOT + SIG);
   const good = out.posted.filter(Boolean).length || 1;
-  $("traffic").innerHTML = `<p>One kB is 1,000 bytes. A field element takes ${width} bits. Each signed message is a ${ROOT}-byte root record and a ${int(SIG)}-byte ML-DSA-65 signature.
+  $("traffic").innerHTML = `<p>One kB is 1,000 bytes. A field element takes ${width} bits. Each validator signs once per round: a ${ROOT}-byte statement with the root of all it sent, and a ${int(SIG)}-byte ML-DSA-65 signature.
     Only posts that were readable in time are counted.</p>
     <h3>Online, by round</h3><div class="scroll" tabindex="0" role="region" aria-label="Traffic by round"><table id="rounds"><thead><tr><th class="num">Round</th><th>Purpose</th><th class="num">V${who + 1}: values</th><th class="num">V${who + 1}: value bytes</th><th class="num">V${who + 1}: root and signature bytes</th><th class="num">All: signed messages</th><th class="num">All: size</th></tr></thead>
     <tbody>${body}<tr class="total"><td></td><td>Total</td><td class="num">${int(vals)}</td><td class="num">${int(pack(vals))}</td><td class="num">${int(count * (ROOT + SIG))}</td><td class="num">${int(sigs)}</td><td class="num">${kB(all)}</td></tr></tbody></table></div>
     <p class="sub">Value bytes are rounded up in each round, and once in the total.</p>
     <div class="cols"><div><h3>Preprocessing, one validator</h3><dl>
       <dt>Rounds</dt><dd>${t.rounds}</dd><dt>Private values sent</dt><dd>${int(t.private)}</dd><dt>Values posted</dt><dd>${int(t.broadcasts)}</dd>
-      <dt>Value bytes</dt><dd>${size(offv)}</dd><dt>Roots and signatures</dt><dd>${size(offs)}</dd><dt>Merkle paths</dt><dd>${size(t.path_bytes)}</dd>
+      <dt>Value bytes</dt><dd>${size(offv)}</dd><dt>Roots and signatures</dt><dd>${size(offs)}</dd><dt>Salts and Merkle paths</dt><dd>${size(t.path_bytes)}</dd>
       <dt>Attempts</dt><dd id="attempts">${prep.attempts.map(([a, why, blamed]) => `${a} validators: ${why}${blamed.length ? `, blamed ${members(blamed.map((j) => j + 1))}` : ""}`).join("<br>")}</dd></dl>
       <p class="sub">The traffic is that of the attempt that completed. It runs before any order exists.</p></div>
     <div><h3>On chain</h3><dl>
@@ -508,6 +508,7 @@ function drawTraffic() {
       <dt>One receipt for all of them</dt><dd>${size(out.receipt_bytes)}, with ${int(out.acknowledgments)} signatures</dd></dl>
       <h3 style="margin-top:16px">Private, one owner</h3><dl>
       <dt>Sends to all validators</dt><dd>${size(out.owner_sends)}</dd><dt>Gets from all validators</dt><dd>${size(out.owner_gets)}</dd></dl>
+      <p class="sub">Each validator signs its answers to all owners once, before the first round.</p>
       <h3 style="margin-top:16px">Time on this machine, all parties on one thread</h3><dl>
       <dt>Validators' keys</dt><dd>${secs(times.keys)}</dd><dt>Preprocessing</dt><dd>${secs(times.preprocessing)}</dd><dt>Orders and clearing</dt><dd>${secs(times.clearing)}</dd>
       <dt>Blocks waited for late posts</dt><dd>${out.waited}</dd></dl></div></div>`;
@@ -557,7 +558,7 @@ async function compare(a, b) {
     <tr><td>Units traded (demo only)</td><td class="num">${int(ra.volume)}</td><td class="num">${int(rb.volume)}</td><td>${ra.volume === rb.volume ? "equal by chance" : "different"}</td></tr>
     <tr><td>Owners' decoded fills (demo only)</td><td class="num">${b.length <= 16 ? fills(A.fills) : ""}</td><td class="num">${b.length <= 16 ? fills(B.fills) : ""}</td><td>${fills(A.fills) === fills(B.fills) ? "equal by chance" : "different"}</td></tr>
     </tbody></table>
-    <p class="sub">The posted orders are equal too: ${A.posted.filter((x, k) => x.order === B.posted[k].order).length} of ${a.length}. The owners' encrypted requests to the validators are not compared. The comparison uses preprocessing dealt by the program.</p>
+    <p class="sub">The posted orders are equal too: ${A.posted.filter((x, k) => x.order === B.posted[k].order).length} of ${a.length}. Preprocessing ran as the validators' protocol for both books, and the last ${plural(input.f, "validator")} saw the same values in it. The owners' encrypted requests to the validators are not compared.</p>
     <h3>With fresh randomness</h3><p>The full protocol, run once on each book with its own seed: ${int(same)} of ${int(fixed[0].length)} values that the outcome fixes are equal,
     and ${int(differ)} of ${int(masked[0].length)} masked values differ, as fresh random numbers would.</p>${books}`;
   return `Compared in ${secs(total(r.times) + fresh.reduce((s, x) => s + total(x.times), 0))}, including two full runs.`;

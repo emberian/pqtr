@@ -19,7 +19,8 @@ orders, price levels and mode, edit the book, add faults, and clear the batch.
 - **One owner**: the few bits it posted, and how it reads its fill.
 - **Messages and bytes** per round, for preprocessing and on chain.
 - **Two books, one price**: the program clears one book, finds private
-  randomness with which another book gives the same posts, and clears that one.
+  randomness of the honest validators with which another book gives the same
+  posts, in preprocessing too, and clears that one.
   It also runs the full protocol on both with independent seeds.
 
 ## What it does not show
@@ -30,10 +31,10 @@ orders, price levels and mode, edit the book, add faults, and clear the batch.
 - Independent randomness: everything expands from one 64-bit seed, drawn from
   the browser's CSPRNG unless you enter one, so that a run can be repeated.
 - Settlement. Ticket payments are a counter.
-- A full proof. The privacy proof is on paper and assumes ideal preprocessing,
-  and private channels, and synchronous rounds in preprocessing only. "Two
-  books, one price" replays with preprocessing dealt by the program, not by the
-  validators' protocol, and leaves out the owners' encrypted requests.
+- A full proof. The privacy proof is on paper and assumes ideal preprocessing
+  and private channels. "Two books, one price" runs the validators' own
+  preprocessing for both books, and leaves out the owners' encrypted requests
+  and the hashes that commit to deals between honest validators.
 
 The report in `research/function-release-rs` lists the assumptions in full.
 

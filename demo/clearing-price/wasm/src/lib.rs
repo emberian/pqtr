@@ -1,11 +1,15 @@
 //! The browser's door to `function_release`: JSON in, JSON and one array of
 //! posted values out. No protocol logic lives here.
 use function_release::prep::Failure;
-use function_release::{Adversary, Config, Deviation, Error, Faults, Field, Mode, Order, Stock, Trial};
+use function_release::{Adversary, Config, Deviation, Error, Faults, Field, Mode, Order, Stock, Trial, Wiping};
 use pqtr_core::{Slot, sha3_256};
 use pqtr_sched::{Kind, Tag};
 use serde::{Deserialize, Serialize};
+use std::alloc::System;
 use wasm_bindgen::prelude::*;
+
+#[global_allocator]
+static HEAP: Wiping<System> = Wiping(System);
 
 #[wasm_bindgen]
 extern "C" {
@@ -81,6 +85,8 @@ struct Output {
     certificate: Option<u32>,
     rejected: Vec<(usize, String)>,
     faulty: Vec<usize>,
+    /// (order, validator): wrong answers their owners can prove.
+    provable: Vec<(usize, usize)>,
     absent: Vec<usize>,
     padded: Vec<Option<u32>>,
     pads: Vec<u32>,
@@ -149,7 +155,7 @@ impl Batch {
         let h = sha3_256(&[b"pqtr/clearing-price-demo/slot", &seed.to_le_bytes()]);
         let word = |k: usize| u64::from_le_bytes(h[k..k + 8].try_into().unwrap());
         let tag = Tag::new(
-            Kind::Clock,
+            Kind::Sealed,
             Slot { chain_id: 1, epoch: word(0) >> 1, round: word(8) >> 1, outcome: 0 },
         );
         let cfg = Config {
@@ -199,6 +205,7 @@ impl Batch {
                     None => "completed".to_string(),
                     Some(Failure::Missing(r)) => format!("missing post in round {r}"),
                     Some(Failure::Dispute(r)) => format!("failed check in round {r}"),
+                    Some(Failure::Check(r)) => format!("a wrong product, found in round {r}"),
                     Some(Failure::Short) => "short stock by chance".to_string(),
                 };
                 (a.active.len(), why, a.blamed.clone())
@@ -268,6 +275,7 @@ impl Batch {
             certificate: p.certificate,
             rejected: p.rejected.iter().map(|(i, e)| (*i, format!("{e:?}"))).collect(),
             faulty: p.faulty.iter().map(|&m| m as usize).collect(),
+            provable: t.provable.iter().map(|&(i, j)| (i, j + 1)).collect(),
             absent: t.absent.iter().map(|&j| j + 1).collect(),
             padded: p.padded.clone(),
             pads: t.pads.clone(),
