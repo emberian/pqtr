@@ -200,7 +200,11 @@ Theorem 1 fixes F before key generation. If the adversary chooses the policy in 
 reduction must place its challenge key before it knows the policy. The union bound is then over
 the honest atoms that may appear in a policy (every committed key of every honest member in
 scope), one reduction per atom and occurrence. The loss is that number, N, in place of the number
-of leaves. The code refuses a policy that repeats a key, so occurrences are one. We know no way
+of leaves. (Correction, 22 December 2026, lane `consA-rest`: an earlier text said here that the
+code refuses a policy that repeats a key, so that occurrences are one. That is false: `Access::new`
+refuses a repeated key among roster members, but a formula may put one member at several leaves
+(`policy.rs`, test `repeated_members_and_nesting`), and each leaf has its own encapsulation. The loss
+is N times the largest number of leaves one key holds, not N.) We know no way
 around the factor N; it is the usual cost of many keys with corruption.
 
 ### 5.4 Many ciphertexts

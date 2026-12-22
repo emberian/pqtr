@@ -781,7 +781,7 @@ Built under the sessions' own names on 22 December 07:27, from a copy whose theo
 | Piece | Theory: theorems | The paper may state | The paper must not state |
 |---|---|---|---|
 | Seed hash as a random oracle inside the late-corruption game | `Secrecy_Adaptive_Hash`: `adaptive_hash_hop`, `adaptive_hash_secrecy`, `adaptive_hash_secrecy_ind`; `Secrecy_Adaptive_Hash_GGM`: `adaptive_hash_secrecy_ggm`; instances `ex_hash`, `ex_hash_ggm` | machine-checked. The adversary sees with every key a hash of its seed, queries the hash before and after the ciphertext, opens seeds or tree nodes after the ciphertext. Bound: the late-corruption bound for plain IND-CPA (encapsulation key only), plus per key not opened from the start 2(n + q_H)/2^256 and, with tree-derived seeds, two tree advantages for the path to that key. One hiding term per honest key and challenge bit; no named hiding term is left | that the tree costs nothing for the hash (it costs one tree term per honest key and bit); quantum queries |
-| Policy chosen after the keys | `Secrecy_Adaptive_Hash_Policy`: `policy_secrecy`, `hp_split`; instance `ex_pol` | machine-checked: for a sender that chooses, after seeing the keys, among n policies of one shape (same gates and leaf positions, any committed key at any leaf), the bound is the sum of the fixed-policy bounds over the n policies. The bound in the number of honest committed keys is proved on paper only (below); its mechanization is in work | "the number of honest committed keys replaces the number of leaves" as a checked statement, unless the addition below says it was checked |
+| Policy chosen after the keys | `Secrecy_Adaptive_Hash_Policy`: `policy_secrecy`, `hp_split`; instance `ex_pol` | machine-checked: for a sender that chooses, after seeing the keys, among n policies of one shape (same gates and leaf positions, any committed key at any leaf), the bound is the sum of the fixed-policy bounds over the n policies. The bound in the number of honest committed keys is proved on paper only (below); its mechanization is in work | "the number of honest committed keys replaces the number of leaves" as a checked statement, unless the addition below says it was checked; and see the correction below: the count is keys times occurrences |
 | Several ciphertexts under late corruption | none yet (in work) | "on paper" stays: the argument of `pqtr-a-late-corruption.md` 5.4 | "machine-checked", unless the addition below says so |
 | Tickets with the seed-leaf hash as an oracle | `Hash_Inline`; `Tickets_Hash`: `hticket_static`, `hticket_adaptive_secrecy`, `hmulti_hybrid`, `hticket_multi_secrecy` | machine-checked. Ticket named by the adversary after it has seen every table: the sum over the 2^bits tickets of the envelope's random-oracle bound under plain IND-CPA, the tree terms, and 2·m·(m + c + m·2^bits + q_H)/2^256 (m honest, c corrupted roster members). n + 1 ciphertexts to tickets of one tag under one policy: n + 1 times that, q_H enlarged by n. The hiding term is closed and counted once per honest member and bit: "two hiding terms per key" and the count of eight go | a policy per challenge (in work) |
 | Tickets under late corruption | `Tickets_Late`: `ticket_late_secrecy`, `cov_master`, `policy_members`, `cov_other_ticket`, `cov_release`, `cov_lane`, `cov_outcome`, `kept_state` | machine-checked for a ticket fixed before the keys: members are corrupted adaptively after the ciphertext; a member that has not resolved the lane counts against the policy; a member that has resolved it, other tickets' keys and releases that spare the ticket cost nothing. The same for a ticket named by the adversary is in work | the ticket named after the tables together with corruption after the ciphertext, unless the addition below says so |
@@ -799,18 +799,24 @@ Two statements, and the paper should say which is which.
 - *Machine-checked* (`policy_secrecy`): the sender chooses after the keys among n policies of one shape; the
   bound is the sum over the n policies of the fixed-policy bound. It grows with the family, so it is of use for
   a sender that picks among a few policies and says nothing for "any policy over the committed keys".
-- *Proved on paper* (`pqtr-a-late-corruption.md` 5.3): the bound of the late-corruption theorem with its sum
-  over the leaves of the policy replaced by a sum over the N honest committed keys in scope: for each such key
-  two IND-CPA advantages of explicit reductions, 2(q_P0 + q_P1)δ, the tree terms for the path to the key and,
-  with the seed hash as an oracle, the hiding term 2(n + q_H)/2^256; the two global terms are unchanged. The
-  argument: a reduction is indexed by a key, not by a leaf; it places its challenge key before the policy is
-  named and its challenge encapsulation at the leaf that holds that key, if the named policy has one; a policy
-  cannot hold a key twice (`Access::new` refuses a repeated key hash: read in `src/envelope.rs`), so the bad
-  events of a run are covered by the events of the keys in the named policy, and the union bound runs over
-  the N keys. What the mechanization needs beyond this is the game with the policy as a value of the run
-  (`report-isa-consA-rest.hash.md` section 6). So the rewrite's sentence "the number of honest committed keys in
-  scope replaces the number of leaves" is the true bound and stays "on paper"; beside it the paper can cite
-  `policy_secrecy` as the checked special case.
+- *Proved on paper* (`pqtr-a-late-corruption.md` 5.3, **corrected 22 December afternoon**): the bound of the
+  late-corruption theorem with its sum over the leaves of the policy replaced by a sum over the pairs (honest
+  committed key in scope, occurrence): N·R terms for N such keys and policies that hold one key at up to R
+  leaves. Per pair: two IND-CPA advantages of explicit reductions and 2(q_P0 + q_P1)δ; per key, the tree terms
+  for its path and, with the seed hash as an oracle, the hiding term 2(n + q_H)/2^256; the two global terms are
+  unchanged. The argument: a reduction is indexed by (key, r); it places its challenge key before the policy
+  is named and its one challenge encapsulation at the r-th leaf that holds that key, if the named policy has
+  one; the union bound runs over the pairs.
+  **The earlier text of this paragraph, and the report's 5.3, said a policy cannot hold a key twice, so that
+  R = 1 and "the number of honest committed keys replaces the number of leaves". That is false of the code.**
+  `Access::new` refuses a repeated key among roster members; a formula may put one member at several leaves
+  (`policy.rs`: "A member may appear at several leaves; one release opens all of them"; test
+  `repeated_members_and_nesting`), and each leaf has its own encapsulation. So the rewrite's sentence is true
+  only for policies that hold each key once; in general the count is keys times occurrences, which is at most
+  the 2^16 leaves a policy may have and can exceed the number of keys. Either state it with occurrences, or
+  restrict the sentence to policies without repeated members. Not machine-checked in either form; the checked
+  statement is `policy_secrecy` above. No code change is proposed: refusing repeated members would remove a
+  documented feature, and the bound with occurrences is the true one for the code as it is.
 
 ### Pending-before-deposit items this closes or changes
 
@@ -821,3 +827,19 @@ Two statements, and the paper should say which is which.
 - Item 7 (test counts): pqtr-sched at `48e58b3`: lib 48, tickets 17, anon 1, rows 3, extensions 12, protocol 11,
   erasure 3, none failed.
 - Item 10 (README sentence): the sentence is replaced by a list of what is machine-checked and what is not (see the addition below for the commit).
+
+### Addition, 22 December afternoon: how the parts marked "in work" ended
+
+All of these are built under lane-private session names on the bench host; the build of `Consensus_Release_A`
+under its own name with them is recorded in the lane report (`report-isa-consA-rest.md` section 7) when done.
+
+| Piece | Theory: theorems | The paper may state | Must not state |
+|---|---|---|---|
+| Summed release, a member corrupted between its key and its release, **without the factor** | `Route_M_Late_RO`, `_Exact`, `_Bad`, `_Key`: `lro_until_bad`, `lro_secure_hterm`, `lro_secure`; instance `ex_route_m_ro` with an adversary that meets the premises | machine-checked, with the pad a random oracle that every stage queries: the adversary corrupts members one at a time after the keys and after the sealed orders, until it fixes the batch, fewer than t in all, and gets each one's KEM seed for the tag; a corrupted member does not release. Bound: 2·P·fail + 2·|tl3|·coll + two collision advantages against the order digest + for each of the P honest (order, member) pairs two single-key IND-CCA advantages (`pcca`) of explicit reductions + 2·P·(q_1 + q_2 + q_3 + q_b + N)·δ, with q_i the stages' pad queries, q_b a bound on the batch length, N the number of honest orders, δ the largest point probability of a KEM key. No term in the number of corrupted sets; no PRF term. Premises: the three stages terminate; the query and batch bounds | late corruption with the code's key tree, dealer seed and signed release (fresh member keys in the statement); corruption after the batch is fixed and before a member has released; quantum queries |
+| Several ciphertexts under late corruption | `Secrecy_Adaptive_Multi`: `multi_hybrid`, `multi_secrecy`, `multi_secrecy_ind`; `Secrecy_Adaptive_Hash_Multi`: `hmulti_hybrid`, `multi_hash_secrecy`, `multi_hash_secrecy_ggm`; `Secrecy_Adaptive_Multi_Instance` | machine-checked, for the plain game, the game with the seed hash as an oracle, and that game with tree-derived seeds: n + 1 challenge ciphertexts to one policy, each under its own context, cost n + 1 times the single-ciphertext bound of an explicit adversary, with n derivation points and n·(leaves) pad points added to the query counts. **Restriction: openings outside the initially opened set are answered only after the last challenge**; between challenges the adversary queries the oracles | corruption between two challenge ciphertexts; challenges to different policies |
+| Tickets, a policy per challenge | `Tickets_Policy`: `pmulti_hybrid`, `psplit`, `ticket_policy_secrecy`; `Tickets_Policy_Instance` | machine-checked, seed-leaf hash as an oracle: with each of n + 1 challenges the adversary names a ticket, a context, two messages and one of a finite list of policies over the roster's members, of any shapes; the bound is the sum over (challenge, policy, ticket) of the single bound: a factor (n + 1)·(number of policies)·2^bits | a bound independent of the number of admissible policies; policies whose leaves span several tickets or tags; a derivation oracle keyed by (K, digest) alone (the model makes the policy's shape part of the oracle's point) |
+| Tickets under late corruption, ticket named by the adversary | `Tickets_Late_Named`: `ticket_late_named_secrecy`, `refusal_members`; `Tickets_Late_Named_Instance` | machine-checked: stage 0 sees the labelled key of every ticket and names the ticket; honest members are corrupted after the ciphertext by node queries; a query is refused only if the members whose challenge-ticket key it covers, with those already opened, satisfy the policy. Bound: the sum over the 2^bits tickets of the late-corruption bound for that ticket, **with the hiding sum over the M·2^bits honest keys of all tickets** (not the M keys of the one ticket) | the smaller hiding term; a policy per challenge together with late corruption; several challenges under late corruption for tickets |
+| A policy chosen after the keys, bound in the number of keys | none | as in the corrected paragraph above: on paper, keys times occurrences | "machine-checked"; "keys replace leaves" without the restriction to policies that hold each key once |
+
+TIX's "For the paper" item 4 ("must not claim the ticket chosen after the tables with members corrupted after
+the ciphertext") is superseded by `ticket_late_named_secrecy`.
