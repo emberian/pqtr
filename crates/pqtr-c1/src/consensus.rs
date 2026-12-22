@@ -227,6 +227,28 @@ pub enum TmOut {
     Decided(Arc<DecisionCert>),
 }
 
+/// What a validator keeps on stable storage of its consensus state, written before any vote or
+/// proposal it signs leaves (`store::Key::Consensus`): its round, the messages it signed in that
+/// round, its lock and its valid value (lines 36-43, which the safety of Tendermint rests on).
+/// A validator that restarts from it continues in that round with those messages, sent again
+/// as they are, and signs no other message in it or in an earlier round of the height.
+///
+/// Resuming in the next round instead would be safe and is not live: the others may be waiting
+/// in this round for this validator's precommit (no timeout starts before `2f + 1` precommits,
+/// line 47), and one validator in a higher round does not move them (line 55 needs `f + 1`).
+#[derive(Clone, Debug)]
+pub struct ConsensusRecord {
+    pub height: u64,
+    /// The round this validator was in when it last signed.
+    pub round: u32,
+    /// Its prevote and precommit of that round, those it has signed.
+    pub votes: Vec<Arc<Signed<Vote>>>,
+    /// Its proposal of that round, if it is the proposer and has proposed.
+    pub proposal: Option<Arc<Signed<Proposal>>>,
+    pub locked: Option<(Arc<Block>, u32)>,
+    pub valid: Option<(Arc<Block>, u32)>,
+}
+
 #[derive(Default)]
 struct RoundState {
     proposal: Option<Arc<Signed<Proposal>>>,
@@ -267,7 +289,12 @@ pub struct Tendermint {
     /// Transactions waiting for a block. A proposal of this validator carries the first
     /// [`MAX_BLOCK_TXS`] of them; the owner removes what a decided block included.
     pub pending_txs: Vec<Tx>,
+    /// A vote or proposal was signed since the owner last took [`Self::take_signed`].
+    signed: bool,
 }
+
+/// The proposals and the votes of one height ([`Tendermint::held_messages`]).
+pub type HeldMessages = (Vec<Arc<Signed<Proposal>>>, Vec<Arc<Signed<Vote>>>);
 
 pub fn proposer(n: usize, height: u64, round: u32) -> usize {
     ((height + round as u64) % n as u64) as usize
@@ -294,7 +321,105 @@ impl Tendermint {
             started: false,
             payload_tag: Vec::new(),
             pending_txs: Vec::new(),
+            signed: false,
         }
+    }
+
+    /// Whether a vote or proposal was signed since the last call. The owner writes
+    /// [`Self::record`] to stable storage before it lets any of them leave.
+    pub fn take_signed(&mut self) -> bool {
+        std::mem::take(&mut self.signed)
+    }
+
+    /// The state that must survive a restart.
+    pub fn record(&self) -> ConsensusRecord {
+        let rs = self.rounds.get(&self.round);
+        let me = self.me;
+        ConsensusRecord {
+            height: self.height,
+            round: self.round,
+            votes: rs.map_or(Vec::new(), |rs| {
+                rs.prevotes
+                    .get(&me)
+                    .into_iter()
+                    .chain(rs.precommits.get(&me))
+                    .cloned()
+                    .collect()
+            }),
+            proposal: rs
+                .and_then(|rs| rs.proposal.clone())
+                .filter(|p| p.signer == me),
+            locked: self.locked.clone(),
+            valid: self.valid.clone(),
+        }
+    }
+
+    /// Continue from a record after a restart: at `rec.height`, in `rec.round`, with the
+    /// messages signed there restored and sent again, the step they imply (propose, prevote or
+    /// precommit done), and the lock and the valid value restored. What arrived for this height
+    /// before is replayed as in [`Self::start`].
+    pub fn resume(&mut self, sk: &pqtr_core::sig::SigningKey, rec: &ConsensusRecord) -> Vec<TmOut> {
+        let mut out = Vec::new();
+        self.started = true;
+        self.height = rec.height;
+        self.locked = rec.locked.clone();
+        self.valid = rec.valid.clone();
+        self.rounds.clear();
+        if self.height > self.last_height {
+            return out;
+        }
+        self.round = rec.round;
+        self.step = Step::Propose;
+        let rs = self.rounds.entry(rec.round).or_default();
+        if let Some(p) = &rec.proposal {
+            rs.proposal = Some(p.clone());
+            out.push(TmOut::Proposal(p.clone()));
+        }
+        for v in &rec.votes {
+            match v.body.kind {
+                VoteKind::Prevote => {
+                    rs.prevotes.insert(self.me, v.clone());
+                    self.step = self.step.max(Step::Prevote);
+                }
+                VoteKind::Precommit => {
+                    rs.precommits.insert(self.me, v.clone());
+                    self.step = Step::Precommit;
+                }
+            }
+            out.push(TmOut::Vote(v.clone()));
+        }
+        if self.step == Step::Propose && proposer(self.n, self.height, self.round) != self.me {
+            out.push(TmOut::Schedule(Timeout {
+                kind: TimeoutKind::Propose,
+                height: self.height,
+                round: self.round,
+            }));
+        }
+        let proposals = std::mem::take(&mut self.future_proposals);
+        let votes = std::mem::take(&mut self.future_votes);
+        for p in proposals {
+            self.store_proposal(p);
+        }
+        for v in votes {
+            self.store_vote(v);
+        }
+        self.run_rules(sk, &mut out);
+        out
+    }
+
+    /// The proposals and votes held for the current height, of every signer. A validator that
+    /// restarted asks for them: to see whether it signed more than its record says, and to
+    /// learn the rounds it missed (a proposal that carries a valid round is accepted only with
+    /// the prevotes of that round, line 28).
+    pub fn held_messages(&self) -> HeldMessages {
+        let mut proposals = Vec::new();
+        let mut votes = Vec::new();
+        for rs in self.rounds.values() {
+            proposals.extend(rs.proposal.iter().cloned());
+            votes.extend(rs.prevotes.values().cloned());
+            votes.extend(rs.precommits.values().cloned());
+        }
+        (proposals, votes)
     }
 
     pub fn is_running(&self) -> bool {
@@ -342,6 +467,7 @@ impl Tendermint {
             VoteKind::Prevote => rs.prevotes.insert(self.me, v.clone()),
             VoteKind::Precommit => rs.precommits.insert(self.me, v.clone()),
         };
+        self.signed = true;
         out.push(TmOut::Vote(v));
     }
 
@@ -391,6 +517,7 @@ impl Tendermint {
                 sk,
             ));
             self.rounds.entry(round).or_default().proposal = Some(p.clone());
+            self.signed = true;
             out.push(TmOut::Proposal(p));
         } else {
             out.push(TmOut::Schedule(Timeout {

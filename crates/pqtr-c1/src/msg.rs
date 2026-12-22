@@ -206,36 +206,93 @@ pub struct ValidatorKeys {
     pub pair_in_sig: PairSigs,
 }
 
+fn setup_sig_seed(seed: &[u8; 32], i: usize) -> [u8; 32] {
+    keccak(&[b"c1v2/setup/sig", seed, &(i as u32).to_le_bytes()])
+}
+
+fn setup_pair_key(seed: &[u8; 32], from: usize, to: usize) -> [u8; 32] {
+    keccak(&[
+        b"c1v2/setup/pair",
+        seed,
+        &(from as u32).to_le_bytes(),
+        &(to as u32).to_le_bytes(),
+    ])
+}
+
 /// The setup ENP24 §5 assumes: a signature key per validator and pairwise symmetric keys, each
 /// signed by the validator that sends under it. In a deployment `K_{i -> j}` is chosen by `i`
 /// and sent to `j` under a KEM with `i`'s signature; here it is derived from `seed` and handed
 /// to both ends. Each returned [`ValidatorKeys`] goes to one validator.
 pub fn trusted_setup(n: usize, seed: &[u8; 32]) -> (Roster, Vec<ValidatorKeys>) {
     let seed = *seed;
-    let sk_seed = move |i: usize| keccak(&[b"c1v2/setup/sig", &seed, &(i as u32).to_le_bytes()]);
-    let pair = move |from: usize, to: usize| {
-        keccak(&[
-            b"c1v2/setup/pair",
-            &seed,
-            &(from as u32).to_le_bytes(),
-            &(to as u32).to_le_bytes(),
-        ])
-    };
     let mut vks = Vec::with_capacity(n);
     let mut keys = Vec::with_capacity(n);
     for i in 0..n {
-        let (vk, sk) = sig::keygen(&sk_seed(i));
+        let (vk, sk) = sig::keygen(&setup_sig_seed(&seed, i));
         vks.push(vk);
         keys.push(ValidatorKeys {
             index: i,
             sig_sk: sk,
-            pair_out: (0..n).map(|j| pair(i, j)).collect(),
-            pair_in: (0..n).map(|j| pair(j, i)).collect(),
+            pair_out: (0..n).map(|j| setup_pair_key(&seed, i, j)).collect(),
+            pair_in: (0..n).map(|j| setup_pair_key(&seed, j, i)).collect(),
             pair_in_sig: PairSigs(Box::new(move |from: usize| {
-                let (_, sk_from) = sig::keygen(&sk_seed(from));
-                sk_from.sign(PAIR_KEY_CTX, &pair_key_digest(from, i, &pair(from, i)))
+                let (_, sk_from) = sig::keygen(&setup_sig_seed(&seed, from));
+                let key = setup_pair_key(&seed, from, i);
+                sk_from.sign(PAIR_KEY_CTX, &pair_key_digest(from, i, &key))
             })),
         });
     }
     (Roster::new(vks), keys)
+}
+
+/// What [`trusted_setup`] gives one validator, in a form that can be written to a file and
+/// handed to that validator alone: its signing seed, its pairwise keys, and the setup signature
+/// of each other validator over the key it sends under. The keys are those of
+/// [`trusted_setup`] with the same seed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatSecrets {
+    pub index: usize,
+    pub sig_seed: [u8; 32],
+    pub pair_out: Vec<[u8; 32]>,
+    pub pair_in: Vec<[u8; 32]>,
+    pub pair_in_sig: Vec<Vec<u8>>,
+}
+
+impl SeatSecrets {
+    /// Validator `i`'s part of the setup from `seed`.
+    pub fn derive(n: usize, seed: &[u8; 32], i: usize) -> Self {
+        Self {
+            index: i,
+            sig_seed: setup_sig_seed(seed, i),
+            pair_out: (0..n).map(|j| setup_pair_key(seed, i, j)).collect(),
+            pair_in: (0..n).map(|j| setup_pair_key(seed, j, i)).collect(),
+            pair_in_sig: (0..n)
+                .map(|from| {
+                    let (_, sk_from) = sig::keygen(&setup_sig_seed(seed, from));
+                    let key = setup_pair_key(seed, from, i);
+                    sk_from.sign(PAIR_KEY_CTX, &pair_key_digest(from, i, &key))
+                })
+                .collect(),
+        }
+    }
+
+    /// The verification keys of every validator, from the same seed: the roster.
+    pub fn roster(n: usize, seed: &[u8; 32]) -> Roster {
+        Roster::new(
+            (0..n)
+                .map(|i| sig::keygen(&setup_sig_seed(seed, i)).0)
+                .collect(),
+        )
+    }
+
+    pub fn keys(&self) -> ValidatorKeys {
+        let sigs = self.pair_in_sig.clone();
+        ValidatorKeys {
+            index: self.index,
+            sig_sk: sig::keygen(&self.sig_seed).1,
+            pair_out: self.pair_out.clone(),
+            pair_in: self.pair_in.clone(),
+            pair_in_sig: PairSigs(Box::new(move |from: usize| sigs[from].clone())),
+        }
+    }
 }

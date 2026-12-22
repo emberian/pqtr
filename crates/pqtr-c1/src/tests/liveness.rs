@@ -4,7 +4,7 @@
 
 use super::support::*;
 use crate::ibe::{self, IdentityKey};
-use crate::params::Mechanism;
+use crate::params::{Mechanism, Setup};
 use crate::ring::Poly;
 use crate::sim::{DealingDelays, Sim};
 use crate::validator::{NetMsg, Trace};
@@ -87,8 +87,8 @@ fn sent_rel_on(sim: &Sim, i: usize, height: u64, pool: u64) -> bool {
 /// 2's envelope of pool 4 and the network delivers 2's complaint after the session has closed,
 /// so 2 has no share of pool 4; dealer 5 does not send the envelope again. Heights 4 to 14 are
 /// decided. The corrupt validators send ω and their echoes and keep every ζ.
-fn a7_schedule(retry: bool) -> Sim {
-    let mut setup = toy(7, 2);
+fn a7_schedule(base: fn(usize, usize) -> Setup, retry: bool) -> Sim {
+    let mut setup = base(7, 2);
     setup.chain.retry = 4;
     if !retry {
         setup.mech = setup.mech.without(Mechanism::RetryPool);
@@ -130,11 +130,12 @@ fn a7_schedule(retry: bool) -> Sim {
 /// Every honest validator holds that pool, so the second attempt completes on the honest
 /// validators alone. The key goes on chain (Rule 5) and every honest validator holds the same
 /// one. The adversary is first by `T` blocks and no more.
-#[test]
-fn c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool() {
+fn c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool_at(
+    base: fn(usize, usize) -> Setup,
+) {
     let sealed = b"sealed until height 4 is decided";
     // The code before Rule 3: the failure.
-    let sim = a7_schedule(false);
+    let sim = a7_schedule(base, false);
     assert_eq!(
         honest_keys(&sim, 4),
         0,
@@ -156,7 +157,7 @@ fn c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool() {
     );
 
     // With Rule 3.
-    let sim = a7_schedule(true);
+    let sim = a7_schedule(base, true);
     let stolen = adversary_key(&sim, 4, 4, 0)
         .expect("the adversary still computes a key from the first pool");
     let chain = sim.validators[0].chain.as_ref().unwrap();
@@ -202,13 +203,23 @@ fn c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool() {
     assert_no_honest_blamed(&sim);
 }
 
+#[test]
+fn c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool() {
+    c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool_at(toy);
+}
+
+/// [`c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool_d4096() {
+    c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool_at(real);
+}
+
 /// Rule 5: one key per identity. In the A7 schedule the adversary hands the key it computed
 /// from the first pool to validator 3, which accepts it on `KeyValid`. The other honest
 /// validators combine another key from the second pool. Once `Done(4, key)` is in a block, all
 /// of them hold the key the chain recorded, validator 3 included.
-#[test]
-fn c1v2_the_chain_fixes_one_key_per_identity() {
-    let mut setup = toy(7, 2);
+fn c1v2_the_chain_fixes_one_key_per_identity_at(base: fn(usize, usize) -> Setup) {
+    let mut setup = base(7, 2);
     setup.chain.retry = 4;
     let mut sim = Sim::new(setup, &[5, 6], b"a7-adversary");
     sim.record_events = true;
@@ -257,16 +268,26 @@ fn c1v2_the_chain_fixes_one_key_per_identity() {
     }
 }
 
+#[test]
+fn c1v2_the_chain_fixes_one_key_per_identity() {
+    c1v2_the_chain_fixes_one_key_per_identity_at(toy);
+}
+
+/// [`c1v2_the_chain_fixes_one_key_per_identity_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_the_chain_fixes_one_key_per_identity_d4096() {
+    c1v2_the_chain_fixes_one_key_per_identity_at(real);
+}
+
 /// Rule 7. Honest dealer 4's envelope for validator 2 is late, and so is 2's complaint: the
 /// session of pool 4 closes with dealer 4 qualified and validator 2 without its share. Validator
 /// 2 asks, dealer 4 sends the committed envelope again, validator 2 checks it against the
 /// header and completes the pool. Height 4 is then released on the honest validators alone, on
 /// its first pool. Without the rule validator 2 never has the pool, and with the corrupt
 /// validators silent the height is not released by that pool.
-#[test]
-fn c1v2_a_late_envelope_completes_the_pool() {
+fn c1v2_a_late_envelope_completes_the_pool_at(base: fn(usize, usize) -> Setup) {
     for late_envelope in [true, false] {
-        let mut setup = toy(7, 2);
+        let mut setup = base(7, 2);
         if !late_envelope {
             setup.mech = setup.mech.without(Mechanism::LateEnvelope);
         }
@@ -307,9 +328,20 @@ fn c1v2_a_late_envelope_completes_the_pool() {
     }
 }
 
+#[test]
+fn c1v2_a_late_envelope_completes_the_pool() {
+    c1v2_a_late_envelope_completes_the_pool_at(toy);
+}
+
+/// [`c1v2_a_late_envelope_completes_the_pool_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_a_late_envelope_completes_the_pool_d4096() {
+    c1v2_a_late_envelope_completes_the_pool_at(real);
+}
+
 /// The schedule of Proposition LV, up to the point where nothing is in flight.
-fn one_validator_behind(retransmit: bool) -> Sim {
-    let mut setup = toy(7, 2);
+fn one_validator_behind(base: fn(usize, usize) -> Setup, retransmit: bool) -> Sim {
+    let mut setup = base(7, 2);
     if !retransmit {
         setup.mech = setup.mech.without(Mechanism::Retransmit);
     }
@@ -345,10 +377,9 @@ fn one_validator_behind(retransmit: bool) -> Sim {
 /// adversary has one from a single honest ζ and its own shares, for good. With retransmission
 /// (Rule 8) the adversary is first by one interval and no more: after one tick every honest
 /// validator holds the same key.
-#[test]
-fn c1v2_a_validator_that_was_behind_gets_the_messages_again() {
+fn c1v2_a_validator_that_was_behind_gets_the_messages_again_at(base: fn(usize, usize) -> Setup) {
     for retransmit in [false, true] {
-        let mut sim = one_validator_behind(retransmit);
+        let mut sim = one_validator_behind(base, retransmit);
         assert_released(&sim, 1);
         assert_released(&sim, 2);
         assert_eq!(sent_pre(&sim.validators[4], 3), 1);
@@ -383,12 +414,22 @@ fn c1v2_a_validator_that_was_behind_gets_the_messages_again() {
     }
 }
 
+#[test]
+fn c1v2_a_validator_that_was_behind_gets_the_messages_again() {
+    c1v2_a_validator_that_was_behind_gets_the_messages_again_at(toy);
+}
+
+/// [`c1v2_a_validator_that_was_behind_gets_the_messages_again_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_a_validator_that_was_behind_gets_the_messages_again_d4096() {
+    c1v2_a_validator_that_was_behind_gets_the_messages_again_at(real);
+}
+
 /// Rule 8, the answer. Validator 4 loses every ω, echo and ζ of height 1; the others release
 /// and stop sending. When validator 4 repeats its ω, a validator that holds the key answers
 /// with it, and validator 4 checks it with `KeyValid`. Without the answer it never has a key.
-#[test]
-fn c1v2_a_repeated_omega_is_answered_with_the_key() {
-    let mut sim = boot(toy(7, 2), &[5, 6], &[1], b"key-reply");
+fn c1v2_a_repeated_omega_is_answered_with_the_key_at(base: fn(usize, usize) -> Setup) {
+    let mut sim = boot(base(7, 2), &[5, 6], &[1], b"key-reply");
     decide_holding_release(&mut sim, 1, 1);
     sim.drop_where(|m| m.to == 4 && (is_pre(&m.msg) || is_echo(&m.msg) || is_rel(&m.msg)));
     sim.run(1_000_000);
@@ -416,4 +457,15 @@ fn c1v2_a_repeated_omega_is_answered_with_the_key() {
     sim.deliver_direct(4, 0, &again);
     sim.deliver_direct(4, 0, &again);
     assert_eq!(sim.net.msgs["posted-key"].0, answers + 1);
+}
+
+#[test]
+fn c1v2_a_repeated_omega_is_answered_with_the_key() {
+    c1v2_a_repeated_omega_is_answered_with_the_key_at(toy);
+}
+
+/// [`c1v2_a_repeated_omega_is_answered_with_the_key_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_a_repeated_omega_is_answered_with_the_key_d4096() {
+    c1v2_a_repeated_omega_is_answered_with_the_key_at(real);
 }

@@ -8,6 +8,7 @@
 #![allow(clippy::needless_range_loop)]
 
 pub mod chain;
+pub mod codec;
 pub mod consensus;
 pub mod dealing;
 pub mod field;
@@ -21,6 +22,7 @@ pub mod release;
 pub mod ring;
 pub mod shamir;
 pub mod sim;
+pub mod store;
 pub mod v3s;
 pub mod validator;
 

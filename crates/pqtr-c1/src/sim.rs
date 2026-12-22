@@ -9,6 +9,11 @@
 //! Delivery is reliable and its order is arbitrary: [`Sim::deliver_where`] and
 //! [`Sim::fire_timers_where`] let a test play any schedule; [`Sim::run`] plays the synchronous
 //! one and [`Sim::run_random`] a random one.
+//!
+//! Every validator writes its records to a [`MemStore`] ([`Sim::stores`]). A test can stop a
+//! validator ([`Sim::kill`]: what it sent is on the wire, what is sent to it is lost), make it
+//! die right after a chosen record is written ([`MemStore::crash_after`]: the messages of that
+//! call never leave), and start it again from its store ([`Sim::restart`]).
 
 use crate::chain::{Genesis, Pool, Tx};
 use crate::consensus::{Timeout, VoteKind};
@@ -21,6 +26,7 @@ use crate::params::Setup;
 use crate::release::{PoolRecord, SharePoint, VkMsg};
 use crate::ring::RingCtx;
 use crate::shamir::{DecodeError, ShamirCtx};
+use crate::store::{MemStore, Store};
 use crate::v3s;
 use crate::validator::{DkgError, Evidence, Extension, NetMsg, Out, Validator};
 use pqtr_core::{keccak, sig};
@@ -198,6 +204,13 @@ pub struct Sim {
     /// Every session number a Prep session was run under here, with or without a pool.
     sessions_run: BTreeSet<u64>,
     seq: u64,
+    /// Each validator's stable storage.
+    pub stores: Vec<MemStore>,
+    /// Validators whose process is down: nothing is delivered to them and their timers do not
+    /// fire.
+    pub down: BTreeSet<usize>,
+    /// The seed every key and validator seed is derived from.
+    seed32: [u8; 32],
 }
 
 /// Wire size of a transaction.
@@ -251,6 +264,8 @@ impl NetMsg {
             NetMsg::Tx(Tx::Done(_)) => "tx-done",
             NetMsg::Envelope(_) => "envelope",
             NetMsg::Resend { .. } => "resend",
+            NetMsg::Sync { .. } => "sync",
+            NetMsg::SyncReply(_) => "sync-reply",
         }
     }
 
@@ -280,6 +295,15 @@ impl NetMsg {
             NetMsg::Tx(_) => 0,
             NetMsg::Envelope(e) => e.wire_bytes(),
             NetMsg::Resend { .. } => 8,
+            NetMsg::Sync { .. } => 8,
+            NetMsg::SyncReply(r) => {
+                r.decisions.iter().map(|dc| dc.wire_bytes()).sum::<usize>()
+                    + (r.proposals.len() + r.votes.len()) * (1 + 8 + 4 + 33 + s)
+                    + r.echoes
+                        .iter()
+                        .map(|m| m.body.wire_bytes() + s)
+                        .sum::<usize>()
+            }
         }
     }
 
@@ -288,6 +312,7 @@ impl NetMsg {
         match self {
             NetMsg::Proposal(p) => &p.body.block.txs,
             NetMsg::Decision(dc) => &dc.block.txs,
+            // The transactions of the blocks in a sync answer are not counted.
             NetMsg::Tx(tx) => std::slice::from_ref(tx),
             _ => &[],
         }
@@ -301,21 +326,19 @@ impl Sim {
         let roster = Arc::new(roster);
         let ring = Arc::new(RingCtx::new(setup.params));
         let shamir = Arc::new(ShamirCtx::new(setup.params.q, setup.n));
+        let stores: Vec<MemStore> = (0..setup.n).map(|_| MemStore::new()).collect();
         let validators = keys
             .into_iter()
             .map(|k| {
-                let vseed = keccak(&[
-                    b"c1v2/validator-seed",
-                    &seed32,
-                    &(k.index as u32).to_le_bytes(),
-                ]);
+                let i = k.index;
                 Validator::new(
                     setup,
                     k,
                     roster.clone(),
                     ring.clone(),
                     shamir.clone(),
-                    vseed,
+                    Self::validator_seed(&seed32, i),
+                    Box::new(stores[i].clone()),
                 )
             })
             .collect();
@@ -343,7 +366,68 @@ impl Sim {
             stock: BTreeMap::new(),
             sessions_run: BTreeSet::new(),
             seq: 0,
+            stores,
+            down: BTreeSet::new(),
+            seed32,
         }
+    }
+
+    fn validator_seed(seed32: &[u8; 32], i: usize) -> [u8; 32] {
+        keccak(&[b"c1v2/validator-seed", seed32, &(i as u32).to_le_bytes()])
+    }
+
+    /// Validator `i`'s process stops. What it already sent stays on the wire; what is sent to
+    /// it from now on is lost, and its timers are gone.
+    pub fn kill(&mut self, i: usize) {
+        self.down.insert(i);
+        self.timers.retain(|(at, _)| *at != i);
+    }
+
+    /// A fresh validator `i` on `store`: the same keys, seed and configuration as the one it
+    /// replaces.
+    fn fresh_validator(&self, i: usize, store: Box<dyn Store>) -> Validator {
+        let (_, mut keys) = trusted_setup(self.setup.n, &self.seed32);
+        let mut v = Validator::new(
+            self.setup,
+            keys.swap_remove(i),
+            self.roster.clone(),
+            self.ring.clone(),
+            self.shamir.clone(),
+            Self::validator_seed(&self.seed32, i),
+            store,
+        );
+        v.config = self.validators[i].config;
+        v
+    }
+
+    /// Give validator `i` another store before anything has happened (a test of
+    /// [`crate::store::FileStore`]).
+    pub fn set_store(&mut self, i: usize, store: Box<dyn Store>) {
+        self.validators[i] = self.fresh_validator(i, store);
+    }
+
+    /// Start validator `i` again on `store`: a fresh object with the same keys, seed and
+    /// configuration, then [`Validator::recover`] with `last_height`.
+    pub fn restart_with(&mut self, i: usize, store: Box<dyn Store>, last_height: u64) {
+        self.validators[i] = self.fresh_validator(i, store);
+        self.down.remove(&i);
+        let outs = self.validators[i]
+            .recover(last_height)
+            .expect("the store reads back");
+        self.dispatch(i, outs);
+    }
+
+    /// Start validator `i` again from a copy of its store (an older one: a backup).
+    pub fn restart_from(&mut self, i: usize, store: MemStore, last_height: u64) {
+        self.stores[i] = store.clone();
+        self.restart_with(i, Box::new(store), last_height);
+    }
+
+    /// Start validator `i` again from its own store.
+    pub fn restart(&mut self, i: usize, last_height: u64) {
+        let store = self.stores[i].clone();
+        store.revive();
+        self.restart_with(i, Box::new(store), last_height);
     }
 
     pub fn honest(&self) -> Vec<usize> {
@@ -886,15 +970,32 @@ impl Sim {
                 msg: msg.clone(),
             });
         }
+        if self.down.contains(&to) {
+            return;
+        }
         let outs = self.validators[to].handle(from, msg);
-        self.dispatch(to, outs);
+        self.after_call(to, outs);
+    }
+
+    /// The outputs of one call of validator `i`. If its store "crashed" during the call (a
+    /// record written, then the process died), the outputs never leave and the validator is
+    /// down.
+    fn after_call(&mut self, i: usize, outs: Vec<Out>) {
+        if self.stores[i].crashed() {
+            self.kill(i);
+            return;
+        }
+        self.dispatch(i, outs);
     }
 
     /// One retransmission interval passes at every validator ([`Validator::on_tick`]).
     pub fn tick(&mut self) {
         for i in 0..self.setup.n {
+            if self.down.contains(&i) {
+                continue;
+            }
             let outs = self.validators[i].on_tick();
-            self.dispatch(i, outs);
+            self.after_call(i, outs);
         }
     }
 
@@ -971,8 +1072,11 @@ impl Sim {
         if self.record_events {
             self.events.push(Event::Timer { at, timeout: t });
         }
+        if self.down.contains(&at) {
+            return;
+        }
         let outs = self.validators[at].on_timeout(t);
-        self.dispatch(at, outs);
+        self.after_call(at, outs);
     }
 
     fn drop_stale_timers(&mut self) {

@@ -431,7 +431,7 @@ What would have to change elsewhere if the rules are adopted (not done here): sp
 
 What the adversary has in the A7 schedule now: by withholding one envelope, delaying one complaint and withholding ζ, it holds a key of a decided identity T blocks (plus the time of one release) before the honest validators hold one. Under (PS) before GST no rule prevents the adversary from being first (§2.9). It is no longer the only holder.
 
-What is not built: the f + 1-signature form of `Done`; a rule for the validator set to replace the master key when `used` reaches Q (what waits then waits; `c1v2_release_budget_is_enforced`); persistence of the chain state across a restart (the echo record is handed to the deployment, and a validator restarted without it abstains: `spec.md` §8). R, W, m, T and ρ are parameters (`chain::ChainParams`; the simulator ticks when a test says so) and are not derived from measured delays.
+What is not built: the f + 1-signature form of `Done`; a rule for the validator set to replace the master key when `used` reaches Q (what waits then waits; `c1v2_release_budget_is_enforced`); an index of the chain state that would let a validator prune old blocks (the chain state is rebuilt at a restart by applying the decided blocks on record, `Validator::recover`; nothing is pruned). R, W, m, T and ρ are parameters (`chain::ChainParams`; the simulator ticks when a test says so) and are not derived from measured delays.
 
 ---
 

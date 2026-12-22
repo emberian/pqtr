@@ -19,9 +19,19 @@
 //! - A vote counts on its own signature. Its extension is processed separately and ignored if
 //!   it is not a valid ω, echo or ζ message.
 //! - A validator without a master key applies no block and sends nothing.
+//!
+//! Durable state (`store`): every record a message depends on is written to the validator's
+//! [`Store`] inside the call that makes the message, before the call returns it. A validator
+//! built again on the same store resumes with [`Validator::recover`]; until `f + 1` other
+//! validators have answered its [`NetMsg::Sync`] it signs nothing, and if an answer holds a
+//! message it signed that its records do not account for, its state is older than its
+//! signatures and it stops for good ([`Halt::RolledBack`]).
 
 use crate::chain::{self, ChainCtx, ChainEvent, ChainState, Genesis, Tx};
-use crate::consensus::{Block, DecisionCert, Proposal, Tendermint, Timeout, TmOut, Vote, VoteKind};
+use crate::codec::{self, Ctx, DecodeError as CodecError, Wire};
+use crate::consensus::{
+    Block, ConsensusRecord, DecisionCert, Proposal, Tendermint, Timeout, TmOut, Vote, VoteKind,
+};
 use crate::dealing::{
     self, Answer, Complaint, ComplaintKind, DealHeader, DealerVerdict, DealingEvidence,
     DealingSpec, DealingState, Dealt, Envelope, Received,
@@ -36,6 +46,7 @@ use crate::release::{
 };
 use crate::ring::{NttPoly, Poly, RingCtx};
 use crate::shamir::{DecodeError, ShamirCtx};
+use crate::store::{Key, Store};
 use crate::v3s::{SessionId, SessionKind};
 use pqtr_core::{Hash, keccak};
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,6 +63,91 @@ pub const MAX_PENDING_TXS: usize = 4096;
 /// is one chance of `m q^-3` for a row off the polynomial to pass the combinations, so the
 /// number per height is bounded: `n - 2f` for ω, `n - 2f` for ζ per attempt, and this many.
 pub const MAX_WCERT_DECODINGS: usize = 8;
+
+/// Most decision certificates in one [`SyncReply`]. A validator further behind asks again.
+pub const MAX_SYNC_DECISIONS: usize = 64;
+
+/// Most messages a validator holds while it waits for the answers to its [`NetMsg::Sync`]; they
+/// are handled once it resumes.
+pub const MAX_QUARANTINE_BUFFER: usize = 4096;
+
+/// What one validator answers to [`NetMsg::Sync`]: the decision certificates from the asked
+/// height on, the proposals and votes it holds for its current height (everyone's), and the
+/// echoes of the asker for heights that are not done. Every item is signed; the asker checks
+/// the signatures.
+#[derive(Clone, Debug, Default)]
+pub struct SyncReply {
+    pub decisions: Vec<Arc<DecisionCert>>,
+    pub proposals: Vec<Arc<Signed<Proposal>>>,
+    pub votes: Vec<Arc<Signed<Vote>>>,
+    pub echoes: Vec<Arc<Signed<EchoMsg>>>,
+}
+
+/// Why a validator stopped for good. It sends nothing more; an operator has to look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Halt {
+    /// A write to stable storage failed: the message it would have protected was not sent.
+    Storage,
+    /// After a restart, another validator showed it a message it had signed that its records do
+    /// not account for: it was restarted from an older copy of its state.
+    RolledBack,
+}
+
+/// Why [`Validator::recover`] could not rebuild the validator from its store.
+#[derive(Debug)]
+pub enum RecoverError {
+    Io(std::io::Error),
+    /// A record does not decode.
+    Record(Key, CodecError),
+    /// The decided blocks on record have a gap, or a block does not follow the chain state.
+    Blocks(u64),
+}
+
+impl From<std::io::Error> for RecoverError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// What a validator keeps of its DKG output (`store::Key::KeyShare`).
+pub struct KeyRecord {
+    pub s_prime: Poly,
+    pub s: Poly,
+    pub mpk: Option<MasterPubKey>,
+}
+
+impl Drop for KeyRecord {
+    fn drop(&mut self) {
+        self.s_prime.zeroize();
+        self.s.zeroize();
+    }
+}
+
+/// What a validator keeps of a pool that closed without every share (`store::Key::Partial`).
+pub struct PartialRecord {
+    pub agg: Vec<Vec<u64>>,
+    pub missing: Vec<usize>,
+    pub bad: Vec<usize>,
+}
+
+impl Drop for PartialRecord {
+    fn drop(&mut self) {
+        for b in &mut self.agg {
+            b.zeroize();
+        }
+    }
+}
+
+/// A restarted validator waiting for the answers to its [`NetMsg::Sync`].
+struct Quarantine {
+    /// The height it asked from.
+    height: u64,
+    repliers: BTreeSet<usize>,
+    /// Verified decision certificates from the answers, applied once it resumes.
+    decisions: BTreeMap<u64, Arc<DecisionCert>>,
+    /// Messages that arrived meanwhile, handled once it resumes.
+    held: Vec<(usize, NetMsg)>,
+}
 
 /// A vote extension (spec §6 option (b)).
 #[derive(Clone, Debug)]
@@ -89,6 +185,13 @@ pub enum NetMsg {
     Resend {
         pool: u64,
     },
+    /// The sender has decided every height below `height` and asks for the decisions from
+    /// there, and for the messages it signed that the receiver holds ([`SyncReply`]). Sent by a
+    /// validator that restarted, and by one that hears others at a higher height.
+    Sync {
+        height: u64,
+    },
+    SyncReply(Arc<SyncReply>),
 }
 
 #[derive(Clone, Debug)]
@@ -135,6 +238,8 @@ pub enum DkgError {
     SessionOpen,
     /// No polynomial has `2f + 1` of the broadcast `vk_i` on it (yet).
     Mpk(DecodeError),
+    /// The share could not be written to stable storage; `vk` is not sent.
+    Storage,
 }
 
 /// Signed evidence that a validator deviated.
@@ -252,6 +357,12 @@ pub enum Trace {
     /// came later (Rule 7).
     PoolCompleted {
         pool: u64,
+    },
+    /// The validator stopped for good.
+    Halted(Halt),
+    /// A restarted validator heard `f + 1` answers that account for its records and resumed.
+    Resumed {
+        height: u64,
     },
 }
 
@@ -409,12 +520,9 @@ pub struct Validator {
     early_txs: Vec<Tx>,
     /// ζ sent under the current master key.
     releases: u64,
-    /// The `w` digest this validator echoed for each pool: one echo per pool, ever. This record
-    /// must outlive the process ([`Self::echo_record`], [`Self::restart`]).
+    /// The `w` digest this validator echoed for each pool: one echo per pool, ever. Each entry
+    /// is on stable storage before its echo leaves (`Key::Echo`).
     echoed: BTreeMap<u64, Hash>,
-    /// Pools this validator may have echoed for without a record of it: those that were
-    /// assigned when it restarted without its echo record. It never echoes for them.
-    echo_unknown: BTreeSet<u64>,
     pub tm: Tendermint,
     pub heights: BTreeMap<u64, HeightRelease>,
     /// ω, ζ and echoes for an attempt this validator does not know yet: the height is not
@@ -433,6 +541,28 @@ pub struct Validator {
     /// Certificate decodings this validator has run (vk, ω, ζ, received W-certificates). Each
     /// is one chance of `m q^-3` for a row off the polynomial to pass the combinations.
     pub decodings: u64,
+    /// Stable storage ([`crate::store`]).
+    store: Box<dyn Store>,
+    /// The encodings of what goes to the store.
+    ctx: Ctx,
+    /// Set when the validator stops for good; it then sends nothing.
+    halted: Option<Halt>,
+    /// Set by [`Self::recover`] until `f + 1` answers to its sync request are in.
+    quarantine: Option<Quarantine>,
+    /// The consensus record read back by [`Self::recover`]: the round it last signed in, and
+    /// what it signed there.
+    restored: Option<ConsensusRecord>,
+    /// Askers answered since the last tick: one answer each per tick.
+    sync_answered: BTreeSet<usize>,
+    /// A validator heard at a higher height since the last tick.
+    ahead: Option<usize>,
+    /// A proposal or vote of this validator's height or above arrived since the last tick.
+    heard: bool,
+    /// The consensus height at the last tick, and the ticks since it last changed.
+    tick_height: u64,
+    stalled_ticks: u64,
+    /// A restarted validator that has not resumed consensus yet.
+    awaiting_consensus: bool,
 }
 
 impl Validator {
@@ -443,10 +573,12 @@ impl Validator {
         ring: Arc<RingCtx>,
         shamir: Arc<ShamirCtx>,
         seed: [u8; 32],
+        store: Box<dyn Store>,
     ) -> Self {
         let index = keys.index;
         let (rho, rho_a, rho_t) = public_seeds(&setup, &roster);
         let a = ring.expand_a(&rho_a);
+        let ctx = Ctx::new(&setup, &roster);
         Self {
             tm: Tendermint::new(&setup, &roster, index),
             setup,
@@ -476,7 +608,6 @@ impl Validator {
             early_txs: Vec::new(),
             releases: 0,
             echoed: BTreeMap::new(),
-            echo_unknown: BTreeSet::new(),
             heights: BTreeMap::new(),
             early_pres: BTreeMap::new(),
             early_rels: BTreeMap::new(),
@@ -488,6 +619,17 @@ impl Validator {
             evidence: Vec::new(),
             trace: Vec::new(),
             decodings: 0,
+            store,
+            ctx,
+            halted: None,
+            quarantine: None,
+            restored: None,
+            sync_answered: BTreeSet::new(),
+            ahead: None,
+            heard: false,
+            tick_height: 0,
+            stalled_ticks: 0,
+            awaiting_consensus: false,
         }
     }
 
@@ -527,39 +669,66 @@ impl Validator {
         self.releases
     }
 
-    /// The echo record: the digest this validator echoed for each pool. All honest ζ of a pool
-    /// are under one `w` because an honest validator echoes one digest per pool, so this record
-    /// must never be lost while the validator's signing key is in use. The crate has no storage
-    /// layer: a deployment writes each entry to stable storage before the echo is sent (the
-    /// entry is made before the signature, [`Self::send_echo`]) and hands the record back in
-    /// [`Self::restart`].
+    /// The `w` digest this validator echoed for each pool.
     pub fn echo_record(&self) -> &BTreeMap<u64, Hash> {
         &self.echoed
     }
 
-    /// The process restarted. `echo_record` is the record as read back from stable storage,
-    /// or `None` if it could not be read.
-    ///
-    /// With the record, the validator goes on as before: a pool in it draws no further echo.
-    /// Without it, the validator cannot know for which pools it echoed. It could have echoed
-    /// only for a pool that its chain state had assigned, so it abstains, for good, from
-    /// echoing for every pool that is assigned in its chain state now; pools assigned later
-    /// are echoed as usual. An abstaining validator can cost a pool its echo quorum; the
-    /// height is then given another pool (consistency-liveness.md Rule 3).
-    ///
-    /// This is sound if the chain state here has every block the validator had applied before
-    /// it stopped. A deployment that restores the chain state from an older copy must bring it
-    /// up to that block before the validator handles any ω or certificate; this crate cannot
-    /// check that.
-    pub fn restart(&mut self, echo_record: Option<BTreeMap<u64, Hash>>) {
-        match echo_record {
-            Some(record) => self.echoed = record,
-            None => {
-                self.echoed.clear();
-                if let Some(chain) = &self.chain {
-                    self.echo_unknown.extend(chain.assigned_pools());
-                }
-            }
+    /// Why the validator stopped, if it did.
+    pub fn halted(&self) -> Option<Halt> {
+        self.halted
+    }
+
+    /// Whether it is waiting for the answers to its sync request after a restart.
+    pub fn in_quarantine(&self) -> bool {
+        self.quarantine.is_some()
+    }
+
+    fn halt(&mut self, why: Halt) {
+        if self.halted.is_none() {
+            self.halted = Some(why);
+            self.trace.push(Trace::Halted(why));
+        }
+    }
+
+    /// Write one record. A failure stops the validator: the message the record protects is
+    /// not sent, and neither is anything after it.
+    fn persist<T: Wire>(&mut self, key: Key, value: &T) -> bool {
+        if self.halted.is_some() {
+            return false;
+        }
+        let bytes = codec::encode(&self.ctx, value);
+        if self.store.put(key, &bytes).is_err() {
+            self.halt(Halt::Storage);
+            return false;
+        }
+        true
+    }
+
+    fn unpersist(&mut self, key: Key) -> bool {
+        if self.halted.is_some() {
+            return false;
+        }
+        if self.store.delete(key).is_err() {
+            self.halt(Halt::Storage);
+            return false;
+        }
+        true
+    }
+
+    /// Evidence is a fault record: kept on stable storage as it is found.
+    fn add_evidence(&mut self, e: Evidence) {
+        self.persist(Key::Evidence(self.evidence.len() as u64), &e);
+        self.evidence.push(e);
+    }
+
+    /// Outputs of a public entry point: none once the validator has stopped. A write that
+    /// failed during the call stopped it, and the messages of that call go nowhere.
+    fn emit(&self, out: Vec<Out>) -> Vec<Out> {
+        if self.halted.is_some() {
+            Vec::new()
+        } else {
+            out
         }
     }
 
@@ -716,8 +885,7 @@ impl Validator {
         }
         run.state.settle(&shamir, dealer, verdict);
         for e in &verdict.evidence {
-            self.evidence
-                .push(Evidence::Dealing(spec.clone(), e.clone()));
+            self.add_evidence(Evidence::Dealing(spec.clone(), e.clone()));
         }
     }
 
@@ -773,7 +941,16 @@ impl Validator {
         let s_prime = Poly(agg[0][..d].to_vec());
         let s = Poly(agg[0][d..].to_vec());
         let vk = self.ring.add(&s_prime, &self.ring.mul(&self.a, &s));
+        // The share is on stable storage before anything that depends on it is signed.
+        let rec = KeyRecord {
+            s_prime: s_prime.clone(),
+            s: s.clone(),
+            mpk: None,
+        };
         self.sk = Some(SkShare { s_prime, s });
+        if !self.persist(Key::KeyShare, &rec) {
+            return Err(DkgError::Storage);
+        }
         Ok(Signed::sign(
             VkMsg {
                 chain: self.setup.chain_id,
@@ -808,7 +985,7 @@ impl Validator {
                 &self.decode_salt,
             )?;
             for bad in &c.off {
-                self.evidence.push(Evidence::Vk(OffPolynomial {
+                self.add_evidence(Evidence::Vk(OffPolynomial {
                     certificate: c.agree.clone(),
                     bad: bad.clone(),
                 }));
@@ -830,10 +1007,16 @@ impl Validator {
             .ring
             .constant(self.ring.m.reduce_u64(self.setup.params.beta()));
         let b = self.ring.sub(&beta, &Poly(pb0));
-        self.mpk = Some(Arc::new(Mpk::new(
-            &self.ring,
-            MasterPubKey { rho_a, rho_t, b },
-        )));
+        let key = MasterPubKey { rho_a, rho_t, b };
+        if let Some(sk) = &self.sk {
+            let rec = KeyRecord {
+                s_prime: sk.s_prime.clone(),
+                s: sk.s.clone(),
+                mpk: Some(key.clone()),
+            };
+            self.persist(Key::KeyShare, &rec);
+        }
+        self.mpk = Some(Arc::new(Mpk::new(&self.ring, key)));
         Ok(())
     }
 
@@ -893,6 +1076,7 @@ impl Validator {
                     bad: Vec::new(),
                 },
             );
+            self.persist_partial(pool);
             self.try_late_envelopes(pool, &mut out);
             self.request_envelopes(pool, &mut out);
             return out;
@@ -910,7 +1094,9 @@ impl Validator {
             p1: Poly(agg[0][d..].to_vec()),
             p3: Poly(agg[1].clone()),
         };
-        self.pools.insert(pool, PoolState::Unused(share));
+        let state = PoolState::Unused(share);
+        self.persist(Key::Pool(pool), &state);
+        self.pools.insert(pool, state);
         if !self.setup.mech.on(Mechanism::LateOmega) {
             return;
         }
@@ -1026,6 +1212,8 @@ impl Validator {
             return;
         };
         let spec = DealingSpec::prep(&self.setup, pool);
+        let mut found = Vec::new();
+        let mut changed = false;
         for j in missing {
             let Some(header) = headers.get(&j) else {
                 continue;
@@ -1049,9 +1237,11 @@ impl Validator {
                         }
                     }
                     p.missing.retain(|x| *x != j);
+                    changed = true;
                 }
                 Received::Complain(kind @ ComplaintKind::Open { .. }) => {
                     p.bad.push(j);
+                    changed = true;
                     let complaint = Arc::new(Signed::sign(
                         Complaint {
                             session: spec.session,
@@ -1062,7 +1252,7 @@ impl Validator {
                         self.index,
                         &self.keys.sig_sk,
                     ));
-                    self.evidence.push(Evidence::Dealing(
+                    found.push(Evidence::Dealing(
                         spec.clone(),
                         DealingEvidence::BadDealing {
                             header: header.clone(),
@@ -1073,6 +1263,9 @@ impl Validator {
                 Received::Complain(ComplaintKind::Missing) | Received::HeaderInvalid => {}
             }
         }
+        for e in found {
+            self.add_evidence(e);
+        }
         if self
             .partial
             .get(&pool)
@@ -1081,7 +1274,501 @@ impl Validator {
             let mut p = self.partial.remove(&pool).expect("checked above");
             let agg = std::mem::take(&mut p.agg);
             self.trace.push(Trace::PoolCompleted { pool });
+            // The pool record is written before the partial one is removed: a crash between
+            // the two leaves both, and the pool wins.
             self.install_pool(pool, agg, out);
+            self.unpersist(Key::Partial(pool));
+        } else if changed {
+            self.persist_partial(pool);
+        }
+    }
+
+    fn persist_partial(&mut self, pool: u64) {
+        let Some(p) = self.partial.get(&pool) else {
+            return;
+        };
+        let rec = PartialRecord {
+            agg: p.agg.clone(),
+            missing: p.missing.clone(),
+            bad: p.bad.clone(),
+        };
+        self.persist(Key::Partial(pool), &rec);
+    }
+
+    // ---------------------------------------------------------------- restart
+
+    fn read<T: Wire>(&self, key: Key) -> Result<Option<T>, RecoverError> {
+        match self.store.get(key)? {
+            None => Ok(None),
+            Some(bytes) => codec::decode(&self.ctx, &bytes)
+                .map(Some)
+                .map_err(|e| RecoverError::Record(key, e)),
+        }
+    }
+
+    /// The height after the last decided block on record (the chain's base if none).
+    fn next_logged_height(&self) -> u64 {
+        match self.tm.decisions.last_key_value() {
+            Some((h, _)) => h + 1,
+            None => self.chain.as_ref().map_or(0, |c| c.next_height()),
+        }
+    }
+
+    /// Rebuild this validator from its store after a restart. Call it on a validator built
+    /// with [`Self::new`] from the same keys, seed and store, before anything else; `last_height`
+    /// is the height after which consensus stops, as in [`Self::start_consensus`].
+    ///
+    /// An empty store is a first start: nothing happens. Otherwise the long-term share and the
+    /// master key, the chain state (replayed from the genesis and the decided blocks on record,
+    /// through the state function alone), the pools, the echoes, this validator's ω and ζ and
+    /// the evidence are read back, and the validator asks every other validator for the
+    /// decisions it missed and for the messages it signed that they hold ([`NetMsg::Sync`]).
+    /// Until `f + 1` of them have answered it signs nothing; then it resumes consensus in the
+    /// round on record, with the messages it signed there and its lock. If an answer holds a vote, proposal,
+    /// precommit or echo of its own that its records do not account for, it stops for good
+    /// ([`Halt::RolledBack`]): it was started from an older copy of its state.
+    ///
+    /// What a restart loses: messages that were on their way to it (others send theirs again,
+    /// Rule 8, or the decisions come with the answers), its transactions that no block has
+    /// counted (headers of open sessions are dealt again, answers of round 3 made again; a
+    /// complaint is not, and a share it lacks at a close is asked for again, Rule 7), the
+    /// shares it had received in a session that was still open (the same: Rule 7), and a key it
+    /// had combined but not seen on chain (it combines again from the ζ sent again).
+    pub fn recover(&mut self, last_height: u64) -> Result<Vec<Out>, RecoverError> {
+        let keys = self.store.keys()?;
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Some(rec) = self.read::<KeyRecord>(Key::KeyShare)? {
+            self.sk = Some(SkShare {
+                s_prime: rec.s_prime.clone(),
+                s: rec.s.clone(),
+            });
+            self.mpk = rec.mpk.clone().map(|k| Arc::new(Mpk::new(&self.ring, k)));
+        }
+        for &k in &keys {
+            if let Key::Evidence(_) = k {
+                let e: Evidence = self.read(k)?.expect("listed");
+                self.evidence.push(e);
+            }
+        }
+        if let Some(genesis) = self.read::<Genesis>(Key::Genesis)? {
+            for p in &genesis.stock {
+                self.pool_records
+                    .entry(p.record.pool)
+                    .or_insert_with(|| p.record.clone());
+            }
+            self.chain = Some(ChainState::new(self.setup, &genesis));
+        }
+        let blocks: Vec<u64> = keys
+            .iter()
+            .filter_map(|k| match k {
+                Key::Block(h) => Some(*h),
+                _ => None,
+            })
+            .collect();
+        for h in blocks {
+            let dc: DecisionCert = self.read(Key::Block(h))?.expect("listed");
+            if self.next_logged_height() != h {
+                return Err(RecoverError::Blocks(h));
+            }
+            let dc = Arc::new(dc);
+            self.tm.decisions.insert(h, dc.clone());
+            self.replay_block(&dc)?;
+        }
+        for &k in &keys {
+            match k {
+                Key::Pool(p) => {
+                    let state: PoolState = self.read(k)?.expect("listed");
+                    self.pools.insert(p, state);
+                }
+                Key::Partial(p) => {
+                    let rec: PartialRecord = self.read(k)?.expect("listed");
+                    self.partial.insert(
+                        p,
+                        PartialPool {
+                            agg: rec.agg.clone(),
+                            missing: rec.missing.clone(),
+                            bad: rec.bad.clone(),
+                        },
+                    );
+                }
+                Key::Echo(p) => {
+                    let e: Arc<Signed<EchoMsg>> = self.read(k)?.expect("listed");
+                    self.echoed.insert(p, e.body.w_digest);
+                    if let Some(at) = self
+                        .heights
+                        .get_mut(&e.body.height)
+                        .and_then(|hr| hr.attempts.get_mut(&p))
+                    {
+                        at.echoes.insert(self.index, e.clone());
+                        at.my_echo = Some(e);
+                    }
+                }
+                Key::Pre(h, p) => {
+                    let m: Arc<Signed<PreMsg>> = self.read(k)?.expect("listed");
+                    if let Some(at) = self
+                        .heights
+                        .get_mut(&h)
+                        .and_then(|hr| hr.attempts.get_mut(&p))
+                    {
+                        at.pres.insert(self.index, m.clone());
+                        at.my_pre = Some(m);
+                    }
+                }
+                Key::Rel(h, p) => {
+                    let m: Arc<Signed<RelMsg>> = self.read(k)?.expect("listed");
+                    self.releases += 1;
+                    if let Some(at) = self
+                        .heights
+                        .get_mut(&h)
+                        .and_then(|hr| hr.attempts.get_mut(&p))
+                    {
+                        at.rels.insert(self.index, m.clone());
+                        at.my_rel = Some(m);
+                    }
+                }
+                _ => {}
+            }
+        }
+        // A crash between the record of ζ and the pool's consumed record leaves the share on
+        // record: ζ was never sent, but it exists, so the erasure is completed now.
+        let sent: Vec<(u64, Vec<u8>)> = keys
+            .iter()
+            .filter_map(|k| match k {
+                Key::Rel(h, p) => Some((*p, self.heights.get(h)?.id.clone())),
+                _ => None,
+            })
+            .collect();
+        for (p, id) in sent {
+            if !matches!(self.pools.get(&p), Some(PoolState::Consumed { .. })) {
+                let state = PoolState::Consumed { id };
+                if !self.persist(Key::Pool(p), &state) {
+                    return Err(RecoverError::Io(std::io::Error::other(
+                        "the pool's consumed record could not be written",
+                    )));
+                }
+                self.pools.insert(p, state);
+            }
+        }
+        // The sessions this validator dealt in, from the chain's transcripts: it answers a
+        // request for an envelope again (Rule 7) and complaints against its dealing (round 3)
+        // from its seed.
+        if let Some(chain) = &self.chain {
+            let mut dealt: Vec<u64> = chain
+                .open_sessions()
+                .filter(|s| s.headers.contains_key(&self.index))
+                .map(|s| s.number)
+                .collect();
+            for p in self.pool_records.keys() {
+                if chain
+                    .pool(*p)
+                    .is_some_and(|pool| pool.headers.contains_key(&self.index))
+                {
+                    dealt.push(*p);
+                }
+            }
+            let open: Vec<u64> = chain.open_sessions().map(|s| s.number).collect();
+            for p in dealt {
+                self.dealt.insert(p);
+                if open.contains(&p) {
+                    let spec = DealingSpec::prep(&self.setup, p);
+                    let seed = self.deal_seed(&spec.session);
+                    self.session_mut(&spec).deal_seed = Some(seed);
+                }
+            }
+        }
+        self.restored = self.read::<ConsensusRecord>(Key::Consensus)?;
+        self.tm.last_height = last_height;
+        self.awaiting_consensus = self.chain.is_some();
+        let height = self.next_logged_height();
+        self.quarantine = Some(Quarantine {
+            height,
+            repliers: BTreeSet::new(),
+            decisions: BTreeMap::new(),
+            held: Vec::new(),
+        });
+        Ok(vec![Out::Broadcast(NetMsg::Sync { height })])
+    }
+
+    /// One decided block on record, applied again: the chain state through its state function
+    /// and what this validator derives from it, without the actions the block caused when it
+    /// was first applied (those left before the restart, and their records were read back).
+    fn replay_block(&mut self, dc: &Arc<DecisionCert>) -> Result<(), RecoverError> {
+        let height = dc.height;
+        self.trace.push(Trace::Decided {
+            height,
+            block: dc.block.id(),
+        });
+        let id = self.identity_of(height, &dc.block);
+        let hr = self.heights.entry(height).or_default();
+        hr.id = id;
+        hr.dc = Some(dc.clone());
+        let Some(mpk) = self.mpk.clone() else {
+            return Ok(());
+        };
+        let Some(chain) = self.chain.as_mut() else {
+            return Ok(());
+        };
+        if chain.next_height() != height {
+            return Err(RecoverError::Blocks(height));
+        }
+        let ctx = ChainCtx {
+            ring: &self.ring,
+            shamir: &self.shamir,
+            roster: &self.roster,
+            mpk: &mpk,
+        };
+        for ev in chain.apply(&ctx, &dc.block) {
+            match ev {
+                ChainEvent::Closed {
+                    session, record, ..
+                } => {
+                    self.closed.insert(session);
+                    if let Some(r) = record {
+                        self.pool_records.entry(session).or_insert(r);
+                    }
+                }
+                ChainEvent::Assigned { height, pool, .. } => {
+                    self.heights
+                        .entry(height)
+                        .or_default()
+                        .attempts
+                        .entry(pool)
+                        .or_insert_with(|| Attempt {
+                            pool,
+                            ..Default::default()
+                        });
+                }
+                ChainEvent::Done { height } => {
+                    let key = self
+                        .chain
+                        .as_ref()
+                        .and_then(|c| c.done_key(height))
+                        .cloned();
+                    if let Some(hr) = self.heights.get_mut(&height) {
+                        hr.key = key;
+                    }
+                }
+                ChainEvent::Opened { .. } | ChainEvent::TwoHeaders(..) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether an answer to this validator's sync request holds a message of its own that its
+    /// records do not account for: a vote, proposal or precommit in a round after its consensus
+    /// record's, or in that round and not in the record, or an echo for a pool it has no echo
+    /// of on record. Only messages with a valid signature count; nobody else can make one.
+    fn shows_rollback(&self, decisions: &[Arc<DecisionCert>], reply: &SyncReply) -> bool {
+        let me = self.index;
+        // A consensus message of this validator that its record does not account for: in a
+        // round after the record's, or in the record's round and not among those it holds.
+        let unaccounted = |h: u64, r: u32, digest: Hash| match &self.restored {
+            None => true,
+            Some(rec) => {
+                (h, r) > (rec.height, rec.round)
+                    || (h, r) == (rec.height, rec.round)
+                        && !rec.votes.iter().any(|v| v.digest() == digest)
+                        && rec.proposal.as_ref().is_none_or(|p| p.digest() != digest)
+            }
+        };
+        let vote = |v: &Arc<Signed<Vote>>| {
+            v.signer == me
+                && unaccounted(v.body.height, v.body.round, v.digest())
+                && v.verify(&self.roster)
+        };
+        decisions
+            .iter()
+            .flat_map(|dc| dc.precommits.iter())
+            .any(vote)
+            || reply.votes.iter().any(vote)
+            || reply.proposals.iter().any(|p| {
+                p.signer == me
+                    && unaccounted(p.body.height, p.body.round, p.digest())
+                    && p.verify(&self.roster)
+            })
+            || reply.echoes.iter().any(|e| {
+                e.signer == me
+                    && self.echoed.get(&e.body.pool) != Some(&e.body.w_digest)
+                    && e.verify(&self.roster)
+            })
+    }
+
+    /// Answer a sync request: the decisions from `height` on, the current height's proposals
+    /// and votes, and the asker's echoes held here. One answer per asker per tick.
+    fn on_sync(&mut self, from: usize, height: u64, out: &mut Vec<Out>) {
+        if from >= self.setup.n || from == self.index || !self.sync_answered.insert(from) {
+            return;
+        }
+        let (proposals, votes) = self.tm.held_messages();
+        let chain = self.chain.as_ref();
+        let echoes = self
+            .heights
+            .iter()
+            .filter(|(h, _)| !chain.is_some_and(|c| c.is_done(**h)))
+            .flat_map(|(_, hr)| hr.attempts.values())
+            .filter_map(|at| at.echoes.get(&from).cloned())
+            .collect();
+        let reply = SyncReply {
+            decisions: self
+                .tm
+                .decisions
+                .range(height..)
+                .take(MAX_SYNC_DECISIONS)
+                .map(|(_, dc)| dc.clone())
+                .collect(),
+            proposals,
+            votes,
+            echoes,
+        };
+        out.push(Out::Send {
+            to: from,
+            msg: NetMsg::SyncReply(Arc::new(reply)),
+        });
+    }
+
+    fn on_sync_reply(&mut self, from: usize, reply: &SyncReply, out: &mut Vec<Out>) {
+        if from >= self.setup.n || from == self.index {
+            return;
+        }
+        let mut decisions: Vec<Arc<DecisionCert>> = reply
+            .decisions
+            .iter()
+            .filter(|dc| dc.verify(&self.setup, &self.roster))
+            .cloned()
+            .collect();
+        decisions.sort_by_key(|dc| dc.height);
+        if self.quarantine.is_some() {
+            if self.shows_rollback(&decisions, reply) {
+                self.halt(Halt::RolledBack);
+                return;
+            }
+            let q = self.quarantine.as_mut().expect("checked above");
+            for dc in decisions {
+                q.decisions.entry(dc.height).or_insert(dc);
+            }
+            // The current height's messages are handled once it resumes, as if they had just
+            // arrived (each is checked there).
+            for p in &reply.proposals {
+                if q.held.len() < MAX_QUARANTINE_BUFFER {
+                    q.held.push((from, NetMsg::Proposal(p.clone())));
+                }
+            }
+            for v in &reply.votes {
+                if q.held.len() < MAX_QUARANTINE_BUFFER {
+                    q.held.push((
+                        from,
+                        NetMsg::Vote(VoteMsg {
+                            vote: v.clone(),
+                            ext: None,
+                        }),
+                    ));
+                }
+            }
+            q.repliers.insert(from);
+            if q.repliers.len() > self.setup.f {
+                self.resume(out);
+            }
+            return;
+        }
+        self.adopt(decisions, out);
+        for p in &reply.proposals {
+            self.dispatch_msg(from, &NetMsg::Proposal(p.clone()), out);
+        }
+        for v in &reply.votes {
+            let m = NetMsg::Vote(VoteMsg {
+                vote: v.clone(),
+                ext: None,
+            });
+            self.dispatch_msg(from, &m, out);
+        }
+    }
+
+    /// Decisions from a sync answer, in height order. With consensus running, the one for the
+    /// current height is taken as a decision certificate. With consensus not running (a
+    /// restarted validator that has not resumed it yet), each decision that follows the
+    /// last one on record is adopted without running consensus at its height: a validator
+    /// signs nothing at a height it learns was decided. Then consensus is resumed if it waits.
+    fn adopt(&mut self, decisions: Vec<Arc<DecisionCert>>, out: &mut Vec<Out>) {
+        for dc in decisions {
+            if self.tm.is_running() {
+                if dc.height == self.tm.height {
+                    let tm_out = self.tm.on_decision_cert(&self.keys.sig_sk, dc);
+                    self.absorb(tm_out, out);
+                }
+            } else if self.awaiting_consensus
+                && self.chain.is_some()
+                && dc.height == self.next_logged_height()
+            {
+                self.tm.decisions.insert(dc.height, dc.clone());
+                self.on_decided(dc, out);
+            }
+        }
+        self.resume_consensus(out);
+    }
+
+    /// A restarted validator resumes consensus at the height after the last decision it holds:
+    /// in its record's round, with the messages it signed there, if that is the height of the
+    /// record ([`Tendermint::resume`]), from round 0 if the record is of a lower height. If the record is of a higher height (its
+    /// decided blocks on record end below the height it last signed at), it waits for the
+    /// decisions up to that height: it would otherwise sign again at heights it signed at.
+    fn resume_consensus(&mut self, out: &mut Vec<Out>) {
+        if !self.awaiting_consensus || self.quarantine.is_some() || self.chain.is_none() {
+            return;
+        }
+        let next = self.next_logged_height();
+        let tm_out = match self.restored.clone() {
+            Some(rec) if rec.height > next => return,
+            Some(rec) if rec.height == next => self.tm.resume(&self.keys.sig_sk, &rec),
+            _ => self.tm.start(&self.keys.sig_sk, next),
+        };
+        self.awaiting_consensus = false;
+        self.trace.push(Trace::Resumed { height: next });
+        self.absorb(tm_out, out);
+    }
+
+    /// `f + 1` answers are in and none shows a message this validator's records do not account
+    /// for: resume. The decisions the answers carried are adopted, consensus continues
+    /// ([`Self::resume_consensus`]), the open sessions it deals in get their header and answers
+    /// again, and the messages held meanwhile are handled.
+    fn resume(&mut self, out: &mut Vec<Out>) {
+        let Some(q) = self.quarantine.take() else {
+            return;
+        };
+        self.adopt(q.decisions.into_values().collect(), out);
+        self.redo_open_sessions(out);
+        for (from, msg) in q.held {
+            self.dispatch_msg(from, &msg, out);
+        }
+    }
+
+    /// After a restart: a header of an open session this validator deals in that is not in
+    /// the transcript is dealt again while round 1 lasts, and while round 3 lasts the answers
+    /// to the complaints against its dealing are made again. Both are deterministic in its
+    /// seed, so they are the messages it sent before, byte for byte.
+    fn redo_open_sessions(&mut self, out: &mut Vec<Out>) {
+        let Some(chain) = &self.chain else {
+            return;
+        };
+        let r = self.setup.chain.round.max(1);
+        let last = chain.next_height().saturating_sub(1);
+        let sessions: Vec<chain::Session> = chain.open_sessions().cloned().collect();
+        for s in sessions {
+            let spec = DealingSpec::prep(&self.setup, s.number);
+            if !spec.is_dealer(self.index) || last < s.opened {
+                continue;
+            }
+            let round = (last - s.opened) / r;
+            if !s.headers.contains_key(&self.index) {
+                if round == 0 {
+                    self.session_round1(s.number, out);
+                }
+            } else if round == 2 {
+                for a in self.deal_round3(&spec, &s.complaints) {
+                    self.submit(Tx::Answer(Arc::new(a)), out);
+                }
+            }
         }
     }
 
@@ -1099,6 +1786,7 @@ impl Validator {
             genesis.slot_identities, self.config.slot_bound,
             "one identity function per deployment"
         );
+        self.persist(Key::Genesis, genesis);
         for p in &genesis.stock {
             self.pool_records
                 .entry(p.record.pool)
@@ -1110,7 +1798,7 @@ impl Validator {
         for pool in partial {
             self.try_late_envelopes(pool, &mut out);
         }
-        out
+        self.emit(out)
     }
 
     /// The key of the identity of `height` that the chain recorded (Rule 5): the one key every
@@ -1198,7 +1886,7 @@ impl Validator {
         let events = chain.apply(&ctx, block);
         for ev in events {
             match ev {
-                ChainEvent::TwoHeaders(a, b) => self.evidence.push(Evidence::Headers(a, b)),
+                ChainEvent::TwoHeaders(a, b) => self.add_evidence(Evidence::Headers(a, b)),
                 ChainEvent::Opened { session } => self.session_round1(session, out),
                 ChainEvent::Closed {
                     session,
@@ -1384,15 +2072,20 @@ impl Validator {
         hr.key = key;
         // The pools of the height's attempts are assigned once and never used again. What this
         // validator still holds of them is erased; no ζ is sent for them any more.
-        for &pool in hr.attempts.keys() {
+        let id = hr.id.clone();
+        let pools: Vec<u64> = hr.attempts.keys().copied().collect();
+        for pool in pools {
             if matches!(
                 self.pools.get(&pool),
                 Some(PoolState::Unused(_) | PoolState::Locked { .. })
             ) {
-                self.pools
-                    .insert(pool, PoolState::Consumed { id: hr.id.clone() });
+                let state = PoolState::Consumed { id: id.clone() };
+                self.persist(Key::Pool(pool), &state);
+                self.pools.insert(pool, state);
             }
-            self.partial.remove(&pool);
+            if self.partial.remove(&pool).is_some() {
+                self.unpersist(Key::Partial(pool));
+            }
         }
         self.early_pres.remove(&height);
         self.early_rels.remove(&height);
@@ -1506,14 +2199,11 @@ impl Validator {
             &share.p0,
             &ring.add(&ring.mul(a, &share.p1), &ring.mul(&h_id, &share.p3)),
         );
-        self.pools.insert(
-            pool,
-            PoolState::Locked {
-                id: id.to_vec(),
-                share,
-            },
-        );
-        Ok(Arc::new(Signed::sign(
+        let state = PoolState::Locked {
+            id: id.to_vec(),
+            share,
+        };
+        let pre = Arc::new(Signed::sign(
             PreMsg {
                 height,
                 pool,
@@ -1524,7 +2214,13 @@ impl Validator {
             },
             self.index,
             &self.keys.sig_sk,
-        )))
+        ));
+        // The binding to the identity is on stable storage before ω leaves, and so is ω, to
+        // be sent again after a restart.
+        self.persist(Key::Pool(pool), &state);
+        self.persist(Key::Pre(height, pool), &pre);
+        self.pools.insert(pool, state);
+        Ok(pre)
     }
 
     /// Spec §8: with `w` agreed, compute ζ and erase the pool share. Called for an attempt
@@ -1565,10 +2261,7 @@ impl Validator {
         let z1 = ring.add(&share.p1, &ring.mul(&ring.ntt(&sk.s), &c0));
         let z3 = share.p3.clone();
         drop(share);
-        self.pools
-            .insert(pool, PoolState::Consumed { id: id.to_vec() });
-        self.releases += 1;
-        Ok(Arc::new(Signed::sign(
+        let rel = Arc::new(Signed::sign(
             RelMsg {
                 height,
                 pool,
@@ -1580,7 +2273,15 @@ impl Validator {
             },
             self.index,
             &self.keys.sig_sk,
-        )))
+        ));
+        // ζ is kept to be sent again; the pool record loses the share. Both are on stable
+        // storage before ζ leaves.
+        let state = PoolState::Consumed { id: id.to_vec() };
+        self.persist(Key::Rel(height, pool), &rel);
+        self.persist(Key::Pool(pool), &state);
+        self.pools.insert(pool, state);
+        self.releases += 1;
+        Ok(rel)
     }
 
     /// Whether this validator's chain state has `Done` for `height`.
@@ -1636,6 +2337,9 @@ impl Validator {
 
     fn on_decided(&mut self, dc: Arc<DecisionCert>, out: &mut Vec<Out>) {
         let height = dc.height;
+        // The chain state is a function of the decided blocks: each is on stable storage
+        // before anything it causes leaves.
+        self.persist(Key::Block(height), &*dc);
         self.trace.push(Trace::Decided {
             height,
             block: dc.block.id(),
@@ -1695,7 +2399,7 @@ impl Validator {
                 &m,
             ) == Some(false)
             {
-                self.evidence.push(Evidence::Omega(OffPolynomial {
+                self.add_evidence(Evidence::Omega(OffPolynomial {
                     certificate: wc.pres.clone(),
                     bad: m,
                 }));
@@ -1727,7 +2431,7 @@ impl Validator {
             if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &cert, &m)
                 == Some(false)
             {
-                self.evidence.push(Evidence::Zeta(OffPolynomial {
+                self.add_evidence(Evidence::Zeta(OffPolynomial {
                     certificate: cert,
                     bad: m,
                 }));
@@ -1755,7 +2459,8 @@ impl Validator {
                 && m.verify(&self.roster)
             {
                 at.echo_convicted.push(m.signer);
-                self.evidence.push(Evidence::Echo(first.clone(), m));
+                let e = Evidence::Echo(first.clone(), m);
+                self.add_evidence(e);
             }
             return;
         }
@@ -1766,9 +2471,9 @@ impl Validator {
     }
 
     /// Echo the digest of the first `w` this validator certified for `pool`. One echo per
-    /// pool: a second certificate, for whatever value, draws none. The digest is recorded in
-    /// `echoed` before the signature is made; a deployment writes that record to stable storage
-    /// first, so that a restart cannot produce a second echo for the pool.
+    /// pool: a second certificate, for whatever value, draws none. The signed echo is written
+    /// to stable storage (`Key::Echo`) before it leaves, so that a restart cannot produce a
+    /// second echo for the pool.
     fn send_echo(&mut self, height: u64, pool: u64, out: &mut Vec<Out>) {
         let Some(hr) = self.heights.get(&height) else {
             return;
@@ -1777,9 +2482,6 @@ impl Validator {
             return;
         };
         if self.echoed.contains_key(&pool) {
-            return;
-        }
-        if self.echo_unknown.contains(&pool) {
             return;
         }
         let w_digest = release::w_digest(height, pool, &hr.id, w);
@@ -1794,6 +2496,10 @@ impl Validator {
             self.index,
             &self.keys.sig_sk,
         ));
+        // One echo per pool, ever: the signed echo is on stable storage before it leaves.
+        if !self.persist(Key::Echo(pool), &echo) {
+            return;
+        }
         let at = self
             .heights
             .get_mut(&height)
@@ -1887,18 +2593,18 @@ impl Validator {
                 .unwrap();
             at.pres_tried = tried;
             if let Ok(c) = res {
-                for bad in &c.off {
-                    self.evidence.push(Evidence::Omega(OffPolynomial {
-                        certificate: c.agree.clone(),
-                        bad: bad.clone(),
-                    }));
-                }
                 at.w = Some(Poly(c.value));
                 at.wcert = Some(Arc::new(WCert {
                     height,
                     id: id.clone(),
-                    pres: c.agree,
+                    pres: c.agree.clone(),
                 }));
+                for bad in &c.off {
+                    self.add_evidence(Evidence::Omega(OffPolynomial {
+                        certificate: c.agree.clone(),
+                        bad: bad.clone(),
+                    }));
+                }
             }
         }
         // Echo the first certified value; ζ needs the decision certificate and a `w` that a
@@ -1979,10 +2685,11 @@ impl Validator {
                 let at = hr.attempts.get_mut(&pool).unwrap();
                 at.rels_tried = tried;
                 let mut combined = false;
+                let mut off = Vec::new();
                 match res {
                     Ok(c) => {
                         for bad in &c.off {
-                            self.evidence.push(Evidence::Zeta(OffPolynomial {
+                            off.push(Evidence::Zeta(OffPolynomial {
                                 certificate: c.certificate.clone(),
                                 bad: bad.clone(),
                             }));
@@ -1992,6 +2699,9 @@ impl Validator {
                         combined = true;
                     }
                     Err(CombineError::NotYetDecodable) | Err(CombineError::Key(_)) => {}
+                }
+                for e in off {
+                    self.add_evidence(e);
                 }
                 if combined {
                     self.key_obtained(height, out);
@@ -2085,6 +2795,47 @@ impl Validator {
     /// that is not done submits `Done` when its turn has come ([`Self::key_obtained`]).
     pub fn on_tick(&mut self) -> Vec<Out> {
         let mut out = Vec::new();
+        self.sync_answered.clear();
+        if self.halted.is_some() {
+            return out;
+        }
+        if let Some(q) = &self.quarantine {
+            // Ask again those that have not answered: a request or an answer may be lost.
+            for to in (0..self.setup.n).filter(|&j| j != self.index && !q.repliers.contains(&j)) {
+                out.push(Out::Send {
+                    to,
+                    msg: NetMsg::Sync { height: q.height },
+                });
+            }
+            return out;
+        }
+        // A validator that heard another at a higher height asks it for the decisions it
+        // lacks. One that heard no proposal or vote of its height or above for a whole tick and
+        // decided nothing asks one other validator, a different one each tick: the others may
+        // have decided its height and fallen silent. So does a restarted one that waits for
+        // the decisions up to its record's height.
+        let height = if self.tm.is_running() {
+            self.tm.height
+        } else {
+            self.next_logged_height()
+        };
+        let stalled = (self.tm.is_running() && !self.heard || self.awaiting_consensus)
+            && height == self.tick_height;
+        self.heard = false;
+        self.stalled_ticks = if stalled { self.stalled_ticks + 1 } else { 0 };
+        self.tick_height = height;
+        let ask = self.ahead.take().or_else(|| {
+            (self.stalled_ticks > 0 && self.setup.n > 1).then(|| {
+                let k = (self.stalled_ticks - 1) % (self.setup.n as u64 - 1);
+                (self.index + 1 + k as usize) % self.setup.n
+            })
+        });
+        if let Some(peer) = ask {
+            out.push(Out::Send {
+                to: peer,
+                msg: NetMsg::Sync { height },
+            });
+        }
         let mut submit = Vec::new();
         for (&height, hr) in self.heights.iter_mut() {
             if hr.key.is_some() && !hr.done_sent {
@@ -2122,7 +2873,7 @@ impl Validator {
         for pool in partial {
             self.request_envelopes(pool, &mut out);
         }
-        out
+        self.emit(out)
     }
 
     fn on_rel(&mut self, m: Arc<Signed<RelMsg>>, out: &mut Vec<Out>) {
@@ -2301,6 +3052,12 @@ impl Validator {
                 TmOut::Decided(dc) => self.on_decided(dc, out),
             }
         }
+        // Every vote and proposal signed in this step is in `out`, which leaves only when the
+        // entry point returns: the lock and the last round signed in are written first.
+        if self.tm.take_signed() {
+            let rec = self.tm.record();
+            self.persist(Key::Consensus, &rec);
+        }
     }
 
     /// Start consensus at `height` and run until `last_height` is decided. The chain state must
@@ -2308,44 +3065,85 @@ impl Validator {
     pub fn start_consensus(&mut self, height: u64, last_height: u64) -> Vec<Out> {
         let mut out = Vec::new();
         assert!(self.chain.is_some(), "chain_genesis before consensus");
-        let running = self.tm.is_running();
         self.tm.last_height = last_height;
+        if self.halted.is_some() || self.quarantine.is_some() {
+            // A restarted validator resumes consensus itself, once its answers are in.
+            return out;
+        }
+        let running = self.tm.is_running();
         if self.tm.decisions.contains_key(&height) || (running && self.tm.height >= height) {
             // Already at or past this height: a decided height is never run again.
             return out;
         }
         let tm_out = self.tm.start(&self.keys.sig_sk, height);
         self.absorb(tm_out, &mut out);
-        out
+        self.emit(out)
     }
 
     pub fn on_timeout(&mut self, t: Timeout) -> Vec<Out> {
         let mut out = Vec::new();
+        if self.halted.is_some() {
+            return out;
+        }
         let tm_out = self.tm.on_timeout(&self.keys.sig_sk, t);
         self.absorb(tm_out, &mut out);
-        out
+        self.emit(out)
     }
 
-    /// Process one message delivered from validator `from`. The sender matters only for a
-    /// request to send an envelope again, which is answered to it; everything else is checked
+    /// Process one message delivered from validator `from`. The sender matters only for
+    /// requests that are answered to it (an envelope again, a sync); everything else is checked
     /// by its signatures or its commitment.
     pub fn handle(&mut self, from: usize, msg: &NetMsg) -> Vec<Out> {
         let mut out = Vec::new();
+        if self.halted.is_some() {
+            return out;
+        }
+        match msg {
+            NetMsg::Sync { height } => self.on_sync(from, *height, &mut out),
+            NetMsg::SyncReply(r) => self.on_sync_reply(from, r, &mut out),
+            _ => match self.quarantine.as_mut() {
+                // A restarted validator signs nothing until it has its answers; what arrives
+                // meanwhile is handled then.
+                Some(q) => {
+                    if q.held.len() < MAX_QUARANTINE_BUFFER {
+                        q.held.push((from, msg.clone()));
+                    }
+                }
+                None => self.dispatch_msg(from, msg, &mut out),
+            },
+        }
+        self.emit(out)
+    }
+
+    /// A message heard from a validator at a higher height than this one's: on the next tick,
+    /// this validator asks that one for the decisions it lacks.
+    fn note_height(&mut self, from: usize, height: u64) {
+        if self.tm.is_running() && height > self.tm.height && from < self.setup.n {
+            self.ahead = Some(from);
+        }
+        if height >= self.tm.height {
+            self.heard = true;
+        }
+    }
+
+    fn dispatch_msg(&mut self, from: usize, msg: &NetMsg, out: &mut Vec<Out>) {
         match msg {
             NetMsg::Proposal(p) => {
+                self.note_height(from, p.body.height);
                 if p.verify(&self.roster) {
                     let tm_out = self.tm.on_proposal(&self.keys.sig_sk, p.clone());
-                    self.absorb(tm_out, &mut out);
+                    self.absorb(tm_out, out);
                 }
             }
             NetMsg::Vote(vm) => {
+                self.note_height(from, vm.vote.body.height);
                 if !vm.vote.verify(&self.roster) {
-                    return out;
+                    return;
                 }
                 if !self.setup.mech.on(Mechanism::VoteIgnoresExtension) {
                     if let Some(ext) = &vm.ext {
                         if !self.extension_valid(ext) {
-                            return out;
+                            return;
                         }
                     }
                 }
@@ -2353,32 +3151,33 @@ impl Validator {
                 // ignored if it is not one. It is handled first so that a ζ it makes possible
                 // can ride on the precommit this vote may trigger.
                 match &vm.ext {
-                    Some(Extension::Pre(m)) => self.on_pre(m.clone(), &mut out),
-                    Some(Extension::Rel(m)) => self.on_rel(m.clone(), &mut out),
-                    Some(Extension::Echo(m)) => self.on_echo(m.clone(), &mut out),
+                    Some(Extension::Pre(m)) => self.on_pre(m.clone(), out),
+                    Some(Extension::Rel(m)) => self.on_rel(m.clone(), out),
+                    Some(Extension::Echo(m)) => self.on_echo(m.clone(), out),
                     Some(Extension::Opaque(_)) | None => {}
                 }
                 // The vote counts whatever its extension is.
                 let tm_out = self.tm.on_vote(&self.keys.sig_sk, vm.vote.clone());
-                self.absorb(tm_out, &mut out);
+                self.absorb(tm_out, out);
             }
             NetMsg::Decision(dc) => {
                 let verified = !self.setup.mech.on(Mechanism::VerifyDecisionCert)
                     || dc.verify(&self.setup, &self.roster);
                 if verified {
                     let tm_out = self.tm.on_decision_cert(&self.keys.sig_sk, dc.clone());
-                    self.absorb(tm_out, &mut out);
+                    self.absorb(tm_out, out);
                 }
             }
-            NetMsg::Pre(m) => self.on_pre(m.clone(), &mut out),
-            NetMsg::Rel(m) => self.on_rel(m.clone(), &mut out),
-            NetMsg::WCert(wc) => self.on_wcert(wc.clone(), &mut out),
-            NetMsg::Echo(m) => self.on_echo(m.clone(), &mut out),
-            NetMsg::Key(k) => self.on_key(k, &mut out),
+            NetMsg::Pre(m) => self.on_pre(m.clone(), out),
+            NetMsg::Rel(m) => self.on_rel(m.clone(), out),
+            NetMsg::WCert(wc) => self.on_wcert(wc.clone(), out),
+            NetMsg::Echo(m) => self.on_echo(m.clone(), out),
+            NetMsg::Key(k) => self.on_key(k, out),
             NetMsg::Tx(tx) => self.on_tx(tx),
-            NetMsg::Envelope(env) => self.on_envelope(env, &mut out),
-            NetMsg::Resend { pool } => self.on_resend(from, *pool, &mut out),
+            NetMsg::Envelope(env) => self.on_envelope(env, out),
+            NetMsg::Resend { pool } => self.on_resend(from, *pool, out),
+            NetMsg::Sync { height } => self.on_sync(from, *height, out),
+            NetMsg::SyncReply(r) => self.on_sync_reply(from, r, out),
         }
-        out
     }
 }

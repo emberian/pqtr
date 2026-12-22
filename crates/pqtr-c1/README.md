@@ -50,6 +50,9 @@ Source files:
 - `src/field.rs`, `src/ring.rs`, `src/pack.rs`: arithmetic (transforms from `pqtr-arith`) and
   packing. `src/par.rs`: threads.
 - `src/msg.rs`: signed messages, the roster, the trusted setup of keys.
+- `src/codec.rs`: byte encodings of every message and every stored record, strict on input.
+- `src/store.rs`: what a validator keeps on stable storage, the `Store` interface, `MemStore`
+  and `FileStore`.
 - `src/sim.rs`: the harness: dealing rounds, a message queue in any order, the adversary.
 
 ## What it backs
@@ -91,12 +94,18 @@ Played by the harness, or left to a deployment:
 - The chain's parameters (blocks per round, pools kept ready, sessions per block, blocks before a
   second pool, the tick) are set by the caller and are not derived from measured delays.
 - `trusted_setup` derives signing keys and pairwise keys from one seed and gives them out.
-- Protocol messages are Rust values; byte decoders exist for envelopes, the master public key,
-  posted keys and ciphertexts.
-- State is in memory only. The record of the one echo per pool must survive a restart:
-  `Validator::echo_record` is what a deployment stores before an echo is sent, and
-  `Validator::restart` takes it back. A validator restarted without it abstains from echoing
-  for the pools that were assigned by then.
+- Every protocol message has a byte encoding (`src/codec.rs`); the simulator still passes Rust
+  values.
+- Durable state is written through `store::Store`, which the deployment implements; `MemStore`
+  and `FileStore` (one file per record, write to a temporary file, sync, rename, sync the
+  directory) are here. A record is written before the message it protects is returned to the
+  driver, and a failed write stops the validator. `Validator::recover` rebuilds a validator
+  from its store; it then signs nothing until `f + 1` others have answered its `NetMsg::Sync`,
+  and stops for good if an answer holds a message it signed that its records lack (a restore
+  from an older copy). That detection needs such a message to be in an answer.
+- Erasure on disk: a consumed pool's record no longer holds the share, and `FileStore`
+  overwrites a record's file before replacing it. On a copy-on-write file system or behind a
+  flash translation layer the old blocks remain until reused.
 
 The security claim rests on Ring-LWE with hints, NTRU keys, hashes as random oracles, ML-DSA-65,
 the pairwise keys, consensus safety, and at most `f` corruptions fixed in advance. The hardness

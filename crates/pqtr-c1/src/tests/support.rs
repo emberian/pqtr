@@ -11,6 +11,17 @@ pub(crate) fn toy(n: usize, f: usize) -> Setup {
     Setup::new(C1Params::TOY_D256, n, f)
 }
 
+/// The same shape at the real ring degree, with the small-committee profile derived for it
+/// (`docs/c1/v2/params.md` §7.6).
+pub(crate) fn real(n: usize, f: usize) -> Setup {
+    let params = match (n, f) {
+        (4, 1) => C1Params::P_R4096_N4,
+        (7, 2) => C1Params::P_R4096_N7,
+        _ => panic!("no small-committee profile for n = {n}, f = {f}"),
+    };
+    Setup::new(params, n, f)
+}
+
 /// DKG and Prep for the given pools, with every validator following the protocol.
 pub(crate) fn boot(setup: Setup, corrupt: &[usize], pools: &[u64], seed: &[u8]) -> Sim {
     let mut sim = Sim::new(setup, corrupt, seed);
@@ -236,7 +247,11 @@ pub(crate) fn height_of(m: &NetMsg) -> Option<u64> {
         NetMsg::Echo(e) => e.body.height,
         NetMsg::Rel(r) => r.body.height,
         NetMsg::Key(k) => k.height,
-        NetMsg::Tx(_) | NetMsg::Envelope(_) | NetMsg::Resend { .. } => return None,
+        NetMsg::Tx(_)
+        | NetMsg::Envelope(_)
+        | NetMsg::Resend { .. }
+        | NetMsg::Sync { .. }
+        | NetMsg::SyncReply(_) => return None,
     })
 }
 

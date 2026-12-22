@@ -206,9 +206,8 @@ fn c1v2_chain_assigns_pools_once_in_order_and_within_the_budget() {
 /// Rules 1 and 2 on the state function, with real dealings: a transcript message counts only
 /// inside its round, the first header of a dealer counts and a second is evidence, the record
 /// is computed at the close and nothing changes it afterwards.
-#[test]
-fn c1v2_chain_session_rounds_and_final_record() {
-    let setup = toy(7, 2);
+fn c1v2_chain_session_rounds_and_final_record_at(base: fn(usize, usize) -> Setup) {
+    let setup = base(7, 2);
     let r = setup.chain.round;
     let mut sim = Sim::new(setup, &[], b"chain-session");
     sim.run_dkg();
@@ -426,6 +425,17 @@ fn c1v2_chain_session_rounds_and_final_record() {
     );
 }
 
+#[test]
+fn c1v2_chain_session_rounds_and_final_record() {
+    c1v2_chain_session_rounds_and_final_record_at(toy);
+}
+
+/// [`c1v2_chain_session_rounds_and_final_record_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_chain_session_rounds_and_final_record_d4096() {
+    c1v2_chain_session_rounds_and_final_record_at(real);
+}
+
 /// Corrupt validators send no ω, echo or ζ, no envelope (in a session or on request), and no
 /// header or answer to the others. (A header of theirs can still reach the chain in a block
 /// they propose; without envelopes and answers it does not qualify them.)
@@ -544,9 +554,8 @@ pub(crate) fn assert_pool_machine(sim: &Sim) {
 /// (Rule 4), the corrupt committee members do not deal in it, it closes at block 4 + 4R with the
 /// f + 1 honest dealers qualified (Rule 2), the pool goes to height 4 at that block (Rule 3) and
 /// the height is released by the honest validators alone; its key goes on chain (Rule 5).
-#[test]
-fn c1v2_a_height_without_a_pool_is_given_one_by_the_chain() {
-    let setup = toy(7, 2);
+fn c1v2_a_height_without_a_pool_is_given_one_by_the_chain_at(base: fn(usize, usize) -> Setup) {
+    let setup = base(7, 2);
     let r = setup.chain.round;
     let mut sim = Sim::new(setup, &[5, 6], b"a8");
     sim.record_events = true;
@@ -632,6 +641,17 @@ fn c1v2_a_height_without_a_pool_is_given_one_by_the_chain() {
     assert_no_honest_blamed(&sim);
 }
 
+#[test]
+fn c1v2_a_height_without_a_pool_is_given_one_by_the_chain() {
+    c1v2_a_height_without_a_pool_is_given_one_by_the_chain_at(toy);
+}
+
+/// [`c1v2_a_height_without_a_pool_is_given_one_by_the_chain_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_a_height_without_a_pool_is_given_one_by_the_chain_d4096() {
+    c1v2_a_height_without_a_pool_is_given_one_by_the_chain_at(real);
+}
+
 /// The retry for a pool whose echoes split. Pool 4 holds shares on two polynomials
 /// (`unique_w.rs`; a dealing the dealing proof refuses, built with the proof weakened). The
 /// honest validators certify two values and echo them, three one and two the other; the
@@ -690,9 +710,8 @@ fn c1v2_a_pool_whose_echoes_split_is_followed_by_another() {
 /// block and so sends nothing that depends on the state: no ω, no echo, no ζ, no transaction.
 /// (If it guessed, two validators with different `done` sets would assign one pool to two
 /// heights.) The others release without it.
-#[test]
-fn c1v2_a_validator_without_the_master_key_applies_no_block() {
-    let mut sim = boot(toy(7, 2), &[], &[1, 2], b"no-mpk");
+fn c1v2_a_validator_without_the_master_key_applies_no_block_at(base: fn(usize, usize) -> Setup) {
+    let mut sim = boot(base(7, 2), &[], &[1, 2], b"no-mpk");
     sim.record_events = true;
     sim.validators[3].mpk = None;
     sim.start_consensus(1, 2);
@@ -718,6 +737,17 @@ fn c1v2_a_validator_without_the_master_key_applies_no_block() {
     }
 }
 
+#[test]
+fn c1v2_a_validator_without_the_master_key_applies_no_block() {
+    c1v2_a_validator_without_the_master_key_applies_no_block_at(toy);
+}
+
+/// [`c1v2_a_validator_without_the_master_key_applies_no_block_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_a_validator_without_the_master_key_applies_no_block_d4096() {
+    c1v2_a_validator_without_the_master_key_applies_no_block_at(real);
+}
+
 /// Release under partial synchrony (`consistency-liveness.md` Theorem R), as one run.
 ///
 /// Before stabilisation: of the three pools dealt ahead, pool 1 is the A7 pool (validator 2
@@ -734,9 +764,8 @@ fn c1v2_a_validator_without_the_master_key_applies_no_block() {
 /// corrupt validator and verifies from public data. No honest validator is blamed, although
 /// honest validators lacked shares, completed pools late and released on second pools: every
 /// dealing in the run is one the dealing proof accepts.
-#[test]
-fn c1v2_decided_heights_are_released_after_stabilisation() {
-    let mut setup = toy(7, 2);
+fn c1v2_decided_heights_are_released_after_stabilisation_at(base: fn(usize, usize) -> Setup) {
+    let mut setup = base(7, 2);
     setup.chain.retry = 6;
     let (r, t) = (setup.chain.round, setup.chain.retry);
     let mut sim = Sim::new(setup, &[5, 6], b"partial-synchrony");
@@ -845,4 +874,15 @@ fn c1v2_decided_heights_are_released_after_stabilisation() {
             .any(|&i| key_of(&sim.validators[i], 1).is_some()),
         "mutation: height 1 is never released"
     );
+}
+
+#[test]
+fn c1v2_decided_heights_are_released_after_stabilisation() {
+    c1v2_decided_heights_are_released_after_stabilisation_at(toy);
+}
+
+/// [`c1v2_decided_heights_are_released_after_stabilisation_at`] at ring degree 4096 with the small-committee profile.
+#[test]
+fn c1v2_decided_heights_are_released_after_stabilisation_d4096() {
+    c1v2_decided_heights_are_released_after_stabilisation_at(real);
 }
