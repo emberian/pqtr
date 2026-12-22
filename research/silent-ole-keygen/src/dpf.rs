@@ -3,6 +3,7 @@
 //!
 //! A key shares a function on `2^depth` leaves that is zero except at one leaf, where it is a
 //! vector of `leaf_len` field elements. Party 0's evaluation plus party 1's is that function.
+#[cfg(test)]
 use crate::rng::Rng;
 use aes::{
     Aes128, Block,
@@ -30,6 +31,7 @@ impl Prg {
     }
     /// `G(s) = (AES_l(s) ^ s, AES_r(s) ^ s)`, with the low bit of each half split off as the
     /// control bit.
+    #[cfg(test)]
     fn expand(&self, s: u128) -> (u128, bool, u128, bool) {
         let mut b = [Block::from(s.to_le_bytes()), Block::from(s.to_le_bytes())];
         self.left.encrypt_block(&mut b[0]);
@@ -80,11 +82,13 @@ impl DpfKey {
 }
 
 /// Keys for the point function with value `beta` (a leaf vector) at leaf `alpha`.
-pub fn generate(prg: &Prg, rng: &mut Rng, depth: u32, alpha: usize, beta: &[F]) -> [DpfKey; 2] {
+#[cfg(test)]
+fn generate(prg: &Prg, rng: &mut Rng, depth: u32, alpha: usize, beta: &[F]) -> [DpfKey; 2] {
     let root = [rng.u128() & !1, rng.u128() & !1];
     reference(prg, root, depth, alpha, beta)
 }
 
+#[cfg(test)]
 pub(crate) fn reference(prg: &Prg, root: [u128; 2], depth: u32, alpha: usize, beta: &[F]) -> [DpfKey; 2] {
     let (mut s, mut t) = (root, [false, true]);
     let mut cw_seed = Vec::with_capacity(depth as usize);

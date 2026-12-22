@@ -217,9 +217,6 @@ pub enum Stage {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Blame {
     Validator(usize),
-    /// The source of the seeds of this pair of members (the dealer stub; a seed-generation
-    /// transcript in the dealer-free design).
-    SeedPair(usize, usize),
     SeedSource,
 }
 
@@ -541,7 +538,6 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         match corr.audit() {
             CorrAudit::Consistent => {}
             CorrAudit::Deviators(ids) => blamed.extend(ids.into_iter().map(|i| Blame::Validator(setup.committee[i]))),
-            CorrAudit::BadPairs(pairs) => blamed.extend(pairs.into_iter().map(|(i, j)| Blame::SeedPair(i, j))),
             CorrAudit::BadSource => {
                 blamed.insert(Blame::SeedSource);
             }

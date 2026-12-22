@@ -8,19 +8,20 @@
 //! Five ordered Frobenius products per pair suffice to recover all fifteen quadratic monomials.
 //! Each ordered pair also shares Delta_j times limb zero of xi_i.
 //!
-//! **Seed generation here is a trusted dealer.** It is an interim stub: the dealer sees every
-//! member's noise and MAC key. `REPORT.md` section 5 gives the dealer-free design and its cost.
+//! Every member commits to a private seed before sending any setup messages. The ideal
+//! random OT service can reopen its correlations on abort, for pairwise transcript replay.
 use crate::{
     corr::{CorrAudit, Correlations, MemberCorr},
     dpf::{self, DpfKey, Prg, Scratch},
     field::{L_DEG, L5, least_non_residue},
     rng::{Hash, Rng, h256},
+    setup::{Fault, PairSetup, Transcript},
 };
 use pqtr_mpc::{
     ext::{EXT_DEG, Ext},
     field::F,
 };
-use sha3::{Digest, Sha3_256};
+
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -47,9 +48,9 @@ impl QaParams {
     pub fn coset(&self) -> usize {
         self.n() >> self.log_t
     }
-    /// Tree depth of one point function: a leaf holds two positions.
+    /// Tree depth of one point function: one position per leaf.
     pub fn depth(&self) -> u32 {
-        self.log_n - self.log_t - 1
+        self.log_n - self.log_t
     }
 }
 
@@ -111,16 +112,6 @@ impl Sparse {
             })
             .collect();
         Sparse { pos, val }
-    }
-    fn absorb(&self, h: &mut Sha3_256) {
-        for (ps, vs) in self.pos.iter().zip(&self.val) {
-            for (p, v) in ps.iter().zip(vs) {
-                h.update(p.to_le_bytes());
-                for limb in v.0 {
-                    h.update(limb.0.to_le_bytes());
-                }
-            }
-        }
     }
     /// Seed bits of the noise itself: a position and a coefficient per noisy coordinate.
     fn bits(&self, p: &QaParams) -> u64 {
@@ -212,13 +203,6 @@ fn unpack(p: Products, nu: F) -> (F, [F; 4], [F; 4]) {
     (products[0], products[1..5].try_into().unwrap(), mu)
 }
 
-fn leaf(offset: u32, limbs: &[F]) -> (usize, Vec<F>) {
-    let mut beta = vec![F(0); 2 * limbs.len()];
-    let sub = (offset & 1) as usize;
-    beta[sub * limbs.len()..(sub + 1) * limbs.len()].copy_from_slice(limbs);
-    ((offset >> 1) as usize, beta)
-}
-
 /// Which product of the two members' vectors a set of point functions shares.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Set {
@@ -230,234 +214,218 @@ pub enum Set {
     MacHigh,
 }
 
-/// A deviation of the seed source, for the tests: one correction word of one key is altered
-/// before the keys are committed and handed out.
+/// Test-only injection into the transcript of one tree. Side 0 is the lower member.
 #[derive(Copy, Clone, Debug)]
 pub struct Tamper {
     pub pair: (usize, usize),
     pub set: Set,
     pub key: usize,
+    pub fault: Fault,
 }
 
 struct Acc {
     p: Vec<Products>,
     mac: Vec<Ext>,
-    digest: Vec<(usize, Hash)>,
     bits: u64,
+    sent: u64,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct PcgStats {
     pub pairs: usize,
-    /// Dealer time to generate the keys of all pairs (summed over threads).
+    /// Setup and expansion times summed over both parties and all pairs.
     pub keygen: Duration,
-    /// Time for both members of every pair to expand their keys (summed over threads).
     pub expand: Duration,
     pub own: Duration,
-    /// Seed material per member in bits: noise, MAC key, and its half of every pair's keys.
+    /// Seed storage excludes the simulator's transcript and expanded values.
     pub seed_bits: Vec<u64>,
-    /// Keys of one pair, one side, in bits.
     pub pair_side_bits: u64,
+    /// One public seed commitment per member and its outgoing pairwise setup traffic.
+    /// Excludes the ideal OT service.
+    pub setup_bits: Vec<u64>,
 }
 
-/// The dealer stub: all members' seeds from one dealer seed, expanded.
+struct Log {
+    members: [usize; 2],
+    ot: Hash,
+    transcript: Transcript,
+}
+
 pub struct DealtPcg {
     pub params: QaParams,
     corr: Vec<MemberCorr<F, Ext>>,
     commitments: Vec<Hash>,
-    salts: Vec<Hash>,
-    bad_pairs: Vec<(usize, usize)>,
+    seeds: Vec<Hash>,
+    logs: Vec<Log>,
     pub stats: PcgStats,
 }
 
-struct PairOut {
-    low: (Vec<Products>, Vec<Ext>),
-    high: (Vec<Products>, Vec<Ext>),
-    digest: [Hash; 2],
-    bits: u64,
-    ok: bool,
-    keygen: Duration,
-    expand: Duration,
+fn material(p: &QaParams, seed: &Hash) -> (Sparse, Ext) {
+    let mut rng = Rng::new(&[b"member noise and MAC", seed]);
+    (Sparse::sample(p, &mut rng), rng.ext::<F, Ext>())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn pair(
+fn root_keys(seeds: &[Hash], members: [usize; 2]) -> [Hash; 2] {
+    members
+        .map(|i| h256(&[b"pair roots", &seeds[i], &(members[0] as u64).to_le_bytes(), &(members[1] as u64).to_le_bytes()]))
+}
+
+type BlockKeys = Vec<(usize, [DpfKey; 2])>;
+
+/// Identical message schedule for running and replaying a pair. Flush a block at a time
+/// so that expansion can reuse the same scratch space across all the trees.
+fn generate_blocks(
     p: &QaParams,
-    a: &PublicA,
     prg: &Prg,
-    dealer_seed: &[u8],
-    (i, j): (usize, usize),
-    noise: (&Sparse, &Sparse),
-    xi: (&[L5], &[L5]),
-    delta: (Ext, Ext),
+    setup: &mut PairSetup,
+    [low, high]: [&(Sparse, Ext); 2],
     tamper: Option<Tamper>,
-) -> PairOut {
-    let n = p.n();
-    let (t, coset, depth) = (p.t(), p.coset(), p.depth());
-    let mut rng = Rng::new(&[b"dealer pair", dealer_seed, &(i as u64).to_le_bytes(), &(j as u64).to_le_bytes()]);
-    let mut hashers = [Sha3_256::new(), Sha3_256::new()];
-    let mut sc = Scratch::default();
-    let (mut keygen, mut expand) = (Duration::ZERO, Duration::ZERO);
-    let mut bits = 0u64;
-    let tampered = |set: Set, index: usize| tamper.is_some_and(|t| t.pair == (i, j) && t.set == set && t.key == index);
-    let mut prod = [vec![[L5::ZERO; 3]; n], vec![[L5::ZERO; 3]; n]];
+    mut visit: impl FnMut(Set, usize, usize, BlockKeys),
+) {
+    let t = p.t();
     for power in 0..5 {
         let set = Set::Product(power);
         let mut index = 0;
         for ba in 0..p.c {
             for bb in 0..p.c {
-                let start = Instant::now();
-                let mut keys: Vec<(usize, [DpfKey; 2])> = Vec::with_capacity(t * t);
+                let mut keys = Vec::with_capacity(t * t);
                 for k in 0..t {
                     for l in 0..t {
-                        let vj = noise.1.val[bb][l];
-                        let v = noise.0.val[ba][k] * vj.frob(power);
-                        let (alpha, beta) = leaf(noise.0.pos[ba][k] ^ noise.1.pos[bb][l], &v.0);
-                        let mut pair_keys = dpf::generate(prg, &mut rng, depth, alpha, &beta);
-                        if tampered(set, index) {
-                            pair_keys[0].last[0] = pair_keys[0].last[0] + F(1);
+                        if let Some(change) = tamper.filter(|m| m.set == set && m.key == index) {
+                            setup.inject(change.fault);
                         }
+                        let alpha = [low.0.pos[ba][k], high.0.pos[bb][l]];
+                        let beta = setup.product(low.0.val[ba][k], high.0.val[bb][l].frob(power));
+                        keys.push(((k ^ l) * p.coset(), setup.generate(prg, p.depth(), alpha, beta)));
                         index += 1;
-                        keys.push(((k ^ l) * coset, pair_keys));
                     }
                 }
-                keygen += start.elapsed();
-                for (_, ks) in &keys {
-                    for side in 0..2 {
-                        ks[side].absorb(&mut hashers[side]);
-                    }
-                    bits += ks[0].bits();
-                }
-                let start = Instant::now();
-                for side in 0..2 {
-                    let mut u = vec![vec![F(0); n]; L_DEG];
-                    for (base, ks) in &keys {
-                        dpf::full_eval_add(prg, &ks[side], side, 2, &mut u, *base, &mut sc);
-                    }
-                    for row in &mut u {
-                        wht(row);
-                    }
-                    for s in 0..n {
-                        let coef = a.0[ba][s] * a.0[bb][s].frob(power);
-                        let v = coef * L5(std::array::from_fn(|i| u[i][s]));
-                        // k and 5-k give opposite orders after applying sigma^k.
-                        let k = power.min(5 - power);
-                        let cross = match power {
-                            0 => v + v,
-                            1 | 2 => v,
-                            _ => v.frob(k),
-                        };
-                        prod[side][s][k] = prod[side][s][k] + cross;
-                    }
-                }
-                expand += start.elapsed();
+                visit(set, ba, bb, keys);
             }
         }
     }
-    // MAC shares: `mac[side][holder]`.
-    let mut mac = [vec![Ext::ZERO; n], vec![Ext::ZERO; n]];
-    for set in [Set::MacLow, Set::MacHigh] {
-        // `holder` has the noise and evaluates as party 0; the other member has the MAC key.
-        let (holder, e, key) = if set == Set::MacLow { (0, noise.0, delta.1) } else { (1, noise.1, delta.0) };
-        let mut index = 0;
+    for (set, holder, e, delta) in [(Set::MacLow, 0, &low.0, high.1), (Set::MacHigh, 1, &high.0, low.1)] {
         for blk in 0..p.c {
-            let start = Instant::now();
-            let mut keys: Vec<(usize, [DpfKey; 2])> = Vec::with_capacity(t);
+            let mut keys = Vec::with_capacity(t);
             for k in 0..t {
-                let v = e.val[blk][k];
-                let limbs: Vec<F> = v.0.into_iter().flat_map(|x| key.scale(x).0).collect();
-                let (alpha, beta) = leaf(e.pos[blk][k], &limbs);
-                let mut pair_keys = dpf::generate(prg, &mut rng, depth, alpha, &beta);
-                if tampered(set, index) {
-                    pair_keys[0].last[0] = pair_keys[0].last[0] + F(1);
+                if let Some(change) = tamper.filter(|m| m.set == set && m.key == blk * t + k) {
+                    setup.inject(change.fault);
                 }
-                index += 1;
-                keys.push((k * coset, pair_keys));
+                let mut alpha = [0; 2];
+                alpha[holder] = e.pos[blk][k];
+                let beta = setup.mac(holder, e.val[blk][k], delta);
+                keys.push((k * p.coset(), setup.generate(prg, p.depth(), alpha, beta)));
             }
-            keygen += start.elapsed();
-            for (_, ks) in &keys {
-                // Party 0 of the point function is the noise holder.
-                ks[0].absorb(&mut hashers[holder]);
-                ks[1].absorb(&mut hashers[1 - holder]);
-                bits += ks[0].bits();
+            visit(set, blk, 0, keys);
+        }
+    }
+}
+
+struct PairOut {
+    prod: [Vec<Products>; 2],
+    mac: [Vec<Ext>; 2],
+    bits: u64,
+    keygen: Duration,
+    expand: Duration,
+}
+
+fn pair(
+    p: &QaParams,
+    a: &PublicA,
+    prg: &Prg,
+    setup: &mut PairSetup,
+    inputs: [&(Sparse, Ext); 2],
+    tamper: Option<Tamper>,
+) -> PairOut {
+    let n = p.n();
+    let mut sc = Scratch::default();
+    let mut expand = Duration::ZERO;
+    let mut bits = 0;
+    let mut prod = [vec![[L5::ZERO; 3]; n], vec![[L5::ZERO; 3]; n]];
+    let mut mac = [vec![Ext::ZERO; n], vec![Ext::ZERO; n]];
+    let begin = Instant::now();
+    generate_blocks(p, prg, setup, inputs, tamper, |set, ba, bb, keys| {
+        bits += keys.iter().map(|(_, ks)| ks[0].bits()).sum::<u64>();
+        let start = Instant::now();
+        let width = if matches!(set, Set::Product(_)) { L_DEG } else { L_DEG * EXT_DEG };
+        for side in 0..2 {
+            let mut u = vec![vec![F(0); n]; width];
+            for (base, ks) in &keys {
+                dpf::full_eval_add(prg, &ks[side], side, 1, &mut u, *base, &mut sc);
             }
-            let start = Instant::now();
-            for party in 0..2 {
-                let member = if party == 0 { holder } else { 1 - holder };
-                let mut u = vec![vec![F(0); n]; L_DEG * EXT_DEG];
-                for (base, ks) in &keys {
-                    dpf::full_eval_add(prg, &ks[party], party, 2, &mut u, *base, &mut sc);
-                }
-                for limb in u.iter_mut() {
-                    wht(limb);
-                }
-                for s in 0..n {
-                    let coef = a.0[blk][s];
+            for row in &mut u {
+                wht(row);
+            }
+            for s in 0..n {
+                if let Set::Product(power) = set {
+                    let coef = a.0[ba][s] * a.0[bb][s].frob(power);
+                    let v = coef * L5(std::array::from_fn(|i| u[i][s]));
+                    // k and 5-k give opposite orders after applying sigma^k.
+                    let k = power.min(5 - power);
+                    let cross = match power {
+                        0 => v + v,
+                        1 | 2 => v,
+                        _ => v.frob(k),
+                    };
+
+                    prod[side][s][k] = prod[side][s][k] + cross;
+                } else {
+                    let coef = a.0[ba][s];
                     for i in 0..5 {
                         // Constant term of coef * Y^i, reduced by Y^5 = -4Y - 1.
                         let weight = if i == 0 { coef.0[0] } else { F(0) - coef.0[5 - i] };
                         let v = Ext(std::array::from_fn(|l| u[i * EXT_DEG + l][s]));
-                        mac[member][s] = mac[member][s] + v.scale(weight);
+                        mac[side][s] = mac[side][s] + v.scale(weight);
                     }
                 }
             }
-            expand += start.elapsed();
         }
-    }
-    // What an audit of the opened seeds recomputes: do the shares add up to the products?
-    let mut ok = true;
-    for s in 0..n {
-        for k in 0..3 {
-            ok &= prod[0][s][k] + prod[1][s][k] == xi.0[s] * xi.1[s].frob(k) + xi.1[s] * xi.0[s].frob(k);
-        }
-    }
-    // The two MAC sets were accumulated together per member; check their total.
-    for s in 0..n {
-        ok &= mac[0][s] + mac[1][s] == delta.1.scale(xi.0[s].0[0]) + delta.0.scale(xi.1[s].0[0]);
-    }
-    let [h0, h1] = hashers;
-    let [p0, p1] = prod;
-    let [m0, m1] = mac;
-    PairOut { low: (p0, m0), high: (p1, m1), digest: [h0.finalize().into(), h1.finalize().into()], bits, ok, keygen, expand }
+        expand += start.elapsed();
+    });
+    PairOut { prod, mac, bits, keygen: begin.elapsed() - expand, expand }
 }
 
 impl DealtPcg {
-    /// **Trusted-dealer stub.** Sample every member's noise and MAC key and every pair's keys from
-    /// `dealer_seed`, commit each member's seed material, and expand. `blind` trailing slots keep
-    /// `x` and its MAC only.
+    /// Repeatable simulator wrapper. Only the harness sees the master tape. Protocol
+    /// participants use separate batch seeds and private outputs of ideal random OT.
     pub fn deal(
         params: QaParams,
         members: usize,
         public_seed: &[u8],
-        dealer_seed: &[u8],
+        tape: &[u8],
         tamper: Option<Tamper>,
         threads: usize,
     ) -> Self {
+        let seeds = (0..members).map(|i| h256(&[b"simulated private seed", tape, &(i as u64).to_le_bytes()])).collect();
+        Self::from_seeds(params, seeds, public_seed, h256(&[b"simulated OT service", tape]), tamper, threads)
+    }
+
+    /// Independently supplied private batch seeds. The OT tape belongs to the ideal service.
+    pub fn from_seeds(
+        params: QaParams,
+        seeds: Vec<Hash>,
+        public_seed: &[u8],
+        ot_tape: Hash,
+        tamper: Option<Tamper>,
+        threads: usize,
+    ) -> Self {
+        let members = seeds.len();
         let p = &params;
         let n = p.n();
         let a = PublicA::derive(p, public_seed);
         let prg = Prg::new();
         let start = Instant::now();
-        let mut salts = Vec::new();
-        let mut noise = Vec::new();
-        let mut delta = Vec::new();
-        let mut xi = Vec::new();
-        for i in 0..members {
-            let mut rng = Rng::new(&[b"dealer member", dealer_seed, &(i as u64).to_le_bytes()]);
-            salts.push(h256(&[b"salt", dealer_seed, &(i as u64).to_le_bytes()]));
-            let e = Sparse::sample(p, &mut rng);
-            delta.push(rng.ext::<F, Ext>());
-            xi.push(expand_own(p, &a, &e));
-            noise.push(e);
-        }
+        let commitments = seeds.iter().map(|s| h256(&[b"batch commitment", s])).collect();
+        let inputs: Vec<_> = seeds.iter().map(|s| material(p, s)).collect();
+        let xi: Vec<_> = inputs.iter().map(|(e, _)| expand_own(p, &a, e)).collect();
         let own = start.elapsed();
         let acc: Vec<Mutex<Acc>> = (0..members)
             .map(|i| {
                 Mutex::new(Acc {
                     p: xi[i].iter().copied().map(squares).collect(),
-                    mac: xi[i].iter().map(|v| delta[i].scale(v.0[0])).collect(),
-                    digest: Vec::new(),
-                    bits: noise[i].bits(p) + 12 * EXT_DEG as u64,
+                    mac: xi[i].iter().map(|v| inputs[i].1.scale(v.0[0])).collect(),
+                    sent: 256,
+                    bits: inputs[i].0.bits(p) + 12 * EXT_DEG as u64,
                 })
             })
             .collect();
@@ -474,20 +442,14 @@ impl DealtPcg {
                             *g - 1
                         };
                         let Some(&(i, j)) = pairs.get(at) else { break };
-                        let out = pair(
-                            p,
-                            &a,
-                            &prg,
-                            dealer_seed,
-                            (i, j),
-                            (&noise[i], &noise[j]),
-                            (&xi[i], &xi[j]),
-                            (delta[i], delta[j]),
-                            tamper,
-                        );
-                        for (who, other, (pp, mm), digest) in
-                            [(i, j, &out.low, out.digest[0]), (j, i, &out.high, out.digest[1])]
-                        {
+                        let ids = [i, j];
+                        let ot = h256(&[b"OT service pair", &ot_tape, &(i as u64).to_le_bytes(), &(j as u64).to_le_bytes()]);
+                        let mut transcript = Transcript::default();
+                        let mut setup = PairSetup::record(root_keys(&seeds, ids), ot, &mut transcript);
+                        let out =
+                            pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], tamper.filter(|m| m.pair == (i, j)));
+                        for (side, who) in ids.into_iter().enumerate() {
+                            let (pp, mm) = (&out.prod[side], &out.mac[side]);
                             let mut g = acc[who].lock().unwrap();
                             for s in 0..n {
                                 for k in 0..3 {
@@ -495,13 +457,11 @@ impl DealtPcg {
                                 }
                                 g.mac[s] = g.mac[s] + mm[s];
                             }
-                            g.digest.push((other, digest));
+                            g.sent += transcript.bits[side];
                             g.bits += out.bits;
                         }
                         let mut g = shared.lock().unwrap();
-                        if !out.ok {
-                            g.0.push((i, j));
-                        }
+                        g.0.push(Log { members: ids, ot, transcript });
                         g.1 += out.keygen;
                         g.2 += out.expand;
                         g.3 = out.bits;
@@ -509,25 +469,14 @@ impl DealtPcg {
                 });
             }
         });
-        let (mut bad_pairs, keygen, expand, pair_side_bits) = shared.into_inner().unwrap();
-        bad_pairs.sort_unstable();
+        let (logs, keygen, expand, pair_side_bits) = shared.into_inner().unwrap();
         let nu = least_non_residue::<F>();
         let mut corr = Vec::new();
-        let mut commitments = Vec::new();
         let mut seed_bits = Vec::new();
+        let mut setup_bits = Vec::new();
         for (i, cell) in acc.into_iter().enumerate() {
-            let mut g = cell.into_inner().unwrap();
-            g.digest.sort_unstable();
-            let mut h = Sha3_256::new();
-            noise[i].absorb(&mut h);
-            for v in delta[i].0 {
-                h.update(v.0.to_le_bytes());
-            }
-            for (other, d) in &g.digest {
-                h.update((*other as u64).to_le_bytes());
-                h.update(d);
-            }
-            commitments.push(h.finalize().into());
+            let g = cell.into_inner().unwrap();
+            setup_bits.push(g.sent);
             seed_bits.push(g.bits);
             let products: Vec<_> = g.p.into_iter().map(|v| unpack(v, nu)).collect();
             corr.push(MemberCorr {
@@ -537,11 +486,11 @@ impl DealtPcg {
                 c: (0..4).map(|l| products.iter().map(|v| v.1[l]).collect()).collect(),
                 mu: (0..4).map(|l| products.iter().map(|v| v.2[l]).collect()).collect(),
                 mac: g.mac,
-                delta: delta[i],
+                delta: inputs[i].1,
             });
         }
-        let stats = PcgStats { pairs: pairs.len(), keygen, expand, own, seed_bits, pair_side_bits };
-        DealtPcg { params, corr, commitments, salts, bad_pairs, stats }
+        let stats = PcgStats { pairs: pairs.len(), keygen, expand, own, seed_bits, setup_bits, pair_side_bits };
+        DealtPcg { params, corr, commitments, seeds, logs, stats }
     }
 }
 
@@ -553,7 +502,7 @@ impl Correlations<F, Ext> for DealtPcg {
         self.params.n()
     }
     fn salt_key(&self, i: usize) -> Hash {
-        self.salts[i]
+        h256(&[b"private salt key", &self.seeds[i]])
     }
     fn mask_deg(&self) -> usize {
         4
@@ -564,10 +513,28 @@ impl Correlations<F, Ext> for DealtPcg {
     fn commitment(&self, i: usize) -> Hash {
         self.commitments[i]
     }
-    /// The stub recorded at dealing time whether each pair's keys expand to valid shares, which is
-    /// what a replay of the opened seeds computes.
     fn audit(&self) -> CorrAudit {
-        if self.bad_pairs.is_empty() { CorrAudit::Consistent } else { CorrAudit::BadPairs(self.bad_pairs.clone()) }
+        let mut bad: std::collections::BTreeSet<_> = self
+            .seeds
+            .iter()
+            .enumerate()
+            .filter(|(i, seed)| h256(&[b"batch commitment", *seed]) != self.commitments[*i])
+            .map(|(i, _)| i)
+            .collect();
+        let prg = Prg::new();
+        let inputs: Vec<_> = self.seeds.iter().map(|s| material(&self.params, s)).collect();
+        for log in &self.logs {
+            let ids = log.members;
+            if ids.iter().any(|&i| h256(&[b"batch commitment", &self.seeds[i]]) != self.commitments[i]) {
+                continue;
+            }
+            let mut setup = PairSetup::replay(root_keys(&self.seeds, ids), log.ot, &log.transcript);
+            generate_blocks(&self.params, &prg, &mut setup, ids.map(|i| &inputs[i]), None, |_, _, _, _| {});
+            if let Some(side) = setup.first_mismatch() {
+                bad.insert(ids[side]);
+            }
+        }
+        if bad.is_empty() { CorrAudit::Consistent } else { CorrAudit::Deviators(bad) }
     }
 }
 
@@ -585,7 +552,7 @@ mod tests {
     #[test]
     fn expanded_seeds_are_valid_correlations() {
         let params = QaParams { log_n: 9, c: 3, log_t: 2 };
-        let dealt = DealtPcg::deal(params, 4, b"public", b"dealer", None, 2);
+        let dealt = DealtPcg::deal(params, 4, b"public", b"simulation", None, 2);
         assert_eq!(dealt.audit(), CorrAudit::Consistent);
         // The same global relations the ideal source satisfies.
         assert!(consistent(&dealt.corr.iter().collect::<Vec<_>>(), params.n(), params.n(), 4));
@@ -595,14 +562,30 @@ mod tests {
     }
 
     #[test]
-    fn a_tampered_key_breaks_exactly_its_pair() {
+    fn seed_opening_and_pair_replay_are_independent() {
+        let p = QaParams { log_n: 6, c: 2, log_t: 1 };
+        let seeds = vec![[1; 32], [2; 32], [3; 32]];
+        let mut first = DealtPcg::from_seeds(p, seeds.clone(), b"public", [4; 32], None, 1);
+        let second = DealtPcg::from_seeds(p, seeds, b"public", [4; 32], None, 2);
+        assert_eq!(first.corr, second.corr);
+        assert_eq!(first.commitments, second.commitments);
+        assert_eq!(first.stats.setup_bits, second.stats.setup_bits);
+        first.seeds[1][0] ^= 1;
+        assert_eq!(first.audit(), CorrAudit::Deviators([1].into()));
+    }
+
+    #[test]
+    fn replay_blames_only_the_sender_in_every_set() {
         let params = QaParams { log_n: 8, c: 2, log_t: 2 };
         for set in
             [Set::Product(0), Set::Product(1), Set::Product(2), Set::Product(3), Set::Product(4), Set::MacLow, Set::MacHigh]
         {
-            let tamper = Tamper { pair: (1, 2), set, key: 3 };
-            let dealt = DealtPcg::deal(params, 4, b"public", b"dealer", Some(tamper), 2);
-            assert_eq!(dealt.audit(), CorrAudit::BadPairs(vec![(1, 2)]), "{set:?}");
+            for side in 0..2 {
+                let tamper =
+                    Tamper { pair: (1, 2), set, key: 3, fault: Fault { side, message: crate::setup::Message::Last } };
+                let dealt = DealtPcg::deal(params, 4, b"public", b"simulation", Some(tamper), 2);
+                assert_eq!(dealt.audit(), CorrAudit::Deviators([1 + side].into()), "{set:?}");
+            }
         }
     }
 }

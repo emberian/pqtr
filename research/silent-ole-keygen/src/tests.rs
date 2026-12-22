@@ -1,5 +1,5 @@
 use crate::{
-    corr::{CorrAudit, Correlations, IdealCorr},
+    corr::{Correlations, IdealCorr},
     field::Fp,
     mlkem::{MlKem768, Toy, decapsulation_key, encapsulation_key},
     pcg::{DealtPcg, QaParams, Set, Tamper},
@@ -8,6 +8,7 @@ use crate::{
         Setup, Shape, SharedCoins, Stage, check_products, lagrange_rows, run,
     },
     rng::{Hash, Rng, Tape, h256},
+    setup::{Fault, Message},
 };
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_mpc::{ext::Ext, field::F, release::validate_dk_against_ek, ring};
@@ -98,8 +99,8 @@ fn honest_run_with_expanded_seeds_gives_a_valid_key() {
     // The correlation generator end to end at the parameters of the report: c = 4, t = 16.
     let shape = MlKem768::new();
     let params = QaParams { log_n: 13, c: 4, log_t: 4 };
-    let corr = DealtPcg::deal(params, 4, b"public", b"dealer", None, 4);
-    assert_eq!(corr.audit(), CorrAudit::Consistent);
+    let corr = DealtPcg::deal(params, 4, b"public", b"simulation", None, 4);
+    assert!(crate::corr::consistent(&(0..4).map(|i| corr.member(i)).collect::<Vec<_>>(), params.n(), params.n(), 4));
     let mut s = run(&setup(7, 4, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
     assert_keys_ok(&mut s, &mut Honest::new());
 }
@@ -294,7 +295,7 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
 }
 
 #[test]
-fn a_tampered_correlation_is_caught_and_traced_to_its_pair() {
+fn a_tampered_correlation_is_caught_and_traced_to_its_sender() {
     let shape = MlKem768::new();
     let params = QaParams { log_n: 13, c: 2, log_t: 2 };
     for (set, stage) in [
@@ -303,11 +304,14 @@ fn a_tampered_correlation_is_caught_and_traced_to_its_pair() {
         (Set::MacLow, Stage::Mac),
         (Set::MacHigh, Stage::Mac),
     ] {
-        let tamper = Tamper { pair: (0, 2), set, key: 1 };
-        let corr = DealtPcg::deal(params, 3, b"public", b"dealer", Some(tamper), 4);
-        let s = run(&setup(4, 3, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
-        // No validator deviated; the audit of the opened seeds finds the pair.
-        assert_eq!(blamed(&s), (stage, [Blame::SeedPair(0, 2)].into()), "{set:?}");
+        let side = usize::from(matches!(set, Set::Product(1) | Set::MacHigh));
+        let fault = Fault { side, message: Message::Last };
+        let tamper = Tamper { pair: (0, 2), set, key: 1, fault };
+        let corr = DealtPcg::deal(params, 3, b"public", b"simulation", Some(tamper), 3);
+        let mut st = setup(4, 3, 1, &shape, &corr);
+        st.committee = vec![3, 2, 1];
+        let s = run(&st, &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
+        assert_eq!(blamed(&s), (stage, only(st.committee[2 * side])), "{set:?}");
     }
     // The same in the ideal model: one member's share of a product is wrong at the source.
     let mut corr = ideal(3, 1, 4, b"bad");

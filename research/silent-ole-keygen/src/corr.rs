@@ -25,7 +25,6 @@ pub enum CorrAudit {
     Consistent,
     /// Members whose seed-generation messages differ from what their committed seeds give.
     Deviators(BTreeSet<usize>),
-    BadPairs(Vec<(usize, usize)>),
     /// The ideal source is inconsistent (test sources only).
     BadSource,
 }
