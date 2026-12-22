@@ -1,0 +1,20 @@
+# Line 55 counts messages of any type: a proposal and one vote of round 2 are
+# f + 1 senders.
+net 4
+start
+timeout propose 0 2 3
+give prevote 0 from * to 0 2 3
+timeout prevote 0 2 3
+give precommit 0 from * to 0 2 3
+timeout precommit 0 2 3
+timeout propose 0 3
+give prevote 1 from * to 0 2 3
+timeout prevote 0 2 3
+give precommit 1 from * to 0 2 3
+timeout precommit 0 2 3
+timeout propose 0
+expect round 1 0
+give proposal 2 to 1
+expect round 1 0
+give prevote 2 from 0 to 1
+expect round 1 2

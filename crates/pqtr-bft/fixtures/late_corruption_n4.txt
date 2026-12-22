@@ -1,0 +1,43 @@
+# More than f honest members have precommitted v, and v still loses, because
+# one of them is corrupted afterwards. The locking property is about members
+# honest at the time of asking.
+net 4
+start
+name v 0
+give proposal 0 to 0 3
+timeout propose 2
+give prevote 0 from 0 1 3 to 0 1
+expect locked 0 v 0
+expect locked 1 v 0
+give prevote 0 from 0 1 2 to 2
+timeout prevote 2
+give prevote 0 from 0 2 to 3
+timeout prevote 3
+give precommit 0 from * to 2 3
+give precommit 0 from 2 to 0 1
+give precommit 0 from 3 to 0 1
+expect precommits v 0@0 1@0
+timeout precommit *
+
+timeout propose 0 1 3
+give prevote 1 from * to *
+timeout prevote *
+give precommit 1 from * to *
+timeout precommit *
+timeout propose 0 1 2
+give prevote 2 from * to *
+timeout prevote *
+give precommit 2 from * to *
+
+# Before it enters round 3, where it would lead and propose v again.
+corrupt 0
+timeout precommit *
+block w 0 3
+propose 0 3 w -
+give proposal 3 to 2 3
+timeout propose 1
+prevote 0 3 w
+give prevote 3 from 0 2 3 to 2 3
+precommit 0 3 w
+flood
+expect decided * w

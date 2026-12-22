@@ -1,0 +1,22 @@
+# A corrupt proposer sends two blocks. Member 0 gets the losing one first and
+# must still act on the other: lines 36 and 49 match any proposal.
+net 4
+corrupt 1
+start
+block a 1 0
+block b 1 0
+propose 1 0 a -
+propose 1 0 b -
+give proposal 0 a to 0
+give proposal 0 b to 2 3
+prevote 1 0 b
+give prevote 0 from 1 2 3 to 2 3 0
+expect valid 0 nil -
+give proposal 0 b to 0
+expect valid 0 b 0
+expect locked 0 b 0
+precommit 1 0 b
+give precommit 0 from 1 2 3 to 0
+expect decided 0 b
+flood
+expect decided * b
