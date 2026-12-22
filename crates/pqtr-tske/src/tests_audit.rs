@@ -145,7 +145,7 @@ impl Dealt {
         for d in 0..7 {
             for to in (0..7).filter(|&to| skip != Some((d, to))) {
                 let o = self.vals[d as usize].opening_for(to).unwrap();
-                self.vals[to as usize].receive(d, o);
+                let _ = self.vals[to as usize].receive(d, o);
             }
         }
     }
@@ -197,7 +197,7 @@ fn an_opening_on_another_seats_channel_is_dropped() {
     let mut d = dealt("audit-channel");
     for k in 1..=INBOX_PER_DEALER as u32 {
         let forged = d.garbled(k);
-        d.vals[1].receive(5, forged);
+        let _ = d.vals[1].receive(5, forged);
     }
     assert!(d.vals[1].pending.is_empty());
     d.deliver(None);
@@ -212,7 +212,7 @@ fn an_opening_on_another_seats_channel_is_dropped() {
 fn an_uncommitted_opening_does_not_displace_the_dealers_own() {
     let mut d = dealt("audit-first");
     let forged = d.garbled(1);
-    d.vals[1].receive(0, forged);
+    let _ = d.vals[1].receive(0, forged);
     d.deliver(None);
     assert_eq!(d.vals[1].pending[&0].len(), 2);
     assert_eq!(d.complaint_of(1, 0), (vec![], false));
@@ -222,7 +222,7 @@ fn an_uncommitted_opening_does_not_displace_the_dealers_own() {
     let mut d = dealt("audit-allowance");
     for k in 1..=2 * INBOX_PER_DEALER as u32 {
         let again = d.garbled(k);
-        d.vals[1].receive(0, again);
+        let _ = d.vals[1].receive(0, again);
     }
     assert_eq!(d.vals[1].pending[&0].len(), INBOX_PER_DEALER);
 }
@@ -237,7 +237,7 @@ fn an_opening_that_misses_the_deal_phase_is_opened_on_the_board() {
     d.deliver(Some((0, 1)));
     assert_eq!(d.complaint_of(1, 0), (vec![0], true));
     let late = d.vals[0].opening_for(1).unwrap();
-    d.vals[1].receive(0, late);
+    let _ = d.vals[1].receive(0, late);
     assert!(!d.vals[1].inbox.contains_key(&0));
 }
 
@@ -320,6 +320,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
         h: vec![vec![[0; FP]; len]; polys],
         v: vec![vec![0; ROWS]],
         w: vec![[0; FP]; 5],
+        open: TieOpening::default(),
     };
     assert!(admitted(fingerprint(1, 5)));
     assert!(!admitted(fingerprint(2, 5)));
@@ -330,6 +331,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
         h: vec![vec![[0; FP]; 5]],
         v: vec![vec![0; ROWS]],
         w: vec![[0; FP]; 5],
+        open: TieOpening::default(),
     };
     assert!(admitted(keyed(1, 5)));
     assert!(!admitted(keyed(2, 5)));
@@ -340,6 +342,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
         h: vec![vec![[0; FP]; 5]],
         v: vec![vec![0; rows]; slots],
         w: vec![[0; FP]; len],
+        open: TieOpening::default(),
     };
     assert!(admitted(projection(1, ROWS, 5)));
     assert!(!admitted(projection(2, ROWS, 5)));
@@ -728,4 +731,42 @@ fn a_proposer_carries_one_verified_release_per_seat_and_slot() {
     assert_eq!(own.count(), 2);
     assert!(carried.len() <= 7 * 3);
     st.assert_evidence_names_only(&[3]);
+}
+
+/// Row B8 of the input audit. An opening is checked for size and shape when
+/// it arrives on a private channel, so what a seat holds for a dealer is at
+/// most its allowance of openings of the one size the setup gives them. A
+/// dealer used to be able to park four openings of any size until the Deal
+/// phase closed.
+#[test]
+fn an_opening_of_the_wrong_shape_is_refused_on_receipt() {
+    use crate::validator::OpeningRefused;
+    let mut d = dealt("audit-shape");
+    let real = d.vals[0].opening_for(1).unwrap();
+    let garbled: Vec<Opening> = (1..=INBOX_PER_DEALER as u32).map(|k| d.garbled(k)).collect();
+    let v = &mut d.vals[1];
+    let reshapes: [&dyn Fn(&mut Opening); 6] = [
+        &|o| o.shares.extend(vec![0; 1 << 20]),
+        &|o| o.shares.truncate(3),
+        &|o| o.shares[5] = Q,
+        &|o| o.salts.push([0; 32]),
+        &|o| o.paths.push(o.paths[0].clone()),
+        &|o| o.paths[0].siblings.extend(vec![[0; 32]; 1000]),
+    ];
+    for reshape in reshapes {
+        let mut o = real.clone();
+        reshape(&mut o);
+        assert_eq!(v.receive(0, o), Err(OpeningRefused::Shape));
+    }
+    assert_eq!(v.holdings().openings, 0);
+    assert_eq!(v.receive(5, real.clone()), Err(OpeningRefused::Channel));
+    assert_eq!(v.receive(0, real.clone()), Ok(()));
+    assert_eq!(v.receive(0, real.clone()), Err(OpeningRefused::Repeated));
+    let mut results: Vec<_> = garbled.into_iter().map(|o| v.receive(0, o)).collect();
+    assert_eq!(results.pop(), Some(Err(OpeningRefused::Full)));
+    assert!(results.iter().all(|r| r.is_ok()));
+    assert_eq!(v.holdings().openings, INBOX_PER_DEALER);
+    // Nothing of an opening is printed but its size.
+    let shown = format!("{real:?}");
+    assert!(shown.contains("dealer: 0, to: 1") && !shown.contains(&real.shares[0].to_string()), "{shown}");
 }

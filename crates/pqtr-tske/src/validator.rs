@@ -32,10 +32,10 @@
 //!   that open its commitment to it, and erases every opening, the copies,
 //!   the tree and the salt key. Nothing else gives a seat key shares.
 use crate::dkg::{
-    Board, Body, Deal, Opening, Phase, Post, Projection, Public, Signs, centered, commit_root,
-    deal_challenge, deal_leaf, deal_weights, opening_committed, opening_shape_ok, proj_challenge,
-    hint_challenge, proj_functional, share_leaf, share_leaf_index, share_salt, share_tree,
-    t_functional, t_weights,
+    Board, Body, Deal, Opening, Phase, Post, Projection, Public, Signs, TieOpening, centered,
+    commit_root, deal_challenge, deal_leaf, deal_weights, opening_committed, opening_shape_ok,
+    proj_coeffs, projection_weights, share_leaf, share_leaf_index, share_salt, share_tree,
+    tie_commitment, tie_leaf,
 };
 use crate::field::{Fp, Xof, add, from_i64, reduce};
 use crate::params::{
@@ -60,17 +60,22 @@ pub struct Dealing {
     pub(crate) salts: Vec<Vec<[u8; 32]>>,
     pub(crate) trees: Vec<Tree>,
     pub(crate) slot_roots: Vec<Hash>,
+    /// Per pass, the salt of the leaf of the phase-5 commitment to what the
+    /// dealer will post in that pass.
+    pub(crate) tie_salts: Vec<[u8; 32]>,
 }
 
 impl Dealing {
     /// Overwrite everything the dealing holds that is not on the board.
-    /// The trees go too: their leaves are hashes of the receivers' rows.
+    /// The trees are dropped as they are: their leaves are hashes of the
+    /// receivers' rows under salts, and the salts are overwritten here.
     pub(crate) fn wipe(&mut self) {
         #[cfg(test)]
         crate::dkg::WIPES.with(|c| c.set(c.get() + 1));
         self.coef.as_mut_slice().zeroize();
         self.shares.as_mut_slice().zeroize();
         self.salts.iter_mut().flatten().for_each(|s| s.zeroize());
+        self.tie_salts.iter_mut().for_each(|s| s.zeroize());
         self.trees.clear();
     }
 
@@ -79,7 +84,7 @@ impl Dealing {
     #[cfg(test)]
     pub(crate) fn is_wiped(&self) -> bool {
         self.coef.iter().chain(&self.shares).all(|&x| x == 0)
-            && self.salts.iter().flatten().all(|s| *s == [0; 32])
+            && self.salts.iter().flatten().chain(&self.tie_salts).all(|s| *s == [0; 32])
             && self.trees.is_empty()
     }
 }
@@ -135,6 +140,7 @@ impl Dealing {
             salts: vec![],
             trees: vec![],
             slot_roots: vec![],
+            tie_salts: vec![],
         };
         let mut share_coord =
             |coef: &mut [u32], shares: &mut [u32], c: usize, secret: u32, rng: &mut Xof| {
@@ -196,6 +202,9 @@ impl Dealing {
         }
         out.coef = std::mem::take(&mut *coef);
         out.shares = std::mem::take(&mut *shares);
+        // Drawn last: everything above is what the stream gave before the
+        // commitment of phase 5 existed.
+        out.tie_salts = (0..setup.masks).map(|_| rng.bytes()).collect();
         out
     }
 
@@ -298,70 +307,70 @@ impl Dealing {
             .collect()
     }
 
-    /// The two polynomials that tie a claimed t and a claimed projection v
-    /// to these shares, under the challenge that the claims induce; and the
-    /// constant terms the claims require of them. For the true t and v they
-    /// agree with the polynomials' own.
-    pub fn ties(
-        &self,
-        setup: &Setup,
-        dealer: Seat,
-        public: &Public,
-        t: &[PolyVec],
-        v: &[Vec<i32>],
-    ) -> (Vec<Fp>, Vec<Fp>, Fp, Fp) {
-        let challenge = proj_challenge(setup, &public.seed2, dealer, t, v);
-        let (ww, ct) = t_weights(setup, &challenge);
-        let (cv, p0) = proj_functional(setup, &challenge, v);
-        let weights = Self::projection_weights(setup, &public.projs, &cv, 0);
-        (
-            self.combine(setup, &ww),
-            self.combine(setup, &weights),
-            t_functional(&ct, t),
-            p0,
-        )
+    /// The two polynomials that tie this dealing's t and its projection of
+    /// the pass in progress to its shares, under the functionals every
+    /// dealer answers.
+    pub fn ties(&self, setup: &Setup, public: &Public) -> (Vec<Fp>, Vec<Fp>) {
+        (self.combine(setup, &public.ww), self.combine(setup, &public.pw))
     }
 
-    /// The functional <cv, R (s, e) + y> on the shared coordinates, for the
-    /// matrices and the mask of `pass`: cv on the mask, cv^T R on (s, e).
-    fn projection_weights(setup: &Setup, projs: &[Projection], cv: &[u32], pass: usize) -> Vec<u32> {
-        let (slots, coords) = (setup.slots.len(), setup.coords());
-        let mut weights = vec![0u32; FP * coords];
-        for b in 0..slots {
-            let base = b * setup.slot_coords();
-            let cvb: Vec<u32> = (0..FP)
-                .flat_map(|a| cv[a * slots * ROWS + b * ROWS..][..ROWS].iter().copied())
-                .collect();
-            for a in 0..FP {
-                weights[a * coords + base + setup.off_y(pass)..][..ROWS]
-                    .copy_from_slice(&cvb[a * ROWS..(a + 1) * ROWS]);
-            }
-            projs[b].add_transpose(&cvb, &mut weights, |a, col| a * coords + base + col);
-        }
-        weights
+    /// The matrices of `pass`: every pass has its own, from the one seed.
+    fn projections(setup: &Setup, seed_signs: &Hash, pass: usize) -> Vec<Projection> {
+        (0..setup.slots.len())
+            .map(|b| Projection::derive(setup, seed_signs, b, pass))
+            .collect()
+    }
+
+    /// The leaves of the phase-5 commitment, one per pass: the first over
+    /// t and the first projection, the others over their pass's projection.
+    pub(crate) fn tie_leaves(&self, setup: &Setup, dealer: Seat, seed_signs: &Hash) -> Vec<Hash> {
+        let t = self.public_t(setup);
+        (0..setup.masks)
+            .map(|pass| {
+                let v = self.projection(setup, &Self::projections(setup, seed_signs, pass), pass);
+                let t: &[PolyVec] = if pass == 0 { &t } else { &[] };
+                tie_leaf(setup, dealer, pass, &self.tie_salts[pass], t, &v)
+            })
+            .collect()
+    }
+
+    /// The phase-5 commitment to this dealing's t and projections.
+    pub fn tie(&self, setup: &Setup, dealer: Seat, seed_signs: &Hash) -> Hash {
+        tie_commitment(setup, dealer, &self.tie_leaves(setup, dealer, seed_signs))
     }
 
     /// The hint of a later pass: the projection under that pass's matrices
-    /// and mask, tied to the shares under a challenge drawn from it.
-    pub(crate) fn hint_body(&self, setup: &Setup, dealer: Seat, public: &Public, pass: usize) -> Body {
-        let projs: Vec<Projection> = (0..setup.slots.len())
-            .map(|b| Projection::derive(setup, &public.seed_signs, b, pass))
-            .collect();
+    /// and mask, tied to the shares under that pass's functional.
+    pub(crate) fn hint_body(
+        &self,
+        setup: &Setup,
+        public: &Public,
+        pass: usize,
+        leaves: &[Hash],
+    ) -> Body {
+        let projs = Self::projections(setup, &public.seed_signs, pass);
         let v = self.projection(setup, &projs, pass);
-        let challenge = hint_challenge(setup, &public.seed2, dealer, pass, &v);
-        let (cv, _) = proj_functional(setup, &challenge, &v);
-        let w = self.combine(setup, &Self::projection_weights(setup, &projs, &cv, pass));
+        let cv = proj_coeffs(setup, &public.seed2, pass);
+        let w = self.combine(setup, &projection_weights(setup, &projs, &cv, pass));
+        let open = TieOpening {
+            salt: self.tie_salts[pass],
+            leaves: leaves.to_vec(),
+        };
         let pass = pass as u8;
-        Body::Hint { pass, v, w }
+        Body::Hint { pass, v, w, open }
     }
 
     /// The phase-6 post of these shares.
-    pub(crate) fn fingerprint_body(&self, setup: &Setup, dealer: Seat, public: &Public) -> Body {
+    pub(crate) fn fingerprint_body(&self, setup: &Setup, public: &Public, leaves: &[Hash]) -> Body {
         let t = self.public_t(setup);
         let h = self.fingerprints(setup, &public.rho2);
         let v = self.projection(setup, &public.projs, 0);
-        let (wt, w, _, _) = self.ties(setup, dealer, public, &t, &v);
-        Body::Fingerprint { t, wt, h, v, w }
+        let (wt, w) = self.ties(setup, public);
+        let open = TieOpening {
+            salt: self.tie_salts[0],
+            leaves: leaves.to_vec(),
+        };
+        Body::Fingerprint { t, wt, h, v, w, open }
     }
 
     /// The phase-6 post, which is the first message to show this dealer's
@@ -370,10 +379,11 @@ impl Dealing {
     /// exist the dealing does not, and dropping it has wiped the sharing
     /// polynomials and the shares.
     pub fn into_fingerprint(self, setup: &Setup, dealer: Seat, public: &Public) -> (Body, Vec<Body>) {
+        let leaves = self.tie_leaves(setup, dealer, &public.seed_signs);
         let spare = (1..setup.masks)
-            .map(|pass| self.hint_body(setup, dealer, public, pass))
+            .map(|pass| self.hint_body(setup, public, pass, &leaves))
             .collect();
-        (self.fingerprint_body(setup, dealer, public), spare)
+        (self.fingerprint_body(setup, public, &leaves), spare)
     }
 
     /// Phase 6: per slot, <rho, S(Y)> + M(Y).
@@ -419,6 +429,15 @@ pub struct KeyShare {
 impl Drop for KeyShare {
     fn drop(&mut self) {
         self.s.zeroize();
+        self.salt.zeroize();
+    }
+}
+
+/// A seat that is dropped in the middle of a generation holds nothing
+/// afterwards, as one that reached the verdict.
+impl Drop for Validator {
+    fn drop(&mut self) {
+        self.erase();
     }
 }
 
@@ -432,6 +451,23 @@ pub struct ShareBook {
 /// Openings a validator keeps per dealer until the Deal phase has closed. An
 /// honest dealer sends one; the allowance is for a channel that repeats.
 pub const INBOX_PER_DEALER: usize = 4;
+
+/// Why a seat did not keep a private opening.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningRefused {
+    /// The seat is not in a generation any more.
+    NotGenerating,
+    /// Not from the dealer it names on that dealer's own channel, not for
+    /// this seat, or from a seat that does not deal.
+    Channel,
+    /// Not the lengths the setup gives an opening, a share that is not
+    /// reduced, or a path longer than the tree is deep.
+    Shape,
+    /// The dealer's allowance is used up.
+    Full,
+    /// The seat holds this very opening.
+    Repeated,
+}
 
 /// Where a seat is in a generation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -520,13 +556,15 @@ impl Validator {
     }
 
     pub fn holdings(&self) -> Holdings {
+        // Whether a key is still there, without stopping at its first byte.
+        let held = |key: &[u8; 32]| key.iter().fold(0, |acc, b| acc | b) != 0;
         Holdings {
-            seed: self.seed != [0; 32],
+            seed: held(&self.seed),
             dealing: self.dealing.is_some(),
             openings: self.pending.values().map(Vec::len).sum::<usize>() + self.inbox.len(),
             rows: self.rows.iter().map(Vec::len).sum(),
             tree: self.tree.is_some(),
-            salt_key: self.salt_key != [0; 32],
+            salt_key: held(&self.salt_key),
             spare_hints: self.spare.len(),
             key_shares: self.kept.len(),
         }
@@ -537,7 +575,12 @@ impl Validator {
     }
 
     pub fn commit(&mut self) -> Option<Post> {
-        if !self.generating() || !self.setup.is_dealer(self.seat) {
+        if !self.generating() {
+            return None;
+        }
+        if !self.setup.is_dealer(self.seat) {
+            // A seat that does not deal has no use for the seed.
+            self.seed.zeroize();
             return None;
         }
         if self.dealing.is_none() {
@@ -566,20 +609,31 @@ impl Validator {
     }
 
     /// Take a private opening. `from` is the seat the private channel names
-    /// as its sender, and an opening in another dealer's name is dropped.
-    /// Nothing else is judged here: the roots an opening must match are in
-    /// the dealer's phase-2 post, which may arrive later.
-    pub fn receive(&mut self, from: Seat, o: Opening) {
+    /// as its sender, and an opening in another dealer's name is refused.
+    /// So is one that has not the size and shape the setup gives every
+    /// opening: what a seat holds for a dealer is at most
+    /// [INBOX_PER_DEALER] openings of that one size, whatever it is sent.
+    /// Whether the opening is the dealer's is not judged here: the roots it
+    /// must match are in the dealer's phase-2 post, which may arrive later.
+    pub fn receive(&mut self, from: Seat, o: Opening) -> Result<(), OpeningRefused> {
         if !self.generating() {
-            return;
+            return Err(OpeningRefused::NotGenerating);
         }
         if o.dealer != from || o.to != self.seat || !self.setup.is_dealer(from) {
-            return;
+            return Err(OpeningRefused::Channel);
+        }
+        if !opening_shape_ok(&self.setup, &o) || !o.bounded(&self.setup) {
+            return Err(OpeningRefused::Shape);
         }
         let held = self.pending.entry(from).or_default();
-        if held.len() < INBOX_PER_DEALER && !held.contains(&o) {
-            held.push(o);
+        if held.len() >= INBOX_PER_DEALER {
+            return Err(OpeningRefused::Full);
         }
+        if held.contains(&o) {
+            return Err(OpeningRefused::Repeated);
+        }
+        held.push(o);
+        Ok(())
     }
 
     /// The Deal phase is closed: keep, per dealer, the first opening received
@@ -704,8 +758,8 @@ impl Validator {
                         .map(|(t, m)| from_i64(*t as i64 - 2 * *m as i64))
                         .collect(),
                 );
-                let mu: Fp = std::array::from_fn(|a| sum[KN + a]);
-                let salt = share_salt(&self.salt_key, b, cand);
+                let mu: Zeroizing<Fp> = Zeroizing::new(std::array::from_fn(|a| sum[KN + a]));
+                let salt = Zeroizing::new(share_salt(&self.salt_key, b, cand));
                 leaves.push(share_leaf(
                     &setup,
                     b,
@@ -720,7 +774,14 @@ impl Validator {
         let tree = share_tree(leaves);
         let root = tree.root();
         self.tree = Some(tree);
-        Some(self.post(Body::ShareCommit { root }))
+        // A dealer in the closed set fixes here what it will post in phase
+        // 6 and in any later pass, under a salt, before their functionals
+        // are drawn.
+        let tie = self
+            .dealing
+            .as_ref()
+            .map(|d| d.tie(&setup, self.seat, &public.seed_signs));
+        Some(self.post(Body::ShareCommit { root, tie }))
     }
 
     /// Phase 6. The post is computed, the dealing is destroyed, and only
@@ -782,9 +843,10 @@ impl Validator {
             return None;
         }
         let dealing = self.dealing.as_ref()?;
-        let body = dealing.fingerprint_body(&self.setup, self.seat, public);
+        let leaves = dealing.tie_leaves(&self.setup, self.seat, &public.seed_signs);
+        let body = dealing.fingerprint_body(&self.setup, public, &leaves);
         self.spare = (1..self.setup.masks)
-            .map(|pass| dealing.hint_body(&self.setup, self.seat, public, pass))
+            .map(|pass| dealing.hint_body(&self.setup, public, pass, &leaves))
             .collect();
         Some(self.post(body))
     }
@@ -795,7 +857,7 @@ impl Validator {
             let Some(o) = self.opening_from(public, i) else {
                 continue;
             };
-            if !fp.agrees(&self.setup, &public.rho2, &public.projs, o) {
+            if !fp.agrees(&self.setup, public, o) {
                 bad.push(o.clone());
             }
         }

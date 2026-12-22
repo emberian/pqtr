@@ -65,13 +65,16 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
         .collect();
     // The projection matrices and the challenges of phase 6, as some board
     // would fix them.
-    let public = Public {
+    let seed_signs = keccak(&[b"any sign seed"]);
+    let mut public = Public {
         seed2: keccak(&[b"any second seed"]),
+        seed_signs,
         projs: (0..setup.slots.len())
-            .map(|b| Projection::derive(setup, &keccak(&[b"any sign seed"]), b, 0))
+            .map(|b| Projection::derive(setup, &seed_signs, b, 0))
             .collect(),
         ..Public::default()
     };
+    public.tie_challenges(setup);
     let deal = real.deal(setup, dealer, &seed1);
     let wg = deal_weights(setup, &deal_challenge(setup, &seed1, dealer, &deal));
 
@@ -130,6 +133,7 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
         salts: real.salts.clone(),
         trees: vec![],
         slot_roots: real.slot_roots.clone(),
+        tie_salts: real.tie_salts.clone(),
     };
 
     assert_ne!(
@@ -141,9 +145,11 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
     assert_eq!(t, other.public_t(setup));
     let v = real.projection(setup, &public.projs, 0);
     assert_eq!(v, other.projection(setup, &public.projs, 0));
+    assert_eq!(real.ties(setup, &public), other.ties(setup, &public));
+    // The leaf of the phase-5 commitment that covers t and v is the same.
     assert_eq!(
-        real.ties(setup, dealer, &public, &t, &v),
-        other.ties(setup, dealer, &public, &t, &v)
+        real.tie_leaves(setup, dealer, &public.seed_signs)[0],
+        other.tie_leaves(setup, dealer, &public.seed_signs)[0]
     );
     // The phase-2 post is the same whatever the secret: it does not show t.
     let deal2 = other.deal(setup, dealer, &seed1);
@@ -250,6 +256,13 @@ fn an_oversized_contribution_is_named_and_leaves_the_key() {
             }
         });
         adv.after = Box::new(move |phase, view, vals, moves| {
+            if phase == Phase::ShareCommit && (variant == 1 || variant == 2) {
+                // Variants 1 and 2 will claim an all-zero projection, and
+                // have to commit to it now.
+                let t = puppet(vals, 6).dealing.as_ref().unwrap().public_t(view.setup);
+                let v = vec![vec![0i32; ROWS]; view.setup.slots.len()];
+                commit_claim(moves, vals, view, 6, 0, &t, &v);
+            }
             if phase != Phase::Fingerprint || variant == 0 {
                 // Variant 0: post the true projection.
                 return;
@@ -265,12 +278,13 @@ fn an_oversized_contribution_is_named_and_leaves_the_key() {
             };
             let d = puppet(vals, 6).dealing.as_ref().unwrap();
             let v = vec![vec![0i32; ROWS]; view.setup.slots.len()];
-            let (wt, mut w, _, p0) = d.ties(view.setup, 6, view.public, &t, &v);
+            let (wt, mut w) = d.ties(view.setup, view.public);
             if variant == 2 {
                 // Make the public constant fit the claim; the receivers' points then do not.
-                w[0] = p0;
+                w[0] = proj_value(&view.public.cv, &v);
             }
-            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
+            let open = claim_opening(vals, view, 6, 0, &t, &v);
+            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
         });
         let mut out = run_dkg(
             &world.setup,
@@ -293,6 +307,74 @@ fn an_oversized_contribution_is_named_and_leaves_the_key() {
             // Posted truthfully, or not at all and rebuilt.
             _ => assert_eq!(faults.len(), 2),
         }
+    }
+}
+
+/// A false hint in a later pass. Seat 6 is named in the first pass, and in
+/// the second seat 5 posts an all-zero projection: one it never committed
+/// to, one it committed to in phase 5 with its true tie, and one it
+/// committed to with a tie whose constant fits. Each is caught where the
+/// first pass would catch it, the projection is rebuilt from the
+/// receivers' openings, and the pool completes with seat 5 in the key.
+#[test]
+fn a_false_hint_in_a_later_pass_is_rebuilt() {
+    for variant in 0..3 {
+        let world = World::new("false-hint", 7, None, slots(1..2, &[0, 1]));
+        let corrupt = [5, 6];
+        let mut adv = Puppets::new(&world, "false-hint", &corrupt);
+        adv.before = Box::new(|phase, view, vals| {
+            if phase == Phase::Commit {
+                let (none, keep) = (|_: usize, _: usize| None, |_: usize, _: &mut [u32]| {});
+                let long = aligned_secret(8);
+                let d = Dealing::generate_with(view.setup, 6, &mut rng("false-hint"), &long, &none, &keep);
+                puppet(vals, 6).dealing = Some(d);
+            }
+        });
+        adv.after = Box::new(move |phase, view, vals, moves| {
+            let zero = vec![vec![0i32; ROWS]; view.setup.slots.len()];
+            if phase == Phase::ShareCommit && variant > 0 {
+                commit_claim(moves, vals, view, 5, 1, &[], &zero);
+            }
+            if phase == Phase::Fingerprint && variant > 0 {
+                // Its first post opens the same commitment: the leaves are
+                // those of the claim.
+                let Some(Body::Fingerprint { t, wt, h, v, w, mut open }) = body_of(moves, 5) else {
+                    unreachable!()
+                };
+                open.leaves = claim_opening(vals, view, 5, 1, &[], &zero).leaves;
+                repost(moves, vals, 5, Body::Fingerprint { t, wt, h, v, w, open });
+            }
+            if phase != Phase::Hint1 {
+                return;
+            }
+            let Some(Body::Hint { pass, mut w, mut open, .. }) = body_of(moves, 5) else {
+                unreachable!()
+            };
+            if variant > 0 {
+                open = claim_opening(vals, view, 5, 1, &[], &zero);
+            }
+            if variant == 2 {
+                w[0] = proj_value(&view.public.cv, &zero);
+            }
+            repost(moves, vals, 5, Body::Hint { pass, v: zero, w, open });
+        });
+        let mut out = run_dkg(
+            &world.setup,
+            world.honest_except("false-hint", &corrupt),
+            &mut adv,
+            beacons("false-hint"),
+        )
+        .unwrap_or_else(|e| panic!("variant {variant}: {e:?}"));
+        assert_eq!((out.passes, out.pool.named.clone()), (2, vec![6]));
+        assert_eq!(out.rebuilt, vec![5], "variant {variant}");
+        match variant {
+            0 => assert_eq!(out.faults[&5], vec![Fault::TieCommitment]),
+            1 => assert_eq!(out.faults[&5], vec![Fault::ProjectionConstant]),
+            _ => assert!(matches!(out.faults[&5][0], Fault::BadFingerprint { .. })),
+        }
+        assert_eq!(out.pool.qualified, (0..6).collect::<Vec<Seat>>());
+        assert_keys_are_signed_sums(&out, &[]);
+        assert_honest_outcome(&world, &mut out, &corrupt);
     }
 }
 
@@ -512,13 +594,17 @@ fn assert_keys_are_signed_sums(out: &Outcome, known: &[(Seat, Vec<PolyVec>)]) {
 }
 
 /// A dealer that moves last in phase 6 sees every honest t and posts the one
-/// that would make the slot key a key it knows. Its t is fixed by the shares
-/// it committed to in phase 1: both ways of dressing the false one fail, t
-/// is rebuilt from the receivers' openings, and the dealer stays in the key
-/// with its true contribution.
+/// that would make the slot key a key it knows (variant 2). It committed to
+/// its t in phase 5, when no honest t was visible, and the post does not
+/// open that commitment. A dealer that commits in phase 5 to a t that is
+/// not its own (variants 0 and 1) opens it, and fails on the tie: its t is
+/// fixed by the shares it committed to in phase 1, and both ways of
+/// dressing the false one are caught. In every case t is rebuilt from the
+/// receivers' openings, and the dealer stays in the key with its true
+/// contribution.
 #[test]
 fn rushing_dealer_cannot_plant_a_trapdoor() {
-    for variant in 0..2 {
+    for variant in 0..3 {
         let world = World::new("trapdoor", 7, None, slots(1..2, &[0, 1]));
         let corrupt = [5, 6];
         let truth = true_t(&world, "trapdoor", 6);
@@ -527,6 +613,16 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
         let e_star = cbd_vec(&mut x, ETA);
         let mut adv = Puppets::new(&world, "trapdoor", &corrupt);
         adv.after = Box::new(move |phase, view, vals, moves| {
+            let shifted = |vals: &mut Vec<Validator>| {
+                let d = puppet(vals, 6).dealing.as_ref().unwrap();
+                let mut t = d.public_t(view.setup);
+                t[0][0][0] = add(t[0][0][0], 1);
+                (t, d.projection(view.setup, &view.public.projs, 0))
+            };
+            if phase == Phase::ShareCommit && variant < 2 {
+                let (t, v) = shifted(vals);
+                commit_claim(moves, vals, view, 6, 0, &t, &v);
+            }
             if phase != Phase::Fingerprint {
                 return;
             }
@@ -545,18 +641,22 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
                     others = vec_add(&others, &t[0]);
                 }
             }
-            let Some(Body::Fingerprint { mut t, h, v, .. }) = body_of(moves, 6) else {
+            let Some(Body::Fingerprint { mut t, h, v, mut open, .. }) = body_of(moves, 6) else {
                 unreachable!()
             };
             t[0] = std::array::from_fn(|k| poly_sub(&target[k], &others[k]));
+            if variant < 2 {
+                t = shifted(vals).0;
+                open = claim_opening(vals, view, 6, 0, &t, &v);
+            }
             let d = puppet(vals, 6).dealing.as_ref().unwrap();
-            let (mut wt, w, k0, _) = d.ties(setup, 6, view.public, &t, &v);
+            let (mut wt, w) = d.ties(setup, view.public);
             if variant == 1 {
                 // Make the public constant fit the claim; the receivers'
                 // points then do not.
-                wt[0] = k0;
+                wt[0] = t_functional(&view.public.ct, &t);
             }
-            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
+            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
         });
         let mut out = run_dkg(
             &world.setup,
@@ -567,7 +667,8 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
         .unwrap();
         match variant {
             0 => assert_eq!(out.faults[&6], vec![Fault::KeyConstant]),
-            _ => assert!(matches!(out.faults[&6][0], Fault::BadFingerprint { .. })),
+            1 => assert!(matches!(out.faults[&6][0], Fault::BadFingerprint { .. })),
+            _ => assert_eq!(out.faults[&6], vec![Fault::TieCommitment]),
         }
         assert_eq!(out.rebuilt, vec![6]);
         assert!(out.pool.qualified.contains(&6));
@@ -576,10 +677,12 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
     }
 }
 
-/// If the challenge of the tie of t could be known before t is posted, a
-/// dealer could shift t inside the challenge's kernel and publish a key no
-/// share matches. The dealer below does exactly that against the challenge
-/// of its honest post.
+/// The functional of the tie of t is known once phase 5 has closed, before
+/// any t is posted. A dealer that could still choose its t then would shift
+/// it inside the functional's kernel and publish a key no share matches:
+/// the tie polynomial and every receiver's check stay as they were. The
+/// dealer below does exactly that, and is caught only because the shifted
+/// t does not open its phase-5 commitment.
 #[test]
 fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
     let world = World::new("kernel", 7, None, slots(1..2, &[0, 1]));
@@ -590,12 +693,10 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         if phase != Phase::Fingerprint {
             return;
         }
-        let Some(Body::Fingerprint { t, wt, h, v, w }) = body_of(moves, 6) else {
+        let Some(Body::Fingerprint { t, wt, h, v, w, open }) = body_of(moves, 6) else {
             unreachable!()
         };
-        let stale = proj_challenge(view.setup, &view.public.seed2, 6, &t, &v);
-        let (_, ct) = t_weights(view.setup, &stale);
-        let k0 = |t: &[PolyVec]| t_functional(&ct, t);
+        let k0 = |t: &[PolyVec]| t_functional(&view.public.ct, t);
         let base = k0(&t);
         assert_eq!(base, wt[0]);
         // The functional on nine coefficients of t, read off by linearity.
@@ -616,13 +717,9 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         for (i, s) in shift.iter().enumerate() {
             forged[0][0][i] = add(forged[0][0][i], *s);
         }
-        assert_eq!(
-            k0(&forged),
-            base,
-            "the shift is invisible to the stale challenge"
-        );
+        assert_eq!(k0(&forged), base, "the shift is invisible to the functional");
         let t = forged;
-        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
+        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
     });
     let mut out = run_dkg(
         &world.setup,
@@ -631,7 +728,8 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         beacons("kernel"),
     )
     .unwrap();
-    assert_eq!(out.faults[&6], vec![Fault::KeyConstant]);
+    assert_eq!(out.faults[&6], vec![Fault::TieCommitment]);
+    assert_eq!(out.rebuilt, vec![6]);
     assert_keys_are_signed_sums(&out, &[(6, truth)]);
     assert_honest_outcome(&world, &mut out, &corrupt);
 }
@@ -1105,33 +1203,51 @@ fn the_signs_depend_on_the_board_and_the_beacon() {
     );
 }
 
-/// The challenge of a projection fingerprint is drawn after the projection
-/// it checks: it changes with any entry of the posted projection, with the
-/// dealer and with the seed. Otherwise a dealer could look for a different
-/// projection with the same fingerprint constant.
+/// The functionals of the two ties are the same for every dealer and are
+/// drawn after phase 5. What fixes a dealer's t and projections before
+/// them is its phase-5 commitment: it changes with any entry of either,
+/// with the dealer, the pass and the salt, and only the post that was
+/// committed to opens it. The functionals see every entry.
 #[test]
-fn the_projection_challenge_binds_the_posted_projection() {
-    let world = World::new("proj-challenge", 7, None, slots(1..2, &[0, 1]));
+fn the_tie_commitment_binds_t_and_the_projections() {
+    let world = World::new("tie-commitment", 7, None, slots(1..2, &[0, 1]));
     let setup = &world.setup;
     let seed = keccak(&[b"seed"]);
     let v = vec![vec![0i32; ROWS]; 2];
     let t = vec![[[0u32; N]; K]; 2];
-    let base = proj_challenge(setup, &seed, 3, &t, &v);
+    let salt = [5u8; 32];
+    let base = tie_leaf(setup, 3, 0, &salt, &t, &v);
+    let cv = proj_coeffs(setup, &seed, 0);
+    let ct = t_coeffs(setup, &seed);
     for (b, r) in [(0, 0), (0, ROWS - 1), (1, 17)] {
         let mut other = v.clone();
         other[b][r] = 1;
-        assert_ne!(proj_challenge(setup, &seed, 3, &t, &other), base);
-        assert_ne!(
-            proj_functional(setup, &base, &other).1,
-            proj_functional(setup, &base, &v).1,
-            "the functional sees entry {r} of slot {b}"
-        );
+        assert_ne!(tie_leaf(setup, 3, 0, &salt, &t, &other), base);
+        assert_ne!(proj_value(&cv, &other), proj_value(&cv, &v), "entry {r} of slot {b}");
     }
-    assert_ne!(proj_challenge(setup, &seed, 4, &t, &v), base);
-    assert_ne!(proj_challenge(setup, &keccak(&[b"other"]), 3, &t, &v), base);
     let mut other = t.clone();
     other[1][3][200] = 1;
-    assert_ne!(proj_challenge(setup, &seed, 3, &other, &v), base);
+    assert_ne!(tie_leaf(setup, 3, 0, &salt, &other, &v), base);
+    assert_ne!(t_functional(&ct, &other), t_functional(&ct, &t));
+    assert_ne!(tie_leaf(setup, 4, 0, &salt, &t, &v), base);
+    assert_ne!(tie_leaf(setup, 3, 1, &salt, &t, &v), base);
+    assert_ne!(tie_leaf(setup, 3, 0, &[6; 32], &t, &v), base);
+    // A pass has its own functional, and another seed another.
+    assert_ne!(proj_coeffs(setup, &seed, 1), cv);
+    assert_ne!(t_coeffs(setup, &keccak(&[b"other"])), ct);
+    // An opening: the right number of leaves, the committed root, the leaf
+    // of the pass.
+    let leaves = vec![base, tie_leaf(setup, 3, 1, &salt, &[], &v)];
+    let root = tie_commitment(setup, 3, &leaves);
+    let open = TieOpening { salt, leaves: leaves.clone() };
+    assert!(open.opens(setup, 3, 0, Some(&root), &t, &v));
+    assert!(open.opens(setup, 3, 1, Some(&root), &[], &v));
+    assert!(!open.opens(setup, 3, 0, None, &t, &v));
+    assert!(!open.opens(setup, 3, 0, Some(&root), &other, &v));
+    assert!(!open.opens(setup, 3, 1, Some(&root), &t, &v));
+    assert!(!open.opens(setup, 4, 0, Some(&root), &t, &v));
+    let short = TieOpening { salt, leaves: leaves[..1].to_vec() };
+    assert!(!short.opens(setup, 3, 0, Some(&tie_commitment(setup, 3, &leaves[..1])), &t, &v));
 }
 
 /// A dealer commits to one dealing and, after seeing the others' phase-2
@@ -1262,7 +1378,10 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
             wrongs.push(wrong);
         }
         let tree = share_tree(leaves);
-        repost(moves, vals, 0, Body::ShareCommit { root: tree.root() });
+        let Some(Body::ShareCommit { tie, .. }) = body_of(moves, 0) else {
+            unreachable!()
+        };
+        repost(moves, vals, 0, Body::ShareCommit { root: tree.root(), tie });
         forged_shares = Some((wrongs, tree));
     });
     let mut out = run_dkg(

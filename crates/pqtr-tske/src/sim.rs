@@ -196,10 +196,12 @@ pub fn run_dkg(
             continue;
         };
         traffic.private += o.wire_len() as u64;
-        honest[r].receive(from, o);
+        // A refused opening is one the receiver will report missing.
+        let _ = honest[r].receive(from, o);
     }
     for (from, r, o) in in_flight {
-        honest[r].receive(from, o);
+        // A refused opening is one the receiver will report missing.
+        let _ = honest[r].receive(from, o);
     }
     public.after_deal(setup, &board);
 

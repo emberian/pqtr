@@ -379,6 +379,44 @@ pub(crate) fn repost(moves: &mut Moves, vals: &[Validator], seat: Seat, body: Bo
         .push(vals.iter().find(|v| v.seat == seat).unwrap().post(body));
 }
 
+/// What opens puppet `seat`'s phase-5 commitment if, for `pass`, it claims
+/// `t` and `v` in place of its own t and projection (`t` is empty for a
+/// later pass): every leaf, and the salt of the claim's.
+pub(crate) fn claim_opening(
+    vals: &[Validator],
+    view: &View,
+    seat: Seat,
+    pass: usize,
+    t: &[PolyVec],
+    v: &[Vec<i32>],
+) -> TieOpening {
+    let d = vals.iter().find(|x| x.seat == seat).unwrap().dealing.as_ref().unwrap();
+    let mut leaves = d.tie_leaves(view.setup, seat, &view.public.seed_signs);
+    leaves[pass] = tie_leaf(view.setup, seat, pass, &d.tie_salts[pass], t, v);
+    TieOpening {
+        salt: d.tie_salts[pass],
+        leaves,
+    }
+}
+
+/// Phase 5: puppet `seat` commits to that claim.
+pub(crate) fn commit_claim(
+    moves: &mut Moves,
+    vals: &[Validator],
+    view: &View,
+    seat: Seat,
+    pass: usize,
+    t: &[PolyVec],
+    v: &[Vec<i32>],
+) {
+    let Some(Body::ShareCommit { root, .. }) = body_of(moves, seat) else {
+        unreachable!()
+    };
+    let leaves = claim_opening(vals, view, seat, pass, t, v).leaves;
+    let tie = Some(tie_commitment(view.setup, seat, &leaves));
+    repost(moves, vals, seat, Body::ShareCommit { root, tie });
+}
+
 pub(crate) fn body_of(moves: &Moves, seat: Seat) -> Option<Body> {
     moves
         .posts
@@ -395,7 +433,7 @@ impl Adversary for Puppets<'_> {
     fn act(&mut self, phase: Phase, view: &View) -> Moves {
         for o in &view.inbox[self.taken..] {
             if let Some(v) = self.vals.iter_mut().find(|v| v.seat == o.to) {
-                v.receive(o.dealer, o.clone());
+                let _ = v.receive(o.dealer, o.clone());
             }
         }
         self.taken = view.inbox.len();
@@ -413,7 +451,7 @@ impl Adversary for Puppets<'_> {
                             continue;
                         };
                         match own.iter().position(|&s| s == to) {
-                            Some(r) => vals[r].receive(own[d], o),
+                            Some(r) => drop(vals[r].receive(own[d], o)),
                             None => moves.private.push(o),
                         }
                     }

@@ -456,8 +456,11 @@ fn generation_digest(tag: &str) -> String {
     keccak(&[&enc]).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A whole generation gives the bytes it gave before the kernels: the
-/// digest was computed by this function on the code as it was at c9b46be.
+/// A whole generation gives known bytes. With the kernels alone (d863c4d)
+/// this digest was efd4a505f31f3426d90be0b87d92ac433cc0c648f2ddf8cc672e90c3afc72a23,
+/// which is what this function gives on the code before them (c9b46be).
+/// The posts of phases 5 and 6 have changed since (the ties' functionals
+/// are common and the dealers commit to t and v), and the digest with them.
 #[test]
 fn a_generation_posts_the_bytes_it_posted_before() {
     let got = generation_digest("kernels-kat");
@@ -465,4 +468,4 @@ fn a_generation_posts_the_bytes_it_posted_before() {
     assert_eq!(got, GENERATION_DIGEST);
 }
 
-const GENERATION_DIGEST: &str = "efd4a505f31f3426d90be0b87d92ac433cc0c648f2ddf8cc672e90c3afc72a23";
+const GENERATION_DIGEST: &str = "47d7a402c6d753112291745d4350d5a0930fc10448e133f1f950ae2fa47f4743";

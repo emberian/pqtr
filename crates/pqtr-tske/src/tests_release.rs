@@ -125,17 +125,17 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
             // Seat 0 does not report the off-polynomial share it received.
             Phase::Complain => moves.posts.retain(|p| p.from != 0),
             Phase::Fingerprint => {
-                let Some(Body::Fingerprint { t, wt, mut h, v, w }) = body_of(moves, 6) else {
+                let Some(Body::Fingerprint { t, wt, mut h, v, w, open }) = body_of(moves, 6) else {
                     unreachable!()
                 };
                 match variant {
                     0 => {
                         h[1][2][3] = add(h[1][2][3], 1);
-                        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
+                        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
                     }
                     2 => {
                         h[0].pop();
-                        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
+                        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
                     }
                     _ => moves.posts.retain(|p| p.from != 6),
                 }
@@ -296,7 +296,7 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                 }
                 let altered = match body {
                     Body::Commit { .. } => Body::Commit { root: x.bytes() },
-                    Body::ShareCommit { .. } => Body::ShareCommit { root: x.bytes() },
+                    Body::ShareCommit { tie, .. } => Body::ShareCommit { root: x.bytes(), tie },
                     Body::Deal(mut d) => {
                         match x.below(6) {
                             0 | 1 => d.g[1][0] = add(d.g[1][0], 1),
@@ -336,6 +336,7 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                         mut h,
                         mut v,
                         mut w,
+                        open,
                     } => {
                         match x.below(12) {
                             8 => t[0][1][7] = add(t[0][1][7], 1),
@@ -353,7 +354,7 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                             6 => w[0][2] = add(w[0][2], 1),
                             _ => w[1][0] = add(w[1][0], 1),
                         }
-                        Body::Fingerprint { t, wt, h, v, w }
+                        Body::Fingerprint { t, wt, h, v, w, open }
                     }
                     Body::FpComplain { mut bad } => {
                         bad.iter_mut().for_each(|o| corrupt_opening(o, &mut x));

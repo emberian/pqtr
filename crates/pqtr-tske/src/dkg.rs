@@ -118,7 +118,7 @@ impl Phase {
 
 /// One dealer's shares for one receiver, with the proof that they are the
 /// ones the dealer committed to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Opening {
     pub dealer: Seat,
     pub to: Seat,
@@ -150,6 +150,9 @@ pub enum Body {
     },
     ShareCommit {
         root: Hash,
+        /// From a dealer: its commitment to the t and the projections it
+        /// will post ([tie_commitment]).
+        tie: Option<Hash>,
     },
     Fingerprint {
         /// Per slot, A s + e in the transform domain.
@@ -162,6 +165,8 @@ pub enum Body {
         v: Vec<Vec<i32>>,
         /// Ties v to the shares: its constant term is public.
         w: Vec<Fp>,
+        /// Opens the phase-5 commitment to t and v.
+        open: TieOpening,
     },
     FpComplain {
         bad: Vec<Opening>,
@@ -176,6 +181,8 @@ pub enum Body {
         pass: u8,
         v: Vec<Vec<i32>>,
         w: Vec<Fp>,
+        /// Opens the phase-5 commitment to this pass's v.
+        open: TieOpening,
     },
     HintComplain {
         pass: u8,
@@ -187,6 +194,77 @@ pub enum Body {
         pass: u8,
         openings: Vec<Opening>,
     },
+}
+
+/// What opens a dealer's phase-5 commitment for one post: the salt of the
+/// leaf that the post's own t and v hash to, and every leaf.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TieOpening {
+    pub salt: [u8; 32],
+    /// One per pass: the first over t and the first projection, the others
+    /// over the projection of their pass.
+    pub leaves: Vec<Hash>,
+}
+
+/// A leaf of a dealer's commitment to what it will post: for pass 0 its t
+/// and its projection of every slot, for a later pass that pass's
+/// projection (`t` empty). The salt hides them until the dealer opens.
+pub fn tie_leaf(
+    setup: &Setup,
+    dealer: Seat,
+    pass: usize,
+    salt: &[u8; 32],
+    t: &[PolyVec],
+    v: &[Vec<i32>],
+) -> Hash {
+    let mut enc = vec![];
+    enc.extend((t.len() as u32).to_le_bytes());
+    for t in t {
+        pack_bits(flat(t), 32, &mut enc);
+    }
+    enc.extend((v.len() as u32).to_le_bytes());
+    for v in v {
+        enc.extend((v.len() as u32).to_le_bytes());
+        v.iter().for_each(|x| enc.extend(x.to_le_bytes()));
+    }
+    keccak(&[
+        b"pqtr/tske/v1/tie-leaf",
+        &setup.id,
+        &dealer.to_le_bytes(),
+        &(pass as u32).to_le_bytes(),
+        salt,
+        &enc,
+    ])
+}
+
+/// A dealer's phase-5 commitment: it fixes t and every pass's projection
+/// before the seed of phase 5 exists, so the functionals that tie them to
+/// the shares can be drawn from that seed once, for all dealers.
+pub fn tie_commitment(setup: &Setup, dealer: Seat, leaves: &[Hash]) -> Hash {
+    keccak(&[
+        b"pqtr/tske/v1/tie-commitment",
+        &setup.id,
+        &dealer.to_le_bytes(),
+        leaves.as_flattened(),
+    ])
+}
+
+impl TieOpening {
+    /// The post of `pass` with these t and v is what the dealer committed
+    /// to in phase 5.
+    pub fn opens(
+        &self,
+        setup: &Setup,
+        dealer: Seat,
+        pass: usize,
+        commitment: Option<&Hash>,
+        t: &[PolyVec],
+        v: &[Vec<i32>],
+    ) -> bool {
+        self.leaves.len() == setup.masks
+            && commitment == Some(&tie_commitment(setup, dealer, &self.leaves))
+            && self.leaves[pass] == tie_leaf(setup, dealer, pass, &self.salt, t, v)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -227,9 +305,24 @@ impl Opening {
     }
 }
 
+/// Who dealt it to whom, and how much of it there is: never the shares.
+impl std::fmt::Debug for Opening {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Opening {{ dealer: {}, to: {}, {} shares, {} salts, {} paths }}",
+            self.dealer,
+            self.to,
+            self.shares.len(),
+            self.salts.len(),
+            self.paths.len()
+        )
+    }
+}
+
 impl Opening {
     /// No part is longer than in a well-formed opening.
-    fn bounded(&self, setup: &Setup) -> bool {
+    pub(crate) fn bounded(&self, setup: &Setup) -> bool {
         let depth = setup.domain.size.trailing_zeros() as usize;
         self.shares.len() <= setup.coords()
             && self.salts.len() <= setup.slots.len()
@@ -252,8 +345,9 @@ impl Body {
             Body::Deal(d) => d.slot_roots.len() <= slots && d.g.len() <= width,
             Body::Complain { missing, bad } => missing.len() <= dealers && openings(bad, dealers),
             Body::Answer { openings: os } => openings(os, setup.n),
-            Body::Fingerprint { t, wt, h, v, w } => {
-                t.len() <= slots
+            Body::Fingerprint { t, wt, h, v, w, open } => {
+                open.leaves.len() <= crate::params::MAX_MASKS
+                    && t.len() <= slots
                     && wt.len() <= width
                     && h.len() <= slots
                     && h.iter().all(|p| p.len() <= width)
@@ -263,8 +357,9 @@ impl Body {
             }
             Body::FpComplain { bad } => openings(bad, dealers),
             Body::Reveal { openings: os } => openings(os, dealers),
-            Body::Hint { pass, v, w } => {
-                (1..setup.masks).contains(&(*pass as usize))
+            Body::Hint { pass, v, w, open } => {
+                open.leaves.len() <= crate::params::MAX_MASKS
+                    && (1..setup.masks).contains(&(*pass as usize))
                     && v.len() <= slots
                     && v.iter().all(|v| v.len() <= ROWS)
                     && w.len() <= width
@@ -303,9 +398,19 @@ impl Body {
                 o.encode(out);
             }
         };
+        let opening = |open: &TieOpening, out: &mut Vec<u8>| {
+            out.extend(open.salt);
+            len(open.leaves.len(), out);
+            out.extend(open.leaves.as_flattened());
+        };
         out.push(self.phase() as u8);
         match self {
-            Body::Commit { root } | Body::ShareCommit { root } => out.extend(root),
+            Body::Commit { root } => out.extend(root),
+            Body::ShareCommit { root, tie } => {
+                out.extend(root);
+                out.push(tie.is_some() as u8);
+                out.extend(tie.unwrap_or_default());
+            }
             Body::Deal(d) => {
                 len(d.slot_roots.len(), out);
                 d.slot_roots.iter().for_each(|r| out.extend(r));
@@ -322,7 +427,8 @@ impl Body {
             Body::HintComplain { bad: os, .. } | Body::HintReveal { openings: os, .. } => {
                 openings(os, out)
             }
-            Body::Hint { v, w, .. } => {
+            Body::Hint { v, w, open, .. } => {
+                opening(open, out);
                 len(w.len(), out);
                 pack_bits(w.iter().flat_map(|f| f.iter().copied()), 32, out);
                 len(v.len(), out);
@@ -331,7 +437,8 @@ impl Body {
                     v.iter().for_each(|x| out.extend(x.to_le_bytes()));
                 }
             }
-            Body::Fingerprint { t, wt, h, v, w } => {
+            Body::Fingerprint { t, wt, h, v, w, open } => {
+                opening(open, out);
                 len(t.len(), out);
                 for t in t {
                     pack_bits(flat(t), 32, out);
@@ -355,8 +462,10 @@ impl Body {
     pub fn wire_len(&self) -> usize {
         let fp_len = |n: usize| packed_len(n * FP, Q_BITS);
         let os = |os: &[Opening]| 4 + os.iter().map(Opening::wire_len).sum::<usize>();
+        let opening = |open: &TieOpening| 32 + 1 + 32 * open.leaves.len();
         1 + match self {
-            Body::Commit { .. } | Body::ShareCommit { .. } => 32,
+            Body::Commit { .. } => 32,
+            Body::ShareCommit { tie, .. } => 32 + 1 + 32 * tie.is_some() as usize,
             Body::Deal(d) => {
                 32 * d.slot_roots.len() + fp_len(d.g.len())
             }
@@ -364,11 +473,14 @@ impl Body {
             Body::Answer { openings } | Body::Reveal { openings } => os(openings),
             Body::FpComplain { bad } => os(bad),
             Body::HintComplain { bad: o, .. } | Body::HintReveal { openings: o, .. } => os(o),
-            Body::Hint { v, w, .. } => {
-                v.iter().map(|v| packed_len(v.len(), 12)).sum::<usize>() + fp_len(w.len())
+            Body::Hint { v, w, open, .. } => {
+                opening(open)
+                    + v.iter().map(|v| packed_len(v.len(), 12)).sum::<usize>()
+                    + fp_len(w.len())
             }
-            Body::Fingerprint { t, wt, h, v, w } => {
-                t.len() * packed_len(KN, Q_BITS)
+            Body::Fingerprint { t, wt, h, v, w, open } => {
+                opening(open)
+                    + t.len() * packed_len(KN, Q_BITS)
                     + fp_len(wt.len())
                     + h.iter().map(|p| fp_len(p.len())).sum::<usize>()
                     + v.iter().map(|v| packed_len(v.len(), 12)).sum::<usize>()
@@ -730,13 +842,18 @@ pub fn deal_weights(setup: &Setup, challenge: &Hash) -> Vec<u32> {
     wg
 }
 
-/// The functional that ties a dealer's t to its shares: `ct`, FP rows of
-/// slots * KN weights on t, and the same functional on the shared
-/// coordinates, <ct, A s + e> as weights on (s, e) (FP rows of `coords`).
-pub fn t_weights(setup: &Setup, challenge: &Hash) -> (Vec<u32>, Vec<u32>) {
+/// The coefficients of the functional that ties every dealer's t to its
+/// shares: FP rows of slots * KN weights on t. One for all dealers, from
+/// the seed of phase 5: each dealer's t was fixed by its commitment before.
+pub fn t_coeffs(setup: &Setup, seed2: &Hash) -> Vec<u32> {
+    Xof::new(&[b"pqtr/tske/v1/ct", seed2]).fq_vec(FP * setup.slots.len() * KN)
+}
+
+/// The functional `ct` on the shared coordinates: <ct, A s + e> as weights
+/// on (s, e), FP rows of `coords`.
+pub fn t_weights(setup: &Setup, ct: &[u32]) -> Vec<u32> {
     let slots = setup.slots.len();
     let coords = setup.coords();
-    let ct = Xof::new(&[b"pqtr/tske/v1/ct", challenge]).fq_vec(FP * slots * KN);
     let mut ww = vec![0u32; FP * coords];
     for b in 0..slots {
         let a_hat = &setup.matrices[b];
@@ -757,7 +874,7 @@ pub fn t_weights(setup: &Setup, challenge: &Hash) -> (Vec<u32>, Vec<u32>) {
             }
         }
     }
-    (ww, ct)
+    ww
 }
 
 /// The value the functional `ct` takes on t.
@@ -766,43 +883,45 @@ pub fn t_functional(ct: &[u32], t: &[PolyVec]) -> Fp {
     fp_dot(ct, &flat_t)
 }
 
-/// The challenge of one dealer's two ties, of t and of v to its shares. It
-/// depends on every post through phase 5 (through `seed2`) and on the
-/// dealer's own posted t and v.
-pub fn proj_challenge(
-    setup: &Setup,
-    seed2: &Hash,
-    dealer: Seat,
-    t: &[PolyVec],
-    v: &[Vec<i32>],
-) -> Hash {
-    let mut enc = vec![];
-    for t in t {
-        pack_bits(flat(t), 32, &mut enc);
-    }
-    for v in v {
-        v.iter().for_each(|x| enc.extend(x.to_le_bytes()));
-    }
-    keccak(&[
-        b"pqtr/tske/v1/proj-challenge",
-        &setup.id,
-        seed2,
-        &dealer.to_le_bytes(),
-        &enc,
-    ])
+/// The coefficients of the functional on the projection entries of every
+/// slot in `pass` (FP rows of slots * ROWS weights). One for all dealers,
+/// from the seed of phase 5: every pass's projection was fixed by the
+/// dealer's commitment before.
+pub fn proj_coeffs(setup: &Setup, seed2: &Hash, pass: usize) -> Vec<u32> {
+    Xof::new(&[b"pqtr/tske/v1/cv", seed2, &(pass as u32).to_le_bytes()])
+        .fq_vec(FP * setup.slots.len() * ROWS)
 }
 
-/// FP functionals over the projection entries of every slot (FP rows of
-/// slots * ROWS weights), and the value they take on v.
-pub fn proj_functional(setup: &Setup, challenge: &Hash, v: &[Vec<i32>]) -> (Vec<u32>, Fp) {
-    let cv = Xof::new(&[b"pqtr/tske/v1/cv", challenge]).fq_vec(FP * setup.slots.len() * ROWS);
+/// The value the functional `cv` takes on v.
+pub fn proj_value(cv: &[u32], v: &[Vec<i32>]) -> Fp {
     let flat: Vec<u32> = v.iter().flatten().map(|&x| from_i64(x as i64)).collect();
-    let p0 = fp_dot(&cv, &flat);
-    (cv, p0)
+    fp_dot(cv, &flat)
+}
+
+/// The functional <cv, R (s, e) + y> on the shared coordinates, for the
+/// matrices and the mask of `pass`: cv on the mask, cv^T R on (s, e). A
+/// receiver's check of a dealer's projection is one inner product with
+/// these weights; the matrix is applied here, once.
+pub fn projection_weights(setup: &Setup, projs: &[Projection], cv: &[u32], pass: usize) -> Vec<u32> {
+    let (slots, coords) = (setup.slots.len(), setup.coords());
+    let mut weights = vec![0u32; FP * coords];
+    for (b, proj) in projs.iter().enumerate().take(slots) {
+        let base = b * setup.slot_coords();
+        let cvb: Vec<u32> = (0..FP)
+            .flat_map(|a| cv[a * slots * ROWS + b * ROWS..][..ROWS].iter().copied())
+            .collect();
+        for a in 0..FP {
+            weights[a * coords + base + setup.off_y(pass)..][..ROWS]
+                .copy_from_slice(&cvb[a * ROWS..(a + 1) * ROWS]);
+        }
+        proj.add_transpose(&cvb, &mut weights, |a, col| a * coords + base + col);
+    }
+    weights
 }
 
 /// Per slot, R (s, e) + y of one receiver's shares, with the matrices and
 /// the mask of `pass`: its share of the dealer's projection in that pass.
+/// Used where a projection is rebuilt from openings.
 pub fn opening_projection(setup: &Setup, projs: &[Projection], o: &Opening, pass: usize) -> Vec<u32> {
     let mut out = Vec::with_capacity(projs.len() * ROWS);
     for (b, proj) in projs.iter().enumerate() {
@@ -812,23 +931,6 @@ pub fn opening_projection(setup: &Setup, projs: &[Projection], o: &Opening, pass
         out.extend((0..ROWS).map(|r| add(rx[r], o.shares[y + r])));
     }
     out
-}
-
-/// The challenge of a dealer's hint in a later pass: drawn from the hint
-/// itself, the pass and the seed of phase 5.
-pub fn hint_challenge(setup: &Setup, seed2: &Hash, dealer: Seat, pass: usize, v: &[Vec<i32>]) -> Hash {
-    let mut enc = vec![];
-    for v in v {
-        v.iter().for_each(|x| enc.extend(x.to_le_bytes()));
-    }
-    keccak(&[
-        b"pqtr/tske/v1/hint-challenge",
-        &setup.id,
-        seed2,
-        &dealer.to_le_bytes(),
-        &(pass as u32).to_le_bytes(),
-        &enc,
-    ])
 }
 
 impl Deal {
@@ -909,31 +1011,17 @@ pub struct FpPublic {
     pub h: Vec<Vec<Fp>>,
     pub v: Vec<Vec<i32>>,
     pub w: Vec<Fp>,
-    /// The functional of the tie of t, as weights on the shares.
-    pub ww: Vec<u32>,
-    /// The functional of the projection fingerprint.
-    pub cv: Vec<u32>,
 }
 
 impl FpPublic {
     /// The receiver's shares lie on the release fingerprint of every slot,
     /// on the tie of t and on the projection fingerprint.
-    pub fn agrees(
-        &self,
-        setup: &Setup,
-        rho2: &[Vec<u32>],
-        projs: &[Projection],
-        o: &Opening,
-    ) -> bool {
+    pub fn agrees(&self, setup: &Setup, public: &Public, o: &Opening) -> bool {
         let x = point(setup, o.to);
-        (0..setup.slots.len())
-            .all(|b| fp_poly_eval(&self.h[b], x) == opening_fingerprint(setup, &rho2[b], o, b))
-            && fp_poly_eval(&self.wt, x) == fp_dot(&self.ww, &o.shares)
-            && fp_poly_eval(&self.w, x)
-                == fp_dot(
-                    &self.cv,
-                    &Zeroizing::new(opening_projection(setup, projs, o, 0)),
-                )
+        (0..setup.slots.len()).all(|b| {
+            fp_poly_eval(&self.h[b], x) == opening_fingerprint(setup, &public.rho2[b], o, b)
+        }) && fp_poly_eval(&self.wt, x) == fp_dot(&public.ww, &o.shares)
+            && fp_poly_eval(&self.w, x) == fp_dot(&public.pw, &o.shares)
     }
 }
 
@@ -974,6 +1062,9 @@ pub enum Fault {
         dealer: Seat,
     },
     MalformedFingerprint,
+    /// The post does not open the dealer's phase-5 commitment: its t or its
+    /// projection is not the one the dealer fixed before the challenges.
+    TieCommitment,
     /// The constant of the tie of t is not the one the posted t requires.
     KeyConstant,
     /// The projection fingerprint's constant is not the one the posted
@@ -1015,7 +1106,6 @@ pub enum Step {
 pub struct HintPublic {
     pub v: Vec<Vec<i32>>,
     pub w: Vec<Fp>,
-    pub cv: Vec<u32>,
 }
 
 /// Everything a validator derives from the board. A pure function of
@@ -1056,6 +1146,16 @@ pub struct Public {
     pub seed2: Hash,
     /// Per slot, FP rows of KN weights.
     pub rho2: Vec<Vec<u32>>,
+    /// The functionals of the two ties, the same for every dealer: `ct` on
+    /// t and `ww`, the same functional as weights on the shares; `cv` on
+    /// the projection of the pass in progress and `pw`, that functional of
+    /// R (s, e) + y as weights on the shares.
+    pub ct: Vec<u32>,
+    pub ww: Vec<u32>,
+    pub cv: Vec<u32>,
+    pub pw: Vec<u32>,
+    /// Per qualified dealer, its phase-5 commitment to its t and projections.
+    pub ties: BTreeMap<Seat, Hash>,
     pub share_roots: BTreeMap<Seat, Hash>,
     /// Qualified dealers whose phase-6 post passed the public checks and was
     /// not refuted.
@@ -1207,8 +1307,11 @@ impl Public {
 
     pub fn after_share_commit(&mut self, setup: &Setup, board: &Board) {
         for post in board.phase(Phase::ShareCommit) {
-            if let Body::ShareCommit { root } = &post.body {
+            if let Body::ShareCommit { root, tie } = &post.body {
                 self.share_roots.insert(post.from, *root);
+                if let (Some(tie), true) = (tie, self.qualified.contains(&post.from)) {
+                    self.ties.insert(post.from, *tie);
+                }
             }
         }
         self.seed2 = keccak(&[
@@ -1224,13 +1327,31 @@ impl Public {
                     .fq_vec(FP * KN)
             })
             .collect();
+        // Every dealer's t and projections are fixed by its commitment in a
+        // post this seed covers: one draw serves them all.
+        self.tie_challenges(setup);
+    }
+
+    /// The functionals of the two ties, from the seed of phase 5.
+    pub(crate) fn tie_challenges(&mut self, setup: &Setup) {
+        self.ct = t_coeffs(setup, &self.seed2);
+        self.ww = t_weights(setup, &self.ct);
+        self.pass_challenge(setup);
+    }
+
+    /// The projection functional of the pass in progress, and the weights
+    /// it puts on a receiver's shares under that pass's matrices.
+    fn pass_challenge(&mut self, setup: &Setup) {
+        self.cv = proj_coeffs(setup, &self.seed2, self.pass);
+        self.pw = projection_weights(setup, &self.projs, &self.cv, self.pass);
     }
 
     /// Phase 6 is closed: which qualified dealers' posts pass the public
     /// checks, and which are rebuilt from openings.
     pub fn after_fingerprint(&mut self, setup: &Setup, board: &Board) {
         for i in self.qualified.clone() {
-            let Some(Body::Fingerprint { t, wt, h, v, w }) = board.get(Phase::Fingerprint, i)
+            let Some(Body::Fingerprint { t, wt, h, v, w, open }) =
+                board.get(Phase::Fingerprint, i)
             else {
                 self.rebuild.insert(i);
                 continue;
@@ -1240,15 +1361,17 @@ impl Public {
                 self.rebuild.insert(i);
                 continue;
             }
-            let challenge = proj_challenge(setup, &self.seed2, i, t, v);
-            let (ww, ct) = t_weights(setup, &challenge);
-            if wt[0] != t_functional(&ct, t) {
+            if !open.opens(setup, i, 0, self.ties.get(&i), t, v) {
+                self.fault(i, Fault::TieCommitment);
+                self.rebuild.insert(i);
+                continue;
+            }
+            if wt[0] != t_functional(&self.ct, t) {
                 self.fault(i, Fault::KeyConstant);
                 self.rebuild.insert(i);
                 continue;
             }
-            let (cv, p0) = proj_functional(setup, &challenge, v);
-            if w[0] != p0 {
+            if w[0] != proj_value(&self.cv, v) {
                 self.fault(i, Fault::ProjectionConstant);
                 self.rebuild.insert(i);
                 continue;
@@ -1261,8 +1384,6 @@ impl Public {
                     h: h.clone(),
                     v: v.clone(),
                     w: w.clone(),
-                    ww,
-                    cv,
                 },
             );
         }
@@ -1285,7 +1406,7 @@ impl Public {
             && o.to == to
             && opening_committed(setup, &dp.deal, o)
             && dp.degree_ok(setup, o)
-            && !fp.agrees(setup, &self.rho2, &self.projs, o)
+            && !fp.agrees(setup, self, o)
     }
 
     pub fn after_fp_complain(&mut self, setup: &Setup, board: &Board) {
@@ -1465,6 +1586,7 @@ impl Public {
             self.projs = (0..slots)
                 .map(|b| Projection::derive(setup, &self.seed_signs, b, self.pass))
                 .collect();
+            self.pass_challenge(setup);
             self.v.clear();
             self.hints.clear();
             self.rebuild.clear();
@@ -1544,7 +1666,7 @@ impl Public {
     pub fn after_hint(&mut self, setup: &Setup, board: &Board) {
         let phase = Phase::later(self.pass)[0];
         for i in self.active.clone() {
-            let Some(Body::Hint { v, w, .. }) = board.get(phase, i) else {
+            let Some(Body::Hint { v, w, open, .. }) = board.get(phase, i) else {
                 self.rebuild.insert(i);
                 continue;
             };
@@ -1557,22 +1679,24 @@ impl Public {
                 self.rebuild.insert(i);
                 continue;
             }
-            let challenge = hint_challenge(setup, &self.seed2, i, self.pass, v);
-            let (cv, p0) = proj_functional(setup, &challenge, v);
-            if w[0] != p0 {
+            if !open.opens(setup, i, self.pass, self.ties.get(&i), &[], v) {
+                self.fault(i, Fault::TieCommitment);
+                self.rebuild.insert(i);
+                continue;
+            }
+            if w[0] != proj_value(&self.cv, v) {
                 self.fault(i, Fault::ProjectionConstant);
                 self.rebuild.insert(i);
                 continue;
             }
             let (v, w) = (v.clone(), w.clone());
-            self.hints.insert(i, HintPublic { v, w, cv });
+            self.hints.insert(i, HintPublic { v, w });
         }
     }
 
     /// The receiver's shares lie on the dealer's hint of this pass.
     pub fn hint_agrees(&self, setup: &Setup, hint: &HintPublic, o: &Opening) -> bool {
-        let share = Zeroizing::new(opening_projection(setup, &self.projs, o, self.pass));
-        fp_poly_eval(&hint.w, point(setup, o.to)) == fp_dot(&hint.cv, &share)
+        fp_poly_eval(&hint.w, point(setup, o.to)) == fp_dot(&self.pw, &o.shares)
     }
 
     pub fn after_hint_complain(&mut self, setup: &Setup, board: &Board) {
