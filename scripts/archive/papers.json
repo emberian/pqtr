@@ -119,7 +119,9 @@
    "Section 6 \\(evaluation\\)",
    "Packed protocol",
    "Pending \\(superseded\\)",
-   "True, in the old draft, and not in"
+   "True, in the old draft, and not in",
+   "mpc-proof4: dispute theorem names",
+   "Section 4 \\(machine-checked security\\)"
   ],
   "exclude": {
    "ethresear-.*\\.txt$": "third-party text",
@@ -129,6 +131,7 @@
   "sessions": [
    "Release_E2E",
    "Consensus_Models",
+   "Consensus_Models_E2E",
    "Consensus_Release_A",
    "Conformance_Coupling",
    "Conformance_E2E",
@@ -138,10 +141,28 @@
   "crates": [
    "crates/pqtr-tske",
    "crates/pqtr-mpc",
-   "crates/pqtr-conformance"
+   "crates/pqtr-conformance",
+   "crates/pqtr-bft"
   ],
-  "files": {},
+  "files": {
+   "pqtr:docs/consensus-release-checks/numbers.py": "prints the exact numbers of the text",
+   "pqtr:docs/consensus-release-checks/numbers.out": "its output"
+  },
   "reproduce": [
+   {
+    "id": "numbers",
+    "shows": "the share size, the distance of z from uniform, the bound on n and the lengths of the two event lists",
+    "cwd": "code/docs/consensus-release-checks",
+    "cmd": "python3 -I numbers.py ../../../isabelle",
+    "saved": "numbers.out"
+   },
+   {
+    "id": "rules",
+    "shows": "the table of the four release rules, every row, at f = 1, 2, 5, 33 and 666",
+    "cwd": "evidence/lanes/L19-timing-bribery/scripts",
+    "cmd": "python3 -I release_rules_table.py",
+    "saved": "release_rules_table.out"
+   },
    {
     "id": "six-rounds",
     "shows": "Figure 1 and the table of the four rules: the six rounds, replayed at f = 1, 2, 5, 33 and 666",
@@ -175,6 +196,12 @@
     "shows": "the six rounds in the Rust harness, with and without the round in the key",
     "cwd": "code",
     "cmd": "cargo test --release -p pqtr-tske --lib six_rounds"
+   },
+   {
+    "id": "harness-2",
+    "shows": "the six rounds in the second harness, n = 4 and 7, and under CometBFT's lock rule, n = 7",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-bft --test schedules six_rounds"
    },
    {
     "id": "conformance",

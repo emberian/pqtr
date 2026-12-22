@@ -2,8 +2,9 @@
 
 This appendix states every machine-checked result in full, the ones that Section~\ref{sec:proved} only
 summarizes included. A name in typewriter is the name of a theorem. The theory that contains it is named at the
-head of its subsection, and the theories belong to four sessions of one Isabelle development:
-\isa{Threshold\_MLKEM\_Release}, \isa{Consensus\_Coupling}, \isa{Consensus\_Models} and \isa{Release\_E2E}.
+head of its subsection, and the theories belong to five sessions of one Isabelle development:
+\isa{Threshold\_MLKEM\_Release}, \isa{Consensus\_Coupling}, \isa{Consensus\_Models}, \isa{Release\_E2E} and
+\isa{Consensus\_Models\_E2E}.
 Table~\ref{tab:status}, at the end, gives the status of each statement and the test that compares its definitions
 with the code.
 
@@ -298,12 +299,12 @@ choices of the predicate, at $n = 3f+1$.
   \isa{release\_on\_locked\_vote\_mlkem}.
 \end{itemize}
 These three theorems hold for any system that satisfies the rule's locale and any KEM whose $dk$ is a vector
-over $\GF(3329)$, with the advantage of that same KEM on the right. Result~\ref{res:e2eb} is the third.
+over $\GF(3329)$, with the advantage of that same KEM on the right.
 
 \subsection{The decision rule, end to end}\label{app:e2ea}
 
-Theories \isa{Shared\_Z}, \isa{Coupled\_Shared\_Z}, \isa{Composed\_Keygen} and \isa{Composed\_Shared\_Z},
-with \isa{MLKEM\_Keygen} and \isa{KEM\_Steps}.
+Theories \isa{Shared\_Z}, \isa{Coupled\_Shared\_Z}, \isa{Composed\_Keygen}, \isa{Composed\_Shared\_Z},
+\isa{Composed\_Seeded\_Z} and \isa{Composed\_Dealt}, with \isa{MLKEM\_Keygen} and \isa{KEM\_Steps}.
 
 \begin{athm}[the value $z$; \isa{z\_of\_uniform}, \isa{z\_eps\_34}]\label{thm:zfull}
 Let $t$ be uniform in $\GF(3329)^k$, $N = 3329^k$, $b = N \bmod 2^{256}$ and
@@ -354,7 +355,11 @@ expansion and $(\rho, \text{fair bits})$. The bound holds for every seed distrib
 
 \begin{athm}[generated keys; \isa{core\_tendermint\_is\_ideal}, \isa{core\_r\_indep},
 \isa{core\_tendermint\_int\_z\_while\_undecided},
-\isa{core\_tendermint\_int\_z\_once\_decided\_otherwise}]\label{thm:composedfull}
+\isa{core\_tendermint\_int\_z\_once\_decided\_otherwise};
+\isa{core\_tendermint\_int\_z\_seeded\_while\_undecided},
+\isa{core\_tendermint\_int\_z\_seeded\_once\_decided\_otherwise};
+\isa{dealt\_tendermint\_int\_z\_while\_undecided},
+\isa{dealt\_tendermint\_int\_z\_once\_decided\_otherwise}]\label{thm:composedfull}
 Let $f \le d < 3f+1 \le 3328$. In a first phase the validators generate one key for each of $M$ blocks by the
 modelled session of the companion protocol, against a strategy that, as a function of what it has seen,
 corrupts validators one at a time, receives the state of each corrupted validator as it is before the opening,
@@ -371,7 +376,11 @@ key generation, run by an explicit simulator.
   M\,\bigl(\Adv^{\cca}_{\mathrm{KG}^{\circ}}(\mathcal{B}') + 2\zeta_k\bigr),
 \]
 where $\mathcal{B}'$ is explicit and $\mathrm{KG}^{\circ}$ computes $(ek, \shat)$ by the session's key map
-from a public seed and fair bits and draws $z$ uniformly below $2^{256}$.
+from a public seed and fair bits and draws $z$ uniformly below $2^{256}$. It is also at most the bound of
+Theorem~\ref{thm:idealfull} for the session's key map, with $\mathcal{B}'$ in place of $\mathcal{B}$.
+(iv)~The first bound of~(iii) also holds, for another explicit $\mathcal{B}'$, when the validators deal the randomness of each attempt: each deals one
+sharing per chunk, the candidates for the bits and the sharing of $t$ are rows extracted from the dealt sharings, and the state of a
+corrupted validator includes its own sharings and the share it received from every dealer.
 \end{athm}
 
 \noindent Part~(i) holds for any session and any transition system that meet the assumptions of the two
@@ -384,9 +393,6 @@ read back. The restrictions of Theorem~\ref{thm:composedfull} are these.
   in the session up to linearity. The checked instances use a toy KEM with $t$ of 34 elements, which shows that
   the assumptions can be met without forcing any advantage to zero. Nothing links the right-hand sides to
   FIPS~203.
-\item \emph{Seed expansion.} The step of \isa{uz\_seeded} is proved for any key generation that is a function
-  of its randomness and is not instantiated in Theorem~\ref{thm:composedfull}, whose right-hand side has fair
-  bits.
 \item \emph{A passive first phase.} The adversary corrupts, observes and aborts during key generation, and
   sends no wrong message.
 \item \emph{Two phases in order.} Every session opens its output before the first consensus event. Keys generated while
@@ -395,77 +401,48 @@ read back. The restrictions of Theorem~\ref{thm:composedfull} are these.
   possible only for $d > f$, the game ends with no output. At $d = f$, the degree the protocol produces, this
   cannot happen (\isa{tm\_start\_total}).
 \item \emph{The session is a model.} A corrupted validator's state is what the model of the companion
-  paper~\cite{arlynx2026keygen} puts in it, each opening is one step after erasure, every squared value is
-  uniform and nonzero, and the sharing of $t$ is one uniform sharing.
+  paper~\cite{arlynx2026keygen} puts in it, and each opening is one step after erasure. In parts~(i) to~(iii) every squared value is
+  uniform and nonzero and the sharing of $t$ is one uniform sharing. In part~(iv) both follow from the dealing, and
+  the blinds and masks of the session's checks are still drawn as uniform sharings.
 \item \emph{Scope.} The decision rule, one height, the abstract model at $n = 3f+1$ and unit powers, a slot
   being a block, a fixed list of blocks and one challenge. No running time is stated for $\mathcal{B}$
   or $\mathcal{B}'$.
 \end{itemize}
 
-\subsection{The vote rule, end to end, and the statements that use a random oracle}\label{app:e2eb}
+\subsection{Both rules in the three models}\label{app:e2eb}
 
-Theories \isa{Coupled\_Release}, \isa{Coupled\_ROM} and \isa{Consensus\_Models\_ROM}, with
-\isa{ROM\_Release}, \isa{Random\_Function} and \isa{KEM\_Steps}.
+Theory \isa{Int\_Z\_Models}, over \isa{Coupled\_Shared\_Z} and the theories of the three models.
 
-\para{Without an oracle.} What is proved of the vote rule without an oracle is the last item of
-Section~\ref{app:game}. For any KEM whose secret is a vector over $\GF(3329)$ shared by an ideal functionality
-at degree exactly $2f$, and any transition system that satisfies the assumptions of
-Theorem~\ref{thm:ruleb}, the advantage for a challenge on a key index, issued after a conflicting decision, is
-at most $M$ times the IND-CCA advantage of that same KEM (\isa{sealed\_once\_decided\_otherwise} of
-\isa{release\_on\_locked\_vote\_mlkem}). The abstract, the CometBFT and the line-by-line model satisfy those
-assumptions at $n = 3f+1$ and unit powers. With the secret $(\shat, t)$ the KEM on the right computes $z$
-by~\eqref{eq:z}. The steps of Section~\ref{app:e2ea} to a uniform $z$ and to seeded keys are not instantiated
-for this rule. The same holds for the decision rule in the CometBFT and the line-by-line model: the
-exposure bound and the bound against the same KEM are proved, and the two steps are not instantiated.
-
-\para{With an oracle.} A second chain of statements reaches a uniform $z$ and seeded keys for both rules and
-all three models. It is for an earlier key format, in which only $\shat$ is shared and $z = H(ek, \shat)$ for
-a function $H$ that is modelled as a random oracle and that the adversary may query. The implementation no
-longer has this format. The statements have an oracle for that reason and for no other: they were proved for
-the hashed $z$, and of the chain without an oracle only the decision rule on the abstract model has been
-instantiated (Theorems~\ref{thm:idealfull} and~\ref{thm:composedfull}).
-
-For a fixed $H$ the theorems of Section~\ref{app:game} hold with the KEM's own advantage on the right, and
-averaging over a random function gives the oracle statement. In the single-key game, replacing the hashed
-$z$ by a uniform one costs, for each challenge bit $b$, the probability $\kappa_b$ that the table of oracle
-queries at the end of the game contains the challenge key's $(ek, \shat)$, and the probability $\nu_b$ that
-the game does not end (\isa{derived\_z\_cca}). For one slot the bound is
-\[
-  \beta(\mathcal{B}) = \Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \delta_1 + \delta_0
-    + \kappa_1 + \kappa_0 + \nu_1 + \nu_0 ,
-\]
-with $\mathrm{KG}$ and $\delta_b$ as in Theorem~\ref{thm:idealfull}.
-
-\begin{athm}[hashed $z$, random oracle]\label{thm:romfull}
-Let the keys come from the ideal key generation without $t$, with every opened square given to the adversary
-and $z = H(ek, \shat)$ for a random oracle $H$, at $n = 3f+1$ and unit powers. In each of the following cases
-the advantage is at most $M\,\beta(\mathcal{B})$ for an explicit $\mathcal{B}$.
+\begin{athm}[both rules, ideal key generation]\label{thm:modelsfull}
+Let $3f+1 \le 3328$, let the keys come from the ideal key generation of Section~\ref{app:e2ea}, and let the adversary
+receive every opened square and then play the protocol game, in which decapsulation uses $z(t)$. In each of the following
+cases its advantage is at most
+$M\,(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \delta_1 + \delta_0 + 2\zeta_k)$ for an explicit $\mathcal{B}$, with the
+notation of Theorem~\ref{thm:idealfull}.
 \begin{itemize}
-\item \emph{Vote rule, abstract model.} A key for each of $M$ key indices $(r, v)$ of a fixed list, $\shat$
-  shared at degree exactly $2f$, a share that the adversary obtains once its validator is corrupt or has
-  precommitted $v$ in round $r$, and a challenge on an index $(r, v)$ such that some validator has decided a block other than
-  $v$ (\isa{tendermint\_locked\_vote\_sealed\_once\_decided\_otherwise}).
-\item \emph{Decision rule, abstract model}, $f \le d$, for a challenge under either condition
-  (\isa{tendermint\_sealed\_while\_undecided}, \isa{tendermint\_sealed\_once\_decided\_otherwise}).
-\item \emph{Both rules, CometBFT model} (\isa{cometbft\_sealed\_while\_undecided},
-  \isa{cometbft\_sealed\_once\_decided\_otherwise},
-  \isa{cometbft\_locked\_vote\_sealed\_once\_decided\_otherwise}).
-\item \emph{Both rules, line-by-line model} (the same three names with \isa{alg1} in place of
-  \isa{cometbft}).
+\item \emph{Vote rule.} A key for each of $M$ key indices $(r, v)$ of a fixed list, $(\shat, t)$ shared at degree
+  exactly $2f$, a share that the adversary obtains once its validator is corrupt or has precommitted $v$ in round $r$, a
+  challenge on an index $(r, v)$ such that some validator has decided a block other than $v$, and the unchecked game. The
+  abstract model (\isa{tendermint\_locked\_vote\_sealed\_once\_decided\_otherwise\_int\_z}), the CometBFT model
+  (\isa{cometbft\_locked\_vote\_sealed\_once\_decided\_otherwise\_int\_z}) and the line-by-line model
+  (\isa{alg1\_locked\_vote\_sealed\_once\_decided\_otherwise\_int\_z}).
+\item \emph{Decision rule}, at a degree $d$ with $f \le d < 3f+1$, a key for each of $M$ blocks, and a challenge under either condition. The
+  CometBFT model (\isa{cometbft\_sealed\_while\_undecided\_int\_z},
+  \isa{cometbft\_sealed\_once\_decided\_otherwise\_int\_z}) and the line-by-line model
+  (\isa{alg1\_sealed\_while\_undecided\_int\_z}, \isa{alg1\_sealed\_once\_decided\_otherwise\_int\_z}). The abstract
+  model is Theorem~\ref{thm:idealfull}.
 \end{itemize}
-In the first two cases, if the adversary terminates with probability one under every well-typed answer,
-encapsulation terminates on generated keys and the draw of a random key terminates, the bound holds with
-$\nu_1 = \nu_0 = 0$ (\isa{tendermint\_locked\_vote\_sealed\_lossless}, \isa{tendermint\_sealed\_lossless}).
+The CometBFT and the line-by-line model are taken at $n = 3f+1$ and unit powers, the latter for every proposer function
+and validity predicate.
 \end{athm}
 
-\noindent Under the vote rule the adversary may obtain every share that was attached to a precommit, those
-sent before any decision included, and after the challenge no enabled step is refused. There is no form with
-the challenge before a conflicting decision, and none is true. The list of key indices that have keys is fixed
-before
-the game, and rounds beyond it have no keys. Three caveats belong to $\beta$ and not to the bounds of
-Section~\ref{app:e2ea}. Nothing bounds $\kappa_b$. The oracle is classical. And it is an independent random
-function on pairs $(ek, \shat)$, separate from the hashing inside the KEM, which is a hypothesis of the model;
-the encapsulation keys must form a finite set.
+\noindent Each case is an instance of one theorem per rule that holds for any transition system satisfying the
+assumptions of Theorem~\ref{thm:rulea} or~\ref{thm:ruleb} (\isa{sealed\_while\_undecided\_int\_z},
+\isa{sealed\_once\_decided\_otherwise\_int\_z}, \isa{locked\_vote\_sealed\_once\_decided\_otherwise\_int\_z}). Under the vote rule the
+adversary may obtain every share that was attached to a precommit, those sent before any decision included, and no
+enabled step is refused. There is no form with the challenge before a conflicting decision, and none is true. The list of
+key indices is fixed before the game, and rounds beyond it have no keys. Keys from the modelled session are treated for
+the decision rule in the abstract model only (Theorem~\ref{thm:composedfull}).
 
 \subsection{The release function}\label{app:decoder}
 
@@ -510,9 +487,8 @@ Decision rule, ideal keys (Theorem~\ref{thm:idealfull}) & Result~\ref{res:e2e} &
 Decision rule, generated keys (Theorem~\ref{thm:composedfull}) & Result~\ref{res:e2e} & checked &
   the model of the session: none \\
 \addlinespace
-Vote rule, same KEM (Section~\ref{app:e2eb}) & Result~\ref{res:e2eb} & checked & none \\
-Hashed $z$, random oracle (Theorem~\ref{thm:romfull}) & none & checked; for a key format the code no longer
-  has & none \\
+Both rules in the three models, ideal keys (Theorem~\ref{thm:modelsfull}) & Results~\ref{res:e2e},
+  \ref{res:e2eb} & checked & the key distribution, as above; the vote rule: none \\
 \addlinespace
 Release function (Theorem~\ref{thm:decoderfull}) & Section~\ref{sec:limits} & checked; assumes the
   Berlekamp--Massey theorem for~(iii) and the parity-check property &
@@ -609,7 +585,7 @@ state, and the statement is not proved for keys from the modelled session.
 
 \subsection{Status}
 
-Table~\ref{tab:status} lists every statement. One difference between a model and the code is known. The
+Table~\ref{tab:status} lists every statement. One difference between a model and the code under test is known. The
 model decides on any set of precommits that contains a quorum. The code refuses a certificate that holds
 $2f+1$ valid votes and one more that does not belong, such as a vote of another round or a repeated
 validator. The code is the narrower side, so no safety statement is affected. In the other direction the

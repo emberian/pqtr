@@ -4,7 +4,7 @@ Working notes, not part of the paper. "Old draft" is `old/main-2026-12-22.tex` (
 when the rewrite was made; it still holds the full text of everything listed in section 3. The paper is `main.tex`
 with `appendix.tex`. "Theories" are the Isabelle
 theories of the consensus-release research directory (`isabelle/coupling`, `consensus_models`, `e2e`,
-`threshold_mlkem`). Lane reports are `report-isa-*.md` of the CryptHOL lane; `CONFORMANCE.md` is in `docs/` of
+`threshold_mlkem`). Lane reports are `report-isa-*.md` of the CryptHOL lane; `CONFORMANCE.md` is `docs/CONFORMANCE.md` of
 this repository.
 
 ## 1. How each statement of the new paper was checked
@@ -154,27 +154,11 @@ Each item is in `old/main-2026-12-22.tex` at the place given; nothing was delete
 - **Limits that are about using slot keys, not about release timing**: slashing and bribery; rollback above f
   corruptions; the vote rule needs degree 2f while the companion protocol produces degree f.
 
-## 4. Sentences that depend on work in flight
+## 4. Sentences that depended on work in flight
 
-- **Result 6, Appendix A.7 and the two "none" rows of Table 2 for the vote rule.** They say that the steps to a
-  uniform z and to seeded keys are not instantiated for the vote rule or for the other two models. That is
-  pending item 4 of the outline notes; when the instantiation lands these sentences and the oracle subsection
-  change.
-- **Theorem A.11, "the session is a model".** A theory `Composed_Dealt.thy` (theorems
-  `dealt_tendermint_int_z_while_undecided` and `..._once_decided_otherwise`: the same bound when the randomness of
-  an attempt is what the members deal) is on disk in the session `Release_E2E` since 22 December. No lane report
-  describes it and this pass did not read its parent `Dealt_Session`. The paper does not cite it. If it is built
-  and reported, the last restriction but one of Theorem A.11 changes.
-- **Section 6 "Models and code", Table 2 and the paragraph after it** state difference D1 (the code refuses a
-  certificate with 2f + 1 valid votes and one foreign vote) as `docs/CONFORMANCE.md` has it, from a run at an
-  earlier commit. A later commit of the shared consensus harness says that a certificate now passes over votes
-  that do not belong, and that harness is not yet bound to any model. Recheck before deposit (outline notes,
-  pending item 9).
-- **Section 3, the pointer to the per-round layer.** "What is proved of it" is, today, one layer secret in the
-  random-oracle model and a joint game whose hybrid is split and not bounded (the proof lane's report of 22
-  December). The sentence does not say how much is proved, so it survives either outcome; the companion paper's
-  text has to carry the statement.
-- **The companion titles in the bibliography** are today's. Two of the companions are being rewritten.
+Settled in Revision 6 of `OUTLINE-NOTES.md`: the vote rule and the other two models have the bound for the code's key, the
+session has dealers and seed expansion, and the certificate difference is stated for the code under test. Still open: the
+six rounds beyond f = 1 (pending item 1 there).
 
 ## 5. Register pass (22 December, after the abstracts)
 

@@ -60,11 +60,11 @@
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
 A BFT blockchain can hold a threshold decryption key for each future outcome and release it once that outcome is
-decided, so that a ciphertext can be decrypted only if its outcome is decided. We study when a validator may safely publish its key share. We show that the natural rule, attaching the
+decided. We study when a validator may safely publish its key share. We show that the natural rule, attaching the
 share to a Tendermint precommit under a key indexed by height and value, is insecure for every reconstruction threshold:
 in a six-round execution, an adversary controlling $f$ of $n = 3f+1$ validators and the message schedule obtains the
-shares of all honest validators for a value that is never decided, while no honest validator deviates from the
-protocol. We then identify two safe rules. A share may accompany a vote if the key is bound to the round and the block,
+shares of all honest validators for a value that is never decided, while they follow the protocol. We then identify two
+safe rules. A share may accompany a vote if the key is bound to the round and the block,
 the vote is the precommit of a locked validator, and the reconstruction threshold is exactly $2f+1$; otherwise a
 validator must release only after it has itself decided. Both rules are machine-checked in Isabelle/CryptHOL for models
 of Tendermint and of CometBFT's locking rule under adaptive corruption. For release after decision we reduce security
@@ -316,7 +316,7 @@ sharing are uniform and independent of the secret. The guess loses a factor $M$,
 nothing else (Result~\ref{res:release}).
 
 In the single-key game $t$ occurs only through $z$, and replacing $z$ by a uniform value costs $\zeta$ for
-each of the two challenge bits (Result~\ref{res:e2e}). For the vote rule the same two steps go through at
+each of the two challenge bits (Result~\ref{res:e2e}). For the vote rule the same steps go through at
 $d = 2f$, for a challenge after a conflicting decision only (Result~\ref{res:e2eb}).
 
 \section{Formal results}\label{sec:proved}
@@ -392,7 +392,7 @@ of $\mathcal{R}(\mathcal{A})$. Appendix~\ref{app:game} has the queries of both g
 \end{res}
 
 \begin{res}[the decision rule, end to end]\label{res:e2e}
-Let $n = 3f+1$ validators run the abstract model while the adversary plays the game of Section~\ref{sec:kem}
+Let $n = 3f+1$ validators run any of the three models while the adversary plays the game of Section~\ref{sec:kem}
 under the decision rule, with one key for each of $M$ blocks, $(\shat, t)$ shared at degree $d \ge f$, and $z$
 computed by~\eqref{eq:z}. For a challenge under either condition its advantage is at most
 \[
@@ -400,34 +400,30 @@ computed by~\eqref{eq:z}. For a challenge under either condition its advantage i
 \]
 for an explicit $\mathcal{B}$. Here $\mathrm{KG}$ computes $(ek, \shat)$ from an expanded short seed and draws
 $z$ uniformly, and $\delta$ is the sum of the advantages of two explicit distinguishers between the expansion
-and fair bits. With keys from a modelled session of the companion protocol the bound is
-$M\,(\Adv^{\cca}_{\mathrm{KG}^{\circ}}(\mathcal{B}') + 2\zeta)$, where $\mathrm{KG}^{\circ}$ uses a public
-seed and fair bits.
+and fair bits. For the abstract model the bound has the same form, with another $\mathcal{B}$, when the keys come from a
+modelled session of the companion protocol.
 \rpart{Assumes.} The first bound: the functionality of Result~\ref{res:release}, which also gives the
-adversary the squares that the companion protocol opens. The second: every validator follows the protocol
+adversary the squares that the companion protocol opens, and validators of equal power. The second: every validator follows the protocol
 during key generation, while the adversary corrupts adaptively, sees a corrupted validator's state and aborts
 attempts; all keys exist before consensus starts; the two phases together have at most $f$ corruptions.
 \rpart{Does not cover.} The KEM is abstract: encapsulation, decapsulation and the map from randomness to keys
 are arbitrary fixed functions, not linked to the standard or to its mechanized security
 proof~\cite{almeida2024formally}. Nothing bounds $\delta$. A slot is a block, so an outcome that several
-blocks realize is not modelled. Quantum adversaries. The other two models, for which only the premise,
-Result~\ref{res:a}, is proved. Appendix~\ref{app:e2ea} has both theorems and the restrictions of the second in
-full.
+blocks realize is not modelled. Quantum adversaries. Appendix~\ref{app:e2ea} has the theorems and the restrictions
+of the second in full.
 \end{res}
 
 \begin{res}[the vote rule, end to end]\label{res:e2eb}
-Let each of $M$ key indices $(r, v)$ have a key of a KEM whose secret is a vector over $\GF(3329)$, shared at
+Let each of $M$ key indices $(r, v)$ have a key as in Result~\ref{res:e2e}, with $(\shat, t)$ shared at
 degree exactly $2f$, and let the adversary obtain a validator's share of $(r, v)$ once the validator is
 corrupt or has precommitted $v$ in round $r$. For a challenge on $(r, v)$, issued after some validator has
-decided a block
-other than $v$, the advantage is at most $M \cdot \Adv^{\cca}(\mathcal{B})$ for an explicit $\mathcal{B}$
-against that same KEM.
-\rpart{Assumes.} The functionality of Result~\ref{res:release} and the hypotheses of Result~\ref{res:b}(ii),
-which the three models satisfy at $n = 3f+1$ and equal weights.
+decided a block other than $v$, the advantage is at most
+$M\,(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \delta + 2\zeta)$ for an explicit $\mathcal{B}$, in each of the three
+models.
+\rpart{Assumes.} The functionality of Result~\ref{res:e2e}, $n = 3f+1$ and validators of equal power.
 \rpart{Does not cover.} A challenge before a conflicting decision, for which no such bound can hold. Keys
-of sender-chosen slots. The step to a uniform $z$: with the secret $(\shat, t)$ the KEM on the right has $z$ computed
-by~\eqref{eq:z}. Bounds with a uniform $z$ on the right exist for this rule only with a random oracle and for an
-earlier key format (Appendix~\ref{app:e2eb}).
+of sender-chosen slots. Generated keys: the companion protocol shares at degree $f$, and this rule needs $2f$. The
+exclusions of Result~\ref{res:e2e} about the KEM, $\delta$ and quantum adversaries apply here too.
 \end{res}
 
 \para{Models and code.} Three conformance tests relate the models to a Rust implementation.
@@ -435,12 +431,15 @@ earlier key format (Appendix~\ref{app:e2eb}).
 \item The transition function of the abstract model, exported from Isabelle, runs alongside the nodes of a
   consensus harness at $n = 4$ and $n = 7$ under seeded schedules. Every action of a node is an event the
   model accepts, and round, step, lock and decision agree after every call. A node that refuses a step the
-  model allows is not detected, and the code rejects a certificate of $2f+1$ valid votes and one vote that
-  does not belong to it, where the model decides.
+  model allows is not detected. One such difference is known: the code under test rejects a certificate of $2f+1$
+  valid votes and one vote that does not belong to it, where the model decides.
 \item On the same executions every release of a share follows the model's decision of that validator.
 \item The field arithmetic, the evaluation of a sharing and the map~\eqref{eq:z} agree with the code's on the
   inputs tested.
 \end{itemize}
+A second consensus harness in the archive follows the algorithm rule by rule. It replays the six rounds at $n = 4$ and
+$n = 7$, and at $n = 7$ under CometBFT's lock rule, and its certificates count the votes that belong and pass over the rest. No test
+relates it to a model.
 The other two models, the games and the model of the key-generation session are not tested against any code.
 Table~\ref{tab:status} lists the tests statement by statement.
 
@@ -528,8 +527,8 @@ and no more. Appendix~\ref{app:decoder} states what the release function returns
 No model has a clock, so none can state that they do.
 
 \para{Reproducibility and disclosure.} The companion archive contains the Isabelle theories with their session
-file, the scripts for the Tendermint and AptosBFT executions with their saved outputs, the Rust consensus harness
-with the conformance tests that relate it to the models, and the internal review reports. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with derivations, proofs, software, audits, analysis
+file, the scripts for the Tendermint and AptosBFT executions and for the numbers in the text, with their saved outputs, the two Rust consensus
+harnesses with the conformance tests that relate one of them to the models, and the internal review reports. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with derivations, proofs, software, audits, analysis
 and drafting. This preprint has not undergone external peer review or a production security audit, and the
 software must not be used to protect anything of value.
 

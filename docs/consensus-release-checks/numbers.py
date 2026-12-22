@@ -2,8 +2,8 @@
 
     python3 -I numbers.py [THEORIES]      THEORIES: the isabelle/ directory, for the event counts
 
-Share size, the distance of z from uniform (Theorem A.8), and the lengths of the two event
-lists behind Theorem A.4. The constants are read from the sources, not repeated here.
+Share size, the distance of z from uniform (the theorem on the value z), and the lengths of the two event
+lists of the six-round execution. The constants are read from the sources, not repeated here.
 """
 import re, sys
 from fractions import Fraction

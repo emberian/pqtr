@@ -2,7 +2,7 @@
 
 Draft v0.1.0 of "When May a Validator Release Its Share?", written 21 December 2026, revised the same night after
 the second Isabelle audit ("Revision 2"), rebuilt on 22 December as paper 1 of two ("Revision 3"), and written
-again from a blank page the same day ("Revision 5", which is current wherever it disagrees with anything below it:
+again from a blank page the same day ("Revision 5", with "Revision 6" on top of it; they are current wherever it disagrees with anything below it:
 `main.tex`, `appendix.tex`, `refs.bib`, `main.pdf`; the earlier text is `old/main-2026-12-22.tex`).
 This file lists every claim in the draft with where its evidence is, then everything still pending. It is a working
 note for going through the draft, not part of the paper. `PLAN.md`, `COMPARE.md` and `NOTES.md` beside it belong to
@@ -43,80 +43,62 @@ carry an old subtitle. Sentences in the companions that describe this paper and 
 the precommit" (the layer is that paper's now); `papers/threshold-mlkem` `main.tex`, the clause that cites this
 paper for a "key-recovery event" (the term is in Appendix A.7 only, for a key format the code no longer has).
 
+## Revision 6 (22 December 2026: finished for deposit)
+
+**The end-to-end results now cover the code's key for both rules and all three models.** Read as statements in the
+committed theories:
+
+| Paper | Theorems |
+|---|---|
+| Result 5, first bound; Theorem "both rules, ideal key generation" | `tendermint_sealed_while_undecided_int_z`, `tendermint_sealed_once_decided_otherwise_int_z` (`Coupled_Shared_Z`); `cometbft_sealed_while_undecided_int_z`, `cometbft_sealed_once_decided_otherwise_int_z`, `alg1_sealed_while_undecided_int_z`, `alg1_sealed_once_decided_otherwise_int_z` (`Int_Z_Models`, session `Consensus_Models_E2E`) |
+| Result 5, keys from the modelled session, with seed expansion | `core_tendermint_int_z_seeded_while_undecided`, `core_tendermint_int_z_seeded_once_decided_otherwise`, `ciz_bound_seeded` (`Composed_Seeded_Z`) |
+| Theorem "generated keys", part (iv), the members deal | `dealt_tendermint_int_z_while_undecided`, `dealt_tendermint_int_z_once_decided_otherwise` (`Composed_Dealt`); `dealt_ext` (`Dealt_Session`) |
+| Result 6 | `tendermint_locked_vote_sealed_once_decided_otherwise_int_z`, `cometbft_locked_vote_sealed_once_decided_otherwise_int_z`, `alg1_locked_vote_sealed_once_decided_otherwise_int_z` (`Int_Z_Models`) |
+
+**Out of the paper:** the statements with a random oracle (`Coupled_ROM.thy`, `Consensus_Models_ROM.thy`). They are for a
+key format with z = H(ek, s-hat) that the code no longer has, and the table above replaces every one of them except the
+termination corollaries, which had no counterpart to need: the new bounds have no term for non-termination.
+
+**Numbers and the script that prints each.**
+
+| Number | Script, saved output |
+|---|---|
+| 802 elements, 1,203 bytes; n at most 3328; zeta below 2^-148, twice zeta below 2^-147; 60 and 62 events | `docs/consensus-release-checks/numbers.py`, `docs/consensus-release-checks/numbers.out`. The 1,203 bytes are also a column of `docs/MPC_BENCH.txt`, measured |
+| Table 1, every row, at f = 1, 2, 5, 33, 666 | `CR/lanes/L19-timing-bribery/scripts/release_rules_table.py`, `CR/lanes/L19-timing-bribery/scripts/release_rules_table.out` |
+| 2f, 3f, 3f + 1 shares after rounds 0, 2, 4 | `CR/lanes/L19-timing-bribery/scripts/tendermint_six_rounds.py`, `CR/lanes/L19-timing-bribery/scripts/tendermint_six_rounds.out` |
+
+**The certificate difference (D1), read in the code on 22 December.** Still true of the code the conformance tests bind:
+`Cert::verify` in `crates/pqtr-tske/src/bft.rs` asks every vote to belong, and so does `CommitCertificate::verify` in
+`crates/pqtr-mpc/src/bft.rs`. Not true of the shared harness: `Subject::quorum` in `crates/pqtr-bft/src/msg.rs` passes over
+a vote that does not belong. The paper says both. The shared harness also replays the six rounds
+(`crates/pqtr-bft/tests/schedules.rs`, `six_rounds`, `six_rounds_comet`), and no test binds it to a model.
+
+**Bibliography.** Reduced to the entries the paper cites. The seven ePrint entries were compared with the first page of
+the mirror's copy, the arXiv and report entries with the library's.
+
 ### Pending before deposit (the one list; every item still open, once)
 
-Sources of the items: the Revision 4 list and the Editorial-pass list below, which this list replaces, and this
-revision. An item that those lists carried and that is not here is closed or has left the paper, as said at the
-end.
-
-Proofs and archive
-1. **Own-name builds.** `Release_E2E`, `Consensus_Models` and `Consensus_Coupling` have been built only under
-   lane-private session names (the whole `ROOT` built green that way on the tree of 22 Dec 04:48). Build under the
-   real names from the tree that goes in the archive, and commit the sessions as built.
-2. **A cold reader for what audit-4 predates:** the integer-z chain (`Shared_Z` from `z_of` on, the last section
-   of `Coupled_Shared_Z`, `Composed_Shared_Z`), `Release_Decoder`, all of `consensus_models/`. And a cold check of
-   Appendix A against the theories: it was written from the theory files by one reader (`NOTES.md`, section 1).
-3. **Archive.** Theories with `ROOT`; the Tendermint and AptosBFT scripts with outputs; the consensus harness
-   with the conformance tests; the review reports after a pass for machine names and local paths; session sizes
-   and the build record in the archive README, not the paper.
-
-Defects, to fix by moving the proof (the paper states each as a limit)
-4. **The vote rule and the other two models have no end-to-end theorem for the code's key.** The chain without an
-   oracle is instantiated at `tstep` and the decision rule only. Instantiate `mpc_int_z` with `cstep` and `astep`
-   (premises `cbu_release_after_decision`, `a1u_release_after_decision`), and write the vote-rule locale over
-   `mpc_release` keys with (s-hat, t) at degree 2f. Then: Result 6, Appendix A.7, Table 2.
-5. **Seed expansion in the composed statement.** `uz_seeded` is proved in `mpc_shared_z`; `tendermint_core_int_z`
-   stops at `keys0c`. One instantiation closes it (Theorem A.11, second restriction).
-6. **Restrictions of Theorem A.11 that are the key-generation paper's to close:** passive first phase
-   (`core_active_secure` is not composed with consensus); all sessions before consensus; the model's view of a
-   corrupted validator; x uniform nonzero by assumption; packed sessions are not an instance. New on 22 December:
-   `e2e/Composed_Dealt.thy` (`dealt_tendermint_int_z_*`) is on disk with no report; read it, and if it stands,
-   the restriction "the sharing of t is one uniform sharing" goes (`NOTES.md`, section 4).
-7. **Release function (Appendix A.8): what is assumed.** `rd_exact`, `rd_complete` (Berlekamp-Massey), "zero
-   syndromes iff codeword" in `row_decode`, the key-validity predicate as a parameter, the interpolation taken as
-   the Lagrange interpolant. `tendermint_key_released` is for the ideal key table and no lemma exhibits a reachable
-   state that meets its hypothesis. The packed release is the key-generation paper's.
-8. **The six rounds as a run of the line-by-line model are not built**, and the step to proposers in turn is two
-   sentences of Section 2. Table 2 says "on paper".
-9. **Conformance, as cited** (Section 6, Table 2, the paragraph after it). Last run at `89dae4d` with uncommitted
-   edits of the crate owners in the tree. The harness bound to `tstep` is `pqtr-tske`'s `bft::Node`; `pqtr-bft`
-   has landed since and is bound to no model. Recheck difference D1, which the paper states: the `pqtr-bft` commit
-   message says a certificate now passes over votes that do not belong. `export_code` of `astep`, `wtstep`,
-   `cstep` passes; no test runs them against code.
-10. **CometBFT.** The model is a reading of `state.go`. Pin commits for the five branches in the reference.
-    `v1.x` is covered by argument only (the weighted model's early precommit).
-
-Sources and wording
-11. **The hvanz development.** Its README was read on 22 December (agreement and termination; TLA+ with TLAPS,
-    and Lean 4; proofs generated by AI tools; the TLA+ part clones `circlefin/formal-tendermint`). The layering
-    credit ("a log of received messages below the set of sent ones") comes from the header of
-    `Tendermint_Alg1.thy` and the consensus lane's report, not from a reading of the development. Decide whether
-    the citation should say how the proofs were made, and pin a commit.
-12. **Reading owed.** Boneh et al. in the ASIACRYPT text (the ePrint revision was read); Lie and Marsh beyond
-    the abstract, Theorem 3 and Corollary 2; the specifications behind Table 3 (HotStuff-2, Alpenglow, the Aptos
-    safety rules), which only the timing lane read; the sentence on FairyRing and the CometBFT vote-extension
-    path, carried over from the old draft.
-13. **Aptos snapshot** (Appendix B, "as read on 21 December 2026"): pin a commit in the reference.
-14. **"What is new" (Section 7)** wants a reader of the Tendermint and encrypted-mempool literature.
-15. **Companions.** The titles in this paper's bibliography are today's (`arlynx2026keygen`,
-    `arlynx2026ceremony`, `arlynx2026tske`); recheck at deposit. The stale sentences in the companions are listed
-    above. The key-generation paper's text still described a derived z on 22 December.
-16. **Stale comments for their owners.** `release.rs` states 2^-143.8 for the distance of z where `z_eps_34`
-    proves 2^-148; the header of `Coupled_Release.thy` and a comment in `Threshold_Release.thy` still describe a
-    hashed z.
-17. **The honest-proposer variant of the six rounds** (an independent simulation in which, at f = 1, honest
-    proposers make all six proposals). To state it: the script in the archive, a test at larger f, one sentence
-    in Section 2.
-18. **DOI line** once the deposit exists.
-
-Closed, or no longer this paper's. The subtitle is decided. The per-round layer (its hybrid to the consensus
-statement, its measurements, its erasures, `Round_Layer`, `Round_Pad`, `Round_Key`) went to `papers/tske`. The
-search limit and the search table, the three internal reviews as text, "produced in a few days", and the quantum
-paragraph are not in the paper; the review reports go in the archive under item 3.
+1. **The six rounds for f > 1 and as a run of the line-by-line model** are not machine-checked. The first is proved on paper
+   in Section 2, the second argued there. A proof lane works on both; when its theorems are in the committed tree, change
+   Result 1, the two rows of the status table and the opening of Section 6.
+2. **Restrictions of the theorem on generated keys** that are the key-generation paper's to close: a passive first phase; all
+   sessions before consensus; the model's view of a corrupted validator; packed sessions.
+3. **Release function: what is assumed.** `rd_exact`, `rd_complete` (Berlekamp-Massey), "zero syndromes iff codeword" in
+   `row_decode`, the key-validity predicate as a parameter. No lemma exhibits a reachable state that meets the hypothesis of
+   `tendermint_key_released`.
+4. **Conformance.** The shared harness is bound to no model; `export_code` of `astep`, `wtstep`, `cstep` passes and no test
+   runs them against code.
+5. **Sources read on the web and not pinned to a commit:** CometBFT `state.go` (five branches), aptos-core, AIP-144,
+   FairyRing, the ABCI specification, the hvanz development (its README and not its proofs).
+6. **Reading owed.** Boneh et al. in the ASIACRYPT text; Lie and Marsh beyond the abstract, Theorem 3 and Corollary 2; the
+   specifications behind Table 3 were read by one reader.
+7. **A cold reader** for Appendix A against the theories, and one of the Tendermint and encrypted-mempool literature for
+   "Novelty".
+8. **DOI line** once the deposit exists.
 
 ## Revision 4 (22 December 2026: the paper follows the code's key and the theories as they now stand)
 
-Current wherever it disagrees with a section below. Sources read for it: `CR/lanes/L4-crypthol-games/`
+Current wherever it disagrees with a section below. Sources read for it, in the CryptHOL lane's directory:
 `report-isa-mpc-sync.md`, `report-isa-small.md`, `report-isa-consensus-2.md`, `report-isa-consA-sync.rk.md`,
 `audit/audit-4.md`, `audit/audit-4-astra.md`; `PQTR/docs/CONFORMANCE.md`; and the theory files named below, in which
 every theorem name the paper cites was read as a statement (not rebuilt by this pass).
@@ -743,7 +725,7 @@ Theories: `CR/isabelle/threshold_mlkem/` (11 theories, 4,569 lines), `CR/isabell
 | Ordering condition on erasure and the failing schedule | `report-isa-adaptive.md` §1 (E1) |
 | Implementation now erases in that order | RAN/READ-ME: PQTR commit `f06459b`, test `every_honest_party_has_erased_before_any_share_of_t_hat_is_visible` (I read the test and `Party::erase`; I did not run the test) |
 | Four gaps of the adaptive model | `report-isa-adaptive.md` §0 "What this does not yet cover", §5 |
-| Dispute theorems and the relay defect found by stating the hypothesis | PROVED `honest_never_blamed`, `disputed_pair_has_corrupt`, `failed_check_names_someone`, `unverified_relay_blames_honest`; `report-isa-coupling.md` §3 |
+| Dispute theorems and the relay defect found by stating the hypothesis | PROVED `honest_never_blamed`, `pair_has_corrupt`, `failed_check_names_someone`, `stale_view_blames_honest` (`coupling/Dispute.thy`; the names of the model of the present rules). Not in this paper any more: the key-generation paper's |
 | Instances with an insecure toy KEM | `report-isa-wire.md` §3; `report-isa-chain.md` (`toy_rr`, `toy_tm`); `report-isa-adaptive.md` (`toy_core`) |
 | Audit: no error in the release theorem; two limits and eight smaller points, seven addressed | audit §7 (P0 none; P1-1, P1-2; P2-1…P2-8); `report-isa-wire.md` §9 (P2-1…7 closed, P2-8 unchanged) |
 | No independent reader for §4.2–4.5 statements beyond the squares lemma | `report-isa-wire.md` §0 last bullet; `report-isa-chain.md` §0; the audit predates them |
