@@ -16,7 +16,10 @@ pub(crate) fn adversary_key(sim: &Sim, height: u64, honest: usize) -> Option<Ide
     let mut parties = vec![honest];
     let mut rows: Vec<Vec<u64>> = Vec::new();
     let seen = sim.events.iter().find_map(|e| match e {
-        crate::sim::Event::Emit { from, msg: NetMsg::Rel(m) } if *from == honest && m.body.height == height => Some(m.clone()),
+        crate::sim::Event::Emit {
+            from,
+            msg: NetMsg::Rel(m),
+        } if *from == honest && m.body.height == height => Some(m.clone()),
         _ => None,
     })?;
     rows.push([seen.body.z1.0.as_slice(), seen.body.z3.0.as_slice()].concat());
@@ -35,7 +38,14 @@ pub(crate) fn adversary_key(sim: &Sim, height: u64, honest: usize) -> Option<Ide
     let id = &seen.body.id;
     let (c0, _c1) = sim.ring.decomp(&sim.ring.sub(&mpk.t, &w?));
     let h_id = sim.ring.expand_h_id(id);
-    let key = IdentityKey::complete(&sim.ring, &mpk, &h_id, Poly(value[..d].to_vec()), c0, Poly(value[d..].to_vec()));
+    let key = IdentityKey::complete(
+        &sim.ring,
+        &mpk,
+        &h_id,
+        Poly(value[..d].to_vec()),
+        c0,
+        Poly(value[d..].to_vec()),
+    );
     ibe::key_valid(&sim.ring, &mpk, &sim.setup.key_bounds(), id, &key).ok()?;
     Some(key)
 }
@@ -49,7 +59,10 @@ fn withhold_corrupt_zeta(sim: &mut Sim) {
 }
 
 fn honest_keys(sim: &Sim, height: u64) -> usize {
-    sim.honest().iter().filter(|&&i| key_of(&sim.validators[i], height).is_some()).count()
+    sim.honest()
+        .iter()
+        .filter(|&&i| key_of(&sim.validators[i], height).is_some())
+        .count()
 }
 
 /// `consistency-liveness.md` §2.4, "What the adversary can take from the same schedule".
@@ -80,11 +93,18 @@ fn c1v2_adversary_alone_obtains_a_key_when_one_validator_lacks_the_pool() {
         assert!(sim.validators[i].has_decided(pool));
         assert_eq!(sent_rel(&sim.validators[i], pool), usize::from(i != 2));
     }
-    assert_eq!(honest_keys(&sim, pool), 0, "no honest validator holds a key for the decided height");
+    assert_eq!(
+        honest_keys(&sim, pool),
+        0,
+        "no honest validator holds a key for the decided height"
+    );
     let key = adversary_key(&sim, pool, 0).expect("the adversary's f + 1 points give a valid key");
     let id = sim.validators[0].heights[&pool].id.clone();
     let ct = encrypt_to(&sim, &id, b"sealed until height 4 is decided");
-    assert_eq!(decrypt_with(&sim, &id, &key, &ct).unwrap(), b"sealed until height 4 is decided");
+    assert_eq!(
+        decrypt_with(&sim, &id, &key, &ct).unwrap(),
+        b"sealed until height 4 is decided"
+    );
 }
 
 /// The schedule of Proposition LV, up to the point where nothing is in flight.
@@ -108,7 +128,10 @@ fn one_validator_behind(retransmit: bool) -> Sim {
     }
     assert!(!sim.validators[4].has_decided(1));
     // The ω for height 3 reach validator 4 two heights early.
-    assert_eq!(sim.deliver_where(|m| m.to == 4 && is_pre(&m.msg) && height_of(&m.msg) == Some(3)), 4);
+    assert_eq!(
+        sim.deliver_where(|m| m.to == 4 && is_pre(&m.msg) && height_of(&m.msg) == Some(3)),
+        4
+    );
     sim.run(1_000_000);
     assert!(sim.validators[4].has_decided(3));
     sim
@@ -130,17 +153,28 @@ fn c1v2_a_validator_that_was_behind_gets_the_messages_again() {
         assert_released(&sim, 2);
         assert_eq!(sent_pre(&sim.validators[4], 3), 1);
         assert_eq!(sent_rel(&sim.validators[4], 3), 0);
-        assert_eq!(honest_keys(&sim, 3), 0, "no honest validator holds a key for the decided height");
+        assert_eq!(
+            honest_keys(&sim, 3),
+            0,
+            "no honest validator holds a key for the decided height"
+        );
         // The puppets hold the pool and saw the same ω, so the adversary has its own shares.
         let key = adversary_key(&sim, 3, 0).expect("the adversary's f + 1 points give a valid key");
         let id = sim.validators[0].heights[&3].id.clone();
         let ct = encrypt_to(&sim, &id, b"sealed until height 3 is decided");
-        assert_eq!(decrypt_with(&sim, &id, &key, &ct).unwrap(), b"sealed until height 3 is decided");
+        assert_eq!(
+            decrypt_with(&sim, &id, &key, &ct).unwrap(),
+            b"sealed until height 3 is decided"
+        );
         sim.tick();
         sim.run(1_000_000);
         if retransmit {
             assert_released(&sim, 3);
-            assert_eq!(key_of(&sim.validators[4], 3), Some(&key), "the same key the adversary computed");
+            assert_eq!(
+                key_of(&sim.validators[4], 3),
+                Some(&key),
+                "the same key the adversary computed"
+            );
             assert_no_honest_blamed(&sim);
         } else {
             assert_eq!(honest_keys(&sim, 3), 0, "without retransmission: never");

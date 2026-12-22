@@ -20,7 +20,10 @@ fn c1v2_decomp_ties_follow_algorithm_1() {
         assert_eq!(m.decomp_beta(p.q - half as u64, p.beta_bits), (-1, half));
         assert_eq!(m.decomp_beta(half as u64, p.beta_bits), (1, -half));
         assert_eq!(m.decomp_beta((half - 1) as u64, p.beta_bits), (0, half - 1));
-        assert_eq!(m.decomp_beta(p.q - (half as u64 - 1), p.beta_bits), (0, -(half - 1)));
+        assert_eq!(
+            m.decomp_beta(p.q - (half as u64 - 1), p.beta_bits),
+            (0, -(half - 1))
+        );
         assert_eq!(m.decomp_beta(0, p.beta_bits), (0, 0));
         // The map is odd, c = beta c0 + c1, and the stated bounds hold at the extremes.
         let mut rng = ShakeRng::from_parts(&[b"decomp"]);
@@ -44,9 +47,20 @@ fn oversized_dealers(sim: &mut Sim, spec_is_dkg: bool, pool: u64) -> Result<(), 
         let mut rng = ShakeRng::from_parts(&[b"oversized", &(ctx.me as u64).to_le_bytes()]);
         let secrets: Vec<Vec<u64>> = dealing::sample_secrets(ctx.spec, ctx.shamir, &mut rng)
             .into_iter()
-            .map(|s| s.iter().map(|&c| ctx.shamir.m.from_centered(ctx.shamir.m.to_centered(c) * 64)).collect())
+            .map(|s| {
+                s.iter()
+                    .map(|&c| ctx.shamir.m.from_centered(ctx.shamir.m.to_centered(c) * 64))
+                    .collect()
+            })
             .collect();
-        *dealt = dealing::deal_cheating(ctx.spec, ctx.shamir, ctx.keys, &secrets, &Cheat::default(), &mut rng);
+        *dealt = dealing::deal_cheating(
+            ctx.spec,
+            ctx.shamir,
+            ctx.keys,
+            &secrets,
+            &Cheat::default(),
+            &mut rng,
+        );
     }));
     if spec_is_dkg {
         sim.run_dkg_with(&mut hooks, None).2
@@ -95,18 +109,35 @@ fn c1v2_prep_committee_and_qualified_minimum() {
     oversized_dealers(&mut sim, false, 4).unwrap();
     let spec = DealingSpec::prep(&setup, 4);
     for &i in &sim.honest() {
-        assert_eq!(sim.validators[i].qualified(&spec.session), Vec::<usize>::new(), "session closed");
+        assert_eq!(
+            sim.validators[i].qualified(&spec.session),
+            Vec::<usize>::new(),
+            "session closed"
+        );
         assert!(sim.validators[i].pool_state(4).is_some());
-        assert_eq!(sim.validators[i].pool_record(4).unwrap().qualified, vec![0, 1, 4]);
+        assert_eq!(
+            sim.validators[i].pool_record(4).unwrap().qualified,
+            vec![0, 1, 4]
+        );
     }
     // A header from outside the committee is not a dealing of this pool.
     assert_eq!(setup.committee(9), vec![2, 3, 4, 5, 6]);
     let outsider = sim.validators[2].deal_round1(&DealingSpec::prep(&setup, 9));
-    assert!(!dealing::header_valid(&spec, &sim.shamir, &sim.roster, &outsider.header));
+    assert!(!dealing::header_valid(
+        &spec,
+        &sim.shamir,
+        &sim.roster,
+        &outsider.header
+    ));
     let mut forged = outsider.header.body.clone();
     forged.session = spec.session;
     let forged = crate::msg::Signed::from_parts(forged, 2, outsider.header.sig.clone());
-    assert!(!dealing::header_valid(&spec, &sim.shamir, &sim.roster, &forged));
+    assert!(!dealing::header_valid(
+        &spec,
+        &sim.shamir,
+        &sim.roster,
+        &forged
+    ));
     // The pool made of the honest dealings releases height 4.
     for h in 1..=3 {
         sim.run_prep(h);
@@ -115,7 +146,10 @@ fn c1v2_prep_committee_and_qualified_minimum() {
     sim.run(1_000_000);
     let id = assert_released(&sim, 4);
     let ct = encrypt_to(&sim, &id, b"honest dealers only");
-    assert_eq!(decrypt_with(&sim, &id, key_of(&sim.validators[0], 4).unwrap(), &ct).unwrap(), b"honest dealers only");
+    assert_eq!(
+        decrypt_with(&sim, &id, key_of(&sim.validators[0], 4).unwrap(), &ct).unwrap(),
+        b"honest dealers only"
+    );
 }
 
 /// Slot-bound identities (IMPLEMENTATION_NOTES §slot-bound): the identity is a function of the
@@ -146,7 +180,11 @@ fn c1v2_slot_bound_release_is_one_message_after_decision() {
     sim.run(1_000_000);
     for i in 0..setup.n {
         assert!(sim.validators[i].heights[&2].w.is_some());
-        assert_eq!(sent_rel(&sim.validators[i], 2), 0, "no ζ before the decision");
+        assert_eq!(
+            sent_rel(&sim.validators[i], 2),
+            0,
+            "no ζ before the decision"
+        );
     }
     // Consensus; after each decision the only release message is ζ.
     sim.record_events = true;
@@ -156,9 +194,16 @@ fn c1v2_slot_bound_release_is_one_message_after_decision() {
     sim.deliver_where(|m| is_consensus(&m.msg) && height_of(&m.msg) == Some(1));
     for i in 0..setup.n {
         assert!(sim.validators[i].has_decided(1) && !sim.validators[i].has_decided(2));
-        let again = sim.validators[(i + 1) % setup.n].heights[&2].my_pre.clone().unwrap();
+        let again = sim.validators[(i + 1) % setup.n].heights[&2]
+            .my_pre
+            .clone()
+            .unwrap();
         sim.deliver_direct((i + 1) % setup.n, i, &crate::validator::NetMsg::Pre(again));
-        assert_eq!(sent_rel(&sim.validators[i], 2), 0, "ζ(2) before the decision of height 2");
+        assert_eq!(
+            sent_rel(&sim.validators[i], 2),
+            0,
+            "ζ(2) before the decision of height 2"
+        );
     }
     sim.run(1_000_000);
     let after: Vec<&'static str> = sim
@@ -173,7 +218,10 @@ fn c1v2_slot_bound_release_is_one_message_after_decision() {
     assert_eq!(after.iter().filter(|k| **k == "pre").count(), 0);
     assert_eq!(after.iter().filter(|k| **k == "rel").count(), 2 * setup.n);
     assert_eq!(assert_released(&sim, 2), id2);
-    assert_eq!(decrypt_with(&sim, &id2, key_of(&sim.validators[0], 2).unwrap(), &ct).unwrap(), b"time-locked");
+    assert_eq!(
+        decrypt_with(&sim, &id2, key_of(&sim.validators[0], 2).unwrap(), &ct).unwrap(),
+        b"time-locked"
+    );
     // The pool is bound to the slot identity: a content identity at the same height is refused.
     let other = release::identity(&setup, 2, &[1; 32]);
     assert!(sim.validators[0].make_pre(2, &other, [0; 32]).is_err());

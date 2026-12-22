@@ -1,7 +1,7 @@
 //! Shamir sharing over `F_q` on a radix-2 evaluation domain, exact Lagrange combination, and
 //! Reed-Solomon decoding with an agreement threshold (spec §4 step 5, §7, §9).
 //!
-//! The decoder is Gao's: extended Euclid on the vanishing polynomial and the interpolant. It
+//! The wrong rows are located by [`pqtr_arith::rs`], up to the unique-decoding radius. It
 //! runs on random linear combinations of the columns and returns a polynomial only when at
 //! least `agree_min` of the supplied points lie on it in each combination. With at
 //! most `f` wrong points and `agree_min >= 2f + 1`, a returned polynomial of degree `<= f` is the
@@ -10,6 +10,7 @@
 use crate::field::ModCtx;
 use crate::gauss::ShakeRng;
 use crate::ring::primitive_root_of_unity;
+use pqtr_arith::rs::{self, Points};
 use pqtr_arith::zq62::Fft62;
 use pqtr_core::Hash;
 use zeroize::Zeroize;
@@ -53,14 +54,26 @@ pub struct ShamirCtx {
 /// Coordinates evaluated together before their values are spread over the parties' rows.
 const SHARE_BATCH: usize = 32;
 
-fn trim(p: &mut Vec<u64>) {
-    while p.len() > 1 && *p.last().unwrap() == 0 {
-        p.pop();
+impl rs::Field for ModCtx {
+    type Element = u64;
+    fn zero(&self) -> u64 {
+        0
     }
-}
-
-fn is_zero(p: &[u64]) -> bool {
-    p.iter().all(|&c| c == 0)
+    fn one(&self) -> u64 {
+        1
+    }
+    fn add(&self, a: u64, b: u64) -> u64 {
+        ModCtx::add(*self, a, b)
+    }
+    fn sub(&self, a: u64, b: u64) -> u64 {
+        ModCtx::sub(*self, a, b)
+    }
+    fn mul(&self, a: u64, b: u64) -> u64 {
+        ModCtx::mul(*self, a, b)
+    }
+    fn inv(&self, a: u64) -> u64 {
+        ModCtx::inv(*self, a).expect("nonzero modulo a prime")
+    }
 }
 
 impl ShamirCtx {
@@ -212,7 +225,12 @@ impl ShamirCtx {
     }
 
     /// Exact interpolation of the rows of `parties`, evaluated at party `at`'s point.
-    pub fn interpolate_at_party(&self, parties: &[usize], rows: &[&[u64]], at: usize) -> Option<Vec<u64>> {
+    pub fn interpolate_at_party(
+        &self,
+        parties: &[usize],
+        rows: &[&[u64]],
+        at: usize,
+    ) -> Option<Vec<u64>> {
         if parties.len() != rows.len() || parties.is_empty() || at >= self.n {
             return None;
         }
@@ -298,82 +316,10 @@ impl ShamirCtx {
         Some(poly)
     }
 
-    /// `(quotient, remainder)` of `a / b` for trimmed `b != 0`.
-    fn divrem(&self, a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
-        let m = self.m;
-        let db = b.len() - 1;
-        if a.len() <= db {
-            return (vec![0], a.to_vec());
-        }
-        let inv_lead = m.inv(b[db]).expect("trimmed divisor");
-        let mut rem = a.to_vec();
-        let mut quot = vec![0u64; a.len() - db];
-        for shift in (0..quot.len()).rev() {
-            let coeff = m.mul(rem[shift + db], inv_lead);
-            quot[shift] = coeff;
-            if coeff != 0 {
-                for j in 0..=db {
-                    rem[shift + j] = m.sub(rem[shift + j], m.mul(coeff, b[j]));
-                }
-            }
-        }
-        rem.truncate(db.max(1));
-        trim(&mut rem);
-        trim(&mut quot);
-        (quot, rem)
-    }
-
-    fn poly_mul_sub(&self, a: &[u64], q: &[u64], b: &[u64]) -> Vec<u64> {
-        // a - q * b
-        let m = self.m;
-        let mut out = vec![0u64; a.len().max(q.len() + b.len() - 1)];
-        out[..a.len()].copy_from_slice(a);
-        for (i, &qi) in q.iter().enumerate() {
-            if qi == 0 {
-                continue;
-            }
-            for (j, &bj) in b.iter().enumerate() {
-                out[i + j] = m.sub(out[i + j], m.mul(qi, bj));
-            }
-        }
-        trim(&mut out);
-        out
-    }
-
-    /// Gao decoding: the polynomial of degree `< k` within the unique-decoding radius
-    /// `floor((m - k) / 2)` of the points, if there is one.
-    pub fn gao_decode(&self, xs: &[u64], ys: &[u64], k: usize) -> Option<Vec<u64>> {
-        let m_pts = xs.len();
-        if m_pts < k {
-            return None;
-        }
-        let mut g1 = self.interpolate_poly(xs, ys)?;
-        trim(&mut g1);
-        if g1.len() <= k {
-            return Some(g1);
-        }
-        let mut r0 = self.vanishing(xs);
-        let mut r1 = g1;
-        let mut v0 = vec![0u64];
-        let mut v1 = vec![1u64];
-        // Stop at the first remainder of degree < (m + k) / 2.
-        let stop = (m_pts + k).div_ceil(2);
-        while r1.len() > stop && !is_zero(&r1) {
-            let (q, r2) = self.divrem(&r0, &r1);
-            let v2 = self.poly_mul_sub(&v0, &q, &v1);
-            r0 = r1;
-            r1 = r2;
-            v0 = v1;
-            v1 = v2;
-        }
-        if is_zero(&v1) {
-            return None;
-        }
-        let (f, rem) = self.divrem(&r1, &v1);
-        if !is_zero(&rem) || f.len() > k {
-            return None;
-        }
-        Some(f)
+    /// The positions at which `ys` differs from the polynomial of degree `< k` that is within the
+    /// unique-decoding radius `floor((m - k) / 2)` of the points, if there is one.
+    pub fn error_positions(&self, xs: &[u64], ys: &[u64], k: usize) -> Option<Vec<usize>> {
+        Points::new(self.m, xs.to_vec())?.errors(k, ys)
     }
 
     /// The coefficients of the [`COMBINATIONS`] random column combinations:
@@ -507,22 +453,11 @@ impl ShamirCtx {
                 ys[j][r] = acc;
             }
         }
+        let points = Points::new(m, xs.to_vec()).ok_or(DecodeError::BadInput)?;
         let mut agree_mask = vec![true; m_pts];
         for y in &ys {
-            // Fast path: the first k points determine a polynomial that all points lie on.
-            let head = self
-                .interpolate_poly(&xs[..k], &y[..k])
-                .ok_or(DecodeError::BadInput)?;
-            let poly = if (k..m_pts).all(|r| self.eval_poly(&head, xs[r]) == y[r]) {
-                head
-            } else {
-                self.gao_decode(xs, y, k)
-                    .ok_or(DecodeError::NotYetDecodable)?
-            };
-            for r in 0..m_pts {
-                if self.eval_poly(&poly, xs[r]) != y[r] {
-                    agree_mask[r] = false;
-                }
+            for r in points.errors(k, y).ok_or(DecodeError::NotYetDecodable)? {
+                agree_mask[r] = false;
             }
         }
         let agree: Vec<usize> = (0..m_pts).filter(|&r| agree_mask[r]).collect();

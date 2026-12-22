@@ -23,7 +23,16 @@ fn is_proposal(m: &NetMsg, height: u64, round: u32) -> bool {
 }
 
 fn adv_vote(sim: &mut Sim, z: usize, kind: VoteKind, height: u64, round: u32, id: Option<Hash>) {
-    let vote = Arc::new(sim.adv_sign(z, Vote { domain: sim.domain(), kind, height, round, block_id: id }));
+    let vote = Arc::new(sim.adv_sign(
+        z,
+        Vote {
+            domain: sim.domain(),
+            kind,
+            height,
+            round,
+            block_id: id,
+        },
+    ));
     sim.inject_broadcast(z, NetMsg::Vote(VoteMsg { vote, ext: None }));
 }
 
@@ -39,14 +48,22 @@ fn late_round_decision(mutate: bool) -> Sim {
     let mut sim = boot(setup, &[z], &[1], b"r7");
     // The corrupt validator's own precommits are replaced below.
     sim.corrupt_filter = Some(Box::new(|_, msg| {
-        if matches!(vote_of(&msg), Some((VoteKind::Precommit, ..))) { Vec::new() } else { vec![msg] }
+        if matches!(vote_of(&msg), Some((VoteKind::Precommit, ..))) {
+            Vec::new()
+        } else {
+            vec![msg]
+        }
     }));
     sim.start_consensus(1, 1);
     // Round 0: proposal and prevotes reach everyone; every honest validator precommits v.
     sim.deliver_where(|m| is_proposal(&m.msg, 1, 0) || is_vote(&m.msg, VoteKind::Prevote, 1, 0));
     let honest = [0usize, 1, 2];
     for &i in &honest {
-        assert!(sim.validators[i].tm.has_vote_from(VoteKind::Precommit, 0, i));
+        assert!(
+            sim.validators[i]
+                .tm
+                .has_vote_from(VoteKind::Precommit, 0, i)
+        );
         assert!(sim.validators[i].tm.locked().is_some());
     }
     // The coalition precommits nil. Each honest validator sees it and one other honest precommit:
@@ -54,11 +71,14 @@ fn late_round_decision(mutate: bool) -> Sim {
     adv_vote(&mut sim, z, VoteKind::Precommit, 1, 0, None);
     sim.deliver_where(|m| m.from == z && m.to < 3 && is_vote(&m.msg, VoteKind::Precommit, 1, 0));
     for (to, from) in [(0usize, 1usize), (1, 2), (2, 0)] {
-        sim.deliver_where(|m| m.to == to && m.from == from && is_vote(&m.msg, VoteKind::Precommit, 1, 0));
+        sim.deliver_where(|m| {
+            m.to == to && m.from == from && is_vote(&m.msg, VoteKind::Precommit, 1, 0)
+        });
     }
     assert!(honest.iter().all(|&i| !sim.validators[i].has_decided(1)));
     // The precommit timeout fires; everyone moves to round 1.
-    let fired = sim.fire_timers_where(|at, t| at < 3 && t.kind == TimeoutKind::Precommit && t.round == 0);
+    let fired =
+        sim.fire_timers_where(|at, t| at < 3 && t.kind == TimeoutKind::Precommit && t.round == 0);
     assert_eq!(fired, 3);
     assert!(honest.iter().all(|&i| sim.validators[i].tm.round == 1));
     // Now the delayed round-0 precommits arrive: v is decided on round 0's certificate.
@@ -76,21 +96,47 @@ fn late_round_decision(mutate: bool) -> Sim {
 fn c1v2_pool_survives_late_round_decision() {
     let sim = late_round_decision(false);
     for i in 0..3 {
-        assert!(matches!(sim.validators[i].pool_state(1), Some(PoolState::Consumed { .. })), "released");
-        assert!(!sim.validators[i].trace.iter().any(|t| matches!(t, Trace::PoolRefused { .. })));
+        assert!(
+            matches!(
+                sim.validators[i].pool_state(1),
+                Some(PoolState::Consumed { .. })
+            ),
+            "released"
+        );
+        assert!(
+            !sim.validators[i]
+                .trace
+                .iter()
+                .any(|t| matches!(t, Trace::PoolRefused { .. }))
+        );
     }
     let id = assert_released(&sim, 1);
     let ct = encrypt_to(&sim, &id, b"late decision");
-    assert_eq!(decrypt_with(&sim, &id, key_of(&sim.validators[0], 1).unwrap(), &ct).unwrap(), b"late decision");
+    assert_eq!(
+        decrypt_with(&sim, &id, key_of(&sim.validators[0], 1).unwrap(), &ct).unwrap(),
+        b"late decision"
+    );
 
     // Mutation (v1's erase-on-timeout): the decided height can never be released.
     let sim = late_round_decision(true);
     for i in 0..3 {
         assert!(sim.validators[i].has_decided(1));
-        assert!(sim.validators[i].pool_state(1).is_none(), "mutation: the pool was erased on timeout");
-        assert!(sim.validators[i].trace.contains(&Trace::PoolRefused { height: 1, reason: PoolError::NoPool }));
-        assert!(key_of(&sim.validators[i], 1).is_none(), "mutation: no key for a decided height");
-        assert_eq!(sent_pre(&sim.validators[i], 1) + sent_rel(&sim.validators[i], 1), 0);
+        assert!(
+            sim.validators[i].pool_state(1).is_none(),
+            "mutation: the pool was erased on timeout"
+        );
+        assert!(sim.validators[i].trace.contains(&Trace::PoolRefused {
+            height: 1,
+            reason: PoolError::NoPool
+        }));
+        assert!(
+            key_of(&sim.validators[i], 1).is_none(),
+            "mutation: no key for a decided height"
+        );
+        assert_eq!(
+            sent_pre(&sim.validators[i], 1) + sent_rel(&sim.validators[i], 1),
+            0
+        );
     }
 }
 
@@ -167,39 +213,73 @@ fn l12_schedule(mutate: bool) -> (Sim, Arc<Block>, Arc<Block>) {
             _ => None,
         })
         .expect("validator 1 proposed");
-    let v2 = Arc::new(Block { height: h, payload: b"the other value".to_vec() });
+    let v2 = Arc::new(Block {
+        height: h,
+        payload: b"the other value".to_vec(),
+    });
     let (vid, v2id) = (v.id(), v2.id());
 
     // One round of the schedule: `value` is proposed (by an honest proposer in round 0, by Z
     // afterwards); `voters` see the proposal in time and may prevote it; `polka_to` see the
     // 2f + 1 prevotes for it in time and precommit it; everyone else precommits nil on timeout.
-    let round = |sim: &mut Sim, r: u32, value: &Arc<Block>, vr: i32, see_proposal: &[usize], polka_to: &[usize]| {
+    let round = |sim: &mut Sim,
+                 r: u32,
+                 value: &Arc<Block>,
+                 vr: i32,
+                 see_proposal: &[usize],
+                 polka_to: &[usize]| {
         let id = value.id();
         if r > 0 {
             let proposer = zs[r as usize - 1];
-            let p = Arc::new(sim.adv_sign(proposer, Proposal { domain: sim.domain(), height: h, round: r, block: value.clone(), valid_round: vr }));
+            let p = Arc::new(sim.adv_sign(
+                proposer,
+                Proposal {
+                    domain: sim.domain(),
+                    height: h,
+                    round: r,
+                    block: value.clone(),
+                    valid_round: vr,
+                },
+            ));
             sim.inject_broadcast(proposer, NetMsg::Proposal(p));
         }
         sim.deliver_where(|m| see_proposal.contains(&m.to) && is_proposal(&m.msg, h, r));
         // Whoever did not prevote on the proposal times out and prevotes nil.
-        sim.fire_timers_where(|at, t| is_honest(at) && t.kind == TimeoutKind::Propose && t.round == r);
+        sim.fire_timers_where(|at, t| {
+            is_honest(at) && t.kind == TimeoutKind::Propose && t.round == r
+        });
         for &z in &zs {
             adv_vote(sim, z, VoteKind::Prevote, h, r, Some(id));
         }
         // The polka reaches `polka_to` only.
-        sim.deliver_where(|m| polka_to.contains(&m.to) && is_vote_for(&m.msg, VoteKind::Prevote, h, r, Some(id)));
+        sim.deliver_where(|m| {
+            polka_to.contains(&m.to) && is_vote_for(&m.msg, VoteKind::Prevote, h, r, Some(id))
+        });
         // The others see 2f + 1 prevotes from honest validators, not a polka, and time out.
         sim.deliver_where(|m| {
-            is_honest(m.to) && !polka_to.contains(&m.to) && is_honest(m.from) && is_vote(&m.msg, VoteKind::Prevote, h, r)
+            is_honest(m.to)
+                && !polka_to.contains(&m.to)
+                && is_honest(m.from)
+                && is_vote(&m.msg, VoteKind::Prevote, h, r)
         });
-        sim.fire_timers_where(|at, t| is_honest(at) && t.kind == TimeoutKind::Prevote && t.round == r);
+        sim.fire_timers_where(|at, t| {
+            is_honest(at) && t.kind == TimeoutKind::Prevote && t.round == r
+        });
         // Honest precommits reach honest validators; Z withholds its own.
-        sim.deliver_where(|m| is_honest(m.to) && is_honest(m.from) && is_vote(&m.msg, VoteKind::Precommit, h, r));
+        sim.deliver_where(|m| {
+            is_honest(m.to) && is_honest(m.from) && is_vote(&m.msg, VoteKind::Precommit, h, r)
+        });
     };
     let next_round = |sim: &mut Sim, r: u32| {
-        sim.fire_timers_where(|at, t| is_honest(at) && t.kind == TimeoutKind::Precommit && t.round == r);
+        sim.fire_timers_where(|at, t| {
+            is_honest(at) && t.kind == TimeoutKind::Precommit && t.round == r
+        });
         for &i in &honest {
-            assert_eq!(sim.validators[i].tm.round, r + 1, "validator {i} after round {r}");
+            assert_eq!(
+                sim.validators[i].tm.round,
+                r + 1,
+                "validator {i} after round {r}"
+            );
         }
     };
     let precommitted = |sim: &Sim, who: &[usize], r: u32, id: Hash| {
@@ -218,19 +298,27 @@ fn l12_schedule(mutate: bool) -> (Sim, Arc<Block>, Arc<Block>) {
     assert!(precommitted(&sim, &a, 1, v2id));
     next_round(&mut sim, 1);
     // Round 2: Z re-proposes v with valid round 0, after the round-0 prevotes reach A' and c.
-    sim.deliver_where(|m| is_honest(m.to) && is_vote_for(&m.msg, VoteKind::Prevote, h, 0, Some(vid)));
+    sim.deliver_where(|m| {
+        is_honest(m.to) && is_vote_for(&m.msg, VoteKind::Prevote, h, 0, Some(vid))
+    });
     round(&mut sim, 2, &v, 0, &honest, &a2);
     assert!(precommitted(&sim, &a2, 2, vid));
     next_round(&mut sim, 2);
     // Round 3: Z re-proposes v' with valid round 1; A and c prevote and precommit it; Z joins.
-    sim.deliver_where(|m| is_honest(m.to) && is_vote_for(&m.msg, VoteKind::Prevote, h, 1, Some(v2id)));
+    sim.deliver_where(|m| {
+        is_honest(m.to) && is_vote_for(&m.msg, VoteKind::Prevote, h, 1, Some(v2id))
+    });
     round(&mut sim, 3, &v2, 1, &honest, &[0, 1, 5, c]);
     for &z in &zs {
         adv_vote(&mut sim, z, VoteKind::Precommit, h, 3, Some(v2id));
     }
     sim.deliver_where(|m| is_honest(m.to) && is_vote(&m.msg, VoteKind::Precommit, h, 3));
     for &i in &honest {
-        assert_eq!(sim.validators[i].tm.decisions[&h].block.id(), v2id, "validator {i} decides v'");
+        assert_eq!(
+            sim.validators[i].tm.decisions[&h].block.id(),
+            v2id,
+            "validator {i} decides v'"
+        );
     }
     sim.run(1_000_000);
     (sim, v, v2)
@@ -243,21 +331,31 @@ fn c1v2_l12_four_round_schedule_exposes_nothing() {
     let losing_id = release::identity(&sim.setup, h, &v.outcome());
     let decided_id = release::identity(&sim.setup, h, &v2.outcome());
     // 2f honest validators sent a precommit for the losing value v.
-    let precommitters_of_v = sim.honest().into_iter().filter(|&i| {
-        sim.events.iter().any(|e| matches!(e, Event::Emit { from, msg } if *from == i
-            && matches!(vote_of(msg), Some((VoteKind::Precommit, 1, _, Some(id))) if id == v.id())))
-    }).count();
+    let precommitters_of_v = sim
+        .honest()
+        .into_iter()
+        .filter(|&i| {
+            sim.events.iter().any(|e| {
+                matches!(e, Event::Emit { from, msg } if *from == i
+            && matches!(vote_of(msg), Some((VoteKind::Precommit, 1, _, Some(id))) if id == v.id()))
+            })
+        })
+        .count();
     assert_eq!(precommitters_of_v, 2 * sim.setup.f);
     // None of them, and nobody else honest, sent ω or ζ for the losing outcome.
-    let for_losing = sim.events.iter().filter(|e| match e {
-        Event::Emit { from, msg } if sim.is_honest(*from) => match msg {
-            NetMsg::Pre(m) => m.body.id == losing_id,
-            NetMsg::Rel(m) => m.body.id == losing_id,
-            NetMsg::Vote(vm) => vm.ext.is_some(),
+    let for_losing = sim
+        .events
+        .iter()
+        .filter(|e| match e {
+            Event::Emit { from, msg } if sim.is_honest(*from) => match msg {
+                NetMsg::Pre(m) => m.body.id == losing_id,
+                NetMsg::Rel(m) => m.body.id == losing_id,
+                NetMsg::Vote(vm) => vm.ext.is_some(),
+                _ => false,
+            },
             _ => false,
-        },
-        _ => false,
-    }).count();
+        })
+        .count();
     assert_eq!(for_losing, 0);
     assert!(releases_before_decision(&sim).is_empty());
     // The decided outcome is released; its key does not open a ciphertext for the losing one.
@@ -271,15 +369,29 @@ fn c1v2_l12_four_round_schedule_exposes_nothing() {
     // be released.
     let (sim, v, _) = l12_schedule(true);
     let losing_id = release::identity(&sim.setup, h, &v.outcome());
-    let omegas_for_losing = sim.events.iter().filter(|e| match e {
-        Event::Emit { from, msg: NetMsg::Vote(vm) } if sim.is_honest(*from) => {
-            matches!(&vm.ext, Some(Extension::Pre(m)) if m.body.id == losing_id)
-        }
-        _ => false,
-    }).count();
-    assert_eq!(omegas_for_losing, 2 * sim.setup.f, "mutation: 2f honest ω for the losing outcome");
+    let omegas_for_losing = sim
+        .events
+        .iter()
+        .filter(|e| match e {
+            Event::Emit {
+                from,
+                msg: NetMsg::Vote(vm),
+            } if sim.is_honest(*from) => {
+                matches!(&vm.ext, Some(Extension::Pre(m)) if m.body.id == losing_id)
+            }
+            _ => false,
+        })
+        .count();
+    assert_eq!(
+        omegas_for_losing,
+        2 * sim.setup.f,
+        "mutation: 2f honest ω for the losing outcome"
+    );
     assert!(!releases_before_decision(&sim).is_empty());
-    assert!(key_of(&sim.validators[0], h).is_none(), "mutation: the decided height is unreleasable");
+    assert!(
+        key_of(&sim.validators[0], h).is_none(),
+        "mutation: the decided height is unreleasable"
+    );
 }
 
 fn pipelined_garbage_extensions(mutate: bool) -> Sim {
@@ -299,12 +411,22 @@ fn pipelined_garbage_extensions(mutate: bool) -> Sim {
             let ext = match vm.vote.body.kind {
                 VoteKind::Prevote => Extension::Opaque(vec![0xff; 100]),
                 VoteKind::Precommit => Extension::Pre(Arc::new(Signed::from_parts(
-                    PreMsg { height: 1, pool: 1, id: b"junk".to_vec(), dc_digest: [0; 32], pool_rec: [0; 32], omega: crate::ring::Poly(vec![1; 256]) },
+                    PreMsg {
+                        height: 1,
+                        pool: 1,
+                        id: b"junk".to_vec(),
+                        dc_digest: [0; 32],
+                        pool_rec: [0; 32],
+                        omega: crate::ring::Poly(vec![1; 256]),
+                    },
                     from,
                     vec![0; SIG_LEN],
                 ))),
             };
-            vec![NetMsg::Vote(VoteMsg { vote: vm.vote, ext: Some(ext) })]
+            vec![NetMsg::Vote(VoteMsg {
+                vote: vm.vote,
+                ext: Some(ext),
+            })]
         }
         // Z sends no standalone ω or ζ either.
         NetMsg::Pre(_) | NetMsg::Echo(_) | NetMsg::Rel(_) => Vec::new(),
@@ -332,9 +454,18 @@ fn c1v2_vote_validity_independent_of_extensions() {
     assert_released(&sim, 1);
     assert_released(&sim, 2);
     let standalone_h1 = |want: &dyn Fn(&NetMsg) -> bool| {
-        sim.events.iter().filter(|e| matches!(e, Event::Emit { msg, .. } if want(msg) && height_of(msg) == Some(1))).count()
+        sim.events
+            .iter()
+            .filter(
+                |e| matches!(e, Event::Emit { msg, .. } if want(msg) && height_of(msg) == Some(1)),
+            )
+            .count()
     };
-    assert_eq!(standalone_h1(&|m| is_pre(m) || is_echo(m)), 0, "ω and the echo of height 1 ride on the votes of height 2");
+    assert_eq!(
+        standalone_h1(&|m| is_pre(m) || is_echo(m)),
+        0,
+        "ω and the echo of height 1 ride on the votes of height 2"
+    );
     assert_eq!(standalone_h1(&is_rel), 4);
     assert_eq!(sim.net.msgs["prevote+ext"].0, 4);
     assert_eq!(sim.net.msgs["precommit+ext"].0, 4);
@@ -351,7 +482,10 @@ fn c1v2_vote_validity_independent_of_extensions() {
     // Mutation: if a bad extension invalidates the vote, Z's votes are discarded and nothing is
     // decided until the slow validator's votes arrive: f validators hold a veto over progress.
     let mut sim = pipelined_garbage_extensions(true);
-    assert!(!sim.validators[0].has_decided(2) && !sim.validators[1].has_decided(2), "mutation: Z's votes were rejected");
+    assert!(
+        !sim.validators[0].has_decided(2) && !sim.validators[1].has_decided(2),
+        "mutation: Z's votes were rejected"
+    );
     sim.run(1_000_000);
     assert!(sim.validators[0].has_decided(2));
 }

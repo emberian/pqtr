@@ -25,7 +25,6 @@ pub fn pack_bits(vals: &[u64], width: u32, out: &mut Vec<u8>) {
     }
 }
 
-
 /// Unpack `count` values of `width` bits each, rejecting non-zero padding bits
 /// or values `>= upper_exclusive`.
 pub fn unpack_bits(

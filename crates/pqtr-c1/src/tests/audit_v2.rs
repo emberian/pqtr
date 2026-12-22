@@ -29,7 +29,9 @@ fn silence_corrupt_release(sim: &mut Sim) {
 }
 
 fn released_anywhere(sim: &Sim, h: u64) -> bool {
-    sim.honest().iter().any(|&i| key_of(&sim.validators[i], h).is_some())
+    sim.honest()
+        .iter()
+        .any(|&i| key_of(&sim.validators[i], h).is_some())
 }
 
 // ------------------------------------------------------------------ P0-1
@@ -51,7 +53,10 @@ fn prep_with_late_honest_dealers(setup: Setup, late: &[usize]) -> (Sim, Vec<Vec<
         round1: Some(Box::new(move |_ctx, dealt, _send| {
             // The adversary knows its own secrets: interpolate them from its openings.
             let parties: Vec<usize> = (0..k).collect();
-            let rows: Vec<&[u64]> = parties.iter().map(|&p| dealt.openings[p].x_shares[0].as_slice()).collect();
+            let rows: Vec<&[u64]> = parties
+                .iter()
+                .map(|&p| dealt.openings[p].x_shares[0].as_slice())
+                .collect();
             let secret = shamir.interpolate_at_zero(&parties, &rows).unwrap();
             kp.borrow_mut().push(secret[d..].to_vec());
         })),
@@ -78,7 +83,13 @@ fn recover_s_from_release(sim: &Sim, key: &IdentityKey, adversary_p1: &[Vec<u64>
     let num = ring.ntt(&ring.sub(&key.z1, &p1));
     let den = ring.ntt(&key.c0);
     let inv = ring.m.batch_inv(&den.0).expect("c0 invertible");
-    ring.inv_ntt(&NttPoly(num.0.iter().zip(&inv).map(|(&a, &b)| ring.m.mul(a, b)).collect()))
+    ring.inv_ntt(&NttPoly(
+        num.0
+            .iter()
+            .zip(&inv)
+            .map(|(&a, &b)| ring.m.mul(a, b))
+            .collect(),
+    ))
 }
 
 /// Audit P0-1 (port of `audit_v2_prep_without_honest_dealer_leaks_master_secret`).
@@ -98,7 +109,10 @@ fn c1v2_prep_pool_needs_an_honest_qualified_dealer() {
     let (mut sim, _) = prep_with_late_honest_dealers(setup, &[4, 0, 1]);
     for i in 0..7 {
         let v = &sim.validators[i];
-        assert!(v.pool_state(pool).is_none() && v.pool_record(pool).is_none(), "no pool at {i}");
+        assert!(
+            v.pool_state(pool).is_none() && v.pool_record(pool).is_none(),
+            "no pool at {i}"
+        );
         assert!(v.trace.contains(&Trace::PrepUnusable {
             pool,
             reason: PrepError::TooFewQualifiedDealers { have: 2, need: 3 },
@@ -109,7 +123,11 @@ fn c1v2_prep_pool_needs_an_honest_qualified_dealer() {
     for &i in &sim.honest() {
         let v = &sim.validators[i];
         assert!(v.has_decided(pool));
-        assert_eq!(sent_pre(v, pool) + sent_rel(v, pool), 0, "validator {i} released from a pool that does not exist");
+        assert_eq!(
+            sent_pre(v, pool) + sent_rel(v, pool),
+            0,
+            "validator {i} released from a pool that does not exist"
+        );
         assert!(key_of(v, pool).is_none());
     }
 
@@ -117,7 +135,10 @@ fn c1v2_prep_pool_needs_an_honest_qualified_dealer() {
     let (mut sim, adv_p1) = prep_with_late_honest_dealers(setup, &[4, 0]);
     assert_eq!(adv_p1.len(), 2);
     for i in 0..7 {
-        assert_eq!(sim.validators[i].pool_record(pool).unwrap().qualified, vec![1, 5, 6]);
+        assert_eq!(
+            sim.validators[i].pool_record(pool).unwrap().qualified,
+            vec![1, 5, 6]
+        );
     }
     sim.start_consensus(pool, pool);
     sim.run(1_000_000);
@@ -136,7 +157,13 @@ fn c1v2_prep_pool_needs_an_honest_qualified_dealer() {
     broken.mech = broken.mech.without(Mechanism::PrepHonestDealerQuorum);
     let (mut sim, adv_p1) = prep_with_late_honest_dealers(broken, &[4, 0, 1]);
     for i in 0..7 {
-        assert!(matches!(sim.validators[i].pool_state(pool), Some(PoolState::Unused(_))), "mutation: pool installed at {i}");
+        assert!(
+            matches!(
+                sim.validators[i].pool_state(pool),
+                Some(PoolState::Unused(_))
+            ),
+            "mutation: pool installed at {i}"
+        );
     }
     sim.start_consensus(pool, pool);
     sim.run(1_000_000);
@@ -144,11 +171,26 @@ fn c1v2_prep_pool_needs_an_honest_qualified_dealer() {
     let key = key_of(&sim.validators[0], pool).unwrap().clone();
     let s_rec = recover_s_from_release(&sim, &key, &adv_p1);
     let (_s_prime, s_true) = honest_trapdoor(&sim);
-    assert_eq!(s_rec, s_true, "mutation: master secret recovered from one release");
+    assert_eq!(
+        s_rec, s_true,
+        "mutation: master secret recovered from one release"
+    );
     let mpk = sim.validators[0].mpk.clone().unwrap();
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, target, b"secret", b"", [9; 32]);
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s_rec, target, &mut rng);
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), target, &forged, &ct, b"").unwrap(), b"secret");
+    assert_eq!(
+        ibe::decrypt(
+            &sim.ring,
+            &mpk,
+            &sim.setup.key_bounds(),
+            target,
+            &forged,
+            &ct,
+            b""
+        )
+        .unwrap(),
+        b"secret"
+    );
 }
 
 /// What network delays can and cannot do to a Prep session. Pool 4, committee {4, 5, 6, 0, 1},
@@ -171,12 +213,19 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
         // ciphertext; only an `Open` complaint carries a key.
         for a in &report.answers {
             let header = &report.headers[&a.signer];
-            assert!(crate::dealing::answer_valid(&sim.shamir, &sim.roster, header, a.body.envelope.recipient, a));
+            assert!(crate::dealing::answer_valid(
+                &sim.shamir,
+                &sim.roster,
+                header,
+                a.body.envelope.recipient,
+                a
+            ));
         }
         for c in &report.complaints {
             if let ComplaintKind::Open { .. } = c.body.kind {
                 assert!(
-                    sim.corrupt.contains(&c.body.dealer) || sim.corrupt.contains(&c.body.complainer),
+                    sim.corrupt.contains(&c.body.dealer)
+                        || sim.corrupt.contains(&c.body.complainer),
                     "a key between two honest validators was published"
                 );
             }
@@ -185,15 +234,24 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
 
     // 1. The envelope from honest dealer 4 to honest validator 2 is late. 2 complains, 4
     //    answers with the ciphertext, 2 takes its share from it. Nothing is opened.
-    let (sim, report) = run(DealingDelays { envelopes: [(4, 2)].into(), ..Default::default() });
+    let (sim, report) = run(DealingDelays {
+        envelopes: [(4, 2)].into(),
+        ..Default::default()
+    });
     assert_eq!(report.complaints.len(), 1);
     assert_eq!(report.complaints[0].body.kind, ComplaintKind::Missing);
     assert_eq!(report.answers.len(), 1);
     no_plaintext_in_transcript(&sim, &report);
     assert!(report.verdicts[&4].qualified);
     for i in 0..7 {
-        assert!(matches!(sim.validators[i].pool_state(pool), Some(PoolState::Unused(_))));
-        assert_eq!(sim.validators[i].pool_record(pool).unwrap().qualified, vec![0, 1, 4, 5, 6]);
+        assert!(matches!(
+            sim.validators[i].pool_state(pool),
+            Some(PoolState::Unused(_))
+        ));
+        assert_eq!(
+            sim.validators[i].pool_record(pool).unwrap().qualified,
+            vec![0, 1, 4, 5, 6]
+        );
     }
     assert!(sim.honest_evidence().is_empty());
 
@@ -208,8 +266,14 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
     assert!(!report.verdicts[&4].qualified && report.verdicts[&4].evidence.is_empty());
     assert!(report.verdicts[&4].excluded_without_evidence.is_some());
     for i in 0..7 {
-        assert_eq!(sim.validators[i].pool_record(pool).unwrap().qualified, vec![0, 1, 5, 6]);
-        assert!(matches!(sim.validators[i].pool_state(pool), Some(PoolState::Unused(_))));
+        assert_eq!(
+            sim.validators[i].pool_record(pool).unwrap().qualified,
+            vec![0, 1, 5, 6]
+        );
+        assert!(matches!(
+            sim.validators[i].pool_state(pool),
+            Some(PoolState::Unused(_))
+        ));
     }
     assert!(sim.honest_evidence().is_empty());
 
@@ -236,7 +300,11 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
                     let mut ct = (*env.ct).clone();
                     ct[40] ^= 1;
                     env.ct = Arc::new(ct);
-                    *a = Signed::sign(crate::dealing::Answer { envelope: env }, 5, &ctx.keys.sig_sk);
+                    *a = Signed::sign(
+                        crate::dealing::Answer { envelope: env },
+                        5,
+                        &ctx.keys.sig_sk,
+                    );
                 }
             }
         })),
@@ -247,8 +315,16 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
     for i in 0..7 {
         sim.finish_prep_at(i, pool);
     }
-    let kinds: Vec<bool> = report.complaints.iter().map(|c| c.body.kind == ComplaintKind::Missing).collect();
-    assert_eq!(kinds, vec![true, false], "a Missing complaint, then an Open complaint after the answer");
+    let kinds: Vec<bool> = report
+        .complaints
+        .iter()
+        .map(|c| c.body.kind == ComplaintKind::Missing)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![true, false],
+        "a Missing complaint, then an Open complaint after the answer"
+    );
     assert!(!report.verdicts[&5].qualified);
     assert_eq!(report.verdicts[&5].evidence.len(), 1);
     assert!(report.verdicts[&5].evidence[0].verify(&spec, &sim.shamir, &sim.roster));
@@ -256,7 +332,10 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
     no_plaintext_in_transcript(&sim, &report);
     assert_no_honest_blamed(&sim);
     for i in 0..7 {
-        assert_eq!(sim.validators[i].pool_record(pool).unwrap().qualified, vec![0, 1, 4, 6]);
+        assert_eq!(
+            sim.validators[i].pool_record(pool).unwrap().qualified,
+            vec![0, 1, 4, 6]
+        );
     }
 
     // 3b. The same dealer withholds the envelope and answers the complaint with a ciphertext it
@@ -277,7 +356,11 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
                     let mut ct = (*env.ct).clone();
                     ct[40] ^= 1;
                     env.ct = Arc::new(ct);
-                    *a = Signed::sign(crate::dealing::Answer { envelope: env }, 5, &ctx.keys.sig_sk);
+                    *a = Signed::sign(
+                        crate::dealing::Answer { envelope: env },
+                        5,
+                        &ctx.keys.sig_sk,
+                    );
                 }
             }
         })),
@@ -289,13 +372,35 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
         sim.finish_prep_at(i, pool);
     }
     assert_eq!(report.answers.len(), 1);
-    assert!(!crate::dealing::answer_valid(&sim.shamir, &sim.roster, &report.headers[&5], 2, &report.answers[0]));
-    assert_eq!(report.complaints.len(), 1, "an answer that is not the committed envelope draws no Open complaint");
+    assert!(!crate::dealing::answer_valid(
+        &sim.shamir,
+        &sim.roster,
+        &report.headers[&5],
+        2,
+        &report.answers[0]
+    ));
+    assert_eq!(
+        report.complaints.len(),
+        1,
+        "an answer that is not the committed envelope draws no Open complaint"
+    );
     assert!(!report.verdicts[&5].qualified && report.verdicts[&5].evidence.is_empty());
-    assert_eq!(report.verdicts[&5].excluded_without_evidence, Some("unanswered complaint"));
+    assert_eq!(
+        report.verdicts[&5].excluded_without_evidence,
+        Some("unanswered complaint")
+    );
     for i in 0..7 {
-        assert_eq!(sim.validators[i].pool_record(pool).unwrap().qualified, vec![0, 1, 4, 6]);
-        assert!(matches!(sim.validators[i].pool_state(pool), Some(PoolState::Unused(_))), "pool at {i}");
+        assert_eq!(
+            sim.validators[i].pool_record(pool).unwrap().qualified,
+            vec![0, 1, 4, 6]
+        );
+        assert!(
+            matches!(
+                sim.validators[i].pool_state(pool),
+                Some(PoolState::Unused(_))
+            ),
+            "pool at {i}"
+        );
     }
     assert!(sim.honest_evidence().is_empty());
 
@@ -309,15 +414,27 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
         ..Default::default()
     });
     assert!(sim.validators[2].pool_state(pool).is_none());
-    assert!(sim.validators[2].trace.contains(&Trace::PrepUnusable { pool, reason: PrepError::MissingShare }));
-    assert_eq!(sim.validators[2].pool_record(pool).unwrap().qualified, vec![0, 1, 4, 5, 6]);
-    assert!(matches!(sim.validators[3].pool_state(pool), Some(PoolState::Unused(_))));
+    assert!(sim.validators[2].trace.contains(&Trace::PrepUnusable {
+        pool,
+        reason: PrepError::MissingShare
+    }));
+    assert_eq!(
+        sim.validators[2].pool_record(pool).unwrap().qualified,
+        vec![0, 1, 4, 5, 6]
+    );
+    assert!(matches!(
+        sim.validators[3].pool_state(pool),
+        Some(PoolState::Unused(_))
+    ));
     silence_corrupt_release(&mut sim);
     sim.start_consensus(pool, pool);
     sim.run(1_000_000);
     assert!(sim.validators[2].has_decided(pool));
     assert_eq!(sent_pre(&sim.validators[2], pool), 0);
-    assert!(!released_anywhere(&sim, pool), "open issue: this height is not released");
+    assert!(
+        !released_anywhere(&sim, pool),
+        "open issue: this height is not released"
+    );
 }
 
 // ------------------------------------------------------------------ P1-1
@@ -327,7 +444,8 @@ fn fast_decider_schedule(sim: &mut Sim) {
     sim.start_consensus(1, 1);
     sim.deliver_where(|m| {
         is_consensus(&m.msg)
-            && !((1..=4).contains(&m.to) && matches!(vote_of(&m.msg), Some((VoteKind::Precommit, ..))))
+            && !((1..=4).contains(&m.to)
+                && matches!(vote_of(&m.msg), Some((VoteKind::Precommit, ..))))
     });
     assert!(sim.validators[0].has_decided(1));
     for i in 1..=4 {
@@ -351,7 +469,13 @@ fn c1v2_forged_early_messages_do_not_block_release() {
         silence_corrupt_release(&mut sim);
         fast_decider_schedule(&mut sim);
         let real = sim.validators[0].heights[&1].my_pre.clone().unwrap();
-        let fake = Arc::new(Signed::from_parts(PreMsg { ..real.body.clone() }, 0, vec![0x5a; SIG_LEN]));
+        let fake = Arc::new(Signed::from_parts(
+            PreMsg {
+                ..real.body.clone()
+            },
+            0,
+            vec![0x5a; SIG_LEN],
+        ));
         for to in 1..=4 {
             sim.inject_to(5, to, NetMsg::Pre(fake.clone()));
         }
@@ -365,8 +489,14 @@ fn c1v2_forged_early_messages_do_not_block_release() {
         if verify_first {
             assert_released(&sim, 1);
         } else {
-            let w_at: Vec<bool> = (0..=4).map(|i| sim.validators[i].heights[&1].w.is_some()).collect();
-            assert_eq!(w_at, vec![true, false, false, false, false], "mutation: W is never certified at 1..4");
+            let w_at: Vec<bool> = (0..=4)
+                .map(|i| sim.validators[i].heights[&1].w.is_some())
+                .collect();
+            assert_eq!(
+                w_at,
+                vec![true, false, false, false, false],
+                "mutation: W is never certified at 1..4"
+            );
             assert!(!released_anywhere(&sim, 1), "mutation: release is blocked");
         }
     }
@@ -383,14 +513,19 @@ fn c1v2_forged_early_rel_does_not_block_a_late_validator() {
     sim.start_consensus(1, 1);
     // 0..3 decide; 4 is held back on precommits.
     sim.deliver_where(|m| {
-        is_consensus(&m.msg) && !(m.to == 4 && matches!(vote_of(&m.msg), Some((VoteKind::Precommit, ..))))
+        is_consensus(&m.msg)
+            && !(m.to == 4 && matches!(vote_of(&m.msg), Some((VoteKind::Precommit, ..))))
     });
     assert!(!sim.validators[4].has_decided(1));
     // Forged ω and ζ under every other honest index reach 4 before it decides, as standalone
     // messages and as extensions of a (valid) vote of the corrupt validator 5.
     let pre0 = sim.validators[0].heights[&1].my_pre.clone().unwrap();
     for signer in 0..4usize {
-        let fake_pre = Arc::new(Signed::from_parts(pre0.body.clone(), signer, vec![0x5a; SIG_LEN]));
+        let fake_pre = Arc::new(Signed::from_parts(
+            pre0.body.clone(),
+            signer,
+            vec![0x5a; SIG_LEN],
+        ));
         let fake_rel = Arc::new(Signed::from_parts(
             crate::release::RelMsg {
                 height: 1,
@@ -408,9 +543,22 @@ fn c1v2_forged_early_rel_does_not_block_a_late_validator() {
         sim.deliver_direct(5, 4, &NetMsg::Rel(fake_rel.clone()));
         let vote = Arc::new(sim.adv_sign(
             5,
-            crate::consensus::Vote { domain: sim.domain(), kind: VoteKind::Prevote, height: 1, round: 7, block_id: None },
+            crate::consensus::Vote {
+                domain: sim.domain(),
+                kind: VoteKind::Prevote,
+                height: 1,
+                round: 7,
+                block_id: None,
+            },
         ));
-        sim.deliver_direct(5, 4, &NetMsg::Vote(VoteMsg { vote, ext: Some(crate::validator::Extension::Pre(fake_pre)) }));
+        sim.deliver_direct(
+            5,
+            4,
+            &NetMsg::Vote(VoteMsg {
+                vote,
+                ext: Some(crate::validator::Extension::Pre(fake_pre)),
+            }),
+        );
     }
     sim.run(1_000_000);
     assert_released(&sim, 1);
@@ -441,7 +589,10 @@ fn c1v2_omega_is_sent_when_the_pool_arrives_after_the_decision() {
         }
         let v0 = &sim.validators[0];
         assert!(v0.pool_state(1).is_none());
-        assert!(v0.trace.contains(&Trace::PoolRefused { height: 1, reason: PoolError::NoPool }));
+        assert!(v0.trace.contains(&Trace::PoolRefused {
+            height: 1,
+            reason: PoolError::NoPool
+        }));
         assert_eq!(sent_pre(v0, 1), 0);
         assert!(!released_anywhere(&sim, 1), "2f ω are not enough");
         // The pool arrives.
@@ -452,9 +603,19 @@ fn c1v2_omega_is_sent_when_the_pool_arrives_after_the_decision() {
             assert_released(&sim, 1);
             assert_no_honest_blamed(&sim);
         } else {
-            assert!(matches!(sim.validators[0].pool_state(1), Some(PoolState::Unused(_))));
-            assert_eq!(sent_pre(&sim.validators[0], 1), 0, "mutation: ω only at the decision");
-            assert!(!released_anywhere(&sim, 1), "mutation: the height is never released");
+            assert!(matches!(
+                sim.validators[0].pool_state(1),
+                Some(PoolState::Unused(_))
+            ));
+            assert_eq!(
+                sent_pre(&sim.validators[0], 1),
+                0,
+                "mutation: ω only at the decision"
+            );
+            assert!(
+                !released_anywhere(&sim, 1),
+                "mutation: the height is never released"
+            );
         }
     }
 }
@@ -479,11 +640,21 @@ fn c1v2_certificates_are_bound_to_chain_epoch_and_roster() {
         let mut b = boot(other, &[3], &[1], b"domain");
         assert_eq!(b.roster.id, a.roster.id);
         assert_ne!(b.domain(), a.domain());
-        assert!(!dc.verify(&b.setup, &b.roster), "a certificate of chain 1, epoch 0");
+        assert!(
+            !dc.verify(&b.setup, &b.roster),
+            "a certificate of chain 1, epoch 0"
+        );
         b.start_consensus(1, 1);
         b.deliver_direct(3, 0, &NetMsg::Decision(dc.clone()));
         for pc in &dc.precommits {
-            b.deliver_direct(3, 0, &NetMsg::Vote(VoteMsg { vote: pc.clone(), ext: None }));
+            b.deliver_direct(
+                3,
+                0,
+                &NetMsg::Vote(VoteMsg {
+                    vote: pc.clone(),
+                    ext: None,
+                }),
+            );
         }
         let v = &b.validators[0];
         assert!(!v.has_decided(1));
@@ -510,15 +681,30 @@ fn c1v2_profile_must_cover_n_and_f() {
         Setup::try_new(C1Params::P_R4096, 10, 3).err(),
         Some(SetupError::TooFewHonestDealers { have: 4, need: 34 })
     );
-    assert_eq!(Setup::try_new(C1Params::P_R4096, 99, 33).err(), Some(SetupError::Shape));
+    assert_eq!(
+        Setup::try_new(C1Params::P_R4096, 99, 33).err(),
+        Some(SetupError::Shape)
+    );
     // A mask dealing so wide that the norm the V3S check would prove is above q / 40: outside
     // the range of the detection lemma (theorem.md Lemma D), so no norm is proved for it.
-    let wide = C1Params { sigma_p_deal: 2f64.powi(47), ..C1Params::P_R4096 };
+    let wide = C1Params {
+        sigma_p_deal: 2f64.powi(47),
+        ..C1Params::P_R4096
+    };
     assert!(crate::v3s::proven_norm(384, 8192, wide.sigma_p_deal, 192) * 40.0 > wide.q as f64);
-    assert_eq!(Setup::try_new(wide, 100, 33).err(), Some(SetupError::ModulusBelowDetectionRange));
-    let at_edge = C1Params { sigma_p_deal: 2f64.powi(45), ..C1Params::P_R4096 };
+    assert_eq!(
+        Setup::try_new(wide, 100, 33).err(),
+        Some(SetupError::ModulusBelowDetectionRange)
+    );
+    let at_edge = C1Params {
+        sigma_p_deal: 2f64.powi(45),
+        ..C1Params::P_R4096
+    };
     assert!(Setup::try_new(at_edge, 100, 33).is_ok());
-    assert_eq!(Setup::try_new(C1Params::P_R4096_N2000, 2047, 682).err(), Some(SetupError::TooManyFaults { f: 682, max_f: 666 }));
+    assert_eq!(
+        Setup::try_new(C1Params::P_R4096_N2000, 2047, 682).err(),
+        Some(SetupError::TooManyFaults { f: 682, max_f: 666 })
+    );
     // The committee and the qualified minimum.
     let s = Setup::new(C1Params::P_R4096, 100, 33);
     assert_eq!((s.committee(7).len(), s.prep_min_qualified()), (67, 34));
@@ -537,17 +723,29 @@ fn c1v2_validator_without_dkg_output_refuses_rel() {
     sim.dealing_delays.complaints.insert((3, 0));
     sim.run_dkg();
     sim.dealing_delays = Default::default();
-    assert!(sim.validators[3].sk_share().is_none(), "validator 3 has no share");
+    assert!(
+        sim.validators[3].sk_share().is_none(),
+        "validator 3 has no share"
+    );
     sim.run_prep(1);
-    assert!(matches!(sim.validators[3].pool_state(1), Some(PoolState::Unused(_))));
+    assert!(matches!(
+        sim.validators[3].pool_state(1),
+        Some(PoolState::Unused(_))
+    ));
     sim.start_consensus(1, 1);
     sim.run(1_000_000);
     assert_released(&sim, 1);
     let v = &sim.validators[3];
     assert!(v.has_decided(1));
     assert_eq!(sent_rel(v, 1), 0);
-    assert!(v.trace.contains(&Trace::PoolRefused { height: 1, reason: PoolError::NoMasterKey }));
-    assert!(matches!(v.pool_state(1), Some(PoolState::Locked { .. })), "the pool is kept");
+    assert!(v.trace.contains(&Trace::PoolRefused {
+        height: 1,
+        reason: PoolError::NoMasterKey
+    }));
+    assert!(
+        matches!(v.pool_state(1), Some(PoolState::Locked { .. })),
+        "the pool is kept"
+    );
 }
 
 /// Dealing evidence is checked against the spec the verifier derives, never the one it carries:
@@ -572,7 +770,9 @@ fn c1v2_dealing_evidence_is_checked_against_the_local_spec() {
         .cloned()
         .expect("validator 0 holds evidence against dealer 3");
     assert!(ev.verify(&sim.setup, &sim.shamir, &sim.roster));
-    let Evidence::Dealing(spec, inner) = ev else { unreachable!() };
+    let Evidence::Dealing(spec, inner) = ev else {
+        unreachable!()
+    };
     // The same evidence under a spec whose degree would overflow `rows * (degree + 1)`, and
     // under one with a different width or dealer set.
     let mut huge = spec.clone();
@@ -583,7 +783,11 @@ fn c1v2_dealing_evidence_is_checked_against_the_local_spec() {
     let mut fewer = spec.clone();
     fewer.dealers.pop();
     for bad in [huge, wide, fewer] {
-        assert!(!Evidence::Dealing(bad, inner.clone()).verify(&sim.setup, &sim.shamir, &sim.roster));
+        assert!(!Evidence::Dealing(bad, inner.clone()).verify(
+            &sim.setup,
+            &sim.shamir,
+            &sim.roster
+        ));
     }
 }
 
@@ -599,7 +803,13 @@ fn c1v2_future_round_state_is_bounded_per_signer() {
     let vote = |sim: &Sim, z: usize, round: u32| {
         let vote = Arc::new(sim.adv_sign(
             z,
-            Vote { domain: sim.domain(), kind: VoteKind::Prevote, height: 1, round, block_id: None },
+            Vote {
+                domain: sim.domain(),
+                kind: VoteKind::Prevote,
+                height: 1,
+                round,
+                block_id: None,
+            },
         ));
         NetMsg::Vote(VoteMsg { vote, ext: None })
     };
@@ -612,7 +822,11 @@ fn c1v2_future_round_state_is_bounded_per_signer() {
         }
     }
     let tm = &sim.validators[0].tm;
-    assert!(tm.stored_rounds() <= tm.round() as usize + 1 + 2, "{} rounds stored", tm.stored_rounds());
+    assert!(
+        tm.stored_rounds() <= tm.round() as usize + 1 + 2,
+        "{} rounds stored",
+        tm.stored_rounds()
+    );
     // Each signer's highest round is the one kept; a later vote below it is dropped.
     assert!(tm.has_vote_from(VoteKind::Prevote, u32::MAX - 1, 5));
     assert!(!tm.has_vote_from(VoteKind::Prevote, u32::MAX - 2999, 5));
@@ -631,7 +845,10 @@ fn c1v2_future_round_state_is_bounded_per_signer() {
 /// heights: every height at which one honest validator releases gives the adversary a hint.)
 #[test]
 fn c1v2_release_budget_is_enforced() {
-    let params = C1Params { log2_releases: 1, ..C1Params::TOY_D256 };
+    let params = C1Params {
+        log2_releases: 1,
+        ..C1Params::TOY_D256
+    };
     let setup = Setup::new(params, 4, 1);
     assert_eq!(setup.release_budget(), 2);
     let mut sim = boot(setup, &[], &[1, 2, 3], b"budget");
@@ -646,8 +863,14 @@ fn c1v2_release_budget_is_enforced() {
         for h in [2u64, 3] {
             assert!(v.has_decided(h));
             assert_eq!(sent_rel(v, h), 0);
-            assert!(v.trace.contains(&Trace::PoolRefused { height: h, reason: PoolError::BudgetExhausted }));
-            assert!(matches!(v.pool_state(h), Some(PoolState::Locked { .. })), "the share is kept, not released");
+            assert!(v.trace.contains(&Trace::PoolRefused {
+                height: h,
+                reason: PoolError::BudgetExhausted
+            }));
+            assert!(
+                matches!(v.pool_state(h), Some(PoolState::Locked { .. })),
+                "the share is kept, not released"
+            );
             assert!(key_of(v, h).is_none());
         }
     }
@@ -668,11 +891,17 @@ fn c1v2_encrypt_draws_a_fresh_seed() {
     let mut rng = ShakeRng::from_parts(&[b"fresh-seed-key"]);
     let key = ibe::extract_with_trapdoor(&ring, &mpk, &s, id, &mut rng);
     for c in [&c1, &c2] {
-        assert_eq!(ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &key, c, b"").unwrap(), b"same message");
+        assert_eq!(
+            ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &key, c, b"").unwrap(),
+            b"same message"
+        );
     }
     let d1 = ibe::encrypt_with_seed(&ring, &mpk, id, b"message one", b"", [4; 32]);
     let d2 = ibe::encrypt_with_seed(&ring, &mpk, id, b"message two", b"", [4; 32]);
-    assert_eq!(d1.kem_bytes, d2.kem_bytes, "a repeated seed repeats the key");
+    assert_eq!(
+        d1.kem_bytes, d2.kem_bytes,
+        "a repeated seed repeats the key"
+    );
 }
 
 /// Audit P2-3. A second Prep session for a pool index never replaces the pool.
@@ -689,9 +918,18 @@ fn c1v2_prep_never_replaces_a_pool() {
     sim.run_prep(1);
     sim.run_prep(2);
     for v in &mut sim.validators {
-        assert!(matches!(v.pool_state(1), Some(PoolState::Consumed { .. })), "a consumed pool stays consumed");
-        assert!(v.trace.contains(&Trace::PrepUnusable { pool: 1, reason: PrepError::AlreadyDealt }));
-        assert!(v.trace.contains(&Trace::PrepUnusable { pool: 2, reason: PrepError::AlreadyDealt }));
+        assert!(
+            matches!(v.pool_state(1), Some(PoolState::Consumed { .. })),
+            "a consumed pool stays consumed"
+        );
+        assert!(v.trace.contains(&Trace::PrepUnusable {
+            pool: 1,
+            reason: PrepError::AlreadyDealt
+        }));
+        assert!(v.trace.contains(&Trace::PrepUnusable {
+            pool: 2,
+            reason: PrepError::AlreadyDealt
+        }));
         assert_eq!(v.make_pre(1, &id, [0; 32]).err(), Some(PoolError::Consumed));
     }
     match sim.validators[0].pool_state(2) {
@@ -769,8 +1007,14 @@ fn c1v2_decoder_catches_a_single_bad_column() {
         assert_eq!(out.value_at_zero, secret);
         let xs: Vec<u64> = out.agree.iter().map(|&r| sh.alphas[r]).collect();
         let basis: Vec<&[u64]> = out.agree[..f + 1].iter().map(|&r| refs[r]).collect();
-        let others: Vec<(u64, &[u64])> = out.agree[f + 1..].iter().map(|&r| (sh.alphas[r], refs[r])).collect();
-        assert_eq!(sh.rows_on_basis_polynomial(&xs[..f + 1], &basis, &others), Some(true));
+        let others: Vec<(u64, &[u64])> = out.agree[f + 1..]
+            .iter()
+            .map(|&r| (sh.alphas[r], refs[r]))
+            .collect();
+        assert_eq!(
+            sh.rows_on_basis_polynomial(&xs[..f + 1], &basis, &others),
+            Some(true)
+        );
     }
 }
 
@@ -792,7 +1036,8 @@ fn c1v2_decoder_combinations_need_a_bound_seed() {
     let a = |j: usize, c: usize| coeffs[j * cols + c];
     let decode = |rows: &[Vec<u64>], seed: &pqtr_core::Hash| {
         let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
-        sh.decode_interleaved(f, 2 * f + 1, &parties, &refs, seed).unwrap()
+        sh.decode_interleaved(f, 2 * f + 1, &parties, &refs, seed)
+            .unwrap()
     };
     let with_error = |err: &[u64]| {
         let mut rows = shares.clone();
@@ -816,13 +1061,20 @@ fn c1v2_decoder_combinations_need_a_bound_seed() {
     assert_eq!(out.off, vec![0], "the third combination finds the row");
     assert_eq!(out.value_at_zero, secret);
     // Kernel of all three combinations on columns 0..4.
-    let lhs = [[a(0, 0), a(0, 1), a(0, 2)], [a(1, 0), a(1, 1), a(1, 2)], [a(2, 0), a(2, 1), a(2, 2)]];
+    let lhs = [
+        [a(0, 0), a(0, 1), a(0, 2)],
+        [a(1, 0), a(1, 1), a(1, 2)],
+        [a(2, 0), a(2, 1), a(2, 2)],
+    ];
     let rhs = [m.neg(a(0, 3)), m.neg(a(1, 3)), m.neg(a(2, 3))];
     let e = solve3(m, lhs, rhs);
     let three = [e[0], e[1], e[2], 1u64];
     let rows = with_error(&three);
     let fooled = decode(&rows, &known);
-    assert!(fooled.off.is_empty() && fooled.value_at_zero != secret, "a known seed is unsafe");
+    assert!(
+        fooled.off.is_empty() && fooled.value_at_zero != secret,
+        "a known seed is unsafe"
+    );
     let out = decode(&rows, &bound_seed(&rows));
     assert_eq!(out.off, vec![0]);
     assert_eq!(out.value_at_zero, secret);
@@ -845,7 +1097,8 @@ fn c1v2_combination_seed_binds_every_digest() {
     // And on the decoder's salt, which no signer knows: each validator has its own.
     assert_ne!(combination_seed(&d, &[8u8; 32]), base);
     let sim = Sim::new(toy(4, 1), &[], b"decode-salt");
-    let salts: std::collections::BTreeSet<_> = sim.validators.iter().map(|v| *v.decode_salt()).collect();
+    let salts: std::collections::BTreeSet<_> =
+        sim.validators.iter().map(|v| *v.decode_salt()).collect();
     assert_eq!(salts.len(), 4);
     assert!(!salts.contains(&[0u8; 32]));
 }
@@ -853,7 +1106,11 @@ fn c1v2_combination_seed_binds_every_digest() {
 /// `COMBINATIONS` meets `m * q^-COMBINATIONS <= 2^-128` for every profile, with up to 2^16 rows.
 #[test]
 fn c1v2_combination_count_meets_2_128() {
-    for p in [C1Params::P_R4096, C1Params::P_R4096_SPEC_Q40, C1Params::P_R4096_N2000] {
+    for p in [
+        C1Params::P_R4096,
+        C1Params::P_R4096_SPEC_Q40,
+        C1Params::P_R4096_N2000,
+    ] {
         let bits = crate::shamir::COMBINATIONS as f64 * (p.q as f64).log2() - 16.0;
         assert!(bits >= 128.0, "q = {}: {bits:.1} bits", p.q);
     }
@@ -876,13 +1133,23 @@ fn c1v2_rounding_bias_is_the_mean() {
     let mut mask = |sigma: f64| -> Poly {
         let honest = GaussianSampler::new(sigma).sample_poly(ring.m, ring.d, &mut rng);
         let amp = (setup.f as f64 * gamma * sigma) as i64;
-        let aligned = Poly((0..ring.d).map(|i| ring.m.from_centered(if i < KEM_MSG_BITS { amp } else { -amp })).collect());
+        let aligned = Poly(
+            (0..ring.d)
+                .map(|i| {
+                    ring.m
+                        .from_centered(if i < KEM_MSG_BITS { amp } else { -amp })
+                })
+                .collect(),
+        );
         ring.add(&honest, &aligned)
     };
     let p0 = mask(params.sigma_p_deal);
     let p1 = mask(params.sigma_p_deal);
     let p3 = mask(params.sigma_p_prime_deal);
-    let w = ring.add(&p0, &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &p3)));
+    let w = ring.add(
+        &p0,
+        &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &p3)),
+    );
     let (c0, _) = ring.decomp(&ring.sub(&mpk.t, &w));
     let z1 = ring.add(&p1, &ring.mul(&ring.ntt(&s), &c0));
     let key = IdentityKey::complete(&ring, &mpk, &h_id, z1, c0, p3);
@@ -916,7 +1183,11 @@ fn c1v2_rounding_bias_is_the_mean() {
     }
     let cnt = (encs * KEM_MSG_BITS) as f64;
     let rms = (sum_sq / cnt).sqrt();
-    let mean_bias: f64 = bias.iter().map(|&b| ring.m.to_centered(b) as f64).sum::<f64>() / KEM_MSG_BITS as f64;
+    let mean_bias: f64 = bias
+        .iter()
+        .map(|&b| ring.m.to_centered(b) as f64)
+        .sum::<f64>()
+        / KEM_MSG_BITS as f64;
     eprintln!(
         "rms 2^{:.2}; mean bias 2^{:.2}; max |e| corrected 2^{:.2}, uncorrected 2^{:.2}; q/4 2^{:.2}",
         rms.log2(),
@@ -926,7 +1197,13 @@ fn c1v2_rounding_bias_is_the_mean() {
         ((q / 4) as f64).log2()
     );
     let unit = rms / cnt.sqrt();
-    assert!((sum_corr / cnt / unit).abs() < 5.0, "corrected noise has zero mean");
-    assert!(((sum_unc / cnt + mean_bias) / unit).abs() < 5.0, "uncorrected mean is minus the bias");
+    assert!(
+        (sum_corr / cnt / unit).abs() < 5.0,
+        "corrected noise has zero mean"
+    );
+    assert!(
+        ((sum_unc / cnt + mean_bias) / unit).abs() < 5.0,
+        "uncorrected mean is minus the bias"
+    );
     assert!(max_corr < max_unc);
 }

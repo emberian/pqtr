@@ -37,8 +37,8 @@ use crate::pack::{pack_bits, unpack_bits};
 use crate::par;
 use crate::params::{Setup, V3S_PROJECTED};
 use crate::shamir::ShamirCtx;
-use crate::v3s::{self, SessionId, SessionKind, V3sOpening, V3sProof, V3sSpec};
 pub use crate::v3s::Cheat;
+use crate::v3s::{self, SessionId, SessionKind, V3sOpening, V3sProof, V3sSpec};
 use pqtr_core::{
     Hash, body, keccak,
     merkle::{Path as MerklePath, Tree as MerkleTree},
@@ -72,7 +72,12 @@ impl DealingSpec {
 
     /// A session with the given blocks. The number of masked combinations follows from the
     /// setup and the blocks ([`Setup::masked_combinations`]).
-    pub fn new(setup: &Setup, session: SessionId, blocks: Vec<V3sSpec>, dealers: Vec<usize>) -> Self {
+    pub fn new(
+        setup: &Setup,
+        session: SessionId,
+        blocks: Vec<V3sSpec>,
+        dealers: Vec<usize>,
+    ) -> Self {
         let coords = blocks.iter().map(|b| b.dim + b.rows).sum();
         Self {
             session,
@@ -298,7 +303,12 @@ impl DealingEvidence {
 }
 
 /// The key of one envelope: derived from the pairwise key and the session.
-pub fn session_key(pair_key: &[u8; 32], session: &SessionId, dealer: usize, recipient: usize) -> [u8; 32] {
+pub fn session_key(
+    pair_key: &[u8; 32],
+    session: &SessionId,
+    dealer: usize,
+    recipient: usize,
+) -> [u8; 32] {
     keccak(&[
         b"c1v2/ske",
         pair_key,
@@ -462,7 +472,8 @@ pub fn deal_cheating(
     cheat: &Cheat,
     rng: &mut ShakeRng,
 ) -> Dealt {
-    let (proof, openings) = v3s::deal_cheating(&spec.shape(), shamir, keys.index, secrets, cheat, rng);
+    let (proof, openings) =
+        v3s::deal_cheating(&spec.shape(), shamir, keys.index, secrets, cheat, rng);
     commit_envelopes(spec, shamir, keys, proof, openings)
 }
 
@@ -804,7 +815,9 @@ pub fn answer_valid(
     a: &Signed<Answer>,
 ) -> bool {
     a.signer == header.signer
-        && a.body.envelope.committed_under(&header.body, complainer, shamir.n)
+        && a.body
+            .envelope
+            .committed_under(&header.body, complainer, shamir.n)
         && a.verify(roster)
 }
 
@@ -869,7 +882,10 @@ pub fn judge_dealer(
                 });
             }
             None => {
-                if !answers.iter().any(|a| answer_valid(shamir, roster, header, b.complainer, a)) {
+                if !answers
+                    .iter()
+                    .any(|a| answer_valid(shamir, roster, header, b.complainer, a))
+                {
                     qualified = false;
                     v.excluded_without_evidence = Some("unanswered complaint");
                 }
@@ -1009,7 +1025,14 @@ impl DealingState {
         {
             return None;
         }
-        match receive(&self.spec, shamir, roster, keys, header, Some(&answer.body.envelope)) {
+        match receive(
+            &self.spec,
+            shamir,
+            roster,
+            keys,
+            header,
+            Some(&answer.body.envelope),
+        ) {
             Received::Accepted(shares) => {
                 self.pending.insert(dealer, shares);
                 None
@@ -1062,7 +1085,12 @@ impl DealingState {
 
     /// Every dealer the transcript qualifies, whether or not this party holds its share.
     pub fn all_qualified(&self) -> Vec<usize> {
-        let mut q: Vec<usize> = self.qualified.iter().chain(&self.without_share).copied().collect();
+        let mut q: Vec<usize> = self
+            .qualified
+            .iter()
+            .chain(&self.without_share)
+            .copied()
+            .collect();
         q.sort_unstable();
         q
     }

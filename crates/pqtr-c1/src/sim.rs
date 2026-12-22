@@ -61,7 +61,10 @@ pub fn par_map_mut<T: Send, R: Send>(
 }
 
 pub fn default_threads() -> usize {
-    if let Some(n) = std::env::var("C1_THREADS").ok().and_then(|v| v.parse().ok()) {
+    if let Some(n) = std::env::var("C1_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
         return n;
     }
     std::thread::available_parallelism()
@@ -264,11 +267,25 @@ impl Sim {
         let validators = keys
             .into_iter()
             .map(|k| {
-                let vseed = keccak(&[b"c1v2/validator-seed", &seed32, &(k.index as u32).to_le_bytes()]);
-                Validator::new(setup, k, roster.clone(), ring.clone(), shamir.clone(), vseed)
+                let vseed = keccak(&[
+                    b"c1v2/validator-seed",
+                    &seed32,
+                    &(k.index as u32).to_le_bytes(),
+                ]);
+                Validator::new(
+                    setup,
+                    k,
+                    roster.clone(),
+                    ring.clone(),
+                    shamir.clone(),
+                    vseed,
+                )
             })
             .collect();
-        assert!(corrupt.len() <= setup.f || cfg!(test), "at most f corrupt validators");
+        assert!(
+            corrupt.len() <= setup.f || cfg!(test),
+            "at most f corrupt validators"
+        );
         Self {
             setup,
             roster,
@@ -291,7 +308,9 @@ impl Sim {
     }
 
     pub fn honest(&self) -> Vec<usize> {
-        (0..self.setup.n).filter(|i| !self.corrupt.contains(i)).collect()
+        (0..self.setup.n)
+            .filter(|i| !self.corrupt.contains(i))
+            .collect()
     }
 
     pub fn is_honest(&self, i: usize) -> bool {
@@ -329,16 +348,29 @@ impl Sim {
         // Honest dealers first, so that corrupt dealers can be given every honest header.
         let delays = self.dealing_delays.clone();
         let on_time = |j: &usize| !delays.headers.contains(j);
-        let mut order: Vec<usize> =
-            spec.dealers.iter().copied().filter(|j| self.is_honest(*j) && on_time(j)).collect();
+        let mut order: Vec<usize> = spec
+            .dealers
+            .iter()
+            .copied()
+            .filter(|j| self.is_honest(*j) && on_time(j))
+            .collect();
         let n_honest_dealers = order.len();
-        order.extend(spec.dealers.iter().copied().filter(|j| !self.is_honest(*j) && on_time(j)));
+        order.extend(
+            spec.dealers
+                .iter()
+                .copied()
+                .filter(|j| !self.is_honest(*j) && on_time(j)),
+        );
         let mut honest_headers: Vec<Arc<Signed<DealHeader>>> = Vec::new();
         let mut early_verdicts: BTreeMap<usize, DealerVerdict> = BTreeMap::new();
         let mut pos = 0usize;
         while pos < order.len() {
             // Do not mix honest and corrupt dealers in one group.
-            let limit = if pos < n_honest_dealers { n_honest_dealers } else { order.len() };
+            let limit = if pos < n_honest_dealers {
+                n_honest_dealers
+            } else {
+                order.len()
+            };
             let group: Vec<usize> = order[pos..(pos + threads.max(1)).min(limit)].to_vec();
             pos += group.len();
             // Round 1.
@@ -405,7 +437,11 @@ impl Sim {
                     if verify_sample.is_none_or(|k| i < k) {
                         // The threads here are spent on the validators; each checks the
                         // group's dealings on its own.
-                        return v.deal_round2_many(spec, &incoming, 1).into_iter().flatten().collect();
+                        return v
+                            .deal_round2_many(spec, &incoming, 1)
+                            .into_iter()
+                            .flatten()
+                            .collect();
                     }
                     incoming
                         .iter()
@@ -432,7 +468,11 @@ impl Sim {
                         hook(&ctx, &mut cs);
                     }
                 }
-                cs.retain(|c| !delays.complaints.contains(&(c.body.complainer, c.body.dealer)));
+                cs.retain(|c| {
+                    !delays
+                        .complaints
+                        .contains(&(c.body.complainer, c.body.dealer))
+                });
                 complaints.extend(cs.into_iter().map(Arc::new));
             }
             // A dealer nobody complained about is settled now: its verdict is the header check.
@@ -443,9 +483,12 @@ impl Sim {
                     continue;
                 }
                 let header = &headers[j];
-                let verdict = dealing::judge_dealer(spec, &self.shamir, &self.roster, header, &[], &[]);
+                let verdict =
+                    dealing::judge_dealer(spec, &self.shamir, &self.roster, header, &[], &[]);
                 let v_ref = &verdict;
-                par_map_mut(&mut self.validators, threads, |_, v| v.deal_settle_with(spec, *j, v_ref));
+                par_map_mut(&mut self.validators, threads, |_, v| {
+                    v.deal_settle_with(spec, *j, v_ref)
+                });
                 early_verdicts.insert(*j, verdict);
             }
         }
@@ -508,7 +551,11 @@ impl Sim {
                         hook(&ctx, &mut cs);
                     }
                 }
-                cs.retain(|c| !delays.complaints.contains(&(c.body.complainer, c.body.dealer)));
+                cs.retain(|c| {
+                    !delays
+                        .complaints
+                        .contains(&(c.body.complainer, c.body.dealer))
+                });
                 complaints.extend(cs.into_iter().map(Arc::new));
             }
         }
@@ -518,13 +565,20 @@ impl Sim {
             if verdicts.contains_key(&j) {
                 continue;
             }
-            let against: Vec<Arc<Signed<Complaint>>> =
-                complaints.iter().filter(|c| c.body.dealer == j).cloned().collect();
-            let by: Vec<Arc<Signed<Answer>>> = answers.iter().filter(|a| a.signer == j).cloned().collect();
-            let verdict = dealing::judge_dealer(spec, &self.shamir, &self.roster, header, &against, &by);
+            let against: Vec<Arc<Signed<Complaint>>> = complaints
+                .iter()
+                .filter(|c| c.body.dealer == j)
+                .cloned()
+                .collect();
+            let by: Vec<Arc<Signed<Answer>>> =
+                answers.iter().filter(|a| a.signer == j).cloned().collect();
+            let verdict =
+                dealing::judge_dealer(spec, &self.shamir, &self.roster, header, &against, &by);
             if self.share_verdicts {
                 let v_ref = &verdict;
-                par_map_mut(&mut self.validators, threads, |_, v| v.deal_settle_with(spec, j, v_ref));
+                par_map_mut(&mut self.validators, threads, |_, v| {
+                    v.deal_settle_with(spec, j, v_ref)
+                });
             } else {
                 let (against, by) = (&against, &by);
                 par_map_mut(&mut self.validators, threads, |_, v| {
@@ -533,13 +587,17 @@ impl Sim {
             }
             verdicts.insert(j, verdict);
         }
-        stats.complaint_bytes = complaints.iter().map(|c| complaint_wire_bytes(&c.body)).sum();
+        stats.complaint_bytes = complaints
+            .iter()
+            .map(|c| complaint_wire_bytes(&c.body))
+            .sum();
         stats.answer_bytes = answers
             .iter()
             .map(|a| a.body.envelope.wire_bytes() + sig::SIG_LEN + 4)
             .sum();
-        stats.received_per_validator =
-            stats.dealers * (stats.header_bytes + stats.envelope_bytes) + stats.complaint_bytes + stats.answer_bytes;
+        stats.received_per_validator = stats.dealers * (stats.header_bytes + stats.envelope_bytes)
+            + stats.complaint_bytes
+            + stats.answer_bytes;
         stats.sent_per_dealer = stats.header_bytes + n * stats.envelope_bytes;
         stats.wall = t_start.elapsed();
         DealingReport {
@@ -558,7 +616,14 @@ impl Sim {
     pub fn run_dkg_with(
         &mut self,
         hooks: &mut DealingHooks,
-        mut vk_hook: Option<&mut dyn FnMut(&Sim, usize, &[Arc<Signed<VkMsg>>], Signed<VkMsg>) -> Option<Signed<VkMsg>>>,
+        mut vk_hook: Option<
+            &mut dyn FnMut(
+                &Sim,
+                usize,
+                &[Arc<Signed<VkMsg>>],
+                Signed<VkMsg>,
+            ) -> Option<Signed<VkMsg>>,
+        >,
     ) -> (DealingReport, Vec<Arc<Signed<VkMsg>>>, Result<(), DkgError>) {
         let spec = DealingSpec::dkg(&self.setup);
         let report = self.run_dealing(&spec, hooks);
@@ -618,7 +683,12 @@ impl Sim {
 
     /// As [`Self::run_prep_with`], except that the validators in `defer` do not close the
     /// session yet: the transcript has not reached them. [`Self::finish_prep_at`] closes it.
-    pub fn run_prep_deferring(&mut self, pool: u64, hooks: &mut DealingHooks, defer: &[usize]) -> DealingReport {
+    pub fn run_prep_deferring(
+        &mut self,
+        pool: u64,
+        hooks: &mut DealingHooks,
+        defer: &[usize],
+    ) -> DealingReport {
         let spec = DealingSpec::prep(&self.setup, pool);
         let report = self.run_dealing(&spec, hooks);
         for i in 0..self.setup.n {
@@ -708,13 +778,19 @@ impl Sim {
 
     /// Adversary: broadcast `msg` under the name of corrupt validator `from`.
     pub fn inject_broadcast(&mut self, from: usize, msg: NetMsg) {
-        assert!(self.corrupt.contains(&from), "only corrupt validators can be spoken for");
+        assert!(
+            self.corrupt.contains(&from),
+            "only corrupt validators can be spoken for"
+        );
         self.enqueue_broadcast(from, msg);
     }
 
     /// Adversary: send `msg` to one validator under the name of corrupt validator `from`.
     pub fn inject_to(&mut self, from: usize, to: usize, msg: NetMsg) {
-        assert!(self.corrupt.contains(&from), "only corrupt validators can be spoken for");
+        assert!(
+            self.corrupt.contains(&from),
+            "only corrupt validators can be spoken for"
+        );
         self.seq += 1;
         self.queue.push_back(InFlight {
             seq: self.seq,
@@ -832,7 +908,12 @@ impl Sim {
 
     /// Random schedule: at each step deliver a random queued message, or with probability
     /// `timer_permille / 1000` fire a random pending timer.
-    pub fn run_random(&mut self, rng: &mut ShakeRng, max_steps: usize, timer_permille: u64) -> usize {
+    pub fn run_random(
+        &mut self,
+        rng: &mut ShakeRng,
+        max_steps: usize,
+        timer_permille: u64,
+    ) -> usize {
         let mut steps = 0;
         while steps < max_steps {
             self.drop_stale_timers();

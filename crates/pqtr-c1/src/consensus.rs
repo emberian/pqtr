@@ -183,7 +183,10 @@ pub enum TmOut {
     Vote(Arc<Signed<Vote>>),
     Schedule(Timeout),
     /// `OnTimeoutPrecommit` moved this validator to the next round of `height`.
-    RoundTimedOut { height: u64, round: u32 },
+    RoundTimedOut {
+        height: u64,
+        round: u32,
+    },
     Decided(Arc<DecisionCert>),
 }
 
@@ -260,7 +263,11 @@ impl Tendermint {
     fn get_value(&self) -> Arc<Block> {
         let mut payload = self.payload_tag.clone();
         payload.extend_from_slice(
-            format!("block h={} proposer={} r={}", self.height, self.me, self.round).as_bytes(),
+            format!(
+                "block h={} proposer={} r={}",
+                self.height, self.me, self.round
+            )
+            .as_bytes(),
         );
         Arc::new(Block {
             height: self.height,
@@ -268,7 +275,13 @@ impl Tendermint {
         })
     }
 
-    fn vote(&mut self, sk: &pqtr_core::sig::SigningKey, kind: VoteKind, block_id: Option<Hash>, out: &mut Vec<TmOut>) {
+    fn vote(
+        &mut self,
+        sk: &pqtr_core::sig::SigningKey,
+        kind: VoteKind,
+        block_id: Option<Hash>,
+        out: &mut Vec<TmOut>,
+    ) {
         let v = Arc::new(Signed::sign(
             Vote {
                 domain: self.domain,
@@ -405,7 +418,11 @@ impl Tendermint {
         match highest {
             Some(h) if round < h => false,
             Some(h) if round > h => {
-                let lower: Vec<u32> = self.rounds.range(self.round + 1..round).map(|(&r, _)| r).collect();
+                let lower: Vec<u32> = self
+                    .rounds
+                    .range(self.round + 1..round)
+                    .map(|(&r, _)| r)
+                    .collect();
                 for r in lower {
                     let rs = self.rounds.get_mut(&r).unwrap();
                     rs.prevotes.remove(&signer);
@@ -439,7 +456,11 @@ impl Tendermint {
         }
         if b.height > self.height {
             // At most 8 buffered votes per signer, so no signer can fill the buffer for others.
-            let from_signer = self.future_votes.iter().filter(|x| x.signer == v.signer).count();
+            let from_signer = self
+                .future_votes
+                .iter()
+                .filter(|x| x.signer == v.signer)
+                .count();
             if v.signer < self.n && from_signer < 8 {
                 self.future_votes.push(v);
             }
@@ -460,7 +481,11 @@ impl Tendermint {
     }
 
     /// A proposal arrived. The caller has checked the signature.
-    pub fn on_proposal(&mut self, sk: &pqtr_core::sig::SigningKey, p: Arc<Signed<Proposal>>) -> Vec<TmOut> {
+    pub fn on_proposal(
+        &mut self,
+        sk: &pqtr_core::sig::SigningKey,
+        p: Arc<Signed<Proposal>>,
+    ) -> Vec<TmOut> {
         let mut out = Vec::new();
         self.store_proposal(p);
         if self.is_running() {
@@ -510,7 +535,11 @@ impl Tendermint {
     }
 
     /// A verified decision certificate for the current height: adopt the decision.
-    pub fn on_decision_cert(&mut self, sk: &pqtr_core::sig::SigningKey, dc: Arc<DecisionCert>) -> Vec<TmOut> {
+    pub fn on_decision_cert(
+        &mut self,
+        sk: &pqtr_core::sig::SigningKey,
+        dc: Arc<DecisionCert>,
+    ) -> Vec<TmOut> {
         let mut out = Vec::new();
         if dc.height != self.height || self.decisions.contains_key(&dc.height) || !self.started {
             return out;
@@ -519,7 +548,12 @@ impl Tendermint {
         out
     }
 
-    fn decide(&mut self, sk: &pqtr_core::sig::SigningKey, dc: Arc<DecisionCert>, out: &mut Vec<TmOut>) {
+    fn decide(
+        &mut self,
+        sk: &pqtr_core::sig::SigningKey,
+        dc: Arc<DecisionCert>,
+        out: &mut Vec<TmOut>,
+    ) {
         self.decisions.insert(dc.height, dc.clone());
         out.push(TmOut::Decided(dc));
         let next = self.height + 1;
@@ -561,7 +595,12 @@ impl Tendermint {
             // Line 55: f + 1 validators are in a higher round.
             let mut skip_to = None;
             for (&r, rs) in self.rounds.range(self.round + 1..) {
-                let mut senders: Vec<usize> = rs.prevotes.keys().chain(rs.precommits.keys()).copied().collect();
+                let mut senders: Vec<usize> = rs
+                    .prevotes
+                    .keys()
+                    .chain(rs.precommits.keys())
+                    .copied()
+                    .collect();
                 if let Some(p) = &rs.proposal {
                     senders.push(p.signer);
                 }
@@ -608,7 +647,10 @@ impl Tendermint {
             }
             let rs = self.rounds.entry(round).or_default();
             // Line 34.
-            if self.step == Step::Prevote && rs.prevotes.len() >= self.quorum && !rs.prevote_timeout_scheduled {
+            if self.step == Step::Prevote
+                && rs.prevotes.len() >= self.quorum
+                && !rs.prevote_timeout_scheduled
+            {
                 rs.prevote_timeout_scheduled = true;
                 out.push(TmOut::Schedule(Timeout {
                     kind: TimeoutKind::Prevote,

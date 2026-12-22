@@ -72,7 +72,10 @@ impl Roster {
         for vk in &vks {
             h = h.bytes(&vk.bytes());
         }
-        Self { id: h.finish(), vks }
+        Self {
+            id: h.finish(),
+            vks,
+        }
     }
 
     pub fn n(&self) -> usize {
@@ -102,7 +105,11 @@ impl<T: Clone> Clone for Signed<T> {
 
 impl<T: std::fmt::Debug> std::fmt::Debug for Signed<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Signed {{ signer: {}, body: {:?} }}", self.signer, self.body)
+        write!(
+            f,
+            "Signed {{ signer: {}, body: {:?} }}",
+            self.signer, self.body
+        )
     }
 }
 

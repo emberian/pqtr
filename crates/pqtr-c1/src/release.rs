@@ -58,9 +58,14 @@ impl Drop for PoolShare {
 pub enum PoolState {
     Unused(PoolShare),
     /// Bound to one identity; ω has been sent for it.
-    Locked { id: Vec<u8>, share: PoolShare },
+    Locked {
+        id: Vec<u8>,
+        share: PoolShare,
+    },
     /// ζ has been sent and the share erased.
-    Consumed { id: Vec<u8> },
+    Consumed {
+        id: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,7 +244,10 @@ impl SharePoint for PreMsg {
         self.omega.0.clone()
     }
     fn same_instance(&self, o: &Self) -> bool {
-        self.height == o.height && self.pool == o.pool && self.id == o.id && self.pool_rec == o.pool_rec
+        self.height == o.height
+            && self.pool == o.pool
+            && self.id == o.id
+            && self.pool_rec == o.pool_rec
     }
     fn wire_bytes(&self, q_bits: u32) -> usize {
         8 + 8 + 2 + self.id.len() + 64 + packed_len(self.omega.0.len(), q_bits)
@@ -257,7 +265,10 @@ impl SharePoint for RelMsg {
         r
     }
     fn same_instance(&self, o: &Self) -> bool {
-        self.height == o.height && self.pool == o.pool && self.id == o.id && self.wc_digest == o.wc_digest
+        self.height == o.height
+            && self.pool == o.pool
+            && self.id == o.id
+            && self.wc_digest == o.wc_digest
     }
     fn wire_bytes(&self, q_bits: u32) -> usize {
         8 + 8 + 2 + self.id.len() + 64 + packed_len(self.z1.0.len() + self.z3.0.len(), q_bits)
@@ -309,7 +320,9 @@ pub struct Certified<T> {
 /// row among the first `f + 1` changes the decoded value. With it the signer cannot evaluate
 /// the test, and a row off the polynomial passes with probability `q^-3` per decoding.
 pub fn combination_seed(digests: &[Hash], salt: &Hash) -> Hash {
-    let mut h = Hasher::new(b"c1v2/certify-seed").hash(salt).u64(digests.len() as u64);
+    let mut h = Hasher::new(b"c1v2/certify-seed")
+        .hash(salt)
+        .u64(digests.len() as u64);
     for d in digests {
         h = h.hash(d);
     }
@@ -450,7 +463,13 @@ pub struct WCert {
 impl WCert {
     /// `w_h` if the certificate is valid: every message is validly signed by a distinct
     /// validator for `(height, id)`, there are at least `2f + 1`, and all lie on one polynomial.
-    pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster, salt: &Hash) -> Option<Poly> {
+    pub fn verify(
+        &self,
+        setup: &Setup,
+        shamir: &ShamirCtx,
+        roster: &Roster,
+        salt: &Hash,
+    ) -> Option<Poly> {
         let first = self.pres.first()?;
         if first.body.height != self.height || first.body.id != self.id {
             return None;

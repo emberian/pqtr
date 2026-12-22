@@ -110,7 +110,7 @@ impl C1Params {
         q_bits: 62,
         beta_bits: 50,
         sigma_s_deal: 6.324_555_320_336_759,
-        sigma_p_deal: 19_938_100_000.0,      // 2^34.21, the least width for (C4) at 2^30 releases
+        sigma_p_deal: 19_938_100_000.0, // 2^34.21, the least width for (C4) at 2^30 releases
         sigma_p_prime_deal: 9_603_838_836.0, // 2^32.5 * sqrt(2.5)
         sigma_r: 1.0,
         nu_u1: 33,
@@ -231,7 +231,9 @@ impl C1Params {
         let s = Self::post_proof_width(self.sigma_s_deal);
         let p = Self::post_proof_width(self.sigma_p_deal);
         let pp = Self::post_proof_width(self.sigma_p_prime_deal);
-        let inv = 2.0 * (1.0 / (self.min_honest_dkg_dealers as f64 * s * s) + self.b_hint() / (p * p - pp * pp));
+        let inv = 2.0
+            * (1.0 / (self.min_honest_dkg_dealers as f64 * s * s)
+                + self.b_hint() / (p * p - pp * pp));
         inv.sqrt().recip()
     }
 }
@@ -256,7 +258,10 @@ impl Setup {
             return Err(SetupError::Shape);
         }
         if f > params.max_f {
-            return Err(SetupError::TooManyFaults { f, max_f: params.max_f });
+            return Err(SetupError::TooManyFaults {
+                f,
+                max_f: params.max_f,
+            });
         }
         if n - 2 * f < params.min_honest_dkg_dealers {
             return Err(SetupError::TooFewHonestDealers {
@@ -283,7 +288,10 @@ impl Setup {
     /// For tests and measurements of the mechanics at a real ring size.
     pub fn outside_profile(params: C1Params, n: usize, f: usize) -> Self {
         assert!(n > 3 * f, "need n >= 3f + 1");
-        assert!(n < 2048, "evaluation domain supports at most 2047 validators");
+        assert!(
+            n < 2048,
+            "evaluation domain supports at most 2047 validators"
+        );
         Self {
             params,
             n,

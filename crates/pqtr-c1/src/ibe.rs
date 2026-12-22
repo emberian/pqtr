@@ -51,7 +51,12 @@ impl MasterPubKey {
         Some(Self {
             rho_a: bytes[..32].try_into().ok()?,
             rho_t: bytes[32..64].try_into().ok()?,
-            b: Poly(unpack_bits(&bytes[64..], params.d, params.q_bits, params.q)?),
+            b: Poly(unpack_bits(
+                &bytes[64..],
+                params.d,
+                params.q_bits,
+                params.q,
+            )?),
         })
     }
 }
@@ -118,7 +123,14 @@ impl Zeroize for IdentityKey {
 impl IdentityKey {
     /// Build the key from `(z1, c0, z3)`: the first block is the one value that makes
     /// `F_id z = t` hold (spec §9 step 4).
-    pub fn complete(ring: &RingCtx, mpk: &Mpk, h_id: &NttPoly, z1: Poly, c0: Poly, z3: Poly) -> Self {
+    pub fn complete(
+        ring: &RingCtx,
+        mpk: &Mpk,
+        h_id: &NttPoly,
+        z1: Poly,
+        c0: Poly,
+        z3: Poly,
+    ) -> Self {
         let az1 = ring.mul(&mpk.a, &z1);
         let bc0 = ring.mul(&mpk.b, &c0);
         let hz3 = ring.mul(h_id, &z3);
@@ -141,16 +153,29 @@ impl IdentityKey {
         out
     }
 
-    pub fn from_posted_bytes(ring: &RingCtx, mpk: &Mpk, id: &[u8], bytes: &[u8]) -> Result<Self, C1Error> {
+    pub fn from_posted_bytes(
+        ring: &RingCtx,
+        mpk: &Mpk,
+        id: &[u8],
+        bytes: &[u8],
+    ) -> Result<Self, C1Error> {
         let d = ring.d;
         let (z1, n1) = unpack_centered(ring.m, bytes, d).ok_or(C1Error::MalformedKey)?;
         let (c0, n2) = unpack_centered(ring.m, &bytes[n1..], d).ok_or(C1Error::MalformedKey)?;
-        let (z3, n3) = unpack_centered(ring.m, &bytes[n1 + n2..], d).ok_or(C1Error::MalformedKey)?;
+        let (z3, n3) =
+            unpack_centered(ring.m, &bytes[n1 + n2..], d).ok_or(C1Error::MalformedKey)?;
         if n1 + n2 + n3 != bytes.len() {
             return Err(C1Error::MalformedKey);
         }
         let h_id = ring.expand_h_id(id);
-        Ok(Self::complete(ring, mpk, &h_id, Poly(z1), Poly(c0), Poly(z3)))
+        Ok(Self::complete(
+            ring,
+            mpk,
+            &h_id,
+            Poly(z1),
+            Poly(c0),
+            Poly(z3),
+        ))
     }
 }
 
@@ -173,7 +198,13 @@ pub struct KeyBounds {
 /// with these three bounds, not about every vector within `B_z`: a holder of the trapdoor can
 /// move a multiple of `2^12` into `c0` at no visible cost in the total norm, and such a key
 /// decodes honest ciphertexts wrongly (consistency-liveness.md Proposition K3 (b)).
-pub fn key_valid(ring: &RingCtx, mpk: &Mpk, bounds: &KeyBounds, id: &[u8], key: &IdentityKey) -> Result<(), C1Error> {
+pub fn key_valid(
+    ring: &RingCtx,
+    mpk: &Mpk,
+    bounds: &KeyBounds,
+    id: &[u8],
+    key: &IdentityKey,
+) -> Result<(), C1Error> {
     let d = ring.d;
     if [&key.z_full0, &key.z1, &key.c0, &key.z3]
         .iter()
@@ -195,7 +226,12 @@ pub fn key_valid(ring: &RingCtx, mpk: &Mpk, bounds: &KeyBounds, id: &[u8], key: 
     if norm > bounds.b_z {
         return Err(C1Error::KeyNorm);
     }
-    if key.c0.0.iter().any(|&c| ring.m.to_centered(c).unsigned_abs() > bounds.c0_inf) {
+    if key
+        .c0
+        .0
+        .iter()
+        .any(|&c| ring.m.to_centered(c).unsigned_abs() > bounds.c0_inf)
+    {
         return Err(C1Error::KeyHighPart);
     }
     if ring.norm_sq(&[&key.z3]).sqrt() > bounds.b_3 {
@@ -204,7 +240,11 @@ pub fn key_valid(ring: &RingCtx, mpk: &Mpk, bounds: &KeyBounds, id: &[u8], key: 
     Ok(())
 }
 
-fn fo_expand(mpk_digest: &Hash, id: &[u8], seed: &[u8; 32]) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 64]>) {
+fn fo_expand(
+    mpk_digest: &Hash,
+    id: &[u8],
+    seed: &[u8; 32],
+) -> (Zeroizing<[u8; 32]>, Zeroizing<[u8; 64]>) {
     let mut out = Zeroizing::new([0u8; 96]);
     shake256(
         &[
@@ -255,7 +295,13 @@ pub fn sample_enc_randomness(ring: &RingCtx, coins: &[u8; 64]) -> EncRandomness 
 }
 
 /// Deterministic KEM encryption of the 256-bit `seed` under `coins`. Uses `b` exactly.
-fn kem_encrypt(ring: &RingCtx, mpk: &Mpk, h_id: &NttPoly, seed: &[u8; 32], coins: &[u8; 64]) -> Vec<u8> {
+fn kem_encrypt(
+    ring: &RingCtx,
+    mpk: &Mpk,
+    h_id: &NttPoly,
+    seed: &[u8; 32],
+    coins: &[u8; 64],
+) -> Vec<u8> {
     let p = &ring.params;
     let m = ring.m;
     let rnd = sample_enc_randomness(ring, coins);
@@ -275,7 +321,11 @@ fn kem_encrypt(ring: &RingCtx, mpk: &Mpk, h_id: &NttPoly, seed: &[u8; 32], coins
     pack_bits(&u0.0, p.q_bits, &mut out);
     pack_bits(&drop(&u1.0, p.nu_u1), p.q_bits - p.nu_u1, &mut out);
     pack_bits(&drop(&u2.0, p.nu_u2), p.q_bits - p.nu_u2, &mut out);
-    pack_bits(&drop(&v.0[..KEM_MSG_BITS], p.nu_v), p.q_bits - p.nu_v, &mut out);
+    pack_bits(
+        &drop(&v.0[..KEM_MSG_BITS], p.nu_v),
+        p.q_bits - p.nu_v,
+        &mut out,
+    );
     debug_assert_eq!(out.len(), p.ct_kem_bytes());
     out
 }
@@ -472,7 +522,10 @@ pub fn extract_with_trapdoor(
     let p1 = p_sampler.sample_poly(ring.m, ring.d, rng);
     let p3 = pp_sampler.sample_poly(ring.m, ring.d, rng);
     let h_id = ring.expand_h_id(id);
-    let w = ring.add(&p0, &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &p3)));
+    let w = ring.add(
+        &p0,
+        &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &p3)),
+    );
     let (c0, _c1) = ring.decomp(&ring.sub(&mpk.t, &w));
     let z1 = ring.add(&p1, &ring.mul(&ring.ntt(s), &c0));
     IdentityKey::complete(ring, mpk, &h_id, z1, c0, p3)

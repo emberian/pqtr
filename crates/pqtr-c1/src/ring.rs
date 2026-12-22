@@ -91,11 +91,21 @@ impl RingCtx {
     }
 
     pub fn add(&self, a: &Poly, b: &Poly) -> Poly {
-        Poly(a.0.iter().zip(&b.0).map(|(&x, &y)| self.m.add(x, y)).collect())
+        Poly(
+            a.0.iter()
+                .zip(&b.0)
+                .map(|(&x, &y)| self.m.add(x, y))
+                .collect(),
+        )
     }
 
     pub fn sub(&self, a: &Poly, b: &Poly) -> Poly {
-        Poly(a.0.iter().zip(&b.0).map(|(&x, &y)| self.m.sub(x, y)).collect())
+        Poly(
+            a.0.iter()
+                .zip(&b.0)
+                .map(|(&x, &y)| self.m.sub(x, y))
+                .collect(),
+        )
     }
 
     pub fn neg(&self, a: &Poly) -> Poly {
@@ -103,11 +113,21 @@ impl RingCtx {
     }
 
     pub fn ntt_add(&self, a: &NttPoly, b: &NttPoly) -> NttPoly {
-        NttPoly(a.0.iter().zip(&b.0).map(|(&x, &y)| self.m.add(x, y)).collect())
+        NttPoly(
+            a.0.iter()
+                .zip(&b.0)
+                .map(|(&x, &y)| self.m.add(x, y))
+                .collect(),
+        )
     }
 
     pub fn ntt_mul(&self, a: &NttPoly, b: &NttPoly) -> NttPoly {
-        NttPoly(a.0.iter().zip(&b.0).map(|(&x, &y)| self.m.mul(x, y)).collect())
+        NttPoly(
+            a.0.iter()
+                .zip(&b.0)
+                .map(|(&x, &y)| self.m.mul(x, y))
+                .collect(),
+        )
     }
 
     /// `a * b` for `a` in evaluation form and `b` in coefficient form.

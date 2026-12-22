@@ -64,7 +64,12 @@ pub(crate) fn encrypt_to(sim: &Sim, id: &[u8], msg: &[u8]) -> Ciphertext {
     ibe::encrypt_with_seed(&sim.ring, &mpk, id, msg, b"", rng.next_bytes32())
 }
 
-pub(crate) fn decrypt_with(sim: &Sim, id: &[u8], key: &IdentityKey, ct: &Ciphertext) -> Result<Vec<u8>, ibe::C1Error> {
+pub(crate) fn decrypt_with(
+    sim: &Sim,
+    id: &[u8],
+    key: &IdentityKey,
+    ct: &Ciphertext,
+) -> Result<Vec<u8>, ibe::C1Error> {
     let mpk = sim.validators[sim.honest()[0]].mpk.clone().unwrap();
     ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), id, key, ct, b"")
 }
@@ -78,23 +83,43 @@ pub(crate) fn key_of(v: &Validator, height: u64) -> Option<&IdentityKey> {
 pub(crate) fn assert_released(sim: &Sim, height: u64) -> Vec<u8> {
     let honest = sim.honest();
     let id = sim.validators[honest[0]].heights[&height].id.clone();
-    let reference = key_of(&sim.validators[honest[0]], height).expect("key").clone();
+    let reference = key_of(&sim.validators[honest[0]], height)
+        .expect("key")
+        .clone();
     for &i in &honest {
         let v = &sim.validators[i];
-        assert!(v.has_decided(height), "validator {i} did not decide {height}");
+        assert!(
+            v.has_decided(height),
+            "validator {i} did not decide {height}"
+        );
         assert_eq!(v.heights[&height].id, id);
-        let key = key_of(v, height).unwrap_or_else(|| panic!("validator {i} has no key for {height}"));
+        let key =
+            key_of(v, height).unwrap_or_else(|| panic!("validator {i} has no key for {height}"));
         assert_eq!(*key, reference, "combiners agree");
         // Order of this validator's own steps: decision, then ω (content identities), then ζ.
-        let pos = |want: &dyn Fn(&crate::validator::Trace) -> bool| v.trace.iter().position(|t| want(t));
-        let decided = pos(&|t| matches!(t, crate::validator::Trace::Decided { height: h, .. } if *h == height)).expect("decided");
-        let pre = pos(&|t| matches!(t, crate::validator::Trace::SentPre { height: h, .. } if *h == height));
-        let rel = pos(&|t| matches!(t, crate::validator::Trace::SentRel { height: h, .. } if *h == height));
+        let pos =
+            |want: &dyn Fn(&crate::validator::Trace) -> bool| v.trace.iter().position(|t| want(t));
+        let decided = pos(
+            &|t| matches!(t, crate::validator::Trace::Decided { height: h, .. } if *h == height),
+        )
+        .expect("decided");
+        let pre = pos(
+            &|t| matches!(t, crate::validator::Trace::SentPre { height: h, .. } if *h == height),
+        );
+        let rel = pos(
+            &|t| matches!(t, crate::validator::Trace::SentRel { height: h, .. } if *h == height),
+        );
         if let Some(rel) = rel {
-            assert!(decided < rel, "validator {i} sent ζ for {height} before deciding it");
+            assert!(
+                decided < rel,
+                "validator {i} sent ζ for {height} before deciding it"
+            );
         }
         if let (Some(pre), false) = (pre, v.config.slot_bound) {
-            assert!(decided < pre, "validator {i} sent ω for {height} before deciding it");
+            assert!(
+                decided < pre,
+                "validator {i} sent ω for {height} before deciding it"
+            );
         }
     }
     let mpk = sim.validators[honest[0]].mpk.clone().unwrap();
@@ -105,15 +130,21 @@ pub(crate) fn assert_released(sim: &Sim, height: u64) -> Vec<u8> {
 /// No evidence held by an honest validator accuses an honest validator, and all of it verifies.
 pub(crate) fn assert_no_honest_blamed(sim: &Sim) {
     for e in sim.honest_evidence() {
-        assert!(sim.corrupt.contains(&e.culprit()), "honest validator {} blamed", e.culprit());
+        assert!(
+            sim.corrupt.contains(&e.culprit()),
+            "honest validator {} blamed",
+            e.culprit()
+        );
         assert!(
             e.verify(&sim.setup, &sim.shamir, &sim.roster),
             "evidence against {} does not verify: {}",
             e.culprit(),
             match e {
                 crate::validator::Evidence::Dealing(..) => "dealing".to_string(),
-                crate::validator::Evidence::Vk(o) => format!("vk, certificate of {}", o.certificate.len()),
-                crate::validator::Evidence::Omega(o) => format!("omega, certificate of {}", o.certificate.len()),
+                crate::validator::Evidence::Vk(o) =>
+                    format!("vk, certificate of {}", o.certificate.len()),
+                crate::validator::Evidence::Omega(o) =>
+                    format!("omega, certificate of {}", o.certificate.len()),
                 crate::validator::Evidence::Echo(a, _) => format!("two echoes of {}", a.signer),
                 crate::validator::Evidence::Zeta(o) => format!(
                     "zeta, height {}, certificate signers {:?}, degree {}, agree_min {}",
@@ -128,7 +159,12 @@ pub(crate) fn assert_no_honest_blamed(sim: &Sim) {
 }
 
 /// Evaluate at `at` the vector polynomial of degree `< xs.len()` through `(xs[i], rows[i])`.
-pub(crate) fn lagrange_eval(m: crate::field::ModCtx, xs: &[u64], rows: &[&[u64]], at: u64) -> Vec<u64> {
+pub(crate) fn lagrange_eval(
+    m: crate::field::ModCtx,
+    xs: &[u64],
+    rows: &[&[u64]],
+    at: u64,
+) -> Vec<u64> {
     let mut out = vec![0u64; rows[0].len()];
     for (i, &xi) in xs.iter().enumerate() {
         let mut num = 1u64;
@@ -178,7 +214,12 @@ pub(crate) fn is_echo(m: &NetMsg) -> bool {
 /// `(kind, height, round, block id)` of a vote message.
 pub(crate) fn vote_of(m: &NetMsg) -> Option<(VoteKind, u64, u32, Option<pqtr_core::Hash>)> {
     match m {
-        NetMsg::Vote(v) => Some((v.vote.body.kind, v.vote.body.height, v.vote.body.round, v.vote.body.block_id)),
+        NetMsg::Vote(v) => Some((
+            v.vote.body.kind,
+            v.vote.body.height,
+            v.vote.body.round,
+            v.vote.body.block_id,
+        )),
         _ => None,
     }
 }
@@ -215,7 +256,16 @@ pub(crate) fn honest_w(sim: &Sim, height: u64) -> Poly {
     let parties: Vec<usize> = honest[..k].to_vec();
     let rows: Vec<&[u64]> = parties
         .iter()
-        .map(|&i| sim.validators[i].heights[&height].my_pre.as_ref().unwrap().body.omega.0.as_slice())
+        .map(|&i| {
+            sim.validators[i].heights[&height]
+                .my_pre
+                .as_ref()
+                .unwrap()
+                .body
+                .omega
+                .0
+                .as_slice()
+        })
         .collect();
     Poly(sim.shamir.interpolate_at_zero(&parties, &rows).unwrap())
 }
@@ -223,7 +273,9 @@ pub(crate) fn honest_w(sim: &Sim, height: u64) -> Poly {
 /// `w' = t - beta * 1`: the syndrome that steers `c0` to the constant 1 (v1 audit, P1-3).
 pub(crate) fn steered_w(sim: &Sim) -> Poly {
     let mpk = sim.validators[sim.honest()[0]].mpk.clone().unwrap();
-    let beta = sim.ring.constant(sim.ring.m.reduce_u64(sim.setup.params.beta()));
+    let beta = sim
+        .ring
+        .constant(sim.ring.m.reduce_u64(sim.setup.params.beta()));
     sim.ring.sub(&mpk.t, &beta)
 }
 
@@ -257,7 +309,12 @@ pub(crate) struct EarlyRelease {
     pub what: &'static str,
 }
 
-fn release_parts(msg: &NetMsg) -> (Option<&Arc<crate::msg::Signed<PreMsg>>>, Option<&Arc<crate::msg::Signed<RelMsg>>>) {
+fn release_parts(
+    msg: &NetMsg,
+) -> (
+    Option<&Arc<crate::msg::Signed<PreMsg>>>,
+    Option<&Arc<crate::msg::Signed<RelMsg>>>,
+) {
     match msg {
         NetMsg::Pre(m) => (Some(m), None),
         NetMsg::Rel(m) => (None, Some(m)),
@@ -277,12 +334,15 @@ fn release_parts(msg: &NetMsg) -> (Option<&Arc<crate::msg::Signed<PreMsg>>>, Opt
 pub(crate) fn releases_before_decision(sim: &Sim) -> Vec<EarlyRelease> {
     let n = sim.setup.n;
     let mut blocks: Vec<BTreeMap<pqtr_core::Hash, Arc<Block>>> = vec![BTreeMap::new(); n];
-    let mut precommits: Vec<BTreeMap<(u64, u32, pqtr_core::Hash), BTreeSet<usize>>> = vec![BTreeMap::new(); n];
+    let mut precommits: Vec<BTreeMap<(u64, u32, pqtr_core::Hash), BTreeSet<usize>>> =
+        vec![BTreeMap::new(); n];
     let mut pres: Vec<BTreeMap<(u64, Vec<u8>), BTreeSet<usize>>> = vec![BTreeMap::new(); n];
     let mut early = Vec::new();
-    let absorb = |at: usize, msg: &NetMsg, blocks: &mut Vec<BTreeMap<pqtr_core::Hash, Arc<Block>>>,
-                      precommits: &mut Vec<BTreeMap<(u64, u32, pqtr_core::Hash), BTreeSet<usize>>>,
-                      pres: &mut Vec<BTreeMap<(u64, Vec<u8>), BTreeSet<usize>>>| {
+    let absorb = |at: usize,
+                  msg: &NetMsg,
+                  blocks: &mut Vec<BTreeMap<pqtr_core::Hash, Arc<Block>>>,
+                  precommits: &mut Vec<BTreeMap<(u64, u32, pqtr_core::Hash), BTreeSet<usize>>>,
+                  pres: &mut Vec<BTreeMap<(u64, Vec<u8>), BTreeSet<usize>>>| {
         match msg {
             NetMsg::Proposal(p) if p.verify(&sim.roster) => {
                 blocks[at].insert(p.body.block.id(), p.body.block.clone());
@@ -290,25 +350,35 @@ pub(crate) fn releases_before_decision(sim: &Sim) -> Vec<EarlyRelease> {
             NetMsg::Vote(v) if v.vote.verify(&sim.roster) => {
                 let b = &v.vote.body;
                 if let (VoteKind::Precommit, Some(id)) = (b.kind, b.block_id) {
-                    precommits[at].entry((b.height, b.round, id)).or_default().insert(v.vote.signer);
+                    precommits[at]
+                        .entry((b.height, b.round, id))
+                        .or_default()
+                        .insert(v.vote.signer);
                 }
             }
             NetMsg::Decision(dc) if dc.verify(&sim.setup, &sim.roster) => {
                 blocks[at].insert(dc.block.id(), dc.block.clone());
-                let e = precommits[at].entry((dc.height, dc.round, dc.block.id())).or_default();
+                let e = precommits[at]
+                    .entry((dc.height, dc.round, dc.block.id()))
+                    .or_default();
                 e.extend(dc.precommits.iter().map(|p| p.signer));
             }
             _ => {}
         }
         if let (Some(m), _) = release_parts(msg) {
             if m.verify(&sim.roster) {
-                pres[at].entry((m.body.height, m.body.id.clone())).or_default().insert(m.signer);
+                pres[at]
+                    .entry((m.body.height, m.body.id.clone()))
+                    .or_default()
+                    .insert(m.signer);
             }
         }
     };
     for ev in &sim.events {
         match ev {
-            Event::Deliver { to, msg, .. } => absorb(*to, msg, &mut blocks, &mut precommits, &mut pres),
+            Event::Deliver { to, msg, .. } => {
+                absorb(*to, msg, &mut blocks, &mut precommits, &mut pres)
+            }
             Event::Emit { from, msg } => {
                 let i = *from;
                 if sim.is_honest(i) {
@@ -324,7 +394,11 @@ pub(crate) fn releases_before_decision(sim: &Sim) -> Vec<EarlyRelease> {
                     let (pre, rel) = release_parts(msg);
                     if let Some(m) = pre.filter(|m| m.signer == i) {
                         if !decided(m.body.height, &m.body.id) {
-                            early.push(EarlyRelease { from: i, height: m.body.height, what: "omega" });
+                            early.push(EarlyRelease {
+                                from: i,
+                                height: m.body.height,
+                                what: "omega",
+                            });
                         }
                     }
                     if let Some(m) = rel.filter(|m| m.signer == i) {
@@ -333,7 +407,11 @@ pub(crate) fn releases_before_decision(sim: &Sim) -> Vec<EarlyRelease> {
                             .map(|s| s.len())
                             .unwrap_or(0);
                         if !decided(m.body.height, &m.body.id) || have < sim.setup.agree_min() {
-                            early.push(EarlyRelease { from: i, height: m.body.height, what: "zeta" });
+                            early.push(EarlyRelease {
+                                from: i,
+                                height: m.body.height,
+                                what: "zeta",
+                            });
                         }
                     }
                 }

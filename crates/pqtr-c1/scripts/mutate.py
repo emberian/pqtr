@@ -34,12 +34,21 @@ SRC = os.path.join("crates", "pqtr-c1", "src")
 # (name, file, old text, new text, test filter, what the mutation removes)
 MUTATIONS = [
     ("seeds-unbound-roster", "validator.rs",
-     "        .hash(&roster.id)\n        .finish();\n    (rho, keccak(&[b\"c1v2/rho_a\", &rho]), keccak(&[b\"c1v2/rho_t\", &rho]))",
+     '.hash(&roster.id)\n'
+     '        .finish();\n'
+     '    (\n'
+     '        rho,\n'
+     '        keccak(&[b"c1v2/rho_a", &rho]),\n'
+     '        keccak(&[b"c1v2/rho_t", &rho]),\n'
+     '    )',
      "        .finish();\n    (rho, keccak(&[b\"c1v2/rho_a\", &rho]), keccak(&[b\"c1v2/rho_t\", &rho]))",
      "c1v2_dkg_seeds_are_public_and_fixed_before_dealing",
      "the public seeds of a and t bind the roster"),
     ("vk-from-open-transcript", "validator.rs",
-     "state.has_open_verdicts() {\n            return Err(DkgError::SessionOpen);",
+     'state\n'
+     '            .has_open_verdicts()\n'
+     '        {\n'
+     '            return Err(DkgError::SessionOpen);',
      "state.has_open_verdicts() && false {\n            return Err(DkgError::SessionOpen);",
      "c1v2_dkg_vk_only_from_a_closed_transcript",
      "vk is made only after every accepted dealing has its verdict"),
@@ -264,7 +273,9 @@ MUTATIONS = [
      "c1v2_dealing_complaints_blame_only_the_guilty",
      "the key in an Open complaint carries the dealer's signature"),
     ("answer-any-envelope", "dealing.rs",
-     "        && a.body.envelope.committed_under(&header.body, complainer, shamir.n)\n",
+     '&& a.body\n'
+     '            .envelope\n'
+     '            .committed_under(&header.body, complainer, shamir.n)',
      "",
      "c1v2_prep_under_delays_exposes_no_share_and_blames_nobody",
      "an answer must carry the committed envelope"),
@@ -329,7 +340,14 @@ MUTATIONS = [
      "c1v2_dkg_needs_n_minus_f_qualified_dealers",
      "DKG aborts below n - f qualified dealers"),
     ("no-late-attribution", "validator.rs",
-     "            if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &wc.pres, &m) == Some(false) {",
+     'if release::on_certified_polynomial(\n'
+     '                &self.setup,\n'
+     '                &self.shamir,\n'
+     '                &self.roster,\n'
+     '                &wc.pres,\n'
+     '                &m,\n'
+     '            ) == Some(false)\n'
+     '            {',
      "            if false && release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &wc.pres, &m) == Some(false) {",
      "c1v2_attribution_of_off_polynomial_shares",
      "values arriving after the certificate are still attributed"),
@@ -389,7 +407,10 @@ MUTATIONS = [
      "c1v2_shares_on_two_polynomials_release_under_one_w",
      "one echo per pool"),
     ("echo-equivocation-unpunished", "validator.rs",
-     "            if first.body != m.body && !hr.echo_convicted.contains(&m.signer) && m.verify(&self.roster) {",
+     'if first.body != m.body\n'
+     '                && !hr.echo_convicted.contains(&m.signer)\n'
+     '                && m.verify(&self.roster)\n'
+     '            {',
      "            if false && first.body != m.body && !hr.echo_convicted.contains(&m.signer) && m.verify(&self.roster) {",
      "c1v2_shares_on_two_polynomials_release_under_one_w",
      "two different echoes of one signer for one pool are evidence"),
@@ -399,7 +420,9 @@ MUTATIONS = [
      "c1v2_shares_on_two_polynomials_release_under_one_w",
      "echo evidence needs two different echoes"),
     ("decoder-seed-without-salt", "release.rs",
-     "    let mut h = Hasher::new(b\"c1v2/certify-seed\").hash(salt).u64(digests.len() as u64);",
+     'let mut h = Hasher::new(b"c1v2/certify-seed")\n'
+     '        .hash(salt)\n'
+     '        .u64(digests.len() as u64);',
      "    let mut h = Hasher::new(b\"c1v2/certify-seed\").u64(digests.len() as u64);",
      "c1v2_combination_seed_binds_every_digest",
      "the decoder's combinations depend on a salt the signers do not know"),
@@ -419,7 +442,12 @@ MUTATIONS = [
      "c1v2_echo_quorum_is_n_minus_f",
      "the echo quorum is n - f, not 2f + 1, when n > 3f + 1"),
     ("key-valid-no-high-part-bound", "ibe.rs",
-     "    if key.c0.0.iter().any(|&c| ring.m.to_centered(c).unsigned_abs() > bounds.c0_inf) {",
+     'if key\n'
+     '        .c0\n'
+     '        .0\n'
+     '        .iter()\n'
+     '        .any(|&c| ring.m.to_centered(c).unsigned_abs() > bounds.c0_inf)\n'
+     '    {',
      "    if false && key.c0.0.iter().any(|&c| ring.m.to_centered(c).unsigned_abs() > bounds.c0_inf) {",
      "c1v2_key_valid_bounds_the_high_part_and_the_identity_block",
      "KeyValid bounds every coefficient of c0 by M"),
@@ -439,7 +467,9 @@ MUTATIONS = [
      "c1v2_a_repeated_omega_is_answered_with_the_key",
      "a repeated omega is answered with the key or the W-certificate"),
     ("repeated-omega-answered-every-time", "validator.rs",
-     "        if hr.replied.contains(&m.signer) || !hr.pres",
+     'if hr.replied.contains(&m.signer)\n'
+     '            || !hr\n'
+     '                .pres',
      "        if !hr.pres",
      "c1v2_a_repeated_omega_is_answered_with_the_key",
      "one answer per signer between two ticks"),

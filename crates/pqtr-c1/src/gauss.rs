@@ -105,7 +105,11 @@ impl ShakeRng {
     pub fn next_below(&mut self, bound: u64) -> u64 {
         assert!(bound > 0);
         let bits = 64 - (bound - 1).leading_zeros().min(63);
-        let mask = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+        let mask = if bits >= 64 {
+            u64::MAX
+        } else {
+            (1u64 << bits) - 1
+        };
         loop {
             let cand = self.next_u64() & mask;
             if cand < bound {
@@ -432,10 +436,16 @@ impl GaussianSampler {
     }
 
     pub fn sample_poly(&self, m: ModCtx, d: usize, rng: &mut ShakeRng) -> Poly {
-        Poly((0..d).map(|_| m.from_centered(self.sample_i64(rng))).collect())
+        Poly(
+            (0..d)
+                .map(|_| m.from_centered(self.sample_i64(rng)))
+                .collect(),
+        )
     }
 
     pub fn sample_vec_mod_q(&self, m: ModCtx, len: usize, rng: &mut ShakeRng) -> Vec<u64> {
-        (0..len).map(|_| m.from_centered(self.sample_i64(rng))).collect()
+        (0..len)
+            .map(|_| m.from_centered(self.sample_i64(rng)))
+            .collect()
     }
 }

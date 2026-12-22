@@ -8,16 +8,16 @@ use super::support::*;
 use crate::dealing::{self, Cheat};
 use crate::gauss::ShakeRng;
 use crate::ibe;
-use crate::params::{Mechanism, Setup};
 use crate::msg::Signed;
+use crate::params::{Mechanism, Setup};
 use crate::release::{self, EchoMsg, PoolState, PreMsg, WCert};
 use crate::ring::{NttPoly, Poly};
 use crate::sim::{DealingHooks, Event, Sim};
-use pqtr_core::sig::SIG_LEN;
-use std::collections::BTreeSet;
 use crate::v3s;
 use crate::validator::{Evidence, NetMsg};
+use pqtr_core::sig::SIG_LEN;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -56,10 +56,23 @@ fn pool_with_shares_on_two_polynomials(setup: Setup) -> Sim {
                         }
                     }
                 };
-                let cheat = Cheat { tamper: Some(&tamper), ..Cheat::default() };
-                let d = dealing::deal_cheating(ctx.spec, ctx.shamir, ctx.keys, &secrets, &cheat, &mut rng);
+                let cheat = Cheat {
+                    tamper: Some(&tamper),
+                    ..Cheat::default()
+                };
+                let d = dealing::deal_cheating(
+                    ctx.spec, ctx.shamir, ctx.keys, &secrets, &cheat, &mut rng,
+                );
                 let accepted = SHIFTED.iter().all(|&i| {
-                    v3s::verify_opening(&ctx.spec.shape(), ctx.shamir, 5, i, &d.header.body.proof, &d.openings[i]).is_ok()
+                    v3s::verify_opening(
+                        &ctx.spec.shape(),
+                        ctx.shamir,
+                        5,
+                        i,
+                        &d.header.body.proof,
+                        &d.openings[i],
+                    )
+                    .is_ok()
                 });
                 if accepted {
                     *dealt = d;
@@ -71,8 +84,14 @@ fn pool_with_shares_on_two_polynomials(setup: Setup) -> Sim {
     };
     let report = sim.run_prep_with(POOL, &mut hooks);
     drop(hooks);
-    assert!(*tries.borrow() > 1, "the first challenge does not have the zero column");
-    assert!(report.complaints.is_empty(), "every validator accepted every dealing");
+    assert!(
+        *tries.borrow() > 1,
+        "the first challenge does not have the zero column"
+    );
+    assert!(
+        report.complaints.is_empty(),
+        "every validator accepted every dealing"
+    );
     for v in &sim.validators {
         assert_eq!(v.pool_record(POOL).unwrap().qualified, vec![0, 1, 4, 5, 6]);
         assert!(matches!(v.pool_state(POOL), Some(PoolState::Unused(_))));
@@ -84,10 +103,27 @@ fn pool_with_shares_on_two_polynomials(setup: Setup) -> Sim {
 fn completing_pre(sim: &Sim, through: &[usize], z: usize) -> NetMsg {
     let rows: Vec<&[u64]> = through
         .iter()
-        .map(|&i| sim.validators[i].heights[&POOL].my_pre.as_ref().unwrap().body.omega.0.as_slice())
+        .map(|&i| {
+            sim.validators[i].heights[&POOL]
+                .my_pre
+                .as_ref()
+                .unwrap()
+                .body
+                .omega
+                .0
+                .as_slice()
+        })
         .collect();
     let omega = Poly(sim.shamir.interpolate_at_party(through, &rows, z).unwrap());
-    let body = PreMsg { omega, ..sim.validators[0].heights[&POOL].my_pre.as_ref().unwrap().body.clone() };
+    let body = PreMsg {
+        omega,
+        ..sim.validators[0].heights[&POOL]
+            .my_pre
+            .as_ref()
+            .unwrap()
+            .body
+            .clone()
+    };
     NetMsg::Pre(Arc::new(sim.adv_sign(z, body)))
 }
 
@@ -98,7 +134,13 @@ fn honest_pre(sim: &Sim, i: usize) -> NetMsg {
 /// The adversary's value of `p1 + s c0` at 0 from one honest ζ and its own two shares.
 fn z1_at_zero(sim: &Sim, honest: usize, c0: &Poly, own: &[(usize, Poly, Poly)]) -> Poly {
     let ring = &sim.ring;
-    let zeta = sim.validators[honest].heights[&POOL].my_rel.as_ref().expect("an honest ζ").body.z1.clone();
+    let zeta = sim.validators[honest].heights[&POOL]
+        .my_rel
+        .as_ref()
+        .expect("an honest ζ")
+        .body
+        .z1
+        .clone();
     let mut parties = vec![honest];
     let mut rows = vec![zeta.0];
     for (z, p1, s) in own {
@@ -113,7 +155,10 @@ fn z1_at_zero(sim: &Sim, honest: usize, c0: &Poly, own: &[(usize, Poly, Poly)]) 
 /// different `w` came out, the `s` computed from them.
 fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     let mut setup = toy(7, 2);
-    setup.mech = setup.mech.without(Mechanism::V3sRows384).without(Mechanism::MaskedCombinations);
+    setup.mech = setup
+        .mech
+        .without(Mechanism::V3sRows384)
+        .without(Mechanism::MaskedCombinations);
     if !echo_rule {
         setup.mech = setup.mech.without(Mechanism::EchoQuorum);
     }
@@ -124,8 +169,14 @@ fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     let own: Vec<(usize, Poly, Poly)> = [5usize, 6]
         .iter()
         .map(|&z| {
-            let Some(PoolState::Unused(share)) = sim.validators[z].pool_state(POOL) else { unreachable!() };
-            (z, share.p1.clone(), sim.validators[z].sk_share().unwrap().s.clone())
+            let Some(PoolState::Unused(share)) = sim.validators[z].pool_state(POOL) else {
+                unreachable!()
+            };
+            (
+                z,
+                share.p1.clone(),
+                sim.validators[z].sk_share().unwrap().s.clone(),
+            )
         })
         .collect();
     decide_holding_release(&mut sim, POOL, POOL);
@@ -137,7 +188,16 @@ fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     let w_of = |sim: &Sim, through: &[usize]| {
         let rows: Vec<&[u64]> = through
             .iter()
-            .map(|&i| sim.validators[i].heights[&POOL].my_pre.as_ref().unwrap().body.omega.0.as_slice())
+            .map(|&i| {
+                sim.validators[i].heights[&POOL]
+                    .my_pre
+                    .as_ref()
+                    .unwrap()
+                    .body
+                    .omega
+                    .0
+                    .as_slice()
+            })
             .collect();
         Poly(sim.shamir.interpolate_at_zero(through, &rows).unwrap())
     };
@@ -147,7 +207,13 @@ fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     let digest = |w: &Poly| release::w_digest(POOL, POOL, &id, w);
     // Validators 0, 1, 2 are shown {0, 1, 2} and the corrupt validators' ω on that polynomial;
     // validators 3 and 4 are shown {2, 3, 4} and their ω on the other.
-    for (to, through) in [(0usize, first), (1, first), (2, first), (3, second), (4, second)] {
+    for (to, through) in [
+        (0usize, first),
+        (1, first),
+        (2, first),
+        (3, second),
+        (4, second),
+    ] {
         for &i in through.iter().filter(|&&i| i != to) {
             let m = honest_pre(&sim, i);
             sim.deliver_direct(i, to, &m);
@@ -157,35 +223,66 @@ fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
             sim.deliver_direct(z, to, &m);
         }
         let w = if to < 3 { &w1 } else { &w2 };
-        assert_eq!(sim.validators[to].heights[&POOL].w.as_ref(), Some(w), "validator {to} certified");
+        assert_eq!(
+            sim.validators[to].heights[&POOL].w.as_ref(),
+            Some(w),
+            "validator {to} certified"
+        );
         // The corrupt validators echo to each group the value it certified. Towards 3 and 4
         // the adversary adds echoes of that value under the names of 0 and 1, which it cannot
         // sign.
         for z in [5usize, 6] {
-            let body = EchoMsg { height: POOL, pool: POOL, id: id.clone(), w_digest: digest(w) };
+            let body = EchoMsg {
+                height: POOL,
+                pool: POOL,
+                id: id.clone(),
+                w_digest: digest(w),
+            };
             let m = NetMsg::Echo(Arc::new(sim.adv_sign(z, body)));
             sim.deliver_direct(z, to, &m);
         }
         if to >= 3 {
             for name in [0usize, 1] {
-                let body = EchoMsg { height: POOL, pool: POOL, id: id.clone(), w_digest: digest(&w2) };
-                let m = NetMsg::Echo(Arc::new(Signed::from_parts(body, name, vec![0x5a; SIG_LEN])));
+                let body = EchoMsg {
+                    height: POOL,
+                    pool: POOL,
+                    id: id.clone(),
+                    w_digest: digest(&w2),
+                };
+                let m = NetMsg::Echo(Arc::new(Signed::from_parts(
+                    body,
+                    name,
+                    vec![0x5a; SIG_LEN],
+                )));
                 sim.deliver_direct(5, to, &m);
             }
         }
     }
     // Validator 0 also sees the echo that corrupt validator 5 signed for the other group.
-    let body = EchoMsg { height: POOL, pool: POOL, id: id.clone(), w_digest: digest(&w2) };
+    let body = EchoMsg {
+        height: POOL,
+        pool: POOL,
+        id: id.clone(),
+        w_digest: digest(&w2),
+    };
     let m = NetMsg::Echo(Arc::new(sim.adv_sign(5, body)));
     sim.deliver_direct(5, 0, &m);
     // Validators 0, 1, 2 are also shown the certificate of the other value.
-    let mut pres: Vec<Arc<Signed<PreMsg>>> =
-        second.iter().map(|&i| sim.validators[i].heights[&POOL].my_pre.clone().unwrap()).collect();
+    let mut pres: Vec<Arc<Signed<PreMsg>>> = second
+        .iter()
+        .map(|&i| sim.validators[i].heights[&POOL].my_pre.clone().unwrap())
+        .collect();
     for z in [5usize, 6] {
-        let NetMsg::Pre(m) = completing_pre(&sim, &second, z) else { unreachable!() };
+        let NetMsg::Pre(m) = completing_pre(&sim, &second, z) else {
+            unreachable!()
+        };
         pres.push(m);
     }
-    let other = NetMsg::WCert(Arc::new(WCert { height: POOL, id: id.clone(), pres }));
+    let other = NetMsg::WCert(Arc::new(WCert {
+        height: POOL,
+        id: id.clone(),
+        pres,
+    }));
     for to in first {
         sim.deliver_direct(5, to, &other);
     }
@@ -194,7 +291,10 @@ fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     sim.run(20_000);
     let zeta_under = |w: &Poly| {
         sim.honest().into_iter().find(|&i| {
-            sim.validators[i].heights[&POOL].my_rel.as_ref().is_some_and(|m| m.body.wc_digest == digest(w))
+            sim.validators[i].heights[&POOL]
+                .my_rel
+                .as_ref()
+                .is_some_and(|m| m.body.wc_digest == digest(w))
         })
     };
     let (Some(a), Some(b)) = (zeta_under(&w1), zeta_under(&w2)) else {
@@ -204,10 +304,19 @@ fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     let ring = sim.ring.clone();
     let (c0, _) = ring.decomp(&ring.sub(&mpk.t, &w1));
     let (c0p, _) = ring.decomp(&ring.sub(&mpk.t, &w2));
-    let num = ring.ntt(&ring.sub(&z1_at_zero(&sim, a, &c0, &own), &z1_at_zero(&sim, b, &c0p, &own)));
+    let num = ring.ntt(&ring.sub(
+        &z1_at_zero(&sim, a, &c0, &own),
+        &z1_at_zero(&sim, b, &c0p, &own),
+    ));
     let den = ring.ntt(&ring.sub(&c0, &c0p));
     let inv = ring.m.batch_inv(&den.0).expect("c0 - c0' is a unit");
-    let s = ring.inv_ntt(&NttPoly(num.0.iter().zip(&inv).map(|(&a, &b)| ring.m.mul(a, b)).collect()));
+    let s = ring.inv_ntt(&NttPoly(
+        num.0
+            .iter()
+            .zip(&inv)
+            .map(|(&a, &b)| ring.m.mul(a, b))
+            .collect(),
+    ));
     (sim, Some(s))
 }
 
@@ -223,9 +332,18 @@ fn c1v2_shares_on_two_polynomials_release_under_one_w() {
     let digests: BTreeSet<_> = sim
         .honest()
         .into_iter()
-        .filter_map(|i| sim.validators[i].heights[&POOL].my_rel.as_ref().map(|m| m.body.wc_digest))
+        .filter_map(|i| {
+            sim.validators[i].heights[&POOL]
+                .my_rel
+                .as_ref()
+                .map(|m| m.body.wc_digest)
+        })
         .collect();
-    assert_eq!(digests.len(), 1, "every honest ζ of the pool is under one w");
+    assert_eq!(
+        digests.len(),
+        1,
+        "every honest ζ of the pool is under one w"
+    );
     for i in sim.honest() {
         let v = &sim.validators[i];
         assert_eq!(sent_rel(v, POOL), usize::from(i < 3), "validator {i}");
@@ -237,16 +355,30 @@ fn c1v2_shares_on_two_polynomials_release_under_one_w() {
         assert_eq!(echoes, 1, "validator {i} echoes once for the pool");
         let hr = &v.heights[&POOL];
         let first = release::w_digest(POOL, POOL, &hr.id, hr.w.as_ref().unwrap());
-        assert_eq!(hr.my_echo.as_ref().unwrap().body.w_digest, first, "and echoes the first value it certified");
+        assert_eq!(
+            hr.my_echo.as_ref().unwrap().body.w_digest,
+            first,
+            "and echoes the first value it certified"
+        );
     }
-    assert!(!sim.honest().iter().any(|&i| key_of(&sim.validators[i], POOL).is_some()), "three ζ: no key from this pool");
+    assert!(
+        !sim.honest()
+            .iter()
+            .any(|&i| key_of(&sim.validators[i], POOL).is_some()),
+        "three ζ: no key from this pool"
+    );
     // The two echoes of validator 5 convict it, from the signatures alone.
-    let convictions: Vec<&Evidence> =
-        sim.validators[0].evidence.iter().filter(|e| matches!(e, Evidence::Echo(..))).collect();
+    let convictions: Vec<&Evidence> = sim.validators[0]
+        .evidence
+        .iter()
+        .filter(|e| matches!(e, Evidence::Echo(..)))
+        .collect();
     assert_eq!(convictions.len(), 1);
     assert_eq!(convictions[0].culprit(), 5);
     assert!(convictions[0].verify(&sim.setup, &sim.shamir, &sim.roster));
-    let Evidence::Echo(a, b) = convictions[0] else { unreachable!() };
+    let Evidence::Echo(a, b) = convictions[0] else {
+        unreachable!()
+    };
     // Not evidence: the same echo twice, or echoes of two signers.
     assert!(!Evidence::Echo(a.clone(), a.clone()).verify(&sim.setup, &sim.shamir, &sim.roster));
     let honest = sim.validators[1].heights[&POOL].my_echo.clone().unwrap();
@@ -259,8 +391,26 @@ fn c1v2_shares_on_two_polynomials_release_under_one_w() {
     let mpk = sim.validators[0].mpk.clone().unwrap();
     let target = b"an identity that is never decided";
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, target, b"secret", b"", [9; 32]);
-    let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s, target, &mut ShakeRng::from_parts(&[b"two-w/extract"]));
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), target, &forged, &ct, b"").unwrap(), b"secret");
+    let forged = ibe::extract_with_trapdoor(
+        &sim.ring,
+        &mpk,
+        &s,
+        target,
+        &mut ShakeRng::from_parts(&[b"two-w/extract"]),
+    );
+    assert_eq!(
+        ibe::decrypt(
+            &sim.ring,
+            &mpk,
+            &sim.setup.key_bounds(),
+            target,
+            &forged,
+            &ct,
+            b""
+        )
+        .unwrap(),
+        b"secret"
+    );
 }
 
 /// The dealer of `pool_with_shares_on_two_polynomials` against the dealing proof as the protocol
@@ -396,13 +546,25 @@ fn c1v2_release_completes_on_the_echoes_of_the_honest_validators() {
         assert_released(&sim, 1);
         for i in sim.honest() {
             let hr = &sim.validators[i].heights[&1];
-            assert_eq!(hr.echoes.len(), n - f, "validator {i} holds the honest echoes");
-            assert!(hr.echoes.values().all(|e| e.body.w_digest == hr.my_echo.as_ref().unwrap().body.w_digest));
+            assert_eq!(
+                hr.echoes.len(),
+                n - f,
+                "validator {i} holds the honest echoes"
+            );
+            assert!(
+                hr.echoes
+                    .values()
+                    .all(|e| e.body.w_digest == hr.my_echo.as_ref().unwrap().body.w_digest)
+            );
             // Decodings: one for the vk, and for ω and for ζ one per message from the
             // (2f + 1)-th on, one message per signer. Each is one chance of m q^-3 for a row
             // off the polynomial to pass the salted combinations; no signer can try more often.
             let per_kind = (n - sim.setup.agree_min() + 1) as u64;
-            assert!(sim.validators[i].decodings <= 1 + 2 * per_kind, "validator {i}: {} decodings", sim.validators[i].decodings);
+            assert!(
+                sim.validators[i].decodings <= 1 + 2 * per_kind,
+                "validator {i}: {} decodings",
+                sim.validators[i].decodings
+            );
         }
         assert_no_honest_blamed(&sim);
     }
@@ -412,9 +574,19 @@ fn c1v2_release_completes_on_the_echoes_of_the_honest_validators() {
 /// two sets of `2f + 1 = 1333` validators can meet in exactly the 666 corrupt ones.
 #[test]
 fn c1v2_echo_quorum_is_n_minus_f() {
-    for (n, f) in [(4usize, 1usize), (7, 2), (9, 2), (100, 33), (2000, 666), (2047, 682)] {
+    for (n, f) in [
+        (4usize, 1usize),
+        (7, 2),
+        (9, 2),
+        (100, 33),
+        (2000, 666),
+        (2047, 682),
+    ] {
         let e = Setup::outside_profile(crate::params::C1Params::TOY_D256, n, f).echo_quorum();
-        assert!(2 * e - n >= f + 1, "({n}, {f}): two quorums share an honest validator");
+        assert!(
+            2 * e - n >= f + 1,
+            "({n}, {f}): two quorums share an honest validator"
+        );
         assert!(e <= n - f, "({n}, {f}): the honest validators reach it");
     }
     assert_eq!(2 * (2 * 666 + 1) - 2000, 666);

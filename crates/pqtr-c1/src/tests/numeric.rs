@@ -24,7 +24,11 @@ fn fft_in_place(a: &mut [C], inverse: bool) {
     let n = a.len();
     let bits = n.trailing_zeros();
     for i in 0..n {
-        let j = if bits == 0 { 0 } else { i.reverse_bits() >> (usize::BITS - bits) };
+        let j = if bits == 0 {
+            0
+        } else {
+            i.reverse_bits() >> (usize::BITS - bits)
+        };
         if i < j {
             a.swap(i, j);
         }
@@ -76,7 +80,10 @@ fn unembed(mut v: Vec<C>) -> Vec<f64> {
 }
 
 fn env_log2(name: &str, default: u32) -> u32 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 // ------------------------------------------------------------------ R-13
@@ -85,14 +92,28 @@ fn env_log2(name: &str, default: u32) -> u32 {
 /// gets past the V3S check with zero blinding, trying each size `tries` times.
 fn largest_accepted_slack(block: &V3sSpec, q: u64, tries: usize) -> f64 {
     let shamir = ShamirCtx::new(q, 4);
-    let session = SessionId { kind: SessionKind::Prep, chain: 1, epoch: 0, pool: 77 };
+    let session = SessionId {
+        kind: SessionKind::Prep,
+        chain: 1,
+        epoch: 0,
+        pool: 77,
+    };
     let ys = vec![vec![0u64; block.rows]];
-    let cheat = Cheat { blindings: Some(&ys), ..Cheat::default() };
+    let cheat = Cheat {
+        blindings: Some(&ys),
+        ..Cheat::default()
+    };
     let blocks = [*block];
     let shape = Shape {
         session: &session,
         blocks: &blocks,
-        masked: v3s::masked_combinations(4, block.degree, q, block.dim + block.rows, v3s::COMBINATION_TAIL_BITS),
+        masked: v3s::masked_combinations(
+            4,
+            block.degree,
+            q,
+            block.dim + block.rows,
+            v3s::COMBINATION_TAIL_BITS,
+        ),
         projected: v3s::PROJECTED,
     };
     let mut best = 0.0;
@@ -100,11 +121,16 @@ fn largest_accepted_slack(block: &V3sSpec, q: u64, tries: usize) -> f64 {
     while slack < 9.0 {
         let amp = (slack * block.sigma_deal) as i64;
         let secret: Vec<u64> = (0..block.dim)
-            .map(|i| shamir.m.from_centered(if (i * 7 + 3) % 5 < 2 { -amp } else { amp }))
+            .map(|i| {
+                shamir
+                    .m
+                    .from_centered(if (i * 7 + 3) % 5 < 2 { -amp } else { amp })
+            })
             .collect();
         let secrets = vec![secret];
         let accepted = (0..tries).any(|t| {
-            let mut rng = ShakeRng::from_parts(&[b"slack", &slack.to_le_bytes(), &(t as u64).to_le_bytes()]);
+            let mut rng =
+                ShakeRng::from_parts(&[b"slack", &slack.to_le_bytes(), &(t as u64).to_le_bytes()]);
             let (proof, _) = v3s::deal_cheating(&shape, &shamir, 0, &secrets, &cheat, &mut rng);
             v3s::verify_public(shamir.m, &shape, &proof).is_ok()
         });
@@ -128,11 +154,15 @@ fn worst_case_key(ring: &RingCtx, setup: &Setup, gamma: f64, id: &[u8]) -> (ibe:
     // that maximises the mean of the rounding term of u2 against z3 (`ibe::rounding_bias`).
     // For the other noise terms only the norm matters.
     let mut mask = |sigma: f64| -> Poly {
-        let honest = GaussianSampler::new(sigma * ((setup.f + 1) as f64).sqrt()).sample_poly(ring.m, ring.d, &mut rng);
+        let honest = GaussianSampler::new(sigma * ((setup.f + 1) as f64).sqrt())
+            .sample_poly(ring.m, ring.d, &mut rng);
         let amp = (setup.f as f64 * gamma * sigma) as i64;
         let aligned = Poly(
             (0..ring.d)
-                .map(|i| ring.m.from_centered(if i < KEM_MSG_BITS { amp } else { -amp }))
+                .map(|i| {
+                    ring.m
+                        .from_centered(if i < KEM_MSG_BITS { amp } else { -amp })
+                })
                 .collect(),
         );
         ring.add(&honest, &aligned)
@@ -141,7 +171,10 @@ fn worst_case_key(ring: &RingCtx, setup: &Setup, gamma: f64, id: &[u8]) -> (ibe:
     let p1 = mask(p.sigma_p_deal);
     let p3 = mask(p.sigma_p_prime_deal);
     let h_id = ring.expand_h_id(id);
-    let w = ring.add(&p0, &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &p3)));
+    let w = ring.add(
+        &p0,
+        &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &p3)),
+    );
     let (c0, _) = ring.decomp(&ring.sub(&mpk.t, &w));
     let z1 = ring.add(&p1, &ring.mul(&ring.ntt(&s), &c0));
     let key = IdentityKey::complete(ring, &mpk, &h_id, z1, c0, p3);
@@ -149,7 +182,13 @@ fn worst_case_key(ring: &RingCtx, setup: &Setup, gamma: f64, id: &[u8]) -> (ibe:
 }
 
 /// `(max |noise|, rms noise)` over `encs` encryptions, 256 coefficients each.
-fn decryption_noise(ring: &RingCtx, mpk: &ibe::Mpk, key: &IdentityKey, id: &[u8], encs: usize) -> (f64, f64) {
+fn decryption_noise(
+    ring: &RingCtx,
+    mpk: &ibe::Mpk,
+    key: &IdentityKey,
+    id: &[u8],
+    encs: usize,
+) -> (f64, f64) {
     let q = ring.params.q;
     let half_q = (q >> 1) as i64;
     let threads = default_threads();
@@ -195,7 +234,10 @@ fn noise_margin(params: C1Params, n: usize, f: usize, gamma: f64, encs: usize) -
     let (mpk, key) = worst_case_key(&ring, &setup, gamma, id);
     ibe::key_valid(&ring, &mpk, &setup.key_bounds(), id, &key).expect("worst-case key is KeyValid");
     let ct = ibe::encrypt_with_seed(&ring, &mpk, id, b"worst case", b"", [5; 32]);
-    assert_eq!(ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &key, &ct, b"").unwrap(), b"worst case");
+    assert_eq!(
+        ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &key, &ct, b"").unwrap(),
+        b"worst case"
+    );
     let (max, rms) = decryption_noise(&ring, &mpk, &key, id, encs);
     // The rounding of v contributes a bounded term (|delta_v| <= 2^(nu_v - 1), variance
     // 2^(2 nu_v) / 12); the rest is a sum of many products and is treated as Gaussian.
@@ -213,7 +255,9 @@ fn noise_margin(params: C1Params, n: usize, f: usize, gamma: f64, encs: usize) -
         split_bound.log2(),
         quarter.log2(),
         (tail * rms).log2(),
-        ring.norm_sq(&[&key.z_full0, &key.z1, &key.c0, &key.z3]).sqrt().log2(),
+        ring.norm_sq(&[&key.z_full0, &key.z1, &key.c0, &key.z3])
+            .sqrt()
+            .log2(),
         setup.b_z().log2()
     );
     assert!(max < quarter, "a decryption failure was observed");
@@ -227,23 +271,39 @@ fn c1v2_decryption_noise_worst_case_dealers() {
     let params = C1Params::P_R4096;
     let setup = Setup::new(params, 100, 33);
     let encs = 1usize << env_log2("C1_NOISE_ENC_LOG2", 11);
-    let block = V3sSpec { degree: 1, ..crate::dealing::DealingSpec::prep(&setup, 0).blocks[0] };
+    let block = V3sSpec {
+        degree: 1,
+        ..crate::dealing::DealingSpec::prep(&setup, 0).blocks[0]
+    };
 
     // The slack the check proves, at 2^-128 and at 2^-192 per challenge.
     let slack_128 = v3s::proven_slack(block.rows, block.dim, 128);
     let slack_192 = v3s::proven_slack(block.rows, block.dim, 192);
-    eprintln!("proven slack of the mask dealing: {slack_128:.2} at 2^-128 per challenge, {slack_192:.2} at 2^-192");
+    eprintln!(
+        "proven slack of the mask dealing: {slack_128:.2} at 2^-128 per challenge, {slack_192:.2} at 2^-192"
+    );
     assert!((slack_128 - 9.13).abs() < 0.05 && (slack_192 - 11.05).abs() < 0.05);
     let slack_p3 = v3s::proven_slack(384, 4096, 192);
     assert!((slack_p3 - 12.45).abs() < 0.05);
-    assert!(slack_192.max(slack_p3) <= params.gamma_dec, "the noise budget covers the proven slack");
-    assert!(slack_192.max(slack_p3) <= params.gamma_key, "the KeyValid bound covers it too");
-    assert!(params.modulus_covers_dealings(), "q is inside the range of the detection lemma");
+    assert!(
+        slack_192.max(slack_p3) <= params.gamma_dec,
+        "the noise budget covers the proven slack"
+    );
+    assert!(
+        slack_192.max(slack_p3) <= params.gamma_key,
+        "the KeyValid bound covers it too"
+    );
+    assert!(
+        params.modulus_covers_dealings(),
+        "q is inside the range of the detection lemma"
+    );
 
     // What the check really lets through for the mask dealing, without retrying.
     // (The acceptance test does not depend on the sharing degree; use a 4-party sharing.)
     let measured = largest_accepted_slack(&block, params.q, 6);
-    eprintln!("largest flat secret accepted by V3S with zero blinding: {measured:.2} x honest norm");
+    eprintln!(
+        "largest flat secret accepted by V3S with zero blinding: {measured:.2} x honest norm"
+    );
     assert!(measured >= 3.0 && measured < slack_128);
 
     // The profile in use: positive margin at every slack up to the proven one.
@@ -256,7 +316,10 @@ fn c1v2_decryption_noise_worst_case_dealers() {
     let spec = C1Params::P_R4096_SPEC_Q40;
     assert!(noise_margin(spec, 100, 33, 8.0, encs) > 0.8);
     let at_proven = noise_margin(spec, 100, 33, slack_192, encs);
-    assert!(at_proven < 1.0, "params.md's profile has margin {at_proven} at the proven slack");
+    assert!(
+        at_proven < 1.0,
+        "params.md's profile has margin {at_proven} at the proven slack"
+    );
 
     // The n = 2000 profile, 666 malicious committee members (IMPLEMENTATION_NOTES §5 predicts
     // 1.53, 1.25 and 1.05 bits).
@@ -265,7 +328,10 @@ fn c1v2_decryption_noise_worst_case_dealers() {
     assert!(n2000.modulus_covers_dealings());
     for gamma in [8.0, slack_128, n2000.gamma_dec] {
         let margin = noise_margin(n2000, 2000, 666, gamma, encs);
-        assert!(margin > 0.9, "P-R4096-N2000: {margin} bits at slack {gamma}");
+        assert!(
+            margin > 0.9,
+            "P-R4096-N2000: {margin} bits at slack {gamma}"
+        );
     }
 }
 
@@ -283,7 +349,13 @@ fn c1v2_theorem_conditions_hold_at_the_profiles() {
         assert!(s.min(p) >= 2f64.sqrt() * eta_zn(2 * d) && pp >= 2f64.sqrt() * eta_zn(d));
         // (C2) identity smoothing under the trapdoor quality the reduction accepts.
         let c2 = NTRU_GS_BOUND * (params.q as f64).sqrt() * eta_zn(2 * d);
-        assert!(pp >= c2, "{}: sigma'_p' = 2^{:.3} < 2^{:.3}", params.name, pp.log2(), c2.log2());
+        assert!(
+            pp >= c2,
+            "{}: sigma'_p' = 2^{:.3} < 2^{:.3}",
+            params.name,
+            pp.log2(),
+            c2.log2()
+        );
         // (C3) the two halves of a mask.
         let tilde = (p * p - pp * pp).sqrt();
         assert!(tilde * pp / p >= eta_zn(d));
@@ -299,9 +371,16 @@ fn c1v2_theorem_conditions_hold_at_the_profiles() {
             params.b_hint().log2(),
             pp / (params.q as f64).sqrt() / eta_zn(2 * d),
         );
-        assert!(sigma0 >= need, "{}: sigma_0 = {sigma0} < {need}", params.name);
+        assert!(
+            sigma0 >= need,
+            "{}: sigma_0 = {sigma0} < {need}",
+            params.name
+        );
         // The width is the least one: half a percent less fails.
-        let narrower = C1Params { sigma_p_deal: params.sigma_p_deal * 0.995, ..params };
+        let narrower = C1Params {
+            sigma_p_deal: params.sigma_p_deal * 0.995,
+            ..params
+        };
         assert!(narrower.hint_rlwe_sigma0() < need);
     }
 }
@@ -338,19 +417,24 @@ fn c1v2_hint_bound_tail() {
         }
     });
     let q_eff = (per * threads) as f64;
-    let max = (0..d).map(|j| acc.iter().map(|a| a.1[j]).sum::<f64>()).fold(0.0, f64::max);
+    let max = (0..d)
+        .map(|j| acc.iter().map(|a| a.1[j]).sum::<f64>())
+        .fold(0.0, f64::max);
     let b_hint = q_eff * d as f64 * ((2 * m_dec + 1) as f64).powi(2) / 12.0;
     let ratio = max / b_hint;
     // Each |c(zeta_j)|^2 is close to exponential with mean d V; the sum of Q' of them exceeds
     // Q' d V (1 + delta) with probability about exp(-Q' delta^2 / 2). At 2^-128 over d roots:
     let delta = (2.0 * (2.0f64.powi(128) * d as f64).ln() / q_eff).sqrt();
-    eprintln!("Q' = 2^{log_q}: max_j sum |c_i(zeta_j)|^2 / (Q' d (2M+1)^2 / 12) = {ratio:.5}; tail allowance 1 + {delta:.5}");
+    eprintln!(
+        "Q' = 2^{log_q}: max_j sum |c_i(zeta_j)|^2 / (Q' d (2M+1)^2 / 12) = {ratio:.5}; tail allowance 1 + {delta:.5}"
+    );
     assert!(ratio < 1.0 + delta, "hint bound exceeded");
     assert!(ratio > 0.99, "the bound is not loose by more than 1%");
     // At the release budgets in use the same allowance is 1 + 5.3e-5 (Q = 2^36) and
     // 1 + 4.3e-4 (Q = 2^30): below 0.03 % of the mask width.
     for p in [C1Params::P_R4096, C1Params::P_R4096_N2000] {
-        let delta_q = (2.0 * (2.0f64.powi(128) * d as f64).ln() / 2.0f64.powi(p.log2_releases as i32)).sqrt();
+        let delta_q =
+            (2.0 * (2.0f64.powi(128) * d as f64).ln() / 2.0f64.powi(p.log2_releases as i32)).sqrt();
         assert!(delta_q < 5e-4);
     }
 }
@@ -400,7 +484,10 @@ fn zmul(a: &[Z], b: &[Z]) -> Vec<Z> {
 }
 
 fn split(f: &[Z]) -> (Vec<Z>, Vec<Z>) {
-    (f.iter().step_by(2).cloned().collect(), f.iter().skip(1).step_by(2).cloned().collect())
+    (
+        f.iter().step_by(2).cloned().collect(),
+        f.iter().skip(1).step_by(2).cloned().collect(),
+    )
 }
 
 /// Field norm to the subring of half the degree: `N(f)(x^2) = f(x) f(-x)`.
@@ -411,7 +498,13 @@ fn field_norm(f: &[Z]) -> Vec<Z> {
     let o2 = zmul(&fo, &fo);
     // fe^2 - y fo^2 with y^h = -1.
     (0..h)
-        .map(|k| if k == 0 { &e2[0] + &o2[h - 1] } else { &e2[k] - &o2[k - 1] })
+        .map(|k| {
+            if k == 0 {
+                &e2[0] + &o2[h - 1]
+            } else {
+                &e2[k] - &o2[k - 1]
+            }
+        })
         .collect()
 }
 
@@ -442,7 +535,11 @@ fn reduce(f: &[Z], g: &[Z], big_f: &mut Vec<Z>, big_g: &mut Vec<Z>) {
     let sh_fg = size - 53;
     let fe = embed(&to_scaled(f, sh_fg));
     let ge = embed(&to_scaled(g, sh_fg));
-    let denom: Vec<f64> = fe.iter().zip(&ge).map(|(a, b)| a.0 * a.0 + a.1 * a.1 + b.0 * b.0 + b.1 * b.1).collect();
+    let denom: Vec<f64> = fe
+        .iter()
+        .zip(&ge)
+        .map(|(a, b)| a.0 * a.0 + a.1 * a.1 + b.0 * b.0 + b.1 * b.1)
+        .collect();
     let mut stalls = 0;
     loop {
         let size_big = max_bits(big_f, big_g).max(53);
@@ -467,7 +564,10 @@ fn reduce(f: &[Z], g: &[Z], big_f: &mut Vec<Z>, big_g: &mut Vec<Z>) {
         let extra = gap.min(25);
         let e = gap - extra;
         let scale = 2.0f64.powi(extra as i32);
-        let k: Vec<Z> = unembed(k_hat).into_iter().map(|x| Z::from((x * scale).round() as i64)).collect();
+        let k: Vec<Z> = unembed(k_hat)
+            .into_iter()
+            .map(|x| Z::from((x * scale).round() as i64))
+            .collect();
         if k.iter().all(|x| x.is_zero()) {
             break;
         }
@@ -505,7 +605,11 @@ fn ntru_solve(f: &[Z], g: &[Z], q: &Z) -> Option<(Vec<Z>, Vec<Z>)> {
 }
 
 fn norm2(a: &[Z], b: &[Z]) -> f64 {
-    a.iter().chain(b).map(|x| x.to_f64().unwrap().powi(2)).sum::<f64>().sqrt()
+    a.iter()
+        .chain(b)
+        .map(|x| x.to_f64().unwrap().powi(2))
+        .sum::<f64>()
+        .sqrt()
 }
 
 /// Gram-Schmidt norm of the NTRU basis `[[g, -f], [G, -F]]`:
@@ -565,9 +669,19 @@ fn ntru_trapdoor(params: C1Params, d: usize) -> (f64, f64, f64, usize) {
         // h f = g mod q.
         let inv = ring.m.batch_inv(&f_ntt.0).unwrap();
         let g_ntt = ring.ntt(&Poly(gi.iter().map(|&x| ring.m.from_centered(x)).collect()));
-        let h = crate::ring::NttPoly(g_ntt.0.iter().zip(&inv).map(|(&a, &b)| ring.m.mul(a, b)).collect());
+        let h = crate::ring::NttPoly(
+            g_ntt
+                .0
+                .iter()
+                .zip(&inv)
+                .map(|(&a, &b)| ring.m.mul(a, b))
+                .collect(),
+        );
         assert_eq!(ring.ntt_mul(&h, &f_ntt), g_ntt);
-        assert!(big_f.iter().chain(&big_g).all(|x| x.abs().bits() < 62), "(F, G) is reduced");
+        assert!(
+            big_f.iter().chain(&big_g).all(|x| x.abs().bits() < 62),
+            "(F, G) is reduced"
+        );
         return (first, gs, norm2(&big_f, &big_g), attempts);
     }
 }
@@ -579,8 +693,12 @@ fn c1v2_ntru_trapdoor_small_degree() {
     let accept = crate::params::NTRU_GS_BOUND * (params.q as f64).sqrt();
     for d in [256usize, 512] {
         let (fg, gs, big, attempts) = ntru_trapdoor(params, d);
-        eprintln!("d = {d}: ||(f,g)|| = {:.3} sqrt(q), GS = {:.3} sqrt(q), ||(F,G)|| = {:.3} sqrt(q), {attempts} attempt(s)",
-            fg / (params.q as f64).sqrt(), gs / (params.q as f64).sqrt(), big / (params.q as f64).sqrt());
+        eprintln!(
+            "d = {d}: ||(f,g)|| = {:.3} sqrt(q), GS = {:.3} sqrt(q), ||(F,G)|| = {:.3} sqrt(q), {attempts} attempt(s)",
+            fg / (params.q as f64).sqrt(),
+            gs / (params.q as f64).sqrt(),
+            big / (params.q as f64).sqrt()
+        );
         assert!(gs <= accept);
     }
 }

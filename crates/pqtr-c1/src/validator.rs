@@ -12,9 +12,7 @@
 //! - A vote counts on its own signature. Its extension is processed separately and ignored if
 //!   it is not a valid ω or ζ message.
 
-use crate::consensus::{
-    Block, DecisionCert, Proposal, Tendermint, Timeout, TmOut, Vote, VoteKind,
-};
+use crate::consensus::{Block, DecisionCert, Proposal, Tendermint, Timeout, TmOut, Vote, VoteKind};
 use crate::dealing::{
     self, Answer, Complaint, DealHeader, DealerVerdict, DealingEvidence, DealingSpec, DealingState,
     Dealt, Envelope,
@@ -67,7 +65,10 @@ pub enum NetMsg {
 pub enum Out {
     Broadcast(NetMsg),
     /// To one validator.
-    Send { to: usize, msg: NetMsg },
+    Send {
+        to: usize,
+        msg: NetMsg,
+    },
     Timer(Timeout),
 }
 
@@ -86,7 +87,11 @@ pub fn public_seeds(setup: &Setup, roster: &Roster) -> (Hash, [u8; 32], [u8; 32]
         .u64(setup.epoch)
         .hash(&roster.id)
         .finish();
-    (rho, keccak(&[b"c1v2/rho_a", &rho]), keccak(&[b"c1v2/rho_t", &rho]))
+    (
+        rho,
+        keccak(&[b"c1v2/rho_a", &rho]),
+        keccak(&[b"c1v2/rho_t", &rho]),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,12 +180,27 @@ impl Default for Config {
 /// State-transition trace, for the tests that instrument the message layer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trace {
-    Decided { height: u64, block: Hash },
-    SentPre { height: u64, id: Vec<u8> },
-    SentRel { height: u64, id: Vec<u8> },
-    PoolRefused { height: u64, reason: PoolError },
+    Decided {
+        height: u64,
+        block: Hash,
+    },
+    SentPre {
+        height: u64,
+        id: Vec<u8>,
+    },
+    SentRel {
+        height: u64,
+        id: Vec<u8>,
+    },
+    PoolRefused {
+        height: u64,
+        reason: PoolError,
+    },
     /// A Prep session closed without a usable pool at this validator.
-    PrepUnusable { pool: u64, reason: PrepError },
+    PrepUnusable {
+        pool: u64,
+        reason: PrepError,
+    },
 }
 
 /// Why a finished Prep session gave this validator no pool.
@@ -385,10 +405,12 @@ impl Validator {
     }
 
     fn session_mut(&mut self, spec: &DealingSpec) -> &mut SessionRun {
-        self.sessions.entry(spec.session).or_insert_with(|| SessionRun {
-            state: DealingState::new(spec.clone()),
-            deal_seed: None,
-        })
+        self.sessions
+            .entry(spec.session)
+            .or_insert_with(|| SessionRun {
+                state: DealingState::new(spec.clone()),
+                deal_seed: None,
+            })
     }
 
     /// The dealing of this validator in a session, a deterministic function of its seed. The
@@ -430,7 +452,8 @@ impl Validator {
         let roster = self.roster.clone();
         self.session_mut(spec);
         let run = self.sessions.get_mut(&spec.session).unwrap();
-        run.state.on_dealing_with(&shamir, &roster, &self.keys, header, envelope, check)
+        run.state
+            .on_dealing_with(&shamir, &roster, &self.keys, header, envelope, check)
     }
 
     /// Round 2 for many dealers of one session at once, on up to `threads` threads: what
@@ -447,7 +470,8 @@ impl Validator {
         let roster = self.roster.clone();
         self.session_mut(spec);
         let run = self.sessions.get_mut(&spec.session).unwrap();
-        run.state.on_dealings(&shamir, &roster, &self.keys, dealings, threads)
+        run.state
+            .on_dealings(&shamir, &roster, &self.keys, dealings, threads)
     }
 
     /// Round 3: answer the `Missing` complaints against this validator's dealing with the
@@ -462,7 +486,9 @@ impl Validator {
         };
         let mine: Vec<Arc<Signed<Complaint>>> = complaints
             .iter()
-            .filter(|c| c.body.dealer == self.index && c.body.kind == dealing::ComplaintKind::Missing)
+            .filter(|c| {
+                c.body.dealer == self.index && c.body.kind == dealing::ComplaintKind::Missing
+            })
             .cloned()
             .collect();
         if mine.is_empty() {
@@ -483,7 +509,8 @@ impl Validator {
         let shamir = self.shamir.clone();
         let roster = self.roster.clone();
         let run = self.sessions.get_mut(&spec.session)?;
-        run.state.on_answer(&shamir, &roster, &self.keys, header, answer)
+        run.state
+            .on_answer(&shamir, &roster, &self.keys, header, answer)
     }
 
     /// Judge one dealer from the broadcast messages about it and fold the result in.
@@ -494,7 +521,14 @@ impl Validator {
         complaints: &[Arc<Signed<Complaint>>],
         answers: &[Arc<Signed<Answer>>],
     ) -> DealerVerdict {
-        let verdict = dealing::judge_dealer(spec, &self.shamir, &self.roster, header, complaints, answers);
+        let verdict = dealing::judge_dealer(
+            spec,
+            &self.shamir,
+            &self.roster,
+            header,
+            complaints,
+            answers,
+        );
         self.deal_settle_with(spec, header.signer, &verdict);
         verdict
     }
@@ -510,7 +544,8 @@ impl Validator {
         }
         run.state.settle(&shamir, dealer, verdict);
         for e in &verdict.evidence {
-            self.evidence.push(Evidence::Dealing(spec.clone(), e.clone()));
+            self.evidence
+                .push(Evidence::Dealing(spec.clone(), e.clone()));
         }
     }
 
@@ -531,10 +566,19 @@ impl Validator {
     /// part is visible (theorem.md, "The order of the DKG").
     pub fn dkg_round4(&mut self) -> Result<Signed<VkMsg>, DkgError> {
         let spec = DealingSpec::dkg(&self.setup);
-        if self.sessions.get(&spec.session).expect("DKG session ran").state.has_open_verdicts() {
+        if self
+            .sessions
+            .get(&spec.session)
+            .expect("DKG session ran")
+            .state
+            .has_open_verdicts()
+        {
             return Err(DkgError::SessionOpen);
         }
-        let run = self.sessions.remove(&spec.session).expect("DKG session ran");
+        let run = self
+            .sessions
+            .remove(&spec.session)
+            .expect("DKG session ran");
         let qualified = run.state.all_qualified();
         if !run.state.without_share.is_empty() {
             // An envelope of a qualified dealer did not reach this validator before the session
@@ -583,8 +627,14 @@ impl Validator {
         };
         let pb0 = if self.setup.mech.on(Mechanism::MpkDecode) {
             self.decodings += 1;
-            let c: Certified<VkMsg> =
-                release::certify(&self.setup, &self.shamir, &self.roster, &reference, vks, &self.decode_salt)?;
+            let c: Certified<VkMsg> = release::certify(
+                &self.setup,
+                &self.shamir,
+                &self.roster,
+                &reference,
+                vks,
+                &self.decode_salt,
+            )?;
             for bad in &c.off {
                 self.evidence.push(Evidence::Vk(OffPolynomial {
                     certificate: c.agree.clone(),
@@ -604,9 +654,14 @@ impl Validator {
                 .interpolate_at_zero(&parties, &rows)
                 .ok_or(DecodeError::NotYetDecodable)?
         };
-        let beta = self.ring.constant(self.ring.m.reduce_u64(self.setup.params.beta()));
+        let beta = self
+            .ring
+            .constant(self.ring.m.reduce_u64(self.setup.params.beta()));
         let b = self.ring.sub(&beta, &Poly(pb0));
-        self.mpk = Some(Arc::new(Mpk::new(&self.ring, MasterPubKey { rho_a, rho_t, b })));
+        self.mpk = Some(Arc::new(Mpk::new(
+            &self.ring,
+            MasterPubKey { rho_a, rho_t, b },
+        )));
         Ok(())
     }
 
@@ -645,7 +700,8 @@ impl Validator {
         self.pool_records.insert(pool, record);
         // ω received before this validator knew the record: keep those made under it.
         for hr in self.heights.values_mut() {
-            hr.pres.retain(|_, m| m.body.pool != pool || m.body.pool_rec == rec_digest);
+            hr.pres
+                .retain(|_, m| m.body.pool != pool || m.body.pool_rec == rec_digest);
         }
         if !run.state.without_share.is_empty() {
             self.trace.push(Trace::PrepUnusable {
@@ -667,7 +723,9 @@ impl Validator {
             let waiting: Vec<u64> = self
                 .heights
                 .iter()
-                .filter(|(h, hr)| self.setup.pool_of_height(**h) == pool && hr.dc.is_some() && hr.my_pre.is_none())
+                .filter(|(h, hr)| {
+                    self.setup.pool_of_height(**h) == pool && hr.dc.is_some() && hr.my_pre.is_none()
+                })
                 .map(|(h, _)| *h)
                 .collect();
             for height in waiting {
@@ -690,7 +748,12 @@ impl Validator {
     }
 
     /// Spec §7 steps 2-5: bind the pool of `height` to `id` and compute ω.
-    pub(crate) fn make_pre(&mut self, height: u64, id: &[u8], dc_digest: Hash) -> Result<Arc<Signed<PreMsg>>, PoolError> {
+    pub(crate) fn make_pre(
+        &mut self,
+        height: u64,
+        id: &[u8],
+        dc_digest: Hash,
+    ) -> Result<Arc<Signed<PreMsg>>, PoolError> {
         let pool = self.setup.pool_of_height(height);
         let relock = !self.setup.mech.on(Mechanism::OneIdentityPerPool);
         let pool_rec = match self.pool_records.get(&pool) {
@@ -700,9 +763,12 @@ impl Validator {
         let state = self.pools.remove(&pool).ok_or(PoolError::NoPool)?;
         let (share, result) = match state {
             PoolState::Unused(share) => (Some(share), Ok(())),
-            PoolState::Locked { id: bound, share } if bound == id || relock => (Some(share), Ok(())),
+            PoolState::Locked { id: bound, share } if bound == id || relock => {
+                (Some(share), Ok(()))
+            }
             PoolState::Locked { id: bound, share } => {
-                self.pools.insert(pool, PoolState::Locked { id: bound, share });
+                self.pools
+                    .insert(pool, PoolState::Locked { id: bound, share });
                 (None, Err(PoolError::LockedToOther))
             }
             PoolState::Consumed { id: bound } => {
@@ -741,7 +807,13 @@ impl Validator {
     }
 
     /// Spec §8: with `w_h` certified, compute ζ and erase the pool share.
-    fn make_rel(&mut self, height: u64, id: &[u8], dc_digest: Hash, w: &Poly) -> Result<Arc<Signed<RelMsg>>, PoolError> {
+    fn make_rel(
+        &mut self,
+        height: u64,
+        id: &[u8],
+        dc_digest: Hash,
+        w: &Poly,
+    ) -> Result<Arc<Signed<RelMsg>>, PoolError> {
         let pool = self.setup.pool_of_height(height);
         if !self.setup.pool_within_budget(pool) {
             return Err(PoolError::BudgetExhausted);
@@ -756,7 +828,8 @@ impl Validator {
             PoolState::Locked { id: bound, share } if bound == id => share,
             PoolState::Unused(share) => share,
             PoolState::Locked { id: bound, share } => {
-                self.pools.insert(pool, PoolState::Locked { id: bound, share });
+                self.pools
+                    .insert(pool, PoolState::Locked { id: bound, share });
                 return Err(PoolError::LockedToOther);
             }
             PoolState::Consumed { id: bound } => {
@@ -771,7 +844,8 @@ impl Validator {
         let z1 = ring.add(&share.p1, &ring.mul(&ring.ntt(&sk.s), &c0));
         let z3 = share.p3.clone();
         drop(share);
-        self.pools.insert(pool, PoolState::Consumed { id: id.to_vec() });
+        self.pools
+            .insert(pool, PoolState::Consumed { id: id.to_vec() });
         self.releases += 1;
         Ok(Arc::new(Signed::sign(
             RelMsg {
@@ -833,7 +907,11 @@ impl Validator {
                 let hr = self.heights.get_mut(&height).unwrap();
                 hr.pres.insert(self.index, pre.clone());
                 hr.my_pre = Some(pre.clone());
-                if may_ride && self.config.pipelined && self.tm.is_running() && self.tm.height == height + 1 {
+                if may_ride
+                    && self.config.pipelined
+                    && self.tm.is_running()
+                    && self.tm.height == height + 1
+                {
                     self.ext_pre.insert(height, pre);
                 } else {
                     out.push(Out::Broadcast(NetMsg::Pre(pre)));
@@ -909,7 +987,14 @@ impl Validator {
         hr.pres.insert(m.signer, m.clone());
         // A value that arrives after w is certified is still checked against the polynomial.
         if let Some(wc) = hr.wcert.clone() {
-            if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &wc.pres, &m) == Some(false) {
+            if release::on_certified_polynomial(
+                &self.setup,
+                &self.shamir,
+                &self.roster,
+                &wc.pres,
+                &m,
+            ) == Some(false)
+            {
                 self.evidence.push(Evidence::Omega(OffPolynomial {
                     certificate: wc.pres.clone(),
                     bad: m,
@@ -937,7 +1022,9 @@ impl Validator {
         hr.rels.insert(m.signer, m.clone());
         if hr.key.is_some() && !hr.rel_cert.is_empty() {
             let cert = hr.rel_cert.clone();
-            if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &cert, &m) == Some(false) {
+            if release::on_certified_polynomial(&self.setup, &self.shamir, &self.roster, &cert, &m)
+                == Some(false)
+            {
                 self.evidence.push(Evidence::Zeta(OffPolynomial {
                     certificate: cert,
                     bad: m,
@@ -959,7 +1046,10 @@ impl Validator {
         if let Some(first) = hr.echoes.get(&m.signer) {
             // A second echo of one signer for the pool counts for nothing. If it differs from
             // the first, the two signatures convict the signer.
-            if first.body != m.body && !hr.echo_convicted.contains(&m.signer) && m.verify(&self.roster) {
+            if first.body != m.body
+                && !hr.echo_convicted.contains(&m.signer)
+                && m.verify(&self.roster)
+            {
                 hr.echo_convicted.push(m.signer);
                 self.evidence.push(Evidence::Echo(first.clone(), m));
             }
@@ -1037,7 +1127,9 @@ impl Validator {
         let Some((digest, _)) = count.into_iter().find(|(_, c)| *c >= quorum) else {
             return;
         };
-        let own = hr.w.as_ref().filter(|w| release::w_digest(height, pool, &hr.id, w) == digest);
+        let own =
+            hr.w.as_ref()
+                .filter(|w| release::w_digest(height, pool, &hr.id, w) == digest);
         hr.agreed_w = own.cloned().or_else(|| hr.other_w.get(&digest).cloned());
     }
 
@@ -1049,7 +1141,10 @@ impl Validator {
         let id = hr.id.clone();
         let pool = self.setup.pool_of_height(height);
         // W-certificate: 2f + 1 signed ω on one polynomial.
-        if hr.w.is_none() && hr.pres.len() >= self.setup.agree_min() && hr.pres.len() != hr.pres_tried {
+        if hr.w.is_none()
+            && hr.pres.len() >= self.setup.agree_min()
+            && hr.pres.len() != hr.pres_tried
+        {
             let msgs: Vec<Arc<Signed<PreMsg>>> = hr.pres.values().cloned().collect();
             // All ω here carry this validator's pool record if it knows one. If it does not,
             // decode among the messages that share the most common record.
@@ -1057,11 +1152,27 @@ impl Validator {
             for m in &msgs {
                 *by_rec.entry(m.body.pool_rec).or_default() += 1;
             }
-            let common = by_rec.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap();
-            let reference = msgs.iter().find(|m| m.body.pool_rec == common).unwrap().body.clone();
+            let common = by_rec
+                .iter()
+                .max_by_key(|(_, c)| **c)
+                .map(|(r, _)| *r)
+                .unwrap();
+            let reference = msgs
+                .iter()
+                .find(|m| m.body.pool_rec == common)
+                .unwrap()
+                .body
+                .clone();
             let tried = msgs.len();
             self.decodings += 1;
-            let res = release::certify(&self.setup, &self.shamir, &self.roster, &reference, &msgs, &self.decode_salt);
+            let res = release::certify(
+                &self.setup,
+                &self.shamir,
+                &self.roster,
+                &reference,
+                &msgs,
+                &self.decode_salt,
+            );
             let hr = self.heights.get_mut(&height).unwrap();
             hr.pres_tried = tried;
             if let Ok(c) = res {
@@ -1164,7 +1275,8 @@ impl Validator {
             && self.pools.contains_key(&self.setup.pool_of_height(height))
         {
             // The identity of a slot-bound pool is known before the decision.
-            self.heights.entry(height).or_default().id = release::slot_identity(&self.setup, height);
+            self.heights.entry(height).or_default().id =
+                release::slot_identity(&self.setup, height);
         }
         if self.heights.contains_key(&height) {
             self.answer_repeated_pre(&m, out);
@@ -1179,7 +1291,11 @@ impl Validator {
         {
             // Verified before it takes its signer's slot: a message with a bad signature under
             // an honest index must not displace the real one.
-            self.early_pres.entry(height).or_default().entry(m.signer).or_insert(m);
+            self.early_pres
+                .entry(height)
+                .or_default()
+                .entry(m.signer)
+                .or_insert(m);
         }
     }
 
@@ -1194,7 +1310,12 @@ impl Validator {
         let Some(hr) = self.heights.get_mut(&m.body.height) else {
             return;
         };
-        if hr.replied.contains(&m.signer) || !hr.pres.get(&m.signer).is_some_and(|have| have.body == m.body) {
+        if hr.replied.contains(&m.signer)
+            || !hr
+                .pres
+                .get(&m.signer)
+                .is_some_and(|have| have.body == m.body)
+        {
             return;
         }
         let msg = if let Some(key) = &hr.key {
@@ -1245,7 +1366,11 @@ impl Validator {
             && m.body.z3.0.len() == self.ring.d
             && (!self.setup.mech.on(Mechanism::VerifyBeforeBuffer) || m.verify(&self.roster))
         {
-            self.early_rels.entry(height).or_default().entry(m.signer).or_insert(m);
+            self.early_rels
+                .entry(height)
+                .or_default()
+                .entry(m.signer)
+                .or_insert(m);
         }
     }
 
@@ -1260,7 +1385,11 @@ impl Validator {
             && m.body.pool == self.setup.pool_of_height(height)
             && m.verify(&self.roster)
         {
-            self.early_echoes.entry(height).or_default().entry(m.signer).or_insert(m);
+            self.early_echoes
+                .entry(height)
+                .or_default()
+                .entry(m.signer)
+                .or_insert(m);
         }
     }
 
@@ -1290,7 +1419,12 @@ impl Validator {
             // v1: take w from whatever the certificate carries.
             let k = self.setup.degree() + 1;
             let parties: Vec<usize> = wc.pres.iter().take(k).map(|m| m.signer).collect();
-            let rows: Vec<&[u64]> = wc.pres.iter().take(k).map(|m| m.body.omega.0.as_slice()).collect();
+            let rows: Vec<&[u64]> = wc
+                .pres
+                .iter()
+                .take(k)
+                .map(|m| m.body.omega.0.as_slice())
+                .collect();
             self.shamir.interpolate_at_zero(&parties, &rows).map(Poly)
         };
         if let Some(w) = w {
@@ -1300,7 +1434,8 @@ impl Validator {
                 hr.w = Some(w);
                 hr.wcert = Some(wc.clone());
             } else if hr.other_w.len() < 4 {
-                hr.other_w.insert(release::w_digest(wc.height, pool, &hr.id, &w), w);
+                hr.other_w
+                    .insert(release::w_digest(wc.height, pool, &hr.id, &w), w);
             }
             self.progress(wc.height, out);
         }
@@ -1364,7 +1499,11 @@ impl Validator {
                         && v.body.kind == VoteKind::Precommit
                     {
                         // v1 timing: ω for the block rides on this height's own precommit.
-                        if let Some(block) = v.body.block_id.and_then(|id| self.tm.proposal_block(h, &id)) {
+                        if let Some(block) = v
+                            .body
+                            .block_id
+                            .and_then(|id| self.tm.proposal_block(h, &id))
+                        {
                             let id = self.identity_of(h, &block);
                             if let Ok(pre) = self.make_pre(h, &id, [0u8; 32]) {
                                 self.trace.push(Trace::SentPre { height: h, id });
@@ -1389,7 +1528,9 @@ impl Validator {
     pub fn start_consensus(&mut self, height: u64, last_height: u64) -> Vec<Out> {
         let mut out = Vec::new();
         self.tm.last_height = last_height;
-        if self.tm.decisions.contains_key(&height) || (self.tm.is_running() && self.tm.height >= height) {
+        if self.tm.decisions.contains_key(&height)
+            || (self.tm.is_running() && self.tm.height >= height)
+        {
             // Already at or past this height: a decided height is never run again.
             return out;
         }
