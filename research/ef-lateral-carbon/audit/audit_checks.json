@@ -1,0 +1,100 @@
+{
+ "outsider_opens_victim_from_public_directory_only": true,
+ "twin_collisions_this_pair": 0,
+ "log2_Pr_honest_agreements_ge_j_per_pair": {
+  "RS N=128 q=256 (honest positions 86)": {
+   "j=8": -28.8,
+   "j=10": -38.7,
+   "j=12": -49.3,
+   "j=14": -60.4,
+   "j=16": -71.9,
+   "j=20": -96.4,
+   "j=31": -170.7
+  },
+  "RS N=512 q=512 (honest positions 342)": {
+   "j=8": -20.9,
+   "j=10": -28.7,
+   "j=12": -37.0,
+   "j=14": -45.7,
+   "j=16": -54.9,
+   "j=20": -74.4,
+   "j=28": -116.7
+  }
+ },
+ "agreements_reachable_with_2^G_pairs": {
+  "N=128,q=256,G=40": 10,
+  "N=128,q=256,G=64": 14,
+  "N=128,q=256,G=80": 17,
+  "N=128,q=256,G=128": 25,
+  "N=512,q=512,G=40": 12,
+  "N=512,q=512,G=64": 18,
+  "N=512,q=512,G=80": 21,
+  "N=512,q=512,G=128": 30
+ },
+ "independent_hash_log2_Pr_twin_opens_per_pair": {
+  "N=128 t-f=44 L=8": -57.5,
+  "N=128 t-f=44 L=16": -97.4,
+  "N=128 t-f=44 L=32": -139.5,
+  "N=128 t-f=44 L=64": -182.5,
+  "N=128 t-f=44 L=256": -269.8,
+  "N=512 t-f=172 L=8": -211.1,
+  "N=512 t-f=172 L=16": -366.3,
+  "N=512 t-f=172 L=32": -530.3,
+  "N=512 t-f=172 L=64": -698.4,
+  "N=512 t-f=172 L=256": -Infinity
+ },
+ "offline_tolerance": {
+  "N=128": {
+   "offline_honest_tolerated_with_algebraic_cap": 12,
+   "offline_honest_tolerated_with_2^80_pair_grinding_bound": 26,
+   "offline_honest_tolerated_by_plain_threshold_(cap=0)": 43
+  },
+  "N=512": {
+   "offline_honest_tolerated_with_algebraic_cap": 143,
+   "offline_honest_tolerated_with_2^80_pair_grinding_bound": 150,
+   "offline_honest_tolerated_by_plain_threshold_(cap=0)": 171
+  }
+ },
+ "volumes": {
+  "N=128 ML-KEM-512": {
+   "member_table_per_slot_KB": 204.8,
+   "member_table_per_epoch_GB": 1.68,
+   "committee_tables_per_slot_MB": 26.2,
+   "committee_tables_per_epoch_TB": 0.215,
+   "sender_fetch_per_tx_KB_(ek+slot path+slot root path)": 192.5,
+   "ciphertext_KB": 102.6,
+   "keygens_per_member_per_epoch": 2097152,
+   "with_64_ticket_leaves_member_table_per_slot_MB": 13.1
+  },
+  "N=512 ML-KEM-512": {
+   "member_table_per_slot_KB": 409.6,
+   "member_table_per_epoch_GB": 3.36,
+   "committee_tables_per_slot_MB": 209.7,
+   "committee_tables_per_epoch_TB": 1.718,
+   "sender_fetch_per_tx_KB_(ek+slot path+slot root path)": 786.4,
+   "ciphertext_KB": 409.8,
+   "keygens_per_member_per_epoch": 4194304,
+   "with_64_ticket_leaves_member_table_per_slot_MB": 26.2
+  },
+  "N=128 ML-KEM-768": {
+   "member_table_per_slot_KB": 303.104,
+   "member_table_per_epoch_GB": 2.48,
+   "committee_tables_per_slot_MB": 38.8,
+   "committee_tables_per_epoch_TB": 0.318,
+   "sender_fetch_per_tx_KB_(ek+slot path+slot root path)": 241.7,
+   "ciphertext_KB": 143.5,
+   "keygens_per_member_per_epoch": 2097152,
+   "with_64_ticket_leaves_member_table_per_slot_MB": 19.4
+  },
+  "N=512 ML-KEM-768": {
+   "member_table_per_slot_KB": 606.208,
+   "member_table_per_epoch_GB": 4.97,
+   "committee_tables_per_slot_MB": 310.4,
+   "committee_tables_per_epoch_TB": 2.543,
+   "sender_fetch_per_tx_KB_(ek+slot path+slot root path)": 983.0,
+   "ciphertext_KB": 573.6,
+   "keygens_per_member_per_epoch": 4194304,
+   "with_64_ticket_leaves_member_table_per_slot_MB": 38.8
+  }
+ }
+}
