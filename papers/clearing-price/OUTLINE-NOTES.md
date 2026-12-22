@@ -12,6 +12,91 @@ unit costs. **ARITH** my arithmetic for this draft. **READ-ME** I read the sourc
 
 Implementation figures are from `RS/REPORT.md`, section "2026-12-22" (98edf79, caf32e2), measured at code revision 0e6c2c7. The 2026-12-21 section (6567189) is superseded for costs.
 
+## Editorial pass (22 December 2026, after `8c070a0`)
+
+ember's instruction: process narration comes out of the paper. Where this section and an older one disagree about
+what the paper says, this section is current. 10 pages before and after. Inputs besides the paper: the two outside
+critiques (`papers/critiques/carbon.md` Report 2, `glm.md` Paper 2), audit-4 §5 and its second reading (`CP`
+table, P2-6), and the coordinator's note on the late-corruption theorem of paper 3.
+
+### Pending before deposit
+
+1. **Related work is not surveyed** (old item 6; both critiques call it blocking). The sentence "We have not
+   surveyed double auctions by multiparty computation" is out of the paper; "We make no claim to be the first to
+   release only a price" stays. To read and cite: Jutla, ePrint 2015/550 (a call market by MPC that reveals only
+   price and volume); Arote, Saiz, Kiffer, SoK arXiv:2610.12535; Arote et al. on Renegade, arXiv:2609.27100
+   (selective abort); Ferreira, arXiv:2609.27402 (bounding leakage under abort); Cartlidge et al. (AsiaCCS 2019,
+   FC 2022); FuturesMEX (S&P 2018); P2DEX (ACNS 2021); Zahedani et al. (ARES 2023); Penumbra; Budish–Cramton–Shim.
+   Then state the delta in one paragraph. Not done in this pass: I verified none of these.
+2. **Bogetoft et al.: the two critiques disagree.** Carbon says the quantities at the clearing price were opened
+   to the three servers and not to the public, and that the paper designed an input check it did not switch on;
+   GLM says the paper's description is accurate. Check `paperbin/bogetoft2009-secure-mpc-goes-live` §3–§5 and fix
+   §1 and §8 if carbon is right. Cite the FC 2009 venue. Six other entries are cited as preprints (carbon §3).
+3. **Table 5 is for another price rule.** The abort fixture prints max(ask, bid) (`research/day-one/REPORT.md`
+   line 35, verified); this paper's rule (1) gives min for one buyer and one seller. The paper now says so in the
+   text, the caption and §9. Recompute under rule (1) or drop the table.
+4. **Proof**: on paper (`research/function-release/PROOF.md`); Theorem 1 and Proposition 10 want a cold review
+   (old item 2). The manuscript cross-references ("manuscript Theorem 1/2/3", "2(f)", "Proposition 2'") are out
+   of the paper: its Theorems 1, 2, 3 are the paper's Privacy, Price, Correctness; its Lemmas 1, 2 and 9 are the
+   paper's two lemmas; its Proposition 10 is the exclusion rule.
+5. **Isabelle theory** (old item 3): one recorded clean build within the project; uncommitted; audit-4 and its
+   second reading found the paper accurate on it, with the qualifications now in §4.3 (static passive coalition,
+   ideal sharings and masks, books within the bounds, a buyer of positive quantity for the highest-bid claim).
+6. **Tests and runs** (old item 1): 46 of the 47 tests passed in one run and the last was added afterwards and
+   passed separately; one of the 34 mutations needed that last test; the cost rows are one run each at revision
+   `0e6c2c7` on a shared machine. All of that is out of the paper.
+7. **Adaptive corruption**: the paper now says that construction A's wraps give the non-committing channel
+   (paper 3, Theorem on late corruption; `docs/reports/pqtr-a-late-corruption.md` §6, Lemmas A and B, a paper
+   argument) and that the adaptive privacy theorem of this paper is open. "We have a sketch and no proof" is out.
+8. **Browser demonstration.** The paragraph ("A demonstration needs no operator ... It has not been built.") is
+   out. `demo/clearing-price` exists since `8c2fc75`; say so in the archive, not the paper.
+9. **Synchrony, preprocessing, archive, hosting, DOI**: old items 4, 5, 7, 8, 9 stand. The DOI of
+   `arlynx2026dark` (zenodo 25310948 against the local file's 25318967) should be checked.
+10. **The ticket kind** (GLM item 4): the simulator still overrides the release rule of a timed-release ticket;
+    a never-released kind in the ticketing library would remove the footgun. The paper keeps the sentence.
+
+### Critiques: applied, after checking
+
+| Point | Check | Change |
+|---|---|---|
+| both: Table 5 under max(ask, bid) | `research/day-one/REPORT.md` line 35 | §7.1, caption, §9 say the rule; the claim about which seat gains is no longer generalised |
+| carbon 2.2(1): "the bits sum to q" | `frel.py` line 513 | "the bits weighted by powers of two sum to q" |
+| carbon 2.2(2), (3): u(0), v(0), μ in K; degrees | by argument (t and λ are in K) | §3.3 types them in K, bounds deg u, v by M, M+1 coefficients of Q |
+| carbon 2.3: q = 0 | by argument (unit dots have Σw = 1) | §3.2: only a block can be null; §4.2 no longer claims q ≠ 0 |
+| carbon 2.5(2): simulator and corrupt traders' orders | by argument | §4.2: honest posts of a corrupt trader's order come from the shares it dealt |
+| GLM 3: the late-post attack belongs in the abstract | §3.3 of the paper | one sentence in the abstract |
+| GLM 6: the leak analysis is one-sided | by computing rule (1) on bid 5, ask 2 | §5.1: the seller's ask is printed when it is crossed |
+| GLM 10: "An implementation" | | contribution (iv) is "A simulator and its costs" |
+| second audit: positive price; buyer of positive quantity | Theorem 5(b), (c) | abstract, contribution (iii), §4.3 |
+| both: the browser paragraph | `demo/clearing-price` exists | cut |
+
+Rejected or left, one line each:
+
+- carbon 2.4 (late validators must be excluded): already in §3.3 since `8c070a0`.
+- carbon 2.5(1) (the wire format is a KEM ciphertext plus a padded share column, with no public masked order): not checked against `seal.rs`; left.
+- carbon §3, Boneh et al.'s shorter proofs; carbon §6, a 128-bit proof field and γ from K: design changes, not editorial; the paper already says its error rates are not cryptographic.
+- carbon §5, cut the Isabelle paragraph: it has a clean build; kept, reworded.
+- GLM 4 (ticket kind), 5 (measure a 128-bit field), 11 (a coalition can signal by aborting): not addressed; pending 10 for the first.
+- GLM 7 (the decoding rule with f+1 wrong posts): the paper states the limit; left.
+- GLM §5 ("dots", the companion sentence, §7.2 hosting): left; ember to decide whether §7.2 stays.
+- both, dated fee figures: kept with their date.
+
+### Text moved out of the paper, verbatim
+
+- "manuscript Theorem 1", "manuscript Theorem 3", "manuscript Theorem 2", "(manuscript Theorem 2(f))",
+  "(manuscript Proposition 2')".
+- §4.3: "The proof is a manuscript in the companion archive and nobody outside the project has reviewed it. Its
+  Proposition 10 treats the exclusion rule ... Its Theorems 1, 2 and 3 are our Theorems ..., and its Lemmas 1, 2
+  and 9 are our Lemmas ..."; "The theory has one recorded clean build, made within the project. It has had no
+  audit, so nobody has independently compared its definitions with the protocol."; "We have a sketch and no proof."
+- Table 3 caption: "at revision 0e6c2c7, on a shared machine"; §6.2: "The machine was shared."; §6.3: "Our
+  earlier cost model had left it out."; §6.4: "Of these, 46 passed in one run and the last was added afterwards
+  and passed separately."; "One of these needed the test that was added last."
+- §7.2: "A demonstration needs no operator. The simulator could be compiled for a browser, where one page would
+  play the validators, traders and chain. It would show the protocol, its transcript and its fault tolerance, and
+  not independent trust or network timing. It has not been built."
+- §8: "We have not surveyed double auctions by multiparty computation"; §9: "on a shared machine".
+
 ## Claims
 
 | Paper | Claim | Evidence |
