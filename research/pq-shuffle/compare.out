@@ -1,0 +1,41 @@
+===== n=100 t=33  2n/(t+1)=5.882  2n/(n-2t)=5.882
+AsynchroMix switch: layers=144 openings=589824 online=111.0 MB (+output 0.77 MB); dashed-line formula 32*6*log^2k*k=113.2 MB; measured ~30KB*k=123 MB (n=100 only)
+  offline: RanDouSha outputs=1032192 BatchRecPub=589824 ; est elements/RanDouSha output=9.82 -> 324 MB + 111 MB = 435 MB
+PowerMix: online 2 opens/input = 1.54 MB; measured 400B*k=1.64 MB; local k^3/2=3.44e+10 mults; offline k^2=16777216 RanDouSha+BatchRecPub -> 8.43 GB
+SLIDE: payload P=131072 B; ordinary party 2P (open z1 to P1)=0.262 MB; permuter +2P; last permuter broadcast 2P*(n-1)=26.0 MB; total/n approx=0.608 MB; hops: all-n=100, t+1=34
+  SLIDE offline k=2: s=23 matrices=47104 demux mults=0 inner products=1130496; per permuter per party 58.8-58.8 MB; x34 permuters = 2.00-2.00 GB
+  SLIDE offline k=16: s=6 matrices=1536 demux mults=589824 inner products=294912; per permuter per party 19.2-46.0 MB; x34 permuters = 0.65-1.56 GB
+  SLIDE offline k=64: s=4 matrices=256 demux mults=1441792 inner products=196608; per permuter per party 19.6-85.2 MB; x34 permuters = 0.67-2.90 GB
+RPM V3: openings=65536; naive (n-1) fanout=207.6 MB; batched=12.3 MB; offline elements 2*q*k^1.5*t=2.595e+08 -> 4.15 GB @16B, 0.260 GB @1B; local offline q*t*k^2=8.3e+09; local online q*k^1.5=3.93e+06/element
+RPM V2: openings=8192; naive=26.0 MB; batched=1.54 MB; offline 2*t*k^2=1.107e+09 elements = 17.7 GB @16B; local offline t*k^3=2.27e+12
+DumboMix2* (3L + 3N): openings~46080 -> 8.7 MB; measured 2.5KB/input -> 10.2 MB
+DumboMix2 (2L): openings~22528 -> 4.2 MB; measured 2.5KB/input -> 10.2 MB
+  DumboMix2* triples=1.391e+08 rand=3.34e+05; DumboMix1* triples=5.995e+05 rand=1.387e+08; SwitchNet triples=589824 rand=299008
+  local scalar mults N*L per vector=4.61e+07
+Blinder (t<n/4: t<=24) L=8: opened entries=176947; naive bytes=70.1 MB; client vec len=297.4; client->server 3576 B; local mults=7.25e+08
+Blinder (t<n/4: t<=24) L=9: opened entries=199066; naive bytes=78.8 MB; client vec len=315.5; client->server 3792 B; local mults=8.15e+08
+Karuta: per mixer per item 34.8 KB -> 142.5 MB per mixer; 34 mixers -> 4.85 GB; prove 541 s/mixer (1 core), verify 242 s/mixer; chain prove 5.1 h; verify all 2.3 core-h
+2025/658 extrapolated proof per item over 34 layers (70 + 27*r KB): 17.5 MB; ciphertext in 79.1 KB
+===== n=1000 t=333  2n/(t+1)=5.988  2n/(n-2t)=5.988
+AsynchroMix switch: layers=144 openings=589824 online=113.0 MB (+output 0.78 MB); dashed-line formula 32*6*log^2k*k=113.2 MB; measured ~30KB*k=123 MB (n=100 only)
+  offline: RanDouSha outputs=1032192 BatchRecPub=589824 ; est elements/RanDouSha output=9.98 -> 330 MB + 113 MB = 443 MB
+PowerMix: online 2 opens/input = 1.57 MB; measured 400B*k=1.64 MB; local k^3/2=3.44e+10 mults; offline k^2=16777216 RanDouSha+BatchRecPub -> 8.57 GB
+SLIDE: payload P=131072 B; ordinary party 2P (open z1 to P1)=0.262 MB; permuter +2P; last permuter broadcast 2P*(n-1)=261.9 MB; total/n approx=0.611 MB; hops: all-n=1000, t+1=334
+  SLIDE offline k=2: s=23 matrices=47104 demux mults=0 inner products=1130496; per permuter per party 58.8-58.8 MB; x334 permuters = 19.63-19.63 GB
+  SLIDE offline k=16: s=6 matrices=1536 demux mults=589824 inner products=294912; per permuter per party 19.2-46.0 MB; x334 permuters = 6.40-15.37 GB
+  SLIDE offline k=64: s=4 matrices=256 demux mults=1441792 inner products=196608; per permuter per party 19.6-85.2 MB; x334 permuters = 6.54-28.46 GB
+RPM V3: openings=65536; naive (n-1) fanout=2095.1 MB; batched=12.6 MB; offline elements 2*q*k^1.5*t=2.619e+09 -> 41.90 GB @16B, 2.619 GB @1B; local offline q*t*k^2=8.38e+10; local online q*k^1.5=3.93e+06/element
+RPM V2: openings=8192; naive=261.9 MB; batched=1.57 MB; offline 2*t*k^2=1.117e+10 elements = 178.8 GB @16B; local offline t*k^3=2.29e+13
+DumboMix2* (3L + 3N): openings~46080 -> 8.8 MB; measured 2.5KB/input -> 10.2 MB
+DumboMix2 (2L): openings~22528 -> 4.3 MB; measured 2.5KB/input -> 10.2 MB
+  DumboMix2* triples=1.391e+08 rand=3.34e+05; DumboMix1* triples=5.995e+05 rand=1.387e+08; SwitchNet triples=589824 rand=299008
+  local scalar mults N*L per vector=4.61e+07
+Blinder (t<n/4: t<=249) L=8: opened entries=176947; naive bytes=707.1 MB; client vec len=297.4; client->server 3576 B; local mults=7.25e+08
+Blinder (t<n/4: t<=249) L=9: opened entries=199066; naive bytes=795.5 MB; client vec len=315.5; client->server 3792 B; local mults=8.15e+08
+Karuta: per mixer per item 34.8 KB -> 142.5 MB per mixer; 334 mixers -> 47.61 GB; prove 541 s/mixer (1 core), verify 242 s/mixer; chain prove 50.2 h; verify all 22.4 core-h
+2025/658 extrapolated proof per item over 334 layers (70 + 27*r KB): 1524.9 MB; ciphertext in 770.3 KB
+checks: RPM T7 k=1e4:  480.0 MB (paper 480); k=4e4: 3840.0 (3840); k=9e4: 12960.0 (12960)
+RPM T4 k=1e4 n=3: 5.12 MB (paper 5.12); n=5: 10.24 (10.2); n=7: 15.36 (15.3); k=160000: 81.92 (87.92)
+RPM T6 k=1000: 32.0 (32); k=10000: 3200.0 (3200)
+Hastad bound as quoted by SLIDE, q=15, m=4096: m^(1-5/4)*(log2 m)^5 = 31104.0
+for orientation only: 61 layers x M/2 swaps x 32 B x 2n/(n-2t) [1 opened value/swap], n=100: 23.51585882352941 MB

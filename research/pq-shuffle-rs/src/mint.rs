@@ -53,7 +53,7 @@ impl<F: Gf> Mint for ShuffleMint<F> {
     fn hide(&mut self, commitment: &Hash, coins: &[u8; 32]) -> Result<Vec<u8>, Error> {
         let c = self.committee.as_mut().ok_or(Error::InvalidAccess)?;
         let seed = sha3_256(&[b"pqtr/shuffle/v1/buyer", coins, commitment]);
-        let (sender, request) = Sender::new(self.next, &seed);
+        let (sender, request) = Sender::new(self.next, &seed, &c.session, c.pki());
         let got = c.masks(&[(&sender, &request)], &HONEST).map_err(|_| Error::InvalidAccess)?;
         self.next += 1;
         let input = sender.input::<F>(&c.cfg, &c.session, &to_item::<F>(commitment), &got[0]);
@@ -93,7 +93,7 @@ mod tests {
     use pqtr_sched::{KeyList, Purchase};
 
     fn mint<F: Gf>(kind: Schedule) -> Option<ShuffleMint<F>> {
-        let cfg = Config { n: 4, t: 1, item_bits: 256, schedule: kind, auth: Auth::Mac, parts: 1 };
+        let cfg = Config { n: 4, t: 1, item_bits: 256, schedule: kind, auth: Auth::Mac, opening: Opening::Full, parts: 1 };
         ShuffleMint::new(Committee::new(cfg, b"epoch 7", &[1; 32], &prep::Adversary::default()).unwrap())
     }
 

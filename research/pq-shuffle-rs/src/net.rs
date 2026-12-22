@@ -1,7 +1,13 @@
 //! Messages. In a round each party commits everything it sends to one
-//! Merkle tree and signs (session, round, sender, leaf count, root) once
-//! with ML-DSA-65; the board keeps the first validly signed root per sender
-//! and round. A message travels with its path and is *readable* when it
+//! Merkle tree and signs (session, round, sender, leaf count, root) once;
+//! the board keeps the first validly signed root per sender and round.
+//!
+//! Rounds that follow one another are a [Chain]. The root of its first
+//! round is signed with ML-DSA-65 and lists, under that signature, the
+//! holders of one one-time key (WOTS+C, 608 bytes a signature) for each
+//! later round, whose roots are signed with those. So a chain of r rounds
+//! costs one ML-DSA signature, r - 1 holders and r - 1 one-time signatures,
+//! and each root is still evidence that anybody can check. A message travels with its path and is *readable* when it
 //! opens under the root its sender signed for that round: the rule of
 //! pqtr-mpc and function-release. A forged message is unreadable and blames
 //! nobody.
@@ -12,6 +18,7 @@
 //! transferable evidence of who posted a wrong share.
 use crate::draw::Stream;
 use libcrux_ml_kem::mlkem768 as kem;
+use pqtr_sched::{OneTimeKey, OneTimeSignature};
 use pqtr_core::{
     Hash,
     merkle::{self, Path, Tree},
@@ -25,8 +32,22 @@ use zeroize::Zeroizing;
 
 pub type Pid = usize;
 const CONTEXT: &[u8] = b"pqtr/shuffle/v1/round-root";
-/// A root post: 32-byte root, 4-byte count, signature.
+/// A root post signed with ML-DSA: 32-byte root, 4-byte count, signature.
 pub const ROOT: usize = 36 + sig::SIG_LEN;
+
+/// Consecutive rounds whose roots hang on one ML-DSA signature, that of
+/// round `first`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chain {
+    pub first: u32,
+    pub rounds: u32,
+}
+impl Chain {
+    /// A round on its own, signed with ML-DSA.
+    pub const fn single(round: u32) -> Self {
+        Self { first: round, rounds: 1 }
+    }
+}
 pub const MAC: usize = 16;
 pub const KEM: usize = 1088;
 /// What sealing adds to a plaintext.
@@ -92,7 +113,17 @@ pub struct Root {
     pub from: Pid,
     pub root: Hash,
     pub count: u32,
+    /// ML-DSA-65, or a one-time signature under a holder that the signer's
+    /// first root of the chain lists.
     pub sig: Vec<u8>,
+    /// On the first root of a chain: the holders for its later rounds.
+    pub next: Vec<Hash>,
+}
+impl Root {
+    /// Bytes of the post.
+    pub fn bytes(&self) -> usize {
+        36 + self.sig.len() + 32 * self.next.len()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,14 +154,16 @@ impl Sheaf {
     pub fn head(&self) -> (Hash, u32) {
         (self.tree.root(), self.items.len() as u32)
     }
-    pub fn sign(&self, pki: &Pki, session: &Hash) -> Root {
+    pub fn sign(&self, pki: &Pki, session: &Hash, chain: Chain) -> Root {
         let (root, count) = self.head();
+        let (sig, next) = pki.sign_in(session, chain, self.round, self.from, count, &root);
         Root {
             round: self.round,
             from: self.from,
             root,
             count,
-            sig: pki.sign(session, self.round, self.from, count, &root),
+            sig,
+            next,
         }
     }
     pub fn path(&self, i: usize) -> Path {
@@ -145,10 +178,11 @@ impl Sheaf {
         }
     }
     /// What this party sent: point-to-point items once, public items on the
-    /// board. `sealed` is the part of each private body that is sealing.
-    pub fn sent(&self, sealed: usize) -> Sent {
+    /// board. `sealed` is the part of each private body that is sealing,
+    /// `root` the bytes of the signed root.
+    pub fn sent(&self, sealed: usize, root: usize) -> Sent {
         let mut s = Sent {
-            board_roots: ROOT,
+            board_roots: root,
             ..Default::default()
         };
         let path = path_bytes(self.items.len());
@@ -182,11 +216,13 @@ pub fn path_bytes(count: usize) -> usize {
 pub struct Pki {
     sig: Vec<(VerifyKey, SigningKey)>,
     kem: Vec<kem::MlKem768KeyPair>,
+    /// Per validator, the secret its one-time round keys come from.
+    once: Vec<Hash>,
     /// Signatures checked, so that each is checked once in this process.
     checked: Mutex<HashSet<Hash>>,
 }
 
-fn digest(session: &Hash, round: u32, from: Pid, count: u32, root: &Hash) -> Hash {
+fn digest(session: &Hash, round: u32, from: Pid, count: u32, root: &Hash, next: &[Hash]) -> Hash {
     sha3_256(&[
         CONTEXT,
         session,
@@ -194,6 +230,7 @@ fn digest(session: &Hash, round: u32, from: Pid, count: u32, root: &Hash) -> Has
         &(from as u32).to_le_bytes(),
         &count.to_le_bytes(),
         root,
+        next.as_flattened(),
     ])
 }
 
@@ -204,12 +241,14 @@ impl Pki {
             let k = sig::keygen(&s.seed());
             let mut d = [0; 64];
             s.bytes(&mut d);
-            (k, kem::generate_key_pair(d))
+            (k, kem::generate_key_pair(d), s.seed())
         });
-        let (sig, kem) = keys.into_iter().unzip();
+        let mut once = vec![];
+        let (sig, kem) = keys.into_iter().map(|(a, b, c)| (once.push(c), (a, b)).1).unzip();
         Self {
             sig,
             kem,
+            once,
             checked: Mutex::default(),
         }
     }
@@ -242,13 +281,29 @@ impl Pki {
         sha3_256(&[b"pqtr/shuffle/v1/committee", &all])
     }
     pub fn sign(&self, session: &Hash, round: u32, from: Pid, count: u32, root: &Hash) -> Vec<u8> {
-        self.sig[from].1.sign(CONTEXT, &digest(session, round, from, count, root))
+        self.sig[from].1.sign(CONTEXT, &digest(session, round, from, count, root, &[]))
     }
+    fn round_key(&self, session: &Hash, from: Pid, round: u32) -> OneTimeKey {
+        let seed = Stream::new(b"round-key", &[&self.once[from], session, &round.to_le_bytes()]).seed();
+        OneTimeKey::from_seed(Zeroizing::new(seed))
+    }
+    /// The signature of a round's root within its chain, and the holders
+    /// that the chain's first root lists.
+    pub fn sign_in(&self, session: &Hash, chain: Chain, round: u32, from: Pid, count: u32, root: &Hash) -> (Vec<u8>, Vec<Hash>) {
+        assert!(chain.first <= round && round - chain.first < chain.rounds);
+        if round > chain.first {
+            let d = digest(session, round, from, count, root, &[]);
+            return (self.round_key(session, from, round).sign(&d).encode().to_vec(), vec![]);
+        }
+        let next: Vec<Hash> = (1..chain.rounds).map(|i| self.round_key(session, from, round + i).holder()).collect();
+        (self.sig[from].1.sign(CONTEXT, &digest(session, round, from, count, root, &next)), next)
+    }
+    /// Whether the root carries its signer's ML-DSA signature.
     pub fn verify(&self, session: &Hash, r: &Root) -> bool {
         let Some((vk, _)) = self.sig.get(r.from) else {
             return false;
         };
-        let d = digest(session, r.round, r.from, r.count, &r.root);
+        let d = digest(session, r.round, r.from, r.count, &r.root, &r.next);
         let key = sha3_256(&[&d, &r.sig]);
         if self.checked.lock().unwrap().contains(&key) {
             return true;
@@ -261,6 +316,11 @@ impl Pki {
     }
     pub fn unseal(&self, i: Pid, context: &[u8], sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
         unseal(&self.kem[i], context, sealed)
+    }
+    /// The secret that validator i's key gives for a ciphertext. ML-KEM
+    /// answers a ciphertext made for another key with noise.
+    pub fn decapsulate(&self, i: Pid, ct: &[u8; KEM]) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(kem::decapsulate(self.kem[i].private_key(), &(*ct).into()))
     }
 }
 
@@ -302,6 +362,47 @@ pub fn unseal(pair: &kem::MlKem768KeyPair, context: &[u8], sealed: &[u8]) -> Opt
     Some(out)
 }
 
+/// One encapsulation to a validator's long-term key: the ciphertext and
+/// the shared secret. A function of its arguments.
+pub fn encapsulate(to: &[u8; 1184], coins: Hash) -> ([u8; KEM], Zeroizing<[u8; 32]>) {
+    let (ct, ss) = kem::encapsulate(&kem::MlKem768PublicKey::from(*to), coins);
+    (ct.as_ref().try_into().expect("an ML-KEM-768 ciphertext"), Zeroizing::new(ss))
+}
+
+fn pad_tag(ss: &[u8; 32], context: &[u8], ct: &[u8], body: &[u8]) -> [u8; MAC] {
+    let mut tag = [0; MAC];
+    let len = (context.len() as u64).to_le_bytes();
+    shake256(&[b"pqtr/shuffle/v1/pad-tag", ss, &len, context, ct, body], &mut tag);
+    tag
+}
+
+/// An answer under a shared secret that the other side encapsulated: the
+/// plaintext XOR the pad of [seal], then a 16-byte tag of the *body* under
+/// the same secret. The tag says who answered: only the holder of the key
+/// that `ct` was made for knows the secret. It is a function of the body
+/// and not of the plaintext, and the pad and the tag are different oracle
+/// domains, so the body still says nothing about the plaintext until the
+/// secret is known.
+pub fn wrap(ss: &[u8; 32], context: &[u8], ct: &[u8], plain: &[u8]) -> Vec<u8> {
+    let mut out = plain.to_vec();
+    xor_pad(ss, context, ct, &mut out);
+    let tag = pad_tag(ss, context, ct, &out);
+    out.extend(tag);
+    out
+}
+
+/// The plaintext of an answer, if its tag is right.
+pub fn unwrap(ss: &[u8; 32], context: &[u8], ct: &[u8], wire: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let (body, tag) = wire.split_last_chunk::<MAC>()?;
+    let want = pad_tag(ss, context, ct, body);
+    if want.iter().zip(tag).fold(0, |d, (a, b)| d | (a ^ b)) != 0 {
+        return None;
+    }
+    let mut out = Zeroizing::new(body.to_vec());
+    xor_pad(ss, context, ct, &mut out);
+    Some(out)
+}
+
 /// The public board of one session.
 #[derive(Default)]
 pub struct Board {
@@ -310,9 +411,28 @@ pub struct Board {
 
 impl Board {
     pub fn post(&mut self, pki: &Pki, session: &Hash, r: Root) {
-        if pki.verify(session, &r) {
+        let signed = match r.sig.len() {
+            OneTimeSignature::LEN => self.chained(session, &r),
+            _ => pki.verify(session, &r),
+        };
+        if signed {
             self.roots.entry((r.round, r.from)).or_insert(r);
         }
+    }
+    /// Whether the root is signed with the one-time key that its signer's
+    /// first root of the chain, already on the board, lists for this round.
+    fn chained(&self, session: &Hash, r: &Root) -> bool {
+        let Ok(sig) = OneTimeSignature::decode(&r.sig) else {
+            return false;
+        };
+        let d = digest(session, r.round, r.from, r.count, &r.root, &r.next);
+        let Some(holder) = sig.holder_for(&d) else {
+            return false;
+        };
+        (0..r.round).rev().any(|first| {
+            let listed = self.roots.get(&(first, r.from)).and_then(|a| a.next.get((r.round - first - 1) as usize));
+            listed == Some(&holder)
+        })
     }
     pub fn head(&self, round: u32, from: Pid) -> Option<(Hash, u32)> {
         self.roots.get(&(round, from)).map(|r| (r.root, r.count))
@@ -417,13 +537,13 @@ mod tests {
         // Another party's root in 0's name comes first and is ignored; so
         // is 0's own root of another round.
         let forged = sheaf(&s, 1, 0, &[5, 9, 7]);
-        let mut early = forged.sign(&pki, &s);
+        let mut early = forged.sign(&pki, &s, Chain::single(1));
         early.sig = pki.sign(&s, 1, 2, 3, &early.root);
         board.post(&pki, &s, early);
-        let mut other = sheaf(&s, 2, 0, &[5, 9, 7]).sign(&pki, &s);
+        let mut other = sheaf(&s, 2, 0, &[5, 9, 7]).sign(&pki, &s, Chain::single(2));
         other.round = 1;
         board.post(&pki, &s, other);
-        board.post(&pki, &s, honest.sign(&pki, &s));
+        board.post(&pki, &s, honest.sign(&pki, &s, Chain::single(1)));
         let ok = |m: &Message| board.readable(&s, m.round, m.from, &m.item, &m.path);
         let m = honest.message(1);
         assert!(ok(&m));
@@ -442,8 +562,79 @@ mod tests {
         }
         assert!(!board.readable(&[8; 32], 1, 0, &m.item, &m.path));
         // A second root signed by 0 itself does not replace the first.
-        board.post(&pki, &s, forged.sign(&pki, &s));
+        board.post(&pki, &s, forged.sign(&pki, &s, Chain::single(1)));
         assert!(board.readable(&s, 1, 0, &m.item, &m.path));
+    }
+
+    /// A chain's later roots are readable under one-time signatures, each
+    /// for its own round, signer and session, and only once the first root
+    /// is on the board with the holders it was signed with.
+    #[test]
+    fn chained_roots_hang_on_the_first() {
+        let pki = Pki::new(&[1; 32], 3);
+        let s = [9; 32];
+        let chain = Chain { first: 4, rounds: 3 };
+        let sheaves: Vec<Sheaf> = (4..7).map(|r| sheaf(&s, r, 0, &[r as u8, 1])).collect();
+        let roots: Vec<Root> = sheaves.iter().map(|x| x.sign(&pki, &s, chain)).collect();
+        assert_eq!(roots[0].bytes(), ROOT + 64);
+        assert_eq!(roots[1].bytes(), 36 + OneTimeSignature::LEN);
+        let reads = |board: &Board, i: usize| {
+            let m = sheaves[i].message(0);
+            board.readable(&s, m.round, m.from, &m.item, &m.path)
+        };
+        // Without the first root nothing later is taken.
+        let mut board = Board::default();
+        board.post(&pki, &s, roots[2].clone());
+        assert!(!reads(&board, 2));
+        board.post(&pki, &s, roots[0].clone());
+        board.post(&pki, &s, roots[2].clone());
+        assert!(reads(&board, 0) && reads(&board, 2) && !reads(&board, 1));
+        board.post(&pki, &s, roots[1].clone());
+        assert!(reads(&board, 1));
+        let takes = |first: &Root, later: &Root, session: &Hash| {
+            let mut board = Board::default();
+            board.post(&pki, session, first.clone());
+            board.post(&pki, session, later.clone());
+            board.head(later.round, later.from).is_some()
+        };
+        assert!(takes(&roots[0], &roots[1], &s));
+        // Another round's key, another signer's chain, another session, a
+        // changed root, holders that were not signed, a holder list added
+        // to a later root.
+        let mut x = roots[1].clone();
+        x.round = 6;
+        assert!(!takes(&roots[0], &x, &s));
+        let mut x = roots[1].clone();
+        x.sig = roots[2].sig.clone();
+        assert!(!takes(&roots[0], &x, &s));
+        let other = sheaf(&s, 4, 1, &[4, 1]).sign(&pki, &s, chain);
+        let mut x = roots[1].clone();
+        x.from = 1;
+        assert!(!takes(&other, &x, &s));
+        assert!(!takes(&other, &roots[1], &s));
+        assert!(!takes(&roots[0], &roots[1], &[8; 32]));
+        let mut x = roots[1].clone();
+        x.root[0] ^= 1;
+        assert!(!takes(&roots[0], &x, &s));
+        let mut x = roots[1].clone();
+        x.count += 1;
+        assert!(!takes(&roots[0], &x, &s));
+        // Party 1's round key under party 0's name, and its holders put
+        // into party 0's first root after that was signed.
+        let (root, count) = sheaves[1].head();
+        let d = digest(&s, 5, 0, count, &root, &[]);
+        let sig = pki.round_key(&s, 1, 5).sign(&d).encode().to_vec();
+        let forged = Root { round: 5, from: 0, root, count, sig, next: vec![] };
+        let mut first = roots[0].clone();
+        first.next = other.next.clone();
+        assert!(!takes(&first, &forged, &s));
+        assert!(!takes(&roots[0], &forged, &s));
+        let mut x = roots[1].clone();
+        x.next = vec![[0; 32]];
+        assert!(!takes(&roots[0], &x, &s));
+        // The same round key in another session is another key.
+        let again = sheaf(&[8; 32], 5, 0, &[5, 1]).sign(&pki, &[8; 32], chain);
+        assert_ne!(again.sig[..24], roots[1].sig[..24]);
     }
 
     #[test]
@@ -474,6 +665,32 @@ mod tests {
             assert_eq!(c[..KEM], zero[..KEM]);
             assert!((0..40).all(|i| c[KEM + i] ^ zero[KEM + i] == x[i]));
         }
+    }
+
+    /// An answer opens under the secret, context and ciphertext it was
+    /// made for and with every byte as sent; its body is the plaintext XOR
+    /// one pad, whatever the plaintext.
+    #[test]
+    fn answers_bind_secret_context_and_ciphertext() {
+        let pki = Pki::new(&[1; 32], 2);
+        let (ct, ss) = encapsulate(pki.kem_key(1), [3; 32]);
+        assert_eq!(*pki.decapsulate(1, &ct), *ss);
+        assert_ne!(*pki.decapsulate(0, &ct), *ss);
+        let w = wrap(&ss, b"ad", &ct, b"hello");
+        assert_eq!(w.len(), 5 + MAC);
+        assert_eq!(unwrap(&ss, b"ad", &ct, &w).unwrap().as_slice(), b"hello");
+        assert!(unwrap(&pki.decapsulate(0, &ct), b"ad", &ct, &w).is_none());
+        assert!(unwrap(&ss, b"ae", &ct, &w).is_none());
+        let (other, _) = encapsulate(pki.kem_key(1), [4; 32]);
+        assert!(unwrap(&ss, b"ad", &other, &w).is_none());
+        for i in 0..w.len() {
+            let mut x = w.clone();
+            x[i] ^= 1;
+            assert!(unwrap(&ss, b"ad", &ct, &x).is_none());
+        }
+        assert!(unwrap(&ss, b"ad", &ct, &w[..MAC - 1]).is_none());
+        let zero = wrap(&ss, b"ad", &ct, &[0; 5]);
+        assert!((0..5).all(|i| w[i] ^ zero[i] == b"hello"[i]));
     }
 
     #[test]

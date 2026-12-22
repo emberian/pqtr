@@ -1,11 +1,13 @@
 //! Run one batch and print what it costs.
-//!   pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault]
+//!   pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold]
 //! LAMBDA is a proved target; "12x" runs 12 layers with no claim. The field
 //! is GF(2^8) up to 255 validators and GF(2^10) above. With `fault`,
 //! validator 1 publishes a wrong product in preprocessing: a failed check, a
-//! dispute and a second attempt.
-use pq_shuffle::{field::*, mint::*, net::Sent, online::*, prep::{self, Adversary, Deviation}, schedule::Schedule};
-use pqtr_core::{Hash, sha3_256};
+//! dispute and a second attempt. BYTES is the length of an item, 32 if not
+//! given. With `withhold`, validators 0, 3, 6, ... (t of them) send nothing
+//! online, so that every opening has a silent validator among the first.
+use pq_shuffle::{field::*, net::Sent, online::*, prep::{self, Adversary, Deviation}, schedule::Schedule};
+use pqtr_core::sha3_256;
 use std::time::Instant;
 
 fn cpu() -> f64 {
@@ -31,6 +33,7 @@ impl Clock {
 }
 
 fn line(what: &str, all: &[Sent], n: usize) {
+    // The validator that sent most; a silent one sent nothing.
     let max = all.iter().max_by_key(|s| s.total(n)).unwrap();
     let mean = all.iter().map(|s| s.total(n)).sum::<usize>() as f64 / n as f64;
     let mb = |x: usize| x as f64 / 1e6;
@@ -47,11 +50,13 @@ fn line(what: &str, all: &[Sent], n: usize) {
     );
 }
 
-fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, parts: usize, fault: bool) {
+#[allow(clippy::too_many_arguments)]
+fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, opening: Opening, parts: usize, fault: bool, bytes: usize, withhold: bool) {
     let t = (n - 1) / 3;
-    let cfg = Config { n, t, item_bits: 256, schedule, auth, parts };
+    let cfg = Config { n, t, item_bits: 8 * bytes, schedule, auth, opening, parts };
+    let l = cfg.limbs::<F>();
     let claim = schedule.proved.map_or("no claim".into(), |l| format!("proved 2^-{l}"));
-    println!("n = {n}, t = {t}, M = {m}, 32-byte items, GF(2^{}), {} layers ({claim}), {auth:?}, {parts} part(s)", F::W, schedule.layers);
+    println!("n = {n}, t = {t}, M = {m}, {bytes}-byte items of {l} elements, GF(2^{}), {} layers ({claim}), {auth:?}, {opening:?} openings, {parts} part(s)", F::W, schedule.layers);
     let acts = if fault { vec![(1, Deviation::Wrong(prep::PRODUCT_VALUES))] } else { vec![] };
     let adv = Adversary { acts };
     let mut clock = Clock::new();
@@ -60,8 +65,15 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, parts: usize
     for a in c.report.attempts.iter().flatten().filter(|a| !a.blamed.is_empty()) {
         println!("  an attempt failed (disputed: {}) and excluded {:?}", a.disputed, a.blamed);
     }
-    let keys: Vec<Hash> = (0..m as u64).map(|i| sha3_256(&[b"key", &i.to_le_bytes()])).collect();
-    let all = pq_shuffle::par::map(m, |i| Sender::new(i as u32, &sha3_256(&[b"buyer", &(i as u64).to_le_bytes()])));
+    // An item is the first BYTES bytes of a hash, as l field elements.
+    let keys: Vec<Vec<F::E>> = (0..m as u64)
+        .map(|i| {
+            let mut b = sha3_256(&[b"key", &i.to_le_bytes()])[..bytes].to_vec();
+            b.resize(F::packed_len(l), 0);
+            F::unpack(&b, l).expect("l elements")
+        })
+        .collect();
+    let all = pq_shuffle::par::map(m, |i| Sender::new(i as u32, &sha3_256(&[b"buyer", &(i as u64).to_le_bytes()]), &c.session, c.pki()));
     clock.lap("senders' keys");
     let pairs: Vec<(&Sender, &Request)> = all.iter().map(|x| (&x.0, &x.1)).collect();
     let got = c.masks(&pairs, &HONEST).unwrap();
@@ -71,14 +83,16 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, parts: usize
         .into_iter()
         .zip(&keys)
         .zip(got)
-        .map(|(((s, _), k), g)| s.input::<F>(&cfg, &session, &to_item::<F>(k), &g).unwrap())
+        .map(|(((s, _), k), g)| s.input::<F>(&cfg, &session, k, &g).unwrap())
         .collect();
     clock.lap("senders' inputs");
     let closed = c.close(&inputs);
     clock.lap("close (signatures)");
-    let out = closed.mix(Beacon::Opened, &HONEST).ok().unwrap();
+    let silent: Vec<usize> = (0..if withhold { t } else { 0 }).map(|i| 3 * i).collect();
+    let quiet = Corrupt { who: &silent, tamper: &|round, _, _, b| *b = b.take().filter(|_| round == 0) };
+    let out = closed.mix(Beacon::Opened, &quiet).ok().unwrap();
     clock.lap("mix");
-    let mut list: Vec<Hash> = out.items.iter().map(|x| from_item::<F>(x).unwrap()).collect();
+    let mut list = out.items.clone();
     let moved = list.iter().zip(&keys).filter(|(a, b)| a != b).count();
     list.sort_unstable();
     let mut want = keys;
@@ -95,14 +109,15 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, parts: usize
     let start = Instant::now();
     assert!((0..200).all(|_| vk.verify(b"bench", &[2; 32], &sig)));
     println!("  one ML-DSA-65 verification: {:.0} us (each root is verified once in this process, by every validator in a deployment)", start.elapsed().as_secs_f64() * 5e3);
-    println!("  rounds: preprocessing {} (one of private messages), masks 1, online {} message steps", pq_shuffle::prep::ROUNDS, r.steps);
+    println!("  rounds: preprocessing {} (one of private messages), masks 1, online {} message steps; {} openings needed the remaining symbols", pq_shuffle::prep::ROUNDS, r.steps, r.completed);
     println!("  chain, posted by all senders: {:.3} MB", r.chain as f64 / 1e6);
+    println!("  received by each validator from the senders, off the chain: {:.3} MB", r.asks as f64 / 1e6);
 }
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [n, m, layers, auth, parts, rest @ ..] = &a[..] else {
-        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault]");
+        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold]");
         std::process::exit(2);
     };
     let (n, m): (usize, usize) = (n.parse().unwrap(), m.parse().unwrap());
@@ -112,10 +127,18 @@ fn main() {
     };
     let auth = if auth == "mac" { Auth::Mac } else { Auth::Signed };
     let parts = parts.parse().unwrap();
-    let fault = rest.first().is_some_and(|f| f == "fault");
+    let fault = rest.iter().any(|f| f == "fault");
+    let bytes = rest.iter().find_map(|b| b.parse().ok()).unwrap_or(32);
+    let withhold = rest.iter().any(|f| f == "withhold");
+    let opening = match () {
+        _ if rest.iter().any(|f| f == "majority") => Opening::Majority,
+        _ if rest.iter().any(|f| f == "systematic") => Opening::Systematic,
+        _ => Opening::Full,
+    };
+    assert!((1..=32).contains(&bytes));
     if n < 256 {
-        bench::<G8>(n, m, schedule, auth, parts, fault)
+        bench::<G8>(n, m, schedule, auth, opening, parts, fault, bytes, withhold)
     } else {
-        bench::<G10>(n, m, schedule, auth, parts, fault)
+        bench::<G10>(n, m, schedule, auth, opening, parts, fault, bytes, withhold)
     }
 }

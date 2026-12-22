@@ -13,9 +13,9 @@ the replacement.
 ---
             .is_some_and(|(root, count)| path.verify(&root, count, leaf(session, round, from, item)) || true)
 === board admits roots without a valid signature @ net.rs
-        if pki.verify(session, &r) {
+            _ => pki.verify(session, &r),
 ---
-        if pki.verify(session, &r) || true {
+            _ => pki.verify(session, &r) || true,
 === board keeps the last root @ net.rs
             self.roots.entry((r.round, r.from)).or_insert(r);
 ---
@@ -172,21 +172,21 @@ the replacement.
 ---
     Stream::new(b"attempt", &[secret, &session[..0]]).seed()
 === online: the inner opening accepts t + 1 agreeing posts @ online.rs
-        let symbols = self.step(adv, &out, t + 1, 2 * t + 1, width, &[F::E::default()]);
+            let symbols = this.step(adv, &out, &to, t + 1, Some(2 * t + 1), width, &[F::E::default()], None);
 ---
-        let symbols = self.step(adv, &out, t + 1, t + 1, width, &[F::E::default()]);
+            let symbols = this.step(adv, &out, &to, t + 1, Some(t + 1), width, &[F::E::default()], None);
 === online: the outer opening accepts n - 2t symbols @ online.rs
-        self.step(adv, &out, outer, n - t, width, &nodes)
+            this.step(adv, &out, &live, outer, rule, width, &nodes, Some(held))
 ---
-        self.step(adv, &out, outer, outer, width, &nodes)
+            this.step(adv, &out, &live, outer, rule.map(|_| outer), width, &nodes, Some(held))
 === online: the outer opening accepts 2t + 1 symbols whatever n is @ online.rs
-        self.step(adv, &out, outer, n - t, width, &nodes)
+            this.step(adv, &out, &live, outer, rule, width, &nodes, Some(held))
 ---
-        self.step(adv, &out, outer, (2 * t + 1).max(outer), width, &nodes)
+            this.step(adv, &out, &live, outer, rule.map(|_| (2 * t + 1).max(outer)), width, &nodes, Some(held))
 === online: the openings wait for everybody @ online.rs
-        let symbols = self.step(adv, &out, t + 1, 2 * t + 1, width, &[F::E::default()]);
+            let symbols = this.step(adv, &out, &to, t + 1, Some(2 * t + 1), width, &[F::E::default()], None);
 ---
-        let symbols = self.step(adv, &out, t + 1, n, width, &[F::E::default()]);
+            let symbols = this.step(adv, &out, &to, t + 1, Some(n), width, &[F::E::default()], None);
 === online: a sender accepts t + 1 agreeing shares of its mask @ online.rs
 decode::<F>(&rows, cfg.t + 1, 2 * cfg.t + 1, &[F::E::default()])?
 ---
@@ -256,3 +256,52 @@ board.readable(&e.session, round, m.from, &m.item, &m.path))
     rest.iter().all(|&b| b == 0).then_some(*h)
 ---
     rest.iter().all(|_| true).then_some(*h)
+=== chain: any one-time signature is taken once the first root is there @ net.rs
+            listed == Some(&holder)
+---
+            listed.is_some()
+=== chain: the first root's signature does not cover the holders @ net.rs
+        root,
+        next.as_flattened(),
+---
+        root,
+=== answer: the tag is not checked @ net.rs
+    if want.iter().zip(tag).fold(0, |d, (a, b)| d | (a ^ b)) != 0 {
+---
+    if want.iter().zip(tag).fold(0, |d, (a, b)| d | (a ^ b)) != 0 && false {
+=== answer: the tag does not bind the context @ net.rs
+    shake256(&[b"pqtr/shuffle/v1/pad-tag", ss, &len, context, ct, body], &mut tag);
+---
+    shake256(&[b"pqtr/shuffle/v1/pad-tag", ss, &len, ct, body], &mut tag);
+=== online: a validator answers any ciphertext for a slot @ online.rs
+        if !ask.path.verify(&r.asks, self.cfg.n as u32, ask_leaf(&self.session, r.slot, j, &ask.ct)) {
+---
+        if false && !ask.path.verify(&r.asks, self.cfg.n as u32, ask_leaf(&self.session, r.slot, j, &ask.ct)) {
+=== online: an ask does not name its validator @ online.rs
+    merkle::leaf(&sha3_256(&[b"pqtr/shuffle/v1/ask", session, &slot.to_le_bytes(), &(to as u32).to_le_bytes(), ct]))
+---
+    merkle::leaf(&sha3_256(&[b"pqtr/shuffle/v1/ask", session, &slot.to_le_bytes(), ct]))
+=== opening: the check accepts whatever the combination is @ online.rs
+            (d.values[0] == *want).then(|| values.clone())
+---
+            Some(values.clone())
+=== opening: the check accepts t + 1 agreeing posts @ online.rs
+            let d = decode::<F>(&same, t + 1, 2 * t + 1, &[F::E::default()])?;
+---
+            let d = decode::<F>(&same, t + 1, t + 1, &[F::E::default()])?;
+=== opening: check posts made for other values count @ online.rs
+                .map(|r| r.as_deref().filter(|r| r[reps..] == post[reps..]).map(|r| &r[..reps]))
+---
+                .map(|r| r.as_deref().map(|r| &r[..reps]))
+=== opening: a majority of n - 2t agreeing symbols is taken @ online.rs
+            _ => wave(self, 0..first, Some(n - t), &mut held),
+---
+            _ => wave(self, 0..first, Some(outer), &mut held),
+=== opening: nobody asks for the rest @ online.rs
+        if first < n && waiting {
+---
+        if false && first < n && waiting {
+=== opening: the values always sit with the same validators @ online.rs
+        let start = self.opened * outer;
+---
+        let start = 0;

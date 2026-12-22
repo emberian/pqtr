@@ -83,6 +83,9 @@ pub const REVEAL: u32 = 6;
 pub const CHECK: u32 = 7;
 /// Rounds of an attempt without a complaint: one per constant above.
 pub const ROUNDS: usize = 7;
+/// One ML-DSA signature per party and attempt, on the deal; the roots of
+/// the later rounds are signed with one-time keys that it lists.
+const CHAIN: Chain = Chain { first: DEAL, rounds: ROUNDS as u32 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Deviation {
@@ -430,7 +433,7 @@ impl Ctx<'_> {
                     if run.does(me, Deviation::Silent(DEAL)) {
                         return (None, vec![], vec![], Sent::default(), vec![]);
                     }
-                    board.post(self.pki, &self.session, sheaf.sign(self.pki, &self.session));
+                    board.post(self.pki, &self.session, sheaf.sign(self.pki, &self.session, CHAIN));
                 }
                 let mut shares = vec![];
                 let mut unread = vec![];
@@ -483,7 +486,8 @@ impl Ctx<'_> {
                 }
                 let root = board.root(DEAL, me).cloned();
                 let commit = sheaf.items.last().unwrap().body.clone();
-                (Some((sheaf.head(), root)), shares, commit, sheaf.sent(SEAL), unread)
+                let post = root.as_ref().map_or(ROOT, Root::bytes);
+                (Some((sheaf.head(), root)), shares, commit, sheaf.sent(SEAL, post), unread)
             })
         };
         let mut named = BTreeSet::new();
@@ -576,7 +580,7 @@ impl Ctx<'_> {
             par::map(na, |i| {
                 let me = self.active[i];
                 let sheaf = Sheaf::new(&self.session, round, me, std::mem::take(&mut *outs[i].lock().unwrap()));
-                let root = (run.live && !run.does(me, Deviation::Silent(round))).then(|| sheaf.sign(self.pki, &self.session));
+                let root = (run.live && !run.does(me, Deviation::Silent(round))).then(|| sheaf.sign(self.pki, &self.session, CHAIN));
                 (sheaf, root)
             })
         };
@@ -588,7 +592,7 @@ impl Ctx<'_> {
                 match root {
                     Some(r) => {
                         run.board.post(self.pki, &self.session, r.clone());
-                        run.sent[sheaf.from] += sheaf.sent(0);
+                        run.sent[sheaf.from] += sheaf.sent(0, r.bytes());
                     }
                     None => {
                         named.insert(sheaf.from);
@@ -839,6 +843,16 @@ impl Ctx<'_> {
             }
         });
         Ok(stocks.collect())
+    }
+
+    /// For a test that enters after the deal: every party's first root of
+    /// the chain, over a stand-in deal.
+    #[cfg(test)]
+    pub(crate) fn dealt(&self, run: &mut Run) {
+        for &me in &self.active {
+            let sheaf = Sheaf::new(&self.session, DEAL, me, vec![Item { to: None, body: vec![] }]);
+            run.board.post(self.pki, &self.session, sheaf.sign(self.pki, &self.session, CHAIN));
+        }
     }
 
     /// One attempt from the parties' seeds.

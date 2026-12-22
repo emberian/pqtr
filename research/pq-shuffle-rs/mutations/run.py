@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply each mutation of list.txt alone to a private copy of the crate and
 run the library tests. Usage: run.py WORKDIR [WORKERS] [NAME-REGEX].
-The two slow tests run only if the others all pass.
+The slow tests run only if the others all pass.
 Prints one table row per mutation: the tests that fail, or SURVIVES."""
 import os, pathlib, queue, re, shutil, subprocess, sys, threading
 
@@ -21,7 +21,7 @@ for name, file, old, _ in muts:
     assert n == 1, f"{name}: {n} places in {file}"
 muts = [m for m in muts if re.search(part, m[0])]
 
-SLOW = ["t_validators_view_is_the_same", "prep_random_deviations"]
+SLOW = ["t_validators_view_is_the_same", "prep_random_deviations", "output_is_the_coin_permutation"]
 todo = queue.Queue()
 for m in enumerate(muts):
     todo.put(m)
@@ -43,10 +43,10 @@ def worker(w):
         clean = path.read_text()
         path.write_text(clean.replace(old, new))
         try:
-            for args in [["--skip", SLOW[0], "--skip", SLOW[1]], SLOW]:
+            for args in [[x for t in SLOW for x in ("--skip", t)], SLOW]:
                 r = subprocess.run(["cargo", "test", "--lib", "--target-dir", str(home / "target"), "--", *args], cwd=home,
                                    env=dict(os.environ, SHUFFLE_THREADS="1"),
-                                   capture_output=True, text=True, timeout=900)
+                                   capture_output=True, text=True, timeout=3600)
                 failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", r.stdout, re.M)))
                 if failed or r.returncode != 0:
                     break

@@ -1,8 +1,14 @@
 //! The coin-matching mix online (`pq-shuffle/PROOF.md`, section 7).
 //!
-//! 1. **Masks.** A sender asks for a slot with an ML-KEM key and the
-//!    commitment of a one-time signing key. Each validator seals its shares
-//!    of the slot's mask r to that key: the only private messages online.
+//! 1. **Masks.** A sender encapsulates to every validator's long-term
+//!    ML-KEM key and asks for a slot on the chain with the Merkle root of
+//!    the n ciphertexts and the commitment of a one-time signing key. It
+//!    sends each validator its ciphertext with the path. A validator
+//!    answers a ciphertext that opens under the root of the slot's request,
+//!    and no other, with its share of the slot's mask r under a pad and a
+//!    tag of the shared secret: the only private messages online. A
+//!    validator sends 16 bytes more than the share; the ciphertexts are the
+//!    sender's to send.
 //! 2. **Inputs.** The sender decodes r and posts c = x + r, signed with its
 //!    one-time key. A slot takes the first input its holder signed. An
 //!    empty slot enters the mix as a public zero.
@@ -24,6 +30,21 @@
 //! the honest ones alone suffice, so nobody waits for a timeout. Decoding
 //! n - t arbitrary posts would not do (REFEREE.md, section 4).
 //!
+//! **Sending less first** ([Opening]). The values sit at the points of
+//! n - 2t validators, a set that moves from opening to opening, so the
+//! symbols of those validators are the values and the other 2t symbols are
+//! redundancy. `Majority` sends the symbols of n - t validators first, and
+//! is done in the same two steps if they all agree. `Systematic` sends the
+//! n - 2t that carry the values and then, in a third step, checks them:
+//! every validator posts its share of a random combination of the opened
+//! sharings, with coefficients hashed from the values it was given, and a
+//! validator accepts when 2t + 1 posts made for the same values lie on a
+//! polynomial of degree t whose constant is that combination of the
+//! values. In both, a validator that has not accepted when its timer ends
+//! asks for the remaining symbols, and the opening ends as the full one
+//! does. The value does not depend on the path taken, so nobody has to
+//! agree on the path, and no step waits for a timer to be safe.
+//!
 //! **What the run shows, as the ideal functionality must** (READER-3.md, G1):
 //! - who asked for a slot and which slots were filled, as they are filled;
 //! - after the close, the list of empty slots, each of which counts as a
@@ -43,8 +64,11 @@
 //! used shares from memory; a deployment should wipe them as a second line
 //! of defence.
 use crate::{code::*, draw::Stream, field::*, net::*, par, prep, schedule::*};
-use libcrux_ml_kem::mlkem768 as kem;
-use pqtr_core::{Hash, sha3_256};
+use pqtr_core::{
+    Hash,
+    merkle::{self, Path, Tree},
+    sha3_256,
+};
 use pqtr_sched::{OneTimeKey, OneTimeSignature};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
@@ -58,6 +82,20 @@ pub enum Auth {
     /// One 16-byte MAC per message; wrong posts are known to their readers
     /// only.
     Mac,
+}
+
+/// How much of an opening is sent before anybody asks for more. The result
+/// is the same; see the module's header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Opening {
+    /// All n symbols: two steps, 2n/(n - 2t) elements sent per value.
+    Full,
+    /// The symbols of n - t validators: two steps and 2(n - t)/(n - 2t)
+    /// elements per value if those validators all answer rightly.
+    Majority,
+    /// The n - 2t symbols that are the values, then a check: three steps
+    /// and 2 elements per value if those validators all answer rightly.
+    Systematic,
 }
 
 /// Where the matchings come from. Either way it is fixed after the inputs
@@ -85,6 +123,7 @@ pub struct Config {
     pub item_bits: usize,
     pub schedule: Schedule,
     pub auth: Auth,
+    pub opening: Opening,
     /// Layers are preprocessed in this many independent parts. A fault then
     /// repeats one part; each part costs its own signatures.
     pub parts: usize,
@@ -120,12 +159,23 @@ pub const HONEST: Corrupt<'static> = Corrupt {
     tamper: &|_, _, _, _| {},
 };
 
-/// A sender's request for a slot.
-#[derive(Clone)]
+/// A sender's request for a slot, on the chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub slot: u32,
-    pub key: [u8; 1184],
+    /// The root over the sender's n ciphertexts, one to each validator.
+    pub asks: Hash,
     pub holder: Hash,
+}
+impl Request {
+    pub const LEN: usize = 4 + 32 + 32;
+}
+/// What a sender sends one validator: its ciphertext, and where it sits
+/// under the root of the request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub ct: [u8; KEM],
+    pub path: Path,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Input {
@@ -152,23 +202,35 @@ impl Input {
 }
 
 pub struct Sender {
-    pair: kem::MlKem768KeyPair,
+    seed: Zeroizing<Hash>,
     once: OneTimeKey,
     slot: u32,
+    tree: Tree,
 }
 impl Sender {
-    pub fn new(slot: u32, seed: &Hash) -> (Self, Request) {
-        let mut s = Stream::new(b"sender", &[seed]);
-        let mut d = [0; 64];
-        s.bytes(&mut d);
-        let pair = kem::generate_key_pair(d);
+    /// The sender's keys for one slot of one session, and its request.
+    pub fn new(slot: u32, seed: &Hash, session: &Hash, pki: &Pki) -> (Self, Request) {
+        let mut s = Stream::new(b"sender", &[seed, session, &slot.to_le_bytes()]);
         let once = OneTimeKey::from_seed(Zeroizing::new(s.seed()));
-        let request = Request {
-            slot,
-            key: *pair.pk(),
-            holder: once.holder(),
-        };
-        (Self { pair, once, slot }, request)
+        let mut me = Self { seed: Zeroizing::new(s.seed()), once, slot, tree: Tree::new(vec![[0; 32]]).unwrap() };
+        let leaves = (0..pki.len()).map(|j| ask_leaf(session, slot, j, &me.encapsulate(pki, j).0)).collect();
+        me.tree = Tree::new(leaves).expect("a validator");
+        let request = Request { slot, asks: me.tree.root(), holder: me.once.holder() };
+        (me, request)
+    }
+    fn encapsulate(&self, pki: &Pki, j: Pid) -> ([u8; KEM], Zeroizing<[u8; 32]>) {
+        let coins = Stream::new(b"ask", &[&*self.seed, &(j as u64).to_le_bytes()]).seed();
+        encapsulate(pki.kem_key(j), coins)
+    }
+    /// What it sends validator j.
+    pub fn ask(&self, pki: &Pki, j: Pid) -> Ask {
+        Ask { ct: self.encapsulate(pki, j).0, path: self.tree.path(j as u32).unwrap() }
+    }
+    /// Validator j's share of the mask, from its answer. None unless the
+    /// answer carries the tag of the secret that only j could decapsulate.
+    pub fn read(&self, session: &Hash, pki: &Pki, j: Pid, answer: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        let (ct, ss) = self.encapsulate(pki, j);
+        unwrap(&ss, &mask_ad(session, j, self.slot), &ct, answer)
     }
     /// Decode the mask from the validators' messages, correcting up to t
     /// wrong or missing ones, and hide x. None if fewer than 2t + 1 agree.
@@ -189,6 +251,9 @@ impl Sender {
 }
 fn input_digest(session: &Hash, slot: u32, masked: &[u8]) -> Hash {
     sha3_256(&[b"pqtr/shuffle/v1/input", session, &slot.to_le_bytes(), masked])
+}
+fn ask_leaf(session: &Hash, slot: u32, to: Pid, ct: &[u8; KEM]) -> Hash {
+    merkle::leaf(&sha3_256(&[b"pqtr/shuffle/v1/ask", session, &slot.to_le_bytes(), &(to as u32).to_le_bytes(), ct]))
 }
 fn mask_ad(session: &Hash, from: Pid, slot: u32) -> Vec<u8> {
     [b"mask", &session[..], &(from as u32).to_le_bytes(), &slot.to_le_bytes()].concat()
@@ -250,9 +315,14 @@ pub struct Report {
     pub online: Vec<Sent>,
     /// Bytes on the chain, posted by the senders: requests and inputs.
     pub chain: usize,
+    /// Bytes each validator receives from the senders off the chain: per
+    /// request a KEM ciphertext and its path.
+    pub asks: usize,
     pub attempts: Vec<Vec<prep::Attempt>>,
-    /// Message steps after the inputs closed. An opening is two.
+    /// Message steps after the inputs closed. A full opening is two.
     pub steps: usize,
+    /// Openings that needed the remaining symbols.
+    pub completed: usize,
     pub evidence: Vec<Evidence>,
 }
 
@@ -261,12 +331,14 @@ pub struct Committee<F: Gf> {
     pub cfg: Config,
     pub session: Hash,
     pki: Pki,
-    secrets: Vec<Hash>,
     macs: Option<MacKeys>,
     /// Per part: its layers and every validator's stock.
     stock: Vec<(usize, Vec<Option<prep::Stock<F>>>)>,
-    holders: BTreeMap<u32, Hash>,
+    /// The requests on the chain, by slot.
+    holders: BTreeMap<u32, Request>,
     round: u32,
+    /// Openings so far: where the set that carries the values starts.
+    opened: usize,
     pub report: Report,
     /// Every message of every opening, for the exact view tests.
     #[cfg(test)]
@@ -347,11 +419,11 @@ impl<F: Gf> Committee<F> {
             cfg,
             session,
             pki,
-            secrets,
             macs,
             stock,
             holders: BTreeMap::new(),
             round: 0,
+            opened: 0,
             report,
             #[cfg(test)]
             log: None,
@@ -367,13 +439,29 @@ impl<F: Gf> Committee<F> {
         &self.pki
     }
 
-    /// Every validator seals its mask shares for a batch of requests under
-    /// one signed root. Returns, per request, what its sender holds of each
-    /// validator after checking and opening (the sender's own work, done
-    /// here with its key).
+    /// Validator j's answer to an ask for a slot: its share of the slot's
+    /// mask, for the secret in the ciphertext. None unless the ciphertext
+    /// is the one that the slot's request on the chain commits to for j,
+    /// so nobody but the requester gets a share of the slot's mask.
+    pub fn answer(&self, j: Pid, slot: u32, ask: &Ask) -> Option<Vec<u8>> {
+        let l = self.cfg.limbs::<F>();
+        let r = self.holders.get(&slot)?;
+        let stock = self.stock[0].1.get(j)?.as_ref().filter(|_| !self.excluded().contains(&j))?;
+        if !ask.path.verify(&r.asks, self.cfg.n as u32, ask_leaf(&self.session, r.slot, j, &ask.ct)) {
+            return None;
+        }
+        let at = r.slot as usize * l;
+        let plain = Zeroizing::new(F::pack(stock.extra.get(at..at + l)?));
+        let ss = self.pki.decapsulate(j, &ask.ct);
+        Some(wrap(&ss, &mask_ad(&self.session, j, r.slot), &ask.ct, &plain))
+    }
+
+    /// Record a batch of requests and answer them. Returns, per request,
+    /// what its sender reads from each validator's answer (the sender's own
+    /// work, done here with its secrets). A corrupt validator may answer
+    /// with another share or not at all.
     pub fn masks(&mut self, senders: &[(&Sender, &Request)], adv: &Corrupt) -> Result<Vec<Vec<Option<Zeroizing<Vec<u8>>>>>, Refused> {
         let cfg = self.cfg;
-        let l = cfg.limbs::<F>();
         let mut fresh = BTreeSet::new();
         for (_, r) in senders {
             if r.slot as usize >= cfg.schedule.m || self.holders.contains_key(&r.slot) || !fresh.insert(r.slot) {
@@ -381,56 +469,45 @@ impl<F: Gf> Committee<F> {
             }
         }
         for (_, r) in senders {
-            self.holders.insert(r.slot, r.holder);
+            self.holders.insert(r.slot, (*r).clone());
         }
         self.round += 1;
-        let round = self.round;
-        let absent = self.excluded();
         let this = &*self;
-        let sheaves = par::map(cfg.n, |j| {
-            let stock = this.stock[0].1[j].as_ref().filter(|_| !absent.contains(&j))?;
-            let items = senders
-                .iter()
-                .enumerate()
-                .map(|(i, (_, r))| {
-                    let at = r.slot as usize * l;
-                    let mut plain = Some(F::pack(&stock.extra[at..at + l]));
-                    if adv.who.contains(&j) {
-                        (adv.tamper)(0, j, i, &mut plain)
-                    }
-                    let coins = Stream::new(b"mask-coins", &[&this.secrets[j], &this.session, &r.slot.to_le_bytes()]).seed();
-                    // A withheld message is a leaf that opens to nothing.
-                    Item {
-                        to: Some(i),
-                        body: plain.map_or(vec![], |p| seal(&r.key, coins, &mask_ad(&this.session, j, r.slot), &p)),
-                    }
-                })
-                .collect();
-            let sheaf = Sheaf::new(&this.session, round, j, items);
-            let root = sheaf.sign(&this.pki, &this.session);
-            Some((sheaf, root))
-        });
-        let mut board = Board::default();
-        for (j, s) in sheaves.iter().enumerate() {
-            if let Some((s, r)) = s {
-                board.post(&self.pki, &self.session, r.clone());
-                self.report.masks[j] += s.sent(SEAL);
-            }
-        }
-        self.report.chain += senders.len() * (4 + 1184 + 32);
-        let session = self.session;
-        Ok(par::map(senders.len(), |i| {
+        let got = par::map(senders.len(), |i| {
             let (sender, r) = &senders[i];
-            sheaves
-                .iter()
-                .map(|s| {
-                    let (s, _) = s.as_ref()?;
-                    board
-                        .readable(&session, round, s.from, &s.items[i], &s.path(i))
-                        .then(|| unseal(&sender.pair, &mask_ad(&session, s.from, r.slot), &s.items[i].body))?
+            (0..cfg.n)
+                .map(|j| {
+                    let ask = sender.ask(&this.pki, j);
+                    let mut answer = this.answer(j, r.slot, &ask);
+                    if adv.who.contains(&j) && answer.is_some() {
+                        // It knows the secret, so its tag on another share is right.
+                        let ss = this.pki.decapsulate(j, &ask.ct);
+                        let ad = mask_ad(&this.session, j, r.slot);
+                        let mut plain = unwrap(&ss, &ad, &ask.ct, answer.as_ref().unwrap()).map(|p| p.to_vec());
+                        (adv.tamper)(0, j, i, &mut plain);
+                        answer = plain.map(|p| wrap(&ss, &ad, &ask.ct, &p));
+                    }
+                    let len = answer.as_ref().map_or(0, Vec::len);
+                    (len, answer.and_then(|a| sender.read(&this.session, &this.pki, j, &a)))
                 })
-                .collect()
-        }))
+                .collect::<Vec<_>>()
+        });
+        self.report.chain += senders.len() * Request::LEN;
+        self.report.asks += senders.len() * (KEM + path_bytes(cfg.n));
+        Ok(got
+            .into_iter()
+            .map(|row| {
+                row.into_iter()
+                    .enumerate()
+                    .map(|(j, (len, plain))| {
+                        if len > 0 {
+                            self.report.masks[j] += Sent { values: len - MAC, macs: MAC, ..Default::default() };
+                        }
+                        plain
+                    })
+                    .collect()
+            })
+            .collect())
     }
 
     /// Close the inputs: per slot the first one its holder signed.
@@ -438,7 +515,7 @@ impl<F: Gf> Committee<F> {
         let l = self.cfg.limbs::<F>();
         let mut taken: Vec<Option<Vec<F::E>>> = vec![None; self.cfg.schedule.m];
         for i in inputs {
-            let Some(holder) = self.holders.get(&i.slot) else {
+            let Some(holder) = self.holders.get(&i.slot).map(|r| &r.holder) else {
                 continue;
             };
             let place = &mut taken[i.slot as usize];
@@ -457,11 +534,24 @@ impl<F: Gf> Committee<F> {
         let len = shares.iter().flatten().next().unwrap().len();
         let outer = n - 2 * t;
         let width = len.div_ceil(outer);
-        let nodes: Vec<F::E> = (0..outer).map(point::<F>).collect();
-        let rest: Vec<F::E> = (outer..n).map(point::<F>).collect();
+        // The validators in the order of their symbols: the first n - 2t
+        // carry the values. The start moves, so that the work is shared.
+        let live: Vec<bool> = shares.iter().map(Option::is_some).collect();
+        let active: Vec<Pid> = (0..n).filter(|&p| live[p]).collect();
+        let start = self.opened * outer;
+        self.opened += 1;
+        let mut order: Vec<Pid> = (0..active.len()).map(|i| active[(start + i) % active.len()]).collect();
+        order.extend((0..n).filter(|&p| !live[p]));
+        let nodes: Vec<F::E> = order[..outer].iter().map(|&p| point::<F>(p)).collect();
+        let rest: Vec<F::E> = order[outer..].iter().map(|&p| point::<F>(p)).collect();
         let code = lagrange::<F>(&nodes, &rest);
-        // Step 1: everyone's share of symbol k to validator k.
-        let out: Vec<Option<Vec<Vec<u8>>>> = par::map(n, |p| {
+        let first = match self.cfg.opening {
+            Opening::Full => n,
+            Opening::Majority => n - t,
+            Opening::Systematic => outer,
+        };
+        // rows[p][i]: p's share of the symbol of validator order[i].
+        let rows: Vec<Option<Vec<Vec<u8>>>> = par::map(n, |p| {
             let mut x = shares[p].clone()?;
             x.resize(outer * width, F::E::default());
             let rows: Vec<&[F::E]> = x.chunks(width).collect();
@@ -469,15 +559,44 @@ impl<F: Gf> Committee<F> {
             matmul::<F>(&mut more, &|i, j| code[i][j], &rows);
             Some(rows.iter().copied().chain(more.iter().map(|r| &r[..])).map(F::pack).collect())
         });
-        let symbols = self.step(adv, &out, t + 1, 2 * t + 1, width, &[F::E::default()]);
-        // Step 2: validator k's symbol to all.
-        let out: Vec<Option<Vec<Vec<u8>>>> = symbols
-            .into_iter()
-            .enumerate()
-            .map(|(k, s)| shares[k].as_ref().and(s).map(|s| vec![F::pack(&s)]))
-            .collect();
-        self.step(adv, &out, outer, n - t, width, &nodes)
-            .into_iter()
+        // The two steps for the symbols of `order[part]`: everyone's share
+        // of a symbol to its validator, which decodes it and sends it to
+        // all. `held[q]` is what q has read of the symbols so far.
+        let mut held: Vec<Vec<Option<Vec<F::E>>>> = vec![vec![None; n]; n];
+        let wave = |this: &mut Self, part: std::ops::Range<usize>, rule: Option<usize>, held: &mut Vec<Vec<Option<Vec<F::E>>>>| {
+            let mut to = vec![false; n];
+            part.clone().for_each(|i| to[order[i]] = live[order[i]]);
+            let mut at = vec![0; n];
+            order.iter().enumerate().for_each(|(i, &p)| at[p] = i);
+            let out: Vec<Option<Vec<Vec<u8>>>> = rows
+                .iter()
+                .map(|r| r.as_ref().map(|r| (0..n).map(|q| if to[q] { r[at[q]].clone() } else { vec![] }).collect()))
+                .collect();
+            let symbols = this.step(adv, &out, &to, t + 1, Some(2 * t + 1), width, &[F::E::default()], None);
+            let out: Vec<Option<Vec<Vec<u8>>>> = symbols.into_iter().enumerate().map(|(k, s)| s.filter(|_| to[k]).map(|s| vec![F::pack(&s)])).collect();
+            this.step(adv, &out, &live, outer, rule, width, &nodes, Some(held))
+        };
+        let mut got = match self.cfg.opening {
+            Opening::Systematic => {
+                wave(self, 0..first, None, &mut held);
+                self.check(adv, &live, &order[..outer], &held, shares)
+            }
+            _ => wave(self, 0..first, Some(n - t), &mut held),
+        };
+        // A validator without a result when its timer ends asks for the
+        // rest. Here the corrupt ones leave nobody waiting for nothing: the
+        // rest is sent as soon as one honest validator lacks a result.
+        let waiting = (0..n).any(|q| live[q] && !adv.who.contains(&q) && got[q].is_none());
+        if first < n && waiting {
+            self.report.completed += 1;
+            let all = wave(self, first..n, Some(n - t), &mut held);
+            for (mine, all) in got.iter_mut().zip(all) {
+                if mine.is_none() {
+                    *mine = all
+                }
+            }
+        }
+        got.into_iter()
             .map(|v| {
                 let mut v = v?;
                 v.truncate(len);
@@ -486,10 +605,75 @@ impl<F: Gf> Committee<F> {
             .collect()
     }
 
+    /// The third step of a systematic opening. Validator q takes the
+    /// symbols it holds of the validators that carry the values as the
+    /// values, hashes them to a challenge, and posts its share of the
+    /// challenge's combinations of the opened sharings, with the hash. It accepts its values when 2t + 1 posts with its own tag lie
+    /// on a polynomial of degree t whose constant is the same combination
+    /// of the values: t + 1 of them are honest shares of the sharings and
+    /// were made for these very values. A wrong vector passes with the
+    /// probability that a combination drawn after it is zero on a non-zero
+    /// vector, 2^-133 for each vector that is tried.
+    fn check(
+        &mut self,
+        adv: &Corrupt,
+        live: &[bool],
+        carriers: &[Pid],
+        held: &[Vec<Option<Vec<F::E>>>],
+        shares: &[Option<Vec<F::E>>],
+    ) -> Vec<Option<Vec<F::E>>> {
+        let (n, t) = (self.cfg.n, self.cfg.t);
+        let reps = prep::repetitions::<F>();
+        let tag_len = 256usize.div_ceil(F::W);
+        let round = self.round + 1;
+        let session = self.session;
+        // What q holds for the values, and what it posts.
+        let mine = par::map(n, |q| {
+            let x = shares[q].as_ref()?;
+            let values: Vec<F::E> = carriers.iter().map(|&k| held[q][k].as_deref()).collect::<Option<Vec<_>>>()?.concat();
+            let h = sha3_256(&[b"pqtr/shuffle/v1/opened", &session, &round.to_le_bytes(), &F::pack(&values)]);
+            let combine = prep::Combine::<F>::new(&h, b"opening", reps, 1, values.len());
+            let mut post: Vec<F::E> = (0..reps).map(|j| combine.apply(j, &[x])).collect();
+            let want: Vec<F::E> = (0..reps).map(|j| combine.apply(j, &[&values])).collect();
+            // The hash itself, as elements.
+            let mut tag = h.to_vec();
+            tag.resize(F::packed_len(tag_len), 0);
+            post.extend(F::unpack(&tag, tag_len).expect("32 bytes fit"));
+            Some((values, want, post))
+        });
+        let out: Vec<Option<Vec<Vec<u8>>>> = mine.iter().map(|m| m.as_ref().map(|m| vec![F::pack(&m.2)])).collect();
+        let mut posts = vec![vec![None; n]; n];
+        self.step(adv, &out, live, t + 1, None, reps + tag_len, &[F::E::default()], Some(&mut posts));
+        par::map(n, |q| {
+            let (values, want, post) = mine[q].as_ref()?;
+            let same: Vec<Option<&[F::E]>> = posts[q]
+                .iter()
+                .map(|r| r.as_deref().filter(|r| r[reps..] == post[reps..]).map(|r| &r[..reps]))
+                .collect();
+            let d = decode::<F>(&same, t + 1, 2 * t + 1, &[F::E::default()])?;
+            (d.values[0] == *want).then(|| values.clone())
+        })
+    }
+
     /// One message step and its decoding. `out[p]` holds one body per
-    /// receiver, or a single one for all. The corrupt senders' messages
-    /// arrive first, so every reader meets the worst order.
-    fn step(&mut self, adv: &Corrupt, out: &[Option<Vec<Vec<u8>>>], dim: usize, enough: usize, width: usize, targets: &[F::E]) -> Vec<Option<Vec<F::E>>> {
+    /// receiver, or a single one for all; an empty body is not sent. The
+    /// corrupt senders' messages arrive first, so every reader meets the
+    /// worst order. `reads[q]`: whether q reads this step. A reader decodes
+    /// as soon as `enough` rows agree, if a number is given. With `held`,
+    /// q starts from the rows `held[q]` of an earlier step and leaves there
+    /// every row it has read.
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        &mut self,
+        adv: &Corrupt,
+        out: &[Option<Vec<Vec<u8>>>],
+        reads: &[bool],
+        dim: usize,
+        enough: Option<usize>,
+        width: usize,
+        targets: &[F::E],
+        held: Option<&mut Vec<Vec<Option<Vec<F::E>>>>>,
+    ) -> Vec<Option<Vec<F::E>>> {
         let n = self.cfg.n;
         self.round += 1;
         self.report.steps += 1;
@@ -509,8 +693,12 @@ impl<F: Gf> Committee<F> {
             let mut items: Vec<Item> = bodies
                 .iter()
                 .enumerate()
+                .filter(|(_, b)| !b.is_empty())
                 .map(|(q, b)| Item { to: (!public).then_some(q), body: b.clone() })
                 .collect();
+            if items.is_empty() {
+                return None;
+            }
             if !honest(p) {
                 items.retain_mut(|i| {
                     let mut b = Some(std::mem::take(&mut i.body));
@@ -522,25 +710,31 @@ impl<F: Gf> Committee<F> {
                 }
             }
             let sheaf = Sheaf::new(&this.session, round, p, items);
-            let root = sheaf.sign(&this.pki, &this.session);
+            let root = sheaf.sign(&this.pki, &this.session, Chain::single(round));
             Some((sheaf, root))
         });
         let mut board = Board::default();
         for (_, r) in sheaves.iter().flatten() {
             board.post(&this.pki, &this.session, r.clone())
         }
+        let before = held.as_deref();
         let results = par::map(n, |q| {
+            let mut rows: Vec<Option<Vec<F::E>>> = before.map_or_else(|| vec![None; n], |h| h[q].clone());
             // An excluded validator holds nothing and reads nothing.
-            out[q].as_ref()?;
+            if !reads[q] {
+                return (None, rows);
+            }
             let mut arrived: Vec<(Pid, Option<Vec<F::E>>, Option<Message>)> = vec![];
             let order = adv.who.iter().copied().chain((0..n).map(|i| (q + i) % n).filter(|&p| honest(p)));
-            let mut rows: Vec<Option<Vec<F::E>>> = vec![None; n];
             let mut agree = None;
             for p in order {
                 let Some(bodies) = out[p].as_ref() else {
                     continue;
                 };
                 let mine = if public { &bodies[0] } else { &bodies[q] };
+                if mine.is_empty() {
+                    continue;
+                }
                 let (row, message) = if p == q {
                     // Its own signed leaf serves as a witness too.
                     let m = sheaves[q].as_ref().and_then(|(s, _)| {
@@ -580,15 +774,21 @@ impl<F: Gf> Committee<F> {
                 };
                 rows[p] = row.clone();
                 arrived.push((p, row, message));
+                let Some(enough) = enough.filter(|_| agree.is_none()) else {
+                    continue;
+                };
                 if rows.iter().flatten().count() >= enough {
                     let view: Vec<Option<&[F::E]>> = rows.iter().map(|r| r.as_deref()).collect();
                     agree = decode::<F>(&view, dim, enough, targets);
-                    if agree.is_some() {
+                    if agree.is_some() && before.is_none() {
                         break;
                     }
                 }
             }
-            let got = agree?;
+            let Some(got) = agree else {
+                return (None, rows);
+            };
+            let enough = enough.unwrap();
             // Who sent something else than the codeword, with the proof.
             let off: Vec<Pid> = arrived
                 .iter()
@@ -602,7 +802,9 @@ impl<F: Gf> Committee<F> {
                     .filter(|a| !off.contains(&a.0))
                     .filter_map(|a| a.2.clone().map(|m| (m, root(a.0))))
                     .collect();
+                // Rows of an earlier step are no witnesses of this one.
                 off.iter()
+                    .filter(|_| right.len() >= enough)
                     .filter_map(|p| {
                         let m = arrived.iter().find(|a| a.0 == *p)?.2.clone()?;
                         Some(Evidence { session: this.session, wrong: (m, root(*p)), right: right.clone() })
@@ -611,25 +813,24 @@ impl<F: Gf> Committee<F> {
             } else {
                 vec![]
             };
-            Some((got.values.concat(), evidence))
+            (Some((got.values.concat(), evidence)), rows)
         });
         // Bytes.
         for p in 0..n {
             let sent = match (&sheaves[p], &out[p]) {
                 (Some((s, _)), _) => {
                     // A share to oneself does not travel.
-                    let mut b = s.sent(0);
-                    if !public {
-                        b.values -= s.items.iter().find(|i| i.to == Some(p)).map_or(0, |i| i.body.len());
+                    let mut b = s.sent(0, ROOT);
+                    if let Some(own) = s.items.iter().find(|i| i.to == Some(p)) {
+                        b.values -= own.body.len();
                         b.paths = b.paths.saturating_sub(path_bytes(s.items.len()));
                     }
                     b
                 }
-                (None, Some(bodies)) if self.macs.is_some() => Sent {
-                    values: (0..n).filter(|&q| q != p).map(|q| bodies[if public { 0 } else { q }].len()).sum(),
-                    macs: (n - 1) * MAC,
-                    ..Default::default()
-                },
+                (None, Some(bodies)) if self.macs.is_some() => {
+                    let sent = (0..n).filter(|&q| q != p).map(|q| bodies[if public { 0 } else { q }].len()).filter(|&b| b > 0);
+                    Sent { values: sent.clone().sum(), macs: sent.count() * MAC, ..Default::default() }
+                }
                 _ => Sent::default(),
             };
             self.report.online[p] += sent;
@@ -643,7 +844,9 @@ impl<F: Gf> Committee<F> {
         let known: BTreeSet<Pid> = self.report.evidence.iter().map(|e| e.wrong.0.from).collect();
         let mut fresh = BTreeSet::new();
         let mut values = vec![];
-        for r in results {
+        let mut after = vec![];
+        for (r, rows) in results {
+            after.push(rows);
             values.push(r.map(|(v, evidence)| {
                 for e in evidence {
                     if !known.contains(&e.wrong.0.from) && fresh.insert(e.wrong.0.from) {
@@ -652,6 +855,9 @@ impl<F: Gf> Committee<F> {
                 }
                 v
             }));
+        }
+        if let Some(held) = held {
+            *held = after
         }
         values
     }
@@ -776,6 +982,7 @@ mod tests {
             item_bits: 24,
             schedule: Schedule::custom(16, 9),
             auth,
+            opening: Opening::Full,
             parts: 2,
         }
     }
@@ -787,7 +994,7 @@ mod tests {
         c.stock.iter().flat_map(|(_, s)| read(s, c.cfg.t, |x| &x.s)).map(|b| b == 1).collect()
     }
     fn send(c: &mut Committee<F>, list: &[(u32, Vec<u8>)], adv: &Corrupt) -> Vec<Input> {
-        let all: Vec<(Sender, Request)> = list.iter().map(|(i, _)| Sender::new(*i, &sha3_256(&[b"s", &i.to_le_bytes()]))).collect();
+        let all: Vec<(Sender, Request)> = list.iter().map(|(i, _)| Sender::new(*i, &sha3_256(&[b"s", &i.to_le_bytes()]), &c.session, c.pki())).collect();
         let pairs: Vec<(&Sender, &Request)> = all.iter().map(|x| (&x.0, &x.1)).collect();
         let got = c.masks(&pairs, adv).unwrap();
         let (cfg, session) = (c.cfg, c.session);
@@ -830,14 +1037,31 @@ mod tests {
     /// two of seven validators post or withhold changes it.
     #[test]
     fn output_is_the_coin_permutation_whatever_t_validators_do() {
-        // n = 3t + 1 and n = 3t + 2.
-        for (auth, n) in [(Auth::Signed, 7), (Auth::Mac, 7), (Auth::Signed, 8), (Auth::Mac, 8)] {
+        use Opening::*;
+        // n = 3t + 1 and n = 3t + 2; every way of opening.
+        let full = [(Auth::Signed, 7, Full), (Auth::Mac, 7, Full), (Auth::Signed, 8, Full), (Auth::Mac, 8, Full)];
+        let less = [(Auth::Signed, 7, Majority), (Auth::Mac, 8, Majority), (Auth::Signed, 7, Systematic), (Auth::Mac, 7, Systematic), (Auth::Mac, 8, Systematic)];
+        let mut lists = vec![];
+        for (auth, n, opening) in full.into_iter().chain(less) {
             let quiet = prep::Adversary::default();
-            let cfg = Config { n, ..cfg(auth) };
+            let cfg = Config { n, opening, ..cfg(auth) };
             let (want, r) = run(cfg, &quiet, &HONEST, B);
             assert!(r.evidence.is_empty());
-            // Nine layers and the output, two steps each.
-            assert_eq!(r.steps, 20);
+            // Nine layers and the output: two steps each, or three with
+            // the check. Nobody asks for more when everybody answers.
+            assert_eq!(r.steps, if opening == Systematic { 30 } else { 20 });
+            assert_eq!(r.completed, 0);
+            // Sending less first sends less: per value, n symbols' worth,
+            // n - t, or n - 2t and a check that does not grow with the
+            // batch.
+            // Shares and symbols, a signed symbol counted once per reader.
+            let values = |s: &Sent| s.values + (n - 1) * s.board_values;
+            let sent = r.online.iter().map(values).sum::<usize>();
+            // The values sit with every validator in turn.
+            let most = r.online.iter().map(values).max().unwrap();
+            let least = r.online.iter().map(values).min().unwrap();
+            assert!(2 * most < 3 * least, "{opening:?}: {least} to {most}");
+            lists.push((n, opening, want.clone(), sent));
             let garbage: &Tamper = &|r, p, q, b| {
                 for (i, x) in b.as_mut().unwrap().iter_mut().enumerate() {
                     *x = (r as usize * 31 + p * 7 + q * 3 + i) as u8
@@ -860,21 +1084,90 @@ mod tests {
                     b.as_mut().unwrap()[0] ^= p as u8 + 1
                 }
             };
-            for (name, tamper) in [("garbage", garbage), ("withhold", withhold), ("bit", one_bit), ("reader", one_reader), ("short", short), ("mixed", mixed)] {
+            let all = [("garbage", garbage), ("withhold", withhold), ("reader", one_reader), ("bit", one_bit), ("short", short), ("mixed", mixed)];
+            for (name, tamper) in all.into_iter().take(if opening == Full { 6 } else { 3 }) {
                 for who in [[0, 1], [2, 6]] {
                     let (got, r) = run(cfg, &quiet, &Corrupt { who: &who, tamper }, B);
-                    assert_eq!(got, want, "{name}");
+                    assert_eq!(got, want, "{name} {opening:?}");
                     let named: BTreeSet<Pid> = r.evidence.iter().map(|e| e.wrong.0.from).collect();
                     // Signed wrong posts convict both; silence and MACs
-                    // leave no proof.
+                    // leave no proof. When less is sent first, a wrong
+                    // symbol of the first part is corrected and not proved.
                     if auth == Auth::Mac || name == "withhold" {
                         assert!(named.is_empty(), "{name}")
-                    } else {
+                    } else if opening == Full {
                         assert_eq!(named, who.into(), "{name}")
                     }
+                    // Two of seven or eight hold a first symbol in most
+                    // openings, and then the rest is asked for. (Under a
+                    // signature a public symbol is one leaf for all
+                    // readers, so "reader" changes private shares only,
+                    // and those are corrected where they arrive.)
+                    if opening == Full {
+                        assert_eq!(r.completed, 0, "{name}")
+                    } else if auth == Auth::Mac || name != "reader" {
+                        assert!(r.completed > 0, "{name} {opening:?}")
+                    }
+                    assert!(r.steps <= if opening == Systematic { 50 } else { 40 });
                 }
             }
         }
+        // One list whatever the way, and fewer bytes.
+        for n in [7, 8] {
+            let of = |o: Opening| lists.iter().find(|l| l.0 == n && l.1 == o).unwrap();
+            assert_eq!(of(Full).2, of(Majority).2);
+            assert_eq!(of(Full).2, of(Systematic).2);
+            assert!(of(Majority).3 < of(Full).3);
+            // The check is 19 combinations and a hash to each other
+            // validator in each of the ten openings, whatever is opened. At
+            // this size it is most of what is sent; the symbols are fewer.
+            let check = 10 * n * (n - 1) * (prep::repetitions::<F>() + 32);
+            assert!(of(Systematic).3 - check < of(Majority).3);
+        }
+    }
+
+    /// One validator that carries values gives one reader, or everybody,
+    /// another symbol in the first layer, and posts what it likes in the
+    /// check. Nobody accepts a wrong vector: the reader, or everybody,
+    /// asks for the rest, and the list is the honest one. Without the lie
+    /// nothing more is sent.
+    #[test]
+    fn systematic_check_refuses_wrong_values() {
+        let cfg = Config { opening: Opening::Systematic, ..cfg(Auth::Mac) };
+        let quiet = prep::Adversary::default();
+        let (want, r) = run(cfg, &quiet, &HONEST, B);
+        assert_eq!((r.completed, r.steps), (0, 30));
+        // Round 1 is the masks; the first layer is rounds 2, 3 and 4, and
+        // validators 0, 1 and 2 carry its values.
+        let one: &Tamper = &|r, _, q, b| {
+            if r == 3 && q == 5 {
+                b.as_mut().unwrap()[0] ^= 1
+            }
+        };
+        let all: &Tamper = &|r, _, _, b| {
+            if r == 3 {
+                b.as_mut().unwrap()[0] ^= 1
+            }
+        };
+        let and_check: &Tamper = &|r, _, _, b| {
+            if r == 3 || r == 4 {
+                b.as_mut().unwrap()[0] ^= 1
+            }
+        };
+        let shares: &Tamper = &|r, _, _, b| {
+            if r == 2 {
+                b.as_mut().unwrap()[0] ^= 1
+            }
+        };
+        for (name, tamper, completed) in [("one reader", one, 1), ("all", all, 1), ("and the check", and_check, 1), ("a share", shares, 0)] {
+            let (got, r) = run(cfg, &quiet, &Corrupt { who: &[1], tamper }, B);
+            assert_eq!(got, want, "{name}");
+            assert_eq!((r.completed, r.steps), (completed, 30 + 2 * completed), "{name}");
+        }
+        // Validator 5 carries nothing in the first layer: its lies in the
+        // check stop nobody.
+        let (got, r) = run(cfg, &quiet, &Corrupt { who: &[5], tamper: and_check }, B);
+        assert_eq!((got, r.completed), (want, 0));
     }
 
     /// A validator excluded by preprocessing is an erasure online, and the
@@ -951,12 +1244,35 @@ mod tests {
     fn slots_belong_to_their_holders() {
         let mut c = Committee::<F>::new(cfg(Auth::Mac), b"t", &[7; 32], &prep::Adversary::default()).unwrap();
         let inputs = send(&mut c, &[(0, vec![1, 2, 3]), (1, vec![4, 5, 6])], &HONEST);
-        let (s, r) = Sender::new(1, &[1; 32]);
+        let (s, r) = Sender::new(1, &[1; 32], &c.session, c.pki());
         assert_eq!(c.masks(&[(&s, &r)], &HONEST).err(), Some(Refused::Slot));
-        let (s, r) = Sender::new(16, &[1; 32]);
+        let (s, r) = Sender::new(16, &[1; 32], &c.session, c.pki());
         assert_eq!(c.masks(&[(&s, &r)], &HONEST).err(), Some(Refused::Slot));
-        let (s, r) = Sender::new(3, &[1; 32]);
+        let (s, r) = Sender::new(3, &[1; 32], &c.session, c.pki());
         assert_eq!(c.masks(&[(&s, &r), (&s, &r)], &HONEST).err(), Some(Refused::Slot));
+        // A validator answers the ciphertext that the slot's request
+        // commits to for it, and nothing else: not another sender's, not
+        // the owner's for another validator or slot, not a changed one, and
+        // nothing for a slot nobody asked for. Only the owner reads it.
+        let seed = |slot: u32| sha3_256(&[b"s", &slot.to_le_bytes()]);
+        let (owner, _) = Sender::new(0, &seed(0), &c.session, c.pki());
+        let (other, _) = Sender::new(1, &seed(1), &c.session, c.pki());
+        let (thief, _) = Sender::new(0, &[2; 32], &c.session, c.pki());
+        let ask = owner.ask(c.pki(), 2);
+        let answer = c.answer(2, 0, &ask).expect("the owner is answered");
+        assert_eq!(answer.len(), 3 + MAC);
+        assert!(owner.read(&c.session, c.pki(), 2, &answer).is_some());
+        assert!(thief.read(&c.session, c.pki(), 2, &answer).is_none());
+        assert!(owner.read(&c.session, c.pki(), 3, &answer).is_none());
+        assert!(owner.read(&[0; 32], c.pki(), 2, &answer).is_none());
+        assert_eq!(c.answer(2, 0, &thief.ask(c.pki(), 2)), None);
+        assert_eq!(c.answer(3, 0, &ask), None);
+        assert_eq!(c.answer(2, 1, &ask), None);
+        assert_eq!(c.answer(2, 1, &Ask { ct: ask.ct, path: other.ask(c.pki(), 2).path }), None);
+        assert_eq!(c.answer(2, 5, &ask), None);
+        let mut bent = ask.clone();
+        bent.ct[7] ^= 1;
+        assert_eq!(c.answer(2, 0, &bent), None);
         // The thief flips a bit of input 0, or signs for slot 0 itself.
         let mut bent = inputs[0].clone();
         bent.masked[0] ^= 1;
@@ -1059,9 +1375,12 @@ mod tests {
     /// deals between honest parties are not part of the view (ML-KEM).
     #[test]
     fn t_validators_view_is_the_same_for_every_coin_vector() {
-        assert_eq!(views(4, 1, 3, 1), 4 * 64);
-        assert_eq!(views(4, 1, 2, 2), 4 * 16);
-        assert_eq!(views(7, 2, 2, 1), 21 * 16);
+        assert_eq!(views(4, 1, 3, 1, Opening::Full), 4 * 64);
+        assert_eq!(views(4, 1, 2, 2, Opening::Full), 4 * 16);
+        assert_eq!(views(7, 2, 2, 1, Opening::Full), 21 * 16);
+        // The check's posts are in the view too.
+        assert_eq!(views(4, 1, 2, 1, Opening::Systematic), 4 * 16);
+        assert_eq!(views(4, 1, 2, 1, Opening::Majority), 4 * 16);
     }
 
     /// Coefficient vectors, low first.
@@ -1085,7 +1404,7 @@ mod tests {
         out
     }
 
-    fn views(n: usize, t: usize, depth: usize, l: usize) -> usize {
+    fn views(n: usize, t: usize, depth: usize, l: usize, opening: Opening) -> usize {
         let m = 4usize;
         let k = depth * m / 2;
         let cfg = Config {
@@ -1094,6 +1413,7 @@ mod tests {
             item_bits: 8 * l,
             schedule: Schedule::custom(m, depth),
             auth: Auth::Mac,
+            opening,
             parts: 1,
         };
         let ps = prep::Params { n, t, switches: k, limbs: l, extra: m * l + Config::beacon_len::<F>() };
@@ -1117,6 +1437,7 @@ mod tests {
                 .collect();
             let mut run = prep::Run::new(n, true, None);
             run.log = Some(vec![]);
+            ctx.dealt(&mut run);
             let stock = ctx.compute::<F>(&mut run, &inbox, &coin_seeds, &commits).expect("honest");
             let mut view: Vec<Vec<u8>> = inbox
                 .iter()
@@ -1132,11 +1453,11 @@ mod tests {
                 cfg,
                 session: [3; 32],
                 pki: Pki::new(&[1; 32], n),
-                secrets: secrets.clone(),
                 macs: Some(macs),
                 stock: vec![(depth, stock)],
                 holders: BTreeMap::new(),
                 round: 0,
+                opened: 0,
                 report: Report { online: vec![Sent::default(); n], ..Default::default() },
                 log: Some(vec![]),
             };
