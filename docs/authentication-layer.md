@@ -307,7 +307,7 @@ Every factor but the receipts' is 3,309 + 32 or 36 over 32, because every one of
 
 ## 10. Open
 
-1. **No consensus harness carries the root yet.** `Net` in bit-slot key generation is a stand-in. The first real one should be the harness that pqtr-mpc and pqtr-tske already have (`bft.rs`), with every vote on record and a window for late ones (§2.1 item 2).
+1. **The root rides on a real harness in one protocol.** `crates/pqtr-bft` carries it in the precommit or in the RATIFY of a height, records every validator's vote and takes late ones for some heights; bit-slot key generation runs on it (`research/bitslot-keygen/REPORT.md`, round 4). In a chain of the Tendermint shape the root belongs in the RATIFY: a round then takes one height. A root in the precommit of height h is on record in block h + 1, and by the time that block is decided the precommit of h + 1 is signed, so the answer waits for h + 2. A validator with no RATIFY pays two heights a round. pqtr-mpc and pqtr-tske still use their own harnesses.
 2. **Is a second body at one address slashable, or only blame?** The evidence exists either way. A restarted validator can produce it honestly (§2.4 item 3).
 3. **Tags are built and tested in the component and used by no protocol yet.** The mix is the first candidate.
 4. **Certificates**: `admit_attested` takes the caller's word that the aggregate verified. No Dovetail verifier is linked.

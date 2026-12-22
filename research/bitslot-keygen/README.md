@@ -20,15 +20,15 @@ coins, and a sender. A separate workspace: nothing in `crates/` depends on it.
 
 ## What it backs
 
-- Report: `research/bitslot-keygen/REPORT.md` (three dated sections: the single-key prototype,
+- Report: `research/bitslot-keygen/REPORT.md` (four dated sections: the single-key prototype,
   "Round 2", batching across a session of up to 96 keys, and "Round 3", one signed statement per
-  validator per chain round for all sessions).
+  validator per chain round for all sessions, and "Round 4", the same on a consensus harness).
 - Design study it implements: `research/folded-and-bitslot/REPORT.md` §2.
 - Paper: `papers/threshold-mlkem/main.tex`, section "Toward privacy 2f", subsection "Dealt bits".
   Its paragraphs "Status" and "Gaps" describe this crate; `papers/threshold-mlkem/OUTLINE-NOTES.md`
   names this report as the source of those figures.
 
-It uses `pqtr-core` (ML-DSA-65 signatures, Merkle trees, hashes) and `pqtr-mpc` (the field
+It uses `pqtr-bft` (the chain), `pqtr-core` (ML-DSA-65 signatures, Merkle trees, hashes) and `pqtr-mpc` (the field
 GF(3329), its extension GF(3329^13), interpolation, the ML-KEM ring and matrix), and libcrux
 ML-KEM 0.0.13 (`Cargo.toml`).
 
@@ -38,9 +38,9 @@ Real (computed and checked by this code):
 
 - Messages are bytes. Each validator signs one statement per chain round with ML-DSA-65 over a
   root of everything it sent in that round, in every session running on the chain
-  (`pqtr_core::auth`); a message carries an opening under that root; a reader accepts a message
+  (`pqtr_core::auth`), as part of its RATIFY (`crates/pqtr-bft`); a message carries an opening under that root; a reader accepts a message
   only against the statement on record for its sender in the round of the message's kind
-  (`src/wire.rs`, REPORT.md Round 3, `docs/authentication-layer.md`).
+  (`src/wire.rs`, REPORT.md Rounds 3 and 4, `docs/authentication-layer.md`).
 - Each party's private randomness is drawn from the operating system (`wire::fresh` here and
   `pqtr_mpc::sharing::random`).
 - The proof that the dealt values are bits is computed and verified: the gate identity at a random
@@ -66,7 +66,10 @@ Assumed, simulated or left out:
 
 - One process holds every validator: all signing keys, all inboxes and all shares
   (`setup` and `Output::shares` in `src/lib.rs`).
-- The chain is a model. Finalized delivery and heights are simulated, and the coin is a callback
+- Consensus is `pqtr_bft`: every validator runs a node on a simulated network that delivers within
+  three time units, a statement is the RATIFY of a height, and it counts when the next block has it
+  on record. All nodes are honest in consensus here, and message bodies travel beside the chain in
+  memory. The coin is still a callback of a model with heights of its own
   that "must supply truthful availability data and fresh unpredictable randomness"; a dishonest
   provider can relabel an old value. The provider used in the tests draws operating-system
   randomness on demand (`src/coin.rs`; REPORT.md, "Coin interface").
@@ -116,7 +119,7 @@ BITSLOT_N=100 BITSLOT_SESSIONS=4 cargo test --manifest-path research/bitslot-key
 Of the others, `bitslot_honest_100` runs a full session at n = 100; REPORT.md gives 42.5 s for the
 100-validator, 96-key session of the sweep as a single sample. There are no examples.
 
-Mutation list: `research/bitslot-keygen/mutate.py`, 59 selected omissions of a check. Run it from
+Mutation list: `research/bitslot-keygen/mutate.py`, 57 selected omissions of a check. Run it from
 the crate directory:
 
 ```sh
@@ -128,5 +131,5 @@ an environment variable can switch it off, builds that copy once, runs each name
 mutation, and then runs one test per omission in its own process. It prints `killed` or `SURVIVED`
 for each and exits with the list of survivors if there are any. It does not edit the real sources
 and does not mutate the dependencies (the signature check and the trees are `pqtr-core`'s, with a
-list of their own in `crates/pqtr-core/research/mutate_auth.py`). REPORT.md records 59 of 59
+list of their own in `crates/pqtr-core/research/mutate_auth.py`). REPORT.md records 57 of 57
 killed.

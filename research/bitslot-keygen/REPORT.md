@@ -211,3 +211,29 @@ The mutation run detected **59 of 59**. Of the 48 of round 2, 38 are kept as the
 ### Remaining work
 
 No consensus protocol carries the statements: `Net` is a hash chain of them. `stripes::use_stripes` still decides with a signature priced per round. Pairwise tags, which would let a round's messages travel before its statement, are not used. The round 2 list of remaining work stands otherwise.
+
+## 2026-12-22 · Round 4 · Statements on a consensus harness
+
+`Net` now runs `crates/pqtr-bft`: every validator has a node, a statement is its RATIFY of a height, and readers take statements from the next decided block. The protocol, its message bodies and its round count are unchanged; round 3's items 1 and "Remaining work" are superseded.
+
+1. **A round is a height.** A node asks for its RATIFY's root when it has decided and waits for the sessions; the RATIFYs of height h are on record in block h + 1, and the answers go with the RATIFY of h + 1. A run of 15 rounds decides 16 heights.
+2. **Only the next block counts.** The harness records a late RATIFY in a later block. The parties have acted without it by then, so it is not read (`bitslot_statements`).
+3. **What the harness checks.** Signature, height, chain digest and one statement per validator are conditions of a valid block, so `Net` no longer checks them. The tests plant a false root in a RATIFY and deliver one a height late.
+
+### Bytes
+
+A validator receives each root twice: in the RATIFY its owner sends to everybody, and in the block that records it. Round 3 counted 32 bytes per statement. Measured at validator zero as the difference between a run and the same heights with empty RATIFYs (`bitslot_measure`), one session. At n = 16 with 96 keys validator zero makes one of the blocks itself, so it receives 16 roots fewer:
+
+| n | Keys | Roots in blocks | Roots in RATIFYs | B/key, round 3's count | B/key with both copies |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 3,584 | 3,360 | 70,384 | 73,744 |
+| 16 | 96 | 4,096 | 4,320 | 18,319 | 18,359 |
+| 100 | 1 | 22,400 | 22,176 | 525,616 | 547,792 |
+| 100 | 8 | 28,800 | 28,512 | 75,817 | 79,381 |
+| 100 | 96 | 28,800 | 28,512 | 20,213 | 20,510 |
+
+With two and four sessions at n = 100 the second copy adds 149 and 74 bytes per key to round 3's 19,663 and 19,388 (computed, not run at that size). At n = 16 two and four sessions were run: the difference is 4,096 bytes in blocks and 4,320 in RATIFYs, whatever the number of sessions.
+
+**What the chain itself costs.** Over the 16 heights of one session at n = 100 a validator receives 31.2 MB of consensus: 15.4 MB of blocks, nearly all of it recorded votes, 10.7 MB of votes and 5.1 MB of RATIFYs. That is 1.95 MB a height, against 1.94 MB of protocol data in the whole session with 96 keys. The harness broadcasts every vote to everybody and then repeats it in a block in full. If a session had to pay for its heights alone they would cost 325 kB per key; the figures above hold for a chain that decides those heights anyway. Blocks that name votes by hash, or a collector's aggregate, would take most of the block bytes away. Neither is built.
+
+28 tests pass, the two measurements included, and the tests catch 57 of 57 omissions. Three of round 3's list are gone, because the harness makes those checks and has a list of its own (`crates/pqtr-bft/research/mutate.py`); a statement read a round late is new.
