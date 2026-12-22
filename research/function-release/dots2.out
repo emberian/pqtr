@@ -1,0 +1,4 @@
+membership by lookups equals the argmax on all 2401 (dot, price) pairs, T = 7
+b1 - b2 read from D equals b1 - b2 read from A1 and A2 on all dots (one linear check)
+the zero test accepts exactly the demanded options: 7203 (dot, price, choice) triples
+entries per dot: 31 for T = 7; 1027 for 256 levels (a table over the price grid has 65,536)

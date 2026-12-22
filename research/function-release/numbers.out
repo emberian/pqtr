@@ -1,0 +1,69 @@
+Function release of a clearing price: sizes at n = 100, f = 33
+Unit costs: random sharing 1.5 elements, multiplication 2.2-4 elements, per validator.
+
+1. One comparison (two-digit tables, two triples, one mask)
+   range of the compared value | field | table entries | preprocessing | online
+      +-4,095 | 2^13-1 |   192 | 0.7-1.3 kB | 8 B (+1.6 B if the bit is opened)
+     +-65,535 | 2^17-1 |   768 | 3.6-6.6 kB | 11 B (+2.1 B if the bit is opened)
+    +-262,143 | 2^19-1 |  1536 | 8.1-14.6 kB | 12 B (+2.4 B if the bit is opened)
+   check against the note's figure for +-262,143, 8 steps: 64.4-117.0 kB (note: 64-117 kB)
+
+2. One order (a unit dot) at n = 100: per-validator share and whole order
+   levels | field, proof field | share | order | order with 186 B shared-matrix wraps | proof-point soundness
+      64 | 2^13-1, degree 3 |     444 B |   153.2 kB |    63.0 kB | 2^-32.0
+      64 | 2^19-1, degree 2 |     484 B |   157.2 kB |    67.0 kB | 2^-31.0
+      64 | 2^31-1, degree 1 |     523 B |   161.1 kB |    70.9 kB | 2^-24.0
+     256 | 2^13-1, degree 3 |   1,692 B |   278.0 kB |   187.8 kB | 2^-30.0
+     256 | 2^19-1, degree 2 |   1,852 B |   294.1 kB |   203.8 kB | 2^-29.0
+     256 | 2^31-1, degree 1 |   2,011 B |   309.9 kB |   219.7 kB | 2^-22.0
+    1024 | 2^13-1, degree 3 |   6,684 B |   777.2 kB |   687.0 kB | 2^-28.0
+    1024 | 2^19-1, degree 2 |   7,324 B |   841.2 kB |   751.0 kB | 2^-27.0
+    1024 | 2^31-1, degree 1 |   7,963 B |   905.1 kB |   814.9 kB | 2^-20.0
+   for scale: a route M order of 256 ticks in the built 32-bit field is 211.2 kB
+
+3. One batch, per validator: B unit dots, 256 levels, field 2^13-1 (B <= 4,095), proof field degree 3
+   B | tie rule | search | preprocessing | online posts | release rounds
+     100 | owner clamps (public: price)                     | bisection | 6.5-11.3 kB |    2.7 kB | 27
+     100 | owner clamps (public: price)                     | 16-way    | 22.0-39.3 kB |    2.9 kB | 9
+     100 | hidden bit + certificate (public: price)         | bisection | 77.9-139.8 kB |    3.8 kB | 31
+     100 | hidden bit + certificate (public: price)         | 16-way    | 93.4-167.8 kB |    4.0 kB | 13
+     100 | public cutoff ticket (public: price, one ticket) | bisection | 10.6-19.1 kB |    2.3 kB | 46
+     100 | public cutoff ticket (public: price, one ticket) | 16-way    | 26.1-47.1 kB |    2.5 kB | 28
+    1000 | owner clamps (public: price)                     | bisection | 14.1-21.6 kB |   26.1 kB | 27
+    1000 | owner clamps (public: price)                     | 16-way    | 29.6-49.6 kB |   26.3 kB | 9
+    1000 | hidden bit + certificate (public: price)         | bisection | 728.3-1,306.1 kB |   37.5 kB | 31
+    1000 | hidden bit + certificate (public: price)         | 16-way    | 743.8-1,334.1 kB |   37.7 kB | 13
+    1000 | public cutoff ticket (public: price, one ticket) | bisection | 12.7-22.9 kB |   21.3 kB | 55
+    1000 | public cutoff ticket (public: price, one ticket) | 16-way    | 28.2-50.9 kB |   21.5 kB | 37
+    4000 | owner clamps (public: price)                     | bisection | 39.4-55.7 kB |  104.1 kB | 27
+    4000 | owner clamps (public: price)                     | 16-way    | 55.0-83.7 kB |  104.3 kB | 9
+    4000 | hidden bit + certificate (public: price)         | bisection | 2,896.2-5,193.9 kB |  149.6 kB | 31
+    4000 | hidden bit + certificate (public: price)         | 16-way    | 2,911.7-5,221.9 kB |  149.8 kB | 13
+    4000 | public cutoff ticket (public: price, one ticket) | bisection | 14.1-25.5 kB |   84.7 kB | 61
+    4000 | public cutoff ticket (public: price, one ticket) | 16-way    | 29.6-53.5 kB |   84.9 kB | 43
+   all 255 signs at once, B = 1,000, owner clamps: 188.4-336.0 kB, 28.5 kB online, 6 rounds
+
+4. Quantity blocks: B = 1,000 orders of up to 255 units, 256 levels, field 2^19-1
+   (totals up to 262,143 units), proof field degree 2
+   order: 1,912 B per validator, 300.0 kB in all (209.8 kB with shared-matrix wraps)
+   tie rule | search | preprocessing | online posts | release rounds
+   owner clamps         | bisection | 76.8-133.7 kB |   31.0 kB | 27
+   owner clamps         | 16-way    | 254.0-455.5 kB |   31.3 kB | 9
+   public cutoff ticket | bisection | 145.0-263.3 kB |   24.0 kB | 55
+   public cutoff ticket | 16-way    | 322.2-585.2 kB |   24.3 kB | 37
+   for scale, a hidden comparison per order in this field: 8.1-14.8 MB
+
+5. Data the chain carries for one batch of B orders of 256 levels (field 2^13-1)
+   B = 100: 27.8 MB with ML-KEM-768 wraps, 18.8 MB with shared-matrix wraps; each validator needs 0.28 MB of it
+   B = 1000: 278.0 MB with ML-KEM-768 wraps, 187.8 MB with shared-matrix wraps; each validator needs 2.78 MB of it
+
+6. Mask tickets (not built): the validators preprocess one random one-hot vector per order
+      64 levels, field 2^13-1: 0.2-0.4 kB per validator per order; 0.2-0.4 MB per 1,000 orders; the order itself is about 100 B
+     256 levels, field 2^13-1: 0.9-1.7 kB per validator per order; 0.9-1.7 MB per 1,000 orders; the order itself is about 100 B
+    1024 levels, field 2^13-1: 3.7-6.7 kB per validator per order; 3.7-6.7 MB per 1,000 orders; the order itself is about 100 B
+
+7. Thresholds at n = 100, f = 33
+   read every order of a batch (pool shares)      : 34 validators, leaves no evidence
+   change an opened value                         : 34 validators posting wrong shares
+   stop a batch                                   : 34 validators silent
+   decoding rule                                  : a degree-33 polynomial agreeing with 67 posts

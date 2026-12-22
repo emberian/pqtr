@@ -1,0 +1,40 @@
+Practical Verifiable & Privacy-Preserving Double Auctions
+https://dl.acm.org/doi/fullHtml/10.1145/3600160.3600190
+These concerns call for solutions that conduct double auctions in a privacy-preserving and verifiable way. However, current solutions are impractical: To the best of our knowledge, the only solutions satisfying these properties require full interaction of all participants.
+
+Practical Verifiable & Privacy-Preserving Double Auctions Armin Memar Zahedani
+https://dl.acm.org/doi/pdf/10.1145/3600160.3600190
+The parties compute the market-clearing price using secure comparisons on secret shared values. After traders submit their offers, no interactivity is required (their
+
+Multiparty Computation, an Introduction
+http://www.daimi.au.dk/~ivan/smc.pdf
+by R Cramer · 2009 · Cited by 174 — The Auction System 8 A DOUBLE AUCTION rather than more expensive cryptographic methods needed when there are only two parties.
+
+(PDF) Secure Multiparty Computation Goes Live
+https://www.researchgate.net/publication/220796917_Secure_Multiparty_Computation_Goes_Live
+…and demand has been computed for all prices, the · market clearing price could be found using binary search over 4000 values, which
+
+A Practical Implementation of Secure Auctions Based on Multiparty Integer Computation
+https://www.researchgate.net/publication/220796870_A_Practical_Implementation_of_Secure_Auctions_Based_on_Multiparty_Integer_Computation
+In this paper, we propose secure double auction protocols, which achieve full privacy protection of participants. That is, each bid/ask ...
+
+(PDF) Multiparty Computation Goes Live.
+https://www.researchgate.net/publication/220336600_Multiparty_Computation_Goes_Live
+The system worked with a set of 4000 possible v alues for the price, meaning
+
+A Secure and Fair Double Auction Framework for Cloud ... - ResearchGate
+https://www.researchgate.net/publication/352418774_A_Secure_and_Fair_Double_Auction_Framework_for_Cloud_Virtual_Machines
+In this paper, we propose a Secure and Fair Double AuCtion framework (named SF-DAC) for cloud virtual machines, which performs cloud auction efficiently while guaranteeing both bid privacy and ...
+
+A secure multi-party sorting protocol based on private set intersection ...
+https://www.sciencedirect.com/science/article/pii/S1389128625009430
+This paper addresses this limitation by introducing a sealed-bid auction framework that empowers bidders with insights into their rank through secure multi-party sorting. At its core, we design a single-sided Private Set Intersection (PSI) protocol, leveraging a binary encoding method for private comparison.
+
+A secure multi-party sorting protocol based on private set intersection for sealed-bid auctions - ScienceDirect
+https://www.sciencedirect.com/science/article/abs/pii/S1389128625009430
+At its core, we design a single-sided Private Set Intersection (PSI) protocol, leveraging a binary encoding method for private comparison.
+
+A secure and privacy-preserving protocol for holding double auctions in ...
+https://www.sciencedirect.com/science/article/pii/S0020025520312044
+This protocol not only can satisfy the security requirements of a double auction scheme but is also compatible with the smart grid technologies. In this scheme, in order to preserve the users’ anonymity and privacy, a pseudo-identity is assigned to each participant, and the bids/asks are encrypted using the Paillier cryptosystem.
+

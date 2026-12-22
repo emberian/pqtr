@@ -1,0 +1,27 @@
+ok  test_adversary_recomputes_honest_posts (0.1 s): 171 openings at n = 7: every honest post follows from the value and 2 held shares
+ok  test_blocks_match_reference (3.5 s): 150 random books of quantity blocks; all 1024 books of 2 blocks of 0..3 units on 4 levels
+ok  test_counts (0.3 s): 
+    n=7 f=2 levels=16 orders=10 quantity bits=0 mode=bit: 175 openings, 14 comparisons, 48 products, 2548 table entries, 0.03 s
+    n=7 f=2 levels=16 orders=10 quantity bits=0 mode=value: 104 openings, 4 comparisons, 18 products, 728 table entries, 0.02 s
+    n=10 f=3 levels=16 orders=12 quantity bits=0 mode=bit: 205 openings, 16 comparisons, 56 products, 2912 table entries, 0.05 s
+    n=10 f=3 levels=16 orders=12 quantity bits=0 mode=value: 120 openings, 4 comparisons, 20 products, 728 table entries, 0.05 s
+    n=10 f=3 levels=16 orders=12 quantity bits=6 mode=value: 132 openings, 4 comparisons, 20 products, 728 table entries, 0.19 s
+ok  test_gadgets_exhaustive (47.5 s): comparison (4 digit shapes) and product: opened values are independent of the inputs, exactly
+ok  test_inconsistent_sharing_is_rejected (0.5 s): an order dealt on two polynomials is rejected whichever one the corrupt validator backs, and when it backs neither
+ok  test_malformed_blocks_are_rejected (0.4 s): 60 batches of blocks with one malformed block each (7 kinds): rejected, the rest clears
+ok  test_malformed_orders_are_rejected (1.1 s): 60 batches with one malformed order each: it is rejected and the rest clears as if it were absent
+ok  test_matches_reference_exhaustive (2.5 s): 1168 runs: every book of up to 3 dots on 4 price levels
+ok  test_matches_reference_random (3.7 s): 200 random books, both modes
+ok  test_mutations_change_the_view (6.4 s): leak_excess: 284 of 512 same-price pairs differ; no_pad: 448 of 512 same-price pairs differ
+ok  test_price_search_exhaustive (5.0 s): 584 books, 12 (size, price) classes
+ok  test_soundness_error_exhaustive (0.6 s): GF(31), M = 5: acceptance 0 dropping the remainder, 7/25 fitting M + 1 points; bound 2/5
+ok  test_two_polynomials_decode_two_ways (0.0 s): the same dealt order opens as limit 1 or as limit 3, each with 2f + 1 agreeing posts
+ok  test_valid_order_validity_view_exhaustive (33.5 s): identical validity views for 4 valid dots and 8 valid blocks, at every proof point
+ok  test_view_depends_only_on_the_price (15.5 s): 2048 same-price pairs give identical views; 48 cross-price pairs cannot
+ok  test_view_of_blocks_depends_only_on_the_price (9.9 s): 2048 same-price pairs give identical views; 24 cross-price pairs cannot
+ok  test_view_with_a_malformed_order_in_the_batch (1.6 s): 208 same-price pairs with a rejected order in the batch give identical views
+ok  test_view_with_the_adversarys_own_orders (0.7 s): bit: 5 classes, 64 pairs inside a class agree, 2 same-price pairs across classes differ; value: 6 classes, 64 pairs inside a class agree, 6 same-price pairs across classes differ
+ok  test_without_validity_a_bad_order_gets_through (0.0 s): unchecked, a dot carrying 3 units takes 3 fills in one book and aborts the batch in another; checked, it is rejected in both
+ok  test_wrong_and_missing_posts (0.8 s): f wrong or f silent posts in every opening change nothing; f + 1 wrong posts stop the batch
+20 tests passed in 133.7 s
+exit 0

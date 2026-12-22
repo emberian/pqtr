@@ -1,0 +1,68 @@
+Certificate Validation in Secure Computation and Its Use in Verifiable Linear Programming
+https://eprint.iacr.org/2015/339.pdf
+Abstract. For many applications of secure multiparty computation it is natural to demand that the output of the protocol is verifiable. Verifi ability should ensure that incorrect outputs are always rejected, even if all parties executing the secure computation collude. Since the inputs to a secure computation are private, and potentially the outputs are private as well, adding verifiability is in general hard and costly. In this paper we focus on privacy-preserving linear programming as a typical and practically relevant case for verifiable secure multiparty com putation. We introduce certificate validation as an effective technique for achieving verifiable linear programming. Rather than verifying the com putation proper, which involves many iterations of the simplex algorithm, we extend the output of the secure computation with a certificate. The certificate allows for efficient and direct validation of the correctness of the output. The overhead incurred by the computation of the certificate is marginal. For the validation of a certificate we design particularly effi cient distributed-prover zero-knowledge proofs, fully exploiting the fact that we can use ElGamal encryption for this purpose, hence avoiding the use of more elaborate cryptosystems such as Paillier encryption. We also formulate appropriate security definitions for our approach, and prove security for our protocols in this model, paying special attention to ensuring properties such as input independence. By means of sev eral experiments performed in a real multi-cloud-provider environment, we show that the overall performance for verifiable linear programming is very competitive, incurring minimal overhead compared to protocols providing no correctness guarantees at all.
+
+...
+
+While solving a linear program, e.g., by means of the sim plex algorithm, is complex and time-consuming, we make the critical observation that the so-called “dual solution” of a linear program allows one to efficiently verify the optimality of the result, without redoing the computation of the result. Thus, we show how to use fast multiparty computation techniques for the com putation itself, while limiting the use of slower verifiable techniques to prove the optimality of the result.
+
+...
+
+We require that if (a, r) = f(x), then φ(x, a, r), but we do not demand the converse: the outcome of the computation might not be unique, and φ might merely check that some correct solution was found, not that it was produced according to algorithm f. (For instance, a square root finder may return the positive square root while negative square root is also valid.) In our case study, we use that the optimality of a solution to a linear program can be efficiently validated using a certificate, but this concept is more generally applicable: for instance, see [TT10, ZPK14] and references therein.
+
+...
+
+Fortunately, given a solution x to an LP, there is an easy way to prove that it is optimal using the optimal solution p of the so-called dual LP “maximise b · p such that A · p ≤ c, p ≤ 0”. Namely, it is well known that solutions ( x1 q , . ... . , ... . ... , pm q ) (x ∈ Z n, p ∈ Z m, q ∈ N +)
+
+are both optimal if the following conditions hold:
+
+q ≥ 1; p · b = c · x; A · x ≤ q · b; x ≥ 0; A
+
+T
+
+· p ≤ q · c; p ≤ 0.
+
+Also, the simplex algorithm for finding x turns out to also directly give p. To turn the above criterion into a set of polynomial equations, we define the certificate to consist of bit decompositions of (q · b − A · x)i, xi, (q · c − A T
+
+· p)i, and − pi, and prove that each bit decomposition b0, b1, . . . sums up to the correct value v (with equation v = b0 + 2 · b1 + . . .) and contains only bits (with equations bi· (1 − bi) = 0).
+
+Authenticated Outsourced Incrementally Verifiable MPC
+https://eprint.iacr.org/2026/2721
+We propose Authenticated Outsourced Incrementally Verifiable MPC (IV-MPC), a framework for efficient public verification of long-running MPC computation. Our approach decouples private proof computation (run by MPC nodes) from public tasks within the proof generation that can be delegated to a single external prover ${P}^{\ast }$.
+
+A Communication-Efficient Local-Verification Framework for Maliciously ...
+https://eprint.iacr.org/2026/1307
+In this work, we propose an efficient MPC protocol secure against static malicious adversaries controlling at most out of parties. Our protocol builds on Shamir's secret sharing and follows a compiler-based approach: the parties first evaluate the circuit using a semi-honest protocol and then run a verification procedure that enables honest ...
+
+Practical Secure and Efficient Multiparty Linear Programming Based on Problem Transformation
+https://eprint.iacr.org/2011/108.pdf
+1 A slack-variable is used to express inequality constraints as equality constraints. The idea is to introduce an additional variable for each constraint which takes up the “re mainder” or “slack”. For example, instead of 3x1 ≤ 10 we can write 3x1 + s1 =
+
+Efficient Representation of Numerical Optimization Problems for SNARKs (extended version)
+https://eprint.iacr.org/2021/1436.pdf
+5.1 ... LP problems have a primal form: find a vector x that maximizes c Tx subject to Ax ≤ b x ≥ 0
+
+...
+
+The certificate of optimality for LP is as follows: 1. Primal feasibility Ax ≤ b x ≥ 0 2. Dual feasibility A Ty ≥ c y ≥ 0 3. ... What does Otti do?
+
+Practically Efficient Secure Single-Commodity
+https://eprint.iacr.org/2017/439.pdf
+We study the problem of securely building single-commodity multi-markets auction mechanisms. We introduce a novel greedy algo rithm and its corresponding privacy preserving implementation using se cure multi-party computation. ... The general goal is for
+
+Compute, but Verify: Efficient Multiparty Computation over Authenticated Inputs
+https://eprint.iacr.org/2022/1648.pdf
+Compute, but Verify: Efficient Multiparty Computation over · Authenticated Inputs · Otherwise, proceed to computation. Invoke the ideal functionality F*MPC for Π mpc on inputs (x**1, . .
+
+Commitment Schemes for Multi-Party Computation - arXiv.org
+https://arxiv.org/pdf/2506.10721
+Abstract-The paper presents an analysis of Commitment Schemes (CSs) used in Multi-Party Computation (MPC) protocols. While the individual properties of CSs and the guarantees offered by MPC have been widely studied in isolation, their interrelation in concrete protocols and applications remains mostly underexplored. This paper presents the relation between the two, with an emphasis on ...
+
+cv45: solve each MPCC by an LP certificate; the MIP runs only when the certificate fails by pankgeorg · Pull Request #463 · philokalia-ai/energy-markets · GitHub
+https://github.com/philokalia-ai/energy-markets/pull/463
+If this LP is optimal at the welfare-LP objective, the MPCC is solved and no MIP runs.
+
+Publicly Auditable MPC-as-a-Service with succinct verification and ...
+https://arxiv.org/pdf/2107.04248
+Abstract-In recent years, multiparty computation as a service (MPCaaS) has gained popularity as a way to build distributed privacy-preserving systems like blockchain trusted parameter setup ceremonies, and digital asset auctions. We argue that for many such applications, we should also require that the MPC protocol is publicly auditable, meaning that anyone can check the given computation is ...
+

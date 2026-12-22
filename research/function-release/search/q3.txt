@@ -1,0 +1,66 @@
+Efficient Privacy-Preserving Protocols for Multi-unit Auctions Felix Brandt1
+https://www.cs.cmu.edu/~sandholm/privacy_preserving_multi-unit_auctions.lncs05.pdf
+Our protocols reveal the following in-formation if there is a tie at the (M + 1)st-highest bid: the number of tied bids (t) and the number of bids greater than the tie (u).
+
+Practical secrecy-preserving, verifiably correct and trustworthy auctions
+https://www.cs.cmu.edu/~sandholm/cs15-892F15/Secrecy-PreservingECRA07.pdf
+We then choose the threshold bid index, α, which is new in our multi-item setting, such that bidders α,...,Bk do not receive any items. The sum of the quantities associ ated with winning bids Bid1,...,Bidα− 1 is greater than or equal to the number of available items l, and this is not true for a smaller threshold index.
+
+...
+
+4.2.1 Tiebreaking In the event of a tie, with multiple bids equal in value to Bidα− 1, the auction eer must also prove equality of these bid values and then establish correctness in allocating to these tied threshold bidders. Various algorithms exist for allocating the items among winners with equal bids at the threshold. One possibility is to randomly order the threshold bidders and divide the items among them in “round robin” fashion until the items are exhausted, with the condition that no bidder Biis entitled to more than the Qtyiitems bid for.
+
+In this case, we require additional proofs that the allocation is fair. In summary, we 
+use the random data X jointly constructed by all auction participants to define a 
+publicly verifiable ordering π ... k} such that 
+Bπ(1) is the first to be allocated an item, and so forth, and prove the round robin 
+allocation as follows. We notate li as the allocation to bidder Bi.
+
+...
+
+Step 2.
+
+10 On the Existence of Unconditionally Privacy-Preserving Auction Protocols
+http://www.cs.cmu.edu/~sandholm/unconditionalPrivacyInAuctions.TISSEC-08.pdf
+4 For example, it would be possible to use zero-knowledge arguments in a model where the adversary’s computational power is only assumed to be polynomially bounded during the protocol.
+
+March 20, 2005 Preliminary Draft On the Existence of Unconditionally
+http://www.cs.cmu.edu/~sandholm/privateauctions.extended_draft05.pdf
+The results on second-price auctions also hold for a generalization called uniformprice or (M + 1)st-price auction.
+
+[2609.27402] Credible AUctions via MPC Gadgets: Bounding Information ...
+https://arxiv.org/abs/2609.27402
+The design of credible auctions---mechanisms where a revenue-maximizing auctioneer has no incentive to deviate from the protocol---faces a fundamental cryptographic barrier when the auctioneer controls shill bidders. While a natural approach is to use Secure Multi-Party Computation (MPC) to remove the trusted auctioneer, the impossibility of fair coin flipping of Cleve (1986) implies that ...
+
+On the Existence of Unconditionally Privacy-Preserving Auction Protocols
+https://www.cs.cmu.edu/~sandholm/privateauctions_journal.pdf
+On the Existence of Unconditionally · Privacy-Preserving Auction Protocols · ACM Journal Name, Vol. V, No. N, Month 20YY. The remainder of this paper is organized as follows.
+
+Private From Whom? Minimal Information Leakage in Auctions
+https://arxiv.org/html/2511.10349v1
+We instead study the maximally privacy-preserving way to implement a given allocation rule. Content selection saved. Describe the issue below: · In many auctions, bidders may be…
+
+Credible Auctions via MPC Gadgets: Bounding Information Leakage Under Abort
+https://arxiv.org/html/2609.27402v1
+Rather than compute the entire auction mechanism—allocation and payments—inside MPC, we decompose the computation into a minimal gadget that reveals only the winner identity, and we compute payments outside the MPC via simultaneous revelation of committed bids.
+
+Efficient Privacy-Preserving Protocols for Multi-Unit Auctions
+https://fc05.ifca.ai/p24.pdf
+Abstract. The purpose of multi-unit auctions is to allocate identical units of a single type of good to multiple agents. Besides well-known ap plications like the selling of treasury bills, electrical power, or spectrum licenses, multi-unit auctions are also well-suited for allocating CPU time slots or network bandwidth in computational multiagent systems. A cru cial problem in sealed-bid auctions is the lack of trust bidders might have in the auctioneer. For one, bidders might doubt the correctness of the auction outcome. Secondly, they are reluctant to reveal their private valu ations to the auctioneer since these valuations are often based on sensitive information. We propose privacy-preserving protocols that allow bidders to jointly compute the auction outcome without the help of third parties. All three common types of multi-unit auctions (uniform-price, discrim inatory, and generalized Vickrey auctions) are considered for the case of marginal decreasing valuation functions. Our protocols are based on distributed homomorphic encryption and can be executed in a constant number of rounds in the random oracle model. Security merely relies on computational intractability (the decisional Diffie-Hellman assump tion). In particular, no subset of (computationally bounded) colluding participants is capable of uncovering private information.
+
+...
+
+5.1 Uniform-Price Auction
+
+In the uniform-price auction, all bidders pay the same price per unit, given by the (M +1)st-highest bid. This information is already contained in vector post,u. No additional interaction to compute prices is required.
+
+On the generic structures of the protocols for quantum auction and quantum summation and their relation
+https://arxiv.org/pdf/2606.27693
+summation
+
+...
+
+**Theorem 2 (Perfect privacy).**
+
+Let the black box have max-bounded leakage, for example $\mathcal{F}_{\rm price}$. ... Hence $\Pi_{\rm race}$ reveals nothing beyond $S$ and is a perfectly private protocol for $\mathcal{F}_{\rm sum}$
+

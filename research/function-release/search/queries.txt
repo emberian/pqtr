@@ -1,0 +1,5 @@
+Kagi, 21 December 2026, 10 results each.
+q1: secure multiparty double auction reveal only clearing price binary search secure comparison secret shared bids
+q2: Prio3 fully linear proof secret shared data Shamir threshold verifiable input validity robust aggregation
+q3: privacy-preserving uniform price auction MPC leakage only price tie-breaking allocation threshold validators post-quantum
+q4: MPC market clearing certificate verification instead of computation complementary slackness secret shared LP optimality check

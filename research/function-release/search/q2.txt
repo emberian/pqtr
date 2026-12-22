@@ -1,0 +1,102 @@
+Verifiable Distributed Aggregation Functions Hannah Davis
+https://eprint.iacr.org/2023/130.pdf
+Prio3 can be used to compute a wide variety of aggregation functions due to its use of Fully Linear Proofs (FLPs). Briefly, an FLP is a special type of zero knowledge proof that allows the client’s input measurement to be validated by the aggregators (e.g., ensure that it is a number in some pre-determined range) who have only secret shares of the input and proof. The FLP designed by BBCG+19 (see [17, Theorem 4.3]) and adopted by the draft (with minor modifications; see [9, Section 7.3]) is expressed in terms of some arithmetic circuit C that takes in the prover’s input x and a random string jr computed jointly by the prover and verifier. Computing this joint randomness, verifying the proof, and evaluating C(x, jr ) requires just one round of communication among the aggregators.
+
+...
+
+We specify the core algorithms of Prio3[FLP, PRG] in Figure 5. (This version includes changes to draft 
+irtf-cfrg-vdaf-03 [9], as we discuss below.) The sharding algorithm begins by encoding the measurement as 
+prescribed by the FLP. It then splits the encoded measurement inp into shares, generates a proof of inp’s 
+validity, and splits the proof into shares as well. The joint randomness jr passed to the proof generation 
+algorithm is derived from the input shares following the Fiat-Shamir-style transform described—but not 
+formally analyzed—in [17, Section 6.2.3]. During preparation, the aggregators collectively re-compute jr 
+from their input shares. Each aggregator broadcasts a share of the verifier by running the FLP query 
+generation algorithm on its share of the input and proof. (The query randomness qr is derived from the 
+shared verification key sk and the nonce n provided by the environment.) The FLP decision algorithm is 
+run on the combined verifier shares. 
+The aggregators must derive the joint randomness prior to computing their verifier shares. In order 
+to allow them to perform both computations in parallel in a single round, the client sends in its initial 
+message the sequence ⃗ rseed of “joint randomness parts” consisting of the intermediate values computed by 
+the aggregators. This allows jr to be computed immediately on receipt of the input shares. To detect if a 
+malicious client transmitted malformed parts, the aggregators also verify the joint randomness was computed 
+properly in the same flow.
+
+...
+
+Theorem 1. Modeling each RGi in Figure 5 as a random oracle, if FLP is ϵ-sound (Section 2), then for every adversary A against the robustness of Π it holds that
+
+Adv
+
+robust Π (A) ≤ (qRG + qPrep) · ϵ + qRG
+
+2 κ− 1 + (2qPrep + qRG) 2 2 κ ,
+
+where A makes qPrep queries to Prep and a total of qRG queries to its random oracles. 
+For reasonable choices of κ, the loosest term in this bound is (qRG + qPrep) · ϵ. The multiplicative loss 
+of qRG + qPrep reflects the adversary’s ability to partially control the randomness of the FLP insofar as it is 
+able to use rejection sampling to obtain query and joint randomness with any property. The ϵ-soundness of 
+FLP bounds the probability of violating soundness in a single interaction, but in a VDAF the attacker may 
+interact with the underlying FLP once in each of its qPrep queries to Prep, and it can use its queries to RG1 
+to bias these interactions’ joint randomness.
+
+Zero-Knowledge Proofs on Secret-Shared Data via Fully Linear PCPs
+https://eprint.iacr.org/2019/188
+We introduce and study the notion of fully linear probabilistically checkable proof systems. In such a proof system, the verifier can make a small number of linear queries that apply jointly to the input and a proof vector. Our new type of proof system is motivated by applications in which the input statement is not fully available to any single verifier, but can still be efficiently accessed ... In a fully linear PCP, we further restrict the verifier: the verifier cannot read the entire input x
+
+...
+
+makes linear queries qj to the concatenated
+
+...
+
+reject the assertion that x ∈ L based on the answers aj to these linear queries. Motivated by the
+
+Private Analytics via Streaming, Sketching, and Silently Verifiable ...
+https://eprint.iacr.org/2024/666.pdf
+Whisper uses silently verifiable proofs, a new type of proof system on secret-shared data that allows the servers to verify an arbitrarily large batch of proofs
+
+Verifiable Distributed Aggregation Functions
+https://eprint.iacr.org/2023/130
+This VDAF is based on the Prio system of Corrigan-Gibbs and Boneh (NSDI 2017). We prove that Prio3 achieves our security goals with only minor changes to the draft.
+
+...
+
+Note: The latest version fixes a bug in the Proof of Theorem 1, resulting in a
+
+SCIF: Privacy-Preserving Statistics Collection with Input Validation and Full Security
+https://eprint.iacr.org/2024/1821.pdf
+Also, malicious server(s) can cause the protocol to abort. ... Together,
+
+...
+
+By setting the threshold of the secret-sharing scheme to ts < ns/3, our protocol can tolerate the malicious corruption of up to ts servers, ensuring guaranteed output delivery.
+
+Rhizomes and the Roots of Efficiency -- Improving Prio
+https://eprint.iacr.org/2025/1727.pdf
+[11] introduced the notion of fully linear probabilistically-checkable proofs (FLPCP) 
+that allows the verifier to make linear queries ... This is useful in settings
+
+...
+
+provable security treatment of verifiable distributed aggregation functions (VDAF).
+
+TAPAS: Efficient Two-Server Asymmetric Private Aggregation Beyond Prio(+)
+https://eprint.iacr.org/2026/564.pdf
+The · protocol requires that enough clients are valid to ensure robustness. To ensure consistency, Server 2 hashes its commitment and sends the digest to Server 1, which verifies · both…
+
+Verifiable Differential Privacy for Secure Aggregation in Malicious ...
+https://arxiv.org/pdf/2612.01647
+The client attaches a fully linear probabilistically checkable proof (FLPCP) [14] of the validity of its shared input. Its verification is ... The client attaches a fully linear probabilistically checkable proof (FLPCP) [14] of the validity of its shared input. Its verification is linear in the shares, so the servers evaluate it locally on their RSS components and open only O(√βdk/w) field elements per client.
+
+Prio: Private, Robust, and Scalable Computation of Aggregate Statistics
+https://arxiv.org/html/1703.06255v1
+With these
+
+...
+
+That said, it would be possible to extend Prio to provide robustness in the presence of corrupt servers using standard techniques [10] (replace $s$-out-of-$s$ secret sharing with Shamir’s threshold secret-sharing scheme [106], etc.).
+
+draft-irtf-cfrg-vdaf-14 - Verifiable Distributed Aggregation Functions
+https://datatracker.ietf.org/doc/draft-irtf-cfrg-vdaf/14/
+This document describes Verifiable Distributed Aggregation Functions (VDAFs), a family of multi-party protocols for computing aggregate ...
+
