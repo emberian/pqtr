@@ -446,3 +446,53 @@ For paper 4 (`papers/clearing-price/main.tex`, "Adaptive corruption is open"): t
 whose key derivation is a programmable random oracle"; the report's Lemmas A and B give the channel term per wrap to
 an honest validator (`Adv^cpa + Adv^ggm + q/2^256`) and say blame is an opening the simulator answers with the real
 seed. The adaptive privacy theorem of paper 4 itself stays open.
+
+## Revision 5 input (22 December, lane consA-sync, late corruption; `main.tex` not edited by that lane)
+
+Supersedes the scope words of "Revision 4 input" wherever they say "independent seeds", "one stage without
+oracle access" or "not formally linked". Source: `docs/reports/pqtr-a-late-corruption.md` §10 and the lane's
+part report `report-isa-consA-sync.adapt.md`. Theories `Secrecy_Adaptive`, `Secrecy_Adaptive_GGM`.
+
+### What the paper may now state
+
+1. **Late corruption with the seeds the code uses.** Machine-checked (`adaptive_secrecy_ggm`): construction A
+   is secret, in the random-oracle model for the pad and derivation hashes and from IND-CPA of the KEM,
+   against an adversary that after seeing the ciphertext asks for released seeds and for the tree nodes that
+   corrupted members hold, as long as what it has opened does not satisfy the policy. Seeds are leaves of
+   each member's puncturable tree. An erased path is not opened by a later corruption.
+2. **The bound.** Per leaf whose key is not opened from the start: two IND-CPA advantages, `2 q_P / 2^256`
+   (q_P = pad queries of both stages), and for each challenge bit one advantage against the tree generator per
+   bit of the key's path and one against the seed expansion. Plus `2 q_D / 2^256` and one one-time advantage
+   against the body. No factor in the number of queries on a computational term, no guess of a leaf or of a
+   punctured position. The `q_P/2^256` term is now proved, not carried.
+3. **Oracle access before the challenge** is in the checked game: the adversary queries both hashes before it
+   names the context, the rogue keys and the messages.
+4. **The ciphertext** of the checked game is `enc_with` of the static theory with an additive mask
+   (`act_is_enc_with`), which `enc_with_is_seal` identifies with the sealing function.
+
+### What it may not state
+
+* That the checked late-corruption game contains the published seed hashes as a random oracle. Checked is the
+  theorem for keys that carry any fixed function of the seed, with two hiding terms per IND-CPA reduction
+  (`adaptive_secrecy_labelled`); the hash as an oracle and the bound `(q_H + n)/2^256` on a hiding term are a
+  written argument. (For static corruption that step is checked in the same lane, theory `Leaf_Hiding`.)
+* Corruption chosen adaptively *before* the challenge with the context, rogue keys or messages depending on
+  it; a policy chosen after the keys; several challenge ciphertexts; tickets and delivery to a recipient under
+  late corruption (written arguments, report §5 and §6); quantum queries.
+* "Corrupt returns the member's state" as the literal oracle: the game's oracle is per node and gives at
+  least that.
+* Forward secrecy beyond "a member that erased": the statement assumes erased values are gone
+  (`Master::puncture_prefix` was changed in this lane so that they are).
+
+### Sentences
+
+| Place (lines of `main.tex` at `f582780` or as Revision 4 left them) | Becomes |
+|---|---|
+| Abstract and §1, "for independent seeds and one ciphertext" | "for one ciphertext, with the tree-derived seeds of the implementation" |
+| §6 table, row `adaptive_secrecy` | split in three rows: `adaptive_secrecy` (abstract key material, closed bound), `adaptive_secrecy_ggm` (tree-derived seeds, node-level corruption), `adaptive_secrecy_labelled` (keys carrying a function of the seed, hiding terms explicit); add `cpa_redA_random` (a uniform KEM key is named with probability at most q_P/2^256) |
+| §6.6 "Also not covered", the sentence "The late-corruption theorem is for independent seeds, one ciphertext and a stage 0 without oracle access; its ciphertext is not formally linked to the sealing function" | "The late-corruption theorem is for one ciphertext and a policy fixed before the keys; the set opened before the challenge is fixed in advance; the published seed hashes enter it as a function of the seed with explicit hiding terms, whose random-oracle bound is checked only for static corruption." |
+| §9 "Late corruption" | keep Revision 4's sentence and replace its scope clause by: "The checked statement covers tree-derived seeds and the corruption of members' states; it does not cover several ciphertexts, a policy chosen after the keys, or tickets." |
+| §10, "Carry the late-corruption theorem to tree-derived seeds and tickets in the checked theory" | "Carry the late-corruption theorem to tickets, to several ciphertexts and to the hash oracle for the published seed hashes." |
+
+Pending before deposit, added by this lane: the adaptive hash-oracle step (bad event: the hash is asked at
+the seed of a key that is not opened; bound (q_H + n)/2^256 per hiding term, four hiding terms per leaf).

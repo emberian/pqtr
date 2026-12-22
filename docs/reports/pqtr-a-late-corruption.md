@@ -348,3 +348,55 @@ The adaptive privacy theorem itself stays open.
 
 Only the first pages of these were read in this lane, to confirm what each is; the proof above
 does not depend on them.
+
+## 10. Second pass, 2026-12-22: what moved from paper to checked
+
+Lane consA-sync. The theory `Secrecy_Adaptive` was rewritten and `Secrecy_Adaptive_GGM` added; sections 1
+to 9 above describe the first version and are left as written. Where they differ from this section, this
+section holds.
+
+**The game changed.** Stage 0 now has both random oracles, and the sender takes its values from the oracles
+at the challenge: a point that stage 0 asked keeps its answer. Key material is abstract (a key state, a seed
+per atom, opening queries that each cover a set of atoms), with two instances: one independent seed per
+atom, and the members' puncturable trees. Stage 0 may make the opening queries that stay inside the set
+opened from the start.
+
+| Item (section) | Was | Now |
+|---|---|---|
+| Second half of Lemma A, `q_P/|SS|` (7, item 1) | explicit probability in the theorem | checked: `cpa_redA_random`, `exec_random_key`. The theorem has the closed term `2 (qp0 + qp1) δ` per honest leaf, δ the largest probability of one KEM key under the uniform-key distribution (2^-256). |
+| Oracle queries before the challenge (5.4, last item) | on paper | checked. Both bad events count stage 0's queries. `qd0`, `qp0` are stage 0's derivation and pad queries, `qd1`, `qp1` stage 1's; the bounds are query bounds on the two stages. |
+| "Drawn at the start, by inspection" (7, modelling choices) | by inspection | gone: the challenge reads the tables (`rsel`, `pfix`). |
+| Tree-derived seeds and the punctured master, Theorem 2 (5.1) | on paper | checked: `adaptive_secrecy_ggm`. The adversary asks for single tree nodes; a node opens every atom of that tree whose path does not diverge from the node's. Corrupting a member is one such query per node it holds. The tree term is inside each leaf's term: `puncture_forward_secure` at the spine to the leaf's atom. |
+| Ciphertext not linked to `Scheme.enc_with_is_seal` (7) | not linked | `act_is_enc_with`: the game's ciphertext is `enc_with` with the mask "add the pad", for every pad function. Composing with `enc_with_is_seal` is one more step that was not written as a lemma. |
+| The seed hash (5.2) | "reported as checked in `Tickets.thy`" for the step to the labelled KEM; bound on paper | `adaptive_secrecy_labelled`: Theorem 2 for the KEM whose public key carries any fixed function of the seed, each IND-CPA term replaced by the plain KEM's plus two hiding terms (`labelled_cpa`). **Still on paper:** the hash as an oracle in the adaptive game, and the bound `(q_H + n)/2^256` per hiding term. |
+| Policy chosen after the keys (5.3) | on paper | on paper |
+| Several challenge ciphertexts (5.4) | on paper | on paper |
+| Section 6 (tickets, recipient, function release) | on paper | on paper. Ticket atoms satisfy the tree locale's hypotheses (paths of one member's atoms diverge pairwise); no instance theory was written. |
+
+**The theorem, tree instance.** For a lossless stage 1 and the four query bounds:
+
+    Adv ≤ Σ_{l, atom(l) ∉ O₀} ( Adv^{cpa}(R_{l,1}) + Adv^{cpa}(R_{l,0}) + 2 (qp0 + qp1) δ
+                                 + Adv^{ggm}_{l,1} + Adv^{ggm}_{l,0} )
+          + 2 (qd0 + qd1) / |𝒦| + Adv^{ot}_{body}(B)
+
+`Adv^{ggm}_{l,b}` is `T.gb` of the spine to the atom's path for a test built from the adversary: one
+advantage against the tree generator per bit of the path and one against the seed expansion. For an atom
+with an independent seed it is zero.
+
+**Corrections to the text above.**
+* Section 3, Lemma A: `R_l` no longer "hands out a seed of its own" when asked to open its atom. It holds a
+  punctured view and cannot answer a query that covers the atom; the proof only needs its output to be
+  settled by then, which `arunE_leaf` shows.
+* Section 5.1 says `Corrupt(i)` "returns the state". In the checked game the adversary asks node by node and
+  may be refused part of a state; it gets at least what a corruption gives.
+* Section 5.1, erasure: the statement assumes an erased node is gone. `Master::puncture_prefix` used to take
+  the nodes out of its list before dropping them, which wiped the moved copies and freed the buffer with the
+  old values in it; it now builds the new list from copies and drops the old one in place.
+* Section 5.4, last item, said "the same bound holds with q counting all queries". Checked, with the pad
+  term counting pad queries of both stages and the derivation term derivation queries of both stages.
+* Stage 0's context, rogue keys and messages cannot depend on seeds that the adversary *chose* to open before
+  the challenge: the set opened before the challenge is fixed in advance. Not covered, not claimed above.
+
+**Build.** Lane-private sessions on the bench host: all three theories check (`Secrecy_Adaptive`,
+`Secrecy_Adaptive_GGM`, `Secrecy_Adaptive_Instance`), with instances for every locale. Details and log lines
+are in the lane's part report (`report-isa-consA-sync.adapt.md`, workshop tree).
