@@ -78,12 +78,26 @@ short hash path. Anyone who holds two guardian releases and three validator rele
 coalition that holds less does not.
 Nobody ran a key-generation protocol, and no party ever saw Alice's ciphertext.
 
-This is the trivial threshold scheme: one public-key ciphertext per member, each carrying a share. It is usually
-mentioned as the baseline that a real scheme should beat. This paper takes it seriously for the case where release
-is tied to events, because three properties come with it that schemes with a shared key do not have.
+Every part of this picture is known. One public-key ciphertext per member, each carrying a share, is
+\emph{share-and-encrypt}. Reyzin, Smith and Yakoubov define the setting, in which a sender picks recipients with
+independently generated keys and a threshold, and prove the scheme secure under static
+corruption~\cite{reyzin2018turning}. Work on silent threshold encryption calls it the trivial construction that a
+compact scheme must beat~\cite{champion2026silent}, and a sender-chosen policy over independently published keys is
+distributed monotone-policy encryption without compactness~\cite{goyal2026distributed}. Release by publishing a
+secret is older still. In 1996 Rivest, Shamir and Wagner described agents that do not coordinate and that each
+publish one secret per time period. The user picks the agents and a threshold, and has each share of its key
+encrypted under the secret that its agent will reveal~\cite{rivest1996timelock}.
+
+This paper works that design out for the case where release is tied to the outcomes of a consensus protocol and the
+keys are those of the standard post-quantum KEM. A member commits one public key per event, so that it never hears
+from a sender. Events are independent, and the keys of events that did not happen are erased. A release is checked
+against the commitment and is evidence when it is wrong. The security of the whole is machine-checked. Three
+properties come together in it.
 
 \emph{Setup is silent.} A member computes its keys alone. A committee can form, rotate and overlap with others
-without a ceremony, and a sender can compose committees that do not know of each other. \emph{The primitive is
+without a ceremony, and a sender can compose committees that do not know of each other. Silent threshold encryption
+has this property with compact ciphertexts, from pairings, from lattice assumptions with asymptotic parameters, or
+for a sampled committee with a soft threshold (Section~\ref{sec:related}). \emph{The primitive is
 standard.} Members hold ML-KEM-768 keys and senders run its encapsulation~\cite{nist2024fips203}. The threshold is
 exact for any $t$, and nothing depends on a lattice assumption beyond the KEM. \emph{Release is a key, not a
 computation.} A member that publishes the seed of one event's key serves every ciphertext sealed to that event with
@@ -94,14 +108,15 @@ identity-based encryption it relies on~\cite{drand2026timelock}.
 
 The price is size. A ciphertext has one ML-KEM ciphertext per member, 1,120 bytes with the share, and a member needs
 one key per event that a sender may name. Most of the paper is about what that price buys and where it can be moved.
-The contributions are these.
+The contributions are these. Section~\ref{sec:related} gives the prior work behind each.
 
 \begin{enumerate}[label=(\roman*),leftmargin=2.1em]
 \item \textbf{Committed key schedules} (Section~\ref{sec:a}). A member's keys are the leaves of a tree of
   pseudorandom values under a 32-byte master~\cite{goldreich1986construct}, committed in one Merkle tree. A release
   is checked with Keccak alone and either opens its wraps or is evidence against its member. Every opener re-encrypts
   the whole ciphertext, so a malicious sender cannot make two openers disagree. Lanes fix which events exclude each
-  other, and a member that resolves a lane erases the keys of the outcomes that lost.
+  other, and a member that resolves a lane erases the keys of the outcomes that lost. The ingredients are known. The
+  combination, for a standard KEM and for consensus outcomes, is new as far as we know.
 \item \textbf{Machine-checked security of that core} (Section~\ref{sec:proofs}).
   Isabelle/CryptHOL~\cite{basin2020crypthol} proves agreement, secrecy in the random-oracle model, forward
   security of the punctured tree, and soundness of evidence, for a model that follows the implementation's opening
@@ -110,17 +125,22 @@ The contributions are these.
   adversary that chooses the batch; branches that lost; excluded tickets that the adversary picks; and
   release to a recipient under chosen-ciphertext attack. Setting the games
   against the code found two defects of summed release and a published value that the first game did not model.
+  We know of no earlier machine-checked proof for a threshold encryption scheme without joint setup. The static theorem restates a known
+  result for this scheme. The late-corruption theorem uses a known technique, and we did not find its statement
+  for share-and-encrypt.
 \item \textbf{Ticketed lanes} (Section~\ref{sec:tickets}). With one key per event, the seed that opens a block's
   orders also opens the orders that the block left out. A ticketed event has a key per ticket. A member releases the
   smallest set of tree nodes that covers the tickets in the decided block and erases the rest. Reservations are
   funded, acknowledged by a quorum before a freeze, and spent with a one-time hash-based signature of 608 bytes.
+  The problem is the one that batched threshold encryption solves with pairings~\cite{choudhuri2024mempool}. Tickets
+  are a post-quantum answer without setup, at the price of a reservation and of a release that is not of constant size.
 \item \textbf{The encrypted-mempool problem} (Section~\ref{sec:mempool}). Herold sketched an encrypted mempool for
   Ethereum from a threshold identity-based encryption scheme with silent setup, and stated that no known scheme meets
   the requirements, post-quantum security in particular~\cite{herold2026towards}. We map the sketch onto committed
   schedules and tickets, say which requirements are met, and measure the one that is not. We build four ways to bind
   a ciphertext to one of two blocks that a proposer signs for the same slot, among them private key delivery, which
   brings the public ciphertext to 32 bytes per member. A fifth, a per-member hashed choice of slot keys, is not
-  built and refutes an impossibility argument we had made.
+  built and refutes an impossibility argument we had made. The mapping, the measurements and the bindings are new.
 \item \textbf{What broke} (throughout). Shared encapsulation randomness, which would shrink ciphertexts eightfold,
   is broken in this setting by two attacks that we ran. Summed release leaked single orders in two ways and
   left a third open, the choice of the batch, to its caller. The first reservation rule let anyone freeze a lane
@@ -434,7 +454,9 @@ sum a second batch in private, which leaves no evidence.
 With one key per tag, the seed that opens the orders in a block opens every order sealed to that tag, whether the
 block took it or not. An order that was broadcast and left out has then been read and not executed. Identity-based
 schemes have the same property, since one identity key opens every ciphertext under the identity. What is wanted is
-\emph{non-inclusion privacy}: an order that the decided block does not list stays sealed.
+\emph{non-inclusion privacy}: an order that the decided block does not list stays sealed. Choudhuri et al.\ call it
+pending transaction privacy and meet it with batched threshold encryption, from pairings and after a key
+generation~\cite{choudhuri2024mempool}. Section~\ref{sec:related} compares.
 
 \subsection{A key per ticket}\label{sec:cover}
 
@@ -698,7 +720,7 @@ this flow.}\label{tab:req}
 \toprule
 Requirement & Met & Remarks \\
 \midrule
-Post-quantum & yes & ML-KEM-768, SHAKE256 and Keccak-256; ML-DSA-65 or hash-based signatures on cells, refusals and members' messages. \\
+Post-quantum & yes, in its primitives & ML-KEM-768, SHAKE256 and Keccak-256; ML-DSA-65 or hash-based signatures on cells, refusals and members' messages. The security proofs of Section~\ref{sec:proofs} are for classical queries to the random oracles. \\
 Silent setup, so that the committee can rotate & yes, among members & One 56-byte record per member per period, computed alone. Members or mirrors must still serve keys to senders: $N$ keys per ticket, 249\kB{} with paths at $N = 128$, between the block and the deadline. \\
 Each member computes its part alone & yes & A cover, from the member's state and the chain. With private delivery, the keys it was sent, after one message from each sender. \\
 Public combination & yes & Counting releases is hashing only. Opening one ticket is $t$ key generations and $N$ encapsulations, 11\,ms at $N = 128$; with private delivery about $2N$ hash calls and one interpolation, 0.9\,ms. \\
@@ -714,6 +736,12 @@ A member generates one key per ticket per slot. By arithmetic from the measured 
 member per period. A member can regenerate one slot's table in about 10\,ms and need not store it. The whole
 validator set as the committee is out of reach: at $10^6$ members one ciphertext with public wraps would be
 1.1\,GB.
+
+A scheme that shares to a sampled committee does not grow with $N$. The post-quantum instantiation of Hall-Andersen,
+Simkin and Wagner adds about 430\kB{} to a ciphertext for any committee size, at up to a third of the members
+corrupted~\cite{hallandersen2025silent}. Public wraps are below that up to $N = 384$, so at the post's sizes of 128
+and 256, and above it for every larger committee. The two are not the same object: theirs has a soft threshold, a
+second assumption and a release per ciphertext (Section~\ref{sec:related}).
 
 \subsection{Two blocks in one slot}\label{sec:twin}
 
@@ -1117,9 +1145,14 @@ the atom of $l$.
 
 The loss is linear in the number of leaves. No computational term is multiplied by a number of queries, and nothing
 is guessed: neither the opened set nor a punctured position. The assumption on the KEM is that of
-Theorem~\ref{thm:secrecy}, IND-CPA. The selective-opening question does not arise for the KEM itself. A wrap masks
+Theorem~\ref{thm:secrecy}, IND-CPA. This is selective opening on the receiver side, for which IND-CPA security
+does not suffice in general~\cite{bellare2011standard}. The question does not arise for the KEM itself here. A wrap masks
 its share with a hash of the shared secret, so a wrap does not commit to its share: the reduction is the sender and
-knows every shared secret but one, and an unopened pad is an oracle value that nobody has asked for. The proof is
+knows every shared secret but one, and an unopened pad is an oracle value that nobody has asked for. That makes the wrap
+non-committing in the random-oracle model, which is the property from which receiver security is obtained in
+general~\cite{hazay2015selective}. The
+argument defines oracle values after the adversary's choices, which a classical random oracle allows. Against quantum
+queries that step needs an argument of its own~\cite{pan2023selective}, and the theorem makes no such claim. The proof is
 one until-bad step for both oracles, the privacy of the sharing against an adaptively growing set by splitting on
 the final opened set, and a union bound over the leaves. The game's ciphertext is that of
 Theorem~\ref{thm:secrecy} with the pad added to the share (\isa{act\_is\_enc\_with}), as in the code.
@@ -1309,18 +1342,112 @@ Mempool prototype, all bindings & 34 & 54 of 54 \\
 
 \section{Related work}\label{sec:related}
 
-\para{Silent threshold encryption.} Garg et al.\ give threshold encryption with silent setup and constant-size
-ciphertexts from pairings, in the generic group model~\cite{garg2024threshold}. Hall-Andersen, Simkin and Wagner
-build silent threshold encryption from public-key encryption for \emph{soft} thresholds, where $(c - \epsilon)n$
-parties cannot and $(c + \epsilon)n$ can decrypt, with ciphertexts and keys whose size does not depend on $n$, a
-plausibly post-quantum instantiation, and security under a notion of adaptive corruption that they
-introduce~\cite{hallandersen2025silent}. Our scheme is the exact-threshold end of that design space: one
-ciphertext per member, no gap between secrecy and reconstruction, and security against corruption after the
-ciphertext only in the random-oracle model and the scope of Theorem~\ref{thm:late}. It differs in
-what is released. Our members release a key per event, which is what makes release independent of the number of
-ciphertexts and lets a member erase. Champion, Wu and Yamada construct silent
-threshold encryption from lattices~\cite{champion2026silent}. We know of no concrete parameters for that line of
-work.
+Every ingredient of the construction has an ancestor. We name them and then say what is new.
+
+\para{One secret per period from agents that do not coordinate.} Beside their time-lock puzzles, Rivest, Shamir and
+Wagner describe timed release through trusted agents~\cite[Section~3]{rivest1996timelock}. Each agent publishes one
+previously secret value per time period. ``Anyone can set himself up in business as a trusted agent, without
+requiring coordination between himself and other agents.'' The user picks the agents and may pick a threshold,
+splits its key by a standard secret-sharing scheme, and has each share encrypted under the secret that its agent will
+reveal at the release time. An agent's storage does not depend on the number of secrets it helps to release, and
+one published secret serves every ciphertext of its period. That is the shape of our scheme, thirty years earlier.
+The differences are these. Their secrets are symmetric, so the sender must ask every agent to encrypt its share.
+Ours are public keys, and a member never hears from a sender. Their secrets form a one-way chain in which the secret
+of a period gives all earlier ones. Ours are leaves of a tree: events are independent, the key of an event that did
+not happen is never published, and it can be erased. Their agents release on a clock and ours on a decided outcome.
+They note that an observer cannot verify their ciphertext. Our members commit their schedules, a release is checked
+against a record, a wrong release is evidence, and every opener checks the whole ciphertext by re-encryption. And the
+note gives no security definition or proof for the scheme.
+
+Rabin and Thorpe have a committee publish a public key for a future time and later its private key, with a
+distributed key generation per key~\cite{rabin2006timelapse}. tlock releases a threshold signature per round, which
+is an identity key~\cite{gailly2023tlock}. Seal is closest in its trust model: a sender chooses
+any set of independent key servers and a threshold, with no joint setup~\cite{mysten2026seal}. Its servers hold
+master keys of a pairing-based identity-based scheme and return derived keys to a requester whom a policy on the
+chain admits, where our members release in public on an event. Its documentation lists post-quantum primitives as
+planned. Campanelli et al.\ study encryption to committees that a lottery will select in the future, and show that
+reaching the far future implies witness encryption~\cite{campanelli2021encryption}. Our members are named when the
+ciphertext is made, and only the event lies ahead.
+
+\para{Share-and-encrypt.} Reyzin, Smith and Yakoubov define ad hoc threshold encryption, where a sender chooses the
+recipients, who generated their keys independently, and the threshold. Share-and-encrypt is their first
+construction, proved statically secure from any CPA-secure encryption scheme, and they point to earlier uses of the
+approach~\cite{reyzin2018turning}. Kim et al.\ give a dynamic threshold KEM with sender-chosen recipients and
+thresholds from the decisional Diffie--Hellman assumption~\cite{kim2024dynamic}. Theorem~\ref{thm:secrecy} is
+therefore a known result in a particular form: for sharing along a formula, with keys that the adversary registers,
+with coins derived from the message key, with seeds from the members' trees and with the published seed hashes. The
+re-encryption check that gives agreement is the check by which chosen-ciphertext-secure KEMs validate a ciphertext,
+applied to all wraps. We did not find it, or a statement like Proposition~\ref{prop:agree}, in this line of work.
+
+\para{Sender-chosen policies.} Encrypting to independently published keys under a monotone policy is distributed
+monotone-policy encryption, and silent threshold encryption is its threshold case. Goyal and Yadugiri put the
+difficulty where we do not go: ``What makes the primitive non-trivial is compactness, where the ciphertext stays
+sublinear in the policy description''~\cite{goyal2026distributed}. Our formulas of threshold gates across committees
+are this primitive without compactness: one wrap per leaf. Compact schemes exist from pairings, for monotone Boolean
+formulas with ciphertexts of four group elements and a short tag~\cite{waters2025silent}, and from lattice assumptions in the
+random-oracle model: for disjunctive normal forms with ciphertexts polylogarithmic in the number of users, and for
+thresholds with ciphertexts polynomial in $\min(t^2, N - t)$~\cite{afshar2026silent,goyal2026distributed}, or
+near-linear in the threshold~\cite{champion2026silent}; see also~\cite{xuan2026listen}. We found no concrete
+ciphertext size in these lattice papers.
+
+\para{Silent threshold encryption with concrete sizes.} Garg et al.\ give threshold encryption with silent setup and
+constant-size ciphertexts from pairings, in the generic group model~\cite{garg2024threshold}. Hall-Andersen, Simkin
+and Wagner use any public-key encryption scheme with anonymous ciphertexts as a black box. The sender samples a
+committee of $m$ members, shares to it by share-and-encrypt, and hides who is in it~\cite{hallandersen2025silent}.
+The threshold is \emph{soft}: $(c - \epsilon)n$ parties cannot and $(c + \epsilon)n$ can decrypt. The ciphertext
+does not grow with $n$. Their post-quantum instantiation uses Kyber512 and an isogeny-based key exchange, and for
+up to $n/3$ corrupted members it has $m = 500$ entries of 860 bytes, about 430\kB{} for any $n$. Ours is
+$168 + 1{,}120\,n$ bytes: 143.6\kB{} at $n = 128$, 286.9\kB{} at 256, 430.2\kB{} at 384, and 2.24\MB{} at 2,000.
+So above a few hundred members their ciphertext is the smaller one. What ours keeps is an exact threshold for any
+$t$, no sampling and so no statistical parameter (theirs is 40 bits), the standard KEM alone, and the form of
+release. Their members release a partial decryption per ciphertext. Ours release a key per event, which serves
+every ciphertext of the event and can be erased. They prove security against one further set of corruptions chosen after
+the ciphertext, in the random-oracle model, and state that they cannot at present prove the fully adaptive notion.
+
+\para{Batched threshold encryption and encrypted mempools.} Choudhuri et al.\ name the problem of
+Section~\ref{sec:tickets}: when a committee releases one key per epoch, ciphertexts that were left out or withheld
+lose their privacy~\cite{choudhuri2024mempool}. Their batched threshold encryption opens a block of $B$ ciphertexts
+with 80 bytes from each member, whatever $B$ is, and keeps the others sealed. It uses pairings, a key generation and a
+setup per epoch. BEAST-MEV adds silent setup, again with pairings~\cite{bormet2025beast}. Boneh, Laufer and Tas
+give a lattice-based batch scheme in which a trapdoor is shared among the decryptors~\cite{boneh2025threshold}.
+A recent survey orders this line by four properties, which are silent setup, batched decryption, a ciphertext that names no
+target block, and a ciphertext that names no position in the batch. To its author's knowledge, ``a construction combining silent setup, batched
+decryption, collision-free encoding, and post-quantum security under standard assumptions does not exist in the
+current literature''~\cite{passeratpalmbach2026sok}. Ticketed lanes do not fill that gap. They answer the same
+problem from another side. They are post-quantum from a standard KEM, need no setup, and keep a left-out order
+sealed. But a ciphertext names its slot and its ticket, and the sender must hold a funded reservation before it
+seals: collisions are excluded by the reservation rule and not by the encoding. A member's release is a cover of
+192 bytes for a prefix and about 82\kB{} for 1,024 scattered tickets, not a constant. And the ciphertext is linear
+in the committee. Other deployed and proposed designs use pairing-based threshold or identity-based
+encryption~\cite{bebel2022ferveo,fernando2025trx,fairblock2026fairyring}. The post that we
+answer~\cite{herold2026towards} refers to an earlier Ethereum proposal that accepts optionality in exchange for
+using today's cryptography.
+
+\para{Corruption after the ciphertext.} The game of Theorem~\ref{thm:late} is receiver selective opening: there are
+many receivers, and the adversary sees a ciphertext and then opens decryption keys. Bellare et al.\ show that
+IND-CPA security does not imply security under such openings~\cite{bellare2011standard}. Hazay, Patra and Warinschi
+obtain it from variants of non-committing encryption~\cite{hazay2015selective}, and our wrap is non-committing in
+the way that a random oracle makes possible. Yang et al.\ show that with $k$ challenge ciphertexts per key, receiver
+security in the non-programmable random-oracle model needs secret keys of at least $k$
+bits~\cite{yang2020possibility}. Our paper argument for several ciphertexts programs the pad oracle, as the proof
+of the theorem does. Pan and Zeng prove selective-opening security with opened secret keys for two Fujisaki--Okamoto
+transforms in the quantum random-oracle model, and observe that reprogramming an oracle adaptively is easy classically
+and hard there~\cite{pan2023selective}. Theorem~\ref{thm:late} is a statement about classical oracles only. Jaeger and
+Tyagi treat adaptive compromise of keys for symmetric encryption and pseudorandom functions in the random-oracle
+and ideal-cipher models~\cite{jaeger2020handling}. Their setting has no KEM. It shares with ours the reliance on an ideal primitive, which they show to be
+necessary for their definition. For share-and-encrypt itself, the earlier proofs that
+we know are the static one of Reyzin et al.\ and the one-round one of Hall-Andersen et al.\ for a sampled committee.
+
+\para{Forward security and punctured trees.} Canetti, Halevi and Katz mention, as the trivial forward-secure scheme,
+one independent key pair per period, and reject it for its long public and secret
+keys~\cite{canetti2003forward}. A committed schedule is that scheme with the secret keys derived from one seed and
+the public key compressed to a Merkle root, and it pays by making a sender fetch a key and a path. The tree is that
+of Goldreich, Goldwasser and Micali~\cite{goldreich1986construct}, and
+puncturing it is the constrained or delegatable pseudorandom function of~\cite{boneh2013constrained,
+kiayias2013delegatable,boyle2014functional}. Guessing the punctured point costs a factor in the number of points against an adversary that
+picks it adaptively, and Proposition~\ref{prop:ticket} pays that factor. Fuchsbauer et al.\ study when such
+losses can be reduced~\cite{fuchsbauer2014adaptive}. Theorem~\ref{thm:late} avoids the loss for corruption,
+because each of its reductions fixes one leaf.
 
 \para{Lattice threshold schemes.} The lattice threshold KEMs of~\cite{lapiha2025lattice,boudgoust2026indcca}
 start from a trusted setup, and their senders do not use ML-KEM. Our comparison with a threshold identity-based
@@ -1333,18 +1460,6 @@ different keys near the optimal rate~\cite{wang2025mmcipher}. Section~\ref{sec:s
 apply when keys are opened and chosen adversarially. The construction S of Section~\ref{sec:compare} follows the
 second and inherits its need for well-formed keys.
 
-\para{Punctured trees.} The tree is that of Goldreich, Goldwasser and Micali~\cite{goldreich1986construct}, and
-puncturing it is the constrained or delegatable pseudorandom function of~\cite{boneh2013constrained,
-kiayias2013delegatable,boyle2014functional}. Guessing the punctured point costs a factor in the number of points against an adversary that
-picks it adaptively, and Proposition~\ref{prop:ticket} pays that factor. Fuchsbauer et al.\ study when such
-losses can be reduced~\cite{fuchsbauer2014adaptive}. Theorem~\ref{thm:late} avoids the loss for corruption,
-because each of its reductions fixes one leaf.
-
-\para{Encrypted mempools.} Besides the post we answer~\cite{herold2026towards}, deployed and proposed designs use
-pairing-based threshold or identity-based encryption~\cite{bebel2022ferveo,fernando2025trx,fairblock2026fairyring}.
-The post refers to an earlier Ethereum proposal that accepts optionality in exchange for using today's
-cryptography.
-
 \para{One-time signatures.} The admission key is WOTS+C~\cite{hulsing2022sphincsc} with different parameters and
 tweaks.
 
@@ -1354,12 +1469,23 @@ ciphertext of the event and is bound to the event's name only. The two fit diffe
 for few events with many ciphertexts and large committees, schedules for sender-chosen policies, tickets, and
 committees that must not interact.
 
+\para{What is new.} Known: share-and-encrypt and its static security, sender-chosen thresholds and policies over
+independent keys, release of one secret per period, a key pair per period for forward security, punctured trees, and
+the one-time signature. New in this setting, as far as we know: a committed schedule of standard post-quantum KEM keys per
+consensus outcome, released by seed, with evidence, lanes and erasure; agreement of openers against a malicious
+sender; tickets as an answer to pending transaction privacy; and a bound for share-and-encrypt against corruption
+chosen adaptively after the ciphertext. New: the machine-checked proofs, the account of Herold's requirements with
+the bandwidth measured, the bindings for two blocks in one slot, and the defects of Section~\ref{sec:linear} and
+Section~\ref{sec:lanes} that the proofs and tests exposed.
+
 \section{What is not established}\label{sec:limits}
 
 \para{Late corruption.} Theorem~\ref{thm:late} covers one ciphertext under a policy fixed before the keys, with the
 set opened before the challenge fixed in advance. Tickets, several ciphertexts, a policy chosen after the keys and a
 recipient without a satisfying set are proved on paper with stated losses. The seed hash is not an oracle in that
-game: its hiding is a term, bounded on paper. Quantum oracle queries are not covered. Nothing is proved about
+game: its hiding is a term, bounded on paper. The theorem is for classical random oracles. It is not a statement in
+the quantum random-oracle model, where defining oracle values after a corruption needs a different
+argument~\cite{pan2023selective}. Nothing is proved about
 corruption after encryption for privately delivered keys, or for summed release between key generation and a member's
 release.
 
@@ -1410,8 +1536,8 @@ of four seconds per block of 1,024 cells is a real cost that we did not reduce.
 
 \section{Conclusion}
 
-The trivial threshold scheme has a property that its better-compressed relatives lack: nobody has to meet. When
-release is tied to events, that makes each member's secret a schedule of keys that it can commit to, release by
+Share-and-encrypt needs no meeting and no assumption beyond a standard KEM. When
+release is tied to events, each member's secret becomes a schedule of keys that it can commit to, release by
 hashing, and erase. The construction then supports sender-chosen policies across committees, convicts a member with
 a hash check, and keeps unrealized branches and excluded orders sealed after the fact. Its secrecy is machine-checked
 with the keys and hashes that the code publishes under static corruption, and for one ciphertext under corruption
@@ -1421,8 +1547,9 @@ For the encrypted mempool the result is mixed and specific. Every requirement of
 met with the standard KEM. Bandwidth is met in the public ciphertext, at 32 bytes per member, by moving the KEM
 ciphertexts onto point-to-point messages, and that move creates an availability rule and weakens evidence. The
 lattice alternative reaches 4 bytes per member and waits on a proof for its keys. Neither is a scheme with one
-short public key and a ciphertext independent of the committee, and at 128 to 256 members that may not be what
-matters.
+short public key and a ciphertext independent of the committee. At 128 to 256 members that may not be what
+matters: the one post-quantum scheme with silent setup, a ciphertext independent of the committee and
+concrete sizes that we know of is larger there than public wraps.
 
 The decisive next steps are three. Carry the late-corruption theorem to tickets, to several ciphertexts and to the
 hash oracle for the published seed hashes, and prove something about corruption after encryption for delivered keys

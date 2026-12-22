@@ -22,6 +22,56 @@ Tags:
 Title alternatives considered: "Seeds, Not Shares"; "Silent post-quantum release from committed key schedules" (the
 working title); "A Key for Every Event". Ember decides.
 
+## Revision 6 (22 December 2026): prior work and what is claimed as new
+
+Applies `RELATED-WORK-NOTES.md` (the literature lane's survey). Changed: the introduction's second and third
+paragraphs and one closing clause per contribution; the first paragraph of the ticket section; the "Post-quantum"
+row of the requirement table and one paragraph after the key-table arithmetic in the mempool section; three
+sentences after Theorem `thm:late`; the whole related-work section, which now ends in "What is new"; the
+late-corruption limit; two sentences of the conclusion. The abstract is unchanged (149 words): no claim in it is
+affected. `refs.bib` has 20 new entries. Closes item 9 of Revision 5's pending list and the "partial decryption
+per ciphertext" reading of the older list (it is `PartDec(dk, id, ctxt)` in their definition).
+
+### What I read for each new citation (local copy unless a URL is given)
+
+| Entry | Read | Our sentence rests on |
+|---|---|---|
+| Rivest–Shamir–Wagner 1996 (paperbin) | Section 3 in full | agents publish one secret per period, no coordination (quoted), user picks agents and threshold, shares encrypted under the future secret, storage independent of the number of secrets, one-way chain (their eq. 9), "not verifiable" paragraph |
+| Reyzin–Smith–Yakoubov 2018/997 | abstract, Construction 1, Theorem 1, the "Flexibility" paragraph, the related-work sentence on Daza et al. | name, static security from CPA-secure encryption, "earlier uses" |
+| Champion–Wu–Yamada 2026/1716 | abstract, first paragraph of the introduction | "trivial construction" (their words); ciphertext O~(T) + poly(λ, log N) per bit |
+| Goyal–Yadugiri 2026/1609; Afshar–Goyal–Yadugiri 2026/1547 | abstracts, first page | the quoted sentence on compactness; DNF and threshold sizes. 2026/372 is not cited: 2026/1547 says it subsumes it |
+| Waters–Wu 2025/1547; Xuan et al. 2026/3379 | abstracts | formulas from pairings, four group elements and a tag; LiSTEn named only |
+| Hall-Andersen–Simkin–Wagner 2025/1384 | abstract, introduction, the committee-sampling overview, Remark 3, Section 4 with Table 2 | κ = 40, m ≥ 500 at t ≤ n/3, V = 860 bytes, ciphertext < B + 252 + 861m, Kyber512 and an isogeny key exchange; 500 × 860.33 + 252 = 430,419 bytes against 168 + 1,120n: equal between n = 384 and 385 (ARITH) |
+| Choudhuri et al. 2024/669; Bormet et al. 2025/1419 | abstracts; 2024/669 introduction (epoch keys, pending transaction privacy, 80-byte partial decryptions, setup per epoch) | as written |
+| Boneh–Laufer–Tas 2025/1254 | abstract | lattice batch scheme with a shared trapdoor. The mirror's copy is titled "Threshold Batch Identity-based Encryption without Epochs"; the survey cites the same number under an earlier title |
+| Passerat-Palmbach 2026/1643 | abstract, Sections 2.5 to 2.7 by search | the four properties and the quoted sentence |
+| Bellare et al. 2011/581; Hazay et al. 2015/860; Yang et al. 2020/1080; Pan–Zeng 2023/1682; Jaeger–Tyagi 2020/765 | abstracts; Yang et al. Section 3 by search (non-programmable oracle); Jaeger–Tyagi Section 3 and Appendix B | as written. Jaeger–Tyagi is about symmetric encryption and pseudorandom functions, and the paper says so |
+| Canetti–Halevi–Katz 2003/083 | the paragraph on the trivial solution | one key pair per period |
+| Rabin–Thorpe TR-22-06 (paperbin); Campanelli et al. 2021/1423; Kim et al. 2024/1311 | abstracts | one sentence each |
+| Seal design page | fetched 22 Dec 2026, read as text | sender-chosen servers and threshold, Boneh–Franklin on BLS12-381, keys returned to authorized users, "post-quantum primitives are planned" |
+
+### Pending before deposit (added)
+
+1. **Nielsen, CRYPTO 2002** (non-committing encryption in the random-oracle model) is the usual reference for the
+   masking argument after Theorem `thm:late`. No local copy; not opened; not cited. The paper cites Hazay et al.
+   for the link between non-committing encryption and receiver security, which their abstract states.
+2. **Daza, Herranz, Morillo, Ràfols 2007**, the earlier share-and-encrypt that Reyzin et al. point to: not opened,
+   not cited by name.
+3. **"We know of no earlier machine-checked proof"** rests on the literature lane's search of ePrint titles through
+   2026/3410. Nobody searched the formal-methods venues (CPP, ITP, CSF, the AFP index).
+4. **"We found no concrete ciphertext size in these lattice papers"** rests on abstracts, first pages and a text
+   search for byte counts in 2026/1716, 2026/1609, 2026/1547, 2026/372 and 2026/3379. Nobody read their parameter
+   sections.
+5. **Reyzin et al.'s title.** The mirror's copy reads "Homomorphic Ad Hoc Threshold Encryption for Scalable MPC";
+   `RELATED-WORK-NOTES.md` has "Compact Homomorphic ...". `refs.bib` follows the mirror's copy. Check the ePrint
+   page for the current title and the published venue.
+6. **leanSeal** (Buterin, Dao, Drake, "A Committee-Free Encrypted Mempool from Hashes Alone", dated October 2026,
+   in paperbin without an ePrint number or URL) is not cited: I could not establish where it is published. It is
+   relevant to the mempool section (hash-based time-lock puzzles, optionally combined with a threshold committee
+   so that left-out transactions stay private). Decide whether and how to cite it.
+7. The earlier Ethereum proposal that Herold's post refers to is still unread (older list).
+8. Venues: the new ePrint entries give a venue only where the first page of the local copy states one.
+
 ## Revision 5 (22 December 2026): the paper as it now stands
 
 Takes in "Revision 5 input" (four parts, end of this file), the block-wide receipt (`7949932`) and the shared
