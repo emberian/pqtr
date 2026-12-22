@@ -66,5 +66,18 @@ RS = `research/function-release-rs/REPORT.md`, last section, with its uncommitte
 ## 5. For ember
 
 - The disclosure paragraph is the old one with "theory" made plural.
-- `refs-new.bib` holds the four entries the old `refs.bib` lacks; merge them if this version replaces the draft.
+- (Done: `refs-new.bib` is merged into `../refs.bib`.)
 - The companion paper is cited by title without its subtitle, because its rewrite changes the subtitle.
+
+## 6. Language pass (22 December 2026)
+
+The sections above use the old vocabulary; `TERMS.md` maps it to the paper's ("owner clamps" is the residual mode, "hidden-bit mode" the fill-only mode).
+
+- **Traffic.** Tables 4 and 6 now have the measurement at e3a8102 (`../OUTLINE-NOTES.md`, "New numbers from the code"; the last section of RS). The text had the one at f457cff, before the number of spares was computed. This settles the row on traffic in section 1.
+  The abstract's 0.78 MB is unchanged (409.9 + 373 kB).
+- **Mechanization.** The paper states what PROOF section 11 records: the residual mode, for validators that follow the protocol. Theories for both modes against deviating validators (`Function_Release_Robust`, `_Order`, `_Gadgets`, `_Compare`, `_Rounds`, `_Stock`)
+  are in the workshop tree without a build record or an entry in PROOF or in `../OUTLINE-NOTES.md`. When they are recorded, change: the abstract, Result 3 and its row in Table 3, "Correspondence between proofs and code", A.7 and Table 5.
+- **Subtitle** changed from "What a committee has to open, and what the price still says". The title is unchanged.
+- **References.** `refs-new.bib` is merged into `../refs.bib`.
+- **Figures** with the new terms are in `figures/`; those in `../figures/` belong to the old draft.
+- The corrections of `../RELATED-WORK-NOTES.md` (its sections 3 and 4) were checked against the related work and are all still applied.

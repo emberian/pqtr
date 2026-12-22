@@ -1,0 +1,20 @@
+% The 4-way search over 256 levels for the price 156 = (2,1,3,0) in base 4. Signs are 1[m < p*].
+\begin{tikzpicture}[x=1cm,y=1cm]
+\def\W{6.6}
+% \step{y}{part holding the price}{lo}{a}{b}{c}{hi}{signs a b c}
+\newcommand\step[9]{%
+  \fill[black!18] (0.25*\W*#2,#1) rectangle (0.25*\W*#2+0.25*\W,#1-0.5);
+  \draw (0,#1) rectangle (\W,#1-0.5);
+  \foreach \i in {1,2,3} \draw (0.25*\W*\i,#1) -- (0.25*\W*\i,#1-0.5);
+  \foreach \i/\t in {0/{#3},1/{#4},2/{#5},3/{#6}} \node[font=\scriptsize] at (0.25*\W*\i+0.125*\W,#1-0.25) {\t};
+  \foreach \i/\b in {1/#7,2/#8,3/#9} \node[draw,circle,fill=white,inner sep=0.9pt,font=\scriptsize] at (0.25*\W*\i,#1) {\b};}
+\newcommand\zoom[2]{\draw[densely dashed,black!60] (0.25*\W*#2,#1-0.5) -- (0,#1-1.35) (0.25*\W*#2+0.25*\W,#1-0.5) -- (\W,#1-1.35);}
+\zoom{0}{2}\zoom{-1.35}{1}\zoom{-2.7}{3}
+\step{0}{2}{0--63}{64--127}{128--191}{192--255}{1}{1}{0}
+\step{-1.35}{1}{128--143}{144--159}{160--175}{176--191}{1}{0}{0}
+\step{-2.7}{3}{144--147}{148--151}{152--155}{156--159}{1}{1}{1}
+\step{-4.05}{0}{156}{157}{158}{159}{0}{0}{0}
+\foreach \y/\d in {0/2,-1.35/1,-2.7/3,-4.05/0} \node[font=\scriptsize,anchor=west] at (\W+0.12,\y-0.25) {digit \d};
+\node[font=\scriptsize] at (0.125*\W,-4.9) {$\ps=156$};
+\draw[->] (0.125*\W,-4.55) -- (0.125*\W,-4.72);
+\end{tikzpicture}

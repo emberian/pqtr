@@ -1,0 +1,31 @@
+% The two auctions of the introduction. Bids: Alice 4. Bob's ask: 5 on the left, 4 on the right. One unit each.
+\begin{tikzpicture}[x=1cm,y=1cm]
+\def\axes{%
+  \draw[->] (0,0) -- (3.55,0); \node[lbl,anchor=north] at (3.5,-0.06) {$p$};
+  \draw[->] (0,0) -- (0,1.95);
+  \foreach \p in {0,...,7} {\draw (0.45*\p,0) -- (0.45*\p,-0.06); \node[lbl,anchor=north] at (0.45*\p,-0.06) {\p};}
+  \foreach \u in {1,2} {\draw (0,0.75*\u) -- (-0.06,0.75*\u); \node[lbl,anchor=east] at (-0.08,0.75*\u) {\u};}
+  \draw[densely dashed] (0,0.75) -- (3.4,0.75);
+  \draw[densely dotted,line width=0.8pt] (1.8,0) -- (1.8,1.75);
+  \node[lbl,anchor=south] at (1.8,1.75) {$\ps=4$};}
+\tikzset{cl/.style={circle,fill,inner sep=1.15pt},op/.style={circle,draw,fill=white,inner sep=1.05pt}}
+\begin{scope}
+  \axes
+  \draw[line width=1.1pt] (0,1.5) -- (1.8,1.5) (1.8,0.75) -- (2.25,0.75) (2.25,0) -- (3.4,0);
+  \node[op] at (1.8,1.5) {}; \node[cl] at (1.8,0.75) {}; \node[op] at (2.25,0.75) {}; \node[cl] at (2.25,0) {};
+  \node[lbl,anchor=south] at (0.7,1.53) {$\Dg(p)$};
+  \node[lbl,anchor=south] at (0.55,0.77) {$S$};
+  \node[lbl,align=center] at (1.7,-0.75) {Alice bids 4, Bob asks 5\\\textbf{no trade}};
+\end{scope}
+\begin{scope}[xshift=4.4cm]
+  \axes
+  \draw[line width=1.1pt] (0,1.5) -- (1.8,1.5) (1.8,0) -- (3.4,0);
+  \node[op] at (1.8,1.5) {}; \node[cl] at (1.8,0) {};
+  \node[lbl,anchor=south] at (0.7,1.53) {$\Dg(p)$};
+  \node[lbl,anchor=south] at (0.55,0.77) {$S$};
+  \node[lbl,align=center] at (1.7,-0.75) {Alice bids 4, then Bob asks 4\\\textbf{one unit, Bob to Alice}};
+\end{scope}
+\node[draw,line width=0.9pt,inner sep=4pt,font=\scriptsize] (pub) at (3.9,-1.95) {Public, for both: price 4, two orders, no unused slot};
+\draw[->] (1.7,-1.1) -- (1.7,-1.68);
+\draw[->] (6.1,-1.1) -- (6.1,-1.68);
+\end{tikzpicture}
