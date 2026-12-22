@@ -159,3 +159,35 @@ Nothing was deleted from the repository. Each item is in the old draft at the pl
    it is f. ember to decide whether the title stands.
 6. The disclosure paragraph is copied exactly from the old draft.
 7. `more.bib` holds the one entry the old bibliography lacks (FIPS 203).
+
+## 6. Register pass (22 December, after the abstracts)
+
+The body and both appendices were put into the field's vocabulary; `TERMS.md` has the table. Structure, claims and
+numbers are those of the rewrite (the numeric tokens of `main.tex` were compared before and after: none is lost).
+Changes that are more than wording:
+
+1. **The per-round layer and honest-but-curious validators** (Section 7, Limitations, Appendix A, Appendix B.1).
+   The sentence marked "argued" is replaced by the verdict in `../OUTLINE-NOTES.md` ("The per-round layer and curious
+   seats: verdict"): with the layer enabled a slot with a conflicting decision is secret against f colluding
+   validators and not against f + 1; the count of known seeds is machine-checked for f = 1
+   (`one_curious_seat_reaches_the_threshold`) and the bound 2f + c for every f (`losing_layer_with_curious`), both
+   in theory `Round_Curious`, whose header and two statements were read for this pass. The variant with n >= 4f + 1
+   stays "argued".
+2. **Prior art for the lemma** (`../PRIOR-ART.md`), each source opened in a local copy for this pass. "The first
+   proved bound we found that allows a shift" now says "in the Euclidean norm": Baum and Lyubashevsky (ePrint
+   2017/759, Lemma 2.3 and its statement read) have a shift and a modulus in the infinity norm. Klooss et al. (ePrint
+   2025/1220, Lemmas 4 and 5 and the paragraph before them read) are cited as an earlier bound without a heuristic,
+   which loses a factor 2 sqrt(m); the condition on x in their Lemma 4 is damaged in the text extraction, so the
+   lemma is not added to Table 9. Tao and Vu (arXiv math/0511215v2, equations (7) and (8) read) are cited in Step 1
+   of the proof and in the related work for the positivity of the characteristic function.
+3. **Mechanized Fujisaki-Okamoto proofs** (`../../PRIOR-ART-MECHANIZED.md`, section 3). The sentence "no
+   machine-checked Fujisaki-Okamoto proof in Isabelle" was wrong as worded: Unruh (ePrint 2020/962, abstract and
+   introduction read) has one in the qrhl-tool, whose ambient logic is Isabelle/HOL. The paragraph now says that we
+   know of none in CryptHOL, and states what Kreuzer's CryptHOL development covers (ePrint 2023/087: abstract, and
+   "A formalization of the FO variant is out of scope for this work").
+4. **Definitions added:** when a decision conflicts with a slot (Section 1), as in the companion paper; "share
+   vector" for what the rewrite called a row; "iteration" for a pass of the projection test; "excluded" for a named
+   dealer.
+
+Not done by this pass: the items of sections 3 and 5 above. In particular Table 9 still lacks the two earlier
+lemmas of item 2, and the title's "2f" was not changed.
