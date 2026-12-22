@@ -389,11 +389,18 @@ pub fn run_prep(
 /// Add to every validator's pool share a fresh sharing of one more dealing with the given
 /// widths, without proofs. Measurement only: it stands in for dealings that pass V3S at a
 /// multiple of the honest norm.
-pub fn add_dealing_at_width(ctx: &Ctx, shares: &mut [PoolShare], sigma_wide: f64, sigma_narrow: f64, rng: &mut ShakeRng) {
+pub fn add_dealing_at_width(
+    ctx: &Ctx,
+    shares: &mut [PoolShare],
+    sigma_wide: f64,
+    sigma_narrow: f64,
+    rng: &mut ShakeRng,
+) {
     let d = ctx.d();
     let deg = ctx.setup.degree();
     let wide = GaussianSampler::new(sigma_wide).sample_vec_mod_q(ctx.ring.m, 2 * d, rng);
-    let narrow = GaussianSampler::new(sigma_narrow).sample_vec_mod_q(ctx.ring.m, 2 * d * ctx.nm.d_bar, rng);
+    let narrow =
+        GaussianSampler::new(sigma_narrow).sample_vec_mod_q(ctx.ring.m, 2 * d * ctx.nm.d_bar, rng);
     let wide_sh = ctx.shamir.share(&wide, deg, rng);
     let narrow_sh = ctx.shamir.share(&narrow, deg, rng);
     for (i, sh) in shares.iter_mut().enumerate() {
@@ -427,13 +434,23 @@ fn rows_seed(tag: &'static [u8], parties: &[usize], rows: &[Vec<u64>]) -> Hash {
 
 /// The certified syndromes: the one polynomial of degree `<= f` on which at least `2f + 1` of
 /// the broadcast shares lie, evaluated at 0. Also the positions of the shares off it.
-pub fn certify_w(ctx: &Ctx, parties: &[usize], shares: &[Vec<Poly>]) -> Option<(Vec<Poly>, Vec<usize>)> {
+pub fn certify_w(
+    ctx: &Ctx,
+    parties: &[usize],
+    shares: &[Vec<Poly>],
+) -> Option<(Vec<Poly>, Vec<usize>)> {
     let rows: Vec<Vec<u64>> = shares.iter().map(|s| flatten(s)).collect();
     let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
     let seed = rows_seed(b"c1nm/w-cert", parties, &rows);
     let dec = ctx
         .shamir
-        .decode_interleaved(ctx.setup.degree(), ctx.setup.agree_min(), parties, &refs, &seed)
+        .decode_interleaved(
+            ctx.setup.degree(),
+            ctx.setup.agree_min(),
+            parties,
+            &refs,
+            &seed,
+        )
         .ok()?;
     let w = dec
         .value_at_zero
@@ -527,7 +544,8 @@ pub fn derive(ctx: &Ctx, pool: u64, id: &[u8], w_digest: &Hash) -> Derived {
     let u_sampler = GaussianSampler::new(nm.sigma_u);
     let mut ctr = 0u32;
     let u = loop {
-        let mut rng = ShakeRng::from_parts(&[b"c1nm/H_u", &pool_b, id, w_digest, &ctr.to_le_bytes()]);
+        let mut rng =
+            ShakeRng::from_parts(&[b"c1nm/H_u", &pool_b, id, w_digest, &ctr.to_le_bytes()]);
         let u: Vec<Poly> = (0..nm.d_bar)
             .map(|_| u_sampler.sample_poly(ctx.ring.m, ctx.d(), &mut rng))
             .collect();
@@ -597,7 +615,12 @@ pub fn release_share(ctx: &Ctx, rc: &ReleaseCtx, share: &PoolShare, s_share: &Po
 }
 
 /// Validator `i`'s share of `z0 - c1`. Not sent; used to check the relation with `W`.
-pub fn release_share_z0(ctx: &Ctx, rc: &ReleaseCtx, share: &PoolShare, s_prime_share: &Poly) -> Poly {
+pub fn release_share_z0(
+    ctx: &Ctx,
+    rc: &ReleaseCtx,
+    share: &PoolShare,
+    s_prime_share: &Poly,
+) -> Poly {
     combine_linear(ctx, rc, &share.p0, s_prime_share)
 }
 
@@ -616,10 +639,23 @@ pub fn combine(
     let seed = rows_seed(b"c1nm/rel", parties, &rows);
     let dec = ctx
         .shamir
-        .decode_interleaved(ctx.setup.degree(), ctx.setup.agree_min(), parties, &refs, &seed)
+        .decode_interleaved(
+            ctx.setup.degree(),
+            ctx.setup.agree_min(),
+            parties,
+            &refs,
+            &seed,
+        )
         .ok()?;
     let z1 = Poly(dec.value_at_zero);
-    let key = IdentityKey::complete(&ctx.ring, mpk, &rc.h_id, z1, rc.c0.clone(), rc.dv.x_id.clone());
+    let key = IdentityKey::complete(
+        &ctx.ring,
+        mpk,
+        &rc.h_id,
+        z1,
+        rc.c0.clone(),
+        rc.dv.x_id.clone(),
+    );
     ibe::key_valid(&ctx.ring, mpk, ctx.b_z(), &rc.id, &key).ok()?;
     Some((key, dec.off.iter().map(|&r| parties[r]).collect()))
 }
@@ -629,12 +665,23 @@ pub fn open_at_zero(ctx: &Ctx, shares: &[Poly]) -> Poly {
     let k = ctx.setup.degree() + 1;
     let parties: Vec<usize> = (0..k).collect();
     let rows: Vec<&[u64]> = shares[..k].iter().map(|p| p.0.as_slice()).collect();
-    Poly(ctx.shamir.interpolate_at_zero(&parties, &rows).expect("distinct points"))
+    Poly(
+        ctx.shamir
+            .interpolate_at_zero(&parties, &rows)
+            .expect("distinct points"),
+    )
 }
 
 /// Decryption noise of `key` on fresh ciphertexts: `(max, rms)` of the distance of each decoded
 /// coefficient from its codeword (0 or q/2). Decoding fails when the distance reaches q/4.
-pub fn decryption_noise(ctx: &Ctx, mpk: &Mpk, key: &IdentityKey, id: &[u8], trials: usize, rng: &mut ShakeRng) -> (f64, f64) {
+pub fn decryption_noise(
+    ctx: &Ctx,
+    mpk: &Mpk,
+    key: &IdentityKey,
+    id: &[u8],
+    trials: usize,
+    rng: &mut ShakeRng,
+) -> (f64, f64) {
     let half = (ctx.setup.params.q / 2) as f64;
     let (mut max, mut sum_sq, mut count) = (0.0f64, 0.0f64, 0usize);
     for _ in 0..trials {
@@ -678,7 +725,9 @@ pub fn fork_recover_s(ctx: &Ctx, views: &[ForkView]) -> Option<Poly> {
     // rows[k][var] and rhs[k], each an NTT vector.
     let mut rows: Vec<Vec<NttPoly>> = Vec::new();
     let mut rhs: Vec<NttPoly> = Vec::new();
-    let sub = |a: &NttPoly, b: &NttPoly| NttPoly(a.0.iter().zip(&b.0).map(|(&x, &y)| m.sub(x, y)).collect());
+    let sub = |a: &NttPoly, b: &NttPoly| {
+        NttPoly(a.0.iter().zip(&b.0).map(|(&x, &y)| m.sub(x, y)).collect())
+    };
     for v in &views[1..=nvar] {
         let mut row: Vec<NttPoly> = (0..ctx.nm.d_bar)
             .map(|j| sub(&v.rc.u_ntt[j], &base.rc.u_ntt[j]))

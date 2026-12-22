@@ -46,12 +46,23 @@ fn c1nm_one_message_release_decrypts_despite_f_wrong_shares() {
     let ctx = &wd.ctx;
     let id = b"height 9, block 0xabc".to_vec();
     // The sender needs only mpk and the identity; the ciphertext is v2's.
-    let ct = ibe::encrypt_with_seed(&ctx.ring, &wd.mk.mpk, &id, b"sealed until decided", b"", [3u8; 32]);
+    let ct = ibe::encrypt_with_seed(
+        &ctx.ring,
+        &wd.mk.mpk,
+        &id,
+        b"sealed until decided",
+        b"",
+        [3u8; 32],
+    );
     let (rc, mut z1) = release(&wd, &id);
     // f validators send values off the polynomial.
     let mut rng = ShakeRng::from_parts(&[b"c1nm/garbage"]);
     for bad in [1usize, 4] {
-        z1[bad] = Poly((0..ctx.d()).map(|_| rng.next_mod_q(ctx.ring.m.q, 61)).collect());
+        z1[bad] = Poly(
+            (0..ctx.d())
+                .map(|_| rng.next_mod_q(ctx.ring.m.q, 61))
+                .collect(),
+        );
     }
     let parties: Vec<usize> = (0..ctx.setup.n).collect();
     let (key, off) = combine(ctx, &wd.mk.mpk, &rc, &parties, &z1).expect("combines");
@@ -117,7 +128,11 @@ fn c1nm_d_bar_plus_two_releases_on_one_pool_give_s_by_linear_algebra() {
         z1s.push(open_at_zero(ctx, &shares));
         rcs.push(rc);
     }
-    let views: Vec<ForkView> = rcs.iter().zip(&z1s).map(|(rc, z1)| ForkView { rc, z1 }).collect();
+    let views: Vec<ForkView> = rcs
+        .iter()
+        .zip(&z1s)
+        .map(|(rc, z1)| ForkView { rc, z1 })
+        .collect();
     assert!(fork_recover_s(ctx, &views[..k - 1]).is_none());
     assert_eq!(fork_recover_s(ctx, &views), Some(wd.mk.s.clone()));
 }
