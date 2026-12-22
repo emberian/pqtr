@@ -71,7 +71,7 @@ code; a crate's own README says what in it is real and what is assumed.
 | `crates/pqtr-conformance` | Runs the Rust code against code exported from the Isabelle models, input for input | none | test harness |
 | `research/function-release-rs` | A clearing price computed by a committee that opens only the price and each owner's fill | `papers/clearing-price` | prototype, one process |
 | `demo/clearing-price` | The same in a browser tab (wasm) | `papers/clearing-price` | demonstration; one tab plays every party |
-| `research/pq-shuffle-rs` | The coin-matching mix: a committee permutes sealed inputs by a permutation none of them chooses, with preprocessing that blames and evidence against a validator that lies | none yet (`research/pq-shuffle/PROOF.md`) | prototype, one process |
+| `research/pq-shuffle-rs` | The coin-matching mix: a committee permutes sealed inputs by a permutation none of them chooses, with preprocessing that blames and evidence against a validator that lies | `papers/shuffle` | prototype, one process |
 | `research/srpw` | Construction S with ramp-packed sliced wraps: release to a committee of registered keys, with a proof that every registered key is well formed | `papers/silent-release` | prototype |
 | `research/ef-mempool-a` | An encrypted mempool in the shape of the ethresear.ch sketch, on committed ML-KEM schedules | `papers/silent-release` | prototype, toy chain |
 | `research/bitslot-keygen` | ML-KEM key generation from dealt bits, private against 2f | `papers/threshold-mlkem` | prototype; describes the earlier `z` |
