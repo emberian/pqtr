@@ -28,6 +28,8 @@ pub struct Release {
     pub cert: Hash,
     pub share: Vec<u32>,
     pub path: Path,
+    /// The salt of the committed leaf.
+    pub salt: [u8; 32],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +71,7 @@ impl Release {
         pack_bits(self.share.iter().copied(), 32, &mut enc);
         enc.extend(self.path.index.to_le_bytes());
         self.path.siblings.iter().for_each(|h| enc.extend(h));
+        enc.extend(self.salt);
         keccak(&[b"pqtr/tske/v1/release", &self.pool, &enc])
     }
 }
@@ -79,7 +82,7 @@ impl SignedRelease {
     pub fn wire_len(&self) -> (usize, usize) {
         let r = &self.rel;
         (
-            32 + 4 + 2 + 64 + packed_len(r.share.len(), Q_BITS) + 5 + 32 * r.path.siblings.len(),
+            32 + 4 + 2 + 64 + packed_len(r.share.len(), Q_BITS) + 5 + 32 * r.path.siblings.len() + 32,
             SIG_LEN,
         )
     }
@@ -92,6 +95,8 @@ pub struct VoteShare {
     pub slot: u32,
     pub share: Vec<u32>,
     pub path: Path,
+    /// The salt of the committed leaf.
+    pub salt: [u8; 32],
 }
 
 pub fn encode_vote_shares(shares: &[VoteShare]) -> Vec<u8> {
@@ -103,6 +108,7 @@ pub fn encode_vote_shares(shares: &[VoteShare]) -> Vec<u8> {
         out.extend(s.path.index.to_le_bytes());
         out.push(s.path.siblings.len() as u8);
         s.path.siblings.iter().for_each(|h| out.extend(h));
+        out.extend(s.salt);
     }
     out
 }
@@ -124,6 +130,7 @@ pub fn decode_vote_shares(mut input: &[u8]) -> Option<Vec<VoteShare>> {
             slot,
             share,
             path: Path { index, siblings },
+            salt: take(&mut input)?,
         });
     }
     input.is_empty().then_some(out)
@@ -139,6 +146,7 @@ impl ShareBook {
             slot: slot as u32,
             share: share.s.clone(),
             path: share.path.clone(),
+            salt: share.salt,
         })
     }
 
@@ -159,6 +167,7 @@ impl ShareBook {
             cert,
             share: std::mem::take(&mut share.s),
             path: share.path.clone(),
+            salt: share.salt,
         };
         let sig = key.sign(&rel.digest());
         Some(SignedRelease { rel, sig })
@@ -187,7 +196,7 @@ pub fn verify_release(pp: &PoolPublic, r: &SignedRelease) -> Result<(), ReleaseE
     if !setup.roster[rel.seat as usize].verify(&rel.digest(), &r.sig) {
         return Err(ReleaseError::Signature);
     }
-    verify_share(pp, b, rel.seat, &rel.share, &rel.path)
+    verify_share(pp, b, rel.seat, &rel.share, &rel.salt, &rel.path)
 }
 
 /// The share is the one the seat committed to at generation and lies on the
@@ -198,6 +207,7 @@ pub fn verify_share(
     slot: usize,
     seat: Seat,
     share: &[u32],
+    salt: &[u8; 32],
     path: &Path,
 ) -> Result<(), ReleaseError> {
     let setup = &pp.setup;
@@ -217,7 +227,7 @@ pub fn verify_share(
     let psi: Fp = fp_poly_eval(&pp.psi[slot], setup.domain.points[seat as usize]);
     let mu = fp_sub(&psi, &fp_dot(&pp.rho2[slot], share));
     let cand = pp.cand[slot] as usize;
-    let leaf = share_leaf(setup, slot, cand, seat, share, &mu);
+    let leaf = share_leaf(setup, slot, cand, seat, share, &mu, salt);
     let leaves = (setup.slots.len() * CANDIDATES) as u32;
     if path.index != share_leaf_index(slot, cand) || !path.verify(root, leaves, leaf) {
         return Err(ReleaseError::Share);

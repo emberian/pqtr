@@ -72,7 +72,7 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
         ..Public::default()
     };
     let deal = real.deal(setup, dealer, &seed1);
-    let (wg, _, _) = deal_weights(setup, &deal_challenge(setup, &seed1, dealer, &deal), &deal);
+    let wg = deal_weights(setup, &deal_challenge(setup, &seed1, dealer, &deal));
 
     // L(Y) = prod over the coalition of (1 - Y / x_j): L(0) = 1, zero at
     // every coalition point, degree 2f.
@@ -136,16 +136,17 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
         other.secret(setup, 0).0,
         "the two worlds have different keys"
     );
-    assert_eq!(real.public_t(setup), other.public_t(setup));
+    let t = real.public_t(setup);
+    assert_eq!(t, other.public_t(setup));
     let v = real.projection(setup, &public.projs);
     assert_eq!(v, other.projection(setup, &public.projs));
     assert_eq!(
-        real.projection_fingerprint(setup, dealer, &public, &v),
-        other.projection_fingerprint(setup, dealer, &public, &v)
+        real.ties(setup, dealer, &public, &t, &v),
+        other.ties(setup, dealer, &public, &t, &v)
     );
+    // The phase-2 post is the same whatever the secret: it does not show t.
     let deal2 = other.deal(setup, dealer, &seed1);
     assert_eq!(deal.g, deal2.g);
-    assert_eq!(deal.w, deal2.w);
     assert_eq!(
         real.fingerprints(setup, &rho2),
         other.fingerprints(setup, &rho2)
@@ -257,17 +258,17 @@ fn an_oversized_contribution_is_named_and_the_pool_abandoned() {
                 return;
             }
             // Variants 1 and 2: claim an all-zero projection.
-            let Some(Body::Fingerprint { h, .. }) = body_of(moves, 6) else {
+            let Some(Body::Fingerprint { t, h, .. }) = body_of(moves, 6) else {
                 unreachable!()
             };
             let d = puppet(vals, 6).dealing.as_ref().unwrap();
             let v = vec![vec![0i32; ROWS]; view.setup.slots.len()];
-            let (mut w, p0) = d.projection_fingerprint(view.setup, 6, view.public, &v);
+            let (wt, mut w, _, p0) = d.ties(view.setup, 6, view.public, &t, &v);
             if variant == 2 {
                 // Make the public constant fit the claim; the receivers' points then do not.
                 w[0] = p0;
             }
-            repost(moves, vals, 6, Body::Fingerprint { h, v, w });
+            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
         });
         let gone = run_dkg(
             &world.setup,
@@ -325,20 +326,54 @@ fn a_contribution_of_twice_the_honest_length_stays_in() {
     assert_honest_outcome(&world, &mut out, &corrupt);
 }
 
-/// A dealer that moves last in phase 2 sees the honest contributions and
-/// tries to post the one that makes the slot key a key it knows. Both ways of
-/// dressing the false contribution fail, and the dealer is identified.
+/// The t of a dealer, as its dealing has it, for a seat whose validator the
+/// adversary drives from the usual seed.
+fn true_t(world: &World, tag: &str, seat: Seat) -> Vec<PolyVec> {
+    let mut v = world.validator(tag, seat);
+    v.commit();
+    v.dealing.as_ref().unwrap().public_t(&world.setup)
+}
+
+/// Every public key is the signed sum of the qualified dealers' t: the t on
+/// the board in phase 6, or `known` for a dealer whose post there is not its
+/// true t.
+fn assert_keys_are_signed_sums(out: &Outcome, known: &[(Seat, Vec<PolyVec>)]) {
+    for b in 0..out.pool.setup.slots.len() {
+        let mut t = [[0u32; N]; K];
+        for &seat in &out.pool.qualified {
+            let tj = match known.iter().find(|(s, _)| *s == seat) {
+                Some((_, t)) => t[b],
+                None => match out.board.get(Phase::Fingerprint, seat) {
+                    Some(Body::Fingerprint { t, .. }) => t[b],
+                    _ => panic!("dealer {seat} posted no t"),
+                },
+            };
+            t = match out.pool.signs[b].negative(seat) {
+                true => std::array::from_fn(|k| poly_sub(&t[k], &tj[k])),
+                false => vec_add(&t, &tj),
+            };
+        }
+        assert_eq!(out.pool.t[b], t, "slot {b}: the key is not the signed sum");
+    }
+}
+
+/// A dealer that moves last in phase 6 sees every honest t and posts the one
+/// that would make the slot key a key it knows. Its t is fixed by the shares
+/// it committed to in phase 1: both ways of dressing the false one fail, t
+/// is rebuilt from the receivers' openings, and the dealer stays in the key
+/// with its true contribution.
 #[test]
 fn rushing_dealer_cannot_plant_a_trapdoor() {
     for variant in 0..2 {
         let world = World::new("trapdoor", 7, None, slots(1..2, &[0, 1]));
         let corrupt = [5, 6];
+        let truth = true_t(&world, "trapdoor", 6);
         let mut x = rng("trapdoor-target");
         let s_star = cbd_vec(&mut x, ETA);
         let e_star = cbd_vec(&mut x, ETA);
         let mut adv = Puppets::new(&world, "trapdoor", &corrupt);
         adv.after = Box::new(move |phase, view, vals, moves| {
-            if phase != Phase::Deal {
+            if phase != Phase::Fingerprint {
                 return;
             }
             let setup = view.setup;
@@ -346,23 +381,28 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
                 &mat_vec(&slot_matrix(&setup.slots[0]), &ntt_vec(&s_star)),
                 &ntt_vec(&e_star),
             );
-            // Everyone else's contribution to slot 0: the honest posts on the
-            // board and the other puppet's.
+            // Everyone else's t of slot 0: the honest posts on the board and
+            // the other puppet's. (The signs are not known yet; the dealer
+            // aims at the plain sum.)
             let mut others = [[0u32; N]; K];
-            let honest = view.board.phase(Phase::Deal).map(|p| p.body.clone());
+            let honest = view.board.phase(Phase::Fingerprint).map(|p| p.body.clone());
             for body in honest.chain(body_of(moves, 5)) {
-                if let Body::Deal(d) = body {
-                    others = vec_add(&others, &d.t[0]);
+                if let Body::Fingerprint { t, .. } = body {
+                    others = vec_add(&others, &t[0]);
                 }
             }
-            let d = puppet(vals, 6).dealing.as_ref().unwrap();
-            let mut t = d.public_t(setup);
+            let Some(Body::Fingerprint { mut t, h, v, .. }) = body_of(moves, 6) else {
+                unreachable!()
+            };
             t[0] = std::array::from_fn(|k| poly_sub(&target[k], &others[k]));
-            let (mut deal, w0) = d.deal_with(setup, 6, &view.public.seed1, t);
+            let d = puppet(vals, 6).dealing.as_ref().unwrap();
+            let (mut wt, w, k0, _) = d.ties(setup, 6, view.public, &t, &v);
             if variant == 1 {
-                deal.w[0] = w0;
+                // Make the public constant fit the claim; the receivers'
+                // points then do not.
+                wt[0] = k0;
             }
-            repost(moves, vals, 6, Body::Deal(deal));
+            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
         });
         let mut out = run_dkg(
             &world.setup,
@@ -371,42 +411,45 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
             beacons("trapdoor"),
         )
         .unwrap();
-        let pk = out.pool.public_key(0);
-        assert!(
-            !key_valid(&pk, &s_star),
-            "variant {variant}: the slot key is the dealer's trapdoor"
-        );
-        assert!(!out.pool.qualified.contains(&6));
-        assert!(out.faults.contains_key(&6));
+        match variant {
+            0 => assert_eq!(out.faults[&6], vec![Fault::KeyConstant]),
+            _ => assert!(matches!(out.faults[&6][0], Fault::BadFingerprint { .. })),
+        }
+        assert_eq!(out.rebuilt, vec![6]);
+        assert!(out.pool.qualified.contains(&6));
+        assert_keys_are_signed_sums(&out, &[(6, truth)]);
         assert_honest_outcome(&world, &mut out, &corrupt);
     }
 }
 
-/// If the fingerprint challenge could be known before t is fixed, a
+/// If the challenge of the tie of t could be known before t is posted, a
 /// dealer could shift t inside the challenge's kernel and publish a key no
-/// share matches. The dealer below does exactly that against the challenge of
-/// its honest post.
+/// share matches. The dealer below does exactly that against the challenge
+/// of its honest post.
 #[test]
 fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
     let world = World::new("kernel", 7, None, slots(1..2, &[0, 1]));
     let corrupt = [6];
+    let truth = true_t(&world, "kernel", 6);
     let mut adv = Puppets::new(&world, "kernel", &corrupt);
     adv.after = Box::new(|phase, view, vals, moves| {
-        if phase != Phase::Deal {
+        if phase != Phase::Fingerprint {
             return;
         }
-        let Some(Body::Deal(deal)) = body_of(moves, 6) else {
+        let Some(Body::Fingerprint { t, wt, h, v, w }) = body_of(moves, 6) else {
             unreachable!()
         };
-        let stale = deal_challenge(view.setup, &view.public.seed1, 6, &deal);
-        let w0 = |d: &Deal| deal_weights(view.setup, &stale, d).2;
-        let base = w0(&deal);
+        let stale = proj_challenge(view.setup, &view.public.seed2, 6, &t, &v);
+        let (_, ct) = t_weights(view.setup, &stale);
+        let k0 = |t: &[PolyVec]| t_functional(&ct, t);
+        let base = k0(&t);
+        assert_eq!(base, wt[0]);
         // The functional on nine coefficients of t, read off by linearity.
         let cols: Vec<Fp> = (0..FP + 1)
             .map(|i| {
-                let mut d = deal.clone();
-                d.t[0][0][i] = add(d.t[0][0][i], 1);
-                fp_sub(&w0(&d), &base)
+                let mut t = t.clone();
+                t[0][0][i] = add(t[0][0][i], 1);
+                fp_sub(&k0(&t), &base)
             })
             .collect();
         let a: Vec<Vec<u32>> = (0..FP)
@@ -415,16 +458,17 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         let b: Vec<u32> = (0..FP).map(|r| neg(cols[FP][r])).collect();
         let mut shift = solve(a, b);
         shift.push(1);
-        let mut forged = deal.clone();
+        let mut forged = t.clone();
         for (i, s) in shift.iter().enumerate() {
-            forged.t[0][0][i] = add(forged.t[0][0][i], *s);
+            forged[0][0][i] = add(forged[0][0][i], *s);
         }
         assert_eq!(
-            w0(&forged),
+            k0(&forged),
             base,
             "the shift is invisible to the stale challenge"
         );
-        repost(moves, vals, 6, Body::Deal(forged));
+        let t = forged;
+        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
     });
     let mut out = run_dkg(
         &world.setup,
@@ -433,11 +477,97 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         beacons("kernel"),
     )
     .unwrap();
-    assert_eq!(
-        out.faults[&6],
-        vec![Fault::BadDeal("fingerprint constant differs from t")]
-    );
+    assert_eq!(out.faults[&6], vec![Fault::KeyConstant]);
+    assert_keys_are_signed_sums(&out, &[(6, truth)]);
     assert_honest_outcome(&world, &mut out, &corrupt);
+}
+
+/// What a seat holds, phase by phase. A dealer has destroyed its dealing
+/// before its t is on the board, and cannot make its phase-6 post twice; a
+/// receiver erases at the verdict on phase 8 and holds its key shares and
+/// nothing else. The seat below runs the honest code under the adversary's
+/// harness, which records its holdings after each phase.
+#[test]
+fn a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict() {
+    let world = World::new("erase", 7, None, slots(1..2, &[0, 1]));
+    let corrupt = [6];
+    let mut seen = vec![];
+    let mut adv = Puppets::new(&world, "erase", &corrupt);
+    adv.erasing = true;
+    adv.after = Box::new(|phase, view, vals, moves| {
+        let me = puppet(vals, 6);
+        seen.push((phase, me.holdings()));
+        if phase == Phase::Fingerprint {
+            assert!(body_of(moves, 6).is_some(), "seat 6 posts its t");
+            assert!(me.fingerprint(view.public).is_none(), "a second post");
+        }
+        // No t is on the board while the dealer set can change.
+        if phase < Phase::Fingerprint {
+            let shows_t = |p: &Post| matches!(p.body, Body::Fingerprint { .. });
+            assert!(!moves.posts.iter().any(shows_t));
+        }
+    });
+    let out = run_dkg(
+        &world.setup,
+        world.honest_except("erase", &corrupt),
+        &mut adv,
+        beacons("erase"),
+    )
+    .unwrap();
+    let mut me = adv.vals.remove(0);
+    drop(adv);
+    let dealing = Holdings {
+        dealing: true,
+        salt_key: true,
+        ..Holdings::default()
+    };
+    let receiving = Holdings {
+        openings: 7,
+        ..dealing
+    };
+    let summing = Holdings {
+        rows: 2 * 7,
+        tree: true,
+        ..receiving
+    };
+    let posted = Holdings {
+        dealing: false,
+        ..summing
+    };
+    let want = [
+        (Phase::Commit, dealing),
+        (Phase::Deal, receiving),
+        (Phase::Complain, receiving),
+        (Phase::Answer, receiving),
+        (Phase::ShareCommit, summing),
+        (Phase::Fingerprint, posted),
+        (Phase::FpComplain, posted),
+        (Phase::Reveal, posted),
+    ];
+    assert_eq!(seen, want);
+    let erased = Holdings {
+        key_shares: 2,
+        ..Holdings::default()
+    };
+    assert_eq!((me.stage(), me.holdings()), (Stage::Erased, erased));
+    // An erased seat has no part left in the generation.
+    assert!(me.commit().is_none() && me.opening_for(0).is_none());
+    assert_eq!(me.holdings(), erased);
+    let mut book = me.finish();
+    let r = book
+        .release(&world.keys[6], 0, [1; 32], [2; 32])
+        .expect("a share of slot 0");
+    assert_eq!(verify_release(&out.pool, &r), Ok(()));
+    // A seat that never reached the verdict has no key share, and one whose
+    // generation was abandoned holds nothing.
+    let mut early = world.validator("erase", 6);
+    early.commit();
+    assert!(early.finish().shares.is_empty());
+    let mut gone = world.validator("erase", 6);
+    gone.commit();
+    gone.abandon();
+    assert_eq!((gone.stage(), gone.holdings()), (Stage::Abandoned, Holdings::default()));
+    assert!(gone.commit().is_none());
 }
 
 /// If the projection matrix could be known before the shares are committed,
@@ -621,10 +751,24 @@ fn a_release_under_another_sign_candidate_is_rejected() {
     let world = World::new("other-candidate", 7, None, slots(1..2, &[0]));
     let corrupt = [0];
     let mut seed = None;
+    // What the seat holds before it erases: its shares from each dealer and
+    // the path and salt of every candidate's leaf.
+    let mut held = None;
     let mut adv = Puppets::new(&world, "other-candidate", &corrupt);
-    adv.after = Box::new(|phase, view, _, _| {
+    adv.after = Box::new(|phase, view, vals, _| {
         if phase == Phase::ShareCommit {
             seed = Some(view.public.seed_signs);
+        }
+        if phase == Phase::Reveal {
+            let me = puppet(vals, 0);
+            let tree = me.tree.as_ref().unwrap();
+            let opens: Vec<_> = (0..CANDIDATES)
+                .map(|cand| {
+                    let path = tree.path(share_leaf_index(0, cand)).unwrap();
+                    (path, share_salt(&me.salt_key, 0, cand))
+                })
+                .collect();
+            held = Some((me.rows[0].clone(), opens));
         }
     });
     let out = run_dkg(
@@ -634,12 +778,12 @@ fn a_release_under_another_sign_candidate_is_rejected() {
         beacons("other-candidate"),
     )
     .unwrap();
-    let me = adv.vals.remove(0);
     drop(adv);
+    let (rows, opens) = held.unwrap();
     let release = |cand: usize| {
         let signs = Signs::derive(&world.setup, &seed.unwrap(), 0, cand);
         let mut share = vec![0u32; KN];
-        for (i, row) in &me.rows[0] {
+        for (i, row) in &rows {
             for (acc, x) in share.iter_mut().zip(&row[..KN]) {
                 *acc = if signs.negative(*i) {
                     sub(*acc, *x)
@@ -655,18 +799,22 @@ fn a_release_under_another_sign_candidate_is_rejected() {
             block: [1; 32],
             cert: [2; 32],
             share,
-            path: me
-                .tree
-                .as_ref()
-                .unwrap()
-                .path(share_leaf_index(0, cand))
-                .unwrap(),
+            path: opens[cand].0.clone(),
+            salt: opens[cand].1,
         };
         let sig = world.keys[0].sign(&rel.digest());
         SignedRelease { rel, sig }
     };
     let chosen = out.pool.cand[0] as usize;
     assert_eq!(verify_release(&out.pool, &release(chosen)), Ok(()));
+    // The leaf is salted: the right share under another salt does not open it.
+    let mut unsalted = release(chosen);
+    unsalted.rel.salt = [0; 32];
+    unsalted.sig = world.keys[0].sign(&unsalted.rel.digest());
+    assert_eq!(
+        verify_release(&out.pool, &unsalted),
+        Err(ReleaseError::Share)
+    );
     for other in [(chosen + 1) % CANDIDATES, (chosen + 77) % CANDIDATES] {
         assert_eq!(
             verify_release(&out.pool, &release(other)),
@@ -683,6 +831,7 @@ fn a_release_under_another_sign_candidate_is_rejected() {
 fn a_dealer_silent_after_the_signs_stays_in_the_key() {
     let world = World::new("withdraw", 7, None, slots(1..3, &[0]));
     let corrupt = [5, 6];
+    let truth = true_t(&world, "withdraw", 6);
     let mut adv = Puppets::new(&world, "withdraw", &corrupt);
     adv.after = Box::new(|phase, _, _, moves| {
         // Seat 6 has seen the seed of the signs (it is public when phase 4
@@ -701,22 +850,7 @@ fn a_dealer_silent_after_the_signs_stays_in_the_key() {
     assert_eq!(out.rebuilt, vec![6]);
     assert!(out.faults.is_empty());
     assert_eq!(out.pool.qualified, (0..7).collect::<Vec<Seat>>());
-    for b in 0..2 {
-        let mut t = [[0u32; N]; K];
-        for seat in 0..7 {
-            let Some(Body::Deal(deal)) = out.board.get(Phase::Deal, seat) else {
-                unreachable!()
-            };
-            t = match out.pool.signs[b].negative(seat) {
-                true => std::array::from_fn(|k| poly_sub(&t[k], &deal.t[b][k])),
-                false => vec_add(&t, &deal.t[b]),
-            };
-        }
-        assert_eq!(
-            out.pool.t[b], t,
-            "slot {b}: the key is not the signed sum of all seven"
-        );
-    }
+    assert_keys_are_signed_sums(&out, &[(6, truth)]);
     assert_honest_outcome(&world, &mut out, &corrupt);
 }
 
@@ -788,19 +922,23 @@ fn the_projection_challenge_binds_the_posted_projection() {
     let setup = &world.setup;
     let seed = keccak(&[b"seed"]);
     let v = vec![vec![0i32; ROWS]; 2];
-    let base = proj_challenge(setup, &seed, 3, &v);
+    let t = vec![[[0u32; N]; K]; 2];
+    let base = proj_challenge(setup, &seed, 3, &t, &v);
     for (b, r) in [(0, 0), (0, ROWS - 1), (1, 17)] {
         let mut other = v.clone();
         other[b][r] = 1;
-        assert_ne!(proj_challenge(setup, &seed, 3, &other), base);
+        assert_ne!(proj_challenge(setup, &seed, 3, &t, &other), base);
         assert_ne!(
             proj_functional(setup, &base, &other).1,
             proj_functional(setup, &base, &v).1,
             "the functional sees entry {r} of slot {b}"
         );
     }
-    assert_ne!(proj_challenge(setup, &seed, 4, &v), base);
-    assert_ne!(proj_challenge(setup, &keccak(&[b"other"]), 3, &v), base);
+    assert_ne!(proj_challenge(setup, &seed, 4, &t, &v), base);
+    assert_ne!(proj_challenge(setup, &keccak(&[b"other"]), 3, &t, &v), base);
+    let mut other = t.clone();
+    other[1][3][200] = 1;
+    assert_ne!(proj_challenge(setup, &seed, 3, &other, &v), base);
 }
 
 /// A dealer commits to one dealing and, after seeing the others' phase-2
@@ -926,7 +1064,8 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
             let mut wrong = s.clone();
             wrong[0] = add(wrong[0], 1);
             let shift = fp_sub(&fp_dot(&guess.rho2[0], &wrong), &fp_dot(&guess.rho2[0], &s));
-            leaves.push(share_leaf(setup, 0, cand, 0, &wrong, &fp_sub(&mu, &shift)));
+            let mu = fp_sub(&mu, &shift);
+            leaves.push(share_leaf(setup, 0, cand, 0, &wrong, &mu, &[7; 32]));
             wrongs.push(wrong);
         }
         let tree = share_tree(leaves);
@@ -951,6 +1090,7 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
         cert: [2; 32],
         share: wrongs.swap_remove(cand),
         path: tree.path(share_leaf_index(0, cand)).unwrap(),
+        salt: [7; 32],
     };
     let sig = keys[0].sign(&rel.digest());
     let forged = SignedRelease { rel, sig };

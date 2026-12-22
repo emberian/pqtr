@@ -315,6 +315,8 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(!reshaped(|o| o.paths[0].siblings.push([0; 32])));
     assert!(reshaped(|o| o.shares.truncate(3)));
     let fingerprint = |polys: usize, len: usize| Body::Fingerprint {
+        t: vec![[[0; N]; K]],
+        wt: vec![[0; FP]; 5],
         h: vec![vec![[0; FP]; len]; polys],
         v: vec![vec![0; ROWS]],
         w: vec![[0; FP]; 5],
@@ -322,7 +324,19 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(admitted(fingerprint(1, 5)));
     assert!(!admitted(fingerprint(2, 5)));
     assert!(!admitted(fingerprint(1, 6)));
+    let keyed = |slots: usize, len: usize| Body::Fingerprint {
+        t: vec![[[0; N]; K]; slots],
+        wt: vec![[0; FP]; len],
+        h: vec![vec![[0; FP]; 5]],
+        v: vec![vec![0; ROWS]],
+        w: vec![[0; FP]; 5],
+    };
+    assert!(admitted(keyed(1, 5)));
+    assert!(!admitted(keyed(2, 5)));
+    assert!(!admitted(keyed(1, 6)));
     let projection = |slots: usize, rows: usize, len: usize| Body::Fingerprint {
+        t: vec![[[0; N]; K]],
+        wt: vec![[0; FP]; 5],
         h: vec![vec![[0; FP]; 5]],
         v: vec![vec![0; rows]; slots],
         w: vec![[0; FP]; len],
@@ -333,9 +347,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(!admitted(projection(1, ROWS, 6)));
     let deal = Deal {
         slot_roots: vec![[0; 32]],
-        t: vec![[[0; N]; K]],
         g: vec![[0; FP]; 5],
-        w: vec![[0; FP]; 5],
     };
     let changed = |change: fn(&mut Deal)| {
         let mut d = deal.clone();
@@ -344,9 +356,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     };
     assert!(changed(|_| {}));
     assert!(!changed(|d| d.slot_roots.push([0; 32])));
-    assert!(!changed(|d| d.t.push([[0; N]; K])));
     assert!(!changed(|d| d.g.push([0; FP])));
-    assert!(!changed(|d| d.w.push([0; FP])));
 }
 
 /// Interpolation hands back a key only if it is the slot's: shares that did

@@ -119,6 +119,8 @@ pub struct Setup {
     pub slots: Vec<Slot>,
     pub roster: Vec<VerifyKey>,
     pub domain: Domain,
+    /// Per slot, the public matrix in the transform domain.
+    pub matrices: Vec<crate::ring::Matrix>,
     pub id: Hash,
 }
 
@@ -245,6 +247,7 @@ impl Setup {
             d: 2 * f,
             privacy: have,
             dealers,
+            matrices: slots.iter().map(crate::dkg::slot_matrix).collect(),
             slots,
             roster,
             domain: Domain::new(n),

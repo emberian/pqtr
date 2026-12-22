@@ -200,15 +200,11 @@ fn dealing(c: &mut C) {
         let theirs = Dealing::generate(setup, dealer, rng);
         let o = theirs.opening(setup, dealer, 1);
         assert!(
-            opening_committed(setup, &dp.deal, &o)
-                && dp.degree_ok(setup, &o)
-                && dp.value_ok(setup, &o)
+            opening_committed(setup, &dp.deal, &o) && dp.degree_ok(setup, &o)
         );
         g.bench_function(format!("check-opening/n{n}/slots2"), |b| {
             b.iter(|| {
-                opening_committed(setup, &dp.deal, black_box(&o))
-                    && dp.degree_ok(setup, &o)
-                    && dp.value_ok(setup, &o)
+                opening_committed(setup, &dp.deal, black_box(&o)) && dp.degree_ok(setup, &o)
             })
         });
         // Everyone: the public checks of all n deal posts on the board.

@@ -331,6 +331,10 @@ fn honest_generation_release_and_decryption() {
 /// anything the puppets are about to send.
 pub(crate) struct Puppets<'a> {
     pub vals: Vec<Validator>,
+    /// The puppets destroy their dealing before their phase-6 post, as an
+    /// honest dealer does. Off by default, so that a hook can still make
+    /// another post from the dealing.
+    pub erasing: bool,
     taken: usize,
     pub before: Box<dyn FnMut(Phase, &View, &mut Vec<Validator>) + 'a>,
     pub after: Box<dyn FnMut(Phase, &View, &mut Vec<Validator>, &mut Moves) + 'a>,
@@ -340,6 +344,7 @@ impl<'a> Puppets<'a> {
     pub fn new(world: &World, tag: &str, corrupt: &[Seat]) -> Self {
         Self {
             vals: world.validators(tag, corrupt.iter().copied()),
+            erasing: false,
             taken: 0,
             before: Box::new(|_, _, _| {}),
             after: Box::new(|_, _, _, _| {}),
@@ -368,6 +373,10 @@ pub(crate) fn body_of(moves: &Moves, seat: Seat) -> Option<Body> {
 }
 
 impl Adversary for Puppets<'_> {
+    fn verdict(&mut self, public: &Public) {
+        self.vals.iter_mut().for_each(|v| v.settle(public));
+    }
+
     fn act(&mut self, phase: Phase, view: &View) -> Moves {
         for o in &view.inbox[self.taken..] {
             if let Some(v) = self.vals.iter_mut().find(|v| v.seat == o.to) {
@@ -407,7 +416,10 @@ impl Adversary for Puppets<'_> {
                 .collect(),
             Phase::Fingerprint => vals
                 .iter_mut()
-                .map(|v| v.fingerprint(view.public))
+                .map(|v| match self.erasing {
+                    true => v.fingerprint(view.public),
+                    false => v.fingerprint_keeping(view.public),
+                })
                 .collect(),
             Phase::FpComplain => vals
                 .iter_mut()

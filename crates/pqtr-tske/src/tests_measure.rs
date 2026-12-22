@@ -142,6 +142,40 @@ fn measure_n100_committee() {
     measure(100, Some(34), 2);
 }
 
+/// A point in time on two clocks: this thread's time on a processor, which
+/// other load on the machine does not stretch, and the wall clock.
+#[derive(Clone, Copy)]
+struct Stamp {
+    cpu: Option<u64>,
+    wall: Instant,
+}
+
+impl Stamp {
+    /// Nanoseconds this thread has run, where the system reports them.
+    fn thread_ns() -> Option<u64> {
+        let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+        stat.split_whitespace().next()?.parse().ok()
+    }
+
+    fn now() -> Self {
+        Self {
+            cpu: Self::thread_ns(),
+            wall: Instant::now(),
+        }
+    }
+
+    /// Seconds of processor time (of wall time where there is no such
+    /// clock) and of wall time since the stamp.
+    fn elapsed(&self) -> (f64, f64) {
+        let wall = self.wall.elapsed().as_secs_f64();
+        let cpu = match (self.cpu, Self::thread_ns()) {
+            (Some(a), Some(b)) => (b - a) as f64 / 1e9,
+            _ => wall,
+        };
+        (cpu, wall)
+    }
+}
+
 /// One seat's part of an honest generation at a roster too large to hold
 /// whole in one process: seat 0 runs every phase as dealer and receiver
 /// against a board that carries every dealer's real posts, and the other
@@ -150,7 +184,7 @@ fn measure_n100_committee() {
 /// one validator's.
 fn measure_seat(n: usize) {
     let tag = format!("seat-{n}");
-    let start = Instant::now();
+    let start = Stamp::now();
     let world = World::new(&tag, n, None, slots(1..2, &[0]));
     let setup = world.setup.clone();
     println!(
@@ -161,9 +195,10 @@ fn measure_seat(n: usize) {
         "projection budget {:.1}% of what a sign candidate accepts",
         100.0 * ACCEPT_MARGIN * projection_budget(n, setup.f) / AGG2 as f64
     );
-    println!("roster and setup: {:.1} s", start.elapsed().as_secs_f64());
-    let clock = |label: &str, start: Instant| {
-        println!("  {label:<58}{:>9.3} s", start.elapsed().as_secs_f64())
+    println!("roster and setup: {:.1} s", start.elapsed().1);
+    let clock = |label: &str, start: Stamp| {
+        let (cpu, wall) = start.elapsed();
+        println!("  {label:<58}{cpu:>9.3} s cpu {wall:>9.3} s wall")
     };
     let size = |p: &Post| p.wire_len() - crate::sig::SIG_LEN;
     let known = beacons(&tag);
@@ -176,7 +211,7 @@ fn measure_seat(n: usize) {
     };
 
     println!("seat 0, one validator's work per key:");
-    let start = Instant::now();
+    let start = Stamp::now();
     let mut me = world.validator(&tag, 0);
     let commit = me.commit().unwrap();
     clock("phase 1: sample, share to n seats, commit", start);
@@ -185,7 +220,7 @@ fn measure_seat(n: usize) {
     board.beacon1 = known.0;
     let mut public = Public::after_commit(&setup, &board);
 
-    let start = Instant::now();
+    let start = Stamp::now();
     let deal = me.deal(&public).unwrap();
     let mut private = 0u64;
     for to in 0..n as Seat {
@@ -210,25 +245,25 @@ fn measure_seat(n: usize) {
     for o in openings {
         me.receive(o.dealer, o);
     }
-    let start = Instant::now();
+    let start = Stamp::now();
     public.after_deal(&setup, &board);
     clock(
         "verdict on phase 2 (n dealers' fingerprint functionals)",
         start,
     );
-    let start = Instant::now();
+    let start = Stamp::now();
     assert!(me.complain(&public).is_none());
     clock(
         "phase 3: check n openings against commitments and posts",
         start,
     );
     board.beacon_signs = known.1;
-    let start = Instant::now();
+    let start = Stamp::now();
     public.after_answer(&setup, &board);
     clock("verdict on phase 4 (projection matrix)", start);
     assert_eq!(public.qualified.len(), n);
 
-    let start = Instant::now();
+    let start = Stamp::now();
     let share_commit = me.share_commit(&public).unwrap();
     clock("phase 5: signed sums under 128 candidates, commit", start);
     let share_commit_bytes = size(&share_commit);
@@ -236,7 +271,7 @@ fn measure_seat(n: usize) {
     board.beacon2 = known.2;
     public.after_share_commit(&setup, &board);
 
-    let start = Instant::now();
+    let start = Stamp::now();
     let fingerprint = me.fingerprint(&public).unwrap();
     clock(
         "phase 6: release fingerprint, projection, its fingerprint",
@@ -249,20 +284,23 @@ fn measure_seat(n: usize) {
         v.fingerprint(&public).unwrap()
     });
     post_all(&mut board, Some(fingerprint), fingerprints);
-    let start = Instant::now();
+    let start = Stamp::now();
     public.after_fingerprint(&setup, &board);
     clock("verdict on phase 6", start);
-    let start = Instant::now();
+    let start = Stamp::now();
     assert!(me.fp_complain(&public).is_none());
     clock(
         "phase 7: check n dealers' fingerprints and projections",
         start,
     );
     public.after_fp_complain(&setup, &board);
-    let start = Instant::now();
+    let start = Stamp::now();
     public.after_reveal(&setup, &board).unwrap();
-    clock("verdict on phase 8 (choice of signs, public key)", start);
+    clock("verdict on phase 8 (choice of signs)", start);
     assert!(public.faults.is_empty() && public.rebuild.is_empty());
+    let start = Stamp::now();
+    me.settle(&public);
+    clock("at the verdict: key shares, erase", start);
 
     let own: Vec<u64> = public
         .v
@@ -286,13 +324,13 @@ fn measure_seat(n: usize) {
     );
 
     let pool = Arc::new(PoolPublic::new(setup.clone(), public));
-    let mut book = me.finish(&pool);
+    let mut book = me.finish();
     let release = book
         .release(&world.keys[0], 0, keccak(&[b"block"]), keccak(&[b"cert"]))
         .unwrap();
-    let start = Instant::now();
+    let start = Stamp::now();
     assert!(verify_release(&pool, &release).is_ok());
-    let verify = start.elapsed();
+    let verify = start.wall.elapsed();
     let (body, sig) = release.wire_len();
     let ct = encrypt_with(&pool.public_key(0), b"", b"", &[3; 32]);
 
@@ -312,7 +350,7 @@ fn measure_seat(n: usize) {
     );
     println!("  posts, phase 1     {:>12} B", 33);
     println!(
-        "  posts, phase 2     {:>12} B (t, and two polynomials per pool)",
+        "  posts, phase 2     {:>12} B (one polynomial per pool)",
         deal_bytes
     );
     println!(
@@ -320,7 +358,7 @@ fn measure_seat(n: usize) {
         share_commit_bytes
     );
     println!(
-        "  posts, phase 6     {:>12} B (release fingerprint, projection; one polynomial per pool)",
+        "  posts, phase 6     {:>12} B (t, release fingerprint, projection; two polynomials per pool)",
         fingerprint_bytes
     );
     let posts = 33 + deal_bytes + share_commit_bytes + fingerprint_bytes;

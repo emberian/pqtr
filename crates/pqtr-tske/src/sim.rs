@@ -33,6 +33,9 @@ pub struct Moves {
 
 pub trait Adversary {
     fn act(&mut self, phase: Phase, view: &View) -> Moves;
+
+    /// The verdict on phase 8 named the signs of every slot.
+    fn verdict(&mut self, _public: &Public) {}
 }
 
 /// Corrupt seats that send nothing.
@@ -228,17 +231,20 @@ pub fn run_dkg(
 
     phase!(Phase::Reveal, par_map(&mut honest, |v| v.reveal(&public)));
     if let Err(stall) = public.after_reveal(setup, &board) {
+        honest.iter_mut().for_each(Validator::abandon);
         return Err(Abandoned {
             stall,
             faults: public.faults,
         });
     }
 
+    par_map(&mut honest, |v| v.settle(&public));
+    adv.verdict(&public);
     let faults = public.faults.clone();
     let absent = public.absent.iter().copied().collect();
     let rebuilt = public.rebuild.iter().copied().collect();
     let pool = Arc::new(PoolPublic::new(setup.clone(), public));
-    let books = honest.into_iter().map(|v| v.finish(&pool)).collect();
+    let books = honest.into_iter().map(Validator::finish).collect();
     Ok(Outcome {
         board,
         pool,

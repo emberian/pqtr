@@ -5,10 +5,11 @@
 //!
 //! 1. Commit. Each dealer posts one hash over its per-slot Merkle roots. A
 //!    leaf is one receiver's shares of one slot.
-//! 2. Deal. Each dealer posts its public key contribution t and two
-//!    fingerprint polynomials, and sends each receiver its shares with
-//!    Merkle paths. The fingerprint challenge comes from every dealer's
-//!    commitment, a beacon, and the posted t.
+//! 2. Deal. Each dealer posts a masked degree-test polynomial and sends
+//!    each receiver its shares with Merkle paths. The challenge comes from
+//!    every dealer's commitment and a beacon. Nothing a dealer posts before
+//!    phase 6 depends on its contribution: its public key part t is not on
+//!    the board while the dealer set can still change.
 //! 3. Complain. A receiver posts the dealers whose shares are missing, and the
 //!    openings that are committed but wrong.
 //! 4. Answer. A dealer opens, on the board, the shares reported missing.
@@ -23,13 +24,17 @@
 //!    or on the signs.
 //! 5. ShareCommit. Each validator commits to its signed sum of shares of
 //!    every slot, under every candidate.
-//! 6. Fingerprint. Each qualified dealer posts, per slot, the polynomial
-//!    <rho, S(Y)> + M(Y) under a challenge rho drawn after phase 5; and its
-//!    projection v = R (s, e) + y with a fingerprint polynomial that ties v
-//!    to its shares.
-//! 7. FpComplain. A receiver posts an opening that contradicts either.
+//! 6. Fingerprint. Each qualified dealer posts its public key part t = A s
+//!    + e and its projection v = R (s, e) + y, each with a fingerprint
+//!    polynomial that ties it to the shares, and per slot the polynomial
+//!    <rho, S(Y)> + M(Y) under a challenge rho drawn after phase 5. A
+//!    dealer computes the whole post, destroys its dealing, and only then
+//!    sends the post: when its t is first visible it holds nothing that
+//!    could explain it (`validator`).
+//! 7. FpComplain. A receiver posts an opening that contradicts any of the
+//!    three polynomials.
 //! 8. Reveal. For a dealer whose phase-6 post is missing or refuted, every
-//!    validator opens its shares from that dealer, and the dealer's
+//!    validator opens its shares from that dealer, and the dealer's t,
 //!    fingerprint and projection are rebuilt from them. The dealer stays in.
 //!
 //! The key of a slot is the sum of the qualified dealers' contributions under
@@ -84,12 +89,8 @@ pub struct Opening {
 #[derive(Clone, Debug)]
 pub struct Deal {
     pub slot_roots: Vec<Hash>,
-    /// Per slot, A s + e in the transform domain.
-    pub t: Vec<PolyVec>,
     /// Degree test: a random functional of every shared coordinate, masked.
     pub g: Vec<Fp>,
-    /// Ties t to the shares: its constant term is public.
-    pub w: Vec<Fp>,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +110,10 @@ pub enum Body {
         root: Hash,
     },
     Fingerprint {
+        /// Per slot, A s + e in the transform domain.
+        t: Vec<PolyVec>,
+        /// Ties t to the shares: <ct, A S(Y) + E(Y)>, with constant <ct, t>.
+        wt: Vec<Fp>,
         /// Per slot, the release fingerprint <rho, S(Y)> + M(Y).
         h: Vec<Vec<Fp>>,
         /// Per slot, the centered projection R (s, e) + y.
@@ -184,16 +189,13 @@ impl Body {
             |os: &[Opening], most: usize| os.len() <= most && os.iter().all(|o| o.bounded(setup));
         match self {
             Body::Commit { .. } | Body::ShareCommit { .. } => true,
-            Body::Deal(d) => {
-                d.slot_roots.len() <= slots
-                    && d.t.len() <= slots
-                    && d.g.len() <= width
-                    && d.w.len() <= width
-            }
+            Body::Deal(d) => d.slot_roots.len() <= slots && d.g.len() <= width,
             Body::Complain { missing, bad } => missing.len() <= dealers && openings(bad, dealers),
             Body::Answer { openings: os } => openings(os, setup.n),
-            Body::Fingerprint { h, v, w } => {
-                h.len() <= slots
+            Body::Fingerprint { t, wt, h, v, w } => {
+                t.len() <= slots
+                    && wt.len() <= width
+                    && h.len() <= slots
                     && h.iter().all(|p| p.len() <= width)
                     && v.len() <= slots
                     && v.iter().all(|v| v.len() <= ROWS)
@@ -235,14 +237,8 @@ impl Body {
             Body::Deal(d) => {
                 len(d.slot_roots.len(), out);
                 d.slot_roots.iter().for_each(|r| out.extend(r));
-                len(d.t.len(), out);
-                for t in &d.t {
-                    pack_bits(flat(t), 32, out);
-                }
-                for p in [&d.g, &d.w] {
-                    len(p.len(), out);
-                    pack_bits(p.iter().flat_map(|f| f.iter().copied()), 32, out);
-                }
+                len(d.g.len(), out);
+                pack_bits(d.g.iter().flat_map(|f| f.iter().copied()), 32, out);
             }
             Body::Complain { missing, bad } => {
                 len(missing.len(), out);
@@ -251,9 +247,13 @@ impl Body {
             }
             Body::Answer { openings: os } | Body::Reveal { openings: os } => openings(os, out),
             Body::FpComplain { bad } => openings(bad, out),
-            Body::Fingerprint { h, v, w } => {
+            Body::Fingerprint { t, wt, h, v, w } => {
+                len(t.len(), out);
+                for t in t {
+                    pack_bits(flat(t), 32, out);
+                }
                 len(h.len(), out);
-                for p in h.iter().chain([w]) {
+                for p in h.iter().chain([wt, w]) {
                     len(p.len(), out);
                     pack_bits(p.iter().flat_map(|f| f.iter().copied()), 32, out);
                 }
@@ -274,16 +274,15 @@ impl Body {
         1 + match self {
             Body::Commit { .. } | Body::ShareCommit { .. } => 32,
             Body::Deal(d) => {
-                32 * d.slot_roots.len()
-                    + d.t.len() * packed_len(KN, Q_BITS)
-                    + fp_len(d.g.len())
-                    + fp_len(d.w.len())
+                32 * d.slot_roots.len() + fp_len(d.g.len())
             }
             Body::Complain { missing, bad } => 4 + 2 * missing.len() + os(bad),
             Body::Answer { openings } | Body::Reveal { openings } => os(openings),
             Body::FpComplain { bad } => os(bad),
-            Body::Fingerprint { h, v, w } => {
-                h.iter().map(|p| fp_len(p.len())).sum::<usize>()
+            Body::Fingerprint { t, wt, h, v, w } => {
+                t.len() * packed_len(KN, Q_BITS)
+                    + fp_len(wt.len())
+                    + h.iter().map(|p| fp_len(p.len())).sum::<usize>()
                     + v.iter().map(|v| packed_len(v.len(), 12)).sum::<usize>()
                     + fp_len(w.len())
             }
@@ -410,9 +409,42 @@ pub fn commit_root(setup: &Setup, dealer: Seat, slot_roots: &[Hash]) -> Hash {
     ])
 }
 
+/// The share of t that one slot's shares make: A s + e in the transform
+/// domain. Shares of s and e are shares of A s + e on the same polynomial
+/// degree, because the map is linear.
+pub fn t_share(a_hat: &Matrix, shares: &[u32]) -> Vec<u32> {
+    let part = |off: usize| -> PolyVec {
+        let mut v = crate::ring::vec_from_flat(&shares[off..off + KN]);
+        v.iter_mut().for_each(crate::ring::ntt);
+        v
+    };
+    let t = vec_add(&crate::ring::mat_vec(a_hat, &part(OFF_S)), &part(OFF_E));
+    flat(&t).collect()
+}
+
+/// The salt of one leaf of a validator's share commitment, from a key only
+/// that validator holds.
+pub fn share_salt(key: &[u8; 32], slot: usize, cand: usize) -> [u8; 32] {
+    keccak(&[
+        b"pqtr/tske/v1/share-salt",
+        key,
+        &(slot as u32).to_le_bytes(),
+        &(cand as u32).to_le_bytes(),
+    ])
+}
+
 /// A validator's commitment to its share of `slot` under sign candidate
-/// `cand`.
-pub fn share_leaf(setup: &Setup, slot: usize, cand: usize, seat: Seat, s: &[u32], mu: &Fp) -> Hash {
+/// `cand`. The mask share mu is a public function of s once the fingerprint
+/// of the summed sharing is on the board, so the salt is what hides s.
+pub fn share_leaf(
+    setup: &Setup,
+    slot: usize,
+    cand: usize,
+    seat: Seat,
+    s: &[u32],
+    mu: &Fp,
+    salt: &[u8; 32],
+) -> Hash {
     let mut packed = Vec::with_capacity(packed_len(KN + FP, Q_BITS));
     pack_fq(s, &mut packed);
     pack_fq(mu, &mut packed);
@@ -423,6 +455,7 @@ pub fn share_leaf(setup: &Setup, slot: usize, cand: usize, seat: Seat, s: &[u32]
         &(cand as u32).to_le_bytes(),
         &seat.to_le_bytes(),
         &packed,
+        salt,
     ])
 }
 
@@ -582,25 +615,19 @@ pub fn choose_signs(
 }
 
 /// What the board implies about one dealer whose phase-2 post passed the
-/// public checks: the weights of its two fingerprint functionals.
+/// public checks: the weights of its degree-test functional.
 pub struct DealerPublic {
     pub deal: Deal,
     /// FP rows of `coords` weights: the degree-test functional.
     pub wg: Vec<u32>,
-    /// FP rows of `coords` weights: the functional whose value at the secret
-    /// is determined by t.
-    pub ww: Vec<u32>,
 }
 
-/// The fingerprint challenge of one dealer. It depends on every dealer's
-/// commitment and the beacon (through `seed1`) and on the dealer's own posted
-/// t: none of the checked values can be chosen after it.
+/// The degree-test challenge of one dealer. It depends on every dealer's
+/// commitment and the beacon (through `seed1`) and on the dealer's own
+/// roots: no share can be chosen after it.
 pub fn deal_challenge(setup: &Setup, seed1: &Hash, dealer: Seat, deal: &Deal) -> Hash {
     let mut enc = vec![];
     deal.slot_roots.iter().for_each(|r| enc.extend(r));
-    for t in &deal.t {
-        pack_bits(flat(t), 32, &mut enc);
-    }
     keccak(&[
         b"pqtr/tske/v1/deal-challenge",
         &setup.id,
@@ -610,8 +637,9 @@ pub fn deal_challenge(setup: &Setup, seed1: &Hash, dealer: Seat, deal: &Deal) ->
     ])
 }
 
-/// Weights of the two functionals and the public constant term of `w`.
-pub fn deal_weights(setup: &Setup, challenge: &Hash, deal: &Deal) -> (Vec<u32>, Vec<u32>, Fp) {
+/// Weights of the degree-test functional: random on every coordinate, and
+/// the identity on the mask z.
+pub fn deal_weights(setup: &Setup, challenge: &Hash) -> Vec<u32> {
     let slots = setup.slots.len();
     let coords = setup.coords();
     let mut wg = Xof::new(&[b"pqtr/tske/v1/cx", challenge]).fq_vec(FP * coords);
@@ -622,11 +650,19 @@ pub fn deal_weights(setup: &Setup, challenge: &Hash, deal: &Deal) -> (Vec<u32>, 
             }
         }
     }
+    wg
+}
+
+/// The functional that ties a dealer's t to its shares: `ct`, FP rows of
+/// slots * KN weights on t, and the same functional on the shared
+/// coordinates, <ct, A s + e> as weights on (s, e) (FP rows of `coords`).
+pub fn t_weights(setup: &Setup, challenge: &Hash) -> (Vec<u32>, Vec<u32>) {
+    let slots = setup.slots.len();
+    let coords = setup.coords();
     let ct = Xof::new(&[b"pqtr/tske/v1/ct", challenge]).fq_vec(FP * slots * KN);
     let mut ww = vec![0u32; FP * coords];
-    let mut w0 = [0u32; FP];
     for b in 0..slots {
-        let a_hat = slot_matrix(&setup.slots[b]);
+        let a_hat = &setup.matrices[b];
         let base = b * SLOT_COORDS;
         for a in 0..FP {
             let c = &ct[(a * slots + b) * KN..(a * slots + b + 1) * KN];
@@ -645,20 +681,31 @@ pub fn deal_weights(setup: &Setup, challenge: &Hash, deal: &Deal) -> (Vec<u32>, 
                 ntt_transpose(&mut e);
                 ww[a * coords + base + OFF_E + col * N..][..N].copy_from_slice(&e);
             }
-            let mut acc = 0u64;
-            for (x, y) in c.iter().zip(flat(&deal.t[b])) {
-                acc += *x as u64 * y as u64 % crate::params::Q as u64;
-            }
-            w0[a] = add(w0[a], (acc % crate::params::Q as u64) as u32);
         }
     }
-    (wg, ww, w0)
+    (ww, ct)
 }
 
-/// The challenge of one dealer's projection fingerprint. It depends on every
-/// post through phase 5 (through `seed2`) and on the dealer's own posted v.
-pub fn proj_challenge(setup: &Setup, seed2: &Hash, dealer: Seat, v: &[Vec<i32>]) -> Hash {
+/// The value the functional `ct` takes on t.
+pub fn t_functional(ct: &[u32], t: &[PolyVec]) -> Fp {
+    let flat_t: Vec<u32> = t.iter().flat_map(flat).collect();
+    fp_dot(ct, &flat_t)
+}
+
+/// The challenge of one dealer's two ties, of t and of v to its shares. It
+/// depends on every post through phase 5 (through `seed2`) and on the
+/// dealer's own posted t and v.
+pub fn proj_challenge(
+    setup: &Setup,
+    seed2: &Hash,
+    dealer: Seat,
+    t: &[PolyVec],
+    v: &[Vec<i32>],
+) -> Hash {
     let mut enc = vec![];
+    for t in t {
+        pack_bits(flat(t), 32, &mut enc);
+    }
     for v in v {
         v.iter().for_each(|x| enc.extend(x.to_le_bytes()));
     }
@@ -696,11 +743,8 @@ impl Deal {
     fn well_formed(&self, setup: &Setup) -> bool {
         let slots = setup.slots.len();
         self.slot_roots.len() == slots
-            && self.t.len() == slots
-            && self.t.iter().all(|t| t.iter().all(|p| all_reduced(p)))
             && self.g.len() == setup.d + 1
-            && self.w.len() == setup.d + 1
-            && self.g.iter().chain(&self.w).all(|f| all_reduced(f))
+            && self.g.iter().all(|f| all_reduced(f))
     }
 }
 
@@ -740,19 +784,25 @@ impl DealerPublic {
         fp_dot(&self.wg, &o.shares) == fp_poly_eval(&self.deal.g, point(setup, o.to))
     }
 
-    /// The receiver's shares are shares of the secret behind t.
-    pub fn value_ok(&self, setup: &Setup, o: &Opening) -> bool {
-        fp_dot(&self.ww, &o.shares) == fp_poly_eval(&self.deal.w, point(setup, o.to))
-    }
 }
 
-/// One release-fingerprint polynomial of degree at most 2f and one projection
-/// of ROWS entries of 12 bits per slot, and one projection-fingerprint
-/// polynomial, all with reduced coefficients.
-pub fn fingerprint_well_formed(setup: &Setup, h: &[Vec<Fp>], v: &[Vec<i32>], w: &[Fp]) -> bool {
+/// One t, one release-fingerprint polynomial of degree at most 2f and one
+/// projection of ROWS entries of 12 bits per slot, and the two tie
+/// polynomials, all with reduced coefficients.
+pub fn fingerprint_well_formed(
+    setup: &Setup,
+    t: &[PolyVec],
+    wt: &[Fp],
+    h: &[Vec<Fp>],
+    v: &[Vec<i32>],
+    w: &[Fp],
+) -> bool {
     let slots = setup.slots.len();
     let poly = |p: &[Fp]| p.len() == setup.d + 1 && p.iter().all(|f| all_reduced(f));
-    h.len() == slots
+    t.len() == slots
+        && t.iter().all(|t| t.iter().all(|p| all_reduced(p)))
+        && poly(wt)
+        && h.len() == slots
         && h.iter().all(|p| poly(p))
         && v.len() == slots
         && v.iter()
@@ -762,16 +812,20 @@ pub fn fingerprint_well_formed(setup: &Setup, h: &[Vec<Fp>], v: &[Vec<i32>], w: 
 
 /// A qualified dealer's phase-6 post that passed the public checks.
 pub struct FpPublic {
+    pub t: Vec<PolyVec>,
+    pub wt: Vec<Fp>,
     pub h: Vec<Vec<Fp>>,
     pub v: Vec<Vec<i32>>,
     pub w: Vec<Fp>,
+    /// The functional of the tie of t, as weights on the shares.
+    pub ww: Vec<u32>,
     /// The functional of the projection fingerprint.
     pub cv: Vec<u32>,
 }
 
 impl FpPublic {
-    /// The receiver's shares lie on the release fingerprint of every slot
-    /// and on the projection fingerprint.
+    /// The receiver's shares lie on the release fingerprint of every slot,
+    /// on the tie of t and on the projection fingerprint.
     pub fn agrees(
         &self,
         setup: &Setup,
@@ -782,6 +836,7 @@ impl FpPublic {
         let x = point(setup, o.to);
         (0..setup.slots.len())
             .all(|b| fp_poly_eval(&self.h[b], x) == opening_fingerprint(&rho2[b], o, b))
+            && fp_poly_eval(&self.wt, x) == fp_dot(&self.ww, &o.shares)
             && fp_poly_eval(&self.w, x) == fp_dot(&self.cv, &opening_projection(projs, o))
     }
 }
@@ -800,8 +855,7 @@ pub fn opening_fingerprint(rho: &[u32], o: &Opening, slot: usize) -> Fp {
 /// evidence, and anyone recomputes the verdict from them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// Phase-2 post does not match the commitment, is malformed, or has a
-    /// fingerprint with the wrong constant.
+    /// Phase-2 post does not match the commitment or is malformed.
     BadDeal(&'static str),
     /// Committed shares for `to` contradict the dealer's own fingerprints.
     BadShare {
@@ -815,8 +869,8 @@ pub enum Fault {
     BadAnswer {
         to: Seat,
     },
-    /// Release or projection fingerprint contradicted by a committed,
-    /// on-polynomial share.
+    /// Release fingerprint, tie of t or projection fingerprint contradicted
+    /// by a committed, on-polynomial share.
     BadFingerprint {
         to: Seat,
     },
@@ -824,6 +878,8 @@ pub enum Fault {
         dealer: Seat,
     },
     MalformedFingerprint,
+    /// The constant of the tie of t is not the one the posted t requires.
+    KeyConstant,
     /// The projection fingerprint's constant is not the one the posted
     /// projection requires.
     ProjectionConstant,
@@ -883,6 +939,8 @@ pub struct Public {
     /// Per slot, the sign candidate in force and its signs.
     pub cand: Vec<u32>,
     pub signs: Vec<Signs>,
+    /// Per qualified dealer, its t: posted and unrefuted, or rebuilt.
+    pub ts: BTreeMap<Seat, Vec<PolyVec>>,
     /// Per slot, the signed sum of the qualified dealers' t.
     pub t: Vec<PolyVec>,
     /// Per slot, the fingerprint polynomial of the signed sum of the sharings.
@@ -926,17 +984,12 @@ impl Public {
                 continue;
             }
             let challenge = deal_challenge(setup, &self.seed1, i, deal);
-            let (wg, ww, w0) = deal_weights(setup, &challenge, deal);
-            if deal.w[0] != w0 {
-                self.fault(i, Fault::BadDeal("fingerprint constant differs from t"));
-                continue;
-            }
+            let wg = deal_weights(setup, &challenge);
             self.dealers.insert(
                 i,
                 DealerPublic {
                     deal: deal.clone(),
                     wg,
-                    ww,
                 },
             );
         }
@@ -953,7 +1006,6 @@ impl Public {
             && o.to == to
             && opening_committed(setup, &dp.deal, o)
             && dp.degree_ok(setup, o)
-            && dp.value_ok(setup, o)
     }
 
     pub fn after_answer(&mut self, setup: &Setup, board: &Board) {
@@ -974,7 +1026,7 @@ impl Public {
                 let committed = opening_shape_ok(setup, o)
                     && o.to == j
                     && opening_committed(setup, &dp.deal, o);
-                if committed && !(dp.degree_ok(setup, o) && dp.value_ok(setup, o)) {
+                if committed && !dp.degree_ok(setup, o) {
                     self.fault(o.dealer, Fault::BadShare { to: j });
                     out.insert(o.dealer);
                 } else {
@@ -1048,16 +1100,23 @@ impl Public {
     /// checks, and which are rebuilt from openings.
     pub fn after_fingerprint(&mut self, setup: &Setup, board: &Board) {
         for i in self.qualified.clone() {
-            let Some(Body::Fingerprint { h, v, w }) = board.get(Phase::Fingerprint, i) else {
+            let Some(Body::Fingerprint { t, wt, h, v, w }) = board.get(Phase::Fingerprint, i)
+            else {
                 self.rebuild.insert(i);
                 continue;
             };
-            if !fingerprint_well_formed(setup, h, v, w) {
+            if !fingerprint_well_formed(setup, t, wt, h, v, w) {
                 self.fault(i, Fault::MalformedFingerprint);
                 self.rebuild.insert(i);
                 continue;
             }
-            let challenge = proj_challenge(setup, &self.seed2, i, v);
+            let challenge = proj_challenge(setup, &self.seed2, i, t, v);
+            let (ww, ct) = t_weights(setup, &challenge);
+            if wt[0] != t_functional(&ct, t) {
+                self.fault(i, Fault::KeyConstant);
+                self.rebuild.insert(i);
+                continue;
+            }
             let (cv, p0) = proj_functional(setup, &challenge, v);
             if w[0] != p0 {
                 self.fault(i, Fault::ProjectionConstant);
@@ -1067,9 +1126,12 @@ impl Public {
             self.fps.insert(
                 i,
                 FpPublic {
+                    t: t.clone(),
+                    wt: wt.clone(),
                     h: h.clone(),
                     v: v.clone(),
                     w: w.clone(),
+                    ww,
                     cv,
                 },
             );
@@ -1142,6 +1204,7 @@ impl Public {
             if let Some(fp) = self.fps.get(&i) {
                 hs.insert(i, fp.h.clone());
                 self.v.insert(i, fp.v.clone());
+                self.ts.insert(i, fp.t.clone());
                 continue;
             }
             // Openings that are committed and on the sharing all lie on one
@@ -1187,11 +1250,21 @@ impl Public {
                 .collect();
             let lambda = setup.domain.lagrange_at_zero(&seats);
             let mut v0 = vec![0u32; slots * ROWS];
+            let mut t0 = vec![0u32; slots * KN];
             for ((_, o), l) in chosen.iter().zip(&lambda) {
                 for (acc, x) in v0.iter_mut().zip(opening_projection(&self.projs, o)) {
                     *acc = add(*acc, mul(*l, x));
                 }
+                for b in 0..slots {
+                    let row = &o.shares[b * SLOT_COORDS..(b + 1) * SLOT_COORDS];
+                    let share = t_share(&setup.matrices[b], row);
+                    for (acc, ts) in t0[b * KN..].iter_mut().zip(share) {
+                        *acc = add(*acc, mul(*l, ts));
+                    }
+                }
             }
+            let t = t0.chunks(KN).map(crate::ring::vec_from_flat).collect();
+            self.ts.insert(i, t);
             hs.insert(i, h);
             self.v.insert(i, v0.chunks(ROWS).map(centered).collect());
         }
@@ -1219,7 +1292,7 @@ impl Public {
             let mut t = [[0u32; N]; crate::params::K];
             let mut psi = vec![[0u32; FP]; setup.d + 1];
             for &i in &self.qualified {
-                let ti = &self.dealers[&i].deal.t[b];
+                let ti = &self.ts[&i][b];
                 if signs.negative(i) {
                     t = std::array::from_fn(|k| poly_sub(&t[k], &ti[k]));
                     fp_poly_sub(&mut psi, &hs[&i][b]);

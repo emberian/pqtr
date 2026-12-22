@@ -476,7 +476,7 @@ pub fn open_cert(
                     block: block.clone(),
                     key: opened.key,
                 }),
-                Some(_) if verify_share(&pools[p], slot, seat, &s.share, &s.path).is_ok() => {
+                Some(_) if verify_share(&pools[p], slot, seat, &s.share, &s.salt, &s.path).is_ok() => {
                     shares.entry((p, slot)).or_default().insert(seat, s.share);
                 }
                 _ => {}

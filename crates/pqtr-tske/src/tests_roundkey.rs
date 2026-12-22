@@ -115,7 +115,7 @@ impl Stage {
             for s in decode_vote_shares(&opened.payload).unwrap_or_default() {
                 if s.pool == self.pool.setup.id
                     && s.slot as usize == slot
-                    && verify_share(&self.pool, slot, vote.seat, &s.share, &s.path).is_ok()
+                    && verify_share(&self.pool, slot, vote.seat, &s.share, &s.salt, &s.path).is_ok()
                 {
                     have.entry(vote.seat).or_insert(s.share);
                 }
@@ -1087,6 +1087,7 @@ fn vote_shares_round_trip() {
                 index: i,
                 siblings: (0..i).map(|_| x.bytes()).collect(),
             },
+            salt: x.bytes(),
         })
         .collect();
     let enc = encode_vote_shares(&shares);
@@ -1170,6 +1171,7 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
             index: slot,
             siblings: (0..depth).map(|_| x.bytes()).collect(),
         },
+        salt: x.bytes(),
     };
     let b = bind(0, 0);
     for slots in [1usize, 2] {

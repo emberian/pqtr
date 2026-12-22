@@ -11,16 +11,36 @@
 //! channels that are confidential, name their sender and deliver within the
 //! Deal phase. Shares sent encrypted on the board in phase 1 would remove
 //! the timing condition; that is not built.
+//!
+//! What a seat holds, and when it lets go of it. A corruption of the seat
+//! yields exactly this, beside its signing key ([Validator::holdings]).
+//!
+//! - As dealer, from phase 1 until its phase-6 post: its dealing (every
+//!   sharing polynomial, hence its contribution and every receiver's
+//!   shares). The seed of the dealing is erased in phase 1, once the dealing
+//!   exists. The phase-6 post is the first message that shows the dealer's
+//!   t, and [Dealing::into_fingerprint] consumes the dealing to make it: an
+//!   honest dealer has destroyed everything that could explain its t before
+//!   anyone sees it. A dealer that is not in the closed dealer set drops its
+//!   dealing in phase 5.
+//! - As receiver, from phase 2 to the verdict on phase 8: each dealer's
+//!   opening (its shares of s, e, y, mu, z with salts and paths), and from
+//!   phase 5 a copy of the shares of s and mu, the tree of its share
+//!   commitment, and the key of that tree's salts.
+//! - At the verdict on phase 8 ([Validator::settle]): it computes its share
+//!   of each slot key under the signs in force, with the path and the salt
+//!   that open its commitment to it, and erases every opening, the copies,
+//!   the tree and the salt key. Nothing else gives a seat key shares.
 use crate::dkg::{
     Board, Body, Deal, Opening, Phase, Post, Projection, Public, Signs, centered, commit_root,
     deal_challenge, deal_leaf, deal_weights, opening_committed, opening_shape_ok, proj_challenge,
-    proj_functional, share_leaf, share_leaf_index, share_tree,
+    proj_functional, share_leaf, share_leaf_index, share_salt, share_tree, t_functional,
+    t_weights,
 };
 use crate::field::{Fp, Xof, add, from_i64};
 use crate::params::{
     CANDIDATES, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, Q, ROWS, SLOT_COORDS, Seat, Setup,
 };
-use crate::pool::PoolPublic;
 use crate::ring::{PolyVec, mat_vec, ntt, vec_add};
 use crate::sig::SigningKey;
 use pqtr_core::Hash;
@@ -46,6 +66,7 @@ impl Drop for Dealing {
     fn drop(&mut self) {
         self.coef.zeroize();
         self.shares.zeroize();
+        self.salts.iter_mut().flatten().for_each(|s| s.zeroize());
     }
 }
 
@@ -187,37 +208,21 @@ impl Dealing {
                 let (mut s, mut e) = self.secret(setup, b);
                 s.iter_mut().for_each(ntt);
                 e.iter_mut().for_each(ntt);
-                vec_add(&mat_vec(&crate::dkg::slot_matrix(&setup.slots[b]), &s), &e)
+                vec_add(&mat_vec(&setup.matrices[b], &s), &e)
             })
             .collect()
     }
 
-    /// The phase-2 post that claims t for these shares, with both
-    /// fingerprint polynomials computed from the shares under the challenge
-    /// that t induces; and the constant term that the claimed t requires of
-    /// `w`. For an honest dealer the two agree.
-    pub fn deal_with(
-        &self,
-        setup: &Setup,
-        dealer: Seat,
-        seed1: &Hash,
-        t: Vec<PolyVec>,
-    ) -> (Deal, Fp) {
+    /// The phase-2 post: the roots and the degree-test polynomial under the
+    /// challenge they induce. Nothing in it depends on the contribution.
+    pub fn deal(&self, setup: &Setup, dealer: Seat, seed1: &Hash) -> Deal {
         let mut deal = Deal {
             slot_roots: self.slot_roots.clone(),
-            t,
             g: vec![],
-            w: vec![],
         };
         let challenge = deal_challenge(setup, seed1, dealer, &deal);
-        let (wg, ww, w0) = deal_weights(setup, &challenge, &deal);
-        deal.g = self.combine(setup, &wg);
-        deal.w = self.combine(setup, &ww);
-        (deal, w0)
-    }
-
-    pub fn deal(&self, setup: &Setup, dealer: Seat, seed1: &Hash) -> Deal {
-        self.deal_with(setup, dealer, seed1, self.public_t(setup)).0
+        deal.g = self.combine(setup, &deal_weights(setup, &challenge));
+        deal
     }
 
     /// Per slot, the centered projection R (s, e) + y of the contribution.
@@ -238,19 +243,21 @@ impl Dealing {
             .collect()
     }
 
-    /// The fingerprint polynomial that ties a claimed projection `v` to
-    /// these shares, under the challenge that `v` induces; and the constant
-    /// term that the claim requires of it. For the true projection the two
-    /// agree.
-    pub fn projection_fingerprint(
+    /// The two polynomials that tie a claimed t and a claimed projection v
+    /// to these shares, under the challenge that the claims induce; and the
+    /// constant terms the claims require of them. For the true t and v they
+    /// agree with the polynomials' own.
+    pub fn ties(
         &self,
         setup: &Setup,
         dealer: Seat,
         public: &Public,
+        t: &[PolyVec],
         v: &[Vec<i32>],
-    ) -> (Vec<Fp>, Fp) {
+    ) -> (Vec<Fp>, Vec<Fp>, Fp, Fp) {
         let (slots, coords) = (setup.slots.len(), setup.coords());
-        let challenge = proj_challenge(setup, &public.seed2, dealer, v);
+        let challenge = proj_challenge(setup, &public.seed2, dealer, t, v);
+        let (ww, ct) = t_weights(setup, &challenge);
         let (cv, p0) = proj_functional(setup, &challenge, v);
         // The functional on the shared coordinates: cv on the mask, cv^T R
         // on (s, e).
@@ -266,7 +273,28 @@ impl Dealing {
             }
             public.projs[b].add_transpose(&cvb, &mut weights, |a, col| a * coords + base + col);
         }
-        (self.combine(setup, &weights), p0)
+        (
+            self.combine(setup, &ww),
+            self.combine(setup, &weights),
+            t_functional(&ct, t),
+            p0,
+        )
+    }
+
+    /// The phase-6 post of these shares.
+    pub(crate) fn fingerprint_body(&self, setup: &Setup, dealer: Seat, public: &Public) -> Body {
+        let t = self.public_t(setup);
+        let h = self.fingerprints(setup, &public.rho2);
+        let v = self.projection(setup, &public.projs);
+        let (wt, w, _, _) = self.ties(setup, dealer, public, &t, &v);
+        Body::Fingerprint { t, wt, h, v, w }
+    }
+
+    /// The phase-6 post, which is the first message to show this dealer's
+    /// t. It takes the dealing: when the post exists the dealing does not,
+    /// and dropping it has wiped the sharing polynomials and the shares.
+    pub fn into_fingerprint(self, setup: &Setup, dealer: Seat, public: &Public) -> Body {
+        self.fingerprint_body(setup, dealer, public)
     }
 
     /// Phase 6: per slot, <rho, S(Y)> + M(Y).
@@ -300,6 +328,8 @@ impl Dealing {
 pub struct KeyShare {
     pub s: Vec<u32>,
     pub path: Path,
+    /// The salt of the leaf the path opens.
+    pub salt: [u8; 32],
 }
 
 impl Drop for KeyShare {
@@ -319,11 +349,46 @@ pub struct ShareBook {
 /// honest dealer sends one; the allowance is for a channel that repeats.
 pub const INBOX_PER_DEALER: usize = 4;
 
+/// Where a seat is in a generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Phases 1 to 8.
+    Generating,
+    /// The verdict on phase 8 named the signs: it holds its key shares and
+    /// nothing else of the generation.
+    Erased,
+    /// The generation ended without a pool: it holds nothing.
+    Abandoned,
+}
+
+/// What a seat holds of a generation at this moment: the answer to what a
+/// corruption of it would yield, beside its signing key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Holdings {
+    /// The seed its dealing is derived from.
+    pub seed: bool,
+    /// Its dealing: every sharing polynomial and every receiver's shares.
+    pub dealing: bool,
+    /// Openings received from dealers, judged or not.
+    pub openings: usize,
+    /// Per slot and dealer, copies of the shares of s and mu.
+    pub rows: usize,
+    /// The tree of its share commitment, with every candidate's leaf.
+    pub tree: bool,
+    /// The key of the salts of that tree's leaves.
+    pub salt_key: bool,
+    /// Its shares of slot keys.
+    pub key_shares: usize,
+}
+
 pub struct Validator {
     pub setup: Arc<Setup>,
     pub seat: Seat,
     pub(crate) key: Arc<SigningKey>,
     seed: [u8; 32],
+    pub(crate) salt_key: [u8; 32],
+    stage: Stage,
+    kept: BTreeMap<usize, KeyShare>,
     pub(crate) dealing: Option<Dealing>,
     /// Openings as they arrived on the private channels, by dealer.
     pub(crate) pending: BTreeMap<Seat, Vec<Opening>>,
@@ -340,11 +405,15 @@ pub struct Validator {
 
 impl Validator {
     pub fn new(setup: Arc<Setup>, seat: Seat, key: Arc<SigningKey>, seed: [u8; 32]) -> Self {
+        let salt_key = pqtr_core::keccak(&[b"pqtr/tske/v1/share-salt-key", &seed, &setup.id]);
         Self {
             setup,
             seat,
             key,
             seed,
+            salt_key,
+            stage: Stage::Generating,
+            kept: BTreeMap::new(),
             dealing: None,
             pending: BTreeMap::new(),
             inbox: BTreeMap::new(),
@@ -357,13 +426,35 @@ impl Validator {
         Post::sign(&self.setup, self.seat, &self.key, body)
     }
 
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    pub fn holdings(&self) -> Holdings {
+        Holdings {
+            seed: self.seed != [0; 32],
+            dealing: self.dealing.is_some(),
+            openings: self.pending.values().map(Vec::len).sum::<usize>() + self.inbox.len(),
+            rows: self.rows.iter().map(Vec::len).sum(),
+            tree: self.tree.is_some(),
+            salt_key: self.salt_key != [0; 32],
+            key_shares: self.kept.len(),
+        }
+    }
+
+    fn generating(&self) -> bool {
+        self.stage == Stage::Generating
+    }
+
     pub fn commit(&mut self) -> Option<Post> {
-        if !self.setup.is_dealer(self.seat) {
+        if !self.generating() || !self.setup.is_dealer(self.seat) {
             return None;
         }
         if self.dealing.is_none() {
             let mut rng = Xof::new(&[b"pqtr/tske/v1/dealer-rng", &self.seed, &self.setup.id]);
             self.dealing = Some(Dealing::generate(&self.setup, self.seat, &mut rng));
+            // The dealing is all that the seed was for.
+            self.seed.zeroize();
         }
         let root = commit_root(&self.setup, self.seat, &self.dealing.as_ref()?.slot_roots);
         Some(self.post(Body::Commit { root }))
@@ -388,6 +479,9 @@ impl Validator {
     /// Nothing else is judged here: the roots an opening must match are in
     /// the dealer's phase-2 post, which may arrive later.
     pub fn receive(&mut self, from: Seat, o: Opening) {
+        if !self.generating() {
+            return;
+        }
         if o.dealer != from || o.to != self.seat || !self.setup.is_dealer(from) {
             return;
         }
@@ -424,7 +518,7 @@ impl Validator {
         for (&i, dp) in &public.dealers {
             match self.inbox.get(&i) {
                 Some(o) => {
-                    if !(dp.degree_ok(&self.setup, o) && dp.value_ok(&self.setup, o)) {
+                    if !dp.degree_ok(&self.setup, o) {
                         bad.push(o.clone());
                     }
                 }
@@ -479,6 +573,13 @@ impl Validator {
     /// dealers' shares and commit to the result. Which candidate a slot
     /// uses is known only after phase 8.
     pub fn share_commit(&mut self, public: &Public) -> Option<Post> {
+        if !self.generating() {
+            return None;
+        }
+        if !public.qualified.contains(&self.seat) {
+            // Not in the closed dealer set: the dealing has no further use.
+            self.dealing = None;
+        }
         let setup = self.setup.clone();
         let all: Option<Vec<_>> = (0..setup.slots.len())
             .map(|b| self.slot_rows(public, b))
@@ -508,7 +609,16 @@ impl Validator {
                     .map(|(t, m)| from_i64(*t as i64 - 2 * *m as i64))
                     .collect();
                 let mu: Fp = std::array::from_fn(|a| sum[KN + a]);
-                leaves.push(share_leaf(&setup, b, cand, self.seat, &sum[..KN], &mu));
+                let salt = share_salt(&self.salt_key, b, cand);
+                leaves.push(share_leaf(
+                    &setup,
+                    b,
+                    cand,
+                    self.seat,
+                    &sum[..KN],
+                    &mu,
+                    &salt,
+                ));
             }
         }
         let tree = share_tree(leaves);
@@ -517,15 +627,27 @@ impl Validator {
         Some(self.post(Body::ShareCommit { root }))
     }
 
+    /// Phase 6. The post is computed, the dealing is destroyed, and only
+    /// then is the post handed out.
     pub fn fingerprint(&mut self, public: &Public) -> Option<Post> {
+        let dealing = self.dealing.take()?;
+        if !public.qualified.contains(&self.seat) {
+            return None;
+        }
+        let body = dealing.into_fingerprint(&self.setup, self.seat, public);
+        Some(self.post(body))
+    }
+
+    /// Phase 6 for a seat that does not follow the erasure rule: the post,
+    /// with the dealing kept.
+    #[cfg(test)]
+    pub(crate) fn fingerprint_keeping(&mut self, public: &Public) -> Option<Post> {
         if !public.qualified.contains(&self.seat) {
             return None;
         }
         let dealing = self.dealing.as_ref()?;
-        let h = dealing.fingerprints(&self.setup, &public.rho2);
-        let v = dealing.projection(&self.setup, &public.projs);
-        let (w, _) = dealing.projection_fingerprint(&self.setup, self.seat, public, &v);
-        Some(self.post(Body::Fingerprint { h, v, w }))
+        let body = dealing.fingerprint_body(&self.setup, self.seat, public);
+        Some(self.post(body))
     }
 
     pub fn fp_complain(&mut self, public: &Public) -> Option<Post> {
@@ -550,9 +672,9 @@ impl Validator {
         (!openings.is_empty()).then(|| self.post(Body::Reveal { openings }))
     }
 
-    /// The key share of slot `b` under the signs the pool settled on.
-    fn key_share(&self, pool: &PoolPublic, b: usize) -> Option<KeyShare> {
-        let signs = pool.signs.get(b)?;
+    /// The key share of slot `b` under the signs the verdict settled on.
+    fn key_share(&self, public: &Public, b: usize) -> Option<KeyShare> {
+        let signs = public.signs.get(b)?;
         let mut s = vec![0u32; KN];
         for (i, row) in self.rows.get(b)? {
             for (acc, x) in s.iter_mut().zip(&row[..KN]) {
@@ -562,27 +684,60 @@ impl Validator {
                 };
             }
         }
-        let index = share_leaf_index(b, *pool.cand.get(b)? as usize);
-        let path = self.tree.as_ref()?.path(index)?;
-        Some(KeyShare { s, path })
+        let cand = *public.cand.get(b)? as usize;
+        let path = self.tree.as_ref()?.path(share_leaf_index(b, cand))?;
+        let salt = share_salt(&self.salt_key, b, cand);
+        Some(KeyShare { s, path, salt })
     }
 
-    /// Generation is over: keep the key shares under the signs in force and
-    /// drop everything else.
-    pub fn finish(mut self, pool: &PoolPublic) -> ShareBook {
-        let shares = (0..self.setup.slots.len())
-            .filter_map(|b| Some((b, self.key_share(pool, b)?)))
-            .collect();
+    /// Everything a corruption could use to explain this seat's part in the
+    /// generation goes: the seed, the dealing, the openings with their
+    /// salts, the copies of shares, the tree and the key of its salts.
+    fn erase(&mut self) {
+        self.seed.zeroize();
+        self.salt_key.zeroize();
+        self.dealing = None;
         let unused = self.pending.values_mut().flatten();
-        unused
-            .chain(self.inbox.values_mut())
-            .for_each(|o| o.shares.zeroize());
+        for o in unused.chain(self.inbox.values_mut()) {
+            o.shares.zeroize();
+            o.salts.iter_mut().for_each(|s| s.zeroize());
+        }
+        self.pending.clear();
+        self.inbox.clear();
         let rows = self.rows.iter_mut().flatten();
         rows.for_each(|(_, row)| row.zeroize());
+        self.rows.clear();
+        self.tree = None;
+    }
+
+    /// The verdict on phase 8 is in and names the signs of every slot:
+    /// compute the key shares, then erase everything else.
+    pub fn settle(&mut self, public: &Public) {
+        if !self.generating() {
+            return;
+        }
+        self.kept = (0..self.setup.slots.len())
+            .filter_map(|b| Some((b, self.key_share(public, b)?)))
+            .collect();
+        self.erase();
+        self.stage = Stage::Erased;
+    }
+
+    /// The generation ended without a pool: nothing is kept.
+    pub fn abandon(&mut self) {
+        self.erase();
+        self.kept.clear();
+        self.stage = Stage::Abandoned;
+    }
+
+    /// Hand over the key shares. A seat that never reached [Self::settle]
+    /// has none.
+    pub fn finish(mut self) -> ShareBook {
+        self.erase();
         ShareBook {
             setup: self.setup.clone(),
             seat: self.seat,
-            shares,
+            shares: std::mem::take(&mut self.kept),
         }
     }
 }
