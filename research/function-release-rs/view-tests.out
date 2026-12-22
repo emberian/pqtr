@@ -1,0 +1,25 @@
+
+running 9 tests
+test frel_tests::published_order_view_exhaustive ... ok
+test prep::tests::frel_random_bit_view_exhaustive ... ok
+test frel_tests::same_view_beyond_toy_size ... ok
+test frel_tests::view_with_the_adversarys_own_orders ... ok
+books of 2 unit orders, digits of 4 bits, 1 late, 0 deals lost: 256 pairs with one price agree, 48 with two prices do not
+test frel_tests::view_with_a_malformed_order_in_the_batch ... ok
+mutation excess: 284 of 512 pairs differ
+books of 2 unit orders, digits of 4 bits, 0 late, 1 deals lost: 128 pairs with one price agree, 24 with two prices do not
+test frel_tests::mutations_change_the_view has been running for over 60 seconds
+test frel_tests::view_depends_only_on_the_price has been running for over 60 seconds
+test frel_tests::view_of_blocks_depends_only_on_the_price has been running for over 60 seconds
+test frel_tests::view_without_a_late_validator_and_with_two_digits has been running for over 60 seconds
+mutation pad: 448 of 512 pairs differ
+test frel_tests::mutations_change_the_view ... ok
+books of 2 unit orders, digits of 1 bits, 0 late, 0 deals lost: 256 pairs with one price agree, 48 with two prices do not
+test frel_tests::view_without_a_late_validator_and_with_two_digits ... ok
+books of 2 block orders, digits of 4 bits, 0 late, 0 deals lost: 2048 pairs with one price agree, 24 with two prices do not
+test frel_tests::view_of_blocks_depends_only_on_the_price ... ok
+books of 3 unit orders, digits of 4 bits, 0 late, 0 deals lost: 2048 pairs with one price agree, 48 with two prices do not
+test frel_tests::view_depends_only_on_the_price ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 50 filtered out; finished in 230.20s
+

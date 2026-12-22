@@ -431,5 +431,5 @@ The sealed lane's mutations are in pqtr-sched's own list.
 - **An owner's evidence of wrong values shows its order** if it has posted. A proof that shows one share only is not built.
 - **Receipts** are not aggregated and are not under the round statements.
 - **Preprocessing is the largest cost**, and the owner's 131 kB is one ciphertext and path per validator.
-- **Conformance with the Isabelle model** (`tests/conformance.rs`) was not run in this lane: its runner exists on another machine. The lane that owns it has been asked.
+- **Conformance with the Isabelle model** (`tests/conformance.rs`): run on 22 December at 6611c06 with a runner built from the committed theories. All three tests pass, on 54 books for the openings [RAN, `conformance.out`]. The view tests ran at the same sources [RAN, `view-tests.out`]. Both files now print the counts they check.
 - Adaptive corruption is the proof lane's subject; what is erased when is stated above for it.

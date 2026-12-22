@@ -1,0 +1,9 @@
+
+running 3 tests
+test two_way_search_opens_the_bisections_signs ... ok
+test price_and_fills_agree ... ok
+54 books at 16 levels: the openings are the model's; 2 lookups needed no product
+test openings_are_the_models ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.42s
+

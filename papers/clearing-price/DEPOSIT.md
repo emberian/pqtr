@@ -21,7 +21,7 @@ batch auction; uniform price; secure multiparty computation; Shamir secret shari
 
 ## Licence
 
-Text: Creative Commons Attribution 4.0, as in the record of the earlier preprint (doi:10.5281/zenodo.25318967). The PDF prints no licence line. Software in the archive: GNU General Public License, version 3 (`LICENSE`).
+Text: Creative Commons Attribution 4.0, as in the record of the earlier preprint (doi:10.5281/zenodo.25318967). The PDF prints no licence line. Software in the archive: GNU General Public License, version 3 (`code/LICENSE`).
 
 ## Contents of the archive
 

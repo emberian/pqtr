@@ -1,4 +1,5 @@
 Check of the committed page and engine: LARGE=1 node check.mjs, Chromium. Running times are of one run on a loaded laptop.
+An engine built by build.sh from the same sources with another compiler version differs in its bytes and passes the same check (without LARGE).
 ready 65 ms after navigation
 default: 12 + 113 + 166 ms (keys + preprocessing + clearing)
 same seed: 4 + 79 + 147 ms (keys + preprocessing + clearing)

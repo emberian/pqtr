@@ -5,13 +5,14 @@ Usage: python3 -I paper_numbers.py > paper_numbers.out
 
 Sizes and counts follow research/function-release-rs: `Params::shape`, `spares` and
 `check_plan` in prep.rs, `Shape::products` in mask.rs, `Config::comparisons` and
-`triples` in lib.rs. The traffic is read from ../function-release-rs/traffic.out.
+`triples` in lib.rs. The traffic is read from ../function-release-rs/traffic.out, that of
+the variant in which each trader shares its order from owner-dealt.out beside it.
 """
 import re
 from math import ceil, exp, floor, log, log2
 from pathlib import Path
 
-TRAFFIC = Path(__file__).resolve().parent.parent / "function-release-rs" / "traffic.out"
+HERE = Path(__file__).resolve().parent.parent / "function-release-rs"
 P = 2**13 - 1
 F = 33
 N = 3 * F + 1
@@ -116,7 +117,7 @@ def security():
 
 def traffic():
     rows = {}
-    for block in re.split(r"\n(?=\w+ b=)", TRAFFIC.read_text().strip()):
+    for block in re.split(r"\n(?=\w+ b=)", (HERE / "traffic.out").read_text().strip()):
         head = re.match(r"(\w+) b=(\d+) fan=(\d+) digit=(\d+) .* rounds=(\d+)", block)
         num = lambda pattern: float(re.search(pattern, block)[1])
         rows[head[1], int(head[2]), int(head[3]), int(head[4])] = dict(
@@ -183,6 +184,25 @@ def traffic():
     print(f"  rounds at 1 to 3 s: {r['rounds']} to {3 * r['rounds']} s")
 
 
+def owner_dealt():
+    text = (HERE / "owner-dealt.out").read_text()
+    print("\nThe variant in which each trader shares its order, unit orders")
+    totals = []
+    for block in re.split(r"\n(?=\w+ b=)", text.strip()):
+        mode, b, fan = re.match(r"(\w+) b=(\d+) fan=(\d+)", block).groups()
+        sums = [float(x) for x in re.findall(r"(?:values|roots\+sigs|deal paths) ([\d.]+) kB", block)]
+        assert len(sums) == 5
+        totals.append((sum(sums), mode, b, fan))
+        if b == "0" and mode == "Value" and fan == "1":
+            size = float(re.search(r"([\d.]+) MB sealed orders", block)[1])
+            print(f"  an order on the chain: {size:.1f} kB")
+    for total, mode, b, fan in totals:
+        name = "multi-unit" if b != "0" else "fill-only" if mode == "Bit" else "residual"
+        print(f"  {name}, {2**int(fan)}-way: {total:,.1f} kB per validator and batch")
+    print(f"  least: {min(totals)[0]:.0f} kB")
+
+
 if __name__ == "__main__":
     security()
     traffic()
+    owner_dealt()

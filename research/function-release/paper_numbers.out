@@ -50,3 +50,13 @@ Bytes per order, unit and multi-unit
   on the chain for 1,000 orders: 1.20 MB
   receipt: 51 signatures, 168.9 kB for each block and 110 bytes for each request; at 100 requests in a block 1.8 kB each
   rounds at 1 to 3 s: 17 to 51 s
+
+The variant in which each trader shares its order, unit orders
+  an order on the chain: 278.1 kB
+  residual, 2-way: 224.2 kB per validator and batch
+  residual, 16-way: 195.3 kB per validator and batch
+  fill-only, 2-way: 1,688.9 kB per validator and batch
+  fill-only, 16-way: 1,659.7 kB per validator and batch
+  multi-unit, 2-way: 381.5 kB per validator and batch
+  multi-unit, 16-way: 646.8 kB per validator and batch
+  least: 195 kB
