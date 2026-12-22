@@ -1,0 +1,254 @@
+Format: "=== name @ file", the text to replace (it must occur once), "---",
+the replacement.
+=== opening: accept on fewer agreeing posts than asked @ code.rs
+        if good.len() < agree {
+---
+        if good.len() < k + 1 {
+=== decoder: accept any quotient, however many posts disagree @ code.rs
+    (b.is_empty() && 2 * wrong <= m - k).then_some(f)
+---
+    (b.is_empty() && wrong <= m).then_some(f)
+=== readable: no path check @ net.rs
+            .is_some_and(|(root, count)| path.verify(&root, count, leaf(session, round, from, item)))
+---
+            .is_some_and(|(root, count)| path.verify(&root, count, leaf(session, round, from, item)) || true)
+=== board admits roots without a valid signature @ net.rs
+        if pki.verify(session, &r) {
+---
+        if pki.verify(session, &r) || true {
+=== board keeps the last root @ net.rs
+            self.roots.entry((r.round, r.from)).or_insert(r);
+---
+            self.roots.insert((r.round, r.from), r);
+=== root signature does not bind the round @ net.rs
+        CONTEXT,
+        session,
+        &round.to_le_bytes(),
+---
+        CONTEXT,
+        session,
+=== leaf does not bind the recipient @ net.rs
+        &to.to_le_bytes(),
+        &item.body,
+---
+        &item.body,
+=== leaf does not bind the session @ net.rs
+        b"pqtr/shuffle/v1/leaf",
+        session,
+---
+        b"pqtr/shuffle/v1/leaf",
+        &[0; 32],
+=== MAC not checked @ net.rs
+        (diff == 0).then_some(body)
+---
+        (diff == 0 || true).then_some(body)
+=== MAC does not bind the round @ net.rs
+                session,
+                &round.to_le_bytes(),
+                &(from as u32).to_le_bytes(),
+                &(to as u32).to_le_bytes(),
+---
+                session,
+                &(from as u32).to_le_bytes(),
+                &(to as u32).to_le_bytes(),
+=== MAC does not bind the direction @ net.rs
+                &(from as u32).to_le_bytes(),
+                &(to as u32).to_le_bytes(),
+                body,
+---
+                body,
+=== seal does not bind its context @ net.rs
+    body::open(&seal_key(&ss, ct), ad, rest).ok().map(Zeroizing::new)
+---
+    body::open(&seal_key(&ss, ct), &[], rest).or(body::open(&seal_key(&ss, ct), ad, rest)).or(body::open(&seal_key(&ss, ct), b"ad", rest)).ok().map(Zeroizing::new)
+=== schedule: a second butterfly pass keeps the first relabelling @ schedule.rs
+                if bit == 0 || !pass {
+---
+                if l == 0 || !pass {
+=== schedule: random matchings reuse one permutation @ schedule.rs
+                if bit == 0 || !pass {
+---
+                if bit == 0 {
+=== schedule: the pass is not relabelled @ schedule.rs
+                    butterfly(&perm, bit)
+---
+                    butterfly(&(0..self.m as u32).collect::<Vec<_>>(), bit)
+=== schedule: biased permutations @ draw.rs
+            p.swap(i, self.below(i as u32 + 1) as usize)
+---
+            p.swap(i, self.below(n as u32) as usize)
+=== prep: the coin is the wrong function of the root @ prep.rs
+            F::add_assign(&mut s, &mixed[i].low[..k]);
+            s
+---
+            F::add_assign(&mut s, &mixed[i].low[..k]);
+            s.iter_mut().for_each(|x| *x = F::mul(*x, F::el(2)));
+            s
+=== prep: more outputs per deal than honest dealers @ prep.rs
+        self.n - self.t
+---
+        self.n
+=== prep: reveal not checked against its commitment @ prep.rs
+            if commitment(&self.session, self.active[i], &c) != commits[i] {
+---
+            if false && commitment(&self.session, self.active[i], &c) != commits[i] {
+=== prep: singles not checked @ prep.rs
+            exact(j, 0, p.t + 1).is_some()
+                && low.is_some()
+---
+            low.is_some()
+=== prep: a pair's constants not compared @ prep.rs
+                && low == exact(j, 2, 2 * p.t + 1)
+---
+                && exact(j, 2, 2 * p.t + 1).is_some()
+=== prep: opened words not compared with the published values @ prep.rs
+                && exact(j, 3, 2 * p.t + 1) == Some(public)
+---
+                && (exact(j, 3, 2 * p.t + 1) == Some(public) || true)
+=== prep: exactness not checked @ prep.rs
+    (0..pts.len() - dim).all(|i| at(i) == word[dim + i]).then(|| at(pts.len() - dim))
+---
+    (0..pts.len() - dim).all(|i| at(i) == word[dim + i] || true).then(|| at(pts.len() - dim))
+=== prep: no sacrificed single in the check @ prep.rs
+                words.push(F::add(singles.apply(j, &mine[0]), get(&|x| x.low[s + j])));
+---
+                words.push(singles.apply(j, &mine[0]));
+=== prep: no sacrificed pair in the check @ prep.rs
+                words.push(F::add(pairs.apply(j, &mine[1]), get(&|x| x.low[s + r + d + j])));
+                words.push(F::add(pairs.apply(j, &mine[2]), get(&|x| x.high[d + j])));
+---
+                words.push(pairs.apply(j, &mine[1]));
+                words.push(pairs.apply(j, &mine[2]));
+=== prep: any number of complaints is answered @ prep.rs
+        if !known.contains(&about) && known.len() >= t {
+---
+        if !known.contains(&about) && known.len() >= t + 100 {
+=== prep: a deal's answer not checked against the committed leaf @ prep.rs
+                            .filter(|a| board.readable(&self.session, DEAL, me, a, &sheaf.path(i)))
+                            .and_then(
+---
+                            .and_then(
+=== prep: an unanswered complaint names nobody @ prep.rs
+                                let good = !run.does(sheaf.from, Deviation::Mute)
+                                    && run.board
+---
+                                let good = run.board
+=== prep: a malformed answer is accepted @ prep.rs
+                                    && run.board.readable(&self.session, round, sheaf.from, item, &path)
+                                    && well_formed(si, j, &item.body);
+---
+                                    && run.board.readable(&self.session, round, sheaf.from, item, &path);
+=== prep: a reader takes messages of any length @ prep.rs
+                                && run.board.readable(&self.session, round, sheaf.from, got, &path)
+                                && well_formed(si, j, &got.body);
+---
+                                && run.board.readable(&self.session, round, sheaf.from, got, &path);
+=== prep: a reader takes unreadable messages @ prep.rs
+                            let ok = !hidden
+                                && run.board.readable(&self.session, round, sheaf.from, got, &path)
+---
+                            let ok = !hidden
+=== prep: a deal with bytes left over is read @ prep.rs
+        rest.is_empty().then_some(Share { low, high })
+---
+        Some(Share { low, high })
+=== prep: a dispute blames every round with a difference @ prep.rs
+            if !wrong.is_empty() {
+                return wrong;
+            }
+---
+            silent.extend(wrong);
+            if *round == CHECK {
+                return silent;
+            }
+=== prep: a dispute forgives a missing seed @ prep.rs
+        if !silent.is_empty() {
+            return silent;
+        }
+---
+        silent.clear();
+=== prep: attempts share their seeds @ prep.rs
+    Stream::new(b"attempt", &[secret, session]).seed()
+---
+    Stream::new(b"attempt", &[secret, &session[..0]]).seed()
+=== online: the inner opening accepts t + 1 agreeing posts @ online.rs
+        let symbols = self.step(adv, &out, t + 1, 2 * t + 1, width, &[F::E::default()]);
+---
+        let symbols = self.step(adv, &out, t + 1, t + 1, width, &[F::E::default()]);
+=== online: the outer opening accepts n - 2t symbols @ online.rs
+        self.step(adv, &out, outer, n - t, width, &nodes)
+---
+        self.step(adv, &out, outer, outer, width, &nodes)
+=== online: the openings wait for everybody @ online.rs
+        let symbols = self.step(adv, &out, t + 1, 2 * t + 1, width, &[F::E::default()]);
+---
+        let symbols = self.step(adv, &out, t + 1, n, width, &[F::E::default()]);
+=== online: a sender accepts t + 1 agreeing shares of its mask @ online.rs
+decode::<F>(&rows, cfg.t + 1, 2 * cfg.t + 1, &[F::E::default()])?
+---
+decode::<F>(&rows, cfg.t + 1, cfg.t + 1, &[F::E::default()])?
+=== prep: one mask v per switch, used for every element @ prep.rs
+            singles: mix(inbox.iter().map(|x| &x[i].low[..s]).collect(), s, p.singles()),
+---
+            singles: {
+                let mut x = mix(inbox.iter().map(|x| &x[i].low[..s]).collect(), s, p.singles());
+                (1..p.limbs).for_each(|l| x.copy_within(0..p.switches, l * p.switches));
+                x
+            },
+=== online: only one of the two positions moves @ online.rs
+                            x[b as usize] = F::add(x[b as usize], d);
+---
+                            let _ = b;
+=== online: the beacon opens the masks of slot 0 @ online.rs
+                let at = m * l;
+---
+                let at = 0;
+=== online: a slot is given out twice @ online.rs
+self.holders.contains_key(&r.slot) || !fresh.insert(r.slot)
+---
+!fresh.insert(r.slot)
+=== online: a slot is given out twice in one batch @ online.rs
+self.holders.contains_key(&r.slot) || !fresh.insert(r.slot)
+---
+self.holders.contains_key(&r.slot)
+=== online: an input's signature is not checked @ online.rs
+            if place.is_none() && i.signature.verify(holder, &input_digest(&self.session, i.slot, &i.masked)) {
+---
+            if place.is_none() && (i.signature.verify(holder, &input_digest(&self.session, i.slot, &i.masked)) || true) {
+=== online: an input's signature does not bind the slot @ online.rs
+session, &slot.to_le_bytes(), masked])
+---
+session, &0u32.to_le_bytes(), masked])
+=== evidence: fewer witnesses @ online.rs
+    if e.right.len() < enough {
+---
+    if e.right.len() < dim {
+=== evidence: a witness counts twice, and the accused may be one @ online.rs
+        if m.0.from == e.wrong.0.from || rows[m.0.from].replace(row).is_some() {
+---
+        if rows[m.0.from].replace(row).is_some() && false {
+=== evidence: messages of any round and reader @ online.rs
+        (m.round == round && m.item.to == to && board
+---
+        (board
+=== evidence: messages not checked against signed roots @ online.rs
+board.readable(&e.session, round, m.from, &m.item, &m.path))
+---
+(board.readable(&e.session, round, m.from, &m.item, &m.path) || true))
+=== evidence: convicts without comparing @ online.rs
+    (accused.as_ref() != Some(&d.values[0])).then_some(who)
+---
+    (accused.as_ref() != Some(&d.values[0]) || true).then_some(who)
+=== mint: every zero item is dropped @ mint.rs
+                    let skip = *h == [0; 32] && empty > 0;
+---
+                    let skip = *h == [0; 32];
+                    empty = empty.max(1);
+=== mint: any schedule is taken @ mint.rs
+ && committee.cfg.schedule.kind == Kind::PassThenMatchings;
+---
+;
+=== mint: an item over 32 bytes is cut @ mint.rs
+    rest.iter().all(|&b| b == 0).then_some(*h)
+---
+    rest.iter().all(|_| true).then_some(*h)

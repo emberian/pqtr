@@ -1,8 +1,10 @@
 //! Run one batch and print what it costs.
-//!   pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS
+//!   pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault]
 //! LAMBDA is a proved target; "12x" runs 12 layers with no claim. The field
-//! is GF(2^8) up to 255 validators and GF(2^10) above.
-use pq_shuffle::{field::*, mint::*, net::Sent, online::*, prep::Adversary, schedule::Schedule};
+//! is GF(2^8) up to 255 validators and GF(2^10) above. With `fault`,
+//! validator 1 publishes a wrong product in preprocessing: a failed check, a
+//! dispute and a second attempt.
+use pq_shuffle::{field::*, mint::*, net::Sent, online::*, prep::{self, Adversary, Deviation}, schedule::Schedule};
 use pqtr_core::{Hash, sha3_256};
 use std::time::Instant;
 
@@ -45,14 +47,19 @@ fn line(what: &str, all: &[Sent], n: usize) {
     );
 }
 
-fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, parts: usize) {
+fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, parts: usize, fault: bool) {
     let t = (n - 1) / 3;
     let cfg = Config { n, t, item_bits: 256, schedule, auth, parts };
     let claim = schedule.proved.map_or("no claim".into(), |l| format!("proved 2^-{l}"));
     println!("n = {n}, t = {t}, M = {m}, 32-byte items, GF(2^{}), {} layers ({claim}), {auth:?}, {parts} part(s)", F::W, schedule.layers);
+    let acts = if fault { vec![(1, Deviation::Wrong(prep::PRODUCT_VALUES))] } else { vec![] };
+    let adv = Adversary { acts };
     let mut clock = Clock::new();
-    let mut c = Committee::<F>::new(cfg, b"bench", &[42; 32], &Adversary::default()).expect("t bounds the corrupt");
+    let mut c = Committee::<F>::new(cfg, b"bench", &[42; 32], &adv).expect("t bounds the corrupt");
     clock.lap("setup and preprocessing");
+    for a in c.report.attempts.iter().flatten().filter(|a| !a.blamed.is_empty()) {
+        println!("  an attempt failed (disputed: {}) and excluded {:?}", a.disputed, a.blamed);
+    }
     let keys: Vec<Hash> = (0..m as u64).map(|i| sha3_256(&[b"key", &i.to_le_bytes()])).collect();
     let all = pq_shuffle::par::map(m, |i| Sender::new(i as u32, &sha3_256(&[b"buyer", &(i as u64).to_le_bytes()])));
     clock.lap("senders' keys");
@@ -83,14 +90,19 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, parts: usize
     line("prep", &r.prep, n);
     line("masks", &r.masks, n);
     line("online", &r.online, n);
+    let (vk, sk) = pqtr_core::sig::keygen(&[1; 32]);
+    let sig = sk.sign(b"bench", &[2; 32]);
+    let start = Instant::now();
+    assert!((0..200).all(|_| vk.verify(b"bench", &[2; 32], &sig)));
+    println!("  one ML-DSA-65 verification: {:.0} us (each root is verified once in this process, by every validator in a deployment)", start.elapsed().as_secs_f64() * 5e3);
     println!("  rounds: preprocessing {} (one of private messages), masks 1, online {} message steps", pq_shuffle::prep::ROUNDS, r.steps);
     println!("  chain, posted by all senders: {:.3} MB", r.chain as f64 / 1e6);
 }
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [n, m, layers, auth, parts] = &a[..] else {
-        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS");
+    let [n, m, layers, auth, parts, rest @ ..] = &a[..] else {
+        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault]");
         std::process::exit(2);
     };
     let (n, m): (usize, usize) = (n.parse().unwrap(), m.parse().unwrap());
@@ -100,9 +112,10 @@ fn main() {
     };
     let auth = if auth == "mac" { Auth::Mac } else { Auth::Signed };
     let parts = parts.parse().unwrap();
+    let fault = rest.first().is_some_and(|f| f == "fault");
     if n < 256 {
-        bench::<G8>(n, m, schedule, auth, parts)
+        bench::<G8>(n, m, schedule, auth, parts, fault)
     } else {
-        bench::<G10>(n, m, schedule, auth, parts)
+        bench::<G10>(n, m, schedule, auth, parts, fault)
     }
 }

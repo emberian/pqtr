@@ -43,9 +43,11 @@ pub enum Auth {
 /// are closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Beacon {
-    /// 32 bytes from outside. The caller owes: uniform, and nobody could
-    /// choose them after the inputs closed. An adversary that picks one of
-    /// k values multiplies the distance from uniform by at most k.
+    /// 32 bytes from outside. The caller owes: uniform, independent of the
+    /// validators' secrets, and nobody's choice. An adversary that picks
+    /// one of k values multiplies the distance from uniform by at most k.
+    /// Being predictable before the inputs close costs nothing: the bound
+    /// covers inputs chosen as a function of the matchings.
     Given(Hash),
     /// Preprocessed uniform sharings, opened now. No t validators predict
     /// or bias them.
@@ -1009,8 +1011,9 @@ mod tests {
     }
 
     /// Exact privacy at toy size, over the protocol's own code, in GF(2^8),
-    /// for four items of one element: n = 4, t = 1 with three layers (six
-    /// coins) and n = 7, t = 2 with one pass (four coins).
+    /// for four items: n = 4, t = 1 with three layers (six coins), again
+    /// with one pass and items of two elements, and n = 7, t = 2 with one
+    /// pass (four coins). The beacon is the opened one.
     ///
     /// For every set of t corrupt validators and every coin vector there is
     /// a shift of the honest dealers' polynomials, and a matching change of
@@ -1029,8 +1032,9 @@ mod tests {
     /// deals between honest parties are not part of the view (ML-KEM).
     #[test]
     fn t_validators_view_is_the_same_for_every_coin_vector() {
-        assert_eq!(views(4, 1, 3), 4 * 64);
-        assert_eq!(views(7, 2, 2), 21 * 16);
+        assert_eq!(views(4, 1, 3, 1), 4 * 64);
+        assert_eq!(views(4, 1, 2, 2), 4 * 16);
+        assert_eq!(views(7, 2, 2, 1), 21 * 16);
     }
 
     /// Coefficient vectors, low first.
@@ -1054,20 +1058,18 @@ mod tests {
         out
     }
 
-    fn views(n: usize, t: usize, depth: usize) -> usize {
+    fn views(n: usize, t: usize, depth: usize, l: usize) -> usize {
         let m = 4usize;
         let k = depth * m / 2;
         let cfg = Config {
             n,
             t,
-            item_bits: 8,
+            item_bits: 8 * l,
             schedule: Schedule::custom(m, depth),
             auth: Auth::Mac,
             parts: 1,
         };
-        let ps = prep::Params { n, t, switches: k, limbs: 1, extra: m };
-        let seed = [4; 32];
-        let layers = cfg.schedule.matchings(&seed);
+        let ps = prep::Params { n, t, switches: k, limbs: l, extra: m * l + Config::beacon_len::<F>() };
         let pki = Pki::new(&[1; 32], n);
         let ctx = prep::Ctx { p: ps, pki: &pki, active: (0..n).collect(), session: [2; 32] };
         let [s, r, d, _] = ctx.parts::<F>();
@@ -1111,9 +1113,9 @@ mod tests {
                 report: Report { online: vec![Sent::default(); n], ..Default::default() },
                 log: Some(vec![]),
             };
-            let mut closed = Closed { c: committee, inputs: masked.iter().map(|&c| Some(vec![c])).collect() };
+            let mut closed = Closed { c: committee, inputs: masked.chunks(l).map(|c| Some(c.to_vec())).collect() };
             view.push(masked.to_vec());
-            let out = closed.run(Beacon::Given(seed), &HONEST).expect("an output");
+            let out = closed.run(Beacon::Opened, &HONEST).expect("an output");
             view.extend(closed.c.log.take().unwrap());
             (view, bits, v, extra, out.concat())
         };
@@ -1129,22 +1131,26 @@ mod tests {
             })
             .collect();
         let deals = Deals { low, high };
-        let masked = [17u8, 34, 51, 68];
+        // By slot, then element.
+        let masked: Vec<u8> = (0..m * l).map(|i| 17 * (i as u8 + 1)).collect();
         let ch = prep::challenge(&ctx.session, &coin_seeds.concat());
         let sc = prep::Combine::<F>::new(&ch, b"singles", r, n, s);
         let pc = prep::Combine::<F>::new(&ch, b"pairs", r, n, d);
-        // Differences at each switch and the list, given inputs and coins.
-        let clear = |x: &[u8], bits: &[u8]| {
-            let mut x = x.to_vec();
-            let mut diffs = vec![];
+        // Differences at each switch, element by element, and the list,
+        // given inputs and coins.
+        let clear = |layers: &[Matching], x: &[u8], bits: &[u8]| {
+            let mut x: Vec<Vec<u8>> = x.chunks(l).map(<[u8]>::to_vec).collect();
+            let mut diffs = vec![0; k * l];
             for (i, &(a, b)) in layers.iter().flatten().enumerate() {
                 let (a, b) = (a as usize, b as usize);
-                diffs.push(x[a] ^ x[b]);
+                for e in 0..l {
+                    diffs[e * k + i] = x[a][e] ^ x[b][e]
+                }
                 if bits[i] == 1 {
                     x.swap(a, b)
                 }
             }
-            (diffs, x)
+            (diffs, x.concat())
         };
         // A mixed low sharing's polynomial, read off the deals.
         let mixed_low = |from: usize, len: usize, i: usize| -> Vec<u8> {
@@ -1160,8 +1166,10 @@ mod tests {
             }
             let (bad, honest): (Vec<usize>, Vec<usize>) = (0..n).partition(|&i| set >> i & 1 == 1);
             let (view, bits, v, extra, out) = play(&deals, &masked, &bad);
-            let x: Vec<u8> = (0..m).map(|i| masked[i] ^ extra[i]).collect();
-            let (diffs, y) = clear(&x, &bits);
+            let beacon = sha3_256(&[b"pqtr/shuffle/v1/beacon", &[3; 32], &extra[m * l..]]);
+            let layers = cfg.schedule.matchings(&beacon);
+            let x: Vec<u8> = (0..m * l).map(|i| masked[i] ^ extra[i]).collect();
+            let (diffs, y) = clear(&layers, &x, &bits);
             assert_eq!(y, out);
             // Z is 1 at zero and 0 at the corrupt points.
             let z = bad.iter().fold(vec![1u8], |z, &c| times(&z, &[1, F::inv(point::<F>(c))]));
@@ -1184,29 +1192,30 @@ mod tests {
                 let goal: Vec<u8> = (0..k).map(|i| (target >> i & 1) as u8).collect();
                 // Inputs that the new coins take to the same list.
                 let at = network(m, &layers, &goal.iter().map(|&b| b == 1).collect::<Vec<_>>());
-                let mut x2 = vec![0; m];
+                let mut x2 = vec![0; m * l];
                 for (pos, &from) in at.iter().enumerate() {
-                    x2[from as usize] = y[pos]
+                    x2[from as usize * l..][..l].copy_from_slice(&y[pos * l..][..l])
                 }
-                let (diffs2, y2) = clear(&x2, &goal);
+                let (diffs2, y2) = clear(&layers, &x2, &goal);
                 assert_eq!(y2, y);
                 let shifted = |move_v: bool| {
-                    let g: Vec<u8> = (0..k).map(|i| if move_v { diffs[i] ^ diffs2[i] } else { 0 }).collect();
+                    let g: Vec<u8> = (0..k * l).map(|i| if move_v { diffs[i] ^ diffs2[i] } else { 0 }).collect();
                     // Shift polynomials of the mixed sharings: singles are v
                     // then masks; pairs are coins then products.
                     let mut singles: Vec<Vec<u8>> = g.iter().map(|&g| scale(g)).collect();
-                    singles.extend((0..m).map(|i| scale(x[i] ^ x2[i])));
+                    singles.extend((0..m * l).map(|i| scale(x[i] ^ x2[i])));
                     let f: Vec<Vec<u8>> = (0..k).map(|i| scale(bits[i] ^ goal[i])).collect();
                     let mut low: Vec<Vec<u8>> = f.clone();
                     // [r]^2 + [r]_2t stays, and Z^2 is 1 at zero.
                     let mut high: Vec<Vec<u8>> = f.iter().map(|f| times(f, f)).collect();
-                    for i in 0..k {
+                    for i in 0..k * l {
                         // s(X) = r(X) + root, s(0) = the coin.
-                        let mut sp = mixed_low(s + r, d, i);
-                        sp[0] = bits[i];
+                        let c = i % k;
+                        let mut sp = mixed_low(s + r, d, c);
+                        sp[0] = bits[c];
                         let vp = mixed_low(0, s, i);
                         assert_eq!(vp[0], v[i]);
-                        let h = plus(&times(&sp, &vp), &times(&plus(&sp, &f[i]), &plus(&vp, &singles[i])));
+                        let h = plus(&times(&sp, &vp), &times(&plus(&sp, &f[c]), &plus(&vp, &singles[i])));
                         low.push(scale(h[0]));
                         high.push(h);
                     }

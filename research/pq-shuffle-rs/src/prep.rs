@@ -129,6 +129,7 @@ impl Adversary {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Attempt {
+    pub session: Hash,
     pub active: Vec<Pid>,
     /// Empty in the attempt that succeeded.
     pub blamed: Vec<Pid>,
@@ -248,8 +249,13 @@ impl Params {
     fn pairs(&self) -> usize {
         self.switches * (1 + self.limbs)
     }
+    /// Outputs per column of deals: as many as dealers that are honest for
+    /// certain.
+    fn outputs(&self) -> usize {
+        self.n - self.t
+    }
     fn per_dealer(&self, needed: usize) -> usize {
-        needed.div_ceil(self.n - self.t)
+        needed.div_ceil(self.outputs())
     }
 }
 
@@ -260,6 +266,10 @@ pub fn repetitions<F: Gf>() -> usize {
     133usize.div_ceil(F::W - 1)
 }
 
+/// An attempt's seed. A dispute publishes it, so no two attempts share one.
+fn attempt_seed(secret: &Hash, session: &Hash) -> Hash {
+    Stream::new(b"attempt", &[secret, session]).seed()
+}
 fn coin(seed: &Hash) -> Hash {
     Stream::new(b"prep-coin", &[seed]).seed()
 }
@@ -703,7 +713,7 @@ impl Ctx<'_> {
         let p = self.p;
         let na = self.na();
         let [s, r, d, _] = self.parts::<F>();
-        let keep = p.n - p.t;
+        let keep = p.outputs();
         // Mix the dealers' sharings.
         struct Mixed<F: Gf> {
             singles: Vec<F::E>,
@@ -909,7 +919,7 @@ pub fn prepare<F: Gf>(p: Params, pki: &Pki, tag: &[u8], secrets: &[Hash], active
             active: active.clone(),
             session,
         };
-        let seeds: Vec<Hash> = active.iter().map(|&q| Stream::new(b"attempt", &[&secrets[q], &session]).seed()).collect();
+        let seeds: Vec<Hash> = active.iter().map(|&q| attempt_seed(&secrets[q], &session)).collect();
         let mut run = Run::new(p.n, true, Some(adv));
         let result = ctx.execute::<F>(&seeds, &mut run);
         let disputed = matches!(result, Err(Stop::Dispute));
@@ -922,6 +932,7 @@ pub fn prepare<F: Gf>(p: Params, pki: &Pki, tag: &[u8], secrets: &[Hash], active
             *a += *b
         }
         attempts.push(Attempt {
+            session,
             active: active.clone(),
             blamed: blamed.iter().copied().collect(),
             complaints: run.complaints,
@@ -990,6 +1001,8 @@ pub(crate) mod tests {
         // failed attempt named one.
         let (last, failed) = got.attempts.split_last().unwrap();
         assert!(last.blamed.is_empty() && failed.len() <= p.t);
+        let sessions: BTreeSet<Hash> = got.attempts.iter().map(|a| a.session).collect();
+        assert_eq!(sessions.len(), got.attempts.len());
         for a in failed {
             assert!(!a.blamed.is_empty());
             assert!(a.blamed.iter().all(|b| acts.iter().any(|x| x.0 == *b)), "{acts:?} blamed {:?}", a.blamed);
@@ -1119,6 +1132,24 @@ pub(crate) mod tests {
             retried += run(p, &acts).attempts.len() - 1;
         }
         assert!(retried > 50, "{retried}");
+    }
+
+    /// A dispute publishes the seeds of its attempt: they say nothing about
+    /// another attempt's. And a deal's plaintext has one length.
+    #[test]
+    fn prep_seeds_and_deals_are_bound_to_their_attempt() {
+        assert_ne!(attempt_seed(&[1; 32], &[2; 32]), attempt_seed(&[1; 32], &[3; 32]));
+        let pki = Pki::new(&[3; 32], 7);
+        let ctx = Ctx { p: P, pki: &pki, active: (0..7).collect(), session: [0; 32] };
+        let run = Run::new(7, true, None);
+        let deal = ctx.dealing::<G8>(2, &[5; 32], &run);
+        for ri in (0..7).filter(|&r| r != 2) {
+            let good = &deal.plain[ri];
+            assert!(ctx.parse::<G8>(2, ri, good).is_some());
+            assert_eq!(good.len(), ctx.parse_len::<G8>(2, ri));
+            assert!(ctx.parse::<G8>(2, ri, &good[..good.len() - 1]).is_none());
+            assert!(ctx.parse::<G8>(2, ri, &[&good[..], &[0]].concat()).is_none());
+        }
     }
 
     /// The extraction lemma for every active set and every n - t honest
