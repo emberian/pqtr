@@ -14,13 +14,16 @@ mod sharing;
 mod tag;
 mod tickets;
 pub use envelope::{Access, Disclosure, open_branch, seal_branches, sealed_to, sealed_under};
-pub use lanes::{Clock, Evidence, Resolution, Resolver};
+pub use lanes::{Clock, Decision, Evidence, Resolution, Resolver};
 pub use linear::{LinearPolicy, SumRelease};
 pub use master::Master;
 pub use opening::KeyOpening;
 pub use policy::{Formula, Roster};
 pub use pqtr_core::Slot;
-pub use reservation::{Cell, DoubleAssignment, Receipt, Reservation, TicketBook, admission_key};
+pub use reservation::{
+    Ack, Acknowledger, Admission, Cell, DoubleAssignment, Funding, Receipt, Reservation,
+    admission_key,
+};
 pub use schedule::*;
 pub use tag::{Kind, Tag};
 pub use tickets::{
@@ -72,11 +75,21 @@ pub enum Error {
     WrongTickets,
     /// The opened ticket is in the finalized list, so it is no evidence.
     NotExcluded,
+    /// The lane's outcome is not admitted, or the block that admitted it is
+    /// not yet committed locally: nothing may be released.
+    NotDecided,
     /// The ticket has a holder, the space is used up, or the ticket's cell
     /// is already in the block.
     TicketTaken,
-    /// A signature that does not verify, or a key that is not the holder's.
+    /// A signature that does not verify, a key that is not the holder's, or
+    /// a receipt without a quorum of valid acknowledgments.
     BadSignature,
+    /// An acknowledgment or a reservation at or after the lane's freeze.
+    Frozen,
+    /// The chain could not charge the reservation's funding reference.
+    Unfunded,
+    /// The ticket is held, but no quorum receipt for it is on record.
+    Unacknowledged,
     /// The two receipts do not assign one ticket to two holders.
     NotDoubleAssignment,
 }

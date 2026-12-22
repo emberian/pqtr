@@ -142,9 +142,8 @@ fn main() {
             }
         }
         let before = master.export().len();
-        master
-            .resolve_tickets(&epoch, lane, &patterns[4].1)
-            .unwrap();
+        // What resolve_tickets leaves: the release above, then the erased lane.
+        master.puncture_lane(lane);
         state = (before, master.export().len());
     }
     let ms = |total: f64| 1000.0 * total / f64::from(N);

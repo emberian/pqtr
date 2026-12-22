@@ -12,6 +12,7 @@
 //! seed is X(`pqtr/v2/seed` || node || ...) and a ticket's is
 //! X(`pqtr/v2/ticket-seed` || node || ...), both domain-separated from the
 //! children X(`pqtr/v2/ggm` || node), so no two uses share a value.
+use crate::lanes::Decision;
 use crate::schedule::{Commitment, Entry, Epoch, Member, Release, slot_leaf};
 use crate::tag::{Kind, PATH, Tag};
 use crate::tickets::{CoverNode, MAX_TICKET_BITS, TicketRelease, TicketTable, cover, position};
@@ -308,19 +309,27 @@ impl Master {
         Ok(release)
     }
 
-    /// The release rule for a ticketed tag: release the cover of the
-    /// included tickets (None when the block included none), then erase the
-    /// whole lane, and with it every ticket node. The excluded tickets'
-    /// keys are then derivable from nothing this master holds, so a later
-    /// corruption does not open what was sealed to them. The timing rule of
-    /// [Master::resolve] applies.
+    /// The release rule for a ticketed lane: release the cover of the
+    /// decision's ticket list (None when the block included no ticket),
+    /// then erase the whole lane, and with it every ticket node. The
+    /// excluded tickets' keys are then derivable from nothing this master
+    /// holds, so a later corruption does not open what was sealed to them.
+    /// As for [Master::resolve], a [Decision] exists only after the local
+    /// commit of the admitting block.
     pub fn resolve_tickets(
         &mut self,
         epoch: &Epoch,
-        tag: Tag,
-        included: &[u32],
+        decision: &Decision,
     ) -> Result<Option<TicketRelease>, Error> {
-        epoch.tickets(tag)?;
+        let tag = decision.tag();
+        let (_, table) = epoch.tickets(tag)?;
+        let (bits, included) = decision
+            .ticket_bits()
+            .zip(decision.included())
+            .ok_or(Error::WrongSlot)?;
+        if bits != table.bits {
+            return Err(Error::WrongSlot);
+        }
         let release = match included {
             [] => None,
             some => Some(self.ticket_release(epoch, tag, some)?),
@@ -329,12 +338,13 @@ impl Master {
         Ok(release)
     }
 
-    /// The release rule for an exclusive lane: release the admitted
+    /// The release rule for an exclusive lane: release the decided
     /// outcome, then erase every outcome of the lane, the released one
-    /// included (its seed is public from now on). Call only after the local
-    /// commit of the block that admitted the outcome, never while voting on
-    /// it: a release attached to a precommit can leak an outcome that loses.
-    pub fn resolve(&mut self, epoch: &Epoch, tag: Tag) -> Result<Release, Error> {
+    /// included (its seed is public from now on). A [Decision] exists only
+    /// once the block that admitted the outcome is committed locally, so no
+    /// release can ride on a vote for a block that may still lose.
+    pub fn resolve(&mut self, epoch: &Epoch, decision: &Decision) -> Result<Release, Error> {
+        let tag = decision.tag();
         let r = self.release(epoch, tag)?;
         self.puncture_lane(tag);
         Ok(r)

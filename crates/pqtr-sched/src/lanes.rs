@@ -4,8 +4,10 @@
 //! declared kind, and admits failure (the last outcome) at the deadline.
 //! Operators release exactly the admitted tag and puncture the lane.
 //!
-//! "Admitted" means decided: the state here is the state of committed
-//! blocks. An operator calls [crate::Master::resolve] only after its own local
+//! Applying a block ([Resolver::submit], [Resolver::tick]) and committing
+//! it ([Resolver::commit]) are separate steps, because they are separate
+//! in the consensus protocol: a validator executes a proposal while it is
+//! still voting on it. An operator may release only after its own local
 //! commit of the block that admitted the outcome (for a BFT chain, in the
 //! vote extension of the next height or later), never while voting on that
 //! block. Tendermint lets an honest validator precommit different values in
@@ -13,11 +15,18 @@
 //! an adversary with f validators collect 2f honest releases for an outcome
 //! that loses. Only under this rule is `Equivocation` sound evidence.
 //!
+//! The rule is enforced here, not left to the caller: [Resolver::decision]
+//! issues a [Decision] only for an outcome whose admitting block is locally
+//! committed, and [crate::Master::resolve] takes nothing else.
+//!
 //! This module is a model of the home chain's state machine. Verifying a
 //! foreign chain's finality, a signer threshold or a TLS notary is the
 //! integrator's [Evidence] implementation; only the clock is built in.
 use crate::Error;
+use crate::reservation::{Admission, Cell, Funding, Receipt, Reservation, TicketBook};
+use crate::schedule::Commitment;
 use crate::tag::{Kind, Tag};
+use crate::tickets::{ExcludedTicket, MAX_TICKET_BITS};
 use pqtr_core::{Hash, Slot, sha3_256};
 use std::collections::BTreeMap;
 
@@ -85,13 +94,54 @@ struct Lane {
     resolution: Resolution,
     digest: Hash,
     admitted: Option<(u32, u64)>,
+    /// Set for a ticketed lane.
+    book: Option<TicketBook>,
 }
 
-/// Home-chain lane state for one chain and epoch.
+/// A lane's admitted outcome, once the block that admitted it is committed
+/// locally. Only [Resolver::decision] makes one; it is what an operator
+/// releases against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    tag: Tag,
+    height: u64,
+    founding: Hash,
+    /// For a ticketed lane: the ticket space and the admitted outcome's
+    /// tickets that have a cell, ascending.
+    tickets: Option<(u8, Vec<u32>)>,
+}
+
+impl Decision {
+    /// The admitted tag: the one tag of its lane that may be released.
+    pub fn tag(&self) -> Tag {
+        self.tag
+    }
+    /// The height of the block that admitted it.
+    pub fn height(&self) -> u64 {
+        self.height
+    }
+    /// The digest of the lane's founding record.
+    pub fn founding(&self) -> Hash {
+        self.founding
+    }
+    /// For a ticketed lane, its ticket space.
+    pub fn ticket_bits(&self) -> Option<u8> {
+        self.tickets.as_ref().map(|t| t.0)
+    }
+    /// For a ticketed lane, the finalized ticket list of the admitted tag:
+    /// all that a member reads before it releases.
+    pub fn included(&self) -> Option<&[u32]> {
+        self.tickets.as_ref().map(|t| t.1.as_slice())
+    }
+}
+
+/// Home-chain lane state for one chain and epoch, as one validator sees it.
 pub struct Resolver {
     chain_id: u64,
     epoch: u64,
     lanes: BTreeMap<(Kind, u64), Lane>,
+    /// The height of the last block this validator committed locally.
+    committed: Option<u64>,
 }
 
 impl Resolver {
@@ -100,7 +150,151 @@ impl Resolver {
             chain_id,
             epoch,
             lanes: BTreeMap::new(),
+            committed: None,
         }
+    }
+
+    /// A block at this height may still change the state: it is above the
+    /// last local commit.
+    fn open(&self, height: u64) -> Result<(), Error> {
+        match self.committed {
+            Some(c) if height <= c => Err(Error::WrongLane),
+            _ => Ok(()),
+        }
+    }
+
+    /// Record the local commit of every block up to `height`. Heights only
+    /// grow.
+    pub fn commit(&mut self, height: u64) -> Result<(), Error> {
+        if self.committed.is_some_and(|c| height < c) {
+            return Err(Error::WrongLane);
+        }
+        self.committed = Some(height);
+        Ok(())
+    }
+
+    /// The lane's admitted outcome, if the block that admitted it is
+    /// committed locally; otherwise `NotDecided`, also while the outcome is
+    /// admitted only in a block that is still being voted on.
+    pub fn decision(&self, kind: Kind, lane: u64) -> Result<Decision, Error> {
+        let l = self.lanes.get(&(kind, lane)).ok_or(Error::WrongLane)?;
+        let (outcome, height) = l.admitted.ok_or(Error::NotDecided)?;
+        if self.committed.is_none_or(|c| c < height) {
+            return Err(Error::NotDecided);
+        }
+        Ok(Decision {
+            tag: self.tag(kind, lane, outcome),
+            height,
+            founding: l.digest,
+            tickets: l.book.as_ref().map(|b| (b.bits, b.included(outcome))),
+        })
+    }
+
+    /// Found a ticketed lane: the resolution, a ticket space of 2^bits per
+    /// outcome, and the admission rule. The digest covers all three.
+    pub fn found_ticketed(
+        &mut self,
+        lane: u64,
+        resolution: Resolution,
+        bits: u8,
+        admission: Admission,
+    ) -> Result<Hash, Error> {
+        if bits > MAX_TICKET_BITS {
+            return Err(Error::InvalidAccess);
+        }
+        let digest = sha3_256(&[
+            b"pqtr/v2/ticketed-resolution",
+            &resolution.encode(),
+            &[bits],
+            &admission.encode(),
+        ]);
+        self.insert(
+            lane,
+            resolution,
+            digest,
+            Some(TicketBook::new(bits, admission)),
+        )
+    }
+
+    /// The book of a ticketed lane that still takes reservations and cells:
+    /// its outcome is not yet admitted.
+    fn book(&mut self, tag: Tag, height: u64) -> Result<&mut TicketBook, Error> {
+        self.open(height)?;
+        if tag.slot.chain_id != self.chain_id || tag.slot.epoch != self.epoch {
+            return Err(Error::WrongSlot);
+        }
+        let l = self
+            .lanes
+            .get_mut(&(tag.kind, tag.lane()))
+            .ok_or(Error::WrongLane)?;
+        if l.admitted.is_some() || tag.outcome() >= l.resolution.outcomes {
+            return Err(Error::WrongLane);
+        }
+        l.book.as_mut().ok_or(Error::WrongSlot)
+    }
+
+    /// Apply a block at `height` that carries a funded reservation request:
+    /// charged through `funding`, it holds its ticket. Before the freeze,
+    /// and for a ticket nobody holds.
+    pub fn request(
+        &mut self,
+        height: u64,
+        reservation: &Reservation,
+        reference: &Hash,
+        funding: &mut dyn Funding,
+    ) -> Result<(), Error> {
+        let tag = reservation.ticket.tag;
+        self.book(tag, height)?
+            .request(height, reservation, reference, funding)
+    }
+
+    /// Apply a block at `height` that carries a quorum receipt for a held
+    /// ticket. Before the freeze, dated no later than the block, for the
+    /// holder and funding on record. Only then may the ticket's cell come.
+    pub fn acknowledge(&mut self, height: u64, receipt: &Receipt) -> Result<(), Error> {
+        let tag = receipt.reservation.ticket.tag;
+        self.book(tag, height)?.acknowledge(height, receipt)
+    }
+
+    /// The lowest ticket of this tag that nobody holds, for a sender to
+    /// request: tickets go out in order, so a block that takes what was
+    /// reserved lists a prefix.
+    pub fn next_free(&self, tag: Tag) -> Option<crate::Ticket> {
+        let l = self.lanes.get(&(tag.kind, tag.lane()))?;
+        let book = l.book.as_ref()?;
+        let j = book.next_free(tag.outcome())?;
+        crate::Ticket::new(tag, book.bits, j).ok()
+    }
+
+    /// Apply a block at `height` that carries a cell. Returns its ticket.
+    pub fn admit_cell(&mut self, height: u64, cell: &Cell) -> Result<u32, Error> {
+        let tag = cell.reservation.ticket.tag;
+        self.book(tag, height)?.admit(cell)
+    }
+
+    /// Who holds a ticket of a ticketed lane, as recorded.
+    pub fn holder(&self, ticket: crate::Ticket) -> Option<Hash> {
+        let l = self.lanes.get(&(ticket.tag.kind, ticket.tag.lane()))?;
+        let book = l.book.as_ref().filter(|b| b.bits == ticket.bits)?;
+        book.holder(ticket.tag.outcome(), ticket.index)
+    }
+
+    /// Check over-release evidence against the lane's own decision. The
+    /// opening shows that its member published a ticket seed of this lane
+    /// that the decision does not release: a ticket of the decided tag
+    /// outside the finalized list, or any ticket of another outcome. An
+    /// honest member does neither.
+    pub fn verify_excluded(&self, evidence: &ExcludedTicket, c: &Commitment) -> Result<(), Error> {
+        let t = evidence.0.ticket;
+        let d = self.decision(t.tag.kind, t.tag.lane())?;
+        let (bits, included) = d.tickets.as_ref().ok_or(Error::WrongSlot)?;
+        if t.bits != *bits {
+            return Err(Error::WrongSlot);
+        }
+        if t.tag != d.tag {
+            return evidence.0.verify(c, t.tag);
+        }
+        evidence.verify(c, d.tag, included)
     }
 
     fn tag(&self, kind: Kind, lane: u64, outcome: u32) -> Tag {
@@ -117,6 +311,17 @@ impl Resolver {
 
     /// Bind a pool lane to a resolution, once. Returns its digest.
     pub fn found(&mut self, lane: u64, resolution: Resolution) -> Result<Hash, Error> {
+        let digest = resolution.digest();
+        self.insert(lane, resolution, digest, None)
+    }
+
+    fn insert(
+        &mut self,
+        lane: u64,
+        resolution: Resolution,
+        digest: Hash,
+        book: Option<TicketBook>,
+    ) -> Result<Hash, Error> {
         if !resolution.valid() {
             return Err(Error::InvalidAccess);
         }
@@ -124,20 +329,21 @@ impl Resolver {
         if self.lanes.contains_key(&key) {
             return Err(Error::WrongLane);
         }
-        let digest = resolution.digest();
         self.lanes.insert(
             key,
             Lane {
                 resolution,
                 digest,
                 admitted: None,
+                book,
             },
         );
         Ok(digest)
     }
 
-    /// Admit the outcome that `evidence` attests, before the deadline and
-    /// at most once. Failure is never admitted from evidence.
+    /// Apply a block at `height` that carries `evidence`: admit the outcome
+    /// it attests, before the deadline and at most once. Failure is never
+    /// admitted from evidence. A committed height is refused.
     pub fn submit(
         &mut self,
         kind: Kind,
@@ -146,6 +352,7 @@ impl Resolver {
         evidence: &[u8],
         verifier: &dyn Evidence,
     ) -> Result<Tag, Error> {
+        self.open(height)?;
         let probe = self.tag(kind, lane, 0);
         let l = self.lanes.get_mut(&(kind, lane)).ok_or(Error::WrongLane)?;
         if l.admitted.is_some() || height >= l.resolution.deadline {
@@ -162,9 +369,11 @@ impl Resolver {
         Ok(self.tag(kind, lane, outcome))
     }
 
-    /// Advance to `height`: every unresolved lane whose deadline has come
-    /// admits failure, or "reached" for a clock. Returns the new tags.
-    pub fn tick(&mut self, height: u64) -> Vec<Tag> {
+    /// Apply a block at `height`: every unresolved lane whose deadline has
+    /// come admits failure, or "reached" for a clock. Returns the new tags.
+    /// A committed height is refused.
+    pub fn tick(&mut self, height: u64) -> Result<Vec<Tag>, Error> {
+        self.open(height)?;
         let mut out = Vec::new();
         for (&(kind, lane), l) in self.lanes.iter_mut() {
             if l.admitted.is_none() && height >= l.resolution.deadline {
@@ -173,11 +382,11 @@ impl Resolver {
                 out.push((kind, lane, o));
             }
         }
-        out.into_iter().map(|(k, l, o)| self.tag(k, l, o)).collect()
+        Ok(out.into_iter().map(|(k, l, o)| self.tag(k, l, o)).collect())
     }
 
-    /// The admitted tag of a lane, if any: what operators must release,
-    /// once the admitting block is committed locally.
+    /// The admitted tag of a lane, if any, committed or not. Operators
+    /// release against [Resolver::decision].
     pub fn admitted(&self, kind: Kind, lane: u64) -> Option<Tag> {
         let l = self.lanes.get(&(kind, lane))?;
         l.admitted.map(|(o, _)| self.tag(kind, lane, o))

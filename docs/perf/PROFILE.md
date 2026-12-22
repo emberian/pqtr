@@ -5,25 +5,31 @@ crate, is in [ROUND2.md](ROUND2.md).
 
 ## Summary
 
-- The per-validator costs in the reports were measured on a machine other jobs
-  held at a load average above 100, in wall time. Measured in CPU time, the C1
-  figures are about 8 times smaller: checking one Prep dealing at n = 2000 is
-  about 9.5 ms (the report has 77.6 ms), so a pool of 667 dealings is about 6.3
-  CPU-seconds (the report has 52); dealing one is about 2.9 s (the report has
-  12.1 s).
-- Of that 9.5 ms, 6.9 ms expands the two ternary challenge matrices from
-  SHAKE256, and most of that is the loop that unpacks two bits at a time, not the
-  hash. The shared kernel does it 3.5 times faster.
-- With the kernels in `crates/pqtr-arith`: one V3S block of a Prep dealing at
-  n = 2000 is proved in 0.76 s instead of 1.26 s and checked in 0.78 ms instead of
-  1.30 ms, with equal proofs, openings and verdicts. Composed, a dealing check
-  goes from 9.5 ms to about 3.7 ms. Nothing in pqtr-c1 calls them yet.
+- The per-validator costs in the C1 report were measured in wall time on a
+  machine other jobs held at a load average above 100. On a quiet x86 core,
+  checking one Prep dealing at n = 2000 takes 17.9 ms (the report has 77.6 ms),
+  so a pool of 667 dealings is 11.9 CPU-seconds (the report has 52), and dealing
+  one takes 6.1 s (the report has 12.1 s). On an M2 Max in CPU time the same
+  check is about 9.5 ms.
+- A dealing check is two things: expanding the two ternary challenge matrices
+  from SHAKE256 (7.9 ms on x86, 6.9 ms on the M2) and the rest, mostly checking
+  the two shares (10.0 ms on x86, 2.6 ms on the M2, where the compiler vectorises
+  more of it). Most of the expansion is the loop that unpacks two bits at a
+  time, not the hash.
+- With the kernels in `crates/pqtr-arith`, on x86: one V3S block of a Prep
+  dealing at n = 2000 is proved in 1.28 s instead of 3.62 s and checked in 2.93
+  ms instead of 5.33 ms; the expansion takes 2.0 ms instead of 4.7 ms; the
+  forward transform of degree 4096 takes 32 instead of 229 microseconds. Proofs,
+  openings and verdicts are equal. Composed, a dealing check goes from 17.9 ms
+  to 9.0 ms and a dealing from 6.1 s to 2.6 s. Nothing in pqtr-c1 calls the
+  kernels yet.
 - Landed for the whole workspace: Keccak through the ARMv8 SHA3 instructions,
-  1.41 times faster on this CPU, with identical outputs.
+  1.41 times faster on the M2, with identical outputs. No effect on x86.
 - In pqtr-tske one function, `dkg::deal_weights`, is 90% of the check every
-  validator runs over the board (0.86 s for 100 dealers and 2 slots). In pqtr-mpc
-  SHAKE256 is 40% of key generation.
-- No per-validator loop in any crate uses more than one core.
+  validator runs over the board (1.91 s on x86 for 100 dealers and 2 slots). In
+  pqtr-mpc SHAKE256 is 40% of key generation.
+- No per-validator loop in any crate uses more than one core, and the x86 build
+  uses no instruction set beyond the baseline.
 
 ## How these were measured
 
@@ -34,22 +40,25 @@ crate, is in [ROUND2.md](ROUND2.md).
   profiles, come from `pqtr-prof` (same package), which prints CPU seconds per
   call. Construction A has its own benchmark in `crates/pqtr-sched/benches`
   (docs/BENCH.md) and was not re-run.
-- **Machine.** A 12-core Apple M2 Max laptop, Rust 1.98.0-nightly, bench profile
-  (thin LTO, one codegen unit). Other jobs kept its load average between 150 and
-  250 throughout. CPU time removes the time spent descheduled; it does not remove
-  cache pressure or runs on the efficiency cores. Repeats of the same benchmark
-  an hour apart differed by up to 15%. Read ratios within one table; treat single
-  figures as good to that 15%.
-- **A quiet x86 box was not reached.** The benches were synced to it and the
-  build waited more than 35 minutes for one of its three build slots without
-  getting one. The figures below are all from the laptop. The x86 numbers will
-  differ in two known places: the Keccak change does nothing there, and the
-  ChaCha20 code already uses AVX2 there.
+- **Two machines.**
+  - *M2*: a 12-core Apple M2 Max laptop. Other jobs kept its load average
+    between 150 and 250 throughout. CPU time removes the time spent descheduled;
+    it does not remove cache pressure or runs on the efficiency cores. Repeats of
+    one benchmark an hour apart differed by up to 15%. 1 s per benchmark. Read
+    ratios within one table; treat single figures as good to that 15%.
+  - *x86*: a Ryzen AI 9 HX PRO 370 (Zen 5), each benchmark process alone on its
+    own isolated core (three processes on three cores of one cluster), the cores
+    pinned at 4000 MHz, the rest of the machine busy on other cores. 2 s per
+    benchmark. The build is the default `x86_64-unknown-linux-gnu` target: SSE2
+    only, no AVX2.
+  - Both: Rust 1.98.0-nightly, bench profile (thin LTO, one codegen unit).
+  - Unless a table says x86, its figures are from the M2.
 - **Profiles** are call stacks sampled at 1 ms (`sample`) while `pqtr-prof` or a
   benchmark under `--profile-time` ran one operation in a loop. Shares are of
   samples in that operation. The pqtr-c1 n = 100 and pqtr-mpc profiles, and the
   pqtr-mpc n = 31 and n = 100 generation times, were taken before the Keccak
   change; everything else after it.
+- Every median is in `bench-m2.tsv` and `bench-x86.tsv` beside this file.
 - Every "new" figure is for code whose output is compared with the old code's in
   `crates/pqtr-bench/tests/equivalence.rs` (6 tests) or in `pqtr-arith`'s own
   tests (8 tests).
@@ -292,26 +301,98 @@ In `Dealing::generate` the largest item is `Xof::fq_vec`, which draws 1536 bytes
 of SHAKE256 per call to produce 66 field elements. Release is signature
 verification: 81 of the 117 microseconds.
 
+## On the quiet x86 core
+
+C1 at n = 2000 (P-R4096-N2000, degree 666), measured directly with `pqtr-prof`:
+
+| Operation | Time |
+|---|---:|
+| Prep: deal (2000 envelopes) | 6.06 s |
+| Prep: check one dealing, challenge already expanded | 10.0 ms |
+| Prep: expand the two challenges | 7.9 ms |
+| V3S block, 8192 columns: prove, old / new | 3.62 s / 1.28 s |
+| V3S block, 8192 columns: check one share, old / new | 5.33 ms / 2.93 ms |
+| V3S block, 4096 columns: prove, old / new | 1.71 s / 0.58 s |
+| V3S block, 4096 columns: check one share, old / new | 3.49 ms / 1.80 ms |
+
+The two V3S blocks are 5.33 s of the 6.06 s dealing and 8.8 ms of the 10.0 ms
+check. Replacing them at the measured ratios, and the expansion by 1.5 times the
+new 8192-column figure below: a dealing 2.6 s, a check 5.9 + 3.0 = 9.0 ms
+instead of 17.9, a pool of 667 dealings 6.0 CPU-seconds instead of 11.9 (1333
+dealings: 12.0 instead of 23.9).
+
+Kernels beside the code they replace:
+
+| Operation | Old | New | Ratio |
+|---|---:|---:|---:|
+| 4096 products with a fixed factor | 11.0 us | 5.0 us | 2.2 |
+| forward transform, degree 4096 | 229 us | 31.8 us | 7.2 |
+| inverse transform | 87.7 us | 32.6 us | 2.7 |
+| evaluate one sharing polynomial at 2000 points | 77.2 us | 17.3 us | 4.5 |
+| evaluate 384 polynomials of degree 666 at a point | 2.19 ms | 0.32 ms | 6.8 |
+| expand a 384 x 8192 challenge | 4.66 ms | 2.03 ms | 2.3 |
+| apply it to one vector | 2.46 ms | 1.55 ms | 1.6 |
+| project 667 coefficient vectors, 256 columns | 54.4 ms | 16.3 ms | 3.3 |
+| V3S block, prove, n = 100 | 146 ms | 71.7 ms | 2.03 |
+| V3S block, check one share, n = 100 | 2.61 ms | 1.72 ms | 1.52 |
+
+Of the 2.03 ms expansion, 1.58 ms is SHAKE256 output (2.0 ns per byte with the
+portable permutation). The old forward transform is 2.6 times slower than the
+old inverse on this target; the new ones are equal.
+
+Other crates, same machine:
+
+| Operation | Time |
+|---|---:|
+| Keccak-256, 1 kB / Merkle node / tree of 2,000 leaves | 2.33 us / 320 ns / 646 us |
+| body seal, 64 kB | 62 us |
+| ML-DSA-65 key generation / sign / verify | 150 us / 1.20 ms / 101 us |
+| C1 ring product / encrypt / decrypt / `key_valid` | 471 us / 3.56 ms / 7.75 ms / 1.77 ms |
+| C1 decode 67 rows of 4096 columns | 47.0 ms |
+| C1 Gaussian polynomial at `sigma_p_deal` | 20.4 ms |
+| C1 Prep at n = 100: deal / check / expand | 288 ms / 4.89 ms / 7.84 ms |
+| mpc: generate one key, whole network, n = 16 / 31 / 100 | 55.1 ms / 146 ms / 1.04 s |
+| mpc: release, n = 100, all votes | 2.00 ms |
+| mpc: Shamir shares of one value, n = 100 / 2000 | 14.0 us / 6.45 ms |
+| ML-KEM-768 key generation / encapsulate / decapsulate | 14.2 / 15.1 / 16.2 us |
+| tske: dealer, 2 slots, n = 100 (generate, post, 100 openings) | 62.0 ms |
+| tske: public checks of all deal posts, n = 16 / 100 | 307 ms / 1.91 s |
+| tske: apply a projection | 1.00 ms |
+| tske: verify one release / combine 67 | 119 us / 8.19 ms |
+
+Sealing is 2.7 times faster here than on the M2 (the ChaCha20 code picks AVX2
+at run time); the C1 arithmetic is 2 to 4 times slower, because the M2 build
+vectorises with NEON and this build has only SSE2.
+
+These are from a second pass, on binaries built in a target directory of their
+own. A first pass an hour earlier, from a target directory shared with other
+work, agrees on 220 benchmarks with a median ratio of 0.98; 48 differ by more
+than 5% and 7 by more than 10%, the largest being the fixed-factor products (3.7 us then, 5.0 us now)
+and the old expansion (5.6 ms then, 4.7 ms now). The n = 2000 figures were 4 to
+10% lower in the first pass. Read the x86 figures as good to 10%.
+
 ## Ranked by effect on what a validator pays
 
 "Measured" ratios are from the tables above; the others are estimates.
 
 | # | Change | Where | Gain | Status |
 |---:|---|---|---|---|
-| 1 | Unpack the challenge matrix a byte at a time | C1 Prep and DKG check: 73% of 9.5 ms | 3.5 on the expansion (measured) | kernel in pqtr-arith |
-| 2 | Check the dealings of a pool on all cores | C1: 6.3 to 12.7 CPU-s per pool | 6 to 8 in wall time (estimated) | round two |
-| 3 | `deal_weights` and `Projection::apply` as vector products | TSKE board check: 90% of 0.86 s | 10 (estimated) | round two |
-| 4 | Keccak on the SHA3 instructions | every hash; 40% of mpc generation | 1.41 (measured) | landed |
-| 5 | Share check on fixed-factor products and two-limb dot products | C1 check: 21% of 9.5 ms | 1.67 (measured) | kernel in pqtr-arith |
-| 6 | V3S prover: Shoup transforms, batched share writes, then threads | C1 dealer: 1.9 of 2.9 s | 1.67 (measured), then 6 (estimated) | kernel in pqtr-arith |
-| 7 | Batched SHAKE256 for independent streams | C1 expansion after 1; mpc mask streams | 1.6 (estimated) | round two |
-| 8 | Many-point evaluation in 16-bit lanes; parity checks computed once | mpc `Party::deal` (16%); release at large n | 20 on sharing (estimated) | round two |
-| 9 | ChaCha20 with NEON | C1 envelopes (15% of a dealing), every sealed body | 1.40 (measured) | one build flag, round two |
-| 10 | ML-DSA verification: parallel, then a faster implementation | TSKE and C1 release (70% of `verify_release`) | 6 in wall time (estimated) | round two |
+| 1 | Share check on fixed-factor products and two-limb dot products | C1 check: 8.8 of 17.9 ms (x86), 2.0 of 9.5 (M2) | 1.9 x86, 1.67 M2 (measured) | kernel in pqtr-arith |
+| 2 | Unpack the challenge matrix a byte at a time | C1 check: 7.9 of 17.9 ms (x86), 6.9 of 9.5 (M2) | 2.3 x86, 3.5 M2 (measured) | kernel in pqtr-arith |
+| 3 | Check the dealings of a pool on all cores | C1: 12 to 24 CPU-s per pool (x86) | 6 to 8 in wall time (estimated) | round two |
+| 4 | `deal_weights` and `Projection::apply` as vector products | TSKE board check: 90% of 1.91 s (x86) | 10 (estimated) | round two |
+| 5 | V3S prover: Shoup transforms, batched share writes, column-wise projection; then threads | C1 dealer: 5.3 of 6.1 s (x86) | 2.8 x86, 1.67 M2 (measured); then 6 (estimated) | kernel in pqtr-arith |
+| 6 | Keccak on the SHA3 instructions | every hash on aarch64; 40% of mpc generation | 1.41 (measured) | landed |
+| 7 | Build for AVX2 on x86, or choose at run time | every vectorisable loop: projections, limb products, lane-wise additions | 2 (estimated from the M2 to x86 gap) | round two |
+| 8 | Batched SHAKE256 for independent streams | C1 expansion after 2 (78% hash); mpc mask streams | 1.6 (estimated) | round two |
+| 9 | Many-point evaluation in 16-bit lanes; parity checks computed once | mpc `Party::deal` (16% at n = 100); release at large n | 20 on sharing (estimated) | round two |
+| 10 | ML-DSA verification: in parallel, then a faster implementation | TSKE and C1 release (101 of 119 us per release on x86) | 6 in wall time (estimated) | round two |
 
-Also worth doing, smaller: the ring transform (2.2 to 2.7 times, measured, halves
-encrypt and `key_valid`); Gaussian sampling at `sigma_p_deal` (a quarter of the
-dealer's time at n = 100); exact-length SHAKE reads in `Xof::fq_vec`.
+Also worth doing, smaller: the ring transform (2.7 to 7.2 times on x86, 2.2 to
+2.7 on the M2, measured; encrypt, decrypt and `key_valid` are mostly
+transforms); ChaCha20 with NEON on aarch64 (1.40, measured); Gaussian sampling
+at `sigma_p_deal` (a fifth to a quarter of the dealer's time at n = 100); exact-length SHAKE
+reads in `Xof::fq_vec`.
 
 ## What changed in this round
 

@@ -22,7 +22,7 @@ Beyond plain release the crate provides:
 * linear release (`LinearPolicy`): members release sums of private mask
   shares, so that a batch of sealed vectors reveals only its sum (no proof;
   see "Linear release" for the two rules this rests on);
-* ticketed lanes (`Master::commit_ticketed`, `TicketBook`,
+* ticketed lanes (`Master::commit_ticketed`, `Resolver::found_ticketed`,
   `TicketRelease`): a key per reserved ticket in place of a key per tag,
   so that an order sealed for a block and left out of it stays sealed, also
   after every member is corrupted (see "Ticketed lanes").
@@ -78,7 +78,15 @@ the listed tickets, and erases the lane.
 
 ```rust
 use pqtr_core::sig;
-use pqtr_sched::{Access, Cell, Error, Master, Slot, Tag, Ticket, TicketBook, admission_key};
+use pqtr_sched::*;
+# struct Ledger(Vec<[u8; 32]>);
+# impl Funding for Ledger {
+#     fn charge(&mut self, _: &Reservation, r: &[u8; 32]) -> Result<(), Error> {
+#         let at = self.0.iter().position(|x| x == r).ok_or(Error::Unfunded)?;
+#         self.0.remove(at);
+#         Ok(())
+#     }
+# }
 # fn main() -> Result<(), Error> {
 let lane = Tag::round(Slot { chain_id: 1, epoch: 9, round: 31, outcome: 0 });
 let bits = 4; // 16 tickets; the default is pqtr_sched::TICKET_BITS = 12
@@ -88,11 +96,28 @@ for id in [5, 17, 400] {
     let epoch = master.commit_ticketed(id, &[], &[(lane, bits)])?;
     operators.push((master, epoch));
 }
-// Before the block: the chain assigns tickets to admission keys.
-let mut book = TicketBook::new(lane, bits)?;
-let (vk, sk) = sig::keygen(&[1; 32]);
-let mine = book.reserve(admission_key(&vk))?;
-let other = book.reserve([9; 32])?;
+// The lane's founding record: 2 of 3 acknowledgers, freeze at height 10.
+let ack_keys: Vec<_> = (0..3u8).map(|i| sig::keygen(&[i; 32])).collect();
+let admission = Admission::new(ack_keys.iter().map(|k| k.0.clone()).collect(), 2, 10)?;
+let mut acks: Vec<_> = ack_keys.into_iter().enumerate()
+    .map(|(i, (_, sk))| Acknowledger::new(i as u16, sk)).collect();
+let mut chain = Resolver::new(1, 9);
+let resolution = Resolution { kind: Kind::OwnChain, outcomes: 2, deadline: 50, verifier: vec![] };
+chain.found_ticketed(31, resolution, bits, admission.clone())?;
+let mut ledger = Ledger(vec![[1; 32], [2; 32]]);
+// Before the freeze: a funded request holds the lowest free ticket, and a
+// quorum receipt for it makes it admissible.
+let mut reserve = |chain: &mut Resolver, holder, paid: [u8; 32], h: u64| -> Result<_, Error> {
+    let r = Reservation { ticket: chain.next_free(lane).unwrap(), holder };
+    chain.request(h, &r, &paid, &mut ledger)?;
+    let signed = acks[..2].iter_mut()
+        .map(|a| a.ack(&admission, &r, &paid, h)).collect::<Result<_, _>>()?;
+    chain.acknowledge(h, &Receipt::new(r, paid, h, signed))?;
+    Ok(r)
+};
+let (vk, sk) = sig::keygen(&[7; 32]);
+let mine = reserve(&mut chain, admission_key(&vk), [1; 32], 1)?;
+let other = reserve(&mut chain, [9; 32], [2; 32], 2)?;
 // Seal to the keys of the reserved ticket, each checked against its root.
 let seal_to = |t: Ticket| {
     let keys: Vec<_> = operators
@@ -105,13 +130,23 @@ let access = seal_to(mine.ticket)?;
 let cell = Cell::new(mine, &vk, &sk, access.encrypt(b"auction-3", b"bid")?)?;
 let left_out = seal_to(other.ticket)?;
 let unseen = left_out.encrypt(b"auction-3", b"other bid")?;
-// The block includes the first cell only and is decided.
-book.admit(&cell)?;
-let included = book.finalize();
-// After its local commit each operator releases the cover and erases.
+// Block 3 includes the first cell only; block 4 admits the outcome.
+chain.admit_cell(3, &cell)?;
+struct Decided;
+impl Evidence for Decided {
+    fn kind(&self) -> Kind { Kind::OwnChain }
+    fn outcome(&self, _: &[u8], _: Tag, _: &[u8]) -> Option<u32> { Some(0) }
+}
+chain.submit(Kind::OwnChain, 31, 4, &[], &Decided)?;
+// While block 4 is being voted on, nothing may be released.
+assert_eq!(chain.decision(Kind::OwnChain, 31), Err(Error::NotDecided));
+chain.commit(4)?;
+let decision = chain.decision(Kind::OwnChain, 31)?;
+assert_eq!(decision.included(), Some(&[mine.ticket.index][..]));
+// Each operator releases the cover of the decided list and erases.
 let releases: Vec<_> = operators
     .iter_mut()
-    .map(|(m, e)| m.resolve_tickets(e, lane, &included).unwrap().unwrap())
+    .map(|(m, e)| m.resolve_tickets(e, &decision).unwrap().unwrap())
     .collect();
 assert_eq!(access.decrypt(b"auction-3", &cell.ciphertext, &releases)?, b"bid");
 assert_eq!(left_out.decrypt(b"auction-3", &unseen, &releases),
@@ -130,15 +165,23 @@ What this rests on, beyond the rest of the crate:
   before it releases, can still open every ticket of the lane; t of them
   open an excluded order. The claim is about members that erased.
 * **One holder per ticket.** Whoever gets a ticket listed gets its keys
-  released. The chain must assign each ticket once and list it only with a
-  ciphertext that names it and that the holder's admission key signed.
-  `TicketBook` states that rule. A proposer that signs two receipts for one
-  ticket has made `DoubleAssignment` evidence; on a chain that honoured the
-  second receipt the first holder's excluded order opens.
-* **The finalized list.** Members release against the ticket list of the
-  decided block, after their local commit (the timing rule below). A member
-  whose cover reaches a ticket outside the list has published
-  `ExcludedTicket` evidence against itself.
+  released. A ticketed lane in `Resolver` holds each ticket for one funded
+  request, admits a cell only for a ticket whose quorum receipt (t of m
+  acknowledgers, 2t > m, dated before the lane's freeze) is on record, and
+  lists it only with a ciphertext that names it and that the holder's
+  admission key signed. Two receipts for one ticket and two holders are
+  `DoubleAssignment` evidence naming the acknowledgers that signed both;
+  on a chain view that honoured the second, the first holder's excluded
+  order opens.
+* **Paid reservations.** The chain charges each request through
+  `Funding` before it holds the ticket, so exhausting a lane costs one
+  charge per ticket. Nothing is refunded.
+* **The finalized list.** Members release against a `Decision`, which the
+  resolver issues only once the block that admitted the outcome is
+  committed locally (the timing rule below); its ticket list is the cells
+  of the admitted outcome. A member whose cover reaches a ticket outside
+  it, or any ticket of an outcome that lost, has published evidence
+  against itself, which `Resolver::verify_excluded` checks.
 * **Checked keys.** A sender must check every fetched ticket key against
   the member's root (`Roster::ticketed` does, and refuses the roster on one
   bad key). A server that answers with keys of its own making would
@@ -151,8 +194,7 @@ What it does not give:
   and a private way to fetch one ticket's keys out of 2^bits. None of that
   is here. A sender that reuses an admission key links its orders.
 * An included order is opened to everyone, as before.
-* Nothing here pays for or prices a reservation. An unpaid reservation
-  lets anyone exhaust a slot's tickets.
+* The price of a reservation is the chain's: `Funding` only charges it.
 * Rogue keys: a member may still commit a copy of another member's key.
 
 Cost at 4,096 tickets and n = 100 members (measured by

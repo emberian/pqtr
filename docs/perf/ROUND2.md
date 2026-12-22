@@ -5,7 +5,8 @@ Keccak for the whole workspace, and built the kernels below in a new crate,
 `pqtr-arith`, without touching the crates other work was changing. Round two wires
 those kernels in and deletes the code they replace. Every item names its gain:
 "measured" is a figure from PROFILE.md, "estimated" is a calculation that has not
-been run.
+been run. Measured figures here are from the M2 Max unless they say x86; the
+quiet x86 figures, where the gains are larger, are in PROFILE.md.
 
 Two rules for all of it:
 
@@ -134,6 +135,12 @@ already linear.
   102 kB (236 to 168 microseconds). It is a `rustflags` entry in
   `.cargo/config.toml` for `cfg(target_arch = "aarch64")`, which rebuilds
   everything once for everyone, so it waits for a quiet tree.
+- **AVX2 on x86.** The x86 build uses the baseline instruction set, and the
+  vectorisable loops (ternary products, limb products, lane-wise modular
+  additions) run 2 to 4 times slower there than on the M2, which gets NEON by
+  default. Either build validators with `-C target-cpu=x86-64-v3`, or select
+  AVX2 versions of the few hot kernels at run time (which needs `unsafe` in one
+  small module of `pqtr-arith`). Estimated 2 times on those loops; not measured.
 - **ML-DSA-65.** `fips204` expands the public matrix on every call and has no
   vector code: 81 microseconds to verify, about 1.1 ms to sign.
   Release paths are counts of verifications. Options, none measured: verify in

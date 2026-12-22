@@ -70,6 +70,37 @@ impl Evidence for FakeLightClient {
     }
 }
 
+/// Evidence that names its outcome in its first byte, for any kind.
+struct Named(Kind);
+impl Evidence for Named {
+    fn kind(&self) -> Kind {
+        self.0
+    }
+    fn outcome(&self, _: &[u8], _: Tag, evidence: &[u8]) -> Option<u32> {
+        evidence.first().map(|&b| u32::from(b))
+    }
+}
+
+/// A one-lane chain that admits `t`'s outcome at height 1 and commits it:
+/// the decision every operator releases against.
+fn decided(t: Tag) -> Decision {
+    let mut chain = Resolver::new(t.slot.chain_id, t.slot.epoch);
+    let res = Resolution {
+        kind: t.kind,
+        outcomes: t.outcome() + 2,
+        deadline: 10,
+        verifier: vec![],
+    };
+    chain.found(t.lane(), res).unwrap();
+    let outcome = [t.outcome() as u8];
+    chain
+        .submit(t.kind, t.lane(), 1, &outcome, &Named(t.kind))
+        .unwrap();
+    assert_eq!(chain.decision(t.kind, t.lane()), Err(Error::NotDecided));
+    chain.commit(1).unwrap();
+    chain.decision(t.kind, t.lane()).unwrap()
+}
+
 fn packet(params: &[u8], lane: u64, outcome: u32) -> Vec<u8> {
     let mut e = outcome.to_le_bytes().to_vec();
     e.extend(keccak(&[
@@ -161,18 +192,40 @@ fn resolution_lanes() {
         .submit(Kind::Packets, 3, 10, &packet(&key, 3, 1), &Packets)
         .unwrap();
     assert_eq!(admitted, tag(Kind::Packets, 3, 1));
+    // Admitted in a block that is still being voted on: nothing to release.
+    assert_eq!(chain.decision(Kind::Packets, 3), Err(Error::NotDecided));
     // At most once.
     assert_eq!(
         chain.submit(Kind::Packets, 3, 11, &packet(&key, 3, 0), &Packets),
         Err(Error::WrongLane)
     );
-    assert_eq!(chain.tick(49), vec![]);
-    assert_eq!(chain.tick(50), vec![tag(Kind::Clock, 9, 0)]);
+    assert_eq!(chain.tick(49), Ok(vec![]));
+    assert_eq!(chain.tick(50), Ok(vec![tag(Kind::Clock, 9, 0)]));
     assert_eq!(
         chain.submit(Kind::LightClient, 3, 100, &[0], &FakeLightClient),
         Err(Error::WrongLane)
     );
-    assert_eq!(chain.tick(100), vec![tag(Kind::LightClient, 3, 1)]);
+    // Height 10 committed: the packet lane is decided, the clock (50) and
+    // the light-client failure (100) are not.
+    chain.commit(10).unwrap();
+    let decision = chain.decision(Kind::Packets, 3).unwrap();
+    assert_eq!((decision.tag(), decision.height()), (admitted, 10));
+    assert_eq!(chain.decision(Kind::Clock, 9), Err(Error::NotDecided));
+    assert_eq!(chain.decision(Kind::Packets, 4), Err(Error::WrongLane));
+    // A committed height takes no more blocks; commits only move forward.
+    assert_eq!(chain.tick(10), Err(Error::WrongLane));
+    assert_eq!(
+        chain.submit(Kind::LightClient, 3, 10, &[0], &FakeLightClient),
+        Err(Error::WrongLane)
+    );
+    assert_eq!(chain.commit(9), Err(Error::WrongLane));
+    assert_eq!(chain.tick(100), Ok(vec![tag(Kind::LightClient, 3, 1)]));
+    assert_eq!(chain.decision(Kind::LightClient, 3), Err(Error::NotDecided));
+    chain.commit(100).unwrap();
+    assert_eq!(
+        chain.decision(Kind::LightClient, 3).unwrap().tag(),
+        tag(Kind::LightClient, 3, 1)
+    );
     assert_eq!(chain.admitted(Kind::Packets, 3), Some(admitted));
 
     // Operators hold keys for every outcome of both lanes with index 3.
@@ -186,7 +239,7 @@ fn resolution_lanes() {
     let ct = a.encrypt(b"", b"fill").unwrap();
     let releases: Vec<Release> = ops
         .iter_mut()
-        .map(|o| o.master.resolve(&o.epoch, admitted).unwrap())
+        .map(|o| o.master.resolve(&o.epoch, &decision).unwrap())
         .collect();
     assert!(releases.iter().all(|r| r.tag == admitted));
     assert_eq!(a.decrypt(b"", &ct, &releases).unwrap(), b"fill");
@@ -222,7 +275,7 @@ fn release_to_recipient() {
     assert!(!ct.windows(32).any(|w| w == h || w == &pk[..32]));
     let rs: Vec<Release> = ops
         .iter_mut()
-        .map(|o| o.master.resolve(&o.epoch, s).unwrap())
+        .map(|o| o.master.resolve(&o.epoch, &decided(s)).unwrap())
         .collect();
     assert_eq!(a.check(b"claim", &ct, &rs), Ok(()));
     // Every release in hand, so K is known to everyone: still no body.
@@ -290,7 +343,7 @@ fn branch_sealing_and_forward_secrecy() {
     let realized = tags[0];
     let rs: Vec<Release> = ops
         .iter_mut()
-        .map(|o| o.master.resolve(&o.epoch, realized).unwrap())
+        .map(|o| o.master.resolve(&o.epoch, &decided(realized)).unwrap())
         .collect();
     assert_eq!(
         open_branch(&branches[0], b"plan", &cts[0], &rs, None).unwrap(),

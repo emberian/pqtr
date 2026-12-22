@@ -1,8 +1,8 @@
 use criterion::{BatchSize, Criterion, SamplingMode, criterion_group, criterion_main};
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_sched::{
-    Access, Commitment, Epoch, Formula, Kind, LinearPolicy, Master, PublishedKey, Release, Roster,
-    Slot, SumRelease, Tag, seal_branches,
+    Access, Commitment, Decision, Epoch, Evidence, Formula, Kind, LinearPolicy, Master,
+    PublishedKey, Release, Resolution, Resolver, Roster, Slot, SumRelease, Tag, seal_branches,
 };
 use std::{hint::black_box, time::Duration};
 
@@ -122,6 +122,31 @@ fn epochs(c: &mut Criterion) {
         })
         .collect();
     let e = m.commit(1, &tags).unwrap();
+    // One chain decides every lane for outcome 0 at height 1.
+    struct Named;
+    impl Evidence for Named {
+        fn kind(&self) -> Kind {
+            Kind::OwnChain
+        }
+        fn outcome(&self, _: &[u8], _: Tag, _: &[u8]) -> Option<u32> {
+            Some(0)
+        }
+    }
+    let mut chain = Resolver::new(SLOT.chain_id, SLOT.epoch);
+    for l in 0..1000u64 {
+        let res = Resolution {
+            kind: Kind::OwnChain,
+            outcomes: 2,
+            deadline: 10,
+            verifier: vec![],
+        };
+        chain.found(l, res).unwrap();
+        chain.submit(Kind::OwnChain, l, 1, &[], &Named).unwrap();
+    }
+    chain.commit(1).unwrap();
+    let decisions: Vec<Decision> = (0..1000u64)
+        .map(|l| chain.decision(Kind::OwnChain, l).unwrap())
+        .collect();
     for (name, order) in [
         ("in-order", (0..1000u64).collect::<Vec<_>>()),
         (
@@ -131,7 +156,7 @@ fn epochs(c: &mut Criterion) {
     ] {
         let mut p = Master::import(&m.export()).unwrap();
         for &l in &order {
-            p.resolve(&e, tags[2 * l as usize]).unwrap();
+            p.resolve(&e, &decisions[l as usize]).unwrap();
         }
         println!(
             "resolve-{name}: nodes={} state_bytes={}",
@@ -142,7 +167,7 @@ fn epochs(c: &mut Criterion) {
     epoch.bench_function("resolve", |b| {
         b.iter_batched(
             || Master::import(&m.export()).unwrap(),
-            |mut p| p.resolve(&e, tags[700]).unwrap(),
+            |mut p| p.resolve(&e, &decisions[350]).unwrap(),
             BatchSize::SmallInput,
         )
     });

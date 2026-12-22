@@ -6,6 +6,7 @@ use pqtr_core::{
     sig::{self, SigningKey, VerifyKey},
 };
 use pqtr_sched::*;
+use std::collections::BTreeSet;
 use zeroize::Zeroizing;
 
 const CHAIN: u64 = 42;
@@ -76,19 +77,188 @@ impl Sender {
     /// Seal a payload to the reserved ticket and sign it into a cell.
     fn cell(&self, ops: &[Operator], r: Reservation, payload: &[u8]) -> Cell {
         let ct = access(ops, r.ticket).encrypt(b"ctx", payload).unwrap();
-        Cell::new(r, &self.vk, &self.sk, ct).unwrap()
+        self.sign(r, ct)
+    }
+    fn sign(&self, r: Reservation, ciphertext: Vec<u8>) -> Cell {
+        Cell::new(r, &self.vk, &self.sk, ciphertext).unwrap()
     }
 }
 
-fn resolve(ops: &mut [Operator], at: Tag, included: &[u32]) -> Vec<TicketRelease> {
+const FREEZE: u64 = 1_000;
+const M: u8 = 4;
+const QUORUM: usize = 3;
+
+/// Evidence that names its outcome in its first byte.
+struct Named;
+impl Evidence for Named {
+    fn kind(&self) -> Kind {
+        Kind::OwnChain
+    }
+    fn outcome(&self, _: &[u8], _: Tag, evidence: &[u8]) -> Option<u32> {
+        evidence.first().map(|&b| u32::from(b))
+    }
+}
+
+/// The chain's ledger: payments that can be charged once each.
+#[derive(Default)]
+struct Funds {
+    unspent: BTreeSet<[u8; 32]>,
+    minted: u64,
+}
+
+impl Funds {
+    fn pay(&mut self) -> [u8; 32] {
+        self.minted += 1;
+        let r = keccak(&[b"payment", &self.minted.to_le_bytes()]);
+        self.unspent.insert(r);
+        r
+    }
+}
+
+impl Funding for Funds {
+    fn charge(&mut self, _: &Reservation, reference: &[u8; 32]) -> Result<(), Error> {
+        if self.unspent.remove(reference) {
+            Ok(())
+        } else {
+            Err(Error::Unfunded)
+        }
+    }
+}
+
+fn acknowledger_key(i: u8) -> (VerifyKey, SigningKey) {
+    sig::keygen(&[200 + i; 32])
+}
+
+fn admission(freeze: u64) -> Admission {
+    let keys = (0..M).map(|i| acknowledger_key(i).0).collect();
+    Admission::new(keys, QUORUM, freeze).unwrap()
+}
+
+/// One validator's view of the home chain: ticketed own-chain lanes with
+/// three outcomes (the last is failure), M acknowledgers at threshold
+/// QUORUM, and a ledger. Every call that changes state is one block.
+struct Chain {
+    resolver: Resolver,
+    policy: Admission,
+    acks: Vec<Acknowledger>,
+    funds: Funds,
+    height: u64,
+}
+
+impl Chain {
+    fn new(lanes: &[u64]) -> Self {
+        Self::with_freeze(lanes, FREEZE)
+    }
+
+    fn with_freeze(lanes: &[u64], freeze: u64) -> Self {
+        let policy = admission(freeze);
+        let mut resolver = Resolver::new(CHAIN, EPOCH);
+        for &l in lanes {
+            let res = Resolution {
+                kind: Kind::OwnChain,
+                outcomes: 3,
+                deadline: 1 << 20,
+                verifier: vec![],
+            };
+            resolver
+                .found_ticketed(l, res, BITS, policy.clone())
+                .unwrap();
+        }
+        let acks = (0..M)
+            .map(|i| Acknowledger::new(u16::from(i), acknowledger_key(i).1))
+            .collect();
+        Self {
+            resolver,
+            policy,
+            acks,
+            funds: Funds::default(),
+            height: 0,
+        }
+    }
+
+    fn block(&mut self) -> u64 {
+        self.height += 1;
+        self.height
+    }
+
+    /// Acknowledgments of the first QUORUM acknowledgers at the current
+    /// height.
+    fn receipt(&mut self, r: Reservation, funding: [u8; 32]) -> Receipt {
+        let height = self.height;
+        let acks = self.acks[..QUORUM]
+            .iter_mut()
+            .map(|a| a.ack(&self.policy, &r, &funding, height).unwrap())
+            .collect();
+        Receipt::new(r, funding, height, acks)
+    }
+
+    /// Request the lowest free ticket of `t` for `holder` with a fresh
+    /// payment in one block, and record its quorum receipt in the next.
+    fn reserve_receipt(&mut self, t: Tag, holder: [u8; 32]) -> Receipt {
+        let ticket = self.resolver.next_free(t).unwrap();
+        let r = Reservation { ticket, holder };
+        let funding = self.funds.pay();
+        let h = self.block();
+        self.resolver
+            .request(h, &r, &funding, &mut self.funds)
+            .unwrap();
+        assert_eq!(self.resolver.holder(ticket), Some(holder));
+        let receipt = self.receipt(r, funding);
+        let h = self.block();
+        self.resolver.acknowledge(h, &receipt).unwrap();
+        receipt
+    }
+
+    fn reserve(&mut self, t: Tag, holder: [u8; 32]) -> Reservation {
+        self.reserve_receipt(t, holder).reservation
+    }
+
+    fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {
+        let h = self.block();
+        self.resolver.admit_cell(h, cell)
+    }
+
+    /// Admit `t`'s outcome in the next block, then commit that block.
+    fn decide(&mut self, t: Tag) -> Decision {
+        let h = self.block();
+        let outcome = [t.outcome() as u8];
+        self.resolver
+            .submit(t.kind, t.lane(), h, &outcome, &Named)
+            .unwrap();
+        assert_eq!(
+            self.resolver.decision(t.kind, t.lane()),
+            Err(Error::NotDecided)
+        );
+        self.resolver.commit(h).unwrap();
+        self.resolver.decision(t.kind, t.lane()).unwrap()
+    }
+}
+
+/// Every operator releases against the decision and erases the lane.
+fn resolve(ops: &mut [Operator], d: &Decision) -> Vec<TicketRelease> {
     ops.iter_mut()
-        .map(|o| {
-            o.master
-                .resolve_tickets(&o.epoch, at, included)
-                .unwrap()
-                .unwrap()
-        })
+        .map(|o| o.master.resolve_tickets(&o.epoch, d).unwrap().unwrap())
         .collect()
+}
+
+/// A decided lane whose block lists exactly `included` of `t`'s tickets:
+/// every ticket up to the largest is reserved, only the listed ones get a
+/// cell.
+fn decided_with(ops: &[Operator], t: Tag, included: &[u32]) -> (Chain, Decision) {
+    let mut chain = Chain::new(&[t.lane()]);
+    let max = included.iter().copied().max().unwrap_or(0);
+    for j in 0..=max {
+        let s = Sender::new(100 + j as u8);
+        let r = chain.reserve(t, s.holder());
+        if included.contains(&j) {
+            let one = Access::ticket_threshold(r.ticket, 1, &keys(ops, r.ticket)).unwrap();
+            let ct = one.encrypt(b"ctx", b"x").unwrap();
+            chain.admit(&s.sign(r, ct)).unwrap();
+        }
+    }
+    let d = chain.decide(t);
+    assert_eq!(d.included(), Some(included));
+    (chain, d)
 }
 
 /// Reserve, seal, admit, finalize, release, open. Three orders, one left
@@ -105,13 +275,13 @@ fn ticketed_lane_end_to_end() {
         ops[0].master.release(&ops[0].epoch, lane).err(),
         Some(Error::WrongSlot)
     );
-    let mut book = TicketBook::new(lane, BITS).unwrap();
+    let mut chain = Chain::new(&[30, 31]);
     let senders: Vec<Sender> = (1..=3).map(Sender::new).collect();
     let cells: Vec<Cell> = senders
         .iter()
         .enumerate()
         .map(|(i, s)| {
-            let r = book.reserve(s.holder()).unwrap();
+            let r = chain.reserve(lane, s.holder());
             assert_eq!(r.ticket.index, i as u32);
             s.cell(&ops, r, format!("order {i}").as_bytes())
         })
@@ -124,11 +294,43 @@ fn ticketed_lane_end_to_end() {
         assert_eq!(Cell::decode(&c.encode()).unwrap(), *c);
     }
     // The block takes the first and the third.
-    assert_eq!(book.admit(&cells[0]), Ok(0));
-    assert_eq!(book.admit(&cells[2]), Ok(2));
-    let included = book.finalize();
-    assert_eq!(included, vec![0, 2]);
-    let releases = resolve(&mut ops, lane, &included);
+    assert_eq!(chain.admit(&cells[0]), Ok(0));
+    assert_eq!(chain.admit(&cells[2]), Ok(2));
+    let d = chain.decide(lane);
+    let included = d.included().unwrap().to_vec();
+    assert_eq!(
+        (included.clone(), d.ticket_bits()),
+        (vec![0, 2], Some(BITS))
+    );
+    // A plain release refuses a ticketed decision; a plain lane's decision
+    // gives no ticket release.
+    assert_eq!(
+        {
+            let o = &mut ops[0];
+            o.master.resolve(&o.epoch, &d).err()
+        },
+        Some(Error::WrongSlot)
+    );
+    let mut plain = Resolver::new(CHAIN, EPOCH);
+    let res = Resolution {
+        kind: Kind::OwnChain,
+        outcomes: 2,
+        deadline: 9,
+        verifier: vec![],
+    };
+    plain.found(31, res).unwrap();
+    plain.submit(Kind::OwnChain, 31, 1, &[0], &Named).unwrap();
+    plain.commit(1).unwrap();
+    let plain = plain.decision(Kind::OwnChain, 31).unwrap();
+    assert_eq!(plain.included(), None);
+    assert_eq!(
+        {
+            let o = &mut ops[0];
+            o.master.resolve_tickets(&o.epoch, &plain).err()
+        },
+        Some(Error::WrongSlot)
+    );
+    let releases = resolve(&mut ops, &d);
     for (o, r) in ops.iter().zip(&releases) {
         let c = o.epoch.commitment();
         assert_eq!(r.verify_exact(&c, lane, BITS, &included), Ok(()));
@@ -183,17 +385,16 @@ fn release_all_and_release_nothing() {
     let mut ops = operators(1, &[], &[(full, BITS), (empty, BITS)]);
     let o = &mut ops[0];
     let all: Vec<u32> = (0..1 << BITS).collect();
-    let r = o
-        .master
-        .resolve_tickets(&o.epoch, full, &all)
-        .unwrap()
-        .unwrap();
+    let r = o.master.ticket_release(&o.epoch, full, &all).unwrap();
     assert_eq!((r.cover.len(), r.cover[0].depth, r.proof.len()), (1, 0, 0));
     assert_eq!(
         r.verify_exact(&o.epoch.commitment(), full, BITS, &all),
         Ok(())
     );
-    assert_eq!(o.master.resolve_tickets(&o.epoch, empty, &[]), Ok(None));
+    let mut chain = Chain::new(&[41]);
+    let nothing = chain.decide(empty);
+    assert_eq!(nothing.included(), Some(&[][..]));
+    assert_eq!(o.master.resolve_tickets(&o.epoch, &nothing), Ok(None));
     assert!(!o.master.covers(empty));
     assert_eq!(
         o.master.ticket_release(&o.epoch, empty, &[0]).err(),
@@ -240,18 +441,21 @@ fn release_all_and_release_nothing() {
 fn excluded_tickets_stay_sealed_after_full_corruption() {
     let (lane, fork, next) = (tag(50, 0), tag(50, 1), tag(51, 0));
     let mut ops = operators(N, &[], &[(lane, BITS), (fork, BITS), (next, BITS)]);
-    let mut book = TicketBook::new(lane, BITS).unwrap();
+    let mut chain = Chain::new(&[50]);
     let (alice, bob) = (Sender::new(1), Sender::new(2));
-    let kept = alice.cell(&ops, book.reserve(alice.holder()).unwrap(), b"left out");
-    let taken = bob.cell(&ops, book.reserve(bob.holder()).unwrap(), b"included");
+    let ra = chain.reserve(lane, alice.holder());
+    let kept = alice.cell(&ops, ra, b"left out");
+    let rb = chain.reserve(lane, bob.holder());
+    let taken = bob.cell(&ops, rb, b"included");
     // Alice also seals to her ticket on the other outcome of the lane.
     let on_fork = Ticket::new(fork, BITS, kept.reservation.ticket.index).unwrap();
     let fork_ct = access(&ops, on_fork).encrypt(b"ctx", b"fork").unwrap();
-    book.admit(&taken).unwrap();
-    let included = book.finalize();
+    chain.admit(&taken).unwrap();
+    let d = chain.decide(lane);
+    let included = d.included().unwrap().to_vec();
     assert_eq!(included, vec![1]);
     let early: Vec<Master> = ops.iter().map(Operator::stolen).collect();
-    let releases = resolve(&mut ops, lane, &included);
+    let releases = resolve(&mut ops, &d);
     let late: Vec<Master> = ops.iter().map(Operator::stolen).collect();
 
     let excluded = kept.reservation.ticket;
@@ -393,7 +597,8 @@ fn release_is_admitted_only_if_it_regenerates_the_key() {
         .iter()
         .map(|o| o.master.ticket_release(&o.epoch, other, &[5]).unwrap())
         .collect();
-    let good = resolve(&mut ops, lane, &[4, 5]);
+    let (_, d) = decided_with(&ops, lane, &[4, 5]);
+    let good = resolve(&mut ops, &d);
     let mut bent = good[0].clone();
     bent.cover[0].node[0] ^= 1;
     let mut renamed = good[1].clone();
@@ -503,16 +708,17 @@ fn marked_key_is_refused() {
     assert!(PublishedTicketKey::decode(&wire[1..]).is_err());
 }
 
-/// The admission rule: a ticket enters the block only with a ciphertext
-/// that names it and is signed by its holder, once.
+/// The admission rule for cells: a ticket enters the block only with a
+/// ciphertext that names it and is signed by its recorded holder, once,
+/// and only until the lane's outcome is admitted.
 #[test]
 fn cell_admission_binds_holder_ticket_and_ciphertext() {
     let lane = tag(90, 0);
     let mut ops = operators(N, &[], &[(lane, BITS)]);
-    let mut book = TicketBook::new(lane, BITS).unwrap();
+    let mut chain = Chain::new(&[90]);
     let (alice, mallory) = (Sender::new(1), Sender::new(9));
-    let ra = book.reserve(alice.holder()).unwrap();
-    let rm = book.reserve(mallory.holder()).unwrap();
+    let ra = chain.reserve(lane, alice.holder());
+    let rm = chain.reserve(lane, mallory.holder());
     let honest = alice.cell(&ops, ra, b"alice");
     // Mallory cannot enter Alice's ticket under its own key.
     assert_eq!(
@@ -521,15 +727,15 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
     );
     let mut forged = honest.clone();
     forged.key = mallory.vk.bytes();
-    assert_eq!(book.admit(&forged), Err(Error::BadSignature));
-    // Nor with a reservation of its own for that ticket.
+    assert_eq!(chain.admit(&forged), Err(Error::BadSignature));
+    // Nor with a reservation of its own for that ticket, not on record.
     let claim = Reservation {
         ticket: ra.ticket,
         holder: mallory.holder(),
     };
     let own = access(&ops, ra.ticket).encrypt(b"ctx", b"mallory").unwrap();
     let rival = Cell::new(claim, &mallory.vk, &mallory.sk, own).unwrap();
-    assert_eq!(book.admit(&rival), Err(Error::BadSignature));
+    assert_eq!(chain.admit(&rival), Err(Error::BadSignature));
     // A copy of Alice's ciphertext does not ride on Mallory's ticket: its
     // header names Alice's.
     assert_eq!(
@@ -538,7 +744,7 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
     );
     let mut copied = mallory.cell(&ops, rm, b"mallory");
     copied.ciphertext = honest.ciphertext.clone();
-    assert_eq!(book.admit(&copied), Err(Error::BadSignature));
+    assert_eq!(chain.admit(&copied), Err(Error::BadSignature));
     // A ciphertext that names no ticket of the lane does not enter at all.
     let elsewhere = tag(93, 0);
     let e = operators(1, &[elsewhere], &[]).remove(0);
@@ -554,32 +760,62 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
         Cell::new(rm, &mallory.vk, &mallory.sk, untied).err(),
         Some(Error::WrongSlot)
     );
-    // A signature does not move to another ciphertext or ticket.
+    // A signature does not move to another ciphertext.
     let mut altered = honest.clone();
     *altered.ciphertext.last_mut().unwrap() ^= 1;
-    assert_eq!(book.admit(&altered), Err(Error::BadSignature));
-    // A ticket nobody reserved, and another lane's book.
+    assert_eq!(chain.admit(&altered), Err(Error::BadSignature));
+    // A ticket nobody reserved.
     let unreserved = Reservation {
         ticket: Ticket::new(lane, BITS, 7).unwrap(),
         holder: alice.holder(),
     };
     let stray = alice.cell(&ops, unreserved, b"x");
-    assert_eq!(book.admit(&stray), Err(Error::BadSignature));
-    let mut elsewhere = TicketBook::new(tag(91, 0), BITS).unwrap();
-    elsewhere.reserve(alice.holder()).unwrap();
-    assert_eq!(elsewhere.admit(&honest), Err(Error::WrongSlot));
+    assert_eq!(chain.admit(&stray), Err(Error::BadSignature));
+    // A lane the chain never founded, and a lane without tickets.
+    let unfounded = Reservation {
+        ticket: Ticket::new(tag(95, 0), BITS, 0).unwrap(),
+        holder: alice.holder(),
+    };
+    let g = operators(N, &[], &[(tag(95, 0), BITS)]);
+    let ghost = alice.cell(&g, unfounded, b"x");
+    assert_eq!(chain.admit(&ghost), Err(Error::WrongLane));
+    let res = Resolution {
+        kind: Kind::OwnChain,
+        outcomes: 2,
+        deadline: 9,
+        verifier: vec![],
+    };
+    chain.resolver.found(95, res).unwrap();
+    assert_eq!(chain.admit(&ghost), Err(Error::WrongSlot));
     // One cell per ticket.
-    assert_eq!(book.admit(&honest), Ok(0));
+    assert_eq!(chain.admit(&honest), Ok(0));
     let second = alice.cell(&ops, ra, b"again");
-    assert_eq!(book.admit(&second), Err(Error::TicketTaken));
-    assert_eq!(book.included(), vec![0]);
-    let included = book.finalize();
+    assert_eq!(chain.admit(&second), Err(Error::TicketTaken));
+    // Once the outcome is admitted the lane takes no cell and no
+    // reservation, not even in a block that is not yet committed.
+    let h = chain.block();
+    chain
+        .resolver
+        .submit(Kind::OwnChain, 90, h, &[0], &Named)
+        .unwrap();
     let mine = mallory.cell(&ops, rm, b"late");
-    assert_eq!(book.admit(&mine), Err(Error::WrongLane));
-    assert_eq!(book.reserve(mallory.holder()).err(), Some(Error::WrongLane));
-    // Mallory's ticket was not listed: its release does not exist, and a
-    // release for Alice's ticket opens nothing sealed to Mallory's.
-    let releases = resolve(&mut ops, lane, &included);
+    let h = chain.block();
+    assert_eq!(chain.resolver.admit_cell(h, &mine), Err(Error::WrongLane));
+    let late = Reservation {
+        ticket: chain.resolver.next_free(lane).unwrap(),
+        holder: mallory.holder(),
+    };
+    let fund = chain.funds.pay();
+    assert_eq!(
+        chain.resolver.request(h, &late, &fund, &mut chain.funds),
+        Err(Error::WrongLane)
+    );
+    chain.resolver.commit(h).unwrap();
+    let d = chain.resolver.decision(Kind::OwnChain, 90).unwrap();
+    assert_eq!(d.included(), Some(&[0][..]));
+    // Mallory's ticket was not listed: nothing opens what was sealed to it,
+    // and Alice's order opens.
+    let releases = resolve(&mut ops, &d);
     assert_eq!(
         access(&ops, rm.ticket).decrypt(b"ctx", &mine.ciphertext, &releases),
         Err(Error::NotIncluded)
@@ -590,81 +826,102 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
             .unwrap(),
         b"alice"
     );
-    // Tickets go out lowest first, around one taken out of turn, and a
-    // full space refuses further reservations.
-    let mut small = TicketBook::new(tag(92, 0), 1).unwrap();
-    let r = small.reserve_at(1, alice.holder()).unwrap();
-    assert_eq!(Reservation::decode(&r.encode()).unwrap(), r);
-    assert_eq!(small.reserve(alice.holder()).unwrap().ticket.index, 0);
-    assert_eq!(
-        small.reserve(alice.holder()).err(),
-        Some(Error::TicketTaken)
-    );
 }
 
-/// One ticket given to two holders. The book refuses it. A proposer that
-/// signs both receipts has made evidence against itself, and the test shows
-/// what the evidence is for: on a chain that honoured the second receipt,
+/// One ticket given to two holders. Honest acknowledgers and the chain
+/// refuse it. Two receipts for it can exist only if acknowledgers in both
+/// quorums signed both, and the pair names them. The test then shows what
+/// the evidence is for: on a chain view that holds the second reservation,
 /// the first holder's excluded order opens.
 #[test]
 fn double_assignment_is_evidence() {
     let lane = tag(100, 0);
     let mut ops = operators(N, &[], &[(lane, BITS)]);
-    let (proposer_vk, proposer_sk) = sig::keygen(&[77; 32]);
-    let (other_vk, _) = sig::keygen(&[78; 32]);
+    let mut chain = Chain::new(&[100]);
     let (alice, mallory) = (Sender::new(1), Sender::new(9));
-    let mut book = TicketBook::new(lane, BITS).unwrap();
-    let ra = book.reserve(alice.holder()).unwrap();
-    assert_eq!(
-        book.reserve_at(ra.ticket.index, mallory.holder()).err(),
-        Some(Error::TicketTaken)
-    );
-    assert_eq!(
-        book.reserve_at(ra.ticket.index, alice.holder()).err(),
-        Some(Error::TicketTaken)
-    );
-    assert_eq!(book.holder(ra.ticket.index), Some(alice.holder()));
-    let first = Receipt::issue(ra, &proposer_sk);
-    assert_eq!(first.verify(&proposer_vk), Ok(()));
-    assert_eq!(first.verify(&other_vk), Err(Error::BadSignature));
+    let first = chain.reserve_receipt(lane, alice.holder());
+    let ra = first.reservation;
+    assert_eq!(first.verify(&chain.policy), Ok(()));
+    assert_eq!(Receipt::decode(&first.encode()).unwrap(), first);
     let rm = Reservation {
         ticket: ra.ticket,
         holder: mallory.holder(),
     };
-    let second = Receipt::issue(rm, &proposer_sk);
+    // The chain refuses a second request for the ticket and charges
+    // nothing; every acknowledger that acknowledged Alice refuses Mallory.
+    let funding = chain.funds.pay();
+    let h = chain.block();
+    assert_eq!(
+        chain.resolver.request(h, &rm, &funding, &mut chain.funds),
+        Err(Error::TicketTaken)
+    );
+    assert!(chain.funds.unspent.contains(&funding));
+    for a in &mut chain.acks[..QUORUM] {
+        assert_eq!(
+            a.ack(&chain.policy, &rm, &funding, h).err(),
+            Some(Error::TicketTaken)
+        );
+    }
+    // Acknowledgers 1, 2 and 3 sign anyway.
+    let signed = (1..=3u8)
+        .map(|i| Ack::sign(u16::from(i), &acknowledger_key(i).1, &rm, &funding, h))
+        .collect();
+    let second = Receipt::new(rm, funding, h, signed);
+    assert_eq!(second.verify(&chain.policy), Ok(()));
+    // The chain does not take it for Alice's ticket.
+    let h = chain.block();
+    assert_eq!(
+        chain.resolver.acknowledge(h, &second),
+        Err(Error::BadSignature)
+    );
     let evidence = DoubleAssignment(first.clone(), second.clone());
-    assert_eq!(evidence.verify(&proposer_vk), Ok(()));
-    assert_eq!(evidence.verify(&other_vk), Err(Error::BadSignature));
+    assert_eq!(evidence.verify(&chain.policy), Ok(vec![1, 2]));
     assert_eq!(
         DoubleAssignment::decode(&evidence.encode()).unwrap(),
         evidence
     );
-    assert_eq!(Receipt::decode(&first.encode()).unwrap(), first);
-    // What is not double assignment: the same receipt twice, the same
-    // holder again, two tickets, and a receipt whose holder was edited.
-    let again = Receipt::issue(ra, &proposer_sk);
-    let next = Receipt::issue(book.reserve(mallory.holder()).unwrap(), &proposer_sk);
+    // Not double assignment: one receipt twice, the same holder in another
+    // receipt, two tickets. An edited holder breaks the signatures.
+    let again = chain.receipt(ra, first.funding);
+    let next = chain.reserve_receipt(lane, mallory.holder());
     for (a, b) in [(&first, &first), (&first, &again), (&first, &next)] {
         assert_eq!(
-            DoubleAssignment(a.clone(), b.clone()).verify(&proposer_vk),
+            DoubleAssignment(a.clone(), b.clone()).verify(&chain.policy),
             Err(Error::NotDoubleAssignment)
         );
     }
     let mut edited = first.clone();
     edited.reservation.holder = mallory.holder();
     assert_eq!(
-        DoubleAssignment(first.clone(), edited).verify(&proposer_vk),
+        DoubleAssignment(first.clone(), edited).verify(&chain.policy),
         Err(Error::BadSignature)
     );
+    // Another lane's acknowledgers do not vouch for these receipts.
+    let others = Admission::new(
+        (10..14).map(|i| acknowledger_key(i).0).collect(),
+        QUORUM,
+        FREEZE,
+    )
+    .unwrap();
+    assert_eq!(evidence.verify(&others), Err(Error::BadSignature));
 
-    // The harm. Alice seals to her ticket and is left out. A chain that
-    // honours the second receipt lists the ticket with Mallory's cell.
+    // The harm. Alice seals to her ticket and is left out. A chain view
+    // that holds Mallory's reservation lists the ticket with Mallory's
+    // cell, and every honest member releases it.
     let kept = alice.cell(&ops, ra, b"left out");
-    let mut rogue = TicketBook::new(lane, BITS).unwrap();
-    rogue.reserve_at(rm.ticket.index, mallory.holder()).unwrap();
+    let mut rogue = Chain::new(&[100]);
+    rogue.funds.unspent.insert(funding);
+    rogue.height = second.height;
+    let h = rogue.block();
+    rogue
+        .resolver
+        .request(h, &rm, &funding, &mut rogue.funds)
+        .unwrap();
+    rogue.resolver.acknowledge(h, &second).unwrap();
     assert_eq!(rogue.admit(&kept), Err(Error::BadSignature));
     rogue.admit(&mallory.cell(&ops, rm, b"decoy")).unwrap();
-    let releases = resolve(&mut ops, lane, &rogue.finalize());
+    let d = rogue.decide(lane);
+    let releases = resolve(&mut ops, &d);
     assert_eq!(
         access(&ops, ra.ticket)
             .decrypt(b"ctx", &kept.ciphertext, &releases)
@@ -749,6 +1006,303 @@ fn over_release_and_fork_release_are_evidence() {
     }
 }
 
+/// The chain checks over-release evidence against its own decision: an
+/// opening of a decided-tag ticket outside the finalized list, or of any
+/// ticket of an outcome that lost. Openings of listed tickets, and
+/// anything before the decision, are refused.
+#[test]
+fn excluded_ticket_end_to_end() {
+    let (lane, fork) = (tag(140, 0), tag(140, 1));
+    let mut ops = operators(N, &[], &[(lane, BITS), (fork, BITS)]);
+    let mut chain = Chain::new(&[140]);
+    let senders: Vec<Sender> = (1..=4).map(Sender::new).collect();
+    let rs: Vec<Reservation> = senders
+        .iter()
+        .map(|s| chain.reserve(lane, s.holder()))
+        .collect();
+    for i in [0, 1, 3] {
+        let cell = senders[i].cell(&ops, rs[i], b"x");
+        chain.admit(&cell).unwrap();
+    }
+    let c = ops[0].epoch.commitment();
+    // A member that releases early, before the decision, for ticket 2.
+    let early = ops[0]
+        .master
+        .ticket_release(&ops[0].epoch, lane, &[0, 1, 2, 3])
+        .unwrap();
+    let ev = ExcludedTicket(early.opening(2).unwrap());
+    assert_eq!(
+        chain.resolver.verify_excluded(&ev, &c),
+        Err(Error::NotDecided)
+    );
+    let on_fork = ops[0]
+        .master
+        .ticket_release(&ops[0].epoch, fork, &[0])
+        .unwrap();
+    let d = chain.decide(lane);
+    assert_eq!(d.included(), Some(&[0, 1, 3][..]));
+    // Ticket 2 was reserved and never got a cell: its opening is evidence.
+    assert_eq!(chain.resolver.verify_excluded(&ev, &c), Ok(()));
+    // So is a ticket of the outcome that lost.
+    let lost = ExcludedTicket(on_fork.opening(0).unwrap());
+    assert_eq!(chain.resolver.verify_excluded(&lost, &c), Ok(()));
+    // Against another member's record, it is nothing.
+    let c1 = ops[1].epoch.commitment();
+    assert_eq!(
+        chain.resolver.verify_excluded(&ev, &c1),
+        Err(Error::WrongMember)
+    );
+    // The honest releases give no evidence: every opening is listed.
+    let releases = resolve(&mut ops, &d);
+    for (o, r) in ops.iter().zip(&releases) {
+        let c = o.epoch.commitment();
+        assert_eq!(
+            r.verify_exact(&c, lane, BITS, d.included().unwrap()),
+            Ok(())
+        );
+        for &j in d.included().unwrap() {
+            let ev = ExcludedTicket(r.opening(j).unwrap());
+            assert_eq!(
+                chain.resolver.verify_excluded(&ev, &c),
+                Err(Error::NotExcluded)
+            );
+        }
+    }
+    // An opening of a lane the chain does not know, or of a plain lane.
+    let mut other = Resolver::new(CHAIN, EPOCH);
+    assert_eq!(other.verify_excluded(&ev, &c), Err(Error::WrongLane));
+    let res = Resolution {
+        kind: Kind::OwnChain,
+        outcomes: 2,
+        deadline: 9,
+        verifier: vec![],
+    };
+    other.found(140, res).unwrap();
+    other.submit(Kind::OwnChain, 140, 1, &[0], &Named).unwrap();
+    other.commit(1).unwrap();
+    assert_eq!(other.verify_excluded(&ev, &c), Err(Error::WrongSlot));
+}
+
+/// ember's early admission rule: a reservation counts if it is funded and
+/// holds a receipt from an acknowledgment quorum before the freeze. A
+/// ticket is held from its funded request on and admits a cell only once
+/// its receipt is on record.
+#[test]
+fn admission_rule_quorum_freeze_funding() {
+    let lane = tag(150, 0);
+    let freeze = 20;
+    let ops = operators(N, &[], &[(lane, BITS)]);
+    let mut chain = Chain::with_freeze(&[150], freeze);
+    let s = Sender::new(1);
+    // The founding record wants quorums that intersect.
+    let keys = |m: u8| (0..m).map(|i| acknowledger_key(i).0).collect::<Vec<_>>();
+    for (m, t) in [(4, 2), (4, 5), (3, 1), (0, 0)] {
+        assert!(Admission::new(keys(m), t, 9).is_err(), "{m} {t}");
+    }
+    assert!(Admission::new(keys(3), 2, 9).is_ok());
+
+    // Funding: an unpaid reference holds nothing; a paid one holds the
+    // ticket; a reference is charged once; a held ticket is not requested
+    // again, and a refused request is not charged.
+    let r = Reservation {
+        ticket: chain.resolver.next_free(lane).unwrap(),
+        holder: s.holder(),
+    };
+    let h = chain.block();
+    assert_eq!(
+        chain.resolver.request(h, &r, &[7; 32], &mut chain.funds),
+        Err(Error::Unfunded)
+    );
+    assert_eq!(chain.resolver.holder(r.ticket), None);
+    let funding = chain.funds.pay();
+    chain
+        .resolver
+        .request(h, &r, &funding, &mut chain.funds)
+        .unwrap();
+    assert_eq!(chain.resolver.holder(r.ticket), Some(s.holder()));
+    let other = Reservation {
+        ticket: chain.resolver.next_free(lane).unwrap(),
+        holder: s.holder(),
+    };
+    assert_eq!(other.ticket.index, 1);
+    assert_eq!(
+        chain
+            .resolver
+            .request(h, &other, &funding, &mut chain.funds),
+        Err(Error::Unfunded)
+    );
+    let fresh = chain.funds.pay();
+    assert_eq!(
+        chain.resolver.request(h, &r, &fresh, &mut chain.funds),
+        Err(Error::TicketTaken)
+    );
+    assert!(chain.funds.unspent.contains(&fresh));
+
+    // Held but not acknowledged: no cell.
+    let cell = s.cell(&ops, r, b"bid");
+    assert_eq!(chain.admit(&cell), Err(Error::Unacknowledged));
+
+    // Quorum: fewer than QUORUM, a repeated signer, an unsorted list, a
+    // signer outside the roster, a bad signature, another date and another
+    // funding reference are all refused.
+    let good = chain.receipt(r, funding);
+    let mut short = good.clone();
+    short.acks.pop();
+    let mut repeated = good.clone();
+    repeated.acks[1] = repeated.acks[0].clone();
+    let mut unsorted = good.clone();
+    unsorted.acks.swap(0, 1);
+    let mut outside = good.clone();
+    outside.acks[2].signer = u16::from(M);
+    let mut bent = good.clone();
+    bent.acks[0].signature[5] ^= 1;
+    let mut moved = good.clone();
+    moved.height -= 1;
+    let mut refunded = good.clone();
+    refunded.funding[0] ^= 1;
+    let h = chain.block();
+    for bad in [
+        &short, &repeated, &unsorted, &outside, &bent, &moved, &refunded,
+    ] {
+        assert_eq!(bad.verify(&chain.policy), Err(Error::BadSignature));
+        assert_eq!(chain.resolver.acknowledge(h, bad), Err(Error::BadSignature));
+    }
+    // A valid receipt for a holder or a funding the chain does not hold.
+    let stranger = Reservation {
+        ticket: r.ticket,
+        holder: [9; 32],
+    };
+    let unheld = Receipt::new(
+        stranger,
+        funding,
+        good.height,
+        (0..QUORUM as u8)
+            .map(|i| {
+                Ack::sign(
+                    u16::from(i),
+                    &acknowledger_key(i).1,
+                    &stranger,
+                    &funding,
+                    good.height,
+                )
+            })
+            .collect(),
+    );
+    assert_eq!(unheld.verify(&chain.policy), Ok(()));
+    assert_eq!(
+        chain.resolver.acknowledge(h, &unheld),
+        Err(Error::BadSignature)
+    );
+    let mut unpaid = Receipt::new(r, fresh, good.height, Vec::new());
+    unpaid.acks = (0..QUORUM as u8)
+        .map(|i| {
+            Ack::sign(
+                u16::from(i),
+                &acknowledger_key(i).1,
+                &r,
+                &fresh,
+                good.height,
+            )
+        })
+        .collect();
+    assert_eq!(
+        chain.resolver.acknowledge(h, &unpaid),
+        Err(Error::BadSignature)
+    );
+    // A receipt dated after the block that carries it.
+    let mut ahead = Receipt::new(r, funding, h + 1, Vec::new());
+    ahead.acks = (0..QUORUM as u8)
+        .map(|i| Ack::sign(u16::from(i), &acknowledger_key(i).1, &r, &funding, h + 1))
+        .collect();
+    assert_eq!(chain.resolver.acknowledge(h, &ahead), Err(Error::Frozen));
+    // The good one, and then the cell.
+    chain.resolver.acknowledge(h, &good).unwrap();
+    assert_eq!(chain.admit(&cell), Ok(0));
+
+    // Freeze: no honest acknowledgment at or after it, no receipt dated at
+    // or after it, no request and no receipt in a block at or after it.
+    let r2 = Reservation {
+        ticket: chain.resolver.next_free(lane).unwrap(),
+        holder: s.holder(),
+    };
+    let f2 = chain.funds.pay();
+    chain.height = freeze - 2;
+    let h = chain.block();
+    chain
+        .resolver
+        .request(h, &r2, &f2, &mut chain.funds)
+        .unwrap();
+    assert_eq!(
+        chain.acks[0].ack(&chain.policy, &r2, &f2, freeze).err(),
+        Some(Error::Frozen)
+    );
+    let signed = |at: u64| {
+        (0..QUORUM as u8)
+            .map(|i| Ack::sign(u16::from(i), &acknowledger_key(i).1, &r2, &f2, at))
+            .collect::<Vec<_>>()
+    };
+    let backdated = Receipt::new(r2, f2, freeze, signed(freeze));
+    assert_eq!(backdated.verify(&chain.policy), Err(Error::Frozen));
+    let in_time = Receipt::new(r2, f2, h, signed(h));
+    assert_eq!(in_time.verify(&chain.policy), Ok(()));
+    let h = chain.block();
+    assert_eq!(h, freeze);
+    assert_eq!(chain.resolver.acknowledge(h, &in_time), Err(Error::Frozen));
+    let r3 = Reservation {
+        ticket: chain.resolver.next_free(lane).unwrap(),
+        holder: s.holder(),
+    };
+    let f3 = chain.funds.pay();
+    assert_eq!(
+        chain.resolver.request(h, &r3, &f3, &mut chain.funds),
+        Err(Error::Frozen)
+    );
+    // r2 is held and paid for, but never acknowledged: it admits no cell.
+    let late = s.cell(&ops, r2, b"late");
+    assert_eq!(chain.admit(&late), Err(Error::Unacknowledged));
+}
+
+/// Exhausting a lane costs one charge per ticket. A spender that can pay
+/// for k reservations holds k tickets and no more; the ticket its unpaid
+/// request named stays free for the next sender.
+#[test]
+fn reservations_cost_their_tickets() {
+    let lane = tag(160, 0);
+    let mut chain = Chain::new(&[160]);
+    let spender = Sender::new(3);
+    let budget = 5;
+    let mut held = 0;
+    for _ in 0..16 {
+        let r = Reservation {
+            ticket: chain.resolver.next_free(lane).unwrap(),
+            holder: spender.holder(),
+        };
+        let reference = if held < budget {
+            chain.funds.pay()
+        } else {
+            [held as u8; 32]
+        };
+        let h = chain.block();
+        match chain.resolver.request(h, &r, &reference, &mut chain.funds) {
+            Ok(()) => held += 1,
+            Err(e) => {
+                assert_eq!(e, Error::Unfunded);
+                break;
+            }
+        }
+    }
+    assert_eq!(held, budget);
+    assert_eq!(chain.funds.unspent.len(), 0);
+    let honest = Sender::new(4);
+    let r = chain.reserve(lane, honest.holder());
+    assert_eq!(r.ticket.index, budget as u32);
+    // A full space hands out nothing more.
+    for _ in r.ticket.index + 1..1 << BITS {
+        chain.reserve(lane, honest.holder());
+    }
+    assert_eq!(chain.resolver.next_free(lane), None);
+}
+
 /// An honest member releases the cover of the finalized list, once, after
 /// its commit. From everything it published, nobody assembles evidence
 /// against it.
@@ -767,8 +1321,10 @@ fn honest_member_is_never_framed() {
                 .unwrap()
         })
         .collect();
-    let release = resolve(&mut ops[..1], lane, &included).remove(0);
-    let far_release = resolve(&mut ops[..1], far, &far_set).remove(0);
+    let (_, d) = decided_with(&ops, lane, &included);
+    let release = resolve(&mut ops[..1], &d).remove(0);
+    let (_, d) = decided_with(&ops, far, &far_set);
+    let far_release = resolve(&mut ops[..1], &d).remove(0);
     assert_eq!(release.verify_exact(&c, lane, BITS, &included), Ok(()));
 
     // Every opening that exists is of an included ticket.
