@@ -26,6 +26,16 @@
 //!
 //! A party's whole program is [`Party::step`]; a session is [`Plan::schedule`]. The dispute replay
 //! runs the same function on a presented seed and inbox.
+//!
+//! **Erasure and its timing.** Between the two phases lies [`Round::Erase`], a wait of length `Δ`
+//! in which nothing is sent. A party erases when it sees the check round final on the chain, and
+//! a party sends or posts its share of `t̂` only after it has erased and only once `Δ` has passed
+//! since that finality. `Δ` is a protocol parameter that must exceed the time finality takes to
+//! reach every honest party (a synchrony assumption on the chain). Then every honest party has
+//! erased before any honest share of `t̂` is visible, which is what security against adaptive
+//! corruption needs. A party that finality reaches later than `Δ` has not erased when the opening
+//! starts: it stays out of the opening, the opening does not wait for it, and for that session it
+//! counts among the parties the adversary may hold.
 use crate::{
     ext::{EXT_BYTES, EXT_DEG, Ext},
     field::{F, Q},
@@ -85,6 +95,10 @@ pub enum Round {
     ChainOpen,
     /// Members send their committed opening shares to the opening king.
     OSend,
+    /// The wait between the check round and the opening, in which nothing is sent: every party
+    /// erases when it sees the check round final on the chain. Its length is the protocol
+    /// parameter `Δ`, which must exceed the time in which finality reaches every honest party.
+    Erase,
 }
 
 impl Round {
@@ -112,6 +126,7 @@ impl Round {
             Round::Claim => 13,
             Round::ChainOpen => 14,
             Round::OSend => 15,
+            Round::Erase => 16,
             Round::Coin(i) => 32 + (i & 31),
             Round::MulSend(l) => 64 + (l & 31),
             Round::MulReturn(l) => 96 + (l & 31),
@@ -409,6 +424,7 @@ pub struct Plan {
     square: Vec<(Vec<Pid>, Vec<F>)>,
     /// Packed key generation: its layout and public tables.
     pub(crate) packed: Option<Box<crate::packed::Packed>>,
+    checked: std::sync::OnceLock<bool>,
 }
 
 impl Plan {
@@ -445,7 +461,7 @@ impl Plan {
             }
             _ => Vec::new(),
         };
-        Self { session, kind, committees, types, relay, points, member_of, extractors, square, packed: None }
+        Self { session, kind, committees, types, relay, points, member_of, extractors, square, packed: None, checked: std::sync::OnceLock::new() }
     }
 
     /// Key generation: the members that send square shares to the collector with member index
@@ -528,6 +544,12 @@ impl Plan {
             Kind::KeyGenPacked => crate::packed::public_coin(self, chain, i),
             _ => public_coin(self, chain),
         }
+    }
+
+    /// Has the check round passed? What a party looks at when it sees that round final. (One
+    /// session has one chain, so the answer is computed once.)
+    pub(crate) fn check_passed(&self, chain: &Chain) -> bool {
+        *self.checked.get_or_init(|| self.check(chain).is_ok())
     }
 
     fn check(&self, chain: &Chain) -> Result<(), CheckFailure> {
@@ -640,7 +662,10 @@ pub struct Party<'p> {
     /// come from its tape; the others arrive with the deals.
     pair_seeds: BTreeMap<Pid, Vec<F>>,
     pub(crate) complaint: bool,
-    erased: bool,
+    pub(crate) erased: bool,
+    /// Unpacked key generation, after the erasure step: this party's shares of `ŝ` (kept) and of
+    /// `t̂` (to post).
+    output: Option<(Vec<F>, Vec<F>)>,
     /// Packed key generation: this party's state.
     pub(crate) pk: Option<Box<crate::packed::PkState>>,
 }
@@ -667,7 +692,7 @@ impl<'p> Party<'p> {
                 pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
             }
         }
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, pk: None }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, pk: None }
     }
 
     /// One round of this party's program: its point-to-point messages and its chain post.
@@ -695,6 +720,21 @@ impl<'p> Party<'p> {
             }
             Round::Reveal => (Vec::new(), Some(self.reveal())),
             Round::Check => (Vec::new(), public_coin(plan, chain).ok().map(|coin| self.check(&derive_view(plan, chain, coin)))),
+            Round::Erase if keygen => {
+                // On seeing the check round final and passed: compute what to keep and what to
+                // post, then erase everything else.
+                if plan.check_passed(chain)
+                    && let Ok(coin) = public_coin(plan, chain)
+                {
+                    let mut view = derive_view(plan, chain, coin);
+                    view.valid_rows = select_rows(plan, &view.y);
+                    self.output = self.keygen_output(&view);
+                    self.erase();
+                }
+                (Vec::new(), None)
+            }
+            // A share of the public key leaves only a party that has erased.
+            Round::Open if keygen && self.erased => (Vec::new(), self.output.as_ref().map(|(_, t)| PostBody::Fields(t.clone()))),
             _ => (Vec::new(), None),
         };
         Outgoing { p2p, post, ..Outgoing::default() }
@@ -721,9 +761,14 @@ impl<'p> Party<'p> {
         self.erased = true;
     }
 
+    /// Unpacked key generation: this party's shares of `ŝ`, once it has erased.
+    pub fn kept_shares(&self) -> Option<&Vec<F>> {
+        self.output.as_ref().map(|(s, _)| s)
+    }
+
     pub fn footprint(&self) -> Footprint {
         Footprint {
-            seed: !self.erased,
+            seed: self.seed != [0; 32],
             rows: self.rows.iter().map(Vec::len).sum::<usize>() + self.pk.as_ref().map_or(0, |pk| pk.rows_held()),
             pair_seeds: self.pair_seeds.len(),
             ..Footprint::default()
@@ -1429,6 +1474,12 @@ pub enum RootPost {
 pub trait Adversary {
     /// Corrupt participants (session participant indices).
     fn corrupt(&self) -> BTreeSet<Pid>;
+    /// Honest participants that finality of the check round does not reach within `Δ` (a network
+    /// that breaks the synchrony assumption for them). They erase late, so they take no part in
+    /// the opening; the session must not need them. By default there are none.
+    fn delayed(&self) -> BTreeSet<Pid> {
+        BTreeSet::new()
+    }
     /// Replace the traffic corrupt `party` sends in `ctx.round`. `honest` is what its honest program
     /// would send given everything it received.
     fn act(&mut self, ctx: &AdvCtx<'_>, party: Pid, honest: Outgoing) -> Outgoing {
@@ -1616,7 +1667,12 @@ impl Net<'_> {
 
     /// Every party's honest traffic for `round`.
     fn step_all(&self, parties: &mut BTreeMap<Pid, Party<'_>>, round: Round) -> BTreeMap<Pid, Outgoing> {
-        let items: Vec<(Pid, &mut Party<'_>)> = parties.iter_mut().map(|(&p, party)| (p, party)).collect();
+        self.step_except(parties, round, &BTreeSet::new())
+    }
+
+    /// The honest traffic for `round` of every party not in `skip`.
+    fn step_except(&self, parties: &mut BTreeMap<Pid, Party<'_>>, round: Round, skip: &BTreeSet<Pid>) -> BTreeMap<Pid, Outgoing> {
+        let items: Vec<(Pid, &mut Party<'_>)> = parties.iter_mut().filter(|(p, _)| !skip.contains(p)).map(|(&p, party)| (p, party)).collect();
         par_map(items, |(p, party)| (p, party.step(round, &|r| self.inbox(p, r), &self.chain))).into_iter().collect()
     }
 
@@ -1625,7 +1681,7 @@ impl Net<'_> {
             .iter()
             .map(|(&p, party)| {
                 let mut fp = party.footprint();
-                fp.seed &= self.seeds.contains_key(&p);
+                fp.seed |= self.seeds.contains_key(&p);
                 fp.inbox = self.inboxes.get(&p).map_or(0, Vec::len);
                 fp.outbox = self.sent.get(&p).map_or(0, Vec::len);
                 (p, fp)
@@ -1733,22 +1789,31 @@ impl Net<'_> {
         }
     }
 
-    /// The erasure step. Called when the check round is final on the chain and before any party
-    /// sends or posts a share of the public key: every honest party erases its seed and rows, and
-    /// the messages it stored go with them. From here on the session cannot be replayed.
-    fn erase(&mut self, parties: &mut BTreeMap<Pid, Party<'_>>) {
-        for (p, party) in parties.iter_mut() {
-            if !self.corrupt.contains(p) {
-                party.erase();
+    /// The erasure round, between the check round and the opening. Every party that sees the
+    /// check round final within `Δ` erases its seed, rows and pair seeds in its own program
+    /// (`Round::Erase`), and the messages it stored go with them. Parties in `late` do not see it
+    /// in time: they keep everything, and since a party opens or posts nothing of `t̂` before it
+    /// has erased, the opening does not wait for them or use them. From here on the session
+    /// cannot be replayed.
+    fn erase_round(&mut self, parties: &mut BTreeMap<Pid, Party<'_>>, late: &BTreeSet<Pid>, adv: &mut dyn Adversary, traffic: &mut Traffic) {
+        let outs = self.step_except(parties, Round::Erase, late);
+        self.forget_erased(parties);
+        let fps = self.footprints(parties);
+        self.round(Round::Erase, outs, &fps, adv, traffic);
+    }
+
+    /// Drop what the simulation holds for honest parties that have erased.
+    fn forget_erased(&mut self, parties: &BTreeMap<Pid, Party<'_>>) {
+        let gone = |p: &Pid| !self.corrupt.contains(p) && parties.get(p).is_some_and(|party| party.erased);
+        let gone: BTreeSet<Pid> = parties.keys().copied().filter(gone).collect();
+        for p in &gone {
+            if let Some(s) = self.seeds.get_mut(p) {
+                *s = [0; 32];
             }
         }
-        let corrupt = &self.corrupt;
-        for (_, s) in self.seeds.iter_mut().filter(|(p, _)| !corrupt.contains(p)) {
-            *s = [0; 32];
-        }
-        self.seeds.retain(|p, _| corrupt.contains(p));
-        self.inboxes.retain(|p, _| corrupt.contains(p));
-        self.sent.retain(|p, _| corrupt.contains(p));
+        self.seeds.retain(|p, _| !gone.contains(p));
+        self.inboxes.retain(|p, _| !gone.contains(p));
+        self.sent.retain(|p, _| !gone.contains(p));
     }
 }
 
@@ -1766,10 +1831,16 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
     traffic.sessions += 1;
 
     // ---- Abortable phase: every round of the schedule, each coin drawn after what it checks. ----
+    let trace = std::env::var_os("PQTR_TRACE").is_some();
     for round in plan.schedule() {
+        let t0 = std::time::Instant::now();
         let outs = net.step_all(&mut parties, round);
+        let t1 = std::time::Instant::now();
         let fps = net.footprints(&parties);
         net.round(round, outs, &fps, adv, traffic);
+        if trace {
+            eprintln!("{round:?}: programs {:.2} s, delivery {:.2} s", (t1 - t0).as_secs_f64(), t1.elapsed().as_secs_f64());
+        }
         if let Some(i) = plan.coin_of(round)
             && let Err(bad) = plan.coin(&net.chain, i)
         {
@@ -1798,26 +1869,24 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
     match (&plan.kind, input) {
         (Kind::KeyGen { rhos, .. }, OutputInput::KeyGen) => {
             let coin = plan.coin(&net.chain, 0).expect("the coin was drawn");
-            let mut view = derive_view(plan, &net.chain, coin);
-            let Some(valid) = select_rows(plan, &view.y) else {
+            if select_rows(plan, &derive_view(plan, &net.chain, coin).y).is_none() {
                 return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult::default() };
-            };
-            view.valid_rows = Some(valid);
-            // Each party computes what it keeps (its shares of ŝ) and what it will post (its
-            // shares of t̂). Then all of them erase, and only then does any share of t̂ appear.
-            let mut s_hat = BTreeMap::new();
-            let mut outs = BTreeMap::new();
-            for (&p, party) in &parties {
-                if let Some((s, t)) = party.keygen_output(&view) {
-                    s_hat.insert(p, s);
-                    outs.insert(p, Outgoing { post: Some(PostBody::Fields(t)), ..Outgoing::default() });
-                }
             }
-            net.erase(&mut parties);
+            // The check round is final. During the wait Δ every party that sees this computes what
+            // it keeps (its shares of ŝ) and what it will post (its shares of t̂) and erases the
+            // rest. Only after Δ does any share of t̂ appear, and only from parties that erased.
+            let late = adv.delayed();
+            net.erase_round(&mut parties, &late, adv, traffic);
+            let outs = net.step_all(&mut parties, Round::Open);
             let fps = net.footprints(&parties);
             net.round(Round::Open, outs, &fps, adv, traffic);
             let com = &plan.committees[0];
-            match decode_open(plan, &net.chain, com, rhos.len() * 768) {
+            let decoded = decode_open(plan, &net.chain, com, rhos.len() * 768);
+            // A late party erases when finality does reach it; it then holds its shares of ŝ.
+            let in_time: BTreeSet<Pid> = parties.keys().copied().filter(|p| !late.contains(p)).collect();
+            net.step_except(&mut parties, Round::Erase, &in_time);
+            let s_hat = parties.iter().filter_map(|(&p, party)| party.kept_shares().map(|s| (p, s.clone()))).collect();
+            match decoded {
                 Some((t_hat, slashed)) => SessionResult::Done { value: OutputValue::KeyGen { t_hat, s_hat }, slashed },
                 None => SessionResult::OutputUndecodable,
             }
@@ -1827,9 +1896,11 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
             if pk.announced(&net.chain).insufficient {
                 return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult::default() };
             }
-            // The check round is final: everyone erases all but the stored blocks and the committed
-            // opening. Only then does any opening leave a party.
-            net.erase(&mut parties);
+            // The check round is final: during the wait Δ everyone who sees it erases all but the
+            // stored blocks and the committed opening. Only then does any opening leave a party,
+            // and only a party that erased.
+            let late = adv.delayed();
+            net.erase_round(&mut parties, &late, adv, traffic);
             for round in pk.output_rounds() {
                 let outs = net.step_all(&mut parties, round);
                 let fps = net.footprints(&parties);
@@ -1847,6 +1918,8 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
                     }
                 }
             };
+            let in_time: BTreeSet<Pid> = parties.keys().copied().filter(|p| !late.contains(p)).collect();
+            net.step_except(&mut parties, Round::Erase, &in_time);
             let s_hat = parties.iter().filter_map(|(&p, party)| party.pk.as_ref()?.kept.as_ref().map(|k| (p, k.stored.clone()))).collect();
             SessionResult::Done { value: OutputValue::KeyGen { t_hat: pk.keys_t_hat(&rows), s_hat }, slashed }
         }

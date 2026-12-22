@@ -41,8 +41,9 @@
 //!    the public data `U, C` (two), the storage step (three), the fingerprint of the committed
 //!    `t̂` shares, and the three openings of the square check.
 //!
-//! After the check passes every member erases all but its stored blocks and its committed opening
-//! and the session cannot abort any more: `OSend` (openings to a king), `KingPost` (the public
+//! After the check passes comes the wait `Δ` (`Round::Erase`): every member that sees the check
+//! round final erases all but its stored blocks and its committed opening. Nothing of the opening
+//! leaves a member that has not erased. Then the session cannot abort any more: `OSend` (openings to a king), `KingPost` (the public
 //! keys), `Coin(last)` and `Claim` (one combination of each member's `t̂` shares, which decides the
 //! king's claim). If the claim is not confirmed by all members, `ChainOpen`: every member posts its
 //! opening, authentic openings (hash and fingerprint) give `t̂`, and whoever lied is listed.
@@ -470,6 +471,7 @@ impl Packed {
     /// Position in the deal message from member `i` to member `j` of `j`'s share of component
     /// `comp` of `i`'s object number `obj` of family `fam`; `None` if that share is not sent (it
     /// comes from the stream, or `j` holds none).
+    #[cfg(test)]
     pub(crate) fn deal_offset(&self, i: usize, j: usize, fam: usize, obj: usize, comp: usize) -> Option<usize> {
         let mut off = if self.sends_seed(i, j) { SEED_LEN } else { 0 };
         for (fi, family) in self.fams.iter().enumerate() {
@@ -491,7 +493,8 @@ impl Packed {
 
     /// Field elements sent in the deal round (to other members), by what they are for: seeds,
     /// bit candidates, storage triples, re-randomisers of `t̂`, the fingerprint blind, square
-    /// masks, and the double sharings of the square check. Exact: it is the sum of `deal_len`.
+    /// masks, and the double sharings of the square check. It is the sum of `deal_len` for this
+    /// layout; which members get seeds, and so the first entry, moves a little with the session.
     pub fn deal_breakdown(&self) -> [(&'static str, usize); 7] {
         let m = self.m();
         let fam_elements = |fam: &Family| -> usize {
@@ -999,6 +1002,13 @@ impl Packed {
 /// One round of a member's program in a packed session.
 pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dyn Fn(Round) -> BTreeMap<Pid, Vec<F>> + Sync), chain: &Chain) -> Outgoing {
     let Some(me) = pk.index_of(party.me) else { return Outgoing::default() };
+    if round == Round::Erase {
+        // The wait Δ: on seeing the check round final and passed, erase all but what is kept.
+        if party.plan.check_passed(chain) && party.pk.as_ref().is_some_and(|st| st.kept.is_some()) {
+            party.erase();
+        }
+        return Outgoing::default();
+    }
     let session = party.plan.session;
     let (ell, ell_s, m) = (pk.ell, pk.ell_s, pk.m());
     let mut p2p: Vec<(Pid, Vec<F>)> = Vec::new();
@@ -1214,13 +1224,13 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
             commits.extend((0..=pk.claim_coin()).map(|i| coin_commitment(&session, party.me, i, &coin_value(&session, &party.seed, i))));
             post = Some(PostBody::Commits(commits));
         }
-        Round::Coin(i) => {
-            let value = match &st.kept {
-                Some(k) if i == pk.claim_coin() => k.claim_coin,
-                _ => coin_value(&session, &party.seed, i),
-            };
-            post = Some(PostBody::Reveal(value));
+        // The coin of the claim check belongs to the opening: only a party that has erased reveals it.
+        Round::Coin(i) if i == pk.claim_coin() => {
+            if party.erased {
+                post = st.kept.as_ref().map(|k| PostBody::Reveal(k.claim_coin));
+            }
         }
+        Round::Coin(i) => post = Some(PostBody::Reveal(coin_value(&session, &party.seed, i))),
         Round::MulSend(l) => {
             if gs_advance(pk, st, l as usize, inbox, chain, party.plan, &mut complaint) {
                 let lv = &pk.levels[l as usize];
@@ -1297,6 +1307,8 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
                 });
             }
         }
+        // Nothing of the opening leaves a party that has not erased.
+        Round::OSend | Round::KingPost | Round::Claim | Round::ChainOpen if !party.erased => {}
         Round::OSend => {
             if let Some(k) = &st.kept {
                 p2p.push((pk.mem[pk.open_king], k.opening.clone()));

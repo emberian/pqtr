@@ -175,6 +175,47 @@ fn dead_slots_are_refilled_from_spare_rows() {
     assert!(refilled > 0, "no dead slot in three sessions (probability 2^-16)");
 }
 
+/// A refilled slot carries the bit of its spare row, and every other position its own bit: for
+/// every coefficient that has a dead slot among its four bit rows, the coefficient the parties'
+/// shares of the NTT rows encode is recomputed from the slot values of the bit candidates, the
+/// roots, and the spare row. (A dead slot left at 0 would still give a valid key, with a publicly
+/// known bit.)
+#[test]
+fn a_dead_slot_takes_the_bit_of_its_spare_row() {
+    let mut checked = 0;
+    while checked < 8 {
+        let plan = fixed().keygen_plan_packed(random32(), &[random32(), random32()], (0..10).collect(), 3, BTreeSet::new());
+        let pk = plan.packed();
+        let (parties, chain) = drive(&plan, Round::TSend);
+        let st: Vec<&packed::PkState> = parties.iter().map(|p| p.pk.as_deref().unwrap()).collect();
+        let ann = pk.announced(&chain);
+        let at_slot = |degree: usize, share: &dyn Fn(usize) -> F, u: usize| -> F { dot(&interpolate(&pk.alpha[..degree + 1], &[pk.beta[u]]), &(0..degree + 1).map(share).collect::<Vec<_>>()) };
+        let half = F(2).inv();
+        for (&row, patches) in &ann.patches {
+            for &(u, spare, root_inv) in patches {
+                // The bit of position (r, u): from the spare row if (r, u) is dead, else from row r.
+                let bit = |r: usize| -> F {
+                    let sign = match ann.patches.get(&r).and_then(|ps| ps.iter().find(|p| p.0 == u)) {
+                        Some(&(_, s, inv)) => inv * at_slot(pk.d, &|j| st[j].ext[FX][0][s], u),
+                        None => at_slot(pk.ell - 1, &|j| st[j].u[r], u) * at_slot(pk.d, &|j| st[j].ext[FX][0][r], u),
+                    };
+                    assert!(sign == F(1) || sign == F(Q - 1), "position ({r}, {u}) does not carry a sign");
+                    (sign + F(1)) * half
+                };
+                assert_eq!(root_inv * at_slot(pk.d, &|j| st[j].ext[FX][0][spare], u) * root_inv * at_slot(pk.d, &|j| st[j].ext[FX][0][spare], u), F(1));
+                let coef = row / 4;
+                let expected = bit(4 * coef) + bit(4 * coef + 1) - bit(4 * coef + 2) - bit(4 * coef + 3);
+                // What the shares encode: the slot values of the 1536 NTT rows of key u, transformed back.
+                let mut se: Vec<F> = (0..768).map(|i| at_slot(pk.dc, &|j| st[j].s_hat[i], u)).collect();
+                se.extend((0..768).map(|i| at_slot(pk.dc, &|j| st[j].e_hat[i], u)));
+                crate::ring::inverse(&mut se);
+                assert_eq!(se[coef], expected, "coefficient {coef} of key {u}");
+                checked += 1;
+            }
+        }
+    }
+}
+
 /// Seeded dealing (D1'): the same protocol, most dealt shares replaced by one seed per dealer and
 /// recipient. It is chosen when it is cheaper, and it is: here by more than a third of the dealing.
 #[test]
@@ -188,7 +229,10 @@ fn seeded_dealing_sends_fewer_bytes_and_is_the_default_when_cheaper() {
     let seeded = deal(pk(10, 2, 2).with_seeded_dealing(true));
     let auto = deal(pk(10, 2, 2));
     assert!(seeded.0 * 3 < plain.0 * 2, "seeded {} against plain {}", seeded.0, plain.0);
-    assert_eq!(auto.0, seeded.0);
+    // The same up to the rounding of each message to whole bytes (which members get which shares
+    // moves with the session).
+    assert!(auto.0.abs_diff(seeded.0) < 200, "default {} against seeded {}", auto.0, seeded.0);
+    assert!(pk(10, 2, 2).packed_layout(2).unwrap().prf && !pk(10, 2, 2).with_seeded_dealing(false).packed_layout(2).unwrap().prf);
     assert!(seeded.1 < plain.1);
 }
 
@@ -829,7 +873,7 @@ fn packed_parties_erase_before_anything_of_t_hat_leaves_them() {
                 assert!(!fp.seed && fp.rows == 0, "party {q} still holds {fp:?} in {:?}", ctx.round);
                 assert!(stored.into_iter().all(|m| m.round == Round::OSend), "party {q} kept messages of the abortable phase");
                 after += 1;
-            } else {
+            } else if ctx.round != Round::Erase {
                 assert!(fp.seed, "party {q} has no seed in {:?}", ctx.round);
                 if ctx.round == Round::Check {
                     assert!(fp.rows > 6000 && fp.inbox > 0 && fp.outbox > 0);
@@ -845,6 +889,70 @@ fn packed_parties_erase_before_anything_of_t_hat_leaves_them() {
     assert_eq!(before, 16);
     assert!(after >= 8 * 2 * 4);
     assert_eq!(out.report.attempts.len(), 1);
+}
+
+/// An adversary that also delays finality of the check round to some honest parties beyond Δ.
+struct Delaying<A> {
+    inner: A,
+    late: BTreeSet<Pid>,
+}
+
+impl<A: Adversary> Adversary for Delaying<A> {
+    fn corrupt(&self) -> BTreeSet<Pid> {
+        self.inner.corrupt()
+    }
+    fn delayed(&self) -> BTreeSet<Pid> {
+        self.late.clone()
+    }
+    fn act(&mut self, ctx: &AdvCtx<'_>, party: Pid, honest: Outgoing) -> Outgoing {
+        self.inner.act(ctx, party, honest)
+    }
+}
+
+/// The timing rule of the erasure step, in both protocols. A party opens or posts its share of `t̂`
+/// only after it has erased, and the opening starts Δ after the check round is final. Here finality
+/// reaches two honest parties later than Δ (the synchrony assumption fails for them): when the
+/// opening starts they still hold their seeds. They are not relied on: nothing of `t̂` comes from
+/// them, the opening does not wait for them, the keys are fixed without them, and they are listed
+/// with the silent. Everybody else had erased before the first share of `t̂` was visible. (Late
+/// parties and corrupt parties together must stay within `f`.) In the packed protocol one of the
+/// late parties is the opening king, so the openings go on the chain.
+#[test]
+fn a_party_that_has_not_erased_by_delta_is_not_relied_on() {
+    for packed in [false, true] {
+        let p = if packed { fixed() } else { Params::new(10).unwrap() };
+        let late = BTreeSet::from([3usize, 8]);
+        let corrupt = BTreeSet::from([5usize]);
+        let (mut seen_opening, mut from_late) = (0, 0);
+        let inner = adversary(&[5], |ctx, _me, out| {
+            let opening = matches!(ctx.round, Round::Open | Round::OSend | Round::KingPost | Round::Claim | Round::ChainOpen);
+            if opening {
+                seen_opening += 1;
+                for (q, fp) in ctx.footprints {
+                    if late.contains(q) {
+                        assert!(fp.seed && fp.rows > 0, "late party {q} erased in time after all");
+                    } else if *q != 5 {
+                        assert!(!fp.seed && fp.rows == 0, "party {q} had not erased when the opening started");
+                    }
+                }
+                from_late += ctx.chain.posts.iter().filter(|post| late.contains(&post.from) && matches!(post.round, Round::Open | Round::KingPost | Round::Claim | Round::ChainOpen)).count();
+                from_late += ctx.inboxes.values().flatten().filter(|m| m.round == Round::OSend && late.contains(&m.from)).count();
+            }
+            out
+        });
+        let mut adv = Delaying { inner, late: late.clone() };
+        let out = p.generate_keys(&[random32(), random32()], &mut adv).unwrap();
+        assert!(seen_opening > 0);
+        assert_eq!(from_late, 0, "a party that had not erased took part in the opening");
+        assert_eq!(out.report.attempts.len(), 1);
+        let faulty: BTreeSet<Pid> = late.union(&corrupt).copied().collect();
+        assert!(late.is_subset(&out.report.slashed) && out.report.slashed.is_subset(&faulty), "listed: {:?}", out.report.slashed);
+        for k in &out.keys {
+            // The late parties do hold their shares in the end (they erase when finality reaches them).
+            assert_eq!(k.shares.len(), 10);
+            assert_key_ok(p, &k.ek, &k.shares, &corrupt);
+        }
+    }
 }
 
 /// Once every corrupt validator is excluded the corrupt bound is 0, but sharings keep privacy
@@ -1015,10 +1123,13 @@ fn packed_evidence_cannot_frame_an_honest_validator() {
         let c = rng.nonzero();
         // Zero on both slots and on honest 3 and 4: degree 4 = f + ell_s - 1.
         let delta = |x: F| c * x * (x + F(1)) * (x - alpha(3)) * (x - alpha(4));
+        // All corrupt witnesses shift the same block, so that their votes and two honest ones lie
+        // on one wrong polynomial (even trials); or each shifts a block of its own (odd trials).
+        let common = rng.below(shares[0].fields().len());
         let vote = |v: usize| {
             let mut data = shares[v].fields().to_vec();
             if corrupt.contains(&v) {
-                let block = rng.below(data.len());
+                let block = if trial % 2 == 0 { common } else { rng.below(data.len()) };
                 data[block] = data[block] + if trial % 2 == 0 { delta(alpha(v)) } else { F(1) };
             }
             SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap()
