@@ -67,7 +67,16 @@ fn c1nm_one_message_release_decrypts_despite_f_wrong_shares() {
     let parties: Vec<usize> = (0..ctx.setup.n).collect();
     let (key, off) = combine(ctx, &wd.mk.mpk, &rc, &parties, &z1).expect("combines");
     assert_eq!(off, vec![1, 4]);
-    let pt = ibe::decrypt(&ctx.ring, &wd.mk.mpk, &ctx.key_bounds(), &id, &key, &ct, b"").expect("decrypts");
+    let pt = ibe::decrypt(
+        &ctx.ring,
+        &wd.mk.mpk,
+        &ctx.key_bounds(),
+        &id,
+        &key,
+        &ct,
+        b"",
+    )
+    .expect("decrypts");
     assert_eq!(pt, b"sealed until decided");
     // The key is bound to its identity.
     let other = b"height 9, block 0xdef".to_vec();

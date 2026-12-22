@@ -1,0 +1,138 @@
+# pqtr-c1
+
+## What it is
+
+Identity-based encryption whose master key is shared among the validators of a chain. A sender
+encrypts to an identity made from chain, epoch, height and block outcome, with one master public
+key and nothing prepared for that identity. After a height is decided, the validators release the
+key of the decided identity, and only that one. The construction is over a ring of rank 1 and
+degree 4096 with a modulus of 61 or 62 bits. There are `n >= 3f + 1` validators, `f` of them
+Byzantine, and the master secret is shared at degree `f`.
+
+One epoch:
+
+1. Key generation. Every validator deals short secrets with a proof of shortness (V3S);
+   complaints and answers settle which dealers count; the public key is decoded from values that
+   `2f + 1` validators must agree on.
+2. Prep. For each height a committee of `2f + 1` validators deals fresh masks, a *pool*. A pool
+   exists only if `f + 1` of its dealers qualify, so one of them is honest.
+3. Consensus decides the height.
+4. Each validator sends ω, its share of a value `w` that depends on the pool and the identity.
+   `2f + 1` signed ω on one polynomial certify `w`.
+5. Each validator signs an echo of the first `w` it certified, once per pool. When `n - f` echo
+   the same `w`, each validator sends ζ, its share of the key, and erases its pool share.
+6. Anyone decodes the key from `2f + 1` agreeing ζ and checks it (`key_valid`). A signed value off
+   the polynomial is evidence against its signer.
+
+Source files:
+
+- `src/params.rs`: parameter profiles, `Setup`, and the switches that tests use to turn one
+  mechanism off (always on outside tests).
+- `src/dealing.rs`: a dealing session: headers, sealed envelopes, complaints, answers, verdict.
+- `src/v3s.rs`: the proof of a dealing: one commitment to every share, masked combinations fixed
+  before the challenge matrices, a norm vector and four projected combinations per block (384 rows).
+  All honest validators that accept hold shares of one short polynomial, whatever messages are late.
+- `src/validator.rs`: one validator: keys, shares, pools, consensus state, release rules, evidence.
+- `src/consensus.rs`: Tendermint. `src/release.rs`: ω, echo, ζ, certificates, the combiner.
+- `src/ibe.rs`: encryption, key check, decryption with a re-encryption check.
+- `src/shamir.rs`: sharing and decoding with errors. `src/gauss.rs`: discrete Gaussian samplers.
+- `src/field.rs`, `src/ring.rs`, `src/pack.rs`: arithmetic (transforms from `pqtr-arith`) and
+  packing. `src/par.rs`: threads.
+- `src/msg.rs`: signed messages, the roster, the trusted setup of keys.
+- `src/sim.rs`: the harness: dealing rounds, a message queue in any order, the adversary.
+
+## What it backs
+
+- Paper: `papers/lattice-tibe`.
+- Specification and proofs: `docs/c1/v2/` (`spec.md`, `theorem.md`, `params.md` section 7 for the
+  figures in force, `consistency-liveness.md`, `IMPLEMENTATION_NOTES.md`) and the referee's
+  report on them, `REFEREE.md`. Report: `docs/reports/pqtr-c1-v2.md`. The other files directly
+  under `docs/c1/` describe an earlier scheme.
+- Machine-checked, as listed in `docs/c1/v2/theorem.md` section 9: the algebra of keys and
+  releases, the quorum facts, the pool rules, the simulation of shares, and a chain of game steps
+  down to named lattice assumptions (`scheme_to_hyb6`). They are not composed into one theorem
+  about the scheme; the rest of the secrecy proof is on paper. The Isabelle theories are not in
+  this repository; `docs/CONFORMANCE.md` lists which definitions are run against this code.
+
+## What is real and what is assumed
+
+Real (computed and checked by this code):
+
+- Every step above, by validator objects that hold only their own state, against corrupt
+  validators that sign and send anything under their own keys.
+- Decision and `w` certificates are verified; votes count whatever their extension holds.
+- No timeout erases a pool. A pool is bound to one identity, and none at or above the release
+  budget is released (2^36 pools for `P_R4096`, 2^30 for `P_R4096_N2000`).
+- A share of an honest dealer is never opened in public: an answer to a complaint is the
+  committed ciphertext.
+- On `Validator::on_tick` a validator sends again what it sent for a decided height for which it
+  has no key; calling it is the driver's task.
+
+Played by the harness, or left to a deployment:
+
+- One process plays all validators. The caller decides which dealing messages made the session's
+  transcript; a deployment needs a chain for that.
+- `trusted_setup` derives signing keys and pairwise keys from one seed and gives them out.
+- Protocol messages are Rust values; byte decoders exist for envelopes, the master public key,
+  posted keys and ciphertexts.
+- State is in memory only, including the record of the one echo per pool.
+
+The security claim rests on Ring-LWE with hints, NTRU keys, hashes as random oracles, ML-DSA-65,
+the pairwise keys, consensus safety, and at most `f` corruptions fixed in advance. The hardness
+figures (`docs/c1/v2/params.md` section 7.4) are classical estimates.
+
+Open or not covered:
+
+- Any `f + 1` validators who pool their long-term shares can open every identity of the epoch.
+- Key generation assumes synchrony. If Prep is not synchronous, a decided height may never be
+  released: a validator can lack its share of the pool, or the session can close with too few
+  qualified dealers. In the first case corrupt validators can get the key alone
+  (`c1v2_adversary_alone_obtains_a_key_when_one_validator_lacks_the_pool`). If the honest echoes
+  split, that pool releases nothing. There is no second pool for a height.
+- For shares accepted in a session that was not synchronous, consistency is proved at `n = 100`
+  and not at `n = 2000` (`docs/c1/v2/REFEREE.md` section 0). The echo rule keeps honest ζ to one
+  `w` per pool without that premise; the referee's report was written before the rule.
+- With `Config::slot_bound` (off by default) the identity is the height alone and ω leaves
+  before the decision. The security game does not cover that mode.
+- `TOY_D256` and `Setup::outside_profile` carry no security claim; most protocol tests use
+  `TOY_D256`.
+- The library exports functions that only tests and measurements should call, such as
+  `extract_with_trapdoor`, `decrypt_with` and `receive_without_share_check`.
+- Not reviewed for constant time. The samplers scan whole tables and the V3S code does not branch
+  on shares. The decoder branches on its inputs, which are broadcast values. Some copies of
+  shares are dropped without being overwritten (audit rows C1 to C6 in
+  `docs/reports/input-audit-2026-12-22.md`).
+- The crate has not had an outside audit.
+
+## How to run
+
+From the repository root, the fast tests as `scripts/check-all.sh` runs them:
+
+```sh
+cargo test --release -p pqtr-c1 -- --skip n100 --skip worst_case_dealers --skip hint_bound_tail
+```
+
+Heavy tests, by name:
+
+- `c1v2_release_robust_to_f_kernel_preserving_shares_n100`: full parameters, 33 wrong shares;
+- `c1v2_decryption_noise_worst_case_dealers` (`C1_NOISE_ENC_LOG2` sets the number of encryptions);
+- `c1v2_hint_bound_tail` (`C1_HINT_SAMPLES_LOG2` sets the number of samples);
+- ignored: `c1v2_ntru_trapdoor_d4096_reduction_object`, `c1v2_profile_decode`
+  (add `-- --ignored --nocapture`).
+
+```sh
+cargo run --release -p pqtr-c1 --example c1v2_bench -- --n 100 --f 33 --params r4096
+cargo bench -p pqtr-bench --bench c1
+cargo test --release -p pqtr-conformance    # needs the runner described in docs/CONFORMANCE.md
+```
+
+Mutation list: `crates/pqtr-c1/scripts/mutate.py`. It edits the sources in place, one entry at a
+time, and restores them; it refuses to start if they differ from git. Run it in a fresh copy of
+the tree:
+
+```sh
+python3 crates/pqtr-c1/scripts/mutate.py            # or --only NAME[,NAME...]
+python3 scripts/mutation-sites.py crates/pqtr-c1/scripts/mutate.py
+```
+
+The second command only checks that every entry still names one place in the sources.
