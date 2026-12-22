@@ -163,12 +163,15 @@ fn shamir(c: &mut C) {
             );
             let xs: Vec<u64> = (0..with_bad).map(|i| sh.alphas[i]).collect();
             let ys: Vec<u64> = (0..with_bad).map(|i| bad_rows[i][17]).collect();
-            g.bench_function(format!("error-positions/n{n}/{with_bad}-points/4-off"), |b| {
-                b.iter(|| {
-                    sh.error_positions(black_box(&xs), black_box(&ys), degree + 1)
-                        .unwrap()
-                })
-            });
+            g.bench_function(
+                format!("error-positions/n{n}/{with_bad}-points/4-off"),
+                |b| {
+                    b.iter(|| {
+                        sh.error_positions(black_box(&xs), black_box(&ys), degree + 1)
+                            .unwrap()
+                    })
+                },
+            );
         }
     }
     g.finish();
