@@ -13,7 +13,7 @@ use pqtr_c1::msg::trusted_setup;
 use pqtr_c1::params::{C1Params, Setup};
 use pqtr_c1::ring::{Poly, RingCtx};
 use pqtr_c1::shamir::ShamirCtx;
-use pqtr_c1::v3s::{self, Challenge, ChallengeInput, SessionId, SessionKind};
+use pqtr_c1::v3s::{self, Challenge};
 use std::hint::black_box;
 
 type C = criterion::Criterion<CpuTime>;
@@ -180,12 +180,6 @@ fn v3s_parts(c: &mut C) {
     g.sample_size(10);
     let params = C1Params::P_R4096;
     let zq = Zq62::new(params.q);
-    let session = SessionId {
-        kind: SessionKind::Prep,
-        chain: 1,
-        epoch: 1,
-        pool: 0,
-    };
     for dim in [params.d, 2 * params.d] {
         let mut ctr = 0u64;
         // A fresh root each time, as for each dealing a validator receives.
@@ -194,24 +188,10 @@ fn v3s_parts(c: &mut C) {
                 ctr += 1;
                 let mut root = [0u8; 32];
                 root[..8].copy_from_slice(&ctr.to_le_bytes());
-                Challenge::derive(&ChallengeInput {
-                    session: &session,
-                    block: 0,
-                    dealer: 1,
-                    root: &root,
-                    rows: 384,
-                    dim,
-                })
+                Challenge::derive(&root, 384, dim)
             })
         });
-        let ch = Challenge::derive(&ChallengeInput {
-            session: &session,
-            block: 0,
-            dealer: 1,
-            root: &[9; 32],
-            rows: 384,
-            dim,
-        });
+        let ch = Challenge::derive(&[9; 32], 384, dim);
         let x = fq(&mut rng, params.q, dim);
         g.bench_function(format!("apply-mod-q/384x{dim}"), |b| {
             b.iter(|| ternary::apply(zq, ch.entries(), dim, black_box(&x)))
@@ -276,34 +256,22 @@ fn dealings(c: &mut C) {
                 ))
             })
         });
-        // One V3S block on its own: prove, then one party's check.
-        let block = spec.blocks[0];
-        g.bench_function(format!("{label}/v3s-deal-block0/n{n}"), |b| {
+        // The dealing proof on its own (no envelopes, no signature): prove, then one party's
+        // check.
+        let shape = spec.shape();
+        g.bench_function(format!("{label}/v3s-deal/n{n}"), |b| {
             b.iter_batched_ref(
                 || ShakeRng::from_parts(&[b"bench-v3s"]),
-                |r| {
-                    v3s::deal(
-                        &block,
-                        &sh,
-                        &spec.session,
-                        0,
-                        dealer,
-                        black_box(&secrets[0]),
-                        r,
-                    )
-                },
+                |r| v3s::deal(&shape, &sh, dealer, black_box(&secrets), r),
                 BatchSize::SmallInput,
             )
         });
-        let (proof, openings) =
-            v3s::deal(&block, &sh, &spec.session, 0, dealer, &secrets[0], &mut r);
-        g.bench_function(format!("{label}/v3s-verify-opening-block0/n{n}"), |b| {
+        let (proof, openings) = v3s::deal(&shape, &sh, dealer, &secrets, &mut r);
+        g.bench_function(format!("{label}/v3s-verify-opening/n{n}"), |b| {
             b.iter(|| {
                 v3s::verify_opening(
-                    &block,
+                    &shape,
                     &sh,
-                    &spec.session,
-                    0,
                     dealer,
                     recipient,
                     black_box(&proof),
@@ -357,7 +325,18 @@ fn kem(c: &mut C) {
         b.iter(|| ibe::key_valid(&ring, &mpk, &setup.key_bounds(), id, black_box(&idk)).unwrap())
     });
     g.bench_function("decrypt", |b| {
-        b.iter(|| ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &idk, black_box(&ct), b"aad").unwrap())
+        b.iter(|| {
+            ibe::decrypt(
+                &ring,
+                &mpk,
+                &setup.key_bounds(),
+                id,
+                &idk,
+                black_box(&ct),
+                b"aad",
+            )
+            .unwrap()
+        })
     });
     let posted = idk.to_posted_bytes(&ring);
     g.bench_function("posted-key-parse", |b| {

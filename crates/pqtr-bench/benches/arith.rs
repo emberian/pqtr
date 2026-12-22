@@ -10,7 +10,7 @@ use pqtr_c1::gauss::ShakeRng;
 use pqtr_c1::params::C1Params;
 use pqtr_c1::ring::primitive_root_of_unity;
 use pqtr_c1::shamir::ShamirCtx;
-use pqtr_c1::v3s::{Challenge, ChallengeInput, SessionId, SessionKind};
+use pqtr_c1::v3s::{Challenge, SessionId, SessionKind};
 use std::hint::black_box;
 
 type C = criterion::Criterion<CpuTime>;
@@ -143,12 +143,6 @@ fn projections(c: &mut C) {
     let mut rng = Rng(42);
     let p = C1Params::P_R4096_N2000;
     let (m, zq) = (ModCtx::new(p.q), Zq62::new(p.q));
-    let session = SessionId {
-        kind: SessionKind::Prep,
-        chain: 1,
-        epoch: 1,
-        pool: 0,
-    };
     let (rows, dim) = (384usize, 2 * p.d);
 
     let mut g = c.benchmark_group("arith/challenge-384x8192");
@@ -159,14 +153,7 @@ fn projections(c: &mut C) {
             ctr += 1;
             let mut root = [0u8; 32];
             root[..8].copy_from_slice(&ctr.to_le_bytes());
-            Challenge::derive(&ChallengeInput {
-                session: &session,
-                block: 0,
-                dealer: 1,
-                root: &root,
-                rows,
-                dim,
-            })
+            Challenge::derive(&root, rows, dim)
         })
     });
     let new_expand = |seed: u64| {
@@ -223,14 +210,7 @@ fn projections(c: &mut C) {
         })
     });
     let root = [9u8; 32];
-    let ch = Challenge::derive(&ChallengeInput {
-        session: &session,
-        block: 0,
-        dealer: 1,
-        root: &root,
-        rows,
-        dim,
-    });
+    let ch = Challenge::derive(&root, rows, dim);
     let mat: Vec<i8> = (0..rows).flat_map(|j| ch.row(j).to_vec()).collect();
     let x = fq(&mut rng, p.q, dim);
     g.bench_function("apply/new", |b| {
@@ -333,7 +313,7 @@ impl SubMatrix<'_> {
 /// (with its challenge matrix).
 fn v3s_block(c: &mut C) {
     use pqtr_c1::gauss::GaussianSampler;
-    use pqtr_c1::v3s::{self, V3sSpec};
+    use pqtr_c1::v3s::{self, Cheat, Shape, V3sSpec};
     let mut g = c.benchmark_group("arith/v3s-block");
     g.sample_size(10);
     let p = C1Params::P_R4096;
@@ -354,31 +334,41 @@ fn v3s_block(c: &mut C) {
         };
         let mut r = ShakeRng::from_parts(&[b"bench-v3s-block"]);
         let secret = GaussianSampler::new(spec.sigma_deal).sample_vec_mod_q(sh.m, spec.dim, &mut r);
-        let y = GaussianSampler::new(v3s::sigma_y(spec.rows, spec.dim, spec.sigma_deal))
-            .sample_vec_mod_q(sh.m, spec.rows, &mut r);
+        let ys = vec![
+            GaussianSampler::new(v3s::sigma_y(spec.rows, spec.dim, spec.sigma_deal))
+                .sample_vec_mod_q(sh.m, spec.rows, &mut r),
+        ];
+        let secrets = vec![secret];
+        let blocks = [spec];
+        let shape = Shape {
+            session: &session,
+            blocks: &blocks,
+            masked: v3s::masked_combinations(
+                n,
+                degree,
+                p.q,
+                spec.dim + spec.rows,
+                v3s::COMBINATION_TAIL_BITS,
+            ),
+            projected: v3s::PROJECTED,
+        };
+        let cheat = Cheat {
+            blindings: Some(&ys),
+            ..Cheat::default()
+        };
         g.bench_function(format!("deal/n{n}"), |b| {
             b.iter_batched_ref(
                 || ShakeRng::from_parts(&[b"bench-v3s-rng"]),
-                |r| v3s::deal_with_blinding(&spec, &sh, &session, 0, 1, black_box(&secret), &y, r),
+                |r| v3s::deal_cheating(&shape, &sh, 1, black_box(&secrets), &cheat, r),
                 BatchSize::SmallInput,
             )
         });
-        let (proof, openings) =
-            v3s::deal_with_blinding(&spec, &sh, &session, 0, 1, &secret, &y, &mut r);
+        let (proof, openings) = v3s::deal_cheating(&shape, &sh, 1, &secrets, &cheat, &mut r);
         let party = n / 2;
         g.bench_function(format!("verify-share/n{n}"), |b| {
             b.iter(|| {
-                v3s::verify_share(
-                    &spec,
-                    &sh,
-                    &session,
-                    0,
-                    1,
-                    party,
-                    black_box(&proof),
-                    &openings[party],
-                )
-                .unwrap()
+                v3s::verify_share(&shape, &sh, 1, party, black_box(&proof), &openings[party])
+                    .unwrap()
             })
         });
     }

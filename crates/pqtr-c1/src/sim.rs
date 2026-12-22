@@ -191,13 +191,10 @@ pub struct Sim {
     seq: u64,
 }
 
-fn header_wire_bytes(spec: &DealingSpec) -> usize {
-    25 + 8 + 64 + sig::SIG_LEN
-        + spec
-            .blocks
-            .iter()
-            .map(|b| v3s::proof_wire_bytes(b, spec.q_bits))
-            .sum::<usize>()
+/// Wire size of a dealer's header: session, dealer, the proof, the envelope root and the
+/// signature.
+pub fn header_wire_bytes(spec: &DealingSpec) -> usize {
+    25 + 8 + 64 + sig::SIG_LEN + v3s::proof_wire_bytes(&spec.shape(), spec.q_bits)
 }
 
 fn complaint_wire_bytes(c: &Complaint) -> usize {

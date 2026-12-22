@@ -207,15 +207,10 @@ fn c1v2_v3s_spectral_bound() {
     for (rows, dim) in [(384usize, 8192usize), (384, 4096), (384, 512), (384, 256)] {
         let mut worst = 0.0f64;
         for trial in 0..3u8 {
-            let root = [trial; 32];
-            let ch = v3s::Challenge::derive(&v3s::ChallengeInput {
-                session: &session,
-                block: 0,
-                dealer: 0,
-                root: &root,
-                rows,
-                dim,
-            });
+            let blocks = [v3s::V3sSpec { rows, dim, sigma_deal: 1.0, degree: 1 }];
+            let shape = v3s::Shape { session: &session, blocks: &blocks, masked: 4, projected: v3s::PROJECTED };
+            let statement = shape.statement(&ShamirCtx::new(C1Params::P_R4096.q, 4), 0, &[trial; 32]);
+            let ch = v3s::Challenge::derive(&v3s::matrix_seed(&statement, &[0u8; 32], 0), rows, dim);
             worst = worst.max(ch.spectral_norm_sq(40));
         }
         let bound = v3s::b_r(rows, dim);

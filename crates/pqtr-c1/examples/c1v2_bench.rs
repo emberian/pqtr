@@ -63,7 +63,7 @@ fn single_party_dealing_costs(setup: &Setup) {
     use pqtr_c1::dealing::{self, DealingSpec};
     use pqtr_c1::msg::trusted_setup;
     use pqtr_c1::shamir::ShamirCtx;
-    use pqtr_c1::v3s::{Challenge, ChallengeInput};
+    use pqtr_c1::v3s::Challenge;
     let (roster, keys) = trusted_setup(setup.n, &[7; 32]);
     let shamir = ShamirCtx::new(setup.params.q, setup.n);
     for (label, spec) in [("dkg", DealingSpec::dkg(setup)), ("prep", DealingSpec::prep(setup, 0))] {
@@ -82,16 +82,9 @@ fn single_party_dealing_costs(setup: &Setup) {
         }
         println!("op.{label}_receive_ms = {:.2} (one validator, one dealing alone, with its challenge matrices)", 1000.0 * t0.elapsed().as_secs_f64() / reps as f64);
         let t0 = Instant::now();
-        for (b, block) in spec.blocks.iter().enumerate() {
+        for block in &spec.blocks {
             let root = [0xab; 32];
-            let _ = Challenge::derive(&ChallengeInput {
-                session: &spec.session,
-                block: b as u8,
-                dealer: 12345,
-                root: &root,
-                rows: block.rows,
-                dim: block.dim,
-            });
+            let _ = Challenge::derive(&root, block.rows, block.dim);
         }
         println!("op.{label}_challenge_expand_ms = {:.2} (part of the figure above)", 1000.0 * t0.elapsed().as_secs_f64());
     }

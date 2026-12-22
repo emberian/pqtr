@@ -8,7 +8,7 @@ use crate::params::{C1Params, KEM_MSG_BITS, Setup};
 use crate::ring::{Poly, RingCtx};
 use crate::shamir::ShamirCtx;
 use crate::sim::{default_threads, par_map_mut};
-use crate::v3s::{self, SessionId, SessionKind, V3sSpec};
+use crate::v3s::{self, Cheat, SessionId, SessionKind, Shape, V3sSpec};
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::{One, Signed as _, ToPrimitive, Zero};
@@ -86,7 +86,15 @@ fn env_log2(name: &str, default: u32) -> u32 {
 fn largest_accepted_slack(block: &V3sSpec, q: u64, tries: usize) -> f64 {
     let shamir = ShamirCtx::new(q, 4);
     let session = SessionId { kind: SessionKind::Prep, chain: 1, epoch: 0, pool: 77 };
-    let y = vec![0u64; block.rows];
+    let ys = vec![vec![0u64; block.rows]];
+    let cheat = Cheat { blindings: Some(&ys), ..Cheat::default() };
+    let blocks = [*block];
+    let shape = Shape {
+        session: &session,
+        blocks: &blocks,
+        masked: v3s::masked_combinations(4, block.degree, q, block.dim + block.rows, v3s::COMBINATION_TAIL_BITS),
+        projected: v3s::PROJECTED,
+    };
     let mut best = 0.0;
     let mut slack = 3.0;
     while slack < 9.0 {
@@ -94,10 +102,11 @@ fn largest_accepted_slack(block: &V3sSpec, q: u64, tries: usize) -> f64 {
         let secret: Vec<u64> = (0..block.dim)
             .map(|i| shamir.m.from_centered(if (i * 7 + 3) % 5 < 2 { -amp } else { amp }))
             .collect();
+        let secrets = vec![secret];
         let accepted = (0..tries).any(|t| {
             let mut rng = ShakeRng::from_parts(&[b"slack", &slack.to_le_bytes(), &(t as u64).to_le_bytes()]);
-            let (proof, _) = v3s::deal_with_blinding(block, &shamir, &session, 0, 0, &secret, &y, &mut rng);
-            v3s::verify_public(shamir.m, block, &proof).is_ok()
+            let (proof, _) = v3s::deal_cheating(&shape, &shamir, 0, &secrets, &cheat, &mut rng);
+            v3s::verify_public(shamir.m, &shape, &proof).is_ok()
         });
         if accepted {
             best = slack;

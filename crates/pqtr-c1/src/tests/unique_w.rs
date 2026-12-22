@@ -27,10 +27,13 @@ const SHIFTED: [usize; 2] = [3, 4];
 
 /// Prep of pool 4 (committee {4, 5, 6, 0, 1}, adversary {5, 6}) in which dealer 5 commits, for
 /// validators 3 and 4, a `p0` share with one coefficient moved off the polynomial, and deals again
-/// until the challenge has a zero column there, so that both accept. With 384 projections one
-/// try succeeds with probability 2^-384; the test runs with 8.
+/// until the challenge has a zero column there, so that both accept. This is a dealing proof
+/// without the masked combinations, which refuse the moved shares whatever the challenge is
+/// (`c1v2_shares_on_two_polynomials_are_refused_by_the_masked_combinations`), and with 8 rows:
+/// with 384 one try has a zero column with probability 2^-384.
 fn pool_with_shares_on_two_polynomials(setup: Setup) -> Sim {
     assert_eq!(setup.v3s_rows(), 8);
+    assert_eq!(setup.masked_combinations(1000), 0);
     assert_eq!(setup.committee(POOL), vec![4, 5, 6, 0, 1]);
     let mut sim = Sim::new(setup, &[5, 6], b"two-w");
     sim.run_dkg();
@@ -53,11 +56,10 @@ fn pool_with_shares_on_two_polynomials(setup: Setup) -> Sim {
                         }
                     }
                 };
-                let cheat = Cheat { blindings: None, tamper: Some(&tamper) };
+                let cheat = Cheat { tamper: Some(&tamper), ..Cheat::default() };
                 let d = dealing::deal_cheating(ctx.spec, ctx.shamir, ctx.keys, &secrets, &cheat, &mut rng);
                 let accepted = SHIFTED.iter().all(|&i| {
-                    let (proof, opening) = (&d.header.body.proofs[0], &d.openings[0][i]);
-                    v3s::verify_opening(&ctx.spec.blocks[0], ctx.shamir, &ctx.spec.session, 0, 5, i, proof, opening).is_ok()
+                    v3s::verify_opening(&ctx.spec.shape(), ctx.shamir, 5, i, &d.header.body.proof, &d.openings[i]).is_ok()
                 });
                 if accepted {
                     *dealt = d;
@@ -111,7 +113,7 @@ fn z1_at_zero(sim: &Sim, honest: usize, c0: &Poly, own: &[(usize, Poly, Poly)]) 
 /// different `w` came out, the `s` computed from them.
 fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     let mut setup = toy(7, 2);
-    setup.mech = setup.mech.without(Mechanism::V3sRows384);
+    setup.mech = setup.mech.without(Mechanism::V3sRows384).without(Mechanism::MaskedCombinations);
     if !echo_rule {
         setup.mech = setup.mech.without(Mechanism::EchoQuorum);
     }
@@ -259,6 +261,121 @@ fn c1v2_shares_on_two_polynomials_release_under_one_w() {
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, target, b"secret", b"", [9; 32]);
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s, target, &mut ShakeRng::from_parts(&[b"two-w/extract"]));
     assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), target, &forged, &ct, b"").unwrap(), b"secret");
+}
+
+/// The dealer of `pool_with_shares_on_two_polynomials` against the dealing proof as the protocol
+/// runs it, with the masked combinations (still at 8 rows, so that a zero column of the matrix
+/// comes up within the test). Whatever the challenge is, the two validators whose share was
+/// moved fail the check of the masked combinations, also in the tries in which the column is
+/// zero and the projected combinations alone would have passed them. Their `Open` complaints
+/// convict the dealer, the pool is made without it, and nobody else is named: the schedule
+/// with two certificates has no accepted dealing to start from.
+#[test]
+fn c1v2_shares_on_two_polynomials_are_refused_by_the_masked_combinations() {
+    let mut setup = toy(7, 2);
+    setup.mech = setup.mech.without(Mechanism::V3sRows384);
+    assert_eq!(setup.v3s_rows(), 8);
+    assert_eq!(setup.committee(POOL), vec![4, 5, 6, 0, 1]);
+    let mut sim = Sim::new(setup, &[5, 6], b"two-w/masked");
+    sim.run_dkg();
+    let zero_columns = Rc::new(RefCell::new(0usize));
+    let counted = zero_columns.clone();
+    let valid = Rc::new(RefCell::new(0usize));
+    let valid_counted = valid.clone();
+    let mut hooks = DealingHooks {
+        round1: Some(Box::new(move |ctx, dealt, _send| {
+            if ctx.me != 5 {
+                return;
+            }
+            let shape = ctx.spec.shape();
+            assert!(
+                shape.masked >= 4,
+                "the protocol's number of masked combinations"
+            );
+            let mut rng = ShakeRng::from_parts(&[b"two-w/masked-dealer"]);
+            let secrets = dealing::sample_secrets(ctx.spec, ctx.shamir, &mut rng);
+            let shift = ctx.shamir.m.q / 3;
+            let tamper = |block: usize, shares: &mut [Vec<u64>]| {
+                if block == 0 {
+                    for &i in &SHIFTED {
+                        shares[i][0] = ctx.shamir.m.add(shares[i][0], shift);
+                    }
+                }
+            };
+            let cheat = Cheat {
+                tamper: Some(&tamper),
+                ..Cheat::default()
+            };
+            for _ in 0..1500 {
+                let d = dealing::deal_cheating(
+                    ctx.spec, ctx.shamir, ctx.keys, &secrets, &cheat, &mut rng,
+                );
+                let proof = &d.header.body.proof;
+                // A norm vector above the bound (about one try in a hundred at 8 rows) makes the
+                // header invalid for everyone; such a try is no dealing at all.
+                if v3s::verify_public(ctx.shamir.m, &shape, proof).is_err() {
+                    continue;
+                }
+                *valid_counted.borrow_mut() += 1;
+                for &i in &SHIFTED {
+                    assert_eq!(
+                        v3s::verify_opening(&shape, ctx.shamir, 5, i, proof, &d.openings[i]),
+                        Err(v3s::V3sError::CombinationMismatch)
+                    );
+                }
+                for i in [0usize, 1, 2] {
+                    assert_eq!(
+                        v3s::verify_opening(&shape, ctx.shamir, 5, i, proof, &d.openings[i]),
+                        Ok(())
+                    );
+                }
+                let statement = shape.statement(ctx.shamir, 5, &proof.root);
+                let seed = v3s::matrix_seed(&statement, &v3s::g_digest(&proof.g), 0);
+                let matrix = v3s::Challenge::derive(&seed, shape.rows(), shape.blocks[0].dim);
+                if (0..shape.rows()).all(|r| matrix.row(r)[0] == 0) {
+                    *counted.borrow_mut() += 1;
+                }
+                *dealt = d;
+            }
+        })),
+        ..Default::default()
+    };
+    let report = sim.run_prep_with(POOL, &mut hooks);
+    drop(hooks);
+    assert!(
+        *zero_columns.borrow() >= 1,
+        "no try had the zero column the old attack waits for"
+    );
+    println!(
+        "{} dealings with a valid header, {} of them with the zero column: the moved shares fail the masked combinations in all",
+        valid.borrow(),
+        zero_columns.borrow()
+    );
+    // Validators 3 and 4 complain with the committed envelope; the judge finds the dealer at fault.
+    let mut complainers: Vec<usize> = report
+        .complaints
+        .iter()
+        .map(|c| c.body.complainer)
+        .collect();
+    complainers.sort_unstable();
+    assert_eq!(complainers, SHIFTED);
+    assert!(
+        report
+            .complaints
+            .iter()
+            .all(|c| c.body.dealer == 5 && c.body.kind != dealing::ComplaintKind::Missing)
+    );
+    for (dealer, verdict) in &report.verdicts {
+        assert_eq!(verdict.qualified, *dealer != 5, "dealer {dealer}");
+        assert!(
+            verdict.evidence.iter().all(|e| e.culprit() == 5),
+            "only the dealer is named"
+        );
+        assert_eq!(verdict.evidence.len(), if *dealer == 5 { 2 } else { 0 });
+    }
+    for v in &sim.validators {
+        assert_eq!(v.pool_record(POOL).unwrap().qualified, vec![0, 1, 4, 6]);
+    }
 }
 
 /// Release with the `f` corrupt validators silent after the decision: the `n - f` honest

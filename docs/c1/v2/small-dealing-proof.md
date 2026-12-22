@@ -1,6 +1,6 @@
 # C1 v2: a small dealing proof
 
-2026-12-22. Design and proof; nothing here is implemented in `crates/pqtr-c1`. Written against the crate and `docs/c1/v2/` at commit `42c08c5`.
+2026-12-22. Design and proof, written against the crate and `docs/c1/v2/` at commit `42c08c5`, before any code. **§10 is the proof as built** (`crates/pqtr-c1/src/v3s.rs`), with the changes of the referee's report (`small-dealing-proof/REFEREE.md`); where §1, §1.6, §5 and §8 differ from §10, §10 is the code.
 Tags: [READ] source read for this file; [RAN] computed or run here (scripts in `docs/c1/v2/small-dealing-proof/`); [PROVED] proved in this file; [INFERRED] reasoning that is not a proof in this file.
 The idea is `batched-dealing.md` §5 (a norm vector and four combined polynomials in place of 384 projection polynomials). This file says where that form is sound, where it is not, and gives the form that is sound for every schedule.
 
@@ -299,3 +299,92 @@ Documents: `spec.md` §4 step 2 and §5 step 2; `params.md` §4 and §7.2 (sizes
 - The dealer and verifier times of §5 are estimates.
 - A shared matrix per pool with this proof (§5) is not designed.
 - Posting only digests of g and u and sending the polynomials in the envelopes would move 0.6 GiB per pool from the board to private channels at n = 2000 without changing what a validator receives; not designed.
+
+## 10. As built (2026-12-22)
+
+`crates/pqtr-c1/src/v3s.rs` and `dealing.rs`. The 384-polynomial proof is gone from the crate; there is one implementation. Tags as above; [RAN] here means run on the crate (`src/tests/dealproof.rs` unless another file is named).
+
+### 10.1 The protocol in the code
+
+The design of §1 with every change the referee asks for (`REFEREE.md` §10 items 1, 7 and 8; items 2, 4, 5, 6 are corrections to this text and are made in §10.4; item 3 is the release path's, see §10.5). One difference from §1 in structure: **a dealing has one commitment and one family of masked combinations for all of its blocks** (the referee's item 8), where §1 has them per block.
+
+- *Blocks.* A dealing has blocks b = 0, …: the DKG one, (s′, s) with N = 2d; Prep two, (p₀, p₁) with N = 2d and p₃ with N = d. Each block has its own σ_deal, σ_y, B′, k = 384 rows. z := (x_0 ‖ y_0 ‖ x_1 ‖ y_1 ‖ …), M := Σ_b (N_b + k): 8,576 for the DKG and 13,056 for Prep at d = 4096.
+- *Sharing and commitment.* For each block x_b then y_b are shared (`share_with_coeffs`), then the t₁ masks μ; one salt per party. leaf_i = H(`"c1v3/leaf"`, session, dealer, i, salt_i, number of blocks, x_{b,i} and y_{b,i} for each b, m_i), every vector with its length. h = the root of the n leaves. One opening per party: its shares of every block, its mask share, the salt, one path.
+- *Statement.* T := H(`"c1v3/dealing"`, session domain, session, dealer, n, q, k, f, t₁, t₂, (N_b)_b, h). Every challenge of the dealing is derived from T.
+- *Masked combinations.* γ ∈ Z_q^{t₁} from SHAKE256(`"c1v3/H_G"`, T) by rejection. g_c(X) = m_c(X) + Σ_{j=1}^{M} γ_c^j·z_j(X). Published: all t₁·(f+1) coefficients.
+- *Matrices and norm vectors.* dg := H(`"c1v3/g"`, g). R_b from SHAKE256 of H(`"c1v3/H_R"`, T, dg, b), two bits per entry as before. v₀,b = R_b·x_b + y_b.
+- *Redraw.* An honest dealer whose proof fails the public check (some ‖v₀,b‖ > B′_b) deals the **whole dealing** again: fresh y for every block, fresh masks, coefficients and salts, the same secrets (`v3s::deal`). §1.1 step 5 says "the block"; the blocks share h and g, so there is no redrawing one of them alone.
+- *Projected combinations.* D_b ∈ Z_q^{t₂×k} from SHAKE256 of H(`"c1v3/H_D"`, T, dg, b, v₀,b), t₂ = 4. u_{b,c} = D_{b,c}·(R_b·x_b(X) + y_b(X)), computed as (D_b·R_b)·x_l + D_b·y_l per coefficient index l; the constant term is not in the proof.
+- *Proof.* (h, g, (v₀,b, u_b)_b): 32 bytes and t₁·(f+1) + B·(k + t₂·f) elements packed at q_bits in one run, B the number of blocks. The header is (session, dealer, proof, env_root), signed; the signature's digest covers every element.
+- *t₁.* `v3s::masked_combinations(n, f, q, M, 192)`: the least t with C(n−1, f+2)·M^t·2^192 ≤ q^t, by big-integer multiplication and comparison. No floating point enters it. [RAN `c1v2_dealproof_masked_combination_count_is_the_integer_rule`: against a second big-integer library, and equal to `bounds.py` §1 and §7.] With M = 13,056 for Prep: 6, 23, 42 at n = 100, 1000, 2000 with the 62-bit modulus and 6, 24, 43 with the 61-bit one, the same values as §1 gives per block.
+- *Public check* (`verify_public`): lengths, every element below q, ‖v₀,b‖₂ ≤ B′_b for every block.
+- *Receiver's check* (`verify_shares`): lengths and ranges of the proof and of the opening; leaf i under h; (b) for the concatenation z_i; (c) for every block. Verdicts `Malformed`, `NormBoundExceeded`, `InvalidMerkleOpening`, `CombinationMismatch`, `ProjectionMismatch`. A shape or an evaluation point that no dealing has is `Malformed`, never a panic.
+- *Complaints, answers, qualification, blame*: `dealing.rs` is unchanged except for what `open_envelope` evaluates and what an envelope holds. `judge_open`, `judge_dealer`, `DealingState` are as they were.
+
+### 10.2 Theorem A for the code [PROVED: §2.4 with the changes stated]
+
+Let ε_A(Q) := Q²/2^255 + Q·( C(n−1, f+2)·(M/q)^t₁ + 2^-192 + q^-t₂ ) ≤ Q²/2^255 + Q·(2^-191 + q⁻⁴), M the number of coordinates of the dealing. Except with probability ε_A(Q), for every header:
+
+> let A be the set of all honest validators that ever accept the dealing. If |A| ≥ f + 1, there are polynomials (P_{x,b}, P_{y,b})_b of degree ≤ f, determined by (h, g), with (x_{b,i}, y_{b,i}) = (P_{x,b}(α_i), P_{y,b}(α_i)) for every i ∈ A and every block b, R_b·P_{x,b}(0) + P_{y,b}(0) = v₀,b, and ‖P_{x,b}(0)‖₂ < `proven_norm`(384, N_b, σ_b, 192) for every block.
+
+The proof is §2.4's with z the concatenation of the blocks:
+- Steps 1 to 3 are about z and the masked combinations and do not mention blocks; M is now the length of the concatenation, which is what t₁ is computed for. E_comb is charged once per H_G query, that is, once per T.
+- **The referee's condition holds by construction.** It asks that every challenge of the dealing hash both roots and the digest of g, so that no committed value can be changed after a matrix is seen. Here there is one root; T contains it; γ is a function of T; every R_b and D_b is a function of (T, dg). A dealer that changes any committed value of any block changes h, hence T, hence γ and every matrix. So P_g is fixed, for all blocks at once, by the R-queries' common prefix (T, dg). [RAN `c1v2_dealproof_challenges_are_bound_to_what_precedes_them`: T changes with each of its fourteen inputs, γ with T, the matrix seed with T, dg and b, D with T, dg, b and v₀; mutations `v3s-gamma-without-root`, `v3s-matrix-without-g`, `v3s-d-without-g`, `v3s-d-without-v0`, `v3s-statement-without-shape`.]
+- Steps 4 and 5 are applied per block: R_b and D_b are oracle values at distinct points (b is in both), each independent of P_g. E_det is charged to each H_R query and E_proj to each H_D query, as in §2.4, so the bound keeps its form with Q the number of oracle queries.
+- Step 6 per block.
+
+Extraction (§2.2) with one tree: Ext(h, i) is the opening of leaf i, now holding every block's shares. g is extracted from dg at the first query that names it (the referee's item 1).
+
+*The redraw and Lemma L.* Given the secrets, the blocks' acceptance events are independent (independent y_b, and R_b independent oracle values on a fresh root), so the law of the published (R_b, v₀,b) given acceptance of the whole dealing is, for each block, its law given that block's own acceptance. Lemma L's step 3 is about that law. A deal is published with the product of the blocks' acceptance probabilities, each within 2^-158 of 1 for a secret of honest norm (Lemma L step 3), so a redraw is as rare as before.
+
+*Privacy (§3).* Unchanged in substance: the mask shares are in the same leaves as the shares of every block and γ follows the root; g is uniform on the polynomials with the corrupt parties' prescribed values; v_b(X) for each block is as in step 4 of the simulation, independently for the two blocks.
+
+### 10.3 Sizes [RAN `bounds.py` §7; the crate's formulas and real messages agree byte for byte: `c1v2_dealproof_sizes_match_bounds_py`, `c1v2_dealing_message_sizes_at_n100_match_bounds_py`]
+
+Prep, committee 2f + 1; "before" is the 384-polynomial proof.
+
+| modulus | n, f | t₁ | header before → built | envelope before → built | received per validator per pool before → built |
+|---|---|---:|---|---|---|
+| 61 bits | 100, 33 | 6 | 202,574 → 12,863 B | 100,383 → 100,168 B | 19.36 → 7.22 MiB |
+| | 1000, 333 | 24 | 1,959,374 → 90,729 | 100,671 → 100,497 | 1.28 GiB → 121.6 MiB |
+| | 2000, 666 | 43 | 3,909,422 → 268,613 | 100,767 → 100,706 | 4.98 GiB → 469.5 MiB |
+| 62 bits | 100, 33 | 6 | 205,838 → 13,017 | 102,015 → 101,801 | 19.67 → 7.34 MiB |
+| | 1000, 333 | 23 | 1,991,438 → 89,572 | 102,303 → 102,125 | 1.30 GiB → 121.9 MiB |
+| | 2000, 666 | 42 | 3,973,454 → 267,791 | 102,399 → 102,336 | 5.06 GiB → 470.5 MiB |
+
+- The DKG has one block, so its sizes are those of §1.6 exactly: header 102,990 → 8,928 B at n = 100 (61 bits) and 1,988,430 → 244,169 B at n = 2000 (62 bits); received 16.11 → 7.15 MiB and 3.83 GiB → 594.7 MiB.
+- Against §1.6 (per block): the Prep header is 1,587 B smaller at n = 100 and 217,141 B smaller at n = 2000 (one family of g in place of two); the envelope is smaller than **today's**, because one salt and one path serve both blocks (−325 B) while the mask share adds 46 to 326 B.
+- The referee's estimate for item 8 was "about 267,800 B" and "about 471 MiB"; built: 267,791 B and 470.5 MiB.
+- Only the profiles' own rows (61 bits at n = 100, 62 bits at n = 2000) are sizes of sessions `Setup::try_new` accepts; the others are the same formulas.
+
+### 10.4 Corrections to the text above, from the referee's report
+
+Not re-proved here; recorded so that §0 to §9 are read with them.
+1. §2.2: g is extracted from its digest in the same way as an opening from its leaf.
+2. Theorem B: E_sep is "R·a + b′ = 0 at the first index i* of S₀∖T whose difference is nonzero". The bound 2^-384 stands.
+3. §2.5: the search for an accepting inconsistent set with t₁ = 0 is not generic decoding. With sharing polynomials of degree f + 10 it is a subset-sum in nine power sums, about 2^112 by a generalised-birthday algorithm (`REFEREE.md` §7). "We know no algorithm" is wrong.
+4. §2.7, the echo: the quorum is n − f, not 2f + 1 (at n = 3f + 2 two sets of 2f + 1 can meet in the f corrupt validators). The code's `Setup::echo_quorum` is n − f.
+5. §2.7, "then secrecy needs no dealing soundness at all": not established. With an echo and inconsistent shares the adversary still selects which w is certified, after seeing the honest part of w; the secrecy proof needs the consistency statement or a hint lemma for selected challenges. t₁ = 0 is not built into any profile.
+6. §2.8: "it costs that pool's release and nothing else" should add that the adversary alone may hold that height's key until the retry (`consistency-liveness.md` §2.4), which the proof system does not change.
+7. §0 item 5: the t₁ = 0 header is 50,714 B, not 47 kB.
+
+### 10.5 What the release path adds, and what Corollary 1 needs from it
+
+Corollary 1 says every W-certificate of a pool with at least f + 1 honest holders defines the same w, for a certificate checked exactly. The decoder checks three random column combinations. The referee asked for a fourth, or the term Q·q⁻³. The fix lane took a third way, which is in the code this proof was built on: the combinations' seed hashes a salt private to the decoding validator, and a validator decodes at most n − 2f times per height and kind, so the term is (n − 2f)·n·q⁻³ per certificate instance per validator, with no factor for hash queries (`IMPLEMENTATION_NOTES.md` §8 item 2). The dealing proof neither needs nor changes this.
+
+The echo rule (ζ only for a w with n − f echoes) is also in the code. With Theorem A it is not needed for the uniqueness of w. It stays: it turns the event of probability ε_A, and the decoder's term, from "two w, and s" into "the adversary selects w".
+
+### 10.6 Tests on the crate [RAN]
+
+- *Completeness*: every party accepts an honest dealing; g_c(α_i), v₀ and u_c(α_i) equal their definitions computed term by term, and D_c·v₀ is the value at 0 of the polynomial through f + 1 parties' projected values (`c1v2_dealproof_honest_dealing_is_accepted_by_everyone`: TOY-D256 Prep and DKG at n = 7, the Prep blocks of P-R4096-N2000 at n = 13, and a shape without masked combinations). At n = 2000 with t₁ = 42: `c1v2_dealproof_n2000_dealing_is_accepted` (slow, by name).
+- *Malformed dealings*: 34 kinds at each of three shapes, each rejected by the expected parties with the expected verdict (`c1v2_dealproof_malformed_dealings_are_rejected`): the fifteen of `model.py` and, among others, a wrong coordinate at the end of the last block, an error in the first coordinate with the opposite error in every mask share (the powers of γ start at 1), g changed before and after the matrices, v₀ claimed before D, every range and length. In a session (`c1v2_dealing_malformed_proofs_blame_the_dealer_and_only_the_dealer`): a header that fails the public check is invalid for everyone and leaves no evidence; a committed envelope that fails (b) or (c) is opened by a true `Open` complaint and each complaint is evidence against the dealer and nobody else; a false `Open` complaint is evidence against its author.
+- *The accepting inconsistent set* (`c1v2_dealproof_inconsistent_accepting_set_needs_the_masked_combinations_off`, a field of 97 elements, n = 13, f = 4, one projected combination): without masked combinations, a shape no session has, 268 of 3000 dealings of arbitrary shares have six honest parties that accept shares of no one polynomial (rate 0.089; 924/97² = 0.098 predicted); with the protocol's t₁ = 54 for that field, none of 3000 dealings has such a set among its 924 candidates. (§6 (d) ran q = 31, n = 10: 356 of 3000.)
+- *Agreement sets* (`c1v2_dealproof_whoever_accepts_holds_shares_of_one_polynomial`): for shares mixed from three polynomials and every g through f + 1 parties' values (420 at n = 7, 2574 at n = 13), the parties that pass (b) hold shares of one polynomial.
+- *The two-certificate schedule* (`c1v2_shares_on_two_polynomials_are_refused_by_the_masked_combinations`, `src/tests/unique_w.rs`): the dealer of the fix lane's reproduction (two validators' shares moved, redealing until the matrix has a zero column, 8 rows) is refused by both validators in every one of the 1469 tries (of 1500) that give a valid header, including the 6 with the zero column; their complaints convict it, the pool is made without it, nobody else is named. The reproduction itself still runs, with the masked combinations switched off by a test-only mechanism switch.
+
+### 10.7 What of §8 was not done as planned
+
+- `Setup::masked_combinations` uses integers only; there is no logarithm with a test beside it.
+- "Equivalence with today's verdicts" is the unchanged expectation table of `dealings_checked_together_match_one_at_a_time` (accepted, missing, open, header-invalid for eleven kinds of dealer, together and alone, 1 to 16 threads). The two proofs were never in one binary after the switch: the old one was deleted in the commit that wired the new one in.
+- The mutation "the constant term of u read from the proof" has no site: the proof has no such element, and a u with one more coefficient is `Malformed`.
+- Measured times are in `docs/reports/pqtr-c1-v2.md` §12, against §5's estimates.

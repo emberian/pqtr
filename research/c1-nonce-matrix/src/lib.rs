@@ -223,17 +223,13 @@ pub fn prep_spec(ctx: &Ctx, pool: u64) -> DealingSpec {
         blocks.push(block(2 * p.d * pairs, ctx.nm.sigma_e_deal));
         left -= pairs;
     }
-    DealingSpec {
-        session: SessionId {
-            kind: SessionKind::Prep,
-            chain: ctx.setup.chain_id,
-            epoch: ctx.setup.epoch,
-            pool,
-        },
-        blocks,
-        dealers: ctx.setup.committee(pool),
-        q_bits: p.q_bits,
-    }
+    let session = SessionId {
+        kind: SessionKind::Prep,
+        chain: ctx.setup.chain_id,
+        epoch: ctx.setup.epoch,
+        pool,
+    };
+    DealingSpec::new(&ctx.setup, session, blocks, ctx.setup.committee(pool))
 }
 
 /// One validator's share of a pool: `p0[j], p1[j]` for `j = 0` (wide) and `1..=d_bar` (narrow).
@@ -295,12 +291,8 @@ impl DealingStats {
 }
 
 pub fn header_wire_bytes(spec: &DealingSpec) -> usize {
-    let proofs: usize = spec
-        .blocks
-        .iter()
-        .map(|b| v3s::proof_wire_bytes(b, spec.q_bits))
-        .sum();
-    25 + 4 + proofs + 32 + 32 + sig::SIG_LEN
+    let proof = v3s::proof_wire_bytes(&spec.shape(), spec.q_bits);
+    25 + 4 + proof + 32 + 32 + sig::SIG_LEN
 }
 
 /// Run one dealing session with honest dealers. Every validator in `receivers` checks every

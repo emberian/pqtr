@@ -35,9 +35,10 @@ use crate::gauss::{GaussianSampler, ShakeRng};
 use crate::msg::{Hasher, PAIR_KEY_CTX, Roster, Signable, Signed, ValidatorKeys, pair_key_digest};
 use crate::pack::{pack_bits, unpack_bits};
 use crate::par;
-use crate::params::Setup;
+use crate::params::{Setup, V3S_PROJECTED};
 use crate::shamir::ShamirCtx;
 use crate::v3s::{self, SessionId, SessionKind, V3sOpening, V3sProof, V3sSpec};
+pub use crate::v3s::Cheat;
 use pqtr_core::{
     Hash, body, keccak,
     merkle::{Path as MerklePath, Tree as MerkleTree},
@@ -50,6 +51,11 @@ use std::sync::Arc;
 pub struct DealingSpec {
     pub session: SessionId,
     pub blocks: Vec<V3sSpec>,
+    /// Masked combinations of a dealing proof (`t1`): [`Setup::masked_combinations`] of the
+    /// coordinates of all blocks.
+    pub masked: usize,
+    /// Projected combinations per block (`t2`).
+    pub projected: usize,
     pub dealers: Vec<usize>,
     pub q_bits: u32,
 }
@@ -64,39 +70,59 @@ impl DealingSpec {
         }
     }
 
-    /// The DKG: every validator deals `(s', s)` as one block of dimension `2d`.
-    pub fn dkg(setup: &Setup) -> Self {
-        let p = &setup.params;
+    /// A session with the given blocks. The number of masked combinations follows from the
+    /// setup and the blocks ([`Setup::masked_combinations`]).
+    pub fn new(setup: &Setup, session: SessionId, blocks: Vec<V3sSpec>, dealers: Vec<usize>) -> Self {
+        let coords = blocks.iter().map(|b| b.dim + b.rows).sum();
         Self {
-            session: SessionId {
-                kind: SessionKind::Dkg,
-                chain: setup.chain_id,
-                epoch: setup.epoch,
-                pool: 0,
-            },
-            blocks: vec![Self::block(setup, 2 * p.d, p.sigma_s_deal)],
-            dealers: (0..setup.n).collect(),
-            q_bits: p.q_bits,
+            session,
+            blocks,
+            masked: setup.masked_combinations(coords),
+            projected: V3S_PROJECTED,
+            dealers,
+            q_bits: setup.params.q_bits,
         }
     }
 
+    /// The DKG: every validator deals `(s', s)` as one block of dimension `2d`.
+    pub fn dkg(setup: &Setup) -> Self {
+        let p = &setup.params;
+        let session = SessionId {
+            kind: SessionKind::Dkg,
+            chain: setup.chain_id,
+            epoch: setup.epoch,
+            pool: 0,
+        };
+        let blocks = vec![Self::block(setup, 2 * p.d, p.sigma_s_deal)];
+        Self::new(setup, session, blocks, (0..setup.n).collect())
+    }
+
     /// Prep of one pool: the committee deals `(p0, p1)` and `p3` as two separate blocks, each
-    /// with its own width and proof (spec §5 step 2). Pools are never packed into one sharing.
+    /// with its own width, norm vector and projected combinations, under one commitment and
+    /// one family of masked combinations (spec §5 step 2). Pools are never packed into one
+    /// sharing.
     pub fn prep(setup: &Setup, pool: u64) -> Self {
         let p = &setup.params;
-        Self {
-            session: SessionId {
-                kind: SessionKind::Prep,
-                chain: setup.chain_id,
-                epoch: setup.epoch,
-                pool,
-            },
-            blocks: vec![
-                Self::block(setup, 2 * p.d, p.sigma_p_deal),
-                Self::block(setup, p.d, p.sigma_p_prime_deal),
-            ],
-            dealers: setup.committee(pool),
-            q_bits: p.q_bits,
+        let session = SessionId {
+            kind: SessionKind::Prep,
+            chain: setup.chain_id,
+            epoch: setup.epoch,
+            pool,
+        };
+        let blocks = vec![
+            Self::block(setup, 2 * p.d, p.sigma_p_deal),
+            Self::block(setup, p.d, p.sigma_p_prime_deal),
+        ];
+        Self::new(setup, session, blocks, setup.committee(pool))
+    }
+
+    /// The shape of this session's dealing proofs.
+    pub fn shape(&self) -> v3s::Shape<'_> {
+        v3s::Shape {
+            session: &self.session,
+            blocks: &self.blocks,
+            masked: self.masked,
+            projected: self.projected,
         }
     }
 
@@ -109,7 +135,7 @@ impl DealingSpec {
 pub struct DealHeader {
     pub session: SessionId,
     pub dealer: usize,
-    pub proofs: Vec<V3sProof>,
+    pub proof: V3sProof,
     pub env_root: Hash,
 }
 
@@ -119,9 +145,11 @@ impl Signable for DealHeader {
         let mut h = Hasher::new(Self::CTX)
             .bytes(&self.session.bytes())
             .u64(self.dealer as u64)
-            .u64(self.proofs.len() as u64);
-        for p in &self.proofs {
-            h = h.hash(&p.root).u64s(&p.v_coeffs);
+            .hash(&self.proof.root)
+            .u64s(&self.proof.g)
+            .u64(self.proof.blocks.len() as u64);
+        for part in &self.proof.blocks {
+            h = h.u64s(&part.v0).u64s(&part.u);
         }
         h.hash(&self.env_root).finish()
     }
@@ -297,60 +325,68 @@ fn env_leaf(session: &SessionId, dealer: usize, recipient: usize, ct: &[u8]) -> 
         .finish()
 }
 
-fn encode_openings(spec: &DealingSpec, openings: &[&V3sOpening]) -> Vec<u8> {
+/// One party's opening on the wire: each block's `x` share and `y` share, the mask share, the
+/// salt and the path. Its length is [`v3s::opening_wire_bytes`].
+fn encode_opening(spec: &DealingSpec, o: &V3sOpening) -> Vec<u8> {
     let mut out = Vec::new();
-    for o in openings {
-        pack_bits(&o.x_share, spec.q_bits, &mut out);
-        pack_bits(&o.y_share, spec.q_bits, &mut out);
-        out.extend_from_slice(&o.salt);
-        out.extend_from_slice(&o.path.index.to_le_bytes());
-        out.push(o.path.siblings.len() as u8);
-        for s in &o.path.siblings {
-            out.extend_from_slice(s);
-        }
+    for (x, y) in o.x_shares.iter().zip(&o.y_shares) {
+        pack_bits(x, spec.q_bits, &mut out);
+        pack_bits(y, spec.q_bits, &mut out);
+    }
+    pack_bits(&o.m_share, spec.q_bits, &mut out);
+    out.extend_from_slice(&o.salt);
+    out.extend_from_slice(&o.path.index.to_le_bytes());
+    out.push(o.path.siblings.len() as u8);
+    for s in &o.path.siblings {
+        out.extend_from_slice(s);
     }
     out
 }
 
-fn decode_openings(spec: &DealingSpec, q: u64, mut bytes: &[u8]) -> Option<Vec<V3sOpening>> {
-    let mut out = Vec::with_capacity(spec.blocks.len());
+fn decode_opening(spec: &DealingSpec, q: u64, mut bytes: &[u8]) -> Option<V3sOpening> {
+    let packed = |count: usize| (count * spec.q_bits as usize).div_ceil(8);
+    let mut take = |count: usize| -> Option<Vec<u64>> {
+        let len = packed(count);
+        let values = unpack_bits(bytes.get(..len)?, count, spec.q_bits, q)?;
+        bytes = &bytes[len..];
+        Some(values)
+    };
+    let mut x_shares = Vec::with_capacity(spec.blocks.len());
+    let mut y_shares = Vec::with_capacity(spec.blocks.len());
     for b in &spec.blocks {
-        let x_len = (b.dim * spec.q_bits as usize).div_ceil(8);
-        let y_len = (b.rows * spec.q_bits as usize).div_ceil(8);
-        let x_share = unpack_bits(bytes.get(..x_len)?, b.dim, spec.q_bits, q)?;
-        bytes = &bytes[x_len..];
-        let y_share = unpack_bits(bytes.get(..y_len)?, b.rows, spec.q_bits, q)?;
-        bytes = &bytes[y_len..];
-        let salt: [u8; 32] = bytes.get(..32)?.try_into().ok()?;
-        bytes = &bytes[32..];
-        let index = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
-        let count = *bytes.get(4)? as usize;
-        bytes = &bytes[5..];
-        let mut siblings = Vec::with_capacity(count);
-        for _ in 0..count {
-            siblings.push(bytes.get(..32)?.try_into().ok()?);
-            bytes = &bytes[32..];
-        }
-        out.push(V3sOpening {
-            x_share,
-            y_share,
-            salt,
-            path: MerklePath { index, siblings },
-        });
+        x_shares.push(take(b.dim)?);
+        y_shares.push(take(b.rows)?);
     }
-    bytes.is_empty().then_some(out)
+    let m_share = take(spec.masked)?;
+    let salt: [u8; 32] = bytes.get(..32)?.try_into().ok()?;
+    bytes = &bytes[32..];
+    let index = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
+    let count = *bytes.get(4)? as usize;
+    bytes = &bytes[5..];
+    let mut siblings = Vec::with_capacity(count);
+    for _ in 0..count {
+        siblings.push(bytes.get(..32)?.try_into().ok()?);
+        bytes = &bytes[32..];
+    }
+    bytes.is_empty().then_some(V3sOpening {
+        x_shares,
+        y_shares,
+        m_share,
+        salt,
+        path: MerklePath { index, siblings },
+    })
 }
 
-/// The ciphertext of one party's openings under the session key derived from `pair_key`.
-pub fn seal_openings(
+/// The ciphertext of one party's opening under the session key derived from `pair_key`.
+pub fn seal_opening(
     spec: &DealingSpec,
     pair_key: &[u8; 32],
     dealer: usize,
     recipient: usize,
-    openings: &[&V3sOpening],
+    opening: &V3sOpening,
 ) -> Vec<u8> {
     let key = session_key(pair_key, &spec.session, dealer, recipient);
-    let pt = encode_openings(spec, openings);
+    let pt = encode_opening(spec, opening);
     body::seal(&key, &envelope_aad(&spec.session, dealer, recipient), &pt).expect("seal")
 }
 
@@ -358,8 +394,8 @@ pub fn seal_openings(
 pub struct Dealt {
     pub header: Signed<DealHeader>,
     pub envelopes: Vec<Envelope>,
-    /// `[block][party]`: the plaintext openings. A dealer never publishes these.
-    pub openings: Vec<Vec<V3sOpening>>,
+    /// The plaintext opening of each party. A dealer never publishes these.
+    pub openings: Vec<V3sOpening>,
 }
 
 impl Dealt {
@@ -393,19 +429,9 @@ pub fn sample_secrets(spec: &DealingSpec, shamir: &ShamirCtx, rng: &mut ShakeRng
         .collect()
 }
 
-/// Deviations a dealer may choose. The honest dealer uses `Cheat::default()`.
-#[derive(Default)]
-pub struct Cheat<'a> {
-    /// Replaces the sampled blinding vector `y` of each block.
-    pub blindings: Option<&'a [Vec<u64>]>,
-    /// Rewrites the parties' shares of a block (`block index, shares[party]`) before they are
-    /// committed.
-    #[allow(clippy::type_complexity)]
-    pub tamper: Option<&'a dyn Fn(usize, &mut [Vec<u64>])>,
-}
-
-/// Round 1 for the given secrets. The honest dealer resamples `y` until its own proof passes
-/// the public check (ENP24 Alg. 7 line 5).
+/// Round 1 for the given secrets. The honest dealer deals again, with fresh blinding vectors,
+/// masks, coefficients and salts, until its own proof passes the public check (ENP24 Alg. 7
+/// line 5; [`v3s::deal`]). With `blindings` given it deals once with them.
 pub fn deal(
     spec: &DealingSpec,
     shamir: &ShamirCtx,
@@ -414,18 +440,17 @@ pub fn deal(
     blindings: Option<&[Vec<u64>]>,
     rng: &mut ShakeRng,
 ) -> Dealt {
-    deal_inner(
-        spec,
-        shamir,
-        keys,
-        secrets,
-        &Cheat {
-            blindings,
-            tamper: None,
-        },
-        true,
-        rng,
-    )
+    let (proof, openings) = match blindings {
+        None => v3s::deal(&spec.shape(), shamir, keys.index, secrets, rng),
+        Some(_) => {
+            let cheat = Cheat {
+                blindings,
+                ..Cheat::default()
+            };
+            v3s::deal_cheating(&spec.shape(), shamir, keys.index, secrets, &cheat, rng)
+        }
+    };
+    commit_envelopes(spec, shamir, keys, proof, openings)
 }
 
 /// Round 1 for an arbitrary dealer. Deals once, whatever the proof looks like.
@@ -437,70 +462,24 @@ pub fn deal_cheating(
     cheat: &Cheat,
     rng: &mut ShakeRng,
 ) -> Dealt {
-    deal_inner(spec, shamir, keys, secrets, cheat, false, rng)
+    let (proof, openings) = v3s::deal_cheating(&spec.shape(), shamir, keys.index, secrets, cheat, rng);
+    commit_envelopes(spec, shamir, keys, proof, openings)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn deal_inner(
+/// Seal every party's opening, commit to the ciphertexts and sign the header.
+fn commit_envelopes(
     spec: &DealingSpec,
     shamir: &ShamirCtx,
     keys: &ValidatorKeys,
-    secrets: &[Vec<u64>],
-    cheat: &Cheat,
-    retry: bool,
-    rng: &mut ShakeRng,
+    proof: V3sProof,
+    openings: Vec<V3sOpening>,
 ) -> Dealt {
-    let blindings = cheat.blindings;
     let dealer = keys.index;
     let n = shamir.n;
-    assert_eq!(secrets.len(), spec.blocks.len());
-    let mut proofs = Vec::with_capacity(spec.blocks.len());
-    let mut openings = Vec::with_capacity(spec.blocks.len());
-    for (b, block) in spec.blocks.iter().enumerate() {
-        let tamper_b = cheat.tamper.map(|t| move |shares: &mut [Vec<u64>]| t(b, shares));
-        let tamper_ref: Option<&dyn Fn(&mut [Vec<u64>])> = tamper_b.as_ref().map(|t| t as _);
-        let (proof, opens) = match blindings {
-            Some(ys) => v3s::deal_cheating(
-                block,
-                shamir,
-                &spec.session,
-                b as u8,
-                dealer,
-                &secrets[b],
-                &ys[b],
-                tamper_ref,
-                rng,
-            ),
-            None if tamper_ref.is_some() || !retry => {
-                let y = GaussianSampler::new(v3s::sigma_y(block.rows, block.dim, block.sigma_deal))
-                    .sample_vec_mod_q(shamir.m, block.rows, rng);
-                v3s::deal_cheating(
-                    block,
-                    shamir,
-                    &spec.session,
-                    b as u8,
-                    dealer,
-                    &secrets[b],
-                    &y,
-                    tamper_ref,
-                    rng,
-                )
-            }
-            None => loop {
-                let out = v3s::deal(block, shamir, &spec.session, b as u8, dealer, &secrets[b], rng);
-                if v3s::verify_public(shamir.m, block, &out.0).is_ok() {
-                    break out;
-                }
-            },
-        };
-        proofs.push(proof);
-        openings.push(opens);
-    }
     let mut cts = Vec::with_capacity(n);
     let mut leaves = Vec::with_capacity(n);
     for i in 0..n {
-        let per_party: Vec<&V3sOpening> = openings.iter().map(|blk| &blk[i]).collect();
-        let ct = seal_openings(spec, &keys.pair_out[i], dealer, i, &per_party);
+        let ct = seal_opening(spec, &keys.pair_out[i], dealer, i, &openings[i]);
         leaves.push(env_leaf(&spec.session, dealer, i, &ct));
         cts.push(Arc::new(ct));
     }
@@ -509,7 +488,7 @@ fn deal_inner(
         DealHeader {
             session: spec.session,
             dealer,
-            proofs,
+            proof,
             env_root: tree.root(),
         },
         dealer,
@@ -531,7 +510,8 @@ fn deal_inner(
     }
 }
 
-/// Public validity of a header: signature, membership, shape and the V3S norm check.
+/// Public validity of a header: signature, membership, and the public check of the proof
+/// (the shape and range of every part, the norm of every norm vector).
 pub fn header_valid(
     spec: &DealingSpec,
     shamir: &ShamirCtx,
@@ -542,21 +522,13 @@ pub fn header_valid(
     h.session == spec.session
         && h.dealer == header.signer
         && spec.is_dealer(h.dealer)
-        && h.proofs.len() == spec.blocks.len()
         && header.verify(roster)
-        && spec
-            .blocks
-            .iter()
-            .zip(&h.proofs)
-            .all(|(b, p)| v3s::verify_public(shamir.m, b, p).is_ok())
+        && v3s::verify_public(shamir.m, &spec.shape(), &h.proof).is_ok()
 }
 
-/// The powers of `party`'s evaluation point for each block of the session.
-fn party_points(spec: &DealingSpec, shamir: &ShamirCtx, party: usize) -> Vec<v3s::PartyPoint> {
-    spec.blocks
-        .iter()
-        .map(|b| v3s::PartyPoint::new(shamir, party, b.degree))
-        .collect()
+/// The powers of `party`'s evaluation point at the session's sharing degree.
+fn party_point(spec: &DealingSpec, shamir: &ShamirCtx, party: usize) -> v3s::PartyPoint {
+    v3s::PartyPoint::new(shamir, party, spec.shape().degree())
 }
 
 /// A ciphertext for one recipient with the header that should commit to it and the session
@@ -570,50 +542,48 @@ fn open_envelope(
     recipient: usize,
     key: &[u8; 32],
     ct: &[u8],
-) -> Option<Vec<V3sOpening>> {
-    let points = party_points(spec, shamir, recipient);
-    open_envelopes(spec, shamir, recipient, &points, &[(header, *key, ct)])
+) -> Option<V3sOpening> {
+    let point = party_point(spec, shamir, recipient);
+    open_envelopes(spec, shamir, &point, recipient, &[(header, *key, ct)])
         .pop()
         .flatten()
 }
 
 /// Decrypt the ciphertexts several dealers addressed to `recipient` and check what they hold:
-/// for each, the openings if it decrypts to openings that pass the V3S share check. The verdict
-/// on a ciphertext is the one it gets alone; the share checks of one block run side by side
+/// for each, the opening if it decrypts to one that passes the receiver's check of the dealing
+/// proof. The verdict on a ciphertext is the one it gets alone; the checks run side by side
 /// ([`v3s::verify_shares`]).
 fn open_envelopes(
     spec: &DealingSpec,
     shamir: &ShamirCtx,
+    point: &v3s::PartyPoint,
     recipient: usize,
-    points: &[v3s::PartyPoint],
     sealed: &[Sealed],
-) -> Vec<Option<Vec<V3sOpening>>> {
-    let mut opened: Vec<Option<Vec<V3sOpening>>> = sealed
+) -> Vec<Option<V3sOpening>> {
+    let mut opened: Vec<Option<V3sOpening>> = sealed
         .iter()
         .map(|(header, key, ct)| {
             let aad = envelope_aad(&spec.session, header.dealer, recipient);
             let pt = body::open(key, &aad, ct).ok()?;
-            decode_openings(spec, shamir.m.q, &pt)
+            decode_opening(spec, shamir.m.q, &pt)
         })
         .collect();
     // Callers have checked the headers, which includes the public part of every proof.
-    for (b, block) in spec.blocks.iter().enumerate() {
-        let live: Vec<usize> = (0..sealed.len()).filter(|&i| opened[i].is_some()).collect();
-        let shares: Vec<v3s::DealtShare> = live
-            .iter()
-            .filter_map(|&i| {
-                Some(v3s::DealtShare {
-                    dealer: sealed[i].0.dealer,
-                    proof: &sealed[i].0.proofs[b],
-                    opening: &opened[i].as_ref()?[b],
-                })
+    let live: Vec<usize> = (0..sealed.len()).filter(|&i| opened[i].is_some()).collect();
+    let shares: Vec<v3s::DealtShare> = live
+        .iter()
+        .filter_map(|&i| {
+            Some(v3s::DealtShare {
+                dealer: sealed[i].0.dealer,
+                proof: &sealed[i].0.proof,
+                opening: opened[i].as_ref()?,
             })
-            .collect();
-        let verdicts = v3s::verify_shares(block, shamir, &spec.session, b as u8, &points[b], &shares);
-        for (&i, verdict) in live.iter().zip(&verdicts) {
-            if verdict.is_err() {
-                opened[i] = None;
-            }
+        })
+        .collect();
+    let verdicts = v3s::verify_shares(&spec.shape(), shamir, point, &shares);
+    for (&i, verdict) in live.iter().zip(&verdicts) {
+        if verdict.is_err() {
+            opened[i] = None;
         }
     }
     opened
@@ -657,9 +627,9 @@ pub fn receive_many(
     dealings: &[Incoming],
     threads: usize,
 ) -> Vec<Received> {
-    let points = party_points(spec, shamir, keys.index);
+    let point = party_point(spec, shamir, keys.index);
     par::map_chunks(dealings, shake_lanes::width(), threads, |group| {
-        receive_group(spec, shamir, roster, keys, &points, group)
+        receive_group(spec, shamir, roster, keys, &point, group)
     })
 }
 
@@ -668,7 +638,7 @@ fn receive_group(
     shamir: &ShamirCtx,
     roster: &Roster,
     keys: &ValidatorKeys,
-    points: &[v3s::PartyPoint],
+    point: &v3s::PartyPoint,
     group: &[Incoming],
 ) -> Vec<Received> {
     let me = keys.index;
@@ -691,11 +661,11 @@ fn receive_group(
         committed.push((at, env));
         sealed.push((&header.body, key, env.ct.as_slice()));
     }
-    let opened = open_envelopes(spec, shamir, me, points, &sealed);
+    let opened = open_envelopes(spec, shamir, point, me, &sealed);
     for ((at, env), openings) in committed.into_iter().zip(opened) {
         let dealer = env.dealer;
         out[at] = Some(match openings {
-            Some(openings) => Received::Accepted(openings.into_iter().map(|o| o.x_share).collect()),
+            Some(opening) => Received::Accepted(opening.x_shares),
             None => Received::Complain(ComplaintKind::Open {
                 ct: env.ct.clone(),
                 env_path: env.env_path.clone(),
@@ -731,9 +701,9 @@ pub fn receive_without_share_check(
     let key = session_key(&keys.pair_in[dealer], &spec.session, dealer, me);
     let opened = body::open(&key, &envelope_aad(&spec.session, dealer, me), &env.ct)
         .ok()
-        .and_then(|pt| decode_openings(spec, shamir.m.q, &pt));
+        .and_then(|pt| decode_opening(spec, shamir.m.q, &pt));
     match opened {
-        Some(openings) => Received::Accepted(openings.into_iter().map(|o| o.x_share).collect()),
+        Some(opening) => Received::Accepted(opening.x_shares),
         None => Received::Complain(ComplaintKind::Missing),
     }
 }

@@ -13,7 +13,7 @@ use pqtr_c1::gauss::ShakeRng;
 use pqtr_c1::params::C1Params;
 use pqtr_c1::ring::{NttPoly, Poly, RingCtx, primitive_root_of_unity};
 use pqtr_c1::shamir::ShamirCtx;
-use pqtr_c1::v3s::{Challenge, ChallengeInput, SessionId, SessionKind, V3sOpening, V3sProof};
+use pqtr_c1::v3s::{Challenge, SessionId, SessionKind, V3sOpening, V3sProof};
 use pqtr_core::keccak;
 
 const PROFILES: [C1Params; 3] = [
@@ -103,20 +103,6 @@ fn shares_are_the_values_of_the_returned_polynomials() {
     }
 }
 
-/// The digest `Challenge::derive` expands, rebuilt from its public inputs.
-fn challenge_key(input: &ChallengeInput) -> [u8; 32] {
-    keccak(&[
-        b"c1v2/H_R",
-        input.session.domain(),
-        &input.session.bytes(),
-        &[input.block],
-        &(input.dealer as u32).to_le_bytes(),
-        &(input.rows as u32).to_le_bytes(),
-        &(input.dim as u32).to_le_bytes(),
-        input.root,
-    ])
-}
-
 /// `R x mod q` from the definition, in wide integers.
 fn project(ch: &Challenge, x: &[u64], q: u64) -> Vec<u64> {
     (0..ch.rows)
@@ -132,11 +118,12 @@ fn project(ch: &Challenge, x: &[u64], q: u64) -> Vec<u64> {
         .collect()
 }
 
-fn expand(input: &ChallengeInput) -> Vec<i8> {
-    let mut stream = ShakeRng::from_parts(&[b"c1v2/H_R/expand", &challenge_key(input)]);
-    let mut mat = vec![0i8; input.rows * input.dim];
-    let mut packed = vec![0u8; input.dim.div_ceil(4)];
-    for row in mat.chunks_exact_mut(input.dim) {
+/// The matrix `Challenge::derive` expands from a seed, by one scalar SHAKE256 stream.
+fn expand(seed: &[u8; 32], rows: usize, dim: usize) -> Vec<i8> {
+    let mut stream = ShakeRng::from_parts(&[b"c1v3/H_R/expand", seed]);
+    let mut mat = vec![0i8; rows * dim];
+    let mut packed = vec![0u8; dim.div_ceil(4)];
+    for row in mat.chunks_exact_mut(dim) {
         stream.fill_bytes(&mut packed);
         ternary::unpack_row(&packed, row);
     }
@@ -146,12 +133,6 @@ fn expand(input: &ChallengeInput) -> Vec<i8> {
 #[test]
 fn challenge_expansion_and_projection_match_c1() {
     let mut rng = Rng(4);
-    let session = SessionId {
-        kind: SessionKind::Prep,
-        chain: 3,
-        epoch: 5,
-        pool: 7,
-    };
     for (p, rows, dim) in [
         (C1Params::TOY_D256, 384usize, 512usize),
         (C1Params::P_R4096, 384, 4096),
@@ -159,17 +140,9 @@ fn challenge_expansion_and_projection_match_c1() {
         (C1Params::P_R4096, 5, 1001),
     ] {
         let zq = Zq62::new(p.q);
-        let root: [u8; 32] = rng.bytes();
-        let input = ChallengeInput {
-            session: &session,
-            block: 1,
-            dealer: 77,
-            root: &root,
-            rows,
-            dim,
-        };
-        let theirs = Challenge::derive(&input);
-        let ours = expand(&input);
+        let seed: [u8; 32] = rng.bytes();
+        let theirs = Challenge::derive(&seed, rows, dim);
+        let ours = expand(&seed, rows, dim);
         for j in 0..rows {
             assert_eq!(theirs.row(j), &ours[j * dim..(j + 1) * dim], "row {j}");
         }
@@ -299,34 +272,19 @@ fn small_field_kernels_match_mpc() {
 fn challenges_expanded_side_by_side_match_c1() {
     use pqtr_core::shake_lanes::{ShakeLanes, framed};
     let mut rng = Rng(9);
-    let session = SessionId {
-        kind: SessionKind::Prep,
-        chain: 8,
-        epoch: 1,
-        pool: 2,
-    };
     for (rows, dim) in [(384usize, 512usize), (384, 4096), (384, 8192), (7, 1001)] {
         for count in [1usize, 2, 3, 4, 5, 9] {
-            let roots: Vec<[u8; 32]> = (0..count).map(|_| rng.bytes()).collect();
-            let inputs: Vec<ChallengeInput> = roots
+            let seeds: Vec<[u8; 32]> = (0..count).map(|_| rng.bytes()).collect();
+            let streams: Vec<Vec<u8>> = seeds
                 .iter()
-                .enumerate()
-                .map(|(i, root)| ChallengeInput {
-                    session: &session,
-                    block: (i % 2) as u8,
-                    dealer: 100 + i,
-                    root,
-                    rows,
-                    dim,
-                })
-                .collect();
-            let streams: Vec<Vec<u8>> = inputs
-                .iter()
-                .map(|input| framed(&[b"c1v2/H_R/expand", &challenge_key(input)]))
+                .map(|seed| framed(&[b"c1v3/H_R/expand", seed]))
                 .collect();
             let refs: Vec<&[u8]> = streams.iter().map(|s| s.as_slice()).collect();
             let mut lanes = ShakeLanes::new(&refs);
-            let theirs: Vec<_> = inputs.iter().map(Challenge::derive).collect();
+            let theirs: Vec<_> = seeds
+                .iter()
+                .map(|seed| Challenge::derive(seed, rows, dim))
+                .collect();
             let mut packed = vec![vec![0u8; dim.div_ceil(4)]; count];
             let mut row = vec![0i8; dim];
             for j in 0..rows {
@@ -349,10 +307,16 @@ fn challenges_expanded_side_by_side_match_c1() {
 // ---------------------------------------------------------------------------
 // Outputs of pqtr-c1 fixed by digest.
 //
-// The digests in `PINNED` were produced by pqtr-c1 while it had its own transform, challenge
-// expansion, sharing and projection code (the commit that added them ran these tests on that
-// code, beside direct comparisons of it with the kernels). The crate calls the kernels now: an
-// equal digest is an equal sequence of bytes.
+// The `transform/` and `share/` digests in `PINNED` were produced by pqtr-c1 while it had its
+// own transform and sharing code (the commit that added them ran these tests on that code,
+// beside direct comparisons of it with the kernels). The crate calls the kernels now: an equal
+// digest is an equal sequence of bytes.
+//
+// The `challenge/`, `v3s/` and `dealing/` digests were recorded again with the small dealing
+// proof (docs/c1/v2/small-dealing-proof.md section 10): the proof, the openings, the header
+// digest and every challenge derivation changed, so no earlier value could carry over. They
+// fix the bytes of that proof from then on. What ties them to the earlier code is the
+// unchanged table of expected verdicts in `dealings_checked_together_match_one_at_a_time`.
 
 /// A running Keccak-256 over length-prefixed parts.
 struct Pin([u8; 32]);
@@ -391,22 +355,22 @@ fn check_pins(got: &[(String, String)]) {
 
 #[rustfmt::skip]
 const PINNED: &[(&str, &str)] = &[
-    ("challenge/384x512", "0f36147e6c73267e960fb9c8474a4b545416966c68b20e02fdff36f2da332a9f"),
-    ("challenge/384x4096", "73b07f1264c37f4dcd3dd5efdcaba499767d7f595e708382ba4a93d58daf31b0"),
-    ("challenge/384x8192", "88c09b66cf2f25d46c509621b096e030b4b8526437725fc9396f28a3a44a752b"),
-    ("challenge/5x1001", "762299062702221804de2dce826c48d26e7164d9124c55b094b1c51e9010b0ff"),
-    ("dealing/TOY-D256/n7/dkg/honest", "c3ffd96a490e9c378e83d8e67c67a7f8170209049b5cad34b67d00609db18649"),
-    ("dealing/TOY-D256/n7/dkg/one-wrong-share", "d06f25f024b33d9e20c0a88636db8ebb2003dc973f62efa93fd839f19a88e6f4"),
-    ("dealing/TOY-D256/n7/prep/honest", "e5cc844a9c2f19f3a09a04a1c53f4e903afc48e6f129bae49cb079cbd7e335f2"),
-    ("dealing/TOY-D256/n7/prep/one-wrong-share", "490ffb24eebd9d7da4830eba1d499abc2bf2b26d4d78221db2919e339766b6db"),
-    ("dealing/P-R4096/n10/dkg/honest", "afda3a9163477cba4d7f6c96a086d76a69485c9222b47209faf2e91cde791787"),
-    ("dealing/P-R4096/n10/dkg/one-wrong-share", "91ad8d9f6784ce1c8d4b489fcfcb3e91c8f5fb2c9267df3343ef16df0a66f416"),
-    ("dealing/P-R4096/n10/prep/honest", "650f0611d5c0a8eb3e6047602a1ce2c0cbbb599fbd118f66d2bc5c658b97e1b8"),
-    ("dealing/P-R4096/n10/prep/one-wrong-share", "67cca0fedfac639f8586f266fa21fa5861b3494ba45578d65c7fdfc9cfa36ded"),
-    ("dealing/P-R4096-N2000/n13/dkg/honest", "c524a353add00a2b8252fa9f067ebb17aaaeaff1609b4748c27253140fe29c7b"),
-    ("dealing/P-R4096-N2000/n13/dkg/one-wrong-share", "ab1ab3d1054ad419d1b2a345510bebdbc278a7ba85ce77005a3feca77e7b74e8"),
-    ("dealing/P-R4096-N2000/n13/prep/honest", "a6f5e8399411c0c6ddce555e12e5d074715b10654be62e6acbca4c8a8785ef36"),
-    ("dealing/P-R4096-N2000/n13/prep/one-wrong-share", "a0f3b9ad31268cae5d08fc9c69c593a64056bef57fab8d11b49e2c0a7f89b9da"),
+    ("challenge/384x512", "2149866cdf6e0307f96bc0b9a07065108eece6132c8aa9d01ae355046b0937f5"),
+    ("challenge/384x4096", "715dfbadb9cd29408e9ecd78933cd0af6c606f93e9caa2970fd257009e4a2c1d"),
+    ("challenge/384x8192", "12e11c1e8f5f8c0aecd5f91792d95ce5b740aad4a77d9123e95811fabaf47a5f"),
+    ("challenge/5x1001", "92c63145da5c5dd0ac39a7230de78a8ecb76da1914e6acba20da32d590c41091"),
+    ("dealing/TOY-D256/n7/dkg/honest", "7f679d0aa3288ed987664c4fbedf7b2c728c05bc10c31120095356bfde098b49"),
+    ("dealing/TOY-D256/n7/dkg/one-wrong-share", "b9308dfe431685d6e708fb56f82a816526efc2fb7705639d995761948ff10408"),
+    ("dealing/TOY-D256/n7/prep/honest", "c7e19d627d97ba0dff5838765274e3ca8e0182db2460311ac51c75e67cffd130"),
+    ("dealing/TOY-D256/n7/prep/one-wrong-share", "e7ca5fc92e04c0acb9fab74a84c1d45465a7408dd6b208a8b4d3f10d6656600c"),
+    ("dealing/P-R4096/n10/dkg/honest", "2b472417469d299e065a8fb3d084806fbf7ef082201eadac9136eb1adf48f361"),
+    ("dealing/P-R4096/n10/dkg/one-wrong-share", "c82be0951b47b45a379e7bb4622ef998bf9dd836e9db6f542c9396e70ac7ab7f"),
+    ("dealing/P-R4096/n10/prep/honest", "351bc5fc5ae154a10996e5f99478fcd4d4ca26afb19cfe3d3082a67b58eed306"),
+    ("dealing/P-R4096/n10/prep/one-wrong-share", "f18444821c5b048718328694527171214ce67a4aa66e6f0d9c251dd1d86a3369"),
+    ("dealing/P-R4096-N2000/n13/dkg/honest", "dc13d19274892bd770a8740559448aab7282a1fe032badd69c2c6d06d27d05eb"),
+    ("dealing/P-R4096-N2000/n13/dkg/one-wrong-share", "285ae8f8fe630a8f168893b4a7643b55921a47a0e3e91ce16af5672ce92b9028"),
+    ("dealing/P-R4096-N2000/n13/prep/honest", "88d72a2efffca2106c403ee61d8355e1ad3ae5174c729d30d53e8e4e066cb132"),
+    ("dealing/P-R4096-N2000/n13/prep/one-wrong-share", "99ae648213caecf982a6912198c0ba0d606c409c58a1df4080fb612b19f34a9c"),
     ("share/TOY-D256/n4/deg1", "31a56b235028a1b1f667a0eb1b3fae0e1a9e89891eea11b3ea7338275297760f"),
     ("share/P-R4096/n10/deg3", "f4baf5bfbec0ca1a0f9bd7f8fe910770b573edd19fb8e205ef0db27e36bfcc94"),
     ("share/P-R4096/n100/deg33", "073eac4675b88698ae5c0f3f1ee541cbc3e3832c3ebf3da4d6d89f78824b41dd"),
@@ -415,16 +379,16 @@ const PINNED: &[(&str, &str)] = &[
     ("transform/TOY-D256", "db2bea6b3f772188a51f51cdc66d3b3504409395e69e89e0fc9f5f5e0113fa83"),
     ("transform/P-R4096", "46675f9e4bb3ccd6ca172e67071ad9bd6fd20ca98c21ee5486911aed92bf34b5"),
     ("transform/P-R4096-N2000", "92213f3ed36884bbeaa2a3f3d7bf8cf8c3328916e033bf38afb7bb62ab83dc06"),
-    ("v3s/TOY-D256/n7/deg2/dim512/honest", "442af1a4a1cc112d8019cd98910bce23803c8d4c4bcd89e0709fd02d50debbfe"),
-    ("v3s/TOY-D256/n7/deg2/dim512/one-wrong-share", "950b9e2450959bc36ad95ffbb1b5d103c2059e99083d8b0d6e9ff7dfeeedb415"),
-    ("v3s/P-R4096/n40/deg13/dim300/honest", "9c5d54dc5a1523bef225a9a49464e1d88c6512642d3cecfd0380ec9f5bc3adfc"),
-    ("v3s/P-R4096/n40/deg13/dim300/one-wrong-share", "05557680ccf346e2cd412e9f2470acc7d84178b4acdbec841607def7bc4ac402"),
-    ("v3s/P-R4096/n100/deg33/dim4096/honest", "d62cc805712ff1189b5198db8b2e9a5d38ece01564516376af10de67e54239f3"),
-    ("v3s/P-R4096/n100/deg33/dim4096/one-wrong-share", "e6d8ff34379a38d35692a3c794dfe2ddf2474558648444fc6b32d465a6397971"),
-    ("v3s/P-R4096-N2000/n130/deg43/dim8192/honest", "803b140e82007a6b864f48d97a51908db795b6264a3af3b47e029591c2c40b8c"),
-    ("v3s/P-R4096-N2000/n130/deg43/dim8192/one-wrong-share", "fd6565a9c86ddac3cae51f1c356ddb226421e06bfdf11b556fc0e7ea99aed8dd"),
-    ("v3s/P-R4096-N2000/n2000/deg666/dim8192/honest", "782afa725794c5065597c66c3ad28764d1adf28bacbb39a7105dc8c0efead2fc"),
-    ("v3s/P-R4096-N2000/n2000/deg666/dim8192/one-wrong-share", "9f4d0049325d4ddf7f719824c0def8e5a95fc152e1c4fad9a82ddb8498b4a2d8"),
+    ("v3s/TOY-D256/n7/deg2/dim512/honest", "ffee29503109973d8b97e15d452644e358555b812f7919c36f7a853acc078c7b"),
+    ("v3s/TOY-D256/n7/deg2/dim512/one-wrong-share", "7cf01838f353a1291960963bbc4b1b088e500f978b79d34f2399486e75d7e4be"),
+    ("v3s/P-R4096/n40/deg13/dim300/honest", "3891597ed6e0c082a75d44d20c1388b0d2e6707498032db9a5047715d9cec50f"),
+    ("v3s/P-R4096/n40/deg13/dim300/one-wrong-share", "5dc20db845d5dbc9edf4d8387447f17cfc11eab2c1af0c273a78f714d524bfe6"),
+    ("v3s/P-R4096/n100/deg33/dim4096/honest", "987afeb830ed7d74f3c3353b46d9331fce5c0526d808d8f9f0c37a5f39d86afe"),
+    ("v3s/P-R4096/n100/deg33/dim4096/one-wrong-share", "7deb07a13294640551a264fcf3778a5b89dcb043c0b3b4950886eda0efb05643"),
+    ("v3s/P-R4096-N2000/n130/deg43/dim8192/honest", "3762d67289aeeaf0e52526702205e5589ce78f4f7257f8b0a26bc8102e18e63b"),
+    ("v3s/P-R4096-N2000/n130/deg43/dim8192/one-wrong-share", "ae51f161c91af97cc137eb903121264e5e0e3ca28e30163826ea364e8ad05feb"),
+    ("v3s/P-R4096-N2000/n2000/deg666/dim8192/honest", "80749f185860715356fa7b35947e2b8b7ae581dffb4be44dc867d35809954711"),
+    ("v3s/P-R4096-N2000/n2000/deg666/dim8192/one-wrong-share", "257d99ce2a1a4e7edf622ba8b472da66ed288c46913a91dcea741f2f5d0dc62a"),
 ];
 
 #[test]
@@ -455,15 +419,25 @@ fn c1_challenges_are_pinned() {
     };
     let mut got = Vec::new();
     for (rows, dim) in [(384usize, 512usize), (384, 4096), (384, 8192), (5, 1001)] {
+        // The matrix of block 0 of a dealing, from the statement a receiver computes.
         let root: [u8; 32] = rng.bytes();
-        let ch = Challenge::derive(&ChallengeInput {
-            session: &session,
-            block: 0,
-            dealer: 1999,
-            root: &root,
+        let blocks = [pqtr_c1::v3s::V3sSpec {
             rows,
             dim,
-        });
+            sigma_deal: 1.0,
+            degree: 3,
+        }];
+        let shape = pqtr_c1::v3s::Shape {
+            session: &session,
+            blocks: &blocks,
+            masked: 5,
+            projected: pqtr_c1::v3s::PROJECTED,
+        };
+        let sh = ShamirCtx::new(C1Params::P_R4096.q, 10);
+        let statement = shape.statement(&sh, 7, &root);
+        let g_digest = pqtr_c1::v3s::g_digest(&[1, 2, 3]);
+        let seed = pqtr_c1::v3s::matrix_seed(&statement, &g_digest, 0);
+        let ch = Challenge::derive(&seed, rows, dim);
         let mut pin = Pin::new("challenge");
         for j in 0..rows {
             let row: Vec<u8> = ch.row(j).iter().map(|&s| s as u8).collect();
@@ -501,8 +475,10 @@ fn c1_sharing_is_pinned() {
 }
 
 fn pin_opening(pin: &mut Pin, o: &V3sOpening) {
-    pin.u64s(&o.x_share)
-        .u64s(&o.y_share)
+    for (x, y) in o.x_shares.iter().zip(&o.y_shares) {
+        pin.u64s(x).u64s(y);
+    }
+    pin.u64s(&o.m_share)
         .bytes(&o.salt)
         .bytes(&o.path.index.to_le_bytes());
     for s in &o.path.siblings {
@@ -515,7 +491,7 @@ fn pin_opening(pin: &mut Pin, o: &V3sOpening) {
 #[test]
 fn c1_v3s_outputs_are_pinned() {
     use pqtr_c1::gauss::GaussianSampler;
-    use pqtr_c1::v3s::{self, V3sError, V3sSpec};
+    use pqtr_c1::v3s::{self, Cheat, Shape, V3sError, V3sSpec};
     let mut rng = Rng(24);
     let mut got = Vec::new();
     for (p, n, degree, dim) in [
@@ -538,35 +514,47 @@ fn c1_v3s_outputs_are_pinned() {
             epoch: 4,
             pool: 11,
         };
-        let (block, dealer, victim) = (1u8, n / 2, n / 3);
-        let secret = GaussianSampler::new(spec.sigma_deal).sample_vec_mod_q(
+        let (dealer, victim) = (n / 2, n / 3);
+        let secrets = vec![GaussianSampler::new(spec.sigma_deal).sample_vec_mod_q(
             sh.m,
             dim,
             &mut ShakeRng::from_parts(&[b"pin/secret"]),
-        );
-        let y = elements(&mut rng, p.q, spec.rows);
+        )];
+        let ys = vec![elements(&mut rng, p.q, spec.rows)];
         let seed: [u8; 32] = rng.bytes();
-        let tamper = |shares: &mut [Vec<u64>]| {
+        let blocks = [spec];
+        let shape = Shape {
+            session: &session,
+            blocks: &blocks,
+            masked: v3s::masked_combinations(
+                n,
+                degree,
+                p.q,
+                dim + spec.rows,
+                v3s::COMBINATION_TAIL_BITS,
+            ),
+            projected: v3s::PROJECTED,
+        };
+        let tamper = |_block: usize, shares: &mut [Vec<u64>]| {
             shares[victim][dim - 1] = (shares[victim][dim - 1] + 1) % p.q;
         };
-        type Tamper<'a> = &'a dyn Fn(&mut [Vec<u64>]);
+        type Tamper<'a> = &'a dyn Fn(usize, &mut [Vec<u64>]);
         let dealers: [(&str, Option<Tamper>); 2] =
             [("honest", None), ("one-wrong-share", Some(&tamper))];
         for (label, tamper) in dealers {
             let mut stream = ShakeRng::from_parts(&[b"pin/deal", &seed]);
-            let (proof, openings) = v3s::deal_cheating(
-                &spec,
-                &sh,
-                &session,
-                block,
-                dealer,
-                &secret,
-                &y,
+            let cheat = Cheat {
+                blindings: Some(&ys),
                 tamper,
-                &mut stream,
-            );
+                ..Cheat::default()
+            };
+            let (proof, openings) =
+                v3s::deal_cheating(&shape, &sh, dealer, &secrets, &cheat, &mut stream);
             let mut pin = Pin::new("v3s");
-            pin.bytes(&proof.root).u64s(&proof.v_coeffs);
+            pin.bytes(&proof.root).u64s(&proof.g);
+            for part in &proof.blocks {
+                pin.u64s(&part.v0).u64s(&part.u);
+            }
             for o in &openings {
                 pin_opening(&mut pin, o);
             }
@@ -575,41 +563,48 @@ fn c1_v3s_outputs_are_pinned() {
             for party in [0, victim, n - 1] {
                 let good = &openings[party];
                 let mut check = |proof: &V3sProof, o: &V3sOpening| {
-                    let v = v3s::verify_share(&spec, &sh, &session, block, dealer, party, proof, o);
+                    let v = v3s::verify_share(&shape, &sh, dealer, party, proof, o);
                     verdicts.push(match v {
                         Ok(()) => 0u8,
                         Err(V3sError::Malformed) => 1,
                         Err(V3sError::NormBoundExceeded) => 2,
                         Err(V3sError::InvalidMerkleOpening) => 3,
                         Err(V3sError::ProjectionMismatch) => 4,
+                        Err(V3sError::CombinationMismatch) => 5,
                     });
                     v
                 };
                 let honest_share = label == "honest" || party != victim;
                 assert_eq!(check(&proof, good).is_ok(), honest_share);
                 let mut bad = good.clone();
-                bad.x_share[dim / 3] = (bad.x_share[dim / 3] + 1) % p.q;
+                bad.x_shares[0][dim / 3] = (bad.x_shares[0][dim / 3] + 1) % p.q;
                 assert!(check(&proof, &bad).is_err());
                 let mut bad = good.clone();
-                bad.y_share[5] = (bad.y_share[5] + p.q - 1) % p.q;
+                bad.y_shares[0][5] = (bad.y_shares[0][5] + p.q - 1) % p.q;
                 assert!(check(&proof, &bad).is_err());
                 let mut bad = good.clone();
                 bad.salt[0] ^= 1;
                 assert!(check(&proof, &bad).is_err());
                 let mut bad = good.clone();
-                bad.x_share[0] = p.q;
+                bad.x_shares[0][0] = p.q;
                 assert!(check(&proof, &bad).is_err());
                 let mut bad = good.clone();
-                bad.y_share.pop();
+                bad.y_shares[0].pop();
                 assert!(check(&proof, &bad).is_err());
                 assert!(check(&proof, &openings[(party + 1) % n]).is_err());
                 let mut bad_proof = proof.clone();
-                let last = bad_proof.v_coeffs.len() - 1;
-                bad_proof.v_coeffs[last] = (bad_proof.v_coeffs[last] + 1) % p.q;
+                let last = bad_proof.blocks[0].u.len() - 1;
+                bad_proof.blocks[0].u[last] = (bad_proof.blocks[0].u[last] + 1) % p.q;
                 assert!(check(&bad_proof, good).is_err());
                 let mut bad_proof = proof.clone();
-                bad_proof.v_coeffs[7] = (bad_proof.v_coeffs[7] + 1) % p.q;
+                bad_proof.g[7] = (bad_proof.g[7] + 1) % p.q;
                 assert!(check(&bad_proof, good).is_err());
+                let mut bad_proof = proof.clone();
+                bad_proof.blocks[0].v0[7] = (bad_proof.blocks[0].v0[7] + 1) % p.q;
+                assert!(check(&bad_proof, good).is_err());
+                let mut bad = good.clone();
+                bad.m_share[0] = (bad.m_share[0] + 1) % p.q;
+                assert!(check(&proof, &bad).is_err());
                 let mut bad_proof = proof.clone();
                 bad_proof.root[3] ^= 4;
                 assert!(check(&bad_proof, good).is_err());
@@ -659,8 +654,8 @@ fn c1_dealings_are_pinned() {
                     dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, &mut stream)
                 } else {
                     let cheat = Cheat {
-                        blindings: None,
                         tamper: Some(&tamper),
+                        ..Cheat::default()
                     };
                     dealing::deal_cheating(&spec, &sh, &keys[dealer], &secrets, &cheat, &mut stream)
                 };
@@ -799,8 +794,8 @@ fn dealings_checked_together_match_one_at_a_time() {
                     ShakeRng::from_parts(&[b"together", kind.as_bytes(), &[dealer as u8]]);
                 let secrets = dealing::sample_secrets(&spec, &sh, &mut stream);
                 let cheat = Cheat {
-                    blindings: None,
                     tamper: Some(&tamper),
+                    ..Cheat::default()
                 };
                 let mut d = if fault.starts_with("share-") {
                     dealing::deal_cheating(&spec, &sh, &keys[dealer], &secrets, &cheat, &mut stream)
@@ -822,16 +817,14 @@ fn dealings_checked_together_match_one_at_a_time() {
                     "blinding-share" => {
                         // A committed envelope whose blinding share is off by one: sealed
                         // again under the pairwise key, as only the dealer can.
-                        let mut mine: Vec<_> =
-                            d.openings.iter().map(|blk| blk[me].clone()).collect();
-                        mine[0].y_share[3] = (mine[0].y_share[3] + 1) % p.q;
-                        let refs: Vec<_> = mine.iter().collect();
-                        let ct = dealing::seal_openings(
+                        let mut mine = d.openings[me].clone();
+                        mine.y_shares[0][3] = (mine.y_shares[0][3] + 1) % p.q;
+                        let ct = dealing::seal_opening(
                             &spec,
                             &keys[dealer].pair_out[me],
                             dealer,
                             me,
-                            &refs,
+                            &mine,
                         );
                         d.envelopes[me].ct = std::sync::Arc::new(ct);
                         d.recommit(&sh, &keys[dealer]);

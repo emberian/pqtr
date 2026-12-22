@@ -8,7 +8,7 @@ use crate::release::VkMsg;
 use crate::ring::Poly;
 use crate::shamir::DecodeError;
 use crate::sim::{DealingHooks, Sim};
-use crate::v3s::{self, Challenge, ChallengeInput, SessionId, SessionKind, V3sSpec};
+use crate::v3s::{self, SessionId, SessionKind, Shape, V3sSpec};
 use crate::validator::Evidence;
 use std::sync::Arc;
 
@@ -273,7 +273,7 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
                     ctx.shamir,
                     ctx.keys,
                     &secrets,
-                    &Cheat { blindings: None, tamper: Some(&tamper) },
+                    &Cheat { tamper: Some(&tamper), ..Cheat::default() },
                     &mut rng,
                 );
             }
@@ -391,77 +391,62 @@ fn c1v2_v3s_384_rows_and_fs_binding() {
         assert!(spec.blocks.iter().all(|b| b.rows == 384 && b.degree == setup.f));
     }
 
-    // Binding: change any one input and the matrix changes.
-    let base_session = SessionId { kind: SessionKind::Prep, chain: 1, epoch: 4, pool: 9 };
-    let base_root = [3u8; 32];
-    let derive = |session: SessionId, block: u8, dealer: usize, root: [u8; 32]| {
-        let c = Challenge::derive(&ChallengeInput {
-            session: &session,
-            block,
-            dealer,
-            root: &root,
-            rows: 384,
-            dim: 512,
-        });
-        (0..384).flat_map(|j| c.row(j).to_vec()).collect::<Vec<i8>>()
-    };
-    let base = derive(base_session, 0, 2, base_root);
-    assert_eq!(base, derive(base_session, 0, 2, base_root));
-    let variants = [
-        derive(SessionId { kind: SessionKind::Dkg, ..base_session }, 0, 2, base_root),
-        derive(SessionId { chain: 2, ..base_session }, 0, 2, base_root),
-        derive(SessionId { epoch: 5, ..base_session }, 0, 2, base_root),
-        derive(SessionId { pool: 10, ..base_session }, 0, 2, base_root),
-        derive(base_session, 1, 2, base_root),
-        derive(base_session, 0, 3, base_root),
-        derive(base_session, 0, 2, [4u8; 32]),
-    ];
-    for (k, v) in variants.iter().enumerate() {
-        assert_ne!(*v, base, "variant {k} did not change the challenge");
-    }
-    // Entries are ternary with the stated bias.
-    let zeros = base.iter().filter(|&&x| x == 0).count() as f64 / base.len() as f64;
-    assert!((zeros - 0.5).abs() < 0.01);
-
-    // A proof for one session does not verify in another (the matrix differs).
+    // A proof is bound to its session and its dealer, and a matrix to everything before it
+    // (every input: c1v2_dealproof_challenges_are_bound_to_what_precedes_them).
     let shamir = crate::shamir::ShamirCtx::new(setup.params.q, setup.n);
     let spec = DealingSpec::prep(&setup, 9);
-    let block: V3sSpec = spec.blocks[0];
+    let shape = spec.shape();
+    assert!(shape.masked >= 4 && shape.projected == 4);
     let mut rng = ShakeRng::from_parts(&[b"r10"]);
-    let secret = crate::gauss::GaussianSampler::new(block.sigma_deal).sample_vec_mod_q(shamir.m, block.dim, &mut rng);
-    let (proof, openings) = v3s::deal(&block, &shamir, &spec.session, 0, 1, &secret, &mut rng);
+    let secrets = dealing::sample_secrets(&spec, &shamir, &mut rng);
+    let (proof, openings) = v3s::deal(&shape, &shamir, 1, &secrets, &mut rng);
     for p in 0..setup.n {
-        v3s::verify_opening(&block, &shamir, &spec.session, 0, 1, p, &proof, &openings[p]).unwrap();
+        v3s::verify_opening(&shape, &shamir, 1, p, &proof, &openings[p]).unwrap();
     }
-    let other = DealingSpec::prep(&setup, 10).session;
-    assert!(v3s::verify_opening(&block, &shamir, &other, 0, 1, 0, &proof, &openings[0]).is_err());
-    assert!(v3s::verify_opening(&block, &shamir, &spec.session, 0, 2, 0, &proof, &openings[0]).is_err());
+    let other = DealingSpec::prep(&setup, 10);
+    assert!(v3s::verify_opening(&other.shape(), &shamir, 1, 0, &proof, &openings[0]).is_err());
+    assert!(v3s::verify_opening(&shape, &shamir, 2, 0, &proof, &openings[0]).is_err());
+    let matrix = |spec: &DealingSpec, dealer: usize| {
+        let statement = spec.shape().statement(&shamir, dealer, &proof.root);
+        v3s::Challenge::derive(&v3s::matrix_seed(&statement, &v3s::g_digest(&proof.g), 0), 384, 512)
+    };
+    let base = matrix(&spec, 1);
+    assert_eq!(base.entries(), matrix(&spec, 1).entries());
+    assert_ne!(base.entries(), matrix(&other, 1).entries());
+    assert_ne!(base.entries(), matrix(&spec, 2).entries());
+    assert_ne!(base.entries(), matrix(&DealingSpec::dkg(&setup), 1).entries());
+    // Entries are ternary with the stated bias.
+    let zeros = base.entries().iter().filter(|&&x| x == 0).count() as f64 / base.entries().len() as f64;
+    assert!((zeros - 0.5).abs() < 0.01);
 
     // Inconsistent dealing: party 4's committed share is off the polynomial.
-    let y = crate::gauss::GaussianSampler::new(v3s::sigma_y(block.rows, block.dim, block.sigma_deal))
-        .sample_vec_mod_q(shamir.m, block.rows, &mut rng);
-    let tamper = |shares: &mut [Vec<u64>]| shares[4][0] = shamir.m.add(shares[4][0], 1);
-    let (proof, openings) =
-        v3s::deal_cheating(&block, &shamir, &spec.session, 0, 1, &secret, &y, Some(&tamper), &mut rng);
+    let tamper = |b: usize, shares: &mut [Vec<u64>]| {
+        if b == 0 {
+            shares[4][0] = shamir.m.add(shares[4][0], 1)
+        }
+    };
+    let cheat = Cheat { tamper: Some(&tamper), ..Cheat::default() };
+    let (proof, openings) = v3s::deal_cheating(&shape, &shamir, 1, &secrets, &cheat, &mut rng);
     for p in 0..setup.n {
-        let res = v3s::verify_opening(&block, &shamir, &spec.session, 0, 1, p, &proof, &openings[p]);
+        let res = v3s::verify_opening(&shape, &shamir, 1, p, &proof, &openings[p]);
         assert_eq!(res.is_err(), p == 4, "party {p}");
     }
     assert_eq!(
-        v3s::verify_opening(&block, &shamir, &spec.session, 0, 1, 4, &proof, &openings[4]),
-        Err(v3s::V3sError::ProjectionMismatch)
+        v3s::verify_opening(&shape, &shamir, 1, 4, &proof, &openings[4]),
+        Err(v3s::V3sError::CombinationMismatch)
     );
 
     // A secret 64 times too wide fails the public norm check, with or without blinding.
-    let big: Vec<u64> = secret
+    let big: Vec<Vec<u64>> = secrets
         .iter()
-        .map(|&c| shamir.m.from_centered(shamir.m.to_centered(c) * 64))
+        .map(|s| s.iter().map(|&c| shamir.m.from_centered(shamir.m.to_centered(c) * 64)).collect())
         .collect();
-    let (proof, _) = v3s::deal(&block, &shamir, &spec.session, 0, 1, &big, &mut rng);
-    assert_eq!(v3s::verify_public(shamir.m, &block, &proof), Err(v3s::V3sError::NormBoundExceeded));
-    let zero_y = vec![0u64; block.rows];
-    let (proof, _) = v3s::deal_with_blinding(&block, &shamir, &spec.session, 0, 1, &big, &zero_y, &mut rng);
-    assert_eq!(v3s::verify_public(shamir.m, &block, &proof), Err(v3s::V3sError::NormBoundExceeded));
+    let (proof, _) = v3s::deal_cheating(&shape, &shamir, 1, &big, &Cheat::default(), &mut rng);
+    assert_eq!(v3s::verify_public(shamir.m, &shape, &proof), Err(v3s::V3sError::NormBoundExceeded));
+    let zero_y: Vec<Vec<u64>> = spec.blocks.iter().map(|b| vec![0u64; b.rows]).collect();
+    let cheat = Cheat { blindings: Some(&zero_y), ..Cheat::default() };
+    let (proof, _) = v3s::deal_cheating(&shape, &shamir, 1, &big, &cheat, &mut rng);
+    assert_eq!(v3s::verify_public(shamir.m, &shape, &proof), Err(v3s::V3sError::NormBoundExceeded));
 
     // In the protocol: the oversized dealer is unqualified at every validator.
     let mut sim = Sim::new(setup, &[6], b"r10-oversized");
@@ -503,13 +488,22 @@ fn grind(rows: usize, ratio: f64, tries: usize) -> Option<usize> {
     let secret: Vec<u64> = (0..block.dim)
         .map(|i| shamir.m.from_centered(if i % 3 == 0 { -coeff } else { coeff }))
         .collect();
-    let y = vec![0u64; rows];
+    let ys = vec![vec![0u64; rows]];
+    let blocks = [block];
+    let shape = Shape {
+        session: &session,
+        blocks: &blocks,
+        masked: setup.masked_combinations(block.dim + rows),
+        projected: v3s::PROJECTED,
+    };
+    let secrets = vec![secret];
+    let cheat = Cheat { blindings: Some(&ys), ..Cheat::default() };
     for attempt in 0..tries {
         let mut rng = ShakeRng::from_parts(&[b"grind", &(attempt as u64).to_le_bytes()]);
-        let (proof, openings) = v3s::deal_with_blinding(&block, &shamir, &session, 0, 0, &secret, &y, &mut rng);
-        if v3s::verify_public(shamir.m, &block, &proof).is_ok() {
+        let (proof, openings) = v3s::deal_cheating(&shape, &shamir, 0, &secrets, &cheat, &mut rng);
+        if v3s::verify_public(shamir.m, &shape, &proof).is_ok() {
             for p in 0..setup.n {
-                v3s::verify_opening(&block, &shamir, &session, 0, 0, p, &proof, &openings[p]).unwrap();
+                v3s::verify_opening(&shape, &shamir, 0, p, &proof, &openings[p]).unwrap();
             }
             return Some(attempt + 1);
         }

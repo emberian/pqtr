@@ -51,7 +51,7 @@ fn prep_with_late_honest_dealers(setup: Setup, late: &[usize]) -> (Sim, Vec<Vec<
         round1: Some(Box::new(move |_ctx, dealt, _send| {
             // The adversary knows its own secrets: interpolate them from its openings.
             let parties: Vec<usize> = (0..k).collect();
-            let rows: Vec<&[u64]> = parties.iter().map(|&p| dealt.openings[0][p].x_share.as_slice()).collect();
+            let rows: Vec<&[u64]> = parties.iter().map(|&p| dealt.openings[p].x_shares[0].as_slice()).collect();
             let secret = shamir.interpolate_at_zero(&parties, &rows).unwrap();
             kp.borrow_mut().push(secret[d..].to_vec());
         })),

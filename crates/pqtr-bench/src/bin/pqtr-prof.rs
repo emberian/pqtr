@@ -19,7 +19,7 @@ use pqtr_c1::gauss::ShakeRng;
 use pqtr_c1::msg::trusted_setup;
 use pqtr_c1::params::{C1Params, Setup};
 use pqtr_c1::shamir::ShamirCtx;
-use pqtr_c1::v3s::{Challenge, ChallengeInput};
+use pqtr_c1::v3s::Challenge;
 use std::time::Instant;
 
 fn arg(name: &str) -> Option<String> {
@@ -58,17 +58,10 @@ fn c1(op: &str, n: usize, secs: f64) {
     };
     if op == "c1-challenge" {
         repeat(&format!("{op} {} n={n}", params.name), secs, |i| {
-            for (b, block) in spec.blocks.iter().enumerate() {
+            for block in &spec.blocks {
                 let mut root = [0u8; 32];
                 root[..8].copy_from_slice(&i.to_le_bytes());
-                std::hint::black_box(Challenge::derive(&ChallengeInput {
-                    session: &spec.session,
-                    block: b as u8,
-                    dealer: 1,
-                    root: &root,
-                    rows: block.rows,
-                    dim: block.dim,
-                }));
+                std::hint::black_box(Challenge::derive(&root, block.rows, block.dim));
             }
         });
         return;
@@ -234,13 +227,14 @@ fn c1_pool(op: &str, n: usize) {
             .collect()
     };
     made = fresh(made);
-    let hashed: usize = made[0]
-        .0
-        .body
-        .proofs
-        .iter()
-        .map(|p| 32 + 8 * p.v_coeffs.len())
-        .sum();
+    let proof = &made[0].0.body.proof;
+    let hashed: usize = 32
+        + 8 * proof.g.len()
+        + proof
+            .blocks
+            .iter()
+            .map(|part| 8 * (part.v0.len() + part.u.len()))
+            .sum::<usize>();
     let (valid, cpu) = cpu_secs(|| made.iter().filter(|(h, _)| h.verify(&roster)).count());
     assert_eq!(valid, count);
     println!(
@@ -286,7 +280,7 @@ fn c1_pool(op: &str, n: usize) {
 /// one share (with its challenge matrix). `--dim D` (default 2d).
 fn c1_v3s(n: usize, secs: f64) {
     use pqtr_c1::gauss::GaussianSampler;
-    use pqtr_c1::v3s::{self, SessionId, SessionKind, V3sSpec};
+    use pqtr_c1::v3s::{self, Cheat, SessionId, SessionKind, Shape, V3sSpec};
     let params = match arg("--params").as_deref() {
         Some("n2000") => C1Params::P_R4096_N2000,
         _ => C1Params::P_R4096,
@@ -312,24 +306,35 @@ fn c1_v3s(n: usize, secs: f64) {
     };
     let mut rng = ShakeRng::from_parts(&[b"prof-v3s"]);
     let secret = GaussianSampler::new(spec.sigma_deal).sample_vec_mod_q(sh.m, dim, &mut rng);
-    let y = GaussianSampler::new(v3s::sigma_y(spec.rows, dim, spec.sigma_deal))
-        .sample_vec_mod_q(sh.m, spec.rows, &mut rng);
+    let ys = vec![
+        GaussianSampler::new(v3s::sigma_y(spec.rows, dim, spec.sigma_deal))
+            .sample_vec_mod_q(sh.m, spec.rows, &mut rng),
+    ];
+    let secrets = vec![secret];
+    let blocks = [spec];
+    let shape = Shape {
+        session: &session,
+        blocks: &blocks,
+        masked: setup.masked_combinations(dim + spec.rows),
+        projected: v3s::PROJECTED,
+    };
+    let cheat = Cheat {
+        blindings: Some(&ys),
+        ..Cheat::default()
+    };
     let label = format!("{} n={n} degree={} dim={dim}", params.name, spec.degree);
     let party = n / 2;
     let mut pair = None;
     repeat(&format!("c1-v3s deal {label}"), secs, |_| {
         let mut r = ShakeRng::from_parts(&[b"prof-v3s-rng"]);
-        pair = Some(v3s::deal_with_blinding(
-            &spec, &sh, &session, 0, 1, &secret, &y, &mut r,
-        ));
+        pair = Some(v3s::deal_cheating(&shape, &sh, 1, &secrets, &cheat, &mut r));
     });
     let (proof, openings) = pair.expect("a dealing");
     repeat(
         &format!("c1-v3s verify-share {label}"),
         secs.min(3.0),
         |_| {
-            v3s::verify_share(&spec, &sh, &session, 0, 1, party, &proof, &openings[party])
-                .expect("valid");
+            v3s::verify_share(&shape, &sh, 1, party, &proof, &openings[party]).expect("valid");
         },
     );
 }

@@ -51,6 +51,13 @@ The audit of `crates/pqtr-c1` at `bffd646` (`c1v2-audit/audit.md`, findings P0-1
 | 24 | decoder combinations seeded by a hash of the signed messages | the seed also hashes a salt private to the decoding validator; evidence is checked on every column | a signer could try rows until one off the polynomial passed the three combinations, q⁻³ per try (`REFEREE.md` §0) |
 | 25 | RelMsg and digest(w) without the pool | both carry the pool number | values of two pools are never compared |
 
+### 0.4 Revision with the small dealing proof (2026-12-22, later still)
+
+| # | Before | Now | Reason |
+|---|---|---|---|
+| 26 | A dealer publishes the 384 projection polynomials v(X) = R·x(X) + y(X) of each block; R = H_R(root) | **A dealer publishes, per dealing, t₁ masked combinations g of all committed coordinates, and per block the norm vector v₀ = R·x + y and four projected combinations u without their constant terms; γ = H_G(root), R = H_R(root, digest(g)), D = H_D(root, digest(g), v₀)** (§4 step 2) | With 384 polynomials, "all honest validators that accept hold shares of one polynomial" is proved for every schedule at n = 100 and has no proof at n ≥ 1000; the new proof gives it for every schedule and every n, with the polynomial fixed before R, and the header at n = 2000 falls from 3.97 MB to 268 kB (`small-dealing-proof.md` Theorem A and §10; its referee's report) |
+| 27 | one Merkle tree and one proof per block | one tree per dealing over every block's shares and the mask shares; one family of masked combinations per dealing | the referee's item 8: sound when every challenge of the dealing follows the one root and the digest of g |
+
 ## 1. Threshold decision: t = f+1, and what it buys and costs
 
 Setting: n ≥ 3f+1 validators, at most f Byzantine (the consensus bound). The sharing degree is t−1 = f.
@@ -106,9 +113,15 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 
 1. **Seeds.** ρ = H(chain_id, epoch, roster digest); ρ_a and ρ_t are derived from ρ; a = H_a(ρ_a), t = H_t(ρ_t). They are public and fixed before any dealing, and no DKG message enters them (`validator::public_seeds`).
    - Until 2026-12-22 the seeds were a hash of salts that the qualified dealers committed and revealed (ENP24's pattern, Alg. 7–9). A corrupt dealer then chose among up to 3^f seeds after the honest dealings were on the channel, the reduction of Theorem 1 had no fixed a to embed its challenge in, and an honest validator that saw a different set of reveals published its vk under another a, which gives its share away (theorem.md §5).
-2. **Dealing.** Each dealer j samples s_j, s′_j ← D_{R, σ_s,deal} and deals degree-f Shamir shares at nonzero points α_i, with an ENP24 V3S proof.
-   - It uses l_V3S = 384 ternary projections.
-   - The Fiat–Shamir challenge is H_R("c1v2/dkg", epoch, j, root_j).
+2. **Dealing.** Each dealer j samples s_j, s′_j ← D_{R, σ_s,deal} and deals degree-f Shamir shares at nonzero points α_i, with a dealing proof (`small-dealing-proof.md` §1 and §10; `v3s.rs`). A dealing has one or more *blocks*, each a short vector x_b ∈ Z_q^{N_b} with its own width (the DKG has one, (s′, s), N = 2d).
+   - **Commit.** For each block a blinding vector y_b ← D_{Z^k, σ_y,b}, k = l_V3S = 384; t₁ uniform masks μ. Every coordinate of every x_b, y_b and of μ is shared at degree f. Leaf i = H("c1v3/leaf", session, j, i, salt_i, the shares of validator i); h is the root of the tree of the n leaves. Write z for the M = Σ_b (N_b + k) coordinates (x_0 ‖ y_0 ‖ x_1 ‖ y_1 ‖ …).
+   - **t₁** is the least t with C(n−1, f+2)·M^t·2^192 ≤ q^t, computed in integers by every validator (`v3s::masked_combinations`): 6 at n = 100 and 42 at n = 2000 (P-R4096-N2000), for the DKG and for Prep.
+   - **Masked combinations.** T = H("c1v3/dealing", session domain, session, j, n, q, k, f, t₁, t₂, (N_b)_b, h); γ ∈ Z_q^{t₁} from T. For c ≤ t₁: g_c(X) = μ_c(X) + Σ_{l=1..M} γ_c^l·z_l(X), all f+1 coefficients published.
+   - **Norm vectors.** For each block R_b ∈ {−1, 0, 1}^{k×N_b} from H("c1v3/H_R", T, H("c1v3/g", g), b), entries 0 with probability ½; v₀,b = R_b·x_b + y_b. An honest dealer whose ‖v₀,b‖₂ exceeds B′_b for some block deals again from the start with fresh y, μ, coefficients and salts.
+   - **Projected combinations.** D_b ∈ Z_q^{t₂×k}, t₂ = 4, from H("c1v3/H_D", T, H(g), b, v₀,b). For c ≤ t₂: u_{b,c}(X) = D_{b,c}·(R_b·x_b(X) + y_b(X)); its coefficients of X¹ … X^f are published and its constant term is not.
+   - **Header.** (session, j, h, g, (v₀,b, u_b)_b, root of the envelope tree), signed. Public check, by anyone: lengths, every element below q, ‖v₀,b‖₂ ≤ B′_b for every block (ENP24 Alg. 2's norm bound).
+   - **Receiver i's check**, on the opening in its committed envelope: lengths and ranges; leaf i is under h; (b) μ_{c,i} + Σ_l γ_c^l·z_{i,l} = g_c(α_i) for every c ≤ t₁; (c) D_{b,c}·(R_b·x_{b,i} + y_{b,i}) = D_{b,c}·v₀,b + Σ_{l=1..f} u_{b,c,l}·α_i^l for every block and c ≤ t₂.
+   - **What it proves** (`small-dealing-proof.md` Theorem A): for every schedule, all honest validators that ever accept under one header hold shares of one polynomial of degree ≤ f, fixed by (h, g) before any R_b; v₀,b is its projection; and its secret in block b has norm below B′_b/√41.80, except with probability Q²/2^255 + Q·(2^-191 + q⁻⁴) for Q hash queries.
    - The norm bound is as in ENP24 Alg. 2.
    - **Dealing transcript.** The public messages of a dealing session (headers, complaints, answers) are its transcript; the session closes at a fixed point of the chain and the qualified set is a function of the transcript alone.
      - Dealer j publishes a signed header: the V3S proofs and a Merkle root over the ciphertexts for each validator. It sends validator i its ciphertext privately, sealed under a key derived from the pairwise key K_{j→i} that j signed at setup [READ ENP24 §5 "Signed pairwise keys"].
@@ -132,8 +145,8 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 
 1. Committee V_π: **2f+1** distinct validators, chosen by a public rule such as round-robin. At least f+1 are honest.
 2. Each dealer j ∈ V_π samples p0_j, p1_j ← D_{R, σ_p,deal} and p3_j ← D_{R, σ_p′,deal}.
-   - It deals degree-f Shamir shares of each, with two separate V3S proofs: one for (p0, p1) at width σ_p,deal and one for p3 at σ_p′,deal, keeping each block isotropic [READ v1 code dkg.rs:671 does the same].
-   - It uses l_V3S = 384 and challenge H_R("c1v2/prep", epoch, π, j, root).
+   - It deals degree-f Shamir shares of each, with one dealing proof (§4 step 2) of two blocks: (p0, p1) at width σ_p,deal and p3 at σ_p′,deal, each with its own blinding width, norm bound, norm vector and projected combinations, which keeps each block isotropic. The two blocks share one tree and one family of masked combinations (M = 13,056 coordinates at d = 4096).
+   - The session in T is ("c1v2/prep", chain, epoch, π).
 3. Complaints as in the DKG (§4 step 2), in a session whose transcript is on chain. The session's outcome is the **pool record** (π, V_π^q), a function of the transcript.
    - **A pool exists only if |V_π^q| ≥ f+1.** With |C| ≤ f, one qualified dealer is then honest. This holds for every schedule of the session: it does not need the session to be synchronous. (The audited implementation accepted |V_π^q| ≥ 1 with a committee of f+1; a delayed honest dealer then left a pool of corrupt masks, and z1 − Σ p1_j = s·c0 revealed s.)
    - A session that closes with fewer than f+1 qualified dealers creates no pool. After GST the ≥ f+1 honest committee members all qualify, so corrupt members cannot prevent a pool; before GST the network can.

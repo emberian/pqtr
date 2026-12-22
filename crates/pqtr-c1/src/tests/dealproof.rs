@@ -2,15 +2,14 @@
 //! honest dealing satisfies, which party rejects each kind of malformed dealing and with which
 //! verdict, what the challenges are bound to, and what the masked combinations exclude.
 
-use crate::dealproof::{
-    self as dp, COMBINATION_TAIL_BITS, Cheat, DealtShare, MatrixRows, Opening, PROJECTED,
-    PartyPoint, Proof, ProofError, Shape, masked_combinations,
-};
 use crate::field::ModCtx;
 use crate::gauss::{GaussianSampler, ShakeRng};
 use crate::params::C1Params;
 use crate::shamir::ShamirCtx;
-use crate::v3s::{SessionId, SessionKind, V3sSpec};
+use crate::v3s::{
+    self as dp, COMBINATION_TAIL_BITS, Cheat, DealtShare, MatrixRows, PROJECTED, PartyPoint,
+    SessionId, SessionKind, Shape, V3sError, V3sOpening, V3sProof, V3sSpec, masked_combinations,
+};
 use pqtr_core::Hash;
 
 const SESSION: SessionId = SessionId {
@@ -82,7 +81,7 @@ impl Fixture {
     }
 
     /// Every party's verdict on its own opening, public check included.
-    fn verdicts(&self, proof: &Proof, openings: &[Opening]) -> Vec<Result<(), ProofError>> {
+    fn verdicts(&self, proof: &V3sProof, openings: &[V3sOpening]) -> Vec<Result<(), V3sError>> {
         (0..self.n())
             .map(|p| {
                 dp::verify_opening(&self.shape(), &self.shamir, DEALER, p, proof, &openings[p])
@@ -91,7 +90,7 @@ impl Fixture {
     }
 
     /// The challenges of a proof, derived as a receiver derives them.
-    fn challenges(&self, proof: &Proof) -> Challenges {
+    fn challenges(&self, proof: &V3sProof) -> Challenges {
         let shape = self.shape();
         let statement = shape.statement(&self.shamir, DEALER, &proof.root);
         let gammas = dp::combination_points(self.m(), &statement, self.masked);
@@ -131,7 +130,7 @@ fn statement_of(shape: &Shape, shamir: &ShamirCtx, dealer: usize, root: &Hash) -
 }
 
 /// `m_c + sum_{j=1..M} gamma^j z_j`, term by term.
-fn naive_combination(m: ModCtx, gamma: u64, o: &Opening, c: usize) -> u64 {
+fn naive_combination(m: ModCtx, gamma: u64, o: &V3sOpening, c: usize) -> u64 {
     let mut power = 1u64;
     let mut acc = o.m_share.get(c).copied().unwrap_or(0);
     for (x, y) in o.x_shares.iter().zip(&o.y_shares) {
@@ -184,10 +183,10 @@ fn on_one_polynomial(shamir: &ShamirCtx, parties: &[usize], values: &[u64], degr
 }
 
 /// Whether the committed shares of `parties` lie on one polynomial in every coordinate.
-fn shares_consistent(fx: &Fixture, openings: &[Opening], parties: &[usize]) -> bool {
+fn shares_consistent(fx: &Fixture, openings: &[V3sOpening], parties: &[usize]) -> bool {
     let degree = fx.blocks[0].degree;
     (0..fx.blocks.len()).all(|b| {
-        let coords = |pick: &dyn Fn(&Opening) -> &Vec<u64>, len: usize| {
+        let coords = |pick: &dyn Fn(&V3sOpening) -> &Vec<u64>, len: usize| {
             (0..len).all(|j| {
                 let values: Vec<u64> = parties.iter().map(|&p| pick(&openings[p])[j]).collect();
                 on_one_polynomial(&fx.shamir, parties, &values, degree)
@@ -313,10 +312,10 @@ fn c1v2_dealproof_honest_dealing_is_accepted_by_everyone() {
     }
 }
 
-type Verdicts = [Result<(), ProofError>];
+type Verdicts = [Result<(), V3sError>];
 type Expect = Box<dyn Fn(&Verdicts) -> bool>;
 
-fn only(party: usize, verdict: ProofError) -> Expect {
+fn only(party: usize, verdict: V3sError) -> Expect {
     Box::new(move |got: &Verdicts| {
         got.iter()
             .enumerate()
@@ -324,7 +323,7 @@ fn only(party: usize, verdict: ProofError) -> Expect {
     })
 }
 
-fn everyone(verdict: ProofError) -> Expect {
+fn everyone(verdict: V3sError) -> Expect {
     Box::new(move |got: &Verdicts| got.iter().all(|v| *v == Err(verdict)))
 }
 
@@ -335,10 +334,13 @@ struct Kind<'a> {
     cheat: Cheat<'a>,
     /// A secret 1000 times too wide.
     large_secret: bool,
+    /// The proof has a part of the wrong length: the receiver's own check must refuse it too,
+    /// without the public check before it.
+    bad_shape: bool,
     #[allow(clippy::type_complexity)]
-    after_proof: Option<&'a dyn Fn(&mut Proof)>,
+    after_proof: Option<&'a dyn Fn(&mut V3sProof)>,
     #[allow(clippy::type_complexity)]
-    after_openings: Option<&'a dyn Fn(&mut Vec<Opening>)>,
+    after_openings: Option<&'a dyn Fn(&mut Vec<V3sOpening>)>,
 }
 
 /// §6 (b), and the cases the per-dealing form adds. Every kind of malformed dealing is
@@ -346,7 +348,7 @@ struct Kind<'a> {
 /// good and consistent with the published polynomials accepts.
 #[test]
 fn c1v2_dealproof_malformed_dealings_are_rejected() {
-    use ProofError::*;
+    use V3sError::*;
     for (name, fx) in fixtures() {
         if fx.masked == 0 {
             continue;
@@ -382,6 +384,25 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             }
             let got = fx.verdicts(&proof, &openings);
             assert!(expect(&got), "{name}: {what}: {got:?}");
+            // The public check fails exactly when every party is refused for a public reason.
+            match dp::verify_public(m, &fx.shape(), &proof) {
+                Err(e) => assert!(
+                    got.iter().all(|v| *v == Err(e)),
+                    "{name}: {what}: public {e:?}"
+                ),
+                Ok(()) => assert!(
+                    !got.iter()
+                        .all(|v| matches!(v, Err(Malformed | NormBoundExceeded))),
+                    "{name}: {what}: the public check passed"
+                ),
+            }
+            if kind.bad_shape {
+                for p in 0..n {
+                    let alone =
+                        dp::verify_share(&fx.shape(), &fx.shamir, DEALER, p, &proof, &openings[p]);
+                    assert_eq!(alone, Err(Malformed), "{name}: {what}: party {p} alone");
+                }
+            }
             seen += 1;
         };
         let bump = |party: usize, coord: usize| {
@@ -553,7 +574,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             everyone(CombinationMismatch),
         );
-        let e = |p: &mut Proof| g_edit(&mut p.g);
+        let e = |p: &mut V3sProof| g_edit(&mut p.g);
         run(
             "a coefficient of g changed after the matrices were derived",
             Kind {
@@ -562,7 +583,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             everyone(CombinationMismatch),
         );
-        let e = |p: &mut Proof| p.blocks[0].u[1] = m.add(p.blocks[0].u[1], 1);
+        let e = |p: &mut V3sProof| p.blocks[0].u[1] = m.add(p.blocks[0].u[1], 1);
         run(
             "a coefficient of u changed",
             Kind {
@@ -571,7 +592,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             everyone(ProjectionMismatch),
         );
-        let e = |p: &mut Proof| {
+        let e = |p: &mut V3sProof| {
             p.blocks[last].u[fx.projected * degree - 1] =
                 m.add(p.blocks[last].u[fx.projected * degree - 1], 1)
         };
@@ -583,7 +604,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             everyone(ProjectionMismatch),
         );
-        let e = |p: &mut Proof| p.blocks[0].v0[3] = m.add(p.blocks[0].v0[3], 1);
+        let e = |p: &mut V3sProof| p.blocks[0].v0[3] = m.add(p.blocks[0].v0[3], 1);
         run(
             "v0 changed after D was derived",
             Kind {
@@ -648,7 +669,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
         );
 
         // Shape and range.
-        let e = |p: &mut Proof| p.blocks[0].v0[0] = q;
+        let e = |p: &mut V3sProof| p.blocks[0].v0[0] = q;
         run(
             "a norm vector with an entry >= q",
             Kind {
@@ -657,7 +678,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             everyone(Malformed),
         );
-        let e = |p: &mut Proof| p.g[0] = q;
+        let e = |p: &mut V3sProof| p.g[0] = q;
         run(
             "g with an entry >= q",
             Kind {
@@ -666,7 +687,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             everyone(Malformed),
         );
-        let e = |p: &mut Proof| p.blocks[last].u[0] = q;
+        let e = |p: &mut V3sProof| p.blocks[last].u[0] = q;
         run(
             "u with an entry >= q",
             Kind {
@@ -675,51 +696,55 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             everyone(Malformed),
         );
-        let e = |p: &mut Proof| {
+        let e = |p: &mut V3sProof| {
             p.g.pop();
         };
         run(
             "g with a missing coefficient",
             Kind {
                 after_proof: Some(&e),
+                bad_shape: true,
                 ..Kind::default()
             },
             everyone(Malformed),
         );
-        let e = |p: &mut Proof| p.blocks[0].u.push(0);
+        let e = |p: &mut V3sProof| p.blocks[0].u.push(0);
         run(
             "u with one more coefficient (a constant term)",
             Kind {
                 after_proof: Some(&e),
+                bad_shape: true,
                 ..Kind::default()
             },
             everyone(Malformed),
         );
-        let e = |p: &mut Proof| {
+        let e = |p: &mut V3sProof| {
             p.blocks[0].v0.pop();
         };
         run(
             "a norm vector with a missing entry",
             Kind {
                 after_proof: Some(&e),
+                bad_shape: true,
                 ..Kind::default()
             },
             everyone(Malformed),
         );
-        let e = |p: &mut Proof| {
+        let e = |p: &mut V3sProof| {
             p.blocks.pop();
         };
         run(
             "a proof with a block missing",
             Kind {
                 after_proof: Some(&e),
+                bad_shape: true,
                 ..Kind::default()
             },
             everyone(Malformed),
         );
 
         // The openings.
-        let e = |o: &mut Vec<Opening>| o[2].x_shares[0][0] = m.add(o[2].x_shares[0][0], 1);
+        let e = |o: &mut Vec<V3sOpening>| o[2].x_shares[0][0] = m.add(o[2].x_shares[0][0], 1);
         run(
             "an x-share that is not the committed one",
             Kind {
@@ -728,7 +753,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(2, InvalidMerkleOpening),
         );
-        let e = |o: &mut Vec<Opening>| o[3].y_shares[last][0] = m.add(o[3].y_shares[last][0], 1);
+        let e = |o: &mut Vec<V3sOpening>| o[3].y_shares[last][0] = m.add(o[3].y_shares[last][0], 1);
         run(
             "a y-share that is not the committed one",
             Kind {
@@ -737,7 +762,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(3, InvalidMerkleOpening),
         );
-        let e = |o: &mut Vec<Opening>| o[5].m_share[0] = m.add(o[5].m_share[0], 1);
+        let e = |o: &mut Vec<V3sOpening>| o[5].m_share[0] = m.add(o[5].m_share[0], 1);
         run(
             "a mask share that is not the committed one",
             Kind {
@@ -746,7 +771,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(5, InvalidMerkleOpening),
         );
-        let e = |o: &mut Vec<Opening>| o[1].salt[0] ^= 1;
+        let e = |o: &mut Vec<V3sOpening>| o[1].salt[0] ^= 1;
         run(
             "a salt that is not the committed one",
             Kind {
@@ -755,7 +780,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(1, InvalidMerkleOpening),
         );
-        let e = |o: &mut Vec<Opening>| o.swap(0, 1);
+        let e = |o: &mut Vec<V3sOpening>| o.swap(0, 1);
         run(
             "two parties' openings swapped",
             Kind {
@@ -768,7 +793,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
                     && got[2..].iter().all(|v| v.is_ok())
             }),
         );
-        let e = |o: &mut Vec<Opening>| o[4].x_shares[0][0] = q;
+        let e = |o: &mut Vec<V3sOpening>| o[4].x_shares[0][0] = q;
         run(
             "an x-share with an entry >= q",
             Kind {
@@ -777,7 +802,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(4, Malformed),
         );
-        let e = |o: &mut Vec<Opening>| o[4].m_share[0] = q;
+        let e = |o: &mut Vec<V3sOpening>| o[4].m_share[0] = q;
         run(
             "a mask share with an entry >= q",
             Kind {
@@ -786,7 +811,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(4, Malformed),
         );
-        let e = |o: &mut Vec<Opening>| {
+        let e = |o: &mut Vec<V3sOpening>| {
             o[6].y_shares[0].pop();
         };
         run(
@@ -797,7 +822,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(6, Malformed),
         );
-        let e = |o: &mut Vec<Opening>| o[6].m_share.push(0);
+        let e = |o: &mut Vec<V3sOpening>| o[6].m_share.push(0);
         run(
             "a mask share with one more entry",
             Kind {
@@ -806,7 +831,7 @@ fn c1v2_dealproof_malformed_dealings_are_rejected() {
             },
             only(6, Malformed),
         );
-        let e = |o: &mut Vec<Opening>| {
+        let e = |o: &mut Vec<V3sOpening>| {
             o[0].x_shares.pop();
         };
         run(
@@ -857,16 +882,16 @@ fn c1v2_dealproof_challenges_are_bound_to_what_precedes_them() {
         };
         assert_eq!(
             dp::verify_opening(&moved, &fx.shamir, DEALER, 5, &proof, &openings[5]),
-            Err(ProofError::InvalidMerkleOpening)
+            Err(V3sError::InvalidMerkleOpening)
         );
     }
     assert_eq!(
         dp::verify_opening(&shape, &fx.shamir, DEALER + 1, 5, &proof, &openings[5]),
-        Err(ProofError::InvalidMerkleOpening)
+        Err(V3sError::InvalidMerkleOpening)
     );
     assert_eq!(
         dp::verify_opening(&shape, &fx.shamir, DEALER, 4, &proof, &openings[5]),
-        Err(ProofError::InvalidMerkleOpening)
+        Err(V3sError::InvalidMerkleOpening)
     );
     // Another number of combinations: another shape of proof.
     for (masked, projected) in [(fx.masked - 1, fx.projected), (fx.masked, fx.projected - 1)] {
@@ -877,7 +902,7 @@ fn c1v2_dealproof_challenges_are_bound_to_what_precedes_them() {
         };
         assert_eq!(
             dp::verify_opening(&other, &fx.shamir, DEALER, 5, &proof, &openings[5]),
-            Err(ProofError::Malformed)
+            Err(V3sError::Malformed)
         );
     }
 
@@ -1100,7 +1125,7 @@ fn c1v2_dealproof_shares_checked_together_get_the_verdicts_they_get_alone() {
     let shape = fx.shape();
     let me = 4;
     let mut rng = ShakeRng::from_parts(&[b"dealproof-together"]);
-    let mut dealt: Vec<(usize, Proof, Opening)> = Vec::new();
+    let mut dealt: Vec<(usize, V3sProof, V3sOpening)> = Vec::new();
     for dealer in 0..7usize {
         let secrets = fx.secrets(&mut rng);
         let bump_x = |b: usize, shares: &mut [Vec<u64>]| {
@@ -1143,11 +1168,11 @@ fn c1v2_dealproof_shares_checked_together_get_the_verdicts_they_get_alone() {
             opening,
         })
         .collect();
-    let alone: Vec<Result<(), ProofError>> = shares
+    let alone: Vec<Result<(), V3sError>> = shares
         .iter()
         .map(|s| dp::verify_share(&shape, &fx.shamir, s.dealer, me, s.proof, s.opening))
         .collect();
-    use ProofError::*;
+    use V3sError::*;
     assert_eq!(
         alone,
         vec![
@@ -1354,17 +1379,17 @@ fn c1v2_dealproof_sizes_match_bounds_py() {
 }
 
 /// The parties whose masked combinations agree with a published `g`, by the real check.
-fn agreement_set(fx: &Fixture, proof: &Proof, openings: &[Opening]) -> Vec<usize> {
+fn agreement_set(fx: &Fixture, proof: &V3sProof, openings: &[V3sOpening]) -> Vec<usize> {
     (0..fx.n())
         .filter(|&p| {
             dp::verify_share(&fx.shape(), &fx.shamir, DEALER, p, proof, &openings[p])
-                != Err(ProofError::CombinationMismatch)
+                != Err(V3sError::CombinationMismatch)
         })
         .collect()
 }
 
 /// `g` through the masked combinations of the parties of `through` (`f + 1` of them).
-fn g_through(fx: &Fixture, gammas: &[u64], openings: &[Opening], through: &[usize]) -> Vec<u64> {
+fn g_through(fx: &Fixture, gammas: &[u64], openings: &[V3sOpening], through: &[usize]) -> Vec<u64> {
     let xs: Vec<u64> = through.iter().map(|&p| fx.shamir.alphas[p]).collect();
     let mut g = Vec::new();
     for (c, &gamma) in gammas.iter().enumerate() {
@@ -1480,7 +1505,7 @@ fn c1v2_dealproof_inconsistent_accepting_set_needs_the_masked_combinations_off()
     let candidates = subsets(&honest, f + 2);
     assert_eq!(candidates.len(), 924);
     let trials = 3000;
-    let verdict = |fx: &Fixture, p: usize, proof: &Proof, openings: &[Opening]| {
+    let verdict = |fx: &Fixture, p: usize, proof: &V3sProof, openings: &[V3sOpening]| {
         dp::verify_opening(&fx.shape(), &fx.shamir, DEALER, p, proof, &openings[p])
     };
     let garbage = |fx: &Fixture, rng: &mut ShakeRng| {
@@ -1625,5 +1650,490 @@ fn c1v2_dealproof_inconsistent_accepting_set_needs_the_masked_combinations_off()
         "masked combinations (t1 = {protocol_masked}): 0 of {trials} dealings of arbitrary shares, {} sets each; \
          {cross_checked} sets also put to the receivers' check",
         candidates.len()
+    );
+}
+
+/// One Prep dealing at the shape of P-R4096-N2000 (n = 2000, f = 666, t1 = 42): every sampled
+/// party accepts, a party whose share was moved does not, and the times of the dealer and of
+/// one receiver are printed. Slow; run by name.
+#[test]
+#[ignore = "n = 2000: about 200 MB and several seconds; run by name"]
+fn c1v2_dealproof_n2000_dealing_is_accepted() {
+    let p = C1Params::P_R4096_N2000;
+    let mut fx = Fixture::new(Q62, 2000, 666, &[8192, 4096], 384, p.sigma_p_deal);
+    fx.blocks[1].sigma_deal = p.sigma_p_prime_deal;
+    assert_eq!(fx.masked, 42);
+    let m = fx.m();
+    let mut rng = ShakeRng::from_parts(&[b"dealproof-n2000"]);
+    let secrets = fx.secrets(&mut rng);
+    let moved = |b: usize, shares: &mut [Vec<u64>]| {
+        if b == 1 {
+            shares[1999][4095] = m.add(shares[1999][4095], 1)
+        }
+    };
+    let ys = dp::sample_blindings(&fx.shape(), m, &mut rng);
+    let cheat = Cheat {
+        blindings: Some(&ys),
+        tamper: Some(&moved),
+        ..Cheat::default()
+    };
+    let t0 = std::time::Instant::now();
+    let (proof, openings) =
+        dp::deal_cheating(&fx.shape(), &fx.shamir, DEALER, &secrets, &cheat, &mut rng);
+    println!(
+        "dealer (sharing, commitment, g, v0, u; no envelopes): {:.3} s",
+        t0.elapsed().as_secs_f64()
+    );
+    assert_eq!(dp::verify_public(m, &fx.shape(), &proof), Ok(()));
+    assert_eq!(proof.g.len(), 42 * 667);
+    for party in [0usize, 1, 666, 1998] {
+        let t0 = std::time::Instant::now();
+        let verdict = dp::verify_share(
+            &fx.shape(),
+            &fx.shamir,
+            DEALER,
+            party,
+            &proof,
+            &openings[party],
+        );
+        println!(
+            "party {party}: {verdict:?} in {:.2} ms",
+            1000.0 * t0.elapsed().as_secs_f64()
+        );
+        assert_eq!(verdict, Ok(()));
+    }
+    assert_eq!(
+        dp::verify_share(
+            &fx.shape(),
+            &fx.shamir,
+            DEALER,
+            1999,
+            &proof,
+            &openings[1999]
+        ),
+        Err(V3sError::CombinationMismatch)
+    );
+}
+
+// ------------------------------------------------------------------ in a dealing session
+
+use crate::dealing::{
+    self, Complaint, ComplaintKind, DealHeader, DealingEvidence, DealingSpec, Received,
+};
+use crate::msg::{Signable, Signed, trusted_setup};
+use crate::params::Setup;
+use std::sync::Arc;
+
+/// A change a dealer makes to its header before signing it.
+type HeaderEdit<'a> = Box<dyn Fn(&mut DealHeader) + 'a>;
+
+/// What a dealing session makes of each kind of malformed dealing (design §4): a header that
+/// fails the public check is invalid for everyone and leaves no evidence object; a committed
+/// envelope that fails the receiver's check is opened by an `Open` complaint, which the judge
+/// finds true, and the dealer alone is named; an `Open` complaint against a good envelope names
+/// its author. No honest party is ever named.
+#[test]
+fn c1v2_dealing_malformed_proofs_blame_the_dealer_and_only_the_dealer() {
+    let setup = super::support::toy(7, 2);
+    let (roster, keys) = trusted_setup(setup.n, &[5; 32]);
+    let shamir = ShamirCtx::new(setup.params.q, setup.n);
+    let spec = DealingSpec::prep(&setup, 3);
+    assert!(spec.masked >= 4 && spec.projected == PROJECTED);
+    let dealer = spec.dealers[1];
+    let m = shamir.m;
+    let others: Vec<usize> = (0..setup.n).filter(|&i| i != dealer).collect();
+
+    // What the session does with one dealing: who accepts, who complains, the judge's verdict.
+    let session = |dealt: &dealing::Dealt, false_complaint_by: Option<usize>| {
+        let header = Arc::new(dealt.header.clone());
+        let mut accepted = Vec::new();
+        let mut complaints = Vec::new();
+        let mut header_invalid = 0;
+        for &i in &others {
+            match dealing::receive(
+                &spec,
+                &shamir,
+                &roster,
+                &keys[i],
+                &header,
+                Some(&dealt.envelopes[i]),
+            ) {
+                Received::Accepted(_) => accepted.push(i),
+                Received::HeaderInvalid => header_invalid += 1,
+                Received::Complain(kind) => {
+                    assert!(
+                        matches!(kind, ComplaintKind::Open { .. }),
+                        "a committed envelope was delivered"
+                    );
+                    let c = Complaint {
+                        session: spec.session,
+                        complainer: i,
+                        dealer,
+                        kind,
+                    };
+                    complaints.push(Arc::new(Signed::sign(c, i, &keys[i].sig_sk)));
+                }
+            }
+        }
+        if let Some(i) = false_complaint_by {
+            let env = &dealt.envelopes[i];
+            let kind = ComplaintKind::Open {
+                ct: env.ct.clone(),
+                env_path: env.env_path.clone(),
+                pair_key: keys[i].pair_in[dealer],
+                pair_sig: keys[i].pair_in_sig.from_dealer(dealer),
+            };
+            let c = Complaint {
+                session: spec.session,
+                complainer: i,
+                dealer,
+                kind,
+            };
+            complaints.push(Arc::new(Signed::sign(c, i, &keys[i].sig_sk)));
+        }
+        let verdict = dealing::judge_dealer(&spec, &shamir, &roster, &header, &complaints, &[]);
+        for e in &verdict.evidence {
+            assert!(
+                e.verify(&spec, &shamir, &roster),
+                "evidence is checkable from public data"
+            );
+        }
+        (
+            accepted,
+            complaints.iter().map(|c| c.signer).collect::<Vec<usize>>(),
+            header_invalid,
+            verdict,
+        )
+    };
+    let resign = |dealt: &mut dealing::Dealt, edit: &dyn Fn(&mut DealHeader)| {
+        let mut body = dealt.header.body.clone();
+        edit(&mut body);
+        dealt.header = Signed::sign(body, dealer, &keys[dealer].sig_sk);
+    };
+    let mut rng = ShakeRng::from_parts(&[b"dealproof-blame"]);
+    let secrets = dealing::sample_secrets(&spec, &shamir, &mut rng);
+    let victim = others[2];
+
+    // An honest dealing: everyone accepts, the dealer is qualified, nobody is named. A false
+    // `Open` complaint against it names its author and leaves the dealer qualified.
+    let honest = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+    let (accepted, complainers, invalid, verdict) = session(&honest, None);
+    assert_eq!(
+        (accepted, complainers.len(), invalid),
+        (others.clone(), 0, 0)
+    );
+    assert!(verdict.qualified && verdict.evidence.is_empty());
+    let (_, complainers, _, verdict) = session(&honest, Some(victim));
+    assert_eq!(complainers, vec![victim]);
+    assert!(verdict.qualified);
+    assert_eq!(verdict.evidence.len(), 1);
+    assert!(matches!(
+        verdict.evidence[0],
+        DealingEvidence::FalseComplaint { .. }
+    ));
+    assert_eq!(verdict.evidence[0].culprit(), victim);
+
+    // Committed values that fail the receiver's check: the receivers named complain, the judge
+    // repeats their check, and the dealer is convicted by each complaint.
+    let bump =
+        |shares: &mut [Vec<u64>], party: usize| shares[party][1] = m.add(shares[party][1], 1);
+    let x_off = |b: usize, shares: &mut [Vec<u64>]| {
+        if b == 1 {
+            bump(shares, victim)
+        }
+    };
+    let y_off = |b: usize, shares: &mut [Vec<u64>]| {
+        if b == 0 {
+            bump(shares, victim)
+        }
+    };
+    let m_off = |shares: &mut [Vec<u64>]| bump(shares, victim);
+    let g_forged = |g: &mut [u64]| g[0] = m.add(g[0], 1);
+    let v0_claimed = |b: usize, v0: &mut [u64]| {
+        if b == 0 {
+            v0[5] = m.add(v0[5], 1)
+        }
+    };
+    let cases: Vec<(&str, Cheat, Vec<usize>)> = vec![
+        (
+            "an x-share off the polynomial",
+            Cheat {
+                tamper: Some(&x_off),
+                ..Cheat::default()
+            },
+            vec![victim],
+        ),
+        (
+            "a y-share off the polynomial",
+            Cheat {
+                tamper_blinding: Some(&y_off),
+                ..Cheat::default()
+            },
+            vec![victim],
+        ),
+        (
+            "a mask share off the polynomial",
+            Cheat {
+                tamper_masks: Some(&m_off),
+                ..Cheat::default()
+            },
+            vec![victim],
+        ),
+        (
+            "g that is not the combination",
+            Cheat {
+                forge_g: Some(&g_forged),
+                ..Cheat::default()
+            },
+            others.clone(),
+        ),
+        (
+            "a norm vector that is not the projection",
+            Cheat {
+                claim_v0: Some(&v0_claimed),
+                ..Cheat::default()
+            },
+            others.clone(),
+        ),
+    ];
+    for (what, cheat, want) in &cases {
+        let dealt =
+            dealing::deal_cheating(&spec, &shamir, &keys[dealer], &secrets, cheat, &mut rng);
+        let (accepted, complainers, invalid, verdict) = session(&dealt, None);
+        assert_eq!(&complainers, want, "{what}");
+        assert_eq!(accepted.len() + complainers.len(), others.len(), "{what}");
+        assert_eq!(invalid, 0, "{what}");
+        assert!(!verdict.qualified, "{what}");
+        assert_eq!(verdict.evidence.len(), want.len(), "{what}");
+        for e in &verdict.evidence {
+            assert!(matches!(e, DealingEvidence::BadDealing { .. }), "{what}");
+            assert_eq!(e.culprit(), dealer, "{what}");
+        }
+    }
+    // The same for a polynomial changed in a header the dealer signs again.
+    let mut dealt = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+    resign(&mut dealt, &|h: &mut DealHeader| {
+        h.proof.blocks[1].u[0] = m.add(h.proof.blocks[1].u[0], 1)
+    });
+    let (accepted, complainers, _, verdict) = session(&dealt, None);
+    assert!(accepted.is_empty() && complainers == others && !verdict.qualified);
+    assert!(
+        verdict.evidence.iter().all(|e| e.culprit() == dealer)
+            && verdict.evidence.len() == others.len()
+    );
+
+    // Headers that fail the public check: invalid for everyone, no complaint, no evidence.
+    let public: Vec<(&str, HeaderEdit<'_>)> = vec![
+        (
+            "a norm vector above the bound",
+            Box::new(|h: &mut DealHeader| h.proof.blocks[0].v0[0] = m.q / 2),
+        ),
+        (
+            "g with an entry >= q",
+            Box::new(|h: &mut DealHeader| h.proof.g[3] = m.q),
+        ),
+        (
+            "u with an entry >= q",
+            Box::new(|h: &mut DealHeader| h.proof.blocks[1].u[2] = m.q),
+        ),
+        (
+            "a norm vector with an entry >= q",
+            Box::new(|h: &mut DealHeader| h.proof.blocks[1].v0[383] = m.q),
+        ),
+        (
+            "g with a missing coefficient",
+            Box::new(|h: &mut DealHeader| {
+                h.proof.g.pop();
+            }),
+        ),
+        (
+            "u with a constant term",
+            Box::new(|h: &mut DealHeader| h.proof.blocks[0].u.push(0)),
+        ),
+        (
+            "a block missing",
+            Box::new(|h: &mut DealHeader| {
+                h.proof.blocks.pop();
+            }),
+        ),
+    ];
+    for (what, edit) in &public {
+        let mut dealt = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+        resign(&mut dealt, edit.as_ref());
+        assert!(
+            !dealing::header_valid(&spec, &shamir, &roster, &dealt.header),
+            "{what}"
+        );
+        let (accepted, complainers, invalid, verdict) = session(&dealt, None);
+        assert!(accepted.is_empty() && complainers.is_empty(), "{what}");
+        assert_eq!(invalid, others.len(), "{what}");
+        assert!(!verdict.qualified && verdict.evidence.is_empty(), "{what}");
+        assert_eq!(
+            verdict.excluded_without_evidence,
+            Some("invalid header"),
+            "{what}"
+        );
+    }
+}
+
+/// The dealer's signature covers every part of the proof: the header digest changes with the
+/// root, with any element of `g`, of a norm vector or of `u`, and with the envelope root.
+#[test]
+fn c1v2_dealing_header_digest_covers_the_proof() {
+    let setup = super::support::toy(4, 1);
+    let (roster, keys) = trusted_setup(setup.n, &[6; 32]);
+    let shamir = ShamirCtx::new(setup.params.q, setup.n);
+    let spec = DealingSpec::prep(&setup, 0);
+    let dealer = spec.dealers[0];
+    let mut rng = ShakeRng::from_parts(&[b"dealproof-digest"]);
+    let secrets = dealing::sample_secrets(&spec, &shamir, &mut rng);
+    let dealt = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+    assert!(dealing::header_valid(
+        &spec,
+        &shamir,
+        &roster,
+        &dealt.header
+    ));
+    let base = dealt.header.body.body_digest();
+    let edits: Vec<(&str, HeaderEdit<'_>)> = vec![
+        (
+            "the root",
+            Box::new(|h: &mut DealHeader| h.proof.root[0] ^= 1),
+        ),
+        (
+            "the first element of g",
+            Box::new(|h: &mut DealHeader| h.proof.g[0] ^= 1),
+        ),
+        (
+            "the last element of g",
+            Box::new(|h: &mut DealHeader| *h.proof.g.last_mut().unwrap() ^= 1),
+        ),
+        (
+            "a norm vector of block 0",
+            Box::new(|h: &mut DealHeader| h.proof.blocks[0].v0[7] ^= 1),
+        ),
+        (
+            "a norm vector of block 1",
+            Box::new(|h: &mut DealHeader| h.proof.blocks[1].v0[383] ^= 1),
+        ),
+        (
+            "u of block 0",
+            Box::new(|h: &mut DealHeader| h.proof.blocks[0].u[0] ^= 1),
+        ),
+        (
+            "u of block 1",
+            Box::new(|h: &mut DealHeader| *h.proof.blocks[1].u.last_mut().unwrap() ^= 1),
+        ),
+        (
+            "the envelope root",
+            Box::new(|h: &mut DealHeader| h.env_root[31] ^= 1),
+        ),
+        ("the dealer", Box::new(|h: &mut DealHeader| h.dealer += 1)),
+        (
+            "the session",
+            Box::new(|h: &mut DealHeader| h.session.pool += 1),
+        ),
+        // An element moved from the end of g to the front of the first norm vector.
+        (
+            "the split between g and v0",
+            Box::new(|h: &mut DealHeader| {
+                let moved = h.proof.g.pop().unwrap();
+                h.proof.blocks[0].v0.insert(0, moved);
+            }),
+        ),
+    ];
+    for (what, edit) in &edits {
+        let mut body = dealt.header.body.clone();
+        edit(&mut body);
+        assert_ne!(body.body_digest(), base, "{what}");
+        // Under the old signature the edited header is not the dealer's.
+        let forged = Signed::from_parts(body, dealer, dealt.header.sig.clone());
+        assert!(
+            !dealing::header_valid(&spec, &shamir, &roster, &forged),
+            "{what}"
+        );
+    }
+}
+
+/// The sizes of the messages of a real dealing at n = 100 are those of `bounds.py` section 7
+/// (and of `c1v2_dealproof_sizes_match_bounds_py`, which has n = 1000 and 2000 by formula),
+/// and the number of masked combinations of each profile's session is the tabulated one.
+#[test]
+fn c1v2_dealing_message_sizes_at_n100_match_bounds_py() {
+    // (parameters, Prep header, Prep envelope, DKG header, DKG envelope)
+    let table = [
+        (
+            C1Params::P_R4096,
+            12_863usize,
+            100_168usize,
+            8_928usize,
+            66_008usize,
+        ),
+        (C1Params::P_R4096_N2000, 13_017, 101_801, 9_018, 67_081),
+    ];
+    let (roster, keys) = trusted_setup(100, &[8; 32]);
+    for (params, prep_header, prep_envelope, dkg_header, dkg_envelope) in table {
+        let setup = Setup::outside_profile(params, 100, 33);
+        let shamir = ShamirCtx::new(params.q, 100);
+        for (spec, header, envelope) in [
+            (DealingSpec::prep(&setup, 0), prep_header, prep_envelope),
+            (DealingSpec::dkg(&setup), dkg_header, dkg_envelope),
+        ] {
+            assert_eq!(spec.masked, 6, "{}", params.name);
+            let dealer = spec.dealers[0];
+            let mut rng = ShakeRng::from_parts(&[b"dealproof-sizes", params.name.as_bytes()]);
+            let secrets = dealing::sample_secrets(&spec, &shamir, &mut rng);
+            let dealt = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+            assert!(dealing::header_valid(
+                &spec,
+                &shamir,
+                &roster,
+                &dealt.header
+            ));
+            assert_eq!(
+                crate::sim::header_wire_bytes(&spec),
+                header,
+                "{} header",
+                params.name
+            );
+            for e in &dealt.envelopes {
+                assert_eq!(e.wire_bytes(), envelope, "{} envelope", params.name);
+            }
+            let recipient = 99;
+            let got = dealing::receive(
+                &spec,
+                &shamir,
+                &roster,
+                &keys[recipient],
+                &dealt.header,
+                Some(&dealt.envelopes[recipient]),
+            );
+            assert!(matches!(got, Received::Accepted(_)));
+        }
+    }
+    // The profiles' own sessions: t1 = 6 at n = 100 and 42 at n = 2000, for Prep and the DKG.
+    let small = Setup::new(C1Params::P_R4096, 100, 33);
+    let large = Setup::new(C1Params::P_R4096_N2000, 2000, 666);
+    assert_eq!(
+        (
+            DealingSpec::prep(&small, 1).masked,
+            DealingSpec::dkg(&small).masked
+        ),
+        (6, 6)
+    );
+    assert_eq!(
+        (
+            DealingSpec::prep(&large, 1).masked,
+            DealingSpec::dkg(&large).masked
+        ),
+        (42, 42)
+    );
+    assert_eq!(
+        crate::sim::header_wire_bytes(&DealingSpec::prep(&large, 1)),
+        267_791
+    );
+    assert_eq!(
+        crate::sim::header_wire_bytes(&DealingSpec::dkg(&large)),
+        244_169
     );
 }

@@ -8,6 +8,8 @@
 
 /// Number of ternary projections in every V3S proof (spec §0 #8).
 pub const V3S_ROWS: usize = 384;
+/// Projected combinations per block of a dealing proof (`t2`, `v3s::PROJECTED`).
+pub const V3S_PROJECTED: usize = crate::v3s::PROJECTED;
 /// Bits dropped from the public key element `b`. v2 sends `b` at full precision (spec §0 #9).
 pub const NU_B: u32 = 0;
 /// Number of coefficients of `v` that are sent: one per bit of the encapsulated seed.
@@ -355,6 +357,23 @@ impl Setup {
         }
     }
 
+    /// Masked combinations of a dealing proof (`t1`) for a dealing of `coords` committed
+    /// coordinates per party: [`crate::v3s::masked_combinations`] at this setup's `n`, sharing
+    /// degree and modulus. It is part of the shape of every proof, and every validator
+    /// computes it from the setup alone.
+    pub fn masked_combinations(&self, coords: usize) -> usize {
+        if !self.mech.on(Mechanism::MaskedCombinations) {
+            return 0;
+        }
+        crate::v3s::masked_combinations(
+            self.n,
+            self.degree(),
+            self.params.q,
+            coords,
+            crate::v3s::COMBINATION_TAIL_BITS,
+        )
+    }
+
     /// Releases one master key is budgeted for (theorem.md C4).
     #[inline]
     pub fn release_budget(&self) -> u64 {
@@ -455,6 +474,9 @@ pub enum Mechanism {
     /// ζ only for a `w` whose digest a quorum of validators echoed (off: for the first
     /// W-certificate the validator verifies).
     EchoQuorum = 1 << 17,
+    /// A dealing proof has the masked combinations (off: none, so that a test can build a
+    /// dealing whose accepted shares are not on one polynomial).
+    MaskedCombinations = 1 << 19,
     /// ω, echo and ζ of a decided height are sent again while the validator has no key for it,
     /// and a repeated ω is answered with the key or the W-certificate (off: every message is
     /// sent once).
