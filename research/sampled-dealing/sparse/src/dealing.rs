@@ -345,6 +345,16 @@ pub struct Outcome<E: Fe> {
     pub traffic: Traffic,
 }
 
+/// Why a batch has no outcome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Stopped {
+    /// So many recipients were named before the degree check that at most `f + 1` post a check
+    /// value. A polynomial of degree `f` passes through any such values, so they check nothing.
+    /// It takes more than `f` deviating recipients, which is outside the fault bound; they are
+    /// the ones named here.
+    TooFewChecks { named: BTreeMap<Vid, RecipientFault> },
+}
+
 /// Whether a dealer dropped for unavailability counts against the bound on corrupt dealers. Under
 /// synchrony with static corruption it does. Against an adversary that corrupts a dealer after its
 /// message and then suppresses the answers, it must not: the dealing that vanished was honest.
@@ -408,7 +418,7 @@ pub fn run<E: Fe>(
     coin: &Hash,
     t_d: usize,
     unavailability: Unavailability,
-) -> Outcome<E> {
+) -> Result<Outcome<E>, Stopped> {
     assert!(dealings.windows(2).all(|w| w[0].dealer < w[1].dealer));
     let (n, g, body_len) = (setup.n, dealings.len(), setup.body_len());
     let plan = |v: Vid| recipients.get(&v).unwrap_or(&RecipientPlan::Honest);
@@ -514,7 +524,9 @@ pub fn run<E: Fe>(
     });
     let check_post = (setup.reps * E::LIMBS * 3).div_ceil(2) + 1;
     traffic.chain_checks = posting.len() * check_post;
-    let code = Code::new(posting.iter().map(|&v| setup.points[v]).collect(), setup.f);
+    let Some(code) = Code::new(posting.iter().map(|&v| setup.points[v]).collect(), setup.f) else {
+        return Err(Stopped::TooFewChecks { named });
+    };
     let column = |values: &[Vec<E>], r: usize| -> Vec<E> { values.iter().map(|v| v[r]).collect() };
     let passed = (0..setup.reps).all(|r| code.is_codeword(&column(&combined, r)));
 
@@ -583,7 +595,7 @@ pub fn run<E: Fe>(
     let proven = dropped.values().filter(|f| unavailability == Unavailability::CountsAsCorrupt || !matches!(f, DealerFault::Unavailable { .. })).count();
     let t_left = t_d.saturating_sub(proven);
     let per_chunk = kept.len().saturating_sub(t_left);
-    let matrix = extractor(per_chunk, kept.len().max(1).min(F::MAX_POINTS));
+    let matrix = extractor(per_chunk, kept.len().clamp(1, F::MAX_POINTS));
     let remaining: Vec<Vid> = (0..n).filter(|v| !named.contains_key(v)).collect();
     let rows: Vec<Vec<E>> = setup.par(remaining.len(), |k| {
         let to = remaining[k];
@@ -596,7 +608,7 @@ pub fn run<E: Fe>(
         }
         out
     });
-    Outcome {
+    Ok(Outcome {
         dealers: kept.iter().map(|&j| dealings[j].dealer).collect(),
         dropped,
         named,
@@ -605,19 +617,24 @@ pub fn run<E: Fe>(
         rows: remaining.into_iter().zip(rows).collect(),
         escalated,
         traffic,
-    }
+    })
 }
 
 /// What everyone computes when a recipient reveals the pair key for one committed body: the
 /// payload, if the body under the dealer's root at that position is a well-formed payload sealed
 /// under the key the pair committed to. (The path under the root and the key's opening in the
-/// dealer's key book are checked here as a verifier would.)
+/// dealer's key book are checked here as a verifier would: a body that is not under the root, or
+/// a key that is not in the book, is no opening.)
 fn public_opening<E: Fe>(setup: &Setup<E>, d: &Dealing, to: Vid) -> Option<Vec<E>> {
     let sealed = d.body(setup.body_len(), to);
     let path = d.tree.path(to as u32)?;
-    assert!(path.verify(&d.root, setup.n as u32, setup.deal_leaf(d.dealer, to, sealed)));
+    if !path.verify(&d.root, setup.n as u32, setup.deal_leaf(d.dealer, to, sealed)) {
+        return None;
+    }
     let key = setup.pair_key(d.dealer, to);
     let book = setup.key_book(d.dealer);
-    assert!(book.path(to as u32)?.verify(&book.root(), setup.n as u32, setup.key_leaf(d.dealer, to)));
+    if !book.path(to as u32)?.verify(&book.root(), setup.n as u32, setup.key_leaf(d.dealer, to)) {
+        return None;
+    }
     open_payload(setup, d.dealer, to, &key, sealed)
 }

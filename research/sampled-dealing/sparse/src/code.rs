@@ -19,10 +19,14 @@ fn barycentric<E: Fe>(xs: &[E]) -> Vec<E> {
 }
 
 impl<E: Fe> Code<E> {
-    pub fn new(xs: Vec<E>, degree: usize) -> Self {
-        assert!(xs.len() > degree + 1, "no redundancy to check against");
+    /// `None` unless there are more than `degree + 1` points: a polynomial of that degree passes
+    /// through any `degree + 1` values, so fewer points check nothing.
+    pub fn new(xs: Vec<E>, degree: usize) -> Option<Self> {
+        if xs.len() <= degree + 1 {
+            return None;
+        }
         let weights = barycentric(&xs);
-        Self { xs, degree, weights }
+        Some(Self { xs, degree, weights })
     }
 
     pub fn redundancy(&self) -> usize {
@@ -164,7 +168,7 @@ mod tests {
 
     fn exercise<E: Fe>(n: usize, d: usize) {
         let xs: Vec<E> = (1..=n).map(E::point).collect();
-        let code = Code::new(xs.clone(), d);
+        let code = Code::new(xs.clone(), d).unwrap();
         let poly: Vec<E> = sample(&[b"code-test", E::NAME.as_bytes()], d + 1);
         let word: Vec<E> = xs.iter().map(|&x| eval(&poly, x)).collect();
         assert!(code.is_codeword(&word));

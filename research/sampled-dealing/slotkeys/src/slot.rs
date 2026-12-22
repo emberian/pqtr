@@ -302,7 +302,9 @@ impl Board {
         if self.excluded.contains(&post.maker) || self.entries.contains_key(&(0, post.maker)) {
             return Err(Rejected::Duplicate);
         }
-        let well_formed = post.keys.len() == lane.outcomes as usize
+        // A post without a key has nothing to register, whatever the lane says.
+        let well_formed = !post.keys.is_empty()
+            && post.keys.len() == lane.outcomes as usize
             && post.keys.iter().zip(lane.tags()).all(|(k, tag)| {
                 k.statement.maker == post.maker && k.statement.tag == tag && k.statement.holders == lane.holders
             });
@@ -617,4 +619,29 @@ pub fn open(board: &mut Board, sealed: &Sealed, ctx: &[u8], released: &[Released
         return Err(failure.unwrap_or(OpenError::NotUsable));
     }
     access.decrypt(ctx, &sealed.ciphertext, &openings).map_err(OpenError::Envelope)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A post with no key at all is refused for its shape before anything is built from it, on a
+    /// lane with outcomes and on one without.
+    #[test]
+    fn a_post_without_keys_is_refused_for_its_shape() {
+        for outcomes in [0, 2] {
+            let lane = Lane {
+                params: Params::new(9, 6, 64, 8),
+                chain_id: 7,
+                epoch: 3,
+                lane: 40,
+                outcomes,
+                holders: sha3_256(&[b"holder body"]),
+            };
+            let mut board = Board::new(lane);
+            let post = Post { maker: 1, keys: Vec::new(), signature: Vec::new() };
+            assert_eq!(board.submit(post), Err(Rejected::Shape), "outcomes {outcomes}");
+            assert!(board.named.is_empty() && !board.is_excluded(1));
+        }
+    }
 }

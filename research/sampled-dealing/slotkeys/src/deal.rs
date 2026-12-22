@@ -733,8 +733,9 @@ impl Checked {
             && self.on_combos(dealing, share)
     }
 
-    /// The combination equations alone.
-    pub fn on_combos(&self, dealing: &Dealing, share: &Share) -> bool {
+    /// The combination equations alone. Private: it indexes the share by the shape that
+    /// [Checked::share_ok] has checked.
+    fn on_combos(&self, dealing: &Dealing, share: &Share) -> bool {
         let x = share.point();
         self.d.iter().enumerate().all(|(u, row)| {
             eval(&dealing.combos[u], x) == share.values[PACKED + u] + dot(row, &share.values[..PACKED])

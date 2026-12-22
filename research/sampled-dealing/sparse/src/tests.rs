@@ -1,6 +1,8 @@
 use crate::{
     code::Code,
-    dealing::{DealerFault, DealerPlan, Outcome, RecipientFault, RecipientPlan, Unavailability, Vid, accepted, extractor, reps_for, run},
+    dealing::{
+        DealerFault, DealerPlan, Outcome, RecipientFault, RecipientPlan, Stopped, Unavailability, Vid, accepted, extractor, reps_for, run,
+    },
     field::{F2, Fe, eval, rank, sample},
     sim::World,
     stats::{t_d_private, t_d_public},
@@ -11,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Every extracted sharing is a polynomial of degree at most `f` on the remaining recipients.
 fn assert_rows_consistent<E: Fe>(w: &World<E>, out: &Outcome<E>) {
     let vids: Vec<Vid> = out.rows.keys().copied().collect();
-    let code = Code::new(vids.iter().map(|&v| w.setup.points[v]).collect(), w.setup.f);
+    let code = Code::new(vids.iter().map(|&v| w.setup.points[v]).collect(), w.setup.f).unwrap();
     let count = w.setup.chunks * out.per_chunk;
     assert!(out.rows.values().all(|r| r.len() == count));
     // All rows at small sizes; a spread of rows at large ones.
@@ -34,7 +36,7 @@ fn go<E: Fe>(w: &World<E>, dealers: &[(Vid, DealerPlan)], recipients: &[(Vid, Re
     let plans: BTreeMap<Vid, DealerPlan> = dealers.iter().cloned().collect();
     let (dealings, post_bytes) = w.deal(&DEALERS, &plans);
     assert_eq!(dealings.len(), DEALERS.len());
-    let out = run(&w.setup, &dealings, post_bytes, &recipients.iter().cloned().collect(), &w.coin(&dealings), T_D, unavailability);
+    let out = run(&w.setup, &dealings, post_bytes, &recipients.iter().cloned().collect(), &w.coin(&dealings), T_D, unavailability).unwrap();
     assert_rows_consistent(w, &out);
     out
 }
@@ -47,7 +49,7 @@ fn honest_run<E: Fe>() {
     assert_eq!((out.per_chunk, out.rows.len()), (DEALERS.len() - T_D, 13));
     assert_eq!(out.traffic.chain_disputes, 0);
     // The extracted secrets are not all equal and not zero: the rows are real sharings.
-    let code = Code::new(w.setup.points.clone(), w.setup.f);
+    let code = Code::new(w.setup.points.clone(), w.setup.f).unwrap();
     let secrets: BTreeSet<Vec<u16>> = (0..w.setup.chunks * out.per_chunk)
         .map(|m| {
             let mut limbs = Vec::new();
@@ -234,7 +236,7 @@ fn only_first_signed_winning_posts_count() {
     let (a, b) = (winners[0], *winners.last().unwrap());
     let good = w.post(a, root);
     let ids = |posts: &[crate::dealing::DealPost]| accepted(&w.setup.session, &w.registry, &w.lottery, posts).into_iter().map(|(d, _)| d).collect::<Vec<_>>();
-    assert_eq!(ids(&[good.clone()]), vec![a]);
+    assert_eq!(ids(std::slice::from_ref(&good)), vec![a]);
     assert_eq!(ids(&[w.post(loser, root)]), Vec::<Vid>::new());
     // A root the one-time key did not sign.
     let mut forged = good.clone();
@@ -435,7 +437,7 @@ fn degree_2f_zero_blind_from_degree_f_rows_exact_rank() {
     // And o has degree at most 2f with o(0) = 0.
     let polys: Vec<Vec<F>> = sample::<F>(&[b"zero-blind"], f * (f + 1)).chunks(f + 1).map(|c| c.to_vec()).collect();
     let o: Vec<F> = xs.iter().map(|&x| (0..f).fold(F(0), |acc, j| acc + (0..=j).fold(F(1), |p, _| p * x) * eval(&polys[j], x))).collect();
-    let code = Code::new(xs.clone(), 2 * f);
+    let code = Code::new(xs.clone(), 2 * f).unwrap();
     assert!(code.is_codeword(&o));
     assert_eq!(code.at_zero(&o), F(0));
 }
@@ -456,7 +458,7 @@ fn control<E: Fe>(n: usize, chunks: usize) -> (f64, f64, usize) {
     let dealers: Vec<Vid> = (0..400).map(|k| k * n / 400).collect();
     let (dealings, post_bytes) = w.deal(&dealers, &BTreeMap::new());
     assert_eq!(dealings.len(), 400);
-    let out = run(&w.setup, &dealings, post_bytes, &BTreeMap::new(), &w.coin(&dealings), 202, Unavailability::CostsYieldOnly);
+    let out = run(&w.setup, &dealings, post_bytes, &BTreeMap::new(), &w.coin(&dealings), 202, Unavailability::CostsYieldOnly).unwrap();
     assert!(out.dropped.is_empty() && out.named.is_empty() && !out.escalated);
     assert_eq!(out.per_chunk, 198);
     assert_rows_consistent(&w, &out);
@@ -513,7 +515,7 @@ fn real_size_faults<E: Fe>(n: usize) {
     let (dealings, post_bytes) = w.deal(&winners, &dealer_plans);
     assert_eq!(dealings.len(), winners.len());
     let start = std::time::Instant::now();
-    let out = run(&w.setup, &dealings, post_bytes, &recipient_plans, &w.coin(&dealings), t_d, Unavailability::CostsYieldOnly);
+    let out = run(&w.setup, &dealings, post_bytes, &recipient_plans, &w.coin(&dealings), t_d, Unavailability::CostsYieldOnly).unwrap();
     println!("  checks and extraction: {:.1} s; escalated: {}; dropped: {:?}; named: {:?}", start.elapsed().as_secs_f64(), out.escalated, out.dropped, out.named);
     assert_eq!(
         out.dropped,
@@ -548,4 +550,37 @@ fn real_size_n2000_lottery_faults_named() {
 #[ignore = "real size: run in release with --ignored"]
 fn real_size_n4000_lottery_faults_named() {
     real_size_faults::<F2>(4000);
+}
+
+/// With more silent recipients than the fault bound allows, the values that are posted cannot
+/// test a degree. The batch stops and says who was silent; it used to panic.
+#[test]
+fn too_few_check_values_stop_the_batch_and_name_the_silent() {
+    let w = small::<F>(b"few checks");
+    assert_eq!((w.setup.n, w.setup.f), (13, 4));
+    let silent: Vec<(Vid, RecipientPlan)> = (0..8).map(|v| (v, RecipientPlan::Silent)).collect();
+    let (dealings, post_bytes) = w.deal(&DEALERS, &BTreeMap::new());
+    let plans: BTreeMap<Vid, RecipientPlan> = silent.iter().cloned().collect();
+    let stopped = run(&w.setup, &dealings, post_bytes, &plans, &w.coin(&dealings), T_D, Unavailability::CountsAsCorrupt).err();
+    assert_eq!(stopped, Some(Stopped::TooFewChecks { named: (0..8).map(|v| (v, RecipientFault::Silent)).collect() }));
+    // One silent recipient fewer leaves f + 2 values: one more than a polynomial is free to meet.
+    let out = go(&w, &[], &silent[..7], Unavailability::CountsAsCorrupt);
+    assert_eq!(out.named.len(), 7);
+    assert!(Code::<F>::new(w.setup.points[..5].to_vec(), 4).is_none());
+}
+
+/// A dealer whose signed root does not open the body it left for a recipient: when that
+/// recipient reveals its pair key, there is no body under the root to open, and the dealer is
+/// dropped. The check used to be an assertion.
+#[test]
+fn a_body_that_is_not_under_the_dealers_root_is_the_dealers_fault_at_a_reveal() {
+    let w = small::<F>(b"wrong root");
+    let (mut dealings, post_bytes) = w.deal(&DEALERS, &BTreeMap::new());
+    let dealer = dealings[1].dealer;
+    dealings[1].root[0] ^= 1;
+    let plans = BTreeMap::from([(8, RecipientPlan::FalseBadBody { dealer })]);
+    let out = run(&w.setup, &dealings, post_bytes, &plans, &w.coin(&dealings), T_D, Unavailability::CountsAsCorrupt).unwrap();
+    assert_eq!(out.dropped, BTreeMap::from([(dealer, DealerFault::BadBody { to: 8 })]));
+    assert!(out.named.is_empty());
+    assert_rows_consistent(&w, &out);
 }
