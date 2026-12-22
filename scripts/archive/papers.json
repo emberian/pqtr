@@ -146,7 +146,9 @@
   ],
   "files": {
    "pqtr:docs/consensus-release-checks/numbers.py": "prints the exact numbers of the text",
-   "pqtr:docs/consensus-release-checks/numbers.out": "its output"
+   "pqtr:docs/consensus-release-checks/numbers.out": "its output",
+   "pqtr:docs/consensus-release-checks/harness.out": "output of the harness test",
+   "pqtr:docs/consensus-release-checks/harness-2.out": "output of the second harness test"
   },
   "reproduce": [
    {
@@ -195,13 +197,15 @@
     "id": "harness",
     "shows": "the six rounds in the Rust harness, with and without the round in the key",
     "cwd": "code",
-    "cmd": "cargo test --release -p pqtr-tske --lib six_rounds"
+    "cmd": "cargo test --release -p pqtr-tske --lib six_rounds",
+    "saved": "docs/consensus-release-checks/harness.out"
    },
    {
     "id": "harness-2",
     "shows": "the six rounds in the second harness, n = 4 and 7, and under CometBFT's lock rule, n = 7",
     "cwd": "code",
-    "cmd": "cargo test --release -p pqtr-bft --test schedules six_rounds"
+    "cmd": "cargo test --release -p pqtr-bft --test schedules six_rounds",
+    "saved": "docs/consensus-release-checks/harness-2.out"
    },
    {
     "id": "conformance",
