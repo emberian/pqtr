@@ -1,4 +1,4 @@
-% One member's schedule, drawn with two lanes of two outcomes. Lane A resolves to T1.
+% Validator V1's key schedule, drawn with two instances of two outcomes. Instance 100 is decided with T1, the tag of Alice's bid.
 \begin{tikzpicture}[x=1cm,y=1cm]
 \tikzset{
   nd/.style={draw,circle,minimum size=4.6mm,inner sep=0pt,font=\scriptsize},
@@ -8,7 +8,7 @@
   h/.style={draw,minimum width=6.6mm,minimum height=4.6mm,inner sep=1pt,font=\scriptsize}}
 \def\xa{0}\def\xb{1.95}\def\xc{3.9}\def\xd{5.85}
 % the tree of pseudorandom values
-\node[gone] (s) at (2.925,0) {$s$};
+\node[gone] (s) at (2.925,0) {};
 \node[gone] (A) at (0.975,-0.95) {};
 \node[kept] (B) at (4.875,-0.95) {};
 \node[gone] (v1) at (\xa,-1.9) {$v_1$};
@@ -18,9 +18,9 @@
 \foreach \a/\b in {s/A,A/v1,A/v2} \draw[densely dashed,black!55] (\a) -- (\b);
 \draw[densely dashed,black!55] (s) -- (B);
 \draw (B) -- (v3) (B) -- (v4);
-\node[lbl,anchor=east] at ([xshift=-1.5pt]A.west) {lane $A$};
-\node[lbl,anchor=west] at ([xshift=1.5pt]B.east) {lane $B$};
-\node[lbl,anchor=west] at ([xshift=1.5pt]s.east) {master, 32 bytes};
+\node[lbl,anchor=east] at ([xshift=-1.5pt]A.west) {instance 100};
+\node[lbl,anchor=west] at ([xshift=1.5pt]B.east) {instance 101};
+\node[lbl,anchor=west] at ([xshift=1.5pt]s.east) {master secret, 32 bytes};
 % seeds and keys
 \foreach \i/\x/\f in {1/\xa/black!18,2/\xb/white,3/\xc/white,4/\xd/white} {
   \node[bb,fill=\f] (g\i) at (\x,-2.75) {$\sigma_{\i}$};
@@ -40,7 +40,7 @@
 \node[h] (m1) at (0.975,-5.4) {}; \node[h,grey] (m2) at (4.875,-5.4) {};
 \node[h] (r) at (2.925,-6.2) {root};
 \draw (l1) -- (m1) (l2) -- (m1) (l3) -- (m2) (l4) -- (m2) (m1) -- (r) (m2) -- (r);
-\node[lbl,anchor=west] at (3.35,-6.25) {in the public record};
+\node[lbl,anchor=west] at (3.35,-6.25) {in the public commitment};
 % braces
 \draw[decorate,decoration={brace,amplitude=3pt}] (-0.92,-2.1) -- (-0.92,0.2) node[lbl,midway,left=4pt,rotate=90,anchor=south] {$X$, one-way};
 \draw[decorate,decoration={brace,amplitude=3pt}] (-0.92,-6.4) -- (-0.92,-4.25) node[lbl,midway,left=4pt,rotate=90,anchor=south] {Merkle tree};

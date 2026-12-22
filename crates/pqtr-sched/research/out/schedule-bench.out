@@ -1,0 +1,53 @@
+16 wraps=16 bytes=18120
+messages/encrypt/16     time:   [251.88 µs 251.96 µs 252.05 µs]
+messages/decrypt/16     time:   [582.63 µs 582.93 µs 583.27 µs]
+32 wraps=32 bytes=36040
+messages/encrypt/32     time:   [504.45 µs 504.60 µs 504.74 µs]
+messages/decrypt/32     time:   [1.1701 ms 1.1705 ms 1.1710 ms]
+100 wraps=100 bytes=112200
+messages/encrypt/100    time:   [1.5995 ms 1.6002 ms 1.6007 ms]
+messages/decrypt/100    time:   [3.6634 ms 3.6660 ms 3.6685 ms]
+128 wraps=128 bytes=143560
+messages/encrypt/128    time:   [2.0718 ms 2.0720 ms 2.0722 ms]
+messages/decrypt/128    time:   [4.7410 ms 4.7424 ms 4.7437 ms]
+2000 wraps=2000 bytes=2240200
+messages/encrypt/2000   time:   [52.781 ms 52.859 ms 53.000 ms]
+messages/decrypt/2000   time:   [128.22 ms 128.38 ms 128.55 ms]
+2of3+67of100 wraps=103 bytes=115601
+messages/encrypt/2of3+67of100
+                        time:   [1.6463 ms 1.6469 ms 1.6475 ms]
+messages/decrypt/2of3+67of100
+                        time:   [3.7847 ms 3.7870 ms 3.7892 ms]
+epoch/commit/10000      time:   [280.63 ms 281.08 ms 281.48 ms]
+slots=10000 depth=14 release_bytes=594
+epoch/verify/10000      time:   [4.6653 µs 4.6727 µs 4.6871 µs]
+epoch/commit/100000     time:   [2.8133 s 2.8153 s 2.8173 s]
+slots=100000 depth=17 release_bytes=690
+epoch/verify/100000     time:   [5.5366 µs 5.5437 µs 5.5574 µs]
+resolve-in-order: nodes=192 state_bytes=12864
+resolve-scattered: nodes=192 state_bytes=12864
+epoch/resolve           time:   [379.43 µs 379.81 µs 380.37 µs]
+recipient/100 bytes=113288
+extensions/encrypt_to/100
+                        time:   [1.6197 ms 1.6204 ms 1.6210 ms]
+extensions/decrypt_as/100
+                        time:   [3.6904 ms 3.6908 ms 3.6913 ms]
+branches/3x100 bytes_each=112205
+extensions/seal_branches/3x100
+                        time:   [4.8095 ms 4.8098 ms 4.8100 ms]
+linear/16 t=6 order_bytes=34935
+linear/seal/16x256      time:   [462.06 µs 462.13 µs 462.18 µs]
+linear/release_sum/16x256/batch100
+                        time:   [15.114 ms 15.125 ms 15.140 ms]
+linear/combine/16x256/batch100
+                        time:   [34.976 ms 34.985 ms 34.995 ms]
+linear/combine_with_errors/16x256/batch100
+                        time:   [34.920 ms 34.931 ms 34.943 ms]
+linear/100 t=34 order_bytes=212343
+linear/seal/100x256     time:   [8.9292 ms 8.9304 ms 8.9315 ms]
+linear/release_sum/100x256/batch100
+                        time:   [52.554 ms 52.632 ms 52.712 ms]
+linear/combine/100x256/batch100
+                        time:   [220.33 ms 221.13 ms 221.95 ms]
+linear/combine_with_errors/100x256/batch100
+                        time:   [218.77 ms 219.08 ms 219.57 ms]

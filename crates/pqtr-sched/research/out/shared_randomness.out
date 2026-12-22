@@ -1,0 +1,9 @@
+correctness: 5 recipients decrypt their own message: True
+sizes: u = 960 B once per matrix, v = 128 B per recipient
+rogue keys: 3 keys t=(333,0,0)-shaped recover r exactly: True; honest recipients opened: 5/5
+honest keys,   64 opened: r coefficients recovered 537/768, max |w - truth| 1.705, unopened recipients decrypted 0/4
+honest keys,  128 opened: r coefficients recovered 677/768, max |w - truth| 1.083, unopened recipients decrypted 0/4
+honest keys,  256 opened: r coefficients recovered 747/768, max |w - truth| 0.737, unopened recipients decrypted 0/4
+honest keys,  384 opened: r coefficients recovered 759/768, max |w - truth| 0.720, unopened recipients decrypted 0/4
+honest keys,  512 opened: r coefficients recovered 765/768, max |w - truth| 0.610, unopened recipients decrypted 0/4
+honest keys, 1024 opened: r coefficients recovered 768/768, max |w - truth| 0.380, unopened recipients decrypted 4/4

@@ -1,0 +1,25 @@
+1. Ciphertext of one committee with a 32-byte plaintext
+   encrypted share: 1,088 + 32 = 1,120 bytes; ciphertext 168 + 1,120 n + 32
+   n =       128:       143,560 B = 143.6 kB
+   n =       256:       286,920 B = 286.9 kB
+   n =     2,000:     2,240,200 B = 2.24 MB
+   n = 1,000,000: 1,120,000,200 B = 1.12 GB
+   two rosters, 7 members: measured 8,049 B (worked_example.out)
+   public keys of 10,000 tags: 11.84 MB; of 4,096 tickets: 4.85 MB
+   shared randomness, not used: 1,126 + 128 n + 32 = 257.2 kB at n = 2,000 against 2.24 MB
+
+2. Against two ciphertexts that do not grow with the committee (sizes as their papers report them)
+   sampled committee, 500 entries of 860 bytes: 430.0 kB; public encrypted shares are no larger up to n = 383, larger from n = 384
+   lattice threshold IBE of the companion paper: 74.4 kB; public encrypted shares are no larger up to n = 66, larger from n = 67
+
+3. Tickets
+   a submission signed with ML-DSA-65 would add 78 + 1952 + 3309 = 5,339 bytes
+   grant certificate: 14 + 110 R + 3,311 a bytes; a = 51: 168.9 kB and 110 bytes per reservation
+   1,024 random tickets against a prefix: 82,483 / 192 B = 430 times; over 100 members 8.25 MB
+   one omitted order adds 689 B to a member's release
+   checking 1,024 submissions: 1,024 x 1.95 ms = 2.0 s of one core
+   keys of one ticket from 100 members: by paths 165.5 kB, by a row 118.8 kB, of which keys 118.4 kB
+
+4. Two block hashes that select the same key at t - f honest members (hashed slot keys, L keys per slot)
+   n = 128, t = 86, f = 42, L = 32: at least 44 of 86 positions, probability 2^-139.5; after 2^80 pairs 2^-59.5
+   n = 512, t = 342, f = 170, L = 8: at least 172 of 342 positions, probability 2^-211.1; after 2^80 pairs 2^-131.1

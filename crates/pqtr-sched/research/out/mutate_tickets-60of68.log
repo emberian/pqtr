@@ -1,0 +1,124 @@
+not a git work tree: taking the sources as they stand
+cover-not-canonical: killed tickets::tests::cover_is_exact_minimal_and_canonical
+key-fetch-no-path: killed marked_key_is_refused sealed_lane_is_never_released
+key-fetch-any-ticket: killed marked_key_is_refused
+admit-without-key-match: killed envelope::tests::mismatched_leaf_is_fraud opening::tests::a_decapsulation_key_opens_its_position_and_no_other release_is_admitted_only_if_it_regenerates_the_key rows::tests::a_record_that_is_not_derived_is_refuted tickets::tests::seeds_that_miss_their_keys_are_fraud tickets::tests::two_ticket_leaves_for_one_tag_are_evidence
+header-omits-ticket: killed admission_rule_quorum_freeze_funding cell_admission_binds_holder_ticket_and_ciphertext double_assignment_is_evidence excluded_ticket_end_to_end excluded_tickets_stay_sealed_after_full_corruption honest_member_is_never_framed mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer one_receipt_covers_a_block_of_reservations release_is_admitted_only_if_it_regenerates_the_key sealed_lane_is_never_released ticketed_lane_end_to_end
+opening-no-path: killed honest_member_is_never_framed ticket_vector
+seed-leaf-unbound: killed ticket_vector
+excluded-any-opening: killed excluded_ticket_end_to_end honest_member_is_never_framed over_release_and_fork_release_are_evidence
+excluded-any-ticket: killed cover_never_derives_a_non_included_ticket excluded_ticket_end_to_end honest_member_is_never_framed over_release_and_fork_release_are_evidence
+equivocation-any-tags: killed honest_member_is_never_framed over_release_and_fork_release_are_evidence
+fraud-any-key: killed honest_member_is_never_framed tickets::tests::seeds_that_miss_their_keys_are_fraud tickets::tests::two_ticket_leaves_for_one_tag_are_evidence
+double-reserve: killed admission_rule_quorum_freeze_funding double_assignment_is_evidence
+admit-any-holder: killed cell_admission_binds_holder_ticket_and_ciphertext double_assignment_is_evidence
+admit-unacknowledged: killed admission_rule_quorum_freeze_funding one_receipt_covers_a_block_of_reservations
+cell-unsigned: killed cell_admission_binds_holder_ticket_and_ciphertext
+cell-other-ticket: killed cell_admission_binds_holder_ticket_and_ciphertext
+cell-unnamed: killed cell_admission_binds_holder_ticket_and_ciphertext
+two-cells-one-ticket: killed cell_admission_binds_holder_ticket_and_ciphertext
+request-unfunded: killed admission_rule_quorum_freeze_funding reservations_cost_their_tickets
+request-after-freeze: killed admission_rule_quorum_freeze_funding
+receipt-in-block-after-freeze: killed admission_rule_quorum_freeze_funding
+receipt-from-the-future: killed admission_rule_quorum_freeze_funding
+receipt-dated-after-freeze: killed admission_rule_quorum_freeze_funding
+receipt-short-quorum: killed admission_rule_quorum_freeze_funding
+receipt-repeated-signer: killed admission_rule_quorum_freeze_funding
+receipt-other-holder: killed admission_rule_quorum_freeze_funding one_receipt_covers_a_block_of_reservations
+receipt-other-funding: killed admission_rule_quorum_freeze_funding one_receipt_covers_a_block_of_reservations
+honest-ack-reassigns: killed double_assignment_is_evidence one_receipt_covers_a_block_of_reservations
+honest-ack-after-freeze: killed admission_rule_quorum_freeze_funding
+receipt-applied-in-part: killed one_receipt_covers_a_block_of_reservations
+receipt-skips-bad-grant: killed admission_rule_quorum_freeze_funding double_assignment_is_evidence one_receipt_covers_a_block_of_reservations
+receipt-two-lanes: killed one_receipt_covers_a_block_of_reservations
+root-over-first-grant: killed one_receipt_covers_a_block_of_reservations
+ack-omits-count: killed one_receipt_covers_a_block_of_reservations
+ack-omits-height: killed admission_rule_quorum_freeze_funding
+grant-leaf-omits-funding: killed admission_rule_quorum_freeze_funding
+excerpt-no-path: killed double_assignment_is_evidence one_receipt_covers_a_block_of_reservations
+excerpt-dated-after-freeze: killed admission_rule_quorum_freeze_funding
+excerpt-short-quorum: killed double_assignment_is_evidence
+honest-ack-reassigns-in-block: killed one_receipt_covers_a_block_of_reservations
+honest-ack-keeps-refused: killed one_receipt_covers_a_block_of_reservations
+quorums-need-not-meet: killed admission_rule_quorum_freeze_funding
+double-assignment-same-holder: killed double_assignment_is_evidence
+double-assignment-one-quorum: killed admission_rule_quorum_freeze_funding double_assignment_is_evidence
+decision-before-commit: killed branch_sealing_and_forward_secrecy double_assignment_is_evidence excluded_ticket_end_to_end excluded_tickets_stay_sealed_after_full_corruption honest_member_is_never_framed linear_altered_padded_shares_are_corrected linear_batch_refuses_a_repeated_ciphertext linear_copy_under_another_masked_vector linear_lane_fixes_one_batch linear_release linear_release_needs_one_shot_and_erasure recipient_answers_an_altered_wrap_as_the_public_check_does release_all_and_release_nothing release_is_admitted_only_if_it_regenerates_the_key release_to_recipient resolution_lanes ticketed_lane_end_to_end
+committed-height-reopened: killed linear_lane_fixes_one_batch resolution_lanes
+commit-backwards: killed resolution_lanes
+lane-open-after-admission: killed cell_admission_binds_holder_ticket_and_ciphertext
+lost-outcome-is-no-evidence: killed excluded_ticket_end_to_end
+excluded-against-any-list: killed excluded_ticket_end_to_end
+sealed-commits-seeds: killed sealed_lane_is_never_released tickets::tests::a_sealed_leaf_commits_no_seed
+sealed-key-any-leaf: killed tickets::tests::a_sealed_leaf_commits_no_seed
+sealed-column-any-leaf: killed tickets::tests::a_sealed_leaf_commits_no_seed
+sealed-seed-foreign-master: killed sealed_lane_is_never_released
+sealed-seed-of-released-tag: killed sealed_lane_is_never_released
+sealed-resolve-releases: killed sealed_lane_is_never_released
+sealed-opening-any-kind: killed sealed_lane_is_never_released
+sealed-opening-any-seed: killed sealed_lane_is_never_released
+ots-any-sum: killed ots::tests::digit_sum_is_enforced
+ots-chain-start: killed admission_rule_quorum_freeze_funding cell_admission_binds_holder_ticket_and_ciphertext double_assignment_is_evidence excluded_ticket_end_to_end excluded_tickets_stay_sealed_after_full_corruption honest_member_is_never_framed linear::tests::a_member_sums_only_the_decided_batch linear::tests::a_release_names_the_padded_shares_it_summed linear::tests::a_sum_release_is_signed_by_the_leaf_key linear::tests::a_word_out_of_range_is_refused_before_any_release linear_altered_padded_shares_are_corrected linear_batch_refuses_a_repeated_ciphertext linear_copy_under_another_masked_vector linear_lane_fixes_one_batch linear_release linear_release_needs_one_shot_and_erasure mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer mint::tests::a_listed_key_pays_once_and_for_what_it_signed one_receipt_covers_a_block_of_reservations ots::tests::digit_sum_is_enforced ots::tests::signs_once_and_verifies release_is_admitted_only_if_it_regenerates_the_key sealed_lane_is_never_released ticketed_lane_end_to_end
+| Mutation | Removes | Result | Failing tests |
+|---|---|---|---|
+| `cover-not-canonical` | a cover with two nodes their parent would replace is refused | killed | `tickets::tests::cover_is_exact_minimal_and_canonical` |
+| `key-fetch-no-path` | a fetched ticket key is checked against the member's root | killed | `marked_key_is_refused`, `sealed_lane_is_never_released` |
+| `key-fetch-any-ticket` | a fetched key must be the key of the ticket asked for | killed | `marked_key_is_refused` |
+| `admit-without-key-match` | a disclosure is admitted only if its seed regenerates the policy's key | killed | `envelope::tests::mismatched_leaf_is_fraud`, `opening::tests::a_decapsulation_key_opens_its_position_and_no_other`, `release_is_admitted_only_if_it_regenerates_the_key`, `rows::tests::a_record_that_is_not_derived_is_refuted`, `tickets::tests::seeds_that_miss_their_keys_are_fraud`, `tickets::tests::two_ticket_leaves_for_one_tag_are_evidence` |
+| `header-omits-ticket` | the policy and the header name the ticket | killed | `admission_rule_quorum_freeze_funding`, `cell_admission_binds_holder_ticket_and_ciphertext`, `double_assignment_is_evidence`, `excluded_ticket_end_to_end`, `excluded_tickets_stay_sealed_after_full_corruption`, `honest_member_is_never_framed`, `mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer`, `one_receipt_covers_a_block_of_reservations`, `release_is_admitted_only_if_it_regenerates_the_key`, `sealed_lane_is_never_released`, `ticketed_lane_end_to_end` |
+| `opening-no-path` | a ticket opening is checked against the member's root | killed | `honest_member_is_never_framed`, `ticket_vector` |
+| `seed-leaf-unbound` | a seed leaf names its ticket (the path position still binds it) | killed | `ticket_vector` |
+| `excluded-any-opening` | over-release evidence needs a verified opening | killed | `excluded_ticket_end_to_end`, `honest_member_is_never_framed`, `over_release_and_fork_release_are_evidence` |
+| `excluded-any-ticket` | over-release evidence needs a ticket outside the finalized list | killed | `cover_never_derives_a_non_included_ticket`, `excluded_ticket_end_to_end`, `honest_member_is_never_framed`, `over_release_and_fork_release_are_evidence` |
+| `equivocation-any-tags` | fork evidence needs two outcomes of one lane | killed | `honest_member_is_never_framed`, `over_release_and_fork_release_are_evidence` |
+| `fraud-any-key` | a fraud proof's key hash is the one committed for the ticket | killed | `honest_member_is_never_framed`, `tickets::tests::seeds_that_miss_their_keys_are_fraud`, `tickets::tests::two_ticket_leaves_for_one_tag_are_evidence` |
+| `double-reserve` | a ticket has one holder | killed | `admission_rule_quorum_freeze_funding`, `double_assignment_is_evidence` |
+| `admit-any-holder` | a cell enters only under the reservation on record | killed | `cell_admission_binds_holder_ticket_and_ciphertext`, `double_assignment_is_evidence` |
+| `admit-unacknowledged` | a cell enters only once a quorum receipt for its ticket is on record | killed | `admission_rule_quorum_freeze_funding`, `one_receipt_covers_a_block_of_reservations` |
+| `cell-unsigned` | the holder's one-time key signs the cell | killed | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| `cell-other-ticket` | the ciphertext names the cell's ticket and no other of the tag | killed | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| `cell-unnamed` | the ciphertext names the cell's tag at all | killed | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| `two-cells-one-ticket` | one cell per ticket | killed | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| `request-unfunded` | a request holds a ticket only if the chain charged it | killed | `admission_rule_quorum_freeze_funding`, `reservations_cost_their_tickets` |
+| `request-after-freeze` | no request at or after the freeze | killed | `admission_rule_quorum_freeze_funding` |
+| `receipt-in-block-after-freeze` | no receipt is recorded at or after the freeze | killed | `admission_rule_quorum_freeze_funding` |
+| `receipt-from-the-future` | a receipt is dated no later than the block that records it | killed | `admission_rule_quorum_freeze_funding` |
+| `receipt-dated-after-freeze` | no acknowledgment dated at or after the freeze counts | killed | `admission_rule_quorum_freeze_funding` |
+| `receipt-short-quorum` | a receipt needs threshold acknowledgments | killed | `admission_rule_quorum_freeze_funding` |
+| `receipt-repeated-signer` | a receipt's acknowledgers are distinct | killed | `admission_rule_quorum_freeze_funding` |
+| `receipt-other-holder` | a receipt counts only for the holder on record | killed | `admission_rule_quorum_freeze_funding`, `one_receipt_covers_a_block_of_reservations` |
+| `receipt-other-funding` | a receipt counts only for the funding that was charged | killed | `admission_rule_quorum_freeze_funding`, `one_receipt_covers_a_block_of_reservations` |
+| `honest-ack-reassigns` | an honest acknowledger acknowledges a ticket for one holder | killed | `double_assignment_is_evidence`, `one_receipt_covers_a_block_of_reservations` |
+| `honest-ack-after-freeze` | an honest acknowledger stops at the freeze | killed | `admission_rule_quorum_freeze_funding` |
+| `receipt-applied-in-part` | a receipt that is refused acknowledges none of its grants | killed | `one_receipt_covers_a_block_of_reservations` |
+| `receipt-skips-bad-grant` | one grant the chain does not hold refuses the whole receipt | killed | `admission_rule_quorum_freeze_funding`, `double_assignment_is_evidence`, `one_receipt_covers_a_block_of_reservations` |
+| `receipt-two-lanes` | a receipt's grants are all of one lane | killed | `one_receipt_covers_a_block_of_reservations` |
+| `root-over-first-grant` | the signed root covers every grant of the block | killed | `one_receipt_covers_a_block_of_reservations` |
+| `ack-omits-count` | an acknowledger signs the number of grants under the root | killed | `one_receipt_covers_a_block_of_reservations` |
+| `ack-omits-height` | an acknowledger signs the height, so a receipt cannot be dated back before the freeze | killed | `admission_rule_quorum_freeze_funding` |
+| `grant-leaf-omits-funding` | the signed root binds each grant's funding reference | killed | `admission_rule_quorum_freeze_funding` |
+| `excerpt-no-path` | an excerpt's grant is under the root the quorum signed | killed | `double_assignment_is_evidence`, `one_receipt_covers_a_block_of_reservations` |
+| `excerpt-dated-after-freeze` | an excerpt of a receipt dated at or after the freeze is refused | killed | `admission_rule_quorum_freeze_funding` |
+| `excerpt-short-quorum` | an excerpt carries the quorum's signatures on its root | killed | `double_assignment_is_evidence` |
+| `honest-ack-reassigns-in-block` | an honest acknowledger refuses a block that gives one ticket to two holders | killed | `one_receipt_covers_a_block_of_reservations` |
+| `honest-ack-keeps-refused` | a block an honest acknowledger refuses leaves no trace in its record | killed | `one_receipt_covers_a_block_of_reservations` |
+| `quorums-need-not-meet` | quorums intersect (2t > m) | killed | `admission_rule_quorum_freeze_funding` |
+| `double-assignment-same-holder` | double assignment needs two holders | killed | `double_assignment_is_evidence` |
+| `double-assignment-one-quorum` | both receipts carry a quorum | killed | `admission_rule_quorum_freeze_funding`, `double_assignment_is_evidence` |
+| `decision-before-commit` | a decision exists only after the local commit of the admitting block | killed | `branch_sealing_and_forward_secrecy`, `double_assignment_is_evidence`, `excluded_ticket_end_to_end`, `excluded_tickets_stay_sealed_after_full_corruption`, `honest_member_is_never_framed`, `linear_altered_padded_shares_are_corrected`, `linear_batch_refuses_a_repeated_ciphertext`, `linear_copy_under_another_masked_vector`, `linear_lane_fixes_one_batch`, `linear_release`, `linear_release_needs_one_shot_and_erasure`, `recipient_answers_an_altered_wrap_as_the_public_check_does`, `release_all_and_release_nothing`, `release_is_admitted_only_if_it_regenerates_the_key`, `release_to_recipient`, `resolution_lanes`, `ticketed_lane_end_to_end` |
+| `committed-height-reopened` | no block is applied at a committed height | killed | `linear_lane_fixes_one_batch`, `resolution_lanes` |
+| `commit-backwards` | commits only move forward | killed | `resolution_lanes` |
+| `lane-open-after-admission` | no reservation or cell once the outcome is admitted | killed | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| `lost-outcome-is-no-evidence` | an opening of a ticket of an outcome that lost is evidence | killed | `excluded_ticket_end_to_end` |
+| `excluded-against-any-list` | over-release is judged against the decided list | killed | `excluded_ticket_end_to_end` |
+| `sealed-commits-seeds` | a sealed tag's table builds no tree over its seeds | killed | `sealed_lane_is_never_released`, `tickets::tests::a_sealed_leaf_commits_no_seed` |
+| `sealed-key-any-leaf` | a sealed ticket's key is taken only from a leaf that commits no seed | killed | `tickets::tests::a_sealed_leaf_commits_no_seed` |
+| `sealed-column-any-leaf` | a sealed tag's column is taken only from a leaf that commits no seed | killed | `tickets::tests::a_sealed_leaf_commits_no_seed` |
+| `sealed-seed-foreign-master` | sealed_seed gives a seed only if it generates the committed key | killed | `sealed_lane_is_never_released` |
+| `sealed-seed-of-released-tag` | sealed_seed hands out no seed of a tag that is released | killed | `sealed_lane_is_never_released` |
+| `sealed-resolve-releases` | the release rule publishes nothing of a sealed lane | killed | `sealed_lane_is_never_released` |
+| `sealed-opening-any-kind` | a seed of a released lane is no evidence | killed | `sealed_lane_is_never_released` |
+| `sealed-opening-any-seed` | sealed-opening evidence needs the seed that generates the published key | killed | `sealed_lane_is_never_released` |
+| `ots-any-sum` | a one-time signature's digest has the fixed digit sum | killed | `ots::tests::digit_sum_is_enforced` |
+| `ots-chain-start` | a verifier walks each chain from the digit the digest names | killed | `admission_rule_quorum_freeze_funding`, `cell_admission_binds_holder_ticket_and_ciphertext`, `double_assignment_is_evidence`, `excluded_ticket_end_to_end`, `excluded_tickets_stay_sealed_after_full_corruption`, `honest_member_is_never_framed`, `linear::tests::a_member_sums_only_the_decided_batch`, `linear::tests::a_release_names_the_padded_shares_it_summed`, `linear::tests::a_sum_release_is_signed_by_the_leaf_key`, `linear::tests::a_word_out_of_range_is_refused_before_any_release`, `linear_altered_padded_shares_are_corrected`, `linear_batch_refuses_a_repeated_ciphertext`, `linear_copy_under_another_masked_vector`, `linear_lane_fixes_one_batch`, `linear_release`, `linear_release_needs_one_shot_and_erasure`, `mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer`, `mint::tests::a_listed_key_pays_once_and_for_what_it_signed`, `one_receipt_covers_a_block_of_reservations`, `ots::tests::digit_sum_is_enforced`, `ots::tests::signs_once_and_verifies`, `release_is_admitted_only_if_it_regenerates_the_key`, `sealed_lane_is_never_released`, `ticketed_lane_end_to_end` |
+

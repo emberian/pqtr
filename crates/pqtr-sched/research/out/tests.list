@@ -1,0 +1,114 @@
+envelope::tests::corrupted_share_is_rejected_by_every_opener: test
+envelope::tests::corrupted_unreleased_wrap_is_caught: test
+envelope::tests::duplicate_slot_leaf_is_evidence: test
+envelope::tests::foreign_coins_are_caught: test
+envelope::tests::honest_ciphertext_agrees_everywhere: test
+envelope::tests::mismatched_leaf_is_fraud: test
+envelope::tests::recipient_body_needs_both_secrets: test
+envelope::tests::subthreshold_coalition_learns_nothing_usable: test
+linear::tests::a_flipped_padded_share_isolates_no_order: test
+linear::tests::a_member_sums_only_the_decided_batch: test
+linear::tests::a_release_names_the_padded_shares_it_summed: test
+linear::tests::a_sum_release_is_signed_by_the_leaf_key: test
+linear::tests::a_word_out_of_range_is_refused_before_any_release: test
+linear::tests::a_wrap_is_the_share_plus_the_keyed_pad: test
+linear::tests::an_altered_padded_share_moves_the_sum_by_a_public_amount: test
+linear::tests::decoding_corrects_up_to_half_the_redundancy: test
+linear::tests::flips_beside_the_builders_own_orders_isolate_no_order: test
+linear::tests::flips_for_several_members_isolate_no_order: test
+linear::tests::members_receive_distinct_shares: test
+linear::tests::pad_is_keyed_to_y_and_every_ciphertext: test
+linear::tests::reduction_matches_division: test
+linear::tests::rejection_skips_words_at_or_above_p: test
+linear::tests::two_batches_of_one_tag_would_open_an_order: test
+linear::tests::view_depends_only_on_the_sum: test
+master::tests::commit_matches_single_derivation: test
+master::tests::puncturing_is_exact: test
+master::tests::ticket_cover_and_puncture: test
+mint::tests::a_cell_and_its_reservation_do_not_reveal_the_buyer: test
+mint::tests::a_class_fixes_the_length_of_a_cell: test
+mint::tests::a_listed_key_pays_once_and_for_what_it_signed: test
+mint::tests::a_mint_lists_each_key_once_and_in_order: test
+opening::tests::a_decapsulation_key_opens_its_position_and_no_other: test
+ots::tests::digit_sum_is_enforced: test
+ots::tests::signs_once_and_verifies: test
+policy::tests::guardians_and_validators: test
+policy::tests::invalid_formulas: test
+policy::tests::repeated_members_and_nesting: test
+rows::tests::a_record_that_is_not_derived_is_refuted: test
+sharing::tests::arbitrary_subsets: test
+sharing::tests::full_width_coordinates: test
+sharing::tests::invalid_parameters_and_repeated_points_fail: test
+sharing::tests::shares_are_pinned: test
+sharing::tests::subthreshold_shares_are_independent_of_the_key: test
+tickets::tests::a_sealed_leaf_commits_no_seed: test
+tickets::tests::cover_is_exact_minimal_and_canonical: test
+tickets::tests::seeds_that_miss_their_keys_are_fraud: test
+tickets::tests::ticket_names_are_canonical: test
+tickets::tests::two_ticket_leaves_for_one_tag_are_evidence: test
+
+48 tests, 0 benchmarks
+a_listed_key_reserves_a_ticket_and_its_cell_is_uniform: test
+
+1 test, 0 benchmarks
+a_puncture_frees_no_node_value: test
+resolving_a_lane_frees_no_node_value: test
+the_watch_sees_a_value_in_a_freed_block: test
+
+3 tests, 0 benchmarks
+branch_sealing_and_forward_secrecy: test
+linear_altered_padded_shares_are_corrected: test
+linear_batch_refuses_a_repeated_ciphertext: test
+linear_copies_among_honest_orders: test
+linear_copy_under_another_masked_vector: test
+linear_copy_with_one_spoiled_wrap: test
+linear_lane_fixes_one_batch: test
+linear_release: test
+linear_release_needs_one_shot_and_erasure: test
+recipient_answers_an_altered_wrap_as_the_public_check_does: test
+release_to_recipient: test
+resolution_lanes: test
+
+12 tests, 0 benchmarks
+chosen_subsets: test
+equivocation_bytes: test
+guardians_and_validators: test
+honest_member_cannot_be_framed: test
+invalid_rosters_and_epochs: test
+one_release_per_slot_survives_a_bad_member: test
+other_epochs_and_outcomes_never_count: test
+release_filtering: test
+roots_are_member_bound: test
+wire_tamper: test
+wraps_of_another_ciphertext_never_open: test
+
+11 tests, 0 benchmarks
+a_marked_key_in_a_row_is_refused: test
+a_row_gives_the_roster_that_the_members_paths_give: test
+rows_are_derived_from_checked_columns_only: test
+
+3 tests, 0 benchmarks
+admission_rule_quorum_freeze_funding: test
+cell_admission_binds_holder_ticket_and_ciphertext: test
+cover_never_derives_a_non_included_ticket: test
+default_space_prefix_and_scattered: test
+double_assignment_is_evidence: test
+excluded_ticket_end_to_end: test
+excluded_tickets_stay_sealed_after_full_corruption: test
+honest_member_is_never_framed: test
+marked_key_is_refused: test
+one_receipt_covers_a_block_of_reservations: test
+over_release_and_fork_release_are_evidence: test
+release_all_and_release_nothing: test
+release_is_admitted_only_if_it_regenerates_the_key: test
+reservations_cost_their_tickets: test
+sealed_lane_is_never_released: test
+ticket_vector: test
+ticketed_lane_end_to_end: test
+
+17 tests, 0 benchmarks
+crates/pqtr-sched/src/lib.rs - (line 33): test
+crates/pqtr-sched/src/lib.rs - (line 82): test
+
+2 tests, 0 benchmarks
+all doctests ran in 1.51s; merged doctests compilation took 1.51s

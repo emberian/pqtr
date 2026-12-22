@@ -1,27 +1,27 @@
-% The Ethereum flow with private key delivery, one ticket at index j of block B_n in slot s.
+% The Ethereum flow with private key delivery, one ticket at index j of block B_0 in slot s.
 \begin{tikzpicture}[x=1cm,y=1cm]
 \tikzset{act/.style={draw,align=left,inner sep=3pt,font=\scriptsize,fill=white},
   blk/.style={draw,line width=1pt,align=center,inner sep=3.5pt,font=\scriptsize,fill=black!14}}
-\foreach \y/\t in {0/{Chain},-1.55/{Voting committee},-3.1/{Sender},-4.8/{Members, $N$}} {
+\foreach \y/\t in {0/{Chain},-1.55/{Voting committee},-3.1/{Sender},-4.8/{Members, $n$}} {
   \node[anchor=west,font=\footnotesize] at (0,\y) {\t};
   \draw[black!35] (2.5,\y) -- (17.35,\y);}
 \draw[densely dotted,line width=0.8pt] (9.42,0.65) -- (9.42,-5.4);
 \node[lbl,anchor=south] at (9.42,0.65) {deadline};
-\node[blk] (b0) at (3.35,0) {$B_n$, slot $s$\\ticket at $j$};
-\node[blk] (b1) at (11.75,0) {$B_{n+1}$\\bitfield};
-\node[blk] (b2) at (15.95,0) {$B_{n+2}$\\$K$ of each seen ticket;\\transactions, in ticket order};
-\node[act] (f) at (3.85,-3.1) {fetches the $N$\\keys for $(s,j)$};
-\node[act] (e) at (6.2,-3.1) {draws $K$, seals};
-\node[act] (h) at (6.6,-4.8) {six checks;\\signs a holding};
+\node[blk] (b0) at (3.35,0) {$B_0$, slot $s$\\ticket at $j$};
+\node[blk] (b1) at (11.75,0) {$B_1$\\bitfield};
+\node[blk] (b2) at (15.95,0) {$B_2$\\$K$ of each seen ticket;\\transactions, in ticket order};
+\node[act] (f) at (3.85,-3.1) {fetches the $n$\\keys for $(s,j)$};
+\node[act] (e) at (6.2,-3.1) {draws $K$, encrypts};
+\node[act] (h) at (6.6,-4.8) {six checks; signs a\\possession statement};
 \node[act] (v) at (10.15,-1.55) {votes: seen\\in time or not};
-\node[act] (r) at (13.65,-4.8) {$B_{n+1}$ confirmed: signs $k_i$\\of the seen tickets,\\erases the slot's keys};
-\node[act] (o) at (15.95,-2.35) {anyone with $t$ keys:\\opens $K$, checks};
+\node[act] (r) at (13.65,-4.8) {$B_1$ confirmed: signs $k_i$\\of the seen tickets,\\erases the slot's keys};
+\node[act] (o) at (15.95,-2.35) {anyone with $t$ keys:\\recovers $K$, checks};
 \draw[->] (b0.south) -- (b0.south |- f.north);
 \draw[->] (f) -- (e);
 \draw[->] (e.north) |- node[lbl,fill=white,pos=0.72,above=1.5pt,align=center] {public ciphertext,\\$32$ bytes per member} (v.west);
 \draw[->,densely dashed] (e.south) -- node[lbl,fill=white,right=2pt,align=left] {to each member $i$:\\a delivery with $k_i$} (e.south |- h.north);
 \draw[->] (v.east) -| (b1.south);
-\draw[->] (h.east) -| node[lbl,fill=white,pos=0.2] {signed holdings} ([xshift=0.25cm]b1.south);
+\draw[->] (h.east) -| node[lbl,fill=white,pos=0.2] {possession statements} ([xshift=0.25cm]b1.south);
 \draw[->] (b1.east) -| (r.north);
 \draw[->] (r.east) -| node[lbl,fill=white,pos=0.75] {signed $k_i$} (o.south);
 \draw[->] (o) -- (b2);

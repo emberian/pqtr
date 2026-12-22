@@ -6,8 +6,8 @@
 | 512 | 342 | 16545 | 2169 | 757 | 1124 | 288 | 352 | 3353 | 3382 | 5405 | 320 | 32 |
 | 2048 | 1366 | 65697 | 2233 | 757 | 1124 | 352 | 416 | 3353 | 3382 | 5405 | 384 | 32 |
 
-N = 16: seal 1.4 ms (N encapsulations); a member takes one delivery in 4.54 ms; counting 16 signed holdings 4 ms; a member's answer, that count included, 7 ms; checking 11 signed responses 3 ms; open with 11 keys 0.2 ms; check against K 0.09 ms
-N = 128: seal 7.3 ms (N encapsulations); a member takes one delivery in 4.85 ms; counting 128 signed holdings 40 ms; a member's answer, that count included, 44 ms; checking 86 signed responses 19 ms; open with 86 keys 1.7 ms; check against K 0.91 ms
-N = 256: seal 24.5 ms (N encapsulations); a member takes one delivery in 6.34 ms; counting 256 signed holdings 66 ms; a member's answer, that count included, 86 ms; checking 171 signed responses 86 ms; open with 171 keys 3.7 ms; check against K 5.73 ms
-N = 512: seal 44.8 ms (N encapsulations); a member takes one delivery in 7.89 ms; counting 512 signed holdings 219 ms; a member's answer, that count included, 185 ms; checking 342 signed responses 112 ms; open with 342 keys 43.7 ms; check against K 18.03 ms
-N = 2048: seal 166.9 ms (N encapsulations); a member takes one delivery in 5.17 ms; counting 2048 signed holdings 536 ms; a member's answer, that count included, 605 ms; checking 1366 signed responses 354 ms; open with 1366 keys 162.2 ms; check against K 110.46 ms
+N = 16: seal 0.4 ms (N encapsulations); a member takes one delivery in 1.91 ms; counting 16 signed holdings 2 ms; a member's answer, that count included, 2 ms; checking 11 signed responses 1 ms; open with 11 keys 0.1 ms; check against K 0.04 ms
+N = 128: seal 2.7 ms (N encapsulations); a member takes one delivery in 1.91 ms; counting 128 signed holdings 12 ms; a member's answer, that count included, 13 ms; checking 86 signed responses 8 ms; open with 86 keys 0.4 ms; check against K 0.32 ms
+N = 256: seal 5.5 ms (N encapsulations); a member takes one delivery in 1.91 ms; counting 256 signed holdings 25 ms; a member's answer, that count included, 25 ms; checking 171 signed responses 16 ms; open with 171 keys 1.0 ms; check against K 0.79 ms
+N = 512: seal 11.8 ms (N encapsulations); a member takes one delivery in 1.91 ms; counting 512 signed holdings 49 ms; a member's answer, that count included, 50 ms; checking 342 signed responses 33 ms; open with 342 keys 2.7 ms; check against K 2.26 ms
+N = 2048: seal 62.9 ms (N encapsulations); a member takes one delivery in 1.91 ms; counting 2048 signed holdings 201 ms; a member's answer, that count included, 199 ms; checking 1366 signed responses 133 ms; open with 1366 keys 28.5 ms; check against K 24.84 ms

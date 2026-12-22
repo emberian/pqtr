@@ -1,8 +1,9 @@
 \section{Secondary material}\label{app:secondary}
 
 Each part says whether its content is proved, argued, measured or arithmetic. Sizes are lengths of encoded
-messages produced by the code and are exact. Times are single runs on machines under other load and should be
-read as upper bounds; they exclude networks, consensus and any cost of putting data on a chain.
+messages produced by the code and are exact. Times are of one thread on one x86 core (Zen~5) held at 4.0\,GHz, with
+no other work on that core: medians of ten or more samples in Tables~\ref{tab:a} and for summed release, single runs
+elsewhere. They exclude networks, consensus and any cost of putting data on a chain.
 
 \subsection{Summed release}\label{app:sum}
 
@@ -24,7 +25,8 @@ the honest orders in the batch (Statement~\ref{stm:sum}). For several tags this 
 after another (Statement~\ref{stm:sumtags}) and when their orders and batches interleave
 (Statement~\ref{stm:suminterleave}), in both cases for independent keys per tag. Against members that are
 corrupted between key generation and the batch, a bound holds that is a sum over the admissible corrupted sets
-(Statement~\ref{stm:sumlate}).
+(Statement~\ref{stm:sumlate}), and, with the pad as a random oracle, a bound without that sum
+(Statement~\ref{stm:sumlatero}).
 
 \para{Requirement on the KEM.} Here the members' committed keys decapsulate ciphertexts that others chose,
 and the members publish a function of the result. The mode needs IND-CCA security of the KEM for those keys,
@@ -77,18 +79,16 @@ are corrected and at three the batch does not decode. Nothing proves that an ord
 funded. A batch filled with the adversary's own orders reveals the one honest order through the sum. And $t$
 members that keep their keys can sum a second batch in private, which leaves no evidence.
 
-\para{Not covered by the statements.} For a member corrupted between key generation and the batch, a bound that
-does not grow with the number of admissible corrupted sets: in Statement~\ref{stm:sumlate} the pad is a
-pseudorandom function of the KEM secret and not a random oracle, so the encrypted shares commit to the shares
-and the argument of Section~\ref{sec:late} does not apply. That statement together with keys from the members'
+\para{Not covered by the statements.} A member corrupted after the batch is fixed and before it has released.
+Statements~\ref{stm:sumlate} and~\ref{stm:sumlatero} together with keys from the members'
 trees, the dealer seed and the signed release. Interleaved tags whose keys come from one tree per member. Honest
 orders chosen one after another. Decoding. That an honest member cannot be incriminated by a forged sum is the
 one-time unforgeability of its signature key, and is not a theorem of the development.
 
 \para{Cost} (measured). With 256 values per order and a batch of 100 orders, an order is 34.9\kB{} at
 $n = 16$ and 212\kB{} at $n = 100$. A member's release is a sum of 1,024 bytes and a signature of 608. A
-member's sum took 7.4 and 35\,ms and combining 5.7 and 37\,ms, before the pads were changed and the signature
-added; a signature check is 3,060 hash calls, and combining makes one per sum.
+member's sum took 15 and 53\,ms and combining 35 and 221\,ms; a signature check is 3,060 hash calls, and combining
+makes one per sum.
 
 \subsection{Release to a recipient, and one payload per outcome}\label{app:modes}
 
@@ -154,12 +154,12 @@ all 4,096 & 1 & 128 \\
 
 \para{Release sizes} (measured). Table~\ref{tab:cover}. For the same 1,024 tickets a random set costs 430 times
 the bytes of a prefix: 82\kB{} per member, 8.2\MB{} over 100 members. Releasing 1,024 random tickets took
-18\,ms per member and verifying the release 4\,ms. That no cover node reaches an unlisted ticket was also run
+8\,ms per member and verifying the release 2\,ms. That no cover node reaches an unlisted ticket was also run
 for all 65,535 non-empty subsets of a 16-ticket space.
 
-\para{Other costs} (measured). A member generates $M$ keys per ticketed tag, 144 to 212\,ms for 4,096. A
+\para{Other costs} (measured). A member generates $M$ keys per ticketed tag, 74\,ms for 4,096. A
 sender fetches the $n$ keys of its ticket with their paths, 1,655 bytes each. The ciphertext grows by 5 bytes.
-Encrypting 32 bytes to 100 members' ticket keys took 2 to 5\,ms and decrypting with 67 releases 4 to 8\,ms.
+Encrypting 32 bytes to 100 members' ticket keys took 1.6\,ms and decrypting with 67 releases 3.8\,ms.
 
 \para{Admission keys.} A submission signed with ML-DSA-65 would add 5,339 bytes. The one-time key is
 WOTS+C~\cite{hulsing2022sphincsc} with 24 hash chains of 24-byte values and $w = 256$, a salt that the signer
@@ -169,8 +169,8 @@ and the chain ends, and a verifier rebuilds it, so no public key is transmitted.
 our estimate (argued), inverting a chain costs about $2^{192}$ hash calls classically and finding a second salt
 and message with the same digits about $2^{182}$, each halved in the exponent by Grover search; the tight
 argument is that of~\cite{hulsing2022sphincsc} and was not redone for these parameters. The cost moves to
-validators: checking a submission is 3,060 hash calls, about 4\,ms, so a block of 1,024 submissions costs each
-validator about four seconds of one core (measured). With $w = 16$ a signature would be 1,184 bytes and checking
+validators: checking a submission is 3,060 hash calls, about 2\,ms, so a block of 1,024 submissions costs each
+validator about two seconds of one core (measured). With $w = 16$ a signature would be 1,184 bytes and checking
 about an eighth of that (arithmetic).
 
 \para{Grant certificates.} One grant certificate covers all requests of a block. Each acknowledger signs once,
@@ -187,7 +187,7 @@ digest. The registry derives the row commitment from the members' own commitment
 give an attacker a member's share in every ciphertext encrypted with it, so the check is public: deriving needs
 131\kB{} of key hashes per member and no key, and a row commitment that is not the derived one is refuted by one
 entry against the member's own path, 1,142 bytes. Deriving a row commitment from the columns of 100 members
-took 3 seconds.
+took 0.5 seconds.
 
 \para{An interface for sender anonymity.} The reservation, the ticket in the header and the admission key are
 public. Hiding the sender needs admission keys that cannot be linked to their buyer, a way for reservations and
@@ -203,7 +203,7 @@ commitments of $N$ honest buyers, at $N - 1$ times the bound for one layer (Stat
 cascade is not robust: any mixer can stop it, and a buyer whose item is dropped from a batch must discard the
 list. A robust mint is a shuffle of the list among the committee, which a companion paper
 treats~\cite{arlynx2026shuffle}; it is not connected to this library. A list of 4,096 keys was minted through
-the cascade in 0.9 seconds. Whatever the mint, the network address that a spend, a request or a submission
+the cascade in 0.3 seconds. Whatever the mint, the network address that a spend, a request or a submission
 arrives from, the party that serves a row, and the number of keys that an account bought stay linkable.
 
 \subsection{The mempool}\label{app:mempool}
@@ -251,10 +251,10 @@ Check is a validator's work per ticket given $K$.}\label{tab:private}
 $n$ & $t$ & Public & Delivery & Encrypt & Check \\
  & & bytes & bytes & ms & ms \\
 \midrule
-128 & 86 & 4,257 & 2,105 & 7 & 0.9 \\
-256 & 171 & 8,353 & 2,137 & 25 & 5.7 \\
-512 & 342 & 16,545 & 2,169 & 45 & 18 \\
-2,048 & 1,366 & 65,697 & 2,233 & 167 & 110 \\
+128 & 86 & 4,257 & 2,105 & 2.7 & 0.3 \\
+256 & 171 & 8,353 & 2,137 & 5.5 & 0.8 \\
+512 & 342 & 16,545 & 2,169 & 12 & 2.3 \\
+2,048 & 1,366 & 65,697 & 2,233 & 63 & 25 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -265,7 +265,7 @@ header and, separately, the rest. A member stores a key only after six checks: t
 position; the block is known and has that ticket, and the header's label, $t$ and $n$ are right; the ticket's
 holder signed the header; no key is held for this context yet; the instance still exists; and the decapsulated
 key hashes to the leaf that the path and the signed root identify. Seventeen failing cases in the test leave no
-state behind. Processing a delivery took about 5\,ms. A sender's deliveries are 269\kB{} in all at $n = 128$.
+state behind. Processing a delivery took about 2\,ms. A sender's deliveries are 269\kB{} in all at $n = 128$.
 
 \para{Attributing a failed decryption.} If decryption fails, the decryptor asks for paths. A key whose path
 does not lead to the header's root is skipped and its signature is evidence, so exactly $t$ good keys decrypt
@@ -276,9 +276,12 @@ blamed.
 \para{Bandwidth per slot} (arithmetic from measured message sizes). With 64 encrypted transactions at
 $n = 128$, of the 1.43\MB{} that every validator receives, encrypted transactions are 0.31\MB. The rest is the
 members' two signed messages per slot, possession statements and responses, and 0.85\MB{} of that is ML-DSA-65
-signatures. If a member put a Merkle root of its statements into a consensus vote that it signs anyway, the
-0.85\MB{} would become 8\kB{} and the total 0.60\MB{} per slot; that assumes every member votes in both slots
-and does not count the votes. With two aggregated certificates instead, the total would be 0.81\MB.
+signatures. In a protocol in which every member casts a consensus vote in every slot, a member could put a Merkle
+root of its statements into the vote that it signs anyway; the 0.85\MB{} would become 8\kB{} and the total
+0.60\MB{} per slot, not counting the votes. Ethereum's present consensus is not such a protocol: a validator is
+assigned to one committee and attests once per epoch of 32 slots~\cite{ethereum2026specs}, so a member's two
+statements of consecutive slots cannot both be carried by its own attestations. For Ethereum as specified the
+figure is the one with two aggregated certificates per slot, 0.81\MB.
 The deliveries, 17\MB{} per slot in total, each cross the network once to one member.
 
 \para{Open questions for private delivery.} The security statement itself: a labelled threshold scheme
@@ -297,21 +300,18 @@ $\lfloor 2n/3 \rfloor + 1$ (measured). The last row is two of three guardians an
 \toprule
 $n$ & $t$ & Bytes & Encrypt ms & Decrypt ms \\
 \midrule
-16 & 11 & 18,120 & 0.21 & 0.56 \\
+16 & 11 & 18,120 & 0.25 & 0.58 \\
 100 & 67 & 112,200 & 1.60 & 3.67 \\
-128 & 86 & 143,560 & 2.11 & 4.80 \\
-2,000 & 1,334 & 2,240,200 & 66.4 & 192.5$^{*}$ \\
-$3 + 100$ & & 115,601 & 1.69 & 3.77 \\
+128 & 86 & 143,560 & 2.07 & 4.74 \\
+2,000 & 1,334 & 2,240,200 & 52.9 & 128.4 \\
+$3 + 100$ & & 115,601 & 1.65 & 3.79 \\
 \bottomrule
 \end{tabular}
-
-\smallskip
-{\footnotesize $^{*}$ Measured before a change that cut decryption time by 12 to 21\% at smaller $n$.}
 \end{table}
 
 Table~\ref{tab:a} gives ciphertext sizes and times. Decryption costs about twice encryption because it
 regenerates the keys of the releasing members and re-encapsulates every encrypted share. Times exclude key
 retrieval, the checks of key paths and the creation of releases. A release is 594 bytes in a key schedule of
-10,000 tags and 690 in one of 100,000, and verifying one took 4 to 5 microseconds. Committing to 10,000 tags
-took 244\,ms, almost all of it key generation, and 100,000 about 4 seconds. Processing the decision of an
-instance took 0.3\,ms. After the decisions of 1,000 instances a member's state was 192 nodes, about 12.9\kB.
+10,000 tags and 690 in one of 100,000, and verifying one took 5 to 6 microseconds. Committing to 10,000 tags
+took 281\,ms, almost all of it key generation, and 100,000 took 2.8 seconds. Processing the decision of an
+instance took 0.4\,ms. After the decisions of 1,000 instances a member's state was 192 nodes, about 12.9\kB.

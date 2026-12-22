@@ -162,6 +162,20 @@ whatever the number of policies, is not part of this statement.
 \src{Secrecy\_Adaptive\_Hash\_Policy}{\isa{hp\_split}, \isa{policy\_secrecy}}
 \end{stm}
 
+\begin{stm}[several ciphertexts]\label{stm:multi}
+In the game of Statement~\ref{stm:adaptivehash}, for abstract key material and for seeds from the trees, let the
+adversary obtain $k$ challenge ciphertexts to one policy, one after another. For each it chooses a context, its own
+keys and two messages after it has seen the earlier ciphertexts, and all $k$ encrypt the first message or all the
+second. It queries the three oracles throughout. Until the last challenge an opening is answered only if it covers
+atoms of the initially opened set alone; afterwards the opening oracle refuses only what would satisfy the formula.
+With every stage terminating, the advantage is at most the sum of $k$ bounds of Statement~\ref{stm:adaptivehash},
+each for an explicit adversary that encrypts the other challenges itself through its oracles, with query counts in
+which the adversary's queries between two challenges, one point of the oracle on $(K, h)$ and one pad point per leaf
+are counted $k - 1$ times. An opening outside the initial set between two challenges is not covered.
+\src{Secrecy\_Adaptive\_Multi, Secrecy\_Adaptive\_Hash\_Multi}{\isa{multi\_secrecy}, \isa{multi\_hash\_secrecy},
+\isa{multi\_hash\_secrecy\_ggm}}
+\end{stm}
+
 \begin{stm}[two lemmas of the proof for corruption after the ciphertext]
 In the world of the IND-CPA game where the challenge key is independent of the encapsulation, the reduction for
 a leaf outputs 1 with probability at most $q_P \delta$: a uniform KEM secret occurs in a pad query with that
@@ -216,6 +230,16 @@ sums, each with $k - 1$ more points of each oracle. This is Result~\ref{res:tick
 \isa{hticket\_multi\_secrecy}}
 \end{stm}
 
+\begin{stm}[a policy per ticket ciphertext]\label{stm:ticketpolicy}
+In the game of the preceding statement, let the adversary choose with each of $k$ challenges a ticket, a context, two
+messages and one policy from a fixed list of $P$ policies over the committee's members, of any shapes. A point of the
+oracle that yields coefficients, coins and body key then consists of the policy's shape with $(K, h)$. With every
+stage terminating, the advantage is at most the sum, over the $k$ challenges, the $P$ policies and the $M$ tickets,
+of the bound for one ticket and one policy, with the reduction's own oracle points added to the query counts. A
+bound that does not grow with $P$ is not proved, and neither is a policy whose leaves span several tickets or tags.
+\src{Tickets\_Policy}{\isa{pmulti\_hybrid}, \isa{psplit}, \isa{ticket\_policy\_secrecy}}
+\end{stm}
+
 \begin{stm}[a ticket under corruption after the ciphertext]\label{stm:ticketlate}
 Fix one ticket of one tag before the keys, with the policy of that ticket and the seed leaves hashed by a
 random oracle. Statement~\ref{stm:adaptivehash} with seeds from the trees holds for it, in the game in which
@@ -223,10 +247,21 @@ the adversary corrupts members adaptively by asking for nodes of their trees. Th
 has not punctured the instance opens exactly that member's atom, and is returned as long as the members
 corrupted so far, with this one, do not satisfy the policy. What a member holds after it has punctured the
 instance, the node of every other ticket, and the release for any list that omits the ticket open no atom, and
-are returned at any time, also before the ciphertext. The sum of this statement over the tickets, for a ticket
-that the adversary chooses, is not proved.
+are returned at any time, also before the ciphertext.
 \src{Tickets\_Late}{\isa{ticket\_late\_secrecy}, \isa{cov\_master}, \isa{cov\_other\_ticket},
 \isa{cov\_release}, \isa{cov\_lane}, \isa{cov\_outcome}, \isa{kept\_state}}
+\end{stm}
+
+\begin{stm}[a chosen ticket under corruption after the ciphertext]\label{stm:ticketlatenamed}
+The key material holds every ticket of the tag, and the seed leaves are hashed by a random oracle. The first stage
+sees the encapsulation key and the seed leaf of every ticket of every honest member, queries the oracles, may ask
+for tree nodes that cover no key, and chooses the ticket with the context and the messages. The challenge is
+encrypted to that ticket's policy. The second stage asks for any node of any honest member's tree, and a node is
+refused only if the members whose key for the chosen ticket it covers, with those corrupted so far, satisfy the
+policy. With both stages terminating, the advantage is at most the sum, over the $M$ tickets, of the bound of
+Statement~\ref{stm:adaptivehash} with seeds from the trees for that ticket's policy, in which the terms for the seed
+hash are summed over the honest keys of all $M$ tickets and not of the one ticket.
+\src{Tickets\_Late\_Named}{\isa{ticket\_late\_named\_secrecy}, \isa{refusal\_members}}
 \end{stm}
 
 \subsection*{Summed release (Appendix~\ref{app:sum})}
@@ -301,6 +336,23 @@ $t = 2$, 99 at $n = 7$ and $t = 5$, and 7,099 at $n = 13$ and $t = 9$. In this s
 independent, the sharing is uniform, and the pad is a pseudorandom function of the KEM secret. It is not
 composed with Statement~\ref{stm:sum}.
 \src{Route\_M\_Late}{\isa{late\_split}, \isa{late\_secure}, \isa{late\_ind\_cca}}
+\end{stm}
+
+\begin{stm}[the same with the pad as a random oracle]\label{stm:sumlatero}
+The game of Statement~\ref{stm:sumlate} in three stages, with the pad of a member in an order the value of a random
+oracle on the member's KEM secret and the order digest, which every stage queries. The first stage sees the keys and
+chooses the honest orders, the second sees the encrypted orders and fixes the batch, and the third sees the sums.
+The first two corrupt members one at a time, fewer than $t$ in all, and receive each one's seed; a corrupted member
+does not release. Let the stages terminate and make at most $q_1$, $q_2$ and $q_3$ pad queries, and let a batch have
+at most $q_b$ orders. With $E$ and $L$ as in Statement~\ref{stm:sum}, for the members not corrupted at the start, the
+advantage is at most $2E$ times the probability that an honest encapsulation fails to decapsulate, plus $2L$ times
+the probability that two honest encapsulations to one key coincide, plus two collision advantages against the order
+digest, plus for each of the $E$ honest encapsulations and each challenge bit one single-key advantage in the game of
+Statement~\ref{stm:sum}, plus $2E\,(q_1 + q_2 + q_3 + q_b + N)\,\delta$ for $\delta$ a bound on the probability of
+any single KEM secret. No term grows with the number of admissible corrupted sets, and there is none for the pad.
+The keys are fresh and independent and the sharing is uniform. A corruption after the batch is fixed is not covered,
+and the statement is not composed with Statement~\ref{stm:sum}.
+\src{Route\_M\_Late\_RO, Route\_M\_Late\_RO\_Bad, Route\_M\_Late\_RO\_Key}{\isa{lro\_secure\_hterm}, \isa{lro\_secure}}
 \end{stm}
 
 \subsection*{Recipients and mixers (Appendices~\ref{app:modes} and~\ref{app:tickets})}

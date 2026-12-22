@@ -1,0 +1,14 @@
+commit 100 members, 2^12 tickets: 7552 ms
+fetch by member paths: 165500 B, check 1.05 ms
+ciphertext 67 of 100, 32 B: 112205 B
+column: 131155 B per member, 13115500 B for all; key table 4849664 B per member
+derive the row record from 100 columns: 487 ms
+row record: 476 B
+row, 67 of 100: fetch 118836 B (0 proof hashes in the row), check 0.66 ms, ciphertext 112205 B
+row, 50 of 83: fetch 99002 B (4 proof hashes in the row), check 0.53 ms, ciphertext 93165 B
+row, 34 of 67: fetch 80058 B (5 proof hashes in the row), check 0.43 ms, ciphertext 75245 B
+row fraud proof: 1142 B
+spend: 691 B
+class of 256 B payloads, 67 of 100: every ciphertext 112433 B
+class of 1500 B payloads, 67 of 100: every ciphertext 113677 B
+cascade of 3: hidden key 3440 B (pad mint: 32 B), hide 0.064 ms, mint 4096 keys 260 ms

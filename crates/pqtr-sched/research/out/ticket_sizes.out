@@ -1,0 +1,27 @@
+== shape over draws: min / mean / max (bytes = 37 per node + 32 per hash + 91 fixed at one tag per schedule) ==
+prefix of 1,024              draws    1  nodes    1 /     1.0 /    1  proof hashes    2 /     2.0 /    2  bytes    192 /      192 /    192
+prefix, 1 holes              draws 1000  nodes    1 /    11.0 /   11  proof hashes    2 /    12.0 /   12  bytes    192 /      881 /    882
+prefix, 8 holes              draws 1000  nodes   36 /    50.7 /   57  proof hashes   15 /    16.0 /   16  bytes   1903 /     2479 /   2712
+prefix, 32 holes             draws 1000  nodes  115 /   136.6 /  153  proof hashes   35 /    37.5 /   38  bytes   5466 /     6346 /   6968
+random 256 of 4,096          draws 1000  nodes  236 /   248.1 /  255  proof hashes  779 /   836.0 /  881  bytes  33862 /    36024 /  37681
+random 1024 of 4,096         draws 1000  nodes  866 /   892.3 /  927  proof hashes 1487 /  1543.0 / 1607  bytes  79877 /    82483 /  85590
+random 2048 of 4,096         draws 1000  nodes 1420 /  1470.7 / 1511  proof hashes 1418 /  1470.2 / 1521  bytes  98266 /   101555 / 104337
+
+== measured, n = 100, M = 4096 ==
+commit one ticketed tag: 74.4 ms per member (4096 key generations, two trees)
+included set              nodes  hashes  B / member   B at n=100  release ms  verify ms
+prefix of 1,024               1       2         192        19200        1.94       1.79   (1024 tickets)
+prefix, 1 hole               11      12         882        88200        1.99       1.79   (1024 tickets)
+prefix, 8 holes              53      16        2564       256400        2.21       1.78   (1024 tickets)
+prefix, 32 holes            136      38        6339       633900        2.70       1.75   (1024 tickets)
+random 1,024 of 4,096       883    1546       82234      8223400        8.23       1.86   (1024 tickets)
+random 256 of 4,096         248     810       35187      3518700        2.49       0.59   (256 tickets)
+random 2,048 of 4,096      1455    1472      101030     10103000       13.58       3.35   (2048 tickets)
+all 4,096                     1       0         128        12800        7.32       7.17   (4096 tickets)
+
+ticket key with paths: 1655 B; a sender's fetch at n = 100: 165500 B
+ciphertext of 32 B at n = 100: 112205 B (a plain tag's: 112200 B)
+check 100 fetched keys: 1.08 ms; seal: 1.63 ms; open with 67 ticket releases: 3.80 ms
+ticket opening (evidence): 535 B
+cell overhead: 686 B; one-time key and holder: 3.471 ms; sign (with its own check): 4.419 ms; check a cell: 1.950 ms
+master state: 67 B before the slot, 13400 B after resolve_tickets

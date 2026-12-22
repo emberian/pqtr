@@ -1,10 +1,10 @@
 # Notes for the rewrite of "Threshold Release Without a Ceremony"
 
-Working notes, not part of the paper. Written 22 December 2026. "Old draft" is `../main.tex` as it stood when the
+Working notes, not part of the paper. Written 22 December 2026. "Old draft" is `old/main-2026-12-22.tex`, the text as it stood when the
 rewrite was made (22 pages); it is untouched and holds the full text of everything listed in section 4. "Theories"
 are the Isabelle theories of session `Consensus_Release_A` in the consensus-release research directory of the
 workshop repository (`isabelle/`, 34 theories in its `ROOT`). "Lane reports" are `report-isa-consA*.md` of the
-CryptHOL lane there. `OUTLINE-NOTES.md` and `RELATED-WORK-NOTES.md` are the old draft's notes, beside it.
+CryptHOL lane there. `OUTLINE-NOTES.md` and `RELATED-WORK-NOTES.md` are the old draft's notes, in this directory. The rewrite is now the paper (`main.tex`, `appendix-a.tex`, `appendix-b.tex`); what changed after it was written is under Revision 7 of `OUTLINE-NOTES.md`.
 I ran no test, no benchmark and no Isabelle build. I built the paper with latexmk and read every page.
 
 ## 1. How each statement of the new paper was checked
@@ -105,7 +105,7 @@ reservation.
     lattice and shuffle companions, with titles taken from their `main.tex`). All 48 works that the old draft
     cites are still cited.
 
-## 3. Sentences that depend on work still in flight
+## 3. Sentences that depended on work in flight (settled: Revision 7 of `OUTLINE-NOTES.md`)
 
 The lane `consA-rest` has reports dated 22 December (`report-isa-consA-rest.{hash,tix,sum,rcpt,code,rk}.md`).
 Its theories are not in the workshop tree's `isabelle/` directory and not in `ROOT`. Two of the reports (hash,
@@ -164,7 +164,7 @@ Each is in the old draft at the place given.
   and its holding rule on a network inside Ethereum's deadlines; fix a release rule for a chain whose only
   decision is finality.
 
-## 5. Pending before deposit (added to the lists in `OUTLINE-NOTES.md`)
+## 5. Pending before deposit (superseded by the one list under Revision 7 of `OUTLINE-NOTES.md`)
 
 1. Integrate the `consA-rest` theories, build the session under its own name, and apply section 3.
 2. Decide the subtitle, and bring the four sibling bibliographies in line with it.

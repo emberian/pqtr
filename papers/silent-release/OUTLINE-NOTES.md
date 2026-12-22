@@ -2,7 +2,7 @@
 
 Draft v0.1.0 of "Threshold Release Without a Ceremony" (`main.tex`, `refs.bib`, `main.pdf`, 18 pages), written
 22 December 2026 and revised the same night after summed release was repaired in the code (see "Revision 2" at the
-end; where it and an older row disagree, it is current). This file lists every claim in the draft with where its evidence is, then everything pending. It
+end; where it and an older row disagree, it is current). "Revision 7" below is current. This file lists every claim in the draft with where its evidence is, then everything pending. It
 is a working note for going through the draft, not part of the paper.
 
 Roots used below:
@@ -21,6 +21,88 @@ Tags:
 
 Title alternatives considered: "Seeds, Not Shares"; "Silent post-quantum release from committed key schedules" (the
 working title); "A Key for Every Event". Ember decides.
+
+## Revision 7 (22 December 2026: the rewrite is the paper; finished for deposit)
+
+Current wherever it disagrees with a section below. `main.tex` with `appendix-a.tex` and `appendix-b.tex` is the paper
+written from a blank page (`PLAN.md`, `COMPARE.md`, `NOTES.md`, `TERMS.md` belong to it). The text that the sections
+below describe is `old/main-2026-12-22.tex`, with its PDF and figures under `old/`; it reads the bibliography and the
+figure preamble from the paper's directory. Section and theorem numbers below this section are the old draft's.
+
+**Statuses that changed, each read as a statement in the committed theories.**
+
+| Paper | Theorems | Was |
+|---|---|---|
+| Result 5, several ciphertexts; Statement "several ciphertexts" | `multi_secrecy` (`Secrecy_Adaptive_Multi`), `multi_hash_secrecy`, `multi_hash_secrecy_ggm` (`Secrecy_Adaptive_Hash_Multi`). Openings outside the initial set only after the last challenge | on paper |
+| Result 5, a ticket chosen by the adversary under corruption after the ciphertext | `ticket_late_named_secrecy`, `refusal_members` (`Tickets_Late_Named`) | not proved |
+| Result 6, a policy per ticket ciphertext from a finite list | `ticket_policy_secrecy`, `pmulti_hybrid`, `psplit` (`Tickets_Policy`) | not covered |
+| Appendix B.1, summed release under corruption up to the batch, no factor | `lro_secure_hterm` (`Route_M_Late_RO_Bad`), `lro_secure` (`Route_M_Late_RO_Key`) | not covered |
+| Result 5, any policy chosen after the keys | none. Argued in `docs/reports/pqtr-a-late-corruption.md`, section 5.3, as corrected there: one term per pair of an honest committed key and a leaf that may hold it | "on paper", with keys in place of leaves |
+
+The status table of the paper now has two statuses, machine-checked and argued, and says where the argument is.
+
+**Numbers and what prints each.** Times were measured again, once, on one isolated x86 core held at 4.0 GHz
+(`crates/pqtr-sched/research/out/environment.txt`).
+
+| Number | Program, saved output |
+|---|---|
+| 8,049 bytes; 11.8 MB of public keys; 1.4 ms for 100 encapsulations | `cargo run --release -p pqtr-sched --example worked_example`; `crates/pqtr-sched/research/out/worked_example.out` |
+| Table of the scheme (bytes, encrypt, decrypt); 594 and 690 bytes; 281 ms, 2.8 s; 0.4 ms; 192 nodes, 12.9 kB; 113,288 bytes; summed release 34.9 and 212 kB, 15 and 53 ms, 35 and 221 ms | `cargo bench -p pqtr-sched --bench schedule`; `crates/pqtr-sched/research/out/schedule-bench.out` |
+| Table of ticket releases; 74 ms; 1,655 bytes; 1.6 and 3.8 ms; 8 and 2 ms; 535 bytes; 686 bytes; 2 ms per submission | `cargo run --release -p pqtr-sched --example ticket_sizes`; `crates/pqtr-sched/research/out/ticket_sizes.out` |
+| 165.5 and 118.8 kB; 131 kB; 1,142 bytes; 0.5 s; 4.85 MB; 0.3 s for the cascade | `cargo run --release -p pqtr-sched --example ticket_bandwidth`; `crates/pqtr-sched/research/out/ticket_bandwidth.out` |
+| 168.9 kB; 5,339 bytes; 1.1 GB; n = 383 and 67; 257 kB; 430 times; 0.7 kB per omitted order; two seconds per block; 118.4 kB; 2^-139.5, 2^-60, 2^-211 | `crates/pqtr-sched/research/paper_numbers.py`; `crates/pqtr-sched/research/out/paper_numbers.out` |
+| 537, 765 and 768 of 768 coefficients; three rogue keys | `crates/pqtr-sched/research/shared_randomness.py`; `crates/pqtr-sched/research/out/shared_randomness.out` |
+| Table of private delivery; 5 ms and 0.3 ms to decrypt a ticket; 2 ms per delivery | `research/ef-mempool-a/examples/private.rs`, `research/ef-mempool-a/examples/sizes.rs`; `research/ef-mempool-a/out/private.txt`, `research/ef-mempool-a/out/sizes.txt` |
+| 1.43, 9.31, 0.31, 0.85, 17 MB; 84 s; 2.5 GB | `research/ef-mempool-a/scripts/costs.py`; `research/ef-mempool-a/out/costs.txt` |
+| 0.60 and 0.81 MB | `docs/authentication-layer-checks/costs.py`; `docs/authentication-layer-checks/costs.out` |
+| 430 kB (500 entries of 860 bytes); 74.4 kB | not ours: the cited paper (ePrint 2025/1384, read in the mirror) and the companion paper on the lattice scheme. The text says "by the sizes they report" and "as its paper reports" |
+
+Values that changed with the new measurement: every time in the table of the scheme at n = 16, 128, 2,000 and 3 + 100
+(the footnote on n = 2,000 is gone); committing 10,000 tags 244 to 281 ms and 100,000 tags about 4 to 2.8 s; a
+decision 0.3 to 0.4 ms; a ticketed tag 144-212 to 74 ms; ticket encryption and decryption 2-5 and 4-8 to 1.6 and
+3.8 ms; release and check of 1,024 random tickets 18 and 4 to 8 and 2 ms; a submission check 4 to 2 ms; a row
+commitment 3 to 0.5 s; the cascade 0.9 to 0.3 s; summed release 7.4, 35, 5.7, 37 to 15, 53, 35, 221 ms (these are now
+after the field-additive pad and the signature); private delivery, both time columns; decryption of a ticket 11 and
+0.9 to 5 and 0.3 ms; "2.3 ms without the check" is now "1.4 ms of the 3.7 are the encapsulations". One value was wrong
+by one: public encrypted shares are below 430 kB up to n = 383, not 384.
+
+**The attestation assumption, checked.** `specs/phase0/validator.md` of the Ethereum consensus specifications (fetched
+22 December 2026): "A validator is expected to create, sign, and broadcast an attestation during each epoch", at the
+slot of its one committee assignment (`get_committee_assignment`); the Gasper paper says the same ("asked to attest
+exactly once per epoch", proof of Proposition 4.12, read in the library's copy). So the projection of 0.60 MB per
+slot, which needs every member to sign a vote in two consecutive slots, does not hold for Ethereum as specified. The
+paper now states it for a protocol in which every member votes in every slot, and gives 0.81 MB, the figure with two
+aggregated certificates, for Ethereum.
+
+**Bibliography.** One file, reduced to the entries the paper cites. The ePrint entries were compared with the first
+page of the mirror's copy by title.
+
+### Pending before deposit (the one list; every item still open, once)
+
+Proofs
+1. **Any policy chosen after the keys** has an argument and no proof; several ciphertexts with corruption between
+   them, challenges to different policies under late corruption, and a ticket policy from an unbounded family are not
+   covered.
+2. **Summed release**: late corruption with the code's key tree, dealer seed and signed release; corruption after the
+   batch is fixed; decoding; the one-time unforgeability behind "an honest member cannot be incriminated".
+3. **Pads and private delivery** have no secrecy statement; no countermeasure against two blocks in one slot has a
+   proof; the agreement result's failure term has no bound for adversarially generated keys.
+4. **A cold reader** for the theories and for Appendix A against them. All readers so far are AI agents of the project.
+
+Code and measurement
+5. **Hashed slot keys** are arithmetic and not built. Private delivery was not run on a network, and the possession
+   rule was run at seven members.
+6. **Times** are one run each on one machine; the table of the scheme and summed release are Criterion medians.
+
+Sources
+7. **Reading owed**: Nielsen (CRYPTO 2002) and Daza et al. (2007) are not cited; the search behind "we know of no
+   earlier machine-checked proof" covered ePrint titles and not the formal-methods venues; "no concrete ciphertext size
+   in the lattice papers" rests on first pages and a text search; the five punctured-tree citations and the earlier
+   Ethereum proposal that the post refers to; the WOTS+C argument was not redone for these parameters (the paper says
+   so); leanSeal is not cited because its place of publication is not established.
+8. **Web sources are not pinned to a commit**: the Ethereum specifications (1/4096, the fast confirmation rule, the
+   attestation duty), Herold's post, the drand documentation, Seal.
+9. **DOI line** once the deposit exists.
 
 ## Revision 6 (22 December 2026): prior work and what is claimed as new
 
@@ -50,7 +132,7 @@ per ciphertext" reading of the older list (it is `PartDec(dk, id, ctxt)` in thei
 | Rabin–Thorpe TR-22-06 (paperbin); Campanelli et al. 2021/1423; Kim et al. 2024/1311 | abstracts | one sentence each |
 | Seal design page | fetched 22 Dec 2026, read as text | sender-chosen servers and threshold, Boneh–Franklin on BLS12-381, keys returned to authorized users, "post-quantum primitives are planned" |
 
-### Pending before deposit (added)
+### Pending before deposit (added) (superseded by the one list under Revision 7)
 
 1. **Nielsen, CRYPTO 2002** (non-committing encryption in the random-oracle model) is the usual reference for the
    masking argument after Theorem `thm:late`. No local copy; not opened; not cited. The paper cites Hazay et al.
@@ -98,7 +180,7 @@ mutation and no Isabelle build. `CR/` theories are the working tree's (not commi
 | Tests 24 (16 unit, 8 integration), 36 of 36 | pqtr-a-2, second correction. The 36 contain the 15 of the earlier correction. First run 35 of 36; the survivor and its twin were killed after a test case was added |
 | Library about 13,000 lines | `wc` at HEAD, `src` and `tests` |
 
-### Pending before deposit
+### Pending before deposit (superseded by the one list under Revision 7)
 
 1. **Ticket mutation list is stale.** 7 of the 48 mutations in `mutate_tickets.py` no longer match
    `reservation.rs` exactly once since `7949932`: `receipt-dated-after-freeze` (2 matches), and with no match
@@ -159,7 +241,7 @@ Not applied: astra's remarks on lines 990 (what travels with a ticket key) beyon
 `cca1_game`'s name, and on line 66 ("needs actual erasure and exclusion": the sentence already says "left out of a
 block" and §4.2 says the claim is about members that erased).
 
-### Pending before deposit
+### Pending before deposit (superseded by the one list under Revision 7)
 
 1. **Build under the sessions' own names.** `Consensus_Release_A` has 17 theories and 7,251 lines with
    `Round_Pad` (audit-4), plus `Secrecy_Adaptive.thy` (876 lines) and `Secrecy_Adaptive_Instance.thy`. Thirteen
@@ -397,7 +479,7 @@ block" and §4.2 says the claim is about members that erased).
 | consensus-specs | READ-LANE (ef-mempool-a, fetched 21 Dec) |
 | Ferveo, TrX, FairyRing, tlock, drand docs, CryptHOL, EasyCrypt ML-KEM | carried from paper 1's bibliography |
 
-## 3. Pending before Zenodo
+## 3. Pending before Zenodo (superseded by the one list under Revision 7)
 
 **Would change a claim.**
 1. **Rebuild `Consensus_Release_A` under its own name.** `Route_M`, `Route_M_CCA` and `Tickets` are in `ROOT`
@@ -473,7 +555,7 @@ Table 7; the 22 December list of 15 supersedes it for the current code but was r
 Input: the coordinator's message; `CR/lanes/L4-crypthol-games/report-isa-consA3.md` (answer table, §1.3–1.5, §2, §3
 and Build read; §4 on the round key not read, it belongs to the companion construction). I ran nothing.
 
-Statements read in the `.thy` files: `route_m_ind_cca`, `mcca_le_cca1`, `length_hp`, the head of `cca1_game`
+Statements read in the `.thy` files: `route_m_ind_cca`, `mcca_le_pcca` (the name since the single-key game was renamed), `length_hp`, the head of `cca1_game`
 (`Route_M_CCA.thy`); `branch_secrecy`, `ticket_static_secrecy`, `adj_leak`, `ticket_cpa_term`, the `ticket_static`
 locale header, which instantiates the KEM with public key (ek, label) (`Tickets.thy`). Read only as quoted in the
 report: `route_m_secure`, `resolved_forward_secure` (I had read an earlier copy of it), `labelled_cpa` (likewise),
@@ -790,7 +872,7 @@ Built under the sessions' own names on 22 December 07:27, from a copy whose theo
 | Several ciphertexts per recipient key | `Recipient_Multi`: `recipient_multi`, `recipient_multi_cca`, `single_is_multi` | machine-checked: n ciphertexts to one recipient key, the recipient's decryption of everything else throughout: n times the single-ciphertext bound, each term for an explicit adversary | recipient anonymity |
 | The whole cascade | `Cascade_Whole`: `cascade_unlinkable`, `cascade_unlinkable_layer` (locale `cascade`; `hl` is `Cascade::hide` written out); instance in `Cascade_Instances` | machine-checked: one honest mixer at any position, the adversary plays every other mixer, sees every hidden value and chooses the honest mixer's batch; for N honest buyers no reassignment of their commitments is detected except with advantage at most N − 1 times the one-layer bound (a reassignment is a product of at most N − 1 swaps; the game takes the swaps as given) | robustness; privacy for a buyer whose item an adversary drops from the batch (the game ends there; the buyer must discard the list) |
 | Seed hashes of keys that decapsulate (code) | no theory; pqtr `48e58b3`, `12435bf`, `75e6bd0`, `25f2e2d`, `36f18b5` | the leaf of a `Sealed` tag commits the keys and one fixed value, no function of a seed; the mempool prototype's pad and private-delivery lanes are sealed lanes; no key of the crate or its dependents decapsulates before its seed is released. The model of such a key publishes the encapsulation key alone, which is what the code now publishes | a secrecy theorem for a ciphertext opened by t pads or by privately delivered keys (the mempool's two bindings have none) |
-| Ticket mutation list | `research/mutate_tickets.py` at `75e6bd0` | 68 mutations (7 re-anchored, 12 for the receipt rules of `7949932`, 8 for sealed tags): 68 killed, 0 survived, on the sources of `48e58b3` (equal to HEAD `d4ea99b` for the crate). One survivor of the first run of the new entries (`excerpt-dated-after-freeze`) got a test and was killed on re-run. The pass ran in two parts: 8 on one box under `swarm-build`, 60 in a build slot on the other; log of the 60 in `CR/lanes/L4-crypthol-games/consA-rest-logs/`. `tests/anon.rs` 1 passed, `tests/rows.rs` 3 passed, in one invocation with the library (95 tests) | |
+| Ticket mutation list | `research/mutate_tickets.py` at `75e6bd0` | 68 mutations (7 re-anchored, 12 for the receipt rules of `7949932`, 8 for sealed tags): 68 killed, 0 survived, on the sources of `48e58b3` (equal to HEAD `d4ea99b` for the crate). One survivor of the first run of the new entries (`excerpt-dated-after-freeze`) got a test and was killed on re-run. The pass ran in two parts: 8 on one box under `swarm-build`, 60 in a build slot on the other; log of the 60 in `PQTR/crates/pqtr-sched/research/out/mutate_tickets-60of68.log`. `tests/anon.rs` 1 passed, `tests/rows.rs` 3 passed, in one invocation with the library (95 tests) | |
 
 ### The bound that is true for a policy chosen after the keys (rewrite's Result 5)
 

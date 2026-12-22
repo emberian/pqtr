@@ -19,12 +19,12 @@
 \draw[black!55,densely dashed] (a1) -- (t2) (a1) -- (t3) (a3) -- (t6) (a3) -- (t7) (b0) -- (a0) (b0) -- (a1) (b1) -- (a2) (b1) -- (a3) (c) -- (b0) (c) -- (b1);
 \node[lbl,anchor=west] at ({\tx{3.5}+0.25},2.42) {node of the tag};
 \node[lbl,anchor=west] at (0,0) {ticket};
-\foreach \y/\t in {-0.6/{1. request},-1.0/{2. certificate},-1.65/{3. submission},-2.05/{on the decided list},-2.7/{seed after release}} \node[lbl,anchor=base west] at (0,\y-0.08) {\t};
+\foreach \y/\t in {-0.6/{1. request},-1.0/{2. receipt},-1.65/{3. cell in a block},-2.05/{on the decided list},-2.7/{seed after release}} \node[lbl,anchor=base west] at (0,\y-0.08) {\t};
 \foreach \j in {0,...,5} {\node[lbl,anchor=base] at ({\tx{\j}},-0.6-0.08) {yes};\node[lbl,anchor=base] at ({\tx{\j}},-1.0-0.08) {yes};}
 \foreach \j in {6,7} {\node[lbl,anchor=base] at ({\tx{\j}},-0.6-0.08) {--};\node[lbl,anchor=base] at ({\tx{\j}},-1.0-0.08) {--};}
-\foreach \j in {0,1,2,4,5} {\node[lbl,anchor=base] at ({\tx{\j}},-1.65-0.08) {yes};\node[lbl,anchor=base] at ({\tx{\j}},-2.05-0.08) {yes};\node[lbl,font=\scriptsize\bfseries,anchor=base] at ({\tx{\j}},-2.7-0.08) {public};}
+\foreach \j in {0,1,2,4,5} {\node[lbl,anchor=base] at ({\tx{\j}},-1.65-0.08) {yes};\node[lbl,anchor=base] at ({\tx{\j}},-2.05-0.08) {yes};\node[lbl,font=\scriptsize\bfseries,anchor=base] at ({\tx{\j}},-2.7-0.08) {out};}
 \foreach \j in {3,6,7} {\node[lbl,anchor=base] at ({\tx{\j}},-1.65-0.08) {--};\node[lbl,anchor=base] at ({\tx{\j}},-2.05-0.08) {--};\node[lbl,anchor=base] at ({\tx{\j}},-2.7-0.08) {erased};}
 \draw[densely dotted] (0,-1.32) -- (8.25,-1.32);
-\node[lbl,anchor=east,fill=white] at (1.6,-1.32) {cutoff height};
+\node[lbl,anchor=east,fill=white] at (1.6,-1.32) {freeze height};
 \draw (0,-2.37) -- (8.25,-2.37);
 \end{tikzpicture}
