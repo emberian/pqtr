@@ -96,7 +96,7 @@ These are fits to computed values, not proofs. With them, and a finer grid in λ
 | 16,384 | 64 | 86 | −64.65 / −63.65 | 86 | 154 | −64.01 / −63.51 | same |
 | 16,384 | 128 | 150 | −128.64 / −127.64 | 150 | 282 | −128.01 / −127.51 | same |
 
-- **Grid sensitivity at λ = 40.** Where the bulk binds, the count depends on the λ₂ grid. At M = 16,384 the lane's grid gives 68; a grid of the same ratio, rounded differently, gives 69. At M = 4,096 one fewer layer fails by the bulk on the lane's grid (bound 2^+8.6) and by three-cell shapes on a finer grid (2^−39.65). The theorem is valid for any grid, so 61 and 68 stand. The write-up should state the grid.
+- **Grid sensitivity at λ = 40.** Where the bulk binds, the count depends on the λ₂ grid. At M = 16,384 the lane's grid gives 68; a grid of the same ratio, rounded differently, gives 69. At M = 4,096 one fewer layer fails by the bulk on the lane's grid (bound 2^+7.3) and by three-cell shapes on a finer grid (2^−39.65). The theorem is valid for any grid, so 61 and 68 stand. The write-up should state the grid.
 - **The formula's threshold.** At M = 4,096 the bound needs:
 
 | λ | 40, 41 | 42 | 43 | 44 | 45 | 46 | 47 |
@@ -121,7 +121,7 @@ At M = 8 this is (14/16)² = 0.7656. That is exactly the "largest ratio 0.77" in
 **Why it had to be close.** Distinct coin settings of a pass give distinct permutations, so Σ_λ f_λ² b_λ = M!·2^{−nL} exactly. Conjecture 1 asked every shape to do at least as well as c_λ^L, whose Plancherel average is at least this. Shapes with c_λ below 2^−n had no room.
 
 **A repair that survives.** *Conjecture 1′:* b_λ ≤ max(c_λ, 2^−n)^L.
-- It holds on all shapes at M = 8; at M = 16 on every two-row shape, the three-cell shapes and (2⁸). The largest ratio is 0.71 at M = 8 and 0.46 at M = 16.
+- It holds on all shapes at M = 8; at M = 16 on every two-row shape, the three-cell shapes and (2⁸). The largest ratio is 0.77 at M = 8 and 0.46 at M = 16.
 - It would give the same counts (60/72/120 at M = 4,096). The extra term is at most M!·2^{−nLp}, below 2^−50000 at four passes.
 - This is evidence from very small sizes, and the first conjecture also passed at M = 8. I would not cost a system on it. The 17-round, 12.5 MB variant in REPORT should be labelled unproved, with the conjecture as first stated refuted.
 
