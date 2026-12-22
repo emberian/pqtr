@@ -779,3 +779,30 @@ fn signed_envelopes_reject_mutations_at_every_stage() {
         }
     }
 }
+
+#[test]
+fn private_deal_openings_bind_each_recipient() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"private");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"deal test"]));
+    let mut s = run(&st, &mut coins(), &mut Honest::new());
+    assert_keys_ok(&mut s, &mut Honest::new());
+    assert_eq!(s.public.deal_commits.len(), 4);
+    assert!(s.public.deal_commits.iter().all(|v| v.len() == 3));
+    let rounds = st.converted().div_ceil(2);
+    assert_eq!(s.traffic.stage(Stage::Deal, 0), 12 * rounds as u64 + 3 * 512 + crate::auth::SIGNATURE_BITS);
+    for recipient in [0, 1, 2] {
+        let mut adv = adversary(
+            &[3],
+            Box::new(move |_, msg, _| {
+                if let Msg::DealOpening { to, salt } = msg {
+                    if to == recipient {
+                        salt[0] ^= 1;
+                    }
+                }
+            }),
+        );
+        assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Deal, only(3)));
+    }
+}

@@ -150,6 +150,11 @@ pub enum Msg<'a, F, K> {
         to: usize,
         share: &'a mut F,
     },
+    /// Salt sent privately to the recipient of this dealer's signed batch.
+    DealOpening {
+        to: usize,
+        salt: &'a mut Hash,
+    },
     ConvOpen(&'a mut Vec<F>),
     ShareCommit {
         stored: &'a mut Vec<Hash>,
@@ -257,6 +262,7 @@ pub struct Public<F, K> {
     pub product_commits: Vec<Hash>,
     pub product_opens: Vec<Option<ProductOpen<F>>>,
     pub zero_opens: Vec<Vec<MuProof<F>>>,
+    pub deal_commits: Vec<Vec<Hash>>,
     pub conv_opens: Vec<Vec<F>>,
     pub share_commits: Vec<(Vec<Hash>, Vec<Hash>)>,
     pub fingerprints: Vec<(Vec<K>, Vec<K>)>,
@@ -327,6 +333,8 @@ pub struct Session<F: PrimeField, K: ExtField<F>> {
     pub public: Public<F, K>,
     /// Explicit shares each validator received: `(dealer, round, share)`.
     pub dealt_to: Vec<Vec<(usize, usize, F)>>,
+    /// Private openings attached to explicit shares, by recipient.
+    dealt_salts: Vec<Vec<(usize, Hash)>>,
     /// Validators whose output share failed its check. They are slashed; nothing aborts.
     pub bad_output_shares: BTreeSet<usize>,
     /// The shared signs of each key, reconstructed from all members' state. For tests only: no
@@ -538,6 +546,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         product_commits: Vec::new(),
         product_opens: Vec::new(),
         zero_opens: Vec::new(),
+        deal_commits: Vec::new(),
         conv_opens: Vec::new(),
         share_commits: Vec::new(),
         fingerprints: Vec::new(),
@@ -564,6 +573,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         traffic,
         public,
         dealt_to,
+        dealt_salts: Vec::new(),
         bad_output_shares: BTreeSet::new(),
         debug_signs: Vec::new(),
         n,
@@ -773,17 +783,57 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             }
         }
     }
+    let mut dealt_salts = Vec::new();
     if signing.is_some() {
-        // One private envelope per nonempty (dealer,recipient) window.
-        for (recipient, inbox) in dealt_to.iter().enumerate() {
+        dealt_salts.resize_with(n, Vec::new);
+        // Broadcast one signed vector of salted commitments per dealer.
+        // The nonempty recipients and rounds are fixed by the schedule.
+        // Only the intended recipient sees its salt and the explicit values.
+        let mut batches = vec![Vec::new(); n];
+        for (to, inbox) in dealt_to.iter().enumerate() {
             for group in inbox.chunk_by(|a, b| a.0 == b.0) {
+                batches[group[0].0].push((to, group));
+            }
+        }
+        for (dealer, groups) in batches.iter().enumerate() {
+            if groups.is_empty() {
+                continue;
+            }
+            let mut key = [0; 32];
+            getrandom::fill(&mut key).expect("private dealing salts");
+            let mut rng = Rng::new(&[b"deal salts", &context, &key]);
+            let mut salts = vec![[0; 32]; groups.len()];
+            for salt in &mut salts {
+                rng.bytes(salt);
+            }
+            let commit = |to: usize, rows: &[(usize, usize, F)], salt: &Hash| {
                 let mut body = Vec::new();
-                for &(_, round, value) in group {
+                for &(_, round, value) in rows {
                     body.extend_from_slice(&(round as u64).to_le_bytes());
                     enc_f(&mut body, &[value]);
                 }
-                signed!(group[0].0, Deal, Deal, recipient, &body);
+                h256(&[
+                    b"private dealing",
+                    &context,
+                    &(dealer as u64).to_le_bytes(),
+                    &(to as u64).to_le_bytes(),
+                    salt,
+                    &body,
+                ])
+            };
+            let commitments: Vec<_> = groups.iter().zip(&salts).map(|(&(to, rows), salt)| commit(to, rows, salt)).collect();
+            signed!(dealer, Deal, Deal, 0, commitments.as_flattened());
+            traffic.add(Stage::Deal, dealer, n, 512 * groups.len() as u64);
+            for (i, &(to, rows)) in groups.iter().enumerate() {
+                if corrupt.contains(&dealer) {
+                    adv.act(dealer, Msg::DealOpening { to, salt: &mut salts[i] }, &public);
+                }
+                dealt_salts[to].push((dealer, salts[i]));
+                if commit(to, rows, &salts[i]) != commitments[i] {
+                    return session(direct(Stage::Deal, [dealer].into()), traffic, public, Vec::new());
+                }
             }
+            public.deal_commits.push(commitments);
         }
     }
     // Vandermonde extraction: output `g = round * outputs + o` is `sum_d points[d]^o R_{d,round}`.
@@ -878,6 +928,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         b.extend_from_slice(&setup.session);
         for c in &public.product_commits {
             b.extend_from_slice(c);
+        }
+        for hashes in &public.deal_commits {
+            b.extend_from_slice(hashes.as_flattened());
         }
         for d in &public.conv_opens {
             enc_f(&mut b, d);
@@ -1093,6 +1146,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         })
         .collect();
     let mut s = session(Outcome::Keys(out_keys), traffic, public, dealt_to);
+    s.dealt_salts = dealt_salts;
     s.bad_output_shares = bad_output_shares;
     s.debug_signs = debug_signs;
     s.stored = stored;
@@ -1193,6 +1247,9 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
                 b.extend_from_slice(h);
             }
         }
+        for hashes in &p.deal_commits {
+            b.extend_from_slice(hashes.as_flattened());
+        }
         for d in &p.conv_opens {
             enc_f(&mut b, d);
         }
@@ -1218,6 +1275,12 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
             }
         }
         for &j in coalition {
+            if let Some(openings) = self.dealt_salts.get(j) {
+                for &(dealer, salt) in openings {
+                    b.extend_from_slice(&(dealer as u64).to_le_bytes());
+                    b.extend_from_slice(&salt);
+                }
+            }
             for &(d, round, share) in self.dealt_to.get(j).map_or(&[][..], |v| v) {
                 b.extend_from_slice(&(d as u32).to_le_bytes());
                 b.extend_from_slice(&(round as u32).to_le_bytes());

@@ -35,6 +35,7 @@ SITES = {
         "nonzero-mask": "+opened.iter().fold(F::ZERO, |v, m| v + m.c[l][k]) != F::ZERO",
         "capacity": "-usable.len() < keys * bits",
         "square-root": "-roots.iter().any(|r| r.is_none())",
+        "deal-opening": "-commit(to, rows, &salts[i]) != commitments[i]",
         "degree": "-l.iter().zip(ys).fold(K::ZERO, |s, (&l, &y)| s + y.scale(l)) != ys[j]",
         "mac-commit": "-hash_sigma(s) != public.sigma_commits[i]",
         "mac-sum": "-public.sigma_opens.iter().fold(K::ZERO, |s, x| s + x.unwrap()) != K::ZERO",
@@ -88,8 +89,8 @@ def prepare(dst):
     shutil.copy(ROOT / "Cargo.lock", dst)
     manifest = (ROOT / "Cargo.toml").read_text().replace("../../crates/", "../../../crates/")
     (dst / "Cargo.toml").write_text(manifest)
-    with (dst / "src/lib.rs").open("a") as out:
-        out.write(HOOK)
+    lib = dst / "src/lib.rs"
+    lib.write_text("#![allow(unused_parens)]\n" + lib.read_text() + HOOK)
     for file, sites in SITES.items():
         path = dst / "src" / file
         source = path.read_text()
