@@ -314,7 +314,7 @@ pub fn run_dealing(
     for &j in spec.dealers.iter().take(dealers) {
         let t = Instant::now();
         let secrets = dealing::sample_secrets(spec, shamir, rng);
-        let dealt = dealing::deal(spec, shamir, &keys[j], &secrets, None, [0u8; 32], rng);
+        let dealt = dealing::deal(spec, shamir, &keys[j], &secrets, None, rng);
         stats.deal_cpu += t.elapsed();
         stats.dealers += 1;
         stats.envelope_bytes = dealt.envelopes[0].wire_bytes();
@@ -432,32 +432,62 @@ fn rows_seed(tag: &'static [u8], parties: &[usize], rows: &[Vec<u64>]) -> Hash {
     h.finish()
 }
 
-/// The certified syndromes: the one polynomial of degree `<= f` on which at least `2f + 1` of
-/// the broadcast shares lie, evaluated at 0. Also the positions of the shares off it.
-pub fn certify_w(
+/// The value at 0 of the one polynomial of degree `<= f` on which at least `2f + 1` of the
+/// rows lie, and the parties whose row does not count: those without `len` reduced elements,
+/// which never reach the decoder, then those off the polynomial.
+fn decode_rows(
     ctx: &Ctx,
+    tag: &'static [u8],
+    len: usize,
     parties: &[usize],
-    shares: &[Vec<Poly>],
-) -> Option<(Vec<Poly>, Vec<usize>)> {
-    let rows: Vec<Vec<u64>> = shares.iter().map(|s| flatten(s)).collect();
-    let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
-    let seed = rows_seed(b"c1nm/w-cert", parties, &rows);
+    rows: Vec<Vec<u64>>,
+) -> Option<(Vec<u64>, Vec<usize>)> {
+    if parties.len() != rows.len() {
+        return None;
+    }
+    let q = ctx.ring.m.q;
+    let (mut kept, mut kept_rows, mut off) = (Vec::new(), Vec::new(), Vec::new());
+    for (&i, row) in parties.iter().zip(rows) {
+        if row.len() == len && row.iter().all(|&c| c < q) {
+            kept.push(i);
+            kept_rows.push(row);
+        } else {
+            off.push(i);
+        }
+    }
+    let refs: Vec<&[u64]> = kept_rows.iter().map(|r| r.as_slice()).collect();
+    let seed = rows_seed(tag, &kept, &kept_rows);
     let dec = ctx
         .shamir
         .decode_interleaved(
             ctx.setup.degree(),
             ctx.setup.agree_min(),
-            parties,
+            &kept,
             &refs,
             &seed,
         )
         .ok()?;
-    let w = dec
-        .value_at_zero
-        .chunks(ctx.d())
-        .map(|c| Poly(c.to_vec()))
+    off.extend(dec.off.iter().map(|&r| kept[r]));
+    Some((dec.value_at_zero, off))
+}
+
+/// The certified syndromes: the one polynomial of degree `<= f` on which at least `2f + 1` of
+/// the broadcast shares lie, evaluated at 0. Also the parties whose share is malformed or off it.
+pub fn certify_w(
+    ctx: &Ctx,
+    parties: &[usize],
+    shares: &[Vec<Poly>],
+) -> Option<(Vec<Poly>, Vec<usize>)> {
+    // The length of each polynomial, not only of the whole: flattening would hide it.
+    let shaped = |s: &[Poly]| s.iter().all(|p| p.0.len() == ctx.d());
+    let rows = shares
+        .iter()
+        .map(|s| if shaped(s) { flatten(s) } else { Vec::new() })
         .collect();
-    Some((w, dec.off.iter().map(|&r| parties[r]).collect()))
+    let len = (1 + ctx.nm.d_bar) * ctx.d();
+    let (w, off) = decode_rows(ctx, b"c1nm/w-cert", len, parties, rows)?;
+    let w = w.chunks(ctx.d()).map(|c| Poly(c.to_vec())).collect();
+    Some((w, off))
 }
 
 pub fn w_digest(ctx: &Ctx, pool: u64, w: &[Poly]) -> Hash {
@@ -625,7 +655,7 @@ pub fn release_share_z0(
 }
 
 /// Decode `z1` from the release shares (at least `2f + 1` on one polynomial of degree `<= f`)
-/// and complete the key. Returns the key and the senders off the
+/// and complete the key. Returns the key and the senders whose share is malformed or off the
 /// polynomial.
 pub fn combine(
     ctx: &Ctx,
@@ -634,30 +664,18 @@ pub fn combine(
     parties: &[usize],
     z1_shares: &[Poly],
 ) -> Option<(IdentityKey, Vec<usize>)> {
-    let rows: Vec<Vec<u64>> = z1_shares.iter().map(|p| p.0.clone()).collect();
-    let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
-    let seed = rows_seed(b"c1nm/rel", parties, &rows);
-    let dec = ctx
-        .shamir
-        .decode_interleaved(
-            ctx.setup.degree(),
-            ctx.setup.agree_min(),
-            parties,
-            &refs,
-            &seed,
-        )
-        .ok()?;
-    let z1 = Poly(dec.value_at_zero);
+    let rows = z1_shares.iter().map(|p| p.0.clone()).collect();
+    let (z1, off) = decode_rows(ctx, b"c1nm/rel", ctx.d(), parties, rows)?;
     let key = IdentityKey::complete(
         &ctx.ring,
         mpk,
         &rc.h_id,
-        z1,
+        Poly(z1),
         rc.c0.clone(),
         rc.dv.x_id.clone(),
     );
     ibe::key_valid(&ctx.ring, mpk, ctx.b_z(), &rc.id, &key).ok()?;
-    Some((key, dec.off.iter().map(|&r| parties[r]).collect()))
+    Some((key, off))
 }
 
 /// Interpolate a degree-`f` sharing at 0 from its first `f + 1` shares.

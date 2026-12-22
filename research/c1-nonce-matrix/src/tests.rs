@@ -77,6 +77,51 @@ fn c1nm_one_message_release_decrypts_despite_f_wrong_shares() {
     assert!(combine(ctx, &wd.mk.mpk, &rc, &parties, &z1).is_none());
 }
 
+/// A share with a coefficient outside `Z_q`, or of another length, counts as a wrong share of
+/// its sender and never reaches the decoder's arithmetic. A share equal to the right one modulo
+/// `q` but not reduced is refused too: it would be a second encoding.
+#[test]
+fn c1nm_malformed_shares_are_their_senders_fault() {
+    let wd = world(NmParams::G5, b"malformed");
+    let ctx = &wd.ctx;
+    let parties: Vec<usize> = (0..ctx.setup.n).collect();
+    let (rc, z1) = release(&wd, b"height 3");
+    let good = combine(ctx, &wd.mk.mpk, &rc, &parties, &z1)
+        .expect("combines")
+        .0;
+    let w: Vec<Vec<Poly>> = wd
+        .shares
+        .iter()
+        .map(|s| w_share(ctx, &wd.mk.mpk, s))
+        .collect();
+    let spoil: [fn(&mut Vec<u64>, u64); 4] = [
+        |p, _| p[0] = u64::MAX,
+        |p, q| p[0] += q,
+        |p, _| p.truncate(p.len() - 1),
+        |p, _| p.push(0),
+    ];
+    for (i, spoil) in spoil.into_iter().enumerate() {
+        let mut shares = z1.clone();
+        spoil(&mut shares[i].0, ctx.ring.m.q);
+        let (key, off) = combine(ctx, &wd.mk.mpk, &rc, &parties, &shares).expect("combines");
+        assert_eq!((off, key.z_full0), (vec![i], good.z_full0.clone()));
+        let mut shares = w.clone();
+        spoil(&mut shares[i][1].0, ctx.ring.m.q);
+        assert_eq!(
+            certify_w(ctx, &parties, &shares),
+            Some((wd.w.clone(), vec![i]))
+        );
+    }
+    // Two polynomials whose lengths are wrong and whose total is right.
+    let mut shares = w.clone();
+    let c = shares[2][0].0.pop().unwrap();
+    shares[2][1].0.insert(0, c);
+    assert_eq!(
+        certify_w(ctx, &parties, &shares),
+        Some((wd.w.clone(), vec![2]))
+    );
+}
+
 /// The relation every released key has with the syndromes certified before the identity
 /// existed: `(z0 - c1) + a z1 + (b - beta) c0 = w_0 + sum_j u_j w_j`.
 /// A simulator has to meet it with short `z0, z1`; see REPORT.md.
