@@ -326,3 +326,36 @@ Verdict on the revised closing sentence of §7.3 ("It applies to any scheme in w
 - **It is not exactly what Proposition 10 proves.** The proposition is stated and proved for C1′. Its proof uses more than the relation for honest keys: (i) the relation's right side must bind the simulator across the L rewound releases, which needs the challenge c₀ and the identity block of every identity to be public functions of the dealing and the identity, fixed before the release (in C1′: w^{01} is published at Prep, x_id is a hash); (ii) the L challenges must be pairwise different (in C1′ from the hashed x_id; this is the term L²((2β+1)/q)^d); (iii) bounded keys; (iv) no trapdoor for [1 | a | b − β]. "Mask plus secret times a public challenge" gives the relation and, read strictly ("public" = a public function of dealing and identity), (i); it does not give (ii). **Suggested sentence:** "The same argument applies to any scheme in which release is one message, the challenge and the identity-dependent block of every identity are public functions of the dealing and the identity, different identities have different challenges, and a key is a mask dealt before the identity is known plus the long-term secret times that challenge: every such scheme has a relation of the form above whose right side the simulator has fixed before it is asked for a key." The reason clause "because every such scheme has a relation of the form above" should carry the last eleven words.
 - `V2/theorem.md` §8 now says this under "What the proof uses of C1′", and its MSIS norm is corrected to 2B_z + β√d, the paper's figure (the file had 2B_z, which forgot the public low parts c₁).
 - The proposition and its proof in `main.tex` need no change.
+
+## 10. After the small dealing proof (22 December 2026, lane `c1-dealproof`)
+
+`main.tex` is not edited by this lane. Sources: `V2/small-dealing-proof.md` (§10 is the proof as built), its `REFEREE.md`, `V2/IMPLEMENTATION_NOTES.md` §9, `V2/spec.md` §0.4 and §4 step 2, `REP` §12; the crate at `acc1c61`. This is the "State D" of §9: it is now the code.
+
+### 10.1 What changed in the scheme the paper describes
+
+- **The dealing proof.** A dealer no longer publishes the 384 projection polynomials of each sharing. It commits to every party's shares of all its secrets, their blinding vectors and t₁ uniform masks in one Merkle tree, and publishes: t₁ *masked combinations* g_c = μ_c(X) + Σ_j γ_c^j·z_j(X) of all M committed coordinates, with γ derived from the root; then, per secret block, the *norm vector* v₀ = R·x + y with R derived from the root and the digest of g; then four *projected combinations* D_c·(R·x(X) + y(X)) without their constant terms, with D derived from the root, g and v₀. A receiver checks its leaf, the t₁ masked combinations of its own shares against g at its point, and the four projected combinations of R·x_i + y_i against D·v₀ plus the published polynomials at its point. Anyone checks lengths, ranges and ‖v₀‖ ≤ B′.
+- t₁ is the least t with C(n−1, f+2)·M^t·2^192 ≤ q^t: **6 at n = 100, 42 at n = 2000** (M = 13,056 for a Prep dealing, 8,576 for a DKG dealing).
+- Complaints, answers, qualification, blame, the matrices, the blinding widths, B′, the detection lemma and the slack (11.05 and 12.46) are unchanged.
+
+### 10.2 What the paper may state
+
+1. **Share consistency for every schedule, at both profiles** (Theorem A of `V2/small-dealing-proof.md`, as built in its §10.2; the referee found no gap). Except with probability Q²/2^255 + Q·(2^-191 + q⁻⁴) over the random oracles, Q the number of hash queries: for every header, all honest validators that ever accept the dealing (directly, through an answer, or late) hold shares of one polynomial of degree ≤ f, provided f + 1 of them accept; that polynomial is fixed by the root and g before any matrix is drawn; the published norm vector is its projection; and its secret has norm below B′/√41.80. No assumption on who accepts or when. With the 384-polynomial proof this was proved for an adversarially chosen set of acceptors only at n = 100.
+2. **Consequences**, stated in `V2/theorem.md` (State D): one w per pool and the norm bound of every qualified dealer with f + 1 honest holders hold under partial synchrony too, and the n = 2000 restriction of §9.1 item 3 goes for the code as it is. The echo remains in the release path.
+3. **Privacy of an honest dealing is what it was**: the header is a randomized function of (R, v₀) and the corrupt parties' openings; the masks make g uniform given those. Lemma L holds as stated; no estimate moves.
+4. **Sizes** [the crate's formulas and real messages, compared byte for byte with `small-dealing-proof/bounds.py` §7]: Prep header 202,574 → 12,863 B at n = 100 and 3,973,454 → 267,791 B at n = 2000; Prep envelope 100,383 → 100,168 B and 102,399 → 102,336 B; DKG header 102,990 → 8,928 B and 1,988,430 → 244,169 B.
+5. **Traffic per validator per pool** (committee 2f + 1): **19.36 MiB → 7.22 MiB at n = 100; 5.06 GiB → 470.5 MiB at n = 2000** (headers 340.4 MiB, of which the masked combinations 276.0 MiB; envelopes 130.1 MiB). DKG: 16.1 → 7.15 MiB and 3.83 GiB → 594.7 MiB. A committee member still sends about what it did (9.57 MiB, 195.5 MiB): the envelopes dominate what a dealer sends.
+6. **Times** [one isolated x86 core at 4.0 GHz, before and after in turn; `REP` §12.3]: checking one Prep dealing from the network 2.78 → 2.57 ms at n = 100 and 10.82 → 3.85 ms at n = 2000; a pool on one core 0.186 → 0.172 s and 14.4 → 5.12 s; on three cores 0.071 → 0.067 s and 5.15 → 1.79 s (the 5.15 s is the earlier measurement, not run again). Dealer: 128.6 → 121.3 ms and 1.84 s → 1.84 s.
+
+### 10.3 What the paper must not state
+
+- That the proof is ENP24's V3S with 384 rows: the matrices and the norm test are, the published polynomials and the soundness argument are not. ENP24's theorem is for a set of acceptors fixed before the sharing.
+- That the search for an accepting inconsistent set against four projected combinations alone "has no known algorithm": the referee gives one at about 2^112 for n = 2000. The paper should not present a proof without masked combinations as an option at n ≥ 1000 unless every honest validator is assumed to accept.
+- That the 470.5 MiB is a floor: two ideas are not designed (digests of g on the board with the polynomials in the envelopes; a matrix shared by a pool).
+- Figures for the nonce-matrix variant (`research/c1-nonce-matrix/REPORT.md`) as current: they were taken with the old proof.
+
+### 10.4 Numbers in the paper that moved
+
+- Table 4 and every header, envelope and per-pool traffic figure; §1 item 4's arithmetic (67 × (202,574 + 100,383) B and 1333 × (3.97 MB + 102.4 kB)) becomes 67 × (12,863 + 100,168) B = 7.22 MiB and 1333 × (267,791 + 102,336) B = 470.5 MiB.
+- The dealing timings above; this also re-measures the dealer and the check after the blinding width rose (§5 item 1, §7.3, §8), for the dealing rows only. Release-path rows were not measured by this lane.
+- Tests in the crate's library: 76 (72 run by the `c1v2_` filter with the slow ones, 3 ignored, 1 outside the filter). Mutations: 84 entries, 84 killed (`REP` §12.5).
+- The switching commit is `acc1c61`. `V2/theorem.md`'s State D is the crate from that commit on; its State E is the crate before it.

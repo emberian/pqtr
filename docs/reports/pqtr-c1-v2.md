@@ -459,3 +459,76 @@ Commits `e199a06` to `ccfca9b`; the list with tests is `docs/c1/v2/IMPLEMENTATIO
 - `cargo test --release -p pqtr-c1 --lib c1v2_ -- --skip n100 --skip c1v2_decryption_noise_worst_case_dealers` at the tree of `ccfca9b`: 66 passed, 3 ignored, 3 filtered out. The count includes the tests of another lane's new module (`dealproof`), which was in the tree.
 - Mutations: of the 21 entries added or re-pointed by this lane, the runs recorded in the lane's report give the verdict for each; `scripts/mutation-sites.py` reports 61 sites, none stale. One entry (`echo-more-than-once`) made its test run without end until the test's run was bounded.
 - The full mutation list, the two slow tests by name at the final commit, and timings on the bench host's isolated cores at n = 100 and n = 2000: see the lane's report for which of these finished. **The n = 2000 timings were not re-measured.**
+
+## 12. 2026-12-22, later still: the small dealing proof (lane `c1-dealproof`)
+
+Commits `19c0c89` (the proof as a module with its tests), **`acc1c61` (the switch: dealings use it; the 384-polynomial proof is deleted; pinned digests recorded again)**, `d168f68` (notes), `cdc1ad6` (one type annotation, for two mutations). The design, its proof, the referee's report and the proof as built: `docs/c1/v2/small-dealing-proof.md` (§10 is the code) and `small-dealing-proof/REFEREE.md`. The list of changes with tests and mutations: `docs/c1/v2/IMPLEMENTATION_NOTES.md` §9. Tags: [RAN] run here; [READ]; [INFERRED].
+
+### 12.1 Answers first
+
+1. **Built as designed, with masked combinations and every change the referee asked for.** A dealer publishes t₁ masked combinations of all its committed coordinates before the matrices exist, then per block a norm vector and four projected combinations without their constant terms. t₁ comes from an integer inequality (6 at n = 100, 42 at n = 2000). g is fixed by its digest in every later challenge.
+2. **The referee's option of one family of masked combinations per dealing is taken**, and its condition holds by construction: a dealing has one Merkle tree, every challenge is derived from one statement digest that holds its root, and every matrix also from the digest of g. So there is no second root to change after a matrix is seen (`small-dealing-proof.md` §10.2).
+3. **What it proves**, for every schedule and every n: all honest validators that ever accept under one header hold shares of one polynomial of degree ≤ f, fixed by the root and g before any matrix; the published norm vector is its projection; its secret has norm below `v3s::proven_norm`. Error Q²/2^255 + Q·(2^-191 + q⁻⁴) for Q hash queries. The proof it replaces had this for an adversarially chosen set of acceptors only at n = 100.
+4. **Sizes at n = 2000**: Prep header 3.97 MB → 268 kB; a validator receives 5.06 GiB → 470.5 MiB per pool. At n = 100: 202.6 kB → 12.9 kB and 19.36 → 7.22 MiB.
+5. **Times** (§12.3): a pool at n = 2000 is checked in 5.12 CPU-seconds on one core in place of 14.4, and in 1.79 s on three in place of 5.15; at n = 100 in 0.172 s in place of 0.186. The dealer's time is unchanged within 1 % at n = 2000 and 6 % lower at n = 100. The design's estimates were 5.2 CPU-seconds, 0.17 s and "about 1.9 s" for the dealer.
+6. **Not built here**: anything in the release path. `shamir::COMBINATIONS` is 3 with the fix lane's private decoding salt, which is its answer to the referee's item 3.
+
+### 12.2 Tests and mutations
+
+- [RAN on the x86 build host at `acc1c61`, under a load average of 40 to 60] `cargo test --release -p pqtr-c1 --lib -- c1v2_`: **72 passed, 3 ignored, 1 filtered out**, in 688 s. This run includes the two slow tests (`c1v2_decryption_noise_worst_case_dealers`, `c1v2_release_robust_to_f_kernel_preserving_shares_n100`). By name: `c1v2_dealproof_n2000_dealing_is_accepted` (ignored by default): passed.
+- [RAN there] `cargo test --release -p pqtr-bench --test equivalence`: **13 passed**. 26 of the 34 pinned digests (`challenge/`, `v3s/`, `dealing/`) were recorded again in `acc1c61`: every byte of a proof, an opening and a header digest changed. The same digests come out on aarch64. The table of expected verdicts in `dealings_checked_together_match_one_at_a_time` (accepted, missing, open, header-invalid for eleven kinds of dealer; together and alone; 1 to 16 threads) is unchanged and passes: that is the equivalence with the old proof's verdicts.
+- [RAN on an aarch64 laptop before the commit, the build hosts' slots being full] the fast suite, 69 passed with the two slow tests skipped, and the 13 equivalence tests.
+- New tests, all in `src/tests/dealproof.rs` except the last: completeness; 34 kinds of malformed dealing at three shapes; what each challenge is bound to; verdicts together and alone; t₁ against a second big-integer library; sizes against `bounds.py` byte for byte at n = 100, 1000, 2000 for both moduli; agreement sets for every g a dealer could publish (420 at n = 7, 2574 at n = 13); the toy search for an accepting inconsistent set (268 of 3000 dealings without masked combinations, a shape no session has; 0 of 3000 with them); blame in a session; the header digest; real messages at n = 100; and in `unique_w.rs` the dealer of the two-certificate schedule, refused in all 1469 valid tries, 6 of them with the zero column the old attack waited for.
+- Mutations: `mutate.py` has 84 entries, none stale (`scripts/mutation-sites.py`). 27 are for the new checks and derivations (each check; each challenge input; the mask in the leaf; the opening's place in the tree; every range and length; the powers of γ starting at 1; t₁ one less; the signature's coverage; the public check in `header_valid`; masked combinations present in a session). The run: 84 of 84 killed (§12.5).
+
+### 12.3 Measurements
+
+[RAN] One isolated x86 core (Zen 5, pinned at 4.0 GHz; the bench host's `bench-mode exec`), CPU time, `pqtr-prof`. "Before" and "built" were run in turn on the same core in one job, two rounds each; the two rounds agree to 2 % except where noted. The machine's other cores were at a load average of 43 to 103. "Before" is the tree as it stood just before the switch: `19c0c89` with the fix lane's changes that became `779c4ca` and `ccfca9b`, that is, the 384-polynomial proof. "Built" is `acc1c61`. P-R4096 at n = 100 (f = 33, committee 67); P-R4096-N2000 at n = 2000 (f = 666, committee 1333).
+
+| | n = 100 before | built | design's estimate | n = 2000 before | built | design's estimate |
+|---|---:|---:|---:|---:|---:|---:|
+| Prep header | 202,574 B | 12,863 B | 14,450 | 3,973,454 B | 267,791 B | 484,932; about 267,800 with the referee's item 8 |
+| Prep envelope | 100,383 B | 100,168 B | 100,475 | 102,399 B | 102,336 B | 103,051 |
+| received per validator per pool | 19.36 MiB | 7.22 MiB | 7.34 | 5.06 GiB | 470.5 MiB | 747.5; about 471 |
+| Prep: one dealing, dealer | 128.6 ms | 121.3 ms | lower by the accumulator's cost | 1.839 s | 1.843 s | about 1.9 s |
+| Prep: check one dealing as it comes from the network, inside a pool | 2.78 ms | 2.57 ms | 2.6 | 10.82 ms | 3.85 ms | 3.9 |
+| of which the header's digest and signature | 0.52 ms | 0.13 ms | 0.13 | 8.12 ms | 0.64 ms | 1.08 (for 485 kB) |
+| of which the rest | 2.26 ms | 2.44 ms | 2.44 | 2.70 ms | 3.20 ms | 2.83 |
+| Prep: check one dealing alone, header digest kept by the harness | 3.76 ms | 3.92 ms | | 4.14 ms | 4.73 ms | |
+| **Prep: one pool, one thread** | 0.186 s | **0.172 s** | 0.17 | 14.42 s | **5.12 s** | 5.2 |
+| **Prep: one pool, three threads, wall** | 0.071 s | **0.067 s** | | 5.15 s | **1.79 s** | |
+| DKG: one dealing, dealer | 84.1 ms | 78.0 ms | | | | |
+| DKG: check one dealing from the network, inside the session | 1.82 ms | 1.75 ms | | | | |
+| DKG header | 102,990 B | 8,928 B | 8,928 | 1,988,430 B | 244,169 B | 244,169 |
+
+- The n = 2000 pool on one thread: the built figure is the whole pool of 1333 dealings, measured twice (5.129 and 5.117 s, 3.85 ms per dealing; 96 dealings in the single-core job gave 3.845 ms). The "before" figure is 1333 times the 10.817 ms measured on 96 dealings in the same job; §9.2 measured the whole pool at 14.54 s.
+- Three threads [RAN `pqtr-prof c1-prep-pool --pin 1,2,3`, one thread on each of the three isolated cores]: n = 100 built 0.069 and 0.065 s, before 0.071 s in the same job (§9.2: 0.074 s); n = 2000 built 1.785 and 1.802 s. The n = 2000 "before" is §9.2's 5.15 s, not run again. CPU time per dealing rises 4 to 7 % from one thread to three, as before.
+- The check apart from the header costs more than before: 0.18 ms more at n = 100 and 0.50 ms at n = 2000. That is the masked combinations (t₁·13,056 multiply-adds) and one more pass of Keccak over g, less the evaluation of 768 polynomials that is gone. The design's estimate of this part was right at n = 100 and 0.37 ms low at n = 2000: it did not count the second hashing of g (224 kB at n = 2000; `IMPLEMENTATION_NOTES.md` §9, "not done"). The header's digest costs less than estimated because the header is smaller than the design's.
+- So a dealing checked alone, with its header digest already known, is slower than before (3.92 against 3.76 ms, 4.73 against 4.14 ms). What a validator does is the row "from the network".
+- The dealer: g costs 366 million multiply-adds at n = 2000 and the projected combinations 35 million, against the 0.25 s the old dealer spent projecting every coefficient vector; the sum is unchanged. One "before" round of the single-dealing check at n = 100 read 10.5 ms (another process on the core); the other round and the pool rows are used.
+- After the change, at n = 2000 the challenge matrices and the projections are about half of the 3.85 ms, the header's digest and signature a sixth.
+
+### 12.4 What of the design did not survive implementation
+
+1. **Per-block commitments and combinations** (design §1): one tree, one opening and one family of masked combinations per dealing, by the referee's item 8. The Prep header is 217 kB smaller at n = 2000 than the design's and the envelope is smaller than the old proof's.
+2. **"The block is started again"** (§1.1 step 5): the whole dealing is, since the blocks share the root and g. Each block's published (R, v₀) has the law Lemma L uses.
+3. **`masked_combinations` by logarithms in f64 with a test beside it** (§8): integers only.
+4. **The cost table** (§5): right for the pool to 2 % at both sizes; the per-part estimate missed the second hashing of g.
+5. **§2.7's alternative** (t₁ = 0 with an echo) is not offered by the code: no profile and no switch outside `cfg(test)` gives a session without masked combinations.
+6. **Test vectors**: `model.py` shares no byte format with the crate (as the design says); the crate's tests compare against term-by-term arithmetic in Rust, not against the model.
+7. **The mutation "the constant term of u read from the proof"** has no site: the proof holds no such element.
+
+### 12.5 The mutation run [RAN on the x86 build host, in a copy made from the commit by `git archive`, `MUTATE_CARGO_ARGS=--lib`]
+
+- At `acc1c61`, the 34 entries in `v3s.rs` and `dealing.rs` and the four others this change touches: **32 killed, 2 did not compile** (`v3s-one-combination-fewer` and its twin in a session: the mutated line called a method on an integer whose type was still open). `cdc1ad6` names the type; at `cdc1ad6` both are **killed**, by the tests they name.
+- At `acc1c61`, the other 50 entries (consensus, release, echo, keys, samplers): **50 of 50 killed**. They were run because every one of their tests now goes through the new dealing proof.
+- So all **84 of 84** entries are killed, 82 at `acc1c61` and 2 at `cdc1ad6`, which differs from `acc1c61` in one type annotation. The first run took 43 minutes for the 34 and 56 minutes for the 50.
+
+### 12.6 Not done
+
+- The release path: nothing there was changed or measured by this lane. Release timings (§4, §9.2's release rows) are as old as they were.
+- A cap on how many certificates a validator decodes per height (`Validator::on_wcert`; asked for by the proof lane): it is in `validator.rs`, which the rules lane holds. Left for that lane.
+- `c1v2_ntru_trapdoor_d4096_reduction_object` and `c1v2_profile_decode` (ignored by default) were not run: neither touches a dealing.
+- The ideas of `IMPLEMENTATION_NOTES.md` §9, "not done" (one hashing of g instead of two; a matrix shared by a pool; g in the envelopes).
+- A cold reading of `v3s.rs` against `small-dealing-proof.md` §10 by a reader who did not write either.
+
