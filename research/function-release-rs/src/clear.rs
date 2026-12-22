@@ -1,5 +1,6 @@
 use super::*;
-use mask::{Channel, Hello, Mask, Roster, Scale, read_answer};
+use mask::{Answer, Channel, Hello, Mask, Roster, Scale, WrongAnswer, read_answer};
+use pqtr_core::auth::Transcript;
 use pqtr_sched::{Cell, Reservation, Ticket};
 use world::World;
 
@@ -92,6 +93,25 @@ impl Placed {
             pad: vec![0; n],
             ideal: None,
         }
+    }
+}
+
+/// An owner's evidence that a validator answered it wrongly, with what a
+/// judge reads on the chain beside it. Private to the owner until it chooses
+/// to publish: see [WrongAnswer].
+pub(crate) struct Accusation {
+    pub order: usize,
+    pub roster: Roster,
+    pub contact: Hash,
+    pub evidence: WrongAnswer,
+}
+
+impl Accusation {
+    /// The validator that the chain's record and this evidence convict.
+    pub fn judge(&self, cfg: &Config, board: &Board) -> Option<usize> {
+        let len = cfg.shape().answer_len(cfg.field);
+        let round = board.at(ANSWERS);
+        self.roster.convicts(&board.roots, round, &self.contact, cfg.field, cfg.f, len, &self.evidence)
     }
 }
 
@@ -240,11 +260,23 @@ impl Engine {
         }
         let answers: Vec<Vec<Row>> = masks.iter().map(|(m, _)| m.answer(k, &s)).collect();
         let waiting = self.reserve(orders.len())?;
+        let got = match (&waiting, &mut self.net) {
+            (Some(w), Some(net)) => Self::answers(net, &self.fixture, &self.absent, k, w, &answers),
+            _ => vec![],
+        };
+        let mut got = got.into_iter();
         let mut posts = vec![];
         for (i, (o, rows)) in orders.iter().zip(&answers).enumerate() {
-            let values = match (&waiting, &mut self.net) {
-                (Some(w), Some(net)) => {
-                    let read = Self::converse(net, &self.fixture, &self.absent, k, &w[i], rows);
+            let values = match &waiting {
+                Some(w) => {
+                    let w = &w[i];
+                    let got = got.next().expect("one owner's answers per order");
+                    let len = rows.len();
+                    let read: Vec<Option<Row>> = got
+                        .iter()
+                        .enumerate()
+                        .map(|(j, a)| w.roster.read(k, &w.channel, j, a.as_ref()?, len))
+                        .collect();
                     if self.watch.is_some_and(|j| !self.absent.contains(&j)) {
                         let j = self.watch.unwrap();
                         self.columns.push((i, rows.iter().map(|r| r[j]).collect()))
@@ -252,7 +284,19 @@ impl Engine {
                     let columns: Vec<Vec<Option<u32>>> = (0..rows.len())
                         .map(|q| read.iter().map(|r| r.as_ref().map(|r| r[q])).collect())
                         .collect();
-                    columns.iter().map(|c| self.code.decode(c).map(|d| d.0)).collect()
+                    let decoded: Option<Vec<_>> = columns.iter().map(|c| self.code.decode(c)).collect();
+                    decoded.map(|decoded| {
+                        let bad: BTreeSet<usize> = decoded.iter().flat_map(|d| d.1.iter().copied()).collect();
+                        let right: Vec<usize> = (0..self.n).filter(|j| read[*j].is_some() && !bad.contains(j)).collect();
+                        for j in (0..self.n).filter(|j| got[*j].is_some() && !right.contains(j)) {
+                            let e = w.roster.accuse(k, self.cfg.f, &w.channel, &w.hellos, &got, j, &right, len);
+                            if let (Some(evidence), Some(net)) = (e, &self.net) {
+                                let roster = net.world.roster(w.ticket, &self.policy());
+                                self.accusations.push(Accusation { order: i, roster, contact: w.channel.contact, evidence })
+                            }
+                        }
+                        decoded.into_iter().map(|d| d.0).collect::<Row>()
+                    })
                 }
                 _ => rows.iter().map(|r| self.code.checked(r)).collect::<Option<Row>>(),
             };
@@ -315,39 +359,60 @@ impl Engine {
         Ok(Some(out))
     }
 
-    /// One owner's exchange with every validator: what it read from each.
-    fn converse(net: &mut Net, fx: &Fixture, absent: &[usize], k: Field, w: &Waiting, rows: &[Row]) -> Vec<Option<Row>> {
-        let n = w.hellos.len();
-        let len = rows.len();
-        // Nothing leaves a validator before the reservation is final and
-        // acknowledged, and then only for the contact on record.
-        let contact = net.world.contact(w.ticket.index).copied();
-        let mut read = vec![None; n];
-        for (j, hello) in w.hellos.iter().enumerate() {
-            let sends = hello.ciphertext.len() + 32 * hello.path.siblings.len();
-            if w.ticket.index == 0 {
-                net.traffic.owner_sends += sends;
-                net.traffic.owner_gets += mask::answer_bytes(k, len);
-            }
-            let Some(contact) = contact.filter(|_| !absent.contains(&j) && !fx.silent.contains(&j)) else {
+    /// The round of answers. Every validator answers every owner whose
+    /// reservation is final and acknowledged, under the contact on record,
+    /// in one transcript, and signs its statement; every owner takes the
+    /// answers that open under the statements on the board. Returns, per
+    /// owner, each validator's answer.
+    fn answers(net: &mut Net, fx: &Fixture, absent: &[usize], k: Field, waiting: &[Waiting], rows: &[Vec<Row>]) -> Vec<Vec<Option<Answer>>> {
+        let n = net.reg.pki.len();
+        let mut got: Vec<Vec<Option<Answer>>> = waiting.iter().map(|_| vec![None; n]).collect();
+        let round = net.board.at(ANSWERS);
+        for j in 0..n {
+            if absent.contains(&j) || fx.silent.contains(&j) {
                 continue;
-            };
-            let mut shares: Row = rows.iter().map(|r| r[j]).collect();
-            if fx.wrong.contains(&j) {
-                shares.iter_mut().for_each(|x| *x = k.add(*x, 1))
             }
-            let pair = net.world.ticket_key(j, w.ticket.index);
-            let answer = w.roster.answer(k, j, pair.private_key(), &contact, hello, &shares);
-            // Someone on the path replaces it: unreadable.
-            let answer = answer.map(|mut a| {
-                if fx.tamper.contains(&j) && fx.only.is_none_or(|i| i == w.ticket.index as usize) {
-                    a[0] ^= 1
+            let mut t = Transcript::new(j as u32, round, net.world.salt(j));
+            let mut sent = vec![];
+            for (i, w) in waiting.iter().enumerate() {
+                let Some(contact) = net.world.contact(w.ticket.index).copied() else {
+                    continue;
+                };
+                let mut shares: Row = rows[i].iter().map(|r| r[j]).collect();
+                if fx.wrong.contains(&j) {
+                    shares.iter_mut().for_each(|x| *x = k.add(*x, 1))
                 }
-                a
-            });
-            read[j] = answer.ok().and_then(|a| w.roster.read(k, &w.channel, j, &a, len));
+                if fx.wide.contains(&j) {
+                    shares[0] = k.p
+                }
+                let pair = net.world.ticket_key(j, w.ticket);
+                let Ok(body) = w.roster.answer(k, j, pair.private_key(), &contact, &w.hellos[j], &shares) else {
+                    continue;
+                };
+                let handle = t.register(w.roster.address(&contact), &body).expect("one answer per ticket");
+                sent.push((i, contact, body, handle))
+            }
+            let closed = t.close([0; 32]);
+            net.board.post(net.reg.pki.sign(closed.statement()));
+            net.traffic.signatures += 1;
+            for (i, contact, body, handle) in sent {
+                let mut answer = Answer { body, opening: closed.opening(handle).unwrap() };
+                let w = &waiting[i];
+                if w.ticket.index == 0 {
+                    let hello = &w.hellos[j];
+                    net.traffic.owner_sends += hello.ciphertext.len() + 32 * hello.path.siblings.len();
+                    net.traffic.owner_gets += answer.body.len() + answer.opening.wire_len();
+                }
+                // Someone on the path changes it: unreadable.
+                if fx.tamper.contains(&j) && fx.only.is_none_or(|i| i == w.ticket.index as usize) {
+                    answer.body[0] ^= 1
+                }
+                if w.roster.is_from(&net.board.roots, round, &contact, j, &answer) {
+                    got[i][j] = Some(answer)
+                }
+            }
         }
-        read
+        got
     }
 
     /// The owners' cells, the decision, and the order bytes it includes.

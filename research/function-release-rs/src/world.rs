@@ -15,17 +15,17 @@
 //! ticket, so a copied request with another contact costs its maker the
 //! fee and gains nothing.
 //!
-//! pqtr-sched has no kind for "ticketed, never released": tickets refuse
-//! `Kind::Aggregate`, whose semantics this is. The lane here is a ticketed
-//! `Clock` lane, closed at its deadline, whose release rule is replaced by
-//! the above.
+//! The lane is of pqtr-sched's kind for this, `Kind::Sealed`: ticketed,
+//! closed by the clock, and never released. A validator takes a ticket's key
+//! for its own use while the lane is open, and the crate's release rule, run
+//! on the decision, publishes nothing and erases the lane.
 use crate::net::Pki;
 use crate::mask::Roster;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Hash, keccak, sha3_256};
 use pqtr_sched::{
     Acknowledger, Admission, Cell, Decision, Epoch, Error, Funding, Grant, Kind, Master, Member,
-    OneTimeKey, Receipt, Reservation, Resolution, Resolver, Tag, Ticket, TicketRelease,
+    OneTimeKey, Receipt, Reservation, Resolution, Resolver, Tag, Ticket,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -125,9 +125,6 @@ pub struct World {
     acknowledged: BTreeSet<u32>,
     /// Bytes of the receipts on chain.
     pub receipt_bytes: usize,
-    /// Each validator's private derivation for the acknowledged tickets.
-    /// Never published; dropped by `erase`.
-    releases: Vec<TicketRelease>,
     /// ML-DSA acknowledgments issued, for counting.
     pub acknowledgments: usize,
 }
@@ -147,7 +144,7 @@ impl World {
             .found_ticketed(
                 reg.tag.lane(),
                 Resolution {
-                    kind: Kind::Clock,
+                    kind: Kind::Sealed,
                     outcomes: 1,
                     deadline: DEADLINE,
                     verifier: vec![],
@@ -169,7 +166,6 @@ impl World {
             contacts: BTreeMap::new(),
             acknowledged: BTreeSet::new(),
             receipt_bytes: 0,
-            releases: vec![],
             reg,
             resolver,
             admission,
@@ -207,8 +203,7 @@ impl World {
         Ok(())
     }
     /// Close the block of requests; the next block carries one quorum
-    /// receipt for all of them. Then every validator derives its keys for
-    /// those tickets, to answer their owners.
+    /// receipt for all of them. Then the validators may answer their owners.
     pub fn acknowledge(&mut self) -> Result<(), Error> {
         let grants = std::mem::take(&mut self.pending);
         if grants.is_empty() {
@@ -228,7 +223,6 @@ impl World {
         let h = self.block();
         self.resolver.acknowledge(h, &receipt)?;
         self.acknowledged.extend(tickets);
-        self.derive();
         Ok(())
     }
     /// The contact a validator answers for a ticket: the one on record, once
@@ -246,39 +240,26 @@ impl World {
         self.height = self.height.max(DEADLINE);
         self.resolver.tick(self.height)?;
         self.resolver.commit(self.height)?;
-        let d = self.resolver.decision(Kind::Clock, self.reg.tag.lane())?;
-        self.erase();
+        let d = self.resolver.decision(Kind::Sealed, self.reg.tag.lane())?;
+        for (m, e) in self.masters.iter_mut().zip(&self.reg.epochs) {
+            let released = m.resolve_tickets(e, &d)?;
+            assert!(released.is_none(), "a sealed lane has no release");
+        }
         Ok(d)
-    }
-    /// Each validator's private derivation of the acknowledged tickets' keys.
-    fn derive(&mut self) {
-        let tickets: Vec<u32> = self.acknowledged.iter().copied().collect();
-        self.releases = self
-            .masters
-            .iter()
-            .zip(&self.reg.epochs)
-            .map(|(m, e)| m.ticket_release(e, self.reg.tag, &tickets).unwrap())
-            .collect();
     }
     /// Whether validator j can no longer derive any key of the lane.
     #[cfg(test)]
     pub fn punctured(&self, j: usize) -> bool {
-        self.releases.is_empty()
-            && self.masters[j]
-                .ticket_release(&self.reg.epochs[j], self.reg.tag, &[0])
-                .is_err()
+        let t = Ticket::new(self.reg.tag, self.reg.bits, 0).unwrap();
+        self.masters[j].sealed_seed(&self.reg.epochs[j], t).err() == Some(Error::Punctured)
     }
-    /// Validator j's private key for an acknowledged ticket.
-    pub fn ticket_key(&self, j: usize, ticket: u32) -> kem::MlKem768KeyPair {
-        kem::generate_key_pair(*self.releases[j].seed(ticket).unwrap())
+    /// Validator j's private key for a ticket, while the lane is open.
+    pub fn ticket_key(&self, j: usize, ticket: Ticket) -> kem::MlKem768KeyPair {
+        kem::generate_key_pair(*self.masters[j].sealed_seed(&self.reg.epochs[j], ticket).unwrap())
     }
-    /// Every validator erases the lane: its ticket subtree and its private
-    /// derivations. A later corruption opens no owner's channel.
-    fn erase(&mut self) {
-        for m in &mut self.masters {
-            m.puncture_lane(self.reg.tag)
-        }
-        self.releases.clear();
+    /// Validator j's fresh secret for the salts of its answers' round.
+    pub fn salt(&self, j: usize) -> Hash {
+        sha3_256(&[b"pqtr/frel/sim/answer-salts", &self.reg.secrets[j]])
     }
     /// Order i's one-time admission key and the holder it commits to. The
     /// holder is a pure function of the key (6,120 hash chain steps), so the

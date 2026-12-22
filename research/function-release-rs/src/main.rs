@@ -2,8 +2,10 @@ use function_release::{Config, Field, Mode, Order};
 use pqtr_sched::{Kind, Slot, Tag};
 use std::time::Instant;
 
-/// ML-DSA-65 signature bytes.
-const SIG: usize = 3309;
+/// A signed statement standing alone (76 bytes and an ML-DSA-65 signature),
+/// and what the round costs when its root rides in a vote.
+const SIGNED: usize = 76 + 3309;
+const ROOT: usize = 32;
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -11,7 +13,7 @@ fn main() {
     let f: usize = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(33);
     let only: Option<usize> = args.get(3).and_then(|s| s.parse().ok());
     let tag = Tag::new(
-        Kind::Clock,
+        Kind::Sealed,
         Slot {
             chain_id: 1,
             epoch: 1,
@@ -91,9 +93,11 @@ fn main() {
         let on = sim.online;
         let kb = |x: usize| x as f64 / 1000.0;
         let values = (on.elements * width).div_ceil(8);
-        let roots = on.roots * (44 + SIG);
+        // The rounds of openings and the round of the answers.
+        let rounds = on.roots + 1;
         let offline_values = ((t.private + t.broadcasts) * width).div_ceil(8);
-        let offline_roots = t.rounds * (44 + SIG);
+        let values_all = kb(values + offline_values + t.path_bytes);
+        let all_rounds = rounds + t.rounds;
         println!(
             "{mode:?} b={bits} fan={fan} digit={digit} n={} B={} p*={} rounds={} cmp={} mul={}",
             3 * f + 1,
@@ -104,19 +108,27 @@ fn main() {
             out.products
         );
         println!(
-            "  online per validator: values {:.3} kB, roots+sigs {:.3} kB ({} roots), paths if every post carried one {:.3} kB",
+            "  online per validator: values {:.3} kB, {} rounds and the answers', signed {:.3} kB, in votes {:.3} kB; openings if every post carried one {:.3} kB",
             kb(values),
-            kb(roots),
             on.roots,
+            kb(rounds * SIGNED),
+            kb(rounds * ROOT),
             kb(on.path_bytes)
         );
         println!(
-            "  offline per validator: values {:.3} kB, roots+sigs {:.3} kB ({} rounds), deal paths {:.3} kB; {offline_traffic:?}",
+            "  offline per validator: values {:.3} kB (products' check {:.3}), {} rounds, signed {:.3} kB, in votes {:.3} kB, deal paths {:.3} kB; {offline_traffic:?}",
             kb(offline_values),
-            kb(offline_roots),
+            kb((t.check_broadcasts * width).div_ceil(8)),
             t.rounds,
+            kb(t.rounds * SIGNED),
+            kb(t.rounds * ROOT),
             kb(t.path_bytes),
             offline_traffic = t
+        );
+        println!(
+            "  total per validator: signed {:.1} kB, in votes {:.1} kB",
+            values_all + kb(all_rounds * SIGNED),
+            values_all + kb(all_rounds * ROOT)
         );
         println!(
             "  chain, bytes per order: order {}, cell {}, request {}, receipt {} ({} in all for one block of requests)",
@@ -138,7 +150,7 @@ fn main() {
             on.acknowledgments
         );
         println!(
-            "  signatures: {} round roots online (all validators), offline {} per validator; time offline {:?}, rest {:?}",
+            "  signatures: {} statements online (all validators), offline {} per validator; time offline {:?}, rest {:?}",
             on.signatures,
             t.rounds,
             sim.offline,

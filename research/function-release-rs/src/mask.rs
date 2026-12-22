@@ -15,14 +15,17 @@
 //! once to each validator's ML-KEM-768 key for the ticket, and the funded
 //! request on the chain carries the Merkle root of the ciphertexts, the
 //! *contact*. A validator answers only the contact on record for the
-//! ticket, with its shares of the random order under the shared secret and
-//! an authenticator. Only the validator can compute the secret, so an
-//! answer needs no signature. The owner decodes, correcting up to f wrong
-//! or missing answers.
+//! ticket, with its shares of the random order encrypted under the shared
+//! secret. The answers of a round are private messages of the validator's
+//! round transcript, so its signed statement covers them all, and an owner
+//! reads only what opens under it. The owner decodes, correcting up to f
+//! wrong or missing answers, and can show anybody who sent it a wrong one
+//! ([WrongAnswer]).
 use crate::field::*;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{
     Hash,
+    auth::{Address, Opening, Roots},
     merkle::{self, Path, Tree},
     sha3_256, shake256,
 };
@@ -247,7 +250,6 @@ pub fn read_answer(k: Field, s: &Shape, values: &[u32]) -> (Fields, u32) {
 
 // ---- The owner's channel ----
 
-pub const TAG: usize = 16;
 const SCHED: &[u8] = b"pqtr/v2/sched";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,22 +263,57 @@ pub enum Bad {
 /// One ticket's validators: their keys for the ticket, checked against
 /// their records, and the header of the order.
 pub struct Roster {
+    ticket: Ticket,
     keys: Vec<kem::MlKem768PublicKey>,
     header: Vec<u8>,
 }
 
 /// What the owner sends one validator: a ciphertext and its place under the
 /// contact.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Hello {
     pub ciphertext: Vec<u8>,
     pub path: Path,
 }
 
-/// The owner's side: one shared secret per validator.
+/// The owner's side: one shared secret per validator, and the coins it was
+/// made from, which let the owner open one validator's ciphertext to a
+/// judge.
 pub struct Channel {
     pub contact: Hash,
     secrets: Vec<Zeroizing<[u8; 32]>>,
+    coins: Vec<Zeroizing<[u8; 32]>>,
+}
+
+/// A validator's answer as it travels: the encrypted shares and their
+/// opening under its statement of the answers' round.
+#[derive(Clone, Debug)]
+pub struct Answer {
+    pub body: Vec<u8>,
+    pub opening: Opening,
+}
+
+/// One validator's answer, opened to a judge: the owner's coins and hello
+/// for that validator beside it. It shows that validator's shares of the
+/// mask to whoever reads it.
+#[derive(Clone, Debug)]
+pub struct Shown {
+    pub validator: usize,
+    coins: [u8; 32],
+    hello: Hello,
+    answer: Answer,
+}
+
+/// Evidence that a validator answered an owner wrongly. If its answer holds
+/// a value outside the field that is all of it. Otherwise 2f + 1 other
+/// validators' answers lie on one polynomial of degree f and the accused's
+/// does not. Those answers show the whole mask: with the published string,
+/// the owner's order and its pad. An owner that has not posted yet loses a
+/// ticket by showing it and nothing else.
+#[derive(Clone, Debug)]
+pub struct WrongAnswer {
+    pub accused: Shown,
+    pub others: Vec<Shown>,
 }
 
 fn pack(values: &[u32], width: usize) -> Vec<u8> {
@@ -307,7 +344,7 @@ fn width(k: Field) -> usize {
 
 /// Bytes of one validator's answer of `len` elements.
 pub fn answer_bytes(k: Field, len: usize) -> usize {
-    (len * width(k)).div_ceil(8) + TAG
+    (len * width(k)).div_ceil(8)
 }
 
 impl Roster {
@@ -333,7 +370,7 @@ impl Roster {
         header.push(1);
         header.extend(ticket.encode());
         header.extend(sha3_256(&[b"pqtr/frel/v2/order", &bind]));
-        Ok(Self { keys, header })
+        Ok(Self { ticket, keys, header })
     }
     /// The order's bytes: header and public fields.
     pub fn order(&self, payload: &[u8]) -> Vec<u8> {
@@ -350,11 +387,13 @@ impl Roster {
     /// `coins` supplies fresh encapsulation randomness; a simulation passes
     /// a seeded stream.
     pub fn hello(&self, coins: &mut dyn FnMut() -> [u8; 32]) -> (Channel, Vec<Hello>) {
+        let coins: Vec<_> = self.keys.iter().map(|_| Zeroizing::new(coins())).collect();
         let (cts, secrets): (Vec<_>, Vec<_>) = self
             .keys
             .iter()
-            .map(|key| {
-                let (ct, ss) = kem::encapsulate(key, coins());
+            .zip(&coins)
+            .map(|(key, r)| {
+                let (ct, ss) = kem::encapsulate(key, **r);
                 (ct.as_ref().to_vec(), Zeroizing::new(ss))
             })
             .unzip();
@@ -368,20 +407,36 @@ impl Roster {
                 path: tree.path(j as u32).unwrap(),
             })
             .collect();
-        (Channel { contact: tree.root(), secrets }, hellos)
+        (Channel { contact: tree.root(), secrets, coins }, hellos)
     }
-    /// Keystream and authenticator key of validator j's one answer.
-    fn stream(&self, ss: &[u8], contact: &Hash, j: usize, len: usize) -> Zeroizing<Vec<u8>> {
-        let mut out = Zeroizing::new(vec![0u8; 32 + len]);
+    /// Validator j's shares under the shared secret, or back.
+    fn crypt(&self, ss: &[u8], contact: &Hash, j: usize, body: &mut [u8]) {
+        let mut stream = Zeroizing::new(vec![0u8; body.len()]);
         shake256(
-            &[b"pqtr/frel/v2/answer", ss, &self.header, contact, &(j as u32).to_le_bytes()],
-            &mut out,
+            &[b"pqtr/frel/v4/answer", ss, &self.header, contact, &(j as u32).to_le_bytes()],
+            &mut stream,
         );
-        out
+        for (a, b) in body.iter_mut().zip(stream.iter()) {
+            *a ^= b
+        }
+    }
+    /// The place of a validator's one answer for this ticket and contact.
+    pub fn address(&self, contact: &Hash) -> Address {
+        Address {
+            session: sha3_256(&[b"pqtr/frel/v4/answers", &self.header, contact]),
+            kind: 0,
+            to: self.ticket.index,
+            index: 0,
+        }
+    }
+    fn on_record(&self, j: usize, contact: &Hash, hello: &Hello) -> bool {
+        let count = self.keys.len() as u32;
+        hello.path.index == j as u32 && hello.path.verify(contact, count, self.leaf(&hello.ciphertext))
     }
     /// Validator j's answer to a hello, given the contact the chain has on
     /// record for the ticket. The caller checks that the reservation is
-    /// final and acknowledged.
+    /// final and acknowledged, and registers the answer at
+    /// [Roster::address] in its transcript.
     pub fn answer(
         &self,
         k: Field,
@@ -391,36 +446,102 @@ impl Roster {
         hello: &Hello,
         shares: &[u32],
     ) -> Result<Vec<u8>, Bad> {
-        let leaf = self.leaf(&hello.ciphertext);
-        let count = self.keys.len() as u32;
-        if hello.path.index != j as u32 || !hello.path.verify(contact, count, leaf) {
+        if !self.on_record(j, contact, hello) {
             return Err(Bad::Contact);
         }
         let ct = kem::MlKem768Ciphertext::try_from(&hello.ciphertext[..]).map_err(|_| Bad::Encoding)?;
         let ss = Zeroizing::new(kem::decapsulate(sk, &ct));
         let mut body = pack(shares, width(k));
-        let stream = self.stream(ss.as_ref(), contact, j, body.len());
-        for (a, b) in body.iter_mut().zip(&stream[32..]) {
-            *a ^= b
-        }
-        let tag = sha3_256(&[b"pqtr/frel/v2/answer-tag", &stream[..32], &body]);
-        body.extend(&tag[..TAG]);
+        self.crypt(ss.as_ref(), contact, j, &mut body);
         Ok(body)
     }
-    /// The owner's reading of validator j's answer: None if it was not made
-    /// with the shared secret or holds a value outside the field.
-    pub fn read(&self, k: Field, ch: &Channel, j: usize, answer: &[u8], len: usize) -> Option<Row> {
-        if answer.len() != answer_bytes(k, len) {
+    /// Whether an answer is validator j's: it opens under j's statement of
+    /// the answers' `round`. Whatever does not is no answer.
+    pub fn is_from(&self, roots: &Roots, round: u64, contact: &Hash, j: usize, answer: &Answer) -> bool {
+        roots.readable(j as u32, round, &self.address(contact), &answer.body, &answer.opening)
+    }
+    fn open(&self, k: Field, ss: &[u8], contact: &Hash, j: usize, body: &[u8], len: usize) -> Option<Row> {
+        let mut plain = Zeroizing::new(body.to_vec());
+        if plain.len() != answer_bytes(k, len) {
             return None;
         }
-        let (body, tag) = answer.split_at(answer.len() - TAG);
-        let stream = self.stream(&ch.secrets[j][..], &ch.contact, j, body.len());
-        if sha3_256(&[b"pqtr/frel/v2/answer-tag", &stream[..32], body])[..TAG] != *tag {
-            return None;
-        }
-        let plain: Vec<u8> = body.iter().zip(&stream[32..]).map(|(a, b)| a ^ b).collect();
+        self.crypt(ss, contact, j, &mut plain);
         let values = unpack(&plain, width(k), len);
-        values.iter().all(|&v| v < k.p).then_some(values)
+        // Exact: spare bits are zero.
+        (values.iter().all(|&v| v < k.p) && pack(&values, width(k)) == *plain).then_some(values)
+    }
+    /// The owner's reading of validator j's answer: None if it is not `len`
+    /// field elements.
+    pub fn read(&self, k: Field, ch: &Channel, j: usize, answer: &Answer, len: usize) -> Option<Row> {
+        self.open(k, &ch.secrets[j][..], &ch.contact, j, &answer.body, len)
+    }
+    /// The owner's evidence against `accused`, from the answers it holds
+    /// and the validators whose answers it found right. None if there is no
+    /// answer of the accused, or too few right ones to show it wrong.
+    pub fn accuse(
+        &self,
+        k: Field,
+        f: usize,
+        ch: &Channel,
+        hellos: &[Hello],
+        answers: &[Option<Answer>],
+        accused: usize,
+        right: &[usize],
+        len: usize,
+    ) -> Option<WrongAnswer> {
+        let show = |j: usize| {
+            Some(Shown {
+                validator: j,
+                coins: *ch.coins[j],
+                hello: hellos[j].clone(),
+                answer: answers[j].clone()?,
+            })
+        };
+        let shown = show(accused)?;
+        if self.read(k, ch, accused, &shown.answer, len).is_none() {
+            return Some(WrongAnswer { accused: shown, others: vec![] });
+        }
+        let others = right.iter().filter_map(|&j| show(j)).take(2 * f + 1).collect::<Vec<_>>();
+        (others.len() == 2 * f + 1).then_some(WrongAnswer { accused: shown, others })
+    }
+    /// What a shown answer says: None if it is not that validator's answer
+    /// to this ticket's contact, Some(None) if it holds no field elements.
+    fn shown(&self, roots: &Roots, round: u64, contact: &Hash, k: Field, s: &Shown, len: usize) -> Option<Option<Row>> {
+        let j = s.validator;
+        let (ct, ss) = kem::encapsulate(self.keys.get(j)?, s.coins);
+        let right = ct.as_ref()[..] == s.hello.ciphertext[..]
+            && self.on_record(j, contact, &s.hello)
+            && self.is_from(roots, round, contact, j, &s.answer);
+        right.then(|| self.open(k, &ss, contact, j, &s.answer.body, len))
+    }
+    /// The validator this evidence convicts, judged from the chain's record
+    /// alone: the ticket's contact and the statements of the answers' round.
+    /// At most f of the 2f + 1 others are corrupt, so f + 1 honest ones fix
+    /// the polynomial, and an honest answer lies on it.
+    pub fn convicts(&self, roots: &Roots, round: u64, contact: &Hash, k: Field, f: usize, len: usize, e: &WrongAnswer) -> Option<usize> {
+        let j = e.accused.validator;
+        let Some(values) = self.shown(roots, round, contact, k, &e.accused, len)? else {
+            return Some(j);
+        };
+        let mut seen = std::collections::BTreeSet::from([j]);
+        if e.others.len() != 2 * f + 1 || !e.others.iter().all(|o| seen.insert(o.validator)) {
+            return None;
+        }
+        let rows: Vec<Row> = e
+            .others
+            .iter()
+            .map(|o| self.shown(roots, round, contact, k, o, len)?)
+            .collect::<Option<_>>()?;
+        let xs: Row = e.others.iter().map(|o| o.validator as u32 + 1).collect();
+        let code = Code::on(k, &xs, f);
+        let at = k.lagrange(&xs[..f + 1], j as u32 + 1);
+        let mut off = false;
+        for (q, &v) in values.iter().enumerate() {
+            let column: Row = rows.iter().map(|r| r[q]).collect();
+            code.checked(&column)?;
+            off |= k.dot(&at, &column[..f + 1]) != v
+        }
+        off.then_some(j)
     }
 }
 

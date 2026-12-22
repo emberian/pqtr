@@ -14,7 +14,7 @@ const LEVELS: usize = 16;
 fn config(p: u32, bits: usize, mode: Mode, fan: u32, digit: u32) -> Config {
     let slot = Slot { chain_id: 1, epoch: 1, round: 1, outcome: 0 };
     Config {
-        tag: Tag::new(Kind::Clock, slot),
+        tag: Tag::new(Kind::Sealed, slot),
         field: Field::new(p),
         f: 1,
         levels: LEVELS,

@@ -7,8 +7,8 @@
 //!   shares of the ticket's random order over ML-KEM, decodes it, and
 //!   publishes the difference to its own order in a signed cell (`mask`,
 //!   `world`);
-//! - every round of posts is one ML-DSA-65 signature per validator over a
-//!   Merkle root, read by pqtr-mpc's readable rule (`net`);
+//! - everything a validator sends in a round is under one signed statement
+//!   of `pqtr_core::auth` (`net`), the answers to the owners included;
 //! - the certificate's weights come from preprocessed random sharings opened
 //!   after everything they weigh is fixed.
 //!
@@ -30,7 +30,7 @@ pub use field::Field;
 use field::*;
 use mask::{Fields, Shape, split};
 use net::{Board, Item};
-use pqtr_core::{Hash, sha3_256};
+use pqtr_core::{Hash, auth::Evidence, sha3_256};
 use pqtr_sched::{Kind, Member, Tag};
 pub use prep::{Adversary, Deviation, Stock, Traffic};
 use prep::{Table, Triple};
@@ -145,10 +145,10 @@ pub struct Online {
     pub elements: usize,
     /// Signed round roots posted.
     pub roots: usize,
-    /// Path bytes if every post travelled with its own path.
+    /// Bytes of openings if every post travelled with its own.
     pub path_bytes: usize,
-    /// ML-DSA signatures made by all validators, and ML-DSA
-    /// acknowledgments for reservations.
+    /// ML-DSA signatures made by all validators (rounds of openings and the
+    /// answers' round), and ML-DSA acknowledgments for reservations.
     pub signatures: usize,
     pub acknowledgments: usize,
     /// Blocks spent waiting for posts, over all rounds.
@@ -166,7 +166,7 @@ pub struct Online {
 
 #[derive(Clone, Copy)]
 pub struct Config {
-    /// A ticketed lane's tag (`Kind::Clock`).
+    /// A sealed lane's tag (`Kind::Sealed`).
     pub tag: Tag,
     pub field: Field,
     pub f: usize,
@@ -189,10 +189,16 @@ pub fn coins(k: Field) -> usize {
     128usize.div_ceil(k.p.ilog2() as usize)
 }
 
+/// The board round of the answers to the owners, before the first opening.
+const ANSWERS: u32 = 0;
+/// Statement round of the batch's round 0. Preprocessing attempts use lower
+/// ones.
+const HEIGHT: u64 = 1 << 40;
+
 impl Config {
     fn valid(&self, orders: usize) -> bool {
         let p = self.field.p as usize;
-        !(self.tag.kind != Kind::Clock
+        !(self.tag.kind != Kind::Sealed
             || !(p + 1).is_power_of_two()
             || self.f > (p - 2) / 3
             || !self.levels.is_power_of_two()
@@ -304,6 +310,10 @@ struct Fixture {
     crooked: Option<(usize, Row)>,
     /// Honest validators in whose name the adversary injects posts.
     forge: Vec<usize>,
+    /// Corrupt validators whose answers hold a value outside the field.
+    wide: Vec<usize>,
+    /// Corrupt validators that sign a second statement for every round.
+    tworoots: Vec<usize>,
     /// Honest validators whose answers to owners are changed on the way.
     tamper: Vec<usize>,
     /// Restrict that to one order's owner.
@@ -365,6 +375,8 @@ struct Engine {
     fixture: Fixture,
     pads: Row,
     stats: Outcome,
+    /// What owners can prove about wrong answers.
+    accusations: Vec<clear::Accusation>,
     /// A validator whose opened columns are kept in `columns` for display.
     watch: Option<usize>,
     columns: Vec<(usize, Row)>,
@@ -387,8 +399,8 @@ impl Engine {
         let reg = Registry::get(cfg.tag, e.n, cfg.tickets);
         e.net = Some(Net {
             world: World::new(reg.clone()),
+            board: Board::new(&reg.pki, HEIGHT),
             reg,
-            board: Board::default(),
             session: [0; 32],
             posted: vec![],
             traffic: Online::default(),
@@ -431,6 +443,7 @@ impl Engine {
             fixture: Fixture::default(),
             pads: vec![],
             stats: Outcome::default(),
+            accusations: vec![],
             watch: None,
             columns: vec![],
         };
@@ -636,6 +649,7 @@ impl Engine {
         let pki = net.reg.pki.clone();
         let mut got: Vec<Vec<Option<u32>>> = vec![vec![None; n]; items.len()];
         let mut clash: BTreeSet<(usize, usize)> = BTreeSet::new();
+        // Two readable posts for one slot: the slot counts as missing.
         let mut record = |got: &mut Vec<Vec<Option<u32>>>, q: usize, j: usize, v: u32| {
             if clash.contains(&(q, j)) {
                 return;
@@ -663,22 +677,43 @@ impl Engine {
                 twin.body[0] = (twin.body[0] + 1) % p;
                 leaves.push(twin);
             }
-            let c = net::commit(&pki, &net.session, r, j, leaves);
+            let c = if fx.equivocate.contains(&j) {
+                net.board.commit_any(&pki, &net.session, r, j, leaves)
+            } else {
+                net.board.commit(&pki, &net.session, r, j, leaves, [0; 32])
+            };
             net.traffic.signatures += 1;
             if !counted && !corrupt.contains(&j) {
                 counted = true;
                 net.traffic.elements += c.items.len();
                 net.traffic.roots += 1;
-                net.traffic.path_bytes += c.items.len() * net::path_bytes(c.items.len());
+                net.traffic.path_bytes += c.items.len() * c.message(0).opening.wire_len();
             }
-            let mut root = c.root.clone();
+            let mut signed = c.signed.clone();
             if fx.badsig.contains(&j) {
-                root.sig[0] ^= 1;
+                signed.signature[0] ^= 1;
             }
-            net.board.post(&pki, &net.session, root);
-            if net.board.readable_all(&net.session, r, j, &c.items, p) {
-                for it in &c.items {
-                    record(&mut got, it.slot as usize, j, it.body[0]);
+            net.board.post(signed);
+            if fx.tworoots.contains(&j) {
+                let other = vec![Item::post(0, items[0].label, items[0].index, vec![0])];
+                net.board.post(net.board.commit(&pki, &net.session, r, j, other, [0; 32]).signed)
+            }
+            // One value per slot, at the place the protocol gives the slot.
+            let placed = c.items.iter().all(|it| {
+                let want = items.get(it.slot as usize);
+                it.body.len() == 1 && want.is_some_and(|w| w.label == it.label && w.index as u32 == it.index)
+            });
+            if placed && net.board.readable_all(&net.session, r, j, &c.items, &c.delivery(None).unwrap(), p) {
+                let mut first = vec![None; items.len()];
+                for (at, it) in c.items.iter().enumerate() {
+                    let q = it.slot as usize;
+                    record(&mut got, q, j, it.body[0]);
+                    let one = *first[q].get_or_insert(at);
+                    if c.items[one].body != it.body {
+                        let [a, b] = [one, at].map(|i| net.board.proof(&net.session, &c.message(i)));
+                        let twice = Evidence::double_message(&a.unwrap(), &b.unwrap());
+                        net.board.evidence.push(twice);
+                    }
                 }
             }
         }
@@ -691,7 +726,7 @@ impl Engine {
                     .enumerate()
                     .map(|(q, it)| Item::post(q, it.label, it.index, vec![(it.row[victim] + 1) % p]))
                     .collect();
-                let c = net::commit(&pki, &net.session, r, forger, leaves);
+                let c = net.board.commit(&pki, &net.session, r, forger, leaves, [0; 32]);
                 for q in 0..items.len() {
                     let mut m = c.message(q);
                     m.from = victim;
@@ -701,8 +736,10 @@ impl Engine {
                 }
             }
         }
-        let conflicts = clash.iter().map(|&(_, j)| j).collect::<BTreeSet<_>>();
-        (got, conflicts.into_iter().collect())
+        // Whom the evidence so far convicts: two statements for a round, or
+        // two posts at one place.
+        let convicted = net.board.evidence.iter().filter_map(|e| e.convicts(net.board.roots.keys()));
+        (got, convicted.map(|j| j as usize).collect::<BTreeSet<_>>().into_iter().collect())
     }
 
     fn open_one(&mut self, label: &'static str, index: usize, row: &Row) -> Result<u32> {

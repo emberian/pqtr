@@ -5,7 +5,7 @@ type Book = Vec<Order>;
 fn cfg(p: u32, f: usize, levels: usize, bits: usize, mode: Mode) -> Config {
     Config {
         tag: Tag::new(
-            Kind::Clock,
+            Kind::Sealed,
             Slot {
                 chain_id: 0,
                 epoch: 0,
@@ -767,10 +767,12 @@ fn reject_bad_parameters() {
     ] {
         assert!(matches!(invalid.simulate(&[], 1), Err(Error::Invalid)))
     }
-    // Tickets refuse aggregate tags.
-    c.tag.kind = Kind::Aggregate;
-    assert!(matches!(c.simulate(&[], 1), Err(Error::Invalid)));
-    c.tag.kind = Kind::Clock;
+    // Only a lane that is never released will do.
+    for kind in [Kind::Aggregate, Kind::Clock] {
+        c.tag.kind = kind;
+        assert!(matches!(c.simulate(&[], 1), Err(Error::Invalid)));
+    }
+    c.tag.kind = Kind::Sealed;
     assert!(matches!(c.simulate(&vec![dot(0, true); 17], 1), Err(Error::Invalid)))
 }
 
@@ -813,6 +815,75 @@ fn equivocation_is_evidence() {
     check(&e, &b, &r, None);
     assert_eq!(faulty(&r), vec![7]);
     assert!(e.view.posts.iter().filter(|p| p.sent[6].is_none()).count() >= 13);
+    // Two statements for a round convict too, and the first stands.
+    let mut e = Engine::new(c, 2);
+    e.fixture.tworoots = vec![4];
+    let r = e.run(&b).unwrap();
+    check(&e, &b, &r, None);
+    assert_eq!(faulty(&r), vec![5]);
+    assert!(e.view.posts.iter().all(|p| p.sent[4].is_some()));
+}
+
+/// An owner that got a wrong answer can show whose it was, to a judge that
+/// has only the chain's record; nobody can show it of a validator that
+/// answered rightly.
+#[test]
+fn wrong_answers_are_evidence() {
+    let c = cfg(8191, 2, 8, 2, Value);
+    let b = random(c, 3, 2);
+    let k = c.field;
+    let len = c.shape().answer_len(k);
+    let mut e = Engine::new(c, 2);
+    e.fixture.wrong = vec![6];
+    e.fixture.wide = vec![1];
+    e.place(&b).unwrap();
+    let net = e.net.as_ref().unwrap();
+    let (roots, round) = (&net.board.roots, net.board.at(ANSWERS));
+    assert!(e.accusations.iter().all(|a| a.judge(&c, &net.board).is_some()));
+    let judge = |a: &clear::Accusation, ev: &mask::WrongAnswer| a.roster.convicts(roots, round, &a.contact, k, 2, len, ev);
+    let named: Vec<_> = e.accusations.iter().map(|a| (a.order, judge(a, &a.evidence))).collect();
+    assert_eq!(named, (0..3).flat_map(|i| [(i, Some(1)), (i, Some(6))]).collect::<Vec<_>>());
+    // The contact is the one on record, not one the owner names.
+    for a in &e.accusations {
+        assert_eq!(net.world.contact(a.order as u32), Some(&a.contact));
+        // A value outside the field needs no other answer; a wrong value
+        // needs 2f + 1.
+        assert_eq!(a.evidence.others.len(), if a.evidence.accused.validator == 1 { 0 } else { 5 });
+    }
+    // Framing: an honest answer put in the accused's place convicts nobody,
+    // whatever stands beside it.
+    let a = &e.accusations[1];
+    let honest = a.evidence.others[0].clone();
+    let mut others = a.evidence.others[1..].to_vec();
+    let frame = |others: &[mask::Shown]| judge(a, &mask::WrongAnswer { accused: honest.clone(), others: others.to_vec() });
+    assert_eq!(frame(&others), None);
+    // With the wrong answer among the others they are on no polynomial.
+    others.push(a.evidence.accused.clone());
+    assert_eq!(frame(&others), None);
+    others[4] = others[0].clone();
+    assert_eq!(frame(&others), None);
+    // One answer too few, one twice, one of another ticket, or a validator
+    // whose name is changed.
+    let mut ev = a.evidence.clone();
+    ev.others.pop();
+    assert_eq!(judge(a, &ev), None);
+    ev.others.push(ev.others[0].clone());
+    assert_eq!(judge(a, &ev), None);
+    let mut ev = a.evidence.clone();
+    ev.others[0] = e.accusations[3].evidence.others[0].clone();
+    assert_eq!(judge(a, &ev), None);
+    let mut ev = a.evidence.clone();
+    ev.accused.validator = 5;
+    assert_eq!(judge(a, &ev), None);
+    // Under another ticket's contact nothing holds.
+    let other = &e.accusations[3];
+    assert_eq!(other.roster.convicts(roots, round, &a.contact, k, 2, len, &a.evidence), None);
+    // Changed or withheld answers are no evidence against anyone.
+    let mut e = Engine::new(c, 2);
+    e.fixture.tamper = vec![0];
+    e.fixture.silent = vec![3];
+    e.place(&b).unwrap();
+    assert!(e.accusations.is_empty());
 }
 
 /// The owner's channel: at most f wrong, silent, replaced or absent answers
@@ -879,22 +950,36 @@ fn answers_go_to_the_contact_on_record() {
     let shares = [5, 8190];
     let (roster, ch, hellos) = &talks[0];
     let (other, ch1, hellos1) = &talks[1];
-    let key = |j: usize, t: u32| w.ticket_key(j, t);
+    let t = |i: u32| pqtr_sched::Ticket::new(c.tag, 4, i).unwrap();
+    let pki = net::Pki::new(&[6; 32], 4);
     for j in 0..4 {
-        let sk = key(j, 0);
-        let a = roster.answer(k, j, sk.private_key(), &ch.contact, &hellos[j], &shares).unwrap();
-        assert_eq!(a.len(), mask::answer_bytes(k, 2));
+        let sk = w.ticket_key(j, t(0));
+        let body = roster.answer(k, j, sk.private_key(), &ch.contact, &hellos[j], &shares).unwrap();
+        assert_eq!(body.len(), mask::answer_bytes(k, 2));
+        let mut board = Board::new(&pki, 0);
+        let mut tr = pqtr_core::auth::Transcript::new(j as u32, 0, [j as u8; 32]);
+        let handle = tr.register(roster.address(&ch.contact), &body).unwrap();
+        let closed = tr.close([0; 32]);
+        let a = mask::Answer { body, opening: closed.opening(handle).unwrap() };
+        // Nothing before the statement is on the board.
+        assert!(!roster.is_from(&board.roots, 0, &ch.contact, j, &a));
+        board.post(pki.sign(closed.statement()));
+        assert!(roster.is_from(&board.roots, 0, &ch.contact, j, &a));
         assert_eq!(roster.read(k, ch, j, &a, 2), Some(shares.to_vec()));
-        // Another validator's place, another ticket's owner, a changed byte
-        // anywhere, a cut answer: unreadable.
-        assert_eq!(roster.read(k, ch, (j + 1) % 4, &a, 2), None);
-        assert_eq!(other.read(k, ch1, j, &a, 2), None);
-        for at in 0..a.len() {
+        // Another validator's name, another ticket, another round, a changed
+        // byte anywhere, a cut answer: nobody's.
+        assert!(!roster.is_from(&board.roots, 0, &ch.contact, (j + 1) % 4, &a));
+        assert!(!other.is_from(&board.roots, 0, &ch.contact, j, &a));
+        assert!(!roster.is_from(&board.roots, 0, &ch1.contact, j, &a));
+        assert!(!roster.is_from(&board.roots, 1, &ch.contact, j, &a));
+        for at in 0..a.body.len() {
             let mut bad = a.clone();
-            bad[at] ^= 1;
-            assert_eq!(roster.read(k, ch, j, &bad, 2), None);
+            bad.body[at] ^= 1;
+            assert!(!roster.is_from(&board.roots, 0, &ch.contact, j, &bad));
         }
-        assert_eq!(roster.read(k, ch, j, &a[1..], 2), None);
+        let cut = mask::Answer { body: a.body[1..].to_vec(), ..a.clone() };
+        assert!(!roster.is_from(&board.roots, 0, &ch.contact, j, &cut));
+        assert_eq!(roster.read(k, ch, j, &cut, 2), None);
         // A hello of another ticket or another place, or a stranger's fresh
         // one, is not under the contact on record.
         let fresh = roster.hello(&mut || coins.bytes32()).1;
@@ -903,17 +988,22 @@ fn answers_go_to_the_contact_on_record() {
             assert_eq!(r, Err(mask::Bad::Contact));
         }
         // A stranger that copies the contact and the hello onto its own
-        // ticket gets an answer under that ticket's key: unreadable to all.
-        let sk1 = key(j, 1);
+        // ticket gets nothing.
+        let sk1 = w.ticket_key(j, t(1));
         assert_eq!(
             other.answer(k, j, sk1.private_key(), &ch.contact, &hellos[j], &shares),
             Err(mask::Bad::Contact)
         );
-        let crossed = roster.answer(k, j, sk1.private_key(), &ch.contact, &hellos[j], &shares).unwrap();
-        assert_eq!(roster.read(k, ch, j, &crossed, 2), None);
-        // A value outside the field is refused.
+        // Only the owner's secret for this validator reads it.
+        let body = |ch: &mask::Channel, j: usize| roster.read(k, ch, j, &a, 2);
+        assert_ne!(body(ch1, j), Some(shares.to_vec()));
+        assert_ne!(body(ch, (j + 1) % 4), Some(shares.to_vec()));
+        // A value outside the field, or a spare bit, is refused.
         let wide = roster.answer(k, j, sk.private_key(), &ch.contact, &hellos[j], &[5, 8191]).unwrap();
-        assert_eq!(roster.read(k, ch, j, &wide, 2), None);
+        assert_eq!(roster.read(k, ch, j, &mask::Answer { body: wide, ..a.clone() }, 2), None);
+        let mut spare = a.clone();
+        *spare.body.last_mut().unwrap() ^= 0x80;
+        assert_eq!(roster.read(k, ch, j, &spare, 2), None);
     }
     // The order names its ticket for construction A's reader, and does not
     // count under another ticket.
@@ -1137,6 +1227,7 @@ fn trial_is_simulate_with_faults() {
         let t = go(&f, &b);
         assert_eq!((t.public.price, &t.public.padded), (sim.public.price, &sim.public.padded));
         assert_eq!((faulty(&t.public), t.absent.clone(), t.online.waited), (vec![7], vec![], 0));
+        assert_eq!(t.provable, (0..6).map(|i| (i, 6)).collect::<Vec<_>>());
         // Bytes that are no order.
         let mut bad = b.clone();
         bad[3] = bad[3].clone().malformed();

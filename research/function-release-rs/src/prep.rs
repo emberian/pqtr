@@ -1,6 +1,6 @@
 //! Preprocessing among the validators, actively secure with identifiable
 //! abort, after pqtr-mpc (`protocol.rs`): every party's traffic in a round
-//! is one signed Merkle root (`net`), every challenge comes from
+//! is under one signed statement (`net`), every challenge comes from
 //! commit-reveal coins drawn after everything it checks is fixed, and a
 //! failed check is settled by replay. Nothing secret has been opened when a
 //! check fails, so on failure every party publishes its seed and the deals
@@ -84,7 +84,7 @@ pub struct Traffic {
     pub singles: usize,
     pub products: usize,
     pub candidates: usize,
-    /// Merkle path bytes one dealer attaches to its private messages.
+    /// Bytes of salts and paths one dealer attaches to its private messages.
     pub path_bytes: usize,
     /// Of the above, what the products' check takes: pairs, field elements
     /// posted and rounds.
@@ -382,6 +382,10 @@ const AUDIT: u32 = 3;
 fn coin(seed: &[u8; 32]) -> [u8; 32] {
     sha3_256(&[b"pqtr/frel/v1/prep-coin", seed])
 }
+/// What a dealer's private messages are salted from.
+fn salts(seed: &[u8; 32]) -> Hash {
+    sha3_256(&[b"pqtr/frel/v4/prep-salts", seed])
+}
 fn words(h: &[u8; 32]) -> Vec<u32> {
     h.chunks(4)
         .map(|c| u32::from_le_bytes(c.try_into().unwrap()) & 0xffff)
@@ -546,10 +550,10 @@ impl Live<'_, '_> {
                 self.traffic.rounds += 1;
             }
             let items = vec![Item::post(0, label, me, body)];
-            let committed = net::commit(c.pki, &c.session, round, me, items);
-            self.board.post(c.pki, &c.session, committed.root.clone());
+            let committed = self.board.commit(c.pki, &c.session, round, me, items, [0; 32]);
+            self.board.post(committed.signed.clone());
             if committed.items[0].body.len() == len
-                && self.board.readable_all(&c.session, round, me, &committed.items, bound)
+                && self.board.readable_all(&c.session, round, me, &committed.items, &committed.delivery(None).unwrap(), bound)
             {
                 read.push(Some(committed.items[0].body.clone()));
             } else {
@@ -1532,7 +1536,8 @@ impl Ctx<'_> {
         let mut live = Live {
             c: self,
             adv,
-            board: Board::default(),
+            // An attempt has statement rounds of its own.
+            board: Board::new(self.pki, number << 16),
             t: Transcript::default(),
             traffic: Traffic::default(),
             number,
@@ -1546,11 +1551,12 @@ impl Ctx<'_> {
             let me = self.active[di];
             let (mut bodies, items) = dealing(self, di, &self.seeds[di], adv, false);
             recv[di][di] = Some(bodies.swap_remove(di));
-            let committed = net::commit(self.pki, &self.session, DEAL, me, items);
-            live.board.post(self.pki, &self.session, committed.root.clone());
+            let committed = live.board.commit(self.pki, &self.session, DEAL, me, items, salts(&self.seeds[di]));
+            live.board.post(committed.signed.clone());
             if di == 0 {
                 live.traffic.private = committed.items[..na - 1].iter().map(|i| i.body.len()).sum();
-                live.traffic.path_bytes = (na - 1) * net::path_bytes(na);
+                let of = |&r: &Pid| committed.delivery(Some(r)).map_or(0, |d| d.wire_len());
+                live.traffic.path_bytes = self.active.iter().map(of).sum();
                 live.traffic.broadcasts += 16;
                 live.traffic.rounds += 1;
             }
@@ -1727,8 +1733,8 @@ impl Ctx<'_> {
         for di in 0..na {
             let (bodies, items) = dealing(self, di, &seeds[di], adv, true);
             let me = self.active[di];
-            let root = net::commit(self.pki, &self.session, DEAL, me, items).root;
-            if live.board.signed(DEAL, me) != Some((root.root, root.count)) {
+            let root = live.board.commit(self.pki, &self.session, DEAL, me, items, salts(&seeds[di])).signed.statement.root;
+            if live.board.root(DEAL, me) != Some(root) {
                 blamed.insert(me);
             }
             replayed.push(bodies);

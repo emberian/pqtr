@@ -34,6 +34,10 @@ pub struct Trial {
     /// The watched validator's shares behind each ticket as it sent them to
     /// the owner: the mask's bits, packed, and the pad. Private to the two.
     pub column: Vec<(usize, Vec<u32>)>,
+    /// (order, validator): whom each owner can prove to have answered it
+    /// wrongly. An owner need not publish that evidence, and it may show
+    /// the order (`mask::WrongAnswer`).
+    pub provable: Vec<(usize, usize)>,
     /// (ticket, bytes) of each posted order, as the chain carries it.
     pub posted: Vec<Option<(u32, Vec<u8>)>>,
 }
@@ -103,7 +107,9 @@ impl Engine {
         public.posts = std::mem::take(&mut self.view.posts);
         let net = self.net.expect("a trial runs on the transport");
         let online = net.totals();
+        let judged = |a: &clear::Accusation| Some((a.order, a.judge(&self.cfg, &net.board)?));
         Trial {
+            provable: self.accusations.iter().filter_map(judged).collect(),
             stopped,
             public,
             online,
