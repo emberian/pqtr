@@ -27,7 +27,11 @@ impl Default for Prg {
 impl Prg {
     pub fn new() -> Self {
         let key = |b: u8| Aes128::new(&Block::from([b; 16]));
-        Prg { left: key(0x51), right: key(0xa2), conv: key(0x3c) }
+        Prg {
+            left: key(0x51),
+            right: key(0xa2),
+            conv: key(0x3c),
+        }
     }
     /// `G(s) = (AES_l(s) ^ s, AES_r(s) ^ s)`, with the low bit of each half split off as the
     /// control bit.
@@ -89,7 +93,13 @@ fn generate(prg: &Prg, rng: &mut Rng, depth: u32, alpha: usize, beta: &[F]) -> [
 }
 
 #[cfg(test)]
-pub(crate) fn reference(prg: &Prg, root: [u128; 2], depth: u32, alpha: usize, beta: &[F]) -> [DpfKey; 2] {
+pub(crate) fn reference(
+    prg: &Prg,
+    root: [u128; 2],
+    depth: u32,
+    alpha: usize,
+    beta: &[F],
+) -> [DpfKey; 2] {
     let (mut s, mut t) = (root, [false, true]);
     let mut cw_seed = Vec::with_capacity(depth as usize);
     let mut cw_t = Vec::with_capacity(depth as usize);
@@ -121,7 +131,12 @@ pub(crate) fn reference(prg: &Prg, root: [u128; 2], depth: u32, alpha: usize, be
             if t[1] { F(0) - v } else { v }
         })
         .collect();
-    [0, 1].map(|b| DpfKey { root: root[b], cw_seed: cw_seed.clone(), cw_t: cw_t.clone(), last: last.clone() })
+    [0, 1].map(|b| DpfKey {
+        root: root[b],
+        cw_seed: cw_seed.clone(),
+        cw_t: cw_t.clone(),
+        last: last.clone(),
+    })
 }
 
 /// Working memory for full-domain evaluation, reused across keys.
@@ -145,7 +160,8 @@ impl Scratch {
     }
     fn expand_layer(&mut self, prg: &Prg) {
         self.left.clear();
-        self.left.extend(self.seeds.iter().map(|s| Block::from(s.to_le_bytes())));
+        self.left
+            .extend(self.seeds.iter().map(|s| Block::from(s.to_le_bytes())));
         self.right.clear();
         self.right.extend_from_slice(&self.left);
         prg.left.encrypt_blocks(&mut self.left);
@@ -155,7 +171,11 @@ impl Scratch {
     pub(crate) fn branches(&mut self, prg: &Prg) -> [u128; 2] {
         self.expand_layer(prg);
         let parent = self.seeds.iter().fold(0, |v, s| v ^ s);
-        [&self.left, &self.right].map(|nodes| nodes.iter().fold(parent, |v, b| v ^ u128::from_le_bytes((*b).into())))
+        [&self.left, &self.right].map(|nodes| {
+            nodes
+                .iter()
+                .fold(parent, |v, b| v ^ u128::from_le_bytes((*b).into()))
+        })
     }
     pub(crate) fn descend(&mut self, scw: u128, (tl, tr): (bool, bool)) {
         let n = self.seeds.len();
@@ -219,7 +239,8 @@ pub fn full_eval_add(
         sc.conv.clear();
         for &s in leaves {
             for j in 0..blocks_per_leaf {
-                sc.conv.push(Block::from((s ^ ((j as u128 + 1) << 1)).to_le_bytes()));
+                sc.conv
+                    .push(Block::from((s ^ ((j as u128 + 1) << 1)).to_le_bytes()));
             }
         }
         prg.conv.encrypt_blocks(&mut sc.conv);
@@ -230,7 +251,11 @@ pub fn full_eval_add(
                 let j = e / 2;
                 let x = s ^ ((j as u128 + 1) << 1);
                 let y = u128::from_le_bytes(sc.conv[i * blocks_per_leaf + j].into()) ^ x;
-                let mut v = F::reduce_u64(if e % 2 == 0 { y as u64 } else { (y >> 64) as u64 });
+                let mut v = F::reduce_u64(if e % 2 == 0 {
+                    y as u64
+                } else {
+                    (y >> 64) as u64
+                });
                 if t {
                     v = v + key.last[e];
                 }
@@ -250,7 +275,13 @@ mod tests {
     fn point_function_shares_sum_to_the_point() {
         let prg = Prg::new();
         let mut rng = Rng::new(&[b"dpf-test"]);
-        for (depth, slots, w) in [(0u32, 2usize, 2usize), (1, 2, 2), (5, 2, 2), (7, 2, 26), (9, 1, 1)] {
+        for (depth, slots, w) in [
+            (0u32, 2usize, 2usize),
+            (1, 2, 2),
+            (5, 2, 2),
+            (7, 2, 26),
+            (9, 1, 1),
+        ] {
             let leaves = 1usize << depth;
             let alpha = rng.below(leaves as u64) as usize;
             let mut beta = vec![F(0); slots * w];
@@ -267,7 +298,11 @@ mod tests {
             full_eval_add(&prg, &keys[1], 1, slots, &mut out, 3, &mut sc);
             for l in 0..w {
                 for pos in 0..leaves * slots {
-                    let want = if pos == alpha * slots + sub { beta[sub * w + l] } else { F(0) };
+                    let want = if pos == alpha * slots + sub {
+                        beta[sub * w + l]
+                    } else {
+                        F(0)
+                    };
                     assert_eq!(out[l][3 + pos], want, "depth {depth} limb {l} pos {pos}");
                 }
             }

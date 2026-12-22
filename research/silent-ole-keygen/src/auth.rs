@@ -26,7 +26,14 @@ pub enum Kind {
 
 /// Routing and sequence are implicit in the synchronous schedule.
 pub fn digest(session: &Hash, kind: Kind, author: usize, index: usize, body: &[u8]) -> Hash {
-    h256(&[CTX, session, &[kind as u8], &(author as u64).to_le_bytes(), &(index as u64).to_le_bytes(), body])
+    h256(&[
+        CTX,
+        session,
+        &[kind as u8],
+        &(author as u64).to_le_bytes(),
+        &(index as u64).to_le_bytes(),
+        body,
+    ])
 }
 
 pub(crate) struct Identities {

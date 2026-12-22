@@ -38,7 +38,8 @@ SITES = {
         "deal-opening": "-commit(to, rows, &salts[i]) != commitments[i]",
         "degree": "-l.iter().zip(ys).fold(K::ZERO, |s, (&l, &y)| s + y.scale(l)) != ys[j]",
         "mac-commit": "-hash_sigma(s) != public.sigma_commits[i]",
-        "mac-sum": "-public.sigma_opens.iter().fold(K::ZERO, |s, x| s + x.unwrap()) != K::ZERO",
+        "mac-sum": ("-public\n        .sigma_opens\n        .iter()\n        .fold(K::ZERO, |s, x| s + x.unwrap())\n"
+                    "        != K::ZERO"),
         "output-count": "+p.public.len() == keys",
         "output-blinds": "+p.blind.len() == keys",
         "output-nonces": "+p.nonce.len() == keys",
@@ -47,8 +48,10 @@ SITES = {
         "output-fingerprint": "+dot_fk(&gt[k], &p.public[k]) + p.blind[k] == public.fingerprints[j].1[k]",
         "output-quorum": "-good.len() < deg + 1",
         "release-width": "+p.stored.len() == len",
-        "release-commit": '+hash_share(mode, b"stored", &p.stored, p.blind, &p.nonce) == self.public.share_commits[j].0[key]',
-        "release-fingerprint": "+dot_fk(&self.stored_challenge[key], &p.stored) + p.blind == self.public.fingerprints[j].0[key]",
+        "release-commit": ('+hash_share(mode, b"stored", &p.stored, p.blind, &p.nonce)\n'
+                           "                                == self.public.share_commits[j].0[key]"),
+        "release-fingerprint": ("+dot_fk(&self.stored_challenge[key], &p.stored) + p.blind\n"
+                                "                        == self.public.fingerprints[j].0[key]"),
         "release-quorum": "-good.len() < 2 * self.f + 1",
     },
     "setup.rs": {
@@ -59,7 +62,9 @@ SITES = {
     "pcg.rs": {
         "seed-opening": '-h256(&[b"batch commitment", *seed]) != self.commitments[*i]',
         "seed-signature": "+auth::verify(&identities.verify[i], &digest, &signature)",
-        "pair-signature": "+auth::verify(&identities.verify[ids[side]], &hash, &signature)",
+        "pair-signature": ("+auth::verify(\n                                    &identities.verify[ids[side]],\n"
+                           "                                    &hash,\n                                    &signature\n"
+                           "                                )"),
         "replay-pair-signature": "+auth::verify(&self.verification[ids[side]], &hash, &log.signatures[side])",
         "replay-seed-signature": """+auth::verify(
                 &self.verification[i],

@@ -51,7 +51,15 @@ pub struct PrfCoins(pub Hash);
 impl<F: PrimeField> SharedCoins<F> for PrfCoins {
     fn draw(&mut self, dealer: usize, other: usize, round: usize, additive: bool) -> F {
         let w = |x: usize| (x as u64).to_le_bytes();
-        Rng::new(&[b"pairwise", &self.0, &w(dealer), &w(other), &w(round), &[additive as u8]]).field()
+        Rng::new(&[
+            b"pairwise",
+            &self.0,
+            &w(dealer),
+            &w(other),
+            &w(round),
+            &[additive as u8],
+        ])
+        .field()
     }
 }
 
@@ -81,7 +89,12 @@ pub(crate) struct MuTree {
     salts: Vec<Hash>,
 }
 impl MuTree {
-    pub(crate) fn new<F: PrimeField>(mu: &[Vec<F>], slots: usize, key: Hash, session: Hash) -> Self {
+    pub(crate) fn new<F: PrimeField>(
+        mu: &[Vec<F>],
+        slots: usize,
+        key: Hash,
+        session: Hash,
+    ) -> Self {
         let n = slots.next_power_of_two();
         let mut nodes = vec![[0; 32]; 2 * n];
         let mut salts = vec![[0; 32]; slots];
@@ -103,7 +116,11 @@ impl MuTree {
             path.push(self.nodes[j ^ 1]);
             j /= 2;
         }
-        MuProof { value: mu.iter().map(|row| row[slot]).collect(), salt: self.salts[slot], path }
+        MuProof {
+            value: mu.iter().map(|row| row[slot]).collect(),
+            salt: self.salts[slot],
+            path,
+        }
     }
 }
 impl<F: PrimeField> MuProof<F> {
@@ -117,7 +134,11 @@ impl<F: PrimeField> MuProof<F> {
         }
         let mut h = leaf(k, &self.value, &self.salt);
         for sibling in &self.path {
-            let (l, r) = if k.is_multiple_of(2) { (&h, sibling) } else { (sibling, &h) };
+            let (l, r) = if k.is_multiple_of(2) {
+                (&h, sibling)
+            } else {
+                (sibling, &h)
+            };
             h = h256(&[b"mu node", l, r]);
             k /= 2;
         }
@@ -379,7 +400,13 @@ fn hash_products<F: PrimeField>(m: &ProductOpen<F>) -> Hash {
     enc_f(&mut b, &m.total);
     h256(&[b"products", &b, &m.root])
 }
-pub(crate) fn hash_share<F: PrimeField, K: ExtField<F>>(mode: Commitments, tag: &[u8], v: &[F], blind: K, nonce: &Hash) -> Hash {
+pub(crate) fn hash_share<F: PrimeField, K: ExtField<F>>(
+    mode: Commitments,
+    tag: &[u8],
+    v: &[F],
+    blind: K,
+    nonce: &Hash,
+) -> Hash {
     if mode == Commitments::Ideal {
         return h256(&[b"ideal commitment", tag]);
     }
@@ -414,7 +441,13 @@ pub fn lagrange<F: PrimeField>(xs: &[F], y: F) -> Vec<F> {
 /// `lagrange(xs, y)` for several `y`, sharing the denominators.
 pub fn lagrange_rows<F: PrimeField>(xs: &[F], ys: &[F]) -> Vec<Vec<F>> {
     let den: Vec<F> = (0..xs.len())
-        .map(|i| xs.iter().enumerate().filter(|(j, _)| *j != i).fold(F::ONE, |p, (_, &xj)| p * (xs[i] - xj)).inv())
+        .map(|i| {
+            xs.iter()
+                .enumerate()
+                .filter(|(j, _)| *j != i)
+                .fold(F::ONE, |p, (_, &xj)| p * (xs[i] - xj))
+                .inv()
+        })
         .collect();
     ys.iter()
         .map(|&y| {
@@ -442,8 +475,12 @@ fn dot_fk<F: PrimeField, K: ExtField<F>>(c: &[K], v: &[F]) -> K {
 /// Apply an `F`-linear map to a vector over `K`, limb by limb.
 fn lift<F: PrimeField, K: ExtField<F>>(v: &[K], map: impl Fn(&[F]) -> Vec<F>) -> Vec<K> {
     let limbs: Vec<Vec<F>> = v.iter().map(|k| k.limbs()).collect();
-    let outs: Vec<Vec<F>> = (0..K::DEG).map(|l| map(&limbs.iter().map(|x| x[l]).collect::<Vec<F>>())).collect();
-    (0..outs[0].len()).map(|r| K::from_limbs(&outs.iter().map(|o| o[r]).collect::<Vec<F>>())).collect()
+    let outs: Vec<Vec<F>> = (0..K::DEG)
+        .map(|l| map(&limbs.iter().map(|x| x[l]).collect::<Vec<F>>()))
+        .collect();
+    (0..outs[0].len())
+        .map(|r| K::from_limbs(&outs.iter().map(|o| o[r]).collect::<Vec<F>>()))
+        .collect()
 }
 
 /// The value at zero of the polynomial of degree at most `deg` through `(points[j], ys[j])`, if
@@ -461,7 +498,12 @@ fn degree_check<F: PrimeField, K: ExtField<F>>(points: &[F], ys: &[K], deg: usiz
 }
 
 /// Check the aggregate after authentication. Proofs are in increasing zero-slot order.
-pub fn check_products<F: PrimeField>(opened: &[&ProductOpen<F>], y: &[F], proofs: &[Vec<MuProof<F>>], d: usize) -> bool {
+pub fn check_products<F: PrimeField>(
+    opened: &[&ProductOpen<F>],
+    y: &[F],
+    proofs: &[Vec<MuProof<F>>],
+    d: usize,
+) -> bool {
     let nu = least_non_residue::<F>();
     let mut balance = vec![F::ZERO; d];
     for m in opened {
@@ -471,7 +513,9 @@ pub fn check_products<F: PrimeField>(opened: &[&ProductOpen<F>], y: &[F], proofs
     }
     let mut z = 0;
     for (k, &square) in y.iter().enumerate() {
-        let c: Vec<F> = (0..d).map(|l| opened.iter().fold(F::ZERO, |v, m| v + m.c[l][k])).collect();
+        let c: Vec<F> = (0..d)
+            .map(|l| opened.iter().fold(F::ZERO, |v, m| v + m.c[l][k]))
+            .collect();
         if square == F::ZERO {
             if c.iter().any(|&v| v != F::ZERO) {
                 return false;
@@ -522,7 +566,14 @@ fn authenticate<F: PrimeField, K: ExtField<F>>(
     let hash = auth::digest(context, kind, author, index, body);
     let mut sig = ids.sign(author, &hash);
     if adv.corrupt().contains(&author) {
-        adv.act(author, Msg::Signature { kind, signature: &mut sig }, public);
+        adv.act(
+            author,
+            Msg::Signature {
+                kind,
+                signature: &mut sig,
+            },
+            public,
+        );
     }
     traffic.add(stage, author, ids.verify.len(), SIGNATURE_BITS);
     traffic.signatures += 1;
@@ -564,14 +615,21 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         t_opens: Vec::new(),
     };
     // Ideal commitments retain the original exhaustive toy functionality.
-    let signing = (setup.commitments == Commitments::Hash).then(|| std::sync::Arc::new(Identities::new(n)));
+    let signing =
+        (setup.commitments == Commitments::Hash).then(|| std::sync::Arc::new(Identities::new(n)));
     let context = if signing.is_some() {
         let mut c = Vec::new();
         for (i, &v) in setup.committee.iter().enumerate() {
             c.extend_from_slice(&(v as u64).to_le_bytes());
             c.extend_from_slice(&corr.commitment(i));
         }
-        h256(&[b"session", &setup.session, &(n as u64).to_le_bytes(), &(keys as u64).to_le_bytes(), &c])
+        h256(&[
+            b"session",
+            &setup.session,
+            &(n as u64).to_le_bytes(),
+            &(keys as u64).to_le_bytes(),
+            &c,
+        ])
     } else {
         setup.session
     };
@@ -594,26 +652,38 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         commitments: setup.commitments,
     };
     // On abort: who opens its seeds, what the correlation audit says, and who deviated.
-    let audit = |stage: Stage, dev: &Deviations, adv: &mut dyn Adversary<F, K>, public: &Public<F, K>| {
-        let mut blamed: BTreeSet<Blame> = dev.0.iter().map(|&v| Blame::Validator(v)).collect();
-        for &v in &corrupt {
-            let mut opens = true;
-            adv.act(v, Msg::SeedOpening(&mut opens), public);
-            if !opens {
-                blamed.insert(Blame::Validator(v));
+    let audit =
+        |stage: Stage, dev: &Deviations, adv: &mut dyn Adversary<F, K>, public: &Public<F, K>| {
+            let mut blamed: BTreeSet<Blame> = dev.0.iter().map(|&v| Blame::Validator(v)).collect();
+            for &v in &corrupt {
+                let mut opens = true;
+                adv.act(v, Msg::SeedOpening(&mut opens), public);
+                if !opens {
+                    blamed.insert(Blame::Validator(v));
+                }
             }
-        }
-        match corr.audit() {
-            CorrAudit::Consistent => {}
-            CorrAudit::Deviators(ids) => blamed.extend(ids.into_iter().map(|i| Blame::Validator(setup.committee[i]))),
-            CorrAudit::BadSource => {
-                blamed.insert(Blame::SeedSource);
+            match corr.audit() {
+                CorrAudit::Consistent => {}
+                CorrAudit::Deviators(ids) => blamed.extend(
+                    ids.into_iter()
+                        .map(|i| Blame::Validator(setup.committee[i])),
+                ),
+                CorrAudit::BadSource => {
+                    blamed.insert(Blame::SeedSource);
+                }
             }
-        }
-        Outcome::Abort(Abort { stage, blamed, public_key_visible: false })
-    };
+            Outcome::Abort(Abort {
+                stage,
+                blamed,
+                public_key_visible: false,
+            })
+        };
     let direct = |stage: Stage, who: BTreeSet<usize>| {
-        Outcome::Abort(Abort { stage, blamed: who.into_iter().map(Blame::Validator).collect(), public_key_visible: false })
+        Outcome::Abort(Abort {
+            stage,
+            blamed: who.into_iter().map(Blame::Validator).collect(),
+            public_key_visible: false,
+        })
     };
 
     macro_rules! signed {
@@ -632,21 +702,31 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
                     &mut traffic,
                 )
             {
-                return session(direct(Stage::$stage, [$who].into()), traffic, public, Vec::new());
+                return session(
+                    direct(Stage::$stage, [$who].into()),
+                    traffic,
+                    public,
+                    Vec::new(),
+                );
             }
         };
     }
 
     // ---- 1. Products -------------------------------------------------------------------------
-    let trees: Vec<_> =
-        (0..members).map(|i| MuTree::new(&corr.member(i).mu, masked, corr.salt_key(i), setup.session)).collect();
+    let trees: Vec<_> = (0..members)
+        .map(|i| MuTree::new(&corr.member(i).mu, masked, corr.salt_key(i), setup.session))
+        .collect();
     let honest_products: Vec<ProductOpen<F>> = (0..members)
         .map(|i| {
             let c = corr.member(i);
             ProductOpen {
                 w: c.w[..masked].to_vec(),
                 c: c.c.iter().map(|v| v[..masked].to_vec()).collect(),
-                total: c.mu.iter().map(|v| v[..masked].iter().fold(F::ZERO, |a, &b| a + b)).collect(),
+                total: c
+                    .mu
+                    .iter()
+                    .map(|v| v[..masked].iter().fold(F::ZERO, |a, &b| a + b))
+                    .collect(),
                 root: trees[i].nodes[1],
             }
         })
@@ -659,7 +739,12 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         let digest = hash_products(&intended[i]);
         signed!(v, ProductCommit, Products, 0, &digest);
         public.product_commits.push(digest);
-        traffic.add(Stage::Products, v, n, 512 + (masked * (1 + d) + d) as u64 * fbits);
+        traffic.add(
+            Stage::Products,
+            v,
+            n,
+            512 + (masked * (1 + d) + d) as u64 * fbits,
+        );
     }
     public.product_opens = intended.iter().cloned().map(Some).collect();
     for (i, &v) in setup.committee.iter().enumerate() {
@@ -691,17 +776,34 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         .map(|i| setup.committee[i])
         .collect();
     if !unopened.is_empty() {
-        return session(direct(Stage::Products, unopened), traffic, public, Vec::new());
+        return session(
+            direct(Stage::Products, unopened),
+            traffic,
+            public,
+            Vec::new(),
+        );
     }
     for (i, &v) in setup.committee.iter().enumerate() {
-        dev.note(v, public.product_opens[i].as_ref() != Some(&honest_products[i]));
+        dev.note(
+            v,
+            public.product_opens[i].as_ref() != Some(&honest_products[i]),
+        );
     }
-    let opened: Vec<&ProductOpen<F>> = public.product_opens.iter().map(|m| m.as_ref().unwrap()).collect();
-    let y: Vec<F> = (0..masked).map(|k| opened.iter().fold(F::ZERO, |a, m| a + m.w[k])).collect();
+    let opened: Vec<&ProductOpen<F>> = public
+        .product_opens
+        .iter()
+        .map(|m| m.as_ref().unwrap())
+        .collect();
+    let y: Vec<F> = (0..masked)
+        .map(|k| opened.iter().fold(F::ZERO, |a, m| a + m.w[k]))
+        .collect();
     let (zeros, mut usable): (Vec<_>, Vec<_>) = (0..masked).partition(|&k| y[k] == F::ZERO);
     let mut invalid = BTreeSet::new();
     for (i, &v) in setup.committee.iter().enumerate() {
-        let mut proofs: Vec<_> = zeros.iter().map(|&k| trees[i].open(&corr.member(i).mu, k)).collect();
+        let mut proofs: Vec<_> = zeros
+            .iter()
+            .map(|&k| trees[i].open(&corr.member(i).mu, k))
+            .collect();
         if corrupt.contains(&v) {
             adv.act(v, Msg::ZeroOpenings(&mut proofs), &public);
         }
@@ -716,7 +818,11 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             }
             signed!(v, Zeros, Products, 0, &body);
         }
-        if proofs.len() != zeros.len() || proofs.iter().zip(&zeros).any(|(p, &k)| !p.verifies(k, masked, d, opened[i].root))
+        if proofs.len() != zeros.len()
+            || proofs
+                .iter()
+                .zip(&zeros)
+                .any(|(p, &k)| !p.verifies(k, masked, d, opened[i].root))
         {
             invalid.insert(v);
         }
@@ -726,7 +832,12 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     }
     drop(trees);
     if !invalid.is_empty() {
-        return session(direct(Stage::Products, invalid), traffic, public, Vec::new());
+        return session(
+            direct(Stage::Products, invalid),
+            traffic,
+            public,
+            Vec::new(),
+        );
     }
     if !check_products(&opened, &y, &public.zero_opens, d) {
         let out = audit(Stage::Products, &dev, adv, &public);
@@ -734,7 +845,8 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     }
     // Preserve the original nonzero-mask rule, including the toy tape's early exit.
     // These slots still contribute to the aggregate above. For y != 0, c = 0 iff m = 0.
-    usable.retain(|&k| (0..d).any(|l| opened.iter().fold(F::ZERO, |v, m| v + m.c[l][k]) != F::ZERO));
+    usable
+        .retain(|&k| (0..d).any(|l| opened.iter().fold(F::ZERO, |v, m| v + m.c[l][k]) != F::ZERO));
     if usable.len() < keys * bits {
         return session(Outcome::TooFewSlots, traffic, public, Vec::new());
     }
@@ -747,7 +859,8 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         return session(out, traffic, public, Vec::new());
     }
     let u: Vec<F> = roots.into_iter().map(|r| r.unwrap()).collect();
-    let blind_slot = |key: usize, which: usize, limb: usize| masked + (key * 2 + which) * K::DEG + limb;
+    let blind_slot =
+        |key: usize, which: usize, limb: usize| masked + (key * 2 + which) * K::DEG + limb;
 
     // ---- 2. Double sharings ------------------------------------------------------------------
     let outputs = n - deg;
@@ -757,7 +870,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     // The dealer computes its own share and those of `f` others, a window that moves with the
     // round; the remaining `2f` shares are pairwise-key outputs and cost no traffic.
     let explicit_of = |d: usize, round: usize| -> Vec<usize> {
-        std::iter::once(d).chain((0..f).map(|a| (d + 1 + (round + a) % (n - 1)) % n)).collect()
+        std::iter::once(d)
+            .chain((0..f).map(|a| (d + 1 + (round + a) % (n - 1)) % n))
+            .collect()
     };
     let mut share = vec![vec![vec![F::ZERO; n]; rounds]; n];
     let mut additive = vec![vec![vec![F::ZERO; members]; rounds]; n];
@@ -780,16 +895,32 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             let ys: Vec<F> = explicit.iter().map(|&j| points[j]).collect();
             let rows = lagrange_rows(&xs, &ys);
             for (row, &j) in rows.iter().zip(&explicit) {
-                let honest =
-                    row[0] * secret + row[1..].iter().zip(&implicit).fold(F::ZERO, |s, (&l, &i)| s + l * share[d][round][i]);
+                let honest = row[0] * secret
+                    + row[1..]
+                        .iter()
+                        .zip(&implicit)
+                        .fold(F::ZERO, |s, (&l, &i)| s + l * share[d][round][i]);
                 let mut sent = honest;
                 if corrupt.contains(&d) {
-                    adv.act(d, Msg::Deal { round, to: j, share: &mut sent }, &public);
+                    adv.act(
+                        d,
+                        Msg::Deal {
+                            round,
+                            to: j,
+                            share: &mut sent,
+                        },
+                        &public,
+                    );
                 }
                 if !sent.is_canonical() {
                     if j != d {
                         // The recipient holds the dealer's commitment to this value and its salt.
-                        return session(direct(Stage::Deal, [d].into()), traffic, public, Vec::new());
+                        return session(
+                            direct(Stage::Deal, [d].into()),
+                            traffic,
+                            public,
+                            Vec::new(),
+                        );
                     }
                     // The dealer's own share never leaves it: only the residue means anything.
                     sent = F::from_u64(sent.to_u32() as u64);
@@ -841,16 +972,32 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
                     &body,
                 ])
             };
-            let commitments: Vec<_> = groups.iter().zip(&salts).map(|(&(to, rows), salt)| commit(to, rows, salt)).collect();
+            let commitments: Vec<_> = groups
+                .iter()
+                .zip(&salts)
+                .map(|(&(to, rows), salt)| commit(to, rows, salt))
+                .collect();
             signed!(dealer, Deal, Deal, 0, commitments.as_flattened());
             traffic.add(Stage::Deal, dealer, n, 512 * groups.len() as u64);
             for (i, &(to, rows)) in groups.iter().enumerate() {
                 if corrupt.contains(&dealer) {
-                    adv.act(dealer, Msg::DealOpening { to, salt: &mut salts[i] }, &public);
+                    adv.act(
+                        dealer,
+                        Msg::DealOpening {
+                            to,
+                            salt: &mut salts[i],
+                        },
+                        &public,
+                    );
                 }
                 dealt_salts[to].push((dealer, salts[i]));
                 if commit(to, rows, &salts[i]) != commitments[i] {
-                    return session(direct(Stage::Deal, [dealer].into()), traffic, public, Vec::new());
+                    return session(
+                        direct(Stage::Deal, [dealer].into()),
+                        traffic,
+                        public,
+                        Vec::new(),
+                    );
                 }
             }
             public.deal_commits.push(commitments);
@@ -874,7 +1021,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     // ---- 3. Conversion -----------------------------------------------------------------------
     let member_vals = |i: usize, key: usize| -> Vec<F> {
         let c = corr.member(i);
-        let signs: Vec<F> = (0..bits).map(|b| u[key * bits + b] * c.x[usable[key * bits + b]]).collect();
+        let signs: Vec<F> = (0..bits)
+            .map(|b| u[key * bits + b] * c.x[usable[key * bits + b]])
+            .collect();
         let mut vals = shape.vals_from_signs(&signs);
         for which in 0..2 {
             for limb in 0..K::DEG {
@@ -887,7 +1036,12 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         let mut d = Vec::with_capacity(keys * conv);
         for key in 0..keys {
             for (idx, val) in member_vals(i, key).into_iter().enumerate() {
-                d.push(val - extract(&|dealer, round| additive[dealer][round][i], key * conv + idx));
+                d.push(
+                    val - extract(
+                        &|dealer, round| additive[dealer][round][i],
+                        key * conv + idx,
+                    ),
+                );
             }
         }
         let honest = d.clone();
@@ -903,11 +1057,18 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             body
         });
         if !canonical(&d) {
-            return session(direct(Stage::Conversion, [v].into()), traffic, public, dealt_to);
+            return session(
+                direct(Stage::Conversion, [v].into()),
+                traffic,
+                public,
+                dealt_to,
+            );
         }
         public.conv_opens.push(d);
     }
-    let opened: Vec<F> = (0..keys * conv).map(|g| public.conv_opens.iter().fold(F::ZERO, |s, d| s + d[g])).collect();
+    let opened: Vec<F> = (0..keys * conv)
+        .map(|g| public.conv_opens.iter().fold(F::ZERO, |s, d| s + d[g]))
+        .collect();
     // Each validator's shares of the converted values, then of the stored and public vectors.
     let mut stored = vec![Vec::new(); n];
     let mut public_share = vec![Vec::new(); n];
@@ -915,34 +1076,77 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     for j in 0..n {
         for key in 0..keys {
             let sh: Vec<F> = (0..conv)
-                .map(|idx| opened[key * conv + idx] + extract(&|dealer, round| share[dealer][round][j], key * conv + idx))
+                .map(|idx| {
+                    opened[key * conv + idx]
+                        + extract(&|dealer, round| share[dealer][round][j], key * conv + idx)
+                })
                 .collect();
             let seed = setup.key_seed(key);
             stored[j].push(shape.stored_from_vals(&seed, &sh[..v0]));
             public_share[j].push(shape.public_from_vals(&seed, &sh[..v0]));
-            blind[j].push([K::from_limbs(&sh[v0..v0 + K::DEG]), K::from_limbs(&sh[v0 + K::DEG..])]);
+            blind[j].push([
+                K::from_limbs(&sh[v0..v0 + K::DEG]),
+                K::from_limbs(&sh[v0 + K::DEG..]),
+            ]);
         }
     }
     // Each validator's commitment nonces: local randomness, derived here from a per-session value
     // that stands in for it.
     let nonce = |j: usize, key: usize, which: u8| {
-        h256(&[b"commitment nonce", &setup.session, &(j as u64).to_le_bytes(), &(key as u64).to_le_bytes(), &[which]])
+        h256(&[
+            b"commitment nonce",
+            &setup.session,
+            &(j as u64).to_le_bytes(),
+            &(key as u64).to_le_bytes(),
+            &[which],
+        ])
     };
     let mode = setup.commitments;
     for j in 0..n {
-        let mut cs: Vec<Hash> =
-            (0..keys).map(|k| hash_share(mode, b"stored", &stored[j][k], blind[j][k][0], &nonce(j, k, 0))).collect();
-        let mut ct: Vec<Hash> =
-            (0..keys).map(|k| hash_share(mode, b"public", &public_share[j][k], blind[j][k][1], &nonce(j, k, 1))).collect();
+        let mut cs: Vec<Hash> = (0..keys)
+            .map(|k| {
+                hash_share(
+                    mode,
+                    b"stored",
+                    &stored[j][k],
+                    blind[j][k][0],
+                    &nonce(j, k, 0),
+                )
+            })
+            .collect();
+        let mut ct: Vec<Hash> = (0..keys)
+            .map(|k| {
+                hash_share(
+                    mode,
+                    b"public",
+                    &public_share[j][k],
+                    blind[j][k][1],
+                    &nonce(j, k, 1),
+                )
+            })
+            .collect();
         let honest = (cs.clone(), ct.clone());
         if corrupt.contains(&j) {
-            adv.act(j, Msg::ShareCommit { stored: &mut cs, public: &mut ct }, &public);
+            adv.act(
+                j,
+                Msg::ShareCommit {
+                    stored: &mut cs,
+                    public: &mut ct,
+                },
+                &public,
+            );
             cs.resize(keys, [0; 32]);
             ct.resize(keys, [0; 32]);
         }
         dev.note(j, (cs.clone(), ct.clone()) != honest);
         traffic.add(Stage::Fingerprint, j, n, keys as u64 * 512);
-        signed!(j, ShareCommit, Fingerprint, 0, &[cs.as_flattened(), ct.as_flattened()].concat());
+        signed!(
+            j,
+            ShareCommit,
+            Fingerprint,
+            0,
+            &[cs.as_flattened(), ct.as_flattened()].concat()
+        );
         public.share_commits.push((cs, ct));
     }
     // The challenge is fixed by everything committed so far.
@@ -974,11 +1178,22 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     let gs: Vec<Vec<K>> = (0..keys).map(|k| challenge(k, 0, stored_len)).collect();
     let gt: Vec<Vec<K>> = (0..keys).map(|k| challenge(k, 1, public_len)).collect();
     for j in 0..n {
-        let mut fs: Vec<K> = (0..keys).map(|k| dot_fk(&gs[k], &stored[j][k]) + blind[j][k][0]).collect();
-        let mut ft: Vec<K> = (0..keys).map(|k| dot_fk(&gt[k], &public_share[j][k]) + blind[j][k][1]).collect();
+        let mut fs: Vec<K> = (0..keys)
+            .map(|k| dot_fk(&gs[k], &stored[j][k]) + blind[j][k][0])
+            .collect();
+        let mut ft: Vec<K> = (0..keys)
+            .map(|k| dot_fk(&gt[k], &public_share[j][k]) + blind[j][k][1])
+            .collect();
         let honest = (fs.clone(), ft.clone());
         if corrupt.contains(&j) {
-            adv.act(j, Msg::Fingerprint { stored: &mut fs, public: &mut ft }, &public);
+            adv.act(
+                j,
+                Msg::Fingerprint {
+                    stored: &mut fs,
+                    public: &mut ft,
+                },
+                &public,
+            );
             fs.resize(keys, K::ZERO);
             ft.resize(keys, K::ZERO);
         }
@@ -991,16 +1206,28 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             body
         });
         if !canonical(&fs) || !canonical(&ft) {
-            return session(direct(Stage::Fingerprint, [j].into()), traffic, public, dealt_to);
+            return session(
+                direct(Stage::Fingerprint, [j].into()),
+                traffic,
+                public,
+                dealt_to,
+            );
         }
         public.fingerprints.push((fs, ft));
     }
     let mut at_zero = Vec::new();
     for key in 0..keys {
         let col = |which: usize| -> Vec<K> {
-            public.fingerprints.iter().map(|(a, b)| if which == 0 { a[key] } else { b[key] }).collect()
+            public
+                .fingerprints
+                .iter()
+                .map(|(a, b)| if which == 0 { a[key] } else { b[key] })
+                .collect()
         };
-        match (degree_check(&points, &col(0), deg), degree_check(&points, &col(1), deg)) {
+        match (
+            degree_check(&points, &col(0), deg),
+            degree_check(&points, &col(1), deg),
+        ) {
             (Some(a), Some(b)) => at_zero.push([a, b]),
             _ => {
                 let out = audit(Stage::Fingerprint, &dev, adv, &public);
@@ -1018,7 +1245,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         h256(&[b"mac coin", &coin, &b])
     };
     let mut eta_rng = Rng::new(&[b"eta", &mac_coin]);
-    let eta: Vec<[K; 2]> = (0..keys).map(|_| [eta_rng.ext::<F, K>(), eta_rng.ext::<F, K>()]).collect();
+    let eta: Vec<[K; 2]> = (0..keys)
+        .map(|_| [eta_rng.ext::<F, K>(), eta_rng.ext::<F, K>()])
+        .collect();
     let basis: Vec<K> = (0..K::DEG)
         .map(|l| {
             let mut e = vec![F::ZERO; K::DEG];
@@ -1032,12 +1261,17 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             let mut sigma = K::ZERO;
             for key in 0..keys {
                 let seed = setup.key_seed(key);
-                let mac_signs: Vec<K> = (0..bits).map(|b| c.mac[usable[key * bits + b]].scale(u[key * bits + b])).collect();
+                let mac_signs: Vec<K> = (0..bits)
+                    .map(|b| c.mac[usable[key * bits + b]].scale(u[key * bits + b]))
+                    .collect();
                 let mac_vals = lift(&mac_signs, |s| shape.vals_from_signs(s));
                 let mac_stored = lift(&mac_vals, |v| shape.stored_from_vals(&seed, v));
                 let mac_public = lift(&mac_vals, |v| shape.public_from_vals(&seed, v));
-                let mac_blind =
-                    |which: usize| (0..K::DEG).fold(K::ZERO, |s, l| s + basis[l] * c.mac[blind_slot(key, which, l)]);
+                let mac_blind = |which: usize| {
+                    (0..K::DEG).fold(K::ZERO, |s, l| {
+                        s + basis[l] * c.mac[blind_slot(key, which, l)]
+                    })
+                };
                 let dot = |g: &[K], m: &[K]| g.iter().zip(m).fold(K::ZERO, |s, (&g, &m)| s + g * m);
                 let m_s = dot(&gs[key], &mac_stored) + mac_blind(0);
                 let m_t = dot(&gt[key], &mac_public) + mac_blind(1);
@@ -1072,7 +1306,10 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
     }
     let unopened: BTreeSet<usize> = (0..members)
-        .filter(|&i| public.sigma_opens[i].is_none_or(|s| hash_sigma(s) != public.sigma_commits[i] || !s.is_canonical()))
+        .filter(|&i| {
+            public.sigma_opens[i]
+                .is_none_or(|s| hash_sigma(s) != public.sigma_commits[i] || !s.is_canonical())
+        })
         .map(|i| setup.committee[i])
         .collect();
     if !unopened.is_empty() {
@@ -1081,7 +1318,12 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     for (i, &v) in setup.committee.iter().enumerate() {
         dev.note(v, public.sigma_opens[i] != Some(honest_sigma[i]));
     }
-    if public.sigma_opens.iter().fold(K::ZERO, |s, x| s + x.unwrap()) != K::ZERO {
+    if public
+        .sigma_opens
+        .iter()
+        .fold(K::ZERO, |s, x| s + x.unwrap())
+        != K::ZERO
+    {
         let out = audit(Stage::Mac, &dev, adv, &public);
         return session(out, traffic, public, dealt_to);
     }
@@ -1099,7 +1341,12 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             let snapshot = public.clone();
             adv.act(j, Msg::TOpen(&mut post), &snapshot);
         }
-        traffic.add(Stage::Output, j, n, keys as u64 * (public_len as u64 * fbits + kbits + 256));
+        traffic.add(
+            Stage::Output,
+            j,
+            n,
+            keys as u64 * (public_len as u64 * fbits + kbits + 256),
+        );
         let valid = post.as_ref().is_some_and(|p| {
             p.public.len() == keys
                 && p.blind.len() == keys
@@ -1115,7 +1362,13 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
                         &{
                             let mut b = Vec::new();
                             for k in 0..keys {
-                                b.extend_from_slice(&hash_share(mode, b"public", &p.public[k], p.blind[k], &p.nonce[k]));
+                                b.extend_from_slice(&hash_share(
+                                    mode,
+                                    b"public",
+                                    &p.public[k],
+                                    p.blind[k],
+                                    &p.nonce[k],
+                                ));
                             }
                             b
                         },
@@ -1133,7 +1386,8 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
                                     == public.share_commits[j].1[k]
                             }
                             Commitments::Ideal => {
-                                hash_share(mode, b"public", &[], K::ZERO, &[0; 32]) == public.share_commits[j].1[k]
+                                hash_share(mode, b"public", &[], K::ZERO, &[0; 32])
+                                    == public.share_commits[j].1[k]
                                     && p.public[k] == honest.public[k]
                                     && p.blind[k] == honest.blind[k]
                             }
@@ -1146,19 +1400,30 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
         public.t_opens.push(post);
     }
-    let good: Vec<usize> = (0..n).filter(|j| !bad_output_shares.contains(j)).take(deg + 1).collect();
+    let good: Vec<usize> = (0..n)
+        .filter(|j| !bad_output_shares.contains(j))
+        .take(deg + 1)
+        .collect();
     if good.len() < deg + 1 {
-        return session(Outcome::Stalled(bad_output_shares), traffic, public, dealt_to);
+        return session(
+            Outcome::Stalled(bad_output_shares),
+            traffic,
+            public,
+            dealt_to,
+        );
     }
-    let l = lagrange(&good.iter().map(|&j| points[j]).collect::<Vec<F>>(), F::ZERO);
+    let l = lagrange(
+        &good.iter().map(|&j| points[j]).collect::<Vec<F>>(),
+        F::ZERO,
+    );
     let out_keys: Vec<KeyOut<F>> = (0..keys)
         .map(|key| KeyOut {
             seed: setup.key_seed(key),
             public: (0..public_len)
                 .map(|r| {
-                    good.iter()
-                        .zip(&l)
-                        .fold(F::ZERO, |s, (&j, &l)| s + l * public.t_opens[j].as_ref().unwrap().public[key][r])
+                    good.iter().zip(&l).fold(F::ZERO, |s, (&j, &l)| {
+                        s + l * public.t_opens[j].as_ref().unwrap().public[key][r]
+                    })
                 })
                 .collect(),
         })
@@ -1178,8 +1443,13 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     s.bad_output_shares = bad_output_shares;
     s.debug_signs = debug_signs;
     s.stored = stored;
-    s.stored_blind = blind.iter().map(|b| b.iter().map(|x| x[0]).collect()).collect();
-    s.stored_nonce = (0..n).map(|j| (0..keys).map(|k| nonce(j, k, 0)).collect()).collect();
+    s.stored_blind = blind
+        .iter()
+        .map(|b| b.iter().map(|x| x[0]).collect())
+        .collect();
+    s.stored_nonce = (0..n)
+        .map(|j| (0..keys).map(|k| nonce(j, k, 0)).collect())
+        .collect();
     s.stored_challenge = gs;
     s
 }
@@ -1188,7 +1458,11 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
     /// Release of one key's stored vector: every validator posts its share and blind, each post is
     /// checked against the validator's commitment and fingerprint, and any `2f + 1` valid posts
     /// interpolate. Returns the vector and the validators whose posts failed.
-    pub fn release(&mut self, key: usize, adv: &mut dyn Adversary<F, K>) -> Option<(Vec<F>, BTreeSet<usize>)> {
+    pub fn release(
+        &mut self,
+        key: usize,
+        adv: &mut dyn Adversary<F, K>,
+    ) -> Option<(Vec<F>, BTreeSet<usize>)> {
         let corrupt = adv.corrupt().clone();
         let points: Vec<F> = (1..=self.n as u64).map(F::from_u64).collect();
         // No stored shares: the session gave no keys, or not this one.
@@ -1205,7 +1479,12 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
             if corrupt.contains(&j) {
                 adv.act(j, Msg::Release(&mut post), &self.public);
             }
-            self.traffic.add(Stage::Release, j, self.n, len as u64 * F::BITS + F::BITS * K::DEG as u64 + 256);
+            self.traffic.add(
+                Stage::Release,
+                j,
+                self.n,
+                len as u64 * F::BITS + F::BITS * K::DEG as u64 + 256,
+            );
             let mode = self.commitments;
             let valid = post.as_ref().is_some_and(|p| {
                 p.stored.len() == len
@@ -1224,29 +1503,42 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
                         ))
                     && match mode {
                         Commitments::Hash => {
-                            hash_share(mode, b"stored", &p.stored, p.blind, &p.nonce) == self.public.share_commits[j].0[key]
+                            hash_share(mode, b"stored", &p.stored, p.blind, &p.nonce)
+                                == self.public.share_commits[j].0[key]
                         }
                         Commitments::Ideal => {
-                            hash_share(mode, b"stored", &[], K::ZERO, &[0; 32]) == self.public.share_commits[j].0[key]
+                            hash_share(mode, b"stored", &[], K::ZERO, &[0; 32])
+                                == self.public.share_commits[j].0[key]
                                 && *p == honest
                         }
                     }
                     && canonical(&p.stored)
                     && p.blind.is_canonical()
-                    && dot_fk(&self.stored_challenge[key], &p.stored) + p.blind == self.public.fingerprints[j].0[key]
+                    && dot_fk(&self.stored_challenge[key], &p.stored) + p.blind
+                        == self.public.fingerprints[j].0[key]
             });
             if !valid {
                 bad.insert(j);
             }
             posts.push(post);
         }
-        let good: Vec<usize> = (0..self.n).filter(|j| !bad.contains(j)).take(2 * self.f + 1).collect();
+        let good: Vec<usize> = (0..self.n)
+            .filter(|j| !bad.contains(j))
+            .take(2 * self.f + 1)
+            .collect();
         if good.len() < 2 * self.f + 1 {
             return None;
         }
-        let l = lagrange(&good.iter().map(|&j| points[j]).collect::<Vec<F>>(), F::ZERO);
+        let l = lagrange(
+            &good.iter().map(|&j| points[j]).collect::<Vec<F>>(),
+            F::ZERO,
+        );
         let out = (0..len)
-            .map(|r| good.iter().zip(&l).fold(F::ZERO, |s, (&j, &l)| s + l * posts[j].as_ref().unwrap().stored[r]))
+            .map(|r| {
+                good.iter().zip(&l).fold(F::ZERO, |s, (&j, &l)| {
+                    s + l * posts[j].as_ref().unwrap().stored[r]
+                })
+            })
             .collect();
         Some((out, bad))
     }

@@ -103,8 +103,16 @@ fn extend(
             t[i] |= (((a[i / 8] >> (i % 8)) & 1) as u128) << j;
         }
     }
-    let sent = q.into_iter().enumerate().map(|(i, x)| [x, x ^ s].map(|v| pad(b"IKNP", i, v))).collect();
-    let got = t.into_iter().enumerate().map(|(i, x)| pad(b"IKNP", i, x)).collect();
+    let sent = q
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| [x, x ^ s].map(|v| pad(b"IKNP", i, v)))
+        .collect();
+    let got = t
+        .into_iter()
+        .enumerate()
+        .map(|(i, x)| pad(b"IKNP", i, x))
+        .collect();
     (sent, got)
 }
 
@@ -120,7 +128,10 @@ fn children(layer: &[u128], missing: Option<usize>) -> (Vec<u128>, [u128; 2]) {
     let mut sums = [0; 2];
     for branch in 0..2 {
         let aes = Aes128::new(&AesBlock::from([0xd4 + branch as u8; 16]));
-        let mut v: Vec<_> = layer.iter().map(|x| AesBlock::from(x.to_le_bytes())).collect();
+        let mut v: Vec<_> = layer
+            .iter()
+            .map(|x| AesBlock::from(x.to_le_bytes()))
+            .collect();
         aes.encrypt_blocks(&mut v);
         for (i, x) in v.into_iter().enumerate() {
             if Some(i) != missing {
@@ -153,8 +164,13 @@ impl RandomOt {
         let n = count.max(1 << 14).next_multiple_of(TREES / 2);
         let width = 2 * n / TREES;
         let depth = width.next_power_of_two().ilog2() as usize;
-        let points: Vec<_> = (0..TREES).map(|_| rx.below(width as u64) as usize).collect();
-        let choices: Vec<_> = points.iter().flat_map(|&p| (0..depth).rev().map(move |l| p >> l & 1 == 0)).collect();
+        let points: Vec<_> = (0..TREES)
+            .map(|_| rx.below(width as u64) as usize)
+            .collect();
+        let choices: Vec<_> = points
+            .iter()
+            .flat_map(|&p| (0..depth).rev().map(move |l| p >> l & 1 == 0))
+            .collect();
         let (pairs, selected) = extend(&mut tx, &mut rx, sender, &choices, wire);
         let mut b = vec![Block::ZERO; 2 * n];
         let mut a = b.clone();
@@ -177,7 +193,8 @@ impl RandomOt {
                 full = next;
                 partial = known;
             }
-            let correction = wire.correction(sender, full[..width].iter().fold(delta, |x, y| x ^ y));
+            let correction =
+                wire.correction(sender, full[..width].iter().fold(delta, |x, y| x ^ y));
             partial[p] = partial[..width].iter().fold(correction, |x, y| x ^ y);
             for j in 0..width {
                 let idx = TREES * j + tree;
@@ -193,16 +210,31 @@ impl RandomOt {
         b.truncate(count);
         a.truncate(count);
         bits.truncate(count);
-        Self { tx: b, rx: a, choices: bits, delta, at: 0 }
+        Self {
+            tx: b,
+            rx: a,
+            choices: bits,
+            delta,
+            at: 0,
+        }
     }
 
     pub fn draw<T>(&mut self, sample: impl Fn(&mut Rng) -> T) -> ([T; 2], Receiver<T>) {
         let i = self.at;
         self.at += 1;
-        let expand = |v: u128| sample(&mut Rng::new(&[b"random OT pad", &(i as u64).to_le_bytes(), &v.to_le_bytes()]));
+        let expand = |v: u128| {
+            sample(&mut Rng::new(&[
+                b"random OT pad",
+                &(i as u64).to_le_bytes(),
+                &v.to_le_bytes(),
+            ]))
+        };
         let x = u128::from(self.tx[i]);
         let pair = [expand(x), expand(x ^ self.delta)];
-        let out = Receiver { bit: self.choices[i] != 0, pad: expand(self.rx[i].into()) };
+        let out = Receiver {
+            bit: self.choices[i] != 0,
+            pad: expand(self.rx[i].into()),
+        };
         (pair, out)
     }
 }

@@ -4,8 +4,9 @@ use crate::{
     mlkem::{MlKem768, Toy, decapsulation_key, encapsulation_key},
     pcg::{DealtPcg, QaParams, Set, Tamper},
     protocol::{
-        Abort, Adversary, Blame, Commitments, FnAdversary, Honest, Msg, MuTree, Outcome, PrfCoins, ProductOpen, Public,
-        Session, Setup, Shape, SharedCoins, Stage, check_products, hash_share, lagrange_rows, run,
+        Abort, Adversary, Blame, Commitments, FnAdversary, Honest, Msg, MuTree, Outcome, PrfCoins,
+        ProductOpen, Public, Session, Setup, Shape, SharedCoins, Stage, check_products, hash_share,
+        lagrange_rows, run,
     },
     rng::{Hash, Rng, Tape, h256},
     setup::{Fault, Message},
@@ -23,7 +24,13 @@ fn slots_for(keys: usize) -> usize {
 }
 
 fn ideal(members: usize, keys: usize, d: usize, seed: &[u8]) -> IdealCorr<F, Ext> {
-    IdealCorr::sample(members, slots_for(keys), d, keys * BLIND, &mut Rng::new(&[b"ideal", seed]))
+    IdealCorr::sample(
+        members,
+        slots_for(keys),
+        d,
+        keys * BLIND,
+        &mut Rng::new(&[b"ideal", seed]),
+    )
 }
 
 fn setup<'a>(
@@ -48,7 +55,9 @@ fn setup<'a>(
 /// holds, and `s`, `e` are exactly the centred binomial of the shared signs. `None` when a release
 /// finds fewer than `2f + 1` valid shares.
 fn keys_ok(s: &mut Session<F, Ext>, adv: &mut dyn Adversary<F, Ext>) -> Option<Vec<[u8; 1184]>> {
-    let Outcome::Keys(keys) = s.outcome.clone() else { panic!("no keys: {:?}", s.outcome) };
+    let Outcome::Keys(keys) = s.outcome.clone() else {
+        panic!("no keys: {:?}", s.outcome)
+    };
     let mut eks = Vec::new();
     for (index, key) in keys.iter().enumerate() {
         let ek = encapsulation_key(&key.seed, &key.public);
@@ -87,7 +96,11 @@ fn honest_run_ideal_correlations_gives_valid_keys() {
     let shape = MlKem768::new();
     for (n, members, keys) in [(4, 3, 1), (7, 5, 2), (10, 10, 1)] {
         let corr = ideal(members, keys, 4, b"a");
-        let mut s = run(&setup(n, members, keys, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
+        let mut s = run(
+            &setup(n, members, keys, &shape, &corr),
+            &mut PrfCoins(h256(&[b"k"])),
+            &mut Honest::new(),
+        );
         let eks = assert_keys_ok(&mut s, &mut Honest::new());
         assert_eq!(eks.len(), keys);
         assert!(s.bad_output_shares.is_empty());
@@ -98,10 +111,23 @@ fn honest_run_ideal_correlations_gives_valid_keys() {
 fn honest_run_with_expanded_seeds_gives_a_valid_key() {
     // The correlation generator end to end at the parameters of the report: c = 4, t = 16.
     let shape = MlKem768::new();
-    let params = QaParams { log_n: 13, c: 4, log_t: 4 };
+    let params = QaParams {
+        log_n: 13,
+        c: 4,
+        log_t: 4,
+    };
     let corr = DealtPcg::deal(params, 4, b"public", b"simulation", None, 4);
-    assert!(crate::corr::consistent(&(0..4).map(|i| corr.member(i)).collect::<Vec<_>>(), params.n(), params.n(), 4));
-    let mut s = run(&setup(7, 4, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
+    assert!(crate::corr::consistent(
+        &(0..4).map(|i| corr.member(i)).collect::<Vec<_>>(),
+        params.n(),
+        params.n(),
+        4
+    ));
+    let mut s = run(
+        &setup(7, 4, 1, &shape, &corr),
+        &mut PrfCoins(h256(&[b"k"])),
+        &mut Honest::new(),
+    );
     assert_keys_ok(&mut s, &mut Honest::new());
 }
 
@@ -110,7 +136,11 @@ fn coefficients_follow_the_centred_binomial() {
     // 4 keys, 6,144 coefficients of s and e: chi-square against (1, 4, 6, 4, 1) / 16.
     let shape = MlKem768::new();
     let corr = ideal(3, 4, 4, b"cbd");
-    let s = run(&setup(4, 3, 4, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
+    let s = run(
+        &setup(4, 3, 4, &shape, &corr),
+        &mut PrfCoins(h256(&[b"k"])),
+        &mut Honest::new(),
+    );
     let mut counts = [0f64; 5];
     for signs in &s.debug_signs {
         for v in shape.vals_from_signs(signs) {
@@ -130,17 +160,30 @@ fn coefficients_follow_the_centred_binomial() {
 
 type Act<'a> = Box<dyn FnMut(usize, Msg<'_, F, Ext>, &Public<F, Ext>) + 'a>;
 fn adversary<'a>(corrupt: &[usize], act: Act<'a>) -> FnAdversary<Act<'a>> {
-    FnAdversary { corrupt: corrupt.iter().copied().collect(), act }
+    FnAdversary {
+        corrupt: corrupt.iter().copied().collect(),
+        act,
+    }
 }
 #[track_caller]
 fn blamed(s: &Session<F, Ext>) -> (Stage, BTreeSet<Blame>) {
     match &s.outcome {
-        Outcome::Abort(Abort { stage, blamed, public_key_visible }) => {
+        Outcome::Abort(Abort {
+            stage,
+            blamed,
+            public_key_visible,
+        }) => {
             assert!(!public_key_visible);
-            assert!(s.public.t_opens.is_empty(), "a share of the public key was posted before the abort");
+            assert!(
+                s.public.t_opens.is_empty(),
+                "a share of the public key was posted before the abort"
+            );
             (*stage, blamed.clone())
         }
-        other => panic!("expected an abort, got {:?}", matches!(other, Outcome::Keys(_))),
+        other => panic!(
+            "expected an abort, got {:?}",
+            matches!(other, Outcome::Keys(_))
+        ),
     }
 }
 fn only(v: usize) -> BTreeSet<Blame> {
@@ -162,7 +205,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(1)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Products, only(1))
+    );
     // A shift of x^2 with the matching shift of the mask square guessed blind: still caught.
     let mut adv = adversary(
         &[1],
@@ -174,7 +220,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(1)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Products, only(1))
+    );
     // An opening that differs from the commitment, and a withheld one: blamed without an audit.
     let mut adv = adversary(
         &[2],
@@ -184,7 +233,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Products, only(2))
+    );
     let mut adv = adversary(
         &[2],
         Box::new(|_, msg, _| {
@@ -193,17 +245,28 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Products, only(2))
+    );
     // A wrong explicit share in one dealing: the fingerprints leave degree 2f.
     let mut adv = adversary(
         &[6],
         Box::new(|_, msg, _| {
-            if let Msg::Deal { round: 3, to: 4, share } = msg {
+            if let Msg::Deal {
+                round: 3,
+                to: 4,
+                share,
+            } = msg
+            {
                 *share = *share + F(1)
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Fingerprint, only(6)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Fingerprint, only(6))
+    );
     // A dealer moves the secret of one dealing and keeps its shares on a polynomial of degree 2f
     // (n = 7: dealer 6 computes the shares of validators 6, 0, 1; the others are pairwise-key
     // outputs). Every degree check passes; the value no longer matches the authenticated one.
@@ -213,12 +276,20 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
     let mut adv = adversary(
         &[6],
         Box::new(move |_, msg, _| {
-            if let Msg::Deal { round: 0, to, share } = msg {
+            if let Msg::Deal {
+                round: 0,
+                to,
+                share,
+            } = msg
+            {
                 *share = *share + shift[&to]
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(6)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Mac, only(6))
+    );
     // A member opens value - R shifted: the sharing is consistent, the MAC check fails.
     let mut adv = adversary(
         &[3],
@@ -228,7 +299,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(3)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Mac, only(3))
+    );
     // A validator lies in a fingerprint.
     let mut adv = adversary(
         &[5],
@@ -238,7 +312,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Fingerprint, only(5)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Fingerprint, only(5))
+    );
     // A member lies in the MAC check value, or opens a different one, or withholds it.
     let mut adv = adversary(
         &[0],
@@ -248,7 +325,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(0)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Mac, only(0))
+    );
     let mut adv = adversary(
         &[0],
         Box::new(|_, msg, _| {
@@ -257,7 +337,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(0)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Mac, only(0))
+    );
     let mut adv = adversary(
         &[0],
         Box::new(|_, msg, _| {
@@ -266,7 +349,10 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Mac, only(0)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Mac, only(0))
+    );
     // Two members shift the conversion openings so that the opened sum is unchanged: nothing is
     // wrong with any shared value, the run completes, and the key is valid.
     let mut adv = adversary(
@@ -290,14 +376,21 @@ fn each_deviation_aborts_before_the_public_key_and_blames_only_its_author() {
     );
     assert_eq!(
         blamed(&run(&st, &mut coins(), &mut adv)),
-        (Stage::Products, [Blame::Validator(1), Blame::Validator(4)].into())
+        (
+            Stage::Products,
+            [Blame::Validator(1), Blame::Validator(4)].into()
+        )
     );
 }
 
 #[test]
 fn a_tampered_correlation_is_caught_and_traced_to_its_sender() {
     let shape = MlKem768::new();
-    let params = QaParams { log_n: 13, c: 2, log_t: 2 };
+    let params = QaParams {
+        log_n: 13,
+        c: 2,
+        log_t: 2,
+    };
     for (set, stage) in [
         (Set::Product(0), Stage::Products),
         (Set::Product(1), Stage::Products),
@@ -305,8 +398,16 @@ fn a_tampered_correlation_is_caught_and_traced_to_its_sender() {
         (Set::MacHigh, Stage::Mac),
     ] {
         let side = usize::from(matches!(set, Set::Product(1) | Set::MacHigh));
-        let fault = Fault { side, message: Message::Last };
-        let tamper = Tamper { pair: (0, 2), set, key: 1, fault };
+        let fault = Fault {
+            side,
+            message: Message::Last,
+        };
+        let tamper = Tamper {
+            pair: (0, 2),
+            set,
+            key: 1,
+            fault,
+        };
         let corr = DealtPcg::deal(params, 3, b"public", b"simulation", Some(tamper), 3);
         let mut st = setup(4, 3, 1, &shape, &corr);
         st.committee = vec![3, 2, 1];
@@ -316,11 +417,19 @@ fn a_tampered_correlation_is_caught_and_traced_to_its_sender() {
     // The same in the ideal model: one member's share of a product is wrong at the source.
     let mut corr = ideal(3, 1, 4, b"bad");
     corr.corr[1].c[0][50] = corr.corr[1].c[0][50] + F(1);
-    let s = run(&setup(4, 3, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
+    let s = run(
+        &setup(4, 3, 1, &shape, &corr),
+        &mut PrfCoins(h256(&[b"k"])),
+        &mut Honest::new(),
+    );
     assert_eq!(blamed(&s), (Stage::Products, [Blame::SeedSource].into()));
     let mut corr = ideal(3, 1, 4, b"bad");
     corr.corr[2].mac[10] = corr.corr[2].mac[10] + Ext::ONE;
-    let s = run(&setup(4, 3, 1, &shape, &corr), &mut PrfCoins(h256(&[b"k"])), &mut Honest::new());
+    let s = run(
+        &setup(4, 3, 1, &shape, &corr),
+        &mut PrfCoins(h256(&[b"k"])),
+        &mut Honest::new(),
+    );
     assert_eq!(blamed(&s), (Stage::Mac, [Blame::SeedSource].into()));
 }
 
@@ -349,7 +458,9 @@ fn output_and_release_never_abort_and_cannot_be_steered() {
     let mut s = run(&st, &mut PrfCoins(h256(&[b"k"])), &mut adv);
     assert_eq!(s.bad_output_shares, [0, 4, 9].into());
     // One attempt, the same key as the honest run, and it releases with the corrupt posts dropped.
-    let Outcome::Keys(keys) = s.outcome.clone() else { panic!() };
+    let Outcome::Keys(keys) = s.outcome.clone() else {
+        panic!()
+    };
     assert_eq!(encapsulation_key(&keys[0].seed, &keys[0].public), ek[0]);
     let (s_hat, bad) = s.release(0, &mut adv).unwrap();
     assert_eq!(bad, [0, 4].into());
@@ -435,7 +546,11 @@ fn fuzz_deviations_never_blame_an_honest_validator() {
                 _ => {}
             },
         };
-        let mut s = run(&st, &mut PrfCoins(h256(&[b"k", &trial.to_le_bytes()])), &mut adv);
+        let mut s = run(
+            &st,
+            &mut PrfCoins(h256(&[b"k", &trial.to_le_bytes()])),
+            &mut adv,
+        );
         match s.outcome.clone() {
             Outcome::Abort(a) => {
                 aborts += 1;
@@ -443,7 +558,9 @@ fn fuzz_deviations_never_blame_an_honest_validator() {
                 assert!(!a.blamed.is_empty(), "trial {trial}: an abort names nobody");
                 for b in &a.blamed {
                     match b {
-                        Blame::Validator(v) => assert!(corrupt.contains(v), "trial {trial}: honest {v} blamed"),
+                        Blame::Validator(v) => {
+                            assert!(corrupt.contains(v), "trial {trial}: honest {v} blamed")
+                        }
                         other => panic!("trial {trial}: {other:?} blamed with a sound source"),
                     }
                 }
@@ -453,16 +570,26 @@ fn fuzz_deviations_never_blame_an_honest_validator() {
                 // Whatever was touched did not change any shared value: the key is valid. A
                 // release can lack valid shares only when more than f validators deviated.
                 if keys_ok(&mut s, &mut Honest::new()).is_none() {
-                    assert!(corrupt.len() > f, "trial {trial}: release failed with {} deviators", corrupt.len());
+                    assert!(
+                        corrupt.len() > f,
+                        "trial {trial}: release failed with {} deviators",
+                        corrupt.len()
+                    );
                 }
             }
             Outcome::Stalled(who) => {
-                assert!(who.is_subset(&corrupt) && corrupt.len() > f, "trial {trial}: stalled by {who:?}");
+                assert!(
+                    who.is_subset(&corrupt) && corrupt.len() > f,
+                    "trial {trial}: stalled by {who:?}"
+                );
             }
             other => panic!("trial {trial}: {other:?}"),
         }
     }
-    assert!(aborts >= 10 && completions >= 3, "aborts {aborts} completions {completions}");
+    assert!(
+        aborts >= 10 && completions >= 3,
+        "aborts {aborts} completions {completions}"
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -499,8 +626,15 @@ type T5 = Fp<TOY_P>;
 /// Run the whole protocol once for every value of the honest parties' randomness, with the
 /// coalition's randomness fixed. Returns, per public output and per secret, the weighted multiset
 /// of coalition views, and the number of runs.
-fn enumerate_views(committee: &[usize], coalition: &BTreeSet<usize>, seed: u8, prefix: &[u32]) -> (Views, u64) {
-    let corrupt_members: BTreeSet<usize> = (0..committee.len()).filter(|i| coalition.contains(&committee[*i])).collect();
+fn enumerate_views(
+    committee: &[usize],
+    coalition: &BTreeSet<usize>,
+    seed: u8,
+    prefix: &[u32],
+) -> (Views, u64) {
+    let corrupt_members: BTreeSet<usize> = (0..committee.len())
+        .filter(|i| coalition.contains(&committee[*i]))
+        .collect();
     let fixed_seed = h256(&[b"coalition", &[seed]]);
     let mut fixed = BTreeMap::new();
     let shape = Toy(1);
@@ -529,7 +663,12 @@ fn enumerate_views(committee: &[usize], coalition: &BTreeSet<usize>, seed: u8, p
             session: h256(&[b"toy"]),
             commitments: Commitments::Ideal,
         };
-        let mut coins = TapeCoins { corrupt: coalition, fixed: &mut fixed, seed: fixed_seed, tape: &mut tape };
+        let mut coins = TapeCoins {
+            corrupt: coalition,
+            fixed: &mut fixed,
+            seed: fixed_seed,
+            tape: &mut tape,
+        };
         let s = run(&st, &mut coins, &mut Honest::new());
         match &s.outcome {
             Outcome::Keys(keys) => {
@@ -577,7 +716,12 @@ fn compare_views(committee: &[usize], coalition: &[usize], seed: u8) -> Result<S
         for (public, secrets) in part {
             for (secret, views) in secrets {
                 for (view, w) in views {
-                    *all.entry(public.clone()).or_default().entry(secret.clone()).or_default().entry(view).or_default() += w;
+                    *all.entry(public.clone())
+                        .or_default()
+                        .entry(secret.clone())
+                        .or_default()
+                        .entry(view)
+                        .or_default() += w;
                 }
             }
         }
@@ -593,15 +737,21 @@ fn compare_views(committee: &[usize], coalition: &[usize], seed: u8) -> Result<S
         distinct_views += first.len();
         for (views, total) in secrets.values().zip(&totals) {
             if views.len() != first.len() {
-                return Err(format!("public {public:?}: the sets of possible views differ between secrets"));
+                return Err(format!(
+                    "public {public:?}: the sets of possible views differ between secrets"
+                ));
             }
             for (view, w) in views {
                 let Some(w0) = first.get(view) else {
-                    return Err(format!("public {public:?}: a view occurs for one secret only"));
+                    return Err(format!(
+                        "public {public:?}: a view occurs for one secret only"
+                    ));
                 };
                 // w / total == w0 / totals[0], in integers.
                 if w * totals[0] != w0 * total {
-                    return Err(format!("public {public:?}: view probabilities differ between secrets"));
+                    return Err(format!(
+                        "public {public:?}: view probabilities differ between secrets"
+                    ));
                 }
             }
         }
@@ -618,7 +768,9 @@ fn compare_views(committee: &[usize], coalition: &[usize], seed: u8) -> Result<S
     if w[0] != w[1] {
         return Err(format!("the signs are not equally likely: {w:?}"));
     }
-    Ok(format!("{runs} runs, {distinct_views} distinct views per sign"))
+    Ok(format!(
+        "{runs} runs, {distinct_views} distinct views per sign"
+    ))
 }
 
 /// The committee is 2f + 1 = 3 validators and both colluders are members: one honest member.
@@ -640,7 +792,10 @@ fn exhaustive_privacy_member_and_outside_validator_collude() {
 #[test]
 fn exhaustive_comparison_fails_for_a_full_quorum() {
     let err = compare_views(&[0, 1, 3], &[0, 1, 2], 3).unwrap_err();
-    assert!(err.contains("differ") || err.contains("one secret only"), "{err}");
+    assert!(
+        err.contains("differ") || err.contains("one secret only"),
+        "{err}"
+    );
 }
 
 /// Exhaust all nonzero y shifts and all c, M shifts for one used slot.
@@ -649,7 +804,11 @@ fn exhaustive_product_check_soundness() {
     fn worst<const P: u32>(d: usize) {
         let mut worst = 0;
         let q = (P as u64).pow(d as u32);
-        let limbs = |v: u64| (0..d).map(|l| Fp::<P>(((v / (P as u64).pow(l as u32)) % P as u64) as u32)).collect::<Vec<_>>();
+        let limbs = |v: u64| {
+            (0..d)
+                .map(|l| Fp::<P>(((v / (P as u64).pow(l as u32)) % P as u64) as u32))
+                .collect::<Vec<_>>()
+        };
         for dy in 1..P {
             for dc in (0..q).map(limbs) {
                 for dm in (0..q).map(limbs) {
@@ -660,7 +819,8 @@ fn exhaustive_product_check_soundness() {
                             continue;
                         }
                         for m in (0..q).map(limbs) {
-                            let mu = crate::field::mask_mul(&m, &m, crate::field::least_non_residue());
+                            let mu =
+                                crate::field::mask_mul(&m, &m, crate::field::least_non_residue());
                             let open = ProductOpen {
                                 w: vec![y],
                                 root: [0; 32],
@@ -674,7 +834,11 @@ fn exhaustive_product_check_soundness() {
                 }
             }
         }
-        assert!(worst > 0 && worst <= 2 * P as u64, "p={P}, d={d}: {worst} of {}", P as u64 * q);
+        assert!(
+            worst > 0 && worst <= 2 * P as u64,
+            "p={P}, d={d}: {worst} of {}",
+            P as u64 * q
+        );
     }
     worst::<5>(1);
     worst::<7>(1);
@@ -689,7 +853,9 @@ fn zero_slots_require_bound_mask_openings() {
     let coins = || PrfCoins(h256(&[b"zero coins"]));
     let mut honest = run(&st, &mut coins(), &mut Honest::new());
     assert_keys_ok(&mut honest, &mut Honest::new());
-    let count = (0..corr.slots() - BLIND).filter(|&k| corr.corr.iter().fold(F(0), |a, m| a + m.x[k]) == F(0)).count();
+    let count = (0..corr.slots() - BLIND)
+        .filter(|&k| corr.corr.iter().fold(F(0), |a, m| a + m.x[k]) == F(0))
+        .count();
     assert!(count > 0);
     assert!(honest.public.zero_opens.iter().all(|p| p.len() == count));
     for which in 0..4 {
@@ -706,7 +872,10 @@ fn zero_slots_require_bound_mask_openings() {
                 }
             }),
         );
-        assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)));
+        assert_eq!(
+            blamed(&run(&st, &mut coins(), &mut adv)),
+            (Stage::Products, only(2))
+        );
     }
 }
 
@@ -725,9 +894,16 @@ fn toy_slot_selection_preserves_the_enumeration() {
             session: h256(&[b"toy"]),
             commitments: Commitments::Ideal,
         };
-        let (x, m) = corr.corr.iter().fold((Fp(0), Fp(0)), |(x, m), row| (x + row.x[0], m + row.m[0][0]));
+        let (x, m) = corr.corr.iter().fold((Fp(0), Fp(0)), |(x, m), row| {
+            (x + row.x[0], m + row.m[0][0])
+        });
         let usable = x != Fp(0) && m != Fp(0);
-        let out = run(&st, &mut PrfCoins(h256(&[b"toy coins"])), &mut Honest::new()).outcome;
+        let out = run(
+            &st,
+            &mut PrfCoins(h256(&[b"toy coins"])),
+            &mut Honest::new(),
+        )
+        .outcome;
         if usable {
             assert!(matches!(out, Outcome::Keys(_)));
         } else {
@@ -791,7 +967,10 @@ fn private_deal_openings_bind_each_recipient() {
     assert_eq!(s.public.deal_commits.len(), 4);
     assert!(s.public.deal_commits.iter().all(|v| v.len() == 3));
     let rounds = st.converted().div_ceil(2);
-    assert_eq!(s.traffic.stage(Stage::Deal, 0), 12 * rounds as u64 + 3 * 512 + crate::auth::SIGNATURE_BITS);
+    assert_eq!(
+        s.traffic.stage(Stage::Deal, 0),
+        12 * rounds as u64 + 3 * 512 + crate::auth::SIGNATURE_BITS
+    );
     for recipient in [0, 1, 2] {
         let mut adv = adversary(
             &[3],
@@ -803,7 +982,10 @@ fn private_deal_openings_bind_each_recipient() {
                 }
             }),
         );
-        assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Deal, only(3)));
+        assert_eq!(
+            blamed(&run(&st, &mut coins(), &mut adv)),
+            (Stage::Deal, only(3))
+        );
     }
 }
 
@@ -843,7 +1025,11 @@ fn a_non_canonical_product_share_is_blamed_at_the_opening() {
                 }
             }),
         );
-        assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)), "part {part}");
+        assert_eq!(
+            blamed(&run(&st, &mut coins(), &mut adv)),
+            (Stage::Products, only(2)),
+            "part {part}"
+        );
     }
 }
 
@@ -864,8 +1050,17 @@ fn a_non_canonical_zero_opening_is_blamed_under_the_senders_own_root() {
         Box::new(|_, msg, public| match msg {
             Msg::Products(m) => m.root = tree.nodes[1],
             Msg::ZeroOpenings(proofs) => {
-                let square = |k: usize| public.product_opens.iter().flatten().fold(F(0), |a, m| a + m.w[k]);
-                *proofs = (0..masked).filter(|&k| square(k) == F(0)).map(|k| tree.open(&mu, k)).collect();
+                let square = |k: usize| {
+                    public
+                        .product_opens
+                        .iter()
+                        .flatten()
+                        .fold(F(0), |a, m| a + m.w[k])
+                };
+                *proofs = (0..masked)
+                    .filter(|&k| square(k) == F(0))
+                    .map(|k| tree.open(&mu, k))
+                    .collect();
                 opened = proofs.len();
             }
             _ => {}
@@ -899,7 +1094,10 @@ fn a_non_canonical_dealt_share_is_blamed_on_its_dealer() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Deal, only(3)));
+    assert_eq!(
+        blamed(&run(&st, &mut coins(), &mut adv)),
+        (Stage::Deal, only(3))
+    );
     let mut adv = adversary(
         &[3],
         Box::new(|_, msg, _| {
@@ -925,7 +1123,10 @@ fn a_non_canonical_conversion_opening_is_blamed_on_its_sender() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv)), (Stage::Conversion, only(1)));
+    assert_eq!(
+        blamed(&run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv)),
+        (Stage::Conversion, only(1))
+    );
 }
 
 #[test]
@@ -938,7 +1139,11 @@ fn a_non_canonical_fingerprint_is_blamed_on_its_sender() {
             &[1],
             Box::new(move |_, msg, _| {
                 if let Msg::Fingerprint { stored, public } = msg {
-                    let limb = if which == 0 { &mut stored[0].0[0] } else { &mut public[0].0[12] };
+                    let limb = if which == 0 {
+                        &mut stored[0].0[0]
+                    } else {
+                        &mut public[0].0[12]
+                    };
                     *limb = lifted(*limb);
                 }
             }),
@@ -963,7 +1168,10 @@ fn a_non_canonical_mac_share_is_blamed_on_its_sender() {
             }
         }),
     );
-    assert_eq!(blamed(&run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv)), (Stage::Mac, only(0)));
+    assert_eq!(
+        blamed(&run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv)),
+        (Stage::Mac, only(0))
+    );
 }
 
 /// A validator that commits to a second encoding of its share of the public vector and opens it.
@@ -988,7 +1196,9 @@ fn a_non_canonical_output_share_is_rejected_under_the_senders_own_commitment() {
         let mut adv = adversary(
             &[1],
             Box::new(|_, msg, _| match msg {
-                Msg::ShareCommit { public: commits, .. } => commits[0] = commit,
+                Msg::ShareCommit {
+                    public: commits, ..
+                } => commits[0] = commit,
                 Msg::TOpen(Some(post)) => {
                     post.public[0] = public.clone();
                     post.blind[0] = blind;
@@ -999,7 +1209,9 @@ fn a_non_canonical_output_share_is_rejected_under_the_senders_own_commitment() {
         let s = run(&st, &mut coins(), &mut adv);
         drop(adv);
         assert_eq!(s.bad_output_shares, [1].into(), "which {which}");
-        let Outcome::Keys(keys) = &s.outcome else { panic!("no keys") };
+        let Outcome::Keys(keys) = &s.outcome else {
+            panic!("no keys")
+        };
         assert_eq!(encapsulation_key(&keys[0].seed, &keys[0].public), ek[0]);
     }
 }
@@ -1034,7 +1246,9 @@ fn a_non_canonical_released_share_is_rejected_under_the_senders_own_commitment()
         let mut adv = adversary(
             &[1],
             Box::new(|_, msg, _| match msg {
-                Msg::ShareCommit { stored: commits, .. } => commits[0] = commit,
+                Msg::ShareCommit {
+                    stored: commits, ..
+                } => commits[0] = commit,
                 Msg::Release(Some(post)) => {
                     post.stored = stored.clone();
                     post.blind = blind;

@@ -86,7 +86,11 @@ impl PublicA {
         let mut rng = Rng::new(&[b"qa-sd public multipliers", seed]);
         let mut a = vec![vec![L5::basis(0); p.n()]];
         for _ in 1..p.c {
-            a.push((0..p.n()).map(|_| L5(std::array::from_fn(|_| rng.field()))).collect());
+            a.push(
+                (0..p.n())
+                    .map(|_| L5(std::array::from_fn(|_| rng.field())))
+                    .collect(),
+            );
         }
         PublicA(a)
     }
@@ -102,7 +106,13 @@ pub struct Sparse {
 
 impl Sparse {
     pub fn sample(p: &QaParams, rng: &mut Rng) -> Self {
-        let pos = (0..p.c).map(|_| (0..p.t()).map(|_| rng.below(p.coset() as u64) as u32).collect()).collect();
+        let pos = (0..p.c)
+            .map(|_| {
+                (0..p.t())
+                    .map(|_| rng.below(p.coset() as u64) as u32)
+                    .collect()
+            })
+            .collect();
         let val = (0..p.c)
             .map(|_| {
                 (0..p.t())
@@ -174,7 +184,9 @@ static INVERSE: std::sync::LazyLock<[[F; TERMS]; TERMS]> = std::sync::LazyLock::
         }
     }
     for j in 0..TERMS {
-        let pivot = (j..TERMS).find(|&i| a[i][j] != F(0)).expect("invertible product map");
+        let pivot = (j..TERMS)
+            .find(|&i| a[i][j] != F(0))
+            .expect("invertible product map");
         a.swap(j, pivot);
         let scale = a[j][j].inv();
         for x in &mut a[j] {
@@ -194,8 +206,14 @@ static INVERSE: std::sync::LazyLock<[[F; TERMS]; TERMS]> = std::sync::LazyLock::
 });
 
 fn unpack(p: Products, nu: F) -> (F, [F; 4], [F; 4]) {
-    let products =
-        INVERSE.map(|row| F::reduce_u64(row.iter().enumerate().map(|(i, x)| x.0 as u64 * p[i / 5].0[i % 5].0 as u64).sum()));
+    let products = INVERSE.map(|row| {
+        F::reduce_u64(
+            row.iter()
+                .enumerate()
+                .map(|(i, x)| x.0 as u64 * p[i / 5].0[i % 5].0 as u64)
+                .sum(),
+        )
+    });
     let mut mu = [F(0); 4];
     let mut idx = 5;
     for i in 0..4 {
@@ -297,8 +315,14 @@ fn material(p: &QaParams, seed: &Hash) -> (Sparse, Ext) {
 }
 
 fn root_keys(seeds: &[Hash], members: [usize; 2]) -> [Hash; 2] {
-    members
-        .map(|i| h256(&[b"pair roots", &seeds[i], &(members[0] as u64).to_le_bytes(), &(members[1] as u64).to_le_bytes()]))
+    members.map(|i| {
+        h256(&[
+            b"pair roots",
+            &seeds[i],
+            &(members[0] as u64).to_le_bytes(),
+            &(members[1] as u64).to_le_bytes(),
+        ])
+    })
 }
 
 type BlockKeys = Vec<(usize, [DpfKey; 2])>;
@@ -327,7 +351,10 @@ fn generate_blocks(
                         }
                         let alpha = [low.0.pos[ba][k], high.0.pos[bb][l]];
                         let beta = setup.product(low.0.val[ba][k], high.0.val[bb][l].frob(power));
-                        keys.push(((k ^ l) * p.coset(), setup.generate(prg, p.depth(), alpha, beta)));
+                        keys.push((
+                            (k ^ l) * p.coset(),
+                            setup.generate(prg, p.depth(), alpha, beta),
+                        ));
                         index += 1;
                     }
                 }
@@ -335,7 +362,10 @@ fn generate_blocks(
             }
         }
     }
-    for (set, holder, e, delta) in [(Set::MacLow, 0, &low.0, high.1), (Set::MacHigh, 1, &high.0, low.1)] {
+    for (set, holder, e, delta) in [
+        (Set::MacLow, 0, &low.0, high.1),
+        (Set::MacHigh, 1, &high.0, low.1),
+    ] {
         for blk in 0..p.c {
             let mut keys = Vec::with_capacity(t);
             for k in 0..t {
@@ -378,7 +408,11 @@ fn pair(
     generate_blocks(p, prg, setup, inputs, tamper, |set, ba, bb, keys| {
         bits += keys.iter().map(|(_, ks)| ks[0].bits()).sum::<u64>();
         let start = cpu_time::ThreadTime::now();
-        let width = if matches!(set, Set::Product(_)) { L_DEG } else { L_DEG * EXT_DEG };
+        let width = if matches!(set, Set::Product(_)) {
+            L_DEG
+        } else {
+            L_DEG * EXT_DEG
+        };
         for side in 0..2 {
             let mut u = vec![vec![F(0); n]; width];
             for (base, ks) in &keys {
@@ -404,7 +438,11 @@ fn pair(
                     let coef = a.0[ba][s];
                     for i in 0..5 {
                         // Constant term of coef * Y^i, reduced by Y^5 = -4Y - 1.
-                        let weight = if i == 0 { coef.0[0] } else { F(0) - coef.0[5 - i] };
+                        let weight = if i == 0 {
+                            coef.0[0]
+                        } else {
+                            F(0) - coef.0[5 - i]
+                        };
                         let v = Ext(std::array::from_fn(|l| u[i * EXT_DEG + l][s]));
                         mac[side][s] = mac[side][s] + v.scale(weight);
                     }
@@ -413,7 +451,13 @@ fn pair(
         }
         expand += start.elapsed();
     });
-    PairOut { prod, mac, bits, keygen: begin.elapsed() - expand, expand }
+    PairOut {
+        prod,
+        mac,
+        bits,
+        keygen: begin.elapsed() - expand,
+        expand,
+    }
 }
 
 impl DealtPcg {
@@ -427,8 +471,17 @@ impl DealtPcg {
         tamper: Option<Tamper>,
         threads: usize,
     ) -> Self {
-        let seeds = (0..members).map(|i| h256(&[b"simulated private seed", tape, &(i as u64).to_le_bytes()])).collect();
-        Self::from_seeds(params, seeds, public_seed, h256(&[b"OT context", tape]), tamper, threads)
+        let seeds = (0..members)
+            .map(|i| h256(&[b"simulated private seed", tape, &(i as u64).to_le_bytes()]))
+            .collect();
+        Self::from_seeds(
+            params,
+            seeds,
+            public_seed,
+            h256(&[b"OT context", tape]),
+            tamper,
+            threads,
+        )
     }
 
     /// Independently supplied private batch seeds. The OT context is public domain separation.
@@ -440,7 +493,16 @@ impl DealtPcg {
         tamper: Option<Tamper>,
         threads: usize,
     ) -> Self {
-        Self::prefixes(params, seeds, public_seed, ot_context, tamper, threads, &[], |_| {})
+        Self::prefixes(
+            params,
+            seeds,
+            public_seed,
+            ot_context,
+            tamper,
+            threads,
+            &[],
+            |_| {},
+        )
     }
 
     /// Benchmark nested committees on a common tape. Each pair is generated and
@@ -462,7 +524,10 @@ impl DealtPcg {
         let a = PublicA::derive(p, public_seed);
         let prg = Prg::new();
         let start = cpu_time::ThreadTime::now();
-        let commitments: Vec<_> = seeds.iter().map(|s| h256(&[b"batch commitment", s])).collect();
+        let commitments: Vec<_> = seeds
+            .iter()
+            .map(|s| h256(&[b"batch commitment", s]))
+            .collect();
         let context = h256(&[
             b"pair session",
             public_seed,
@@ -500,7 +565,9 @@ impl DealtPcg {
         let mut prev = 0;
         for size in prefixes.iter().copied().chain([members]) {
             assert!(size > prev && size <= members);
-            let pairs: Vec<_> = (prev..size).flat_map(|j| (0..j).map(move |i| (i, j))).collect();
+            let pairs: Vec<_> = (prev..size)
+                .flat_map(|j| (0..j).map(move |i| (i, j)))
+                .collect();
             let next = Mutex::new(0usize);
             std::thread::scope(|scope| {
                 for _ in 0..threads.max(1) {
@@ -513,10 +580,16 @@ impl DealtPcg {
                             };
                             let Some(&(i, j)) = pairs.get(at) else { break };
                             let ids = [i, j];
-                            let ot = h256(&[b"OT pair", &ot_context, &(i as u64).to_le_bytes(), &(j as u64).to_le_bytes()]);
+                            let ot = h256(&[
+                                b"OT pair",
+                                &ot_context,
+                                &(i as u64).to_le_bytes(),
+                                &(j as u64).to_le_bytes(),
+                            ]);
                             let mut transcript = Transcript::default();
                             let change = tamper.filter(|m| m.pair == (i, j));
-                            let is_ot = |m: &Tamper| m.fault.message == crate::setup::Message::OtCorrection;
+                            let is_ot =
+                                |m: &Tamper| m.fault.message == crate::setup::Message::OtCorrection;
                             let start = cpu_time::ThreadTime::now();
                             let mut setup = PairSetup::record(
                                 root_keys(&seeds, ids),
@@ -526,13 +599,31 @@ impl DealtPcg {
                                 change.filter(is_ot).map(|m| m.fault),
                             );
                             let ot_elapsed = start.elapsed();
-                            let out = pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], change.filter(|m| !is_ot(m)));
+                            let out = pair(
+                                p,
+                                &a,
+                                &prg,
+                                &mut setup,
+                                [&inputs[i], &inputs[j]],
+                                change.filter(|m| !is_ot(m)),
+                            );
                             setup.finish().expect("record pair transcript");
                             let signing = cpu_time::ThreadTime::now();
                             let signatures = std::array::from_fn(|side| {
-                                let hash = pair_digest(&context, ids, side, &ot, &commitments, &transcript);
+                                let hash = pair_digest(
+                                    &context,
+                                    ids,
+                                    side,
+                                    &ot,
+                                    &commitments,
+                                    &transcript,
+                                );
                                 let signature = identities.sign(ids[side], &hash);
-                                assert!(auth::verify(&identities.verify[ids[side]], &hash, &signature));
+                                assert!(auth::verify(
+                                    &identities.verify[ids[side]],
+                                    &hash,
+                                    &signature
+                                ));
                                 signature
                             });
                             let signing_time = signing.elapsed();
@@ -549,7 +640,12 @@ impl DealtPcg {
                                 g.bits += out.bits;
                             }
                             let mut g = shared.lock().unwrap();
-                            g.0.push(Log { members: ids, ot, transcript, signatures });
+                            g.0.push(Log {
+                                members: ids,
+                                ot,
+                                transcript,
+                                signatures,
+                            });
                             g.1 += out.keygen + ot_elapsed + signing_time;
                             g.2 += out.expand;
                             g.3 = out.bits;
@@ -560,7 +656,11 @@ impl DealtPcg {
             prev = size;
             let mut shared = shared.lock().unwrap();
             let (keygen, expand, pair_side_bits) = (shared.1, shared.2, shared.3);
-            let logs = if size == members { std::mem::take(&mut shared.0) } else { shared.0.clone() };
+            let logs = if size == members {
+                std::mem::take(&mut shared.0)
+            } else {
+                shared.0.clone()
+            };
             let nu = least_non_residue::<F>();
             let mut corr = Vec::new();
             let mut seed_bits = Vec::new();
@@ -572,10 +672,16 @@ impl DealtPcg {
                 let products: Vec<_> = g.p.into_iter().map(|v| unpack(v, nu)).collect();
                 corr.push(MemberCorr {
                     x: xi[i].iter().map(|v| v.0[0]).collect(),
-                    m: (1..5).map(|l| xi[i].iter().map(|v| v.0[l]).collect()).collect(),
+                    m: (1..5)
+                        .map(|l| xi[i].iter().map(|v| v.0[l]).collect())
+                        .collect(),
                     w: products.iter().map(|v| v.0).collect(),
-                    c: (0..4).map(|l| products.iter().map(|v| v.1[l]).collect()).collect(),
-                    mu: (0..4).map(|l| products.iter().map(|v| v.2[l]).collect()).collect(),
+                    c: (0..4)
+                        .map(|l| products.iter().map(|v| v.1[l]).collect())
+                        .collect(),
+                    mu: (0..4)
+                        .map(|l| products.iter().map(|v| v.2[l]).collect())
+                        .collect(),
                     mac: g.mac,
                     delta: inputs[i].1,
                 });
@@ -648,20 +754,46 @@ impl Correlations<F, Ext> for DealtPcg {
             .map(|(i, _)| i)
             .collect();
         let prg = Prg::new();
-        let inputs: Vec<_> = self.seeds.iter().map(|s| material(&self.params, s)).collect();
+        let inputs: Vec<_> = self
+            .seeds
+            .iter()
+            .map(|s| material(&self.params, s))
+            .collect();
         for log in &self.logs {
             let ids = log.members;
             for side in 0..2 {
-                let hash = pair_digest(&self.context, ids, side, &log.ot, &self.commitments, &log.transcript);
+                let hash = pair_digest(
+                    &self.context,
+                    ids,
+                    side,
+                    &log.ot,
+                    &self.commitments,
+                    &log.transcript,
+                );
                 if !auth::verify(&self.verification[ids[side]], &hash, &log.signatures[side]) {
                     return CorrAudit::BadSource;
                 }
             }
-            if ids.iter().any(|&i| h256(&[b"batch commitment", &self.seeds[i]]) != self.commitments[i]) {
+            if ids
+                .iter()
+                .any(|&i| h256(&[b"batch commitment", &self.seeds[i]]) != self.commitments[i])
+            {
                 continue;
             }
-            let mut setup = PairSetup::replay(root_keys(&self.seeds, ids), log.ot, self.params.draws(), &log.transcript);
-            generate_blocks(&self.params, &prg, &mut setup, ids.map(|i| &inputs[i]), None, |_, _, _, _| {});
+            let mut setup = PairSetup::replay(
+                root_keys(&self.seeds, ids),
+                log.ot,
+                self.params.draws(),
+                &log.transcript,
+            );
+            generate_blocks(
+                &self.params,
+                &prg,
+                &mut setup,
+                ids.map(|i| &inputs[i]),
+                None,
+                |_, _, _, _| {},
+            );
             match setup.finish() {
                 Ok(Some(side)) => {
                     bad.insert(ids[side]);
@@ -670,7 +802,11 @@ impl Correlations<F, Ext> for DealtPcg {
                 Err(()) => return CorrAudit::BadSource,
             }
         }
-        if bad.is_empty() { CorrAudit::Consistent } else { CorrAudit::Deviators(bad) }
+        if bad.is_empty() {
+            CorrAudit::Consistent
+        } else {
+            CorrAudit::Deviators(bad)
+        }
     }
 }
 
@@ -687,11 +823,20 @@ mod tests {
 
     #[test]
     fn expanded_seeds_are_valid_correlations() {
-        let params = QaParams { log_n: 9, c: 3, log_t: 2 };
+        let params = QaParams {
+            log_n: 9,
+            c: 3,
+            log_t: 2,
+        };
         let dealt = DealtPcg::deal(params, 4, b"public", b"simulation", None, 2);
         assert_eq!(dealt.audit(), CorrAudit::Consistent);
         // The same global relations the ideal source satisfies.
-        assert!(consistent(&dealt.corr.iter().collect::<Vec<_>>(), params.n(), params.n(), 4));
+        assert!(consistent(
+            &dealt.corr.iter().collect::<Vec<_>>(),
+            params.n(),
+            params.n(),
+            4
+        ));
         // Slot values are not trivially structured: x and m take many values.
         let x: std::collections::BTreeSet<u16> = dealt.corr[0].x.iter().map(|v| v.0).collect();
         assert!(x.len() > 200);
@@ -699,7 +844,11 @@ mod tests {
 
     #[test]
     fn seed_opening_and_pair_replay_are_independent() {
-        let p = QaParams { log_n: 6, c: 2, log_t: 1 };
+        let p = QaParams {
+            log_n: 6,
+            c: 2,
+            log_t: 1,
+        };
         let seeds = vec![[1; 32], [2; 32], [3; 32]];
         let mut first = DealtPcg::from_seeds(p, seeds.clone(), b"public", [4; 32], None, 1);
         let second = DealtPcg::from_seeds(p, seeds, b"public", [4; 32], None, 2);
@@ -722,7 +871,11 @@ mod tests {
 
     #[test]
     fn prefix_snapshot_matches_separate_committee_and_replays() {
-        let p = QaParams { log_n: 6, c: 1, log_t: 1 };
+        let p = QaParams {
+            log_n: 6,
+            c: 1,
+            log_t: 1,
+        };
         let tape = vec![[1; 32], [2; 32], [3; 32]];
         let alone = DealtPcg::from_seeds(p, tape[..2].to_vec(), b"public", [5; 32], None, 1);
         let mut visits = 0;
@@ -734,18 +887,30 @@ mod tests {
         });
         assert_eq!(visits, 1);
         assert_eq!(full.audit(), CorrAudit::Consistent);
-        assert!(consistent(&full.corr.iter().collect::<Vec<_>>(), p.n(), p.n(), 4));
+        assert!(consistent(
+            &full.corr.iter().collect::<Vec<_>>(),
+            p.n(),
+            p.n(),
+            4
+        ));
     }
 
     #[test]
     fn replay_attributes_silent_ot_messages() {
-        let p = QaParams { log_n: 8, c: 2, log_t: 1 };
+        let p = QaParams {
+            log_n: 8,
+            c: 2,
+            log_t: 1,
+        };
         for side in 0..2 {
             let change = Tamper {
                 pair: (0, 1),
                 set: Set::Product(0),
                 key: 0,
-                fault: Fault { side, message: crate::setup::Message::OtCorrection },
+                fault: Fault {
+                    side,
+                    message: crate::setup::Message::OtCorrection,
+                },
             };
             let corr = DealtPcg::deal(p, 2, b"public", b"test OT", Some(change), 1);
             assert_eq!(corr.audit(), CorrAudit::Deviators([side].into()));
@@ -754,15 +919,36 @@ mod tests {
 
     #[test]
     fn replay_blames_only_the_sender_in_every_set() {
-        let params = QaParams { log_n: 8, c: 2, log_t: 2 };
-        for set in
-            [Set::Product(0), Set::Product(1), Set::Product(2), Set::Product(3), Set::Product(4), Set::MacLow, Set::MacHigh]
-        {
+        let params = QaParams {
+            log_n: 8,
+            c: 2,
+            log_t: 2,
+        };
+        for set in [
+            Set::Product(0),
+            Set::Product(1),
+            Set::Product(2),
+            Set::Product(3),
+            Set::Product(4),
+            Set::MacLow,
+            Set::MacHigh,
+        ] {
             for side in 0..2 {
-                let tamper =
-                    Tamper { pair: (1, 2), set, key: 3, fault: Fault { side, message: crate::setup::Message::Last } };
+                let tamper = Tamper {
+                    pair: (1, 2),
+                    set,
+                    key: 3,
+                    fault: Fault {
+                        side,
+                        message: crate::setup::Message::Last,
+                    },
+                };
                 let dealt = DealtPcg::deal(params, 4, b"public", b"simulation", Some(tamper), 2);
-                assert_eq!(dealt.audit(), CorrAudit::Deviators([1 + side].into()), "{set:?}");
+                assert_eq!(
+                    dealt.audit(),
+                    CorrAudit::Deviators([1 + side].into()),
+                    "{set:?}"
+                );
             }
         }
     }

@@ -16,11 +16,6 @@ pub fn h256(parts: &[&[u8]]) -> Hash {
     h.finalize().into()
 }
 
-/// SHA3-256 of the bytes as they are (FIPS 203's `H`).
-pub fn sha3_256_plain(bytes: &[u8]) -> Hash {
-    Sha3_256::digest(bytes).into()
-}
-
 pub struct Rng(Box<dyn XofReader + Send>);
 
 impl Rng {
@@ -84,10 +79,18 @@ pub struct Tape {
 }
 impl Tape {
     pub fn new() -> Self {
-        Tape { digits: Vec::new(), used: 0, fixed: 0 }
+        Tape {
+            digits: Vec::new(),
+            used: 0,
+            fixed: 0,
+        }
     }
     pub fn with_prefix(prefix: &[u32]) -> Self {
-        Tape { digits: prefix.to_vec(), used: 0, fixed: prefix.len() }
+        Tape {
+            digits: prefix.to_vec(),
+            used: 0,
+            fixed: prefix.len(),
+        }
     }
     /// Advance to the next tape over the digits the last run read. Returns false after the last.
     pub fn advance(&mut self, p: u32) -> bool {

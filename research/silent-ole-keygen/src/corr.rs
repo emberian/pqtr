@@ -55,9 +55,23 @@ pub struct IdealCorr<F, K> {
 }
 
 impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
-    pub fn sample(members: usize, slots: usize, mask_deg: usize, blind: usize, rng: &mut Rng) -> Self {
+    pub fn sample(
+        members: usize,
+        slots: usize,
+        mask_deg: usize,
+        blind: usize,
+        rng: &mut Rng,
+    ) -> Self {
         let mut fixed = Rng::new(&[b"unused"]);
-        Self::sample_split(members, slots, mask_deg, blind, &BTreeSet::new(), &mut fixed, rng)
+        Self::sample_split(
+            members,
+            slots,
+            mask_deg,
+            blind,
+            &BTreeSet::new(),
+            &mut fixed,
+            rng,
+        )
     }
 
     /// Corrupt members' values come from `fixed`; honest members' free values from `honest`, and
@@ -83,8 +97,13 @@ impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
             delta: K::ZERO,
         };
         let mut corr = vec![zero; members];
-        let last_honest = (0..members).rev().find(|i| !corrupt.contains(i)).expect("an honest member");
-        let ext = |c: &mut dyn Coins<F>| K::from_limbs(&(0..K::DEG).map(|_| c.field()).collect::<Vec<F>>());
+        let last_honest = (0..members)
+            .rev()
+            .find(|i| !corrupt.contains(i))
+            .expect("an honest member");
+        let ext = |c: &mut dyn Coins<F>| {
+            K::from_limbs(&(0..K::DEG).map(|_| c.field()).collect::<Vec<F>>())
+        };
         // Corrupt members first, so their view does not depend on the honest tape.
         for pass in [true, false] {
             for i in 0..members {
@@ -117,15 +136,23 @@ impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
         for k in 0..slots {
             let x = corr.iter().fold(F::ZERO, |s, c| s + c.x[k]);
             let others = |f: &dyn Fn(&MemberCorr<F, K>) -> F| {
-                corr.iter().enumerate().filter(|(i, _)| *i != last_honest).fold(F::ZERO, |s, (_, c)| s + f(c))
+                corr.iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i != last_honest)
+                    .fold(F::ZERO, |s, (_, c)| s + f(c))
             };
-            let mac_others =
-                corr.iter().enumerate().filter(|(i, _)| *i != last_honest).fold(K::ZERO, |s, (_, c)| s + c.mac[k]);
+            let mac_others = corr
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != last_honest)
+                .fold(K::ZERO, |s, (_, c)| s + c.mac[k]);
             let mac = delta.scale(x) - mac_others;
             let (mut w, mut cc, mut mu) = (F::ZERO, vec![F::ZERO; d], vec![F::ZERO; d]);
             if k < masked {
                 w = x * x - others(&|c| c.w[k]);
-                let m: Vec<F> = (0..d).map(|l| corr.iter().fold(F::ZERO, |s, c| s + c.m[l][k])).collect();
+                let m: Vec<F> = (0..d)
+                    .map(|l| corr.iter().fold(F::ZERO, |s, c| s + c.m[l][k]))
+                    .collect();
                 let m2 = mask_mul(&m, &m, nu);
                 for l in 0..d {
                     cc[l] = x * m[l] - others(&|c| c.c[l][k]);
@@ -147,12 +174,23 @@ impl<F: PrimeField, K: ExtField<F>> IdealCorr<F, K> {
                 getrandom::fill(salt).expect("private salt key");
             }
         }
-        IdealCorr { corr, slots, mask_deg: d, blind, salts }
+        IdealCorr {
+            corr,
+            slots,
+            mask_deg: d,
+            blind,
+            salts,
+        }
     }
 }
 
 /// Whether summed member correlations are valid on the first `masked` slots (the MACs on all).
-pub fn consistent<F: PrimeField, K: ExtField<F>>(corr: &[&MemberCorr<F, K>], slots: usize, masked: usize, d: usize) -> bool {
+pub fn consistent<F: PrimeField, K: ExtField<F>>(
+    corr: &[&MemberCorr<F, K>],
+    slots: usize,
+    masked: usize,
+    d: usize,
+) -> bool {
     let nu = least_non_residue::<F>();
     let delta = corr.iter().fold(K::ZERO, |s, c| s + c.delta);
     let sum = |f: &dyn Fn(&MemberCorr<F, K>) -> F| corr.iter().fold(F::ZERO, |s, c| s + f(c));

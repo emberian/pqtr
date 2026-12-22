@@ -16,10 +16,17 @@ pub struct MlKem768 {
 
 impl MlKem768 {
     pub fn new() -> Self {
-        MlKem768 { matrices: Mutex::new(BTreeMap::new()) }
+        MlKem768 {
+            matrices: Mutex::new(BTreeMap::new()),
+        }
     }
     fn matrix(&self, rho: &Hash) -> Arc<Matrix> {
-        self.matrices.lock().unwrap().entry(*rho).or_insert_with(|| Arc::new(Matrix::expand(*rho))).clone()
+        self.matrices
+            .lock()
+            .unwrap()
+            .entry(*rho)
+            .or_insert_with(|| Arc::new(Matrix::expand(*rho)))
+            .clone()
     }
 }
 impl Default for MlKem768 {
@@ -38,7 +45,10 @@ impl Shape<F> for MlKem768 {
     /// A sign is `2 b - 1` for a bit `b`, so `(b0 + b1) - (b2 + b3) = (s0 + s1 - s2 - s3) / 2`.
     fn vals_from_signs(&self, signs: &[F]) -> Vec<F> {
         let half = F(2).inv();
-        signs.chunks_exact(4).map(|s| (s[0] + s[1] - s[2] - s[3]) * half).collect()
+        signs
+            .chunks_exact(4)
+            .map(|s| (s[0] + s[1] - s[2] - s[3]) * half)
+            .collect()
     }
     fn stored_from_vals(&self, _: &Hash, vals: &[F]) -> Vec<F> {
         let mut s = vals[..768].to_vec();
@@ -73,7 +83,7 @@ pub fn decapsulation_key(ek: &[u8; 1184], s_hat: &[F]) -> [u8; 2400] {
     let mut dk = [0u8; 2400];
     ring::encode(s_hat, &mut dk[..1152]);
     dk[1152..2336].copy_from_slice(ek);
-    dk[2336..2368].copy_from_slice(&crate::rng::sha3_256_plain(ek));
+    dk[2336..2368].copy_from_slice(&pqtr_core::sha3_256(&[ek]));
     let z = derive_z(ek, &dk[..1152]);
     dk[2368..].copy_from_slice(&z);
     dk
@@ -97,6 +107,10 @@ impl<F: crate::field::PrimeField> Shape<F> for Toy {
         vec![vals[0]]
     }
     fn public_from_vals(&self, _: &Hash, vals: &[F]) -> Vec<F> {
-        if self.0 == 1 { vec![F::ZERO] } else { vec![vals.iter().fold(F::ZERO, |s, &v| s + v)] }
+        if self.0 == 1 {
+            vec![F::ZERO]
+        } else {
+            vec![vals.iter().fold(F::ZERO, |s, &v| s + v)]
+        }
     }
 }

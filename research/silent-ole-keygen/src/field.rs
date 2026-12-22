@@ -9,7 +9,16 @@ use std::{
 };
 
 pub trait Field:
-    Copy + Eq + Debug + Default + Send + Sync + 'static + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self>
+    Copy
+    + Eq
+    + Debug
+    + Default
+    + Send
+    + Sync
+    + 'static
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
 {
     const ZERO: Self;
     const ONE: Self;
@@ -31,7 +40,9 @@ pub trait PrimeField: Field {
     /// `1 / c` for the canonical square root `c in [1, (P - 1) / 2]` of a nonzero residue.
     fn canonical_root_inv(self) -> Option<Self> {
         let y = self.to_u32() as u64;
-        (1..=(Self::P as u64 - 1) / 2).find(|c| c * c % Self::P as u64 == y).map(|c| Self::from_u64(c).inv())
+        (1..=(Self::P as u64 - 1) / 2)
+            .find(|c| c * c % Self::P as u64 == y)
+            .map(|c| Self::from_u64(c).inv())
     }
 }
 
@@ -84,7 +95,10 @@ impl PrimeField for F {
             t
         });
         // A value at or above `q` is no element and has no root.
-        TABLE.get(self.0 as usize).filter(|&&v| v != 0).map(|&v| F(v))
+        TABLE
+            .get(self.0 as usize)
+            .filter(|&&v| v != 0)
+            .map(|&v| F(v))
     }
 }
 

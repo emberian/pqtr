@@ -92,7 +92,10 @@ impl Wire<'_> {
         match &mut self.mode {
             Mode::Record(log) => {
                 let mut sent = expected;
-                if self.fault.is_some_and(|f| f.side == side && f.message == kind) {
+                if self
+                    .fault
+                    .is_some_and(|f| f.side == side && f.message == kind)
+                {
                     self.fault = None;
                     sent = match kind {
                         Message::Choice => expected ^ 1,
@@ -162,12 +165,33 @@ pub(crate) struct PairSetup<'a> {
 }
 
 impl<'a> PairSetup<'a> {
-    fn new(roots: [Hash; 2], context: Hash, counts: [usize; 2], mode: Mode<'a>, fault: Option<Fault>) -> Self {
-        let mut wire = Wire { mode, fault, stream: Default::default(), index: 0, cursor: 0, first: None, bits: [0; 2] };
+    fn new(
+        roots: [Hash; 2],
+        context: Hash,
+        counts: [usize; 2],
+        mode: Mode<'a>,
+        fault: Option<Fault>,
+    ) -> Self {
+        let mut wire = Wire {
+            mode,
+            fault,
+            stream: Default::default(),
+            index: 0,
+            cursor: 0,
+            first: None,
+            bits: [0; 2],
+        };
         let seeds = roots.map(|r| crate::rng::h256(&[b"private OT coins", &context, &r]));
-        let ot = std::array::from_fn(|sender| RandomOt::new(seeds, sender, counts[1 - sender], &mut wire));
+        let ot = std::array::from_fn(|sender| {
+            RandomOt::new(seeds, sender, counts[1 - sender], &mut wire)
+        });
         assert!(wire.fault.is_none(), "unknown OT sender");
-        Self { wire, ot, roots: roots.map(|seed| Rng::new(&[b"DPF roots", &seed])), scratch: Default::default() }
+        Self {
+            wire,
+            ot,
+            roots: roots.map(|seed| Rng::new(&[b"DPF roots", &seed])),
+            scratch: Default::default(),
+        }
     }
     pub fn record(
         roots: [Hash; 2],
@@ -178,7 +202,12 @@ impl<'a> PairSetup<'a> {
     ) -> Self {
         Self::new(roots, context, counts, Mode::Record(log), fault)
     }
-    pub fn replay(roots: [Hash; 2], context: Hash, counts: [usize; 2], log: &'a Transcript) -> Self {
+    pub fn replay(
+        roots: [Hash; 2],
+        context: Hash,
+        counts: [usize; 2],
+        log: &'a Transcript,
+    ) -> Self {
         Self::new(roots, context, counts, Mode::Replay(log), None)
     }
     pub fn finish(self) -> Result<Option<usize>, ()> {
@@ -192,7 +221,11 @@ impl<'a> PairSetup<'a> {
     fn bit_string(&mut self, receiver: usize, bit: bool, word: u128) -> [u128; 2] {
         let (pads, r) = self.ot[1 - receiver].draw(Rng::u128);
         let e = self.wire.choice(receiver, r.bit ^ bit);
-        let correction = self.wire.word(1 - receiver, Message::StringCorrection, pads[0] ^ pads[1] ^ word);
+        let correction = self.wire.word(
+            1 - receiver,
+            Message::StringCorrection,
+            pads[0] ^ pads[1] ^ word,
+        );
         let mut shares = [0; 2];
         shares[1 - receiver] = pads[e];
         shares[receiver] = r.pad ^ if bit { correction } else { 0 };
@@ -205,7 +238,8 @@ impl<'a> PairSetup<'a> {
         let mut out = [[F(0); N]; 2];
         for j in 0..12 {
             let bit = (x.0 >> j) & 1 != 0;
-            let (pads, r) = self.ot[1 - receiver].draw(|rng| std::array::from_fn::<_, N, _>(|_| rng.field::<F>()));
+            let (pads, r) = self.ot[1 - receiver]
+                .draw(|rng| std::array::from_fn::<_, N, _>(|_| rng.field::<F>()));
             let e = self.wire.choice(receiver, r.bit ^ bit);
             let correction = self.wire.fields(
                 1 - receiver,
@@ -214,7 +248,8 @@ impl<'a> PairSetup<'a> {
             );
             for l in 0..N {
                 out[1 - receiver][l] = out[1 - receiver][l] - pads[e][l];
-                out[receiver][l] = out[receiver][l] + r.pad[l] + if bit { correction[l] } else { F(0) };
+                out[receiver][l] =
+                    out[receiver][l] + r.pad[l] + if bit { correction[l] } else { F(0) };
             }
         }
         out
@@ -242,7 +277,13 @@ impl<'a> PairSetup<'a> {
 
     /// Distributed tree generation. Each party expands its whole frontier. Matching nodes
     /// away from the point cancel in the two parties' XORs (and in the leaf differences).
-    pub fn generate<const N: usize>(&mut self, prg: &Prg, depth: u32, alpha: [u32; 2], beta: [[F; N]; 2]) -> [DpfKey; 2] {
+    pub fn generate<const N: usize>(
+        &mut self,
+        prg: &Prg,
+        depth: u32,
+        alpha: [u32; 2],
+        beta: [[F; N]; 2],
+    ) -> [DpfKey; 2] {
         let root = self.roots.each_mut().map(|rng| rng.u128() & !1);
         for b in 0..2 {
             self.scratch[b].start(root[b], b);
@@ -277,19 +318,30 @@ impl<'a> PairSetup<'a> {
         // tau = T0 - T1 is +/-1. The last word is tau * (beta - C0 + C1).
         let [(t0, c0), (t1, c1)] = self.scratch.each_mut().map(|s| s.totals::<N>(prg));
         let tau = [t0, F(0) - t1];
-        let z: [[_; N]; 2] = [std::array::from_fn(|l| beta[0][l] - c0[l]), std::array::from_fn(|l| beta[1][l] + c1[l])];
+        let z: [[_; N]; 2] = [
+            std::array::from_fn(|l| beta[0][l] - c0[l]),
+            std::array::from_fn(|l| beta[1][l] + c1[l]),
+        ];
         let a = self.scale(0, tau[0], z[1]);
         let b = self.scale(1, tau[1], z[0]);
         let mut last = vec![F(0); N];
         for i in 0..2 {
-            let share =
-                self.wire.fields(i, Message::Last, std::array::from_fn::<_, N, _>(|l| tau[i] * z[i][l] + a[i][l] + b[i][l]));
+            let share = self.wire.fields(
+                i,
+                Message::Last,
+                std::array::from_fn::<_, N, _>(|l| tau[i] * z[i][l] + a[i][l] + b[i][l]),
+            );
             for l in 0..N {
                 last[l] = last[l] + share[l];
             }
         }
         assert!(self.wire.fault.is_none(), "no matching setup message");
-        root.map(|root| DpfKey { root, cw_seed: cw_seed.clone(), cw_t: cw_t.clone(), last: last.clone() })
+        root.map(|root| DpfKey {
+            root,
+            cw_seed: cw_seed.clone(),
+            cw_t: cw_t.clone(),
+            last: last.clone(),
+        })
     }
 }
 
@@ -313,7 +365,10 @@ mod tests {
                 let shares = setup.product(x, y);
                 let keys = setup.generate(&prg, depth, alpha, shares);
                 let roots = keys.each_ref().map(|k| k.root);
-                assert_eq!(keys, dpf::reference(&prg, roots, depth, pos as usize, &(x * y).0));
+                assert_eq!(
+                    keys,
+                    dpf::reference(&prg, roots, depth, pos as usize, &(x * y).0)
+                );
                 let t = setup.scratch[0].totals::<5>(&prg).0 - setup.scratch[1].totals::<5>(&prg).0;
                 assert!(matches!(t, F(1) | F(3328)));
                 signs[(t == F(1)) as usize] = true;
@@ -321,7 +376,16 @@ mod tests {
                 let mac = setup.mac(pos as usize % 2, x, delta);
                 let keys = setup.generate(&prg, depth, alpha, mac);
                 let payload: Vec<_> = x.0.into_iter().flat_map(|v| delta.scale(v).0).collect();
-                assert_eq!(keys, dpf::reference(&prg, keys.each_ref().map(|k| k.root), depth, pos as usize, &payload));
+                assert_eq!(
+                    keys,
+                    dpf::reference(
+                        &prg,
+                        keys.each_ref().map(|k| k.root),
+                        depth,
+                        pos as usize,
+                        &payload
+                    )
+                );
             }
         }
         assert_eq!(signs, [true, true]);
@@ -333,9 +397,13 @@ mod tests {
     fn replay_identifies_first_changed_message() {
         let prg = Prg::new();
         for side in 0..2 {
-            for message in
-                [Message::Choice, Message::StringCorrection, Message::Level, Message::FieldCorrection, Message::Last]
-            {
+            for message in [
+                Message::Choice,
+                Message::StringCorrection,
+                Message::Level,
+                Message::FieldCorrection,
+                Message::Last,
+            ] {
                 let mut log = Transcript::default();
                 let roots = [[4; 32], [5; 32]];
                 let ot = [6; 32];
@@ -343,7 +411,10 @@ mod tests {
                 let generate = |s: &mut PairSetup| s.generate(&prg, 5, [14, 27], [[F(42); 5]; 2]);
                 pair.inject(Fault { side, message });
                 generate(&mut pair);
-                pair.inject(Fault { side: 1 - side, message: Message::Last });
+                pair.inject(Fault {
+                    side: 1 - side,
+                    message: Message::Last,
+                });
                 generate(&mut pair);
                 pair.finish().unwrap();
                 let mut replay = PairSetup::replay(roots, ot, [256; 2], &log);
