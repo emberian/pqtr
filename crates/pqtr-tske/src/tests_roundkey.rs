@@ -357,6 +357,35 @@ fn six_rounds_of_relocking_leave_the_losing_slot_sealed() {
             assert!(book.seeds.open(index).is_none(), "seat {}", node.seat);
         }
     }
+    // Nor the sealing keys of the layers it sent: the pads it was granted
+    // for the height's rounds, which are every seat's share of its own key,
+    // are gone, so its own layers stay closed to whoever takes its state.
+    let mut own_layers = 0;
+    for node in st.net.honest() {
+        let book = node.round_book.as_ref().unwrap();
+        for (seat, msg) in &st.net.log {
+            let Msg::Vote(v) = msg else { continue };
+            let (Some(layer), Some(bind)) = (v.layer.as_ref(), v.binding(9)) else {
+                continue;
+            };
+            if *seat != node.seat || v.height != 1 {
+                continue;
+            }
+            let index = st.keys().setup.index(1, v.round).unwrap();
+            let kept = (0..7).filter_map(|m| Some((m, book.granted(m, index)?)));
+            assert_eq!(
+                st.keys()
+                    .open_with_pads(&bind, layer, kept, &mut LagrangeCache::new())
+                    .err(),
+                Some(LayerError::TooFew { valid: 0, need: 5 }),
+                "seat {} round {}",
+                node.seat,
+                v.round
+            );
+            own_layers += 1;
+        }
+    }
+    assert!(own_layers >= 5, "every honest validator sent a layer");
 
     // The decided slot: no bare release, and the certificate alone opens it.
     assert!(st.net.releases(&st.pool, won).is_empty());
@@ -1054,10 +1083,47 @@ fn seeds_are_erased_by_height_and_absent_outside_the_epoch() {
             )
             .is_none()
     );
-    assert!(books[0].layer(&bind(0, 1), b"").is_some());
-    books[0].seeds.erase_height(1);
+    // Before the height is erased the dealer's own pads open its layer:
+    // they are all the shares of its sealing key.
+    let sent = books[0].layer(&bind(0, 1), b"payload").unwrap();
+    let later = Binding {
+        height: 2,
+        ..bind(0, 1)
+    };
+    let sent_later = books[0].layer(&later, b"payload").unwrap();
+    let own_pads = |book: &RoundBook, height: u64| -> Vec<(Seat, Limbs)> {
+        let index = keys.setup.index(height, 1).unwrap();
+        (0..4).map(|m| (m, book.granted(m, index).unwrap())).collect()
+    };
+    let mut cache = LagrangeCache::new();
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 1), &sent, own_pads(&books[0], 1), &mut cache)
+            .unwrap()
+            .payload,
+        b"payload"
+    );
+    books[0].erase_height(1);
     assert!(books[0].layer(&bind(0, 0), b"").is_none());
     assert!(books[0].layer(&bind(0, 1), b"").is_none());
+    // Afterwards they do not, for any round of the height, and the pads of
+    // the next height are untouched.
+    for round in 0..2 {
+        let index = keys.setup.index(1, round).unwrap();
+        for m in 0..4 {
+            assert_eq!(books[0].granted(m, index), Some([0; LIMBS]));
+        }
+    }
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 1), &sent, own_pads(&books[0], 1), &mut cache)
+            .err(),
+        Some(LayerError::TooFew { valid: 0, need: 3 })
+    );
+    assert_eq!(
+        keys.open_with_pads(&later, &sent_later, own_pads(&books[0], 2), &mut cache)
+            .unwrap()
+            .payload,
+        b"payload"
+    );
     assert!(
         books[0]
             .layer(

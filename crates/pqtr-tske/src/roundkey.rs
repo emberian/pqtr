@@ -554,7 +554,9 @@ pub fn open_inner(bind: &Binding, layer: &Layer, key: &[u8; 32]) -> Result<Vec<u
 }
 
 /// One validator's round-key state: its own seeds and the pads the others
-/// granted it.
+/// granted it. The pads of a round are all the shares of this validator's
+/// sealing key of that round: [RoundBook::erase_height] destroys them with
+/// the seeds once the height is decided.
 pub struct RoundBook {
     pub keys: Arc<RoundKeys>,
     pub seeds: RoundSeeds,
@@ -594,6 +596,24 @@ impl RoundBook {
         {
             self.pads.entry(holder).or_insert(grant);
         }
+    }
+
+    /// Destroy what this validator holds for a decided height: its own seeds
+    /// of the height's rounds and every pad it was granted for them, its own
+    /// included. The pads of a round are every seat's share of this
+    /// validator's sealing key of that round, so while they are kept a later
+    /// corruption reads the layers this validator sent at the height. After
+    /// this call its state says nothing about them.
+    pub fn erase_height(&mut self, height: u64) {
+        let setup = self.keys.setup.clone();
+        for round in 0..setup.rounds {
+            if let Some(index) = setup.index(height, round) {
+                for grant in self.pads.values_mut() {
+                    grant[index as usize].zeroize();
+                }
+            }
+        }
+        self.seeds.erase_height(height);
     }
 
     /// The layer for this validator's locked vote `bind`: its seed of the

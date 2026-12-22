@@ -1021,8 +1021,9 @@ impl Node {
     /// The node has decided `block`. A slot the block realises is open
     /// already if the certificate's votes carry 2f+1 valid shares of it.
     /// For any other the node now releases its share, bound to the block and
-    /// the certificate. The shares of the height's other slots, and the
-    /// node's round seeds of the height, are destroyed.
+    /// the certificate. The shares of the height's other slots, the node's
+    /// round seeds of the height and the pads it was granted for the
+    /// height's rounds are destroyed.
     fn decide(&mut self, block: Block, cert: Cert, out: &mut Vec<Msg>) {
         out.push(Msg::Decided {
             block: block.clone(),
@@ -1066,7 +1067,7 @@ impl Node {
         }
         self.books = books;
         if let Some(rb) = &mut self.round_book {
-            rb.seeds.erase_height(block.height);
+            rb.erase_height(block.height);
         }
         // Releases already seen are now judged against the decision.
         let found: Vec<Evidence> = self
