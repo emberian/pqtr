@@ -2,7 +2,7 @@
 usvp beta = 624 bits classical/quantum = 182 / 165
 
 == the projection of one contribution ==
-m = 2048, sigma_d = 1.00, sigma_y = 47.0, rows = 256, E||v||^2 = 827392
+m = 2048, sigma_d = 1.00, sigma_y = 46.99, rows = 256, E||v||^2 = 827392
 a dealer is named above ||v||^2 = 2.5 * E = 2068480 (entries below 1438: 12 bits)
 honest dealer named: Pr[||x||^2 > 2695] <= 2^-81, then Pr[||v||^2 > 2068480] <= 2^-83.4
 hint leakage: s1(R^T R) about 1876; isotropic width factor (1 + s1/lam^2)^-1/2 = 0.7353
@@ -35,7 +35,7 @@ n=100   f=33   budget 4.9% of what q carries; a wider mask would still fit up to
 n=1000  f=333  budget 49.6% of what q carries; a wider mask would still fit up to sigma_y = 74.1
 n=2000  f=666  budget 99.2% of what q carries; a wider mask would still fit up to sigma_y = 47.3
 n=2016  f=671  budget 100.0% of what q carries; a wider mask would still fit up to sigma_y = 47.0
-smallest q of the family by roster, every validator dealing, sigma_y = 47: n=100: 557057, n=500: 557057, n=1000: 557057, n=1500: 638977, n=2000: 737281
+smallest q of the family by roster, every validator dealing, sigma_y = 46.99: n=100: 557057, n=500: 557057, n=1000: 557057, n=1500: 638977, n=2000: 737281
 
 == the worst case for the choice of signs: every corrupt dealer at the bound, all projections equal ==
 n=100   f=33   accepted iff |S| <= 43  : probability 1.000000 per candidate (Markov promises 0.333); all 128 refused: 2^-127562
@@ -77,7 +77,8 @@ k=4, lowest Core-SVP over the four instances, estimator: 131.7
   2 hint sets, matrices chosen among 2^64, isotropic sigma=0.6519                | Core-SVP usvp 133.2 / dual-hybrid 128.8
   3 hint sets, isotropic sigma=0.6733                                            | Core-SVP usvp 134.0 / dual-hybrid 129.7
   3 hint sets, matrices chosen among 2^64, isotropic sigma=0.6278                | Core-SVP usvp 132.3 / dual-hybrid 127.8
-the crate's default is 2 passes (MASKS) and its most is 3 (MAX_MASKS)
+target: 128 bits on the right-hand rows (matrices chosen among 2^64), the lower of the two attacks (TARGET_BITS, HINT_BITS)
+the crate's default is 2 passes (MASKS); the protocol has phases for 3 (MAX_MASKS), and Setup refuses 3 as under the target
 
 == other parameter points (Core-SVP attacks only) ==
   k=4 q=737281 key, hint isotropic sigma=0.6850                  hand beta=460 (134) | Core-SVP usvp 134.3 / dual-hybrid 129.9

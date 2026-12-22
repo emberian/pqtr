@@ -194,7 +194,7 @@ Added by the lane that followed the audit fixes. The sections below describe ear
 **The sign trick.**
 - Signs alone, with the key bounded by the tail of the sign sum, are realistic and weak. At a tail of 2^-128 they change nothing below 179 corrupt dealers, and at n = 2000 they shorten the worst case by a factor 1.9 (§1). [INFERRED; RAN `params.py`]
 - What is built is the trick with one more step. Every contribution and mask is committed, the set of dealers is closed, and then one seed gives a projection matrix that is the same for every dealer and 128 sign vectors per slot. The signed sum of the dealers' projections is the projection of the signed sum of their contributions, so everyone can test the key itself. A sign vector is used only if that test passes (§2). [READ `dkg.rs`; RAN]
-- **New cap: the key norm is at most 12538, the noise capacity of q, at every roster size.** It no longer grows with the number of corrupt dealers. What grows with the roster is the length of the signed sum of projections, and that limits how many dealers q carries: every validator may deal up to n = 2015 at the modulus and rank the crate already had (was n = 105). [RAN `params.py`, test `setup_admits_every_validator_dealing_up_to_2015`]
+- **New cap: the key norm is at most 12538, the noise capacity of q, at every roster size.** It no longer grows with the number of corrupt dealers. What grows with the roster is the length of the signed sum of projections, and that limits how many dealers q carries: every validator may deal up to n = 2016 at the modulus and rank the crate already had (was n = 105). [RAN `params.py`, test `setup_admits_every_validator_dealing_up_to_2016`]
 - The price: a dealer whose contribution is far too long is no longer dropped while the others carry on. It is named on the board and the pool is lost (§4).
 
 **The lemma.**
@@ -208,16 +208,16 @@ Added by the lane that followed the audit fixes. The sections below describe ear
 |---|---|---|---|
 | q | 557057 = 17·2^15 + 1 | **737281, the crate's** | 3588097 |
 | module rank k | 4 | 4 | 5 (rank 4 gives 114.4 bits) |
-| projection mask σ_y | 47 | 47 | 40 |
+| projection mask σ_y | 46.99 | 46.99 | 40 |
 | key norm the modulus carries | 9473 | 12538 | 60687 |
 | lowest Core-SVP: key with hint, isotropic bound | 134.6 | 131.7 | 151.1 |
-| the same with the projection matrix chosen among 2^64 | 132.7 | 130.2 | not applicable |
+| the same with the projection matrix chosen among 2^64 | 132.7 | 129.9 | not applicable |
 | ciphertext and one-honest-dealer key, Core-SVP | 143.7 | 140.2 | 162.7 |
 | ciphertext, empty message | 2808 B | 2808 B | 3768 B |
 | release share (plus a signature unless it rides in a vote) | 2891 B | 2891 B | 3851 B |
 | a dealer sends privately, per key | 6.17 MB (6165 B per seat) | 12.39 MB (6197 B per seat) | 16.37 MB |
 | a dealer posts, per key in a large pool | 16.3 kB | 29.6 kB | 33.3 kB |
-| every validator may deal up to | n = 1150 | n = 2015 | |
+| every validator may deal up to | n = 1151 | n = 2016 | |
 
 - All Core-SVP figures are the lattice estimator's on SageMath, the lower of primal uSVP and dual-hybrid; dual-hybrid is the lower one in every row. [RAN; rows in `docs/c1/scripts/ESTIMATES.md` §5]
 - The crate has one parameter set, the middle column. It serves n = 1000 as well. The left column is the smallest modulus of the family that does, evaluated and not built; its sizes are computed.
@@ -332,28 +332,28 @@ for a standard normal G. The last probability is 4·10^-6 at u = 2.3. Λ(1, u) =
 |---|---|---|
 | q, module rank, noise capacity | 737281, 4, 12538 | unchanged |
 | projection matrix | one per dealer and slot, from the dealer's own slot root | one per slot for every dealer, from the seed after phase 4 |
-| projection mask σ_y (`ETA_Y`) | 40 (3200) | 47 (4418) |
-| mean of ‖v‖² for an honest dealer (`EV2`) | 671744 | 827648 |
-| test on one dealer (`BV2`) | ‖v‖² ≤ 806092 = 1.2·mean, mask resampled until it holds; excluded above | ‖v‖² ≤ 2069120 = 2.5·mean, no resampling; named and the pool abandoned above |
+| projection mask σ_y (`ETA_Y`) | 40 (3200) | 46.99 (4416) |
+| mean of ‖v‖² for an honest dealer (`EV2`) | 671744 | 827392 |
+| test on one dealer (`BV2`) | ‖v‖² ≤ 806092 = 1.2·mean, mask resampled until it holds; excluded above | ‖v‖² ≤ 2068480 = 2.5·mean, no resampling; named and the pool abandoned above |
 | bound on one contribution (`BETA_D`) | 352.2 | gone: no key bound rests on it |
 | test on the sum (`AGG2`, `RHO`) | none | ‖Σ ε_j·v_j mod q‖² ≤ 4002348764 = 25.46·12538², first of 128 candidates |
 | key norm | up to 12067 at n = 100, growing with the corrupt dealers | at most 12538 at every n |
-| every validator deals up to | n = 105 | n = 2015 |
-| some dealer set keeps the full 2f threshold up to | n = 105 | n = 2649 |
+| every validator deals up to | n = 105 | n = 2016 |
+| some dealer set keeps the full 2f threshold up to | n = 105 | n = 2652 |
 | no dealer set admitted from | n = 109 | n = 3871 |
-| lowest Core-SVP | 129.9 | 131.7 (130.2 with a matrix chosen among 2^64) |
+| lowest Core-SVP | 129.9 | 131.7 (129.9 with a matrix chosen among 2^64) |
 
 - **The capacity condition.** `Setup` admits a dealer set iff 1.5·(1.15·honest + 2.5·corrupt)·`EV2` ≤ `AGG2`, with as many corrupt dealers as there may be (`projection_budget`). At n = 2000 that uses 99.2% of what q carries; at n = 1000, 49.6%; at n = 100, 4.9%. It is a condition for generation to end with a pool. The bound on the key does not depend on it.
-- **Why the mask went from 40 to 47.** The matrix is now common, and whoever posts last in phase 4 can redraw the seed. Under the isotropic bound a hint costs most when the matrix has a large top singular value, and a matrix can be picked for that. With a Gaussian-matrix bound on the best of 2^64 matrices (which I did not prove for this matrix), the mask of 40 would give 127.5 bits. 47 is the widest mask that still leaves room for n = 2000. It gives 131.7 without grinding and 130.2 with it. In the 300 matrices the audit sampled, the largest value of that quantity was 3% above the mean, so the true cost of grinding is probably a fraction of a bit.
+- **Why the mask went from 40 to 46.99.** The matrix is now common, and whoever posts last in phase 4 can redraw the seed. Under the isotropic bound a hint costs most when the matrix has a large top singular value, and a matrix can be picked for that. With a Gaussian-matrix bound on the best of 2^64 matrices (which I did not prove for this matrix), the mask of 40 would give 127.5 bits. 46.99 (variance 2208) is the widest mask the sampler draws that still leaves room for n = 2000. It gives 131.7 without grinding and 129.9 with it. In the 300 matrices the audit sampled, the largest value of that quantity was 3% above the mean, so the true cost of grinding is probably a fraction of a bit.
 - **Why 2.5 for one dealer.** An honest dealer cannot resample, so the bound must sit far out: an honest projection exceeds 2.5 times its mean with probability below 2^-83. Each corrupt dealer can therefore use 2.5 times an honest dealer's part of the budget, and that sets the ceiling of 2015.
-- **Neighbouring moduli**, primes c·2^14 + 1, at the mask of 47, every validator dealing:
+- **Neighbouring moduli**, primes c·2^14 + 1, at the mask of 46.99, every validator dealing:
 
 | q | key norm carried | every validator deals up to | lowest Core-SVP (with a chosen matrix) | ciphertext |
 |---|---|---|---|---|
-| 557057 | 9473 | n = 1150 | 134.6 (132.7) | 143.7 |
-| 638977 | 10866 | n = 1513 | 133.0 (131.2) | 141.9 |
-| **737281** | 12538 | n = 2015 | 131.7 (130.2) | 140.2 |
-| 786433 | 13374 | n = 2292 | 131.1 (129.4) | 139.4 |
+| 557057 | 9473 | n = 1151 | 134.6 (132.7) | 143.7 |
+| 638977 | 10866 | n = 1514 | 133.0 (131.2) | 141.9 |
+| **737281** | 12538 | n = 2016 | 131.7 (129.9) | 140.2 |
+| 786433 | 13374 | n = 2293 | 131.1 (129.4) | 139.4 |
 
 - q = 638977 carries n = 2000 only with a mask of at most 37.7, where the key with its hint is at 130.4 and, with a chosen matrix, 127.7. So 737281 is the smallest modulus of the family that carries 2000 with every figure above 128. All four pack at 20 bits, so the sizes are the same.
 - Rank 3 is out at any of these moduli (the L6 rows at q of 2^17 are already at 115).
@@ -420,7 +420,7 @@ New or rewritten tests:
 | `the_projection_challenge_binds_the_posted_projection` | the phase-6 challenge changes with any entry of the projection, the dealer and the seed. |
 | `honest_generation_release_and_decryption` (extended) | each of the four keys equals the signed sum of the seven dealers' secrets, and the signs are not all equal. |
 | `pooled_view_of_2f_colluders_…` (extended) | the two worlds also have the same projection and projection fingerprint. |
-| `parameter_constants_follow_from_each_other`, `setup_admits_every_validator_dealing_up_to_2015`, `projection_budget_assumes_no_honest_dealer` | the constants against their formulas; the ceilings 2015, 2649 and 3870; q is the smallest modulus of its family that carries 2000. |
+| `parameter_constants_follow_from_each_other`, `setup_admits_every_validator_dealing_up_to_2016`, `projection_budget_assumes_no_honest_dealer` | the constants against their formulas; the ceilings 2016, 2652 and 3870; q is the smallest modulus of its family that carries 2000. |
 | `decryption_survives_a_key_at_the_noise_capacity` | a key of norm above 0.99·12538 decrypts 300 ciphertexts. As before, consistent with the budget and not evidence for it. |
 
 `research/mutations.py` has 86 entries: the 65 of the earlier work, nine of them with new anchors or names because the code under them changed, and 21 for this work. **86 of 86 killed.** [RAN as four shards on two build boxes, each in its own tree and target; output `research/mutations.out`]
@@ -446,7 +446,7 @@ New or rewritten tests:
 | projection challenge does not depend on the posted projection | `the_projection_challenge_binds_…` |
 | a release fingerprint is not checked by its receivers | `wrong_or_missing_release_fingerprints_are_rebuilt` |
 | `ETA_Y` back to 3200; the per-dealer bound at 3·`EV2`; `RHO` at 27.86; `AGG2` ten times larger; the acceptance margin at 1 | `parameter_constants_…` (and `setup_admits_…` for the last) |
-| Setup skips the capacity check | `setup_admits_every_validator_dealing_up_to_2015` |
+| Setup skips the capacity check | `setup_admits_every_validator_dealing_up_to_2016` |
 | the projection budget assumes an honest dealer | `projection_budget_assumes_no_honest_dealer` |
 
 What the table does not show:
@@ -471,7 +471,7 @@ What the table does not show:
 
 ## Cold audit and fixes, 21 December 2026 (evening)
 
-*(The dealer-set figures of this section, n ≤ 105 and its neighbours, are those of the norm bound the crate had then. The bound has changed: every validator may now deal up to n = 2015. Section at the top.)*
+*(The dealer-set figures of this section, n ≤ 105 and its neighbours, are those of the norm bound the crate had then. The bound has changed: every validator may now deal up to n = 2016. Section at the top.)*
 
 Added by the lane that made the parameter change. A cold audit of the crate at commit 0788746 (lane report `tske-audit/audit.md`, with five probe tests and its own mutation logs) found no P0, one P1 and eight P2. This section says what each finding was and what the code does now. The sections below it are the first report, unchanged apart from pointers here.
 
@@ -599,7 +599,7 @@ What the tables do not show: [RAN, same output]
 
 ## Parameter change, 21 December 2026 (later the same day): q = 737281, σ_y = 40
 
-*(Since this note: the mask is σ_y = 47, the per-dealer acceptance test and `BETA_D` are gone, and the key norm is bounded by a test on the signed sum. Section at the top. q, the rank and the noise capacity 12538 are as here.)*
+*(Since this note: the mask is σ_y = 46.99, the per-dealer acceptance test and `BETA_D` are gone, and the key norm is bounded by a test on the signed sum. Section at the top. q, the rank and the noise capacity 12538 are as here.)*
 
 Added by a later lane. The sections below describe the first parameter set and are unchanged apart from pointers to this note; where a number below disagrees with this note, this note describes the code.
 

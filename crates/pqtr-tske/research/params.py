@@ -100,7 +100,7 @@ Ev2 = ev2()
 C_OWN = 2.5                  # a projection over C_OWN * E||v||^2 names its dealer
 BV2 = C_OWN * Ev2
 hon = sigma_d * sqrt(m)
-print("m = %d, sigma_d = %.2f, sigma_y = %.1f, rows = %d, E||v||^2 = %.0f" % (m, sigma_d, lam * sigma_d, ROWS, Ev2))
+print("m = %d, sigma_d = %.2f, sigma_y = %.2f, rows = %d, E||v||^2 = %.0f" % (m, sigma_d, lam * sigma_d, ROWS, Ev2))
 print("a dealer is named above ||v||^2 = %.1f * E = %.0f (entries below %.0f: 12 bits)" % (C_OWN, BV2, sqrt(BV2)))
 # An honest dealer cannot resample: R is drawn after it committed. Each entry
 # of v is sub-Gaussian with variance proxy V = ||x||^2/2 + sigma_y^2 (lazy
@@ -217,7 +217,7 @@ for n_ in (16, 100, 1000, 2000, all_deal_ceiling(q)):
     print("n=%-5d f=%-4d budget %.1f%% of what q carries; a wider mask would still fit up to sigma_y = %.1f" % (
         n_, f_, 100 * budget(n_, f_) / carried(q),
         sqrt(max(0.0, (lam ** 2 + m / 2) * carried(q) / budget(n_, f_) - m / 2))))
-print("smallest q of the family by roster, every validator dealing, sigma_y = %.0f: " % lam + ", ".join(
+print("smallest q of the family by roster, every validator dealing, sigma_y = %.2f: " % lam + ", ".join(
     "n=%d: %d" % (n_, smallest_q(n_)) for n_ in (100, 500, 1000, 1500, 2000)))
 
 print()
@@ -408,7 +408,8 @@ print()
 print("== a contribution with the hints of 1, 2 and 3 projection passes (Core-SVP attacks only) ==")
 for inst in pass_instances():
     print("  %-78s | %s" % (inst["tag"].split("key, ")[1], estimated(rows, inst["tag"])))
-print("the crate's default is 2 passes (MASKS) and its most is 3 (MAX_MASKS)")
+print("target: 128 bits on the right-hand rows (matrices chosen among 2^64), the lower of the two attacks (TARGET_BITS, HINT_BITS)")
+print("the crate's default is 2 passes (MASKS); the protocol has phases for 3 (MAX_MASKS), and Setup refuses 3 as under the target")
 
 print()
 print("== other parameter points (Core-SVP attacks only) ==")

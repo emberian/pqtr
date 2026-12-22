@@ -308,7 +308,10 @@ fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
     for masks in [3, 2] {
         let (vks, keys) = roster(b"named", 7);
         let all = (0..7).collect();
-        let setup = Setup::with_masks(9, 1, 0, vks, all, slots(1..2, &[0, 1]), 4, masks).unwrap();
+        // Three passes are under the target: no public constructor makes
+        // them, and the pass mechanism is run here on a setup only the
+        // tests can build.
+        let setup = Setup::below_target(9, 1, 0, vks, all, slots(1..2, &[0, 1]), 4, masks).unwrap();
         let world = World {
             setup: Arc::new(setup),
             keys,
@@ -346,13 +349,51 @@ fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
         assert_keys_are_signed_sums(&out, &[]);
         assert_honest_outcome(&world, &mut out, &corrupt);
     }
-    // A setup has between one and three passes.
+    // The protocol has phases for one to three passes.
     let (vks, _) = roster(b"named", 7);
     for masks in [0, 4] {
         let all = (0..7).collect();
         let refused = Setup::with_masks(9, 1, 0, vks.clone(), all, slots(1..2, &[0]), 4, masks);
         assert_eq!(refused.err(), Some(SetupError::Masks));
     }
+}
+
+/// A setup is refused when a contribution with the hints of all its passes
+/// is under the target on the pessimistic column. The table the refusal
+/// reads is the estimator's output as `research/params.out` prints it.
+#[test]
+fn setup_refuses_a_pass_count_under_the_target() {
+    let out = include_str!("../research/params.out");
+    let figure = |passes: usize, chosen: bool| -> f64 {
+        let head = format!("  {passes} hint set{}, ", if passes > 1 { "s" } else { "" });
+        let line = out
+            .lines()
+            .find(|l| l.starts_with(&head) && l.contains("chosen among 2^64") == chosen)
+            .expect("a row per pass count and column");
+        let bits = |key: &str| -> f64 {
+            let rest = &line[line.find(key).expect("both attacks") + key.len()..];
+            rest.split_whitespace().next().unwrap().parse().unwrap()
+        };
+        bits("usvp ").min(bits("dual-hybrid "))
+    };
+    for passes in 1..=MAX_MASKS {
+        assert_eq!(HINT_BITS[passes - 1], (figure(passes, false), figure(passes, true)));
+        assert_eq!(hint_bits(passes), Some(figure(passes, true)));
+    }
+    assert_eq!((hint_bits(0), hint_bits(MAX_MASKS + 1)), (None, None));
+    assert_eq!(TARGET_BITS, 128.0);
+    let (vks, _) = roster(b"target", 7);
+    let make = |masks: usize| {
+        let all = (0..7).collect();
+        Setup::with_masks(9, 1, 0, vks.clone(), all, slots(1..2, &[0]), 4, masks).map(|s| s.masks)
+    };
+    assert_eq!(make(1), Ok(1));
+    assert_eq!(make(MASKS), Ok(2));
+    assert_eq!(make(3), Err(SetupError::UnderTarget { masks: 3 }));
+    // Whatever the default constructors build is at the target.
+    let all: Vec<Seat> = (0..7).collect();
+    let default = Setup::new(9, 1, 0, vks.clone(), all, slots(1..2, &[0])).unwrap();
+    assert!(hint_bits(default.masks).unwrap() >= TARGET_BITS);
 }
 
 /// The three beacons of a generation taken from an earlier pool: each is

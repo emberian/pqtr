@@ -26,8 +26,10 @@ pub const FP: usize = 8;
 pub const ETA: Cbd = Cbd::fixed(2);
 /// Centered binomial of the projection mask: variance 2208, standard
 /// deviation 46.99. The mask width sets how much of (s_i, e_i) the published
-/// projection leaks, and through EV2 how many dealers q carries: this is the
-/// widest the sampler draws that leaves room for 2000.
+/// projections leak ([HINT_BITS]), and through EV2 how many dealers q
+/// carries: this is the widest the sampler draws that leaves room for 2000
+/// (every validator may deal up to 2016; some dealer set keeps the full
+/// threshold up to 2652).
 pub const ETA_Y: Cbd = Cbd::fixed(4416);
 /// Mean squared norm of an honest dealer's projection v = R x + y:
 /// ROWS * (2KN/2 + ETA_Y/2) = 827392.
@@ -84,14 +86,31 @@ pub const SLOT_BASE: usize = OFF_Z + FP;
 /// Passes a pool has unless its setup says otherwise: the first, and one
 /// more if the first names a dealer.
 pub const MASKS: usize = 2;
-/// The most passes a setup may ask for. Every pass publishes ROWS noisy
-/// projections of each contribution under a new matrix, and a dealer
-/// corrupted after phase 6 gives up those of every pass. Lowest Core-SVP
-/// of a contribution with its hints, lattice estimator, isotropic bound:
-/// 131.7 bits for one pass, 130.5 for two, 129.7 for three; with the
-/// matrices chosen among 2^64 seeds, 129.9, 128.8 and 127.8. So a third
-/// pass is under 128 on the pessimistic figure.
+/// The most passes the protocol has phases for. [Setup] admits fewer: only
+/// a count whose figure in [HINT_BITS] meets [TARGET_BITS].
 pub const MAX_MASKS: usize = 3;
+/// What every admitted setup meets: Core-SVP bits of one honest dealer's
+/// contribution (s, e) given its public key part and every hint the pool
+/// can publish about it. Every pass publishes ROWS noisy projections of
+/// each contribution under a new matrix, and a dealer corrupted after
+/// phase 6 gives up those of every pass, so a pool of p passes counts
+/// p * ROWS hints. The figure is the lattice estimator's, the lower of
+/// primal uSVP and dual-hybrid, for the contribution narrowed by the
+/// isotropic bound, and it is read on the pessimistic column: the top
+/// singular value of the hint matrix taken as the largest among 2^64
+/// seeds, because the last poster of phase 4 can try seeds.
+pub const TARGET_BITS: f64 = 128.0;
+/// Per number of passes, 1 to [MAX_MASKS]: that figure for a matrix nobody
+/// chose, and on the pessimistic column (`research/params.out`, the
+/// section on hint sets; a test compares). Three passes are under the
+/// target.
+pub const HINT_BITS: [(f64, f64); MAX_MASKS] = [(131.7, 129.9), (130.5, 128.8), (129.7, 127.8)];
+
+/// Core-SVP bits of a contribution in a pool of `masks` passes, on the
+/// column [TARGET_BITS] is measured on.
+pub fn hint_bits(masks: usize) -> Option<f64> {
+    Some(HINT_BITS.get(masks.checked_sub(1)?)?.1)
+}
 
 /// A slot with this outcome is released when its round decides anything.
 pub const OUTCOME_ANY: u32 = u32::MAX;
@@ -114,6 +133,11 @@ pub enum SetupError {
     },
     /// No pass, or more passes than [MAX_MASKS].
     Masks,
+    /// A contribution in a pool of this many passes is under [TARGET_BITS]
+    /// ([hint_bits]).
+    UnderTarget {
+        masks: usize,
+    },
 }
 
 /// Public description of one pool generation. Everything a validator needs to
@@ -132,9 +156,10 @@ pub struct Setup {
     /// this pool: [privacy_threshold] of the dealer set. It is 2f only when
     /// at least 2f+1 seats deal.
     pub privacy: usize,
-    /// Projection passes this pool can make. A pass that names a dealer is
-    /// followed by another without it while a mask is left; the pool is
-    /// lost only if `masks` passes in a row each name a dealer.
+    /// Projection passes this pool can make, at most two at [TARGET_BITS].
+    /// A pass that names a dealer is followed by another without it while
+    /// a mask is left; the pool is lost only if `masks` passes in a row
+    /// each name a dealer.
     pub masks: usize,
     pub dealers: Vec<Seat>,
     pub slots: Vec<Slot>,
@@ -212,7 +237,8 @@ impl Setup {
 
     /// As [Self::with_privacy], with `masks` projection passes instead of
     /// [MASKS]. With one pass a named dealer costs the pool; each further
-    /// pass costs ROWS shared coordinates per slot.
+    /// pass costs ROWS shared coordinates per slot and hint bits, and a
+    /// count under [TARGET_BITS] is refused.
     #[allow(clippy::too_many_arguments)]
     pub fn with_masks(
         chain_id: u64,
@@ -224,8 +250,43 @@ impl Setup {
         privacy: usize,
         masks: usize,
     ) -> Result<Self, SetupError> {
-        if !(1..=MAX_MASKS).contains(&masks) {
+        Self::with_target(chain_id, epoch, pool, roster, dealers, slots, privacy, masks, TARGET_BITS)
+    }
+
+    /// A setup with every pass the protocol has phases for, whatever its
+    /// hint figure: the tests of the pass mechanism run three.
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn below_target(
+        chain_id: u64,
+        epoch: u64,
+        pool: u32,
+        roster: Vec<VerifyKey>,
+        dealers: Vec<Seat>,
+        slots: Vec<Slot>,
+        privacy: usize,
+        masks: usize,
+    ) -> Result<Self, SetupError> {
+        Self::with_target(chain_id, epoch, pool, roster, dealers, slots, privacy, masks, 0.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_target(
+        chain_id: u64,
+        epoch: u64,
+        pool: u32,
+        roster: Vec<VerifyKey>,
+        dealers: Vec<Seat>,
+        slots: Vec<Slot>,
+        privacy: usize,
+        masks: usize,
+        target: f64,
+    ) -> Result<Self, SetupError> {
+        let Some(bits) = hint_bits(masks) else {
             return Err(SetupError::Masks);
+        };
+        if bits < target {
+            return Err(SetupError::UnderTarget { masks });
         }
         let n = roster.len();
         if !(4..=1 << 14).contains(&n) {
