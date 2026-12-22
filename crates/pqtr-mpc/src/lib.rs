@@ -345,6 +345,9 @@ pub(crate) fn run_with_elimination<'i>(
                 return Err(GenError::OutputUndecodable);
             }
             SessionResult::Aborted { reason, dispute } => {
+                if std::env::var_os("PQTR_TRACE").is_some() {
+                    eprintln!("attempt {attempt}: {reason:?} blamed {:?} pairs {:?} (excluded so far {:?}, corrupt {:?})", dispute.blamed, dispute.pairs, report.excluded, adv.corrupt());
+                }
                 report.excluded.extend(dispute.blamed.iter().copied());
                 report.slashed.extend(dispute.blamed.iter().copied());
                 report.pairs.extend(dispute.pairs.iter().copied());

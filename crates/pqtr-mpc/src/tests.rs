@@ -748,6 +748,121 @@ fn regression_reshare_bad_old_side_mask_blames_new_dealer() {
     assert_eq!(pool2.root(), pool.root());
 }
 
+/// One random deviation of a corrupt party (or none): a changed, dropped, doubled or withheld
+/// message, a changed or missing post, a tampered dispute reveal, a wrong or missing round root,
+/// or a message put into somebody's inbox re-addressed, in another sender's name, or altered.
+pub(crate) fn fuzz_tamper(arng: &mut Rng, aggressiveness: u64, n: usize, ctx: &AdvCtx<'_>, party: Pid, mut out: Outgoing) -> Outgoing {
+    if !arng.chance(aggressiveness, 8) {
+        return out;
+    }
+    match arng.below(9) {
+        0 => {
+            let i = arng.below(out.p2p.len().max(1));
+            if let Some((_, body)) = out.p2p.get_mut(i)
+                && !body.is_empty()
+            {
+                let i = arng.below(body.len());
+                body[i] = body[i] + arng.nonzero();
+            }
+        }
+        1 => {
+            if !out.p2p.is_empty() {
+                let i = arng.below(out.p2p.len());
+                out.p2p.remove(i);
+            }
+        }
+        2 => {
+            if let Some((to, body)) = out.p2p.first().cloned()
+                && !body.is_empty()
+            {
+                // A second version of a message, delivered as well or only committed to.
+                let mut alt = body;
+                alt[0] = alt[0] + F(1);
+                if arng.chance(1, 2) {
+                    out.p2p.push((to, alt));
+                } else {
+                    out.withheld.push((to, alt));
+                }
+            }
+        }
+        3 => out.post = None,
+        4 => match out.post.as_mut() {
+            Some(PostBody::Fields(v)) if !v.is_empty() => {
+                let i = arng.below(v.len());
+                v[i] = v[i] + arng.nonzero();
+            }
+            Some(PostBody::Check { values, complaint }) => {
+                if arng.chance(1, 2) {
+                    *complaint = true;
+                } else if !values.is_empty() {
+                    let i = arng.below(values.len());
+                    values[i] = values[i] + Ext::ONE;
+                }
+            }
+            Some(PostBody::Reveal(r)) => r[0] ^= 1,
+            Some(PostBody::Commit(c)) => c[0] ^= 1,
+            Some(PostBody::Commits(c)) => {
+                let i = arng.below(c.len());
+                c[i][0] ^= 1;
+            }
+            _ => {}
+        },
+        5 => {
+            if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
+                match arng.below(4) {
+                    0 => d.seed[0] ^= 1,
+                    1 => {
+                        if !d.inbox.is_empty() {
+                            let i = arng.below(d.inbox.len());
+                            d.inbox.remove(i);
+                        }
+                    }
+                    2 => {
+                        if !d.outbox.is_empty() {
+                            let i = arng.below(d.outbox.len());
+                            if let Some(x) = d.outbox[i].body.first_mut() {
+                                *x = *x + F(1);
+                            }
+                        }
+                    }
+                    _ => d.outbox.clear(),
+                }
+            }
+        }
+        6 => {
+            out.p2p.clear();
+            out.post = None;
+        }
+        7 => {
+            out.root = if arng.chance(1, 2) {
+                RootPost::Omit
+            } else {
+                RootPost::Raw(PostBody::Root { root: [7; 32], count: 3, sig: ctx.sign_root(ctx.round, party, 3, &[7; 32]).unwrap() })
+            }
+        }
+        _ => {
+            // A message some corrupt party received, re-addressed, in another sender's
+            // name or with a changed body, put into somebody's inbox.
+            let seen: Vec<_> = ctx.inboxes.values().flatten().collect();
+            if !seen.is_empty() {
+                let mut m = seen[arng.below(seen.len())].clone();
+                match arng.below(3) {
+                    0 => m.to = arng.below(n),
+                    1 => m.from = arng.below(n),
+                    _ => {
+                        if let Some(x) = m.body.first_mut() {
+                            *x = *x + F(1);
+                        }
+                    }
+                }
+                m.to = if arng.chance(1, 2) { m.to } else { arng.below(n) };
+                out.inject.push(m);
+            }
+        }
+    }
+    out
+}
+
 /// P0-5 / P1-5 regression: arbitrary deviations by up to `f` parties in every round, including lies
 /// in the dispute itself. Blame never names an honest party, generation always finishes, exactly one
 /// attempt reaches the output phase, and the key is a valid ML-KEM-768 key.
@@ -765,112 +880,7 @@ fn fuzz_arbitrary_deviations_never_blame_honest() {
         let corrupt_v: Vec<Pid> = corrupt.iter().copied().collect();
         let mut arng = Rng::new();
         let aggressiveness = 1 + trial as u64 % 4;
-        let mut adv = adversary(&corrupt_v, |ctx, party, mut out| {
-            if !arng.chance(aggressiveness, 8) {
-                return out;
-            }
-            match arng.below(9) {
-                0 => {
-                    let i = arng.below(out.p2p.len().max(1));
-                    if let Some((_, body)) = out.p2p.get_mut(i)
-                        && !body.is_empty()
-                    {
-                        let i = arng.below(body.len());
-                        body[i] = body[i] + arng.nonzero();
-                    }
-                }
-                1 => {
-                    if !out.p2p.is_empty() {
-                        let i = arng.below(out.p2p.len());
-                        out.p2p.remove(i);
-                    }
-                }
-                2 => {
-                    if let Some((to, body)) = out.p2p.first().cloned()
-                        && !body.is_empty()
-                    {
-                        // A second version of a message, delivered as well or only committed to.
-                        let mut alt = body;
-                        alt[0] = alt[0] + F(1);
-                        if arng.chance(1, 2) {
-                            out.p2p.push((to, alt));
-                        } else {
-                            out.withheld.push((to, alt));
-                        }
-                    }
-                }
-                3 => out.post = None,
-                4 => match out.post.as_mut() {
-                    Some(PostBody::Fields(v)) if !v.is_empty() => {
-                        let i = arng.below(v.len());
-                        v[i] = v[i] + arng.nonzero();
-                    }
-                    Some(PostBody::Check { values, complaint }) => {
-                        if arng.chance(1, 2) {
-                            *complaint = true;
-                        } else if let Some(v) = values.first_mut() {
-                            *v = *v + Ext::ONE;
-                        }
-                    }
-                    Some(PostBody::Reveal(r)) => r[0] ^= 1,
-                    Some(PostBody::Commit(c)) => c[0] ^= 1,
-                    _ => {}
-                },
-                5 => {
-                    if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
-                        match arng.below(4) {
-                            0 => d.seed[0] ^= 1,
-                            1 => {
-                                if !d.inbox.is_empty() {
-                                    let i = arng.below(d.inbox.len());
-                                    d.inbox.remove(i);
-                                }
-                            }
-                            2 => {
-                                if !d.outbox.is_empty() {
-                                    let i = arng.below(d.outbox.len());
-                                    if let Some(x) = d.outbox[i].body.first_mut() {
-                                        *x = *x + F(1);
-                                    }
-                                }
-                            }
-                            _ => d.outbox.clear(),
-                        }
-                    }
-                }
-                6 => {
-                    out.p2p.clear();
-                    out.post = None;
-                }
-                7 => {
-                    out.root = if arng.chance(1, 2) {
-                        RootPost::Omit
-                    } else {
-                        RootPost::Raw(PostBody::Root { root: [7; 32], count: 3, sig: ctx.sign_root(ctx.round, party, 3, &[7; 32]).unwrap() })
-                    }
-                }
-                _ => {
-                    // A message some corrupt party received, re-addressed, in another sender's
-                    // name or with a changed body, put into somebody's inbox.
-                    let seen: Vec<_> = ctx.inboxes.values().flatten().collect();
-                    if !seen.is_empty() {
-                        let mut m = seen[arng.below(seen.len())].clone();
-                        match arng.below(3) {
-                            0 => m.to = arng.below(n),
-                            1 => m.from = arng.below(n),
-                            _ => {
-                                if let Some(x) = m.body.first_mut() {
-                                    *x = *x + F(1);
-                                }
-                            }
-                        }
-                        m.to = if arng.chance(1, 2) { m.to } else { arng.below(n) };
-                        out.inject.push(m);
-                    }
-                }
-            }
-            out
-        });
+        let mut adv = adversary(&corrupt_v, |ctx, party, out| fuzz_tamper(&mut arng, aggressiveness, n, ctx, party, out));
         let out = p.generate_keys(&[random32()], &mut adv).unwrap_or_else(|e| panic!("trial {trial}: {e:?}"));
         assert_blame_sound(&out.report, &corrupt);
         assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
@@ -1073,6 +1083,43 @@ fn regression_unreadable_relay_never_blames_honest_recipient() {
         assert_eq!(report.attempts.len(), 3, "variant {variant}");
         assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
     }
+}
+
+/// A message that arrives after its round. Corrupt 3 commits to its deal for honest 0 and withholds
+/// it; 0 acts without it. One round later 3 delivers it, with its valid path. If 0 kept it, the
+/// replay of 0 on its presented inbox would differ from what 0 did, and 0 would be blamed. A late
+/// message is not kept: the link becomes a disputed pair and nobody honest is blamed.
+#[test]
+fn regression_message_delivered_after_its_round_never_blames_the_recipient() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    let mut late = 0;
+    let mut adv = adversary(&[3], |ctx, me, mut out| {
+        if ctx.plan.relayed(0, me) {
+            return out;
+        }
+        match ctx.round {
+            Round::Deal => {
+                let i = out.p2p.iter().position(|(to, _)| *to == 0).unwrap();
+                let entry = out.p2p.remove(i);
+                out.withheld.push(entry);
+            }
+            Round::Square => {
+                out.inject.push(ctx.sent[&me].iter().find(|m| m.round == Round::Deal && m.to == 0).cloned().unwrap());
+                late += 1;
+            }
+            _ => {}
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_eq!(late, 1);
+    for a in &out.report.attempts {
+        assert!(a.dispute.blamed.is_subset(&corrupt), "honest party blamed: {:?}", a.dispute.blamed);
+    }
+    assert_blame_sound(&out.report, &corrupt);
+    assert_eq!(out.report.attempts[0].dispute.pairs, BTreeSet::from([(0, 3)]));
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
 }
 
 /// Validator signatures have no state to lose. A signer rebuilt from its seed after a restart has

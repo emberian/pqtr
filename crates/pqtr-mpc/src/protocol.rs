@@ -495,6 +495,12 @@ impl Plan {
         }
     }
 
+    /// Where `round` stands in the session (rounds outside the schedule come after it).
+    fn round_position(&self, round: Round) -> usize {
+        let schedule = self.schedule();
+        schedule.iter().position(|r| *r == round).unwrap_or(schedule.len())
+    }
+
     fn rounds_p2p(&self) -> Vec<Round> {
         self.schedule().into_iter().filter(|r| r.is_p2p()).collect()
     }
@@ -1656,7 +1662,13 @@ impl Net<'_> {
         }
         for m in out.inject {
             *traffic.p2p_bytes.entry(p).or_default() += msg_wire_bytes(&m);
-            self.inboxes.entry(m.to).or_default().push(m);
+            // A message that arrives after its round is over is not read and not kept: the
+            // recipient has acted on that round already, and what it presents in a dispute is what
+            // it acted on. (Kept, a late message that opens under its sender's root would make the
+            // recipient's replay differ from what the recipient did.)
+            if self.plan.round_position(m.round) >= self.plan.round_position(round) {
+                self.inboxes.entry(m.to).or_default().push(m);
+            }
         }
         if let Some(body) = out.post {
             self.post(round, p, body, traffic);

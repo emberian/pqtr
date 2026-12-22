@@ -1,11 +1,15 @@
 //! Packed key generation ("PK"): pack across keys, move to per-key storage once, verify end to end.
 //!
 //! One packed sharing holds one value of `ell` keys: its slot `u` belongs to key `u` of a chunk.
-//! With privacy `t` (the corrupt bound of the session) the degrees are
-//! - `D = t + ell - 1` for a fresh sharing,
-//! - `Dc = t + 2 ell - 2` for a sharing multiplied by one public interpolant of degree `ell - 1`
+//! With privacy `tau` the degrees are
+//! - `D = tau + ell - 1` for a fresh sharing,
+//! - `Dc = tau + 2 ell - 2` for a sharing multiplied by one public interpolant of degree `ell - 1`
 //!   (bit rows, NTT rows, and the rows of `t̂`),
 //! - `Ds = f + ell_s - 1` for the stored blocks, which hold `ell_s` coefficients of one key.
+//!
+//! `tau` is the corrupt bound `t` of the session (`f` minus the validators already excluded, all
+//! of whom were corrupt), but at least `ell - 1`: the square check needs `2 (ell - 1) <= D`, so
+//! that the public squares `C^2` are polynomials of degree at most `D`.
 //!
 //! All of them are at most `2f`, so the honest parties' shares alone fix every polynomial that is
 //! posted as evidence ([`opened`] refuses anything above that). Products of two sharings (degree
@@ -175,8 +179,10 @@ pub struct Packed {
     pub rhos: Vec<[u8; 32]>,
     /// Are most dealt shares defined by a seed (D1')?
     pub prf: bool,
-    /// Privacy of this session (its corrupt bound) and the privacy of stored shares.
+    /// The corrupt bound of this session, the privacy of its sharings (`max(t, ell - 1)`), and the
+    /// privacy of stored shares.
     pub t: usize,
+    pub tau: usize,
     pub f: usize,
     pub d: usize,
     pub dc: usize,
@@ -258,7 +264,8 @@ impl Packed {
         for i in keys..chunks * ell {
             rhos.push(sha3_256(&[b"pqtr/mpc/v2/pk-filler-rho", session, &(i as u64).to_le_bytes()]));
         }
-        let (d, dc, ds) = (t + ell - 1, t + 2 * ell - 2, f + ell_s - 1);
+        let tau = t.max(ell - 1);
+        let (d, dc, ds) = (tau + ell - 1, tau + 2 * ell - 2, f + ell_s - 1);
         assert!(ell >= 2 && COEF % ell == 0 && COEF % ell_s == 0 && ell_s <= ell, "widths must divide 768");
         assert!(2 * d + 1 <= m && dc <= m - t - 1 && ds <= m - t - 1, "degrees must be fixed by the honest shares");
         let alpha: Vec<F> = members.iter().map(|p| points[p]).collect();
@@ -397,7 +404,7 @@ impl Packed {
             })
             .collect();
         let matrices = rhos.iter().map(|r| Matrix::expand(*r)).collect();
-        let mut pk = Self { ell, ell_s, keys, chunks, rhos, prf: false, t, f, d, dc, ds, mem: members.to_vec(), idx: members.iter().enumerate().map(|(i, &p)| (p, i)).collect(), alpha, beta, e, e_s, z, rows, collectors, row_home, tpc, tiles, tkings, tile_home, levels, open_king, fams, matrices, pub0: Mutex::new(None) };
+        let mut pk = Self { ell, ell_s, keys, chunks, rhos, prf: false, t, tau, f, d, dc, ds, mem: members.to_vec(), idx: members.iter().enumerate().map(|(i, &p)| (p, i)).collect(), alpha, beta, e, e_s, z, rows, collectors, row_home, tpc, tiles, tkings, tile_home, levels, open_king, fams, matrices, pub0: Mutex::new(None) };
         pk.prf = prf.unwrap_or_else(|| {
             let cost = |pk: &Packed| -> usize { (0..m).map(|i| (0..m).filter(|&j| j != i).map(|j| pk.deal_len(i, j)).sum::<usize>()).sum() };
             let plain = cost(&pk);
