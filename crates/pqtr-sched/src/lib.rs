@@ -2,6 +2,9 @@
 //! Committed per-slot ML-KEM schedules. Pin authenticated [Commitment]s
 //! independently of the evidence or ciphertext being checked.
 #![forbid(unsafe_code)]
+#[cfg(feature = "conformance")]
+#[doc(hidden)]
+pub mod conformance;
 mod envelope;
 mod lanes;
 mod linear;

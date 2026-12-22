@@ -19,7 +19,7 @@ fn double(a: u16) -> u16 {
 }
 
 #[inline(always)]
-fn mul(mut a: u16, mut b: u16) -> u16 {
+pub(crate) fn mul(mut a: u16, mut b: u16) -> u16 {
     let mut z = 0;
     for _ in 0..16 {
         z ^= a & 0u16.wrapping_sub(b & 1);
@@ -30,7 +30,7 @@ fn mul(mut a: u16, mut b: u16) -> u16 {
 }
 
 // a^(2^16 - 2), only called for nonzero public denominators.
-fn inverse(a: u16) -> u16 {
+pub(crate) fn inverse(a: u16) -> u16 {
     let mut r = a;
     for _ in 1..15 {
         r = mul(mul(r, r), a);

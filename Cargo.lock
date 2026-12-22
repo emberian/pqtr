@@ -881,6 +881,7 @@ dependencies = [
  "pqtr-mpc",
  "pqtr-sched",
  "pqtr-tske",
+ "zeroize",
 ]
 
 [[package]]
