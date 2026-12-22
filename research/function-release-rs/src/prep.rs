@@ -186,8 +186,9 @@ impl Factory {
     }
     fn digit(&mut self, bits: &[Row]) -> Option<Vec<Row>> {
         let k = self.low.k;
-        let mut table = vec![vec![1; bits[0].len()]];
-        for bit in bits.iter().rev() {
+        let (top, rest) = bits.split_last()?;
+        let mut table = vec![top.iter().map(|&x| k.sub(1, x)).collect(), top.clone()];
+        for bit in rest.iter().rev() {
             let mut children = vec![];
             for mut parent in table {
                 let right = self.product(&parent, bit)?;
@@ -212,9 +213,11 @@ pub fn prepare(
     assert_eq!(k.p, (1 << bits) - 1);
     let split = bits.div_ceil(2);
     let entries = (1 << split) + (1 << (bits - split));
-    let candidates = comparisons + 8;
+    // Provision two spare tables for small batches where a reject
+    // has probability <= 1/8192. Shortages fail closed before release.
+    let candidates = comparisons + if comparisons <= 8 && bits >= 13 { 2 } else { 8 };
     let draws = bits * candidates + 32;
-    let count = 3 * triples + 2 * draws + candidates * (entries - 1);
+    let count = 3 * triples + 2 * draws + candidates * (entries - 3);
     let mut factory = Factory::new(k, f, count, seed, fault)?;
     let mut stock = Stock::default();
     for _ in 0..triples {
@@ -250,7 +253,7 @@ pub fn prepare(
     stock.tables.truncate(comparisons);
     // Square and open, parallel digit trees, multiply and open rejection.
     // Triple products fit in the square round.
-    factory.traffic.rounds += 2 + split + 2;
+    factory.traffic.rounds += 2 + (split - 1) + 2;
     factory.traffic.candidates = candidates;
     stock.traffic = factory.traffic;
     Some(stock)
