@@ -21,3 +21,4 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 needless_range_loop = "allow"
+int_plus_one = "allow"

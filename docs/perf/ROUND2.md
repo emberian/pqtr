@@ -88,9 +88,8 @@ build flag: default x86 builds find AVX2 at run time, aarch64 builds use NEON.
   `Projection::apply` today (estimated 20 times or more).
 - `Xof::fq_vec`: done (reads only what it needs; ember's decision).
 
-**pqtr-sched**: nothing from this layer. Its GF(2^16) sharing needs a
-carry-less multiply (`PCLMULQDQ`/`PMULL`), which would go in `pqtr-arith::simd`
-beside the others.
+**pqtr-sched** (done, 2026-12-22): its GF(2^16) sharing is `pqtr_arith::gf16`
+([GF16.md](GF16.md)), as is that of ef-mempool-a and srpw.
 
 **ML-DSA (all crates).** `fips204` stays. The candidate replacement is
 `libcrux-ml-dsa`, from the same project as the `libcrux-ml-kem` and
@@ -204,9 +203,8 @@ covers (docs/c1/v2/batched-dealing.md §4 and §5).
 
 Measured by the crate's own `benches/schedule.rs` (docs/BENCH.md). Encryption and
 decryption are one ML-KEM operation per member, 11 to 14 microseconds each, plus
-sharing over GF(2^16) by a bit-serial multiplier. A carry-less multiply
-(`PMULL`/`PCLMULQDQ`) needs `unsafe` or a dependency; estimated 3 times on
-`split` and interpolation, which are the smaller part. Encapsulations for the
+sharing over GF(2^16), which was a bit-serial multiplier and is now a table
+kernel (measured in [GF16.md](GF16.md)). Encapsulations for the
 members of one message are independent: threads, estimated 6 times wall at
 n = 2000. Commit is ML-KEM key generation per slot (11 microseconds each) and is
 already linear.
@@ -273,9 +271,34 @@ To add, in this order (each with its equality test against the code it replaces)
    and 62-bit moduli (the batched form for independent streams is done, in
    `pqtr_core::shake_lanes`). The byte layout of each existing sampler is kept by a per-crate
    adapter, since those layouts are fixed by what peers recompute.
-5. `rs`: one unique decoder (Gao, as in c1) over a small field trait, once the
-   three callers agree on the interface. Last, because the decoders are not on
-   any profile at the sizes measured.
+5. `rs`: done, 2026-12-22; see the next section for who still has a decoder of
+   its own.
 
 `pqtr-core` stays hashing, trees, sealing and signatures. The arithmetic crate
 does not depend on it.
+
+## One Reed-Solomon decoder
+
+Six crates decode Reed-Solomon words by four algorithms. Up to the unique-decoding
+radius they compute the same thing: the positions at which a word differs from the one
+codeword of dimension `k` within `(m - k) / 2` positions of it, or that there is none.
+`pqtr_arith::rs::Points::errors(k, word)` computes exactly that (syndromes and
+Berlekamp-Massey) over any field, with the values allowed to lie in an extension of the
+points' field. It is checked against every word over GF(5) at five points and every
+dimension. Its `Points` hold the weights, so a caller that decodes many words on one set of
+points prepares them once.
+
+What stays with each caller is what differs between them:
+
+| crate | its own code | becomes | what stays apart |
+|---|---|---|---|
+| sparse | `code.rs`, Berlekamp-Massey | done | the dual vectors and the random check |
+| pqtr-mpc | `sharing.rs`: `berlekamp_massey_f`, `berlekamp_massey_ext`, `rs_parity_checks`, and the locating half of `rs_decode_row_f` and `rs_locate_errors_ext` | one `Points` over GF(3329) with values in `F`, one with values in `Ext` (implement `rs::Symbols`, `scale` being `Ext::scale`); keep both functions' signatures and interpolate from the first `k` positions left | `gs.rs`: list decoding beyond the radius is another problem, and `KeyValid` chooses from the list |
+| pqtr-c1 | `shamir.rs`: `gao_decode`, `divrem`, `poly_mul_sub`, and `interpolate_poly` if nothing else calls it | `errors(k, combination)` on each combination; a row is off when any combination has it | the combinations and their seed, `agree_min` |
+| pqtr-sched | `linear.rs`: `solve`, `error_positions` | `errors(t, combo)`; its `e` is the radius `(m - t) / 2` | the combination of ticks, `fit`, the error kinds |
+| function-release-rs | `field.rs`: the Berlekamp-Welch half of `Code::decode` | `errors(f + 1, ys)`, refused when more than `m - (2f + 1)` positions are off | that count: with `m` posts present it is below the radius when `m < 3f + 1`, equal at `3f + 1`, and **above** it for `m > 3f + 1`, where today's code still accepts what this decoder does not look for. Either `n <= 3f + 1` always holds there and is asserted, or the difference is a decision |
+| pq-shuffle-rs | `code.rs`: `gao` | `errors(k, ys)` for the word that failed, over the present rows | the batch loop, `agree`, the early exact check |
+
+Each move: run old and new side by side on random words with 0 to radius + 2 errors before
+deleting the old one, then the crate's tests, its mutation list, and
+`crates/pqtr-conformance/tests/decode.rs`, which compares the decoders with the models'.

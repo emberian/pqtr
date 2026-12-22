@@ -35,3 +35,4 @@ unsafe_code = "deny"
 
 [lints.clippy]
 needless_range_loop = "allow"
+int_plus_one = "allow"
