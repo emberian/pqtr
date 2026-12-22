@@ -336,3 +336,72 @@ Before the one-position switch, Step 2 with two positions per leaf took 1,181.3 
 ### Remaining work
 
 Replace ideal OT with silent OT and account for its traffic and replay interface. The simulator assumes authenticated delivery and holds all byte transcripts in memory. The n = 100 end-to-end runs are opt-in with `full large` and were not repeated because of transcript memory use. Even 561 pairs at the smallest measured batch require over 14 GB just for packed setup traffic, before byte-aligned logs and working memory. Batches above 2¹⁸, the (2, 64) comparison, signatures and transport, and the two ignored exhaustive privacy runs remain outside these measurements.
+
+## 12. 2026-12-21 to 2026-12-22 · Silent random OT, compact replay and signed messages
+
+**Summary.** The real setup uses ML-KEM-768 base transfers and silent OT. The signed protocol sent **90,769–91,677 bytes per member per key** at n = 100 with ideal correlations. With 42 keys per batch, measured pair setup averaged **405,927 bytes and 1.254 CPU seconds per member per partner per key**, plus **0.766 CPU seconds** for expansion. The signed four-member run generated, released and used a key. Both exhaustive privacy enumerations passed and all three n = 100 expanded-seed baselines released valid keys. The release suite passed 26/26 and the mutation run detected 40/40 fail-closed mutants. The OT implementation targets semi-honest execution. Replay detects deviations in the simulated exchanges and does not establish malicious security.
+
+### Rerunning the §11 protocol [RAN]
+
+Both ignored tests passed (2/2, 20 filtered, 4,759.85 s elapsed). `exhaustive_privacy_two_of_three_members_collude` and `exhaustive_privacy_member_and_outside_validator_collude` each ran 31,251,125 protocol executions over GF(5) at d = 1. Each had 625,000 distinct coalition views per sign, with equal distributions and equally likely signs for the same public output. These tests used the pre-change protocol at `5676b4f`.
+
+`measure full large` at the baseline commit `60a94ab` uses the §11 generator, ideal random OT, one key, (c, t) = (4, 16), N = 8,192 and 100 validators. The harness expanded each distinct pair once per completed run. A pair's noise, OT and DPF roots depend on its member indices and the input tapes, independently of the size of the committee. The ascending prefixes therefore give the same inputs as separate runs. The baseline discarded full byte logs as each pair finished to fit the memory budget. The later compact implementation retains replay capability for all prefixes. Each completed snapshot checked all slot correlations, ran the online protocol, released the key, checked key validity, then encapsulated and decapsulated with libcrux.
+
+| Members | Pairs | Run wall s | Zero slots | Online bytes/member/key |
+|---:|---:|---:|---:|---:|
+| 34 | 561 | 1,627 | 3 | 68,655 |
+| 67 | 2,211 | 5,885 | 3 | 68,655 |
+| 100 | 4,950 | 9,197 | 2 | 68,201 |
+
+The first two wall times are cumulative with 18 workers. The first large run stopped after the 67-member result, and a retry lost its process during a shared memory-limit event. The last row is a separate complete run with 14 workers using the same baseline crate, with a temporary harness checkpointing the accumulated shares and counters every 120 pairs. It ran from the beginning to completion without reloading a checkpoint. These elapsed times include contention and exclude the subsequent online simulation (1.8, 2.5 and 4.4 seconds respectively).
+
+### What changed
+
+- **Real random OT.** `src/ot.rs` uses the [Masny–Rindal base OT](https://eprint.iacr.org/2019/706) pattern with libcrux ML-KEM-768 and a SHAKE-derived mask in the public-key vector space. See also [CryProt’s ML-KEM instantiation](https://docs.rs/crate/cryprot-ot/0.3.2/source/docs/mlkem-ot-protocol.md). Each direction runs 128 base transfers, then IKNP extends them for the branch sums of 256 binary trees. Each receiver chooses one puncture per partition. The final XOR correction supplies the missing leaf offset by the sender's private delta. Both sides compress their blocks independently with [CryProt’s expand–convolute code](https://docs.rs/cryprot-codes/0.2.3/cryprot_codes/ex_conv/index.html), and the receiver compresses the indicator bits as well. Indexed SHAKE maps each side's blocks into the existing string and field pads. The construction follows [BCG+19](https://eprint.iacr.org/2019/1159) with [RRT23](https://eprint.iacr.org/2023/882) compression. This is a simulator implementation with separate local coins and explicit messages. No joint secret OT tape remains.
+- **Replay.** The deterministic program predicts each message from the opened seeds and prior deliveries. The simulator records a stream hash and bit count per direction, plus 24 bytes per changed scalar for its index and replacement value. Replay applies the delivered replacements, compares against program output and checks both stream commitments before reporting the first differing sender. With no deviations, each pair needs 80 bytes of hashes and counts plus two 3,309-byte signatures. At 4,950 pairs that is 33,155,100 bytes before routing, OT context, member seeds, seed commitments, keys and allocation overhead. This is a storage calculation. The sparse encoding assumes the simulator can observe the sender's intended output. An independent implementation needs equivalent evidence from the endpoints.
+- **Signatures.** `pqtr_core::sig` signs domain-separated digests with ML-DSA-65. Setup signs each seed commitment and each direction's transcript digest. The online simulator authenticates commitments, openings, conversion, fingerprints, output and release before accepting them. The session, sender, role and relevant index are bound. Signing keys are simulation identities independent of opened seeds. The exhaustive toy mode retains its original ideal authentication.
+- **Private dealing.** At n = 100 the initial per-recipient implementation sent 78 signatures per dealer. The final implementation broadcasts a signed vector of salted commitments in schedule order. Each recipient receives only its own values and 32-byte salt and verifies the opening. This takes one signature and 78 × 64 bytes for the hashes and salts. The measured 67-member online cost fell from 341,024 to 91,223 bytes per member, a saving of 249,801 bytes.
+
+### Tests and mutations [RAN]
+
+The filtered release selection passed **26/26**. It includes all 20 tests named in §11 and these six additions.
+
+| Test | Coverage |
+|---|---|
+| `silent_ot_matches_only_the_selected_pad` | 16,384 and 19,997 OTs in opposite directions. Selected pads agree, no repeats within each batch, and choice frequencies pass the test window. |
+| `replay_attributes_silent_ot_messages` | A changed puncture correction in either direction is attributed to its sender. |
+| `prefix_snapshot_matches_separate_committee_and_replays` | A two-member prefix matches an independent run on the same seeds. Both it and the larger committee replay. |
+| `signatures_bind_route_session_and_body` | Changed author, key, recipient, message kind, session, payload and signature length are rejected. |
+| `signed_envelopes_reject_mutations_at_every_stage` | Eleven message kinds, including exclusion of invalid output and release votes. |
+| `private_deal_openings_bind_each_recipient` | Each of three altered private openings fails before conversion. Signature and proof costs match the count. |
+
+`python3 scripts/mutate.py` compiled a temporary isolated copy and ran two unchanged controls, `zero_slots_require_bound_mask_openings` and `expanded_seeds_are_valid_correlations`. Both passed. **40/40 single-site fail-closed mutants were detected**. Each forced one validation predicate to reject. A detection required a reached-site marker and one failed test. The 31 online sites cover signature, product shape and commitment, opening count, Merkle path and width, zero cross terms, aggregate, usable slots, roots, private dealing, degree, MAC, output, release and quorums. Nine more cover OT key encoding, seed commitments, signatures at generation and replay, edit counts, stream lengths and hashes. These runs test that rejection propagates to observable behavior. Rejection of malformed input is exercised separately by message mutations.
+
+After the concurrent workspace change in `f98527c`, the prototype retains its hash-derived z locally. The focused rerun of `honest_run_ideal_correlations_gives_valid_keys`, `honest_run_with_expanded_seeds_gives_a_valid_key` and `output_and_release_never_abort_and_cannot_be_steered` passed 3/3.
+
+### Current costs [RAN]
+
+`measure pcg sample` ran one pair on one thread, checked all correlations and divided by estimated capacity. The time columns are thread CPU time averaged over the two roles. Setup includes both OT directions, DPF generation, transcript hashing and pair signing. Expansion covers DPF evaluation, transforms and pair contributions. The times exclude per-member initialization and final local projection. Setup bytes count each endpoint's signed seed announcement once in this two-member experiment. In a larger committee the 3,341-byte announcement is shared across all partners.
+
+| Slots | Keys | Setup B/key, low | Setup B/key, high | Mean setup B/key | Setup CPU ms/side/key | Expansion CPU ms/side/key |
+|---:|---:|---:|---:|---:|---:|---:|
+| 8,192 | 1 | 9,171,594 | 18,242,186 | 13,706,890 | 6,223 | 1,050 |
+| 65,536 | 10 | 1,117,315 | 2,024,374 | 1,570,844 | 1,668 | 770 |
+| 262,144 | 42 | 297,993 | 513,862 | 405,927 | 1,254 | 766 |
+
+At 67 members and 42 keys, the mean across roles projects to **26.79 MB setup per member per key** and **133 CPU seconds** for pair setup and expansion together. This extrapolation counts the seed announcement once. The online table below measures a one-key session separately.
+
+`measure online full` used signed generation and checked a released key in each run. Broadcasts are counted once. The release vote costs a further 4.51 kB. The first three rows use ideal correlations with 6,158 sign candidates. The last uses the new OT and generator with all 8,166 candidates.
+
+| Validators | Members | Generation signatures, all validators | Online B/member/key | Mean kB/validator |
+|---:|---:|---:|---:|---:|
+| 100 | 34 | 604 | 90,769 | 45.26 |
+| 100 | 67 | 802 | 91,223 | 68.32 |
+| 100 | 100 | 1,000 | 91,677 | 91.68 |
+| 7 | 4 | 52 | 101,415 | 65.02 |
+
+The signed end-to-end run used six pairs, averaging 41,113,988 setup bytes per member. Setup and expansion together took 113 seconds wall time under shared load. Expansion used 3.27 CPU seconds per member across three partners.
+
+### Remaining work
+
+The n = 100 expanded benchmark uses the requested pre-change baseline. A signed n = 100 end-to-end run with real OT is still separate work. The prototype still uses in-process transport, simulated identity provisioning and pairwise coins. It does not implement a production network, a maliciously secure OT extension, or an active-security proof. The toy privacy checks apply to the ideal model only. These measurements leave pairwise setup as the dominant cost.
