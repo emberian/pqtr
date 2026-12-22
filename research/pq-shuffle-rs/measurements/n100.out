@@ -1,0 +1,145 @@
+
+$ pq-shuffle 100 4096 40 mac 1
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Full openings, 1 part(s)
+  time setup and preprocessing      wall    34.93 s   cpu     84.45 s
+  time senders' keys                wall    27.04 s   cpu     72.75 s
+  time masks, sealed and opened     wall    33.35 s   cpu     99.69 s
+  time senders' inputs              wall    25.01 s   cpu     24.51 s
+  time close (signatures)           wall    18.00 s   cpu     17.42 s
+  time mix                          wall    26.37 s   cpu     42.10 s
+  output is a permutation of the inputs; 4095 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   17.959 (mean   17.959)  values   12.948  sealing   0.108  paths   0.053  macs  0.000  board values   4.095  roots   0.755
+  MB   masks      total    0.197 (mean    0.197)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total   24.250 (mean   24.250)  values   24.050  sealing   0.000  paths   0.000  macs  0.200  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 277 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 126 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+
+$ pq-shuffle 100 4096 40 mac 1 majority
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Majority openings, 1 part(s)
+  time setup and preprocessing      wall    39.58 s   cpu     84.74 s
+  time senders' keys                wall    21.48 s   cpu     70.14 s
+  time masks, sealed and opened     wall    30.99 s   cpu     96.16 s
+  time senders' inputs              wall    23.42 s   cpu     23.23 s
+  time close (signatures)           wall    18.86 s   cpu     18.26 s
+  time mix                          wall    22.74 s   cpu     31.35 s
+  output is a permutation of the inputs; 4096 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   17.959 (mean   17.959)  values   12.948  sealing   0.108  paths   0.053  macs  0.000  board values   4.095  roots   0.755
+  MB   masks      total    0.197 (mean    0.197)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total   16.588 (mean   16.247)  values   16.452  sealing   0.000  paths   0.000  macs  0.137  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 281 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 126 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+
+$ pq-shuffle 100 4096 40 mac 1 systematic
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Systematic openings, 1 part(s)
+  time setup and preprocessing      wall    33.01 s   cpu     83.85 s
+  time senders' keys                wall    24.33 s   cpu     69.36 s
+  time masks, sealed and opened     wall    31.43 s   cpu     96.73 s
+  time senders' inputs              wall    22.64 s   cpu     21.37 s
+  time close (signatures)           wall    17.37 s   cpu     15.85 s
+  time mix                          wall    24.92 s   cpu     27.35 s
+  output is a permutation of the inputs; 4095 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   17.959 (mean   17.959)  values   12.948  sealing   0.108  paths   0.053  macs  0.000  board values   4.095  roots   0.755
+  MB   masks      total    0.197 (mean    0.197)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total    8.962 (mean    8.663)  values    8.794  sealing   0.000  paths   0.000  macs  0.169  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 222 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 189 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+
+$ pq-shuffle 100 4096 40 mac 1 16 systematic
+n = 100, t = 33, M = 4096, 16-byte items of 16 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Systematic openings, 1 part(s)
+  time setup and preprocessing      wall    20.86 s   cpu     49.59 s
+  time senders' keys                wall    27.70 s   cpu     68.26 s
+  time masks, sealed and opened     wall    35.59 s   cpu     97.12 s
+  time senders' inputs              wall    24.56 s   cpu     22.39 s
+  time close (signatures)           wall    16.35 s   cpu     15.31 s
+  time mix                          wall    21.14 s   cpu     17.98 s
+  output is a permutation of the inputs; 4096 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total    9.644 (mean    9.644)  values    6.612  sealing   0.108  paths   0.053  macs  0.000  board values   2.117  roots   0.755
+  MB   masks      total    0.131 (mean    0.131)  values    0.066  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total    4.724 (mean    4.574)  values    4.556  sealing   0.000  paths   0.000  macs  0.169  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 302 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 189 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.851 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+
+$ pq-shuffle 100 4096 40 mac 1 24 systematic
+n = 100, t = 33, M = 4096, 24-byte items of 24 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Systematic openings, 1 part(s)
+  time setup and preprocessing      wall    28.69 s   cpu     69.00 s
+  time senders' keys                wall    22.79 s   cpu     71.59 s
+  time masks, sealed and opened     wall    39.41 s   cpu     97.19 s
+  time senders' inputs              wall    22.92 s   cpu     21.44 s
+  time close (signatures)           wall    16.87 s   cpu     15.68 s
+  time mix                          wall    27.24 s   cpu     23.43 s
+  output is a permutation of the inputs; 4095 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   13.801 (mean   13.801)  values    9.780  sealing   0.108  paths   0.053  macs  0.000  board values   3.106  roots   0.755
+  MB   masks      total    0.164 (mean    0.164)  values    0.098  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total    6.843 (mean    6.619)  values    6.675  sealing   0.000  paths   0.000  macs  0.169  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 277 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 189 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.884 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+
+$ pq-shuffle 100 4096 64 mac 1 systematic
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 83 layers (proved 2^-64), Mac, Systematic openings, 1 part(s)
+  time setup and preprocessing      wall    61.26 s   cpu    109.34 s
+  time senders' keys                wall    37.73 s   cpu     69.51 s
+  time masks, sealed and opened     wall    53.13 s   cpu     98.33 s
+  time senders' inputs              wall    23.82 s   cpu     22.34 s
+  time close (signatures)           wall    16.58 s   cpu     16.17 s
+  time mix                          wall    48.05 s   cpu     37.95 s
+  output is a permutation of the inputs; 4093 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   24.051 (mean   24.051)  values   17.568  sealing   0.108  paths   0.053  macs  0.000  board values   5.567  roots   0.755
+  MB   masks      total    0.197 (mean    0.197)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total   11.896 (mean   11.688)  values   11.669  sealing   0.000  paths   0.000  macs  0.226  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 223 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 255 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+
+$ pq-shuffle 100 4096 40 signed 1
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 61 layers (proved 2^-40), Signed, Full openings, 1 part(s)
+  time setup and preprocessing      wall    51.70 s   cpu     85.08 s
+  time senders' keys                wall    34.68 s   cpu     71.48 s
+  time masks, sealed and opened     wall    46.27 s   cpu     96.72 s
+  time senders' inputs              wall    23.02 s   cpu     21.51 s
+  time close (signatures)           wall    17.43 s   cpu     15.94 s
+  time mix                          wall    44.62 s   cpu     58.80 s
+  output is a permutation of the inputs; 4092 of 4096 moved
+  MB   setup      total    0.448 (mean    0.448)  values    0.000  sealing   0.000  paths   0.000  macs  0.000  board values   0.117  roots   0.331
+  MB   prep       total   17.959 (mean   17.959)  values   12.948  sealing   0.108  paths   0.053  macs  0.000  board values   4.095  roots   0.755
+  MB   masks      total    0.197 (mean    0.197)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total   67.198 (mean   67.198)  values   12.025  sealing   0.000  paths   1.422  macs  0.000  board values  12.025  roots  41.726
+  one ML-DSA-65 verification: 385 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 126 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+
+$ pq-shuffle 100 4096 40 mac 1 fault systematic
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Systematic openings, 1 part(s)
+  time setup and preprocessing      wall    79.30 s   cpu    221.15 s
+  an attempt failed (disputed: true) and excluded [1]
+  time senders' keys                wall    19.97 s   cpu     66.81 s
+  time masks, sealed and opened     wall    24.45 s   cpu     92.75 s
+  time senders' inputs              wall    21.57 s   cpu     21.24 s
+  time close (signatures)           wall    16.54 s   cpu     15.84 s
+  time mix                          wall    27.06 s   cpu     26.76 s
+  output is a permutation of the inputs; 4094 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   36.134 (mean   35.956)  values   25.738  sealing   0.214  paths   0.105  macs  0.000  board values   8.235  roots   1.842
+  MB   masks      total    0.197 (mean    0.195)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total    8.962 (mean    8.617)  values    8.794  sealing   0.000  paths   0.000  macs  0.169  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 272 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 189 message steps; 0 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB

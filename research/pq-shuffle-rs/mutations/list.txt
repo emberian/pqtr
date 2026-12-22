@@ -214,7 +214,7 @@ self.holders.contains_key(&r.slot) || !fresh.insert(r.slot)
 === online: a slot is given out twice in one batch @ online.rs
 self.holders.contains_key(&r.slot) || !fresh.insert(r.slot)
 ---
-self.holders.contains_key(&r.slot)
+self.holders.contains_key(&r.slot) || (fresh.insert(r.slot), false).1
 === online: an input's signature is not checked @ online.rs
             if place.is_none() && i.signature.verify(holder, &input_digest(&self.session, i.slot, &i.masked)) {
 ---

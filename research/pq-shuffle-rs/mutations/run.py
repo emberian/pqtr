@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Apply each mutation of list.txt alone to a private copy of the crate and
-run the library tests. Usage: run.py WORKDIR [WORKERS] [NAME-REGEX].
+run the library tests. Usage: run.py WORKDIR [WORKERS] [NAME-REGEX | @FILE of names].
 The slow tests run only if the others all pass.
 Prints one table row per mutation: the tests that fail, or SURVIVES."""
 import os, pathlib, queue, re, shutil, subprocess, sys, threading
@@ -19,7 +19,11 @@ for block in (crate / "mutations/list.txt").read_text().split("\n=== ")[1:]:
 for name, file, old, _ in muts:
     n = (crate / "src" / file).read_text().count(old)
     assert n == 1, f"{name}: {n} places in {file}"
-muts = [m for m in muts if re.search(part, m[0])]
+if part.startswith("@"):
+    wanted = set(pathlib.Path(part[1:]).read_text().split("\n"))
+    muts = [m for m in muts if m[0] in wanted]
+else:
+    muts = [m for m in muts if re.search(part, m[0])]
 
 SLOW = ["t_validators_view_is_the_same", "prep_random_deviations", "output_is_the_coin_permutation"]
 todo = queue.Queue()

@@ -1,0 +1,38 @@
+$ pq-shuffle 100 4096 40 mac 1 systematic withhold
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Systematic openings, 1 part(s)
+  time setup and preprocessing      wall    28.96 s   cpu     86.17 s
+  time senders' keys                wall    16.61 s   cpu     68.72 s
+  time masks, sealed and opened     wall    30.63 s   cpu     94.76 s
+  time senders' inputs              wall    22.45 s   cpu     21.10 s
+  time close (signatures)           wall    18.15 s   cpu     17.61 s
+  time mix                          wall    25.76 s   cpu     37.59 s
+  output is a permutation of the inputs; 4095 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   17.959 (mean   17.959)  values   12.948  sealing   0.108  paths   0.053  macs  0.000  board values   4.095  roots   0.755
+  MB   masks      total    0.197 (mean    0.197)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total   24.250 (mean   24.250)  values   24.050  sealing   0.000  paths   0.000  macs  0.200  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 283 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 315 message steps; 63 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+	Maximum resident set size (kbytes): 3768944
+
+$ pq-shuffle 100 4096 40 mac 1 majority withhold
+n = 100, t = 33, M = 4096, 32-byte items of 32 elements, GF(2^8), 61 layers (proved 2^-40), Mac, Majority openings, 1 part(s)
+  time setup and preprocessing      wall    26.96 s   cpu     86.94 s
+  time senders' keys                wall    25.16 s   cpu     70.06 s
+  time masks, sealed and opened     wall    23.72 s   cpu     97.43 s
+  time senders' inputs              wall    22.36 s   cpu     22.25 s
+  time close (signatures)           wall    17.18 s   cpu     17.05 s
+  time mix                          wall    28.77 s   cpu     37.60 s
+  output is a permutation of the inputs; 4096 of 4096 moved
+  MB   setup      total    0.910 (mean    0.840)  values    0.000  sealing   0.108  paths   0.023  macs  0.000  board values   0.117  roots   0.662
+  MB   prep       total   17.959 (mean   17.959)  values   12.948  sealing   0.108  paths   0.053  macs  0.000  board values   4.095  roots   0.755
+  MB   masks      total    0.197 (mean    0.197)  values    0.131  sealing   0.000  paths   0.000  macs  0.066  board values   0.000  roots   0.000
+  MB   online     total   24.250 (mean   24.250)  values   24.050  sealing   0.000  paths   0.000  macs  0.200  board values   0.000  roots   0.000
+  one ML-DSA-65 verification: 271 us (each root is verified once in this process, by every validator in a deployment)
+  rounds: preprocessing 7 (one of private messages), masks 1, online 252 message steps; 63 openings needed the remaining symbols
+  chain, posted by all senders: 2.916 MB
+  received by each validator from the senders, off the chain: 5.390 MB
+	Maximum resident set size (kbytes): 3768688
+

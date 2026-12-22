@@ -1,0 +1,874 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[top=0.95in,bottom=1.0in,left=0.82in,right=0.82in,columnsep=0.3in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amsthm}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage[hyphens]{url}
+\definecolor{linkc}{rgb}{0.0,0.36,0.52}
+\usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
+  pdftitle={Shuffling Shamir Shares with Public Matchings},
+  pdfauthor={Ember Arlynx}]{hyperref}
+
+\titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{2.2ex plus .6ex minus .2ex}{1.1ex}
+\titlespacing*{\subsection}{0pt}{1.7ex plus .5ex minus .2ex}{0.8ex}
+\captionsetup{font=small,labelfont=bf,labelsep=colon}
+\setlist{nosep,leftmargin=1.6em}
+\setlength{\emergencystretch}{2em}
+
+\newtheoremstyle{plainish}{0.6ex}{0.6ex}{\itshape}{}{\bfseries}{.}{0.5em}{}
+\theoremstyle{plainish}
+\newtheorem{thm}{Theorem}
+\newtheorem{prop}[thm]{Proposition}
+\newtheorem{lem}[thm]{Lemma}
+\newtheorem{cor}[thm]{Corollary}
+\newtheorem{conj}[thm]{Conjecture}
+
+\newcommand{\GF}{\mathrm{GF}}
+\newcommand{\F}{\mathbb{F}}
+\newcommand{\E}{\mathbf{E}}
+\newcommand{\TV}{\mathrm{TV}}
+\newcommand{\sh}[1]{[#1]}
+\newcommand{\MB}{\,MB}
+\newcommand{\kB}{\,kB}
+\newcommand{\B}{\,B}
+\newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
+\newcommand{\RR}{\raggedright\arraybackslash}
+\newcommand{\Fshuf}{\mathcal{F}_{\mathrm{shuffle}}}
+\newcommand{\Fprep}{\mathcal{F}_{\mathrm{prep}}}
+\newcommand{\Fbeacon}{\mathcal{F}_{\mathrm{beacon}}}
+
+\newcommand{\tSys}{28.0}
+\newcommand{\pSys}{18.0}
+\newcommand{\oSys}{9.0}
+\newcommand{\oFull}{24.3}
+\newcommand{\asksHundred}{5.4}
+\newcommand{\rootsHundred}{0.76}
+\newcommand{\stepsSys}{189}
+\newcommand{\oSysK}{13.6}
+\newcommand{\pSysK}{29.6}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\LARGE\bfseries Shuffling Shamir Shares with Public Matchings\par}
+\vspace{0.6ex}
+{\large A proved error at finite size, and what a committee of 100 sends\par}
+\vspace{1.6ex}
+{\large Ember Arlynx\par}
+\vspace{0.3ex}
+{\small Dregg Winter Workshop \quad$\cdot$\quad Preprint v0.1.0 \quad$\cdot$\quad December 2026\par}
+\end{center}
+\vspace{0.6ex}
+{\small\noindent\textbf{Abstract.}\quad
+A committee of validators that holds Shamir shares of a list can shuffle it with a network of swaps on secret
+coins, and can guarantee the output while fewer than a third of them are corrupt. The published design
+runs 144 layers for 4,096 items and gives no error bound. We give a schedule with a proved bound: one butterfly
+pass relabelled by a public permutation, then public uniformly random matchings. After 61 layers the order of 4,096
+items is within $2^{-40}$ of uniform, even to an observer of every matching. We also lower the cost of a layer:
+one opened vector per swap and openings that send their redundancy only on demand. In a single-process
+implementation with 100 validators and 32-byte items, each sends 28\MB{} in all, preprocessing included,
+where the earlier design needs several hundred by our evaluation of its formulas. The shuffle takes 189 message
+rounds.
+\par}
+\vspace{2.5ex}
+}]
+
+\section{Introduction}
+
+Four thousand and ninety-six buyers each hold a 32-byte key. A committee of 100 validators must publish the keys in an
+order that nobody can link to the buyers, and it must finish even if 33 validators lie or stop. No validator may
+learn the order, and a validator corrupted next year must not be able to reconstruct it from what it stored.
+
+The known way to do this with Shamir shares is a switching network. The items are secret-shared. A layer pairs up
+the positions and swaps each pair on a secret shared coin, and after enough layers the order is close to uniform.
+AsynchroMix~\cite{lu2019honeybadgermpc} built this for $t < n/3$ with robust openings and measured it at 100
+servers. It iterates a butterfly network $\log_2 M$ times, 144 layers for $M = 4{,}096$, and describes the result as
+``nearly uniform'' without an error bound.
+
+This paper answers two questions about that design. How many layers are enough, with a proof and a number? And how
+few bytes can each validator send?
+
+\begin{enumerate}[label=(\roman*),leftmargin=2.1em]
+\item \textbf{A schedule with a proved error at finite size.} One butterfly pass relabelled by a public random
+  permutation, then public uniformly random perfect matchings. Against an adversary that sees every matching, the
+  permutation of $M = 4{,}096$ items is within $2^{-40}$ of uniform in total variation after 61 layers, and within
+  $2^{-64}$ after 83 (Theorem~\ref{thm:bound}, Table~\ref{tab:layers}). The proof is on paper. It combines a known
+  Fourier identity for public schedules~\cite{anari2026sampling,mironov2026mixing} with bounds on Kostka ratios for
+  every shape.
+\item \textbf{A protocol with guaranteed output} at $t < n/3$ in which every online message is a share or an opened
+  value, with one preprocessed coin and one opened vector per switch (Section~\ref{sec:protocol}). An opening sends
+  the part of a Reed--Solomon codeword that carries the values first and the redundancy only when a check fails.
+\item \textbf{A security statement.} Relative to ideal preprocessing, an ideal beacon and agreement on the inputs,
+  the online phase realises an ideal shuffle against an adaptive adversary, with no erasures
+  (Theorem~\ref{thm:protocol}). With real channels to the senders the statement needs a random oracle
+  (Corollary~\ref{cor:channel}). The preprocessing that we run is claimed for static corruption only.
+\item \textbf{Measured costs} of a single-process implementation in Rust, preprocessing included. At $n = 100$,
+  $M = 4{,}096$, 32-byte items and $2^{-40}$, a validator sends \tSys\MB{} in all: \pSys\MB{} of preprocessing
+  and \oSys\MB{} online (Section~\ref{sec:cost}).
+\item \textbf{A comparison} with published committee shuffles at the same size (Section~\ref{sec:compare}).
+  Counting preprocessing, this design sends the fewest bytes among those with $t < n/3$ and a robust online
+  phase. It uses the most rounds of any but AsynchroMix, and several designs send less online.
+\end{enumerate}
+
+\para{What is not new.} The architecture is AsynchroMix's: Shamir shares at $t < n/3$, switches driven by
+preprocessed shared bits, robust batched openings, masked inputs. A butterfly pass is $\log_2 M$ steps of the Thorp
+shuffle~\cite{thorp1973nonrandom}, whose mixing time Morris and others have
+bounded~\cite{morris2005mixing,morris2008improved,morris2009improved,jiang2026subquadratic,openai2026thorp}. The
+per-layer factors of a matching layer are the eigenvalues of Bernstein's involution walk~\cite{bernstein2016random},
+and she bounds all of them. The identity for public schedules is in Anari~\cite{anari2026sampling} and
+Mironov~\cite{mironov2026mixing}. Batched public reconstruction is Beerliov\'a-Trub\'\i niov\'a and
+Hirt's~\cite{beerliova2008perfectly}. Section~\ref{sec:related} says what each contributes.
+
+\para{What is new} is modest: the hybrid schedule and its explicit layer counts at finite size; the observation that
+the bit-times-vector switch in characteristic two needs one opening per element and a coin that costs one opening;
+openings that send the systematic part first; and the measured protocol. Appendix~\ref{app:logdepth} records that a 2015
+conjecture of Czumaj on random switching networks of logarithmic depth~\cite{czumaj2015random} follows from published
+work, with an elementary proof of an explicit version.
+
+\section{The shuffle and its schedule}\label{sec:schedule}
+
+\para{Networks.} There are $M = 2m = 2^L$ positions. A \emph{matching layer} on a perfect matching $\mu$ of the
+positions swaps the two items of each pair of $\mu$ on an independent fair coin. A \emph{butterfly pass} is $L$
+matching layers; layer $k$ pairs the positions that differ in bit $k$ only. A network is a sequence of matchings.
+The matchings are public. The coins are secret, and the permutation $\pi$ they produce is what must be close to
+uniform.
+
+\para{Schedule P.} Draw a uniform public permutation $\tau_0$ and $R'$ independent uniform public perfect matchings.
+Run one butterfly pass on the positions relabelled by $\tau_0$, then the $R'$ matching layers. The depth is
+$R = L + R'$.
+
+\para{The quantity bounded.} Write $\tau$ for all the public randomness and $P_\tau$ for the law of $\pi$ given
+$\tau$. An adversary that knows $\tau$ distinguishes $\pi$ from a uniform permutation with advantage at most
+$\E_\tau \TV(P_\tau, U)$. We bound this by
+\begin{equation}\label{eq:jensen}
+\E_\tau \TV(P_\tau,U) \;\le\; \tfrac12\sqrt{\E_\tau \chi^2_\tau},\qquad \chi^2_\tau = M!\sum_\sigma P_\tau(\sigma)^2 - 1 .
+\end{equation}
+This is not the distance of the law averaged over $\tau$, which is smaller and is not what an observer of the
+matchings faces.
+
+\subsection{The identity}
+
+Irreducible representations of $S_M$ are indexed by partitions $\lambda \vdash M$; $\rho_\lambda$ is unitary of
+dimension $f_\lambda$. For a law $\nu$ on $S_M$ let $\hat\nu(\lambda) = \sum_\sigma \nu(\sigma)\rho_\lambda(\sigma)$.
+A \emph{round} applies $g = \tau u \tau^{-1}$ with $u \sim \nu$ for a fixed law $\nu$, the gadget, and a uniform public
+relabelling $\tau$. A matching layer on a uniform matching is the round whose gadget is the uniform law on the group
+$H \cong (\mathbb{Z}/2)^m$ generated by the transpositions of a fixed matching. A relabelled butterfly pass is the
+round whose gadget is the law $\nu_B$ of an unrelabelled pass.
+
+\begin{thm}[identity]\label{thm:identity}
+For rounds with gadgets $\nu_1,\dots,\nu_T$ and independent uniform public relabellings,
+\[
+\E_\tau \chi^2_\tau = \sum_{\lambda \ne (M)} f_\lambda^2 \prod_{i=1}^{T} \beta_i(\lambda),\qquad
+\beta_i(\lambda) = \frac{\lVert \hat\nu_i(\lambda)\rVert_F^2}{f_\lambda}.
+\]
+\end{thm}
+
+\begin{proof}
+By the Plancherel formula $M!\sum_\sigma P(\sigma)^2 = \sum_\lambda f_\lambda \operatorname{tr}(\hat P(\lambda)\hat
+P(\lambda)^*)$. Round $i$ has transform $A_i = \rho_\lambda(\tau_i)\hat\nu_i(\lambda)\rho_\lambda(\tau_i)^*$, and $\hat
+P_\tau = A_T\cdots A_1$. Take the expectation over $\tau_1$ first. $\E[A_1A_1^*]$ commutes with every
+$\rho_\lambda(\sigma)$, so by Schur's lemma it is a scalar, and its trace is $\lVert\hat\nu_1\rVert_F^2$; hence it
+is $\beta_1(\lambda) I$. Induction on $T$ gives $\E_\tau \operatorname{tr}(\hat P_\tau \hat P_\tau^*) = f_\lambda
+\prod_i \beta_i(\lambda)$. The trivial representation contributes the $1$ that is subtracted.
+\end{proof}
+
+For gadgets that are uniform on a subgroup, the transform is a projector and the identity is known: it is in the
+proof of Theorem~3 of Anari~\cite{anari2026sampling} for random public transpositions, and it is Lemma~2.1 of
+Mironov~\cite{mironov2026mixing} in collision form. Allowing any gadget is a short step, which we need for the pass.
+A projector is its own square, so a public layer contributes its factor once where the same layer with a hidden
+matching contributes it twice. This is why a public uniform matching gains half a bit of distance per layer on a
+single item.
+
+\subsection{The factors}
+
+Let $j(\lambda) = M - \lambda_1$ be the number of cells below the first row.
+
+\begin{lem}[matching layer]\label{lem:c}
+For the uniform law on $H$, $\beta(\lambda) = c_\lambda := K_{\lambda,(2^m)}/f_\lambda$, where $K_{\lambda,(2^m)}$
+counts the semistandard tableaux of shape $\lambda$ in which each of $1,\dots,m$ occurs twice. Exactly,
+$c_{(M-1,1)} = \frac{m-1}{2m-1}$, $c_{(M-2,2)} = \frac{m-1}{2(2m-3)}$ and $c_{(M-2,1,1)} = \frac{m-2}{2(2m-1)}$.
+\end{lem}
+
+The $c_\lambda$ are the eigenvalues, at parameter $\tfrac12$, of the involution walk of
+Bernstein~\cite{bernstein2016random}, which is our layer with the matching hidden. She bounds every $c_\lambda$ by
+that of a two-row shape. We use two other bounds with elementary proofs (Appendix~\ref{app:lemmas}); hers give the
+same layer counts at $M = 1{,}024$ and one more layer at $M = 4{,}096$, $2^{-40}$.
+
+\begin{lem}[first-row bound]\label{lem:first}
+Let $j = j(\lambda) \ge 1$ and $b = \lambda_2$. Then $c_\lambda \le T(m,j)/N(M,j,b)$, where $T(m,j)$ is the
+coefficient of $x^j$ in $(1+x+x^2)^m$ and $N(M,j,b)$ is the number of $j$-subsets $\{b_1 < \dots < b_j\}$ of
+$\{1,\dots,M\}$ with $b_c \ge 2c$ for $c \le b$.
+\end{lem}
+
+\begin{lem}[sequential bound]\label{lem:seq}
+Let $\lambda_1 \le a$ and $\lambda_2 \le b$. Then $c_\lambda \le \prod_{k \in \{M, M-2, \dots\},\, k > a}
+\tfrac12\bigl(1 + \rho_{a,b}(k)\bigr)$, where $\rho_{a,b}(k)$ is the sum of the contents of the partition of $k$ with
+first row $a$ and further rows of length $b$ (and a remainder), divided by $\binom{k}{2}$.
+\end{lem}
+
+\begin{lem}[the pass on single items and pairs]\label{lem:pass}
+For the butterfly gadget write $b_\lambda = \beta(\lambda)$. Then $b_{(M-1,1)} = 0$, $b_{(M-2,1,1)} = 0$ and
+$b_{(M-2,2)} = 2(L-1)/(M^2(M-3))$. For every $\lambda$, $b_\lambda \le c_\lambda$.
+\end{lem}
+
+\begin{proof}
+Layer $k$ replaces bit $k$ of an item's position by a fair coin, so after the pass one item is uniform: the
+transform vanishes on $(M-1,1)$. Two items that start at $x \ne y$ share a switch only at the layer of the highest
+set bit $h$ of $x \oplus y$, and only if the lower bits of their difference, by then uniform, are all zero. The
+first item ends uniform and, independently, the difference $\delta$ has probability $2/M$ if its bits below $h$ are
+zero and bit $h$ is set, $0$ if they are zero and bit $h$ is clear, and $1/M$ otherwise. Summing squares over ordered
+and over unordered pairs gives squared Frobenius norm $(M-1+L)/M$ for both transition matrices. The modules
+decompose as $1 + 2(M-1,1) + (M-2,2) + (M-2,1,1)$ and $1 + (M-1,1) + (M-2,2)$; subtracting gives the two values.
+For the last claim, $\hat\nu_B(\lambda)$ is a product of $L$ projectors of rank $K_{\lambda,(2^m)}$.
+\end{proof}
+
+The bound $b_\lambda \le c_\lambda$ credits a whole pass with one layer. It is all we can prove for shapes with
+$j \ge 3$.
+
+\subsection{The bound}
+
+Group the shapes with $j \ge 3$ by $\lambda_1$, and those with $\lambda_1 < m$ also by $\lambda_2$ on a geometric
+grid. For a group $g$ let $\mathrm{mass}(g)$ bound $\sum_{\lambda \in g} f_\lambda^2$ (Lemma~\ref{lem:mass} in the
+appendix) and let $\Phi(g)$ be the smaller of the bounds of Lemmas~\ref{lem:first} and~\ref{lem:seq} at the group's
+corner. Put $G(r) = \sum_g \mathrm{mass}(g)\,\Phi(g)^r$.
+
+\begin{thm}[mixing bound]\label{thm:bound}
+Let $M = 2^L$. For schedule P with $R'$ matching layers,
+\begin{align*}
+\E_\tau \chi^2_\tau &= \sum_{\lambda \ne (M)} f_\lambda^2\, b_\lambda\, c_\lambda^{R'}\\
+&\le \frac{(M-3)(L-1)}{2}\, c_{(M-2,2)}^{R'} + G(R'+1),
+\end{align*}
+and $\E_\tau\TV(P_\tau,U) \le \tfrac12\sqrt{\E_\tau\chi^2_\tau}$. For $R$ uniform matchings and no pass,
+$\E_\tau\chi^2_\tau = \sum_{\lambda\ne(M)} f_\lambda^2 c_\lambda^{R} \le (M-1)^2 c_{(M-1,1)}^R + f_{(M-2,2)}^2
+c_{(M-2,2)}^R + f_{(M-2,1,1)}^2 c_{(M-2,1,1)}^R + G(R)$.
+\end{thm}
+
+\begin{proof}
+Theorem~\ref{thm:identity} with Lemma~\ref{lem:c} gives the equalities. Lemma~\ref{lem:pass} removes $(M-1,1)$ and
+$(M-2,1,1)$ and gives $f_{(M-2,2)}^2 b_{(M-2,2)} = (M-3)(L-1)/2$, and bounds $b_\lambda$ by $c_\lambda$ for
+$j \ge 3$. The rest is bounded group by group.
+\end{proof}
+
+\begin{table}[t]
+\centering\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+$M$ & target & schedule P & matchings only & floor\\
+\midrule
+1,024 & $2^{-40}$ & 56 & 98 & 18\\
+1,024 & $2^{-64}$ & 80 & 146 & 18\\
+4,096 & $2^{-40}$ & \textbf{61} & 102 & 22\\
+4,096 & $2^{-64}$ & \textbf{83} & 150 & 22\\
+4,096 & $2^{-128}$ & 147 & 278 & 22\\
+16,384 & $2^{-40}$ & 68 & 106 & 26\\
+16,384 & $2^{-64}$ & 86 & 154 & 26\\
+\bottomrule
+\end{tabular}
+\caption{Least number of layers for which Theorem~\ref{thm:bound} gives $\E_\tau\TV \le$ target. Computed in
+floating point and recomputed independently in extended precision. ``Floor'' is $\lceil\log_2(M!)/m\rceil$: no
+network of fewer layers has enough coins.}\label{tab:layers}
+\end{table}
+
+\para{Reading the bound.} At $M = 4{,}096$ the count is $L + \lambda + 7$ for targets $2^{-\lambda}$ with
+$\lambda \ge 45$, where the pair term binds: it needs $R' \ge \lambda - 1 + \tfrac12\log_2((M-3)(L-1)/2)$. The pair
+term is the exact contribution of $(M-2,2)$ to $\E_\tau\chi^2_\tau$ and every term is non-negative, so no argument
+through~\eqref{eq:jensen} gives fewer layers than it does. Below $\lambda = 45$ the shapes with $j \ge 3$ bind,
+because the pass counts as one layer for them, and the count stays at 61 for $\lambda = 40$ and $41$. Matchings
+alone need $2\lambda + 22$ layers, and this is tight in the exponent: one item has $\E\chi^2 = (M-1)c_{(M-1,1)}^R$
+exactly.
+
+\para{What is not proved.} For butterfly passes only, each relabelled, the pair term falls by $2^{-31.5}$ per
+pass at $M = 4{,}096$, and pairs alone would allow $2^{-40}$ in four passes. For $j \ge 3$ we have nothing better
+than one layer per pass. A first conjecture, $b_\lambda \le c_\lambda^{L}$, holds at $M = 8$ and is false from
+$M = 16$ on: at $\lambda = (2^m)$ the ratio is $(\mathrm{Cat}(m)/2^m)^{L-1}$.
+
+\begin{conj}\label{conj:pass}
+$b_\lambda \le \max(c_\lambda, 2^{-m})^{L}$ for every $\lambda \vdash M$.
+\end{conj}
+
+It has been checked on every shape at $M = 8$ and on the two-row shapes and four others at $M = 16$. If it holds, five
+relabelled passes (60 layers) reach $2^{-40}$ at $M = 4{,}096$ and six reach $2^{-64}$. Butterfly layers on
+consecutive bits can be evaluated several per round, so the conjecture would cut rounds by a factor near four. We
+do not rely on it, and the implementation refuses to mint keys with that schedule.
+
+\para{Checks.} Theorem~\ref{thm:identity} was compared with the exact two-copy operator on $S_M$ at $M = 4, 6, 8$.
+The factors of the pass were computed from the character table at $M = 8$. Lemmas~\ref{lem:c}
+to~\ref{lem:seq} were checked on every partition of $M = 8, 12, 16, 20$. The implementation's test suite enumerates
+every relabelling, matching sequence and coin vector at $M = 4$ and finds $\E\chi^2 = 2^{-(R'+1)}$ for
+$R' = 0,1,2$, as the theorem says.
+
+\section{The protocol}\label{sec:protocol}
+
+\para{Setting.} There are $n$ validators with public signing and encapsulation keys, of which at most $t < n/3$ are
+ever corrupt. Values are shared by Shamir's scheme~\cite{shamir1979share} at degree $t$ over a field $\F$ of
+characteristic two with more than $n$ elements: $\GF(2^8)$ for $n \le 255$ and $\GF(2^{10})$ up to $1{,}023$. An item
+of $b$ bits is a vector of $\ell = \lceil b/\log_2|\F|\rceil$ elements, 32 at $n = 100$ and 26 at $n = 1{,}000$ for 32
+bytes. Senders are outside the committee. A chain, or any agreed log, fixes the senders' posts and the moment the
+inputs close.
+
+\subsection{The switch}
+
+In characteristic two, swapping $x_a$ and $x_b$ when $s = 1$ adds the same vector $s\cdot d$ to both, with
+$d = x_a + x_b$. Preprocessing gives each switch a shared bit $\sh{s}$, a shared uniform vector $\sh{v} \in \F^\ell$
+and $\sh{s v}$. The validators open $e = d + v$ and set
+\[
+\sh{s d} = e\cdot\sh{s} + \sh{s v},\quad \sh{x_a} \mathrel{+}= \sh{sd},\quad \sh{x_b} \mathrel{+}= \sh{sd}.
+\]
+One vector of $\ell$ elements is opened per switch and nothing else. The bit is never masked or opened: it is used
+once, and $e$ is uniform because $v$ is. A general Beaver multiplication would open two values per product, and a
+design that holds a 32-byte item in one element of a 255-bit field opens two such elements per switch. A layer is
+$M/2$ switches, opened together.
+
+\subsection{Openings}
+
+\para{Full.} To open a batch of values we use the public reconstruction of~\cite{beerliova2008perfectly}. Take
+$n-2t$ values as a codeword of length $n$ and dimension $n-2t$, one symbol per validator. In the first step every
+validator sends validator $k$ its share of symbol $k$. Validator $k$ accepts a symbol when $2t+1$ of the shares it
+has received lie on one polynomial of degree at most $t$, which the honest shares ensure and which fixes the value.
+In the second step it sends its symbol to all, and a validator accepts the batch when $n-t$ symbols lie on one
+codeword. No step waits for a timer. A validator sends $2n/(n-2t)$ elements per opened value, 5.9 at $n = 3t+1$.
+This factor is why the online phase costs six times the number of swapped bytes.
+
+\para{Sending less first.} The values can be placed at the points of any $n-2t$ validators, so that those
+validators' symbols are the values themselves and the other $2t$ symbols are redundancy. We call them the carriers
+and move them from opening to opening.
+
+\emph{Majority.} Only $n-t$ validators, the carriers among them, take part at first. A validator accepts when all
+$n-t$ symbols lie on one codeword. Cost: $2(n-t)/(n-2t)$ elements per value, 3.9, in the same two steps.
+
+\emph{Systematic.} Only the carriers take part at first. A validator that holds a symbol from every carrier has a
+candidate $e'$ for the values. It hashes the candidate to $h$, expands $h$ to coefficients $c$, and in a third step
+posts $h$ with its share of $\sum_k c_k\sh{e_k}$, computed from its own shares, in $\rho$ independent repetitions
+($\rho = 19$ over $\GF(2^8)$). It accepts $e'$ when $2t+1$ posts with its own $h$ lie on a polynomial of degree at
+most $t$ whose constant term is $\sum_k c_k e'_k$. Cost: $2$ elements per value, and $\rho$ elements and a hash per
+validator pair per opening.
+
+In both, a validator that has not accepted when a local timer ends asks for the remaining symbols, and validators
+that have accepted send them too. The opening then ends as a full one does.
+
+\begin{lem}[openings]\label{lem:open}
+(a) A value accepted by the full or the majority rule is the value that the shares determine. (b) If the hash,
+of 256 bits, and the expansion of $h$ are random oracles, the probability that some honest validator accepts a
+wrong candidate by the systematic rule is at most $q\cdot 2^{-133} + q^2\cdot 2^{-256}$ for $q$ oracle queries. (c) If the validators
+that take part first are honest and their messages arrive, every honest validator accepts without the rest. (d)
+Otherwise every honest validator accepts the right value once the honest validators' remaining messages have
+arrived. A timer decides only when the rest is asked for.
+\end{lem}
+
+\begin{proof}
+(a) $n-t$ agreeing symbols include $n-2t$ from honest validators, each decoded by the $2t+1$ rule and therefore
+right, and $n-2t$ right symbols fix the codeword. (b) Among $2t+1$ agreeing posts with hash $h$, at least $t+1$ are
+from honest validators. Each is a true share of $\sum_k c_k\sh{e_k}$ for the $c$ of $h$, whatever candidate its
+author held, because a candidate enters a post through $h$ only. These fix the polynomial, so its constant term is
+$\sum_k c_k e_k$, and a validator with candidate $e'$ accepts only if $\sum_k c_k(e'_k - e_k) = 0$ in every
+repetition for the $c$ of the hash of $e'$. If the coefficients were not asked for before $e'$ was hashed, this has
+probability at most $(2/|\F|)^\rho$ for $e' \ne e$; the two is for the two-level coefficients that the
+implementation uses. Otherwise a hash hit an earlier query. (c) The honest posts carry
+one hash and lie on the right polynomial, and $t$ wrong posts among $n$ are within the decoding radius. (d) is the
+full opening, with at most $t$ of the $n$ symbols wrong. Both paths end with the value that the shares determine,
+so validators on different paths agree and nobody has to agree on the path.
+\end{proof}
+
+The hash travels with the share so that posts made for other candidates are not counted. Without it, honest posts
+for candidates of the adversary's choice would be shares of combinations it can compute in advance, and fitting
+$t+1$ of them to one polynomial is a generalised birthday problem.
+
+A validator never computes on a candidate it has not accepted. This is why the check costs a step. If validators
+went on with unchecked values, a carrier could give two honest validators values that differ by $\delta$, and their
+shares in the next layer would be shares of $e_2$ and of $e_2 + \delta s$ for a coin $s$, which opens the coin.
+
+\subsection{Inputs}
+
+Preprocessing holds a shared uniform mask $\sh{r_i} \in \F^\ell$ for each of $M$ slots. A sender takes a slot with a
+request on the chain that carries the commitment of a one-time signing key and a Merkle root over $n$ ML-KEM
+ciphertexts~\cite{nist2024fips203}, one encapsulated to each validator's long-term key. It sends each validator its
+ciphertext with the Merkle path. A validator answers only a ciphertext under the root of the slot's request. The
+answer is its share of $r_i$ XORed with a hash of the shared secret, the context and the ciphertext, followed by a
+16-byte tag that is a hash of the same secret and of the masked share. The sender decodes $r_i$ from $2t+1$ agreeing
+shares and posts $c_i = x_i + r_i$ on the chain under its one-time signature~\cite{hulsing2022sphincsc}. A slot takes the
+first input its holder signed. The validators' shares of the item are $c_i + \sh{r_i}$. An empty slot is a public
+zero.
+
+Every vector in $\F^\ell$ is a valid input, so nothing is checked and no sender can be made to fail selectively.
+The answers carry no signature and no commitment to the share. A tag under the encapsulated secret shows who
+answered, and a pad that is a hash output can be explained as any share later, which Section~\ref{sec:security}
+uses. A validator sends a sender $\ell$ elements and 16 bytes. The $n$ ciphertexts of 1,088 bytes are the sender's
+to send, once per slot.
+
+\subsection{The run}
+
+After the inputs close, the validators open 256 preprocessed random bits and hash them to a seed. The seed is
+expanded to $\tau_0$ and the matchings. They are fixed only now, after every input. Each layer is one opening of
+$M\ell/2$ elements, and the output is one opening of $M\ell$ elements. With full or majority openings the run is
+$2(R+2)$ message steps when nobody misbehaves, 126 at $R = 61$; with systematic openings it is $3(R+2) = 189$.
+
+\subsection{Preprocessing}
+
+The implementation produces, for one shuffle at $R = 61$ and $M = 4{,}096$, 124,928 shared bits, 4.0 million products
+$\sh{sv}$ and 131,104 other random sharings. It works in seven rounds under synchrony with a public board, and has
+identifiable abort with at most $t$ retries.
+
+\begin{enumerate}[leftmargin=1.6em]
+\item \emph{Deal.} Each validator deals random sharings at degree $t$ and pairs of one value at degrees $t$ and
+  $2t$, sealed to each recipient with ML-KEM. Evaluations that the polynomial leaves free are derived from a seed
+  shared with their holder, so a third to two thirds of the shares are never sent.
+\item \emph{Extract.} Everybody combines the deals with $n-t$ rows of a Vandermonde
+  matrix~\cite{damgard2007scalable}, which gives sharings that are uniform whatever $t$ dealers did.
+\item \emph{Coins} (two rounds). For a pair $(\sh{r}_t, \sh{r}_{2t})$ the validators open $a = r^2 + r$ as the degree-$2t$
+  word $\sh{r}_t^2 + \sh{r}_{2t}$. The value $r$ is one of the two roots $\varrho, \varrho + 1$ of $X^2 + X = a$, so
+  $s = r + \varrho(a)$ is a uniform bit and $\sh{s} = \sh{r}_t + \varrho(a)$. A coin costs one pair and one opening,
+  and no multiplication.
+\item \emph{Products} (two rounds). For a pair of $w$, open $z = s v + w$ at degree $2t$; then $\sh{sv} = z -
+  \sh{w}_t$.
+\item \emph{Check} (two rounds). In rounds 3 to 6 each value is opened by one validator in turn, from $2t+1$ shares,
+  and it can lie. So committed coins are revealed and hashed to a challenge, and random combinations of everything
+  dealt and everything opened are compared, with error below $2^{-133}$ per attempt.
+\end{enumerate}
+
+If a check fails, every validator publishes its seed for the attempt, which is discarded. Every message is a
+function of the seeds, so anyone recomputes every signed round root; the signers of the first roots that differ
+are excluded. An honest validator is never excluded. A missing message is settled by a complaint and an answer on
+the board. Each failed attempt removes at least one corrupt validator, so there are at most $t$.
+
+Each validator commits a round's messages to one Merkle tree and signs the root. The root of the first round is
+signed with ML-DSA-65~\cite{nist2024fips204} and lists the one-time public keys under which the six later roots are
+signed, so an attempt costs each validator one 3,309-byte signature and six of 608 bytes, and every root remains
+evidence that anybody can check.
+
+Online, messages between validators carry a 16-byte MAC under pairwise keys. Openings are robust, so authenticated
+channels suffice. What is lost is transferable evidence: with MACs a validator that posts a wrong share is
+corrected and is known only to its readers. The implementation can sign online rounds instead, at one ML-DSA
+signature per validator and step, and then assembles evidence against wrong posts of a full opening.
+
+\section{Security}\label{sec:security}
+
+\para{The ideal shuffle.} $\Fshuf$ for $M$ slots stores an input $x_i \in \F^\ell$ per sender and tells the adversary
+who has posted. At the close it sets empty slots to zero and publishes which slots were filled. It draws a uniform
+permutation $\pi$ and gives $y = (x_{\pi^{-1}(1)},\dots,x_{\pi^{-1}(M)})$ to the adversary, and to every honest validator
+when the adversary allows, but always eventually. When a sender is corrupted it reveals that sender's item; one
+corrupted before posting may replace its item. So the functionality leaks who posted and when, and which slots are
+empty.
+
+\para{Hybrids.} $\Fprep$ deals the sharings of Section~\ref{sec:protocol}: corrupt validators choose their own shares,
+the secrets and the other shares are uniform. $\Fbeacon$ gives uniform public randomness after the close. Posted
+inputs and the close are agreed. The input phase is synchronous: an honest sender's mask shares arrive and its post
+is agreed before the close. After the close no timing is assumed. Each validator has an ideal private authenticated
+channel to each sender.
+
+\begin{thm}[protocol]\label{thm:protocol}
+In this hybrid model, the protocol with schedule P and full or majority openings realises $\Fshuf$ with statistical
+error at most $\varepsilon = \tfrac12\sqrt{\E_\tau\chi^2_\tau}$ of Theorem~\ref{thm:bound}, against an unbounded,
+rushing adversary that adaptively corrupts at most $t < n/3$ validators over all time and any number of senders. No
+party erases anything. After the close every honest validator outputs the same list, which contains every agreed
+input exactly once, whatever the corrupt validators do; the number of openings is fixed, and each ends once the
+honest validators' messages have arrived and their timers have run. With systematic openings the same holds against
+adversaries that make at most $q$ queries to the random oracles of the check, with error
+$\varepsilon + (R+2)(q\cdot 2^{-133} + q^2\cdot 2^{-256})$.
+\end{thm}
+
+The proof is on paper, in Appendix~\ref{app:proof}. Its core is that the adversary's view, given the output list,
+the matchings and the corrupt senders' items, has a law that does not depend on the coins or on the honest inputs.
+Each opened $e$ is uniform because its mask $v$ is used once. Every opened polynomial is a public linear combination of
+preprocessed sharings, so it is fixed by its value and its shares at any $t$ points, and those shares are uniform.
+The online phase draws no private randomness. A validator's state is its shares and what it received, so on
+corruption the simulator samples the shares from a consistent linear system. The implementation checks the central
+claim exactly at toy size: for every corrupt set and every coin vector at $n = 4$ and $n = 7$ with four items, a
+bijection of the honest randomness gives a byte-identical joint view, preprocessing messages and the check posts
+of the systematic opening included.
+
+\begin{cor}[real channels]\label{cor:channel}
+Replace the ideal channels to senders by the channel of Section~\ref{sec:protocol}, with its two hashes modelled
+as random oracles and the KEM IND-CCA secure. Then Theorem~\ref{thm:protocol} holds, with no erasure, against
+polynomial-time adversaries that make at most $q$ classical oracle queries and send at most $q_f$ forged answers,
+with the additional error $\sum \mathrm{Adv}^{\mathrm{ind\text{-}cca}}_{\mathrm{KEM}} + q/2^{256} + q_f/2^{128}$ plus the
+KEM's decryption errors. The sum is over the at most $nM$ ciphertexts between honest senders and honest validators.
+\end{cor}
+
+\begin{proof}[Proof sketch]
+With an ordinary cipher the adversary holds $n$ ciphertexts of shares of $r_i$ before the simulator knows $x_i$,
+and a later corruption of the sender would open them to fixed values. Here the masked share and its tag are
+uniform strings until the adversary queries an oracle at the shared secret, which before the sender or the
+validator is corrupted breaks the KEM: a reduction embeds its challenge key as the validator's key and its
+challenge ciphertext as the sender's, answers the validator's other ciphertexts by its decapsulation oracle, and
+stops when either end is corrupted. On corruption the simulator sets the pad oracle to the masked share XOR the
+share it needs. The tag is a function of the masked share, so it stays as sent. A copy of an honest ciphertext in
+another request has another context.
+\end{proof}
+
+\para{The adaptive claim, exactly.} (i) Online, with ideal preprocessing and ideal channels: adaptive corruption
+of validators and senders, no erasure, unbounded adversary (Theorem~\ref{thm:protocol}). (ii) With the real channel
+to senders: the same in the random-oracle model against classical queries; quantum queries are not covered.
+(iii) The preprocessing that we run is claimed against static corruption only, and its composition with the online
+phase is tested at toy size and argued, not proved. Its deals use the same pad, but seed-derived shares were not
+analysed for late corruption. (iv) The bound $t$ counts corruptions over all time. Shares are not erased by the
+protocol, and $t+1$ members of one committee who are ever corrupted can recompute that batch's permutation.
+
+\para{The beacon and the matchings.} The theorem is for uniform matchings. The implementation expands a public
+seed with SHAKE256, which is a random-oracle assumption. An adversary that can choose among $k$ beacon values, by
+delaying the close or forcing a rerun, multiplies $\varepsilon$ by at most $k$. A beacon that is merely predictable
+costs nothing, since the bound holds for inputs chosen as a function of the matchings.
+
+\para{Not covered.} More than $t$ corrupt validators. Intersection of who posted across runs. Public
+verifiability: an outsider can check that posts decode, not that the list is right.
+
+\section{Cost}\label{sec:cost}
+
+\para{Method.} One process plays all parties and counts every byte a validator would send: values at their packed
+width, signatures, Merkle paths, KEM ciphertexts and MACs. A post to the board is charged $n-1$ times, as if its
+author sent it to every other validator. The driver checks that the output is exactly the multiset of inputs. All
+figures are for one shuffle of $M = 4{,}096$ items with no fault, unless said otherwise. One megabyte is $10^6$ bytes.
+There is no network: rounds are counted, not timed.
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+ & before & \multicolumn{3}{c}{32-byte items, opening:} & 16-byte items & $2^{-64}$\\
+\cmidrule(lr){3-5}
+MB per validator & & full & majority & systematic & systematic & systematic\\
+\midrule
+Setup: keys, MAC keys & 0.91 & 0.91 & 0.91 & 0.91 & 0.91 & 0.91\\
+Preprocessing: shares and opened values & 17.04 & 17.04 & 17.04 & 17.04 & 8.73 & 23.14\\
+Preprocessing: seals, paths, signed roots & 2.51 & 0.92 & 0.92 & 0.92 & 0.92 & 0.92\\
+Masks to senders, sent & 6.70 & 0.20 & 0.20 & 0.20 & 0.13 & 0.20\\
+Online: shares and symbols & 24.05 & 24.05 & 16.45 & 8.79 & 4.56 & 11.67\\
+Online: MACs & 0.20 & 0.20 & 0.14 & 0.17 & 0.17 & 0.23\\
+\midrule
+\textbf{Sent, total} & \textbf{51.4} & \textbf{43.3} & \textbf{35.7} & \textbf{28.0} & \textbf{15.4} & \textbf{37.1}\\
+Received from senders (ciphertexts, paths) & 0 & 5.39 & 5.39 & 5.39 & 5.39 & 5.39\\
+Message steps after the close & 126 & 126 & 126 & 189 & 189 & 255\\
+Online, if $t$ validators are silent & 24.25 & 24.25 & 24.25 & 24.25 & & \\
+Steps, if $t$ validators are silent & 126 & 126 & 252 & 315 & & \\
+\bottomrule
+\end{tabular}
+\caption{Measured bytes sent by one validator for one shuffle of $M = 4{,}096$ items, $n = 100$, $t = 33$,
+$\GF(2^8)$, 61 layers ($2^{-40}$; last column 83 layers), MACs online, no fault except in the last two rows. The
+validator that sent most is shown. ``Before'' is the implementation at the start of this work: full openings, masks
+sealed by the validators to a key of the sender under a signed root, and seven ML-DSA signatures per attempt. In
+the last two rows the validators $0, 3, 6, \dots$ send nothing online.}\label{tab:cost}
+\end{table*}
+
+\para{Where the bytes were, and what removed them.} The first column of Table~\ref{tab:cost} is the implementation
+before this work's changes.
+\begin{itemize}
+\item \emph{Online, 24.3\MB.} One opened element per swapped element is 4.0\MB; the full opening multiplies it by
+  $2n/(n-2t) = 5.9$. Framing and MACs add 0.2\MB. The majority opening brings the factor to 3.9 and the systematic
+  opening to 2, at a third step per layer.
+\item \emph{Masks to senders, 6.7\MB.} The shares were 0.13\MB. The rest was one ML-KEM ciphertext per validator
+  and slot, a Merkle path and a signed root. Now the sender encapsulates and the validator answers with the share
+  and a tag. The ciphertexts did not go away: a sender sends $n \times 1{,}088$ bytes for its slot, and each
+  validator receives \asksHundred\MB{} from all senders. This moves bytes off the validators; in total it saves
+  the paths and signatures only.
+\item \emph{Preprocessing, 19.5\MB.} Per switch and element a validator sends about 1.0 element for $v$, 1.5 for the
+  pair and 1.7 for the opened product, and per coin 3.1. These are close to what extraction from $n$ dealers and one
+  opening allow, and we did not reduce them. Signed roots were 2.3\MB; chaining six one-time signatures to one
+  ML-DSA signature per attempt leaves \rootsHundred\MB.
+\item \emph{Item length.} Every large term is linear in $\ell$. The list is of commitments to one-time keys, and a
+  16-byte commitment costs half as much to shuffle (last column). Forging against a 16-byte commitment takes a
+  second preimage among $M$ targets, about $2^{116}$ hash evaluations classically, within the life of the key. A
+  24-byte commitment matches the 192-bit chains of the one-time signature itself.
+\item \emph{Layers.} We found no sound way below 61. The pair term is exact and sets $R' \ge 47$; the count of 61 at
+  $2^{-40}$ is set by the shapes on which the pass is credited as one layer, and lowering the target below $2^{-41}$
+  does not lower it.
+\end{itemize}
+
+\para{Rounds and faults.} Preprocessing takes seven rounds. The run takes \stepsSys{} message steps with systematic
+openings and 126 with majority or full ones. If the validators that take part first do not all answer, an opening
+takes two more steps after a timer and costs what a full opening costs, plus the check. $t$ corrupt validators can
+make that happen in nearly every opening, since $n-2t$ carriers out of $n$ almost always include one of them. One
+fault in preprocessing doubles its cost, and $t$ faults in sequence cost $t+1$ attempts.
+
+\para{A thousand validators.} At $n = 1{,}000$, $t = 333$, the field is $\GF(2^{10})$ and an item is 26 elements. One
+full run with systematic openings sent \oSysK\MB{} per validator online in 189 steps, of which 3.3\MB{} is the
+check: its posts go from every validator to every other in every opening, so its cost grows with $n$ while the
+symbols' does not. Preprocessing sent 20.0\MB{} of shares and opened values. To fit in memory the run preprocessed
+the layers in twelve parts, each with its own seals and chain of signed roots, 114.7\MB{} in all; one part would
+carry one twelfth of that, 9.6\MB, which gives \pSysK\MB{} of preprocessing and 52.6\MB{} in total with 9.3\MB{}
+of setup. At this size a signed root, sent to 999 validators, costs 3.3\MB, and signatures are a quarter of the
+total. A committee that already votes in rounds could carry the 32-byte roots in its votes.
+
+\para{Local work} is linear in $M\ell R$ per validator online: a few field multiplications per share and element,
+and the encoding of the redundancy only when it is sent. Preprocessing is dominated by the extraction, which is
+linear in $n$ per sharing. We report no timings: the runs shared a machine.
+
+\section{Comparison}\label{sec:compare}
+
+Table~\ref{tab:compare} puts the published committee shuffles at $M = 4{,}096$ items of 32 bytes. Only our row was
+measured at these parameters by us. For the others we evaluate the formulas of the papers and say where a figure is
+our estimate from a description. The designs do not share a model, and the table says so in its second column.
+
+\begin{table*}[t]
+\centering\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{2.25cm}>{\RR}p{3.3cm}>{\RR}p{2.0cm}>{\RR}p{2.4cm}>{\RR}p{2.45cm}>{\RR}X@{}}
+\toprule
+Design & Model and guarantee & Rounds online & Online, per validator, $n = 100$ / $1{,}000$ & Preprocessing, per validator & Output order; local work\\
+\midrule
+This work, systematic openings & $t < n/3$. Online: asynchronous, guaranteed output. Preprocessing: synchronous, identifiable abort, $\le t$ retries. & \stepsSys{} steps (63 openings of 3); 315 if $t$ are silent & \oSys\MB{} / \oSysK\MB{} measured; \oFull\MB{} at 100 if $t$ are silent & \pSys\MB{} measured / \pSysK\MB{} measured in twelve parts and restated for one & within $2^{-40}$, proved; linear\\
+\addlinespace
+This work, full openings & same; no timer & 126 steps & \oFull\MB{} measured / about 27\MB{} extrapolated from 6 layers & same & same\\
+\addlinespace
+AsynchroMix, switching network~\cite{lu2019honeybadgermpc} & $t < n/3$, asynchronous. Online robust; offline ``makes progress only when all $n$ nodes are responsive'' (\S4.4). & 144 layers ($\log^2 M$, Table~2), 288 steps & 111 / 113\MB{} from $2n/(t{+}1)$ per opening and two openings per switch; ``nearly 30 kilobytes'' per input measured at $n = 100$ (\S6.2), 123\MB & $1.75\,M\log^2 M$ random double sharings and $M\log^2 M$ openings (Table~3); 300 to 435\MB, our estimate & ``nearly uniform'', no bound (\S5.1); linear\\
+\addlinespace
+PowerMix~\cite{lu2019honeybadgermpc} & same & 2 openings & 1.5\MB; ``around 400 bytes'' per message measured (\S6.2) & $M^2$ double sharings and openings (Table~3); about 8.4\,GB, our estimate & exact; $M^3/2$ multiplications\\
+\addlinespace
+DumboMix2$^\star$~\cite{tang2026dumbomix} & $t < n/3$, asynchronous, static; guaranteed output in both phases; discrete logarithms & constant & about 10\MB: 2.5\kB{} per server and input measured at $N = 512$ (\S5.1) & $8.285N^2 + N + N\log L$ triples (Table~4): $1.4\times10^{8}$; bytes not stated & exact; $O(N^2)$\\
+\addlinespace
+RPM, variant~3~\cite{lu2022rpm} & online robust at $n \ge 3t+1$ under synchrony; offline aborts; static & 16 openings & 208\MB{} / 2.1\,GB as built (plain openings); 12\MB{} with batched openings, our estimate & $O(nM^{1.5})$ (\S4.7); about 4\,GB at 16-byte elements, our estimate & approximate, no bound at this size; $O(M^{1.5})$ online\\
+\addlinespace
+SLIDE~\cite{gao2026slide} & $t < n/2$, static, synchronous with broadcast; guaranteed output by dispute control, up to $O(n^2)$ rollbacks & $O(n)$ (Thm.~5.2) & $O(nM\ell + n^2)$ in total: about 0.3 to 0.5\MB, and 26 / 262\MB{} for the last permuter, our estimate & $O(\frac{k+\ell}{\log k} n^2 M\log M)$ in total; 0.65 to 1.6\,GB / 6 to 15\,GB, our estimate & exact; benchmarks are semi-honest\\
+\addlinespace
+Blinder~\cite{abraham2020blinder} & $t < n/4$, synchronous, robust; not a shuffle & constant & about 70 to 80\MB{} / 0.7 to 0.8\,GB, our estimate & not evaluated & at least 95\% of messages delivered; $O(M^2\ell)$\\
+\bottomrule
+\end{tabularx}
+\caption{Committee shuffles at $M = 4{,}096$ items of 32 bytes. Section and table numbers are those of the cited
+papers. ``Our estimate'' means computed by us from the paper's description, with the stated opening protocol and
+field; these figures are not the authors'.}\label{tab:compare}
+\end{table*}
+
+\para{Verdict.} Counting preprocessing and the online phase together, this design sends \tSys\MB{} per validator
+at $n = 100$. The closest published design in model, AsynchroMix's switching network, sends between 400 and 560\MB{} by our
+evaluation of its formulas, of which 111 to 123\MB{} online. If a third of our committee is silent, our online
+phase costs \oFull\MB{} and the total is 43\MB. The factor online is the product of three: 61 layers
+for 144, one opened vector per switch for two, and the systematic part of the codeword for all of it. Every other
+design in the table needs preprocessing that grows as $M^{1.5}$ or $M^2$, and at $M = 4{,}096$ that is gigabytes
+per validator by our estimates. So for this size and above, with $t < n/3$ and guaranteed output, the answer to
+``is it cheaper'' is yes in bytes. The estimates for other designs' preprocessing are ours and carry the most
+uncertainty in the table; the ordering does not depend on a factor of two in any of them.
+
+\para{Where prior designs are better.}
+\begin{itemize}
+\item \emph{Rounds.} PowerMix, RPM, DumboMix and Blinder finish in a constant number of rounds. Ours takes 126 to
+  189 message steps. A use that needs an answer within seconds over a wide-area network should not use this design.
+\item \emph{Online bytes alone.} PowerMix (1.5\MB) and SLIDE send less online than our \oSys\MB, and DumboMix about
+  the same.
+\item \emph{Asynchrony.} AsynchroMix and DumboMix assume no timing at all online, and DumboMix none in
+  preprocessing either. Our preprocessing and input phase are synchronous, and our cheaper openings use a timer for
+  liveness.
+\item \emph{Exact uniformity.} PowerMix, DumboMix, SLIDE and RPM's first two variants output an exactly uniform
+  order. Ours is within a proved $2^{-40}$.
+\item \emph{No beacon.} None of the others needs public randomness after the inputs close. We open it from
+  preprocessed sharings, at two or three steps.
+\item \emph{Threshold and assumptions.} SLIDE tolerates $t < n/2$ with statistical security and no hardness
+  assumption.
+\item \emph{Small batches.} The quadratic designs win below some $M$. At $M = 512$ DumboMix needs about two million
+  triples.
+\end{itemize}
+
+\para{Mix-nets.} A verifiable re-encryption mix-net is the alternative without secret sharing. In
+Karuta~\cite{kimura2026karuta} each mix server posts 34.8\kB{} per item (11.8\kB{} of ciphertext and 23.0\kB{} of
+proof, its Table~1), 142\MB{} for 4,096 items. Privacy against $t$ corrupt servers needs $t+1$ servers in sequence, 34
+at $n = 100$: about 4.8\,GB of public data and 34 sequential proofs, by our arithmetic. Its output is publicly
+verifiable, which ours is not.
+
+\section{Related work}\label{sec:related}
+
+\para{Shuffles of shared values.} AsynchroMix~\cite{lu2019honeybadgermpc} is the design we start from. For its
+claim of near-uniformity it cites a result on $O(\log k)$ butterfly iterations and gives no error. RPM~\cite{lu2022rpm}
+and DumboMix~\cite{tang2026dumbomix} trade rounds for quadratic or $M^{1.5}$ work. SLIDE~\cite{gao2026slide} composes
+permutations known to single parties and obtains exact uniformity with linear online communication at $t < n/2$.
+Clarion~\cite{eskandarian2021clarion} and most of the systems surveyed in~\cite{damie2025securely} have a few servers
+and abort.
+
+\para{Card shuffles.} The butterfly pass is the Thorp shuffle~\cite{thorp1973nonrandom}. Its mixing time for $2^L$
+cards is polynomial in $L$~\cite{morris2005mixing}, with later bounds of $O(L^4)$ and
+$O(L^3)$~\cite{morris2008improved,morris2009improved}, $O(L^{5/3})$~\cite{jiang2026subquadratic} and
+$\Theta(L)$~\cite{openai2026thorp}. None gives an explicit error at $M = 4{,}096$, and all concern the chain without
+relabelling. Bernstein~\cite{bernstein2016random} analyses the walk generated by random involutions, which at
+parameter $\frac12$ is a uniform matching layer with the matching hidden; Teyssier~\cite{teyssier2026cutoff} has its
+cutoff. An $\ell^2$ bound at time $t$ for the hidden walk is a bound at depth $2t$ for public matchings, by the
+identity. Anari~\cite{anari2026sampling} and Mironov~\cite{mironov2026mixing} prove the identity for public random
+transpositions, and Mironov derives logarithmic-depth networks from random pairs. Czumaj~\cite{czumaj2015random}
+shows that almost every network of logarithmic depth nearly permutes a $(1-\varepsilon)$ fraction of the elements.
+
+\para{Multiparty computation.} Extraction of random sharings by a Vandermonde matrix is
+from~\cite{damgard2007scalable}, and batched public reconstruction from~\cite{beerliova2008perfectly}, whose
+preprocessing is perfectly secure and removes pairs of players of whom one may be honest. Ours has a checking
+error and never removes an honest validator.
+
+\section{Limitations}\label{sec:limits}
+
+\begin{itemize}
+\item \emph{Measurement.} One process, no network, one run per row. Round counts are not latencies. Timers are
+  simulated: the rest of an opening is sent whenever some honest validator lacks a value.
+\item \emph{Preprocessing} is proved nowhere as a whole. Its fault handling is tested, its privacy is checked
+  exactly at toy size, and its composition with Theorem~\ref{thm:protocol} is argued. It is claimed for static
+  corruption.
+\item \emph{Proofs are on paper.} Nothing here is machine-checked. The layer counts are floating-point evaluations
+  of Theorem~\ref{thm:bound}.
+\item \emph{Timers.} The cheaper openings finish early only if the first validators answer. A corrupt third of the
+  committee can force the full cost and one timer per layer, and we have no rule that excludes a validator for
+  silence.
+\item \emph{Evidence.} With MACs nobody can prove who posted a wrong share. With signed rounds the implementation
+  proves it only for full openings.
+\item \emph{Senders} each send $n$ KEM ciphertexts per slot. A sender with several slots could reuse them; this is
+  not built.
+\item \emph{Quantum adversaries} are covered by Theorem~\ref{thm:protocol} with ideal channels, not by
+  Corollary~\ref{cor:channel}.
+\item \emph{The conjecture} that would cut rounds fourfold is open, and its predecessor was false.
+\end{itemize}
+
+\section{Conclusion}
+
+A switching network over Shamir shares needs fewer layers than was run before, and for a public schedule with one
+relabelled butterfly pass the number can be proved: 61 at 4,096 items and $2^{-40}$. With one opened vector per switch
+and openings that send their redundancy only on demand, a validator among 100 sends \tSys\MB{} for the whole
+shuffle, preprocessing included. That is less than any published committee shuffle with the same threshold and
+output guarantee needs at this size, by our evaluation of their formulas. It is paid for in rounds. The next steps
+are a proof for the preprocessing, a run on a network, and the conjecture on butterfly passes.
+
+\para{Reproducibility and disclosure.} The companion archive contains the proof manuscript, the scripts that compute
+the layer counts and check the lemmas, the Rust implementation with its tests and mutation list, and saved outputs. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with the design, derivations, proofs, software, analysis and drafting. This preprint has not undergone external peer review
+or a production security audit, and the software must not be used to protect anything of value.
+
+{\footnotesize
+\bibliographystyle{abbrvunsrt}
+\bibliography{refs}
+}
+
+\appendix
+
+\section{Proofs of the shape lemmas}\label{app:lemmas}
+
+\para{Lemma~\ref{lem:c}.} The transform of the uniform law on a subgroup is the projector onto its invariants, so
+$\beta = \dim\rho_\lambda^H/f_\lambda$. By Frobenius reciprocity the dimension is the multiplicity of $\rho_\lambda$ in
+the permutation representation on $S_M/H$, and $H$ is the Young subgroup of type $(2^m)$, so Young's rule gives
+$K_{\lambda,(2^m)}$. The three exact values follow from counting $H$-orbits on positions ($m$), unordered pairs
+($m + \binom{m}{2}$) and ordered pairs ($m + m(m-1)$) and decomposing the permutation modules.
+
+\para{Lemma~\ref{lem:first}.} \emph{Numerator.} In a semistandard tableau of shape $\lambda$ and content $(2^m)$, the
+rows below the first form a semistandard tableau of shape $\lambda^* = (\lambda_2,\lambda_3,\dots)$ whose content
+$\gamma$ has $\gamma_i \in \{0,1,2\}$ and sum $j$, and the first row is the rest in order. There are $T(m,j)$ such
+$\gamma$, and $K_{\lambda^*,\gamma} \le f_{\lambda^*}$ because standardisation is injective. \emph{Denominator.} Take a
+set $B$ counted by $N$ and a standard tableau of shape $\lambda^*$ on the entries $B$, and put the complement in the
+first row in order. In column $c \le b$ the entry of row 2 is at least $b_c \ge 2c$, so at least $c$ elements of the
+complement are smaller, and the entry of row 1 is one of them. The result is a standard tableau of shape $\lambda$,
+and the map is injective, so $f_\lambda \ge f_{\lambda^*} N(M,j,b)$. Reading $1,\dots,M$ as a lattice path gives
+$N(M,j,b) = \sum_{k=b}^{\lambda_1} \frac{k-b+2}{k+1}\binom{k+b-1}{b-1}\binom{M-k-b}{\lambda_1-k}$, and
+$N(M,j,j) = \binom{M}{j} - \binom{M}{j-1}$ for $j \le m$.
+
+\para{Lemma~\ref{lem:seq}.} $c_\lambda$ is the probability that a uniform standard tableau of shape $\lambda$ has no
+descent at any odd position. Let $D_k$ count the standard tableaux with no descent at $1,3,\dots,2k-1$. A tableau
+counted by $D_k$ is a tableau of some shape $\nu \vdash 2k$ with no odd descent and a standard filling of
+$\lambda/\nu$, and the descent at $2k+1$ depends on the two smallest entries of that filling only. The number of
+fillings without it is $\sum_\kappa c^\lambda_{\nu\kappa} K_{\kappa,(2,1^{k'-2})}$ with $k' = M - 2k$ and
+Littlewood--Richardson coefficients $c^\lambda_{\nu\kappa}$, and $K_{\kappa,(2,1^{k'-2})} = f_\kappa(1 + r(\kappa))/2$
+with $r(\kappa)$ the normalised character at a transposition, which is the content sum over $\binom{k'}{2}$. A
+coefficient is non-zero only for $\kappa \subseteq \lambda$, and among those the content sum is largest at the
+partition named in the statement. Hence $D_{k+1} \le \tfrac12(1+\rho_{a,b}(M-2k))D_k$.
+
+\begin{lem}[mass]\label{lem:mass}
+$\sum_{\lambda_1 = a} f_\lambda^2 \le \min\bigl(M!, \binom{M}{a}^2 (M-a)!\bigr)$, and
+$\sum_{\lambda_1 = a,\, \lambda_2 \ge b'} f_\lambda^2 \le \binom{M}{a}^2 (M-a)!\,\min\bigl(1, \binom{M-a}{b'}/b'!\bigr)$.
+\end{lem}
+
+\begin{proof}
+A standard tableau of shape $\lambda$ is fixed by the set of entries of its first row and a standard tableau of
+shape $\lambda^*$, so $f_\lambda \le \binom{M}{\lambda_1} f_{\lambda^*}$. By the Robinson--Schensted correspondence
+$\sum_{\mu \vdash N,\, \mu_1 \ge b'} f_\mu^2$ counts the permutations of $N$ with an increasing subsequence of length
+$b'$, at most $\binom{N}{b'}^2 (N-b')!$.
+\end{proof}
+
+\section{Proof of Theorem~\ref{thm:protocol}}\label{app:proof}
+
+\para{Opening rule.} A validator accepts a single opening when $2t+1$ of the posts it has received lie on one
+polynomial of degree at most $t$. With $2t+1+a$ posts it corrects up to $a$ errors, which is inside the
+unique-decoding radius for $a \le t$.
+
+\para{Correctness and output.} $2t+1$ agreeing posts include $t+1$ from validators that are never corrupted, which
+fix the polynomial; and the $n-t \ge 2t+1$ honest posts always arrive. Lemma~\ref{lem:open} extends this to batches
+on each path. By induction over the layers each validator's shares are shares of the items as permuted by the coins
+so far: $e = d + v$ is opened correctly, $e\sh{s} + \sh{sv}$ is a sharing of $s d$, and adding it to both
+positions swaps them exactly when $s = 1$. An honest sender decodes its mask by the same rule, so $c_i + r_i$ is its
+item.
+
+\para{The simulator} plays $\Fprep$, the beacon and the honest parties. It knows every $r_i$. When a corrupt
+sender's post $c_i$ is agreed it submits $c_i + r_i$ to $\Fshuf$. For an honest sender it posts a uniform $c_i$. The
+rest of the view is sampled as follows.
+
+\para{The view.} The adversary sees the posts $c_i$, the matchings $\tau$, every honest message of every opening
+and so the whole polynomial of every opened sharing, the state of corrupted validators, and the state of corrupted
+senders with the polynomials of their masks. Given $(\tau, y)$ and the corrupt senders' inputs, its law does not
+depend on the honest inputs or the coins:
+\begin{itemize}
+\item $c_i = x_i + r_i$ for an honest sender is uniform, since the adversary holds at most $t$ shares of $r_i$.
+\item Each opened $e = d + v$ is uniform and independent of everything else: $v$ is uniform, used once and never
+  opened.
+\item Let $T$ be any set of $t$ validators containing the corrupt ones. A polynomial of degree at most $t$ is fixed
+  by its value at $0$ and at $T$. Every opened polynomial is a public linear combination of $\Fprep$ sharings and
+  constants, with coefficients given by earlier opened values, the $c_i$ and $\tau$ (and, for the check of a
+  systematic opening, by a hash of opened values). The shares at $T$ of the $\Fprep$ sharings are chosen by the
+  adversary or uniform, independently of the secrets.
+\end{itemize}
+
+\para{Adaptive corruption.} The online phase draws no private randomness, so the state of an honest validator is
+its shares, its posts, which are functions of them, and what it received. When validator $j$ is corrupted, choose
+$T$ containing $j$ and the earlier corruptions. The conditional law of $j$'s shares given the view so far is
+uniform on the solutions of a linear system in which each opened polynomial gives one equation at the point $j$.
+The system is consistent because the view so far has the law of a real one, and the simulator solves it. When a
+sender is corrupted after its post, the simulator learns $x_i$, sets $r_i = x_i + c_i$ and derives the mask's
+polynomial from its shares at $T$; with ideal channels nothing shown earlier depended on $r_i$.
+
+\para{The hybrid.} In the real execution $y = \pi_\tau(x)$ with $\pi_\tau \sim P_\tau$, independent of the rest of
+the view given $\tau$. In the ideal one $\pi$ is uniform. The rest of the view and the honest outputs are the same
+randomised function of $(\tau, x, y)$ in both. So the distance is at most $\E_\tau\TV(P_\tau, U) \le \varepsilon$, for
+any inputs, including inputs chosen as a function of $\tau$. With systematic openings, add the probability that a
+wrong candidate is accepted in some opening (Lemma~\ref{lem:open}). \qed
+
+\section{Random networks of logarithmic depth}\label{app:logdepth}
+
+Czumaj~\cite{czumaj2015random} conjectured that almost every switching network of logarithmic depth generates an
+almost random permutation of all $n$ elements; his theorem covers $(1-\varepsilon)n$ of them. In his model a network is
+a sequence of perfect matchings and each matched pair is exchanged with probability $\frac12$, which is our setting
+with uniform matchings and no pass.
+
+\begin{cor}\label{cor:czumaj}
+For $M$ large enough, all but an $M^{-c_2}$ fraction of the networks of depth $R \ge 2(1 + 2c_1 + 2c_2)\log_{4/3}
+M$ are within $M^{-c_1}$ of uniform in total variation on all $M$ elements.
+\end{cor}
+
+\begin{proof}
+The proof of Theorem~17 of~\cite{bernstein2016random} at parameter $\frac12$ shows, through the upper-bound lemma,
+that $\frac14\sum_{\lambda\ne(M)} f_\lambda^2 c_\lambda^{2t} \le e^{-c}$ for $t = \log_{4/3} M + c/\ln(4/3)$. By
+Theorem~\ref{thm:identity} with Lemma~\ref{lem:c}, which here is the identity
+of~\cite{anari2026sampling,mironov2026mixing} with a matching for a transposition, the left side at $R = 2t$ is
+$\frac14\E_\tau\chi^2_\tau$. So $\E_\tau\TV \le e^{-c/2}$; take $c = 2(c_1+c_2)\ln M$ and apply Markov's inequality.
+\end{proof}
+
+So the statement follows from published work. We found nobody who states it, and we have not asked the authors
+concerned. The following version is elementary and explicit, with a worse constant.
+
+\begin{prop}\label{prop:elementary}
+Let $M \ge 8$ be even, $s \ge 0$ and $R \ge 150(\log_2 M + s)$. For $R$ independent uniform public matchings,
+$\E_\tau\chi^2_\tau \le 2^{-2s}$. Consequently, for all $c_1, c_2 > 0$, all but a $\frac12 M^{-c_2}$ fraction of the
+networks of depth $150(1 + c_1 + c_2)\log_2 M$ are within $M^{-c_1}$ of uniform on all $M$ elements.
+\end{prop}
+
+\begin{proof}
+The quantity is $\sum_{\lambda\ne(M)} f_\lambda^2 c_\lambda^R$. Let $j = M - \lambda_1$.
+\emph{$j = 1$:} the term is $(M-1)^2 c_{(M-1,1)}^R \le M^2 2^{-R}$.
+\emph{$2 \le j \le m/2$:} let $B$ be a uniform $j$-subset of the positions and $d$ the number of matched pairs
+inside it. Then $T(m,j)/\binom{M}{j} = 2^{-j}\E[4^d]$, and $\E\binom{d}{i} \le (j^2/4m)^i/i!$ gives
+$\E[4^d] \le \exp(3j^2/4m) \le \exp(3j/8)$. Also $N(M,j,b) \ge N(M,j,j) \ge \frac23\binom{M}{j}$. By
+Lemma~\ref{lem:first}, $c_\lambda \le 1.5\cdot 2^{-0.458 j} \le 2^{-j/7}$, and by Lemma~\ref{lem:mass} the mass at $j$
+is at most $M^{2j}$; these shapes contribute at most $\sum_{j \ge 2} (M^2 2^{-R/7})^j$.
+\emph{$j > m/2$:} then $\lambda_1 < 3M/4$. In Lemma~\ref{lem:seq} with $b = a$, a shape of size $k$ with rows at most
+$a$ has $\rho \le a/k$; for the at least $M/16$ values $k \in [7M/8, M]$ the factor is at most $13/14$. So
+$c_\lambda \le (13/14)^{M/16} \le 2^{-M/150}$ and these shapes contribute at most $M!\,2^{-MR/150}$.
+With $R \ge 150(\log_2 M + s)$ the three parts are at most $M^{-148}2^{-150s}$, $2M^{-38}2^{-42s}$ and
+$0.0024\cdot 2^{-8s}$. For the consequence take $s = (c_1 + c_2)\log_2 M$ and apply Markov's inequality.
+\end{proof}
+
+Neither statement gives an explicit network, which is Czumaj's further question. At protocol sizes the proposition is
+useless and Theorem~\ref{thm:bound} is what applies.
+
+\end{document}
