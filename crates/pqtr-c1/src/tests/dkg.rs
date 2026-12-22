@@ -159,7 +159,7 @@ fn c1v2_dkg_single_corrupt_vk_cannot_set_mpk() {
     let mut rng = ShakeRng::from_parts(&[b"r1"]);
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &t, id, &mut rng);
     assert_eq!(
-        ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), id, &forged),
+        ibe::key_valid(&sim.ring, &mpk, &sim.setup.key_bounds(), id, &forged),
         Err(C1Error::KeyNorm),
         "the adversary's trapdoor must not yield a valid key"
     );
@@ -173,9 +173,9 @@ fn c1v2_dkg_single_corrupt_vk_cannot_set_mpk() {
     let mpk = sim.validators[0].mpk.clone().unwrap();
     assert_eq!(mpk.key.b, expected_b(&sim, &t_prime, &t), "mutation: mpk is the adversary's");
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &t, id, &mut rng);
-    ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), id, &forged).unwrap();
+    ibe::key_valid(&sim.ring, &mpk, &sim.setup.key_bounds(), id, &forged).unwrap();
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, id, b"secret", b"", [7; 32]);
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), id, &forged, &ct, b"").unwrap(), b"secret");
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), id, &forged, &ct, b"").unwrap(), b"secret");
 
     // Part B: f corrupt validators put their vk on a second polynomial through f honest points
     // whose constant term is the adversary's a T + T'.
@@ -556,13 +556,13 @@ fn c1v2_dkg_rank1_mpk_full_precision() {
     let id = assert_released(&sim, 1);
     let key = key_of(&sim.validators[0], 1).unwrap().clone();
     let good = ibe::encrypt_with_seed(&sim.ring, &mpk, &id, b"m", b"", [1; 32]);
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), &id, &key, &good, b"").unwrap(), b"m");
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), &id, &key, &good, b"").unwrap(), b"m");
     let mut b2 = mpk.key.b.clone();
     b2.0[17] ^= 1;
     let near = Mpk::new(&sim.ring, MasterPubKey { b: b2, ..mpk.key.clone() });
     let off = ibe::encrypt_with_seed(&sim.ring, &near, &id, b"m", b"", [1; 32]);
     assert_ne!(off.kem_bytes, good.kem_bytes);
-    assert!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), &id, &key, &off, b"").is_err());
+    assert!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), &id, &key, &off, b"").is_err());
 }
 
 /// The limit of Profile R (spec §1, theorem.md §3): any f + 1 validators who pool their
@@ -582,11 +582,11 @@ fn c1v2_f_plus_1_long_term_shares_are_the_trapdoor() {
     let mut rng = ShakeRng::from_parts(&[b"collusion"]);
     let s = pooled(&[1, 4, 6]);
     let key = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s, id, &mut rng);
-    ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), id, &key).unwrap();
+    ibe::key_valid(&sim.ring, &mpk, &sim.setup.key_bounds(), id, &key).unwrap();
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, id, b"exposed", b"", [2; 32]);
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), id, &key, &ct, b"").unwrap(), b"exposed");
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), id, &key, &ct, b"").unwrap(), b"exposed");
     // Two shares interpolate to something that is not the trapdoor.
     let wrong = pooled(&[1, 4]);
     let key = ibe::extract_with_trapdoor(&sim.ring, &mpk, &wrong, id, &mut rng);
-    assert_eq!(ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), id, &key), Err(C1Error::KeyNorm));
+    assert_eq!(ibe::key_valid(&sim.ring, &mpk, &sim.setup.key_bounds(), id, &key), Err(C1Error::KeyNorm));
 }

@@ -354,10 +354,10 @@ fn kem(c: &mut C) {
     });
     let idk = ibe::extract_with_trapdoor(&ring, &mpk, &s, id, &mut rng);
     g.bench_function("key-valid", |b| {
-        b.iter(|| ibe::key_valid(&ring, &mpk, setup.b_z(), id, black_box(&idk)).unwrap())
+        b.iter(|| ibe::key_valid(&ring, &mpk, &setup.key_bounds(), id, black_box(&idk)).unwrap())
     });
     g.bench_function("decrypt", |b| {
-        b.iter(|| ibe::decrypt(&ring, &mpk, setup.b_z(), id, &idk, black_box(&ct), b"aad").unwrap())
+        b.iter(|| ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &idk, black_box(&ct), b"aad").unwrap())
     });
     let posted = idk.to_posted_bytes(&ring);
     g.bench_function("posted-key-parse", |b| {

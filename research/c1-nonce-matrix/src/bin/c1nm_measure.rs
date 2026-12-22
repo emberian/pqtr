@@ -267,7 +267,7 @@ fn main() {
         off.len()
     );
     let t = Instant::now();
-    let pt = ibe::decrypt(&ctx.ring, &mk.mpk, ctx.b_z(), &id, &key, &ct, b"").expect("decrypts");
+    let pt = ibe::decrypt(&ctx.ring, &mk.mpk, &ctx.key_bounds(), &id, &key, &ct, b"").expect("decrypts");
     assert_eq!(pt, b"sealed until decided");
     println!("decrypt_ms = {:.1}: ok", 1000.0 * t.elapsed().as_secs_f64());
     let norm = ctx

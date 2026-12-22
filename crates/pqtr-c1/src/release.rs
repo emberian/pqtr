@@ -537,7 +537,7 @@ pub fn combine(
     let (c0, _c1) = ring.decomp(&ring.sub(&mpk.t, w));
     let h_id = ring.expand_h_id(id);
     let key = IdentityKey::complete(ring, mpk, &h_id, z1, c0, z3);
-    ibe::key_valid(ring, mpk, setup.b_z(), id, &key).map_err(CombineError::Key)?;
+    ibe::key_valid(ring, mpk, &setup.key_bounds(), id, &key).map_err(CombineError::Key)?;
     Ok(Combined {
         key,
         certificate,
@@ -557,7 +557,7 @@ pub struct PostedKey {
 impl PostedKey {
     pub fn verify(&self, setup: &Setup, ring: &RingCtx, mpk: &Mpk) -> Option<IdentityKey> {
         let key = IdentityKey::from_posted_bytes(ring, mpk, &self.id, &self.bytes).ok()?;
-        ibe::key_valid(ring, mpk, setup.b_z(), &self.id, &key).ok()?;
+        ibe::key_valid(ring, mpk, &setup.key_bounds(), &self.id, &key).ok()?;
         Some(key)
     }
 }

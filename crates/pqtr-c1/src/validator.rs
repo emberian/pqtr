@@ -66,6 +66,8 @@ pub enum NetMsg {
 #[derive(Clone, Debug)]
 pub enum Out {
     Broadcast(NetMsg),
+    /// To one validator.
+    Send { to: usize, msg: NetMsg },
     Timer(Timeout),
 }
 
@@ -234,6 +236,8 @@ pub struct HeightRelease {
     other_w: BTreeMap<Hash, Poly>,
     /// Signers already convicted of two different echoes for this pool.
     echo_convicted: Vec<usize>,
+    /// Signers whose repeated ω was answered since the last tick.
+    replied: Vec<usize>,
     pub my_pre: Option<Arc<Signed<PreMsg>>>,
     pub my_rel: Option<Arc<Signed<RelMsg>>>,
     pub key: Option<IdentityKey>,
@@ -283,6 +287,9 @@ pub struct Validator {
     last_precommit: Option<(u64, u32)>,
     pub evidence: Vec<Evidence>,
     pub trace: Vec<Trace>,
+    /// Certificate decodings this validator has run (vk, ω, ζ, received W-certificates). Each
+    /// is one chance of `m q^-3` for a row off the polynomial to pass the combinations.
+    pub decodings: u64,
 }
 
 impl Validator {
@@ -328,6 +335,7 @@ impl Validator {
             last_precommit: None,
             evidence: Vec::new(),
             trace: Vec::new(),
+            decodings: 0,
         }
     }
 
@@ -574,6 +582,7 @@ impl Validator {
             vk: Poly(Vec::new()),
         };
         let pb0 = if self.setup.mech.on(Mechanism::MpkDecode) {
+            self.decodings += 1;
             let c: Certified<VkMsg> =
                 release::certify(&self.setup, &self.shamir, &self.roster, &reference, vks, &self.decode_salt)?;
             for bad in &c.off {
@@ -1051,6 +1060,7 @@ impl Validator {
             let common = by_rec.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap();
             let reference = msgs.iter().find(|m| m.body.pool_rec == common).unwrap().body.clone();
             let tried = msgs.len();
+            self.decodings += 1;
             let res = release::certify(&self.setup, &self.shamir, &self.roster, &reference, &msgs, &self.decode_salt);
             let hr = self.heights.get_mut(&height).unwrap();
             hr.pres_tried = tried;
@@ -1114,6 +1124,7 @@ impl Validator {
             if let (Some(w), Some(mpk)) = (hr.agreed_w.clone(), self.mpk.clone()) {
                 let msgs: Vec<Arc<Signed<RelMsg>>> = hr.rels.values().cloned().collect();
                 let tried = msgs.len();
+                self.decodings += 1;
                 let res = release::combine(
                     &self.setup,
                     &self.ring,
@@ -1156,6 +1167,7 @@ impl Validator {
             self.heights.entry(height).or_default().id = release::slot_identity(&self.setup, height);
         }
         if self.heights.contains_key(&height) {
+            self.answer_repeated_pre(&m, out);
             self.accept_pre(m);
             self.progress(height, out);
         } else if height >= self.tm.height
@@ -1169,6 +1181,56 @@ impl Validator {
             // an honest index must not displace the real one.
             self.early_pres.entry(height).or_default().entry(m.signer).or_insert(m);
         }
+    }
+
+    /// consistency-liveness.md Rule 8, second half. An ω this validator already holds from the
+    /// same signer is a retransmission: the signer has no key for the height. Answer with the
+    /// key if this validator has one, else with the W-certificate; once per signer between two
+    /// ticks, so that repeating a message draws one answer.
+    fn answer_repeated_pre(&mut self, m: &Signed<PreMsg>, out: &mut Vec<Out>) {
+        if !self.setup.mech.on(Mechanism::Retransmit) || m.signer == self.index {
+            return;
+        }
+        let Some(hr) = self.heights.get_mut(&m.body.height) else {
+            return;
+        };
+        if hr.replied.contains(&m.signer) || !hr.pres.get(&m.signer).is_some_and(|have| have.body == m.body) {
+            return;
+        }
+        let msg = if let Some(key) = &hr.key {
+            NetMsg::Key(Arc::new(PostedKey {
+                height: m.body.height,
+                id: hr.id.clone(),
+                bytes: key.to_posted_bytes(&self.ring),
+            }))
+        } else if let Some(wc) = &hr.wcert {
+            NetMsg::WCert(wc.clone())
+        } else {
+            return;
+        };
+        hr.replied.push(m.signer);
+        out.push(Out::Send { to: m.signer, msg });
+    }
+
+    /// consistency-liveness.md Rule 8, first half: called every ρ by the driver. For every
+    /// decided height this validator holds no key for, its ω, its echo and its ζ go out again.
+    /// A message of a first transmission can be lost for good (a receiver that had not decided
+    /// the height and was more than one height behind drops it); a repeated one cannot.
+    pub fn on_tick(&mut self) -> Vec<Out> {
+        let mut out = Vec::new();
+        if !self.setup.mech.on(Mechanism::Retransmit) {
+            return out;
+        }
+        for hr in self.heights.values_mut() {
+            hr.replied.clear();
+            if hr.dc.is_none() || hr.key.is_some() {
+                continue;
+            }
+            out.extend(hr.my_pre.clone().map(|m| Out::Broadcast(NetMsg::Pre(m))));
+            out.extend(hr.my_echo.clone().map(|m| Out::Broadcast(NetMsg::Echo(m))));
+            out.extend(hr.my_rel.clone().map(|m| Out::Broadcast(NetMsg::Rel(m))));
+        }
+        out
     }
 
     fn on_rel(&mut self, m: Arc<Signed<RelMsg>>, out: &mut Vec<Out>) {
@@ -1222,6 +1284,7 @@ impl Validator {
             }
         }
         let w = if self.setup.mech.on(Mechanism::VerifyWCert) {
+            self.decodings += 1;
             wc.verify(&self.setup, &self.shamir, &self.roster, &self.decode_salt)
         } else {
             // v1: take w from whatever the certificate carries.

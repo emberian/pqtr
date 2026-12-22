@@ -380,6 +380,23 @@ impl Setup {
         h
     }
 
+    /// Bound of `KeyValid` on `||z3||_2`: `f` committee dealers at `gamma_key` times the honest
+    /// norm of a `p3` dealing plus `f + 1` honest ones (params.md §7.3, `B_3`).
+    pub fn b_3(&self) -> f64 {
+        let p = &self.params;
+        let worst = (self.f as f64) * p.gamma_key + 1.5 * ((self.f + 1) as f64).sqrt();
+        worst * p.sigma_p_prime_deal * (p.d as f64).sqrt()
+    }
+
+    /// The three bounds of `KeyValid`.
+    pub fn key_bounds(&self) -> crate::ibe::KeyBounds {
+        crate::ibe::KeyBounds {
+            b_z: self.b_z(),
+            c0_inf: self.params.m_decomp(),
+            b_3: self.b_3(),
+        }
+    }
+
     /// Euclidean bound of `KeyValid`. It covers `f` committee dealers at `gamma_key` times the
     /// honest norm plus `f + 1` honest dealers, the `c1` part of the first block and `c0`.
     pub fn b_z(&self) -> f64 {
@@ -387,7 +404,7 @@ impl Setup {
         let d = p.d as f64;
         let worst = (self.f as f64) * p.gamma_key + 1.5 * ((self.f + 1) as f64).sqrt();
         let l_p = worst * p.sigma_p_deal * d.sqrt();
-        let l_p3 = worst * p.sigma_p_prime_deal * d.sqrt();
+        let l_p3 = self.b_3();
         let c1 = (p.beta() as f64) * 0.5 * d.sqrt();
         let c0 = (p.m_decomp() as f64) * d.sqrt();
         // z_full0 = p0 + s' c0 + c1, z1 = p1 + s c0; the s-terms are below 2^-10 of l_p.
@@ -438,6 +455,10 @@ pub enum Mechanism {
     /// ζ only for a `w` whose digest a quorum of validators echoed (off: for the first
     /// W-certificate the validator verifies).
     EchoQuorum = 1 << 17,
+    /// ω, echo and ζ of a decided height are sent again while the validator has no key for it,
+    /// and a repeated ω is answered with the key or the W-certificate (off: every message is
+    /// sent once).
+    Retransmit = 1 << 18,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

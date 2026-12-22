@@ -511,6 +511,12 @@ fn c1v2_attribution_of_off_polynomial_shares() {
     let victim = real.certificate[0].clone();
     let framed = OffPolynomial { certificate: real.certificate[1..].to_vec(), bad: victim.clone() };
     assert!(!framed.verify(&sim.setup, &sim.shamir, &sim.roster), "an on-polynomial value is not evidence");
+    // Nor on a value that is on the polynomial: the ω validator 5's own share gives, which it
+    // signed and never sent, next to the full certificate.
+    let on_poly = sim.validators[5].heights[&1].my_pre.clone().unwrap();
+    assert_ne!(on_poly.body.omega, real.bad.body.omega);
+    let framed = OffPolynomial { certificate: real.certificate.clone(), bad: on_poly };
+    assert!(!framed.verify(&sim.setup, &sim.shamir, &sim.roster), "a value on the polynomial is not evidence");
     // A "certificate" of the two corrupt values plus too few others proves nothing.
     let thin = OffPolynomial { certificate: real.certificate[..2 * f].to_vec(), bad: real.bad.clone() };
     assert!(!thin.verify(&sim.setup, &sim.shamir, &sim.roster));
@@ -559,14 +565,14 @@ fn c1v2_releaser_oblivious_and_subset_agreement() {
     // FO re-encryption: an honest ciphertext opens; a malleated one and one made with coins
     // not derived from the seed are rejected by the key.
     let key = &a.key;
-    let b_z = sim.setup.b_z();
+    let bounds = sim.setup.key_bounds();
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, &id, b"msg", b"", [3; 32]);
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, b_z, &id, key, &ct, b"").unwrap(), b"msg");
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &bounds, &id, key, &ct, b"").unwrap(), b"msg");
     let mut mall = ct.clone();
     mall.kem_bytes[0] ^= 1;
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, b_z, &id, key, &mall, b""), Err(C1Error::FoReencryptionMismatch));
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &bounds, &id, key, &mall, b""), Err(C1Error::FoReencryptionMismatch));
     let rogue = ibe::encrypt_with_foreign_coins(&sim.ring, &mpk, &id, b"msg", b"", [3; 32], &[0x11; 64]);
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, b_z, &id, key, &rogue, b""), Err(C1Error::FoReencryptionMismatch));
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &bounds, &id, key, &rogue, b""), Err(C1Error::FoReencryptionMismatch));
     // Mutation: without the check the rogue ciphertext is accepted.
-    assert_eq!(ibe::decrypt_with(&sim.ring, &mpk, b_z, &id, key, &rogue, b"", false).unwrap(), b"msg");
+    assert_eq!(ibe::decrypt_with(&sim.ring, &mpk, &bounds, &id, key, &rogue, b"", false).unwrap(), b"msg");
 }

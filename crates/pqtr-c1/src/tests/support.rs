@@ -66,7 +66,7 @@ pub(crate) fn encrypt_to(sim: &Sim, id: &[u8], msg: &[u8]) -> Ciphertext {
 
 pub(crate) fn decrypt_with(sim: &Sim, id: &[u8], key: &IdentityKey, ct: &Ciphertext) -> Result<Vec<u8>, ibe::C1Error> {
     let mpk = sim.validators[sim.honest()[0]].mpk.clone().unwrap();
-    ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), id, key, ct, b"")
+    ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), id, key, ct, b"")
 }
 
 pub(crate) fn key_of(v: &Validator, height: u64) -> Option<&IdentityKey> {
@@ -98,7 +98,7 @@ pub(crate) fn assert_released(sim: &Sim, height: u64) -> Vec<u8> {
         }
     }
     let mpk = sim.validators[honest[0]].mpk.clone().unwrap();
-    ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), &id, &reference).unwrap();
+    ibe::key_valid(&sim.ring, &mpk, &sim.setup.key_bounds(), &id, &reference).unwrap();
     id
 }
 

@@ -17,6 +17,10 @@ use zeroize::{Zeroize, Zeroizing};
 pub enum C1Error {
     KeyEquation,
     KeyNorm,
+    /// A coefficient of `c0` is above `M` in absolute value: not the high part of any `Decomp`.
+    KeyHighPart,
+    /// `||z3||_2` is above the bound on the identity-block mask of a combined key.
+    KeyIdentityBlockNorm,
     MalformedCiphertext,
     MalformedKey,
     FoReencryptionMismatch,
@@ -150,8 +154,26 @@ impl IdentityKey {
     }
 }
 
-/// `KeyValid`: `F_id z = t` and `||z||_2 <= B_z`.
-pub fn key_valid(ring: &RingCtx, mpk: &Mpk, b_z: f64, id: &[u8], key: &IdentityKey) -> Result<(), C1Error> {
+/// The bounds of `KeyValid` (`Setup::key_bounds`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct KeyBounds {
+    /// `B_z`, on the Euclidean norm of the four blocks together.
+    pub b_z: f64,
+    /// `M`, on every coefficient of `c0`.
+    pub c0_inf: u64,
+    /// `B_3`, on the Euclidean norm of `z3`.
+    pub b_3: f64,
+}
+
+/// `KeyValid`: `F_id z = t`, `||z||_2 <= B_z`, `||c0||_inf <= M` and `||z3||_2 <= B_3`.
+///
+/// Every key the protocol combines satisfies the last two (`c0` is a high part of `Decomp`;
+/// `z3` is a sum of dealt masks, each within the norm an accepted dealing proves). They are
+/// checked because the decryption-failure bound of params.md §7.3 is a statement about keys
+/// with these three bounds, not about every vector within `B_z`: a holder of the trapdoor can
+/// move a multiple of `2^12` into `c0` at no visible cost in the total norm, and such a key
+/// decodes honest ciphertexts wrongly (consistency-liveness.md Proposition K3 (b)).
+pub fn key_valid(ring: &RingCtx, mpk: &Mpk, bounds: &KeyBounds, id: &[u8], key: &IdentityKey) -> Result<(), C1Error> {
     let d = ring.d;
     if [&key.z_full0, &key.z1, &key.c0, &key.z3]
         .iter()
@@ -170,8 +192,14 @@ pub fn key_valid(ring: &RingCtx, mpk: &Mpk, b_z: f64, id: &[u8], key: &IdentityK
     let norm = ring
         .norm_sq(&[&key.z_full0, &key.z1, &key.c0, &key.z3])
         .sqrt();
-    if norm > b_z {
+    if norm > bounds.b_z {
         return Err(C1Error::KeyNorm);
+    }
+    if key.c0.0.iter().any(|&c| ring.m.to_centered(c).unsigned_abs() > bounds.c0_inf) {
+        return Err(C1Error::KeyHighPart);
+    }
+    if ring.norm_sq(&[&key.z3]).sqrt() > bounds.b_3 {
+        return Err(C1Error::KeyIdentityBlockNorm);
     }
     Ok(())
 }
@@ -388,14 +416,14 @@ pub(crate) fn rounding_bias(ring: &RingCtx, key: &IdentityKey) -> Vec<u64> {
 pub fn decrypt_with(
     ring: &RingCtx,
     mpk: &Mpk,
-    b_z: f64,
+    bounds: &KeyBounds,
     id: &[u8],
     key: &IdentityKey,
     ct: &Ciphertext,
     aad: &[u8],
     fo_check: bool,
 ) -> Result<Vec<u8>, C1Error> {
-    key_valid(ring, mpk, b_z, id, key)?;
+    key_valid(ring, mpk, bounds, id, key)?;
     let raw = kem_decaps_raw(ring, key, &ct.kem_bytes).ok_or(C1Error::MalformedCiphertext)?;
     let quarter_q = (ring.params.q >> 2) as i64;
     let mut seed = Zeroizing::new([0u8; 32]);
@@ -418,13 +446,13 @@ pub fn decrypt_with(
 pub fn decrypt(
     ring: &RingCtx,
     mpk: &Mpk,
-    b_z: f64,
+    bounds: &KeyBounds,
     id: &[u8],
     key: &IdentityKey,
     ct: &Ciphertext,
     aad: &[u8],
 ) -> Result<Vec<u8>, C1Error> {
-    decrypt_with(ring, mpk, b_z, id, key, ct, aad, true)
+    decrypt_with(ring, mpk, bounds, id, key, ct, aad, true)
 }
 
 /// What a holder of the trapdoor `(s', s)` with `b = beta - (a s + s')` can do alone: sample a

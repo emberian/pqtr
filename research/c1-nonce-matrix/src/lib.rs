@@ -131,6 +131,17 @@ impl Ctx {
 
     /// Euclidean bound for `KeyValid`: v2's bound with the dealt `p3` replaced by the public
     /// `x_id`, plus the worst-case narrow part.
+    /// The bounds `ibe::key_valid` checks. `c0` is a high part of `Decomp` here too. This
+    /// scheme's last block is a derived vector, not a dealt mask, and no bound of its own has
+    /// been derived for it: it is bounded by `B_z` alone, as before.
+    pub fn key_bounds(&self) -> ibe::KeyBounds {
+        ibe::KeyBounds {
+            b_z: self.b_z(),
+            c0_inf: self.setup.params.m_decomp(),
+            b_3: self.b_z(),
+        }
+    }
+
     pub fn b_z(&self) -> f64 {
         let p = &self.setup.params;
         let d = self.d() as f64;
@@ -675,7 +686,7 @@ pub fn combine(
         rc.c0.clone(),
         rc.dv.x_id.clone(),
     );
-    ibe::key_valid(&ctx.ring, mpk, ctx.b_z(), &rc.id, &key).ok()?;
+    ibe::key_valid(&ctx.ring, mpk, &ctx.key_bounds(), &rc.id, &key).ok()?;
     Some((key, off))
 }
 

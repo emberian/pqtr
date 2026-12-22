@@ -184,9 +184,9 @@ fn noise_margin(params: C1Params, n: usize, f: usize, gamma: f64, encs: usize) -
     let quarter = (params.q / 4) as f64;
     let tail = (2.0 * (2.0f64.powi(128) * params.d as f64).ln()).sqrt(); // 13.93, as params.md
     let (mpk, key) = worst_case_key(&ring, &setup, gamma, id);
-    ibe::key_valid(&ring, &mpk, setup.b_z(), id, &key).expect("worst-case key is KeyValid");
+    ibe::key_valid(&ring, &mpk, &setup.key_bounds(), id, &key).expect("worst-case key is KeyValid");
     let ct = ibe::encrypt_with_seed(&ring, &mpk, id, b"worst case", b"", [5; 32]);
-    assert_eq!(ibe::decrypt(&ring, &mpk, setup.b_z(), id, &key, &ct, b"").unwrap(), b"worst case");
+    assert_eq!(ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &key, &ct, b"").unwrap(), b"worst case");
     let (max, rms) = decryption_noise(&ring, &mpk, &key, id, encs);
     // The rounding of v contributes a bounded term (|delta_v| <= 2^(nu_v - 1), variance
     // 2^(2 nu_v) / 12); the rest is a sum of many products and is treated as Gaussian.

@@ -187,8 +187,9 @@ fn two_certificates(echo_rule: bool) -> (Sim, Option<Poly>) {
     for to in first {
         sim.deliver_direct(5, to, &other);
     }
-    // Everything the honest validators sent reaches everyone.
-    sim.run(1_000_000);
+    // Everything the honest validators sent reaches everyone. (A few hundred messages; the
+    // bound is what ends the run if a validator answers every echo with another.)
+    sim.run(20_000);
     let zeta_under = |w: &Poly| {
         sim.honest().into_iter().find(|&i| {
             sim.validators[i].heights[&POOL].my_rel.as_ref().is_some_and(|m| m.body.wc_digest == digest(w))
@@ -257,7 +258,7 @@ fn c1v2_shares_on_two_polynomials_release_under_one_w() {
     let target = b"an identity that is never decided";
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, target, b"secret", b"", [9; 32]);
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s, target, &mut ShakeRng::from_parts(&[b"two-w/extract"]));
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), target, &forged, &ct, b"").unwrap(), b"secret");
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), target, &forged, &ct, b"").unwrap(), b"secret");
 }
 
 /// Release with the `f` corrupt validators silent after the decision: the `n - f` honest
@@ -280,7 +281,34 @@ fn c1v2_release_completes_on_the_echoes_of_the_honest_validators() {
             let hr = &sim.validators[i].heights[&1];
             assert_eq!(hr.echoes.len(), n - f, "validator {i} holds the honest echoes");
             assert!(hr.echoes.values().all(|e| e.body.w_digest == hr.my_echo.as_ref().unwrap().body.w_digest));
+            // Decodings: one for the vk, and for ω and for ζ one per message from the
+            // (2f + 1)-th on, one message per signer. Each is one chance of m q^-3 for a row
+            // off the polynomial to pass the salted combinations; no signer can try more often.
+            let per_kind = (n - sim.setup.agree_min() + 1) as u64;
+            assert!(sim.validators[i].decodings <= 1 + 2 * per_kind, "validator {i}: {} decodings", sim.validators[i].decodings);
         }
         assert_no_honest_blamed(&sim);
     }
+}
+
+/// The echo quorum is `n - f`, which is `2f + 1` only at `n = 3f + 1`. At `n = 2000, f = 666`
+/// two sets of `2f + 1 = 1333` validators can meet in exactly the 666 corrupt ones.
+#[test]
+fn c1v2_echo_quorum_is_n_minus_f() {
+    for (n, f) in [(4usize, 1usize), (7, 2), (9, 2), (100, 33), (2000, 666), (2047, 682)] {
+        let e = Setup::outside_profile(crate::params::C1Params::TOY_D256, n, f).echo_quorum();
+        assert!(2 * e - n >= f + 1, "({n}, {f}): two quorums share an honest validator");
+        assert!(e <= n - f, "({n}, {f}): the honest validators reach it");
+    }
+    assert_eq!(2 * (2 * 666 + 1) - 2000, 666);
+    // n = 9, f = 2: with 2f + 1 = 5 echoes a validator sends no ζ; with n - f = 7 it does.
+    let mut sim = boot(toy(9, 2), &[7, 8], &[1], b"echo-9-2");
+    decide_holding_release(&mut sim, 1, 1);
+    sim.deliver_where(|m| is_pre(&m.msg));
+    sim.deliver_where(|m| m.to == 0 && is_echo(&m.msg) && (1..=4).contains(&m.from));
+    assert_eq!(sim.validators[0].heights[&1].echoes.len(), 5);
+    assert_eq!(sent_rel(&sim.validators[0], 1), 0);
+    sim.deliver_where(|m| m.to == 0 && is_echo(&m.msg) && m.from <= 6);
+    assert_eq!(sim.validators[0].heights[&1].echoes.len(), 7);
+    assert_eq!(sent_rel(&sim.validators[0], 1), 1);
 }

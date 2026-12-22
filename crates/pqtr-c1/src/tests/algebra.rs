@@ -235,15 +235,92 @@ fn c1v2_ibe_roundtrip_with_central_trapdoor() {
         assert_eq!(ct.kem_bytes.len(), params.ct_kem_bytes());
         let mut rng = ShakeRng::from_parts(&[b"extract"]);
         let key = ibe::extract_with_trapdoor(&ring, &mpk, &s, id, &mut rng);
-        ibe::key_valid(&ring, &mpk, setup.b_z(), id, &key).unwrap();
-        assert_eq!(ibe::decrypt(&ring, &mpk, setup.b_z(), id, &key, &ct, b"aad").unwrap(), b"attack at dawn");
+        ibe::key_valid(&ring, &mpk, &setup.key_bounds(), id, &key).unwrap();
+        assert_eq!(ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &key, &ct, b"aad").unwrap(), b"attack at dawn");
         // A key for another identity does not satisfy this identity's equation.
         let other = ibe::extract_with_trapdoor(&ring, &mpk, &s, b"other", &mut rng);
-        assert_eq!(ibe::key_valid(&ring, &mpk, setup.b_z(), id, &other), Err(ibe::C1Error::KeyEquation));
+        assert_eq!(ibe::key_valid(&ring, &mpk, &setup.key_bounds(), id, &other), Err(ibe::C1Error::KeyEquation));
         // Posted form round-trips and is smaller than three ring elements.
         let posted = key.to_posted_bytes(&ring);
         let back = ibe::IdentityKey::from_posted_bytes(&ring, &mpk, id, &posted).unwrap();
         assert_eq!(back, key);
         eprintln!("{}: ct {} B, posted key {} B", params.name, ct.byte_len(), posted.len());
     }
+}
+
+/// `consistency-liveness.md` Proposition K3 (b), on the code. A holder of the trapdoor adds the
+/// kernel vector `(x s' - y, x s, x, 0)` with `beta x = y (mod q)` to a key. The result satisfies
+/// the key equation and the bound on the total norm, which was all of `KeyValid`, and decodes
+/// honest ciphertexts wrongly: a second valid-looking key on which decryption returns
+/// `FoReencryptionMismatch` where the first key returns the plaintext. `KeyValid` now bounds the
+/// coefficients of `c0` by `M` and refuses it; and it bounds `z3`, as the decryption-failure
+/// bound of params.md §7.3 assumes.
+#[test]
+fn c1v2_key_valid_bounds_the_high_part_and_the_identity_block() {
+    let params = C1Params::TOY_D256;
+    let ring = RingCtx::new(params);
+    let setup = Setup::new(params, 4, 1);
+    let bounds = setup.key_bounds();
+    let (mpk, s_prime, s) = central_keygen(&ring, b"second-key");
+    let id = b"an identity";
+    let mut rng = ShakeRng::from_parts(&[b"second-key/extract"]);
+    let key = ibe::extract_with_trapdoor(&ring, &mpk, &s, id, &mut rng);
+    ibe::key_valid(&ring, &mpk, &bounds, id, &key).unwrap();
+
+    let (x, y) = (1u64 << 30, 139_263u64 << 18);
+    assert_eq!(ring.m.mul(ring.m.reduce_u64(params.beta()), x), y, "beta x = y mod q");
+    let xs = ring.constant(x);
+    let bad = ibe::IdentityKey {
+        z_full0: ring.add(&key.z_full0, &ring.sub(&ring.mul(&ring.ntt(&s_prime), &xs), &ring.constant(y))),
+        z1: ring.add(&key.z1, &ring.mul(&ring.ntt(&s), &xs)),
+        c0: ring.add(&key.c0, &xs),
+        z3: key.z3.clone(),
+    };
+    // The two conditions KeyValid had.
+    let h_id = ring.expand_h_id(id);
+    let lhs = ring.add(
+        &ring.add(&bad.z_full0, &ring.mul(&mpk.a, &bad.z1)),
+        &ring.add(&ring.mul(&mpk.b, &bad.c0), &ring.mul(&h_id, &bad.z3)),
+    );
+    assert_eq!(lhs, mpk.t, "the key equation holds");
+    assert!(ring.norm_sq(&[&bad.z_full0, &bad.z1, &bad.c0, &bad.z3]).sqrt() <= bounds.b_z, "within B_z");
+    // It does not decode.
+    let wrong_bits = |k: &ibe::IdentityKey, seed: [u8; 32]| {
+        let ct = ibe::encrypt_with_seed(&ring, &mpk, id, b"m", b"", seed);
+        let raw = ibe::kem_decaps_raw(&ring, k, &ct.kem_bytes).unwrap();
+        let quarter = (params.q >> 2) as i64;
+        (0..256).filter(|&i| ((raw[i].abs() > quarter) as u8) != (seed[i >> 3] >> (i & 7)) & 1).count()
+    };
+    for t in 0..8u8 {
+        assert_eq!(wrong_bits(&key, [t; 32]), 0);
+        assert!(wrong_bits(&bad, [t; 32]) > 64, "seed {t}: {} bits wrong", wrong_bits(&bad, [t; 32]));
+    }
+    // It is refused, by KeyValid, by Dec and as a posted key.
+    assert_eq!(ibe::key_valid(&ring, &mpk, &bounds, id, &bad), Err(ibe::C1Error::KeyHighPart));
+    let ct = ibe::encrypt_with_seed(&ring, &mpk, id, b"m", b"", [1; 32]);
+    assert_eq!(ibe::decrypt(&ring, &mpk, &bounds, id, &key, &ct, b"").unwrap(), b"m");
+    assert_eq!(ibe::decrypt(&ring, &mpk, &bounds, id, &bad, &ct, b""), Err(ibe::C1Error::KeyHighPart));
+    let posted = |k: &ibe::IdentityKey| crate::release::PostedKey { height: 1, id: id.to_vec(), bytes: k.to_posted_bytes(&ring) };
+    assert_eq!(posted(&key).verify(&setup, &ring, &mpk), Some(key.clone()));
+    assert_eq!(posted(&bad).verify(&setup, &ring, &mpk), None);
+    // A coefficient of c0 at M passes and one above does not.
+    let m = params.m_decomp();
+    let at = |v: u64| ibe::IdentityKey { c0: ring.constant(v), ..key.clone() };
+    let high = |k: &ibe::IdentityKey| ibe::key_valid(&ring, &mpk, &ibe::KeyBounds { b_z: f64::MAX, ..bounds }, id, k);
+    let complete = |k: ibe::IdentityKey| ibe::IdentityKey::complete(&ring, &mpk, &h_id, k.z1, k.c0, k.z3);
+    assert_eq!(high(&complete(at(m))), Ok(()));
+    assert_eq!(high(&complete(at(params.q - m))), Ok(()));
+    assert_eq!(high(&complete(at(m + 1))), Err(ibe::C1Error::KeyHighPart));
+    // The identity block: a key made with the trapdoor and a wide p3 satisfies the equation and
+    // the total norm, and is refused on z3.
+    let wide = GaussianSampler::new(2f64.powi(44)).sample_poly(ring.m, ring.d, &mut rng);
+    assert!(ring.norm_sq(&[&wide]).sqrt() > bounds.b_3);
+    let p0 = GaussianSampler::new(params.sigma_p_deal).sample_poly(ring.m, ring.d, &mut rng);
+    let p1 = GaussianSampler::new(params.sigma_p_deal).sample_poly(ring.m, ring.d, &mut rng);
+    let w = ring.add(&p0, &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &wide)));
+    let (c0, _) = ring.decomp(&ring.sub(&mpk.t, &w));
+    let z1 = ring.add(&p1, &ring.mul(&ring.ntt(&s), &c0));
+    let heavy = ibe::IdentityKey::complete(&ring, &mpk, &h_id, z1, c0, wide);
+    assert!(ring.norm_sq(&[&heavy.z_full0, &heavy.z1, &heavy.c0, &heavy.z3]).sqrt() <= bounds.b_z);
+    assert_eq!(ibe::key_valid(&ring, &mpk, &bounds, id, &heavy), Err(ibe::C1Error::KeyIdentityBlockNorm));
 }

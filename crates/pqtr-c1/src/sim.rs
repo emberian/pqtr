@@ -677,6 +677,16 @@ impl Sim {
         for o in outs {
             match o {
                 Out::Timer(t) => self.timers.push((from, t)),
+                Out::Send { to, msg } => {
+                    self.account(&msg, 1);
+                    self.seq += 1;
+                    self.queue.push_back(InFlight {
+                        seq: self.seq,
+                        from,
+                        to,
+                        msg,
+                    });
+                }
                 Out::Broadcast(msg) => {
                     if self.corrupt.contains(&from) {
                         if let Some(filter) = self.corrupt_filter.as_mut() {
@@ -728,6 +738,14 @@ impl Sim {
         }
         let outs = self.validators[to].handle(msg);
         self.dispatch(to, outs);
+    }
+
+    /// One retransmission interval passes at every validator ([`Validator::on_tick`]).
+    pub fn tick(&mut self) {
+        for i in 0..self.setup.n {
+            let outs = self.validators[i].on_tick();
+            self.dispatch(i, outs);
+        }
     }
 
     pub fn start_consensus(&mut self, height: u64, last_height: u64) {

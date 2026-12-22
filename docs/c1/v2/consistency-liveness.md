@@ -4,7 +4,9 @@ Companion to `spec.md`, `theorem.md` and `IMPLEMENTATION_NOTES.md`, for the code
 Tags: [READ] source and location; [RAN] command and result; [INFERRED] our own reasoning. Every theorem, lemma and proposition below is [INFERRED] and carries its proof; the tags inside a proof mark the steps that rest on reading or running.
 Code references name the function first. Line numbers are those of the working tree of 2026-12-22, 03:55 (HEAD `74fa155` with uncommitted edits to `dealing.rs`, `validator.rs`, `params.rs`, `sim.rs`, `v3s.rs`); they move, the function names do not.
 
-Nothing in this file is implemented. Part 1 is about `ibe.rs` as it is. Part 2 proves what the code does under a synchronous Prep session, gives the schedules under which it does not release, and states rules that restore release.
+**Status, 2026-12-22 (fix lane; §2.11 has the detail).** Implemented: the two checks in `KeyValid` that Part 1 asks for (§1.6 (b), §1.8); Rule 8 in the form given under it. Run on the crate as tests: both adversary-only schedules of §2.4. **Not implemented: Rules 1 to 7** (numbered sessions, chain-assigned pools, the retry, the chain's budget counter, `Done` on chain, late envelopes). So the schedule of Proposition LV no longer ends with the adversary alone holding the key; the A7 schedule and A8 still do what §2.4 and §2.5 say. Since this file was written the release path gained a step that the proofs below do not mention: ζ is sent only for a w that n − f validators echoed (`spec.md` §8); where Part 2 says "W-certificate, then ζ" read "W-certificate, echo, then ζ", and T_rel of Lemma R1 gains one ρ + 2Δ.
+
+Part 1 is about `ibe.rs`. Part 2 proves what the code does under a synchronous Prep session, gives the schedules under which it does not release, and states rules that restore release.
 
 ## 0. The two answers
 
@@ -308,7 +310,9 @@ A pool is assigned once and never returns to `ready`. A decided height whose dem
 
 **Rule 7 (late envelopes; optional).** A validator that closed session σ without a share of some j ∈ Q_σ keeps its partial aggregate, the list of missing dealers and nothing else, and asks j to resend. A dealer keeps its dealing seed for σ until the pool is consumed and answers with the committed envelope, the same message as in round 1. The validator checks `Envelope::committed_under` against j's header and the V3S share check; if both pass it adds the share, and when no dealer is missing it installs the pool and proceeds by Rule 6. If the envelope is the committed one and fails the check, it may publish the `Open` complaint as evidence against j. The record does not change in either case.
 
-**Rule 8 (retransmission).** While h ∉ `done` in its chain state, an honest validator sends its PreMsg and RelMsg of every attempt of h again every ρ. A validator that receives a PreMsg for an attempt whose W-certificate it holds answers with the certificate (`NetMsg::WCert`, which `on_wcert` verifies before use), and one that holds the key answers with the `PostedKey`.
+**Rule 8 (retransmission).** While h ∉ `done` in its chain state, an honest validator sends its PreMsg, its echo and its RelMsg of every attempt of h again every ρ. A validator that receives a PreMsg it already holds from that signer (a retransmission: the signer has no key) answers that signer, once per interval: with the `PostedKey` if it holds the key, and otherwise with the W-certificate if it holds one (`NetMsg::WCert`, which `on_wcert` verifies before use).
+
+*As coded* (`Validator::on_tick`, `answer_repeated_pre`; the driver calls `on_tick` every ρ): without Rules 3 and 5 there is no `done`, so the condition is "while this validator holds no key for h", and there is one attempt per height. Answers go only to a repeated PreMsg, not to a first one: a first PreMsg that arrives after the certificate is the normal case for f validators per height, and answering each with a certificate of 2f+1 ω would cost about f·n certificates per height. The proof of Lemma R1 uses the retransmission and not the answers.
 
 What the brief asked to be stated explicitly:
 - *The point at which a late removal is final:* c_σ. There is no removal after the close, by any message.
@@ -385,6 +389,21 @@ Call a pool **usable** if every honest validator holds it. By Lemma U every pool
 `PoolRecord` is unchanged: (pool, qualified), with pool the session number. What ω signs is unchanged: (h, pool, id_h, digest(DC_h), digest(record), ω). The receiver's check that the pool of a PreMsg is `pool_of_height(h)` [READ `validator.rs` `accept_pre` l.822, `on_pre` l.991] becomes "the chain assigned this pool to h". RelMsg is unchanged; two attempts of a height differ in `wc_digest`, which already separates their instances in `same_instance` [READ `release.rs` l.221-223]. Including the pool number in `w_digest` would make that separation explicit.
 
 What would have to change elsewhere if the rules are adopted (not done here): spec §3 ("one pool per height"), §5 steps 3 and 4, §6 "Pool lifetime" and the four timing conditions, §7 step 5; `theorem.md` game steps 4 and 6 and the third assumption of Theorem 3; `Setup::pool_of_height`, `Validator::heights`, `prep_finish` (keep the state of an unusable session), `make_rel` (`pool_within_budget` on the assignment number), `on_pre` and `on_rel` (Rule 8 in place of the two-height window); the statement of `theorem.md` Lemma Q; the pool map of `C1_Pool`.
+
+## 2.11 What is in the code (2026-12-22)
+
+| | State | Test |
+|---|---|---|
+| §2.4, the adversary-only release under A7 | reproduced on the crate: the adversary's key passes `KeyValid` and decrypts, no honest validator has one. **Still open**: it needs Rule 3 (another pool after T blocks) | `c1v2_adversary_alone_obtains_a_key_when_one_validator_lacks_the_pool` asserts the failure |
+| Proposition LV | reproduced with every message sent once; closed by Rule 8: after one interval every honest validator holds the key the adversary computed | `c1v2_a_validator_that_was_behind_gets_the_messages_again`, `c1v2_a_repeated_omega_is_answered_with_the_key` |
+| `KeyValid`: ‖c₀‖∞ ≤ M and ‖z₃‖₂ ≤ B₃ | implemented (`ibe::KeyBounds`, `Setup::key_bounds`); z^bad of Proposition K3 (b) run on the Rust code at degree 256: equation and total norm hold, more than 64 of 256 bits decode wrongly for every seed tried, and it is refused | `c1v2_key_valid_bounds_the_high_part_and_the_identity_block` |
+| One agreed key per identity (Rule 5) | **not implemented.** With one pool per height and |C| ≤ f every combiner still holds the same key (§1.7 regime 1); a posted key is accepted on the stronger `KeyValid` | |
+| Rules 1 to 4, 6, 7 | **not implemented.** The crate's blocks carry no transactions; `Setup::pool_of_height` is still h ↦ h; the budget is still the pool index | |
+| A8 | unchanged: `c1v2_prep_pool_needs_an_honest_qualified_dealer` (a) | |
+
+What the adversary has in the A7 schedule today: with one honest validator missing a pool, and by sending ω and its echoes and withholding ζ, it is the only holder of the key of a decided identity, for good. It reads everything encrypted to that identity; honest validators and clients never do. It costs the adversary one withheld envelope, one delayed complaint and no attributable message.
+
+A design for Rules 1 to 7 on this crate was worked out and not built (fix lane report, 2026-12-22): blocks carry transactions (headers, complaints, answers, `Done`); a `ChainState` applied by each validator to the blocks it decides, holding the open sessions with the deadlines of Rule 2, `ready`, `demand`, the assignment map with its counter and `done`; release state per (height, pool); sessions run by the harness before the first block enter as a fixed stock. Two things it showed that the rules above do not say: the chain state needs mpk to judge `Done`, so a validator without mpk must apply no block and send nothing (two validators with different `done` sets would assign one pool to two heights); and in a simulation without a block interval a round must be R ≥ 2 blocks for an honest header to make its deadline.
 
 ---
 

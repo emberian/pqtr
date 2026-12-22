@@ -234,7 +234,8 @@ fn main() {
         assert_eq!(sim.validators[i].heights[&1].key.as_ref(), Some(&key), "combiners agree");
     }
     let b_z = setup.b_z();
-    ibe::key_valid(&sim.ring, &mpk, b_z, &id, &key).expect("KeyValid");
+    let bounds = setup.key_bounds();
+    ibe::key_valid(&sim.ring, &mpk, &bounds, &id, &key).expect("KeyValid");
     println!("key_norm_log2 = {:.2}, b_z_log2 = {:.2}", sim.ring.norm_sq(&[&key.z_full0, &key.z1, &key.c0, &key.z3]).sqrt().log2(), b_z.log2());
 
     // One combiner posts the key; everyone else checks it.
@@ -279,12 +280,12 @@ fn main() {
     println!("ciphertext_bytes = {} (KEM {} + AEAD body {})", ct.byte_len(), ct.kem_bytes.len(), ct.body.len());
     let t0 = Instant::now();
     for _ in 0..reps {
-        assert_eq!(ibe::decrypt(&sim.ring, &mpk, b_z, &id, &key, &ct, b"").unwrap(), b"benchmark message");
+        assert_eq!(ibe::decrypt(&sim.ring, &mpk, &bounds, &id, &key, &ct, b"").unwrap(), b"benchmark message");
     }
     println!("op.decrypt_ms = {:.2} (KeyValid + decode + re-encryption + AEAD)", 1000.0 * t0.elapsed().as_secs_f64() / reps as f64);
     let t0 = Instant::now();
     for _ in 0..reps {
-        ibe::key_valid(&sim.ring, &mpk, b_z, &id, &key).unwrap();
+        ibe::key_valid(&sim.ring, &mpk, &bounds, &id, &key).unwrap();
     }
     println!("op.key_valid_ms = {:.2}", 1000.0 * t0.elapsed().as_secs_f64() / reps as f64);
 

@@ -129,7 +129,7 @@ fn c1v2_prep_pool_needs_an_honest_qualified_dealer() {
     let mpk = sim.validators[0].mpk.clone().unwrap();
     let mut rng = ShakeRng::from_parts(&[b"audit-extract"]);
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s_guess, target, &mut rng);
-    assert!(ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), target, &forged).is_err());
+    assert!(ibe::key_valid(&sim.ring, &mpk, &sim.setup.key_bounds(), target, &forged).is_err());
 
     // Mutation: one qualified dealer is enough (the audited code). The attack succeeds.
     let mut broken = setup;
@@ -148,7 +148,7 @@ fn c1v2_prep_pool_needs_an_honest_qualified_dealer() {
     let mpk = sim.validators[0].mpk.clone().unwrap();
     let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, target, b"secret", b"", [9; 32]);
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s_rec, target, &mut rng);
-    assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), target, &forged, &ct, b"").unwrap(), b"secret");
+    assert_eq!(ibe::decrypt(&sim.ring, &mpk, &sim.setup.key_bounds(), target, &forged, &ct, b"").unwrap(), b"secret");
 }
 
 /// What network delays can and cannot do to a Prep session. Pool 4, committee {4, 5, 6, 0, 1},
@@ -668,7 +668,7 @@ fn c1v2_encrypt_draws_a_fresh_seed() {
     let mut rng = ShakeRng::from_parts(&[b"fresh-seed-key"]);
     let key = ibe::extract_with_trapdoor(&ring, &mpk, &s, id, &mut rng);
     for c in [&c1, &c2] {
-        assert_eq!(ibe::decrypt(&ring, &mpk, setup.b_z(), id, &key, c, b"").unwrap(), b"same message");
+        assert_eq!(ibe::decrypt(&ring, &mpk, &setup.key_bounds(), id, &key, c, b"").unwrap(), b"same message");
     }
     let d1 = ibe::encrypt_with_seed(&ring, &mpk, id, b"message one", b"", [4; 32]);
     let d2 = ibe::encrypt_with_seed(&ring, &mpk, id, b"message two", b"", [4; 32]);
@@ -871,7 +871,8 @@ fn c1v2_rounding_bias_is_the_mean() {
     let id = b"audit-bias-id";
     let h_id = ring.expand_h_id(id);
     let mut rng = ShakeRng::from_parts(&[b"audit-bias-masks"]);
-    let gamma = 20.6;
+    // The largest slack a dealing that passes V3S can have; KeyValid refuses a z3 above it.
+    let gamma = params.gamma_key;
     let mut mask = |sigma: f64| -> Poly {
         let honest = GaussianSampler::new(sigma).sample_poly(ring.m, ring.d, &mut rng);
         let amp = (setup.f as f64 * gamma * sigma) as i64;
@@ -885,7 +886,7 @@ fn c1v2_rounding_bias_is_the_mean() {
     let (c0, _) = ring.decomp(&ring.sub(&mpk.t, &w));
     let z1 = ring.add(&p1, &ring.mul(&ring.ntt(&s), &c0));
     let key = IdentityKey::complete(&ring, &mpk, &h_id, z1, c0, p3);
-    ibe::key_valid(&ring, &mpk, setup.b_z(), id, &key).unwrap();
+    ibe::key_valid(&ring, &mpk, &setup.key_bounds(), id, &key).unwrap();
     let bias = ibe::rounding_bias(&ring, &key);
     let q = params.q as i64;
     let half = q / 2;
