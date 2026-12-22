@@ -55,7 +55,9 @@ fn field_and_ring(c: &mut C) {
     g.bench_function("xof-cbd-eta3200-256", |b| {
         b.iter(|| {
             let mut x = Xof::new(&[b"bench", black_box(&[1u8; 32])]);
-            (0..256).map(|_| x.cbd(field::Cbd::fixed(3200))).sum::<i32>()
+            (0..256)
+                .map(|_| x.cbd(field::Cbd::fixed(3200)))
+                .sum::<i32>()
         })
     });
     g.finish();
@@ -199,13 +201,9 @@ fn dealing(c: &mut C) {
         ]);
         let theirs = Dealing::generate(setup, dealer, rng);
         let o = theirs.opening(setup, dealer, 1);
-        assert!(
-            opening_committed(setup, &dp.deal, &o) && dp.degree_ok(setup, &o)
-        );
+        assert!(opening_committed(setup, &dp.deal, &o) && dp.degree_ok(setup, &o));
         g.bench_function(format!("check-opening/n{n}/slots2"), |b| {
-            b.iter(|| {
-                opening_committed(setup, &dp.deal, black_box(&o)) && dp.degree_ok(setup, &o)
-            })
+            b.iter(|| opening_committed(setup, &dp.deal, black_box(&o)) && dp.degree_ok(setup, &o))
         });
         // Everyone: the public checks of all n deal posts on the board.
         g.bench_function(format!("board-after-deal/n{n}/slots2"), |b| {

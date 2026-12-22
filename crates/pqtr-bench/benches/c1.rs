@@ -246,16 +246,7 @@ fn dealings(c: &mut C) {
         g.bench_function(format!("{label}/deal/n{n}"), |b| {
             b.iter_batched_ref(
                 || ShakeRng::from_parts(&[b"bench-deal-rng"]),
-                |r| {
-                    dealing::deal(
-                        &spec,
-                        &sh,
-                        &keys[dealer],
-                        black_box(&secrets),
-                        None,
-                        r,
-                    )
-                },
+                |r| dealing::deal(&spec, &sh, &keys[dealer], black_box(&secrets), None, r),
                 BatchSize::SmallInput,
             )
         });
