@@ -235,3 +235,72 @@ Readings. [INFERRED]
 - The CometBFT vote-extension specification; a layer here is a field of the vote, and I did not check it against ABCI++ size limits or `VerifyVoteExtension` semantics.
 - The Isabelle proofs line by line: I read the locale statements, `tm_locking`, `no_two_polkas`, the invariants and the two instance lemmas, and did not rebuild the session.
 - `pqtr-mpc/src/bft.rs` beyond its header and vote types.
+
+## 11. 2026-12-22: the tags, the dealer's own state, and a secrecy theorem for one layer
+
+A later lane closed part of open item 1 and found and fixed a hole next to open item 6.
+
+**What the tags are for, restated against the code.** `RoundKeys::open_with_pads` admits a share to the
+interpolation only if the dealer's tag for that seat matches. A certificate has 2f+1 votes and the sharing
+has degree 2f, so without the tag one false pad grant makes the interpolated key wrong and nobody can tell
+which share did it. The tags serve the fast path only. Secrecy does not need them, and with 2f shares known
+the tags of the other f+1 determine the key, so only a random-oracle argument covers them (the earlier text
+of §3 and §9 did not mention the tags at all).
+
+**Decision: the tags stay.** Every hash-only replacement (a tree of pad hashes in the holder's commitment)
+also publishes a hash of every pad and needs the same argument. The proof now has the tags in it.
+
+**The hole: a dealer kept every share of its own sealing keys.** `RoundBook.pads` holds, per round, every
+seat's pad for this validator as dealer, which is every share of its own key of that round. `decide`
+destroyed the seeds of the height and not these. A validator corrupted after a decision could therefore
+open every layer it had sent at the height and read from them its shares of slots that lost, which
+`decide` had just erased from its books. The six-round test's claim "a validator corrupted after the
+decision has nothing left to give" checked seeds and bare shares only. The stand-in pad for a holder that
+granted nothing had the same defect: one secret for the whole epoch.
+
+| Commit | Change |
+|---|---|
+| `eb32b79` | `RoundBook::erase_height`: the granted pads of the height's rounds go with the seeds; `Node::decide` calls it |
+| `ed7b89f` | one stand-in seed per enumerated round, destroyed with the round's seed; no layer once it is gone |
+
+Open item 6 now reads: an honest validator's unreleased seeds of a height, the pads it was granted for the
+height's rounds and its stand-in seeds for them must be destroyed at decision. All three are tested for
+the node; nothing is said about erasure from disk.
+
+**Tests.** `cargo test --release -p pqtr-tske --lib -- tests_roundkey`: 14 passed, 0 failed, 2 ignored.
+The six-round test opens no honest node's own layer of the height from its state after the decision
+(`TooFew { valid: 0, need: 5 }`). The erasure test opens a layer from the dealer's pads before the erasure
+and not after. New: `stand_in_pads_are_erased_with_the_height`.
+
+**Mutation runs.** `python3 -I crates/pqtr-tske/research/mutations.py granted erasing kept stand-in absent`:
+7 of 7 killed, control run ok. New entries: granted pads of a decided height are kept by the node;
+erasing a height leaves the granted pads; erasing a height leaves the seeds; erasing a height leaves the
+stand-in seeds; one stand-in seed for every round. The entry "an absent holder's pad derives from the
+released seed" has a new anchor. (The entries are in the working copy of `mutations.py`, which was not
+committed by this lane because the file carried another lane's uncommitted entry.)
+
+**The grant that cannot be checked.** `receive` stores the first well-formed grant without any link to the
+holder's seed commitment. For secrecy this is harmless: a false grant is a pad of the adversary's choice at
+a seat it controls, and the theorem below holds for every such choice. Attribution of a false grant
+(open item 2) is unchanged.
+
+**What is now proved** (Isabelle, theory `Round_Layer`, with `Round_Key`):
+
+- `layer_secrecy`. One layer of an honest dealer, any n and threshold t. The pad hash, the tag hash and the
+  sealing-key hash are random oracles. The adversary sees the public values of all seeds, the corrections,
+  the tags of all n shares and one of two payloads sealed under the key; then it queries the oracles and
+  obtains seeds one at a time, refused when the seats it knows would reach t. Seats that granted false
+  pads are known from the start with pads of the adversary's choice. Its advantage is at most the one-time
+  advantage against the body sealing plus 2(q_K + n·q_T)/q^13 + 2n·q_P/2^256, where q_K, q_T, q_P count key
+  queries, tag queries at seats unknown at the time, and pad queries at seats unopened at the time.
+- `losing_layer_below_threshold`. In the Tendermint model, in every state from which a decision of w is
+  reached, a layer of round r for another value has at most 2f seats that are corrupt or have their
+  round-r seed out. So in an execution in which the layer's value loses, the refusal in the game above is
+  the bound consensus enforces.
+
+**What is still not proved.** The composition: a hybrid over the honest dealers and rounds of a height,
+with the seeds released by the consensus execution, ending in `sealed_once_decided_otherwise` for the slot
+key. The layer statement is for a dealer that stays honest until it has decided (before that its state
+holds the sealed shares themselves), for one layer, with no hash queries before the layer is seen, and
+for classical queries. Details and the sentences for the paper are in the lane report
+`report-isa-consA-sync.rk.md` of the consensus-release Isabelle lanes.
