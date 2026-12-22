@@ -5,19 +5,21 @@
 //! afterwards holds no node from which a seed under that prefix can be
 //! derived. Seeds outside the prefix are unchanged.
 //!
-//! Prefixes are stored with room for 32 more bits below a tag's node, so a
-//! ticketed lane (per-ticket keys under one tag, released as a minimal cover
-//! of the included tickets, the rest punctured) can hang its ticket subtree
-//! there and reuse `Master::node` and puncturing unchanged (the test
-//! `ticket_cover_and_puncture` exercises that shape). A tag's
-//! own seed is X(`pqtr/v2/seed` || node || ...), domain-separated from the
-//! children X(`pqtr/v2/ggm` || node), so the two uses never share a value.
-use crate::schedule::{Commitment, Epoch, Member, Release, slot_leaf};
+//! Prefixes are stored with room for 32 more bits below a tag's node. A
+//! ticketed tag (`tickets`) hangs its ticket subtree there: one ML-KEM key
+//! per ticket, released as the minimal cover of the included tickets
+//! ([Master::resolve_tickets]), the rest erased with the lane. A tag's own
+//! seed is X(`pqtr/v2/seed` || node || ...) and a ticket's is
+//! X(`pqtr/v2/ticket-seed` || node || ...), both domain-separated from the
+//! children X(`pqtr/v2/ggm` || node), so no two uses share a value.
+use crate::schedule::{Commitment, Entry, Epoch, Member, Release, slot_leaf};
 use crate::tag::{Kind, PATH, Tag};
+use crate::tickets::{CoverNode, MAX_TICKET_BITS, TicketRelease, TicketTable, cover, position};
 use crate::{Error, random};
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{keccak, merkle::Tree, shake256};
-use zeroize::Zeroizing;
+use std::collections::BTreeMap;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Depth of a tag's node.
 pub(crate) const BITS: usize = PATH * 8;
@@ -70,12 +72,20 @@ fn truncate(path: &Wide, bits: usize) -> Wide {
     p
 }
 
-fn child(value: &[u8; 32], b: u8) -> Zeroizing<[u8; 32]> {
+/// Both children of a node, bit 0 first.
+pub(crate) fn children(value: &[u8; 32]) -> [Zeroizing<[u8; 32]>; 2] {
     let mut both = Zeroizing::new([0u8; 64]);
     shake256(&[b"pqtr/v2/ggm", value], &mut *both);
-    let mut out = Zeroizing::new([0u8; 32]);
-    out.copy_from_slice(&both[32 * b as usize..32 * (b as usize + 1)]);
-    out
+    [0, 32].map(|at| {
+        let mut out = Zeroizing::new([0u8; 32]);
+        out.copy_from_slice(&both[at..at + 32]);
+        out
+    })
+}
+
+pub(crate) fn child(value: &[u8; 32], b: u8) -> Zeroizing<[u8; 32]> {
+    let [zero, one] = children(value);
+    if b == 0 { zero } else { one }
 }
 
 /// Walk from a node at depth `from` down `path` to depth `to`.
@@ -139,9 +149,32 @@ impl Master {
     /// Sort tags by path within one chain and epoch, generate every key and
     /// commit one leaf per tag. Shared path prefixes are derived once.
     pub fn commit(&self, member: Member, tags: &[Tag]) -> Result<Epoch, Error> {
-        let tags = ordered(tags)?;
-        let mut public = Vec::with_capacity(tags.len());
-        let mut seed_hashes = Vec::with_capacity(tags.len());
+        self.commit_ticketed(member, tags, &[])
+    }
+
+    /// Like [Master::commit], with a ticket space of 2^bits keys under each
+    /// tag of `ticketed` in place of that tag's one key. This generates
+    /// 2^bits ML-KEM keys per ticketed tag. A tag may not be in both lists.
+    pub fn commit_ticketed(
+        &self,
+        member: Member,
+        tags: &[Tag],
+        ticketed: &[(Tag, u8)],
+    ) -> Result<Epoch, Error> {
+        if ticketed
+            .iter()
+            .any(|&(t, bits)| bits > MAX_TICKET_BITS || t.kind == Kind::Aggregate)
+        {
+            return Err(Error::InvalidEpoch);
+        }
+        let spaces: BTreeMap<Tag, u8> = ticketed.iter().copied().collect();
+        let all: Vec<Tag> = tags
+            .iter()
+            .chain(ticketed.iter().map(|(t, _)| t))
+            .copied()
+            .collect();
+        let tags = ordered(&all)?;
+        let mut entries = Vec::with_capacity(tags.len());
         let mut leaves = Vec::with_capacity(tags.len());
         // values[d] is the node at depth d on the previous path.
         let mut values: Vec<Zeroizing<[u8; 32]>> = Vec::new();
@@ -167,12 +200,21 @@ impl Master {
                 values[i + 1] = child(&values[i], bit(&path, i));
             }
             last = Some((path, at));
+            if let Some(&bits) = spaces.get(&t) {
+                let table = TicketTable::build(&values[BITS], member, t, bits)?;
+                let (seeds, keys) = table.commitments();
+                leaves.push(slot_leaf(member, t, &seeds, &keys));
+                entries.push(Entry::Tickets(table));
+                continue;
+            }
             let seed = seed_from(&values[BITS], member, t);
             let seed_hash = keccak(&[seed.as_ref()]);
             let kp = kem::generate_key_pair(*seed);
             leaves.push(slot_leaf(member, t, &seed_hash, &keccak(&[kp.pk()])));
-            public.push(*kp.pk());
-            seed_hashes.push(seed_hash);
+            entries.push(Entry::Key {
+                public: Box::new(*kp.pk()),
+                seed_hash,
+            });
         }
         let tree = Tree::new(leaves).ok_or(Error::InvalidEpoch)?;
         let commitment = Commitment {
@@ -186,8 +228,7 @@ impl Master {
             commitment,
             tags,
             tree,
-            public,
-            seed_hashes,
+            entries,
         })
     }
 
@@ -197,18 +238,88 @@ impl Master {
         if tag.kind == Kind::Aggregate {
             return Err(Error::NotReleasable);
         }
-        let index = epoch.index(tag)?;
+        let (index, public, seed_hash) = epoch.key(tag)?;
         let seed = self.seed(epoch.commitment.member, tag)?;
-        if keccak(&[seed.as_ref()]) != epoch.seed_hashes[index as usize] {
+        if keccak(&[seed.as_ref()]) != *seed_hash {
             return Err(Error::WrongRoot);
         }
         Ok(Release {
             member: epoch.commitment.member,
             tag,
             seed: *seed,
-            key_hash: keccak(&[&epoch.public[index as usize]]),
+            key_hash: keccak(&[public]),
             path: epoch.tree.path(index).unwrap(),
         })
+    }
+
+    /// The release for the included tickets of a ticketed tag: the minimal
+    /// set of GGM nodes whose leaves are exactly those tickets, with the
+    /// multiproof of their seed leaves. Nothing below a cover node belongs
+    /// to another ticket, so no excluded ticket's key follows from it. Call
+    /// only after the local commit of the block that lists the tickets.
+    pub fn ticket_release(
+        &self,
+        epoch: &Epoch,
+        tag: Tag,
+        included: &[u32],
+    ) -> Result<TicketRelease, Error> {
+        let (index, table) = epoch.tickets(tag)?;
+        let mut sorted = included.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let spans = cover(table.bits, &sorted)?;
+        if spans.is_empty() {
+            return Err(Error::InvalidAccess);
+        }
+        let nodes = spans
+            .iter()
+            .map(|s| {
+                let at = position(tag, s.depth, s.index);
+                let node = self.node(&at, BITS + usize::from(s.depth))?;
+                Ok(CoverNode {
+                    depth: s.depth,
+                    index: s.index,
+                    node: *node,
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let mut release = TicketRelease {
+            member: epoch.commitment.member,
+            tag,
+            bits: table.bits,
+            cover: nodes,
+            proof: table.seed_tree.multiproof(&sorted).unwrap(),
+            keys: table.commitments().1,
+            slot: epoch.tree.path(index).unwrap(),
+        };
+        // A master that is not this epoch's would publish nodes that open
+        // nothing: refuse before anything leaves.
+        if release.verify(&epoch.commitment, tag, table.bits).is_err() {
+            release.cover.iter_mut().for_each(|n| n.node.zeroize());
+            return Err(Error::WrongRoot);
+        }
+        Ok(release)
+    }
+
+    /// The release rule for a ticketed tag: release the cover of the
+    /// included tickets (None when the block included none), then erase the
+    /// whole lane, and with it every ticket node. The excluded tickets'
+    /// keys are then derivable from nothing this master holds, so a later
+    /// corruption does not open what was sealed to them. The timing rule of
+    /// [Master::resolve] applies.
+    pub fn resolve_tickets(
+        &mut self,
+        epoch: &Epoch,
+        tag: Tag,
+        included: &[u32],
+    ) -> Result<Option<TicketRelease>, Error> {
+        epoch.tickets(tag)?;
+        let release = match included {
+            [] => None,
+            some => Some(self.ticket_release(epoch, tag, some)?),
+        };
+        self.puncture_lane(tag);
+        Ok(release)
     }
 
     /// The release rule for an exclusive lane: release the admitted
@@ -225,9 +336,9 @@ impl Master {
     /// The private key of a tag, for private use (linear release). The
     /// caller must puncture the tag afterwards.
     pub(crate) fn key_pair(&self, epoch: &Epoch, tag: Tag) -> Result<kem::MlKem768KeyPair, Error> {
-        let index = epoch.index(tag)?;
+        let (_, _, seed_hash) = epoch.key(tag)?;
         let seed = self.seed(epoch.commitment.member, tag)?;
-        if keccak(&[seed.as_ref()]) != epoch.seed_hashes[index as usize] {
+        if keccak(&[seed.as_ref()]) != *seed_hash {
             return Err(Error::WrongRoot);
         }
         Ok(kem::generate_key_pair(*seed))
@@ -420,46 +531,6 @@ mod tests {
         assert_eq!(m.commit(5, &tags).err(), Some(Error::Punctured));
     }
 
-    /// Ticket j's position: the tag's path, then j in the next `ticket_bits`
-    /// bits, most significant first.
-    fn ticket(tag: Tag, j: u32, ticket_bits: usize) -> Wide {
-        let mut w = wide(tag);
-        let shifted = if ticket_bits == 0 {
-            0
-        } else {
-            j << (32 - ticket_bits)
-        };
-        w[PATH..].copy_from_slice(&shifted.to_be_bytes());
-        w
-    }
-
-    /// The minimal set of subtrees below `tag` whose leaves (at depth
-    /// BITS + ticket_bits) are exactly the included tickets. Public: it depends
-    /// only on the included set. A ticket release publishes these nodes.
-    fn cover(tag: Tag, ticket_bits: usize, included: &[u32]) -> Vec<(Wide, usize)> {
-        let mut set: Vec<u32> = included.to_vec();
-        set.sort_unstable();
-        set.dedup();
-        let mut out = Vec::new();
-        // Recurse over (first ticket, size) blocks.
-        let mut stack = vec![(0u64, 1u64 << ticket_bits, 0usize)];
-        while let Some((start, size, depth)) = stack.pop() {
-            let lo = set.partition_point(|&j| u64::from(j) < start);
-            let hi = set.partition_point(|&j| u64::from(j) < start + size);
-            if lo == hi {
-                continue;
-            }
-            if (hi - lo) as u64 == size {
-                out.push((ticket(tag, start as u32, ticket_bits), BITS + depth));
-                continue;
-            }
-            let half = size / 2;
-            stack.push((start + half, half, depth + 1));
-            stack.push((start, half, depth + 1));
-        }
-        out
-    }
-
     /// The ticketed-lane shape on this tree: the cover of an included set
     /// derives exactly the included tickets' leaves; after puncturing the
     /// excluded tickets, no stored node derives any of them.
@@ -469,7 +540,12 @@ mod tests {
         let bits = 6;
         let included: Vec<u32> = vec![0, 1, 2, 3, 5, 8, 9, 10, 11, 12, 13, 14, 15, 40, 63];
         let mut m = Master::from_secret(Zeroizing::new([4; 32]));
-        let nodes = cover(t, bits, &included);
+        let ticket = |t: Tag, j: u32, bits: usize| position(t, bits as u8, j);
+        let nodes: Vec<(Wide, usize)> = cover(bits as u8, &included)
+            .unwrap()
+            .iter()
+            .map(|s| (position(t, s.depth, s.index), BITS + usize::from(s.depth)))
+            .collect();
         assert_eq!(nodes.len(), 5);
         let leaf = |m: &Master, j: u32| m.node(&ticket(t, j, bits), BITS + bits).unwrap();
         for j in 0..64u32 {

@@ -12,6 +12,7 @@ use crate::policy::{Compiled, Formula, Roster};
 use crate::schedule::{Commitment, Member, PublicKey, PublishedKey};
 use crate::sharing::Word;
 use crate::tag::Tag;
+use crate::tickets::Ticket;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Hash, body, sha3_256, shake256};
 use std::collections::BTreeMap;
@@ -24,6 +25,73 @@ const MAX_ROSTERS: usize = 255;
 const PUBLIC: u8 = 0;
 const TO_RECIPIENT: u8 = 1;
 
+pub(crate) mod sealed {
+    pub trait Sealed {}
+    impl<D: Sealed + ?Sized> Sealed for &D {}
+}
+
+/// What a member publishes to open its wraps: a slot seed ([Release]) or,
+/// for a ticketed tag, a cover of the included tickets
+/// ([crate::TicketRelease]). A policy whose rosters need both kinds opens
+/// with a list of `&dyn Disclosure`.
+pub trait Disclosure: sealed::Sealed {
+    #[doc(hidden)]
+    fn member(&self) -> Member;
+    #[doc(hidden)]
+    fn tag(&self) -> Tag;
+    /// The hash-only checks against one roster position.
+    #[doc(hidden)]
+    fn check_at(&self, c: &Commitment, tag: Tag, ticket: Option<Ticket>) -> Result<(), Error>;
+    /// The key generation seed offered for a position that passed
+    /// `check_at` and whose policy key has this hash.
+    #[doc(hidden)]
+    fn seed_at(
+        &self,
+        ticket: Option<Ticket>,
+        key_hash: &Hash,
+    ) -> Result<Zeroizing<[u8; 64]>, Error>;
+}
+
+impl<D: Disclosure + ?Sized> Disclosure for &D {
+    fn member(&self) -> Member {
+        (**self).member()
+    }
+    fn tag(&self) -> Tag {
+        (**self).tag()
+    }
+    fn check_at(&self, c: &Commitment, tag: Tag, ticket: Option<Ticket>) -> Result<(), Error> {
+        (**self).check_at(c, tag, ticket)
+    }
+    fn seed_at(&self, t: Option<Ticket>, key_hash: &Hash) -> Result<Zeroizing<[u8; 64]>, Error> {
+        (**self).seed_at(t, key_hash)
+    }
+}
+
+impl sealed::Sealed for Release {}
+
+impl Disclosure for Release {
+    fn member(&self) -> Member {
+        self.member
+    }
+    fn tag(&self) -> Tag {
+        self.tag
+    }
+    fn check_at(&self, c: &Commitment, tag: Tag, ticket: Option<Ticket>) -> Result<(), Error> {
+        // A ticketed tag has no slot seed.
+        if ticket.is_some() {
+            return Err(Error::WrongSlot);
+        }
+        self.verify(c, tag)
+    }
+    /// A verified release with another key hash is DuplicateSlot evidence.
+    fn seed_at(&self, _: Option<Ticket>, key_hash: &Hash) -> Result<Zeroizing<[u8; 64]>, Error> {
+        if self.key_hash != *key_hash {
+            return Err(Error::KeyMismatch);
+        }
+        Ok(Zeroizing::new(self.seed))
+    }
+}
+
 /// An access policy: rosters plus a formula over their members. Senders and
 /// openers must construct it from the same registry records and keys; the
 /// ciphertext binds a digest of all of them.
@@ -31,8 +99,31 @@ pub struct Access {
     rosters: Vec<Roster>,
     formula: Compiled,
     by_member: BTreeMap<(Tag, Member), Vec<(usize, usize)>>,
-    /// Tag, roster tags and policy digest.
+    /// Tag, roster names and policy digest.
     header: Vec<u8>,
+    /// Length of the header up to the end of the roster names.
+    names: usize,
+}
+
+/// What a ciphertext says it is sealed to: per roster, its tag and, for a
+/// ticketed roster, its ticket. Read from the header alone; whether the
+/// wraps are sealed to those keys is the opener's check.
+pub fn sealed_to(ciphertext: &[u8]) -> Result<Vec<(Tag, Option<Ticket>)>, Error> {
+    let mut b = ciphertext.strip_prefix(TAG).ok_or(Error::InvalidEncoding)?;
+    let rosters = match pqtr_core::take(&mut b) {
+        Some([r]) if r > 0 => r,
+        _ => return Err(Error::InvalidEncoding),
+    };
+    (0..rosters)
+        .map(|_| {
+            if b.first()? & 0x80 == 0 {
+                Tag::read(&mut b).map(|t| (t, None))
+            } else {
+                Ticket::read(&mut b).map(|t| (t.tag, Some(t)))
+            }
+        })
+        .collect::<Option<_>>()
+        .ok_or(Error::InvalidEncoding)
 }
 
 /// Per-ciphertext values derived from K. Only openers that already hold
@@ -123,7 +214,7 @@ impl Access {
         let mut policy = b"pqtr/v2/policy".to_vec();
         policy.push(rosters.len() as u8);
         for (r, roster) in rosters.iter().enumerate() {
-            policy.extend(roster.tag.encode());
+            policy.extend(roster.name());
             policy.extend((roster.len() as u16).to_le_bytes());
             for (p, m) in roster.members.iter().enumerate() {
                 let c = &m.commitment;
@@ -145,14 +236,16 @@ impl Access {
         let mut header = TAG.to_vec();
         header.push(rosters.len() as u8);
         for roster in &rosters {
-            header.extend(roster.tag.encode());
+            header.extend(roster.name());
         }
+        let names = header.len();
         header.extend(sha3_256(&[&policy]));
         Ok(Self {
             rosters,
             formula: compiled,
             by_member,
             header,
+            names,
         })
     }
 
@@ -174,6 +267,19 @@ impl Access {
     /// The roster tags, in roster order.
     pub fn tags(&self) -> Vec<Tag> {
         self.rosters.iter().map(|r| r.tag).collect()
+    }
+
+    /// t of the given members for one reserved ticket.
+    pub fn ticket_threshold(
+        ticket: Ticket,
+        t: usize,
+        members: &[(Commitment, crate::PublishedTicketKey)],
+    ) -> Result<Self, Error> {
+        let n = members.len();
+        Self::new(
+            vec![Roster::ticketed(ticket, members)?],
+            &Formula::roster(0, t, n),
+        )
     }
 
     fn prefix(&self, ctx: &[u8], mode: u8, recipient_ct: &[u8]) -> Vec<u8> {
@@ -284,11 +390,11 @@ impl Access {
     /// skipped. On a shortfall the first failure is reported, else
     /// InsufficientReleases. A recipient ciphertext whose policy layer
     /// checks out gives RecipientOnly.
-    pub fn decrypt(
+    pub fn decrypt<D: Disclosure>(
         &self,
         ctx: &[u8],
         ciphertext: &[u8],
-        releases: &[Release],
+        releases: &[D],
     ) -> Result<Vec<u8>, Error> {
         let o = self.open(ctx, ciphertext, releases, true)?;
         if o.mode != PUBLIC {
@@ -302,11 +408,11 @@ impl Access {
     }
 
     /// Open a recipient ciphertext with the recipient's 64-byte ML-KEM seed.
-    pub fn decrypt_as(
+    pub fn decrypt_as<D: Disclosure>(
         &self,
         ctx: &[u8],
         ciphertext: &[u8],
-        releases: &[Release],
+        releases: &[D],
         recipient_seed: &[u8; 64],
     ) -> Result<Vec<u8>, Error> {
         let o = self.open(ctx, ciphertext, releases, true)?;
@@ -327,21 +433,26 @@ impl Access {
     /// The public check of the policy layer: the releases satisfy the
     /// formula and every wrap is the canonical one for the key they give.
     /// For a recipient ciphertext this is all a third party can confirm.
-    pub fn check(&self, ctx: &[u8], ciphertext: &[u8], releases: &[Release]) -> Result<(), Error> {
+    pub fn check<D: Disclosure>(
+        &self,
+        ctx: &[u8],
+        ciphertext: &[u8],
+        releases: &[D],
+    ) -> Result<(), Error> {
         self.open(ctx, ciphertext, releases, true).map(|_| ())
     }
 
-    fn open<'a>(
+    fn open<'a, D: Disclosure>(
         &self,
         ctx: &[u8],
         ciphertext: &'a [u8],
-        releases: &[Release],
+        releases: &[D],
         check: bool,
     ) -> Result<Opened<'a>, Error> {
         if !ciphertext.starts_with(TAG) {
             return Err(Error::InvalidEncoding);
         }
-        let tags = TAG.len() + 1 + Tag::LEN * self.rosters.len();
+        let tags = self.names;
         let h = self.header.len();
         if ciphertext.len() < h + 1 + 32 + body::OVERHEAD {
             return Err(Error::InvalidEncoding);
@@ -374,8 +485,8 @@ impl Access {
         let mut failure = None;
         let mut plan = None;
         for r in releases {
-            let Some(candidates) = self.by_member.get(&(r.tag, r.member)) else {
-                failure.get_or_insert(if self.rosters.iter().any(|ro| ro.tag == r.tag) {
+            let Some(candidates) = self.by_member.get(&(r.tag(), r.member())) else {
+                failure.get_or_insert(if self.rosters.iter().any(|ro| ro.tag == r.tag()) {
                     Error::WrongMember
                 } else {
                     Error::WrongSlot
@@ -423,31 +534,33 @@ impl Access {
         })
     }
 
-    /// Keccak path check, the leaf's key hash against the policy's key, then
-    /// key regeneration from the seed. Returns the roster position opened
-    /// and the regenerated key pair.
-    fn admit(
+    /// The disclosure's hash-only checks for a roster position (for a slot
+    /// seed the Keccak path and the leaf's key hash against the policy's
+    /// key; for a ticket cover that it reaches the roster's ticket), then
+    /// key regeneration from the seed. Only a seed that regenerates the
+    /// policy's key is admitted. Returns the roster position opened and the
+    /// regenerated key pair.
+    fn admit<D: Disclosure>(
         &self,
-        r: &Release,
+        r: &D,
         candidates: &[(usize, usize)],
         open: &BTreeMap<(usize, usize), kem::MlKem768KeyPair>,
     ) -> Result<((usize, usize), kem::MlKem768KeyPair), Error> {
         let mut failure = Error::WrongRoot;
         for &(ro, p) in candidates {
-            let m = &self.rosters[ro].members[p];
-            if let Err(e) = r.verify(&m.commitment, self.rosters[ro].tag) {
+            let roster = &self.rosters[ro];
+            let m = &roster.members[p];
+            if let Err(e) = r.check_at(&m.commitment, roster.tag, roster.ticket) {
                 failure = e;
                 continue;
             }
             if open.contains_key(&(ro, p)) {
                 return Err(Error::DuplicateRelease);
             }
-            // A verified release with another key hash is DuplicateSlot
-            // evidence; one whose seed misses its own key hash is FraudProof.
-            if r.key_hash != m.key_hash {
-                return Err(Error::KeyMismatch);
-            }
-            let pair = kem::generate_key_pair(r.seed);
+            // A seed that misses the key its own leaf commits is a
+            // FraudProof (TicketFraud for a ticket).
+            let seed = r.seed_at(roster.ticket, &m.key_hash)?;
+            let pair = kem::generate_key_pair(*seed);
             if pair.pk() != m.key.as_ref() {
                 return Err(Error::KeyMismatch);
             }
@@ -519,11 +632,11 @@ pub fn seal_branches(
 
 /// Open the realized branch. `None` means the sender sealed no payload for
 /// this outcome.
-pub fn open_branch(
+pub fn open_branch<D: Disclosure>(
     access: &Access,
     ctx: &[u8],
     ciphertext: &[u8],
-    releases: &[Release],
+    releases: &[D],
     recipient_seed: Option<&[u8; 64]>,
 ) -> Result<Option<Vec<u8>>, Error> {
     let framed = match recipient_seed {

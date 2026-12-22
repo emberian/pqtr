@@ -7,17 +7,24 @@ mod lanes;
 mod linear;
 mod master;
 mod policy;
+mod reservation;
 mod schedule;
 mod sharing;
 mod tag;
-pub use envelope::{Access, open_branch, seal_branches};
+mod tickets;
+pub use envelope::{Access, Disclosure, open_branch, seal_branches, sealed_to};
 pub use lanes::{Clock, Evidence, Resolution, Resolver};
 pub use linear::{LinearPolicy, SumRelease};
 pub use master::Master;
 pub use policy::{Formula, Roster};
 pub use pqtr_core::Slot;
+pub use reservation::{Cell, DoubleAssignment, Receipt, Reservation, TicketBook, admission_key};
 pub use schedule::*;
 pub use tag::{Kind, Tag};
+pub use tickets::{
+    CoverNode, Disclosed, ExcludedTicket, MAX_TICKET_BITS, PublishedTicketKey, Span, TICKET_BITS,
+    Ticket, TicketEquivocation, TicketFraud, TicketOpening, TicketRelease, cover,
+};
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +64,19 @@ pub enum Error {
     /// Two orders of one linear batch address the same KEM ciphertext to
     /// the same member, who would add one mask share twice.
     RepeatedCiphertext,
+    /// A ticket release's cover does not reach this ticket.
+    NotIncluded,
+    /// A ticket release's cover is not the cover of the finalized list.
+    WrongTickets,
+    /// The opened ticket is in the finalized list, so it is no evidence.
+    NotExcluded,
+    /// The ticket has a holder, the space is used up, or the ticket's cell
+    /// is already in the block.
+    TicketTaken,
+    /// A signature that does not verify, or a key that is not the holder's.
+    BadSignature,
+    /// The two receipts do not assign one ticket to two holders.
+    NotDoubleAssignment,
 }
 
 impl std::fmt::Display for Error {

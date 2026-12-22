@@ -3,9 +3,10 @@
 //! fresh degree k-1 polynomial per limb at x = 1..c; a child gate shares
 //! what it receives. The root receives the message key.
 use crate::tag::Tag;
+use crate::tickets::{PublishedTicketKey, Ticket};
 use crate::{
     Error,
-    schedule::{Commitment, Member, PublishedKey},
+    schedule::{Commitment, Member, PublicKey, PublishedKey},
     sharing::{self, MAX_X, Word},
 };
 use libcrux_ml_kem::mlkem768 as kem;
@@ -22,11 +23,14 @@ pub(crate) struct Recipient {
     pub(crate) key_hash: Hash,
 }
 
-/// One registry's members for one tag, with keys checked against their
-/// registry records. Different rosters may use different slots, chains and
-/// registries; nothing is shared between them.
+/// One registry's members for one tag, or for one ticket of a ticketed
+/// tag, with keys checked against their registry records. Different rosters
+/// may use different slots, chains and registries; nothing is shared
+/// between them.
 pub struct Roster {
     pub(crate) tag: Tag,
+    /// Set when the keys are one ticket's keys.
+    pub(crate) ticket: Option<Ticket>,
     pub(crate) members: Vec<Recipient>,
 }
 
@@ -34,27 +38,70 @@ impl Roster {
     /// Each pair is (authenticated registry record, untrusted key opening).
     pub fn new(tag: impl Into<Tag>, members: &[(Commitment, PublishedKey)]) -> Result<Self, Error> {
         let tag = tag.into();
-        if members.is_empty() || members.len() > MAX_X {
+        let checked = members.iter().map(|(c, p)| {
+            p.verify(c, tag)?;
+            Ok((c, &p.key))
+        });
+        Self::build(tag, None, members.len(), checked)
+    }
+
+    /// The members' keys for one reserved ticket. Every key is checked
+    /// against its member's record; one failure refuses the whole roster,
+    /// so a sender never seals to a roster that a wrong answer has shaped.
+    pub fn ticketed(
+        ticket: Ticket,
+        members: &[(Commitment, PublishedTicketKey)],
+    ) -> Result<Self, Error> {
+        let checked = members.iter().map(|(c, p)| {
+            p.verify(c, ticket)?;
+            Ok((c, &p.key))
+        });
+        Self::build(ticket.tag, Some(ticket), members.len(), checked)
+    }
+
+    fn build<'a>(
+        tag: Tag,
+        ticket: Option<Ticket>,
+        n: usize,
+        members: impl Iterator<Item = Result<(&'a Commitment, &'a PublicKey), Error>>,
+    ) -> Result<Self, Error> {
+        if n == 0 || n > MAX_X {
             return Err(Error::InvalidAccess);
         }
         let mut ids = BTreeSet::new();
-        let mut out = Vec::with_capacity(members.len());
-        for (c, p) in members {
-            p.verify(c, tag)?;
+        let mut out = Vec::with_capacity(n);
+        for m in members {
+            let (c, key) = m?;
             if !ids.insert(c.member) {
                 return Err(Error::InvalidAccess);
             }
             out.push(Recipient {
                 commitment: *c,
-                key: p.key.into(),
-                key_hash: keccak(&[&p.key]),
+                key: (*key).into(),
+                key_hash: keccak(&[key]),
             });
         }
-        Ok(Self { tag, members: out })
+        Ok(Self {
+            tag,
+            ticket,
+            members: out,
+        })
     }
 
     pub fn tag(&self) -> Tag {
         self.tag
+    }
+    /// The ticket this roster is sealed to, if any.
+    pub fn ticket(&self) -> Option<Ticket> {
+        self.ticket
+    }
+    /// How the roster is named in a policy and a header: the 41-byte tag,
+    /// or the 46-byte ticket with the high bit of its first byte set.
+    pub(crate) fn name(&self) -> Vec<u8> {
+        match self.ticket {
+            Some(t) => t.encode().to_vec(),
+            None => self.tag.encode().to_vec(),
+        }
     }
     pub fn len(&self) -> usize {
         self.members.len()

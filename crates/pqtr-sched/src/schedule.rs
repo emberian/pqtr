@@ -1,5 +1,6 @@
 use super::Error;
 use crate::tag::Tag;
+use crate::tickets::TicketTable;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{
     Hash, keccak,
@@ -21,13 +22,21 @@ pub struct Commitment {
     pub root: Hash,
 }
 
+/// What one tag's leaf commits: one key, or a ticket space of keys.
+pub(crate) enum Entry {
+    Key {
+        public: Box<PublicKey>,
+        seed_hash: Hash,
+    },
+    Tickets(TicketTable),
+}
+
 /// Public schedule. Holds seed hashes but no unreleased seed.
 pub struct Epoch {
     pub(crate) commitment: Commitment,
     pub(crate) tags: Vec<Tag>,
     pub(crate) tree: Tree,
-    pub(crate) public: Vec<PublicKey>,
-    pub(crate) seed_hashes: Vec<Hash>,
+    pub(crate) entries: Vec<Entry>,
 }
 
 /// Opening of one leaf with the encapsulation key. Senders use it before
@@ -87,20 +96,37 @@ impl Epoch {
             .map(|i| i as u32)
             .map_err(|_| Error::WrongSlot)
     }
-    pub fn publish(&self, tag: Tag) -> Result<PublishedKey, Error> {
+    /// The leaf index, key and seed hash of a tag with one key. A ticketed
+    /// tag has no key of its own.
+    pub(crate) fn key(&self, tag: Tag) -> Result<(u32, &PublicKey, &Hash), Error> {
         let index = self.index(tag)?;
+        match &self.entries[index as usize] {
+            Entry::Key { public, seed_hash } => Ok((index, public, seed_hash)),
+            Entry::Tickets(_) => Err(Error::WrongSlot),
+        }
+    }
+    /// The leaf index and ticket table of a ticketed tag.
+    pub(crate) fn tickets(&self, tag: Tag) -> Result<(u32, &TicketTable), Error> {
+        let index = self.index(tag)?;
+        match &self.entries[index as usize] {
+            Entry::Tickets(table) => Ok((index, table)),
+            Entry::Key { .. } => Err(Error::WrongSlot),
+        }
+    }
+    pub fn publish(&self, tag: Tag) -> Result<PublishedKey, Error> {
+        let (index, key, seed_hash) = self.key(tag)?;
         Ok(PublishedKey {
             member: self.commitment.member,
             tag,
-            key: self.public[index as usize],
-            seed_hash: self.seed_hashes[index as usize],
+            key: *key,
+            seed_hash: *seed_hash,
             path: self.tree.path(index).unwrap(),
         })
     }
 }
 
 impl Commitment {
-    fn check(&self, member: Member, tag: Tag, expected: Tag) -> Result<(), Error> {
+    pub(crate) fn check(&self, member: Member, tag: Tag, expected: Tag) -> Result<(), Error> {
         if member != self.member {
             return Err(Error::WrongMember);
         }
@@ -201,13 +227,13 @@ fn encode_opening(
     Ok(out)
 }
 
-fn read_head(b: &mut &[u8]) -> Option<(Member, Tag)> {
+pub(crate) fn read_head(b: &mut &[u8]) -> Option<(Member, Tag)> {
     let member = u32::from_le_bytes(take(b)?);
     let tag = Tag::read(b)?;
     Some((member, tag))
 }
 
-fn read_path(b: &mut &[u8]) -> Option<Path> {
+pub(crate) fn read_path(b: &mut &[u8]) -> Option<Path> {
     let index = u32::from_le_bytes(take(b)?);
     let [depth] = take(b)?;
     if depth > 32 {
@@ -271,7 +297,7 @@ impl Release {
         )
     }
 
-    fn read(b: &mut &[u8]) -> Option<Self> {
+    pub(crate) fn read(b: &mut &[u8]) -> Option<Self> {
         let (member, tag) = read_head(b)?;
         let seed = take(b)?;
         let key_hash = take(b)?;
