@@ -7,7 +7,8 @@
 //!   verified and their padding slots were unbound. Packing is an open item.
 //! - Every party is a [`protocol::Party`] holding only its own state; the adversary replaces
 //!   corrupt parties' traffic arbitrarily ([`protocol::Adversary`]); blame is computed only from
-//!   signed messages and chain posts ([`protocol::resolve_dispute`]).
+//!   chain posts and from messages that open under a Merkle root their sender signed with ML-DSA-65
+//!   ([`protocol::resolve_dispute`]).
 //! - Every check uses coins drawn by commit-reveal after the checked values are dealt.
 //! - Square shares go only to a rotating basis of `2f + 1` members per collector and are masked by
 //!   pairwise mask streams (an additive sharing of zero over the basis, from seeds exchanged with
@@ -34,7 +35,7 @@ pub use bft::{
     VoteVerifyError,
 };
 pub use pool::{KeyPool, PoolPublicEntry};
-pub use protocol::{AbortReason, Adversary, AdvCtx, FnAdversary, Honest, Outgoing, Pid, Round, Traffic};
+pub use protocol::{AbortReason, Adversary, AdvCtx, FnAdversary, Honest, Outgoing, Pid, RootPost, Round, Traffic};
 pub use release::{ReleaseError, ReleaseReport, Share};
 
 use field::{F, Q};

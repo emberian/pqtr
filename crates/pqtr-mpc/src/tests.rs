@@ -8,7 +8,7 @@ use crate::{
     ext::{EXT_DEG, Ext},
     field::{F, Q},
     pool::KeyPool,
-    protocol::{AdvCtx, FnAdversary, Honest, Outgoing, PostBody, Round},
+    protocol::{AdvCtx, FnAdversary, Honest, Outgoing, PostBody, RootPost, Round},
     release::{derive_z, validate_dk_against_ek},
     sharing::{dot, interpolate},
 };
@@ -769,7 +769,7 @@ fn fuzz_arbitrary_deviations_never_blame_honest() {
             if !arng.chance(aggressiveness, 8) {
                 return out;
             }
-            match arng.below(7) {
+            match arng.below(9) {
                 0 => {
                     let i = arng.below(out.p2p.len().max(1));
                     if let Some((_, body)) = out.p2p.get_mut(i)
@@ -789,9 +789,14 @@ fn fuzz_arbitrary_deviations_never_blame_honest() {
                     if let Some((to, body)) = out.p2p.first().cloned()
                         && !body.is_empty()
                     {
+                        // A second version of a message, delivered as well or only committed to.
                         let mut alt = body;
                         alt[0] = alt[0] + F(1);
-                        out.p2p.push((to, alt));
+                        if arng.chance(1, 2) {
+                            out.p2p.push((to, alt));
+                        } else {
+                            out.withheld.push((to, alt));
+                        }
                     }
                 }
                 3 => out.post = None,
@@ -824,13 +829,8 @@ fn fuzz_arbitrary_deviations_never_blame_honest() {
                             2 => {
                                 if !d.outbox.is_empty() {
                                     let i = arng.below(d.outbox.len());
-                                    let m = d.outbox[i].clone();
-                                    let mut body = m.body.clone();
-                                    if !body.is_empty() {
-                                        body[0] = body[0] + F(1);
-                                    }
-                                    if let Some(fake) = ctx.sign(m.round, party, m.to, body) {
-                                        d.outbox[i] = fake;
+                                    if let Some(x) = d.outbox[i].body.first_mut() {
+                                        *x = *x + F(1);
                                     }
                                 }
                             }
@@ -838,9 +838,35 @@ fn fuzz_arbitrary_deviations_never_blame_honest() {
                         }
                     }
                 }
-                _ => {
+                6 => {
                     out.p2p.clear();
                     out.post = None;
+                }
+                7 => {
+                    out.root = if arng.chance(1, 2) {
+                        RootPost::Omit
+                    } else {
+                        RootPost::Raw(PostBody::Root { root: [7; 32], count: 3, sig: ctx.sign_root(ctx.round, party, 3, &[7; 32]).unwrap() })
+                    }
+                }
+                _ => {
+                    // A message some corrupt party received, re-addressed, in another sender's
+                    // name or with a changed body, put into somebody's inbox.
+                    let seen: Vec<_> = ctx.inboxes.values().flatten().collect();
+                    if !seen.is_empty() {
+                        let mut m = seen[arng.below(seen.len())].clone();
+                        match arng.below(3) {
+                            0 => m.to = arng.below(n),
+                            1 => m.from = arng.below(n),
+                            _ => {
+                                if let Some(x) = m.body.first_mut() {
+                                    *x = *x + F(1);
+                                }
+                            }
+                        }
+                        m.to = if arng.chance(1, 2) { m.to } else { arng.below(n) };
+                        out.inject.push(m);
+                    }
                 }
             }
             out
@@ -954,49 +980,43 @@ fn pairwise_mask_deviations_are_blamed_on_the_deviator() {
 /// `unverified_relay_blames_honest`). Attempt 1 makes the link between corrupt 3 and honest 0 a
 /// disputed pair, so attempt 2 carries it on the chain. There, 3 posts its deal to 0 as a relay
 /// that every reader must ignore, in one of three ways, and forces a dispute:
-/// 0. the signature is invalid;
+/// 0. its Merkle path does not open under the root 3 signed;
 /// 1. the relay is valid but posted one round late, after 0 has processed its deals;
-/// 2. the relay is a validly signed message of the previous session.
+/// 2. the relay is a message of the previous session, valid there.
 /// The recipient and the dispute resolver must read the same inbox. If they do not, the honest
 /// recipient's posts differ from its replay and it is blamed.
 #[test]
 fn regression_unreadable_relay_never_blames_honest_recipient() {
-    use crate::protocol::Msg;
+    use crate::protocol::{Msg, commit_round};
     let p = Params::new(7).unwrap();
     let corrupt = BTreeSet::from([3usize]);
     for variant in 0..3 {
-        let mut withheld: Option<Msg> = None;
-        let mut late: Option<Msg> = None;
+        let mut previous: Option<Msg> = None;
         let mut adv = adversary(&[3], |ctx, me, mut out| {
             let relayed = ctx.plan.relayed(0, me);
+            let my_deal_to_0 = || ctx.sent[&me].iter().find(|m| m.round == Round::Deal && m.to == 0).cloned().unwrap();
             match ctx.round {
                 Round::Deal => {
+                    // Commit to the deal for 0, but do not deliver it (or relay it).
                     let i = out.p2p.iter().position(|(to, _)| *to == 0).unwrap();
-                    let (_, body) = out.p2p.remove(i);
-                    let signed = ctx.sign(Round::Deal, me, 0, body).unwrap();
-                    if !relayed {
-                        withheld = Some(signed);
-                    } else {
-                        match variant {
-                            0 => out.post = Some(PostBody::Relay(Msg { sig: [0u8; 32], ..signed })),
-                            1 => late = Some(signed),
-                            _ => out.post = Some(PostBody::Relay(withheld.clone().unwrap())),
-                        }
-                    }
-                }
-                Round::Square if relayed => {
-                    if let Some(m) = late.take() {
+                    let entry = out.p2p.remove(i);
+                    out.withheld.push(entry);
+                    if relayed && variant == 0 {
+                        let entries: Vec<_> = out.p2p.iter().chain(&out.withheld).cloned().collect();
+                        let (_, _, msgs) = commit_round(&ctx.plan.session, Round::Deal, me, &entries).unwrap();
+                        let mut m = msgs.into_iter().find(|m| m.to == 0).unwrap();
+                        m.path.siblings[0][0] ^= 1;
                         out.post = Some(PostBody::Relay(m));
                     }
+                    if relayed && variant == 2 {
+                        out.post = Some(PostBody::Relay(previous.clone().unwrap()));
+                    }
                 }
+                Round::Square if !relayed => previous = Some(my_deal_to_0()),
+                Round::Square if variant == 1 => out.post = Some(PostBody::Relay(my_deal_to_0())),
                 Round::Check if relayed => {
                     if let Some(PostBody::Check { complaint, .. }) = out.post.as_mut() {
                         *complaint = true;
-                    }
-                }
-                Round::Dispute if !relayed => {
-                    if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
-                        d.outbox.push(withheld.clone().unwrap());
                     }
                 }
                 _ => {}
@@ -1102,15 +1122,17 @@ fn forged_votes_are_rejected_in_certificates_as_evidence_and_as_shares() {
 /// Messages a party could not have acted on are ignored in a dispute. Corrupt 3 forces a first
 /// dispute and is excluded; corrupt 4 forces a second one and presents, ahead of the real deal it
 /// got from honest 0, either
-/// 0. a copy with a changed body under the old signature, or
-/// 1. the validly signed deal 0 sent it in the previous session.
+/// 0. a copy with a changed body and the old Merkle path,
+/// 1. the deal 0 sent it in the previous session, valid there,
+/// 2. a message in 0's name with a correct path in a tree of the forger's own making, or
+/// 3. the deal 0 sent to corrupt 3 in this session, re-addressed to 4.
 /// If the resolver took either as what 0 sent, 0's replay would contradict it and 0 would be blamed.
 #[test]
 fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
-    use crate::protocol::Msg;
+    use crate::protocol::{Msg, commit_round};
     let p = Params::new(7).unwrap();
     let corrupt = BTreeSet::from([3usize, 4]);
-    for variant in 0..2 {
+    for variant in 0..4 {
         let mut previous: Option<Msg> = None;
         let mut adv = adversary(&[3, 4], |ctx, me, mut out| {
             let first_session = ctx.plan.committees[0].members.contains(&3);
@@ -1124,14 +1146,20 @@ fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
                         previous = Some(deal_from_0());
                     }
                 }
-                Round::Dispute if me == 4 && !first_session => {
+                // Variant 3 needs 3's inbox, so it is planted in the first dispute; the others in the second.
+                Round::Dispute if me == 4 && first_session == (variant == 3) => {
                     let Some(PostBody::Dispute(d)) = out.post.as_mut() else { panic!() };
-                    let planted = if variant == 0 {
-                        let mut forged = deal_from_0();
-                        forged.body[0] = forged.body[0] + F(1);
-                        forged
-                    } else {
-                        previous.clone().unwrap()
+                    let mut changed = deal_from_0();
+                    changed.body[0] = changed.body[0] + F(1);
+                    let planted = match variant {
+                        0 => changed,
+                        1 => previous.clone().unwrap(),
+                        2 => commit_round(&ctx.plan.session, Round::Deal, 0, &[(4, changed.body)]).unwrap().2.remove(0),
+                        _ => {
+                            let to_3 = ctx.inboxes[&3].iter().find(|m| m.from == 0 && m.round == Round::Deal).unwrap();
+                            assert_ne!(to_3.body, deal_from_0().body);
+                            Msg { to: 4, ..to_3.clone() }
+                        }
                     };
                     d.inbox.insert(0, planted);
                 }
@@ -1148,6 +1176,78 @@ fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
         assert_eq!(report.attempts.len(), 3, "variant {variant}");
         assert_eq!(report.attempts[0].dispute.blamed, BTreeSet::from([3]), "variant {variant}");
         assert_eq!(report.attempts[1].dispute.blamed, BTreeSet::from([4]), "variant {variant}");
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    }
+}
+
+/// A forger does everything the scheme lets it do with its own key, in the name of an honest party.
+/// During the deal round, corrupt 3 builds a Merkle tree over a square message "from 0 to 5" for the
+/// next round, signs that tree's root itself, posts it, and puts the message with its correct path
+/// into honest 5's inbox, where it arrives before 0's real square message. 5 must not read it:
+/// the run completes in one attempt and nobody is blamed, slashed or paired.
+#[test]
+fn forged_message_is_unreadable_and_blames_nobody() {
+    use crate::protocol::{BLIND, commit_round};
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    let mut forged = 0;
+    let mut adv = adversary(&[3], |ctx, me, mut out| {
+        if ctx.round == Round::Deal {
+            let main = ctx.plan.types[0].rows - BLIND;
+            let body = vec![F(1); (5..main).step_by(7).count()];
+            let (root, count, msgs) = commit_round(&ctx.plan.session, Round::Square, 0, &[(5, body)]).unwrap();
+            assert!(ctx.sign_root(Round::Square, 0, count, &root).is_none(), "nobody signs for an honest party");
+            let sig = ctx.sign_root(Round::Square, me, count, &root).unwrap();
+            out.post = Some(PostBody::Root { root, count, sig });
+            out.inject.extend(msgs);
+            forged += 1;
+        }
+        if ctx.round == Round::Announce {
+            assert!(ctx.inboxes[&5].iter().any(|m| m.round == Round::Square && m.from == 0 && m.body[0] == F(1)), "the forgery was delivered");
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_eq!(forged, 1);
+    assert_eq!(out.report.attempts.len(), 1, "{:?}", out.report.attempts[0].reason);
+    assert!(out.report.slashed.is_empty() && out.report.excluded.is_empty() && out.report.pairs.is_empty());
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
+/// A sender whose round root is not validly signed has sent nothing. Corrupt 3 delivers honest
+/// messages with correct paths, but posts its deal root
+/// 0. with a damaged signature,
+/// 1. with its own signature for another round, or
+/// 2. not at all.
+/// Every recipient treats 3 as silent, the session aborts, and exactly 3 is blamed.
+#[test]
+fn round_root_without_a_valid_signature_silences_its_sender() {
+    use crate::protocol::commit_round;
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    for variant in 0..3 {
+        let mut done = false;
+        let mut adv = adversary(&[3], |ctx, me, mut out| {
+            if ctx.round == Round::Deal && !done {
+                done = true;
+                let (root, count, _) = commit_round(&ctx.plan.session, Round::Deal, me, &out.p2p).unwrap();
+                out.root = match variant {
+                    0 => {
+                        let mut sig = ctx.sign_root(Round::Deal, me, count, &root).unwrap();
+                        sig[100] ^= 1;
+                        RootPost::Raw(PostBody::Root { root, count, sig })
+                    }
+                    1 => RootPost::Raw(PostBody::Root { root, count, sig: ctx.sign_root(Round::Square, me, count, &root).unwrap() }),
+                    _ => RootPost::Omit,
+                };
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+        assert_blame_sound(&out.report, &corrupt);
+        assert_eq!(out.report.attempts.len(), 2, "variant {variant}");
+        assert!(matches!(out.report.attempts[0].reason, Some(AbortReason::Check(_))), "variant {variant}");
+        assert_eq!(out.report.attempts[0].dispute.blamed, corrupt, "variant {variant}");
         assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
     }
 }
@@ -1241,26 +1341,29 @@ fn hidden_message_creates_disputed_pair_not_blame() {
     assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
 }
 
-/// A corrupt sender presents, in the dispute, a different signed version of a message it sent.
+/// A corrupt sender commits to two versions of a message under one signed root, delivers one, and
+/// presents the other in the dispute.
 #[test]
 fn equivocation_in_dispute_is_blamed() {
     let p = Params::new(7).unwrap();
     let corrupt = BTreeSet::from([4usize, 5]);
     let mut adv = adversary(&[4, 5], |ctx, party, mut out| {
         match ctx.round {
+            Round::Deal if party == 4 => {
+                let mut alt = out.p2p.iter().find(|(to, _)| *to == 1).unwrap().1.clone();
+                alt[0] = alt[0] + F(1);
+                out.withheld.push((1, alt));
+            }
             Round::Check if party == 5 => {
                 if let Some(PostBody::Check { complaint, .. }) = out.post.as_mut() {
                     *complaint = true;
                 }
             }
             Round::Dispute if party == 4 => {
-                if let Some(PostBody::Dispute(d)) = out.post.as_mut()
-                    && let Some(m) = d.outbox.iter_mut().find(|m| m.to == 1)
-                {
-                    let mut body = m.body.clone();
-                    body[0] = body[0] + F(1);
-                    *m = ctx.sign(m.round, 4, m.to, body).unwrap();
-                }
+                let Some(PostBody::Dispute(d)) = out.post.as_mut() else { panic!() };
+                let versions: Vec<usize> = (0..d.outbox.len()).filter(|&i| d.outbox[i].round == Round::Deal && d.outbox[i].to == 1).collect();
+                assert_eq!(versions.len(), 2);
+                d.outbox.remove(versions[0]);
             }
             _ => {}
         }

@@ -2,7 +2,7 @@
 //!
 //! Usage: `cargo run --release -p pqtr-mpc --example mpc_bench [-- --n N --keys K --trials T]`.
 //! Without arguments it runs a small grid. Bytes count 12-bit field elements, 17-byte extension
-//! elements and 32-byte hashes; signatures are reported as a count of signed messages.
+//! elements, 32-byte hashes, the Merkle path of every message and the signed round roots.
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_mpc::{FnAdversary, Honest, Params, Round};
 use std::time::Instant;
@@ -38,7 +38,7 @@ fn run(n: usize, keys: usize, trials: usize) {
             .unwrap() as f64
             / keys as f64;
         max_party.push(worst);
-        signed = tr.signed_messages;
+        signed = tr.signatures;
         rounds = tr.rounds;
         let k0 = &out.keys[0];
         let t1 = Instant::now();
@@ -66,7 +66,7 @@ fn run(n: usize, keys: usize, trials: usize) {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let get = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<usize>().ok());
-    println!("| n | f | keys | trials | B/party/key total | p2p | chain | max party B/key | signed msgs (batch) | rounds | gen ms/key | release ms |");
+    println!("| n | f | keys | trials | B/party/key total | p2p | chain | max party B/key | signatures (batch) | rounds | gen ms/key | release ms |");
     println!("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
     if args.iter().any(|a| a == "--cheat") {
         // One corrupt dealer sends one bad share: one dispute, then a clean re-run.

@@ -9,14 +9,17 @@
 2. D1: square shares are masked by pairwise mask streams, and only a basis of 2f + 1 members sends them. Generation costs **21.5 kB per validator per key** in a batch of 8 (23.3 kB for a single key at n = 100), down from 38.1–38.6 kB. No new assumption, no packing (§3). [RAN]
 3. A defect in how relayed messages were read, found by the Isabelle model of `resolve_dispute`, is fixed, with two more of the same kind found while fixing it (§7). [RAN]
 4. Validator vote signatures are ML-DSA-65 through `pqtr-core::sig`. The hash-based one-time signer, whose leaf counter lived in memory, is deleted (§8). [RAN]
-5. `cargo test --release -p pqtr-mpc --lib`: 30 passed, 0 failed. [RAN]
+5. The keyed-hash stand-in for message signatures is gone. Each party signs one Merkle root per round with ML-DSA-65 and each message carries its path (§9). This costs 10.3 kB per validator per session at n = 16 and 44.8 kB at n = 100, whatever the number of keys in the session. [RAN]
+6. `cargo test --release -p pqtr-mpc --lib`: 32 passed, 0 failed. [RAN]
+
+Current cost of generation, with everything counted: **22.8 kB per validator per key at n = 16 and 27.1 kB at n = 100 in a batch of 8; 32.3 kB and 68.1 kB for a session with a single key.** [RAN]
 
 **Not built: packing.** The architecture is ember's choice. §5 compares the two candidates, P1 (pack inside one key) and P2 (pack across keys, then transpose). Its main finding is that three mechanisms are needed by *both* and are larger than the difference between them:
 - a square check that opens nothing above degree 2f (the present check is forgeable for any packing width ≥ 2, [RAN] §5.1);
 - a masked, committed opening of the public key;
 - per-share anchors for release (Reed–Solomon decoding no longer covers f wrong votes).
 
-**Not started:** dispute payload by Merkle roots, real signatures on protocol messages, the parallel runner and the n = 2000 run, a privacy threshold above f, fewer worst-case re-runs (§4).
+**Not started:** opening only disputed slots in a dispute, the parallel runner and the n = 2000 run, a privacy threshold above f, fewer worst-case re-runs (§4).
 
 **The question in the brief** ("with packing back, can f adversaries get an honest validator blamed, bind a padding slot to a non-zero value, or make ek and the stored dk shares diverge?") has no test to show yet, because packing is not back. §6 says what each architecture must do for each part.
 
@@ -88,7 +91,7 @@ A note on method: restoring a file with its old modification time makes cargo re
 
 **Why soundness is unchanged** [INFERRED]. A wrong mask is a wrong square message. The square check (blinded, degree 2f, coin after the announcement) fails unless every announced y equals x(0)², and the replay recomputes each member's masks from its own tape and the seeds in its presented deals. An honest member that used the seed it received is never blamed; the sender whose deal differs from its program is.
 
-**Measured** [RAN `cargo run --release -p pqtr-mpc --example mpc_bench`; raw output in `docs/MPC_BENCH.txt`]. Bytes are payload (12-bit field elements, 17-byte extension elements, 32-byte hashes), counted per message actually sent.
+**Measured** [RAN `cargo run --release -p pqtr-mpc --example mpc_bench`, at commit `5e6e557`; the current figures, with real signatures, are in §9]. Bytes are payload (12-bit field elements, 17-byte extension elements, 32-byte hashes), counted per message actually sent.
 
 | n | f | keys | B per validator per key, before | after | of which p2p | chain | gen ms/key (all n simulated) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
@@ -113,8 +116,8 @@ A note on method: restoring a file with its old modification time makes cargo re
 
 | Brief item | State |
 |---|---|
-| Dispute payload: Merkle root per party per round, open only disputed slots | Not started. The dispute still posts every inbox and outbox. |
-| Real signatures | Vote signatures in `bft.rs` are ML-DSA-65 (§8). Protocol messages still use the keyed-hash `Pki`: signing each point-to-point message with ML-DSA would add 3,309 B to messages of a few hundred bytes. One observation for whoever does it [INFERRED]: if each party posts a Merkle root of its round's outgoing messages on the chain, point-to-point messages need no signature at all. A recipient's unprovable claim then becomes a disputed pair, which the protocol already has, and the O(f²) bound on re-runs is the same as today. Only chain posts need signatures: n per round, not n². |
+| Dispute payload: Merkle root per party per round, open only disputed slots | The roots exist (§9). The dispute still posts every inbox and outbox, now with a path per message, so it got larger, not smaller. |
+| Real signatures | Done: votes (§8) and protocol messages (§9). Chain posts other than round roots are authenticated by the chain itself, as before. |
 | Parallel runner, n = 2000 | Not started. Not run. |
 | Privacy threshold above f | Not started. |
 | Fewer worst-case re-runs | Not started. |
@@ -268,10 +271,65 @@ The last mutation first failed only the new signer test: no test of the certific
 
 **What a restart can still do, and is not handled here.** A validator that forgets which vote it signed at a height and round can sign a different one and be slashed for equivocation, correctly. That record belongs to the consensus engine (a write-ahead log of the last signed height, round and step, written before the signature leaves the process). The harness in this crate has no consensus engine and no such record. The fix report's open item "no per-height release guard" is the same gap.
 
-## 9. Files
+## 9. Real signatures on protocol messages
+
+**What was there.** `Pki` held one 32-byte key per party and "signed" a message as a hash of key and message. Verification needed the key, so it was a keyed hash that only the registry could check, not a signature. It is deleted; there is no second path.
+
+**Why not one ML-DSA signature per message.** At n = 100 a party sends 167 messages per session (100 deals, 67 square messages), most of them a few hundred bytes. A 3,309 B signature on each is 553 kB per validator per session [INFERRED from the message count].
+
+**What is built** (`protocol.rs`).
+- In each round with point-to-point messages, a party builds a Merkle tree over its messages of that round (leaf: session, round, sender, recipient, body), signs (session, round, sender, leaf count, root) once with ML-DSA-65 through `pqtr_core::sig`, and posts root and signature on the chain (`PostBody::Root`).
+- Each message carries its Merkle path in place of a signature.
+- `readable` is now: canonical body, and the path opens under the root that the sender signed and posted *in the message's round* (`Chain::signed_root`). Parties and the dispute resolver use this one predicate, as in §7. A sender with no validly signed root has sent nothing.
+- The dispute rules are unchanged; "validly signed" became "readable". I tried one more rule (a party's root must equal the root of its replayed messages) and removed it: it only ever blamed a sender in cases the existing rules already cover or where nothing was delivered, and it was one more way to blame on a mismatch.
+- The explicit session check in `readable` is gone. The leaf and the signed digest both contain the session; removing the check failed no test, and it could not have.
+- `Pki` now holds ML-DSA-65 key pairs. The engine signs for honest parties; an adversary signs only as corrupt ones (`AdvCtx::sign_root`). The registry remembers signatures it has verified, which only spares the single-process simulation from verifying each root once per reader.
+
+**The adversary got stronger in the tests.** It can now commit to messages without delivering them (`Outgoing::withheld`: a withheld message, or a second version under the same root), post anything as its root or nothing (`Outgoing::root`), and put arbitrary messages into anybody's inbox, in anybody's name (`Outgoing::inject`). The fuzz test uses all three.
+
+**Tests.**
+
+| Test | What it shows |
+|---|---|
+| `forged_message_is_unreadable_and_blames_nobody` | A forger builds its own tree over a square message "from 0 to 5", signs the root with its own key, posts it, and delivers the message with a correct path before 0's real one. 5 ignores it. One attempt, nobody blamed, slashed or paired. |
+| `round_root_without_a_valid_signature_silences_its_sender` | Correct messages and paths, but the root's signature is damaged, or is the sender's signature for another round, or there is no root. The sender counts as silent and exactly it is blamed. |
+| `regression_forged_or_foreign_messages_in_a_dispute_are_ignored` (4 variants now) | Planted in a dispute reveal: a changed body with the old path; the previous session's message; a message with a correct path in the forger's own tree; a real message of honest 0 re-addressed to another recipient. None is read. |
+| `regression_unreadable_relay_never_blames_honest_recipient` | As in §7; variant 0 is now a path that does not open. |
+| `equivocation_in_dispute_is_blamed` | Two versions of one message under one signed root, one delivered and the other presented. The sender is blamed. |
+| `fuzz_arbitrary_deviations_never_blame_honest` | Now also: second versions that are only committed to, missing or garbage roots, injected re-addressed, re-attributed or altered messages. |
+
+| Mutation (applied alone, whole lib suite) | Failing tests |
+|---|---|
+| `readable` without the path check | `forged_message…`, `regression_forged_or_foreign…`, `fuzz…` |
+| a root is accepted without checking its signature | `round_root_without_a_valid_signature…` |
+| the root signature does not bind the round | `round_root_without_a_valid_signature…` |
+| the leaf does not bind the recipient | `regression_forged_or_foreign…`, `fuzz…` |
+| a party reads relays without checking them | `regression_unreadable_relay…` |
+| `readable` without the canonical check | `regression_non_canonical…` |
+| `readable` without the session check | none; the check was redundant and is removed |
+
+**Measured** [RAN `cargo run --release -p pqtr-mpc --example mpc_bench`; raw output in `docs/MPC_BENCH.txt`]. Bytes now include every Merkle path (4 B + 32 B per level), every root post (36 B) and its signature (3,309 B).
+
+| n | keys | B per validator per key, keyed hash (signatures not counted) | ML-DSA roots and paths | of which p2p | chain | signatures per session |
+|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 1 | 22,072 | 32,326 | 23,786 | 8,539 | 32 |
+| 16 | 8 | 21,562 | 22,844 | 20,264 | 2,580 | 32 |
+| 100 | 1 | 23,320 | 68,086 | 60,035 | 8,051 | 200 |
+| 100 | 8 | 21,475 | 27,071 | 24,976 | 2,095 | 200 |
+
+- The added cost is per session, not per key: 10.3 kB per validator at n = 16 and 44.8 kB at n = 100. Of the 44.8 kB, 6.7 kB is the two signed roots and 38.1 kB is 167 paths of 228 B.
+- It grows as n·log n per validator per session, so a session should generate many keys. At n = 100 the overhead per key is 5.6 kB in a batch of 8 and would be 0.7 kB in a batch of 64 [INFERRED for 64].
+- The earlier column was not a fair baseline: it counted no bytes at all for authentication.
+- A dispute with one bad share now costs 131 kB per validator at n = 31 and 257 kB at n = 100 (88 and 102 kB before), because every revealed message carries its path [RAN `--cheat`].
+- Signing and verifying are not visible in the run time: 2 signatures per party per session.
+
+**What is still modelled.** Chain posts other than roots (announcements, coins, check openings, output shares, dispute reveals) are attributed to their author by the chain. In a deployment that is the chain's own transaction or vote signature. The network is still a function call.
+
+## 10. Files
 
 - `crates/pqtr-mpc/src/protocol.rs` (§7): `readable`, `Chain::relay`, `Chain::get`, `inbox_map`, `AdvCtx::inbox`.
 - `crates/pqtr-mpc/src/bft.rs` (§8): `ValidatorSigner`, `ValidatorPubKey`, `VoteSignature`.
+- `crates/pqtr-mpc/src/protocol.rs` (§9): `commit_round`, `PostBody::Root`, `Chain::signed_root`, `Pki`, `Outgoing::{withheld, root, inject}`, `AdvCtx::sign_root`.
 
 - `crates/pqtr-mpc/src/protocol.rs`: pairwise seeds and mask streams, basis-only square messages, buffered tape.
 - `crates/pqtr-mpc/src/lib.rs`: `Params::keygen_plan`; the degree-2f family now has 22 rows.
