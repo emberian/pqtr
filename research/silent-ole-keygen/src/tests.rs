@@ -709,3 +709,31 @@ fn zero_slots_require_bound_mask_openings() {
         assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)));
     }
 }
+
+#[test]
+fn toy_slot_selection_preserves_the_enumeration() {
+    let mut rng = Rng::new(&[b"toy slot selection"]);
+    let mut counts = [0usize; 2];
+    for _ in 0..32 {
+        let corr = IdealCorr::<T5, T5>::sample(3, 3, 1, 2, &mut rng);
+        let st = Setup {
+            n: 4,
+            committee: vec![0, 1, 2],
+            keys: 1,
+            shape: &Toy(1),
+            corr: &corr,
+            session: h256(&[b"toy"]),
+            commitments: Commitments::Ideal,
+        };
+        let (x, m) = corr.corr.iter().fold((Fp(0), Fp(0)), |(x, m), row| (x + row.x[0], m + row.m[0][0]));
+        let usable = x != Fp(0) && m != Fp(0);
+        let out = run(&st, &mut PrfCoins(h256(&[b"toy coins"])), &mut Honest::new()).outcome;
+        if usable {
+            assert!(matches!(out, Outcome::Keys(_)));
+        } else {
+            assert_eq!(out, Outcome::TooFewSlots);
+        }
+        counts[usable as usize] += 1;
+    }
+    assert!(counts.iter().all(|&n| n > 0));
+}

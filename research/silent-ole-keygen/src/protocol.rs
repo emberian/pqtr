@@ -622,6 +622,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         let out = audit(Stage::Products, &dev, adv, &public);
         return session(out, traffic, public, Vec::new());
     }
+    // Preserve the original nonzero-mask rule, including the toy tape's early exit.
+    // These slots still contribute to the aggregate above. For y != 0, c = 0 iff m = 0.
+    usable.retain(|&k| (0..d).any(|l| opened.iter().fold(F::ZERO, |v, m| v + m.c[l][k]) != F::ZERO));
     if usable.len() < keys * bits {
         return session(Outcome::TooFewSlots, traffic, public, Vec::new());
     }
