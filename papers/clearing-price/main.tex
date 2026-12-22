@@ -15,6 +15,7 @@
 \usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
   pdftitle={A Clearing Price Without a Book},
   pdfauthor={Ember Arlynx}]{hyperref}
+\input{figures/preamble}
 
 \titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
 \titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
@@ -140,6 +141,17 @@ For a book write
 It is the least price at which the units demanded at or above it can absorb the supply exactly
 (Theorem~\ref{thm:price}).
 
+Figure~\ref{fig:books} draws the two batches of the introduction.
+
+\begin{figure}[t]
+\centering
+\input{figures/two-books}
+\caption{The two batches of the introduction. $\Dg(p)$ (heavy) counts the units bid above $p$, a seller's buy-back
+included, and $S$ (dashed) is the supply. A filled dot is the value at a step. The price is the first level at which $\Dg$ is no longer above
+$S$. The books differ, and so does what happens, but the public sees only the line at the
+bottom.}\label{fig:books}
+\end{figure}
+
 \para{Fills.} Orders above $\ps$ are filled and orders below it are not. Let $\lft = S - \Dg(\ps)$. Each order has a
 ticket, and tickets have a public order fixed before any order is sealed. An order at the price has
 \[
@@ -161,6 +173,17 @@ opening. The companion preprint~\cite{arlynx2026release} studies when a validato
 Write $\sh{x}$ for a Shamir sharing~\cite{shamir1979share} of $x$ by a polynomial of degree at most $f$ over a prime
 field $\F$ of size $P$. Sums and public multiples of shared values are computed locally. Products use Beaver
 triples~\cite{beaver1991efficient}.
+
+Figure~\ref{fig:flow} shows one batch from the preprocessing to the fills.
+
+\begin{figure}[t]
+\centering
+\input{figures/flow}
+\caption{One batch of unit orders at 256 levels, with owner clamps. Solid arrows are public and dashed ones are private. After the
+batch is fixed the owner sends nothing, and each arrow from the validators is one round of openings. They are masked, except the signs, which follow from the price. Every
+search step needs the three posts in the brace. A digit after the first needs one more round before its first
+step.}\label{fig:flow}
+\end{figure}
 
 \subsection{Openings}
 
@@ -231,6 +254,16 @@ answer to ``is $m$ below the price?''. The midpoints follow from earlier bits. S
 written down from $\ps$. It is a transcript that contains no news. A search can also split
 the remaining levels into $2^s$ parts and open $2^s-1$ signs at once. They are ones up to the part that holds the price and zeros after it, so the same argument applies. At 256 levels a 4-way search
 takes 12 rounds of comparisons in place of 24, and a 16-way search takes 6, each with more preprocessing.
+
+Figure~\ref{fig:search} follows a 4-way search.
+
+\begin{figure}[t]
+\centering
+\input{figures/search}
+\caption{A 4-way search over 256 levels with 2-bit digits, for the price 156. A circle at a boundary is an opened sign: 1 if the price lies
+to its right, and 0 if not. Each step opens three and goes on in the grey part. The twelve signs are the only values about
+the book that the search opens unmasked, and the price determines all of them.}\label{fig:search}
+\end{figure}
 
 \subsection{Delivering fills}\label{sec:fills}
 
