@@ -275,8 +275,12 @@ pub fn interpolate(
 }
 
 /// A public random value from a released key. Nobody with fewer than 2f+1
-/// shares can predict it, and the dealers fixed their contributions before
-/// any of them saw another's.
+/// shares can predict it. Every contribution is fixed in phase 1, but whether
+/// a corrupt dealer's stays in is its own choice after phase 2 has shown it
+/// the honest ones: it can post nothing, or leave a complaint unanswered. So
+/// the corrupt dealers pick one of up to 2^(their number) keys for the pool.
+/// They cannot compute the beacon of any of them, since each also holds the
+/// honest dealers' secrets.
 pub fn beacon(pp: &PoolPublic, slot: usize, s: &PolyVec) -> Hash {
     let mut packed = vec![];
     pack_fq(&flat(s).collect::<Vec<_>>(), &mut packed);

@@ -2,6 +2,9 @@
 """Remove one security mechanism at a time and run the tests meant to notice.
 
 Run from the workspace root: python3 -I crates/pqtr-tske/research/mutations.py
+Arguments that do not start with "--" select entries whose name contains one
+of them. --shard=I/N runs every Nth entry starting at the Ith, so that N
+copies of the tree, each with its own target directory, share the list.
 Each entry is (name, file, text to replace, replacement, test filters). The
 source file is restored after every run, also on error. A mutation is
 "killed" when at least one of its tests fails. A run in which no test ran
@@ -153,6 +156,94 @@ MUTATIONS = [
     ("DoubleVote accepts votes of different rounds", "bft.rs",
      "                && a.round == b.round\n", "",
      ["six_rounds_of_relocking"]),
+    # The first cold audit's mutations (its M1, M2, M5, M6, M11-M14, M18).
+    ("release signature does not cover the block", "release.rs",
+     "        enc.extend(self.block);\n", "",
+     ["relabelled_honest_release"]),
+    ("release signature does not cover the slot", "release.rs",
+     "        enc.extend(self.slot.to_le_bytes());\n", "",
+     ["relabelled_honest_release"]),
+    ("a certificate counts one seat's vote repeated", "bft.rs",
+     "                && seats.insert(v.seat)\n        }) && seats.len() >= chain.quorum()",
+     "                && { seats.insert(v.seat); true }\n        }) && self.votes.len() >= chain.quorum()",
+     ["certificate_of_one_seats_vote"]),
+    ("vote signature does not cover the round", "bft.rs",
+     "            &height.to_le_bytes(),\n            &round.to_le_bytes(),\n            &block.unwrap_or_default(),",
+     "            &height.to_le_bytes(),\n            &block.unwrap_or_default(),",
+     ["votes_bind_the_round"]),
+    ("LosingRelease accepts a block without a certificate", "bft.rs",
+     "                    && cert.decides(chain, block)\n                    && block.height == slot.round",
+     "                    && block.height == slot.round",
+     ["relabelled_honest_release"]),
+    ("EarlyRelease accepts a block without a certificate", "bft.rs",
+     "                    && cert.decides(chain, block)\n                    && block.height <= slot.round",
+     "                    && block.height <= slot.round",
+     ["votes_bind_the_round"]),
+    ("interpolation skips the key check", "release.rs",
+     "if key_valid(&pp.public_key(slot), &s) {", "if true {",
+     ["interpolation_refuses"]),
+    ("Setup skips the inflation check", "params.rs",
+     "if inflation_bound(dealers.len(), f) > NOISE_CAP {", "if false {",
+     ["setup_admits_every_validator"]),
+    ("rebuild interpolates openings without the degree test", "dkg.rs",
+     "                        && dp.degree_ok(setup, o)\n                    {\n                        found.entry(from).or_insert(o);",
+     "                    {\n                        found.entry(from).or_insert(o);",
+     ["wrong_or_missing"]),
+    # The fixes made after that audit.
+    ("Setup admits f or fewer dealers", "params.rs",
+     "        if dealers.len() <= f {\n            return Err(SetupError::NoHonestDealer);\n        }\n", "",
+     ["setup_refuses_dealer_sets", "setup_admits_every_validator"]),
+    ("Setup ignores the threshold asked for", "params.rs",
+     "        if have < privacy {", "        if false {",
+     ["setup_refuses_dealer_sets", "setup_admits_every_validator"]),
+    ("the inflation bound assumes an honest dealer", "params.rs",
+     "    let bad = f.min(dealers);", "    let bad = f.min(dealers.saturating_sub(1));",
+     ["inflation_bound_assumes"]),
+    ("an opening is taken from any channel", "validator.rs",
+     "        if o.dealer != from || o.to != self.seat || !self.setup.is_dealer(from) {",
+     "        let from = o.dealer;\n        if o.to != self.seat || !self.setup.is_dealer(from) {",
+     ["another_seats_channel", "forged_openings_ahead"]),
+    ("the first opening counts, committed or not", "validator.rs",
+     "                held.iter().position(|o| {\n                    opening_shape_ok(&self.setup, o) && opening_committed(&self.setup, &dp.deal, o)\n                })",
+     "                (!held.is_empty()).then_some(0)",
+     ["uncommitted_opening_does_not", "false_complaints", "honest_validators_are_never"]),
+    ("no allowance on a dealer's channel", "validator.rs",
+     "        if held.len() < INBOX_PER_DEALER && !held.contains(&o) {", "        if !held.contains(&o) {",
+     ["uncommitted_opening_does_not"]),
+    ("the board admits posts of any length", "dkg.rs",
+     "            || !post.body.bounded(setup)\n", "",
+     ["board_refuses_posts"]),
+    ("a decision settles the books of other chains", "bft.rs",
+     "            if book.setup.chain_id != self.chain.chain_id {\n                continue;\n            }\n", "",
+     ["takes_only_its_chains_pools"]),
+    ("add_pool ignores the pool's chain", "bft.rs",
+     "        let why = if setup.chain_id != self.chain.chain_id || !same_roster {", "        let why = if !same_roster {",
+     ["takes_only_its_chains_pools"]),
+    ("add_pool ignores the pool's roster", "bft.rs",
+     "        let why = if setup.chain_id != self.chain.chain_id || !same_roster {",
+     "        let why = if setup.chain_id != self.chain.chain_id {",
+     ["takes_only_its_chains_pools"]),
+    ("add_pool takes another seat's book", "bft.rs",
+     "        } else if book.setup.id != setup.id || book.seat != self.seat {", "        } else if false {",
+     ["takes_only_its_chains_pools"]),
+    ("add_pool takes a pool of another epoch at a held height", "bft.rs",
+     "        } else if self.pools.iter().any(other_epoch) {", "        } else if false {",
+     ["takes_only_its_chains_pools"]),
+    ("add_pool keeps the shares of decided heights", "bft.rs",
+     "                _ => book.erase(i),\n            }\n        }\n        self.pools.push(pool);",
+     "                _ => {}\n            }\n        }\n        self.pools.push(pool);",
+     ["takes_only_its_chains_pools"]),
+    ("add_pool does not release the realised slot of a decided height", "bft.rs",
+     "                Some((block, cert)) if realises(block, &slot) => {\n                    if let Some(r) = book.release(&self.key, i, cert.block, cert.digest()) {",
+     "                Some((block, cert)) if false && realises(block, &slot) => {\n                    if let Some(r) = book.release(&self.key, i, cert.block, cert.digest()) {",
+     ["takes_only_its_chains_pools"]),
+    ("a proposer carries releases whose share does not verify", "bft.rs",
+     "                        pool_of(&self.pools, r).is_some_and(|p| verify_release(p, r).is_ok())\n                            && first.insert((r.rel.pool, r.rel.slot, r.rel.seat))", "                        first.insert((r.rel.pool, r.rel.slot, r.rel.seat))",
+     ["proposer_carries_one"]),
+    ("a proposer carries every release of a seat for a slot", "bft.rs",
+     "                            && first.insert((r.rel.pool, r.rel.slot, r.rel.seat))",
+     "                            && (first.insert((r.rel.pool, r.rel.slot, r.rel.seat)) || true)",
+     ["proposer_carries_one"]),
 ]
 
 def run(filters):
@@ -168,11 +259,14 @@ def run(filters):
     return (failed, ran), out
 
 def main():
-    only = sys.argv[1:]
+    only = [a for a in sys.argv[1:] if not a.startswith("--")]
+    shard = next((a[8:].split("/") for a in sys.argv[1:] if a.startswith("--shard=")), None)
     killed = 0
     total = 0
-    for name, file, old, new, filters in MUTATIONS:
+    for index, (name, file, old, new, filters) in enumerate(MUTATIONS):
         if only and not any(o in name for o in only):
+            continue
+        if shard and index % int(shard[1]) != int(shard[0]):
             continue
         total += 1
         path = SRC + file

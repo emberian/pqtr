@@ -165,11 +165,18 @@ pub(crate) fn slots(rounds: std::ops::Range<u64>, outcomes: &[u32]) -> Vec<Slot>
 }
 
 impl World {
+    /// Every seat deals, for the full collusion threshold of 2f. With a
+    /// committee the pool asks for the lowest threshold the crate admits, f.
     pub fn new(tag: &str, n: usize, dealers: Option<Vec<Seat>>, slots: Vec<Slot>) -> Self {
         let (vks, keys) = roster(tag.as_bytes(), n);
-        let dealers = dealers.unwrap_or_else(|| (0..n as Seat).collect());
-        let setup = Arc::new(Setup::new(9, 1, 0, vks, dealers, slots).unwrap());
-        Self { setup, keys }
+        let setup = match dealers {
+            None => Setup::new(9, 1, 0, vks, (0..n as Seat).collect(), slots),
+            Some(committee) => Setup::with_privacy(9, 1, 0, vks, committee, slots, (n - 1) / 3),
+        };
+        Self {
+            setup: Arc::new(setup.unwrap()),
+            keys,
+        }
     }
 
     pub fn validator(&self, tag: &str, seat: Seat) -> Validator {
@@ -317,7 +324,7 @@ impl Adversary for Puppets<'_> {
     fn act(&mut self, phase: Phase, view: &View) -> Moves {
         for o in &view.inbox[self.taken..] {
             if let Some(v) = self.vals.iter_mut().find(|v| v.seat == o.to) {
-                v.receive(o.clone());
+                v.receive(o.dealer, o.clone());
             }
         }
         self.taken = view.inbox.len();
@@ -335,7 +342,7 @@ impl Adversary for Puppets<'_> {
                             continue;
                         };
                         match own.iter().position(|&s| s == to) {
-                            Some(r) => vals[r].receive(o),
+                            Some(r) => vals[r].receive(own[d], o),
                             None => moves.private.push(o),
                         }
                     }

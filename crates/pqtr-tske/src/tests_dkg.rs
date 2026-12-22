@@ -184,9 +184,11 @@ fn collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_ot
         Err(CombineError::TooFew { valid: 4, need: 5 })
     );
     assert!(combine(&out.pool, 0, &releases[..5]).is_ok());
+    assert_eq!(world.setup.privacy, 4);
 
     let committee: Vec<Seat> = vec![0, 2, 5];
     let world = World::new("committee", 7, Some(committee.clone()), slots(1..2, &[0]));
+    assert_eq!(world.setup.privacy, 2);
     let mut vals = world.honest_except("committee", &[]);
     // What the three dealers know between them: their own secrets.
     let mut pooled = [[0u32; N]; K];

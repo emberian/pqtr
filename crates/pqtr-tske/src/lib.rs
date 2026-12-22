@@ -4,6 +4,11 @@
 //! after it has decided the block that realises the slot, or one round
 //! earlier inside its precommit, sealed under a key of that round (`roundkey`).
 //!
+//! How many colluding validators a pool withstands depends on who dealt it:
+//! `params::privacy_threshold` is min(2f, dealers - 1), `params::Setup::new`
+//! insists on the full 2f, and with these parameters that is available up to
+//! 105 validators.
+//!
 //! Nothing here is audited. `docs/reports/pqtr-tske.md` states what is and is
 //! not established.
 #![forbid(unsafe_code)]
@@ -23,6 +28,8 @@ pub mod validator;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_audit;
 #[cfg(test)]
 mod tests_bft;
 #[cfg(test)]

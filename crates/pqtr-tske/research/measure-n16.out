@@ -1,7 +1,8 @@
 test tests_measure::measure_n16 ... n = 16, f = 5, degree = 10, dealers = 16, slots = 4
 worst-case key norm 1941 of capacity 12538
+collusion threshold 10 of 2f = 10
 roster and setup: 0.0 s
-generation: 0.5 s wall for the whole network
+generation: 2.6 s wall for the whole network
   board commit               53504 B total,     3344.0 B per poster
   board deal                248448 B total,    15528.0 B per poster
   board share-commit         53504 B total,     3344.0 B per poster
@@ -13,6 +14,6 @@ per key:
   average sent per validator     102.1 kB
   a validator receives            95.5 kB privately and reads    105.6 kB of board
 release: 2731 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.01 s, verify one 0.30 ms, verify all and combine 0.00 s
+  sign all 0.03 s, verify one 0.19 ms, verify all and combine 0.01 s
 key norm 177
 ok

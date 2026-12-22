@@ -30,6 +30,11 @@ fn measure(n: usize, dealers: Option<usize>, slots_per_pool: usize) {
         "worst-case key norm {:.0} of capacity {NOISE_CAP}",
         inflation_bound(c, setup.f)
     );
+    println!(
+        "collusion threshold {} of 2f = {}",
+        setup.privacy,
+        2 * setup.f
+    );
     println!("roster and setup: {:.1} s", start.elapsed().as_secs_f64());
     let start = Instant::now();
     let mut out = run_dkg(
@@ -133,11 +138,4 @@ fn measure_n100() {
 #[ignore]
 fn measure_n100_committee() {
     measure(100, Some(34), 2);
-}
-
-/// Run at most once per session: about 2 GB of memory.
-#[test]
-#[ignore]
-fn measure_n2000() {
-    measure(2000, Some(34), 1);
 }

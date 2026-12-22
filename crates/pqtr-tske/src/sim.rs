@@ -26,7 +26,8 @@ pub struct Moves {
     /// Posts from corrupt seats. The board drops posts without a valid
     /// signature of a roster member, and second posts in a phase.
     pub posts: Vec<Post>,
-    /// Private openings to honest seats. Phase 2 only.
+    /// Private openings to honest seats. Phase 2 only. They are delivered
+    /// before the honest dealers' own.
     pub private: Vec<Opening>,
 }
 
@@ -149,31 +150,42 @@ pub fn run_dkg(
     public = Public::after_commit(setup, &board);
 
     let deals = par_map(&mut honest, |v| v.deal(&public));
-    // Private delivery, one dealer at a time.
+    // The honest dealers' private openings. The adversary reads its own at
+    // once; the ones between honest seats are in flight until it has moved.
+    let mut in_flight: Vec<(Seat, usize, Opening)> = vec![];
     for d in 0..honest.len() {
         if honest[d].dealing.is_none() {
             continue;
         }
+        let from = honest[d].seat;
         for to in 0..setup.n as Seat {
             let o = honest[d].opening_for(to).expect("dealer");
             traffic.private += o.wire_len() as u64;
             match seat_index.get(&to) {
-                Some(&r) => honest[r].receive(o),
+                Some(&r) => in_flight.push((from, r, o)),
                 None => adv_inbox.push(o),
             }
         }
     }
     let private = phase!(Phase::Deal, deals);
+    // The adversary's openings arrive first, each on the channel of one of
+    // its own seats: the dealer's when that seat is corrupt, some corrupt
+    // seat when the opening names an honest dealer. A private channel names
+    // its sender, so the receiver sees the difference.
+    let corrupt = (0..setup.n as Seat).find(|s| !seat_index.contains_key(s));
     for o in private {
-        // Private channels are authenticated: an opening cannot arrive in an
-        // honest dealer's name.
-        if seat_index.contains_key(&o.dealer) {
+        let from = match seat_index.contains_key(&o.dealer) {
+            true => corrupt,
+            false => Some(o.dealer),
+        };
+        let (Some(from), Some(&r)) = (from, seat_index.get(&o.to)) else {
             continue;
-        }
+        };
         traffic.private += o.wire_len() as u64;
-        if let Some(&r) = seat_index.get(&o.to) {
-            honest[r].receive(o);
-        }
+        honest[r].receive(from, o);
+    }
+    for (from, r, o) in in_flight {
+        honest[r].receive(from, o);
     }
     public.after_deal(setup, &board);
 

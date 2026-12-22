@@ -1,7 +1,8 @@
 test tests_measure::measure_n100 ... n = 100, f = 33, degree = 66, dealers = 100, slots = 2
 worst-case key norm 12067 of capacity 12538
-roster and setup: 0.0 s
-generation: 2.1 s wall for the whole network
+collusion threshold 66 of 2f = 66
+roster and setup: 0.1 s
+generation: 9.5 s wall for the whole network
   board commit              334400 B total,     3344.0 B per poster
   board deal               1188000 B total,    11880.0 B per poster
   board share-commit        334400 B total,     3344.0 B per poster
@@ -13,13 +14,14 @@ per key:
   average sent per validator     618.8 kB
   a validator receives           606.5 kB privately and reads   1228.0 kB of board
 release: 2699 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.05 s, verify one 0.14 ms, verify all and combine 0.01 s
+  sign all 0.10 s, verify one 0.20 ms, verify all and combine 0.03 s
 key norm 466
 ok
 test tests_measure::measure_n100_committee ... n = 100, f = 33, degree = 66, dealers = 34, slots = 2
 worst-case key norm 11677 of capacity 12538
+collusion threshold 33 of 2f = 66
 roster and setup: 0.0 s
-generation: 0.7 s wall for the whole network
+generation: 3.7 s wall for the whole network
   board commit              113696 B total,     3344.0 B per poster
   board deal                403920 B total,    11880.0 B per poster
   board share-commit        334400 B total,     3344.0 B per poster
@@ -31,6 +33,6 @@ per key:
   average sent per validator     211.5 kB
   a validator receives           206.2 kB privately and reads    527.9 kB of board
 release: 2699 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.05 s, verify one 0.14 ms, verify all and combine 0.02 s
+  sign all 0.07 s, verify one 0.30 ms, verify all and combine 0.03 s
 key norm 273
 ok

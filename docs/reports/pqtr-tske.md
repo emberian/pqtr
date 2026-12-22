@@ -6,6 +6,132 @@ Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and t
 
 Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
 
+## Cold audit and fixes, 21 December 2026 (evening)
+
+Added by the lane that made the parameter change. A cold audit of the crate at commit 0788746 (lane report `tske-audit/audit.md`, with five probe tests and its own mutation logs) found no P0, one P1 and eight P2. This section says what each finding was and what the code does now. The sections below it are the first report, unchanged apart from pointers here.
+
+### The P1: which dealer sets a pool may have, and what each one protects against
+
+**What was wrong.** [READ `params.rs` at 0788746; RAN the audit's probe]
+- `Setup::new` took any non-empty dealer list that fitted the noise capacity, down to one dealer.
+- A coalition holds a slot key once it has 2f+1 shares, or once it contains every dealer, because the dealers know all the contributions between them. So the largest coalition that learns nothing is min(2f, D − 1) for D dealers. It does not matter how or when the coalition forms, and a dealer committee is public before generation.
+- At q = 737281 every validator may deal only up to n = 105. Above that the noise capacity admitted committees of at most 50 (n = 106 to 108) and at most 36 (from n = 109), always fewer than 2f+1, and from n = 109 no more than f: there the Byzantine seats themselves could be the whole committee.
+- The first report's answer in §0 led with "up to 2f colluders learn nothing" and did not say that this is unavailable above n = 105, nor that its own n = 2000 measurement (34 dealers, f = 666) had neither property.
+
+**What the code does now.** [READ `params.rs`; RAN `setup_refuses_dealer_sets_below_the_threshold_asked_for`, `setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109`]
+- `privacy_threshold(n, dealers)` = min(2f, dealers − 1), and every `Setup` carries it as `Setup::privacy`.
+- `Setup::new` requires the full 2f, hence at least 2f+1 dealers.
+- `Setup::with_privacy(.., privacy)` admits a smaller dealer set only if its threshold is at least what the caller asks for; otherwise `SetupError::Privacy { have, asked }`.
+- f or fewer dealers are refused whatever is asked: `SetupError::NoHonestDealer`.
+- `inflation_bound` no longer assumes one honest dealer (it took min(f, D − 1) corrupt ones; now min(f, D)). With D > f, which `Setup` enforces, the value is the same as before.
+- The setup id is unchanged: it already binds n and the dealer list, which determine the threshold.
+
+**What each configuration gives at this parameter set.** [RAN `research/params.py`, section "dealer sets and the collusion threshold"; the same figures are asserted by the second test above]
+
+| validators | dealer sets admitted | collusion threshold (largest coalition that learns nothing) |
+|---|---|---|
+| n ≤ 105 | every validator dealing; any set of at least 2f+1 | 2f |
+| n ≤ 105, on request | sets of f+1 to 2f dealers | D − 1, between f and 2f − 1 |
+| n = 106 to 108 (f = 35) | only on request: 36 to 50 dealers | 35 to 49, against 2f = 70 |
+| n ≥ 109 | none | the crate does not generate keys at this size |
+
+- The threshold counts seats and assumes two things that are not proved: the private openings arrive in time (below, P2-2), and one honest dealer's Module-LWE instance with its 256 projection hints is hard (the parameter note's 129.9 Core-SVP bits, a heuristic).
+- 2f+1 colluders always hold the key: they can combine their shares.
+- **n = 2000 is gone.** `measure_n2000` and `research/measure-n2000.out` are removed, because the configuration is refused. Its column in §4 stays as traffic figures of a configuration the crate no longer builds. A random committee of 34 at n = 2000 lies inside a fixed coalition of 2f seats with probability 2^-20.1 and inside f fixed seats with 2^-54.8; a coalition chosen after the committee is public needs 34 seats. [RAN `params.py`]
+
+**What would raise the ceiling: scoped, not claimed.** [RAN `params.py`, section "what a sharper norm bound would buy"; INFERRED]
+- The ceiling comes from the proven contribution norm 352.2. The lemma behind it counts only rows above ‖x‖/2; the acceptance test is on the whole of ‖Rx + y‖².
+- The audit estimated that a dealer who resamples its projection can get a contribution of norm about 110 accepted with 2^32 tries. That is a statement about an attacker's cost, and a bound for parameters has to hold at 2^-128.
+- For x with k equal coordinates and y = 0, a Chernoff bound on the exact row distribution puts the pass probability below 2^-128 from norm 159 to 169, depending on k (single coordinates are the worst case). So over these shapes a proven bound could not sit below about 170.
+- At a bound of 170 every validator could deal up to n = 210 at this q; at 250, up to 146. The audit's hope of "well above 105" is about a factor of two.
+- None of this is a lemma: it covers a family of shapes over the integers, not every x and not reduction mod q. Reaching n in the thousands with the full threshold needs something else: a larger modulus with k = 5, or a different way to bound contributions.
+
+### The P2s
+
+**Tests that would have passed on broken evidence checks (P2-1).** The audit removed nine checks one at a time; the crate's tests noticed one. The checks were right; the tests did not pin them. The audit's probes are now in the crate as `src/tests_audit.rs`, with assertions in place of its printouts, and each now also shows the rule firing in the positive case. A test for the `combine` key check, which the probes missed as well, is added (`interpolation_refuses_shares_that_do_not_give_the_slot_key`). The table at the end has all nine.
+
+**A forged or late private opening published an honest share (P2-2).** [READ `validator.rs`; RAN]
+- Before: `Validator::receive` kept the first opening per dealer and believed its `dealer` field. One garbled opening delivered first in an honest dealer's name made the receiver report the dealer missing, and the honest dealer then posted that receiver's shares on the board.
+- Now: `receive(from, opening)` takes the seat the private channel names as its sender and drops an opening in another dealer's name. What arrives is kept (at most four per dealer) and judged when the Deal phase has closed: the validator uses the first opening that the dealer's posted roots commit to. A leaf binds dealer, receiver and slot, so only the dealer's own opening for that seat is committed.
+- The harness now delivers the adversary's private messages before the honest dealers', and gives a forged opening the channel of a corrupt seat, so the validator's own check is what stops it. Before, the harness filtered such openings out itself.
+- **What remains, by design of the protocol.** An honest opening that has not arrived when the Complain phase opens is reported missing and opened on the board (`an_opening_that_misses_the_deal_phase_is_opened_on_the_board` pins this). One such share per honest dealer gives 2f colluders their last point on every contribution. So the collusion threshold holds for private channels that are confidential, name their sender and deliver within the Deal phase. §7 item 6 named synchrony as a liveness risk only; it is a secrecy condition too. The remedy is the one §7 item 4 already names, shares encrypted on the board in phase 1. It is not built.
+
+**`decide` and `add_pool` (P2-3).** [READ `bft.rs`; RAN `a_node_takes_only_its_chains_pools_and_settles_late_ones`]
+- By the time of this fix the release half of the finding was already closed by the per-round-key work (`realises` compares the slot's chain with the block's). What remained: a decision erased the shares of any held book with a slot at that height, including another chain's, and nothing tied a pool to an epoch.
+- `decide` now skips books of other chains.
+- `Node::add_pool` returns a `Result`. It refuses a pool of another chain or another roster, a book that is not this seat's book of that pool, and a pool whose heights meet those of a held pool of another epoch. A block names a height and no epoch, so the node cannot check an epoch at decision time; the rule makes a height belong to one epoch among the pools it holds. A refused book is handed back with its shares.
+- A pool added after one of its heights was decided is settled on arrival, as `decide` would have: the share of the slot the decided block realises is released, bound to that block and certificate, and the height's other shares are destroyed. Before, they were kept indefinitely.
+
+**The `beacon` comment (P2-5).** It said the dealers fixed their contributions before any saw another's. Contributions are fixed in phase 1, but a corrupt dealer chooses whether its own stays in after phase 2 has shown it the honest ones. The comment now says so: the corrupt dealers pick one of up to 2^(their number) keys per pool, and cannot compute the beacon of any, because each key also holds the honest dealers' secrets. This is §0's "residual bias", per pool and not per slot.
+
+**Unbounded lists (P2-7).** [READ `dkg.rs`, `bft.rs`; RAN `board_refuses_posts_longer_than_any_honest_one`, `a_proposer_carries_one_verified_release_per_seat_and_slot`]
+- The board admits a post only if no list in it is longer than in the longest honest post of that phase (`Body::bounded`): one opening per dealer in a complaint or reveal, one per receiver in an answer, and every opening, deal and fingerprint within its well-formed size.
+- An honest proposer carries at most one release per seat and slot, and only one whose share verifies.
+- Not bounded, still: the digests a Byzantine proposer puts in its own block (validators cannot judge digests without the releases), the releases and evidence a node stores, and the votes of an equivocating seat (§7 item 7).
+
+**The inflation bound's assumption (P2-8).** Covered under the P1 above.
+
+**Findings with no code change.**
+- *P2-4, the lemma's range.* The audit reached the three-case argument of §7 item 1 independently and closes its third case: once every coordinate is at most 2·898 in absolute value, a row wraps mod q with probability at most 2^-58.3 (Hoeffding), so wrap-around cannot supply the small rows an oversized x needs and the integer lemma governs. It also notes that for spread-out x a row exceeds ‖x‖/2 with probability about 0.48, not 1/2, which makes the tail `params.py` prints as 2^-141.3 about 2^-129.4. Both are the auditor's [RAN `num.py`] and [INFERRED]; I did not re-derive them, and neither of us read the proof of the underlying lemma.
+- *P2-6, the hint figure.* The isotropic width uses a typical-case largest singular value (1876). The audit sampled 300 projections: mean 1857, maximum 1918; even 2190 would give width 0.650 against 0.678, about one bit. An honest dealer could resample a projection whose singular value is over a threshold and make the bound hold by construction. Not built.
+
+### Tests and mutations after the fixes
+
+`cargo test --release -p pqtr-tske --lib -- --skip measure`: 54 pass, which is every test of the crate except the five measurements [RAN on a build box, in a tree and target directory of this lane's own]. `src/tests_audit.rs` has 14 tests.
+
+`research/mutations.py` now has 65 entries: the first report's 25, the per-round-key work's 15, the audit's nine, and 16 for these fixes. All 65 were run after the fixes [RAN, same conditions; output in `research/mutations.out`]: **65 of 65 killed.**
+
+The audit's nine, which the crate's tests had met with one kill:
+
+| mutation | tests that fail now |
+|---|---|
+| release signature does not cover the block | `a_relabelled_honest_release_is_not_evidence` |
+| release signature does not cover the slot | `a_relabelled_honest_release_is_not_evidence` |
+| a certificate counts one seat's vote repeated | `a_certificate_of_one_seats_vote_repeated_is_rejected` |
+| vote signature does not cover the round | `votes_bind_the_round_and_early_release_needs_a_certificate` |
+| LosingRelease accepts a block without a certificate | `a_relabelled_honest_release_is_not_evidence` |
+| EarlyRelease accepts a block without a certificate | `votes_bind_the_round_and_early_release_needs_a_certificate` |
+| interpolation skips the key check | `interpolation_refuses_shares_that_do_not_give_the_slot_key` |
+| Setup skips the inflation check | `setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109` |
+| rebuild interpolates openings without the degree test | `wrong_or_missing_release_fingerprints_are_rebuilt` |
+
+The fixes:
+
+| mutation | tests that fail |
+|---|---|
+| Setup admits f or fewer dealers | `setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109`, `setup_refuses_dealer_sets_below_the_threshold_asked_for` |
+| Setup ignores the threshold asked for | `setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109`, `setup_refuses_dealer_sets_below_the_threshold_asked_for` |
+| the inflation bound assumes an honest dealer | `inflation_bound_assumes_no_honest_dealer` |
+| an opening is taken from any channel | `an_opening_on_another_seats_channel_is_dropped`, `forged_openings_ahead_of_the_honest_ones_change_nothing` |
+| the first opening counts, committed or not | `an_uncommitted_opening_does_not_displace_the_dealers_own`, `honest_validators_are_never_blamed_under_random_misbehaviour` |
+| no allowance on a dealer's channel | `an_uncommitted_opening_does_not_displace_the_dealers_own` |
+| the board admits posts of any length | `board_refuses_posts_longer_than_any_honest_one` |
+| a decision settles the books of other chains | `a_node_takes_only_its_chains_pools_and_settles_late_ones` |
+| add_pool ignores the pool's chain | `a_node_takes_only_its_chains_pools_and_settles_late_ones` |
+| add_pool ignores the pool's roster | `a_node_takes_only_its_chains_pools_and_settles_late_ones` |
+| add_pool takes another seat's book | `a_node_takes_only_its_chains_pools_and_settles_late_ones` |
+| add_pool takes a pool of another epoch at a held height | `a_node_takes_only_its_chains_pools_and_settles_late_ones` |
+| add_pool keeps the shares of decided heights | `a_node_takes_only_its_chains_pools_and_settles_late_ones` |
+| add_pool does not release the realised slot of a decided height | `a_node_takes_only_its_chains_pools_and_settles_late_ones` |
+| a proposer carries releases whose share does not verify | `a_proposer_carries_one_verified_release_per_seat_and_slot` |
+| a proposer carries every release of a seat for a slot | `a_proposer_carries_one_verified_release_per_seat_and_slot` |
+
+What the tables do not show: [RAN, same output]
+- Seven of the fixes' entries are killed by one test, `a_node_takes_only_its_chains_pools_and_settles_late_ones`. It is one scenario with an assertion per rule. The runner records which test failed, not which assertion, so I have not confirmed that each entry trips its own.
+- Eight of the audit's nine survived the crate's own tests before these were added (the audit's run); the last was already killed.
+- One entry ("a proposer carries every release of a seat for a slot") did not compile as first written, and the runner reported it as not built. I corrected its replacement text and ran it alone.
+- The 40 older entries were re-run because the fixes touch the files under them. All are still killed. For the first report's 25 the failing tests are the same as in the committed output, with one more test failing in three cases; for the 15 of the per-round-key work there was no committed output to compare with.
+
+**A note on how these were run.** The first remote run of the new tests came back green with no test executed: a target directory shared between lanes on the build box had served a test binary built from another lane's tree. Every figure here is from a run with a target directory of this lane's own, and I checked the number of tests run each time.
+
+### Not done
+
+- No encrypted share delivery in phase 1, so the timing condition above stands.
+- No sharper norm lemma; no parameter set for n above 105 with the full threshold.
+- Stored releases, evidence and a Byzantine proposer's carried list are unbounded.
+- The measurement outputs `research/measure-n16.out` and `measure-n100.out` were regenerated (they now print the threshold). Their byte counts are identical to the earlier ones; their timings are from a different, shared machine and are not comparable with §4's.
+- The L6 specification still describes an f+1 dealer committee as an option at n = 100 without the threshold it costs (33 instead of 66).
+
 ## Parameter change, 21 December 2026 (later the same day): q = 737281, σ_y = 40
 
 Added by a later lane. The sections below describe the first parameter set and are unchanged apart from pointers to this note; where a number below disagrees with this note, this note describes the code.
@@ -95,11 +221,11 @@ Only the new test separates the two parameter sets. Nothing else in the suite de
 > Can f+1 colluding validators who pool everything they saw during generation learn anything about an unreleased slot key, and can one corrupt dealer bias or trapdoor the key without being identified?
 
 **Pooling.**
-- With every validator dealing (the default, and what the parameter set admits up to n = 100): up to 2f colluders learn nothing beyond each dealer's public contribution (t_i, v_i). f+1 is inside that range.
+- With every validator dealing (the default, and what the parameter set admits up to n = 100): up to 2f colluders learn nothing beyond each dealer's public contribution (t_i, v_i). f+1 is inside that range. *(The ceiling is n = 105 at the current modulus. Above it this answer is not available, and from n = 109 the crate generates no keys: audit section at the top. The answer also needs private openings that arrive in time.)*
   - What is tested: for an honest dealer and a coalition of 2f receivers, a second dealing with a different secret and the same (t_i, v_i) gives the coalition identical shares, identical phase-2 fingerprint polynomials and identical release fingerprints. Test `pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key`. [RAN]
   - What is not tested and rests on assumptions: the hashes of other receivers' salted leaves hide their preimages (random oracle), and (A, t_i) with the 256 noisy projections v_i is a hard Module-LWE instance with hints (§7, items 1–3). [INFERRED]
   - 2f+1 colluders hold the key: they can combine their shares. Test `collusion_threshold_is_2f_plus_one_...`. [RAN]
-- With a dealer committee smaller than 2f+1: the committee members know every contribution, so a coalition containing all qualified dealers holds the key whatever its size. With 3 dealers at n = 7, the f+1 = 3 dealers reconstruct the key from their own secrets. Same test, second half. [RAN] The committee is public, so it is also the bribery target.
+- With a dealer committee smaller than 2f+1: the committee members know every contribution, so a coalition containing all qualified dealers holds the key whatever its size. With 3 dealers at n = 7, the f+1 = 3 dealers reconstruct the key from their own secrets. Same test, second half. [RAN] The committee is public, so it is also the bribery target. *(`Setup` now refuses dealer sets of f or fewer, and admits f+1 to 2f dealers only when the caller asks for that lower threshold.)*
 
 **One corrupt dealer.**
 - Trapdoor: no. A dealer that moves last in phase 2, sees every honest t and posts the contribution that would make the slot key one it knows is excluded and named, in both ways of dressing the false post. Test `rushing_dealer_cannot_plant_a_trapdoor`. [RAN]
@@ -162,7 +288,7 @@ Phases (`dkg.rs` module comment): 1 Commit, 2 Deal, 3 Complain, 4 Answer, 5 Shar
 
 - **Default: all validators deal.** At least n − f ≥ 2f+1 dealers are honest and every honest dealer is qualified, so no coalition of 2f contains every qualified dealer.
 - **Capacity.** A contribution is proven to have norm at most 311.1 against 45.3 for an honest one (slack 6.87; the spec's 1.5 was a placeholder). q = 638977 carries 33 aligned corrupt contributions. `Setup::new` rejects rosters whose worst case exceeds that: all-validator dealing is admitted up to n = 100. [RAN `params.py`] *(First parameter set; now see the parameter change note at the top.)*
-- **Committee dealing** (`sample_dealers`): at most 34 dealers at this q, at any n. Trade-off, stated plainly: the collusion threshold drops to the committee's qualified size; a public committee is a bribery target; with a corrupt fraction of 1/3 the committee has no honest member with probability 2^-54.8 at n = 2000. [RAN `params.py`]
+- **Committee dealing** (`sample_dealers`): at most 34 dealers at this q, at any n. *(Superseded: a committee must have more than f seats, which fits only up to n = 108, and its threshold is its size less one. Audit section at the top.)* Trade-off, stated plainly: the collusion threshold drops to the committee's qualified size; a public committee is a bribery target; with a corrupt fraction of 1/3 the committee has no honest member with probability 2^-54.8 at n = 2000. [RAN `params.py`]
 - **Beacon signs (O3): analysed, not built.** Random ±1 signs replace the aligned term c·γ by τ·√c·γ, where τ is the tail factor of the sign sum. That is smaller only when c > τ²: more than 57 corrupt dealers at a one-shot failure probability of 2^-40, more than 179 at 2^-128. At capacity 33 it does nothing. [INFERRED; `params.out` last line]
 - **Batching.** Slots are generated in pools. Signatures, g and w are per dealer per pool; the share commitment is per validator per pool. The norm proof is per slot and cannot be batched across slots: one projection over K slots proves only the total norm, so a dealer could put √K times the bound into one slot. The spec's "the shortness proofs can be batched across the slots of an epoch" (§3.1) is wrong for the ℓ2 proof. [INFERRED]
 
@@ -204,6 +330,8 @@ All numbers are those of the first parameter set, from `research/params.py` as i
 ## 4. Measurements
 
 Honest executions, one process, 12 cores. Commands: `cargo test --release -p pqtr-tske measure_n16 -- --ignored --nocapture` and likewise `measure_n100` (two tests), `measure_n2000` (run once). Outputs: `research/measure-n16.out`, `measure-n100.out`, `measure-n2000.out`. [RAN]
+
+*(The n = 2000 column is a configuration the crate now refuses, with no honest dealer guaranteed; its test is removed. The n = 100 committee column has a collusion threshold of 33, not 66.)*
 
 | | n = 16 | n = 100 | n = 100 | n = 2000 |
 |---|---|---|---|---|
@@ -295,7 +423,7 @@ The four requirements of the brief:
 3. **No security reduction is written.** Not for slot secrecy with this generation protocol, not for the simulation of the eight phases, not for adaptive corruption, not in the QROM. The Fiat–Shamir challenges are argued per attempt (2^-128 for the projection under item 1, q^-8 for fingerprints) with no grinding analysis beyond that.
 4. **The residual bias of §0.** Closing it needs the shares to be delivered, encrypted, in phase 1, so that a withdrawn contribution can be reconstructed.
 5. **Correctness** uses the sub-Gaussian bound of the spec. I argue but do not prove that the worst-case δ matters less here than in the spec's P8: nothing is decrypted before the key is public, so a decryption failure can leak nothing about a key that is still secret. [INFERRED]
-6. **Synchrony.** Generation assumes every honest post reaches the board in its phase. An honest dealer whose post is missing would be excluded, and if its phase-6 post is missing its contribution would be rebuilt in public.
+6. **Synchrony.** *(Also a secrecy condition for the private openings: audit section at the top, P2-2.)* Generation assumes every honest post reaches the board in its phase. An honest dealer whose post is missing would be excluded, and if its phase-6 post is missing its contribution would be rebuilt in public.
 7. **Consensus.** The nodes are tested, not proved. Vote storage per equivocating seat is unbounded. Liveness is exercised only by the random-schedule test.
 8. **Griefing costs** are not bounded in the code: f corrupt receivers can make every honest dealer open f share vectors on the board (about 6 kB each per key).
 9. **Uniqueness of the released key** is computational (§3).
@@ -327,8 +455,8 @@ I read the L6 spec, L12, L19, and the L20 and L21 audits in full.
 ## 10. Reproduce
 
 ```
-cargo test --release -p pqtr-tske
-cargo test --release -p pqtr-tske measure_n100 -- --ignored --nocapture
+cargo test --release -p pqtr-tske --lib -- --skip measure
+cargo test --release -p pqtr-tske --lib measure_n -- --ignored --nocapture --test-threads=1
 python3 -I crates/pqtr-tske/research/params.py
 python3 -I crates/pqtr-tske/research/mutations.py
 ```

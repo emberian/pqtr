@@ -1,6 +1,16 @@
 //! One validator's side of key generation. A `Validator` holds its own
 //! signing key, its own dealing and the shares addressed to it, and reads
 //! everything else from the board.
+//!
+//! The private openings must arrive in time. A receiver that holds no
+//! committed opening from a dealer when the Complain phase opens says so on
+//! the board, and the dealer answers there, where everyone reads that
+//! receiver's shares of that dealer. One late opening per honest dealer
+//! gives a coalition of 2f seats one more point on every contribution, which
+//! is the key. So the collusion threshold of a pool holds for private
+//! channels that are confidential, name their sender and deliver within the
+//! Deal phase. Shares sent encrypted on the board in phase 1 would remove
+//! the timing condition; that is not built.
 use crate::dkg::{
     Board, Body, Deal, Opening, Phase, Post, Projection, Public, commit_root, deal_challenge,
     deal_leaf, deal_weights, fingerprint_well_formed, opening_committed, opening_fingerprint,
@@ -277,13 +287,21 @@ pub struct ShareBook {
     pub shares: BTreeMap<usize, KeyShare>,
 }
 
+/// Openings a validator keeps per dealer until the Deal phase has closed. An
+/// honest dealer sends one; the allowance is for a channel that repeats.
+pub const INBOX_PER_DEALER: usize = 4;
+
 pub struct Validator {
     pub setup: Arc<Setup>,
     pub seat: Seat,
     pub(crate) key: Arc<SigningKey>,
     seed: [u8; 32],
     pub(crate) dealing: Option<Dealing>,
-    /// Openings received privately, by dealer. The first one counts.
+    /// Openings as they arrived on the private channels, by dealer.
+    pub(crate) pending: BTreeMap<Seat, Vec<Opening>>,
+    /// Per dealer, the opening this validator uses: of those received, the
+    /// first that the dealer's posted roots commit to. Filled when the Deal
+    /// phase has closed.
     pub(crate) inbox: BTreeMap<Seat, Opening>,
     pub(crate) shares: BTreeMap<usize, KeyShare>,
 }
@@ -296,6 +314,7 @@ impl Validator {
             key,
             seed,
             dealing: None,
+            pending: BTreeMap::new(),
             inbox: BTreeMap::new(),
             shares: BTreeMap::new(),
         }
@@ -331,25 +350,52 @@ impl Validator {
         Some(self.dealing.as_ref()?.opening(&self.setup, self.seat, to))
     }
 
-    pub fn receive(&mut self, o: Opening) {
-        if o.to == self.seat && self.setup.is_dealer(o.dealer) {
-            self.inbox.entry(o.dealer).or_insert(o);
+    /// Take a private opening. `from` is the seat the private channel names
+    /// as its sender, and an opening in another dealer's name is dropped.
+    /// Nothing else is judged here: the roots an opening must match are in
+    /// the dealer's phase-2 post, which may arrive later.
+    pub fn receive(&mut self, from: Seat, o: Opening) {
+        if o.dealer != from || o.to != self.seat || !self.setup.is_dealer(from) {
+            return;
+        }
+        let held = self.pending.entry(from).or_default();
+        if held.len() < INBOX_PER_DEALER && !held.contains(&o) {
+            held.push(o);
         }
     }
 
+    /// The Deal phase is closed: keep, per dealer, the first opening received
+    /// that the dealer's posted roots commit to. A leaf binds dealer,
+    /// receiver and slot, so nothing but the dealer's own opening for this
+    /// seat is committed, and whatever else arrived cannot displace it.
+    fn settle_inbox(&mut self, public: &Public) {
+        for (i, mut held) in std::mem::take(&mut self.pending) {
+            let committed = public.dealers.get(&i).and_then(|dp| {
+                held.iter().position(|o| {
+                    opening_shape_ok(&self.setup, o) && opening_committed(&self.setup, &dp.deal, o)
+                })
+            });
+            if let Some(at) = committed {
+                let o = held.swap_remove(at);
+                self.inbox.entry(i).or_insert(o);
+            }
+            held.iter_mut().for_each(|o| o.shares.zeroize());
+        }
+    }
+
+    /// Phase 3. An opening that arrives after this is not used: the dealer
+    /// has been asked to open the shares on the board.
     pub fn complain(&mut self, public: &Public) -> Option<Post> {
+        self.settle_inbox(public);
         let (mut missing, mut bad) = (vec![], vec![]);
         for (&i, dp) in &public.dealers {
             match self.inbox.get(&i) {
-                Some(o)
-                    if opening_shape_ok(&self.setup, o)
-                        && opening_committed(&self.setup, &dp.deal, o) =>
-                {
+                Some(o) => {
                     if !(dp.degree_ok(&self.setup, o) && dp.value_ok(&self.setup, o)) {
                         bad.push(o.clone());
                     }
                 }
-                _ => missing.push(i),
+                None => missing.push(i),
             }
         }
         (!missing.is_empty() || !bad.is_empty()).then(|| self.post(Body::Complain { missing, bad }))
@@ -457,7 +503,10 @@ impl Validator {
 
     /// Drop everything but the key shares.
     pub fn finish(mut self) -> ShareBook {
-        self.inbox.values_mut().for_each(|o| o.shares.zeroize());
+        let unused = self.pending.values_mut().flatten();
+        unused
+            .chain(self.inbox.values_mut())
+            .for_each(|o| o.shares.zeroize());
         ShareBook {
             setup: self.setup.clone(),
             seat: self.seat,

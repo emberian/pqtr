@@ -35,18 +35,98 @@ KILLED   release fingerprint not masked
 KILLED   degree test not masked
            dkg.rs; ran 1, failed: pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
 KILLED   share released with the precommit instead of after the decision
-           bft.rs; ran 1, failed: a_precommitted_block_that_loses_stays_sealed
+           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_without_round_keys_release_after_the_decision
 KILLED   shares of losing outcomes not erased at decision
-           bft.rs; ran 1, failed: a_precommitted_block_that_loses_stays_sealed
+           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_of_relocking_leave_the_losing_slot_sealed
 KILLED   a certificate needs only one precommit
            bft.rs; ran 1, failed: a_certificate_below_quorum_releases_nothing
 KILLED   LosingRelease accepts a release of the decided outcome
            bft.rs; ran 1, failed: losing_and_early_releases_are_evidence_and_honest_releases_are_not
 KILLED   EarlyRelease accepts a release carried one height later
-           bft.rs; ran 2, failed: random_byzantine_schedules_never_open_a_losing_slot
+           bft.rs; ran 3, failed: random_byzantine_schedules_never_open_a_losing_slot, random_byzantine_schedules_with_round_keys_never_open_a_losing_slot
 KILLED   decryption skips the re-encryption check
            kem.rs; ran 1, failed: honest_generation_release_and_decryption
 KILLED   a locked node prevotes any fresh proposal
-           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed
-25 of 25 mutations killed
-source restored; control run: ok
+           bft.rs; ran 3, failed: a_precommitted_block_that_loses_stays_sealed
+KILLED   round seed does not depend on the round
+           roundkey.rs; ran 3, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   sealing keys shared at threshold 2f
+           roundkey.rs; ran 2, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   layer rides on the prevote of a fresh proposal as well
+           bft.rs; ran 2, failed: random_byzantine_schedules_with_round_keys_never_open_a_losing_slot, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   seed opening not checked against the commitment
+           roundkey.rs; ran 2, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
+KILLED   share tags not checked
+           roundkey.rs; ran 2, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share, a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
+KILLED   pads do not depend on the dealer
+           roundkey.rs; ran 1, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer
+KILLED   an absent holder's pad derives from the released seed
+           roundkey.rs; ran 1, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share
+KILLED   layer payload not bound to the block
+           roundkey.rs; ran 2, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
+KILLED   shares in a layer not checked against the pool commitment
+           bft.rs; ran 2, failed: the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
+KILLED   vote signature does not cover the layer
+           bft.rs; ran 1, failed: the_fast_path_opens_with_the_deciding_precommits_and_no_other_message
+KILLED   no release after the decision when the certificate does not open the slot
+           bft.rs; ran 2, failed: a_round_without_a_round_key_takes_the_slow_path, the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
+KILLED   round seeds of a decided height are kept
+           bft.rs; ran 1, failed: six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   WrongLayer accepts a share of a realised slot
+           bft.rs; ran 2, failed: layers_for_two_values_in_one_round_are_evidence
+KILLED   WrongLayer does not check the vote's signature
+           bft.rs; ran 1, failed: layers_for_two_values_in_one_round_are_evidence
+KILLED   DoubleVote accepts votes of different rounds
+           bft.rs; ran 1, failed: six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   release signature does not cover the block
+           release.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
+KILLED   release signature does not cover the slot
+           release.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
+KILLED   a certificate counts one seat's vote repeated
+           bft.rs; ran 1, failed: a_certificate_of_one_seats_vote_repeated_is_rejected
+KILLED   vote signature does not cover the round
+           bft.rs; ran 1, failed: votes_bind_the_round_and_early_release_needs_a_certificate
+KILLED   LosingRelease accepts a block without a certificate
+           bft.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
+KILLED   EarlyRelease accepts a block without a certificate
+           bft.rs; ran 1, failed: votes_bind_the_round_and_early_release_needs_a_certificate
+KILLED   interpolation skips the key check
+           release.rs; ran 1, failed: interpolation_refuses_shares_that_do_not_give_the_slot_key
+KILLED   Setup skips the inflation check
+           params.rs; ran 1, failed: setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109
+KILLED   rebuild interpolates openings without the degree test
+           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   Setup admits f or fewer dealers
+           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109, setup_refuses_dealer_sets_below_the_threshold_asked_for
+KILLED   Setup ignores the threshold asked for
+           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109, setup_refuses_dealer_sets_below_the_threshold_asked_for
+KILLED   the inflation bound assumes an honest dealer
+           params.rs; ran 1, failed: inflation_bound_assumes_no_honest_dealer
+KILLED   an opening is taken from any channel
+           validator.rs; ran 2, failed: an_opening_on_another_seats_channel_is_dropped, forged_openings_ahead_of_the_honest_ones_change_nothing
+KILLED   the first opening counts, committed or not
+           validator.rs; ran 3, failed: an_uncommitted_opening_does_not_displace_the_dealers_own, honest_validators_are_never_blamed_under_random_misbehaviour
+KILLED   no allowance on a dealer's channel
+           validator.rs; ran 1, failed: an_uncommitted_opening_does_not_displace_the_dealers_own
+KILLED   the board admits posts of any length
+           dkg.rs; ran 1, failed: board_refuses_posts_longer_than_any_honest_one
+KILLED   a decision settles the books of other chains
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool ignores the pool's chain
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool ignores the pool's roster
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool takes another seat's book
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool takes a pool of another epoch at a held height
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool keeps the shares of decided heights
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool does not release the realised slot of a decided height
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   a proposer carries releases whose share does not verify
+           bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
+KILLED   a proposer carries every release of a seat for a slot
+           bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
+65 of 65 mutations killed
+run as six shards (--shard=I/6), each in its own copy of the tree with its own target directory; the last entry was run again alone after its replacement text, which did not compile, was corrected; control run of honest_generation after restoring, all 7 runs: ok

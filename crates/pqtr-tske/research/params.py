@@ -221,11 +221,84 @@ gh = sqrt(dim / (2 * pi * e)) * sqrt(q)
 print("Gaussian heuristic of the q-ary lattice: %.0f; a second key needs a vector of norm <= %.0f = %.2f GH" % (gh, 2 * Bx, 2 * Bx / gh))
 
 print()
-print("== dealer sampling ==")
-for (n_, f_, c_) in [(100, 33, 34), (2000, 666, 34), (2000, 666, 81)]:
+print("== dealer sets and the collusion threshold at this q ==")
+# A coalition holds an unreleased key when it has 2f+1 shares or when it
+# contains every dealer. The largest coalition that learns nothing is
+# therefore min(2f, D - 1) for D dealers, whoever picks the coalition and
+# whenever. params.rs refuses D <= f (the f Byzantine seats could be all of
+# the dealers) and any D whose threshold is below what the caller asks for.
+def inflation(dealers, f, beta=None):
+    beta = beta_d if beta is None else beta
+    return max(1.2 * sqrt((dealers - b) * m) * sigma_d + b * beta for b in range(min(f, dealers) + 1))
+def all_dealing_ceiling(beta=None):
+    n_ = 4
+    while inflation(n_ + 1, n_ // 3, beta) <= cap:
+        n_ += 1
+    return n_
+print("every validator deals (threshold 2f): admitted up to n = %d" % all_dealing_ceiling())
+for n_ in (16, 100, 105, 106, 108, 109, 200, 1000, 2000):
+    f_ = (n_ - 1) // 3
+    fits = [d for d in range(f_ + 1, n_ + 1) if inflation(d, f_) <= cap]
+    if not fits:
+        print("n=%-5d f=%-4d no dealer set of more than f seats fits the noise capacity: refused" % (n_, f_))
+    else:
+        d = max(fits)
+        print("n=%-5d f=%-4d largest admitted dealer set %-4d threshold min(2f, D-1) = %-3d of 2f = %d%s" % (
+            n_, f_, d, min(2 * f_, d - 1), 2 * f_, "" if d > 2 * f_ else "  (the dealers together hold every key)"))
+
+print()
+print("== what a sharper norm bound would buy (scoping: no lemma is claimed) ==")
+# The proven bound beta_d comes from a lemma that only counts rows above
+# ||x||/2. The acceptance test is on the whole of ||R x + y||^2. For x with k
+# equal coordinates (and y = 0, the dealer's best case) the row sum has an
+# exact distribution, and a Chernoff bound on sum of 256 squared rows <= B_v^2
+# bounds the pass probability per projection from above. This covers these
+# shapes over the integers only: no statement for every x, none mod q.
+def row_dist(k):
+    d = {0: 1.0}
+    for _ in range(k):
+        nd = {}
+        for s_, p_ in d.items():
+            nd[s_] = nd.get(s_, 0) + p_ / 2
+            nd[s_ + 1] = nd.get(s_ + 1, 0) + p_ / 4
+            nd[s_ - 1] = nd.get(s_ - 1, 0) + p_ / 4
+        d = nd
+    return d
+def log2_pass(dist, c):
+    ts = [10 ** (e_ / 20) for e_ in range(-200, 1)]
+    return min(0.0, min((t * Bv * Bv + ROWS * log(sum(p_ * exp(-t * c * c * s_ * s_) for s_, p_ in dist.items()))) / log(2) for t in ts))
+def longest_passing(k, target=-128.0):
+    dist = row_dist(k)
+    lo, hi = 1.0, 4000.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if log2_pass(dist, mid / sqrt(k)) > target:
+            lo = mid
+        else:
+            hi = mid
+    return lo
+worst = 0.0
+for k in (1, 2, 4, 16, 64, 256):
+    dist = row_dist(k)
+    L = longest_passing(k)
+    worst = max(worst, L)
+    print("k=%-3d equal coordinates: log2 Pr[pass] <= %s at norm 110/150/200; below 2^-128 from norm %.0f" % (
+        k, "/".join("%.0f" % log2_pass(dist, x_ / sqrt(k)) for x_ in (110, 150, 200)), L))
+print("over these shapes a 2^-128 bound would sit near %.0f, against the proven %.1f" % (worst, beta_d))
+for b_ in (beta_d, 250.0, 200.0, round(worst + 0.5), 150.0, 110.0):
+    print("  norm bound %.1f: every validator may deal up to n = %d at this q" % (b_, all_dealing_ceiling(b_)))
+
+print()
+print("== a random dealer committee against a fixed coalition (f or fewer dealers: refused; up to 2f: lower threshold) ==")
+def inside(n_, coalition, c_):
     p = 1.0
     for i in range(c_):
-        p *= max(f_ - i, 0) / (n_ - i)
-    print("n=%d f=%d committee=%d: Pr[no honest dealer] = 2^%.1f" % (n_, f_, c_, log2(p) if p > 0 else float('-inf')))
+        p *= max(coalition - i, 0) / (n_ - i)
+    return log2(p) if p > 0 else float('-inf')
+for (n_, c_) in [(100, 34), (200, 36), (1000, 36), (2000, 34), (2000, 36)]:
+    f_ = (n_ - 1) // 3
+    print("n=%d f=%d committee=%d: Pr[all dealers among f fixed seats] = 2^%.1f; among 2f fixed seats = 2^%.1f; "
+          "a coalition chosen after the committee is public: certain from %d seats" % (
+              n_, f_, c_, inside(n_, f_, c_), inside(n_, 2 * f_, c_), c_))
 print("sign trick: tau*sqrt(c) beats c only when c > tau^2; tau(2^-40 one-shot) = %.1f -> c > %.0f; tau(2^-128) = %.1f -> c > %.0f" % (
     sqrt(2 * log(2) * 41), 2 * log(2) * 41, sqrt(2 * log(2) * 129), 2 * log(2) * 129))

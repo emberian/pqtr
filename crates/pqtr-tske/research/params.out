@@ -43,8 +43,37 @@ k=4, lowest Core-SVP over the four instances, estimator: 129.9
 log2(count) about 2779 (positive: KeyValid alone does not make the key unique)
 Gaussian heuristic of the q-ary lattice: 9403; a second key needs a vector of norm <= 24131 = 2.57 GH
 
-== dealer sampling ==
-n=100 f=33 committee=34: Pr[no honest dealer] = 2^-inf
-n=2000 f=666 committee=34: Pr[no honest dealer] = 2^-54.8
-n=2000 f=666 committee=81: Pr[no honest dealer] = 2^-133.4
+== dealer sets and the collusion threshold at this q ==
+every validator deals (threshold 2f): admitted up to n = 105
+n=16    f=5    largest admitted dealer set 16   threshold min(2f, D-1) = 10  of 2f = 10
+n=100   f=33   largest admitted dealer set 100  threshold min(2f, D-1) = 66  of 2f = 66
+n=105   f=34   largest admitted dealer set 105  threshold min(2f, D-1) = 68  of 2f = 68
+n=106   f=35   largest admitted dealer set 50   threshold min(2f, D-1) = 49  of 2f = 70  (the dealers together hold every key)
+n=108   f=35   largest admitted dealer set 50   threshold min(2f, D-1) = 49  of 2f = 70  (the dealers together hold every key)
+n=109   f=36   no dealer set of more than f seats fits the noise capacity: refused
+n=200   f=66   no dealer set of more than f seats fits the noise capacity: refused
+n=1000  f=333  no dealer set of more than f seats fits the noise capacity: refused
+n=2000  f=666  no dealer set of more than f seats fits the noise capacity: refused
+
+== what a sharper norm bound would buy (scoping: no lemma is claimed) ==
+k=1   equal coordinates: log2 Pr[pass] <= -44/-106/-154 at norm 110/150/200; below 2^-128 from norm 169
+k=2   equal coordinates: log2 Pr[pass] <= -38/-113/-185 at norm 110/150/200; below 2^-128 from norm 159
+k=4   equal coordinates: log2 Pr[pass] <= -35/-108/-193 at norm 110/150/200; below 2^-128 from norm 161
+k=16  equal coordinates: log2 Pr[pass] <= -33/-104/-188 at norm 110/150/200; below 2^-128 from norm 164
+k=64  equal coordinates: log2 Pr[pass] <= -32/-103/-186 at norm 110/150/200; below 2^-128 from norm 165
+k=256 equal coordinates: log2 Pr[pass] <= -32/-102/-186 at norm 110/150/200; below 2^-128 from norm 165
+over these shapes a 2^-128 bound would sit near 169, against the proven 352.2
+  norm bound 352.2: every validator may deal up to n = 105 at this q
+  norm bound 250.0: every validator may deal up to n = 146 at this q
+  norm bound 200.0: every validator may deal up to n = 180 at this q
+  norm bound 170.0: every validator may deal up to n = 210 at this q
+  norm bound 150.0: every validator may deal up to n = 239 at this q
+  norm bound 110.0: every validator may deal up to n = 321 at this q
+
+== a random dealer committee against a fixed coalition (f or fewer dealers: refused; up to 2f: lower threshold) ==
+n=100 f=33 committee=34: Pr[all dealers among f fixed seats] = 2^-inf; among 2f fixed seats = 2^-26.3; a coalition chosen after the committee is public: certain from 34 seats
+n=200 f=66 committee=36: Pr[all dealers among f fixed seats] = 2^-70.0; among 2f fixed seats = 2^-24.3; a coalition chosen after the committee is public: certain from 36 seats
+n=1000 f=333 committee=36: Pr[all dealers among f fixed seats] = 2^-59.0; among 2f fixed seats = 2^-21.6; a coalition chosen after the committee is public: certain from 36 seats
+n=2000 f=666 committee=34: Pr[all dealers among f fixed seats] = 2^-54.8; among 2f fixed seats = 2^-20.1; a coalition chosen after the committee is public: certain from 34 seats
+n=2000 f=666 committee=36: Pr[all dealers among f fixed seats] = 2^-58.0; among 2f fixed seats = 2^-21.3; a coalition chosen after the committee is public: certain from 36 seats
 sign trick: tau*sqrt(c) beats c only when c > tau^2; tau(2^-40 one-shot) = 7.5 -> c > 57; tau(2^-128) = 13.4 -> c > 179

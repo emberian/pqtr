@@ -15,6 +15,8 @@ Crates under `crates/`:
 - `pqtr-mpc`: dealer-free exact threshold ML-KEM-768 key generation with
   replay-based identifiable abort, and release.
 - `pqtr-tske`: per-slot Module-LWE keys from a linear DKG, decryptable by 2f+1.
+  Fewer colluders learn nothing only while at least 2f+1 validators deal,
+  which its parameters allow up to 105 validators.
 - `pqtr-c1`: threshold identity-based release for arbitrary identities (v2).
 
 Reports for each piece, including the attacks found on earlier versions, are in

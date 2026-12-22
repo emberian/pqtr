@@ -13,7 +13,9 @@
 //! 3. Complain. A receiver posts the dealers whose shares are missing, and the
 //!    openings that are committed but wrong.
 //! 4. Answer. A dealer opens, on the board, the shares reported missing.
-//!    The qualified set and the public keys are now fixed.
+//!    The qualified set and the public keys are now fixed. Those shares are
+//!    public from here on, so a pool's collusion threshold assumes that an
+//!    honest dealer's openings reach honest receivers within phase 2.
 //! 5. ShareCommit. Each validator commits to its summed share of every slot.
 //! 6. Fingerprint. Each qualified dealer posts, per slot, the polynomial
 //!    <rho, S(Y)> + M(Y) under a challenge rho drawn after phase 5.
@@ -138,7 +140,44 @@ impl Opening {
     }
 }
 
+impl Opening {
+    /// No part is longer than in a well-formed opening.
+    fn bounded(&self, setup: &Setup) -> bool {
+        let depth = setup.domain.size.trailing_zeros() as usize;
+        self.shares.len() <= setup.coords()
+            && self.salts.len() <= setup.slots.len()
+            && self.paths.len() <= setup.slots.len()
+            && self.paths.iter().all(|p| p.siblings.len() <= depth)
+    }
+}
+
 impl Body {
+    /// No list is longer than in the longest post an honest seat makes in
+    /// this phase: one opening per dealer in a complaint or a reveal, one
+    /// per receiver in an answer. The board admits nothing else, so the work
+    /// of reading a post is bounded by the setup.
+    pub fn bounded(&self, setup: &Setup) -> bool {
+        let (slots, dealers, width) = (setup.slots.len(), setup.dealers.len(), setup.d + 1);
+        let openings =
+            |os: &[Opening], most: usize| os.len() <= most && os.iter().all(|o| o.bounded(setup));
+        match self {
+            Body::Commit { .. } | Body::ShareCommit { .. } => true,
+            Body::Deal(d) => {
+                d.slot_roots.len() <= slots
+                    && d.t.len() <= slots
+                    && d.v.len() <= slots
+                    && d.v.iter().all(|v| v.len() <= ROWS)
+                    && d.g.len() <= width
+                    && d.w.len() <= width
+            }
+            Body::Complain { missing, bad } => missing.len() <= dealers && openings(bad, dealers),
+            Body::Answer { openings: os } => openings(os, setup.n),
+            Body::Fingerprint { h } => h.len() <= slots && h.iter().all(|p| p.len() <= width),
+            Body::FpComplain { bad } => openings(bad, dealers),
+            Body::Reveal { openings: os } => openings(os, dealers),
+        }
+    }
+
     pub fn phase(&self) -> Phase {
         match self {
             Body::Commit { .. } => Phase::Commit,
@@ -241,7 +280,8 @@ impl Post {
 }
 
 /// Authenticated broadcast with agreement: every validator sees the same
-/// posts. One post per sender per phase; unsigned posts are not admitted.
+/// posts. One post per sender per phase; unsigned posts and posts longer
+/// than any honest one ([Body::bounded]) are not admitted.
 #[derive(Default, Clone)]
 pub struct Board {
     posts: [BTreeMap<Seat, Post>; PHASES],
@@ -255,7 +295,10 @@ pub struct Board {
 impl Board {
     pub fn post(&mut self, setup: &Setup, post: Post) -> bool {
         let phase = post.body.phase() as usize;
-        if post.from as usize >= setup.n || self.posts[phase].contains_key(&post.from) {
+        if post.from as usize >= setup.n
+            || self.posts[phase].contains_key(&post.from)
+            || !post.body.bounded(setup)
+        {
             return false;
         }
         let digest = Post::digest(setup, post.from, &post.body);

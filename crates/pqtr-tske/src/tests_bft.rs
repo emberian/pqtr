@@ -99,7 +99,7 @@ pub(crate) fn stage_with(tag: &str, corrupt: &[Seat], rounds: Option<RoundSetup>
                 genesis,
                 1,
             );
-            node.add_pool(out.pool.clone(), book);
+            node.add_pool(out.pool.clone(), book).unwrap();
             node.round_book = round_books.remove(&seat);
             nodes.push(Some(node));
         }
