@@ -2,6 +2,8 @@
 
 22 December 2026. Read: `PROOF.md` at 52e1be1, all of it; `function-release-rs` at a7ef8dd (`clear.rs`, `mask.rs`, `prep.rs`, `net.rs`, `field.rs`, `draw.rs`, the engine in `lib.rs`); the theories `Function_Release_Clearing`, `_Openings`, `_Instance` and the definitions in `_View` that they rest on; §§3 to 5 and 8 of `papers/clearing-price/main.tex`; the author's report last. I ran toy checks of my own (§9). I did not rebuild the Isabelle session, run the Rust tests, or rerun the author's scripts.
 
+**Correction, later on 22 December.** §5 and the matching lines of §§1, 4 and 8 went too far. The mechanism in §8.5 of PROOF.md was wrong, as I said, but an adversary can double the rate of zero squares to 2/P, and I looked at that only for 1,000 tickets. With an honest validator excluded and the 32 spare squares of 8263fd2, a shortage could be forced with probability 0.32 per attempt at 4,095 tickets, mode `Bit`, 2¹⁶ levels, and 0.82 at 2²⁴, with nobody blamed. The replay of shortages in a7ef8dd is therefore a repair for the largest batches. PROOF.md §8.5 has the corrected account. Items 2 and 4 of §4 landed in 2664a08 and e3a8102; I read both, and they do what §4 asks.
+
 ## 1. Verdicts
 
 | Statement | Verdict |
@@ -12,7 +14,7 @@
 | Theorem 2 and Proposition 2', the price | correct |
 | Theorem 3, correctness and robustness | correct |
 | Theorem 4, preprocessing | correct with repairs (§4): the ideal stock has to carry the linear relations that the coded stock has; one value per place on the board; two constants |
-| §8.5, first defect: "a shortage can be forced" | wrong; the defect does not exist as described (§5) |
+| §8.5, first defect: "a shortage can be forced" | the mechanism is wrong; a weaker form was real for the largest batches (correction above) |
 | §8.5, second defect: relayed deals between honest validators | correct; repaired in a7ef8dd |
 | Lemma 11, the channel | correct |
 | Corollary 1 | correct, under (T1), (T2) and the repairs of Theorem 4 |
