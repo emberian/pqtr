@@ -1,6 +1,6 @@
 # Function release in Rust
 
-**Read the last section first.** On 22 December orders became mask tickets. Items 1, 4, 5 and 6 of the section "Real delivery, signed rounds, …", the validity proof of the section before it, and the cost tables of both describe the previous format, which is deleted.
+**Read the last section first**; it describes the code as it is. On 22 December orders became mask tickets. Items 1, 4, 5 and 6 of the section "Real delivery, signed rounds, …", the validity proof of the section before it, and the cost tables of both describe the previous format, which is deleted. The section "Mask tickets" still describes the orders; its cost table, its answer authenticator and its list of what is open are superseded.
 
 ## 2026-12-21 — Price-only clearing and checked preprocessing
 
@@ -303,3 +303,133 @@ The two receipt mutations "without the count" and "applied before all are checke
 - **A bad answer to an owner is not evidence.** The authenticator's key is shared, so the owner cannot prove who answered wrongly.
 - **Blank tickets.** A network that cuts honest owners off before the deadline thins the batch, as in any batch with a deadline.
 - One process, seeded randomness, the ticketed `Clock` lane in place of a kind that is never released, the model ledger, signatures counted apart from votes, settlement and adaptive corruption: as in the previous section.
+
+## 2026-12-22 — Products checked at degree f, provable answers, one statement a round, exact views on real tickets
+
+**Summary.** A ticket is now well formed, and hides its order, whatever at most f validators do and however many honest ones are late in preprocessing, as long as 2f + 1 validators are left. A validator that answers an owner wrongly can be shown to have done so. Everything a validator sends in a round is under one signed statement of the shared component. The lane is of a kind that is never released. The exact view tests run on tickets from the validators' own preprocessing. Shares are erased when a batch ends. The cheapest unit setting costs 410 kB per validator per batch with signatures of its own. If the statements ride in votes the cheapest is 271 kB.
+
+### Well-formed tickets without everybody on time
+
+[READ `prep.rs`; the protocol is Goyal and Song, ePrint 2020/134, §5, with their Remark 6 for the extension field.]
+
+- **The gap.** A product opens a word of degree 2f, which 2f + 1 honest posts fix. With an honest validator left out as late at n = 3f + 1 there are only 2f, and the corrupt ones can add a constant to any product with every word exact. A pair's high half could also carry another constant than its low half, unseen by the audit.
+- **The check.** Every product is recorded and checked at the end, with openings of degree f only, which f + 1 honest posts fix. Weights for the products and one point per level come from random sharings that are opened after everything they weigh is posted. Up to 16 chunks are folded into one per level, and the last level adds a random product and opens three values. The inner products it needs are themselves made at degree 2f and may be wrong; a wrong one makes a wrong claim, which the next point catches.
+- **Guarantee.** If an attempt gives a stock, and at most f of the validators still in it are corrupt, then every indicator, bit and scaled entry is what it should be, except with probability (1 + 2 Σ(chunks − 1)) / (p^d − p) per attempt. Here p^d is 2^169 for units and 2^171 for blocks, so the error is below 2^−160; corrupt validators can force at most (f + 1)² − 1 further attempts.
+- **What lateness still costs.** A late validator holds no shares and does not take part in the batch. With e honest validators left out, the batch goes on only while at most f − e others fail to post correctly. At n = 3f + 1 that is fault tolerance, not correctness or privacy. Preprocessing stops when fewer than 2f + 1 are left.
+
+The proof lane and the referee of the proofs read the code and found more. Fixed:
+
+| Found | Now |
+|---|---|
+| The extraction mixed n − f rows whoever was active. With an honest dealer out, corrupt validators knew one linear relation among each chunk's secrets. | (active − f) rows. The rank is checked for every active set and every choice of honest dealers at n = 7. |
+| A deal that the network lost between two honest validators was sent again over the board in the clear. | Encrypted to a key that its recipient posts for the attempt and erases with it. A dispute publishes the seeds, which show what such a deal said. |
+| The deal round read a dealer's coin commitment by its own opening. A corrupt dealer could commit many coins at one place under one root and reveal the one it liked after seeing the others, which multiplies the audit's error by about the number of hashes it computes. | Public posts of a round are read all together or not at all, with exactly one value at each place the protocol gives. A dealer with two commitments is blamed when coins are revealed. |
+| The spare random bits were a fixed number, too few for the largest batches (up to 2·10⁻³ per attempt). | Sized from the exact binomial tail: with honest parties an attempt runs out with probability at most 2⁻²⁴, about 6·10⁻⁸, at every batch size the crate accepts. |
+
+A shortage is now settled by the same replay as a failed check, which closes a hole at the largest batches. With an honest validator left out, corrupt ones can subtract a nonzero square from the word of a square. That doubles the share of squares that come out zero and are dropped, and a shortage ended the attempt before the products' check, with nobody blamed. With the fixed spares of before, the referee puts the chance of forcing one at 0.32 per attempt for 4,095 tickets with hidden bits at 2¹⁶ levels, and 0.82 at 2²⁴; at 1,000 tickets it was negligible. (The finding was first stated as "the corrupt validators know x² and can make every square zero". That is wrong: they know x² only under an unknown mask.) The replay names whoever moved a square.
+
+Values that mask no product are dealt as single sharings. With the products' check included, preprocessing now sends 10% fewer values for units at 2-bit digits, and 1% to 5% fewer at the other unit settings. Blocks send 6% to 13% fewer, part of it because the sized spares need fewer comparison tables. The earlier estimate was 14%, without the check.
+
+The check takes 7.8 kB of values per validator at 2-bit digits (computed from the 1,157 pairs, 81 single sharings and 1,251 posts it uses) and 9 or 11 rounds, which with their own signatures are 30 to 37 kB.
+
+### The owner's channel
+
+A validator registers its answers to all owners of a block in one transcript and signs once. An owner reads only what opens under the statement on the board, so every answer it accepts is attributable. This replaces the authenticator, whose key the owner also had.
+
+- **Evidence.** The owner shows its KEM coins for the accused's ciphertext, and the answer. If the answer holds no field elements, that is all. If it holds wrong ones, 2f + 1 other answers are shown beside it; they lie on one polynomial, and the accused's does not. The judge needs the ticket's contact and the statements, both on the chain.
+- **What showing costs.** The second kind shows the whole mask, so with the posted order anyone can read that order. An owner that has not posted yet loses a ticket and nothing else. The code makes the evidence and leaves publishing to the owner. Proving one wrong share without showing the others would need an opening round among the validators; it is not built.
+- **What it does not cover.** A validator that does not answer, or shows an owner something it never signed, has sent nothing. That is silence, and no evidence.
+- **Size.** An answer is 4 bytes for a unit order and its opening 369. An owner gets 37 kB from 100 validators, in place of 2 kB, and has to wait for the block with the statements.
+
+### One statement a round
+
+`net.rs` is built on `pqtr_core::auth` (`docs/authentication-layer.md`). Each round has one signed statement per validator over all it sent, posts and private messages. Private messages are salted. Two statements for a round, or two posts at one place, convict their author. Statement rounds never repeat between attempts and the batch. **No vote is implemented here**, so each statement has its own signature, 3,385 bytes with the statement. If a consensus vote carries the root, a round costs 32 bytes; the last column of the table assumes that. The reservation receipt still has 51 signatures of its own; that is pqtr-sched's to change.
+
+### The lane
+
+`Kind::Sealed` in pqtr-sched: ticketed, closed by the clock, never released. A validator takes a ticket's key for its own use while the lane is open. The crate's release rule publishes nothing on such a lane and erases it, so a validator running the standard rule gives nothing away. A seed that gets out is evidence against its validator, and the published schedule holds nothing computed from one.
+
+### Exact views on real tickets
+
+[RAN; `view.rs`, `prep/couple.rs`.] The tests clear one book, then construct the honest dealers' coins with which a second book of the same price gives the same view, and run the whole protocol on them with no other help. With exactly f corrupt dealers the extraction is an invertible map of the honest dealers' sharings, so moving a secret behind a ticket is moving those sharings, with the corrupt validators' shares held fixed; the pairs, the audits' sacrifices and the check's random product take up the rest.
+
+- **Compared:** every post of preprocessing and of the batch, every deal to and from the corrupt validators, their shares of everything opened, the posted orders, and what their own owners learned.
+- **Not compared:** the roots, paths and ciphertexts that commit to or carry messages between honest parties. They differ, and hide what they carry only computationally.
+- **Counts,** n = 4, GF(31): 2,048 pairs of unit books and 2,048 of block books agree and all 48 and 24 attempts across prices fail; 128 with a corrupt trader; 208 with a malformed order. New: 256 pairs with an honest validator left out as late, 128 with an honest deal lost and relayed, 256 with two digits. Publishing the excess still breaks 284 of 512 and dropping the fill pads 448.
+- The page's "Two books, one price" uses the same construction at the working fields with up to 100 validators.
+
+### Erasure
+
+When an attempt ends its seeds, deals and extracted sharings go. When a batch ends or stops, the stock and every row computed from it go. An owner drops its channel secrets and the answers when it has posted, unless it holds evidence. Shares pass through many short-lived buffers, so the crate also has an allocator that zeroes every block it frees; the driver and the page install it. A test under a probing allocator finds no sharing of the stock and no deal in live memory afterwards, and no freed block with anything in it. The stack, registers and swapped pages are not covered, and a program that uses the crate has to install the allocator.
+
+### The option to walk away, under the paper's price rule
+
+[RAN `../day-one/abort_option_least_price.py`; tables in `../day-one/REPORT.md` §1.5.] Same fixture and enumeration, with the clearing computed from the paper's definition. A trade is at the ask, and a tie trades only if the buyer's ticket comes first. In ticks, value and smallest deposit:
+
+| Shock (s.d., max) | Learns first | Fixed, buyer's ticket first | Rerun, buyer's first | Fixed, seller's first | Rerun, seller's first |
+|---|---|---:|---:|---:|---:|
+| none | buyer | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| none | seller | 0 / 0 | 0.222 / 2 | 0 / 0 | 0.139 / 2 |
+| 1.00, ±2 | buyer | 0.057 / 2 | 0.066 / 2 | 0.007 / 1 | 0.056 / 1 |
+| 1.00, ±2 | seller | 0.002 / 1 | 0.306 / 4 | 0.002 / 1 | 0.208 / 4 |
+| 2.00, ±8 | buyer | 0.145 / 8 | 0.229 / 8 | 0.051 / 7 | 0.205 / 7 |
+| 2.00, ±8 | seller | 0.031 / 7 | 0.524 / 10 | 0.027 / 7 | 0.392 / 10 |
+
+With the buyer's ticket first this is the paper's Table 6 with the seats exchanged. That comparison showed a defect in the older script: a learner that had been filled decided on a rerun knowing the other's type. The paper's 0.330 and 0.546 should be 0.306 and 0.524; its other entries stand.
+
+### Measured costs
+
+[RAN `cargo run --release -- 1000 33` at e3a8102: n = 100, f = 33, 1,000 orders, 256 levels, seed 20261221, no faults. The driver checks the price and every fill against clear arithmetic.] Per validator per batch, sent, kB:
+
+| Mode | `fan` | `digit` | Rounds | Online values | Online signed | Offline values | Offline signed | Paths of deals | Total | Before | Total, roots in votes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B, unit | 1 | 8 | 26 | 5.0 | 91.4 | 1,729.3 | 84.6 | 29.1 | 1,939.4 | 1,907.1 | 1,765.0 |
+| B, unit | 1 | 4 | 27 | 6.6 | 94.8 | 380.7 | 74.5 | 29.1 | 585.6 | 563.6 | 418.0 |
+| B, unit | 1 | 2 | 29 | 9.8 | 101.5 | 230.5 | 74.5 | 29.1 | 445.4 | 429.1 | **271.0** |
+| B, unit | 2 | 2 | 17 | 9.9 | 60.9 | 235.5 | 74.5 | 29.1 | **409.9** | 394.1 | 275.7 |
+| B, unit | 4 | 4 | 9 | 6.8 | 33.9 | 409.7 | 74.5 | 29.1 | 553.9 | 533.1 | 446.6 |
+| A, unit | 1 | 4 | 31 | 17.9 | 108.3 | 1,701.2 | 81.2 | 29.1 | 1,937.8 | 1,957.4 | 1,750.0 |
+| A, unit | 2 | 2 | 21 | 21.2 | 74.5 | 1,556.9 | 81.2 | 29.1 | 1,762.9 | 1,787.8 | 1,608.6 |
+| A, unit | 4 | 4 | 13 | 18.1 | 47.4 | 1,729.7 | 81.2 | 29.1 | 1,905.5 | 1,926.8 | 1,778.1 |
+| B, blocks | 1 | 4 | 28 | 12.0 | 98.2 | 937.1 | 91.4 | 29.1 | 1,167.8 | 1,198.8 | 980.0 |
+| B, blocks | 1 | 2 | 30 | 16.7 | 104.9 | 605.5 | 84.6 | 29.1 | 840.9 | 886.4 | 653.1 |
+| B, blocks | 2 | 2 | 18 | 16.8 | 64.3 | 663.8 | 84.6 | 29.1 | 858.7 | 904.7 | 711.1 |
+| B, blocks | 4 | 4 | 10 | 12.3 | 37.2 | 1,257.6 | 91.4 | 29.1 | 1,427.6 | 1,460.9 | 1,300.2 |
+
+- "Rounds" are openings; "online signed" counts one statement more, for the answers. Preprocessing takes 22 to 27 rounds, 13 to 16 before; the rest are the check's.
+- Not in the totals, as before: each validator gets 1.31 MB of owners' ciphertexts, and now sends 373 kB of answers and openings, 20 kB before.
+- On chain nothing changes: 94 bytes an order (95 for blocks), 780 or 781 a cell, 142 a request, 279 a receipt with 1,000 requests in a block. An owner sends 131.2 kB and gets 37.3 kB.
+- Times are for all parties in one process on a machine under heavy load from other work: 54 to 172 s for a batch and 8 to 271 s for preprocessing. They are not comparable with the earlier section's.
+
+### Tests and mutations
+
+[RAN] `cargo test --release --locked` on the sources of 5a3afb6, one run: all 59 unit tests and the erasure test passed. The three conformance tests found no runner there and skipped themselves. The page was rebuilt from the same sources and passes `check.mjs`, with 100 validators and 256 orders included. The costs above were measured at e3a8102; since then only tests changed, and the decoder of openings, which is now the shared one in pqtr-arith.
+
+New tests, beside the view tests named above:
+
+| Rule | Test |
+|---|---|
+| Products at n = 7 with one or two honest validators late: a falsified product, a falsified inner product of the check, a mismatched pair hidden in the audit; the authors are named | `frel_products_are_checked_at_degree_f` |
+| The check's error, counted over every challenge at GF(7) with 49 elements in the extension and every pattern of errors | `frel_check_error_exhaustive`, `frel_check_weights_points_and_order` |
+| Extraction rank; the extension is a field | `frel_extraction_rank_exhaustive`, `frel_extension_is_a_field` |
+| Each deviation is caught by the check meant for it and names its author; two coin commitments, a bad single, an empty deal and a short post are new | `frel_preprocessing_identifiable_abort` |
+| Relayed deals; shortages; spares | `frel_relayed_deals_are_encrypted`, `frel_a_shortage_is_chance_or_named`, `frel_spares_keep_their_bound` |
+| Evidence convicts whoever answered wrongly and nobody else, whatever a framer combines from answers it holds | `wrong_answers_are_evidence` |
+| Two statements for a round, two posts at one place, a post at no place | `equivocation_is_evidence`, `frel_two_posts_at_one_place_convict` |
+| Erasure | `nothing_of_a_batch_outlives_it`, `the_stock_goes_with_the_batch` |
+
+**Mutations.** `scripts/mutate.py` holds 53, each run alone against the tests named for it [RAN]. In the full run, at e3a8102, eight survived that should not have. Three audit rules were backed up by a later check, so their author was named all the same; the test now says which check has to fire. Three rules against framing were not reached by the test's combinations. One removed half of a condition. One was seen only when the whole engine was dropped. The tests were tightened, and those eight are now killed; the entry for a shortage was replaced by two, also killed. The other entries were not run again after the change of decoder. Of the 53, 49 fail a test. The other four survive for a reason given in the list: attempts sharing statement rounds (each has its own board here), the length of a post (the simulation's senders always post one value), the ticket's header in an answer's place (the contact fixes it), and keeping single shares of openings for display.
+
+The sealed lane's mutations are in pqtr-sched's own list.
+
+### What is still ideal, modelled or open
+
+- **One process**, a function call for a network, and an adversary that does what the fixtures say. Randomness from a seed. Payments are a counter; nothing settles. No consensus: the statements ride in no vote.
+- **Preprocessing's rounds are synchronous** in that a late validator is left out. See above for what that costs.
+- **The coupling is a test at one place in the parameter space**, with corrupt validators that follow the protocol. A deviating one is covered by the check, the audits and the proof lane's argument.
+- **Exact blame of a relayed deal** relies on the seeds a dispute publishes, and a dispute throws its attempt away.
+- **An owner's evidence of wrong values shows its order** if it has posted. A proof that shows one share only is not built.
+- **Receipts** are not aggregated and are not under the round statements.
+- **Preprocessing is the largest cost**, and the owner's 131 kB is one ciphertext and path per validator.
+- **Conformance with the Isabelle model** (`tests/conformance.rs`) was not run in this lane: its runner exists on another machine. The lane that owns it has been asked.
+- Adaptive corruption is the proof lane's subject; what is erased when is stated above for it.

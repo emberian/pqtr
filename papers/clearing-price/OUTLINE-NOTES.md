@@ -110,6 +110,61 @@ The code described is 9f79875 and 74fa155 (receipts: 7949932). Figures are from 
 
 **Pending items above.** 1: proof written, cold review open. 2: closed except for committing the theories (the workshop tree is not committed by this lane). 3(a), 3(b): closed as above; 3(c): see the code lane's 2cbe59d. 4: bounded, §§8, 9. 9: nothing from this lane. 11: the lane kind exists (a63548f). Figures in Table 3 predate the product check.
 
+## New numbers from the code, 22 December (build lane; main.tex not edited)
+
+Costs were measured at e3a8102; later commits change tests and the decoder of openings. Source: last section of `RS/REPORT.md`.
+
+**Pending items this settles.** 3(b): built, products are checked at degree f. 3(c): the exact view tests run on the validators' own tickets.
+9: recomputed, table below. 11: pqtr-sched has `Kind::Sealed`. 6: not settled, the machine was under heavy load, so drop the times. 5: all 59
+unit tests passed in one run on the sources of 5a3afb6; 49 of 53 new mutations fail a test. 2 and 3(a) are the proof lane's.
+
+**What the text has to change.**
+- 3.5: the place "preprocessing" where synchrony entered is gone for well-formedness and privacy. What is left: a late honest validator is out
+  of the batch, which then tolerates one faulty validator fewer. n >= 3f + 1 + e is needed only to keep the full f. Preprocessing needs
+  2f + 1 active.
+- 3.2: an owner accepts only answers under the validator's signed statement of a round and can show a wrong one to anybody. If it has posted,
+  showing wrong values shows its order. It gets 37.3 kB, not 2.0 kB, and waits one block for the statements.
+- 6.1: one signed statement per validator per round over all it sent; roots in votes are an assumption, no vote is implemented.
+- 6.4, Table 5: the caption's "ideal dealer" goes. Pairs: 2,048 + 48 units, 2,048 + 24 blocks, 128 with a corrupt trader, 208 with a malformed
+  order, and new 256 (honest validator late), 128 (honest deal lost), 256 (two digits). Roots, paths and ciphertexts between honest parties are
+  not compared.
+- The preprocessing's product check follows Goyal and Song, ePrint 2020/134, §5: cite it. Error below 2^-160 per attempt.
+
+**Table 3** (kB per validator per batch: rounds; online values; online signed; offline values; offline signed; deal paths; total; total with roots
+in votes). Preprocessing takes 22 to 27 rounds.
+
+| Mode, search ways, digit bits | R | on | on sig | off | off sig | paths | total | in votes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| units, 2, 8 | 26 | 5.0 | 91.4 | 1,729.3 | 84.6 | 29.1 | 1,939.4 | 1,765.0 |
+| units, 2, 4 | 27 | 6.6 | 94.8 | 380.7 | 74.5 | 29.1 | 585.6 | 418.0 |
+| units, 2, 2 | 29 | 9.8 | 101.5 | 230.5 | 74.5 | 29.1 | 445.4 | 271.0 |
+| units, 4, 2 | 17 | 9.9 | 60.9 | 235.5 | 74.5 | 29.1 | 409.9 | 275.7 |
+| units, 16, 4 | 9 | 6.8 | 33.9 | 409.7 | 74.5 | 29.1 | 553.9 | 446.6 |
+| hidden bit, 2, 4 | 31 | 17.9 | 108.3 | 1,701.2 | 81.2 | 29.1 | 1,937.8 | 1,750.0 |
+| hidden bit, 4, 2 | 21 | 21.2 | 74.5 | 1,556.9 | 81.2 | 29.1 | 1,762.9 | 1,608.6 |
+| hidden bit, 16, 4 | 13 | 18.1 | 47.4 | 1,729.7 | 81.2 | 29.1 | 1,905.5 | 1,778.1 |
+| blocks, 2, 4 | 28 | 12.0 | 98.2 | 937.1 | 91.4 | 29.1 | 1,167.8 | 980.0 |
+| blocks, 2, 2 | 30 | 16.7 | 104.9 | 605.5 | 84.6 | 29.1 | 840.9 | 653.1 |
+| blocks, 4, 2 | 18 | 16.8 | 64.3 | 663.8 | 84.6 | 29.1 | 858.7 | 711.1 |
+| blocks, 16, 4 | 10 | 12.3 | 37.2 | 1,257.6 | 91.4 | 29.1 | 1,427.6 | 1,300.2 |
+
+**Table 4.** On chain unchanged. Owner sends 131.2 kB, gets 37.3 kB (37.4 blocks). Each validator gets 1.31 MB and sends 373 kB of answers.
+
+**Table 6, under rule (1)** (RAN `D1/abort_option_least_price.py`; value and deposit in ticks; both ticket orders):
+
+| Shock | First learner | Fixed, buyer's ticket first | Rerun | Fixed, seller's first | Rerun |
+|---|---|---:|---:|---:|---:|
+| none | buyer | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| none | seller | 0 / 0 | 0.222 / 2 | 0 / 0 | 0.139 / 2 |
+| 1.00, ±2 | buyer | 0.057 / 2 | 0.066 / 2 | 0.007 / 1 | 0.056 / 1 |
+| 1.00, ±2 | seller | 0.002 / 1 | 0.306 / 4 | 0.002 / 1 | 0.208 / 4 |
+| 2.00, ±8 | buyer | 0.145 / 8 | 0.229 / 8 | 0.051 / 7 | 0.205 / 7 |
+| 2.00, ±8 | seller | 0.031 / 7 | 0.524 / 10 | 0.027 / 7 | 0.392 / 10 |
+
+The sentence on three reruns with no move becomes: the seller gains 0.361 with the buyer's ticket first, which is all the surplus it did not have,
+and 0.194 with its own first. In the table as printed, 0.330 and 0.546 are wrong for their own rule too (a defect in the script, fixed): 0.306 and
+0.524.
+
 ## Instruction for the next revision, from the referee (22 December 2026)
 
 The cold review is `FR/REFEREE.md`; its repairs are in `FR/PROOF.md`, whose sections are cited here. Where this section and "What the proofs now support" differ, this one holds. `main.tex` is not edited.
@@ -142,3 +197,19 @@ The cold review is `FR/REFEREE.md`; its repairs are in `FR/PROOF.md`, whose sect
 **Still open in the code** (asked of the code lane): the deal round's public items read as a whole, so that no validator can commit several coins under one root (Theorem 4 assumes one value per place); spare squares that grow with the batch. Until the first lands, Corollaries 1 and 2 are about the code plus that assumption.
 
 **Update, 2664a08 and e3a8102** (read by the referee; PROOF.md §§8.2, 8.5, 12). Both items just above landed: one value per place is now a property of the code, so Theorem 4 and Corollaries 1 and 2 no longer assume it, and a chance shortage has probability at most 2^-24 per attempt at every accepted batch size; this replaces the two "must not state" bullets on shortages. In their place: do not state that a shortage could never be forced. With an honest validator excluded the adversary can double the rate of zero squares; before a7ef8dd that could stall the largest hidden-bit batches with nobody blamed, and now the replay names whoever does it. In `rewrite/appendix.tex` A.5, "the adversary cannot force it" has to become "whoever forces it is named and excluded"; its other figures there stand.
+
+## What is machine-checked now (lane frel-isabelle, 22 December 2026)
+
+This replaces the "Machine-checked" lines above and the line that Isabelle covers neither malicious validators nor the certificate mode nor decoding. Names and limits: `dregg-winter-workshop/docs/papers/consensus-release/lanes/L4-crypthol-games/report-isa-frel-3.md`.
+
+**May state**
+- *Privacy* (`malicious_private`). With ideal preprocessing and private authenticated channels, for any at most f of n >= 3f + 1 validators and any traders, fixed in advance and deviating in any way, the adversary's view together with the honest traders' outputs has exactly the distribution of an ideal execution. There the honest orders go only to a functionality that returns the price and the corrupted traders' results, and to each honest trader its fill. Both fill modes, units and blocks (blocks in the clamp mode), any digit sizes and steps.
+- *Correctness* (`malicious_correct`). No deviation of f validators makes the batch end in an error or with another price. Every honest trader whose order is in the batch reads the fill of the tie rule. The batch ends if 2f + 1 honest posts are there whenever a round is read.
+- *Orders* (`cadd_bij`). For every mask, strings of the right form and well-formed orders correspond one to one. Nothing about an order has to be proved by its owner.
+- *Openings* (`decoded_right`). At any time, 2f + 1 agreeing posts give the right value, whoever is late.
+- *The preprocessing's product check* (`product_check_sound`). A wrong product passes with probability at most 1/|E| + sum of 2(c_i - 1)/|R|, also against an adversary that sees every earlier challenge.
+
+**Must still say**
+- The rest of the preprocessing, the channel, adaptive corruption and the composed statements for the protocol as built are proved on paper only.
+- The machine-checked model follows the code's rounds by reading. The conformance test covers the clamp mode's openings through an older model of the same clearing.
+- The theories are not committed. Cite a commit and a build at that commit.
