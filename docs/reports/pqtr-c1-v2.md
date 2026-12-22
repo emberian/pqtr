@@ -216,7 +216,7 @@ What follows from them [INFERRED arithmetic]:
 
 The two shortcuts, used only here: `--verify-sample 200` lets validators 200–1999 take shares without checking them (the first 200 check everything, so the per-validator figures above are real); `--share-verdicts` computes each complaint verdict once and gives it to every validator, where a deployment has each validator compute it.
 
-The run was left going under a 4-hour limit; its log is outside the repository. Its whole-network figures are not in this report.
+The run was stopped after 50 minutes (about 6,500 CPU-seconds, inside the DKG): at that rate it would not have finished within its 4-hour limit. Its whole-network figures are not in this report.
 
 ### 4.3 Recorded heavy runs
 
