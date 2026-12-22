@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "bitslot-keygen"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+getrandom = "0.4"
+pqtr-core = { path = "../../crates/pqtr-core" }
+pqtr-mpc = { path = "../../crates/pqtr-mpc" }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+
+[profile.test]
+opt-level = 3
