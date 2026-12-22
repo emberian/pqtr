@@ -117,8 +117,15 @@ identify with certainty (OpenAlex suggests a 2023 survey of image encryption).
    squared L2 distance of the full permutation density from uniform tend to zero as d → ∞." Theorem 1.1 bounds
    log(D_λ · Tr_{V_λ}(B_n* B_n)^r) for every shape λ ⊢ n, with "an integer r ≥ 1, depending only on these fixed
    constants"; Corollary 1.2: "There is an absolute positive integer L such that E|f_{d,L} − 1|² → 0". A coordinate
-   sweep is one butterfly pass, and D_λ·Tr(B*B)^r is the per-shape term of `PROOF.md` Theorem 1 for butterfly passes
-   without relabelling. Proof not checked; no explicit constants; nothing at M = 4,096.
+   sweep is one butterfly pass. D_λ·Tr(B*B)^r is **not** the per-shape term for some number of passes (B is not
+   normal; an earlier version of this note said it was): it bounds the term for r passes without relabelling (its
+   Lemma 2.4) and, by Jensen's inequality, the relabelled term of `PROOF.md` Theorem 1 (`PROOF.md` §3.2).
+   [Read on 22 December for the paper: Theorem 1.1 with its hypotheses, Corollary 1.2 and its proof, §2.2 with Lemma 2.4,
+   the statements of Lemmas 2.1 and 2.5.] Hypotheses and limits: n = 2^d; r depends only on two fixed small constants and
+   is not given; Theorem 1.1 holds for every d ≥ 1, the corollary's step "for large n" has no threshold; the corollary uses
+   t = 6r passes; convergence has no rate. Of the first preprint, read on the same day: Theorem 1.1 and the paragraph
+   after it ("The upper bound is asymptotic in d; the constant 1600 is an explicit choice in the proof"). Proofs not
+   checked; nothing at M = 4,096.
 3. **Y. Jiang, "A subquadratic upper bound for the mixing time of the Thorp shuffle", arXiv 2610.18884** (in paperbin)
    [SENT for Czumaj–Vöcking; R3]. O(d^{5/3}). Does not cite Czumaj 2015 or Bernstein.
 4. **C. D. Long, "Cycle Universality for a Single Thorp Shuffle", hexagonmath 2612.00084, 1 December 2026** [ABS].

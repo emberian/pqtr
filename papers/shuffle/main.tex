@@ -655,9 +655,12 @@ server (Appendix~\ref{app:mixnet}).
 
 \para{Mixing of switching networks.} A butterfly pass is $L$ steps of the Thorp
 shuffle~\cite{thorp1973nonrandom}. Its mixing time for $2^L$ cards has been bounded by polynomials in
-$L$~\cite{morris2005mixing,morris2008improved,morris2009improved,jiang2026subquadratic}, and two recent preprints
-claim $\Theta(L)$~\cite{openai2026thorp,openai2026signed}. These results concern the shuffle without relabelling,
-are asymptotic, and give no error at $M = 4{,}096$. Bernstein~\cite{bernstein2016random} bounds the eigenvalues of
+$L$~\cite{morris2005mixing,morris2008improved,morris2009improved,jiang2026subquadratic}. Two recent preprints, whose
+proofs we have not verified, give $\Theta(L)$: as $L \to \infty$, the total variation distance tends to zero after
+$1600L$ steps~\cite{openai2026thorp}, and the squared $\ell^2$ distance tends to zero after a fixed number of
+passes that is not made explicit~\cite{openai2026signed}; a count of control bits gives the lower bound
+$2L - O(1)$. These results concern the shuffle without relabelling, state neither a rate nor the size from which
+they hold, and give no error at $M = 4{,}096$. Bernstein~\cite{bernstein2016random} bounds the eigenvalues of
 the random involution walk, which are our $c_\lambda$, and Teyssier~\cite{teyssier2026cutoff} determines its cutoff.
 Czumaj~\cite{czumaj2015random} proves that almost every network of logarithmic depth nearly permutes a
 $1-\varepsilon$ fraction of the elements and conjectures the same for all elements; Appendix~\ref{app:logdepth}

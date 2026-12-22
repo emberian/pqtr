@@ -61,9 +61,10 @@ For the uniform distribution on $H$, $\beta(\lambda) = c_\lambda := K_{\lambda,(
 $K_{\lambda,(2^m)}$ is the number of semistandard tableaux of shape $\lambda$ in which each of $1,\dots,m$ occurs
 twice. Equivalently, $c_\lambda$ is the probability that a uniform standard tableau of shape $\lambda$ has no
 descent at $1, 3, \dots, M-1$. In particular
-\[
-c_{(M-1,1)} = \tfrac{m-1}{2m-1},\quad c_{(M-2,2)} = \tfrac{m-1}{2(2m-3)},\quad c_{(M-2,1,1)} = \tfrac{m-2}{2(2m-1)}.
-\]
+\begin{gather*}
+c_{(M-1,1)} = \tfrac{m-1}{2m-1},\qquad c_{(M-2,2)} = \tfrac{m-1}{2(2m-3)},\\
+c_{(M-2,1,1)} = \tfrac{m-2}{2(2m-1)}.
+\end{gather*}
 \end{lem}
 
 \begin{proof}
@@ -521,8 +522,9 @@ With $R \ge 150(\log_2 M + s)$ the three parts are at most $M^{-148}2^{-150s}$, 
 $0.0024\cdot 2^{-8s}$. For the consequence take $s = (c_1 + c_2)\log_2 M$ and apply Markov's inequality.
 \end{proof}
 
-Neither statement gives an explicit network, which is Czumaj's further question. Two preprints claim one for $M$ a
-power of two: a constant number of butterfly passes, depth $O(\log M)$, with total variation distance tending to
-zero~\cite{openai2026thorp,openai2026signed}. They give no rate, where Czumaj asks for $M^{-c}$, and we have not
-verified their proofs. At protocol sizes the proposition is useless and Theorem~\ref{thm:bound} is what applies.
+Neither statement gives an explicit network, which is Czumaj's further question. Two preprints state one for $M$ a
+power of two: a constant number of butterfly passes, 1600 in~\cite{openai2026thorp} and a fixed number that is not
+made explicit in~\cite{openai2026signed}, hence depth $O(\log M)$, with total variation distance tending to zero as
+$M \to \infty$. They give no rate, where Czumaj asks for $M^{-c}$, and no size from which a given distance holds;
+we have not verified their proofs. At protocol sizes the proposition is useless and Theorem~\ref{thm:bound} is what applies.
 
