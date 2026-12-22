@@ -14,6 +14,8 @@ directory outside the repositories and upload nothing.
 
     # 2. One paper, at pinned commits.
     ./make_archive.py consensus-release --isabelle $A/isabelle/RUN --pin pqtr=COMMIT --pin workshop=COMMIT --pin pqois=COMMIT
+    #    A text that is not yet where papers.json puts the paper, such as a rewrite beside the old draft:
+    ./make_archive.py tske --source papers/tske/rewrite --isabelle $A/isabelle/RUN --dry-run
 
     # 3. The archive's own session file against the heaps of the run: nothing may need a rebuild.
     ./isabelle_snapshot.py verify $A/isabelle/RUN ARCHIVE/archive/isabelle
@@ -31,10 +33,22 @@ working trees; both record every file that is not committed.
 | File | Does |
 |---|---|
 | `isabelle_snapshot.py` | Freezes theory trees, builds all their sessions on a build host with a private heap store, and records per session: result, first error, time, theories, lines, and the sha256 of each theory. `--fresh-base` builds the library sessions too; otherwise their heaps are copied, and Isabelle rebuilds one whose sources differ. |
-| `evidence.py` | Reads a paper's `OUTLINE-NOTES.md`, resolves every file, report, commit, theorem and test it names, and lists what cannot be found. Also checks each theorem name set in typewriter in the paper. |
+| `evidence.py` | Reads a paper's notes, resolves every file, report, commit, theorem and test they name, and lists what cannot be found. Also checks each theorem name set in typewriter in the paper. |
 | `scrub.py` | Replaces machine names and local paths in reports and saved outputs by neutral words, with a summary and a diff. It never alters code or theories: a hit there is a finding, to be fixed in the source. |
 | `make_archive.py` | Assembles the archive, reruns what can be rerun, compares, and writes the findings. |
 | `papers.json` | Per paper: where its notes' abbreviations point, its sessions and crates, its reproduction commands, and what is left out and why. |
+
+## The paper and its notes
+
+The paper is `main.tex` in the source directory, with every file it reads and `main.pdf`. The source directory is the
+one `papers.json` names, or `--source DIR` in the same repository. The notes are `NOTES.md` and `OUTLINE-NOTES.md`: of
+each name, the file nearest to the source directory, looking no higher than the paper's directory in `papers.json`. So
+a rewrite in `rewrite/` is read with its own `NOTES.md` and the `OUTLINE-NOTES.md` of the draft above it. Everything
+the notes cite is taken, except what a section listed under `superseded_sections` cites, and except files of the
+paper's own directory (drafts, plans, working notes), which are taken only when `files` in `papers.json` names them.
+
+When the source reads files from above its directory, `paper/` keeps the layout of the repository (`paper/rewrite/main.tex`
+beside `paper/refs.bib`) and the findings say so. Theorem names and numbers are checked in every `.tex` file read.
 
 ## What to read before a deposit
 

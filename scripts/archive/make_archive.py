@@ -2,9 +2,11 @@
 """Assemble the companion archive of one paper.
 
     make_archive.py PAPER --isabelle RUN --pin pqtr=COMMIT --pin workshop=COMMIT [--pin pqois=COMMIT]
-    make_archive.py PAPER --isabelle RUN --dry-run
+    make_archive.py PAPER --isabelle RUN --dry-run [--source DIR]
 
-RUN is a finished run of isabelle_snapshot.py. Every file is read from the pinned commits. With
+RUN is a finished run of isabelle_snapshot.py. The paper is main.tex, and what it reads, in the directory
+papers.json names, or in DIR of the same repository (a rewrite beside the old text). Its notes are NOTES.md
+and OUTLINE-NOTES.md: of each, the file nearest to that directory. Every file is read from the pinned commits. With
 --dry-run, a repository without a pin is read from its working tree and every file that is not
 committed is reported. The result is a new directory under "archives" of the local configuration:
 
@@ -17,7 +19,7 @@ Nothing is uploaded.
 import argparse, bisect, datetime, gzip, io, json, os, re, shutil, subprocess, sys, tarfile, time, tomllib
 from collections import defaultdict
 from pathlib import Path, PurePosixPath as P
-from common import HERE, config, papers, repos, sha256
+from common import HERE, config, papers, repos, sha256, source_of, tex_sources, uncommented
 from evidence import Evidence, pins
 from scrub import Scrubber
 
@@ -55,8 +57,9 @@ def run_local(archive, item):
 
 
 class Archive:
-    def __init__(self, name, trees, run, root):
+    def __init__(self, name, trees, run, root, source=None):
         self.name, self.p, self.trees, self.run, self.root = name, papers()[name], trees, run, root
+        self.key, self.home, self.src = source_of(self.p, source)
         self.out = root / "archive"
         self.review = root / "review"
         self.out.mkdir(parents=True)
@@ -83,7 +86,11 @@ class Archive:
             return "reports/" + ("" if key == "pqtr" else key + "/") + f
         return base + f
 
-    def add(self, key, f, why=""):
+    def add(self, key, f, why="", named=False):
+        """Take one file. A file of the paper's own directory is taken only when papers.json names it."""
+        if key == self.key and f.startswith(self.home + "/") and not named:
+            self.excluded[f"{key}:{f}"] = "in the paper's own directory: a draft or working notes"
+            return
         for pat, reason in self.p["exclude"].items():
             if re.search(pat, f):
                 self.excluded[f"{key}:{f}"] = reason
@@ -119,50 +126,43 @@ class Archive:
     # ---- parts
 
     def paper(self):
-        key, src = self.p["source"]
-        r = self.trees[key]
-        names = [f for f in r.files if f.startswith(src + "/")]
-        tex = r.text(f"{src}/main.tex")
-        want, todo = set(), ["main.tex"]
-        while todo:
-            t = todo.pop()
-            if t in want:
+        """The paper: main.tex, what it reads, and main.pdf, laid out under paper/ as in the repository."""
+        r, src = self.trees[self.key], self.src
+        want, missing = tex_sources(r, src)
+        for m in missing:
+            self.find("Figures or inputs that do not exist", m)
+        top = os.path.commonpath([str(P(f).parent) for f in want])
+        self.paper_dir = os.path.normpath(f"paper/{os.path.relpath(src, top)}")
+        above = [os.path.relpath(f, src) for f in want if not f.startswith(src + "/")]
+        if above:
+            self.find("Inputs the paper reads from above its directory", f"{', '.join(above)}; the paper is in {self.paper_dir}/")
+        if src == self.home and f"{src}/rewrite/main.tex" in r.fileset:
+            self.find("Another text of this paper exists", f"{src}/rewrite/main.tex; this archive is of {src}/main.tex")
+        self.tex = []
+        for f in want + [f"{src}/main.pdf"]:
+            if f not in r.fileset:
+                self.find("Figures or inputs that do not exist", os.path.relpath(f, src))
                 continue
-            want.add(t)
-            if t.endswith(".tex"):
-                body = re.sub(r"(?<!\\)%.*", "", r.text(f"{src}/{t}"))
-                for cmd, arg in re.findall(r"\\(input|include|includegraphics|bibliography|bibliographystyle)(?:\[[^\]]*\])?\{([^}]+)\}", body):
-                    for a in arg.split(","):
-                        ext = {"input": [".tex", ""], "include": [".tex"], "bibliography": [".bib"], "bibliographystyle": [".bst"],
-                               "includegraphics": ["", ".pdf", ".png"]}[cmd]
-                        hit = next((a + e for e in ext if f"{src}/{a}{e}" in names), None)
-                        if hit:
-                            todo.append(hit)
-                        elif cmd != "bibliographystyle":
-                            self.find("Figures or inputs that do not exist", f"{t}: \\{cmd}{{{a}}}")
-        for f in sorted(want) + ["main.pdf"]:
-            if f"{src}/{f}" not in names:
-                self.find("Figures or inputs that do not exist", f)
-                continue
-            (self.out / "paper" / f).parent.mkdir(parents=True, exist_ok=True)
-            (self.out / "paper" / f).write_bytes(r.read(f"{src}/{f}"))
-            self.files[f"paper/{f}"] = (key, f"{src}/{f}")
-            if f"{src}/{f}" in r.dirty:
-                self.find("Files not committed as archived", f"{key}: {src}/{f}")
-        for f in sorted(want):
+            d = f"paper/{os.path.relpath(f, top)}"
+            (self.out / d).parent.mkdir(parents=True, exist_ok=True)
+            (self.out / d).write_bytes(r.read(f))
+            self.files[d] = (self.key, f)
+            if f in r.dirty:
+                self.find("Files not committed as archived", f"{self.key}: {f}")
             if f.endswith(".tex"):
-                for n, l in self.scrub.hits((self.out / "paper" / f).read_text()):
-                    self.find("Machine names or local paths in code (not altered; fix in the source)", f"paper/{f}:{n}: {l}")
+                self.tex.append((os.path.relpath(f, src), r.text(f)))
+                for n, l in self.scrub.hits(self.tex[-1][1]):
+                    self.find("Machine names or local paths in code (not altered; fix in the source)", f"{d}:{n}: {l}")
         self.check_pdf()
-        return tex
 
     def check_pdf(self):
         """The PDF must be what the source gives: rebuild it elsewhere and compare the text."""
-        if not (shutil.which("latexmk") and shutil.which("pdftotext") and (self.out / "paper/main.pdf").exists()):
+        pdf = self.out / self.paper_dir / "main.pdf"
+        if not (shutil.which("latexmk") and shutil.which("pdftotext") and pdf.exists()):
             self.find("Checks that could not run", "PDF against source: latexmk or pdftotext is missing, or there is no main.pdf")
             return
-        tmp = self.root / "build" / "paper"
-        shutil.copytree(self.out / "paper", tmp)
+        shutil.copytree(self.out / "paper", self.root / "build" / "paper")
+        tmp = self.root / "build" / self.paper_dir
         (tmp / "main.pdf").unlink()
         argv, env = slotted(["latexmk", "-pdf", "-interaction=nonstopmode", "main.tex"])
         r = subprocess.run(argv, cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -173,7 +173,7 @@ class Archive:
         for m in sorted(set(re.findall(r"(?:Reference|Citation) [`'][^']*' (?:on page \S+ )?undefined", log))):
             self.find("Undefined references in the paper", m)
         words = lambda f: re.sub(r"\s+", " ", subprocess.run(["pdftotext", str(f), "-"], stdout=subprocess.PIPE).stdout.decode(errors="replace"))
-        if words(tmp / "main.pdf") != words(self.out / "paper/main.pdf"):
+        if words(tmp / "main.pdf") != words(pdf):
             self.find("PDF is not built from this source", "main.pdf has other text than a fresh build of main.tex")
 
     def crate_closure(self):
@@ -253,7 +253,7 @@ class Archive:
                         self.find("Directories mentioned as a whole and not taken", f"{key}: {f} ({len(inside)} files); name the files in the notes")
                     continue
                 for g in inside:
-                    self.add(key, g, f"cited in the notes, line {x['line']}")
+                    self.add(key, g, f"cited in {P(x['notes']).name}, line {x['line']}")
                     stem = g.rsplit(".", 1)[0]
                     for h in ([stem + e for e in SAVED[:3]] if g.endswith(".py") else [stem + ".py"] if g.endswith(SAVED[:3]) else []):
                         if h in r.fileset and h != g:
@@ -262,10 +262,10 @@ class Archive:
             key, _, path = f.partition(":")
             inside = [g for g in self.trees[key].files if g.startswith(path.rstrip("/") + "/")]
             if path in self.trees[key].fileset:
-                self.add(key, path, why)
+                self.add(key, path, why, named=True)
             elif inside:                               # a directory, named on purpose
                 for g in inside:
-                    self.add(key, g, why)
+                    self.add(key, g, why, named=True)
             else:
                 self.find("Evidence that cannot be found", f"{path} (listed in papers.json)")
 
@@ -346,13 +346,15 @@ class Archive:
         """The theorem names in the paper: each must be a fact of an archived theory."""
         self.theorems = []
         for t, v in self.ev["paper_names"].items():
+            if t in self.sessions:                    # the name of an archived session
+                continue
             here = [self.theory_path(k, f) for k, f in v["facts"] if self.theory_path(k, f) in self.theories]
             if here:
                 self.theorems.append((t, here[0], self.theories[here[0]]))
             elif v["facts"]:
-                self.find("Theorems the paper names that are in no archived session", f"{t} (main.tex l. {v['line']}): only in {v['facts'][0][1]}")
+                self.find("Theorems the paper names that are in no archived session", f"{t} ({v['file']} l. {v['line']}): only in {v['facts'][0][1]}")
             elif not v["code"]:
-                self.find("Theorems the paper names that do not exist", f"{t} (main.tex l. {v['line']})")
+                self.find("Theorems the paper names that do not exist", f"{t} ({v['file']} l. {v['line']})")
 
     # ---- reproduction
 
@@ -431,8 +433,8 @@ class Archive:
             self.find("Reproduction items that failed or differ", "the run ended before its last item: " + ssh(f"tail -3 {work}/job.log")[:300])
         return ssh(f"cat {work}/reproduce.log")
 
-    def numbers(self, tex):
-        """Every measured number of the paper, looked up in the outputs. A number under 100 without a
+    def numbers(self):
+        """Every measured number of the paper, in main.tex and in what it reads, looked up in the outputs. A number under 100 without a
         decimal point is too common to look up and is left out."""
         def values(text):
             return sorted({float(x.replace(",", "")) for x in re.findall(r"(?<![\w.])\d[\d,]*(?:\.\d+)?", text) if x.replace(",", "").replace(".", "")})
@@ -455,27 +457,27 @@ class Archive:
                     if i < len(vals) and vals[i] <= x * sc + tol:
                         return pool
             return "nowhere"
-        body = re.sub(r"(?<!\\)%.*", "", tex)
-        body = re.sub(r"\\(?:label|ref|eqref|cite\w*|input|isa|texttt)\{[^}]*\}|p\{[^}]*\}", " ", body)
-        body = body.replace("{,}", ",").replace("\\kB", " kB").replace("\\MB", " MB").replace("\\GB", " GB").replace("\\B", " B")
-        body = re.sub(r"\\[,;!]|~|\{\}", " ", body)
         self.numtable = []
-        for n, line in enumerate(body.splitlines(), 1):
-            table = " & " in line
-            for m in re.finditer(r"(?<![\w.^_\\-])(\d[\d,]*(?:\.\d+)?)(?:\s*(MiB|GiB|kB|MB|GB|bytes|B|ms|µs|seconds|s)\b)?", line):
-                raw = m[1].rstrip(",")
-                if not (m[2] or table):
-                    continue
-                dec = len(raw.split(".")[1]) if "." in raw else 0
-                x = float(raw.replace(",", ""))
-                if x < 100 and not dec:
-                    continue
-                self.numtable.append((n, raw, m[2] or "", known(x, dec, {"bytes": "B", "seconds": "s"}.get(m[2], m[2]))))
-        for n, raw, unit, pool in self.numtable:
+        for name, tex in self.tex:
+            body = re.sub(r"\\(?:label|ref|eqref|cite\w*|input|isa|texttt)\{[^}]*\}|p\{[^}]*\}", " ", uncommented(tex))
+            body = body.replace("{,}", ",").replace("\\kB", " kB").replace("\\MB", " MB").replace("\\GB", " GB").replace("\\B", " B")
+            body = re.sub(r"\\[,;!]|~|\{\}", " ", body)
+            for n, line in enumerate(body.splitlines(), 1):
+                table = " & " in line
+                for m in re.finditer(r"(?<![\w.^_\\-])(\d[\d,]*(?:\.\d+)?)(?:\s*(MiB|GiB|kB|MB|GB|bytes|B|ms|µs|seconds|s)\b)?", line):
+                    raw = m[1].rstrip(",")
+                    if not (m[2] or table):
+                        continue
+                    dec = len(raw.split(".")[1]) if "." in raw else 0
+                    x = float(raw.replace(",", ""))
+                    if x < 100 and not dec:
+                        continue
+                    self.numtable.append((f"{name} l. {n}", raw, m[2] or "", known(x, dec, {"bytes": "B", "seconds": "s"}.get(m[2], m[2]))))
+        for where, raw, unit, pool in self.numtable:
             if pool == "nowhere":
-                self.find("Numbers of the paper found in no output and no report", f"main.tex l. {n}: {raw} {unit}".rstrip())
+                self.find("Numbers of the paper found in no output and no report", f"{where}: {raw} {unit}".rstrip())
             elif pool == "report":
-                self.find("Numbers of the paper found only in a report (no script output)", f"main.tex l. {n}: {raw} {unit}".rstrip())
+                self.find("Numbers of the paper found only in a report (no script output)", f"{where}: {raw} {unit}".rstrip())
 
     # ---- text
 
@@ -500,7 +502,7 @@ class Archive:
     def readme(self, commits):
         w = []
         w += [f"# {self.p['title']}: companion archive", "",
-              f"This archive belongs to the preprint v{self.p['version']} in `paper/`. It holds what the paper's claims rest on and nothing else.", ""]
+              f"This archive belongs to the preprint v{self.p['version']} in `{self.paper_dir}/`. It holds what the paper's claims rest on and nothing else.", ""]
         if self.p["reproduce"]:
             w += ["## Tables and measured claims", "",
                   "`./reproduce.sh` runs every item below that has no note; `./reproduce.sh ID` runs one. "
@@ -555,18 +557,21 @@ class Archive:
         live = [c for c in self.ev["claims"] if not c["superseded"]]
         bare = [c for c in live if not any(e["state"] == "ok" for e in c["evidence"])]
         w = [f"# Claims of {self.p['title']} and their evidence", "", f"{len(live)} rows of the notes, {len(bare)} without a file, theorem or commit.", "",
-             "| Notes line | Claim | Evidence found | Not found |", "|---|---|---|---|"]
+             "| Notes | Claim | Evidence found | Not found |", "|---|---|---|---|"]
         esc = lambda s: s.replace("|", "\\|")
         for c in live:
             ok = ", ".join(f"`{e['ref']}`" for e in c["evidence"] if e["state"] == "ok")
             no = ", ".join(f"`{e['ref']}`" for e in c["evidence"] if e["state"] != "ok")
-            w.append(f"| {c['line']} | {esc(c['claim'][:160])} | {esc(ok) or '**none**'} | {esc(no)} |")
+            w.append(f"| {c['notes']} {c['line']} | {esc(c['claim'][:160])} | {esc(ok) or '**none**'} | {esc(no)} |")
         (self.review / "CLAIMS.md").write_text("\n".join(w) + "\n")
         pools = defaultdict(int)
         for x in self.numtable:
             pools[x[3]] += 1
         w = [f"# What blocks the archive of {self.p['title']}", "", ("A dry run on working trees." if dry else "Made at pinned commits.") +
+             f" The paper is `{self.src}/main.tex` of {self.key}; its notes are {', '.join(self.ev['notes']) or 'missing'}."
              f" {len(self.files)} files. Numbers looked up: {dict(pools)}.", ""]
+        if not self.ev["notes"]:
+            w += ["## Notes (1)", "", f"- neither NOTES.md nor OUTLINE-NOTES.md at or above {self.src}", ""]
         for k, v in self.findings.items():
             w += [f"## {k} ({len(v)})", ""] + [f"- {x}" for x in v] + [""]
         w += [f"## Left out on purpose ({len(self.excluded)})", ""] + [f"- {f}: {r}" for f, r in self.excluded.items()] + [""]
@@ -591,21 +596,21 @@ class Archive:
         return self.root / f"{name}.tar.gz"
 
     def make(self, go, dry):
-        ev = Evidence(self.name, self.trees)
+        ev = Evidence(self.name, self.trees, self.src)
         self.ev = ev.run()
         self.refs = self.ev["refs"]
         for x in self.refs:
             if x["state"] != "ok" and not x["superseded"]:
                 self.find("Evidence that cannot be found" if x["state"] == "missing" else "Evidence named ambiguously",
-                          f"notes l. {x['line']}: {x['ref']}")
+                          f"{x['notes']} l. {x['line']}: {x['ref']}")
         self.crate_closure()
-        tex = self.paper()
+        self.paper()
         self.isabelle()
         self.code()
         self.evidence()
         self.names()
         self.reproduce(go)
-        self.numbers(tex)
+        self.numbers()
         commits = {k: r.commit + (" plus uncommitted changes" if r.worktree and any(k == a and b in r.dirty for a, b in self.files.values()) else "")
                    for k, r in self.trees.items() if any(k == a for a, _ in self.files.values())}
         self.readme(commits)
@@ -617,6 +622,7 @@ class Archive:
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("paper", choices=list(papers()))
+    p.add_argument("--source", help="the directory of the text, in its repository, when it is not the one in papers.json")
     p.add_argument("--pin", action="append")
     p.add_argument("--isabelle", type=Path)
     p.add_argument("--dry-run", action="store_true")
@@ -625,7 +631,7 @@ def main():
     trees = repos(pins(a.pin), a.dry_run)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     root = Path(config()["archives"]).expanduser() / a.paper / (stamp + ("-dry-run" if a.dry_run else ""))
-    ar = Archive(a.paper, trees, a.isabelle, root)
+    ar = Archive(a.paper, trees, a.isabelle, root, a.source)
     tar = ar.make(not a.no_run, a.dry_run)
     print((ar.review / "FINDINGS.md").read_text())
     print(f"{tar}\n{root / 'review'}")

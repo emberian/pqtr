@@ -29,7 +29,9 @@
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
   ],
-  "prefer": [],
+  "prefer": [
+   "docs/papers/consensus-release/isabelle/"
+  ],
   "aliases": {
    "L1": [
     "workshop",
@@ -109,13 +111,15 @@
    "secret_share_manager.rs": "a file of the Aptos repository",
    "fast-confirmation.md": "a file of the Ethereum consensus specifications",
    "isa-audit3": "a lane name; its report is audit-3.md",
-   "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
+   "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record",
+   "src/block/header.rs": "a file of the tendermint crate 0.40.4, not of these repositories"
   },
   "superseded_sections": [
    "Section 5 \\(key generation\\)",
    "Section 6 \\(evaluation\\)",
    "Packed protocol",
-   "Pending \\(superseded\\)"
+   "Pending \\(superseded\\)",
+   "True, in the old draft, and not in"
   ],
   "exclude": {
    "ethresear-.*\\.txt$": "third-party text",
@@ -140,14 +144,14 @@
   "reproduce": [
    {
     "id": "six-rounds",
-    "shows": "Table 1 (the six rounds) and the replay rows of Table 2",
+    "shows": "Figure 1 and the table of the four rules: the six rounds, replayed at f = 1, 2, 5, 33 and 666",
     "cwd": "evidence/lanes/L19-timing-bribery/scripts",
     "cmd": "python3 -I tendermint_six_rounds.py",
     "saved": "tendermint_six_rounds.out"
    },
    {
     "id": "search",
-    "shows": "the search rows of Table 2 (about three minutes)",
+    "shows": "the exhaustive search over schedules beside Result 1 (about three minutes)",
     "cwd": "evidence/lanes/L19-timing-bribery/scripts",
     "cmd": "python3 -I tendermint_search.py",
     "saved": "tendermint_search.out"
@@ -161,26 +165,10 @@
    },
    {
     "id": "aptosbft",
-    "shows": "the replayed AptosBFT rows of the table of protocols",
+    "shows": "the replayed AptosBFT rows of the table of other protocols",
     "cwd": "evidence/lanes/L19-timing-bribery/scripts",
     "cmd": "python3 -I aptosbft_exposure.py",
     "saved": "aptosbft_exposure.out"
-   },
-   {
-    "id": "layer-n100",
-    "shows": "the table of layer sizes, n = 100",
-    "cwd": "code",
-    "cmd": "cargo test --release -p pqtr-tske --lib measure_layer_n100 -- --ignored --nocapture",
-    "saved": "crates/pqtr-tske/research/measure-layer-n100.out",
-    "mixed": true
-   },
-   {
-    "id": "layer-n2000",
-    "shows": "the table of layer sizes, n = 2000",
-    "cwd": "code",
-    "cmd": "cargo test --release -p pqtr-tske --lib measure_layer_n2000 -- --ignored --nocapture",
-    "saved": "crates/pqtr-tske/research/measure-layer-n2000.out",
-    "mixed": true
    },
    {
     "id": "harness",
@@ -227,7 +215,9 @@
    "docs/papers/consensus-release/lanes/L4-crypthol-games/",
    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
   ],
-  "prefer": [],
+  "prefer": [
+   "crates/pqtr-sched/src/"
+  ],
   "aliases": {
    "L1": [
     "workshop",
@@ -321,7 +311,9 @@
    "isa-audit3": "a lane name; its report is audit-3.md",
    "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
   },
-  "superseded_sections": [],
+  "superseded_sections": [
+   "True, in the old draft, and not in"
+  ],
   "exclude": {
    "ethresear-.*\\.txt$": "third-party text",
    "OUTLINE\\.md$|refs-notes\\.md$|refs\\.bib$|related-work-draft\\.tex$": "working notes of the paper, not evidence",
@@ -616,8 +608,12 @@
     "research/function-release/PROOF.md"
    ]
   },
-  "not_references": {},
-  "superseded_sections": [],
+  "not_references": {
+   "refs-new.bib": "merged into refs.bib and removed"
+  },
+  "superseded_sections": [
+   "True, in the old draft, and not in"
+  ],
   "exclude": {
    "^papers/": "another paper of the series"
   },
@@ -631,7 +627,21 @@
   "files": {
    "pqtr:demo/clearing-price": "the demonstration that runs in a browser"
   },
-  "reproduce": []
+  "reproduce": [
+   {
+    "id": "traffic",
+    "shows": "the tables of traffic per validator and of bytes per order: n = 100, f = 33, 1,000 orders, every setting",
+    "cwd": "code/research/function-release-rs",
+    "cmd": "cargo run --release --locked -- 1000 33"
+   },
+   {
+    "id": "dots",
+    "shows": "the count of opened signs in the search",
+    "cwd": "code/research/function-release",
+    "cmd": "python3 -I dots2.py",
+    "saved": "dots2.out"
+   }
+  ]
  },
  "lattice-tibe": {
   "title": "One Master Key for Every Future Block",
@@ -859,7 +869,9 @@
    ]
   },
   "not_references": {},
-  "superseded_sections": [],
+  "superseded_sections": [
+   "True, in the old draft, and not in"
+  ],
   "exclude": {
    "^papers/": "another paper of the series"
   },
@@ -867,13 +879,68 @@
    "TSKE_Release",
    "TSKE_CCA",
    "TSKE_Compose",
-   "TSKE_E2E"
+   "TSKE_E2E",
+   "Consensus_Coupling",
+   "Consensus_Release_A"
   ],
   "crates": [
    "crates/pqtr-tske"
   ],
   "files": {},
-  "reproduce": []
+  "reproduce": [
+   {
+    "id": "params",
+    "shows": "the parameter set, the noise budget, the hint rows and the neighbouring moduli",
+    "cwd": "code/crates/pqtr-tske/research",
+    "cmd": "python3 -I params.py",
+    "saved": "params.out"
+   },
+   {
+    "id": "lemma",
+    "shows": "the constants of the detection lemma and the lower-tail table",
+    "cwd": "code/crates/pqtr-tske/research",
+    "cmd": "python3 -I lemma.py",
+    "saved": "lemma.out"
+   },
+   {
+    "id": "seat-n100",
+    "shows": "one validator's part of a key generation, n = 100: bytes, and times that depend on the machine",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib tests_measure::measure_seat_n100 -- --exact --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-seat-n100.out",
+    "mixed": true
+   },
+   {
+    "id": "seat-n1000",
+    "shows": "the same at n = 1000",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib tests_measure::measure_seat_n1000 -- --exact --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-seat-n1000.out",
+    "mixed": true
+   },
+   {
+    "id": "seat-n2000",
+    "shows": "the same at n = 2000",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib tests_measure::measure_seat_n2000 -- --exact --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-seat-n2000.out",
+    "mixed": true
+   },
+   {
+    "id": "seat-named-n1000",
+    "shows": "the same at n = 1000 with one dealer named",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib tests_measure::measure_seat_named_n1000 -- --exact --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-seat-named-n1000.out",
+    "mixed": true
+   },
+   {
+    "id": "tests",
+    "shows": "the tests, by name",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib -- --list"
+   }
+  ]
  },
  "shuffle": {
   "title": "Shuffling Shamir Shares with Public Matchings",
@@ -965,7 +1032,9 @@
    ]
   },
   "not_references": {},
-  "superseded_sections": [],
+  "superseded_sections": [
+   "True, in the old draft, and not in"
+  ],
   "exclude": {
    "^papers/": "another paper of the series"
   },
@@ -974,7 +1043,52 @@
    "research/pq-shuffle-rs"
   ],
   "files": {},
-  "reproduce": []
+  "reproduce": [
+   {
+    "id": "bound",
+    "shows": "the layer counts of the proved bound and of the conjecture (needs numpy)",
+    "cwd": "code/research/pq-shuffle",
+    "cmd": "python3 -I bound.py",
+    "saved": "bound.out"
+   },
+   {
+    "id": "spectrum",
+    "shows": "the exact checks of the identity at 4, 6 and 8 items (needs numpy)",
+    "cwd": "code/research/pq-shuffle",
+    "cmd": "python3 spectrum.py",
+    "saved": "spectrum.out"
+   },
+   {
+    "id": "compare",
+    "shows": "our estimates in the comparison with earlier committee shuffles",
+    "cwd": "code/research/pq-shuffle",
+    "cmd": "python3 -I compare.py",
+    "saved": "compare.out"
+   },
+   {
+    "id": "n100-silent",
+    "shows": "n = 100 with systematic openings and validators that withhold: bytes, and times that depend on the machine",
+    "cwd": "code/research/pq-shuffle-rs",
+    "cmd": "cargo run --release -- 100 4096 40 mac 1 systematic withhold",
+    "saved": "measurements/n100-silent.out",
+    "mixed": true
+   },
+   {
+    "id": "n1000",
+    "shows": "n = 1000",
+    "cwd": "code/research/pq-shuffle-rs",
+    "cmd": "cargo run --release -- 1000 4096 6x mac 1 systematic",
+    "saved": "measurements/n1000.out",
+    "mixed": true,
+    "by_name": "needs about 20 GB of memory"
+   },
+   {
+    "id": "tests",
+    "shows": "the tests, by name",
+    "cwd": "code/research/pq-shuffle-rs",
+    "cmd": "cargo test -- --list"
+   }
+  ]
  },
  "atomic-commit": {
   "title": "Who Must Be Safe for an Atomic Step?",
@@ -1064,13 +1178,30 @@
    ]
   },
   "not_references": {},
-  "superseded_sections": [],
+  "superseded_sections": [
+   "True, in the old draft, and not in"
+  ],
   "exclude": {},
   "sessions": [
    "Atomic_Commit_Rosters"
   ],
   "crates": [],
-  "files": {},
-  "reproduce": []
+  "files": {
+   "pqois:papers/atomic-commit/REFEREE.md": "internal review report",
+   "pqois:papers/atomic-commit/SECOND-READER.md": "internal review report",
+   "pqois:papers/atomic-commit/READER-3.md": "internal review report",
+   "pqois:papers/atomic-commit/READER-4.md": "internal review report",
+   "pqois:papers/atomic-commit/MECHANIZED.md": "what is machine-checked, and what the proofs found"
+  },
+  "reproduce": [
+   {
+    "id": "model",
+    "shows": "the tables of runs: every section of run.out",
+    "cwd": "pqois/docs/design/scripts/atomic-commit",
+    "cmd": "python3 -I run.py",
+    "saved": "run.out",
+    "by_name": "about 17 minutes; the last section needs several GB of memory"
+   }
+  ]
  }
 }

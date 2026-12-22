@@ -1,6 +1,6 @@
 """Shared parts of the archive tools: the local configuration, and reading a repository either at
 a commit or, for a dry run, from its working tree."""
-import hashlib, json, os, subprocess, sys
+import hashlib, json, os, re, subprocess, sys
 from functools import cached_property
 from pathlib import Path
 
@@ -66,6 +66,60 @@ class Repo:
     def has_commit(self, h):
         return subprocess.run(["git", "-C", str(self.root), "cat-file", "-e", h + "^{commit}"],
                               stderr=subprocess.DEVNULL).returncode == 0
+
+
+READS = re.compile(r"\\(input|include|includegraphics|bibliography|bibliographystyle)(?:\[[^\]]*\])?\{([^}]+)\}")
+READ_AS = {"input": [".tex", ""], "include": [".tex"], "bibliography": [".bib"], "bibliographystyle": [".bst"],
+           "includegraphics": ["", ".pdf", ".png"]}
+NOTES = ("NOTES.md", "OUTLINE-NOTES.md")
+
+
+def uncommented(tex):
+    return re.sub(r"(?<!\\)%.*", "", tex)
+
+
+def source_of(paper, source=None):
+    """(repository, the paper's directory, the directory of the text to archive). The second is where
+    papers.json puts the paper; the third is that directory unless another one is given."""
+    key, home = paper["source"]
+    return key, home, (source or home).rstrip("/")
+
+
+def tex_sources(repo, src):
+    """What main.tex in `src` reads, itself first, as repository paths; and what it names that is no file."""
+    if f"{src}/main.tex" not in repo.fileset:
+        sys.exit(f"no main.tex in {src} of {repo.key}")
+    want, missing, todo = [], [], [f"{src}/main.tex"]
+    while todo:
+        f = todo.pop(0)
+        if f in want:
+            continue
+        want.append(f)
+        if not f.endswith(".tex"):
+            continue
+        for cmd, arg in READS.findall(uncommented(repo.text(f))):
+            for a in arg.split(","):
+                hit = next((g for g in (os.path.normpath(f"{src}/{a.strip()}{e}") for e in READ_AS[cmd]) if g in repo.fileset), None)
+                if hit:
+                    todo.append(hit)
+                elif cmd != "bibliographystyle":
+                    missing.append(f"{os.path.relpath(f, src)}: \\{cmd}{{{a.strip()}}}")
+    return want, missing
+
+
+def notes_of(repo, home, src):
+    """The notes of the text in `src`: of each name, the file nearest to `src`, looking no higher than the
+    paper's directory."""
+    out, d = [], src
+    dirs = [d]
+    while d != home and d.startswith(home + "/"):
+        d = d.rsplit("/", 1)[0]
+        dirs.append(d)
+    for name in NOTES:
+        hit = next((f"{d}/{name}" for d in dirs if f"{d}/{name}" in repo.fileset), None)
+        if hit:
+            out.append(hit)
+    return out
 
 
 def repos(pins, dry_run):
