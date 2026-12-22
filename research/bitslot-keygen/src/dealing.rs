@@ -135,7 +135,7 @@ impl Round<'_> {
             Stage::Quotient,
             proofs.keys().map(|&d| self.board.record(Kind::Quotient, d)),
         )?;
-        let ch = Challenge::new(&seed);
+        let ch = Challenge::new(p.m, &seed);
         let mut pending = vec![];
         for (d, inbox) in proofs {
             let answers: Vec<_> = polynomials[&d]

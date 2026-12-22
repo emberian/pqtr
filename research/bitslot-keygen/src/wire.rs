@@ -287,7 +287,7 @@ pub fn size(p: Params, kind: Kind) -> usize {
     32 + 32 * p.n.next_power_of_two().ilog2() as usize
         + match kind {
             Kind::Bits => p.bits() * 3 / 2 + (p.l + 1) * EXT_BYTES,
-            Kind::Quotient => (super::proof::M + 1) * EXT_BYTES,
+            Kind::Quotient => (p.m + 1) * EXT_BYTES,
             _ => unreachable!(),
         }
 }

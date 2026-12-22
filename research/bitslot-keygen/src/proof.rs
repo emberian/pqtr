@@ -6,7 +6,6 @@ use pqtr_mpc::{
     sharing::{dot_base_ext, interpolate, random, weights},
 };
 
-pub const M: usize = 16;
 pub const S: usize = 8;
 pub const WIDTH: usize = 1536;
 
@@ -15,21 +14,42 @@ pub struct Params {
     pub n: usize,
     pub f: usize,
     pub l: usize,
+    pub m: usize,
+    pub keys: usize,
+    pub stride: usize,
 }
 
 impl Params {
     pub fn new(n: usize) -> Self {
+        Self::batch(n, 1)
+    }
+    pub fn batch(n: usize, keys: usize) -> Self {
         assert!((11..=3328).contains(&n));
+        assert!((1..=96).contains(&keys));
         let f = (n - 1) / 3;
         // Reserve enough bits even if f dealers are rejected.
-        let l = WIDTH.div_ceil((n - f) / S).div_ceil(M);
-        Self { n, f, l }
+        let stride = WIDTH.div_ceil((n - f) / S);
+        let bits = keys * stride;
+        // Minimize two L-vectors and one M-vector, with whole random bytes.
+        let m = (8..=552)
+            .step_by(8)
+            .min_by_key(|&m| 2 * bits.div_ceil(m) + m)
+            .unwrap();
+        let l = bits.div_ceil(m);
+        Self {
+            n,
+            f,
+            l,
+            m,
+            keys,
+            stride,
+        }
     }
     pub fn k(self) -> usize {
         2 * self.f + 1
     }
     pub fn bits(self) -> usize {
-        self.l * M
+        self.l * self.m
     }
 }
 
@@ -83,10 +103,10 @@ pub fn at(poly: &[K], x: F) -> K {
     poly.iter().rev().fold(K::ZERO, |acc, &c| acc.scale(x) + c)
 }
 
-fn nodes(quotient: bool) -> Vec<F> {
-    let start = if quotient { M } else { 0 };
+fn nodes(m: usize, quotient: bool) -> Vec<F> {
+    let start = if quotient { m } else { 0 };
     std::iter::once(F(0))
-        .chain((1..=M).map(|j| F((start + j) as u16)))
+        .chain((1..=m).map(|j| F((start + j) as u16)))
         .collect()
 }
 
@@ -99,14 +119,15 @@ fn gate(rho: &[K], values: impl Iterator<Item = K>) -> K {
 /// Evaluate the quotient outside the gate nodes. When a gate is nonzero,
 /// these M+1 samples still define a polynomial, but the identity fails at r.
 pub fn quotient(p: Params, first: &Row, rho: &[K]) -> Vec<Row> {
-    let mut h = random_rows(p.k(), 0, M + 1);
-    let xs = nodes(false);
-    let ys = nodes(true);
-    for (j, lam) in interpolate(&xs, &ys).chunks_exact(M + 1).enumerate() {
+    let m = p.m;
+    let mut h = random_rows(p.k(), 0, m + 1);
+    let xs = nodes(m, false);
+    let ys = nodes(m, true);
+    for (j, lam) in interpolate(&xs, &ys).chunks_exact(m + 1).enumerate() {
         let z = xs[1..].iter().fold(F(1), |v, &x| v * (ys[j] - x));
         let vals = first
             .bits
-            .chunks_exact(M)
+            .chunks_exact(m)
             .zip(&first.aux)
             .map(|(b, z)| z.scale(lam[0]) + K::from_base(pqtr_mpc::sharing::dot(b, &lam[1..])));
         h[0].aux[j] = gate(rho, vals).scale(z.inv());
@@ -133,20 +154,20 @@ pub struct Challenge {
     z: K,
 }
 
-fn outside_nodes(r: &K) -> bool {
-    r.0[1..].iter().any(|&x| x != F(0)) || r.0[0].0 > 2 * M as u16
+fn outside_nodes(m: usize, r: &K) -> bool {
+    r.0[1..].iter().any(|&x| x != F(0)) || r.0[0].0 > 2 * m as u16
 }
 
 impl Challenge {
-    pub fn new(seed: &[u8; 32]) -> Self {
+    pub fn new(m: usize, seed: &[u8; 32]) -> Self {
         let r = (0u64..)
             .map(|i| K::sample_shake(b"bitslot/r", &[seed, &i.to_le_bytes()], 1)[0])
-            .find(outside_nodes)
+            .find(|r| outside_nodes(m, r))
             .unwrap();
-        let xs = nodes(false);
+        let xs = nodes(m, false);
         Self {
             lam: lagrange(&xs, r),
-            mu: lagrange(&nodes(true), r),
+            mu: lagrange(&nodes(m, true), r),
             z: xs[1..]
                 .iter()
                 .fold(K::ONE, |v, &j| v * (r - K::from_base(j))),
@@ -154,9 +175,10 @@ impl Challenge {
     }
 
     pub fn answers(&self, first: &Row, second: &Row) -> Vec<K> {
+        let m = self.lam.len() - 1;
         let values = first
             .bits
-            .chunks_exact(M)
+            .chunks_exact(m)
             .zip(&first.aux)
             .map(|(bits, &z)| self.lam[0] * z + dot_base_ext(bits, &self.lam[1..]));
         values
@@ -174,14 +196,15 @@ mod tests {
     use super::*;
     #[test]
     fn bitslot_combined_proof() {
-        for i in 0..=2 * M {
-            assert!(!outside_nodes(&K::from_base(F(i as u16))));
+        let m = Params::new(16).m;
+        for i in 0..=2 * m {
+            assert!(!outside_nodes(m, &K::from_base(F(i as u16))));
         }
-        assert!(outside_nodes(&K::X));
+        assert!(outside_nodes(m, &K::X));
         let p = Params::new(16);
         let rho = K::sample_shake(b"rho", &[], p.l);
         let beta = K::sample_shake(b"beta", &[], p.l + 1);
-        let ch = Challenge::new(&[1; 32]);
+        let ch = Challenge::new(m, &[1; 32]);
         let mut first = deal(p);
         let h = quotient(p, &first[0], &rho);
         let a = ch.answers(&first[0], &h[0]);
@@ -199,5 +222,24 @@ mod tests {
         first[0].bits[0] = F(2);
         let h = quotient(p, &first[0], &rho);
         assert!(!ch.identity(&rho, &ch.answers(&first[0], &h[0])));
+    }
+}
+
+#[test]
+fn bitslot_batch_proof() {
+    for keys in [8, 96] {
+        let p = Params::batch(100, keys);
+        assert!(p.stride * p.keys <= p.bits());
+        let rho = K::sample_shake(b"batch", &[], p.l);
+        let ch = Challenge::new(p.m, &[7; 32]);
+        let mut b = deal(p);
+        for valid in [true, false] {
+            if !valid {
+                b[0].bits[p.stride * keys - 1] = F(2);
+            }
+            let h = quotient(p, &b[0], &rho);
+            let a = ch.answers(&b[0], &h[0]);
+            assert_eq!(ch.identity(&rho, &a), valid);
+        }
     }
 }
