@@ -3,6 +3,7 @@
 
 mod algebra;
 mod audit_v2;
+mod chain_rules;
 mod conformance;
 mod consensus_tests;
 mod dealproof;

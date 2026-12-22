@@ -57,11 +57,11 @@ fn steered_wcert(sim: &Sim, height: u64, id: &[u8]) -> Arc<WCert> {
     let w = steered_w(sim);
     let body = PreMsg {
         height,
-        pool: sim.setup.pool_of_height(height),
+        pool: height,
         id: id.to_vec(),
         dc_digest: [0; 32],
         pool_rec: sim.validators[0]
-            .pool_record(sim.setup.pool_of_height(height))
+            .pool_record(height)
             .unwrap()
             .digest(&sim.setup),
         omega: w,
@@ -92,10 +92,7 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
     // (1) A certificate with fewer than a quorum of valid signatures.
     let mut sim = boot(setup, &corrupt, &[1, 2], b"r2");
     sim.start_consensus(1, 2);
-    let forged_block = Arc::new(Block {
-        height: 1,
-        payload: b"adversary's block".to_vec(),
-    });
+    let forged_block = Arc::new(Block::new(1, b"adversary's block".to_vec()));
     let dc = undersigned_dc(&sim, forged_block.clone(), 0);
     assert!(!dc.verify(&sim.setup, &sim.roster));
     sim.deliver_direct(5, x, &NetMsg::Decision(dc));
@@ -115,10 +112,7 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
         DecisionCert {
             height: 2,
             round: 0,
-            block: Arc::new(Block {
-                height: 2,
-                payload: b"h2".to_vec(),
-            }),
+            block: Arc::new(Block::new(2, b"h2".to_vec())),
             precommits: real.precommits.clone(),
         },
         // ... as another round of height 1 (to a validator still at height 1 this would matter)
@@ -159,7 +153,13 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
     // (3b) real honest ω next to corrupt ω on another polynomial: not one polynomial
     let w_other = steered_w(&sim);
     let mut pres: Vec<Arc<Signed<PreMsg>>> = (0..5)
-        .map(|i| sim.validators[i].heights[&1].my_pre.clone().unwrap())
+        .map(|i| {
+            sim.validators[i].heights[&1]
+                .first()
+                .my_pre
+                .clone()
+                .unwrap()
+        })
         .collect();
     for &c in &corrupt {
         pres.push(Arc::new(sim.adv_sign(
@@ -192,7 +192,7 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
             .is_none()
     );
     sim.deliver_direct(5, x, &NetMsg::WCert(few));
-    assert!(sim.validators[x].heights[&1].w.is_none());
+    assert!(sim.validators[x].heights[&1].first().w.is_none());
     assert_eq!(sent_rel(&sim.validators[x], 1), 0);
     assert!(pool_is_locked(&sim, x, 1), "the pool is not consumed");
     // The real certificate (2f + 1 honest ω) is accepted.
@@ -206,9 +206,12 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
         Some(honest_w(&sim, 1))
     );
     sim.deliver_direct(1, x, &NetMsg::WCert(good.clone()));
-    assert_eq!(sim.validators[x].heights[&1].w, Some(honest_w(&sim, 1)));
+    assert_eq!(
+        sim.validators[x].heights[&1].first().w,
+        Some(honest_w(&sim, 1))
+    );
     // x echoes the value. A certificate alone draws no ζ: n - f validators must echo it.
-    assert!(sim.validators[x].heights[&1].my_echo.is_some());
+    assert!(sim.validators[x].heights[&1].first().my_echo.is_some());
     assert_eq!(sent_rel(&sim.validators[x], 1), 0);
     for i in (0..5).filter(|&i| i != x) {
         sim.deliver_direct(1, i, &NetMsg::WCert(good.clone()));
@@ -246,7 +249,7 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
     }
     sim.deliver_where(|m| m.to == x && is_echo(&m.msg));
     assert_eq!(
-        sim.validators[x].heights[&1].w,
+        sim.validators[x].heights[&1].first().w,
         Some(steered_w(&sim)),
         "mutation: steered w accepted"
     );
@@ -284,22 +287,23 @@ fn c1v2_no_fork2_path_and_one_identity_per_pool() {
     decide_holding_release(&mut sim, 1, 1);
     let x = 0usize;
     let id = sim.validators[x].heights[&1].id.clone();
-    let first = sim.validators[x].heights[&1].my_pre.clone().unwrap();
+    let first = sim.validators[x].heights[&1]
+        .first()
+        .my_pre
+        .clone()
+        .unwrap();
     // The pool is bound to id_h: another identity at the same height is refused, a
     // retransmission for the same identity gives the same ω.
     let other = release::identity(&sim.setup, 1, &[9u8; 32]);
     assert_eq!(
-        sim.validators[x].make_pre(1, &other, [0; 32]).err(),
+        sim.validators[x].make_pre(1, 1, &other, [0; 32]).err(),
         Some(PoolError::LockedToOther)
     );
-    let again = sim.validators[x].make_pre(1, &id, [0; 32]).unwrap();
+    let again = sim.validators[x].make_pre(1, 1, &id, [0; 32]).unwrap();
     assert_eq!(again.body.omega, first.body.omega);
     // A conflicting decision certificate needs a quorum of signatures. With f corrupt keys the
     // adversary has f valid ones.
-    let conflicting = Arc::new(Block {
-        height: 1,
-        payload: b"fork".to_vec(),
-    });
+    let conflicting = Arc::new(Block::new(1, b"fork".to_vec()));
     let dc = undersigned_dc(&sim, conflicting.clone(), 1);
     assert!(!dc.verify(&sim.setup, &sim.roster));
     sim.deliver_direct(5, x, &NetMsg::Decision(dc));
@@ -309,11 +313,11 @@ fn c1v2_no_fork2_path_and_one_identity_per_pool() {
     sim.run(100_000);
     assert_released(&sim, 1);
     assert_eq!(
-        sim.validators[x].make_pre(1, &id, [0; 32]).err(),
+        sim.validators[x].make_pre(1, 1, &id, [0; 32]).err(),
         Some(PoolError::Consumed)
     );
     assert_eq!(
-        sim.validators[x].make_pre(1, &other, [0; 32]).err(),
+        sim.validators[x].make_pre(1, 1, &other, [0; 32]).err(),
         Some(PoolError::Consumed)
     );
     assert_eq!(sent_rel(&sim.validators[x], 1), 1);
@@ -354,7 +358,7 @@ fn c1v2_no_fork2_path_and_one_identity_per_pool() {
     );
     let fork_id = release::identity(&sim.setup, 1, &conflicting.outcome());
     assert_eq!(
-        sim.validators[x].make_pre(1, &fork_id, [0; 32]).err(),
+        sim.validators[x].make_pre(1, 1, &fork_id, [0; 32]).err(),
         Some(PoolError::LockedToOther)
     );
 
@@ -365,11 +369,12 @@ fn c1v2_no_fork2_path_and_one_identity_per_pool() {
     let mut sim = boot(broken, &[5, 6], &[1], b"r3");
     decide_holding_release(&mut sim, 1, 1);
     let second = sim.validators[x]
-        .make_pre(1, &other, [0; 32])
+        .make_pre(1, 1, &other, [0; 32])
         .expect("mutation: pool re-locked");
     assert_ne!(
         second.body.omega,
         sim.validators[x].heights[&1]
+            .first()
             .my_pre
             .as_ref()
             .unwrap()
@@ -387,7 +392,13 @@ fn forged_pres(sim: &Sim, height: u64) -> Vec<Arc<Signed<PreMsg>>> {
     let mut rows: Vec<&[u64]> = vec![w_forged.0.as_slice()];
     let honest_pres: Vec<Arc<Signed<PreMsg>>> = honest[..f]
         .iter()
-        .map(|&h| sim.validators[h].heights[&height].my_pre.clone().unwrap())
+        .map(|&h| {
+            sim.validators[h].heights[&height]
+                .first()
+                .my_pre
+                .clone()
+                .unwrap()
+        })
         .collect();
     for (k, &h) in honest[..f].iter().enumerate() {
         xs.push(sim.shamir.alphas[h]);
@@ -427,24 +438,27 @@ fn w_certificate_case(n: usize, f: usize, mutate: bool) {
     // Deliver to the target: the f honest ω on both polynomials and the f forged ones. With its
     // own ω it now holds f + 1 honest and f corrupt points.
     sim.deliver_where(|m| m.to == target && is_pre(&m.msg) && (m.from < f || m.from >= n - f));
-    assert_eq!(sim.validators[target].heights[&1].pres.len(), 2 * f + 1);
+    assert_eq!(
+        sim.validators[target].heights[&1].first().pres.len(),
+        2 * f + 1
+    );
     if mutate {
         assert_eq!(
-            sim.validators[target].heights[&1].w,
+            sim.validators[target].heights[&1].first().w,
             Some(steered_w(&sim)),
             "mutation: with 2f agreeing points accepted, the forged w is certified"
         );
         let hr = &sim.validators[target].heights[&1];
         let forged_digest = release::w_digest(1, 1, &hr.id, &steered_w(&sim));
         assert_eq!(
-            hr.my_echo.as_ref().map(|e| e.body.w_digest),
+            hr.first().my_echo.as_ref().map(|e| e.body.w_digest),
             Some(forged_digest),
             "mutation: and echoed"
         );
         return;
     }
     assert!(
-        sim.validators[target].heights[&1].w.is_none(),
+        sim.validators[target].heights[&1].first().w.is_none(),
         "not yet decodable, and no wrong w"
     );
     assert_eq!(sent_rel(&sim.validators[target], 1), 0);
@@ -453,7 +467,7 @@ fn w_certificate_case(n: usize, f: usize, mutate: bool) {
     let w = honest_w(&sim, 1);
     for &i in &sim.honest() {
         let v = &sim.validators[i];
-        assert_eq!(v.heights[&1].w.as_ref(), Some(&w), "validator {i}");
+        assert_eq!(v.heights[&1].first().w.as_ref(), Some(&w), "validator {i}");
         let mut accused: Vec<usize> = v
             .evidence
             .iter()
@@ -512,7 +526,7 @@ fn release_with_bad_shares(sim: &mut Sim, height: u64, last: u64, errors: usize)
     let mut rng = ShakeRng::from_parts(&[b"bad-shares", &height.to_le_bytes()]);
     let theirs: Vec<Arc<Signed<RelMsg>>> = corrupt
         .iter()
-        .filter_map(|&c| sim.validators[c].heights[&height].my_rel.clone())
+        .filter_map(|&c| sim.validators[c].heights[&height].first().my_rel.clone())
         .collect();
     sim.drop_where(|m| {
         is_rel(&m.msg) && height_of(&m.msg) == Some(height) && corrupt.contains(&m.from)
@@ -603,16 +617,22 @@ fn c1v2_release_robust_to_f_kernel_preserving_shares() {
             .map(|&c| {
                 shift_rel(
                     &sim,
-                    sim.validators[c].heights[&1].my_rel.as_ref().unwrap(),
+                    sim.validators[c].heights[&1]
+                        .first()
+                        .my_rel
+                        .as_ref()
+                        .unwrap(),
                     &mut rng,
                 )
             })
             .collect();
-        shares.extend(
-            sim.honest()
-                .iter()
-                .map(|&i| sim.validators[i].heights[&1].my_rel.clone().unwrap()),
-        );
+        shares.extend(sim.honest().iter().map(|&i| {
+            sim.validators[i].heights[&1]
+                .first()
+                .my_rel
+                .clone()
+                .unwrap()
+        }));
         let id = sim.validators[0].heights[&1].id.clone();
         let mpk = sim.validators[0].mpk.clone().unwrap();
         let w = honest_w(&sim, 1);
@@ -679,7 +699,7 @@ fn c1v2_attribution_of_off_polynomial_shares() {
     // The puppets hold the honest w (they also decoded), so their ζ exist; shift them.
     let theirs: Vec<Arc<Signed<RelMsg>>> = corrupt
         .iter()
-        .filter_map(|&c| sim.validators[c].heights[&1].my_rel.clone())
+        .filter_map(|&c| sim.validators[c].heights[&1].first().my_rel.clone())
         .collect();
     assert_eq!(theirs.len(), 2);
     sim.drop_where(|m| is_rel(&m.msg) && m.from >= 5);
@@ -732,7 +752,11 @@ fn c1v2_attribution_of_off_polynomial_shares() {
     );
     // Nor on a value that is on the polynomial: the ω validator 5's own share gives, which it
     // signed and never sent, next to the full certificate.
-    let on_poly = sim.validators[5].heights[&1].my_pre.clone().unwrap();
+    let on_poly = sim.validators[5].heights[&1]
+        .first()
+        .my_pre
+        .clone()
+        .unwrap();
     assert_ne!(on_poly.body.omega, real.bad.body.omega);
     let framed = OffPolynomial {
         certificate: real.certificate.clone(),
@@ -776,7 +800,13 @@ fn c1v2_releaser_oblivious_and_subset_agreement() {
     let mpk = sim.validators[0].mpk.clone().unwrap();
     let w = honest_w(&sim, 1);
     let rels: Vec<Arc<Signed<RelMsg>>> = (0..n)
-        .map(|i| sim.validators[i].heights[&1].my_rel.clone().unwrap())
+        .map(|i| {
+            sim.validators[i].heights[&1]
+                .first()
+                .my_rel
+                .clone()
+                .unwrap()
+        })
         .collect();
     let combine = |members: &[usize]| {
         let subset: Vec<Arc<Signed<RelMsg>>> = members.iter().map(|&i| rels[i].clone()).collect();
@@ -810,7 +840,13 @@ fn c1v2_releaser_oblivious_and_subset_agreement() {
         height: 1,
         id: id.clone(),
         pres: (0..5)
-            .map(|i| sim.validators[i].heights[&1].my_pre.clone().unwrap())
+            .map(|i| {
+                sim.validators[i].heights[&1]
+                    .first()
+                    .my_pre
+                    .clone()
+                    .unwrap()
+            })
             .collect(),
     };
     assert_eq!(
@@ -862,4 +898,85 @@ fn c1v2_releaser_oblivious_and_subset_agreement() {
         ibe::decrypt_with(&sim.ring, &mpk, &bounds, &id, key, &rogue, b"", false).unwrap(),
         b"msg"
     );
+}
+
+/// A validator decodes at most [`MAX_WCERT_DECODINGS`] certificates from others for one height,
+/// however many it is sent: each decoding is one more chance for a row off the polynomial to
+/// pass the decoder's combinations. It needs none of them: the ω it holds certify `w`.
+#[test]
+fn c1v2_certificates_decoded_for_a_height_are_bounded() {
+    use crate::validator::MAX_WCERT_DECODINGS;
+    let mut sim = boot(toy(7, 2), &[5, 6], &[1], b"wcert-cap");
+    decide_holding_release(&mut sim, 1, 1);
+    let id = sim.validators[0].heights[&1].id.clone();
+    let before = sim.validators[0].decodings;
+    for _ in 0..50 {
+        // Two valid signatures and five that are not: decoded, and found to certify nothing.
+        let wc = steered_wcert(&sim, 1, &id);
+        sim.deliver_direct(5, 0, &NetMsg::WCert(wc));
+    }
+    assert_eq!(
+        sim.validators[0].decodings - before,
+        MAX_WCERT_DECODINGS as u64
+    );
+    assert!(sim.validators[0].heights[&1].first().w.is_none());
+    sim.run(1_000_000);
+    assert_released(&sim, 1);
+    assert_no_honest_blamed(&sim);
+}
+
+/// The echo record across a restart. A validator that restarts with its record echoes for no
+/// pool in it. One that restarts without the record cannot know for which pools it echoed: it
+/// abstains for every pool its chain state had assigned by then, and echoes as usual for pools
+/// assigned afterwards.
+#[test]
+fn c1v2_a_restarted_validator_echoes_only_for_pools_it_can_account_for() {
+    use crate::sim::Event;
+    let mut sim = boot(toy(7, 2), &[], &[1, 2, 3], b"echo-restart");
+    sim.record_events = true;
+    let echoes = |sim: &Sim, from: usize, pool: u64| {
+        sim.events
+            .iter()
+            .filter(|e| matches!(e, Event::Emit { from: f, msg: NetMsg::Echo(m) } if *f == from && m.body.pool == pool))
+            .count()
+    };
+    sim.start_consensus(1, 3);
+    sim.deliver_where(|m| height_of(&m.msg) == Some(1));
+    for i in 0..7 {
+        assert_eq!(echoes(&sim, i, 1), 1);
+        assert!(sim.validators[i].echo_record().contains_key(&1));
+    }
+    // Validator 0 comes back without its record, validator 1 with it.
+    sim.validators[0].restart(None);
+    let record = sim.validators[1].echo_record().clone();
+    sim.validators[1].restart(Some(record));
+    assert!(sim.validators[0].echo_record().is_empty());
+    // Each is handed an ω of height 1 again, which makes it look at the pool's certificate.
+    let again = NetMsg::Pre(
+        sim.validators[3].heights[&1]
+            .first()
+            .my_pre
+            .clone()
+            .unwrap(),
+    );
+    for to in [0usize, 1] {
+        sim.deliver_direct(3, to, &again);
+        assert_eq!(
+            echoes(&sim, to, 1),
+            1,
+            "validator {to} echoed for pool 1 a second time"
+        );
+    }
+    // Pools 2 and 3 are assigned after the restart: everyone echoes once, and both heights are
+    // released.
+    sim.run(1_000_000);
+    for i in 0..7 {
+        assert_eq!(
+            (echoes(&sim, i, 1), echoes(&sim, i, 2), echoes(&sim, i, 3)),
+            (1, 1, 1),
+            "validator {i}"
+        );
+    }
+    assert_released(&sim, 2);
+    assert_released(&sim, 3);
 }

@@ -248,6 +248,7 @@ fn main() {
     // Pre: honest ω; corrupt validators send `bad_omega` off-polynomial ω and nothing else.
     let t0 = Instant::now();
     let template: PreMsg = sim.validators[0].heights[&1]
+        .first()
         .my_pre
         .as_ref()
         .unwrap()
@@ -281,13 +282,14 @@ fn main() {
         t0.elapsed().as_secs_f64()
     );
     let have_w = (0..n - f)
-        .filter(|&i| sim.validators[i].heights[&1].w.is_some())
+        .filter(|&i| sim.validators[i].heights[&1].first().w.is_some())
         .count();
     println!("pre.honest_with_w = {have_w} of {}", n - f);
 
     // Echo: every validator that certified w signs its digest; ζ waits for n - f of them.
     let t0 = Instant::now();
     let echo = sim.validators[0].heights[&1]
+        .first()
         .my_echo
         .as_ref()
         .expect("echo")
@@ -309,7 +311,7 @@ fn main() {
     let t0 = Instant::now();
     let theirs: Vec<Arc<Signed<RelMsg>>> = corrupt
         .iter()
-        .filter_map(|&c| sim.validators[c].heights[&1].my_rel.clone())
+        .filter_map(|&c| sim.validators[c].heights[&1].first().my_rel.clone())
         .collect();
     sim.drop_where(|m| matches!(m.msg, NetMsg::Rel(_)) && m.from >= n - f);
     for m in theirs.iter().take(bad_zeta) {
@@ -329,6 +331,7 @@ fn main() {
         sim.inject_broadcast(bad.signer, NetMsg::Rel(bad));
     }
     let rel_template = sim.validators[0].heights[&1]
+        .first()
         .my_rel
         .as_ref()
         .unwrap()
@@ -390,6 +393,46 @@ fn main() {
     println!("honest_with_key = {with_key} of {}", n - f);
     assert_eq!(with_key, n - f);
 
+    // The chain rules: the key goes on chain as `Done(1, key)` in a later block. Applying that
+    // block is one `KeyValid` and the bookkeeping of the queues.
+    {
+        use pqtr_c1::chain::{ChainCtx, Tx};
+        use pqtr_c1::consensus::Block;
+        let mut chain = sim.validators[0].chain.clone().expect("chain state");
+        let attempt: Vec<(u32, u64, u64)> = chain
+            .attempts(1)
+            .map(|(k, a)| (k, a.pool, a.number))
+            .collect();
+        println!("chain.assignment_of_height_1 = {attempt:?} (attempt, pool, number)");
+        let tx = Tx::Done(posted.clone());
+        println!(
+            "tx_done_bytes = {}",
+            pqtr_c1::sim::tx_wire_bytes(&setup, &tx)
+        );
+        let block = Block::with_txs(2, b"bench".to_vec(), vec![tx]);
+        let ctx = ChainCtx {
+            ring: &sim.ring,
+            shamir: &sim.shamir,
+            roster: &sim.roster,
+            mpk: &mpk,
+        };
+        let t0 = Instant::now();
+        chain.apply(&ctx, &block);
+        println!(
+            "chain.apply_block_with_done_ms = {:.2} (done: {})",
+            1000.0 * t0.elapsed().as_secs_f64(),
+            chain.is_done(1)
+        );
+        let t0 = Instant::now();
+        for h in 3..1003u64 {
+            chain.apply(&ctx, &Block::new(h, Vec::new()));
+        }
+        println!(
+            "chain.apply_empty_block_us = {:.2}",
+            1e6 * t0.elapsed().as_secs_f64() / 1000.0
+        );
+    }
+
     // Evidence held by validator 0.
     let ev = &sim.validators[0].evidence;
     let mut culprits: Vec<usize> = ev.iter().map(|e| e.culprit()).collect();
@@ -413,6 +456,7 @@ fn main() {
 
     // Single-validator operations.
     let pres: Vec<Arc<Signed<PreMsg>>> = sim.validators[0].heights[&1]
+        .first()
         .pres
         .values()
         .cloned()
@@ -435,6 +479,7 @@ fn main() {
     );
     let w = Poly(c.value);
     let rels: Vec<Arc<Signed<RelMsg>>> = sim.validators[0].heights[&1]
+        .first()
         .rels
         .values()
         .cloned()

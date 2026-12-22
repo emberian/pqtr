@@ -247,6 +247,9 @@ pub struct Setup {
     pub f: usize,
     pub chain_id: u64,
     pub epoch: u64,
+    /// Round length, pool stock, sessions per block and retry delay of the chain
+    /// (`chain::ChainParams`).
+    pub chain: crate::chain::ChainParams,
     /// Mechanism switches. Every switch is on outside `cfg(test)`.
     pub mech: Mech,
 }
@@ -298,6 +301,7 @@ impl Setup {
             f,
             chain_id: 1,
             epoch: 0,
+            chain: crate::chain::ChainParams::DEFAULT,
             mech: Mech::ALL_ON,
         }
     }
@@ -382,29 +386,20 @@ impl Setup {
         )
     }
 
-    /// Releases one master key is budgeted for (theorem.md C4).
-    #[inline]
-    pub fn release_budget(&self) -> u64 {
-        1u64 << self.params.log2_releases.min(63)
-    }
-
-    /// Whether a ζ may be sent for this pool: only the pools `0 .. release_budget()` are ever
-    /// released under one master key.
+    /// Releases one master key is budgeted for (theorem.md C4): the chain assigns at most this
+    /// many pools to heights under one master key (`chain::ChainState`, Rule 3), and an honest
+    /// validator sends ζ only on an assigned pool.
     ///
     /// The bound of theorem.md is in the number of pools for which any honest validator sends
     /// a ζ: one honest ζ and the `f` shares of the corrupt validators already determine the
     /// released key, a hint on the long-term secret. A count kept by each validator does not
     /// bound that number: with the network's help different validators spend their counts on
-    /// different heights, up to `(n - f)` times the budget. A bound on the pool index does.
+    /// different heights, up to `(n - f)` times the budget. The chain's count does: it is a
+    /// function of the decided blocks, the same at every validator, and a pool is assigned at
+    /// most once (consistency-liveness.md, Lemma I (I6)).
     #[inline]
-    pub fn pool_within_budget(&self, pool: u64) -> bool {
-        pool < self.release_budget()
-    }
-
-    /// Pool used by height `h` (spec §3: one pool per height).
-    #[inline]
-    pub fn pool_of_height(&self, h: u64) -> u64 {
-        h
+    pub fn release_budget(&self) -> u64 {
+        1u64 << self.params.log2_releases.min(63)
     }
 
     /// Bound of `KeyValid` on `||z3||_2`: `f` committee dealers at `gamma_key` times the honest
@@ -489,6 +484,12 @@ pub enum Mechanism {
     /// and a repeated ω is answered with the key or the W-certificate (off: every message is
     /// sent once).
     Retransmit = 1 << 18,
+    /// A height whose key is not on chain `T` blocks after its latest assignment is given
+    /// another pool (off: one pool per height, for good).
+    RetryPool = 1 << 20,
+    /// A validator that closed a session without a dealer's share asks for the envelope again,
+    /// and a dealer sends it again (off: a share missing at the close is missing for good).
+    LateEnvelope = 1 << 21,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

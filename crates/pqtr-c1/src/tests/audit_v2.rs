@@ -404,10 +404,11 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
     }
     assert!(sim.honest_evidence().is_empty());
 
-    // 4. Open issue (IMPLEMENTATION_NOTES A7): corrupt dealer 5 withholds validator 2's envelope
-    //    and 2's complaint misses the session. 5 stays qualified and 2 has no share of the pool.
-    //    Secrecy is unaffected. With the f corrupt validators silent, height 4 has 2f ω and is
-    //    not released.
+    // 4. Corrupt dealer 5 withholds validator 2's envelope and 2's complaint misses the
+    //    session. 5 stays qualified and 2 has no share of the pool; 5 does not send the envelope
+    //    again. Secrecy is unaffected. With the f corrupt validators silent, the pool gives
+    //    height 4 2f ω and no key. (The height is then given another pool:
+    //    `c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool`.)
     let (mut sim, _report) = run(DealingDelays {
         envelopes: [(5, 2)].into(),
         complaints: [(2, 5)].into(),
@@ -426,14 +427,17 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
         sim.validators[3].pool_state(pool),
         Some(PoolState::Unused(_))
     ));
-    silence_corrupt_release(&mut sim);
+    sim.corrupt_filter = Some(Box::new(|_, m: NetMsg| match m {
+        NetMsg::Pre(_) | NetMsg::Echo(_) | NetMsg::Rel(_) | NetMsg::Envelope(_) => vec![],
+        other => vec![other],
+    }));
     sim.start_consensus(pool, pool);
     sim.run(1_000_000);
     assert!(sim.validators[2].has_decided(pool));
     assert_eq!(sent_pre(&sim.validators[2], pool), 0);
     assert!(
         !released_anywhere(&sim, pool),
-        "open issue: this height is not released"
+        "this pool does not release the height"
     );
 }
 
@@ -468,7 +472,11 @@ fn c1v2_forged_early_messages_do_not_block_release() {
         let mut sim = boot(setup, &[5, 6], &[1], b"audit-early");
         silence_corrupt_release(&mut sim);
         fast_decider_schedule(&mut sim);
-        let real = sim.validators[0].heights[&1].my_pre.clone().unwrap();
+        let real = sim.validators[0].heights[&1]
+            .first()
+            .my_pre
+            .clone()
+            .unwrap();
         let fake = Arc::new(Signed::from_parts(
             PreMsg {
                 ..real.body.clone()
@@ -490,7 +498,7 @@ fn c1v2_forged_early_messages_do_not_block_release() {
             assert_released(&sim, 1);
         } else {
             let w_at: Vec<bool> = (0..=4)
-                .map(|i| sim.validators[i].heights[&1].w.is_some())
+                .map(|i| sim.validators[i].heights[&1].first().w.is_some())
                 .collect();
             assert_eq!(
                 w_at,
@@ -519,7 +527,11 @@ fn c1v2_forged_early_rel_does_not_block_a_late_validator() {
     assert!(!sim.validators[4].has_decided(1));
     // Forged ω and ζ under every other honest index reach 4 before it decides, as standalone
     // messages and as extensions of a (valid) vote of the corrupt validator 5.
-    let pre0 = sim.validators[0].heights[&1].my_pre.clone().unwrap();
+    let pre0 = sim.validators[0].heights[&1]
+        .first()
+        .my_pre
+        .clone()
+        .unwrap();
     for signer in 0..4usize {
         let fake_pre = Arc::new(Signed::from_parts(
             pre0.body.clone(),
@@ -839,10 +851,12 @@ fn c1v2_future_round_state_is_bounded_per_signer() {
     assert_released(&sim, 1);
 }
 
-/// Audit P2-5, second half, as corrected with the proof: ζ is sent only for the pools
-/// `0 .. 2^log2_releases`, whatever a validator has released before. (A count per validator, the
-/// first form of this rule, lets the network spread the validators' counts over different
-/// heights: every height at which one honest validator releases gives the adversary a hint.)
+/// Audit P2-5, second half, as corrected with the proof and then with the chain rules: ζ is
+/// sent only under the assignments the chain numbered `0 .. 2^log2_releases`, whatever a
+/// validator has released before. (A count per validator, the first form of this rule, lets the
+/// network spread the validators' counts over different heights: every height at which one
+/// honest validator releases gives the adversary a hint. A bound on the pool index, the second
+/// form, says nothing once a height can be given a second pool.)
 #[test]
 fn c1v2_release_budget_is_enforced() {
     let params = C1Params {
@@ -852,27 +866,25 @@ fn c1v2_release_budget_is_enforced() {
     let setup = Setup::new(params, 4, 1);
     assert_eq!(setup.release_budget(), 2);
     let mut sim = boot(setup, &[], &[1, 2, 3], b"budget");
-    assert!(setup.pool_within_budget(1) && !setup.pool_within_budget(2));
     sim.start_consensus(1, 3);
     sim.run(1_000_000);
     assert_released(&sim, 1);
+    assert_released(&sim, 2);
     for v in &sim.validators {
-        assert_eq!(v.releases(), 1);
-        // Pools 2 and 3 are outside the budget for every validator, although each of them has
-        // released only once.
-        for h in [2u64, 3] {
-            assert!(v.has_decided(h));
-            assert_eq!(sent_rel(v, h), 0);
-            assert!(v.trace.contains(&Trace::PoolRefused {
-                height: h,
-                reason: PoolError::BudgetExhausted
-            }));
-            assert!(
-                matches!(v.pool_state(h), Some(PoolState::Locked { .. })),
-                "the share is kept, not released"
-            );
-            assert!(key_of(v, h).is_none());
-        }
+        assert_eq!(v.releases(), 2);
+        let chain = v.chain.as_ref().unwrap();
+        assert_eq!(chain.used(), 2);
+        // The budget is spent. Height 3 is decided and waits for the next master key: the chain
+        // assigns it no pool although pool 3 is ready, no validator sends ω or ζ for it, the
+        // pool stays unused, and the chain opens no session.
+        assert!(v.has_decided(3));
+        assert_eq!(chain.attempts(3).count(), 0);
+        assert_eq!(chain.demand().collect::<Vec<_>>(), vec![(3, 1)]);
+        assert_eq!(chain.ready().collect::<Vec<_>>(), vec![3]);
+        assert_eq!(chain.open_sessions().count(), 0);
+        assert_eq!(sent_pre(v, 3) + sent_rel(v, 3), 0);
+        assert!(matches!(v.pool_state(3), Some(PoolState::Unused(_))));
+        assert!(key_of(v, 3).is_none());
     }
 }
 
@@ -930,7 +942,10 @@ fn c1v2_prep_never_replaces_a_pool() {
             pool: 2,
             reason: PrepError::AlreadyDealt
         }));
-        assert_eq!(v.make_pre(1, &id, [0; 32]).err(), Some(PoolError::Consumed));
+        assert_eq!(
+            v.make_pre(1, 1, &id, [0; 32]).err(),
+            Some(PoolError::Consumed)
+        );
     }
     match sim.validators[0].pool_state(2) {
         Some(PoolState::Unused(share)) => assert_eq!(share.p0, p0_before),

@@ -6,25 +6,62 @@
 //! vote signature does not cover the extension, and this module never looks at it: vote validity
 //! cannot depend on it.
 
+use crate::chain::Tx;
 use crate::msg::{Hasher, Roster, Signable, Signed};
 use crate::params::Setup;
 use pqtr_core::Hash;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Most transactions a proposer puts in one block.
+pub const MAX_BLOCK_TXS: usize = 4096;
+
+#[derive(Clone, Debug)]
 pub struct Block {
     pub height: u64,
     pub payload: Vec<u8>,
+    /// Transactions (`chain::Tx`): the transcripts of the Prep sessions and the posted keys.
+    /// This module never looks inside them: a block is valid whatever they are.
+    pub txs: Vec<Tx>,
+    id: std::sync::OnceLock<Hash>,
 }
 
+impl PartialEq for Block {
+    fn eq(&self, other: &Self) -> bool {
+        self.id() == other.id()
+    }
+}
+
+impl Eq for Block {}
+
 impl Block {
-    /// `id(v)`.
+    /// A block without transactions.
+    pub fn new(height: u64, payload: Vec<u8>) -> Self {
+        Self::with_txs(height, payload, Vec::new())
+    }
+
+    pub fn with_txs(height: u64, payload: Vec<u8>, txs: Vec<Tx>) -> Self {
+        Self {
+            height,
+            payload,
+            txs,
+            id: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// `id(v)`. It binds the transactions and their order. Computed once: a block is not
+    /// changed after it is built.
     pub fn id(&self) -> Hash {
-        Hasher::new(b"c1v2/block-id")
-            .u64(self.height)
-            .bytes(&self.payload)
-            .finish()
+        *self.id.get_or_init(|| {
+            let mut h = Hasher::new(b"c1v2/block-id")
+                .u64(self.height)
+                .bytes(&self.payload)
+                .u64(self.txs.len() as u64);
+            for tx in &self.txs {
+                h = h.hash(&tx.digest());
+            }
+            h.finish()
+        })
     }
 
     /// The outcome digest `X(v)` that names the release key (spec §6). Derived from the block.
@@ -227,6 +264,9 @@ pub struct Tendermint {
     started: bool,
     /// Prefix of the payload this validator proposes (`getValue()`).
     pub payload_tag: Vec<u8>,
+    /// Transactions waiting for a block. A proposal of this validator carries the first
+    /// [`MAX_BLOCK_TXS`] of them; the owner removes what a decided block included.
+    pub pending_txs: Vec<Tx>,
 }
 
 pub fn proposer(n: usize, height: u64, round: u32) -> usize {
@@ -253,6 +293,7 @@ impl Tendermint {
             last_height: u64::MAX,
             started: false,
             payload_tag: Vec::new(),
+            pending_txs: Vec::new(),
         }
     }
 
@@ -269,10 +310,13 @@ impl Tendermint {
             )
             .as_bytes(),
         );
-        Arc::new(Block {
-            height: self.height,
-            payload,
-        })
+        let txs = self
+            .pending_txs
+            .iter()
+            .take(MAX_BLOCK_TXS)
+            .cloned()
+            .collect();
+        Arc::new(Block::with_txs(self.height, payload, txs))
     }
 
     fn vote(

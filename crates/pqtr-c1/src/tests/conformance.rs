@@ -152,77 +152,66 @@ fn c1v2_prep_committee_and_qualified_minimum() {
     );
 }
 
-/// Slot-bound identities (IMPLEMENTATION_NOTES §slot-bound): the identity is a function of the
-/// height, ω is exchanged when the pool is dealt, and ζ is the only message after the decision.
+/// Slot identities (IMPLEMENTATION_NOTES §slot-bound): the identity is a function of the height,
+/// so a sender can encrypt to a height before anything about it exists. The release is the one
+/// of content identities: nothing about a pool is sent before the height is decided and the
+/// chain has assigned the pool. (ω when the pool is dealt, which this mode once had, needs a pool
+/// bound to a height before the height is decided; the chain assigns pools at the decision.)
 #[test]
-fn c1v2_slot_bound_release_is_one_message_after_decision() {
+fn c1v2_slot_identities_are_released_after_the_decision() {
     use crate::release;
     use crate::sim::Event;
     let setup = toy(7, 2);
-    let mut sim = boot(setup, &[], &[1, 2], b"slot");
+    let mut sim = boot(setup, &[], &[1, 2, 3, 4], b"slot");
     for v in &mut sim.validators {
         v.config.slot_bound = true;
     }
     // A sender can encrypt to "height 2" before anything about height 2 exists.
     let id2 = release::slot_identity(&setup, 2);
     let ct = encrypt_to(&sim, &id2, b"time-locked");
-    // ω for both pools right after Prep; w is certified before any consensus message.
-    for h in [1u64, 2] {
-        for i in 0..setup.n {
-            let outs = sim.validators[i].slot_pre(h);
-            for o in outs {
-                if let crate::validator::Out::Broadcast(m) = o {
-                    sim.inject_or_send(i, m);
-                }
-            }
-        }
-    }
-    sim.run(1_000_000);
-    for i in 0..setup.n {
-        assert!(sim.validators[i].heights[&2].w.is_some());
-        assert_eq!(
-            sent_rel(&sim.validators[i], 2),
-            0,
-            "no ζ before the decision"
-        );
-    }
-    // Consensus; after each decision the only release message is ζ.
     sim.record_events = true;
-    sim.start_consensus(1, 2);
-    // Height 1 only. w for height 2 is already certified, but ζ(2) must wait for the decision
-    // of height 2: a retransmitted ω for height 2 arriving now triggers nothing.
-    sim.deliver_where(|m| is_consensus(&m.msg) && height_of(&m.msg) == Some(1));
+    sim.start_consensus(1, 4);
+    // Height 1 only: nothing for height 2 is on the wire, although its identity is public and
+    // its pool is dealt.
+    sim.deliver_where(|m| height_of(&m.msg) == Some(1));
     for i in 0..setup.n {
         assert!(sim.validators[i].has_decided(1) && !sim.validators[i].has_decided(2));
-        let again = sim.validators[(i + 1) % setup.n].heights[&2]
-            .my_pre
-            .clone()
-            .unwrap();
-        sim.deliver_direct((i + 1) % setup.n, i, &crate::validator::NetMsg::Pre(again));
-        assert_eq!(
-            sent_rel(&sim.validators[i], 2),
-            0,
-            "ζ(2) before the decision of height 2"
-        );
+        assert!(matches!(
+            sim.validators[i].pool_state(2),
+            Some(crate::release::PoolState::Unused(_))
+        ));
     }
+    let for_height_2 = |sim: &Sim| {
+        sim.events
+            .iter()
+            .filter(|e| match e {
+                Event::Emit { msg, .. } => {
+                    (is_pre(msg) || is_echo(msg) || is_rel(msg)) && height_of(msg) == Some(2)
+                }
+                _ => false,
+            })
+            .count()
+    };
+    assert_eq!(
+        for_height_2(&sim),
+        0,
+        "ω, echo or ζ of height 2 before its decision"
+    );
     sim.run(1_000_000);
-    let after: Vec<&'static str> = sim
-        .events
-        .iter()
-        .filter_map(|e| match e {
-            Event::Emit { msg, .. } if is_pre(msg) => Some("pre"),
-            Event::Emit { msg, .. } if is_rel(msg) => Some("rel"),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(after.iter().filter(|k| **k == "pre").count(), 0);
-    assert_eq!(after.iter().filter(|k| **k == "rel").count(), 2 * setup.n);
+    assert_eq!(for_height_2(&sim), 3 * setup.n);
+    assert_eq!(assert_released(&sim, 1), release::slot_identity(&setup, 1));
     assert_eq!(assert_released(&sim, 2), id2);
     assert_eq!(
         decrypt_with(&sim, &id2, key_of(&sim.validators[0], 2).unwrap(), &ct).unwrap(),
         b"time-locked"
     );
+    // The chain names the height by the same identity: the key of height 1 is recorded under it.
+    assert!(sim.validators[0].agreed_key(1).is_some());
+    assert_eq!(
+        sim.validators[0].agreed_key(1),
+        key_of(&sim.validators[0], 1)
+    );
     // The pool is bound to the slot identity: a content identity at the same height is refused.
     let other = release::identity(&setup, 2, &[1; 32]);
-    assert!(sim.validators[0].make_pre(2, &other, [0; 32]).is_err());
+    assert!(sim.validators[0].make_pre(2, 2, &other, [0; 32]).is_err());
 }

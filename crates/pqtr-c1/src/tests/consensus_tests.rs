@@ -213,10 +213,7 @@ fn l12_schedule(mutate: bool) -> (Sim, Arc<Block>, Arc<Block>) {
             _ => None,
         })
         .expect("validator 1 proposed");
-    let v2 = Arc::new(Block {
-        height: h,
-        payload: b"the other value".to_vec(),
-    });
+    let v2 = Arc::new(Block::new(h, b"the other value".to_vec()));
     let (vid, v2id) = (v.id(), v2.id());
 
     // One round of the schedule: `value` is proposed (by an honest proposer in round 0, by Z

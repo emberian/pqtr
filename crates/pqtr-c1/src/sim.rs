@@ -10,6 +10,7 @@
 //! [`Sim::fire_timers_where`] let a test play any schedule; [`Sim::run`] plays the synchronous
 //! one and [`Sim::run_random`] a random one.
 
+use crate::chain::{Genesis, Pool, Tx};
 use crate::consensus::{Timeout, VoteKind};
 use crate::dealing::{
     self, Answer, Complaint, DealHeader, DealerVerdict, DealingSpec, Dealt, Envelope,
@@ -17,7 +18,7 @@ use crate::dealing::{
 use crate::gauss::ShakeRng;
 use crate::msg::{Roster, Signable, Signed, ValidatorKeys, trusted_setup};
 use crate::params::Setup;
-use crate::release::{SharePoint, VkMsg};
+use crate::release::{PoolRecord, SharePoint, VkMsg};
 use crate::ring::RingCtx;
 use crate::shamir::{DecodeError, ShamirCtx};
 use crate::v3s;
@@ -178,7 +179,7 @@ pub struct Sim {
     pub timers: Vec<(usize, Timeout)>,
     pub events: Vec<Event>,
     pub record_events: bool,
-    /// Rewrites every message a corrupt validator's puppet would broadcast.
+    /// Rewrites every message a corrupt validator's puppet would send, to all or to one.
     #[allow(clippy::type_complexity)]
     pub corrupt_filter: Option<Box<dyn FnMut(usize, NetMsg) -> Vec<NetMsg>>>,
     pub threads: usize,
@@ -191,7 +192,22 @@ pub struct Sim {
     /// Delays the network imposes on the next dealing sessions.
     pub dealing_delays: DealingDelays,
     pub net: NetStats,
+    /// The pools of the Prep sessions run here before the first block, by session number: the
+    /// stock of the chain's genesis.
+    pub stock: BTreeMap<u64, Pool>,
+    /// Every session number a Prep session was run under here, with or without a pool.
+    sessions_run: BTreeSet<u64>,
     seq: u64,
+}
+
+/// Wire size of a transaction.
+pub fn tx_wire_bytes(setup: &Setup, tx: &Tx) -> usize {
+    match tx {
+        Tx::Header(m) => header_wire_bytes(&DealingSpec::prep(setup, m.body.session.pool)),
+        Tx::Complaint(m) => complaint_wire_bytes(&m.body),
+        Tx::Answer(m) => m.body.envelope.wire_bytes() + sig::SIG_LEN + 4,
+        Tx::Done(k) => 8 + 2 + k.id.len() + k.bytes.len(),
+    }
 }
 
 /// Wire size of a dealer's header: session, dealer, the proof, the envelope root and the
@@ -229,10 +245,18 @@ impl NetMsg {
             NetMsg::Echo(_) => "echo",
             NetMsg::Rel(_) => "rel",
             NetMsg::Key(_) => "posted-key",
+            NetMsg::Tx(Tx::Header(_)) => "tx-header",
+            NetMsg::Tx(Tx::Complaint(_)) => "tx-complaint",
+            NetMsg::Tx(Tx::Answer(_)) => "tx-answer",
+            NetMsg::Tx(Tx::Done(_)) => "tx-done",
+            NetMsg::Envelope(_) => "envelope",
+            NetMsg::Resend { .. } => "resend",
         }
     }
 
-    /// Wire size with ring elements packed at `q_bits` and ML-DSA-65 signatures.
+    /// Wire size with ring elements packed at `q_bits` and ML-DSA-65 signatures. The
+    /// transactions of a proposed or decided block and a transaction on its own are not
+    /// counted here: their size depends on the setup ([`tx_wire_bytes`]), and [`Sim`] adds it.
     pub fn wire_bytes(&self, q_bits: u32) -> usize {
         let s = sig::SIG_LEN + 4;
         match self {
@@ -253,6 +277,19 @@ impl NetMsg {
             NetMsg::Echo(m) => m.body.wire_bytes() + s,
             NetMsg::Rel(m) => m.body.wire_bytes(q_bits) + s,
             NetMsg::Key(k) => 8 + 2 + k.id.len() + k.bytes.len(),
+            NetMsg::Tx(_) => 0,
+            NetMsg::Envelope(e) => e.wire_bytes(),
+            NetMsg::Resend { .. } => 8,
+        }
+    }
+
+    /// The transactions the message carries.
+    pub fn txs(&self) -> &[Tx] {
+        match self {
+            NetMsg::Proposal(p) => &p.body.block.txs,
+            NetMsg::Decision(dc) => &dc.block.txs,
+            NetMsg::Tx(tx) => std::slice::from_ref(tx),
+            _ => &[],
         }
     }
 }
@@ -303,6 +340,8 @@ impl Sim {
             verify_sample: None,
             dealing_delays: DealingDelays::default(),
             net: NetStats::default(),
+            stock: BTreeMap::new(),
+            sessions_run: BTreeSet::new(),
             seq: 0,
         }
     }
@@ -691,6 +730,31 @@ impl Sim {
     ) -> DealingReport {
         let spec = DealingSpec::prep(&self.setup, pool);
         let report = self.run_dealing(&spec, hooks);
+        // The first session under a number is the session of that number; its pool, if it
+        // left one, is in the stock the chain starts with.
+        if self.sessions_run.insert(pool) {
+            let qualified: Vec<usize> = report
+                .verdicts
+                .iter()
+                .filter(|(_, v)| v.qualified)
+                .map(|(j, _)| *j)
+                .collect();
+            if qualified.len() >= self.setup.prep_min_qualified() {
+                let headers = report
+                    .headers
+                    .iter()
+                    .filter(|(j, _)| qualified.contains(j))
+                    .map(|(j, h)| (*j, h.clone()))
+                    .collect();
+                self.stock.insert(
+                    pool,
+                    Pool {
+                        record: PoolRecord { pool, qualified },
+                        headers,
+                    },
+                );
+            }
+        }
         for i in 0..self.setup.n {
             if !defer.contains(&i) {
                 self.finish_prep_at(i, pool);
@@ -714,9 +778,14 @@ impl Sim {
     // ------------------------------------------------------------ network
 
     fn account(&mut self, msg: &NetMsg, copies: usize) {
+        let txs: usize = msg
+            .txs()
+            .iter()
+            .map(|tx| tx_wire_bytes(&self.setup, tx))
+            .sum();
         let e = self.net.msgs.entry(msg.kind()).or_insert((0, 0));
         e.0 += copies;
-        e.1 += copies * msg.wire_bytes(self.setup.params.q_bits);
+        e.1 += copies * (msg.wire_bytes(self.setup.params.q_bits) + txs);
     }
 
     fn enqueue_broadcast(&mut self, from: usize, msg: NetMsg) {
@@ -745,14 +814,22 @@ impl Sim {
             match o {
                 Out::Timer(t) => self.timers.push((from, t)),
                 Out::Send { to, msg } => {
-                    self.account(&msg, 1);
-                    self.seq += 1;
-                    self.queue.push_back(InFlight {
-                        seq: self.seq,
-                        from,
-                        to,
-                        msg,
-                    });
+                    let mut msgs = vec![msg];
+                    if self.corrupt.contains(&from)
+                        && let Some(filter) = self.corrupt_filter.as_mut()
+                    {
+                        msgs = filter(from, msgs.pop().expect("one message"));
+                    }
+                    for msg in msgs {
+                        self.account(&msg, 1);
+                        self.seq += 1;
+                        self.queue.push_back(InFlight {
+                            seq: self.seq,
+                            from,
+                            to,
+                            msg,
+                        });
+                    }
                 }
                 Out::Broadcast(msg) => {
                     if self.corrupt.contains(&from) {
@@ -809,7 +886,7 @@ impl Sim {
                 msg: msg.clone(),
             });
         }
-        let outs = self.validators[to].handle(msg);
+        let outs = self.validators[to].handle(from, msg);
         self.dispatch(to, outs);
     }
 
@@ -821,7 +898,27 @@ impl Sim {
         }
     }
 
+    /// The genesis the chain starts from when consensus first starts at `base`: the pools of
+    /// the Prep sessions run so far as its stock, in number order, and the first session number
+    /// above every number used so far.
+    pub fn genesis(&self, base: u64) -> Genesis {
+        let slot_identities = self.validators[0].config.slot_bound;
+        Genesis {
+            base,
+            first_session: self.sessions_run.last().map_or(0, |s| s + 1),
+            stock: self.stock.values().cloned().collect(),
+            slot_identities,
+        }
+    }
+
+    /// Start consensus at `height`. The first call fixes the chain's genesis at every validator
+    /// ([`Self::genesis`]).
     pub fn start_consensus(&mut self, height: u64, last_height: u64) {
+        let genesis = self.genesis(height);
+        for i in 0..self.setup.n {
+            let outs = self.validators[i].chain_genesis(&genesis);
+            self.dispatch(i, outs);
+        }
         for i in 0..self.setup.n {
             let outs = self.validators[i].start_consensus(height, last_height);
             self.dispatch(i, outs);
@@ -894,6 +991,31 @@ impl Sim {
             while !self.queue.is_empty() && steps < max_steps {
                 self.deliver_at(0);
                 steps += 1;
+            }
+            self.drop_stale_timers();
+            if steps >= max_steps || self.timers.is_empty() {
+                return steps;
+            }
+            let pending = std::mem::take(&mut self.timers);
+            for (at, t) in pending {
+                self.fire(at, t);
+            }
+        }
+    }
+
+    /// The synchronous schedule with a clock: as [`Self::run`], and one retransmission interval
+    /// passes at every validator ([`Self::tick`]) after each `interval` deliveries, as long as
+    /// consensus is running somewhere. The run ends once consensus has stopped and everything
+    /// in flight is delivered.
+    pub fn run_ticking(&mut self, max_steps: usize, interval: usize) -> usize {
+        let mut steps = 0;
+        loop {
+            while !self.queue.is_empty() && steps < max_steps {
+                self.deliver_at(0);
+                steps += 1;
+                if steps % interval == 0 && self.validators.iter().any(|v| v.tm.is_running()) {
+                    self.tick();
+                }
             }
             self.drop_stale_timers();
             if steps >= max_steps || self.timers.is_empty() {

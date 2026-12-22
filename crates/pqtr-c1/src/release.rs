@@ -74,9 +74,6 @@ pub enum PoolError {
     /// The pool is bound to another identity.
     LockedToOther,
     Consumed,
-    /// This validator has sent as many ζ under the current master key as the parameter set
-    /// budgets for (theorem.md C4). It sends no more until the key is replaced.
-    BudgetExhausted,
     /// This validator has no master public key or no long-term share: its DKG ended in an
     /// error. It keeps the pool and sends no ζ.
     NoMasterKey,
@@ -109,8 +106,7 @@ pub struct PreMsg {
     pub height: u64,
     pub pool: u64,
     pub id: Vec<u8>,
-    /// Digest of the sender's own decision certificate (zero for a slot-bound pool, whose ω is
-    /// sent before the decision).
+    /// Digest of the sender's own decision certificate.
     pub dc_digest: Hash,
     /// Digest of the [`PoolRecord`] the sender's share was aggregated under. Values computed
     /// under different records are points of different polynomials and are never compared.
@@ -461,6 +457,11 @@ pub struct WCert {
 }
 
 impl WCert {
+    /// The pool the certificate is on.
+    pub fn pool(&self) -> Option<u64> {
+        self.pres.first().map(|m| m.body.pool)
+    }
+
     /// `w_h` if the certificate is valid: every message is validly signed by a distinct
     /// validator for `(height, id)`, there are at least `2f + 1`, and all lie on one polynomial.
     pub fn verify(

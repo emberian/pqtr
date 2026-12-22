@@ -146,6 +146,7 @@ pub(crate) fn assert_no_honest_blamed(sim: &Sim) {
                 crate::validator::Evidence::Omega(o) =>
                     format!("omega, certificate of {}", o.certificate.len()),
                 crate::validator::Evidence::Echo(a, _) => format!("two echoes of {}", a.signer),
+                crate::validator::Evidence::Headers(a, _) => format!("two headers of {}", a.signer),
                 crate::validator::Evidence::Zeta(o) => format!(
                     "zeta, height {}, certificate signers {:?}, degree {}, agree_min {}",
                     o.bad.body.height,
@@ -235,6 +236,7 @@ pub(crate) fn height_of(m: &NetMsg) -> Option<u64> {
         NetMsg::Echo(e) => e.body.height,
         NetMsg::Rel(r) => r.body.height,
         NetMsg::Key(k) => k.height,
+        NetMsg::Tx(_) | NetMsg::Envelope(_) | NetMsg::Resend { .. } => return None,
     })
 }
 
@@ -258,6 +260,7 @@ pub(crate) fn honest_w(sim: &Sim, height: u64) -> Poly {
         .iter()
         .map(|&i| {
             sim.validators[i].heights[&height]
+                .first()
                 .my_pre
                 .as_ref()
                 .unwrap()

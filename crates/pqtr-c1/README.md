@@ -14,15 +14,21 @@ One epoch:
 1. Key generation. Every validator deals short secrets with a proof of shortness (V3S);
    complaints and answers settle which dealers count; the public key is decoded from values that
    `2f + 1` validators must agree on.
-2. Prep. For each height a committee of `2f + 1` validators deals fresh masks, a *pool*. A pool
-   exists only if `f + 1` of its dealers qualify, so one of them is honest.
-3. Consensus decides the height.
+2. Prep. In numbered sessions that the chain opens, a committee of `2f + 1` validators deals
+   fresh masks, a *pool*. A session has four rounds of blocks; its headers, complaints and
+   answers are transactions. A pool exists only if `f + 1` of its dealers qualify, so one of them
+   is honest.
+3. Consensus decides the height. The chain's state, a function of the decided blocks, assigns
+   the height the next ready pool.
 4. Each validator sends ω, its share of a value `w` that depends on the pool and the identity.
    `2f + 1` signed ω on one polynomial certify `w`.
 5. Each validator signs an echo of the first `w` it certified, once per pool. When `n - f` echo
    the same `w`, each validator sends ζ, its share of the key, and erases its pool share.
 6. Anyone decodes the key from `2f + 1` agreeing ζ and checks it (`key_valid`). A signed value off
    the polynomial is evidence against its signer.
+7. A validator that holds the key puts it in a block (`Done`). The first valid one is the key of
+   that identity for everyone. A height whose key is not on chain some blocks after its pool was
+   assigned is given another pool.
 
 Source files:
 
@@ -32,8 +38,12 @@ Source files:
 - `src/v3s.rs`: the proof of a dealing: one commitment to every share, masked combinations fixed
   before the challenge matrices, a norm vector and four projected combinations per block (384 rows).
   All honest validators that accept hold shares of one short polynomial, whatever messages are late.
-- `src/validator.rs`: one validator: keys, shares, pools, consensus state, release rules, evidence.
-- `src/consensus.rs`: Tendermint. `src/release.rs`: ω, echo, ζ, certificates, the combiner.
+- `src/chain.rs`: the chain's state: sessions and their rounds, pools, their assignment to
+  heights, the release budget, the agreed keys.
+- `src/validator.rs`: one validator: keys, shares, pools, consensus state, its copy of the chain's
+  state, release rules, evidence.
+- `src/consensus.rs`: Tendermint; a block carries transactions that consensus does not read.
+  `src/release.rs`: ω, echo, ζ, certificates, the combiner.
 - `src/ibe.rs`: encryption, key check, decryption with a re-encryption check.
 - `src/shamir.rs`: sharing and decoding with errors. `src/gauss.rs`: discrete Gaussian samplers.
 - `src/field.rs`, `src/ring.rs`, `src/pack.rs`: arithmetic (transforms from `pqtr-arith`) and
@@ -61,21 +71,31 @@ Real (computed and checked by this code):
 - Every step above, by validator objects that hold only their own state, against corrupt
   validators that sign and send anything under their own keys.
 - Decision and `w` certificates are verified; votes count whatever their extension holds.
-- No timeout erases a pool. A pool is bound to one identity, and none at or above the release
-  budget is released (2^36 pools for `P_R4096`, 2^30 for `P_R4096_N2000`).
+- No timeout erases a pool. A pool is assigned to one height and bound to one identity. The chain
+  assigns at most as many pools as the release budget of the master key (2^36 for `P_R4096`,
+  2^30 for `P_R4096_N2000`), and validators release only on assigned pools.
+- The Prep sessions that the chain opens, with deadlines counted in blocks, and the key of each
+  identity as the chain records it (`Validator::agreed_key`).
 - A share of an honest dealer is never opened in public: an answer to a complaint is the
   committed ciphertext.
 - On `Validator::on_tick` a validator sends again what it sent for a decided height for which it
-  has no key; calling it is the driver's task.
+  has no key and the chain has none, its transactions that no block has counted, and its
+  requests for an envelope it lacks; calling it is the driver's task.
 
 Played by the harness, or left to a deployment:
 
-- One process plays all validators. The caller decides which dealing messages made the session's
-  transcript; a deployment needs a chain for that.
+- One process plays all validators. For key generation, and for the Prep sessions a test runs
+  before the first block, the caller decides which dealing messages made the transcript; the
+  pools of those sessions are given to every validator as the chain's starting stock.
+- The chain's parameters (blocks per round, pools kept ready, sessions per block, blocks before a
+  second pool, the tick) are set by the caller and are not derived from measured delays.
 - `trusted_setup` derives signing keys and pairwise keys from one seed and gives them out.
 - Protocol messages are Rust values; byte decoders exist for envelopes, the master public key,
   posted keys and ciphertexts.
-- State is in memory only, including the record of the one echo per pool.
+- State is in memory only. The record of the one echo per pool must survive a restart:
+  `Validator::echo_record` is what a deployment stores before an echo is sent, and
+  `Validator::restart` takes it back. A validator restarted without it abstains from echoing
+  for the pools that were assigned by then.
 
 The security claim rests on Ring-LWE with hints, NTRU keys, hashes as random oracles, ML-DSA-65,
 the pairwise keys, consensus safety, and at most `f` corruptions fixed in advance. The hardness
@@ -84,16 +104,20 @@ figures (`docs/c1/v2/params.md` section 7.4) are classical estimates.
 Open or not covered:
 
 - Any `f + 1` validators who pool their long-term shares can open every identity of the epoch.
-- Key generation assumes synchrony. If Prep is not synchronous, a decided height may never be
-  released: a validator can lack its share of the pool, or the session can close with too few
-  qualified dealers. In the first case corrupt validators can get the key alone
-  (`c1v2_adversary_alone_obtains_a_key_when_one_validator_lacks_the_pool`). If the honest echoes
-  split, that pool releases nothing. There is no second pool for a height.
-- For shares accepted in a session that was not synchronous, consistency is proved at `n = 100`
-  and not at `n = 2000` (`docs/c1/v2/REFEREE.md` section 0). The echo rule keeps honest ζ to one
-  `w` per pool without that premise; the referee's report was written before the rule.
-- With `Config::slot_bound` (off by default) the identity is the height alone and ω leaves
-  before the decision. The security game does not cover that mode.
+- Key generation assumes synchrony.
+- If a Prep session is not synchronous, the height that draws its pool is not released by that
+  pool: a validator can lack its share, or the session can close with too few qualified
+  dealers. In the first case the corrupt validators can compute a key of the decided identity
+  before any honest validator holds one
+  (`c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool`); the height is then
+  given another pool. That every decided height is released once the network is synchronous is
+  proved on paper (`docs/c1/v2/consistency-liveness.md`, Theorem R), under assumptions on the
+  chain that this crate's consensus does not provide, and only while the release budget lasts.
+- Between combining a key and reading `Done` from the chain, two honest validators can hold
+  different valid keys for one identity.
+- When the release budget is spent, decided heights wait; nothing here replaces the master key.
+- With `Config::slot_bound` (off by default) the identity is the height alone. The security game
+  does not cover identities that are known before the pools are dealt.
 - `TOY_D256` and `Setup::outside_profile` carry no security claim; most protocol tests use
   `TOY_D256`.
 - The library exports functions that only tests and measurements should call, such as
