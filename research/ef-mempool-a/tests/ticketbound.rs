@@ -38,14 +38,16 @@ fn user(n: u8) -> User {
 }
 
 fn block(chain: &mut Chain, slot: u64, parent: Hash, tickets: &[&User]) -> Hash {
-    chain.add(Block {
-        slot,
-        parent,
-        proposer: 9,
-        tickets: tickets.iter().map(|u| u.ticket.clone()).collect(),
-        seen: None,
-        key: KeyPart::None,
-    }).unwrap()
+    chain
+        .add(Block {
+            slot,
+            parent,
+            proposer: 9,
+            tickets: tickets.iter().map(|u| u.ticket.clone()).collect(),
+            seen: None,
+            key: KeyPart::None,
+        })
+        .unwrap()
 }
 
 fn roster(members: &[Stamper]) -> Vec<(u32, VerifyKey)> {
@@ -191,7 +193,13 @@ fn a_stamp_is_checked_and_a_losing_release_names_its_member() {
     let b10 = block(&mut chain, 10, g, &[&victim]);
     let etx = seal(&members, &victim, &sv, b10, 0);
     assert_eq!(
-        open(&members, &victim, &sv, &etx, std::slice::from_ref(&evidence.release)),
+        open(
+            &members,
+            &victim,
+            &sv,
+            &etx,
+            std::slice::from_ref(&evidence.release)
+        ),
         Err(Error::InsufficientReleases)
     );
 }

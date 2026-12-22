@@ -78,29 +78,33 @@ fn world(hold: usize) -> World {
 
 impl World {
     fn block(&mut self, slot: u64, parent: Hash, tickets: &[&User]) -> Hash {
-        self.chain.add(Block {
-            slot,
-            parent,
-            proposer: 9,
-            tickets: tickets.iter().map(|u| u.ticket.clone()).collect(),
-            seen: None,
-            key: KeyPart::None,
-        }).unwrap()
+        self.chain
+            .add(Block {
+                slot,
+                parent,
+                proposer: 9,
+                tickets: tickets.iter().map(|u| u.ticket.clone()).collect(),
+                seen: None,
+                key: KeyPart::None,
+            })
+            .unwrap()
     }
 
     /// B[n+1] for `block` with the given bitfield.
     fn child(&mut self, slot: u64, block: Hash, bits: &[bool]) -> Hash {
-        self.chain.add(Block {
-            slot,
-            parent: block,
-            proposer: 9,
-            tickets: vec![],
-            seen: Some(Seen {
-                block,
-                bits: bits.to_vec(),
-            }),
-            key: KeyPart::None,
-        }).unwrap()
+        self.chain
+            .add(Block {
+                slot,
+                parent: block,
+                proposer: 9,
+                tickets: vec![],
+                seen: Some(Seen {
+                    block,
+                    bits: bits.to_vec(),
+                }),
+                key: KeyPart::None,
+            })
+            .unwrap()
     }
 
     /// A sender's part once its ticket is in `block`: fetch every member's
@@ -219,7 +223,9 @@ fn erased(k: &Keeper, slot: u64) -> bool {
     let (master, keys) = k.stolen();
     keys.is_empty()
         && k.state() == 0
-        && master.ticket_release(k.member.schedule(), lane(slot), &[0]).err()
+        && master
+            .ticket_release(k.member.schedule(), lane(slot), &[0])
+            .err()
             == Some(SchedError::Punctured)
 }
 
@@ -271,7 +277,10 @@ fn seen_tickets_open_with_t_of_n_and_the_block_carries_one_key() {
         // The block carries K. A validator checks it with hashes alone,
         // without any member's key or release.
         let part = Outcome::Key(opened.key);
-        assert_eq!(w.panel.settle(&w.chain, &s.etx, &part), Ok(Some(u.tx.clone())));
+        assert_eq!(
+            w.panel.settle(&w.chain, &s.etx, &part),
+            Ok(Some(u.tx.clone()))
+        );
         let mut wrong = opened.key;
         wrong[0] ^= 1;
         assert_eq!(
@@ -307,7 +316,11 @@ fn seen_tickets_open_with_t_of_n_and_the_block_carries_one_key() {
     )
     .unwrap()
     .key;
-    assert!(w.panel.settle(&w.chain, &sent[1].etx, &Outcome::Key(k0)).is_err());
+    assert!(
+        w.panel
+            .settle(&w.chain, &sent[1].etx, &Outcome::Key(k0))
+            .is_err()
+    );
 
     // Each member acted once. It holds no key and no lane of the slot, it
     // cannot answer again, and it cannot take the deliveries again.
@@ -323,7 +336,10 @@ fn seen_tickets_open_with_t_of_n_and_the_block_carries_one_key() {
             votes: &v,
             cells: &cells,
         };
-        assert_eq!(k.act(&view, &w.panel, &held, b10).err(), Some(Error::Erased));
+        assert_eq!(
+            k.act(&view, &w.panel, &held, b10).err(),
+            Some(Error::Erased)
+        );
         assert_eq!(
             k.accept(&w.chain, &w.panel, &sent[0].deliveries[i]),
             Err(Error::Erased)
@@ -471,8 +487,14 @@ fn a_ticket_that_was_not_seen_is_never_answered() {
     let b11 = w.child(12, b10, &[true, false, true]);
     let (responses, _, _) = w.act(0..N, b11, &[b11], &v, &held, b10);
     assert_eq!(responses.len(), N);
-    assert_eq!(w.open(&sent[0], &w.panel.keys(&b10, 0, &responses)), Ok(a.tx.clone()));
-    assert_eq!(w.open(&sent[2], &w.panel.keys(&b10, 2, &responses)), Ok(c.tx.clone()));
+    assert_eq!(
+        w.open(&sent[0], &w.panel.keys(&b10, 0, &responses)),
+        Ok(a.tx.clone())
+    );
+    assert_eq!(
+        w.open(&sent[2], &w.panel.keys(&b10, 2, &responses)),
+        Ok(c.tx.clone())
+    );
     // b's ciphertext was broadcast and is public. No response holds a key
     // for it, the keys of the other tickets are not its keys, and nothing
     // a member still holds gives one.
@@ -622,7 +644,11 @@ fn a_bad_delivery_is_rejected_before_anything_is_stored() {
         edit(&mut d);
         cases.push((name, d, error));
     };
-    case("another member's delivery", &|d| *d = sv.deliveries[3].clone(), Error::Position);
+    case(
+        "another member's delivery",
+        &|d| *d = sv.deliveries[3].clone(),
+        Error::Position,
+    );
     case(
         "another member's part under this position",
         &|d| {
@@ -631,16 +657,52 @@ fn a_bad_delivery_is_rejected_before_anything_is_stored() {
         },
         Error::Key,
     );
-    case("an unknown block", &|d| d.warrant.block = [9; 32], Error::Unknown);
+    case(
+        "an unknown block",
+        &|d| d.warrant.block = [9; 32],
+        Error::Unknown,
+    );
     case("no such ticket", &|d| d.warrant.index = 2, Error::Unknown);
-    case("another ticket of the block", &|d| d.warrant.index = 1, Error::WrongLabel);
-    case("another threshold", &|d| d.warrant.head[PRE - 4] ^= 1, Error::WrongLabel);
-    case("another committee size", &|d| d.warrant.head[PRE - 2] ^= 1, Error::WrongLabel);
-    case("another root", &|d| d.warrant.head[PRE] ^= 1, Error::Signature);
-    case("another ciphertext", &|d| d.warrant.rest[0] ^= 1, Error::Signature);
-    case("a changed ML-KEM ciphertext", &|d| d.part.kem[7] ^= 1, Error::Key);
-    case("a short ML-KEM ciphertext", &|d| d.part.kem.truncate(1087), Error::Encoding);
-    case("a changed masked key", &|d| d.part.masked[0] ^= 1, Error::Key);
+    case(
+        "another ticket of the block",
+        &|d| d.warrant.index = 1,
+        Error::WrongLabel,
+    );
+    case(
+        "another threshold",
+        &|d| d.warrant.head[PRE - 4] ^= 1,
+        Error::WrongLabel,
+    );
+    case(
+        "another committee size",
+        &|d| d.warrant.head[PRE - 2] ^= 1,
+        Error::WrongLabel,
+    );
+    case(
+        "another root",
+        &|d| d.warrant.head[PRE] ^= 1,
+        Error::Signature,
+    );
+    case(
+        "another ciphertext",
+        &|d| d.warrant.rest[0] ^= 1,
+        Error::Signature,
+    );
+    case(
+        "a changed ML-KEM ciphertext",
+        &|d| d.part.kem[7] ^= 1,
+        Error::Key,
+    );
+    case(
+        "a short ML-KEM ciphertext",
+        &|d| d.part.kem.truncate(1087),
+        Error::Encoding,
+    );
+    case(
+        "a changed masked key",
+        &|d| d.part.masked[0] ^= 1,
+        Error::Key,
+    );
     case("a changed path", &|d| d.part.path[1][0] ^= 1, Error::Key);
     case("a short path", &|d| d.part.path.truncate(2), Error::Key);
     // Anyone can encapsulate to a member's public key. Mallory seals a key
@@ -665,7 +727,11 @@ fn a_bad_delivery_is_rejected_before_anything_is_stored() {
     // one for another context. Its signature is good; the header is not
     // one the committee opens. (A test may sign twice with a one-time key.)
     for (name, label, t) in [
-        ("the holder's own header with another threshold", sv.label, 1),
+        (
+            "the holder's own header with another threshold",
+            sv.label,
+            1,
+        ),
         (
             "the holder's own header for another context",
             context(&b10, 1, &victim.ticket.id()),
@@ -817,7 +883,10 @@ fn a_signed_key_for_a_block_that_lost_names_its_member_and_no_honest_one() {
             warrant: xw.clone(),
             path: paths[i][&0].clone(),
         };
-        assert_eq!(own.verify(&w.panel, &w.chain, true), Err(Error::NotExcluded));
+        assert_eq!(
+            own.verify(&w.panel, &w.chain, true),
+            Err(Error::NotExcluded)
+        );
         // The evidence is only as final as the confirmation: if the chain
         // that is finalized later does not hold this block, the same
         // object names the honest member.
@@ -844,7 +913,11 @@ fn a_signed_key_for_a_block_that_lost_names_its_member_and_no_honest_one() {
     let opened = open_proved(&sx.etx.ciphertext, &sx.label, T, N, &proved).unwrap();
     assert_eq!(opened.plaintext, attacker.tx);
     assert!(wrong_key(&w.panel, &lie, 0, &opened));
-    assert!(responses.iter().all(|r| !wrong_key(&w.panel, r, 0, &opened)));
+    assert!(
+        responses
+            .iter()
+            .all(|r| !wrong_key(&w.panel, r, 0, &opened))
+    );
 }
 
 #[test]

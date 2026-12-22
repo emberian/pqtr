@@ -293,11 +293,7 @@ fn derive(k: &Key, label: &Hash, t: usize, n: usize, plaintext: &[u8]) -> Result
     let body_key = x(&[b"ef/private/body", k, &public[..HEAD]]);
     let sealed = body::seal(&body_key, &public, plaintext).map_err(|_| Error::Encoding)?;
     public.extend(sealed);
-    Ok(Derived {
-        public,
-        keys,
-        tree,
-    })
+    Ok(Derived { public, keys, tree })
 }
 
 // --------------------------------------------------------------- sender
@@ -602,9 +598,7 @@ pub fn open_proved(
     let pre = prefix(label, t, n);
     let good: Vec<(usize, Key)> = keys
         .iter()
-        .filter(|(i, key, path)| {
-            on_path(root, n, *i, leaf(&pre, *i, key), path)
-        })
+        .filter(|(i, key, path)| on_path(root, n, *i, leaf(&pre, *i, key), path))
         .map(|(i, key, _)| (*i, *key))
         .collect();
     open(public, label, t, n, &good)
@@ -671,7 +665,8 @@ impl Response {
     pub fn key(&self, index: u32) -> Option<Key> {
         self.keys.iter().find(|(j, _)| *j == index).map(|(_, k)| *k)
     }
-    pub fn len(&self) -> usize {
+    /// The size of the response on the wire.
+    pub fn bytes(&self) -> usize {
         4 + 32 + 4 + self.seen.len().div_ceil(8) + 32 * self.keys.len() + self.signature.len()
     }
 }
@@ -1125,16 +1120,16 @@ mod tests {
             let leaves: Vec<Hash> = (0..n).map(|i| [i as u8 + 1; 32]).collect();
             let tree = Tree::new(leaves.clone()).unwrap();
             let root = tree.root();
-            for i in 0..n {
+            for (i, &leaf) in leaves.iter().enumerate() {
                 let p = tree.path(i as u32).unwrap().siblings;
                 assert_eq!(p.len(), depth(n));
-                assert!(on_path(&root, n, i, leaves[i], &p));
+                assert!(on_path(&root, n, i, leaf, &p));
                 assert!(!on_path(&root, n, i, [0xee; 32], &p));
                 if n > 1 {
-                    assert!(!on_path(&root, n, (i + 1) % n, leaves[i], &p));
+                    assert!(!on_path(&root, n, (i + 1) % n, leaf, &p));
                 }
-                assert!(!on_path(&root, n, n, leaves[i], &p));
-                assert!(!on_path(&root[..31], n, i, leaves[i], &p));
+                assert!(!on_path(&root, n, n, leaf, &p));
+                assert!(!on_path(&root[..31], n, i, leaf, &p));
             }
         }
     }
@@ -1172,12 +1167,18 @@ mod tests {
             .map(|i| (i, *d.keys[i], d.tree.path(i as u32).unwrap().siblings))
             .collect();
         let bare: Vec<(usize, Key)> = proved.iter().map(|(i, k, _)| (*i, *k)).collect();
-        assert_eq!(open(&d.public, &label, t, n, &bare).unwrap().plaintext, b"pay");
+        assert_eq!(
+            open(&d.public, &label, t, n, &bare).unwrap().plaintext,
+            b"pay"
+        );
         assert_eq!(
             open(&d.public, &label, t, n, &bare[..2]).err(),
             Some(Error::Insufficient)
         );
-        assert_eq!(check(&d.public, &label, t, n, &k).unwrap().plaintext, b"pay");
+        assert_eq!(
+            check(&d.public, &label, t, n, &k).unwrap().plaintext,
+            b"pay"
+        );
         assert_eq!(
             check(&d.public, &label, t, n, &[6; 32]).err(),
             Some(Error::Inconsistent)

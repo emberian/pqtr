@@ -23,8 +23,8 @@ use pqtr_core::{
 };
 use pqtr_sched::{
     Access, Ack, Admission, Cell, Commitment, Decision, Epoch, Error, Evidence, Funding, Grant,
-    Kind, Master, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Slot, Tag, Ticket,
-    TicketRelease, sealed_under,
+    Kind, Master, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Slot, Tag,
+    Ticket, TicketRelease, sealed_under,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -162,7 +162,11 @@ pub enum Verdict {
     /// The payload was rejected: the tickets are void.
     Void,
     /// The lane resolves to the tickets that `seen` selects.
-    Resolve { slot: u64, child: u64, seen: Seen },
+    Resolve {
+        slot: u64,
+        child: u64,
+        seen: Seen,
+    },
 }
 
 #[derive(Debug)]
@@ -320,7 +324,10 @@ impl Member {
         child: u64,
         seen: &Seen,
     ) -> Result<Option<Decision>, Error> {
-        let bits = self.epoch.ticket_bits(lane(b.slot)).ok_or(Error::WrongSlot)?;
+        let bits = self
+            .epoch
+            .ticket_bits(lane(b.slot))
+            .ok_or(Error::WrongSlot)?;
         let mut resolver = Resolver::new(CHAIN_ID, EPOCH);
         resolver.found_ticketed(
             b.slot,
@@ -384,12 +391,10 @@ impl Member {
         let Some(decision) = self.decide(view, block, b, child, &seen)? else {
             return Ok(Action::Refuse(self.refusal(block, Reason::NoCell)));
         };
-        Ok(
-            match self.master.resolve_tickets(&self.epoch, &decision)? {
-                Some(r) => Action::Release(r),
-                None => Action::Empty,
-            },
-        )
+        Ok(match self.master.resolve_tickets(&self.epoch, &decision)? {
+            Some(r) => Action::Release(r),
+            None => Action::Empty,
+        })
     }
 
     /// Erase the lane of every slot up to the finalized block's that has no
@@ -614,7 +619,14 @@ mod tests {
         let (proposer, key) = sig::keygen(&[3; 32]);
         let mut member = Member::new(0, 10..11, 1).unwrap();
         for parent in 0..5u8 {
-            let block = Block { slot: 10, parent: [parent; 32], proposer: 9, tickets: vec![], seen: None, key: KeyPart::None };
+            let block = Block {
+                slot: 10,
+                parent: [parent; 32],
+                proposer: 9,
+                tickets: vec![],
+                seen: None,
+                key: KeyPart::None,
+            };
             let header = SignedHeader::sign(&block, &key);
             member.observe(&header, &proposer);
             member.observe(&header, &proposer);
@@ -628,7 +640,14 @@ mod tests {
     /// finalizing at that last slot costs: the same lanes are erased and the master is no larger.
     #[test]
     fn finalizing_far_past_the_committed_slots_stops_at_the_last_of_them() {
-        let block = |slot, parent| Block { slot, parent, proposer: 9, tickets: vec![], seen: None, key: KeyPart::None };
+        let block = |slot, parent| Block {
+            slot,
+            parent,
+            proposer: 9,
+            tickets: vec![],
+            seen: None,
+            key: KeyPart::None,
+        };
         let mut chain = Chain::new();
         let b11 = chain.add(block(11, chain.genesis)).unwrap();
         let far = chain.add(block(1 << 40, b11)).unwrap();

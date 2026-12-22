@@ -218,7 +218,10 @@ impl Chain {
     /// Add a block on a known parent in a later slot. Any other block is refused and the tree
     /// is unchanged.
     pub fn add(&mut self, block: Block) -> Result<Hash, BlockError> {
-        let parent = self.blocks.get(&block.parent).ok_or(BlockError::UnknownParent)?;
+        let parent = self
+            .blocks
+            .get(&block.parent)
+            .ok_or(BlockError::UnknownParent)?;
         if block.slot <= parent.slot {
             return Err(BlockError::NotLater);
         }
@@ -441,11 +444,21 @@ mod tests {
     #[test]
     fn a_block_off_the_tree_or_not_later_is_refused() {
         let mut chain = Chain::new();
-        let block = |slot, parent| Block { slot, parent, proposer: 9, tickets: vec![], seen: None, key: KeyPart::None };
+        let block = |slot, parent| Block {
+            slot,
+            parent,
+            proposer: 9,
+            tickets: vec![],
+            seen: None,
+            key: KeyPart::None,
+        };
         let b1 = chain.add(block(5, chain.genesis)).unwrap();
         assert_eq!(chain.add(block(6, [7; 32])), Err(BlockError::UnknownParent));
         assert_eq!(chain.add(block(5, b1)), Err(BlockError::NotLater));
-        assert_eq!(chain.add(block(0, chain.genesis)), Err(BlockError::NotLater));
+        assert_eq!(
+            chain.add(block(0, chain.genesis)),
+            Err(BlockError::NotLater)
+        );
         assert_eq!(chain.blocks.len(), 2);
         let b2 = chain.add(block(u64::MAX, b1)).unwrap();
         assert!(chain.contains(b2, b1) && chain.contains(b2, chain.genesis));

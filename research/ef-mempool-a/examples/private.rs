@@ -43,7 +43,10 @@ fn main() {
             .map(|id| Member::new(id, SLOT..SLOT + 1, BITS).unwrap())
             .collect();
         let committee = Committee::of(&members, BITS, t);
-        let keys: Vec<[u8; 1184]> = members.iter().map(|m| m.key(SLOT, 0).unwrap().key).collect();
+        let keys: Vec<[u8; 1184]> = members
+            .iter()
+            .map(|m| m.key(SLOT, 0).unwrap().key)
+            .collect();
         let mut keepers: Vec<Keeper> = members
             .into_iter()
             .enumerate()
@@ -58,14 +61,16 @@ fn main() {
             nonce: 1,
         };
         let mut chain = Chain::new();
-        let b = chain.add(Block {
-            slot: SLOT,
-            parent: chain.genesis,
-            proposer: 9,
-            tickets: vec![ticket.clone()],
-            seen: None,
-            key: KeyPart::None,
-        }).unwrap();
+        let b = chain
+            .add(Block {
+                slot: SLOT,
+                parent: chain.genesis,
+                proposer: 9,
+                tickets: vec![ticket.clone()],
+                seen: None,
+                key: KeyPart::None,
+            })
+            .unwrap();
         let label = context(&b, 0, &ticket.id());
 
         // The post's key encapsulation: the threshold layer carries a
@@ -89,18 +94,23 @@ fn main() {
         }
         let accept_ms = ms(at) / n as f64;
         let state = keepers[0].state();
-        let holdings: Vec<Holding> = keepers.iter().map(|k| k.holding(&chain, b).unwrap()).collect();
-        let child = chain.add(Block {
-            slot: SLOT + 1,
-            parent: b,
-            proposer: 9,
-            tickets: vec![],
-            seen: Some(Seen {
-                block: b,
-                bits: vec![true],
-            }),
-            key: KeyPart::None,
-        }).unwrap();
+        let holdings: Vec<Holding> = keepers
+            .iter()
+            .map(|k| k.holding(&chain, b).unwrap())
+            .collect();
+        let child = chain
+            .add(Block {
+                slot: SLOT + 1,
+                parent: b,
+                proposer: 9,
+                tickets: vec![],
+                seen: Some(Seen {
+                    block: b,
+                    bits: vec![true],
+                }),
+                key: KeyPart::None,
+            })
+            .unwrap();
         let confirmed: BTreeSet<_> = [child].into();
         let votes = vec![vec![true]; PTC];
         let cells = BTreeMap::new();
@@ -126,7 +136,7 @@ fn main() {
             }
         }
         let act_ms = ms(at) / t as f64;
-        let response_len = responses[0].len();
+        let response_len = responses[0].bytes();
         let at = Instant::now();
         let collected = panel.keys(&b, 0, &responses);
         let collect_ms = ms(at);
