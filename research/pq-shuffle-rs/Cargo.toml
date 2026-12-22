@@ -1,0 +1,20 @@
+[package]
+name = "pq-shuffle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+pqtr-core = { path = "../../crates/pqtr-core" }
+pqtr-sched = { path = "../../crates/pqtr-sched" }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+zeroize = "1.9"
+libc = "0.2"
+
+[profile.release]
+debug = 1
+
+[profile.test]
+opt-level = 3
