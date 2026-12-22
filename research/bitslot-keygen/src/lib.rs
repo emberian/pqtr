@@ -108,3 +108,95 @@ mod tests {
         assert_eq!(chain.draw(Stage::Bits, [b"root"]), Err(Stage::Bits));
     }
 }
+
+mod key;
+mod opening;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Bytes {
+    pub posted: usize,
+    pub private: usize,
+}
+
+pub struct Output {
+    pub ek: [u8; 1184],
+    pub rejected: Vec<usize>,
+    pub blamed: Vec<usize>,
+    pub bytes: Bytes,
+    pub shares: Vec<Vec<pqtr_mpc::field::F>>,
+}
+
+impl Output {
+    /// The simulation holds all validators. Select distinct participants
+    /// for honest release after publication of their stored ŝ shares.
+    pub fn release(&self, ids: &[usize]) -> Result<[u8; 2400], Error> {
+        let p = Params::new(self.shares.len());
+        let mut seen = vec![false; p.n];
+        let mut points = vec![];
+        for &v in ids {
+            if v >= p.n || seen[v] || self.shares[v].len() != 768 {
+                return Err(Error::Inconsistent);
+            }
+            seen[v] = true;
+            points.push((v, self.shares[v].clone()));
+        }
+        key::release(&self.ek, &key::reconstruct(p.k(), &points)?)
+    }
+
+    /// Sender input consists solely of the authenticated encapsulation key.
+    pub fn encapsulate(ek: [u8; 1184]) -> Option<([u8; 1088], [u8; 32])> {
+        use libcrux_ml_kem::mlkem768 as kem;
+        let pk = kem::MlKem768PublicKey::from(ek);
+        if !kem::validate_public_key(&pk) {
+            return None;
+        }
+        let (ct, ss) = kem::encapsulate(&pk, fresh());
+        Some((ct.as_ref().try_into().unwrap(), ss))
+    }
+}
+
+/// Run one complete session with a finality-aware external coin provider.
+pub fn generate(n: usize, provider: impl FnMut(Request) -> Coin) -> Result<Output, Error> {
+    run(n, provider, &[])
+}
+
+fn run(n: usize, provider: impl FnMut(Request) -> Coin, faults: &[Fault]) -> Result<Output, Error> {
+    let p = Params::new(n);
+    let (mut board, keys) = setup(n);
+    let mut chain = coin::Chain {
+        height: 0,
+        head: board.session,
+        provider,
+        seen: vec![],
+    };
+    let mut round = dealing::Round {
+        p,
+        board: &mut board,
+        keys: &keys,
+        faults,
+        repairs: 0,
+        complaints: 0,
+    };
+    let (dealers, seed) = round.qualify(&mut chain)?;
+    round.open(&mut chain, &dealers, seed)
+}
+
+#[cfg(test)]
+mod integration;
+
+/// Per receiver, including local slots. The chain provides addressing,
+/// finality and randomness. Every signed payload and private path is counted.
+pub fn honest_bytes(n: usize) -> Bytes {
+    use pqtr_mpc::ext::EXT_BYTES;
+    let p = Params::new(n);
+    let private = n * (wire::size(p, Kind::Bits) + wire::size(p, Kind::Quotient));
+    let posted = n
+        * (7 * sig::SIG_LEN
+            + 2 * 32
+            + (p.l + 1 + 2 * p.k()) * EXT_BYTES
+            + 32
+            + 32
+            + EXT_BYTES
+            + 1152);
+    Bytes { private, posted }
+}
