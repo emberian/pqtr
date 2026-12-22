@@ -66,11 +66,10 @@ which orders were rejected. It does not learn volume, sides, depth, or whether a
 its own fill from a public padded value. In the cheaper of two modes, an owner whose limit equals the price also
 learns how many units were left at its turn. We prove on paper that the view of up to $f$ validators and any set of
 traders can be simulated from these outputs, given ideal preprocessing, share delivery and beacon, and synchronous rounds. We
-characterise what the price reveals by itself: when no bid is above any ask, it is the highest bid. A
-single-process Rust run with 100 validators, 1,000 orders and 256 price levels posted 26 to 37\kB{} per
-validator per batch, excluding orders, signatures and consensus traffic, after 38\kB{} to 1.5\,MB of
-preprocessing. The clearing took 27 or 31 rounds.
-The costs lie elsewhere. An order takes 278\kB{} in the format we model. Any 34 of the 100 validators can read
+characterise what the price reveals by itself: when no bid is above any ask, it is the highest bid. In a single-process Rust run with 100 validators, 1,000 orders and 256 price levels, each validator sent 195 to 224\kB{}
+per batch of unit orders in the cheaper mode and about 1.7\,MB in the other, with signatures and preprocessing included and
+orders and consensus traffic excluded. The clearing took 10 to 32 rounds.
+An order takes 279\kB{} on chain, and the receipt for its reservation another 169\kB. Any 34 of the 100 validators can read
 every order and leave no evidence. A deposit on a transparent chain would disclose the side and size that the
 clearing hides. Settlement is not designed here, and nothing has run on a network.\par}
 \vspace{2.5ex}
@@ -216,7 +215,10 @@ with limit 3, each time with $2f+1$ agreeing posts. Such an order could move whi
 $f$, and the network delays the posts of the second group. The $f$ corrupt validators back the first polynomial. Then
 $2f+1$ posts agree, nobody is seen off the polynomial, and the order is accepted. The adversary decides afterwards how it decodes. In the Python model at $n=4$, one late honest post was enough:
 the order was accepted and then opened with limit 1 or with limit 3. With the post on time it was rejected. So
-acceptance must wait for all honest posts, and waiting for any $2f+1$ is not enough. We assume a known bound on delay for this round. Once an
+acceptance must wait for all honest posts, and waiting for any $2f+1$ is not enough. We assume a known bound $\Delta$ on delay for this round. The implementation closes
+the round when every post is in or $\Delta$ has passed, and it excludes from the rest of the batch any validator whose post is missing at the close. The exclusion is meant for the case where
+the bound itself fails. Every honest validator still taking part has then been checked, so a second polynomial can gather at most $f$ honest posts and $f$ corrupt ones, which is too few. A failed
+bound could stall the batch but not let anyone choose an order's content. The proof of Section~\ref{sec:security} does not cover this exclusion rule yet. Once an
 order is known to be consistently dealt, its later openings may be decoded as posts arrive, since any $2f+1$ that agree determine the
 right polynomial. Timing then affects only liveness.
 
@@ -496,57 +498,64 @@ both properties.
 
 \subsection{What was run}
 
-A Python model fixes the reference behaviour. A Rust simulator implements both fill modes and blocks, with all
-parties in one process. We refer to two revisions. The \emph{measured revision} produced every number in
-Table~\ref{tab:cost}. It runs the preprocessing with checks and abort, using audited double sharings in the style of Damg{\aa}rd
-and Nielsen~\cite{damgard2007scalable}. It treats private delivery, authenticated broadcast, tickets and the beacon as ideal.
-The \emph{later revision} replaces these four by messages: ML-KEM-768 wraps to per-ticket keys, one
-ML-DSA-65 signature~\cite{nist2024fips204} per validator and round over a Merkle root of its posts, disputes settled by showing a
-ticket key, and a beacon opened from preprocessed sharings after the batch is decided. Its preprocessing blames and
-excludes a deviating party and retries. The chain is still modelled, and the network is absent. Its costs have not been
-reported yet, and we give none.
+A Python model fixes the reference behaviour. A Rust simulator implements both fill modes, blocks, and the bisection and 16-way searches, with all
+parties in one process. The parts that the security statement idealises are protocol messages in it.
+\begin{itemize}
+\item \emph{Delivery.} An owner reserves a ticket, receives a receipt signed by 51 validators, and seals one ML-KEM-768 wrap to each validator's key for that ticket. Validators open the
+wraps only after the batch is decided.
+\item \emph{Posts.} Each validator signs one Merkle root over all its posts of a round, with ML-DSA-65~\cite{nist2024fips204}. Forged or misplaced posts are unreadable and blame nobody.
+\item \emph{Preprocessing.} The validators deal and audit double sharings in the style of Damg{\aa}rd and Nielsen~\cite{damgard2007scalable}. When a check fails, all publish their
+seeds and what they received, everyone replays every program, and the attempt is repeated without the parties whose signed messages differ from the replay.
+\item \emph{Tickets.} A show publishes one ticket key. Anyone can check it, recompute the disputed posts, and decide between owner and validator. Ticket keys are erased when the
+validity check has ended.
+\item \emph{Beacon.} The challenges are expanded with SHAKE256 from preprocessed sharings that are opened in the first round after the decision. No $f$ validators can predict or bias them, given sound preprocessing.
+\end{itemize}
+
+The following is still modelled. The network is a function call that delivers every honest message, with late posts simulated only online. Preprocessing assumes synchrony outright. The
+ticketing library has no kind of ticket that is never released, so the simulator uses its kind for timed release and replaces the release rule. A validator that ran the library's standard rule there would publish
+every order's shares. Funding is a model ledger. Shares and used preprocessing are not erased after a batch. There is no consensus and no settlement.
 
 \subsection{Cost}
 
 \begin{table*}[t]
-\caption{Per validator per batch at $n=100$, $f=33$, 1,000 orders, 256 levels. The first three rows are byte counts from one run of the
-measured revision, with the cost model's figures in parentheses. The last two rows are model only. Online counts are
-posts, packed at 13 bits (units) or 19 bits (blocks) per element, with a broadcast counted once.
-Excluded: orders, framing, signatures, beacon and consensus traffic, replication of broadcasts, retransmission.}\label{tab:cost}
+\caption{Kilobytes per validator per batch at $n=100$, $f=33$, 1,000 orders and 256 levels: one fault-free run per row at revision \texttt{0e6c2c7}, on a shared machine. ``Values'' are packed at 13 bits (units) or 19 bits
+(blocks). ``Signed roots'' are 3,353 bytes per round. Preprocessing includes its own signed roots and the Merkle paths of private deals. A broadcast is counted once.
+Excluded: orders, receipts, framing, consensus traffic, replication of broadcasts, retransmission.}\label{tab:cost}
 \centering\small
-\begin{tabular}{@{}lrrrrl@{}}
+\begin{tabular}{@{}llrrrrr@{}}
 \toprule
-Mode & Online (kB) & Rounds & Preprocessing (kB) & Its rounds & Public output \\
+Mode & Search & Rounds & Online values & Online signed roots & Preprocessing & Total \\
 \midrule
-Units, owner clamps & 26.1 (26.1) & 27 & 37.8 (14.1--21.6) & 12 & price \\
-Units, hidden bit and certificate & 37.4 (37.5) & 31 & 1,477.8 (728.3--1,306.1) & 12 & price \\
-Blocks up to 255 units, owner clamps & 31.0 (31.0) & 27 & 179.6 (76.8--133.7) & 15 & price \\
-\midrule
-Units, owner clamps, 16-way search & (26.3) & (9) & (29.6--49.6) & --- & price \\
-Units, last filled ticket made public & (21.3) & (55) & (12.7--22.9) & --- & price and one ticket \\
+Units, owner clamps & bisection & 28 & 26.1 & 93.9 & 104.2 & 224.2 \\
+Units, owner clamps & 16-way & 10 & 26.3 & 33.5 & 135.5 & 195.3 \\
+Units, hidden bit and certificate & bisection & 32 & 37.4 & 107.3 & 1,544.2 & 1,688.9 \\
+Units, hidden bit and certificate & 16-way & 14 & 37.6 & 46.9 & 1,575.2 & 1,659.7 \\
+Blocks up to 255 units, owner clamps & bisection & 28 & 31.0 & 93.9 & 256.6 & 381.5 \\
+Blocks up to 255 units, owner clamps & 16-way & 10 & 31.3 & 33.5 & 582.0 & 646.8 \\
 \bottomrule
 \end{tabular}
 \end{table*}
 
-Table~\ref{tab:cost} gives the traffic. The 27 rounds are one for validity, three for each of eight bisection steps, and
-two for fills. The search needs only eight comparisons and sixteen products. Almost all of the online traffic is per-order
-validity and delivery, which is why the search variants differ so little. The certificate mode pays for one hidden
-comparison per order, and its preprocessing is about forty times larger. In every measured mode the preprocessing exceeded the
-model's upper estimate, by 75\%, 13\% and 34\%.
+Table~\ref{tab:cost} gives the traffic. The 28 rounds are one for the beacon, one for validity, three for each of eight bisection steps, and
+two for fills. Preprocessing takes 13 further rounds for units and 16 for blocks, before any order exists.
 
-In that single run, the whole computation for all 100 validators and 1,000 owners took 7.1\,s in the first mode, 25.9\,s
-in the second and 5.9\,s in the third, preprocessing included. These times say nothing about latency or about one
+Signatures cost more than the values they protect. In the first row they are 94\kB{} against 26. The posts of a round depend on the values decoded in the round before, so one signature cannot cover
+several rounds. The 16-way search saves rounds, and for units it saves bytes as well. For blocks its larger tables cost more than the signatures it removes. If the roots rode in votes that are signed anyway, the
+marginal cost would be about 32\B{} per round. That would remove almost all of the online signature cost and make bisection the cheaper search in bytes in every mode. It is not built.
+
+Almost all of the online values are per-order validity and delivery, which is why the searches differ little there. The certificate mode pays for one hidden
+comparison per order, and its preprocessing is about fifteen times larger. The preprocessed values alone exceeded our cost model's upper estimates by 11 to 76\%.
+
+The whole batch took 170 to 237\,s for all parties together, including every owner's sealing and all 51,000 receipt signatures, and preprocessing took 4 to 44\,s more. The machine was shared. These times say nothing about latency or about one
 validator's load. The inputs were synthetic, and prices and fills matched a clear reference.
 
-Two exclusions are large. A signature is 3,309\B. Signing every round separately, as the later revision does, adds about
-3.35\kB{} per round with its root, or 90\kB{} over 27 rounds by arithmetic. That is more than three times the posts. It could
-be avoided if the posts ride on votes that are signed anyway. The other exclusion is the orders.
+\subsection{The size of an order}\label{sec:size}
 
-\subsection{The size of an order}
+On chain a unit order takes 278.8\kB{} with its reservation and one-time signature, and a block order 300.8\kB. More than half of it is shared material for the vector and its proof. A batch of 1,000 unit orders is
+279\,MB, of which each validator needs 2.8\,MB. The receipt for the reservation adds 51 signatures, or 169\kB{} per order. Our earlier cost model had left it out. A smaller set of
+acknowledgers, or one certificate for each block of reservations, would shrink it.
 
-At 256 levels a validator's share of a unit order is 1,692\B. The order is 278\kB{} for 100 validators, or
-300\kB{} for blocks. More than half of it is shared material for the vector and its proof. A batch of 1,000 is
-278\,MB, of which each validator needs 2.8\,MB. These are model figures. Three formats could be smaller, and none is built.
+Three order formats could be smaller, and none is built. Their sizes are model figures.
 Wraps that share a matrix would give 188\kB. Shares sent point to point, with a public commitment for disputes, would leave about 4\kB{}
 in public. In the third format validators hand the owner its shares of a preprocessed one-hot vector at a random level, and
 the owner publishes only an offset and masked bits. The order is then about 100\B, and the cost becomes 0.9 to
@@ -560,8 +569,7 @@ post of every validator. Table~\ref{tab:tests} lists the results. The two last r
 finds it.
 
 \begin{table}[t]
-\caption{Exact view checks at $n=4$, $f=1$ and four price levels, in both the Python model and the Rust measured revision, with ideal
-preprocessing. Pair counts include both modes (for units) and two choices of corrupt validator.}\label{tab:tests}
+\caption{Exact view checks at $n=4$, $f=1$ and four price levels, in both the Python model and the Rust simulator, with ideal preprocessing. In Rust the runs use the real sealing, admission, signed rounds and beacon opening. Pair counts include both modes (for units) and two choices of corrupt validator.}\label{tab:tests}
 \small
 \begin{tabularx}{\columnwidth}{@{}>{\RR}X>{\RR}p{0.40\columnwidth}@{}}
 \toprule
@@ -579,14 +587,18 @@ Control: omit the pads & 448 of 512 pairs differ \\
 \end{tabularx}
 \end{table}
 
-The measured revision passed 28 tests. Among them, the price search and the comparison were enumerated over every random draw in
-$\GF(7)$, including all 584 books of up to three dots. A prover that fits the quotient at $M+1$ chosen points was accepted at 7 of 25 proof points in $\GF(31)$,
+The simulator has 47 tests. Of these, 46 passed in one run and the last was added afterwards and passed separately. Among them, the price search and the comparison were enumerated over every random draw in
+$\GF(7)$, including all 584 books of up to three dots, and the 16-way search was given the same checks on smaller books. A prover that fits the quotient at $M+1$ chosen points was accepted at 7 of 25 proof points in $\GF(31)$,
 under the bound of 10. At $n = 100$ on a three-order book, 33 wrong posts, 33 silent validators, or 17 wrong and 16 silent changed no decoded
-value. The later revision has 43 tests. Its commit record reports that all pass, with the view checks now running over the real
-delivery, signed rounds and opened beacon. We did not rerun them for this draft.
+value. Every deviation tried in preprocessing was traced to its author, in some cases after a second attempt, and no honest party was blamed. In the late-post scenario of Section~\ref{sec:validity}, the two-faced order was refused for every delay up to $\Delta$. Past it, the order opened with
+one fixed limit or not at all.
+
+We also broke the code on purpose in 34 ways, one at a time. The tests caught 33. One of these needed the test that was added last. The survivor removes a check that another check makes redundant. An earlier pass found a real defect: anyone could silence an honest validator by
+posting an invalid root in its name first.
 
 These checks compare views under correct preprocessing. They say nothing about a deviating validator who tries to learn more, which is
-the theorem's job, or about preprocessing that is not ideal, which neither covers.
+the theorem's job, or about preprocessing that is not ideal, which neither covers. For the real preprocessing we checked two parts exactly at toy size: the view of the random-bit gadget, and the
+rank of the extraction matrix.
 
 \section{Around the clearing}\label{sec:around}
 
@@ -637,11 +649,11 @@ author, but not without operators. Nor can each trader choose its own committee,
 of all the orders, so all of them must be shared to the same validators. Choice moves up a level: a market is defined by its committee, a trader
 picks a market, and liquidity divides among them.
 
-Order size decides where the data can live. In the format we model, 1,000 orders are 278\,MB. Ethereum's blob
-capacity on 22 December 2026 was about 2.7\,MB per 12-second block, so one batch would fill all of it for about 104 blocks. We think no public chain should carry that format. At the two small unbuilt formats the
-fees we modelled were between 1 and 40 cents per batch of 1,000 on three general-purpose chains, by the cheapest data path of each and at that day's prices. Settlement is extra. The
+Order size decides where the data can live. In the format we built, 1,000 unit orders are 279\,MB. Ethereum's blob
+capacity on 22 December 2026 was about 2.7\,MB per 12-second block, so one batch would fill all of it for about 104 blocks, before receipts. We think no public chain should carry that format. At the two small unbuilt formats the
+fees we modelled were between 1 and 40 cents per batch of 1,000 on three general-purpose chains, by the cheapest data path of each and at that day's prices. Settlement is extra, and so are the reservation receipts of Section~\ref{sec:size}, which would dominate at those sizes. The
 chain would need to fix the order set and check that enough validators signed the result. It would not need to check a
-share. Rounds set the latency. At one round per height and one to three seconds per height, 27 rounds take 27 to 81 seconds.
+share. Rounds set the latency. At one round per height and one to three seconds per height, 28 rounds take 28 to 84 seconds and 10 rounds take 10 to 30. One silent validator stretches the validity round to $\Delta$.
 
 A demonstration needs no operator. The simulator could be compiled for a browser, where one page would play the validators, traders and chain. It would show the
 protocol, its transcript and its fault tolerance, and not independent trust or network timing. It has not been built.
@@ -678,15 +690,14 @@ unimodular~\cite{baldwin2019understanding}. In one good none of that machinery i
 \para{Settlement.} No order is linked to funds, no balance moves, and no claim is proved. Positions do not carry from one batch to the next.
 
 \para{The composed system.} Theorem~\ref{thm:privacy} assumes ideal preprocessing, delivery and beacon. The implemented preprocessing has an argument, fault-injection tests
-and no simulation proof. If corrupt preprocessing makes a sign wrong, the certificate mode can abort, and whether it does may depend on the book. The clamp mode has no such check. Aborts
-before the clearing are possible. Durable erasure is not implemented. Synchrony is assumed and not tested: one late honest post during the validity check can admit a two-faced order.
+and no simulation proof. If corrupt preprocessing makes a sign wrong, the certificate mode can abort, and whether it does may depend on the book. The clamp mode has no such check. The implemented beacon also assumes that SHAKE256 is a good generator. Ticket keys are erased in memory after the validity check; shares, used preprocessing and durable storage are not handled.
+Preprocessing has no treatment of late messages. For the validity round the rule that excludes a validator missing at $\Delta$ has an argument and a test, and is outside the proof.
 
 \para{Adaptive corruption.} The theorem is static. Section~\ref{sec:status} says what an adaptive one would need.
 
 \para{Threshold.} One third of the committee reads everything. No mechanism here detects or deters it.
 
-\para{Measurement.} There was one run per row, in one process, on synthetic orders. No network, no real consensus, and no costs for the later revision. The
-order sizes and host fees are models.
+\para{Measurement.} There was one run per row, in one process, on a shared machine, with synthetic orders and no faults. There was no network and no real consensus. The smaller order formats and the host fees are models.
 
 \para{More than one good.} A two-good order has a compact shared form in which demand at a public price is a product of two entries, and checking a price is
 cheap. We do not have a search for it whose opened values depend only on the final price. Steepest descent shows which
