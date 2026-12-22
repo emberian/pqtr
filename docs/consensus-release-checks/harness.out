@@ -1,0 +1,8 @@
+
+running 3 tests
+test tests_roundkey::six_rounds_of_relocking_leave_the_losing_slot_sealed ... ok
+test tests_roundkey::six_rounds_open_the_losing_slot_when_the_seed_ignores_the_round ... ok
+test tests_roundkey::six_rounds_without_round_keys_release_after_the_decision ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 104 filtered out; finished in 1.99s
+
