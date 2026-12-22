@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 getrandom = "0.4"
+pqtr-bft = { path = "../../crates/pqtr-bft" }
 pqtr-core = { path = "../../crates/pqtr-core" }
 pqtr-mpc = { path = "../../crates/pqtr-mpc" }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }

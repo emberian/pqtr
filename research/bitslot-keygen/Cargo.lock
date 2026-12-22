@@ -58,6 +58,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom",
  "libcrux-ml-kem",
+ "pqtr-bft",
  "pqtr-core",
  "pqtr-mpc",
 ]
@@ -569,6 +570,13 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+]
+
+[[package]]
+name = "pqtr-bft"
+version = "0.0.0"
+dependencies = [
+ "pqtr-core",
 ]
 
 [[package]]

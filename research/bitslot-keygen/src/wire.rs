@@ -1,20 +1,26 @@
 //! One signed statement per validator per chain round, over everything it
-//! sent in that round in every session (`pqtr_core::auth`). A message is
+//! sent in that round in every session (`pqtr_core::auth`). The statement
+//! is the validator's RATIFY of a height of `pqtr_bft`, and it is on record
+//! when the next block holds it: a round takes one height. A message is
 //! readable when it opens under the statement on record for its sender in
 //! the round the session assigned to the message's kind. The same lookup
 //! serves delivery, repair, complaints and replay.
 //!
-//! [Net] is the part of the chain all sessions of a run share: the rounds,
-//! the validators' open transcripts and the record of their statements. A
-//! statement is the validator's vote of the round: it names the chain head
-//! it extends. A [Board] is one session's view. Sessions run as tasks that
+//! [Net] is the part of the chain all sessions of a run share: the
+//! validators' nodes on a simulated network, their open transcripts and the
+//! record of their statements, read off the decided blocks. A [Board] is one session's view. Sessions run as tasks that
 //! wait at the end of each round ([Board::close]); [drive] ends a round when
 //! every task waits.
 use super::proof::{Params, Row};
+use pqtr_bft::{
+    chain::{Chain, Config},
+    msg::{Extension, Slot},
+    node::App,
+    sim::{Members, Rng, Sim, Traffic},
+};
 use pqtr_core::{
     Hash,
-    auth::{self, Address, Admission, Closed, Handle, Opening, Roots, Signed, Transcript},
-    keccak, sig,
+    auth::{self, Address, Admission, Closed, Handle, Opening, Roots, Transcript},
 };
 use pqtr_mpc::{
     ext::{EXT_BYTES, Ext as K},
@@ -110,93 +116,175 @@ pub struct Shared {
     pub private: usize,
 }
 
+/// The validators' nodes wait for the sessions: a root is ready when every
+/// session has sent what it sends in the round.
+struct Carrier;
+impl App for Carrier {
+    fn ratify(&mut self, _: &Chain) -> Option<Extension> {
+        None
+    }
+}
+
 struct Inner {
-    keys: Vec<sig::SigningKey>,
+    sim: Sim<Carrier>,
+    rng: Rng,
     roots: Roots,
     round: u64,
-    head: Hash,
     open: Vec<Transcript>,
     closed: Vec<Vec<Option<Closed>>>,
     mute: BTreeSet<usize>,
     unsigned: BTreeSet<(usize, u64)>,
+    #[cfg(test)]
+    planted: BTreeMap<(usize, u64), Hash>,
+    #[cfg(test)]
+    late: BTreeMap<(usize, u64), Extension>,
     shared: Shared,
 }
 
 pub struct Net(RefCell<Inner>);
 
+/// The height whose RATIFY closes a round.
+fn height(round: u64) -> u64 {
+    round + 1
+}
+
+/// The number of that RATIFY's slot, which is the round its statement names.
+fn slot(round: u64) -> u64 {
+    let height = height(round);
+    Slot {
+        height,
+        round: None,
+    }
+    .number()
+}
+
 fn transcripts(n: usize, round: u64) -> Vec<Transcript> {
     (0..n)
-        .map(|v| Transcript::new(v as u32, round, fresh()))
+        .map(|v| Transcript::new(v as u32, slot(round), fresh()))
         .collect()
 }
 
 impl Inner {
-    // A statement is a vote of this round on this chain. Verify once on
-    // admission. Readers consult the record, never a root that comes with a
-    // message.
-    fn admit(&mut self, signed: Signed) -> bool {
-        signed.statement.round == self.round
-            && signed.statement.context == self.head
-            && self.roots.admit(signed) == Admission::Recorded
+    /// Everybody decides this height, on a network that delivers within
+    /// three units.
+    fn decide(&mut self, height: u64) {
+        let done = |s: &Sim<Carrier>| s.honest().all(|(_, n)| n.height() > height);
+        let time = self.sim.run(&mut self.rng, 3, 1 << 20, done);
+        time.expect("a height is decided with every validator honest in consensus");
     }
 
     fn advance(&mut self) {
-        let open = std::mem::replace(&mut self.open, transcripts(self.keys.len(), self.round + 1));
-        let mut head = keccak(&[b"bitslot/v3/head", &self.head, &self.round.to_le_bytes()]);
+        let n = self.sim.nodes.len();
+        let open = std::mem::replace(&mut self.open, transcripts(n, self.round + 1));
+        let at = height(self.round);
+        #[cfg(test)]
+        for v in 0..n {
+            if let Some(ext) = self
+                .round
+                .checked_sub(1)
+                .and_then(|r| self.late.remove(&(v, r)))
+            {
+                assert!(self.sim.provide(v, at - 1, ext));
+            }
+        }
         let mut closed = vec![];
         for (v, transcript) in open.into_iter().enumerate() {
-            if transcript.is_empty() {
-                closed.push(None);
-                continue;
+            let round = (!transcript.is_empty()).then(|| transcript.close([0; 32]));
+            let ext = Extension {
+                root: round.as_ref().map(|r| r.statement().root),
+                data: vec![],
+            };
+            #[cfg(test)]
+            let ext = Extension {
+                root: self.planted.remove(&(v, self.round)).or(ext.root),
+                ..ext
+            };
+            #[cfg(test)]
+            let held = self
+                .late
+                .get_mut(&(v, self.round))
+                .map(|e| *e = ext.clone());
+            #[cfg(not(test))]
+            let held: Option<()> = None;
+            // A validator that signs nothing this round still votes.
+            let silent = self.mute.contains(&v) || self.unsigned.contains(&(v, self.round));
+            if held.is_none() && !silent {
+                self.sim.provide(v, at, ext);
             }
-            let round = transcript.close(self.head);
-            let mut signed = round.sign(&self.keys[v]);
-            if self.mute.contains(&v) || self.unsigned.contains(&(v, self.round)) {
-                signed.signature.clear();
-            }
-            let digest = signed.statement.digest();
-            if self.admit(signed) {
-                self.shared.statements += 1;
-                self.shared.posted += 32;
-                head = keccak(&[&head, &digest]);
-            }
+            closed.push(round);
+        }
+        self.decide(at + 1);
+        self.read(at);
+        for round in closed.iter().flatten() {
             if let Some(d) = round.delivery(auth::PUBLIC) {
                 self.shared.posted += 32 * d.hashes();
             }
             if let Some(d) = round.delivery(0) {
                 self.shared.private += 32 * d.hashes();
             }
-            closed.push(Some(round));
         }
         self.closed.push(closed);
-        self.head = head;
         self.round += 1;
         self.shared.rounds = self.round;
+    }
+
+    // The statements of a round are those that the next block records. One
+    // that comes later is not read: a party has acted without it, and a
+    // judge must see what the party saw. The block's validity has checked
+    // each signature, and that there is one per validator.
+    fn read(&mut self, at: u64) {
+        let node = self.sim.nodes[0].as_ref().expect("nobody is corrupt");
+        let block = &node.chain().at(at + 1).expect("decided").block;
+        for signed in block.record().statements() {
+            if signed.statement.round == slot(at - 1)
+                && self.roots.admit(signed) == Admission::Recorded
+            {
+                self.shared.statements += 1;
+                self.shared.posted += 32;
+            }
+        }
     }
 }
 
 impl Net {
     /// Fresh signing keys for `n` validators. The simulation holds them all.
     pub fn new(n: usize) -> Rc<Self> {
-        let (public, keys) = (0..n).map(|_| sig::keygen(&fresh())).unzip();
-        Rc::new(Self(RefCell::new(Inner {
-            keys,
-            roots: Roots::new(public),
+        let seed = u64::from_le_bytes(fresh()[..8].try_into().unwrap());
+        let members = Members::new(n, seed);
+        let roster = members.equal().expect("at least one validator");
+        let cfg = Config::new(fresh(), roster);
+        let roots = Roots::new(members.public.clone());
+        let mut sim = Sim::new(cfg.into(), members, |_| Carrier).expect("one roster");
+        sim.start();
+        let mut inner = Inner {
+            sim,
+            rng: Rng(seed),
+            roots,
             round: 0,
-            head: fresh(),
             open: transcripts(n, 0),
             closed: vec![],
             mute: BTreeSet::new(),
             unsigned: BTreeSet::new(),
+            #[cfg(test)]
+            planted: BTreeMap::new(),
+            #[cfg(test)]
+            late: BTreeMap::new(),
             shared: Shared::default(),
-        })))
+        };
+        inner.decide(height(0));
+        Rc::new(Self(RefCell::new(inner)))
+    }
+
+    /// What validator zero has received from consensus, roots included.
+    pub fn traffic(&self) -> Traffic {
+        self.0.borrow().sim.received[0]
     }
 
     pub fn shared(&self) -> Shared {
         self.0.borrow().shared
     }
 
-    /// From now on this validator's statements carry no signature.
+    /// From now on this validator signs no RATIFY.
     #[cfg(test)]
     pub fn mute(&self, v: usize) {
         self.0.borrow_mut().mute.insert(v);
@@ -257,8 +345,8 @@ pub struct Board {
     pub net: Rc<Net>,
     // The round in which this session sent each kind.
     when: BTreeMap<Kind, u64>,
-    /// Fault injection: the statement of the round in which this validator
-    /// sends this kind carries no signature.
+    /// Fault injection: this validator signs no RATIFY in the round in which
+    /// it sends this kind.
     pub unsigned: Vec<(usize, Kind)>,
     pub public: usize,
     pub private: Vec<usize>,
@@ -266,7 +354,7 @@ pub struct Board {
 
 impl Board {
     pub fn new(net: Rc<Net>) -> Self {
-        let n = net.0.borrow().keys.len();
+        let n = net.0.borrow().sim.nodes.len();
         Self {
             session: fresh(),
             net,
@@ -289,7 +377,7 @@ impl Board {
     /// The statement that covers what `sender` sent of this kind.
     pub fn record(&self, kind: Kind, sender: usize) -> Hash {
         let net = self.net.0.borrow();
-        let signed = net.roots.signed(sender as u32, self.when[&kind]);
+        let signed = net.roots.signed(sender as u32, slot(self.when[&kind]));
         signed.unwrap().statement.digest()
     }
 
@@ -299,7 +387,7 @@ impl Board {
         };
         self.net.0.borrow().roots.readable(
             sender as u32,
-            round,
+            slot(round),
             &self.address(kind, to, msg.index),
             &msg.body,
             &msg.opening,
@@ -497,8 +585,9 @@ mod tests {
     use super::*;
     use crate::proof::{deal, evaluate};
 
-    fn statement(net: &Net, v: usize, round: u64) -> Option<Signed> {
-        net.0.borrow().roots.signed(v as u32, round).cloned()
+    fn statement(net: &Net, v: usize, round: u64) -> Option<auth::Signed> {
+        let net = net.0.borrow();
+        net.roots.signed(v as u32, slot(round)).cloned()
     }
 
     #[test]
@@ -529,54 +618,43 @@ mod tests {
         let net = board.net.clone();
         let msg = block(&net, board.post(Kind::Commit, 3, vec![1]));
         assert!(board.readable(Kind::Commit, 3, PUBLIC, &msg));
+        // The statement is 3's RATIFY of height 1, on record in block 2.
         let first = statement(&net, 3, 0).unwrap();
-        // A statement is a vote of the open round on this chain's head, by
-        // the validator it names. Each of these is validly signed by 3 or 2.
-        let mut t = Transcript::new(3, 1, fresh());
-        t.register(board.address(Kind::Open, PUBLIC, 0), b"m")
-            .unwrap();
-        let head = net.0.borrow().head;
-        let closed = t.close(head);
-        let sign = |statement, v: usize| Signed::sign(statement, &net.0.borrow().keys[v]);
-        let good = closed.statement();
-        let admit = |signed| net.0.borrow_mut().admit(signed);
-        assert!(!admit(sign(auth::Statement { round: 0, ..good }, 3)));
-        assert!(!admit(sign(auth::Statement { round: 2, ..good }, 3)));
-        assert!(!admit(sign(
-            auth::Statement {
-                context: first.statement.context,
-                ..good
-            },
-            3
-        )));
-        assert!(!admit(sign(good, 2)));
-        assert!(!admit(sign(
-            auth::Statement {
-                validator: 16,
-                ..good
-            },
-            3
-        )));
-        assert_eq!(statement(&net, 3, 1), None);
-        assert!(admit(sign(good, 3)));
-        // The first statement of a round stands.
-        let other = auth::Statement {
-            root: [0; 32],
-            ..good
-        };
-        assert!(!admit(sign(other, 3)));
-        assert_eq!(statement(&net, 3, 1).unwrap().statement, good);
-        assert_eq!(statement(&net, 3, 0), Some(first));
+        {
+            let net = net.0.borrow();
+            let chain = net.sim.nodes[5].as_ref().unwrap().chain();
+            assert_eq!(chain.ratify(1, 3).unwrap().signed(), Some(first.clone()));
+            assert_eq!(chain.ratify(1, 4).unwrap().ext.root, None);
+        }
+        // Validator 3 signs another root than that of what it sends, and 7
+        // signs a height late: nothing either sent in the round opens, also
+        // when 7's statement has come on record.
+        net.0.borrow_mut().planted.insert((3, 1), [0; 32]);
+        net.0.borrow_mut().late.insert((7, 1), Extension::default());
         // A message of another kind, session, receiver, sender or round
         // does not open.
-        let senders = vec![(3, vec![(PUBLIC, vec![2])]), (4, vec![(1, vec![1])])];
+        let senders = vec![
+            (3, vec![(PUBLIC, vec![2])]),
+            (7, vec![(PUBLIC, vec![2])]),
+            (4, vec![(1, vec![1])]),
+        ];
         let mut msgs = block(&net, board.publish(Kind::Slice, senders));
         let msg = msgs.pop().unwrap().1.pop().unwrap();
-        // What 3 sent in the round of its planted statement opens under
-        // nothing: the planted statement stands.
-        let late = msgs.pop().unwrap().1.pop().unwrap();
-        assert!(!board.readable(Kind::Slice, 3, PUBLIC, &late));
-        assert_eq!(statement(&net, 3, 1).unwrap().statement, good);
+        let mut tardy = msgs.pop().unwrap().1;
+        let mut false_root = msgs.pop().unwrap().1;
+        let (tardy, false_root) = (tardy.remove(0), false_root.remove(0));
+        assert!(!board.readable(Kind::Slice, 3, PUBLIC, &false_root));
+        assert_eq!(statement(&net, 3, 1).unwrap().statement.root, [0; 32]);
+        assert_eq!(statement(&net, 3, 0), Some(first));
+        assert!(!board.readable(Kind::Slice, 7, PUBLIC, &tardy));
+        block(&net, board.close());
+        let on_record = |net: &Net| {
+            let net = net.0.borrow();
+            let chain = net.sim.nodes[0].as_ref().unwrap().chain();
+            chain.ratify(2, 7).is_some_and(|r| r.ext.root.is_some())
+        };
+        assert!(on_record(&net));
+        assert!(!board.readable(Kind::Slice, 7, PUBLIC, &tardy));
         assert!(board.readable(Kind::Slice, 4, 1, &msg));
         assert!(!board.readable(Kind::Slice, 4, 2, &msg));
         assert!(!board.readable(Kind::Slice, 4, PUBLIC, &msg));

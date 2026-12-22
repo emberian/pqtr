@@ -200,6 +200,21 @@ fn sweep(n: usize, keys: usize, sessions: usize) {
         carried as f64 / total as f64,
         start.elapsed() - elapsed
     );
+    // The same heights with nothing in the RATIFYs.
+    let idle = wire::Net::new(n);
+    let board = Board::new(idle.clone());
+    for _ in 0..run.shared.rounds {
+        wire::block(&idle, board.close());
+    }
+    let (with, without) = (run.consensus, idle.traffic());
+    // Votes carry no root; how many arrive before the run stops varies.
+    let sum = |t: Traffic| t.blocks + t.ratifies;
+    eprintln!(
+        "consensus: with roots {with:?} without {without:?} roots={} per statement={:.1} B/key={:.2}",
+        sum(with) - sum(without),
+        (sum(with) - sum(without)) as f64 / run.shared.statements as f64,
+        (sum(with) - sum(without)) as f64 / total as f64,
+    );
 }
 
 #[test]

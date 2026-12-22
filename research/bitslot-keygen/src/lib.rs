@@ -14,6 +14,7 @@ mod dealing;
 mod proof;
 mod wire;
 pub use coin::{Coin, Request, Stage, local_chain};
+pub use pqtr_bft::sim::Traffic;
 use pqtr_core::sig;
 use proof::Params;
 use std::cell::RefCell;
@@ -191,6 +192,9 @@ pub fn generate_batch(
 pub struct Run {
     pub sessions: Vec<Result<Vec<Output>, Error>>,
     pub shared: Shared,
+    /// What one validator received from consensus: blocks with the record,
+    /// votes, RATIFYs. The roots are in it.
+    pub consensus: Traffic,
 }
 
 /// Run several sessions of `keys` keys each side by side on one chain. A
@@ -223,6 +227,7 @@ fn run_on(
     Run {
         sessions: wire::drive(net, tasks),
         shared: net.shared(),
+        consensus: net.traffic(),
     }
 }
 

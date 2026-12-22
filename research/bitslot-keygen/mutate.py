@@ -47,16 +47,13 @@ def instrument(root):
                expr + '.or_else(|| @.then(|| Row{bits:vec![],aux:vec![]}))')
     change('dealing', 'dealings', 'complaint merits', 'mismatch(&b, &h)', '@ || mismatch(&b, &h)')
 
-    change('wire', 'missing_round_signature', 'unsigned statement', 'self.roots.admit(signed) == Admission::Recorded',
-           '(@ || self.roots.admit(signed) == Admission::Recorded)')
-    for name, expr in [('statement round', 'signed.statement.round == self.round'),
-                       ('statement chain head', 'signed.statement.context == self.head')]:
-        change('wire', 'statements', name, expr, f'(@ || {expr})')
+    change('wire', 'statements', 'statement of an earlier round', 'signed.statement.round == slot(at - 1)',
+           '(@ || signed.statement.round == slot(at - 1))')
     change('wire', 'statements', 'session', 'session: self.session,', 'session: if @ { [0; 32] } else { self.session },')
     change('wire', 'statements', 'kind', 'kind: kind as u32,', 'kind: if @ { 0 } else { kind as u32 },')
     change('wire', 'statements', 'receiver', 'to: to as u32,', 'to: if @ { 0 } else { to as u32 },')
     change('wire', 'statements', 'index', '&self.address(kind, to, msg.index),', '&self.address(kind, to, if @ { 0 } else { msg.index }),')
-    change('wire', 'statements', 'sender', 'sender as u32,\n            round,', 'if @ { 0 } else { sender as u32 },\n            round,')
+    change('wire', 'statements', 'sender', 'sender as u32,\n            slot(round),', 'if @ { 0 } else { sender as u32 },\n            slot(round),')
     change('wire', 'wire', 'opening', 'self.net.0.borrow().roots.readable(', '@ || self.net.0.borrow().roots.readable(')
     change('wire', 'wire', 'carried message length', '.filter(|_| input.is_empty())', '.filter(|_| @ || input.is_empty())')
     disable('wire', 'wire', 'row length', 'body.len() != size(p, kind, dealer, v)')
