@@ -625,7 +625,7 @@ impl Disclosure for TicketRelease {
 }
 
 /// One ticket's seed with its path to the member's root. Checking it costs
-/// `bits` + depth + 4 Keccak-256 calls and nothing else. It can be cut from
+/// `bits` + depth + 3 Keccak-256 calls and nothing else. It can be cut from
 /// a release by anyone ([TicketRelease::opening]) and made by nobody who
 /// lacks the seed, so it shows that this member's key for the ticket is
 /// public.

@@ -21,7 +21,11 @@ Beyond plain release the crate provides:
   the outcomes of one lane;
 * linear release (`LinearPolicy`): members release sums of private mask
   shares, so that a batch of sealed vectors reveals only its sum (no proof;
-  see "Linear release" for the two rules this rests on).
+  see "Linear release" for the two rules this rests on);
+* ticketed lanes (`Master::commit_ticketed`, `TicketBook`,
+  `TicketRelease`): a key per reserved ticket in place of a key per tag,
+  so that an order sealed for a block and left out of it stays sealed, also
+  after every member is corrupted (see "Ticketed lanes").
 
 ```rust
 use pqtr_sched::{Access, Error, Formula, Master, Roster, Slot, Tag};
@@ -60,6 +64,104 @@ assert_eq!(both.err(), Some(Error::InvalidAccess));
 # Ok(())
 # }
 ```
+
+## Ticketed lanes
+
+With one key per tag, the seed that opens a block's orders opens every
+order sealed to that tag, included or not. A ticketed tag has 2^bits keys
+per member instead (4,096 by default), one per ticket, all derived below
+the tag's node in the member's GGM tree. A sender reserves a ticket before
+the block and seals to that ticket's keys. The event is "this ticket is in
+the finalized block". A member reads the block's ticket list, never a
+ciphertext, releases the minimal set of tree nodes whose leaves are exactly
+the listed tickets, and erases the lane.
+
+```rust
+use pqtr_core::sig;
+use pqtr_sched::{Access, Cell, Error, Master, Slot, Tag, Ticket, TicketBook, admission_key};
+# fn main() -> Result<(), Error> {
+let lane = Tag::round(Slot { chain_id: 1, epoch: 9, round: 31, outcome: 0 });
+let bits = 4; // 16 tickets; the default is pqtr_sched::TICKET_BITS = 12
+let mut operators = Vec::new();
+for id in [5, 17, 400] {
+    let master = Master::generate()?;
+    let epoch = master.commit_ticketed(id, &[], &[(lane, bits)])?;
+    operators.push((master, epoch));
+}
+// Before the block: the chain assigns tickets to admission keys.
+let mut book = TicketBook::new(lane, bits)?;
+let (vk, sk) = sig::keygen(&[1; 32]);
+let mine = book.reserve(admission_key(&vk))?;
+let other = book.reserve([9; 32])?;
+// Seal to the keys of the reserved ticket, each checked against its root.
+let seal_to = |t: Ticket| {
+    let keys: Vec<_> = operators
+        .iter()
+        .map(|(_, e)| (e.commitment(), e.publish_ticket(t).unwrap()))
+        .collect();
+    Access::ticket_threshold(t, 2, &keys)
+};
+let access = seal_to(mine.ticket)?;
+let cell = Cell::new(mine, &vk, &sk, access.encrypt(b"auction-3", b"bid")?)?;
+let left_out = seal_to(other.ticket)?;
+let unseen = left_out.encrypt(b"auction-3", b"other bid")?;
+// The block includes the first cell only and is decided.
+book.admit(&cell)?;
+let included = book.finalize();
+// After its local commit each operator releases the cover and erases.
+let releases: Vec<_> = operators
+    .iter_mut()
+    .map(|(m, e)| m.resolve_tickets(e, lane, &included).unwrap().unwrap())
+    .collect();
+assert_eq!(access.decrypt(b"auction-3", &cell.ciphertext, &releases)?, b"bid");
+assert_eq!(left_out.decrypt(b"auction-3", &unseen, &releases),
+           Err(Error::NotIncluded));
+// Nothing an operator still holds derives the other ticket's key.
+for (m, e) in &operators {
+    assert_eq!(m.ticket_release(e, lane, &[other.ticket.index]).err(),
+               Some(Error::Punctured));
+}
+# Ok(())
+# }
+```
+
+What this rests on, beyond the rest of the crate:
+* **Erasure.** A member that keeps its pre-release state, or is corrupted
+  before it releases, can still open every ticket of the lane; t of them
+  open an excluded order. The claim is about members that erased.
+* **One holder per ticket.** Whoever gets a ticket listed gets its keys
+  released. The chain must assign each ticket once and list it only with a
+  ciphertext that names it and that the holder's admission key signed.
+  `TicketBook` states that rule. A proposer that signs two receipts for one
+  ticket has made `DoubleAssignment` evidence; on a chain that honoured the
+  second receipt the first holder's excluded order opens.
+* **The finalized list.** Members release against the ticket list of the
+  decided block, after their local commit (the timing rule below). A member
+  whose cover reaches a ticket outside the list has published
+  `ExcludedTicket` evidence against itself.
+* **Checked keys.** A sender must check every fetched ticket key against
+  the member's root (`Roster::ticketed` does, and refuses the roster on one
+  bad key). A server that answers with keys of its own making would
+  otherwise recognize the order sealed to them.
+
+What it does not give:
+* The reservation, the ticket in the header and the admission key are
+  public. Sender anonymity needs admission keys that are unlinkable to
+  their buyer, reservations that travel as anonymously as the ciphertext,
+  and a private way to fetch one ticket's keys out of 2^bits. None of that
+  is here. A sender that reuses an admission key links its orders.
+* An included order is opened to everyone, as before.
+* Nothing here pays for or prices a reservation. An unpaid reservation
+  lets anyone exhaust a slot's tickets.
+* Rogue keys: a member may still commit a copy of another member's key.
+
+Cost at 4,096 tickets and n = 100 members (measured by
+`examples/ticket_sizes.rs`): a member generates 4,096 keys per ticketed
+tag; a sender fetches n keys with paths (1,655 bytes each); the ciphertext
+grows by 5 bytes; a cell adds an admission key and a signature (5,339
+bytes with ML-DSA-65). A member's release for a prefix of 1,024 tickets is
+one node and two hashes, 192 bytes. For 1,024 tickets scattered at random
+it is about 892 nodes and 1,543 hashes, 82 kB, so 8.2 MB over all members.
 
 ## Trust boundary
 
@@ -185,6 +287,73 @@ The test vector in `tests/protocol.rs` uses master 0x31 repeated 32 times,
 member 10, chain 42, epoch 7 and own-chain tags (100,0), (100,1), (101,1).
 It comes from `research/vectors.py`, which uses hashlib, PyCryptodome and
 kyber-py.
+
+### Tickets
+
+N, the name of ticket j of tag T in a space of 2^bits, is
+(0x80 | kind):u8 || S || bits:u8 || j:u32, 46 bytes, with bits ≤ 20 and
+j < 2^bits. Aggregate tags have no tickets. A roster sealed to a ticket is
+named N wherever a plain roster is named T: in the policy and in the
+header. A reader tells them apart by the high bit of the first byte.
+
+* Keys. Ticket j's node is the GGM node at the tag's path followed by j in
+  `bits` bits, most significant first. Seed_j = X(`pqtr/v2/ticket-seed` ||
+  node || member:u32 || T || bits:u8 || j:u32, 64 bytes), used whole as
+  ML-KEM-768 key generation coins.
+* Commitment. Seed leaf j = H(`pqtr/v2/ticket-seed-leaf` || j:u32 ||
+  Seed_j). Key leaf j = H(`pqtr/v2/ticket-key-leaf` || j:u32 || H(key_j)).
+  Each set of 2^bits leaves is a tree with the usual parents. The tag's
+  Leaf is the ordinary one with H(seed) replaced by H(`pqtr/v2/ticket-
+  seeds` || bits:u8 || seed root) and H(key) by H(`pqtr/v2/ticket-keys` ||
+  bits:u8 || key root). The registry record is unchanged.
+* Published ticket key = member:u32 || N || key (1184) || the leaf's seed
+  field (32) || the key leaf's `bits` siblings || the Leaf's index:u32 ||
+  depth:u8 || siblings; 1271 + 32(bits + d) bytes.
+* Ticket release = member:u32 || T || bits:u8 || count:u32 || per cover
+  node (depth:u8 || index:u32 || node, 37 bytes) || count:u32 || multiproof
+  hashes || the leaf's key field (32) || index:u32 || depth:u8 || siblings;
+  91 + 37·nodes + 32·(hashes + d) bytes. The cover is the minimal set of
+  nodes whose leaves are the included tickets: left to right, disjoint, no
+  two nodes that their parent would replace; any other form is refused.
+  The multiproof lists, level by level from the leaves and left to right,
+  each sibling hash that the included leaves do not themselves rebuild.
+  Verify: derive every Seed_j below every node, fold the seed leaves with
+  the multiproof to the seed root, form the Leaf and fold its path. This
+  needs X and H and no ML-KEM operation.
+* Opening a ciphertext sealed to ticket j: a member's release counts only
+  if a cover node reaches j and the Seed_j it derives regenerates exactly
+  the key in the policy. The opener does not need the multiproof.
+* Reservation = N || holder (32), with holder = H(`pqtr/v2/admission-key`
+  || ML-DSA-65 key, 1952 bytes). Receipt = Reservation || signature (3309)
+  by the assigner, context `pqtr/v2/ticket-reservation`, over
+  D(`pqtr/v2/ticket-reservation` || Reservation). Cell = Reservation ||
+  key || signature || ciphertext, signed by the holder's key with context
+  `pqtr/v2/ticket-cell` over D(`pqtr/v2/ticket-cell` || Reservation ||
+  D(ciphertext)). A cell is valid if the key hashes to the holder, the
+  signature verifies, and every roster of the ciphertext with the
+  reservation's tag is named N, at least one.
+
+Evidence about tickets:
+
+* Ticket opening = member:u32 || N || Seed_j (64) || the leaf's key field
+  (32) || the seed leaf's `bits` siblings || index:u32 || depth:u8 ||
+  siblings; 151 + 32(bits + d) bytes. Verify with bits + d + 3 calls of H.
+  Anyone can cut one out of a release; nobody without Seed_j can make one.
+* ExcludedTicket = one ticket opening, checked against the finalized
+  ticket list of its tag: the ticket is not in the list.
+* TicketEquivocation = two disclosures of one member under conflicting
+  tags, each 0x00 || Release or 0x01 || ticket opening. Two disclosures
+  under one tag are not evidence: a release contains every smaller cover.
+* DuplicateSlot applies to ticketed leaves as it stands, with the two
+  fields above in place of the hashes.
+* TicketFraud = ticket opening || H(key_j) || the key leaf's `bits`
+  siblings, where Seed_j does not generate a key with that hash. Needs
+  ML-KEM key generation.
+* DoubleAssignment = two Receipts of one assigner for one N with different
+  holders. Needs two ML-DSA verifications.
+
+Between them a verified ticket release either opens the wraps of its
+tickets or is evidence against its member, as for slot releases.
 
 ### Lanes
 

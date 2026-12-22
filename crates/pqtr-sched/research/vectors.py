@@ -1,4 +1,5 @@
-"""Independent generator for the equivocation test vector in tests/protocol.rs.
+"""Independent generator for the equivocation test vector in tests/protocol.rs and the ticket
+vector in tests/tickets.rs.
 
 Uses hashlib SHAKE256 (including the GGM seed tree), PyCryptodome original Keccak-256 and kyber-py ML-KEM
 key derivation, none of which share code with the Rust implementation.
@@ -88,6 +89,76 @@ def main():
     print("root", root.hex())
     print("equivocation bytes", len(wire))
     print("keccak(equivocation)", keccak(wire).hex())
+    tickets(master, member, slots)
+
+
+def shake(data):
+    return hashlib.shake_256(data).digest(64)
+
+
+def below(node, depth, index):
+    """The GGM node `depth` levels under `node`, `index`-th from the left."""
+    v = node
+    for d in range(depth):
+        b = (index >> (depth - 1 - d)) & 1
+        v = shake(b"pqtr/v2/ggm" + v)[32 * b: 32 * (b + 1)]
+    return v
+
+
+def cover(included, start, size, depth):
+    inside = [j for j in included if start <= j < start + size]
+    if not inside:
+        return []
+    if len(inside) == size:
+        return [(depth, start // size)]
+    half = size // 2
+    return cover(included, start, half, depth + 1) + cover(included, start + half, half, depth + 1)
+
+
+def multiproof(levels, included):
+    known, out = set(included), []
+    for lv in levels[:-1]:
+        out += [lv[i ^ 1] for i in sorted(known) if (i ^ 1) not in known and (i ^ 1) < len(lv)]
+        known = {i >> 1 for i in known}
+    return out
+
+
+def tickets(master, member, slots):
+    """The same schedule with its middle tag ticketed, 8 tickets; tickets 2, 3 and 5 included."""
+    bits, at, included = 3, 1, [2, 3, 5]
+    enc, tag_path = slots[at]
+    top = ggm_leaf(master, tag_path)
+    seeds = [shake(b"pqtr/v2/ticket-seed" + below(top, bits, j) + struct.pack("<I", member) + enc
+                   + bytes([bits]) + struct.pack("<I", j)) for j in range(1 << bits)]
+    keys = [ML_KEM_768.key_derive(sd)[0] for sd in seeds]
+    seed_levels = tree([keccak(b"pqtr/v2/ticket-seed-leaf", struct.pack("<I", j), sd) for j, sd in enumerate(seeds)])
+    key_levels = tree([keccak(b"pqtr/v2/ticket-key-leaf", struct.pack("<I", j), keccak(k)) for j, k in enumerate(keys)])
+    seeds_field = keccak(b"pqtr/v2/ticket-seeds", bytes([bits]), seed_levels[-1][0])
+    keys_field = keccak(b"pqtr/v2/ticket-keys", bytes([bits]), key_levels[-1][0])
+
+    plain = [(i, s, seed(master, member, s)) for i, s in enumerate(slots) if i != at]
+    leaves = {i: leaf(member, s[0], keccak(sd), keccak(ML_KEM_768.key_derive(sd)[0])) for i, s, sd in plain}
+    leaves[at] = leaf(member, enc, seeds_field, keys_field)
+    levels = tree([leaves[i] for i in range(len(slots))])
+    sib = path(levels, at)
+    slot_path = struct.pack("<I", at) + bytes([len(sib)]) + b"".join(sib)
+    head = struct.pack("<I", member)
+
+    nodes = cover(included, 0, 1 << bits, 0)
+    proof = multiproof(seed_levels, included)
+    release = (head + enc + bytes([bits]) + struct.pack("<I", len(nodes))
+               + b"".join(bytes([d]) + struct.pack("<I", i) + below(top, d, i) for d, i in nodes)
+               + struct.pack("<I", len(proof)) + b"".join(proof) + keys_field + slot_path)
+
+    j = 5
+    name = bytes([0x80 | enc[0]]) + enc[1:] + bytes([bits]) + struct.pack("<I", j)
+    opening = head + name + seeds[j] + keys_field + b"".join(path(seed_levels, j)) + slot_path
+    published = head + name + keys[j] + seeds_field + b"".join(path(key_levels, j)) + slot_path
+    print("ticketed root", levels[-1][0].hex())
+    print("cover", nodes, "proof hashes", len(proof))
+    print("ticket release bytes", len(release), "keccak", keccak(release).hex())
+    print("ticket opening bytes", len(opening), "keccak", keccak(opening).hex())
+    print("published ticket key bytes", len(published), "keccak", keccak(published).hex())
 
 
 if __name__ == "__main__":

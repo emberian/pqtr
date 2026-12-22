@@ -271,11 +271,18 @@ impl Master {
         if spans.is_empty() {
             return Err(Error::InvalidAccess);
         }
+        // Walk down from the tag's node when the master still holds it;
+        // from the root each node would cost the whole tag path again.
+        let top = self.node(&wide(tag), BITS);
         let nodes = spans
             .iter()
             .map(|s| {
                 let at = position(tag, s.depth, s.index);
-                let node = self.node(&at, BITS + usize::from(s.depth))?;
+                let to = BITS + usize::from(s.depth);
+                let node = match &top {
+                    Ok(top) => descend(top, &at, BITS, to),
+                    Err(_) => self.node(&at, to)?,
+                };
                 Ok(CoverNode {
                     depth: s.depth,
                     index: s.index,

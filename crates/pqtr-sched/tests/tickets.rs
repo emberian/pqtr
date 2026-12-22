@@ -6,6 +6,7 @@ use pqtr_core::{
     sig::{self, SigningKey, VerifyKey},
 };
 use pqtr_sched::*;
+use zeroize::Zeroizing;
 
 const CHAIN: u64 = 42;
 const EPOCH: u64 = 7;
@@ -208,6 +209,12 @@ fn release_all_and_release_nothing() {
     assert_eq!(
         p.master.ticket_release(&p.epoch, other, &[0]).err(),
         Some(Error::WrongSlot)
+    );
+    // A master that is not the schedule's publishes nothing.
+    let stranger = Master::generate().unwrap();
+    assert_eq!(
+        stranger.ticket_release(&p.epoch, tag(43, 0), &[1]).err(),
+        Some(Error::WrongRoot)
     );
     assert!(
         Master::generate()
@@ -528,6 +535,21 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
     let mut copied = mallory.cell(&ops, rm, b"mallory");
     copied.ciphertext = honest.ciphertext.clone();
     assert_eq!(book.admit(&copied), Err(Error::BadSignature));
+    // A ciphertext that names no ticket of the lane does not enter at all.
+    let elsewhere = tag(93, 0);
+    let e = operators(1, &[elsewhere], &[]).remove(0);
+    let untied = Access::threshold(
+        elsewhere,
+        1,
+        &[(e.epoch.commitment(), e.epoch.publish(elsewhere).unwrap())],
+    )
+    .unwrap()
+    .encrypt(b"ctx", b"untied")
+    .unwrap();
+    assert_eq!(
+        Cell::new(rm, &mallory.vk, &mallory.sk, untied).err(),
+        Some(Error::WrongSlot)
+    );
     // A signature does not move to another ciphertext or ticket.
     let mut altered = honest.clone();
     *altered.ciphertext.last_mut().unwrap() ^= 1;
@@ -858,4 +880,67 @@ fn default_space_prefix_and_scattered() {
     let a = Access::ticket_threshold(t, 1, &[(c, o.epoch.publish_ticket(t).unwrap())]).unwrap();
     let ct = a.encrypt(b"", b"x").unwrap();
     assert_eq!(a.decrypt(b"", &ct, &[r]).unwrap(), b"x");
+}
+
+/// The wire contract against an independent implementation
+/// (research/vectors.py: hashlib SHAKE256, PyCryptodome Keccak-256, kyber-py
+/// key derivation). The schedule of tests/protocol.rs with its middle tag
+/// ticketed, 8 tickets, and tickets 2, 3 and 5 included.
+#[test]
+fn ticket_vector() {
+    let (first, lane, last) = (tag(100, 0), tag(100, 1), tag(101, 1));
+    let m = Master::from_secret(Zeroizing::new([0x31; 32]));
+    let e = m.commit_ticketed(10, &[first, last], &[(lane, 3)]).unwrap();
+    let c = e.commitment();
+    let hex = |h: [u8; 32]| h.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    assert_eq!(
+        hex(c.root),
+        "6e0ed9a82939d2608fe1577b3253c2d31ca285c2d9a0af4356038d08d25682e9"
+    );
+    let release = m.ticket_release(&e, lane, &[5, 2, 3]).unwrap();
+    let spans: Vec<(u8, u32)> = release.cover.iter().map(|n| (n.depth, n.index)).collect();
+    assert_eq!((spans, release.proof.len()), (vec![(2, 1), (3, 5)], 3));
+    let wire = release.encode().unwrap();
+    // 91 + 37 * 2 + 32 * (3 + 2) bytes.
+    assert_eq!(wire.len(), 325);
+    assert_eq!(
+        hex(keccak(&[&wire])),
+        "62672e34bea13807da7f4fa4389048ab54808a683093863903f394cfc816b946"
+    );
+    let opening = release.opening(5).unwrap().encode().unwrap();
+    assert_eq!(opening.len(), 151 + 32 * (3 + 2));
+    assert_eq!(
+        hex(keccak(&[&opening])),
+        "de7be8318e1734c628bef0d0b55ceb75e603c5034e7eeccc680f160cad1e89a8"
+    );
+    let ticket = Ticket::new(lane, 3, 5).unwrap();
+    let published = e.publish_ticket(ticket).unwrap().encode().unwrap();
+    assert_eq!(published.len(), 1271 + 32 * (3 + 2));
+    assert_eq!(
+        hex(keccak(&[&published])),
+        "8e026b52cb1eae597ec1261285542168d045bdb7b6799a6229447323b8d68bba"
+    );
+    // No single changed byte and no truncation of a release passes.
+    for i in 0..wire.len() {
+        let mut forged = wire.clone();
+        forged[i] ^= 1;
+        assert!(
+            TicketRelease::decode(&forged)
+                .and_then(|r| r.verify(&c, lane, 3))
+                .is_err(),
+            "offset {i}"
+        );
+        assert!(TicketRelease::decode(&wire[..i]).is_err());
+    }
+    assert!(TicketRelease::decode(&[wire, vec![0]].concat()).is_err());
+    for i in 0..opening.len() {
+        let mut forged = opening.clone();
+        forged[i] ^= 1;
+        assert!(
+            TicketOpening::decode(&forged)
+                .and_then(|o| o.verify(&c, lane))
+                .is_err(),
+            "offset {i}"
+        );
+    }
 }
