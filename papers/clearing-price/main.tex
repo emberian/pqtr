@@ -78,10 +78,11 @@ Alice bids 4 for one lot. Bob offers one lot and asks 5. The batch clears at 4 a
 Bob asks 4, and his ticket comes after Alice's. This batch also clears at 4, and Bob's lot goes to Alice. Alice and
 Bob each know what happened to them. What should everyone else be able to tell?
 
-If the venue publishes demand and supply at every price, everyone can tell the two batches apart and can read both
-limits. If it publishes each trader's quantity at the clearing price, as a deployed secure auction
-did~\cite{bogetoft2008live}, they can still tell them apart. If it publishes only the number 4, they cannot. We want
-the last answer without a party that knows the first.
+If the venue announces demand and supply at every price, as the proposal that made frequent batch auctions a
+standard design does~\cite{budish2013hft}, everyone can tell the two batches apart and can read both limits. If
+each trader's quantity at the clearing price is opened, as it was to the three computing parties of a deployed
+secure auction~\cite{bogetoft2008live}, whoever sees those quantities can still tell them apart. If only the
+number 4 is published, nobody can. We want the last answer without a party that knows the first.
 
 An earlier preprint in this series~\cite{arlynx2026dark} tried a cheaper route and recorded why it failed. Factoring
 the encoding of a price tick shrank an encrypted order from 33,076 to 1,036 bytes, and the clearing then computed a
@@ -96,18 +97,31 @@ which values may be opened. Our rule is that every opened value must be either m
 determined by the outputs we have decided to release. The contributions follow from applying that rule and then
 asking what the permitted outputs themselves give away.
 
+Two earlier designs already release less than the book. Jutla's call market by multiparty computation outputs
+the order counts, the price and the filled orders, and a remark proposes a variant that reveals only the price
+and the volume~\cite{jutla2015upending}. Chiang et al.\ give a double auction whose public output is a clearing
+price alone, with each result returned privately. Their price is sampled, their fills are randomized, and a
+liquidity provider absorbs the imbalance~\cite{chiang2023correlated}. Ours publishes the exact least equilibrium
+price, needs no liquidity provider, and does not publish the volume. To our knowledge it is the first clearing of
+a batch double auction whose only public outputs about the book are the exact uniform price and the order count.
+
 \begin{enumerate}[label=(\roman*),leftmargin=2.1em]
 \item \textbf{A protocol} that finds the least equilibrium price of a sealed book by opening the $\log_2 N$ signs of a
   bisection over $N$ levels. An order is a short public string, and no such string can be malformed. The protocol breaks ties by ticket number and delivers each
   owner's fill under the owner's own pad. Every opening survives $f$ wrong or missing posts, and none has a deadline
-  (Section~\ref{sec:protocol}).
+  (Section~\ref{sec:protocol}). The search with public signs is that of Bogetoft et
+  al.~\cite{bogetoft2008live}, and masking an input by a prepared shared random value is
+  standard~\cite{lu2019honeybadger}. New in this setting are the outputs, which omit volume, sides and whether
+  anything traded, and the fills that only their owners can read. We did not find an auction protocol in which
+  the mask is itself a well-formed order, so that no proof of validity is needed.
 \item \textbf{A security statement} with named ideal resources. The joint view of at most $f$ validators and any
   traders is simulatable from the price, the count, the blank tickets, and those traders' own orders and results
   (Section~\ref{sec:security}). The argument is on paper. Its
   core for the price search is machine-checked in Isabelle.
 \item \textbf{An account of what the outputs say.} A positive price names somebody's limit. It does not say whether there was
   a trade. One of the two ways to deliver fills tells an owner at the price more than its fill
-  (Section~\ref{sec:leak}).
+  (Section~\ref{sec:leak}). Jutla remarks informally on what a revealed volume or rationing fraction tells
+  informed traders~\cite{jutla2015upending}. We did not find the leakage of an exact price stated as a result.
 \item \textbf{A simulator and its costs}, with exact view checks at small sizes and byte counts at 100
   validators (Section~\ref{sec:eval}).
 \item \textbf{The surrounding costs}: the value of walking away, the size of an order, who has to run the committee,
@@ -466,6 +480,7 @@ padded it. Raising the count this way hides the thinness and does nothing for Al
 a batch with no trade, but it would then announce that nothing traded.
 
 \para{Against publishing totals.} In one dimension, a release of $E$ at every level looks modest, since it contains only aggregates.
+Budish, Cramton and Shim propose a larger one for frequent batch auctions: the exchange announces the aggregate supply and demand functions after each batch, which they liken to announcing the state of a limit order book~\cite{budish2013hft}.
 But $E(p-1) - E(p) = U(p)$ and $-E(N-1) = S$, so it lists the units resting at each level above zero, and the total supply. With separate curves
 for the two sides it is the book without names. The same holds with several goods. If each owner contributes a table of
 its indirect utility and the sum is opened on the full grid, a mixed difference of the sum returns the count of dots at every
@@ -703,14 +718,17 @@ the order, or a shielded pool. Both need a proof that links the shares of an ord
 \section{Related work}\label{sec:related}
 
 \para{Secure auctions.} Bogetoft et al.~\cite{bogetoft2008live} cleared a market of 1,229 bidders over 4,000 prices with three
-servers. Our search is theirs: a binary search whose comparison results may be public because the price is. They then made public
-each bidder's quantity at the clearing price, and they chose not to protect against cheating bidders. We keep each fill with its owner, use an order format in which nothing can be malformed, fix a rule
+servers. Our search is theirs: a binary search whose comparison results may be public because the price is. Their functionality sends every opened value to all servers, and it opens each bidder's quantity at the clearing price. The three computing parties were Danisco, which is the only processor of the beets, the growers' association and the research project, so each of them saw every bidder's quantity at the price. They chose not to protect against cheating bidders. We keep each fill with its owner, use an order format in which nothing can be malformed, fix a rule
 for ties, and correct wrong posts.
 
+Jutla~\cite{jutla2015upending} proposes periodic clearing-price double auctions by multiparty computation as a structure for stock markets. His functionality outputs the number of buy and of sell orders, the clearing price, and every filled order with its allotment. One remark proposes ``a more advanced mechanism'' that reveals only the clearing price and the volume of trade and sends each fill encrypted to its broker. Another warns that revealing the rationing fraction at the price shows the size of the order left there and may leak the signal of informed traders. Price and volume alone is therefore a proposal of 2015. We publish the price without the volume, and Theorem~\ref{thm:price} states what the price alone still says. Cartlidge et al.~\cite{cartlidge2018mpc} run a periodic auction, a continuous double auction and a volume match under two- and three-party computation.
+
+\para{Batch auctions.} Budish, Cramton and Shim~\cite{budish2013hft} propose frequent batch auctions: uniform-price sealed-bid double auctions in which orders are hidden during the batch interval and the exchange announces the aggregate supply and demand functions at its end. Section~\ref{sec:leak} shows that these functions are the book without names. Our clearing computes a uniform price without them. COMMON~\cite{garreta2023common} batches encrypted orders, and a committee decrypts their aggregated amounts before clearing.
+
 \para{Dark pools.} Chiang et al.~\cite{chiang2023correlated} start from the fact that a trader's own output is correlated with others'
-inputs, and add differential privacy. We release exact outputs and accept that correlation. Polychroniadou et
-al.~\cite{polychroniadou2025indifferential} reveal a volume once it is matched. They describe earlier systems that match under threshold homomorphic encryption. We hide the volume from the public
-after the match as well. We make no claim to be the first to release only a price.
+inputs, and add differential privacy. Their double auction is the nearest design to ours in what it publishes: a clearing price is released, and trade outputs return privately to each client, with the curator emulated by multiparty computation with an honest majority. The price is drawn by an exponential mechanism over the price range, weighted by the number of matches at each price, and is not the equilibrium price. Orders are unit orders, matching is randomized, and a liquidity provider covers the difference between buys and sells. We release the exact price and exact fills, need no liquidity provider, and accept the correlation, which Section~\ref{sec:leak} measures for the price. Polychroniadou et
+al.~\cite{polychroniadou2025indifferential} reveal a volume once it is matched. They describe earlier systems that match under threshold fully homomorphic encryption. We hide the volume from the public
+after the match as well. Arote et al.~\cite{arote2026sok} survey 22 families of order-matching protocols and find that 15 deliver the matching output at least partly in plaintext. The priority claim of the introduction is made to our knowledge. It rests on the works named here and on that survey's account of what each family outputs.
 
 \para{Validity of shared inputs.} Boneh et al.~\cite{boneh2019fully} give short proofs that an input shared by its owner is well formed. We avoid the need for one by letting the committee make the sharing. Masked inputs of this kind are used
 in HoneyBadgerMPC~\cite{lu2019honeybadger}. The aim of checking a certificate and not the computation is from~\cite{dehoogh2015certificate}.
