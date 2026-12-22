@@ -1,13 +1,14 @@
 # Notes for the rewrite of "Slot Keys That 2f Validators Cannot Read"
 
-Working notes, not part of the paper. "Old draft" is `../main.tex` as it stood when the rewrite was made (22 pages);
+Working notes, not part of the paper. "Old draft" is `old/main-2026-12-22.tex`, the text as it stood when the rewrite was made (22 pages);
 it is untouched and still holds the full text of everything listed in section 4. "Theories" are the Isabelle
 theories of the consensus-release research directory (`isabelle/tske`, `tske_compose`, `fo`, `tske_cca`,
 `tske_e2e`, `lattice`, `coupling/Round_Key.thy`, `Round_Pad.thy`, `Round_Layer.thy`). "isa-3", "isa-4", "isa-fo",
 "rk-1", "rk-2" are the proof reports `report-isa-tske-3.md`, `report-isa-tske-4.md`, `report-isa-fo.md`,
 `report-isa-consA-sync.rk.md`, `report-isa-consA-rest.rk.md`. "Report" is `docs/reports/pqtr-tske.md`, newest
-section first; "layer report" is `docs/reports/pqtr-roundkey.md`. The old `../OUTLINE-NOTES.md` keeps its map of
-claims to evidence; this file records what the rewrite checked again and what changed.
+section first; "layer report" is `docs/reports/pqtr-roundkey.md`. `OUTLINE-NOTES.md` keeps the old draft's map of
+claims to evidence; this file records what the rewrite checked again and what changed. The rewrite is now the paper
+(`main.tex`); what changed after it was written is under Revision 2 of `OUTLINE-NOTES.md`.
 
 ## 1. How each statement of the new paper was checked
 
@@ -90,7 +91,7 @@ new lemma; the 2^2892 kernel pairs and 386 bits; 2^-81 + 2^-83 for an honest dea
 16. **Two claims about others' work were dropped as unverified here:** that the two IND-CCA threshold KEMs need a
     trusted set-up, and that Ta et al. start from a trusted dealer.
 
-## 3. Sentences that depend on work still in flight
+## 3. Sentences that depended on work in flight (settled or carried over: Revision 2 of `OUTLINE-NOTES.md`)
 
 | Sentence | Depends on | When it lands |
 |---|---|---|
@@ -143,7 +144,7 @@ Nothing was deleted from the repository. Each item is in the old draft at the pl
   holds in Tendermint only per round and block, which belongs to the companion paper on release; other protocols.
 - **The conclusion** (old 14).
 
-## 5. Pending before deposit (beyond section 3)
+## 5. Pending before deposit (superseded by the one list under Revision 2 of `OUTLINE-NOTES.md`)
 
 1. The lemma has had no reader besides the lanes that wrote and rewrote it. An independent reading of Step 5 and
    an interval-arithmetic run for Phi(2.3) and Phi(2.35) are owed (old notes, item 7).

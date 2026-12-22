@@ -1,0 +1,31 @@
+1. One validator's work per key by part, seconds of wall time (measure-seat-n*.out)
+   sample, share, commit, post (phases 1, 2)       0.010   0.066   0.128
+   checks of the posts of phases 2, 5, 6           0.036   0.367   0.765
+   check n share vectors (phase 3)                 0.003   0.054   0.113
+   signed sums, commitments (phase 5)              0.005   0.029   0.044
+   own phase-6 post                                0.007   0.017   0.032
+   check n dealers at its point (phase 7)          0.002   0.049   0.170
+   matrix, signs, key shares, erasure              0.001   0.017   0.055
+   in all                                          0.064   0.601   1.308
+   of which degree-test functionals                0.030   0.326   0.637
+   n = 100: reads 0.85 MB from the board; private share vector 6,709 B; private traffic of the network per key 0.1 GB; signed sum 2.18% of what is accepted
+   n = 1000: reads 56.54 MB from the board; private share vector 6,805 B; private traffic of the network per key 6.8 GB; signed sum 19.09% of what is accepted
+   n = 2000: reads 219.64 MB from the board; private share vector 6,837 B; private traffic of the network per key 27.3 GB; signed sum 45.60% of what is accepted
+
+2. One iteration provided for (measure-seat-one-pass-n*.out)
+   n = 100: work 0.053 s; private share vector 640 B shorter (256 coordinates of 20 bits = 640 B)
+   n = 1000: work 0.505 s; private share vector 640 B shorter (256 coordinates of 20 bits = 640 B)
+
+3. A second iteration after one excluded dealer (measure-seat-named-n*.out)
+   measure-seat-named-n1000.out: adds 0.079 s, of which the check of n second projections at its point 0.017 s; posts 13,824 B and 6,812 B; reads 20.6 MB more
+   measure-seat-named-n2000.out: adds 0.920 s, of which the check of n second projections at its point 0.587 s; posts 27,144 B and 6,844 B; reads 68.0 MB more
+   measure-seat-named-n2000-repeat.out: adds 0.212 s, of which the check of n second projections at its point 0.058 s; posts 27,144 B and 6,844 B; reads 68.0 MB more
+
+4. The per-round layer (measure-layer-n*.out), bytes
+   n = 100: seed and path 364, corrections 1,724, tags 808, round-key part 2,896; precommit with layer 9,359; bare 3,357; bare and a signed release 9,781, 422 more; ratio to bare 2.8; pad grants 3.3 MB per epoch
+   n = 2000: seed and path 364, corrections 34,692, tags 16,008, round-key part 51,064; precommit with layer 57,527; bare 3,357; bare and a signed release 9,781, -47,746 more; ratio to bare 17.1; pad grants 66.5 MB per epoch
+   a precommit with its layer is the larger from n = 114 (corrections 52 B per validator past 2f + 1, tags 8 B per validator)
+
+5. Constants
+   projection mask: variance 2208, standard deviation 46.99
+   256 rows: Pr[Bin(256, 1/2) < 30] = 2^-129.0, Pr[Bin(256, 1/2) < 31] = 2^-126.1; a bound of the form ||Ax||^2 > (alpha^2 / 4m) ||x||^2 holds at 2^-128 with alpha^2 = 30: 7.5 / m

@@ -17,6 +17,79 @@ Tags: **RAN-ME** I ran it for this draft. **RAN-LANE** a lane ran it and I read 
 **PROVED** an Isabelle theorem of that name is in the theory files (I grepped every name cited; I rebuilt
 nothing). **READ-ME** I read the primary source for this draft. **ARGUED** reasoning only. **MEMORY** from recall.
 
+## Revision 2 (22 December 2026: the rewrite is the paper; finished for deposit)
+
+Current wherever it disagrees with a section below. `main.tex` is the paper written from a blank page (`PLAN.md`,
+`COMPARE.md`, `NOTES.md`, `TERMS.md` belong to it). The text that the sections below describe is
+`old/main-2026-12-22.tex`, with its PDF under `old/`; it reads the bibliography from the paper's directory.
+
+**What changed in the text after the rewrite.**
+- Introduction, one sentence: every threshold, bound and measurement is for release after the decision (collusion
+  threshold 2f), except where the per-round layer is named (collusion threshold f). The title is unchanged.
+- Appendix B.1 (the layer). The composed statement exists and is cited: `round_key_release_bound`, with
+  `layer_step_bound` (`Round_Joint_Release.thy`, session `Consensus_Release_A`; statement read in the committed
+  theory). Its limits are listed in the text. The erasure paragraph follows the code: pads, stand-in seed and seed of a
+  round go when the layer of that round is made (`RoundBook::layer`). The layer has a size table.
+- Appendix B.3: two rows in the comparison of lemmas. Baum and Lyubashevsky, ePrint 2017/759, Lemma 2.3, read in the
+  mirror's copy (statement and the first case of the proof): for all s in Z_p^k and c' in {0,1}^k, the probability
+  over c in {0,1}^k that the infinity norm of <s, c - c'> mod p is below half that of s is at most 1/2. Klooss, Lai,
+  Nguyen, Osadnik, ePrint 2025/1220, Lemmas 4 and 5, read in the mirror's copy; the text extraction loses the
+  fractions, so the page was read as an image: Lemma 4, with n = log2(1/kappa) rows, ||Ax mod q|| >= ||x||/(2 sqrt m)
+  with probability at least 1 - kappa; Lemma 5, if Pr[Bin(n, 1/2) < alpha^2] <= delta then ||x||_inf > 2 beta/alpha
+  implies Pr[||Ax mod q|| <= beta] <= delta, and likewise for ||x||_2 > 2 sqrt(m) beta/alpha. Lemma 4 as printed
+  has an unfinished condition ("for any x s.t. ||x||_2 we have"); the table gives no condition on q for it.
+  The entry 7.5/m at 256 rows is Lemma 5 at alpha^2 = 30 (`tables.out`, part 5).
+- Appendix B.5: the second iteration at n = 2000 is given as the two runs that exist, 0.21 and 0.92 s, with the step
+  in which they differ. It was not measured again.
+
+**Numbers and what prints each.**
+
+| Number | Program, saved output |
+|---|---|
+| The parameter set, the noise budget 12538, the limits 2016, 2652, 3871, 105 and 210, the table of four rules, 49.6% / 4.9% / 99.2%, the Core-SVP table per number of iterations, the neighbouring moduli, 386 bits, 2^2892 | `crates/pqtr-tske/research/params.py`, `crates/pqtr-tske/research/params.out`. The security figures are the lattice estimator's: `docs/c1/scripts/rerun/out/tske_crate.jsonl`, `docs/c1/scripts/rerun/out/tske_scale.jsonl`, `docs/c1/scripts/rerun/out/tske_passes.jsonl`, made by `docs/c1/scripts/rerun/est.py` from the specs beside it |
+| The constants of the lemma, the table by number of rows, the binomial tails | `crates/pqtr-tske/research/lemma.py`, `crates/pqtr-tske/research/lemma.out` |
+| Table of one validator's part; 6.8 kB; 56.5 MB; 6.8 and 27 GB | tests `measure_seat_n100`, `measure_seat_n1000`, `measure_seat_n2000`; `crates/pqtr-tske/research/measure-seat-n100.out`, `crates/pqtr-tske/research/measure-seat-n1000.out`, `crates/pqtr-tske/research/measure-seat-n2000.out` |
+| Table of the work by part (sums of lines of those outputs); 0.053 and 0.505 s and 640 bytes with one iteration; the second iteration (0.08 s and 20.6 MB at n = 1000; 0.21 and 0.92 s and 68.0 MB at n = 2000); the layer table, 422 bytes, about 115 validators, 17 times; variance 2208; 7.5/m | `crates/pqtr-tske/research/tables.py`, `crates/pqtr-tske/research/tables.out`, from `crates/pqtr-tske/research/measure-seat-one-pass-n100.out`, `crates/pqtr-tske/research/measure-seat-one-pass-n1000.out`, `crates/pqtr-tske/research/measure-seat-named-n1000.out`, `crates/pqtr-tske/research/measure-seat-named-n2000.out`, `crates/pqtr-tske/research/measure-seat-named-n2000-repeat.out`, `crates/pqtr-tske/research/measure-layer-n100.out`, `crates/pqtr-tske/research/measure-layer-n2000.out` |
+| 1.8 and 9.8 s for whole key generations at n = 16 and 100 | `crates/pqtr-tske/research/measure-n16.out`, `crates/pqtr-tske/research/measure-n100.out` (an earlier order of the posts; the paper says so) |
+| 120, 250, 2^-164, 2^21 (Wang and Xiang); 6.5 and 41 m b; 125 b; 14 to 58 kB; 540 kibibytes and 30 | other papers' numbers, each beside its citation |
+
+No value in the paper changed. The times of the seat tables are the saved single runs on one x86 core.
+
+**Conformance, run on 22 December at the tree of that evening**: `tendermint` 6, `coupling_cert` 2,
+`coupling_release` 3 passed against a runner built from the committed theories. The tests of this scheme's own
+definitions (`tske_field`, `tske_signs`, `tske_share`) were not run again; their last run is the one of
+`docs/CONFORMANCE.md`.
+
+**Bibliography.** One file, reduced to the entries the paper cites; the ePrint entries were compared with the first
+page of the mirror's copy by title.
+
+### Pending before deposit (the one list; every item still open, once)
+
+Proofs
+1. **The lemma** has had no reader outside the project, and its two constants are double precision: an independent
+   reading of Step 5 and an interval-arithmetic run for Phi(2.3) and Phi(2.35) are owed.
+2. **Paper arguments**: the binding of a dealer (rule 1), the key norm with a second iteration, the exclusion rule.
+   In Result 6 the constants delta, epsilon_k and gamma are assumptions of the locale and are not joined to the
+   theorems that discharge them; "some dealer" costs a factor of the number of dealers in the checked statement.
+3. **The layer's composed statement** is for an abstract inner KEM and is not instantiated with this scheme; no
+   honest-but-curious validator; the challenged value fixed in advance.
+4. **Model text in the theories is stale** against the code in comments (`Lattice_Assumptions.thy`,
+   `TSKE_Generation.thy`, `TSKE_Release.thy`); `cpa_hint_mlwe` lets the adversary choose which of its dealers stay
+   after seeing t0, which the protocol no longer allows (the paper says so).
+5. **A cold reader** for the theories and for Appendix A against them.
+
+Code and measurement
+6. **The second iteration at n = 2000** has two runs that disagree in one step (0.06 and 0.59 s); not measured again.
+7. **Whole key generations** were measured at n = 16 and 100 only, on an earlier order of the posts.
+8. **Per-dealer degree-test functionals** are half of the work; whether one functional can serve all dealers is open.
+9. **Mutation run**: see `docs/reports/pqtr-tske.md`, newest section, for the count at the last source commit.
+
+Sources
+10. **Reading owed**: Nguyen's thesis (Lemma 3.2.5), to which Espitau et al. credit their Lemma 2; the small-ball
+    literature for an earlier proof of the lemma's inequality (Haagerup 1982 first); the "we found no ..."
+    sentences rest on a title search of the ePrint index through 2026/3410.
+11. **DOI line** once the deposit exists.
+
 ## State of the code the paper describes
 
 The paper describes `PQTR/crates/pqtr-tske` at commit `46b977a` (on top of `343f46a` and `8d88df8`):
@@ -43,7 +116,7 @@ Not read: `roundkey.rs`, `shamir.rs`, `ring.rs`, the test files beyond the tests
 the passes is from the report's new top section §2 and the commit message, checked against `params.rs`,
 `pool.rs` and `release.rs`).
 
-## Pending before deposit
+## Pending before deposit (superseded by the one list under Revision 2)
 
 1. **The composed theorems are checked as theories, in a session that is not yet green.** Evidence I read: the
    proof lane's build log c6 (22 December 03:14, lane-private session `TKC_Compose` on parents
@@ -62,7 +135,7 @@ the passes is from the report's new top section §2 and the commit message, chec
    says the checked instance is a toy with one coordinate of each kind and that the protocol's maps meeting the
    hypotheses is "immediate on paper and is not a checked instance". When the shape instance is green, replace
    that bullet in §8.2. I did not read this theory.
-3. **Fujisaki–Okamoto.** No `report-isa-fo.md` and no change to `TSKE_FO.thy` since 02:04. The paper says the step
+3. **Fujisaki–Okamoto.** No `report-isa-fo.md` and no change to the first Fujisaki-Okamoto theory since 02:04 (that theory was deleted later; the step is `fo/FO_Transform.thy` now). The paper says the step
    is not formalized. If the FO lane lands a theorem: §8.4 "From IND-CPA to IND-CCA", the abstract's sentence,
    Table 3 (new row), the conclusion.
 4. **Measurements are of the protocol before `343f46a`.** Tables 7 and 8 (seat and whole-generation figures) are
@@ -147,7 +220,7 @@ the passes is from the report's new top section §2 and the commit message, chec
 | f+1 read silently at degree f; 2f+1 is the quorum; k ≤ n − f | ARGUED; `arlynx2026when` §2 (exposure condition) READ-ME |
 | degree 2f squared is 4f; perfect MPC bound | READ-ME mirror 2011/094 Theorem 1 (t_ca + 2 t_sp < n, perfect security, tight). The paper cites it for perfect security of general functions only |
 | earlier design stopped at n = 105 | report "Cold audit and fixes" P1 table; cold audit P1-1 (RAN-LANE) |
-| every validator deals up to 2015 at q = 737281 | report top §5; `research/params.out` "every validator deals ... up to n = 2015"; test `setup_admits_every_validator_dealing_up_to_2015` (RAN-LANE) |
+| every validator deals up to 2015 at q = 737281 | report top §5; `research/params.out` "every validator deals ... up to n = 2016" (2015 when this row was written); test `setup_admits_every_validator_dealing_up_to_2016` (RAN-LANE) |
 | ciphertext 2.8 kB against 1.1 kB for ML-KEM-768 | `kem.rs` `wire_len`; measured 2808 B (report top §6). ML-KEM-768 ciphertext 1088 B: MEMORY of FIPS 203 |
 
 ### §2 Setting
@@ -242,7 +315,7 @@ the passes is from the report's new top section §2 and the commit message, chec
 | bias bound | PROVED `bias_bound` (`TSKE_Release.thy`); used by no other theorem (audit-4 target-5 P2-5) |
 | the `hint_adv` form is not stated | audit-4 P1-8; isa-2 §6 |
 | no instance at q = 737281; instances over GF(3329) | isa-1 §4, isa-2 §1 |
-| FO: definitions and `decaps_encaps` only | `TSKE_FO.thy` READ-ME (lemma at line 35); isa-2 §3, §5a |
+| FO: definitions and `decaps_encaps` only | the first Fujisaki-Okamoto theory, since deleted (READ-ME then); now `fo/FO_Transform.thy`, `fo_cca`; isa-2 §3, §5a |
 
 ### §9 Parameters
 
@@ -380,7 +453,7 @@ not edited by that lane.
 under grinding (2^-65 at 2^64 boards); delta <= 2^-128.0; gamma < 2^-362; q_G/|M| with |M| = 2^256.
 
 **Changed under the paper's citations:** the FO locale's decryption takes the public key (`dec pk sk c`);
-`TSKE_FO.thy` is gone (isa-fo §2 asked for it). "Pending before deposit": the items that waited for the join of
+The first Fujisaki-Okamoto theory is gone (isa-fo §2 asked for it). "Pending before deposit": the items that waited for the join of
 `TSKE_Compose` with the FO bound, for eps_k from the sign rule and for gamma are met by the above.
 
 ## From the code lane, 22 December 2026 (after `c9b46be`): what the draft must follow

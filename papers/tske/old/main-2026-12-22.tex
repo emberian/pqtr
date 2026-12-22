@@ -1,0 +1,1677 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[top=0.95in,bottom=1.0in,left=0.82in,right=0.82in,columnsep=0.3in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsthm}
+\usepackage{newtxtext,newtxmath}
+\usepackage{microtype}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage[hyphens]{url}
+\definecolor{linkc}{rgb}{0.0,0.36,0.52}
+\usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
+  pdftitle={Slot Keys That 2f Validators Cannot Read: threshold slot-key encapsulation from Module-LWE},
+  pdfauthor={Ember Arlynx}]{hyperref}
+
+\titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{2.2ex plus .6ex minus .2ex}{1.1ex}
+\titlespacing*{\subsection}{0pt}{1.7ex plus .5ex minus .2ex}{0.8ex}
+\captionsetup{font=small,labelfont=bf,labelsep=colon}
+\setlist{nosep,leftmargin=1.6em}
+\setlength{\emergencystretch}{2em}
+
+\newtheoremstyle{plainish}{0.6ex}{0.6ex}{\itshape}{}{\bfseries}{.}{0.5em}{}
+\theoremstyle{plainish}
+\newtheorem{thm}{Theorem}
+\newtheorem{prop}[thm]{Proposition}
+\newtheorem{lem}[thm]{Lemma}
+\newtheorem{cor}[thm]{Corollary}
+
+\newcommand{\GF}{\mathrm{GF}}
+\newcommand{\Adv}{\mathrm{Adv}}
+\newcommand{\cca}{\mathrm{cca}}
+\newcommand{\cpa}{\mathrm{cpa}}
+\newcommand{\CBD}{\mathrm{CBD}}
+\newcommand{\isa}[1]{\texttt{\small #1}}
+\newcommand{\kB}{\,kB}
+\newcommand{\MB}{\,MB}
+\newcommand{\B}{\,B}
+\newcommand{\para}[1]{\smallskip\noindent\textbf{#1}\quad}
+\newcommand{\RR}{\raggedright\arraybackslash}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Rq}{R_q}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\ip}[2]{\langle #1, #2\rangle}
+\newcommand{\ncap}{B}
+\newcommand{\eps}{\varepsilon}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\LARGE\bfseries Slot Keys That $2f$ Validators Cannot Read\par}
+\vspace{0.6ex}
+{\large Threshold slot-key encapsulation from Module-LWE: key generation without multiplications\\ at Shamir degree $2f$, a projection lemma with no heuristic step, and rosters of two thousand\par}
+\vspace{1.6ex}
+{\large Ember Arlynx\par}
+\vspace{0.3ex}
+{\small Dregg Winter Workshop \quad$\cdot$\quad Preprint v0.1.0 \quad$\cdot$\quad December 2026\par}
+\end{center}
+\vspace{0.6ex}
+{\small\noindent\textbf{Abstract.}\quad
+A committee of $n = 3f+1$ validators holds a decryption key per future outcome of its chain, released once that
+outcome is decided. At Shamir degree $f$, any $f+1$ validators can read every key silently. We share at degree
+$2f$, so reading takes the $2f+1$ validators that could also decide any block. Key generation is linear: every
+validator deals a short secret, and the Module-LWE key is their sum under random signs, accepted only if a
+public projection of it is short. By a projection lemma that we prove on paper, the key stays within the noise
+capacity of a 20-bit modulus for rosters of up to 2015, where per-dealer bounds stopped at 105. Isabelle/CryptHOL
+proves that generation with erasures followed by release after decision reduces to IND-CCA security of a KEM
+with a hint in its public key, for one honest dealer, $f$ adaptive corruptions and $f$ curious validators.\par}
+\vspace{2.5ex}
+}]
+
+\section{Introduction}
+
+One hundred validators run a chain that settles sealed-bid auctions. For each auction slot they hold shares of a
+decryption key, and they publish their shares once the chain has closed the batch. Until then nobody should be able
+to read a bid. Suppose the key is shared by Shamir's scheme at degree $f = 33$. Then any 34 validators who put
+their shares together read every bid of every slot as soon as it is sent. They sign nothing and send nothing, and
+no rule can punish them, because nothing they did is visible. Thirty-four is also the number of faulty validators
+at which the chain's own guarantees end. But a validator that votes for two blocks leaves two signatures, and one
+that stops voting is seen to have stopped. A validator that reads leaves no trace.
+
+This paper shares the key at degree $2f$. Reading a sealed slot then takes $2f+1 = 67$ validators, which is the
+quorum that decides blocks: a coalition able to read sealed bids is able to decide any block it likes. No
+threshold can be higher if the $2f+1$ honest validators are to open a decided slot by themselves. For
+discrete-logarithm keys this setting has a name, \emph{high-threshold} distributed key generation, in which the
+reconstruction threshold exceeds the number of corrupt nodes~\cite{das2022practical}. We found no lattice key
+generation at that threshold.
+
+The higher degree has three costs, and they shape the scheme.
+
+\para{No redundancy at release.} At degree $f$ the $2f+1$ honest shares overdetermine the key, and wrong shares
+can be corrected by decoding. At degree $2f$ they determine it exactly. A wrong share can then be neither located
+nor attributed from the shares alone, even after the key is known. So every share is checked on its own, against
+data fixed during key generation, and release needs every honest validator when $f$ are silent.
+
+\para{No multiplication at generation.} The companion paper on key generation~\cite{arlynx2026keygen} produces
+stock ML-KEM keys by computing on shares, and its sampling step squares a shared value. The square of a
+degree-$2f$ sharing has degree $4f$, which $3f+1$ validators do not determine, and perfectly secure computation
+of general functions among $3f+1$ parties cannot be private against $2f$ of them while correct against $f$
+active ones~\cite{hirt2011graceful}. That protocol is therefore private against $f$ colluding validators only. Here
+generation is \emph{linear}: every dealer shares a short secret of its own, and the key is a signed sum of the
+dealers' secrets. Its privacy is the privacy of Shamir's scheme, which is $2f$ at degree $2f$. The key is then
+not an ML-KEM key. It is a Module-LWE key whose secret is a sum of contributions, some of them chosen by the
+adversary, and the modulus must be large enough for such a key to decrypt.
+
+\para{A key that grows with the roster.} A corrupt dealer can contribute a secret as long as its shortness proof
+lets pass, and corrupt dealers can make their contributions equal, so that they add up. If each contribution is
+bounded separately, the bound on the key grows linearly with the number of corrupt dealers. In the first version
+of this scheme that stopped a 20-bit modulus at 105 validators.
+
+\para{What we built.} TSKE, threshold slot-key encapsulation, gives each slot of an epoch its own Module-LWE key
+pair over $\Z_q[X]/(X^{256}+1)$ with module rank 4 and $q = 737281$. A slot is a pair of a height and an outcome
+of the chain, named in advance. Senders encrypt to a slot's public key without contacting anyone, and validators
+never see a ciphertext. When the chain decides the slot's outcome, each validator publishes its share of the
+slot's secret, any $2f+1$ verified shares give the key, and from then on anyone decrypts. The rule for
+\emph{when} a validator may publish is that of the companion paper on release~\cite{arlynx2026when}: after it
+has itself decided.
+
+\para{Contributions.}
+\begin{enumerate}[label=(\roman*),leftmargin=2.1em]
+\item \textbf{A linear key generation at degree $2f$} (Section~\ref{sec:gen}). Dealers commit to their
+  contributions and to every mask before any challenge exists, the set of dealers closes, and only then are the
+  public checks drawn. Each validator commits to its share of each key before the challenge that makes the share
+  publicly checkable. A dealer's part of a public key appears on the board only after the dealer has destroyed
+  its dealing, so that the protocol composes with corruption that continues after generation. No step
+  multiplies two secrets, and no step uses a zero-knowledge proof beyond a random projection and linear
+  fingerprints over $\Z_q^8$. \emph{New in this setting.} High-threshold key generation is a known notion for
+  discrete-logarithm keys~\cite{das2022practical}, and lattice key generation from verified short contributions
+  is known at thresholds tied to $f$~\cite{espitau2024flood,yang2025robust}. We found none that reconstructs
+  from $2f+1$ of $3f+1$.
+\item \textbf{A key whose norm does not grow with the roster} (Section~\ref{sec:signs}). The contributions enter
+  the key under random signs drawn after the dealer set has closed, and all dealers project their contributions
+  with one common matrix drawn at the same moment. The signed sum of the public projections is then the
+  projection of the key itself, so everyone can test the key's norm, and a sign vector is used only if the test
+  passes. The key norm is at most the noise capacity of the modulus, 12538, for every roster. A dealer whose own
+  projection is too long is named and removed, and the pool completes in a further pass. Every validator of
+  a roster of up to 2015 can deal at $q = 737281$ and rank 4, where bounding each contribution separately
+  stopped at 105. \emph{New in what we read.} Earlier lattice key generation bounds each dealer
+  separately~\cite{espitau2024flood}. We found no protocol that draws signs after the contributions are fixed,
+  tests the signed sum in public and draws again.
+\item \textbf{A proof of the shifted projection lemma} (Section~\ref{sec:lemma}). For the $\{0, \pm 1\}$ matrix with 256
+  rows that the lattice literature uses to prove norms, we prove that a vector of norm at least $b$, with any
+  shift and reduced modulo any $q \ge 40b$, has a projection of squared norm at most $27.86\,b^2$ with
+  probability at most $2^{-128}$. The shifted lemma in use has the constant $6.5$, a condition on $q$ that grows with the
+  dimension, and a step in which binomial rows are replaced by Gaussian ones without proof. No constant of 30 or
+  more can hold, so the bound is within 4\% of optimal in the norm. This is not the first proved bound of its
+  kind. Wang and Xiang prove a lower-tail bound for the same matrix entries without a shift, at 1,024 rows, with
+  the constant 120 and $q \ge 250b$, and they give an exact counterexample to the constant 30 at 256
+  rows~\cite{wang2026leash}. The unshifted lemma of Beullens and Seiler already has a condition on $q$ that does
+  not involve the dimension~\cite{beullens2022labrador}. Ours is the first proved bound we found that handles the
+  shift, which a protocol with a mask needs, and it does so at 256 rows.
+\item \textbf{Machine-checked statements} (Section~\ref{sec:proofs}). Isabelle/CryptHOL proves that
+  generation under adaptive corruption with erasures, followed by release after decision, equals a release game
+  with an ideal generation, for one honest dealer, $f$ adaptive corruptions and a fixed set of $f$ further
+  curious validators, and so reduces to the IND-CCA security of a KEM with a hint in its public key. Beside it
+  stand: exact simulation of a coalition's view of
+  an honest dealing, and its indistinguishability from a dealing of a uniform key as a Hint-MLWE game; IND-CPA
+  security of the slot encryption with the hints public; the counting step of the key-norm bound; soundness of
+  share verification; and that release evidence never convicts an honest validator. Section~\ref{sec:gaps} says
+  what is missing between them.
+\item \textbf{An implementation with its measurements and its defects} (Sections~\ref{sec:eval}
+  and~\ref{sec:history}). A Rust crate with a
+  Tendermint-style harness. At $n = 2000$ with every validator dealing and one projection pass, one validator's
+  work per key is 4.7 seconds of one thread, a dealer sends 12.4\MB{} privately, a release share is 2.9\kB{} and a ciphertext
+  2,808 bytes. Earlier versions passed their tests while admitting dealer sets that voided the threshold,
+  publishing an honest share when a private message was late, relying on a lemma outside its stated range, and
+  posting each dealer's key part while the dealer still held the secret behind it.
+\end{enumerate}
+
+The scheme is the answer at $2f$ to a question the companion papers leave at $f$. It pays for that with
+ciphertexts of 2.8\kB{} where ML-KEM-768 has 1.1\kB, with senders that do not run stock ML-KEM, and with a key
+generation in which every validator sends every other validator about 6\kB{} per key. Section~\ref{sec:limits}
+lists what is not established.
+
+\section{Setting and the threshold}\label{sec:setting}
+
+\para{Chain.} There are $n = 3f+1$ validators with seats $0, \dots, n-1$ and signing keys known to all. The
+chain decides one block per height, and an \emph{outcome} is a fixed function of the decided block. A
+\emph{slot} is a tuple (chain, epoch, round, outcome). Two slots of one round with different outcomes conflict.
+A slot with the reserved outcome \emph{any} is realized by whatever block its round decides. Slots are generated
+in \emph{pools}: a pool fixes a roster, a set of dealers and a list of slots, and one run of key generation
+produces the keys of all its slots.
+
+\para{Adversary.} Up to $f$ validators are Byzantine. In addition up to $f$ validators may be \emph{curious}:
+they follow the protocol and give everything they hold to the adversary. A coalition is the union of the two, at
+most $2f$ seats. The collusion claims of this paper are about such coalitions. The theorem of
+Section~\ref{sec:release-thm} lets the Byzantine set grow adaptively and fixes the curious set in advance. The
+implementation's test adversary is static.
+
+\para{Network.} Key generation runs in phases on a broadcast board, which in deployment is the chain: a post is
+signed, attributed, and belongs to one phase, and a phase closes before the next opens. Dealers also send each
+validator one private message, over channels that are confidential, name their sender, and deliver within the
+phase. Section~\ref{sec:gen} says what fails when they do not. Consensus is partially synchronous as usual.
+
+\para{Why $2f$ is the ceiling.} A key that reconstructs from $k$ shares stays sealed for a slot that loses only
+if the adversary collects fewer than $k$ shares of it. The honest validators alone must be able to open a decided
+slot, so $k \le n - f = 2f+1$. We take $k = 2f+1$, which is Shamir degree $d = 2f$. Any $2f$ shares are then
+independent of the key.
+
+\para{Who must deal.} The degree is not the whole threshold. The dealers know all contributions between them, so a
+coalition that contains every dealer holds every key of the pool whatever the degree. With $D$ dealers the
+largest coalition that learns nothing is
+\begin{equation}\label{eq:privacy}
+  \min(2f,\; D - 1).
+\end{equation}
+It is $2f$ only if at least $2f+1$ seats deal, and a set of $f$ or fewer dealers may consist of Byzantine seats
+only. A dealer committee is public before generation, so drawing it at random protects only against a coalition
+fixed before the draw. The default is that every validator deals. Then a coalition of $2f$ leaves at least $f+1$
+dealers outside it (\isa{all\_deal\_honest\_outside}), and for any dealer set a coalition within the
+bound~\eqref{eq:privacy} leaves at least one (\isa{dealer\_outside\_coalition}); both statements are
+machine-checked counting. The implementation refuses a dealer set of $f$ or fewer seats, requires $2f+1$ for a
+pool that claims the full threshold, and records the figure~\eqref{eq:privacy} in the pool's public description.
+
+\para{Release rule.} A validator publishes its share of a slot only after it has itself decided a block that
+realizes the slot, and the release names that block and its commit certificate. At the same moment it destroys
+its shares of the conflicting slots of that round. This is rule~(a) of~\cite{arlynx2026when}, which shows by a
+six-round Tendermint execution that a share named by height and outcome must not ride on a precommit. That paper
+also builds a hash-based second key layer per round, under which the share can ride on the precommit after all.
+The layer runs in the same code base and was measured with the shares of this paper; we return to it in
+Section~\ref{sec:release}.
+
+\para{Primitives.} The public-key assumption is Module-LWE, in a form with hints
+(Section~\ref{sec:proofs}). Signatures are ML-DSA-65~\cite{nist2024fips204}, 3,309 bytes each. Hashes are
+Keccak-256 and SHAKE-256, modelled as a random oracle where a challenge or a seed is derived from the board.
+Everything else is Shamir sharing~\cite{shamir1979share} over $\Z_q$ and Merkle trees.
+
+\section{The slot KEM}\label{sec:kem}
+
+Let $R_q = \Z_q[X]/(X^{256}+1)$ with $q = 737281 = 45 \cdot 2^{14} + 1$, and let the module rank be 4. Vectors in
+$R_q^4$ are also read as vectors of 1024 coefficients, with the Euclidean norm of their centered representatives.
+$\CBD_2$ is the centered binomial distribution with four coin flips, of variance 1.
+
+\para{Keys.} The matrix $A_\sigma \in R_q^{4\times 4}$ of a slot $\sigma$ is expanded from a hash of the slot's
+name, so every slot has its own. A key pair is a short pair $(s, e) \in R_q^4 \times R_q^4$ and the public value
+$t = A_\sigma s + e$. Key generation (Section~\ref{sec:gen}) outputs $t$ and a sharing of $s$; nobody holds $s$
+or $e$. A candidate secret $s$ is \emph{valid} for $t$ if
+\begin{equation}\label{eq:keyvalid}
+  \norm{(s,\; t - A_\sigma s)} \le \ncap, \qquad \ncap = 12538 .
+\end{equation}
+We call $\ncap$ the \emph{noise capacity} of the modulus.
+
+\para{Encryption.} The scheme is the encryption of Lyubashevsky, Peikert and
+Regev~\cite{lyubashevsky2010ideal} over a module, as in Kyber~\cite{bos2018kyber}, made deterministic and
+re-checkable by the Fujisaki--Okamoto transform with explicit rejection~\cite{hofheinz2017modular}. To encrypt a
+message to $(\sigma, t)$ with associated data, the sender draws a 256-bit seed $m$, derives a body key $K$ and
+coins from a hash of $m$ and of the public key, samples $r, e_1 \in R_q^4$ and $e_2 \in R_q$ with $\CBD_2$
+coefficients from the coins, and sets
+\[
+  u = A_\sigma^{\!\top} r + e_1, \qquad
+  v = \mathrm{Compress}_5\bigl(\ip{t}{r} + e_2 + \lceil q/2\rceil\, m\bigr),
+\]
+where $m$ is read as a polynomial with binary coefficients and $\mathrm{Compress}_5$ keeps five bits per
+coefficient. The body is the message under ChaCha20-Poly1305 with key $K$, preceded by a 32-byte commitment to
+$K$, with a hash of the slot, $u$, $v$ and the associated data authenticated. The ciphertext is
+$(\sigma, u, v, \text{body})$. With $u$ at 20 bits per coefficient it is 2,808 bytes plus the message: 2,560 for
+$u$, 160 for $v$, 40 for the slot and 48 for the body's overhead.
+
+\para{Decryption.} Given a released $s$, anyone computes $w = \mathrm{Decompress}_5(v) - \ip{s}{u}$, reads bit
+$i$ of $m'$ as 1 where the centered coefficient $w_i$ exceeds $q/4$ in absolute value, encrypts $m'$ again, and
+rejects unless the result is $(u, v)$. Then it opens the body. Decryption exists only for released keys. Before
+release no party can decrypt and no party is asked to, so a malformed ciphertext is only ever seen by people who
+all reach the same verdict on it.
+
+\begin{prop}[decryption; proved on paper]\label{prop:dec}
+Let $(s, e)$ satisfy $\norm{(s, e)} \le \ncap$ and let $t = A_\sigma s + e$. For every seed $m$, the probability
+over uniformly random coins that decryption under $s$ returns a seed other than $m$ is at most $2^{-128}$.
+\end{prop}
+
+\begin{proof}
+A direct computation gives $w = \lceil q/2\rceil m + \ip{e}{r} + e_2 - \ip{s}{e_1} + c$, where $c$ is the error
+of compressing $v$, at most $q/64$ in every coefficient. Fix a coefficient. In $\ip{e}{r} - \ip{s}{e_1} + e_2$
+each coefficient of $r$, of $e_1$ and of $e_2$ occurs once, multiplied by plus or minus one coefficient of $e$, of
+$s$, or by 1, because multiplication in $R_q$ is a signed cyclic convolution. A $\CBD_2$ variable is a sum of
+four independent centered bits, each of which satisfies $\E\, e^{\lambda \xi} \le e^{\lambda^2/8}$. So the
+coefficient is a sum of independent terms with $\E\, e^{\lambda X} \le \exp(\lambda^2 (\norm{s}^2 + \norm{e}^2 +
+1)/2)$, and $\Pr[|X| > \tau \sqrt{\ncap^2 + 1}] \le 2 e^{-\tau^2/2}$. With $\tau = 13.782$ the union over 256
+coefficients is below $2^{-128}$. Decoding is correct when $|X| + q/64 < q/4$, and $13.782 \sqrt{\ncap^2 + 1} <
+(1/4 - 1/64)\,q$ for $\ncap = 12538$.
+\end{proof}
+
+The identity for $w$ and the step from a tail bound to a failure bound are machine-checked for any finite
+commutative ring (\isa{decrypt\_identity}, \isa{decryption\_failure}), with the tail bound as an assumption. The
+proposition is for random coins. In the scheme the coins are a hash of $m$, and a sender who knew the key could
+search for a seed that fails. No sender knows a key before release, and after release a failing ciphertext is
+an invalid ciphertext that everyone rejects alike. We have not computed the exact failure probability; the bound
+above is the sub-Gaussian one, and $\ncap$ is the largest integer for which it gives $2^{-128}$.
+
+\para{One key per $t$.} Condition~\eqref{eq:keyvalid} does not make the secret unique by counting: about
+$2^{2892}$ nonzero pairs $(a, b)$ of norm at most $2\ncap$ with $A_\sigma a + b = 0$ are expected to exist. Finding a
+second valid secret means finding such a pair, a vector of norm at most $2\ncap = 25076$ in a $q$-ary lattice of
+dimension 2048. This is a Module-SIS instance that the
+lattice estimator~\cite{albrecht2015concrete} costs at 386 Core-SVP bits. Release does not rest on this:
+shares are verified one by one (Section~\ref{sec:release}), and~\eqref{eq:keyvalid} is checked on the
+interpolated key as a guard.
+
+\section{Key generation}\label{sec:gen}
+
+Generation produces, for every slot of a pool, a public value $t$, a sharing of degree $2f$ of a short secret
+$s$ with $t = A_\sigma s + e$ for a short $e$, and the data that makes each share checkable at release. It uses
+additions of sharings, hashes and signatures. We describe one pool; all its slots run through the phases
+together, and signatures and some polynomials are shared by the slots.
+
+\subsection{What a dealer shares}
+
+For each slot a dealer $j$ samples its \emph{contribution} $x_j = (s_j, e_j) \in \Z^{2048}$ with $\CBD_2$
+coefficients, a projection mask $y_j \in \Z^{256}$ with centered binomial entries of standard deviation 47, and
+uniform masks $\mu_j, z_j \in \Z_q^8$. It shares every one of these 2,320 coordinates on its own random polynomial
+of degree $2f$, with constant term the coordinate. Receiver $i$'s \emph{row} is the values at its point
+$\alpha_i$. A pool is set up for one to three \emph{projection passes} (Section~\ref{sec:signs}); each pass after
+the first has a projection mask of its own, 256 more coordinates per slot. The default is two passes and 2,576
+coordinates. We write $S_j(Y), E_j(Y), Y_j(Y), M_j(Y), Z_j(Y)$ for the vectors of polynomials, and
+$X_j = (S_j, E_j)$.
+
+The error $e_j$ is shared at the same degree as $s_j$. This matters: the public checks below open linear
+functions of the rows, and a linear function that involves $A S_j(Y) + E_j(Y)$ reveals nothing about $S_j$ only
+because the coefficients of $E_j$ pad it.
+
+The dealer commits to the rows with one Merkle tree per slot. A leaf is a hash of the pool, the dealer, the slot,
+the receiver, the receiver's row and a salt, so a commitment cannot be reused by another dealer or for another
+seat. Its phase-1 post is one hash over the slot roots.
+
+\subsection{Phases}
+
+Table~\ref{tab:phases} lists the phases. A phase closes before the next opens, the board admits one signed post
+per seat and phase, and a post longer than the longest honest post of its phase is refused. Three public random
+values enter, each after the phase named: $b_1$ after phase~1, $b_2$ after phase~4, $b_3$ after phase~5. A
+deployment draws them from a beacon. Section~\ref{sec:signs} says what an adversary gains when they are hashes
+of the board alone.
+
+\begin{table*}[t]
+\caption{The phases of key generation. Polynomials are in $\Z_q^8[Y]$, of degree at most $2f$, posted as
+coefficient lists. ``Verdict'' is what every validator computes from the board when the phase has closed.}
+\label{tab:phases}
+\centering\small
+\begin{tabularx}{\textwidth}{@{}rl>{\RR}X>{\RR}p{5.6cm}@{}}
+\toprule
+ & Phase & Posts and private messages & Verdict \\
+\midrule
+1 & Commit & Each dealer: one hash over its slot roots. & \\
+2 & Deal & Each dealer posts its roots and the degree test
+  $g_j = \ip{c}{(X_j, Y_j, M_j)(Y)} + Z_j(Y)$. It sends each receiver its row with salt and Merkle paths,
+  privately. The challenge $c$ is a hash of every phase-1 post, of $b_1$ and of the dealer's own roots. & Post
+  matches the phase-1 hash. \\
+3 & Complain & Each receiver names the dealers from which it holds no committed row, and posts every committed
+  row that contradicts $g_j$ at its own point. & \\
+4 & Answer & A dealer posts the rows reported missing. & A dealer is \emph{qualified} if its posts passed, no
+  committed row contradicts them, and every row reported missing was posted and is correct. The set is final. \\
+\addlinespace
+ & & \multicolumn{2}{@{}l}{\emph{Seed from every post so far and $b_2$: a projection matrix $R$ per slot and 128 sign
+   vectors per slot.}} \\
+\addlinespace
+5 & ShareCommit & Each validator: a Merkle root over one leaf per slot and sign vector, the salted hash of its
+  signed sum of $s$-shares and its signed sum of $\mu$-shares under that vector. & \\
+6 & Fingerprint & Each qualified dealer posts, per slot, its $t_j = A s_j + e_j$, its projection
+  $v_j = R\,x_j + y_j$ and the release fingerprint $h_j = \rho\,S_j(Y) + M_j(Y)$; and per pool two ties,
+  $w_j = \ip{c_t}{A S_j(Y) + E_j(Y)}$ and $w'_j = \ip{c_v}{R\,X_j(Y) + Y_j(Y)}$. The challenge $\rho$ is a hash of
+  the board through phase~5 and $b_3$; $c_t$ and $c_v$ are a hash of the same and of the dealer's posted $t_j$
+  and $v_j$. \emph{The dealer computes the post, and its projections for the later passes, destroys its dealing,
+  and then sends the post.} &
+  $w_j(0) = \ip{c_t}{t_j}$ and $w'_j(0) = \ip{c_v}{v_j}$. \\
+7 & FpComplain & Each receiver posts a committed row that contradicts $h_j$, $w_j$ or $w'_j$ at its own point. & \\
+8 & Reveal & For a dealer whose phase-6 post is missing, malformed or refuted, every validator posts its row from
+  that dealer. & $t_j$, $h_j$ and $v_j$ of such a dealer are interpolated from $2f+1$ rows that are committed and
+  pass the degree test. The dealer stays in. Then the verdict on the projections (Section~\ref{sec:signs}): the
+  choice of signs, or a further pass of three phases. At the end every seat computes its key shares and erases
+  its rows. \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\para{Output.} If no dealer is named for an oversized projection and some sign vector $\eps$ passes the test of
+Section~\ref{sec:signs}, the slot's public value is $t = \sum_j \eps_j t_j$ over the qualified dealers, its
+fingerprint polynomial is $\Psi = \sum_j \eps_j h_j$, and validator $i$'s share is the signed sum of its
+$s$-shares, $\sigma_i = \sum_j \eps_j S_j(\alpha_i)$. The public value is a sum of posted values. It is never
+interpolated from what validators report about their shares. When dealers were named and removed in a pass,
+the public value sums over the dealers that remain, while shares and $\Psi$ still sum over all qualified
+dealers; the difference is public (Section~\ref{sec:signs}).
+
+\subsection{Why the checks bind}\label{sec:bind}
+
+The arguments of this subsection are on paper, for an adversary that makes one attempt; the challenges are
+modelled as random-oracle outputs.
+
+\para{A qualified dealer has one sharing.} Its rows are fixed by the phase-1 hash, before $b_1$ and hence before
+$c$. A qualified dealer has at least $2f+1$ honest receivers, each holding a committed row that agrees with $g_j$
+at its point: a receiver without such a row complained, and the answer put a correct row on the board. If the
+committed rows of those receivers did not lie on one polynomial of degree $2f$ per coordinate, they would agree
+with the posted $g_j$ with probability $q^{-8}$ over $c$. So the dealer's contribution, masks and sharing
+polynomials are defined by its commitment, as the polynomials through the honest rows.
+
+\para{The posted values are those of the sharing.} If no honest receiver refutes it in phase~7, $w_j$ is a
+polynomial of degree $2f$ that agrees at $2f+1$ honest points with the functional $\ip{c_t}{A\,\cdot + \cdot}$
+of the rows. So it is that functional of the sharing, and its constant term is $\ip{c_t}{A s_j + e_j}$. The
+challenge $c_t$ is a hash of the posted $t_j$, and the sharing was fixed in phase~1, so a $t_j$ other than
+$A s_j + e_j$ passes with probability $q^{-8}$. The same argument with $w'_j$ gives $v_j = R\,x_j + y_j$, and with
+$h_j$ it gives that $h_j$ is the fingerprint polynomial of the sharing. One hash yields both $c_t$ and $c_v$,
+and it covers both $t_j$ and $v_j$: a dealer that could choose $t_j$ after $c_t$ would have eight linear
+equations to solve. A dealer that fails in phase~6 is not removed. Its values are rebuilt from $2f+1$ rows that
+are committed and pass the degree test, which lie on the same polynomials. This reveals that dealer's
+contribution, which was the adversary's own.
+
+\para{Blame.} Every fault is a function of signed posts. A committed row that contradicts the dealer's posts
+convicts the dealer, because the Merkle path ties the row to the dealer's signed root. A receiver that holds no
+committed row can prove nothing and says so; the dealer must then open that row on the board or is excluded. A
+complaint whose row is uncommitted or in fact correct convicts the complainer. An honest dealer's committed rows
+pass every check and an honest receiver posts only rows that fail one, so no honest seat is blamed. This is
+tested under random misbehaviour and under scripted adversaries (Section~\ref{sec:eval}); it is not
+machine-checked.
+
+\subsection{What a coalition sees}\label{sec:view}
+
+Of an honest dealer outside it, a coalition of at most $2f$ receivers sees, by the end, its rows, the public
+$t_j$ and $v_j$, the coefficient lists of $g_j$, $w_j$, $h_j$ and $w'_j$, and hashes of the other receivers'
+salted rows. Before phase~6 it sees less: its rows, the hashes, and $g_j$, which the mask $z_j$ makes a uniform
+polynomial. Nothing an honest dealer posts before phase~6 depends on its contribution.
+
+\begin{prop}[generation privacy; machine-checked]\label{prop:view}
+Fix at most $d$ nonzero evaluation points. For a dealing at degree $d$ in which the tie's value at the secret
+is a function of the public contribution, the joint distribution of the public contribution, the coalition's
+rows and the coefficient lists of the degree test, the tie and the release fingerprint is the output of a
+simulator given the public contribution alone, exactly, for any weights of the degree test and the tie that are
+functions of public data and any release challenge that is a function of everything the coalition held before
+it (\isa{dealer\_view\_simulatable}). For several honest dealers the list of views is simulated from the list of
+public contributions (\isa{generation\_view\_simulatable}).
+\end{prop}
+
+The proof maps dealings of one secret to dealings of another with the same public contribution and the same
+view, by a change of the masks and of the polynomials. The model has the coalition fixed before the dealing. It
+omits the Merkle commitments, whose hiding is a random-oracle property of salted hashes, the complaint phases,
+and the projection tie $w'_j$, which has the same form as $w_j$. It describes the whole view and not the order
+in which its parts appear. What the public contribution $(t_j, v_j)$ itself reveals is a computational question,
+taken up in Section~\ref{sec:proofs}.
+
+\para{Each dealer's $t_j$ is public.} Publishing each $t_j$, and not only the sum, is what lets every $t_j$ be
+checked against the dealer's committed rows with one polynomial. The price is that the key of a slot is as
+hidden as one honest dealer's contribution: the hardness instance is one dealer's $(A, t_j)$ with its projection,
+and not the wider sum.
+
+\para{Private channels.} A receiver that holds no committed row from a dealer when phase~3 opens says so, and
+the dealer answers on the board, where everyone reads that receiver's row. One late row per honest dealer gives
+a coalition of $2f$ its last point on every contribution. So the threshold~\eqref{eq:privacy} holds for channels
+that are confidential, name their sender, and deliver within phase~2. A receiver keeps up to four rows per
+dealer as they arrive and uses the first that the dealer's roots commit to, so a forged row sent first in an
+honest dealer's name does not displace the real one. Rows encrypted to their receivers on the board in phase~1
+would remove the timing condition. That is not built.
+
+\para{No choice after seeing a key.} A contribution is fixed in phase~1. A corrupt dealer can still leave the
+dealer set in phases 2 to 4, by posting nothing or leaving a complaint unanswered, but at that time no $t_j$ and
+no projection of any dealer is on the board. After phase~4 the set is final, and a dealer that stops is rebuilt
+and stays in. In an earlier order of the same posts, $t_j$ was part of the phase-2 post, and the corrupt dealers
+chose which of them stayed after seeing every honest $t_j$: one of up to $2^c$ public keys per pool
+(Section~\ref{sec:history}).
+
+\para{No batching of the norm proof.} Signatures, $g_j$, $w_j$ and $w'_j$ are per dealer per pool, and the share
+commitment is per validator per pool. The projection is per slot. One projection over the contributions of $K$
+slots would prove only their total norm, and a dealer could put $\sqrt K$ times the bound into one slot.
+
+\subsection{What a seat holds, and when it lets go}\label{sec:holds}
+
+The order of the posts is chosen so that the protocol composes with corruption that continues after
+generation (Section~\ref{sec:compose}). A corruption of a seat yields what the seat holds at that moment, and
+the protocol keeps that small where it matters.
+\begin{itemize}
+\item \emph{A dealer} holds its dealing, that is every sharing polynomial, from phase~1 until it has computed
+  its phase-6 post. The seed from which the dealing was derived is destroyed in phase~1. The phase-6 post is the
+  first message that shows the dealer's $t_j$, and the function that produces it consumes the dealing. So when
+  $t_j$ is first visible, an honest dealer holds nothing that could explain it. After phase~4 a dealer needs its
+  dealing for nothing but this post. It keeps its projections for the later passes, which are public-grade
+  data, until the verdict.
+\item \emph{A receiver} holds its rows from phase~2 until the verdict on phase~8, because it needs them for the
+  complaints of phases 3 and 7 and the reveal of phase~8. From phase~5 it also holds its signed sums, the tree of
+  its share commitment, and the key from which the leaf salts are derived.
+\item \emph{At the verdict on phase~8} a seat computes, per slot, its share $\sigma_i$ of the key under the sign
+  vector in force, with the Merkle path and the salt that open its commitment to it. It destroys every row, the
+  copies, the tree and the salt key. A release comes only from what is kept.
+\end{itemize}
+A row is more than a seat should keep. It contains shares of $e_j$, $y_j$ and the masks, and the posted
+polynomials fix linear functions of every row. But a row is a function of its $s$-part and of the board:
+$E_j(\alpha_i) = T_j(\alpha_i) - A S_j(\alpha_i)$ for the polynomial $T_j = A S_j + E_j$, and likewise for the
+projection mask and the two fingerprint masks. And given the board, the $s$-parts of the rows are a fresh
+sharing of $s_j$, because the coefficients of $E_j$, $Y_j$, $M_j$ and $Z_j$ pad the four polynomials. So a seat
+that still holds its rows gives an adversary no more than its $s$-shares do. What the erasure by the dealer adds
+is that no seat holds $s_j$ itself once $t_j$ is public.
+
+Share leaves are salted for a related reason. The mask share $\mu_i$ is a public function of the key share once
+$\Psi$ is on the board (equation~\eqref{eq:psi} below), so an unsalted leaf would be a plain hash of every
+seat's key share, posted in phase~5 and handed out as a sibling in every release path. It hides the share only
+while the share has entropy the adversary lacks, and once the adversary holds $2f$ shares of a slot the others
+are functions of the secret, so that the leaf would be a hash of the secret itself.
+
+\section{A key that stays short}\label{sec:signs}
+
+Decryption needs $\norm{(s, e)} \le \ncap$ for the key $(s, e) = \sum_j \eps_j x_j$. Honest contributions have
+norm about 45, and a sum of $D$ of them under any signs has norm about $45\sqrt{D}$: 2,000 at $D = 2000$. The
+corrupt dealers decide the rest.
+
+\subsection{What a bound per dealer gives, and what signs alone give}
+
+Suppose each contribution is proved to have norm at most $\beta$ and the key is their plain sum. Corrupt dealers
+can commit equal contributions, so the key bound is $c\beta$ for $c$ corrupt dealers. The earlier version of
+this protocol was of that kind: each dealer projected its contribution with a matrix derived from its own
+commitment, resampled its mask until the projection was short, and was excluded otherwise. With the lemma then
+in use the proved bound was $\beta = 352$, against 45 for an honest contribution, and $q = 737281$ carried 33
+aligned corrupt contributions: every validator could deal up to $n = 105$. Lemma~\ref{lem:detect} would lower
+$\beta$ to 170 and raise the ceiling to about 210.
+
+Random signs, drawn after the contributions are committed, help less than one might hope. With $c$ equal
+contributions the corrupt part of the key is $|T|\,\beta$ for a sum $T$ of $c$ signs, and
+$\Pr[|T| > \tau\sqrt{c}\,] \le 2e^{-\tau^2/2}$ is tight in the exponent. For contributions that are not equal
+the same bound holds: for any vectors $x_j$ of norm at most $\beta$,
+$\Pr[\norm{\sum_j \eps_j x_j} \ge \tau\sqrt{c}\,\beta] \le 2e^{-\tau^2/2}$, by Pinelis's inequality for
+martingales in a Hilbert space~\cite[Theorem~3.5]{pinelis1994optimum}. That theorem is an upper bound for every
+choice of the $x_j$. It does not say that equal contributions are the worst choice, and we use the equal case
+only to show that the exponent cannot be improved. At a tail of $2^{-128}$ this is
+$\tau = 13.4$, and $\tau\sqrt{c} < c$ only for $c > 179$. So signs bounded by their tail change nothing at
+$n = 100$, and at $n = 2000$ they shorten the worst case from $666\,\beta$ to $345\,\beta$, which still needs
+$q = 3588097$ and module rank 5 (Section~\ref{sec:params}). The tail cannot be relaxed either: if the signs are a
+hash of the board, the last poster redraws them at one hash per try.
+
+\subsection{Testing the sum}
+
+A projection $v = Rx + y$ is linear in $(x, y)$. If every dealer uses the same matrix $R$, then for any signs
+\begin{equation}\label{eq:linear}
+  \sum_j \eps_j v_j \;=\; R\,\Bigl(\sum_j \eps_j x_j\Bigr) + \sum_j \eps_j y_j .
+\end{equation}
+The public vectors add up to a projection of the key itself, with a shift. Lemma~\ref{lem:detect} holds for any
+shift, and it applies to the sum as it does to one contribution, provided $R$ is drawn after the vector it tests
+is fixed. So the protocol fixes everything first and draws $R$ and the signs afterwards:
+\begin{enumerate}[leftmargin=1.5em]
+\item Contributions and masks are committed in phase~1 and the qualified set is final after phase~4.
+\item One seed, a hash of every post of phases 1 to 4 and of $b_2$, gives each slot its matrix $R$ and 128
+  candidate sign vectors $\eps^{(0)}, \dots, \eps^{(127)}$, each with one sign per seat.
+\item After phase~8 every qualified dealer's projection $v_j$ is public, posted or rebuilt. A dealer with
+  $\norm{v_j}^2 > 2.5\,E$ in some slot is \emph{named} (Section~\ref{sec:params} has $E$).
+\item If nobody is named, each slot takes the first candidate $a$ with
+  $\norm{\sum_j \eps^{(a)}_j v_j \bmod q}^2 \le 25.46\,\ncap^2$.
+\item If somebody is named, the named dealers leave, and the test is repeated for the others in a further
+  \emph{pass}, under another matrix from the same seed and with fresh masks (Section~\ref{sec:passes}).
+\end{enumerate}
+Validators cannot know in phase~5 which candidate will be taken, since that depends on the projections of
+phase~6. So each commits to its signed sum of shares under all 128, and a release opens the leaf of the one
+taken. That costs seven more hashes in a release path.
+
+\begin{thm}[key norm]\label{thm:norm}
+Fix a slot and let the qualified dealers be bound, when phase~4 closes, to pairs $(x_j, y_j)$ with the
+projections used in step~4 equal to $R x_j + y_j \bmod q$. Let the seed be a random-oracle output. Then the
+probability that the slot takes a candidate $a$ whose key $\sum_j \eps^{(a)}_j x_j$, in centered representatives,
+has norm above $\ncap$ is at most $128 \cdot 2^{-136} = 2^{-129}$ for each pass the pool is set up for:
+$2^{-128}$ at the default of two. If the adversary can try $T$ seeds, the bound is multiplied by $T$.
+\end{thm}
+
+\begin{proof}
+The matrix and the sign vectors are outputs of the oracle under different labels, so $R$ is independent of the
+sign vectors, and both are drawn after the pairs are fixed. For a candidate $a$ let $K = \sum_j \eps^{(a)}_j x_j$
+and $Y = \sum_j \eps^{(a)}_j y_j$. By~\eqref{eq:linear} the tested vector is $RK + Y \bmod q$. If
+$\norm{K} > \ncap$ then by Corollary~\ref{cor:rho} with $b = \ncap$, which is admissible because
+$q \ge 40\,\ncap$, the test passes with probability at most $2^{-136}$ over $R$. The union over the 128
+candidates gives the claim for one pass. In a later pass the sums run over the dealers that remain. That set is
+a function of the commitments and of the matrices of the earlier passes, because a wrong or missing projection
+is rebuilt to the true one, and the matrix of the pass is another output of the oracle. So the pairs $(K, Y)$
+of the pass are again fixed before its matrix, and the same bound holds. The union over passes and seeds
+finishes the proof.
+\end{proof}
+
+The step from the lemma's error to the theorem is machine-checked in abstract form: for any contributions, masks
+and sign vectors fixed before the matrix, and any projection that is additive and whose acceptance test has
+error $\varepsilon$ on vectors that are not short, the probability that some candidate passes with a key that is
+not short is at most $N\varepsilon$ (\isa{long\_key\_passes\_bound}, \isa{selected\_key\_short}), and
+$TN\varepsilon$ over $T$ independent matrices (\isa{selected\_key\_short\_tries}). The lemma itself is the
+assumption $\varepsilon$ of that theory; it is proved on paper in Section~\ref{sec:lemma}. The theory has one
+pass and no rule for naming a dealer. The two hypotheses of
+the theorem, that a dealer is bound to a pair and that its projection is the projection of that pair, are the
+conclusions of Section~\ref{sec:bind}, each with error $q^{-8}$ per dealer.
+
+The key of the theorem is the secret that releases interpolate to: its $s$-part is the constant term of the
+signed sum of the dealers' sharings, and $t = \sum_j \eps_j t_j = A s + e$ for its $e$-part
+(\isa{signed\_public\_key}).
+
+\subsection{Why the order is what it is}
+
+\para{A dealer that stops must stay in.} Removing a dealer after $R$ and the signs exist would let the corrupt
+dealers choose, knowing both, which of their contributions count. With $c$ corrupt dealers that is a choice among
+$2^c$ sums against a bound of $2^{-136}$ on each, and for $c$ in the hundreds there are more subsets than short
+vectors in 256 dimensions: we expect a subset whose projections cancel while its contributions do not. With
+equal contributions and plain signs the effect is immediate: the corrupt dealers keep those with a plus. So the
+set closes before the seed, and a dealer that is silent or wrong afterwards is rebuilt and stays in. The one
+way out is to be named for an oversized projection, and that is decided by the commitments and the matrix, not
+by a choice made after seeing them.
+
+\para{A dealer cannot resample.} In the earlier version an honest dealer retried its mask until its own
+projection was short, because the matrix came from its own commitment. Here the matrix is common and comes
+after the commitments. An honest dealer has one projection per slot and no retry, which is why the bound on one
+dealer sits at $2.5$ times the mean.
+
+\subsection{Going on without a named dealer}\label{sec:passes}
+
+If a named dealer simply cost the pool, $f$ corrupt seats could destroy $f$ pools, one each. Removing it and
+going on needs care on three points.
+
+\para{A new matrix, and a new mask.} The set that remains depends on every projection published so far, so the
+matrix that tests it must be new. And a new matrix needs a new mask: under the old one the two projections of an
+honest dealer would differ by $(R - R')\,x_j$ exactly. So each pass publishes 256 more noisy projections of
+every contribution. The number of passes is therefore capped by what the hints may leak, not by $f$: a pool has
+one to three, two by default (Section~\ref{sec:params}).
+
+\para{No state.} After phase~6 a dealer has no dealing. So it computes, in phase~6 and before it erases, its
+projection under the matrix of every later pass, each with its tie. It posts one only if its pass runs. All
+matrices and the sign vectors come from the one seed after phase~4; no pass takes in later posts, which would
+only give the last poster of the pass seeds to try.
+
+\para{Shares are not redone.} A later pass is three phases: the projections, complaints, and reveals, in which
+every validator also opens its rows from each named dealer. The validators' shares, their commitments and
+$\Psi$ stay the signed sums over the closed dealer set. The public value $t$ sums over the dealers that remain.
+The named dealers' secrets are public from the reveals, and combination subtracts their signed sum after
+interpolating. Release is unchanged.
+
+A pool is lost only if every one of its passes names a dealer, so $f$ corrupt seats cost at most $f/2$ pools at
+the default and $f/3$ with three passes. Each named dealer costs every validator one row on the board per slot.
+
+\subsection{What corrupt dealers can still do}
+
+\para{Be named, and cost a pass.} A dealer whose contribution or mask makes $\norm{v_j}^2$ exceed the bound is
+named, on its own signature or from the receivers' rows. It committed to this in phase~1 and cannot decide it
+after seeing anything of the key. Section~\ref{sec:passes} says what a named dealer costs.
+
+\para{Use up the budget.} Under condition~\eqref{eq:budget} each candidate is accepted with probability at least
+$1/3$ whatever shape the corrupt projections have, and a slot with no accepted candidate has probability at most
+$2^{-74}$ per seed and pass. The bound assumes the honest dealers' part within $1.15$ of its mean, which for a pool with
+at least $2f+1$ dealers fails with probability below $2^{-71}$. For the worst shape we know, all corrupt
+projections equal and at the bound, a candidate is accepted with probability $0.85$ at $n = 2000$. A pool that
+ends this way names nobody.
+
+\para{Make the network rebuild.} A qualified dealer that posts nothing in phase~6 costs every validator one row
+on the board, about 6\kB{} per key. If $f$ dealers do this together it is 4\MB{} of board per validator per key
+at $n = 2000$. The implementation does not bound it.
+
+\para{Try seeds.} Without an unpredictable $b_2$ the last poster of phase~4 can redraw the seed at one signature
+and one hash per try. That multiplies the bounds of Theorem~\ref{thm:norm} and of the budget by the number of
+tries, lets the poster choose among sign vectors, each of which still gives a key containing every honest
+contribution, and lets it choose the matrix, which matters for the hardness estimate
+(Section~\ref{sec:params}).
+
+An honest dealer is named with probability below $2^{-81} + 2^{-83}$ per slot: its contribution would have to be
+30\% longer than typical in squared norm, or its projection 2.5 times its mean. Before the seed the adversary
+sees nothing of an honest contribution that would let it aim at this.
+
+\section{The projection lemma}\label{sec:lemma}
+
+Throughout, $R$ is a random matrix with $k$ rows and $M$ columns whose entries are independent, each 0 with
+probability $1/2$ and $+1$ or $-1$ with probability $1/4$. This is the matrix that Gentry, Halevi and
+Lyubashevsky~\cite{gentry2022practical} introduced for proving that a committed vector is short, and that later
+work uses with $k = 256$~\cite{lyubashevsky2022lattice,espitau2024flood,jeudy2026compact}. For a vector
+$z \in \Z^k$ we write $\norm{z \bmod q}$ for the Euclidean norm of the centered representatives of its entries
+modulo $q$. $G$ denotes a standard normal variable.
+
+\begin{lem}[detection]\label{lem:detect}
+Let $b > 0$ and let $q$ be an integer with $q \ge 40\,b$. Let $x \in \Z^M$ have entries in $(-q/2, q/2]$ and
+$\norm{x} \ge b$, and let $y \in \Z^k$. Then for every $u \ge 1$ and $\rho > 0$,
+\[
+  \Pr_R\bigl[\,\norm{Rx + y \bmod q}^2 \le \rho\, b^2\,\bigr] \;\le\; e^{u\rho}\,\bigl(\Phi(u) + \eps_q\bigr)^k ,
+\]
+where $\eps_q \le 2.8 \cdot 10^{-11}$ and
+\begin{align*}
+  \Phi(u) &= \max\Bigl(\sup_{w \in [0.1,\,1]} \Lambda(w, u),\;\; (1+u)^{-1/2} + \gamma(u)\Bigr),\\
+  \Lambda(w, u) &= \E\,\bigl|\cos\bigl(\sqrt{uw/2}\;G\bigr)\bigr|^{2/w}, \\
+  \gamma(u) &= \Pr\bigl[|G| > \pi/\sqrt{0.2\,u}\bigr] .
+\end{align*}
+\end{lem}
+
+$\Lambda(1, u) = (1 + e^{-u})/2$ is the value for a vector with one nonzero entry, and $(1+u)^{-1/2}$ is the
+value for a row that is Gaussian. For the values of $u$ we use, the supremum is attained at $w = 1$, and
+$\gamma(u)$ is $4 \cdot 10^{-6}$ at $u = 2.3$: no vector does better for a cheating prover than the worse of
+those two.
+
+\begin{cor}\label{cor:rho}
+For $k = 256$ and $q \ge 40\,b$: $\Pr[\norm{Rx + y \bmod q}^2 \le 27.86\, b^2] \le 2^{-128}$ and
+$\Pr[\norm{Rx + y \bmod q}^2 \le 25.46\, b^2] \le 2^{-136}$.
+\end{cor}
+
+\begin{proof}[Proof of Lemma~\ref{lem:detect}]
+Let $r$ be one row of $R$ and $Z = \ip{r}{x}$.
+
+\emph{Step 1: the characteristic function of a row is nonnegative.} One entry has $\E\, e^{i\theta r_j} = (1 +
+\cos\theta)/2 = \cos^2(\theta/2)$, so
+\[
+  \varphi_Z(\theta) = \E\, e^{i\theta Z} = \prod_j \cos^2(\theta x_j/2) \;\ge\; 0 .
+\]
+This is where the zero entries matter. For entries $\pm 1$ the factor would be $\cos\theta$.
+
+\emph{Step 2: a shift does not help.} For $s > 0$ and real $a$ we have $e^{-s a^2} = \E\, e^{i\sqrt{2s}\,G a}$.
+Taking $a = Z + c$ for a real $c$ and the expectation over the row,
+\begin{align*}
+  \E\, e^{-s(Z+c)^2} &= \E_G\bigl[e^{i\sqrt{2s}\,Gc}\,\varphi_Z(\sqrt{2s}\,G)\bigr] \\
+  &\le \E_G\,\varphi_Z(\sqrt{2s}\,G) = \E\, e^{-sZ^2},
+\end{align*}
+because $\varphi_Z \ge 0$.
+
+\emph{Step 3: the worst vector.} Let $w_j = x_j^2/\norm{x}^2$ and $u = s\norm{x}^2$, so that
+$\E\, e^{-sZ^2} = \E_G \prod_j \cos^2(\sqrt{u w_j/2}\,G)$. Collect the entries with $w_j < 0.1$ into one factor
+$F = \prod_{w_j < 0.1} \cos^2(\sqrt{u w_j/2}\,G)$ and let $w_0$ be their total weight. By Hölder's inequality
+with exponent $1/w_j$ for each remaining entry and $1/w_0$ for $F$, which is admissible because the weights sum
+to 1,
+\[
+  \E\, e^{-sZ^2} \;\le\; \bigl(\E\, F^{1/w_0}\bigr)^{w_0} \prod_{w_j \ge 0.1} \Lambda(w_j, u)^{w_j} .
+\]
+For $|G| \le \pi/\sqrt{0.2\,u}$ every argument of a cosine in $F$ is at most $\pi/2$ in absolute value, where
+$\cos^2 a \le e^{-a^2}$. So $F \le e^{-u w_0 G^2/2}$ there and $F \le 1$ elsewhere, and
+$\E\, F^{1/w_0} \le \E\, e^{-uG^2/2} + \gamma(u) = (1+u)^{-1/2} + \gamma(u)$.
+A weighted geometric mean is at most its largest term, hence $\E\, e^{-sZ^2} \le \Phi(u)$. Nothing so far used
+that $x$ is an integer vector. This step is Ball's argument for sections of the cube~\cite{ball1986cube}. He
+writes the volume of a section orthogonal to a unit vector $a$ as an integral of the product of the factors
+$\sin(a_i t)/(a_i t)$, applies Hölder's inequality with the exponents $a_i^{-2}$, which is admissible for the
+same reason, and bounds each factor by an inequality in one variable. Here the factors are squared cosines, the
+measure is Gaussian, $\Lambda$ takes the place of his one-variable inequality, and the small entries are
+collected into one factor where he treats a single large entry apart.
+
+\emph{Step 4: over the integers.} Let $s = u/b^2$. If $\norm{x} > b$, write $x = \lambda x'$ with
+$\norm{x'} = b$ and $\lambda > 1$; then $e^{-sZ^2} \le e^{-s\ip{r}{x'}^2}$ pointwise, and Step~3 applies to the
+real vector $x'$. With Step~2, $\E\, e^{-s(Z + c)^2} \le \Phi(u)$ for every row and every shift. The rows are
+independent, so by Markov's inequality applied to $e^{-s\norm{Rx+y}^2}$,
+\[
+  \Pr\bigl[\norm{Rx + y}^2 \le \rho b^2\bigr] \le e^{u\rho}\,\Phi(u)^k .
+\]
+This is the statement without reduction modulo $q$, and it needs no condition on $q$.
+
+\emph{Step 5: modulo $q$.} Let $P(a) = \sum_{j \in \Z} e^{-s(a + jq)^2}$. The centered representative $\bar a$
+of $a$ modulo $q$ is one of the numbers $a + jq$, so $e^{-s\bar a^2} \le P(a)$. $P$ has period $q$, and by Poisson
+summation its Fourier coefficients are positive, so $P(a) = \sum_m p_m e^{2\pi i m a/q}$ with $p_m > 0$. Then
+\begin{align*}
+  \E\, P(Z + c) &= \sum_m p_m\, e^{2\pi i m c/q}\, \varphi_Z(2\pi m/q) \\
+  &\le \sum_m p_m\, \varphi_Z(2\pi m/q) = \E\, P(Z),
+\end{align*}
+again because $\varphi_Z \ge 0$. The same computation shows $P(a) \le P(0)$ for all $a$. Moreover, if $Z_J$ is
+the part of the sum $Z$ over a subset $J$ of the entries, then $\varphi_Z \le \varphi_{Z_J}$ pointwise, since
+dropping factors $\cos^2$ only increases the product, and so $\E\, P(Z) \le \E\, P(Z_J)$. Write
+$\kappa = q/b \ge 40$, so that $s q^2 = u\kappa^2$.
+
+If some entry has $|x_j| \ge b$, take $J = \{j\}$. Then $\E\, P(Z_J) = \tfrac12 P(0) + \tfrac12 P(x_j)$, and
+since $b \le |x_j| \le q/2$ this is at most
+\[
+  \frac{1 + e^{-u}}{2} + \sum_{i \ge 1} \Bigl(e^{-u\kappa^2 i^2} + e^{-u\kappa^2 (i - 1/2)^2}\Bigr) .
+\]
+
+Otherwise every entry is below $b$ in absolute value. Adding entries one at a time until the squared norm
+reaches $b^2$ gives a subset $J$ with $b^2 \le \norm{x_J}^2 < 2b^2$. In $\E\, P(Z_J) = \sum_j \E\,
+e^{-s(Z_J + jq)^2}$ the term $j = 0$ is at most $\Phi(u)$ by Steps 3 and 4. For the others, on the event
+$|Z_J| \le q/4$ we have $|Z_J + jq| \ge (|j| - 1/4)\,q$, and by Hoeffding's inequality the complementary event has
+probability at most $2\exp(-q^2/(64 b^2))$, on which the terms sum to at most $P(0)$. Together the terms with
+$j \ne 0$ contribute at most
+\[
+  2\sum_{i \ge 1} e^{-u\kappa^2 (i - 1/4)^2} + 2 e^{-\kappa^2/64}\Bigl(1 + 2\sum_{i \ge 1} e^{-u\kappa^2 i^2}\Bigr).
+\]
+
+Since $(1 + e^{-u})/2 = \Lambda(1, u) \le \Phi(u)$, both cases give $\E\, e^{-s\,\overline{(Z+c)}^2} \le \Phi(u) +
+\eps_q$ with $\eps_q$ the larger of the two displayed remainders. For $\kappa \ge 40$ and $u \ge 1$ the
+remainder is dominated by $2e^{-\kappa^2/64} \le 2e^{-25} < 2.8 \cdot 10^{-11}$. Markov's inequality over the
+independent rows finishes the proof as in Step~4.
+\end{proof}
+
+\para{The constants.} Corollary~\ref{cor:rho} needs $\Phi(2.3) \le 0.550486$ and $\Phi(2.35) \le 0.547695$,
+which give $e^{2.3 \cdot 27.86}\,(0.550486 + \eps_q)^{256} < 2^{-128}$ and $e^{2.35 \cdot 25.46}\,(0.547695 +
+\eps_q)^{256} < 2^{-136}$. These two values are computed, not derived. $\Lambda$ is evaluated by its cosine
+series $\sum_{n \ge 0} a_n(1/w)\, e^{-n^2 u w}$ with generalized binomial coefficients, which agrees with direct
+quadrature to twelve digits at five test points. Its supremum over $[0.1, 1]$ is bounded by halving cells until
+the larger endpoint value plus $L \cdot \text{width}/2$ is within $10^{-5}$ of the largest value seen, with the
+explicit bound $L = (1/e + \sqrt{u/2\pi})/w$ on $|\partial\Lambda/\partial w|$. For $u \ge 2.3$ the supremum is
+at $w = 1$: the vector with one nonzero entry is the worst. The arithmetic is double precision and not interval
+arithmetic; the margins it has to respect are $10^{-5}$ in $\Phi$ and $0.01$ in $\rho$. As a check of the proof
+and of the script, the exact distribution of $\norm{Rx + y}^2$ at 256 rows was computed for twelve sparse integer
+vectors with one to 64 nonzero entries, with and without a shift. The largest probability of falling below
+$27.86\,\norm{x}^2$ is $2^{-135.0}$ and below $25.46\,\norm{x}^2$ it is $2^{-141.3}$, both for the vector with
+one nonzero entry and no shift.
+
+\para{How far from optimal.} For $x$ with a single entry $b$, the squared norm of $Rx$ is $b^2$ times a
+binomial variable with 256 trials, and $\Pr[\mathrm{Bin}(256, 1/2) \le 29] = 2^{-129.0}$ while
+$\Pr[\mathrm{Bin}(256, 1/2) \le 30] = 2^{-126.1}$. So no constant $\rho \ge 30$ holds at $2^{-128}$, and 27.86
+is within 3.8\% of the best possible in the norm. The loss is that of the Chernoff bound. Table~\ref{tab:rows}
+gives the constant for other numbers of rows. With 128 rows no constant works, since a row is zero with
+probability at least $1/2$ for the one-entry vector.
+
+\begin{table}[t]
+\caption{Largest $\rho$ in Lemma~\ref{lem:detect}, by number of rows and tail, for $q \ge 40b$. The last column
+is the ratio of the typical norm of a projection, $\sqrt{k/2}\,\norm{x}$, to the proved lower bound.}
+\label{tab:rows}
+\centering\small
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+Rows $k$ & $\rho$ at $2^{-128}$ & $\rho$ at $2^{-136}$ & $\sqrt{k/2\rho}$ at $2^{-128}$ \\
+\midrule
+192 & 11.80 & 9.83 & 2.85 \\
+256 & 27.86 & 25.46 & 2.14 \\
+384 & 61.19 & 58.68 & 1.77 \\
+512 & 97.43 & 94.12 & 1.62 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Against the lemmas in use.} Gentry et al.\ state $\Pr[\norm{Rx}^2 < 30\norm{x}^2] \lesssim 2^{-128}$ with
+no shift and no modulus, ``under the heuristic substitution'' of the entries by Gaussians
+\cite[Corollary~3.2]{gentry2022practical}. Lyubashevsky et al.\ restate it \cite[Lemma~2.8]{lyubashevsky2022lattice}
+and derive from it the form with a shift and a modulus that protocols need \cite[Lemma~2.9]{lyubashevsky2022lattice}:
+$\Pr[\norm{Rx + y \bmod q} < \tfrac12 b\sqrt{26}] < 2^{-128}$ for $b \le q/(41M)$. They remove the shift by
+comparing two independent matrices, which halves the bound on the norm and squares the probability, and they
+write that they do not know how to extend the direct proof to a shift. Espitau et al.\ use this lemma for their
+verifiable sharing of short secrets, with the condition $b \le q/(82n)$ for vectors of dimension
+$2n$~\cite[Lemma~2]{espitau2024flood}, and meet the condition by sharing modulo a multiple of $q$. Jeudy and
+Sanders~\cite[Lemma~4.1]{jeudy2026compact} relax the condition to $q \ge 4\sqrt{\alpha\beta M}\,b$ for the
+constants $\alpha, \beta$ of the two tail bounds, which they again evaluate under the Gaussian substitution.
+Lemma~\ref{lem:detect} has $\rho = 27.86$ where the shifted lemma has $26/4 = 6.5$, so the norm it proves is
+smaller by a factor $2.07$. Its condition on $q$ does not involve the dimension. And its proof substitutes
+nothing: Step~2 is what handles the shift, and it costs no factor.
+
+Two results without a shift come closer. Beullens and Seiler state
+$\Pr[\norm{Rx \bmod q} < \sqrt{30}\,b] \lesssim 2^{-128}$ for $\norm{x} \ge b$ and $b \le q/125$
+\cite[Lemma~4.2]{beullens2022labrador}. Its condition on $q$ is already free of the dimension. Its proof uses the
+Berry--Esseen theorem and the estimate of Gentry et al.\ under the Gaussian substitution. Wang and Xiang show
+that the constant 30 fails: for a vector with one entry $a = 2^{21}$ and 100 entries equal to 1, the probability
+that $\norm{Rx \bmod q}^2 < 30a^2$ exceeds $2^{-127}$, by a count in exact integers
+\cite{wang2026leash}. They then prove a replacement at 1,024 rows: every $x$ with $\norm{x} \ge b$ and
+$250\,b \le q$ has $\Pr[\norm{Rx \bmod q}^2 \le 120\,b^2] < 2^{-164}$ \cite[Theorem~4.2]{wang2026leash}, by
+three cases, one of which uses Berry--Esseen, with numerical certificates. That theorem is an earlier proved
+lower-tail bound for the same matrix entries, and their counterexample is an earlier form of the observation
+that no constant of 30 holds at 256 rows. Neither statement has a shift. Lemma~\ref{lem:detect} differs in three
+ways. It allows any shift $y$. It holds at 256 rows: its constant is 0.22 of the mean 128, where theirs is 0.23
+of the mean 512 with four times the rows, and it is within 4\% of the binomial limit in the norm. And it asks
+$q \ge 40\,b$ where they ask $q \ge 250\,b$. We have not searched the probability literature for an earlier
+proof of the same inequality.
+
+\section{Release}\label{sec:release}
+
+\subsection{What a validator publishes and how it is checked}
+
+When generation ends, a pool's public data holds for each slot the public value $t$, the index of the sign
+vector in force, a challenge $\rho \in \Z_q^{8 \times 1024}$, and a polynomial $\Psi \in \Z_q^8[Y]$ of degree at
+most $2f$. It also holds one 32-byte Merkle root per validator. Validator $i$ holds its share
+$\sigma_i \in \Z_q^{1024}$ of each slot's secret, the value at its point $\alpha_i$ of a sharing of degree $2f$,
+and a Merkle path.
+
+The root is validator $i$'s commitment to its shares, posted in phase~5. Its leaf for a slot and a sign vector is
+a hash of the pool, the slot, the index of the sign vector, the seat, the share $\sigma_i$, a mask share
+$\mu_i \in \Z_q^8$ and a 32-byte salt. The challenge $\rho$ is drawn after every root is on the board. $\Psi$ is the signed sum of
+the dealers' fingerprint polynomials of phase~6, so that for the true shares and masks
+\begin{equation}\label{eq:psi}
+  \Psi(\alpha_i) = \rho\,\sigma_i + \mu_i .
+\end{equation}
+
+\para{Release.} A release is the tuple (pool, slot, seat, block hash, certificate digest, $\sigma_i$, salt,
+Merkle path) with the seat's signature. The share is 2,560 bytes and the path is 32 bytes per level of a tree
+with 128 leaves per slot. The mask share is not sent.
+
+\para{Verification.} Anyone computes $\mu' = \Psi(\alpha_i) - \rho\,\sigma_i$, forms the leaf for the sign vector
+in force from $\sigma_i$, $\mu'$ and the salt, and checks the path against validator $i$'s root. This is one inner product over $\Z_q^8$ and a few
+hashes: 0.26\,ms in our measurements.
+
+A share that verifies is the committed one, unless the hash collides, because the root fixed the leaf. And a
+committed share that is not the true one is caught, because the commitment was made before $\rho$:
+
+\begin{prop}[share verification; machine-checked]\label{prop:verify}
+Let the shares and masks of all seats be the values of one sharing of degree at most $d$, fixed before a uniform
+challenge $\rho \in \Z_q^{r \times m}$. Let seat $j$ have committed to the leaf of some pair, also fixed before
+$\rho$. Suppose that after seeing $\rho$ the adversary posts any polynomial $\Psi$ of degree at most $d$ that
+$d+1$ seats find equal to the fingerprint~\eqref{eq:psi} of their own share and mask. Then $\Psi$ has the
+value~\eqref{eq:psi} at every seat (\isa{public\_fingerprint\_is\_true}), and the probability over $\rho$ that
+some share other than seat $j$'s true share verifies, without a collision between its leaf and the committed
+leaf, is at most $q^{-r}$ (\isa{wrong\_share\_detected\_checked}).
+\end{prop}
+
+Here $r = 8$ and $q^{-8} < 2^{-155}$. The $d+1$ checking seats exist because at least $2f+1$ validators are
+honest and each checks its own point in phase~7. The hypothesis that all committed data lie on one sharing of
+degree $2f$ is the conclusion of the degree test of phase~2, which is argued and not machine-checked
+(Section~\ref{sec:gen}). In the theorem $\rho$ is uniform and the leaf is a hash of the share and the mask; in
+the protocol $\rho$ is a hash of the board and a beacon, and the leaf has a salt.
+
+\para{Combination.} Any $2f+1$ verified shares are interpolated at zero, the public secrets of dealers named
+during generation are subtracted (Section~\ref{sec:passes}), and the result is checked
+against~\eqref{eq:keyvalid}. There is no error-correcting decoder. If $2f+1$ seats have sent the share they
+committed to, then at least $2f+1$ received shares verify, every share that verifies is the true one, and any
+$2f+1$ of them give the slot's secret. This is machine-checked for every challenge outside an event of
+probability at most $n/q^8$ and barring a collision of an accepted leaf with a committed one
+(\isa{slot\_key\_available}). It says nothing about whether shares arrive: with $f$ validators silent, release
+needs every one of the other $2f+1$, which is the price of degree $2f$ at $n = 3f+1$.
+
+\subsection{Timing, erasure and evidence}
+
+A validator sends a release only from the step in which it decides, when it holds the block and a certificate of
+$n - f$ precommits for it. It releases its shares of the slots that the block realizes and destroys its shares
+of the round's other slots. A pool that reaches a validator after one of its rounds was decided is settled on
+arrival in the same way. A validator accepts a pool only for its own chain and roster, and only if the pool's
+rounds do not meet those of a held pool of another epoch, since a block names a height and no epoch.
+
+Four kinds of evidence convict a seat, each by a check on public data.
+\begin{itemize}
+\item \emph{Losing release}: a signed release, and a decided block with its certificate at the slot's round,
+  such that the block does not realize the slot or is not the block the release names.
+\item \emph{Early release}: a signed release whose digest is carried in a decided block at or below the slot's
+  own round, so that it existed before that round was decided.
+\item \emph{Bad release}: a signed release whose share fails verification.
+\item \emph{Double vote}: two different signed votes of one kind in one round.
+\end{itemize}
+For the first three, Isabelle proves that an honest validator is never convicted unless something else is
+exhibited from the evidence and that validator's own records: a signature on a digest it never signed, a hash
+collision, two valid certificates for different blocks at one height, or, for an early release, a cycle of hash
+references (\isa{bad\_release\_never\_names\_honest}, \isa{losing\_release\_never\_names\_honest},
+\isa{early\_release\_never\_names\_honest}). The statements assume what an honest validator does: it signs
+releases only for its own seat, with its true share, naming a block it decided that realizes the slot; its
+commitment is the leaf of its true share and mask; and equation~\eqref{eq:psi} holds at its seat. Two valid
+certificates for different blocks are a failure of consensus, which the theorems do not reduce to more than $f$
+Byzantine seats. Double votes have no such theorem. A release is bound by its signature to pool, slot, seat,
+block, certificate and share, and a vote to chain, kind, height, round and block; relabelling an honest release
+or vote breaks the signature.
+
+\subsection{A share inside the precommit}
+
+Release after the decision costs one message after the block is decided. The companion
+paper~\cite{arlynx2026when} seals the share under a second, hash-based key that the validators name per round, so
+that the share travels inside the precommit and a certificate whose votes carry $2f+1$ valid layers opens the
+slot by itself. That layer is implemented with the shares of this paper, which is where per-share verification
+earns its cost a second time: a certificate holds exactly $2f+1$ votes, so one wrong share cannot be corrected
+and must be recognized. With the layer on, a precommit at $n = 100$ is 8,437 bytes against 3,357 bytes bare, and
+a validator sends 3.3\MB{} of pad grants per epoch of 1,024 rounds. A fifth kind of evidence convicts a
+precommit whose layer holds a share of a slot that the voted block does not realize.
+
+The layer changes what the threshold means. A slot is then sealed only until its outcome can no longer lose,
+and the seats exposed for a losing slot are up to $f$ honest validators that locked and the $f$ Byzantine ones,
+which is already $2f$. The $f$ curious validators of Section~\ref{sec:setting} do not fit under degree $2f$ as
+well. The theorems of Section~\ref{sec:proofs} are for release after the decision only.
+
+\subsection{A public random value}\label{sec:beacon}
+
+The secret of a slot with outcome \emph{any} is released whenever its round decides. A hash of the released
+secret is a public random value that nobody holding fewer than $2f+1$ shares can compute beforehand. The corrupt
+dealers cannot choose among keys after seeing them (Section~\ref{sec:view}). What is left is the seed: when
+$b_2$ is a hash of the board, the last poster of phase~4 can try seeds, and each try gives other signs and so
+another key (Section~\ref{sec:signs}). It cannot compute the value for any of its tries, since every candidate
+key contains the honest dealers' secrets.
+
+\para{Where the three random values come from.} Generation needs $b_1$, $b_2$ and $b_3$, and this value can
+supply them to a later pool. A value used for a generation must be fixed by data that existed before the
+generation's first phase opened, must be unknown to every coalition of at most $2f$ seats until the phase it
+follows is final, and must serve one generation and one point in it. The released secret of a slot with outcome
+\emph{any}, of an earlier pool, whose round is the height at which the phase closes on the chain, meets the
+rule: it was fixed when the earlier pool was generated, fewer than $2f+1$ seats cannot compute it, and the
+honest validators release it when that height is decided. The implementation derives the three values this way
+from a given earlier slot. It does not tie phases to chain heights, and the first pool needs another source.
+Only $b_2$ carries a statistical bound; the other two feed challenges with error $q^{-8}$ per attempt. If a
+value is known before its phase closes, no matrix can be predicted at commitment time, because the seed also
+takes in the honest posts of phases 2 to 4; but the last poster can try seeds.
+
+\section{What is proved}\label{sec:proofs}
+
+Table~\ref{tab:thms} lists the formal statements. ``Isabelle'' means machine-checked in Isabelle2026 with
+CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol}; ``paper'' means proved in this paper by hand. The
+machine-checked statements hold for any finite field and any evaluation points, and their instances use
+$\GF(3329)$; none is instantiated at $q = 737281$.
+
+\begin{table*}[t]
+\caption{Formal statements about TSKE. The last column says what each statement takes as given.}
+\label{tab:thms}
+\centering\small
+\begin{tabularx}{\textwidth}{@{}r>{\RR}p{5.5cm}>{\RR}p{3.5cm}l>{\RR}X@{}}
+\toprule
+ & Statement & Theorem & By & Assumes or omits \\
+\midrule
+1 & Release after decision at degree $2f$: advantage on an undecided slot, or on a slot whose competitor is
+    decided, is at most $M \cdot \Adv^{\cca}$ & \isa{tske\_\allowbreak sealed\_\allowbreak while\_\allowbreak undecided},
+    \isa{tske\_\allowbreak sealed\_\allowbreak once\_\allowbreak decided\_\allowbreak otherwise} & Isabelle &
+    ideal key generation with a trusted Shamir dealer; $f$ adaptive Byzantine and $f$ fixed curious seats; the
+    KEM abstract \\
+2 & Generation with erasures, adaptive corruption and aborts, then release after decision: the game equals the
+    release game with an ideal generation and a simulator; advantage at most $M \cdot \Adv^{\cca}$ &
+    \isa{tske\_\allowbreak 2f\_\allowbreak generation\_\allowbreak release\_\allowbreak is\_\allowbreak ideal} and two more & Isabelle &
+    one dealer, not corrupted before its phase-6 post; $f$ adaptive corruptions and $f$ fixed curious seats;
+    commitments, the other dealers and the seed not modelled (Section~\ref{sec:compose}) \\
+3 & A coalition's view of an honest dealing is simulated exactly from the public contribution &
+    \isa{dealer\_\allowbreak view\_\allowbreak simulatable}, \isa{generation\_\allowbreak view\_\allowbreak simulatable} & Isabelle &
+    coalition fixed in advance; commitments, complaints and the projection tie not modelled \\
+4 & Telling that view from one simulated on a uniform $t$ equals a Hint-MLWE advantage &
+    \isa{generation\_\allowbreak secrecy} & Isabelle & one honest dealer; matrix drawn independently \\
+5 & IND-CPA of the slot encryption with one honest dealer's $t_0$ and hint public: at most the IND-CPA advantage
+    with $t_0$ uniform plus two Hint-MLWE advantages & \isa{cpa\_\allowbreak hint\_\allowbreak mlwe} & Isabelle &
+    the game with $t_0$ uniform is not reduced to Module-LWE \\
+6 & A late choice among committed contributions multiplies the probability of any event on the key pair by at
+    most the number of candidates & \isa{bias\_\allowbreak bound} & Isabelle & one slot; used by no other
+    statement \\
+7 & Projection lemma: Lemma~\ref{lem:detect}, Corollary~\ref{cor:rho} & & paper & two constants computed in
+    double precision \\
+8 & Key norm: Theorem~\ref{thm:norm}; its counting step & \isa{selected\_\allowbreak key\_\allowbreak short},
+    \isa{selected\_\allowbreak key\_\allowbreak short\_\allowbreak tries} & paper; Isabelle &
+    row~7 as the error $\varepsilon$; dealers bound to their pairs (Section~\ref{sec:bind}, on paper) \\
+9 & Decryption fails with probability at most $2^{-128}$ under a key within $\ncap$:
+    Proposition~\ref{prop:dec}; its algebra & \isa{decrypt\_\allowbreak identity},
+    \isa{decryption\_\allowbreak failure} & paper; Isabelle & random coins; the tail bound is an assumption of the
+    Isabelle statement \\
+10 & Share verification: Proposition~\ref{prop:verify} & \isa{wrong\_\allowbreak share\_\allowbreak detected\_\allowbreak checked},
+    \isa{public\_\allowbreak fingerprint\_\allowbreak is\_\allowbreak true} & Isabelle & one sharing of degree $2f$
+    behind all committed data; uniform challenge \\
+11 & If $2f+1$ seats sent their committed share, any $2f+1$ verified shares give the key &
+    \isa{slot\_\allowbreak key\_\allowbreak available} & Isabelle & as row 10; outside an event of probability $n/q^8$;
+    no hash collision \\
+12 & A coalition within $\min(2f, D-1)$ leaves a dealer outside; with all dealing, $f+1$ &
+    \isa{dealer\_\allowbreak outside\_\allowbreak coalition}, \isa{all\_\allowbreak deal\_\allowbreak honest\_\allowbreak outside} &
+    Isabelle & counting only \\
+13 & Losing, early and bad release evidence never convicts an honest validator &
+    \isa{losing\_\allowbreak release\_\allowbreak never\_\allowbreak names\_\allowbreak honest} and two more & Isabelle &
+    or a forgery, collision, fork or hash cycle is exhibited; honest behaviour as a locale \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Release against an ideal generation}\label{sec:release-thm}
+
+Row~1 instantiates the release theorem of~\cite{arlynx2026when} at degree $2f$ among $3f+1$, with key
+generation ideal. The adversary
+schedules every consensus event of a Tendermint model, corrupts up to $f$ validators adaptively, and in addition
+reads all shares of a fixed set of up to $f$ further validators that follow the protocol. Honest validators send
+a slot's share only after deciding it.
+
+\begin{thm}[release; machine-checked]\label{thm:release}
+For a challenge on a slot that no validator has decided, and for a challenge on a slot whose conflicting
+outcome has been decided, the adversary's advantage in telling an encapsulated key from a random one is at most
+$M \cdot \Adv^{\cca}_{\mathsf{KEM}}(\mathcal{B})$ for $M$ slots and an explicit reduction $\mathcal{B}$.
+\end{thm}
+
+The split into $f$ Byzantine and $f$ curious seats is how a claim about $2f$ colluders is stated next to a
+consensus that tolerates $f$: the theorem does not let $2f$ seats deviate. The curious set is fixed in advance.
+Key generation in the theorem is an ideal functionality: one key pair per slot from an arbitrary distribution,
+and a fresh Shamir sharing of its secret by a trusted dealer. The KEM is an abstract triple of algorithms, and
+the right-hand side is its IND-CCA game with that key distribution.
+
+\subsection{Generation composed with release}\label{sec:compose}
+
+Row~2 replaces the ideal generation of Theorem~\ref{thm:release} by a model of the protocol of
+Section~\ref{sec:gen}, for the dealer whose contribution keeps a slot secret.
+
+\para{The game.} There are $n = 3f+1$ seats, the sharing degree is $2f$, and a set of at most $f$
+\emph{curious} seats is fixed in advance. For each slot one dealer draws a vector $k = (s, e, y)$ from any distribution and shares every coordinate at degree $d$.
+Public parameters, which stand for the slot matrix and the projection matrix, are drawn independently of $k$.
+The slot's public key is the parameters with $(t, v) = (As + e,\; R\,(s, e) + y)$, and its secret is $s$.
+\begin{itemize}
+\item \emph{Before the dealer's phase-6 post} the adversary reads seats one at a time, each choice a function
+  of what the seats read so far hold in every slot. A seat that is read gives up its whole row. Up to $2f$
+  seats may be read; those outside the curious set count as corrupted, and there may be at most $f$ of them
+  when consensus starts. The adversary
+  may abort a slot's session a bounded number of times; an aborted session is run again with a fresh dealing,
+  and all its randomness is handed over.
+\item \emph{At the post} the adversary sees $t$, $v$ and, for every seat, the values $A S(\alpha_i) + E(\alpha_i)$
+  and $R\,X(\alpha_i) + Y(\alpha_i)$. That is the two polynomials in full, which is more than the ties $w_j$ and
+  $w'_j$ reveal.
+\item \emph{Afterwards} it drives the Tendermint model of~\cite{arlynx2026when}: it schedules every event,
+  corrupts further seats up to $f$ in all, and reads the $s$-shares of corrupted and of curious seats and the
+  share of a slot from every seat that has decided it. So it holds up to $2f$ shares of every slot at any
+  time. It receives one real-or-random challenge for a slot and decapsulations
+  for all.
+\end{itemize}
+
+\begin{thm}[generation and release; machine-checked]\label{thm:compose}
+The game above equals the release game with an ideal generation, in which a key pair is drawn from the
+distribution above and its secret is shared afresh at degree $d$, played by an explicit simulator
+(\isa{tske\_2f\_generation\_release\_is\_ideal}). Consequently, for a challenge on a slot that no seat has
+decided, and for a challenge on a slot whose conflicting outcome has been decided, the advantage is at most
+$M \cdot \Adv^{\cca}_{\mathsf{KEM}}(\mathcal{B})$ for an explicit $\mathcal{B}$, where the KEM's key generation
+outputs the public parameters with $(t, v)$ and the secret $s$.
+\end{thm}
+
+The simulator runs a dealing on a vector of its own and answers corruptions before the post from that run. At
+the post it switches to the ideal key, publishes polynomials through the values it has already shown and the
+ideal $(t, v)$, and from then on answers with the ideal shares moved by a translation. The two facts under it
+are the ones of Section~\ref{sec:holds}: a row is determined by its $s$-part and its public image
+(\isa{row\_from\_kept\_share}), and a polynomial masked by an independent uniform sharing is uniform
+(\isa{mask\_pad}), which is why the degree test and the release fingerprint can be treated as public
+parameters. There is no loss from guessing which dealer stays honest, and none from the key being on
+the board early, because it is not. The same statements with no curious seats hold for any degree $d \ge f$
+(\isa{tske\_generation\_release\_is\_ideal}).
+
+The right-hand side is the IND-CCA game for a key whose public part carries the hint $v$. A bound on it applies
+as it stands.
+
+\para{What the theorem does not model.}
+\begin{itemize}
+\item \emph{Which dealer.} The theorem is about a dealer whose seat is not corrupted before its phase-6 post; an
+  adversary that corrupts it earlier has no output in the game. With every validator dealing, at least $f+1$
+  dealers are in that position, and until the posts the adversary's view does not depend on which. The step from
+  one named dealer to some dealer is not machine-checked.
+\item \emph{The other dealers.} Their contributions are the adversary's. The slot key is the named dealer's
+  $t$ under a public sign plus a public offset, and the KEM of the theorem is the slot KEM under that key. That
+  an adversarial contribution is fixed before the matrix and the signs, and that the key is short, is
+  Theorem~\ref{thm:norm}, which stands beside this one.
+\item \emph{$2f$.} The $2f$ seats whose shares the adversary holds are $f$ that it corrupts, adaptively, and
+  $f$ that follow the protocol and are fixed before the game. The game has no output if more than $f$ seats
+  outside the curious set are corrupted. A coalition of $2f$ seats chosen adaptively, or $2f$ seats that
+  deviate, is outside the consensus model, which tolerates $f$.
+\item \emph{The instance.} The theorem is proved for any linear maps from the dealer's vector to the kept part
+  and to the public image whose pair is surjective. Its checked instance has one coordinate of each kind over
+  $\GF(3329)$. That the protocol's maps $(s, e, y) \mapsto s$ and $(s, e, y) \mapsto (As + e, R\,(s,e) + y)$
+  meet the hypotheses is immediate on paper and is not a checked instance.
+\item \emph{Commitments, hashes, channels.} The dealers' Merkle roots and the seats' salted leaves are taken to
+  hide what they commit to. The matrix and the challenges are independent of the dealing; a last poster that
+  redraws the seed is not modelled. Private rows arrive in phase~2 and are read by nobody else.
+\item \emph{The erasure.} The model has no dealer state after the post, because an honest dealer has erased it.
+  That the code erases is a property of the code. Its tests check the data structures a seat holds. They cannot
+  see freed memory, and the implementation drops some temporary copies of a contribution and of rows without
+  overwriting them.
+\end{itemize}
+
+\subsection{A fixed coalition, and the hint}
+
+Rows 3 and 4 are about one honest dealer and a coalition of up to $d$ seats fixed before the dealing
+(Proposition~\ref{prop:view}), for the transcript alone. They are where the computational assumption enters. Row~4 names the computational assumption. The \emph{Hint-MLWE game} gives the
+adversary $(A, t, R, v)$, where $v = R\,(s, e) + y$ is a hint on the secret and the error for a matrix $R$ drawn
+from the projection distribution and a mask $y$, and where $t$ is either $As + e$ or uniform. It is the matrix
+form of Hint-MLWE of Espitau et al.~\cite[Definition~3]{espitau2024flood} with one hint, on the secret and the
+error jointly, with the laws of $s$, $e$, $R$ and $y$ as parameters. The theorem is an equality: the advantage
+in telling the coalition's real view from the simulator run on a uniform $t$ and the hint of the same $(s, e)$
+is the Hint-MLWE advantage of the reduction that runs the simulator. We do not reduce Hint-MLWE to Module-LWE.
+The known reduction is for Gaussians (Section~\ref{sec:params}).
+
+Row~5 moves from the transcript to the encryption. One honest dealer outside the coalition publishes $t_0$ and
+its hint. Everything else is public and adversarial: the other dealers, the signs, and a choice among the
+adversary's own dealers that may depend on $t_0$, which the protocol no longer allows and the theorem still
+covers. The slot key is $t = \pm t_0 + \tau$ for an adversarial $\tau$. The IND-CPA advantage against this key
+is at most the advantage in the same game with $t_0$ uniform plus two Hint-MLWE advantages, by an equality of
+games. The remaining game, with a uniform $t_0$, is the textbook Module-LWE step on the ciphertext; it is not
+formalized.
+
+Row~6 bounds what a choice among finitely many candidate keys is worth: any event on the key pair becomes at
+most as many times more likely as there are candidates. In the protocol the choice that is left is among seeds,
+when $b_2$ can be tried more than once.
+
+\subsection{What the statements do not add up to}\label{sec:gaps}
+
+No theorem here says that TSKE is secure under Module-LWE with hints. Theorem~\ref{thm:compose} reduces the
+protocol, for one dealer, to the IND-CCA security of a KEM with a hint in its public key.
+The steps that are missing from there, and beside it:
+
+\para{From IND-CPA to IND-CCA.} Row~5 is IND-CPA. The step to the IND-CCA term of Theorems~\ref{thm:release}
+and~\ref{thm:compose} is the Fujisaki--Okamoto proof in the random-oracle model~\cite{hofheinz2017modular}, for
+a key that is a sum with adversarial parts and with the dealers' hints in the public key. It is not
+formalized. The theories contain the construction and its random-oracle game as definitions, with the
+correctness of decapsulation on honest ciphertexts.
+
+\para{The ciphertext step and the hint reduction.} The game of row~5 with $t_0$ uniform is not reduced to
+Module-LWE, and Hint-MLWE is not reduced to Module-LWE for our distributions.
+
+\para{The collusion claim.} The $2f$ of Theorem~\ref{thm:compose} are $f$ adaptive corruptions and $f$ curious
+seats fixed in advance. Nothing is proved for $2f$ seats that the adversary chooses during the execution.
+
+\para{One dealer and the whole pool.} Theorem~\ref{thm:compose} has one honest dealer per slot and adversarial
+parameters fixed independently of it. The sum over dealers, the signs, and Theorem~\ref{thm:norm} are not inside
+the same game.
+
+\para{The fingerprint arguments.} That a qualified dealer is bound to one sharing whose public values are the
+posted ones (Section~\ref{sec:bind}) is the hypothesis of rows 8, 10 and 11 and is argued on paper per attempt.
+The challenges are uniform in the theorems and hashes of the board in the code. Seed grinding is treated only
+for the key norm (row~8).
+
+An earlier form of the release statement carried a term for replacing the dealers' publications by simulated
+ones inside the IND-CCA experiment. That term is not a Hint-MLWE advantage: its distinguisher holds the slot's
+secret key and can check a hint against it. We do not state the theorem in that form.
+
+\section{Parameters}\label{sec:params}
+
+The implementation has one parameter set (Table~\ref{tab:params}). It serves every roster from 4 to 2015
+validators with every validator dealing.
+
+\begin{table}[t]
+\caption{The parameter set.}
+\label{tab:params}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}>{\RR}p{2.9cm}>{\RR}X@{}}
+\toprule
+Parameter & Value \\
+\midrule
+Ring, module rank & $\Z_q[X]/(X^{256}+1)$, rank 4 \\
+Modulus & $q = 737281 = 45 \cdot 2^{14} + 1$, 19.5 bits, packed at 20 \\
+Secrets, errors, sender coins & $\CBD_2$, standard deviation 1 \\
+Sharing & Shamir over $\Z_q$ at degree $2f$; the points are roots of unity \\
+Projection & 256 rows over the 2048 coefficients of $(s, e)$, entries 0 with probability $1/2$ and $\pm1$ with
+  probability $1/4$; one matrix per slot \\
+Projection mask & centered binomial, standard deviation $\varsigma = 47$; one per pass \\
+Passes & 1 to 3 per pool, default 2 \\
+One dealer's projection & mean of $\norm{v}^2$ is $E = 827{,}648$; named above $2.5\,E$ \\
+Signed sum & accepted iff $\norm{\cdot \bmod q}^2 \le 25.46\,\ncap^2 = 4{,}002{,}348{,}764$; first of 128 sign
+  vectors \\
+Noise capacity $\ncap$ & 12538 \\
+Fingerprints & $\Z_q^8$; $q^{-8} < 2^{-155}$ \\
+Ciphertext & $u$ at 20 bits, $v$ at 5 bits per coefficient \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{How they were chosen}
+
+\para{Capacity.} Proposition~\ref{prop:dec} fixes the largest key norm the modulus carries:
+$\ncap \approx (1/4 - 1/64)\,q/13.78 = 0.0170\,q$. The key norm is bounded by $\ncap$ at every roster size
+(Theorem~\ref{thm:norm}), so the modulus does not have to grow with the number of corrupt dealers. The detection
+lemma needs $q \ge 40\,\ncap$, and $q/\ncap = 58.8$.
+
+\para{Roster.} What grows with the roster is the signed sum of the projections, which must stay below
+$25.46\,\ncap^2$ for some sign vector. An honest dealer's projection has mean squared norm
+$E = 256\,(2048/2 + \varsigma^2/2)$. A dealer cannot resample after the matrix is drawn, so the bound on one
+dealer sits far out, at $2.5\,E$, which an honest projection exceeds with probability below $2^{-83}$. A dealer
+set is admitted if
+\begin{equation}\label{eq:budget}
+  1.5\,\bigl(1.15\,h + 2.5\,c\bigr)\,E \;\le\; 25.46\,\ncap^2
+\end{equation}
+with $c = \min(f, D)$ possibly corrupt dealers and $h = D - c$ others. The signed sum's squared norm has mean
+$\sum_j \norm{v_j}^2$ over the signs, so under~\eqref{eq:budget} each sign vector is accepted with probability at
+least $1/3$ whatever the corrupt dealers committed, and all 128 are refused with probability at most
+$(2/3)^{128} < 2^{-74}$. Condition~\eqref{eq:budget} is about whether generation ends with a pool. The bound on
+the key does not depend on it. At $q = 737281$ every validator may deal up to $n = 2015$; some dealer set of at
+least $2f+1$ seats fits up to $n = 2649$; from $n = 3871$ no set of more than $f$ dealers fits and no pool is
+generated. At $n = 2000$ the left side of~\eqref{eq:budget} is 99.2\% of the right, at $n = 1000$ it is 49.6\%,
+at $n = 100$ it is 4.9\%.
+
+\para{Modulus.} The primes $c \cdot 2^{14} + 1$ have $512 \mid q - 1$ for the ring and admit share domains of up
+to $2^{14}$ roots of unity, so that dealing is one transform per coordinate. Among them 737281 is the smallest
+that carries 2000 validators all dealing with every figure of Table~\ref{tab:moduli} above 128: 638977
+carries 2000 only with a mask of at most 37.7, where the key with its hint is at 127.7 for a chosen matrix. All four pack at 20 bits, so the sizes are the same.
+
+\para{Mask.} A wider mask $\varsigma$ leaks less of an honest contribution through its projection and uses more
+of the budget~\eqref{eq:budget}. 47 is the widest that leaves room for 2000 validators. A mask of 40 would give
+127.5 Core-SVP bits when the matrix is chosen adversarially (below), which is why it is not narrower.
+
+\subsection{Hardness estimates}
+
+Table~\ref{tab:svp} gives Core-SVP figures from the lattice estimator~\cite{albrecht2015concrete}: the cost
+exponent $0.292\,\beta$ of the block size $\beta$~\cite{alkim2016newhope}, for the cheaper of the primal attack
+and the dual-hybrid attack. The dual-hybrid attack is the cheaper one in every row.
+
+\begin{table}[t]
+\caption{Core-SVP bits by the lattice estimator, primal uSVP and dual-hybrid, for the parameter set. The hint
+rows are plain LWE instances at a narrowed secret width, not instances with hints, and are for one set of 256
+projections, that is for a pool with one pass.}
+\label{tab:svp}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}>{\RR}Xrr@{}}
+\toprule
+Instance & Primal & Dual-hybrid \\
+\midrule
+Ciphertext: dimension 1024, 1280 samples & 144.0 & 140.2 \\
+Key of one honest dealer, no hint & 144.0 & 140.2 \\
+The same with its projection: volume heuristic, width $0.977$ & 143.4 & 139.6 \\
+The same: isotropic bound, width $0.735$ & 136.1 & \textbf{131.7} \\
+The same, matrix the worst of $2^{64}$: width $0.685$ & 134.3 & 130.2 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\para{The instance that matters.} When generation is over, the adversary has seen, of an honest dealer outside
+the coalition, its $t_j = A s_j + e_j$ and its projection $v_j = R\,(s_j, e_j) + y_j$: 256 noisy linear functions
+of the secret and the error under a public matrix, per pass. Section~\ref{sec:proofs} states this as a Hint-MLWE game.
+Espitau et al.\ prove that Module-LWE with such matrix hints is as hard as Module-LWE with a narrower secret,
+for discrete Gaussian secrets and masks above the smoothing parameter \cite[Theorem~1]{espitau2024flood},
+following Kim et al.~\cite{kim2023toward}. In the isotropic form they use for their own parameters, a secret of
+width $\sigma$ with mask width $\varsigma$ keeps the width $(\sigma^{-2} + s_1(R^{\!\top} R)/\varsigma^2)^{-1/2}$,
+where $s_1$ is the largest singular value. With $\sigma = 1$, $\varsigma = 47$ and the typical
+$s_1 \approx 1876$ this is $0.735$. The row ``volume heuristic'' narrows only the 256 directions the projection
+touches.
+
+Three things separate these figures from a security claim. Our secrets are centered binomial with variance 1,
+far below smoothing, so the theorem does not apply and the width is a heuristic. The estimator treats the result
+as a plain LWE instance. And $s_1$ is taken at its typical value: in 300 sampled matrices its mean was 1857 and
+its maximum 1918. The matrix is derived from a seed that the last poster of phase~4 can redraw when no
+unpredictable beacon is supplied, and a matrix can be picked for a large $s_1$. The last row of the table uses a
+Gaussian-matrix bound on the best of $2^{64}$ matrices, which we did not prove for this distribution. With a
+beacon the adversary cannot bias, the row above it applies.
+
+\para{Passes.} Each projection pass publishes another 256 projections of every contribution, and a dealer
+corrupted after phase~6 gives up those of the passes that did not run. So all of them count as public. The
+isotropic width is $0.735$ for one set, $0.700$ for two and $0.673$ for three. Table~\ref{tab:svp} has the
+estimator's figures for one set. For two and three sets the estimator was not run: interpolating between the
+rows of the table gives about 130.6 Core-SVP bits for two sets, the default, and 129.7 for three, and 129.1 and
+128.3 with a chosen matrix. The limit of three passes rests on these interpolated figures.
+
+The dual-hybrid optimum is not costed against quantum adversaries. The primal block size for the ciphertext is
+493.
+
+\begin{table}[t]
+\caption{Neighbouring moduli $c \cdot 2^{14} + 1$ at $\varsigma = 47$: capacity, the largest roster in which
+every validator deals, and the lowest Core-SVP figure (in parentheses with a chosen matrix). Only the third row
+is implemented.}
+\label{tab:moduli}
+\centering\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+$q$ & $\ncap$ & $n \le$ & Key with hint & Ciphertext \\
+\midrule
+557057 & 9473 & 1150 & 134.6 (132.7) & 143.7 \\
+638977 & 10866 & 1513 & 133.0 (131.2) & 141.9 \\
+\textbf{737281} & 12538 & 2015 & 131.7 (130.2) & 140.2 \\
+786433 & 13374 & 2292 & 131.1 (129.4) & 139.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{What bounding by signs alone would cost.} Without the test on the sum (Section~\ref{sec:signs}), a roster
+of 2000 needs a capacity of 60,687 and $q = 3588097$. At rank 4 the key with its hint is then at 114.4 Core-SVP
+bits, so the rank goes to 5, where it is at 151.1 and every share and ciphertext is a third larger. Rank 3 is
+out: it gives about 115 bits already at a 17-bit modulus.
+
+\section{Evaluation}\label{sec:eval}
+
+\subsection{What was measured}
+
+The implementation is a Rust crate: the field and ring, the dealing, the board and its verdict, the slot KEM,
+release and combination, a Tendermint-style consensus harness with the evidence rules, and the per-round layer
+of~\cite{arlynx2026when}. Each validator is an object with its own signing key and state. In generation the test
+adversary sees the board, including the honest posts of the current phase, and the private messages addressed to
+corrupt seats, and returns arbitrary typed messages; its private messages are delivered before the honest ones.
+In consensus the test driver chooses every delivery and timeout. Messages are typed values in one process. Byte
+counts come from the encoders that the signatures cover.
+
+The sizes and times below were measured on the protocol with one projection pass, with each $t_j$ posted in
+phase~2, and with unsalted share leaves. The protocol of Section~\ref{sec:gen} moves $t_j$ and its tie from the
+phase-2 post to the phase-6 post, adds a 32-byte salt to a release, and with the default of two passes adds 256
+coordinates to a row, which is 640 bytes per receiver and key. We give those differences as computed and the
+tables as measured.
+
+A generation among 2000 validator objects would need about 60\,GB for the dealings and was not run. For the
+large rosters we measured \emph{one seat}: seat 0 runs every phase as dealer and as receiver against a board
+that holds all $n$ dealers' real posts, and the other seats exist only as their posts and the row each sends
+seat~0. Whole generations were run at $n = 16$ and $n = 100$. All times are single runs on a 24-core machine
+that was shared with other jobs. They are orders of magnitude.
+
+\subsection{Sizes and times}
+
+\begin{table}[t]
+\caption{One validator's part of a generation in which every validator deals, per key. Measured on one seat
+against a full board, one slot. Signatures of 3,309 bytes per post are counted in the row that names them.}
+\label{tab:seat}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}>{\RR}Xrrr@{}}
+\toprule
+ & $n = 100$ & $1000$ & $2000$ \\
+\midrule
+A dealer sends privately & 607\kB & 6.17\MB & 12.39\MB \\
+\quad to each seat, bytes & 6,069 & 6,165 & 6,197 \\
+A dealer posts per key & 4.3\kB & 16.3\kB & 29.6\kB \\
+A dealer posts per pool & 4.1\kB & 40.1\kB & 80.0\kB \\
+A validator reads from the board per key, large pool & 0.43\MB & 16.3\MB & 59.3\MB \\
+Signatures a validator reads per pool & 1.3\MB & 13.2\MB & 26.5\MB \\
+Signed sum of projections, as a share of what is accepted & 2.1\% & 21.5\% & 35.8\% \\
+\addlinespace
+Own work per key, one thread & 0.29\,s & 2.5\,s & 4.7\,s \\
+\quad sample, share, commit (phases 1, 2) & 0.04 & 0.23 & 0.50 \\
+\quad verdict on $n$ phase-2 posts & 0.16 & 1.32 & 2.64 \\
+\quad check $n$ rows (phase 3) & 0.01 & 0.09 & 0.21 \\
+\quad signed sums under 128 sign vectors (phase 5) & 0.007 & 0.056 & 0.121 \\
+\quad own phase-6 post and verdict on $n$ & 0.04 & 0.18 & 0.29 \\
+\quad project the rows of $n$ dealers (phase 7) & 0.04 & 0.61 & 0.83 \\
+\quad choice of signs and public key & 0.001 & 0.04 & 0.06 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:seat} gives one validator's traffic and work. A private row is 5,800 bytes of shares per key,
+2.3 times a key share, because $e$, the projection mask and the fingerprint masks are shared too; the rest is
+the salt and the Merkle path. Per key a dealer posts $t$ (2,560 bytes), a projection (384 bytes), a root and the
+release fingerprint, which is $(2f+1) \cdot 20$ bytes and at $n = 2000$ is nine tenths of the post. Per pool it
+posts three polynomials of that size. The largest item of work is deriving each dealer's fingerprint weights in
+the verdict on phase~2.
+
+Every validator also receives what one dealer sends, and reads $n$ dealers' posts. At $n = 2000$ that is
+12.4\MB{} of private rows and 59\MB{} of board per key per validator, and 24.8\,GB of private traffic per key
+across the network. This is the price of every validator dealing, and the signs do not change it. What the sign
+rule added to the earlier protocol is one polynomial per dealer per pool, one public random value, seven hashes
+in a release path, and the work of phases 5 and 7, a fifth of a validator's work at $n = 2000$.
+
+\begin{table}[t]
+\caption{Whole generations among validator objects, and release. Wall time for the whole network in one
+process.}
+\label{tab:whole}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}>{\RR}Xrr@{}}
+\toprule
+ & $n = 16$, 4 slots & $n = 100$, 2 slots \\
+\midrule
+Generation, wall & 1.8\,s & 9.8\,s \\
+A dealer sends privately, per key & 95.5\kB & 606.5\kB \\
+A dealer posts, per key & 5.85\kB & 11.31\kB \\
+A validator reads from the board, per key & 107\kB & 1,298\kB \\
+Release share with path, bytes & 2,955 & 2,923 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\para{Release.} A release was 2,891 bytes in a pool of one slot and 32 bytes more for each doubling of the pool.
+With the salt it is 2,923 bytes, plus a 3,309-byte signature unless it rides in a signed vote. Verifying one takes 0.26\,ms, and verifying and
+combining 67 at $n = 100$ takes 0.02\,s. A ciphertext is 2,808 bytes plus the message.
+
+\para{A smaller modulus for a thousand.} The modulus 557057 carries 1150 validators all dealing, with the key
+with its hint at 134.6 Core-SVP bits and the ciphertext at 143.7 (Table~\ref{tab:moduli}). It is evaluated and
+not built. Its sizes are the same, since it packs at 20 bits.
+
+\subsection{Tests}
+
+The crate has 64 tests besides the measurements. The ones that carry the claims of this paper:
+\begin{itemize}
+\item \emph{Aligned contributions.} 2000 dealers, 666 of them with one common contribution of twice the honest
+  length, which is five times the capacity if added up. The sign vector taken gives a key within the capacity.
+  When the 666 are signed in advance against candidate~0, that candidate's signed sum is over the bound by a
+  factor above 100 and another is taken.
+\item \emph{Oversized contributions.} A contribution of eight times the honest length, with its projection
+  posted truthfully, posted as zero, posted as zero with a matching constant, or not posted: the dealer is named
+  each time, leaves the key, and the pool completes. A dealer that commits a kernel vector of a projection
+  matrix it guessed is named under the real matrix. With dealers named in turn, a pool of three passes
+  completes with the honest dealers' keys and a pool of two passes is lost with both dealers named.
+\item \emph{Silent and lying dealers.} A dealer that posts nothing from phase~6 on is rebuilt, and the public
+  key is the signed sum of all $t_j$. A dealer that moves last in phase~6, sees every honest $t_j$ and posts the
+  $t_j$ that would make the slot key one it knows is refuted, and its $t_j$ is rebuilt to the committed one.
+\item \emph{What a seat holds.} After every phase the test reads what each seat holds: no seed after phase~1,
+  no dealing once the phase-6 post exists, and after the verdict one share, path and salt per slot and nothing
+  else. A second phase-6 post cannot be produced.
+\item \emph{Pooled views.} For an honest dealer and $2f$ receivers, a second dealing with a different secret and
+  the same public contribution gives the coalition identical rows and identical posted polynomials. With $2f+1$
+  receivers, or with every dealer inside the coalition, the key is recovered.
+\item \emph{Release.} Wrong shares, shares under a sign vector that was not taken, shares with another salt, and
+  shares committed against a guessed challenge are rejected and attributed.
+\item \emph{Losing slots.} The four-round execution of~\cite{arlynx2026when} is replayed against the harness:
+  $2f$ honest validators precommit a value, another is decided, no share of the losing slot is sent and none is
+  left. Twelve random Byzantine schedules of two heights open no losing slot.
+\item \emph{Capacity.} A key of norm above $0.99\,\ncap$ decrypts 300 ciphertexts. This is consistent with
+  Proposition~\ref{prop:dec} and is not evidence for it.
+\end{itemize}
+Every adversarial run also checks that every blamed, named or rebuilt seat is corrupt, that every honest
+release verifies, and that no pass ran without a named dealer.
+
+A mutation run removes or weakens one mechanism at a time and records which tests fail. For the protocol with
+the sign rule, before its posts were reordered and the passes added, each of 86 such changes made at least one
+test fail. The run shows that the mechanisms are necessary for the tests. The adversaries are scripted, and
+none searches for attacks; the entries for predictable challenges are met by adversaries written for exactly
+that weakness.
+
+\section{What earlier versions got wrong}\label{sec:history}
+
+The scheme of the preceding sections is not the first state of the design, and each earlier state passed its
+own tests. We list the defects because most of them are about the protocol and would recur in any scheme of
+this kind.
+
+\para{The threshold was a property of the dealer set, and the code did not check it.} The first parameter set
+bounded each contribution separately, and its modulus carried every validator dealing only up to $n = 105$.
+Above that the setup admitted only dealer committees, of at most 50 seats and from $n = 109$ of at most 36,
+always fewer than $2f+1$ and from $n = 109$ no more than $f$. It also admitted any committee down to one dealer.
+The headline claim was ``$2f$ colluders learn nothing''. The configuration measured at $n = 2000$ had 34 dealers
+and $f = 666$: its collusion threshold was 33, a coalition chosen after the committee was public needed 34
+seats, and no dealer was guaranteed honest. A random committee of 34 lies inside a fixed set of $2f$ seats with
+probability $2^{-20}$ per pool. The remedy is~\eqref{eq:privacy} as a recorded property of every pool, the
+refusal of $f$ or fewer dealers, and, to make the full threshold available at scale, the sign rule.
+
+\para{A late or forged private message published an honest share.} A receiver kept the first row it received
+in a dealer's name. One garbage row delivered first made the receiver report the dealer missing, and the honest
+dealer then posted that receiver's true row on the board. One such row per honest dealer gives a coalition of
+$2f$ the key. Receivers now judge rows by the dealer's commitment and take the sender from the channel. What
+remains is the timing condition of Section~\ref{sec:view}: synchrony of the private channels is a secrecy
+assumption and not only a liveness one.
+
+\para{The shortness lemma was used outside its range.} The lemma of~\cite{lyubashevsky2022lattice,espitau2024flood}
+needs $b \le q/(82n)$ in dimension $2n$, which here means $q \ge 2^{24.8}$. The modulus is $2^{19.5}$. A
+three-case argument covered the gap for the parameters in use, and the lemma's own proof substitutes Gaussian
+rows for binomial ones. Lemma~\ref{lem:detect} replaced both.
+
+\para{The hardness estimate had no dual attack.} The first parameters were chosen by a hand formula for the
+primal attack. The lattice estimator confirmed its block sizes and added the dual-hybrid attack, under which
+the key with its hint stood at 127.2 Core-SVP bits. The modulus went from 638977 to 737281 and the mask was
+widened.
+
+\para{Signs were expected to help by themselves.} The design carried ``random signs from a beacon'' as an
+option for large rosters. Bounded by their tail they do nothing below 179 corrupt dealers
+(Section~\ref{sec:signs}).
+
+\para{One norm proof for a whole pool.} The specification allowed the shortness proofs of an epoch's slots to be
+batched. For a Euclidean bound that proves only the total.
+
+\para{Tests that would pass on broken evidence checks.} Removing each of nine checks in turn, among them the
+block and the slot in a release's signed digest, the round in a vote's, the certificate in losing-release and
+early-release evidence, and the distinctness of the voters in a certificate, left the test suite green in eight
+cases. Each of the eight would have let $f$ validators convict an honest one or forge a decision. The checks
+were right; nothing pinned them.
+
+\para{Decisions acted on every pool at a height.} A decision released or erased the shares of any held pool
+with a slot at that height, including a pool of another chain, and a pool added late kept the shares of
+decided heights indefinitely.
+
+\para{Two errors in the consensus harness.} A node that kept only the first vote per seat could be locked on a
+value whose quorum of prevotes no other node counted, after a corrupt seat signed two values. And messages for
+a height a node had not reached were dropped. A test with random Byzantine schedules found both.
+
+\para{The order of the posts did not compose with corruption after generation.} Each dealer posted $t_j$ in
+phase~2, with the tie to its rows, and held its whole dealing and the seed of it until generation ended. A
+dealer corrupted at any time in between gave up the secret behind a public value. That is no attack on a slot,
+since the adversary could have corrupted that dealer earlier, but a reduction that plants a challenge in one
+honest dealer's $t_j$ has to choose the dealer when $t_j$ is posted and fails if it is corrupted later: a factor
+of up to the number of dealers. The same order let the corrupt dealers choose which of them stayed after seeing
+every honest $t_j$. And the leaves of the share commitments were unsalted hashes of key shares. All three came
+to light when the composition with the release theorem was attempted and could not be stated. The remedy
+changed no message's content, only when $t_j$ is posted, what is destroyed before it, and the salt
+(Section~\ref{sec:holds}).
+
+
+\section{Related work}\label{sec:related}
+
+\para{Lattice key generation with short shared secrets.} Espitau, Niot and Prest~\cite{espitau2024flood} give a
+robust distributed key generation and threshold signature from lattices, for thresholds up to a third of the
+parties. Its building block is a verifiable sharing of a short secret: Shamir sharing modulo $q$, a shortness
+proof by the random projection $Rx + y$ with a matrix derived from the dealer's own commitment, complaints, and a
+public key opened from shares by error correction. The first version of our generation had this shape, at the
+degree of their protocol's complement: we share at $2f$ where error correction is unavailable, publish each
+dealer's contribution instead of decoding the sum, and bound the key by one test on the signed sum instead of one
+proof per dealer. Yang et al.~\cite{yang2025robust} build a lattice key generation for asynchronous networks on
+an asynchronous variant of the same sharing, and Abraham et al.~\cite{abraham2026lattice} give a packed
+asynchronous verifiable secret sharing from lattices for $k \ge (3+\epsilon)f$ parties with one-shot adaptive
+secrecy. Kraitsberg et al.~\cite{kraitsberg2018adding} and Alborch et
+al.~\cite{alborch2021rlwe} add key generation and decryption to Ring-LWE schemes for small numbers of parties,
+the second with a key that is a sum of one contribution per party against a passive adversary. Bendlin and
+Damgård~\cite{bendlin2010threshold} describe a distributed key generation for their threshold variant of Regev's
+scheme. Bootland et al.~\cite{bootland2025threshold} and the companion paper~\cite{arlynx2026keygen} generate
+keys with exactly the distribution a trusted party would produce, by computing on shares, with privacy below a
+third. This paper gives up the exact distribution to get privacy $2f$.
+
+\para{High thresholds.} Das et al.~\cite{das2022practical} call a distributed key generation
+\emph{high-threshold} when its reconstruction threshold can be much higher than the number of corrupt nodes, and
+give an asynchronous one for discrete-logarithm keys among $n = 3t+1$ nodes for any reconstruction threshold
+$\ell \ge t$. They note that the adversary then needs extra shares to break secrecy, and that Byzantine
+fault-tolerant protocols use thresholds of $2t+1$ of $3t+1$. Degree $2f$ here is that notion for a Module-LWE key on a synchronous board. What the
+lattice setting adds to it is in the introduction: shares that cannot be decoded, no multiplication, and a
+summed secret that must stay short.
+
+\para{Signs and small weights.} Squirrel~\cite{fleischhacker2022squirrel} aggregates lattice signatures under a
+random linear combination with small weights, chosen after the signatures exist, to resist rogue keys. Our signs
+are small weights drawn after adversarial contributions are fixed, for another purpose, and with a public test
+of the combined vector and a new draw when it fails, which Squirrel has no need of. The tail of a signed sum of
+bounded vectors is classical~\cite{pinelis1994optimum}.
+
+\para{Threshold decryption and noise flooding.} The usual threshold lattice encryption keeps the key and lets
+the parties publish partial decryptions of each ciphertext. A partial decryption is a linear function of the key
+share plus noise, and the noise must hide the share over many ciphertexts. Bendlin and
+Damgård~\cite{bendlin2010threshold} and the universal thresholdizer of Boneh et al.~\cite{boneh2018threshold}
+flood with noise of superpolynomial size. Boudgoust and Scholl~\cite{boudgoust2023simple} reach a polynomial
+modulus with an analysis by Rényi divergence, Micciancio and Suhl~\cite{micciancio2023simulation} obtain
+simulation security with small Gaussian flooding noise, and Hwang et al.~\cite{hwang2026proving} prove threshold
+Regev encryption with polynomial modulus and non-interactive decryption from an adaptive Hint-MLWE problem.
+Pilvi~\cite{cini2025pilvi} gives concrete parameters for a threshold Regev scheme with a polynomial modulus under
+a bound on the number of queries: ciphertexts of 14 to 58\kB{} and decryption shares of 1 to 4\kB{} for up to 32
+parties.
+TSKE has no partial decryptions. A slot's key is used for nothing until it is released whole, once, so there is
+no noise to flood and no bound on the number of ciphertexts. The cost moves to key generation: one key per slot,
+and a validator sees no ciphertext at any time. The design fits conditions that are known in advance and few
+per epoch, such as the outcomes of a round. It does not fit decryption on demand.
+
+\para{Hints.} Kim et al.~\cite{kim2023toward} introduced Hint-MLWE, Module-LWE given noisy multiples of the
+secret, and reduced it to Module-LWE for Gaussian distributions. Espitau et al.~\cite{espitau2024flood}
+generalize it to matrix hints, which is the form a projection gives, and Hwang et al.~\cite{hwang2026proving} to
+adaptively chosen hints. Proofs of shortness by random projection originate with Gentry, Halevi and
+Lyubashevsky~\cite{gentry2022practical} and Lyubashevsky, Nguyen and Plançon~\cite{lyubashevsky2022lattice}.
+LaBRADOR~\cite{beullens2022labrador} uses the projection modulo a small $q$ with a lemma whose condition does
+not involve the dimension, and Wang and Xiang~\cite{wang2026leash} refute that lemma's constant and prove a
+replacement at 1,024 rows. Section~\ref{sec:lemma} compares the lemmas.
+
+\para{Threshold KEMs.} Ta et al.~\cite{ta2026threshold} evaluate ML-KEM decapsulation inside a multiparty
+computation on a key shared by a trusted dealer. Lapiha and Prest~\cite{lapiha2025lattice} and Boudgoust et
+al.~\cite{boudgoust2026indcca} build IND-CCA threshold KEMs from threshold identity-based encryption, with a
+trusted setup and ciphertexts of 540 and of under 30 kibibytes. Our ciphertext is 2.8\kB{} for any roster,
+and our setup is the validators' own.
+
+\para{Release on consensus.} tlock, Shutter, FairyRing and TrX release keys at a quorum and use
+pairings~\cite{gailly2023tlock,dziembowski2024shutter,fairblock2026fairyring,fernando2025trx}. The companion
+paper~\cite{arlynx2026when} determines when a validator may release and proves the consensus side for a
+Tendermint model~\cite{buchman2018latest}; its theorems are instantiated here at degree $2f$. Boneh et
+al.~\cite{boneh2025context} compile a low-threshold scheme into a context-dependent high-threshold one; the
+per-round layer of Section~\ref{sec:release} follows that structure with hashes. A third companion
+paper~\cite{arlynx2026ceremony} avoids joint key generation altogether with committed key schedules, at
+ciphertexts that grow with the committee.
+
+\para{Mechanized proofs.} Our theories use CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol}. ML-KEM's
+IND-CCA security is machine-checked in EasyCrypt~\cite{almeida2024formally} and parts of Kyber in
+Isabelle~\cite{kreuzer2024verification}. We know of no machine-checked Fujisaki--Okamoto proof in Isabelle to
+build on.
+
+\section{What is not established}\label{sec:limits}
+
+\para{No end-to-end theorem.} Section~\ref{sec:gaps} lists the missing steps. In particular no statement here
+says that TSKE is secure under Module-LWE, with or without hints, and the $2f$ colluders of the composed
+theorem are $f$ adaptive corruptions and $f$ curious seats fixed in advance.
+
+\para{The hardness of the instance.} An honest dealer's key with its 256 projection values is estimated as a
+plain LWE instance at a narrowed width, by a bound proved for Gaussian secrets and applied to binomial ones. A
+matrix chosen by grinding the seed is costed by a bound we did not prove for this matrix. The lowest figure is
+131.7 Core-SVP bits for one pass, or 130.2 with a chosen matrix; the figures for the default of two passes are
+interpolated and not estimated; dual-hybrid is not costed against quantum adversaries; no estimate treats the
+projections as hints.
+
+\para{The lemma's constants.} $\Phi(2.3)$ and $\Phi(2.35)$ are computed in double precision with an explicit
+Lipschitz bound, not in interval arithmetic.
+
+\para{The binding arguments.} That a qualified dealer has one sharing and that the posted $t_j$, $v_j$ and $h_j$
+are its values is argued on paper, per attempt, with random-oracle challenges. Grinding is analysed for the key
+norm only. Nothing is proved in the quantum random-oracle model.
+
+\para{Adaptive corruption during generation.} Theorem~\ref{thm:compose} covers one honest
+dealer, $f$ adaptive corruptions beside $f$ fixed curious seats, and a generation that ends before consensus
+starts. It takes the erasures as done; the
+code erases in memory, and not every temporary copy is overwritten. The test adversary is static.
+
+\para{Synchrony.} Generation assumes that every honest post reaches the board in its phase and every private
+row its receiver within phase~2. A late row is opened in public, which costs secrecy; a missing phase-6 post has
+the dealer's contribution rebuilt in public. Rows are not sent encrypted on the board.
+
+\para{Liveness.} A dealer named for an oversized projection costs a pass, and a pool whose every pass names a
+dealer is lost: up to $f/2$ pools at the default of two passes. A named dealer costs every validator a row on
+the board per slot, 13.7\MB{} of board per named dealer and key at $n = 2000$ by the encoders' sizes. Dealers
+that
+go silent in phase~6 cost every validator a row on the board each, without bound in the implementation. Release
+at degree $2f$ needs all $2f+1$ honest validators when $f$ are silent, so one crashed honest validator beside
+$f$ silent ones blocks a release.
+
+\para{Cost.} Every validator sends every other validator about 6\kB{} per key and reads $n$ posts. The private
+traffic is quadratic in the roster: 61\MB{} per key across the network at $n = 100$ and 24.8\,GB at $n = 2000$.
+A committee of dealers lowers it and lowers the threshold with it~\eqref{eq:privacy}.
+
+\para{Measurement.} No generation was run among more than 100 validator objects. The figures for 1000 and 2000
+are one seat against a full board, single runs on a shared machine. The modulus for 1000 validators is evaluated
+and not built.
+
+\para{Decryption failure.} The bound is the sub-Gaussian one for random coins. The exact probability is not
+computed.
+
+\para{The round-key layer.} With shares inside precommits the threshold means less
+(Section~\ref{sec:release}), and the theorems do not cover it.
+
+\para{Implementation.} There are no wire decoders: messages are typed values, and the encoders exist for
+signing and for byte counts. Erasure is in memory. Nothing was reviewed for constant time. The consensus harness
+is tested and not proved, and the releases, evidence and equivocating votes a node stores are unbounded. There is
+no resharing to a new roster, no proactive refresh and no stake weighting.
+
+\para{Not ML-KEM.} Senders run the encryption of Section~\ref{sec:kem}, not FIPS~203. Stock senders at privacy
+$2f$ would need a generation that samples the standard's distribution at degree $2f$, which the companion
+paper~\cite{arlynx2026keygen} reports only as prototypes.
+
+\section{Conclusion}
+
+Raising the degree of the sharing from $f$ to $2f$ moves the cost of a threshold from release to generation.
+Release becomes a hash and an inner product per share, with no decoder, because every share was committed
+before the challenge that checks it. Generation can no longer compute on shares, so the key is a sum of what
+the dealers bring, and the question becomes how long that sum can be. Bounding each contribution answers with a
+number that grows with the roster. Projecting all contributions with one matrix, drawn after they are fixed,
+answers with a number that does not: the public projections add up to a projection of the key, and a sign
+vector under which the corrupt contributions line up is visible to everyone and is passed over. The lemma that
+makes the test meaningful turned out to have a short proof with a better constant than the heuristic form in
+use.
+
+Trying to prove the scheme changed it. The generation protocol could not be composed with the release theorem
+until a dealer's key part was moved behind the erasure of its dealing, and after that the composition is an
+equality of games. What is still missing is one statement for the whole: the theorem that composes generation
+with release has one honest dealer and ends at the chosen-ciphertext security of a KEM with a hint in its key,
+the key-norm bound and the binding of dealers to their contributions stand beside it, and the encryption is
+carried only as far as chosen plaintexts. Until these meet, the claim that no $2f$ validators can read a sealed
+slot is proved in parts and tested as a whole.
+
+\para{Reproducibility and disclosure.} The companion archive contains the Rust crate with its tests, measurement
+outputs and mutation runner, the scripts that derive the parameters and the constants of the lemma with their
+saved outputs, the lattice-estimator instances and results, the Isabelle theories with their session file, and
+the internal review reports. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with derivations, proofs, software, audits, analysis
+and drafting. This preprint has not undergone external peer review or a production security audit, and the
+software must not be used to protect anything of value.
+
+{\footnotesize
+\bibliographystyle{../abbrvunsrt}
+\bibliography{../refs}
+}
+
+\end{document}
