@@ -1093,3 +1093,17 @@ fn late_posts_elsewhere_change_nothing() {
     assert!(e.absent.is_empty() && r.faulty.is_empty() && r.exposed.is_empty());
     assert_eq!(e.net.as_ref().unwrap().traffic.waited, 2);
 }
+
+/// Signs that are not ones followed by zeros stop the batch. Only an order
+/// that skipped validity can produce them.
+#[test]
+fn wide_search_stops_on_signs_no_price_explains() {
+    let c = Config { fan: 2, ..cfg(8191, 1, 4, 0, Value) };
+    let mut o = dot(0, false);
+    o.w = vec![0, 8190, 1, 0];
+    let mut e = Engine::new(c, 1);
+    e.fixture.skip = true;
+    assert_eq!(e.run(&vec![o.clone()]).unwrap_err(), Error::Sign);
+    let r = Engine::new(c, 1).run(&vec![o]).unwrap();
+    assert_eq!(r.rejected, vec![(0, Error::Invalid)]);
+}
