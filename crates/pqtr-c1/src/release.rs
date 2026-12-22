@@ -262,6 +262,16 @@ pub struct Certified<T> {
     pub off: Vec<Arc<Signed<T>>>,
 }
 
+/// The seed of the decoder's column combinations: a hash of the signed digest of every message
+/// decoded, so the coefficients are fixed only after every row is.
+pub fn combination_seed(digests: &[Hash]) -> Hash {
+    let mut h = Hasher::new(b"c1v2/certify-seed").u64(digests.len() as u64);
+    for d in digests {
+        h = h.hash(d);
+    }
+    h.finish()
+}
+
 /// Decode signed points. Messages with a bad signature, a repeated signer, a malformed row, or
 /// a different instance than `reference` are ignored, so no single message can block decoding.
 /// Returns `NotYetDecodable` until at least [`Setup::agree_min`] of the points lie on one
@@ -291,12 +301,8 @@ pub fn certify<T: SharePoint>(
     used.sort_by_key(|(m, _)| m.signer);
     let parties: Vec<usize> = used.iter().map(|(m, _)| m.signer).collect();
     let refs: Vec<&[u64]> = used.iter().map(|(_, r)| r.as_slice()).collect();
-    // The combination coefficients depend on every signed row.
-    let mut h = Hasher::new(b"c1v2/certify-seed").u64(used.len() as u64);
-    for (m, _) in &used {
-        h = h.hash(&m.digest());
-    }
-    let seed = h.finish();
+    let digests: Vec<Hash> = used.iter().map(|(m, _)| m.digest()).collect();
+    let seed = combination_seed(&digests);
     let decoded = shamir
         .decode_interleaved(setup.degree(), setup.agree_min(), &parties, &refs, &seed)
         .map_err(|_| DecodeError::NotYetDecodable)?;

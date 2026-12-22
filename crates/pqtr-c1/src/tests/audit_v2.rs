@@ -608,12 +608,61 @@ fn solve3(m: crate::field::ModCtx, mut a: [[u64; 3]; 3], mut b: [u64; 3]) -> [u6
     b
 }
 
-/// Audit P2-2 (spec §9 step 2: "then verify on all columns"). A row built to vanish under all
-/// three random column combinations of the first attempt passes them, fails the exact check,
-/// and is then found on the second attempt. Without the exact check the decoder would
-/// interpolate through it.
+/// The seed a certifier would use for these rows: [`crate::release::combination_seed`] over a
+/// digest of each row (the certifier hashes the signed digests, which cover the rows).
+fn bound_seed(rows: &[Vec<u64>]) -> pqtr_core::Hash {
+    let digests: Vec<pqtr_core::Hash> = rows
+        .iter()
+        .map(|r| crate::msg::Hasher::new(b"test-row").u64s(r).finish())
+        .collect();
+    crate::release::combination_seed(&digests)
+}
+
+/// Spec §9 step 2 ("verify on all columns"), checked on random combinations. One wrong value
+/// in one column of one row (first, last and middle columns; one to f rows) is found, and the
+/// rows the combinations accept pass the exact column-by-column check.
 #[test]
-fn c1v2_decoder_checks_every_column() {
+fn c1v2_decoder_catches_a_single_bad_column() {
+    let q = C1Params::P_R4096.q;
+    let (n, f, cols) = (10usize, 3usize, 64usize);
+    let sh = ShamirCtx::new(q, n);
+    let m = sh.m;
+    let mut rng = ShakeRng::from_parts(&[b"one-column"]);
+    let secret: Vec<u64> = (0..cols).map(|_| rng.next_mod_q(q, 61)).collect();
+    let shares = sh.share(&secret, f, &mut rng);
+    let parties: Vec<usize> = (0..n).collect();
+    let cases: [&[(usize, usize)]; 5] = [
+        &[(0, 0)],
+        &[(0, cols - 1)],
+        &[(4, cols / 2)],
+        &[(9, 17)],
+        &[(1, 5), (6, 40), (8, cols - 1)],
+    ];
+    for bad in cases {
+        let mut rows = shares.clone();
+        for &(r, c) in bad {
+            rows[r][c] = m.add(rows[r][c], 1);
+        }
+        let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
+        let out = sh
+            .decode_interleaved(f, 2 * f + 1, &parties, &refs, &bound_seed(&rows))
+            .unwrap();
+        let mut want_off: Vec<usize> = bad.iter().map(|&(r, _)| r).collect();
+        want_off.sort();
+        assert_eq!(out.off, want_off, "bad cells {bad:?}");
+        assert_eq!(out.value_at_zero, secret);
+        let xs: Vec<u64> = out.agree.iter().map(|&r| sh.alphas[r]).collect();
+        let basis: Vec<&[u64]> = out.agree[..f + 1].iter().map(|&r| refs[r]).collect();
+        let others: Vec<(u64, &[u64])> = out.agree[f + 1..].iter().map(|&r| (sh.alphas[r], refs[r])).collect();
+        assert_eq!(sh.rows_on_basis_polynomial(&xs[..f + 1], &basis, &others), Some(true));
+    }
+}
+
+/// Audit P2-2. An error built in the kernel of the first two combinations is found by the
+/// third. An error in the kernel of all three passes when the seed is known before the rows,
+/// and is found when the seed is the hash of the rows, as the certifier derives it.
+#[test]
+fn c1v2_decoder_combinations_need_a_bound_seed() {
     let q = C1Params::P_R4096.q;
     let (n, f, cols) = (10usize, 3usize, 8usize);
     let sh = ShamirCtx::new(q, n);
@@ -621,29 +670,70 @@ fn c1v2_decoder_checks_every_column() {
     let mut rng = ShakeRng::from_parts(&[b"all-columns"]);
     let secret: Vec<u64> = (0..cols).map(|_| rng.next_mod_q(q, 61)).collect();
     let shares = sh.share(&secret, f, &mut rng);
-    let seed = [9u8; 32];
-    // An error on columns 0..4 in the kernel of the three combinations of attempt 0.
-    let coeffs = sh.combination_coeffs(&seed, 0, cols);
+    let parties: Vec<usize> = (0..n).collect();
+    let known = [9u8; 32];
+    let coeffs = sh.combination_coeffs(&known, cols);
     let a = |j: usize, c: usize| coeffs[j * cols + c];
+    let decode = |rows: &[Vec<u64>], seed: &pqtr_core::Hash| {
+        let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
+        sh.decode_interleaved(f, 2 * f + 1, &parties, &refs, seed).unwrap()
+    };
+    let with_error = |err: &[u64]| {
+        let mut rows = shares.clone();
+        for (c, &e) in err.iter().enumerate() {
+            rows[0][c] = m.add(rows[0][c], e);
+        }
+        rows
+    };
+    // Kernel of combinations 0 and 1 on columns 0..3, by Cramer's rule.
+    let det = m.sub(m.mul(a(0, 0), a(1, 1)), m.mul(a(0, 1), a(1, 0)));
+    let inv = m.batch_inv(&[det]).unwrap()[0];
+    let (r0, r1) = (m.neg(a(0, 2)), m.neg(a(1, 2)));
+    let e0 = m.mul(m.sub(m.mul(r0, a(1, 1)), m.mul(a(0, 1), r1)), inv);
+    let e1 = m.mul(m.sub(m.mul(a(0, 0), r1), m.mul(r0, a(1, 0))), inv);
+    let two = [e0, e1, 1u64];
+    for j in 0..2 {
+        let dot = (0..3).fold(0u64, |acc, c| m.add(acc, m.mul(a(j, c), two[c])));
+        assert_eq!(dot, 0, "the error is invisible to combination {j}");
+    }
+    let out = decode(&with_error(&two), &known);
+    assert_eq!(out.off, vec![0], "the third combination finds the row");
+    assert_eq!(out.value_at_zero, secret);
+    // Kernel of all three combinations on columns 0..4.
     let lhs = [[a(0, 0), a(0, 1), a(0, 2)], [a(1, 0), a(1, 1), a(1, 2)], [a(2, 0), a(2, 1), a(2, 2)]];
     let rhs = [m.neg(a(0, 3)), m.neg(a(1, 3)), m.neg(a(2, 3))];
     let e = solve3(m, lhs, rhs);
-    let err = [e[0], e[1], e[2], 1u64];
-    for j in 0..3 {
-        let dot = (0..4).fold(0u64, |acc, c| m.add(acc, m.mul(a(j, c), err[c])));
-        assert_eq!(dot, 0, "the error is invisible to combination {j}");
-    }
-    // The bad row is the first one, so a decoder that trusted the combinations would use it.
-    let mut rows = shares.clone();
-    for c in 0..4 {
-        rows[0][c] = m.add(rows[0][c], err[c]);
-    }
-    let parties: Vec<usize> = (0..n).collect();
-    let refs: Vec<&[u64]> = rows.iter().map(|r| r.as_slice()).collect();
-    let out = sh.decode_interleaved(f, 2 * f + 1, &parties, &refs, &seed).unwrap();
-    assert_eq!(out.value_at_zero, secret);
+    let three = [e[0], e[1], e[2], 1u64];
+    let rows = with_error(&three);
+    let fooled = decode(&rows, &known);
+    assert!(fooled.off.is_empty() && fooled.value_at_zero != secret, "a known seed is unsafe");
+    let out = decode(&rows, &bound_seed(&rows));
     assert_eq!(out.off, vec![0]);
-    assert_eq!(out.agree, (1..n).collect::<Vec<_>>());
+    assert_eq!(out.value_at_zero, secret);
+}
+
+/// The combination seed depends on every digest, their order and their number.
+#[test]
+fn c1v2_combination_seed_binds_every_digest() {
+    use crate::release::combination_seed;
+    let d: Vec<pqtr_core::Hash> = (0..4u8).map(|i| [i; 32]).collect();
+    let base = combination_seed(&d);
+    for i in 0..d.len() {
+        let mut e = d.clone();
+        e[i][7] ^= 1;
+        assert_ne!(combination_seed(&e), base, "digest {i}");
+    }
+    assert_ne!(combination_seed(&[d[1], d[0], d[2], d[3]]), base);
+    assert_ne!(combination_seed(&d[..3]), base);
+}
+
+/// `COMBINATIONS` meets `m * q^-COMBINATIONS <= 2^-128` for every profile, with up to 2^16 rows.
+#[test]
+fn c1v2_combination_count_meets_2_128() {
+    for p in [C1Params::P_R4096, C1Params::P_R4096_SPEC_Q40, C1Params::P_R4096_N2000] {
+        let bits = crate::shamir::COMBINATIONS as f64 * (p.q as f64).log2() - 16.0;
+        assert!(bits >= 128.0, "q = {}: {bits:.1} bits", p.q);
+    }
 }
 
 /// Audit P2-9 (port of `audit_v2_rounding_bias_is_the_mean`). With the worst-case sign pattern
