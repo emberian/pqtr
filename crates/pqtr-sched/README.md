@@ -421,61 +421,6 @@ Evidence about tickets:
 Between them a verified ticket release either opens the wraps of its
 tickets or is evidence against its member, as for slot releases.
 
-### Ticket rows
-
-A second commitment to the same ticket keys, across members. It is derived
-from public data and adds nothing to a member's own commitment.
-
-* Column = member:u32 || T || bits:u8 || the 2^bits hashes H(key_j) || the
-  leaf's seed field (32) || the Leaf's index:u32 || depth:u8 || siblings.
-  Verify: rebuild the key tree from the hashes, form the Leaf, fold its
-  path. H only.
-* Row j over members m_0 < m_1 < … (n of them, position = rank): entry i =
-  H(`pqtr/v2/ticket-row-key` || m_i:u32 || H(key of m_i for j)); the
-  entries form a tree with the usual parents; row leaf j =
-  H(`pqtr/v2/ticket-row-leaf` || j:u32 || n:u32 || entries root); the 2^bits
-  row leaves form a tree.
-* Row record = T || bits:u8 || n:u16 || the n member ids:u32 || rows root.
-  The registry authenticates it as it authenticates a registry record,
-  after deriving it from columns it has verified.
-* Row opening = N || n:u16 || k:u16 || the k positions:u16 (left out when
-  k = n) || the k keys (1184 each) || count:u16 || multiproof hashes of the
-  opened entries in the row || the row leaf's `bits` siblings;
-  52 + 1184k + 32(hashes + bits) bytes for k = n. A roster built from a
-  row opening has the policy digest of the roster built from the members'
-  published ticket keys.
-* RowFraud = N || position:u16 || the entry's key hash || depth:u8 || the
-  entry's siblings in the row || the row leaf's `bits` siblings || the
-  member's own H(key_j) || its `bits` siblings in the member's key tree ||
-  the leaf's seed field || index:u32 || depth:u8 || siblings. Valid if both
-  paths verify, against the row record and against the registry record of
-  the member at that position, and the two key hashes differ. It refutes
-  the row record, not the member.
-
-### Admission
-
-* Class = id:u16 with a payload length L. A cell's plaintext is
-  len:u32 || payload || zeros, 4 + L bytes; a frame of another length or
-  with a fill that is not zero is refused. Every public ciphertext of a
-  class under one policy has one length.
-* Purchase = account (32) || class:u16 || epoch:u64 || per key one hidden
-  value. Under the pad mint a hidden value is holder XOR pad, 32 bytes.
-  Under a cascade of m mixers it is, from the outside in, per mixer an
-  ML-KEM-768 ciphertext c (1088) to the mixer's key and the body sealed
-  under X(`pqtr/v2/mint-layer` || shared secret || c, 32 bytes) with
-  associated data `pqtr/v2/mint-layer`, around the 32-byte holder;
-  32 + 1136m bytes. Layer i's encapsulation coins are
-  X(`pqtr/v2/mint-layer` || coins || i:u32, 32 bytes).
-* Key list of a class and epoch: the opened holders in ascending order,
-  each once.
-* Spend = class:u16 || epoch:u64 || T || holder (32) || one-time signature
-  (608) over D(`pqtr/v2/admission-spend` || class || epoch || T ||
-  holder); 691 bytes. The key that signed is the listed key; it is
-  recovered from the signature. Funding reference =
-  D(`pqtr/v2/admission-spend-ref` || Spend). The list charges a
-  reservation whose tag and holder the posted spend names, once per
-  listed key.
-
 ### Lanes
 
 A resolution (kind, outcomes, deadline, verifier parameters) is founded
