@@ -1,0 +1,29 @@
+cargo test --offline -p sparse   (from research/sampled-dealing)
+running 25 tests
+test field::tests::quadratic_extension_is_a_field ... ok
+test field::tests::three_is_a_non_residue ... ok
+test field::tests::packing_round_trips_and_rejects_non_canonical ... ok
+test code::tests::code_checks_and_locates_errors ... ok
+test field::tests::points_are_distinct_and_nonzero ... ok
+test tests::check_values_reveal_nothing_about_dealt_secrets_exact_rank ... ok
+test tests::degree_2f_zero_blind_from_degree_f_rows_exact_rank ... ok
+test tests::extraction_with_recipient_shares_joint_rank_exhaustive ... ok
+test lottery::tests::ivrf_key_update_erases_earlier_indices ... ok
+test tests::real_size_bytes_per_validator_do_not_rise_with_n ... ignored, real size: run in release with --ignored
+test tests::real_size_n2000_lottery_faults_named ... ignored, real size: run in release with --ignored
+test tests::real_size_n4000_lottery_faults_named ... ignored, real size: run in release with --ignored
+test lottery::tests::ivrf_one_time_signature_binds_the_index_and_the_message ... ok
+test stats::tests::tails_match_known_values ... ok
+test tests::cancelling_errors_are_caught_by_the_random_coefficients ... ok
+test tests::only_first_signed_winning_posts_count ... ok
+test lottery::tests::ivrf_evaluates_verifies_and_is_unique_per_index ... ok
+test tests::honest_run_extracts_degree_f_sharings ... ok
+test tests::lying_recipients_are_named_and_cannot_drop_an_honest_dealer ... ok
+test tests::wrong_degree_dealer_is_named_from_public_data ... ok
+test tests::bad_share_dealer_is_named_from_public_data ... ok
+test tests::sample_bounds_match_the_model ... ok
+test tests::extraction_hides_outputs_from_t_d_dealers_exact_rank ... ok
+test tests::mixed_deviations_blame_only_the_deviators ... ok
+test lottery::tests::ivrf_lottery_rate_matches_the_threshold ... ok
+test result: ok. 22 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 20.66s
+running 0 tests

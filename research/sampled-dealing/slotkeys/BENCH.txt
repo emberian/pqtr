@@ -1,0 +1,16 @@
+one dealing of one ML-KEM-768 key (fastest of 9 runs, one thread)
+(  63,   49)  64-bit N= 256 tau=12 rho= 10 | proof  16420 B, combinations    740 B, commitments   2016 B, share 262 B | deal   20.16 ms, verify   21.47 ms, check one share  0.004 ms | proof 2^-68.1, link 2^-68.3
+( 111,   92)  64-bit N= 256 tau=12 rho= 12 | proof  16456 B, combinations   1656 B, commitments   3552 B, share 265 B | deal   37.14 ms, verify   16.50 ms, check one share  0.008 ms | proof 2^-68.1, link 2^-66.8
+( 171,  137)  64-bit N= 256 tau=12 rho= 16 | proof  16528 B, combinations   3296 B, commitments   5472 B, share 271 B | deal   46.34 ms, verify   17.55 ms, check one share  0.014 ms | proof 2^-68.1, link 2^-64.3
+( 232,  202)  64-bit N= 256 tau=12 rho= 17 | proof  16552 B, combinations   5151 B, commitments   7424 B, share 273 B | deal   74.69 ms, verify   17.96 ms, check one share  0.021 ms | proof 2^-68.1, link 2^-70.1
+( 171,  137)  64-bit N=2048 tau= 8 rho= 16 | proof  11424 B, combinations   3296 B, commitments   5472 B, share 271 B | deal  139.24 ms, verify  101.59 ms, check one share  0.014 ms | proof 2^-69.4, link 2^-64.9
+( 171,  137) 128-bit N= 256 tau=23 rho= 22 | proof  32517 B, combinations   4532 B, commitments   5472 B, share 280 B | deal   79.45 ms, verify   34.88 ms, check one share  0.018 ms | proof 2^-130.6, link 2^-133.6
+( 171,  137) 128-bit N=2048 tau=15 rho= 22 | proof  21949 B, combinations   4532 B, commitments   5472 B, share 280 B | deal  274.34 ms, verify  224.67 ms, check one share  0.019 ms | proof 2^-130.2, link 2^-134.2
+( 800,  363)  64-bit N= 256 tau=12 rho= 74 | proof  17572 B, combinations  40330 B, commitments  25600 B, share 358 B | deal  506.41 ms, verify   18.26 ms, check one share  0.162 ms | proof 2^-68.1, link 2^-72.4
+
+lane: 32 makers x 2 outcomes, holders (171, 137), 28 keys need 26
+  maker: 208.2 ms for its 2 dealings; posted 165367 B per maker (81029 B per key, of which envelopes 54549 B)
+  board: 78.0 ms to check one maker's post
+  holder: 30.21 ms to open and check its 64 envelopes; publishes 8672 B at release (0.002 ms)
+  sender: 0.72 ms to seal; ciphertext 31898 B for a 256 B message
+  opener: 87.7 ms to check shares, rebuild 26 keys and open

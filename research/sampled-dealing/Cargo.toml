@@ -1,0 +1,16 @@
+# Prototypes for sampled dealing. A separate workspace: nothing in `crates/` depends on it.
+[workspace]
+resolver = "3"
+members = ["slotkeys", "sparse"]
+
+[workspace.package]
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[profile.release]
+codegen-units = 4
+lto = "thin"
+
+[profile.test]
+opt-level = 2

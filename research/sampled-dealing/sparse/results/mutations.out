@@ -1,0 +1,13 @@
+Each mutation applied alone to src/dealing.rs, then: cargo test --offline -p sparse (fast suite). File restored afterwards.
+The first ten lines were run before the test cancelling_errors_are_caught_by_the_random_coefficients existed; the last line after it was added.
+degree check skipped: failing: bad_share_dealer_is_named_from_public_data, lying_recipients_are_named_and_cannot_drop_an_honest_dealer, mixed_deviations_blame_only_the_deviators, wrong_degree_dealer_is_named_from_public_data
+lottery win not checked: failing: only_first_signed_winning_posts_count
+one-time signature not checked: failing: only_first_signed_winning_posts_count
+off position blamed on the recipient without opening: failing: bad_share_dealer_is_named_from_public_data, mixed_deviations_blame_only_the_deviators
+off position blamed on the dealer without opening: failing: lying_recipients_are_named_and_cannot_drop_an_honest_dealer, mixed_deviations_blame_only_the_deviators
+false bad-body complaint drops the dealer: failing: lying_recipients_are_named_and_cannot_drop_an_honest_dealer, mixed_deviations_blame_only_the_deviators
+unanswered complaint ignored: failing: bad_share_dealer_is_named_from_public_data, mixed_deviations_blame_only_the_deviators
+blinds left out of the check: failing: mixed_deviations_blame_only_the_deviators, wrong_degree_dealer_is_named_from_public_data
+check coefficients all one: NO TEST FAILED
+unavailable dealer always counted as corrupt: failing: bad_share_dealer_is_named_from_public_data
+check coefficients all one: failing: cancelling_errors_are_caught_by_the_random_coefficients

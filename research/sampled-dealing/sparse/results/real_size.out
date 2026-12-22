@@ -1,0 +1,23 @@
+cargo test --offline --release -p sparse -- --ignored --nocapture --test-threads=1 real_size   (from research/sampled-dealing; times are from a machine shared with other builds)
+
+running 3 tests
+test tests::real_size_bytes_per_validator_do_not_rise_with_n ... control n=2000 GF(3329) chunks=8 reps=11: per validator per extracted sharing: total 109.643 B (sealed shares 19.444, Merkle paths 89.899, dealer posts 0.289, check posts 0.011)
+control n=2000 GF(3329^2) chunks=8 reps=6: per validator per extracted sharing: total 112.927 B (sealed shares 22.727, Merkle paths 89.899, dealer posts 0.289, check posts 0.012)
+control n=4000 GF(3329^2) chunks=8 reps=6: per validator per extracted sharing: total 120.863 B (sealed shares 22.727, Merkle paths 97.980, dealer posts 0.144, check posts 0.012)
+n=2000: GF(3329) 109.643 B, GF(3329^2) 112.927 B; n=4000: GF(3329^2) 120.863 B; one Merkle level = 8.081 B at 8 chunks
+ok
+test tests::real_size_n2000_lottery_faults_named ... n=2000 GF(3329): 414 winners of an expected 400; t_D = 210
+  checks and extraction: 11.4 s; escalated: true; dropped: {39: Undecodable, 191: OffPolynomial { to: 10 }, 347: BadBody { to: 645 }, 682: Unavailable { to: 1137 }}; named: {1517: LiedInCheck { dealer: 80 }, 1518: FalseComplaint { dealer: 83 }}
+  1624 extracted sharings; per validator per extracted sharing: honest-path 110.689 B, dispute path 4.312 B more
+ok
+test tests::real_size_n4000_lottery_faults_named ... n=4000 GF(3329^2): 400 winners of an expected 400; t_D = 217
+  checks and extraction: 9.3 s; escalated: true; dropped: {37: Undecodable, 411: OffPolynomial { to: 11 }, 701: BadBody { to: 561 }, 1394: Unavailable { to: 1012 }}; named: {1347: LiedInCheck { dealer: 114 }, 1348: FalseComplaint { dealer: 117 }}
+  1456 extracted sharings; per validator per extracted sharing: honest-path 131.491 B, dispute path 4.920 B more
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 744.65s
+
+
+running 0 tests
+
+
