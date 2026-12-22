@@ -1,0 +1,16 @@
+C1-S toy: n=7 f=2 d=32 q~2^61 sigma_r=2^30 per member; 60 identities
+churn: member 1 withholds zeta in attempt 1 -> released in attempt 2 with |T|=6; relation True, decrypts True
+60 identities: relation and decryption all hold: True
+  z1 - s c0       : mean/sd +0.0440, sd ratio 0.9792, KS distance to N(0, |T| sigma^2) 0.0258 over 1920 coefficients (KS 1% critical 0.0372)
+  z0 - s' c0 - c1 : mean/sd +0.0145, sd ratio 1.0214, KS distance to N(0, |T| sigma^2) 0.0276 over 1920 coefficients (KS 1% critical 0.0372)
+  z3              : mean/sd -0.0216, sd ratio 0.9966, KS distance to N(0, |T| sigma^2) 0.0180 over 1920 coefficients (KS 1% critical 0.0372)
+  honest partial zeta_i[0], top 4 bits: chi^2 = 7.9 on 15 dof (1% critical 30.6), 2400 samples
+  decoding attack of tprf_literal on C1-S partials recovers s: False
+C1-S toy: n=100 f=33 d=16 q~2^61 sigma_r=2^30 per member; 12 identities
+churn: member 1 withholds zeta in attempt 1 -> released in attempt 2 with |T|=99; relation True, decrypts True
+12 identities: relation and decryption all hold: True
+  z1 - s c0       : mean/sd -0.1193, sd ratio 0.9550, KS distance to N(0, |T| sigma^2) 0.0995 over 192 coefficients (KS 1% critical 0.1176)
+  z0 - s' c0 - c1 : mean/sd +0.0650, sd ratio 1.0093, KS distance to N(0, |T| sigma^2) 0.0444 over 192 coefficients (KS 1% critical 0.1176)
+  z3              : mean/sd +0.0050, sd ratio 0.9410, KS distance to N(0, |T| sigma^2) 0.0264 over 192 coefficients (KS 1% critical 0.1176)
+  honest partial zeta_i[0], top 4 bits: chi^2 = 9.3 on 15 dof (1% critical 30.6), 6432 samples
+  decoding attack of tprf_literal on C1-S partials recovers s: False

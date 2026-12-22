@@ -1,0 +1,10 @@
+C1-R (PRSS) toy: n=7 f=2: 21 keys in all, 15 per member
+  decoding attack on honest partials recovers s: False
+  10 identities, 2 members sending garbage in both rounds: relation and decryption hold: True
+  z1 - s c0: sd ratio to sqrt(C(n,f))*sigma = 1.056  (the key carries all 21 summands)
+  n=   16: keys per member C(n-1,f) = 2^11.6; perturbation growth sqrt(C(n,f)) = 2^6.0
+  n=   22: keys per member C(n-1,f) = 2^16.8; perturbation growth sqrt(C(n,f)) = 2^8.7
+  n=  100: keys per member C(n-1,f) = 2^87.4; perturbation growth sqrt(C(n,f)) = 2^44.0
+  n=  128: keys per member C(n-1,f) = 2^112.6; perturbation growth sqrt(C(n,f)) = 2^56.6
+  n=  256: keys per member C(n-1,f) = 2^229.9; perturbation growth sqrt(C(n,f)) = 2^115.3
+  n= 1000: keys per member C(n-1,f) = 2^912.2; perturbation growth sqrt(C(n,f)) = 2^456.4

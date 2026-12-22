@@ -1,0 +1,27 @@
+n=7 f=2 d=32 q~2^61 P=2^30 beta=2^49
+Part 1: T=3..5, integer coefficients mu (Delta_T=1), ||mu||_2=2^4.2
+  id 0: relation True, decrypts True, noise 2^51.1 (q/4=2^59), ||z1||_inf 2^33.7
+  id 1: relation True, decrypts True, noise 2^51.3 (q/4=2^59), ||z1||_inf 2^33.3
+  id 2: relation True, decrypts True, noise 2^50.8 (q/4=2^59), ||z1||_inf 2^33.6
+  all 8 identities valid and decrypt: True
+  combined perturbation p1 = z1 - s*c0: rms 2^32.35; a sum of independent boxes with these coefficients would have 2^32.46
+Part 2: attacker holds the 2 corrupt shares of s and sees the 5 honest release shares of ONE identity
+  recovered s exactly: False   (0.0s; BDD in dimension 6, residual 2^30 against q^((m-1)/m) = 2^48.8)
+n=100 f=33 d=16 q~2^61 P=2^40 beta=2^49
+Part 1: T=34..67, integer coefficients mu (Delta_T=1), ||mu||_2=2^94.4
+  id 0: relation True, decrypts False, noise 2^58.9 (q/4=2^59), ||z1||_inf 2^59.9
+  id 1: relation True, decrypts False, noise 2^58.5 (q/4=2^59), ||z1||_inf 2^60.0
+  id 2: relation True, decrypts False, noise 2^59.0 (q/4=2^59), ||z1||_inf 2^59.9
+  all 8 identities valid and decrypt: False
+  combined perturbation p1 = z1 - s*c0: rms 2^59.31; a sum of independent boxes with these coefficients would have 2^132.59
+Part 2: attacker holds the 33 corrupt shares of s and sees the 67 honest release shares of ONE identity
+  recovered s exactly: True   (4.9s; BDD in dimension 68, residual 2^40 against q^((m-1)/m) = 2^60.1)
+n=100 f=33 d=16 q~2^61 P=2^50 beta=2^49
+Part 1: T=34..67, integer coefficients mu (Delta_T=1), ||mu||_2=2^94.4
+  id 0: relation True, decrypts False, noise 2^59.0 (q/4=2^59), ||z1||_inf 2^59.8
+  id 1: relation True, decrypts False, noise 2^58.8 (q/4=2^59), ||z1||_inf 2^60.0
+  id 2: relation True, decrypts False, noise 2^58.9 (q/4=2^59), ||z1||_inf 2^60.0
+  all 8 identities valid and decrypt: False
+  combined perturbation p1 = z1 - s*c0: rms 2^59.21; a sum of independent boxes with these coefficients would have 2^142.59
+Part 2: attacker holds the 33 corrupt shares of s and sees the 67 honest release shares of ONE identity
+  recovered s exactly: True   (7.8s; BDD in dimension 68, residual 2^50 against q^((m-1)/m) = 2^60.1)

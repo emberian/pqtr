@@ -1,0 +1,25 @@
+n=16 f=5 t=6  log2(n!)=44.3
+  near  max|lam|=2^4.3  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^50.2 ||n!*lam||_2=2^49.2  ||Delta_T*lam||_1=2^6.0 ||Delta_T*lam||_2=2^4.9
+  adv   max|lam|=2^11.8  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^57.6 ||n!*lam||_2=2^56.6  ||Delta_T*lam||_1=2^13.4 ||Delta_T*lam||_2=2^12.4
+  far   max|lam|=2^15.2  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^61.1 ||n!*lam||_2=2^60.0  ||Delta_T*lam||_1=2^16.8 ||Delta_T*lam||_2=2^15.8
+  rand  (max of 20) max|lam|=2^11.8 lcd=2^3.6 ||Delta_T*lam||_1=2^16.7 ||Delta_T*lam||_2=2^15.8
+n=100 f=33 t=34  log2(n!)=524.8
+  near  max|lam|=2^31.1  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^558.8 ||n!*lam||_2=2^557.5  ||Delta_T*lam||_1=2^34.0 ||Delta_T*lam||_2=2^32.3
+  adv   max|lam|=2^93.2  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^620.8 ||n!*lam||_2=2^619.5  ||Delta_T*lam||_1=2^96.1 ||Delta_T*lam||_2=2^94.4
+  far   max|lam|=2^117.7  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^645.4 ||n!*lam||_2=2^644.0  ||Delta_T*lam||_1=2^120.6 ||Delta_T*lam||_2=2^118.9
+  rand  (max of 20) max|lam|=2^80.8 lcd=2^73.3 ||Delta_T*lam||_1=2^156.7 ||Delta_T*lam||_2=2^155.1
+n=128 f=42 t=43  log2(n!)=716.2
+  near  max|lam|=2^39.9  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^759.2 ||n!*lam||_2=2^757.5  ||Delta_T*lam||_1=2^43.0 ||Delta_T*lam||_2=2^41.2
+  adv   max|lam|=2^119.9  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^839.0 ||n!*lam||_2=2^837.5  ||Delta_T*lam||_1=2^122.9 ||Delta_T*lam||_2=2^121.1
+  far   max|lam|=2^151.8  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^871.0 ||n!*lam||_2=2^869.5  ||Delta_T*lam||_1=2^154.8 ||Delta_T*lam||_2=2^153.0
+  rand  (max of 20) max|lam|=2^92.3 lcd=2^103.5 ||Delta_T*lam||_1=2^197.8 ||Delta_T*lam||_2=2^196.3
+n=256 f=85 t=86  log2(n!)=1684.0
+  near  max|lam|=2^82.5  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^1770.0 ||n!*lam||_2=2^1768.0  ||Delta_T*lam||_1=2^86.0 ||Delta_T*lam||_2=2^84.0
+  adv   max|lam|=2^247.8  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^1936.0 ||n!*lam||_2=2^1933.5  ||Delta_T*lam||_1=2^251.4 ||Delta_T*lam||_2=2^249.4
+  far   max|lam|=2^311.6  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^2000.0 ||n!*lam||_2=2^1997.5  ||Delta_T*lam||_1=2^315.2 ||Delta_T*lam||_2=2^313.2
+  rand  (max of 20) max|lam|=2^218.3 lcd=2^231.6 ||Delta_T*lam||_1=2^452.3 ||Delta_T*lam||_2=2^450.7
+n=1000 f=333 t=334  log2(n!)=8530.0
+  near  max|lam|=2^329.5  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^8864.0 ||n!*lam||_2=2^8861.0  ||Delta_T*lam||_1=2^334.0 ||Delta_T*lam||_2=2^331.5
+  adv   max|lam|=2^989.9  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^9524.0 ||n!*lam||_2=2^9521.5  ||Delta_T*lam||_1=2^994.4 ||Delta_T*lam||_2=2^992.0
+  far   max|lam|=2^1241.0  lcd(Delta_T)=2^0.0  ||n!*lam||_1=2^9775.0 ||n!*lam||_2=2^9772.5  ||Delta_T*lam||_1=2^1246.0 ||Delta_T*lam||_2=2^1243.0
+  rand  (max of 3) max|lam|=2^819.3 lcd=2^1115.0 ||Delta_T*lam||_1=2^1936.0 ||Delta_T*lam||_2=2^1934.5
