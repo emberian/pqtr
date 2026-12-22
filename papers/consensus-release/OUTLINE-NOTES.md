@@ -30,7 +30,10 @@ Process items that the paper no longer mentions. Each is to be finished or consc
 1. **Rebuild `Consensus_Coupling` under its own name with `Round_Key`** (old item 3). The two layer theories
    (`Round_Key.thy`, `Round_Pad.thy`, 322 + 287 = 609 lines) were built without error under private session names
    only, from files identical to the local ones. `Round_Pad` is listed in paper 3's session.
-2. **Cold reader for the statements newer than every review** (old item 16): `tm_exposed_binding_cannot_lose`
+2. **Cold reader for the statements newer than every review** (old item 16). *Closed for the statements, 22 Dec:*
+   `CR/lanes/L4-crypthol-games/audit/audit-4.md` §3–§5 read them with no finding above P2 and found the paper
+   accurate on what it cites; its wording items P2-1 (the `six_w_cannot_lose` instance), P2-2 (dealer still
+   honest) and P2-3 (erasure not used by the checked statements) are applied. What they were: `tm_exposed_binding_cannot_lose`
    (Proposition 2), Theorem 8 (`tendermint_locked_vote_sealed_once_decided_otherwise`), Corollary 9 with the changed
    termination hypothesis of `rom_red_lossless`, and the four layer statements of §3.4. The paper used to say so in
    the abstract, §3.4, §4.5 and §6; it now calls them machine-checked and says nothing else.
@@ -66,11 +69,18 @@ Process items that the paper no longer mentions. Each is to be finished or consc
     paper.
 11. **Aptos snapshot** (old item 12): the paper now says "As of 21 December 2026". Pin a commit in the reference.
 12. **Novelty sentence** (old item 11) still wants a reader of the Tendermint and encrypted-mempool literature.
-13. **New Isabelle results not yet in the text** (items 18–20 of the Revision 3 list: the bound without a random
-    oracle for z = G(r); the composition with the adaptive core session; conditional availability). They are built
-    under private names only. The paper's limits are worded as what this paper proves ("This paper does not compose
-    them", "This paper proves nothing about when a decided slot's key becomes available") so that they stay true
-    either way. Whoever takes those results into the text changes §4.2, §4.4 and §6.
+13. **The `e2e/` results** (items 18–20 of the Revision 3 list), after audit-4:
+    - *Composition with key generation: now cited.* §1, §4.2 and §6 state `composed_is_ideal` and the two
+      `core_tendermint_sealed_*` theorems at the strength audit-4 P1-3 gives: two phases in order, a passive
+      key-generation phase, rule (a), at most f corruptions in total, a fixed decapsulation function, no
+      random-oracle step. **`Release_E2E` has not been built under its own name**, nor together with `MPC_Active`
+      and `Consensus_Coupling`; do that before the deposit.
+    - *z = G(r) without a random oracle: not cited*, on the coordinator's instruction: the code and the proof do not
+      agree on how r is generated (audit-4 P1-1, P1-2), and the uncommitted `pqtr-mpc` tree is changing how z is
+      made. The paper describes the committed code, z = H(ek, ŝ).
+    - *Availability: not cited.* Audit-4 P1-4: it is determinacy of the decoder's output under a state condition
+      with no reachable witness. "This paper proves nothing about when a decided slot's key becomes available"
+      stays true.
 14. **The honest-proposer variant.** The second critique's Appendix B (`papers/critiques/glm.md`) is an independent
     event-driven simulation of Algorithm 1 in which, at f = 1, all six proposals of Table 1 come from honest
     proposers (table rounds placed at rounds 0, 1, 3, 5, 8, 11). I ran it; its assertions pass. The paper used to

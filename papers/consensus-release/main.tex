@@ -134,7 +134,9 @@ They explain why the sender, and not the chain, names the slot.
 
 The parts are connected by one reduction and separated by several gaps, and the paper states both. The end-to-end
 theorems treat key generation as an ideal functionality. A companion paper~\cite{arlynx2026keygen} describes a
-dealer-free protocol that generates the keys and what is proved about it. The two are not composed. For release
+dealer-free protocol that generates the keys and what is proved about it. The two are composed only for a
+key-generation phase in which every party follows the protocol and which ends before consensus starts
+(Section~\ref{sec:keys}). For release
 on a locked vote the bound concerns keys named by round and value, which a sender cannot name, and it says nothing
 before a conflicting decision. The Tendermint results concern a model of the algorithm
 in~\cite{buchman2018latest}, one height at a time. That the model covers the pseudocode is argued on paper and not
@@ -334,8 +336,9 @@ honest validator only with its precommit of $v$ in round $r$ or after it has dec
 $2f+1$ shares in the adversary's hands form such a set, and $v$ can no longer lose. Isabelle proves the
 proposition for every $f$, and a form of it for any protocol with the state-local locking property
 (\isa{exposed\_binding\_cannot\_lose}). Decisions are those taken by a validator while it was honest. The
-hypothesis is met in a reachable state: at the end of the six-round execution for $f = 1$ the adversary holds three
-shares of (round~5, $w$), and no later state decides anything but $w$ (\isa{six\_w\_cannot\_lose}).
+hypothesis is satisfiable: at the end of the six-round execution for $f = 1$ the adversary holds three
+shares of (round~5, $w$) (\isa{six\_w\_cannot\_lose}). In that state a validator has already decided $w$, so the
+instance does not exercise the locking branch of the proof.
 
 It follows that $E(h, r, v) \le f$, and the search attains $f$. With
 $k = 2f+1$ the adversary holds at most $2f$ shares of any such binding. A larger $k$ would stop the honest
@@ -472,7 +475,7 @@ the Tendermint model, also for precommits sent while honest by a validator that 
 (\isa{round\_key\_rule\_b}). In it a slot is an honest dealer's layer, and a round seed is modelled as a share
 toward every layer of its round, whatever its owner voted for. The step that makes this an instance is that the
 seeds that are out are exactly the locked votes (\isa{seed\_exposure\_is\_locked\_vote}). It follows that once $w$
-is decided, at most $2f$ seats' shares of any honest layer for another value can be computed
+is decided, at most $2f$ seats' shares of a layer for another value can be computed while its dealer is honest
 (\isa{losing\_layers\_sealed}). The fourth statement is about the sharing itself and is information-theoretic:
 with the pads of fewer than $t$ seats known and the others uniform, the polynomial's value at zero is uniform and
 independent of the corrections (\isa{pad\_sharing\_hides\_secret}).
@@ -487,8 +490,9 @@ does not model the tags, and only a random-oracle argument could cover them. A v
 loses its own share of the fast path and cannot be shown to have lied. A certificate holds exactly $2f+1$ votes,
 so one wrong sealed share cannot be corrected and forces the slow path unless shares can be verified one by one.
 The shares measured here can. Those of Section~\ref{sec:setting} are checked only after reconstruction. The
-private channel for grants is assumed. The argument needs the erasure of seeds at decision, which the harness
-performs in memory only. We do not rely on this layer elsewhere in the paper.
+private channel for grants is assumed. The checked statements do not use the erasure of seeds at decision. It
+matters only for corruptions beyond the model's bound after the height, and the harness performs it in memory
+only. We do not rely on this layer elsewhere in the paper.
 
 \subsection{Other protocols}\label{sec:others}
 
@@ -647,8 +651,17 @@ that $\rho$ is close to uniform.
 Whether a protocol realizes this functionality is outside this paper. The companion paper proves a perfect
 simulation of a model of its core session under adaptive corruption with erasures, including aborted attempts and
 blinded check values. Against parties that deviate it has a bound under a stated hypothesis on its checks. Those
-results are in the budgeted release game of this section. This paper does not compose them with the consensus
-model or with the random-oracle step below, so no statement here covers a protocol-generated key from end to end.
+results are in the budgeted release game of this section.
+
+One composition with the consensus model is machine-checked (\isa{composed\_is\_ideal},
+\isa{core\_tendermint\_sealed\_while\_undecided}, \isa{core\_tendermint\_sealed\_once\_decided\_otherwise}). It is
+one game in two phases. In the first the adversary corrupts adaptively, observes and aborts during the model of
+key generation, whose parties follow the protocol. After every session has opened and erased, the second phase
+runs the Tendermint model of Section~\ref{sec:coupling} on the generated keys under rule~(a), with the same
+parties corrupted and at most $f$ corruptions in total. The advantage is at most $M$ times the IND-CCA advantage
+of the KEM with a fixed decapsulation function. The statement does not cover parties that deviate during key
+generation, key generation that runs while earlier slots are released, rule~(b), or the random-oracle step
+below. No statement here covers a protocol-generated key through to uniform-$z$ ML-KEM.
 
 \subsection{Consensus coupling}\label{sec:coupling}
 
@@ -993,7 +1006,8 @@ at prescribed inputs that contain it, as for their committed credential. None of
 
 \para{End-to-end security of a system.} Three statements would have to be joined to Theorem~\ref{thm:e2e}. The
 first is that a key-generation protocol realizes the ideal functionality against the same adversary. The companion
-paper has partial results, and this paper does not compose them. The second is that the abstract KEM is ML-KEM, with the key-recovery
+paper has partial results, and the composition of Section~\ref{sec:keys} is for a passive key-generation phase
+and a fixed decapsulation function. The second is that the abstract KEM is ML-KEM, with the key-recovery
 terms bounded. The third is that deployed consensus code satisfies the model's guards.
 
 \para{Model and pseudocode.} The step from the algorithm of~\cite{buchman2018latest} to the model is argued on
