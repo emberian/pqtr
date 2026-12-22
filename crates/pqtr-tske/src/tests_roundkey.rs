@@ -31,7 +31,7 @@ impl Stage {
             .filter(|(_, s)| s.outcome == block.outcome || s.outcome == ANY)
             .filter_map(|(i, _)| book.vote_share(i))
             .collect();
-        encode_vote_shares(&shares)
+        encode_vote_shares(&shares).unwrap()
     }
 
     /// A corrupt seat's precommit for `block` whose layer seals `payload`.
@@ -117,7 +117,7 @@ impl Stage {
                     && s.slot as usize == slot
                     && verify_share(&self.pool, slot, vote.seat, &s.share, &s.salt, &s.path).is_ok()
                 {
-                    have.entry(vote.seat).or_insert(s.share);
+                    have.entry(vote.seat).or_insert(s.share.clone());
                 }
             }
         }
@@ -150,7 +150,7 @@ impl Stage {
         let mut have = self.layer_shares(slot, true);
         for (seat, book) in &self.loot {
             if let Some(s) = book.vote_share(slot) {
-                have.insert(*seat, s.share);
+                have.insert(*seat, s.share.clone());
             }
         }
         self.open_with(slot, have)
@@ -573,7 +573,7 @@ fn the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid() {
     // Seat 4 seals its share of the slot with one coefficient changed.
     let mut bad = st.loot[&4].vote_share(st.slot(1, b.outcome)).unwrap();
     bad.share[5] = (bad.share[5] + 1) % Q;
-    st.precommit_sealing(4, 0, &b, &encode_vote_shares(&[bad]));
+    st.precommit_sealing(4, 0, &b, &encode_vote_shares(&[bad]).unwrap());
     st.net.flood();
 
     let (block, cert) = st.net.nodes[0].as_ref().unwrap().decided[&1].clone();
@@ -662,7 +662,7 @@ fn layers_for_two_values_in_one_round_are_evidence() {
             .iter()
             .map(|&i| book.vote_share(i).unwrap())
             .collect();
-        encode_vote_shares(&shares)
+        encode_vote_shares(&shares).unwrap()
     };
     st.precommit_sealing(4, 0, &b, &both);
     st.net.flood();
@@ -1228,8 +1228,12 @@ fn vote_shares_round_trip() {
             salt: x.bytes(),
         })
         .collect();
-    let enc = encode_vote_shares(&shares);
-    assert_eq!(decode_vote_shares(&enc), Some(shares));
+    let enc = encode_vote_shares(&shares).unwrap();
+    assert_eq!(decode_vote_shares(&enc).as_ref(), Some(&shares));
+    // The count is one byte: 255 shares have an encoding, 256 have none.
+    let many = |count: usize| vec![shares[0].clone(); count];
+    assert!(encode_vote_shares(&many(255)).is_ok());
+    assert_eq!(encode_vote_shares(&many(256)), Err(TooManyShares));
     assert_eq!(decode_vote_shares(&enc[..enc.len() - 1]), None);
     assert_eq!(decode_vote_shares(&[enc.as_slice(), &[0]].concat()), None);
     assert_eq!(decode_vote_shares(&[]), None);
@@ -1317,7 +1321,8 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
             &(0..slots as u32)
                 .map(|i| share(&mut x, i))
                 .collect::<Vec<_>>(),
-        );
+        )
+        .unwrap();
         let start = Instant::now();
         let layer = book.layer(&b, &payload).unwrap();
         let build = start.elapsed().as_secs_f64() * 1e3;

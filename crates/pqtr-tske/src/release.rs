@@ -15,6 +15,7 @@ use crate::validator::ShareBook;
 use pqtr_core::merkle::Path;
 use pqtr_core::{Hash, keccak, take};
 use std::collections::BTreeMap;
+use zeroize::Zeroize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -58,7 +59,16 @@ pub enum CombineError {
     /// 2f+1 verified shares interpolate to a key that fails the norm check.
     /// Generation soundness rules this out.
     InvalidKey,
+    /// The pool has no such slot.
+    Slot,
+    /// A share is given for a seat the roster does not have.
+    Seat(Seat),
 }
+
+/// More shares, or a longer path, than the one-byte counts of a vote's
+/// payload can say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooManyShares;
 
 impl Release {
     pub fn digest(&self) -> Hash {
@@ -89,7 +99,9 @@ impl SignedRelease {
 }
 
 /// A key share with no signature of its own: it rides inside a signed vote.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Until the vote's layer opens it is as secret as the share in the book,
+/// so a copy is overwritten when it is dropped.
+#[derive(Clone, PartialEq, Eq)]
 pub struct VoteShare {
     pub pool: Hash,
     pub slot: u32,
@@ -99,18 +111,40 @@ pub struct VoteShare {
     pub salt: [u8; 32],
 }
 
-pub fn encode_vote_shares(shares: &[VoteShare]) -> Vec<u8> {
-    let mut out = vec![shares.len() as u8];
+impl Drop for VoteShare {
+    fn drop(&mut self) {
+        self.share.zeroize();
+        self.salt.zeroize();
+    }
+}
+
+/// Names the slot and shows no share.
+impl std::fmt::Debug for VoteShare {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "VoteShare(pool {:02x?}, slot {})", &self.pool[..4], self.slot)
+    }
+}
+
+/// The payload of a layer. It holds the shares in the clear: the caller
+/// seals it and overwrites it.
+pub fn encode_vote_shares(shares: &[VoteShare]) -> Result<Vec<u8>, TooManyShares> {
+    let count = u8::try_from(shares.len()).map_err(|_| TooManyShares)?;
+    let mut out = vec![count];
     for s in shares {
+        let depth = u8::try_from(s.path.siblings.len()).map_err(|_| TooManyShares);
+        let Ok(depth) = depth else {
+            out.zeroize();
+            return Err(TooManyShares);
+        };
         out.extend(s.pool);
         out.extend(s.slot.to_le_bytes());
         pack_bits(s.share.iter().copied(), Q_BITS, &mut out);
         out.extend(s.path.index.to_le_bytes());
-        out.push(s.path.siblings.len() as u8);
+        out.push(depth);
         s.path.siblings.iter().for_each(|h| out.extend(h));
         out.extend(s.salt);
     }
-    out
+    Ok(out)
 }
 
 pub fn decode_vote_shares(mut input: &[u8]) -> Option<Vec<VoteShare>> {
@@ -264,6 +298,12 @@ pub fn interpolate(
 ) -> Result<PolyVec, CombineError> {
     let setup = &pp.setup;
     let need = setup.d + 1;
+    if slot >= setup.slots.len() {
+        return Err(CombineError::Slot);
+    }
+    if let Some(&seat) = valid.keys().find(|s| **s as usize >= setup.n) {
+        return Err(CombineError::Seat(seat));
+    }
     if valid.len() < need {
         return Err(CombineError::TooFew {
             valid: valid.len(),

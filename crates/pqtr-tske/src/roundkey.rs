@@ -21,7 +21,7 @@
 //! every enumerated round. A dealer cannot check a pad it was handed, so its
 //! layer carries a short tag per seat and an opener drops the shares whose
 //! tags fail.
-use crate::field::{Xof, add, inv, mul, sub};
+use crate::field::{Xof, add, inv, mul, reduce, sub};
 use crate::params::{Q, Q_BITS, Seat};
 use crate::ring::{pack_bits, packed_len};
 use crate::shamir::Domain;
@@ -29,7 +29,7 @@ use pqtr_core::merkle::{Path, Tree};
 use pqtr_core::{Hash, body, keccak};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Field elements per sealing key and per share of it: 13 elements of Z_q
 /// carry more than 250 bits for every q above 2^19.3.
@@ -57,6 +57,8 @@ pub struct RoundSetup {
     #[cfg(test)]
     per_height: bool,
 }
+
+const PAD: &[u8] = b"pqtr/tske/v1/round-pad";
 
 /// Seeds that reconstruct a sealing key: the commit quorum of 3f+1 seats.
 /// With at most f corrupt seats, a key appears only if f+1 honest
@@ -174,16 +176,18 @@ impl RoundSetup {
     }
 
     /// The share of `dealer`'s sealing key that `holder`'s seed stands for,
-    /// before the dealer's correction.
+    /// before the dealer's correction. For a seed that has not been
+    /// released.
     pub(crate) fn pad(&self, seed: &Seed, holder: Seat, dealer: Seat, index: u32) -> Limbs {
-        let mut x = Xof::new(&[
-            b"pqtr/tske/v1/round-pad",
-            &self.id,
-            seed,
-            &holder.to_le_bytes(),
-            &dealer.to_le_bytes(),
-            &index.to_le_bytes(),
-        ]);
+        let (holder, dealer, index) = (holder.to_le_bytes(), dealer.to_le_bytes(), index.to_le_bytes());
+        let mut x = Xof::secret(&[PAD, &self.id, seed, &holder, &dealer, &index]);
+        std::array::from_fn(|_| x.fq())
+    }
+
+    /// [Self::pad] of a seed that a layer has released.
+    fn released_pad(&self, seed: &Seed, holder: Seat, dealer: Seat, index: u32) -> Limbs {
+        let (holder, dealer, index) = (holder.to_le_bytes(), dealer.to_le_bytes(), index.to_le_bytes());
+        let mut x = Xof::new(&[PAD, &self.id, seed, &holder, &dealer, &index]);
         std::array::from_fn(|_| x.fq())
     }
 
@@ -206,13 +210,14 @@ impl RoundSetup {
             &holder.to_le_bytes(),
             &packed,
         ]);
+        packed.zeroize();
         std::array::from_fn(|i| h[i])
     }
 
     fn sealing_key(&self, index: u32, dealer: Seat, secret: &Limbs) -> [u8; 32] {
         let mut packed = Vec::with_capacity(packed_len(LIMBS, Q_BITS));
         pack_bits(secret.iter().copied(), Q_BITS, &mut packed);
-        let key = Xof::new(&[
+        let key = Xof::secret(&[
             b"pqtr/tske/v1/layer-key",
             &self.id,
             &index.to_le_bytes(),
@@ -277,6 +282,10 @@ pub struct Layer {
 
 /// The most siblings a seed path can have: its index is 32 bits.
 pub const MAX_SEED_DEPTH: usize = 32;
+/// The longest sealed payload a vote may carry. An honest one holds at most
+/// 255 shares of 2560 bytes, each with a path of at most 32 siblings: under
+/// 933 kB.
+pub const MAX_INNER: usize = 1 << 20;
 
 impl Layer {
     /// Every correction limb is reduced and no list is longer than its
@@ -289,6 +298,13 @@ impl Layer {
             && self.tags.len() <= u16::MAX as usize
             && self.inner.len() <= u32::MAX as usize
             && self.corrections.iter().flatten().all(|&c| c < Q)
+    }
+
+    /// No list is longer than in an honest layer on a roster of `n` seats.
+    /// A longer one is refused with [Self::well_formed], before anything
+    /// is hashed or stored.
+    pub fn bounded(&self, n: usize) -> bool {
+        self.corrections.len() <= n && self.tags.len() <= n && self.inner.len() <= MAX_INNER
     }
 
     /// Injective encoding of whatever the sender put in the layer, valid or
@@ -355,7 +371,7 @@ impl RoundSeeds {
         let seeds: Vec<Option<Seed>> = (0..setup.count())
             .map(|index| {
                 Some(
-                    Xof::new(&[
+                    Xof::secret(&[
                         b"pqtr/tske/v1/round-seed-derive",
                         master,
                         &setup.id,
@@ -375,7 +391,7 @@ impl RoundSeeds {
         let spares = (0..setup.count())
             .map(|index| {
                 Some(
-                    Xof::new(&[
+                    Xof::secret(&[
                         b"pqtr/tske/v1/round-spare",
                         master,
                         &setup.id,
@@ -530,7 +546,7 @@ impl RoundKeys {
             .ok_or(LayerError::NoRoundKey)?;
         let pads = seeds
             .iter()
-            .map(|(&m, seed)| (m, self.setup.pad(seed, m, bind.seat, index)));
+            .map(|(&m, seed)| (m, self.setup.released_pad(seed, m, bind.seat, index)));
         self.open_with_pads(bind, layer, pads, cache)
     }
 
@@ -694,12 +710,13 @@ impl RoundBook {
         // A holder that granted nothing gets a pad nobody can derive, now or
         // after this vote: its share never verifies, and the others still
         // carry the key.
-        let pads: Vec<Limbs> = (0..n as Seat)
-            .map(|m| match self.pads.get(&m) {
-                Some(grant) => Some(grant[index as usize]),
-                None => self.seeds.stand_in(m, index),
-            })
-            .collect::<Option<_>>()?;
+        let mut pads: Zeroizing<Vec<Limbs>> = Zeroizing::new(Vec::with_capacity(n));
+        for m in 0..n as Seat {
+            pads.push(match self.pads.get(&m) {
+                Some(grant) => grant[index as usize],
+                None => self.seeds.stand_in(m, index)?,
+            });
+        }
         // The sharing polynomial of degree 2f goes through the first 2f+1
         // pads. Its value at zero is the secret; at every later seat's point
         // it differs from that seat's pad by the correction.
@@ -711,13 +728,15 @@ impl RoundBook {
                     *a += mul(b, x) as u64;
                 }
             }
-            acc.map(|a| (a % crate::params::Q as u64) as u32)
+            let value = acc.map(reduce);
+            acc.zeroize();
+            value
         };
         let salt = tag_salt(&opening.seed);
         let mut corrections = Vec::with_capacity(n - t);
         let mut tags = Vec::with_capacity(n);
-        for (m, pad) in (0..n as Seat).zip(&pads) {
-            let share = match (m as usize).checked_sub(t) {
+        for (m, pad) in (0..n as Seat).zip(pads.iter()) {
+            let mut share = match (m as usize).checked_sub(t) {
                 None => *pad,
                 Some(k) => {
                     let share = at(1 + k);
@@ -726,6 +745,7 @@ impl RoundBook {
                 }
             };
             tags.push(setup.tag(&salt, index, bind.seat, m, &share));
+            share.zeroize();
         }
         let mut secret = at(0);
         let mut key = setup.sealing_key(index, bind.seat, &secret);

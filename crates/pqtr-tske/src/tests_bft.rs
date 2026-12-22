@@ -763,3 +763,376 @@ fn a_certificate_below_quorum_releases_nothing() {
             .all(|(_, m)| !matches!(m, Msg::Release(_)))
     );
 }
+
+fn node(st: &Stage, seat: Seat) -> &Node {
+    st.net.nodes[seat as usize].as_ref().unwrap()
+}
+
+fn signed_vote(st: &Stage, seat: Seat, kind: VoteKind, height: u64, round: u32, tag: u32) -> Vote {
+    let block = Some(keccak(&[b"some block", &tag.to_le_bytes()]));
+    Vote::sign(9, &st.world.keys[seat as usize], seat, kind, height, round, block)
+}
+
+/// Messages for heights a node has not reached are verified before they are
+/// kept, and kept for the next heights only.
+#[test]
+fn messages_for_later_heights_are_checked_before_they_are_kept() {
+    let mut st = stage("later-heights", &[5, 6]);
+    st.net.start();
+    assert_eq!(node(&st, 0).height, 1);
+    let send = |st: &mut Stage, m: Msg| {
+        let idx = st.net.inject(5, m);
+        st.net.deliver(idx, 0);
+    };
+    // Twenty votes for the next height under signatures that do not verify.
+    for tag in 0..20 {
+        let mut v = signed_vote(&st, 5, VoteKind::Prevote, 2, 0, tag);
+        v.sig[0] ^= 1;
+        send(&mut st, Msg::Vote(v));
+    }
+    // Signed votes for a height beyond the next ones.
+    for tag in 0..20 {
+        let far = 1 + HEIGHTS_AHEAD + 1;
+        let v = signed_vote(&st, 5, VoteKind::Prevote, far, 0, tag);
+        send(&mut st, Msg::Vote(v));
+    }
+    // A decision of a later height whose certificate is two votes.
+    let block = Block {
+        chain_id: 9,
+        height: 2,
+        parent: [7; 32],
+        outcome: 0,
+        carried: vec![],
+        nonce: 0,
+    };
+    let votes = [5u16, 6]
+        .map(|s| {
+            let key = &st.world.keys[s as usize];
+            Vote::sign(9, key, s, VoteKind::Precommit, 2, 0, Some(block.hash()))
+        })
+        .to_vec();
+    let cert = Cert {
+        height: 2,
+        round: 0,
+        block: block.hash(),
+        votes,
+    };
+    send(&mut st, Msg::Decided { block, cert });
+    let held = node(&st, 0).stored();
+    assert_eq!((held.ahead, held.decisions), (0, 0), "{held:?}");
+    // A signed vote for the next height is kept.
+    let v = signed_vote(&st, 5, VoteKind::Prevote, 2, 0, 0);
+    send(&mut st, Msg::Vote(v));
+    assert_eq!(node(&st, 0).stored().ahead, 1);
+}
+
+/// One seat signs as much as it likes: what a node keeps of it is fixed by
+/// the constants, and it stands accused once.
+#[test]
+fn a_seat_cannot_fill_a_node_with_votes() {
+    let mut st = stage("many-votes", &[5, 6]);
+    st.net.start();
+    let before = node(&st, 0).stored();
+    let send = |st: &mut Stage, kind: VoteKind, round: u32, tag: u32| {
+        let v = signed_vote(st, 5, kind, 1, round, tag);
+        let idx = st.net.inject(5, Msg::Vote(v));
+        st.net.deliver(idx, 0);
+    };
+    // 100 values prevoted and 10 precommitted in round 0.
+    (0..100).for_each(|tag| send(&mut st, VoteKind::Prevote, 0, tag));
+    (0..10).for_each(|tag| send(&mut st, VoteKind::Precommit, 0, tag));
+    let round0 = node(&st, 0).stored().votes - before.votes;
+    assert_eq!(round0, VOTES_PER_SEAT + VALUES_BY_NAME + VOTES_PER_SEAT);
+    // One vote in each of the rounds 1 to 60: all of the window, and the
+    // latest few beyond it.
+    (1..=60).for_each(|round| send(&mut st, VoteKind::Prevote, round, 0));
+    let held = node(&st, 0).stored();
+    assert_eq!(
+        held.votes - before.votes - round0,
+        ROUND_WINDOW as usize + FAR_ROUNDS
+    );
+    let pairs = |n: &Node| {
+        let double = |e: &&Evidence| matches!(e, Evidence::DoubleVote(a, _) if a.seat == 5);
+        n.evidence.iter().filter(double).count()
+    };
+    assert_eq!(pairs(node(&st, 0)), 1);
+    st.assert_evidence_names_only(&[5, 6]);
+}
+
+/// A seat that prevotes many values in a round cannot show one node a
+/// quorum and keep it from another: whatever order its votes arrive in,
+/// the node counts it for the value the others voted for.
+#[test]
+fn an_equivocators_votes_count_wherever_they_arrive() {
+    for (flood_first, extra) in [(false, 2), (true, 2), (true, 2 + VALUES_BY_NAME as u32)] {
+        let z = [5u16, 6];
+        let mut st = stage("equivocator", &z);
+        st.net.start();
+        let id = block_of(&st.net, 0).hash();
+        // Seat 0 has the proposal and the prevotes of seats 0, 1 and 2:
+        // three of the five a quorum needs.
+        st.net.deliver_where(&[0, 1, 2], proposal(0));
+        st.net.deliver_where(&[0], votes(VoteKind::Prevote, 0, &[0, 1, 2]));
+        for seat in z {
+            let noise: Vec<usize> = (0..extra)
+                .map(|tag| {
+                    let v = signed_vote(&st, seat, VoteKind::Prevote, 1, 0, tag);
+                    st.net.inject(seat, Msg::Vote(v))
+                })
+                .collect();
+            let real = st.vote(seat, VoteKind::Prevote, 1, 0, Some(id));
+            let order = match flood_first {
+                true => [noise, vec![real]].concat(),
+                false => [vec![real], noise].concat(),
+            };
+            order.into_iter().for_each(|idx| st.net.deliver(idx, 0));
+        }
+        let locked = st.net.log.iter().any(|(from, m)| {
+            matches!(m, Msg::Vote(v) if *from == 0 && v.kind == VoteKind::Precommit && v.block == Some(id))
+        });
+        assert!(locked, "votes for other values first: {flood_first}, {extra} of them");
+    }
+}
+
+/// A proposer signs proposals for every round that is its own, and one
+/// that carries more than any honest block.
+#[test]
+fn a_proposer_cannot_fill_a_node_with_proposals() {
+    let mut st = stage("many-proposals", &[5, 6]);
+    st.net.start();
+    let genesis = st.genesis;
+    let block = |nonce: u64, carried: usize| Block {
+        chain_id: 9,
+        height: 1,
+        parent: genesis,
+        outcome: 0,
+        carried: vec![[1; 32]; carried],
+        nonce,
+    };
+    // Seat 5 proposes in rounds 4, 11, 18, ... of height 1.
+    let before = node(&st, 0).stored().proposals;
+    for k in 0..30u32 {
+        let idx = st.propose(5, 4 + 7 * k, block(k as u64, 0), -1);
+        st.net.deliver(idx, 0);
+    }
+    assert_eq!(node(&st, 0).stored().proposals - before, 1 + FAR_ROUNDS);
+    // Seat 6, round 5: a block that carries one release too many is not
+    // kept, so the round is still free for one that carries the most.
+    let most = CARRIED_SLOTS * 7;
+    for (carried, kept) in [(most + 1, 0), (most, 1)] {
+        let idx = st.propose(6, 5, block(99, carried), -1);
+        st.net.deliver(idx, 0);
+        assert_eq!(node(&st, 0).stored().proposals - before, 1 + FAR_ROUNDS + kept);
+    }
+}
+
+/// A seat signs many releases of one slot. A node keeps two of them, under
+/// different blocks, checks each once, and accuses the seat once per slot
+/// and kind.
+#[test]
+fn releases_are_checked_once_and_kept_per_seat_and_slot() {
+    let z = [2u16, 3];
+    let mut st = stage("many-releases", &z);
+    st.net.start();
+    st.net.flood();
+    let (b1, c1) = node(&st, 0).decided[&1].clone();
+    let key3 = st.world.keys[3].clone();
+    let ahead = st.slot(2, 1);
+    let first = st
+        .loot
+        .get_mut(&3)
+        .unwrap()
+        .release(&key3, ahead, keccak(&[b"guess", &[0]]), [0; 32])
+        .unwrap();
+    let before = node(&st, 0).stored();
+    let send = |st: &mut Stage, r: SignedRelease| {
+        let idx = st.net.inject(3, Msg::Release(r));
+        st.net.deliver(idx, 0);
+    };
+    // Five whose share is not the committed one, and one nobody signed:
+    // none is kept, and the first is the evidence.
+    for i in 0..5u32 {
+        let mut r = first.clone();
+        r.rel.share[0] = (r.rel.share[0] + 1 + i) % Q;
+        r.rel.cert = [i as u8; 32];
+        r.sig = key3.sign(&r.rel.digest());
+        send(&mut st, r);
+    }
+    let mut unsigned = first.clone();
+    unsigned.rel.block = [9; 32];
+    send(&mut st, unsigned);
+    // Ten releases of a slot of the next height, each naming another block:
+    // two are kept, and the rest are not looked at.
+    for i in 0..10u8 {
+        let mut r = first.clone();
+        r.rel.block = keccak(&[b"guess", &[i]]);
+        r.sig = key3.sign(&r.rel.digest());
+        send(&mut st, r);
+    }
+    let held = node(&st, 0).stored();
+    assert_eq!(held.releases - before.releases, RELEASES_PER_SEAT);
+    assert_eq!(held.evidence - before.evidence, 1, "one bad release");
+
+    // Height 2 decides a block of outcome 1, which the slot realises. Both
+    // kept releases name another block; the seat is accused of it once.
+    let b2 = Block {
+        chain_id: 9,
+        height: 2,
+        parent: b1.hash(),
+        outcome: 1,
+        carried: vec![],
+        nonce: 7,
+    };
+    let _ = c1;
+    st.propose(2, 0, b2.clone(), -1);
+    for s in z {
+        st.vote(s, VoteKind::Precommit, 2, 0, Some(b2.hash()));
+    }
+    st.net.flood();
+    let n0 = node(&st, 0);
+    assert_eq!(n0.decided[&2].0, b2);
+    let losing = |e: &&Evidence| matches!(e, Evidence::LosingRelease { release, .. } if release.rel.slot as usize == ahead);
+    assert_eq!(n0.evidence.iter().filter(losing).count(), 1);
+    st.assert_evidence_names_only(&z);
+    // At height 3 the releases of height 1 are gone, and those of height 2
+    // are one per honest seat and slot beside the two of seat 3.
+    assert_eq!(n0.height, 3);
+    let rounds: Vec<u64> = n0
+        .releases
+        .values()
+        .map(|r| st.pool.setup.slots[r.rel.slot as usize].round)
+        .collect();
+    assert!(rounds.iter().all(|r| *r == 2), "{rounds:?}");
+    assert_eq!(rounds.len(), 5 * 2 + RELEASES_PER_SEAT);
+}
+
+/// A chain whose first height is 0: the proposer has no height below to
+/// carry releases of.
+#[test]
+fn the_first_proposer_of_a_chain_from_height_zero_carries_nothing() {
+    let mut st = stage("height-zero", &[0, 3]);
+    let mut n0 = Node::new(0, st.world.keys[0].clone(), st.net.chain.clone(), st.genesis, 0);
+    let book = st.loot.remove(&0).unwrap();
+    assert!(n0.add_pool(st.pool.clone(), book).unwrap().is_empty());
+    let key3 = st.world.keys[3].clone();
+    let slot = st.slot(1, 0);
+    let r = st.loot.get_mut(&3).unwrap().release(&key3, slot, [1; 32], [2; 32]).unwrap();
+    n0.handle(&Msg::Release(r));
+    assert_eq!(n0.stored().releases, 1);
+    let out = n0.start_round(0);
+    let carried = out.iter().find_map(|m| match m {
+        Msg::Proposal(p) if p.block.height == 0 => Some(p.block.carried.len()),
+        _ => None,
+    });
+    assert_eq!(carried, Some(0));
+}
+
+/// Seat 6 hears nothing while the others decide five heights and go twelve
+/// rounds into the sixth. Then it is sent everything at once, newest first:
+/// decisions in descending order, and the votes of rounds long past. It
+/// reaches the others' height from the decisions and their round from
+/// their next votes, and takes part in the decision of the height.
+#[test]
+fn a_node_far_behind_catches_up_from_messages_in_any_order() {
+    let mut st = stage("behind", &[]);
+    let others: Vec<Seat> = (0..6).collect();
+    let all: Vec<Seat> = (0..7).collect();
+    st.net.start();
+    // Seats 1 to 5 propose heights 1 to 5; seat 6 would propose height 6.
+    st.net.deliver_where(&others, |_, _| true);
+    let votes_of_6 = |_: Seat, m: &Msg| matches!(m, Msg::Vote(v) if v.height == 6);
+    for _ in 0..12 {
+        others.iter().for_each(|&s| st.net.timeout(s, Timeout::Propose));
+        st.net.deliver_where(&others, votes_of_6);
+        others.iter().for_each(|&s| st.net.timeout(s, Timeout::Precommit));
+    }
+    assert!(others.iter().all(|&s| (node(&st, s).height, node(&st, s).round) == (6, 12)));
+    assert_eq!((node(&st, 6).height, node(&st, 6).round), (1, 0));
+
+    for idx in (0..st.net.log.len()).rev() {
+        st.net.deliver(idx, 6);
+    }
+    let n6 = node(&st, 6);
+    assert_eq!((n6.height, n6.round), (6, 0));
+    let held = n6.stored();
+    assert_eq!((held.ahead, held.decisions, held.decided), (0, 0, 5), "{held:?}");
+    assert!((1..=5).all(|h| n6.decided[&h].0 == node(&st, 0).decided[&h].0));
+
+    // The others' next votes are in round 12: beyond the window of a node
+    // in round 0, and f+1 of them move it there.
+    others.iter().for_each(|&s| st.net.timeout(s, Timeout::Propose));
+    st.net.deliver_where(&[6], |_, m| matches!(m, Msg::Vote(v) if v.height == 6 && v.round == 12));
+    assert_eq!((node(&st, 6).height, node(&st, 6).round), (6, 12));
+
+    // Round 12 ends without a value; seat 5 proposes in round 13.
+    st.net.timeout(6, Timeout::Propose);
+    st.net.deliver_where(&all, votes_of_6);
+    all.iter().for_each(|&s| st.net.timeout(s, Timeout::Precommit));
+    let upto_6 = |_: Seat, m: &Msg| match m {
+        Msg::Proposal(p) => p.block.height <= 6,
+        Msg::Vote(v) => v.height <= 6,
+        Msg::Decided { block, .. } => block.height <= 6,
+        Msg::Release(_) => true,
+    };
+    st.net.deliver_where(&all, upto_6);
+    let decided = &node(&st, 0).decided[&6].0;
+    assert!(all.iter().all(|&s| node(&st, s).height == 7 && node(&st, s).decided[&6].0 == *decided));
+    let voted = st.net.log.iter().any(|(from, m)| {
+        matches!(m, Msg::Vote(v) if *from == 6 && v.height == 6 && v.round == 13 && v.block == Some(decided.hash()))
+    });
+    assert!(voted, "seat 6 voted for the block that was decided");
+}
+
+/// What a caller can hand the public functions of the chain, the pool and
+/// the release without a panic.
+#[test]
+fn public_functions_refuse_what_they_cannot_take() {
+    let st = stage("typed", &[]);
+    let roster = st.world.setup.roster.clone();
+    assert_eq!(Chain::new(9, vec![]).err(), Some(RosterSize(0)));
+    assert_eq!(Chain::new(9, roster[..3].to_vec()).err(), Some(RosterSize(3)));
+    let chain = Chain::new(9, roster).unwrap();
+    let empty = Chain {
+        chain_id: 9,
+        roster: vec![],
+    };
+    assert_eq!((empty.f(), empty.proposer(u64::MAX, u32::MAX)), (0, 0));
+    // (2^64 - 1) mod 7 = 1 and (2^32 - 1) mod 7 = 3.
+    assert_eq!(chain.proposer(u64::MAX, u32::MAX), 4);
+    let block = Block {
+        chain_id: 9,
+        height: u64::MAX,
+        parent: [0; 32],
+        outcome: 0,
+        carried: vec![],
+        nonce: 0,
+    };
+    let p = Proposal::sign(&st.world.keys[4], 4, u32::MAX, block, -1);
+    assert!(p.verify(&chain) && !p.verify(&empty));
+
+    let share = vec![0u32; KN];
+    let seat_7 = BTreeMap::from([(7 as Seat, share.as_slice())]);
+    assert_eq!(interpolate(&st.pool, 0, &seat_7), Err(CombineError::Seat(7)));
+    assert_eq!(interpolate(&st.pool, 99, &BTreeMap::new()), Err(CombineError::Slot));
+    let unfinished = PoolPublic::new(st.world.setup.clone(), crate::dkg::Public::default());
+    assert!(matches!(unfinished, Err(crate::pool::Unfinished)));
+
+    // A vote whose layer is longer than an honest one is no vote.
+    let layer = |corrections: usize| crate::roundkey::Layer {
+        opening: crate::roundkey::SeedOpening {
+            seed: [0; 32],
+            path: pqtr_core::merkle::Path {
+                index: 0,
+                siblings: vec![],
+            },
+        },
+        corrections: vec![[0; crate::roundkey::LIMBS]; corrections],
+        tags: vec![],
+        inner: vec![],
+    };
+    let vote = |corrections: usize| {
+        let (key, id) = (&st.world.keys[0], Some([3; 32]));
+        Vote::sign_with_layer(9, key, 0, VoteKind::Precommit, 1, 0, id, Some(layer(corrections)))
+    };
+    assert!(vote(7).verify(&chain) && !vote(8).verify(&chain));
+}

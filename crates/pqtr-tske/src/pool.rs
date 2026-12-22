@@ -56,9 +56,28 @@ impl PublicKey {
     }
 }
 
+/// A generation whose verdict has not named the signs of every slot has
+/// no pool.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unfinished;
+
 impl PoolPublic {
-    pub fn new(setup: Arc<Setup>, public: Public) -> Self {
-        Self {
+    /// The pool of a generation whose verdict was `Step::Done`: every slot
+    /// has its key, signs, fingerprint and correction.
+    pub fn new(setup: Arc<Setup>, public: Public) -> Result<Self, Unfinished> {
+        let slots = setup.slots.len();
+        let lens = [
+            public.correction.len(),
+            public.cand.len(),
+            public.signs.len(),
+            public.t.len(),
+            public.rho2.len(),
+            public.psi.len(),
+        ];
+        if lens != [slots; 6] {
+            return Err(Unfinished);
+        }
+        Ok(Self {
             setup,
             qualified: public.active,
             named: public.named,
@@ -69,7 +88,7 @@ impl PoolPublic {
             rho2: public.rho2,
             psi: public.psi,
             share_roots: public.share_roots,
-        }
+        })
     }
 
     pub fn public_key(&self, slot: usize) -> PublicKey {

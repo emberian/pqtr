@@ -30,19 +30,32 @@ use crate::validator::ShareBook;
 use pqtr_core::{Hash, keccak};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use zeroize::Zeroizing;
 
 pub struct Chain {
     pub chain_id: u64,
     pub roster: Vec<VerifyKey>,
 }
 
+/// A roster no chain can run on: fewer than four seats, or more than a
+/// seat number can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RosterSize(pub usize);
+
 impl Chain {
+    pub fn new(chain_id: u64, roster: Vec<VerifyKey>) -> Result<Self, RosterSize> {
+        match roster.len() {
+            4..=0x1_0000 => Ok(Self { chain_id, roster }),
+            n => Err(RosterSize(n)),
+        }
+    }
+
     pub fn n(&self) -> usize {
         self.roster.len()
     }
 
     pub fn f(&self) -> usize {
-        (self.n() - 1) / 3
+        self.n().saturating_sub(1) / 3
     }
 
     /// n - f: two quorums share more than f seats for every n.
@@ -50,8 +63,10 @@ impl Chain {
         self.n() - self.f()
     }
 
+    /// Seat (height + round) mod n, for every height and round.
     pub fn proposer(&self, height: u64, round: u32) -> Seat {
-        ((height + round as u64) % self.n() as u64) as Seat
+        let n = self.n().max(1) as u64;
+        ((height % n + round as u64 % n) % n) as Seat
     }
 }
 
@@ -67,7 +82,18 @@ pub struct Block {
     pub nonce: u64,
 }
 
+/// Slots of one height whose releases a block may carry, one release per
+/// seat each. An honest proposer carries the releases of the slots the block
+/// below realised, and a vote's payload counts its shares in one byte.
+pub const CARRIED_SLOTS: usize = 255;
+
 impl Block {
+    /// The block carries no more than an honest proposer's could on a
+    /// roster of `n` seats. A node stores, proposes and decides no other.
+    pub fn bounded(&self, n: usize) -> bool {
+        self.carried.len() <= CARRIED_SLOTS * n
+    }
+
     pub fn hash(&self) -> Hash {
         let mut enc = vec![];
         enc.extend(self.chain_id.to_le_bytes());
@@ -158,7 +184,10 @@ impl Vote {
 
     pub fn verify(&self, chain: &Chain) -> bool {
         (self.seat as usize) < chain.n()
-            && self.layer.as_ref().is_none_or(Layer::well_formed)
+            && self
+                .layer
+                .as_ref()
+                .is_none_or(|l| l.well_formed() && l.bounded(chain.n()))
             && chain.roster[self.seat as usize].verify(
                 &Self::digest(
                     chain.chain_id,
@@ -218,10 +247,12 @@ impl Proposal {
     pub fn verify(&self, chain: &Chain) -> bool {
         self.block.chain_id == chain.chain_id
             && self.seat == chain.proposer(self.block.height, self.round)
-            && chain.roster[self.seat as usize].verify(
-                &Self::digest(self.round, &self.block, self.valid_round),
-                &self.sig,
-            )
+            && chain.roster.get(self.seat as usize).is_some_and(|key| {
+                key.verify(
+                    &Self::digest(self.round, &self.block, self.valid_round),
+                    &self.sig,
+                )
+            })
     }
 }
 
@@ -248,15 +279,19 @@ impl Cert {
     }
 
     pub fn verify(&self, chain: &Chain) -> bool {
+        // Who voted for what is read off the votes before any signature
+        // is checked.
         let mut seats = BTreeSet::new();
-        self.votes.iter().all(|v| {
-            v.kind == VoteKind::Precommit
-                && v.height == self.height
-                && v.round == self.round
-                && v.block == Some(self.block)
-                && v.verify(chain)
-                && seats.insert(v.seat)
-        }) && seats.len() >= chain.quorum()
+        self.votes.len() <= chain.n()
+            && self.votes.iter().all(|v| {
+                v.kind == VoteKind::Precommit
+                    && v.height == self.height
+                    && v.round == self.round
+                    && v.block == Some(self.block)
+                    && seats.insert(v.seat)
+            })
+            && seats.len() >= chain.quorum()
+            && self.votes.iter().all(|v| v.verify(chain))
     }
 
     /// The certificate decides exactly this block.
@@ -323,9 +358,26 @@ fn pool_of<'a>(pools: &'a [Arc<PoolPublic>], r: &SignedRelease) -> Option<&'a Ar
 
 /// Whether deciding `block` realises `slot`.
 fn realises(block: &Block, slot: &pqtr_core::Slot) -> bool {
-    slot.chain_id == block.chain_id
-        && slot.round == block.height
-        && (slot.outcome == block.outcome || slot.outcome == OUTCOME_ANY)
+    realised_by(block.chain_id, block.height, block.outcome, slot)
+}
+
+fn realised_by(chain_id: u64, height: u64, outcome: u32, slot: &pqtr_core::Slot) -> bool {
+    slot.chain_id == chain_id
+        && slot.round == height
+        && (slot.outcome == outcome || slot.outcome == OUTCOME_ANY)
+}
+
+/// A release of `slot` that the decision of the slot's height convicts: it
+/// names another block than the decided one, or the decided block does not
+/// realise the slot.
+fn loses(rel: &crate::release::Release, slot: &pqtr_core::Slot, block: &Block, cert: &Cert) -> bool {
+    let realised = slot.outcome == block.outcome || slot.outcome == OUTCOME_ANY;
+    block.height == slot.round && (rel.block != cert.block || !realised)
+}
+
+fn slot_of(pools: &[Arc<PoolPublic>], r: &SignedRelease) -> Option<pqtr_core::Slot> {
+    let p = pool_of(pools, r)?;
+    Some(p.setup.slots[r.rel.slot as usize])
 }
 
 fn release_signed(pools: &[Arc<PoolPublic>], r: &SignedRelease) -> Option<pqtr_core::Slot> {
@@ -336,6 +388,21 @@ fn release_signed(pools: &[Arc<PoolPublic>], r: &SignedRelease) -> Option<pqtr_c
 }
 
 impl Evidence {
+    /// The accused seat, the kind of evidence and, for a release, its pool
+    /// and slot: a node keeps one piece of evidence per key.
+    pub(crate) fn key(&self) -> (Seat, u8, Hash, u32) {
+        let of = |kind: u8, r: &SignedRelease| (r.rel.seat, kind, r.rel.pool, r.rel.slot);
+        match self {
+            Evidence::DoubleVote(a, _) => (a.seat, 0, [0; 32], 0),
+            Evidence::WrongLayer { vote, .. } => (vote.seat, 1, [0; 32], 0),
+            Evidence::LosingRelease { release, .. } => of(2, release),
+            Evidence::EarlyRelease { release, .. } => of(3, release),
+            Evidence::BadRelease(release) => of(4, release),
+        }
+    }
+
+    /// The comparisons come first, then the one signature of the accused,
+    /// then the certificate's.
     pub fn verify(&self, chain: &Chain, pools: &[Arc<PoolPublic>]) -> Option<Seat> {
         match self {
             Evidence::DoubleVote(a, b) => (a.seat == b.seat
@@ -370,24 +437,24 @@ impl Evidence {
                 block,
                 cert,
             } => {
-                let slot = release_signed(pools, release)?;
-                let realised = slot.outcome == block.outcome || slot.outcome == OUTCOME_ANY;
+                let slot = slot_of(pools, release)?;
                 (slot.chain_id == chain.chain_id
-                    && cert.decides(chain, block)
-                    && block.height == slot.round
-                    && (release.rel.block != cert.block || !realised))
-                    .then_some(release.rel.seat)
+                    && loses(&release.rel, &slot, block, cert)
+                    && release_signed(pools, release).is_some()
+                    && cert.decides(chain, block))
+                .then_some(release.rel.seat)
             }
             Evidence::EarlyRelease {
                 release,
                 block,
                 cert,
             } => {
-                let slot = release_signed(pools, release)?;
+                let slot = slot_of(pools, release)?;
                 (slot.chain_id == chain.chain_id
-                    && cert.decides(chain, block)
                     && block.height <= slot.round
-                    && block.carried.contains(&release.rel.digest()))
+                    && block.carried.contains(&release.rel.digest())
+                    && release_signed(pools, release).is_some()
+                    && cert.decides(chain, block))
                 .then_some(release.rel.seat)
             }
             Evidence::BadRelease(release) => {
@@ -466,22 +533,28 @@ pub fn open_cert(
         let Ok(opened) = keys.open(bind, layer, &seeds, &mut cache) else {
             continue;
         };
-        for s in decode_vote_shares(&opened.payload).unwrap_or_default() {
+        let mut wrong = false;
+        for mut s in decode_vote_shares(&opened.payload).unwrap_or_default() {
             let Some(p) = pools.iter().position(|p| p.setup.id == s.pool) else {
                 continue;
             };
             let slot = s.slot as usize;
             match pools[p].setup.slots.get(slot) {
-                Some(named) if !realises(block, named) => out.evidence.push(Evidence::WrongLayer {
-                    vote: (*vote).clone(),
-                    block: block.clone(),
-                    key: opened.key,
-                }),
+                Some(named) if !realises(block, named) => wrong = true,
                 Some(_) if verify_share(&pools[p], slot, seat, &s.share, &s.salt, &s.path).is_ok() => {
-                    shares.entry((p, slot)).or_default().insert(seat, s.share);
+                    let share = std::mem::take(&mut s.share);
+                    shares.entry((p, slot)).or_default().insert(seat, share);
                 }
                 _ => {}
             }
+        }
+        // One piece of evidence per vote, however many foreign shares.
+        if wrong {
+            out.evidence.push(Evidence::WrongLayer {
+                vote: (*vote).clone(),
+                block: block.clone(),
+                key: opened.key,
+            });
         }
     }
     for ((p, slot), by_seat) in shares {
@@ -499,6 +572,191 @@ enum Step {
     Propose,
     Prevote,
     Precommit,
+}
+
+/// Rounds above its own for which a node keeps every vote and proposal of a
+/// height. An honest seat is rarely further ahead than a few timeouts.
+pub const ROUND_WINDOW: u32 = 8;
+/// Beyond the window a seat holds a place in at most this many rounds, its
+/// latest. Honest seats only move forward, so their latest rounds are the
+/// ones the f+1 skip of line 55 needs; a faulty seat fills its own places
+/// and nobody else's.
+pub const FAR_ROUNDS: usize = 4;
+/// Distinct votes kept per seat, kind and round: the first, and one more,
+/// which with the first is evidence against the seat.
+pub const VOTES_PER_SEAT: usize = 2;
+/// Further values a seat prevoted in one round that a node records by name,
+/// 33 bytes each, once it holds the seat's two votes. A node must not lose
+/// sight of a value another node counted the seat for, or a lock one node
+/// took could never be shown to the rest; a seat that signs more values
+/// than this in one round counts for every value there ([Node::count]).
+pub const VALUES_BY_NAME: usize = 64;
+/// Heights above its own for which a node keeps votes, proposals and
+/// releases. A node further behind than this needs none of them: those
+/// heights are decided, and it catches up through their decisions.
+pub const HEIGHTS_AHEAD: u64 = 2;
+/// Heights above its own for which a node keeps a verified decision that it
+/// cannot apply yet. Decisions sent in ascending order need no room at all;
+/// this is for a network that reorders them.
+pub const DECISIONS_AHEAD: u64 = 8;
+/// Decided heights kept with block and certificate, for evidence about
+/// releases of their slots. Honest releases follow the decision by one
+/// message; an older height is remembered by its block hash, outcome and
+/// certificate digest alone.
+pub const DECIDED_KEPT: u64 = 16;
+/// Releases kept per seat and slot, each under a different block. At most
+/// one names the block that is decided, so a seat that released a slot under
+/// any other block has one of them here when the decision comes.
+pub const RELEASES_PER_SEAT: usize = 2;
+
+/// Votes and proposals of one height.
+#[derive(Default)]
+struct Tally {
+    /// By round: the first verified proposal, with its block's hash.
+    proposals: BTreeMap<u32, (Hash, Proposal)>,
+    /// Distinct signed votes by seat, at most [VOTES_PER_SEAT]. A seat that
+    /// signs two values in a round counts for both, as in the algorithm's
+    /// message sets, and the pair is evidence.
+    votes: BTreeMap<(VoteKind, u32), BTreeMap<Seat, Vec<Vote>>>,
+    /// By round and seat: the further values the seat prevoted, each under
+    /// a verified signature, at most [VALUES_BY_NAME].
+    named: BTreeMap<(u32, Seat), BTreeSet<Option<Hash>>>,
+    /// Per seat, the rounds beyond the window in which it holds a vote or
+    /// a proposal.
+    far: BTreeMap<Seat, BTreeSet<u32>>,
+}
+
+impl Tally {
+    /// Whether `seat` may hold something in `round` when the node is in
+    /// round `now`.
+    fn room(&self, seat: Seat, round: u32, now: u32) -> bool {
+        let edge = now.saturating_add(ROUND_WINDOW);
+        if round <= edge {
+            return true;
+        }
+        let far = self.far.get(&seat).into_iter().flatten().copied();
+        let held: Vec<u32> = far.filter(|r| *r > edge).collect();
+        held.contains(&round) || held.len() < FAR_ROUNDS || held[0] < round
+    }
+
+    /// Take the place [Self::room] found. When the seat's places beyond the
+    /// window are full, what it holds in the lowest of them goes.
+    fn place(&mut self, chain: &Chain, height: u64, seat: Seat, round: u32, now: u32) {
+        let edge = now.saturating_add(ROUND_WINDOW);
+        if round <= edge {
+            return;
+        }
+        let far = self.far.entry(seat).or_default();
+        far.retain(|r| *r > edge);
+        let full = far.len() >= FAR_ROUNDS && !far.contains(&round);
+        let gone = if full { far.pop_first() } else { None };
+        far.insert(round);
+        let Some(low) = gone else {
+            return;
+        };
+        for kind in [VoteKind::Prevote, VoteKind::Precommit] {
+            if let Some(seats) = self.votes.get_mut(&(kind, low)) {
+                seats.remove(&seat);
+                if seats.is_empty() {
+                    self.votes.remove(&(kind, low));
+                }
+            }
+        }
+        self.named.remove(&(low, seat));
+        if chain.proposer(height, low) == seat {
+            self.proposals.remove(&low);
+        }
+    }
+
+    /// Store a vote of this height. Everything that costs nothing comes
+    /// before the signature, and nothing is stored or displaced before it.
+    /// Returns the pair that convicts the seat when this is its second
+    /// distinct vote of the kind and round.
+    fn admit_vote(&mut self, chain: &Chain, height: u64, now: u32, v: &Vote) -> Option<Evidence> {
+        if v.seat as usize >= chain.n() {
+            return None;
+        }
+        let seen = self.votes.get(&(v.kind, v.round)).and_then(|m| m.get(&v.seat));
+        let known = |old: &Vote| old.block == v.block && old.layer == v.layer;
+        if seen.is_some_and(|s| s.iter().any(known)) || !self.room(v.seat, v.round, now) {
+            return None;
+        }
+        if seen.is_some_and(|s| s.len() >= VOTES_PER_SEAT) {
+            // The seat's two votes are held. A further prevote is recorded
+            // by the value it names; a further precommit could only matter
+            // inside a certificate, which arrives whole.
+            let names = self.named.get(&(v.round, v.seat));
+            if v.kind == VoteKind::Prevote
+                && seen.is_some_and(|s| s.iter().all(|old| old.block != v.block))
+                && names.is_none_or(|m| m.len() < VALUES_BY_NAME && !m.contains(&v.block))
+                && v.verify(chain)
+            {
+                self.place(chain, height, v.seat, v.round, now);
+                self.named.entry((v.round, v.seat)).or_default().insert(v.block);
+            }
+            return None;
+        }
+        if !v.verify(chain) {
+            return None;
+        }
+        self.place(chain, height, v.seat, v.round, now);
+        let seen = self
+            .votes
+            .entry((v.kind, v.round))
+            .or_default()
+            .entry(v.seat)
+            .or_default();
+        let pair = seen
+            .first()
+            .map(|old| Evidence::DoubleVote(old.clone(), v.clone()));
+        seen.push(v.clone());
+        pair
+    }
+
+    /// Store the first verified proposal of a round of this height.
+    fn admit_proposal(&mut self, chain: &Chain, height: u64, now: u32, p: &Proposal) {
+        if p.block.height != height
+            || self.proposals.contains_key(&p.round)
+            || p.seat != chain.proposer(height, p.round)
+            || !p.block.bounded(chain.n())
+            || !self.room(p.seat, p.round, now)
+            || !p.verify(chain)
+        {
+            return;
+        }
+        self.place(chain, height, p.seat, p.round, now);
+        self.proposals.insert(p.round, (p.block.hash(), p.clone()));
+    }
+
+    fn held(&self) -> (usize, usize) {
+        let votes = self.votes.values().flat_map(|m| m.values()).map(Vec::len);
+        let named = self.named.values().map(BTreeSet::len);
+        (votes.sum::<usize>() + named.sum::<usize>(), self.proposals.len())
+    }
+}
+
+/// What a node remembers of a decided height for good.
+#[derive(Clone, Copy)]
+struct Settled {
+    block: Hash,
+    outcome: u32,
+    cert: Hash,
+}
+
+/// How much a node holds of what other parties can send it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stored {
+    /// Votes and proposals of the node's height.
+    pub votes: usize,
+    pub proposals: usize,
+    /// Votes and proposals of later heights.
+    pub ahead: usize,
+    /// Decisions of later heights.
+    pub decisions: usize,
+    /// Decided heights kept with block and certificate.
+    pub decided: usize,
+    pub releases: usize,
+    pub evidence: usize,
 }
 
 pub struct Node {
@@ -519,21 +777,31 @@ pub struct Node {
     prev: Hash,
     locked: Option<(u32, Hash)>,
     valid: Option<(u32, Hash)>,
-    proposals: BTreeMap<u32, Proposal>,
-    blocks: BTreeMap<Hash, Block>,
-    /// Every distinct signed vote, by seat. A seat that signs two values in
-    /// a round counts for both, as in the algorithm's message sets; that
-    /// keeps a lock provable to everyone, and the pair is evidence.
-    votes: BTreeMap<(VoteKind, u32), BTreeMap<Seat, Vec<Vote>>>,
+    cur: Tally,
+    /// Verified votes and proposals of the next [HEIGHTS_AHEAD] heights.
+    ahead: BTreeMap<u64, Tally>,
+    /// Verified decisions of the next [DECISIONS_AHEAD] heights, one each.
+    decisions: BTreeMap<u64, (Block, Cert)>,
     polka_handled: BTreeSet<u32>,
     prevote_timer: bool,
     precommit_timer: bool,
+    /// The last [DECIDED_KEPT] decided heights.
     pub decided: BTreeMap<u64, (Block, Cert)>,
-    /// Signed releases seen, by digest.
+    /// Every decided height.
+    settled: BTreeMap<u64, Settled>,
+    /// Release digests carried by the blocks in `decided`, with the lowest
+    /// height that carried each.
+    carried: BTreeMap<Hash, u64>,
+    /// Releases whose signature and share verified, by digest: those of
+    /// slots from the height below this node's to [HEIGHTS_AHEAD] above
+    /// it, at most [RELEASES_PER_SEAT] per seat and slot.
     pub releases: BTreeMap<Hash, SignedRelease>,
+    /// The digests in `releases` by pool, slot and seat.
+    by_seat: BTreeMap<(Hash, u32, Seat), Vec<Hash>>,
+    /// At most one piece per seat and kind for votes, and one per seat,
+    /// kind and slot for releases.
     pub evidence: Vec<Evidence>,
-    /// Messages for heights this node has not reached.
-    future: Vec<Msg>,
+    accused: BTreeSet<(Seat, u8, Hash, u32)>,
 }
 
 impl Node {
@@ -559,16 +827,32 @@ impl Node {
             prev: genesis,
             locked: None,
             valid: None,
-            proposals: BTreeMap::new(),
-            blocks: BTreeMap::new(),
-            votes: BTreeMap::new(),
+            cur: Tally::default(),
+            ahead: BTreeMap::new(),
+            decisions: BTreeMap::new(),
             polka_handled: BTreeSet::new(),
             prevote_timer: false,
             precommit_timer: false,
             decided: BTreeMap::new(),
+            settled: BTreeMap::new(),
+            carried: BTreeMap::new(),
             releases: BTreeMap::new(),
+            by_seat: BTreeMap::new(),
             evidence: vec![],
-            future: vec![],
+            accused: BTreeSet::new(),
+        }
+    }
+
+    pub fn stored(&self) -> Stored {
+        let (votes, proposals) = self.cur.held();
+        Stored {
+            votes,
+            proposals,
+            ahead: self.ahead.values().map(|t| t.held().0 + t.held().1).sum(),
+            decisions: self.decisions.len(),
+            decided: self.decided.len(),
+            releases: self.releases.len(),
+            evidence: self.evidence.len(),
         }
     }
 
@@ -620,18 +904,18 @@ impl Node {
             .enumerate()
             .filter(|(_, s)| s.round < self.height)
             .collect();
+        self.pools.push(pool);
         for (i, slot) in past {
-            match self.decided.get(&slot.round) {
-                Some((block, cert)) if realises(block, &slot) => {
-                    if let Some(r) = book.release(&self.key, i, cert.block, cert.digest()) {
-                        self.releases.insert(r.rel.digest(), r.clone());
+            match self.settled.get(&slot.round).copied() {
+                Some(s) if realised_by(self.chain.chain_id, slot.round, s.outcome, &slot) => {
+                    if let Some(r) = book.release(&self.key, i, s.block, s.cert) {
+                        self.keep(&r);
                         out.push(Msg::Release(r));
                     }
                 }
                 _ => book.erase(i),
             }
         }
-        self.pools.push(pool);
         self.books.push(book);
         Ok(out)
     }
@@ -659,23 +943,36 @@ impl Node {
             self.valid.map(|(r, b)| (r, b[0])),
             self.prevote_timer,
             self.precommit_timer,
-            self.proposals
+            self.cur
+                .proposals
                 .iter()
-                .map(|(r, p)| (*r, p.block.hash()[0], p.valid_round))
+                .map(|(r, (id, p))| (*r, id[0], p.valid_round))
                 .collect::<Vec<_>>(),
         )
     }
 
+    /// Seats counted for `block` in a round: those with a vote for it, held
+    /// in full or, for a prevote, by name. A seat that has prevoted more
+    /// values in the round than a node records ([VOTES_PER_SEAT] and
+    /// [VALUES_BY_NAME]) counts as a prevote for every value: it is proved
+    /// faulty many times over, and a quorum counted this way still has f+1
+    /// honest prevotes, which is all the algorithm's proofs use. Precommits
+    /// count as signed and held, since a certificate is made of them.
     fn count(&self, kind: VoteKind, round: u32, block: Option<Hash>) -> usize {
-        self.votes.get(&(kind, round)).map_or(0, |m| {
-            m.values()
-                .filter(|vs| vs.iter().any(|v| v.block == block))
+        let named = |seat: &Seat| {
+            let names = self.cur.named.get(&(round, *seat));
+            kind == VoteKind::Prevote
+                && names.is_some_and(|m| m.len() >= VALUES_BY_NAME || m.contains(&block))
+        };
+        self.cur.votes.get(&(kind, round)).map_or(0, |m| {
+            m.iter()
+                .filter(|(seat, vs)| vs.iter().any(|v| v.block == block) || named(seat))
                 .count()
         })
     }
 
     fn count_any(&self, kind: VoteKind, round: u32) -> usize {
-        self.votes.get(&(kind, round)).map_or(0, |m| m.len())
+        self.cur.votes.get(&(kind, round)).map_or(0, |m| m.len())
     }
 
     fn vote(&mut self, kind: VoteKind, block: Option<Hash>, out: &mut Vec<Msg>) {
@@ -699,7 +996,8 @@ impl Node {
             block,
             layer,
         );
-        self.votes
+        self.cur
+            .votes
             .entry((kind, self.round))
             .or_default()
             .entry(self.seat)
@@ -711,7 +1009,9 @@ impl Node {
     /// What the precommit for `block` in the current round carries: this
     /// node's seed of the round, and its shares of the slots the block
     /// realises under its sealing key of the round. The seed goes out even
-    /// when the node holds no share, because the others' keys need it.
+    /// when the node holds no share, because the others' keys need it. More
+    /// shares than a payload can count go by the release after the decision
+    /// instead.
     fn layer_for(&self, block: &Block) -> Option<Layer> {
         let shares: Vec<VoteShare> = self
             .books
@@ -730,9 +1030,12 @@ impl Node {
             seat: self.seat,
             block: block.hash(),
         };
-        self.round_book
-            .as_ref()?
-            .layer(&bind, &encode_vote_shares(&shares))
+        let payload = Zeroizing::new(
+            encode_vote_shares(&shares)
+                .or_else(|_| encode_vote_shares(&[]))
+                .ok()?,
+        );
+        self.round_book.as_ref()?.layer(&bind, &payload)
     }
 
     fn block_ok(&self, b: &Block) -> bool {
@@ -756,135 +1059,177 @@ impl Node {
         if self.chain.proposer(self.height, round) != self.seat {
             return;
         }
-        let (block, valid_round) = match self.valid {
-            Some((r, id)) => (self.blocks[&id].clone(), r as i64),
-            None => {
-                // One release per seat and slot, and only one that verifies:
-                // at most n digests per slot of the height.
-                let mut first = BTreeSet::new();
-                let carried = self
-                    .releases
-                    .iter()
-                    .filter(|(_, r)| self.release_round(r) == Some(self.height - 1))
-                    .filter(|(_, r)| {
-                        pool_of(&self.pools, r).is_some_and(|p| verify_release(p, r).is_ok())
-                            && first.insert((r.rel.pool, r.rel.slot, r.rel.seat))
-                    })
-                    .map(|(d, _)| *d)
-                    .collect();
-                let block = Block {
-                    chain_id: self.chain.chain_id,
-                    height: self.height,
-                    parent: self.prev,
-                    outcome: self.outcome,
-                    carried,
-                    nonce: (self.seat as u64) << 32 | round as u64,
-                };
-                (block, -1)
-            }
-        };
+        let valid = self.valid.and_then(|(r, id)| {
+            let (held, p) = self.cur.proposals.get(&r)?;
+            (*held == id).then(|| (p.block.clone(), r as i64))
+        });
+        let (block, valid_round) = valid.unwrap_or_else(|| {
+            // One release per seat and slot of the height below. Each was
+            // verified when it was stored.
+            let below = self.height.checked_sub(1);
+            let mut carried: Vec<Hash> = self
+                .by_seat
+                .iter()
+                .filter(|((pool, slot, _), _)| below.is_some() && self.round_of(pool, *slot) == below)
+                .filter_map(|(_, digests)| digests.first().copied())
+                .collect();
+            carried.truncate(CARRIED_SLOTS * self.chain.n());
+            let block = Block {
+                chain_id: self.chain.chain_id,
+                height: self.height,
+                parent: self.prev,
+                outcome: self.outcome,
+                carried,
+                nonce: (self.seat as u64) << 32 | round as u64,
+            };
+            (block, -1)
+        });
         let p = Proposal::sign(&self.key, self.seat, round, block, valid_round);
-        self.blocks.insert(p.block.hash(), p.block.clone());
-        self.proposals.insert(round, p.clone());
+        self.cur.proposals.insert(round, (p.block.hash(), p.clone()));
         out.push(Msg::Proposal(p));
     }
 
-    fn release_round(&self, r: &SignedRelease) -> Option<u64> {
-        Some(pool_of(&self.pools, r)?.setup.slots[r.rel.slot as usize].round)
+    /// The height of slot `slot` of the held pool `pool`.
+    fn round_of(&self, pool: &Hash, slot: u32) -> Option<u64> {
+        let p = self.pools.iter().find(|p| p.setup.id == *pool)?;
+        Some(p.setup.slots.get(slot as usize)?.round)
     }
 
     pub fn handle(&mut self, msg: &Msg) -> Vec<Msg> {
         let mut out = vec![];
-        self.absorb(msg, &mut out);
+        self.absorb(msg);
         self.progress(&mut out);
         out
     }
 
-    fn absorb(&mut self, msg: &Msg, out: &mut Vec<Msg>) {
-        let height = match msg {
-            Msg::Proposal(p) => p.block.height,
-            Msg::Vote(v) => v.height,
-            Msg::Decided { block, .. } => block.height,
-            Msg::Release(_) => self.height,
-        };
-        if height > self.height {
-            // Kept until this node reaches that height.
-            self.future.push(msg.clone());
-            return;
+    /// The tally of `height` and this node's round there: its own height,
+    /// or one of the next [HEIGHTS_AHEAD], where it will start in round 0.
+    fn tally(&mut self, height: u64) -> Option<(&mut Tally, u32)> {
+        if height == self.height {
+            return Some((&mut self.cur, self.round));
         }
+        (height > self.height && height - self.height <= HEIGHTS_AHEAD)
+            .then(|| (self.ahead.entry(height).or_default(), 0))
+    }
+
+    /// Take a message in. What is stored has been verified, and every
+    /// store has a bound that does not depend on what is sent: see the
+    /// constants above. A message outside the bounds is dropped; it changes
+    /// nothing, as if it had not arrived.
+    fn absorb(&mut self, msg: &Msg) {
+        let chain = self.chain.clone();
         match msg {
             Msg::Proposal(p) => {
-                if p.block.height == self.height
-                    && p.verify(&self.chain)
-                    && !self.proposals.contains_key(&p.round)
-                {
-                    self.blocks.insert(p.block.hash(), p.block.clone());
-                    self.proposals.insert(p.round, p.clone());
+                let height = p.block.height;
+                if let Some((tally, now)) = self.tally(height) {
+                    tally.admit_proposal(&chain, height, now, p);
                 }
             }
             Msg::Vote(v) => {
-                if v.height == self.height && v.verify(&self.chain) {
-                    let seen = self
-                        .votes
-                        .entry((v.kind, v.round))
-                        .or_default()
-                        .entry(v.seat)
-                        .or_default();
-                    if seen
-                        .iter()
-                        .all(|old| old.block != v.block || old.layer != v.layer)
-                    {
-                        if let Some(old) = seen.first() {
-                            self.evidence
-                                .push(Evidence::DoubleVote(old.clone(), v.clone()));
-                        }
-                        seen.push(v.clone());
-                    }
+                let pair = self
+                    .tally(v.height)
+                    .and_then(|(tally, now)| tally.admit_vote(&chain, v.height, now, v));
+                if let Some(pair) = pair {
+                    self.accuse(pair);
                 }
             }
             Msg::Decided { block, cert } => {
-                if block.height == self.height
-                    && block.parent == self.prev
-                    && cert.decides(&self.chain, block)
+                let h = block.height;
+                if h >= self.height
+                    && h - self.height <= DECISIONS_AHEAD
+                    && !self.decisions.contains_key(&h)
+                    && (h > self.height || block.parent == self.prev)
+                    && block.bounded(chain.n())
+                    && cert.decides(&chain, block)
                 {
-                    self.decide(block.clone(), cert.clone(), out);
+                    self.decisions.insert(h, (block.clone(), cert.clone()));
                 }
             }
             Msg::Release(r) => self.on_release(r),
         }
     }
 
-    fn on_release(&mut self, r: &SignedRelease) {
-        let Some(slot) = release_signed(&self.pools, r) else {
+    /// Record evidence unless the seat already stands accused of the same
+    /// kind (and, for a release, of the same slot).
+    fn accuse(&mut self, ev: Evidence) {
+        if self.accused.insert(ev.key()) {
+            self.evidence.push(ev);
+        }
+    }
+
+    /// Store a verified release if its slot is one this node still has a
+    /// use for: to carry it in a block of the next height, or to judge it
+    /// when its height is decided.
+    fn keep(&mut self, r: &SignedRelease) {
+        let Some(round) = self.round_of(&r.rel.pool, r.rel.slot) else {
             return;
         };
-        if self.releases.insert(r.rel.digest(), r.clone()).is_some() {
+        if round.saturating_add(1) < self.height || round > self.height.saturating_add(HEIGHTS_AHEAD) {
             return;
         }
-        let bad = Evidence::BadRelease(r.clone());
-        if bad.verify(&self.chain, &self.pools).is_some() {
-            self.evidence.push(bad);
+        let held = self
+            .by_seat
+            .entry((r.rel.pool, r.rel.slot, r.rel.seat))
+            .or_default();
+        let digest = r.rel.digest();
+        if held.len() < RELEASES_PER_SEAT && !held.contains(&digest) {
+            held.push(digest);
+            self.releases.insert(digest, r.clone());
         }
-        let found: Vec<Evidence> = self
+    }
+
+    fn on_release(&mut self, r: &SignedRelease) {
+        let Some(pool) = pool_of(&self.pools, r).cloned() else {
+            return;
+        };
+        let slot = pool.setup.slots[r.rel.slot as usize];
+        let key = (r.rel.pool, r.rel.slot, r.rel.seat);
+        let decided = self.decided.get(&slot.round);
+        // A slot too far ahead, one whose height is no longer kept, or a
+        // seat that has its releases of this slot here already: nothing to
+        // learn from this one.
+        let settled = slot.round < self.height;
+        let full = self.by_seat.get(&key).is_some_and(|held| {
+            held.len() >= RELEASES_PER_SEAT
+                || held.iter().any(|d| self.releases[d].rel.block == r.rel.block)
+        });
+        if slot.round > self.height.saturating_add(HEIGHTS_AHEAD)
+            || (settled && decided.is_none())
+            || full
+        {
+            return;
+        }
+        let sound = match verify_release(&pool, r) {
+            Ok(()) => true,
+            Err(ReleaseError::Share) => {
+                self.accuse(Evidence::BadRelease(r.clone()));
+                false
+            }
+            Err(_) => return,
+        };
+        let digest = r.rel.digest();
+        let losing = self
             .decided
-            .range(..=slot.round)
-            .flat_map(|(_, (block, cert))| {
-                [
-                    Evidence::LosingRelease {
-                        release: r.clone(),
-                        block: block.clone(),
-                        cert: cert.clone(),
-                    },
-                    Evidence::EarlyRelease {
-                        release: r.clone(),
-                        block: block.clone(),
-                        cert: cert.clone(),
-                    },
-                ]
-            })
-            .filter(|ev| ev.verify(&self.chain, &self.pools).is_some())
-            .collect();
-        self.evidence.extend(found);
+            .get(&slot.round)
+            .filter(|(block, cert)| loses(&r.rel, &slot, block, cert))
+            .cloned();
+        if let Some((block, cert)) = losing {
+            let release = r.clone();
+            self.accuse(Evidence::LosingRelease { release, block, cert });
+        }
+        let early = self
+            .carried
+            .get(&digest)
+            .filter(|h| **h <= slot.round)
+            .and_then(|h| self.decided.get(h))
+            .cloned();
+        if let Some((block, cert)) = early {
+            let release = r.clone();
+            self.accuse(Evidence::EarlyRelease { release, block, cert });
+        }
+        if sound {
+            self.keep(r);
+        }
     }
 
     pub fn timeout(&mut self, t: Timeout) -> Vec<Msg> {
@@ -902,7 +1247,9 @@ impl Node {
             }
             // Line 65.
             Timeout::Precommit if self.precommit_timer => {
-                self.enter_round(self.round + 1, &mut out)
+                if let Some(next) = self.round.checked_add(1) {
+                    self.enter_round(next, &mut out)
+                }
             }
             _ => {}
         }
@@ -914,8 +1261,16 @@ impl Node {
     fn progress(&mut self, out: &mut Vec<Msg>) {
         let quorum = self.chain.quorum();
         loop {
+            // A verified decision of this height that arrived as a message.
+            if let Some((block, cert)) = self.decisions.remove(&self.height) {
+                if block.parent == self.prev {
+                    self.decide(block, cert, out);
+                    continue;
+                }
+            }
             // Line 55: f+1 seats are in a later round.
-            let ahead = self
+            let skip = self
+                .cur
                 .votes
                 .iter()
                 .filter(|((_, r), _)| *r > self.round)
@@ -928,23 +1283,26 @@ impl Node {
                 )
                 .into_iter()
                 .find(|(_, seats)| seats.len() > self.chain.f());
-            if let Some((r, _)) = ahead {
+            if let Some((r, _)) = skip {
                 self.enter_round(r, out);
                 continue;
             }
             let round = self.round;
-            let proposal = self.proposals.get(&round).cloned();
-            if let (Step::Propose, Some(p)) = (self.step, &proposal) {
-                let id = p.block.hash();
-                let ok = self.block_ok(&p.block);
-                if p.valid_round == -1 {
+            // The proposal of the round: its block's hash, its valid round
+            // and whether the block extends this node's chain.
+            let proposal = self
+                .cur
+                .proposals
+                .get(&round)
+                .map(|(id, p)| (*id, p.valid_round, self.block_ok(&p.block)));
+            if let (Step::Propose, Some((id, vr, ok))) = (self.step, proposal) {
+                if vr == -1 {
                     // Line 22.
                     let vote = ok && self.locked.is_none_or(|(_, b)| b == id);
                     self.vote(VoteKind::Prevote, vote.then_some(id), out);
                     self.step = Step::Prevote;
                     continue;
                 }
-                let vr = p.valid_round;
                 if (0..round as i64).contains(&vr)
                     && self.count(VoteKind::Prevote, vr as u32, Some(id)) >= quorum
                 {
@@ -959,10 +1317,9 @@ impl Node {
             if self.step == Step::Prevote && self.count_any(VoteKind::Prevote, round) >= quorum {
                 self.prevote_timer = true;
             }
-            if let Some(p) = &proposal {
-                let id = p.block.hash();
+            if let Some((id, _, ok)) = proposal {
                 if self.step >= Step::Prevote
-                    && self.block_ok(&p.block)
+                    && ok
                     && self.count(VoteKind::Prevote, round, Some(id)) >= quorum
                     && self.polka_handled.insert(round)
                 {
@@ -973,7 +1330,7 @@ impl Node {
                     // value that can no longer lose.
                     if self.step == Step::Prevote {
                         self.locked = Some((round, id));
-                        let layer = self.layer_for(&p.block);
+                        let layer = self.layer_for(&self.cur.proposals[&round].1.block);
                         self.vote_with_layer(VoteKind::Precommit, Some(id), layer, out);
                         self.step = Step::Precommit;
                     }
@@ -992,20 +1349,19 @@ impl Node {
                 self.precommit_timer = true;
             }
             // Line 49: a quorum of precommits for a proposed block of any round.
-            let decision = self.proposals.iter().find_map(|(r, p)| {
-                let id = p.block.hash();
-                (self.block_ok(&p.block) && self.count(VoteKind::Precommit, *r, Some(id)) >= quorum)
+            let decision = self.cur.proposals.iter().find_map(|(r, (id, p))| {
+                (self.block_ok(&p.block) && self.count(VoteKind::Precommit, *r, Some(*id)) >= quorum)
                     .then(|| {
-                        let votes = self.votes[&(VoteKind::Precommit, *r)]
+                        let votes = self.cur.votes[&(VoteKind::Precommit, *r)]
                             .values()
-                            .filter_map(|vs| vs.iter().find(|v| v.block == Some(id)).cloned())
+                            .filter_map(|vs| vs.iter().find(|v| v.block == Some(*id)).cloned())
                             .collect();
                         (
                             p.block.clone(),
                             Cert {
                                 height: self.height,
                                 round: *r,
-                                block: id,
+                                block: *id,
                                 votes,
                             },
                         )
@@ -1024,7 +1380,8 @@ impl Node {
     /// For any other the node now releases its share, bound to the block and
     /// the certificate. The shares of the height's other slots, the node's
     /// round seeds of the height and the pads it was granted for the
-    /// height's rounds are destroyed.
+    /// height's rounds are destroyed. The caller has verified the
+    /// certificate, or built it from verified votes.
     fn decide(&mut self, block: Block, cert: Cert, out: &mut Vec<Msg>) {
         out.push(Msg::Decided {
             block: block.clone(),
@@ -1035,12 +1392,11 @@ impl Node {
             Some(rb) => open_cert(&self.chain, &rb.keys, &self.pools, &block, &cert),
             None => CertOpening::default(),
         };
-        let found: Vec<Evidence> = fast
-            .evidence
-            .into_iter()
-            .filter(|ev| ev.verify(&self.chain, &self.pools).is_some())
-            .collect();
-        self.evidence.extend(found);
+        for ev in fast.evidence {
+            if !self.accused.contains(&ev.key()) && ev.verify(&self.chain, &self.pools).is_some() {
+                self.accuse(ev);
+            }
+        }
         let mut books = std::mem::take(&mut self.books);
         for (p, book) in books.iter_mut().enumerate() {
             // Another chain's heights are not this chain's: its shares are
@@ -1058,7 +1414,7 @@ impl Node {
                     self.fast_keys.insert(slot, *key);
                 } else if realises(&block, &slot) {
                     if let Some(r) = book.release(&self.key, i, id, cert_digest) {
-                        self.releases.insert(r.rel.digest(), r.clone());
+                        self.keep(&r);
                         out.push(Msg::Release(r));
                     }
                     continue;
@@ -1070,40 +1426,81 @@ impl Node {
         if let Some(rb) = &mut self.round_book {
             rb.erase_height(block.height);
         }
-        // Releases already seen are now judged against the decision.
-        let found: Vec<Evidence> = self
-            .releases
-            .values()
-            .flat_map(|r| {
-                [
-                    Evidence::LosingRelease {
-                        release: r.clone(),
-                        block: block.clone(),
-                        cert: cert.clone(),
-                    },
-                    Evidence::EarlyRelease {
-                        release: r.clone(),
-                        block: block.clone(),
-                        cert: cert.clone(),
-                    },
-                ]
+        // The releases held for this height's slots are judged against the
+        // decision, and those the block carries against its height. Each
+        // was verified when it was stored, and so was the certificate.
+        let mut losing = vec![];
+        for pool in &self.pools {
+            for (i, slot) in pool.setup.slots_of_round(block.height) {
+                let (from, to) = ((pool.setup.id, i as u32, 0), (pool.setup.id, i as u32, Seat::MAX));
+                let held = self.by_seat.range(from..=to).flat_map(|(_, digests)| digests);
+                losing.extend(held.filter(|d| loses(&self.releases[*d].rel, slot, &block, &cert)));
+            }
+        }
+        let early: Vec<Hash> = block
+            .carried
+            .iter()
+            .filter(|d| {
+                let round = self.releases.get(*d).and_then(|r| self.round_of(&r.rel.pool, r.rel.slot));
+                round.is_some_and(|round| block.height <= round)
             })
-            .filter(|ev| ev.verify(&self.chain, &self.pools).is_some())
+            .copied()
             .collect();
-        self.evidence.extend(found);
+        for (digests, early) in [(losing, false), (early, true)] {
+            for d in digests {
+                let release = self.releases[&d].clone();
+                let rel = &release.rel;
+                if self.accused.contains(&(rel.seat, 2 + early as u8, rel.pool, rel.slot)) {
+                    continue;
+                }
+                let (block, cert) = (block.clone(), cert.clone());
+                self.accuse(match early {
+                    false => Evidence::LosingRelease { release, block, cert },
+                    true => Evidence::EarlyRelease { release, block, cert },
+                });
+            }
+        }
+        for d in &block.carried {
+            self.carried.entry(*d).or_insert(block.height);
+        }
+        self.settled.insert(
+            block.height,
+            Settled {
+                block: id,
+                outcome: block.outcome,
+                cert: cert_digest,
+            },
+        );
         self.decided.insert(block.height, (block, cert));
         self.height += 1;
         self.prev = id;
         self.locked = None;
         self.valid = None;
-        self.proposals.clear();
-        self.blocks.clear();
-        self.votes.clear();
+        self.cur = self.ahead.remove(&self.height).unwrap_or_default();
+        self.ahead = self.ahead.split_off(&self.height);
+        self.decisions = self.decisions.split_off(&self.height);
         self.polka_handled.clear();
-        self.enter_round(0, out);
-        for m in std::mem::take(&mut self.future) {
-            self.absorb(&m, out);
+        // What the new height has no use for goes: decided heights beyond
+        // the last DECIDED_KEPT, and releases of slots below the height
+        // whose block may still carry them.
+        let floor = self.height.saturating_sub(DECIDED_KEPT);
+        self.decided = self.decided.split_off(&floor);
+        self.carried.retain(|_, h| *h >= floor);
+        let stale: Vec<(Hash, u32, Seat)> = self
+            .by_seat
+            .keys()
+            .filter(|(pool, slot, _)| {
+                self.round_of(pool, *slot)
+                    .is_none_or(|round| round + 1 < self.height)
+            })
+            .copied()
+            .collect();
+        for key in stale {
+            for d in self.by_seat.remove(&key).unwrap_or_default() {
+                self.releases.remove(&d);
+            }
         }
+        self.enter_round(0, out);
     }
 }
 
@@ -1137,9 +1534,10 @@ impl Node {
             valid: self.valid,
             prev: self.prev,
             proposals: self
+                .cur
                 .proposals
                 .iter()
-                .map(|(r, p)| (*r, p.block.hash(), p.valid_round))
+                .map(|(r, (id, p))| (*r, *id, p.valid_round))
                 .collect(),
             prevote_timer: self.prevote_timer,
             precommit_timer: self.precommit_timer,

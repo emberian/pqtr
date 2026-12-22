@@ -323,7 +323,7 @@ fn measure_seat(n: usize) {
         100.0 * signed_norm2(&public.signs[0], &projections) as f64 / AGG2 as f64
     );
 
-    let pool = Arc::new(PoolPublic::new(setup.clone(), public));
+    let pool = Arc::new(PoolPublic::new(setup.clone(), public).expect("the verdict named every slot's signs"));
     let mut book = me.finish();
     let release = book
         .release(&world.keys[0], 0, keccak(&[b"block"]), keccak(&[b"cert"]))

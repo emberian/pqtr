@@ -9,6 +9,7 @@ use crate::ring::{
     ntt_vec, pack_bits, packed_len, poly_sub, vec_add,
 };
 use pqtr_core::{Slot, body, keccak};
+use zeroize::Zeroize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ciphertext {
@@ -34,22 +35,39 @@ impl Ciphertext {
     }
 }
 
+/// round(x * 2^DV / q) mod 2^DV. The quotient comes from one multiplication
+/// by floor(2^64 / q), which is at most one short for an operand this
+/// small: x is a coefficient that depends on the message, and a division
+/// instruction takes a time that depends on its operand.
 fn compress(x: u32) -> u8 {
-    ((((x as u64) << DV) + Q as u64 / 2) / Q as u64 & ((1 << DV) - 1)) as u8
+    const M: u64 = u64::MAX / Q as u64;
+    let y = ((x as u64) << DV) + Q as u64 / 2;
+    let quot = ((y as u128 * M as u128) >> 64) as u64;
+    let quot = quot + (y - quot * Q as u64 >= Q as u64) as u64;
+    (quot & ((1 << DV) - 1)) as u8
 }
 
 fn decompress(c: u8) -> u32 {
     ((c as u64 * Q as u64 + (1 << (DV - 1))) >> DV) as u32
 }
 
-/// The deterministic KEM encryption of the 256-bit seed m.
-fn encapsulate(pk: &PublicKey, m: &[u8; 32]) -> ([u8; 32], PolyVec, [u8; N]) {
-    let mut g = Xof::new(&[b"pqtr/tske/v1/G", m, &pk.digest]);
+/// The deterministic KEM encryption of the 256-bit seed m. `sender` says
+/// that m is a secret: the sender's own, against the m that decryption
+/// with a released key has just recovered.
+fn encapsulate(pk: &PublicKey, m: &[u8; 32], sender: bool) -> ([u8; 32], PolyVec, [u8; N]) {
+    let parts: [&[u8]; 3] = [b"pqtr/tske/v1/G", m, &pk.digest];
+    let mut g = match sender {
+        true => Xof::secret(&parts),
+        false => Xof::new(&parts),
+    };
     let key: [u8; 32] = g.bytes();
-    let r = ntt_vec(&cbd_vec(&mut g, ETA));
-    let e1 = cbd_vec(&mut g, ETA);
-    let e2 = cbd_poly(&mut g, ETA);
-    let u = vec_add(&intt_vec(&mat_t_vec(&pk.matrix(), &r)), &e1);
+    let mut coins = cbd_vec(&mut g, ETA);
+    let mut r = ntt_vec(&coins);
+    let mut e1 = cbd_vec(&mut g, ETA);
+    let mut e2 = cbd_poly(&mut g, ETA);
+    let mut atr_hat = mat_t_vec(&pk.matrix(), &r);
+    let mut atr = intt_vec(&atr_hat);
+    let u = vec_add(&atr, &e1);
     let mut tr = inner_hat(&pk.t, &r);
     intt(&mut tr);
     let half = Q.div_ceil(2);
@@ -57,6 +75,14 @@ fn encapsulate(pk: &PublicKey, m: &[u8; 32]) -> ([u8; 32], PolyVec, [u8; N]) {
         let bit = (m[i / 8] >> (i % 8) & 1) as u32;
         compress(add(add(tr[i], e2[i]), mul(bit, half)))
     });
+    // The sender's coins and everything that determines them.
+    coins.zeroize();
+    r.zeroize();
+    e1.zeroize();
+    e2.zeroize();
+    atr_hat.zeroize();
+    atr.zeroize();
+    tr.zeroize();
     (key, u, v)
 }
 
@@ -75,10 +101,12 @@ fn aad(slot: &Slot, u: &PolyVec, v: &[u8; N], ad: &[u8]) -> [u8; 32] {
 
 /// Encrypt with caller-supplied entropy. `ad` is authenticated, not sent.
 pub fn encrypt_with(pk: &PublicKey, msg: &[u8], ad: &[u8], entropy: &[u8; 32]) -> Ciphertext {
-    let m: [u8; 32] = Xof::new(&[b"pqtr/tske/v1/m", entropy]).bytes();
-    let (key, u, v) = encapsulate(pk, &m);
-    let body = body::seal(&key, &aad(&pk.slot, &u, &v, ad), msg)
-        .expect("message within the AEAD length limit");
+    let mut m: [u8; 32] = Xof::secret(&[b"pqtr/tske/v1/m", entropy]).bytes();
+    let (mut key, u, v) = encapsulate(pk, &m, true);
+    let body = body::seal(&key, &aad(&pk.slot, &u, &v, ad), msg);
+    m.zeroize();
+    key.zeroize();
+    let body = body.expect("message within the AEAD length limit");
     Ciphertext {
         slot: pk.slot,
         u,
@@ -90,7 +118,9 @@ pub fn encrypt_with(pk: &PublicKey, msg: &[u8], ad: &[u8], entropy: &[u8; 32]) -
 pub fn encrypt(pk: &PublicKey, msg: &[u8], ad: &[u8]) -> Ciphertext {
     let mut entropy = [0u8; 32];
     getrandom::fill(&mut entropy).expect("operating system randomness");
-    encrypt_with(pk, msg, ad, &entropy)
+    let ct = encrypt_with(pk, msg, ad, &entropy);
+    entropy.zeroize();
+    ct
 }
 
 /// `s` is the released slot key in the coefficient domain.
@@ -115,7 +145,7 @@ pub fn decrypt(
             m[i / 8] |= 1 << (i % 8);
         }
     }
-    let (key, u, v) = encapsulate(pk, &m);
+    let (key, u, v) = encapsulate(pk, &m, false);
     if u != ct.u || v != ct.v {
         return Err(DecError::Reencryption);
     }
@@ -138,4 +168,12 @@ pub fn key_norm2(pk: &PublicKey, s: &PolyVec) -> u64 {
 /// The key is short enough that honest ciphertexts decrypt.
 pub fn key_valid(pk: &PublicKey, s: &PolyVec) -> bool {
     key_norm2(pk, s) as f64 <= NOISE_CAP * NOISE_CAP
+}
+
+#[test]
+fn compress_is_the_rounded_quotient() {
+    for x in 0..Q {
+        let want = ((((x as u64) << DV) + Q as u64 / 2) / Q as u64 & ((1 << DV) - 1)) as u8;
+        assert_eq!(compress(x), want, "x = {x}");
+    }
 }
