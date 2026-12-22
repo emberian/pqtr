@@ -209,13 +209,13 @@ fn main() {
     let reps = 200;
     let (mut keygen, mut sign, mut check) = (0.0, 0.0, 0.0);
     let mut overhead = 0;
-    for i in 0..reps {
+    for _ in 0..reps {
         let t = Instant::now();
         let key = OneTimeKey::generate().unwrap();
         let holder = key.holder();
         keygen += t.elapsed().as_secs_f64();
         let r = Reservation {
-            ticket: Ticket::new(lane, BITS, i).unwrap(),
+            ticket: probe,
             holder,
         };
         let t = Instant::now();

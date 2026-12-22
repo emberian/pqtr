@@ -284,7 +284,9 @@ def main():
     if unknown:
         sys.exit(f"unknown mutations: {sorted(unknown)}")
 
-    lock = open(os.path.join(tempfile.gettempdir(), "pqtr-sched-mutate.lock"), "w")
+    # One run per tree: copies of the tree elsewhere on the host run freely.
+    tree = hashlib.sha256(os.path.abspath(SRC).encode()).hexdigest()[:16]
+    lock = open(os.path.join(tempfile.gettempdir(), f"pqtr-sched-mutate-{tree}.lock"), "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
