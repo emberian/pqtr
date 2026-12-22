@@ -10,6 +10,205 @@ This builds the L13 generalizations report's §0 "build first" list, items
 6, 3, 2 and 4 (route M), on construction A, plus two corrections the
 coordinator raised during the work.
 
+## Correction, 2026-12-22: an altered copy in place of an order isolated it in route M
+
+Added by a later lane. The report's text below, including the correction of
+21 December, is unchanged apart from pointers to this section (that
+correction's fix and open points, §4, cold question (b)).
+
+**The claim that was false.** The correction of 21 December says of a copy
+that changes only padded shares that it "reveals nothing: it counts as the
+same vector" [INFERRED there], and the module comment of `linear.rs` called
+such a copy noise that error correction absorbs. For the code as it stood
+after that correction this did not hold. A copy of an honest order with one
+member's padded share altered, put into the batch in place of the original,
+gave up that order's vector to a party that holds t − 1 members' keys. With
+t members' padded shares altered and n ≥ 2t it gave it up to an outsider.
+The batch result stayed correct in the first case. A proof lane found it
+while stating route M as a game in Isabelle (theory `Route_M`): the proof
+goes through for a pad added in the field and fails for the pad as built.
+
+**Why** [READ `src/linear.rs` at 7689fc5].
+- The pad was XORed into the bytes of the share. A change δ to a padded
+  share made the member unpad s ⊕ δ, which is not s plus a constant. With
+  all 32 bits flipped it is 2^32 − 1 − s = 4 − s mod p.
+- The padded shares are outside h_o, since a pad cannot key itself, and the
+  batch rule compares KEM ciphertexts. The altered copy without the
+  original passes both.
+- The member's released sum then holds 4 − s where the other members' sums
+  hold their shares. The sum polynomial through t untouched members' sums
+  misses the flipped member's sum by 4 − 2s, which gives s: one share of
+  the order per flipped member. Those shares, with the corrupted members'
+  own, are t points of the order's mask polynomial, and y − r = x.
+- A member also refused a batch, before puncturing, when a value it
+  unpadded was at or above p. That refusal depended on its share, so it
+  was a second function of s shown to the batch builder, and members could
+  disagree about whether a batch got a release [READ; the consequence is
+  INFERRED and was not run].
+
+**The attack against that code** [RAN at 7689fc5 with only the proof
+lane's test appended to `src/linear.rs`:
+`cargo test --release -p pqtr-sched --lib xor_malleation -- --nocapture`,
+1 passed, printing `recovered x1 = 123456789 from the released sums`].
+n = 4, t = 2, one tick, two honest orders, member 3 corrupted, member 0's
+padded share of the first order flipped. Every member released through
+`release_sum`; `combine` returned x1 + x2, and the four sums with member
+3's own share gave x1 exactly. The variants were run against the XOR pad
+as mutation `pad-xor` with the tests' assertion turned round [RAN, control
+below]: each honest member flipped in turn; two members flipped and nobody
+corrupted; and both beside one to four orders of the builder's own.
+
+**The fix** [READ `src/linear.rs`; RAN].
+- *The pad is added in the field.* A wrap carries u = s + v mod p per
+  tick, and the member takes s = u − v. The pad v is T uniform field
+  elements by rejection from X(`linear-wrap` ‖ ss_j ‖ h_o ‖ j ‖ block), the
+  same sampler as the mask and the coefficients (`uniform`, which now takes
+  the XOF input as parts; the mask and coefficient streams are the bytes
+  they were). A copy whose padded share went from u to u′ makes the member
+  sum s + (u′ − u): its sum moves by a public amount, which an order of
+  the builder's own could add as well. This is the pad that theorem
+  `route_m_secure` is stated for.
+- *Range is a public check.* `batch` refuses an order with a word at or
+  above p, in y or in any padded share, with `InvalidEncoding`. `combine`
+  made that check for y only, after the members had released; it now
+  happens in `batch`, before any member decapsulates or punctures. A
+  member's sum has no failing step left, so the `Inconsistent` refusal
+  above is gone, and whether a member releases is a function of the
+  batch's bytes. That is the game of the theorem: either every member that
+  holds its key releases, or none.
+- *No tag on the padded shares.* The brief for this fix asked whether
+  binding the padded shares into what members check would be sound and
+  cheap. It is not done, for three reasons [INFERRED]. (1) Nothing public
+  can bind them: whoever alters a copy can recompute any public hash over
+  it, and h_o cannot cover them. (2) A tag under ss_j is checked with a
+  secret. The member whose tag fails must then release nothing for the
+  batch (releasing a sum without that order would give up the share
+  again), so members disagree about a batch and one order with a bad tag
+  removes a member; the theorem's game has no such refusal and would need
+  a third PRF query and a forgery term. (3) It adds 16 to 32 bytes per
+  member to every order. With the pad added in the field an altered copy
+  is no more than an order of the builder's own, which the model grants.
+  What is bound, and now tested, is the batch digest: it covers the padded
+  shares, so a release names the exact bytes its member summed.
+- *Format.* Order length and layout are unchanged. The padded words mean
+  something else and the pad stream has a block counter, so orders sealed
+  by the earlier code unpad to noise.
+
+**Tests** [RAN `cargo test --release -p pqtr-sched --lib --test extensions
+--no-fail-fast linear`: 19 pass, 13 unit and 6 in `tests/extensions.rs`;
+the 6 are the earlier ones, unchanged, among them the three copy attacks
+and the refusal of a repeated ciphertext].
+- `a_flipped_padded_share_isolates_no_order`,
+  `flips_for_several_members_isolate_no_order`,
+  `flips_beside_the_builders_own_orders_isolate_no_order`: the attack as
+  its builder would run it against the XOR pad, through `release_sum`, in
+  eleven configurations (n = 4, t = 2, two ticks). Each computes the
+  vector the attack yields and asserts that it is not the sealed one.
+- `an_altered_padded_share_moves_the_sum_by_a_public_amount`: the property
+  itself. For five replacements of the padded words (every bit flipped,
+  zero, p − 1, plus one, unchanged) and eight sets of members (each alone,
+  two, three, all five), every member's sum over the batch with the
+  altered copy equals its sum over the original batch plus new word − old
+  word, with a second honest order and an inconsistent order of the
+  builder's in the batch (n = 5, t = 3, three ticks).
+- `a_wrap_is_the_share_plus_the_keyed_pad`: the format from outside the
+  pad code. Wire word − the SHAKE256 word, for every member, lies on a
+  polynomial of degree below t through y − x.
+- `a_word_out_of_range_is_refused_before_any_release`: p and 2^32 − 1 in
+  every word of y and of every padded share are refused by `batch`,
+  `combine` and every member, and every member still releases for a batch
+  without that order.
+- `a_release_names_the_padded_shares_it_summed`: sums released for a batch
+  do not combine with a batch that differs in one padded word.
+- `rejection_skips_words_at_or_above_p`: the sampler skips, never reduces.
+
+**Mutations** [RAN in a private copy of the crates with its own build
+directory: `python3 crates/pqtr-sched/research/mutate_linear.py`, the list
+is in that file; each is one edit to `src/linear.rs`, run with the `linear`
+filter on both test targets and restored]. 15 of 15 killed.
+
+| Mutation | Removes | Result | Failing tests |
+|---|---|---|---|
+| `pad-xor` | the pad is added in the field (here: XORed into the share's bytes, as first built) | killed | `a_flipped_padded_share_isolates_no_order`, `a_wrap_is_the_share_plus_the_keyed_pad`, `an_altered_padded_share_moves_the_sum_by_a_public_amount`, `flips_beside_the_builders_own_orders_isolate_no_order`, `flips_for_several_members_isolate_no_order` |
+| `unpad-adds` | a member subtracts the pad it was sealed with | killed | `a_release_names_the_padded_shares_it_summed`, `a_word_out_of_range_is_refused_before_any_release`, `a_wrap_is_the_share_plus_the_keyed_pad`, `linear_batch_refuses_a_repeated_ciphertext`, `linear_copy_under_another_masked_vector`, `linear_release`, `linear_release_needs_one_shot_and_erasure` |
+| `pad-reduced-not-rejected` | pad, mask and coefficient words at or above p are skipped, not reduced | killed | `rejection_skips_words_at_or_above_p` |
+| `pad-ignores-secret` | the pad is keyed by the member's KEM secret | killed | `a_wrap_is_the_share_plus_the_keyed_pad` |
+| `pad-ignores-order-digest` | the pad is keyed by the order digest | killed | `a_wrap_is_the_share_plus_the_keyed_pad`, `pad_is_keyed_to_y_and_every_ciphertext` |
+| `pad-ignores-member` | the pad is keyed by the member's position | killed | `a_wrap_is_the_share_plus_the_keyed_pad` |
+| `padded-word-unchecked` | a padded share word at or above p is refused by the batch rule | killed | `a_word_out_of_range_is_refused_before_any_release` |
+| `y-word-unchecked` | a masked word at or above p is refused by the batch rule | killed | `a_word_out_of_range_is_refused_before_any_release` |
+| `batch-digest-omits-padded-shares` | a release names the padded shares its member summed | killed | `a_release_names_the_padded_shares_it_summed` |
+| `digest-omits-last-tick` | the order digest covers every tick of the masked vector | killed | `pad_is_keyed_to_y_and_every_ciphertext` |
+| `digest-omits-ciphertexts` | the order digest covers the KEM ciphertexts | killed | `pad_is_keyed_to_y_and_every_ciphertext` |
+| `digest-skips-first-ciphertext` | the order digest covers every member's KEM ciphertext | killed | `pad_is_keyed_to_y_and_every_ciphertext` |
+| `no-batch-rule` | a batch with one KEM ciphertext twice for a member is refused | killed | `linear_batch_refuses_a_repeated_ciphertext`, `linear_copies_among_honest_orders`, `linear_copy_under_another_masked_vector`, `linear_copy_with_one_spoiled_wrap`, `linear_release` |
+| `batch-rule-first-member-only` | the batch rule holds for every member's ciphertexts | killed | `linear_batch_refuses_a_repeated_ciphertext` |
+| `no-puncture` | a member's release is its only one for the tag | killed | `linear_release`, `linear_release_needs_one_shot_and_erasure` |
+
+*Control for the attack tests* [RAN]. With `pad-xor` applied and the
+assertion of the three attack tests changed from "is not x" to "is x", all
+three pass: every one of the eleven configurations recovers the sealed
+vector from the released sums under the XOR pad. So the unmutated tests
+are not passing because the attack was written wrongly.
+
+**Other paths of construction A** [READ `src/envelope.rs`, `src/mint.rs`,
+`src/tickets.rs`, `src/opening.rs`; `decapsulate` occurs in `envelope.rs`,
+`linear.rs` and `mint.rs`].
+- *Envelope wraps (`mask`), public release.* The pad is XORed into a share
+  over GF(2^16), where XOR is the field's addition, so a changed padded
+  share is s + δ. More to the point, nobody computes on a share before the
+  seeds are public: members release seeds, GGM nodes or a decapsulation
+  key, never a function of a ciphertext. After release the opener
+  reconstructs K, recomputes every wrap from K and compares bytes, so a
+  ciphertext with any changed wrap gives `Inconsistent` to every opener
+  [RAN `wire_tamper`, `corrupted_share_is_rejected_by_every_opener`,
+  `corrupted_unreleased_wrap_is_caught`, `foreign_coins_are_caught`,
+  `wraps_of_another_ciphertext_never_open`]. Not exposed.
+- *Recipient release.* The recipient is the one party there that computes
+  with a private key on a ciphertext others chose. It does so only after
+  the public check of the policy layer has passed, and its recipient
+  ciphertext is in the digest that keys every pad. A changed wrap, in its
+  KEM ciphertext or its padded share, gets the same `Inconsistent` from
+  the recipient as from the public check, which needs no recipient key
+  [RAN new test `recipient_answers_an_altered_wrap_as_the_public_check_does`:
+  4 wraps, 4 byte positions, 3 release sets]. A ciphertext built around a
+  copied recipient ciphertext needs the body key, which is derived from the
+  recipient's secret, so the recipient answers an authentication failure
+  whatever its secret is [INFERRED]. Not exposed. The recipient's key does
+  answer chosen ciphertexts with "opened or not", so it needs IND-CCA
+  security; the report's sentence that only route M does is about the
+  members' keys [INFERRED].
+- *Branch sealing.* `seal_branches` and `open_branch` are `encrypt`,
+  `encrypt_to`, `decrypt` and `decrypt_as` on a framed payload [READ]. As
+  above.
+- *Tickets, rows, key openings.* A member reads the block's ticket list and
+  releases GGM nodes; a key opening is a decapsulation key. Opening goes
+  through the envelope [READ]. As above.
+- *Mint.* A cascade mixer decapsulates items that others posted and
+  publishes what opens. Each layer is an authenticated body under a key
+  from the KEM secret and the KEM ciphertext, so a changed item is dropped
+  and there is no arithmetic on a decrypted value [READ]. The stub
+  `PadMint` XORs a pad into a commitment, but opens only a hidden value it
+  issued, by exact lookup, so a changed value opens nothing [READ]. Not
+  this shape. Like the recipient's, a mixer's key needs IND-CCA [INFERRED].
+
+**What this does not settle.**
+- `route_m_secure` is written and not built. Its game has static
+  corruption and one batch per tag, and gives the adversary the raw sums;
+  it does not model `decode`.
+- Timings were not re-measured: every machine at hand was under other
+  builds. A wrap's pad is now T words by rejection in place of 4·T stream
+  bytes and one field addition per tick, which should not show beside one
+  ML-KEM operation per wrap [INFERRED]. `docs/BENCH.md` still shows the
+  numbers from before both corrections.
+- A batch builder can still move any member's sum by an amount it knows,
+  with an altered copy or an order of its own, and spoil the batch or blame
+  an honest member through error correction. That was so before and needs
+  verifiable sharing.
+- The out-of-range refusal that this removes was never tested and has no
+  regression of its own beyond "no member's release fails on a batch that
+  `batch` accepts", which every test above exercises.
+
 ## Correction, 2026-12-21: a copied order isolated an honest one in route M
 
 Added after the report by a later lane on the same day. The report's text
@@ -59,7 +258,8 @@ present and nobody censored. A research lane found it by reading
   [RAN, mutation C3]. With the batch rule, every order beside an honest one
   must carry different KEM ciphertexts for every member, and a member uses
   its slot key for one batch only. Whether that is enough rests on IND-CCA
-  security of ML-KEM [INFERRED, no proof]. Keying then adds that a wrap
+  security of ML-KEM [INFERRED, no proof]. *(It was not enough: see the
+  correction of 22 December.)* Keying then adds that a wrap
   means nothing outside its own order.
 - *Format.* Order length and layout are unchanged. Pads and the batch
   digest changed, so orders sealed by the earlier code do not open. The
@@ -121,7 +321,9 @@ compile.
   that gets a copy in ahead of the honest order displaces it. The copy
   reveals nothing: it counts as the same vector if only padded shares
   changed, and otherwise it is an inconsistent sharing that spoils the
-  batch like any other [INFERRED]. Orders carry no sender identity.
+  batch like any other [INFERRED]. *(False for the code of this
+  correction: a copy with a changed padded share, in place of the
+  original, gave up the order. See the correction of 22 December.)* Orders carry no sender identity.
 - Other paths of construction A [READ `src/envelope.rs`; `decapsulate`
   occurs only there and in `linear.rs`]. The envelope's pads are also keyed
   to a header digest that is shared by every ciphertext of a policy and
@@ -299,7 +501,9 @@ README says to overwrite the stored state after every puncture.
 - Field: p = 2^32 − 5. Reduction is a two-step fold with a masked subtract,
   with no division. [RAN `reduction_matches_division`]
 - Order: y = x + r. Each member gets a Shamir share of r at threshold t,
-  wrapped as an ML-KEM ciphertext plus a 4·T-byte one-time pad.
+  wrapped as an ML-KEM ciphertext plus a 4·T-byte one-time pad. *(The pad
+  was XORed in; it is now added in the field. See the correction of 22
+  December.)*
 - `Master::release_sum` decapsulates this member's wraps in the batch and
   sums the shares. It binds the sum to the batch digest, punctures the
   Aggregate tag, and returns only the 4·T-byte sum.
@@ -449,7 +653,8 @@ mutated lines.
   decrypted shares, depends on the orders only through Σx [RAN
   `view_depends_only_on_the_sum`]. *(That model has two honestly dealt
   orders and no adversary's order in the batch. Against one, the code as
-  first built gave up individual orders: see the correction at the top.)*
+  first built gave up individual orders, twice: see the two corrections at
+  the top.)*
 - **Operators that kept their slot key.** t of them can release a second
   sum over any sub-batch, including a one-order batch. That reveals the
   order [RAN], and more generally decapsulates every share of every order,

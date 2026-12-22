@@ -185,6 +185,14 @@ working title); "A Key for Every Event". Ember decides.
 2. **Summed release is broken in the code.** Either change the pad in `linear.rs` to field addition (and re-run
    its tests, mutations and timings) or cut the mode from the paper's contributions. The abstract carries the
    defect as a limit today.
+   *22 Dec, repaired in the code (the commit that adds this line; pqtr-a-2, correction of 22 December).*
+   `linear.rs` adds the pad in the field and unpads by subtraction, the form `route_m_secure` is stated for, and
+   refuses an order word at or above p in the public batch check, so no member's refusal depends on a share. The
+   proof lane's test recovered x1 on the parent commit; that attack and ten variants now recover nothing, and
+   each recovers the vector again when the pad is put back to XOR. 19 tests, 15 of 15 mutations. Order length
+   unchanged; no tag on the padded shares (reasons in the report). Not done: timings, and the theory is still
+   unbuilt (item 1). The text that changes: the abstract's limit, the "leaked single orders twice" sentence of
+   §1, §3.8, the limits paragraph on summed release, and a row in Table 7.
 3. **Seed hashes in the secrecy game.** Put the labelled KEM into the built session, add the random-oracle
    leaf-hiding lemma, and restate Theorem 3 for what the code publishes. Verify against FIPS 203 that the
    encapsulation key depends on d alone.

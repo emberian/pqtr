@@ -6,18 +6,30 @@
 //! correct sums give the sum of the masks, hence the sum of the vectors;
 //! with more sums, up to (m − t)/2 wrong ones are corrected.
 //!
-//! A member's sum must hold each order's mask share once. Two rules keep a
-//! copied order from adding an honest share again, which would put a
-//! multiple of that order's vector into the result:
+//! A member's sum must hold each order's mask share once, and whatever
+//! else a batch builder makes it hold must be something the builder could
+//! have computed without the share. Three rules:
 //! - every pad is keyed to the order digest h_o, which covers the header,
 //!   the context, y and all n KEM ciphertexts, so a wrap moved under
 //!   another y or beside another ciphertext unpads to noise;
 //! - a batch in which the same KEM ciphertext is addressed to the same
-//!   member twice is refused before anyone decapsulates.
+//!   member twice is refused before anyone decapsulates;
+//! - the pad is added in the field: a wrap carries u = s + v mod p, where
+//!   v is uniform field elements from the member's KEM secret, h_o and the
+//!   member's position, and the member takes s = u − v.
 //!
-//! The first rule cannot see a copy that changes only padded shares, and
-//! error correction absorbs up to (m − t)/2 of those, so the second rule
-//! is the one that must hold.
+//! The padded shares are outside h_o (a pad cannot key itself), so a copy
+//! of an order that changes only padded shares passes the batch rule in
+//! place of the original. With the third rule such a copy moves that
+//! member's sum by u′ − u, which is public. A pad that is XORed into the
+//! bytes of the share does not have this property: the member then sums
+//! s ⊕ δ, which is not s plus a constant, and its sum beside the other
+//! members' sums gives s.
+//!
+//! Every word of an order (the masked vector and the padded shares) must
+//! be below p, which anyone checks. Unpadding is then total, and whether a
+//! member releases for a batch depends on the batch's bytes alone, never
+//! on what the member decrypts.
 //!
 //! Not provided: verifiable sharing (a trader can deal an inconsistent
 //! sharing and spoil the batch, and correction then blames honest members),
@@ -296,22 +308,58 @@ pub(crate) fn decode<F: Field>(
     fit(&good).ok_or(Error::Inconsistent)
 }
 
-/// Uniform field elements from a fresh seed, by rejection.
-fn uniform(seed: &[u8; 32], label: &[u8], count: usize) -> Zeroizing<Vec<u64>> {
+/// The little-endian 32-bit words of `bytes`.
+fn words(bytes: &[u8]) -> impl Iterator<Item = u64> + '_ {
+    bytes
+        .chunks(4)
+        .map(|c| u64::from(u32::from_le_bytes(c.try_into().unwrap())))
+}
+
+/// Move the words of `stream` that are below p to `out`, until it holds
+/// `count`. A word at or above p is skipped, not reduced, so every kept
+/// word is uniform in the field.
+fn keep_below_p(stream: &[u8], count: usize, out: &mut Vec<u64>) {
+    for v in words(stream) {
+        if v < F32::P && out.len() < count {
+            out.push(v);
+        }
+    }
+}
+
+/// Uniform field elements by rejection from SHAKE256 over `input` and a
+/// block counter.
+fn uniform(input: &[&[u8]], count: usize) -> Zeroizing<Vec<u64>> {
     let mut out = Zeroizing::new(Vec::with_capacity(count));
     let mut block = 0u32;
     while out.len() < count {
         let mut buf = Zeroizing::new(vec![0u8; 4 * (count - out.len() + 8)]);
-        shake256(&[label, seed, &block.to_le_bytes()], &mut buf);
-        for c in buf.chunks(4) {
-            let v = u64::from(u32::from_le_bytes(c.try_into().unwrap()));
-            if v < F32::P && out.len() < count {
-                out.push(v);
-            }
-        }
+        let counter = block.to_le_bytes();
+        let mut parts = input.to_vec();
+        parts.push(&counter);
+        shake256(&parts, &mut buf);
+        keep_below_p(&buf, count, &mut out);
         block += 1;
     }
     out
+}
+
+/// What a wrap carries for a share s under the pad v: u = s + v.
+fn padded(share: &[u64], pad: &[u64]) -> Vec<u64> {
+    share
+        .iter()
+        .zip(pad)
+        .map(|(&s, &v)| add::<F32>(s, v))
+        .collect()
+}
+
+/// s = u − v, for any words u below p.
+fn unpadded(wire: &[u64], pad: &[u64]) -> Zeroizing<Vec<u64>> {
+    Zeroizing::new(
+        wire.iter()
+            .zip(pad)
+            .map(|(&u, &v)| sub::<F32>(u, v))
+            .collect(),
+    )
 }
 
 /// Released by one member for one batch: the sum of its mask shares.
@@ -406,15 +454,12 @@ impl LinearPolicy {
         sha3_256(&parts)
     }
 
-    fn pad(&self, ss: &[u8; 32], order: &Hash, j: usize, v: &mut [u8]) {
-        let mut p = Zeroizing::new(vec![0u8; 4 * self.ticks]);
-        shake256(
+    /// Member j's pad in one order: one uniform field element per tick.
+    fn pad(&self, ss: &[u8; 32], order: &Hash, j: usize) -> Zeroizing<Vec<u64>> {
+        uniform(
             &[b"pqtr/v2/linear-wrap", ss, order, &(j as u32).to_le_bytes()],
-            &mut p,
-        );
-        for (a, b) in v.iter_mut().zip(p.iter()) {
-            *a ^= b;
-        }
+            self.ticks,
+        )
     }
 
     /// Seal one vector. Every entry must be below p = 2^32 − 5.
@@ -423,12 +468,12 @@ impl LinearPolicy {
             return Err(Error::InvalidEncoding);
         }
         let seed = random()?;
-        let r = uniform(&seed, b"pqtr/v2/linear-mask", self.ticks);
+        let r = uniform(&[b"pqtr/v2/linear-mask", &*seed], self.ticks);
         let coeffs: Vec<Vec<u64>> = (0..self.t - 1)
             .map(|k| {
                 let mut label = b"pqtr/v2/linear-coeff".to_vec();
                 label.extend((k as u32).to_le_bytes());
-                uniform(&seed, &label, self.ticks).to_vec()
+                uniform(&[&label, &*seed], self.ticks).to_vec()
             })
             .collect();
         let x64: Vec<u64> = x.iter().map(|&v| u64::from(v)).collect();
@@ -446,16 +491,16 @@ impl LinearPolicy {
         }
         let digest = Self::order_digest(&out, encapsulations.iter().map(|(ct, _)| ct.as_ref()));
         for (j, ((ct, ss), s)) in encapsulations.iter().zip(shares.iter()).enumerate() {
-            let mut v: Vec<u8> = s.iter().flat_map(|&e| (e as u32).to_le_bytes()).collect();
-            self.pad(ss, &digest, j, &mut v);
+            let u = padded(s, &self.pad(ss, &digest, j));
             out.extend_from_slice(ct.as_ref());
-            out.extend(v);
+            out.extend(u.iter().flat_map(|&e| (e as u32).to_le_bytes()));
         }
         Ok(out)
     }
 
     /// Check a batch, then digest it: the batch digest and every order's
-    /// h_o, in batch order. Each order byte is hashed once.
+    /// h_o, in batch order. Each order byte is hashed once. Every refusal
+    /// here is a function of the batch's bytes.
     fn digests(&self, ctx: &[u8], orders: &[&[u8]]) -> Result<(Hash, Vec<Hash>), Error> {
         let prefix = self.prefix(ctx);
         let mut seen = BTreeSet::new();
@@ -466,6 +511,15 @@ impl LinearPolicy {
                 return Err(Error::InvalidEncoding);
             }
             let wraps: Vec<_> = (0..self.roster.len()).map(|j| self.wrap(o, j)).collect();
+            // Every word is a field element: one encoding per order, and
+            // no member's unpadding can fail.
+            let y = &o[prefix.len()..self.wraps_at()];
+            if words(y).any(|v| v >= F32::P) {
+                return Err(Error::InvalidEncoding);
+            }
+            if wraps.iter().any(|w| words(w.1).any(|v| v >= F32::P)) {
+                return Err(Error::InvalidEncoding);
+            }
             for (j, &(ct, _)) in wraps.iter().enumerate() {
                 if !seen.insert((j, ct)) {
                     return Err(Error::RepeatedCiphertext);
@@ -488,7 +542,8 @@ impl LinearPolicy {
     }
 
     /// Member `j`'s sum over a batch that `digests` accepted, with its
-    /// private key. `keyed` holds the orders' digests.
+    /// private key. `keyed` holds the orders' digests. Nothing here fails
+    /// on such a batch: the ciphertext length is the policy's.
     fn member_sum(
         &self,
         j: usize,
@@ -498,20 +553,11 @@ impl LinearPolicy {
     ) -> Result<Zeroizing<Vec<u64>>, Error> {
         let mut acc = Zeroizing::new(vec![0u64; self.ticks]);
         for (&o, digest) in orders.iter().zip(keyed) {
-            let (ct, padded) = self.wrap(o, j);
+            let (ct, wire) = self.wrap(o, j);
             let ct = kem::MlKem768Ciphertext::try_from(ct).map_err(|_| Error::InvalidEncoding)?;
             let ss = Zeroizing::new(kem::decapsulate(sk, &ct));
-            let mut v = Zeroizing::new(padded.to_vec());
-            self.pad(&ss, digest, j, &mut v);
-            let share: Zeroizing<Vec<u64>> = Zeroizing::new(
-                v.chunks(4)
-                    .map(|c| u64::from(u32::from_le_bytes(c.try_into().unwrap())))
-                    .collect(),
-            );
-            if share.iter().any(|&e| e >= F32::P) {
-                return Err(Error::Inconsistent);
-            }
-            accumulate::<F32>(&mut acc, &share);
+            let wire: Vec<u64> = words(wire).collect();
+            accumulate::<F32>(&mut acc, &unpadded(&wire, &self.pad(&ss, digest, j)));
         }
         Ok(acc)
     }
@@ -558,13 +604,7 @@ impl LinearPolicy {
         let prefix = self.prefix(ctx);
         let mut total = vec![0u64; self.ticks];
         for o in orders {
-            let y: Vec<u64> = o[prefix.len()..prefix.len() + 4 * self.ticks]
-                .chunks(4)
-                .map(|c| u64::from(u32::from_le_bytes(c.try_into().unwrap())))
-                .collect();
-            if y.iter().any(|&v| v >= F32::P) {
-                return Err(Error::InvalidEncoding);
-            }
+            let y: Vec<u64> = words(&o[prefix.len()..self.wraps_at()]).collect();
             accumulate::<F32>(&mut total, &y);
         }
         Ok(total
@@ -758,7 +798,7 @@ pub(crate) mod tests {
     }
 
     /// What member j unpads from an order standing alone.
-    fn unpadded(f: &Fixture, j: usize, order: &[u8]) -> Result<Vec<u64>, Error> {
+    fn share_of(f: &Fixture, j: usize, order: &[u8]) -> Result<Vec<u64>, Error> {
         let batch = [order];
         let (_, keyed) = f.policy.digests(b"", &batch)?;
         let pair = f.masters[j].key_pair(&f.epochs[j], f.policy.tag())?;
@@ -773,7 +813,7 @@ pub(crate) mod tests {
     fn members_receive_distinct_shares() {
         let f = fixture(4, 3, 16);
         let order = f.policy.seal(b"", &[0; 16]).unwrap();
-        let shares: Vec<Vec<u64>> = (0..4).map(|j| unpadded(&f, j, &order).unwrap()).collect();
+        let shares: Vec<Vec<u64>> = (0..4).map(|j| share_of(&f, j, &order).unwrap()).collect();
         let at = f.policy.prefix(b"").len();
         let y: Vec<u64> = order[at..at + 64]
             .chunks(4)
@@ -790,19 +830,20 @@ pub(crate) mod tests {
 
     /// A wrap gives its share only inside the order it was sealed in. After
     /// one changed bit in any tick of y, or in any other member's KEM
-    /// ciphertext, a member unpads something else or an out-of-range value.
-    /// Padded shares are outside the digest (a pad cannot key itself), which
-    /// is what the batch rule is for.
+    /// ciphertext, a member unpads something else (or the order has a word
+    /// out of range and is refused). Padded shares are outside the digest
+    /// (a pad cannot key itself): a change to one member's leaves the
+    /// others' shares as they were.
     #[test]
     fn pad_is_keyed_to_y_and_every_ciphertext() {
         let (n, ticks) = (4, 16);
         let f = fixture(n, 3, ticks);
         let order = f.policy.seal(b"", &[7; 16]).unwrap();
-        let honest: Vec<Vec<u64>> = (0..n).map(|j| unpadded(&f, j, &order).unwrap()).collect();
+        let honest: Vec<Vec<u64>> = (0..n).map(|j| share_of(&f, j, &order).unwrap()).collect();
         let y_at = f.policy.prefix(b"").len();
         let wrap_at = |k: usize| f.policy.wraps_at() + k * (KEM + 4 * ticks);
         let same =
-            |j: usize, moved: &[u8]| unpadded(&f, j, moved).ok().as_ref() == Some(&honest[j]);
+            |j: usize, moved: &[u8]| share_of(&f, j, moved).ok().as_ref() == Some(&honest[j]);
         for tick in 0..ticks {
             let mut moved = order.clone();
             moved[y_at + 4 * tick] ^= 1;
@@ -821,6 +862,398 @@ pub(crate) mod tests {
         moved[wrap_at(n - 1) + KEM] ^= 1;
         for j in 0..n - 1 {
             assert!(same(j, &moved), "member {j}");
+        }
+    }
+
+    #[test]
+    fn rejection_skips_words_at_or_above_p() {
+        let p = F32::P as u32;
+        let stream: Vec<u8> = [p - 1, p, 0, u32::MAX, 7, p + 1, 9]
+            .iter()
+            .flat_map(|w| w.to_le_bytes())
+            .collect();
+        let mut out = Vec::new();
+        keep_below_p(&stream, 4, &mut out);
+        assert_eq!(out, [F32::P - 1, 0, 7, 9]);
+        out.clear();
+        keep_below_p(&stream, 2, &mut out);
+        assert_eq!(out, [F32::P - 1, 0]);
+        let drawn = uniform(&[b"label", &[1; 32]], 4096);
+        assert!(drawn.len() == 4096 && drawn.iter().all(|&v| v < F32::P));
+        assert_eq!(drawn, uniform(&[b"label", &[1; 32]], 4096));
+        assert_ne!(drawn, uniform(&[b"label", &[2; 32]], 4096));
+    }
+
+    /// Where member j's padded share lies in an order.
+    fn wire_at(f: &Fixture, j: usize) -> std::ops::Range<usize> {
+        let len = 4 * f.policy.ticks;
+        let at = f.policy.wraps_at() + j * (KEM + len) + KEM;
+        at..at + len
+    }
+
+    /// `order` with member j's padded words replaced by `to(word)`.
+    fn rewrite(f: &Fixture, order: &mut [u8], j: usize, to: impl Fn(u64) -> u64) {
+        for c in order[wire_at(f, j)].chunks_mut(4) {
+            let u = u64::from(u32::from_le_bytes((&*c).try_into().unwrap()));
+            c.copy_from_slice(&(to(u) as u32).to_le_bytes());
+        }
+    }
+
+    /// All 32 bits flipped. Below p unless the word was below 5.
+    fn flip(u: u64) -> u64 {
+        u ^ 0xffff_ffff
+    }
+
+    /// An order whose padded shares all stay below p when flipped: all but
+    /// about one sealing in 2^27 at these sizes.
+    fn seal_flippable(f: &Fixture, x: &[u32]) -> Vec<u8> {
+        loop {
+            let o = f.policy.seal(b"", x).unwrap();
+            if (0..f.masters.len()).all(|j| words(&o[wire_at(f, j)]).all(|u| flip(u) < F32::P)) {
+                return o;
+            }
+        }
+    }
+
+    /// Every member's sum over a batch, without releasing.
+    fn sums(f: &Fixture, batch: &[&[u8]]) -> Vec<Vec<u64>> {
+        let (_, keyed) = f.policy.digests(b"", batch).unwrap();
+        (0..f.masters.len())
+            .map(|j| {
+                let pair = f.masters[j].key_pair(&f.epochs[j], f.policy.tag()).unwrap();
+                f.policy
+                    .member_sum(j, pair.private_key(), batch, &keyed)
+                    .unwrap()
+                    .to_vec()
+            })
+            .collect()
+    }
+
+    /// An order of the batch builder's own: sealed by it, then with some
+    /// padded shares overwritten, so not even a consistent sharing.
+    fn own_order(f: &Fixture, k: usize, ticks: usize) -> Vec<u8> {
+        let x: Vec<u32> = (0..ticks as u32).map(|i| 1000 * k as u32 + i).collect();
+        let mut o = f.policy.seal(b"", &x).unwrap();
+        rewrite(f, &mut o, k % f.masters.len(), |_| {
+            0x0101_0101 * (k as u64 + 1)
+        });
+        o
+    }
+
+    /// The format, from the outside: member j's wrap is its KEM ciphertext
+    /// and, per tick, share + pad mod p, where the pad is the words of
+    /// SHAKE256(`pqtr/v2/linear-wrap` ‖ ss_j ‖ h_o ‖ j ‖ block 0) and the
+    /// shares lie on a polynomial of degree below t through y − x at zero.
+    #[test]
+    fn a_wrap_is_the_share_plus_the_keyed_pad() {
+        let (n, t, ticks) = (5, 3, 4);
+        let f = fixture(n, t, ticks);
+        let x = [1, 2, 0xdead_beef, (F32::P - 1) as u32];
+        let (order, pads) = loop {
+            let order = f.policy.seal(b"", &x).unwrap();
+            let (_, keyed) = f.policy.digests(b"", &[&order]).unwrap();
+            let pads: Vec<Vec<u64>> = (0..n)
+                .map(|j| {
+                    let pair = f.masters[j].key_pair(&f.epochs[j], f.policy.tag()).unwrap();
+                    let ct = kem::MlKem768Ciphertext::try_from(f.policy.wrap(&order, j).0).unwrap();
+                    let ss = kem::decapsulate(pair.private_key(), &ct);
+                    let mut stream = vec![0u8; 4 * ticks];
+                    shake256(
+                        &[
+                            b"pqtr/v2/linear-wrap",
+                            &ss,
+                            &keyed[0],
+                            &(j as u32).to_le_bytes(),
+                            &0u32.to_le_bytes(),
+                        ],
+                        &mut stream,
+                    );
+                    words(&stream).collect()
+                })
+                .collect();
+            // A stream word at or above p is skipped; take a sealing
+            // without one.
+            if pads.iter().flatten().all(|&v| v < F32::P) {
+                break (order, pads);
+            }
+        };
+        let y_at = f.policy.prefix(b"").len();
+        let y: Vec<u64> = words(&order[y_at..f.policy.wraps_at()]).collect();
+        let shares: Vec<Vec<u64>> = (0..n)
+            .map(|j| {
+                words(&order[wire_at(&f, j)])
+                    .zip(&pads[j])
+                    .map(|(u, &v)| sub::<F32>(u, v))
+                    .collect()
+            })
+            .collect();
+        let xs: Vec<u64> = (1..=t as u64).collect();
+        let through = |at: u64, i: usize| {
+            lagrange_at::<F32>(&xs, at)
+                .iter()
+                .zip(&shares)
+                .fold(0, |acc, (&w, s)| add::<F32>(acc, mul::<F32>(w, s[i])))
+        };
+        for i in 0..ticks {
+            assert_eq!(through(0, i), sub::<F32>(y[i], u64::from(x[i])), "tick {i}");
+            for j in t..n {
+                assert_eq!(
+                    through((j + 1) as u64, i),
+                    shares[j][i],
+                    "tick {i}, member {j}"
+                );
+            }
+        }
+        for j in 0..n {
+            assert_eq!(share_of(&f, j, &order).unwrap(), shares[j], "member {j}");
+        }
+    }
+
+    /// What adding the pad in the field gives. Take an honest order and
+    /// replace padded shares, for any members, by any words below p. The
+    /// copy passes the batch rule in place of the original, and each
+    /// member's sum moves by exactly new word − old word, with another
+    /// honest order and the builder's own orders in the batch. The sums
+    /// over the altered batch are therefore a public function of the sums
+    /// over the original one: the copy shows its builder nothing that the
+    /// original batch does not.
+    #[test]
+    fn an_altered_padded_share_moves_the_sum_by_a_public_amount() {
+        let (n, t, ticks) = (5, 3, 3);
+        let f = fixture(n, t, ticks);
+        let o1 = seal_flippable(&f, &[123_456_789, 0, (F32::P - 1) as u32]);
+        let o2 = f.policy.seal(b"", &[987_654_321, 7, 7]).unwrap();
+        let own = own_order(&f, 1, ticks);
+        let before = sums(&f, &[&o1, &o2, &own]);
+        let changes: [(&str, fn(u64) -> u64); 5] = [
+            ("every bit flipped", flip),
+            ("zero", |_| 0),
+            ("p - 1", |_| F32::P - 1),
+            ("plus one", |u| add::<F32>(u, 1)),
+            ("unchanged", |u| u),
+        ];
+        let sets: Vec<Vec<usize>> = (0..n)
+            .map(|j| vec![j])
+            .chain([vec![0, 2], vec![1, 3, 4], (0..n).collect()])
+            .collect();
+        for (name, to) in changes {
+            for set in &sets {
+                let mut copy = o1.clone();
+                for &j in set {
+                    rewrite(&f, &mut copy, j, to);
+                }
+                let after = sums(&f, &[&copy, &o2, &own]);
+                for j in 0..n {
+                    let moved: Vec<u64> = words(&copy[wire_at(&f, j)])
+                        .zip(words(&o1[wire_at(&f, j)]))
+                        .zip(&before[j])
+                        .map(|((new, old), &s)| add::<F32>(s, sub::<F32>(new, old)))
+                        .collect();
+                    assert_eq!(
+                        after[j], moved,
+                        "{name}, members {set:?}, sum of member {j}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The attack that a pad XORed into the share's bytes allows, as its
+    /// builder would run it against that code; returns the vector it
+    /// computes for the first order and the vector that was sealed.
+    ///
+    /// The batch holds a copy of an honest order in which the padded
+    /// shares of `flips` have every bit flipped, a second honest order and
+    /// `own` orders of the builder's. Every member releases through
+    /// `release_sum`. The builder takes its own orders' contributions out
+    /// of the sums and fits the sum polynomial to the members it left
+    /// alone. Under XOR a flipped member j would have added 4 − s − … in
+    /// place of its share s of the first order (2^32 − 1 − s = 4 − s mod
+    /// p), so its sum misses the polynomial by 4 − 2s, which gives s.
+    /// Those shares, with the `corrupted` member's own, are t points of
+    /// the first order's mask polynomial.
+    fn isolate(flips: &[usize], corrupted: Option<usize>, own: usize) -> (Vec<u64>, Vec<u64>) {
+        let (n, t, ticks) = (4, 2, 2);
+        assert!(flips.len() + usize::from(corrupted.is_some()) >= t && n - flips.len() >= t);
+        let mut f = fixture(n, t, ticks);
+        let x1 = [123_456_789u32, 5];
+        let o1 = seal_flippable(&f, &x1);
+        let o2 = f.policy.seal(b"", &[987_654_321, 7]).unwrap();
+        let owned: Vec<Vec<u8>> = (0..own).map(|k| own_order(&f, k, ticks)).collect();
+        let mut copy = o1.clone();
+        for &j in flips {
+            rewrite(&f, &mut copy, j, flip);
+        }
+        let mut batch: Vec<&[u8]> = vec![&copy, &o2];
+        for (k, o) in owned.iter().enumerate() {
+            batch.insert(k % 3, o);
+        }
+        f.policy
+            .batch(b"", &batch)
+            .expect("the batch rule admits the altered copy");
+        // What the builder knows before any release: what its own orders
+        // give each member, and the corrupted member's share of order 1.
+        let mut mine = vec![vec![0u64; ticks]; n];
+        for o in &owned {
+            for (j, acc) in mine.iter_mut().enumerate() {
+                accumulate::<F32>(acc, &share_of(&f, j, o).unwrap());
+            }
+        }
+        let mut known: Vec<(u64, Vec<u64>)> = corrupted
+            .map(|c| ((c + 1) as u64, share_of(&f, c, &o1).unwrap()))
+            .into_iter()
+            .collect();
+        let released: Vec<Vec<u64>> = (0..n)
+            .map(|j| {
+                let r = f.masters[j]
+                    .release_sum(&f.epochs[j], &f.policy, b"", &batch)
+                    .unwrap();
+                (0..ticks)
+                    .map(|i| sub::<F32>(u64::from(r.sum[i]), mine[j][i]))
+                    .collect()
+            })
+            .collect();
+        let value = |points: &[(u64, Vec<u64>)], at: u64, i: usize| {
+            let xs: Vec<u64> = points[..t].iter().map(|p| p.0).collect();
+            lagrange_at::<F32>(&xs, at)
+                .iter()
+                .zip(points)
+                .fold(0, |acc, (&w, p)| add::<F32>(acc, mul::<F32>(w, p.1[i])))
+        };
+        let untouched: Vec<(u64, Vec<u64>)> = (0..n)
+            .filter(|j| !flips.contains(j))
+            .map(|j| ((j + 1) as u64, released[j].clone()))
+            .collect();
+        for &j in flips {
+            let at = (j + 1) as u64;
+            let share = (0..ticks)
+                .map(|i| {
+                    let miss = sub::<F32>(released[j][i], value(&untouched, at, i));
+                    mul::<F32>(sub::<F32>(4, miss), inv::<F32>(2))
+                })
+                .collect();
+            known.push((at, share));
+        }
+        let y_at = f.policy.prefix(b"").len();
+        let recovered = words(&o1[y_at..f.policy.wraps_at()])
+            .enumerate()
+            .map(|(i, y)| sub::<F32>(y, value(&known, 0, i)))
+            .collect();
+        (recovered, x1.iter().map(|&v| u64::from(v)).collect())
+    }
+
+    /// One flipped member and one corrupted member (n = 4, t = 2): the
+    /// case first run against the XOR pad, for each honest member in turn.
+    #[test]
+    fn a_flipped_padded_share_isolates_no_order() {
+        for j in 0..3 {
+            let (recovered, x) = isolate(&[j], Some(3), 0);
+            assert_ne!(recovered, x, "member {j} flipped");
+        }
+    }
+
+    /// t members flipped and nobody corrupted (n ≥ 2t).
+    #[test]
+    fn flips_for_several_members_isolate_no_order() {
+        for flips in [[0, 1], [0, 2], [1, 3], [2, 3]] {
+            let (recovered, x) = isolate(&flips, None, 0);
+            assert_ne!(recovered, x, "members {flips:?} flipped");
+        }
+    }
+
+    /// The same with orders of the builder's own in the batch.
+    #[test]
+    fn flips_beside_the_builders_own_orders_isolate_no_order() {
+        for (flips, corrupted, own) in [
+            (vec![0], Some(3), 1),
+            (vec![2], Some(0), 3),
+            (vec![0, 1], None, 2),
+            (vec![1, 2], Some(3), 4),
+        ] {
+            let (recovered, x) = isolate(&flips, corrupted, own);
+            assert_ne!(recovered, x, "members {flips:?} flipped, {own} own orders");
+        }
+    }
+
+    /// An order with a word at or above p, in the masked vector or in any
+    /// member's padded share, is refused by the batch rule, by the
+    /// combiner and by every member. The refusal is a function of the
+    /// order's bytes and costs a member nothing: all of them still release
+    /// for a batch without that order.
+    #[test]
+    fn a_word_out_of_range_is_refused_before_any_release() {
+        let (n, t, ticks) = (4, 2, 2);
+        let mut f = fixture(n, t, ticks);
+        let (x1, x2) = ([3u32, 4], [10u32, 20]);
+        let good = f.policy.seal(b"", &x1).unwrap();
+        let other = f.policy.seal(b"", &x2).unwrap();
+        let y_at = f.policy.prefix(b"").len();
+        let mut places: Vec<usize> = (0..ticks).map(|i| y_at + 4 * i).collect();
+        for j in 0..n {
+            places.extend(wire_at(&f, j).step_by(4));
+        }
+        for at in places {
+            for word in [F32::P as u32, u32::MAX] {
+                let mut bad = good.clone();
+                bad[at..at + 4].copy_from_slice(&word.to_le_bytes());
+                let batch: [&[u8]; 2] = [&other, &bad];
+                assert_eq!(
+                    f.policy.batch(b"", &batch),
+                    Err(Error::InvalidEncoding),
+                    "{at}"
+                );
+                assert_eq!(
+                    f.policy.combine(b"", &batch, &[]),
+                    Err(Error::InvalidEncoding)
+                );
+                for j in 0..n {
+                    assert_eq!(
+                        f.masters[j].release_sum(&f.epochs[j], &f.policy, b"", &batch),
+                        Err(Error::InvalidEncoding),
+                        "word at {at}, member {j}"
+                    );
+                }
+            }
+        }
+        let batch: [&[u8]; 2] = [&other, &good];
+        let releases: Vec<SumRelease> = (0..n)
+            .map(|j| {
+                f.masters[j]
+                    .release_sum(&f.epochs[j], &f.policy, b"", &batch)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(f.policy.combine(b"", &batch, &releases).unwrap(), [13, 24]);
+    }
+
+    /// A release names the padded shares its member summed: the batch
+    /// digest covers them, so sums released for one batch do not combine
+    /// with a batch that differs in one padded word.
+    #[test]
+    fn a_release_names_the_padded_shares_it_summed() {
+        let (n, t, ticks) = (4, 2, 2);
+        let mut f = fixture(n, t, ticks);
+        let o1 = f.policy.seal(b"", &[3, 4]).unwrap();
+        let o2 = f.policy.seal(b"", &[10, 20]).unwrap();
+        let batch: [&[u8]; 2] = [&o1, &o2];
+        let releases: Vec<SumRelease> = (0..n)
+            .map(|j| {
+                f.masters[j]
+                    .release_sum(&f.epochs[j], &f.policy, b"", &batch)
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(f.policy.combine(b"", &batch, &releases).unwrap(), [13, 24]);
+        for j in 0..n {
+            let mut copy = o1.clone();
+            rewrite(&f, &mut copy, j, |u| add::<F32>(u, 1));
+            let altered: [&[u8]; 2] = [&copy, &o2];
+            assert_ne!(f.policy.batch(b"", &altered), f.policy.batch(b"", &batch));
+            assert_eq!(
+                f.policy.combine(b"", &altered, &releases),
+                Err(Error::WrongPolicy),
+                "member {j}"
+            );
         }
     }
 }

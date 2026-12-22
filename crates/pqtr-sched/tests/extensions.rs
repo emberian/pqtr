@@ -306,6 +306,45 @@ fn release_to_recipient() {
     assert!(a.encrypt_to(b"", &[0xff; 1184], b"x").is_err());
 }
 
+/// A recipient ciphertext with one changed bit in any wrap, in its KEM
+/// ciphertext or in its padded share. The recipient's answer is the public
+/// check's answer, which needs no recipient key, so it tells the party
+/// that made the change nothing. Nobody computes on a share before the
+/// seeds are public, and the envelope's pad is XOR on GF(2^16) shares,
+/// which is that field's addition.
+#[test]
+fn recipient_answers_an_altered_wrap_as_the_public_check_does() {
+    let s = tag(Kind::OwnChain, 101, 0);
+    let mut ops = operators(4, &[s]);
+    let a = access(&ops, 3, s);
+    let seed = [0x5au8; 64];
+    let pk = *kem::generate_key_pair(seed).pk();
+    let ct = a.encrypt_to(b"claim", &pk, b"fill: 40 lots").unwrap();
+    let rs: Vec<Release> = ops
+        .iter_mut()
+        .map(|o| o.master.resolve(&o.epoch, &decided(s)).unwrap())
+        .collect();
+    assert_eq!(
+        a.decrypt_as(b"claim", &ct, &rs, &seed).unwrap(),
+        b"fill: 40 lots"
+    );
+    let wraps = 13 + 1 + 41 + 32 + 1 + 32 + 1088;
+    for l in 0..4 {
+        for at in [0, 1087, 1088, 1088 + 31] {
+            let mut t = ct.clone();
+            t[wraps + l * (1088 + 32) + at] ^= 0x80;
+            for held in [&rs[..], &rs[..3], &rs[1..]] {
+                assert_eq!(a.check(b"claim", &t, held), Err(Error::Inconsistent));
+                assert_eq!(
+                    a.decrypt_as(b"claim", &t, held, &seed),
+                    Err(Error::Inconsistent),
+                    "wrap {l}, byte {at}"
+                );
+            }
+        }
+    }
+}
+
 /// Three outcomes of one lane, three equal-length ciphertexts. After the
 /// lane resolves and every operator punctures it, a full corruption of
 /// every operator yields no seed for an unrealized outcome. Operators that

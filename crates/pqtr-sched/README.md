@@ -20,8 +20,9 @@ Beyond plain release the crate provides:
 * branch sealing (`seal_branches`, `open_branch`): equal-length payloads for
   the outcomes of one lane;
 * linear release (`LinearPolicy`): members release sums of private mask
-  shares, so that a batch of sealed vectors reveals only its sum (no proof;
-  see "Linear release" for the two rules this rests on);
+  shares, so that a batch of sealed vectors reveals only its sum (see
+  "Linear release" for the three rules this rests on and for what is and
+  is not proved);
 * ticketed lanes (`Master::commit_ticketed`, `Resolver::found_ticketed`,
   `TicketRelease`): a key per reserved ticket in place of a key per tag,
   so that an order sealed for a block and left out of it stays sealed, also
@@ -494,43 +495,87 @@ tags are never released.
 Field p = 2^32 − 5. Order = `pqtr/v2/linear` || T || D(`pqtr/v2/linear-
 policy` || t:u16 || ticks:u32 || n:u16 || per member (member || count ||
 root || H(key))) || D(context) || y (4 per tick) || n wraps of c_j (1088) ||
-share_j ⊕ X(`pqtr/v2/linear-wrap` || ss_j || h_o || j:u32, 4 per tick). Here
-y = x + r, share_j = r + Σ_k a_k j^k with t−1 fresh coefficient vectors, and
-h_o = D(`pqtr/v2/linear-order` || the order up to and including y || c_1 ||
-… || c_n). Every pad is therefore keyed to y and to all n KEM ciphertexts
-of its order.
+u_j (4 per tick). Here y = x + r, share_j = r + Σ_k a_k j^k with t−1 fresh
+coefficient vectors, h_o = D(`pqtr/v2/linear-order` || the order up to and
+including y || c_1 || … || c_n), and u_j = share_j + v_j mod p in every
+tick. The pad v_j is T uniform field elements: the 32-bit words below p of
+X(`pqtr/v2/linear-wrap` || ss_j || h_o || j:u32 || b:u32) for b = 0, 1, …,
+in order, where block b is read for 8 words more than are still missing
+and a word at or above p is skipped. A member unpads by subtraction. Every
+pad is keyed to y and to all n KEM ciphertexts of its order. Every word of
+y and of every u_j is below p.
 
-A batch is refused with `RepeatedCiphertext`, by members and by the
-combiner, when two of its orders carry the same c_j for the same member j.
-A refused batch costs a member nothing: it decapsulates nothing and keeps
-its tag. Otherwise a member's release is the tick-wise sum of its shares
-over the batch, bound to D(`pqtr/v2/linear-batch` || D(h_o || the order's n
-padded shares) each); after it the member punctures the tag. Combining
-interpolates Σr from t sums, checks the rest, corrects up to (m − t)/2 wrong
-sums by Berlekamp–Welch on a public random combination of ticks, and
-returns Σy − Σr.
+A batch is refused by members and by the combiner, before anyone
+decapsulates, in two cases: with `InvalidEncoding` when an order has a
+word at or above p, and with `RepeatedCiphertext` when two orders carry the
+same c_j for the same member j. Both are functions of the batch's bytes,
+so every member reaches the same answer, and a refused batch costs a
+member nothing: it keeps its tag. Otherwise a member's release is the
+tick-wise sum of its shares over the batch, bound to D(`pqtr/v2/linear-
+batch` || D(h_o || the order's n padded shares) each); after it the member
+punctures the tag. No step of a member's sum can fail, so no member's
+refusal depends on what it decrypted. Combining interpolates Σr from t
+sums, checks the rest, corrects up to (m − t)/2 wrong sums by
+Berlekamp–Welch on a public random combination of ticks, and returns
+Σy − Σr.
 
-Both rules answer one attack. A member's sum must hold each order's mask
-share once. An outsider who copies an honest order's wraps into orders of
-its own makes members add that share again, and the result then holds a
-multiple of the honest vector: one copy under y′ in a batch of two gives
-2x + y′ − y, and k copies among honest orders pull x out by division once
-k + 1 exceeds the others' largest possible sum. Keying the pad stops a copy
-under another y or with any other ciphertext. It cannot stop a copy that
-changes only padded shares, because up to (m − t)/2 of those are corrected
-away, so the batch rule is the one that carries the argument and the keying
-makes a wrap meaningless outside its order.
+Three rules answer two attacks. A member's sum must hold each order's mask
+share once, and whatever else the batch builder makes it hold must be
+something the builder could compute without the share.
+
+- *Copies in the same batch.* An outsider who copies an honest order's
+  wraps into orders of its own makes members add that share again, and the
+  result then holds a multiple of the honest vector: one copy under y′ in a
+  batch of two gives 2x + y′ − y, and k copies among honest orders pull x
+  out by division once k + 1 exceeds the others' largest possible sum.
+  Keying the pad stops a copy under another y or with any other
+  ciphertext. It cannot stop a copy that changes only padded shares, so
+  the batch rule is the one that carries this argument, and the keying
+  makes a wrap meaningless outside its order.
+- *A copy in place of the original.* The padded shares are outside h_o (a
+  pad cannot key itself) and the batch rule compares KEM ciphertexts, so a
+  copy that changes only padded shares is admitted when the original is
+  left out.
+  Because the pad is added in the field, the member whose padded share
+  went from u to u′ sums s + (u′ − u): its sum moves by a public amount,
+  which an order of the builder's own could have added as well. As first
+  built the pad was XORed into the bytes of the share. The member then
+  summed s ⊕ δ, which is not s plus a constant: with every bit flipped it
+  is 4 − s mod p, the member's sum missed the polynomial through the other
+  members' sums by 4 − 2s, and that gave s. With t − 1 corrupted members,
+  or with t members flipped and n ≥ 2t, the order's vector came out alone
+  while the batch result stayed correct (run against that code; kept as
+  tests, see `docs/reports/pqtr-a-2.md`).
+
+The padded shares are not authenticated to the member (no tag under ss_j).
+A tag would be checked with a secret, so a member's refusal would depend
+on what it decrypted, and members could then disagree about whether a
+batch gets a release at all. The batch digest does cover the padded shares:
+a release names the exact bytes its member summed.
 
 Members here decapsulate ciphertexts that other parties chose and publish a
 function of the result. This route therefore relies on IND-CCA security of
-ML-KEM, where the rest of the crate needs only IND-CPA.
+ML-KEM, where the members' keys in the rest of the crate need only IND-CPA.
+A statement for this route exists as an Isabelle theory that has not been
+built clean (`Route_M`, theorem `route_m_secure`, with the consensus-release
+paper): against an adversary that sees the honest orders, chooses the batch
+(honest orders verbatim, altered, dropped or repeated, and its own) and
+holds fewer than t members' keys from the start, the released sums show
+the honest vectors only through their sum over the honest orders in the
+batch. The bound is in multi-user IND-CCA of the KEM, the pad function as
+a PRF, collision resistance of the order digest, and the KEM's
+probabilities of a failed decapsulation and of two equal ciphertexts. It
+is stated for the pad by field addition with unpadding by subtraction, as
+built here. It does not cover error correction, a second batch over one
+tag, or corruption after the keys are made.
 
 The batch builder chooses which of two conflicting orders to drop. If it
 keeps the first it saw, a party that gets a copy in ahead of the honest
-order displaces it. The copy reveals nothing; it counts as the same vector
-if only padded shares changed, and spoils the batch like any inconsistent
-sharing otherwise. Orders carry no sender identity, so the trader's remedy
-is to seal again.
+order displaces it. A copy that changes only padded shares moves those
+members' sums by public amounts: up to (m − t)/2 such members are
+corrected away and the result is that of the original, and more of them
+spoil the batch like any inconsistent sharing. Orders carry no sender
+identity, so the trader's remedy is to seal again.
 
 ## Threshold argument and limits
 
@@ -547,7 +592,10 @@ share privacy holds in the random-oracle model: until someone queries X on
 K the coefficients and coins are uniform. Count the union of compromised
 members and released members of each roster's tag. Secrecy further assumes
 honest independent setup, IND-CPA of ML-KEM's K-PKE (validators never
-decapsulate on request, except in linear release, which needs IND-CCA),
+decapsulate on request, except in linear release, which needs IND-CCA; a
+recipient and a cascade mixer also decapsulate ciphertexts that others
+chose, and whether the result opened can show, so their keys need IND-CCA
+as well),
 the PRF, hash and committing AEAD. There is no
 completed proof for this code and no adaptive post-ciphertext opening bound.
 
