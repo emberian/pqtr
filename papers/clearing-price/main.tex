@@ -156,7 +156,7 @@ buyers first would need two more secret multiplications per order.
 
 \para{Parties.} There are $n = 3f+1$ validators, of whom at most $f$ are corrupt. Our figures use $n = 100$ and
 $f = 33$. A \emph{post} is one field element published by one validator. An \emph{opening} is one post from every
-validator, decoded by anyone. Posts are signed and rounds are synchronous: every honest post of a round is on the board before anyone posts for the next. An honest validator whose post is late counts among the $f$ faulty ones. Section~\ref{sec:validity} shows where this assumption is essential. On a chain that would mean one round per height. The batch is fixed before the first
+validator, decoded by anyone. Posts are signed and rounds are synchronous: every honest post of a round is on the board before anyone posts for the next. A validator that may be late has to be counted among the $f$ faulty ones from the start. Section~\ref{sec:validity} shows where this assumption is essential. On a chain that would mean one round per height. The batch is fixed before the first
 opening. The companion preprint~\cite{arlynx2026release} studies when a validator may release a share.
 
 \section{The protocol}\label{sec:protocol}
@@ -216,11 +216,22 @@ $f$, and the network delays the posts of the second group. The $f$ corrupt valid
 $2f+1$ posts agree, nobody is seen off the polynomial, and the order is accepted. The adversary decides afterwards how it decodes. In the Python model at $n=4$, one late honest post was enough:
 the order was accepted and then opened with limit 1 or with limit 3. With the post on time it was rejected. So
 acceptance must wait for all honest posts, and waiting for any $2f+1$ is not enough. We assume a known bound $\Delta$ on delay for this round. The implementation closes
-the round when every post is in or $\Delta$ has passed, and it excludes from the rest of the batch any validator whose post is missing at the close. The exclusion is meant for the case where
-the bound itself fails. Every honest validator still taking part has then been checked, so a second polynomial can gather at most $f$ honest posts and $f$ corrupt ones, which is too few. A failed
-bound could stall the batch but not let anyone choose an order's content. The proof of Section~\ref{sec:security} does not cover this exclusion rule yet. Once an
+the round when every post is in or $\Delta$ has passed, and it excludes from the rest of the batch any validator whose post is missing at the close. While the bound holds, only corrupt
+validators can be excluded. Exclusion is then the same as silence, and the theorems of Section~\ref{sec:security} apply unchanged. Once an
 order is known to be consistently dealt, its later openings may be decoded as posts arrive, since any $2f+1$ that agree determine the
 right polynomial. Timing then affects only liveness.
+
+\para{If the bound fails.} The exclusion rule still keeps one thing. The content of an accepted order is fixed at the close, and every later opening decodes to its correct value or not at all. Three
+things are lost.
+\begin{itemize}
+\item \emph{Soundness.} The adversary sees the beacon and then picks which honest validators are late. An owner can deal a different malformed order to each honest set that might remain, so the error in~\eqref{eq:eps} is multiplied by the number of
+those sets. At $f=33$ that is about $2^{66}$, which voids the bound in our 39-bit proof field. In the Python model at $n=4$ over $\GF(31)$, a malformed order was accepted at 14 of 25 proof points, where the bound for a fixed honest set is 10.
+\item \emph{Honest orders.} At $n=3f+1$, one late honest post together with $f$ wrong ones makes an honest order undecodable, and it is rejected. The adversary can do this ticket by ticket. It can thin the batch to one victim's order beside its own and
+read the victim's limit from the price (Section~\ref{sec:leak}).
+\item \emph{Liveness.} An excluded honest validator does not return. The adversary can stop the batch for good, and it can wait until the price is public and the fills are not.
+\end{itemize}
+So synchrony of this one round is an assumption for soundness and for the acceptance of honest orders. Two changes would narrow the damage, and neither is built. A proof field of about 142 bits would absorb the first factor with 64 bits to
+spare, at about three times the shared coordinates per order. And an order rejected as undecodable while a validator was missing should not cost its owner the admission key.
 
 \subsection{Finding the price}\label{sec:search}
 
@@ -280,7 +291,7 @@ ticket, and cannot misreport it.
 are unknown to any $f$ validators.
 \item \emph{Beacon.} The challenges are uniform and are published after every order of the batch has been dealt.
 \end{itemize}
-The bulletin board is authenticated and synchronous, as in Section~\ref{sec:setting}. The privacy and correctness statements both use synchrony, through the validity round. The adversary may see honest posts of a round before choosing its
+The bulletin board is authenticated and synchronous, as in Section~\ref{sec:setting}. The privacy and correctness statements both use synchrony, through the validity round. The ideal functionality does not let an adversary drop an honest order or stop after the price, and past $\Delta$ an adversary can do both. The adversary may see honest posts of a round before choosing its
 own. With $q_{\max}$ the largest quantity, the field satisfies $n < P$, $N < P$, $2^b\le P$ and
 $2Bq_{\max}+1 \le P$.
 
@@ -375,7 +386,7 @@ $w[k]\in\{0,q\}$ and $\sum_k w[k] = q \neq 0$ leave one nonzero entry when $N<P$
 
 \subsection{Status of the proof}\label{sec:status}
 
-The proof is a manuscript in the companion archive and nobody outside the project has reviewed it. Its Theorems 1, 2 and 3 are our Theorems~\ref{thm:privacy}, \ref{thm:price} and~\ref{thm:correct}, and its Lemmas 1, 2 and 9 are our Lemmas~\ref{lem:shift} and~\ref{lem:masked}. It covers the protocol above, not the Rust code. Three points deserve attention.
+The proof is a manuscript in the companion archive and nobody outside the project has reviewed it. Its Proposition 10 treats the exclusion rule of Section~\ref{sec:validity}, within the bound and past it. Its Theorems 1, 2 and 3 are our Theorems~\ref{thm:privacy}, \ref{thm:price} and~\ref{thm:correct}, and its Lemmas 1, 2 and 9 are our Lemmas~\ref{lem:shift} and~\ref{lem:masked}. It covers the protocol above, not the Rust code. Three points deserve attention.
 
 \emph{Parameters.} The challenge $\lambda$ has to come from the extension field. At 256 levels, with a proof in the cubic extension of the 13-bit field, the degree check
 covers 1,038 base-field coordinates. A challenge from the base field would miss a bad order with probability up to
@@ -392,12 +403,12 @@ has had no audit, so nobody has independently compared its definitions with the 
 distribution of three things is the same for both: the shares that up to $f$ validators hold of every order and search mask, every
 validator's post of every masked excess, and the signs. This is the case of Lemma~\ref{lem:masked} that the search needs. It
 is exact, and it holds for any number of validators, orders and levels, in a field large enough for the excess.
-\item \emph{Price.} For books of blocks in one good, $\ps$ is the least equilibrium price, the tie rule gives an equilibrium allocation at it, a positive price is
-the limit of some order of positive quantity, and $\ps$ is the highest bid when no bid is above any ask. The two kinds of batch in the introduction are checked as examples.
+\item \emph{Price.} For books of blocks in one good, the equilibrium prices are exactly the interval in Theorem~\ref{thm:price}(a), $\ps$ is the least of them, the tie rule gives an equilibrium allocation at it, a positive price is
+the limit of some order of positive quantity, and $\ps$ is the highest bid when no bid is above any ask. If every bid is strictly below every ask, every seller keeps its units and no buyer is filled. The two kinds of batch in the introduction are checked as examples.
 \end{itemize}
 The rest is on paper only. In the theory the sign is opened directly after the masked excess, so the comparison's tables and products are not covered. Nor are the validity
 check and blame, decoding with wrong posts, the protocol that computes and delivers fills, or the simulator and its error bound. No theorem in Isabelle
-states Theorem~\ref{thm:privacy}. The converse half of the interval in Theorem~\ref{thm:price}(a) and the no-trade clause of~(c) are also on paper.
+states Theorem~\ref{thm:privacy}.
 
 \emph{Adaptive corruption is open.} The theorem is for corruption fixed before the batch. The obstacle is the channel. Ciphertexts stay public, so corrupting a
 validator later reveals its ticket keys, and a simulator would have to open them to shares it had not yet chosen. Erasing ticket keys early is not
@@ -691,7 +702,10 @@ unimodular~\cite{baldwin2019understanding}. In one good none of that machinery i
 
 \para{The composed system.} Theorem~\ref{thm:privacy} assumes ideal preprocessing, delivery and beacon. The implemented preprocessing has an argument, fault-injection tests
 and no simulation proof. If corrupt preprocessing makes a sign wrong, the certificate mode can abort, and whether it does may depend on the book. The clamp mode has no such check. The implemented beacon also assumes that SHAKE256 is a good generator. Ticket keys are erased in memory after the validity check; shares, used preprocessing and durable storage are not handled.
-Preprocessing has no treatment of late messages. For the validity round the rule that excludes a validator missing at $\Delta$ has an argument and a test, and is outside the proof.
+Preprocessing has no treatment of late messages. 
+
+\para{Synchrony.} The validity round needs every honest post within $\Delta$. If one is late, malformed orders pass more easily, honest orders can be rejected by ticket, and the batch can be stopped after its price is public
+(Section~\ref{sec:validity}). We have not measured what $\Delta$ would have to be on a real network.
 
 \para{Adaptive corruption.} The theorem is static. Section~\ref{sec:status} says what an adaptive one would need.
 
