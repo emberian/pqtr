@@ -1,11 +1,10 @@
-python3 -I crates/pqtr-tske/research/mutations.py --shard=I/4 for I = 0..3, each in its own tree and target directory on a build box.
-22 December 2026, sources of commit 76f34c9; the list as it stood in the working tree (113 entries, five of them another lane's, for the pad erasure in roundkey.rs and bft.rs).
+python3 -I crates/pqtr-tske/research/mutations.py --shard=I/4 for I = 0..3, each in its own copy of the tree with its own target directory.
+22 December 2026, sources of commit 4df337c: 144 entries, 141 killed, one survived, two did not build.
 
-== shard 0/4 ==
 KILLED   a projection over the per-dealer bound names nobody
            dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, committing_a_kernel_vector_of_a_guessed_projection_is_caught
-KILLED   the challenge of the ties does not depend on the posted t
-           dkg.rs; ran 1, failed: shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
+KILLED   the commitment of phase 5 does not cover t
+           dkg.rs; ran 2, failed: shifting_t_in_the_kernel_of_a_stale_challenge_is_caught, the_tie_commitment_binds_t_and_the_projections
 KILLED   an answer to a missing-share complaint is accepted unchecked
            dkg.rs; ran 2, failed: withheld_shares_must_be_opened_correctly_on_the_board, honest_validators_are_never_blamed_under_random_misbehaviour
 KILLED   board admits posts without a valid signature
@@ -37,7 +36,7 @@ KILLED   the board admits posts of any length
 KILLED   add_pool takes another seat's book
            bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
 KILLED   a proposer carries releases whose share does not verify
-           bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
+           bft.rs; ran 2, failed: a_proposer_carries_one_verified_release_per_seat_and_slot, releases_are_checked_once_and_kept_per_seat_and_slot
 KILLED   signs not applied to the public key
            dkg.rs; ran 2, failed: honest_generation_release_and_decryption, a_dealer_silent_after_the_signs_stays_in_the_key
 KILLED   the candidate test adds the projections up without the signs
@@ -60,12 +59,24 @@ KILLED   ETA_Y back to 3200
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
 KILLED   the acceptance margin at 1
            params.rs; ran 2, failed: parameter_constants_follow_from_each_other, setup_admits_every_validator_dealing_up_to_2016
-29 of 29 mutations killed
+KILLED   an opening need not hash to the commitment
+           dkg.rs; ran 1, failed: the_tie_commitment_binds_t_and_the_projections
+KILLED   an opening is not checked for shape on receipt
+           validator.rs; ran 1, failed: an_opening_of_the_wrong_shape_is_refused_on_receipt
+KILLED   a vote with a layer longer than an honest one verifies
+           bft.rs; ran 1, failed: public_functions_refuse_what_they_cannot_take
+KILLED   every distinct vote of a seat is kept in full
+           bft.rs; ran 1, failed: a_seat_cannot_fill_a_node_with_votes
+KILLED   a seat with more prevoted values than a node records counts only for those
+           bft.rs; ran 1, failed: an_equivocators_votes_count_wherever_they_arrive
+KILLED   releases of decided heights are never dropped
+           bft.rs; ran 1, failed: releases_are_checked_once_and_kept_per_seat_and_slot
+KILLED   a pool is made of a generation without a verdict
+           pool.rs; ran 1, failed: public_functions_refuse_what_they_cannot_take
+36 of 36 mutations killed
 source restored; control run: ok
-
-== shard 1/4 ==
 KILLED   the constant of the tie of t is not checked against the posted t
-           dkg.rs; ran 2, failed: rushing_dealer_cannot_plant_a_trapdoor, shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
+           dkg.rs; ran 1, failed: rushing_dealer_cannot_plant_a_trapdoor
 KILLED   projection and signs known before the shares are committed
            dkg.rs; ran 2, failed: committing_a_kernel_vector_of_a_guessed_projection_is_caught, the_signs_depend_on_the_board_and_the_beacon
 KILLED   openings not checked against the dealer's Merkle roots
@@ -106,8 +117,8 @@ KILLED   every sign candidate of a slot is the same
            dkg.rs; ran 2, failed: aligned_contributions_do_not_add_up_in_the_key, the_signs_depend_on_the_board_and_the_beacon
 KILLED   a dealer silent after the signs is dropped from the key
            dkg.rs; ran 2, failed: a_dealer_silent_after_the_signs_stays_in_the_key, wrong_or_missing_release_fingerprints_are_rebuilt
-KILLED   projection challenge does not depend on the posted projection
-           dkg.rs; ran 1, failed: the_projection_challenge_binds_the_posted_projection
+KILLED   the commitment of phase 5 does not cover the projection
+           dkg.rs; ran 1, failed: the_tie_commitment_binds_t_and_the_projections
 KILLED   the verdict does not erase the openings
            validator.rs; ran 1, failed: a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict
 KILLED   share leaves are not salted
@@ -120,10 +131,24 @@ KILLED   a later pass tests under the first matrix
            dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, dealers_named_in_turn_leave_the_key_and_the_pool_completes
 KILLED   the per-dealer bound at 3 EV2
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
-28 of 28 mutations killed
+KILLED   a setup under the target is admitted
+           params.rs; ran 1, failed: setup_refuses_a_pass_count_under_the_target
+KILLED   the constant of a hint's tie is not checked
+           dkg.rs; ran 1, failed: a_false_hint_in_a_later_pass_is_rebuilt
+KILLED   a path of any depth passes the receipt check
+           validator.rs; ran 1, failed: an_opening_of_the_wrong_shape_is_refused_on_receipt
+KILLED   a vote of a later height is kept without its signature being checked
+           bft.rs; ran 1, failed: messages_for_later_heights_are_checked_before_they_are_kept
+KILLED   a seat's further prevoted values are recorded without bound
+           bft.rs; ran 1, failed: a_seat_cannot_fill_a_node_with_votes
+KILLED   a seat is accused again for every pair
+           bft.rs; ran 1, failed: a_seat_cannot_fill_a_node_with_votes
+KILLED   a node behind keeps no decision it cannot apply yet
+           bft.rs; ran 1, failed: a_node_far_behind_catches_up_from_messages_in_any_order
+KILLED   256 vote shares are encoded with a count of 0
+           release.rs; ran 1, failed: vote_shares_round_trip
+36 of 36 mutations killed
 source restored; control run: ok
-
-== shard 2/4 ==
 KILLED   receivers do not check their point of the tie of t
            dkg.rs; ran 1, failed: rushing_dealer_cannot_plant_a_trapdoor
 KILLED   phase-2 post not checked against the phase-1 commitment
@@ -132,10 +157,9 @@ KILLED   release challenge fixed before the share commitments
            dkg.rs; ran 1, failed: a_share_committed_against_a_guessed_release_challenge_is_rejected
 KILLED   release signature not checked
            release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
-KILLED   share released with the precommit instead of after the decision
-           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_without_round_keys_release_after_the_decision
-KILLED   EarlyRelease accepts a release carried one height later
-           bft.rs; ran 3, failed: random_byzantine_schedules_never_open_a_losing_slot, random_byzantine_schedules_with_round_keys_never_open_a_losing_slot
+NO BUILD share released with the precommit instead of after the decision: ['error[E0425]: cannot find value `p` in this scope', 'error: could not compile `pqtr-tske` (lib test) due to 1 previous error']
+SURVIVED EarlyRelease accepts a release carried one height later
+           bft.rs; ran 3 tests of ['random_byzantine', 'losing_and_early'], none failed
 KILLED   sealing keys shared at threshold 2f
            roundkey.rs; ran 2, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer, six_rounds_of_relocking_leave_the_losing_slot_sealed
 KILLED   pads do not depend on the dealer
@@ -180,10 +204,24 @@ KILLED   a later pass reuses the first mask
            params.rs; ran 1, failed: dealers_named_in_turn_leave_the_key_and_the_pool_completes
 KILLED   the lemma's constant at its one-vector value
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
-28 of 28 mutations killed
+KILLED   the phase-6 post is not checked against the phase-5 commitment
+           dkg.rs; ran 2, failed: rushing_dealer_cannot_plant_a_trapdoor, shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
+KILLED   receivers do not check their point of a hint
+           dkg.rs; ran 1, failed: a_false_hint_in_a_later_pass_is_rebuilt
+KILLED   the transpose of the projection skips a row
+           dkg.rs; ran 1, failed: the_projection_is_the_old_one
+KILLED   a decision of a later height is kept without its certificate being checked
+           bft.rs; ran 2, failed: a_certificate_below_quorum_releases_nothing, messages_for_later_heights_are_checked_before_they_are_kept
+KILLED   a seat holds a place in every round beyond the window
+           bft.rs; ran 2, failed: a_proposer_cannot_fill_a_node_with_proposals, a_seat_cannot_fill_a_node_with_votes
+KILLED   a block may carry any number of releases
+           bft.rs; ran 1, failed: a_proposer_cannot_fill_a_node_with_proposals
+KILLED   votes beyond the round window are not kept
+           bft.rs; ran 1, failed: a_node_far_behind_catches_up_from_messages_in_any_order
+KILLED   compress rounds down
+           kem.rs; ran 2, failed: compress_is_the_rounded_quotient
+34 of 36 mutations killed
 source restored; control run: ok
-
-== shard 3/4 ==
 KILLED   degree test g not checked
            dkg.rs; ran 2, failed: wrong_or_missing_release_fingerprints_are_rebuilt
 KILLED   a complaint with any committed opening convicts the dealer
@@ -196,8 +234,7 @@ KILLED   shares of losing outcomes not erased at decision
            bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_of_relocking_leave_the_losing_slot_sealed
 KILLED   decryption skips the re-encryption check
            kem.rs; ran 1, failed: honest_generation_release_and_decryption
-KILLED   layer rides on the prevote of a fresh proposal as well
-           bft.rs; ran 2, failed: random_byzantine_schedules_with_round_keys_never_open_a_losing_slot, six_rounds_of_relocking_leave_the_losing_slot_sealed
+NO BUILD layer rides on the prevote of a fresh proposal as well: ['error[E0425]: cannot find value `p` in this scope', 'error: could not compile `pqtr-tske` (lib test) due to 1 previous error']
 KILLED   an absent holder's pad derives from the released seed
            roundkey.rs; ran 1, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share
 KILLED   no release after the decision when the certificate does not open the slot
@@ -213,7 +250,7 @@ KILLED   interpolation skips the key check
 KILLED   Setup ignores the threshold asked for
            params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_2016, setup_refuses_dealer_sets_below_the_threshold_asked_for
 KILLED   no allowance on a dealer's channel
-           validator.rs; ran 1, failed: an_uncommitted_opening_does_not_displace_the_dealers_own
+           validator.rs; ran 2, failed: an_opening_of_the_wrong_shape_is_refused_on_receipt, an_uncommitted_opening_does_not_displace_the_dealers_own
 KILLED   add_pool ignores the pool's roster
            bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
 KILLED   add_pool does not release the realised slot of a decided height
@@ -240,6 +277,21 @@ KILLED   the named dealers' part is not taken out of the combined key
            release.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, dealers_named_in_turn_leave_the_key_and_the_pool_completes
 KILLED   the acceptance bound ten times larger
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
-28 of 28 mutations killed
+KILLED   a hint is not checked against the phase-5 commitment
+           dkg.rs; ran 1, failed: a_false_hint_in_a_later_pass_is_rebuilt
+KILLED   a later pass answers the first pass's functional
+           dkg.rs; ran 3, failed: a_false_hint_in_a_later_pass_is_rebuilt, an_oversized_contribution_is_named_and_leaves_the_key, dealers_named_in_turn_leave_the_key_and_the_pool_completes
+KILLED   the tie salts are not wiped with the dealing
+           validator.rs; ran 1, failed: a_wiped_dealing_and_a_wiped_opening_hold_nothing
+KILLED   votes and proposals of any later height are kept
+           bft.rs; ran 1, failed: messages_for_later_heights_are_checked_before_they_are_kept
+KILLED   a prevote recorded by value does not count
+           bft.rs; ran 1, failed: an_equivocators_votes_count_wherever_they_arrive
+KILLED   a seat's releases of a slot are kept without bound
+           bft.rs; ran 1, failed: releases_are_checked_once_and_kept_per_seat_and_slot
+KILLED   interpolate takes a share of a seat outside the roster
+           release.rs; ran 1, failed: public_functions_refuse_what_they_cannot_take
+KILLED   the multiplied quotient of compress is not corrected
+           kem.rs; ran 1, failed: compress_is_the_rounded_quotient
+35 of 36 mutations killed
 source restored; control run: ok
-

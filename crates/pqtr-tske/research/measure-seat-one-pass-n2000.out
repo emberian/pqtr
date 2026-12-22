@@ -1,0 +1,34 @@
+
+running 1 test
+test tests_measure::measure_seat_one_pass_n2000 ... n = 2000, f = 666, degree = 1332, every seat deals, 1 slot, 1 pass(es) provided for; collusion threshold 1332
+projection budget 99.2% of what a sign candidate accepts
+roster and setup: 0.4 s
+seat 0, one validator's work per key:
+  phase 1: sample, share to n seats, commit                     0.000 s cpu     0.109 s wall
+  phase 2: public post and n private openings                   0.000 s cpu     0.008 s wall
+  verdict on phase 2 (n dealers' degree-test functionals)       0.638 s cpu     0.545 s wall
+  phase 3: check n openings against commitments and posts       0.000 s cpu     0.104 s wall
+  verdict on phase 4 (projection matrix)                        0.000 s cpu     0.001 s wall
+  phase 5: signed sums under 128 candidates, both commitments    0.000 s cpu     0.035 s wall
+  verdict on phase 5 (the ties' functionals, R^T c once)        0.000 s cpu     0.005 s wall
+  phase 6: t, release fingerprint, projections, their ties      0.000 s cpu     0.018 s wall
+  verdict on phase 6 (n posts)                                  0.000 s cpu     0.123 s wall
+  phase 7: check n dealers' three polynomials at its point      0.000 s cpu     0.168 s wall
+  verdict on phase 8 (who is named, choice of signs)            0.000 s cpu     0.042 s wall
+  at the verdict: key shares, erase                             0.000 s cpu     0.007 s wall
+  in all: 0.638 s cpu 1.165 s wall
+projections: ||v||^2 from 591938 to 1079848 (mean 827392, a dealer is named above 2068480)
+signs: candidate 0 of 128; signed sum 50.51% of what is accepted (4002348764)
+per key, per dealer (signatures of 3309 B per post not counted):
+  sends privately         12394.0 kB (6197 B to each seat)
+  receives privately      12394.0 kB
+  posts, phase 1               33 B
+  posts, phase 2            26695 B (one polynomial per pool)
+  posts, phase 5               68 B (per pool: share root, commitment to t and the projections)
+  posts, phase 6            82992 B (t, release fingerprint, projection; two polynomials per pool)
+  reads from the board   219576.0 kB, and 26472.0 kB of signatures (four posts per seat)
+release: 2923 B per validator plus a 3309 B signature, verified in 0.18 ms; ciphertext 2808 B for an empty message
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 98 filtered out; finished in 847.82s
+

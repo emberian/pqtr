@@ -17,7 +17,7 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 - **The kernels are `pqtr-arith`'s and the old code is gone** (§3), with every value unchanged. On a quiet core this alone moves one validator's work per key at n = 2000 from 2.18 s to 2.04 s: the receiver's and the dealer's parts fall by 2 to 4 times, and the board check gets slower (1.24 s to 1.46 s), because the scalar product is now a Barrett product without a branch.
 - **The common challenge is built, in the commit-then-open form, and holds up** (§4). With it one validator's work per key at n = 2000 is **1.31 s** (2.18 s before this round), the board check 0.77 s (1.24 s), the receiver's check of n dealers 0.17 s (0.52 s).
 - **What is left of the work is one thing** (§5): the degree-test challenge of phase 2 is still drawn per dealer, and that is 0.64 s of the 1.31 s. Not changed; the proof lane has been asked.
-- **Not finished** (§7): the mutation list had run 30 of its 144 entries when this lane stopped: 27 killed, one survivor and two that do not build, all three in `bft.rs`.
+- **Mutations** (§7): 141 of 144 killed. Open: one survivor and two entries that do not build, all three in `bft.rs`, not repaired by this lane.
 - **Not done** (§8): that challenge; a constant-time review beyond the rows of the audit; the conformance tests were not run; the lagging-node gap in `bft.rs`.
 
 ### 1. The target
@@ -121,10 +121,10 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 
 | | n = 100 | n = 1000 | n = 2000 |
 |---|---|---|---|
-| one pass provided for: work per key | 0.053 s | 0.505 s | pending |
+| one pass provided for: work per key | 0.053 s | 0.505 s | 1.165 s |
 | two passes provided for, nobody named | 0.064 s | 0.601 s | 1.308 s |
-| two passes, seat 1 named in the first: first pass | 0.067 s | 0.549 s | pending |
-| the second pass on top (hint, n hints checked, own row opened, n rows of the named dealer judged) | 0.006 s | 0.076 s | pending |
+| two passes, seat 1 named in the first: first pass | 0.067 s | 0.549 s | 1.210 s |
+| the second pass on top (hint, n hints checked, own row opened, n rows of the named dealer judged) | 0.006 s | 0.076 s | 0.920 s (see below) |
 
 **Traffic per key and seat (one-slot pool; signatures of 3309 B per post not counted):**
 
@@ -133,13 +133,13 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 | a dealer sends each seat privately, two passes / one | 6709 / 6069 B | 6805 / 6165 B | 6837 / 6197 B |
 | a dealer posts in phase 2 | 1375 B | 13375 B | 26695 B |
 | a validator posts in phase 5 (root; a dealer's commitment) | 68 B | 68 B | 68 B |
-| a dealer posts in phase 6, two passes / one | 7064 / 7032 B | 43064 / 43032 B | 83024 / pending B |
+| a dealer posts in phase 6, two passes / one | 7064 / 7032 B | 43064 / 43032 B | 83024 / 82992 B |
 | a validator reads from the board | 0.85 MB | 56.5 MB | 219.6 MB |
-| second pass after a named dealer: a dealer's hint; its row from the named dealer | 1824 B; 6716 B | 13824 B; 6812 B | pending |
-| second pass: read from the board | 0.85 MB more | 20.6 MB more | pending |
+| second pass after a named dealer: a dealer's hint; its row from the named dealer | 1824 B; 6716 B | 13824 B; 6812 B | 27144 B; 6844 B |
+| second pass: read from the board | 0.85 MB more | 20.6 MB more | 68.0 MB more |
 | release share | 2923 B | 2923 B | 2923 B |
 
-- Cells marked pending: the run had not finished when this lane stopped. Its first pass at n = 2000 with one pass provided for stood at 0.80 s after phase 5 (two passes: 0.93 s at the same point).
+- **The second pass at n = 2000 is not a clean figure.** Two of its lines are out of scale with n = 1000 and with the same work elsewhere: checking n hints took 0.587 s (0.017 s at n = 1000; the three checks of phase 7 took 0.168 s in the same run), and the erase at the end 0.168 s (0.007 s in the other runs at n = 2000). The other four lines sum to 0.165 s. The mutation run was using the machine's other cores at the time; I did not rerun it or find the cause. Read 0.92 s as an upper bound.
 - Private traffic and the release share are what they were. The board grows by 130 B per dealer and key with two passes.
 - The raw outputs are `research/measure-seat-*.out` (now) and, for before and kernels, in this table only.
 
@@ -169,10 +169,10 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 - `cargo test --release -p pqtr-tske --lib -- --skip measure` on a copy of 4df337c: **85 passed, 0 failed**, 14 measurements filtered out. [RAN; count checked] It was 67 at 76f34c9. A first attempt ended in the middle of compiling with a non-zero status and no error text; the second is the result. The audit lane saw the same once on the other build box.
 - `cargo check --release -p pqtr-bench -p pqtr-conformance --all-targets` is clean at 9c7077f. [RAN] **The conformance tests were not run**: their model runner is not built on the build boxes. [the audit lane, RAN]
 - `scripts/mutation-sites.py`: 144 entries, none stale. [RAN] 22 were stale after this round's changes and are repaired; 31 are new (11 for §1, §3, §4 and B8; 20 for the audit lane's rows).
-- `research/mutations.py` in four shards on copies of 4df337c: **not finished when this lane stopped.** [RAN, in part] Of the first 30 entries, 27 killed and three open, all three in the consensus files and none repaired:
-  - *survived*: "EarlyRelease accepts a release carried one height later" (`bft.rs`, `block.height <= slot.round + 1`); its tests `random_byzantine…` and `losing_and_early…` ran and passed. It was killed at 76f34c9, so the tests stopped noticing with d13297e, where releases are judged once on arrival or at their height's decision. Either the test or the rule needs a look: an early release carried one height later may no longer reach `Evidence::verify` in those tests.
+- `research/mutations.py` in four shards on copies of 4df337c: **141 of 144 killed**; each shard's control run after restoring the source passed. [RAN; output `research/mutations.out`] The three that are open are all in `bft.rs`, from d13297e:
+  - *survived*: "EarlyRelease accepts a release carried one height later" (`block.height <= slot.round + 1`); its tests `random_byzantine…` and `losing_and_early…` ran and passed. It was killed at 76f34c9.
   - *do not build*: "share released with the precommit instead of after the decision" and "layer rides on the prevote of a fresh proposal as well". Their replacement text names a variable `p` that d13297e renamed; the site checker matches anchors, not replacements. A mutation that does not build plants nothing, so the two rules they stand for are untested by the list until repaired.
-  - The other 114 entries had not run. Whoever continues: `python3 -I crates/pqtr-tske/research/mutations.py --shard=K/4` on four copies of 4df337c.
+  - Not repaired by this lane. The lane that follows (`tske-finish` on the bus) has uncommitted repairs of all three in the working tree.
 
 ### 8. What remains
 
