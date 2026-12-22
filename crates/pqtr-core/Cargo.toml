@@ -7,6 +7,9 @@ publish.workspace = true
 [dependencies]
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 zeroize = "1.9"
-sha3 = { version = "0.10.9", features = ["zeroize"] }
+# "asm" selects the ARMv8 SHA3-extension Keccak permutation where the CPU has it (found at run
+# time); other targets are unaffected. The feature unifies across the workspace, so every
+# Keccak, SHA3 and SHAKE call, and ML-DSA through fips204, gets it.
+sha3 = { version = "0.10.9", features = ["zeroize", "asm"] }
 subtle = "2.6"
 fips204 = { version = "0.4.6", default-features = false, features = ["ml-dsa-65"] }
