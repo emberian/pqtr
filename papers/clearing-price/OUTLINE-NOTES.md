@@ -62,3 +62,8 @@ bb29f66bf. **PAPER** proved in the appendix or in `FR/PROOF.md`. **READ** the ci
 | 9 | Related work | READ as recorded in `RELATED-WORK-NOTES.md` |
 | 10, B.7 | Funding reveals side and size | HOST 1, reasoning |
 | Disclosure | The demonstration builds from the committed sources and its check passes | `demo/clearing-price/build.sh`, `demo/clearing-price/check.mjs`, `demo/clearing-price/check.out` |
+
+## Dry run of the archive, 22 December 2026
+
+Every rerun gives the saved output (`traffic`, `numbers`, `views`, `abort`, `hosting`, `dots`). What the tool still lists: the number 3329 in Table 5 and A.7, found in no output. It is the size of the field in which the Isabelle instances are stated, a parameter and not a measurement.
+Not rerun by the tool, but run by hand with their outputs saved: `conformance` (needs Isabelle), `demo` (needs Chromium). `moves` runs for eight minutes; its last table was reproduced without the larger grid.
