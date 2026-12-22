@@ -1,8 +1,10 @@
 # Paper 2: claims, evidence, pending
 
-Draft v0.1.0 of "Stock ML-KEM Keys Without a Dealer" (`main.tex`, `refs.bib`, `main.pdf`, 16 pages), written
-22 December 2026. This file maps every claim in the draft to its evidence and lists what is pending before Zenodo.
-It is a working note, not part of the paper.
+Draft v0.1.0 of "Stock ML-KEM Keys Without a Dealer" (`main.tex`, `refs.bib`, `main.pdf`, 18 pages), written
+22 December 2026 and revised the same day after the cold audit of the packed protocol and after paper 1 was rebuilt
+(see "Revision 2"; where that section and an older row disagree, the section is current). This file maps every
+claim in the draft to its evidence and lists what is pending before Zenodo. It is a working note, not part of the
+paper.
 
 Roots:
 - `PQTR/` = this repository, branch `dev`.
@@ -27,12 +29,53 @@ its report. **ARGUED** reasoning only. **MEMORY** from recall, unchecked.
 - No machine names or local paths in the text. "Lane" is defined once in §2. The Gemini lanes are named as such in §6.4
   and in the disclosure, because the brief asks for credit; **ember to confirm that wording**.
 
+## Revision 2 (after `7c907c0`)
+
+Inputs: `CR/lanes/pk-audit/audit.md` (cold audit of the packed protocol: P0 1, P1 4, P2 6; READ-ME in full) and paper 1
+as rebuilt at `756c413` (READ-ME its title block, §4 opening, §4.2, §4.5).
+
+### Paper 1 alignment
+
+| What paper 1 now is | Change here |
+|---|---|
+| Subtitle "Post-quantum release on consensus outcomes: vote timing, binding, and a machine-checked reduction to ML-KEM" | `refs.bib` entry `arlynx2026when` |
+| No account of a key-generation protocol; key generation ideal | §1 no longer says paper 1 gives a short account; says the two share a proof development and that §8 restates the release theorem |
+| Two Isabelle sessions (release, coupling); the key-generation session only mentioned in its build sentence; the dispute theory "belongs to" this paper | §8 opening: four sessions, two described there, two here (5 theories, about 2,200 lines; 11 theories, about 3,300 lines) |
+| No adaptive theorem | §8.3 now states it as Theorem 4 (`real_is_ideal`, `core_real_is_ideal`) with the core session, the reduction to one obligation, the origin of the erasure order, and its five limits. Text adapted from paper 1's earlier §4.5 (commit `bcada9e`). §4 "Erase" points to §8 instead of the companion. |
+| Still has: derived z in the ROM (§4.4), rule (b) needs degree 2f (§7) | §3 and §11 keep those two pointers |
+
+Paper 1 cites this paper as `arlynx2026keygen` with the title and subtitle used here. **If the title changes, change it there.**
+
+### Packed-protocol audit
+
+| Change | Evidence in `CR/lanes/pk-audit/audit.md` |
+|---|---|
+| Abstract, §1 "What is not claimed", §1 (iii), (v): audited once by an AI agent, n ≤ 100, findings open | §0, §6 |
+| §5 "Aborts that cost the adversary nothing": f² free aborts, 9 at n = 10, about 80 MB of chain per aborted 96-key session at n = 100, in-session complaint as remedy, not built | P1-1 (RAN at f = 3; f² in general INFERRED there) |
+| §4 "Erase": late party listed as slashable | P1-2 |
+| §7.1 guard forgets a damaged full-length last record | P2-4 |
+| §7.2: limits 96 of 100 and 1,904 of 2,000 at the multiplicity cap of 24 (were 95 and 1,891); "fewer wrong votes need fewer votes" withdrawn and said to have been false for the code; the block with 6 silent + 27 wrong at n = 100; windows 5–6 and 97–125; fix run on a copy, nothing blocked for 0–12 silent | P0-1 (RAN at n = 100; other sizes COMPUTED), P2-2 |
+| §7.2: decoder drops a true candidate with probability about e/3329 per call; two unusable width pairs at n = 200 | P2-1 (analysis only), P2-2 |
+| §8.5: packed protocol cannot meet the adaptive model's obligation because of the hash commitment to t̂ shares | P1-3 (INFERRED there) |
+| §9.3: second blind spot of the mutation method | P1-4 |
+| New §9.4 "The audit of the packed protocol": method, what held (learn/bias/frame), five findings, minor findings, status, what it says about the method | §0 table, §1, §2, §3, §5, §7 |
+| §10.3: audit reproduced 9,370.8 and 4,513.7 B; what honest-run figures leave out (817 of 1,490 posts unauthenticated, aborts, fallback about 10 kB per key, largest sender 18.2 and 12.4 kB, latency) | §4 |
+| §10.4: release timings were with all votes present | P0-1 |
+| §13 "The packed protocol", "Liveness", "Erasure and timing"; conclusion | as above; P2-5 |
+
+**Which fixes have landed:** none. `git log --oneline -8 -- crates/pqtr-mpc` on 22 Dec shows `e213b6d` as the latest
+commit touching the crate, and `git status` shows no uncommitted change there. The audit says the crate is byte-identical
+from `e213b6d` through the tree it audited. The paper says "none of its changes had landed". **Update §9.4 "Status",
+§7.2 and §13 as fixes land**, and re-measure (item 4 below) because the release decoder and the dispute path both change.
+
+Not taken from the audit into the paper: `Params::packed(n)` returning nothing for 3074 ≤ n ≤ 3328 (P2-2 third bullet);
+the two harmless surviving mutations (P1-4); the per-size table of P0-1 beyond n = 100 and n = 2000.
+
 ## Overlap with paper 1
 
-Paper 1 §5 (key generation), §4.2, §4.5, §4.6 and §6 cover the same protocol in less detail. Lemma 1, Table 5 and Table 6
-here repeat paper 1's Lemma, Table 6 and Table 7 (same numbers, same source). Paper 2 cites paper 1 as `arlynx2026when`
-and says the two share code and proofs. **ember to decide** whether paper 1 should shrink its §5–§6 to a pointer once this
-one exists.
+After paper 1's rebuild the overlap is small: Lemma 1 and rows 1 to 3 of Table 3 restate statements that paper 1 §4.1–§4.2
+also states (`square_and_bit` is not named there; `mpc_pool_exact`, `mpc_release_secure`, `release_exact` are). The
+protocol, the adaptive theorem, the dispute theorems, the measurements and the history are now only here.
 
 ## §1 Introduction
 
@@ -237,8 +280,11 @@ index); `kraitsberg2018adding` is cited as an ePrint only.
 
 Items marked (blocks?) are my judgement; ember decides.
 
-1. **Cold audit of the packed protocol.** None exists; one is being started in parallel. Its findings change §6, §9,
-   Table 6 and the abstract. (blocks, in my view: the abstract carries packed figures)
+1. **Fixes for the packed-protocol audit have not landed** (P0-1 release, P1-1 free aborts, P1-2 late party listed as
+   slashable, P1-4 the ten tests, P2-1, P2-2, P2-4). The paper describes the code as audited. When they land: update
+   §5, §7.2, §9.4 "Status", §13 and the abstract, add the audit's tests to the test count, and re-run the mutation
+   table. (blocks, in my view: a paper that reports its own release as blockable should ship after the fix or say why
+   not) The audit itself was at n ≤ 100; nothing at n = 2000 was exercised by it.
 2. **`Core_Active` does not build** (build 8, type error at its first lemma), so `active_secure` has no checked instance
    and no finished session. Either fix and rebuild `MPC_Active` under its real name, or drop row 10 to "written". The
    paper's wording follows the log. (blocks if the abstract keeps the active-bound sentence)
@@ -255,7 +301,9 @@ Items marked (blocks?) are my judgement; ember decides.
    paths; `carbon-mining.md` names lanes and transcripts.
 8. **Wording of the Gemini credit (§6.4) and of the disclosure paragraph**: ember decides, including whether Codex is
    named.
-9. **Overlap with paper 1**: decide whether paper 1 keeps its §5–§6.
+9. **P1-3 of the packed audit (hash commitment against the adaptive simulator)** is a design question, not a code fix:
+   programmable random oracle (and an adaptive-reprogramming statement for quantum adversaries) or an equivocable
+   commitment. The paper states the gap and takes no side.
 10. **Venue fields of six bibliography entries are from memory** (listed at the end of the related-work table).
 11. **Proposition 3 has a paper proof only**, in a lane report tagged INFERRED. A second reader or a mechanization would
     settle it. The ek-determines-ŝ estimate is heuristic.

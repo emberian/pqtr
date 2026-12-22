@@ -75,10 +75,12 @@ erasures is perfectly simulated under adaptive corruption, including aborted att
 A bound against parties that deviate before the key opens is proved from a stated hypothesis on the checks. Its
 instance did not pass its last build. The first version of the protocol was broken in five ways by an internal
 audit. Twelve further defects were found afterwards, by mutation runs, by new adversarial tests and in one case by
-trying to state a theorem. The
-network and the chain are modelled, the code's adversary is static, the packed variant has no proof and has not
-been audited, the large sessions ran once, and privacy holds against $f$ colluding validators only. Two prototypes
-that aim at $2f$ are reported with their costs and gaps.\par}
+trying to state a theorem. An internal audit of the packed variant then found no way for $f$ validators to learn
+or bias a key, and found that its release as built can be blocked by $f$ validators even when every honest
+validator votes. That finding and four others were being fixed when this was written. The network and the chain
+are modelled, the code's adversary is static, the packed variant has no proof, the large sessions ran once, and
+privacy holds against $f$ colluding validators only. Two prototypes that aim at $2f$ are reported with their costs
+and gaps.\par}
 \vspace{2.5ex}
 }]
 
@@ -107,9 +109,9 @@ against validators that send arbitrary messages.
 
 The setting comes from a companion paper~\cite{arlynx2026when}, which asks when a validator may release its share of
 such a key and proves a reduction from the release protocol to the IND-CCA security of the KEM. That paper treats
-key generation as an ideal functionality and gives a short account of the protocol. This one is the full account.
-The two papers share a code base and a proof development, and Sections~\ref{sec:proofs} and~\ref{sec:history} repeat
-some of the companion's statements where the argument needs them.
+key generation as an ideal functionality and does not describe a protocol. This paper gives the protocol and the
+statements about it. The two papers share a proof development, and Section~\ref{sec:proofs} restates the
+companion's release theorem because the statements here reduce to it.
 
 \para{Contributions.}
 \begin{enumerate}[label=(\roman*),leftmargin=2.1em]
@@ -123,24 +125,27 @@ some of the companion's statements where the argument needs them.
   an honest party is never blamed, and stating that theorem's hypothesis exposed a defect in the code.
 \item \textbf{Packing across keys} (Sections~\ref{sec:packing} and~\ref{sec:release}). One sharing carries a
   coefficient of several keys, and secrets move once into blocks of a single key for storage. The release share
-  falls from 1,152 to 144 bytes at $n = 100$ and to 9 bytes at $n = 2000$. Release corrects $f$ wrong shares by
-  list decoding with the public key as the selector. A separate study shows how far reconstruction with wrong
+  falls from 1,152 to 144 bytes at $n = 100$ and to 9 bytes at $n = 2000$. With all votes present, release
+  corrects $f$ wrong shares by list decoding with the public key as the selector. As built it can be blocked when
+  some corrupt validators stay silent, which an audit found. A separate study shows how far reconstruction with wrong
   shares can be pushed above degree $f$.
 \item \textbf{Machine-checked statements with their assumptions} (Section~\ref{sec:proofs}). We list what
   Isabelle/CryptHOL proves about the key distribution, the release game, the simulation under adaptive corruption
   with erasures, the soundness of the degree tests and the dispute rules, and for each statement what it assumes
   and which build checked it.
 \item \textbf{A record of what broke} (Section~\ref{sec:history}). The first version passed its own tests and was
-  broken five ways by a cold audit. We list those breaks and twelve later defects with how each was found.
-  Removing each defence in turn and re-running the tests became the standing method.
+  broken five ways by a cold audit. We list those breaks, twelve later defects with how each was found, and the
+  findings of a second cold audit, of the packed protocol, which were open when this was written. Removing each
+  defence in turn and re-running the tests became the standing method, and the second audit shows where that
+  method was applied too coarsely.
 \item \textbf{Two routes to privacy $2f$} (Section~\ref{sec:twof}), built as prototypes and reported with their
   measured cost and their open problems.
 \end{enumerate}
 
 \para{What is not claimed.} The implementation is a simulation in one process. Its adversary corrupts a fixed set
 of parties, and the theorems about adaptive corruption concern a model of a core session, not the code. No theorem
-covers the packed protocol, and no independent reader has audited it. Section~\ref{sec:limits} collects the
-limits.
+covers the packed protocol. It has been audited once, by an AI agent within the project, at $n \le 100$, and the
+audit's findings were not yet fixed in the code. Section~\ref{sec:limits} collects the limits.
 
 \section{Setting and goals}\label{sec:setting}
 
@@ -307,13 +312,14 @@ replaced by spare rows.
 
 \para{Erase.} If the checks pass, the batch can no longer abort. Before any share of $\that$ leaves a party, the
 party erases its seed, its extracted rows, its pair seeds and its stored messages, and keeps only its shares of
-$\shat$ and what it is about to post. The companion's simulation under adaptive corruption needs more than each
-party erasing before it posts: every honest party must have erased before \emph{any} honest share of $\that$ is
+$\shat$ and what it is about to post. The simulation under adaptive corruption (Section~\ref{sec:proofs}) needs
+more than each party erasing before it posts: every honest party must have erased before \emph{any} honest share of $\that$ is
 visible. Otherwise the adversary can read one party's post and then corrupt a second party that still holds its
 whole state. The rule is therefore a wait. A party erases when it sees that the check round is final on the chain.
 The opening starts $\Delta$ later, where $\Delta$ is assumed to exceed the time in which finality reaches every
 honest party. A party that finality reaches later takes no part in the opening and counts among the faulty ones
-for that session. $\Delta$ is an assumption about the network and the chain. In the simulation it is one round,
+for that session. The code as audited puts such a party in the list it documents as slashable
+(Section~\ref{sec:pkaudit}). $\Delta$ is an assumption about the network and the chain. In the simulation it is one round,
 and three tests assert, by reading every party's actual state in every round, that all honest seeds, rows, pair
 seeds and stored messages are gone before any share of $\that$ is visible, and that a late party is not relied
 on.
@@ -354,9 +360,18 @@ The session is then run again by the remaining parties with fresh seeds. Dispute
 dispute-control and player-elimination techniques of honest-majority
 computation~\cite{hirt2000efficient,beerliova2006dispute,beerliova2008perfectly}. Removing both members of a
 disputed pair, as player elimination does, was considered and rejected, because an honest member would lose its
-shares of every key in the batch. A corrupt party can cause up to $f+1$ disputed pairs before it is excluded, and
-the number of attempts is at most $(f+1)(f+2)+8$. Disputes cost liveness and traffic. They do not change which
-key is output.
+shares of every key in the batch. The number of attempts is at most $(f+1)(f+2)+8$. Disputes cost liveness and
+traffic. They do not change which key is output.
+
+\para{Aborts that cost the adversary nothing.} A party is excluded only when it is in more disputed pairs than
+there can be corrupt parties. Each corrupt party can therefore withhold one message from each of $f$ honest
+parties in turn, one per attempt, and stay within the bound. That is $f^2$ aborted sessions in which nobody is
+blamed or excluded. The audit of the packed protocol ran this at $n = 10$: nine aborted sessions, then one that
+completed. Every aborted session puts all inboxes and outboxes on the chain, about 80\MB{} for a packed session
+of 96 keys at $n = 100$. The attempt bound above already allowed for a quadratic number of re-runs. That they are
+free of any penalty was not stated before the audit. The remedy under consideration is to answer a complaint
+inside the session: the recipient complains on the chain, the sender must post the message there in the next
+round, and the session continues. It was not built when this was written.
 
 Replay is available because key generation has no private inputs. Identifiable abort for general computations
 needs more machinery~\cite{ishai2014identifiable}.
@@ -533,20 +548,41 @@ the unique decoding of the nine, and the two honest voters off it would be liste
 
 A validator signs a release through a guard that appends the height, round and outcome to a log and syncs it
 before the signature is made. It refuses a second outcome at a recorded height, also after a restart. The guard is
-a component and is not wired into a consensus engine.
+a component and is not wired into a consensus engine. The audit of the packed protocol noted that it treats a
+last record of full length with a bad checksum as a torn write and forgets it, so a record that was signed under
+and later damaged on disk no longer blocks a second signature.
 
 \subsection{Packed}
 
 A packed vote has $768/\ell_s$ field elements: 144 bytes at $n = 100$ and 9 bytes at $n = 2000$. Stored blocks have
 degree $D_s = f + \ell_s - 1$, beyond unique decoding against $f$ wrong votes. The implementation tries unique
 decoding and then Guruswami--Sudan list decoding~\cite{guruswami1999improved} with multiplicity 3, and selects the
-candidate that passes the key check. With $f$ wrong votes among $m$ present this needs
+candidate that passes the key check. Decoding $a$ agreeing votes among $m$ present needs
 \[
- (m - f)^2 > m \, D_s ,
+ a^2 > m \, D_s
 \]
-which is 95 of 100 votes and 1,891 of 2,000. With fewer votes the release fails and names nobody. Fewer wrong
-votes need fewer votes. Soundness does not depend on the decoder, since any vector that passes the key check is
-the key. The alternative to list decoding is a hash commitment to each stored share, posted at generation and
+and a multiplicity within the decoder's cap of 24. With $f$ wrong votes, so $a = m - f$, this is 96 of 100 votes
+and 1,904 of 2,000. With fewer votes the release fails and names nobody. Soundness does not depend on the
+decoder, since any vector that passes the key check is the key.
+
+\para{Release as built can be blocked.} The code always asks the list decoder for agreement $m - f$, as if $f$ of
+the votes present were wrong. When some corrupt validators are silent, fewer votes are wrong and more agree, but
+the decoder is not asked for that. At $n = 100$ let all 67 honest validators vote, six corrupt ones stay silent
+and 27 vote wrong shares. Unique decoding of the 94 votes corrects 26 errors and fails. List decoding is asked
+for agreement 61, and $61^2 = 3{,}721 < 94 \cdot 40 = 3{,}760$, so it returns nothing and the release fails with
+no voter named, although 67 votes agree and $67^2 > 3{,}760$. The audit of Section~\ref{sec:pkaudit} found this
+and ran it. The silent validators need not act at release: a validator excluded during generation holds no share.
+By a scan with a port of the decoder's parameter rule, the window is five or six silent validators at $n = 100$
+and 97 to 125 at $n = 2000$, and no default configuration at $n \in \{10, 16, 31, 64, 200\}$ is affected. The fix
+asks for the smallest agreement that the decoder can handle among the votes present. The audit ran it on a copy:
+nothing was blocked with up to twelve silent validators at $n = 100$. It had not landed in the crate when this
+was written. An earlier draft of this paper said that fewer wrong votes need fewer votes. For the code as built
+that was false in this window.
+
+Two smaller points come from the same audit. The decoder list-decodes one random combination of the columns and
+drops a candidate if a wrong vote happens to agree with it there, which fails a call with probability about
+$e/3329$ for $e$ wrong votes and is repaired by calling again. This is analysis and was not run. And the
+parameter check admits two width pairs at $n = 200$ that the capped decoder cannot decode with $f$ wrong votes. The alternative to list decoding is a hash commitment to each stored share, posted at generation and
 opened by the vote. It removes the limit on missing votes and costs 32 bytes on the chain per validator per key.
 It was designed and not built.
 
@@ -589,9 +625,12 @@ exhaustive selection in unoptimized Python.
 
 \section{What is proved}\label{sec:proofs}
 
-The development is in Isabelle with CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol}. Three sessions are
-described in the companion paper. A fourth, on the protocol with deviating parties, was written after it.
-Table~\ref{tab:thms} lists the statements this paper relies on.
+The development is in Isabelle with CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol} and has four sessions.
+The companion paper describes two of them: the release game with the key distribution, and the coupling with a
+consensus model. This paper relies on the first, on the dispute theory that sits in the second, and on two
+sessions of its own. One models a core key-generation session under adaptive corruption, in 5 theories and about
+2,200 lines. The other, written later, adds aborts, a wider state and deviating parties, in 11 theories and about
+3,300 lines. Table~\ref{tab:thms} lists the statements this paper relies on.
 
 \begin{table*}[t]
 \caption{Machine-checked statements about key generation. ``Audited'' means that a cold reader within the project
@@ -662,12 +701,36 @@ right-hand side means whatever is supplied. The privacy of Shamir's scheme is pr
 
 \subsection{Adaptive corruption with erasures}
 
-Row~4 models key generation as a protocol. Every party erases everything except its share of $\shat$ before any
-share of $\that$ is visible. A party corrupted before the opening gives up its modelled state, and a party
-corrupted after it gives up the kept share. The simulation is perfect: the protocol game \emph{equals} the release
-game run by an explicit simulator that executes the session honestly and switches to the ideal key at the opening.
-The companion paper states this theorem with five limits: no aborts, a state that is only the shares of $x$,
-nonzero $x$ by assumption, no deviation before the opening, and all sessions opened before any release. The later
+In the release game a corruption reveals only shares, because ideal key generation has no other state. A real
+protocol has seeds, dealt polynomials and inboxes. Row~4 models key generation as a protocol in which every party
+erases everything except its share of $\shat$ after the checks and before any share of $\that$ is visible. A
+party corrupted before that opening gives up its modelled state, and a party corrupted after it gives up only the
+kept share. Each choice of whom to corrupt may depend on everything seen so far.
+
+The core session has $n \le 3328$ parties and degree-$d$ sharings over $\GF(3329)$. For each bit it has a sharing
+of a uniform nonzero $x$ and the public $y = x^2$. A bit share is an affine function of the share of $x$, the
+vectors $\shat$ and $\ehat$ are linear in the bits, $\that = \Ahat\shat + \ehat$ is formed share-wise, and the
+opening publishes all $n$ shares of $\that$.
+
+\begin{thm}[\isa{real\_is\_ideal}, \isa{core\_real\_is\_ideal}]\label{thm:adaptive}
+For the core session, with at most $d$ corruptions in total, the protocol game equals the release game with ideal
+key generation run by an explicit simulator. Consequently the bound of row~3 holds for the protocol game.
+\end{thm}
+
+The simulation is perfect. The simulator runs the session honestly up to the checks and switches to the
+functionality's key only at the opening, so it never has to explain a state it did not have. The theorem reduces
+to one obligation for a fixed corruption set, which is information-theoretic and is proved for the core session: a
+party outside the set contributes only its shares of $\shat$ and $\that$, and that pair is uniform.
+
+The proof is where the ordering condition on erasure came from. If one party erases and posts, and the adversary
+reads the post and then corrupts a second party that has not yet erased, the second party's state fixes values of
+the simulator's own run while the simulated opening is already pinned by the key. The hypothesis is therefore
+global, a single party cannot enforce it, and Section~\ref{sec:session} turns it into the wait $\Delta$.
+
+The theorem has five limits. Before the opening the adversary observes and corrupts but sends no wrong message.
+A corrupted party's state before the opening is its shares of the $x$ values. Abort and retry is not an adversary
+move. The session draws $x$ on the nonzero residues, where the protocol draws uniform values and drops rows with
+$y = 0$. All sessions finish before any of them opens, and all open before the release game starts. The later
 session addresses the first four, each in part.
 
 \para{Aborts (row 5).} Every slot has $\kappa+1$ attempts with independent randomness. Before the opening the
@@ -676,8 +739,7 @@ the current attempt of a slot, which publishes that attempt in full and starts t
 everything seen so far. The opening happens only if the current attempt of every slot has passed its verdict, and
 after it there is no abort. The game still equals the release game with a simulator. So discarded attempts tell
 the adversary nothing about the final key, which is the claim of Section~\ref{sec:session} in a model. The budget
-$\kappa$ is a parameter. The dispute rules give the reason it is bounded, and that count is not derived inside
-the model.
+$\kappa$ is a parameter. The dispute rules give the reason it is bounded, and that count is not derived inside the model.
 
 \para{The pre-opening state (row 6).} The view of a corrupted set is extended by the three public challenges, by
 every party's C1, C2 and C3 values and its square message, and by the corrupted parties' shares of the blinds and
@@ -747,8 +809,17 @@ Theorem~\ref{thm:active}, where an abort is a free move.
 No single statement composes these results with each other, with the consensus model of the companion paper, or
 with its random-oracle step. Sessions for later keys that run while earlier keys are being released are not
 modelled: all sessions open before the release game starts. The models are of a core session, written by reading
-the code. They are not extracted from it, and the packed protocol is in none of them. The seed itself is modelled
-as ideal randomness.
+the code. They are not extracted from it. The seed itself is modelled as ideal randomness.
+
+The packed protocol is in none of the models, and it cannot enter the adaptive one as that model stands. The
+simulator of Theorem~\ref{thm:adaptive} runs the session honestly and switches keys at the opening. In the packed
+protocol every party has by then posted a hash of its shares of $\that$. The simulated opening would have to be
+shares of the ideal key's $\that$ that open the commitments made to the run's own, which is impossible for a fixed
+hash function. The obligation therefore fails as an equality of distributions. It needs the hash as a
+programmable random oracle, which for a quantum adversary is an adaptive reprogramming step that must be stated,
+or an equivocable commitment in its place. The fingerprint, the other value that depends on $\that$ before the
+opening, can be simulated by adjusting the blind share. The audit of the packed protocol found this gap. It is no
+attack.
 
 Two internal audits by cold readers examined rows 1 to 4. The second found that the theorems mean what their names
 say, with no finding of the highest severity. It ranked three limits first: the erasure rule then stated did
@@ -858,8 +929,71 @@ passed every test when first run and the tests were then strengthened: a dead sl
 valid key, and the forged witness set of the evidence test was not on one polynomial for an unrelated reason.
 
 Mutation runs found rows 1 and 7 directly. The adversarial tests written for the packed protocol, each of which
-had to fail under its own mutation, found rows 8 to 11. The method has a blind spot that row 2 shows. A mutation removes a defence that exists. It cannot remove a check
-that nobody wrote, and the missing relay verification was found by trying to state a theorem.
+had to fail under its own mutation, found rows 8 to 11. The method has two blind spots. Row 2 shows the first: a
+mutation removes a defence that exists. It cannot remove a check that nobody wrote, and the missing relay
+verification was found by trying to state a theorem. The second is the choice of mutations, which the audit below
+exposed.
+
+\subsection{The audit of the packed protocol}\label{sec:pkaudit}
+
+After the packed protocol was built and measured, an AI agent that had not seen the builder's report read the
+code, formed a view, and only then read the report. It ran its tests and mutations on a copy. It exercised sizes
+up to $n = 100$, and its statements about larger $n$ are computed and not run. It asked whether $f$ Byzantine
+validators can learn, bias or block a packed key, or frame an honest validator, and it returned one finding of
+the highest severity, four of the next and six minor ones.
+
+\para{What held.} \emph{Learn:} no attack found. Every value that leaves an honest party before the opening is
+masked with as many free coefficients as the adversary is missing, and the opened $\that$ is uniform given the
+public keys and the corrupt shares. This is a count of degrees of freedom for each opened value. It is not a
+proof, and it was not tested statistically. \emph{Bias:} no. Ten targeted attacks on the five checks, most of
+them pairs of errors that cancel under equal weights, were all caught with the right party blamed, no check's
+outcome depends on a secret, and nothing aborts after $\that$ is visible while corrupt and late parties together
+stay within $f$. \emph{Frame:} not by deviating alone. In 100 fuzz sessions at $n \in \{10, 13, 16\}$, ten of
+the suite's and 90 of the audit's, no honest party was blamed or excluded and every key was valid.
+
+\para{What did not.}
+\begin{enumerate}[leftmargin=1.5em]
+\item \emph{Release can be blocked} with every honest vote present, by corrupt validators of whom some are silent
+  and the rest vote wrong (Section~\ref{sec:release}). The key of that slot is never released and nobody is
+  named. This is the finding of the highest severity. Generation itself cannot be blocked.
+\item \emph{Free aborts.} Withholding one message per attempt causes up to $f^2$ aborted sessions with nobody
+  blamed (Section~\ref{sec:replay}). The mechanism is the disputed-pair rule, which the unpacked protocol shares.
+\item \emph{A late honest validator is listed as slashable.} A party that finality reaches later than $\Delta$
+  has not erased and takes no part in the opening. The code lists it with parties for which evidence of deviation
+  exists, and the builder's own test asserts that. One such party also withholds a coin reveal that the claim
+  check needs from every member, which sends every member's opening to the chain. Under the stated assumption on
+  $\Delta$ this never happens, and Byzantine validators alone cannot cause it. Whoever can delay one honest
+  validator's view of the chain by $\Delta$ can. The proposed fix lists such a party as absent and keeps the
+  fallback.
+\item \emph{The packed protocol does not fit the adaptive model} as that model is stated, because of its hash
+  commitments to shares of $\that$ (Section~\ref{sec:proofs}).
+\item \emph{The tests were blind to ten broken checks.} All 68 tests of the suite pass under each of ten
+  mutations of checks that are correct today: the random weights of the square check, of the public-data check,
+  of the rows and of the keys in the storage check, and of the fingerprint, each set to one; spare rows left out
+  of the square check; stored columns read at the wrong degree; the fallback accepting an opening other than the
+  committed one; and the square masks and the re-randomizers of $\that$ dealt at degree zero. The first six make
+  two errors of opposite sign cancel, and one of them yields a public key without its secret key. The last two
+  remove the privacy of a row's signs, by the audit's reasoning. The suite's own mutation run had shown that each
+  weight is secret until the values it tests are fixed. Nothing showed that the weights differ per row, per tile
+  and per key, which is what lets one combination test many relations. The audit wrote a test for each of the
+  ten.
+\end{enumerate}
+The minor findings include the two decoder points and the guard behaviour reported in Section~\ref{sec:release},
+that a party's stored messages are erased by the simulation's driver and not by the party's own erase routine,
+and that the session identifier, which fixes who is collector and king, comes from the driver's local randomness
+where a deployment must take it from the chain.
+
+\para{Status.} A lane to fix all of these had started when this version was written. None of its changes had
+landed: the crate was at the revision that was audited. The audit's fix for the release and its 15 tests exist as
+a patch outside the repository. Fourteen of those tests pass on the audited code and the fifteenth is the blocked
+release.
+
+\para{What this says about the method.} The first audit found a protocol that was not what it claimed to be. The
+second found a protocol whose checks and blame rules held against everything tried, a decoder called with the
+wrong argument, a liveness hole in a rule that had been stated correctly and never costed, and a test suite that
+would not have noticed the loss of six of its checks' soundness. The mutation runs of this project removed whole
+checks and whole coins. They did not weaken a check in place. A list of mutations chosen by the author of the
+tests measures the tests against the author's idea of what can go wrong.
 
 \section{Evaluation}\label{sec:eval}
 
@@ -961,11 +1095,22 @@ are not benchmarks. A session of 3,840 keys was started and was killed by a memo
 At $n = 100$ a session of 96 keys took 5.5 to 7.5 seconds. A dispute with one wrong dealt share cost 33.2\kB{} per
 validator per key at $n = 100$ in a session of 12 keys.
 
+The audit of Section~\ref{sec:pkaudit} re-ran the two sessions at $n = 100$ and obtained 9,370.8 and 4,513.7 bytes
+per validator per key at 12 and 96 keys, and the same chain totals. It did not re-run $n = 16$, $n = 2000$ or the
+unpacked figures. It also listed what an honest-run figure leaves out. Of the 1,490 chain posts of a session at
+$n = 100$, 817 are charged their body only, on the assumption that the chain authenticates them. An aborted
+session costs about 80\MB{} of chain at 96 keys, and Section~\ref{sec:replay} shows that aborts can be forced for
+free. One corrupt party per session can force the opening's fallback, at the price of being listed, for about
+10\kB{} per key on the chain. The largest sender at $n = 100$ sent 18.2\kB{} per key in the session of 12 keys and
+12.4\kB{} in the session of 96. And a session is 23 rounds, each of which needs the chain's order, plus the wait
+$\Delta$. That latency was not measured.
+
 \subsection{Release}
 
 Unpacked release took 6 to 22\,ms at $n = 100$ in the measurement run. Packed release with $f$ wrong votes among
 all $n$ took 14 to 29\,ms at $n = 100$ and 3.6 seconds at $n = 2000$ by list decoding. In each run the key was
-unchanged and exactly the wrong voters were named.
+unchanged and exactly the wrong voters were named. These runs had all $n$ votes present. With some corrupt
+validators silent the release as built can fail (Section~\ref{sec:release}).
 
 \subsection{Tests}
 
@@ -1110,10 +1255,12 @@ end at an abstract KEM and are not formally connected to either.
 
 \section{What is not established}\label{sec:limits}
 
-\para{The packed protocol.} Nothing about it is proved. The soundness of its five checks, the privacy of what it
-opens and the obligation that would make it an instance of the adaptive model are arguments. It has had no cold
-audit. One was being started when this version was written, and the first version of this crate shows what such
-an audit can find in a protocol that passes its tests.
+\para{The packed protocol.} Nothing about it is proved. The soundness of its five checks and the privacy of what
+it opens are arguments, the second a count of free coefficients. It cannot be an instance of the adaptive model
+without a programmable random oracle or an equivocable commitment. It has been audited once, by an AI agent
+within the project, and not at $n = 2000$. As built and measured here its release can be blocked by $f$
+validators, a late honest validator is listed as slashable, and its tests do not detect ten broken checks. Fixes
+for these were in progress and had not landed.
 
 \para{Active security.} The unpacked protocol's goals against deviating parties rest on tests, on arguments, and
 on a soundness error of at most $3 \cdot 3329^{-13}$ per session whose probabilistic core is proved and whose
@@ -1126,8 +1273,8 @@ fixed, with dealt polynomials and pair seeds outside the view, and with all sess
 The code's adversary is static.
 
 \para{Erasure and timing.} The wait $\Delta$ is an assumption. The simulation erases memory in a lockstep driver
-where $\Delta$ is one round. Durable storage, a real chain's finality, and refresh and resharing sessions, which
-do not erase, are outside it.
+where $\Delta$ is one round, and a party's stored messages are erased by that driver. Durable storage, a real
+chain's finality, and refresh and resharing sessions, which do not erase, are outside it.
 
 \para{Model of the network.} One process, function calls for messages, a chain that attributes posts and tags
 their rounds, synchrony, and silence taken as attributable. The beacon that supplies $\rho$ can be biased at its
@@ -1137,9 +1284,10 @@ bootstrap by withholding.
 above $n = 100$ or above eight keys per session. No session was large enough for per-session transport to fall
 below the protocol's own traffic. Computation was not benchmarked.
 
-\para{Liveness.} A corrupt party can force a number of re-runs quadratic in $f$. Collectors and kings need their
-whole basis to answer, and a silent member costs a re-run of the session. Packed release with $f$ wrong votes
-needs nearly all votes.
+\para{Liveness.} Corrupt parties can force $f^2$ re-runs of a session without being blamed, each of which puts
+the whole session on the chain. Collectors and kings need their whole basis to answer, and a silent member costs a
+re-run of the session. Packed release with $f$ wrong votes needs 96 of 100 votes, and as built it can fail with
+fewer wrong votes than that.
 
 \para{Collusion.} Privacy is $f$. Both routes to $2f$ are prototypes with the gaps listed in
 Section~\ref{sec:twof}. The reconstruction results above degree $f$ come from a Python study. Their bound has a
@@ -1161,8 +1309,10 @@ about which one was shared. The linear algebra is local because the matrix is pu
 Most of the work was elsewhere. A protocol of this kind fails at the points where a value is accepted without a
 reason: a challenge that was fixed too early, a slot that nothing bound, a message read by two parties in two
 ways, an honest voter named by a decoder that was right about the key. The first version failed at five such
-points while passing its tests. Each later defect was found by removing a defence to see whether a test noticed,
-or by trying to state as a theorem what the code was believed to do. The decisive next step is the statement that
+points while passing its tests. Later defects were found by removing a defence to see whether a test noticed, by
+trying to state as a theorem what the code was believed to do, and by a reader who had not seen the builder's
+account. The last of these found the release of the packed variant blockable after its author, its tests and its
+mutation run had passed it. The decisive next step is the statement that
 is still missing: the implemented protocol, packed, against an adversary that deviates and corrupts adaptively,
 with every term bounded. The theorems reported here are parts of that statement.
 
