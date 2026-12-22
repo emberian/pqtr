@@ -309,7 +309,7 @@ impl Engine {
                 1,
                 &k.combine(&inputs, &cs.iter().map(|x| x[j]).collect::<Row>()),
             );
-            if !o.mine {
+            if !o.mine && self.fixture.forced.is_some() {
                 let delta = self.delta(row, 3 * k.d + 1 + usize::from(b > 0) + j);
                 self.shift(row, mu_pos + j, delta);
             }

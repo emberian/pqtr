@@ -9,8 +9,8 @@ pub fn lift(x: u32) -> E {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
-    pub p: u32,
-    pub d: usize,
+    pub(crate) p: u32,
+    pub(crate) d: usize,
     twist: u32,
 }
 impl Field {

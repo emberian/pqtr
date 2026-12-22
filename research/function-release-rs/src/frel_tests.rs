@@ -99,6 +99,7 @@ fn check(e: &Engine, b: &[Order], r: &Outcome, bad: Option<usize>) {
 }
 fn checked(e: &mut Engine, b: &Book) {
     let r = e.run(b).unwrap();
+    assert!(r.exposed.is_empty());
     check(e, b, &r, None)
 }
 fn random(c: Config, n: usize, seed: u64) -> Book {
@@ -183,7 +184,6 @@ fn wrong_and_missing_posts() {
                 e.fixture.wrong = vec![0, 6]
             }
             checked(&mut e, &random(c, 5, i));
-            assert!(e.stats.exposed.is_empty());
         }
     }
     let mut e = Engine::new(c, 1);
@@ -195,9 +195,9 @@ fn adversary_recomputes_honest_posts() {
     let c = cfg(8191, 2, 16, 0, Bit);
     let mut e = Engine::new(c, 11);
     checked(&mut e, &random(c, 10, 5));
-    for p in &e.view.posts {
+    for (p, corrupt) in e.view.posts.iter().zip(&e.view.corrupt) {
         let mut ys = vec![p.value.unwrap()];
-        ys.extend(&p.corrupt);
+        ys.extend(corrupt);
         for (w, &v) in e.weights.iter().zip(&p.sent) {
             assert_eq!(Some(e.k.dot(w, &ys)), v)
         }
@@ -558,6 +558,7 @@ fn distribution(c: Config, depth: usize, mut run: impl FnMut(&mut Engine)) -> Di
         e.fixture.replay = Some(digits);
         e.tape.clear();
         e.view.posts.clear();
+        e.view.corrupt.clear();
         e.pads.clear();
         run(&mut e);
         let key = e
@@ -741,4 +742,27 @@ fn hundred_validator_faults() {
             baseline.get_or_insert_with(|| transcript.clone())
         );
     }
+}
+
+#[test]
+fn reject_bad_parameters() {
+    let mut c = cfg(127, 2, 8, 0, Bit);
+    for invalid in [
+        Config {
+            field: Field::new(127, 1),
+            ..c
+        },
+        Config { levels: 3, ..c },
+        Config { f: 42, ..c },
+        Config { bits: 3, ..c },
+        Config {
+            mode: Value,
+            bits: 7,
+            ..c
+        },
+    ] {
+        assert!(matches!(invalid.simulate(&[], 1), Err(Error::Invalid)))
+    }
+    c.tag.kind = Kind::Clock;
+    assert!(matches!(c.simulate(&[], 1), Err(Error::Invalid)))
 }

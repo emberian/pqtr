@@ -80,12 +80,12 @@ pub struct Post {
     pub index: usize,
     pub sent: Vec<Option<u32>>,
     pub value: Option<u32>,
-    corrupt: Row,
 }
 #[derive(Default, Debug, PartialEq, Eq)]
 struct View {
     posts: Vec<Post>,
     held: Row,
+    corrupt: Vec<Row>,
     owner: Row,
 }
 #[derive(Default, Debug)]
@@ -115,7 +115,24 @@ pub struct Config {
     pub mode: Mode,
 }
 impl Config {
+    /// Run all validators and owners once. The seed makes experiments
+    /// reproducible and must never be treated as a protocol secret.
     pub fn simulate(self, orders: &[Order], seed: u64) -> Result<Simulation> {
+        let p = self.field.p as usize;
+        if self.tag.kind != Kind::Aggregate
+            || self.field.d < 2
+            || !(p + 1).is_power_of_two()
+            || self.f > (p - 2) / 3
+            || !self.levels.is_power_of_two()
+            || self.levels < 2
+            || self.levels >= p
+            || self.bits >= 20
+            || (self.bits > 0 && self.mode == Mode::Bit)
+            || self.levels + self.bits + 2 >= p
+            || orders.len().max(1) > (p / 2) / ((1usize << self.bits) - 1).max(1)
+        {
+            return Err(Error::Invalid);
+        }
         let now = std::time::Instant::now();
         let b = orders.len();
         let bit = self.mode == Mode::Bit;
@@ -229,7 +246,9 @@ impl Engine {
             Some(r) => r.get(self.tape.len()).copied().unwrap_or(0),
             None => self.rng.next(self.k),
         };
-        self.tape.push(x);
+        if self.stock.is_none() {
+            self.tape.push(x);
+        }
         x
     }
     fn share(&mut self, x: u32) -> Row {
@@ -307,14 +326,17 @@ impl Engine {
         {
             return Err(Error::Forcing);
         }
-        let corrupt = self.corrupt.iter().map(|&i| row[i]).collect();
+        if self.stock.is_none() {
+            self.view
+                .corrupt
+                .push(self.corrupt.iter().map(|&i| row[i]).collect());
+        }
         self.view.posts.push(Post {
             round,
             label,
             index,
             sent,
             value,
-            corrupt,
         });
         decoded.ok_or(Error::Undecodable)
     }
