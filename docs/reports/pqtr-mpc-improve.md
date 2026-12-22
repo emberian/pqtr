@@ -7,14 +7,16 @@
 **Done and committed.**
 1. Three tests that the rewrite to the message-passing protocol (`7f1dcab`) had dropped are back, against the current protocol, with mutation runs (§2).
 2. D1: square shares are masked by pairwise mask streams, and only a basis of 2f + 1 members sends them. Generation costs **21.5 kB per validator per key** in a batch of 8 (23.3 kB for a single key at n = 100), down from 38.1–38.6 kB. No new assumption, no packing (§3). [RAN]
-3. `cargo test --release -p pqtr-mpc --lib`: 25 passed, 0 failed. [RAN]
+3. A defect in how relayed messages were read, found by the Isabelle model of `resolve_dispute`, is fixed, with two more of the same kind found while fixing it (§7). [RAN]
+4. Validator vote signatures are ML-DSA-65 through `pqtr-core::sig`. The hash-based one-time signer, whose leaf counter lived in memory, is deleted (§8). [RAN]
+5. `cargo test --release -p pqtr-mpc --lib`: 30 passed, 0 failed. [RAN]
 
 **Not built: packing.** The architecture is ember's choice. §5 compares the two candidates, P1 (pack inside one key) and P2 (pack across keys, then transpose). Its main finding is that three mechanisms are needed by *both* and are larger than the difference between them:
 - a square check that opens nothing above degree 2f (the present check is forgeable for any packing width ≥ 2, [RAN] §5.1);
 - a masked, committed opening of the public key;
 - per-share anchors for release (Reed–Solomon decoding no longer covers f wrong votes).
 
-**Not started:** dispute payload by Merkle roots, real signatures in the protocol, the parallel runner and the n = 2000 run, a privacy threshold above f, fewer worst-case re-runs (§4).
+**Not started:** dispute payload by Merkle roots, real signatures on protocol messages, the parallel runner and the n = 2000 run, a privacy threshold above f, fewer worst-case re-runs (§4).
 
 **The question in the brief** ("with packing back, can f adversaries get an honest validator blamed, bind a padding slot to a non-zero value, or make ek and the stored dk shares diverge?") has no test to show yet, because packing is not back. §6 says what each architecture must do for each part.
 
@@ -112,7 +114,7 @@ A note on method: restoring a file with its old modification time makes cargo re
 | Brief item | State |
 |---|---|
 | Dispute payload: Merkle root per party per round, open only disputed slots | Not started. The dispute still posts every inbox and outbox. |
-| Real signatures | `pqtr-core::sig` (ML-DSA-65) exists. This crate still uses the keyed-hash `Pki` for messages and WOTS in `bft.rs`. One observation for whoever does it [INFERRED]: if each party posts a Merkle root of its round's outgoing messages on the chain, point-to-point messages need no signature at all. A recipient's unprovable claim then becomes a disputed pair, which the protocol already has, and the O(f²) bound on re-runs is the same as today. Only chain posts need signatures: n per round, not n². |
+| Real signatures | Vote signatures in `bft.rs` are ML-DSA-65 (§8). Protocol messages still use the keyed-hash `Pki`: signing each point-to-point message with ML-DSA would add 3,309 B to messages of a few hundred bytes. One observation for whoever does it [INFERRED]: if each party posts a Merkle root of its round's outgoing messages on the chain, point-to-point messages need no signature at all. A recipient's unprovable claim then becomes a disputed pair, which the protocol already has, and the O(f²) bound on re-runs is the same as today. Only chain posts need signatures: n per round, not n². |
 | Parallel runner, n = 2000 | Not started. Not run. |
 | Privacy threshold above f | Not started. |
 | Fewer worst-case re-runs | Not started. |
@@ -210,7 +212,66 @@ Packing is not back, so there are no tests. For the unpacked protocol with D1 th
 - **Padding slot bound to non-zero.** In P1 there are no padding slots. In P2 there are none if w divides 768 and chunks are full. Any other configuration needs zero-on-slot checks at generation and rejection at release.
 - **ek and dk shares diverge.** Three links must each be checked: the squares (5.1a), the pairs (transpose or conversion), and the public-key opening (5.1b, including that its mask is zero on the slots). The anchors then bind each stored share to the polynomial the honest shares determine.
 
-## 7. Files
+## 7. One rule for reading messages (defect fixed)
+
+**The defect.** The Isabelle lane modelled `resolve_dispute` and proved (`unverified_relay_blames_honest`) that a party is blamed if it reads its inbox by a different rule than the resolver uses to rebuild it. The code did that on relayed links. `inbox_map` took the sender's first relay post, unchecked. `resolve_dispute` took the first relay post of this session, and only if its signature verified.
+
+**Confirmed at the commit before the fix** [RAN `regression_unreadable_relay_never_blames_honest_recipient`, each variant alone]. Corrupt 3 first makes its link to honest 0 a disputed pair. In the next attempt it posts its deal to 0 as a relay and forces a dispute. In all three variants the dispute blamed {0, 3}:
+
+| Variant | The relay | Why the two readers differed |
+|---|---|---|
+| 0 | has an invalid signature | the party read it, the resolver dropped it (the reported defect) |
+| 1 | is valid but posted one round late | the party had already processed its deals without it, the resolver found it on the final chain |
+| 2 | is a validly signed deal of the previous session | the party read it, the resolver filtered by session |
+
+Variants 1 and 2 were not in the report from the Isabelle lane. Variant 1 goes the other way: there the resolver was the lax reader.
+
+**The fix** (`protocol.rs`). One predicate and one lookup, used by parties and resolver alike:
+- `readable(plan, pki, msg)`: this session, canonical body, valid signature.
+- `Chain::relay(plan, pki, round, from, to)`: the first readable relay that the sender posted *in that round*.
+- `inbox_map` now takes the public keys and ignores unreadable messages on direct links too. `AdvCtx::inbox` gives adversaries in tests the same view.
+
+**A second place that consumed unchecked input: field elements outside [0, q).** `F` is a bare `u16` and nothing checked the range of received values. [RAN `regression_non_canonical_field_elements_are_rejected`, before the fix] A corrupt basis member sent its square shares with q added. Honest collectors then posted non-canonical squares, and honest check openings carried non-canonical limbs. Now a post with such a value counts as no post (`Chain::get`) and a message with such a body is unreadable; the deviator is blamed by the replay.
+
+**A third: signature and session checks of messages presented in a dispute had no test.** Removing either from `readable` failed nothing. `regression_forged_or_foreign_messages_in_a_dispute_are_ignored` plants, in a corrupt party's dispute reveal, a deal from honest 0 with a changed body under the old signature, or 0's deal from the previous session. Without the checks 0 is blamed.
+
+| Mutation (applied alone, whole lib suite) | Failing test |
+|---|---|
+| a party reads relays unverified (the original code) | `regression_unreadable_relay…` |
+| a relay is accepted from any round | `regression_unreadable_relay…` |
+| `readable` without the session check | `regression_forged_or_foreign…` |
+| `readable` without the signature check | `regression_forged_or_foreign…` |
+| `readable` without the canonical check | `regression_non_canonical…` |
+| posts without the canonical check | `regression_non_canonical…` |
+
+**What I checked and found already consistent** [READ]. Coin commitments and reveals, check openings and dispute reveals are read through `Chain::get` by both sides. Output shares were already range-checked in `decode_open`. Release votes are range-checked in `parse_share` and `release_attributed`.
+
+**Not covered.** The model's assumption that the chain shows every party the same posts in the same order, each tagged with the round it was posted in, is now load-bearing for relays. A real chain must supply that round tag (a block height window per round).
+
+## 8. Validator vote signatures
+
+**The defect.** `bft.rs` signed votes with a hash-based one-time scheme whose next-leaf counter was a field in memory. A restarted signer started again at leaf 0 and signed a second message under a used one-time key. Two signatures under one leaf let anyone forge further messages, including votes that are slashable evidence against that honest validator.
+
+**The fix removes the state instead of persisting it.** Votes are now signed with ML-DSA-65 through the workspace's shared wrapper (`pqtr_core::sig`), with context string `pqtr/mpc/v2/bft-vote`. A signature is a function of the key and the digest. There is no leaf, counter or signature budget, so a restart has nothing to reset. The one-time signer, its Merkle tree of leaves, `EpochSignature` and the leaf budget of the harness are deleted (`bft.rs` is 130 lines shorter); `VoteSignature` replaces `EpochSignature` in the public API.
+
+**Cost.** A signature is 3,309 B, against 2,312 B before (at the harness's 32 leaves). A release vote on the wire is 4,593 B, of which 1,152 B is the share [INFERRED from the encoding's field lengths].
+
+**Test** `restarted_signer_has_no_state_to_reuse`: a signer rebuilt from its seed has the same public key; it signs 40 further digests that verify under the original key; re-signing an old digest gives the identical signature; signatures have a fixed length with no index field; a signature binds its digest, its validator index and its seed.
+
+| Mutation (applied alone, whole lib suite) | Failing tests |
+|---|---|
+| the key is drawn fresh at every start, not from the seed | `restarted_signer…` |
+| the key ignores the validator index | `restarted_signer…` |
+| signature verification accepts anything | `restarted_signer…`, `forged_votes_are_rejected_in_certificates_as_evidence_and_as_shares` |
+
+The last mutation first failed only the new signer test: no test of the certificate, evidence or release-share paths noticed that signatures were no longer checked. `forged_votes_are_rejected_in_certificates_as_evidence_and_as_shares` covers those three consumers: a certificate with a vote signed by another key or padded in an absent validator's name does not verify; a forged second vote does not slash (and a real conflicting pair does); a release vote with a changed payload or another validator's label is `BadSignature`.
+
+**What a restart can still do, and is not handled here.** A validator that forgets which vote it signed at a height and round can sign a different one and be slashed for equivocation, correctly. That record belongs to the consensus engine (a write-ahead log of the last signed height, round and step, written before the signature leaves the process). The harness in this crate has no consensus engine and no such record. The fix report's open item "no per-height release guard" is the same gap.
+
+## 9. Files
+
+- `crates/pqtr-mpc/src/protocol.rs` (§7): `readable`, `Chain::relay`, `Chain::get`, `inbox_map`, `AdvCtx::inbox`.
+- `crates/pqtr-mpc/src/bft.rs` (§8): `ValidatorSigner`, `ValidatorPubKey`, `VoteSignature`.
 
 - `crates/pqtr-mpc/src/protocol.rs`: pairwise seeds and mask streams, basis-only square messages, buffered tape.
 - `crates/pqtr-mpc/src/lib.rs`: `Params::keygen_plan`; the degree-2f family now has 22 rows.

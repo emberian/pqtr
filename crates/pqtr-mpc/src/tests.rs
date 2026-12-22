@@ -641,12 +641,12 @@ fn regression_evidence_cannot_frame_honest_validator() {
     let m = interpolate(&xs, &[F(1), F(2), F(6), F(7)]);
     assert!(m.chunks_exact(3).all(|c| dot(c, &[F(0); 3]) == F(0)));
 
-    let mut h = BftHarness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
+    let h = BftHarness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
     let slot = Slot { chain_id: 5, epoch: 1, round: 1, outcome: 0 };
     let (entry, path, count) = h.pool.inclusion_proof(slot).unwrap();
     let shares: Vec<Share> = (0..n).map(|v| h.pool.validator_share(slot, v).unwrap()).collect();
     let bh = [9u8; 32];
-    let commits = (0..CommitCertificate::quorum_size(n)).map(|v| CommitVote::sign(&mut h.signers[v], 0, slot, bh).unwrap()).collect();
+    let commits = (0..CommitCertificate::quorum_size(n)).map(|v| CommitVote::sign(&h.signers[v], 0, slot, bh)).collect();
     let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits };
     let mut rng = Rng::new();
     let corrupt = [0usize, 1];
@@ -664,7 +664,7 @@ fn regression_evidence_cannot_frame_honest_validator() {
                 let row = rng.below(768);
                 data[row] = if trial % 2 == 0 { data[row] + q(F((v + 1) as u16)) } else { data[row] + rng.nonzero() };
             }
-            votes.push(SignedReleaseVote::sign_after_decision(&mut h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap());
+            votes.push(SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap());
         }
         for accused in 4..n {
             let mut witnesses: Vec<SignedReleaseVote> = corrupt.iter().map(|&v| votes[v].clone()).collect();
@@ -1016,6 +1016,89 @@ fn regression_unreadable_relay_never_blames_honest_recipient() {
     }
 }
 
+/// Validator signatures have no state to lose. A signer rebuilt from its seed after a restart has
+/// the same public key and signs safely: there is no one-time leaf or counter that could start
+/// again at zero (the earlier hash-based signer kept its leaf counter in memory, so a restart
+/// signed a second message under leaf 0). A signature is a function of the key and the digest, has
+/// a fixed length with no index field, and binds its digest and its signer.
+#[test]
+fn restarted_signer_has_no_state_to_reuse() {
+    use crate::bft::{ValidatorSigner, VoteSignature};
+    let seed = random32();
+    let digest = |i: u32| sha3_256(&[b"vote", &i.to_le_bytes()]);
+    let first = ValidatorSigner::from_seed(3, seed);
+    let pk = first.public_key();
+    let before: Vec<VoteSignature> = (0..3).map(|i| first.sign_digest(&digest(i))).collect();
+    drop(first); // the restart: every byte of signer memory is gone
+
+    let restarted = ValidatorSigner::from_seed(3, seed);
+    assert_eq!(restarted.public_key().bytes(), pk.bytes());
+    let after: Vec<VoteSignature> = (0..40).map(|i| restarted.sign_digest(&digest(100 + i))).collect();
+    for (i, s) in before.iter().enumerate() {
+        assert!(s.verify(&pk, &digest(i as u32)));
+        assert!(!s.verify(&pk, &digest(100 + i as u32)), "a signature binds its digest");
+        assert_eq!(&restarted.sign_digest(&digest(i as u32)), s, "signing is a function of key and digest");
+    }
+    for (i, s) in after.iter().enumerate() {
+        assert!(s.verify(&pk, &digest(100 + i as u32)), "no signature budget and no leaf to exhaust");
+        assert_eq!(s.encode().len(), VoteSignature::LEN, "no index or path travels with a signature");
+        assert_eq!(VoteSignature::decode(&mut &s.encode()[..]).as_ref(), Some(s));
+    }
+    assert!(VoteSignature::decode(&mut &after[0].encode()[1..]).is_none());
+    // Another validator index or another seed is another key.
+    for other in [ValidatorSigner::from_seed(4, seed), ValidatorSigner::from_seed(3, random32())] {
+        assert_ne!(other.public_key().bytes(), pk.bytes());
+        assert!(!before[0].verify(&other.public_key(), &digest(0)));
+        assert!(!other.sign_digest(&digest(0)).verify(&pk, &digest(0)));
+    }
+}
+
+/// A vote its validator did not sign is worth nothing wherever votes are consumed: in a commit
+/// certificate, as slashing evidence against that validator, and as a release share.
+#[test]
+fn forged_votes_are_rejected_in_certificates_as_evidence_and_as_shares() {
+    let (n, p) = (7, Params::new(7).unwrap());
+    let h = BftHarness::new(11, 1, p, BeaconValue([5; 32]), &[50], 2, &mut Honest).unwrap();
+    let slot = Slot { chain_id: 11, epoch: 1, round: 50, outcome: 0 };
+    let other = Slot { outcome: 1, ..slot };
+    let (bh, bh_other) = (sha3_256(&[b"a"]), sha3_256(&[b"b"]));
+    let q = CommitCertificate::quorum_size(n);
+    let commits: Vec<CommitVote> = (0..q).map(|v| CommitVote::sign(&h.signers[v], 0, slot, bh)).collect();
+    let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits: commits.clone() };
+    assert!(cert.verify(&h.roster, n));
+
+    // Certificate: a member's vote replaced by one signed with another key, and a sub-quorum
+    // padded with a vote in the name of an absent validator.
+    let in_name_of = |signer: usize, name: u32, slot: Slot, bh: [u8; 32]| {
+        let mut v = CommitVote::sign(&h.signers[signer], 0, slot, bh);
+        v.validator = name;
+        v
+    };
+    let mut replaced = cert.clone();
+    replaced.commits[0] = in_name_of(6, 0, slot, bh);
+    assert!(!replaced.verify(&h.roster, n));
+    let mut padded = cert.clone();
+    padded.commits[q - 1] = in_name_of(0, 6, slot, bh);
+    assert!(!padded.verify(&h.roster, n));
+
+    // Evidence: a real conflicting pair slashes; a forged second vote does not.
+    let real_pair = CommitEquivocationEvidence { vote_a: commits[0].clone(), vote_b: CommitVote::sign(&h.signers[0], 0, other, bh_other) };
+    assert_eq!(real_pair.verify(&h.roster), Some(0));
+    let framed = CommitEquivocationEvidence { vote_a: commits[0].clone(), vote_b: in_name_of(6, 0, other, bh_other) };
+    assert_eq!(framed.verify(&h.roster), None);
+
+    // Release share: the payload changed after signing, and a vote relabelled as another validator's.
+    let vote = SignedReleaseVote::sign_after_decision(&h.signers[0], &h.roster, n, &cert, &h.pool.validator_share(slot, 0).unwrap()).unwrap();
+    assert!(vote.parse_verified_share(p, &h.roster, slot, &bh).is_ok());
+    assert_eq!(SignedReleaseVote::decode(&vote.encode()), Some(vote.clone()));
+    let mut tampered = vote.clone();
+    tampered.share_payload[0] ^= 1;
+    assert_eq!(tampered.parse_verified_share(p, &h.roster, slot, &bh).err(), Some(VoteVerifyError::BadSignature));
+    let mut relabelled = SignedReleaseVote::sign_after_decision(&h.signers[1], &h.roster, n, &cert, &h.pool.validator_share(slot, 1).unwrap()).unwrap();
+    relabelled.validator = 0;
+    assert_eq!(relabelled.parse_verified_share(p, &h.roster, slot, &bh).err(), Some(VoteVerifyError::BadSignature));
+}
+
 /// Messages a party could not have acted on are ignored in a dispute. Corrupt 3 forces a first
 /// dispute and is excluded; corrupt 4 forces a second one and presents, ahead of the real deal it
 /// got from honest 0, either
@@ -1270,23 +1353,23 @@ fn certificate_gated_release_and_relock_not_slashed() {
     let block_vp = sha3_256(&[b"vp"]);
     let tx_vp = h.seal_to_slot(slot_vp, random32(), b"winning").unwrap();
     for i in 0..5 {
-        let a = CommitVote::sign(&mut h.signers[i], 0, slot_v, block_v).unwrap();
-        let b = CommitVote::sign(&mut h.signers[i], 1, slot_vp, block_vp).unwrap();
+        let a = CommitVote::sign(&h.signers[i], 0, slot_v, block_v);
+        let b = CommitVote::sign(&h.signers[i], 1, slot_vp, block_vp);
         assert_eq!(CommitEquivocationEvidence { vote_a: a, vote_b: b }.verify(&h.roster), None);
     }
-    let few: Vec<CommitVote> = (0..10).map(|i| CommitVote::sign(&mut h.signers[i], 2, slot_v, block_v).unwrap()).collect();
+    let few: Vec<CommitVote> = (0..10).map(|i| CommitVote::sign(&h.signers[i], 2, slot_v, block_v)).collect();
     let under = CommitCertificate { consensus_round: 2, decided_slot: slot_v, finalized_block_hash: block_v, commits: few };
     assert!(!under.verify(&h.roster, 16));
     let sh = h.pool.validator_share(slot_v, 0).unwrap();
-    assert_eq!(SignedReleaseVote::sign_after_decision(&mut h.signers[0], &h.roster, 16, &under, &sh), None);
-    let a = CommitVote::sign(&mut h.signers[11], 0, slot_v, block_v).unwrap();
-    let b = CommitVote::sign(&mut h.signers[11], 0, slot_vp, block_vp).unwrap();
+    assert_eq!(SignedReleaseVote::sign_after_decision(&h.signers[0], &h.roster, 16, &under, &sh), None);
+    let a = CommitVote::sign(&h.signers[11], 0, slot_v, block_v);
+    let b = CommitVote::sign(&h.signers[11], 0, slot_vp, block_vp);
     assert_eq!(CommitEquivocationEvidence { vote_a: a, vote_b: b }.verify(&h.roster), Some(11));
-    let commits: Vec<CommitVote> = (0..11).map(|i| CommitVote::sign(&mut h.signers[i], 3, slot_vp, block_vp).unwrap()).collect();
+    let commits: Vec<CommitVote> = (0..11).map(|i| CommitVote::sign(&h.signers[i], 3, slot_vp, block_vp)).collect();
     let cert = CommitCertificate { consensus_round: 3, decided_slot: slot_vp, finalized_block_hash: block_vp, commits };
     assert!(cert.verify(&h.roster, 16));
     let sh = h.pool.validator_share(slot_vp, 0).unwrap();
-    let mut vote = SignedReleaseVote::sign_after_decision(&mut h.signers[0], &h.roster, 16, &cert, &sh).unwrap();
+    let mut vote = SignedReleaseVote::sign_after_decision(&h.signers[0], &h.roster, 16, &cert, &sh).unwrap();
     assert_eq!(vote.carrier_height, 201);
     vote.carrier_height = 200;
     assert_eq!(vote.parse_verified_share(p, &h.roster, slot_vp, &block_vp).err(), Some(VoteVerifyError::PrematureCarrierHeight));

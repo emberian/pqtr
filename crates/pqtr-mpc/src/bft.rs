@@ -1,5 +1,5 @@
 //! Vote-carried threshold release wire format, post-quantum validator signatures
-//! (WOTS+ over SHA3-256 under per-validator Keccak Merkle epoch trees), invalid-share
+//! (stateless ML-DSA-65 through `pqtr_core::sig`), invalid-share
 //! slashable fraud & fork-equivocation evidence, and an end-to-end BFT round harness
 //! interoperating with stock `libcrux-ml-kem` and `pqtr_core::body`.
 use crate::{
@@ -15,172 +15,70 @@ use crate::{
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{
     Hash, Slot, body,
-    merkle::{self, Path, Tree},
-    sha3_256, shake256, take,
+    merkle::Path,
+    sha3_256, shake256, sig, take,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
-const WOTS_CHAINS: usize = 67; // 64 message nibbles + 3 checksum nibbles (max checksum 960 < 16^3)
-const WOTS_MAX_STEP: u8 = 15;
+/// Domain separation of validator vote signatures inside ML-DSA.
+const VOTE_SIG_CONTEXT: &[u8] = b"pqtr/mpc/v2/bft-vote";
 
-fn wots_nibbles(msg_digest: &Hash) -> [u8; WOTS_CHAINS] {
-    let mut out = [0u8; WOTS_CHAINS];
-    let mut csum: u16 = 0;
-    for (i, &byte) in msg_digest.iter().enumerate() {
-        let hi = byte >> 4;
-        let lo = byte & 0x0f;
-        out[2 * i] = hi;
-        out[2 * i + 1] = lo;
-        csum += (15 - hi as u16) + (15 - lo as u16);
+/// A validator's verification key (ML-DSA-65 through the workspace's shared wrapper).
+#[derive(Clone)]
+pub struct ValidatorPubKey(sig::VerifyKey);
+
+impl ValidatorPubKey {
+    pub fn bytes(&self) -> [u8; sig::VK_LEN] {
+        self.0.bytes()
     }
-    out[64] = ((csum >> 8) & 0x0f) as u8;
-    out[65] = ((csum >> 4) & 0x0f) as u8;
-    out[66] = (csum & 0x0f) as u8;
-    out
 }
 
-/// One WOTS+ chain step. The tweak binds the one-time key index, chain index and step (an address,
-/// as in SPHINCS+ ADRS) so that hash targets differ across leaves.
-fn wots_chain(pub_seed: &Hash, ots_index: u32, chain_idx: u8, start_step: u8, steps: u8, mut cur: Hash) -> Hash {
-    for s in start_step..(start_step + steps) {
-        cur = sha3_256(&[
-            b"pqtr/mpc/v2/wots-step",
-            pub_seed,
-            &ots_index.to_le_bytes(),
-            &[chain_idx, s],
-            &cur,
-        ]);
+impl std::fmt::Debug for ValidatorPubKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ValidatorPubKey(ML-DSA-65)")
     }
-    cur
 }
 
-fn wots_pk_leaf(pub_seed: &Hash, ots_index: u32, ends: &[Hash; WOTS_CHAINS]) -> Hash {
-    let mut buf = Vec::with_capacity(32 + 4 + WOTS_CHAINS * 32);
-    buf.extend_from_slice(b"pqtr/mpc/v1/wots-pk");
-    buf.extend_from_slice(pub_seed);
-    buf.extend_from_slice(&ots_index.to_le_bytes());
-    for e in ends {
-        buf.extend_from_slice(e);
-    }
-    merkle::leaf(&buf)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ValidatorPubKey {
-    pub root: Hash,
-    pub pub_seed: Hash,
-    pub leaf_count: u32,
-}
-
+/// A validator's signature on a 32-byte vote digest.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EpochSignature {
-    pub ots_index: u32,
-    pub chains: Vec<Hash>,
-    pub auth_path: Path,
-}
+pub struct VoteSignature(Vec<u8>);
 
-impl EpochSignature {
-    pub fn encode(&self) -> Vec<u8> {
-        let depth = self.auth_path.siblings.len() as u32;
-        let mut out = Vec::with_capacity(8 + WOTS_CHAINS * 32 + depth as usize * 32);
-        out.extend_from_slice(&self.ots_index.to_le_bytes());
-        out.extend_from_slice(&depth.to_le_bytes());
-        for c in &self.chains {
-            out.extend_from_slice(c);
-        }
-        for s in &self.auth_path.siblings {
-            out.extend_from_slice(s);
-        }
-        out
+impl VoteSignature {
+    pub const LEN: usize = sig::SIG_LEN;
+
+    pub fn encode(&self) -> &[u8] {
+        &self.0
     }
 
     pub fn decode(input: &mut &[u8]) -> Option<Self> {
-        let ots_index = u32::from_le_bytes(take(input)?);
-        let depth = u32::from_le_bytes(take(input)?) as usize;
-        if depth > 32 {
-            return None;
-        }
-        let mut chains = Vec::with_capacity(WOTS_CHAINS);
-        for _ in 0..WOTS_CHAINS {
-            chains.push(take::<32>(input)?);
-        }
-        let mut siblings = Vec::with_capacity(depth);
-        for _ in 0..depth {
-            siblings.push(take::<32>(input)?);
-        }
-        Some(Self {
-            ots_index,
-            chains,
-            auth_path: Path {
-                index: ots_index,
-                siblings,
-            },
-        })
+        take::<{ sig::SIG_LEN }>(input).map(|bytes| Self(bytes.to_vec()))
     }
 
     pub fn verify(&self, pk: &ValidatorPubKey, msg_digest: &Hash) -> bool {
-        if self.chains.len() != WOTS_CHAINS
-            || self.ots_index >= pk.leaf_count
-            || self.auth_path.index != self.ots_index
-        {
-            return false;
-        }
-        let nibbles = wots_nibbles(msg_digest);
-        let mut ends = [[0u8; 32]; WOTS_CHAINS];
-        for j in 0..WOTS_CHAINS {
-            let d = nibbles[j];
-            ends[j] = wots_chain(&pk.pub_seed, self.ots_index, j as u8, d, WOTS_MAX_STEP - d, self.chains[j]);
-        }
-        let leaf_h = wots_pk_leaf(&pk.pub_seed, self.ots_index, &ends);
-        // `Path::verify` checks Merkle path structure; guard final root check in constant time too.
-        self.auth_path.verify(&pk.root, pk.leaf_count, leaf_h)
+        pk.0.verify(VOTE_SIG_CONTEXT, msg_digest, &self.0)
     }
 }
 
-/// Post-quantum stateful epoch signer (WOTS+ leaves under a Keccak Merkle tree).
+/// A validator's signing key. Signatures are stateless: a signature is a function of the key and
+/// the digest. There is no one-time leaf, counter or budget, so there is nothing a restart could
+/// reset and no signature it could make unsafe.
 pub struct ValidatorSigner {
     validator_index: usize,
-    master_seed: Zeroizing<[u8; 32]>,
-    pub_seed: Hash,
-    leaf_count: u32,
-    next_leaf: u32,
-    tree: Tree,
+    key: sig::SigningKey,
+    public: sig::VerifyKey,
 }
 
 impl ValidatorSigner {
-    pub fn from_seed(validator_index: usize, seed: [u8; 32], leaf_count: u32) -> Self {
-        assert!(leaf_count > 0, "epoch key must support >= 1 signature");
-        let master_seed = Zeroizing::new(seed);
-        let pub_seed = sha3_256(&[
-            b"pqtr/mpc/v1/wots-pub-seed",
+    pub fn from_seed(validator_index: usize, seed: [u8; 32]) -> Self {
+        let seed = Zeroizing::new(sha3_256(&[
+            b"pqtr/mpc/v2/validator-key",
             &(validator_index as u64).to_le_bytes(),
-            &*master_seed,
-        ]);
-        let mut leaves = Vec::with_capacity(leaf_count as usize);
-        for ots_idx in 0..leaf_count {
-            let mut ends = [[0u8; 32]; WOTS_CHAINS];
-            for (j, dst_end) in ends.iter_mut().enumerate() {
-                let sk_j = Zeroizing::new(sha3_256(&[
-                    b"pqtr/mpc/v1/wots-sk",
-                    &*master_seed,
-                    &ots_idx.to_le_bytes(),
-                    &[j as u8],
-                ]));
-                *dst_end = wots_chain(&pub_seed, ots_idx, j as u8, 0, WOTS_MAX_STEP, *sk_j);
-            }
-            leaves.push(wots_pk_leaf(&pub_seed, ots_idx, &ends));
-        }
-        let tree = Tree::new(leaves).expect("leaf_count > 0");
-        Self {
-            validator_index,
-            master_seed,
-            pub_seed,
-            leaf_count,
-            next_leaf: 0,
-            tree,
-        }
+            &seed,
+        ]));
+        let (public, key) = sig::keygen(&seed);
+        Self { validator_index, key, public }
     }
 
     pub fn validator_index(&self) -> usize {
@@ -188,36 +86,11 @@ impl ValidatorSigner {
     }
 
     pub fn public_key(&self) -> ValidatorPubKey {
-        ValidatorPubKey {
-            root: self.tree.root(),
-            pub_seed: self.pub_seed,
-            leaf_count: self.leaf_count,
-        }
+        ValidatorPubKey(self.public.clone())
     }
 
-    pub fn sign_digest(&mut self, msg_digest: &Hash) -> Option<EpochSignature> {
-        if self.next_leaf >= self.leaf_count {
-            return None;
-        }
-        let ots_index = self.next_leaf;
-        self.next_leaf += 1;
-        let nibbles = wots_nibbles(msg_digest);
-        let mut chains = Vec::with_capacity(WOTS_CHAINS);
-        for (j, &d) in nibbles.iter().enumerate() {
-            let sk_j = Zeroizing::new(sha3_256(&[
-                b"pqtr/mpc/v1/wots-sk",
-                &*self.master_seed,
-                &ots_index.to_le_bytes(),
-                &[j as u8],
-            ]));
-            chains.push(wots_chain(&self.pub_seed, ots_index, j as u8, 0, d, *sk_j));
-        }
-        let auth_path = self.tree.path(ots_index)?;
-        Some(EpochSignature {
-            ots_index,
-            chains,
-            auth_path,
-        })
+    pub fn sign_digest(&self, msg_digest: &Hash) -> VoteSignature {
+        VoteSignature(self.key.sign(VOTE_SIG_CONTEXT, msg_digest))
     }
 }
 
@@ -231,7 +104,7 @@ impl ValidatorRoster {
         Self { keys }
     }
 
-    pub fn generate_deterministic(n: usize, epoch_tag: &[u8], leaves_per_validator: u32) -> (Self, Vec<ValidatorSigner>) {
+    pub fn generate_deterministic(n: usize, epoch_tag: &[u8]) -> (Self, Vec<ValidatorSigner>) {
         let mut signers = Vec::with_capacity(n);
         let mut keys = Vec::with_capacity(n);
         for i in 0..n {
@@ -240,7 +113,7 @@ impl ValidatorRoster {
                 epoch_tag,
                 &(i as u64).to_le_bytes(),
             ]);
-            let signer = ValidatorSigner::from_seed(i, seed, leaves_per_validator);
+            let signer = ValidatorSigner::from_seed(i, seed);
             keys.push(signer.public_key());
             signers.push(signer);
         }
@@ -270,7 +143,7 @@ pub struct CommitVote {
     pub consensus_round: u32,
     pub decided_slot: Slot,
     pub finalized_block_hash: Hash,
-    pub signature: EpochSignature,
+    pub signature: VoteSignature,
 }
 
 impl CommitVote {
@@ -291,11 +164,11 @@ impl CommitVote {
     }
 
     pub fn sign(
-        signer: &mut ValidatorSigner,
+        signer: &ValidatorSigner,
         consensus_round: u32,
         decided_slot: Slot,
         finalized_block_hash: Hash,
-    ) -> Option<Self> {
+    ) -> Self {
         let validator = signer.validator_index() as u32;
         let digest = Self::signing_digest(
             validator,
@@ -303,14 +176,14 @@ impl CommitVote {
             decided_slot,
             &finalized_block_hash,
         );
-        let signature = signer.sign_digest(&digest)?;
-        Some(Self {
+        let signature = signer.sign_digest(&digest);
+        Self {
             validator,
             consensus_round,
             decided_slot,
             finalized_block_hash,
             signature,
-        })
+        }
     }
 
     pub fn verify_signature(&self, roster: &ValidatorRoster) -> bool {
@@ -420,7 +293,7 @@ pub struct SignedReleaseVote {
     pub finalized_block_hash: Hash,
     pub cert_digest: Hash,
     pub share_payload: Vec<u8>,
-    pub signature: EpochSignature,
+    pub signature: VoteSignature,
 }
 
 impl SignedReleaseVote {
@@ -452,7 +325,7 @@ impl SignedReleaseVote {
     /// `>= n - f` `CommitCertificate` for `cert.decided_slot`, and binds the release vote to
     /// `carrier_height = cert.decided_slot.round + 1` (next-height vote extension).
     pub fn sign_after_decision(
-        signer: &mut ValidatorSigner,
+        signer: &ValidatorSigner,
         roster: &ValidatorRoster,
         n: usize,
         cert: &CommitCertificate,
@@ -477,7 +350,7 @@ impl SignedReleaseVote {
             &cert_digest,
             &share_payload,
         );
-        let signature = signer.sign_digest(&digest)?;
+        let signature = signer.sign_digest(&digest);
         Some(Self {
             validator,
             carrier_height,
@@ -541,7 +414,7 @@ impl SignedReleaseVote {
         out.extend_from_slice(&self.cert_digest);
         out.extend_from_slice(&(self.share_payload.len() as u32).to_le_bytes());
         out.extend_from_slice(&self.share_payload);
-        out.extend_from_slice(&sig_bytes);
+        out.extend_from_slice(sig_bytes);
         out
     }
 
@@ -559,7 +432,7 @@ impl SignedReleaseVote {
         }
         let (payload_slice, rest) = cursor.split_at(payload_len);
         cursor = rest;
-        let signature = EpochSignature::decode(&mut cursor)?;
+        let signature = VoteSignature::decode(&mut cursor)?;
         if !cursor.is_empty() {
             return None;
         }
@@ -858,9 +731,7 @@ impl BftHarness {
             &chain_id.to_le_bytes(),
             &epoch.to_le_bytes(),
         ]);
-        let leaves_needed = (slot_list.len() as u32 * 8).max(32);
-        let (roster, signers) =
-            ValidatorRoster::generate_deterministic(params.n, &epoch_tag, leaves_needed);
+        let (roster, signers) = ValidatorRoster::generate_deterministic(params.n, &epoch_tag);
 
         Ok(Self {
             chain_id,
@@ -933,8 +804,7 @@ impl BftHarness {
         let mut commits = Vec::with_capacity(participating_validators.len());
         for &v_idx in participating_validators {
             commits.push(
-                CommitVote::sign(&mut self.signers[v_idx], 0, winning_slot, finalized_block_hash)
-                    .expect("OTS budget sufficient"),
+                CommitVote::sign(&self.signers[v_idx], 0, winning_slot, finalized_block_hash),
             );
         }
         let commit_cert = CommitCertificate {
@@ -960,7 +830,7 @@ impl BftHarness {
                 }
             }
             let vote = SignedReleaseVote::sign_after_decision(
-                &mut self.signers[v_idx],
+                &self.signers[v_idx],
                 &self.roster,
                 params.n,
                 &commit_cert,
@@ -1067,7 +937,7 @@ impl BftHarness {
         let mut commits_a = Vec::new();
         for &v in honest_branch_a.iter().chain(equivocators.iter()) {
             commits_a.push(
-                CommitVote::sign(&mut self.signers[v], 0, slot_a, block_a).expect("OTS budget"),
+                CommitVote::sign(&self.signers[v], 0, slot_a, block_a),
             );
         }
         let cert_a = CommitCertificate {
@@ -1080,7 +950,7 @@ impl BftHarness {
         let mut commits_b = Vec::new();
         for &v in honest_branch_b.iter().chain(equivocators.iter()) {
             commits_b.push(
-                CommitVote::sign(&mut self.signers[v], 0, slot_b, block_b).expect("OTS budget"),
+                CommitVote::sign(&self.signers[v], 0, slot_b, block_b),
             );
         }
         let cert_b = CommitCertificate {
@@ -1099,7 +969,7 @@ impl BftHarness {
                 .validator_share(slot_a, v)
                 .ok_or(ReleaseError::Insufficient)?;
             let vote = SignedReleaseVote::sign_after_decision(
-                &mut self.signers[v],
+                &self.signers[v],
                 &self.roster,
                 params.n,
                 &cert_a,
@@ -1114,7 +984,7 @@ impl BftHarness {
                 .validator_share(slot_b, v)
                 .ok_or(ReleaseError::Insufficient)?;
             let vote = SignedReleaseVote::sign_after_decision(
-                &mut self.signers[v],
+                &self.signers[v],
                 &self.roster,
                 params.n,
                 &cert_b,

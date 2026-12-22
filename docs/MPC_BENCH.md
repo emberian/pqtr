@@ -33,4 +33,4 @@ Raw output is in [MPC_BENCH.txt](MPC_BENCH.txt); reproduce with `cargo run --rel
 
 - **Packing** (several secrets per sharing), which the previous version claimed. It cut release to 8 B and generation to a few KB, but its transform pairs were never verified and its padding slots were unbound. That version was not actively secure, and its figures (7,899.7 B/key at n = 2000) came from a traffic model that charged for coin flips the code did not perform.
 - **A privacy threshold above f.**
-- **Real signatures and networking**, which are modelled.
+- **Signatures on protocol messages and networking**, which are modelled. Validator votes carry real ML-DSA-65 signatures.

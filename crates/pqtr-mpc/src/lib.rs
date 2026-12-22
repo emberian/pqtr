@@ -28,9 +28,9 @@ pub mod sharing;
 
 pub use beacon::{BeaconError, BeaconValue, BootstrapOutcome, CommitRevealBootstrap, IteratedHashDelay};
 pub use bft::{
-    BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote, EpochSignature,
+    BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote,
     FinalizedRoundOutcome, ForkEquivocationEvidence, ForkSimulationReport, InvalidShareEvidence,
-    SealedSlotTx, SignedReleaseVote, ValidatorPubKey, ValidatorRoster, ValidatorSigner,
+    SealedSlotTx, SignedReleaseVote, ValidatorPubKey, ValidatorRoster, ValidatorSigner, VoteSignature,
     VoteVerifyError,
 };
 pub use pool::{KeyPool, PoolPublicEntry};
