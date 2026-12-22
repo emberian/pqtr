@@ -12,13 +12,16 @@
 //! 1. **Deal.** Each dealer privately sends every other party its
 //!    evaluations of independent degree-f and degree-2f polynomials with the
 //!    same uniform constant, `chunks` usable pairs and one sacrificial pair
-//!    per audit, and posts a commitment to a coin.
+//!    per audit; and of `lone` single polynomials of degree f with one
+//!    sacrificial single per audit, for the random values that are never a
+//!    product's mask. It posts a commitment to a coin.
 //! 2. **Reveal.** Coins are revealed. A missing or wrong reveal blames its
 //!    author directly. The challenge is the hash of all reveals.
 //! 3. **Audit.** Each party posts, per dealer and audit, the sacrifice plus
-//!    the challenge-weighted combination of that dealer's usable pairs, or a
-//!    complaint if a deal did not reach it readably. Both degrees and equal
-//!    constants are checked.
+//!    the challenge-weighted combination of that dealer's usable pairs, and
+//!    the same for its singles, or a complaint if a deal did not reach it
+//!    readably. Both degrees and equal constants are checked for the pairs,
+//!    degree f for the singles.
 //! 4. Locally mix the dealers' pairs with a − f rows of a Vandermonde matrix
 //!    over the a active dealers. At most f of them are corrupt, whoever was
 //!    excluded before, so a − f honest columns exist and span the output.
@@ -77,6 +80,8 @@ pub struct Traffic {
     pub broadcasts: usize,
     pub rounds: usize,
     pub pairs: usize,
+    /// Single sharings extracted: random values that mask no product.
+    pub singles: usize,
     pub products: usize,
     pub candidates: usize,
     /// Merkle path bytes one dealer attaches to its private messages.
@@ -109,6 +114,12 @@ pub struct Stock {
 pub enum Deviation {
     /// A deal off the dealer's polynomial at one recipient.
     Deal,
+    /// The same for the first single sharing.
+    Single,
+    /// A deal of no elements to one recipient.
+    Stub,
+    /// An audit post one element short.
+    Cut,
     /// High sharing of the first pair with another constant.
     Link,
     /// A wrong audit value.
@@ -226,27 +237,30 @@ pub struct Params {
 }
 
 /// What the products' check of `n` products spends at `fold` chunks per
-/// level: pairs (`d` per inner product and per random extension element,
-/// `coins` per challenge), and the chunks of every level.
-fn check_plan(n: usize, fold: usize, d: usize, coins: usize) -> (usize, Vec<usize>) {
+/// level: pairs (`d` per inner product), single sharings (`d` per random
+/// extension element, `coins` per challenge), and the chunks of every level.
+fn check_plan(n: usize, fold: usize, d: usize, coins: usize) -> (usize, usize, Vec<usize>) {
     if n == 0 {
-        return (0, vec![]);
+        // The coins of the weights are opened whatever follows.
+        return (0, coins, vec![]);
     }
     let first = fold.min(n);
     let mut levels = vec![first];
     // The weights, then per level its inner products and its point.
-    let mut pairs = coins + d * (first - 1) + coins;
+    let (mut pairs, mut singles) = (d * (first - 1), 2 * coins);
     let mut m = n.div_ceil(first);
     while m >= fold {
         levels.push(fold);
-        pairs += d * 2 * (fold - 1) + coins;
+        pairs += d * 2 * (fold - 1);
+        singles += coins;
         m = m.div_ceil(fold);
     }
     // The last level: m entries and a random one, m claims and m further
     // points.
     levels.push(m + 1);
-    pairs += 2 * d + d * 2 * m + coins;
-    (pairs, levels)
+    pairs += d * 2 * m;
+    singles += 2 * d + coins;
+    (pairs, singles, levels)
 }
 
 impl Params {
@@ -264,7 +278,6 @@ impl Params {
         let draws = bits * candidates + self.tickets * self.order.order_bits() + 32;
         // An indicator vector of w bits takes 2^w - w - 1 products.
         let table = entries - bits - 2;
-        let mask = self.order.randoms() + self.order.products();
         let products =
             self.triples + draws + candidates * (table + 1) + self.tickets * self.order.products();
         // At least 128 bits for one bad dealer's linear consistency test,
@@ -276,21 +289,23 @@ impl Params {
         // The check's error is at most (1 + 2 sum (chunks - 1)) / (p^d - p):
         // one chunk's weights, then one point per level.
         let roots = |levels: &[usize]| 1 + 2 * levels.iter().map(|c| c - 1).sum::<usize>();
-        let slack = roots(&check_plan(products, fold, 1, checks).1).ilog2() + 2;
+        let slack = roots(&check_plan(products, fold, 1, checks).2).ilog2() + 2;
         let ext = Ext::new(k, self.sound + slack);
-        let (check_pairs, _) = check_plan(products, fold, ext.d, checks);
-        let count = 3 * self.triples
-            + 2 * draws
-            + candidates * (table + 1)
-            + self.tickets * mask
-            + self.coins
-            + check_pairs;
+        let (check_pairs, check_singles, _) = check_plan(products, fold, ext.d, checks);
+        // A pair for every product and inner product; a single for every
+        // other random value: the factors of the triples, the bits' roots,
+        // each ticket's scalars and pad, and every coin.
+        let pairs = products + check_pairs;
+        let singles =
+            2 * self.triples + draws + self.tickets * self.order.randoms() + self.coins + check_singles;
+        let rows = active - self.f;
         Shape {
             bits,
             split,
             candidates,
             draws,
-            chunks: count.div_ceil(active - self.f),
+            chunks: pairs.div_ceil(rows),
+            lone: singles.div_ceil(rows),
             checks,
             fold,
             ext,
@@ -304,10 +319,25 @@ struct Shape {
     split: usize,
     candidates: usize,
     draws: usize,
+    /// Usable pairs and usable singles per dealer.
     chunks: usize,
+    lone: usize,
     checks: usize,
     fold: usize,
     ext: Ext,
+}
+
+impl Shape {
+    /// Field elements of one deal: two per pair, one per single, the
+    /// sacrifices included.
+    fn deal_len(&self) -> usize {
+        2 * (self.chunks + self.checks) + self.lone + self.checks
+    }
+    /// Field elements a party posts per dealer in the audit: the complaint
+    /// flag, and per audit the low word, the high word and the singles'.
+    fn audit_len(&self) -> usize {
+        1 + 3 * self.checks
+    }
 }
 
 // Coordinates 0..degree are uniform samples at the nodes 0, xs[..degree].
@@ -367,9 +397,10 @@ fn commitment(session: &Hash, p: Pid, coin: &[u8; 32]) -> Vec<u32> {
     ]))
 }
 
-/// A dealer's whole program for the deal round, from its seed: the rows of
-/// its pairs (over the active parties) and its committed items.
-fn dealing(c: &Ctx, di: usize, seed: &[u8; 32], dev: &Adversary, honest: bool) -> (Vec<Row>, Vec<Row>, Vec<Item>) {
+/// A dealer's whole program for the deal round, from its seed: what it
+/// deals each active party, itself included (per pair the low and the high
+/// evaluation, then the singles), and its committed items.
+fn dealing(c: &Ctx, di: usize, seed: &[u8; 32], dev: &Adversary, honest: bool) -> (Vec<Row>, Vec<Item>) {
     let k = c.p.k;
     let na = c.active.len();
     let me = c.active[di];
@@ -377,31 +408,49 @@ fn dealing(c: &Ctx, di: usize, seed: &[u8; 32], dev: &Adversary, honest: bool) -
     let a = Encoder::new(k, &xs, c.p.f);
     let b = Encoder::new(k, &xs, 2 * c.p.f);
     let mut r = Draw::keyed(seed, b"pqtr/frel/v1/prep-deal");
-    let (mut lo, mut hi) = (vec![], vec![]);
+    let mut bodies = vec![Vec::with_capacity(c.s.deal_len()); na];
     let victim = (0..na).find(|&i| i != di && !dev.corrupt(c.active[i]));
     for i in 0..c.s.chunks + c.s.checks {
         let x = r.next(k);
         let off = (i == 0 && dev.does(me, Deviation::Link))
             || (i < c.s.chunks && dev.first(&c.active, Deviation::Mismatch) == Some(me));
         let y = if !honest && off { k.add(x, 1) } else { x };
-        let mut row = a.deal(k, na, x, &mut r);
+        let mut lo = a.deal(k, na, x, &mut r);
         if !honest && i == 0 && dev.does(me, Deviation::Deal)
+            && let Some(v) = victim
+        {
+            lo[v] = k.add(lo[v], 1)
+        }
+        let hi = b.deal(k, na, y, &mut r);
+        for (body, (l, h)) in bodies.iter_mut().zip(lo.into_iter().zip(hi)) {
+            body.extend([l, h])
+        }
+    }
+    for i in 0..c.s.lone + c.s.checks {
+        let x = r.next(k);
+        let mut row = a.deal(k, na, x, &mut r);
+        if !honest && i == 0 && dev.does(me, Deviation::Single)
             && let Some(v) = victim
         {
             row[v] = k.add(row[v], 1)
         }
-        lo.push(row);
-        hi.push(b.deal(k, na, y, &mut r));
+        for (body, v) in bodies.iter_mut().zip(row) {
+            body.push(v)
+        }
+    }
+    if !honest && dev.does(me, Deviation::Stub)
+        && let Some(v) = victim
+    {
+        bodies[v].clear()
     }
     let mut items = vec![];
     for ri in (0..na).filter(|&ri| ri != di) {
-        let body = lo.iter().zip(&hi).flat_map(|(l, h)| [l[ri], h[ri]]).collect();
         items.push(Item {
             to: Some(c.active[ri]),
             slot: items.len() as u32,
             label: "deal",
             index: me as u32,
-            body,
+            body: bodies[ri].clone(),
         });
     }
     items.push(Item {
@@ -411,7 +460,7 @@ fn dealing(c: &Ctx, di: usize, seed: &[u8; 32], dev: &Adversary, honest: bool) -
         index: me as u32,
         body: commitment(&c.session, me, &coin(seed)),
     });
-    (lo, hi, items)
+    (bodies, items)
 }
 
 /// What each party posted in a round, as readers read it, and what the
@@ -477,8 +526,9 @@ struct Live<'a, 'b> {
 }
 
 impl Live<'_, '_> {
-    /// Commit, sign and post one vector per party; read them back.
-    fn post_all(&mut self, round: u32, label: &'static str, bound: u32, mut posts: Vec<Option<Row>>) -> Result<Vec<Row>, Stop> {
+    /// Commit, sign and post one vector per party; read them back. A post
+    /// that is not `len` elements long is unreadable.
+    fn post_all(&mut self, round: u32, label: &'static str, bound: u32, len: usize, mut posts: Vec<Option<Row>>) -> Result<Vec<Row>, Stop> {
         let c = self.c;
         let mut read = vec![];
         let mut missing = vec![];
@@ -498,9 +548,8 @@ impl Live<'_, '_> {
             let items = vec![Item::post(0, label, me, body)];
             let committed = net::commit(c.pki, &c.session, round, me, items);
             self.board.post(c.pki, &c.session, committed.root.clone());
-            if self
-                .board
-                .readable_all(&c.session, round, me, &committed.items, bound)
+            if committed.items[0].body.len() == len
+                && self.board.readable_all(&c.session, round, me, &committed.items, bound)
             {
                 read.push(Some(committed.items[0].body.clone()));
             } else {
@@ -572,7 +621,7 @@ impl Source for Live<'_, '_> {
                 }
             }
         }
-        let read = self.post_all(round, "exchange", c.p.k.p, posts)?;
+        let read = self.post_all(round, "exchange", c.p.k.p, items.len(), posts)?;
         let decoded = decode(c, items, &read);
         self.t.rounds.last_mut().unwrap().1.decoded = decoded.clone();
         decoded.ok_or(Stop::Dispute(round))
@@ -581,17 +630,20 @@ impl Source for Live<'_, '_> {
         let c = self.c;
         let k = c.p.k;
         let hider = self.adv.first(&c.active, Deviation::Mismatch);
-        let w = 1 + 2 * c.s.checks;
+        let w = c.s.audit_len();
         for (pi, &me) in c.active.iter().enumerate() {
             if self.adv.does(me, Deviation::Audit) && posts[pi][0] == 0 {
                 posts[pi][1] = k.add(posts[pi][1], 1)
+            }
+            if self.adv.does(me, Deviation::Cut) {
+                posts[pi].pop();
             }
             // The dealer's high halves are one too high each: take the sum
             // of the coefficients off the high word's constant.
             if let Some(d) = hider.filter(|_| self.adv.does(me, Deviation::Mismatch)) {
                 let di = c.active.iter().position(|&x| x == d).unwrap();
                 for (j, &sum) in sums.iter().enumerate() {
-                    let at = di * w + 2 + 2 * j;
+                    let at = di * w + 2 + 3 * j;
                     let by = self.adv.shift(k, &c.active, Deviation::Mismatch, me, k.sub(0, sum));
                     posts[pi][at] = k.add(posts[pi][at], by)
                 }
@@ -599,7 +651,7 @@ impl Source for Live<'_, '_> {
         }
         let on_time = |pi: usize| !self.adv.late.contains(&(self.number, c.active[pi]));
         let posts = posts.into_iter().enumerate().map(|(pi, p)| on_time(pi).then_some(p)).collect();
-        let read = self.post_all(AUDIT, "audit", c.p.k.p, posts)?;
+        let read = self.post_all(AUDIT, "audit", c.p.k.p, dealers * w, posts)?;
         if !audit_ok(c, &read, dealers) {
             return Err(Stop::Dispute(AUDIT));
         }
@@ -608,14 +660,16 @@ impl Source for Live<'_, '_> {
     }
 }
 
-/// Every dealer's audit words: no complaint, both degrees, equal constants.
+/// Every dealer's audit words: no complaint; the pairs' words of both
+/// degrees with equal constants; the singles' word of degree f.
 fn audit_ok(c: &Ctx, posts: &[Row], dealers: usize) -> bool {
-    let w = 1 + 2 * c.s.checks;
+    let w = c.s.audit_len();
     (0..dealers).all(|d| {
         posts.iter().all(|p| p[d * w] == 0)
             && (0..c.s.checks).all(|j| {
-                let word = |o: usize| -> Row { posts.iter().map(|p| p[d * w + 1 + 2 * j + o]).collect() };
+                let word = |o: usize| -> Row { posts.iter().map(|p| p[d * w + 1 + 3 * j + o]).collect() };
                 matches!((c.low.checked(&word(0)), c.high.checked(&word(1))), (Some(a), Some(b)) if a == b)
+                    && c.low.checked(&word(2)).is_some()
             })
     })
 }
@@ -668,11 +722,16 @@ impl Ctx<'_> {
         let k = self.p.k;
         let s = self.s;
         let na = self.active.len();
-        // Audit posts: per dealer a complaint flag and 2 values per check.
+        // Audit posts: per dealer a complaint flag and 3 values per check.
         let mut beacon = Draw::keyed(coin, b"pqtr/frel/v1/prep-audit");
         let cs: Vec<Row> = (0..s.checks)
             .map(|_| (0..s.chunks).map(|_| beacon.next(k)).collect())
             .collect();
+        let ls: Vec<Row> = (0..s.checks)
+            .map(|_| (0..s.lone).map(|_| beacon.next(k)).collect())
+            .collect();
+        // Where the singles start in a deal.
+        let base = 2 * (s.chunks + s.checks);
         let posts: Vec<Row> = (0..na)
             .map(|r| {
                 let mut out = vec![];
@@ -680,7 +739,7 @@ impl Ctx<'_> {
                     match &inbox.recv[d][r] {
                         None => {
                             out.push(1);
-                            out.extend(vec![0; 2 * s.checks])
+                            out.extend(vec![0; 3 * s.checks])
                         }
                         Some(body) => {
                             out.push(0);
@@ -692,6 +751,11 @@ impl Ctx<'_> {
                                     }
                                     out.push(v)
                                 }
+                                let mut v = body[base + s.lone + j];
+                                for (i, &li) in ls[j].iter().enumerate() {
+                                    v = k.add(v, k.mul(li, body[base + i]));
+                                }
+                                out.push(v)
                             }
                         }
                     }
@@ -707,10 +771,12 @@ impl Ctx<'_> {
         // at least that many active dealers are honest, and the outputs are
         // uniform given the others' deals only then.
         let mut pairs = Vec::with_capacity(s.chunks * (na - self.p.f));
+        let mut singles = Vec::with_capacity(s.lone * (na - self.p.f));
         let mut coeff = vec![1u32; na];
         for _ in 0..na - self.p.f {
             let mut l = vec![vec![0u64; na]; s.chunks];
             let mut h = vec![vec![0u64; na]; s.chunks];
+            let mut o = vec![vec![0u64; na]; s.lone];
             for (d, &c) in coeff.iter().enumerate() {
                 let c = c as u64;
                 for r in 0..na {
@@ -719,17 +785,21 @@ impl Ctx<'_> {
                         l[i][r] += c * body[2 * i] as u64;
                         h[i][r] += c * body[2 * i + 1] as u64;
                     }
+                    for i in 0..s.lone {
+                        o[i][r] += c * body[base + i] as u64;
+                    }
                 }
             }
             let reduce = |v: Vec<u64>| -> Row { v.into_iter().map(|x| (x % k.p as u64) as u32).collect() };
             for (l, h) in l.into_iter().zip(h) {
                 pairs.push((reduce(l), reduce(h)));
             }
+            singles.extend(o.into_iter().map(reduce));
             for (d, c) in coeff.iter_mut().enumerate() {
                 *c = k.mul(*c, self.active[d] as u32 + 1)
             }
         }
-        let mut f = Factory::new(k, pairs, AUDIT);
+        let mut f = Factory::new(k, pairs, singles, AUDIT);
         let mut stock = Stock::default();
         // Round: triples and squares.
         let mut batch = Batch::default();
@@ -881,7 +951,7 @@ impl Ctx<'_> {
         let coins: Row = coins.into_iter().map(|h| out.value(h)).collect();
         let before = (f.pairs.len(), f.posted, f.round);
         self.check_products(&mut f, src, &coins)?;
-        stock.traffic.check_pairs = before.0 - f.pairs.len() + s.checks;
+        stock.traffic.check_pairs = before.0 - f.pairs.len();
         stock.traffic.check_broadcasts = f.posted - before.1 + s.checks;
         stock.traffic.check_rounds = (f.round - before.2) as usize;
         stock.traffic.check_degree = s.ext.d;
@@ -898,6 +968,7 @@ impl Ctx<'_> {
         stock.coins = (0..self.p.coins).map(|_| f.random()).collect();
         stock.traffic.products = f.products;
         stock.traffic.pairs = s.chunks * (na - self.p.f);
+        stock.traffic.singles = s.lone * (na - self.p.f);
         stock.traffic.candidates = s.candidates;
         Ok(stock)
     }
@@ -937,6 +1008,8 @@ fn sign_bit(k: Field, mut x: Row, v: u32) -> Option<Row> {
 struct Factory {
     k: Field,
     pairs: Vec<(Row, Row)>,
+    /// Random sharings of degree f that have no high half.
+    singles: Vec<Row>,
     round: u32,
     products: usize,
     phase: Phase,
@@ -1008,11 +1081,11 @@ impl Opened {
 }
 
 impl Factory {
-    fn new(k: Field, pairs: Vec<(Row, Row)>, round: u32) -> Self {
-        Self { k, pairs, round, products: 0, phase: Phase::Main, posted: 0, tuples: vec![] }
+    fn new(k: Field, pairs: Vec<(Row, Row)>, singles: Vec<Row>, round: u32) -> Self {
+        Self { k, pairs, singles, round, products: 0, phase: Phase::Main, posted: 0, tuples: vec![] }
     }
     fn random(&mut self) -> Row {
-        self.pairs.pop().expect("pairs provisioned").0
+        self.singles.pop().expect("singles provisioned")
     }
     /// One round. A batch with nothing in it takes none.
     fn run(&mut self, b: Batch, src: &mut dyn Source) -> Result<Opened, Stop> {
@@ -1471,8 +1544,8 @@ impl Ctx<'_> {
         let mut commits = vec![None; na];
         for di in 0..na {
             let me = self.active[di];
-            let (lo, hi, items) = dealing(self, di, &self.seeds[di], adv, false);
-            recv[di][di] = Some(lo.iter().zip(&hi).flat_map(|(l, h)| [l[di], h[di]]).collect());
+            let (mut bodies, items) = dealing(self, di, &self.seeds[di], adv, false);
+            recv[di][di] = Some(bodies.swap_remove(di));
             let committed = net::commit(self.pki, &self.session, DEAL, me, items);
             live.board.post(self.pki, &self.session, committed.root.clone());
             if di == 0 {
@@ -1519,7 +1592,11 @@ impl Ctx<'_> {
                     continue;
                 };
                 let me = self.active[ri];
-                let wanted = m.round == DEAL && m.item.label == "deal" && m.item.to == Some(me) && m.item.index == m.from as u32;
+                let wanted = m.round == DEAL
+                    && m.item.label == "deal"
+                    && m.item.to == Some(me)
+                    && m.item.index == m.from as u32
+                    && m.item.body.len() == self.s.deal_len();
                 if di != ri && wanted && recv[di][ri].is_none() && live.board.readable(&self.session, m, k.p) {
                     recv[di][ri] = Some(m.item.body.clone())
                 }
@@ -1538,7 +1615,7 @@ impl Ctx<'_> {
                 words(&if adv.does(self.active[di], Deviation::Recoin) { coin(&c) } else { c })
             }))
             .collect();
-        let read = match live.post_all(REVEAL, "reveal", 1 << 16, reveals) {
+        let read = match live.post_all(REVEAL, "reveal", 1 << 16, 16, reveals) {
             Ok(r) => r,
             Err(Stop::Missing(r, who)) => return (Err(Failure::Missing(r)), who.into_iter().collect(), BTreeSet::new()),
             Err(Stop::Dispute(_) | Stop::Check(_)) => unreachable!(),
@@ -1648,13 +1725,13 @@ impl Ctx<'_> {
         // Dealers: the signed root must be the replayed one.
         let mut replayed = vec![];
         for di in 0..na {
-            let (lo, hi, items) = dealing(self, di, &seeds[di], adv, true);
+            let (bodies, items) = dealing(self, di, &seeds[di], adv, true);
             let me = self.active[di];
             let root = net::commit(self.pki, &self.session, DEAL, me, items).root;
             if live.board.signed(DEAL, me) != Some((root.root, root.count)) {
                 blamed.insert(me);
             }
-            replayed.push((lo, hi));
+            replayed.push(bodies);
         }
         // Inboxes as presented: readable deals only, else the pair.
         let mut recv: Vec<Vec<Option<Row>>> = vec![vec![None; na]; na];
@@ -1662,8 +1739,7 @@ impl Ctx<'_> {
         for ri in 0..na {
             for di in 0..na {
                 if di == ri {
-                    let (lo, hi) = &replayed[di];
-                    recv[di][di] = Some(lo.iter().zip(hi).flat_map(|(l, h)| [l[di], h[di]]).collect());
+                    recv[di][di] = Some(replayed[di][di].clone());
                     continue;
                 }
                 // A relayed deal is on the board: that copy counts, whatever
@@ -1677,18 +1753,18 @@ impl Ctx<'_> {
                         && m.item.to == Some(self.active[ri])
                         && m.item.label == "deal"
                         && m.item.index == m.from as u32
+                        && m.item.body.len() == self.s.deal_len()
                         && live.board.readable(&self.session, m, k.p)
                 });
                 // The flag r posted for d in the audit, if the audit was posted.
-                let w = 1 + 2 * self.s.checks;
+                let w = self.s.audit_len();
                 let complained = live.t.rounds.get(1).and_then(|(_, rec)| rec.posts[ri].as_ref()).is_none_or(|p| p[di * w] != 0);
                 match m {
                     Some(m) => recv[di][ri] = Some(m.item.body.clone()),
                     // r used a deal it does not present: its own posts say so.
                     None if !complained => {
                         blamed.insert(self.active[ri]);
-                        let (lo, hi) = &replayed[di];
-                        recv[di][ri] = Some(lo.iter().zip(hi).flat_map(|(l, h)| [l[ri], h[ri]]).collect());
+                        recv[di][ri] = Some(replayed[di][ri].clone());
                     }
                     None if !blamed.contains(&self.active[di]) => {
                         let (a, b) = (self.active[di], self.active[ri]);
@@ -1804,6 +1880,9 @@ mod tests {
         let pki = Pki::new(&[3; 32], 7);
         for (who, dev) in [
             (0, Deal),
+            (1, Single),
+            (4, Stub),
+            (3, Cut),
             (5, Link),
             (2, Audit),
             (6, Product),
@@ -1862,7 +1941,7 @@ mod tests {
             };
             let x = deal(&lo, c[0], &c[1..2]);
             let pair = (deal(&lo, c[2], &c[3..4]), deal(&hi, c[2], &c[4..6]));
-            let mut f = Factory::new(k, vec![pair.clone()], 0);
+            let mut f = Factory::new(k, vec![pair.clone()], vec![], 0);
             let mut b = Batch::default();
             let h = b.product(&mut f, &x, &x);
             let words = b.items[0].1.clone();
@@ -1958,7 +2037,7 @@ mod tests {
         let adv = Adversary { acts: vec![], late: vec![(0, 0), (1, 1)] };
         let s = prepare(p, &pki, b"t", 4, &adv).unwrap();
         assert_eq!((s.absent.clone(), s.attempts.len()), (vec![0, 1], 3));
-        assert_eq!(s.traffic.pairs % 3, 0);
+        assert_eq!((s.traffic.pairs % 3, s.traffic.singles % 3), (0, 0));
         check(&s, 2);
     }
 
@@ -2007,7 +2086,7 @@ mod tests {
         let p = Params { k, f: 0, n: 1, fold: 2, sound: 5, ..params(0, 0, 0) };
         let c = Ctx {
             p,
-            s: Shape { bits: 3, split: 2, candidates: 0, draws: 0, chunks: 0, checks: 1, fold: 2, ext },
+            s: Shape { bits: 3, split: 2, candidates: 0, draws: 0, chunks: 0, lone: 0, checks: 1, fold: 2, ext },
             active: vec![0],
             low: Code::on(k, &[1], 0),
             high: Code::on(k, &[1], 0),
@@ -2025,7 +2104,9 @@ mod tests {
             for weight in 0..49u32 {
                 for r1 in &outside {
                     for r2 in &outside {
-                        let mut f = Factory::new(k, (0..40).map(|i| (vec![i % 7], vec![i % 7])).collect(), 0);
+                        let pairs = (0..12).map(|i| (vec![i % 7], vec![i % 7])).collect();
+                        let singles = (0..12).map(|i| vec![(3 * i + 1) % 7]).collect();
+                        let mut f = Factory::new(k, pairs, singles, 0);
                         f.tuples = vec![
                             (vec![3], vec![5], vec![(15 + e(0)) % 7]),
                             (vec![2], vec![6], vec![(12 + e(1)) % 7]),
