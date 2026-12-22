@@ -525,7 +525,7 @@ of $Q$. Decryption must succeed when $f$ of the dealers of a pool are malicious 
 largest norm that the dealing proof cannot exclude, 11.05 and 12.46 times the honest norm for the two blocks.
 And the identity block must be wide enough for preimage sampling under an NTRU trapdoor, about $\sqrt{q}$. The
 result is a modulus of 61 bits at $n = 100$ with $Q = 2^{36}$ and of 62 bits at $n = 2000$ with $Q = 2^{30}$,
-at ring degree 4096. Degree 2048 does not reach 128 bits at these moduli (Appendix~\ref{app:hardness}).
+at ring degree 4096. Degree 2048 does not reach 128 bits at a modulus of this size (Appendix~\ref{app:hardness}).
 
 \para{Extraction.} After its decision a validator sends three signed messages, 34,691, 3,427 and 65,923 bytes,
 and extraction completes three message delays after the decision. At $n = 100$ a validator certifies $w$ from

@@ -900,13 +900,7 @@
    "pqtr:docs/lattice-tibe-checks/numbers.py": "prints the numbers of the text from the constants of the implementation and the saved measurements",
    "pqtr:docs/lattice-tibe-checks/numbers.out": "its output",
    "pqtr:docs/lattice-tibe-checks/bench-n100.out": "one run of the whole protocol at n = 100: sizes and times",
-   "pqtr:docs/lattice-tibe-checks/prof-pool.out": "dealing and checking a pool on reserved cores, n = 100 and n = 2000",
-   "pqtr:papers/lattice-tibe/NOTES.md": "which theorem, document or output each statement of the paper was checked against",
-   "pqtr:papers/lattice-tibe/OUTLINE-NOTES.md": "evidence list and what is pending",
-   "pqtr:papers/lattice-tibe/PLAN.md": "the plan of the paper",
-   "pqtr:papers/lattice-tibe/TERMS.md": "vocabulary",
-   "pqtr:papers/lattice-tibe/RELATED-WORK-NOTES.md": "literature notes",
-   "pqtr:papers/lattice-tibe/old/main-2026-12-22.tex": "the draft that this paper replaces"
+   "pqtr:docs/lattice-tibe-checks/prof-pool.out": "dealing and checking a pool on reserved cores, n = 100 and n = 2000"
   },
   "reproduce": [
    {
@@ -976,7 +970,7 @@
    },
    {
     "id": "estimates",
-    "shows": "Table 5: the lattice-estimator runs",
+    "shows": "Table 6: the lattice-estimator runs",
     "cwd": "code/docs/c1/scripts/rerun",
     "cmd": "sage -python est.py",
     "saved": "out/c1v2_ek_sigma0.jsonl",

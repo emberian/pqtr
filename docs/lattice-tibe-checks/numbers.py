@@ -6,9 +6,11 @@
 Reads the constants of crates/pqtr-c1/src/params.rs, the two saved measurements beside this file
 (bench-n100.out: one run of the example c1v2_bench; prof-pool.out: pqtr-prof on reserved cores; each file names
 its commands), docs/c1/v2/small-dealing-proof/bounds.out (sizes by the implementation's formulas) and
-docs/c1/v2/scripts/bound_terms.out (the statistical terms of the secrecy bound). Everything else is arithmetic
-on those values, written out below. Standard library only.
+docs/c1/v2/scripts/bound_terms.out (the statistical terms of the secrecy bound) and the saved outputs of the
+lattice estimator under docs/c1/scripts/rerun/out/. Everything else is arithmetic on those values, written out
+below. Standard library only.
 """
+import json
 import math
 import os
 import re
@@ -189,3 +191,31 @@ for name in P:
     nh = re.search(r"N_h 2\^([0-9.]+); N_h eps_L 2\^(-[0-9.]+)", blk).groups()
     el = re.search(r"eps_L 2\^(-[0-9.]+)", blk).group(1)
     print(f"{name}: total 2^{tot} (2^{float(tot):.1f}); honest proofs 2^{nh[0]} (2^{float(nh[0]):.0f}) at 2^{el} (2^{float(el):.1f}) each: 2^{nh[1]}")
+
+# ---- hardness estimates ------------------------------------------------------------------------
+print("== lattice estimator, saved outputs (docs/c1/scripts/rerun/out/): lowest estimate over the attacks, in bits")
+
+
+def est(fname, want):
+    rows = [json.loads(l) for l in read("docs", "c1", "scripts", "rerun", "out", fname).splitlines() if l.strip()]
+    rows = [r for r in rows if want in r["tag"] and r.get("log2_rop") is not None]
+    full = min(r["log2_rop"] for r in rows if not r["attack"].startswith("rough"))
+    rough = {r["attack"]: r["log2_rop"] for r in rows if r["attack"].startswith("rough")}
+    return full, min(rough.values()), rough
+
+
+for label, items in (
+    ("key: RLWE, dimension 4096, width sigma_0", (("c1v2_ek_sigma0.jsonl", "P-R4096 ek"), ("c1v2_n2000_ek_sigma0.jsonl", "P-R4096-N2000 ek"))),
+    ("ciphertext: RLWE, width 1", (("v2_ct_full.jsonl", "P-R4096 ct"), ("c1v2_n2000_ct_full.jsonl", "P-R4096-N2000 ct"))),
+    ("short kernel vector of [1 | a | b - beta] at norm 2 B_z", (("c1v2_msis_variants.jsonl", "P-R4096 MSIS at twice"), ("c1v2_msis_variants.jsonl", "P-R4096-N2000 MSIS at twice"))),
+):
+    parts = []
+    for fname, want in items:
+        full, rough, each = est(fname, want)
+        parts.append(f"default model {full:.1f}, Core-SVP {rough:.1f} (" + ", ".join(f"{k[6:]} {v:.1f}" for k, v in each.items()) + ")")
+    print(f"{label}: n = 100: {parts[0]}; n = 2000: {parts[1]}")
+full, rough, _ = est("v2_r2048.jsonl", "")
+tags = sorted({json.loads(l)["tag"] for l in read("docs", "c1", "scripts", "rerun", "out", "v2_r2048.jsonl").splitlines() if l.strip()})
+for t in tags:
+    f2, r2, _ = est("v2_r2048.jsonl", t)
+    print(f"degree 2048: {t}: default model {f2:.1f}, Core-SVP {r2:.1f}")

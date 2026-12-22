@@ -2,7 +2,7 @@
 
 Working notes, not part of the paper. "Old draft" is `old/main-2026-12-22.tex`, the text of 22 December written before the echo, the dealing
 proof with masked combinations and the pool assignment by the chain (17 pages). The paper is `main.tex` with
-`appendix.tex`. Sources, in this repository: `docs/c1/v2/` (`theorem.md`, `spec.md`, `params.md` section 7,
+`appendix.tex`. Sources, in this repository: `docs/c1/v2/` (`theorem.md`, `docs/c1/v2/spec.md`, `params.md` section 7,
 `small-dealing-proof.md`, `consistency-liveness.md`, and the two referee reports
 `docs/c1/v2/REFEREE.md` and `docs/c1/v2/small-dealing-proof/REFEREE.md`),
 `docs/reports/pqtr-c1-v2.md`, `crates/pqtr-c1`. In the workshop repository: the Isabelle session `C1_Release`
@@ -23,7 +23,7 @@ Read as statements in the theory files for this rewrite (not rebuilt):
 | Result 7 (ii), identities | `star_relation`, `two_openings_kernel` (`C1_Algebra`) |
 
 Read in the documents for this rewrite: `theorem.md` in full (game, lemmas, bound, proof, order of key generation,
-status table); `spec.md` in full; `params.md` section 7; `docs/c1/v2/REFEREE.md` sections 0, 7 to 10; `small-dealing-proof.md`
+status table); `docs/c1/v2/spec.md` in full; `params.md` section 7; `docs/c1/v2/REFEREE.md` sections 0, 7 to 10; `small-dealing-proof.md`
 sections 0, 2.4 to 2.7 and 10; `docs/c1/v2/small-dealing-proof/REFEREE.md` sections 0 to 2, 7 to 10; `consistency-liveness.md` sections 0,
 1.4, 1.5, 1.7 and 2.4 to 2.10; the report, sections 0, 4 and 7 to 13; the crate's README; `params.rs` constants.
 
@@ -46,7 +46,9 @@ Proposition A.11 follows `theorem.md` section 8, which no referee read.
 4. **Decryption failure** is a proved bound (2^-142.5, 2^-177.0), not a margin extrapolated from a measured
    variance. The measured margins of the old draft are not in the paper.
 5. **Hardness figures**: the short-kernel-vector row is 298.3 / 276.2 at the code's bound (the old draft's 308.7 /
-   287.0 was run one bit low), and the n = 2000 column is from estimator runs.
+   287.0 was run one bit low), and the n = 2000 column is from estimator runs. The Core-SVP column is the lowest
+   over the attacks (221.6 and 204.7 at n = 100, by the dual-hybrid attack), where the old draft printed the primal
+   figures (222.8, 207.3) and gave the difference in a clause.
 6. **Sizes and times** are of the scheme as built, measured for this rewrite (section 4). The posted key is
    48,643 bytes and its transaction 48,717; the old draft's 49,155 was an earlier format. Release now has three
    messages: 34,691 + 3,427 + 65,923 = 104,041 bytes with the 4-byte signer index of a signed message; the old
@@ -91,12 +93,14 @@ Each is in the old draft at the place given.
 
 ## 4. Numbers
 
-Every number of the paper is printed by `docs/lattice-tibe-checks/numbers.py` (output `numbers.out`), which reads
+Every number of the paper is printed by `docs/lattice-tibe-checks/numbers.py` (output
+`docs/lattice-tibe-checks/numbers.out`), which reads
 the constants of `crates/pqtr-c1/src/params.rs` and the saved measurements beside it, or is in one of the saved
 outputs named there: `bench-n100.out` (one run of `c1v2_bench` at n = 100 on a shared machine), `prof-pool.out`
-(`pqtr-prof` on reserved cores), `docs/c1/v2/small-dealing-proof/bounds.out` (sizes by formula at n = 2000 and
+(the profiler of `crates/pqtr-bench` on reserved cores), `docs/c1/v2/small-dealing-proof/bounds.out` (sizes by formula at n = 2000 and
 with the earlier proof), `docs/c1/v2/scripts/bound_terms.out` (Table 3), `detection.out` (slack), `out/decfail.txt`
-(decryption failure), `docs/c1/scripts/rerun/out/` (estimator runs).
+(decryption failure), the estimator runs (the `.jsonl` files that `OUTLINE-NOTES.md` lists; Table 6 gives the
+lowest estimate over the attacks, which in the Core-SVP model is the dual-hybrid one for the two RLWE rows).
 
 ## 5. Sentences that depend on work in flight
 

@@ -548,17 +548,18 @@ unstructured instances. For NTRU keys with Gaussian coefficients of the width th
 the primal attack nor the dense-sublattice attack is found below the estimator's ceiling. The assumption of
 Theorem~\ref{thm:sec} is about the keys that the generator of the reduction accepts, which is a different
 distribution: of sampled candidates 88\% have a Gram--Schmidt norm within $1.24\sqrt q$. At ring degree 2048
-with these moduli the key and ciphertext instances are below 90 bits in the Core-SVP model.
+with a modulus of 60 bits the key and ciphertext instances are below 90 bits in the Core-SVP model.
 
 \begin{table}[t]
-\caption{Classical hardness estimates in bits: the estimator's default cost model, then Core-SVP.}\label{tab:hard}
+\caption{Classical hardness estimates in bits: the lowest estimate over the attacks in the estimator's default
+cost model, then in the Core-SVP model.}\label{tab:hard}
 \centering\small\setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}>{\RR}p{3.6cm}rr@{}}
 \toprule
 Instance & $n = 100$ & $n = 2000$ \\
 \midrule
-key: RLWE, dimension 4096, width $\sig_0$ & 245.9; 222.8 & 241.2; 218.1 \\
-ciphertext: RLWE, width 1 & 229.8; 207.3 & 226.0; 203.2 \\
+key: RLWE, dimension 4096, width $\sig_0$ & 245.9; 221.6 & 241.2; 217.0 \\
+ciphertext: RLWE, width 1 & 229.8; 204.7 & 226.0; 200.6 \\
 short kernel vector of $[1 \mid a \mid b - \beta]$ at norm $2B_z$ & 298.3; 276.2 & 289.9; 267.5 \\
 \bottomrule
 \end{tabular}

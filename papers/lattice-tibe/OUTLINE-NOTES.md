@@ -29,9 +29,9 @@ Paths are in this repository unless a line says otherwise.
 - Decryption failure: `docs/c1/v2/scripts/decfail.py`, `docs/c1/v2/scripts/out/decfail.txt`.
 - Trapdoor candidates within 1.24 sqrt(q): `docs/c1/v2/scripts/ntru_gs.py`, `docs/c1/v2/scripts/out/ntru_gs_solvable_400.txt`,
   `docs/c1/v2/scripts/out/ntru_gs_replay_200.txt`.
-- Hardness estimates (Table 5): `docs/c1/scripts/ESTIMATES.md` section 10, `docs/c1/scripts/rerun/est.py`, and the
+- Hardness estimates (Table 6): `docs/c1/scripts/ESTIMATES.md` section 10, `docs/c1/scripts/rerun/est.py`, and the
   estimator outputs `docs/c1/scripts/rerun/out/c1v2_ek_sigma0.jsonl`, `docs/c1/scripts/rerun/out/v2_ct_full.jsonl`,
-  `docs/c1/scripts/rerun/out/c1v2_msis_bz.jsonl`, `docs/c1/scripts/rerun/out/c1v2_n2000_ek_sigma0.jsonl`,
+  `docs/c1/scripts/rerun/out/c1v2_msis_variants.jsonl`, `docs/c1/scripts/rerun/out/c1v2_n2000_ek_sigma0.jsonl`,
   `docs/c1/scripts/rerun/out/c1v2_n2000_ct_full.jsonl`, `docs/c1/scripts/rerun/out/ntru.jsonl`,
   `docs/c1/scripts/rerun/out/v2_r2048.jsonl`. They need SageMath and the lattice estimator to run again.
 - Variants (Appendix B.6): `research/c1-nonce-matrix/REPORT.md` with `research/c1-nonce-matrix/out/forks.out`;
@@ -75,8 +75,14 @@ Paths are in this repository unless a line says otherwise.
 9. **Literature not searched**: secret sharing, for the statement that exact shares are affine; distributed key
    generation, for the size of the qualified set. Not cited: the threshold signatures of ePrint 2026/793,
    2025/1789, 2026/419 and 2022/634 that `RELATED-WORK-NOTES.md` lists.
-10. **The archive** must be assembled against a build record of the committed theories; the record used for the
-    dry run of this pass is named in `DEPOSIT.md`.
+10. **The archive** must be assembled against a build record of the committed theories. The dry run of this pass
+    (record `2026-12-22-pm`; named in `papers/lattice-tibe/DEPOSIT.md`) finds every number of the paper in the
+    output of a script it ran again, resolves every name in these notes, and lists three things that are not this
+    paper's to settle: one theory of an imported session (`Dispute.thy` of the coupling session) changed after the
+    record was made, and a record of the committed tree was queued by the lane that committed it; the session file
+    of the workshop repository carries another lane's uncommitted session entries; and two files of the slot-key
+    crate, which the archive takes because the measurement crate depends on that crate, are another lane's
+    uncommitted work.
 11. **Subtitle.** Title and subtitle are those of the old draft, whose notes say the author had not seen them.
 12. **Not reviewed for constant time.**
 

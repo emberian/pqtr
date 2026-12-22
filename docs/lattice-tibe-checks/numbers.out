@@ -48,3 +48,9 @@ n = 2000 (formulas above): master public key 31,808 B; ciphertext, key part 77,4
 == statistical terms (docs/c1/v2/scripts/bound_terms.out)
 P-R4096: total 2^-83.73 (2^-83.7); honest proofs 2^43.07 (2^43) at 2^-126.83 (2^-126.8) each: 2^-83.76
 P-R4096-N2000: total 2^-85.44 (2^-85.4); honest proofs 2^41.38 (2^41) at 2^-126.83 (2^-126.8) each: 2^-85.45
+== lattice estimator, saved outputs (docs/c1/scripts/rerun/out/): lowest estimate over the attacks, in bits
+key: RLWE, dimension 4096, width sigma_0: n = 100: default model 245.9, Core-SVP 221.6 (usvp 222.8, dual_hybrid 221.6); n = 2000: default model 241.2, Core-SVP 217.0 (usvp 218.1, dual_hybrid 217.0)
+ciphertext: RLWE, width 1: n = 100: default model 229.8, Core-SVP 204.7 (usvp 207.3, dual_hybrid 204.7); n = 2000: default model 226.0, Core-SVP 200.6 (usvp 203.2, dual_hybrid 200.6)
+short kernel vector of [1 | a | b - beta] at norm 2 B_z: n = 100: default model 298.3, Core-SVP 276.2 (lattice 276.2); n = 2000: default model 289.9, Core-SVP 267.5 (lattice 267.5)
+degree 2048: v2 P-R2048 ct u0-only (n=m=2048, q60, sigma_r=1): default model 110.4, Core-SVP 81.2
+degree 2048: v2 P-R2048 ek (n=m=2048, q60, sigma0=3.14): default model 116.9, Core-SVP 88.5
