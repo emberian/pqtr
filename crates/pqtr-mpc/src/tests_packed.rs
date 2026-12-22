@@ -1028,6 +1028,8 @@ fn a_party_that_has_not_erased_by_delta_is_not_relied_on() {
         assert!(out.report.slashed.is_empty(), "nobody deviated, nobody is slashed: {:?}", out.report.slashed);
         let king_is_late = packed && late.contains(&3);
         assert_eq!(out.report.traffic.by_round.contains_key(&Round::ChainOpen), king_is_late, "the openings go on the chain only if the king is late");
+        // A member that was never in the opening did not send it to the chain: it is not benched.
+        assert!(out.report.benched.is_empty(), "a late party is benched: {:?}", out.report.benched);
         for k in &out.keys {
             // The late parties do hold their shares in the end (they erase when finality reaches them).
             assert_eq!(k.shares.len(), 10);

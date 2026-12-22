@@ -950,6 +950,12 @@ fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
             }
             // The corrupt member with the lowest index that the opening still relies on.
             let turn = corrupt.iter().copied().find(|c| !pk.benched.contains(c));
+            // A benched member that sends the king something all the same, and so posts a root
+            // in the round of the opening, still does not count as taking part.
+            if ctx.round == Round::OSend && pk.benched.contains(&me) {
+                assert!(out.p2p.is_empty(), "its program sends no opening");
+                out.p2p.push((pk.mem[pk.open_king], vec![F(0); 4]));
+            }
             if ctx.round == Round::Coin(pk.claim_coin()) {
                 // (The benched ones would withhold too, but nothing is asked of them.)
                 assert_eq!(out.post.is_some(), !pk.benched.contains(&me));
