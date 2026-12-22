@@ -378,8 +378,7 @@ impl Board {
         session: &Hash,
         round: u32,
         from: Pid,
-        items: &[Item],
-        delivery: Option<Delivery>,
+        (items, delivery): (&[Item], Option<Delivery>),
         places: &[(u32, &str, u32)],
         p: u32,
     ) -> bool {
@@ -523,7 +522,7 @@ mod tests {
         // Each opens by itself; read as a whole neither counts.
         assert!(board.readable(&S, &c.message(0), P) && board.readable(&S, &c.message(1), P));
         let whole = |items: &[Item], places: &[_]| {
-            board.whole(&S, 1, 1, items, c.delivery(None), places, P)
+            board.whole(&S, 1, 1, (items, c.delivery(None)), places, P)
         };
         assert!(!whole(&c.items[..1], &[(0, "x", 0)]) && !whole(&c.items[1..], &[(0, "x", 0)]));
         assert!(!whole(&c.items, &[(0, "x", 0)]));

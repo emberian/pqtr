@@ -694,8 +694,7 @@ impl Live<'_, '_> {
                     &c.session,
                     round,
                     me,
-                    &committed.items,
-                    committed.delivery(None),
+                    (&committed.items, committed.delivery(None)),
                     &[(0, label, me as u32)],
                     bound,
                 )
@@ -1964,8 +1963,7 @@ impl<'a> Ctx<'a> {
                     &self.session,
                     KEYS,
                     me,
-                    &posted.items,
-                    posted.delivery(None),
+                    (&posted.items, posted.delivery(None)),
                     &places,
                     1 << 16,
                 );
@@ -2040,8 +2038,7 @@ impl<'a> Ctx<'a> {
                 &self.session,
                 DEAL,
                 me,
-                &public,
-                committed.delivery(None),
+                (&public, committed.delivery(None)),
                 &places,
                 1 << 16,
             );
