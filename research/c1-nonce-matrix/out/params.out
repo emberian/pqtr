@@ -1,0 +1,92 @@
+eta(Z^d) = 2.225  sigma0 = 3.147  sigma_x = 2^31.89  sigma_E post/deal = 6.29/9.95  re-hash probability 0.05
+joint spectral cap tau(d_bar): 1: 10.6, 2: 13.3, 3: 15.5, 4: 17.6, 5: 19.5, 6: 21.4, 10: 28.3, 48: 81.4
+Hint floor / sigma_u at d_bar = 5: 2^10.80 with the cap
+grinding: the best of 2^g candidate identities has |c0(zeta)|^2 about g ln 2 times the mean at a chosen embedding: g=32: x22.2 (mask +2.24 bits, or budget -4.5 bits), g=48: x33.3 (mask +2.53 bits, or budget -5.1 bits), g=64: x44.4 (mask +2.74 bits, or budget -5.5 bits)
+
+== release budget Q = 2^40: v2 needs sigma~_p = 2^38.39; v2 deals 2^39.05, fresh after V3S 2^38.39
+   v2 decryption noise, worst-case dealers: 2^58.82 (q/4 = 2^59)
+   trapdoor in W1 (proof only)                  d_bar   tau  lg su lg err  floor   need  +mask  noise narrow/wide
+   gadget b=2^8 k=8 l=0                            10  28.3  19.07   0.00  30.13  38.39  +0.00  58.84       -6.09
+   gadget b=2^6 k=11 l=0                           13  33.0  17.23   0.00  28.40  38.39  +0.00  58.83       -7.63
+   gadget b=2^12.2 k=5 l=0                          7  23.2  23.05   0.00  33.98  38.39  +0.00  59.04       -2.51
+   gadget b=2^9 k=7 l=3                             6  21.4  19.76  28.17  30.63  38.39  +0.00  58.84       -5.97
+   gadget b=2^13 k=5 l=2                            5  19.5  23.64  27.17  34.44  38.39  +0.00  59.07       -2.29
+   gadget b=2^11 k=6 l=3                            5  19.5  21.65  34.17  32.44  38.39  +0.00  58.89       -4.28
+   gadget b=2^15.25 k=4 l=2                         4  17.6  25.74  31.66  36.47  38.39  +0.00  59.59       -0.42
+   NTRU-type, exact, d_bar=2                        2  13.3  31.89   0.00  42.41  42.41  +4.02  64.37        5.02
+   NTRU-type, exact, d_bar=3                        3  15.5  21.72   0.00  32.36  38.39  +0.00  58.87       -4.74
+   NTRU-type, approximate, d_bar=1                  1  10.6  29.37  34.40  39.73  39.73  +1.34  61.37        1.84
+   NTRU-type, approximate, d_bar=2                  2  13.3  15.38  34.40  25.90  38.39  +0.00  58.82      -11.49
+   Ringtail 128-bit row carried over (48 cols)     48  81.4  27.20   0.00  39.03  39.03  +0.64  62.83        3.93
+
+== release budget Q = 2^36: v2 needs sigma~_p = 2^36.39; v2 deals 2^37.05, fresh after V3S 2^36.39
+   v2 decryption noise, worst-case dealers: 2^57.40 (q/4 = 2^59)
+   trapdoor in W1 (proof only)                  d_bar   tau  lg su lg err  floor   need  +mask  noise narrow/wide
+   gadget b=2^8 k=8 l=0                            10  28.3  19.07   0.00  30.13  36.39  +0.00  57.43       -4.09
+   gadget b=2^6 k=11 l=0                           13  33.0  17.23   0.00  28.40  36.39  +0.00  57.41       -5.64
+   gadget b=2^12.2 k=5 l=0                          7  23.2  23.05   0.00  33.98  36.39  +0.00  57.81       -0.51
+   gadget b=2^9 k=7 l=3                             6  21.4  19.76  28.17  30.63  36.39  +0.00  57.43       -3.97
+   gadget b=2^13 k=5 l=2                            5  19.5  23.64  27.17  34.44  36.39  +0.00  57.88       -0.29
+   gadget b=2^11 k=6 l=3                            5  19.5  21.65  34.17  32.44  36.42  +0.03  57.53       -2.29
+   gadget b=2^15.25 k=4 l=2                         4  17.6  25.74  31.66  36.47  36.47  +0.08  58.83        1.58
+   NTRU-type, exact, d_bar=2                        2  13.3  31.89   0.00  42.41  42.41  +6.02  64.37        7.02
+   NTRU-type, exact, d_bar=3                        3  15.5  21.72   0.00  32.36  36.39  +0.00  57.49       -2.74
+   NTRU-type, approximate, d_bar=1                  1  10.6  29.37  34.40  39.73  39.73  +3.34  61.37        3.84
+   NTRU-type, approximate, d_bar=2                  2  13.3  15.38  34.40  25.90  36.43  +0.04  57.41       -9.49
+   Ringtail 128-bit row carried over (48 cols)     48  81.4  27.20   0.00  39.03  39.03  +2.64  62.83        5.93
+
+== bytes per validator, n = 100, f = 33, 34 dealers per pool, explicit shares
+   ring element 31232 B; V3S proof per block 99584 B
+   scheme                                              envelopes    1 proof  x v2   as built  x v2 W at deal hot path msgs
+   C1 v2 (p0,p1 | p3), omega then zeta                   3412784   10299178  1.00   10299178  1.00         0   100314    2
+   C1″ gadget b=2^8 k=8 l=0                             23588656   30475050  2.96   44451498  4.32    346861    34541    1
+   C1″ gadget b=2^6 k=11 l=0                            29959984   36846378  3.58   57811050  5.61    440557    34541    1
+   C1″ gadget b=2^12.2 k=5 l=0                          17217328   24103722  2.34   34586058  3.36    253165    34541    1
+   C1″ gadget b=2^9 k=7 l=3                             15093552   21979946  2.13   28968170  2.81    221933    34541    1
+   C1″ gadget b=2^13 k=5 l=2                            12969776   19856170  1.93   26844394  2.61    190701    34541    1
+   C1″ gadget b=2^11 k=6 l=3                            12969776   19856170  1.93   26844394  2.61    190701    34541    1
+   C1″ gadget b=2^15.25 k=4 l=2                         10846000   17732394  1.72   21226506  2.06    159469    34541    1
+   C1″ NTRU-type, exact, d_bar=2                         6598448   13484842  1.31   13484842  1.31     97005    34541    1
+   C1″ NTRU-type, exact, d_bar=3                         8722224   15608618  1.52   19102730  1.85    128237    34541    1
+   C1″ NTRU-type, approximate, d_bar=1                   4474672   11361066  1.10   11361066  1.10     65773    34541    1
+   C1″ NTRU-type, approximate, d_bar=2                   6598448   13484842  1.31   13484842  1.31     97005    34541    1
+   C1″ Ringtail 128-bit row carried over (48 cols)     104292144  111178538 10.79  191543114 18.60   1533677    34541    1
+   '1 proof': the narrow pairs in one V3S block. 'as built': blocks of two pairs, the most the v2
+   challenge matrix supports at d = 4096 (16,384 coordinates), one proof of 99.6 kB each.
+
+== per pool, received by one validator, everything counted (MiB); 'as built' dealing
+   scheme                                              dealing  W shares  W/dealer  release   total  x v2  total*  x v2
+   C1 v2                                                  9.82      0.00      0.00     9.57   19.39  1.00   19.39  1.00
+   C1″ gadget b=2^8 k=8 l=0                              42.39     33.08     11.17     3.29   78.77  4.06   56.85  2.93
+   C1″ gadget b=2^6 k=11 l=0                             55.13     42.01     14.20     3.29  100.44  5.18   72.63  3.75
+   C1″ gadget b=2^12.2 k=5 l=0                           32.98     24.14      8.13     3.29   60.42  3.12   44.41  2.29
+   C1″ gadget b=2^9 k=7 l=3                              27.63     21.17      7.12     3.29   52.09  2.69   38.04  1.96
+   C1″ gadget b=2^13 k=5 l=2                             25.60     18.19      6.10     3.29   47.08  2.43   35.00  1.81
+   C1″ gadget b=2^11 k=6 l=3                             25.60     18.19      6.10     3.29   47.08  2.43   35.00  1.81
+   C1″ gadget b=2^15.25 k=4 l=2                          20.24     15.21      5.09     3.29   38.75  2.00   28.63  1.48
+   C1″ NTRU-type, exact, d_bar=2                         12.86      9.25      3.06     3.29   25.41  1.31   19.22  0.99
+   C1″ NTRU-type, exact, d_bar=3                         18.22     12.23      4.08     3.29   33.74  1.74   25.59  1.32
+   C1″ NTRU-type, approximate, d_bar=1                   10.83      6.27      2.05     3.29   20.40  1.05   16.18  0.83
+   C1″ NTRU-type, approximate, d_bar=2                   12.86      9.25      3.06     3.29   25.41  1.31   19.22  0.99
+   C1″ Ringtail 128-bit row carried over (48 cols)      182.67    146.26     49.65     3.29  332.23 17.14  235.61 12.15
+   'W shares': every validator broadcasts its share of the 1 + d_bar syndromes (built and measured).
+   'W/dealer' and total*: each dealer publishes its own syndromes with a fingerprint polynomial (not built).
+
+== ciphertext header (u0, u1, u2, v[0..256]); z3 is the public x_id in C1″
+   C1 v2, nu_u2 = 5 (z3 dealt, worst-case 2^46.6)        74400 B   (rounding term at honest x_id: 2^44.9)
+   C1″, nu_u2 = 13 (z3 = x_id, no dealer slack)          70304 B   (rounding term at honest x_id: 2^52.9)
+
+== constants for src/lib.rs (Q = 2^36 profile)
+   gadget b=2^8 k=8 l=0                         d_bar=10 tau=28.25 sigma_u=550436.743428678 mask_scale=1.0
+   gadget b=2^6 k=11 l=0                        d_bar=13 tau=33.03 sigma_u=153439.52667212996 mask_scale=1.0
+   gadget b=2^12.2 k=5 l=0                      d_bar= 7 tau=23.18 sigma_u=8707472.640763868 mask_scale=1.0
+   gadget b=2^9 k=7 l=3                         d_bar= 6 tau=21.40 sigma_u=888970.7331841106 mask_scale=1.0
+   gadget b=2^13 k=5 l=2                        d_bar= 5 tau=19.55 sigma_u=13108556.239409132 mask_scale=1.0
+   gadget b=2^11 k=6 l=3                        d_bar= 5 tau=19.55 sigma_u=3280145.3378037247 mask_scale=1.0215650644656187
+   gadget b=2^15.25 k=4 l=2                     d_bar= 4 tau=17.61 sigma_u=56136526.18573613 mask_scale=1.0535551114993695
+   NTRU-type, exact, d_bar=2                    d_bar= 2 tau=13.28 sigma_u=3975442280.998183 mask_scale=64.79222725143184
+   NTRU-type, exact, d_bar=3                    d_bar= 3 tau=15.54 sigma_u=3463737.6127710473 mask_scale=1.0
+   NTRU-type, approximate, d_bar=1              d_bar= 1 tau=10.62 sigma_u=694310403.1575115 mask_scale=10.119880909161886
+   NTRU-type, approximate, d_bar=2              d_bar= 2 tau=13.28 sigma_u=42722.319074582454 mask_scale=1.0300892862537372
+   Ringtail 128-bit row carried over (48 cols)  d_bar=48 tau=81.43 sigma_u=154175683.3650394 mask_scale=6.222582668356771
+   sigma_x=3967279166.7784266 sigma_e_deal=9.951130328233216

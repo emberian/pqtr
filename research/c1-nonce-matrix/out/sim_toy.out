@@ -1,0 +1,16 @@
+d = 16, q = 1099511627873 (2^40.00), beta = 2^32, M = 129, d_bar = 2
+trapdoor quality: nonce matrix max GS 2^14.27 -> sigma_u = 2^15.59; identity max GS 2^20.75 -> sigma_x = 2^22.07
+wide mask 2^24; narrow part sigma_E sigma_u sqrt(d d_bar) = 2^20.09
+one simulated pool, 3 identities: relation with W, public challenge and key equation hold for each; the 3 values of c0 are pairwise different
+
+200 releases each (one per pool); per-coefficient standard deviation and maximum, as log2
+             real sd   sim sd  real max   sim max
+   u_j         15.59    15.55     17.47     17.53
+   x_id        22.05    22.07     23.89     23.93
+   c0           6.21     6.23      7.00      7.00
+   c1          30.21    30.21     31.00     31.00
+   z0          23.93    23.99     25.94     25.92
+   z1          23.99    24.02     25.86     26.02
+   identity-trapdoor draws per release (box rejection): 1.46
+
+first sketch (sample c0, c1, z1; solve z0 from the key relation): |z0|_inf = 2^38.97; a real z0 is below 2^26.9; q/2 = 2^39.00

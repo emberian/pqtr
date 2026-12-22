@@ -1,0 +1,20 @@
+# Prototype of C1'' (one post-decision message for any identity). A separate workspace:
+# nothing in `crates/` depends on it. It reads `pqtr-c1` and does not modify it.
+[workspace]
+
+[package]
+name = "c1-nonce-matrix"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+pqtr-c1 = { path = "../../crates/pqtr-c1" }
+pqtr-core = { path = "../../crates/pqtr-core" }
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+[profile.test]
+opt-level = 2
