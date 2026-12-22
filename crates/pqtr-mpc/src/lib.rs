@@ -1,20 +1,29 @@
 //! Dealer-free threshold ML-KEM-768 key generation with identifiable abort, key pools, proactive
 //! refresh, cross-committee resharing, and certificate-gated BFT release.
 //!
-//! Scope of this version (see `docs/reports/pqtr-mpc-fix.md`):
-//! - **Unpacked Shamir sharing only** (degree `f = floor((n - 1) / 3)`). The packed (`w > 1`)
-//!   paths of the previous version were removed: their transpose and transform pairs were never
-//!   verified and their padding slots were unbound. Packing is an open item.
+//! Two key-generation protocols run on one engine ([`protocol`]):
+//! - **Unpacked** ([`Params::new`]): Shamir sharing of degree `f = floor((n - 1) / 3)`, one value
+//!   per sharing. Square shares are masked by pairwise mask streams, the square check opens a
+//!   degree-`2f` combination, and `t̂` is posted by everyone and Reed–Solomon decoded.
+//! - **Packed** ([`Params::packed`], [`packed`]): one sharing holds one value of `ell` keys, and a
+//!   stored block holds `ell_s` coefficients of one key. Design and measurements:
+//!   `docs/reports/pqtr-mpc-pk.md`.
+//!
+//! The unpacked protocol is not the width-1 case of the packed one and is kept as it is: at width 1
+//! a degree-`2f` opening is fixed by the honest shares, so its square check, its pairwise masks and
+//! its decoded opening are each cheaper than what packing needs in their place.
+//!
+//! Common to both:
 //! - Every party is a [`protocol::Party`] holding only its own state; the adversary replaces
 //!   corrupt parties' traffic arbitrarily ([`protocol::Adversary`]); blame is computed only from
 //!   chain posts and from messages that open under a Merkle root their sender signed with ML-DSA-65
 //!   ([`protocol::resolve_dispute`]).
-//! - Every check uses coins drawn by commit-reveal after the checked values are dealt.
-//! - Square shares go only to a rotating basis of `2f + 1` members per collector and are masked by
-//!   pairwise mask streams (an additive sharing of zero over the basis, from seeds exchanged with
-//!   the deals), not by dealt degree-`2f` sharings.
-//! - Nothing aborts after `t̂` shares are posted: `t̂` is Reed–Solomon decoded from the chain.
+//! - Every check uses coins drawn by commit-reveal after the checked values are fixed.
+//! - Once the checks have passed, every party erases its seed, rows and messages, and only then
+//!   does anything of `t̂` leave it. Nothing aborts after that.
 //! - `z` is never shared: `z = SHAKE256("pqtr/mpc/v2/z" || ek || ByteEncode12(ŝ))` at release.
+//! - Release ([`release`]) decodes stored shares (uniquely, or by list decoding when they are
+//!   packed), checks `KeyValid`, and names wrong voters only on `2f` agreeing votes.
 #![forbid(unsafe_code)]
 
 pub mod beacon;
@@ -22,6 +31,7 @@ pub mod bft;
 pub mod ext;
 pub mod field;
 pub mod gs;
+pub mod guard;
 pub mod packed;
 pub mod pool;
 pub mod protocol;
@@ -36,6 +46,7 @@ pub use bft::{
     SealedSlotTx, SignedReleaseVote, ValidatorPubKey, ValidatorRoster, ValidatorSigner, VoteSignature,
     VoteVerifyError,
 };
+pub use guard::{GuardError, ReleaseGuard};
 pub use pool::{KeyPool, PoolPublicEntry};
 pub use protocol::{AbortReason, Adversary, AdvCtx, FnAdversary, Honest, Outgoing, Pid, RootPost, Round, Traffic};
 pub use release::{ReleaseError, ReleaseReport, Share};
@@ -211,6 +222,12 @@ impl Params {
         let mut plan = Plan::new(session, Kind::KeyGenPacked, vec![com], Vec::new(), relay, points);
         plan.packed = Some(Box::new(pk));
         plan
+    }
+
+    /// The layout of a packed session of all `n` validators for `keys` keys: degrees, collectors,
+    /// kings, dealt families and message lengths (`None` for unpacked parameters).
+    pub fn packed_layout(self, keys: usize) -> Option<packed::Packed> {
+        (self.ell > 1).then(|| *self.keygen_plan_packed([0; 32], &vec![[0; 32]; keys], (0..self.n).collect(), self.f, BTreeSet::new()).packed.expect("packed"))
     }
 
     /// Dealer-free generation of `rhos.len()` keys in one batch against `adv`, re-running the

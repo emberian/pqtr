@@ -489,6 +489,30 @@ impl Packed {
         None
     }
 
+    /// Field elements sent in the deal round (to other members), by what they are for: seeds,
+    /// bit candidates, storage triples, re-randomisers of `t̂`, the fingerprint blind, square
+    /// masks, and the double sharings of the square check. Exact: it is the sum of `deal_len`.
+    pub fn deal_breakdown(&self) -> [(&'static str, usize); 7] {
+        let m = self.m();
+        let fam_elements = |fam: &Family| -> usize {
+            let per_recipient: usize = (0..m).map(|j| fam.n_explicit[j] + if self.prf { 0 } else { fam.n_free[j] }).sum();
+            // Each dealer sends to every member but itself.
+            let own: usize = fam.dealers.iter().map(|&i| fam.n_explicit[i] + if self.prf { 0 } else { fam.n_free[i] }).sum();
+            fam.per * (fam.dealers.len() * per_recipient - own)
+        };
+        let seeds = (0..m).map(|i| (0..m).filter(|&j| j != i && self.sends_seed(i, j)).count()).sum::<usize>() * SEED_LEN;
+        let nc = self.collectors.len();
+        [
+            ("seeds", seeds),
+            ("bit candidates", fam_elements(&self.fams[FX])),
+            ("storage triples", fam_elements(&self.fams[FTILE])),
+            ("re-randomisers", fam_elements(&self.fams[FTM])),
+            ("fingerprint blind", fam_elements(&self.fams[FFP])),
+            ("square masks", self.fams[FMASK..FMASK + nc].iter().map(fam_elements).sum()),
+            ("double sharings", self.fams[FMASK + nc..].iter().map(fam_elements).sum()),
+        ]
+    }
+
     pub(crate) fn pub0(&self, coin: &Hash) -> Arc<Pub0> {
         let mut guard = self.pub0.lock().unwrap();
         if let Some((c, p)) = guard.as_ref()
@@ -982,19 +1006,19 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
     let mut complaint = false;
     let st = party.pk.get_or_insert_with(Default::default);
     let inv2 = F(2).inv();
-    // Read one message per expected sender; a missing or malformed one is a complaint and counts as zeros.
+    // Take the message of an expected sender; a missing or malformed one is a complaint and counts as zeros.
+    let take = |inb: &mut BTreeMap<Pid, Vec<F>>, j: usize, len: usize, complaint: &mut bool| -> Vec<F> {
+        match inb.remove(&pk.mem[j]) {
+            Some(body) if body.len() == len => body,
+            _ => {
+                *complaint = true;
+                vec![F(0); len]
+            }
+        }
+    };
     let read = |round: Round, senders: &[usize], len: usize, complaint: &mut bool| -> Vec<Vec<F>> {
         let mut inb = inbox(round);
-        senders
-            .iter()
-            .map(|&j| match inb.remove(&pk.mem[j]) {
-                Some(body) if body.len() == len => body,
-                _ => {
-                    *complaint = true;
-                    vec![F(0); len]
-                }
-            })
-            .collect()
+        senders.iter().map(|&j| take(&mut inb, j, len, complaint)).collect()
     };
     match round {
         Round::Deal => p2p = pk.deal(&session, &party.seed, me),
@@ -1060,8 +1084,9 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
             let e_me = &pk.e[me * ell..(me + 1) * ell];
             st.u = vec![F(0); pk.rows];
             st.c = vec![F(0); pk.rows];
+            let mut roots = inbox(Round::Roots);
             for c in &pk.collectors {
-                let body = read(Round::Roots, &[c.king], 2 * c.main.len(), &mut complaint).pop().unwrap();
+                let body = take(&mut roots, c.king, 2 * c.main.len(), &mut complaint);
                 for (mi, &pos) in c.main.iter().enumerate() {
                     st.u[c.rows[pos]] = body[2 * mi];
                     st.c[c.rows[pos]] = body[2 * mi + 1];
@@ -1141,8 +1166,9 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
         Round::Commit => {
             st.s_red = vec![F(0); pk.chunks * COEF];
             st.stored = vec![F(0); pk.chunks * ell * pk.tpc];
+            let mut returned = inbox(Round::TReturn);
             for k in &pk.tkings {
-                let body = read(Round::TReturn, &[k.king], k.tiles.len() * (ell_s + ell), &mut complaint).pop().unwrap();
+                let body = take(&mut returned, k.king, k.tiles.len() * (ell_s + ell), &mut complaint);
                 for (ti, &tile) in k.tiles.iter().enumerate() {
                     let (chunk, tau) = (tile / pk.tpc, tile % pk.tpc);
                     let part = &body[ti * (ell_s + ell)..(ti + 1) * (ell_s + ell)];

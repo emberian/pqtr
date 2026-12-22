@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     beacon::derive_rho,
-    bft::{BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote, InvalidShareEvidence, SignedReleaseVote, VoteVerifyError},
+    bft::{BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote, ForkEquivocationEvidence, InvalidShareEvidence, SignedReleaseVote, VoteVerifyError},
     ext::{EXT_DEG, Ext},
     field::{F, Q},
     pool::KeyPool,
@@ -1264,6 +1264,64 @@ fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
         assert_eq!(report.attempts[1].dispute.blamed, BTreeSet::from([4]), "variant {variant}");
         assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
     }
+}
+
+/// The release guard (audit P2-3). With more than `f` corrupt validators two certificates for one
+/// round can exist. A validator that signs through its guard releases under the first and refuses
+/// the second, also after a restart; the same certificate again is fine; so is another round.
+/// A crash in the middle of a write leaves a torn record whose signature was never made; a damaged
+/// record elsewhere stops the validator.
+#[test]
+fn release_guard_releases_one_outcome_per_round_across_restarts() {
+    use crate::guard::{GuardError, ReleaseGuard};
+    use std::io::Write;
+    let p = Params::new(4).unwrap();
+    let h = BftHarness::new(9, 2, p, BeaconValue([3; 32]), &[1, 2], 2, &mut Honest).unwrap();
+    let slot = |round: u64, outcome: u32| Slot { chain_id: 9, epoch: 2, round, outcome };
+    // Enough validators sign both outcomes of round 1 for two certificates to exist.
+    let cert = |s: Slot, block: [u8; 32]| {
+        let commits = (0..CommitCertificate::quorum_size(4)).map(|v| CommitVote::sign(&h.signers[v], 0, s, block)).collect();
+        CommitCertificate { consensus_round: 0, decided_slot: s, finalized_block_hash: block, commits }
+    };
+    let (cert_a, cert_b, cert_next) = (cert(slot(1, 0), [1; 32]), cert(slot(1, 1), [2; 32]), cert(slot(2, 1), [3; 32]));
+    let share = |s: Slot| h.pool.validator_share(s, 3).unwrap();
+    let path = std::env::temp_dir().join(format!("pqtr-release-guard-{}", random32().iter().map(|b| format!("{b:02x}")).collect::<String>()));
+
+    let mut guard = ReleaseGuard::open(&path).unwrap();
+    let vote_a = guard.sign_release(&h.signers[3], &h.roster, 4, &cert_a, &share(slot(1, 0))).unwrap();
+    assert!(vote_a.verify_signature(&h.roster));
+    assert_eq!(guard.released(slot(1, 1)), Some((0, [1; 32])));
+    assert!(matches!(guard.sign_release(&h.signers[3], &h.roster, 4, &cert_b, &share(slot(1, 1))), Err(GuardError::Conflict { released_outcome: 0, .. })));
+    drop(guard);
+
+    // After a restart the validator has no memory but the log.
+    let mut guard = ReleaseGuard::open(&path).unwrap();
+    assert!(matches!(guard.sign_release(&h.signers[3], &h.roster, 4, &cert_b, &share(slot(1, 1))), Err(GuardError::Conflict { released_outcome: 0, .. })));
+    assert_eq!(guard.sign_release(&h.signers[3], &h.roster, 4, &cert_a, &share(slot(1, 0))).unwrap(), vote_a);
+    guard.sign_release(&h.signers[3], &h.roster, 4, &cert_next, &share(slot(2, 1))).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 2 * 96);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    drop(guard);
+    // Without the guard the same validator signs both, which is the pair of votes that slashes it.
+    let vote_b = SignedReleaseVote::sign_after_decision(&h.signers[3], &h.roster, 4, &cert_b, &share(slot(1, 1))).unwrap();
+    assert_eq!(ForkEquivocationEvidence { vote_a: vote_a.clone(), vote_b }.verify(&h.roster), Some(3));
+
+    // A torn last record is ignored, and the round it was for is still free.
+    let mut bytes = std::fs::read(&path).unwrap();
+    std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(&[7u8; 96]).unwrap();
+    let guard = ReleaseGuard::open(&path).unwrap();
+    assert_eq!(guard.released(slot(2, 0)), Some((1, [3; 32])));
+    assert_eq!(guard.released(slot(3, 0)), None);
+    drop(guard);
+    // A damaged record that is not the last: no signing at all.
+    bytes[40] ^= 1;
+    std::fs::write(&path, &bytes).unwrap();
+    assert!(matches!(ReleaseGuard::open(&path), Err(GuardError::Damaged { record: 0 })));
+    std::fs::remove_file(&path).unwrap();
 }
 
 /// A forger does everything the scheme lets it do with its own key, in the name of an honest party.

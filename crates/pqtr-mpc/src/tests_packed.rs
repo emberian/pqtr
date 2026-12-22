@@ -847,6 +847,18 @@ fn packed_parties_erase_before_anything_of_t_hat_leaves_them() {
     assert_eq!(out.report.attempts.len(), 1);
 }
 
+/// Once every corrupt validator is excluded the corrupt bound is 0, but sharings keep privacy
+/// `ell - 1`: below that the public squares `C^2` would not be polynomials of degree `D` and a
+/// session of honest parties would fail its own square check.
+#[test]
+fn session_of_the_honest_rest_after_exclusions_passes_its_checks() {
+    let plan = fixed().keygen_plan_packed(random32(), &[random32(), random32()], vec![0, 2, 4, 5, 6, 7, 8], 0, BTreeSet::new());
+    let pk = plan.packed();
+    assert_eq!((pk.t, pk.tau, pk.d, pk.dc, pk.ds), (0, 1, 2, 3, 4));
+    let (_, chain) = drive(&plan, Round::Check);
+    assert_eq!(packed::check_values(&plan, pk, &chain), Ok(()));
+}
+
 /// Arbitrary deviations by `f` parties in every round of the packed protocol, the dispute
 /// included. Blame never names an honest party, generation finishes, one attempt reaches the
 /// output phase, and every key is valid.
@@ -919,6 +931,29 @@ fn packed_release_corrects_f_wrong_votes_and_names_only_them() {
         // Three honest votes missing: not decodable against f wrong votes. No key, nobody named.
         let few: Vec<Share> = votes.iter().filter(|s| !honest[..3].contains(&s.index())).cloned().collect();
         assert_eq!(p.release_attributed(&key.ek, &few).err(), Some(ReleaseError::Uncorrectable));
+
+        // The wrong votes on a polynomial with OTHER slot values that passes through `degree`
+        // honest votes: it agrees with as many votes (11) as the true one, so only `KeyValid` can
+        // tell them apart. And with one honest vote off it missing, it is the unique decoding of
+        // the 15 votes (4 errors, radius 4): the decoder must not stop there.
+        let c = rng.nonzero();
+        let other = |x: F| honest[..d].iter().fold(c, |a, &h| a * (x - alpha(h)));
+        let votes: Vec<Share> = (0..n)
+            .map(|v| {
+                let mut data = key.shares[v].fields().to_vec();
+                if corrupt.contains(&v) {
+                    data.iter_mut().for_each(|x| *x = *x + other(alpha(v)));
+                }
+                Share::from_raw(v, data)
+            })
+            .collect();
+        let rep = p.release_attributed(&key.ek, &votes).unwrap();
+        assert_eq!(&rep.dk[..], &true_dk[..]);
+        assert_eq!(rep.bad_validators, corrupt, "trial {trial}: tie");
+        let fewer: Vec<Share> = votes.iter().filter(|s| s.index() != honest[d]).cloned().collect();
+        let rep = p.release_attributed(&key.ek, &fewer).unwrap();
+        assert_eq!(&rep.dk[..], &true_dk[..]);
+        assert_eq!(rep.bad_validators, corrupt, "trial {trial}: wrong polynomial within the unique radius");
     }
 }
 

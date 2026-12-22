@@ -17,10 +17,15 @@
 //!    inbox and outbox; everyone replays every party's honest program and blames exactly the parties
 //!    whose signed traffic differs from the replay ([`resolve_dispute`]). Nothing secret has been
 //!    opened yet, so publishing the discarded batch leaks nothing about any key.
-//! 2. **Output (never aborts).** After the checks pass, each party posts its share of the output
-//!    (`t̂` for key generation, `W = X + M` for resharing) on the chain and everyone Reed–Solomon
-//!    decodes it at degree `f < n/3`. Wrong or missing posts are corrected and the senders listed as
-//!    slashable; the output is guaranteed.
+//! 2. **Output (never aborts).** After the checks pass, each party erases everything that could
+//!    explain its part in the session. Then, unpacked, it posts its share of the output (`t̂` for key
+//!    generation, `W = X + M` for resharing) on the chain and everyone Reed–Solomon decodes it at
+//!    degree `f < n/3`; wrong or missing posts are corrected and the senders listed as slashable.
+//!    Packed key generation opens `t̂` from hash-committed shares instead (`crate::packed`). Either
+//!    way the output is guaranteed.
+//!
+//! A party's whole program is [`Party::step`]; a session is [`Plan::schedule`]. The dispute replay
+//! runs the same function on a presented seed and inbox.
 use crate::{
     ext::{EXT_BYTES, EXT_DEG, Ext},
     field::{F, Q},
@@ -1550,7 +1555,7 @@ pub enum SessionResult {
 /// Apply `f` to every item, on several threads when there are many items (the per-party work of a
 /// large session). The order of the results is the order of the items.
 pub(crate) fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
-    let threads = if items.len() < 48 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(12) };
+    let threads = if items.len() < 48 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(16) };
     if threads == 1 {
         return items.into_iter().map(f).collect();
     }
