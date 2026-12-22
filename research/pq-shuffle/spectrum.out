@@ -1,0 +1,60 @@
+1a. Uniform random matchings: sum f^2 c^R against the exact two-copy operator
+  M = 4: at R = 12 formula 9.934976e-04, exact 9.934976e-04; largest relative gap over R = 1..24: 6.5e-10
+  M = 6: at R = 12 formula 5.720548e-04, exact 5.720548e-04; largest relative gap over R = 1..24: 7.5e-08
+  M = 8: at R = 12 formula 2.103238e-03, exact 2.103238e-03; largest relative gap over R = 1..24: 1.4e-08
+
+1b. Relabelled butterfly pass at M = 8 (L = 3)
+  support of one pass: 4096 permutations (2^12 = 4096: the coin map is injective)
+  lambda                     f    c (one matching layer)    b (one pass, 3 layers)         c^3
+  (8,)                       1                  1.000000                  1.000000    1.000000
+  (7, 1)                     7                  0.428571                  0.000000    0.078717
+  (6, 2)                    20                  0.300000                  0.012500    0.027000
+  (6, 1, 1)                 21                  0.142857                  0.000000    0.002915
+  (5, 3)                    28                  0.214286                  0.000000    0.009840
+  (5, 2, 1)                 64                  0.125000                  0.000244    0.001953
+  (5, 1, 1, 1)              35                  0.028571                  0.000000    0.000023
+  (4, 4)                    14                  0.214286                  0.006975    0.009840
+  (4, 3, 1)                 70                  0.100000                  0.000000    0.001000
+  (4, 2, 2)                 56                  0.107143                  0.000436    0.001230
+  (4, 2, 1, 1)              90                  0.033333                  0.000000    0.000037
+  (4, 1, 1, 1, 1)           35                  0.000000                  0.000000    0.000000
+  (3, 3, 2)                 42                  0.071429                  0.000000    0.000364
+  (3, 3, 1, 1)              56                  0.035714                  0.000017    0.000046
+  (3, 2, 2, 1)              70                  0.042857                  0.000000    0.000079
+  (3, 2, 1, 1, 1)           64                  0.000000                  0.000000    0.000000
+  (3, 1, 1, 1, 1, 1)        21                  0.000000                  0.000000    0.000000
+  (2, 2, 2, 2)              14                  0.071429                  0.000279    0.000364
+  (2, 2, 2, 1, 1)           28                  0.000000                  0.000000    0.000000
+  (2, 2, 1, 1, 1, 1)        20                  0.000000                  0.000000    0.000000
+  (2, 1, 1, 1, 1, 1, 1)      7                  0.000000                  0.000000    0.000000
+  (1, 1, 1, 1, 1, 1, 1, 1)     1                  0.000000                  0.000000    0.000000
+  Lemma 6: b(7,1) = 0, b(6,1,1) = 0, b(6,2) = 2(L-1)/(M^2 (M-3)) = 0.012500
+  largest b/c^L over lambda != (M) with c > 0: 0.7656 (Conjecture 1: at most 1)
+  largest b/c over lambda != (M) with c > 0: 0.0417 (Lemma 7: at most 1)
+  1 pass(es): sum f^2 b^p = 8.843750e+00; mean over 200 sampled relabellings 8.843750e+00
+  2 pass(es): sum f^2 b^p = 7.289314e-02; mean over 400 sampled relabellings 7.154669e-02
+  3 pass(es): sum f^2 b^p = 8.480968e-04; mean over 400 sampled relabellings 8.583408e-04
+  one pass + 6 matching layers: exact 3.783260e-03; Theorem 2's bound 2.694887e-02
+  one pass + 12 matching layers: exact 2.670039e-06; Theorem 2's bound 4.634428e-06
+
+2. Bounds on c_lambda, every partition of M
+  M = 8: 21 partitions, violations 0; largest c/bound: first-row 0.750, sequential 1.000; largest c is 3/7 = (n-1)/(2n-1): True
+  M = 12: 76 partitions, violations 0; largest c/bound: first-row 0.833, sequential 1.000; largest c is 5/11 = (n-1)/(2n-1): True
+  M = 16: 230 partitions, violations 0; largest c/bound: first-row 0.875, sequential 1.000; largest c is 7/15 = (n-1)/(2n-1): True
+  M = 20: 626 partitions, violations 0; largest c/bound: first-row 0.900, sequential 1.000; largest c is 9/19 = (n-1)/(2n-1): True
+  M = 24: 1574 partitions, violations 0; largest c/bound: first-row 0.917, sequential 1.000; largest c is 11/23 = (n-1)/(2n-1): True
+
+3. Two-parameter forms (lambda_1 = a, lambda_2 = b), every partition of M
+  ballot count formula against enumeration at M = 12: True
+  M = 8: violations 0; largest c/bound: first-row 0.750, sequential 1.000
+  M = 12: violations 0; largest c/bound: first-row 0.833, sequential 1.000
+  M = 16: violations 0; largest c/bound: first-row 0.875, sequential 1.000
+  M = 20: violations 0; largest c/bound: first-row 0.900, sequential 1.000
+
+4. k-item marginals under uniform matchings, exact expected chi-square (Corollary 1):
+   layers until sqrt(chi2)/2 <= 2^-20 and 2^-40
+  M = 256: k=1: 46/86, k=2: 47/87, k=4: 48/88, k=6: 49/89, k=8: 49/89
+  M = 4096: k=1: 50/90, k=2: 51/91, k=4: 52/92, k=6: 53/93, k=8: 53/93
+  check against mixing_korder.out (one sampled sequence): M = 128, k = 2, R = 50: measured -log2 TV 23.38, formula's -log2(sqrt(E chi2)/2) = 22.29
+  check against mixing_korder.out (one sampled sequence): M = 128, k = 3, R = 50: measured -log2 TV 22.15, formula's -log2(sqrt(E chi2)/2) = 22.00
+  check against mixing_korder.out (one sampled sequence): M = 32, k = 4, R = 60: measured -log2 TV 29.89, formula's -log2(sqrt(E chi2)/2) = 28.94

@@ -9,9 +9,9 @@ Phases:
   input   validator j hands sender i its share of a preprocessed random
           vector r_i; the sender decodes r_i (correcting up to t wrong
           shares) and publishes c_i = x_i - r_i; everyone sets [x_i] = c_i + [r_i].
-  mix     L layers. Layer l uses a public matching (from the beacon): a
-          butterfly pass on bit (l mod log M), relabelled by a fresh public
-          random permutation at the start of every pass. Each matched pair
+  mix     R layers on public matchings from the beacon (schedule P of
+          PROOF.md): one butterfly pass relabelled by a uniform public
+          permutation, then uniformly random matchings. Each matched pair
           (a, b) is swapped by a preprocessed shared coin [s]:
               d = x_b - x_a;  open e = d - v  (Beaver, triple ([s],[v],[sv]));
               [s d] = e [s] + [s v];  x_a += s d;  x_b -= s d.
@@ -65,15 +65,19 @@ class Adversary:
         return (honest_value + 1 + self.rng.randrange(P - 1)) % P
 
 
-def relabelled_butterfly(m, layers, beacon):
+def schedule_p(m, layers, beacon):
+    """Schedule P of PROOF.md: one butterfly pass relabelled by a public
+    uniform permutation, then uniformly random public matchings."""
     lg = int(math.log2(m))
     perm = list(range(m))
+    beacon.shuffle(perm)
     for l in range(layers):
-        if l % lg == 0:
-            perm = list(range(m))
-            beacon.shuffle(perm)
-        k = l % lg
-        yield [(perm[i], perm[i ^ (1 << k)]) for i in range(m) if not i & (1 << k)]
+        if l < lg:
+            yield [(perm[i], perm[i ^ (1 << l)]) for i in range(m) if not i & (1 << l)]
+        else:
+            pos = list(range(m))
+            beacon.shuffle(pos)
+            yield [(pos[2 * i], pos[2 * i + 1]) for i in range(m // 2)]
 
 
 def open_value(shares_by_party, adv, t, tag):
@@ -109,7 +113,7 @@ def run(n, t, m, limbs, layers, adv_mode="honest", seed=0, corrupt=None, inputs=
 
     # mix phase; the simulator tracks the true permutation from the coins
     where = list(range(m))       # where[pos] = original index of the item at pos
-    for matching in relabelled_butterfly(m, layers, beacon):
+    for matching in schedule_p(m, layers, beacon):
         for a, b in matching:
             ssh, vsh, svsh = dealer.coin_triple(limbs)
             s = dealer.coins[-1]
