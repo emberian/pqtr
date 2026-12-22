@@ -14,13 +14,14 @@
 //!
 //! Statement rounds stand for block heights and never repeat for one
 //! validator key: a board starts at a base of its own ([Board::new]).
+use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{
     Hash,
     auth::{
         Address, Admission, Closed, Delivery, Evidence, Handle, Opening, PUBLIC, Proof, Roots,
         Signed, Statement, Transcript,
     },
-    sha3_256,
+    sha3_256, shake256,
     sig::{self, SigningKey, VerifyKey},
 };
 use std::collections::HashMap;
@@ -168,6 +169,68 @@ impl Pki {
         cache.insert((from, digest), signed.signature.clone());
         signed
     }
+}
+
+/// The key that a party's private messages on the board are sealed to, from
+/// a secret of the party.
+pub fn relay_key(secret: &[u8; 32]) -> kem::MlKem768KeyPair {
+    let mut coins = [0; 64];
+    shake256(&[b"pqtr/frel/v4/relay-key", secret], &mut coins);
+    kem::generate_key_pair(coins)
+}
+/// Bytes as 16-bit words, and back.
+pub fn to_words(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .chunks(2)
+        .map(|c| u32::from(c[0]) | u32::from(c[1]) << 8)
+        .collect()
+}
+pub fn to_bytes(words: &[u32]) -> Vec<u8> {
+    words
+        .iter()
+        .flat_map(|&w| (w as u16).to_le_bytes())
+        .collect()
+}
+/// Field elements for the holder of `key` alone, as 16-bit words: a KEM
+/// ciphertext and the elements under a keystream that names the place.
+/// `coins` are the sender's.
+pub fn seal(at: &[u8], key: &kem::MlKem768PublicKey, coins: [u8; 32], body: &[u32]) -> Vec<u32> {
+    let (ct, ss) = kem::encapsulate(key, coins);
+    let mut out = to_words(ct.as_ref());
+    let plain = body.iter().flat_map(|x| [x & 0xffff, x >> 16]);
+    out.extend(
+        plain
+            .zip(words(at, &ss, 2 * body.len()))
+            .map(|(a, b)| a ^ b),
+    );
+    out
+}
+/// What the holder reads of it: None if it is not `len` elements below p.
+pub fn unseal(
+    at: &[u8],
+    key: &kem::MlKem768KeyPair,
+    sealed: &[u32],
+    len: usize,
+    p: u32,
+) -> Option<Vec<u32>> {
+    let (head, tail) = sealed.split_at_checked(544)?;
+    let ct = kem::MlKem768Ciphertext::try_from(&to_bytes(head)[..]).ok()?;
+    let ss = kem::decapsulate(key.private_key(), &ct);
+    let plain: Vec<u32> = tail
+        .iter()
+        .zip(words(at, &ss, tail.len()))
+        .map(|(a, b)| a ^ b)
+        .collect();
+    let body: Vec<u32> = plain
+        .chunks(2)
+        .map(|c| c.iter().rev().fold(0, |x, w| x << 16 | w))
+        .collect();
+    (tail.len() == 2 * len && body.iter().all(|&x| x < p)).then_some(body)
+}
+fn words(at: &[u8], ss: &[u8], count: usize) -> Vec<u32> {
+    let mut stream = vec![0u8; 2 * count];
+    shake256(&[b"pqtr/frel/v4/relay", ss, at], &mut stream);
+    to_words(&stream)
 }
 
 /// The public board: every validator's statement of every round.

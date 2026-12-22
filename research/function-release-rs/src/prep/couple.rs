@@ -28,7 +28,8 @@ pub struct Trace {
 }
 
 /// Everything the corrupt validators see of an attempt but the hashes that
-/// commit to deals they do not get (roots and paths): who took part, the
+/// commit to deals they do not get (roots and paths) and the ciphertexts of
+/// relayed deals between others: who took part, the
 /// revealed coins' hash, every post of every round, every deal to or from
 /// them.
 #[derive(Debug, PartialEq, Eq)]

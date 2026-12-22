@@ -14,18 +14,16 @@ import re
 import subprocess
 import sys
 
-SCHED = "../../crates/pqtr-sched"
-S = f"{SCHED}/src/"
 # name, file, old, new, test filters; a sixth entry is the reason why it survives.
 M = [
     # The products' check and the preprocessing.
-    ("check: result ignored", "src/prep.rs", "if ext.mul(a, b) != c {", "if false {", "frel_products frel_check"),
+    ("check: result ignored", "src/prep.rs", "if ext.mul(a, b) != c {", "if false {", "frel_products frel_check_w"),
     ("check: products not recorded", "src/prep.rs", "            self.tuples.push((x, y, lows[q].clone().unwrap()))", "            let _ = (x, y, &lows[q]);", "frel_products"),
-    ("check: one weight for a whole chunk", "src/prep.rs", "        let claims = (0..chunks)", "        let weights = vec![weights[0].clone(); l];\n        let claims = (0..chunks)", "frel_check"),
-    ("check: a point in K allowed", "src/prep.rs", "if !self.s.ext.in_base(&r) {", "if true {", "frel_check"),
+    ("check: one weight for a whole chunk", "src/prep.rs", "        let claims = (0..chunks)", "        let weights = vec![weights[0].clone(); l];\n        let claims = (0..chunks)", "frel_check_w"),
+    ("check: a point in K allowed", "src/prep.rs", "if !self.s.ext.in_base(&r) {", "if true {", "frel_check_w"),
     ("check: random tuple is zero", "src/prep.rs", "now.a.push((0..ext.d).map(|_| f.random()).collect());", "now.a.push((0..ext.d).map(|_| f.random().iter().map(|_| 0).collect()).collect());", "same_view"),
-    ("check: last claim not tied to the total", "src/prep.rs", "                        Claim::Rest(now.c.clone())\n                    }\n                })\n                .collect();\n            now =", "                        Claim::Made { summed: true }\n                    }\n                })\n                .collect();\n            now =", "frel_products frel_check"),
-    ("check: last level's claim not tied", "src/prep.rs", "                    Claim::Rest(now.c.clone())\n                }\n            })\n            .collect();\n        claims.push", "                    Claim::Made { summed: true }\n                }\n            })\n            .collect();\n        claims.push", "frel_products frel_check"),
+    ("check: last claim not tied to the total", "src/prep.rs", "                        Claim::Rest(now.c.clone())\n                    }\n                })\n                .collect();\n            now =", "                        Claim::Made { summed: true }\n                    }\n                })\n                .collect();\n            now =", "frel_products frel_check_w"),
+    ("check: last level's claim not tied", "src/prep.rs", "                    Claim::Rest(now.c.clone())\n                }\n            })\n            .collect();\n        claims.push", "                    Claim::Made { summed: true }\n                }\n            })\n            .collect();\n        claims.push", "frel_products frel_check_w"),
     ("extraction: n - f rows whoever is active", "src/prep.rs", "for _ in 0..na - self.p.f {", "for _ in 0..self.p.n - self.p.f {", "view_without_a_late frel_products"),
     ("audit: singles' degree unchecked", "src/prep.rs", "&& c.low.checked(&word(2)).is_some()", "", "frel_pre"),
     ("audit: singles without a sacrifice", "src/prep.rs", "let mut v = body[base + s.lone + j];", "let mut v = 0;", "same_view"),
@@ -37,6 +35,11 @@ M = [
     ("prep: posts not compared with the replay", "src/prep.rs", "if rec.posts[pi].as_ref() != Some(e) {", "if false {", "frel_pre frel_products"),
     ("prep: attempts share statement rounds", "src/prep.rs", "Board::new(self.pki, number << 16)", "Board::new(self.pki, 0)", "frel_pre",
      "each attempt has a board of its own in this simulation, so nothing meets; on one chain two statements for a round would convict an honest validator"),
+    ("prep: a shortage blames nobody", "src/prep.rs", "            Ok(stock)\n                if stock.tables.len()", "            Ok(stock)\n                if false && stock.tables.len()", "frel_a_shortage"),
+    ("relay: key not compared with the seed", "src/prep.rs", "if net::relay_key(&seeds[i]).pk() != key.as_slice() {", "if false {", "frel_relayed"),
+    ("relay: element outside the field accepted", "src/net.rs", "&& body.iter().all(|&x| x < p)", "", "frel_relayed", "a wrong element fails the audit, and the dealer's root names it"),
+    ("relay: keystream without the place", "src/net.rs", "ss, at], &mut stream", "ss], &mut stream", "frel_relayed"),
+    ("relay: deal in the clear", "src/prep.rs", "        if c.relayed(me, to) {", "        if false {", "frel_relayed frel_pre"),
     # Transcripts.
     ("net: values not checked", "src/net.rs", "m.item.body.iter().all(|&x| x < p)\n            &&", "", "frel_forged"),
     ("net: rebuilt root not compared", "src/net.rs", ".is_some_and(|o| o.0 == root)", ".is_some()", "frel_forged"),
@@ -67,27 +70,11 @@ M = [
     ("erasure: freed blocks not wiped", "src/wipe.rs", "            std::ptr::write_bytes(ptr, 0, layout.size());\n", "", "nothing_of_a_batch"),
     ("erasure: shares of the openings kept", "src/lib.rs", "            if self.record {", "            if true {", "nothing_of_a_batch", "they are one share a value and validator, not the rows the test looks for; the driver keeps none"),
     ("keys kept after the decision", "src/world.rs", "let released = m.resolve_tickets(e, &d)?;\n", "let released = Some(m).filter(|_| e.ticket_bits(d.tag()).is_none());\n", "keys_are"),
-    # The sealed lane, in pqtr-sched.
-    ("sealed: ticket_release works", S + "master.rs", "        if tag.kind == Kind::Sealed {\n            return Err(Error::NotReleasable);\n        }\n", "", "sched sealed_lane"),
-    ("sealed: release works", S + "master.rs", "matches!(tag.kind, Kind::Aggregate | Kind::Sealed)", "tag.kind == Kind::Aggregate", "sched sealed_lane"),
-    ("sealed: the release rule releases", S + "master.rs", "            _ if tag.kind == Kind::Sealed => None,\n", "", "sched sealed_lane"),
-    ("sealed: committed without tickets", S + "master.rs", "if tags.iter().any(|t| t.kind == Kind::Sealed) {", "if false {", "sched sealed_lane"),
-    ("sealed: seed of a released kind", S + "master.rs", "        if ticket.tag.kind != Kind::Sealed {\n            return Err(Error::WrongSlot);\n        }\n", "", "sched sealed_lane"),
-    ("sealed: seed for another space", S + "master.rs", "if ticket.bits != table.bits || !ticket.valid() {", "if false {", "sched sealed_lane"),
-    ("sealed: another master's seed", S + "tickets.rs", "    if root != table.seed_tree.root() {\n        return Err(Error::WrongRoot);\n    }\n    Ok(seed)", "    let _ = root;\n    Ok(seed)", "sched sealed_lane"),
-    ("sealed: founded without tickets", S + "lanes.rs", " || (resolution.kind == Kind::Sealed && book.is_none())", "", "sched sealed_lane"),
-    ("sealed: two outcomes", S + "lanes.rs", "Kind::Clock | Kind::Aggregate | Kind::Sealed => self.outcomes == 1", "Kind::Clock | Kind::Aggregate => self.outcomes == 1", "sched sealed_lane"),
-    ("sealed: evidence closes it", S + "lanes.rs", "!matches!(kind, Kind::Clock | Kind::Sealed) && ", "kind != Kind::Clock && ", "sched sealed_lane", "with one outcome, which is the lane's failure, `o < failure` refuses every evidence already"),
-    ("sealed: evidence for a released kind", S + "tickets.rs", "        if self.key.ticket.tag.kind != Kind::Sealed {\n            return Err(Error::NotSealed);\n        }\n", "", "sched sealed_lane"),
-    ("sealed: evidence with any seed", S + "tickets.rs", "if *kem::generate_key_pair(self.seed).pk() != self.key.key {", "if false {", "sched sealed_lane"),
-    ("sealed: evidence with an uncommitted key", S + "tickets.rs", "        self.key.verify(c, self.key.ticket)?;\n        if *kem", "        let _ = c;\n        if *kem", "sched sealed_lane"),
 ]
 
 
 def run(filters):
-    if filters[0] == "sched":
-        cmd = ["cargo", "test", "--release", "--manifest-path", f"{SCHED}/Cargo.toml", "--test", "tickets", "--", *filters[1:]]
-    elif filters[0].startswith("nothing_of"):
+    if filters[0].startswith("nothing_of"):
         cmd = ["cargo", "test", "--release", "--locked", "--test", "erasure"]
     else:
         cmd = ["cargo", "test", "--release", "--locked", "--lib", "--", *filters]

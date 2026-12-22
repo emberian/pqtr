@@ -316,6 +316,7 @@ fn every_honest_subset_reads_the_same_order() {
         Adversary {
             acts: vec![(1, Deviation::Deal)],
             late: vec![(0, 0)],
+            lost: vec![],
         },
     ] {
         let stock = c.prepare(2, 6, &adv).unwrap();
@@ -513,10 +514,20 @@ fn view_without_a_late_validator_and_with_two_digits() {
     let late = Adversary {
         acts: vec![],
         late: vec![(0, 0)],
+        lost: vec![],
     };
     assert_eq!(
         view_classes(small(Bit, 0), 2, runs, &[Bit, Value], &late),
         (256, 48)
+    );
+    // A deal between two honest validators lost, and relayed.
+    let lost = Adversary {
+        lost: vec![(0, 0, 1)],
+        ..Adversary::default()
+    };
+    assert_eq!(
+        view_classes(small(Bit, 0), 2, runs, &[Value], &lost),
+        (128, 24)
     );
     let c = Config {
         digit: 1,
@@ -1318,6 +1329,7 @@ fn faulty_preprocessing_names_its_author_and_the_batch_clears() {
                     &Adversary {
                         acts: vec![(who, dev)],
                         late: vec![],
+                        lost: vec![],
                     },
                 )
                 .unwrap();
