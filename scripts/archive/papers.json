@@ -635,12 +635,8 @@
     "research/function-release/PROOF.md"
    ]
   },
-  "not_references": {
-   "refs-new.bib": "merged into refs.bib and removed"
-  },
-  "superseded_sections": [
-   "True, in the old draft, and not in"
-  ],
+  "not_references": {},
+  "superseded_sections": [],
   "exclude": {
    "^papers/": "another paper of the series"
   },
@@ -657,16 +653,71 @@
   "reproduce": [
    {
     "id": "traffic",
-    "shows": "the tables of traffic per validator and of bytes per order: n = 100, f = 33, 1,000 orders, every setting",
+    "shows": "the tables of traffic per validator and of bytes per order: n = 100, f = 33, 1,000 orders, every setting (about 25 minutes)",
     "cwd": "code/research/function-release-rs",
-    "cmd": "cargo run --release --locked -- 1000 33"
+    "cmd": "cargo run --release --locked -- 1000 33",
+    "saved": "traffic.out",
+    "mixed": true
+   },
+   {
+    "id": "numbers",
+    "shows": "the sums and ratios of the traffic, the parameters and errors of the preprocessing, the products per slot and the rounds of the search",
+    "cwd": "code/research/function-release",
+    "cmd": "python3 -I paper_numbers.py",
+    "saved": "paper_numbers.out"
+   },
+   {
+    "id": "views",
+    "shows": "the comparison of views: 4,096 pairs of sets of orders with one price, and 284 of 512 when the excess demand is opened",
+    "cwd": "code/research/function-release-rs",
+    "cmd": "cargo test --release --locked --lib view -- --nocapture",
+    "saved": "view-tests.out",
+    "mixed": true
+   },
+   {
+    "id": "conformance",
+    "shows": "the openings of 54 sets of orders against the list exported from Isabelle",
+    "cwd": "code/research/function-release-rs",
+    "cmd": "PQTR_CONFORMANCE_REQUIRE=1 cargo test --release --locked --test conformance -- --nocapture",
+    "saved": "conformance.out",
+    "mixed": true,
+    "by_name": "needs the runner that crates/pqtr-conformance/scripts/build-runner.sh builds with Isabelle; see that crate's README"
+   },
+   {
+    "id": "abort",
+    "shows": "the table of the value of an abort option, and the gains with three reruns",
+    "cwd": "code/research/day-one",
+    "cmd": "python3 -I abort_option_least_price.py",
+    "saved": "abort_option_least_price.out"
+   },
+   {
+    "id": "moves",
+    "shows": "the price moves in basis points (last table of the output)",
+    "cwd": "code/research/day-one",
+    "cmd": "python3 -I abort_option.py --big 16",
+    "saved": "abort_option.out",
+    "by_name": "about eight minutes, nearly all of it for a larger grid that the paper does not use"
+   },
+   {
+    "id": "hosting",
+    "shows": "the hosting costs, a model at the prices of one day",
+    "cwd": "pqois/docs/design/scripts/venue-hosting",
+    "cmd": "python3 -I venue_costs.py",
+    "saved": "venue_costs.out"
    },
    {
     "id": "dots",
-    "shows": "the count of opened signs in the search",
+    "shows": "the identities for two goods on a grid of 7 levels",
     "cwd": "code/research/function-release",
     "cmd": "python3 -I dots2.py",
     "saved": "dots2.out"
+   },
+   {
+    "id": "demo",
+    "shows": "the demonstration in a browser: every control, fault and mode",
+    "cwd": "code/demo/clearing-price",
+    "cmd": "node check.mjs",
+    "by_name": "needs Playwright with Chromium; retakes the screenshots; prints running times"
    }
   ]
  },
@@ -1164,12 +1215,8 @@
     "docs/design/atomic-commit.md"
    ]
   },
-  "not_references": {
-   "refs-extra.bib": "merged into refs.bib and removed"
-  },
-  "superseded_sections": [
-   "True, in the old draft, and not in"
-  ],
+  "not_references": {},
+  "superseded_sections": [],
   "exclude": {},
   "sessions": [
    "Atomic_Commit_Rosters"
@@ -1185,11 +1232,25 @@
   "reproduce": [
    {
     "id": "model",
-    "shows": "the tables of runs: every section of run.out",
+    "shows": "every run of the model",
     "cwd": "pqois/docs/design/scripts/atomic-commit",
     "cmd": "python3 -I run.py",
     "saved": "run.out",
-    "by_name": "about 17 minutes; the last section needs several GB of memory"
+    "by_name": "about 18 minutes and 1 GB of memory"
+   },
+   {
+    "id": "tables",
+    "shows": "every number of the tables of runs, with the lines of run.out it comes from",
+    "cwd": "pqois/docs/design/scripts/atomic-commit",
+    "cmd": "python3 -I tables.py",
+    "saved": "tables.out"
+   },
+   {
+    "id": "figures",
+    "shows": "the counts of the running example, the numbers of victims and the sizes of certificates",
+    "cwd": "pqois/docs/design/scripts/atomic-commit",
+    "cmd": "python3 -I figures.py",
+    "saved": "figures.out"
    }
   ]
  }
