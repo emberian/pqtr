@@ -74,15 +74,17 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A committee of $n = 3f+1$ validators holds a decryption key for each future outcome of its chain, released
-once that outcome is decided. Shared at Shamir degree $f$, every key can be read by $f+1$ validators
-without a trace. We share at degree $2f$, so reading takes the $2f+1$ validators who could also decide any
-block. Every validator deals a short secret, and the Module-LWE key is their sum under signs chosen after all
-contributions are fixed: one common random projection lets everyone test the norm of the signed sum, and a sign
-vector is used only if the test passes. A projection lemma, proved here, keeps the key within the noise
-capacity of a 20-bit modulus for rosters up to 2016, where bounds per dealer stopped at 105.
-Isabelle/CryptHOL bounds the advantage against generation followed by release after decision by Module-LWE
-and Hint-MLWE advantages, under adaptive corruption with erasures.\par}
+We consider a BFT blockchain whose $n = 3f+1$ validators hold a threshold decryption key for each future outcome and
+release it once that outcome is decided. If keys are shared at Shamir degree $f$, any $f+1$ validators can decrypt
+undetectably. We present a lattice-based scheme with reconstruction threshold $2f+1$, so that decrypting requires as many validators as deciding a block. Key
+generation has no dealer and is linear: every validator deals a short secret, and the Module-LWE secret key is a signed
+sum of the contributions. Because up to $f$ contributions are adversarial, the signs are chosen after all contributions
+are committed, using a common random projection that lets every party test the norm of the signed sum. We prove a tail
+bound for this projection, with an arbitrary shift and explicit constants in the Euclidean norm, which keeps the key
+within the decryption noise budget of a 20-bit modulus for up to 2,016 validators; bounding each dealer separately
+supports 105. We machine-check in Isabelle/CryptHOL a reduction from the security of key generation composed with
+release after decision to Module-LWE and Hint-MLWE in the random-oracle model, against $f$ adaptively corrupted
+validators, with erasures, and $f$ further honest-but-curious ones.\par}
 \vspace{2.5ex}
 }]
 

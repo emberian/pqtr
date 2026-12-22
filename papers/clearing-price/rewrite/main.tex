@@ -64,14 +64,18 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-Two batch auctions can print the same price although only one trades. If the price is computed from
-published totals, everyone can tell them apart and read the book. Here $n = 3f+1$ validators hold Shamir shares
-of sealed orders, find the least equilibrium price, and give each owner its fill. They open only values that are
-uniform or that the price already determines. We prove on paper that $f$ malicious validators and any traders learn
-the price, the order count, the blank tickets and their own results, and nothing else, given ideal preprocessing
-and private channels. For validators that follow the protocol, privacy in the cheaper of two fill modes is
-machine-checked in Isabelle/CryptHOL. The price itself still exposes someone: if no bid is above any ask, it is the
-highest bid. With 100 validators, 1,000 unit orders and 256 levels, each validator sends 0.78\,MB per batch.\par}
+A uniform-price batch auction that computes its clearing price from published aggregate demand and supply reveals the
+order book, since the increments of the aggregate curves are the quantities resting at each price level. We present a
+clearing protocol whose only public outputs are the price and the number of orders. A committee of $n = 3f+1$ validators
+holds Shamir shares of sealed orders, computes the least equilibrium price by a search that opens only comparison
+results, and returns to each trader its own fill; every opened value is either uniformly distributed or determined by
+the public output. We prove on paper that a static malicious adversary corrupting up to $f$ validators
+and any set of traders learns only the price, the number of orders, which reserved order slots went unused, and the
+corrupted traders' own results, assuming ideal preprocessing and private channels. For validators that follow the
+protocol, privacy in one of the two fill modes is machine-checked in Isabelle/CryptHOL. We also characterize what the
+price itself reveals: when no bid exceeds any ask, it equals the highest bid. In a single-process implementation with
+100 validators, 1,000 unit orders and 256 price levels, each validator sends 0.78\,MB per batch and an order occupies
+94 bytes on chain.\par}
 \vspace{2.5ex}
 }]
 

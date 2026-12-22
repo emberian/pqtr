@@ -56,15 +56,18 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-Threshold release usually starts with a ceremony in which a committee generates shares of one key. We study
-the construction that has none. Each member derives one ML-KEM-768 key per named event from a 32-byte master
-and commits the schedule under one Merkle root. A sender picks any formula of threshold gates over members and
-events, across committees that never interacted, and encapsulates one share to each key. A release is a 64-byte
-seed that anyone checks by hashing. Isabelle/CryptHOL proves that openers agree against a malicious sender, and
-that the scheme is secret in the random-oracle model from the KEM's IND-CPA security, for one ciphertext also
-when members are corrupted after it is seen. A key per ticket keeps what a block left out sealed. For Herold's
-encrypted mempool for Ethereum the scheme meets every stated requirement except bandwidth: a ciphertext carries
-1,120 bytes per member.\par}
+Threshold encryption to a committee normally begins with a distributed key generation, which fixes the committee and
+its access structure in advance. We study a construction with no joint setup. Each member independently derives one
+ML-KEM-768 key pair per named future event from a 32-byte master secret and publishes a Merkle commitment to the
+resulting key schedule. A sender chooses an arbitrary monotone formula of threshold gates over members and events,
+possibly spanning committees that never interacted, secret-shares a message key along it, and encapsulates one share to
+each selected public key. To open an event, a member releases a 64-byte seed that anyone can verify against the
+commitment. We prove in Isabelle/CryptHOL that all parties
+who open a ciphertext obtain the same result, even for a maliciously formed ciphertext, and that the scheme is
+confidential in the random-oracle model under the IND-CPA security of the KEM, including, for a single challenge
+ciphertext, when members are corrupted adaptively after the ciphertext is published. An extension with one key per
+reserved ticket keeps transactions that a block omits confidential. As an encrypted mempool for Ethereum, the scheme
+meets every requirement stated by Herold except bandwidth: a ciphertext grows by 1,120 bytes per committee member.\par}
 \vspace{2.5ex}
 }]
 

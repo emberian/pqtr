@@ -51,4 +51,15 @@ It is not a record of the work. Four rules, each taken from an author who practi
 - The previous text, the reports and the notes are sources to consult for facts, not text to keep.
 - Every fact in the new text is checked against its source (theory file, code, measurement) as it is
   written. Anything true that does not belong in the body goes to an appendix, a companion paper or the notes, and the plan says which.
-- Abstract: at most 150 words. Limits: one short section, only limits a reader must know to use the result.
+- Limits: one short section, only limits a reader must know to use the result.
+
+## The abstract
+The abstract is written last, in the standard register of the field, for a reader deciding whether to open the paper.
+- About 150 to 200 words, one paragraph: the setting and the problem; "We present ..."; the results, each in the
+  field's own terms (safety, liveness, accountability, lower bound, IND-CCA, adaptive corruption, simulation) with its
+  parameters; what is machine-checked and what is proved on paper; one measured number if cost matters.
+- Standard terminology only. No term the paper coins (a reader has not met it yet), no metaphor, no aphorism, no
+  rhetorical question, no sentence that needs the body to decode. "Termination requires all m arbiters to be live, and
+  we prove this is inherent" is a result; "the price is that every arbiter must answer" is not.
+- The derivation voice of the body does not belong here. State contributions the way a programme committee reads them.
+- No list of limits; at most one clause of scope per result.
