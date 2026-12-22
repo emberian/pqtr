@@ -1,0 +1,22 @@
+# Prototype: 2f-private ML-KEM-768 key generation from silent pairwise OLE (QA-SD).
+# A separate workspace: nothing in `crates/` depends on it.
+[workspace]
+
+[package]
+name = "silent-ole-keygen"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+pqtr-mpc = { path = "../../crates/pqtr-mpc" }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+sha3 = "0.10.9"
+aes = "0.8.4"
+
+[profile.release]
+codegen-units = 4
+lto = "thin"
+
+[profile.test]
+opt-level = 3

@@ -1,0 +1,8 @@
+# cargo test --release --lib exhaustive_privacy -- --ignored --nocapture   (2026-12-21)
+running 2 tests
+31251125 runs, 625000 distinct views per sign
+test tests::exhaustive_privacy_member_and_outside_validator_collude ... ok
+31251125 runs, 625000 distinct views per sign
+test tests::exhaustive_privacy_two_of_three_members_collude ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 1658.70s
