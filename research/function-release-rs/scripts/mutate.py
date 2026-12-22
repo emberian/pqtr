@@ -38,9 +38,10 @@ M = [
     ("prep: a dealer's posts read one by one", "src/prep.rs", "None if read => commits[di] = Some(m.item.body),", "None => commits[di] = Some(m.item.body),", "frel_pre"),
     ("net: any posts of the round will do", "src/net.rs", ".eq(places.iter().copied())", ".count() > 0", "frel_two_posts"),
     ("prep: constant spares", "src/prep.rs", "        let draws = wanted + spares(wanted, 1.0 / k.p as f64, bound);", "        let draws = wanted + 32;", "frel_spares"),
-    ("prep: a shortage blames nobody", "src/prep.rs", "            Ok(stock)\n                if stock.tables.len()", "            Ok(stock)\n                if false && stock.tables.len()", "frel_a_shortage"),
+    ("prep: a shortage blames nobody", "src/prep.rs", "(Err(Failure::Short), blamed, pairs)", "(Err(Failure::Short), BTreeSet::from_iter(blamed.into_iter().filter(|_| false)), pairs)", "frel_a_shortage"),
+    ("prep: too few tables accepted", "src/prep.rs", "if stock.tables.len() < self.p.comparisons", "if stock.tables.len() < 0", "frel_a_shortage"),
     ("relay: key not compared with the seed", "src/prep.rs", "if net::relay_key(&seeds[i]).pk() != key.as_slice() {", "if false {", "frel_relayed"),
-    ("relay: element outside the field accepted", "src/net.rs", "&& body.iter().all(|&x| x < p)", "", "frel_relayed", "a wrong element fails the audit, and the dealer's root names it"),
+    ("relay: element outside the field accepted", "src/net.rs", "&& body.iter().all(|&x| x < p)", "", "frel_relayed"),
     ("relay: keystream without the place", "src/net.rs", "ss, at], &mut stream", "ss], &mut stream", "frel_relayed"),
     ("relay: deal in the clear", "src/prep.rs", "        if c.relayed(me, to) {", "        if false {", "frel_relayed frel_pre"),
     # Transcripts.
@@ -69,7 +70,7 @@ M = [
     ("evidence: others on no polynomial", "src/mask.rs", "            code.checked(&column)?;\n", "", "wrong_answers"),
     ("evidence: convicts on the polynomial", "src/mask.rs", "off.then_some(j)", "Some(j)", "wrong_answers"),
     # Erasure.
-    ("erasure: stock kept", "src/clear.rs", "        self.stock = None;\n", "", "nothing_of_a_batch"),
+    ("erasure: stock kept", "src/clear.rs", "        self.stock = None;\n", "", "the_stock_goes"),
     ("erasure: freed blocks not wiped", "src/wipe.rs", "            std::ptr::write_bytes(ptr, 0, layout.size());\n", "", "nothing_of_a_batch"),
     ("erasure: shares of the openings kept", "src/lib.rs", "            if self.record {", "            if true {", "nothing_of_a_batch", "they are one share a value and validator, not the rows the test looks for; the driver keeps none"),
     ("keys kept after the decision", "src/world.rs", "let released = m.resolve_tickets(e, &d)?;\n", "let released = Some(m).filter(|_| e.ticket_bits(d.tag()).is_none());\n", "keys_are"),

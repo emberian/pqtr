@@ -159,9 +159,9 @@ pub enum Deviation {
     Garble,
     /// A relay key that is not the seed's.
     Rekey,
-    /// Together: make the posted word of every square open to zero. Possible
-    /// with at most 2f others. The square is that minus a mask they do not
-    /// know, so what comes out is wrong and not a zero that is dropped.
+    /// Together: subtract 1 from every square. Possible with at most 2f
+    /// others. x^2 - 1 is zero for two values of x and not for one, so twice
+    /// as many squares are dropped as by chance.
     Starve,
     /// Another seed presented in the dispute.
     Lie,
@@ -767,16 +767,11 @@ impl Source for Live<'_, '_> {
                     v[q] = c.p.k.add(v[q], self.adv.shift(c.p.k, &c.active, d, me, 1))
                 }
                 if round == AUDIT + 1 && dev(Deviation::Starve) {
-                    for (q, (_, word)) in items.iter().enumerate().skip(c.p.triples) {
-                        let k = c.p.k;
-                        // What it opens to if everybody is honest.
-                        let Some(z) = c.high.checked(word) else {
-                            continue;
-                        };
-                        let by = self
-                            .adv
-                            .shift(k, &c.active, Deviation::Starve, me, k.sub(0, z));
-                        v[q] = k.add(v[q], by)
+                    let by = self
+                        .adv
+                        .shift(c.p.k, &c.active, Deviation::Starve, me, c.p.k.p - 1);
+                    for x in &mut v[c.p.triples..] {
+                        *x = c.p.k.add(*x, by)
                     }
                 }
                 if round == AUDIT + 1
@@ -2459,19 +2454,19 @@ mod tests {
     #[test]
     fn frel_preprocessing_identifiable_abort() {
         let pki = Pki::new(&[3; 32], 7);
-        for (who, dev) in [
-            (0, Deal),
-            (1, Single),
-            (4, Stub),
-            (3, Cut),
-            (5, Link),
-            (2, Audit),
-            (6, Product),
-            (1, Reveal),
-            (3, Withhold),
-            (3, Recoin),
-            (5, TwoCoins),
-            (4, Silent),
+        for (who, dev, failure) in [
+            (0, Deal, Failure::Dispute(AUDIT)),
+            (1, Single, Failure::Dispute(AUDIT)),
+            (4, Stub, Failure::Dispute(AUDIT)),
+            (3, Cut, Failure::Missing(AUDIT)),
+            (5, Link, Failure::Dispute(AUDIT)),
+            (2, Audit, Failure::Dispute(AUDIT)),
+            (6, Product, Failure::Dispute(AUDIT + 1)),
+            (1, Reveal, Failure::Dispute(AUDIT + 2)),
+            (3, Withhold, Failure::Missing(REVEAL)),
+            (3, Recoin, Failure::Missing(REVEAL)),
+            (5, TwoCoins, Failure::Missing(REVEAL)),
+            (4, Silent, Failure::Missing(AUDIT + 1)),
         ] {
             let adv = Adversary {
                 late: vec![],
@@ -2481,6 +2476,8 @@ mod tests {
             let stock = prepare(params(2, 3, 4), &pki, b"t", 5, &adv).unwrap();
             assert_eq!(stock.attempts.len(), 2, "{dev:?}");
             assert_eq!(stock.attempts[0].blamed, vec![who], "{dev:?}");
+            // By the check that is meant to see it, not by a later one.
+            assert_eq!(stock.attempts[0].failure, Some(failure), "{dev:?}");
             assert_eq!(stock.absent, vec![who]);
             check(&stock, 2);
         }
@@ -2740,41 +2737,54 @@ mod tests {
         }
     }
 
-    /// Corrupt parties cannot starve the preprocessing unseen: with an
-    /// honest party late they can move the word of every square, and the
-    /// products' check names them. A shortage by chance, which the replay
-    /// settles too, names nobody, and the same parties go again.
+    /// With an honest party late, corrupt ones can make a shortage likelier
+    /// by moving every square. The attempt then ends before the products'
+    /// check, and the replay names them; if there is no shortage, the check
+    /// fails and the same replay does. By chance alone a shortage names
+    /// nobody, and the same parties go again.
     #[test]
     fn frel_a_shortage_is_chance_or_named() {
-        let pki = Pki::new(&[3; 32], 7);
+        let small = |f: usize, n: usize| Params {
+            k: Field::new(7),
+            n,
+            order: OrderShape {
+                price_bits: 1,
+                digit: 1,
+                bits: 0,
+            },
+            sound: 16,
+            chance: 2,
+            ..params(f, 30, 0)
+        };
+        let pki = Pki::new(&[3; 32], 4);
         let adv = Adversary {
-            acts: vec![(5, Starve), (6, Starve)],
+            acts: vec![(3, Starve)],
             late: vec![(0, 0)],
             lost: vec![],
         };
-        let a = attempts(params(2, 3, 4), &pki, b"t", 4, &adv, None)
-            .err()
-            .unwrap();
-        assert_eq!(a.len(), 2);
-        assert!(matches!(a[1].failure, Some(Failure::Check(_))));
-        assert_eq!(a[1].blamed, vec![5, 6]);
+        let mut ends = [0, 0];
+        for seed in 0..12 {
+            let a = attempts(small(1, 4), &pki, b"t", seed, &adv, None)
+                .err()
+                .unwrap();
+            assert_eq!((a.len(), &a[1].blamed), (2, &vec![3]));
+            match a[1].failure {
+                Some(Failure::Short) => ends[0] += 1,
+                Some(Failure::Check(_)) => ends[1] += 1,
+                ref other => panic!("{other:?}"),
+            }
+        }
+        assert!(ends[0] > 0, "{ends:?}");
         // By chance: with spares for one attempt in four.
         let mut short = 0;
         for seed in 0..40 {
-            let p = Params {
-                k: Field::new(7),
-                order: OrderShape {
-                    price_bits: 1,
-                    digit: 1,
-                    bits: 0,
-                },
-                sound: 16,
-                chance: 2,
-                ..params(0, 30, 0)
-            };
+            let p = small(0, 1);
             let pki = Pki::new(&[3; 32], 1);
             let made = match attempts(p, &pki, b"t", seed, &Adversary::default(), None) {
-                Ok(s) => s.attempts,
+                Ok(s) => {
+                    assert_eq!(s.tables.len(), 30);
+                    s.attempts
+                }
                 Err(a) => a,
             };
             assert!(made.iter().all(|a| a.blamed.is_empty()));

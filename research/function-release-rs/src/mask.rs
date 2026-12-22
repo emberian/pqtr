@@ -342,6 +342,11 @@ pub struct Record<'a> {
 
 #[cfg(test)]
 impl Shown {
+    /// The answer with a bit of its body changed.
+    pub fn changed(mut self) -> Self {
+        self.answer.body[0] ^= 1;
+        self
+    }
     /// The same answer shown with other coins, and with the ciphertext they
     /// make if `swap`: an owner's attempt to have it decrypt to something
     /// its validator did not say.

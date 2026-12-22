@@ -1064,6 +1064,42 @@ fn wrong_answers_are_evidence() {
     let mut ev = a.evidence.clone();
     ev.accused.validator = 5;
     assert_eq!(judge(a, &ev), None);
+    // The wrong answer among the first f + 1, which fix the polynomial.
+    let mut mixed = vec![a.evidence.accused.clone()];
+    mixed.extend(a.evidence.others[1..].iter().cloned());
+    assert_eq!(mixed.len(), 5);
+    assert_eq!(frame(&mixed), None);
+    // An honest answer beside 2f + 1 other good ones: five of the six that
+    // a run with one wrong validator leaves. A run is a function of its
+    // seed, so the sixth answer comes from the run where 4 is the wrong one.
+    let one_wrong = |j: usize| {
+        let mut e = Engine::new(c, 2);
+        e.fixture.wrong = vec![j];
+        e.place(&b).unwrap();
+        e
+    };
+    let (six, four) = (one_wrong(6), one_wrong(4));
+    let (a6, a4) = (&six.accusations[0], &four.accusations[0]);
+    let board = &six.net.as_ref().unwrap().board;
+    let five = a4
+        .evidence
+        .others
+        .iter()
+        .find(|o| o.validator == 5)
+        .unwrap()
+        .clone();
+    let others = a6.evidence.others.clone();
+    let verdict = |accused: mask::Shown| {
+        let ev = mask::WrongAnswer {
+            accused,
+            others: others.clone(),
+        };
+        a6.roster.convicts(on(board, a6), c.terms(), &ev)
+    };
+    assert_eq!(verdict(a6.evidence.accused.clone()), Some(6));
+    assert_eq!(verdict(five.clone()), None);
+    // Changed on the way or by the owner: not what the validator signed.
+    assert_eq!(verdict(five.changed()), None);
     // Coins other than the ones behind the ciphertext on record make an
     // honest answer decrypt to noise: with the recorded ciphertext, and
     // with the one they do make.
@@ -1308,6 +1344,23 @@ fn keys_are_erased_at_the_decision() {
     assert_eq!(e.round, 0);
     let w = &e.net.as_ref().unwrap().world;
     assert!((0..4).all(|j| w.punctured(j)));
+}
+
+/// The stock goes when the batch ends, and when it stops.
+#[test]
+fn the_stock_goes_with_the_batch() {
+    let c = cfg(8191, 1, 4, 0, Value);
+    let b = random(c, 3, 5);
+    for wrong in [vec![], vec![2, 3]] {
+        let mut e = Engine::new(c, 5);
+        // One table more than the batch uses.
+        let mut stock = c.prepare(b.len(), 5, &Adversary::default()).unwrap();
+        stock.tables.push(stock.tables[0].clone());
+        e.stock = Some(stock);
+        e.fixture.wrong = wrong.clone();
+        assert_eq!(e.run(&b).is_ok(), wrong.is_empty());
+        assert!(e.stock.is_none());
+    }
 }
 
 /// Real preprocessing with a deviating validator: it is named, excluded,
