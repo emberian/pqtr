@@ -18,7 +18,8 @@ The two ideas come from the negatives-revisited report (NR, §8.3 and §8.2) and
 
 | Idea | Verdict | Cost | Open |
 |---|---|---|---|
-| 1. Dealer-sampled slot keys | **The open point is closed by changing what is shared.** The maker shares the secret vector s of a stock key, not its seed, and proves with hashes alone that the shares rebuild a vector s with s and t − As in {−2..2}. A maker whose shares do not rebuild its key is refused at posting or convicted by one holder's complaint, both before any sender can use the key. Built end to end on `pqtr-sched`'s envelope. | Per key at holders (171, 137): proof 16.5 kB, about 45 ms to deal and 20 ms to verify; share 271 B; 81.0 kB posted, of which 54.5 kB is the sealed shares. Ciphertext 31.6 kB at k = 28, at any n. [RAN `slotkeys/BENCH.txt`] | No security proof. The proof system is written from the papers, not reviewed. Delivery needs a committed pair key per (maker, holder); its setup is modelled. Per-slot posting is 5–21 MB (§1.7). |
+| 1. Dealer-sampled slot keys | **The open point is closed by changing what is shared.** The maker shares the secret vector s of a stock key, not its seed, and proves with hashes alone that the shares rebuild a vector s with s and t − As in {−2..2}. A maker whose shares do not rebuild its key is refused at posting or convicted by one holder's complaint, both before any sender can use the key. Built end to end on `pqtr-sched`'s envelope. | Per key at holders (171, 137): proof 16.5 kB, about 45 ms to deal and 20–30 ms to verify; share 271 B; **37.6 kB posted** (81.0 kB before holders derived their shares, §1.11). Ciphertext 24.9 kB at 22 of 22 keys (2⁻³⁵), or 31.6 kB at 26 of 28. [RAN `slotkeys/BENCH.txt`, `BENCH.second-machine.txt`] | No security proof. The proof system is written from the papers, not reviewed. Delivery needs a committed pair key per (maker, holder); its setup is modelled. Per-slot posting is 5.0 MB at the 122 makers the private lottery needs (§1.11; §1.7's figures are from before derived shares). |
+| 1′. A′ made cheaper (§1.11) | **Posted bytes per key halved with no new trust; another 2.5× is available with stated costs.** Built: 136 of 171 holders compute their shares from their pair key, so only 35 envelopes are posted. Analysed, not built: explicit shares point to point; one proof per maker over many keys; a larger proof tree; 22-of-22 sealing. | 81.0 → 37.6 kB per key posted, measured; 20.6 kB (point to point plus batched proof) or 16.0 kB (and N = 2,048) by the model. Per slot 10.3 → 5.0 MB from the measured per-key size, 2.2 MB modelled. Ciphertext 31.6 → 24.9 kB at equal secrecy. | The proof (13.9 kB per key batched) is now the floor; it is linear in the 768 committed coefficients. Shared-randomness wraps stay broken. |
 | 2. Sparse one-shot dealing | **The dealing layer works with dealers that speak once and are never replayed; the byte win exists only under packing; the control fails as written.** Run at n = 2,000 and 4,000 with a real hash-based lottery draw of about 400 dealers; every dealer fault and every lying recipient is named from the chain. Bytes per validator per key rise 3–5% from n = 2,000 to 4,000 in the packed model and double unpacked, because more than 3,328 validators need shares in GF(3329²). Within one share field they do not rise. | Packed model, per validator per key: 538 B at n = 2,000 and 562 B at 4,000 against 553 B and 726 B flat; 250 B against 920 B at 10⁴. If corrupt lottery winners stay silent: 904 B and 1,021 B. Unpacked as built: 26.9 kB against 21.9 kB flat at n = 2,000. Lottery ticket 681 B, 2.8 kB with its one-time signature. | Packing is not built. Pair keys are a stand-in in the sparse crate. Silent winners cannot be seen, and an expected 800 dealers is the better default. Adaptive security is argued, not proved. |
 
 ---
@@ -48,7 +49,7 @@ What changes against NR §8.3:
 
 `slotkeys/src/slot.rs`, driven by `slotkeys/tests/protocol.rs`.
 
-1. **Deal.** For each outcome of its lane the maker generates a key pair, packs s, shares each packed element with a polynomial of degree r − 1 over GF(3329) to the c holders, commits to every share by a salted hash, proves (§1.3), seals each holder's share under their pair key, signs (ML-DSA-65, `pqtr-core`) and posts. It erases everything, the pair keys' leaves included.
+1. **Deal.** For each outcome of its lane the maker generates a key pair, packs s, shares each packed element with a polynomial of degree r − 1 over GF(3329) to the c holders (holders 0..r − 2 derive their shares from their pair key, §1.11), commits to every share by a salted hash, proves (§1.3), seals each other holder's share under their pair key, signs (ML-DSA-65, `pqtr-core`) and posts. It erases everything, the pair keys' leaves included.
 2. **Check.** The board (the chain's view) checks the signature and every proof. A signed post that fails is evidence: the maker is named and nothing of it becomes usable.
 3. **Read and complain.** Each holder opens its envelopes. A share must open its hash commitment and satisfy ρ public linear equations at its point. Otherwise the holder publishes the pair key's leaf; anyone opens the posted envelope and sees which of the two is wrong.
 4. **Use.** When the complaint window closes, keys of unnamed makers are usable. A sender picks k of them at random and seals with `pqtr_sched::Access`, `need` of k. The maker's registry record is a `pqtr_sched::Commitment` whose leaf holds the digest of the dealing where an operator's leaf holds a seed hash, so `Roster` and `Access` are used unchanged.
@@ -161,6 +162,8 @@ A body like (171, 137) is dead if a fifth of it withholds. That is the dial's ow
 
 ### 1.7 Bytes per slot
 
+(Before derived shares; §1.11 has the figures after.)
+
 [RAN model §4.] Holders (171, 137), 64-bit, N = 256. "Posted" must be available to the holders and to whoever checks proofs; only a digest per post needs ordering.
 
 | makers H | outcomes | posted per slot | of which envelopes | proofs | a holder opens | a holder publishes | all holders publish |
@@ -213,7 +216,51 @@ A body like (171, 137) is dead if a fifth of it withholds. That is the dial's ow
 - `crates/pqtr-sched`: a decapsulation key can open a roster position. `Disclosure::pair_at` is a default method (regenerate from the seed) that `admit` now calls; `src/opening.rs` adds `KeyOpening`, which overrides it. The position still opens only if the pair's encapsulation key equals the policy's key byte for byte. Agreed with the ticketed-lanes lane, which owns that file this week. `cargo test -p pqtr-sched --lib opening`, `--lib envelope`, `--lib tickets` pass [RAN].
 - `crates/pqtr-mpc/src/field.rs`, **not changed, reported**: `F::reduce_u32` multiplies a `u32` by a 33-bit constant in `u64`, which overflows for inputs above 3,490,709,504. With overflow checks it panics (`field::tests::exhaustive_barrett_mul_and_wide_reduce` fails on its `u32::MAX` case [RAN]); in release it wraps and the answer happens to be right, because the lost 2⁶⁴ moves the quotient by 2²⁰ and 2²⁰·3329 is a multiple of 2¹⁶, which the cast drops. `reduce_u64` hits it on a fifth of inputs. This lane uses its own reduction (`fq::red`).
 
-### 1.11 Open, and how this could be wrong
+### 1.11 Making A′ cheaper
+
+ember asked whether A′ can be made much cheaper. The per-key posting at (171, 137) was 1,184 B of key, 16,528 B of proof, 3,296 B of combinations, 5,472 B of share commitments and 54,549 B of envelopes: two thirds of it was the sealed shares.
+
+**Built: derived shares.** A sharing polynomial of degree r − 1 is fixed by its secret and any r − 1 other values. So holders 0..r − 2 take their whole share (154 + ρ elements and the commitment salt) from SHAKE of their pair key for the tag, the statement and their index; the maker interpolates the 170 polynomials through those values and the secret, and sends evaluations only to the other c − r + 1 holders. [INFERRED, and the reason it costs nothing:] r − 1 pseudorandom values plus the secret determine a polynomial distributed exactly like one with uniform coefficients, so the privacy argument and the test `fewer_than_threshold_shares_and_the_combinations_hide_the_secret` are unchanged; the proof is unchanged. A derived holder cannot be sent a wrong share. If the maker commits to anything else, the holder's complaint reveals the pair key's leaf, anyone recomputes the share, and the maker is named (`protocol::a_maker_whose_shares_do_not_rebuild_its_key_...` now tests this on holder 2, a derived holder, and the envelope faults on holders 6 and 7). This is L12's and D1′'s pairwise-PRF idea applied to the dealing.
+
+Measured [RAN `slotkeys_bench`; `slotkeys/BENCH.second-machine.txt`, a loaded Linux machine], one lane of 32 makers × 2 outcomes at (171, 137):
+
+| | before | after |
+|---|---|---|
+| posted per key | 81,029 B | 37,645 B |
+| of which envelopes | 54,549 B (171) | 11,165 B (35) |
+| maker, two dealings | 285 ms | 210 ms (load noise; the interpolation is about 4 M multiplications) |
+| board, one post | 78 ms | 78 ms |
+| holder, 64 shares | 26 ms | 30 ms |
+| opener, 26 keys | 71 ms | 81 ms |
+
+The 16 slot-key tests pass on a Linux build box [RAN].
+
+**The other cuts, by arithmetic** [RAN `slotkeys/model/slotkeys_model.py` §6; INFERRED for the security column; none built]. Holders (171, 137), 64-bit, N = 256 unless stated.
+
+| Cut | Posted per key | Sent privately per key | Proof per key | Security cost |
+|---|---|---|---|---|
+| baseline | 81.0 kB | 0 | 16.5 kB | — |
+| A: derived shares (built) | 37.6 kB | 0 | 16.5 kB | none |
+| A + B: the 35 explicit shares sent point to point, posted only when a holder complains that its share is missing or bad | 26.5 kB | 11.2 kB | 16.5 kB | a maker answers complaints until the window closes, from sealed copies it may keep (it still holds no secret); a "missing" complaint is not provable either way, so each corrupt holder can make each maker post one envelope (35 × 319 B at most per key) |
+| A + C: one proof per maker over the 64 keys it deals in an epoch | 31.7 kB | 0 | 13.9 kB | a maker deals its keys for the epoch at once, so they are live longer; one bad key excludes all 64 (they are all its own) |
+| A + B + C | 20.6 kB | 11.2 kB | 13.9 kB | both of the above |
+| A + B + C, N = 2,048 | 16.0 kB | 11.2 kB | 9.2 kB | prover and verifier about 4× slower: 183 ms and 159 ms per key measured at N = 2,048 |
+| A + B + C, 16-byte share commitments | 17.8 kB | 11.2 kB | 13.9 kB | a maker that finds a 64-bit collision can equivocate on one share, which costs liveness of one key, the same order as forging the proof |
+| A + B + C, body (63, 49) | 17.1 kB | | | secrecy 2⁻⁴⁰·⁶ in place of 2⁻¹¹⁷·⁵ at φ = 1/3, and 2⁻²⁹·⁷ at 0.4 |
+
+- **Why batching gains little.** VOLE-in-the-head commits each witness element once per repetition, so the proof is about τ × 1,152 B per key for the 768 coefficients of s whatever the batch; only the tree openings, the range coefficients and the link combinations amortize. The combinations amortize fully, because the link is one random combination over all keys' elements and its size depends only on the holder sets it must cover. Commitments do not amortize: a holder releases one key's share at a time, and a per-holder commitment over 64 keys would add a 192 B path to every released share.
+- **Ramp sharing** at the dial's own target (privacy against 102 of 171 at 2⁻⁴⁰ for φ = 1/3) puts 35 secrets in each polynomial: a share falls from 271 B to about 25 B, release traffic by ten, holder storage likewise. Posted bytes move little (the proof dominates, and 69 holders become explicit in place of 35), and secrecy at φ = 0.4 falls from 2⁻⁸⁷ to 2⁻²⁴: the cliff T&O warns about. It needs ρ(g + 1) link equations and as many blinding constants in the proof. Not built.
+- **Per slot**, one outcome, at the H the private lottery needs: 10.3 MB before, 5.0 MB with A, 4.4 MB with A and 22-of-22 sealing, 2.2 MB posted plus 1.2 MB sent privately with A + B + C, 1.8 MB with the body (63, 49).
+
+**The ciphertext.**
+- *k can drop because the margin is no longer needed.* NR sized k − need = 2 for dead keys. With every dealing verified a key dies only by a forged proof (2⁶⁴ work, convicting its maker) or by the holders, who stop every key alike. So need = k loses no liveness. 26 of 26 gives 2⁻⁴¹ at 29.4 kB; 22 of 22 gives 2⁻³⁵, today's level, at 24.9 kB; makers per slot fall from 122 to 107.
+- *Makers from a less corrupt pool.* If makers are drawn from a pool trusted at φ = 0.2, 18 of 18 gives 2⁻⁴² at 20.4 kB (H = 81); at φ = 0.1, 14 of 14 gives 2⁻⁴⁷ at 15.9 kB. The cost is an assumption about who may make keys, which the participant-chosen-trust design lets a sender choose.
+- *Shared structure across wraps stays broken.* With one u for all k keys (which needs a common matrix, easy here since s is shared and not the seed), every key whose (s_i, e_i) the adversary knows gives 256 equations e_iᵀr − s_iᵀe₁ + noise over the integers: the signal is about 80, far below q/2, and doubling removes the message bit up to noise 1. Six such keys give 1,536 equations in the 1,536 short unknowns (r, e₁); 22 keys at φ = 1/3 hold 7.3 corrupt ones on average, and after release all of them are known. This is NR §2's hint count again, now with checked keys.
+- *Header reuse* (NR §2 item 4) is unchanged: a sender that sends many items to one slot wraps one key once and reuses it at 48 B an item.
+
+**What I would do next.** B and C together, with 22 of 22: 20.6 kB per key posted and 24.9 kB ciphertexts, against 81.0 and 31.6. Past that, the proof is the floor of this approach. Its size is linear in the number of committed coefficients times τ; a proof that commits s at 2.3 bits per coefficient in place of 12 would need the range and the mod-q relation checked across two fields, which I did not attempt.
+
+### 1.12 Open, and how this could be wrong
 
 | Claim | How it could be wrong | First test |
 |---|---|---|

@@ -85,6 +85,14 @@ impl Params {
     pub fn degree(&self) -> usize {
         self.threshold - 1
     }
+    /// Holders 0..derived() compute their shares from their pair key; the
+    /// rest are sent theirs.
+    pub fn derived(&self) -> usize {
+        self.threshold - 1
+    }
+    pub fn is_derived(&self, holder: u16) -> bool {
+        (holder as usize) < self.derived()
+    }
     /// Field elements in one holder's share.
     pub fn share_len(&self) -> usize {
         PACKED + self.rho
@@ -412,31 +420,117 @@ fn third_challenge(ch2: &Hash, responses: &[Vec<F>]) -> Hash {
     hash_parts(b"slotkeys/v1/ch3", &[&ch2[..], &packed])
 }
 
-/// Deal `s`, the secret vector of `st.ek`.
-pub fn deal(p: &Params, st: &Statement, s: &[F], rng: &mut Drbg) -> Dealt {
-    deal_with(p, st, s, s, rng, &Tamper::default())
+/// The share of a derived holder: a function of its pair key for this tag,
+/// the statement and its index. The holder computes it itself; nothing is
+/// sent. Anyone given the pair key's revealed leaf can compute it too.
+pub fn derived_share(pair_key: &[u8; 32], statement: &Hash, index: u16, p: &Params) -> Share {
+    let input = [b"slotkeys/v1/derived".as_slice(), pair_key, statement, &index.to_le_bytes()].concat();
+    let values = sample(&input, p.share_len());
+    let salt: [u8; 16] = libcrux_sha3::shake256(&[input.as_slice(), b"salt"].concat());
+    Share { index, values, salt }
+}
+
+/// The Lagrange basis on `xs` in coefficient form: row i is the polynomial
+/// that is 1 at xs[i] and 0 at the other points.
+fn lagrange_basis(xs: &[F]) -> Vec<Vec<F>> {
+    let n = xs.len();
+    // P(X) = prod (X - x_k), low to high.
+    let mut full = vec![ONE];
+    for &x in xs {
+        let mut next = vec![ZERO; full.len() + 1];
+        for (k, &c) in full.iter().enumerate() {
+            next[k + 1] = next[k + 1] + c;
+            next[k] = next[k] - c * x;
+        }
+        full = next;
+    }
+    xs.iter()
+        .map(|&xi| {
+            // P(X) / (X - xi) by synthetic division, high to low.
+            let mut q = vec![ZERO; n];
+            let mut carry = ZERO;
+            for k in (1..=n).rev() {
+                carry = full[k] + carry * xi;
+                q[k - 1] = carry;
+            }
+            let scale = eval(&q, xi).inv();
+            q.iter().map(|&c| c * scale).collect()
+        })
+        .collect()
+}
+
+/// Deal `s`, the secret vector of `st.ek`. `pair_key(h)` is the key the
+/// maker shares with holder h for this tag.
+pub fn deal(p: &Params, st: &Statement, s: &[F], rng: &mut Drbg, pair_key: &dyn Fn(u16) -> [u8; 32]) -> Dealt {
+    deal_with(p, st, s, s, rng, &Tamper::default(), pair_key)
+}
+
+/// A stand-in pair key for tests and benches that have no pairs.
+pub fn test_pair_key(h: u16) -> [u8; 32] {
+    sha3_256(&[b"slotkeys/v1/test-pair", &h.to_le_bytes()])
 }
 
 /// The maker's algorithm with its deviations exposed: `s_witness` goes into
 /// the proof and `s_shared` into the shares.
-pub fn deal_with(p: &Params, st: &Statement, s_witness: &[F], s_shared: &[F], rng: &mut Drbg, tamper: &Tamper) -> Dealt {
+///
+/// The first `threshold - 1` holders' shares are [derived_share]s. With the
+/// secret at zero they fix every sharing polynomial at degree below
+/// `threshold`, which is therefore uniform given the secret, as if its
+/// coefficients had been drawn. The other holders' shares are evaluations
+/// and are sent.
+pub fn deal_with(
+    p: &Params,
+    st: &Statement,
+    s_witness: &[F],
+    s_shared: &[F],
+    rng: &mut Drbg,
+    tamper: &Tamper,
+    pair_key: &dyn Fn(u16) -> [u8; 32],
+) -> Dealt {
     let key = Key::parse(&st.ek).expect("the maker's own key is canonical");
     let stmt = st.digest(p);
-    let coeffs = p.threshold + usize::from(tamper.extra_degree);
 
-    // Sharing polynomials: constant term the secret, the rest uniform.
     let y = pack(s_shared);
     let beta = rng.field(p.rho);
-    let poly = |c: F, rng: &mut Drbg| {
-        let mut v = vec![c];
-        v.extend(rng.field(coeffs - 1));
-        v
+    let derived: Vec<Share> = (0..p.derived() as u16).map(|h| derived_share(&pair_key(h), &stmt, h, p)).collect();
+    let mut xs = vec![ZERO];
+    xs.extend(derived.iter().map(Share::point));
+    let basis = lagrange_basis(&xs);
+    let vanishing = xs.iter().fold(vec![ONE], |acc, &x| {
+        let mut next = vec![ZERO; acc.len() + 1];
+        for (k, &c) in acc.iter().enumerate() {
+            next[k + 1] = next[k + 1] + c;
+            next[k] = next[k] - c * x;
+        }
+        next
+    });
+    let interpolate = |at_zero: F, j: usize| -> Vec<F> {
+        let mut acc = vec![0u64; p.threshold];
+        for (i, row) in basis.iter().enumerate() {
+            let v = if i == 0 { at_zero } else { derived[i - 1].values[j] };
+            for (a, c) in acc.iter_mut().zip(row) {
+                *a += v.0 as u64 * c.0 as u64;
+            }
+        }
+        let mut f: Vec<F> = acc.into_iter().map(red).collect();
+        if tamper.extra_degree {
+            // One degree too many, through the secret and every derived share.
+            f.push(ZERO);
+            for (a, z) in f.iter_mut().zip(&vanishing) {
+                *a = *a + F(1 + j as u16 % 7) * *z;
+            }
+        }
+        f
     };
-    let polys: Vec<Vec<F>> = y.iter().map(|&c| poly(c, rng)).collect();
-    let blinds: Vec<Vec<F>> = beta.iter().map(|&c| poly(c, rng)).collect();
-    let mut shares: Vec<Share> = (0..p.holders as u16)
-        .map(|index| Share { index, values: evaluate(&polys, &blinds, F(index + 1)), salt: rng.bytes() })
-        .collect();
+    let polys: Vec<Vec<F>> = y.iter().enumerate().map(|(j, &c)| interpolate(c, j)).collect();
+    let blinds: Vec<Vec<F>> = beta.iter().enumerate().map(|(u, &c)| interpolate(c, PACKED + u)).collect();
+    let mut shares: Vec<Share> = derived.clone();
+    shares.extend((p.derived() as u16..p.holders as u16).map(|index| Share {
+        index,
+        values: evaluate(&polys, &blinds, F(index + 1)),
+        salt: rng.bytes(),
+    }));
+    debug_assert!(derived.iter().all(|d| evaluate(&polys, &blinds, d.point()) == d.values));
     if let Some(i) = tamper.off_polynomial {
         let v = &mut shares[i as usize].values[0];
         *v = *v + ONE;
@@ -747,7 +841,7 @@ mod tests {
         let bet = Tamper { guess: Some(3), ..Tamper::default() };
         let (mut passed, mut hits) = (0, 0);
         for i in 0..240u32 {
-            let dealt = deal_with(&p, &st, &w, &w, &mut Drbg::new(sha3_256(&[&i.to_le_bytes()])), &bet);
+            let dealt = deal_with(&p, &st, &w, &w, &mut Drbg::new(sha3_256(&[&i.to_le_bytes()])), &bet, &test_pair_key);
             let hit = closed_leaves(&dealt.dealing.proof.ch3, &p)[0] + 1 == 3;
             assert_eq!(verify(&p, &st, &dealt.dealing).is_ok(), hit, "attempt {i}");
             passed += usize::from(hit);
@@ -756,7 +850,7 @@ mod tests {
         // 240 attempts at 1/8: 30 expected.
         assert!((15..=48).contains(&passed), "{passed} of {hits}");
         // The same bet with an honest witness changes nothing.
-        let dealt = deal_with(&p, &st, &s, &s, &mut Drbg::new([0; 32]), &bet);
+        let dealt = deal_with(&p, &st, &s, &s, &mut Drbg::new([0; 32]), &bet, &test_pair_key);
         assert!(verify(&p, &st, &dealt.dealing).is_ok());
     }
 
@@ -775,7 +869,7 @@ mod tests {
         let p = Params::new(9, 6, 64, 8);
         let (ek, s) = stock_key(1);
         let st = statement(ek);
-        let dealt = deal(&p, &st, &s, &mut Drbg::new([3; 32]));
+        let dealt = deal(&p, &st, &s, &mut Drbg::new([3; 32]), &test_pair_key);
         let checked = verify(&p, &st, &dealt.dealing).unwrap();
         for sh in &dealt.shares {
             assert!(checked.share_ok(&dealt.dealing, sh));
@@ -783,6 +877,10 @@ mod tests {
             bad.values[5] = bad.values[5] + ONE;
             assert!(!checked.share_ok(&dealt.dealing, &bad));
             assert_eq!(Share::decode(sh.index, &sh.encode(), &p).as_ref(), Some(sh));
+        }
+        // The derived holders' shares are what they compute alone.
+        for h in 0..p.derived() as u16 {
+            assert_eq!(dealt.shares[h as usize], derived_share(&test_pair_key(h), &checked.statement, h, &p));
         }
         // Bound to its statement.
         let other = Statement { maker: 10, ..st.clone() };
@@ -794,7 +892,7 @@ mod tests {
         let p = Params::new(5, 3, 64, 8);
         let (ek, s) = stock_key(2);
         let st = statement(ek);
-        let dealt = deal(&p, &st, &s, &mut Drbg::new([8; 32]));
+        let dealt = deal(&p, &st, &s, &mut Drbg::new([8; 32]), &test_pair_key);
         assert!(verify(&p, &st, &dealt.dealing).is_ok());
         let mutations: Vec<Box<dyn Fn(&mut Dealing)>> = vec![
             Box::new(|d| d.commitments[0][0] ^= 1),
@@ -827,12 +925,12 @@ mod tests {
         for (j, delta) in [(0usize, 1i32), (17, 3), (767, -1)] {
             let mut w = s.clone();
             w[j] = w[j] + small(delta);
-            let dealt = deal_with(&p, &st, &w, &w, &mut Drbg::new([j as u8; 32]), &Tamper::default());
+            let dealt = deal_with(&p, &st, &w, &w, &mut Drbg::new([j as u8; 32]), &Tamper::default(), &test_pair_key);
             assert_eq!(verify(&p, &st, &dealt.dealing).err(), Some(Fault::Proof), "j = {j}");
         }
         // The secret of another key.
         let (_, other) = stock_key(4);
-        let dealt = deal_with(&p, &st, &other, &other, &mut Drbg::new([1; 32]), &Tamper::default());
+        let dealt = deal_with(&p, &st, &other, &other, &mut Drbg::new([1; 32]), &Tamper::default(), &test_pair_key);
         assert_eq!(verify(&p, &st, &dealt.dealing).err(), Some(Fault::Proof));
     }
 }

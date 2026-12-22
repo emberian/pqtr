@@ -68,6 +68,10 @@ impl World {
     }
 }
 
+fn p_dealing_bytes(w: &World, outcome: u32, maker: u32) -> usize {
+    w.board.dealing_bytes(outcome, maker).unwrap()
+}
+
 fn small() -> Params {
     Params::new(9, 6, 64, 8)
 }
@@ -90,6 +94,11 @@ fn an_honest_lane_opens_its_realized_outcome_and_nothing_else() {
     let yes = seal(&w.board, 0, 5, 4, b"auction", b"bid if it passes", &mut w.rng).unwrap();
     let no = seal(&w.board, 1, 5, 4, b"auction", b"bid if it fails", &mut w.rng).unwrap();
     assert_eq!(yes.ciphertext.len(), 127 + 41 + 1120 * 5 + 16);
+    // Only the 4 holders that cannot derive their shares get an envelope.
+    assert_eq!(w.board.posted_bytes(0, 3).unwrap(), {
+        let p = small();
+        1184 + p_dealing_bytes(&w, 0, 3) + 4 * (slotkeys::fq::packed_len(p.share_len()) + 16 + 48)
+    });
     assert_eq!(yes.makers.len(), 5);
     // Before the lane resolves nothing is published and nothing opens.
     assert!(matches!(open(&mut w.board, &yes, b"auction", &[]), Err(OpenError::TooFewShares { have: 0, .. })));
@@ -158,10 +167,11 @@ fn a_maker_whose_shares_do_not_rebuild_its_key_is_named_before_any_sender_can_us
     w.post(5, &Cheat { tamper: Tamper { off_polynomial: Some(2), ..Tamper::default() }, ..honest }).unwrap();
     // 6: polynomials of too high a degree.
     w.post(6, &Cheat { tamper: Tamper { extra_degree: true, ..Tamper::default() }, ..honest }).unwrap();
+    // Holders 0..5 derive their shares; 5..9 are sent theirs.
     // 7: an envelope that the pair key does not open.
-    w.post(7, &Cheat { garbage_envelope: Some(4), ..honest }).unwrap();
+    w.post(7, &Cheat { garbage_envelope: Some(6), ..honest }).unwrap();
     // 8: an envelope that opens to something other than the committed share.
-    w.post(8, &Cheat { wrong_share: Some(1), ..honest }).unwrap();
+    w.post(8, &Cheat { wrong_share: Some(7), ..honest }).unwrap();
     w.post(9, &honest).unwrap();
 
     let named = w.read_all();
@@ -175,10 +185,10 @@ fn a_maker_whose_shares_do_not_rebuild_its_key_is_named_before_any_sender_can_us
             .collect()
     };
     assert_eq!(against(4).len(), 9, "every holder's share misses the altered combinations");
-    assert_eq!(against(5), [2]);
+    assert_eq!(against(5), [2], "a derived holder whose commitment is not its derived share");
     assert!(against(6).len() >= 9 - 6, "at most `threshold` shares can lie on truncated combinations");
-    assert_eq!(against(7), [4]);
-    assert_eq!(against(8), [1]);
+    assert_eq!(against(7), [6]);
+    assert_eq!(against(8), [7]);
     assert!(named.iter().all(|n| matches!(n, Named::MakerShare { .. })), "no honest party is named");
     for m in 3..=8 {
         assert!(w.board.is_excluded(m));
@@ -240,6 +250,13 @@ fn with_undersized_parameters_a_forged_dealing_is_caught_at_release() {
     // Search with the maker's own steps (two key pairs, then the dealing)
     // for randomness under which the dealing verifies.
     let lane = w.board.lane.clone();
+    // Maker 1's pair keys for the tag, as `world` set them up.
+    let keys: Vec<[u8; 32]> = (0..params.holders as u16)
+        .map(|h| {
+            let secret = sha3_256(&[b"pair", &1u32.to_le_bytes(), &h.to_le_bytes()]);
+            *Pair::new(secret, pair_id(1, h), &lane.tags()).unwrap().key(lane.tag(0)).unwrap()
+        })
+        .collect();
     let mut attempts = 0u32;
     let seed = loop {
         let seed = sha3_256(&[b"forge", &attempts.to_le_bytes()]);
@@ -248,7 +265,7 @@ fn with_undersized_parameters_a_forged_dealing_is_caught_at_release() {
         let posted = kem::generate_key_pair(rng.bytes());
         let other = kem::generate_key_pair(rng.bytes());
         let st = Statement { maker: 1, tag: lane.tag(0), ek: *posted.pk(), holders: lane.holders };
-        let dealt = deal_with(&params, &st, &secret_of(posted.sk()), &secret_of(other.sk()), &mut rng, &Tamper::default());
+        let dealt = deal_with(&params, &st, &secret_of(posted.sk()), &secret_of(other.sk()), &mut rng, &Tamper::default(), &|h| keys[h as usize]);
         if verify(&params, &st, &dealt.dealing).is_ok() {
             break seed;
         }

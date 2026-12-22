@@ -144,7 +144,8 @@ pub struct Cheat {
     /// Deal the secret of a different key than the one posted.
     pub other_secret: bool,
     pub tamper: Tamper,
-    /// Post an envelope for this holder that its pair key does not open.
+    /// Post an envelope for this holder (not a derived one) that its pair
+    /// key does not open.
     pub garbage_envelope: Option<u16>,
     /// Seal to this holder a share other than the committed one.
     pub wrong_share: Option<u16>,
@@ -162,13 +163,13 @@ pub fn make(lane: &Lane, maker: u32, signer: &SigningKey, pairs: &mut [Pair], rn
         let shared = if cheat.other_secret { deal::secret_of(kem::generate_key_pair(rng.bytes()).sk()) } else { s.clone() };
         let statement = Statement { maker, tag, ek: *pair.pk(), holders: lane.holders };
         let stmt = statement.digest(p);
-        let dealt = deal::deal_with(p, &statement, &s, &shared, rng, &cheat.tamper);
-        let envelopes = dealt
-            .shares
+        let pair_keys: Vec<Zeroizing<[u8; 32]>> = pairs.iter().map(|pair| pair.key(tag).expect("an unused pair key")).collect();
+        let dealt = deal::deal_with(p, &statement, &s, &shared, rng, &cheat.tamper, &|h| *pair_keys[h as usize]);
+        // Derived holders compute their own shares; only the others get an envelope.
+        let envelopes = dealt.shares[p.derived()..]
             .iter()
-            .zip(pairs.iter_mut())
-            .map(|(share, pair)| {
-                let mut key = pair.key(tag).expect("an unused pair key");
+            .map(|share| {
+                let mut key = pair_keys[share.index as usize].clone();
                 let mut plain = share.encode();
                 if cheat.garbage_envelope == Some(share.index) {
                     key[0] ^= 1;
@@ -176,11 +177,11 @@ pub fn make(lane: &Lane, maker: u32, signer: &SigningKey, pairs: &mut [Pair], rn
                 if cheat.wrong_share == Some(share.index) {
                     plain[0] ^= 1;
                 }
-                let sealed = body::seal(&key, &envelope_aad(&stmt, share.index), &plain).expect("seal");
-                pair.erase(tag);
-                sealed
+                body::seal(&key, &envelope_aad(&stmt, share.index), &plain).expect("seal")
             })
             .collect();
+        drop(pair_keys);
+        pairs.iter_mut().for_each(|pair| pair.erase(tag));
         keys.push(Keyed { statement, dealing: dealt.dealing, envelopes });
     }
     let (commitment, _) = register(lane, maker, &keys);
@@ -216,6 +217,17 @@ struct Entry {
     checked: Checked,
     commitment: Commitment,
     published: PublishedKey,
+}
+
+/// Holder `h`'s share of a posted key, as anyone holding its pair key for
+/// the tag computes it: derived from the key, or opened from its envelope.
+fn share_for(p: &Params, entry: &Entry, h: u16, pair_key: &[u8; 32]) -> Option<Share> {
+    if p.is_derived(h) {
+        return Some(deal::derived_share(pair_key, &entry.checked.statement, h, p));
+    }
+    let envelope = entry.keyed.envelopes.get(h as usize - p.derived())?;
+    let plain = body::open(pair_key, &envelope_aad(&entry.checked.statement, h), envelope).ok()?;
+    Share::decode(h, &plain, p)
 }
 
 /// A holder's complaint: the pair key's leaf for one envelope.
@@ -313,7 +325,7 @@ impl Board {
         for k in &post.keys {
             let fault = if !kem::validate_public_key(&k.statement.ek.into()) {
                 Some(Fault::Key)
-            } else if k.envelopes.len() != p.holders {
+            } else if k.envelopes.len() != p.holders - p.derived() {
                 Some(Fault::Shape)
             } else {
                 deal::verify(p, &k.statement, &k.dealing).map(|c| checked.push(c)).err()
@@ -340,10 +352,7 @@ impl Board {
         let Some(key) = self.pairs.get(&(c.maker, c.holder)).and_then(|pc| revealed(pc, tag, &c.reveal)) else {
             return Some(self.name(holder_at_fault));
         };
-        let envelope = entry.keyed.envelopes.get(c.holder as usize)?;
-        let good = body::open(&key, &envelope_aad(&entry.checked.statement, c.holder), envelope)
-            .ok()
-            .and_then(|plain| Share::decode(c.holder, &plain, &self.lane.params))
+        let good = share_for(&self.lane.params, entry, c.holder, &key)
             .is_some_and(|share| entry.checked.share_ok(&entry.keyed.dealing, &share));
         Some(self.name(if good {
             holder_at_fault
@@ -375,6 +384,11 @@ impl Board {
 
     fn entry(&self, outcome: u32, maker: u32) -> Option<&Entry> {
         self.entries.get(&(outcome, maker)).filter(|_| !self.excluded.contains(&maker))
+    }
+
+    /// The dealing alone (commitments, combinations, proof), in bytes.
+    pub fn dealing_bytes(&self, outcome: u32, maker: u32) -> Option<usize> {
+        self.entries.get(&(outcome, maker)).map(|e| e.keyed.dealing.encode().len())
     }
 
     /// The posted key of a maker, as bytes on the chain.
@@ -485,12 +499,7 @@ impl Holder {
             let tag = board.lane.tag(outcome);
             let Some(pair) = self.pairs.get_mut(&maker) else { continue };
             let Ok(key) = pair.key(tag) else { continue };
-            let share = entry
-                .keyed
-                .envelopes
-                .get(self.index as usize)
-                .and_then(|e| body::open(&key, &envelope_aad(&entry.checked.statement, self.index), e).ok())
-                .and_then(|plain| Share::decode(self.index, &plain, &board.lane.params))
+            let share = share_for(&board.lane.params, entry, self.index, &key)
                 .filter(|share| entry.checked.share_ok(&entry.keyed.dealing, share));
             match share {
                 Some(share) => {

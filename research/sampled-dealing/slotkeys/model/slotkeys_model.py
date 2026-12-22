@@ -153,16 +153,17 @@ def sizes(P):
     combos = rho * packed(r)
     commitments = 32 * c
     dealing = commitments + combos + proof
-    public = 1184 + dealing + c * envelope
+    public = 1184 + dealing + (c - r + 1) * envelope   # holders 0..r-1 derive their shares
     return dict(share=share, envelope=envelope, proof=proof, combos=combos, commitments=commitments,
                 dealing=dealing, public=public)
 
+print("Envelopes: only the c - r + 1 holders that cannot derive their share from the pair key get one.")
 print(f"{'c':>5} {'r':>5} {'bits':>4} {'N':>5} | {'tau':>3} {'rho':>3} | {'proof':>9} | {'combos':>8} | {'commit':>8} | {'share':>6} | {'envelopes':>9} | {'posted per key':>14}")
 for c, r in ((63, 49), (111, 92), (171, 137), (232, 202), (800, 363), (2000, 1334)):
     for bits, log_n in ((64, 8), (64, 11), (128, 8), (128, 11)):
         P = params(c, r, bits, log_n)
         S = sizes(P)
-        print(f"{c:5d} {r:5d} {bits:4d} {2**log_n:5d} | {P['tau']:3d} {P['rho']:3d} | {fmt(S['proof']):>9s} | {fmt(S['combos']):>8s} | {fmt(S['commitments']):>8s} | {S['share']:4d} B | {fmt(c*S['envelope']):>9s} | {fmt(S['public']):>14s}")
+        print(f"{c:5d} {r:5d} {bits:4d} {2**log_n:5d} | {P['tau']:3d} {P['rho']:3d} | {fmt(S['proof']):>9s} | {fmt(S['combos']):>8s} | {fmt(S['commitments']):>8s} | {S['share']:4d} B | {fmt((c-r+1)*S['envelope']):>9s} | {fmt(S['public']):>14s}")
 
 print()
 print("rho by adversary: every threshold-subset at once (a maker that picks the silent holders after the")
@@ -193,10 +194,10 @@ SIG = 3309
 for H in (64, 96, 128):
     for O in (1, 2):
         posted = H * (O * S["public"] + SIG)
-        holder_in = H * O * S["envelope"]            # its own envelopes, read from the chain
+        holder_in = H * O * S["envelope"] * (171 - 137 + 1) / 171   # its own envelopes (explicit holders only), on average
         holder_out = H * S["share"]                   # shares of the admitted outcome only
         release_total = 171 * holder_out
-        print(f"  H={H:3d} O={O}: posted {fmt(posted)} per slot (of which envelopes {fmt(H*O*171*S['envelope'])}, proofs {fmt(H*O*S['proof'])});"
+        print(f"  H={H:3d} O={O}: posted {fmt(posted)} per slot (of which envelopes {fmt(H*O*(171-137+1)*S['envelope'])}, proofs {fmt(H*O*S['proof'])});"
               f" a holder opens {fmt(holder_in)} and publishes {fmt(holder_out)}; all holders publish {fmt(release_total)}")
 print("Ciphertext: 127 + 41 + 1120 k + plaintext, plus 4 k + 2 for the makers' names:")
 for k in (28, 42, 71):
@@ -220,3 +221,83 @@ for bits, log_n in ((64, 8), (128, 8)):
     print(f"  {bits}-bit, N=256: proof {fmt(S['proof'])}; holder share {S['share']} B")
 print("Per key at (171, 137), shares plus proof: seed route about", fmt(171 * (64 + 16 + 48) + 9 * 268800 / 8), "to", fmt(171 * (64 + 16 + 48) + 9 * 67712 / 8),
       "; this route", fmt(171 * sizes(params(171, 137, 64, 8))["envelope"] + sizes(params(171, 137, 64, 8))["proof"]))
+
+# ---------------------------------------------------------------------------
+print()
+print("== 6. Cutting A-prime: per key, per slot, ciphertext, and what each cut costs ==")
+SIG = 3309
+def key_bytes(c, r, bits=64, log_n=8, derived=True, p2p=False, batch=1, commit_bytes=32):
+    P = params(c, r, bits, log_n); S = sizes(P)
+    tau, rho, rg = P["tau"], P["rho"], P["rho_gamma"]
+    if batch == 1:
+        proof = S["proof"]; combos = S["combos"]
+    else:
+        # one proof over `batch` keys: the s-corrections are per key, the rest per batch
+        per_rep_batch = packed(rho) + packed(4 * rg) + 16 * log_n + 32
+        proof = tau * packed(768) + (tau * per_rep_batch + 64) / batch
+        combos = S["combos"] / batch          # the link is a random combination over all keys' elements
+    commitments = commit_bytes * c
+    explicit = (c - r + 1) if derived else c
+    envelopes = 0 if p2p else explicit * S["envelope"]
+    return dict(total=1184 + proof + combos + commitments + envelopes, proof=proof, p2p=explicit * S["envelope"] if p2p else 0)
+
+def need_H(k, phi=1/3, n=2000, target=-40):
+    f = round(phi * n)
+    for H in range(k, 6 * k):
+        if lg(lbinom_lt(n - f, H / n, k)) <= target:
+            return H
+lw = lambda k, need, phi=1/3: lg(lbinom_ge(k, phi, need))
+rows = [
+    ("baseline (commit 7718848)", dict(derived=False)),
+    ("A: derived shares (built)", dict()),
+    ("A + B: explicit shares point to point", dict(p2p=True)),
+    ("A + C: one proof per maker over 64 keys", dict(batch=64)),
+    ("A + B + C", dict(p2p=True, batch=64)),
+    ("A + B + C, N = 2048", dict(p2p=True, batch=64, log_n=11)),
+    ("A + B + C, 16-byte share commitments", dict(p2p=True, batch=64, commit_bytes=16)),
+]
+print("Holders (171, 137), 64-bit. 'p2p' is sent privately and posted only on a complaint.")
+print(f"{'cut':44s} | {'posted/key':>10s} | {'p2p/key':>8s} | {'proof/key':>9s}")
+for name, kw in rows:
+    b = key_bytes(171, 137, **kw)
+    print(f"{name:44s} | {fmt(b['total']):>10s} | {fmt(b['p2p']):>8s} | {fmt(b['proof']):>9s}")
+print("Smaller holder body, same cuts A + B + C:")
+for c, r in ((111, 92), (63, 49)):
+    b = key_bytes(c, r, p2p=True, batch=64)
+    print(f"  ({c}, {r}): posted {fmt(b['total'])} per key; lg broken phi=1/3 {lg(lbinom_ge(c, 1/3, r)):.1f}, phi=0.4 {lg(lbinom_ge(c, 0.4, r)):.1f}; lg dead at 5% silent {lg(lbinom_ge(c, 0.05, c - r + 1)):.1f}")
+
+print()
+print("Ramp sharing in the body (171, 137): privacy p < r - 1, gap g = r - 1 - p, g + 1 secrets per polynomial.")
+for target in (-40, -64):
+    p_ = next(p_ for p_ in range(171) if lg(lbinom_ge(171, 1/3, p_ + 1)) <= target)
+    g = 136 - p_
+    share_el = math.ceil((154 + 16) / (g + 1)) + 16 // (g + 1) + 1
+    print(f"  privacy at 2^{target} against phi=1/3: p = {p_}, gap {g}, about {share_el} field elements per share "
+          f"({packed(share_el) + 16} B with salt) against 271 B; lg broken at phi=0.4: {lg(lbinom_ge(171, 0.4, p_ + 1)):.1f} "
+          f"(unramped {lg(lbinom_ge(171, 0.4, 137)):.1f}); explicit holders {171 - 137 + g + 1} in place of 35")
+
+print()
+print("Ciphertext: k encapsulations, need of k open (127 + 41 + 1120 k + 4 k + 2 B + plaintext).")
+print("With every dealing verified, a key dies only by a 2^64 forgery or by the holders, who stop all keys alike,")
+print("so need = k loses no liveness that k - need bought. H = makers per slot so that k usable keys exist")
+print("except with 2^-40 when corrupt winners abstain (private lottery, n = 2,000).")
+for k, need, phi in ((28, 26, 1/3), (26, 26, 1/3), (22, 22, 1/3), (36, 36, 1/3), (18, 18, 0.2), (14, 14, 0.1)):
+    ct = 127 + 41 + 1120 * k + 4 * k + 2
+    print(f"  k={k:2d} need={need:2d} makers' pool phi={phi:.2f}: {fmt(ct)}, lg broken {lw(k, need, phi):6.1f}, H = {need_H(k, phi)}")
+print("Shared structure across the k wraps (one u for all, a common matrix): broken. After release, or for")
+print("corrupt makers before it, each known (s_i, e_i) turns v_i - s_i.u into 256 equations e_i.r - s_i.e1 + noise")
+print("over the integers (|signal| ~ 80 << q/2, noise ~ 2 after doubling away the message bit): 6 corrupt keys")
+print("give 1,536 equations in the 1,536 short unknowns (r, e1). Expected corrupt among 22 at phi = 1/3: 7.3.")
+
+print()
+print("Per slot, O = 1 outcome, holders (171, 137); signatures amortized over 64 keys in the batched rows:")
+for name, kw, k, need in (("baseline, k=28/26", dict(derived=False), 28, 26),
+                           ("A, k=28/26", dict(), 28, 26),
+                           ("A, k=22/22", dict(), 22, 22),
+                           ("A + B + C, k=22/22", dict(p2p=True, batch=64), 22, 22),
+                           ("A + B + C, (63,49), k=22/22", dict(p2p=True, batch=64), 22, 22)):
+    c, r = (63, 49) if "(63" in name else (171, 137)
+    H = need_H(k)
+    b = key_bytes(c, r, **kw)
+    sig = SIG if kw.get("batch", 1) == 1 else SIG / 64
+    print(f"  {name:30s}: H = {H:3d}, posted {fmt(H * (b['total'] + sig))} per slot, p2p {fmt(H * b['p2p'])}, ciphertext {fmt(127 + 41 + 1124 * k + 2)}")

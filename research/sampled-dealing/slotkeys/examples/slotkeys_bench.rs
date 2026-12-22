@@ -5,7 +5,7 @@
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::sha3_256;
 use pqtr_core::sig;
-use slotkeys::deal::{Params, Statement, deal, secret_of, verify};
+use slotkeys::deal::{Params, Statement, deal, secret_of, test_pair_key, verify};
 use slotkeys::fq::Drbg;
 use slotkeys::pair::{Pair, pair_id};
 use slotkeys::slot::{Board, Cheat, Holder, Lane, Released, make, open, seal};
@@ -33,7 +33,7 @@ fn one_dealing(holders: usize, threshold: usize, bits: u32, log_n: u32) {
     let lane = Lane { params: p, chain_id: 1, epoch: 1, lane: 1, outcomes: 1, holders: [0; 32] };
     let st = Statement { maker: 1, tag: lane.tag(0), ek: *pair.pk(), holders: lane.holders };
     let mut rng = Drbg::new([1; 32]);
-    let (t_deal, dealt) = time(9, || deal(&p, &st, &s, &mut rng));
+    let (t_deal, dealt) = time(9, || deal(&p, &st, &s, &mut rng, &test_pair_key));
     let (t_verify, checked) = time(9, || verify(&p, &st, &dealt.dealing).expect("verifies"));
     let (t_share, ok) = time(99, || checked.share_ok(&dealt.dealing, &dealt.shares[holders / 2]));
     assert!(ok);

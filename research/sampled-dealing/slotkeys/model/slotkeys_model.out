@@ -74,31 +74,32 @@ alone, so a wrong share is an erasure: p + s = c - 1 with no decoding term.
   800   363 |     -39.7 |    -9.8 |    -0.0 |  -1130.1 |  -720.2 |  -493.8
 
 == 4. Dealing parameters and bytes (formulas of slotkeys/src/deal.rs) ==
+Envelopes: only the c - r + 1 holders that cannot derive their share from the pair key get one.
     c     r bits     N | tau rho |     proof |   combos |   commit |  share | envelopes | posted per key
-   63    49   64   256 |  12  10 |  16.42 kB |    740 B |  2.02 kB |  262 B |  19.53 kB |       39.89 kB
-   63    49   64  2048 |   8  10 |  11.35 kB |    740 B |  2.02 kB |  262 B |  19.53 kB |       34.82 kB
-   63    49  128   256 |  23  16 |  32.31 kB |  1.18 kB |  2.02 kB |  271 B |  20.10 kB |       56.79 kB
-   63    49  128  2048 |  15  16 |  21.81 kB |  1.18 kB |  2.02 kB |  271 B |  20.10 kB |       46.30 kB
-  111    92   64   256 |  12  12 |  16.46 kB |  1.66 kB |  3.55 kB |  265 B |  34.74 kB |       57.59 kB
-  111    92   64  2048 |   8  12 |  11.38 kB |  1.66 kB |  3.55 kB |  265 B |  34.74 kB |       52.51 kB
-  111    92  128   256 |  23  18 |  32.38 kB |  2.48 kB |  3.55 kB |  274 B |  35.74 kB |       75.34 kB
-  111    92  128  2048 |  15  18 |  21.86 kB |  2.48 kB |  3.55 kB |  274 B |  35.74 kB |       64.82 kB
-  171   137   64   256 |  12  16 |  16.53 kB |  3.30 kB |  5.47 kB |  271 B |  54.55 kB |       81.03 kB
-  171   137   64  2048 |   8  16 |  11.42 kB |  3.30 kB |  5.47 kB |  271 B |  54.55 kB |       75.92 kB
-  171   137  128   256 |  23  22 |  32.52 kB |  4.53 kB |  5.47 kB |  280 B |  56.09 kB |       99.79 kB
-  171   137  128  2048 |  15  22 |  21.95 kB |  4.53 kB |  5.47 kB |  280 B |  56.09 kB |       89.22 kB
-  232   202   64   256 |  12  17 |  16.55 kB |  5.15 kB |  7.42 kB |  273 B |  74.47 kB |      104.78 kB
-  232   202   64  2048 |   8  17 |  11.44 kB |  5.15 kB |  7.42 kB |  273 B |  74.47 kB |       99.67 kB
-  232   202  128   256 |  23  23 |  32.56 kB |  6.97 kB |  7.42 kB |  282 B |  76.56 kB |      124.70 kB
-  232   202  128  2048 |  15  22 |  21.95 kB |  6.67 kB |  7.42 kB |  280 B |  76.10 kB |      113.32 kB
-  800   363   64   256 |  12  74 |  17.57 kB | 40.33 kB | 25.60 kB |  358 B | 324.80 kB |      409.49 kB
-  800   363   64  2048 |   8  74 |  12.12 kB | 40.33 kB | 25.60 kB |  358 B | 324.80 kB |      404.03 kB
-  800   363  128   256 |  23  79 |  34.49 kB | 43.05 kB | 25.60 kB |  366 B | 331.20 kB |      435.53 kB
-  800   363  128  2048 |  15  79 |  23.24 kB | 43.05 kB | 25.60 kB |  366 B | 331.20 kB |      424.28 kB
- 2000  1334   64   256 |  12 163 |  19.18 kB | 326.16 kB | 64.00 kB |  492 B |   1.08 MB |        1.49 MB
- 2000  1334   64  2048 |   8 163 |  13.19 kB | 326.16 kB | 64.00 kB |  492 B |   1.08 MB |        1.48 MB
- 2000  1334  128   256 |  23 168 |  37.55 kB | 336.17 kB | 64.00 kB |  499 B |   1.09 MB |        1.53 MB
- 2000  1334  128  2048 |  15 168 |  25.23 kB | 336.17 kB | 64.00 kB |  499 B |   1.09 MB |        1.52 MB
+   63    49   64   256 |  12  10 |  16.42 kB |    740 B |  2.02 kB |  262 B |   4.65 kB |       25.01 kB
+   63    49   64  2048 |   8  10 |  11.35 kB |    740 B |  2.02 kB |  262 B |   4.65 kB |       19.94 kB
+   63    49  128   256 |  23  16 |  32.31 kB |  1.18 kB |  2.02 kB |  271 B |   4.79 kB |       41.48 kB
+   63    49  128  2048 |  15  16 |  21.81 kB |  1.18 kB |  2.02 kB |  271 B |   4.79 kB |       30.98 kB
+  111    92   64   256 |  12  12 |  16.46 kB |  1.66 kB |  3.55 kB |  265 B |   6.26 kB |       29.11 kB
+  111    92   64  2048 |   8  12 |  11.38 kB |  1.66 kB |  3.55 kB |  265 B |   6.26 kB |       24.03 kB
+  111    92  128   256 |  23  18 |  32.38 kB |  2.48 kB |  3.55 kB |  274 B |   6.44 kB |       46.04 kB
+  111    92  128  2048 |  15  18 |  21.86 kB |  2.48 kB |  3.55 kB |  274 B |   6.44 kB |       35.52 kB
+  171   137   64   256 |  12  16 |  16.53 kB |  3.30 kB |  5.47 kB |  271 B |  11.16 kB |       37.65 kB
+  171   137   64  2048 |   8  16 |  11.42 kB |  3.30 kB |  5.47 kB |  271 B |  11.16 kB |       32.54 kB
+  171   137  128   256 |  23  22 |  32.52 kB |  4.53 kB |  5.47 kB |  280 B |  11.48 kB |       55.19 kB
+  171   137  128  2048 |  15  22 |  21.95 kB |  4.53 kB |  5.47 kB |  280 B |  11.48 kB |       44.62 kB
+  232   202   64   256 |  12  17 |  16.55 kB |  5.15 kB |  7.42 kB |  273 B |   9.95 kB |       40.26 kB
+  232   202   64  2048 |   8  17 |  11.44 kB |  5.15 kB |  7.42 kB |  273 B |   9.95 kB |       35.15 kB
+  232   202  128   256 |  23  23 |  32.56 kB |  6.97 kB |  7.42 kB |  282 B |  10.23 kB |       58.37 kB
+  232   202  128  2048 |  15  22 |  21.95 kB |  6.67 kB |  7.42 kB |  280 B |  10.17 kB |       47.39 kB
+  800   363   64   256 |  12  74 |  17.57 kB | 40.33 kB | 25.60 kB |  358 B | 177.83 kB |      262.51 kB
+  800   363   64  2048 |   8  74 |  12.12 kB | 40.33 kB | 25.60 kB |  358 B | 177.83 kB |      257.06 kB
+  800   363  128   256 |  23  79 |  34.49 kB | 43.05 kB | 25.60 kB |  366 B | 181.33 kB |      285.67 kB
+  800   363  128  2048 |  15  79 |  23.24 kB | 43.05 kB | 25.60 kB |  366 B | 181.33 kB |      274.41 kB
+ 2000  1334   64   256 |  12 163 |  19.18 kB | 326.16 kB | 64.00 kB |  492 B | 360.18 kB |      770.71 kB
+ 2000  1334   64  2048 |   8 163 |  13.19 kB | 326.16 kB | 64.00 kB |  492 B | 360.18 kB |      764.72 kB
+ 2000  1334  128   256 |  23 168 |  37.55 kB | 336.17 kB | 64.00 kB |  499 B | 364.85 kB |      803.75 kB
+ 2000  1334  128  2048 |  15 168 |  25.23 kB | 336.17 kB | 64.00 kB |  499 B | 364.85 kB |      791.43 kB
 
 rho by adversary: every threshold-subset at once (a maker that picks the silent holders after the
 challenge) against one fixed honest set (holders corrupted before the challenge, c + 2 events):
@@ -123,12 +124,12 @@ grind challenge 2 until j repetitions' combinations vanish, then challenge 3 for
   rho_gamma = 6: cheapest at j = 1: 2^66.6 + 2^62.5 hash calls (single-stage: 2^68.1)
 
 Per slot, H makers, O outcomes each, holder body (171, 137), 64-bit, N = 256:
-  H= 64 O=1: posted 5.40 MB per slot (of which envelopes 3.49 MB, proofs 1.06 MB); a holder opens 20.42 kB and publishes 17.34 kB; all holders publish 2.97 MB
-  H= 64 O=2: posted 10.58 MB per slot (of which envelopes 6.98 MB, proofs 2.12 MB); a holder opens 40.83 kB and publishes 17.34 kB; all holders publish 2.97 MB
-  H= 96 O=1: posted 8.10 MB per slot (of which envelopes 5.24 MB, proofs 1.59 MB); a holder opens 30.62 kB and publishes 26.02 kB; all holders publish 4.45 MB
-  H= 96 O=2: posted 15.88 MB per slot (of which envelopes 10.47 MB, proofs 3.17 MB); a holder opens 61.25 kB and publishes 26.02 kB; all holders publish 4.45 MB
-  H=128 O=1: posted 10.80 MB per slot (of which envelopes 6.98 MB, proofs 2.12 MB); a holder opens 40.83 kB and publishes 34.69 kB; all holders publish 5.93 MB
-  H=128 O=2: posted 21.17 MB per slot (of which envelopes 13.96 MB, proofs 4.23 MB); a holder opens 81.66 kB and publishes 34.69 kB; all holders publish 5.93 MB
+  H= 64 O=1: posted 2.62 MB per slot (of which envelopes 714.56 kB, proofs 1.06 MB); a holder opens 4.18 kB and publishes 17.34 kB; all holders publish 2.97 MB
+  H= 64 O=2: posted 5.03 MB per slot (of which envelopes 1.43 MB, proofs 2.12 MB); a holder opens 8.36 kB and publishes 17.34 kB; all holders publish 2.97 MB
+  H= 96 O=1: posted 3.93 MB per slot (of which envelopes 1.07 MB, proofs 1.59 MB); a holder opens 6.27 kB and publishes 26.02 kB; all holders publish 4.45 MB
+  H= 96 O=2: posted 7.55 MB per slot (of which envelopes 2.14 MB, proofs 3.17 MB); a holder opens 12.54 kB and publishes 26.02 kB; all holders publish 4.45 MB
+  H=128 O=1: posted 5.24 MB per slot (of which envelopes 1.43 MB, proofs 2.12 MB); a holder opens 8.36 kB and publishes 34.69 kB; all holders publish 5.93 MB
+  H=128 O=2: posted 10.06 MB per slot (of which envelopes 2.86 MB, proofs 4.23 MB); a holder opens 16.71 kB and publishes 34.69 kB; all holders publish 5.93 MB
 Ciphertext: 127 + 41 + 1120 k + plaintext, plus 4 k + 2 for the makers' names:
   k=28: 31.64 kB + plaintext
   k=42: 47.38 kB + plaintext
@@ -150,3 +151,43 @@ fourth round and checking degree-4 or degree-16 constraints divides this by 2 or
   64-bit, N=256: proof 16.53 kB; holder share 271 B
   128-bit, N=256: proof 32.52 kB; holder share 280 B
 Per key at (171, 137), shares plus proof: seed route about 324.29 kB to 98.06 kB ; this route 71.08 kB
+
+== 6. Cutting A-prime: per key, per slot, ciphertext, and what each cut costs ==
+Holders (171, 137), 64-bit. 'p2p' is sent privately and posted only on a complaint.
+cut                                          | posted/key |  p2p/key | proof/key
+baseline (commit 7718848)                    |   81.03 kB |      0 B |  16.53 kB
+A: derived shares (built)                    |   37.65 kB |      0 B |  16.53 kB
+A + B: explicit shares point to point        |   26.48 kB | 11.16 kB |  16.53 kB
+A + C: one proof per maker over 64 keys      |   31.74 kB |      0 B |  13.87 kB
+A + B + C                                    |   20.57 kB | 11.16 kB |  13.87 kB
+A + B + C, N = 2048                          |   15.96 kB | 11.16 kB |   9.25 kB
+A + B + C, 16-byte share commitments         |   17.84 kB | 11.16 kB |  13.87 kB
+Smaller holder body, same cuts A + B + C:
+  (111, 92): posted 18.63 kB per key; lg broken phi=1/3 -86.8, phi=0.4 -65.4; lg dead at 5% silent -20.6
+  (63, 49): posted 17.08 kB per key; lg broken phi=1/3 -40.6, phi=0.4 -29.7; lg dead at 5% silent -21.3
+
+Ramp sharing in the body (171, 137): privacy p < r - 1, gap g = r - 1 - p, g + 1 secrets per polynomial.
+  privacy at 2^-40 against phi=1/3: p = 102, gap 34, about 6 field elements per share (25 B with salt) against 271 B; lg broken at phi=0.4: -23.7 (unramped -86.6); explicit holders 69 in place of 35
+  privacy at 2^-64 against phi=1/3: p = 115, gap 21, about 9 field elements per share (30 B with salt) against 271 B; lg broken at phi=0.4: -42.3 (unramped -86.6); explicit holders 56 in place of 35
+
+Ciphertext: k encapsulations, need of k open (127 + 41 + 1120 k + 4 k + 2 B + plaintext).
+With every dealing verified, a key dies only by a 2^64 forgery or by the holders, who stop all keys alike,
+so need = k loses no liveness that k - need bought. H = makers per slot so that k usable keys exist
+except with 2^-40 when corrupt winners abstain (private lottery, n = 2,000).
+  k=28 need=26 makers' pool phi=0.33: 31.64 kB, lg broken  -33.8, H = 122
+  k=26 need=26 makers' pool phi=0.33: 29.39 kB, lg broken  -41.2, H = 117
+  k=22 need=22 makers' pool phi=0.33: 24.90 kB, lg broken  -34.9, H = 107
+  k=36 need=36 makers' pool phi=0.33: 40.63 kB, lg broken  -57.1, H = 141
+  k=18 need=18 makers' pool phi=0.20: 20.40 kB, lg broken  -41.8, H = 81
+  k=14 need=14 makers' pool phi=0.10: 15.91 kB, lg broken  -46.5, H = 64
+Shared structure across the k wraps (one u for all, a common matrix): broken. After release, or for
+corrupt makers before it, each known (s_i, e_i) turns v_i - s_i.u into 256 equations e_i.r - s_i.e1 + noise
+over the integers (|signal| ~ 80 << q/2, noise ~ 2 after doubling away the message bit): 6 corrupt keys
+give 1,536 equations in the 1,536 short unknowns (r, e1). Expected corrupt among 22 at phi = 1/3: 7.3.
+
+Per slot, O = 1 outcome, holders (171, 137); signatures amortized over 64 keys in the batched rows:
+  baseline, k=28/26             : H = 122, posted 10.29 MB per slot, p2p 0 B, ciphertext 31.64 kB
+  A, k=28/26                    : H = 122, posted 5.00 MB per slot, p2p 0 B, ciphertext 31.64 kB
+  A, k=22/22                    : H = 107, posted 4.38 MB per slot, p2p 0 B, ciphertext 24.90 kB
+  A + B + C, k=22/22            : H = 107, posted 2.21 MB per slot, p2p 1.19 MB, ciphertext 24.90 kB
+  A + B + C, (63,49), k=22/22   : H = 107, posted 1.83 MB per slot, p2p 497.55 kB, ciphertext 24.90 kB
