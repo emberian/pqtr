@@ -1385,15 +1385,19 @@
   "superseded_sections": [],
   "exclude": {},
   "sessions": [
-   "Atomic_Commit_Rosters"
+   "Atomic_Commit_Rosters",
+   "Atomic_Commit_Confirmed"
   ],
   "crates": [],
   "files": {
+   "pqois:docs/design/scripts/atomic-commit": "the explicit-state model, its saved output and the scripts for the tables",
+   "pqois:LICENSE": "licence of the software",
    "pqois:papers/atomic-commit/REFEREE.md": "internal review report",
    "pqois:papers/atomic-commit/SECOND-READER.md": "internal review report",
    "pqois:papers/atomic-commit/READER-3.md": "internal review report",
    "pqois:papers/atomic-commit/READER-4.md": "internal review report",
-   "pqois:papers/atomic-commit/MECHANIZED.md": "what is machine-checked, and what the proofs found"
+   "pqois:papers/atomic-commit/MECHANIZED.md": "what is machine-checked, and what the proofs found",
+   "pqois:papers/atomic-commit/TERMINATION.md": "the change of the rules that keeps termination, the alternatives, and what is machine-checked of it"
   },
   "reproduce": [
    {
