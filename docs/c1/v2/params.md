@@ -210,3 +210,47 @@ The MSIS row of §3 (308.7 / 287.0) was run at 2^54.6, below the code's bound. T
 - The two extra checks in `key_valid` (7.3 (i)).
 - Table 4 of the paper and the n = 2000 timings were taken before the blinding width rose by 12 to 15 % (B_R) and before the mask widths moved; sizes do not change (the proof polynomials are full field elements), times should be re-measured.
 
+
+### 7.6 Small committees: P-R4096-N4 (n = 4, f = 1) and P-R4096-N7 (n = 7, f = 2) (2026-12-22)
+
+For a devnet of four or seven seats. `params.rs` has the two profiles; the figures below are computed from its constants [RAN `docs/c1/v2/scripts/small_profiles.py` → `scripts/out/small_profiles.txt`, `decfail.py --check-params` → `scripts/out/decfail.txt`, `small-dealing-proof/bounds.py` § 8, and the tests named].
+
+**What is fixed and what is derived.** Everything is P-R4096 (§7.1) except what depends on the committee:
+
+- fixed as in P-R4096: d = 4096, q = 2^61 − 139263, β = 2^49 (M = 2048), the release budget Q = 2^36, σ′_s = 4, σ′_p′ = 2^32, σ_r = 1, ν_u1, ν_u2, ν_v = 33, 5, 56, γ_dec = γ_key = 12.6;
+- derived: `max_f` = f; `min_honest_dkg_dealers` = n − 2f (2 and 3); σ_p,deal, the least width at six significant digits that meets (C4) with that many honest DKG dealers (the same rule that gives P-R4096's 142,401,000,000, which the script reproduces).
+
+With fewer honest DKG dealers the trapdoor secret is narrower (σ_s,hon = √(n − 2f)·σ′_s = 5.66 and 6.93, against 23.3 at n = 100), so (C4) leaves less room for the hint term and the masks are wider: 2^37.72 and 2^37.41 against 2^37.05. q stays because the decryption noise is dominated by the c₁ term (β·√(d/12)), which does not depend on f, and M is tied to the hint bound; the noise margin that f = 1 or 2 frees is kept as margin, and the ciphertext format stays P-R4096's, so one sender code serves every committee size.
+
+| | P-R4096-N4 (4, 1) | P-R4096-N7 (7, 2) |
+|---|---|---|
+| σ_p,deal; σ′_p | 226,279,000,000 = 2^37.719; 2^37.058 | 182,306,000,000 = 2^37.408; 2^36.747 |
+| σ̃_p | 2^37.058 | 2^36.746 |
+| B_hint (Lemma B, tail included) | 2^68.416 | 2^68.416 |
+| (C4): σ₀ against 3.146824 | 3.146825 (0.995 × the width: 3.140795) | 3.146827 (0.995 ×: 3.137543) |
+| (C1), (C2), (C3) | hold; (C2) admits a trapdoor up to 1.2666·√q; (C3) 2^32.0 | the same |
+| B_z (`Setup::b_z`); 2·B_z/q | 2^54.04; 0.0164 | 2^54.05; 0.0166 |
+| B₃ | 2^42.54 | 2^43.46 |
+| decryption failure per ciphertext, proved (A) / under (H) | 2^-515.2 / 2^-613.3 | 2^-496.3 / 2^-602.8 |
+| largest slack with failure ≤ 2^-128, (A) | 381 | 208 |
+| masked combinations t₁, Prep and DKG (C(n−1, f+2) = 1 and 15) | 5 (2^-236.6, 2^-239.7 per query) | 5 (2^-232.7, 2^-235.8) |
+| q over the proved mask norm (modulus condition, needs ≥ 40) | 2^13.32 | 2^13.63 |
+
+The V3S table of §7.2 is unchanged (the matrices and the detection lemma do not depend on n); only the mask block's modulus ratio moves with σ_p,deal, as in the last row [RAN `detection.py`].
+
+**Sizes** [RAN `c1v2_small_committee_sizes`, which builds a real dealing at each shape and compares with `bounds.py` § 8 byte for byte]:
+
+| | n = 4 | n = 7 |
+|---|---|---|
+| Prep committee (2f + 1) | 3 | 5 |
+| Prep header / envelope | 9,432 / 99,841 B | 9,531 / 99,905 B |
+| received per seat per pool (committee's headers and envelopes) | 327,819 B | 547,180 B |
+| sent per committee member per pool | 408,796 B | 708,866 B |
+| DKG header / envelope | 6,473 / 65,681 B | 6,542 / 65,745 B |
+| DKG received per seat | 288,616 B | 506,009 B |
+| mpk; ciphertext (KEM part) | 31,296; 74,400 B | the same |
+| ω; echo; ζ (signature included) | 34,687; 3,423; 65,919 B | the same |
+
+So a release costs a seat (n − 1)·(34,687 + 3,423 + 65,919) B received when every seat sends its own ω, echo and ζ: 312 kB at n = 4 and 624 kB at n = 7, plus one posted key (`Done`, 48.7 kB) in a block.
+
+**Estimates.** The key RLWE instance is at σ₀ of (C4), equal to P-R4096's to the sixth digit (3.146825 and 3.146827 against 3.146834), and the ciphertext and NTRU instances are P-R4096's exactly (same q, σ_r, trapdoor width). The key instances and MSIS at 2·B_z were run with the estimator; the rows are in `docs/c1/scripts/ESTIMATES.md` §11.

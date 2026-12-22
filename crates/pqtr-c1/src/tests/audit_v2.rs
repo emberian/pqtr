@@ -720,6 +720,37 @@ fn c1v2_profile_must_cover_n_and_f() {
     // The committee and the qualified minimum.
     let s = Setup::new(C1Params::P_R4096, 100, 33);
     assert_eq!((s.committee(7).len(), s.prep_min_qualified()), (67, 34));
+    // The small committees (params.md §7.6). Each profile covers its own shape and the shapes
+    // with as many faults at most and as many honest DKG dealers at least.
+    assert!(Setup::try_new(C1Params::P_R4096_N4, 4, 1).is_ok());
+    assert!(Setup::try_new(C1Params::P_R4096_N4, 6, 1).is_ok());
+    assert!(Setup::try_new(C1Params::P_R4096_N7, 7, 2).is_ok());
+    assert!(Setup::try_new(C1Params::P_R4096_N7, 5, 1).is_ok());
+    // P-R4096's (C4) was evaluated for 34 honest DKG dealers; four validators have two.
+    assert_eq!(
+        Setup::try_new(C1Params::P_R4096, 4, 1).err(),
+        Some(SetupError::TooFewHonestDealers { have: 2, need: 34 })
+    );
+    assert_eq!(
+        Setup::try_new(C1Params::P_R4096, 7, 2).err(),
+        Some(SetupError::TooFewHonestDealers { have: 3, need: 34 })
+    );
+    assert_eq!(
+        Setup::try_new(C1Params::P_R4096_N7, 4, 1).err(),
+        Some(SetupError::TooFewHonestDealers { have: 2, need: 3 })
+    );
+    assert_eq!(
+        Setup::try_new(C1Params::P_R4096_N4, 7, 2).err(),
+        Some(SetupError::TooManyFaults { f: 2, max_f: 1 })
+    );
+    assert_eq!(
+        Setup::try_new(C1Params::P_R4096_N4, 3, 1).err(),
+        Some(SetupError::Shape)
+    );
+    let s = Setup::new(C1Params::P_R4096_N4, 4, 1);
+    assert_eq!((s.committee(7).len(), s.prep_min_qualified()), (3, 2));
+    let s = Setup::new(C1Params::P_R4096_N7, 7, 2);
+    assert_eq!((s.committee(7).len(), s.prep_min_qualified()), (5, 3));
 }
 
 /// A validator whose DKG ended in an error holds no long-term share. When a height it holds a

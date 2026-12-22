@@ -340,7 +340,15 @@ fn c1v2_decryption_noise_worst_case_dealers() {
 #[test]
 fn c1v2_theorem_conditions_hold_at_the_profiles() {
     use crate::params::{NTRU_GS_BOUND, eta_zn};
-    for params in [C1Params::P_R4096, C1Params::P_R4096_N2000] {
+    for (params, n, f) in C1Params::PROFILES {
+        // Each profile covers the shape it was derived for.
+        assert!(Setup::try_new(params, n, f).is_ok(), "{}", params.name);
+        assert!(
+            params.min_honest_dkg_dealers <= n - 2 * f,
+            "{}",
+            params.name
+        );
+        assert_eq!(params.max_f, f, "{}", params.name);
         let d = params.d;
         let s = C1Params::post_proof_width(params.sigma_s_deal);
         let p = C1Params::post_proof_width(params.sigma_p_deal);

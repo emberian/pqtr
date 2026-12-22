@@ -2137,3 +2137,116 @@ fn c1v2_dealing_message_sizes_at_n100_match_bounds_py() {
         244_169
     );
 }
+
+/// The small-committee profiles (params.md §7.6): the messages of a real dealing at each
+/// profile's own shape have the sizes of `bounds.py` section 8, both sessions have five masked
+/// combinations, and a validator's traffic for one pool is the committee's headers and
+/// envelopes. The release messages, the master key and the ciphertext have `P_R4096`'s format.
+#[test]
+fn c1v2_small_committee_sizes() {
+    use crate::release::{EchoMsg, PreMsg, RelMsg, SharePoint};
+    use crate::ring::Poly;
+    // (parameters, n, f, Prep header, Prep envelope, DKG header, DKG envelope), from bounds.py.
+    let table = [
+        (
+            C1Params::P_R4096_N4,
+            4usize,
+            1usize,
+            9_432usize,
+            99_841usize,
+            6_473usize,
+            65_681usize,
+        ),
+        (C1Params::P_R4096_N7, 7, 2, 9_531, 99_905, 6_542, 65_745),
+    ];
+    for (params, n, f, prep_header, prep_envelope, dkg_header, dkg_envelope) in table {
+        let setup = Setup::new(params, n, f);
+        let (roster, keys) = trusted_setup(n, &[9; 32]);
+        let shamir = ShamirCtx::new(params.q, n);
+        for (spec, header, envelope) in [
+            (DealingSpec::prep(&setup, 0), prep_header, prep_envelope),
+            (DealingSpec::dkg(&setup), dkg_header, dkg_envelope),
+        ] {
+            assert_eq!(spec.masked, 5, "{}", params.name);
+            let dealer = spec.dealers[0];
+            let mut rng = ShakeRng::from_parts(&[b"small-sizes", params.name.as_bytes()]);
+            let secrets = dealing::sample_secrets(&spec, &shamir, &mut rng);
+            let dealt = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+            assert!(dealing::header_valid(
+                &spec,
+                &shamir,
+                &roster,
+                &dealt.header
+            ));
+            assert_eq!(
+                crate::sim::header_wire_bytes(&spec),
+                header,
+                "{}",
+                params.name
+            );
+            for (i, e) in dealt.envelopes.iter().enumerate() {
+                assert_eq!(e.wire_bytes(), envelope, "{}", params.name);
+                assert!(matches!(
+                    dealing::receive(&spec, &shamir, &roster, &keys[i], &dealt.header, Some(e)),
+                    Received::Accepted(_)
+                ));
+            }
+            let dealers = spec.dealers.len();
+            eprintln!(
+                "{} n = {n} f = {f} {:?}: {} dealers, header {header} B, envelope {envelope} B, received per validator {} B, sent per dealer {} B",
+                params.name,
+                spec.session.kind,
+                dealers,
+                dealers * (header + envelope),
+                header + n * envelope
+            );
+        }
+        // Release messages, key and ciphertext: the ring and the packing are P_R4096's.
+        let d = params.d;
+        let id = crate::release::identity(&setup, 1, &[0u8; 32]);
+        let zero = Poly(vec![0; d]);
+        let pre = PreMsg {
+            height: 1,
+            pool: 0,
+            id: id.clone(),
+            dc_digest: [0; 32],
+            pool_rec: [0; 32],
+            omega: zero.clone(),
+        };
+        let rel = RelMsg {
+            height: 1,
+            pool: 0,
+            id: id.clone(),
+            dc_digest: [0; 32],
+            wc_digest: [0; 32],
+            z1: zero.clone(),
+            z3: zero,
+        };
+        let echo = EchoMsg {
+            height: 1,
+            pool: 0,
+            id,
+            w_digest: [0; 32],
+        };
+        let sig = pqtr_core::sig::SIG_LEN;
+        let sizes = (
+            params.mpk_bytes(),
+            params.ct_kem_bytes(),
+            pre.wire_bytes(params.q_bits) + sig,
+            echo.wire_bytes() + sig,
+            rel.wire_bytes(params.q_bits) + sig,
+        );
+        let p = C1Params::P_R4096;
+        assert_eq!((sizes.0, sizes.1), (p.mpk_bytes(), p.ct_kem_bytes()));
+        assert_eq!(
+            sizes,
+            (31_296, 74_400, 34_687, 3_423, 65_919),
+            "{}",
+            params.name
+        );
+        eprintln!(
+            "{}: mpk {} B, ciphertext (KEM part) {} B, omega {} B, echo {} B, zeta {} B (signatures included)",
+            params.name, sizes.0, sizes.1, sizes.2, sizes.3, sizes.4
+        );
+    }
+}

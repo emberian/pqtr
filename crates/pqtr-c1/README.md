@@ -32,8 +32,9 @@ One epoch:
 
 Source files:
 
-- `src/params.rs`: parameter profiles, `Setup`, and the switches that tests use to turn one
-  mechanism off (always on outside tests).
+- `src/params.rs`: parameter profiles (`P_R4096_N4` and `P_R4096_N7` for committees of four
+  and seven, `P_R4096` for 100, `P_R4096_N2000` for 2000; `docs/c1/v2/params.md` §7), `Setup`,
+  and the switches that tests use to turn one mechanism off (always on outside tests).
 - `src/dealing.rs`: a dealing session: headers, sealed envelopes, complaints, answers, verdict.
 - `src/v3s.rs`: the proof of a dealing: one commitment to every share, masked combinations fixed
   before the challenge matrices, a norm vector and four projected combinations per block (384 rows).

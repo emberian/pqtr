@@ -1,0 +1,17 @@
+d = 4096, q = 2305843009213554689 = 2^61.000000, M = 2048, Q = 2^36
+B_hint = 2^68.4158; (C4) needs sigma_0 >= sqrt(2) eta(Z^4096) = 3.146824
+== P-R4096-N4: n = 4, f = 1, honest DKG dealers n - 2f = 2
+   sigma_p,deal = 226,279,000,000 = 2^37.7193 (exact least 226,278,833,051); sigma'_p = 2^37.0583; sigma~_p = 2^37.0577
+   (C4) sigma_0 = 3.146825; at 0.995 times the width 3.140795
+   (C1) True; (C2) sigma'_p' allows a trapdoor up to 1.2666 sqrt(q) (needs >= 1.24); (C3) 2^32.00 >= eta(Z^4096) = 2.225
+   sigma_s,hon = sqrt(2) * 4 = 5.657
+== P-R4096-N7: n = 7, f = 2, honest DKG dealers n - 2f = 3
+   sigma_p,deal = 182,306,000,000 = 2^37.4076 (exact least 182,305,710,891); sigma'_p = 2^36.7466; sigma~_p = 2^36.7456
+   (C4) sigma_0 = 3.146827; at 0.995 times the width 3.137543
+   (C1) True; (C2) sigma'_p' allows a trapdoor up to 1.2666 sqrt(q) (needs >= 1.24); (C3) 2^32.00 >= eta(Z^4096) = 2.225
+   sigma_s,hon = sqrt(3) * 4 = 6.928
+== P-R4096 (check): n = 100, f = 33, honest DKG dealers n - 2f = 34
+   sigma_p,deal = 142,401,000,000 = 2^37.0512 (exact least 142,400,532,406); sigma'_p = 2^36.3902; sigma~_p = 2^36.3886
+   (C4) sigma_0 = 3.146834; at 0.995 times the width 3.131634
+   (C1) True; (C2) sigma'_p' allows a trapdoor up to 1.2666 sqrt(q) (needs >= 1.24); (C3) 2^32.00 >= eta(Z^4096) = 2.225
+   sigma_s,hon = sqrt(34) * 4 = 23.324

@@ -94,3 +94,9 @@ P-R4096-N2000     n = 2000 DKG  (2000 dealers): M =  8,576; t1 = 42 (term 2^-223
 operation counts for one Prep dealing as built (multiply-adds):
 n = 100: receiver, masked combinations t1 M = 78,336; polynomials at its point t1 (f+1) + 2 T2 f = 468; dealer, g: t1 M (f+1) = 2,663,424; u: T2 M (f+1) = 1,775,616
 n = 2000: receiver, masked combinations t1 M = 548,352; polynomials at its point t1 (f+1) + 2 T2 f = 33,342; dealer, g: t1 M (f+1) = 365,750,784; u: T2 M (f+1) = 34,833,408
+
+== 8. as built, small committees ==
+P-R4096-N4  n = 4 f = 1 Prep (3 dealers): M = 13,056; t1 = 5 (term 2^-236.6); header 9,432; envelope 99,841; received per validator 327,819 B; sent per dealer 408,796 B
+P-R4096-N4  n = 4 f = 1 DKG  (4 dealers): M =  8,576; t1 = 5 (term 2^-239.7); header 6,473; envelope 65,681; received per validator 288,616 B; sent per dealer 269,197 B
+P-R4096-N7  n = 7 f = 2 Prep (5 dealers): M = 13,056; t1 = 5 (term 2^-232.7); header 9,531; envelope 99,905; received per validator 547,180 B; sent per dealer 708,866 B
+P-R4096-N7  n = 7 f = 2 DKG  (7 dealers): M =  8,576; t1 = 5 (term 2^-235.8); header 6,542; envelope 65,745; received per validator 506,009 B; sent per dealer 466,757 B

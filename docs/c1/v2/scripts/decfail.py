@@ -93,6 +93,12 @@ PROFILES = {
     "P_R4096_N2000": dict(n=2000, f=666, d=4096, q=0x3FFF_FFFF_FFFF_0001, beta_bits=50,
                           sigma_p_deal=19_938_100_000.0, sigma_p_prime_deal=9_603_838_836.0,
                           sigma_r=1.0, nu_u1=33, nu_u2=2, nu_v=57, gamma_dec=12.6, gamma_key=12.6),
+    "P_R4096_N4": dict(n=4, f=1, d=4096, q=0x1FFF_FFFF_FFFD_E001, beta_bits=49,
+                       sigma_p_deal=226_279_000_000.0, sigma_p_prime_deal=6_790_939_566.0,
+                       sigma_r=1.0, nu_u1=33, nu_u2=5, nu_v=56, gamma_dec=12.6, gamma_key=12.6),
+    "P_R4096_N7": dict(n=7, f=2, d=4096, q=0x1FFF_FFFF_FFFD_E001, beta_bits=49,
+                       sigma_p_deal=182_306_000_000.0, sigma_p_prime_deal=6_790_939_566.0,
+                       sigma_r=1.0, nu_u1=33, nu_u2=5, nu_v=56, gamma_dec=12.6, gamma_key=12.6),
 }
 
 # ---------------------------------------------------------------- the sampler of gauss.rs, exactly
@@ -475,13 +481,25 @@ def sum_signed(x, y, i, d):
 def check_params(path):
     src = open(path).read()
     ok = True
-    for name, p in PROFILES.items():
+    def body_of(name):
+        """The fields of a profile, with those of the profile it copies (`..Self::BASE`) after
+        its own."""
         m = re.search(r"pub const %s: Self = Self \{(.*?)\n    \};" % name, src, re.S)
         if not m:
+            return None
+        body = m.group(1)
+        base = re.search(r"\.\.Self::(\w+)", body)
+        if base:
+            rest = body_of(base.group(1))
+            body = body + "\n" + (rest or "")
+        return body
+
+    for name, p in PROFILES.items():
+        body = body_of(name)
+        if body is None:
             print("params.rs: profile %s not found" % name)
             ok = False
             continue
-        body = m.group(1)
         for key in ("d", "q", "beta_bits", "sigma_p_deal", "sigma_p_prime_deal", "sigma_r",
                     "nu_u1", "nu_u2", "nu_v", "gamma_dec", "gamma_key"):
             mm = re.search(r"\b%s:\s*([0-9a-fA-Fx_.]+)" % key, body)

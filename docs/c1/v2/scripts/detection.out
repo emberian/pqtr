@@ -21,6 +21,12 @@ P-R4096 p3: proved norm b = 2^42.30; q / b = 2^18.70 (needs >= 40 = 2^5.32); eps
 P-R4096-N2000 (s', s): proved norm b = 2^12.63; q / b = 2^49.37 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
 P-R4096-N2000 (p0, p1): proved norm b = 2^44.18; q / b = 2^17.82 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
 P-R4096-N2000 p3: proved norm b = 2^42.80; q / b = 2^19.20 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N4 (s', s): proved norm b = 2^12.63; q / b = 2^48.37 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N4 (p0, p1): proved norm b = 2^47.68; q / b = 2^13.32 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N4 p3: proved norm b = 2^42.30; q / b = 2^18.70 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N7 (s', s): proved norm b = 2^12.63; q / b = 2^48.37 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N7 (p0, p1): proved norm b = 2^47.37; q / b = 2^13.63 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N7 p3: proved norm b = 2^42.30; q / b = 2^18.70 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
 
 == honest dealer: Pr[own proof fails] (Lemma L step 3) ==
 dim 8192: Pr[||x||^2 > 1.33 sigma^2 dim] <= 2^-264.9; below that, B'^2 = 2.481 x rows x (1.33 dim/2 + 4 B_R) and Pr[retry] <= 2^-158.6

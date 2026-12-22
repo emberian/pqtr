@@ -79,7 +79,9 @@ def main():
                   f"modulus condition q >= {40 * bp / sqrt(rho[bits]):.0f} sigma_deal")
     print("\n== the modulus condition for the profiles of params.rs (lambda = 192) ==")
     profiles = (("P-R4096", 2 ** 61 - 139263, 6.324555320336759, 142396757250.0, 6790939566.0),
-                ("P-R4096-N2000", 2 ** 62 - 65535, 6.324555320336759, 19934814683.0, 9603838836.0))
+                ("P-R4096-N2000", 2 ** 62 - 65535, 6.324555320336759, 19934814683.0, 9603838836.0),
+                ("P-R4096-N4", 2 ** 61 - 139263, 6.324555320336759, 226279000000.0, 6790939566.0),
+                ("P-R4096-N7", 2 ** 61 - 139263, 6.324555320336759, 182306000000.0, 6790939566.0))
     for name, q, ss, sp, spp in profiles:
         for label, dim, sigma in (("(s', s)", 8192, ss), ("(p0, p1)", 8192, sp), ("p3", 4096, spp)):
             b = norm_bound(ROWS, dim) / sqrt(rho[192]) * sigma

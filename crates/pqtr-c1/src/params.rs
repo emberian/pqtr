@@ -2,7 +2,8 @@
 //!
 //! The ring is `R_q = Z_q[X]/(X^d + 1)` with `d` a power of two and `q ≡ 1 (mod 2d)`; both are
 //! fields of [`C1Params`], not constants. `P_R4096` is the profile of `docs/c1/v2/params.md` §3.
-//! `P_R4096_N2000` is derived in `docs/c1/v2/IMPLEMENTATION_NOTES.md` for `n = 2000`.
+//! `P_R4096_N2000` is derived in `docs/c1/v2/IMPLEMENTATION_NOTES.md` for `n = 2000`;
+//! `P_R4096_N4` and `P_R4096_N7` in `docs/c1/v2/params.md` §7.6 for committees of four and seven.
 //! `TOY_D256` keeps every width of `P_R4096` at degree 256; it has no security and exists so that
 //! protocol-logic tests are fast.
 
@@ -122,6 +123,38 @@ impl C1Params {
         max_f: 666,
         min_honest_dkg_dealers: 667,
     };
+
+    /// Derived for a committee of four, `n = 4, f = 1` (params.md §7.6). Everything is
+    /// `P_R4096` except the three figures that depend on the committee: `max_f = 1`, two honest
+    /// DKG dealers (`n - 2f`), and the mask width, the least that meets (C4) with two honest DKG
+    /// dealers (`docs/c1/v2/scripts/small_profiles.py`). The trapdoor secret is narrower with
+    /// fewer honest dealers, so (C4) leaves less room for the hint term than at `n = 100` and the
+    /// masks are wider. Sizes of keys, ciphertexts and release messages are `P_R4096`'s.
+    pub const P_R4096_N4: Self = Self {
+        name: "P-R4096-N4",
+        sigma_p_deal: 226_279_000_000.0, // 2^37.72, the least width for (C4) with 2 honest DKG dealers
+        max_f: 1,
+        min_honest_dkg_dealers: 2,
+        ..Self::P_R4096
+    };
+
+    /// Derived for a committee of seven, `n = 7, f = 2`, as [`Self::P_R4096_N4`] with three
+    /// honest DKG dealers.
+    pub const P_R4096_N7: Self = Self {
+        name: "P-R4096-N7",
+        sigma_p_deal: 182_306_000_000.0, // 2^37.41, the least width for (C4) with 3 honest DKG dealers
+        max_f: 2,
+        min_honest_dkg_dealers: 3,
+        ..Self::P_R4096
+    };
+
+    /// The profiles with a security claim, each with the one `(n, f)` it was derived for.
+    pub const PROFILES: [(Self, usize, usize); 4] = [
+        (Self::P_R4096_N4, 4, 1),
+        (Self::P_R4096_N7, 7, 2),
+        (Self::P_R4096, 100, 33),
+        (Self::P_R4096_N2000, 2000, 666),
+    ];
 
     /// Degree-256 copy of `P_R4096` for fast protocol tests. Not a security profile, so it
     /// accepts every `(n, f)`.

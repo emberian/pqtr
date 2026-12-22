@@ -209,6 +209,28 @@ def as_built():
         print(f"n = {n}: receiver, masked combinations t1 M = {t1 * m:,d}; polynomials at its point t1 (f+1) + 2 T2 f = {t1 * (f + 1) + 2 * T2 * f:,d}; "
               f"dealer, g: t1 M (f+1) = {t1 * m * (f + 1):,d}; u: T2 M (f+1) = {T2 * m * (f + 1):,d}")
 
+SMALL = (                  # name, q, q_bits, n, f: the small-committee profiles of params.rs at their own shapes
+    ("P-R4096-N4", 0x1FFF_FFFF_FFFD_E001, 61, 4, 1),
+    ("P-R4096-N7", 0x1FFF_FFFF_FFFD_E001, 61, 7, 2),
+)
+
+def small_committees():
+    """The sizes of section 7 for the profiles P-R4096-N4 and P-R4096-N7 (params.md section 7.6)
+    at the one shape each was derived for. Checked byte for byte by the Rust test
+    c1v2_small_committee_sizes."""
+    print("\n== 8. as built, small committees ==")
+    for name, q, q_bits, n, f in SMALL:
+        for session, blocks, dealers in (("Prep", PREP_BLOCKS, 2 * f + 1), ("DKG", DKG_BLOCKS, n)):
+            m = sum(dim + ROWS for dim in blocks)
+            t1 = 0
+            while comb(n - 1, f + 2) * m ** t1 * 2 ** TAIL > q ** t1:
+                t1 += 1
+            term = log2(comb(n - 1, f + 2)) - t1 * (log2(q) - log2(m))
+            header, envelope, received, sent = sizes_built(n, f, q_bits, blocks, dealers, t1)
+            print(f"{name:11s} n = {n} f = {f} {session:4s} ({dealers} dealers): M = {m:6,d}; t1 = {t1} (term 2^{term:.1f}); "
+                  f"header {header:,d}; envelope {envelope:,d}; received per validator {received:,d} B; sent per dealer {sent:,d} B")
+
 if __name__ == "__main__":
     main()
     as_built()
+    small_committees()
