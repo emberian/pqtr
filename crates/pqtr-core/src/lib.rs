@@ -1,5 +1,6 @@
 //! Canonical public encodings, commitments and one-time body encryption.
 #![deny(unsafe_code)]
+pub mod auth;
 pub mod body;
 pub mod merkle;
 pub mod shake_lanes;
