@@ -252,7 +252,7 @@ def main():
     rho128 = table[(256, 128)]
     rho136 = table[(256, 136)]
     print(f"RHO_128 = {rho128}   (one fixed vector)")
-    print(f"RHO_136 = {rho136}   (64 sign candidates per slot and 2^-2 to spare)")
+    print(f"RHO_136 = {rho136}   (128 sign candidates per slot and 2^-1 to spare)")
 
 if __name__ == "__main__":
     main()

@@ -74,4 +74,4 @@ coprime pair         rho=27.86:  -155.0  -195.4  -318.9; rho=25.46:  -167.3  -21
 
 == constants for the crate (rows = 256) ==
 RHO_128 = 27.86   (one fixed vector)
-RHO_136 = 25.46   (64 sign candidates per slot and 2^-2 to spare)
+RHO_136 = 25.46   (128 sign candidates per slot and 2^-1 to spare)
