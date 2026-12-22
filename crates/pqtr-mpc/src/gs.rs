@@ -28,6 +28,21 @@ pub fn gs_params(n: usize, d: usize, min_agree: usize, cap: usize) -> Option<(us
     None
 }
 
+/// The smallest agreement in `floor ..= n` that [`gs_params`] can decode at a multiplicity of at
+/// most `s` (`None` if not even agreement `n` can). For a fixed bound on the multiplicity, what is
+/// decodable grows with the agreement, so this is a binary search.
+pub fn smallest_agreement(n: usize, d: usize, floor: usize, s: usize) -> Option<usize> {
+    if floor > n || gs_params(n, d, n, s).is_none() {
+        return None;
+    }
+    let (mut lo, mut hi) = (floor, n);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if gs_params(n, d, mid, s).is_some() { hi = mid } else { lo = mid + 1 }
+    }
+    Some(lo)
+}
+
 fn horner(coeffs_low_first: &[F], x: F) -> F {
     coeffs_low_first.iter().rev().fold(F(0), |acc, &c| acc * x + c)
 }
@@ -203,6 +218,25 @@ mod tests {
         };
         assert_eq!([s(100, 8), s(100, 10), s(100, 12), s(100, 16)], [Some(3), Some(5), Some(17), None]);
         assert_eq!([s(2000, 128), s(2000, 160), s(2000, 192), s(2000, 223)], [Some(3), Some(4), Some(9), Some(167)]);
+    }
+
+    /// `smallest_agreement` is the least agreement `gs_params` accepts, at every bound on the
+    /// multiplicity; it falls as the bound rises and stays above `sqrt(n d)`.
+    #[test]
+    fn smallest_agreement_is_the_threshold_of_gs_params() {
+        for (n, d) in [(94usize, 40usize), (100, 40), (16, 6), (2000, 793)] {
+            let mut last = n + 1;
+            for s in 1..=24 {
+                let Some(a) = smallest_agreement(n, d, d + 1, s) else { continue };
+                assert!(gs_params(n, d, a, s).is_some() && (a == d + 1 || gs_params(n, d, a - 1, s).is_none()), "n = {n}, s = {s}");
+                assert!(a <= last && a * a > n * d);
+                last = a;
+            }
+            assert!(last <= n, "n = {n}: nothing decodable");
+        }
+        // The case of the audit's P0: 94 votes, degree 40, 67 agree. Multiplicity 2 reaches them.
+        assert_eq!([smallest_agreement(94, 40, 61, 1), smallest_agreement(94, 40, 61, 2)], [Some(68), Some(66)]);
+        assert_eq!(gs_params(94, 40, 61, 400), None);
     }
 
     /// `f` wrong votes of every structure are beyond the unique radius and inside the list radius.

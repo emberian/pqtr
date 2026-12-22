@@ -95,9 +95,13 @@ impl Params {
     /// Decode `ŝ` from `votes`, check `KeyValid`, derive `z`, and list the validators whose shares
     /// disagree.
     ///
-    /// With `m` votes of which `e` are wrong: unique decoding succeeds if `2e <= m - degree - 1`;
-    /// list decoding (packed shares) if `e <= f` and `(m - f)^2 > m * degree`. With every honest
-    /// validator voting, both cover all `f` corrupt ones for the widths `Params` admits.
+    /// With `m` votes of which `e` are wrong: unique decoding succeeds if `2e <= m - degree - 1`.
+    /// Packed shares are then list decoded, which succeeds if `e <= f` and the `m - e` right votes
+    /// are within reach of a multiplicity up to [`MAX_MULTIPLICITY`] (`gs::gs_params`; a little
+    /// more than `(m - e)^2 > m * degree`). With every honest validator voting that holds however
+    /// the `f` corrupt ones divide into silent and wrong, at the multiplicity that `f` wrong votes
+    /// among all `n` need or a smaller one, for every width `Params` admits. With honest votes
+    /// missing it may fail (`Uncorrectable`), and it then names nobody.
     /// `bad_validators` is empty unless at least `2f` votes agree with the decoded polynomials.
     pub fn release_attributed(self, ek: &[u8; 1184], votes: &[Share]) -> Result<ReleaseReport, ReleaseError> {
         let k = self.threshold();
@@ -124,7 +128,7 @@ impl Params {
             // radius of the votes (possible once packing puts the degree above f): look further.
             Some((s, bad)) if key_valid(&s) || self.ell_s == 1 => (s, bad),
             _ if self.ell_s == 1 => return Err(ReleaseError::Uncorrectable),
-            _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k), &key_valid).ok_or(ReleaseError::Uncorrectable)?,
+            _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k), &key_valid, ek).ok_or(ReleaseError::Uncorrectable)?,
         };
         validate_short_s_and_e(ek, &mut Zeroizing::new(s_hat.clone()))?;
         let mut dk = Zeroizing::new([0u8; 2400]);
@@ -200,54 +204,67 @@ pub(crate) fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], c
     Some((out, bad))
 }
 
-/// Decode beyond the unique radius: find the codewords of degree `<= d` that agree with at least
-/// `min_agree` columns on every row and whose values at `targets` satisfy `accept`.
+/// The largest multiplicity the list decoder goes to. `Params::with_widths` admits a stored width
+/// only if `f` wrong votes among all `n` are decodable within it (the default widths need 4 at
+/// most). The work of one decoding grows with the fourth power of the multiplicity.
+pub const MAX_MULTIPLICITY: usize = 24;
+
+/// Decode beyond the unique radius: find the codewords of degree `<= d` that agree with enough
+/// columns on every row and whose values at `targets` satisfy `accept`.
 ///
-/// One combination of the rows with weights drawn here, by the decoder, is list decoded
-/// (Guruswami–Sudan). A candidate gives a set of agreeing columns; the rows are interpolated from
-/// it and must agree on all of it. A wrong column can hide in one combination with probability
-/// `1/3329`; then that candidate fails and fresh weights are drawn. The weights are local, so no
-/// voter can aim at them, and the outcome does not depend on them: `accept` (`KeyValid`) admits
-/// one key.
-pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], min_agree: usize, accept: &dyn Fn(&[F]) -> bool) -> Option<(Vec<F>, BTreeSet<usize>)> {
+/// How many columns are wrong is not known, so the decoder does not ask for one fixed agreement.
+/// It goes through the multiplicities `1, 2, ..`, [`MAX_MULTIPLICITY`] at most, and at each asks
+/// for the smallest agreement that multiplicity can decode among the columns present (never less
+/// than `floor`). The true codeword is found at the first multiplicity whose agreement the right
+/// columns reach, so few wrong columns cost little, and a call fails only if the right columns are
+/// fewer than the smallest agreement the last multiplicity decodes (about `sqrt(m d)`).
+///
+/// At each step one combination of the rows, with weights drawn here by the decoder, is list
+/// decoded (Guruswami–Sudan). A candidate gives a set of agreeing columns, and the rows are decoded
+/// from those columns alone, within their unique radius. That matters when a wrong column hides
+/// in the combination (probability `1/3329` each): it is in the agreeing set and is corrected
+/// there like any error, as long as the hidden columns are at most half of what the set has
+/// beyond `d + 1`. Beyond that the candidate does not decode and fresh weights are drawn (eight
+/// draws per call at most). The weights are local, so no voter can aim at them, and the outcome
+/// does not depend on them: `accept` (`KeyValid`) admits one key.
+pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], floor: usize, accept: &dyn Fn(&[F]) -> bool, context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
     let rows = cols.first()?.len();
-    let nt = targets.len();
-    for _ in 0..8 {
-        let weights = crate::sharing::random(rows);
-        let combined: Vec<F> = cols.iter().map(|c| dot(c, &weights)).collect();
-        let mut candidates = crate::gs::list_decode(xs, d, min_agree, &combined, 24);
-        if candidates.is_empty() {
-            return None;
-        }
-        let agreement = |cand: &[F]| -> Vec<usize> { (0..xs.len()).filter(|&i| cand[i] == combined[i]).collect() };
-        candidates.sort_by_key(|c| std::cmp::Reverse(agreement(c).len()));
-        'candidate: for cand in &candidates {
-            let agree = agreement(cand);
-            let basis: Vec<F> = agree[..d + 1].iter().map(|&i| xs[i]).collect();
-            let mut all = targets.to_vec();
-            all.extend(agree[d + 1..].iter().map(|&i| xs[i]));
-            let m = interpolate(&basis, &all);
-            let mut out = vec![F(0); rows * nt];
-            let mut by = vec![F(0); d + 1];
-            for r in 0..rows {
-                by.iter_mut().zip(&agree).for_each(|(v, &i)| *v = cols[i][r]);
-                for (j, c) in m.chunks_exact(d + 1).enumerate() {
-                    let v = dot(c, &by);
-                    if j < nt {
-                        out[r * nt + j] = v;
-                    } else if v != cols[agree[d + 1 + j - nt]][r] {
-                        continue 'candidate;
-                    }
+    let m = xs.len();
+    let (mut reached, mut draws) = (m + 1, 0);
+    for s in 1..=MAX_MULTIPLICITY {
+        let Some(min_agree) = crate::gs::smallest_agreement(m, d, floor.max(d + 1), s).filter(|a| *a < reached) else { continue };
+        reached = min_agree;
+        loop {
+            draws += 1;
+            let weights = crate::sharing::random(rows);
+            let combined: Vec<F> = cols.iter().map(|c| dot(c, &weights)).collect();
+            let agreement = |cand: &[F]| -> Vec<usize> { (0..m).filter(|&i| cand[i] == combined[i]).collect() };
+            let mut candidates: Vec<Vec<usize>> = crate::gs::list_decode(xs, d, min_agree, &combined, s).iter().map(|c| agreement(c)).collect();
+            candidates.sort_by_key(|agree| std::cmp::Reverse(agree.len()));
+            let mut undecoded = false;
+            for agree in &candidates {
+                match decode_agreeing(xs, d, targets, cols, agree, context) {
+                    Some((out, good)) if accept(&out) => return Some((out, (0..m).filter(|i| !good.contains(i)).collect())),
+                    Some(_) => {}
+                    None => undecoded = true,
                 }
             }
-            if accept(&out) {
-                let bad = (0..xs.len()).filter(|i| !agree.contains(i)).collect();
-                return Some((out, bad));
+            if !undecoded || draws >= 8 {
+                break;
             }
         }
     }
     None
 }
+/// The rows that the columns `agree` lie on, decoded within the unique radius among those columns
+/// alone, and which of them are on those rows.
+pub(crate) fn decode_agreeing(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], agree: &[usize], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
+    let sub_xs: Vec<F> = agree.iter().map(|&i| xs[i]).collect();
+    let sub_cols: Vec<&[F]> = agree.iter().map(|&i| cols[i]).collect();
+    let (out, hidden) = decode_columns(&sub_xs, d + 1, targets, &sub_cols, context)?;
+    Some((out, agree.iter().enumerate().filter(|(pos, _)| !hidden.contains(pos)).map(|(_, &i)| i).collect()))
+}
+
 /// Full `KeyValid` on a serialized `(ek, dk)`: embedded `ek`, `H(ek)`, canonical `ŝ`, `s, e in [-2, 2]`,
 /// and `z` equal to the derived value.
 pub fn validate_dk_against_ek(ek: &[u8; 1184], dk: &[u8; 2400]) -> Result<(), ReleaseError> {

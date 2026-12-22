@@ -106,11 +106,13 @@ impl Params {
     /// Packed generation and storage with the default widths: `ell` is `floor(f / 3) + 1` rounded
     /// down to a divisor of 768 (12 at `n = 100`, 192 at `n = 2000`), and stored blocks are two
     /// thirds as wide (8 and 128), which keeps release list-decodable against `f` wrong votes at a
-    /// small multiplicity. For `n < 10` this is the unpacked protocol.
+    /// small multiplicity (4 at most). Where slot points would meet member points (`n >= 3074`)
+    /// the next narrower width that fits is taken, down to the unpacked protocol at `n = 3328`.
+    /// For `n < 10` this is the unpacked protocol too.
     pub fn packed(n: usize) -> Option<Self> {
         let f = n.checked_sub(1)? / 3;
-        let ell = divisor_of_768_up_to(f / 3 + 1);
-        Self::with_widths(n, ell, divisor_of_768_up_to(2 * ell / 3))
+        let widest = (f / 3 + 1).min(3329usize.saturating_sub(n));
+        (1..=widest.max(1)).rev().filter(|ell| 768 % ell == 0).find_map(|ell| Self::with_widths(n, ell, divisor_of_768_up_to(2 * ell / 3)))
     }
 
     /// Packed generation with `ell` keys per chunk and stored blocks of `ell_s` coefficients.
@@ -118,8 +120,9 @@ impl Params {
     /// `ell_s <= ell`; every posted polynomial is fixed by the honest shares
     /// (`f + 2 ell - 2 <= 2f`, which also gives the `2 (f + ell - 1) + 1 <= n` members that
     /// squaring needs); slot points and member points are distinct (`n + ell <= 3329`); `f` wrong
-    /// votes among `n` are list-decodable at release (`(n - f)^2 > n (f + ell_s - 1)`); and a
-    /// release vote has an even number of elements.
+    /// votes among all `n` are list-decodable at release by the decoder as it is built, that is at
+    /// a multiplicity of at most [`release::MAX_MULTIPLICITY`] (which needs a little more than
+    /// `(n - f)^2 > n (f + ell_s - 1)`); and a release vote has an even number of elements.
     pub fn with_widths(n: usize, ell: usize, ell_s: usize) -> Option<Self> {
         let p = Self::new(n)?;
         let f = p.f;
@@ -131,7 +134,7 @@ impl Params {
             && ell_s <= ell
             && (ell == 1 || 2 * ell <= f + 2)
             && n + ell <= 3329
-            && (n - f) * (n - f) > n * (f + ell_s - 1);
+            && (ell_s == 1 || gs::gs_params(n, f + ell_s - 1, n - f, release::MAX_MULTIPLICITY).is_some());
         ok.then_some(Self { ell, ell_s, ..p })
     }
 
@@ -392,5 +395,7 @@ pub(crate) fn run_with_elimination<'i>(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_audit;
 #[cfg(test)]
 mod tests_packed;

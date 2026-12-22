@@ -20,20 +20,20 @@ use crate::{
 use pqtr_core::sha3_256;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn pk(n: usize, ell: usize, ell_s: usize) -> Params {
+pub(crate) fn pk(n: usize, ell: usize, ell_s: usize) -> Params {
     Params::with_widths(n, ell, ell_s).unwrap()
 }
 
 /// `n = 10`, `f = 3`, two keys per chunk, stored blocks of two coefficients, every share sent, and
 /// fixed roles in a session of all ten: member `i` is a collector (rows `619 i ..`) and a king of
 /// the storage step; members 0, 1, 2 are the kings of the three compression levels; member 3 opens.
-fn fixed() -> Params {
+pub(crate) fn fixed() -> Params {
     Params { rotation: Some(0), ..pk(10, 2, 2).with_seeded_dealing(false) }
 }
 
 /// Run a generation of `keys` keys against corrupt parties acting by `act`; blame must be sound and
 /// every key valid.
-fn run(p: Params, keys: usize, corrupt: &[Pid], act: impl FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing) -> (KeyGenOutput, BTreeSet<Pid>) {
+pub(crate) fn run(p: Params, keys: usize, corrupt: &[Pid], act: impl FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing) -> (KeyGenOutput, BTreeSet<Pid>) {
     let set: BTreeSet<Pid> = corrupt.iter().copied().collect();
     let mut adv = adversary(corrupt, act);
     let rhos: Vec<[u8; 32]> = (0..keys).map(|_| random32()).collect();
@@ -46,24 +46,24 @@ fn run(p: Params, keys: usize, corrupt: &[Pid], act: impl FnMut(&AdvCtx<'_>, Pid
 }
 
 /// The first attempt aborted at `check` and the replay blamed exactly `blamed`.
-fn assert_caught(out: &KeyGenOutput, check: PackedCheck, blamed: &[Pid]) {
+pub(crate) fn assert_caught(out: &KeyGenOutput, check: PackedCheck, blamed: &[Pid]) {
     assert_eq!(out.report.attempts[0].reason, Some(AbortReason::Check(CheckFailure::Packed(check))));
     assert_eq!(out.report.attempts[0].dispute.blamed, blamed.iter().copied().collect());
     assert_eq!(out.report.attempts.len(), 2);
 }
 
 /// Is this the first attempt (all ten members, nothing relayed)?
-fn first(ctx: &AdvCtx<'_>) -> bool {
+pub(crate) fn first(ctx: &AdvCtx<'_>) -> bool {
     ctx.plan.committees[0].members.len() == 10 && ctx.plan.relay.is_empty()
 }
 
 /// What a public function of the session would give as coin `i`: the adversary's best guess.
-fn guess(ctx: &AdvCtx<'_>, i: u8) -> pqtr_core::Hash {
+pub(crate) fn guess(ctx: &AdvCtx<'_>, i: u8) -> pqtr_core::Hash {
     sha3_256(&[b"guess", &ctx.plan.session, &[i]])
 }
 
 /// Rerun a corrupt party's honest program up to and including `upto`.
-fn rerun<'a>(ctx: &'a AdvCtx<'_>, me: Pid, upto: Round) -> Party<'a> {
+pub(crate) fn rerun<'a>(ctx: &'a AdvCtx<'_>, me: Pid, upto: Round) -> Party<'a> {
     let mut party = Party::new(ctx.plan, me, ctx.corrupt_seeds[&me]);
     for round in ctx.plan.schedule() {
         party.step(round, &|r| ctx.inbox(me, r), ctx.chain);
@@ -75,20 +75,20 @@ fn rerun<'a>(ctx: &'a AdvCtx<'_>, me: Pid, upto: Round) -> Party<'a> {
 }
 
 /// Slot `u` of a polynomial of degree `< ell` from its evaluations at the members (in order).
-fn slot_of(pk: &Packed, evals: &[F], u: usize) -> F {
+pub(crate) fn slot_of(pk: &Packed, evals: &[F], u: usize) -> F {
     dot(&interpolate(&pk.alpha[..pk.ell], &[pk.beta[u]]), &evals[..pk.ell])
 }
 
 /// In messages to all members (in member order), add `delta` to slot `u` of the polynomial whose
 /// evaluations sit at position `pos` (it stays a polynomial of degree `< ell`).
-fn add_to_slot(pk: &Packed, p2p: &mut [(Pid, Vec<F>)], pos: usize, u: usize, delta: F) {
+pub(crate) fn add_to_slot(pk: &Packed, p2p: &mut [(Pid, Vec<F>)], pos: usize, u: usize, delta: F) {
     for (j, (_, body)) in p2p.iter_mut().enumerate() {
         body[pos] = body[pos] + delta * pk.e[j * pk.ell + u];
     }
 }
 
 /// A collector's main row (by position) whose two slots are live, and the slot values of its `U` and `C`.
-fn live_row(pk: &Packed, p2p: &[(Pid, Vec<F>)], from: usize) -> (usize, Vec<F>, Vec<F>) {
+pub(crate) fn live_row(pk: &Packed, p2p: &[(Pid, Vec<F>)], from: usize) -> (usize, Vec<F>, Vec<F>) {
     for mi in from.. {
         let evals = |pos: usize| -> Vec<F> { p2p.iter().map(|(_, b)| b[pos]).collect() };
         let (ue, ce) = (evals(2 * mi), evals(2 * mi + 1));
@@ -468,7 +468,7 @@ fn a_degree_2d_opening_is_forgeable_and_is_refused_as_evidence() {
 }
 
 /// Drive honest parties through a session up to and including `upto`, delivering by hand.
-fn drive(plan: &Plan, upto: Round) -> (Vec<Party<'_>>, Chain) {
+pub(crate) fn drive(plan: &Plan, upto: Round) -> (Vec<Party<'_>>, Chain) {
     let mut parties: Vec<Party<'_>> = plan.participants().into_iter().map(|p| Party::new(plan, p, random32())).collect();
     let mut chain = Chain::default();
     let mut boxes: BTreeMap<(Round, Pid), BTreeMap<Pid, Vec<F>>> = BTreeMap::new();
@@ -892,9 +892,9 @@ fn packed_parties_erase_before_anything_of_t_hat_leaves_them() {
 }
 
 /// An adversary that also delays finality of the check round to some honest parties beyond Δ.
-struct Delaying<A> {
-    inner: A,
-    late: BTreeSet<Pid>,
+pub(crate) struct Delaying<A> {
+    pub(crate) inner: A,
+    pub(crate) late: BTreeSet<Pid>,
 }
 
 impl<A: Adversary> Adversary for Delaying<A> {
