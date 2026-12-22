@@ -886,7 +886,15 @@
   "crates": [
    "crates/pqtr-tske"
   ],
-  "files": {},
+  "files": {
+   "pqtr:docs/c1/scripts/rerun/out/tske_crate.jsonl": "output of the lattice estimator that params.py reads",
+   "pqtr:docs/c1/scripts/rerun/out/tske_scale.jsonl": "output of the lattice estimator that params.py reads",
+   "pqtr:docs/c1/scripts/rerun/out/tske_passes.jsonl": "output of the lattice estimator that params.py reads",
+   "pqtr:docs/c1/scripts/rerun/specs/tske_crate.json": "the instances given to the lattice estimator",
+   "pqtr:docs/c1/scripts/rerun/specs/tske_scale.json": "the instances given to the lattice estimator",
+   "pqtr:docs/c1/scripts/rerun/specs/tske_passes.json": "the instances given to the lattice estimator",
+   "pqtr:docs/c1/scripts/rerun/est.py": "runs the lattice estimator on a list of instances"
+  },
   "reproduce": [
    {
     "id": "params",
@@ -1067,9 +1075,9 @@
    },
    {
     "id": "n100-silent",
-    "shows": "n = 100 with systematic openings and validators that withhold: bytes, and times that depend on the machine",
+    "shows": "n = 100 with validators that withhold, with systematic and with majority openings: bytes, and times that depend on the machine",
     "cwd": "code/research/pq-shuffle-rs",
-    "cmd": "cargo run --release -- 100 4096 40 mac 1 systematic withhold",
+    "cmd": "cargo run --release -- 100 4096 40 mac 1 systematic withhold && cargo run --release -- 100 4096 40 mac 1 majority withhold",
     "saved": "measurements/n100-silent.out",
     "mixed": true
    },

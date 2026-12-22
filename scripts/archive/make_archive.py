@@ -372,9 +372,10 @@ class Archive:
                  '  case "$want" in *" $1 "*) ;; "  ") [ "$2" = no ] || return 0 ;; *) return 0 ;; esac',
                  '  echo "== $1: $6"', '  if ! (cd "$top/$3" && bash -c "$6") > "$top/reproduced/$1.out" 2> "$top/reproduced/$1.err"; then echo "   FAILED, see reproduced/$1.err"; bad=1; return; fi',
                  '  [ -n "$4" ] || { echo "   ok (no saved output)"; return; }',
-                 "  # An output that mixes sizes with times: both streams, without the build tool's lines, times masked, as a set of lines.",
-                 "  mixed() { grep -hvE '^ *(Compiling|Finished|Running|Downloaded|Downloading|Locking|Updating|Blocking|warning|running [0-9]+ tests?|test |$)' \"$@\" "
-                 "| sed -E 's/[0-9.]+ ?(ms|s|us)([^a-z]|$)/T\\2/g' | sort -u; }",
+                 "  # An output that mixes sizes with times: both streams as a set of lines, without the lines of the build tool, of the",
+                 "  # test runner and of a transcript (commands, peak memory), with times masked and spacing evened out (a column of times is aligned to its widest entry).",
+                 "  mixed() { grep -hvE '^ *(Compiling|Finished|Running|Downloaded|Downloading|Locking|Updating|Blocking|warning|running [0-9]+ tests?|test result:|test .* has been running for|\\$ |\tMaximum resident set size|$)' \"$@\" "
+                 "| sed -E 's/^test [^ ]+ \\.\\.\\. //; s/[0-9.]+ ?(ms|s|us)([^a-z]|$)/T\\2/g; s/ +/ /g; s/^ //; s/ $//' | grep -vE '^(ok)?$' | sort -u; }",
                  '  if [ "$5" = yes ]; then diff <(mixed "$top/reproduced/$1.out" "$top/reproduced/$1.err") <(mixed "$top/$3/$4") > "$top/reproduced/$1.diff"',
                  '  else diff "$top/reproduced/$1.out" "$top/$3/$4" > "$top/reproduced/$1.diff"; fi',
                  '  if [ $? = 0 ]; then echo "   same as the saved output"; else echo "   DIFFERS from the saved output, see reproduced/$1.diff"; bad=1; fi', "}"]
