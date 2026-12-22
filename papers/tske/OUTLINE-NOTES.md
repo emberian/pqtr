@@ -476,3 +476,125 @@ after all. The layer runs in the same code base and was measured with the shares
 `arlynx2026when` kept for what that paper still shows: the six rounds, the two rules, and why a sender-named
 share cannot ride on a precommit without such a layer. The bibliography entry `arlynx2026when` has that paper's
 new subtitle ("Threshold key release on the outcome of BFT consensus").
+
+## The per-round layer's sizes, corrected (22 December 2026, code lane `tske-finish`)
+
+The sizes this paper's text and the earlier draft of paper 1 quote for the layer cannot be reproduced and were too small. `Layer::wire_len` counted correction limbs at 20 bits and list lengths in 2 and 4 bytes; since `0f19a09` the encoding a vote signs (`Layer::encode`) writes each limb in 4 bytes and each length in 8, and that encoding is the only one the crate has. The two measurements assert that the two agree and panicked. `wire_len` is now the length of `encode` (test `a_layers_wire_length_is_the_length_of_its_encoding`), and the measurements are re-run: `crates/pqtr-tske/research/measure-layer-n100.out`, `-n2000.out`. [RAN] Two errors of the measurement itself are corrected with it: the sealed share carries the 32-byte salt of its leaf, and its Merkle path in a 64-slot pool has 13 siblings (64 × 128 leaves), not 6. Account: `docs/reports/pqtr-tske.md`, top section, §5.
+
+Epoch of 1,024 enumerated rounds, ML-DSA-65 signatures, one slot share of this paper's scheme (3,050 B with its path and salt).
+
+| bytes | n = 100 | n = 2000 | was |
+|---|---|---|---|
+| Seed and Merkle path | 364 | 364 | 357 |
+| Corrections, 52 per seat past 2f+1, and 8 | 1,724 | 34,692 | 1,075; 21,680 ("32.5 per seat") |
+| Tags, 8 per seat, and 8 | 808 | 16,008 | 802; 16,002 |
+| Round-key part of a precommit | 2,896 | 51,064 | 2,234; 38,039 |
+| Precommit with layer | 9,359 | 57,527 | 8,437; 44,242 |
+| Bare precommit | 3,357 | 3,357 | 3,357 |
+| Bare precommit plus signed release | 9,781 | 9,781 | 9,525 |
+| Pad grants sent per validator per epoch | 3.3 MB | 66.5 MB | the same |
+
+What a sentence may say now. [INFERRED from the table]
+- The cost per validator per epoch, the pad grants, is unchanged: 32.5 B per pair and enumerated round (13 limbs of 20 bits, sent once, in no vote), 3.3 MB at n = 100 and 66.5 MB at n = 2000.
+- At n = 100 a precommit with its layer is 9,359 B against 3,357 B bare, and still smaller than a bare precommit followed by a signed release (by 422 B, not 1,088).
+- The two are equal near n = 115, not 155.
+- At n = 2000 a precommit with its layer is about 17 times a bare one, not 13.
+- "32.5 per seat past 2f+1" is no longer the size of a correction on a vote: it is 52 B (13 limbs of 4 bytes). 32.5 B remains the size of a pad in a grant.
+- The sealed share is 3,050 B (2,794 was without the salt and with a path of 6).
+
+Lines that quote the old figures: `papers/tske/main.tex`, the paragraph "Release after the decision costs one message…" ("a precommit at n = 100 is 8,437 bytes against 3,357 bytes bare"); the row "per-round layer figures (8,437 and 3,357 B; 3.3 MB)" of this paper's claims table; `papers/consensus-release/old/main-2026-12-22.tex`, Table 3 with its caption and the paragraph "Cost" after it; `docs/reports/pqtr-roundkey.md` §0 item 5 and §7.
+
+## The per-round layer and curious seats: verdict (lane `consA-rest`, 22 December 2026)
+
+Asked: is the rewrite's sentence true (Section 7, "With the layer on, the collusion threshold is f again", and
+Appendix B.1, "Curious seats do not fit beside them", both marked argued)? Checked against
+`crates/pqtr-tske/src/roundkey.rs` (read: the module text, `threshold_of(f) = 2f + 1`, `RoundSetup::pad`,
+`RoundBook::layer`, `RoundKeys::open_with_pads`) and the theories `Round_Key`, `Round_Layer`, `Round_Joint`.
+
+**Verdict: true, and the exact statement is sharper than the sentence.** A *curious* seat follows the protocol
+and hands the adversary everything it holds. With the layer on, a slot that loses is sealed against a coalition
+of f seats and against no coalition of f + 1, whatever mix of Byzantine and curious seats it is (at most f of
+them Byzantine, so that consensus holds). Against f Byzantine seats the layer therefore tolerates **zero**
+curious seats, not f. Release after the decision, with the layer off, keeps the paper's 2f.
+
+Why. Let b seats be Byzantine and c curious, and let h be the number of other validators that send a non-nil
+precommit for a block B in one round ρ.
+- A sealing key of round ρ needs 2f + 1 seeds of round ρ (`threshold_of`). The coalition holds its own b + c
+  seeds of every round from set-up (a seat derives all its seeds from one master; `RoundSeeds`). Each of the h
+  precommits carries its sender's seed of ρ, opened against the commitment. So the layers of round ρ open when
+  b + c + h ≥ 2f + 1.
+- Each opened layer holds its dealer's share of the slot of B. With the coalition's own b + c shares that is
+  b + c + h shares of a key shared at degree 2f: the same condition gives the slot key.
+- A block that loses can have h = f in one round and no more (`losing_layers_sealed`: with f + 1 honest
+  precommits in a round the block is the only one that can still be decided). Curious seats count as honest for
+  that bound. So a losing slot can be read iff b + c + f ≥ 2f + 1, that is b + c ≥ f + 1.
+- The schedule exists: a round in which exactly f validators outside the coalition see the block's 2f + 1
+  prevotes before their timeout and the others precommit nil, then a later round that decides another block
+  (the six-round relocking run has it in every round of the losing block). Before GST the adversary chooses who
+  sees what; with b = 0 it needs the network to do so.
+- The rewrite's sentence is the case c = f: one precommit outside the coalition is then enough (f + f + 1), and
+  no special schedule is needed.
+
+**The attack as a lemma** (theory `Round_Curious`, session `Consensus_Coupling`; built under the session's own name, 22 December 07:27, with `Round_Slot`):
+
+```isabelle
+theorem losing_layer_with_curious:
+  assumes "execution.reach hinit (hstep f) x" "dec (ps (fst x) q) = Some (r', w)" "(i, r, v) ∈ snd x" "v ≠ w"
+  shows "card (kn f x r ∪ Cu) ≤ 2 * f + card Cu"
+
+theorem one_curious_seat_reaches_the_threshold:
+  "∃x :: bool tstate × (nat × nat × bool) set. execution.reach hinit (hstep 1) x
+     ∧ card (corr (fst x)) = 1
+     ∧ (∃q r. q < 4 ∧ q ∉ corr (fst x) ∧ dec (ps (fst x) q) = Some (r, True))
+     ∧ (0, 0, False) ∈ snd x
+     ∧ card (kn 1 x 0) = 2
+     ∧ (∀c. c ∉ kn 1 x 0 ⟶ card (insert c (kn 1 x 0)) = 2 * 1 + 1)"
+```
+
+`kn f x r` is the set of seats whose seed of round r the adversary holds in state x (corrupted, or sent a
+non-nil precommit of round r while honest; theory `Round_Slot`). The second theorem is the six-round execution
+of `Tendermint_Model` with f = 1: an honest party decides True, seat 0 has sent a layer for False in round 0,
+exactly two seats are known for round 0, and any third seat brings the count to the threshold 3. The first says
+the count is 2f + c at most. A Rust test of the same thing was requested from the lane that holds
+`tests_roundkey.rs` (a curious seat's round seed beside the corrupt seats' opens the losing block's layers of
+the six-round run); see the lane report for whether it landed.
+
+**The model.** None of `Round_Key`, `Round_Layer`, `Round_Joint` has a curious seat: the adversary's seats are
+`corr`, at most f. Their statements are for c = 0 and do not contradict the verdict. In `Round_Layer` a curious
+seat is a member of the known set K0; `layer_secrecy` then still holds as stated, but its opening oracle
+refuses at the threshold, and `losing_layer_below_threshold`, which says the refusal is never met, is false with
+one more known seat. In `Round_Joint` the step `gate` rests on `lost_not_crossed`, false in the same way.
+
+**Can a change to the layer restore 2f? Not at n = 3f + 1 with a release that costs no message.**
+- *Pads shared at degree 2f.* The sealing key already is a degree-2f sharing over the seats (the polynomial
+  through the first 2f + 1 pads, corrections for the rest). The degree is not what fails; the count is.
+- *Seeds that a single seat cannot derive.* A curious seat that has seen a block's prevotes can compute whatever
+  a precommitting validator would put in its vote, since it follows the same program on the same inputs. So in
+  the round in which f validators precommit a block that loses, b + c + f seats' contributions are in the
+  adversary's hands, however a contribution is derived.
+- *The count is forced.* For the certificate alone to open the slot, the 2f + 1 contributions of its voters
+  must suffice, so the threshold T is at most 2f + 1. For a losing block to stay sealed, b + c + f < T. Hence
+  b + c ≤ f. This is the companion paper's rule (the key reconstructs from exactly 2f + 1 shares, and 2f are
+  exposed for a losing block) read with curious seats added.
+- *What does restore it.* (i) More seats per fault: with n seats, quorum n − f and both thresholds n − f, a
+  losing block has at most f precommits outside the coalition in a round, and the condition
+  f + c + f < n − f gives c ≤ n − 3f − 1. For c = f that is n ≥ 4f + 1 (quorum and degree 3f + 1 and 3f):
+  the layer keeps 2f collusion at the price of tolerating fewer than n/4 Byzantine seats instead of n/3; the
+  key generation and the release would have to be redone at degree 3f. Not built, not proved. (ii) At
+  n = 3f + 1: leave the layer off for slots that need the 2f bound and release after the decision, one message
+  later, which is what Section 6 proves. A layer threshold above 2f + 1 needs seeds from validators outside
+  the certificate, which is a release after the decision under another name.
+
+**What the paper may say.** "With the layer on, a slot that loses is sealed against f colluding seats and not
+against f + 1: f Byzantine seats and one seat that leaks its seeds read it in an execution in which f honest
+validators precommit the losing block in one round (machine-checked for f = 1 as a count of seeds,
+`one_curious_seat_reaches_the_threshold`; the bound 2f + c is `losing_layer_with_curious`), and with f leaking
+seats one honest precommit suffices. No hash-only layer whose certificate opens the slot does better at
+n = 3f + 1; with n ≥ 4f + 1 and thresholds n − f it would keep 2f." The word "argued" can go for the count; it
+stays for the n ≥ 4f + 1 variant, which is arithmetic on the same count and not a construction.
+
+**Where `Round_Joint` lives.** `isabelle/Round_Joint.thy` and `Round_Joint_Instance.thy`, session
+`Consensus_Release_A` (which now names `Consensus_Coupling` in a `sessions` line); `isabelle/coupling/
+Round_Slot.thy` and `Round_Curious.thy`, session `Consensus_Coupling`. Cite `Round_Joint.gate`,
+`Round_Joint.dummy_is_inner`, `Round_Joint.round_key_release_steps` (the composition up to the one-layer step,
+which is not yet bounded: see the lane report), `Round_Slot.lost_not_crossed`. REAL-built under the session's own name, 22 December 07:27, with `Round_Slot`
