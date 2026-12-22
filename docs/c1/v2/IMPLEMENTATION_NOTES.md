@@ -18,7 +18,7 @@ Open issues that affect a security or liveness claim:
 | A4 | A Prep qualified set fixed by "2f+1 acknowledgements" does not give every honest validator a share. | Only the transcript variant is implemented; see §2.3. |
 | A7 | **Open (liveness).** A corrupt qualified dealer can leave an honest validator without a share of a pool: it withholds the envelope, and the network delays the validator's `Missing` complaint past the close of the session. That validator has no pool; with f validators silent the height has 2f ω and is not released. Secrecy is not affected. | [RAN `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody`, case 4.] Candidate rule, not built: complaints against the dealers of a pool stay open until the pool is used, and an unanswered one removes the dealer (every validator subtracts its share, so per-dealer shares are kept until then), while ≥ f+1 remain. §2.6. |
 | A8 | **Open (liveness).** A Prep session that closes with fewer than f+1 qualified dealers gives no pool, and π(h) = h has no second pool for that height. | Needs either a repeat session for the same pool (a session identifier with an attempt number) or pools assigned to heights from the chain's state. Neither is built. §2.6. |
-| A5 | Dealing traffic per validator is about three times what `params.md` §4 lists, because every validator receives every dealer's V3S proof. | 9.8 MiB per pool at n = 100; about 2.7 GiB per pool at n = 2000. See §4. |
+| A5 | Dealing traffic per validator is about three times what `params.md` §4 lists, because every validator receives every dealer's V3S proof. | 19.4 MiB per pool at n = 100; about 5.1 GiB per pool at n = 2000, with the 2f + 1 committee of §2.6 (half that with f + 1). See §4. |
 
 Everything else below is either a small correction or a choice the specification left open.
 
@@ -198,10 +198,11 @@ Measured from the messages the code builds [RAN `cargo run --release -p pqtr-c1 
 | DKG received per validator | 16.1 MiB | 3.9 GiB |
 | Prep header | 202.6 KB | 3.97 MB |
 | Prep envelope | 100.4 KB | 102.4 KB |
-| Prep received per validator per pool | 9.82 MiB | 2.6 GiB |
+| Prep received per validator per pool (committee 2f + 1) | 19.36 MiB | 5.06 GiB |
+| (the same with the earlier committee of f + 1) | 9.82 MiB | 2.53 GiB |
 | Prep sent per committee member per pool | 9.77 MiB | 199 MiB |
 
-The n = 2000 column is arithmetic on the measured message sizes of that run (667 dealers × (3.97 MB + 102.4 KB)); the report gives the run itself. At n = 2000 the broadcast part is 97 % of what a validator receives. The V3S proof as specified (ENP24's shape with 384 rows) is the cost to change first: L22 §3.2 (a) proposes one combined polynomial per proof, which would cut the header to a few field elements per degree.
+The n = 2000 column is arithmetic on the measured message sizes of that run (1333 dealers × (3.97 MB + 102.4 KB); 667 for the f + 1 row); the n = 100 Prep row is measured at commit `bd3400f`, the others at `6e3af93` (unchanged since); the report gives the run itself. At n = 2000 the broadcast part is 97 % of what a validator receives. The V3S proof as specified (ENP24's shape with 384 rows) is the cost to change first: L22 §3.2 (a) proposes one combined polynomial per proof, which would cut the header to a few field elements per degree.
 
 ## 5. A profile for n = 2000 (A3)
 

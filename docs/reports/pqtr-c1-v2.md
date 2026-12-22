@@ -1,6 +1,6 @@
 # pqtr-c1 v2: implementation report
 
-Lane: build of the corrected C1 design (`docs/c1/v2/`), 2026-12-21.
+Lane: build of the corrected C1 design (`docs/c1/v2/`), 2026-12-21. Revised the same day after a cold audit of commit `bffd646` (§8); §0 states the position after those fixes.
 Tags: [READ] file or source location; [RAN] command and result; [INFERRED] our own reasoning.
 Test names are in `crates/pqtr-c1/src/tests/`; `cargo test --release -p pqtr-c1 <name>` runs one.
 
@@ -8,7 +8,7 @@ Test names are in `crates/pqtr-c1/src/tests/`; `cargo test --release -p pqtr-c1 
 
 *With f arbitrary Byzantine validators, can any finalized identity fail to decrypt, can one corrupt validator plant a trapdoor in the master key, and can an honest validator be blamed?*
 
-**Can a finalized identity fail to decrypt? Not in any execution we could construct, under two conditions that are assumptions and one that is not proved.**
+**Can a finalized identity fail to decrypt? Yes, in two situations that are open, both about Prep under partial synchrony; otherwise not in any execution we could construct, and one bound behind that is not proved.**
 
 - What was attacked, each with f corrupt validators and each ending with every honest validator holding the same `KeyValid` key that opens an honest ciphertext:
   - f shifted ζ, delivered before the honest ones; f silent validators; e wrong and f − e silent. [RAN `c1v2_release_robust_to_f_kernel_preserving_shares`, n = 10; `…_n100` at n = 100, f = 33 with the real parameter set, 33 shifted shares, where v1 stopped at 16]
@@ -17,17 +17,27 @@ Test names are in `crates/pqtr-c1/src/tests/`; `cargo test --release -p pqtr-c1 
   - The four-round schedule of L12 §1.3, in which 2f honest validators precommit a value that loses. [RAN `c1v2_l12_four_round_schedule_exposes_nothing`]
   - Garbage vote extensions in the pipelined mode. [RAN `c1v2_vote_validity_independent_of_extensions`]
   - Forged or replayed decision certificates and W-certificates: no ω or ζ is produced and the pool is not consumed. [RAN `c1v2_release_rejects_unauthenticated_or_forged_decision`]
-  - All f corrupt members of a Prep committee disqualified; the pool is the one honest dealing. [RAN `c1v2_prep_committee_has_f_plus_1_and_needs_one_qualified`]
-- Assumption 1: the complaint rounds of the DKG and of Prep are synchronous, so every honest validator ends with a share from every qualified dealer (ENP24's model; `IMPLEMENTATION_NOTES.md` §2.3). The spec's alternative, a qualified set fixed by 2f + 1 acknowledgements, does not give this and is not implemented.
-- Assumption 2: every honest ω and ζ is eventually delivered, and the pool for the height was dealt before the decision.
+  - All f corrupt members of a Prep committee disqualified; the pool is the f + 1 honest dealings. [RAN `c1v2_prep_committee_and_qualified_minimum`]
+- **Open, found by the cold audit's line of attack (liveness, not secrecy).**
+  - A corrupt qualified dealer withholds one honest validator's envelope and the network delays that validator's complaint past the close of the Prep session. The validator has no share of the pool; with the f corrupt validators silent the height has 2f ω and is never released. [RAN `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody`, case 4, which asserts the height is not released.] (`IMPLEMENTATION_NOTES.md` A7.)
+  - A Prep session that closes with fewer than f + 1 qualified dealers gives no pool, and the height has no other. [RAN `c1v2_prep_pool_needs_an_honest_qualified_dealer`, case (a).] (A8.)
+  - Both disappear if every Prep session runs its rounds under synchrony, which is ENP24's model and what the DKG assumes.
+- Fixed after the audit: a junk-signed ω under an honest index no longer blocks release (P1-1), and a validator whose pool arrives after the decision now sends ω (P1-2). [RAN `c1v2_forged_early_messages_do_not_block_release`, `c1v2_omega_is_sent_when_the_pool_arrives_after_the_decision`; each also shows the block with the fix switched off.]
+- Assumption: every honest ω and ζ is eventually delivered.
 - **Not proved: that f malicious Prep dealers cannot push the decryption noise above q/4.** The parameters were changed so that the margin is there if the dealing proof is sound; the soundness of the dealing proof for wide masks modulo q is open.
   - The V3S check proves that an accepted mask is at most 15.6 times the honest norm (2^-128 per challenge) or 20.4 times (2^-192), not the 8 that `params.md` budgets. I derived this from 2026/1920 Lemma 4.1 after the prior-constructs review reported 15.6; the two agree. [RAN `v3s::proven_slack`, asserted in R-13]
   - With `params.md`'s widths, 33 dealers at slack 20.4 leave 0.09 bits of margin at the 2^-128 tail. [RAN R-13: `P-R4096-spec-Q40 … gamma = 20.43 … margin +0.09 bits`]
   - `P_R4096` now uses a release budget of 2^36 instead of 2^40. Margin: 1.44 bits at slack 15.6 and 1.33 bits at 20.6. The bound is the 2^-128 tail of the root-mean-square noise measured over 2^16 encryptions per case; no encryption failed. Sizes and q are unchanged. [RAN R-13, §4.3]
   - What a dealer actually gets past the check without retrying is about 5 times the honest norm. [RAN R-13]
   - Open: the projection lemma needs the proved bound to be below q/(563·√M) = 2^45.4; the mask dealing needs 2^47.5. ENP24 uses a larger dealing modulus for this; the crate does not. (`IMPLEMENTATION_NOTES.md` §2.1.)
-  - At n = 2000 `params.md`'s profile misses the budget by 2 to 4 bits. `P_R4096_N2000` (q = 2^62, budget 2^30) measures 1.54, 1.25 and 1.04 bits at slacks 8, 15.6 and 20.6 with 666 malicious dealers. [RAN R-13, 2^16 encryptions per case]
+  - At n = 2000 `params.md`'s profile misses the budget by 2 to 4 bits. `P_R4096_N2000` (q = 2^62, budget 2^30) measures 1.54, 1.25 and 1.06 bits at slacks 8, 15.6 and 20.6 with 666 malicious dealers. [RAN R-13, 2^14 encryptions per case, commit `bd3400f`]
   - **A bug this exposed, now fixed.** The rounding of u1 and u2 has mean ½ per coefficient, not 0. Malicious dealers can give z3 a sign pattern that makes that mean add up over all 4096 coefficients: about 2^57.9 at n = 2000 and slack 20.6, where q/4 = 2^60. Before the fix R-13 measured −0.22 bits there. The decryptor now adds the known mean back (`ibe::rounding_bias`, no format change), and R-13's dealers use the worst sign pattern. Neither `spec.md` nor `params.md` has this; their noise analyses treat rounding as zero-mean. (`IMPLEMENTATION_NOTES.md` §2.5.)
+
+**Can f validators learn the master secret some other way? At `bffd646` yes, through Prep; now no path is known.**
+
+- The cold audit showed it [RAN there, and here as the mutation branch of `c1v2_prep_pool_needs_an_honest_qualified_dealer`]: a pool was accepted with one qualified dealer out of a committee of f + 1. If the honest member's dealing missed the session, the pool was the corrupt dealers' masks alone, and one release gave them s = (z1 − Σ p1_j)/c0, then every identity of the epoch.
+- Now the committee has 2f + 1 members and a pool exists only with f + 1 qualified dealers, so one is honest under any schedule (theorem.md Lemma P). The same computation on a released pool returns a value that is not s and yields no valid key. [RAN same test, case (b)]
+- A second path of the same kind was mine and not in the audit: a dealer answered a `Missing` complaint by opening the share in public, so one late envelope made an honest dealer publish a share of its dealing, the (f+1)-th point for the adversary. Answers now carry the committed ciphertext. [RAN `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody`; theorem.md Lemma S]
 
 **Can one corrupt validator plant a trapdoor in the master key? No.**
 
@@ -71,7 +81,7 @@ How the brief's four requirements are met:
 - **Blame only from signed messages.** See §0, third answer.
 - **Challenges from coins drawn after commitments.** The V3S matrix is a hash of the Merkle root that commits to every share, bound to the session. The DKG seeds come from salts committed in round 1 and revealed in round 2. The coefficients that combine share columns in the decoder are a hash of all the signed messages being decoded.
 
-Flow of one height: Tendermint decides h → each validator, on its own verified decision, binds pool π(h) to id_h and broadcasts ω → 2f + 1 ω on one polynomial fix w_h → each validator broadcasts ζ and erases its pool share → anyone decodes (z1, z3) from 2f + 1 agreeing ζ, rebuilds the first block and checks `KeyValid`.
+Flow of one height: Tendermint decides h → each validator, once it holds its own verified decision and the pool, binds pool π(h) to id_h and broadcasts ω → 2f + 1 ω on one polynomial fix w_h → each validator broadcasts ζ and erases its pool share → anyone decodes (z1, z3) from 2f + 1 agreeing ζ, rebuilds the first block and checks `KeyValid`.
 
 ## 2. Deviations from the specification
 
@@ -89,7 +99,7 @@ Listed with reasons in `docs/c1/v2/IMPLEMENTATION_NOTES.md` §1. In short:
 
 ## 3. Tests
 
-[RAN `cargo test --release -p pqtr-c1 c1v2_ -- --skip n100`: 30 passed, 0 failed, 2 ignored, with the rounding-mean fix; the n = 100 test and the ignored d = 4096 test were run separately, §4.3.]
+[RAN `cargo test --release -p pqtr-c1 c1v2_ -- --skip n100 --skip worst_case_dealers --skip hint_bound_tail` at commit `bd3400f`: 40 passed, 0 failed, 2 ignored. The three skipped tests and the ignored d = 4096 test were run one at a time, §4.3.]
 
 | tests.md | Test | Mutation shown inside the test |
 |---|---|---|
@@ -118,7 +128,7 @@ R-8 is checked from outside the validators: the event log is replayed, and every
 
 ### 3.1 Source-level mutation runs
 
-`crates/pqtr-c1/scripts/mutate.py` edits one line, runs one test, expects it to fail, and restores the file. [RAN at commit `6e3af93` in two parts (the first 11 in one run, the other 12 with `--only` after an interruption), and the mutation added with the rounding-mean fix at `cace86c`; output below, one line per mutation.]
+`crates/pqtr-c1/scripts/mutate.py` edits one line, runs one test, expects it to fail, and restores the file. [RAN at commit `bd3400f` in one run on a 24-thread host, in a copy of the tree synced from git; the crate's source digest was `f109cceeefe6dc5e` before and after the run, the same as the tree's. Output below, one line per mutation. The eleven mutations added since the previous run cover the audit fixes.]
 
 - In the first full run (commit `800a455`) `ungated-rel` survived: `c1v2_slot_bound_release_is_one_message_after_decision` did not try to release before the height's own decision. The test now does, and the mutation is killed.
 - A run interrupted by a session restart kept running unseen, and a second run overlapped it. Both mutated the same files, and three mutations were left in the tree. The tree was restored to the commit and both runs' later results were discarded. The runner now holds a lock, refuses to start when the crate's sources differ from git, and restores the file and stops cargo on SIGTERM.
@@ -140,65 +150,78 @@ v3s-unbound-challenge: KILLED by c1v2_v3s_384_rows_and_fs_binding (Fiat-Shamir c
 v3s-no-norm-check: KILLED by c1v2_v3s_384_rows_and_fs_binding (V3S norm check)
 v3s-no-projection-check: KILLED by c1v2_dealing_complaints_blame_only_the_guilty (V3S share consistency check)
 complaint-always-blames-dealer: KILLED by c1v2_dealing_complaints_blame_only_the_guilty (an Open complaint is judged, not believed)
+complaint-key-unsigned: KILLED by c1v2_dealing_complaints_blame_only_the_guilty (the key in an Open complaint carries the dealer's signature)
+answer-any-envelope: KILLED by c1v2_prep_under_delays_exposes_no_share_and_blames_nobody (an answer must carry the committed envelope)
+prep-one-dealer-enough: KILLED by c1v2_prep_pool_needs_an_honest_qualified_dealer (a pool needs f + 1 qualified dealers)
+prep-overwrites-pool: KILLED by c1v2_prep_never_replaces_a_pool (a pool is never replaced)
+buffer-before-verify: KILLED by c1v2_forged_early_messages_do_not_block_release (early omega is verified before it is buffered)
+omega-only-at-decision: KILLED by c1v2_omega_is_sent_when_the_pool_arrives_after_the_decision (omega is sent when the pool arrives after the decision)
+dc-domain-unchecked: KILLED by c1v2_certificates_are_bound_to_chain_epoch_and_roster (certificates are bound to chain, epoch and roster)
+profile-unchecked: KILLED by c1v2_profile_must_cover_n_and_f (a profile covers only the f it was derived for)
+no-release-budget: KILLED by c1v2_release_budget_is_enforced (the release budget is enforced)
+encrypt-fixed-seed: KILLED by c1v2_encrypt_draws_a_fresh_seed (encrypt draws a fresh seed)
+decoder-no-column-check: KILLED by c1v2_decoder_checks_every_column (the decoder checks every column)
 no-dealer-minimum: KILLED by c1v2_dkg_needs_n_minus_f_qualified_dealers (DKG aborts below n - f qualified dealers)
 no-late-attribution: KILLED by c1v2_attribution_of_off_polynomial_shares (values arriving after the certificate are still attributed)
 no-fo-check: KILLED by c1v2_releaser_oblivious_and_subset_agreement (FO re-encryption check)
 first-t-combiner: KILLED by c1v2_release_robust_to_f_kernel_preserving_shares (the combiner decodes instead of interpolating the first t)
 floor-decomp: KILLED by c1v2_decomp_ties_follow_algorithm_1 (Decomp ties round away from zero)
 cdt-53-bits: KILLED by c1v2_gaussian_sampler_precision (192-bit CDT thresholds (v1 had 53 bits))
-ungated-rel: KILLED by c1v2_slot_bound_release_is_one_message_after_decision (zeta needs the decision of its own height)
 no-rounding-bias-correction: KILLED by c1v2_decryption_noise_worst_case_dealers (the mean of the rounding terms is removed at decryption)
-summary: 24 of 24 mutations killed (11 in the first part, 12 in the second at 6e3af93; the last at cace86c, where no-fo-check was rerun and killed)
+ungated-rel: KILLED by c1v2_slot_bound_release_is_one_message_after_decision (zeta needs the decision of its own height)
+summary: 35 of 35 mutations killed
 ```
 
 ## 4. Measurements
 
-All on one 12-core laptop that other jobs kept at a load average above 100, so times are upper bounds and vary by a factor of two between runs. Sizes are exact: ring elements packed at ⌈log₂ q⌉ bits, ML-DSA-65 signatures (3309 B).
+Sizes are exact: ring elements packed at ⌈log₂ q⌉ bits, ML-DSA-65 signatures (3309 B). Times are not: §4.1 and §4.3 ran on 24-thread hosts at load averages of 60–125 from other jobs, §4.2 on a 12-core laptop at 100–135. They are upper bounds, and single-thread figures differ by up to a factor of three between runs at the same commit.
 
 ### 4.1 n = 100, f = 33, P-R4096
 
-[RAN `c1v2_bench --n 100 --f 33 --params r4096 --threads 4` at commit `6e3af93`; all 100 validators run every step; 33 corrupt validators follow the dealing protocols, then 4 send an off-polynomial ω, 4 a shifted ζ, 29 are silent. Two earlier runs at `params.md`'s widths gave the same sizes except the posted key, and times up to twice these.]
+[RAN `c1v2_bench --n 100 --f 33 --params r4096 --threads 8` at commit `bd3400f` (source digest `f109cceeefe6dc5e`), Prep committee 2f + 1 = 67; all 100 validators run every step; 33 corrupt validators follow the dealing protocols, then 4 send an off-polynomial ω, 4 a shifted ζ, 29 are silent.]
 
 | Object | Bytes |
 |---|---|
 | mpk | 31,296 |
 | ciphertext (KEM part) | 74,400 (+ 65 B AEAD body for a 17-byte message) |
-| PreMsg (ω) | 31,346 + 3,309 signature |
+| PreMsg (ω) | 31,378 + 3,309 signature |
 | RelMsg (ζ, compact) | 62,602 + 3,309 |
-| posted key | 48,131 (49,667 at `params.md`'s widths) |
+| posted key | 49,155 |
 | decision certificate (67 precommits) | 222,015 |
-| DKG: header / envelope | 102,990 / 65,994 |
+| DKG: header / envelope | 102,990 / 65,962 |
 | DKG: received per validator | 16.1 MiB (+ 3.3 MiB of vk messages) |
 | DKG: sent per dealer | 6.39 MiB |
-| Prep: header / envelope | 202,574 / 100,415 |
-| Prep: received per validator per pool | 9.82 MiB |
+| Prep: header / envelope | 202,574 / 100,383 |
+| Prep: received per validator per pool | 19.36 MiB (67 headers + 67 envelopes) |
 | Prep: sent per committee member per pool | 9.77 MiB |
 | release: received per validator, all shares | 9.59 MiB (ω and ζ from 100) |
-| release: received per validator, posted key | 3.35 MiB (ω from 100, one key) |
+| release: received per validator, posted key | 3.36 MiB (ω from 100, one key) |
 
-`params.md` §4 lists 3.19 MB for "pool inbound per validator per height". The measured 9.82 MiB includes the V3S proofs every validator must receive (34 headers of 203 KB), which that table omits.
+`params.md` §4 lists 3.19 MB for "pool inbound per validator per height". The measured 19.36 MiB includes the V3S proofs every validator must receive (67 headers of 203 KB), which that table omits, and the committee is 2f + 1 where `params.md` has f + 1.
 
 | Step | Time |
 |---|---|
-| DKG, whole network | 9.1 s wall on 4 threads |
-| Prep of one pool, whole network | 6.9 s wall |
-| one DKG dealing / one Prep dealing (dealer, one thread) | 0.12 / 0.33 s |
-| check one DKG / Prep dealing (one validator) | 1.5 / 5.2 ms, plus 5.2 / 11.2 ms once per dealing to expand the challenge |
-| consensus, one round, 100 validators | 0.2 s wall |
-| ω phase, all validators certify w | 0.9 s wall |
-| certify w (71 messages, 4 off) | 4.5 ms |
-| combine (71 messages, 4 off) | 9.3 ms |
-| check a posted key | 1.2 ms |
-| encrypt / decrypt / KeyValid | 2.4 / 5.6 / 0.8 ms |
-| check one evidence object | 7.9 ms |
-| ML-DSA-65 sign / verify | 0.43 / 0.11 ms |
-| whole run | 18 s wall (0.87 GiB peak in an earlier run under `/usr/bin/time`) |
+| DKG, whole network | 86.5 s wall on 8 threads |
+| Prep of one pool, whole network | 91.5 s wall |
+| one DKG dealing / one Prep dealing (dealer, one thread) | 0.35 / 0.96 s |
+| check one DKG / Prep dealing (one validator) | 5.5 / 10.7 ms, plus 9.3 / 15.9 ms once per dealing to expand the challenge |
+| consensus, one round, 100 validators | 0.7 s wall |
+| ω phase, all validators certify w | 10.8 s wall |
+| certify w (71 messages, 4 off) | 69.6 ms |
+| combine (71 messages, 4 off) | 215.2 ms |
+| check a posted key | 9.8 ms |
+| encrypt / decrypt / KeyValid | 7.0 / 13.0 / 4.4 ms |
+| check one evidence object | 351 ms |
+| ML-DSA-65 sign / verify | 0.54 / 0.29 ms |
+| whole run | 209 s wall |
 
-The harness memoises signature verification per message object: 75,255 verifications were requested by validators and 1,281 were computed. A deployment computes each one; at 0.11 ms that is 0.08 s per validator for the whole run.
+Certify and combine take 15 and 23 times as long as at commit `6e3af93` (4.5 and 9.3 ms then), against about three times for the single-thread dealing figures, so host load does not explain it. The decoder now checks every column of the received words against the decoded polynomial (audit P2-2): about (m − k)·k·d multiply-adds, 5 × 10⁶ here. At n = 2000 that is about 1.8 × 10⁹ per ω certification and 3.6 × 10⁹ per ζ combine [INFERRED arithmetic, not measured]: seconds per height on one thread. A deployment can keep the exact check or replace it by a few random linear combinations of the columns, drawn after the messages are fixed (each one misses an off-polynomial column with probability at most 1/q); the code keeps the exact check.
+
+The harness memoises signature verification per message object: 78,588 verifications were requested by validators and 1,035 were computed. A deployment computes each one; at 0.29 ms that is 0.23 s per validator for the whole run.
 
 ### 4.2 n = 2000, f = 666, P-R4096-N2000 (one run)
 
-[RAN `c1v2_bench --n 2000 --f 666 --params n2000 --threads 6 --verify-sample 200 --share-verdicts` at commit `6e3af93`, P-R4096-N2000 at its current widths. The run did not finish in this lane: at a load average of 100–135 it got about 2.3 cores, and the whole network's work is about 41,000 CPU-seconds (below). The per-operation figures it printed first are these.]
+[RAN `c1v2_bench --n 2000 --f 666 --params n2000 --threads 6 --verify-sample 200 --share-verdicts` at commit `6e3af93` (Prep committee f + 1 then; the per-operation figures do not depend on it), P-R4096-N2000 at its current widths. The run did not finish in this lane: at a load average of 100–135 it got about 2.3 cores, and the whole network's work is about 59,000 CPU-seconds with the 2f + 1 committee (below). The per-operation figures it printed first are these.]
 
 | Operation (one thread) | Time |
 |---|---|
@@ -210,9 +233,9 @@ The harness memoises signature verification per message object: 75,255 verificat
 | setup: 2000 signing keys and pairwise keys | 39.1 s wall |
 
 What follows from them [INFERRED arithmetic]:
-- **Prep is the cost at this size.** Each validator checks 667 Prep dealings per pool: 667 × 77.6 ms = 52 CPU-seconds per pool, one pool per height. Each committee member spends 12 s per pool dealing. At one height per second a validator needs about 50 cores for Prep checking alone, or pools dealt well ahead and checking spread over time. The DKG is a one-time 42 CPU-seconds per validator (2000 × 21.1 ms) and 7 s per dealer.
-- The whole simulated network: DKG 2000 × 7.07 s of dealing plus 200 × 2000 × 21.1 ms of checking (with `--verify-sample 200`), about 22,600 CPU-seconds; Prep 667 × 12.1 s plus 200 × 667 × 77.6 ms, about 18,400.
-- Sizes are not from this run. The dealing traffic per validator scales as in `IMPLEMENTATION_NOTES.md` §4 (about 2.7 GiB per pool at n = 2000).
+- **Prep is the cost at this size.** With the 2f + 1 committee each validator checks 1333 Prep dealings per pool: 1333 × 77.6 ms = 103 CPU-seconds per pool, one pool per height. Each committee member spends 12 s per pool dealing. At one height per second a validator needs about 100 cores for Prep checking alone, or pools dealt well ahead and checking spread over time. The DKG is a one-time 42 CPU-seconds per validator (2000 × 21.1 ms) and 7 s per dealer.
+- The whole simulated network: DKG 2000 × 7.07 s of dealing plus 200 × 2000 × 21.1 ms of checking (with `--verify-sample 200`), about 22,600 CPU-seconds; Prep 1333 × 12.1 s plus 200 × 1333 × 77.6 ms, about 36,800.
+- Sizes are not from this run. The dealing traffic per validator scales as in `IMPLEMENTATION_NOTES.md` §4 (about 5.1 GiB per pool at n = 2000).
 
 The two shortcuts, used only here: `--verify-sample 200` lets validators 200–1999 take shares without checking them (the first 200 check everything, so the per-validator figures above are real); `--share-verdicts` computes each complaint verdict once and gives it to every validator, where a deployment has each validator compute it.
 
@@ -220,33 +243,35 @@ The run was stopped after 50 minutes (about 6,500 CPU-seconds, inside the DKG): 
 
 ### 4.3 Recorded heavy runs
 
-R-12 and R-5 at commit `6e3af93`, R-13 at `cace86c` (the test binary of `cargo test --release`, run one test at a time). R-12 took over 18 minutes with the earlier one-bit-per-round Babai reduction and was stopped; the reduction that takes up to 25 quotient bits per round finishes in 16 s.
+All at commit `bd3400f` (source digest `f109cceeefe6dc5e` in every log), the test binary of `cargo test --release`, one test at a time. R-12, R-14 and R-5 ran on one 24-thread host; R-13 on another, after its connection to the first was dropped twice while that host was short of memory. R-12 took over 18 minutes with the earlier one-bit-per-round Babai reduction and was stopped; the reduction that takes up to 25 quotient bits per round finishes in 11 s.
 
 ```
 == R-12 NTRU trapdoor at d = 4096
-test tests::numeric::c1v2_ntru_trapdoor_d4096_reduction_object ... d = 4096, q = 2305843009213554689: ||(f,g)|| = 1.1687 sqrt(q), ||T||_GS = 1.1958 sqrt(q), ||(F,G)|| = 21.60 sqrt(q), 1 attempt(s), 15.91529875s
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 15.92s
-== R-13 with 2^16 encryptions per case (commit cace86c, with the rounding-mean fix)
+d = 4096, q = 2305843009213554689: ||(f,g)|| = 1.1687 sqrt(q), ||T||_GS = 1.1958 sqrt(q), ||(F,G)|| = 21.60 sqrt(q), 1 attempt(s), 10.71s
+test result: ok. 1 passed; finished in 10.71s
+== R-13 with 2^14 encryptions per case
 proven slack of the mask dealing: 15.64 at 2^-128 per challenge, 20.43 at 2^-192
 largest flat secret accepted by V3S with zero blinding: 5.00 x honest norm
-P-R4096 f = 33 gamma = 5.00: 65536 encryptions: max |noise| = 2^56.42, rms = 2^54.37; bound 13.93 x 2^53.24 + 2^55 = 2^57.35; q/4 = 2^59.00; margin +1.65 bits; 13.93 x rms = 2^58.17; key norm 2^53.24 (B_z 2^54.54)
-P-R4096 f = 33 gamma = 8.00: 65536 encryptions: max |noise| = 2^56.27, rms = 2^54.39; bound 13.93 x 2^53.31 + 2^55 = 2^57.41; q/4 = 2^59.00; margin +1.59 bits; 13.93 x rms = 2^58.19; key norm 2^53.30 (B_z 2^54.54)
-P-R4096 f = 33 gamma = 15.64: 65536 encryptions: max |noise| = 2^56.38, rms = 2^54.43; bound 13.93 x 2^53.49 + 2^55 = 2^57.56; q/4 = 2^59.00; margin +1.44 bits; 13.93 x rms = 2^58.23; key norm 2^53.47 (B_z 2^54.54)
-P-R4096 f = 33 gamma = 20.60: 65536 encryptions: max |noise| = 2^56.52, rms = 2^54.47; bound 13.93 x 2^53.62 + 2^55 = 2^57.67; q/4 = 2^59.00; margin +1.33 bits; 13.93 x rms = 2^58.27; key norm 2^53.59 (B_z 2^54.54)
-P-R4096-spec-Q40 f = 33 gamma = 8.00: 65536 encryptions: max |noise| = 2^56.72, rms = 2^54.58; bound 13.93 x 2^53.93 + 2^55 = 2^57.93; q/4 = 2^59.00; margin +1.07 bits; 13.93 x rms = 2^58.38; key norm 2^53.92 (B_z 2^55.58)
-P-R4096-spec-Q40 f = 33 gamma = 20.43: 65536 encryptions: max |noise| = 2^57.51, rms = 2^55.22; bound 13.93 x 2^55.01 + 2^55 = 2^58.91; q/4 = 2^59.00; margin +0.09 bits; 13.93 x rms = 2^59.02; key norm 2^55.00 (B_z 2^55.58)
-P-R4096-N2000 f = 666 gamma = 8.00: 65536 encryptions: max |noise| = 2^57.41, rms = 2^55.40; bound 13.93 x 2^54.37 + 2^56 = 2^58.46; q/4 = 2^60.00; margin +1.54 bits; 13.93 x rms = 2^59.20; key norm 2^54.35 (B_z 2^55.74)
-P-R4096-N2000 f = 666 gamma = 15.64: 65536 encryptions: max |noise| = 2^57.55, rms = 2^55.50; bound 13.93 x 2^54.72 + 2^56 = 2^58.75; q/4 = 2^60.00; margin +1.25 bits; 13.93 x rms = 2^59.30; key norm 2^54.67 (B_z 2^55.74)
-P-R4096-N2000 f = 666 gamma = 20.60: 65536 encryptions: max |noise| = 2^57.82, rms = 2^55.59; bound 13.93 x 2^54.96 + 2^56 = 2^58.96; q/4 = 2^60.00; margin +1.04 bits; 13.93 x rms = 2^59.39; key norm 2^54.90 (B_z 2^55.74)
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 702.75s
+P-R4096 f = 33 gamma = 5.00: 16384 encryptions: max |noise| = 2^56.29, rms = 2^54.37; bound 13.93 x 2^53.24 + 2^55 = 2^57.35; q/4 = 2^59.00; margin +1.65 bits; 13.93 x rms = 2^58.17; key norm 2^53.24 (B_z 2^54.54)
+P-R4096 f = 33 gamma = 8.00: 16384 encryptions: max |noise| = 2^56.22, rms = 2^54.38; bound 13.93 x 2^53.28 + 2^55 = 2^57.38; q/4 = 2^59.00; margin +1.62 bits; 13.93 x rms = 2^58.18; key norm 2^53.27 (B_z 2^54.54)
+P-R4096 f = 33 gamma = 15.64: 16384 encryptions: max |noise| = 2^56.45, rms = 2^54.43; bound 13.93 x 2^53.49 + 2^55 = 2^57.56; q/4 = 2^59.00; margin +1.44 bits; 13.93 x rms = 2^58.23; key norm 2^53.47 (B_z 2^54.54)
+P-R4096 f = 33 gamma = 20.60: 16384 encryptions: max |noise| = 2^56.46, rms = 2^54.47; bound 13.93 x 2^53.62 + 2^55 = 2^57.67; q/4 = 2^59.00; margin +1.33 bits; 13.93 x rms = 2^58.27; key norm 2^53.59 (B_z 2^54.54)
+P-R4096-spec-Q40 f = 33 gamma = 8.00: 16384 encryptions: max |noise| = 2^56.76, rms = 2^54.58; bound 13.93 x 2^53.93 + 2^55 = 2^57.93; q/4 = 2^59.00; margin +1.07 bits; 13.93 x rms = 2^58.38; key norm 2^53.92 (B_z 2^55.59)
+P-R4096-spec-Q40 f = 33 gamma = 20.43: 16384 encryptions: max |noise| = 2^57.46, rms = 2^55.22; bound 13.93 x 2^55.02 + 2^55 = 2^58.92; q/4 = 2^59.00; margin +0.08 bits; 13.93 x rms = 2^59.02; key norm 2^55.01 (B_z 2^55.59)
+P-R4096-N2000 f = 666 gamma = 8.00: 16384 encryptions: max |noise| = 2^57.25, rms = 2^55.40; bound 13.93 x 2^54.37 + 2^56 = 2^58.46; q/4 = 2^60.00; margin +1.54 bits; 13.93 x rms = 2^59.20; key norm 2^54.35 (B_z 2^55.74)
+P-R4096-N2000 f = 666 gamma = 15.64: 16384 encryptions: max |noise| = 2^57.46, rms = 2^55.50; bound 13.93 x 2^54.72 + 2^56 = 2^58.75; q/4 = 2^60.00; margin +1.25 bits; 13.93 x rms = 2^59.30; key norm 2^54.68 (B_z 2^55.74)
+P-R4096-N2000 f = 666 gamma = 20.60: 16384 encryptions: max |noise| = 2^57.66, rms = 2^55.58; bound 13.93 x 2^54.94 + 2^56 = 2^58.94; q/4 = 2^60.00; margin +1.06 bits; 13.93 x rms = 2^59.38; key norm 2^54.88 (B_z 2^55.74)
+test result: ok. 1 passed; finished in 1895.02s
 == R-5 at n = 100, P-R4096
-test tests::release_tests::c1v2_release_robust_to_f_kernel_preserving_shares_n100 ... n = 100 DKG + one Prep: 17.160913209s
-total 126.586374542s
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 126.59s
-== R-14 with 2^20 samples (commit 800a455; the test's computation is unchanged since)
-test tests::numeric::c1v2_hint_bound_tail ... Q' = 2^20: max_j sum |c_i(zeta_j)|^2 / (Q' d (2M+1)^2 / 12) = 1.00312; tail allowance 1 + 0.01360
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 94.23s
+n = 100 DKG + one Prep: 181.96s
+total 1290.07s
+test result: ok. 1 passed; finished in 1290.08s
+== R-14 with 2^20 samples
+Q' = 2^20: max_j sum |c_i(zeta_j)|^2 / (Q' d (2M+1)^2 / 12) = 1.00329; tail allowance 1 + 0.01360
+test result: ok. 1 passed; finished in 168.04s
 ```
+
+R-13 ran 2^14 encryptions per case here, against 2^16 at `cace86c`; the margins agree with that run to within 0.05 bits, and the smallest is still +0.08 bits at `params.md`'s widths and the 2^-192 slack.
 
 ## 5. Unproven or unchecked
 
@@ -257,9 +282,9 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; fin
 5. **The decoder's three random combinations**: a wrong row survives with probability q⁻³ per hash query [INFERRED]. Not written up as a lemma.
 6. **Hardness estimates.** The estimator lane's rerun on SageMath (`docs/c1/scripts/ESTIMATES.md` §3, §7) gives, for P-R4096 in the MATZOV model: key 245.9, ciphertext 229.8, MSIS 308.7 bits; no NTRU attack below the estimator's ceiling. The mask widths do not enter the key or ciphertext instances. The MSIS figure was computed at 2B_z = 2^54.6 (`params.md`'s B_z); the code's B_z is 2^54.54, so 2B_z = 2^55.54, about one bit larger (`IMPLEMENTATION_NOTES.md` §3 item 1). Not rerun at that bound. P-R4096-N2000 (q ≈ 2^62) is not in that table; the nearest row, L22's d = 4096, q = 2^62 profile, gives key 241.1 and ciphertext 226.0 bits [READ ESTIMATES.md §4; a similar instance, not ours].
 7. **The hint-bound tail** uses an exponential model of |c(ζ)|².
-8. **Profile P-R4096-N2000** was derived with the v2 script's formulas; its worst-case noise is measured in R-13 (2^11 encryptions per case, not 2^16). Its MSIS and lattice-estimator figures are not computed.
-9. **Tendermint.** The state machine follows Algorithm 1 line by line and reproduces L12's execution, but it is tested, not verified. Votes do not carry the chain identifier or the epoch; a deployment that reuses signing keys across chains must add them.
-10. **Prep under partial synchrony**: the complaint window is assumed.
+8. **Profile P-R4096-N2000** was derived with the v2 script's formulas; its worst-case noise is measured in R-13 (2^14 encryptions per case). Its MSIS and lattice-estimator figures are not computed.
+9. **Tendermint.** The state machine follows Algorithm 1 line by line and reproduces L12's execution, but it is tested, not verified. There is no gossip or state sync.
+10. **Prep under partial synchrony**: secrecy no longer depends on it (Lemmas P and S are proof sketches, with tests). Release does: A7 and A8 are open.
 11. **Timing side channels**: the samplers scan whole tables; nothing else was written or checked for constant time.
 12. **The setup** (pairwise keys) is assumed, as in ENP24.
 
@@ -281,3 +306,25 @@ python3 crates/pqtr-c1/scripts/mutate.py            # or --only NAME[,NAME...]
 cargo run --release -p pqtr-c1 --example c1v2_bench -- --n 100 --f 33 --params r4096
 cargo run --release -p pqtr-c1 --example c1v2_bench -- --n 2000 --f 666 --params n2000 --verify-sample 200 --share-verdicts
 ```
+
+## 8. The cold audit of `bffd646` and what changed
+
+Audit: `c1v2-audit/audit.md` in the consensus-release lanes, with four tests written against this crate. Counts: P0 1, P1 2, P2 11. The table of findings, what each showed about the design, the change and the test is `IMPLEMENTATION_NOTES.md` §2.6. In short:
+
+- **P0-1** (Prep pool without an honest dealer reveals s): committee 2f + 1, f + 1 qualified dealers required, qualified set recorded and named in ω. The dealing protocol no longer opens any share in public.
+- **P1-1** (forged early messages block release): verify before buffering.
+- **P1-2** (ω only at the moment of decision): ω when decision and pool are both present.
+- **P2**, fixed: certificate domain (chain, epoch, roster); profile tied to (n, f); release counter; `encrypt` draws the seed; a pool is never replaced; the decoder checks every column; a per-signer cap on buffered future votes; the rounding correction is now in spec.md §10, params.md §1 and theorem.md C5.
+- **P2**, not changed: the V3S modulus (A1), memoised verification on objects with public fields, DKG seed selection, the slot-bound mode's proof status, zeroization of aggregates.
+- **Open after the fixes**: A7 and A8 (§0, first answer).
+
+The audit's four tests are ported in `tests/audit_v2.rs`. Three are attacks and now assert that the attack fails; each also runs with its mechanism switched off and asserts that it succeeds, which is the audit's original assertion. The fourth (the rounding mean) is kept as written.
+
+| Audit test | Port | With the fix | With the mechanism off |
+|---|---|---|---|
+| `audit_v2_prep_without_honest_dealer_leaks_master_secret` | `c1v2_prep_pool_needs_an_honest_qualified_dealer` | no pool (no honest dealing), or a pool whose release does not give s | s recovered exactly; an undecided identity decrypts |
+| `audit_v2_forged_early_pre_blocks_release` | `c1v2_forged_early_messages_do_not_block_release` | released | W certified at validator 0 only; never released |
+| `audit_v2_forged_early_rel_blocks_combine_at_late_validator` | `c1v2_forged_early_rel_does_not_block_a_late_validator` (extended to a validator that has not decided, and to vote extensions) | released | — |
+| `audit_v2_rounding_bias_is_the_mean` | `c1v2_rounding_bias_is_the_mean` | corrected noise has zero mean | — |
+
+Cost of the P0-1 fix: a Prep committee of 2f + 1 instead of f + 1, so Prep traffic and checking per pool double (§4.1).
