@@ -122,10 +122,22 @@ fn main() {
     let combiners: usize = arg("--combiners").and_then(|v| v.parse().ok()).unwrap_or(3).min(n - f);
     let bad_omega: usize = arg("--bad-omega").and_then(|v| v.parse().ok()).unwrap_or(f.min(4));
     let bad_zeta: usize = arg("--bad-zeta").and_then(|v| v.parse().ok()).unwrap_or(f.min(4));
-    let setup = Setup::new(params, n, f);
+    let setup = match Setup::try_new(params, n, f) {
+        Ok(s) => s,
+        Err(e) => {
+            println!("note: {} does not cover n = {n}, f = {f} ({e:?}); mechanics only, no security claim", params.name);
+            Setup::outside_profile(params, n, f)
+        }
+    };
     let corrupt: Vec<usize> = (n - f..n).collect();
     println!("params = {} (d = {}, q bits = {}), n = {n}, f = {f}, t = {}", params.name, params.d, params.q_bits, f + 1);
-    println!("quorum = {}, agree_min = {}, committee = {}", setup.quorum(), setup.agree_min(), f + 1);
+    println!(
+        "quorum = {}, agree_min = {}, prep committee = {}, qualified minimum = {}",
+        setup.quorum(),
+        setup.agree_min(),
+        setup.committee(1).len(),
+        setup.prep_min_qualified()
+    );
 
     let t_all = Instant::now();
     let t0 = Instant::now();
@@ -251,9 +263,9 @@ fn main() {
     println!("op.combine_ms = {:.1} ({} messages, {} off the polynomial)", 1000.0 * t0.elapsed().as_secs_f64(), rels.len(), comb.off.len());
     let reps = 20;
     let t0 = Instant::now();
-    let mut ct = ibe::encrypt(&sim.ring, &mpk, &id, b"benchmark message", b"", [1; 32]);
+    let mut ct = ibe::encrypt_with_seed(&sim.ring, &mpk, &id, b"benchmark message", b"", [1; 32]);
     for r in 1..reps {
-        ct = ibe::encrypt(&sim.ring, &mpk, &id, b"benchmark message", b"", [r as u8; 32]);
+        ct = ibe::encrypt_with_seed(&sim.ring, &mpk, &id, b"benchmark message", b"", [r as u8; 32]);
     }
     println!("op.encrypt_ms = {:.2}", 1000.0 * t0.elapsed().as_secs_f64() / reps as f64);
     println!("ciphertext_bytes = {} (KEM {} + AEAD body {})", ct.byte_len(), ct.kem_bytes.len(), ct.body.len());

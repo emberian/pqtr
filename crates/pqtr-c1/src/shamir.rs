@@ -11,6 +11,11 @@ use crate::gauss::ShakeRng;
 use crate::ring::primitive_root_of_unity;
 use pqtr_core::Hash;
 
+/// Random column combinations per decoding attempt.
+pub const COMBINATIONS: usize = 3;
+/// Decoding attempts before giving up on a set of rows.
+const DECODE_ATTEMPTS: u8 = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecodeError {
     /// No polynomial of the required degree has enough agreement among the points supplied so
@@ -378,11 +383,73 @@ impl ShamirCtx {
         Some(f)
     }
 
+    /// The coefficients of the [`COMBINATIONS`] random column combinations for one decoding
+    /// attempt: `coeffs[j * cols + c]` multiplies column `c` in combination `j`.
+    pub fn combination_coeffs(&self, seed: &Hash, attempt: u8, cols: usize) -> Vec<u64> {
+        let mut rng = ShakeRng::from_parts(&[b"c1v2/rs-combine", seed, &[attempt]]);
+        (0..COMBINATIONS * cols)
+            .map(|_| rng.next_mod_q(self.m.q, self.m.q_bits))
+            .collect()
+    }
+
+    /// Whether every row in `others` is, in every column, the evaluation at its point of the
+    /// vector polynomial of degree `< k` through the `k` basis rows.
+    fn rows_on_basis_polynomial(
+        &self,
+        basis_xs: &[u64],
+        basis_rows: &[&[u64]],
+        others: &[(u64, &[u64])],
+    ) -> Option<bool> {
+        let m = self.m;
+        let k = basis_xs.len();
+        let cols = basis_rows[0].len();
+        let mut denoms = Vec::with_capacity(k);
+        for i in 0..k {
+            let mut d = 1u64;
+            for j in 0..k {
+                if i != j {
+                    d = m.mul(d, m.sub(basis_xs[i], basis_xs[j]));
+                }
+            }
+            denoms.push(d);
+        }
+        let inv = m.batch_inv(&denoms)?;
+        let mut prefix = vec![1u64; k + 1];
+        let mut acc = vec![0u64; cols];
+        for &(x, row) in others {
+            // w_i = prod_{j != i} (x - x_j) / prod_{j != i} (x_i - x_j)
+            for j in 0..k {
+                prefix[j + 1] = m.mul(prefix[j], m.sub(x, basis_xs[j]));
+            }
+            let mut suffix = 1u64;
+            acc.fill(0);
+            for i in (0..k).rev() {
+                let w = m.mul(m.mul(prefix[i], suffix), inv[i]);
+                suffix = m.mul(suffix, m.sub(x, basis_xs[i]));
+                if w != 0 {
+                    for (a, &v) in acc.iter_mut().zip(basis_rows[i]) {
+                        *a = m.add(*a, m.mul(w, v));
+                    }
+                }
+            }
+            if acc.as_slice() != row {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
     /// Decode interleaved rows (one row per party, all of the same length) as evaluations of a
-    /// vector polynomial of degree `<= degree`, accepting only if at least `agree_min` rows lie on
-    /// it. The error positions are found on three random linear combinations of the columns
-    /// whose coefficients are derived from `seed`; `seed` must bind every row (callers pass a
-    /// hash of the signed messages), so a row cannot be chosen after the coefficients.
+    /// vector polynomial of degree `<= degree`, accepting only if at least `agree_min` rows lie
+    /// on it in every column (spec §9 steps 1-3).
+    ///
+    /// The error positions are found on [`COMBINATIONS`] random linear combinations of the
+    /// columns, with coefficients derived from `seed`. The rows that pass are then checked
+    /// exactly, column by column, against the polynomial through the first `degree + 1` of
+    /// them. So a returned polynomial has `agree_min` rows on it whatever the coefficients
+    /// were. If a row passes the combinations and fails the exact check (probability about
+    /// `q^-3` per attempt when `seed` binds every row), decoding is retried with fresh
+    /// coefficients.
     pub fn decode_interleaved(
         &self,
         degree: usize,
@@ -391,7 +458,6 @@ impl ShamirCtx {
         rows: &[&[u64]],
         seed: &Hash,
     ) -> Result<Decoded, DecodeError> {
-        let m = self.m;
         let k = degree + 1;
         if parties.len() != rows.len() {
             return Err(DecodeError::BadInput);
@@ -405,14 +471,51 @@ impl ShamirCtx {
         if rows.iter().any(|r| r.len() != cols) {
             return Err(DecodeError::BadInput);
         }
-        const COMBOS: usize = 3;
-        let mut rng = ShakeRng::from_parts(&[b"c1v2/rs-combine", seed]);
-        let coeffs: Vec<u64> = (0..COMBOS * cols)
-            .map(|_| rng.next_mod_q(m.q, m.q_bits))
-            .collect();
-        let mut ys = vec![vec![0u64; m_pts]; COMBOS];
+        for attempt in 0..DECODE_ATTEMPTS {
+            let (agree, off) = self.agreeing_rows(k, &xs, rows, seed, attempt)?;
+            if agree.len() < agree_min || agree.len() < k {
+                return Err(DecodeError::NotYetDecodable);
+            }
+            let basis_xs: Vec<u64> = agree[..k].iter().map(|&r| xs[r]).collect();
+            let basis_rows: Vec<&[u64]> = agree[..k].iter().map(|&r| rows[r]).collect();
+            let others: Vec<(u64, &[u64])> = agree[k..].iter().map(|&r| (xs[r], rows[r])).collect();
+            let exact = self
+                .rows_on_basis_polynomial(&basis_xs, &basis_rows, &others)
+                .ok_or(DecodeError::BadInput)?;
+            if !exact {
+                continue;
+            }
+            let chosen: Vec<usize> = agree[..k].iter().map(|&r| parties[r]).collect();
+            let value_at_zero = self
+                .interpolate_at_zero(&chosen, &basis_rows)
+                .ok_or(DecodeError::BadInput)?;
+            return Ok(Decoded {
+                value_at_zero,
+                agree,
+                off,
+            });
+        }
+        Err(DecodeError::NotYetDecodable)
+    }
+
+    /// The rows that lie on the decoded polynomial in each of the random combinations of one
+    /// attempt, and the rows that do not.
+    #[allow(clippy::type_complexity)]
+    fn agreeing_rows(
+        &self,
+        k: usize,
+        xs: &[u64],
+        rows: &[&[u64]],
+        seed: &Hash,
+        attempt: u8,
+    ) -> Result<(Vec<usize>, Vec<usize>), DecodeError> {
+        let m = self.m;
+        let m_pts = xs.len();
+        let cols = rows[0].len();
+        let coeffs = self.combination_coeffs(seed, attempt, cols);
+        let mut ys = vec![vec![0u64; m_pts]; COMBINATIONS];
         for (r, row) in rows.iter().enumerate() {
-            for j in 0..COMBOS {
+            for j in 0..COMBINATIONS {
                 let cj = &coeffs[j * cols..(j + 1) * cols];
                 let mut acc = 0u64;
                 for (&c, &v) in cj.iter().zip(row.iter()) {
@@ -430,7 +533,7 @@ impl ShamirCtx {
             let poly = if (k..m_pts).all(|r| self.eval_poly(&head, xs[r]) == y[r]) {
                 head
             } else {
-                self.gao_decode(&xs, y, k)
+                self.gao_decode(xs, y, k)
                     .ok_or(DecodeError::NotYetDecodable)?
             };
             for r in 0..m_pts {
@@ -441,18 +544,6 @@ impl ShamirCtx {
         }
         let agree: Vec<usize> = (0..m_pts).filter(|&r| agree_mask[r]).collect();
         let off: Vec<usize> = (0..m_pts).filter(|&r| !agree_mask[r]).collect();
-        if agree.len() < agree_min || agree.len() < k {
-            return Err(DecodeError::NotYetDecodable);
-        }
-        let chosen: Vec<usize> = agree[..k].iter().map(|&r| parties[r]).collect();
-        let chosen_rows: Vec<&[u64]> = agree[..k].iter().map(|&r| rows[r]).collect();
-        let value_at_zero = self
-            .interpolate_at_zero(&chosen, &chosen_rows)
-            .ok_or(DecodeError::BadInput)?;
-        Ok(Decoded {
-            value_at_zero,
-            agree,
-            off,
-        })
+        Ok((agree, off))
     }
 }

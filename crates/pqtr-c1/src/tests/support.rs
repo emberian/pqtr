@@ -61,7 +61,7 @@ pub(crate) fn expected_b(sim: &Sim, s_prime: &Poly, s: &Poly) -> Poly {
 pub(crate) fn encrypt_to(sim: &Sim, id: &[u8], msg: &[u8]) -> Ciphertext {
     let mpk = sim.validators[sim.honest()[0]].mpk.clone().unwrap();
     let mut rng = ShakeRng::from_parts(&[b"test/enc", id, msg]);
-    ibe::encrypt(&sim.ring, &mpk, id, msg, b"", rng.next_bytes32())
+    ibe::encrypt_with_seed(&sim.ring, &mpk, id, msg, b"", rng.next_bytes32())
 }
 
 pub(crate) fn decrypt_with(sim: &Sim, id: &[u8], key: &IdentityKey, ct: &Ciphertext) -> Result<Vec<u8>, ibe::C1Error> {

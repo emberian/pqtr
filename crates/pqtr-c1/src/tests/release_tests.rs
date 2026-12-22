@@ -23,6 +23,7 @@ fn pool_is_locked(sim: &Sim, i: usize, pool: u64) -> bool {
 /// invalid signatures under honest names.
 fn undersigned_dc(sim: &Sim, block: Arc<Block>, round: u32) -> Arc<DecisionCert> {
     let vote = Vote {
+        domain: sim.domain(),
         kind: VoteKind::Precommit,
         height: block.height,
         round,
@@ -53,6 +54,7 @@ fn steered_wcert(sim: &Sim, height: u64, id: &[u8]) -> Arc<WCert> {
         pool: sim.setup.pool_of_height(height),
         id: id.to_vec(),
         dc_digest: [0; 32],
+        pool_rec: sim.validators[0].pool_record(sim.setup.pool_of_height(height)).unwrap().digest(&sim.setup),
         omega: w,
     };
     let pres = (0..sim.setup.n)
@@ -223,7 +225,7 @@ fn c1v2_no_fork2_path_and_one_identity_per_pool() {
     let mut sim = boot(setup, &equivocators, &[1], b"r3-fork");
     decide_holding_release(&mut sim, 1, 1);
     let id = sim.validators[x].heights[&1].id.clone();
-    let vote = Vote { kind: VoteKind::Precommit, height: 1, round: 0, block_id: Some(conflicting.id()) };
+    let vote = Vote { domain: sim.domain(), kind: VoteKind::Precommit, height: 1, round: 0, block_id: Some(conflicting.id()) };
     let fork_dc = Arc::new(DecisionCert {
         height: 1,
         round: 0,
@@ -541,7 +543,7 @@ fn c1v2_releaser_oblivious_and_subset_agreement() {
     // not derived from the seed are rejected by the key.
     let key = &a.key;
     let b_z = sim.setup.b_z();
-    let ct = ibe::encrypt(&sim.ring, &mpk, &id, b"msg", b"", [3; 32]);
+    let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, &id, b"msg", b"", [3; 32]);
     assert_eq!(ibe::decrypt(&sim.ring, &mpk, b_z, &id, key, &ct, b"").unwrap(), b"msg");
     let mut mall = ct.clone();
     mall.kem_bytes[0] ^= 1;

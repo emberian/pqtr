@@ -69,6 +69,30 @@ pub enum PoolError {
     /// The pool is bound to another identity.
     LockedToOther,
     Consumed,
+    /// This validator has sent as many ζ under the current master key as the parameter set
+    /// budgets for (theorem.md C4). It sends no more until the key is replaced.
+    BudgetExhausted,
+}
+
+/// What the chain records about a finished Prep session: the pool and its qualified dealers.
+/// It is a function of the session's transcript ([`crate::dealing::judge_dealer`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PoolRecord {
+    pub pool: u64,
+    /// Sorted.
+    pub qualified: Vec<usize>,
+}
+
+impl PoolRecord {
+    pub fn digest(&self, setup: &Setup) -> Hash {
+        let q: Vec<u64> = self.qualified.iter().map(|&j| j as u64).collect();
+        Hasher::new(b"c1v2/pool-record")
+            .u64(setup.chain_id)
+            .u64(setup.epoch)
+            .u64(self.pool)
+            .u64s(&q)
+            .finish()
+    }
 }
 
 /// `PreMsg = Sign_i(h, pool, id_h, digest(DC_h), omega_i)`.
@@ -80,6 +104,9 @@ pub struct PreMsg {
     /// Digest of the sender's own decision certificate (zero for a slot-bound pool, whose ω is
     /// sent before the decision).
     pub dc_digest: Hash,
+    /// Digest of the [`PoolRecord`] the sender's share was aggregated under. Values computed
+    /// under different records are points of different polynomials and are never compared.
+    pub pool_rec: Hash,
     pub omega: Poly,
 }
 
@@ -91,6 +118,7 @@ impl Signable for PreMsg {
             .u64(self.pool)
             .bytes(&self.id)
             .hash(&self.dc_digest)
+            .hash(&self.pool_rec)
             .u64s(&self.omega.0)
             .finish()
     }
@@ -173,10 +201,10 @@ impl SharePoint for PreMsg {
         self.omega.0.clone()
     }
     fn same_instance(&self, o: &Self) -> bool {
-        self.height == o.height && self.pool == o.pool && self.id == o.id
+        self.height == o.height && self.pool == o.pool && self.id == o.id && self.pool_rec == o.pool_rec
     }
     fn wire_bytes(&self, q_bits: u32) -> usize {
-        8 + 8 + 2 + self.id.len() + 32 + packed_len(self.omega.0.len(), q_bits)
+        8 + 8 + 2 + self.id.len() + 64 + packed_len(self.omega.0.len(), q_bits)
     }
     fn row_len(d: usize) -> usize {
         d

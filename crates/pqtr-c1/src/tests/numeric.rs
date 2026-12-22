@@ -113,12 +113,13 @@ fn worst_case_key(ring: &RingCtx, setup: &Setup, gamma: f64, id: &[u8]) -> (ibe:
     let p = &setup.params;
     let (mpk, _s_prime, s) = central_keygen(ring, b"worst-case");
     let mut rng = ShakeRng::from_parts(&[b"worst-case-masks"]);
-    // f dealers add the same flat vector at slack `gamma`; the honest dealer adds a Gaussian.
+    // f dealers add the same flat vector at slack `gamma`; the f + 1 honest dealers of the
+    // committee add a Gaussian each.
     // The sign pattern (+ on the coefficients that carry the message, - elsewhere) is the one
     // that maximises the mean of the rounding term of u2 against z3 (`ibe::rounding_bias`).
     // For the other noise terms only the norm matters.
     let mut mask = |sigma: f64| -> Poly {
-        let honest = GaussianSampler::new(sigma).sample_poly(ring.m, ring.d, &mut rng);
+        let honest = GaussianSampler::new(sigma * ((setup.f + 1) as f64).sqrt()).sample_poly(ring.m, ring.d, &mut rng);
         let amp = (setup.f as f64 * gamma * sigma) as i64;
         let aligned = Poly(
             (0..ring.d)
@@ -150,7 +151,7 @@ fn decryption_noise(ring: &RingCtx, mpk: &ibe::Mpk, key: &IdentityKey, id: &[u8]
         let (mut max, mut sum_sq) = (0.0f64, 0.0f64);
         for _ in 0..per {
             let seed = rng.next_bytes32();
-            let ct = ibe::encrypt(ring, mpk, id, b"", b"", seed);
+            let ct = ibe::encrypt_with_seed(ring, mpk, id, b"", b"", seed);
             let raw = ibe::kem_decaps_raw(ring, key, &ct.kem_bytes).unwrap();
             for (i, &c) in raw.iter().enumerate() {
                 let bit = ((seed[i >> 3] >> (i & 7)) & 1) as i64;
@@ -184,7 +185,7 @@ fn noise_margin(params: C1Params, n: usize, f: usize, gamma: f64, encs: usize) -
     let tail = (2.0 * (2.0f64.powi(128) * params.d as f64).ln()).sqrt(); // 13.93, as params.md
     let (mpk, key) = worst_case_key(&ring, &setup, gamma, id);
     ibe::key_valid(&ring, &mpk, setup.b_z(), id, &key).expect("worst-case key is KeyValid");
-    let ct = ibe::encrypt(&ring, &mpk, id, b"worst case", b"", [5; 32]);
+    let ct = ibe::encrypt_with_seed(&ring, &mpk, id, b"worst case", b"", [5; 32]);
     assert_eq!(ibe::decrypt(&ring, &mpk, setup.b_z(), id, &key, &ct, b"").unwrap(), b"worst case");
     let (max, rms) = decryption_noise(&ring, &mpk, &key, id, encs);
     // The rounding of v contributes a bounded term (|delta_v| <= 2^(nu_v - 1), variance

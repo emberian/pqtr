@@ -21,12 +21,14 @@ The v1 parameter scripts `c1_params.py` and `amber_sec.py`, cited as "[RAN …]"
 4. **Mask width (C3).** σ′_p = (σ̃_p² + σ′_{p′}²)^{1/2}; the convolution check holds.
 5. **V3S leakage (C1).** σ_{x,deal} = √2.5·σ′_x. This uses ENP24's leakage factor with σ_y = 2·√(B_R)·σ_deal, as v1 used [READ v1 params.md §2(d)].
 6. **Worst-case dealing (the decryption-noise driver).**
-   - Committee of f+1 dealers, at most f of them malicious, each passing V3S at up to γ times the honest norm. v1 used γ = 8 [READ v1 params.rs `gamma_v3s`].
+   - Committee of 2f+1 dealers (spec §5; f+1 in the first version of this file), at most f of them malicious, each passing V3S at up to γ times the honest norm, and up to f+1 honest. v1 used γ = 8 [READ v1 params.rs `gamma_v3s`]. The honest part grows from 1 to √(f+1) honest widths, against f·γ: under 1 % at f = 33.
    - ‖p0‖₂ ≤ (f·γ + √(#honest))·σ_p,deal·√d.
 7. **Decryption noise.**
    - std ≈ σ_r·√(2·‖p0‖₂² + (β²/12)·d), covering the r·p0, e0·z1 and r·c1 terms.
    - Multiply by the tail factor √(2·ln(2^κ·d)), κ = 128.
    - Require (noise + bit-drop terms) < q/4.
+   - The bit-drop terms are zero-mean only after the decryptor removes ½·(𝟙·(c0 + z3)) (spec §10). Their variance is then (2^(2ν) − 1)/12 per coefficient of the multiplier. Before the correction the u2 term has a mean of up to ½·d·‖z3‖∞ under malicious dealers [RAN R-13: −0.22 bits of margin at n = 2000 without it, +1.04 with it].
+   - A profile's noise budget is for one (n, f). The implementation refuses a profile for a larger f (`Setup::try_new`), and each validator stops sending ζ after Q releases under one key.
 8. **Key norm.** B_z ≈ √(2‖p0‖² + d·M² + ‖p3‖²), with 2B_z < q.
 
 ## 2. Why not d = 2048 (2026/021's degree)

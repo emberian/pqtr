@@ -23,7 +23,7 @@ fn is_proposal(m: &NetMsg, height: u64, round: u32) -> bool {
 }
 
 fn adv_vote(sim: &mut Sim, z: usize, kind: VoteKind, height: u64, round: u32, id: Option<Hash>) {
-    let vote = Arc::new(sim.adv_sign(z, Vote { kind, height, round, block_id: id }));
+    let vote = Arc::new(sim.adv_sign(z, Vote { domain: sim.domain(), kind, height, round, block_id: id }));
     sim.inject_broadcast(z, NetMsg::Vote(VoteMsg { vote, ext: None }));
 }
 
@@ -177,7 +177,7 @@ fn l12_schedule(mutate: bool) -> (Sim, Arc<Block>, Arc<Block>) {
         let id = value.id();
         if r > 0 {
             let proposer = zs[r as usize - 1];
-            let p = Arc::new(sim.adv_sign(proposer, Proposal { height: h, round: r, block: value.clone(), valid_round: vr }));
+            let p = Arc::new(sim.adv_sign(proposer, Proposal { domain: sim.domain(), height: h, round: r, block: value.clone(), valid_round: vr }));
             sim.inject_broadcast(proposer, NetMsg::Proposal(p));
         }
         sim.deliver_where(|m| see_proposal.contains(&m.to) && is_proposal(&m.msg, h, r));
@@ -299,7 +299,7 @@ fn pipelined_garbage_extensions(mutate: bool) -> Sim {
             let ext = match vm.vote.body.kind {
                 VoteKind::Prevote => Extension::Opaque(vec![0xff; 100]),
                 VoteKind::Precommit => Extension::Pre(Arc::new(Signed::from_parts(
-                    PreMsg { height: 1, pool: 1, id: b"junk".to_vec(), dc_digest: [0; 32], omega: crate::ring::Poly(vec![1; 256]) },
+                    PreMsg { height: 1, pool: 1, id: b"junk".to_vec(), dc_digest: [0; 32], pool_rec: [0; 32], omega: crate::ring::Poly(vec![1; 256]) },
                     from,
                     vec![0; SIG_LEN],
                 ))),

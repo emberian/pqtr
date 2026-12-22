@@ -19,6 +19,20 @@ This document was written by the auditor of v1 (the L20 audit, finding labels P0
 | 9 | ν_b > 0 (bit-dropped public key) | **ν_b = 0** | The MLWE step was applied to B̂_full while encryption used the dropped B̂ (P2). At rank 1, b is a single ring element, so this costs 31 KB |
 | 10 | Claimed |C| ≤ t−1 | Proved for |C| ≤ f, static, active | P0-2 |
 
+### 0.1 Revision after the cold audit of the implementation (2026-12-21)
+
+The audit of `crates/pqtr-c1` at `bffd646` (`c1v2-audit/audit.md`, findings P0-1, P1-1, P1-2 and P2) changed this document in the places listed here. Each change is in the code and has a regression test (`docs/reports/pqtr-c1-v2.md` §8).
+
+| # | Before | Now | Finding |
+|---|---|---|---|
+| 11 | Prep committee of f+1; "at least one is honest"; qualified set fixed "by a decided block or 2f+1 acknowledgements" | **Committee of 2f+1; a pool exists only with ≥ f+1 qualified dealers; the qualified set is a function of the session's on-chain transcript** (§5) | P0-1: a pool whose one honest dealer missed the session held only corrupt masks, and its first release revealed s |
+| 12 | Complaints "as ENP24" | Answers carry the committed ciphertext, never an opened share; a complaint that opens an envelope carries the dealer-signed pairwise key (§4 step 2) | Needed for #11 to hold under any timing: nothing an honest dealer sent may become public because a message was late |
+| 13 | ω "on local decision" | ω when the validator holds both the decision and the pool, whichever comes last (§7) | P1-2 |
+| 14 | (unstated) | A message is verified before it is stored anywhere (§7) | P1-1: a junk-signed ω under an honest index blocked release |
+| 15 | Consensus signatures on (h, r, id(v)) | Also on (chain_id, epoch, roster) (§6) | P2: a certificate from another chain or epoch verified |
+| 16 | Dec decodes v − u·z | Dec first removes the mean of the rounding terms (§10) | Found while measuring the n = 2000 noise; the audit confirmed the fix |
+| 17 | (unstated) | A profile is used only for the (n, f) it was derived for; each validator counts its releases against Q; the encryptor draws the KEM seed itself (§10, params.md) | P2 |
+
 ## 1. Threshold decision: t = f+1, and what it buys and costs
 
 Setting: n ≥ 3f+1 validators, at most f Byzantine (the consensus bound). The sharing degree is t−1 = f.
@@ -60,7 +74,7 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 | Phase | When | Who | Messages |
 |---|---|---|---|
 | DKG | once per epoch, synchronous (ENP24's model) | all n | V3S dealings, complaints, vk_i |
-| Prep(π) | ahead of time (window of W heights), or on demand | committee V_π, f+1 distinct validators | V3S dealings of p_π |
+| Prep(π) | ahead of time (window of W heights) | committee V_π, 2f+1 distinct validators | V3S dealings of p_π, complaints, answers; the qualified set is recorded on chain |
 | Consensus for h | unchanged Tendermint | all | proposals, votes, decision certificate DC_h |
 | Pre(h) | after local decision of h | every validator | signed ω_i(h) |
 | W-cert(h) | when 2f+1 consistent ω(h) are seen | anyone | none (derived) |
@@ -76,7 +90,11 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
    - It uses l_V3S = 384 ternary projections.
    - The Fiat–Shamir challenge is H_R("c1v2/dkg", epoch, j, root_j).
    - The norm bound is as in ENP24 Alg. 2.
-   - Complaints follow ENP24 Alg. 8–9: a valid complaint disqualifies the dealer. A complaint opens only the complainer's own leaf, which is a share the adversary already holds if the complainer is corrupt.
+   - **Dealing transcript.** The public messages of a dealing session (headers, complaints, answers) are its transcript; the session closes at a fixed point of the chain and the qualified set is a function of the transcript alone.
+     - Dealer j publishes a signed header: the V3S proofs and a Merkle root over the ciphertexts for each validator. It sends validator i its ciphertext privately, sealed under a key derived from the pairwise key K_{j→i} that j signed at setup [READ ENP24 §5 "Signed pairwise keys"].
+     - `Missing` complaint: i says it has no committed ciphertext from j. j answers by publishing **the committed ciphertext** (not the share). No valid answer in the transcript: j is not qualified.
+     - `Open` complaint: i publishes the committed ciphertext, K_{j→i} and j's signature on it; everyone decrypts and runs V3S.Verify. If the check fails, j is not qualified and the complaint is signed evidence against j. If it passes, or the key is not one j signed, the complaint is signed evidence against i. An `Open` complaint can follow an answer.
+     - What becomes public: an honest i opens an envelope only when a dealer committed to a bad one, so every published key is between two validators of whom one is corrupt. **No share dealt by an honest dealer to an honest validator ever appears in a transcript, whatever messages are late.** A dealer never opens a share in public (ENP24's footnote variant "the dealer answers by broadcasting the share of the plaintiff" would publish an honest share whenever an envelope is late).
    - Qualified set: V_dkg, |V_dkg| ≥ n − f.
 3. **Aggregation.** [s]_i = Σ_{j∈V_dkg} [s_j]_i, and likewise [s′]_i.
 4. **Verification shares.** Each validator broadcasts the signed value vk_i := [s′]_i + a·[s]_i ∈ R_q.
@@ -92,12 +110,16 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 
 ## 5. Prep(π) (per pool, identity-independent)
 
-1. Committee V_π: f+1 distinct validators, chosen by a public rule such as round-robin. At least one is honest.
+1. Committee V_π: **2f+1** distinct validators, chosen by a public rule such as round-robin. At least f+1 are honest.
 2. Each dealer j ∈ V_π samples p0_j, p1_j ← D_{R, σ_p,deal} and p3_j ← D_{R, σ_p′,deal}.
    - It deals degree-f Shamir shares of each, with two separate V3S proofs: one for (p0, p1) at width σ_p,deal and one for p3 at σ_p′,deal, keeping each block isotropic [READ v1 code dkg.rs:671 does the same].
    - It uses l_V3S = 384 and challenge H_R("c1v2/prep", epoch, π, j, root).
-3. Complaints as in the DKG. The qualified set V_π^q (≥ 1 honest) is fixed by a decided block, or by a signed quorum certificate of 2f+1 acknowledgements.
-4. State: st_{i,π} = ([p0]_i, [p1]_i, [p3]_i), summed over V_π^q. Status: `Unused`.
+3. Complaints as in the DKG (§4 step 2), in a session whose transcript is on chain. The session's outcome is the **pool record** (π, V_π^q), a function of the transcript.
+   - **A pool exists only if |V_π^q| ≥ f+1.** With |C| ≤ f, one qualified dealer is then honest. This holds for every schedule of the session: it does not need the session to be synchronous. (The audited implementation accepted |V_π^q| ≥ 1 with a committee of f+1; a delayed honest dealer then left a pool of corrupt masks, and z1 − Σ p1_j = s·c0 revealed s.)
+   - A session that closes with fewer than f+1 qualified dealers creates no pool. After GST the ≥ f+1 honest committee members all qualify, so corrupt members cannot prevent a pool; before GST the network can.
+   - ω and W-certificates name the pool record they were computed under; values under different records are never combined.
+   - A pool index is dealt once. A later session for the same index does not replace the pool.
+4. State: st_{i,π} = ([p0]_i, [p1]_i, [p3]_i), summed over V_π^q, at every validator that holds a share of every dealer in V_π^q. Status: `Unused`. A validator that lacks one of these shares has no state for π (§6, timing).
 5. Optional bandwidth saving (implementation choice): PRG-seeded shares for f recipients.
 
 ## 6. Consensus integration (Tendermint; L19 §2.1)
@@ -107,6 +129,13 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 - **Decision certificate DC_h** = the proposal digest for (h, r*, v) plus 2f+1 valid consensus signatures on PRECOMMIT(h, r*, id(v)) for some round r*. The Tendermint decision rule accepts any round r*, and DC_h may arrive late [READ arXiv:1807.04938 Alg. 1, via L12 §1.3].
   - Every validator, combiner and light client verifies DC_h's signatures. Signatures are post-quantum (ML-DSA in the reference profile).
   - X = X(v) is derived from the decided block, never taken from the message.
+- **Domain of consensus signatures.** Every proposal and vote signs (chain_id, epoch, roster digest) together with (h, r, id(v)). A certificate from another chain, another epoch or another validator set does not verify, even under reused signing keys. The game's "no other DC_h exists" (theorem.md §1 step 4) needs this.
+- **What release of height h depends on in time.** Secrecy depends on no timing assumption about Prep. Release of id_h does:
+  1. the Prep session of π(h) closed with ≥ f+1 qualified dealers (true if its rounds ran after GST);
+  2. every honest validator holds a share of every qualified dealer of π(h). This holds if each honest validator's `Missing` complaints and their answers made the session. If a corrupt dealer withholds validator i's envelope and i's complaint misses the session, i has no share of that pool; with f validators silent, 2f ω are not enough and h is not released. **This case is open** (IMPLEMENTATION_NOTES A7 gives a candidate rule: complaints stay open until the pool is used, and an unanswered one removes the dealer);
+  3. each honest validator eventually holds the decision of h and its pool share, in either order (§7);
+  4. all honest ω and ζ are eventually delivered.
+  A deployment should make (1) a validity rule (a block at height h is proposed only once the record of π(h) is on chain) or assign pools to heights from the chain's state; neither is specified here.
 - **Pool lifetime.** st_{i,π(h)} is kept until validator i has sent Rel(h), then erased. **There is no erasure on view timeout.** Because pools belong to heights rather than rounds, a decision in any round r* (including one delivered after the validator moved to r*+1) finds the pool intact.
   - v1's per-(h, view) pools with erase-on-timeout let an f-coalition make a decided height unreleasable (P1-2).
 - **Message carriage.** Two options, equally secure:
@@ -117,12 +146,14 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 
 ## 7. Pre(h): ω after decision
 
-On local decision with a verified DC_h, validator i:
+When validator i holds both a verified DC_h and st_{i,π(h)} (at its local decision if the pool is already there; otherwise when the pool arrives), it:
 1. derives id_h and h_id = H_id(id_h);
 2. checks st_{i,π(h)} is `Unused`, or `Locked(id_h)` for a retransmission; otherwise aborts and alarms;
 3. sets the status to `Locked(id_h)`;
 4. computes ω_i = [p0]_i + a·[p1]_i + h_id·[p3]_i ∈ R_q;
-5. sends PreMsg = Sign_i(h, π(h), id_h, digest(DC_h), ω_i).
+5. sends PreMsg = Sign_i(h, π(h), id_h, digest(DC_h), digest(pool record), ω_i).
+
+A validator checks the signature of every ω and ζ it receives before it stores the message, including messages for a height it has not decided yet. Storing first and checking later lets a message with a junk signature under an honest index take the place of the real one (audit P1-1).
 
 **W-certificate.** WC_h is a set of ≥ 2f+1 PreMsgs for (h, id_h) from distinct validators whose ω values lie on one polynomial W of degree ≤ f. It defines w_h := W(0).
 - With |C| ≤ f, W is unique and equals the honest polynomial; the argument is as in §4 step 5. So w_h = w_true (= L_id·p_π), and Δw = 0 always [INFERRED].
@@ -168,7 +199,9 @@ As v1 §2.3 and §2.8, specialised to rank 1 and ν_b = 0 [READ v1 defs §2.3, �
   - u1 = ⌊b·r + e1⌉_{ν_u1};
   - u2 = ⌊h_id·r + e2⌉_{ν_u2};
   - v = ⌊t·r + e′ + Encode(msg)⌉_{ν_v}, of which only the first 256 coefficients are sent [READ 021 l.1685 coefficient dropping].
-- Dec: KeyValid, then decode v − (u0·z1 + u1·c0 + u2·z3), FO re-encryption check, then the key-committing AEAD.
+- Dec: KeyValid, then decode v − (u0·z1 + u1·c0 + u2·z3) + ½·(𝟙·(c0 + z3)), FO re-encryption check, then the key-committing AEAD.
+  - **The correction term.** ⌊·⌉_ν rounds half up, so the lifted error δ = lift − x is uniform on {−2^(ν−1)+1, …, 2^(ν−1)} and has mean ½, not 0. v − u·z therefore contains −½·(𝟙·(c0 + z3)), with 𝟙 the all-ones polynomial: coefficient i is ½·(Σ_{j≤i} y_j − Σ_{j>i} y_j). For honest key blocks this is a random walk. Dealers who pass V3S (an L2 check) can give z3 a sign pattern for which it is about ½·d·‖z3‖∞: 2^57.9 at n = 2000 against q/4 = 2^60. The decryptor knows c0 and z3 and adds the term back; the rest of the rounding error is zero-mean. Without it the noise analysis of params.md §1 item 7 does not hold against malicious dealers.
+- The encryptor draws the KEM seed itself, uniformly, once per ciphertext. The body key depends only on (mpk, id, seed) and the body cipher has a fixed nonce, so a repeated seed repeats the keystream.
 - G-CONS: v1 Proposition 1 carries over (the FO check plus min-entropy of u0).
 
 ## 11. What would be needed for Profile Q (t = 2f+1)

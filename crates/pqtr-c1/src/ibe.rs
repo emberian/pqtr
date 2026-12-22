@@ -271,8 +271,27 @@ pub fn encrypt_with_foreign_coins(
     Ciphertext { kem_bytes, body }
 }
 
-/// `Enc(mpk, id, msg)`: offline, from `mpk` and the identity string alone.
-pub fn encrypt(ring: &RingCtx, mpk: &Mpk, id: &[u8], msg: &[u8], aad: &[u8], seed: [u8; 32]) -> Ciphertext {
+/// `Enc(mpk, id, msg)`: offline, from `mpk` and the identity string alone. The KEM seed is
+/// drawn here from the operating system.
+pub fn encrypt(ring: &RingCtx, mpk: &Mpk, id: &[u8], msg: &[u8], aad: &[u8]) -> Ciphertext {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    getrandom::fill(&mut *seed).expect("operating system randomness");
+    encrypt_with_seed(ring, mpk, id, msg, aad, *seed)
+}
+
+/// [`encrypt`] with a caller-supplied KEM seed, for test vectors and deterministic tests.
+///
+/// The seed must be uniform, secret and used once. The body key depends only on
+/// `(mpk, id, seed)` and the body cipher runs with a fixed nonce, so two messages to one
+/// identity under one seed share a keystream.
+pub fn encrypt_with_seed(
+    ring: &RingCtx,
+    mpk: &Mpk,
+    id: &[u8],
+    msg: &[u8],
+    aad: &[u8],
+    seed: [u8; 32],
+) -> Ciphertext {
     let seed = Zeroizing::new(seed);
     let (key, coins) = fo_expand(&mpk.digest, id, &seed);
     let h_id = ring.expand_h_id(id);
@@ -338,7 +357,7 @@ pub fn kem_decaps_raw(ring: &RingCtx, key: &IdentityKey, kem_bytes: &[u8]) -> Op
 /// sign pattern that makes it add up coherently, about `(d / 2) * ||z3||_inf`, which is larger
 /// than the rest of the noise at `n = 2000`. The decryptor knows `c0` and `z3`, so it removes the
 /// mean exactly; what remains is zero-mean with the variance the noise budget assumes.
-fn rounding_bias(ring: &RingCtx, key: &IdentityKey) -> Vec<u64> {
+pub(crate) fn rounding_bias(ring: &RingCtx, key: &IdentityKey) -> Vec<u64> {
     let p = &ring.params;
     let m = ring.m;
     let mut y = vec![0i128; p.d];

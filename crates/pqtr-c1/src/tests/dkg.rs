@@ -94,7 +94,7 @@ fn c1v2_dkg_single_corrupt_vk_cannot_set_mpk() {
     assert_eq!(mpk.key.b, expected_b(&sim, &t_prime, &t), "mutation: mpk is the adversary's");
     let forged = ibe::extract_with_trapdoor(&sim.ring, &mpk, &t, id, &mut rng);
     ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), id, &forged).unwrap();
-    let ct = ibe::encrypt(&sim.ring, &mpk, id, b"secret", b"", [7; 32]);
+    let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, id, b"secret", b"", [7; 32]);
     assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), id, &forged, &ct, b"").unwrap(), b"secret");
 
     // Part B: f corrupt validators put their vk on a second polynomial through f honest points
@@ -212,14 +212,28 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
                 // 7 opens its own, perfectly good, envelope from honest dealer 3.
                 7 => {
                     if let Some(env) = ctx.envelopes.iter().find(|e| e.dealer == 3) {
-                        let key = dealing::session_key(&ctx.keys.pair_in[3], &ctx.spec.session, 3, 7);
                         complaints.push(accuse(
                             3,
                             ComplaintKind::Open {
-                                key_commit: env.key_commit,
                                 ct: env.ct.clone(),
                                 env_path: env.env_path.clone(),
-                                key,
+                                pair_key: ctx.keys.pair_in[3],
+                                pair_sig: ctx.keys.pair_in_sig.from_dealer(3),
+                            },
+                        ));
+                    }
+                }
+                // 9 "opens" its envelope from honest dealer 5 with a key the dealer never signed.
+                // Under that key the ciphertext does not decrypt, which proves nothing.
+                9 => {
+                    if let Some(env) = ctx.envelopes.iter().find(|e| e.dealer == 5) {
+                        complaints.push(accuse(
+                            5,
+                            ComplaintKind::Open {
+                                ct: env.ct.clone(),
+                                env_path: env.env_path.clone(),
+                                pair_key: [0x77; 32],
+                                pair_sig: ctx.keys.pair_in_sig.from_dealer(5),
                             },
                         ));
                     }
@@ -254,7 +268,9 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
         assert!(report.verdicts[&3].qualified, "a false complaint does not disqualify");
         assert!(matches!(report.verdicts[&3].evidence[..], [DealingEvidence::FalseComplaint { .. }]));
         assert!(report.verdicts[&4].qualified && report.verdicts[&4].evidence.is_empty());
-        for h in [0usize, 1, 2, 5, 6] {
+        assert!(report.verdicts[&5].qualified, "a complaint under an unsigned key does not disqualify");
+        assert!(matches!(report.verdicts[&5].evidence[..], [DealingEvidence::FalseComplaint { .. }]));
+        for h in [0usize, 1, 2, 6] {
             assert!(report.verdicts[&h].qualified && report.verdicts[&h].evidence.is_empty());
         }
         // Every honest validator reached the same qualified set, at least n - f dealers.
@@ -267,15 +283,20 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
             assert!(sim.corrupt.contains(&e.culprit()));
         }
         assert!(want.len() >= setup.n - setup.f);
-        // Blame: 7 twice (bad dealing, false complaint), 9 once; never an honest validator.
+        // Blame: 7 twice (bad dealing, false complaint), 9 twice; never an honest validator.
         for &i in &sim.honest() {
             let mut culprits: Vec<usize> = sim.validators[i].evidence.iter().map(|e| e.culprit()).collect();
             culprits.sort_unstable();
-            assert_eq!(culprits, vec![7, 7, 9], "validator {i}");
+            assert_eq!(culprits, vec![7, 7, 9, 9], "validator {i}");
         }
         assert_no_honest_blamed(&sim);
         // The key the honest shares encode is the one in mpk, and party 1 holds a share of it
-        // even though dealer 8 withheld its envelope (the public answer supplied it).
+        // even though dealer 8 withheld its envelope (the answer carried the ciphertext).
+        // No answer carries anything but a committed ciphertext.
+        for a in &report.answers {
+            let header = &report.headers[&a.signer];
+            assert!(dealing::answer_valid(&sim.shamir, &sim.roster, header, a.body.envelope.recipient, a));
+        }
         let (s_prime, s) = honest_trapdoor(&sim);
         assert_eq!(sim.validators[0].mpk.as_ref().unwrap().key.b, expected_b(&sim, &s_prime, &s));
     }
@@ -451,12 +472,12 @@ fn c1v2_dkg_rank1_mpk_full_precision() {
     sim.run(100_000);
     let id = assert_released(&sim, 1);
     let key = key_of(&sim.validators[0], 1).unwrap().clone();
-    let good = ibe::encrypt(&sim.ring, &mpk, &id, b"m", b"", [1; 32]);
+    let good = ibe::encrypt_with_seed(&sim.ring, &mpk, &id, b"m", b"", [1; 32]);
     assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), &id, &key, &good, b"").unwrap(), b"m");
     let mut b2 = mpk.key.b.clone();
     b2.0[17] ^= 1;
     let near = Mpk::new(&sim.ring, MasterPubKey { b: b2, ..mpk.key.clone() });
-    let off = ibe::encrypt(&sim.ring, &near, &id, b"m", b"", [1; 32]);
+    let off = ibe::encrypt_with_seed(&sim.ring, &near, &id, b"m", b"", [1; 32]);
     assert_ne!(off.kem_bytes, good.kem_bytes);
     assert!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), &id, &key, &off, b"").is_err());
 }
@@ -479,7 +500,7 @@ fn c1v2_f_plus_1_long_term_shares_are_the_trapdoor() {
     let s = pooled(&[1, 4, 6]);
     let key = ibe::extract_with_trapdoor(&sim.ring, &mpk, &s, id, &mut rng);
     ibe::key_valid(&sim.ring, &mpk, sim.setup.b_z(), id, &key).unwrap();
-    let ct = ibe::encrypt(&sim.ring, &mpk, id, b"exposed", b"", [2; 32]);
+    let ct = ibe::encrypt_with_seed(&sim.ring, &mpk, id, b"exposed", b"", [2; 32]);
     assert_eq!(ibe::decrypt(&sim.ring, &mpk, sim.setup.b_z(), id, &key, &ct, b"").unwrap(), b"exposed");
     // Two shares interpolate to something that is not the trapdoor.
     let wrong = pooled(&[1, 4]);

@@ -14,21 +14,22 @@ Open issues that affect a security or liveness claim:
 | A1 | The V3S proofs run modulo q. For the mask dealings the bound to prove is above the modulus range of the projection lemma (ENP24 Lemma 2, or its sharper form 2026/1920 Lemma 4.1); ENP24 itself switches to a larger dealing modulus q_V3S for this reason. The lemma's "2^-128 per challenge" also rests on a χ² model. | The norm bound on a malicious dealer's mask is not proved. Decryption correctness and `KeyValid` against malicious dealers rest on it. Open; §2.1. |
 | A2 | The slack of the V3S (accepted norm over honest norm). `params.md` budgets 8. What the check proves, given the lemma: 15.6 at 2^-128 per challenge and 20.4 at 2^-192 (§2.2; the first figure was found independently by the prior-constructs review). At those slacks `params.md`'s profile keeps 0.41 and 0.08 bits of decryption margin. | **Parameters changed.** `C1Params::P_R4096` lowers the release budget from 2^40 to 2^36. Margin: 1.45 bits at slack 15.6 and 1.33 bits at 20.6, at unchanged sizes and unchanged q. `params.md`'s values are kept as `P_R4096_SPEC_Q40` for comparison. R-13 measures both. |
 | A3 | At n = 2000 the profile of `params.md` fails the worst-case decryption budget by 2 to 4 bits. | A separate profile is derived in §5 (q = 2^62, release budget 2^30). It is not in `params.md`. |
-| A6 | The rounding of u1 and u2 has a nonzero mean (½ per coefficient). Malicious dealers can give z3 a sign pattern that makes ½·(𝟙·z3) add up coherently, about ½·d·‖z3‖∞, where every noise analysis (2026/021, `params.md`) treats rounding as zero-mean. At n = 2000 and slack 20.6 this alone is about 2^57.9 against q/4 = 2^60. | **Fixed in the code** (§2.5): the decryptor adds the known mean back. Measured margin at n = 2000 went from −0.22 to +1.05 bits at slack 20.6. Not in `spec.md`. |
-| A4 | A Prep qualified set fixed by "2f+1 acknowledgements" does not give every honest validator a share. | Only the broadcast-channel variant is implemented; see §2.3. |
+| A6 | The rounding of u1 and u2 has a nonzero mean (½ per coefficient). Malicious dealers can give z3 a sign pattern that makes ½·(𝟙·z3) add up coherently, about ½·d·‖z3‖∞, where every noise analysis (2026/021, `params.md`) treats rounding as zero-mean. At n = 2000 and slack 20.6 this alone is about 2^57.9 against q/4 = 2^60. | **Fixed in the code** (§2.5): the decryptor adds the known mean back. Measured margin at n = 2000 went from −0.22 to +1.04 bits at slack 20.6. Now in `spec.md` §10, `params.md` §1 item 7 and theorem C5; the cold audit found the correction right and safe (its P2-9). |
+| A4 | A Prep qualified set fixed by "2f+1 acknowledgements" does not give every honest validator a share. | Only the transcript variant is implemented; see §2.3. |
+| A7 | **Open (liveness).** A corrupt qualified dealer can leave an honest validator without a share of a pool: it withholds the envelope, and the network delays the validator's `Missing` complaint past the close of the session. That validator has no pool; with f validators silent the height has 2f ω and is not released. Secrecy is not affected. | [RAN `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody`, case 4.] Candidate rule, not built: complaints against the dealers of a pool stay open until the pool is used, and an unanswered one removes the dealer (every validator subtracts its share, so per-dealer shares are kept until then), while ≥ f+1 remain. §2.6. |
+| A8 | **Open (liveness).** A Prep session that closes with fewer than f+1 qualified dealers gives no pool, and π(h) = h has no second pool for that height. | Needs either a repeat session for the same pool (a session identifier with an attempt number) or pools assigned to heights from the chain's state. Neither is built. §2.6. |
 | A5 | Dealing traffic per validator is about three times what `params.md` §4 lists, because every validator receives every dealer's V3S proof. | 9.8 MiB per pool at n = 100; about 2.7 GiB per pool at n = 2000. See §4. |
 
 Everything else below is either a small correction or a choice the specification left open.
 
 ## 1. Where the code differs from the text of the specification
 
-1. **Complaints (spec §4 step 2, §5 step 3).** The spec says "Complaints follow ENP24 Alg. 8–9 … A complaint opens only the complainer's own leaf". ENP24's algorithms broadcast every ciphertext and a complaint reveals the long-term pairwise key [READ 2024/959 §5, "Signed pairwise keys", Alg. 8 line 7]. `params.md` §4 counts shares as sent pairwise. The code does this instead (`dealing.rs`):
-   - The dealer broadcasts a signed header: the V3S proofs and the root of a Merkle tree whose leaf i commits to (hash of the session key, hash of the ciphertext) for validator i. The ciphertext goes to validator i only.
-   - The session key is derived from the pairwise key and the session identifier. Opening it reveals nothing about other sessions.
-   - A validator whose committed envelope does not decrypt to valid openings broadcasts an `Open` complaint: ciphertext, path, session key. Everyone repeats the check. A true complaint is signed evidence against the dealer; a false one is signed evidence against the complainer.
-   - A validator with no committed envelope, or whose envelope is committed under a key that is not the pairwise session key, broadcasts a `Missing` complaint. The dealer must answer by opening that validator's leaf in public. No answer: the dealer is dropped, with no evidence object (nobody can prove an omission).
-   - A dealer is qualified when its header is valid, no `Open` complaint against it is true and every `Missing` complaint is answered. This is a function of broadcast messages only.
-   - [RAN `c1v2_dealing_complaints_blame_only_the_guilty`: a committed bad ciphertext, an inconsistent sharing, a withheld envelope (answered and unanswered), a false `Open` complaint and a false `Missing` complaint; the qualified set is the same at every honest validator and only corrupt validators are named by evidence.]
+1. **Complaints (spec §4 step 2, §5 step 3).** ENP24's algorithms broadcast every ciphertext and a complaint reveals the long-term pairwise key [READ 2024/959 §5, "Signed pairwise keys", Alg. 8 line 7]. `params.md` §4 counts shares as sent pairwise. The code (`dealing.rs`), now also the text of spec §4:
+   - The dealer publishes a signed header: the V3S proofs and the root of a Merkle tree over the ciphertexts. Ciphertext i goes to validator i only, sealed under a key derived from the pairwise key K_{j→i} and the session.
+   - `Missing` complaint → the dealer answers with the committed ciphertext. `Open` complaint: ciphertext, path, K_{j→i} and the dealer's setup signature on K_{j→i}; everyone repeats the check. A true complaint is signed evidence against the dealer; a false one, or one under a key the dealer did not sign, is signed evidence against the complainer. An `Open` complaint can follow an answer (a fourth round).
+   - A dealer is qualified when its header is valid, no `Open` complaint against it is true and every `Missing` complaint has an answer carrying the committed ciphertext. This is a function of the transcript only.
+   - **Changed after the cold audit.** Until `bffd646` a `Missing` complaint was answered by opening the complainer's share in public, and the key in an `Open` complaint was bound by a hash in the dealer's leaf. Under a delayed envelope the first published a share of an honest dealer to an honest validator: with the f shares of the corrupt validators that is f+1 points of a degree-f sharing, so the dealer's whole secret. The audit did not list this; it is the same class as its P0-1 (a secrecy loss from one late message) and is fixed by the same pass. Revealing the pairwise key means a complaint against a corrupt dealer exposes that pair's other sessions too; both ends of the pair are then one honest and one corrupt, so nothing honest-to-honest is exposed.
+   - [RAN `c1v2_dealing_complaints_blame_only_the_guilty`: a committed bad ciphertext, an inconsistent sharing, a withheld envelope (answered and unanswered), a false `Open` complaint, an `Open` complaint under an unsigned key and a false `Missing` complaint. RAN `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody`: late envelope, late answer, bad ciphertext released only on request.]
 2. **Salts (spec §4 step 1).** The salt is committed in the round-1 header and revealed in round 2. A qualified dealer that does not reveal contributes the zero salt; it is not disqualified. The adversary's choice (reveal or not, per corrupt dealer) is the same power as withdrawing a dealing and does not change any share [INFERRED]. ENP24 puts the salt in the clear in round 1 [READ 2024/959 Alg. 7 line 2, 9], which lets a rushing dealer grind the seed freely; commit-reveal bounds the choice to 2^f seeds.
 3. **digest(DC_h) and digest(WC_h) (spec §7, §8).** Two validators can hold different decision certificates for one decision (another round, other signers), so `digest(DC_h)` in a PreMsg or RelMsg is not comparable across validators. It is carried as the sender's claim only. Certificates group messages by (h, id_h). `digest(WC_h)` is defined as H(h, id_h, w_h), which every W-certificate of the height agrees on.
 4. **Quorum when n > 3f + 1.** The consensus quorum is the smallest Q with 2Q − n ≥ f + 1; it equals 2f + 1 at n = 3f + 1 and is 1334 at n = 2000, f = 666. The certificate rule for vk, ω and ζ stays "2f + 1 points on one polynomial of degree ≤ f": that needs only f + 1 honest points among them [INFERRED].
@@ -36,8 +37,8 @@ Everything else below is either a small correction or a choice the specification
 6. **Values that arrive after a certificate exists.** A validator that already holds a certificate still checks a late ω or ζ against the certified polynomial and records evidence if it is off. Without this, a corrupt validator that speaks last is never attributed. [RAN `c1v2_attribution_of_off_polynomial_shares`; mutation `no-late-attribution` is killed by it.]
 7. **Decomp ties.** `Decomp_β` rounds ties away from zero, as 2026/021 Algorithm 1 and the v1 definitions state [READ 2026/021 Alg. 1; `docs/c1/definitions_and_games.md` §2]. The v1 code rounded −β/2 to c0 = 0. [RAN `c1v2_decomp_ties_follow_algorithm_1`]
 8. **Not implemented (the spec marks them optional).** The full release format with z0 and the VerParity pre-filter (spec §9); PRG-seeded shares (spec §5 step 5); proactive resharing and epoch re-keying (spec §1).
-9. **Not implemented (the spec lists them as alternatives).** Prep "on demand" (spec §3) and a Prep qualified set fixed by acknowledgements (§2.3 below). A validator that has no pool for a decided height refuses to release it and records the refusal.
-10. **Setup.** The pairwise symmetric keys and signature keys come from `msg::trusted_setup`, which hands each validator its own keys. ENP24 assumes the same setup [READ 2024/959 §5]. A deployment has to establish the pairwise keys under a KEM; that step is not in the crate.
+9. **Not implemented (the first spec listed them as alternatives).** Prep "on demand" and a Prep qualified set fixed by acknowledgements (§2.3 below). A validator that has no pool for a decided height records the refusal and sends ω when the pool arrives.
+10. **Setup.** The pairwise symmetric keys, each signed by its sender, and the signature keys come from `msg::trusted_setup`, which hands each validator its own keys. ENP24 assumes the same setup [READ 2024/959 §5]. A deployment has to establish the pairwise keys under a KEM; that step is not in the crate. The harness produces a pair signature when a complaint first needs it; the value is the one the sender would have made at setup.
 11. **Extensions asked for by the coordinator after the sibling review (L22).**
     - The ring degree and the modulus are fields of `C1Params`, not constants. Only power-of-two degrees are implemented (§6).
     - A combiner can post the key (`PostedKey`: z1, c0, z3 at their natural widths; 49.7 KB at P-R4096). Every reader rebuilds the first block from F_id·z̄ = t and checks the norm. [RAN `c1v2_releaser_oblivious_and_subset_agreement`]
@@ -92,6 +93,8 @@ Everything else below is either a small correction or a choice the specification
 
 ### 2.3 Prep under partial synchrony (A4)
 
+(Written before the cold audit. The rule that makes secrecy independent of Prep timing is in §2.6; what is left for release is A7 and A8.)
+
 Spec §5 step 3: the qualified set is "fixed by a decided block, or by a signed quorum certificate of 2f+1 acknowledgements".
 
 - With 2f + 1 acknowledgements, up to f honest validators may hold no valid share from a qualified dealer. Their ω and ζ are then missing or wrong. With f corrupt validators silent, only f + 1 points remain, below the 2f + 1 a certificate needs. Guaranteed release fails [INFERRED].
@@ -118,6 +121,35 @@ Spec §5 step 3: the qualified set is "fixed by a decided block, or by a signed 
 - **Alternatives** [INFERRED]. Randomised rounding of ties, with the coins taken from the FO coins, makes δ zero-mean at the encryptor and changes nothing for the decryptor. A smaller ν_u2 does not help, because the mean is ½ for every ν ≥ 1; only ν_u2 = 0 removes the term. The decryption-side correction is the cheapest.
 - **For the specification.** `spec.md` and `params.md` should state the correction (or the randomised rounding) as part of decryption, and the noise analysis should say that rounding errors are zero-mean only after it. 2026/021 uses the same kind of compression; whether its analysis is affected was not checked here.
 
+### 2.6 What the cold audit changed, and what it left open
+
+The audit (`c1v2-audit/audit.md`, at `bffd646`) found one P0, two P1 and eleven P2. What each showed about the design, and what was done:
+
+| Finding | What it shows | Change | Test |
+|---|---|---|---|
+| P0-1: a pool with no honest qualified dealer is installed; its release reveals s | "An honest dealer in every pool" was a sentence in the spec, with no mechanism under partial synchrony | Committee 2f+1; a pool exists only with ≥ f+1 qualified dealers; the qualified set is recorded (`PoolRecord`) and named in every ω. theorem.md states it as Lemma P | `c1v2_prep_pool_needs_an_honest_qualified_dealer` (attack fails; succeeds with the rule off) |
+| (found in the same pass) a late envelope made an honest dealer publish a share | The dealing protocol's secrecy depended on timing in a second place | Answers carry ciphertexts; theorem.md Lemma S | `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody` |
+| P1-1: a junk-signed message in the early buffer blocks release | Validity was checked at use, not at storage | Signature, pool and shape are checked before a message is buffered | `c1v2_forged_early_messages_do_not_block_release`, `c1v2_forged_early_rel_does_not_block_a_late_validator` |
+| P1-2: ω only at the moment of decision | Release was tied to an order of events (pool, then decision) nothing enforces | ω when both are present; spec §6 lists what release depends on in time | `c1v2_omega_is_sent_when_the_pool_arrives_after_the_decision` |
+| P2-2: decoder trusts three random combinations | Spec §9 asked for a check on all columns | Exact check of every agreeing row in every column; retry with fresh coefficients on a mismatch | `c1v2_decoder_checks_every_column` |
+| P2-3: `prep_finish` overwrites a pool | — | A pool index is dealt once | `c1v2_prep_never_replaces_a_pool` |
+| P2-4: votes not bound to chain or epoch | "No other DC_h exists" needed it | Votes and proposals sign (chain, epoch, roster digest) | `c1v2_certificates_are_bound_to_chain_epoch_and_roster` |
+| P2-5: profile not tied to (n, f); no release counter | C4 and C5 are per (n, f) and per Q | `Setup::try_new` refuses a profile outside its f and its honest-dealer count; each validator counts its ζ and stops at Q | `c1v2_profile_must_cover_n_and_f`, `c1v2_release_budget_is_enforced` |
+| P2-6: `encrypt` takes the seed from the caller | A repeated seed repeats the keystream | `encrypt` draws the seed; `encrypt_with_seed` is the test-vector form | `c1v2_encrypt_draws_a_fresh_seed` |
+| P2-9: rounding correction in no spec document | — | spec §10, params §1 item 7, theorem C5 | `c1v2_rounding_bias_is_the_mean` (the audit's test) |
+| the future-vote buffer could be filled by f validators (audit, "not checked") | — | At most 8 buffered future votes per signer | — |
+
+Not changed:
+- **P2-1** (V3S modulus): A1 above, still open; theorem.md now lists it among Theorem 3's assumptions.
+- **P2-7** (verification memoised on objects with public fields): unchanged. No network path mutates a message after verification.
+- **P2-8** (DKG seed selection by withholding salts or dealings, up to 3^f candidates): unchanged, no attack known; a is fixed only after every dealing.
+- **P2-10** (slot-bound mode outside Theorem 1): unchanged, off by default.
+- **P2-11** (estimator coverage, erasure hygiene): the estimator items were sent to the estimator lane; aggregates and decrypted envelopes are still not zeroized.
+
+Open after this pass (A7, A8): both are about release under partial synchrony, not secrecy.
+- A7. A validator can end a Prep session without a share of a qualified dealer. The transcript rule cannot repair this: the session has closed. Keeping complaints open until the pool is used would: the validator complains whenever it can, the dealer answers with the ciphertext or is removed from the qualified set, and removal is possible because shares are additive per dealer. It needs per-dealer shares to be kept until the pool is locked, a rule for the height at which a late removal is final, and the count of qualified dealers to stay ≥ f+1. Asynchronous share recovery from the other validators is not an option here: any f+1 shares of a dealing determine it.
+- A8. With π(h) = h a failed session leaves a height without a pool for good. A deployment should assign pools to heights from the chain's state (the next recorded unused pool), so that a decided height waits for a pool instead of losing it. The late-ω path already lets a validator send ω when the pool comes after the decision.
+
 ## 3. Mechanisms and the tests that fail without them
 
 Each row was run by `crates/pqtr-c1/scripts/mutate.py`, which edits one line, runs the one test and restores the file. The log is in `docs/reports/pqtr-c1-v2.md`.
@@ -142,6 +174,16 @@ Each row was run by `crates/pqtr-c1/scripts/mutate.py`, which edits one line, ru
 | Decomp ties; 192-bit thresholds | `c1v2_decomp_ties_follow_algorithm_1`; `c1v2_gaussian_sampler_precision` |
 | ζ gated on the height's own decision | `c1v2_slot_bound_release_is_one_message_after_decision` |
 | mean of the rounding terms removed at decryption | `c1v2_decryption_noise_worst_case_dealers` |
+| f + 1 qualified dealers per pool | `c1v2_prep_pool_needs_an_honest_qualified_dealer` |
+| a pool is never replaced | `c1v2_prep_never_replaces_a_pool` |
+| answers carry the committed envelope | `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody` |
+| the key in an `Open` complaint is dealer-signed | `c1v2_dealing_complaints_blame_only_the_guilty` |
+| verify before buffering | `c1v2_forged_early_messages_do_not_block_release` |
+| ω when the pool arrives late | `c1v2_omega_is_sent_when_the_pool_arrives_after_the_decision` |
+| certificate domain | `c1v2_certificates_are_bound_to_chain_epoch_and_roster` |
+| profile covers (n, f); release budget | `c1v2_profile_must_cover_n_and_f`; `c1v2_release_budget_is_enforced` |
+| fresh KEM seed | `c1v2_encrypt_draws_a_fresh_seed` |
+| exact column check in the decoder | `c1v2_decoder_checks_every_column` |
 
 ## 4. Traffic, counted per receiver (A5)
 

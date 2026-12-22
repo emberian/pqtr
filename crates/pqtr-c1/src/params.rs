@@ -44,6 +44,23 @@ pub struct C1Params {
     /// under the scaled large-norm lemma (IMPLEMENTATION_NOTES §V3S), so no dealing that passes
     /// V3S makes an honest combination fail the norm check.
     pub gamma_key: f64,
+    /// The largest Byzantine bound `f` the decryption-noise budget was derived for (`f`
+    /// malicious Prep dealers at slack `gamma_dec`).
+    pub max_f: usize,
+    /// The smallest number of honest DKG dealers, `n - 2f`, for which the Hint-RLWE condition
+    /// (theorem.md C4) holds with these widths.
+    pub min_honest_dkg_dealers: usize,
+}
+
+/// Why a parameter profile does not cover a validator set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SetupError {
+    /// `n >= 3f + 1` fails, or `n` exceeds the evaluation domain.
+    Shape,
+    /// The noise budget of the profile covers at most `max_f` malicious Prep dealers.
+    TooManyFaults { f: usize, max_f: usize },
+    /// The profile needs at least `need` honest DKG dealers; `n - 2f` is `have`.
+    TooFewHonestDealers { have: usize, need: usize },
 }
 
 impl C1Params {
@@ -66,6 +83,8 @@ impl C1Params {
         log2_releases: 36,
         gamma_dec: 20.6,
         gamma_key: 23.0,
+        max_f: 33,
+        min_honest_dkg_dealers: 34,
     };
 
     /// params.md §3 exactly as written (release budget 2^40, slack budget 8). Kept to measure
@@ -95,12 +114,17 @@ impl C1Params {
         log2_releases: 30,
         gamma_dec: 20.6,
         gamma_key: 23.0,
+        max_f: 666,
+        min_honest_dkg_dealers: 667,
     };
 
-    /// Degree-256 copy of `P_R4096` for fast protocol tests. Not a security profile.
+    /// Degree-256 copy of `P_R4096` for fast protocol tests. Not a security profile, so it
+    /// accepts every `(n, f)`.
     pub const TOY_D256: Self = Self {
         name: "TOY-D256",
         d: 256,
+        max_f: usize::MAX,
+        min_honest_dkg_dealers: 0,
         ..Self::P_R4096
     };
 
@@ -157,7 +181,35 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// A setup whose `(n, f)` the profile's analysis covers.
+    pub fn try_new(params: C1Params, n: usize, f: usize) -> Result<Self, SetupError> {
+        if n <= 3 * f || n >= 2048 {
+            return Err(SetupError::Shape);
+        }
+        if f > params.max_f {
+            return Err(SetupError::TooManyFaults { f, max_f: params.max_f });
+        }
+        if n - 2 * f < params.min_honest_dkg_dealers {
+            return Err(SetupError::TooFewHonestDealers {
+                have: n - 2 * f,
+                need: params.min_honest_dkg_dealers,
+            });
+        }
+        Ok(Self::outside_profile(params, n, f))
+    }
+
+    /// As [`Self::try_new`]; panics if the profile does not cover `(n, f)`.
     pub fn new(params: C1Params, n: usize, f: usize) -> Self {
+        match Self::try_new(params, n, f) {
+            Ok(s) => s,
+            Err(e) => panic!("{} does not cover n = {n}, f = {f}: {e:?}", params.name),
+        }
+    }
+
+    /// A setup with any `(n, f)` of the right shape. The profile's noise budget and its
+    /// Hint-RLWE condition were derived for other values, so this carries no security claim.
+    /// For tests and measurements of the mechanics at a real ring size.
+    pub fn outside_profile(params: C1Params, n: usize, f: usize) -> Self {
         assert!(n > 3 * f, "need n >= 3f + 1");
         assert!(n < 2048, "evaluation domain supports at most 2047 validators");
         Self {
@@ -196,10 +248,28 @@ impl Setup {
         (self.n + self.f + 2) / 2
     }
 
-    /// Prep committee of pool `pool`: `f + 1` validators, round-robin from `pool mod n`.
+    /// Prep committee of pool `pool`: `2f + 1` validators, round-robin from `pool mod n`. At
+    /// least `f + 1` of them are honest.
     pub fn committee(&self, pool: u64) -> Vec<usize> {
         let start = (pool % self.n as u64) as usize;
-        (0..=self.f).map(|j| (start + j) % self.n).collect()
+        (0..2 * self.f + 1).map(|j| (start + j) % self.n).collect()
+    }
+
+    /// The smallest qualified set that makes a pool usable: `f + 1` dealers, so that at least
+    /// one qualified dealer is honest whatever the timing of the Prep session was.
+    #[inline]
+    pub fn prep_min_qualified(&self) -> usize {
+        if self.mech.on(Mechanism::PrepHonestDealerQuorum) {
+            self.f + 1
+        } else {
+            1
+        }
+    }
+
+    /// Releases one master key is budgeted for (theorem.md C4).
+    #[inline]
+    pub fn release_budget(&self) -> u64 {
+        1u64 << self.params.log2_releases.min(63)
     }
 
     /// Pool used by height `h` (spec §3: one pool per height).
@@ -209,11 +279,11 @@ impl Setup {
     }
 
     /// Euclidean bound of `KeyValid`. It covers `f` committee dealers at `gamma_key` times the
-    /// honest norm plus one honest dealer, the `c1` part of the first block and `c0`.
+    /// honest norm plus `f + 1` honest dealers, the `c1` part of the first block and `c0`.
     pub fn b_z(&self) -> f64 {
         let p = &self.params;
         let d = p.d as f64;
-        let worst = (self.f as f64) * p.gamma_key + 1.5;
+        let worst = (self.f as f64) * p.gamma_key + 1.5 * ((self.f + 1) as f64).sqrt();
         let l_p = worst * p.sigma_p_deal * d.sqrt();
         let l_p3 = worst * p.sigma_p_prime_deal * d.sqrt();
         let c1 = (p.beta() as f64) * 0.5 * d.sqrt();
@@ -248,6 +318,14 @@ pub enum Mechanism {
     VoteIgnoresExtension = 1 << 8,
     /// The combiner decodes with errors (off: plain interpolation of the first `t` shares).
     RobustCombine = 1 << 12,
+    /// A pool needs `f + 1` qualified dealers (off: one is enough).
+    PrepHonestDealerQuorum = 1 << 13,
+    /// ω and ζ that arrive before the local decision are verified before they are buffered
+    /// (off: buffered under the claimed signer, first message wins).
+    VerifyBeforeBuffer = 1 << 14,
+    /// ω is sent when decision and pool are both present, whichever comes last (off: only at
+    /// the moment of decision).
+    LateOmega = 1 << 15,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

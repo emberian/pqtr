@@ -114,7 +114,7 @@ fn c1v2_gaussian_sampler_precision() {
         eprintln!("sigma {sigma}: chi2 {chi:.1} at {dof} dof, measured sd {:.4}", var.sqrt());
     }
     for params in [C1Params::P_R4096, C1Params::P_R4096_N2000] {
-        let setup = Setup::new(params, 100, 33);
+        let setup = Setup::outside_profile(params, 100, 33);
         let mut widths = vec![params.sigma_s_deal, params.sigma_p_deal, params.sigma_p_prime_deal, params.sigma_r];
         for spec in [DealingSpec::dkg(&setup), DealingSpec::prep(&setup, 0)] {
             for b in &spec.blocks {
@@ -228,10 +228,10 @@ fn c1v2_v3s_spectral_bound() {
 fn c1v2_ibe_roundtrip_with_central_trapdoor() {
     for params in [C1Params::TOY_D256, C1Params::P_R4096] {
         let ring = RingCtx::new(params);
-        let setup = Setup::new(params, 4, 1);
+        let setup = Setup::outside_profile(params, 4, 1);
         let (mpk, _s_prime, s) = central_keygen(&ring, b"roundtrip");
         let id = b"chain/epoch/height/outcome";
-        let ct = ibe::encrypt(&ring, &mpk, id, b"attack at dawn", b"aad", [9; 32]);
+        let ct = ibe::encrypt_with_seed(&ring, &mpk, id, b"attack at dawn", b"aad", [9; 32]);
         assert_eq!(ct.kem_bytes.len(), params.ct_kem_bytes());
         let mut rng = ShakeRng::from_parts(&[b"extract"]);
         let key = ibe::extract_with_trapdoor(&ring, &mpk, &s, id, &mut rng);

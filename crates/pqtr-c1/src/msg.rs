@@ -161,6 +161,32 @@ fn signing_digest<T: Signable>(body: &T, signer: usize) -> Hash {
     ])
 }
 
+/// Context of the signature a validator makes over a pairwise key it hands out.
+pub const PAIR_KEY_CTX: &[u8] = b"c1v2/pair-key";
+
+/// What `from` signs at setup when it gives `to` the key `K_{from -> to}`.
+pub fn pair_key_digest(from: usize, to: usize, key: &[u8; 32]) -> Hash {
+    keccak(&[
+        PAIR_KEY_CTX,
+        &(from as u32).to_le_bytes(),
+        &(to as u32).to_le_bytes(),
+        key,
+    ])
+}
+
+/// Setup data of one validator `i`: for each `j`, the signature `j` made at setup over
+/// `(j, i, K_{j -> i})` (ENP24 §5, "signed pairwise keys"). A complaint that reveals
+/// `K_{j -> i}` carries it, which binds `j` to the key. The signatures are materialised on first
+/// use; the value is the one `j` produced at setup.
+pub struct PairSigs(Box<dyn Fn(usize) -> Vec<u8> + Send + Sync>);
+
+impl PairSigs {
+    /// The signature of `from` over `(from, self, K_{from -> self})`.
+    pub fn from_dealer(&self, from: usize) -> Vec<u8> {
+        (self.0)(from)
+    }
+}
+
 /// One validator's long-term keys.
 pub struct ValidatorKeys {
     pub index: usize,
@@ -169,31 +195,39 @@ pub struct ValidatorKeys {
     pub pair_out: Vec<[u8; 32]>,
     /// `pair_in[j] = K_{j -> index}`.
     pub pair_in: Vec<[u8; 32]>,
+    /// The signature of each `j` over `pair_in[j]`.
+    pub pair_in_sig: PairSigs,
 }
 
-/// The setup ENP24 §5 assumes: a signature key per validator and pairwise symmetric keys.
-/// In a deployment `K_{i -> j}` is chosen by `i` and sent to `j` under a KEM; here it is derived
-/// from `seed` and handed to both ends. Each returned [`ValidatorKeys`] goes to one validator.
+/// The setup ENP24 §5 assumes: a signature key per validator and pairwise symmetric keys, each
+/// signed by the validator that sends under it. In a deployment `K_{i -> j}` is chosen by `i`
+/// and sent to `j` under a KEM with `i`'s signature; here it is derived from `seed` and handed
+/// to both ends. Each returned [`ValidatorKeys`] goes to one validator.
 pub fn trusted_setup(n: usize, seed: &[u8; 32]) -> (Roster, Vec<ValidatorKeys>) {
+    let seed = *seed;
+    let sk_seed = move |i: usize| keccak(&[b"c1v2/setup/sig", &seed, &(i as u32).to_le_bytes()]);
+    let pair = move |from: usize, to: usize| {
+        keccak(&[
+            b"c1v2/setup/pair",
+            &seed,
+            &(from as u32).to_le_bytes(),
+            &(to as u32).to_le_bytes(),
+        ])
+    };
     let mut vks = Vec::with_capacity(n);
     let mut keys = Vec::with_capacity(n);
     for i in 0..n {
-        let sk_seed = keccak(&[b"c1v2/setup/sig", seed, &(i as u32).to_le_bytes()]);
-        let (vk, sk) = sig::keygen(&sk_seed);
+        let (vk, sk) = sig::keygen(&sk_seed(i));
         vks.push(vk);
-        let pair = |from: usize, to: usize| {
-            keccak(&[
-                b"c1v2/setup/pair",
-                seed,
-                &(from as u32).to_le_bytes(),
-                &(to as u32).to_le_bytes(),
-            ])
-        };
         keys.push(ValidatorKeys {
             index: i,
             sig_sk: sk,
             pair_out: (0..n).map(|j| pair(i, j)).collect(),
             pair_in: (0..n).map(|j| pair(j, i)).collect(),
+            pair_in_sig: PairSigs(Box::new(move |from: usize| {
+                let (_, sk_from) = sig::keygen(&sk_seed(from));
+                sk_from.sign(PAIR_KEY_CTX, &pair_key_digest(from, i, &pair(from, i)))
+            })),
         });
     }
     (Roster::new(vks), keys)

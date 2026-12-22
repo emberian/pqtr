@@ -31,7 +31,7 @@ fn c1v2_honest_end_to_end() {
 fn c1v2_honest_end_to_end_p_r4096_n10() {
     use crate::params::{C1Params, Setup};
     let t0 = std::time::Instant::now();
-    let setup = Setup::new(C1Params::P_R4096, 10, 3);
+    let setup = Setup::outside_profile(C1Params::P_R4096, 10, 3);
     let mut sim = crate::sim::Sim::new(setup, &[], b"e2e-real");
     let dkg = sim.run_dkg();
     eprintln!("dkg: {:?}", dkg.stats);

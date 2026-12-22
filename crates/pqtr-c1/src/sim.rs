@@ -96,6 +96,25 @@ pub struct DealingHooks<'a> {
     pub round2: Option<Box<dyn FnMut(&HookCtx, &mut Vec<Signed<Complaint>>) + 'a>>,
     #[allow(clippy::type_complexity)]
     pub round3: Option<Box<dyn FnMut(&HookCtx, &mut Vec<Signed<Answer>>) + 'a>>,
+    /// Round 4: the `Open` complaints a corrupt validator files after reading the answers.
+    #[allow(clippy::type_complexity)]
+    pub round4: Option<Box<dyn FnMut(&HookCtx, &mut Vec<Signed<Complaint>>) + 'a>>,
+}
+
+/// What the network does to a dealing session before it closes. These are delays, not
+/// forgeries: they apply to honest validators' messages too, and need no key. A message that is
+/// late is simply not in the transcript (or, for an envelope, not delivered) when the session
+/// closes.
+#[derive(Clone, Debug, Default)]
+pub struct DealingDelays {
+    /// Dealers whose header misses the session.
+    pub headers: BTreeSet<usize>,
+    /// `(dealer, recipient)`: the private envelope does not arrive in time.
+    pub envelopes: BTreeSet<(usize, usize)>,
+    /// `(complainer, dealer)`: the complaint misses the session.
+    pub complaints: BTreeSet<(usize, usize)>,
+    /// `(dealer, complainer)`: the answer misses the session.
+    pub answers: BTreeSet<(usize, usize)>,
 }
 
 pub struct HookCtx<'a> {
@@ -166,6 +185,8 @@ pub struct Sim {
     /// Measurement runs only: validators with an index at or above this number take their
     /// shares without the per-share checks. `None` (the default): every validator checks.
     pub verify_sample: Option<usize>,
+    /// Delays the network imposes on the next dealing sessions.
+    pub dealing_delays: DealingDelays,
     pub net: NetStats,
     seq: u64,
 }
@@ -183,9 +204,12 @@ fn complaint_wire_bytes(c: &Complaint) -> usize {
     let base = 25 + 16 + 1 + sig::SIG_LEN;
     match &c.kind {
         dealing::ComplaintKind::Missing => base,
-        dealing::ComplaintKind::Open { ct, env_path, .. } => {
-            base + 64 + ct.len() + 4 + 32 * env_path.siblings.len()
-        }
+        dealing::ComplaintKind::Open {
+            ct,
+            env_path,
+            pair_sig,
+            ..
+        } => base + 32 + ct.len() + 4 + 32 * env_path.siblings.len() + pair_sig.len(),
     }
 }
 
@@ -260,6 +284,7 @@ impl Sim {
             threads: default_threads(),
             share_verdicts: false,
             verify_sample: None,
+            dealing_delays: DealingDelays::default(),
             net: NetStats::default(),
             seq: 0,
         }
@@ -302,9 +327,12 @@ impl Sim {
         let mut headers: BTreeMap<usize, Arc<Signed<DealHeader>>> = BTreeMap::new();
         let mut complaints: Vec<Arc<Signed<Complaint>>> = Vec::new();
         // Honest dealers first, so that corrupt dealers can be given every honest header.
-        let mut order: Vec<usize> = spec.dealers.iter().copied().filter(|j| self.is_honest(*j)).collect();
+        let delays = self.dealing_delays.clone();
+        let on_time = |j: &usize| !delays.headers.contains(j);
+        let mut order: Vec<usize> =
+            spec.dealers.iter().copied().filter(|j| self.is_honest(*j) && on_time(j)).collect();
         let n_honest_dealers = order.len();
-        order.extend(spec.dealers.iter().copied().filter(|j| !self.is_honest(*j)));
+        order.extend(spec.dealers.iter().copied().filter(|j| !self.is_honest(*j) && on_time(j)));
         let mut honest_headers: Vec<Arc<Signed<DealHeader>>> = Vec::new();
         let mut early_verdicts: BTreeMap<usize, DealerVerdict> = BTreeMap::new();
         let mut pos = 0usize;
@@ -360,11 +388,15 @@ impl Sim {
             let dealt_ref = &dealt;
             let headers_ref = &group_headers;
             let verify_sample = self.verify_sample;
+            let delays_ref = &delays;
             let new_complaints: Vec<Vec<Signed<Complaint>>> =
                 par_map_mut(&mut self.validators, threads, |i, v| {
                     let mut out = Vec::new();
-                    for (h, (_, d, send)) in headers_ref.iter().zip(dealt_ref) {
-                        let env: Option<&Envelope> = d.envelopes.get(i).filter(|_| send[i]);
+                    for (h, (j, d, send)) in headers_ref.iter().zip(dealt_ref) {
+                        let env: Option<&Envelope> = d
+                            .envelopes
+                            .get(i)
+                            .filter(|_| send[i] && !delays_ref.envelopes.contains(&(*j, i)));
                         let check = verify_sample.is_none_or(|k| i < k);
                         if let Some(c) = v.deal_round2_with(spec, h, env, check) {
                             out.push(c);
@@ -392,11 +424,12 @@ impl Sim {
                         hook(&ctx, &mut cs);
                     }
                 }
+                cs.retain(|c| !delays.complaints.contains(&(c.body.complainer, c.body.dealer)));
                 complaints.extend(cs.into_iter().map(Arc::new));
             }
             // A dealer nobody complained about is settled now: its verdict is the header check.
-            // (All complaints against a dealer are made in this round.) This frees the shares
-            // held pending the verdict.
+            // (A dealer with no `Missing` complaint in this round draws no later complaint.)
+            // This frees the shares held pending the verdict.
             for (j, _, _) in &dealt {
                 if complaints.iter().any(|c| c.body.dealer == *j) {
                     continue;
@@ -408,10 +441,13 @@ impl Sim {
                 early_verdicts.insert(*j, verdict);
             }
         }
-        // Round 3: answers.
+        // Round 3: the dealers answer `Missing` complaints with the committed envelopes.
         let mut answers: Vec<Arc<Signed<Answer>>> = Vec::new();
         if !complaints.is_empty() {
             for &j in &spec.dealers {
+                if !headers.contains_key(&j) {
+                    continue;
+                }
                 let mut ans = self.validators[j].deal_round3(spec, &complaints);
                 if self.corrupt.contains(&j) {
                     if let Some(hook) = hooks.round3.as_mut() {
@@ -427,7 +463,45 @@ impl Sim {
                         hook(&ctx, &mut ans);
                     }
                 }
+                ans.retain(|a| !delays.answers.contains(&(j, a.body.envelope.recipient)));
                 answers.extend(ans.into_iter().map(Arc::new));
+            }
+        }
+        // Round 4: each complainer reads the answers addressed to it.
+        if !answers.is_empty() {
+            let mut late: Vec<Vec<Signed<Complaint>>> = (0..n).map(|_| Vec::new()).collect();
+            for a in &answers {
+                let i = a.body.envelope.recipient;
+                let Some(header) = headers.get(&a.signer) else {
+                    continue;
+                };
+                if i < n {
+                    if let Some(c) = self.validators[i].deal_round4(spec, header, a) {
+                        late[i].push(c);
+                    }
+                }
+            }
+            for (i, mut cs) in late.into_iter().enumerate() {
+                if self.corrupt.contains(&i) {
+                    if let Some(hook) = hooks.round4.as_mut() {
+                        let ctx = HookCtx {
+                            me: i,
+                            keys: self.validators[i].keys(),
+                            spec,
+                            shamir: &self.shamir,
+                            roster: &self.roster,
+                            honest_headers: &honest_headers,
+                            envelopes: answers
+                                .iter()
+                                .filter(|a| a.body.envelope.recipient == i)
+                                .map(|a| &a.body.envelope)
+                                .collect(),
+                        };
+                        hook(&ctx, &mut cs);
+                    }
+                }
+                cs.retain(|c| !delays.complaints.contains(&(c.body.complainer, c.body.dealer)));
+                complaints.extend(cs.into_iter().map(Arc::new));
             }
         }
         // Settle the dealers that drew complaints, at every validator.
@@ -454,15 +528,7 @@ impl Sim {
         stats.complaint_bytes = complaints.iter().map(|c| complaint_wire_bytes(&c.body)).sum();
         stats.answer_bytes = answers
             .iter()
-            .map(|a| {
-                25 + 16 + sig::SIG_LEN
-                    + spec
-                        .blocks
-                        .iter()
-                        .map(|b| v3s::opening_wire_bytes(b, spec.q_bits, n))
-                        .sum::<usize>()
-                    + a.body.openings.len()
-            })
+            .map(|a| a.body.envelope.wire_bytes() + sig::SIG_LEN + 4)
             .sum();
         stats.received_per_validator =
             stats.dealers * (stats.header_bytes + stats.envelope_bytes) + stats.complaint_bytes + stats.answer_bytes;
@@ -545,17 +611,38 @@ impl Sim {
         Ok(())
     }
 
-    /// Prep of one pool (spec §5).
+    /// Prep of one pool (spec §5): the dealing session, then every validator closes it.
     pub fn run_prep_with(&mut self, pool: u64, hooks: &mut DealingHooks) -> DealingReport {
-        let spec = DealingSpec::prep(&self.setup, pool);
-        let report = self.run_dealing(&spec, hooks);
-        let threads = self.threads;
-        par_map_mut(&mut self.validators, threads, |_, v| v.prep_finish(pool));
-        report
+        self.run_prep_deferring(pool, hooks, &[])
     }
 
     pub fn run_prep(&mut self, pool: u64) -> DealingReport {
         self.run_prep_with(pool, &mut DealingHooks::default())
+    }
+
+    /// As [`Self::run_prep_with`], except that the validators in `defer` do not close the
+    /// session yet: the transcript has not reached them. [`Self::finish_prep_at`] closes it.
+    pub fn run_prep_deferring(&mut self, pool: u64, hooks: &mut DealingHooks, defer: &[usize]) -> DealingReport {
+        let spec = DealingSpec::prep(&self.setup, pool);
+        let report = self.run_dealing(&spec, hooks);
+        for i in 0..self.setup.n {
+            if !defer.contains(&i) {
+                self.finish_prep_at(i, pool);
+            }
+        }
+        report
+    }
+
+    /// Validator `i` closes the Prep session of `pool`. If it was waiting for this pool to send
+    /// ω, the message goes on the wire.
+    pub fn finish_prep_at(&mut self, i: usize, pool: u64) {
+        let outs = self.validators[i].prep_finish(pool);
+        self.dispatch(i, outs);
+    }
+
+    /// The domain of this deployment's consensus signatures.
+    pub fn domain(&self) -> pqtr_core::Hash {
+        crate::consensus::consensus_domain(&self.setup, &self.roster)
     }
 
     // ------------------------------------------------------------ network

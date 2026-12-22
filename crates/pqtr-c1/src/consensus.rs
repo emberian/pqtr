@@ -39,8 +39,21 @@ pub enum VoteKind {
     Precommit,
 }
 
+/// What every consensus signature is bound to: the chain, the epoch and the validator set.
+/// A vote or a certificate from another chain, another epoch or another roster does not verify
+/// here, even under the same signing keys.
+pub fn consensus_domain(setup: &Setup, roster: &Roster) -> Hash {
+    Hasher::new(b"c1v2/consensus-domain")
+        .u64(setup.chain_id)
+        .u64(setup.epoch)
+        .hash(&roster.id)
+        .finish()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vote {
+    /// [`consensus_domain`].
+    pub domain: Hash,
     pub kind: VoteKind,
     pub height: u64,
     pub round: u32,
@@ -52,6 +65,7 @@ impl Signable for Vote {
     const CTX: &'static [u8] = b"c1v2/vote";
     fn body_digest(&self) -> Hash {
         let h = Hasher::new(Self::CTX)
+            .hash(&self.domain)
             .u64(self.kind as u64)
             .u64(self.height)
             .u64(self.round as u64);
@@ -64,6 +78,8 @@ impl Signable for Vote {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proposal {
+    /// [`consensus_domain`].
+    pub domain: Hash,
     pub height: u64,
     pub round: u32,
     pub block: Arc<Block>,
@@ -75,6 +91,7 @@ impl Signable for Proposal {
     const CTX: &'static [u8] = b"c1v2/proposal";
     fn body_digest(&self) -> Hash {
         Hasher::new(Self::CTX)
+            .hash(&self.domain)
             .u64(self.height)
             .u64(self.round as u64)
             .hash(&self.block.id())
@@ -99,12 +116,14 @@ impl DecisionCert {
             return false;
         }
         let id = self.block.id();
+        let domain = consensus_domain(setup, roster);
         let mut seen = vec![false; setup.n];
         let mut count = 0usize;
         for pc in &self.precommits {
             let v = &pc.body;
             if pc.signer >= setup.n
                 || seen[pc.signer]
+                || v.domain != domain
                 || v.kind != VoteKind::Precommit
                 || v.height != self.height
                 || v.round != self.round
@@ -185,6 +204,7 @@ impl RoundState {
 }
 
 pub struct Tendermint {
+    domain: Hash,
     n: usize,
     f: usize,
     quorum: usize,
@@ -211,8 +231,9 @@ pub fn proposer(n: usize, height: u64, round: u32) -> usize {
 }
 
 impl Tendermint {
-    pub fn new(setup: &Setup, me: usize) -> Self {
+    pub fn new(setup: &Setup, roster: &Roster, me: usize) -> Self {
         Self {
+            domain: consensus_domain(setup, roster),
             n: setup.n,
             f: setup.f,
             quorum: setup.quorum(),
@@ -250,6 +271,7 @@ impl Tendermint {
     fn vote(&mut self, sk: &pqtr_core::sig::SigningKey, kind: VoteKind, block_id: Option<Hash>, out: &mut Vec<TmOut>) {
         let v = Arc::new(Signed::sign(
             Vote {
+                domain: self.domain,
                 kind,
                 height: self.height,
                 round: self.round,
@@ -302,6 +324,7 @@ impl Tendermint {
             };
             let p = Arc::new(Signed::sign(
                 Proposal {
+                    domain: self.domain,
                     height: self.height,
                     round,
                     block,
@@ -323,6 +346,9 @@ impl Tendermint {
 
     fn store_proposal(&mut self, p: Arc<Signed<Proposal>>) {
         let b = &p.body;
+        if b.domain != self.domain {
+            return;
+        }
         if b.height > self.height {
             if self.future_proposals.len() < 4 * self.n {
                 self.future_proposals.push(p);
@@ -344,8 +370,13 @@ impl Tendermint {
 
     fn store_vote(&mut self, v: Arc<Signed<Vote>>) {
         let b = &v.body;
+        if b.domain != self.domain {
+            return;
+        }
         if b.height > self.height {
-            if self.future_votes.len() < 8 * self.n {
+            // At most 8 buffered votes per signer, so no signer can fill the buffer for others.
+            let from_signer = self.future_votes.iter().filter(|x| x.signer == v.signer).count();
+            if v.signer < self.n && from_signer < 8 {
                 self.future_votes.push(v);
             }
             return;

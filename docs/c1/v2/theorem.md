@@ -17,11 +17,11 @@ Parameters: n ≥ 3f+1, t = f+1, Q (number of released heights), and random-orac
 
 1. **Corruption (static).** A names C ⊂ [n] with |C| ≤ f. A controls C completely and the network subject to partial synchrony.
 2. **DKG.** Run spec §4 with A playing C. A sees every broadcast, its own channels, and the state of C.
-3. **Prep.** For each height h, Prep(π(h)) runs as in spec §5 with A playing C ∩ V_π.
+3. **Prep.** For each height h, Prep(π(h)) runs as in spec §5 with A playing C ∩ V_π. A also schedules the session: it decides which headers, complaints and answers of honest validators make the transcript and which private ciphertexts arrive. The pool exists iff the transcript qualifies ≥ f+1 dealers.
 4. **Consensus abstraction.**
    - Oracle Decide(h, X): A may call it at most once per h, for any outcome X of its choice.
    - It records the decision (h, X) and gives A a decision certificate DC_h: 2f+1 consensus signatures, the honest ones produced by the challenger.
-   - No other DC_h exists. This is the consensus safety of Tendermint for |C| ≤ f, which in the real protocol rests on unforgeability of the consensus signatures (absorbed into Adv^SIG) [INFERRED; composition assumption, stated explicitly].
+   - No other DC_h exists. Consensus signatures bind (chain_id, epoch, roster), so certificates of other chains or epochs are not DC_h. Within one, this is the consensus safety of Tendermint for |C| ≤ f, which in the real protocol rests on unforgeability of the consensus signatures (absorbed into Adv^SIG) [INFERRED; composition assumption, stated explicitly].
    - Letting A choose X is the strongest abstraction of a Byzantine proposer plus network control.
 5. **Honest post-decision behaviour.** After Decide(h, X), with id_h = (chain, epoch, h, X):
    - every honest validator sends PreMsg(h) as in spec §7;
@@ -57,7 +57,7 @@ Differences from v1's G-ID-CPA [READ v1 defs §3.1] [INFERRED]:
   - σ_{s,hon} = √(f+1)·σ′_s: at least f+1 honest DKG dealers, because |V_dkg| ≥ n−f and |C| ≤ f.
   - B_hint ≥ s₁(Σ_{i≤Q} M(c_i)ᵀM(c_i)) w.o.p., with c_i ~ Decomp₀(U(R_q)); ≈ Q·d·(2M+1)²/12·(1+o(1)) [READ ENP24 Thm 1, spectral form; KLSS23 Thm 1 uses the cruder Σ‖c_i‖₁²].
   - Note: 2026/021 Lemma 10 as printed has B_hint = Q·M²/12 without the factor d [READ 021 l.699-710]. We use the d-inclusive bound and flag the discrepancy (params.md §5).
-- (C5, decryption correctness and FO) δ_dec ≤ 2^{-128} for honestly generated ciphertexts, and Q_G·δ_dec negligible.
+- (C5, decryption correctness and FO) δ_dec ≤ 2^{-128} for honestly generated ciphertexts, and Q_G·δ_dec negligible. Dec includes the rounding-mean correction of spec §10; without it the rounding errors are not zero-mean and δ_dec is not bounded by the variance argument when dealers are malicious.
 
 **Bound.** For every PPT A making Q_id queries to H_id, Q_G to G_fo, and Q_R to H_R:
 
@@ -84,7 +84,9 @@ The parts found sound in the L20 audit are reused (marked R); the broken ones ar
   - V3S soundness makes every accepted corrupt dealing consistent, with norm ≤ the V3S bound.
   - Because |C| ≤ f, the ≥ 2f+1 honest share-holders let the simulator interpolate every corrupt dealer's secret. This needs ≥ t = f+1 honest; v1 needed ≥ 2f+1 = t and claimed |C| ≤ 2f, which is why that claim failed (P0-2).
   - For each honest dealing, ENP24 Lemma 1 rewrites x | (R·x + y) as an exact Gaussian D_{c,√Σ0}. The convolution lemma (021 Lemma 5) splits it as x = x_known + x_fresh, with x_fresh ~ D_{σ′_x} independent of the whole transcript.
-  - So s = s_known + s_hon with s_hon ~ D_{σ_{s,hon}} (sum of ≥ f+1 honest fresh parts), and, for each pool, p = p_known + p_fresh from one honest dealer h*.
+  - So s = s_known + s_hon with s_hon ~ D_{σ_{s,hon}} (sum of ≥ f+1 honest fresh parts), and, for each pool, p = p_known + p_fresh from one honest dealer h*. That h* exists is Lemma P below, not an assumption.
+  - *Lemma P (an honest dealer in every pool).* For every schedule of the Prep session, a pool that exists has a qualified dealer outside C. Proof: a pool exists only if the transcript qualifies ≥ f+1 dealers (spec §5 step 3), and |C| ≤ f. ∎ No timing assumption enters. With the earlier rule (committee f+1, one qualified dealer enough) the lemma is false and s is recoverable from one release [RAN `c1v2_prep_pool_needs_an_honest_qualified_dealer`, mutation branch].
+  - *Lemma S (the transcript opens no honest share).* For every schedule, the view of A in a dealing session is simulatable from the shares of C: the headers (V3S fragmentary knowledge), ciphertexts under keys A does not hold (SKE; answers are such ciphertexts), and `Open` complaints. An honest complainer opens an envelope only if it fails V3S.Verify, which for an honest dealer happens with probability 0; so every opened key K_{j→i} has j ∈ C, and A chose it. [INFERRED; RAN `c1v2_prep_under_delays_exposes_no_share_and_blames_nobody`.] The n²·Adv^SKE term of ε_setup counts these ciphertexts.
   - Loss: ε_setup.
 - **Hyb2** (Shamir simulation from aggregates) — R. Every honest vk_i, ω_i and ζ_i is a degree-f evaluation determined by:
   - the aggregate at 0 (b; w_h; (z0, z1, z3)), and
@@ -133,6 +135,8 @@ The parts found sound in the L20 audit are reused (marked R); the broken ones ar
 Assume:
 - |C| ≤ f and n ≥ 3f+1;
 - the DKG runs under synchrony (ENP24 model); consensus and post-decision messages under partial synchrony;
+- for each released h: the Prep session of π(h) closed with ≥ f+1 qualified dealers, and every honest validator holds a share of each of them (spec §6, "what release depends on in time"). Both hold if the session's rounds were synchronous. The second can fail under partial synchrony (IMPLEMENTATION_NOTES A7);
+- the V3S norm bound holds for accepted dealings (IMPLEMENTATION_NOTES A1: the projection lemma's modulus condition is not met for the mask dealing);
 - honest validators follow spec §4–§9;
 - decryption failure is δ_dec.
 

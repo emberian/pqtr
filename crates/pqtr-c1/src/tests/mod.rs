@@ -2,6 +2,7 @@
 //! `cargo test --release -p pqtr-c1 c1v2_<name>`.
 
 mod algebra;
+mod audit_v2;
 mod conformance;
 mod consensus_tests;
 mod dkg;

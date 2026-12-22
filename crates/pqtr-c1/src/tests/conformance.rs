@@ -75,20 +75,21 @@ fn c1v2_dkg_needs_n_minus_f_qualified_dealers() {
     assert!(sim.validators[0].mpk.is_none());
 }
 
-/// Spec §5 step 1: a pool's committee is f + 1 distinct validators; nobody else can deal into
-/// it; with all f corrupt members disqualified the one honest dealing still makes a usable pool.
+/// Spec §5 step 1: a pool's committee is 2f + 1 distinct validators; nobody else can deal into
+/// it; with all f corrupt members disqualified the f + 1 honest dealings make a usable pool.
 #[test]
-fn c1v2_prep_committee_has_f_plus_1_and_needs_one_qualified() {
+fn c1v2_prep_committee_and_qualified_minimum() {
     let setup = toy(7, 2);
     for pool in 0..20u64 {
         let mut c = setup.committee(pool);
-        assert_eq!(c.len(), setup.f + 1);
+        assert_eq!(c.len(), 2 * setup.f + 1);
         c.sort_unstable();
         c.dedup();
-        assert_eq!(c.len(), setup.f + 1, "distinct members");
+        assert_eq!(c.len(), 2 * setup.f + 1, "distinct members");
     }
-    // Pool 4: committee {4, 5, 6}; 5 and 6 are corrupt and deal oversized secrets.
-    assert_eq!(setup.committee(4), vec![4, 5, 6]);
+    assert_eq!(setup.prep_min_qualified(), setup.f + 1);
+    // Pool 4: committee {4, 5, 6, 0, 1}; 5 and 6 are corrupt and deal oversized secrets.
+    assert_eq!(setup.committee(4), vec![4, 5, 6, 0, 1]);
     let mut sim = Sim::new(setup, &[5, 6], b"prep-min");
     sim.run_dkg();
     oversized_dealers(&mut sim, false, 4).unwrap();
@@ -96,23 +97,25 @@ fn c1v2_prep_committee_has_f_plus_1_and_needs_one_qualified() {
     for &i in &sim.honest() {
         assert_eq!(sim.validators[i].qualified(&spec.session), Vec::<usize>::new(), "session closed");
         assert!(sim.validators[i].pool_state(4).is_some());
+        assert_eq!(sim.validators[i].pool_record(4).unwrap().qualified, vec![0, 1, 4]);
     }
     // A header from outside the committee is not a dealing of this pool.
-    let outsider = sim.validators[0].deal_round1(&DealingSpec::prep(&setup, 0));
+    assert_eq!(setup.committee(9), vec![2, 3, 4, 5, 6]);
+    let outsider = sim.validators[2].deal_round1(&DealingSpec::prep(&setup, 9));
     assert!(!dealing::header_valid(&spec, &sim.shamir, &sim.roster, &outsider.header));
     let mut forged = outsider.header.body.clone();
     forged.session = spec.session;
-    let forged = crate::msg::Signed::from_parts(forged, 0, outsider.header.sig.clone());
+    let forged = crate::msg::Signed::from_parts(forged, 2, outsider.header.sig.clone());
     assert!(!dealing::header_valid(&spec, &sim.shamir, &sim.roster, &forged));
-    // The pool made of the single honest dealing releases height 4.
+    // The pool made of the honest dealings releases height 4.
     for h in 1..=3 {
         sim.run_prep(h);
     }
     sim.start_consensus(1, 4);
     sim.run(1_000_000);
     let id = assert_released(&sim, 4);
-    let ct = encrypt_to(&sim, &id, b"one honest dealer");
-    assert_eq!(decrypt_with(&sim, &id, key_of(&sim.validators[0], 4).unwrap(), &ct).unwrap(), b"one honest dealer");
+    let ct = encrypt_to(&sim, &id, b"honest dealers only");
+    assert_eq!(decrypt_with(&sim, &id, key_of(&sim.validators[0], 4).unwrap(), &ct).unwrap(), b"honest dealers only");
 }
 
 /// Slot-bound identities (IMPLEMENTATION_NOTES §slot-bound): the identity is a function of the
