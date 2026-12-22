@@ -17,6 +17,175 @@ theorem of that name exists in the theory files (I grepped the names; I did not 
 **READ-ME** I read the primary source for this draft. **READ-AGENT** a reading sub-agent of this lane read it and I rely on
 its report. **ARGUED** reasoning only. **MEMORY** from recall, unchecked.
 
+## Editorial pass (22 December 2026, after revision 3)
+
+ember's instruction: process narration comes out of the paper. The paper now describes the protocol as the code
+is at `eb55977` (the fixes `7fff85e`, `77173b5`, `14dae8e`, `09c4178` and the report's §9), states results as
+machine-checked, tested or argued, and keeps the defect history as findings about the protocol and the method.
+Where this section and an older one disagree about what the paper says, this section is current. 18 pages before
+and after.
+
+### What changed in substance (not editorial)
+
+Sources: `PQTR/docs/reports/pqtr-mpc-pk.md` §2.3 and §9 (READ-ME), `PQTR/docs/MPC_BENCH.md` and `MPC_BENCH.txt` at
+`eb55977` (READ-ME), `protocol.rs` at HEAD for the dispute rules (READ-ME lines 14–40, 1489–1496, 1818–1826),
+`CR/lanes/L4-crypthol-games/audit/audit-4.md` (READ-ME §0, P1-3 to P1-6, §2, §5). I ran nothing.
+
+| Paper | Now says | Evidence |
+|---|---|---|
+| abstract, §1 (ii), §2, §4 Table 1, §5 | complaint and answer slots after each point-to-point round; unanswered complaint blames the sender; in the replay a message only its sender presents blames the recipient; every aborted session blames a corrupt party; at most f aborted sessions; attempts at most f + 9; unpacked 10 rounds, packed 34 (11 complaint slots) | report §9.2; `protocol.rs` header and `resolve_dispute` comment; `MPC_BENCH.md` |
+| §5 "No abort is free" | the earlier rule and its f² free aborts, nine at n = 10, as one sentence of history; false complaints 39–58 kB per packed session at n = 100 | report §9.2 |
+| §5 after Theorem 2; §13 | the Isabelle dispute model is of the earlier rules; "every abort blames a corrupt party" is tested, not proved | report §9.2 "For the proof lanes", §9.9 item 6 |
+| §4 Erase; §6.3 Opening | late validator recorded as absent; members of the opening; claim accepted with at most τ missing; fallback only for an unconfirmed claim, a withheld coin, or a silent or late king | report §9.3 |
+| §4 Refresh | refresh and resharing erase; resharing waits Δ | report §9.6 |
+| §7.1 | guard drops only a short tail | report §9.6, `77173b5` |
+| §7.2 | decoder steps through multiplicities up to 24, smallest decodable agreement each, never below m − f; all 34 splits at n = 100 and two at n = 2000 tested; limits 96 and 1,904; hidden wrong vote corrected (1/3329); width admission by the decoder's rule; the first decoder and its window as one paragraph of history | report §9.1, §9.7 |
+| §8.5 | commitment modelled as a programmable random oracle, q·2^−257 per commitment classically, a reprogramming lemma needed for quantum adversaries and not stated; nothing proved | report §2.3 "The opening commitment" |
+| §8.5 | the composed two-phase theorem with the consensus model, at audit-4's strength | audit-4 P1-3 and "If a paper cites e2e/" |
+| §8.4 | "In the instance an error changes the verdict of the check and nothing else" | audit-4 P2-6 |
+| §9.2 Table 4 rows 13–15, fourth observation | the three defects the blind review found, as defects | `CR/lanes/pk-audit/audit.md` P0-1, P1-1, P1-2 (via Revision 2 below) |
+| §9.3 | 66 mutations against 90 tests, 63 fail; the three survivors | report §9.7 |
+| §9.4 | renamed "What the mutation runs missed"; what held; the ten weakened checks; the method paragraph | Revision 2 below; report §9.5 |
+| §10.1 | about 11,200 lines, 90 tests; n = 2000 measured before the complaint slots; bytes of honest sessions unchanged at n ≤ 100 | `git show HEAD:… | wc -l` = 11,206; report §9.7, §9.8 |
+| §10.3 | what an honest-run figure leaves out, with the new figures (85 MB, 81 MB, 0.5 kB, 9.7 kB, 282 B) | report §9.8 table, 96-key column |
+| §10.4 | release timings from the new bench (5.6 ms, 4.7 s, 1.8 ms, 21 ms, 45 ms, 1.6 s, 39 s; 1,904 not run; trusted-dealer shares) | report §9.8; `MPC_BENCH.txt` |
+| §13 Liveness | f re-runs; false complaints; pairs per run; a silent member of the opening forces the fallback free; omissions before the opening treated as evidence | report §9.9 items 1, 2, 5 |
+
+### Pending before deposit
+
+1. **z from shared randomness is in the uncommitted `pqtr-mpc` tree** (34 more rows per key; stored and released
+   shares grow by 34 elements; release then needs 2f + 1 agreeing votes). The paper describes the committed code:
+   z = SHAKE256(tag ‖ ek ‖ ŝ), shares of 1,152, 144 and 9 bytes. When that change lands: §3 "The parts that are not
+   sampled", every share and vote size, the "nobody named" release rows, Tables 5 and 6, and the pointer to paper
+   1's random-oracle step all change. The standard-model z = G(r) theorems are not cited (coordinator's
+   instruction; audit-4 P1-1, P1-2).
+2. **n = 2000 key generation was not run again** after the complaint slots (report §9.9 item 8). The paper says
+   so in §10.1 and §13.
+3. **The Isabelle dispute theories model the rules before complaints** (`Dispute.thy`, `Replay_Read.thy`,
+   `Abort_Blame.thy`; report §9.9 item 6). The paper says so. Either extend them or keep the sentence.
+4. **ember's decisions left open by the fix lane** (report §9.9 items 1–5): omissions in the abortable phase
+   listed as slashable; the free fallback; no test for the claim guard (mutation N15); eleven extra chain slots;
+   pairs per run. The first, second and fifth are in §13 "Liveness"; the third is in §9.3.
+5. **Sessions and build records, for the archive and not the paper.** Four sessions: release (with the key
+   distribution), coupling (holds the dispute theory), `MPC_Adaptive` (5 theories, about 2,200 lines),
+   `MPC_Active` (11 theories, about 3,300 lines, 3,340 by `wc -l`). Rows 1–4 of Table 3 were built with the
+   consensus session at one revision in 13.5 minutes elapsed; rows 5–10 as one session under its own name
+   (`Finished MPC_Active`, 22 Dec 01:15). `MPC_Active` is uncommitted. **`Release_E2E` (the composed theorem now
+   cited in §8.5) has not been built under its own name.**
+6. **Who read what** (the old Table 3 "Status" column and the two paragraphs at the end of §8.5): rows 1–4 were
+   read by two internal audits (audit-3: P0 0, P1 3, P2 10); audit-4 has since read rows 5, 6 and 10
+   (`attempts_real_is_ideal`, `full_state_real_is_ideal`, `active_secure`, `core_active_secure`) with no finding
+   above P2, and not rows 7, 8, 9 or the proof of `full_ext`. Audit-3's advice to read the deviation family
+   against the code's message set before the word "active" is used is still open.
+7. **The blind review of the packed protocol** (`CR/lanes/pk-audit/audit.md`: P0 1, P1 4, P2 6) was at n ≤ 100;
+   its statements about larger n are computed. All by AI agents within the project; no external review. The
+   paper keeps "session-level adversarial tests ran at n ≤ 100".
+8. **Measurements were not repeated for this draft** (old item 4); the release and "leaves out" figures are the
+   fix lane's, taken at `14dae8e` on a machine running other builds (byte counts exact, times upper bounds).
+   Dropped from the paper: "1.1 to 2.4 seconds per key on a loaded machine", "a session of 96 keys took 5.5 to
+   7.5 seconds", "unpacked release took 6 to 22 ms" (the new bench has other values), the killed 3,840-key
+   session, "one build, run on a shared server", "run one commit earlier".
+9. **Silent-OLE signed figures were from uncommitted report text** (old item 5); the sentence saying so is out of
+   the paper. Check §11 against the committed report. "The work on bandwidth continues" (bit-slot) is out.
+10. **Reading owed** (old items 6, 10, 12): the J. Cryptology correction notice to Rotaru et al. is unread; six
+    venue fields are from memory; the novelty sentence rests on a title search of the ePrint archive through
+    mid-December 2026 (the paper now says "To our knowledge").
+11. **Companion archive** (old item 7) and **DOI** (old item 14). The reproducibility paragraph is ember's
+    wording and unchanged; it still names "the review of the Gemini lanes".
+12. **Credit for mechanisms** (the old §6.4, verbatim below) is out of the paper on ember's instruction of
+    22 Dec. If ember wants a credit line, the disclosure paragraph is the place.
+13. **"Produced in a few days"; no outside review** (the old §13 "Review"). Out; the disclosure paragraph says
+    there was no external review.
+
+### Text moved out of the paper, verbatim
+
+- Abstract: "was broken in five ways by an internal audit"; "An internal audit of the packed variant then found
+  no way for f validators to learn or bias a key, and found that its release as built can be blocked by f
+  validators even when every honest validator votes. That finding and four others were being fixed when this was
+  written."; "the large sessions ran once".
+- §1: "and which build checked it"; "by a cold audit"; "the findings of a second cold audit, of the packed
+  protocol, which were open when this was written"; "It has been audited once, by an AI agent within the project,
+  at n ≤ 100, and the audit's findings were not yet fixed in the code."
+- §2 Evidence: "or in a lane report that nothing has checked. The work was divided into lanes: one AI agent with
+  one task, ending in a written report that tags each statement as run, read or inferred."
+- §5: "The audit of the packed protocol ran this at n = 10"; "That they are free of any penalty was not stated
+  before the audit. The remedy under consideration is to answer a complaint inside the session ... It was not
+  built when this was written."; "These are statements about models written after the code. Nothing connects
+  them to the Rust source except reading."
+- §6: "(called PK in the project's reports)".
+- §6.4 "Where the mechanisms came from", whole subsection: "The first version of this crate was written by a
+  Gemini agent. Its checks used public challenges and were unsound (Section 9), and it was replaced. A later
+  review read everything that lane and a second Gemini lane had left, including an uncompiled rewrite, and
+  separated what was sound in idea from what was wrong. The packed protocol uses these mechanisms from the first
+  lane: one sharing per coefficient across keys with a single move into per-key storage; reducing ŝ to degree D
+  before multiplying by Â, so that t̂ opens at f + 2ℓ − 2 and not f + 3ℓ − 3; the storage check as two openings
+  contracted in the clear with weights per tile; the two public polynomials U and C with a check on dead slots;
+  the square check at degree D through 2(ℓ−1) ≤ D; the zero-on-slots mask on t̂; refilling single slots from spare
+  rows; the field GF(3329)[X]/(X^13 − 2); and the bound of 2f witnesses for evidence. That lane also had a
+  two-level compressed square check, run with public challenges. From the second lane's design document the
+  protocol uses the committed opening of the public key (hash commitments before the coin, a blinded fingerprint,
+  openings verified per party), the lowering of the session's degree after exclusions, and the design of a
+  release guard with a write-ahead log. The later Claude lanes contributed the coins, the three-level square check
+  as built, the chain fallback in place of a rotation of kings, seeded dealing, the parameter rules, release by
+  list decoding, all tests and mutation runs, and a Python prototype with 53 adversarial cases that preceded the
+  Rust code. A second layout, which packs inside one key along the structure of the transform, also originated in
+  the Gemini lanes. It was prototyped in Python and not built." (The last fact stays in §6.2 as one sentence.)
+- §7.2: "The audit of Section 9.4 found this and ran it."; "The audit ran it on a copy: nothing was blocked with
+  up to twelve silent validators at n = 100. It had not landed in the crate when this was written. An earlier
+  draft of this paper said that fewer wrong votes need fewer votes. For the code as built that was false in this
+  window."; "This is analysis and was not run."; "It was designed and not built."; the scan result "no default
+  configuration at n ∈ {10, 16, 31, 64, 200} is affected".
+- §7.3: "It is a paper proof in the study's report and has not been machine-checked."
+- §8 head: the four sessions with their theory and line counts (item 5 above). Table 3's "Status" column
+  ("built, audited" for rows 1–4, "built" for 5–9, "built; instance for one family of deviations" for 10) and its
+  caption sentence "'Audited' means that a cold reader within the project compared the statement with its
+  informal reading. The session of rows 5 to 10 has not been audited."
+- §8.4: "The session builds under its own name, all eleven theories".
+- §8.5: "The audit of the packed protocol found this gap." and the two closing paragraphs: "Two internal audits
+  by cold readers examined rows 1 to 4. The second found that the theorems mean what their names say, with no
+  finding of the highest severity. It ranked three limits first: the erasure rule then stated did not imply the
+  theorem's hypothesis, which led to the wait Δ; one sentence overstated what the distribution is exact against,
+  which led to the wording "given every opened square"; and no composed theorem exists, which stands. It read
+  rows 5 to 10 only as they stood during writing and advised reading the deviation family against the code's
+  message set before the word "active" is used. That reading has not happened. Both audits were by AI agents
+  within the project. Rows 1 to 4 were built together with the consensus session at one revision in 13.5 minutes
+  of elapsed time. Rows 5 to 10 were built as one session under its own name, all eleven theories, about 3,300
+  lines."
+- §9: "A cold audit found that"; "The audit also found"; "the builder's 20 tests"; "another lane's report";
+  "every lane ended with a mutation run"; "the reports list 35 such changes"; the packed count "33 mutations were
+  run and 32 failed a test ... Two others passed every test when first run and the tests were then strengthened:
+  a dead slot left at zero still gives a valid key, and the forged witness set of the evidence test was not on
+  one polynomial for an unrelated reason."
+- §9.4 opening: "an AI agent that had not seen the builder's report read the code, formed a view, and only then
+  read the report. It ran its tests and mutations on a copy ... it returned one finding of the highest severity,
+  four of the next and six minor ones." Its five numbered findings are now: rows 13–15 of Table 4 (1–3), §8.5
+  (4), and the paragraph on ten weakened checks (5). The minor findings (decoder points, guard, driver-side
+  erasure, session identifier from the driver's randomness) are fixed and described as protocol in §7 and §4, or
+  dropped (the last two: a party now holds and erases its own messages; identifiers come from a public context).
+  "Status. A lane to fix all of these had started when this version was written. None of its changes had landed:
+  the crate was at the revision that was audited. The audit's fix for the release and its 15 tests exist as a
+  patch outside the repository. Fourteen of those tests pass on the audited code and the fifteenth is the blocked
+  release."
+- §10: "All figures in the two tables are from one build, run on a shared server that was busy with other jobs.
+  The two sessions at n = 2000 were run one commit earlier, before the wait Δ became a round of its own. That
+  round carries no traffic."; "A session of 3,840 keys was started and was killed by a memory limit shared with
+  other jobs."; "The audit of Section 9.4 re-ran the two sessions at n = 100 and obtained 9,370.8 and 4,513.7
+  bytes per validator per key at 12 and 96 keys, and the same chain totals. It did not re-run n = 16, n = 2000 or
+  the unpacked figures."
+- §11: "in the lane's own estimator", "by the lane's reading"; "The signed figures are from a report section
+  that was not yet committed when this was written."; "and the work on bandwidth continues".
+- §12: "We read that revision, which contains the corrected protocol and a comparison with the published text.
+  We did not read the journal's correction notice."; "Our search covered titles in the ePrint archive through
+  mid-December 2026 and is not a proof of absence."
+- §13: "It has been audited once, by an AI agent within the project, and not at n = 2000. As built and measured
+  here its release can be blocked by f validators, a late honest validator is listed as slashable, and its tests
+  do not detect ten broken checks. Fixes for these were in progress and had not landed."; "The fourth Isabelle
+  session is unaudited."; "on shared machines"; "Review. The code and proofs were produced in a few days. Apart
+  from the internal audits described, nothing here has been reviewed by anyone outside the project."
+
+The two outside critiques (`papers/critiques/`) are of papers 1 and 4 only. Carbon's one remark on this paper
+(its title in paper 1's bibliography) was already fixed.
+
 ## Title, style, build
 
 - Title is new. The brief's working title was "Dealer-free exact threshold ML-KEM-768 key generation". Subtitle carries
@@ -313,3 +482,7 @@ Items marked (blocks?) are my judgement; ember decides.
 
 Closed on 22 Dec by the proof lane `isa-small` (`CR/lanes/L4-crypthol-games/report-isa-small.md` §1, §5). The paper text is changed as of revision 3 (abstract, Table 3 row 10, §8.4 "The instance", §8.5 build sentence, §13 "Active security"): `active_secure` has a checked instance for one family of deviations, stated with what it does not cover; "unaudited" kept. Build claim is from the report, not re-read from the log by me:
 - **Item 2 closed.** `Core_Active` builds: the first lemma named the locale predicate with four parameters it does not take, and its proof had a rewrite step that never ended. `MPC_Active` finished under its real name with all eleven theories (`Finished MPC_Active`, 22 Dec 01:15), so `core_active_secure` and the instance `toy_active` are checked. The hypothesis of `active_secure` is discharged for the first check given by its syndrome and for zero-secret shifts of the row sharings by a set fixed from the start, and for nothing else (the report lists what is outside). Row 10 can say "checked for that family"; item 3 (unaudited, uncommitted) stands.
+
+Closed on 22 Dec by the proof lane `isa-noroacle` (`CR/lanes/L4-crypthol-games/report-isa-noroacle.md`). The paper text is not yet changed.
+- **"No single statement composes these results … with the consensus model" (§8.5) closed for the passive-adaptive result.** `core_tendermint_sealed_while_undecided`, `core_tendermint_sealed_once_decided_otherwise` (session `Release_E2E`, `e2e/Composed_Keygen.thy`): the core session with the `Full_State` view, aborts and erasure, then the Tendermint model with release after decision, at most f corruptions in total. Inherited restrictions are in the report §2.5. The deviation bound (`core_active_secure`) is not composed, and sessions for later keys during release of earlier ones are still not modelled.
+- **"… or with its random-oracle step" is replaced, not closed.** With z = G(r) for a second shared vector r there is no oracle step: `core_tendermint_shared_z_while_undecided` / `_once_decided_otherwise` (`e2e/Composed_Shared_Z.thy`) bound the composed game by M·(IND-CCA of the uniform-z KEM + 2 PRG terms). The core-session locale cannot keep r without publishing something in r's coordinates, so the only instance publishes one unrelated bit per coordinate of r; removing it needs two index types in `core_session` (report §2.4). Built under lane-private session names only; no cold reader.
