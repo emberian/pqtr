@@ -318,6 +318,15 @@ impl Setup {
         (self.n + self.f + 2) / 2
     }
 
+    /// Signed echoes of one `w` digest that a validator needs before it sends ζ for a pool:
+    /// `n - f`. Two sets of `n - f` validators share `n - 2f >= f + 1` members, so with at most
+    /// `f` corrupt one honest validator would have echoed both digests, and an honest validator
+    /// echoes one digest per pool. The `n - f` honest validators reach the number alone.
+    #[inline]
+    pub fn echo_quorum(&self) -> usize {
+        self.n - self.f
+    }
+
     /// Prep committee of pool `pool`: `2f + 1` validators, round-robin from `pool mod n`. At
     /// least `f + 1` of them are honest.
     pub fn committee(&self, pool: u64) -> Vec<usize> {
@@ -426,6 +435,9 @@ pub enum Mechanism {
     /// A V3S proof has 384 projections (off: 8, so that a test can find by trial a challenge
     /// under which shares that are not on one polynomial pass).
     V3sRows384 = 1 << 16,
+    /// ζ only for a `w` whose digest a quorum of validators echoed (off: for the first
+    /// W-certificate the validator verifies).
+    EchoQuorum = 1 << 17,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

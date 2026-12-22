@@ -307,7 +307,7 @@ fn pipelined_garbage_extensions(mutate: bool) -> Sim {
             vec![NetMsg::Vote(VoteMsg { vote: vm.vote, ext: Some(ext) })]
         }
         // Z sends no standalone ω or ζ either.
-        NetMsg::Pre(_) | NetMsg::Rel(_) => Vec::new(),
+        NetMsg::Pre(_) | NetMsg::Echo(_) | NetMsg::Rel(_) => Vec::new(),
         other => vec![other],
     }));
     sim.start_consensus(1, 2);
@@ -319,8 +319,9 @@ fn pipelined_garbage_extensions(mutate: bool) -> Sim {
 /// tests.md R-9.
 #[test]
 fn c1v2_vote_validity_independent_of_extensions() {
-    // The honest pipelined flow: ω(1) rides on prevotes of height 2 and ζ(1) on precommits of
-    // height 2, so height 1 is released with no standalone message.
+    // The honest pipelined flow: ω(1) rides on prevotes of height 2 and the echo of w(1) on
+    // precommits of height 2. ζ(1) needs n - f echoes, so it follows the precommits and is the
+    // one standalone message of the height.
     let mut sim = boot(toy(4, 1), &[], &[1, 2], b"r9-honest");
     for v in &mut sim.validators {
         v.config.pipelined = true;
@@ -330,9 +331,11 @@ fn c1v2_vote_validity_independent_of_extensions() {
     sim.run(1_000_000);
     assert_released(&sim, 1);
     assert_released(&sim, 2);
-    let standalone_h1 = sim.events.iter().filter(|e| matches!(e, Event::Emit { msg, .. }
-        if (is_pre(msg) || is_rel(msg)) && height_of(msg) == Some(1))).count();
-    assert_eq!(standalone_h1, 0, "height 1 was released on the votes of height 2");
+    let standalone_h1 = |want: &dyn Fn(&NetMsg) -> bool| {
+        sim.events.iter().filter(|e| matches!(e, Event::Emit { msg, .. } if want(msg) && height_of(msg) == Some(1))).count()
+    };
+    assert_eq!(standalone_h1(&|m| is_pre(m) || is_echo(m)), 0, "ω and the echo of height 1 ride on the votes of height 2");
+    assert_eq!(standalone_h1(&is_rel), 4);
     assert_eq!(sim.net.msgs["prevote+ext"].0, 4);
     assert_eq!(sim.net.msgs["precommit+ext"].0, 4);
     assert!(releases_before_decision(&sim).is_empty());

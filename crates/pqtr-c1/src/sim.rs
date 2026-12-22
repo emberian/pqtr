@@ -226,6 +226,7 @@ impl NetMsg {
             NetMsg::Decision(_) => "decision-cert",
             NetMsg::Pre(_) => "pre",
             NetMsg::WCert(_) => "w-cert",
+            NetMsg::Echo(_) => "echo",
             NetMsg::Rel(_) => "rel",
             NetMsg::Key(_) => "posted-key",
         }
@@ -241,6 +242,7 @@ impl NetMsg {
                     None => 0,
                     Some(Extension::Pre(m)) => m.body.wire_bytes(q_bits) + s,
                     Some(Extension::Rel(m)) => m.body.wire_bytes(q_bits) + s,
+                    Some(Extension::Echo(m)) => m.body.wire_bytes() + s,
                     Some(Extension::Opaque(b)) => b.len(),
                 };
                 1 + 8 + 4 + 33 + s + ext
@@ -248,6 +250,7 @@ impl NetMsg {
             NetMsg::Decision(dc) => dc.wire_bytes(),
             NetMsg::Pre(m) => m.body.wire_bytes(q_bits) + s,
             NetMsg::WCert(wc) => wc.pres.iter().map(|m| m.body.wire_bytes(q_bits) + s).sum(),
+            NetMsg::Echo(m) => m.body.wire_bytes() + s,
             NetMsg::Rel(m) => m.body.wire_bytes(q_bits) + s,
             NetMsg::Key(k) => 8 + 2 + k.id.len() + k.bytes.len(),
         }

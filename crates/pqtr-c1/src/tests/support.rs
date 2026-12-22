@@ -114,6 +114,7 @@ pub(crate) fn assert_no_honest_blamed(sim: &Sim) {
                 crate::validator::Evidence::Dealing(..) => "dealing".to_string(),
                 crate::validator::Evidence::Vk(o) => format!("vk, certificate of {}", o.certificate.len()),
                 crate::validator::Evidence::Omega(o) => format!("omega, certificate of {}", o.certificate.len()),
+                crate::validator::Evidence::Echo(a, _) => format!("two echoes of {}", a.signer),
                 crate::validator::Evidence::Zeta(o) => format!(
                     "zeta, height {}, certificate signers {:?}, degree {}, agree_min {}",
                     o.bad.body.height,
@@ -170,6 +171,10 @@ pub(crate) fn is_rel(m: &NetMsg) -> bool {
     matches!(m, NetMsg::Rel(_))
 }
 
+pub(crate) fn is_echo(m: &NetMsg) -> bool {
+    matches!(m, NetMsg::Echo(_))
+}
+
 /// `(kind, height, round, block id)` of a vote message.
 pub(crate) fn vote_of(m: &NetMsg) -> Option<(VoteKind, u64, u32, Option<pqtr_core::Hash>)> {
     match m {
@@ -186,6 +191,7 @@ pub(crate) fn height_of(m: &NetMsg) -> Option<u64> {
         NetMsg::Decision(d) => d.height,
         NetMsg::Pre(p) => p.body.height,
         NetMsg::WCert(w) => w.height,
+        NetMsg::Echo(e) => e.body.height,
         NetMsg::Rel(r) => r.body.height,
         NetMsg::Key(k) => k.height,
     })

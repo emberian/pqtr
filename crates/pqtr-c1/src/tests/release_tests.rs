@@ -121,7 +121,7 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
     let id = sim.validators[x].heights[&1].id.clone();
     // (3a) the steered syndrome with invalid honest signatures
     let wc = steered_wcert(&sim, 1, &id);
-    assert!(wc.verify(&sim.setup, &sim.shamir, &sim.roster).is_none());
+    assert!(wc.verify(&sim.setup, &sim.shamir, &sim.roster, &[0; 32]).is_none());
     sim.deliver_direct(5, x, &NetMsg::WCert(wc));
     // (3b) real honest ω next to corrupt ω on another polynomial: not one polynomial
     let w_other = steered_w(&sim);
@@ -132,20 +132,29 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
         pres.push(Arc::new(sim.adv_sign(c, PreMsg { omega: w_other.clone(), ..pres[0].body.clone() })));
     }
     let mixed = Arc::new(WCert { height: 1, id: id.clone(), pres: pres.clone() });
-    assert!(mixed.verify(&sim.setup, &sim.shamir, &sim.roster).is_none());
+    assert!(mixed.verify(&sim.setup, &sim.shamir, &sim.roster, &[0; 32]).is_none());
     sim.deliver_direct(5, x, &NetMsg::WCert(mixed));
     // (3c) too few: 2f valid messages
     let few = Arc::new(WCert { height: 1, id: id.clone(), pres: pres[..4].to_vec() });
-    assert!(few.verify(&sim.setup, &sim.shamir, &sim.roster).is_none());
+    assert!(few.verify(&sim.setup, &sim.shamir, &sim.roster, &[0; 32]).is_none());
     sim.deliver_direct(5, x, &NetMsg::WCert(few));
     assert!(sim.validators[x].heights[&1].w.is_none());
     assert_eq!(sent_rel(&sim.validators[x], 1), 0);
     assert!(pool_is_locked(&sim, x, 1), "the pool is not consumed");
     // The real certificate (2f + 1 honest ω) is accepted.
     let good = Arc::new(WCert { height: 1, id: id.clone(), pres: pres[..5].to_vec() });
-    assert_eq!(good.verify(&sim.setup, &sim.shamir, &sim.roster), Some(honest_w(&sim, 1)));
-    sim.deliver_direct(1, x, &NetMsg::WCert(good));
+    assert_eq!(good.verify(&sim.setup, &sim.shamir, &sim.roster, &[0; 32]), Some(honest_w(&sim, 1)));
+    sim.deliver_direct(1, x, &NetMsg::WCert(good.clone()));
     assert_eq!(sim.validators[x].heights[&1].w, Some(honest_w(&sim, 1)));
+    // x echoes the value. A certificate alone draws no ζ: n - f validators must echo it.
+    assert!(sim.validators[x].heights[&1].my_echo.is_some());
+    assert_eq!(sent_rel(&sim.validators[x], 1), 0);
+    for i in (0..5).filter(|&i| i != x) {
+        sim.deliver_direct(1, i, &NetMsg::WCert(good.clone()));
+    }
+    sim.deliver_where(|m| m.to == x && is_echo(&m.msg) && m.from < 3);
+    assert_eq!(sent_rel(&sim.validators[x], 1), 0, "n - f - 1 echoes");
+    sim.deliver_where(|m| m.to == x && is_echo(&m.msg) && m.from < 5);
     assert_eq!(sent_rel(&sim.validators[x], 1), 1);
 
     // Mutation: without certificate verification (v1) both attacks succeed.
@@ -164,7 +173,10 @@ fn c1v2_release_rejects_unauthenticated_or_forged_decision() {
     decide_holding_release(&mut sim, 1, 1);
     let id = sim.validators[x].heights[&1].id.clone();
     let wc = steered_wcert(&sim, 1, &id);
-    sim.deliver_direct(5, x, &NetMsg::WCert(wc));
+    for i in 0..5 {
+        sim.deliver_direct(5, i, &NetMsg::WCert(wc.clone()));
+    }
+    sim.deliver_where(|m| m.to == x && is_echo(&m.msg));
     assert_eq!(sim.validators[x].heights[&1].w, Some(steered_w(&sim)), "mutation: steered w accepted");
     assert_eq!(sent_rel(&sim.validators[x], 1), 1, "mutation: released on the steered w");
     let mpk = sim.validators[x].mpk.clone().unwrap();
@@ -299,7 +311,9 @@ fn w_certificate_case(n: usize, f: usize, mutate: bool) {
             Some(steered_w(&sim)),
             "mutation: with 2f agreeing points accepted, the forged w is certified"
         );
-        assert_eq!(sent_rel(&sim.validators[target], 1), 1, "mutation: released on the forged w");
+        let hr = &sim.validators[target].heights[&1];
+        let forged_digest = release::w_digest(1, 1, &hr.id, &steered_w(&sim));
+        assert_eq!(hr.my_echo.as_ref().map(|e| e.body.w_digest), Some(forged_digest), "mutation: and echoed");
         return;
     }
     assert!(sim.validators[target].heights[&1].w.is_none(), "not yet decodable, and no wrong w");
@@ -350,6 +364,7 @@ fn release_with_bad_shares(sim: &mut Sim, height: u64, last: u64, errors: usize)
     decide_holding_release(sim, height, last);
     // ω: the coalition behaves (its puppets' PreMsgs are delivered), so w is certified.
     sim.deliver_where(|m| is_pre(&m.msg) && height_of(&m.msg) == Some(height));
+    sim.deliver_where(|m| is_echo(&m.msg) && height_of(&m.msg) == Some(height));
     // ζ: replace the coalition's.
     let mut rng = ShakeRng::from_parts(&[b"bad-shares", &height.to_le_bytes()]);
     let theirs: Vec<Arc<Signed<RelMsg>>> = corrupt
@@ -416,6 +431,7 @@ fn c1v2_release_robust_to_f_kernel_preserving_shares() {
         let mut sim = boot(setup, &corrupt, &[1], b"r5");
         decide_holding_release(&mut sim, 1, 1);
         sim.deliver_where(|m| is_pre(&m.msg));
+        sim.deliver_where(|m| is_echo(&m.msg));
         let mut rng = ShakeRng::from_parts(&[b"first-t"]);
         let mut shares: Vec<Arc<Signed<RelMsg>>> = corrupt
             .iter()
@@ -425,7 +441,7 @@ fn c1v2_release_robust_to_f_kernel_preserving_shares() {
         let id = sim.validators[0].heights[&1].id.clone();
         let mpk = sim.validators[0].mpk.clone().unwrap();
         let w = honest_w(&sim, 1);
-        let res = release::combine(&sim.setup, &sim.ring, &sim.shamir, &sim.roster, &mpk, 1, &id, &w, &shares);
+        let res = release::combine(&sim.setup, &sim.ring, &sim.shamir, &sim.roster, &mpk, 1, 1, &id, &w, &shares, &[0; 32]);
         if robust {
             assert_eq!(res.ok().unwrap().off.len(), f);
         } else {
@@ -463,6 +479,7 @@ fn c1v2_attribution_of_off_polynomial_shares() {
         sim.inject_broadcast(m.signer, NetMsg::Pre(m));
     }
     sim.deliver_where(|m| is_pre(&m.msg));
+    sim.deliver_where(|m| is_echo(&m.msg));
     let mut rng = ShakeRng::from_parts(&[b"r6"]);
     // The puppets hold the honest w (they also decoded), so their ζ exist; shift them.
     let theirs: Vec<Arc<Signed<RelMsg>>> = corrupt.iter().filter_map(|&c| sim.validators[c].heights[&1].my_rel.clone()).collect();
@@ -517,7 +534,7 @@ fn c1v2_releaser_oblivious_and_subset_agreement() {
     let rels: Vec<Arc<Signed<RelMsg>>> = (0..n).map(|i| sim.validators[i].heights[&1].my_rel.clone().unwrap()).collect();
     let combine = |members: &[usize]| {
         let subset: Vec<Arc<Signed<RelMsg>>> = members.iter().map(|&i| rels[i].clone()).collect();
-        release::combine(&sim.setup, &sim.ring, &sim.shamir, &sim.roster, &mpk, 1, &id, &w, &subset)
+        release::combine(&sim.setup, &sim.ring, &sim.shamir, &sim.roster, &mpk, 1, 1, &id, &w, &subset, &[0; 32])
     };
     // Two disjoint sets of 2f + 1 releasers give byte-identical keys.
     let a = combine(&[0, 1, 2, 3, 4]).ok().unwrap();
@@ -529,7 +546,7 @@ fn c1v2_releaser_oblivious_and_subset_agreement() {
     // A W-certificate from validators 0..4 and ζ from validators 5..9: releasers need not be
     // the validators whose ω certified w.
     let wc = WCert { height: 1, id: id.clone(), pres: (0..5).map(|i| sim.validators[i].heights[&1].my_pre.clone().unwrap()).collect() };
-    assert_eq!(wc.verify(&sim.setup, &sim.shamir, &sim.roster), Some(w.clone()));
+    assert_eq!(wc.verify(&sim.setup, &sim.shamir, &sim.roster, &[0; 32]), Some(w.clone()));
     assert!(b.certificate.iter().all(|m| m.signer >= 5));
 
     // One combiner posts the key; a validator that saw no ζ at all checks it and adopts it.

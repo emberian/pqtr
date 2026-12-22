@@ -200,6 +200,14 @@ fn main() {
     let have_w = (0..n - f).filter(|&i| sim.validators[i].heights[&1].w.is_some()).count();
     println!("pre.honest_with_w = {have_w} of {}", n - f);
 
+    // Echo: every validator that certified w signs its digest; ζ waits for n - f of them.
+    let t0 = Instant::now();
+    let echo = sim.validators[0].heights[&1].my_echo.as_ref().expect("echo").body.clone();
+    println!("echo_msg_bytes = {} (+ {} signature)", echo.wire_bytes(), pqtr_core::sig::SIG_LEN);
+    sim.drop_where(|m| matches!(m.msg, NetMsg::Echo(_)) && m.from >= n - f);
+    sim.deliver_where(|m| matches!(m.msg, NetMsg::Echo(_)));
+    println!("echo.wall_s = {:.2} (every validator checks n - f echoes)", t0.elapsed().as_secs_f64());
+
     // Rel: honest ζ; corrupt validators send `bad_zeta` shifted ζ.
     let t0 = Instant::now();
     let theirs: Vec<Arc<Signed<RelMsg>>> = corrupt
@@ -254,12 +262,12 @@ fn main() {
     // Single-validator operations.
     let pres: Vec<Arc<Signed<PreMsg>>> = sim.validators[0].heights[&1].pres.values().cloned().collect();
     let t0 = Instant::now();
-    let c = release::certify(&setup, &sim.shamir, &sim.roster, &pres[0].body, &pres).expect("w certifies");
+    let c = release::certify(&setup, &sim.shamir, &sim.roster, &pres[0].body, &pres, &[0; 32]).expect("w certifies");
     println!("op.certify_w_ms = {:.1} ({} messages, {} off the polynomial)", 1000.0 * t0.elapsed().as_secs_f64(), pres.len(), c.off.len());
     let w = Poly(c.value);
     let rels: Vec<Arc<Signed<RelMsg>>> = sim.validators[0].heights[&1].rels.values().cloned().collect();
     let t0 = Instant::now();
-    let comb = release::combine(&setup, &sim.ring, &sim.shamir, &sim.roster, &mpk, 1, &id, &w, &rels).ok().expect("combine");
+    let comb = release::combine(&setup, &sim.ring, &sim.shamir, &sim.roster, &mpk, 1, 1, &id, &w, &rels, &[0; 32]).ok().expect("combine");
     println!("op.combine_ms = {:.1} ({} messages, {} off the polynomial)", 1000.0 * t0.elapsed().as_secs_f64(), rels.len(), comb.off.len());
     let reps = 20;
     let t0 = Instant::now();

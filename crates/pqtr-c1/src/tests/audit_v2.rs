@@ -20,10 +20,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-/// Corrupt validators send no ω and no ζ.
+/// Corrupt validators send no ω, no echo and no ζ.
 fn silence_corrupt_release(sim: &mut Sim) {
     sim.corrupt_filter = Some(Box::new(|_, m: NetMsg| match m {
-        NetMsg::Pre(_) | NetMsg::Rel(_) => vec![],
+        NetMsg::Pre(_) | NetMsg::Echo(_) | NetMsg::Rel(_) => vec![],
         other => vec![other],
     }));
 }
@@ -394,6 +394,7 @@ fn c1v2_forged_early_rel_does_not_block_a_late_validator() {
         let fake_rel = Arc::new(Signed::from_parts(
             crate::release::RelMsg {
                 height: 1,
+                pool: 1,
                 id: pre0.body.id.clone(),
                 dc_digest: [0; 32],
                 wc_digest: [0; 32],
@@ -730,7 +731,7 @@ fn bound_seed(rows: &[Vec<u64>]) -> pqtr_core::Hash {
         .iter()
         .map(|r| crate::msg::Hasher::new(b"test-row").u64s(r).finish())
         .collect();
-    crate::release::combination_seed(&digests)
+    crate::release::combination_seed(&digests, &[0; 32])
 }
 
 /// Spec §9 step 2 ("verify on all columns"), checked on random combinations. One wrong value
@@ -832,14 +833,21 @@ fn c1v2_decoder_combinations_need_a_bound_seed() {
 fn c1v2_combination_seed_binds_every_digest() {
     use crate::release::combination_seed;
     let d: Vec<pqtr_core::Hash> = (0..4u8).map(|i| [i; 32]).collect();
-    let base = combination_seed(&d);
+    let salt = [9u8; 32];
+    let base = combination_seed(&d, &salt);
     for i in 0..d.len() {
         let mut e = d.clone();
         e[i][7] ^= 1;
-        assert_ne!(combination_seed(&e), base, "digest {i}");
+        assert_ne!(combination_seed(&e, &salt), base, "digest {i}");
     }
-    assert_ne!(combination_seed(&[d[1], d[0], d[2], d[3]]), base);
-    assert_ne!(combination_seed(&d[..3]), base);
+    assert_ne!(combination_seed(&[d[1], d[0], d[2], d[3]], &salt), base);
+    assert_ne!(combination_seed(&d[..3], &salt), base);
+    // And on the decoder's salt, which no signer knows: each validator has its own.
+    assert_ne!(combination_seed(&d, &[8u8; 32]), base);
+    let sim = Sim::new(toy(4, 1), &[], b"decode-salt");
+    let salts: std::collections::BTreeSet<_> = sim.validators.iter().map(|v| *v.decode_salt()).collect();
+    assert_eq!(salts.len(), 4);
+    assert!(!salts.contains(&[0u8; 32]));
 }
 
 /// `COMBINATIONS` meets `m * q^-COMBINATIONS <= 2^-128` for every profile, with up to 2^16 rows.

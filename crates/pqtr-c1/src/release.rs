@@ -127,13 +127,46 @@ impl Signable for PreMsg {
     }
 }
 
-/// `RelMsg = Sign_i(h, id_h, digest(DC_h), digest(WC_h), z1_i, z3_i)`.
+/// `EchoMsg = Sign_i(h, pool, id_h, digest(w))`: the signer has verified a W-certificate for
+/// `(h, id_h)` on this pool whose value has this [`w_digest`]. An honest validator signs one per
+/// pool, for the first certificate it verifies, and sends ζ only for a `w` that a quorum
+/// ([`Setup::quorum`]) of validators echoed. Two digests with a quorum each would share an
+/// honest signer, so all honest ζ of a pool are computed under one `w`, whatever the shares of
+/// the pool look like.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EchoMsg {
+    pub height: u64,
+    pub pool: u64,
+    pub id: Vec<u8>,
+    pub w_digest: Hash,
+}
+
+impl Signable for EchoMsg {
+    const CTX: &'static [u8] = b"c1v2/echo";
+    fn body_digest(&self) -> Hash {
+        Hasher::new(Self::CTX)
+            .u64(self.height)
+            .u64(self.pool)
+            .bytes(&self.id)
+            .hash(&self.w_digest)
+            .finish()
+    }
+}
+
+impl EchoMsg {
+    pub fn wire_bytes(&self) -> usize {
+        8 + 8 + 2 + self.id.len() + 32
+    }
+}
+
+/// `RelMsg = Sign_i(h, pool, id_h, digest(DC_h), digest(WC_h), z1_i, z3_i)`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelMsg {
     pub height: u64,
+    pub pool: u64,
     pub id: Vec<u8>,
     pub dc_digest: Hash,
-    /// [`w_digest`] of the certified `w_h`. Every W-certificate of a height gives the same value.
+    /// [`w_digest`] of the `w` this share was computed under: the one with an echo quorum.
     pub wc_digest: Hash,
     pub z1: Poly,
     pub z3: Poly,
@@ -144,6 +177,7 @@ impl Signable for RelMsg {
     fn body_digest(&self) -> Hash {
         Hasher::new(Self::CTX)
             .u64(self.height)
+            .u64(self.pool)
             .bytes(&self.id)
             .hash(&self.dc_digest)
             .hash(&self.wc_digest)
@@ -153,9 +187,10 @@ impl Signable for RelMsg {
     }
 }
 
-pub fn w_digest(height: u64, id: &[u8], w: &Poly) -> Hash {
+pub fn w_digest(height: u64, pool: u64, id: &[u8], w: &Poly) -> Hash {
     Hasher::new(b"c1v2/w")
         .u64(height)
+        .u64(pool)
         .bytes(id)
         .u64s(&w.0)
         .finish()
@@ -222,10 +257,10 @@ impl SharePoint for RelMsg {
         r
     }
     fn same_instance(&self, o: &Self) -> bool {
-        self.height == o.height && self.id == o.id && self.wc_digest == o.wc_digest
+        self.height == o.height && self.pool == o.pool && self.id == o.id && self.wc_digest == o.wc_digest
     }
     fn wire_bytes(&self, q_bits: u32) -> usize {
-        8 + 2 + self.id.len() + 64 + packed_len(self.z1.0.len() + self.z3.0.len(), q_bits)
+        8 + 8 + 2 + self.id.len() + 64 + packed_len(self.z1.0.len() + self.z3.0.len(), q_bits)
     }
     fn row_len(d: usize) -> usize {
         2 * d
@@ -266,9 +301,15 @@ pub struct Certified<T> {
 }
 
 /// The seed of the decoder's column combinations: a hash of the signed digest of every message
-/// decoded, so the coefficients are fixed only after every row is.
-pub fn combination_seed(digests: &[Hash]) -> Hash {
-    let mut h = Hasher::new(b"c1v2/certify-seed").u64(digests.len() as u64);
+/// decoded, so the coefficients are fixed only after every row is, and of `salt`, a value of
+/// the decoding party that no signer knows.
+///
+/// Without the salt a signer could compute the seed for any row it considers sending, and try
+/// rows until one that is off the polynomial passes the combinations (`q^-3` per try); such a
+/// row among the first `f + 1` changes the decoded value. With it the signer cannot evaluate
+/// the test, and a row off the polynomial passes with probability `q^-3` per decoding.
+pub fn combination_seed(digests: &[Hash], salt: &Hash) -> Hash {
+    let mut h = Hasher::new(b"c1v2/certify-seed").hash(salt).u64(digests.len() as u64);
     for d in digests {
         h = h.hash(d);
     }
@@ -285,6 +326,7 @@ pub fn certify<T: SharePoint>(
     roster: &Roster,
     reference: &T,
     msgs: &[Arc<Signed<T>>],
+    salt: &Hash,
 ) -> Result<Certified<T>, DecodeError> {
     let row_len = T::row_len(setup.params.d);
     let q = setup.params.q;
@@ -305,7 +347,7 @@ pub fn certify<T: SharePoint>(
     let parties: Vec<usize> = used.iter().map(|(m, _)| m.signer).collect();
     let refs: Vec<&[u64]> = used.iter().map(|(_, r)| r.as_slice()).collect();
     let digests: Vec<Hash> = used.iter().map(|(m, _)| m.digest()).collect();
-    let seed = combination_seed(&digests);
+    let seed = combination_seed(&digests, salt);
     let decoded = shamir
         .decode_interleaved(setup.degree(), setup.agree_min(), &parties, &refs, &seed)
         .map_err(|_| DecodeError::NotYetDecodable)?;
@@ -360,27 +402,40 @@ impl<T: SharePoint> OffPolynomial<T> {
         self.bad.signer
     }
 
-    /// The certificate alone decodes with every member on the polynomial, and adding `bad`
-    /// puts exactly `bad` off it.
+    /// The certificate is at least `2f + 1` validly signed points of one instance from distinct
+    /// signers, all on the polynomial through its first `f + 1`, and `bad` is a validly signed
+    /// point of the same instance, from another signer, off that polynomial. Every column is
+    /// compared: no random combination is involved, so there is nothing to grind.
     pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster) -> bool {
+        let k = setup.degree() + 1;
         let Some(first) = self.certificate.first() else {
             return false;
         };
-        if self.certificate.iter().any(|m| m.signer == self.bad.signer) {
+        if self.certificate.len() < setup.agree_min().max(k) {
             return false;
         }
-        let Ok(alone) = certify(setup, shamir, roster, &first.body, &self.certificate) else {
-            return false;
-        };
-        if !alone.off.is_empty() || alone.agree.len() < setup.agree_min() {
+        let mut seen = vec![false; setup.n];
+        for m in &self.certificate {
+            let row = m.body.row();
+            if m.signer >= setup.n
+                || seen[m.signer]
+                || !m.body.same_instance(&first.body)
+                || row.len() != T::row_len(setup.params.d)
+                || row.iter().any(|&c| c >= setup.params.q)
+                || !m.verify(roster)
+            {
+                return false;
+            }
+            seen[m.signer] = true;
+        }
+        if seen.get(self.bad.signer).copied().unwrap_or(true) {
             return false;
         }
-        let mut with_bad = self.certificate.clone();
-        with_bad.push(self.bad.clone());
-        match certify(setup, shamir, roster, &first.body, &with_bad) {
-            Ok(c) => c.off.len() == 1 && c.off[0].signer == self.bad.signer && c.value == alone.value,
-            Err(_) => false,
-        }
+        let basis = &self.certificate[..k];
+        self.certificate[k..]
+            .iter()
+            .all(|m| on_certified_polynomial(setup, shamir, roster, basis, m) == Some(true))
+            && on_certified_polynomial(setup, shamir, roster, basis, &self.bad) == Some(false)
     }
 }
 
@@ -395,12 +450,12 @@ pub struct WCert {
 impl WCert {
     /// `w_h` if the certificate is valid: every message is validly signed by a distinct
     /// validator for `(height, id)`, there are at least `2f + 1`, and all lie on one polynomial.
-    pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster) -> Option<Poly> {
+    pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster, salt: &Hash) -> Option<Poly> {
         let first = self.pres.first()?;
         if first.body.height != self.height || first.body.id != self.id {
             return None;
         }
-        let c = certify(setup, shamir, roster, &first.body, &self.pres).ok()?;
+        let c = certify(setup, shamir, roster, &first.body, &self.pres, salt).ok()?;
         (c.off.is_empty() && c.agree.len() == self.pres.len()).then_some(Poly(c.value))
     }
 }
@@ -417,8 +472,8 @@ pub struct Combined {
     pub off: Vec<Arc<Signed<RelMsg>>>,
 }
 
-/// `Comb(h)` (spec §9): decode `(z1, z3)` from any set of RelMsgs for `(h, id, w)`, rebuild the
-/// first block, and return the key if `KeyValid` holds.
+/// `Comb(h)` (spec §9): decode `(z1, z3)` from any set of RelMsgs for `(h, pool, id, w)`, rebuild
+/// the first block, and return the key if `KeyValid` holds.
 #[allow(clippy::too_many_arguments)]
 pub fn combine(
     setup: &Setup,
@@ -427,14 +482,17 @@ pub fn combine(
     roster: &Roster,
     mpk: &Mpk,
     height: u64,
+    pool: u64,
     id: &[u8],
     w: &Poly,
     rels: &[Arc<Signed<RelMsg>>],
+    salt: &Hash,
 ) -> Result<Combined, CombineError> {
     let d = ring.d;
-    let wc_digest = w_digest(height, id, w);
+    let wc_digest = w_digest(height, pool, id, w);
     let reference = RelMsg {
         height,
+        pool,
         id: id.to_vec(),
         dc_digest: [0; 32],
         wc_digest,
@@ -443,7 +501,7 @@ pub fn combine(
     };
     let well_formed = rels;
     let (value, certificate, off) = if setup.mech.on(Mechanism::RobustCombine) {
-        let c = certify(setup, shamir, roster, &reference, well_formed)
+        let c = certify(setup, shamir, roster, &reference, well_formed, salt)
             .map_err(|_| CombineError::NotYetDecodable)?;
         (c.value, c.agree, c.off)
     } else {

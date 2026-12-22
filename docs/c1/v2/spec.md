@@ -43,6 +43,14 @@ The audit of `crates/pqtr-c1` at `bffd646` (`c1v2-audit/audit.md`, findings P0-1
 | 22 | each validator counts its ζ against Q | **ζ only for pool indices below Q** (`Setup::pool_within_budget`) | a per-validator count lets the network spread the counts over (n − f)·Q heights, each of which gives a hint (theorem.md Lemma Q) |
 | 21 | (C4) checked without the tail of the hint bound; (C2) written with 1.17·√q | σ_p,deal is the least width meeting (C4) with the tail; (C2) uses the bound γ_T = 1.24 that the reduction's trapdoor generator enforces | params.md §7 |
 
+### 0.3 Revision after the referee's report and the design lane's finding (2026-12-22, later)
+
+| # | Before | Now | Reason |
+|---|---|---|---|
+| 23 | ζ after DC_h and any W-certificate that verifies | **ζ only for a w whose digest n − f validators echoed; one echo per validator per pool** (§8) | A W-certificate needs only f+1 honest ω. If the honest holders of a pool hold shares that are not on one polynomial, two certificates with different w exist, and one honest ζ under each gives s. Run on the crate: `c1v2_shares_on_two_polynomials_release_under_one_w`. Until this change the only thing in the way was the dealing proof, which proves consistency for every schedule at n = 100 and has no such proof at n = 2000 (`REFEREE.md` §0, `small-dealing-proof.md` §2.5) |
+| 24 | decoder combinations seeded by a hash of the signed messages | the seed also hashes a salt private to the decoding validator; evidence is checked on every column | a signer could try rows until one off the polynomial passed the three combinations, q⁻³ per try (`REFEREE.md` §0) |
+| 25 | RelMsg and digest(w) without the pool | both carry the pool number | values of two pools are never compared |
+
 ## 1. Threshold decision: t = f+1, and what it buys and costs
 
 Setting: n ≥ 3f+1 validators, at most f Byzantine (the consensus bound). The sharing degree is t−1 = f.
@@ -88,7 +96,8 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 | Consensus for h | unchanged Tendermint | all | proposals, votes, decision certificate DC_h |
 | Pre(h) | after local decision of h | every validator | signed ω_i(h) |
 | W-cert(h) | when 2f+1 consistent ω(h) are seen | anyone | none (derived) |
-| Rel(h) | after DC_h and W-cert(h) | every validator | signed ζ_i(h) |
+| Echo(h) | on the first W-cert(h) a validator verifies | every validator | signed digest(w), once per pool |
+| Rel(h) | after DC_h, a W-cert(h) and n − f echoes of its digest | every validator | signed ζ_i(h) |
 | Comb(h) | anyone | — | none (derived) |
 
 **Pool assignment: one pool per height.** π = π(h) is a deterministic function of h, e.g. π(h) = h within the epoch. Rounds do not consume pools. Pools are never bound to a round, so view changes neither burn pools nor create late-commit hazards (§6).
@@ -151,6 +160,7 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
   - v1's per-(h, view) pools with erase-on-timeout let an f-coalition make a decided height unreleasable (P1-2).
 - **Message carriage.** Two options, equally secure:
   - (a) **Standalone.** PreMsg(h) right after local decision; RelMsg(h) once W-cert(h) is known. Release latency: decision + 2 message delays.
+  - *(Since §0.3 #23: in the pipelined carriage ω rides on the prevotes of h+1, the echo on the precommits of h+1, and ζ is a standalone message after them. The text of (b) below is the carriage before the echo.)*
   - (b) **Pipelined into h+1**, the CometBFT vote-extension pattern. ω_i(h) is carried on validator i's prevotes of height h+1; ζ_i(h) on its precommits of h+1. By its h+1 precommit a validator has seen 2f+1 h+1 prevotes, but they may include corrupt ω, so it attaches ζ only once W-cert(h) holds and otherwise sends ζ standalone. Release completes with the decision of h+1, with zero added consensus messages.
   - **Vote validity must never depend on ω or ζ validity.** An extension that fails to decode is ignored, not a reason to reject the vote. Otherwise f validators gain a veto (P0-3, griefing).
 - **Latency cost versus v1's claim.** v1 claimed release at decision + 1 delay, but its precommit step was circular (P1-1). v2 releases at decision + 2 delays (a), or one block later at no extra messages (b).
@@ -176,13 +186,21 @@ A validator checks the signature of every ω and ζ it receives before it stores
 
 **One identity per pool.** Honest validators send ω for pool π(h) only for the decided id_h, and consensus safety (|C| ≤ f) gives a unique decided id_h. So the adversary learns at most one w per pool, and the pool is never re-locked to another identity. This is exactly what v1's Hyb_4 silently assumed (P0-2) [INFERRED].
 
-## 8. Rel(h): one message after decision
+## 8. Echo(h) and Rel(h)
 
-Given verified DC_h and WC_h, validator i:
+**Echo.** A validator that has decided h and verifies a W-certificate for (h, π, id_h), by decoding it or by checking one it was sent, signs `Echo(h, π, id_h, D)` with D = H(h, π, id_h, w), once per pool: for the first value it certifies, and never again for that pool, whatever certificate it is shown later. It records the pool and D before it signs (in a deployment, on stable storage). It does not need to hold the pool. Two different echoes signed by one validator for one pool are evidence against it. A receiver counts one echo per signer per pool, after checking the signature.
+
+**Why.** A W-certificate contains f+1 honest ω and no more. If the aggregate shares of the honest holders of a pool are not on one polynomial (one qualified dealing with inconsistent shares is enough), the corrupt validators can complete two certificates with w₁ ≠ w₂; an honest ζ under each gives p₁ + s·c₀ and p₁ + s·c₀′, hence s. With the echo rule no assumption about the dealings is needed: two digests with n − f echoes each share n − 2f ≥ f+1 signers, one of them honest, and an honest validator echoes one digest per pool. So all honest ζ of a pool are computed under one w. n − f is also what the honest validators reach alone.
+
+**What a validator does with a certificate for a value it did not echo.** It keeps the value (at most four per height) and echoes nothing. If n − f validators echo that digest, it sends ζ under that value. If the honest echoes split, no digest has n − f echoes, nobody sends ζ, and the pool releases nothing; the height then needs another pool (`consistency-liveness.md` Rule 3; not implemented).
+
+**Cost.** One more message delay (release at decision + 3 delays in the standalone carriage) and one signed digest per validator per height: 3.4 KB each, 0.34 MB per height received by each validator at n = 100 and 6.9 MB at n = 2000.
+
+**Rel.** Given verified DC_h, a W-certificate for w that the validator verified, and n − f echoes of the digest of that w, validator i:
 1. computes (c0, c1) := Decomp_β(t − w_h);
 2. computes z0_i := [p0]_i + [s′]_i·c0, z1_i := [p1]_i + [s]_i·c0, z3_i := [p3]_i;
 3. erases st_{i,π(h)} (status `Consumed`);
-4. sends RelMsg = Sign_i(h, id_h, digest(DC_h), digest(WC_h), z1_i, z3_i).
+4. sends RelMsg = Sign_i(h, π, id_h, digest(DC_h), D, z1_i, z3_i).
    - z0_i is sent only in the "full" format, used by the optional VerParity pre-filter.
    - The compact format (z1, z3) suffices, because the first block is recovered algebraically (v1 §2.7, unchanged and sound [RAN v1 tests]).
 

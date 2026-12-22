@@ -24,8 +24,8 @@ use crate::ibe::{IdentityKey, MasterPubKey, Mpk};
 use crate::msg::{Hasher, Roster, Signed, ValidatorKeys};
 use crate::params::{Mechanism, Setup};
 use crate::release::{
-    self, Certified, CombineError, OffPolynomial, PoolError, PoolRecord, PoolShare, PoolState,
-    PostedKey, PreMsg, RelMsg, VkMsg, WCert,
+    self, Certified, CombineError, EchoMsg, OffPolynomial, PoolError, PoolRecord, PoolShare,
+    PoolState, PostedKey, PreMsg, RelMsg, VkMsg, WCert,
 };
 use crate::ring::{NttPoly, Poly, RingCtx};
 use crate::shamir::{DecodeError, ShamirCtx};
@@ -40,6 +40,7 @@ use zeroize::Zeroize;
 pub enum Extension {
     Pre(Arc<Signed<PreMsg>>),
     Rel(Arc<Signed<RelMsg>>),
+    Echo(Arc<Signed<EchoMsg>>),
     /// Bytes that are not a message at all.
     Opaque(Vec<u8>),
 }
@@ -57,6 +58,7 @@ pub enum NetMsg {
     Decision(Arc<DecisionCert>),
     Pre(Arc<Signed<PreMsg>>),
     WCert(Arc<WCert>),
+    Echo(Arc<Signed<EchoMsg>>),
     Rel(Arc<Signed<RelMsg>>),
     Key(Arc<PostedKey>),
 }
@@ -105,6 +107,8 @@ pub enum Evidence {
     Vk(OffPolynomial<VkMsg>),
     Omega(OffPolynomial<PreMsg>),
     Zeta(OffPolynomial<RelMsg>),
+    /// Two signed echoes of one validator for one pool that differ.
+    Echo(Arc<Signed<EchoMsg>>, Arc<Signed<EchoMsg>>),
 }
 
 impl Evidence {
@@ -114,6 +118,7 @@ impl Evidence {
             Self::Vk(e) => e.culprit(),
             Self::Omega(e) => e.culprit(),
             Self::Zeta(e) => e.culprit(),
+            Self::Echo(a, _) => a.signer,
         }
     }
 
@@ -132,6 +137,14 @@ impl Evidence {
             Self::Vk(e) => e.verify(setup, shamir, roster),
             Self::Omega(e) => e.verify(setup, shamir, roster),
             Self::Zeta(e) => e.verify(setup, shamir, roster),
+            Self::Echo(a, b) => {
+                a.signer == b.signer
+                    && a.signer < setup.n
+                    && a.body.pool == b.body.pool
+                    && a.body != b.body
+                    && a.verify(roster)
+                    && b.verify(roster)
+            }
         }
     }
 }
@@ -206,8 +219,21 @@ pub struct HeightRelease {
     pub id: Vec<u8>,
     pub pres: BTreeMap<usize, Arc<Signed<PreMsg>>>,
     pub rels: BTreeMap<usize, Arc<Signed<RelMsg>>>,
+    /// The value of the first W-certificate this validator verified, and that certificate.
+    /// This is the value it echoes.
     pub w: Option<Poly>,
     pub wcert: Option<Arc<WCert>>,
+    /// Signed echoes of a `w` digest for this height's pool, one per signer.
+    pub echoes: BTreeMap<usize, Arc<Signed<EchoMsg>>>,
+    pub my_echo: Option<Arc<Signed<EchoMsg>>>,
+    /// The `w` that a quorum echoed and for which this validator holds a certificate it
+    /// verified. ζ and the combiner use this value and no other.
+    pub agreed_w: Option<Poly>,
+    /// Values of other verified certificates, by digest, kept in case the quorum echoes one of
+    /// them. At most four.
+    other_w: BTreeMap<Hash, Poly>,
+    /// Signers already convicted of two different echoes for this pool.
+    echo_convicted: Vec<usize>,
     pub my_pre: Option<Arc<Signed<PreMsg>>>,
     pub my_rel: Option<Arc<Signed<RelMsg>>>,
     pub key: Option<IdentityKey>,
@@ -228,6 +254,8 @@ pub struct Validator {
     pub ring: Arc<RingCtx>,
     pub shamir: Arc<ShamirCtx>,
     seed: [u8; 32],
+    /// Salt of this validator's certificate decoder ([`release::combination_seed`]). Private.
+    decode_salt: Hash,
     sessions: BTreeMap<SessionId, SessionRun>,
     /// The public seeds of the epoch ([`public_seeds`]).
     dkg_rho: Hash,
@@ -240,13 +268,17 @@ pub struct Validator {
     pool_records: BTreeMap<u64, PoolRecord>,
     /// ζ sent under the current master key.
     releases: u64,
+    /// The `w` digest this validator echoed for each pool: one echo per pool, ever.
+    echoed: BTreeMap<u64, Hash>,
     pub tm: Tendermint,
     pub heights: BTreeMap<u64, HeightRelease>,
     early_pres: BTreeMap<u64, BTreeMap<usize, Arc<Signed<PreMsg>>>>,
     early_rels: BTreeMap<u64, BTreeMap<usize, Arc<Signed<RelMsg>>>>,
+    early_echoes: BTreeMap<u64, BTreeMap<usize, Arc<Signed<EchoMsg>>>>,
     /// ω and ζ waiting to ride on a vote of the next height (pipelined mode).
     ext_pre: BTreeMap<u64, Arc<Signed<PreMsg>>>,
     ext_rel: BTreeMap<u64, Arc<Signed<RelMsg>>>,
+    ext_echo: BTreeMap<u64, Arc<Signed<EchoMsg>>>,
     /// `(height, round)` of the last precommit this validator sent.
     last_precommit: Option<(u64, u32)>,
     pub evidence: Vec<Evidence>,
@@ -274,6 +306,7 @@ impl Validator {
             roster,
             ring,
             shamir,
+            decode_salt: keccak(&[b"c1v2/decode-salt", &seed]),
             seed,
             sessions: BTreeMap::new(),
             dkg_rho: rho,
@@ -284,11 +317,14 @@ impl Validator {
             pools: BTreeMap::new(),
             pool_records: BTreeMap::new(),
             releases: 0,
+            echoed: BTreeMap::new(),
             heights: BTreeMap::new(),
             early_pres: BTreeMap::new(),
             early_rels: BTreeMap::new(),
+            early_echoes: BTreeMap::new(),
             ext_pre: BTreeMap::new(),
             ext_rel: BTreeMap::new(),
+            ext_echo: BTreeMap::new(),
             last_precommit: None,
             evidence: Vec::new(),
             trace: Vec::new(),
@@ -299,6 +335,11 @@ impl Validator {
     /// corrupt validators.
     pub(crate) fn keys(&self) -> &ValidatorKeys {
         &self.keys
+    }
+
+    #[cfg(test)]
+    pub(crate) fn decode_salt(&self) -> &Hash {
+        &self.decode_salt
     }
 
     #[cfg(test)]
@@ -492,8 +533,10 @@ impl Validator {
             // closed. It never publishes a vk computed from an incomplete share.
             return Err(DkgError::MissingShare);
         }
-        // Spec §4 step 2: |V_dkg| >= n - f. With fewer, fewer than f + 1 qualified dealers are
-        // guaranteed honest and the key has too little honest entropy: abort.
+        // Spec §4 step 2: |V_dkg| >= n - f, so at least n - 2f qualified dealers are honest, and
+        // `Setup::try_new` accepts a profile only if n - 2f >= `min_honest_dkg_dealers`, the
+        // number of honest dealers its condition (C4) was evaluated for. With fewer qualified
+        // dealers the key may have too little honest entropy: abort.
         let need = self.setup.n - self.setup.f;
         if qualified.len() < need {
             return Err(DkgError::TooFewQualifiedDealers {
@@ -532,7 +575,7 @@ impl Validator {
         };
         let pb0 = if self.setup.mech.on(Mechanism::MpkDecode) {
             let c: Certified<VkMsg> =
-                release::certify(&self.setup, &self.shamir, &self.roster, &reference, vks)?;
+                release::certify(&self.setup, &self.shamir, &self.roster, &reference, vks, &self.decode_salt)?;
             for bad in &c.off {
                 self.evidence.push(Evidence::Vk(OffPolynomial {
                     certificate: c.agree.clone(),
@@ -724,9 +767,10 @@ impl Validator {
         Ok(Arc::new(Signed::sign(
             RelMsg {
                 height,
+                pool,
                 id: id.to_vec(),
                 dc_digest,
-                wc_digest: release::w_digest(height, id, w),
+                wc_digest: release::w_digest(height, pool, id, w),
                 z1,
                 z3,
             },
@@ -814,6 +858,11 @@ impl Validator {
                 self.accept_rel(m);
             }
         }
+        if let Some(buf) = self.early_echoes.remove(&height) {
+            for (_, m) in buf {
+                self.accept_echo(m);
+            }
+        }
         // Extensions that were waiting for a vote of this height and never got one.
         if height > 0 {
             if let Some(pre) = self.ext_pre.remove(&(height - 1)) {
@@ -821,6 +870,9 @@ impl Validator {
             }
             if let Some(rel) = self.ext_rel.remove(&(height - 1)) {
                 out.push(Out::Broadcast(NetMsg::Rel(rel)));
+            }
+            if let Some(echo) = self.ext_echo.remove(&(height - 1)) {
+                out.push(Out::Broadcast(NetMsg::Echo(echo)));
             }
         }
         self.progress(height, out);
@@ -866,6 +918,7 @@ impl Validator {
         if m.signer >= self.setup.n
             || hr.rels.contains_key(&m.signer)
             || m.body.id != hr.id
+            || m.body.pool != self.setup.pool_of_height(height)
             || m.body.z1.0.len() != d
             || m.body.z3.0.len() != d
             || !m.verify(&self.roster)
@@ -884,12 +937,108 @@ impl Validator {
         }
     }
 
+    /// Store a signed echo for a height whose identity this validator knows.
+    fn accept_echo(&mut self, m: Arc<Signed<EchoMsg>>) {
+        let height = m.body.height;
+        let pool = self.setup.pool_of_height(height);
+        let Some(hr) = self.heights.get_mut(&height) else {
+            return;
+        };
+        if m.signer >= self.setup.n || m.body.id != hr.id || m.body.pool != pool {
+            return;
+        }
+        if let Some(first) = hr.echoes.get(&m.signer) {
+            // A second echo of one signer for the pool counts for nothing. If it differs from
+            // the first, the two signatures convict the signer.
+            if first.body != m.body && !hr.echo_convicted.contains(&m.signer) && m.verify(&self.roster) {
+                hr.echo_convicted.push(m.signer);
+                self.evidence.push(Evidence::Echo(first.clone(), m));
+            }
+            return;
+        }
+        if !m.verify(&self.roster) {
+            return;
+        }
+        hr.echoes.insert(m.signer, m);
+    }
+
+    /// Echo the digest of the first `w` this validator certified for the pool of `height`.
+    /// One echo per pool: a second certificate, for whatever value, draws none. The digest is
+    /// recorded in `echoed` before the signature is made; a deployment writes that record to
+    /// stable storage first, so that a restart cannot produce a second echo for the pool.
+    fn send_echo(&mut self, height: u64, out: &mut Vec<Out>) {
+        let pool = self.setup.pool_of_height(height);
+        let Some(hr) = self.heights.get(&height) else {
+            return;
+        };
+        let Some(w) = hr.w.as_ref() else {
+            return;
+        };
+        if self.echoed.contains_key(&pool) {
+            return;
+        }
+        let w_digest = release::w_digest(height, pool, &hr.id, w);
+        self.echoed.insert(pool, w_digest);
+        let echo = Arc::new(Signed::sign(
+            EchoMsg {
+                height,
+                pool,
+                id: hr.id.clone(),
+                w_digest,
+            },
+            self.index,
+            &self.keys.sig_sk,
+        ));
+        let hr = self.heights.get_mut(&height).unwrap();
+        hr.echoes.insert(self.index, echo.clone());
+        hr.my_echo = Some(echo.clone());
+        // Pipelined: the echo rides on this validator's next precommit of height + 1, unless
+        // that precommit has already gone out.
+        let can_ride = self.config.pipelined
+            && self.tm.is_running()
+            && self.tm.height == height + 1
+            && self.last_precommit != Some((self.tm.height, self.tm.round));
+        if can_ride {
+            self.ext_echo.insert(height, echo);
+        } else {
+            out.push(Out::Broadcast(NetMsg::Echo(echo)));
+        }
+    }
+
+    /// Fix the `w` of `height` once a quorum has echoed one digest and this validator holds a
+    /// certificate it verified for that value.
+    fn agree_on_w(&mut self, height: u64) {
+        let pool = self.setup.pool_of_height(height);
+        let quorum = self.setup.echo_quorum();
+        let Some(hr) = self.heights.get_mut(&height) else {
+            return;
+        };
+        if hr.agreed_w.is_some() {
+            return;
+        }
+        if !self.setup.mech.on(Mechanism::EchoQuorum) {
+            // Without the rule: ζ under whatever certificate this validator verified first.
+            hr.agreed_w = hr.w.clone();
+            return;
+        }
+        let mut count: BTreeMap<Hash, usize> = BTreeMap::new();
+        for e in hr.echoes.values() {
+            *count.entry(e.body.w_digest).or_default() += 1;
+        }
+        let Some((digest, _)) = count.into_iter().find(|(_, c)| *c >= quorum) else {
+            return;
+        };
+        let own = hr.w.as_ref().filter(|w| release::w_digest(height, pool, &hr.id, w) == digest);
+        hr.agreed_w = own.cloned().or_else(|| hr.other_w.get(&digest).cloned());
+    }
+
     /// Advance the release of `height` as far as the messages held allow.
     fn progress(&mut self, height: u64, out: &mut Vec<Out>) {
         let Some(hr) = self.heights.get(&height) else {
             return;
         };
         let id = hr.id.clone();
+        let pool = self.setup.pool_of_height(height);
         // W-certificate: 2f + 1 signed ω on one polynomial.
         if hr.w.is_none() && hr.pres.len() >= self.setup.agree_min() && hr.pres.len() != hr.pres_tried {
             let msgs: Vec<Arc<Signed<PreMsg>>> = hr.pres.values().cloned().collect();
@@ -902,7 +1051,7 @@ impl Validator {
             let common = by_rec.iter().max_by_key(|(_, c)| **c).map(|(r, _)| *r).unwrap();
             let reference = msgs.iter().find(|m| m.body.pool_rec == common).unwrap().body.clone();
             let tried = msgs.len();
-            let res = release::certify(&self.setup, &self.shamir, &self.roster, &reference, &msgs);
+            let res = release::certify(&self.setup, &self.shamir, &self.roster, &reference, &msgs, &self.decode_salt);
             let hr = self.heights.get_mut(&height).unwrap();
             hr.pres_tried = tried;
             if let Ok(c) = res {
@@ -920,10 +1069,13 @@ impl Validator {
                 }));
             }
         }
-        // ζ: needs the decision certificate and the W-certificate.
+        // Echo the first certified value; ζ needs the decision certificate and a `w` that a
+        // quorum echoed.
+        self.send_echo(height, out);
+        self.agree_on_w(height);
         let hr = self.heights.get(&height).unwrap();
         if hr.my_rel.is_none() && !hr.rel_refused {
-            if let (Some(dc), Some(w)) = (hr.dc.clone(), hr.w.clone()) {
+            if let (Some(dc), Some(w)) = (hr.dc.clone(), hr.agreed_w.clone()) {
                 match self.make_rel(height, &id, dc.digest(), &w) {
                     Ok(rel) => {
                         self.trace.push(Trace::SentRel {
@@ -959,7 +1111,7 @@ impl Validator {
             && hr.rels.len() >= self.setup.agree_min()
             && hr.rels.len() != hr.rels_tried
         {
-            if let (Some(w), Some(mpk)) = (hr.w.clone(), self.mpk.clone()) {
+            if let (Some(w), Some(mpk)) = (hr.agreed_w.clone(), self.mpk.clone()) {
                 let msgs: Vec<Arc<Signed<RelMsg>>> = hr.rels.values().cloned().collect();
                 let tried = msgs.len();
                 let res = release::combine(
@@ -969,9 +1121,11 @@ impl Validator {
                     &self.roster,
                     &mpk,
                     height,
+                    pool,
                     &id,
                     &w,
                     &msgs,
+                    &self.decode_salt,
                 );
                 let hr = self.heights.get_mut(&height).unwrap();
                 hr.rels_tried = tried;
@@ -1033,12 +1187,29 @@ impl Validator {
         }
     }
 
-    /// A W-certificate from someone else. Adopted only if it verifies.
+    fn on_echo(&mut self, m: Arc<Signed<EchoMsg>>, out: &mut Vec<Out>) {
+        let height = m.body.height;
+        if self.heights.contains_key(&height) {
+            self.accept_echo(m);
+            self.progress(height, out);
+        } else if height >= self.tm.height
+            && height < self.tm.height + 2
+            && m.signer < self.setup.n
+            && m.body.pool == self.setup.pool_of_height(height)
+            && m.verify(&self.roster)
+        {
+            self.early_echoes.entry(height).or_default().entry(m.signer).or_insert(m);
+        }
+    }
+
+    /// A W-certificate from someone else. Adopted only if it verifies. The first value this
+    /// validator certifies is the one it echoes; a certificate for another value is kept only
+    /// so that ζ can be computed if the quorum echoes that one.
     fn on_wcert(&mut self, wc: Arc<WCert>, out: &mut Vec<Out>) {
         let Some(hr) = self.heights.get(&wc.height) else {
             return;
         };
-        if hr.w.is_some() || hr.id != wc.id {
+        if hr.agreed_w.is_some() || hr.id != wc.id {
             return;
         }
         let known_rec = self
@@ -1051,7 +1222,7 @@ impl Validator {
             }
         }
         let w = if self.setup.mech.on(Mechanism::VerifyWCert) {
-            wc.verify(&self.setup, &self.shamir, &self.roster)
+            wc.verify(&self.setup, &self.shamir, &self.roster, &self.decode_salt)
         } else {
             // v1: take w from whatever the certificate carries.
             let k = self.setup.degree() + 1;
@@ -1060,9 +1231,14 @@ impl Validator {
             self.shamir.interpolate_at_zero(&parties, &rows).map(Poly)
         };
         if let Some(w) = w {
+            let pool = self.setup.pool_of_height(wc.height);
             let hr = self.heights.get_mut(&wc.height).unwrap();
-            hr.w = Some(w);
-            hr.wcert = Some(wc.clone());
+            if hr.w.is_none() {
+                hr.w = Some(w);
+                hr.wcert = Some(wc.clone());
+            } else if hr.other_w.len() < 4 {
+                hr.other_w.insert(release::w_digest(wc.height, pool, &hr.id, &w), w);
+            }
             self.progress(wc.height, out);
         }
     }
@@ -1088,6 +1264,7 @@ impl Validator {
         match ext {
             Extension::Pre(m) => m.verify(&self.roster),
             Extension::Rel(m) => m.verify(&self.roster),
+            Extension::Echo(m) => m.verify(&self.roster),
             Extension::Opaque(_) => false,
         }
     }
@@ -1106,7 +1283,18 @@ impl Validator {
                     if self.config.pipelined && h > 0 {
                         ext = match v.body.kind {
                             VoteKind::Prevote => self.ext_pre.remove(&(h - 1)).map(Extension::Pre),
-                            VoteKind::Precommit => self.ext_rel.remove(&(h - 1)).map(Extension::Rel),
+                            VoteKind::Precommit => {
+                                // One extension per vote: ζ if it is ready, and then a waiting
+                                // echo goes out on its own.
+                                let echo = self.ext_echo.remove(&(h - 1));
+                                match (self.ext_rel.remove(&(h - 1)), echo) {
+                                    (Some(rel), echo) => {
+                                        out.extend(echo.map(|e| Out::Broadcast(NetMsg::Echo(e))));
+                                        Some(Extension::Rel(rel))
+                                    }
+                                    (None, echo) => echo.map(Extension::Echo),
+                                }
+                            }
                         };
                     }
                     if !self.setup.mech.on(Mechanism::PreAfterDecision)
@@ -1181,6 +1369,7 @@ impl Validator {
                 match &vm.ext {
                     Some(Extension::Pre(m)) => self.on_pre(m.clone(), &mut out),
                     Some(Extension::Rel(m)) => self.on_rel(m.clone(), &mut out),
+                    Some(Extension::Echo(m)) => self.on_echo(m.clone(), &mut out),
                     Some(Extension::Opaque(_)) | None => {}
                 }
                 // The vote counts whatever its extension is.
@@ -1198,6 +1387,7 @@ impl Validator {
             NetMsg::Pre(m) => self.on_pre(m.clone(), &mut out),
             NetMsg::Rel(m) => self.on_rel(m.clone(), &mut out),
             NetMsg::WCert(wc) => self.on_wcert(wc.clone(), &mut out),
+            NetMsg::Echo(m) => self.on_echo(m.clone(), &mut out),
             NetMsg::Key(k) => self.on_key(k),
         }
         out
