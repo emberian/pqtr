@@ -1,0 +1,35 @@
+== key and shares
+coefficients of s and e: 2 x 768 = 1,536; bits: 4 x 1,536 = 6,144
+release share, unpacked: 768/1 + 34 = 802 field elements of 12 bits = 1,203 bytes
+release share, packed, stored width 2 (n = 31): 768/2 + 34 = 418 field elements of 12 bits = 627 bytes
+release share, packed, stored width 4 (n = 64): 768/4 + 34 = 226 field elements of 12 bits = 339 bytes
+release share, packed, stored width 8 (n = 100): 768/8 + 34 = 130 field elements of 12 bits = 195 bytes
+release share, packed, stored width 128 (n = 2000): 768/128 + 34 = 40 field elements of 12 bits = 60 bytes
+== z
+N = 3329^34: log2 N = 397.8
+distance of (sum r_i q^i) mod 2^256 from uniform = b(2^256 - b)/(N 2^256), b = N mod 2^256: log2 = -148.57; below 2^-148: True
+== the challenge field
+|K| = 3329^13: log2 = 152.11; 1/|K| below 2^-152: True; element size 20 bytes
+salt space of the opening commitment, 3329^22: log2 = 257.4
+== parameter sets (f = (n - 1) div 3)
+n = 100, f = 33, keys per sharing 12, stored width 8: D = 44, D_c = 55, D_s = 40, 2f = 66
+  members that send square shares, 2D + 1 = 89; quorum of the opening, f + D_c + 1 = 89; members that may be missing from it, n - f - D_c - 1 = 11
+  release: 2f + 1 = 67 agreeing votes; missing plus wrong voters tolerated, n - 2f - 1 = 33
+  one draw loses the key with probability at most f/((2f + 1 - D_s) q) = 33/(27 x 3329): log2 = -11.41; eight draws: log2 = -91.3; below 2^-91: True
+n = 2,000, f = 666, keys per sharing 192, stored width 128: D = 857, D_c = 1,048, D_s = 793, 2f = 1,332
+  members that send square shares, 2D + 1 = 1,715; quorum of the opening, f + D_c + 1 = 1,715; members that may be missing from it, n - f - D_c - 1 = 285
+  release: 2f + 1 = 1,333 agreeing votes; missing plus wrong voters tolerated, n - 2f - 1 = 667
+  one draw loses the key with probability at most f/((2f + 1 - D_s) q) = 666/(540 x 3329): log2 = -11.40; eight draws: log2 = -91.2; below 2^-91: True
+basis of the unpacked square step at n = 100: 2f + 1 = 67; honest members of a basis at least f + 1 = 34
+== checks
+square-check compression, one chunk, 6,192 rows, groups per level [19, 19, 19]: (1 + sum(2g - 2))/|K| = 109/|K|: log2 = -145.3
+square-check compression, eight chunks, 49,536 rows, groups per level [37, 37, 38]: (1 + sum(2g - 2))/|K| = 219/|K|: log2 = -144.3
+dead slots: C(6192, 49)/3329^49: log2 = -165.0
+first check with corruption after the coin, n = 100, e = f = 33, R = 6,192 rows: (R((2e + f + 1)e + 1) + e)/|K|: numerator log2 = 24.3, bound log2 = -127.8
+first check with corruption after the coin, n = 2,000, e = f = 666, R = 6,192 rows: (R((2e + f + 1)e + 1) + e)/|K|: numerator log2 = 32.9, bound log2 = -119.2
+first check with corruption after the coin, n = 2,000, e = f = 666, R = 49,536 rows: (R((2e + f + 1)e + 1) + e)/|K|: numerator log2 = 35.9, bound log2 = -116.2
+== measured traffic (docs/MPC_BENCH.txt)
+n = 100, unpacked, 8 keys in the session: 27,519 bytes sent per validator per key (27.5 kB), 10 rounds, vote 1,203 bytes
+n = 100, packed, 96 keys in the session: 4,617 bytes sent per validator per key (4.6 kB), 34 rounds, vote 195 bytes, chain 25,281 bytes per key (25.3 kB)
+ratio of the two: 5.96; ratio of the votes: 6.17
+n = 100, unpacked, 1 key in the session: 72,883 bytes (72.9 kB)

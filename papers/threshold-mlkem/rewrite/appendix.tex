@@ -1,0 +1,626 @@
+\section{Full statements}\label{app:statements}
+
+This appendix states the machine-checked results in full, the ones that Section~\ref{sec:proved} only
+summarizes included, and gives the one proof that is on paper. A name in typewriter is the name of a theorem. The
+theory that contains it is named at the head of its paragraph, and the theories belong to six sessions of one
+Isabelle development: \isa{Threshold\_MLKEM\_Release}, \isa{MPC\_Adaptive}, \isa{MPC\_Active},
+\isa{Consensus\_Coupling}, \isa{Release\_E2E} and \isa{Consensus\_Models\_E2E}. Table~\ref{tab:status}, at the
+end, gives the status of each statement.
+
+Notation is that of the body, with these additions. $d$ is the degree of the sharings, which is $f$ in the
+protocol. $C$ is a set of corrupted validators and $H$ a set of honest ones. $\mathrm{pt}(j)$ is the evaluation
+point of validator $j$. A function on a set $H$ of validators \emph{has degree at most $k$ on $H$} if it agrees
+on $H$ with a polynomial of degree at most $k$.
+
+\subsection{Key distribution}\label{app:exact}
+
+\para{Theories \isa{Sqrt\_Bits}, \isa{Sqrt\_Bits\_3329}, \isa{MLKEM\_Keygen}, \isa{Row\_Select},
+\isa{Shared\_Z}.}
+
+\begin{athm}[\isa{square\_and\_bit}]
+For an odd prime $p$ and $x$ uniform on the nonzero residues, the pair $(x^2, [x \le (p-1)/2])$ is distributed
+as a uniform nonzero square and an independent fair coin.
+\end{athm}
+
+\begin{athm}[\isa{mlkem768\_secret\_and\_error\_exact}]
+For 6,144 independent values uniform on $\{1, \dots, 3328\}$, the list of their squares and the 1,536
+coefficients computed from their bits are distributed as 6,144 independent uniform nonzero squares and 1,536
+independent draws of $\CBD_2$.
+\end{athm}
+
+\begin{athm}[\isa{mpc\_pool\_exact}]
+For a list of slots, the squares, public keys and sharings that the square-root step produces are distributed
+as independent uniform squares together with the output of the ideal functionality, which draws $\rho$ and fair
+bits for each slot and distributes a Shamir sharing of the secret.
+\end{athm}
+
+\begin{athm}[\isa{select\_bits\_fair}]
+Draw $N$ independent uniform field elements, publish all $N$ squares, and take the bits of the first $k$ nonzero
+elements. On the event that there are $k$ nonzero elements, the published squares and the $k$ bits are
+distributed as the published squares and $k$ independent fair coins.
+\end{athm}
+
+This is the statement behind the replacement of a row whose square is zero. It is a statement about
+distributions and is not used inside the session models, which draw nonzero values directly.
+
+\begin{athm}[\isa{z\_of\_uniform}]
+For $r$ uniform on $\GF(3329)^k$ and every distinguisher, the advantage in distinguishing
+$(\sum_i r_i q^i) \bmod 2^{256}$ from a uniform integer below $2^{256}$ is at most
+$\zeta_k = b\,(2^{256} - b)/(q^k \cdot 2^{256})$ with $b = q^k \bmod 2^{256}$.
+\end{athm}
+
+At $k = 34$ the value is $\zeta_{34} < 2^{-148}$, by evaluation of the formula in exact arithmetic.
+
+\subsection{Adaptive security}\label{app:adaptive}
+
+\para{Theories \isa{Threshold\_Release}, \isa{Adaptive\_Sim}, \isa{Core\_Protocol}, \isa{Attempts},
+\isa{Full\_State}, \isa{Full\_Wire}, \isa{Dealt\_Session}, \isa{Erase\_Order}.}
+The \emph{release game} has $M$ slots, each with a key pair from the ideal functionality. The adversary corrupts
+validators, which reveals their shares of every slot, obtains the whole secret of any slot but the challenge
+slot, and decapsulates under any key except on the challenge ciphertext. A request that would bring the
+corrupted validators and revealed shares of the challenge slot above $d$ is refused.
+
+\begin{athm}[\isa{release\_exact}, \isa{mpc\_release\_secure}]
+For every adversary $\mathcal{A}$ in the release game there is an explicit adversary
+$\mathcal{R}(\mathcal{A})$ in the single-key IND-CCA game of the same KEM with advantage exactly
+$M \cdot \Adv^{\cca}(\mathcal{R}(\mathcal{A}))$, for $d < n \le 3328$. The same holds when the adversary is also
+given every opened square.
+\end{athm}
+
+The \emph{core session} has $n \le 3328$ validators and sharings of degree $d$ over $\GF(3329)$. For each bit it
+has a sharing of a uniform nonzero $x$ and the public $y = x^2$; the bit share is an affine function of the
+share of $x$; $\shat$ and $\ehat$ are linear in the bits; $\that = \Ahat\shat + \ehat$ is formed share by share;
+and the opening publishes all $n$ shares of $\that$. In the \emph{protocol game} a validator corrupted before
+the opening gives up its modelled state, and one corrupted after it gives up only its kept share.
+
+\begin{athm}[\isa{real\_is\_ideal}, \isa{core\_real\_is\_ideal}, \isa{core\_adaptive\_secure}]
+For any session that satisfies one condition on a fixed corrupted set, the protocol game equals the release game
+run by an explicit simulator. The core session satisfies the condition, so for every adversary $\mathcal{A}$ and
+$\sigma$ its advantage in the protocol game is at most
+$M \cdot \Adv^{\cca}(\mathcal{R}(\mathrm{sim}(\mathcal{A})))$.
+\end{athm}
+
+\begin{athm}[\isa{attempts\_real\_is\_ideal}]
+The same equality holds when every slot has $\kappa + 1$ attempts with independent randomness and the adversary
+may, before the opening, abort the current attempt of a slot, which publishes that attempt in full.
+\end{athm}
+
+\begin{athm}[\isa{full\_ext}, \isa{full\_state\_real\_is\_ideal}]
+The same equality holds when the view of a corrupted set is extended by the three challenges, by every
+validator's values for C1, C2 and C3 and its square message, and by the corrupted validators' shares of the
+blinds and masks.
+\end{athm}
+
+Every validator's square message is public in this model, whereas the protocol shows it only to a collector.
+The masks are dealt one-time pads.
+
+\begin{athm}[\isa{dealt\_ext}, \isa{dealt\_real\_is\_ideal}, \isa{dealt\_secure}]
+The same equality and the same bound hold for the session in which every validator is a dealer, the bit
+candidates are the rows extracted from the dealt sharings, and the sharings dealt by a corrupted dealer are in the
+view, for dealers that follow the protocol.
+\end{athm}
+
+The blinds and masks of this session are drawn and not dealt.
+
+\begin{athm}[\isa{no\_full\_state\_once\_visible}, \isa{per\_party\_rule\_insufficient}]
+If the check round is final at time $T$, every honest validator has erased by $T + \Delta$ and no honest share of
+$\that$ is visible before $T + \Delta$, then at any time at which a share is visible no honest validator holds
+its pre-opening state. There are schedules in which each validator erases after $T$ and posts after it has
+erased, and in which one validator's share is visible while another still holds its state.
+\end{athm}
+
+\subsection{Deviating validators}\label{app:active}
+
+\para{Theories \isa{Degree\_Check}, \isa{Active\_Checks}, \isa{Core\_Active}, \isa{Wire\_Errors},
+\isa{Wire\_Active}, \isa{Staged\_Index}.}
+
+\begin{athm}[\isa{degree\_check\_sound}, \isa{degree\_zero\_check\_sound}]
+Let $E_b$ be vectors of field elements indexed by rows $b$, fixed before the challenge, and $B_c$ blinds, for
+$c$ in a set of $K$ components. If some $E_{b_0}$ does not have degree at most $k$, then for uniform
+$\gamma$ the probability that $B_c + \sum_b \gamma_{c,b} E_b$ has degree at most $k$ for every $c$ is at most
+$|F|^{-K}$. The same holds for the property ``degree at most $k$ and value zero at zero''.
+\end{athm}
+
+With $F = \GF(3329)$ and $K = 13$ this is the term $3329^{-13}$ of each check: one challenge in $\GF(3329^{13})$
+acts as 13 independent challenges in the base field.
+
+\begin{athm}[\isa{active\_secure}, \isa{core\_active\_secure}]
+Let a deviating set $A_0$ of at most $d$ validators be fixed, with $2d + |A_0| < n$, and let its deviation in an
+attempt be a function of what $A_0$ has received in that attempt: its shares of the bit candidates, the squares,
+and its shares of $r$. A deviation consists of errors on the honest validators' shares of the bit candidates, of
+the blinds, of the square-check values and of $r$, and of errors on the squares. Suppose that every deviation is
+valid or makes the checks fail except with probability $\varepsilon$. Then
+\[
+ \Adv(\mathcal{A}) \le M \cdot \Adv^{\cca}(\mathcal{R}(\mathrm{sim}(\mathcal{A}))) + 2M(\kappa+1)\,\varepsilon .
+\]
+For the core session the hypothesis is proved with $\varepsilon = 3329^{-K}$.
+\end{athm}
+
+A deviation is \emph{valid} if all its errors on rows, blinds and $r$ have degree at most $d$ on the honest
+validators, the squares are unchanged, and the errors of the square check have degree at most $2d$ and vanish at
+zero. After a valid deviation the honest validators hold the shares of a sharing translated by the error
+polynomial (\isa{valid\_honest\_r\_share}), and $r$ is as uniform as before (\isa{r\_stays\_uniform}).
+
+The following relate the messages of a round to the errors of the model. They are proved separately and are not
+assembled into one instance of the theorem above for the session with dealers.
+\begin{itemize}
+\item \emph{Deal} (\isa{wire\_row}, \isa{wire\_on\_degree}, \isa{wire\_comb}, \isa{wire\_valid\_rows},
+  \isa{wsh\_measure}, \isa{wire\_invalid\_caught}, \isa{late\_dealers\_dealt\_honestly}). What deviating dealers
+  send, with a missing message or one of the wrong length read as zeros, is the honest rows plus one linear error
+  over all extracted rows. A dealt message of degree at most $d$ is a choice of input, under which the dealt
+  randomness keeps its distribution. One of higher degree is caught by C1 except with probability $3329^{-13}$.
+  A validator corrupted after the deal has dealt as the protocol prescribes.
+\item \emph{Square and Announce} (\isa{announce\_is\_square\_plus\_error}). With the pairwise masks of the
+  implementation, the posted value is the square plus the sum of the deviating members' errors.
+\item \emph{Check} (\isa{c1\_accept\_only\_if}, \isa{c3\_accept\_only\_if}, \isa{accepted\_only\_if\_apass}).
+  Posted check values that are accepted imply the model's predicate for a passing check, whatever the corrupted
+  validators post.
+\item \emph{Open} (\isa{opening\_decodes\_to\_the\_key}, \isa{opening\_with\_honest\_quorum}, theory
+  \isa{Open\_Wrong\_Posts}). With $2d + 1$ honest posts and at most $d$ others, the decoder returns the session's
+  $\that$ and names no honest validator. The decoder of one row is a parameter that is assumed to decode within
+  the unique-decoding radius.
+\end{itemize}
+
+\subsection{A check when corruption follows the coin}\label{app:late}
+
+\begin{athm}[\isa{late\_corruption\_second\_shot}]
+Let $H$ be a set of validators with $k + 2 < |H|$, let $j_1 \ne j_2$ be in $H$, and let two rows have the errors
+$E_1$, which is 1 at $j_1$ and 0 elsewhere, and $E_2$, which is 1 at $j_2$ and 0 elsewhere. Then $E_2$ does not
+have degree at most $k$ on $H \setminus \{j_1\}$, and for every challenge that vanishes on the second row the
+combination $\sum_b \gamma_{c,b} E_b$ has degree at most $k$ on $H \setminus \{j_1\}$. The same holds with the
+two rows exchanged.
+\end{athm}
+
+\begin{athm}[\isa{c1\_error\_caught\_later\_sets}]
+For errors fixed before the challenge and a finite family $\mathcal{H}$ of candidate sets of honest validators,
+the probability that for some $H' \in \mathcal{H}$ a row does not have degree at most $k$ on $H'$ and the check
+passes on $H'$ is at most $|\mathcal{H}| / |F|^{K}$.
+\end{athm}
+
+The number of sets that an adversary with $e$ corruptions left can reach is a binomial coefficient, so this
+bound is of no use at the sizes of the protocol. The lemma that lifts a statement for a fixed set to a set that
+grows between the rounds of an attempt is machine-checked (\isa{staged\_from\_static}, \isa{staged\_coincide}).
+The following bound is proved on paper.
+
+\begin{athm}[proved on paper]\label{thm:late}
+Let $\mathbb{K}$ be a finite field, $H$ a set of validators with distinct points in $\mathbb{K}$, and
+$2e + k + 1 \le |H|$. Let $w_0$ and $w_1, \dots, w_R$ be functions from $H$ to $\mathbb{K}$, fixed before
+$\gamma$ is drawn uniformly from $\mathbb{K}^R$, and let $u_\gamma = w_0 + \sum_b \gamma_b w_b$. The probability
+that there is $S \subseteq H$ with $|S| \le e$ such that $u_\gamma$ has degree at most $k$ on $H \setminus S$
+while some $w_b$ with $b \ge 1$ does not is at most
+\[
+  \frac{R\,\bigl((2e + k + 1)\,e + 1\bigr) + e}{|\mathbb{K}|} .
+\]
+\end{athm}
+
+Here $w_0$ is the blind, $w_b$ are the rows as the validators of $H$ hold them, $H$ is the set of validators that
+are honest when the coin is revealed, and $S$ is the set that the adversary corrupts afterwards. At $n = 3f+1$
+with $a$ validators corrupted before the coin, $e = f - a$, $|H| = n - a$ and $k = f$ satisfy the hypothesis.
+
+\emph{Proof.} Call a function on $H$ \emph{close} if it has degree at most $k$ outside a set of at most $e$
+validators. Since $2e + k + 1 \le |H|$, a close function determines its polynomial, and we call the validators at
+which it differs from the polynomial its error positions. Let $N = 2e + k + 1$ and $\tau = Ne + 1$.
+
+\emph{Step 1 (a line).} Let $u_0, u_1$ be functions on $H$ and $A$ the set of $z \in \mathbb{K}$ for which
+$u_0 + z u_1$ is close. If $|A| > \tau$, there is a set $T$ of at most $e$ validators outside which $u_0$ and
+$u_1$ both have degree at most $k$. To see this, fix $H_0 \subseteq H$ with $N$ elements, and for $z \in A$ let
+$P_z$ be the polynomial of $u_0 + z u_1$ and $E_z$ its error positions. Consider polynomials
+$\Lambda_z(X) = \sum_{m \le e} z^m \Lambda^{(m)}(X)$ with $\deg \Lambda^{(m)} \le e$ and
+$B_z(X) = \sum_{m \le e+1} z^m B^{(m)}(X)$ with $\deg B^{(m)} \le e + k$, subject to
+$\Lambda_z(\mathrm{pt}(j))\,(u_0(j) + z\,u_1(j)) = B_z(\mathrm{pt}(j))$ as polynomials in $z$, for all
+$j \in H_0$. These are $N(e+2)$ homogeneous linear equations in $(e+1)^2 + (e+k+1)(e+2)$ unknown coefficients,
+one more unknown than equations, so a nonzero solution exists. Its $\Lambda^{(m)}$ are not all zero, since
+otherwise every $B^{(m)}$ would vanish at $N > e + k$ points. For $z \in A$, the polynomial
+$B_z - \Lambda_z P_z$ has degree at most $e + k$ and vanishes at the $N - e$ points of $H_0 \setminus E_z$, so
+$B_z = \Lambda_z P_z$, and therefore $\Lambda_z$ vanishes at every point of $E_z \cap H_0$. For $j \in H_0$ let
+$g_j(z) = \Lambda_z(\mathrm{pt}(j))$, a polynomial in $z$ of degree at most $e$, and let $S^*$ be the set of
+$j \in H_0$ with $g_j = 0$. For all but at most $e$ values of $z$ the polynomial $\Lambda_z$ is nonzero of degree
+at most $e$ and vanishes on $S^*$, so $|S^*| \le e$. At most $Ne$ values of $z$ are roots of some nonzero $g_j$.
+As $|A| \ge Ne + 2$, two distinct $z_1, z_2 \in A$ are not, and for them $E_{z_i} \cap H_0 \subseteq S^*$. Hence
+on $H_0 \setminus S^*$ we have $u_1 = Q_1$ and $u_0 = Q_0$ with $Q_1 = (P_{z_1} - P_{z_2})/(z_1 - z_2)$ and
+$Q_0 = P_{z_1} - z_1 Q_1$. For every $z \in A$, $P_z$ and $Q_0 + z Q_1$ agree on at least $N - 2e = k + 1$ points
+and so are equal. Let $T$ be the set of $j \in H$ at which $u_0 \ne Q_0$ or $u_1 \ne Q_1$. For $j \in T$ the
+difference $u_0(j) + z u_1(j) - P_z(\mathrm{pt}(j))$ is a nonzero affine function of $z$ with at most one root,
+and for each $z \in A$ it vanishes at all but at most $e$ of the $j \in T$. Counting pairs gives
+$|A|\,(|T| - e) \le |T|$, which for $|T| > e$ would give $|A| \le e + 1$. So $|T| \le e$.
+
+\emph{Step 2 (rows).} If more than $R\,\tau\,|\mathbb{K}|^{R-1}$ of the $\gamma$ make $u_\gamma$ close, there is
+a set $T$ of at most $e$ validators outside which $w_0$ and every $w_b$ have degree at most $k$. The proof is by
+induction on $R$; for $R = 0$ take the error positions of $w_0$. Write $\gamma = (\gamma', z)$ with $z$ the
+coefficient of $w_R$, and $v_{\gamma'} = w_0 + \sum_{b < R} \gamma'_b w_b$. Let $G$ be the set of $\gamma'$ for
+which more than $\tau$ values of $z$ make $v_{\gamma'} + z w_R$ close. The $\gamma'$ outside $G$ account for at
+most $\tau |\mathbb{K}|^{R-1}$ of the close $u_\gamma$, so $|G| > (R-1)\,\tau\,|\mathbb{K}|^{R-2}$. By Step~1,
+for each $\gamma' \in G$ there is $T_{\gamma'}$ of at most $e$ validators outside which $v_{\gamma'}$ and $w_R$
+have degree at most $k$; in particular $v_{\gamma'}$ is close. By the induction hypothesis $w_0$ and the $w_b$
+with $b < R$ have degree at most $k$ outside a set of at most $e$ validators; let $T''$ be the union of their
+error positions. At each $j \in T''$ the error of $v_{\gamma'}$ is an affine function of $\gamma'$ that is not
+identically zero, so for all but at most $e\,|\mathbb{K}|^{R-2}$ of the $\gamma'$ the error positions of
+$v_{\gamma'}$ are exactly $T''$. Since $\tau > e$, some $\gamma' \in G$ is among them (for $R = 1$ there is
+nothing to choose), and then $T'' \subseteq T_{\gamma'}$. Take $T = T_{\gamma'}$.
+
+\emph{Step 3 (the event).} If $u_\gamma$ has degree at most $k$ on $H \setminus S$ with $|S| \le e$, it is
+close. If the conclusion of Step~2 fails, this happens with probability at most $R\tau/|\mathbb{K}|$. If it
+holds with a set $T$, every row is a polynomial plus an error supported in $T$, the error of $u_\gamma$ is the
+same combination of the errors of the rows, and it vanishes outside $S$. A row $w_b$ that does not have degree at
+most $k$ on $H \setminus S$ has a nonzero error at some $j \in T \setminus S$, and the error of $u_\gamma$ at
+that $j$ is a non-constant affine function of $\gamma$, which vanishes with probability $1/|\mathbb{K}|$. The
+union over $j \in T$ gives $e/|\mathbb{K}|$. In both cases the bound holds.
+
+\emph{Step 4 (the field).} The check of the protocol has 13 conditions over $\GF(3329)$ and a challenge with 13
+components per row. They are the coordinates, in the basis $1, X, \dots, X^{12}$, of one condition over
+$\mathbb{K} = \GF(3329)[X]/(X^{13} - 2)$ with one challenge in $\mathbb{K}$ per row: a function with values in
+$\mathbb{K}$ has degree at most $k$ on a set if and only if each of its 13 coordinate functions has. The
+polynomial $X^{13} - 2$ is irreducible over $\GF(3329)$ because 13 divides 3328 and 2 is not a 13th power
+modulo 3329. \qed
+
+\smallskip The proof uses no result on proximity gaps from the literature and has not been compared with the
+proofs there~\cite{bensasson2020proximity}. The game in which corruptions occur between the rounds of an
+attempt is not built, so the theorem is not yet part of a bound on the adversary's advantage. With it, the term
+$\varepsilon$ of \isa{core\_active\_secure} would be replaced, where the first check is used, by the bound above
+with $k = f$.
+
+\subsection{Composition with consensus}\label{app:composed}
+
+\para{Theories \isa{Composed\_Keygen}, \isa{Composed\_Seeded\_Z}, \isa{Composed\_Dealt}, \isa{Int\_Z\_Models}.}
+
+\begin{athm}[\isa{core\_tendermint\_int\_z\_seeded\_while\_undecided},
+\isa{core\_tendermint\_int\_z\_seeded\_once\_decided\_otherwise}]
+Let the keys of $M$ slots be generated by the core session with $r$ in it and the extended view, with adaptive
+corruptions and aborts before the opening and erasure, and let $n = 3f+1$ validators then run the Tendermint
+model of the companion paper under release after decision, with $z$ computed by~\eqref{eq:z} and at most $f$
+corruptions in total. For a challenge on a slot that no validator has decided, and for a challenge on a slot for
+which a conflicting block has been decided, the advantage is at most
+\[
+  M\,\bigl(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \delta_0 + \delta_1 + 2\zeta_{34}\bigr) ,
+\]
+where $\mathrm{KG}$ expands $\rho$ and the bits from one seed and draws $z$ uniformly, and $\delta_0$,
+$\delta_1$ are the advantages of two explicit distinguishers between that expansion and ideal randomness.
+\end{athm}
+
+The seed distribution and the expansion are arbitrary, and nothing bounds $\delta_0$ and $\delta_1$. The same
+game with the session in which every validator is a dealer has the bound without the seed terms
+(\isa{dealt\_tendermint\_int\_z\_while\_undecided}, \isa{dealt\_tendermint\_int\_z\_once\_decided\_otherwise}).
+With ideal key generation the corresponding bounds hold for three models of consensus and for release with a
+locked vote (\isa{sealed\_while\_undecided\_int\_z}, \isa{sealed\_once\_decided\_otherwise\_int\_z},
+\isa{locked\_vote\_sealed\_once\_decided\_otherwise\_int\_z}); they are the subject of the companion
+paper~\cite{arlynx2026when}. Release with a locked vote needs a sharing of degree $2f$, which the protocol of
+this paper does not produce.
+
+\begin{table*}[t]
+\caption{Status of each statement. ``Machine-checked'' is in Isabelle/HOL with CryptHOL. ``Test'' names what
+relates the definitions of the statement to the implementation, if anything does.}\label{tab:status}
+\centering\small
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{5.9cm}>{\RR}p{4.6cm}>{\RR}X@{}}
+\toprule
+Statement & Status & Test \\
+\midrule
+Key distribution; $z$ (A.1) & machine-checked & roots, bits and coefficients against a session at 4 and 7
+  validators; the map to $z$ \\
+Release game; adaptive security with aborts, extended view, dealers (A.2) & machine-checked & none \\
+Erasure order (A.2) & machine-checked, the timing bound as an assumption & none; tests of the implementation
+  read every validator's state \\
+Deviating set fixed before an attempt (A.3) & machine-checked & none \\
+Messages of a round as errors (A.3) & machine-checked per round, not assembled & none \\
+Counterexample for corruption after the coin (A.4) & machine-checked & none \\
+Bound for corruption after the coin (Theorem~\ref{thm:late}) & proved on paper & none \\
+Composition with Tendermint (A.5) & machine-checked & the consensus model, in the companion paper \\
+Release, one key per sharing (A.6) & machine-checked; the row decoder assumed & the release function at
+  $n = 4, 7$; the decoders \\
+Dispute and blame (A.7) & machine-checked; two parts under assumptions on the programs & none \\
+Packed protocol, statement by statement (A.8) & machine-checked; no theorem for the whole & none \\
+Zero squares against spare rows (A.8) & proved on paper & none \\
+Release of packed shares (A.9) & machine-checked; list and row decoder assumed & parameters of the list
+  decoder \\
+Pairwise masks from seeds; dealing from seeds & argued & tests of the implementation \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Release}\label{app:release}
+
+\para{Theory \isa{Release\_Decoder}.} \isa{release\_unpacked} is a model of the release function for one key
+per sharing as implemented: it decodes the shares present as one vector within their unique-decoding radius,
+applies the key check, and returns the vector only if $2f+1$ shares lie on the decoded polynomials. A share is
+\emph{correct} if it is the share of the sharing fixed at generation.
+
+\begin{athm}[\isa{release\_unpacked\_sound}, \isa{no\_release\_below\_quorum}]
+If at most $f$ of the shares present are not correct and the function returns $(s', B, a)$, then $s'$ is the
+shared secret and $2f + 1 \le a \le$ the number of correct shares present. If fewer than $2f+1$ correct shares
+are present, the function returns an error.
+\end{athm}
+
+\begin{athm}[\isa{release\_unpacked\_available}, \isa{release\_unpacked\_names\_the\_wrong}]
+If the shares present come from distinct validators, number at most $3f+1$, include at least $2f+1$ correct
+ones, and the shared secret passes the key check, the function returns the shared secret, the set of validators
+whose share is not correct, and the number of correct shares.
+\end{athm}
+
+\isa{below\_quorum\_the\_decoders\_differ} exhibits shares below the quorum on which plain decoding returns a
+vector and this function returns an error.
+
+\subsection{Dispute and blame}\label{app:dispute}
+
+\para{Theories \isa{Dispute}, \isa{Replay\_Read}, \isa{Abort\_Blame}.} The model has the two sets of
+Section~\ref{sec:abort} under the names \isa{blamed} and \isa{silent}. A validator has an \emph{honest view} if
+its signed messages and posts are those of its program, run on the seed it reveals and on the received messages
+that the replay reconstructs, and its messages arrived in time.
+
+\begin{athm}[\isa{honest\_never\_blamed}, \isa{honest\_never\_silent}]
+A validator with an honest view is neither blamed nor silent.
+\end{athm}
+
+\begin{athm}[\isa{final\_never\_blamed}, \isa{final\_reads\_the\_chain}]
+A validator that follows its program and acts for a round only on a chain in which every earlier round is
+final is not blamed, whether or not it is late, provided that the messages and posts of a round are functions of
+earlier rounds only.
+\end{athm}
+
+\begin{athm}[\isa{stale\_view\_blames\_honest}, \isa{stale\_view\_is\_not\_final}]
+In a concrete instance, a validator that follows its program on a view of the chain which lacks a later answer
+is blamed, and its view is not one in which the earlier rounds are final.
+\end{athm}
+
+\begin{athm}[\isa{pair\_has\_corrupt}, \isa{complaint\_has\_corrupt\_end},
+\isa{no\_complaint\_about\_a\_delivered\_message}]
+If messages between honest validators in time are delivered, an honest validator in time does not complain
+about a message it holds, and every pair has a member that is corrupt or late.
+\end{athm}
+
+\begin{athm}[\isa{failed\_check\_names\_someone}]
+If an honest run of all programs passes the checks, a failed check makes some validator blamed or silent.
+\end{athm}
+
+\begin{athm}[\isa{run\_of\_sessions}, \isa{good\_session\_outcome}, \isa{abort\_blames\_corrupt\_final}]
+For a sequence of sessions of committees in which committee $c$ has at most $f_c$ faulty validators: the number
+of sessions that abort for a reason plus the number of validators already excluded is at most $\sum_c f_c$; no
+honest validator in time is excluded; no honest validator is penalized; and no committee has more than $f_c$
+validators excluded.
+\end{athm}
+
+The reading rule is modelled in \isa{Replay\_Read}: an entry of a validator's received messages is backed by a
+readable message of that sender, round and recipient (\isa{inbox\_backed}); under unforgeable signatures and a
+binding tree an entry attributed to an honest sender was sent by it (\isa{inbox\_honest}); an unreadable or late
+post is ignored (\isa{unreadable\_or\_late\_relay\_ignored}); a validator stores at most two versions of a
+message and nothing for a round it has closed (\isa{party\_run\_bounded}, \isa{two\_versions\_kept},
+\isa{closed\_round\_kept}); and a final round reads the same on every later chain (\isa{final\_round\_read}). A
+list of complaints that is not strictly increasing counts as no post (\isa{malformed\_complaint\_run}).
+
+\subsection{The packed protocol}\label{app:packedthm}
+
+No theorem states the security of the packed protocol. The following are machine-checked, each on its own.
+
+\para{Sessions that yield $\ell$ keys} (\isa{Session\_Pool}, \isa{Chunk\_Keygen}, \isa{Chunk\_Ext},
+\isa{Chunk\_Instances}). For any session that yields $\ell$ keys and satisfies one condition on a fixed corrupted
+set, the game with adaptive corruptions, erasures and up to $\kappa + 1$ attempts per session equals the release
+game run by a simulator (\isa{chunk\_real\_is\_ideal}), with advantage at most $M \cdot \Adv^{\cca}$
+(\isa{chunk\_secure}). With checks of error $\varepsilon$ the advantage is at most
+$M \cdot \Adv^{\cca} + 2S(\kappa+1)\varepsilon$ for $S$ sessions (\isa{chunk\_active\_secure}): the error is paid
+once per attempt of a session and not once per key. The theorems for one key are the case $\ell = 1$, and an
+instance with two linked keys is checked (\isa{toy\_chunk}, \isa{toy\_chunk\_keys\_linked}). The packed session
+is not a checked instance.
+
+\para{The packed session, for a fixed set} (\isa{Packed\_Session}, \isa{Packed\_Sharing}). For a set of at most
+$d$ corrupted validators, the public seeds, the set's view before the opening, the opening, the $\ell$ keys and
+every validator's stored blocks are distributed as the view of an independent run together with $\ell$
+independent ideal keys whose sharings are adjusted to what the set holds (\isa{packed\_static}). This is proved
+in a locale with three assumptions on the squaring step, which has no checked instance. For one packed sharing:
+the shares of any set of as many validators as the sharing has free coefficients are uniform whatever the
+secrets (\isa{fsh\_at\_uniform}, \isa{fsh\_recoord}, \isa{packed\_kept\_static}).
+
+\para{Squares and bits} (\isa{Packed\_Refill}). With an honest collector and enough spare rows for a slot, the
+public squares and the bits of the $\ell$ keys are independent and the bits are fair coins
+(\isa{refill\_bits\_fair}, \isa{refill\_fair\_cond}). The check on the public interpolants is complete, and a
+wrong degree or a wrong product is caught (\isa{public\_data\_complete}, \isa{public\_data\_degree\_caught},
+\isa{public\_data\_product\_caught}). That a slot of a chunk has more zero squares than its 48 spare rows has
+probability at most $\binom{6192}{49} / 3329^{49} < 2^{-165}$ by a union bound, proved on paper.
+
+\para{The square check} (\isa{Packed\_Square}). If some row's square is wrong on a slot, the check passes with
+probability at most $(1 + \sum_{\text{levels}} (2g - 2))/|K|$, for $g$ groups at a level, whatever the
+designated validators return and whatever validators outside the honest set post after seeing everything
+(\isa{packed\_square\_sound}); for the 6,192 rows of one chunk the bound is $109/3329^{13}$
+(\isa{square\_bound\_6192}). If all rows are right and the honest shares are reduced correctly at every level,
+it passes (\isa{packed\_square\_complete}). Each mask is uniform and the random pair is a pad
+(\isa{mask\_uniform}, \isa{random\_pair\_pad}). The opened pair is unblinded exactly when the last challenge is
+one of the points of the real pairs (\isa{exposing\_iff\_weight\_zero}), which has probability at most the
+number of those points over $|K|$ (\isa{exposing\_prob}); the implementation aborts the session on such a
+challenge and names nobody. The check against rows of the wrong degree is not proved.
+
+\para{The storage step} (\isa{Packed\_Storage}, \isa{Packed\_Checks}). When the designated validator follows the
+step, what it reads, the re-shared rows and the stored blocks are independent: a uniform polynomial, a fresh
+sharing of degree $D$ of the rows' secrets, and a fresh sharing of degree $D_s$ of the columns
+(\isa{storage\_step\_law}, \isa{storage\_values\_uniform}). The view of a set that contains the designated
+validator is a function of the outputs of the ideal step (\isa{storage\_sim}, \isa{storage\_view\_law}), and for
+at most $f$ validators it has the same distribution for any two inputs of which they hold the same shares
+(\isa{storage\_view\_private}). The three check values of the step are complete (\isa{storage\_complete}) and
+reveal nothing, being blinded by a triple of the same form (\isa{blinded\_triple\_law}, \isa{blinded\_view},
+\isa{blinded\_view\_private}). Privacy against a designated validator that deviates is not proved.
+
+\para{The opening} (\isa{Packed\_Sharing}, \isa{Packed\_Open}, \isa{Commit\_Hit}). The re-randomized row of
+$\that$ is a fresh sharing of its secrets, so the opened row shows the public keys and nothing else
+(\isa{rerand\_opened}). The designated validator's post is the interpolant of any $D_c + 1$ committed shares on
+the row polynomials (\isa{king\_post\_correct}), and a share that matches its commitment is on the row
+polynomials except with probability $3329^{-13}$ per validator (\isa{authentic\_opening\_bound}). A post is
+accepted only if more than $\tau$ validators take part and they, with the committed shares posted on the chain
+by validators that no longer take part, number at least $\tau + D_c + 1$ (\isa{opening\_quorum}); a correct post
+is accepted (\isa{claim\_accepted\_complete}) and a wrong one with probability at most $3329^{-13}$, with no
+hypothesis on late honest validators (\isa{claim\_accepted\_sound}). The path on the chain returns the same
+value and penalizes no honest validator (\isa{chain\_open\_value}, \isa{chain\_open\_spares\_honest}); the
+theorems \isa{chain\_open\_benched}, \isa{chain\_open\_present\_not\_benched},
+\isa{chain\_open\_stayed\_out\_benched} and \isa{chain\_open\_late\_not\_benched} state which validators are
+recorded as having caused it. A simulator for the packed protocol must program the hash commitments to the
+shares of $\that$, which are made before the first coin; the event that the adversary has queried a programmed
+point has probability at most $Q$ over the number of salts, $Q/3329^{22}$ for the opening commitment
+(\isa{commit\_hit\_bound}, \isa{commit\_program\_bound}). This bound is classical.
+
+\para{Not proved.} The packed session as an instance of the theorem for $\ell$ keys; the three assumptions of
+\isa{packed\_static} for the squaring step of the implementation; the dealing of linked sharings from seeds; the
+checks in the form that \isa{chunk\_active\_secure} takes; one statement about the view over all rounds.
+
+\subsection{Release of packed shares}\label{app:prelease}
+
+\para{Theories \isa{Release\_Decoder}, \isa{Release\_Packed\_Avail}.} \isa{release\_packed} is a model of the
+release function for packed shares. Its list decoder and its row decoder are parameters: the first is assumed to
+return every polynomial with the requested agreement, the second to decode within the unique-decoding radius.
+
+\begin{athm}[\isa{release\_packed\_sound}]
+If at most $f$ of the shares present are not correct, only the shared key passes the key check, and the function
+returns a key with a count $a$, then the key is the shared one and $a \ge 2f + 1$.
+\end{athm}
+
+\begin{athm}[\isa{release\_packed\_available}, \isa{release\_available\_100}, \isa{release\_available\_2000}]
+Suppose that the list decoder is asked at a stage whose agreement the correct shares reach, and that in no draw
+of weights more wrong shares are hidden than the agreeing set can correct. Then the function returns the shared
+key, the set of validators whose share is not correct, and the number of correct shares. At $f = 33$ with stored
+width 8 and at most 100 shares, and at $f = 666$ with stored width 128 and at most 2,000 shares, the first
+hypothesis holds whenever $2f+1$ correct shares are present (\isa{release\_reach\_100},
+\isa{release\_reach\_2000}).
+\end{athm}
+
+\begin{athm}[\isa{not\_hid\_prob}, \isa{release\_packed\_fails\_rarely},
+\isa{release\_packed\_fails\_at\_most\_eight\_draws}, \isa{release\_fails\_rarely\_100},
+\isa{release\_fails\_rarely\_2000}]
+For uniform weights, a draw hides too many wrong shares with probability at most $e/((m - e - D_s)\cdot|F|)$,
+for $e$ wrong shares among $m$ present. With eight independent draws at each stage that the correct shares
+reach, the function fails to return the result above with probability at most that bound to the eighth power:
+$(33/(27 \cdot 3329))^8$ at $n = 100$ and $(666/(540 \cdot 3329))^8$ at $n = 2000$, both below $2^{-91}$
+(\isa{eight\_draws\_100}, \isa{eight\_draws\_2000}).
+\end{athm}
+
+\begin{athm}[\isa{parallel\_errors\_hide\_together}, \isa{parallel\_errors\_defeat\_one\_draw}]
+If the error of every wrong share is a multiple of one vector $\delta$, and the weights $w$ of a draw satisfy
+$\langle w, \delta \rangle = 0$, then every wrong share is hidden in that draw, and if the wrong shares exceed
+what the agreeing set can correct, the draw does not yield the key.
+\end{athm}
+
+\subsection{Status}\label{app:status}
+
+Table~\ref{tab:status} gives the status of every statement of this appendix and the test, if any, that relates
+its definitions to the implementation. Statements that are argued and neither machine-checked nor proved on
+paper are in its last row.
+
+\section{Secondary material}\label{app:secondary}
+
+\subsection{Rounds and checks of the packed protocol}\label{app:packed}
+
+Table~\ref{tab:prounds} lists the steps of a packed session. Each step that sends point-to-point messages is
+followed by a round for complaints, which gives 34 rounds with the wait. The first coin fixes all challenges
+except the three of the square check, each of which is revealed after the values of its level are returned.
+
+\begin{table}[!ht]
+\caption{Steps of a packed session. $D$, $D_c$, $D_s$ are the degrees of Section~\ref{sec:packing} and $Z$ is
+the polynomial that vanishes on the $\ell$ points of the secrets.}\label{tab:prounds}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}l>{\RR}X@{}}
+\toprule
+Step & Content \\
+\midrule
+Deal & random sharings, extracted: bit candidates (degree $D$), masks, storage masks, pairs for the square
+  check, re-randomizers, a blind; the elements $r$ at degree $f$ \\
+Square & $2D+1$ members send a collector $x^2 + Z m$ for a dealt mask $m$ \\
+Announce & collectors post which secrets have a zero square, and the squares of the spare rows \\
+Roots & collectors send every validator one value each of the interpolants $U$ of $1/\sqrt{y}$ and $C$ of
+  $\sqrt{y}$; a bit row is $(Ux + A)/2$ for a public $A$ \\
+Storage & $D_c + 1$ members send the masked rows of $\shat$ to a designated validator, which returns them at
+  degree $D$ and as blocks at degree $D_s$ \\
+Commit & every validator posts a hash of a salt, its shares of $\that$ and its share of a blind \\
+Coin, square check & three levels of compression through a designated validator each \\
+Check & ten values of $K$ per validator \\
+Erase & the wait $\Delta$ \\
+Opening & committed shares to a designated validator, its post of $\that$, a coin, one confirming value per
+  validator; otherwise the committed shares on the chain \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The ten check values test: the public interpolants $U$ and $C$ (two values: degree below $\ell$, $UC = 1$ where
+the square is nonzero, $C = 0$ where it is zero); the storage step (three values: the rows as sent and as
+re-shared have the same secrets, and the blocks are their transpose); the commitment to the shares of $\that$
+(one value: they lie on polynomials of degree $D_c$); the squares (three values, the final openings of the
+compression); and the degree of the sharings of $r$ (one value). The errors of these checks are those of
+Appendix~\ref{app:packedthm} where a theorem exists.
+
+\subsection{Parameter sets}\label{app:params}
+
+The implementation chooses $\ell$ and $\ell_s$ so that both divide 768, $\ell_s \le \ell$, $D_c \le 2f$, the
+points of secrets and validators are distinct, a share has an even number of blocks, and $f$ wrong shares among
+$n$ are within the reach of the list decoder at multiplicity at most 24. Table~\ref{tab:params} gives the two sets used in this paper.
+
+\begin{table}[!ht]
+\caption{Parameters, by arithmetic from $n$, $\ell$ and $\ell_s$.}\label{tab:params}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}>{\RR}Xrr@{}}
+\toprule
+ & $n = 100$ & $n = 2{,}000$ \\
+\midrule
+$f$ & 33 & 666 \\
+$\ell$, $\ell_s$ & 12, 8 & 192, 128 \\
+$D$, $D_c$, $D_s$ & 44, 55, 40 & 857, 1,048, 793 \\
+$2f$ & 66 & 1,332 \\
+members that send square shares, $2D+1$ & 89 & 1,715 \\
+quorum of the opening, $f + D_c + 1$ & 89 & 1,715 \\
+release quorum, $2f + 1$ & 67 & 1,333 \\
+release share, bytes & 195 & 60 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Costs outside a session without faults}\label{app:measure}
+
+All figures of this subsection are measured at $n = 100$, in one process, and are byte counts.
+
+\para{An aborted session.} One wrong dealt share makes the square check fail. The session is published and run
+again without the dealer. With one key per sharing and one key in the session the chain carries 8.18\,MB over
+both attempts, of which 6.69\,MB are the published seeds and messages. In the packed session of 96 keys it
+carries 45.91\,MB, of which 41.54\,MB are the published seeds and messages. There are at most $f$ such sessions
+for a committee, each at the price of a validator.
+
+\para{Complaints.} A withheld deal that is answered on the chain costs 2 bytes of complaint and 440 bytes of
+answer with one key per sharing, 2,187 bytes of answer in the packed session of 96 keys, and no second attempt.
+One validator that complains without cause about $f$ senders in every round adds 726 bytes of complaints and
+28,677 bytes of answers to that packed session, which then ends with 33 pairs.
+
+\para{The opening on the chain.} When one validator withholds its coin in the packed opening, all committed
+shares go on the chain: 926.9\,kB in the session of 96 keys, 9.7\,kB per key. A validator that takes part in an
+opening and then causes this path is recorded and from then on posts its committed shares on the chain in every
+session, so each validator can cause it once. Twelve validators that stay out of the opening cause it for as
+long as they stay out, because the post is accepted only from 89 validators.
+
+\para{Senders and signatures.} In the packed session of 96 keys the largest sender sends 2.7 times the mean. Of
+its 1,490 posts 673 are signed roots; the 817 others are attributed by the chain and counted without a signature
+of their own, which would add 28.2\,kB of chain per key.
+
+\subsection{Time of a release}\label{app:time}
+
+Table~\ref{tab:time} gives the time to release one key from packed shares. The times are single runs on a loaded
+machine and are upper bounds. Each row that releases is on or inside the boundary of~\eqref{eq:tol}, except that
+the rows at $n = 2000$ have 1,334 correct shares, one more than the quorum; the boundary itself is covered by a
+test.
+
+\begin{table}[!ht]
+\caption{Release of one key from packed shares. ``Decoded'': unique decoding or the multiplicity of the list
+decoder.}\label{tab:time}
+\centering\small
+\begin{tabular}{@{}rrrlr@{}}
+\toprule
+$n$ & missing & wrong & decoded & time \\
+\midrule
+100 & 0 & 0 & unique & 1.1\,ms \\
+100 & 0 & 33 & 3 & 13.6\,ms \\
+100 & 5 & 28 & 2 & 3.9\,ms \\
+100 & 33 & 0 & unique & 0.5\,ms \\
+2,000 & 0 & 0 & unique & 206.4\,ms \\
+2,000 & 0 & 666 & 3 & 5,497.2\,ms \\
+2,000 & 111 & 555 & 2 & 1,564.4\,ms \\
+2,000 & 666 & 0 & unique & 75.0\,ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Refresh, resharing and the release guard}\label{app:other}
+
+Three components of the implementation are tested and not analysed in this paper. Proactive refresh adds checked
+sharings of zero to the stored shares of $\shat$ and $r$. Resharing to a new committee deals masks to both
+committees, checks their degrees and that both sides share the same secrets, and then opens the masked shares
+with error correction; both erase after their checks, and a resharing waits $\Delta$. A release guard appends
+the height, round and outcome to a log and syncs it before a validator signs a release, and refuses a second
+outcome at a recorded height, also after a restart; it is not connected to a consensus engine.
