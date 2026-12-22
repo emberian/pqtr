@@ -690,25 +690,29 @@ code):
   by tree node, with the pad, derivation and seed hashes random oracles
   (`adaptive_secrecy`, `adaptive_secrecy_ggm`, `adaptive_hash_secrecy_ggm`).
   The bound has no factor in the number of queries on its computational
-  terms and guesses nothing;
+  terms and guesses nothing. Several ciphertexts cost a factor in their
+  number, with corruption after the last one (`multi_hash_secrecy_ggm`);
 - tickets, with the ticket named by the adversary, several ciphertexts,
   and the seed-leaf hash a random oracle (`hticket_adaptive_secrecy`,
-  `hticket_multi_secrecy`); for a ticket fixed in advance, members
-  corrupted between the ciphertext and the resolution
-  (`ticket_late_secrecy`);
+  `hticket_multi_secrecy`); a policy per challenge from a finite list, at
+  a factor in the list's length (`ticket_policy_secrecy`); members
+  corrupted between the ciphertext and the resolution, the ticket fixed
+  or named by the adversary (`ticket_late_secrecy`,
+  `ticket_late_named_secrecy`);
 - linear release (see "Linear release" above): `route_m_seeded_ind_cca`,
-  tags that interleave (`route_m_interleaved_ind_cca`), and a member
-  corrupted before its release at a bound with one term per admissible
-  corrupted set (`late_ind_cca`);
+  tags that interleave (`route_m_interleaved_ind_cca`), and members
+  corrupted after the keys and the sealed orders until the batch is
+  fixed, with the pad a random oracle and no factor in the size of the
+  committee (`lro_secure`);
 - a recipient key with a decryption oracle and several ciphertexts
   (`recipient_multi_cca`), and a mixer cascade with one honest mixer
   (`cascade_unlinkable_layer`).
 
 What is not: a policy chosen after the keys at a bound in the number of
-keys (checked only as a sum over a fixed family of policies,
-`policy_secrecy`); several ciphertexts under late corruption; a different
-policy per ticket challenge; late corruption in linear release at a bound
-independent of the committee, or with the key tree; quantum queries;
+keys and their occurrences (checked only as a sum over a fixed family of
+policies, `policy_secrecy`); corruption between two challenge
+ciphertexts; late corruption in linear release with the key tree, or
+after the batch is fixed; quantum queries;
 recipient anonymity; robustness of the cascade; any statement for the
 mempool prototype's pads and private delivery. The proofs model hashes
 with different labels as independent oracles and ML-KEM as an abstract

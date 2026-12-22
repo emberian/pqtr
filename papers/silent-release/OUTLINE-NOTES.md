@@ -826,12 +826,13 @@ Two statements, and the paper should say which is which.
   section.
 - Item 7 (test counts): pqtr-sched at `48e58b3`: lib 48, tickets 17, anon 1, rows 3, extensions 12, protocol 11,
   erasure 3, none failed.
-- Item 10 (README sentence): the sentence is replaced by a list of what is machine-checked and what is not (see the addition below for the commit).
+- Item 10 (README sentence): the sentence is replaced by a list of what is machine-checked and what is not (pqtr `7136cda`, and the commit that carries this line).
 
 ### Addition, 22 December afternoon: how the parts marked "in work" ended
 
-All of these are built under lane-private session names on the bench host; the build of `Consensus_Release_A`
-under its own name with them is recorded in the lane report (`report-isa-consA-rest.md` section 7) when done.
+All of these are in `Consensus_Release_A`, built under its own name on 22 December 14:27 (`Finished
+Consensus_Release_A (0:02:43 elapsed time, 0:10:09 cpu time, factor 3.73)`, 61 theories), and the files and the
+session entry are in `CR/isabelle/` (not committed there).
 
 | Piece | Theory: theorems | The paper may state | Must not state |
 |---|---|---|---|
