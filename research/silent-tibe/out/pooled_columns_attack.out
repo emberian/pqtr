@@ -1,0 +1,10 @@
+{"D": 60, "Q": 20, "columns_per_release": 3.0, "predicted_gap": 0.61, "recovered_LLL": "0/8", "recovered_BKZ20": "0/8"}
+{"D": 60, "Q": 30, "columns_per_release": 2.0, "predicted_gap": 1.33, "recovered_LLL": "6/8", "recovered_BKZ20": "8/8"}
+{"D": 60, "Q": 36, "columns_per_release": 1.67, "predicted_gap": 2.98, "recovered_LLL": "8/8", "recovered_BKZ20": "8/8"}
+{"D": 60, "Q": 40, "columns_per_release": 1.5, "predicted_gap": 6.84, "recovered_LLL": "8/8", "recovered_BKZ20": "8/8"}
+{"D": 60, "Q": 44, "columns_per_release": 1.36, "predicted_gap": 24.41, "recovered_LLL": "8/8", "recovered_BKZ20": "8/8"}
+{"D": 60, "Q": 48, "columns_per_release": 1.25, "predicted_gap": 212.05, "recovered_LLL": "8/8", "recovered_BKZ20": "8/8"}
+{"D": 60, "Q": 52, "columns_per_release": 1.15, "predicted_gap": 17416.98, "recovered_LLL": "8/8", "recovered_BKZ20": "8/8"}
+{"D": 60, "Q": 56, "columns_per_release": 1.07, "predicted_gap": 12536686453.75, "recovered_LLL": "8/8", "recovered_BKZ20": "8/8"}
+{"D": 60, "Q": 58, "columns_per_release": 1.03, "predicted_gap": 9.185815141802574e+21, "recovered_LLL": "8/8", "recovered_BKZ20": "8/8"}
+sage -python pooled_columns_attack.py  9.11s user 0.31s system 77% cpu 12.135 total

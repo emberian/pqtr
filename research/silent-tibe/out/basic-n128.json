@@ -1,0 +1,21 @@
+{
+ "sigma1_std": 103926.69812134348,
+ "N": 128,
+ "t": 86,
+ "release_checks_pass": true,
+ "wrong_shares": 0,
+ "worst_noise_over_q4": 0.5722665617337912,
+ "secret_recovered_from_t": true,
+ "secret_from_t_minus_1_matches": false,
+ "other_identity_key_opens_share": false,
+ "other_identity_key_passes_check": false,
+ "two_releases_recover_y": true,
+ "sizes": {
+  "c1_bytes": 1408,
+  "per_member_bytes": 64,
+  "column_bytes": 3200,
+  "pair_bytes": 6400,
+  "released_key_bytes": 384,
+  "ciphertext_bytes": 9600
+ }
+}

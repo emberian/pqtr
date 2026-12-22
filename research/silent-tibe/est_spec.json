@@ -1,0 +1,164 @@
+[
+ {
+  "tag": "S key side rank 4 q=2^25: ternary secret, ternary error",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 33550337,
+  "m": 1024,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "T"
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "S key side rank 4 q=2^25: binary secret (after one release), ternary error",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 33550337,
+  "m": 1024,
+  "Xs": [
+   "U",
+   0,
+   1
+  ],
+  "Xe": [
+   "T"
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "S ct side rank 4 q=2^25, N=256: hint-reduced std 3.12, m=n+256N",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 33550337,
+  "m": 66560,
+  "Xs": [
+   "D",
+   3.12
+  ],
+  "Xe": [
+   "D",
+   3.12
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "S key side rank 5 q=2^25: ternary secret, ternary error",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 33550337,
+  "m": 1280,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "T"
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "S key side rank 5 q=2^25: binary secret (after one release), ternary error",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 33550337,
+  "m": 1280,
+  "Xs": [
+   "U",
+   0,
+   1
+  ],
+  "Xe": [
+   "T"
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "S ct side rank 5 q=2^25, N=256: hint-reduced std 3.12, m=n+256N",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 33550337,
+  "m": 66816,
+  "Xs": [
+   "D",
+   3.12
+  ],
+  "Xe": [
+   "D",
+   3.12
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "S ct side rank 5 q=2^26, N=2048: hint-reduced std 3.12, m=n+256N",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 67104769,
+  "m": 525568,
+  "Xs": [
+   "D",
+   3.12
+  ],
+  "Xe": [
+   "D",
+   3.12
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "S key side rank 5 q=2^26: ternary secret, ternary error",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 67104769,
+  "m": 1280,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "T"
+  ],
+  "attacks": [
+   "usvp",
+   "dual_hybrid",
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ }
+]

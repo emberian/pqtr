@@ -1,0 +1,5 @@
+{"N": 256, "known_keys": 85, "bits_dropped": 10, "lsq_error_std": 2.39, "r_std": 6.34, "coefficients_exact": 160}
+{"N": 256, "known_keys": 170, "bits_dropped": 10, "lsq_error_std": 1.75, "r_std": 6.34, "coefficients_exact": 243}
+{"N": 256, "known_keys": 170, "bits_dropped": 6, "lsq_error_std": 27.25, "r_std": 6.34, "coefficients_exact": 20}
+{"N": 256, "known_keys": 170, "bits_dropped": 3, "lsq_error_std": 183.09, "r_std": 6.34, "coefficients_exact": 5}
+{"N": 256, "known_keys": 170, "bits_dropped": 0, "lsq_error_std": 630.18, "r_std": 6.34, "coefficients_exact": 1}

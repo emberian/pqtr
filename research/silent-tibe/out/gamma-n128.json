@@ -1,0 +1,91 @@
+[
+ {
+  "N": 128,
+  "absent": 6,
+  "J": 12,
+  "found": true,
+  "lam_l2": 2.23606797749979,
+  "lam_l1": 5,
+  "max_coef": 5,
+  "coef_l2": 19.131126469708992,
+  "zero_on_absent": true
+ },
+ {
+  "N": 128,
+  "absent": 13,
+  "J": 26,
+  "found": true,
+  "lam_l2": 3.605551275463989,
+  "lam_l1": 13,
+  "max_coef": 8,
+  "coef_l2": 30.0,
+  "zero_on_absent": true
+ },
+ {
+  "N": 128,
+  "absent": 13,
+  "J": 20,
+  "found": true,
+  "lam_l2": 7.14142842854285,
+  "lam_l1": 25,
+  "max_coef": 20,
+  "coef_l2": 65.4446330878247,
+  "zero_on_absent": true
+ },
+ {
+  "N": 128,
+  "absent": 26,
+  "J": 52,
+  "found": true,
+  "lam_l2": 7.810249675906654,
+  "lam_l1": 47,
+  "max_coef": 17,
+  "coef_l2": 65.99242380758567,
+  "zero_on_absent": true
+ },
+ {
+  "N": 128,
+  "absent": 26,
+  "J": 39,
+  "found": true,
+  "lam_l2": 19.570385790780925,
+  "lam_l1": 103,
+  "max_coef": 30,
+  "coef_l2": 127.45195173083854,
+  "zero_on_absent": true
+ },
+ {
+  "N": 128,
+  "absent": 42,
+  "J": 84,
+  "found": true,
+  "lam_l2": 13.601470508735444,
+  "lam_l1": 101,
+  "max_coef": 25,
+  "coef_l2": 101.61200716450787,
+  "zero_on_absent": true
+ },
+ {
+  "N": 128,
+  "absent": 42,
+  "J": 63,
+  "found": true,
+  "lam_l2": 33.926390907374746,
+  "lam_l1": 219,
+  "max_coef": 66,
+  "coef_l2": 261.76898211973094,
+  "zero_on_absent": true
+ },
+ {
+  "N": 128,
+  "absent": 42,
+  "J": 52,
+  "found": true,
+  "lam_l2": 412.82805137248124,
+  "lam_l1": 2437,
+  "max_coef": 727,
+  "coef_l2": 2731.0505304735757,
+  "zero_on_absent": true
+ }
+]
+sage -python stibe.py gamma  0.68s user 0.18s system 56% cpu 1.518 total
