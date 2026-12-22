@@ -10,7 +10,12 @@ fn rng(tag: &str) -> Xof {
 #[test]
 fn field_and_roots() {
     assert_eq!((Q - 1) % (1 << 14), 0);
-    assert!(Q < 1 << Q_BITS && (2..Q).take_while(|d| d * d <= Q).all(|d| Q % d != 0));
+    assert!(
+        Q < 1 << Q_BITS
+            && (2..Q)
+                .take_while(|d| d * d <= Q)
+                .all(|d| !Q.is_multiple_of(d))
+    );
     // Roots of unity have exactly their stated order: q - 1 = 2^14 * 3^2 * 5.
     assert_eq!(Q - 1, (1 << 14) * 9 * 5);
     for (order, primes) in [(Q as u64 - 1, &[2u64, 3, 5][..]), (1 << 14, &[2][..])] {
@@ -97,9 +102,8 @@ fn domain_evaluation_and_interpolation() {
 fn samplers_have_the_stated_widths() {
     let mut x = rng("widths");
     let m = 20_000;
-    let var = |eta: Cbd, x: &mut Xof| {
-        (0..m).map(|_| (x.cbd(eta) as f64).powi(2)).sum::<f64>() / m as f64
-    };
+    let var =
+        |eta: Cbd, x: &mut Xof| (0..m).map(|_| (x.cbd(eta) as f64).powi(2)).sum::<f64>() / m as f64;
     let v2 = var(ETA, &mut x);
     assert!((v2 - 1.0).abs() < 0.05, "{v2}");
     let vy = var(ETA_Y, &mut x);
@@ -107,7 +111,10 @@ fn samplers_have_the_stated_widths() {
     // The sampler reads whole bytes: it draws 2 and the multiples of 8, and
     // nothing else can be asked of it.
     for eta in 0..=64usize {
-        assert_eq!(Cbd::new(eta).is_some(), eta == 2 || (eta > 0 && eta % 8 == 0));
+        assert_eq!(
+            Cbd::new(eta).is_some(),
+            eta == 2 || (eta > 0 && eta % 8 == 0)
+        );
     }
     assert_eq!(Cbd::new(4418), None);
     // Exactly: every bit of a draw counts. All-ones input gives eta - eta.
@@ -116,7 +123,10 @@ fn samplers_have_the_stated_widths() {
         let draws: Vec<i32> = (0..400).map(|_| x.cbd(d)).collect();
         assert!(draws.iter().all(|v| v.unsigned_abs() as usize <= eta));
         let var = draws.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / 400.0;
-        assert!((var / (eta as f64 / 2.0) - 1.0).abs() < 0.25, "eta {eta}: {var}");
+        assert!(
+            (var / (eta as f64 / 2.0) - 1.0).abs() < 0.25,
+            "eta {eta}: {var}"
+        );
     }
     let mean = (0..m).map(|_| x.fq() as f64).sum::<f64>() / m as f64;
     assert!((mean / Q as f64 - 0.5).abs() < 0.01);
@@ -130,7 +140,10 @@ fn samplers_have_the_stated_widths() {
 fn parameter_constants_follow_from_each_other() {
     let dim = (2 * KN) as f64;
     assert_eq!((ETA_Y.eta(), EV2, BV2), (4416, 827_392, 2_068_480));
-    assert_eq!(EV2, (ROWS as f64 * (dim / 2.0 + ETA_Y.eta() as f64 / 2.0)) as u64);
+    assert_eq!(
+        EV2,
+        (ROWS as f64 * (dim / 2.0 + ETA_Y.eta() as f64 / 2.0)) as u64
+    );
     assert_eq!(2 * BV2, 5 * EV2);
     // A projection entry fits the 12 bits it is packed at.
     assert!((BV2 as f64).sqrt() < 2048.0);
@@ -160,7 +173,11 @@ fn parameter_constants_follow_from_each_other() {
     assert!((4..=2016).all(|n| carries(Q, n)));
     assert_eq!((4..).find(|&n| !carries(Q, n)), Some(2017));
     // q is the smallest prime of the form c * 2^14 + 1 that carries 2000.
-    let prime = |q: u32| (2..q).take_while(|d| d * d <= q).all(|d| q % d != 0);
+    let prime = |q: u32| {
+        (2..q)
+            .take_while(|d| d * d <= q)
+            .all(|d| !q.is_multiple_of(d))
+    };
     let smallest = (1..)
         .map(|c| c * (1 << 14) + 1)
         .find(|&q| prime(q) && carries(q, 2000));
@@ -390,7 +407,13 @@ pub(crate) fn claim_opening(
     t: &[PolyVec],
     v: &[Vec<i32>],
 ) -> TieOpening {
-    let d = vals.iter().find(|x| x.seat == seat).unwrap().dealing.as_ref().unwrap();
+    let d = vals
+        .iter()
+        .find(|x| x.seat == seat)
+        .unwrap()
+        .dealing
+        .as_ref()
+        .unwrap();
     let mut leaves = d.tie_leaves(view.setup, seat, &view.public.seed_signs);
     leaves[pass] = tie_leaf(view.setup, seat, pass, &d.tie_salts[pass], t, v);
     TieOpening {
@@ -505,7 +528,13 @@ pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &
     // a dealer, and no honest dealer is named.
     assert!(out.passes <= 1 + out.pool.named.len());
     let named = out.pool.named.iter();
-    for seat in out.faults.keys().chain(&out.absent).chain(&out.rebuilt).chain(named) {
+    for seat in out
+        .faults
+        .keys()
+        .chain(&out.absent)
+        .chain(&out.rebuilt)
+        .chain(named)
+    {
         assert!(
             corrupt.contains(seat),
             "honest seat {seat} blamed, excluded or rebuilt: {:?}",

@@ -24,13 +24,13 @@
 //!    or on the signs.
 //! 5. ShareCommit. Each validator commits to its signed sum of shares of
 //!    every slot, under every candidate.
-//! 6. Fingerprint. Each qualified dealer posts its public key part t = A s
-//!    + e and its projection v = R (s, e) + y, each with a fingerprint
-//!    polynomial that ties it to the shares, and per slot the polynomial
-//!    <rho, S(Y)> + M(Y) under a challenge rho drawn after phase 5. A
-//!    dealer computes the whole post, destroys its dealing, and only then
-//!    sends the post: when its t is first visible it holds nothing that
-//!    could explain it (`validator`).
+//! 6. Fingerprint. Each qualified dealer posts its public key part
+//!    t = A s + e and its projection v = R (s, e) + y, each with a
+//!    fingerprint polynomial that ties it to the shares, and per slot the
+//!    polynomial <rho, S(Y)> + M(Y) under a challenge rho drawn after
+//!    phase 5. A dealer computes the whole post, destroys its dealing, and
+//!    only then sends the post: when its t is first visible it holds
+//!    nothing that could explain it (`validator`).
 //! 7. FpComplain. A receiver posts an opening that contradicts any of the
 //!    three polynomials.
 //! 8. Reveal. For a dealer whose phase-6 post is missing or refuted, every
@@ -48,8 +48,7 @@
 //! the signs are known, which of their contributions stay.
 use crate::field::{Fp, Xof, ZQ, ZQ62, add, center, fp_add, fp_dot, from_i64, mul};
 use crate::params::{
-    AGG2, BV2, CANDIDATES, FP, KN, N, OFF_E, OFF_MU, OFF_S, OFF_Z, Q_BITS, ROWS,
-    Seat, Setup,
+    AGG2, BV2, CANDIDATES, FP, KN, N, OFF_E, OFF_MU, OFF_S, OFF_Z, Q_BITS, ROWS, Seat, Setup,
 };
 use crate::ring::{
     Matrix, Poly, PolyVec, all_reduced, expand_a, flat, ntt_transpose, pack_bits, pack_fq,
@@ -345,7 +344,14 @@ impl Body {
             Body::Deal(d) => d.slot_roots.len() <= slots && d.g.len() <= width,
             Body::Complain { missing, bad } => missing.len() <= dealers && openings(bad, dealers),
             Body::Answer { openings: os } => openings(os, setup.n),
-            Body::Fingerprint { t, wt, h, v, w, open } => {
+            Body::Fingerprint {
+                t,
+                wt,
+                h,
+                v,
+                w,
+                open,
+            } => {
                 open.leaves.len() <= crate::params::MAX_MASKS
                     && t.len() <= slots
                     && wt.len() <= width
@@ -437,7 +443,14 @@ impl Body {
                     v.iter().for_each(|x| out.extend(x.to_le_bytes()));
                 }
             }
-            Body::Fingerprint { t, wt, h, v, w, open } => {
+            Body::Fingerprint {
+                t,
+                wt,
+                h,
+                v,
+                w,
+                open,
+            } => {
                 opening(open, out);
                 len(t.len(), out);
                 for t in t {
@@ -466,9 +479,7 @@ impl Body {
         1 + match self {
             Body::Commit { .. } => 32,
             Body::ShareCommit { tie, .. } => 32 + 1 + 32 * tie.is_some() as usize,
-            Body::Deal(d) => {
-                32 * d.slot_roots.len() + fp_len(d.g.len())
-            }
+            Body::Deal(d) => 32 * d.slot_roots.len() + fp_len(d.g.len()),
             Body::Complain { missing, bad } => 4 + 2 * missing.len() + os(bad),
             Body::Answer { openings } | Body::Reveal { openings } => os(openings),
             Body::FpComplain { bad } => os(bad),
@@ -478,7 +489,14 @@ impl Body {
                     + v.iter().map(|v| packed_len(v.len(), 12)).sum::<usize>()
                     + fp_len(w.len())
             }
-            Body::Fingerprint { t, wt, h, v, w, open } => {
+            Body::Fingerprint {
+                t,
+                wt,
+                h,
+                v,
+                w,
+                open,
+            } => {
                 opening(open)
                     + t.len() * packed_len(KN, Q_BITS)
                     + fp_len(wt.len())
@@ -902,7 +920,12 @@ pub fn proj_value(cv: &[u32], v: &[Vec<i32>]) -> Fp {
 /// matrices and the mask of `pass`: cv on the mask, cv^T R on (s, e). A
 /// receiver's check of a dealer's projection is one inner product with
 /// these weights; the matrix is applied here, once.
-pub fn projection_weights(setup: &Setup, projs: &[Projection], cv: &[u32], pass: usize) -> Vec<u32> {
+pub fn projection_weights(
+    setup: &Setup,
+    projs: &[Projection],
+    cv: &[u32],
+    pass: usize,
+) -> Vec<u32> {
     let (slots, coords) = (setup.slots.len(), setup.coords());
     let mut weights = vec![0u32; FP * coords];
     for (b, proj) in projs.iter().enumerate().take(slots) {
@@ -922,7 +945,12 @@ pub fn projection_weights(setup: &Setup, projs: &[Projection], cv: &[u32], pass:
 /// Per slot, R (s, e) + y of one receiver's shares, with the matrices and
 /// the mask of `pass`: its share of the dealer's projection in that pass.
 /// Used where a projection is rebuilt from openings.
-pub fn opening_projection(setup: &Setup, projs: &[Projection], o: &Opening, pass: usize) -> Vec<u32> {
+pub fn opening_projection(
+    setup: &Setup,
+    projs: &[Projection],
+    o: &Opening,
+    pass: usize,
+) -> Vec<u32> {
     let mut out = Vec::with_capacity(projs.len() * ROWS);
     for (b, proj) in projs.iter().enumerate() {
         let base = b * setup.slot_coords();
@@ -977,7 +1005,6 @@ impl DealerPublic {
     pub fn degree_ok(&self, setup: &Setup, o: &Opening) -> bool {
         fp_dot(&self.wg, &o.shares) == fp_poly_eval(&self.deal.g, point(setup, o.to))
     }
-
 }
 
 /// One t, one release-fingerprint polynomial of degree at most 2f and one
@@ -1350,8 +1377,14 @@ impl Public {
     /// checks, and which are rebuilt from openings.
     pub fn after_fingerprint(&mut self, setup: &Setup, board: &Board) {
         for i in self.qualified.clone() {
-            let Some(Body::Fingerprint { t, wt, h, v, w, open }) =
-                board.get(Phase::Fingerprint, i)
+            let Some(Body::Fingerprint {
+                t,
+                wt,
+                h,
+                v,
+                w,
+                open,
+            }) = board.get(Phase::Fingerprint, i)
             else {
                 self.rebuild.insert(i);
                 continue;
@@ -1503,7 +1536,10 @@ impl Public {
             let mut v0 = vec![0u32; slots * ROWS];
             let mut t0 = vec![0u32; slots * KN];
             for ((_, o), l) in chosen.iter().zip(&lambda) {
-                for (acc, x) in v0.iter_mut().zip(opening_projection(setup, &self.projs, o, 0)) {
+                for (acc, x) in v0
+                    .iter_mut()
+                    .zip(opening_projection(setup, &self.projs, o, 0))
+                {
                     *acc = add(*acc, mul(*l, x));
                 }
                 for b in 0..slots {
@@ -1539,7 +1575,10 @@ impl Public {
             let (Body::Reveal { openings } | Body::HintReveal { openings, .. }) = &p.body else {
                 continue;
             };
-            for o in openings.iter().filter(|o| o.dealer == dealer && o.to == p.from) {
+            for o in openings
+                .iter()
+                .filter(|o| o.dealer == dealer && o.to == p.from)
+            {
                 if opening_shape_ok(setup, o)
                     && opening_committed(setup, &dp.deal, o)
                     && dp.degree_ok(setup, o)

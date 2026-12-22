@@ -259,7 +259,11 @@ fn an_oversized_contribution_is_named_and_leaves_the_key() {
             if phase == Phase::ShareCommit && (variant == 1 || variant == 2) {
                 // Variants 1 and 2 will claim an all-zero projection, and
                 // have to commit to it now.
-                let t = puppet(vals, 6).dealing.as_ref().unwrap().public_t(view.setup);
+                let t = puppet(vals, 6)
+                    .dealing
+                    .as_ref()
+                    .unwrap()
+                    .public_t(view.setup);
                 let v = vec![vec![0i32; ROWS]; view.setup.slots.len()];
                 commit_claim(moves, vals, view, 6, 0, &t, &v);
             }
@@ -284,7 +288,19 @@ fn an_oversized_contribution_is_named_and_leaves_the_key() {
                 w[0] = proj_value(&view.public.cv, &v);
             }
             let open = claim_opening(vals, view, 6, 0, &t, &v);
-            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
+            repost(
+                moves,
+                vals,
+                6,
+                Body::Fingerprint {
+                    t,
+                    wt,
+                    h,
+                    v,
+                    w,
+                    open,
+                },
+            );
         });
         let mut out = run_dkg(
             &world.setup,
@@ -326,7 +342,14 @@ fn a_false_hint_in_a_later_pass_is_rebuilt() {
             if phase == Phase::Commit {
                 let (none, keep) = (|_: usize, _: usize| None, |_: usize, _: &mut [u32]| {});
                 let long = aligned_secret(8);
-                let d = Dealing::generate_with(view.setup, 6, &mut rng("false-hint"), &long, &none, &keep);
+                let d = Dealing::generate_with(
+                    view.setup,
+                    6,
+                    &mut rng("false-hint"),
+                    &long,
+                    &none,
+                    &keep,
+                );
                 puppet(vals, 6).dealing = Some(d);
             }
         });
@@ -338,16 +361,42 @@ fn a_false_hint_in_a_later_pass_is_rebuilt() {
             if phase == Phase::Fingerprint && variant > 0 {
                 // Its first post opens the same commitment: the leaves are
                 // those of the claim.
-                let Some(Body::Fingerprint { t, wt, h, v, w, mut open }) = body_of(moves, 5) else {
+                let Some(Body::Fingerprint {
+                    t,
+                    wt,
+                    h,
+                    v,
+                    w,
+                    mut open,
+                }) = body_of(moves, 5)
+                else {
                     unreachable!()
                 };
                 open.leaves = claim_opening(vals, view, 5, 1, &[], &zero).leaves;
-                repost(moves, vals, 5, Body::Fingerprint { t, wt, h, v, w, open });
+                repost(
+                    moves,
+                    vals,
+                    5,
+                    Body::Fingerprint {
+                        t,
+                        wt,
+                        h,
+                        v,
+                        w,
+                        open,
+                    },
+                );
             }
             if phase != Phase::Hint1 {
                 return;
             }
-            let Some(Body::Hint { pass, mut w, mut open, .. }) = body_of(moves, 5) else {
+            let Some(Body::Hint {
+                pass,
+                mut w,
+                mut open,
+                ..
+            }) = body_of(moves, 5)
+            else {
                 unreachable!()
             };
             if variant > 0 {
@@ -356,7 +405,17 @@ fn a_false_hint_in_a_later_pass_is_rebuilt() {
             if variant == 2 {
                 w[0] = proj_value(&view.public.cv, &zero);
             }
-            repost(moves, vals, 5, Body::Hint { pass, v: zero, w, open });
+            repost(
+                moves,
+                vals,
+                5,
+                Body::Hint {
+                    pass,
+                    v: zero,
+                    w,
+                    open,
+                },
+            );
         });
         let mut out = run_dkg(
             &world.setup,
@@ -405,8 +464,16 @@ fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
                 let wide = |_: usize, pass: usize| (pass == 1).then(|| vec![1500u32; ROWS]);
                 let long = aligned_secret(8);
                 let (none, keep) = (|_: usize, _: usize| None, |_: usize, _: &mut [u32]| {});
-                let d6 = Dealing::generate_with(view.setup, 6, &mut rng("named-6"), &long, &none, &keep);
-                let d5 = Dealing::generate_with(view.setup, 5, &mut rng("named-5"), &|_| None, &wide, &keep);
+                let d6 =
+                    Dealing::generate_with(view.setup, 6, &mut rng("named-6"), &long, &none, &keep);
+                let d5 = Dealing::generate_with(
+                    view.setup,
+                    5,
+                    &mut rng("named-5"),
+                    &|_| None,
+                    &wide,
+                    &keep,
+                );
                 puppet(vals, 6).dealing = Some(d6);
                 puppet(vals, 5).dealing = Some(d5);
             }
@@ -418,7 +485,9 @@ fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
             beacons("named"),
         );
         if masks == 2 {
-            let gone = result.err().expect("two passes, and a dealer named in each");
+            let gone = result
+                .err()
+                .expect("two passes, and a dealer named in each");
             assert_eq!(gone.stall, Stall::Oversized);
             assert_eq!(gone.faults.keys().collect::<Vec<_>>(), [&5, &6]);
             continue;
@@ -427,7 +496,12 @@ fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
         assert_eq!((out.passes, out.pool.named.clone()), (3, vec![6, 5]));
         assert_eq!(out.pool.qualified, (0..5).collect::<Vec<Seat>>());
         assert_eq!(out.faults.keys().collect::<Vec<_>>(), [&5, &6]);
-        assert!(out.pool.correction.iter().all(|c| c.iter().any(|&x| x != 0)));
+        assert!(
+            out.pool
+                .correction
+                .iter()
+                .all(|c| c.iter().any(|&x| x != 0))
+        );
         assert_keys_are_signed_sums(&out, &[]);
         assert_honest_outcome(&world, &mut out, &corrupt);
     }
@@ -459,7 +533,10 @@ fn setup_refuses_a_pass_count_under_the_target() {
         bits("usvp ").min(bits("dual-hybrid "))
     };
     for passes in 1..=MAX_MASKS {
-        assert_eq!(HINT_BITS[passes - 1], (figure(passes, false), figure(passes, true)));
+        assert_eq!(
+            HINT_BITS[passes - 1],
+            (figure(passes, false), figure(passes, true))
+        );
         assert_eq!(hint_bits(passes), Some(figure(passes, true)));
     }
     assert_eq!((hint_bits(0), hint_bits(MAX_MASKS + 1)), (None, None));
@@ -504,7 +581,9 @@ fn beacons_come_from_released_keys_of_an_earlier_pool() {
     // Slots 0, 2 and 4 are the rounds' any-outcome slots.
     let keys = [key_of(0), key_of(2), key_of(4)];
     let other = key_of(1);
-    let from = |i: usize, setup: &Setup, point| generation_beacon(&first.pool, 2 * i, &keys[i], setup, point);
+    let from = |i: usize, setup: &Setup, point| {
+        generation_beacon(&first.pool, 2 * i, &keys[i], setup, point)
+    };
     let found = (
         from(0, &next.setup, BeaconPoint::AfterCommit).unwrap(),
         from(1, &next.setup, BeaconPoint::Closed).unwrap(),
@@ -513,11 +592,20 @@ fn beacons_come_from_released_keys_of_an_earlier_pool() {
     // One key gives another value for another point, and none for the
     // generation it came from, for a slot with an outcome, or when it is
     // not the slot's key.
-    assert_ne!(from(1, &next.setup, BeaconPoint::AfterCommit), Some(found.1));
+    assert_ne!(
+        from(1, &next.setup, BeaconPoint::AfterCommit),
+        Some(found.1)
+    );
     assert_eq!(from(1, &world.setup, BeaconPoint::Closed), None);
     let closed = BeaconPoint::Closed;
-    assert_eq!(generation_beacon(&first.pool, 1, &other, &next.setup, closed), None);
-    assert_eq!(generation_beacon(&first.pool, 2, &other, &next.setup, closed), None);
+    assert_eq!(
+        generation_beacon(&first.pool, 1, &other, &next.setup, closed),
+        None
+    );
+    assert_eq!(
+        generation_beacon(&first.pool, 2, &other, &next.setup, closed),
+        None
+    );
     let mut out = run_dkg(
         &next.setup,
         next.honest_except("beacon-next", &[]),
@@ -641,7 +729,14 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
                     others = vec_add(&others, &t[0]);
                 }
             }
-            let Some(Body::Fingerprint { mut t, h, v, mut open, .. }) = body_of(moves, 6) else {
+            let Some(Body::Fingerprint {
+                mut t,
+                h,
+                v,
+                mut open,
+                ..
+            }) = body_of(moves, 6)
+            else {
                 unreachable!()
             };
             t[0] = std::array::from_fn(|k| poly_sub(&target[k], &others[k]));
@@ -656,7 +751,19 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
                 // points then do not.
                 wt[0] = t_functional(&view.public.ct, &t);
             }
-            repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
+            repost(
+                moves,
+                vals,
+                6,
+                Body::Fingerprint {
+                    t,
+                    wt,
+                    h,
+                    v,
+                    w,
+                    open,
+                },
+            );
         });
         let mut out = run_dkg(
             &world.setup,
@@ -693,7 +800,15 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         if phase != Phase::Fingerprint {
             return;
         }
-        let Some(Body::Fingerprint { t, wt, h, v, w, open }) = body_of(moves, 6) else {
+        let Some(Body::Fingerprint {
+            t,
+            wt,
+            h,
+            v,
+            w,
+            open,
+        }) = body_of(moves, 6)
+        else {
             unreachable!()
         };
         let k0 = |t: &[PolyVec]| t_functional(&view.public.ct, t);
@@ -717,9 +832,25 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
         for (i, s) in shift.iter().enumerate() {
             forged[0][0][i] = add(forged[0][0][i], *s);
         }
-        assert_eq!(k0(&forged), base, "the shift is invisible to the functional");
+        assert_eq!(
+            k0(&forged),
+            base,
+            "the shift is invisible to the functional"
+        );
         let t = forged;
-        repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w, open });
+        repost(
+            moves,
+            vals,
+            6,
+            Body::Fingerprint {
+                t,
+                wt,
+                h,
+                v,
+                w,
+                open,
+            },
+        );
     });
     let mut out = run_dkg(
         &world.setup,
@@ -821,7 +952,10 @@ fn a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict() {
     let mut gone = world.validator("erase", 6);
     gone.commit();
     gone.abandon();
-    assert_eq!((gone.stage(), gone.holdings()), (Stage::Abandoned, Holdings::default()));
+    assert_eq!(
+        (gone.stage(), gone.holdings()),
+        (Stage::Abandoned, Holdings::default())
+    );
     assert!(gone.commit().is_none());
 }
 
@@ -910,7 +1044,11 @@ fn committing_a_kernel_vector_of_a_guessed_projection_is_caught() {
         beacons("projection"),
     )
     .unwrap();
-    assert_eq!(out.pool.named, vec![6], "a contribution of norm {length:.0} is in a key");
+    assert_eq!(
+        out.pool.named,
+        vec![6],
+        "a contribution of norm {length:.0} is in a key"
+    );
     assert_eq!(out.faults.keys().collect::<Vec<_>>(), [&6]);
     assert_eq!(out.faults[&6].last(), Some(&Fault::Oversized { slot: 0 }));
     assert_honest_outcome(&world, &mut out, &corrupt);
@@ -1223,7 +1361,11 @@ fn the_tie_commitment_binds_t_and_the_projections() {
         let mut other = v.clone();
         other[b][r] = 1;
         assert_ne!(tie_leaf(setup, 3, 0, &salt, &t, &other), base);
-        assert_ne!(proj_value(&cv, &other), proj_value(&cv, &v), "entry {r} of slot {b}");
+        assert_ne!(
+            proj_value(&cv, &other),
+            proj_value(&cv, &v),
+            "entry {r} of slot {b}"
+        );
     }
     let mut other = t.clone();
     other[1][3][200] = 1;
@@ -1239,15 +1381,28 @@ fn the_tie_commitment_binds_t_and_the_projections() {
     // of the pass.
     let leaves = vec![base, tie_leaf(setup, 3, 1, &salt, &[], &v)];
     let root = tie_commitment(setup, 3, &leaves);
-    let open = TieOpening { salt, leaves: leaves.clone() };
+    let open = TieOpening {
+        salt,
+        leaves: leaves.clone(),
+    };
     assert!(open.opens(setup, 3, 0, Some(&root), &t, &v));
     assert!(open.opens(setup, 3, 1, Some(&root), &[], &v));
     assert!(!open.opens(setup, 3, 0, None, &t, &v));
     assert!(!open.opens(setup, 3, 0, Some(&root), &other, &v));
     assert!(!open.opens(setup, 3, 1, Some(&root), &t, &v));
     assert!(!open.opens(setup, 4, 0, Some(&root), &t, &v));
-    let short = TieOpening { salt, leaves: leaves[..1].to_vec() };
-    assert!(!short.opens(setup, 3, 0, Some(&tie_commitment(setup, 3, &leaves[..1])), &t, &v));
+    let short = TieOpening {
+        salt,
+        leaves: leaves[..1].to_vec(),
+    };
+    assert!(!short.opens(
+        setup,
+        3,
+        0,
+        Some(&tie_commitment(setup, 3, &leaves[..1])),
+        &t,
+        &v
+    ));
 }
 
 /// A dealer commits to one dealing and, after seeing the others' phase-2
@@ -1381,7 +1536,15 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
         let Some(Body::ShareCommit { tie, .. }) = body_of(moves, 0) else {
             unreachable!()
         };
-        repost(moves, vals, 0, Body::ShareCommit { root: tree.root(), tie });
+        repost(
+            moves,
+            vals,
+            0,
+            Body::ShareCommit {
+                root: tree.root(),
+                tie,
+            },
+        );
         forged_shares = Some((wrongs, tree));
     });
     let mut out = run_dkg(

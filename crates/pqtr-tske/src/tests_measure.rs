@@ -203,7 +203,11 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
         "n = {n}, f = {}, degree = {}, every seat deals, 1 slot, {masks} pass(es) provided for{}; collusion threshold {}",
         setup.f,
         setup.d,
-        if named { ", seat 1 is named in the first" } else { "" },
+        if named {
+            ", seat 1 is named in the first"
+        } else {
+            ""
+        },
         setup.privacy
     );
     println!(
@@ -276,7 +280,10 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
     }
     let start = Stamp::now();
     public.after_deal(&setup, &board);
-    clock("verdict on phase 2 (n dealers' degree-test functionals)", start);
+    clock(
+        "verdict on phase 2 (n dealers' degree-test functionals)",
+        start,
+    );
     let start = Stamp::now();
     assert!(me.complain(&public).is_none());
     clock(
@@ -291,20 +298,31 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
 
     let start = Stamp::now();
     let share_commit = me.share_commit(&public).unwrap();
-    clock("phase 5: signed sums under 128 candidates, both commitments", start);
+    clock(
+        "phase 5: signed sums under 128 candidates, both commitments",
+        start,
+    );
     let share_commit_bytes = size(&share_commit);
     // The other seats' phase-5 posts carry their real commitment to t and
     // the projections, and no share tree: their rows are not in this process.
     let ties = par_map(&mut others, |s| {
         let v = seat(*s);
-        let tie = Some(v.dealing.as_ref().unwrap().tie(&setup, *s, &public.seed_signs));
+        let tie = Some(
+            v.dealing
+                .as_ref()
+                .unwrap()
+                .tie(&setup, *s, &public.seed_signs),
+        );
         v.post(Body::ShareCommit { root: [0; 32], tie })
     });
     post_all(&mut board, Some(share_commit), ties);
     board.beacon2 = known.2;
     let start = Stamp::now();
     public.after_share_commit(&setup, &board);
-    clock("verdict on phase 5 (the ties' functionals, R^T c once)", start);
+    clock(
+        "verdict on phase 5 (the ties' functionals, R^T c once)",
+        start,
+    );
 
     let start = Stamp::now();
     let fingerprint = me.fingerprint(&public).unwrap();
@@ -331,7 +349,10 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
     assert!(public.rebuild.is_empty());
     let (mut hint_bytes, mut reveal_bytes) = (0, 0);
     if named {
-        assert_eq!((step, public.named.clone(), public.pass), (Step::Rerun, vec![1], 1));
+        assert_eq!(
+            (step, public.named.clone(), public.pass),
+            (Step::Rerun, vec![1], 1)
+        );
         let (seen, wall) = total.get();
         println!("  first pass, in all: {seen:.3} s cpu {wall:.3} s wall");
         let start = Stamp::now();
@@ -360,12 +381,17 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
         let bad = seat(1);
         let reveals = par_map(&mut others, |s| {
             let openings = vec![bad.opening_for(*s).unwrap()];
-            world.validator(&tag, *s).post(Body::HintReveal { pass: 1, openings })
+            world
+                .validator(&tag, *s)
+                .post(Body::HintReveal { pass: 1, openings })
         });
         post_all(&mut board, Some(reveal), reveals);
         let start = Stamp::now();
         let step = public.after_hint_reveal(&setup, &board).unwrap();
-        clock("second pass: verdict (n rows of the named dealer, signs)", start);
+        clock(
+            "second pass: verdict (n rows of the named dealer, signs)",
+            start,
+        );
         assert_eq!((step, public.active.len()), (Step::Done, n - 1));
     } else {
         assert_eq!(step, Step::Done);
@@ -398,7 +424,9 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
         100.0 * signed_norm2(&public.signs[0], &projections) as f64 / AGG2 as f64
     );
 
-    let pool = Arc::new(PoolPublic::new(setup.clone(), public).expect("the verdict named every slot's signs"));
+    let pool = Arc::new(
+        PoolPublic::new(setup.clone(), public).expect("the verdict named every slot's signs"),
+    );
     let mut book = me.finish();
     let release = book
         .release(&world.keys[0], 0, keccak(&[b"block"]), keccak(&[b"cert"]))

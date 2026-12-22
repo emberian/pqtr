@@ -188,7 +188,11 @@ impl RoundSetup {
     }
 
     fn pad_of(&self, seed: &Seed, holder: Seat, dealer: Seat, index: u32, released: bool) -> Limbs {
-        let (holder, dealer, index) = (holder.to_le_bytes(), dealer.to_le_bytes(), index.to_le_bytes());
+        let (holder, dealer, index) = (
+            holder.to_le_bytes(),
+            dealer.to_le_bytes(),
+            index.to_le_bytes(),
+        );
         let parts: [&[u8]; 6] = [PAD, &self.id, seed, &holder, &dealer, &index];
         let mut x = match released {
             true => Xof::new(&parts),
@@ -732,7 +736,11 @@ impl RoundBook {
     /// seat does with the state it holds.
     #[cfg(test)]
     pub(crate) fn layer_unspent(&self, bind: &Binding, payload: &[u8]) -> Option<Layer> {
-        self.make(self.keys.setup.index(bind.height, bind.round)?, bind, payload)
+        self.make(
+            self.keys.setup.index(bind.height, bind.round)?,
+            bind,
+            payload,
+        )
     }
 
     /// The layer of the round at `index` from this state as it is.

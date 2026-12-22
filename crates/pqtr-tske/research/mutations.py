@@ -96,7 +96,7 @@ MUTATIONS = [
     ("degree test not masked", "dkg.rs", "(a == a2) as u32;", "0;",
      ["pooled_view"]),
     ("share released with the precommit instead of after the decision", "bft.rs",
-     "                        self.vote_with_layer(VoteKind::Precommit, Some(id), layer, out);\n", RELEASE_ON_PRECOMMIT,
+     'self.vote_with_layer(VoteKind::Precommit, Some(id), layer, out);', RELEASE_ON_PRECOMMIT,
      ["precommitted_block", "six_rounds_without_round_keys"]),
     ("shares of losing outcomes not erased at decision", "bft.rs",
      "                book.erase(i);", "                let _ = i;",
@@ -149,7 +149,9 @@ MUTATIONS = [
      "        out.extend(self.block);\n", "",
      ["a_layer_is_bound", "layers_for_two_values"]),
     ("shares in a layer not checked against the pool commitment", "bft.rs",
-     "                Some(_) if verify_share(&pools[p], slot, seat, &s.share, &s.salt, &s.path).is_ok() => {", "                Some(_) => {",
+     'Some(_)\n'
+     '                    if verify_share(&pools[p], slot, seat, &s.share, &s.salt, &s.path).is_ok() =>\n'
+     '                {', "                Some(_) => {",
      ["the_slow_path"]),
     ("vote signature does not cover the layer", "bft.rs",
      "            &[kind as u8, block.is_some() as u8, layer.is_some() as u8],\n            &height.to_le_bytes(),\n            &round.to_le_bytes(),\n            &block.unwrap_or_default(),\n            &layer.as_ref().map(Layer::digest).unwrap_or_default(),\n",
@@ -401,7 +403,7 @@ MUTATIONS = [
      "            && self.corrections.iter().flatten().all(|&c| c < Q)\n", "",
      ["layers_that_differ"]),
     ("the binomial sampler takes any parameter", "field.rs",
-     "        if eta == 2 || (eta > 0 && eta % 8 == 0) {", "        if eta > 0 {",
+     "        if eta == 2 || (eta > 0 && eta.is_multiple_of(8)) {", "        if eta > 0 {",
      ["samplers_have_the_stated_widths"]),
     # A named dealer leaves the key and the pool completes.
     ("a named dealer stays in the key", "dkg.rs",
@@ -569,7 +571,9 @@ MUTATIONS = [
     ("releases of slots of any later height are kept", "bft.rs",
      [("        let out_of_reach = slot.round > self.height.saturating_add(HEIGHTS_AHEAD)\n            || (settled && decided.is_none());",
        "        let out_of_reach = settled && decided.is_none();"),
-      ("        if round.saturating_add(1) < self.height || round > self.height.saturating_add(HEIGHTS_AHEAD) {",
+      ('if round.saturating_add(1) < self.height\n'
+     '            || round > self.height.saturating_add(HEIGHTS_AHEAD)\n'
+     '        {',
        "        if round.saturating_add(1) < self.height {")],
      None,
      ["a_release_of_a_slot_far_ahead"]),

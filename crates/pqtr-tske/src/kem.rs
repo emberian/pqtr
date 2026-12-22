@@ -173,7 +173,7 @@ pub fn key_valid(pk: &PublicKey, s: &PolyVec) -> bool {
 #[test]
 fn compress_is_the_rounded_quotient() {
     for x in 0..Q {
-        let want = ((((x as u64) << DV) + Q as u64 / 2) / Q as u64 & ((1 << DV) - 1)) as u8;
+        let want = (((((x as u64) << DV) + Q as u64 / 2) / Q as u64) & ((1 << DV) - 1)) as u8;
         assert_eq!(compress(x), want, "x = {x}");
     }
 }

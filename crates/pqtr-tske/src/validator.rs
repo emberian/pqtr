@@ -84,7 +84,12 @@ impl Dealing {
     #[cfg(test)]
     pub(crate) fn is_wiped(&self) -> bool {
         self.coef.iter().chain(&self.shares).all(|&x| x == 0)
-            && self.salts.iter().flatten().chain(&self.tie_salts).all(|s| *s == [0; 32])
+            && self
+                .salts
+                .iter()
+                .flatten()
+                .chain(&self.tie_salts)
+                .all(|s| *s == [0; 32])
             && self.trees.is_empty()
     }
 }
@@ -176,7 +181,13 @@ impl Dealing {
                 for r in 0..ROWS {
                     let honest = from_i64(rng.cbd(ETA_Y) as i64);
                     let value = chosen.as_ref().map_or(honest, |y| y[r]);
-                    share_coord(&mut coef, &mut shares, base + setup.off_y(pass) + r, value, rng);
+                    share_coord(
+                        &mut coef,
+                        &mut shares,
+                        base + setup.off_y(pass) + r,
+                        value,
+                        rng,
+                    );
                 }
             }
             let salts: Vec<[u8; 32]> = (0..n).map(|_| rng.bytes()).collect();
@@ -311,7 +322,10 @@ impl Dealing {
     /// the pass in progress to its shares, under the functionals every
     /// dealer answers.
     pub fn ties(&self, setup: &Setup, public: &Public) -> (Vec<Fp>, Vec<Fp>) {
-        (self.combine(setup, &public.ww), self.combine(setup, &public.pw))
+        (
+            self.combine(setup, &public.ww),
+            self.combine(setup, &public.pw),
+        )
     }
 
     /// The matrices of `pass`: every pass has its own, from the one seed.
@@ -370,7 +384,14 @@ impl Dealing {
             salt: self.tie_salts[0],
             leaves: leaves.to_vec(),
         };
-        Body::Fingerprint { t, wt, h, v, w, open }
+        Body::Fingerprint {
+            t,
+            wt,
+            h,
+            v,
+            w,
+            open,
+        }
     }
 
     /// The phase-6 post, which is the first message to show this dealer's
@@ -378,7 +399,12 @@ impl Dealing {
     /// posts only if their pass runs. It takes the dealing: when the posts
     /// exist the dealing does not, and dropping it has wiped the sharing
     /// polynomials and the shares.
-    pub fn into_fingerprint(self, setup: &Setup, dealer: Seat, public: &Public) -> (Body, Vec<Body>) {
+    pub fn into_fingerprint(
+        self,
+        setup: &Setup,
+        dealer: Seat,
+        public: &Public,
+    ) -> (Body, Vec<Body>) {
         let leaves = self.tie_leaves(setup, dealer, &public.seed_signs);
         let spare = (1..setup.masks)
             .map(|pass| self.hint_body(setup, public, pass, &leaves))
@@ -802,7 +828,8 @@ impl Validator {
         if !public.active.contains(&self.seat) {
             return None;
         }
-        let wanted = |b: &&Body| matches!(b, Body::Hint { pass, .. } if *pass as usize == public.pass);
+        let wanted =
+            |b: &&Body| matches!(b, Body::Hint { pass, .. } if *pass as usize == public.pass);
         let body = self.spare.iter().find(wanted)?.clone();
         Some(self.post(body))
     }

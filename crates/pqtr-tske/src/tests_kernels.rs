@@ -233,7 +233,12 @@ mod old {
             })
         }
 
-        pub fn add_transpose(&self, c: &[u32], weights: &mut [u32], at: impl Fn(usize, usize) -> usize) {
+        pub fn add_transpose(
+            &self,
+            c: &[u32],
+            weights: &mut [u32],
+            at: impl Fn(usize, usize) -> usize,
+        ) {
             for a in 0..FP {
                 for r in 0..ROWS {
                     let cr = c[a * ROWS + r];
@@ -291,7 +296,12 @@ fn stream(tag: &str) -> Xof {
 
 /// Vectors of `len` reduced values: the extremes, then random ones.
 fn vectors(x: &mut Xof, len: usize, random: usize) -> Vec<Vec<u32>> {
-    let mut out = vec![vec![0; len], vec![Q - 1; len], vec![Q / 2; len], vec![Q / 2 + 1; len]];
+    let mut out = vec![
+        vec![0; len],
+        vec![Q - 1; len],
+        vec![Q / 2; len],
+        vec![Q / 2 + 1; len],
+    ];
     out.extend((0..random).map(|_| x.fq_vec(len)));
     out
 }
@@ -314,19 +324,37 @@ fn field_operations_are_the_old_ones() {
             assert_eq!(field::mul(a, b), old::mul(a, b));
         }
     }
-    let mut wide = vec![0u64, 1, Q as u64 - 1, Q as u64, Q as u64 + 1, u64::MAX, u64::MAX - 1, 1 << 63];
+    let mut wide = vec![
+        0u64,
+        1,
+        Q as u64 - 1,
+        Q as u64,
+        Q as u64 + 1,
+        u64::MAX,
+        u64::MAX - 1,
+        1 << 63,
+    ];
     wide.extend((0..64).flat_map(|s| [(1u64 << s) - 1, 1u64 << s, (Q as u64) << s.min(44)]));
     wide.extend((0..2000).map(|_| u64::from_le_bytes(x.bytes())));
     for &v in &wide {
         assert_eq!(field::reduce(v) as u64, v % Q as u64, "{v}");
-        for s in [v as i64, (v as i64).wrapping_neg(), (v >> 20) as i64, -((v >> 20) as i64)] {
+        for s in [
+            v as i64,
+            (v as i64).wrapping_neg(),
+            (v >> 20) as i64,
+            -((v >> 20) as i64),
+        ] {
             assert_eq!(field::from_i64(s), old::from_i64(s), "{s}");
         }
     }
     assert_eq!(field::from_i64(i64::MIN), old::from_i64(i64::MIN));
     for len in [1usize, 7, 256, 2832] {
         for v in vectors(&mut x, len, 4) {
-            let weights: Vec<u32> = if v[0] == Q - 1 { vec![Q - 1; FP * len] } else { x.fq_vec(FP * len) };
+            let weights: Vec<u32> = if v[0] == Q - 1 {
+                vec![Q - 1; FP * len]
+            } else {
+                x.fq_vec(FP * len)
+            };
             assert_eq!(field::fp_dot(&weights, &v), old::fp_dot(&weights, &v));
         }
     }
@@ -429,7 +457,10 @@ fn a_dealers_polynomials_are_the_old_ones() {
     let mut x = stream("dealer");
     let dealing = Dealing::generate(setup, 3, &mut stream("dealer-rng"));
     for weights in vectors(&mut x, FP * coords, 3) {
-        assert_eq!(dealing.combine(setup, &weights), old::combine(&dealing.coef, w, coords, &weights));
+        assert_eq!(
+            dealing.combine(setup, &weights),
+            old::combine(&dealing.coef, w, coords, &weights)
+        );
     }
     let rho2: Vec<Vec<u32>> = vec![x.fq_vec(FP * KN), vec![Q - 1; FP * KN]];
     let want: Vec<Vec<Fp>> = (0..2)
@@ -442,7 +473,13 @@ fn a_dealers_polynomials_are_the_old_ones() {
 /// share, as one digest.
 fn generation_digest(tag: &str) -> String {
     let world = World::new(tag, 7, None, slots(1..3, &[0, 1]));
-    let out = run_dkg(&world.setup, world.honest_except(tag, &[]), &mut Silent, beacons(tag)).unwrap();
+    let out = run_dkg(
+        &world.setup,
+        world.honest_except(tag, &[]),
+        &mut Silent,
+        beacons(tag),
+    )
+    .unwrap();
     let mut enc = out.board.digest(crate::dkg::Phase::HintReveal2).to_vec();
     for t in &out.pool.t {
         ring::pack_bits(ring::flat(t), 32, &mut enc);

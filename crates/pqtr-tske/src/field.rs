@@ -117,7 +117,7 @@ pub struct Cbd {
 
 impl Cbd {
     pub const fn new(eta: usize) -> Option<Self> {
-        if eta == 2 || (eta > 0 && eta % 8 == 0) {
+        if eta == 2 || (eta > 0 && eta.is_multiple_of(8)) {
             Some(Self { eta })
         } else {
             None
@@ -236,7 +236,7 @@ impl Xof {
         while out.len() < len {
             let want = &mut buf[..3 * (len - out.len())];
             self.reader.read(want);
-            for c in want.chunks_exact(3) {
+            for c in want.as_chunks::<3>().0 {
                 let x = (c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16) & 0xF_FFFF;
                 if x < Q {
                     out.push(x);

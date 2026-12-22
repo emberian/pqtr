@@ -420,7 +420,12 @@ fn six_rounds_of_relocking_leave_the_losing_slot_sealed() {
         for round in 0..6 {
             let index = st.keys().setup.index(1, round).unwrap();
             for m in 0..7 {
-                assert_eq!(book.granted(m, index), Some([0; LIMBS]), "seat {}", node.seat);
+                assert_eq!(
+                    book.granted(m, index),
+                    Some([0; LIMBS]),
+                    "seat {}",
+                    node.seat
+                );
             }
         }
     }
@@ -1213,9 +1218,8 @@ fn a_validator_that_made_its_layer_no_longer_opens_it() {
     let (keys, mut books) = epoch_books(7, 2, 3);
     let t = keys.setup.threshold();
     let wiped: Vec<(Seat, Limbs)> = (0..7).map(|m| (m, [0; LIMBS])).collect();
-    let before: Vec<Vec<(Seat, Limbs)>> = (0..keys.setup.count())
-        .map(|i| books[3].held(i))
-        .collect();
+    let before: Vec<Vec<(Seat, Limbs)>> =
+        (0..keys.setup.count()).map(|i| books[3].held(i)).collect();
     let at = |height: u64, round: u32| Binding {
         height,
         ..bind(3, round)
@@ -1325,7 +1329,9 @@ fn seeds_are_erased_by_height_and_absent_outside_the_epoch() {
     // sealing key of that round: they open the layer it makes.
     let own_pads = |book: &RoundBook, height: u64, round: u32| -> Vec<(Seat, Limbs)> {
         let index = keys.setup.index(height, round).unwrap();
-        (0..4).map(|m| (m, book.granted(m, index).unwrap())).collect()
+        (0..4)
+            .map(|m| (m, book.granted(m, index).unwrap()))
+            .collect()
     };
     let wiped: Vec<(Seat, Limbs)> = (0..4).map(|m| (m, [0; LIMBS])).collect();
     let later = Binding {
@@ -1597,7 +1603,9 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
     );
     let mut x = Xof::new(&[b"measure-layer"]);
     // A validator's share tree has a leaf per slot and sign candidate.
-    let depth = (pool_slots * CANDIDATES).next_power_of_two().trailing_zeros() as usize;
+    let depth = (pool_slots * CANDIDATES)
+        .next_power_of_two()
+        .trailing_zeros() as usize;
     let share = |x: &mut Xof, slot: u32| VoteShare {
         pool: x.bytes(),
         slot,
@@ -1708,7 +1716,10 @@ fn a_layers_wire_length_is_the_length_of_its_encoding() {
                     assert_eq!(layer.encode().len(), seed + corr + tag + sealed);
                     // Each part is the growth of the encoding with its list.
                     let alone = |l: Layer| l.encode().len() - empty;
-                    assert_eq!(seed - shape(0, 0, 0, 0).wire_len().0, alone(shape(siblings, 0, 0, 0)));
+                    assert_eq!(
+                        seed - shape(0, 0, 0, 0).wire_len().0,
+                        alone(shape(siblings, 0, 0, 0))
+                    );
                     assert_eq!(corr - 8, alone(shape(0, corrections, 0, 0)));
                     assert_eq!(tag - 8, alone(shape(0, 0, tags, 0)));
                     assert_eq!(sealed - 8, alone(shape(0, 0, 0, inner)));
@@ -1765,20 +1776,37 @@ fn layers_that_differ_never_share_a_digest_or_a_signature() {
     let vote = |seat: Seat, layer: &Layer| {
         let block = Some([7; 32]);
         let key = &keys[seat as usize];
-        Vote::sign_with_layer(9, key, seat, VoteKind::Precommit, 5, 0, block, Some(layer.clone()))
+        Vote::sign_with_layer(
+            9,
+            key,
+            seat,
+            VoteKind::Precommit,
+            5,
+            0,
+            block,
+            Some(layer.clone()),
+        )
     };
     // Seat 1 signs a vote with an honest layer. The same signature under the
     // other layer must not be a vote, and the two together no evidence.
     let honest = with(&|l| l.corrections[0][1] = 1);
     let forged = with(&|l| l.corrections[0][0] = 1 << 20);
-    assert_ne!(honest.digest(), forged.digest(), "one digest for two layers");
+    assert_ne!(
+        honest.digest(),
+        forged.digest(),
+        "one digest for two layers"
+    );
     let signed = vote(1, &honest);
     assert!(signed.verify(&chain));
     let mut relabelled = signed.clone();
     relabelled.layer = Some(forged);
     assert!(!relabelled.verify(&chain), "a relabelled vote verifies");
     let evidence = Evidence::DoubleVote(signed, relabelled);
-    assert_eq!(evidence.verify(&chain, &[]), None, "an honest seat is framed");
+    assert_eq!(
+        evidence.verify(&chain, &[]),
+        None,
+        "an honest seat is framed"
+    );
     // Not votes, even under their sender's own signature.
     for bad in [
         with(&|l| l.corrections[1][LIMBS - 1] = Q),

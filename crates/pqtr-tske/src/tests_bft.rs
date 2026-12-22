@@ -579,10 +579,11 @@ pub(crate) fn random_schedules(rounds: Option<u32>) {
             let mut blocks: Vec<Block> = vec![];
             for _ in 0..400 {
                 for (_, m) in &st.net.log {
-                    if let Msg::Proposal(p) = m {
-                        if p.block.height == height && !blocks.contains(&p.block) {
-                            blocks.push(p.block.clone());
-                        }
+                    if let Msg::Proposal(p) = m
+                        && p.block.height == height
+                        && !blocks.contains(&p.block)
+                    {
+                        blocks.push(p.block.clone());
                     }
                 }
                 let to = honest[x.below(honest.len() as u64) as usize];
@@ -788,7 +789,15 @@ fn node(st: &Stage, seat: Seat) -> &Node {
 
 fn signed_vote(st: &Stage, seat: Seat, kind: VoteKind, height: u64, round: u32, tag: u32) -> Vote {
     let block = Some(keccak(&[b"some block", &tag.to_le_bytes()]));
-    Vote::sign(9, &st.world.keys[seat as usize], seat, kind, height, round, block)
+    Vote::sign(
+        9,
+        &st.world.keys[seat as usize],
+        seat,
+        kind,
+        height,
+        round,
+        block,
+    )
 }
 
 /// Messages for heights a node has not reached are verified before they are
@@ -890,7 +899,8 @@ fn an_equivocators_votes_count_wherever_they_arrive() {
         // Seat 0 has the proposal and the prevotes of seats 0, 1 and 2:
         // three of the five a quorum needs.
         st.net.deliver_where(&[0, 1, 2], proposal(0));
-        st.net.deliver_where(&[0], votes(VoteKind::Prevote, 0, &[0, 1, 2]));
+        st.net
+            .deliver_where(&[0], votes(VoteKind::Prevote, 0, &[0, 1, 2]));
         for seat in z {
             let noise: Vec<usize> = (0..extra)
                 .map(|tag| {
@@ -908,7 +918,10 @@ fn an_equivocators_votes_count_wherever_they_arrive() {
         let locked = st.net.log.iter().any(|(from, m)| {
             matches!(m, Msg::Vote(v) if *from == 0 && v.kind == VoteKind::Precommit && v.block == Some(id))
         });
-        assert!(locked, "votes for other values first: {flood_first}, {extra} of them");
+        assert!(
+            locked,
+            "votes for other values first: {flood_first}, {extra} of them"
+        );
     }
 }
 
@@ -940,7 +953,10 @@ fn a_proposer_cannot_fill_a_node_with_proposals() {
     for (carried, kept) in [(most + 1, 0), (most, 1)] {
         let idx = st.propose(6, 5, block(99, carried), -1);
         st.net.deliver(idx, 0);
-        assert_eq!(node(&st, 0).stored().proposals - before, 1 + FAR_ROUNDS + kept);
+        assert_eq!(
+            node(&st, 0).stored().proposals - before,
+            1 + FAR_ROUNDS + kept
+        );
     }
 }
 
@@ -1031,12 +1047,23 @@ fn releases_are_checked_once_and_kept_per_seat_and_slot() {
 #[test]
 fn the_first_proposer_of_a_chain_from_height_zero_carries_nothing() {
     let mut st = stage("height-zero", &[0, 3]);
-    let mut n0 = Node::new(0, st.world.keys[0].clone(), st.net.chain.clone(), st.genesis, 0);
+    let mut n0 = Node::new(
+        0,
+        st.world.keys[0].clone(),
+        st.net.chain.clone(),
+        st.genesis,
+        0,
+    );
     let book = st.loot.remove(&0).unwrap();
     assert!(n0.add_pool(st.pool.clone(), book).unwrap().is_empty());
     let key3 = st.world.keys[3].clone();
     let slot = st.slot(1, 0);
-    let r = st.loot.get_mut(&3).unwrap().release(&key3, slot, [1; 32], [2; 32]).unwrap();
+    let r = st
+        .loot
+        .get_mut(&3)
+        .unwrap()
+        .release(&key3, slot, [1; 32], [2; 32])
+        .unwrap();
     n0.handle(&Msg::Release(r));
     assert_eq!(n0.stored().releases, 1);
     let out = n0.start_round(0);
@@ -1062,11 +1089,19 @@ fn a_node_far_behind_catches_up_from_messages_in_any_order() {
     st.net.deliver_where(&others, |_, _| true);
     let votes_of_6 = |_: Seat, m: &Msg| matches!(m, Msg::Vote(v) if v.height == 6);
     for _ in 0..12 {
-        others.iter().for_each(|&s| st.net.timeout(s, Timeout::Propose));
+        others
+            .iter()
+            .for_each(|&s| st.net.timeout(s, Timeout::Propose));
         st.net.deliver_where(&others, votes_of_6);
-        others.iter().for_each(|&s| st.net.timeout(s, Timeout::Precommit));
+        others
+            .iter()
+            .for_each(|&s| st.net.timeout(s, Timeout::Precommit));
     }
-    assert!(others.iter().all(|&s| (node(&st, s).height, node(&st, s).round) == (6, 12)));
+    assert!(
+        others
+            .iter()
+            .all(|&s| (node(&st, s).height, node(&st, s).round) == (6, 12))
+    );
     assert_eq!((node(&st, 6).height, node(&st, 6).round), (1, 0));
 
     for idx in (0..st.net.log.len()).rev() {
@@ -1075,19 +1110,29 @@ fn a_node_far_behind_catches_up_from_messages_in_any_order() {
     let n6 = node(&st, 6);
     assert_eq!((n6.height, n6.round), (6, 0));
     let held = n6.stored();
-    assert_eq!((held.ahead, held.decisions, held.decided), (0, 0, 5), "{held:?}");
+    assert_eq!(
+        (held.ahead, held.decisions, held.decided),
+        (0, 0, 5),
+        "{held:?}"
+    );
     assert!((1..=5).all(|h| n6.decided[&h].0 == node(&st, 0).decided[&h].0));
 
     // The others' next votes are in round 12: beyond the window of a node
     // in round 0, and f+1 of them move it there.
-    others.iter().for_each(|&s| st.net.timeout(s, Timeout::Propose));
-    st.net.deliver_where(&[6], |_, m| matches!(m, Msg::Vote(v) if v.height == 6 && v.round == 12));
+    others
+        .iter()
+        .for_each(|&s| st.net.timeout(s, Timeout::Propose));
+    st.net.deliver_where(
+        &[6],
+        |_, m| matches!(m, Msg::Vote(v) if v.height == 6 && v.round == 12),
+    );
     assert_eq!((node(&st, 6).height, node(&st, 6).round), (6, 12));
 
     // Round 12 ends without a value; seat 5 proposes in round 13.
     st.net.timeout(6, Timeout::Propose);
     st.net.deliver_where(&all, votes_of_6);
-    all.iter().for_each(|&s| st.net.timeout(s, Timeout::Precommit));
+    all.iter()
+        .for_each(|&s| st.net.timeout(s, Timeout::Precommit));
     let upto_6 = |_: Seat, m: &Msg| match m {
         Msg::Proposal(p) => p.block.height <= 6,
         Msg::Vote(v) => v.height <= 6,
@@ -1096,7 +1141,10 @@ fn a_node_far_behind_catches_up_from_messages_in_any_order() {
     };
     st.net.deliver_where(&all, upto_6);
     let decided = &node(&st, 0).decided[&6].0;
-    assert!(all.iter().all(|&s| node(&st, s).height == 7 && node(&st, s).decided[&6].0 == *decided));
+    assert!(
+        all.iter()
+            .all(|&s| node(&st, s).height == 7 && node(&st, s).decided[&6].0 == *decided)
+    );
     let voted = st.net.log.iter().any(|(from, m)| {
         matches!(m, Msg::Vote(v) if *from == 6 && v.height == 6 && v.round == 13 && v.block == Some(decided.hash()))
     });
@@ -1105,7 +1153,12 @@ fn a_node_far_behind_catches_up_from_messages_in_any_order() {
 
 /// A run of decided blocks above `parent`, one per height from `from`, each
 /// with the precommits of the first quorum of seats.
-fn decisions(keys: &[Arc<crate::sig::SigningKey>], parent: Hash, from: u64, count: u64) -> Vec<Msg> {
+fn decisions(
+    keys: &[Arc<crate::sig::SigningKey>],
+    parent: Hash,
+    from: u64,
+    count: u64,
+) -> Vec<Msg> {
     let quorum = keys.len() - (keys.len() - 1) / 3;
     let mut parent = parent;
     (from..from + count)
@@ -1120,7 +1173,17 @@ fn decisions(keys: &[Arc<crate::sig::SigningKey>], parent: Hash, from: u64, coun
             };
             let id = block.hash();
             let votes = (0..quorum as Seat)
-                .map(|s| Vote::sign(9, &keys[s as usize], s, VoteKind::Precommit, height, 0, Some(id)))
+                .map(|s| {
+                    Vote::sign(
+                        9,
+                        &keys[s as usize],
+                        s,
+                        VoteKind::Precommit,
+                        height,
+                        0,
+                        Some(id),
+                    )
+                })
                 .collect();
             parent = id;
             let cert = Cert {
@@ -1184,7 +1247,10 @@ fn decisions_newest_first_are_applied_without_a_deeper_stack() {
     });
     let (reached, height, held) = node.unwrap().join().expect("the node's thread returned");
     assert_eq!(reached, 2 + DECISIONS_AHEAD);
-    assert_eq!((height, held.decisions, held.decided), (HEIGHTS + 1, 0, DECIDED_KEPT as usize));
+    assert_eq!(
+        (height, held.decisions, held.decided),
+        (HEIGHTS + 1, 0, DECIDED_KEPT as usize)
+    );
 }
 
 /// A precommit timeout in the last round a vote can name leaves the node
@@ -1231,7 +1297,10 @@ fn public_functions_refuse_what_they_cannot_take() {
     let st = stage("typed", &[]);
     let roster = st.world.setup.roster.clone();
     assert_eq!(Chain::new(9, vec![]).err(), Some(RosterSize(0)));
-    assert_eq!(Chain::new(9, roster[..3].to_vec()).err(), Some(RosterSize(3)));
+    assert_eq!(
+        Chain::new(9, roster[..3].to_vec()).err(),
+        Some(RosterSize(3))
+    );
     let chain = Chain::new(9, roster).unwrap();
     let empty = Chain {
         chain_id: 9,
@@ -1253,8 +1322,14 @@ fn public_functions_refuse_what_they_cannot_take() {
 
     let share = vec![0u32; KN];
     let seat_7 = BTreeMap::from([(7 as Seat, share.as_slice())]);
-    assert_eq!(interpolate(&st.pool, 0, &seat_7), Err(CombineError::Seat(7)));
-    assert_eq!(interpolate(&st.pool, 99, &BTreeMap::new()), Err(CombineError::Slot));
+    assert_eq!(
+        interpolate(&st.pool, 0, &seat_7),
+        Err(CombineError::Seat(7))
+    );
+    assert_eq!(
+        interpolate(&st.pool, 99, &BTreeMap::new()),
+        Err(CombineError::Slot)
+    );
     let unfinished = PoolPublic::new(st.world.setup.clone(), crate::dkg::Public::default());
     assert!(matches!(unfinished, Err(crate::pool::Unfinished)));
 
@@ -1273,7 +1348,16 @@ fn public_functions_refuse_what_they_cannot_take() {
     };
     let vote = |corrections: usize| {
         let (key, id) = (&st.world.keys[0], Some([3; 32]));
-        Vote::sign_with_layer(9, key, 0, VoteKind::Precommit, 1, 0, id, Some(layer(corrections)))
+        Vote::sign_with_layer(
+            9,
+            key,
+            0,
+            VoteKind::Precommit,
+            1,
+            0,
+            id,
+            Some(layer(corrections)),
+        )
     };
     assert!(vote(7).verify(&chain) && !vote(8).verify(&chain));
 }

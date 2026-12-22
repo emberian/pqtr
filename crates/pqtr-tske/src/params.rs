@@ -232,7 +232,9 @@ impl Setup {
         slots: Vec<Slot>,
         privacy: usize,
     ) -> Result<Self, SetupError> {
-        Self::with_masks(chain_id, epoch, pool, roster, dealers, slots, privacy, MASKS)
+        Self::with_masks(
+            chain_id, epoch, pool, roster, dealers, slots, privacy, MASKS,
+        )
     }
 
     /// As [Self::with_privacy], with `masks` projection passes instead of
@@ -250,7 +252,17 @@ impl Setup {
         privacy: usize,
         masks: usize,
     ) -> Result<Self, SetupError> {
-        Self::with_target(chain_id, epoch, pool, roster, dealers, slots, privacy, masks, TARGET_BITS)
+        Self::with_target(
+            chain_id,
+            epoch,
+            pool,
+            roster,
+            dealers,
+            slots,
+            privacy,
+            masks,
+            TARGET_BITS,
+        )
     }
 
     /// A setup with every pass the protocol has phases for, whatever its
@@ -267,7 +279,9 @@ impl Setup {
         privacy: usize,
         masks: usize,
     ) -> Result<Self, SetupError> {
-        Self::with_target(chain_id, epoch, pool, roster, dealers, slots, privacy, masks, 0.0)
+        Self::with_target(
+            chain_id, epoch, pool, roster, dealers, slots, privacy, masks, 0.0,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

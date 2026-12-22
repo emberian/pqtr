@@ -261,7 +261,9 @@ pub fn run_dkg(
     let absent = public.absent.iter().copied().collect();
     let rebuilt = public.rebuild.iter().copied().collect();
     let passes = public.pass + 1;
-    let pool = Arc::new(PoolPublic::new(setup.clone(), public).expect("the verdict named every slot's signs"));
+    let pool = Arc::new(
+        PoolPublic::new(setup.clone(), public).expect("the verdict named every slot's signs"),
+    );
     let books = honest.into_iter().map(Validator::finish).collect();
     Ok(Outcome {
         board,

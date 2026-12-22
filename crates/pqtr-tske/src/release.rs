@@ -4,7 +4,7 @@
 use crate::dkg::{share_leaf, share_leaf_index};
 use crate::field::{Fp, add, fp_dot, fp_sub, mul};
 use crate::kem::key_valid;
-use crate::params::{Setup, CANDIDATES, KN, Q_BITS, Seat};
+use crate::params::{CANDIDATES, KN, Q_BITS, Seat, Setup};
 use crate::pool::PoolPublic;
 use crate::ring::{
     PolyVec, all_reduced, flat, pack_bits, pack_fq, packed_len, unpack_bits, vec_from_flat,
@@ -92,7 +92,13 @@ impl SignedRelease {
     pub fn wire_len(&self) -> (usize, usize) {
         let r = &self.rel;
         (
-            32 + 4 + 2 + 64 + packed_len(r.share.len(), Q_BITS) + 5 + 32 * r.path.siblings.len() + 32,
+            32 + 4
+                + 2
+                + 64
+                + packed_len(r.share.len(), Q_BITS)
+                + 5
+                + 32 * r.path.siblings.len()
+                + 32,
             SIG_LEN,
         )
     }
@@ -121,7 +127,12 @@ impl Drop for VoteShare {
 /// Names the slot and shows no share.
 impl std::fmt::Debug for VoteShare {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "VoteShare(pool {:02x?}, slot {})", &self.pool[..4], self.slot)
+        write!(
+            f,
+            "VoteShare(pool {:02x?}, slot {})",
+            &self.pool[..4],
+            self.slot
+        )
     }
 }
 

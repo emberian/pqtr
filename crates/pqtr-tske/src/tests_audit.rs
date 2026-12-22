@@ -678,7 +678,7 @@ fn a_node_takes_only_its_chains_pools_and_settles_late_ones() {
         },
         Evidence::BadRelease(r.clone()),
     ] {
-        assert_eq!(ev.verify(&st.net.chain, &[pool.clone()]), None);
+        assert_eq!(ev.verify(&st.net.chain, std::slice::from_ref(&pool)), None);
     }
 }
 
@@ -758,8 +758,12 @@ fn a_release_of_a_slot_far_ahead_is_not_kept() {
         pool.slot_index(&slot).unwrap()
     };
     let key3 = st.world.keys[3].clone();
-    let near = book3.release(&key3, slot_at(edge), [1; 32], [0; 32]).unwrap();
-    let far = book3.release(&key3, slot_at(edge + 1), [1; 32], [0; 32]).unwrap();
+    let near = book3
+        .release(&key3, slot_at(edge), [1; 32], [0; 32])
+        .unwrap();
+    let far = book3
+        .release(&key3, slot_at(edge + 1), [1; 32], [0; 32])
+        .unwrap();
     assert_eq!(verify_release(&pool, &far), Ok(()));
     let node = st.net.nodes[0].as_mut().unwrap();
     assert!(node.add_pool(pool.clone(), book0).unwrap().is_empty());
@@ -785,7 +789,13 @@ fn an_early_release_is_evidence_whichever_comes_first() {
     let mut st = stage("audit-early-order", &z);
     let honest = [0u16, 2, 4, 5, 6];
     let far_round = 3 + HEIGHTS_AHEAD + 1;
-    let mut later = pool_for(&st.world, "audit-early-far", (9, 1, 1), far_round..far_round + 1, &[0]);
+    let mut later = pool_for(
+        &st.world,
+        "audit-early-far",
+        (9, 1, 1),
+        far_round..far_round + 1,
+        &[0],
+    );
     let mut book3 = None;
     for book in later.books.drain(..) {
         match st.net.nodes[book.seat as usize].as_mut() {
@@ -800,7 +810,12 @@ fn an_early_release_is_evidence_whichever_comes_first() {
     // height 2, twice more under other blocks, and a release of a slot
     // further ahead than a node keeps releases for.
     let near_slot = st.slot(2, 1);
-    let near = st.loot.get_mut(&3).unwrap().release(&key3, near_slot, [1; 32], [0; 32]).unwrap();
+    let near = st
+        .loot
+        .get_mut(&3)
+        .unwrap()
+        .release(&key3, near_slot, [1; 32], [0; 32])
+        .unwrap();
     let other = |block: u8| {
         let mut r = near.clone();
         r.rel.block = [block; 32];
@@ -827,7 +842,10 @@ fn an_early_release_is_evidence_whichever_comes_first() {
         nonce: 1,
     };
     st.propose(1, 0, b1.clone(), -1);
-    st.net.deliver_where(&honest, |_, m| !matches!(m, Msg::Release(r) if r.rel.seat == 3));
+    st.net.deliver_where(
+        &honest,
+        |_, m| !matches!(m, Msg::Release(r) if r.rel.seat == 3),
+    );
     let node = |st: &Stage, seat: Seat| -> (u64, Vec<(Hash, u32)>) {
         let node = st.net.nodes[seat as usize].as_ref().unwrap();
         assert_eq!(node.decided[&1].0, b1);
@@ -871,7 +889,9 @@ fn an_opening_of_the_wrong_shape_is_refused_on_receipt() {
     use crate::validator::OpeningRefused;
     let mut d = dealt("audit-shape");
     let real = d.vals[0].opening_for(1).unwrap();
-    let garbled: Vec<Opening> = (1..=INBOX_PER_DEALER as u32).map(|k| d.garbled(k)).collect();
+    let garbled: Vec<Opening> = (1..=INBOX_PER_DEALER as u32)
+        .map(|k| d.garbled(k))
+        .collect();
     let v = &mut d.vals[1];
     let reshapes: [&dyn Fn(&mut Opening); 6] = [
         &|o| o.shares.extend(vec![0; 1 << 20]),
@@ -896,5 +916,8 @@ fn an_opening_of_the_wrong_shape_is_refused_on_receipt() {
     assert_eq!(v.holdings().openings, INBOX_PER_DEALER);
     // Nothing of an opening is printed but its size.
     let shown = format!("{real:?}");
-    assert!(shown.contains("dealer: 0, to: 1") && !shown.contains(&real.shares[0].to_string()), "{shown}");
+    assert!(
+        shown.contains("dealer: 0, to: 1") && !shown.contains(&real.shares[0].to_string()),
+        "{shown}"
+    );
 }
