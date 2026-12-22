@@ -410,6 +410,7 @@ impl Wire for DealHeader {
         w.index(self.dealer);
         self.proof.put(w);
         w.hash(&self.env_root);
+        w.seq(&self.key_commits);
     }
     fn get(r: &mut Reader) -> Result<Self, DecodeError> {
         Ok(Self {
@@ -417,6 +418,7 @@ impl Wire for DealHeader {
             dealer: r.index()?,
             proof: r.get()?,
             env_root: r.hash()?,
+            key_commits: r.seq()?,
         })
     }
 }
@@ -447,18 +449,13 @@ impl Wire for Complaint {
         w.index(self.dealer);
         match &self.kind {
             ComplaintKind::Missing => w.u8(0),
-            ComplaintKind::Open {
-                ct,
-                env_path,
-                pair_key,
-                pair_sig,
-            } => {
+            ComplaintKind::Open { ct, env_path, key } => {
                 w.u8(1);
                 w.bytes(ct);
                 env_path.put(w);
-                w.hash(pair_key);
-                w.bytes(pair_sig);
+                w.hash(key);
             }
+            ComplaintKind::KeyMismatch => w.u8(2),
         }
     }
     fn get(r: &mut Reader) -> Result<Self, DecodeError> {
@@ -470,9 +467,9 @@ impl Wire for Complaint {
             1 => ComplaintKind::Open {
                 ct: Arc::new(r.bytes()?),
                 env_path: r.get()?,
-                pair_key: r.hash()?,
-                pair_sig: r.bytes()?,
+                key: r.hash()?,
             },
+            2 => ComplaintKind::KeyMismatch,
             _ => return Err(DecodeError::Tag),
         };
         Ok(Self {
@@ -487,9 +484,13 @@ impl Wire for Complaint {
 impl Wire for Answer {
     fn put(&self, w: &mut Writer) {
         self.envelope.put(w);
+        self.key.put(w);
     }
     fn get(r: &mut Reader) -> Result<Self, DecodeError> {
-        Ok(Self { envelope: r.get()? })
+        Ok(Self {
+            envelope: r.get()?,
+            key: r.get()?,
+        })
     }
 }
 

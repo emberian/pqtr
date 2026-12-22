@@ -219,7 +219,7 @@ pub struct Sim {
 /// Wire size of a transaction.
 pub fn tx_wire_bytes(setup: &Setup, tx: &Tx) -> usize {
     match tx {
-        Tx::Header(m) => header_wire_bytes(&DealingSpec::prep(setup, m.body.session.pool)),
+        Tx::Header(m) => header_wire_bytes(&DealingSpec::prep(setup, m.body.session.pool), setup.n),
         Tx::Complaint(m) => complaint_wire_bytes(&m.body),
         Tx::Answer(m) => m.body.envelope.wire_bytes() + sig::SIG_LEN + 4,
         Tx::Done(k) => 8 + 2 + k.id.len() + k.bytes.len(),
@@ -228,20 +228,19 @@ pub fn tx_wire_bytes(setup: &Setup, tx: &Tx) -> usize {
 
 /// Wire size of a dealer's header: session, dealer, the proof, the envelope root and the
 /// signature.
-pub fn header_wire_bytes(spec: &DealingSpec) -> usize {
-    25 + 8 + 64 + sig::SIG_LEN + v3s::proof_wire_bytes(&spec.shape(), spec.q_bits)
+/// Wire size of a dealing header among `n` parties: session, dealer, the two roots, the
+/// signature, the proof, and one key commitment per party (`usable.md` E4).
+pub fn header_wire_bytes(spec: &DealingSpec, n: usize) -> usize {
+    25 + 8 + 64 + sig::SIG_LEN + v3s::proof_wire_bytes(&spec.shape(), spec.q_bits) + 32 * n
 }
 
 fn complaint_wire_bytes(c: &Complaint) -> usize {
     let base = 25 + 16 + 1 + sig::SIG_LEN;
     match &c.kind {
-        dealing::ComplaintKind::Missing => base,
-        dealing::ComplaintKind::Open {
-            ct,
-            env_path,
-            pair_sig,
-            ..
-        } => base + 32 + ct.len() + 4 + 32 * env_path.siblings.len() + pair_sig.len(),
+        dealing::ComplaintKind::Missing | dealing::ComplaintKind::KeyMismatch => base,
+        dealing::ComplaintKind::Open { ct, env_path, .. } => {
+            base + 32 + ct.len() + 4 + 32 * env_path.siblings.len()
+        }
     }
 }
 
@@ -488,7 +487,7 @@ impl Sim {
         let t_start = Instant::now();
         let mut stats = DealingStats {
             dealers: spec.dealers.len(),
-            header_bytes: header_wire_bytes(spec),
+            header_bytes: header_wire_bytes(spec, n),
             ..Default::default()
         };
         let mut headers: BTreeMap<usize, Arc<Signed<DealHeader>>> = BTreeMap::new();
@@ -529,9 +528,14 @@ impl Sim {
                     .iter_mut()
                     .filter(|v| group.contains(&v.index))
                     .collect();
+                // A validator that can no longer deal the session (its keys for it are erased,
+                // `usable.md` E2) deals nothing.
                 par_map_mut(&mut dealers, threads, |_, v| {
                     (v.index, v.deal_round1(spec), vec![true; n])
                 })
+                .into_iter()
+                .filter_map(|(j, d, send)| d.map(|d| (j, d, send)))
+                .collect()
             };
             stats.deal_time += t0.elapsed();
             for (j, d, send) in dealt.iter_mut() {

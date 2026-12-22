@@ -405,7 +405,7 @@ enum Entropy {
 }
 
 /// What [`Validator::corruption_view`] returns (`usable.md` §2.1's table): the decoder's salt
-/// (the long-term seed now feeds nothing else; before E1 it fed every dealing), the pairwise keys, the
+/// (the long-term seed now feeds nothing else; before E1 it fed every dealing), the ratchet states, the
 /// long-term share, the pool shares not yet erased, partial pools, buffered envelopes, the
 /// sessions' aggregates of received shares and the copies of its own dealings (header and
 /// committed envelopes). The signing key, the echo record, the chain state, the evidence and the
@@ -413,8 +413,9 @@ enum Entropy {
 #[cfg(test)]
 pub(crate) struct CorruptionView {
     pub decode_salt: Hash,
-    pub pair_out: Vec<[u8; 32]>,
-    pub pair_in: Vec<[u8; 32]>,
+    /// The ratchet states it holds (`usable.md` E2), outgoing and incoming.
+    pub out: Vec<crate::msg::Ratchet>,
+    pub inn: Vec<crate::msg::Ratchet>,
     pub sk: Option<(Poly, Poly)>,
     pub pools: Vec<(u64, PoolShare)>,
     pub partial: Vec<(u64, Vec<Vec<u64>>)>,
@@ -530,6 +531,9 @@ pub struct Validator {
     sessions: BTreeMap<SessionId, SessionRun>,
     /// Source of the randomness of this validator's dealings ([`Entropy`]).
     entropy: Entropy,
+    /// Ratchet indices of the sessions this validator dealt in whose answer round is not over
+    /// (`usable.md` E2): its outgoing ratchet states are kept from the lowest of them on.
+    windows: BTreeSet<u64>,
     /// The public seeds of the epoch ([`public_seeds`]).
     dkg_rho: Hash,
     dkg_seeds: ([u8; 32], [u8; 32]),
@@ -631,6 +635,7 @@ impl Validator {
             decode_salt: keccak(&[b"c1v2/decode-salt", &seed]),
             sessions: BTreeMap::new(),
             entropy: Entropy::Os,
+            windows: BTreeSet::new(),
             dkg_rho: rho,
             dkg_seeds: (rho_a, rho_t),
             a,
@@ -715,8 +720,8 @@ impl Validator {
     pub(crate) fn corruption_view(&self) -> CorruptionView {
         CorruptionView {
             decode_salt: self.decode_salt,
-            pair_out: self.keys.pair_out.clone(),
-            pair_in: self.keys.pair_in.clone(),
+            out: self.keys.out.clone(),
+            inn: self.keys.inn.clone(),
             sk: self.sk.as_ref().map(|s| (s.s_prime.clone(), s.s.clone())),
             pools: self
                 .pools
@@ -857,15 +862,22 @@ impl Validator {
     /// the openings with the returned [`Dealt`] (`V3sOpening` zeroizes itself), the randomness
     /// with the generator. A second call for the same session returns the kept header and
     /// envelopes and no openings: a dealer that dealt twice would have signed two headers.
-    pub fn deal_round1(&mut self, spec: &DealingSpec) -> Dealt {
+    /// `None` if this validator can no longer deal the session: its outgoing ratchet is past it
+    /// (E2: the session's window, or a later one, is over and its keys are erased).
+    pub fn deal_round1(&mut self, spec: &DealingSpec) -> Option<Dealt> {
         assert!(spec.is_dealer(self.index));
         if let Some(copy) = self.dealt_copy(&spec.session) {
-            return Dealt {
+            return Some(Dealt {
                 header: copy.header.clone(),
                 envelopes: copy.envelopes.clone(),
                 openings: Vec::new(),
-            };
+            });
         }
+        let sigma = dealing::ratchet_index(&spec.session);
+        if self.keys.out.iter().any(|r| r.index > sigma) {
+            return None;
+        }
+        self.windows.insert(dealing::ratchet_index(&spec.session));
         let fresh = self.fresh();
         let mut rng = ShakeRng::from_parts(&[b"c1v2/dealing", &*fresh]);
         drop(fresh);
@@ -886,7 +898,41 @@ impl Validator {
             }
             SessionKind::Dkg => self.session_mut(spec).dealt = Some(copy),
         }
-        dealt
+        Some(dealt)
+    }
+
+    /// The answer round of `session` is over (`usable.md` E2): the outgoing ratchet states
+    /// below the next session, and below no window that is still open, are erased. Sessions are
+    /// therefore dealt in increasing order, as the chain numbers them (Rule 1). The envelope keys of
+    /// `session` cannot be computed from what is left.
+    fn window_over(&mut self, session: &SessionId) {
+        let sigma = dealing::ratchet_index(session);
+        self.windows.remove(&sigma);
+        // Not past a lower window that is still open, and not past the next session: the
+        // sessions above this one that are not dealt yet still need their keys.
+        let lo = self
+            .windows
+            .first()
+            .map_or(sigma + 1, |&w| w.min(sigma + 1));
+        self.keys.advance_out(lo);
+    }
+
+    /// A receiver keeps its incoming ratchet states from the lowest session it may still need a
+    /// key of: an open session, a pool it still lacks shares of, or the next session.
+    fn advance_in_ratchets(&mut self) {
+        let Some(chain) = &self.chain else {
+            return;
+        };
+        let prep = |p: u64| dealing::ratchet_index(&chain::session_id(&self.setup, p));
+        let lo = chain
+            .open_sessions()
+            .map(|s| prep(s.number))
+            .chain(self.partial.keys().map(|p| prep(*p)))
+            .chain(self.sessions.keys().map(dealing::ratchet_index))
+            .chain(std::iter::once(prep(chain.next_session())))
+            .min()
+            .expect("the next session is always there");
+        self.keys.advance_in(lo);
     }
 
     /// The dealing of a Prep session is no longer needed once its pool is consumed here, or
@@ -942,8 +988,8 @@ impl Validator {
             .on_dealings(&shamir, &roster, &self.keys, dealings, threads)
     }
 
-    /// Round 3: answer the `Missing` complaints against this validator's dealing with the
-    /// committed envelopes.
+    /// Round 3: answer the `Missing` and `KeyMismatch` complaints against this validator's
+    /// dealing with the committed envelopes (and, for a `KeyMismatch`, the envelope key).
     pub fn deal_round3(
         &mut self,
         spec: &DealingSpec,
@@ -955,7 +1001,11 @@ impl Validator {
         let mine: Vec<Arc<Signed<Complaint>>> = complaints
             .iter()
             .filter(|c| {
-                c.body.dealer == self.index && c.body.kind == dealing::ComplaintKind::Missing
+                c.body.dealer == self.index
+                    && matches!(
+                        c.body.kind,
+                        dealing::ComplaintKind::Missing | dealing::ComplaintKind::KeyMismatch
+                    )
             })
             .cloned()
             .collect();
@@ -1046,6 +1096,7 @@ impl Validator {
             .sessions
             .remove(&spec.session)
             .expect("DKG session ran");
+        self.window_over(&spec.session);
         let qualified = run.state.all_qualified();
         if !run.state.without_share.is_empty() {
             // An envelope of a qualified dealer did not reach this validator before the session
@@ -1159,6 +1210,7 @@ impl Validator {
     pub fn prep_finish(&mut self, pool: u64) -> Vec<Out> {
         let mut out = Vec::new();
         let spec = DealingSpec::prep(&self.setup, pool);
+        self.window_over(&spec.session);
         let Some(run) = self.sessions.remove(&spec.session) else {
             return out;
         };
@@ -1387,6 +1439,12 @@ impl Validator {
                             complaint,
                         },
                     ));
+                }
+                // The dealer committed to a key this validator does not derive: the session is
+                // closed, so there is no answer to wait for; the dealer is not asked again.
+                Received::Complain(ComplaintKind::KeyMismatch) => {
+                    p.bad.push(j);
+                    changed = true;
                 }
                 Received::Complain(ComplaintKind::Missing) | Received::HeaderInvalid => {}
             }
@@ -2011,6 +2069,7 @@ impl Validator {
             }
         }
         self.session_rounds(block.height, out);
+        self.advance_in_ratchets();
         // Transactions that a block has included, or that no block can count any more.
         let chain = self.chain.as_ref().expect("checked above");
         self.tm.pending_txs.retain(|tx| chain.admits(tx));
@@ -2028,7 +2087,9 @@ impl Validator {
         if !spec.is_dealer(self.index) {
             return;
         }
-        let dealt = self.deal_round1(&spec);
+        let Some(dealt) = self.deal_round1(&spec) else {
+            return;
+        };
         for (i, env) in dealt.envelopes.iter().enumerate() {
             let env = Arc::new(env.clone());
             if i == self.index {
@@ -2084,6 +2145,8 @@ impl Validator {
                     }
                 }
                 3 => {
+                    // The answer round is over: the envelope keys of this session go.
+                    self.window_over(&spec.session);
                     for a in &s.answers {
                         if a.body.envelope.recipient != self.index {
                             continue;

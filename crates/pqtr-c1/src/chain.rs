@@ -332,7 +332,7 @@ impl ChainState {
                 .is_some_and(|s| h <= s.opened + p.round && !s.headers.contains_key(&m.signer)),
             Tx::Complaint(m) => self.open.get(&m.body.session.pool).is_some_and(|s| {
                 let deadline = match m.body.kind {
-                    ComplaintKind::Missing => s.opened + 2 * p.round,
+                    ComplaintKind::Missing | ComplaintKind::KeyMismatch => s.opened + 2 * p.round,
                     ComplaintKind::Open { .. } => s.opened + 4 * p.round,
                 };
                 h <= deadline && !s.complaints.iter().any(|c| c.digest() == m.digest())
@@ -390,7 +390,7 @@ impl ChainState {
                     return;
                 };
                 let deadline = match m.body.kind {
-                    ComplaintKind::Missing => s.opened + 2 * p.round,
+                    ComplaintKind::Missing | ComplaintKind::KeyMismatch => s.opened + 2 * p.round,
                     ComplaintKind::Open { .. } => s.opened + 4 * p.round,
                 };
                 if height > deadline

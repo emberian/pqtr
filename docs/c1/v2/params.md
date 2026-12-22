@@ -238,16 +238,16 @@ With fewer honest DKG dealers the trapdoor secret is narrower (σ_s,hon = √(n 
 
 The V3S table of §7.2 is unchanged (the matrices and the detection lemma do not depend on n); only the mask block's modulus ratio moves with σ_p,deal, as in the last row [RAN `detection.py`].
 
-**Sizes** [RAN `c1v2_small_committee_sizes`, which builds a real dealing at each shape and compares with `bounds.py` § 8 byte for byte]:
+**Sizes** [RAN `c1v2_small_committee_sizes`, which builds a real dealing at each shape and compares with `bounds.py` § 8 byte for byte; with the key commitments and the DEM of `usable.md` E3, E4 since 2026-12-22, which add 32·n bytes to a header and 16 to an envelope]:
 
 | | n = 4 | n = 7 |
 |---|---|---|
 | Prep committee (2f + 1) | 3 | 5 |
-| Prep header / envelope | 9,432 / 99,841 B | 9,531 / 99,905 B |
-| received per seat per pool (committee's headers and envelopes) | 327,819 B | 547,180 B |
-| sent per committee member per pool | 408,796 B | 708,866 B |
-| DKG header / envelope | 6,473 / 65,681 B | 6,542 / 65,745 B |
-| DKG received per seat | 288,616 B | 506,009 B |
+| Prep header / envelope | 9,560 / 99,857 B | 9,755 / 99,921 B |
+| received per seat per pool (committee's headers and envelopes) | 328,251 B | 548,380 B |
+| sent per committee member per pool | 408,988 B | 709,202 B |
+| DKG header / envelope | 6,601 / 65,697 B | 6,766 / 65,761 B |
+| DKG received per seat | 289,192 B | 507,689 B |
 | mpk; ciphertext (KEM part) | 31,296; 74,400 B | the same |
 | ω; echo; ζ (signature included) | 34,687; 3,423; 65,919 B | the same |
 

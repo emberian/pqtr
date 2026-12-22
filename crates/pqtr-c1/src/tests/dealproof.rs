@@ -1325,24 +1325,24 @@ fn c1v2_dealproof_masked_combination_count_is_the_integer_rule() {
 /// at n = 100, 1000 and 2000 for both moduli, for Prep (two blocks) and the DKG (one block).
 #[test]
 fn c1v2_dealproof_sizes_match_bounds_py() {
-    // sim::header_wire_bytes without the proof: session, dealer, envelope root and commitment,
-    // signature.
+    // sim::header_wire_bytes without the proof and the key commitments: session, dealer,
+    // envelope root and commitment, signature.
     let header_fixed = 25 + 8 + 64 + pqtr_core::sig::SIG_LEN;
     // (q, q_bits, n, f, block dimensions, header bytes, envelope bytes)
     #[allow(clippy::type_complexity)]
     let table: [(u64, u32, usize, usize, &[usize], usize, usize); 12] = [
-        (Q61, 61, 100, 33, &[8192, 4096], 12_863, 100_168),
-        (Q61, 61, 100, 33, &[8192], 8_928, 66_008),
-        (Q61, 61, 1000, 333, &[8192, 4096], 90_729, 100_497),
-        (Q61, 61, 1000, 333, &[8192], 77_645, 66_337),
-        (Q61, 61, 2000, 666, &[8192, 4096], 268_613, 100_706),
-        (Q61, 61, 2000, 666, &[8192], 245_372, 66_546),
-        (Q62, 62, 100, 33, &[8192, 4096], 13_017, 101_801),
-        (Q62, 62, 100, 33, &[8192], 9_018, 67_081),
-        (Q62, 62, 1000, 333, &[8192, 4096], 89_572, 102_125),
-        (Q62, 62, 1000, 333, &[8192], 76_273, 67_405),
-        (Q62, 62, 2000, 666, &[8192, 4096], 267_791, 102_336),
-        (Q62, 62, 2000, 666, &[8192], 244_169, 67_616),
+        (Q61, 61, 100, 33, &[8192, 4096], 16_063, 100_184),
+        (Q61, 61, 100, 33, &[8192], 12_128, 66_024),
+        (Q61, 61, 1000, 333, &[8192, 4096], 122_729, 100_513),
+        (Q61, 61, 1000, 333, &[8192], 109_645, 66_353),
+        (Q61, 61, 2000, 666, &[8192, 4096], 332_613, 100_722),
+        (Q61, 61, 2000, 666, &[8192], 309_372, 66_562),
+        (Q62, 62, 100, 33, &[8192, 4096], 16_217, 101_817),
+        (Q62, 62, 100, 33, &[8192], 12_218, 67_097),
+        (Q62, 62, 1000, 333, &[8192, 4096], 121_572, 102_141),
+        (Q62, 62, 1000, 333, &[8192], 108_273, 67_421),
+        (Q62, 62, 2000, 666, &[8192, 4096], 331_791, 102_352),
+        (Q62, 62, 2000, 666, &[8192], 308_169, 67_632),
     ];
     for (q, q_bits, n, f, dims, header, envelope) in table {
         let blocks: Vec<V3sSpec> = dims
@@ -1362,14 +1362,14 @@ fn c1v2_dealproof_sizes_match_bounds_py() {
             projected: PROJECTED,
         };
         assert_eq!(
-            header_fixed + dp::proof_wire_bytes(&shape, q_bits),
+            header_fixed + dp::proof_wire_bytes(&shape, q_bits) + 32 * n,
             header,
             "header, q of {q_bits} bits, n = {n}, {dims:?}"
         );
         // dealing::Envelope::wire_bytes: session, dealer and recipient, the sealed openings
-        // (48 bytes of nonce and tag), and the path in the envelope tree.
+        // (64 bytes of DEM overhead, `dem::OVERHEAD`), and the path in the envelope tree.
         let depth = n.next_power_of_two().trailing_zeros() as usize;
-        let sealed = dp::opening_wire_bytes(&shape, q_bits, n) + 48;
+        let sealed = dp::opening_wire_bytes(&shape, q_bits, n) + crate::dem::OVERHEAD;
         assert_eq!(
             25 + 8 + sealed + 4 + 32 * depth,
             envelope,
@@ -1780,8 +1780,7 @@ fn c1v2_dealing_malformed_proofs_blame_the_dealer_and_only_the_dealer() {
             let kind = ComplaintKind::Open {
                 ct: env.ct.clone(),
                 env_path: env.env_path.clone(),
-                pair_key: keys[i].pair_in[dealer],
-                pair_sig: keys[i].pair_in_sig.from_dealer(dealer),
+                key: dealing::receive_key(&keys[i], &spec.session, dealer).unwrap(),
             };
             let c = Complaint {
                 session: spec.session,
@@ -2064,12 +2063,12 @@ fn c1v2_dealing_message_sizes_at_n100_match_bounds_py() {
     let table = [
         (
             C1Params::P_R4096,
-            12_863usize,
-            100_168usize,
-            8_928usize,
-            66_008usize,
+            16_063usize,
+            100_184usize,
+            12_128usize,
+            66_024usize,
         ),
-        (C1Params::P_R4096_N2000, 13_017, 101_801, 9_018, 67_081),
+        (C1Params::P_R4096_N2000, 16_217, 101_817, 12_218, 67_097),
     ];
     let (roster, keys) = trusted_setup(100, &[8; 32]);
     for (params, prep_header, prep_envelope, dkg_header, dkg_envelope) in table {
@@ -2091,7 +2090,7 @@ fn c1v2_dealing_message_sizes_at_n100_match_bounds_py() {
                 &dealt.header
             ));
             assert_eq!(
-                crate::sim::header_wire_bytes(&spec),
+                crate::sim::header_wire_bytes(&spec, setup.n),
                 header,
                 "{} header",
                 params.name
@@ -2129,12 +2128,12 @@ fn c1v2_dealing_message_sizes_at_n100_match_bounds_py() {
         (42, 42)
     );
     assert_eq!(
-        crate::sim::header_wire_bytes(&DealingSpec::prep(&large, 1)),
-        267_791
+        crate::sim::header_wire_bytes(&DealingSpec::prep(&large, 1), 2000),
+        331_791
     );
     assert_eq!(
-        crate::sim::header_wire_bytes(&DealingSpec::dkg(&large)),
-        244_169
+        crate::sim::header_wire_bytes(&DealingSpec::dkg(&large), 2000),
+        308_169
     );
 }
 
@@ -2152,12 +2151,12 @@ fn c1v2_small_committee_sizes() {
             C1Params::P_R4096_N4,
             4usize,
             1usize,
-            9_432usize,
-            99_841usize,
-            6_473usize,
-            65_681usize,
+            9_560usize,
+            99_857usize,
+            6_601usize,
+            65_697usize,
         ),
-        (C1Params::P_R4096_N7, 7, 2, 9_531, 99_905, 6_542, 65_745),
+        (C1Params::P_R4096_N7, 7, 2, 9_755, 99_921, 6_766, 65_761),
     ];
     for (params, n, f, prep_header, prep_envelope, dkg_header, dkg_envelope) in table {
         let setup = Setup::new(params, n, f);
@@ -2179,7 +2178,7 @@ fn c1v2_small_committee_sizes() {
                 &dealt.header
             ));
             assert_eq!(
-                crate::sim::header_wire_bytes(&spec),
+                crate::sim::header_wire_bytes(&spec, setup.n),
                 header,
                 "{}",
                 params.name

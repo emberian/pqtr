@@ -106,6 +106,11 @@ fn c1v2_prep_committee_and_qualified_minimum() {
     assert_eq!(setup.committee(4), vec![4, 5, 6, 0, 1]);
     let mut sim = Sim::new(setup, &[5, 6], b"prep-min");
     sim.run_dkg();
+    // Pools 1 to 3 first: a dealer deals sessions in increasing order (its envelope keys of a
+    // session are erased once a later session's window has closed, usable.md E2).
+    for h in 1..=3 {
+        sim.run_prep(h);
+    }
     oversized_dealers(&mut sim, false, 4).unwrap();
     let spec = DealingSpec::prep(&setup, 4);
     for &i in &sim.honest() {
@@ -122,7 +127,9 @@ fn c1v2_prep_committee_and_qualified_minimum() {
     }
     // A header from outside the committee is not a dealing of this pool.
     assert_eq!(setup.committee(9), vec![2, 3, 4, 5, 6]);
-    let outsider = sim.validators[2].deal_round1(&DealingSpec::prep(&setup, 9));
+    let outsider = sim.validators[2]
+        .deal_round1(&DealingSpec::prep(&setup, 9))
+        .unwrap();
     assert!(!dealing::header_valid(
         &spec,
         &sim.shamir,
@@ -139,9 +146,6 @@ fn c1v2_prep_committee_and_qualified_minimum() {
         &forged
     ));
     // The pool made of the honest dealings releases height 4.
-    for h in 1..=3 {
-        sim.run_prep(h);
-    }
     sim.start_consensus(1, 4);
     sim.run(1_000_000);
     let id = assert_released(&sim, 4);

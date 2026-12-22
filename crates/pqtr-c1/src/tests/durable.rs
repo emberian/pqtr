@@ -953,8 +953,7 @@ fn c1v2_a_seat_whose_blocks_are_lost_waits_for_the_decisions() {
 }
 
 /// A seat's key file (`msg::SeatSecrets`) holds exactly what `trusted_setup` gives that seat:
-/// the same signing key (same signatures), pairwise keys and setup signatures, and the same
-/// roster.
+/// the same signing key (same signatures) and pairwise roots, and the same roster.
 #[test]
 fn c1v2_seat_secrets_are_the_trusted_setup() {
     use crate::msg::{SeatSecrets, trusted_setup};
@@ -965,11 +964,8 @@ fn c1v2_seat_secrets_are_the_trusted_setup() {
     for (i, k) in keys.iter().enumerate() {
         let s = SeatSecrets::derive(n, &seed, i).keys();
         assert_eq!(s.index, i);
-        assert_eq!(s.pair_out, k.pair_out);
-        assert_eq!(s.pair_in, k.pair_in);
-        for j in 0..n {
-            assert_eq!(s.pair_in_sig.from_dealer(j), k.pair_in_sig.from_dealer(j));
-        }
+        assert_eq!(s.out, k.out);
+        assert_eq!(s.inn, k.inn);
         let d = [i as u8; 32];
         assert_eq!(s.sig_sk.sign(b"t", &d), k.sig_sk.sign(b"t", &d));
     }

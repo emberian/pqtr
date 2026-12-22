@@ -446,7 +446,10 @@ fn dkg(seat: &mut Seat, held: &mut Vec<(u32, u8, Vec<u8>)>) -> io::Result<()> {
     };
     let started = seat.ms();
     // Round 1: deal.
-    let dealt = seat.v.deal_round1(&spec);
+    let dealt = seat
+        .v
+        .deal_round1(&spec)
+        .ok_or_else(|| bad("the seat cannot deal the key generation"))?;
     let header = Arc::new(dealt.header.clone());
     headers.insert(me, header.clone());
     seat.broadcast_dkg(&DkgMsg::Header(header));

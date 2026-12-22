@@ -237,7 +237,7 @@ fn c1v2_chain_session_rounds_and_final_record_at(base: fn(usize, usize) -> Setup
     let spec = DealingSpec::prep(&setup, 0);
     assert_eq!(spec.dealers, vec![0, 1, 2, 3, 4]);
     let dealt: Vec<_> = (0..5)
-        .map(|j| sim.validators[j].deal_round1(&spec))
+        .map(|j| sim.validators[j].deal_round1(&spec).unwrap())
         .collect();
     let header = |j: usize| Tx::Header(Arc::new(dealt[j].header.clone()));
     let session = spec.session;
@@ -294,7 +294,11 @@ fn c1v2_chain_session_rounds_and_final_record_at(base: fn(usize, usize) -> Setup
     let spec1 = DealingSpec::prep(&setup, 1);
     let second_session: Vec<Tx> = [1usize, 2]
         .iter()
-        .map(|&j| Tx::Header(Arc::new(sim.validators[j].deal_round1(&spec1).header)))
+        .map(|&j| {
+            Tx::Header(Arc::new(
+                sim.validators[j].deal_round1(&spec1).unwrap().header,
+            ))
+        })
         .collect();
     chain.apply(
         &ctx,
@@ -577,7 +581,7 @@ fn c1v2_a_height_without_a_pool_is_given_one_by_the_chain_at(base: fn(usize, usi
     // the transactions waiting for a block.
     let spec5 = DealingSpec::prep(&setup, 5);
     assert_eq!(spec5.dealers, vec![5, 6, 0, 1, 2]);
-    let real = sim.validators[0].deal_round1(&spec5).header;
+    let real = sim.validators[0].deal_round1(&spec5).unwrap().header;
     let forged = NetMsg::Tx(Tx::Header(Arc::new(Signed::from_parts(
         real.body.clone(),
         0,

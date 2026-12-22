@@ -481,7 +481,7 @@ Source: `docs/reports/pqtr-c1-v2.md` §14; `docs/c1/v2/params.md` §7.6; `docs/c
 - Profiles for n = 4 (f = 1) and n = 7 (f = 2): P-R4096 with the mask width the least for (C4) with n − 2f honest DKG dealers, 2^37.72 and 2^37.41 (P-R4096: 2^37.05). q, β, the release budget 2^36, the ciphertext (74,400 B) and the release messages (ω 34,687 B, echo 3,423 B, ζ 65,919 B with signatures) are P-R4096's.
 - Decryption failure, proved (the bound of `decfail.py` without assumptions on the rounding errors): 2^-515.2 (n = 4) and 2^-496.3 (n = 7) per ciphertext; P-R4096 2^-142.5.
 - Estimates (lattice estimator, MATZOV / Core-SVP): key RLWE 245.9 / 222.8 for both, as P-R4096; MSIS at 2·B_z 303.1 / 281.2 and 302.8 / 280.9. Ciphertext and NTRU instances are P-R4096's.
-- Dealing at n = 4 and 7: Prep header 9,432 and 9,531 B, envelope 99,841 and 99,905 B, 5 masked combinations; a seat receives 327,819 and 547,180 B per pool (committee 3 and 5).
+- Dealing at n = 4 and 7 (with the key commitments and the DEM envelopes of `usable.md` E3, E4): Prep header 9,560 and 9,755 B, envelope 99,857 and 99,921 B, 5 masked combinations; a seat receives 328,251 and 548,380 B per pool (committee 3 and 5). A header carries 32·n bytes of key commitments (3,200 B at n = 100, 64,000 B at n = 2000).
 - On one host over loopback, one process per seat, under a load of 29 to 58 on 24 threads: from the assignment of a pool to a seat holding the key, median 147 ms at n = 7 and 227 to 684 ms at n = 4 in runs with every seat up (maximum 4 s); one transmission of a release is 312 kB (n = 4) and 624 kB (n = 7) received per seat, and the runs received 0.41 to 0.98 MB per released height with retransmissions.
 
 **What the paper may state.**

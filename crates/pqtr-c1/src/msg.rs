@@ -168,29 +168,54 @@ fn signing_digest<T: Signable>(body: &T, signer: usize) -> Hash {
     ])
 }
 
-/// Context of the signature a validator makes over a pairwise key it hands out.
-pub const PAIR_KEY_CTX: &[u8] = b"c1v2/pair-key";
-
-/// What `from` signs at setup when it gives `to` the key `K_{from -> to}`.
-pub fn pair_key_digest(from: usize, to: usize, key: &[u8; 32]) -> Hash {
-    keccak(&[
-        PAIR_KEY_CTX,
-        &(from as u32).to_le_bytes(),
-        &(to as u32).to_le_bytes(),
-        key,
-    ])
+/// One ordered pair's chain of envelope keys (`docs/c1/v2/usable.md` E2):
+/// `K^(σ+1) = H("c1a/ratchet", K^(σ))` from the pairwise root `K^(0)` of the epoch. The state
+/// holds `K^(index)` only; the states below `index` are erased and cannot be computed from it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Ratchet {
+    pub index: u64,
+    pub state: [u8; 32],
 }
 
-/// Setup data of one validator `i`: for each `j`, the signature `j` made at setup over
-/// `(j, i, K_{j -> i})` (ENP24 §5, "signed pairwise keys"). A complaint that reveals
-/// `K_{j -> i}` carries it, which binds `j` to the key. The signatures are materialised on first
-/// use; the value is the one `j` produced at setup.
-pub struct PairSigs(Box<dyn Fn(usize) -> Vec<u8> + Send + Sync>);
+impl std::fmt::Debug for Ratchet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Ratchet {{ index: {} }}", self.index)
+    }
+}
 
-impl PairSigs {
-    /// The signature of `from` over `(from, self, K_{from -> self})`.
-    pub fn from_dealer(&self, from: usize) -> Vec<u8> {
-        (self.0)(from)
+impl Drop for Ratchet {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.state);
+    }
+}
+
+fn ratchet_step(k: &[u8; 32]) -> [u8; 32] {
+    keccak(&[b"c1a/ratchet", k])
+}
+
+impl Ratchet {
+    pub fn root(k: [u8; 32]) -> Self {
+        Self { index: 0, state: k }
+    }
+
+    /// `K^(sigma)`, if it is not erased.
+    pub fn at(&self, sigma: u64) -> Option<[u8; 32]> {
+        if sigma < self.index {
+            return None;
+        }
+        let mut k = self.state;
+        for _ in self.index..sigma {
+            k = ratchet_step(&k);
+        }
+        Some(k)
+    }
+
+    /// Move the state to `K^(sigma)` and erase the ones before it. Never moves back.
+    pub fn advance_to(&mut self, sigma: u64) {
+        if let Some(k) = self.at(sigma) {
+            self.state = k;
+            self.index = sigma;
+        }
     }
 }
 
@@ -198,12 +223,46 @@ impl PairSigs {
 pub struct ValidatorKeys {
     pub index: usize,
     pub sig_sk: sig::SigningKey,
-    /// `pair_out[j] = K_{index -> j}`: the key this validator uses to send to `j`.
-    pub pair_out: Vec<[u8; 32]>,
-    /// `pair_in[j] = K_{j -> index}`.
-    pub pair_in: Vec<[u8; 32]>,
-    /// The signature of each `j` over `pair_in[j]`.
-    pub pair_in_sig: PairSigs,
+    /// `out[j]`: the ratchet of the keys this validator sends to `j` under, from
+    /// `K_{index -> j}`.
+    pub out: Vec<Ratchet>,
+    /// `inn[j]`: the ratchet of the keys `j` sends to this validator under.
+    pub inn: Vec<Ratchet>,
+}
+
+impl ValidatorKeys {
+    /// Erase every outgoing state below `sigma` (a dealer does this once the answer round of
+    /// every session below `sigma` is over, `usable.md` E2).
+    pub fn advance_out(&mut self, sigma: u64) {
+        for r in &mut self.out {
+            r.advance_to(sigma);
+        }
+    }
+
+    /// Move every incoming state to `sigma` (the lowest session a receiver still needs a key
+    /// of). Nothing requires a receiver to erase; this keeps the derivations short.
+    pub fn advance_in(&mut self, sigma: u64) {
+        for r in &mut self.inn {
+            r.advance_to(sigma);
+        }
+    }
+}
+
+/// The setup ENP24 §5 assumes, as far as it is still used: a signature key per validator and a
+/// pairwise symmetric root per ordered pair. In a deployment `K_{i -> j}` is chosen by `i` and
+/// sent to `j` under a KEM with `i`'s signature; here it is derived from `seed` and handed to
+/// both ends. The setup signature over a pairwise key is gone: an envelope key is now bound by
+/// the commitment in the signed header (`usable.md` E4, E5). Each returned [`ValidatorKeys`]
+/// goes to one validator.
+pub fn trusted_setup(n: usize, seed: &[u8; 32]) -> (Roster, Vec<ValidatorKeys>) {
+    let mut vks = Vec::with_capacity(n);
+    let mut keys = Vec::with_capacity(n);
+    for i in 0..n {
+        let s = SeatSecrets::derive(n, seed, i);
+        vks.push(sig::keygen(&s.sig_seed).0);
+        keys.push(s.keys());
+    }
+    (Roster::new(vks), keys)
 }
 
 fn setup_sig_seed(seed: &[u8; 32], i: usize) -> [u8; 32] {
@@ -219,43 +278,15 @@ fn setup_pair_key(seed: &[u8; 32], from: usize, to: usize) -> [u8; 32] {
     ])
 }
 
-/// The setup ENP24 §5 assumes: a signature key per validator and pairwise symmetric keys, each
-/// signed by the validator that sends under it. In a deployment `K_{i -> j}` is chosen by `i`
-/// and sent to `j` under a KEM with `i`'s signature; here it is derived from `seed` and handed
-/// to both ends. Each returned [`ValidatorKeys`] goes to one validator.
-pub fn trusted_setup(n: usize, seed: &[u8; 32]) -> (Roster, Vec<ValidatorKeys>) {
-    let seed = *seed;
-    let mut vks = Vec::with_capacity(n);
-    let mut keys = Vec::with_capacity(n);
-    for i in 0..n {
-        let (vk, sk) = sig::keygen(&setup_sig_seed(&seed, i));
-        vks.push(vk);
-        keys.push(ValidatorKeys {
-            index: i,
-            sig_sk: sk,
-            pair_out: (0..n).map(|j| setup_pair_key(&seed, i, j)).collect(),
-            pair_in: (0..n).map(|j| setup_pair_key(&seed, j, i)).collect(),
-            pair_in_sig: PairSigs(Box::new(move |from: usize| {
-                let (_, sk_from) = sig::keygen(&setup_sig_seed(&seed, from));
-                let key = setup_pair_key(&seed, from, i);
-                sk_from.sign(PAIR_KEY_CTX, &pair_key_digest(from, i, &key))
-            })),
-        });
-    }
-    (Roster::new(vks), keys)
-}
-
 /// What [`trusted_setup`] gives one validator, in a form that can be written to a file and
-/// handed to that validator alone: its signing seed, its pairwise keys, and the setup signature
-/// of each other validator over the key it sends under. The keys are those of
-/// [`trusted_setup`] with the same seed.
+/// handed to that validator alone: its signing seed and its pairwise roots. The keys are those
+/// of [`trusted_setup`] with the same seed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatSecrets {
     pub index: usize,
     pub sig_seed: [u8; 32],
     pub pair_out: Vec<[u8; 32]>,
     pub pair_in: Vec<[u8; 32]>,
-    pub pair_in_sig: Vec<Vec<u8>>,
 }
 
 impl SeatSecrets {
@@ -266,13 +297,6 @@ impl SeatSecrets {
             sig_seed: setup_sig_seed(seed, i),
             pair_out: (0..n).map(|j| setup_pair_key(seed, i, j)).collect(),
             pair_in: (0..n).map(|j| setup_pair_key(seed, j, i)).collect(),
-            pair_in_sig: (0..n)
-                .map(|from| {
-                    let (_, sk_from) = sig::keygen(&setup_sig_seed(seed, from));
-                    let key = setup_pair_key(seed, from, i);
-                    sk_from.sign(PAIR_KEY_CTX, &pair_key_digest(from, i, &key))
-                })
-                .collect(),
         }
     }
 
@@ -286,13 +310,11 @@ impl SeatSecrets {
     }
 
     pub fn keys(&self) -> ValidatorKeys {
-        let sigs = self.pair_in_sig.clone();
         ValidatorKeys {
             index: self.index,
             sig_sk: sig::keygen(&self.sig_seed).1,
-            pair_out: self.pair_out.clone(),
-            pair_in: self.pair_in.clone(),
-            pair_in_sig: PairSigs(Box::new(move |from: usize| sigs[from].clone())),
+            out: self.pair_out.iter().map(|k| Ratchet::root(*k)).collect(),
+            inn: self.pair_in.iter().map(|k| Ratchet::root(*k)).collect(),
         }
     }
 }

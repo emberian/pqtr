@@ -317,6 +317,10 @@ fn challenges_expanded_side_by_side_match_c1() {
 // digest and every challenge derivation changed, so no earlier value could carry over. They
 // fix the bytes of that proof from then on. What ties them to the earlier code is the
 // unchanged table of expected verdicts in `dealings_checked_together_match_one_at_a_time`.
+// The `dealing/` digests were recorded again with `usable.md` E2 to E5 (2026-12-22): envelope
+// keys from the per-pair ratchet, the key commitments in the header, the hash-based DEM as the
+// envelope cipher, `Open` with the committed key. The `challenge/` and `v3s/` digests did not
+// move (the proof is unchanged); the table of verdicts is unchanged and passes.
 
 /// A running Keccak-256 over length-prefixed parts.
 struct Pin([u8; 32]);
@@ -359,18 +363,18 @@ const PINNED: &[(&str, &str)] = &[
     ("challenge/384x4096", "715dfbadb9cd29408e9ecd78933cd0af6c606f93e9caa2970fd257009e4a2c1d"),
     ("challenge/384x8192", "12e11c1e8f5f8c0aecd5f91792d95ce5b740aad4a77d9123e95811fabaf47a5f"),
     ("challenge/5x1001", "92c63145da5c5dd0ac39a7230de78a8ecb76da1914e6acba20da32d590c41091"),
-    ("dealing/TOY-D256/n7/dkg/honest", "7f679d0aa3288ed987664c4fbedf7b2c728c05bc10c31120095356bfde098b49"),
-    ("dealing/TOY-D256/n7/dkg/one-wrong-share", "b9308dfe431685d6e708fb56f82a816526efc2fb7705639d995761948ff10408"),
-    ("dealing/TOY-D256/n7/prep/honest", "c7e19d627d97ba0dff5838765274e3ca8e0182db2460311ac51c75e67cffd130"),
-    ("dealing/TOY-D256/n7/prep/one-wrong-share", "e7ca5fc92e04c0acb9fab74a84c1d45465a7408dd6b208a8b4d3f10d6656600c"),
-    ("dealing/P-R4096/n10/dkg/honest", "2b472417469d299e065a8fb3d084806fbf7ef082201eadac9136eb1adf48f361"),
-    ("dealing/P-R4096/n10/dkg/one-wrong-share", "c82be0951b47b45a379e7bb4622ef998bf9dd836e9db6f542c9396e70ac7ab7f"),
-    ("dealing/P-R4096/n10/prep/honest", "351bc5fc5ae154a10996e5f99478fcd4d4ca26afb19cfe3d3082a67b58eed306"),
-    ("dealing/P-R4096/n10/prep/one-wrong-share", "f18444821c5b048718328694527171214ce67a4aa66e6f0d9c251dd1d86a3369"),
-    ("dealing/P-R4096-N2000/n13/dkg/honest", "dc13d19274892bd770a8740559448aab7282a1fe032badd69c2c6d06d27d05eb"),
-    ("dealing/P-R4096-N2000/n13/dkg/one-wrong-share", "285ae8f8fe630a8f168893b4a7643b55921a47a0e3e91ce16af5672ce92b9028"),
-    ("dealing/P-R4096-N2000/n13/prep/honest", "88d72a2efffca2106c403ee61d8355e1ad3ae5174c729d30d53e8e4e066cb132"),
-    ("dealing/P-R4096-N2000/n13/prep/one-wrong-share", "99ae648213caecf982a6912198c0ba0d606c409c58a1df4080fb612b19f34a9c"),
+    ("dealing/TOY-D256/n7/dkg/honest", "384b26ed16cb11e69d34a5eb1ac9990cdb6f01978e50380ba0f3ed07ae1b5022"),
+    ("dealing/TOY-D256/n7/dkg/one-wrong-share", "2c1ad7f78e8f09ec5ca9d32787e5d5cbcebc45444fc1c86af0f01f90e2a0bce5"),
+    ("dealing/TOY-D256/n7/prep/honest", "d75620d7b55e7d4ef203f18abec0ea9eb5777dd422ef7c97dae43070c84f645c"),
+    ("dealing/TOY-D256/n7/prep/one-wrong-share", "b05215b7fa4d2311a1720be62c9a799a54abbc51873961db402345f6ee5df69c"),
+    ("dealing/P-R4096/n10/dkg/honest", "1f3f95bd9b6f10a5ef71adcf7a7dff43a06470918231b36abeba7f728d95e487"),
+    ("dealing/P-R4096/n10/dkg/one-wrong-share", "9e0710e320d1e90a866f083c9f4862671639bcd603b93a8748caf496e2d45c7a"),
+    ("dealing/P-R4096/n10/prep/honest", "0693a08750e8283da91b7289d755696a7b95e4d59002f0843a1f1befc73d4a14"),
+    ("dealing/P-R4096/n10/prep/one-wrong-share", "e9cfbe71c550f7cf5472956d5c1f88d28e5b6d35637d1eaf2ae276590a279171"),
+    ("dealing/P-R4096-N2000/n13/dkg/honest", "5edee6dce3836d04b25a6d4e68238dceb5d47ea4c7077e1a25117043fd3c60d8"),
+    ("dealing/P-R4096-N2000/n13/dkg/one-wrong-share", "1d13bb6a6c0e76070f41261cdefa879466cc5137c2fb1ddab48e159ffda67263"),
+    ("dealing/P-R4096-N2000/n13/prep/honest", "e276fe4d1478d49fcff27eab7d6a96c24c08e34f68aca36c9f69f43ec2a949d2"),
+    ("dealing/P-R4096-N2000/n13/prep/one-wrong-share", "486a50c69d813d668e0222ab1368ceec0a5ff54d2b5d299392a4f7f409a23ad1"),
     ("share/TOY-D256/n4/deg1", "31a56b235028a1b1f667a0eb1b3fae0e1a9e89891eea11b3ea7338275297760f"),
     ("share/P-R4096/n10/deg3", "f4baf5bfbec0ca1a0f9bd7f8fe910770b573edd19fb8e205ef0db27e36bfcc94"),
     ("share/P-R4096/n100/deg33", "073eac4675b88698ae5c0f3f1ee541cbc3e3832c3ebf3da4d6d89f78824b41dd"),
@@ -681,9 +685,12 @@ fn c1_dealings_are_pinned() {
                         Received::Complain(ComplaintKind::Missing) => {
                             pin.bytes(b"missing");
                         }
-                        Received::Complain(ComplaintKind::Open { ct, pair_key, .. }) => {
-                            pin.bytes(b"open").bytes(&ct).bytes(&pair_key);
+                        Received::Complain(ComplaintKind::Open { ct, key, .. }) => {
+                            pin.bytes(b"open").bytes(&ct).bytes(&key);
                             complaints.push(i);
+                        }
+                        Received::Complain(ComplaintKind::KeyMismatch) => {
+                            pin.bytes(b"key-mismatch");
                         }
                         Received::HeaderInvalid => {
                             pin.bytes(b"header-invalid");
@@ -721,17 +728,14 @@ fn pin_received(pin: &mut Pin, r: &pqtr_c1::dealing::Received) {
         Received::Complain(ComplaintKind::Missing) => {
             pin.bytes(b"missing");
         }
-        Received::Complain(ComplaintKind::Open {
-            ct,
-            env_path,
-            pair_key,
-            pair_sig,
-        }) => {
+        Received::Complain(ComplaintKind::Open { ct, env_path, key }) => {
             pin.bytes(b"open")
                 .bytes(ct)
                 .bytes(&env_path.index.to_le_bytes())
-                .bytes(pair_key)
-                .bytes(pair_sig);
+                .bytes(key);
+        }
+        Received::Complain(ComplaintKind::KeyMismatch) => {
+            pin.bytes(b"key-mismatch");
         }
         Received::HeaderInvalid => {
             pin.bytes(b"header-invalid");
@@ -816,12 +820,12 @@ fn dealings_checked_together_match_one_at_a_time() {
                     }
                     "blinding-share" => {
                         // A committed envelope whose blinding share is off by one: sealed
-                        // again under the pairwise key, as only the dealer can.
+                        // again under the envelope key, as only the dealer can.
                         let mut mine = d.openings[me].clone();
                         mine.y_shares[0][3] = (mine.y_shares[0][3] + 1) % p.q;
                         let ct = dealing::seal_opening(
                             &spec,
-                            &keys[dealer].pair_out[me],
+                            &dealing::send_key(&keys[dealer], &spec.session, me).unwrap(),
                             dealer,
                             me,
                             &mine,

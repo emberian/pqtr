@@ -169,13 +169,14 @@ def main():
 def sizes_built(n, f, q_bits, blocks, dealers, t1):
     """The sizes of crates/pqtr-c1 as built: one tree and one family of masked combinations per
     dealing. Header: the root and t1 (f+1) + B (ROWS + T2 f) elements in one packed run
-    (v3s::proof_wire_bytes). Opening: each block's x and y shares packed separately, the mask
-    share, one salt and one path (v3s::opening_wire_bytes, the length dealing::encode_openings
-    writes)."""
+    (v3s::proof_wire_bytes), and since usable.md E4 one 32-byte key commitment per party.
+    Opening: each block's x and y shares packed separately, the mask share, one salt and one path
+    (v3s::opening_wire_bytes, the length dealing::encode_openings writes), sealed since E3 by the
+    hash-based DEM (64 bytes of overhead; the AEAD before it had 48)."""
     dep = depth(n)
-    header = HEADER_FIXED + 32 + packed(t1 * (f + 1) + len(blocks) * (ROWS + T2 * f), q_bits)
+    header = HEADER_FIXED + 32 + packed(t1 * (f + 1) + len(blocks) * (ROWS + T2 * f), q_bits) + 32 * n
     env_pt = sum(packed(dim, q_bits) + packed(ROWS, q_bits) for dim in blocks) + packed(t1, q_bits) + 32 + 5 + 32 * dep
-    envelope = 25 + 8 + (env_pt + 48) + 4 + 32 * dep
+    envelope = 25 + 8 + (env_pt + 64) + 4 + 32 * dep
     return header, envelope, dealers * (header + envelope), header + n * envelope
 
 def as_built():

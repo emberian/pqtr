@@ -93,6 +93,7 @@ use crate::gauss::ShakeRng;
 use crate::sim::{DealingDelays, Sim};
 use crate::validator::NetMsg;
 use pqtr_core::keccak;
+use std::sync::Arc;
 
 /// After round 1 a dealer holds its signed header and the n committed envelopes and nothing
 /// from which the dealing follows: no secret, no plaintext opening, no randomness. Checked by
@@ -100,15 +101,14 @@ use pqtr_core::keccak;
 /// the seed of the dealing the way the code before E1 used its long-term seed, gives another
 /// dealing (another root), and the secrets of the kept dealing are not in the view.
 ///
-/// What remains until item 3 (E2): the view holds the pairwise keys, under which the kept
-/// envelopes open; the last assertion shows it, and item 3's
-/// `c1a_dealer_after_window_cannot_open_its_envelopes` removes it.
+/// Until the answer round of the session is over the dealer holds the session's envelope keys
+/// (it may have to publish one, E5); item 3's test shows they are erased afterwards.
 #[test]
 fn c1a_dealer_state_after_round1_has_no_dealing() {
     let mut sim = boot(toy(4, 1), &[], &[], b"e1-view");
     let spec = DealingSpec::prep(&sim.setup, 1);
     let j = spec.dealers[0];
-    let dealt = sim.validators[j].deal_round1(&spec);
+    let dealt = sim.validators[j].deal_round1(&spec).unwrap();
     let root = dealt.header.body.proof.root;
     drop(dealt);
     let view = sim.validators[j].corruption_view();
@@ -116,13 +116,13 @@ fn c1a_dealer_state_after_round1_has_no_dealing() {
     assert_eq!(copy.header.body.proof.root, root);
     assert_eq!(copy.envelopes.len(), sim.setup.n);
     // A second round 1 for the session gives the kept header, not a second dealing.
-    let again = sim.validators[j].deal_round1(&spec);
+    let again = sim.validators[j].deal_round1(&spec).unwrap();
     assert_eq!(again.header.body.proof.root, root);
     assert!(again.openings.is_empty());
     // Every value of the view, as a seed in the derivation before E1.
     let mut candidates: Vec<[u8; 32]> = vec![view.decode_salt];
-    candidates.extend(view.pair_out.iter().copied());
-    candidates.extend(view.pair_in.iter().copied());
+    candidates.extend(view.out.iter().map(|r| r.state));
+    candidates.extend(view.inn.iter().map(|r| r.state));
     for seed in candidates {
         let dseed = keccak(&[b"c1v2/deal-seed", &seed, &spec.session.bytes()]);
         let mut rng = ShakeRng::from_parts(&[b"c1v2/dealing", &dseed]);
@@ -134,22 +134,19 @@ fn c1a_dealer_state_after_round1_has_no_dealing() {
             "a seed in the view gives the dealing"
         );
     }
-    // The pairwise key still opens the kept envelope for receiver i (E2 is item 3).
+    // While the window of the session is open the dealer still holds its envelope keys (it
+    // may have to publish one, E5); item 3's `c1a_dealer_after_window_cannot_open_its_envelopes`
+    // shows they are gone once the answer round is over.
     let i = (j + 1) % sim.setup.n;
-    assert!(
-        matches!(
-            dealing::receive(
-                &spec,
-                &sim.shamir,
-                &sim.roster,
-                sim.validators[i].keys(),
-                &copy.header,
-                Some(&copy.envelopes[i])
-            ),
-            dealing::Received::Accepted(_)
-        ),
-        "until E2 the kept envelopes open under the long-lived pairwise keys"
+    let k = dealing::session_key(
+        &view.out[i]
+            .at(dealing::ratchet_index(&spec.session))
+            .unwrap(),
+        &spec.session,
+        j,
+        i,
     );
+    assert_eq!(dealing::key_commit(&k), copy.header.body.key_commits[i]);
 }
 
 /// A dealer asked for an envelope again (Rule 7) sends the committed one, byte for byte, from
@@ -203,4 +200,263 @@ fn c1a_resend_is_the_committed_ciphertext() {
             .unwrap()
             .contains(&crate::store::Key::Dealt(4))
     );
+}
+
+// ------------------------------------------------------------------ item 3: E2, E4, E5
+
+use crate::dealing::{Complaint, ComplaintKind};
+use crate::msg::Signed;
+use crate::sim::DealingHooks;
+
+/// An honest session with the ratchet keys, the commitments and the DEM: every dealer
+/// qualified, no complaint, every validator holds the pool.
+#[test]
+fn c1a_honest_session_unchanged() {
+    for (n, f) in [(4, 1), (7, 2)] {
+        let mut sim = boot(toy(n, f), &[], &[], b"e2-honest");
+        let report = sim.run_prep(1);
+        assert!(report.complaints.is_empty() && report.answers.is_empty());
+        assert_eq!(report.verdicts.len(), 2 * f + 1);
+        assert!(
+            report
+                .verdicts
+                .values()
+                .all(|v| v.qualified && v.evidence.is_empty())
+        );
+        for v in &sim.validators {
+            assert!(v.pool_state(1).is_some());
+        }
+        for h in report.headers.values() {
+            assert_eq!(h.body.key_commits.len(), n);
+        }
+    }
+}
+
+/// A corrupt dealer commits, for honest receiver 0, to a key that is not the pair's: receiver
+/// 0's key misses the commitment, it files `KeyMismatch`, the dealer stays silent in round 3,
+/// and every validator disqualifies it. With the dealer answering with a key that matches the
+/// commitment (here impossible: it would need a preimage) it would stay.
+#[test]
+fn c1a_key_mismatch_disqualifies_a_silent_dealer() {
+    let mut sim = boot(toy(4, 1), &[3], &[], b"e5-mismatch");
+    let spec = DealingSpec::prep(&sim.setup, 1);
+    assert!(spec.is_dealer(3));
+    let mut hooks = DealingHooks {
+        round1: Some(Box::new(|ctx, d, _| {
+            let mut body = d.header.body.clone();
+            body.key_commits[0] = [0x5a; 32];
+            d.header = Signed::sign(body, ctx.me, &ctx.keys.sig_sk);
+        })),
+        round3: Some(Box::new(|_, answers| answers.clear())),
+        ..Default::default()
+    };
+    let report = sim.run_prep_with(1, &mut hooks);
+    assert!(
+        report.complaints.iter().any(|c| c.signer == 0
+            && c.body.dealer == 3
+            && c.body.kind == ComplaintKind::KeyMismatch)
+    );
+    let v = &report.verdicts[&3];
+    assert!(!v.qualified);
+    assert_eq!(v.excluded_without_evidence, Some("unanswered key mismatch"));
+    // The honest dealers are unaffected and the pool exists without 3.
+    for (j, v) in &report.verdicts {
+        assert_eq!(v.qualified, *j != 3, "dealer {j}");
+    }
+    assert!(
+        sim.validators[0]
+            .pool_record(1)
+            .is_some_and(|r| !r.qualified.contains(&3))
+    );
+}
+
+/// A corrupt receiver files a false `KeyMismatch` against an honest dealer. The dealer answers
+/// with the key of that receiver's envelope and stays qualified; the published key opens that
+/// envelope, whose share the corrupt receiver had anyway, and no other.
+#[test]
+fn c1a_false_key_mismatch_reveals_only_the_complainer_share() {
+    let mut sim = boot(toy(4, 1), &[3], &[], b"e5-false");
+    let spec = DealingSpec::prep(&sim.setup, 1);
+    let dealer = spec.dealers[0];
+    assert_ne!(dealer, 3);
+    let mut hooks = DealingHooks {
+        round2: Some(Box::new(move |ctx, cs| {
+            if ctx.me == 3 {
+                cs.push(Signed::sign(
+                    Complaint {
+                        session: ctx.spec.session,
+                        complainer: 3,
+                        dealer,
+                        kind: ComplaintKind::KeyMismatch,
+                    },
+                    3,
+                    &ctx.keys.sig_sk,
+                ));
+            }
+        })),
+        ..Default::default()
+    };
+    let report = sim.run_prep_with(1, &mut hooks);
+    assert!(report.verdicts[&dealer].qualified);
+    assert!(report.verdicts[&dealer].evidence.is_empty());
+    let answer = report
+        .answers
+        .iter()
+        .find(|a| a.signer == dealer && a.body.envelope.recipient == 3)
+        .expect("the dealer answers");
+    let key = answer.body.key.expect("with the key");
+    let copy = &sim.validators[dealer].corruption_view().dealt[&1];
+    let aad = |i: usize| {
+        let mut a = b"c1v2/env".to_vec();
+        a.extend_from_slice(&spec.session.bytes());
+        a.extend_from_slice(&(dealer as u32).to_le_bytes());
+        a.extend_from_slice(&(i as u32).to_le_bytes());
+        a
+    };
+    for (i, env) in copy.envelopes.iter().enumerate() {
+        let opens = crate::dem::open(&key, &aad(i), &env.ct).is_ok();
+        assert_eq!(
+            opens,
+            i == 3,
+            "the published key opens envelope {i}: {opens}"
+        );
+    }
+    assert!(sim.validators.iter().all(|v| v.pool_state(1).is_some()));
+}
+
+/// The judge of an `Open` complaint checks the key against the header's commitment. A
+/// complainer that names another key (under which the good envelope does not open) is at fault;
+/// the committed key on a good envelope also puts it at fault; the committed key on a bad
+/// envelope convicts the dealer.
+#[test]
+fn c1a_open_checks_the_key_commitment() {
+    let setup = toy(4, 1);
+    let (roster, keys) = crate::msg::trusted_setup(4, &[4; 32]);
+    let shamir = crate::shamir::ShamirCtx::new(setup.params.q, 4);
+    let spec = DealingSpec::prep(&setup, 1);
+    let dealer = spec.dealers[0];
+    let i = (dealer + 1) % 4;
+    let mut rng = ShakeRng::from_parts(&[b"e5-open"]);
+    let secrets = dealing::sample_secrets(&spec, &shamir, &mut rng);
+    let good = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+    let committed = dealing::receive_key(&keys[i], &spec.session, dealer).unwrap();
+    let judge = |d: &dealing::Dealt, key: [u8; 32]| {
+        let env = &d.envelopes[i];
+        let c = Signed::sign(
+            Complaint {
+                session: spec.session,
+                complainer: i,
+                dealer,
+                kind: ComplaintKind::Open {
+                    ct: env.ct.clone(),
+                    env_path: env.env_path.clone(),
+                    key,
+                },
+            },
+            i,
+            &keys[i].sig_sk,
+        );
+        let header = Arc::new(d.header.clone());
+        dealing::judge_dealer(&spec, &shamir, &roster, &header, &[Arc::new(c)], &[])
+    };
+    let wrong = judge(&good, [0x77; 32]);
+    assert!(
+        wrong.qualified,
+        "a key the header does not commit to shows nothing"
+    );
+    assert!(matches!(
+        wrong.evidence[..],
+        [dealing::DealingEvidence::FalseComplaint { .. }]
+    ));
+    let right_good = judge(&good, committed);
+    assert!(right_good.qualified);
+    // A dealer that seals receiver i's opening with a share off by one, under the committed
+    // key, and commits to it.
+    let mut bad = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
+    let mut opening = bad.openings[i].clone();
+    opening.x_shares[0][0] = (opening.x_shares[0][0] + 1) % setup.params.q;
+    let k = dealing::send_key(&keys[dealer], &spec.session, i).unwrap();
+    bad.envelopes[i].ct = Arc::new(dealing::seal_opening(&spec, &k, dealer, i, &opening));
+    bad.recommit(&shamir, &keys[dealer]);
+    let convicted = judge(&bad, committed);
+    assert!(!convicted.qualified);
+    assert!(matches!(
+        convicted.evidence[..],
+        [dealing::DealingEvidence::BadDealing { .. }]
+    ));
+}
+
+/// After the answer round of a session is over, nothing a corruption of the dealer hands over
+/// opens its envelopes of that session: its outgoing ratchet states are past the session, and
+/// the envelope keys cannot be computed from them. Before then (control) they open.
+#[test]
+fn c1a_dealer_after_window_cannot_open_its_envelopes() {
+    let mut sim = boot(toy(4, 1), &[], &[], b"e2-window");
+    let spec = DealingSpec::prep(&sim.setup, 1);
+    let sigma = dealing::ratchet_index(&spec.session);
+    let j = spec.dealers[0];
+    let aad = |i: usize| {
+        let mut a = b"c1v2/env".to_vec();
+        a.extend_from_slice(&spec.session.bytes());
+        a.extend_from_slice(&(j as u32).to_le_bytes());
+        a.extend_from_slice(&(i as u32).to_le_bytes());
+        a
+    };
+    let opens_with_view = |sim: &Sim| -> usize {
+        let view = sim.validators[j].corruption_view();
+        let copy = &view.dealt[&1];
+        let mut opened = 0;
+        for (i, env) in copy.envelopes.iter().enumerate() {
+            // The dealer's envelope to itself holds its own point, which a corruption hands
+            // over as the receiver's share in any case (the pair (j, j) has one root both ways).
+            if i == j {
+                continue;
+            }
+            // Every state of the view, at every index it can still reach up to the session.
+            for r in view.out.iter().chain(&view.inn) {
+                if let Some(state) = r.at(sigma) {
+                    for (a, b) in [(j, i), (i, j)] {
+                        let k = dealing::session_key(&state, &spec.session, a, b);
+                        if crate::dem::open(&k, &aad(i), &env.ct).is_ok() {
+                            opened += 1;
+                        }
+                    }
+                }
+            }
+        }
+        opened
+    };
+    // Round 1 only: the window is open, the dealer can still publish any of its keys.
+    sim.validators[j].deal_round1(&spec).unwrap();
+    assert_eq!(opens_with_view(&sim), sim.setup.n - 1);
+    // The whole session; then the window is over.
+    sim.run_prep(1);
+    assert!(sim.validators[j].pool_state(1).is_some());
+    assert_eq!(opens_with_view(&sim), 0);
+    let view = sim.validators[j].corruption_view();
+    assert!(view.out.iter().all(|r| r.index > sigma));
+}
+
+/// Closing a session's window keeps the keys of the sessions after it that are not dealt yet,
+/// even while a later session's window is open: dealer 1 deals session 5, then sessions 1 and
+/// 3 close and open in turn; it can still deal session 3 after session 1 has closed.
+#[test]
+fn c1a_closing_a_window_keeps_the_later_sessions_keys() {
+    let mut sim = boot(toy(4, 1), &[], &[], b"e2-later");
+    let j = 1;
+    let s5 = DealingSpec::prep(&sim.setup, 5);
+    let s3 = DealingSpec::prep(&sim.setup, 3);
+    assert!(s5.is_dealer(j) && s3.is_dealer(j));
+    sim.validators[j].deal_round1(&s5).unwrap();
+    sim.run_prep(1);
+    assert!(
+        sim.validators[j].deal_round1(&s3).is_some(),
+        "session 3's keys are still there"
+    );
+    // A session below a closed window cannot be dealt any more.
+    sim.run_prep(3);
+    let s2 = DealingSpec::prep(&sim.setup, 2);
+    if s2.is_dealer(j) {
+        assert!(sim.validators[j].deal_round1(&s2).is_none());
+    }
 }

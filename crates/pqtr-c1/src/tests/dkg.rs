@@ -147,7 +147,7 @@ fn c1v2_dkg_vk_only_from_a_closed_transcript() {
     let mut sim = Sim::new(setup, &[], b"vk-order");
     let spec = DealingSpec::dkg(&setup);
     let dealt: Vec<_> = (0..4)
-        .map(|j| sim.validators[j].deal_round1(&spec))
+        .map(|j| sim.validators[j].deal_round1(&spec).unwrap())
         .collect();
     let headers: Vec<_> = dealt.iter().map(|d| Arc::new(d.header.clone())).collect();
     for d in &dealt {
@@ -389,14 +389,14 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
                             ComplaintKind::Open {
                                 ct: env.ct.clone(),
                                 env_path: env.env_path.clone(),
-                                pair_key: ctx.keys.pair_in[3],
-                                pair_sig: ctx.keys.pair_in_sig.from_dealer(3),
+                                key: crate::dealing::receive_key(ctx.keys, &ctx.spec.session, 3)
+                                    .unwrap(),
                             },
                         ));
                     }
                 }
-                // 9 "opens" its envelope from honest dealer 5 with a key the dealer never signed.
-                // Under that key the ciphertext does not decrypt, which proves nothing.
+                // 9 "opens" its envelope from honest dealer 5 with a key the dealer never committed
+                // to. The header's commitment refutes it, which proves nothing against 5.
                 9 => {
                     if let Some(env) = ctx.envelopes.iter().find(|e| e.dealer == 5) {
                         complaints.push(accuse(
@@ -404,8 +404,7 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
                             ComplaintKind::Open {
                                 ct: env.ct.clone(),
                                 env_path: env.env_path.clone(),
-                                pair_key: [0x77; 32],
-                                pair_sig: ctx.keys.pair_in_sig.from_dealer(5),
+                                key: [0x77; 32],
                             },
                         ));
                     }

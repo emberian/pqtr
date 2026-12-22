@@ -32,7 +32,7 @@
 //! which validators end with a share.
 
 use crate::gauss::{GaussianSampler, ShakeRng};
-use crate::msg::{Hasher, PAIR_KEY_CTX, Roster, Signable, Signed, ValidatorKeys, pair_key_digest};
+use crate::msg::{Hasher, Roster, Signable, Signed, ValidatorKeys};
 use crate::pack::{pack_bits, unpack_bits};
 use crate::par;
 use crate::params::{Setup, V3S_PROJECTED};
@@ -40,12 +40,13 @@ use crate::shamir::ShamirCtx;
 pub use crate::v3s::Cheat;
 use crate::v3s::{self, SessionId, SessionKind, V3sOpening, V3sProof, V3sSpec};
 use pqtr_core::{
-    Hash, body, keccak,
+    Hash, keccak,
     merkle::{Path as MerklePath, Tree as MerkleTree},
     shake_lanes,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use zeroize::Zeroize;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DealingSpec {
@@ -142,6 +143,9 @@ pub struct DealHeader {
     pub dealer: usize,
     pub proof: V3sProof,
     pub env_root: Hash,
+    /// `κ_i = H("c1a/kc", k_i)` for the envelope key of every receiver `i` (`usable.md` E4):
+    /// what an `Open` complaint's key and a published key are checked against.
+    pub key_commits: Vec<Hash>,
 }
 
 impl Signable for DealHeader {
@@ -156,7 +160,11 @@ impl Signable for DealHeader {
         for part in &self.proof.blocks {
             h = h.u64s(&part.v0).u64s(&part.u);
         }
-        h.hash(&self.env_root).finish()
+        h = h.hash(&self.env_root).u64(self.key_commits.len() as u64);
+        for k in &self.key_commits {
+            h = h.hash(k);
+        }
+        h.finish()
     }
 }
 
@@ -192,13 +200,14 @@ impl Envelope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComplaintKind {
     Missing,
+    /// The complainer's envelope key does not match the commitment in the header
+    /// (`usable.md` E5). The dealer answers by publishing the key.
+    KeyMismatch,
     Open {
         ct: Arc<Vec<u8>>,
         env_path: MerklePath,
-        /// `K_{dealer -> complainer}`.
-        pair_key: [u8; 32],
-        /// The dealer's setup signature over `(dealer, complainer, pair_key)`.
-        pair_sig: Vec<u8>,
+        /// The envelope key `k_{σ, dealer, complainer}`, which the header commits to.
+        key: [u8; 32],
     },
 }
 
@@ -227,38 +236,38 @@ impl Signable for Complaint {
             .u64(self.dealer as u64);
         match &self.kind {
             ComplaintKind::Missing => h.u64(0).finish(),
-            ComplaintKind::Open {
-                ct,
-                env_path,
-                pair_key,
-                pair_sig,
-            } => path_into(h.u64(1).bytes(ct), env_path)
-                .hash(pair_key)
-                .bytes(pair_sig)
-                .finish(),
+            ComplaintKind::Open { ct, env_path, key } => {
+                path_into(h.u64(1).bytes(ct), env_path).hash(key).finish()
+            }
+            ComplaintKind::KeyMismatch => h.u64(2).finish(),
         }
     }
 }
 
-/// A dealer's reply to a `Missing` complaint: the committed envelope, as sent.
+/// A dealer's reply to a `Missing` complaint: the committed envelope, as sent; to a
+/// `KeyMismatch` complaint, the same with the envelope key published (`usable.md` E5).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub envelope: Envelope,
+    pub key: Option<[u8; 32]>,
 }
 
 impl Signable for Answer {
     const CTX: &'static [u8] = b"c1v2/answer";
     fn body_digest(&self) -> Hash {
         let e = &self.envelope;
-        path_into(
+        let h = path_into(
             Hasher::new(Self::CTX)
                 .bytes(&e.session.bytes())
                 .u64(e.dealer as u64)
                 .u64(e.recipient as u64)
                 .bytes(&e.ct),
             &e.env_path,
-        )
-        .finish()
+        );
+        match &self.key {
+            None => h.u64(0).finish(),
+            Some(k) => h.u64(1).hash(k).finish(),
+        }
     }
 }
 
@@ -302,20 +311,48 @@ impl DealingEvidence {
     }
 }
 
-/// The key of one envelope: derived from the pairwise key and the session.
+/// The place of a session in the ratchets (`usable.md` E2): 0 for the DKG, `p + 1` for Prep
+/// session `p`.
+pub fn ratchet_index(session: &SessionId) -> u64 {
+    match session.kind {
+        SessionKind::Dkg => 0,
+        SessionKind::Prep => session.pool + 1,
+    }
+}
+
+/// The key of one envelope from the ratchet state of its session:
+/// `k_{σ, j, i} = H("c1a/ske", K^(σ)_{j -> i}, σ, j, i)` (`usable.md` E2).
 pub fn session_key(
-    pair_key: &[u8; 32],
+    ratchet_state: &[u8; 32],
     session: &SessionId,
     dealer: usize,
     recipient: usize,
 ) -> [u8; 32] {
     keccak(&[
-        b"c1v2/ske",
-        pair_key,
+        b"c1a/ske",
+        ratchet_state,
         &session.bytes(),
         &(dealer as u32).to_le_bytes(),
         &(recipient as u32).to_le_bytes(),
     ])
+}
+
+/// `κ = H("c1a/kc", k)`, the commitment to an envelope key in a header (`usable.md` E4).
+pub fn key_commit(key: &[u8; 32]) -> Hash {
+    keccak(&[b"c1a/kc", key])
+}
+
+/// The key `keys` sends its envelope of `session` to `recipient` under, if its ratchet state
+/// for the pair is not past the session.
+pub fn send_key(keys: &ValidatorKeys, session: &SessionId, recipient: usize) -> Option<[u8; 32]> {
+    let state = keys.out.get(recipient)?.at(ratchet_index(session))?;
+    Some(session_key(&state, session, keys.index, recipient))
+}
+
+/// The key `keys` expects `dealer`'s envelope of `session` to be under.
+pub fn receive_key(keys: &ValidatorKeys, session: &SessionId, dealer: usize) -> Option<[u8; 32]> {
+    let state = keys.inn.get(dealer)?.at(ratchet_index(session))?;
+    Some(session_key(&state, session, dealer, keys.index))
 }
 
 fn envelope_aad(session: &SessionId, dealer: usize, recipient: usize) -> Vec<u8> {
@@ -387,17 +424,19 @@ fn decode_opening(spec: &DealingSpec, q: u64, mut bytes: &[u8]) -> Option<V3sOpe
     })
 }
 
-/// The ciphertext of one party's opening under the session key derived from `pair_key`.
+/// The ciphertext of one party's opening under its envelope key: the hash-based DEM
+/// (`usable.md` E3, [`crate::dem`]).
 pub fn seal_opening(
     spec: &DealingSpec,
-    pair_key: &[u8; 32],
+    key: &[u8; 32],
     dealer: usize,
     recipient: usize,
     opening: &V3sOpening,
 ) -> Vec<u8> {
-    let key = session_key(pair_key, &spec.session, dealer, recipient);
-    let pt = encode_opening(spec, opening);
-    body::seal(&key, &envelope_aad(&spec.session, dealer, recipient), &pt).expect("seal")
+    let mut pt = encode_opening(spec, opening);
+    let ct = crate::dem::seal(key, &envelope_aad(&spec.session, dealer, recipient), &pt);
+    pt.zeroize();
+    ct
 }
 
 /// What a dealer produces in round 1.
@@ -489,8 +528,12 @@ fn commit_envelopes(
     let n = shamir.n;
     let mut cts = Vec::with_capacity(n);
     let mut leaves = Vec::with_capacity(n);
+    let mut key_commits = Vec::with_capacity(n);
     for i in 0..n {
-        let ct = seal_opening(spec, &keys.pair_out[i], dealer, i, &openings[i]);
+        let key = send_key(keys, &spec.session, i)
+            .expect("the dealer's ratchet is not past the session it deals in");
+        let ct = seal_opening(spec, &key, dealer, i, &openings[i]);
+        key_commits.push(key_commit(&key));
         leaves.push(env_leaf(&spec.session, dealer, i, &ct));
         cts.push(Arc::new(ct));
     }
@@ -501,6 +544,7 @@ fn commit_envelopes(
             dealer,
             proof,
             env_root: tree.root(),
+            key_commits,
         },
         dealer,
         &keys.sig_sk,
@@ -533,6 +577,7 @@ pub fn header_valid(
     h.session == spec.session
         && h.dealer == header.signer
         && spec.is_dealer(h.dealer)
+        && h.key_commits.len() == shamir.n
         && header.verify(roster)
         && v3s::verify_public(shamir.m, &spec.shape(), &h.proof).is_ok()
 }
@@ -575,8 +620,10 @@ fn open_envelopes(
         .iter()
         .map(|(header, key, ct)| {
             let aad = envelope_aad(&spec.session, header.dealer, recipient);
-            let pt = body::open(key, &aad, ct).ok()?;
-            decode_opening(spec, shamir.m.q, &pt)
+            let mut pt = crate::dem::open(key, &aad, ct).ok()?;
+            let opening = decode_opening(spec, shamir.m.q, &pt);
+            pt.zeroize();
+            opening
         })
         .collect();
     // Callers have checked the headers, which includes the public part of every proof.
@@ -664,30 +711,58 @@ fn receive_group(
             continue;
         }
         let dealer = header.signer;
+        // The key first: a key that misses the header's commitment is answered with the key
+        // the dealer committed to (E5), whether or not the envelope arrived.
+        let key = receive_key(keys, &spec.session, dealer);
+        let Some(key) = key.filter(|k| key_commit(k) == header.body.key_commits[me]) else {
+            out[at] = Some(Received::Complain(ComplaintKind::KeyMismatch));
+            continue;
+        };
         let Some(env) = envelope.filter(|e| e.committed_under(&header.body, me, shamir.n)) else {
             out[at] = Some(Received::Complain(ComplaintKind::Missing));
             continue;
         };
-        let key = session_key(&keys.pair_in[dealer], &spec.session, dealer, me);
         committed.push((at, env));
         sealed.push((&header.body, key, env.ct.as_slice()));
     }
     let opened = open_envelopes(spec, shamir, point, me, &sealed);
-    for ((at, env), openings) in committed.into_iter().zip(opened) {
-        let dealer = env.dealer;
+    for (((at, env), openings), (_, key, _)) in committed.into_iter().zip(opened).zip(&sealed) {
         out[at] = Some(match openings {
             Some(mut opening) => Received::Accepted(std::mem::take(&mut opening.x_shares)),
             None => Received::Complain(ComplaintKind::Open {
                 ct: env.ct.clone(),
                 env_path: env.env_path.clone(),
-                pair_key: keys.pair_in[dealer],
-                pair_sig: keys.pair_in_sig.from_dealer(dealer),
+                key: *key,
             }),
         });
     }
     out.into_iter()
         .map(|r| r.expect("every dealing has a result"))
         .collect()
+}
+
+/// The envelope a dealer committed to for `me`, opened under a given key (the one the dealer
+/// published in answer to a `KeyMismatch`, which the caller has checked against the header):
+/// the shares if they pass the check, else an `Open` complaint carrying that key.
+pub fn receive_under(
+    spec: &DealingSpec,
+    shamir: &ShamirCtx,
+    me: usize,
+    header: &Signed<DealHeader>,
+    env: &Envelope,
+    key: &[u8; 32],
+) -> Received {
+    if !env.committed_under(&header.body, me, shamir.n) {
+        return Received::Complain(ComplaintKind::Missing);
+    }
+    match open_envelope(spec, shamir, &header.body, me, key, &env.ct) {
+        Some(mut opening) => Received::Accepted(std::mem::take(&mut opening.x_shares)),
+        None => Received::Complain(ComplaintKind::Open {
+            ct: env.ct.clone(),
+            env_path: env.env_path.clone(),
+            key: *key,
+        }),
+    }
 }
 
 /// Measurement harness only. Decrypts the envelope and takes the shares without checking the
@@ -709,8 +784,10 @@ pub fn receive_without_share_check(
     let Some(env) = envelope else {
         return Received::Complain(ComplaintKind::Missing);
     };
-    let key = session_key(&keys.pair_in[dealer], &spec.session, dealer, me);
-    let opened = body::open(&key, &envelope_aad(&spec.session, dealer, me), &env.ct)
+    let Some(key) = receive_key(keys, &spec.session, dealer) else {
+        return Received::Complain(ComplaintKind::KeyMismatch);
+    };
+    let opened = crate::dem::open(&key, &envelope_aad(&spec.session, dealer, me), &env.ct)
         .ok()
         .and_then(|pt| decode_opening(spec, shamir.m.q, &pt));
     match opened {
@@ -728,9 +805,9 @@ enum OpenVerdict {
 /// Judge an `Open` complaint. `None` for a `Missing` complaint.
 ///
 /// The complainer is at fault unless all of these hold: the ciphertext is the one the dealer
-/// committed to for the complainer; the pairwise key carries the dealer's signature; and the
-/// ciphertext does not decrypt, under the session key derived from that pairwise key, to
-/// openings that pass the V3S share check.
+/// committed to for the complainer; the key is the one the header commits to for the
+/// complainer (E5); and the ciphertext does not decrypt under that key to openings that pass
+/// the V3S share check.
 fn judge_open(
     spec: &DealingSpec,
     shamir: &ShamirCtx,
@@ -738,31 +815,25 @@ fn judge_open(
     header: &Signed<DealHeader>,
     c: &Complaint,
 ) -> Option<OpenVerdict> {
-    let ComplaintKind::Open {
-        ct,
-        env_path,
-        pair_key,
-        pair_sig,
-    } = &c.kind
-    else {
+    let ComplaintKind::Open { ct, env_path, key } = &c.kind else {
         return None;
     };
+    let _ = roster;
     let leaf = env_leaf(&spec.session, c.dealer, c.complainer, ct);
     let committed = env_path.index == c.complainer as u32
         && env_path.verify(&header.body.env_root, shamir.n as u32, leaf);
-    let key_is_dealers = c.dealer < roster.n()
-        && roster.vks[c.dealer].verify(
-            PAIR_KEY_CTX,
-            &pair_key_digest(c.dealer, c.complainer, pair_key),
-            pair_sig,
-        );
-    if !committed || !key_is_dealers {
-        // Not the dealer's envelope, or not a key the dealer signed: the accusation shows nothing.
+    let key_is_committed = header
+        .body
+        .key_commits
+        .get(c.complainer)
+        .is_some_and(|kc| *kc == key_commit(key));
+    if !committed || !key_is_committed {
+        // Not the dealer's envelope, or not the key it committed to: the accusation shows
+        // nothing.
         return Some(OpenVerdict::ComplainerFault);
     }
-    let key = session_key(pair_key, &spec.session, c.dealer, c.complainer);
     Some(
-        if open_envelope(spec, shamir, &header.body, c.complainer, &key, ct).is_some() {
+        if open_envelope(spec, shamir, &header.body, c.complainer, key, ct).is_some() {
             OpenVerdict::ComplainerFault
         } else {
             OpenVerdict::DealerFault
@@ -770,8 +841,9 @@ fn judge_open(
     )
 }
 
-/// Round 3: the dealer's answers to the `Missing` complaints against it. Each answer is the
-/// envelope the dealer committed to for the complainer, still encrypted.
+/// Round 3: the dealer's answers to the `Missing` and `KeyMismatch` complaints against it. Each
+/// answer is the envelope the dealer committed to for the complainer, still encrypted; to a
+/// `KeyMismatch` it adds the envelope key (`usable.md` E5), which opens that envelope alone.
 pub fn answer_complaints(
     spec: &DealingSpec,
     roster: &Roster,
@@ -784,20 +856,31 @@ pub fn answer_complaints(
     let mut out = Vec::new();
     for c in complaints {
         let b = &c.body;
+        let wants_key = b.kind == ComplaintKind::KeyMismatch;
         if b.session != spec.session
             || b.dealer != dealer
             || b.complainer != c.signer
             || b.complainer >= roster.n()
-            || b.kind != ComplaintKind::Missing
+            || !(b.kind == ComplaintKind::Missing || wants_key)
             || done[b.complainer]
             || !c.verify(roster)
         {
             continue;
         }
+        let key = if wants_key {
+            match send_key(keys, &spec.session, b.complainer) {
+                Some(k) => Some(k),
+                // The window is over and the key erased: nothing to publish.
+                None => continue,
+            }
+        } else {
+            None
+        };
         done[b.complainer] = true;
         out.push(Signed::sign(
             Answer {
                 envelope: envelopes[b.complainer].clone(),
+                key,
             },
             dealer,
             &keys.sig_sk,
@@ -806,7 +889,9 @@ pub fn answer_complaints(
     out
 }
 
-/// Whether `a` answers a `Missing` complaint of `complainer` against `header`'s dealer.
+/// Whether `a` answers a complaint of `complainer` against `header`'s dealer: it carries the
+/// committed envelope, and a key it carries is the one the header commits to. A `KeyMismatch`
+/// is answered only by an answer that carries the key ([`answer_answers`]).
 pub fn answer_valid(
     shamir: &ShamirCtx,
     roster: &Roster,
@@ -818,7 +903,27 @@ pub fn answer_valid(
         && a.body
             .envelope
             .committed_under(&header.body, complainer, shamir.n)
+        && a.body.key.is_none_or(|k| {
+            header
+                .body
+                .key_commits
+                .get(complainer)
+                .is_some_and(|kc| *kc == key_commit(&k))
+        })
         && a.verify(roster)
+}
+
+/// Whether `a` answers a complaint of `kind` by `complainer`.
+pub fn answer_answers(
+    shamir: &ShamirCtx,
+    roster: &Roster,
+    header: &Signed<DealHeader>,
+    complainer: usize,
+    kind: &ComplaintKind,
+    a: &Signed<Answer>,
+) -> bool {
+    answer_valid(shamir, roster, header, complainer, a)
+        && (*kind != ComplaintKind::KeyMismatch || a.body.key.is_some())
 }
 
 /// The verdict on one dealer, a function of broadcast messages.
@@ -849,6 +954,7 @@ pub fn judge_dealer(
     let dealer = header.signer;
     let mut qualified = true;
     let mut seen_missing = vec![false; roster.n()];
+    let mut seen_mismatch = vec![false; roster.n()];
     let mut seen_open = vec![false; roster.n()];
     for c in complaints {
         let b = &c.body;
@@ -861,6 +967,7 @@ pub fn judge_dealer(
         }
         let seen = match b.kind {
             ComplaintKind::Missing => &mut seen_missing,
+            ComplaintKind::KeyMismatch => &mut seen_mismatch,
             ComplaintKind::Open { .. } => &mut seen_open,
         };
         if seen[b.complainer] || !c.verify(roster) {
@@ -884,10 +991,13 @@ pub fn judge_dealer(
             None => {
                 if !answers
                     .iter()
-                    .any(|a| answer_valid(shamir, roster, header, b.complainer, a))
+                    .any(|a| answer_answers(shamir, roster, header, b.complainer, &b.kind, a))
                 {
                     qualified = false;
-                    v.excluded_without_evidence = Some("unanswered complaint");
+                    v.excluded_without_evidence = Some(match b.kind {
+                        ComplaintKind::KeyMismatch => "unanswered key mismatch",
+                        _ => "unanswered complaint",
+                    });
                 }
             }
         }
@@ -901,8 +1011,8 @@ pub struct DealingState {
     pub spec: DealingSpec,
     /// Shares accepted from dealers whose verdict is still open.
     pending: BTreeMap<usize, Vec<Vec<u64>>>,
-    /// Dealers this party complained about with `Missing`.
-    complained_missing: Vec<usize>,
+    /// Dealers this party complained about with `Missing` or `KeyMismatch`.
+    complained: BTreeMap<usize, ComplaintKind>,
     /// Sum of the shares of the dealers settled as qualified, per block.
     aggregate: Vec<Vec<u64>>,
     pub qualified: Vec<usize>,
@@ -917,7 +1027,7 @@ impl DealingState {
         Self {
             spec,
             pending: BTreeMap::new(),
-            complained_missing: Vec::new(),
+            complained: BTreeMap::new(),
             aggregate,
             qualified: Vec::new(),
             settled: Vec::new(),
@@ -990,8 +1100,8 @@ impl DealingState {
             Received::HeaderInvalid => return None,
             Received::Complain(kind) => kind,
         };
-        if kind == ComplaintKind::Missing {
-            self.complained_missing.push(dealer);
+        if matches!(kind, ComplaintKind::Missing | ComplaintKind::KeyMismatch) {
+            self.complained.insert(dealer, kind.clone());
         }
         Some(Signed::sign(
             Complaint {
@@ -1005,10 +1115,11 @@ impl DealingState {
         ))
     }
 
-    /// Round 4: an answer to this party's `Missing` complaint. Takes the share if the answered
-    /// envelope is good; returns an `Open` complaint if it is committed but bad. An answer that
-    /// does not carry the committed envelope is ignored (the judge treats the complaint as
-    /// unanswered).
+    /// Round 4: an answer to this party's `Missing` or `KeyMismatch` complaint. Takes the share
+    /// if the answered envelope opens to a good one (under the published key, for a
+    /// `KeyMismatch`); returns an `Open` complaint, with that key, if it is committed but bad.
+    /// An answer that does not answer the complaint is ignored (the judge treats the complaint
+    /// as unanswered).
     pub fn on_answer(
         &mut self,
         shamir: &ShamirCtx,
@@ -1019,20 +1130,26 @@ impl DealingState {
     ) -> Option<Signed<Complaint>> {
         let dealer = header.signer;
         let me = keys.index;
-        if !self.complained_missing.contains(&dealer)
-            || self.pending.contains_key(&dealer)
-            || !answer_valid(shamir, roster, header, me, answer)
+        let Some(kind) = self.complained.get(&dealer) else {
+            return None;
+        };
+        if self.pending.contains_key(&dealer)
+            || !answer_answers(shamir, roster, header, me, kind, answer)
         {
             return None;
         }
-        match receive(
-            &self.spec,
-            shamir,
-            roster,
-            keys,
-            header,
-            Some(&answer.body.envelope),
-        ) {
+        let received = match answer.body.key {
+            Some(key) => receive_under(&self.spec, shamir, me, header, &answer.body.envelope, &key),
+            None => receive(
+                &self.spec,
+                shamir,
+                roster,
+                keys,
+                header,
+                Some(&answer.body.envelope),
+            ),
+        };
+        match received {
             Received::Accepted(shares) => {
                 self.pending.insert(dealer, shares);
                 None
@@ -1047,7 +1164,8 @@ impl DealingState {
                 me,
                 &keys.sig_sk,
             )),
-            Received::Complain(ComplaintKind::Missing) | Received::HeaderInvalid => None,
+            Received::Complain(ComplaintKind::Missing | ComplaintKind::KeyMismatch)
+            | Received::HeaderInvalid => None,
         }
     }
 

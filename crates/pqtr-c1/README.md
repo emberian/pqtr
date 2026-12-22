@@ -94,7 +94,10 @@ Played by the harness, or left to a deployment:
   pools of those sessions are given to every validator as the chain's starting stock.
 - The chain's parameters (blocks per round, pools kept ready, sessions per block, blocks before a
   second pool, the tick) are set by the caller and are not derived from measured delays.
-- `trusted_setup` derives signing keys and pairwise keys from one seed and gives them out.
+- `trusted_setup` derives signing keys and pairwise roots from one seed and gives them out.
+  Envelope keys come from a ratchet per ordered pair; a dealer erases its states of a session
+  when the session's answer round is over, and its header commits to every envelope key
+  (`docs/c1/v2/usable.md` E2 to E5).
 - Every protocol message has a byte encoding (`src/codec.rs`); the simulator still passes Rust
   values.
 - Durable state is written through `store::Store`, which the deployment implements; `MemStore`

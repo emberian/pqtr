@@ -50,7 +50,6 @@ struct KeyFile {
     sig_seed: String,
     pair_out: Vec<String>,
     pair_in: Vec<String>,
-    pair_in_sig: Vec<String>,
 }
 
 fn invalid(e: impl ToString) -> io::Error {
@@ -74,11 +73,6 @@ pub fn read_secrets(path: &Path) -> io::Result<SeatSecrets> {
             .map(|s| h32(s))
             .collect::<Result<_, _>>()?,
         pair_in: k.pair_in.iter().map(|s| h32(s)).collect::<Result<_, _>>()?,
-        pair_in_sig: k
-            .pair_in_sig
-            .iter()
-            .map(|s| unhex(s).ok_or_else(|| invalid("not hex")))
-            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -114,7 +108,6 @@ fn setup(spec: &Path, dir: &Path) -> io::Result<()> {
             sig_seed: hex(&s.sig_seed),
             pair_out: s.pair_out.iter().map(|x| hex(x)).collect(),
             pair_in: s.pair_in.iter().map(|x| hex(x)).collect(),
-            pair_in_sig: s.pair_in_sig.iter().map(|x| hex(x)).collect(),
         };
         let mut options = std::fs::OpenOptions::new();
         let options = options.write(true).create_new(true).mode(0o600);

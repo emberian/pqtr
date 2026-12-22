@@ -301,7 +301,10 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
                     ct[40] ^= 1;
                     env.ct = Arc::new(ct);
                     *a = Signed::sign(
-                        crate::dealing::Answer { envelope: env },
+                        crate::dealing::Answer {
+                            envelope: env,
+                            key: None,
+                        },
                         5,
                         &ctx.keys.sig_sk,
                     );
@@ -357,7 +360,10 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
                     ct[40] ^= 1;
                     env.ct = Arc::new(ct);
                     *a = Signed::sign(
-                        crate::dealing::Answer { envelope: env },
+                        crate::dealing::Answer {
+                            envelope: env,
+                            key: None,
+                        },
                         5,
                         &ctx.keys.sig_sk,
                     );
