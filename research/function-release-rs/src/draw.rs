@@ -4,6 +4,8 @@
 //! coin opened from preprocessed sharings.
 use crate::field::Field;
 pub struct Draw {
+    /// Fixture: the values to return, in order, in place of the stream.
+    script: Option<std::vec::IntoIter<u32>>,
     seed: [u8; 32],
     counter: u64,
     block: [u8; 4096],
@@ -18,14 +20,24 @@ impl Draw {
                 &seed.to_le_bytes(),
                 &(id as u64).to_le_bytes(),
             ]),
+            script: None,
             counter: 0,
             block: [0; 4096],
             offset: 4096,
         }
     }
+    /// A stream that returns exactly these values: the coins of a party
+    /// whose draws a test fixes one by one.
+    pub fn scripted(values: Vec<u32>) -> Self {
+        Self {
+            script: Some(values.into_iter()),
+            ..Self::keyed(&[0; 32], b"scripted")
+        }
+    }
     pub fn keyed(key: &[u8; 32], domain: &[u8]) -> Self {
         Self {
             seed: pqtr_core::sha3_256(&[b"frel/keyed/v1", domain, key]),
+            script: None,
             counter: 0,
             block: [0; 4096],
             offset: 4096,
@@ -38,6 +50,9 @@ impl Draw {
         out
     }
     pub fn next(&mut self, k: Field) -> u32 {
+        if let Some(s) = &mut self.script {
+            return s.next().expect("a scripted draw");
+        }
         loop {
             if self.offset == self.block.len() {
                 pqtr_core::shake256(&[&self.seed, &self.counter.to_le_bytes()], &mut self.block);

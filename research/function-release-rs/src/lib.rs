@@ -242,6 +242,8 @@ impl Config {
                 coins: if self.mode == Mode::Bit { coins(self.field) } else { 0 },
                 tickets: b,
                 order: self.shape(),
+                fold: prep::FOLD,
+                sound: 128,
             },
             &reg.pki,
             &self.tag.encode(),

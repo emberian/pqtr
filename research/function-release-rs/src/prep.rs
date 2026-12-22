@@ -19,8 +19,9 @@
 //!    the challenge-weighted combination of that dealer's usable pairs, or a
 //!    complaint if a deal did not reach it readably. Both degrees and equal
 //!    constants are checked.
-//! 4. Locally mix the dealers' pairs with n − f rows of a Vandermonde matrix
-//!    over the active dealers. Any n − f honest columns span the output.
+//! 4. Locally mix the dealers' pairs with a − f rows of a Vandermonde matrix
+//!    over the a active dealers. At most f of them are corrupt, whoever was
+//!    excluded before, so a − f honest columns exist and span the output.
 //! 5. **Products and openings**, in rounds: Beaver triples and squares of
 //!    random values, opened squares give random bits, indicator vectors of
 //!    the comparison masks' and the tickets' random digits are built level by
@@ -29,6 +30,14 @@
 //!    A product broadcasts the local product plus
 //!    the high sharing of a fresh pair and requires an exact degree-2f word;
 //!    an opening requires an exact degree-f word.
+//! 6. **The products' check.** A word of degree 2f is fixed by 2f + 1
+//!    honest posts. When fewer are active (an honest party was excluded as
+//!    late), the corrupt parties can add a constant of their choice to any
+//!    product, and the audit's test of a pair's high half is void for the
+//!    same reason. So every product (x, y, z) of step 5 is checked again
+//!    with openings of degree f only, which f + 1 honest posts fix. The
+//!    check is Goyal and Song's (ePrint 2020/134, section 5), see
+//!    [Ctx::check_products].
 //!
 //! A party with no readable post in a round blames itself (the board is
 //! synchronous). A failed audit or word starts a dispute. A party that
@@ -72,6 +81,13 @@ pub struct Traffic {
     pub candidates: usize,
     /// Merkle path bytes one dealer attaches to its private messages.
     pub path_bytes: usize,
+    /// Of the above, what the products' check takes: pairs, field elements
+    /// posted and rounds.
+    pub check_pairs: usize,
+    pub check_broadcasts: usize,
+    pub check_rounds: usize,
+    /// Degree of the check's extension field.
+    pub check_degree: usize,
 }
 
 #[derive(Default)]
@@ -118,6 +134,18 @@ pub enum Deviation {
     Lie,
     /// No received deal presented in the dispute.
     Conceal,
+    /// Together, all parties that do this: add to the first product of the
+    /// first product round the polynomial that vanishes at everybody
+    /// else's point. With at most 2f others the word keeps degree 2f and
+    /// opens to another value.
+    Falsify,
+    /// The same on the first inner product of the products' check.
+    FalsifyCheck,
+    /// Together: the first of them deals every usable pair with a high half
+    /// of another constant, and all of them move their audit posts so that
+    /// the high word shows the low constant. Possible with at most 2f
+    /// others.
+    Mismatch,
 }
 
 /// Corrupt parties and what each does. A party not listed is honest.
@@ -136,6 +164,23 @@ impl Adversary {
     fn corrupt(&self, p: Pid) -> bool {
         self.acts.iter().any(|a| a.0 == p)
     }
+    /// The first active party that does `d`.
+    fn first(&self, active: &[Pid], d: Deviation) -> Option<Pid> {
+        active.iter().copied().find(|&p| self.does(p, d))
+    }
+    /// What a party that does `d` adds to its post so that all of them
+    /// together move a word's constant by `by` and keep the word on a
+    /// polynomial of degree at most the number of other active parties:
+    /// by Z(x) / Z(0), for Z vanishing at the others' points.
+    fn shift(&self, k: Field, active: &[Pid], d: Deviation, me: Pid, by: u32) -> u32 {
+        let others = active.iter().filter(|&&p| !self.does(p, d));
+        let (mut at_me, mut at_zero) = (1, 1);
+        for &h in others {
+            at_me = k.mul(at_me, k.sub(me as u32 + 1, h as u32 + 1));
+            at_zero = k.mul(at_zero, k.sub(0, h as u32 + 1));
+        }
+        k.mul(by, k.mul(at_me, k.inv(at_zero)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,6 +189,9 @@ pub enum Failure {
     Missing(u32),
     /// A failed audit or word in this round, settled by replay.
     Dispute(u32),
+    /// Every word was exact and the products' check, opened in this round,
+    /// did not hold. Settled by replay.
+    Check(u32),
     /// Too many rejected candidates or zero squares: chance, nobody's fault.
     Short,
 }
@@ -156,6 +204,10 @@ pub struct Attempt {
     pub relayed: Vec<(Pid, Pid)>,
 }
 
+/// Chunks per level of the products' check: each level takes two rounds,
+/// and every chunk beyond the first costs one inner product, or two.
+pub const FOLD: usize = 16;
+
 #[derive(Clone, Copy)]
 pub struct Params {
     pub k: Field,
@@ -166,10 +218,39 @@ pub struct Params {
     pub coins: usize,
     pub tickets: usize,
     pub order: OrderShape,
+    /// Chunks per level of the products' check.
+    pub fold: usize,
+    /// Bits of the check's soundness: its error per attempt is below
+    /// 2^-sound.
+    pub sound: u32,
+}
+
+/// What the products' check of `n` products spends at `fold` chunks per
+/// level: pairs (`d` per inner product and per random extension element,
+/// `coins` per challenge), and the chunks of every level.
+fn check_plan(n: usize, fold: usize, d: usize, coins: usize) -> (usize, Vec<usize>) {
+    if n == 0 {
+        return (0, vec![]);
+    }
+    let first = fold.min(n);
+    let mut levels = vec![first];
+    // The weights, then per level its inner products and its point.
+    let mut pairs = coins + d * (first - 1) + coins;
+    let mut m = n.div_ceil(first);
+    while m >= fold {
+        levels.push(fold);
+        pairs += d * 2 * (fold - 1) + coins;
+        m = m.div_ceil(fold);
+    }
+    // The last level: m entries and a random one, m claims and m further
+    // points.
+    levels.push(m + 1);
+    pairs += 2 * d + d * 2 * m + coins;
+    (pairs, levels)
 }
 
 impl Params {
-    fn shape(&self) -> Shape {
+    fn shape(&self, active: usize) -> Shape {
         let k = self.k;
         let bits = k.p.ilog2() as usize + 1;
         assert_eq!(k.p, (1 << bits) - 1);
@@ -184,19 +265,35 @@ impl Params {
         // An indicator vector of w bits takes 2^w - w - 1 products.
         let table = entries - bits - 2;
         let mask = self.order.randoms() + self.order.products();
+        let products =
+            self.triples + draws + candidates * (table + 1) + self.tickets * self.order.products();
+        // At least 128 bits for one bad dealer's linear consistency test,
+        // and for every challenge of the products' check.
+        let checks = 128usize.div_ceil(k.p.ilog2() as usize);
+        // Interpolation nodes 1..2 fold - 1 have to exist in K.
+        let fold = self.fold.min((k.p as usize - 1) / 2);
+        assert!(fold >= 2);
+        // The check's error is at most (1 + 2 sum (chunks - 1)) / (p^d - p):
+        // one chunk's weights, then one point per level.
+        let roots = |levels: &[usize]| 1 + 2 * levels.iter().map(|c| c - 1).sum::<usize>();
+        let slack = roots(&check_plan(products, fold, 1, checks).1).ilog2() + 2;
+        let ext = Ext::new(k, self.sound + slack);
+        let (check_pairs, _) = check_plan(products, fold, ext.d, checks);
         let count = 3 * self.triples
             + 2 * draws
             + candidates * (table + 1)
             + self.tickets * mask
-            + self.coins;
+            + self.coins
+            + check_pairs;
         Shape {
             bits,
             split,
             candidates,
             draws,
-            chunks: count.div_ceil(self.n - self.f),
-            // At least 128 bits for one bad dealer's linear consistency test.
-            checks: 128usize.div_ceil(k.p.ilog2() as usize),
+            chunks: count.div_ceil(active - self.f),
+            checks,
+            fold,
+            ext,
         }
     }
 }
@@ -209,6 +306,8 @@ struct Shape {
     draws: usize,
     chunks: usize,
     checks: usize,
+    fold: usize,
+    ext: Ext,
 }
 
 // Coordinates 0..degree are uniform samples at the nodes 0, xs[..degree].
@@ -282,11 +381,9 @@ fn dealing(c: &Ctx, di: usize, seed: &[u8; 32], dev: &Adversary, honest: bool) -
     let victim = (0..na).find(|&i| i != di && !dev.corrupt(c.active[i]));
     for i in 0..c.s.chunks + c.s.checks {
         let x = r.next(k);
-        let y = if !honest && i == 0 && dev.does(me, Deviation::Link) {
-            k.add(x, 1)
-        } else {
-            x
-        };
+        let off = (i == 0 && dev.does(me, Deviation::Link))
+            || (i < c.s.chunks && dev.first(&c.active, Deviation::Mismatch) == Some(me));
+        let y = if !honest && off { k.add(x, 1) } else { x };
         let mut row = a.deal(k, na, x, &mut r);
         if !honest && i == 0 && dev.does(me, Deviation::Deal)
             && let Some(v) = victim
@@ -335,6 +432,14 @@ struct Transcript {
 enum Stop {
     Missing(u32, Vec<Pid>),
     Dispute(u32),
+    Check(u32),
+}
+
+/// What a round of products and openings belongs to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Phase {
+    Main,
+    Check,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -348,8 +453,16 @@ enum Deg {
 trait Source {
     /// Every party's post of this round (rows over the active parties):
     /// the opened values, or the reason to stop.
-    fn exchange(&mut self, round: u32, items: &[(Deg, Row)]) -> Result<Row, Stop>;
-    fn audit(&mut self, posts: Vec<Row>, dealers: usize) -> Result<(), Stop>;
+    fn exchange(&mut self, round: u32, phase: Phase, items: &[(Deg, Row)]) -> Result<Row, Stop>;
+    /// `sums[j]` is the sum of audit j's coefficients.
+    fn audit(&mut self, posts: Vec<Row>, dealers: usize, sums: &[u32]) -> Result<(), Stop>;
+    /// The stream a challenge of the products' check is read from: SHAKE
+    /// keyed with the opened coins under the session. Nothing a party
+    /// chooses is hashed in.
+    fn challenge(&mut self, session: &Hash, coins: &[u32], what: &[u8]) -> Draw {
+        let words: Vec<u8> = coins.iter().flat_map(|v| v.to_le_bytes()).collect();
+        Draw::keyed(&sha3_256(&[b"pqtr/frel/v3/prep-check", session, &words]), what)
+    }
 }
 
 struct Live<'a, 'b> {
@@ -359,6 +472,8 @@ struct Live<'a, 'b> {
     t: Transcript,
     traffic: Traffic,
     number: u64,
+    /// The colluders of `FalsifyCheck` have acted.
+    skewed: bool,
 }
 
 impl Live<'_, '_> {
@@ -427,17 +542,28 @@ fn decode(c: &Ctx, items: &[(Deg, Row)], posts: &[Row]) -> Option<Row> {
 }
 
 impl Source for Live<'_, '_> {
-    fn exchange(&mut self, round: u32, items: &[(Deg, Row)]) -> Result<Row, Stop> {
+    fn exchange(&mut self, round: u32, phase: Phase, items: &[(Deg, Row)]) -> Result<Row, Stop> {
         let c = self.c;
         let mut posts: Vec<Option<Row>> = columns(items, c.active.len()).into_iter().map(Some).collect();
+        let first = |want: Deg| items.iter().position(|(d, _)| *d == want);
+        let together = match phase {
+            Phase::Main if round == AUDIT + 1 => Some(Deviation::Falsify),
+            Phase::Check if !self.skewed && first(Deg::High).is_some() => {
+                self.skewed = true;
+                Some(Deviation::FalsifyCheck)
+            }
+            _ => None,
+        };
         for (pi, &me) in c.active.iter().enumerate() {
             let dev = |d| self.adv.does(me, d);
             if round == AUDIT + 1 && dev(Deviation::Silent) {
                 posts[pi] = None;
             }
-            let first = |want: Deg| items.iter().position(|(d, _)| *d == want);
             let post = &mut posts[pi];
             if let Some(v) = post {
+                if let (Some(d), Some(q)) = (together.filter(|&d| dev(d)), first(Deg::High)) {
+                    v[q] = c.p.k.add(v[q], self.adv.shift(c.p.k, &c.active, d, me, 1))
+                }
                 if round == AUDIT + 1 && dev(Deviation::Product) && let Some(q) = first(Deg::High) {
                     v[q] = c.p.k.add(v[q], 1)
                 }
@@ -451,11 +577,24 @@ impl Source for Live<'_, '_> {
         self.t.rounds.last_mut().unwrap().1.decoded = decoded.clone();
         decoded.ok_or(Stop::Dispute(round))
     }
-    fn audit(&mut self, mut posts: Vec<Row>, dealers: usize) -> Result<(), Stop> {
+    fn audit(&mut self, mut posts: Vec<Row>, dealers: usize, sums: &[u32]) -> Result<(), Stop> {
         let c = self.c;
+        let k = c.p.k;
+        let hider = self.adv.first(&c.active, Deviation::Mismatch);
+        let w = 1 + 2 * c.s.checks;
         for (pi, &me) in c.active.iter().enumerate() {
             if self.adv.does(me, Deviation::Audit) && posts[pi][0] == 0 {
-                posts[pi][1] = c.p.k.add(posts[pi][1], 1)
+                posts[pi][1] = k.add(posts[pi][1], 1)
+            }
+            // The dealer's high halves are one too high each: take the sum
+            // of the coefficients off the high word's constant.
+            if let Some(d) = hider.filter(|_| self.adv.does(me, Deviation::Mismatch)) {
+                let di = c.active.iter().position(|&x| x == d).unwrap();
+                for (j, &sum) in sums.iter().enumerate() {
+                    let at = di * w + 2 + 2 * j;
+                    let by = self.adv.shift(k, &c.active, Deviation::Mismatch, me, k.sub(0, sum));
+                    posts[pi][at] = k.add(posts[pi][at], by)
+                }
             }
         }
         let on_time = |pi: usize| !self.adv.late.contains(&(self.number, c.active[pi]));
@@ -508,11 +647,11 @@ impl Replay<'_> {
 }
 
 impl Source for Replay<'_> {
-    fn exchange(&mut self, _: u32, items: &[(Deg, Row)]) -> Result<Row, Stop> {
+    fn exchange(&mut self, _: u32, _: Phase, items: &[(Deg, Row)]) -> Result<Row, Stop> {
         let n = items.first().map_or(0, |i| i.1.len());
         self.compare(columns(items, n)).map(Option::unwrap)
     }
-    fn audit(&mut self, posts: Vec<Row>, _: usize) -> Result<(), Stop> {
+    fn audit(&mut self, posts: Vec<Row>, _: usize, _: &[u32]) -> Result<(), Stop> {
         self.compare(posts).map(|_| ())
     }
 }
@@ -560,12 +699,16 @@ impl Ctx<'_> {
                 out
             })
             .collect();
-        src.audit(posts, na)?;
+        let sums: Row = cs.iter().map(|c| c.iter().fold(0, |a, &b| k.add(a, b))).collect();
+        src.audit(posts, na, &sums)?;
         // Mix every dealer's usable pairs; all deals are present after the
         // audit. Products stay below 2^38, so sums of n of them fit in u64.
-        let mut pairs = Vec::with_capacity(s.chunks * (self.p.n - self.p.f));
+        // One output row per active dealer beyond f: whoever was excluded,
+        // at least that many active dealers are honest, and the outputs are
+        // uniform given the others' deals only then.
+        let mut pairs = Vec::with_capacity(s.chunks * (na - self.p.f));
         let mut coeff = vec![1u32; na];
-        for _ in 0..self.p.n - self.p.f {
+        for _ in 0..na - self.p.f {
             let mut l = vec![vec![0u64; na]; s.chunks];
             let mut h = vec![vec![0u64; na]; s.chunks];
             for (d, &c) in coeff.iter().enumerate() {
@@ -586,12 +729,7 @@ impl Ctx<'_> {
                 *c = k.mul(*c, self.active[d] as u32 + 1)
             }
         }
-        let mut f = Factory {
-            k,
-            pairs,
-            round: AUDIT,
-            products: 0,
-        };
+        let mut f = Factory::new(k, pairs, AUDIT);
         let mut stock = Stock::default();
         // Round: triples and squares.
         let mut batch = Batch::default();
@@ -734,9 +872,19 @@ impl Ctx<'_> {
                 }
             })
             .collect();
+        // With the rejects open the coins of the check's weights: every
+        // product is on the board by now.
         let mut batch = Batch::default();
         let opens: Vec<_> = rejects.into_iter().map(|h| batch.open(out.get(h))).collect();
+        let coins: Vec<_> = (0..s.checks).map(|_| batch.open(f.random())).collect();
         let out = f.run(batch, src)?;
+        let coins: Row = coins.into_iter().map(|h| out.value(h)).collect();
+        let before = (f.pairs.len(), f.posted, f.round);
+        self.check_products(&mut f, src, &coins)?;
+        stock.traffic.check_pairs = before.0 - f.pairs.len() + s.checks;
+        stock.traffic.check_broadcasts = f.posted - before.1 + s.checks;
+        stock.traffic.check_rounds = (f.round - before.2) as usize;
+        stock.traffic.check_degree = s.ext.d;
         let mut trees = trees.into_iter();
         for (chunk, h) in chunks.iter().zip(opens) {
             let lo = trees.next().unwrap().0;
@@ -749,7 +897,7 @@ impl Ctx<'_> {
         }
         stock.coins = (0..self.p.coins).map(|_| f.random()).collect();
         stock.traffic.products = f.products;
-        stock.traffic.pairs = s.chunks * (self.p.n - self.p.f);
+        stock.traffic.pairs = s.chunks * (na - self.p.f);
         stock.traffic.candidates = s.candidates;
         Ok(stock)
     }
@@ -791,6 +939,11 @@ struct Factory {
     pairs: Vec<(Row, Row)>,
     round: u32,
     products: usize,
+    phase: Phase,
+    /// Items posted so far, per party.
+    posted: usize,
+    /// Every product so far as (x, y, z), for the check.
+    tuples: Vec<(Row, Row, Row)>,
 }
 
 /// One round's products and openings.
@@ -798,6 +951,8 @@ struct Factory {
 struct Batch {
     items: Vec<(Deg, Row)>,
     lows: Vec<Option<Row>>,
+    /// The factors of each product, by item.
+    factors: Vec<(usize, Row, Row)>,
 }
 
 #[derive(Clone, Copy)]
@@ -813,6 +968,20 @@ impl Batch {
             *a = k.add(*a, k.mul(b, c))
         }
         f.products += 1;
+        self.factors.push((self.items.len(), x.clone(), y.clone()));
+        self.items.push((Deg::High, hi));
+        self.lows.push(Some(lo));
+        Handle(self.items.len() - 1)
+    }
+    /// A value that every party computed locally at degree 2f (an inner
+    /// product of its shares), reduced like a product. Not checked: the
+    /// check's own inner products may be wrong, and the check then fails.
+    fn inner(&mut self, f: &mut Factory, local: Row) -> Handle {
+        let k = f.k;
+        let (lo, mut hi) = f.pairs.pop().expect("pairs provisioned");
+        for (a, &b) in hi.iter_mut().zip(&local) {
+            *a = k.add(*a, b)
+        }
         self.items.push((Deg::High, hi));
         self.lows.push(Some(lo));
         Handle(self.items.len() - 1)
@@ -839,20 +1008,337 @@ impl Opened {
 }
 
 impl Factory {
+    fn new(k: Field, pairs: Vec<(Row, Row)>, round: u32) -> Self {
+        Self { k, pairs, round, products: 0, phase: Phase::Main, posted: 0, tuples: vec![] }
+    }
     fn random(&mut self) -> Row {
         self.pairs.pop().expect("pairs provisioned").0
     }
+    /// One round. A batch with nothing in it takes none.
     fn run(&mut self, b: Batch, src: &mut dyn Source) -> Result<Opened, Stop> {
+        if b.items.is_empty() {
+            return Ok(Opened { values: vec![], lows: vec![] });
+        }
         self.round += 1;
-        let values = src.exchange(self.round, &b.items)?;
+        self.posted += b.items.len();
+        let values = src.exchange(self.round, self.phase, &b.items)?;
         let k = self.k;
-        let lows = b
+        let lows: Vec<Option<Row>> = b
             .lows
             .into_iter()
             .zip(&values)
             .map(|(lo, &z)| lo.map(|lo| lo.into_iter().map(|a| k.sub(z, a)).collect()))
             .collect();
+        for (q, x, y) in b.factors {
+            self.tuples.push((x, y, lows[q].clone().unwrap()))
+        }
         Ok(Opened { values, lows })
+    }
+}
+
+/// Sums of products of shares, share by share, reduced when asked: the
+/// coordinates of an extension element (or of a product of two, before
+/// X^d = g is applied) for every party.
+struct Acc {
+    p: u64,
+    rows: Vec<Vec<u64>>,
+    /// Terms added to a coordinate since it was last reduced. A term is
+    /// below 2^38.
+    terms: usize,
+}
+
+impl Acc {
+    fn new(ext: Ext, parties: usize) -> Self {
+        Self { p: ext.k.p as u64, rows: vec![vec![0; parties]; 2 * ext.d - 1], terms: 0 }
+    }
+    fn room(&mut self, terms: usize) {
+        if self.terms + terms > 1 << 24 {
+            for x in self.rows.iter_mut().flatten() {
+                *x %= self.p
+            }
+            self.terms = 1
+        }
+        self.terms += terms
+    }
+    /// Add s * a for a public s: both as coordinate lists, s over K and a
+    /// over shares.
+    fn scale(&mut self, s: &[u32], a: &[Row]) {
+        self.room(s.len().min(a.len()));
+        for (i, &c) in s.iter().enumerate() {
+            if c == 0 {
+                continue;
+            }
+            for (j, row) in a.iter().enumerate() {
+                for (acc, &x) in self.rows[i + j].iter_mut().zip(row) {
+                    *acc += c as u64 * x as u64
+                }
+            }
+        }
+    }
+    /// Add a * b, each party multiplying its own shares.
+    fn conv(&mut self, a: &[Row], b: &[Row]) {
+        self.room(a.len().min(b.len()));
+        for (i, x) in a.iter().enumerate() {
+            for (j, y) in b.iter().enumerate() {
+                for ((acc, &u), &v) in self.rows[i + j].iter_mut().zip(x).zip(y) {
+                    *acc += u as u64 * v as u64
+                }
+            }
+        }
+    }
+    /// The d reduced coordinates, one row each.
+    fn settle(self, ext: Ext) -> Vec<Row> {
+        let parties = self.rows[0].len();
+        let mut out = vec![vec![0; parties]; ext.d];
+        let mut column = vec![0u64; self.rows.len()];
+        for j in 0..parties {
+            for (c, row) in column.iter_mut().zip(&self.rows) {
+                *c = row[j]
+            }
+            for (i, v) in ext.reduce(&column).into_iter().enumerate() {
+                out[i][j] = v
+            }
+        }
+        out
+    }
+}
+
+/// A chunk's claimed inner product in one level of the check.
+enum Claim {
+    /// A sharing the parties hold.
+    Known(Vec<Row>),
+    /// Computed in this level's round. `summed`: it counts towards `Rest`.
+    Made { summed: bool },
+    /// The level's total minus the summed claims.
+    Rest(Vec<Row>),
+}
+
+/// A sharing of an inner product: two lists of shared extension elements
+/// and the claimed value of their inner product.
+struct Tuple {
+    a: Vec<Vec<Row>>,
+    b: Vec<Vec<Row>>,
+    c: Vec<Row>,
+}
+
+fn views(rows: &[Vec<Row>]) -> Vec<&[Row]> {
+    rows.iter().map(|r| &r[..]).collect()
+}
+
+impl Ctx<'_> {
+    /// Check every product recorded so far, with openings of degree f only
+    /// (Goyal and Song, ePrint 2020/134, section 5; the extension field is
+    /// their Remark 6). `coins` are opened random sharings, fixed before
+    /// and opened after every product was posted.
+    ///
+    /// 1. Weights. Split the N products into `fold` chunks of l. A weight
+    ///    v_t in the extension for every position t, expanded from the
+    ///    coins. Chunk m claims sum_t v_t x y = sum_t v_t z, and the right
+    ///    side is a sharing the parties hold. A chunk with a wrong product
+    ///    has a wrong claim except with probability 1 / p^d.
+    /// 2. One level ([Ctx::fold]) turns chunks with claims into one inner
+    ///    product of length l with a claim; a wrong claim stays wrong
+    ///    except with probability 2 (chunks - 1) / (p^d - p). Repeat on the
+    ///    result, split into `fold` chunks, until fewer than `fold` entries
+    ///    are left.
+    /// 3. The last level takes each entry as a chunk and adds a random
+    ///    one. Open the three sharings it returns, as exact words of degree
+    ///    f, and accept if the third is the product of the others. The
+    ///    random chunk makes the opened values uniform.
+    ///
+    /// The inner products inside the levels are made like products, with
+    /// words of degree 2f, and may be wrong by the corrupt parties' choice;
+    /// a wrong one makes a wrong claim, which the next point catches. All
+    /// that is trusted is that sharings of degree f are what the honest
+    /// shares say, which f + 1 honest active parties ensure.
+    fn check_products(&self, f: &mut Factory, src: &mut dyn Source, coins: &[u32]) -> Result<(), Stop> {
+        let tuples = std::mem::take(&mut f.tuples);
+        if tuples.is_empty() {
+            return Ok(());
+        }
+        f.phase = Phase::Check;
+        let (ext, fold) = (self.s.ext, self.s.fold);
+        let na = self.active.len();
+        let chunks = fold.min(tuples.len());
+        let l = tuples.len().div_ceil(chunks);
+        let mut draw = src.challenge(&self.session, coins, b"weights");
+        let weights: Vec<Wide> =
+            (0..l).map(|_| (0..ext.d).map(|_| draw.next(ext.k)).collect()).collect();
+        let claims = (0..chunks)
+            .map(|m| {
+                let mut acc = Acc::new(ext, na);
+                for (t, w) in weights.iter().enumerate() {
+                    if let Some(tuple) = tuples.get(m * l + t) {
+                        acc.scale(w, std::slice::from_ref(&tuple.2))
+                    }
+                }
+                Claim::Known(acc.settle(ext))
+            })
+            .collect();
+        let a: Vec<&[Row]> = tuples.iter().map(|t| std::slice::from_ref(&t.0)).collect();
+        let b: Vec<&[Row]> = tuples.iter().map(|t| std::slice::from_ref(&t.1)).collect();
+        let mut now = self.fold(f, src, &a, &b, Some(&weights), chunks, claims)?;
+        drop((a, b));
+        drop(tuples);
+        while now.a.len() >= fold {
+            let claims = (0..fold)
+                .map(|m| if m + 1 < fold { Claim::Made { summed: true } } else { Claim::Rest(now.c.clone()) })
+                .collect();
+            now = self.fold(f, src, &views(&now.a), &views(&now.b), None, fold, claims)?;
+        }
+        let m = now.a.len();
+        let mut claims: Vec<Claim> = (0..m)
+            .map(|i| if i + 1 < m { Claim::Made { summed: true } } else { Claim::Rest(now.c.clone()) })
+            .collect();
+        claims.push(Claim::Made { summed: false });
+        now.a.push((0..ext.d).map(|_| f.random()).collect());
+        now.b.push((0..ext.d).map(|_| f.random()).collect());
+        let last = self.fold(f, src, &views(&now.a), &views(&now.b), None, m + 1, claims)?;
+        let mut batch = Batch::default();
+        let rows = last.a[0].iter().chain(&last.b[0]).chain(&last.c);
+        let hs: Vec<Handle> = rows.map(|r| batch.open(r.clone())).collect();
+        let out = f.run(batch, src)?;
+        let v: Row = hs.into_iter().map(|h| out.value(h)).collect();
+        let (a, rest) = v.split_at(ext.d);
+        let (b, c) = rest.split_at(ext.d);
+        if ext.mul(a, b) != c {
+            return Err(Stop::Check(f.round));
+        }
+        Ok(())
+    }
+
+    /// One level of the check (Goyal and Song's Extend-Compress): `chunks`
+    /// inner products of length l = ceil(len / chunks), chunk m holding the
+    /// entries m l .. (m + 1) l of `a` and `b` and a claim; with `weights`,
+    /// position t counts v_t times (then the entries are in K). Let F_t and
+    /// G_t be the polynomials of degree chunks - 1 through chunk m's entry
+    /// t at node m + 1, and h = sum_t v_t F_t G_t, of degree 2 (chunks - 1).
+    /// The claims are h at the nodes 1..chunks. In one round the parties
+    /// make the claims that are not known and h at the nodes chunks + 1 ..
+    /// 2 chunks - 1. In the next they open a point r outside K, and return
+    /// (v_t F_t(r))_t, (G_t(r))_t and h(r), all linear in what they hold.
+    fn fold(
+        &self,
+        f: &mut Factory,
+        src: &mut dyn Source,
+        a: &[&[Row]],
+        b: &[&[Row]],
+        weights: Option<&[Wide]>,
+        chunks: usize,
+        claims: Vec<Claim>,
+    ) -> Result<Tuple, Stop> {
+        let (ext, k) = (self.s.ext, self.p.k);
+        let na = self.active.len();
+        let l = a.len().div_ceil(chunks);
+        assert!(a.len() == b.len() && claims.len() == chunks && 2 * chunks - 1 < k.p as usize);
+        let one = ext.embed(1);
+        // v_t times the product of two shared entries, into `acc`.
+        let term = |acc: &mut Acc, t: usize, x: &[Row], y: &[Row]| match weights {
+            Some(w) => {
+                let xy: Row = x[0].iter().zip(&y[0]).map(|(&u, &v)| k.mul(u, v)).collect();
+                acc.scale(&w[t], std::slice::from_ref(&xy))
+            }
+            None => acc.conv(x, y),
+        };
+        // sum_m c_m entry(m, t), coordinate by coordinate, for c over K.
+        let mix = |list: &[&[Row]], cs: &[u32], t: usize| -> Vec<Row> {
+            let width = list[0].len();
+            let mut out = vec![vec![0u64; na]; width];
+            for (m, &c) in cs.iter().enumerate() {
+                let Some(entry) = list.get(m * l + t) else { continue };
+                for (o, row) in out.iter_mut().zip(entry.iter()) {
+                    for (acc, &x) in o.iter_mut().zip(row) {
+                        *acc += c as u64 * x as u64
+                    }
+                }
+            }
+            out.into_iter().map(|r| r.into_iter().map(|x| (x % k.p as u64) as u32).collect()).collect()
+        };
+        let mut batch = Batch::default();
+        let mut post = |f: &mut Factory, acc: Acc| -> Vec<Handle> {
+            acc.settle(ext).into_iter().map(|row| batch.inner(f, row)).collect()
+        };
+        let made: Vec<Option<Vec<Handle>>> = claims
+            .iter()
+            .enumerate()
+            .map(|(m, c)| {
+                matches!(c, Claim::Made { .. }).then(|| {
+                    let mut acc = Acc::new(ext, na);
+                    for t in 0..l {
+                        if let (Some(x), Some(y)) = (a.get(m * l + t), b.get(m * l + t)) {
+                            term(&mut acc, t, x, y)
+                        }
+                    }
+                    post(f, acc)
+                })
+            })
+            .collect();
+        let nodes: Row = (1..=chunks as u32).collect();
+        let further: Vec<Vec<Handle>> = (chunks + 1..2 * chunks)
+            .map(|j| {
+                let cs = k.lagrange(&nodes, j as u32);
+                let mut acc = Acc::new(ext, na);
+                for t in 0..l {
+                    term(&mut acc, t, &mix(a, &cs, t), &mix(b, &cs, t))
+                }
+                post(f, acc)
+            })
+            .collect();
+        let out = f.run(batch, src)?;
+        let get = |hs: &[Handle]| -> Vec<Row> { hs.iter().map(|&h| out.get(h)).collect() };
+        // h at the nodes 1..2 chunks - 1.
+        let mut h: Vec<Vec<Row>> = vec![];
+        let mut sum = Acc::new(ext, na);
+        for (c, hs) in claims.iter().zip(&made) {
+            if let (Claim::Made { summed: true }, Some(hs)) = (c, hs) {
+                sum.scale(&one, &get(hs))
+            }
+        }
+        let sum = sum.settle(ext);
+        for (c, hs) in claims.into_iter().zip(&made) {
+            h.push(match c {
+                Claim::Known(rows) => rows,
+                Claim::Made { .. } => get(hs.as_ref().unwrap()),
+                Claim::Rest(total) => {
+                    let minus = |(t, s): (&Row, &Row)| -> Row { t.iter().zip(s).map(|(&x, &y)| k.sub(x, y)).collect() };
+                    total.iter().zip(&sum).map(minus).collect()
+                }
+            })
+        }
+        h.extend(further.iter().map(|hs| get(hs)));
+        // The point, from coins opened now.
+        let mut batch = Batch::default();
+        let coins: Vec<Handle> = (0..self.s.checks).map(|_| batch.open(f.random())).collect();
+        let out = f.run(batch, src)?;
+        let coins: Row = coins.into_iter().map(|h| out.value(h)).collect();
+        let mut draw = src.challenge(&self.session, &coins, b"point");
+        let point = loop {
+            let r: Wide = (0..ext.d).map(|_| draw.next(k)).collect();
+            if !ext.in_base(&r) {
+                break r;
+            }
+        };
+        let at = ext.lagrange(chunks, &point);
+        let side = |list: &[&[Row]], weighted: bool| -> Vec<Vec<Row>> {
+            (0..l)
+                .map(|t| {
+                    let mut acc = Acc::new(ext, na);
+                    for (m, c) in at.iter().enumerate() {
+                        let Some(entry) = list.get(m * l + t) else { continue };
+                        match weights.filter(|_| weighted) {
+                            Some(w) => acc.scale(&ext.mul(&w[t], c), entry),
+                            None => acc.scale(c, entry),
+                        }
+                    }
+                    acc.settle(ext)
+                })
+                .collect()
+        };
+        let mut c = Acc::new(ext, na);
+        for (weight, rows) in ext.lagrange(2 * chunks - 1, &point).iter().zip(&h) {
+            c.scale(weight, rows)
+        }
+        Ok(Tuple { a: side(a, true), b: side(b, false), c: c.settle(ext) })
     }
 }
 
@@ -860,6 +1346,11 @@ impl Factory {
 /// parties' private randomness in this simulation; each party's seed for an
 /// attempt is derived from it and from nothing another party holds.
 pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> Option<Stock> {
+    attempts(p, pki, tag, seed, adv).ok()
+}
+
+/// [prepare], or every attempt made when no stock comes of it.
+pub fn attempts(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> Result<Stock, Vec<Attempt>> {
     let n = p.n;
     let mut active: Vec<Pid> = (0..n).collect();
     let mut relay = BTreeSet::new();
@@ -868,7 +1359,7 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
     // (or was short by chance), so this ends.
     for attempt in 0u64.. {
         if active.len() < 2 * p.f + 1 {
-            return None;
+            return Err(attempts);
         }
         let xs: Row = active.iter().map(|&q| q as u32 + 1).collect();
         let session = sha3_256(&[
@@ -879,7 +1370,7 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
         ]);
         let c = Ctx {
             p,
-            s: p.shape(),
+            s: p.shape(active.len()),
             low: Code::on(p.k, &xs, p.f),
             high: Code::on(p.k, &xs, 2 * p.f),
             seeds: active
@@ -893,7 +1384,8 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
         };
         let (result, blamed, pairs) = c.attempt(adv, attempt);
         let result = result.and_then(|s| {
-            if s.tables.len() < p.comparisons { Err(Failure::Short) } else { Ok(s) }
+            let short = s.tables.len() < p.comparisons || s.masks.len() < p.tickets;
+            if short { Err(Failure::Short) } else { Ok(s) }
         });
         let known = pairs.is_subset(&relay);
         let mut blamed = blamed;
@@ -943,19 +1435,19 @@ pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> 
                 stock.coins = fix(std::mem::take(&mut stock.coins));
                 stock.absent = (0..n).filter(|q| !active.contains(q)).collect();
                 stock.attempts = attempts;
-                return Some(stock);
+                return Ok(stock);
             }
             Err(why) => {
                 // Eight shortages in a row are a defect, not chance.
                 let short = attempts.iter().rev().take_while(|a| a.failure == Some(Failure::Short)).count();
                 if short >= 8 || (why != Failure::Short && blamed.is_empty() && known) {
-                    return None;
+                    return Err(attempts);
                 }
                 active.retain(|q| !blamed.contains(q));
             }
         }
     }
-    None
+    Err(attempts)
 }
 
 impl Ctx<'_> {
@@ -971,6 +1463,7 @@ impl Ctx<'_> {
             t: Transcript::default(),
             traffic: Traffic::default(),
             number,
+            skewed: false,
         };
         // Deal: commit, sign and deliver.
         let mut recv: Vec<Vec<Option<Row>>> = vec![vec![None; na]; na];
@@ -1048,7 +1541,7 @@ impl Ctx<'_> {
         let read = match live.post_all(REVEAL, "reveal", 1 << 16, reveals) {
             Ok(r) => r,
             Err(Stop::Missing(r, who)) => return (Err(Failure::Missing(r)), who.into_iter().collect(), BTreeSet::new()),
-            Err(_) => unreachable!(),
+            Err(Stop::Dispute(_) | Stop::Check(_)) => unreachable!(),
         };
         let mut wrong = BTreeSet::new();
         for di in 0..na {
@@ -1096,9 +1589,14 @@ impl Ctx<'_> {
                 (Ok(stock), BTreeSet::new(), BTreeSet::new())
             }
             Err(Stop::Missing(r, who)) => (Err(Failure::Missing(r)), who.into_iter().collect(), BTreeSet::new()),
-            Err(Stop::Dispute(r)) => {
+            Err(stop @ (Stop::Dispute(_) | Stop::Check(_))) => {
                 let (blamed, pairs) = self.dispute(adv, &live, &inbox, &deliveries);
-                (Err(Failure::Dispute(r)), blamed, pairs)
+                let failure = match stop {
+                    Stop::Check(r) => Failure::Check(r),
+                    Stop::Dispute(r) => Failure::Dispute(r),
+                    Stop::Missing(..) => unreachable!(),
+                };
+                (Err(failure), blamed, pairs)
             }
         }
     }
@@ -1229,6 +1727,8 @@ mod tests {
             coins: 4,
             tickets: 3,
             order: OrderShape { price_bits: 5, digit: 2, bits: 2 },
+            fold: 4,
+            sound: 128,
         }
     }
 
@@ -1330,7 +1830,7 @@ mod tests {
     fn frel_random_bit_view_exhaustive() {
         struct Direct(Code, Code);
         impl Source for Direct {
-            fn exchange(&mut self, _: u32, items: &[(Deg, Row)]) -> Result<Row, Stop> {
+            fn exchange(&mut self, _: u32, _: Phase, items: &[(Deg, Row)]) -> Result<Row, Stop> {
                 items
                     .iter()
                     .map(|(d, r)| match d {
@@ -1340,7 +1840,7 @@ mod tests {
                     .collect::<Option<Row>>()
                     .ok_or(Stop::Dispute(0))
             }
-            fn audit(&mut self, _: Vec<Row>, _: usize) -> Result<(), Stop> {
+            fn audit(&mut self, _: Vec<Row>, _: usize, _: &[u32]) -> Result<(), Stop> {
                 Ok(())
             }
         }
@@ -1362,7 +1862,7 @@ mod tests {
             };
             let x = deal(&lo, c[0], &c[1..2]);
             let pair = (deal(&lo, c[2], &c[3..4]), deal(&hi, c[2], &c[4..6]));
-            let mut f = Factory { k, pairs: vec![pair.clone()], round: 0, products: 0 };
+            let mut f = Factory::new(k, vec![pair.clone()], 0);
             let mut b = Batch::default();
             let h = b.product(&mut f, &x, &x);
             let words = b.items[0].1.clone();
@@ -1381,8 +1881,10 @@ mod tests {
     }
 
     /// The extraction lemma, for every active set an attempt can have at
-    /// n = 7, f = 2 and every n − f honest dealers among it: their columns
-    /// of the n − f Vandermonde rows have full rank.
+    /// n = 7, f = 2 and every choice of all but f of it as honest: their
+    /// columns of the Vandermonde rows that are extracted (the active
+    /// count minus f) have full rank. So the outputs are uniform given the
+    /// other f dealers' deals, whoever was excluded.
     #[test]
     fn frel_extraction_rank_exhaustive() {
         let k = Field::new(127);
@@ -1390,20 +1892,21 @@ mod tests {
         let mut checked = 0;
         for active in 0u32..1 << n {
             let act: Vec<usize> = (0..n).filter(|&i| active >> i & 1 == 1).collect();
-            if act.len() < n - f {
+            if act.len() < 2 * f + 1 {
                 continue;
             }
+            let rows = act.len() - f;
             for honest in 0u32..1 << act.len() {
-                if honest.count_ones() as usize != n - f {
+                if honest.count_ones() as usize != rows {
                     continue;
                 }
                 let cols: Vec<usize> = (0..act.len()).filter(|&i| honest >> i & 1 == 1).collect();
-                let mut m: Vec<Row> = (0..n - f)
+                let mut m: Vec<Row> = (0..rows)
                     .map(|r| cols.iter().map(|&c| k.pow(act[c] as u32 + 1, r as u32)).collect())
                     .collect();
                 let mut rank = 0;
-                for col in 0..n - f {
-                    let Some(p) = (rank..n - f).find(|&r| m[r][col] != 0) else { continue };
+                for col in 0..rows {
+                    let Some(p) = (rank..rows).find(|&r| m[r][col] != 0) else { continue };
                     m.swap(rank, p);
                     let inv = k.inv(m[rank][col]);
                     let pivot: Row = m[rank].iter().map(|&x| k.mul(x, inv)).collect();
@@ -1415,11 +1918,145 @@ mod tests {
                     }
                     rank += 1;
                 }
-                assert_eq!(rank, n - f);
+                assert_eq!(rank, rows);
                 checked += 1;
             }
         }
-        assert_eq!(checked, 84);
+        assert_eq!(checked, 21 * 10 + 7 * 15 + 21);
+    }
+
+    /// The boundary the check is for: n = 3f + 1 with an honest party
+    /// excluded as late, so that 2f honest parties are left beside f
+    /// corrupt ones. A word of degree 2f then fits whatever the corrupt
+    /// parties post together. They falsify a product, or an inner product
+    /// of the check itself, or deal pairs whose two halves differ and hide
+    /// it in the audit. Every word is exact; the check's last opening does
+    /// not hold, the replay names exactly the corrupt parties, and no stock
+    /// is made. With everybody present the same moves break a word.
+    #[test]
+    fn frel_products_are_checked_at_degree_f() {
+        let pki = Pki::new(&[3; 32], 7);
+        let p = params(2, 3, 4);
+        for dev in [Falsify, FalsifyCheck, Mismatch] {
+            let acts = vec![(5, dev), (6, dev)];
+            let s = prepare(p, &pki, b"t", 4, &Adversary { acts: acts.clone(), late: vec![] }).unwrap();
+            assert!(matches!(s.attempts[0].failure, Some(Failure::Dispute(_))), "{dev:?}");
+            assert_eq!(s.attempts[0].blamed, vec![5, 6], "{dev:?}");
+            assert_eq!(s.attempts.len(), 2);
+            check(&s, 2);
+            for late in [vec![(0, 0)], vec![(0, 0), (1, 1)]] {
+                let gone = late.len();
+                let a = attempts(p, &pki, b"t", 4, &Adversary { acts: acts.clone(), late }).err().unwrap();
+                assert_eq!(a.len(), gone + 1, "{dev:?}");
+                assert!(a[..gone].iter().all(|x| x.failure == Some(Failure::Missing(AUDIT))));
+                assert!(matches!(a[gone].failure, Some(Failure::Check(_))), "{dev:?} {:?}", a[gone].failure);
+                assert_eq!(a[gone].blamed, vec![5, 6], "{dev:?}");
+            }
+        }
+        // Honest parties late and nobody deviating: the fewest that may be
+        // left make a good stock, from three rows per chunk.
+        let adv = Adversary { acts: vec![], late: vec![(0, 0), (1, 1)] };
+        let s = prepare(p, &pki, b"t", 4, &adv).unwrap();
+        assert_eq!((s.absent.clone(), s.attempts.len()), (vec![0, 1], 3));
+        assert_eq!(s.traffic.pairs % 3, 0);
+        check(&s, 2);
+    }
+
+    /// The check's error, exactly, at GF(7) with an extension of 49
+    /// elements: two products, two levels of two chunks. For every pattern
+    /// of errors of 0 or 1 on the two products and on the three inner
+    /// products the check makes, count over every weight and both points
+    /// the runs that accept. No error: all accept. Any error: at most
+    /// 1/49 + 2/42 + 2/42 of them, the bound of [Ctx::check_products], and
+    /// for some pattern not none.
+    #[test]
+    fn frel_check_error_exhaustive() {
+        struct Toy {
+            errors: [u32; 3],
+            highs: usize,
+            script: Vec<Row>,
+        }
+        impl Source for Toy {
+            fn exchange(&mut self, _: u32, _: Phase, items: &[(Deg, Row)]) -> Result<Row, Stop> {
+                Ok(items
+                    .iter()
+                    .map(|(d, r)| {
+                        let mut v = r[0];
+                        if *d == Deg::High {
+                            if self.highs % 2 == 0 {
+                                v = (v + self.errors[self.highs / 2]) % 7
+                            }
+                            self.highs += 1
+                        }
+                        v
+                    })
+                    .collect())
+            }
+            fn audit(&mut self, _: Vec<Row>, _: usize, _: &[u32]) -> Result<(), Stop> {
+                Ok(())
+            }
+            fn challenge(&mut self, _: &Hash, _: &[u32], _: &[u8]) -> Draw {
+                Draw::scripted(self.script.remove(0))
+            }
+        }
+        let k = Field::new(7);
+        let pki = Pki::new(&[3; 32], 1);
+        let relay = BTreeSet::new();
+        let ext = Ext::new(k, 5);
+        assert_eq!(ext.d, 2);
+        let p = Params { k, f: 0, n: 1, fold: 2, sound: 5, ..params(0, 0, 0) };
+        let c = Ctx {
+            p,
+            s: Shape { bits: 3, split: 2, candidates: 0, draws: 0, chunks: 0, checks: 1, fold: 2, ext },
+            active: vec![0],
+            low: Code::on(k, &[1], 0),
+            high: Code::on(k, &[1], 0),
+            session: [0; 32],
+            pki: &pki,
+            seeds: vec![],
+            relay: &relay,
+        };
+        let outside: Vec<Row> = (0..49u32).map(|x| vec![x % 7, x / 7]).filter(|r| r[1] != 0).collect();
+        let (mut worst, mut patterns) = (0, 0);
+        for pattern in 0..32u32 {
+            let e = |i: u32| pattern >> i & 1;
+            let mut accepted = 0u64;
+            let mut total = 0u64;
+            for weight in 0..49u32 {
+                for r1 in &outside {
+                    for r2 in &outside {
+                        let mut f = Factory::new(k, (0..40).map(|i| (vec![i % 7], vec![i % 7])).collect(), 0);
+                        f.tuples = vec![
+                            (vec![3], vec![5], vec![(15 + e(0)) % 7]),
+                            (vec![2], vec![6], vec![(12 + e(1)) % 7]),
+                        ];
+                        let mut src = Toy {
+                            errors: [e(2), e(3), e(4)],
+                            highs: 0,
+                            script: vec![vec![weight % 7, weight / 7], r1.clone(), r2.clone()],
+                        };
+                        match c.check_products(&mut f, &mut src, &[0]) {
+                            Ok(()) => accepted += 1,
+                            Err(Stop::Check(_)) => (),
+                            Err(e) => panic!("{e:?}"),
+                        }
+                        assert_eq!(src.highs, 6);
+                        total += 1
+                    }
+                }
+            }
+            assert_eq!(total, 49 * 42 * 42);
+            if pattern == 0 {
+                assert_eq!(accepted, total)
+            } else {
+                // accepted / total <= 1/49 + 4/42.
+                assert!(accepted * 49 * 42 <= total * (42 + 4 * 49), "{pattern}: {accepted}");
+                worst = worst.max(accepted);
+                patterns += 1
+            }
+        }
+        assert_eq!(patterns, 31);
+        assert!(worst > 0);
     }
 
     /// Proposition 10's attack moved to where sharings are now made: a
