@@ -1,0 +1,217 @@
+# Lattice threshold IBE paper (C1): claims, evidence, pending
+
+Draft v0.1.0 of "One Master Key for Every Future Block" (`main.tex`, `refs.bib`, `main.pdf`, 17 pages), 22 December 2026.
+A working note, not part of the paper.
+
+Roots. `V2/` = `docs/c1/v2/` and `REP` = `docs/reports/pqtr-c1-v2.md` in this repository; `EST` = `docs/c1/scripts/ESTIMATES.md`;
+`NM` = `research/c1-nonce-matrix/REPORT.md`; `TPRF` = `research/tprf-ibe/REPORT.md`; `STIBE` = `research/silent-tibe/REPORT.md`;
+`EFB` = `research/ef-beyond/REPORT.md`; `BD` = `docs/c1/v2/batched-dealing.md` (untracked when read).
+In the dregg-winter-workshop repository, under `docs/papers/consensus-release/`: `ISA/` = `isabelle/`, `ISAREP` =
+`lanes/L4-crypthol-games/report-isa-c1.md`, `AUD` = `lanes/c1v2-audit/audit.md`, `L20` = `lanes/L20-c1-audit/audit.md`,
+`L22` = `lanes/L22-beyond-c1/report.md`, `L1` = `lanes/L1-trapdoor-ibe/`.
+
+Tags. **RAN-ME** I ran it for this draft. **READ-ME** I read the source for this draft. **RAN-LANE** a lane's report says it ran it;
+I did not rerun it. **READ-LANE** a lane read it; I did not. **ARITH** my arithmetic. **INFERRED-LANE** a lane's reasoning that nobody checked.
+
+## 1. What I checked myself
+
+1. **The Isabelle session builds, after three proof repairs that I made.** RAN-ME locally, Isabelle2026, in private copies with
+   private session names (`LT_Base`, `LT_C1`, `LT_C1_Core`, `LT_C1v`).
+   - As found (22 December, before my repairs): `C1_Algebra`, `C1_Quorum`, `C1_Pool`, `C1_Shamir_Sim`
+     check; a session of just these four finishes. `Lattice_Sampling` failed at `uniform_shift`; `C1_Hybrid` failed in `masks_close`
+     (step `e3`); `C1_Instances` had a type error (`n` is a constant there), a looping `simp`, a missing case and an ambiguous bind.
+     `ISAREP` had only one complete run and described all of `C1_Hybrid` and `C1_Instances` as unchecked; that was accurate.
+   - Repairs, proofs only (no theorem statement changed; in `uniform_core_exact` the bound variable `n` became `k`):
+     `lattice/Lattice_Sampling.thy` (`uniform_shift`), `c1/C1_Hybrid.thy` (`masks_close`: step `e3` and the final chain),
+     `c1/C1_Instances.thy` (`uniform_add`, `uniform_pmf`, the interpretation's cases). **Applied in place** to
+     `ISA/c1/C1_Hybrid.thy`, `ISA/c1/C1_Instances.thy`, `ISA/lattice/Lattice_Sampling.thy` (uncommitted there, like the rest
+     of that tree; the three files were byte-identical to my snapshot when I patched them).
+   - After the repairs a fresh copy of the tree builds: session `LT_C1v` = the six `c1/` theories with `Lattice_Assumptions`,
+     `Lattice_Sampling`, `Consensus_Coupling`, `Tendermint_Model`, `Shamir`: **Finished**, 34 s elapsed. No `sorry`, `oops` or
+     `axiomatization` in these files (grep).
+   - Not built by me: the session under its own name `C1_Release` on the build host; `Lattice_Hints`; the TSKE sessions that also
+     import `lattice/`.
+2. **Theorem statements.** READ-ME for every theorem named in the paper, in the `.thy` files (statements, not only names):
+   `C1_Algebra`, `C1_Quorum`, `C1_Pool`, `C1_Shamir_Sim` in full; `C1_Hybrid` in full; `C1_Instances` in full; locale `bft`.
+3. **References.** Every entry of `refs.bib` was checked against a local copy (title and authors on the first page of the PDF in
+   the ePrint mirror or paperbin), or copied from a companion paper's `refs.bib`. See §5 for what that does not cover.
+4. **Arithmetic** (ARITH): 67 × (202,574 + 100,383) B = 19.36 MiB; 1333 × (3.97 MB + 102.4 kB) = 5.06 GiB;
+   100 × (31,378 + 62,602 + 2 × 3,309) B = 9.59 MiB; 34,687 + 65,911 = 100,598 B; ratios in §9 of the paper
+   (74,400/1,088 = 68; 100,598/1,152 = 87).
+5. **Two proofs written for this draft** (paper-proofs, mine): Proposition 9 (exact shares are affine) and the write-up of
+   Proposition 10. See §3.
+
+## 2. Machine-checked and paper-proved, as the paper states them
+
+Machine-checked (session builds, item 1):
+- `C1_Algebra`: `decomp_recompose`, `decomp1_bound`, `decomp0_bound`, `decomp0_tie`; `key_relation`; `first_block_recovered`;
+  `crucial_invariant`; `ver_parity`, `ver_parity_kernel_shift`; `two_releases_leak`, `two_releases_give_trapdoor`;
+  `known_pool_gives_trapdoor`; `star_relation`, `two_openings_kernel`; `dec_noise`; `preimage_target_from_hints`.
+- `C1_Quorum` (paper Proposition 7): `certified_is_honest`, `honest_is_certified`, `honest_count`, `certificate_unique`,
+  `off_polynomial_is_corrupt`, `steering_polynomial`, `degree_2f_second_certificate`, `quorum_intersection`.
+- `C1_Pool` (paper Theorem 1 and Lemma 3): `one_release_per_pool`, `certificate_slot_unique`,
+  `two_certificates_need_equivocators`, `one_identity_per_pool`, `one_identity_per_validator`, `pre_and_rel_same_identity`,
+  `honest_only_decided`, `undecided_sealed`, `conflicting_decision_seals`, `pool_intact`, `pre_enabled`,
+  `honest_dealer_in_every_pool`, `committee_honest_quorum`. Instance over the Tendermint model: `c1_pool_tendermint`.
+- `C1_Shamir_Sim` (paper Proposition 5): `shamir_share_simulated`, `pool_view_from_aggregates`,
+  `pool_view_depends_on_aggregates`.
+- `C1_Hybrid` (paper Proposition 6): `rounds_close`, `masks_close`, `release_close`, `rounds_hyb4`, `core_hyb4`;
+  `lattice_facts.conv_from_G4`. Instance with uniform laws: `uniform_core`, `uniform_core_exact`.
+
+Proved on paper only: Theorem 2 (secrecy; Hyb1, Hyb3, Hyb5, Hyb6 and the composition); Lemma 4 (no honest share in a
+transcript); Theorem 8 (release and attribution); the decoder's `m q^-3` bound; Proposition 9; Proposition 10.
+Cited and not formalized: Hint-RLWE ≤ RLWE, smoothing, convolution, preimage sampling, V3S soundness and leakage.
+Not proved at all: ciphertext consistency (FO check); any liveness property.
+
+## 3. Claims and evidence
+
+### Abstract, §1
+- Sizes and the 19.4 MiB / 5.1 GiB figures: `REP` §4.1 (RAN-LANE, at `bd3400f`), `V2/IMPLEMENTATION_NOTES.md` §4.
+- "any f+1 validators hold the trapdoor": `V2/spec.md` §1; test `c1v2_f_plus_1_long_term_shares_are_the_trapdoor` (RAN-LANE).
+- Herold's requirements: `L1/ethresear-26040-herold-post.txt`, first 9,000 characters READ-ME; the list of requirements as
+  `STIBE` and `EFB` quote it (READ-LANE).
+
+### §2 The scheme
+- Follows `V2/spec.md` as revised after `AUD` (READ-ME in full), and the code where the two differ
+  (`V2/IMPLEMENTATION_NOTES.md` §1, READ-ME): complaints with committed ciphertexts; salts committed then revealed; ω when
+  decision and pool are both present; consensus signatures over chain, epoch, roster.
+- The key part of the ciphertext and `Dec` with the rounding correction: `ibe.rs` doc comments and function list READ-ME;
+  `V2/spec.md` §10. Key-committing AEAD: `ibe.rs` line 86 comment; not inspected further.
+- Rounding mean: `V2/IMPLEMENTATION_NOTES.md` §2.5, `AUD` P2-9 (RAN-LANE: −0.22 → +1.04 bits at n = 2000, slack 20.6).
+- Table 1: `params.rs` constants READ-ME (`P_R4096`, `P_R4096_N2000`). Margins: `REP` §4.3 R-13 log (RAN-LANE, 2^14
+  encryptions per case).
+- Slack 15.6 / 20.4, the flat-vector 5.0: `REP` §0 and §4.3, `V2/IMPLEMENTATION_NOTES.md` §2.2 (RAN-LANE; the lemma is
+  2026/1920 Lemma 4.1, READ-LANE).
+- Estimator figures: `EST` §3, §7 (RAN-LANE on SageMath 10.9). n = 2000 Core-SVP 219.0 / 204.4: hand formula,
+  `V2/IMPLEMENTATION_NOTES.md` §5. Degree 2048 at 89 / 82: `V2/params.md` §2, confirmed 88.5 / 81.5 in `EST` §3.
+- The comparison sentence about 2026/021 (degree 2048, q ≈ 2^50, 2^-30 correctness, narrower key, no dealer slack): `EST` §9
+  item 4 and `V2/params.md` §2 (RAN-LANE / READ-LANE).
+- "An earlier version interpolated b from the first t values": `L20` P0-1; test `c1v2_dkg_single_corrupt_vk_cannot_set_mpk`
+  with its mutation branch (RAN-LANE).
+
+### §3 Timing
+- The rule: companion paper `papers/consensus-release/main.tex` §3.3 (READ-ME).
+- The earlier design's three faults: `V2/spec.md` §0 rows 4 and the `L20` findings it cites (READ-ME of the table; `L20` head only).
+- Theorem 1: `C1_Pool.thy` (READ-ME statements, RAN-ME build). "Random difference is a unit except with probability about d/q":
+  `ISAREP` finding 4 (INFERRED-LANE; it is the union bound over d slots).
+
+### §4 Security
+- Game: `V2/theorem.md` §1 (READ-ME).
+- Theorem 2: `V2/theorem.md` §2 with two changes, both recorded in §4 of this note.
+- Hybrids: `V2/theorem.md` proof sketch; `ISAREP` §5 and finding 1.
+- NTRU basis at d = 4096 with Gram–Schmidt norm 1.1958 √q: `REP` §4.3 R-12 log (RAN-LANE).
+- Proposition 7 item (v) and the "34 + 33 at degree 66" sentence: `C1_Quorum.thy`; `V2/spec.md` §7.
+- "f+1 is the largest threshold for agreement": `V2/spec.md` §1 (INFERRED-LANE; I rechecked the counting: two polynomials of
+  degree f+1 can agree on f+1 points).
+- Theorem 8: `V2/theorem.md` §4 (Theorem 3 there).
+- Tests and mutations: `REP` §0, §3, §3.1 (RAN-LANE). 37 = 35 at `bd3400f` + 2 at `19ebaa3` for the check that replaced
+  `decoder-no-column-check`.
+- §4.5 gaps: `V2/IMPLEMENTATION_NOTES.md` A1, A7, A8; `AUD` P2-8; `ISAREP` finding 2.
+
+### §5 Committee size
+- `AUD` P0-1 (READ-ME in full), `V2/IMPLEMENTATION_NOTES.md` §2.6, `REP` §0 second answer; test
+  `c1v2_prep_pool_needs_an_honest_qualified_dealer` (RAN-LANE, attack fails with the rule and succeeds without).
+  The second path (share opened in answer to a complaint): `REP` §0, `V2/IMPLEMENTATION_NOTES.md` §1 item 1.
+
+### §6 Cost
+- Table 3: `REP` §4.1; `V2/IMPLEMENTATION_NOTES.md` §4 for n = 2000 (arithmetic on message sizes measured at `6e3af93`).
+- Table 4: `REP` §4.1. **It mixes two code states**: certify, combine and evidence rows are the `19ebaa3` figures (random
+  combinations in the decoder); the rest are `bd3400f`. Both runs were on loaded hosts.
+- n = 2000 per-operation figures: `REP` §4.2 (RAN-LANE, at `6e3af93`, loaded laptop). The 10.8 ms / 14.4 CPU-s / 2.9 ms
+  figures: `BD` §4 (RAN-LANE on an idle core, after the kernel change `b886610`).
+- "Where the bytes go" for the ciphertext: `V2/params.md` §4; `L22` §2.1 for the role of each block.
+
+### §7 Structure
+- The four requirements on a mask: `C1_Algebra` (two releases, known pool), `V2/theorem.md` C4, `V2/spec.md` §7.
+- Proposition 9: `TPRF` §3.2 states it with a three-point argument that is valid only for f = 1 (for f ≥ 2 any three values lie
+  on a polynomial of degree f). The paper's proof uses f + 2 points and the hyperplane of the punctured code. Mine, checked by
+  nobody else.
+- "Inexact shares decode", the 690-bit modulus: `TPRF` §2.1, §3.3 (RAN-LANE at toy ring degree, real n and q).
+- Proposition 10: `V2/theorem.md` §5 (Theorem 2′). I restated "valid" as "passes KeyValid with the public c0 and x_id" and
+  the norm as 2 B_z + β √d (the first coordinate of the kernel vector is z0 − c1). The scope paragraph and the three escapes:
+  `L22` §4 (INFERRED-LANE). **Left out on purpose**: `L22`'s remark that the simulator of Bendlin–Krehbiel–Peikert Theorem 3.3
+  looks distinguishable. Nobody read their Appendix A; the paper makes no claim about that proof.
+
+### §8 Variants
+- C1″: `NM` (READ-ME in full). C1′ as defined in the paper is `V2/theorem.md` §5's (hashed x_id, identity column kept);
+  `L22`'s C1′ has no identity block and its 22 KiB figure is not used.
+- Threshold PRF, C1-S, C1-R, large modulus: `TPRF` (READ-ME in full).
+- S, ramp-packed wraps: `STIBE`, `EFB` §3 (READ-ME). Synchronous-signature encryption and the hinTS map: `EFB` §4
+  (READ-ME; sizes are INFERRED-LANE from the published parameters with an inferred rank).
+- Slot-bound mode: `V2/IMPLEMENTATION_NOTES.md` §1 item 11; `L22` §3.1; `AUD` P2-10 (outside Theorem 1).
+
+### §9 Comparison
+- Companion figures from the abstracts of `papers/threshold-mlkem/main.tex` and `papers/silent-release/main.tex` (READ-ME).
+  ML-KEM-768 ciphertext 1,088 B is FIPS 203 (from memory; the companion's "1,120 bytes with the share" agrees).
+
+### §11 What would change the picture
+- Smaller proofs, and why one combination across dealers fails: `BD` §2, §5 (INFERRED-LANE; no proof, no code).
+- Extraction dealing, inter-pool packing leak: `L22` §3.2, §3.3 (packing leak RAN-LANE; the rest INFERRED-LANE).
+- Smaller ring: `L22` §3.4 and `EST` §4. Keys independent of the trapdoor: `L22` §5.3 (sketch).
+
+### §12 Limits, quantum paragraph
+- `EST` §8; `AUD` P2-11. READ-ME: the abstract of the Anthropic manuscript in paperbin, the relevant passages of the CIRG
+  statement in paperbin, the abstract of 2026/3208. The "q ≥ 2^72 H²" condition: `EST` §8 (READ-LANE of Theorem 1 there).
+
+## 4. Where the paper departs from `V2/theorem.md`, and other defects to fix
+
+Record these as defects in the documents or the code; the paper describes the state it could support.
+
+1. **Per-release statistical loss.** `theorem.md` counts 12ε per release and passes p1 to Hint-RLWE at width σ′_p. The checked
+   hybrid splits both p0 and p1 (one mask law in Hint-RLWE) and costs 2 ε_conv + ε_smp. The paper's bound uses the checked form.
+   `theorem.md` Hyb4/Hyb5 should be rewritten to match (`ISAREP` finding 1).
+2. **ε_setup.** `theorem.md` writes (n + Q)·[…] "loosely" and n²·Adv^SKE. The paper uses N_d = n + Q(2f+1) dealings and
+   N_d·n ciphertexts. Larger, and consistent with the committee of 2f+1. `theorem.md` should adopt it or justify the smaller count.
+3. **Seed selection** (`AUD` P2-8, `ISAREP` finding 2): the game fixes the corrupt parts of the key before b; the code lets a
+   corrupt dealer decide afterwards whether its dealing and salt count (up to 3^f candidates). Either the qualified set is
+   fixed before salts are revealed, or the proof gets a guessing term. The paper states the gap (§4.5).
+4. **V3S modulus** (A1): the mask dealing is proved modulo q outside the lemma's range. Fix known (a larger dealing modulus),
+   not implemented. The paper states it as a limit.
+5. **(C2) versus the generated basis**: condition uses 1.17 √q; the d = 4096 basis measured 1.1958 √q. Either the condition's
+   constant or the generator has to move. The paper reports both numbers.
+6. **MSIS estimate** was run at 2B_z = 2^54.6; the code's bound is 2^55.54. Rerun. P-R4096-N2000 has no estimator run.
+7. **Decryption failure** is an extrapolation of a measured variance; an exact convolution is owed.
+8. **Isabelle model against the code**: `ISAREP` did not read the crate. The pool machine has no erasure event, symbolic
+   signatures, one height in its Tendermint instance, and is not composed with the game; `C1_Shamir_Sim` assumes the NTT
+   isomorphism; `C1_Hybrid` has a round-machine adversary and ideal V3S. All stated in the paper.
+9. **Liveness** A7 and A8 are open.
+
+## 5. Pending before deposit
+
+1. **Re-measure.** The crate moved onto new arithmetic kernels (`b886610`) after every figure in Table 4 and the n = 2000
+   paragraph was taken, and the code lane is still changing it. Rerun `c1v2_bench` at n = 100 on a quiet machine at one
+   commit, replace Table 4, and reconcile the n = 2000 paragraph with `BD` §4 once that note is committed. Sizes should not
+   change; confirm.
+2. **Rerun the tests and the mutation runner at the commit the paper cites** (filtered, as `REP` §7 lists), since the
+   kernel change touched `ring.rs`, `shamir.rs`, `v3s.rs`, `dealing.rs`, `validator.rs`.
+3. **Build `C1_Release` under its own name** on the build host with the three repaired files, and have the owner of
+   `lattice/` confirm that `Lattice_Sampling.thy`'s new `uniform_shift` proof does not disturb the TSKE sessions. Commit the
+   theories (they are uncommitted in that repository; `C1_Hybrid.thy` is untracked).
+4. **A cold reading of the theorem statements** in `C1_Hybrid` and `C1_Pool` against the paper's wording (Proposition 6 and
+   Theorem 1). `ISAREP` §8 says none was done; I wrote the paper's wording from the statements but I am not a second reader
+   of my own summary.
+5. **A cold review of Propositions 9 and 10** as written in the paper.
+6. **Theorem 2 is a sketch.** Before deposit either write Hyb1, Hyb3, Hyb5 and Hyb6 out, or keep the wording "proved on
+   paper" only if someone has checked the cited lemmas (2026/021 Lemmas 3 to 5 and 10, ENP24 Lemma 1 and Theorem 3, KLSS23
+   Theorem 1) against their sources. No lane read those proofs (`REP` §6, `AUD` "What I did not check"). If nobody does, the
+   honest label is "proof sketch".
+7. **Bibliography.** Every entry's title and authors are verified locally, but entries are cited as ePrints: venues were not
+   verified and are not given. `colin2026synchronized` is a paperbin PDF with no ePrint number or venue found. `cirg2026assessment`
+   is cited by the acronym on the statement; its full name and URL are not on the local copy. The Anthropic manuscript has no
+   identifier. Not cited because no local copy was found: Gao's decoder, Berlekamp–Welch, the Falcon specification, Plover,
+   the one-time signatures of Lyubashevsky–Micciancio and Boneh–Kim, BFM+25. Verified locally and not cited: Mitaka 2021/1486,
+   DLP 2014/794, LNP 2022/284, 2026/2898, 2019/1029, 2014/061, 2022/1515, 2026/1609, 2025/1691.
+8. **Related work is thin.** It covers the direct ancestors. Not surveyed: threshold GPV and Falcon work after 2013, lattice
+   DKG other than ENP24, encrypted-mempool designs. `L16` (landscape) was not read for this draft.
+9. **Table 6** compares received bytes for C1 with sent bytes for the ML-KEM route; the text says "several hundred times".
+   Get the received figure for the ML-KEM route from its lane, or state both as sent.
+10. **The variants' figures** are at toy ring degree except C1″; the paper says so. `NM` §4.3 (gadget width) and its
+    estimator run are open and not mentioned in the paper.
+11. **Title.** Mine; ember has not seen it.
+
+## 6. Not read for this draft
+
+`docs/c1/proof_and_attacks.md`, `definitions_and_games.md`, `parameters.md` (v1); `docs/reports/carbon-c1.md`;
+`docs/c1/v2-2f/`; the audits `L6`, `L11`, and the reports `L13`, `L15`, `L16`; `L20` beyond its first 45 lines; `L1/report.md`
+beyond its first 40 lines and `L1/attack.md`; the crate's source beyond `params.rs` and the head of `ibe.rs`; the test files;
+any cited paper beyond its first page, except the three abstracts named in §3. `BD` beyond §0 to §5.
