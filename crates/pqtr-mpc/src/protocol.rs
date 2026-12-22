@@ -541,6 +541,10 @@ impl Plan {
                 let n = com.members.len();
                 let size = 2 * com.degree + 1;
                 assert!(size <= n, "key generation needs 2 * degree + 1 active members");
+                // The square check opens a polynomial of degree `2 * degree` among the members.
+                // Their posts fix it only if that many and one more of them are honest: with
+                // fewer, corrupt members that post last can make any announced square pass.
+                assert!(n - com.corrupt_bound >= size, "the square check needs 2 * degree + 1 honest members");
                 (0..n)
                     .map(|ki| {
                         let basis: Vec<Pid> = (0..size).map(|j| com.members[(ki + j) % n]).collect();

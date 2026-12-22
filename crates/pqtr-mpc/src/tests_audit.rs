@@ -1013,6 +1013,9 @@ fn fault_records_outlive_a_run_and_a_restart() {
     let (r, holders, first) = run(&mut store, wrong_output);
     assert_eq!(first, Some(((0..7).collect(), 2, false)));
     assert_eq!((r.attempts.len(), &r.excluded, &r.absent, &r.pairs, holders.len()), (2, &BTreeSet::from([4]), &BTreeSet::from([4]), &BTreeSet::from([(0, 3)]), 6));
+    // A session of six that still allowed for two corrupt members would have four honest ones,
+    // and the square check needs five: such a plan is refused.
+    assert!(std::panic::catch_unwind(|| p.keygen_plan([0; 32], &[[0; 32]], vec![0, 1, 2, 3, 5, 6], 2, BTreeSet::new())).is_err());
     let record = store.load();
     assert_eq!(record, FaultRecord { excluded: BTreeSet::from([4]), slashed: BTreeSet::new(), pairs: BTreeSet::from([(0, 3)]), benched: BTreeSet::new() });
 
@@ -1057,7 +1060,7 @@ fn merkle_leaves_of_messages_are_salted() {
     use crate::protocol::{Chain, Pki, Post, commit_round, readable};
     let p = Params::new(7).unwrap();
     let session = random32();
-    let plan = p.keygen_plan(session, &[random32()], (0..6).collect(), 2, BTreeSet::new());
+    let plan = p.keygen_plan(session, &[random32()], (0..6).collect(), 1, BTreeSet::new());
     let pki = Pki::new(b"salt", 7);
     let entries = vec![(1usize, vec![F(1234)]), (2, vec![F(7), F(8)]), (4, vec![F(9); 5])];
     let (root, count, msgs) = commit_round(&session, Round::Deal, 0, &entries).unwrap();
