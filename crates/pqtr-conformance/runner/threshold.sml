@@ -13,6 +13,8 @@ val () = register "gf_mul" (bin G.conf_gf_mul)
 val () = register "gf_pow" (bin G.conf_gf_pow)
 val () = register "gf_neg" (un G.conf_gf_neg)
 val () = register "gf_inv" (un G.conf_gf_inv)
+val () = register "gf_points" (fn ts =>
+  let val (n, ts) = int ts in done ts; wlist wint (G.conf_gf_points n) end)
 (* shamir_eval <secret vector> <list of coefficient vectors> <x> -> share vector *)
 val () = register "shamir_eval" (fn ts =>
   let
