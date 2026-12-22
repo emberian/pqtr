@@ -466,23 +466,23 @@ impl<'s> Ctx<'s> {
     }
 
     /// The prover's algorithm on any witness. With a false one the
-    /// remainder of the division is dropped. `adjust` may change w and g
-    /// before they are bound by the second challenge.
+    /// remainder of the division is dropped. `adjust` may change the bytes
+    /// of w and g before they are bound by the second challenge.
     pub fn prove_any(
         &self,
         statement: &Hash,
         cols: &[Vec<u32>],
         xs: &[Vec<u32>],
         seed: &Hash,
-        adjust: impl FnOnce(&mut Vec<Ext>, &mut Vec<Ext>),
+        adjust: impl FnOnce(&mut Vec<u8>, &mut Vec<u8>),
     ) -> (Vec<u8>, bool) {
         let bits = self.f().bits;
         let rand = self.draw(&mut xof(&[b"srpw/1/keyproof/coins", statement, seed]));
         let c = self.commit(xs, &rand);
         let (ch, alpha, gamma) = self.first(statement, &c.nodes[1]);
-        let (mut w, mut g, exact) = self.respond(cols, &c, &alpha, &gamma);
+        let (w, g, exact) = self.respond(cols, &c, &alpha, &gamma);
+        let (mut w, mut g) = (pack_ext(&w, bits), pack_ext(&g, bits));
         adjust(&mut w, &mut g);
-        let (w, g) = (pack_ext(&w, bits), pack_ext(&g, bits));
         let picks = self.second(&ch, &w, &g);
         (self.assemble(&c, &rand, &w, &g, &picks), exact)
     }

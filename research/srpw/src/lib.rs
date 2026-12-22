@@ -86,6 +86,8 @@ pub struct Epoch {
     pub slots: usize,
 }
 pub const EPOCH_SLOTS: usize = 256;
+/// Module rank of the specified parameter set.
+pub const RANK: usize = 5;
 
 /// What a member posts for an epoch: one pair per slot, in slot order, and
 /// one proof that every column of them is A^T x + x' with ternary x, x'.
@@ -107,9 +109,22 @@ pub struct Admitted {
 type Samples = [Vector; 4];
 
 impl Setup {
-    /// Public seed, independent of member keys. Sizes follow params.py,
-    /// taking the next larger committee size for intermediate n.
-    pub fn new(seed: Hash, n: usize, k: usize) -> Result<Self, Error> {
+    /// The specified parameter set: rank 5. Public seed, independent of
+    /// member keys. Sizes follow params.py, taking the next larger
+    /// committee size for intermediate n.
+    pub fn new(seed: Hash, n: usize) -> Result<Self, Error> {
+        Self::with_rank(seed, n, RANK)
+    }
+
+    /// Rank 4, for comparison only. A member may register keys with every
+    /// coefficient at +-1; at rank 4 the bound on a decoding failure of
+    /// that member's own wrap is then 2^-98, short of the 2^-128 target.
+    /// Rank 5 keeps 2^-158.
+    pub fn comparison_rank_4(seed: Hash, n: usize) -> Result<Self, Error> {
+        Self::with_rank(seed, n, 4)
+    }
+
+    fn with_rank(seed: Hash, n: usize, k: usize) -> Result<Self, Error> {
         if !(1..=2048).contains(&n) || !(4..=5).contains(&k) {
             return Err(Error::Parameters);
         }

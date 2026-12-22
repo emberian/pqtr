@@ -27,7 +27,7 @@ fn the_standard_shape_gives_128_bits_at_each_stage() {
 #[test]
 fn every_part_of_a_proof_is_checked() {
     for (n, k) in [(16, 4), (300, 5), (2048, 4)] {
-        let s = Setup::new([8; 32], n, k).unwrap();
+        let s = Setup::with_rank([8; 32], n, k).unwrap();
         let ctx = Ctx::new(&s, TOY);
         let (statement, cols, xs) = instance(&s, 2);
         let proof = ctx.prove(&statement, &cols, &xs, &[1; 32]).unwrap();
@@ -70,20 +70,81 @@ fn every_part_of_a_proof_is_checked() {
 /// shifts w or g before the queries are drawn is otherwise consistent.
 #[test]
 fn a_changed_combination_or_quotient_is_refused() {
-    let s = Setup::new([8; 32], 16, 4).unwrap();
+    let s = Setup::new([8; 32], 16).unwrap();
     let ctx = Ctx::new(&s, TOY);
     let (statement, cols, xs) = instance(&s, 0);
-    let f = &s.field;
     let (honest, exact) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |_, _| ());
     assert!(exact && ctx.verify(&statement, &cols, &honest));
-    for d in [0, TOY.k() - 1] {
-        let (proof, _) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |w, _| w[d][0] = f.add(w[d][0], 1));
+    // Bit 0 of a 24-bit element: the element stays below q.
+    for byte in [0, 3 * (EXT * TOY.k() - 1)] {
+        let (proof, _) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |w, _| w[byte] ^= 1);
+        assert!(unpack_ext(&proof[32..32 + 3 * EXT * TOY.k()], TOY.k(), &s.field).is_some());
         assert!(!ctx.verify(&statement, &cols, &proof));
     }
-    for d in [0, TOY.g_len() - 1] {
-        let (proof, _) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |_, g| g[d][5] = f.add(g[d][5], 1));
+    for byte in [0, 3 * (EXT * TOY.g_len() - 1)] {
+        let (proof, _) = ctx.prove_any(&statement, &cols, &xs, &[1; 32], |_, g| g[byte] ^= 1);
         assert!(!ctx.verify(&statement, &cols, &proof));
     }
+}
+
+/// A proof has one encoding. A prover that writes an element of w or g as
+/// itself plus q, or sets a padding bit, and is consistent from there on
+/// (the queries are drawn from the bytes it sends), is refused; the same
+/// run without the change is accepted.
+#[test]
+fn a_second_encoding_of_a_proof_is_refused() {
+    // 25-bit modulus; t = 5 leaves two padding bits after w and after g.
+    let shape = Shape { t: 5, ..TOY };
+    let s = Setup::new([8; 32], 300).unwrap();
+    let ctx = Ctx::new(&s, shape);
+    let f = &s.field;
+    let (statement, cols, xs) = instance(&s, 0);
+    let spare = (1 << f.bits) - f.q;
+    let (w_len, g_len) = (shape.k() * EXT, shape.g_len() * EXT);
+    assert!(!(w_len * f.bits).is_multiple_of(8) && !(g_len * f.bits).is_multiple_of(8));
+    let lenient = |raw: &[u8]| crate::wire::unpack(raw, f.bits).map(|v| v as u32).collect::<Vec<_>>();
+    let (mut plus_q, mut padded) = (0, 0);
+    assert!(spare > 0);
+    for seed in 0..=255u8 {
+        let run = |adjust: &dyn Fn(&mut Vec<u8>, &mut Vec<u8>)| {
+            let (proof, exact) = ctx.prove_any(&statement, &cols, &xs, &[seed; 32], adjust);
+            assert!(exact);
+            ctx.verify(&statement, &cols, &proof)
+        };
+        assert!(run(&|_, _| ()));
+        if padded < 1 {
+            assert!(!run(&|w, _| *w.last_mut().unwrap() |= 0x80));
+            assert!(!run(&|_, g| *g.last_mut().unwrap() |= 0x40));
+            padded += 1;
+        }
+        // An element small enough that adding q still fits its 25 bits,
+        // and not the constant term, whose sum is compared unreduced.
+        let rewrite = |raw: &mut Vec<u8>, count: usize| -> bool {
+            let mut values = lenient(raw);
+            values.truncate(count);
+            let Some(at) = (EXT..count).find(|&i| values[i] < spare) else {
+                return false;
+            };
+            values[at] += f.q;
+            *raw = pack(values, f.bits);
+            true
+        };
+        let found = std::cell::Cell::new(false);
+        let accepted = run(&|w, _| found.set(rewrite(w, w_len)));
+        if found.get() {
+            assert!(!accepted);
+            plus_q += 1;
+        }
+        let accepted = run(&|_, g| found.set(rewrite(g, g_len)));
+        if found.get() {
+            assert!(!accepted);
+            plus_q += 1;
+        }
+        if plus_q >= 2 {
+            break;
+        }
+    }
+    assert!(plus_q >= 2 && padded == 1);
 }
 
 /// One coefficient of the witness or of an error outside {-1, 0, 1}, in
@@ -91,16 +152,17 @@ fn a_changed_combination_or_quotient_is_refused() {
 /// it would send with the remainder dropped is refused.
 #[test]
 fn a_witness_that_is_not_ternary_has_no_proof() {
-    let s = Setup::new([8; 32], 16, 4).unwrap();
+    let s = Setup::new([8; 32], 16).unwrap();
     let ctx = Ctx::new(&s, TOY);
     let f = &s.field;
+    let m = s.k * D;
     let (statement, cols, xs) = instance(&s, 1);
     let refused = |cols: &[Vec<u32>], xs: &[Vec<u32>]| {
         assert!(ctx.prove(&statement, cols, xs, &[2; 32]).is_none());
         let (proof, exact) = ctx.prove_any(&statement, cols, xs, &[2; 32], |_, _| ());
         assert!(!exact && !ctx.verify(&statement, cols, &proof));
     };
-    for (j, r) in [(0, 0), (7, 300), (15, 1023)] {
+    for (j, r) in [(0, 0), (7, 300), (15, m - 1)] {
         // The witness moves and the key does not: the error moves by A^T.
         let mut other = xs.clone();
         other[j][r] = f.add(other[j][r], 1);
@@ -113,7 +175,7 @@ fn a_witness_that_is_not_ternary_has_no_proof() {
         // Secret 2 with the key that belongs to it.
         let mut two = xs.clone();
         two[j][r] = 2;
-        let mut delta = vec![0; 1024];
+        let mut delta = vec![0; m];
         delta[r] = f.sub(2, xs[j][r]);
         let mut key = cols.clone();
         for (c, d) in key[j].iter_mut().zip(ctx.apply(&delta)) {
@@ -123,7 +185,7 @@ fn a_witness_that_is_not_ternary_has_no_proof() {
     }
     // A column that is no key at all.
     let mut key = cols.clone();
-    key[4] = (0..1024).map(|i| f.red(i as u64 * 0x9e37_79b9)).collect();
+    key[4] = (0..m).map(|i| f.red(i as u64 * 0x9e37_79b9)).collect();
     refused(&key, &xs);
 }
 
@@ -191,9 +253,9 @@ fn plus(f: &Field, a: &[Ext], b: &[Ext], subtract: bool) -> Vec<Ext> {
 /// the hashed ones.
 #[test]
 fn every_passing_view_comes_from_exactly_one_choice_of_coins() {
-    let s = Setup::new([5; 32], 16, 4).unwrap();
+    let s = Setup::new([5; 32], 16).unwrap();
     let ctx = Ctx::new(&s, TOY);
-    let (f, m) = (&s.field, 4 * D);
+    let (f, m) = (&s.field, s.k * D);
     let (ell, t, k, g_len) = (TOY.ell, TOY.t, TOY.k(), TOY.g_len());
     assert_eq!(
         m * t + BLIND * k,

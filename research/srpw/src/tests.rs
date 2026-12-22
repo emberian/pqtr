@@ -7,7 +7,7 @@ const ONE: Epoch = Epoch { number: 3, first_slot: 42, slots: 1 };
 /// and their tests are about encryption. Proofs at full strength are in
 /// `a_full_epoch_at_full_strength` and `malformed_registrations_name_their_member`.
 pub(crate) fn quick(seed: Hash, n: usize, k: usize) -> Setup {
-    Setup::new(seed, n, k).unwrap().with_shape(proof::tests::TOY)
+    Setup::with_rank(seed, n, k).unwrap().with_shape(proof::tests::TOY)
 }
 
 /// Every member registers for `ONE` and is admitted.
@@ -22,7 +22,7 @@ pub(crate) fn roster(s: &Setup) -> (Vec<Admitted>, Vec<Secret>) {
 
 #[test]
 fn release_mutations() {
-    let s = quick([2; 32], 16, 4);
+    let s = quick([2; 32], 16, RANK);
     let (bytes, secrets) = roster(&s);
     let id = [3; 32];
     let c = s.committee(42, &bytes, 16, Mode::Ramp).unwrap();
@@ -84,7 +84,7 @@ fn round_trip_512() {
 
 #[test]
 fn ciphertext_mutations() {
-    let s = quick([1; 32], 32, 4);
+    let s = quick([1; 32], 32, RANK);
     let (bytes, secrets) = roster(&s);
     let c = s.committee(42, &bytes, 22, Mode::Ramp).unwrap();
     let id = [7; 32];
@@ -123,6 +123,7 @@ fn python_reference() {
     let mut expected = out.stdout.as_slice();
     let (n, t) = (256, 171);
     let tape = expected.split_off(..t * 2).unwrap();
+    // The Python models are at rank 4.
     let setup = quick([2; 32], n, 4);
     let epoch = Epoch { number: 0, first_slot: 4242, slots: 1 };
     let (posted, keys): (Vec<_>, Vec<_>) = (0..n)
@@ -152,8 +153,10 @@ fn python_reference() {
 
 #[test]
 fn committee_limits() {
-    assert_eq!(Setup::new([0; 32], 2049, 4).err(), Some(Error::Parameters));
-    let setup = quick([0; 32], 16, 4);
+    assert_eq!(Setup::new([0; 32], 2049).err(), Some(Error::Parameters));
+    assert_eq!(Setup::new([0; 32], 16).unwrap().k, 5);
+    assert_eq!(Setup::comparison_rank_4([0; 32], 16).unwrap().k, 4);
+    let setup = quick([0; 32], 16, RANK);
     let (mut pairs, _) = roster(&setup);
     for (mode, t) in [(Mode::Ramp, 15), (Mode::Exact128, 1), (Mode::Ramp, 17)] {
         assert_eq!(
@@ -185,8 +188,8 @@ fn committee_limits() {
 #[test]
 fn a_full_epoch_at_full_strength() {
     let epoch = Epoch { number: 11, first_slot: 5120, slots: EPOCH_SLOTS };
-    let s = Setup::new([6; 32], 16, 4).unwrap();
-    assert_eq!(s.shape, proof::Shape::standard());
+    let s = Setup::new([6; 32], 16).unwrap();
+    assert_eq!((s.shape, s.k), (proof::Shape::standard(), RANK));
     let id = [1; 32];
     let (roster, mut secrets): (Vec<_>, Vec<_>) = (0..16)
         .map(|i| {
@@ -211,9 +214,9 @@ fn a_full_epoch_at_full_strength() {
         // The secret of another slot of the epoch is not a key here.
         assert_eq!(c.combine(&id, &take(false)).err(), Some(Error::InvalidRelease(0)));
     }
-    // Rank 5 and the two other moduli, one member each.
-    for (n, k) in [(16, 5), (300, 5), (2048, 4)] {
-        let s = Setup::new([6; 32], n, k).unwrap();
+    // The two other moduli, and the rank 4 comparison, one member each.
+    for (n, k) in [(300, 5), (2048, 5), (16, 4)] {
+        let s = Setup::with_rank([6; 32], n, k).unwrap();
         let (posted, _) = s.register(&epoch, n - 1).unwrap();
         assert!(s.admit(&epoch, n - 1, &posted).is_ok());
     }
@@ -224,7 +227,7 @@ fn a_full_epoch_at_full_strength() {
 #[test]
 fn malformed_registrations_name_their_member() {
     let epoch = Epoch { number: 11, first_slot: 5120, slots: EPOCH_SLOTS };
-    let s = Setup::new([6; 32], 16, 4).unwrap();
+    let s = Setup::new([6; 32], 16).unwrap();
     let (me, them) = (3, 5);
     let refused = |epoch: &Epoch, member: usize, posted: &Registration| {
         assert_eq!(s.admit(epoch, member, posted).err(), Some(Error::Registration(member)));
@@ -245,7 +248,7 @@ fn malformed_registrations_name_their_member() {
     }
     // A pair that is not under the matrix at all, with the honest witness.
     let mut random = pairs.clone();
-    random[100] = pack((0..2 * 4 * D as i32).map(|i| i * 16001 % s.ring.q), s.bits);
+    random[100] = pack((0..2 * RANK as i32 * D as i32).map(|i| i * 6001 % s.ring.q), s.bits);
     refused(&epoch, me, &s.register_with(&epoch, me, random, &witness));
     // The honest pairs with one coefficient written as itself plus q.
     let mut twice = pairs.clone();

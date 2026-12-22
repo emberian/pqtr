@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn reauthenticated_absent_wrap() {
-        let s = crate::tests::quick([1; 32], 20, 4);
+        let s = crate::tests::quick([1; 32], 20, crate::RANK);
         let (pairs, secrets) = crate::tests::roster(&s);
         let id = [7; 32];
         let c = s.committee(42, &pairs, 17, Mode::Ramp).unwrap();

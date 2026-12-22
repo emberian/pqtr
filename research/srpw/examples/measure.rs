@@ -22,10 +22,11 @@ fn main() {
         sizes = vec![128, 512, 2048];
     }
     println!("K,N,t,mode,ct_overhead_B,release_B,pair_B,enc_ms,release_us,combine_ms,dec_ms");
-    for k in [4, 5] {
+    // Rank 5 is the specified set; rank 4 is printed for comparison.
+    for k in [5, 4] {
         for &n in &sizes {
             let t = (2 * n).div_ceil(3);
-            let s = Setup::new([1; 32], n, k).unwrap();
+            let s = if k == 5 { Setup::new([1; 32], n) } else { Setup::comparison_rank_4([1; 32], n) }.unwrap();
             // One slot per member here: the proof's cost is measured at
             // the reference epoch in the keyproof example.
             let epoch = Epoch { number: 0, first_slot: 42, slots: 1 };
