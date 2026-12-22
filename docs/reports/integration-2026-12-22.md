@@ -303,8 +303,10 @@ Remaining, with who must act:
 5. **slotkeys: a complaint that does not verify names the holder it claims to come from**, and a
    complaint carries no signature, so anyone can have any holder recorded. A test asserts this
    behaviour (`slotkeys/tests/protocol.rs`). Left as it is.
-6. **The build box has 57 GB free** of 455 GB [RAN `df`, 04:02 EST]. This pass added one lane
-   tree and target there for the one-commit runs and reused existing ones otherwise.
+6. **The build box is short of disk.** It had 57 GB free of 455 GB at 04:02 EST and 41 GB at
+   05:05 [RAN `df`]. This pass's own trees and build outputs there (five, 10.7 GB together) were
+   removed when it ended, which left 52 GB free; the other 5 GB of that hour's loss belongs to
+   other work. Nothing else was removed.
 
 ## 8. A mistake of this pass
 
