@@ -6,12 +6,15 @@ one process per validator and authenticated TCP links. Tags: [RAN] measured in a
 
 ## Results in brief
 
-- Consensus alone decided and agreed at n = 4, 16 and 64 on one host, and at n = 4 and 16 over three
-  hosts. Bytes received per validator and height are within 0.6% of the simulator's count [RAN].
-- Bit-slot key generation ran at n = 16 and 64 on one host. Each validator held only its own secrets.
-  The shares the processes reported lie on one polynomial, and the key they give decapsulates [RAN].
-- **Not run yet: n = 100, and key generation spread over hosts.** Two of the three hosts had no free
-  cores (section 5).
+- Consensus alone decided and agreed at n = 4, 16 and 64 on one host, and at n = 4 and 16 over two
+  and three hosts. Bytes received per validator and height are within 0.6% of the simulator's count
+  [RAN].
+- Bit-slot key generation ran at n = 16 and 64 on one host, and at n = 16 over two and three hosts,
+  with and without emulated wide-area delays. Each validator held only its own secrets. The shares
+  the processes reported lie on one polynomial, and the key they give decapsulates [RAN].
+- **No run at n = 100 has finished, and none at n = 64 over hosts.** The hosts' links are the limit,
+  not their cores: a height at n = 100 moves 194 MB, and the links between the hosts carry 4 to
+  15 MB/s. Section 3 has what was tried and what each attempt showed.
 
 ## 1. What is built
 
@@ -46,6 +49,7 @@ cargo build --release -p pqtr-net --bin pqtr-node
 T="python3 crates/pqtr-net/testbed/testbed.py run HOSTS.json"
 $T --on a --n 16 --heights 30 --out out/a16                                    # consensus
 $T --on a,b,c --n 16 --heights 30 --out out/x16                                # over hosts
+$T --on a,b --n 100 --heights 15 --timeouts 60000 --limit 600000 --out out/x100 # timeouts above what the link needs
 $T --on a --n 16 --heights 30 --profile crates/pqtr-net/testbed/wan5.json --out out/w16
 $T --on a --n 16 --heights 32 --silent 5 --timeouts 1000 --commit 500 --out out/silent
 $T --on a --n 16 --heights 200 --kill 3@2000:8000 --timeouts 1000 --commit 500 --out out/kill
@@ -71,6 +75,8 @@ validator. Each row is one run, so the spread is over heights and validators, no
 | 64 | 20 | 473 / 560 | 370 ms | 1,253,032 | 1,248,640 | 76.6 |
 | 100 | 15 | not run | not run | not run | 1,935,882 | not run |
 
+n = 100 was not run on one host: a hundred processes belong on several.
+
 By category at n = 64: proposals 616,552 (simulator 616,370), votes 426,325 (426,925), RATIFYs 210,154
 (205,345). RATIFYs are higher because the simulator stops at the last decision, before the last
 RATIFYs arrive, and a node keeps serving them [INFERRED]. Framing, handshakes and heartbeats add 0.3%
@@ -79,14 +85,36 @@ at n = 16), whose rosters remember which signatures were found good, so that n n
 each process here checks for itself, seals its links and syncs its file about four times a height. At
 n = 64 there are four processes to a core, so that interval is mostly waiting for a core [INFERRED].
 
-Over three hosts, two on one wireless LAN and one about 120 ms of round trip away through an ssh
-tunnel. **The two LAN hosts were overloaded at the time (load 43 and 58 on 24 threads): read these as a
-check that it works, not as timings.**
+### Over hosts
 
-| n | Per host | Interval ms, median / p90 | Received per height | CPU ms per height |
-|---|---|---|---|---|
-| 4 | 1 + 1 + 2 | 318 / 366 | 62,373 | 9.0 |
-| 16 | 4 + 4 + 8 | 492 / 640 | 304,186 | 28.2 |
+A and B have 24 threads each and are on one LAN, B by 2.4 GHz wireless: a transfer of 20 MiB ran at
+14.6 MB/s from A to B and at 4.1 MB/s from B to A. C has 16 virtual cores, is about 120 ms of round
+trip away and is not on that network. Its links pass through ssh connections of the machine that
+runs the script (`"tunnel": true`), which is on the same wireless LAN.
+
+| n | Seats on A + B + C | Interval ms, median / p90 | Start of height to decision, median | Received per height | CPU ms per height |
+|---|---|---|---|---|---|
+| 4 | 0 + 1 + 3 | 179 / 255 | 33 ms | 63,011 | 14.6 |
+| 16 | 0 + 6 + 10 | 465 / 638 | 370 ms | 304,121 | 41.8 |
+| 4 | 1 + 1 + 2, A and B overloaded | 318 / 366 | 188 ms | 62,373 | 9.0 |
+| 16 | 4 + 4 + 8, A and B overloaded | 492 / 640 | 400 ms | 304,186 | 28.2 |
+
+In the first row three of the four validators are on C and decide among themselves; the interval is
+the wait for B's RATIFY [INFERRED]. The last two rows were measured while A and B had a load of 43 and 58 on
+their 24 threads: they show that it works and are not timings.
+
+**n = 64 and n = 100 over hosts did not finish**, each for a reason of the testbed's links:
+
+| Attempt | What happened |
+|---|---|
+| n = 64, 19 + 19 + 26, 20 heights | With one ssh process for C's 988 links that process ended (`poll: Invalid argument`) and nothing was decided. The script now opens one for every 250 links. With that all 64 connected and decided 18 heights in their first round, 3.2 s apart at the median (p90 4.6 s); about 20 MB cross the tunnel each way per height [INFERRED from the simulator's count]. The 19th height took six rounds and 68 s: connections of B's validators had ended with 437 frames queued (a link on which nothing arrives for 10 s is dropped), and the run reached its limit of 170 s before the 20th |
+| n = 100, 30 + 30 + 40, under key generation | Tried only with the single ssh process: four heights in 150 s, then the limit; no validator had a key |
+| n = 100, 50 + 50 + 0, propose timeout 3 s | Two heights in 220 s, the second in its third round. A proposal is 1.6 MB and goes to 99 validators, 82 MB of it across the link: 6 s from A to B and 20 s from B to A, so every round ends before its proposal has arrived, and each new round sends another |
+
+So at these sizes the propose timeout has to be above the time the slowest link needs for a height's
+traffic, which is tens of seconds here [INFERRED from the transfer rates and the sizes]. A run with
+such timeouts is in the list of section 2. **It has not been made: host A has had no free cores
+since**, and a run waits for them.
 
 Emulated wide area on the one host (`wan5.json`: five regions, 31 to 128 ms one way, 5% jitter, 0.1%
 packet loss, 1 Gbit/s uplink; the figures are chosen to be plausible, not taken from a measurement):
@@ -110,6 +138,7 @@ and not stuck, for the reason in the first row.
 ## 5. Bit-slot key generation
 
 `bitslot-node`: 14 heights for one key, 16 with stripes. "Bodies" are what `batch_bytes` counts.
+The first table is one host; the hosts of the second are those of section 3.
 
 | n | Keys | Network | Time | Bodies posted + private | With framing and openings | CPU ms per validator |
 |---|---|---|---|---|---|---|
@@ -119,7 +148,18 @@ and not stuck, for the reason in the first row.
 | 16 | 96 | `wan5` | 11.3 s | the same | the same | 4,147 |
 | 64 | 1 | loopback | 5.81 s | 207,104 + 30,144 | 225,984 + 67,392 | 1,141 |
 
-An earlier run of the first row took 0.78 s: one-host times move with the load of the host. In the
+| n | Seats on A + B + C | Network | Time | Bodies posted + private | CPU ms per validator |
+|---|---|---|---|---|---|
+| 16 | 4 + 4 + 8 | as it is | 6.78 s | 37,376 + 24,304 | 627 |
+| 16 | 0 + 6 + 10 | as it is | 6.93 s | the same | 404 |
+| 16 | 0 + 6 + 10 | `wan5` on top | 9.44 s | the same | 470 |
+| 100 | 50 + 50 + 0 | as it is | did not finish | | |
+
+Over hosts a height takes a few round trips of 120 ms (461 ms at the median), and there are 14 of
+them. The row at n = 100 ran with the propose timeout of 3 s that section 3 found too short; with
+`wan5` it was not run.
+
+An earlier run of the first row of the first table took 0.78 s: one-host times move with the load of the host. In the
 96-key rows one height (the 11th) takes 4 to 9 s: a validator computes in the thread that runs consensus.
 Consensus itself is by far the larger part of the traffic: 4.3 MB per validator for the 14 heights at
 n = 16 with one key, against 74 kB of protocol.
@@ -133,8 +173,10 @@ it once.
 | Process killed at 1.5 s, restarted at 4 s (`wan5`) | The 15 others hold one key after 7.3 s. The restarted validator follows the chain and has no share: its program keeps no protocol state on disk. |
 | Halves cut from 1.5 to 7 s (`wan5`) | 11.8 s; all 16 hold one key |
 
-Still to run, when the hosts have free cores: consensus at n = 100 and 64 over three hosts, and key
-generation at n = 100 with and without `wan5` and at n = 16, over three hosts.
+The key-generation rows over two hosts were measured with the program as committed. The others
+used a build from an hour earlier, which differs in one line of `Output::release` (the same check of
+a share's index, written otherwise) and in parts of `pqtr-mpc` that key generation does not call
+[READ].
 
 ## 6. What is still simulated
 

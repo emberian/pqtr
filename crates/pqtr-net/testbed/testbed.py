@@ -111,8 +111,8 @@ def tunnels(hosts, places, spec):
             routes.append({"from": h.name, "seat": seat, "address": local})
             forwards += ["-R", f"{local}:{address}"]
         # Every seat of the host dials through every forward, and one ssh
-        # process carries a bounded number of connections (an ssh that waits
-        # with select() ends at descriptor 1024): several processes share them.
+        # process carries a bounded number of connections (one that carried 988
+        # ended with "poll: Invalid argument"): several processes share them.
         seats = sum(place is h for place in places)
         each = 2 * max(1, CARRIED // seats)
         started += [command + forwards[k:k + each] + [h.spec["ssh"]]
