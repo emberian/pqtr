@@ -439,6 +439,15 @@ Theory files under `CR/isabelle/`. Names grepped on 22 Dec.
 | DN07 extraction and extension-field check; BTH08 hyper-invertible matrices | READ-AGENT; READ-ME BTH08 lines cited above |
 | Chida et al., Goyal–Song, TurboPack, sharing transformation, SuperPack | READ-AGENT at abstract/intro level (mirror 2018/570, 2020/134, 2022/1316, 2023/307). Venue fields are paper 1's. |
 | EasyCrypt and Isabelle Kyber | Paper 1's citations, unread by me |
+| Quorus 2.0: no dealer, FIPS 204 key with (s, e) as the functionality samples, bits by squaring, rejection circuit and opened flags, t < n/2 static malicious, selective abort, KeyBoundary ("No replacement of t is allowed"), one key per run, perfect realization in the F_Batch-hybrid model (Theorem 4), 15 rounds, 2.9 MB per party for ML-DSA-65 at n = 127 over a WAN | READ (positioning pass, 22 Dec) mirror `2026/3044.pdf`: abstract, §2.4, §8.1 Tables 8–10, App. E Functionality 4 and Theorem 4, App. F.7.3 Tables 19–20. "An abort names nobody" is my reading of "selective abort" and of the absence of any identification in the functionality. |
+| Triptych: key generation from bounded edaBits with opened validity bits, all-but-one malicious; implementation "assumes that a dealer samples the ML-DSA keys" | READ mirror `2026/3084.pdf` abstract, §5.1, §6.1 |
+| Ishai–Ostrovsky–Zikas: commit to random tapes, open on abort for a sampling functionality, P-verifiability (Definition 9) | READ mirror `2015/325.pdf` §5 around Definition 9. Venue (CRYPTO 2014) is as Baum et al. cite it, not printed on the ePrint copy. |
+| Baum et al.: public detectability (Definition 3.1: tapes and broadcast messages), abort only before F_Prep delivers outputs, IOZ resolves tape opening by adaptive security | READ mirror `2020/767.pdf` §1.2 and §3 to Definition 3.1 |
+| Dahl et al. (Noah's Ark): multi-key combination gives other noise distributions; with shared bits key generation is almost all linear | READ mirror `2023/815.pdf` App. D and Fig. 23 |
+| Min et al.: sparse ternary CKKS keys by evaluating the sampler under a first, dense threshold key | READ mirror `2025/2057.pdf` abstract only |
+| Ladon: deployment authority generates and deals the key; servers do the linear step; TEE finishes; public key 5.66 KB, ciphertext 5.97 KB | READ paperbin copy: abstract, §1, §3.1, §4.1 |
+| TurboPack: maximal honest majority, security with abort, "degree-(n − k) packed Shamir sharing is not robust" | READ mirror `2022/1316.pdf` abstract, §1.1, §2 by search |
+| "We found no earlier ..." in contributions (iii) and (iv) | The literature lane's title search of the mirror index through 2026/3410 (`RELATED-WORK-NOTES.md` §2). Not searched outside ePrint; the coding literature on decoding with a hash of the secret as side information was not surveyed. |
 
 Bibliography entries from **MEMORY** (not checked against a local copy): `hirt2000efficient` and `beerliova2006dispute`
 (title, venue and year are as printed in BTH08's reference list, which I read); `albrecht2015concrete` (journal, volume,
@@ -477,8 +486,15 @@ Items marked (blocks?) are my judgement; ember decides.
 11. **Proposition 3 has a paper proof only**, in a lane report tagged INFERRED. A second reader or a mechanization would
     settle it. The ek-determines-ŝ estimate is heuristic.
 12. **Novelty sentence in §12** rests on a title search. A reader who knows the threshold-KEM literature should check it.
+    The same holds for the "we found no earlier" sentences in contributions (iii) and (iv).
 13. **Abstract length.** It is long because the limits are in it. Trim if the house style wants it shorter.
 14. **DOI line** under the affiliation once the deposit exists; cite paper 1 by DOI then.
+15. **Origin of the square-root bit is unverified.** Quorus 2.0 credits Damgård, Fitzi, Kiltz, Nielsen, Toft (TCC 2006);
+    Rotaru et al. and Noah's Ark call the method standard and point to Damgård et al. 2013. The TCC 2006 paper is not
+    on disk. The text now says "a standard method" and cites the 2013 form; open the 2006 paper and cite it if it
+    states the method.
+16. **Baum, Melissaris, Rachuri, Scholl (ePrint 2023/1548) and Hough et al. (ePrint 2026/1854)** are in the
+    related-work notes and not cited: the first restates the replay history, the second surveys LWE key generation.
 
 Closed on 22 Dec by the proof lane `isa-small` (`CR/lanes/L4-crypthol-games/report-isa-small.md` §1, §5). The paper text is changed as of revision 3 (abstract, Table 3 row 10, §8.4 "The instance", §8.5 build sentence, §13 "Active security"): `active_secure` has a checked instance for one family of deviations, stated with what it does not cover; "unaudited" kept. Build claim is from the report, not re-read from the log by me:
 - **Item 2 closed.** `Core_Active` builds: the first lemma named the locale predicate with four parameters it does not take, and its proof had a rewrite step that never ended. `MPC_Active` finished under its real name with all eleven theories (`Finished MPC_Active`, 22 Dec 01:15), so `core_active_secure` and the instance `toy_active` are checked. The hypothesis of `active_secure` is discharged for the first check given by its syndrome and for zero-secret shifts of the row sharings by a set fixed from the start, and for nothing else (the report lists what is outside). Row 10 can say "checked for that family"; item 3 (unaudited, uncommitted) stands.

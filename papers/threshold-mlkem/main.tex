@@ -90,9 +90,11 @@ The alternative is to generate the coin flips themselves inside a secret-sharing
 any of them, and to compute the key from shares. Every step of ML-KEM key generation after the sampling is linear
 over $\GF(3329)$: the sums that form the coefficients, the number-theoretic transform, and the multiplication by
 the public matrix. A shared random bit costs one squaring~\cite{damgard2013practical}. Rotaru et al.\ and Bootland
-et al.\ generate keys for homomorphic encryption this way~\cite{rotaru2022actively,bootland2025threshold}. This
-paper does it for ML-KEM-768 among the validators of a BFT chain, and reports what it took to make the result hold
-against validators that send arbitrary messages.
+et al.\ generate keys for homomorphic encryption this way~\cite{rotaru2022actively,bootland2025threshold}, and
+Bienstock et al.\ generate stock FIPS~204 signature keys this way among up to 127
+parties~\cite{bienstock2026quorus}. This paper does it for the standard's KEM, ML-KEM-768, among the validators of
+a BFT chain. It adds blame for every abort and sharings packed across keys, states in Isabelle/CryptHOL what is
+proved, and reports what it took to make the result hold against validators that send arbitrary messages.
 
 The setting comes from a companion paper~\cite{arlynx2026when}, which asks when a validator may release its share of
 such a key and proves a reduction from the release protocol to the IND-CCA security of the KEM. That paper treats
@@ -105,23 +107,33 @@ companion's release theorem because the statements here reduce to it.
 \item \textbf{A dealer-free protocol for stock keys} (Sections~\ref{sec:bits} and~\ref{sec:session}). The output
   is an ML-KEM-768 encapsulation key and a degree-$f$ Shamir sharing of the secret vector. Every check that can
   abort precedes the first visible share of the public key, and the opening after it always completes. An abort
-  therefore gives the adversary a fresh key about which it knows nothing, and no choice among keys.
+  therefore gives the adversary a fresh key about which it knows nothing, and no choice among keys. \emph{New in
+  this setting.} Bits by squaring followed by linear maps is the known method for homomorphic-encryption
+  keys~\cite{rotaru2022actively,dahl2023noah,bootland2025threshold} and, since November 2026, for FIPS~204
+  keys~\cite{bienstock2026quorus}. Placing every abort before the output is a known
+  rule~\cite{baum2020efficient,bienstock2026quorus}. We found no earlier dealer-free generation of exact FIPS~203
+  keys.
 \item \textbf{Blame by replay} (Section~\ref{sec:replay}). Key generation has no private inputs, so a batch that
   fails a check can be published in full. Every party's program is replayed on its seed and on the messages it
   signed. Parties and the resolver read messages by one predicate, and a message that does not arrive is
   answered on the chain inside the session, so no abort is free. An Isabelle model of an earlier form of the
   resolver proves that an honest party is never blamed, and stating that theorem's hypothesis exposed a defect in
-  the code.
+  the code. \emph{The technique is known.} Opening every random tape after an abort of a computation without
+  private inputs is due to Ishai, Ostrovsky and Zikas~\cite{ishai2014identifiable}, and Baum et al.\ give the form
+  with a public verifier~\cite{baum2020efficient}. Ours are its use for a key generation, the complaint answered on
+  the chain, and the machine-checked statement.
 \item \textbf{Packing across keys} (Sections~\ref{sec:packing} and~\ref{sec:release}). One sharing carries a
   coefficient of several keys, and secrets move once into blocks of a single key for storage. The release share
   falls from 1,152 to 144 bytes at $n = 100$ and to 9 bytes at $n = 2000$. With every honest vote present,
   release succeeds however the $f$ corrupt validators divide into silent and wrong, by list decoding with the
   public key as the selector. A separate study shows how far reconstruction with wrong
-  shares can be pushed above degree $f$.
+  shares can be pushed above degree $f$. \emph{New in this setting.} Packed sharing and list decoding are
+  old~\cite{franklin1992communication,guruswami1999improved}. We found no earlier sharing of lattice keys packed
+  across keys and no earlier release that selects from a decoded list by the public key.
 \item \textbf{Machine-checked statements with their assumptions} (Section~\ref{sec:proofs}). We list what
   Isabelle/CryptHOL proves about the key distribution, the release game, the simulation under adaptive corruption
   with erasures, the soundness of the degree tests and the dispute rules, and for each statement what it
-  assumes.
+  assumes. We found no earlier machine-checked statement about a protocol that generates a lattice key.
 \item \textbf{A record of what broke} (Section~\ref{sec:history}). The first version passed its own tests and was
   broken five ways. We list those breaks and fifteen later defects with how each was found. Removing each
   defence in turn and re-running the tests became the standing method. A review made without the builder's
@@ -369,8 +381,14 @@ one chain slot after each point-to-point round. False complaints are cheap for t
 exclude it: one validator that complains about $f$ senders in every round puts 39 to 58\kB{} of answers on the
 chain per packed session at $n = 100$.
 
-Replay is available because key generation has no private inputs. Identifiable abort for general computations
-needs more machinery~\cite{ishai2014identifiable}.
+Replay is available because key generation has no private inputs. The observation is that of Ishai, Ostrovsky and
+Zikas for functionalities that only sample: the parties commit to their random tapes, and after an abort they open
+them and a deterministic detector names a party that deviated. They call the property that the protocol needs
+\emph{P-verifiability}~\cite{ishai2014identifiable}. Baum et al.\ give the detector only the tapes and the
+broadcast messages, so that anyone can run it, and allow an abort only before the functionality delivers
+outputs~\cite{baum2020efficient}. Our resolver is a detector of that kind, with the posted seeds as tapes and the
+signed round roots in place of a broadcast of every message, and our rule that nothing aborts after the checks is
+theirs. Both works use the replay only for the phase without inputs, and other tools after it.
 
 \para{One signature per round.} At $n = 100$ a party sends 167 messages per session, and a signature on each would
 cost 553\kB{} per validator by arithmetic. Instead, in each round with point-to-point messages a party builds a
@@ -1172,8 +1190,8 @@ for the prototype's assignment rule.
 
 \section{Related work}\label{sec:related}
 
-\para{Exact lattice keys in multiparty computation.} The square-root bit is from Damgård et
-al.~\cite{damgard2013practical}. Rotaru et al.~\cite{rotaru2022actively} use it to generate BGV keys with secrets
+\para{Exact lattice keys in multiparty computation.} Sharing a random bit as a square root of an opened square is
+a standard method for odd moduli. We cite the form in Damgård et al.~\cite{damgard2013practical}. Rotaru et al.~\cite{rotaru2022actively} use it to generate BGV keys with secrets
 from a centred binomial or an expected-Hamming-weight distribution under dishonest-majority computation with abort,
 so that the noise analysis is that of a trusted setup. Their key is shared additively among all parties and lives
 modulo two primes, and each shared bit must be carried into both. The published method for that step was attacked:
@@ -1181,20 +1199,53 @@ the values opened by its consistency check leaked. The current revision of their
 estimates the cost at about a factor of two. The square-root step is unchanged in the revision. ML-KEM has one modulus and our protocol has no transfer between moduli. Bootland et al.~\cite{bootland2025threshold} specify robust key
 generation for BGV, BFV and TFHE with $t < n/3$ on a synchronous network, built on the protocol of Damgård and
 Nielsen~\cite{damgard2007scalable}, with binomial or small uniform noise in place of discrete Gaussians and the same
-square-root bits for odd moduli. It is the closest prior system, and it states the same aim of keys distributed
-exactly as a trusted party would generate them. They obtain guaranteed output through robust computation with
-dispute control. We have identifiable abort before the key is visible and guaranteed output after, with blame from
-a public replay of a computation that has no private inputs. Kraitsberg et
+square-root bits for odd moduli. It is the closest prior system for the committee model, and it states the same
+aim of keys distributed exactly as a trusted party would generate them. Its ancestor, Dahl et
+al.~\cite{dahl2023noah}, already gives the reason and the plan: combining one key per party yields noise
+distributions other than a trusted party's, whereas with shared random bits almost all of key generation is
+linear. Bootland et al.\ obtain guaranteed output through robust computation with dispute control. We have
+identifiable abort before the key is visible and guaranteed output after. Min et
+al.~\cite{min2025distributed} reach the same aim for sparse ternary CKKS keys by another tool: they evaluate the
+sampler homomorphically under a first, dense threshold key. Kraitsberg et
 al.~\cite{kraitsberg2018adding} add distributed key generation and decryption to the Ring-LWE scheme LIMA for three
 parties with an honest majority, using shared random bits from a preprocessing phase, and Alborch et
 al.~\cite{alborch2021rlwe} give a threshold key generation for an RLWE scheme in which the key is a sum of one
-truncated Gaussian contribution per party, analysed against a passive adversary. To our knowledge there is no
-earlier dealer-free generation of exact FIPS~203 keys.
+truncated Gaussian contribution per party, analysed against a passive adversary.
+
+\para{Stock keys of a NIST standard.} Quorus~2.0~\cite{bienstock2026quorus}, a threshold ML-DSA scheme posted in
+November 2026, is the closest work in technique. Its key generation has no dealer and outputs a FIPS~204 public
+key whose $s$ and $e$ are distributed exactly as its functionality samples them. The shared parts are the bits by
+squaring, the public matrix applied to shares, Shamir sharing with an honest majority over the standard's own
+modulus, and a point in the protocol, which they call the key boundary, after which the opened $t$ cannot be
+replaced. The differences are these.
+\begin{itemize}[leftmargin=1.2em]
+\item \emph{The key.} A FIPS~204 secret coefficient is uniform on $2\eta+1$ values, which is not a power of two,
+  so their protocol evaluates a rejection circuit on shared bits and opens its flags. A FIPS~203 coefficient is a
+  difference of two sums of bits, and ours needs no multiplication beyond the squares.
+\item \emph{Faults.} They tolerate $t < n/2$ static malicious parties with selective abort, and an abort names
+  nobody. We tolerate $f < n/3$, an aborted session is replayed in public to blame a party, and the opening
+  after the checks completes.
+\item \emph{Many keys.} They generate one key per run. We pack sharings across the keys of a session and store
+  each key in blocks, which is what brings the release share to 144 bytes.
+\item \emph{Evidence.} Their key generation is proved on paper to realize its functionality perfectly in a hybrid
+  model with a verified batch of multiplications, and is measured over a wide-area network at up to 127 parties:
+  15 rounds and 2.9\MB{} sent per party for one ML-DSA-65 key at $n = 127$. Ours has machine-checked statements
+  of narrower scope (Section~\ref{sec:proofs}), none about the packed protocol, and counts bytes in one process.
+  The byte counts are not like for like: theirs is a measured payload for a single key at $t < n/2$, ours an
+  amortized count over a session of keys at $f < n/3$.
+\end{itemize}
+Triptych~\cite{li2026triptych} specifies a second dealer-free generation of FIPS~204 keys, against all but one
+corrupt party, from bounded edaBits with opened validity bits. Its implementation takes the keys from a dealer.
+We found no earlier dealer-free generation of exact FIPS~203 keys.
 
 \para{Threshold ML-KEM and lattice threshold KEMs.} Ta et al.~\cite{ta2026threshold} evaluate ML-KEM
 decapsulation inside a multiparty computation on a key that a trusted dealer shares, with semi-honest security and
 more than 200 rounds for ML-KEM-768. They name dealerless setup as future work. They keep the key secret across
 many decapsulations. We release the key once, which moves the work to key generation.
+Ladon~\cite{sedghighadikolaei2027ladon} is a threshold KEM built on ML-KEM's design for the servers of a
+key-management service. A deployment authority generates the key and deals its shares, the servers compute the
+linear part of decryption, and a trusted execution environment finishes decapsulation. Its parameters are its
+own, with a public key of 5.66\kB{} and a ciphertext of 5.97\kB{}, so its senders do not run stock FIPS~203.
 Lapiha and Prest~\cite{lapiha2025lattice} and Boudgoust et al.~\cite{boudgoust2026indcca} build IND-CCA threshold
 KEMs from threshold identity-based encryption without multiparty computation, with ciphertexts of 540 and under
 30 kibibytes and a trusted setup. Their senders do not use ML-KEM. Lattice distributed key generation with verifiable sharing of
@@ -1210,10 +1261,26 @@ elimination~\cite{hirt2000efficient} and dispute control~\cite{beerliova2006disp
 and exclusions descend. Checking many relations by one random combination follows Chida et
 al.~\cite{chida2018fast}, and the compressed inner-product check follows Goyal and
 Song~\cite{goyal2020malicious}. The packed protocol follows the structure of packed honest-majority
-protocols~\cite{escudero2022turbopack,goyal2022sharing,escudero2023superpack}, with the difference that at
-$n = 3f+1$ and privacy $f$ it has no slack in the degree and must keep every opened polynomial at or below $2f$.
-Identifiable abort in general needs heavier tools~\cite{ishai2014identifiable}. Here the absence of private inputs
-makes a public replay possible.
+protocols~\cite{escudero2022turbopack,goyal2022sharing,escudero2023superpack}. TurboPack also runs with no slack
+between the corruption bound and the honest majority, and gives up robustness for it: it is secure with abort,
+and it notes that its packed sharings of degree $n - k$ are not robust. Ours must keep identification and a
+completing opening, and so keeps every opened polynomial at degree at most $2f$.
+
+\para{Identifiable abort.} Blame by replay is not new. Ishai, Ostrovsky and Zikas~\cite{ishai2014identifiable}
+realize any sampling functionality with identifiable abort by having every party commit to its random tape, run
+a protocol that is secure with abort, and open the tapes if it aborts, which is harmless because there are no
+private inputs. Their P-verifiability asks for a deterministic detector that, given the tapes and the view of an
+honest party, names a party that deviated. Baum et al.~\cite{baum2020efficient} apply the idea to the
+preprocessing of a constant-round protocol. Their public detectability gives the detector the tapes and the
+broadcast messages only, so that an outside verifier can run it, and they allow an abort only before the
+functionality has delivered outputs, which removes the need to explain honest outputs after the fact.
+Section~\ref{sec:replay} is an instance of this technique for key generation. What it adds is specific: one
+predicate by which parties and resolver read a message, a complaint answered on the chain inside the session so
+that a withheld message blames its sender, pairs and exclusions that charge a coalition one member for each
+aborted session, and a machine-checked statement, about an earlier form of the resolver, that an honest party is
+never blamed. Both works need the opened tapes of
+honest parties to be simulated, which Ishai et al.\ obtain from adaptive security. Our adaptive statements are
+about a model in which an aborted attempt is published in full (Table~\ref{tab:thms}, row~5).
 
 \para{Mechanized proofs.} ML-KEM's correctness and IND-CCA security are machine-checked in
 EasyCrypt~\cite{almeida2024formally}, and parts of Kyber in Isabelle~\cite{kreuzer2024verification}. Our theorems
