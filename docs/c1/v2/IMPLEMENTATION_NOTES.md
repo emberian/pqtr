@@ -14,6 +14,7 @@ Open issues that affect a security or liveness claim:
 | A1 | The V3S proofs run modulo q. For the mask dealings the bound to prove is above the modulus range of the projection lemma (ENP24 Lemma 2, or its sharper form 2026/1920 Lemma 4.1); ENP24 itself switches to a larger dealing modulus q_V3S for this reason. The lemma's "2^-128 per challenge" also rests on a χ² model. | The norm bound on a malicious dealer's mask is not proved. Decryption correctness and `KeyValid` against malicious dealers rest on it. Open; §2.1. |
 | A2 | The slack of the V3S (accepted norm over honest norm). `params.md` budgets 8. What the check proves, given the lemma: 15.6 at 2^-128 per challenge and 20.4 at 2^-192 (§2.2; the first figure was found independently by the prior-constructs review). At those slacks `params.md`'s profile keeps 0.41 and 0.08 bits of decryption margin. | **Parameters changed.** `C1Params::P_R4096` lowers the release budget from 2^40 to 2^36. Margin: 1.45 bits at slack 15.6 and 1.33 bits at 20.6, at unchanged sizes and unchanged q. `params.md`'s values are kept as `P_R4096_SPEC_Q40` for comparison. R-13 measures both. |
 | A3 | At n = 2000 the profile of `params.md` fails the worst-case decryption budget by 2 to 4 bits. | A separate profile is derived in §5 (q = 2^62, release budget 2^30). It is not in `params.md`. |
+| A6 | The rounding of u1 and u2 has a nonzero mean (½ per coefficient). Malicious dealers can give z3 a sign pattern that makes ½·(𝟙·z3) add up coherently, about ½·d·‖z3‖∞, where every noise analysis (2026/021, `params.md`) treats rounding as zero-mean. At n = 2000 and slack 20.6 this alone is about 2^57.9 against q/4 = 2^60. | **Fixed in the code** (§2.5): the decryptor adds the known mean back. Measured margin at n = 2000 went from −0.22 to +1.05 bits at slack 20.6. Not in `spec.md`. |
 | A4 | A Prep qualified set fixed by "2f+1 acknowledgements" does not give every honest validator a share. | Only the broadcast-channel variant is implemented; see §2.3. |
 | A5 | Dealing traffic per validator is about three times what `params.md` §4 lists, because every validator receives every dealer's V3S proof. | 9.8 MiB per pool at n = 100; about 2.7 GiB per pool at n = 2000. See §4. |
 
@@ -107,6 +108,16 @@ Spec §5 step 3: the qualified set is "fixed by a decided block, or by a signed 
 6. **Late validators.** A validator buffers ω and ζ for the height it is deciding and the next one. There is no retransmission or state-sync protocol in the crate.
 7. **Evidence of signing for an undecided identity.** A signed ω for an identity that was not decided is not turned into an evidence object. It would need the verifier to hold the decision certificate.
 
+### 2.5 The mean of the rounding terms (A6)
+
+- **What happens.** Decapsulation computes v − (u0·z1 + u1·c0 + u2·z3) with u1 and u2 sent with ν_u1 and ν_u2 low bits dropped. The rounding error δ = lift − c of one coefficient is uniform on (−2^(ν−1), 2^(ν−1)], so its mean is ½, not 0. The noise therefore contains −½·(𝟙·(c0 + z3)), where 𝟙 is the all-ones polynomial: coefficient i is ½·(Σ_{j≤i} y_j − Σ_{j>i} y_j).
+- **Why it matters only against malicious dealers.** For an honest z3 that sum is a random walk, about ½·√d·σ. V3S bounds only the L2 norm of a dealing, so f dealers can each add a flat vector of norm γ·σ_p′,deal·√d with sign + on the 256 coefficients that carry the message and − elsewhere. Then the sum is about ½·d·f·γ·σ_p′,deal: 2^53.4 at `P_R4096` and slack 20.6, and 2^57.9 at `P_R4096_N2000`. The u1 term multiplies c0, whose coefficients are at most M, and stays below 2^22.
+- **How it was found** [RAN]. R-13 for `P_R4096_N2000` measured margins of 0.87, 0.13 and −0.22 bits at slacks 8, 15.6 and 20.6, about 0.7 bits below §5's arithmetic, while at `P_R4096` measurement and arithmetic agreed. A decomposition of the noise of real ciphertexts (a temporary test, not kept) showed the Gaussian part equal to the key norm, as expected, and a rounding remainder of 2^55.55 where the rounding of v alone is 2^55.21. The term δu2·z3 measured 2^54.29 where a zero-mean model gives 2^51.85.
+- **The fix.** The decryptor knows c0 and z3, so it adds ½·(𝟙·(c0 + z3)) back (`ibe::rounding_bias`; a prefix sum, no change to any format). What remains is zero-mean with variance (2^(2ν) − 1)/12·‖z3‖², the term the budget already has. After the fix the remainder equals the rounding of v (2^55.21), and R-13 measures 1.55, 1.26 and 1.05 bits at n = 2000, matching §5's 1.53, 1.25 and 1.05.
+- **The test.** R-13's malicious dealers now use the sign pattern above, the worst case for this term. Without the correction R-13 fails at n = 2000 (mutation `no-rounding-bias-correction`).
+- **Alternatives** [INFERRED]. Randomised rounding of ties, with the coins taken from the FO coins, makes δ zero-mean at the encryptor and changes nothing for the decryptor. A smaller ν_u2 does not help, because the mean is ½ for every ν ≥ 1; only ν_u2 = 0 removes the term. The decryption-side correction is the cheapest.
+- **For the specification.** `spec.md` and `params.md` should state the correction (or the randomised rounding) as part of decryption, and the noise analysis should say that rounding errors are zero-mean only after it. 2026/021 uses the same kind of compression; whether its analysis is affected was not checked here.
+
 ## 3. Mechanisms and the tests that fail without them
 
 Each row was run by `crates/pqtr-c1/scripts/mutate.py`, which edits one line, runs the one test and restores the file. The log is in `docs/reports/pqtr-c1-v2.md`.
@@ -130,6 +141,7 @@ Each row was run by `crates/pqtr-c1/scripts/mutate.py`, which edits one line, ru
 | decoding combiner | `c1v2_release_robust_to_f_kernel_preserving_shares` |
 | Decomp ties; 192-bit thresholds | `c1v2_decomp_ties_follow_algorithm_1`; `c1v2_gaussian_sampler_precision` |
 | ζ gated on the height's own decision | `c1v2_slot_bound_release_is_one_message_after_decision` |
+| mean of the rounding terms removed at decryption | `c1v2_decryption_noise_worst_case_dealers` |
 
 ## 4. Traffic, counted per receiver (A5)
 
@@ -166,11 +178,11 @@ The n = 2000 column is arithmetic on the measured message sizes of that run (667
 | σ_p′,deal | 2^33.16 |
 | ν_u1, ν_u2, ν_v | 33, 2, 57 |
 | noise bound | 2^58.38 at slack 4.75, 2^58.47 at 8, 2^58.75 at 15.6, 2^58.95 at 20.6, against q/4 = 2^60 |
-| margin | 1.62, 1.53, 1.25 and 1.05 bits |
+| margin | 1.62, 1.53, 1.25 and 1.05 bits; measured (R-13, 666 malicious dealers, 2^11 encryptions): 1.55, 1.26 and 1.05 at slacks 8, 15.6, 20.6, with the correction of §2.5 |
 | core-SVP, key / ciphertext | 219.0 / 204.4 bits |
 | ciphertext | 77.5 KB; mpk 31.8 KB |
 
-Not checked for this profile: an R-13 run (the measured noise at worst-case dealers), the MSIS estimate at its B_z, and the lattice estimator. The n = 2000 measurement run in the report was started before this adjustment, with Q = 2^34 (σ_p,deal = 2^36.04); sizes do not depend on the widths.
+Not checked for this profile: the MSIS estimate at its B_z (2B_z = 2^56.74) and the lattice estimator; both were sent to the estimator lane. The n = 2000 measurement run in the report (§4.2) uses these widths, at commit `6e3af93`. An earlier run at Q = 2^34 was lost to a session restart.
 
 ## 6. Candidate profiles, not adopted
 

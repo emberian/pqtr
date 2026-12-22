@@ -319,11 +319,48 @@ pub fn kem_decaps_raw(ring: &RingCtx, key: &IdentityKey, kem_bytes: &[u8]) -> Op
         &ring.ntt_mul(&u2, &ring.ntt(&key.z3)),
     );
     let dot = ring.inv_ntt(&sum);
+    let bias = rounding_bias(ring, key);
     Some(
         (0..KEM_MSG_BITS)
-            .map(|i| m.to_centered(m.sub(v[i] << p.nu_v, dot.0[i])))
+            .map(|i| m.to_centered(m.add(m.sub(v[i] << p.nu_v, dot.0[i]), bias[i])))
             .collect(),
     )
+}
+
+/// The mean of the rounding terms in `v - dot`, to be added back, for the first `KEM_MSG_BITS`
+/// coefficients, as residues modulo `q`.
+///
+/// A dropped coefficient is lifted to `round(c / 2^nu) * 2^nu`, so the error `lift - c` is
+/// uniform on `(-2^(nu-1), 2^(nu-1)]` and has mean 1/2, not 0. `dot` multiplies these errors by
+/// `c0` (for `u1`) and `z3` (for `u2`), so `v - dot` contains `-(1/2) * (1 * (c0 + z3))`, where
+/// `1` is the all-ones polynomial: coefficient `i` is `(1/2) * (sum_{j <= i} y_j - sum_{j > i} y_j)`.
+/// For honest key blocks this is a random walk and negligible. Malicious dealers can give `z3` a
+/// sign pattern that makes it add up coherently, about `(d / 2) * ||z3||_inf`, which is larger
+/// than the rest of the noise at `n = 2000`. The decryptor knows `c0` and `z3`, so it removes the
+/// mean exactly; what remains is zero-mean with the variance the noise budget assumes.
+fn rounding_bias(ring: &RingCtx, key: &IdentityKey) -> Vec<u64> {
+    let p = &ring.params;
+    let m = ring.m;
+    let mut y = vec![0i128; p.d];
+    if p.nu_u1 > 0 {
+        for (acc, &c) in y.iter_mut().zip(&key.c0.0) {
+            *acc += m.to_centered(c) as i128;
+        }
+    }
+    if p.nu_u2 > 0 {
+        for (acc, &c) in y.iter_mut().zip(&key.z3.0) {
+            *acc += m.to_centered(c) as i128;
+        }
+    }
+    let total: i128 = y.iter().sum();
+    let mut prefix = 0i128;
+    (0..KEM_MSG_BITS)
+        .map(|i| {
+            prefix += y[i];
+            // (1/2) * (prefix - (total - prefix)), rounded down; the rounding is below 1.
+            (2 * prefix - total).div_euclid(2).rem_euclid(p.q as i128) as u64
+        })
+        .collect()
 }
 
 /// `Dec`: KeyValid, decode, FO re-encryption check, key-committing AEAD. `fo_check` is false

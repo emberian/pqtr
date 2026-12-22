@@ -26,7 +26,8 @@ Test names are in `crates/pqtr-c1/src/tests/`; `cargo test --release -p pqtr-c1 
   - `P_R4096` now uses a release budget of 2^36 instead of 2^40. Margin: 1.42 bits at slack 15.6 and 1.30 bits at 20.6. The bound is the 2^-128 tail of the root-mean-square noise measured over 2^16 encryptions per case; no encryption failed. Sizes and q are unchanged. [RAN R-13, §4.3]
   - What a dealer actually gets past the check without retrying is about 5 times the honest norm. [RAN R-13]
   - Open: the projection lemma needs the proved bound to be below q/(563·√M) = 2^45.4; the mask dealing needs 2^47.5. ENP24 uses a larger dealing modulus for this; the crate does not. (`IMPLEMENTATION_NOTES.md` §2.1.)
-  - At n = 2000 `params.md`'s profile misses the budget by 2 to 4 bits; `P_R4096_N2000` (q = 2^62, budget 2^30) has 1.05 bits at slack 20.6 by the same arithmetic, not measured.
+  - At n = 2000 `params.md`'s profile misses the budget by 2 to 4 bits. `P_R4096_N2000` (q = 2^62, budget 2^30) measures 1.55, 1.26 and 1.05 bits at slacks 8, 15.6 and 20.6 with 666 malicious dealers. [RAN R-13]
+  - **A bug this exposed, now fixed.** The rounding of u1 and u2 has mean ½ per coefficient, not 0. Malicious dealers can give z3 a sign pattern that makes that mean add up over all 4096 coefficients: about 2^57.9 at n = 2000 and slack 20.6, where q/4 = 2^60. Before the fix R-13 measured −0.22 bits there. The decryptor now adds the known mean back (`ibe::rounding_bias`, no format change), and R-13's dealers use the worst sign pattern. Neither `spec.md` nor `params.md` has this; their noise analyses treat rounding as zero-mean. (`IMPLEMENTATION_NOTES.md` §2.5.)
 
 **Can one corrupt validator plant a trapdoor in the master key? No.**
 
@@ -88,7 +89,7 @@ Listed with reasons in `docs/c1/v2/IMPLEMENTATION_NOTES.md` §1. In short:
 
 ## 3. Tests
 
-[RAN `cargo test --release -p pqtr-c1 c1v2_ -- --skip n100`: 30 passed, 0 failed, 2 ignored, at commit `6e3af93`; the n = 100 test and the ignored d = 4096 test were run separately, §4.3.]
+[RAN `cargo test --release -p pqtr-c1 c1v2_ -- --skip n100`: 30 passed, 0 failed, 2 ignored, with the rounding-mean fix; the n = 100 test and the ignored d = 4096 test were run separately, §4.3.]
 
 | tests.md | Test | Mutation shown inside the test |
 |---|---|---|
@@ -104,7 +105,7 @@ Listed with reasons in `docs/c1/v2/IMPLEMENTATION_NOTES.md` §1. In short:
 | R-10 | `c1v2_v3s_384_rows_and_fs_binding`, `c1v2_v3s_64_rows_is_grindable` | 64 rows: oversized dealing accepted after 1080 tries |
 | R-11 | `c1v2_dkg_rank1_mpk_full_precision` | — |
 | R-12 | `c1v2_ntru_trapdoor_small_degree`; `c1v2_ntru_trapdoor_d4096_reduction_object` (ignored, recorded in §4.3) | — |
-| R-13 | `c1v2_decryption_noise_worst_case_dealers` (slack measured, 8, 15.6, 20.6; both profiles) | `params.md`'s widths: 0.08 bits at the proven slack |
+| R-13 | `c1v2_decryption_noise_worst_case_dealers` (slack measured, 8, 15.6, 20.6; `P_R4096`, `params.md`'s widths, `P_R4096_N2000` with 666 dealers) | `params.md`'s widths: 0.08 bits at the proven slack; rounding mean not removed: fails at n = 2000 |
 | R-14 | `c1v2_hint_bound_tail` | — |
 | R-15 | `c1v2_releaser_oblivious_and_subset_agreement` | no FO check: a ciphertext with foreign coins opens |
 | R-16 | `c1v2_gaussian_sampler_precision` | — |
@@ -234,7 +235,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; fin
 5. **The decoder's three random combinations**: a wrong row survives with probability q⁻³ per hash query [INFERRED]. Not written up as a lemma.
 6. **Hardness estimates.** The estimator lane's rerun on SageMath (`docs/c1/scripts/ESTIMATES.md` §3, §7) gives, for P-R4096 in the MATZOV model: key 245.9, ciphertext 229.8, MSIS 308.7 bits; no NTRU attack below the estimator's ceiling. The mask widths do not enter the key or ciphertext instances. The MSIS figure was computed at 2B_z = 2^54.6 (`params.md`'s B_z); the code's B_z is 2^54.54, so 2B_z = 2^55.54, about one bit larger (`IMPLEMENTATION_NOTES.md` §3 item 1). Not rerun at that bound. P-R4096-N2000 (q ≈ 2^62) is not in that table; the nearest row, L22's d = 4096, q = 2^62 profile, gives key 241.1 and ciphertext 226.0 bits [READ ESTIMATES.md §4; a similar instance, not ours].
 7. **The hint-bound tail** uses an exponential model of |c(ζ)|².
-8. **Profile P-R4096-N2000** was derived with the v2 script's formulas. Its worst-case noise was not measured, and the n = 2000 run used its earlier widths (budget 2^34).
+8. **Profile P-R4096-N2000** was derived with the v2 script's formulas; its worst-case noise is measured in R-13 (2^11 encryptions per case, not 2^16). Its MSIS and lattice-estimator figures are not computed.
 9. **Tendermint.** The state machine follows Algorithm 1 line by line and reproduces L12's execution, but it is tested, not verified. Votes do not carry the chain identifier or the epoch; a deployment that reuses signing keys across chains must add them.
 10. **Prep under partial synchrony**: the complaint window is assumed.
 11. **Timing side channels**: the samplers scan whole tables; nothing else was written or checked for constant time.
@@ -243,7 +244,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; fin
 ## 6. What I did not read, and did not do
 
 - Not read: [Ngu22] and LNP22 (source of the large-norm lemma); 2026/1920 beyond Lemma 4.1 and the two pages around it; 2026/2898; the prior-constructs review beyond §1.2, §1.3 and §3.5; the proofs in ENP24's appendices; KLSS23; 2025/1958; 2026/1585; the Falcon specification (the NTRUSolve in the test follows the field-norm recursion from memory); 2020/337 (the linear-image theorem is cited as L22 and the v1 notes describe it); 2021/1486; L19 beyond the lines `spec.md` quotes; L22 beyond §2.3 and §3.1–§3.6; `docs/c1/proof_and_attacks.md` and `docs/reports/carbon-c1.md`; `docs/c1/v2-2f/` (the sibling lane's work).
-- Not done: a lattice-estimator run of my own (§5 item 6); a q_V3S modulus; VerParity; PRG-seeded shares; a 3-smooth ring; on-demand Prep; state sync for late validators; an R-13 run for the n = 2000 profile.
+- Not done: a lattice-estimator run of my own (§5 item 6); whether 2026/021's analysis has the rounding-mean issue of §0; a q_V3S modulus; VerParity; PRG-seeded shares; a 3-smooth ring; on-demand Prep; state sync for late validators.
 - The n = 2000 run uses two shortcuts that the n = 100 run and the tests do not; they are stated in §4.2.
 
 ## 7. Reproduce

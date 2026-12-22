@@ -113,19 +113,23 @@ fn worst_case_key(ring: &RingCtx, setup: &Setup, gamma: f64, id: &[u8]) -> (ibe:
     let p = &setup.params;
     let (mpk, _s_prime, s) = central_keygen(ring, b"worst-case");
     let mut rng = ShakeRng::from_parts(&[b"worst-case-masks"]);
-    let mut mask = |sigma: f64, tag: usize| -> Poly {
+    // f dealers add the same flat vector at slack `gamma`; the honest dealer adds a Gaussian.
+    // The sign pattern (+ on the coefficients that carry the message, - elsewhere) is the one
+    // that maximises the mean of the rounding term of u2 against z3 (`ibe::rounding_bias`).
+    // For the other noise terms only the norm matters.
+    let mut mask = |sigma: f64| -> Poly {
         let honest = GaussianSampler::new(sigma).sample_poly(ring.m, ring.d, &mut rng);
         let amp = (setup.f as f64 * gamma * sigma) as i64;
         let aligned = Poly(
             (0..ring.d)
-                .map(|i| ring.m.from_centered(if (i * 11 + tag) % 3 == 0 { -amp } else { amp }))
+                .map(|i| ring.m.from_centered(if i < KEM_MSG_BITS { amp } else { -amp }))
                 .collect(),
         );
         ring.add(&honest, &aligned)
     };
-    let p0 = mask(p.sigma_p_deal, 0);
-    let p1 = mask(p.sigma_p_deal, 1);
-    let p3 = mask(p.sigma_p_prime_deal, 2);
+    let p0 = mask(p.sigma_p_deal);
+    let p1 = mask(p.sigma_p_deal);
+    let p3 = mask(p.sigma_p_prime_deal);
     let h_id = ring.expand_h_id(id);
     let w = ring.add(&p0, &ring.add(&ring.mul(&mpk.a, &p1), &ring.mul(&h_id, &p3)));
     let (c0, _) = ring.decomp(&ring.sub(&mpk.t, &w));
@@ -170,10 +174,10 @@ fn decryption_noise(ring: &RingCtx, mpk: &ibe::Mpk, key: &IdentityKey, id: &[u8]
     (max, (sum_sq / (per * threads * KEM_MSG_BITS) as f64).sqrt())
 }
 
-/// Noise of one profile with `f = 33` committee members at slack `gamma`. Returns the margin in
-/// bits of the split bound (Gaussian-like part at the 2^-128 tail plus the bounded rounding of v).
-fn noise_margin(params: C1Params, gamma: f64, encs: usize) -> f64 {
-    let setup = Setup::new(params, 100, 33);
+/// Noise of one profile with `f` malicious committee members at slack `gamma`. Returns the margin
+/// in bits of the split bound (Gaussian-like part at the 2^-128 tail plus the bounded rounding of v).
+fn noise_margin(params: C1Params, n: usize, f: usize, gamma: f64, encs: usize) -> f64 {
+    let setup = Setup::new(params, n, f);
     let ring = RingCtx::new(params);
     let id = b"noise-identity";
     let quarter = (params.q / 4) as f64;
@@ -190,7 +194,7 @@ fn noise_margin(params: C1Params, gamma: f64, encs: usize) -> f64 {
     let split_bound = tail * gauss_rms + 2.0f64.powi(params.nu_v as i32 - 1);
     let margin = quarter.log2() - split_bound.log2();
     eprintln!(
-        "{} gamma = {gamma:.2}: {encs} encryptions: max |noise| = 2^{:.2}, rms = 2^{:.2}; bound {tail:.2} x 2^{:.2} + 2^{} = 2^{:.2}; q/4 = 2^{:.2}; margin {margin:+.2} bits; {tail:.2} x rms = 2^{:.2}; key norm 2^{:.2} (B_z 2^{:.2})",
+        "{} f = {f} gamma = {gamma:.2}: {encs} encryptions: max |noise| = 2^{:.2}, rms = 2^{:.2}; bound {tail:.2} x 2^{:.2} + 2^{} = 2^{:.2}; q/4 = 2^{:.2}; margin {margin:+.2} bits; {tail:.2} x rms = 2^{:.2}; key norm 2^{:.2} (B_z 2^{:.2})",
         params.name,
         max.log2(),
         rms.log2(),
@@ -231,15 +235,24 @@ fn c1v2_decryption_noise_worst_case_dealers() {
 
     // The profile in use: positive margin at every slack up to the proven one.
     for gamma in [measured, 8.0, slack_128, params.gamma_dec] {
-        let margin = noise_margin(params, gamma, encs);
+        let margin = noise_margin(params, 100, 33, gamma, encs);
         assert!(margin > 1.0, "less than one bit of margin at slack {gamma}");
     }
     // params.md's profile (release budget 2^40) for comparison: about a bit at the slack it
     // budgets, almost nothing at the proven one.
     let spec = C1Params::P_R4096_SPEC_Q40;
-    assert!(noise_margin(spec, 8.0, encs) > 0.8);
-    let at_proven = noise_margin(spec, slack_192, encs);
+    assert!(noise_margin(spec, 100, 33, 8.0, encs) > 0.8);
+    let at_proven = noise_margin(spec, 100, 33, slack_192, encs);
     assert!(at_proven < 0.4, "params.md's profile has margin {at_proven} at the proven slack");
+
+    // The n = 2000 profile, 666 malicious committee members (IMPLEMENTATION_NOTES §5 predicts
+    // 1.53, 1.25 and 1.05 bits).
+    let n2000 = C1Params::P_R4096_N2000;
+    assert!(v3s::proven_slack(block.rows, block.dim, 192) <= n2000.gamma_dec);
+    for gamma in [8.0, slack_128, n2000.gamma_dec] {
+        let margin = noise_margin(n2000, 2000, 666, gamma, encs);
+        assert!(margin > 0.9, "P-R4096-N2000: {margin} bits at slack {gamma}");
+    }
 }
 
 // ------------------------------------------------------------------ R-14
