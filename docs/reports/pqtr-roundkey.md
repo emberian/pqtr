@@ -14,7 +14,7 @@ Notation: n validators, f = ⌊(n−1)/3⌋ of them corrupt at most, asynchronou
 2. **The six-round execution does not open the losing slot.** All five honest validators (n = 7) precommit u with a layer, w is decided, and the adversary, using every vote in the log and the corrupt seats' own seeds and shares, ends with its own f = 2 shares of slot (1, X(u)): `TooFew { valid: 2, need: 5 }`. Test `six_rounds_of_relocking_leave_the_losing_slot_sealed`. [RAN]
 3. **The counterexample is kept.** With one seed per height instead of per round, the same six rounds open the losing slot from the honest votes alone. Test `six_rounds_open_the_losing_slot_when_the_seed_ignores_the_round`. [RAN]
 4. **Fast path: the slot opens from the certificate that decides the block, and no validator sends anything else.** With 2f+1 honest and f silent validators the first decision message in the log already yields the key; there is no release message in the whole log. Test `the_fast_path_opens_with_the_deciding_precommits_and_no_other_message`. [RAN]
-5. **Bytes per precommit** (epoch of 1,024 enumerated rounds, one slot share of 2,794 B): [RAN]
+5. **Bytes per precommit** (epoch of 1,024 enumerated rounds, one slot share of 2,794 B): [RAN] **Superseded on 22 December 2026:** these counts are too small, see the note at the head of §7.
 
    | | n = 100 | n = 2000 |
    |---|---|---|
@@ -177,6 +177,8 @@ How the runs were made. 20 entries ran in one invocation on the shared working t
 
 ## 7. Measurements
 
+**22 December 2026: the byte counts of this section and of §0 item 5 are superseded.** They counted a layer by `Layer::wire_len` as it was (limbs at 20 bits, lengths of 2 and 4 bytes). The encoding a vote signs has written limbs in 4 bytes and lengths in 8 since `0f19a09`, and `wire_len` is now its length. Round-key part of a precommit: 2,896 B at n = 100 and 51,064 B at n = 2000; precommit with a layer 9,359 B and 57,527 B; bare precommit and signed release 9,781 B; the layer and a release are equal near n = 115; at n = 2000 a precommit with its layer is 17 times a bare one. The pad grants (32.5 B per pair and enumerated round; 3.3 MB and 66.5 MB per validator per epoch) are unchanged. Table, reasons and times: `docs/reports/pqtr-tske.md`, top section, §5. The text below is kept as it was written.
+
 `cargo test --release -p pqtr-tske --lib -- measure_layer_n --ignored --nocapture --test-threads 1`, outputs in `research/measure-layer-n100.out` and `-n2000.out`. [RAN] Byte counts are exact. Times are single runs on one thread of a build server. An earlier run on a faster laptop that was heavily loaded gave 0.15–0.65 ms and 6.7 ms to build a layer and 0.16 ms and 1.6 ms to open one, so read the times as orders of magnitude. Epoch: 256 heights × 4 rounds = 1,024 seeds per validator. The inner share is a real-size share (1,024 coefficients of 20 bits) with a path in a 64-slot pool.
 
 | | n = 100 (f = 33) | n = 2000 (f = 666) |
@@ -304,3 +306,124 @@ key. The layer statement is for a dealer that stays honest until it has decided 
 holds the sealed shares themselves), for one layer, with no hash queries before the layer is seen, and
 for classical queries. Details and the sentences for the paper are in the lane report
 `report-isa-consA-sync.rk.md` of the consensus-release Isabelle lanes.
+
+## 12. 2026-12-22: a round is spent when its layer is made
+
+**The rule.** Once a validator has made its layer of a round, its state holds nothing from which that
+layer's sealing key can be computed. `RoundBook::layer` destroys, when it has made the layer: every pad the
+validator was granted for the round (every holder's, its own included), the round's stand-in seed, and its
+seed of the round (which is in the layer). Before this, they went at the decision (§11).
+
+**Why.** The composed secrecy proof (Isabelle `Round_Joint`, game parameter `spent`) replaces the payload of
+a losing value's layers by a constant. A validator corrupted between its vote and its decision handed over
+the pads, so the sealing key, together with its true share, and the constant showed; the step from one
+layer to the protocol could then be proved only for a sealing that can be opened to any payload afterwards,
+which a key-committing AEAD is not. With the pads gone at sending, the validator's state after the vote is
+independent of the layer's key and the step needs one-time secrecy of `body::seal` only.
+
+**What changed** (`src/roundkey.rs`, `src/bft.rs`).
+
+| Function | Now |
+|---|---|
+| `RoundBook::layer(&mut self, bind, payload)` | makes the layer, then spends the round. A second call for the round returns `None` |
+| `RoundBook::spend(index)` (private) | wipes `pads[holder][index]` for every holder, then `RoundSeeds::spend(index)` |
+| `RoundSeeds::spend(index)` (private) | wipes the seed and the stand-in seed of the round where they lie in their vectors (`Option::zeroize`) |
+| `RoundBook::erase_height(height)` | spends every round of the height, also those in which no layer was made |
+| `RoundSeeds::erase_height` | removed. It destroyed seeds and no pads, and was public: the half erasure of §11 |
+| `Node::layer_for(&mut self)` | the layer for the block proposed in the current round; one call site, at the lock |
+
+- **A second layer for a round is refused, not repeated.** Nothing in `bft.rs` asks for a round's layer
+  twice: the one call is behind `polka_handled.insert(round)`, and the node keeps the vote it sent, layer
+  included, in its tally, from which the certificate is built. A cached layer would be public bytes with no
+  reader. A second sealing would be worse than useless: `body::seal` uses a zero nonce and needs a fresh
+  key for every seal, and until now `layer(&self, ..)` would seal a second payload under the round's key
+  for any caller that asked. Open item 7 (one sealing per round) is now enforced by the round book for a
+  validator that keeps running; a validator restarted from a state saved before its vote is as before.
+- **Nothing else reads the pads.** `RoundKeys::open` derives pads from the seeds that layers released;
+  `open_with_pads` has no caller outside `open` and the tests; `open_cert` uses the public commitments.
+  The pads' only readers were `layer` and the erasure.
+- **Where the bytes are wiped.** `RoundSeeds::erase_height` took a seed out of its `Option` and wiped the
+  copy it had taken; the bytes in the vector stayed. `spend` wipes in place. No test sees this difference:
+  it would need to read freed or vacated memory, and the crate denies `unsafe`.
+- **A grant that arrives after a round is spent** is stored whole (`receive` is unchanged), with a pad for
+  the spent round. That pad was not used in the round's layer (the stand-in was) and is no share of its
+  key.
+- **What a validator still holds between its vote and its decision:** its shares of the height's slots,
+  which are the layer's payload. Corrupting it then gives the share itself. That is the corrupted seat's
+  own share in every statement; the layer was never meant to hide it.
+
+**Tests** (`cargo test --release -p pqtr-tske --lib -- tests_roundkey`, on the build servers). Before the
+change: 16 passed, 0 failed, 2 ignored (the count had grown from §11's 14 by two tests of another lane).
+After: 18 passed, 0 failed, 2 ignored (two new tests). `tests_bft`, run with it once after the change: 15
+passed.
+
+- `a_validator_that_made_its_layer_no_longer_opens_it` (new; n = 7, two heights of three rounds). The pads
+  a validator held before its vote open the layer. What it holds after gives `TooFew { valid: 0, need: 5 }`;
+  its seed of the round is gone; a second `layer()` returns `None` for the same vote and for another block
+  and payload. The five other rounds, of this height and the next, hold what they held, and each makes a
+  layer that its earlier pads open. The layer still opens with any five seeds, and the sender's seed still
+  counts toward another validator's key of the round.
+- `seeds_are_erased_by_height_and_absent_outside_the_epoch`: the dealer's pads of the round are zero right
+  after `layer()`, before `erase_height`, and give `TooFew { valid: 0, need: 3 }`; a second `layer()` is
+  `None`; the other round of the height keeps its pads until `erase_height`; the next height is untouched.
+- `stand_in_pads_are_erased_with_the_layer_and_with_the_height` (renamed): with two grants missing, the
+  dealer's state right after `layer()` yields no stand-in pad and opens nothing, and no stand-in seed it
+  still holds gives the pad back. A round with no layer keeps its stand-in seed until `erase_height`.
+- `six_rounds_of_relocking_leave_the_losing_slot_sealed`: `six_rounds` now takes every honest validator's
+  state at the end of each round, and once more in round 5 when all five have precommitted u, four have
+  precommitted w and nobody has decided, and tries every layer that validator has sent with everything its
+  state yields for the layer's round: `TooFew { valid: 0, need: 5 }` for each of the nine layers. After
+  the decision the same holds for all layers sent, and every pad of all six rounds is zero.
+- `six_rounds_open_the_losing_slot_when_the_seed_ignores_the_round` runs the same checks with one seed per
+  height: a validator then has one layer for the height, so its precommit of round 5 carries none.
+- A corrupt seat in the tests keeps its book: `RoundBook::layer_unspent` (`#[cfg(test)]`) is what
+  `Stage::precommit_sealing` uses, so two layers in one round are still made and still convicted
+  (`layers_for_two_values_in_one_round_are_evidence`).
+- `one_curious_seat_opens_a_losing_slot` (new) states a limit, not a rule: **the layer's collusion
+  threshold is f.** The six rounds again, with seat 2 honest in every action while the adversary has the
+  round seeds and slot shares seat 2 held when the height began. In round 0 two honest validators
+  precommitted the block that loses. Their seeds and the two corrupt seats' are 2f = 4, and both layers give
+  `TooFew { valid: 4, need: 5 }`. Seat 2's seed of round 0 is the fifth: both layers open, the two shares
+  in them with the corrupt seats' two and seat 2's own are 2f+1 shares of the losing slot, and the test
+  reconstructs its key and decrypts with it. Release after the decision does not have this limit: there a
+  losing slot's shares never leave. No mutation belongs to this test.
+- Tests that asked one book for two layers of a round now use two rounds
+  (`a_layers_wire_length_is_the_length_of_its_encoding`, `measure_layer`), and `seeds_of` derives the
+  released seeds from the test masters, since a book gives up a seed once.
+
+**Outside the crate.** `crates/pqtr-conformance/tests/tm/mod.rs`, `Tm::check_layers`, read a corrupt seat's
+seed by asking its looted book for a layer at every vote; it now keeps the seed it read (`Tm::loot_seeds`).
+The file compiles on the build server. Its three tests (`coupling_release`) were **not run by this lane**:
+the runner they need is a saved Poly/ML state built on the Mac, and this lane runs no cargo there.
+
+**Mutation runs.** `python3 -I crates/pqtr-tske/research/mutations.py making second erasing stand-in absent
+rides 'seeds of a decided'`, on a private copy of the tree on the build server: **11 of 11 killed, control
+run ok.**
+
+| Mutation | Killed by |
+|---|---|
+| making a layer leaves the round's pads (new) | new test, erasure test, six rounds |
+| making a layer leaves the round's stand-in seed (new) | stand-in test |
+| a second layer for a round is made again (new: the seed is kept, the rest wiped) | new test, erasure test |
+| making a layer destroys nothing of the round (new: the code as it was) | new test, stand-in test, six rounds |
+| erasing a height leaves the granted pads (new anchor) | erasure test, six rounds |
+| erasing a height leaves the stand-in seeds (new anchor) | stand-in test |
+| erasing a height leaves the seeds (new anchor) | erasure test, six rounds |
+| round seeds of a decided height are kept (`bft.rs`) | six rounds |
+| one stand-in seed for every round | stand-in test |
+| an absent holder's pad derives from the released seed | false-or-missing-grant test |
+| layer rides on the prevote of a fresh proposal as well (`bft.rs`; its text calls `layer_for()`) | six rounds, random schedules with round keys |
+
+- Of §11's seven entries six are above. The seventh, "granted pads of a decided height are kept by the
+  node", replaced the node's erasure by `RoundSeeds::erase_height`, which no longer exists; the entry is
+  removed. "erasing a height leaves the granted pads" plants the same omission one call further in.
+- The second new entry shows why the seed goes too: with the seed kept and the pads wiped, a second call
+  seals under the key of the wiped pads, which anyone computes.
+- In the first run "erasing a height leaves the granted pads" was killed by the six-round test only. The
+  erasure test called `layer()` on the erased rounds before it read their pads, and `layer()` spends the
+  round even when it returns `None`. The test now reads the pads first; run again alone, the entry is
+  killed by both tests.
+- `scripts/mutation-sites.py` on the list: 0 stale entries.
+
+**State of the tree.** The code, the tests and the mutation list are in the working tree, not committed:
+the files also hold another lane's uncommitted work, and that lane commits them once for both.

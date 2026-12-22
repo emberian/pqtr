@@ -375,6 +375,15 @@ fn loses(rel: &crate::release::Release, slot: &pqtr_core::Slot, block: &Block, c
     block.height == slot.round && (rel.block != cert.block || !realised)
 }
 
+/// A release of `slot` that a decided block of height `carried` has on chain
+/// existed before the slot's height was decided when that block is at or
+/// below the slot's height: the block was proposed before any honest node
+/// decided its height. One height later is where an honest proposer carries
+/// an honest release.
+fn is_early(carried: u64, slot: &pqtr_core::Slot) -> bool {
+    carried <= slot.round
+}
+
 fn slot_of(pools: &[Arc<PoolPublic>], r: &SignedRelease) -> Option<pqtr_core::Slot> {
     let p = pool_of(pools, r)?;
     Some(p.setup.slots[r.rel.slot as usize])
@@ -451,7 +460,7 @@ impl Evidence {
             } => {
                 let slot = slot_of(pools, release)?;
                 (slot.chain_id == chain.chain_id
-                    && block.height <= slot.round
+                    && is_early(block.height, &slot)
                     && block.carried.contains(&release.rel.digest())
                     && release_signed(pools, release).is_some()
                     && cert.decides(chain, block))
@@ -1006,13 +1015,19 @@ impl Node {
         out.push(Msg::Vote(v));
     }
 
-    /// What the precommit for `block` in the current round carries: this
-    /// node's seed of the round, and its shares of the slots the block
-    /// realises under its sealing key of the round. The seed goes out even
-    /// when the node holds no share, because the others' keys need it. More
-    /// shares than a payload can count go by the release after the decision
-    /// instead.
-    fn layer_for(&self, block: &Block) -> Option<Layer> {
+    /// What the precommit for the block proposed in the current round
+    /// carries: this node's seed of the round, and its shares of the slots
+    /// the block realises under its sealing key of the round. The seed goes
+    /// out even when the node holds no share, because the others' keys need
+    /// it. More shares than a payload can count go by the release after the
+    /// decision instead.
+    ///
+    /// The round book makes one layer for a round and from then on holds
+    /// nothing that yields the round's sealing key: a node taken over
+    /// between this vote and its decision does not open the layer it sent.
+    /// The vote, with the layer, stays in `cur`.
+    fn layer_for(&mut self) -> Option<Layer> {
+        let block = &self.cur.proposals.get(&self.round)?.1.block;
         let shares: Vec<VoteShare> = self
             .books
             .iter()
@@ -1035,7 +1050,7 @@ impl Node {
                 .or_else(|_| encode_vote_shares(&[]))
                 .ok()?,
         );
-        self.round_book.as_ref()?.layer(&bind, &payload)
+        self.round_book.as_mut()?.layer(&bind, &payload)
     }
 
     fn block_ok(&self, b: &Block) -> bool {
@@ -1186,18 +1201,28 @@ impl Node {
         let slot = pool.setup.slots[r.rel.slot as usize];
         let key = (r.rel.pool, r.rel.slot, r.rel.seat);
         let decided = self.decided.get(&slot.round);
-        // A slot too far ahead, one whose height is no longer kept, or a
-        // seat that has its releases of this slot here already: nothing to
-        // learn from this one.
+        let digest = r.rel.digest();
+        // A release that a kept decided block carries at or below its slot's
+        // height is judged wherever the slot lies and whatever the seat has
+        // here, once: the block and the release are all it takes.
+        let early = self
+            .carried
+            .get(&digest)
+            .filter(|h| is_early(**h, &slot))
+            .and_then(|h| self.decided.get(h))
+            .filter(|_| !self.accused.contains(&(r.rel.seat, 3, r.rel.pool, r.rel.slot)))
+            .cloned();
+        // Any other of a slot too far ahead, of one whose height is no
+        // longer kept, or of a seat that has its releases of this slot here
+        // already: nothing to learn from it.
         let settled = slot.round < self.height;
         let full = self.by_seat.get(&key).is_some_and(|held| {
             held.len() >= RELEASES_PER_SEAT
                 || held.iter().any(|d| self.releases[d].rel.block == r.rel.block)
         });
-        if slot.round > self.height.saturating_add(HEIGHTS_AHEAD)
-            || (settled && decided.is_none())
-            || full
-        {
+        let out_of_reach = slot.round > self.height.saturating_add(HEIGHTS_AHEAD)
+            || (settled && decided.is_none());
+        if early.is_none() && (out_of_reach || full) {
             return;
         }
         let sound = match verify_release(&pool, r) {
@@ -1208,7 +1233,6 @@ impl Node {
             }
             Err(_) => return,
         };
-        let digest = r.rel.digest();
         let losing = self
             .decided
             .get(&slot.round)
@@ -1218,17 +1242,11 @@ impl Node {
             let release = r.clone();
             self.accuse(Evidence::LosingRelease { release, block, cert });
         }
-        let early = self
-            .carried
-            .get(&digest)
-            .filter(|h| **h <= slot.round)
-            .and_then(|h| self.decided.get(h))
-            .cloned();
         if let Some((block, cert)) = early {
             let release = r.clone();
             self.accuse(Evidence::EarlyRelease { release, block, cert });
         }
-        if sound {
+        if sound && !full {
             self.keep(r);
         }
     }
@@ -1331,7 +1349,7 @@ impl Node {
                     // value that can no longer lose.
                     if self.step == Step::Prevote {
                         self.locked = Some((round, id));
-                        let layer = self.layer_for(&self.cur.proposals[&round].1.block);
+                        let layer = self.layer_for();
                         self.vote_with_layer(VoteKind::Precommit, Some(id), layer, out);
                         self.step = Step::Precommit;
                     }
@@ -1442,8 +1460,8 @@ impl Node {
             .carried
             .iter()
             .filter(|d| {
-                let round = self.releases.get(*d).and_then(|r| self.round_of(&r.rel.pool, r.rel.slot));
-                round.is_some_and(|round| block.height <= round)
+                let slot = self.releases.get(*d).and_then(|r| slot_of(&self.pools, r));
+                slot.is_some_and(|slot| is_early(block.height, &slot))
             })
             .copied()
             .collect();

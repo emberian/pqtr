@@ -5,10 +5,15 @@ Run from the workspace root: python3 -I crates/pqtr-tske/research/mutations.py
 Arguments that do not start with "--" select entries whose name contains one
 of them. --shard=I/N runs every Nth entry starting at the Ith, so that N
 copies of the tree, each with its own target directory, share the list.
-Each entry is (name, file, text to replace, replacement, test filters). The
+Each entry is (name, file, text to replace, replacement, test filters). An
+entry that changes several places gives a list of (text, replacement) pairs
+and None for the replacement. A sixth element "debug" runs the tests in the
+debug profile, for a mutation that only an overflow check notices; they are
+run there without the mutation first. The
 source file is restored after every run, also on error. A mutation is
-"killed" when at least one of its tests fails. A run in which no test ran
-(cargo could not start, or no test matched) is reported as NO RUN, never as
+"killed" when at least one of its tests fails, or when the test process dies
+on a signal (a stack overflow does that). A run in which no test ran (cargo
+could not start, or no test matched) is reported as NO RUN, never as
 survived.
 """
 import subprocess, sys, re, os
@@ -16,7 +21,7 @@ import subprocess, sys, re, os
 SRC = "crates/pqtr-tske/src/"
 
 RELEASE_ON_PRECOMMIT = """                        self.vote_with_layer(VoteKind::Precommit, Some(id), layer, out);
-                        let voted = p.block.clone();
+                        let voted = self.cur.proposals[&round].1.block.clone();
                         let mut books = std::mem::take(&mut self.books);
                         for book in &mut books {
                             let slots: Vec<(usize, u32)> =
@@ -105,8 +110,11 @@ MUTATIONS = [
      "    block.height == slot.round && (rel.block != cert.block || !realised || true)",
      ["losing_and_early"]),
     ("EarlyRelease accepts a release carried one height later", "bft.rs",
-     "                    && block.height <= slot.round\n", "                    && block.height <= slot.round + 1\n",
+     "    carried <= slot.round\n", "    carried <= slot.round + 1\n",
      ["random_byzantine", "losing_and_early"]),
+    ("EarlyRelease misses a release carried at its slot's own height", "bft.rs",
+     "    carried <= slot.round\n", "    carried < slot.round\n",
+     ["losing_and_early"]),
     ("decryption skips the re-encryption check", "kem.rs", "    if u != ct.u || v != ct.v {", "    if false {",
      ["honest_generation"]),
     ("a locked node prevotes any fresh proposal", "bft.rs",
@@ -121,7 +129,7 @@ MUTATIONS = [
      ["six_rounds_of_relocking", "a_layer_opens_with_any"]),
     ("layer rides on the prevote of a fresh proposal as well", "bft.rs",
      "                    let vote = ok && self.locked.is_none_or(|(_, b)| b == id);\n                    self.vote(VoteKind::Prevote, vote.then_some(id), out);",
-     "                    let vote = ok && self.locked.is_none_or(|(_, b)| b == id);\n                    let layer = if vote { self.layer_for(&p.block) } else { None };\n                    self.vote_with_layer(VoteKind::Prevote, vote.then_some(id), layer, out);",
+     "                    let vote = ok && self.locked.is_none_or(|(_, b)| b == id);\n                    let layer = if vote { self.layer_for() } else { None };\n                    self.vote_with_layer(VoteKind::Prevote, vote.then_some(id), layer, out);",
      ["six_rounds_of_relocking", "random_byzantine_schedules_with"]),
     ("seed opening not checked against the commitment", "roundkey.rs",
      "        o.path.index == index\n            && o.path.verify(", "        o.path.index == index\n            || o.path.verify(",
@@ -153,22 +161,39 @@ MUTATIONS = [
     ("round seeds of a decided height are kept", "bft.rs",
      "            rb.erase_height(block.height);", "            let _ = rb;",
      ["six_rounds_of_relocking"]),
-    ("granted pads of a decided height are kept by the node", "bft.rs",
-     "            rb.erase_height(block.height);", "            rb.seeds.erase_height(block.height);",
-     ["six_rounds_of_relocking"]),
     ("erasing a height leaves the granted pads", "roundkey.rs",
-     "                    grant[index as usize].zeroize();", "                    let _ = &grant[index as usize];",
+     "                self.spend(index);\n", "                self.seeds.spend(index);\n",
      ["seeds_are_erased_by_height", "six_rounds_of_relocking"]),
     ("erasing a height leaves the stand-in seeds", "roundkey.rs",
-     "            if let Some(mut s) = self.spares[index as usize].take() {", "            if let Some(mut s) = self.spares[index as usize].clone() {",
+     "                self.spend(index);\n",
+     "                for grant in self.pads.values_mut() {\n                    grant[index as usize].zeroize();\n                }\n                self.seeds.seeds[index as usize].zeroize();\n",
      ["stand_in_pads_are_erased"]),
     ("one stand-in seed for every round", "roundkey.rs",
      "                        &setup.id,\n                        &index.to_le_bytes(),\n                    ])\n                    .bytes(),\n                )\n            })\n            .collect();\n        Self {",
      "                        &setup.id,\n                    ])\n                    .bytes(),\n                )\n            })\n            .collect();\n        Self {",
      ["stand_in_pads_are_erased"]),
     ("erasing a height leaves the seeds", "roundkey.rs",
-     "        self.seeds.erase_height(height);\n    }\n\n    /// The layer for", "    }\n\n    /// The layer for",
+     "                self.spend(index);\n",
+     "                for grant in self.pads.values_mut() {\n                    grant[index as usize].zeroize();\n                }\n                self.seeds.spares[index as usize].zeroize();\n",
      ["seeds_are_erased_by_height", "six_rounds_of_relocking"]),
+    # A round is spent when its layer is made (RoundBook::layer), not only
+    # at the decision: what each part of that keeps, and all of it.
+    ("making a layer leaves the round's pads", "roundkey.rs",
+     "        self.spend(index);\n        layer\n", "        self.seeds.spend(index);\n        layer\n",
+     ["a_validator_that_made_its_layer", "seeds_are_erased_by_height", "six_rounds_of_relocking"]),
+    ("making a layer leaves the round's stand-in seed", "roundkey.rs",
+     "        self.spend(index);\n        layer\n",
+     "        for grant in self.pads.values_mut() {\n            grant[index as usize].zeroize();\n        }\n        self.seeds.seeds[index as usize].zeroize();\n        layer\n",
+     ["stand_in_pads_are_erased"]),
+    # The seed is kept: the second layer is sealed under the key of the
+    # wiped pads, which anyone computes.
+    ("a second layer for a round is made again", "roundkey.rs",
+     "        self.spend(index);\n        layer\n",
+     "        for grant in self.pads.values_mut() {\n            grant[index as usize].zeroize();\n        }\n        self.seeds.spares[index as usize].zeroize();\n        layer\n",
+     ["a_validator_that_made_its_layer", "seeds_are_erased_by_height"]),
+    ("making a layer destroys nothing of the round", "roundkey.rs",
+     "        self.spend(index);\n        layer\n", "        layer\n",
+     ["a_validator_that_made_its_layer", "stand_in_pads_are_erased", "six_rounds_of_relocking"]),
     ("WrongLayer accepts a share of a realised slot", "bft.rs",
      "                        .is_some_and(|slot| !realises(block, slot))", "                        .is_some()",
      ["layers_for_two_values", "six_rounds_of_relocking"]),
@@ -261,8 +286,8 @@ MUTATIONS = [
      "                Some(s) if false && realised_by(self.chain.chain_id, slot.round, s.outcome, &slot) => {",
      ["takes_only_its_chains_pools"]),
     ("a proposer carries releases whose share does not verify", "bft.rs",
-     "        if sound {\n            self.keep(r);\n        }",
-     "        self.keep(r);",
+     "        if sound && !full {\n            self.keep(r);\n        }",
+     "        if !full {\n            self.keep(r);\n        }",
      ["proposer_carries_one", "releases_are_checked_once"]),
     ("a proposer carries every release of a seat for a slot", "bft.rs",
      "                .filter_map(|(_, digests)| digests.first().copied())",
@@ -530,14 +555,65 @@ MUTATIONS = [
      "    let quot = quot + (y - quot * Q as u64 >= Q as u64) as u64;\n",
      "",
      ["compress_is_the_rounded"]),
+    # The audit's rows B2 to B7 once more: what each fix replaced, put back.
+    ("decisions of any later height are kept", "bft.rs",
+     "                    && h - self.height <= DECISIONS_AHEAD\n",
+     "",
+     ["decisions_are_kept_for_the_next"]),
+    ("every later decision is kept, and a decision applies the next from inside itself", "bft.rs",
+     [("                    && h - self.height <= DECISIONS_AHEAD\n", ""),
+      ("        self.enter_round(0, out);\n    }\n}\n",
+       "        self.enter_round(0, out);\n        if let Some((block, cert)) = self.decisions.remove(&self.height) {\n            if block.parent == self.prev {\n                self.decide(block, cert, out);\n            }\n        }\n    }\n}\n")],
+     None,
+     ["decisions_newest_first"]),
+    ("releases of slots of any later height are kept", "bft.rs",
+     [("        let out_of_reach = slot.round > self.height.saturating_add(HEIGHTS_AHEAD)\n            || (settled && decided.is_none());",
+       "        let out_of_reach = settled && decided.is_none();"),
+      ("        if round.saturating_add(1) < self.height || round > self.height.saturating_add(HEIGHTS_AHEAD) {",
+       "        if round.saturating_add(1) < self.height {")],
+     None,
+     ["a_release_of_a_slot_far_ahead"]),
+    ("a release that arrives after the block that carried it is not judged", "bft.rs",
+     "        if let Some((block, cert)) = early {\n            let release = r.clone();",
+     "        if let Some((block, cert)) = early.filter(|_| false) {\n            let release = r.clone();",
+     ["an_early_release_is_evidence", "losing_and_early", "releases_are_checked_once", "random_byzantine_schedules_never"]),
+    ("a release that a kept block carries early is dropped when its slot is far ahead or the seat's places are taken", "bft.rs",
+     "        if early.is_none() && (out_of_reach || full) {",
+     "        if out_of_reach || full {",
+     ["an_early_release_is_evidence"]),
+    ("a carried release that reaches a node after the decision takes a place beyond the seat's two", "bft.rs",
+     "        if sound && !full {\n            self.keep(r);\n        }",
+     "        if sound {\n            self.keep(r);\n        }",
+     ["an_early_release_is_evidence"]),
+    ("a release held when the block that carries it is decided is not judged", "bft.rs",
+     "        for (digests, early) in [(losing, false), (early, true)] {",
+     "        for (digests, early) in [(losing, false), (early, true)].into_iter().take(1) {",
+     ["an_early_release_is_evidence", "losing_and_early"]),
+    ("the proposer of height 0 subtracts one from its height", "bft.rs",
+     "            let below = self.height.checked_sub(1);",
+     "            let below = Some(self.height - 1);",
+     ["the_first_proposer_of_a_chain"], "debug"),
+    ("a layer's corrections are counted at 20 bits a limb", "roundkey.rs",
+     "            8 + 4 * LIMBS * self.corrections.len(),",
+     "            8 + packed_len(self.corrections.len() * LIMBS, Q_BITS),",
+     ["a_layers_wire_length"]),
+    ("a precommit timeout in the last round starts round 0", "bft.rs",
+     "                if let Some(next) = self.round.checked_add(1) {\n                    self.enter_round(next, &mut out)\n                }",
+     "                self.enter_round(self.round.wrapping_add(1), &mut out);",
+     ["a_precommit_timeout_in_the_last_round"]),
 ]
 
-def run(filters):
-    cmd = ["cargo", "test", "--release", "-p", "pqtr-tske", "--lib", "--"] + filters
+def run(filters, debug=False):
+    profile = [] if debug else ["--release"]
+    cmd = ["cargo", "test"] + profile + ["-p", "pqtr-tske", "--lib", "--"] + filters
     p = subprocess.run(cmd, capture_output=True, text=True)
     out = p.stdout + p.stderr
     if "could not compile" in out:
         return None, out
+    died = re.search(r"\(signal: \d+, ([^)]*)\)", out)
+    if died and re.search(r"^running [1-9]\d* tests?$", out, re.M):
+        overflow = "; stack overflow" if "has overflowed its stack" in out else ""
+        return ("died", died.group(1) + overflow), out
     if not re.search(r"^test \S+ \.\.\. (?:ok|FAILED)", out, re.M):
         return "no run", out
     failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)))
@@ -549,7 +625,7 @@ def main():
     shard = next((a[8:].split("/") for a in sys.argv[1:] if a.startswith("--shard=")), None)
     killed = 0
     total = 0
-    for index, (name, file, old, new, filters) in enumerate(MUTATIONS):
+    for index, (name, file, old, new, filters, *options) in enumerate(MUTATIONS):
         if only and not any(o in name for o in only):
             continue
         if shard and index % int(shard[1]) != int(shard[0]):
@@ -557,17 +633,34 @@ def main():
         total += 1
         path = SRC + file
         original = open(path).read()
-        if original.count(old) != 1:
-            print(f"SKIPPED  {name}: anchor found {original.count(old)} times in {file}")
+        pairs = old if isinstance(old, list) else [(old, new)]
+        counts = [original.count(o) for o, _ in pairs]
+        if counts != [1] * len(pairs):
+            print(f"SKIPPED  {name}: anchor found {counts} times in {file}")
             continue
+        mutated = original
+        for o, n in pairs:
+            mutated = mutated.replace(o, n)
+        if "debug" in options:
+            # The other entries have their control in every release run of the tests.
+            res, _ = run(filters, True)
+            if not (isinstance(res, tuple) and res[0] == []):
+                print(f"NO RUN   {name}: its tests do not pass in the debug profile without the mutation")
+                continue
         try:
-            open(path, "w").write(original.replace(old, new))
-            res, out = run(filters)
+            open(path, "w").write(mutated)
+            res, out = run(filters, "debug" in options)
         finally:
             open(path, "w").write(original)
         if res is None or res == "no run":
             err = [l for l in out.splitlines() if l.startswith("error")][:2]
             print(f"{'NO BUILD' if res is None else 'NO RUN  '} {name}: {err}")
+            sys.stdout.flush()
+            continue
+        if res[0] == "died":
+            killed += 1
+            print(f"KILLED   {name}\n           {file}; the test process died ({res[1]}) in {filters}")
+            sys.stdout.flush()
             continue
         failed, ran = res
         if failed:

@@ -35,6 +35,8 @@ impl Stage {
     }
 
     /// A corrupt seat's precommit for `block` whose layer seals `payload`.
+    /// The seat keeps its round book whole: it makes as many layers for a
+    /// round as it likes.
     pub(crate) fn precommit_sealing(
         &mut self,
         seat: Seat,
@@ -49,7 +51,7 @@ impl Stage {
             seat,
             block: block.hash(),
         };
-        let layer = self.round_loot[&seat].layer(&bind, payload);
+        let layer = self.round_loot[&seat].layer_unspent(&bind, payload);
         let v = Vote::sign_with_layer(
             9,
             &self.world.keys[seat as usize],
@@ -172,6 +174,42 @@ impl Stage {
             })
             .collect()
     }
+
+    /// Every layer an honest validator has sent at height 1 so far, tried
+    /// with everything that validator's state yields for the layer's round
+    /// now: the pads it was granted and its stand-in pads. None opens.
+    /// Returns (seat, round) of the layers tried, in the order sent.
+    fn own_layers_stay_closed(&self) -> Vec<(Seat, u32)> {
+        let Some(keys) = self.round_keys.as_ref() else {
+            return vec![];
+        };
+        let need = keys.setup.threshold();
+        let mut tried = vec![];
+        for (seat, msg) in &self.net.log {
+            let Msg::Vote(v) = msg else { continue };
+            let (Some(layer), Some(bind)) = (v.layer.as_ref(), v.binding(9)) else {
+                continue;
+            };
+            let Some(node) = self.net.honest().find(|n| n.seat == *seat) else {
+                continue;
+            };
+            if v.height != 1 {
+                continue;
+            }
+            let book = node.round_book.as_ref().unwrap();
+            let index = keys.setup.index(1, v.round).unwrap();
+            assert_eq!(
+                keys.open_with_pads(&bind, layer, book.held(index), &mut LagrangeCache::new())
+                    .err(),
+                Some(LayerError::TooFew { valid: 0, need }),
+                "seat {} round {}",
+                node.seat,
+                v.round
+            );
+            tried.push((*seat, v.round));
+        }
+        tried
+    }
 }
 
 const G0: [Seat; 2] = [1, 3];
@@ -202,8 +240,9 @@ fn six_rounds(st: &mut Stage) -> (Block, Block) {
         seats.iter().for_each(|&s| st.net.timeout(s, t));
     };
     // The honest precommits of the round reach everyone, nothing is decided,
-    // and the round ends.
+    // and the round ends. No validator's state opens a layer it has sent.
     let advance = |st: &mut Stage, round: u32| {
+        st.own_layers_stay_closed();
         st.net
             .deliver_where(&HONEST, votes(Precommit, round, &HONEST));
         time_out(st, &HONEST, Timeout::Precommit);
@@ -285,7 +324,18 @@ fn six_rounds(st: &mut Stage) -> (Block, Block) {
     time_out(st, &G2, Timeout::Propose);
     z_prevotes(st, 5, &w);
     st.net.deliver_where(&g01, votes(Prevote, 5, &with_z(&g01)));
+    // Every honest validator has precommitted u, G0 and G1 have precommitted
+    // w, and nobody has decided. A validator taken over now does not open a
+    // layer it sent: what it held of the layer's round went when it made the
+    // layer. With a seed per round G0 and G1 sent a second layer in round 5;
+    // with a seed per height their one seed was spent on the first.
+    assert!(st.net.honest().all(|n| n.decided.is_empty()));
     if st.round_keys.is_some() {
+        let sent = st.own_layers_stay_closed();
+        let for_u: Vec<(Seat, u32)> = sent.iter().copied().filter(|x| x.1 < 5).collect();
+        assert_eq!(for_u, vec![(1, 0), (3, 0), (2, 2), (5, 2), (0, 4)]);
+        let per_round = st.keys().setup.index(1, 5) != st.keys().setup.index(1, 0);
+        assert_eq!(sent.len(), if per_round { 9 } else { 5 });
         Z.iter().for_each(|&s| {
             st.precommit_with_layer(s, 5, &w);
         });
@@ -357,35 +407,23 @@ fn six_rounds_of_relocking_leave_the_losing_slot_sealed() {
             assert!(book.seeds.open(index).is_none(), "seat {}", node.seat);
         }
     }
-    // Nor the sealing keys of the layers it sent: the pads it was granted
-    // for the height's rounds, which are every seat's share of its own key,
-    // are gone, so its own layers stay closed to whoever takes its state.
-    let mut own_layers = 0;
+    // Nor the sealing keys of the layers it sent. What it held of a round,
+    // the pads it was granted (every seat's share of its own key) and its
+    // stand-in seed, went when it made the round's layer: `six_rounds` took
+    // every honest validator's state after its precommits and before the
+    // decision. The rounds in which it sent no layer went at the decision.
+    // Its own layers stay closed to whoever takes its state, then and now.
+    let own_layers = st.own_layers_stay_closed();
+    assert!(own_layers.len() >= 9, "every honest validator sent a layer");
     for node in st.net.honest() {
         let book = node.round_book.as_ref().unwrap();
-        for (seat, msg) in &st.net.log {
-            let Msg::Vote(v) = msg else { continue };
-            let (Some(layer), Some(bind)) = (v.layer.as_ref(), v.binding(9)) else {
-                continue;
-            };
-            if *seat != node.seat || v.height != 1 {
-                continue;
+        for round in 0..6 {
+            let index = st.keys().setup.index(1, round).unwrap();
+            for m in 0..7 {
+                assert_eq!(book.granted(m, index), Some([0; LIMBS]), "seat {}", node.seat);
             }
-            let index = st.keys().setup.index(1, v.round).unwrap();
-            let kept = (0..7).filter_map(|m| Some((m, book.granted(m, index)?)));
-            assert_eq!(
-                st.keys()
-                    .open_with_pads(&bind, layer, kept, &mut LagrangeCache::new())
-                    .err(),
-                Some(LayerError::TooFew { valid: 0, need: 5 }),
-                "seat {} round {}",
-                node.seat,
-                v.round
-            );
-            own_layers += 1;
         }
     }
-    assert!(own_layers >= 5, "every honest validator sent a layer");
 
     // The decided slot: no bare release, and the certificate alone opens it.
     assert!(st.net.releases(&st.pool, won).is_empty());
@@ -458,6 +496,110 @@ fn six_rounds_open_the_losing_slot_when_the_seed_ignores_the_round() {
     // Without the corrupt seats' own shares and seeds it opens just as well:
     // the honest votes alone carry it.
     assert!(st.public_opens(lost).is_ok());
+}
+
+/// The layer's collusion threshold is f: f corrupt seats and one seat that
+/// leaks its seeds read a losing slot when f honest validators precommitted
+/// the losing block in one round. Release after the decision does not have
+/// this limit.
+///
+/// The six rounds again. Seat 2 follows the protocol to the end, and the
+/// adversary has what seat 2 held when the height began: its round seeds
+/// and its slot shares. In round 0 seats 1 and 3 precommitted u. Their two
+/// seeds and the corrupt seats' two are 2f, and the two layers stay closed.
+/// Seat 2's seed of round 0 is the (2f+1)-th: both layers open. The two
+/// shares in them, the corrupt seats' two and seat 2's own are 2f+1 shares
+/// of the losing slot, and they give its key, which decrypts.
+#[test]
+fn one_curious_seat_opens_a_losing_slot() {
+    const CURIOUS: Seat = 2;
+    let mut st = stage_with("six-rounds-curious", &Z, Some(round_setup(6)));
+    let lost = st.slot(1, 0);
+    let keys = st.keys().clone();
+    let index = keys.setup.index(1, 0).unwrap();
+    let (leaked_seed, leaked_share) = {
+        let node = st.net.nodes[CURIOUS as usize].as_ref().unwrap();
+        let book = node.round_book.as_ref().unwrap();
+        (
+            book.seeds.open(index).unwrap(),
+            node.books[0].vote_share(lost).unwrap(),
+        )
+    };
+    let (u, w) = six_rounds(&mut st);
+    assert_eq!((u.outcome, w.outcome), (0, 1));
+    // Seat 2 behaved as an honest validator does: it precommitted u once, in
+    // round 2, and released nothing for the slot that lost.
+    let for_u = st.honest_precommits(&[CURIOUS], u.hash());
+    assert_eq!(for_u, vec![(CURIOUS, 2, true)]);
+    assert!(st.net.releases(&st.pool, lost).is_empty());
+
+    // The layers honest validators sent for u in round 0, and the seeds of
+    // round 0 the adversary has without seat 2: every one a logged layer
+    // carries, and the corrupt seats' own.
+    let logged: Vec<(Seat, Layer, Binding)> = st
+        .net
+        .log
+        .iter()
+        .filter_map(|(_, m)| match m {
+            Msg::Vote(v) if v.height == 1 => Some((v.seat, v.layer.clone()?, v.binding(9)?)),
+            _ => None,
+        })
+        .collect();
+    let for_u: Vec<&(Seat, Layer, Binding)> = logged
+        .iter()
+        .filter(|(seat, _, bind)| {
+            HONEST.contains(seat) && bind.round == 0 && bind.block == u.hash()
+        })
+        .collect();
+    assert_eq!(for_u.iter().map(|x| x.0).collect::<Vec<_>>(), G0);
+    let mut seeds = keys.seeds(1, 0, logged.iter().map(|(seat, layer, _)| (*seat, layer)));
+    for (seat, book) in &st.round_loot {
+        seeds.insert(*seat, book.seeds.open(index).unwrap().seed);
+    }
+    assert_eq!(seeds.keys().copied().collect::<Vec<_>>(), [1, 3, 4, 6]);
+    let mut cache = LagrangeCache::new();
+    for (_, layer, bind) in &for_u {
+        assert_eq!(
+            keys.open(bind, layer, &seeds, &mut cache).err(),
+            Some(LayerError::TooFew { valid: 4, need: 5 })
+        );
+    }
+    assert_eq!(
+        st.adversary_opens_layers(lost),
+        Err(CombineError::TooFew { valid: 2, need: 5 })
+    );
+
+    // With seat 2's seed of round 0 both layers open, and each holds its
+    // sender's committed share of the losing slot.
+    assert!(keys.seed_ok(CURIOUS, 1, 0, &leaked_seed));
+    seeds.insert(CURIOUS, leaked_seed.seed);
+    let mut have: BTreeMap<Seat, Vec<u32>> = BTreeMap::new();
+    for (seat, layer, bind) in &for_u {
+        let opened = keys.open(bind, layer, &seeds, &mut cache).unwrap();
+        let shares = decode_vote_shares(&opened.payload).unwrap();
+        let s = shares
+            .iter()
+            .find(|s| s.pool == st.pool.setup.id && s.slot as usize == lost)
+            .expect("the layer holds a share of the losing slot");
+        assert!(verify_share(&st.pool, lost, *seat, &s.share, &s.salt, &s.path).is_ok());
+        have.insert(*seat, s.share.clone());
+    }
+    // The corrupt seats' own shares and the one seat 2 handed over.
+    for (seat, book) in &st.loot {
+        have.insert(*seat, book.vote_share(lost).unwrap().share.clone());
+    }
+    let s = &leaked_share;
+    assert!(verify_share(&st.pool, lost, CURIOUS, &s.share, &s.salt, &s.path).is_ok());
+    have.insert(CURIOUS, leaked_share.share.clone());
+    assert_eq!(have.keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4, 6]);
+    let valid = have.iter().map(|(s, x)| (*s, x.as_slice())).collect();
+    let key = interpolate(&st.pool, lost, &valid).expect("2f+1 shares of the losing slot");
+    let pk = st.pool.public_key(lost);
+    let ct = encrypt_with(&pk, b"sealed to the outcome that lost", b"", &[2; 32]);
+    assert_eq!(
+        decrypt(&pk, &key, &ct, b"").unwrap(),
+        b"sealed to the outcome that lost"
+    );
 }
 
 /// The same six rounds with the share bare on the precommit is the timing
@@ -753,14 +895,17 @@ fn layers_for_two_values_in_one_round_are_evidence() {
     );
 }
 
+/// A seat's seeds for an epoch of [epoch_books], from its test master.
+fn epoch_seeds(setup: &Arc<RoundSetup>, seat: Seat) -> RoundSeeds {
+    let master = keccak(&[b"test-round-master", &seat.to_le_bytes()]);
+    RoundSeeds::generate(setup.clone(), seat, &master)
+}
+
 /// Every validator of a round-key epoch, with all pads granted.
 fn epoch_books(n: usize, heights: u32, rounds: u32) -> (Arc<RoundKeys>, Vec<RoundBook>) {
     let setup = Arc::new(RoundSetup::new(9, 1, n, 1, heights, rounds).unwrap());
     let seeds: Vec<RoundSeeds> = (0..n as Seat)
-        .map(|seat| {
-            let master = keccak(&[b"test-round-master", &seat.to_le_bytes()]);
-            RoundSeeds::generate(setup.clone(), seat, &master)
-        })
+        .map(|seat| epoch_seeds(&setup, seat))
         .collect();
     let keys = Arc::new(RoundKeys {
         setup,
@@ -792,16 +937,18 @@ fn bind(seat: Seat, round: u32) -> Binding {
     }
 }
 
+/// The seeds these seats release in a round of height 1, as their layers
+/// carry them. They are derived again from the test masters: a book gives
+/// up its seed of a round once, in the layer it makes.
 fn seeds_of(
     keys: &RoundKeys,
-    books: &[RoundBook],
     round: u32,
     seats: impl IntoIterator<Item = Seat>,
 ) -> BTreeMap<Seat, [u8; 32]> {
     let index = keys.setup.index(1, round).unwrap();
     seats
         .into_iter()
-        .map(|s| (s, books[s as usize].seeds.open(index).unwrap().seed))
+        .map(|s| (s, epoch_seeds(&keys.setup, s).open(index).unwrap().seed))
         .collect()
 }
 
@@ -810,7 +957,7 @@ fn seeds_of(
 #[test]
 fn a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer() {
     for n in [4usize, 7, 8, 9, 13] {
-        let (keys, books) = epoch_books(n, 1, 3);
+        let (keys, mut books) = epoch_books(n, 1, 3);
         let t = keys.setup.threshold();
         assert_eq!(t, 2 * ((n - 1) / 3) + 1);
         let mut x = Xof::new(&[b"test-roundkey-subsets", &[n as u8]]);
@@ -825,11 +972,11 @@ fn a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer() {
                 for i in 0..n {
                     seats.swap(i, i + x.below((n - i) as u64) as usize);
                 }
-                let enough = seeds_of(&keys, &books, 1, seats[..t].iter().copied());
+                let enough = seeds_of(&keys, 1, seats[..t].iter().copied());
                 let opened = keys.open(&b, &layer, &enough, &mut cache).unwrap();
                 assert_eq!(opened.payload, b"payload");
                 keys_seen.insert(opened.key);
-                let short = seeds_of(&keys, &books, 1, seats[..t - 1].iter().copied());
+                let short = seeds_of(&keys, 1, seats[..t - 1].iter().copied());
                 assert_eq!(
                     keys.open(&b, &layer, &short, &mut cache).err(),
                     Some(LayerError::TooFew {
@@ -852,7 +999,7 @@ fn a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer() {
                 Some(LayerError::TooFew { valid: 0, need: t })
             );
             // Seeds of another round are not shares of this round's key.
-            let other = seeds_of(&keys, &books, 2, 0..n as Seat);
+            let other = seeds_of(&keys, 2, 0..n as Seat);
             assert_eq!(
                 keys.open(&b, &layer, &other, &mut cache).err(),
                 Some(LayerError::TooFew { valid: 0, need: t })
@@ -861,7 +1008,7 @@ fn a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer() {
             let later = books[dealer as usize]
                 .layer(&bind(dealer, 2), b"payload")
                 .unwrap();
-            let all2 = seeds_of(&keys, &books, 2, 0..n as Seat);
+            let all2 = seeds_of(&keys, 2, 0..n as Seat);
             let key2 = keys
                 .open(&bind(dealer, 2), &later, &all2, &mut cache)
                 .unwrap()
@@ -875,10 +1022,10 @@ fn a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer() {
 /// round, a layer bound to another vote, and any altered field.
 #[test]
 fn a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote() {
-    let (keys, books) = epoch_books(7, 2, 3);
+    let (keys, mut books) = epoch_books(7, 2, 3);
     let b = bind(2, 1);
     let layer = books[2].layer(&b, b"payload").unwrap();
-    let all = seeds_of(&keys, &books, 1, 0..7);
+    let all = seeds_of(&keys, 1, 0..7);
     let mut cache = LagrangeCache::new();
     let mut open = |b: &Binding, l: &Layer| keys.open(b, l, &all, &mut cache).map(|o| o.payload);
     assert_eq!(open(&b, &layer).unwrap(), b"payload");
@@ -940,14 +1087,14 @@ fn a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote() {
     let mut l = layer.clone();
     l.corrections[1][3] = (l.corrections[1][3] + 1) % Q;
     assert_eq!(open(&b, &l).unwrap(), b"payload");
-    let five = seeds_of(&keys, &books, 1, [0, 1, 2, 3, 6]);
+    let five = seeds_of(&keys, 1, [0, 1, 2, 3, 6]);
     assert_eq!(
         keys.open(&b, &l, &five, &mut LagrangeCache::new()).err(),
         Some(LayerError::TooFew { valid: 4, need: 5 })
     );
     let mut l = layer.clone();
     l.tags[0][0] ^= 1;
-    let five = seeds_of(&keys, &books, 1, [0, 1, 2, 3, 4]);
+    let five = seeds_of(&keys, 1, [0, 1, 2, 3, 4]);
     assert_eq!(
         keys.open(&b, &l, &five, &mut LagrangeCache::new()).err(),
         Some(LayerError::TooFew { valid: 4, need: 5 })
@@ -1000,7 +1147,7 @@ fn a_false_or_missing_pad_grant_costs_only_that_holders_share() {
     books[2] = dealer;
     let b = bind(2, 0);
     let layer = books[2].layer(&b, b"payload").unwrap();
-    let all = seeds_of(&keys, &books, 0, 0..7);
+    let all = seeds_of(&keys, 0, 0..7);
     assert_eq!(
         keys.open(&b, &layer, &all, &mut LagrangeCache::new()).err(),
         Some(LayerError::TooFew { valid: 4, need: 5 }),
@@ -1032,11 +1179,11 @@ fn a_false_or_missing_pad_grant_costs_only_that_holders_share() {
     books[2] = dealer;
     let layer = books[2].layer(&b, b"payload").unwrap();
     for seats in [vec![0u16, 2, 3, 4, 5], (0..7).collect()] {
-        let seeds = seeds_of(&keys, &books, 0, seats);
+        let seeds = seeds_of(&keys, 0, seats);
         let opened = keys.open(&b, &layer, &seeds, &mut LagrangeCache::new());
         assert_eq!(opened.unwrap().payload, b"payload");
     }
-    let with_a_liar = seeds_of(&keys, &books, 0, [0, 1, 2, 3, 4]);
+    let with_a_liar = seeds_of(&keys, 0, [0, 1, 2, 3, 4]);
     assert_eq!(
         keys.open(&b, &layer, &with_a_liar, &mut LagrangeCache::new())
             .err(),
@@ -1045,7 +1192,7 @@ fn a_false_or_missing_pad_grant_costs_only_that_holders_share() {
     // The liars' own layers are unaffected.
     let b1 = bind(1, 0);
     let l1 = books[1].layer(&b1, b"mine").unwrap();
-    let five = seeds_of(&keys, &books, 0, [1, 2, 3, 4, 5]);
+    let five = seeds_of(&keys, 0, [1, 2, 3, 4, 5]);
     assert_eq!(
         keys.open(&b1, &l1, &five, &mut LagrangeCache::new())
             .unwrap()
@@ -1054,8 +1201,99 @@ fn a_false_or_missing_pad_grant_costs_only_that_holders_share() {
     );
 }
 
-/// Seeds of a decided height are destroyed, and a round outside the epoch
-/// has no layer.
+/// Once a validator has made its layer of a round, its state holds nothing
+/// that yields the layer's sealing key: the pads it was granted for the
+/// round, its own included, and its seed of the round are gone, and it makes
+/// no second layer for the round. Every other round, of the same height and
+/// of the next, is as it was. Nobody else is affected: the layer opens with
+/// 2f+1 seeds as before, and the validator's seed, which the layer carries,
+/// still counts toward the others' keys.
+#[test]
+fn a_validator_that_made_its_layer_no_longer_opens_it() {
+    let (keys, mut books) = epoch_books(7, 2, 3);
+    let t = keys.setup.threshold();
+    let wiped: Vec<(Seat, Limbs)> = (0..7).map(|m| (m, [0; LIMBS])).collect();
+    let before: Vec<Vec<(Seat, Limbs)>> = (0..keys.setup.count())
+        .map(|i| books[3].held(i))
+        .collect();
+    let at = |height: u64, round: u32| Binding {
+        height,
+        ..bind(3, round)
+    };
+    let b = at(1, 1);
+    let index = keys.setup.index(1, 1).unwrap();
+    let mut cache = LagrangeCache::new();
+    let sent = books[3].layer(&b, b"payload").unwrap();
+    // What it held before the vote were the shares of the key.
+    assert_eq!(
+        keys.open_with_pads(&b, &sent, before[index as usize].clone(), &mut cache)
+            .unwrap()
+            .payload,
+        b"payload"
+    );
+    // What it holds after the vote opens nothing.
+    assert_eq!(books[3].held(index), wiped);
+    assert_eq!(
+        keys.open_with_pads(&b, &sent, books[3].held(index), &mut cache)
+            .err(),
+        Some(LayerError::TooFew { valid: 0, need: t })
+    );
+    assert!(books[3].seeds.open(index).is_none());
+    // A second layer for the round is not made: not the same one again, and
+    // not one for another block or payload, which would seal twice under one
+    // key.
+    assert!(books[3].layer(&b, b"payload").is_none());
+    let other = Binding {
+        block: [8; 32],
+        ..b
+    };
+    assert!(books[3].layer(&other, b"other").is_none());
+    assert!(books[3].layer_unspent(&b, b"payload").is_none());
+    // Every other round is as it was, and its layer is the one its pads open.
+    for (height, round) in [(1, 0), (1, 2), (2, 0), (2, 1), (2, 2)] {
+        let i = keys.setup.index(height, round).unwrap();
+        assert_ne!(i, index);
+        assert_eq!(
+            books[3].held(i),
+            before[i as usize],
+            "height {height} round {round}"
+        );
+        assert!(books[3].seeds.open(i).is_some());
+        let layer = books[3].layer(&at(height, round), b"next").unwrap();
+        let pads = before[i as usize].clone();
+        assert_eq!(
+            keys.open_with_pads(&at(height, round), &layer, pads, &mut cache)
+                .unwrap()
+                .payload,
+            b"next"
+        );
+        assert_eq!(books[3].held(i), wiped);
+    }
+    // The layer is still what any 2f+1 seeds of its round open, the sender's
+    // own among them or not.
+    for seats in [[0, 1, 2, 3, 4], [0, 1, 2, 5, 6]] {
+        let seeds = seeds_of(&keys, 1, seats);
+        let opened = keys.open(&b, &sent, &seeds, &mut cache);
+        assert_eq!(opened.unwrap().payload, b"payload");
+    }
+    assert_eq!(seeds_of(&keys, 1, [3])[&3], sent.opening.seed);
+    // And the sender still counts as a holder in the others' keys of the
+    // round, by the seed its layer carries.
+    let b0 = bind(0, 1);
+    let theirs = books[0].layer(&b0, b"theirs").unwrap();
+    let mut seeds = seeds_of(&keys, 1, [1, 2, 4, 5]);
+    assert_eq!(
+        keys.open(&b0, &theirs, &seeds, &mut cache).err(),
+        Some(LayerError::TooFew { valid: 4, need: t })
+    );
+    seeds.extend(keys.seeds(1, 1, [(3, &sent)]));
+    let opened = keys.open(&b0, &theirs, &seeds, &mut cache);
+    assert_eq!(opened.unwrap().payload, b"theirs");
+}
+
+/// A round's seed and pads are destroyed when its layer is made, those of
+/// the other rounds of a height when the height is erased, and a round
+/// outside the epoch has no layer.
 #[test]
 fn seeds_are_erased_by_height_and_absent_outside_the_epoch() {
     let (keys, mut books) = epoch_books(4, 2, 2);
@@ -1083,57 +1321,69 @@ fn seeds_are_erased_by_height_and_absent_outside_the_epoch() {
             )
             .is_none()
     );
-    // Before the height is erased the dealer's own pads open its layer:
-    // they are all the shares of its sealing key.
-    let sent = books[0].layer(&bind(0, 1), b"payload").unwrap();
+    // The pads a dealer was granted for a round are all the shares of its
+    // sealing key of that round: they open the layer it makes.
+    let own_pads = |book: &RoundBook, height: u64, round: u32| -> Vec<(Seat, Limbs)> {
+        let index = keys.setup.index(height, round).unwrap();
+        (0..4).map(|m| (m, book.granted(m, index).unwrap())).collect()
+    };
+    let wiped: Vec<(Seat, Limbs)> = (0..4).map(|m| (m, [0; LIMBS])).collect();
     let later = Binding {
         height: 2,
         ..bind(0, 1)
     };
-    let sent_later = books[0].layer(&later, b"payload").unwrap();
-    let own_pads = |book: &RoundBook, height: u64| -> Vec<(Seat, Limbs)> {
-        let index = keys.setup.index(height, 1).unwrap();
-        (0..4).map(|m| (m, book.granted(m, index).unwrap())).collect()
-    };
     let mut cache = LagrangeCache::new();
+    let (before, before_later) = (own_pads(&books[0], 1, 1), own_pads(&books[0], 2, 1));
+    let sent = books[0].layer(&bind(0, 1), b"payload").unwrap();
     assert_eq!(
-        keys.open_with_pads(&bind(0, 1), &sent, own_pads(&books[0], 1), &mut cache)
+        keys.open_with_pads(&bind(0, 1), &sent, before, &mut cache)
+            .unwrap()
+            .payload,
+        b"payload"
+    );
+    // Once the layer is made they are gone, before any decision: the
+    // dealer's state does not open the layer it sent,
+    assert_eq!(own_pads(&books[0], 1, 1), wiped);
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 1), &sent, own_pads(&books[0], 1, 1), &mut cache)
+            .err(),
+        Some(LayerError::TooFew { valid: 0, need: 3 })
+    );
+    // and it makes no second layer for the round.
+    assert!(books[0].layer(&bind(0, 1), b"payload").is_none());
+    // Round 0 of the height, in which the dealer has sent no layer, is as it
+    // was: its pads open the layer the dealer would send.
+    let unsent = books[0].layer_unspent(&bind(0, 0), b"payload").unwrap();
+    let kept = own_pads(&books[0], 1, 0);
+    assert_ne!(kept, wiped);
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 0), &unsent, kept, &mut cache)
             .unwrap()
             .payload,
         b"payload"
     );
     books[0].erase_height(1);
-    assert!(books[0].layer(&bind(0, 0), b"").is_none());
-    assert!(books[0].layer(&bind(0, 1), b"").is_none());
-    // Afterwards they do not, for any round of the height, and the pads of
-    // the next height are untouched.
+    // After the erasure no round of the height has a pad or opens. (This is
+    // read before any further call of `layer`, which would spend the round
+    // itself.)
     for round in 0..2 {
-        let index = keys.setup.index(1, round).unwrap();
-        for m in 0..4 {
-            assert_eq!(books[0].granted(m, index), Some([0; LIMBS]));
-        }
+        assert_eq!(own_pads(&books[0], 1, round), wiped);
     }
     assert_eq!(
-        keys.open_with_pads(&bind(0, 1), &sent, own_pads(&books[0], 1), &mut cache)
+        keys.open_with_pads(&bind(0, 0), &unsent, own_pads(&books[0], 1, 0), &mut cache)
             .err(),
         Some(LayerError::TooFew { valid: 0, need: 3 })
     );
+    assert!(books[0].layer(&bind(0, 0), b"").is_none());
+    assert!(books[0].layer(&bind(0, 1), b"").is_none());
+    // The pads of the next height are untouched.
+    assert_eq!(own_pads(&books[0], 2, 1), before_later);
+    let sent_later = books[0].layer(&later, b"payload").unwrap();
     assert_eq!(
-        keys.open_with_pads(&later, &sent_later, own_pads(&books[0], 2), &mut cache)
+        keys.open_with_pads(&later, &sent_later, before_later, &mut cache)
             .unwrap()
             .payload,
         b"payload"
-    );
-    assert!(
-        books[0]
-            .layer(
-                &Binding {
-                    height: 2,
-                    ..bind(0, 1)
-                },
-                b""
-            )
-            .is_some()
     );
     assert!(RoundSetup::new(9, 1, 3, 1, 1, 1).is_none());
     assert!(RoundSetup::new(9, 1, 4, 1, 0, 1).is_none());
@@ -1141,11 +1391,11 @@ fn seeds_are_erased_by_height_and_absent_outside_the_epoch() {
 }
 
 /// A holder that granted nothing gets a stand-in pad from a secret of the
-/// dealer's. That secret is one per round and goes with the height, so the
-/// dealer's state after the decision does not open its layer even when
-/// enough holders granted nothing.
+/// dealer's. That secret is one per round and goes when the round's layer is
+/// made, or with the height when none was, so the dealer's state after its
+/// vote does not open its layer even when enough holders granted nothing.
 #[test]
-fn stand_in_pads_are_erased_with_the_height() {
+fn stand_in_pads_are_erased_with_the_layer_and_with_the_height() {
     let setup = Arc::new(RoundSetup::new(9, 1, 4, 1, 2, 2).unwrap());
     let seeds: Vec<RoundSeeds> = (0..4 as Seat)
         .map(|seat| {
@@ -1161,38 +1411,43 @@ fn stand_in_pads_are_erased_with_the_height() {
     let grant = seeds[1].grant(0);
     let mut dealer = RoundBook::new(keys.clone(), seeds.into_iter().next().unwrap());
     dealer.receive(1, grant);
+    let (zeroth, first, second) = (
+        keys.setup.index(1, 0).unwrap(),
+        keys.setup.index(1, 1).unwrap(),
+        keys.setup.index(2, 1).unwrap(),
+    );
     let later = Binding {
         height: 2,
         ..bind(0, 1)
     };
-    let sent = dealer.layer(&bind(0, 1), b"payload").unwrap();
-    let sent_later = dealer.layer(&later, b"payload").unwrap();
-    let (first, second) = (
-        keys.setup.index(1, 1).unwrap(),
-        keys.setup.index(2, 1).unwrap(),
-    );
+    let wiped: Vec<(Seat, Limbs)> = vec![(0, [0; LIMBS]), (1, [0; LIMBS])];
     let mut cache = LagrangeCache::new();
-    // Its two granted pads are below the threshold of three.
-    let granted = (0..2).map(|m| (m, dealer.granted(m, first).unwrap()));
+    // Before the layer the dealer's state yields a pad for every seat: two
+    // granted, two stand-ins.
+    let before = dealer.held(first);
+    assert_eq!(before.len(), 4);
+    let stood_in = before[2].1;
+    assert_eq!(dealer.seeds.stand_in_from(first, 2, first), Some(stood_in));
+    let sent = dealer.layer(&bind(0, 1), b"payload").unwrap();
+    // Its two granted pads are below the threshold of three; with the
+    // stand-ins it held, the layer opens.
     assert_eq!(
-        keys.open_with_pads(&bind(0, 1), &sent, granted, &mut cache)
+        keys.open_with_pads(&bind(0, 1), &sent, before[..2].to_vec(), &mut cache)
             .err(),
         Some(LayerError::TooFew { valid: 2, need: 3 })
     );
-    assert_eq!(dealer.held(first).len(), 4);
-    let stood_in = dealer.held(first)[2].1;
-    assert_eq!(dealer.seeds.stand_in_from(first, 2, first), Some(stood_in));
     assert_eq!(
-        keys.open_with_pads(&bind(0, 1), &sent, dealer.held(first), &mut cache)
+        keys.open_with_pads(&bind(0, 1), &sent, before, &mut cache)
             .unwrap()
             .payload,
         b"payload"
     );
-    dealer.erase_height(1);
+    // Making the layer destroyed the round's stand-in seed with the granted
+    // pads: the state the dealer is left with opens nothing.
     assert_eq!(
         dealer.held(first),
-        vec![(0, [0; LIMBS]), (1, [0; LIMBS])],
-        "no stand-in pad after the erasure"
+        wiped,
+        "no stand-in pad once the layer is made"
     );
     assert_eq!(
         keys.open_with_pads(&bind(0, 1), &sent, dealer.held(first), &mut cache)
@@ -1204,8 +1459,39 @@ fn stand_in_pads_are_erased_with_the_height() {
     for kept in 0..keys.setup.count() {
         assert_ne!(dealer.seeds.stand_in_from(kept, 2, first), Some(stood_in));
     }
+    // A round in which the dealer sent no layer keeps its stand-in seed
+    // until the height is erased.
+    let unsent = dealer.layer_unspent(&bind(0, 0), b"payload").unwrap();
+    let before = dealer.held(zeroth);
+    assert_eq!(before.len(), 4);
+    let stood_in = before[3].1;
     assert_eq!(
-        keys.open_with_pads(&later, &sent_later, dealer.held(second), &mut cache)
+        keys.open_with_pads(&bind(0, 0), &unsent, before, &mut cache)
+            .unwrap()
+            .payload,
+        b"payload"
+    );
+    dealer.erase_height(1);
+    assert_eq!(
+        dealer.held(zeroth),
+        wiped,
+        "no stand-in pad after the erasure"
+    );
+    assert_eq!(
+        keys.open_with_pads(&bind(0, 0), &unsent, dealer.held(zeroth), &mut cache)
+            .err(),
+        Some(LayerError::TooFew { valid: 0, need: 3 })
+    );
+    assert!(dealer.layer(&bind(0, 0), b"").is_none());
+    for kept in 0..keys.setup.count() {
+        assert_ne!(dealer.seeds.stand_in_from(kept, 3, zeroth), Some(stood_in));
+    }
+    // The next height is untouched.
+    let before = dealer.held(second);
+    assert_eq!(before.len(), 4);
+    let sent_later = dealer.layer(&later, b"payload").unwrap();
+    assert_eq!(
+        keys.open_with_pads(&later, &sent_later, before, &mut cache)
             .unwrap()
             .payload,
         b"payload"
@@ -1283,11 +1569,17 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
     let grants: Vec<Vec<Limbs>> = seeds.iter().map(|s| s.grant(0)).collect();
     let grant_ms = start.elapsed().as_secs_f64() * 1e3 / n as f64;
     let grant_bytes = crate::ring::packed_len(setup.count() as usize * LIMBS, Q_BITS);
-    let index = setup.index(1, 0).unwrap();
-    let released: BTreeMap<Seat, [u8; 32]> = seeds
-        .iter()
-        .take(t)
-        .map(|s| (s.seat, s.open(index).unwrap().seed))
+    // The two layers measured below are those of rounds 0 and 1: a book
+    // makes one layer for a round.
+    let released: Vec<BTreeMap<Seat, [u8; 32]>> = (0..2)
+        .map(|round| {
+            let index = setup.index(1, round).unwrap();
+            seeds
+                .iter()
+                .take(t)
+                .map(|s| (s.seat, s.open(index).unwrap().seed))
+                .collect()
+        })
         .collect();
     let mut seeds = seeds.into_iter();
     let mut book = RoundBook::new(keys.clone(), seeds.next().unwrap());
@@ -1304,7 +1596,8 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
         (n - 1) as f64 * grant_bytes as f64 / 1e6
     );
     let mut x = Xof::new(&[b"measure-layer"]);
-    let depth = pool_slots.next_power_of_two().trailing_zeros() as usize;
+    // A validator's share tree has a leaf per slot and sign candidate.
+    let depth = (pool_slots * CANDIDATES).next_power_of_two().trailing_zeros() as usize;
     let share = |x: &mut Xof, slot: u32| VoteShare {
         pool: x.bytes(),
         slot,
@@ -1315,8 +1608,9 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
         },
         salt: x.bytes(),
     };
-    let b = bind(0, 0);
-    for slots in [1usize, 2] {
+    for (round, slots) in [(0u32, 1usize), (1, 2)] {
+        let b = bind(0, round);
+        let released = &released[round as usize];
         let payload = encode_vote_shares(
             &(0..slots as u32)
                 .map(|i| share(&mut x, i))
@@ -1331,10 +1625,10 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
         assert_eq!(layer.encode().len(), outer + inner);
         let start = Instant::now();
         let mut cache = LagrangeCache::new();
-        let opened = keys.open(&b, &layer, &released, &mut cache).unwrap();
+        let opened = keys.open(&b, &layer, released, &mut cache).unwrap();
         let first = start.elapsed().as_secs_f64() * 1e3;
         let start = Instant::now();
-        keys.open(&b, &layer, &released, &mut cache).unwrap();
+        keys.open(&b, &layer, released, &mut cache).unwrap();
         let next = start.elapsed().as_secs_f64() * 1e3;
         assert_eq!(opened.payload, payload);
         println!("layer with {slots} slot share(s) of a {pool_slots}-slot pool:");
@@ -1353,10 +1647,24 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
             "  build {build:.2} ms; open {first:.2} ms for the first layer of a seat set, {next:.2} ms for each further one"
         );
     }
+    let one = share(&mut x, 0);
+    let release = SignedRelease {
+        rel: Release {
+            pool: one.pool,
+            slot: one.slot,
+            seat: 0,
+            block: [0; 32],
+            cert: [0; 32],
+            share: one.share.clone(),
+            path: one.path.clone(),
+            salt: one.salt,
+        },
+        sig: vec![],
+    };
     println!(
         "bare precommit: {} B; release after decision: {} B plus its signature",
         crate::sig::SIG_LEN + 48,
-        32 + 4 + 2 + 64 + crate::ring::packed_len(KN, Q_BITS) + 5 + 32 * depth,
+        release.wire_len().0,
     );
 }
 
@@ -1370,6 +1678,56 @@ fn measure_layer_n100() {
 #[ignore = "measurement"]
 fn measure_layer_n2000() {
     measure_layer(2000, 256, 4, 64);
+}
+
+/// The byte counts of a layer are those of its encoding, part by part and
+/// in all, for every combination of list lengths and for the layers a
+/// validator builds.
+#[test]
+fn a_layers_wire_length_is_the_length_of_its_encoding() {
+    let shape = |siblings: usize, corrections: usize, tags: usize, inner: usize| Layer {
+        opening: SeedOpening {
+            seed: [3; 32],
+            path: Path {
+                index: 5,
+                siblings: vec![[1; 32]; siblings],
+            },
+        },
+        corrections: vec![[Q - 1; LIMBS]; corrections],
+        tags: vec![[2; TAG_LEN]; tags],
+        inner: vec![4; inner],
+    };
+    let empty = shape(0, 0, 0, 0).encode().len();
+    let mut shapes = 0;
+    for siblings in [0, 1, 10, MAX_SEED_DEPTH] {
+        for corrections in [0, 1, 2, 33, 667] {
+            for tags in [0, 1, 100, 2000] {
+                for inner in [0, 1, 17, 2878] {
+                    let layer = shape(siblings, corrections, tags, inner);
+                    let (seed, corr, tag, sealed) = layer.wire_len();
+                    assert_eq!(layer.encode().len(), seed + corr + tag + sealed);
+                    // Each part is the growth of the encoding with its list.
+                    let alone = |l: Layer| l.encode().len() - empty;
+                    assert_eq!(seed - shape(0, 0, 0, 0).wire_len().0, alone(shape(siblings, 0, 0, 0)));
+                    assert_eq!(corr - 8, alone(shape(0, corrections, 0, 0)));
+                    assert_eq!(tag - 8, alone(shape(0, 0, tags, 0)));
+                    assert_eq!(sealed - 8, alone(shape(0, 0, 0, inner)));
+                    shapes += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((shapes, empty), (320, 32 + 4 + 4 * 8));
+    for n in [4usize, 7, 10, 100] {
+        let (keys, mut books) = epoch_books(n, 1, 2);
+        for (round, payload) in [(0, vec![]), (1, vec![9; 2878])] {
+            let layer = books[0].layer(&bind(0, round), &payload).unwrap();
+            let (seed, corr, tag, sealed) = layer.wire_len();
+            assert_eq!(layer.encode().len(), seed + corr + tag + sealed, "n = {n}");
+            assert_eq!(layer.corrections.len(), n - keys.setup.threshold());
+            assert!(layer.well_formed() && layer.bounded(n));
+        }
+    }
 }
 
 /// Two layers that differ are two messages: they have different digests,

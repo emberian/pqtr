@@ -398,6 +398,14 @@ fn losing_and_early_releases_are_evidence_and_honest_releases_are_not() {
     for r in [&sold, &other_block, &wrong, &early] {
         st.net.inject(r.rel.seat, Msg::Release(r.clone()));
     }
+    // The block of height 2 also carries an honest release of height 1,
+    // where an honest proposer would put it.
+    let on_time = st
+        .net
+        .releases(&st.pool, won)
+        .into_iter()
+        .find(|r| !z.contains(&r.rel.seat))
+        .unwrap();
     // Seat 3 prevotes two blocks in one round of height 2.
     st.vote(3, VoteKind::Prevote, 2, 0, Some(keccak(&[b"x"])));
     st.vote(3, VoteKind::Prevote, 2, 0, Some(keccak(&[b"y"])));
@@ -406,7 +414,7 @@ fn losing_and_early_releases_are_evidence_and_honest_releases_are_not() {
         height: 2,
         parent: b1.hash(),
         outcome: 1,
-        carried: vec![early.rel.digest()],
+        carried: vec![early.rel.digest(), on_time.rel.digest()],
         nonce: 7,
     };
     st.propose(2, 0, b2.clone(), -1);
@@ -418,6 +426,16 @@ fn losing_and_early_releases_are_evidence_and_honest_releases_are_not() {
     assert_eq!(node.decided[&2].0, b2);
 
     let pools = [st.pool.clone()];
+    // Both releases are in the decided block of height 2. The one of a slot
+    // of height 2 was there before its height was decided; the one of a slot
+    // of height 1 was carried one height after its own and convicts nobody.
+    let carried_by_b2 = |release: &SignedRelease| Evidence::EarlyRelease {
+        release: release.clone(),
+        block: b2.clone(),
+        cert: node.decided[&2].1.clone(),
+    };
+    assert_eq!(carried_by_b2(&early).verify(&st.net.chain, &pools), Some(3));
+    assert_eq!(carried_by_b2(&on_time).verify(&st.net.chain, &pools), None);
     let named = |want: fn(&Evidence) -> bool| -> Vec<Seat> {
         let mut seats: Vec<Seat> = node
             .evidence
@@ -1083,6 +1101,127 @@ fn a_node_far_behind_catches_up_from_messages_in_any_order() {
         matches!(m, Msg::Vote(v) if *from == 6 && v.height == 6 && v.round == 13 && v.block == Some(decided.hash()))
     });
     assert!(voted, "seat 6 voted for the block that was decided");
+}
+
+/// A run of decided blocks above `parent`, one per height from `from`, each
+/// with the precommits of the first quorum of seats.
+fn decisions(keys: &[Arc<crate::sig::SigningKey>], parent: Hash, from: u64, count: u64) -> Vec<Msg> {
+    let quorum = keys.len() - (keys.len() - 1) / 3;
+    let mut parent = parent;
+    (from..from + count)
+        .map(|height| {
+            let block = Block {
+                chain_id: 9,
+                height,
+                parent,
+                outcome: 0,
+                carried: vec![],
+                nonce: 0,
+            };
+            let id = block.hash();
+            let votes = (0..quorum as Seat)
+                .map(|s| Vote::sign(9, &keys[s as usize], s, VoteKind::Precommit, height, 0, Some(id)))
+                .collect();
+            parent = id;
+            let cert = Cert {
+                height,
+                round: 0,
+                block: id,
+                votes,
+            };
+            Msg::Decided { block, cert }
+        })
+        .collect()
+}
+
+/// Decisions of later heights arrive newest first. A node keeps those of
+/// the next heights and no other, and with the decision of its own height
+/// it applies all it holds.
+#[test]
+fn decisions_are_kept_for_the_next_heights_only() {
+    let (vks, keys) = roster(b"decisions-ahead", 4);
+    let chain = Arc::new(Chain::new(9, vks).unwrap());
+    let genesis = [7; 32];
+    let run = decisions(&keys, genesis, 1, DECISIONS_AHEAD + 4);
+    let mut node = Node::new(0, keys[0].clone(), chain, genesis, 1);
+    node.start_round(0);
+    for d in run.iter().skip(1).rev() {
+        node.handle(d);
+    }
+    let held = node.stored();
+    assert_eq!((node.height, held.decisions), (1, DECISIONS_AHEAD as usize));
+    node.handle(&run[0]);
+    let held = node.stored();
+    assert_eq!((node.height, held.decisions), (2 + DECISIONS_AHEAD, 0));
+}
+
+/// Row B3 of the input audit. Valid decisions of 3000 heights arrive newest
+/// first, then the decision of the node's own height. Applying what the
+/// node holds takes no more stack than one decision does: the node runs on
+/// a thread with a stack of 1 MiB, where a call that went one level deeper
+/// per decision would not return. In ascending order every decision is
+/// applied as it arrives.
+#[test]
+fn decisions_newest_first_are_applied_without_a_deeper_stack() {
+    const HEIGHTS: u64 = 3000;
+    let small = std::thread::Builder::new().stack_size(1 << 20);
+    let node = small.spawn(|| {
+        let (vks, keys) = roster(b"decisions-newest-first", 4);
+        let chain = Arc::new(Chain::new(9, vks).unwrap());
+        let genesis = [7; 32];
+        let run = decisions(&keys, genesis, 1, HEIGHTS);
+        let mut node = Node::new(0, keys[0].clone(), chain, genesis, 1);
+        node.start_round(0);
+        for d in run.iter().skip(1).rev() {
+            node.handle(d);
+        }
+        node.handle(&run[0]);
+        let reached = node.height;
+        for d in &run {
+            node.handle(d);
+        }
+        (reached, node.height, node.stored())
+    });
+    let (reached, height, held) = node.unwrap().join().expect("the node's thread returned");
+    assert_eq!(reached, 2 + DECISIONS_AHEAD);
+    assert_eq!((height, held.decisions, held.decided), (HEIGHTS + 1, 0, DECIDED_KEPT as usize));
+}
+
+/// A precommit timeout in the last round a vote can name leaves the node
+/// where it is, and the node sends nothing. Were the round to wrap, the
+/// others' votes would bring the node back to this round and it would vote
+/// in it a second time: here for the proposal it had timed out on, against
+/// its own prevote for nil.
+#[test]
+fn a_precommit_timeout_in_the_last_round_changes_nothing() {
+    let (vks, keys) = roster(b"last-round", 4);
+    let chain = Arc::new(Chain::new(9, vks).unwrap());
+    let last = u32::MAX;
+    // At height 2 seat 1 proposes in the last round and seat 2 in round 0.
+    assert_eq!((chain.proposer(2, last), chain.proposer(2, 0)), (1, 2));
+    let genesis = [7; 32];
+    let mut node = Node::new(0, keys[0].clone(), chain, genesis, 2);
+    node.start_round(last);
+    let own = node.timeout(Timeout::Propose);
+    assert!(matches!(&own[..], [Msg::Vote(v)] if v.kind == VoteKind::Prevote && v.block.is_none()));
+    let block = Block {
+        chain_id: 9,
+        height: 2,
+        parent: genesis,
+        outcome: 0,
+        carried: vec![],
+        nonce: 0,
+    };
+    let late = Proposal::sign(&keys[1], 1, last, block, -1);
+    assert!(node.handle(&Msg::Proposal(late)).is_empty());
+    // The other three precommit nil: a quorum of precommits is in.
+    for seat in 1..4u16 {
+        let key = &keys[seat as usize];
+        let v = Vote::sign(9, key, seat, VoteKind::Precommit, 2, last, None);
+        assert!(node.handle(&Msg::Vote(v)).is_empty());
+    }
+    assert!(node.timeout(Timeout::Precommit).is_empty());
+    assert_eq!((node.height, node.round), (2, last));
 }
 
 /// What a caller can hand the public functions of the chain, the pool and

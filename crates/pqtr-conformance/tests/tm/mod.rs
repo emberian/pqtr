@@ -109,6 +109,9 @@ pub struct Tm {
     pub pool: Option<Arc<PoolPublic>>,
     pub round_keys: Option<Arc<RoundKeys>>,
     pub loot: BTreeMap<Seat, (Vec<ShareBook>, Option<RoundBook>)>,
+    /// The round seeds the adversary has read from the looted round books, by (seat,
+    /// height, round).
+    pub loot_seeds: BTreeMap<(Seat, u64, u32), [u8; 32]>,
     /// (height, seat, round) of every vote a node sent with a layer.
     pub layers: BTreeSet<(u64, Seat, u32)>,
     /// (seat, slot, block) of every release a node sent.
@@ -187,6 +190,7 @@ impl Tm {
             pool: None,
             round_keys: None,
             loot: BTreeMap::new(),
+            loot_seeds: BTreeMap::new(),
             layers: BTreeSet::new(),
             releases: vec![],
             delivered: BTreeSet::new(),
@@ -865,9 +869,11 @@ impl Tm {
                 _ => None,
             });
             let mut seeds = keys.seeds(height, v.round, layered);
-            // The adversary's own seeds of the round: a corrupt seat's book reveals its seed
-            // in any layer it makes for the round.
-            for (seat, (_, book)) in &self.loot {
+            // The adversary's own seeds of the round. A corrupt seat's book reveals its seed
+            // in the layer it makes for the round, and it makes one layer for a round, so
+            // the adversary keeps the seed it read. The book of a seat corrupted after it
+            // sent the round's layer holds no seed of the round: that seed is in the log.
+            for (seat, (_, book)) in &mut self.loot {
                 let own = Binding {
                     chain_id: CHAIN_ID,
                     height,
@@ -875,8 +881,12 @@ impl Tm {
                     seat: *seat,
                     block: [0; 32],
                 };
-                if let Some(layer) = book.as_ref().and_then(|b| b.layer(&own, &[])) {
-                    seeds.insert(*seat, layer.opening.seed);
+                let at = (*seat, height, v.round);
+                if let Some(layer) = book.as_mut().and_then(|b| b.layer(&own, &[])) {
+                    self.loot_seeds.insert(at, layer.opening.seed);
+                }
+                if let Some(seed) = self.loot_seeds.get(&at) {
+                    seeds.insert(*seat, *seed);
                 }
             }
             let bind: Binding = v.binding(CHAIN_ID).expect("a non-nil vote");

@@ -13,7 +13,7 @@ use crate::tests::*;
 use crate::tests_bft::*;
 use crate::validator::{INBOX_PER_DEALER, Validator};
 use pqtr_core::merkle::Path;
-use pqtr_core::{Slot, keccak};
+use pqtr_core::{Hash, Slot, keccak};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -731,6 +731,134 @@ fn a_proposer_carries_one_verified_release_per_seat_and_slot() {
     assert_eq!(own.count(), 2);
     assert!(carried.len() <= 7 * 3);
     st.assert_evidence_names_only(&[3]);
+}
+
+/// Row B6 of the input audit, the upper end of what a node keeps: a release
+/// of a slot more than [HEIGHTS_AHEAD] heights above the node's own is
+/// dropped, however well it verifies. Neither a block of the next height nor
+/// the decision of the node's height has a use for it.
+#[test]
+fn a_release_of_a_slot_far_ahead_is_not_kept() {
+    let mut st = stage("audit-far-slot", &[3]);
+    let edge = 1 + HEIGHTS_AHEAD;
+    let mut later = pool_for(&st.world, "audit-far-pool", (9, 1, 1), edge..edge + 2, &[0]);
+    let mut take = |seat: Seat| {
+        let at = later.books.iter().position(|b| b.seat == seat).unwrap();
+        later.books.remove(at)
+    };
+    let (mut book3, book0) = (take(3), take(0));
+    let pool = later.pool.clone();
+    let slot_at = |round| {
+        let slot = Slot {
+            chain_id: 9,
+            epoch: 1,
+            round,
+            outcome: 0,
+        };
+        pool.slot_index(&slot).unwrap()
+    };
+    let key3 = st.world.keys[3].clone();
+    let near = book3.release(&key3, slot_at(edge), [1; 32], [0; 32]).unwrap();
+    let far = book3.release(&key3, slot_at(edge + 1), [1; 32], [0; 32]).unwrap();
+    assert_eq!(verify_release(&pool, &far), Ok(()));
+    let node = st.net.nodes[0].as_mut().unwrap();
+    assert!(node.add_pool(pool.clone(), book0).unwrap().is_empty());
+    let before = node.stored().releases;
+    assert_eq!(node.height + HEIGHTS_AHEAD, edge);
+    node.handle(&Msg::Release(far));
+    assert_eq!(node.stored().releases, before);
+    node.handle(&Msg::Release(near));
+    assert_eq!(node.stored().releases, before + 1);
+}
+
+/// A release that a decided block carries at or below its slot's height is
+/// evidence whichever comes first, the release or the decision of the block:
+/// a node that holds the release judges it at the decision, and one that
+/// sees it afterwards judges it against the blocks it keeps, also when the
+/// slot is further ahead than the releases it stores, and when the seat's
+/// places for the slot are taken by other releases.
+#[test]
+fn an_early_release_is_evidence_whichever_comes_first() {
+    // Seat 1 proposes height 1 and seat 3 height 3; both are corrupt, so
+    // the honest nodes decide heights 1 and 2 and stay at height 3.
+    let z = [1u16, 3];
+    let mut st = stage("audit-early-order", &z);
+    let honest = [0u16, 2, 4, 5, 6];
+    let far_round = 3 + HEIGHTS_AHEAD + 1;
+    let mut later = pool_for(&st.world, "audit-early-far", (9, 1, 1), far_round..far_round + 1, &[0]);
+    let mut book3 = None;
+    for book in later.books.drain(..) {
+        match st.net.nodes[book.seat as usize].as_mut() {
+            Some(node) => assert!(node.add_pool(later.pool.clone(), book).unwrap().is_empty()),
+            None if book.seat == 3 => book3 = Some(book),
+            None => {}
+        }
+    }
+    let pools = [st.pool.clone(), later.pool.clone()];
+    let key3 = st.world.keys[3].clone();
+    // Before any height is decided seat 3 signs a release of a slot of
+    // height 2, twice more under other blocks, and a release of a slot
+    // further ahead than a node keeps releases for.
+    let near_slot = st.slot(2, 1);
+    let near = st.loot.get_mut(&3).unwrap().release(&key3, near_slot, [1; 32], [0; 32]).unwrap();
+    let other = |block: u8| {
+        let mut r = near.clone();
+        r.rel.block = [block; 32];
+        r.sig = key3.sign(&r.rel.digest());
+        r
+    };
+    let far = book3.unwrap().release(&key3, 0, [1; 32], [0; 32]).unwrap();
+    let near_at = st.net.inject(3, Msg::Release(near.clone()));
+    let others_at = [2, 3].map(|block| st.net.inject(3, Msg::Release(other(block))));
+    let far_at = st.net.inject(3, Msg::Release(far.clone()));
+    let far_again = st.net.inject(3, Msg::Release(far.clone()));
+    st.net.start();
+    // Seat 0 has both before the block that carries them. Seat 2 has the
+    // two that no block carries, which fill seat 3's places for the slot.
+    st.net.deliver(near_at, 0);
+    st.net.deliver(far_at, 0);
+    others_at.iter().for_each(|&at| st.net.deliver(at, 2));
+    let b1 = Block {
+        chain_id: 9,
+        height: 1,
+        parent: st.genesis,
+        outcome: 0,
+        carried: vec![near.rel.digest(), far.rel.digest()],
+        nonce: 1,
+    };
+    st.propose(1, 0, b1.clone(), -1);
+    st.net.deliver_where(&honest, |_, m| !matches!(m, Msg::Release(r) if r.rel.seat == 3));
+    let node = |st: &Stage, seat: Seat| -> (u64, Vec<(Hash, u32)>) {
+        let node = st.net.nodes[seat as usize].as_ref().unwrap();
+        assert_eq!(node.decided[&1].0, b1);
+        let mut early = vec![];
+        for ev in &node.evidence {
+            assert_eq!(ev.verify(&st.net.chain, &pools), Some(3), "{ev:?}");
+            if let Evidence::EarlyRelease { release, block, .. } = ev {
+                assert_eq!(*block, b1);
+                early.push((release.rel.pool, release.rel.slot));
+            }
+        }
+        (node.height, early)
+    };
+    let (near_key, far_key) = ((near.rel.pool, near.rel.slot), (far.rel.pool, far.rel.slot));
+    // Seat 0 held the nearer release at the decision; the other it had
+    // dropped. Seat 2 holds no release that a block carries.
+    assert_eq!(node(&st, 0), (3, vec![near_key]));
+    assert_eq!(node(&st, 2), (3, vec![]));
+    // Seat 2 sees the nearer one after the decision, its places taken: it
+    // is judged and not kept.
+    let places = |st: &Stage| st.net.nodes[2].as_ref().unwrap().stored().releases;
+    assert_eq!(places(&st), 5 * 2 + RELEASES_PER_SEAT);
+    st.net.deliver(near_at, 2);
+    assert_eq!(node(&st, 2).1, vec![near_key]);
+    assert_eq!(places(&st), 5 * 2 + RELEASES_PER_SEAT);
+    // The other reaches seat 0 again, its slot still too far ahead to keep.
+    assert!(3 + HEIGHTS_AHEAD < far_round);
+    let held = st.net.nodes[0].as_ref().unwrap().stored().releases;
+    st.net.deliver(far_again, 0);
+    assert_eq!(node(&st, 0).1, vec![near_key, far_key]);
+    assert_eq!(st.net.nodes[0].as_ref().unwrap().stored().releases, held);
 }
 
 /// Row B8 of the input audit. An opening is checked for size and shape when

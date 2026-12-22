@@ -294,9 +294,10 @@ pub const MAX_SEED_DEPTH: usize = 32;
 pub const MAX_INNER: usize = 1 << 20;
 
 impl Layer {
-    /// Every correction limb is reduced and no list is longer than its
-    /// length field on the wire can say. A vote whose layer fails this is
-    /// not a vote: [crate::bft::Vote::verify] refuses it before anything
+    /// Every correction limb is reduced, the seed path is no deeper than
+    /// its 32-bit index allows, and no list is longer than a 16-bit count
+    /// (the payload, a 32-bit one) can say. A vote whose layer fails this
+    /// is not a vote: [crate::bft::Vote::verify] refuses it before anything
     /// reads the layer.
     pub fn well_formed(&self) -> bool {
         self.opening.path.siblings.len() <= MAX_SEED_DEPTH
@@ -313,11 +314,12 @@ impl Layer {
         self.corrections.len() <= n && self.tags.len() <= n && self.inner.len() <= MAX_INNER
     }
 
-    /// Injective encoding of whatever the sender put in the layer, valid or
-    /// not: every list carries its full length and every limb is written in
-    /// full. The digest a vote signs is over this, so no two layers share a
-    /// signature. (Limbs packed at Q_BITS run into each other when one is
-    /// not reduced, and a length cut to its field wraps.)
+    /// The layer on the wire: an injective encoding of whatever the sender
+    /// put in it, valid or not. Every list carries its length in 8 bytes
+    /// and every limb is written in 4. The digest a vote signs is over
+    /// this, so no two layers share a signature. (Limbs packed at Q_BITS
+    /// run into each other when one is not reduced, and a length cut to a
+    /// shorter field wraps.)
     pub fn encode(&self) -> Vec<u8> {
         let len = |n: usize, out: &mut Vec<u8>| out.extend((n as u64).to_le_bytes());
         let mut out = vec![];
@@ -342,18 +344,20 @@ impl Layer {
         keccak(&[b"pqtr/tske/v1/layer-digest", &self.encode()])
     }
 
-    /// Bytes on the wire: (seed and path, corrections, tags, sealed payload).
+    /// The length of [Self::encode] by part: (seed and path, corrections,
+    /// tags, sealed payload).
     pub fn wire_len(&self) -> (usize, usize, usize, usize) {
         (
-            32 + 5 + 32 * self.opening.path.siblings.len(),
-            2 + packed_len(self.corrections.len() * LIMBS, Q_BITS),
-            2 + TAG_LEN * self.tags.len(),
-            4 + self.inner.len(),
+            32 + 4 + 8 + 32 * self.opening.path.siblings.len(),
+            8 + 4 * LIMBS * self.corrections.len(),
+            8 + TAG_LEN * self.tags.len(),
+            8 + self.inner.len(),
         )
     }
 }
 
-/// One validator's seeds for the epoch. A seed leaves only inside a layer.
+/// One validator's seeds for the epoch. A seed leaves only inside a layer,
+/// and is destroyed here when it does.
 pub struct RoundSeeds {
     setup: Arc<RoundSetup>,
     pub seat: Seat,
@@ -443,20 +447,12 @@ impl RoundSeeds {
         })
     }
 
-    /// Destroy the seeds of a height that needs them no more, and the
-    /// stand-in seeds of its rounds.
-    pub fn erase_height(&mut self, height: u64) {
-        for round in 0..self.setup.rounds {
-            let Some(index) = self.setup.index(height, round) else {
-                continue;
-            };
-            if let Some(mut s) = self.seeds[index as usize].take() {
-                s.zeroize();
-            }
-            if let Some(mut s) = self.spares[index as usize].take() {
-                s.zeroize();
-            }
-        }
+    /// Destroy the seed of the round at `index` and the round's stand-in
+    /// seed. Each is wiped where it lies: a seed moved out of its place
+    /// first leaves its bytes there.
+    fn spend(&mut self, index: u32) {
+        self.seeds[index as usize].zeroize();
+        self.spares[index as usize].zeroize();
     }
 
     /// The pad that stands in for `holder`'s in this validator's sharing of
@@ -628,8 +624,9 @@ pub fn open_inner(bind: &Binding, layer: &Layer, key: &[u8; 32]) -> Result<Vec<u
 
 /// One validator's round-key state: its own seeds and the pads the others
 /// granted it. The pads of a round are all the shares of this validator's
-/// sealing key of that round: [RoundBook::erase_height] destroys them with
-/// the seeds once the height is decided.
+/// sealing key of that round: [RoundBook::layer] destroys them with the
+/// round's seeds when it has made the round's layer, and
+/// [RoundBook::erase_height] those of every round of a decided height.
 pub struct RoundBook {
     pub keys: Arc<RoundKeys>,
     pub seeds: RoundSeeds,
@@ -685,33 +682,63 @@ impl RoundBook {
         }
     }
 
-    /// Destroy what this validator holds for a decided height: its own seeds
-    /// of the height's rounds, the stand-in seeds of those rounds and every
-    /// pad it was granted for them, its own included. The pads of a round
-    /// are every seat's share of this validator's sealing key of that round,
-    /// so while they are kept a later corruption reads the layers this
-    /// validator sent at the height. After this call its state says nothing
-    /// about them.
+    /// Destroy what this validator holds for the round at `index`: every
+    /// pad it was granted for the round, its own included, the round's
+    /// stand-in seed and its seed of the round. The pads are every seat's
+    /// share of this validator's sealing key of the round, and the stand-in
+    /// seed yields the shares of the seats that granted none, so while they
+    /// are kept whoever takes this state reads the layer this validator
+    /// sent in the round. After this call its state says nothing about that
+    /// key.
+    fn spend(&mut self, index: u32) {
+        for grant in self.pads.values_mut() {
+            grant[index as usize].zeroize();
+        }
+        self.seeds.spend(index);
+    }
+
+    /// Destroy what this validator still holds for a decided height: every
+    /// round of the height is spent ([Self::spend]), also those in which it
+    /// made no layer.
     pub fn erase_height(&mut self, height: u64) {
         let setup = self.keys.setup.clone();
         for round in 0..setup.rounds {
             if let Some(index) = setup.index(height, round) {
-                for grant in self.pads.values_mut() {
-                    grant[index as usize].zeroize();
-                }
+                self.spend(index);
             }
         }
-        self.seeds.erase_height(height);
     }
 
     /// The layer for this validator's locked vote `bind`: its seed of the
     /// round, and `payload` sealed under a key that any 2f+1 seeds of the
     /// round recover. None when the round has no round key or its seed is
-    /// gone. An honest validator calls this at most once per round.
-    pub fn layer(&self, bind: &Binding, payload: &[u8]) -> Option<Layer> {
+    /// gone.
+    ///
+    /// Making the layer spends the round ([Self::spend]). From then on this
+    /// validator's state does not yield the layer's sealing key: whoever
+    /// takes the state after the vote opens the layer when 2f+1 seeds of
+    /// the round are out, like anyone else. A second call for the round
+    /// returns None. The key seals once (`pqtr_core::body` wants a fresh
+    /// key for every seal), and an honest validator sends one precommit per
+    /// round. A caller that needs the layer again keeps the layer.
+    pub fn layer(&mut self, bind: &Binding, payload: &[u8]) -> Option<Layer> {
+        let index = self.keys.setup.index(bind.height, bind.round)?;
+        let layer = self.make(index, bind, payload);
+        self.spend(index);
+        layer
+    }
+
+    /// The layer of [Self::layer] from a state that is kept: what a corrupt
+    /// seat does with the state it holds.
+    #[cfg(test)]
+    pub(crate) fn layer_unspent(&self, bind: &Binding, payload: &[u8]) -> Option<Layer> {
+        self.make(self.keys.setup.index(bind.height, bind.round)?, bind, payload)
+    }
+
+    /// The layer of the round at `index` from this state as it is.
+    fn make(&self, index: u32, bind: &Binding, payload: &[u8]) -> Option<Layer> {
         let setup = &self.keys.setup;
         let (n, t) = (setup.n, setup.threshold());
-        let index = setup.index(bind.height, bind.round)?;
         let opening = self.seeds.open(index)?;
         // A holder that granted nothing gets a pad nobody can derive, now or
         // after this vote: its share never verifies, and the others still
