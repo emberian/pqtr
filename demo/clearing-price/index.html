@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>A clearing price without a book</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>A clearing price without a book</h1>
+  <p>Traders seal their orders to a committee of validators. The validators open only the values that a search for
+  the clearing price needs. Everyone learns the price, the number of orders and which orders were rejected. Each
+  trader also learns its own fill. This page runs the protocol with every party played by this browser tab, and it
+  sends nothing over a network. <a href="#real">What is real here, and what is not</a></p>
+</header>
+
+<div class="layout">
+<form id="controls" autocomplete="off">
+  <fieldset>
+    <legend>Clearing</legend>
+    <label for="mode">Mode</label>
+    <select id="mode">
+      <option value="clamp">Unit orders, owners clamp</option>
+      <option value="certificate">Unit orders, hidden bit and certificate</option>
+      <option value="blocks">Blocks, owners clamp</option>
+    </select>
+    <p class="hint" id="mode-hint"></p>
+    <div class="pair">
+      <div><label for="n">Validators</label>
+        <select id="n"><option>4</option><option selected>7</option><option>13</option><option>31</option><option>61</option><option>100</option></select></div>
+      <div><label for="levels">Price levels</label>
+        <select id="levels"><option>4</option><option>8</option><option selected>16</option><option>32</option><option>64</option><option>128</option><option>256</option></select></div>
+      <div><label for="fan">Search</label>
+        <select id="fan"><option value="1">Bisection</option><option value="2">4-way</option><option value="4">16-way</option></select></div>
+      <div><label for="maxq">Largest order</label>
+        <select id="maxq" disabled><option value="4">15 units</option><option value="8">255 units</option></select></div>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Book</legend>
+    <div class="pair">
+      <div><label for="count">Orders</label><input id="count" type="number" min="1" max="256" value="8"></div>
+      <div><label for="bookseed">Book seed</label><input id="bookseed" type="number" min="0" max="4294967295" value="4"></div>
+    </div>
+    <div class="buttons">
+      <button type="button" id="another">Another random book</button>
+      <button type="button" id="ex5" title="Alice bids 4 for one lot, Bob asks 5">Alice bids 4, Bob asks 5</button>
+      <button type="button" id="ex4" title="Alice bids 4 for one lot, Bob asks 4">Alice bids 4, Bob asks 4</button>
+    </div>
+    <div class="scroll" id="editor-box">
+      <table id="editor">
+        <thead><tr><th>#</th><th>Side</th><th>Limit</th><th class="q">Units</th><th>Defect</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button type="button" id="add">Add an order</button>
+  </fieldset>
+
+  <fieldset>
+    <legend>Faulty validators</legend>
+    <div class="pair">
+      <div><label for="wrong">Post wrong values</label><input id="wrong" type="number" min="0" value="0"></div>
+      <div><label for="silent">Post nothing</label><input id="silent" type="number" min="0" value="0"></div>
+      <div><label for="late">Late in the order check</label><input id="late" type="number" min="0" value="0"></div>
+      <div><label for="blocks">Late by (blocks)</label><input id="blocks" type="number" min="1" max="9" value="2"></div>
+      <div><label for="cheats">Cheat in preprocessing</label><input id="cheats" type="number" min="0" value="0"></div>
+    </div>
+    <p class="hint" id="budget"></p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Randomness</legend>
+    <label for="seed">Seed (64 bits, hexadecimal)</label>
+    <input id="seed" type="text" maxlength="16" spellcheck="false" pattern="[0-9a-fA-F]{1,16}">
+    <label class="check"><input id="fresh" type="checkbox" checked> Take a new seed from the browser for every run</label>
+    <p class="hint">Every key, share and pad follows from this seed. To repeat a run, clear the box and enter its seed.</p>
+  </fieldset>
+
+  <div class="go">
+    <button type="submit" id="run" class="primary" disabled>Clear the batch</button>
+    <button type="button" id="cancel" hidden>Stop</button>
+    <p id="status" role="status">Loading the protocol…</p>
+  </div>
+</form>
+
+<main id="main">
+  <div class="top">
+    <section class="panel" id="public"><h2>What the public learns</h2><div class="body"><p class="empty">No batch has been cleared yet.</p></div></section>
+    <section class="panel secret" id="book"><h2>The whole book <span class="tag">visible only in this demo</span></h2><div class="body"></div></section>
+  </div>
+
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-posts" aria-controls="posts" aria-selected="true">Every posted value</button>
+    <button role="tab" id="tab-validator" aria-controls="validator" aria-selected="false" tabindex="-1">One validator</button>
+    <button role="tab" id="tab-owner" aria-controls="owner" aria-selected="false" tabindex="-1">One owner</button>
+    <button role="tab" id="tab-traffic" aria-controls="traffic" aria-selected="false" tabindex="-1">Messages and bytes</button>
+    <button role="tab" id="tab-pair" aria-controls="pair" aria-selected="false" tabindex="-1">Two books, one price</button>
+  </div>
+  <section class="panel" role="tabpanel" id="posts" aria-labelledby="tab-posts"><p class="empty">Clear a batch to see the board.</p></section>
+  <section class="panel" role="tabpanel" id="validator" aria-labelledby="tab-validator" hidden><p class="empty">Clear a batch to see a validator's shares.</p></section>
+  <section class="panel" role="tabpanel" id="owner" aria-labelledby="tab-owner" hidden><p class="empty">Clear a batch to see an owner's result.</p></section>
+  <section class="panel" role="tabpanel" id="traffic" aria-labelledby="tab-traffic" hidden><p class="empty">Clear a batch to see its traffic.</p></section>
+  <section class="panel" role="tabpanel" id="pair" aria-labelledby="tab-pair" hidden>
+    <p>Two books with the same price and the same number of orders should look the same to everyone but their owners.
+    This view takes the book in the editor as book A, without defects or faulty validators, and compares it with a
+    book B.</p>
+    <div class="buttons">
+      <button type="button" id="same" class="primary" disabled>Compare with a random book at the same price</button>
+      <button type="button" id="other" disabled>Compare with a book at another price</button>
+      <button type="button" id="paper" disabled>Compare the two Alice and Bob books</button>
+    </div>
+    <div id="pair-out"></div>
+  </section>
+
+  <section class="panel prose" id="real">
+    <h2>What is real here, and what is not</h2>
+    <div class="cols">
+    <div>
+    <h3>Real</h3>
+    <ul>
+      <li>The protocol is the project's Rust implementation, compiled to WebAssembly. The page itself only draws and
+      checks results.</li>
+      <li>Each order is Shamir-shared among the validators and sealed with ML-KEM-768 to each validator's key for that
+      order's ticket. Tickets are reserved with ML-DSA-65 acknowledgments from a majority of validators.</li>
+      <li>In every round each validator signs the Merkle root of its posts with ML-DSA-65. Every signature is
+      verified and every root is recomputed before a post counts.</li>
+      <li>Preprocessing runs as a protocol among the validators and names a validator that cheats.</li>
+      <li>Wrong, missing and late posts, bad orders and a preprocessing cheat go through the protocol's own checks.</li>
+      <li>Order sizes are the lengths of the actual byte strings. Traffic is counted from the messages of the run,
+      with field elements packed at 13 or 19 bits.</li>
+    </ul>
+    </div>
+    <div>
+    <h3>Not real, or not shown</h3>
+    <ul>
+      <li>One tab plays every party, so this shows no independent trust. The tab knows every secret.</li>
+      <li>There is no network and no consensus. The times are for all parties' work on one thread and say nothing
+      about latency. A late post is late in counted blocks.</li>
+      <li>All parties' randomness is expanded from one 64-bit seed so that a run can be repeated. In use, each party
+      would draw its own.</li>
+      <li>Payments for tickets are a counter. Nothing settles: no order is tied to funds.</li>
+      <li>The privacy proof is on paper and assumes ideal preprocessing, delivery and beacon and synchronous rounds.
+      The preprocessing that runs here has an argument and tests, and no full proof.</li>
+      <li>More than a third of the validators acting together can read every order and leave no evidence.</li>
+      <li>The comparison of two books uses preprocessing dealt by the program instead of the validators' protocol,
+      because the construction has to choose it.</li>
+    </ul>
+    </div>
+    </div>
+  </section>
+</main>
+</div>
+<div id="tip" role="presentation" hidden></div>
+<noscript>This page needs JavaScript and WebAssembly.</noscript>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

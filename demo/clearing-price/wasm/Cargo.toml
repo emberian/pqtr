@@ -1,0 +1,27 @@
+[package]
+name = "clearing-price-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+function-release = { path = "../../../research/function-release-rs" }
+pqtr-sched = { path = "../../../crates/pqtr-sched" }
+pqtr-core = { path = "../../../crates/pqtr-core" }
+# pqtr-sched draws fresh master secrets from getrandom. The demo never calls
+# that path, but it has to link: this names the browser's CSPRNG as the source.
+getrandom = { version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "=0.2.127"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
