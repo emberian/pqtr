@@ -25,12 +25,24 @@ It is not a record of the work. Four rules, each taken from an author who practi
 - Notation is fixed in one place and never changes. A symbol is not introduced for a single use.
 - Numbers are exact and have units. Credit is given where a result is first used, in one sentence.
 
-## 4. Leave out everything that can be left out (Wirth)
-- The paper has one main result. A second result stays only if the first needs it. Other results go to
-  an appendix, a companion paper, or nowhere.
+## 4. Leave out what the argument does not need (Wirth)
+- The body has one main result. A second result stays in the body only if the first needs it.
 - The scheme's definition fits on one page. If it does not, the scheme is not yet understood.
 - No history of earlier versions, unless a failure is itself the result.
-- After the draft is complete, remove a quarter of it.
+- **Never cut for the sake of cutting.** There is no length target and no quota. A thing leaves the body because the
+  argument does not need it there, and then it goes somewhere a reader can find it: an appendix, a companion paper, or
+  the archive. Nothing true and useful is lost. If removing a passage makes the reader work harder, it stays.
+
+## The shape of a paper
+- **Body:** the argument, straight through, with its example, its figure and its formal results in one place.
+- **Related work:** in the body, short (about half a page), saying for each close work what it does and how this differs,
+  and for each contribution whether it is new, new in this setting, or known. Never in an appendix.
+- **Appendix A, full statements:** every formal result with its exact statement and theory name, including the ones the
+  body only summarises, for the reader who checks.
+- **Appendix B, secondary material** a practitioner will look for: tables for other protocols or parameter sets,
+  secondary measurements, each labelled as proved, argued or measured.
+- **Elsewhere:** a second construction with its own proof belongs in the paper where its code lives, with one sentence
+  here pointing to it; test evidence and build records belong in the archive.
 
 ## How a rewrite is done
 - From a blank page, never by editing the previous text. First write, on one page: the problem, the main
@@ -38,5 +50,5 @@ It is not a record of the work. Four rules, each taken from an author who practi
   order as a chain of "therefore". Then write the paper from that page.
 - The previous text, the reports and the notes are sources to consult for facts, not text to keep.
 - Every fact in the new text is checked against its source (theory file, code, measurement) as it is
-  written. Anything true that no longer fits goes to the notes file, not into the paper.
+  written. Anything true that does not belong in the body goes to an appendix, a companion paper or the notes, and the plan says which.
 - Abstract: at most 150 words. Limits: one short section, only limits a reader must know to use the result.
