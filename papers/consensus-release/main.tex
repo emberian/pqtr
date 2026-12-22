@@ -55,27 +55,14 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A sender wants to encrypt to a future decision of a BFT chain, so that the message opens if height $h$ decides
-outcome $X$ and stays sealed otherwise. Validators hold Shamir shares of one ML-KEM key per (height, outcome). We
-ask when a validator may release its share. If the share rides on a Tendermint precommit and the key is named by
-height and outcome alone, a six-round execution with $f$ of $3f+1$ validators corrupt makes every honest validator
-precommit a value that loses. The adversary then holds all $n$ shares, so no threshold helps, and it has signed
-nothing slashable. A share may ride on a vote only if it is bound to the protocol's own decision unit, sent by a validator that is already locked, and reconstructed at exactly the quorum.
-Otherwise it must follow the validator's local decision. A sender-named key can still use the vote through a second
-key layer per round, which we built. That layer seals a key only until its outcome can no longer lose, which is
-before any decision, and its setup sends 3.3\,MB per validator per 1,024 rounds at $n = 100$. Its security is
-proved only in part.
-Isabelle/CryptHOL proves agreement and a locking property for a Tendermint model with adaptive corruption, checks
-the six-round execution, and proves the consensus side of both rules. It composes each rule with Shamir sharing
-over $\GF(3329)$ and a random-oracle step into one bound: for an adversary that terminates, the advantage is at
-most the number of slots times the sum of an IND-CCA advantage against a KEM with the shape of uniform-$z$ ML-KEM
-key generation and explicit pseudorandomness and key-recovery terms. For release on a locked vote the keys are named
-by round and value, and the bound holds for a ciphertext issued after a conflicting value is decided. No bound
-holds before a decision, because such a key may open then. The theorems
-assume ideal key generation and a classical random oracle, their ML-KEM algorithms are abstract functions, and
-their key-recovery terms are not bounded. The correspondence
-between the Tendermint pseudocode and the model is argued on paper. Key generation is the subject of a companion
-paper.\par}
+A BFT chain can hold a threshold ML-KEM key per future outcome, released once that outcome is decided, so that a
+sealed message opens only if its outcome wins. We ask when a validator may send its share. If shares ride on
+Tendermint precommits under a key named by height and outcome alone, six rounds let an adversary with $f$ of
+$3f+1$ validators collect every share of a losing outcome. A share may ride on a vote only if its key is bound
+to round and block, its sender is locked, and reconstruction needs exactly a quorum; otherwise it follows the
+sender's own decision. Isabelle/CryptHOL proves the consensus side of both rules for a Tendermint model. With
+ideal key generation and a random oracle, it bounds the advantage under release after decision by the number of
+slots times the sum of an ML-KEM-shaped KEM's IND-CCA advantage and explicit terms.\par}
 \vspace{2.5ex}
 }]
 
