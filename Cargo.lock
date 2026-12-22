@@ -872,6 +872,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-conformance"
+version = "0.0.0"
+dependencies = [
+ "pqtr-arith",
+ "pqtr-c1",
+ "pqtr-core",
+ "pqtr-mpc",
+ "pqtr-sched",
+ "pqtr-tske",
+]
+
+[[package]]
 name = "pqtr-core"
 version = "0.0.0"
 dependencies = [
