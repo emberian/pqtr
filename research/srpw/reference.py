@@ -1,0 +1,91 @@
+"""Binary oracle for the Rust test. Use the original ring, challenge,
+sharing, interpolation and rounding routines, with matching coin streams.
+Run through cargo test with NumPy available to python3.
+"""
+import hashlib
+import math
+from pathlib import Path
+import struct
+import sys
+
+import numpy as np
+
+research = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(research / name) for name in ("ef-beyond", "silent-tibe")]
+import rpw
+import stibe
+
+N, T, K, D, Q = 256, 171, rpw.K, rpw.D, rpw.Q
+slot, ident = 4242, bytes([7])*32
+seed = bytes([2])*32
+domain = hashlib.shake_256(b"srpw/1/setup" + seed + struct.pack("<IBBB", N, K, 25, 11)).digest(32)
+
+
+def pack(values, width):
+    values = np.asarray(values, dtype=np.int64).reshape(-1)
+    assert np.all((0 <= values) & (values < 1 << width))
+    bits = (values[:, None] >> np.arange(width)) & 1
+    return np.packbits(bits.astype(np.uint8), bitorder="little").tobytes()
+
+
+def matrix():
+    data = hashlib.shake_256(b"srpw/1/matrix" + domain).digest(8*K*K*D)
+    a = np.frombuffer(data, dtype="<u4").astype(np.int64) >> 7
+    return a[a < Q][:K*K*D].reshape(K, K, D)
+
+
+def member(i):
+    data = hashlib.shake_256(b"srpw/1/register" + domain + struct.pack(">QI", slot, i)
+                             + bytes([3])*32).digest(8*K*D)
+    samples = np.frombuffer(data, dtype=np.uint8).astype(np.int64)
+    x, e, y, f = (samples[samples < 255][:4*K*D] % 3 - 1).reshape(4, K, D)
+    pk = ((rpw.mat_T_vec(A, x) + e) % Q, (rpw.mat_T_vec(A, y) + f) % Q)
+    c = rpw.challenge(i, slot, ident)
+    z = rpw.id_sec((x, y), c)
+    u = rpw.id_pub(pk, c)
+    if i == 0:
+        assert np.array_equal(c, stibe.challenge(i, slot, ident))
+        assert np.array_equal(z, stibe.id_sec((x, y), c))
+        assert np.array_equal(u, stibe.id_pub(pk, c))
+        assert stibe.release_ok(A, u, z, 2)
+    return pack(pk, 25), pack(z+2, 3), u, z
+
+
+A = matrix()
+pairs, releases, pubs, zs = zip(*(member(i) for i in range(N)))
+directory = b"".join(pairs)
+roster = hashlib.shake_256(b"srpw/1/roster" + domain + struct.pack(">Q", slot)
+                           + struct.pack(">IB", T, 1) + directory).digest(32)
+rpw.rng = np.random.default_rng(20261222)
+key = rpw.rng.integers(0, 65536, 16).tolist()
+shares = rpw.packed_share(key, N, T)
+points = list(range(1, T+1))
+assert rpw.packed_open(list(zip(points, shares)), N) == key
+values = rpw.interp_eval(points, shares[:T], range(N+1, N+T+1))
+tape = np.array(values, dtype="<u2").tobytes()
+coins = hashlib.shake_256(b"srpw/1/coins" + roster + ident + tape).digest(8*(2*K*D+16*N))
+stream = iter(struct.iter_unpack("<QQ", coins))
+
+
+def normals(count, std):
+    out = []
+    for _ in range(count//2):
+        a, b = ((v >> 12) + .5 for v in next(stream))
+        radius = math.sqrt(-2*math.log(a/2**52))*std
+        angle = math.tau*(b/2**52)
+        out.extend([round(radius*math.cos(angle)), round(radius*math.sin(angle))])
+    return np.array(out, dtype=np.int64)
+
+
+r, e = (normals(K*D, rpw.S0).reshape(K, D) for _ in range(2))
+c1 = rpw.comp((rpw.mat_vec(A, r) + e) % Q, 11)
+c1d = rpw.decomp(c1, 11)
+wraps = []
+for u, z, share in zip(pubs, zs, shares):
+    y = normals(16, rpw.S0 * math.sqrt(N*2*K) * 2*D)
+    bits = (share >> np.arange(16)) & 1
+    v = rpw.comp((rpw.inner(u, r)[:16] + y + (Q//2)*bits) % Q, 2)
+    w = rpw.cen(rpw.decomp(v, 2) - rpw.inner(c1d, z)[:16])
+    assert np.array_equal(np.rint(w*2/Q).astype(np.int64) % 2, bits)
+    wraps.append(v)
+sys.stdout.buffer.write(tape + directory + b"".join(releases) + pack(c1, 11) + pack(wraps, 2))

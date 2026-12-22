@@ -96,3 +96,55 @@ fn ciphertext_mutations() {
     assert_eq!(key.decrypt(&c.encrypt(&id, b"").unwrap()).unwrap(), b"");
     assert_eq!(key.decrypt(&ct).unwrap(), b"X");
 }
+
+#[test]
+#[ignore = "requires python3 and numpy"]
+fn python_reference() {
+    let out = std::process::Command::new("python3")
+        .args(["-B", "reference.py"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut expected = out.stdout.as_slice();
+    let (n, t) = (256, 171);
+    let tape = expected.split_off(..t * 2).unwrap();
+    let setup = Setup::new([2; 32], n, 4).unwrap();
+    let (pairs, keys): (Vec<_>, Vec<_>) = (0..n)
+        .map(|i| setup.register_seeded(4242, i, [3; 32]))
+        .unzip();
+    let id = [7; 32];
+    let releases: Vec<_> = keys.into_iter().map(|sk| sk.release(&id)).collect();
+    for pair in &pairs {
+        assert_eq!(expected.split_off(..pair.len()).unwrap(), pair);
+    }
+    for r in &releases {
+        assert_eq!(expected.split_off(..r.bytes.len()).unwrap(), r.bytes);
+    }
+    let c = setup.committee(4242, &pairs, t, Mode::Ramp).unwrap();
+    let ct = c.seal(&id, b"oracle", tape).unwrap();
+    assert_eq!(expected, &ct[..ct.len() - 16 - 6]);
+    assert_eq!(
+        c.combine(&id, &releases[n - t..])
+            .unwrap()
+            .decrypt(&ct)
+            .unwrap(),
+        b"oracle"
+    );
+}
+
+#[test]
+fn committee_limits() {
+    assert_eq!(Setup::new([0; 32], 2049, 4).err(), Some(Error::Parameters));
+    let setup = Setup::new([0; 32], 16, 4).unwrap();
+    let (pairs, _) = roster(&setup);
+    for (mode, t) in [(Mode::Ramp, 15), (Mode::Exact128, 1), (Mode::Ramp, 17)] {
+        assert_eq!(
+            setup.committee(42, &pairs, t, mode).err(),
+            Some(Error::Parameters)
+        );
+    }
+}

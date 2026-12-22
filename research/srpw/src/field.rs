@@ -126,3 +126,23 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn every_seventeen_of_nineteen() {
+    let xs: Vec<u16> = (20..=36).collect();
+    let input: Vec<u16> = (0..17).map(|i| i * 3607).collect();
+    let targets: Vec<u16> = (1..=19).collect();
+    let shares = interpolate(&xs, &input, &targets, 1);
+    for i in 1..19 {
+        for j in i + 1..=19 {
+            let (pick, values): (Vec<_>, Vec<_>) = targets
+                .iter()
+                .copied()
+                .zip(shares.iter().copied())
+                .filter(|&(x, _)| x != i && x != j)
+                .unzip();
+            assert_eq!(interpolate(&pick, &values, &xs, 1), input);
+        }
+    }
+}

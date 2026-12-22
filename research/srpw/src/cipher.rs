@@ -15,7 +15,7 @@ const TAG: usize = 16;
 // can deterministically reproduce all sender coins.
 fn normals(rng: &mut impl XofReader, std: f64, out: &mut [i32]) {
     let mut uniform = || ((u64::from_le_bytes(read(rng)) >> 12) as f64 + 0.5) / (1u64 << 52) as f64;
-    for pair in out.chunks_exact_mut(2) {
+    for pair in out.as_chunks_mut::<2>().0 {
         let radius = libm::sqrt(-2.0 * libm::log(uniform())) * std;
         let (sin, cos) = libm::sincos(std::f64::consts::TAU * uniform());
         pair[0] = (radius * cos).round_ties_even() as i32;
@@ -25,8 +25,10 @@ fn normals(rng: &mut impl XofReader, std: f64, out: &mut [i32]) {
 
 fn words(bytes: &[u8]) -> Vec<u16> {
     bytes
-        .chunks_exact(2)
-        .map(|w| u16::from_le_bytes([w[0], w[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&w| u16::from_le_bytes(w))
         .collect()
 }
 
@@ -161,5 +163,39 @@ impl Combined<'_, '_> {
             },
         )
         .map_err(|_| Error::Ciphertext)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reauthenticated_absent_wrap() {
+        let s = Setup::new([1; 32], 20, 4).unwrap();
+        let (pairs, secrets): (Vec<_>, Vec<_>) =
+            (0..20).map(|i| s.register(42, i).unwrap()).unzip();
+        let id = [7; 32];
+        let c = s.committee(42, &pairs, 17, Mode::Ramp).unwrap();
+        let rs: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
+        let key = c.combine(&id, &rs[..17]).unwrap();
+        let tape = [11; 34];
+        let mut header = c.header(&id, &tape);
+        *header.last_mut().unwrap() ^= 2;
+        assert_eq!(key.reconstruct(&header), tape);
+        // A sender able to authenticate this header must still provide
+        // consistent wraps for the other possible quorums.
+        let aead = ChaCha20Poly1305::new((&tape[..32]).into());
+        let tag = aead
+            .encrypt(
+                &Nonce::default(),
+                Payload {
+                    msg: b"",
+                    aad: &c.aad(&id, &header),
+                },
+            )
+            .unwrap();
+        header.extend(tag);
+        assert_eq!(key.decrypt(&header), Err(Error::Ciphertext));
     }
 }

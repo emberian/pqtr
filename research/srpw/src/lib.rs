@@ -128,12 +128,16 @@ impl Setup {
         if member >= self.n {
             return Err(Error::Registration(member));
         }
+        Ok(self.register_seeded(slot, member, entropy()?))
+    }
+
+    fn register_seeded(&self, slot: u64, member: usize, seed: Hash) -> (Vec<u8>, Secret) {
         let mut rng = xof(&[
             b"srpw/1/register",
             &self.domain,
             &slot.to_be_bytes(),
             &(member as u32).to_be_bytes(),
-            &entropy()?,
+            &seed,
         ]);
         let mut sample = || {
             (0..self.k)
@@ -149,7 +153,7 @@ impl Setup {
                 })
                 .collect::<Vector>()
         };
-        Ok(self.register_from(slot, member, sample(), sample(), sample(), sample()))
+        self.register_from(slot, member, sample(), sample(), sample(), sample())
     }
 
     fn register_from(
