@@ -14,8 +14,12 @@ one process per validator and authenticated TCP links. Tags: [RAN] measured in a
   the processes reported lie on one polynomial, and the key they give decapsulates [RAN].
 - **At n = 100 a height took 17 s at the median, and that is the testbed's link, not the hosts'
   cores**: a height moves 194 MB by the simulator's count and 338 MB in this run, and the link
-  between the two hosts carries 4 to 15 MB/s. **Key generation at n = 100 and consensus at n = 64
-  over hosts have not finished.** Section 3 has what was tried and what each attempt showed.
+  between the two hosts carries 4 to 15 MB/s.
+- **Key generation at n = 100 has no finished run.** Three attempts with a propose timeout of 3 s
+  ended without a key (two over three hosts, one of them with emulated delays, and one over two
+  hosts). With the timeout of 60 s under which consensus got through, it was not run.
+  **Consensus at n = 64 over hosts has no finished run either.** Section 3 has what was tried and
+  what each attempt showed, and section 5 lists the rows not run.
 
 ## 1. What is built
 
@@ -119,7 +123,7 @@ on one host it was the same.
 | Attempt | What happened |
 |---|---|
 | n = 64, 19 + 19 + 26, 20 heights | With one ssh process for C's 988 links that process ended (`poll: Invalid argument`) and nothing was decided. The script now opens one for every 250 links. With that all 64 connected and decided 18 heights in their first round, 3.2 s apart at the median (p90 4.6 s); about 20 MB cross the tunnel each way per height [INFERRED from the simulator's count]. The 19th height took six rounds and 68 s: connections of B's validators had ended with 437 frames queued (a link on which nothing arrives for 10 s is dropped), and the run reached its limit of 170 s before the 20th |
-| n = 100, 30 + 30 + 40, under key generation | Tried only with the single ssh process: four heights in 150 s, then the limit; no validator had a key |
+| n = 100, 30 + 30 + 40, under key generation, with and without `wan5` | Tried only with the single ssh process: four heights in 150 s without `wan5`, then the limit; no validator had a key. With `wan5`, 28 validators ended early with `Unheard` and the rest at the limit |
 | n = 100, 50 + 50 + 0, propose timeout 3 s | Two heights in 220 s, the second in its third round. The proposals of this run averaged 1.6 MB, and one goes to 99 validators, 82 MB of it across the link: 6 s from A to B and 20 s from B to A at the measured rates, so a round ends before its proposal has arrived, and each new round sends another [INFERRED] |
 
 So at these sizes the propose timeout has to be above the time the slowest link needs for a height's
@@ -164,11 +168,14 @@ The first table is one host; the hosts of the second are those of section 3.
 | 16 | 4 + 4 + 8 | as it is | 6.78 s | 37,376 + 24,304 | 627 |
 | 16 | 0 + 6 + 10 | as it is | 6.93 s | the same | 404 |
 | 16 | 0 + 6 + 10 | `wan5` on top | 9.44 s | the same | 470 |
-| 100 | 50 + 50 + 0 | as it is | did not finish | | |
+| 100 | 50 + 50 + 0 | as it is, propose timeout 3 s | did not finish: 3 of 14 heights in 240 s | | |
+| 100 | 50 + 50 + 0 | as it is, propose timeout 60 s | not run | | |
+| 100 | 50 + 50 + 0 | `wan5` on top | not run | | |
 
 Over hosts a height takes a few round trips of 120 ms (461 ms at the median), and there are 14 of
-them. The row at n = 100 ran with the propose timeout of 3 s that section 3 found too short; with
-`wan5` it was not run.
+them. The first row at n = 100 ran with the propose timeout of 3 s that section 3 found too short. The
+two rows marked "not run" waited for free cores on host A and were then called off; their commands
+are those of section 2 with `--n 100 --timeouts 60000 --commit 20000 --limit 600000`.
 
 An earlier run of the first row of the first table took 0.78 s: one-host times move with the load of the host. In the
 96-key rows one height (the 11th) takes 4 to 9 s: a validator computes in the thread that runs consensus.
@@ -184,10 +191,16 @@ it once.
 | Process killed at 1.5 s, restarted at 4 s (`wan5`) | The 15 others hold one key after 7.3 s. The restarted validator follows the chain and has no share: its program keeps no protocol state on disk. |
 | Halves cut from 1.5 to 7 s (`wan5`) | 11.8 s; all 16 hold one key |
 
-The key-generation rows over two hosts were measured with the program as committed. The others
-used a build from an hour earlier, which differs in one line of `Output::release` (the same check of
-a share's index, written otherwise) and in parts of `pqtr-mpc` that key generation does not call
-[READ].
+The key-generation rows over two hosts were measured with `bitslot-node` as committed. The other
+key-generation rows used a build from an hour earlier, which differs in one line of
+`Output::release` (the same check of a share's index, written otherwise) and in parts of `pqtr-mpc`
+that key generation does not call [READ]. Likewise for `pqtr-node`: the one-host rows of sections 3
+and 4 and the two "overloaded" rows used an earlier build than the rows over two hosts, and what
+differs between the two builds was not established.
+
+Not run, in one list: consensus at n = 100 on one host and over three hosts; consensus at n = 64
+over two hosts; key generation at n = 100 with a timeout the link allows, with and without `wan5`;
+every fault run over more than one host.
 
 ## 6. What is still simulated
 
