@@ -87,7 +87,10 @@ that stops voting is seen to have stopped. A validator that reads leaves no trac
 
 This paper shares the key at degree $2f$. Reading a sealed slot then takes $2f+1 = 67$ validators, which is the
 quorum that decides blocks: a coalition able to read sealed bids is able to decide any block it likes. No
-threshold can be higher if the $2f+1$ honest validators are to open a decided slot by themselves.
+threshold can be higher if the $2f+1$ honest validators are to open a decided slot by themselves. For
+discrete-logarithm keys this setting has a name, \emph{high-threshold} distributed key generation, in which the
+reconstruction threshold exceeds the number of corrupt nodes~\cite{das2022practical}. We found no lattice key
+generation at that threshold.
 
 The higher degree has three costs, and they shape the scheme.
 
@@ -127,7 +130,10 @@ has itself decided.
   publicly checkable. A dealer's part of a public key appears on the board only after the dealer has destroyed
   its dealing, so that the protocol composes with corruption that continues after generation. No step
   multiplies two secrets, and no step uses a zero-knowledge proof beyond a random projection and linear
-  fingerprints over $\Z_q^8$.
+  fingerprints over $\Z_q^8$. \emph{New in this setting.} High-threshold key generation is a known notion for
+  discrete-logarithm keys~\cite{das2022practical}, and lattice key generation from verified short contributions
+  is known at thresholds tied to $f$~\cite{espitau2024flood,yang2025robust}. We found none that reconstructs
+  from $2f+1$ of $3f+1$.
 \item \textbf{A key whose norm does not grow with the roster} (Section~\ref{sec:signs}). The contributions enter
   the key under random signs drawn after the dealer set has closed, and all dealers project their contributions
   with one common matrix drawn at the same moment. The signed sum of the public projections is then the
@@ -135,13 +141,20 @@ has itself decided.
   passes. The key norm is at most the noise capacity of the modulus, 12538, for every roster. A dealer whose own
   projection is too long is named and removed, and the pool completes in a further pass. Every validator of
   a roster of up to 2015 can deal at $q = 737281$ and rank 4, where bounding each contribution separately
-  stopped at 105.
-\item \textbf{A projection lemma with a proof} (Section~\ref{sec:lemma}). For the $\{0, \pm 1\}$ matrix with 256
+  stopped at 105. \emph{New in what we read.} Earlier lattice key generation bounds each dealer
+  separately~\cite{espitau2024flood}. We found no protocol that draws signs after the contributions are fixed,
+  tests the signed sum in public and draws again.
+\item \textbf{A proof of the shifted projection lemma} (Section~\ref{sec:lemma}). For the $\{0, \pm 1\}$ matrix with 256
   rows that the lattice literature uses to prove norms, we prove that a vector of norm at least $b$, with any
   shift and reduced modulo any $q \ge 40b$, has a projection of squared norm at most $27.86\,b^2$ with
-  probability at most $2^{-128}$. The lemma in use has the constant $6.5$, a condition on $q$ that grows with the
+  probability at most $2^{-128}$. The shifted lemma in use has the constant $6.5$, a condition on $q$ that grows with the
   dimension, and a step in which binomial rows are replaced by Gaussian ones without proof. No constant of 30 or
-  more can hold, so the bound is within 4\% of optimal in the norm.
+  more can hold, so the bound is within 4\% of optimal in the norm. This is not the first proved bound of its
+  kind. Wang and Xiang prove a lower-tail bound for the same matrix entries without a shift, at 1,024 rows, with
+  the constant 120 and $q \ge 250b$, and they give an exact counterexample to the constant 30 at 256
+  rows~\cite{wang2026leash}. The unshifted lemma of Beullens and Seiler already has a condition on $q$ that does
+  not involve the dimension~\cite{beullens2022labrador}. Ours is the first proved bound we found that handles the
+  shift, which a protocol with a mask needs, and it does so at 256 rows.
 \item \textbf{Machine-checked statements} (Section~\ref{sec:proofs}). Isabelle/CryptHOL proves that
   generation under adaptive corruption with erasures, followed by release after decision, equals a release game
   with an ideal generation, for one honest dealer, $f$ adaptive corruptions and a fixed set of $f$ further
@@ -499,7 +512,12 @@ $\beta$ to 170 and raise the ceiling to about 210.
 
 Random signs, drawn after the contributions are committed, help less than one might hope. With $c$ equal
 contributions the corrupt part of the key is $|T|\,\beta$ for a sum $T$ of $c$ signs, and
-$\Pr[|T| > \tau\sqrt{c}\,] \le 2e^{-\tau^2/2}$ is tight in the exponent. At a tail of $2^{-128}$ this is
+$\Pr[|T| > \tau\sqrt{c}\,] \le 2e^{-\tau^2/2}$ is tight in the exponent. For contributions that are not equal
+the same bound holds: for any vectors $x_j$ of norm at most $\beta$,
+$\Pr[\norm{\sum_j \eps_j x_j} \ge \tau\sqrt{c}\,\beta] \le 2e^{-\tau^2/2}$, by Pinelis's inequality for
+martingales in a Hilbert space~\cite[Theorem~3.5]{pinelis1994optimum}. That theorem is an upper bound for every
+choice of the $x_j$. It does not say that equal contributions are the worst choice, and we use the equal case
+only to show that the exponent cannot be improved. At a tail of $2^{-128}$ this is
 $\tau = 13.4$, and $\tau\sqrt{c} < c$ only for $c > 179$. So signs bounded by their tail change nothing at
 $n = 100$, and at $n = 2000$ they shorten the worst case from $666\,\beta$ to $345\,\beta$, which still needs
 $q = 3588097$ and module rank 5 (Section~\ref{sec:params}). The tail cannot be relaxed either: if the signs are a
@@ -695,7 +713,12 @@ For $|G| \le \pi/\sqrt{0.2\,u}$ every argument of a cosine in $F$ is at most $\p
 $\cos^2 a \le e^{-a^2}$. So $F \le e^{-u w_0 G^2/2}$ there and $F \le 1$ elsewhere, and
 $\E\, F^{1/w_0} \le \E\, e^{-uG^2/2} + \gamma(u) = (1+u)^{-1/2} + \gamma(u)$.
 A weighted geometric mean is at most its largest term, hence $\E\, e^{-sZ^2} \le \Phi(u)$. Nothing so far used
-that $x$ is an integer vector.
+that $x$ is an integer vector. This step is Ball's argument for sections of the cube~\cite{ball1986cube}. He
+writes the volume of a section orthogonal to a unit vector $a$ as an integral of the product of the factors
+$\sin(a_i t)/(a_i t)$, applies Hölder's inequality with the exponents $a_i^{-2}$, which is admissible for the
+same reason, and bounds each factor by an inequality in one variable. Here the factors are squared cosines, the
+measure is Gaussian, $\Lambda$ takes the place of his one-variable inequality, and the small entries are
+collected into one factor where he treats a single large entry apart.
 
 \emph{Step 4: over the integers.} Let $s = u/b^2$. If $\norm{x} > b$, write $x = \lambda x'$ with
 $\norm{x'} = b$ and $\lambda > 1$; then $e^{-sZ^2} \le e^{-s\ip{r}{x'}^2}$ pointwise, and Step~3 applies to the
@@ -791,8 +814,23 @@ Sanders~\cite[Lemma~4.1]{jeudy2026compact} relax the condition to $q \ge 4\sqrt{
 constants $\alpha, \beta$ of the two tail bounds, which they again evaluate under the Gaussian substitution.
 Lemma~\ref{lem:detect} has $\rho = 27.86$ where the shifted lemma has $26/4 = 6.5$, so the norm it proves is
 smaller by a factor $2.07$. Its condition on $q$ does not involve the dimension. And its proof substitutes
-nothing: Step~2 is what handles the shift, and it costs no factor. We have not searched the probability
-literature for an earlier proof of the same inequality.
+nothing: Step~2 is what handles the shift, and it costs no factor.
+
+Two results without a shift come closer. Beullens and Seiler state
+$\Pr[\norm{Rx \bmod q} < \sqrt{30}\,b] \lesssim 2^{-128}$ for $\norm{x} \ge b$ and $b \le q/125$
+\cite[Lemma~4.2]{beullens2022labrador}. Its condition on $q$ is already free of the dimension. Its proof uses the
+Berry--Esseen theorem and the estimate of Gentry et al.\ under the Gaussian substitution. Wang and Xiang show
+that the constant 30 fails: for a vector with one entry $a = 2^{21}$ and 100 entries equal to 1, the probability
+that $\norm{Rx \bmod q}^2 < 30a^2$ exceeds $2^{-127}$, by a count in exact integers
+\cite{wang2026leash}. They then prove a replacement at 1,024 rows: every $x$ with $\norm{x} \ge b$ and
+$250\,b \le q$ has $\Pr[\norm{Rx \bmod q}^2 \le 120\,b^2] < 2^{-164}$ \cite[Theorem~4.2]{wang2026leash}, by
+three cases, one of which uses Berry--Esseen, with numerical certificates. That theorem is an earlier proved
+lower-tail bound for the same matrix entries, and their counterexample is an earlier form of the observation
+that no constant of 30 holds at 256 rows. Neither statement has a shift. Lemma~\ref{lem:detect} differs in three
+ways. It allows any shift $y$. It holds at 256 rows: its constant is 0.22 of the mean 128, where theirs is 0.23
+of the mean 512 with four times the rows, and it is within 4\% of the binomial limit in the norm. And it asks
+$q \ge 40\,b$ where they ask $q \ge 250\,b$. We have not searched the probability literature for an earlier
+proof of the same inequality.
 
 \section{Release}\label{sec:release}
 
@@ -1475,13 +1513,29 @@ public key opened from shares by error correction. The first version of our gene
 degree of their protocol's complement: we share at $2f$ where error correction is unavailable, publish each
 dealer's contribution instead of decoding the sum, and bound the key by one test on the signed sum instead of one
 proof per dealer. Yang et al.~\cite{yang2025robust} build a lattice key generation for asynchronous networks on
-an asynchronous variant of the same sharing. Kraitsberg et al.~\cite{kraitsberg2018adding} and Alborch et
+an asynchronous variant of the same sharing, and Abraham et al.~\cite{abraham2026lattice} give a packed
+asynchronous verifiable secret sharing from lattices for $k \ge (3+\epsilon)f$ parties with one-shot adaptive
+secrecy. Kraitsberg et al.~\cite{kraitsberg2018adding} and Alborch et
 al.~\cite{alborch2021rlwe} add key generation and decryption to Ring-LWE schemes for small numbers of parties,
 the second with a key that is a sum of one contribution per party against a passive adversary. Bendlin and
 Damgård~\cite{bendlin2010threshold} describe a distributed key generation for their threshold variant of Regev's
 scheme. Bootland et al.~\cite{bootland2025threshold} and the companion paper~\cite{arlynx2026keygen} generate
 keys with exactly the distribution a trusted party would produce, by computing on shares, with privacy below a
 third. This paper gives up the exact distribution to get privacy $2f$.
+
+\para{High thresholds.} Das et al.~\cite{das2022practical} call a distributed key generation
+\emph{high-threshold} when its reconstruction threshold can be much higher than the number of corrupt nodes, and
+give an asynchronous one for discrete-logarithm keys among $n = 3t+1$ nodes for any reconstruction threshold
+$\ell \ge t$. They note that the adversary then needs extra shares to break secrecy, and that Byzantine
+fault-tolerant protocols use thresholds of $2t+1$ of $3t+1$. Degree $2f$ here is that notion for a Module-LWE key on a synchronous board. What the
+lattice setting adds to it is in the introduction: shares that cannot be decoded, no multiplication, and a
+summed secret that must stay short.
+
+\para{Signs and small weights.} Squirrel~\cite{fleischhacker2022squirrel} aggregates lattice signatures under a
+random linear combination with small weights, chosen after the signatures exist, to resist rogue keys. Our signs
+are small weights drawn after adversarial contributions are fixed, for another purpose, and with a public test
+of the combined vector and a new draw when it fails, which Squirrel has no need of. The tail of a signed sum of
+bounded vectors is classical~\cite{pinelis1994optimum}.
 
 \para{Threshold decryption and noise flooding.} The usual threshold lattice encryption keeps the key and lets
 the parties publish partial decryptions of each ciphertext. A partial decryption is a linear function of the key
@@ -1491,6 +1545,9 @@ flood with noise of superpolynomial size. Boudgoust and Scholl~\cite{boudgoust20
 modulus with an analysis by Rényi divergence, Micciancio and Suhl~\cite{micciancio2023simulation} obtain
 simulation security with small Gaussian flooding noise, and Hwang et al.~\cite{hwang2026proving} prove threshold
 Regev encryption with polynomial modulus and non-interactive decryption from an adaptive Hint-MLWE problem.
+Pilvi~\cite{cini2025pilvi} gives concrete parameters for a threshold Regev scheme with a polynomial modulus under
+a bound on the number of queries: ciphertexts of 14 to 58\kB{} and decryption shares of 1 to 4\kB{} for up to 32
+parties.
 TSKE has no partial decryptions. A slot's key is used for nothing until it is released whole, once, so there is
 no noise to flood and no bound on the number of ciphertexts. The cost moves to key generation: one key per slot,
 and a validator sees no ciphertext at any time. The design fits conditions that are known in advance and few
@@ -1500,8 +1557,10 @@ per epoch, such as the outcomes of a round. It does not fit decryption on demand
 secret, and reduced it to Module-LWE for Gaussian distributions. Espitau et al.~\cite{espitau2024flood}
 generalize it to matrix hints, which is the form a projection gives, and Hwang et al.~\cite{hwang2026proving} to
 adaptively chosen hints. Proofs of shortness by random projection originate with Gentry, Halevi and
-Lyubashevsky~\cite{gentry2022practical} and Lyubashevsky, Nguyen and Plançon~\cite{lyubashevsky2022lattice};
-Section~\ref{sec:lemma} compares the lemmas.
+Lyubashevsky~\cite{gentry2022practical} and Lyubashevsky, Nguyen and Plançon~\cite{lyubashevsky2022lattice}.
+LaBRADOR~\cite{beullens2022labrador} uses the projection modulo a small $q$ with a lemma whose condition does
+not involve the dimension, and Wang and Xiang~\cite{wang2026leash} refute that lemma's constant and prove a
+replacement at 1,024 rows. Section~\ref{sec:lemma} compares the lemmas.
 
 \para{Threshold KEMs.} Ta et al.~\cite{ta2026threshold} evaluate ML-KEM decapsulation inside a multiparty
 computation on a key shared by a trusted dealer. Lapiha and Prest~\cite{lapiha2025lattice} and Boudgoust et
