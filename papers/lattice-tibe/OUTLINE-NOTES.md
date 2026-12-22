@@ -472,3 +472,24 @@ Verdict on the revised closing sentence of §7.3 ("It applies to any scheme in w
 **What it must not state.** That the rules' proofs are machine-checked: `C1_Pool` still has the pool map as an injective function of the height, and Lemma I and Theorem R are on paper. That anything about the rules was run at degree 4096 or with more than seven validators. That the pipelined carriage was analysed with a retry.
 
 **Numbers.** `Done` is 48,717 B per height on chain at P-R4096, checked by one `KeyValid` of 0.57 ms; applying a block costs 0.58 ms with a `Done` in it and under 2 µs without. A height whose pool is unusable costs T blocks and one more pool, 7.22 MiB of Prep traffic per validator at n = 100. Echo: one message delay, one signature and n − 1 verifications per validator and height (13.8 ms at n = 100, from 0.58 ms and 0.134 ms). All from one run of the benchmark at n = 100 in a shared build slot (`REP` §13.4); nothing at n = 2000.
+
+## Small committees, durable state, separate processes (lane `c1-usable`, 22 December 2026)
+
+Source: `docs/reports/pqtr-c1-v2.md` §14; `docs/c1/v2/params.md` §7.6; `docs/c1/v2/IMPLEMENTATION_NOTES.md` §10. `main.tex` was not edited.
+
+**Numbers.**
+- Profiles for n = 4 (f = 1) and n = 7 (f = 2): P-R4096 with the mask width the least for (C4) with n − 2f honest DKG dealers, 2^37.72 and 2^37.41 (P-R4096: 2^37.05). q, β, the release budget 2^36, the ciphertext (74,400 B) and the release messages (ω 34,687 B, echo 3,423 B, ζ 65,919 B with signatures) are P-R4096's.
+- Decryption failure, proved (the bound of `decfail.py` without assumptions on the rounding errors): 2^-515.2 (n = 4) and 2^-496.3 (n = 7) per ciphertext; P-R4096 2^-142.5.
+- Estimates (lattice estimator, MATZOV / Core-SVP): key RLWE 245.9 / 222.8 for both, as P-R4096; MSIS at 2·B_z 303.1 / 281.2 and 302.8 / 280.9. Ciphertext and NTRU instances are P-R4096's.
+- Dealing at n = 4 and 7: Prep header 9,432 and 9,531 B, envelope 99,841 and 99,905 B, 5 masked combinations; a seat receives 327,819 and 547,180 B per pool (committee 3 and 5).
+- On one host over loopback, one process per seat, under a load of 29 to 58 on 24 threads: from the assignment of a pool to a seat holding the key, median 147 ms at n = 7 and 227 to 684 ms at n = 4 in runs with every seat up (maximum 4 s); one transmission of a release is 312 kB (n = 4) and 624 kB (n = 7) received per seat, and the runs received 0.41 to 0.98 MB per released height with retransmissions.
+
+**What the paper may state.**
+- The scheme has parameter sets for committees of four and seven with the same proved conditions (C1) to (C4) and a proved decryption-failure bound, and the same security estimates as the n = 100 set; the only change is a wider mask.
+- An implementation keeps its state on stable storage, writes each record before the message that depends on it leaves, and resumes after a crash without a second echo for a pool, without a second vote in a round, and with the height's key; these were tested by killing a process at each point of a release, in the simulator at degrees 256 and 4096 and as separate processes.
+- A validator restarted from an older copy of its state stops when another validator shows it a message it signed that its copy lacks; the paper must add that this needs such a message to be in one of f + 1 answers, so a deployment must not restore a validator from a backup.
+- The protocol ran with four and seven validators as separate processes over authenticated TCP links, with key generation, Prep sessions opened by the chain at degree 4096, consensus and release, one validator silent or one restarted (both at n = 7).
+
+**What it must not state.** That key generation runs over a network without synchrony (it ran in fixed synchronous rounds); that the timings are those of a quiet machine or of a wide-area network (one loaded host, loopback); that a restart from an older copy is always detected.
+
+**The echo record** (the limit stated above, "The echo record", is superseded): the record is now written to stable storage by the crate before the echo leaves; what remains is the backup case.

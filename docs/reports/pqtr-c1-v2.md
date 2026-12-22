@@ -4,6 +4,61 @@ Lane: build of the corrected C1 design (`docs/c1/v2/`), 2026-12-21. Revised the 
 Tags: [READ] file or source location; [RAN] command and result; [INFERRED] our own reasoning.
 Test names are in `crates/pqtr-c1/src/tests/`; `cargo test --release -p pqtr-c1 <name>` runs one.
 
+## 14. 2026-12-22, evening: usable by a small committee (lane `c1-usable`)
+
+This section is placed first because it is the newest; §0 to §13 follow in the order they were written. Tags as above.
+
+### 14.1 Small-committee profiles [commit `3e7d1e3`]
+
+- `P_R4096_N4` (n = 4, f = 1) and `P_R4096_N7` (n = 7, f = 2), derived as `params.md` §7 derives P-R4096 and written up in its §7.6. Only three figures differ from P-R4096: `max_f`, `min_honest_dkg_dealers` = n − 2f (2 and 3), and σ_p,deal, the least width meeting (C4) with that many honest DKG dealers: 2^37.72 and 2^37.41 against 2^37.05. Fewer honest DKG dealers make the trapdoor secret narrower, which costs the masks width; q, β, the release budget 2^36 and the ciphertext format are P-R4096's.
+- Decryption failure, proved bound (A) of `decfail.py`: 2^-515.2 and 2^-496.3 per ciphertext (P-R4096: 2^-142.5). B_z = 2^54.04 and 2^54.05.
+- t₁ = 5 masked combinations for Prep and the DKG at both shapes (C(3, 3) = 1 and C(6, 4) = 15 subsets).
+- Sizes [RAN `c1v2_small_committee_sizes`, a real dealing at each shape, byte for byte against `bounds.py` §8]: Prep header 9,432 / 9,531 B, envelope 99,841 / 99,905 B; a seat receives 327,819 B (n = 4) and 547,180 B (n = 7) per pool; DKG header 6,473 / 6,542 B. Ciphertext (KEM part) 74,400 B, ω 34,687 B, echo 3,423 B, ζ 65,919 B with signatures, as for P-R4096.
+- Tests [RAN on the build host]: `c1v2_theorem_conditions_hold_at_the_profiles` (now all four profiles), `c1v2_profile_must_cover_n_and_f` (the small shapes added), `c1v2_small_committee_sizes` (new), `c1v2_dealing_message_sizes_at_n100_match_bounds_py`: 4 passed. Mutations `honest-dealers-unchecked`, `n4-mask-width-of-n100`, `n7-mask-width-one-percent-less`: 3 of 3 killed.
+- Estimates [RAN on the Mac in a build slot, SageMath 10.9, lattice-estimator `6876cd0`, commit `e019ecb`, `docs/c1/scripts/ESTIMATES.md` §11]: key RLWE at (C4)'s σ₀ 245.88 bits MATZOV (Core-SVP 222.80 primal, 221.63 dual-hybrid) for both, as for P-R4096; MSIS at 2·B_z 303.07 and 302.79 (281.20 and 280.90 Core-SVP). The ciphertext and NTRU instances are P-R4096's and were not run again.
+
+### 14.2 Durable state [commit `0afed09`]
+
+Answers first.
+1. **A restarted seat resumes and neither echoes twice nor loses the height.** Its records go to a store the deployment implements (`store::Store`; `MemStore`, `FileStore` here), each written before the message it protects is returned; a failed write stops the seat. `Validator::recover` rebuilds it and holds every signature until f + 1 others have answered its `Sync`. [RAN `c1v2_a_seat_killed_at_each_point_of_a_release_resumes` and `_d4096`: killed after ω, after its echo, after its ζ; died right after the record of its ω, echo, ζ, the pool's erasure, its consensus state, a block. In every case it echoes one value for the pool, holds the chain's key of the height, decides the later heights with the others, never signs two votes or two proposals in one round, and its pool record is consumed.]
+2. **A seat started from an older copy of its state is detected and stops; it does not abstain and go on.** An answer to its sync request that holds a message it signed and its records lack (a vote or precommit beyond its consensus record or in its round and not in it, an echo it has no record of) stops it for good, before it signs anything. [RAN `c1v2_a_seat_restarted_from_an_older_copy_stops`, four ways: by its echo, by its precommits in decisions, by a precommit of the record's own round, and with a corrupt validator answering first with nothing.] Why not abstain: a seat cannot tell an older copy from its current state, and the earlier rule (abstain for the pools assigned at the restart) applied only when it knew its record was gone. The limit: detection needs the missing message to be in one of the f + 1 answers (it is not if it was an echo for a height already done, or was still on its way); a deployment never restores a seat's state from a backup, and a backup of it holds shares that should be erased.
+3. **Two faults the restart tests found in the first design, fixed before the commit**: resuming in the round after the record's deadlocks when the others wait in that round for the seat's precommit (the record now keeps the round's own votes and the seat continues in it); and a seat rejoining mid-height needs the earlier rounds' prevotes to accept a re-proposed value (answers carry every vote the replier holds for its height). [RAN `c1v2_a_restarted_seat_votes_once_per_round`]
+
+Tests and mutations [RAN on the build hosts, each in a build slot]:
+- New in `tests/durable.rs`: 13 tests (the two above, `c1v2_a_seat_whose_blocks_are_lost_waits_for_the_decisions`, `c1v2_a_failed_write_stops_the_seat`, `c1v2_a_seat_restarts_from_its_files`, `c1v2_every_validator_keeps_its_records`, `c1v2_codec_round_trips_every_message_of_a_run`, `c1v2_codec_rejects_what_is_not_an_encoding`, `c1v2_file_store_keeps_records_and_refuses_damaged_ones`, `c1v2_seat_secrets_are_the_trusted_setup`, and the restart test at degree 4096). The durable, chain-rule, liveness and release modules together: 39 passed after the last change to the validator.
+- Mutations: 20 new entries (records not written, erasure after ζ, the recovery's erasure repair, the rollback checks, f + 1 answers, the resumed round, what an answer carries, waiting for decisions, the stall rule, storage failure, the codec, the file store). First run 17 of 20 killed; the three survivors exposed tests that could not fail (the same-round rollback case was decided by other evidence; the lost-blocks case did not exceed the 64 decisions one answer carries). Those tests were rebuilt; then 3 of 3 killed. `restart-forgets-echoes` and `restart-ignores-the-record` were removed with the API they tested; `pools-kept-after-done` was re-pointed at the new code. `mutate.py` has 129 entries, none stale.
+- The workspace, `research/c1-nonce-matrix` and `pqtr-bench`'s equivalence tests (13 passed; no pinned digest moved) build against the changed `Validator::new`.
+
+Sizes [READ `codec.rs`; RAN `c1v2_codec_rejects_what_is_not_an_encoding`]: an encoded ω, echo or ζ is the simulator's counted size plus one tag byte; a vote plus two. What a seat stores, measured on the node runs below: 80 to 220 records, 5 to 15 MB after 25 to 51 heights (each decision certificate with its block, 13 kB to 150 kB, is kept; nothing is pruned).
+
+### 14.3 Separate processes [crate `pqtr-c1-node`]
+
+The chain-rule tests at degree 4096 first: the A7, A8, `Done`, late-envelope, Rule 8, session-round, no-master-key and stabilisation tests each have a `_d4096` twin with P-R4096-N7 [RAN: 20 passed, the nine twins and their degree-256 originals, 51 s wall for all]. The split-echo test stays at degree 256 (it needs test-only switches that weaken the dealing proof).
+
+Then one seat per process over `pqtr-net`'s links on one host (loopback), each seat with its own key file and its own directory of records [RAN `sh crates/pqtr-c1-node/runs.sh`, all five runs passed `c1-node check`: one master key; every seat that speaks, the restarted one included, holds the same chain key for heights 1 to 8, and each opens a ciphertext]. Key generation in six rounds of 2.5 s; pools from sessions the chain opens (R = 4, W = 6, m = 2, T = 12), none at genesis; tick 1 s; timeouts 1.5/1/1 s plus 0.5 s per round. The build host was running other lanes' builds (load average 29 to 58 on 24 threads during the runs), so times are upper bounds; byte counts are exact.
+
+| Run | Heights decided / released | Pool assigned → key held, median / max | Release traffic received per seat per released height | ω, echo, ζ frames sent per seat per released height | Prep received per seat per pool | Consensus received per seat per decided height |
+|---|---|---|---|---|---|---|
+| n = 4, all | 25 / 14 | 684 / 3,951 ms | 0.88–0.93 MB | 18–19 | 0.59–0.60 MB | 96–113 kB |
+| n = 4, seat 3 silent | 29 / 18 | 331 / 5,313 ms | 0.48–0.50 MB | 15–16 | 0.36–0.37 MB | 47–105 kB |
+| n = 4, seat 2 killed at 17 s, restarted at 25 s | 39 / 28 | 227 / 1,163 ms | 0.41–0.45 MB (restarted seat 0.23) | 10–11 (3.6) | 0.48–0.50 MB | 163–181 kB |
+| n = 7, all | 51 / 40 | 147 / 570 ms | 0.91–0.98 MB | 20–21 | 0.67–0.69 MB | 188–198 kB |
+| n = 7, seat 6 silent, seat 2 killed at 17 s and restarted at 25 s | 24 / 13 | 1,101 / 8,427 ms | 1.79–1.98 MB (restarted 1.10) | 35–42 (18) | 1.72–1.78 MB | 244–332 kB |
+
+- What one transmission costs: (n − 1)·(ω 34,688 + echo 3,424 + ζ 65,920 B) = 312 kB at n = 4 and 624 kB at n = 7 received per seat, in 3·(n − 1) frames (9 and 18). The runs send 10 to 21 frames per seat and height when no seat is down: Rule 8 sends ω, echo and ζ again on each tick while a seat lacks the key, and answers a repeated ω with the key or a W-certificate (2f + 1 ω, 104 kB at n = 4). With a seat down or restarting, heights wait and the retransmissions double the traffic.
+- Prep per pool: the committee's 2f + 1 headers and envelopes are 328 kB (n = 4) and 547 kB (n = 7) by `bounds.py`; the runs add complaints, answers and the header transactions sent again on ticks until a block counts them.
+- Decision to key, median, 3.6 s (n = 7, all) to 21.6 s (n = 7, faults): this includes the wait for the first pools, which the chain deals only from the first block on (4R = 16 blocks per session).
+- Key generation: 320 kB received per seat at n = 4, 641 kB at n = 7; its 12.5 to 13.9 s are the six fixed rounds, not work.
+- The restarted seat (both restart runs) resumed from its files without a key generation, caught up by sync answers (2.9 and 4.2 MB received), released every later height with the others, and never halted. Its CPU was 2.3 and 3.4 s against 4.7 to 5.9 s for the seats that ran throughout.
+- Not run: wide-area emulation, more than one host, a seat killed during key generation (it would have no key: key generation is not resumable), a restart while one of the chain's sessions is in its round 3 with this seat's answers outstanding.
+
+### 14.4 Not done
+
+- Item 4 (`docs/c1/v2/usable.md`): see §14.5 for what was implemented of its list.
+- Pruning: a seat keeps every decided block; its store grows by 13 to 150 kB per height.
+- The Prep sessions a restarted seat was in: its received shares are lost and come back through Rule 7 (late envelopes); its complaints of round 2 are not made again. `redo_open_sessions` (header again in round 1, answers again in round 3) has no test that fails without it, and no mutation entry.
+- Timings on isolated cores, and a run with more heights than the 8 measured.
+
 ## 0. The question
 
 *With f arbitrary Byzantine validators, can any finalized identity fail to decrypt, can one corrupt validator plant a trapdoor in the master key, and can an honest validator be blamed?*

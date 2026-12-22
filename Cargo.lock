@@ -879,6 +879,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-c1-node"
+version = "0.0.0"
+dependencies = [
+ "getrandom",
+ "pqtr-c1",
+ "pqtr-core",
+ "pqtr-net",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pqtr-conformance"
 version = "0.0.0"
 dependencies = [
