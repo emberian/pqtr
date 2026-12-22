@@ -148,9 +148,10 @@ $f$ corrupt ones. Every quorum of the execution contains at least three of the f
 any three of them now stand for at least $2f+1$ validators, so every quorum remains a quorum. The adversary holds
 $2f$ shares after round 0, $3f$ after round 2 and $3f+1$ after round 4. The execution does not need a corrupt
 validator to make every proposal. With round-robin proposers it takes place in six consecutive rounds, whose
-proposers belong to the groups of validators 0, 1, 3, 2, 0 and 1 in that order and propose what the algorithm
-prescribes, while the adversary schedules deliveries and timeouts and corrupts the $f$ validators during the
-execution (Result~\ref{res:six}).
+proposers belong to the groups of validators 0, 1, 3, 2, 0 and 1 in that order. The $f$ validators are corrupt
+from the start, and the proposer of round 2 is one of them and proposes $u$ with valid round 0. The honest
+proposers propose what the algorithm prescribes, and the adversary schedules deliveries and timeouts
+(Result~\ref{res:six}).
 
 The exposure is $2f+1$, so~\eqref{eq:sealed} fails for every $k$ up to $n$: the natural rule is insecure at
 every reconstruction threshold (Result~\ref{res:six}). Validators 0 and 1 precommit both $u$ and $w$, so under
@@ -345,18 +346,17 @@ was honest.
 \begin{res}[attack on the natural rule]\label{res:six}
 For every $f \ge 1$ and $3f+1$ validators of equal power there is a reachable state in which $f$ validators are
 corrupt, an honest validator has decided $w$, and each of the $2f+1$ honest validators has precommitted
-$u \ne w$ in some round, at most $f$ of them in any one round. This holds in the abstract model in its form with
-voting powers, in the CometBFT model by a variant of the execution, and in the line-by-line model with round-robin
-proposers.
-\rpart{Assumes.} The models only. In the first two the corrupt validators are corrupt from the start and the timeout
-guards are enforced: a nil precommit needs $2f+1$ prevotes of the round, and a round change $2f+1$ precommits. In
-the line-by-line model the adversary corrupts the $f$ validators during the execution.
-\rpart{Does not cover.} A run of the line-by-line model in which the corrupt validators are corrupt from the start.
-At $f = 1$ the schedule has none: its third proposer is the corrupt validator, and that model refuses the step in
-which a validator that is already corrupt receives its own proposal. Whether this restriction is one of the algorithm or of how the
-model treats corrupt proposers is open. Rows two and three of Table~\ref{tab:rules} are the counts of honest
-prevotes and precommits for $u$ in one round of the same execution, $2f$ and $f$
-(Theorem~\ref{thm:sixgeneral}).
+$u \ne w$ in some round, at most $f$ of them in any one round. This holds in the abstract model and in its form
+with voting powers, in the CometBFT model by a variant of the execution, and in the line-by-line model with
+round-robin proposers. In the line-by-line model the state is also reachable when the adversary corrupts the $f$
+validators during the execution. Every entry of Table~\ref{tab:rules} for any $f$ is a count in the same
+execution. Rows two and three are the counts of honest prevotes and precommits for $u$ in one round, $2f$ and $f$,
+together with the $f$ corrupt validators (Theorem~\ref{thm:sixgeneral}).
+\rpart{Assumes.} The models only. The corrupt validators are corrupt from the start. In the first two models the
+timeout guards are enforced: a nil precommit needs $2f+1$ prevotes of the round, and a round change $2f+1$
+precommits.
+\rpart{Does not cover.} Placements of the honest and corrupt validators other than that of
+Theorem~\ref{thm:sixgeneral}, and proposer functions other than round robin.
 \end{res}
 
 \begin{res}[agreement and locking]\label{res:lock}

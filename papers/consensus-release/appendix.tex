@@ -147,14 +147,17 @@ has precommitted a block in some round, every decision is for that block
 (\isa{round\_free\_binding\_not\_locking}). And from the final state of either run every later decision is
 for $w$ (\isa{six\_w\_cannot\_lose}, \isa{csix\_w\_cannot\_lose}).
 
-\begin{athm}[every $f$; \isa{strict\_outcome}, \isa{cb\_round\_free\_binding\_exposes\_all\_general},
-\isa{alg1\_round\_free\_binding\_exposes\_all\_general}]\label{thm:sixgeneral}
+\begin{athm}[every $f$; \isa{round\_free\_binding\_exposes\_all\_general}, \isa{strict\_outcome},
+\isa{cb\_round\_free\_binding\_exposes\_all\_general}, \isa{alg1\_round\_free\_binding\_exposes\_all\_general},
+\isa{alg1\_adaptive\_round\_free\_binding\_exposes\_all\_general}]\label{thm:sixgeneral}
 Let $f \ge 1$, let there be $3f+1$ validators of unit power with $F = f$, and let $u \ne w$ be the two blocks.
 Each of the following models has a reachable state in which exactly $f$ validators are corrupt, validator 0 is not
 corrupt and has the decision $(5, w)$, and every validator is corrupt or has sent a precommit for $u$ in some round.
-(i)~The weighted model in its strict mode.
+The run that reaches it begins with the corruption of those $f$ validators, and no later event corrupts a validator.
+(i)~The abstract model in its strict mode, and the weighted model in its strict mode.
 (ii)~The CometBFT model in its strict mode.
 (iii)~The line-by-line model with the proposer of round $r$ the validator $r \bmod (3f+1)$ and every block valid.
+In the model of~(iii) the state is also reachable by a run that corrupts the $f$ validators during the execution.
 \end{athm}
 
 \noindent Theories \isa{Runs\_General} to \isa{Runs\_Results}. Validators 0, 1, 2 and 3 stand for four
@@ -164,22 +167,36 @@ every event of a seat is replaced by the events of its members, and the proofs s
 sequence of steps of the model with $3f+1$ validators, with no assumption that one vote of power $f$ stands for $f$
 votes. In~(i) and~(ii) the runs are those of Theorem~\ref{thm:sixfull} with two validators exchanged, and the $f$
 corrupt validators are corrupted before any other event (\isa{strict\_runs\_general}, \isa{csix\_runs\_general}).
-In~(iii) the four-validator run is a list of 299 events of the line-by-line model (\isa{asix\_length},
-\isa{asix\_runs\_general}). Its six proposers are the seats in the order of the validators 0 to 5
-(\isa{leaders}), and each receives its own proposal. The validators of the third seat follow the algorithm through
-rounds 0 and 1, one of them makes the proposal of round 2 and receives it, and they are corrupted after that. With four validators that model has no step in
-which a proposer that is already corrupt receives its own proposal (\isa{static\_four\_obstruction}), so this run
-has no counterpart with the corrupt validator fixed from the start. The image of the run~(iii) under the map of
-Theorem~\ref{thm:sim} is a run of the weighted model outside its strict mode
-(\isa{round\_free\_binding\_exposes\_all\_general}), which has the same prevotes and the same precommits of honest
-validators as the run~(i), round by round (\isa{strict\_counts\_agree}).
+The run of~(i) is a run of the abstract model itself (\isa{six\_runs\_every\_f}, \isa{six\_reach\_every\_f}).
+In~(iii) the four-validator run is a list of 273 events of the line-by-line model whose first event corrupts the
+third seat (\isa{ssix\_length}, \isa{ssix\_many\_from\_start}, \isa{alg1\_static\_runs\_general}). The proposers of
+rounds 0 to 5 are the validators 0, 1, 2, 3, 0, 1 for $f = 1$ and 0 to 5 for $f \ge 2$, which belong to the seats
+0, 1, 2, 3, 0, 1 (\isa{leaders}). The proposer of round 2 is corrupt and sends $u$ with valid round 0, and each
+honest proposer receives its own proposal (\isa{alg1\_static\_proposers}). In a second run, of 299 events with four
+validators (\isa{asix\_length}, \isa{alg1\_adaptive\_runs\_general}), the validators of the third seat follow the
+algorithm through rounds 0 and 1, one of them makes the proposal of round 2 as an honest proposer and receives it,
+and they are corrupted after that. The image of the run~(iii) under the map of Theorem~\ref{thm:sim} is a run of
+the weighted model outside its strict mode (\isa{alg1\_static\_projection}), and the run~(iii) has the same
+prevotes and precommits as the run~(i) (\isa{alg1\_static\_agrees}). The second run has in addition the nil
+precommits of rounds 0 and 1 that the validators of the third seat sent while honest (\isa{alg1\_adaptive\_agrees},
+\isa{alg1\_adaptive\_projection}). Both runs have the same honest voters for $u$ as the run~(i), round by round
+(\isa{alg1\_static\_counts}, \isa{alg1\_adaptive\_counts}).
 
 The counts of honest validators in that state are theorems. Those that have precommitted $u$ in round $r$ or
 earlier number $f$ for $r < 2$, $2f$ for $r < 4$ and $2f+1$ from round 4 on (\isa{six\_cumulative}). Those that
 prevoted $u$ in one round number $2f$ in rounds 0, 2 and 4 and none otherwise, and those that precommitted $u$ in
 one round number $f$ in rounds 0 and 2, one in round 4 and none otherwise (\isa{six\_prevotes},
 \isa{six\_precommits}, \isa{six\_maxima}). With the $f$ corrupt validators these are the entries $3f$ and $2f$ of
-Table~\ref{tab:rules}.
+Table~\ref{tab:rules}. Under CometBFT's rule the precommit counts are the same, and the locked validators also
+prevote $u$ in rounds 1, 3 and 5, $f$, $f$ and one of them (\isa{cb\_counts}).
+
+Every entry of Table~\ref{tab:rules} for any $f$ is a theorem for the abstract model and for the CometBFT model
+(\isa{table1\_rows}, \isa{cb\_table1\_rows}). The corrupt validators together with the honest validators that
+have sent the vote number $3f+1$ for the key $(h, a)$ with the precommit, at most $3f$ for a key $(h, r, u)$ with
+the prevote and at most $2f$ with the precommit, both attained in round 0, and $f$ for the key $(h, a)$ with the
+validator's own decision, because no honest validator has decided $u$. In the line-by-line model the first three
+follow from the equal sets of honest voters above, and the fourth from \isa{alg1\_agreement}, since validator 0 has
+decided $w$.
 
 \subsection{The two release rules}\label{app:rules}
 
@@ -492,12 +509,12 @@ Statement & Body & Status & Conformance test \\
 \midrule
 Six-round execution, $f = 1$ (Theorem~\ref{thm:sixfull}) & Result~\ref{res:six} & checked, both lock rules &
   the consensus harness runs the six-round schedule under the strict guards alongside the abstract model \\
-Six-round execution, every $f$, with the counts behind rows 2 and 3 of Table~\ref{tab:rules}
+Six-round execution, every $f$, with the counts behind Table~\ref{tab:rules}
   (Theorem~\ref{thm:sixgeneral}) & Result~\ref{res:six} &
-  checked, both lock rules, corruption from the start & none \\
+  checked, abstract model and CometBFT's lock rule, corruption from the start & none \\
 Six-round execution in the line-by-line model with round-robin proposers, every $f$
   (Theorem~\ref{thm:sixgeneral}) & Result~\ref{res:six} &
-  checked, with adaptive corruption; no run with corruption from the start & none \\
+  checked, corruption from the start; a second theorem with corruption during the execution & none \\
 \addlinespace
 Agreement and locking (Theorem~\ref{thm:agree}) & Result~\ref{res:lock} & checked, four models &
   abstract model: its transition function alongside the nodes of the harness, $n = 4$ and $7$, seeded schedules

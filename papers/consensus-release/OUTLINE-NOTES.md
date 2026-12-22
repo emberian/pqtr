@@ -991,3 +991,172 @@ What a sentence may say now. [INFERRED from the table]
 - The sealed share is 3,050 B (2,794 was without the salt and with a path of 6).
 
 Lines that quote the old figures: `papers/tske/main.tex`, the paragraph "Release after the decision costs one message…" ("a precommit at n = 100 is 8,437 bytes against 3,357 bytes bare"); the row "per-round layer figures (8,437 and 3,357 B; 3.3 MB)" of the claims table in `papers/tske/OUTLINE-NOTES.md`; `papers/consensus-release/old/main-2026-12-22.tex`, Table 3 with its caption and the paragraph "Cost" after it; `docs/reports/pqtr-roundkey.md` §0 item 5 and §7.
+
+## mpc-proof4: what the papers may state (22 December 2026, close of the lane)
+
+Source: `CR/lanes/L4-crypthol-games/report-isa-mpc-4.md` (sections 0–5 by the lane, then one section per fork with every statement in full). Code: `crates/pqtr-mpc`, last source commit `6f4ec59` (rules of `13cf42d` finality, release acceptance and opening quorum; `615b990` draws per multiplicity and the abort on an exposing fold challenge; `6f4ec59` when a pass of the list decoder is repeated). Theories: `CR/isabelle/`, tree commit `bb29f66bf` plus two uncommitted files (`e2e/Release_Packed_Avail.thy`, `mpc_adaptive/Packed_Storage.thy`) and their two `ROOT` lines.
+
+Three levels, used in every row below:
+- **MC** = machine-checked: the theorem is in a session that built under its real name on 22 December (`MPC_Adaptive`, `Consensus_Coupling`, `MPC_Active`, `Release_E2E`, `Consensus_Models_E2E`; logs `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/real-1.log`, `real-2.log`).
+- **PAPER** = proved on paper, or written in Isabelle and not checked; not to be called machine-checked.
+- **NOT** = not proved.
+A name in backticks is a theorem that exists under that name in the tree. A statement without a name is not to be given one.
+
+### A. Unpacked mode (one key per session)
+
+| The paper may state | Level | Where |
+|---|---|---|
+| The predecessor's theorems for the unpacked session stand unchanged and were rebuilt today: `core_real_is_ideal`, `core_adaptive_secure`, `attempts_real_is_ideal`, `full_state_real_is_ideal`, `select_bits_fair`, `degree_check_sound`, `active_secure` | MC | `mpc_adaptive/`, `mpc_active/` (rows of §8 above; `Core_Active` now builds, so row 10's "build 8 failed" is history) |
+| With deviating parties and attempts: advantage ≤ (number of keys)·(IND-CCA advantage of the reduction) + 2·M·(κ+1)/3329¹³. The deviations now include errors on honest members' shares of the rows of r (a fifth component). **Scope: the deviating set is fixed before the attempt** (see F below). | MC | `core_active_secure`, `valid_honest_r_share`, `r_stays_uniform` (`mpc_active/Core_Active.thy`) |
+| Posted check vectors that pass both checks imply the model's pass predicate; corrupted members' posts are arbitrary | MC | `accepted_only_if_apass`, `c1_accept_only_if`, `c3_accept_only_if` (`Core_Active.thy`) |
+| The dealers are parties of the session: with every member dealing (a corrupted dealer's sharings in the view), the bit candidates are the selected extracted rows and the session is the ideal one. For dealers that follow the protocol. The blinds and masks are still drawn, not dealt. | MC | `dealt_ext`, `dealt_real_is_ideal`, `dealt_secure`, `dealt_base_shape` (`mpc_active/Dealt_Session.thy`); with consensus and the code's z: `e2e/Composed_Dealt.thy` |
+| Deal round, on messages: a deal message on degree is an input choice (the dealt randomness keeps its law), one off degree is caught by the first check except with probability 1/3329¹³; late dealers are dealt honestly | MC | `wire_valid_rows`, `wsh_measure`, `wire_invalid_caught`, `late_dealers_dealt_honestly` (`mpc_active/Wire_Active.thy`); `wire_row`, `wire_on_degree`, `wire_comb` (`Wire_Errors.thy`) |
+| Square and announce rounds with the code's pair masks: the announced value is the square plus the sum of the deviating members' errors | MC | `announce_is_square_plus_error` (`Wire_Active.thy`) |
+| These per-round facts as one theorem about messages (the `active_checks` instance on the session with dealers) | NOT | needs the dealt session with the code's first check over every extracted row |
+| The opening decodes to the key with wrong posts: with 2d + 1 honest posts and at most d others the decoder returns the key's t̂ and names no honest poster (the row decoder's locator is a parameter) | MC | `opening_decodes_to_the_key`, `opening_with_honest_quorum` (`e2e/Open_Wrong_Posts.thy`) |
+| Oracle-free chain (z = int(r) mod 2²⁵⁶, no random oracle) for rule (a) at Tendermint, CometBFT and Algorithm 1, and for rule (b) at all three, with ideal key generation: advantage ≤ (keys)·`int_bound` | MC | `sealed_while_undecided_int_z`, `sealed_once_decided_otherwise_int_z`, `locked_vote_sealed_once_decided_otherwise_int_z` and the nine instances (`consensus_models_e2e/Int_Z_Models.thy`, session `Consensus_Models_E2E`) |
+| Session key generation composed with Tendermint and rule (a), with seed expansion in the bound | MC | `core_tendermint_int_z_seeded_while_undecided`, `core_tendermint_int_z_seeded_once_decided_otherwise` (`e2e/Composed_Seeded_Z.thy`) |
+| Session key generation composed with rule (b), or with the CometBFT or Algorithm 1 models; rule (b) with keys at degree 2f produced by the committee (the code shares at degree f; rule (b) takes a degree-2f sharing from the ideal functionality) | NOT | |
+
+### B. Packed mode (ℓ keys per session), round by round
+
+There is **no machine-checked security theorem for the packed mode as a whole.** What exists is the generic theorem for sessions that yield ℓ keys, the session-level fact for the packed session, and a law for most rounds. The paper may state each row at its level and must not join them into "the packed mode is proved secure".
+
+| The paper may state | Level | Where |
+|---|---|---|
+| For any session that yields ℓ keys and meets `pre_open_chunk`: the real game with adaptive corruptions, erasures and up to κ + 1 attempts per session is the release game run by a simulator; advantage ≤ (keys)·(IND-CCA advantage). With checks: + 2·S·(κ+1)·ε, ε paid once per attempt of a session, not per key. The one-key theorems are the case ℓ = 1. | MC | `chunk_real_is_ideal`, `chunk_secure` (`mpc_active/Chunk_Keygen.thy`), `chunk_active_secure` (`Chunk_Ext.thy`), `session_leak_ext`, `session_active`, `pool_close` (`Session_Pool.thy`); instance with two linked keys `toy_chunk`, `toy_chunk_keys_linked` (`Chunk_Instances.thy`) |
+| The packed session, for a fixed set of at most f corrupted members: the seeds, the set's view before the opening, the opening, the ℓ keys and everybody's stored blocks are distributed as an independent run's view with ℓ independent ideal keys whose sharings are moved onto what the set holds. For the secret-vector part of a key; the session's sharings drawn as uniform sharings; no checks; the opening as its largest disclosure (every member's share of the public vector). | MC, in a locale without a checked instance | `packed_static` (`mpc_adaptive/Packed_Session.thy`, locale `packed_session`) |
+| That the packed session is an instance of the ℓ-key theorem (so that the adaptive theorem holds for it) | PAPER (written, two proof steps failing, never green) | `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/unfinished/Packed_Chunk.thy` |
+| That the code's squaring step meets the three assumptions of `packed_session` | PAPER (shapes compared by hand) | `refill_S1_lists`, `refill_S2`, `bsh_slot` are MC in `mpc_active/Packed_Refill.thy`; the interpretation is not written |
+| One packed sharing: the shares of any set of as many members as the sharing has free values are uniform whatever the slot values; the same law whichever members' values are drawn; kept shares of a fixed secret can be exchanged for those of another secret plus a translation | MC | `fsh_at_uniform`, `fsh_recoord`, `packed_kept_static` (`mpc_adaptive/Packed_Sharing.thy`) |
+| **Dealing** (linked families, seeded dealing): the triple a dealer deals is, to at most t members, independent fresh sharings linked only through their slot values | NOT (argument: `Packed::deal` draws a fresh stream value for every free member of every component) | |
+| **Squaring step and dead-slot refill** (collector honest, column sufficient): the public squares and the bits of the ℓ keys are independent and the bits are fair coins; the bit rows are polynomials of degree τ + 2ℓ − 2 whose value at slot u is key u's bit vector | MC | `refill_bits_fair`, `refill_fair_cond`, `refill_S1_lists`, `refill_S2` (`Packed_Refill.thy`) |
+| Probability that a column is insufficient | PAPER: union bound C(6192, 49)/3329⁴⁹ ≈ 2⁻¹⁶⁵ per column (the code comment says 2⁻¹⁶⁷) | no theorem |
+| Public-data check (values 0, 1): complete; a wrong degree or a wrong product is caught | MC | `public_data_complete`, `public_data_degree_caught`, `public_data_product_caught` (`Packed_Refill.thy`) |
+| **Square-check compression** (values 6, 7, 8): if some row's square is wrong on a slot the check passes with probability at most (1 + Σ over levels of (2·total − 2))/\|K\|, whatever the kings return and whatever members outside the honest set post after seeing everything; 109/3329¹³ < 2⁻¹⁴⁵ at one chunk (6,192 rows, three levels). For rows and the random pair of degree ≤ D on the honest set. | MC | `packed_square_sound`, `square_bound_6192`, `gs_shape_6192` (`mpc_active/Packed_Square.thy`) |
+| Square check, completeness: all rows right and honest reduced shares at every level ⟹ it passes | MC (the per-level step for a concrete run, `king_reduced`, is proved; a whole concrete run is not instantiated) | `packed_square_complete` |
+| Square check, what is seen: each mask is uniform, the random pair is a pad, the opened pair is unblinded exactly on a challenge of weight zero, which has probability ≤ n_in/\|K\| and on which the code aborts since `615b990` | MC per message; not one view statement | `mask_uniform`, `random_pair_pad`, `exposing_iff_weight_zero`, `exposing_prob` |
+| Square check against off-degree rows of FX | NOT | |
+| **Storage step (transpose)**, kings following the step: what the king reads, the reduced rows and the stored blocks are independent: a uniform polynomial, a fresh degree-D sharing of the rows' slot values, a fresh degree-D_s sharing of the columns. The view of a set that contains the king is a function of the ideal step's outputs. For at most τ and at most f members the view has the same law for any two rows of which they hold the same shares. | MC | `storage_step_law`, `storage_values_uniform`, `storage_sim`, `storage_view_law`, `storage_view_private` (`mpc_adaptive/Packed_Storage.thy`); the halves `king_reads_uniform`, `fresh_from_masked` (`Packed_Sharing.thy`) |
+| Storage step, its three check values (2, 3, 4): complete, two soundness bounds on opened slot values; and they show nothing: blinded by a triple of the same linked shape | MC | `storage_complete` and the two bounds (`mpc_active/Packed_Checks.thy`); `blinded_triple_law`, `blinded_view`, `blinded_view_private` (`Packed_Storage.thy`) |
+| Storage step against a deviating king (privacy) | NOT | |
+| Randomness behind z (value 9) | MC | `Packed_Checks.thy` |
+| **Re-randomisation before the opening**: t̂ + Z·r with r uniform is a fresh sharing of the slot values of t̂: the opened row shows the public keys and nothing else | MC | `rerand_opened` (`Packed_Sharing.thy`) |
+| **King opening** (as coded at `13cf42d`): the king's post is the interpolant of any D_c + 1 openings on the row polynomials; the fingerprint (value 5) binds an authentic opening except with probability 3329⁻¹³ per member | MC | `king_post_correct`, `authentic_opening_bound` (`mpc_active/Packed_Open.thy`) |
+| Opening quorum and claim: a claim is accepted only if more than t take part and they plus benched members' authentic chain openings are ≥ t + D_c + 1; a wrong claim is accepted with probability ≤ 3329⁻¹³ (|K|⁻¹ in the model's K), with **no hypothesis on late honest members** | MC; "every authentic chain opening is on the row polynomials" is a hypothesis (the union over members of `authentic_opening_bound` is not assembled) | `opening_quorum`, `claim_accepted_complete`, `claim_accepted_sound` |
+| Fallback (`chain_open`): its value; an honest member is not slashed; who is benched, including: when too few take part, a late honest member not yet benched is benched | MC | `chain_open_value`, `chain_open_spares_honest`, `chain_open_benched`, `chain_open_present_not_benched`, `chain_open_stayed_out_benched`, `chain_open_late_not_benched` |
+| **Programmed commitment** (the game hop of the predecessor): the hit event has probability ≤ q/(number of salts): q/3329²² for the opening commitment, q/2²⁵⁶ for the coin and the salted Merkle leaf | MC | `commit_hit_bound`, `commit_program_bound` (`mpc_active/Commit_Hit.thy`) |
+| The checks in the ℓ-key theorem's form (`cext`, `csound`), the king's view composed with `packed_static`, one view statement for a whole packed session | NOT | |
+| Check values 0–9 pass on honest polynomials (the algebraic half of `complete`) | MC: 0, 1, 2–4, 5, 9 in `mpc_active/Check_Complete.thy`; 6–8 = `packed_square_complete`, outside the exposing challenge | |
+
+### C. Release
+
+| The paper may state | Level | Where |
+|---|---|---|
+| Unpacked release as coded (`release_attributed`, `decode_columns`), soundness and availability with 2f + 1 true shares | MC (predecessor; `Release_Decoder.thy` moved in place to the rule of `13cf42d`, every theorem name kept) | `e2e/Release_Decoder.thy` |
+| Packed release, acceptance on 2f + 1 agreeing columns is a property of the function, not a hypothesis | MC | `list_decode_columns_Some`, `list_decode_columns_available` |
+| **Packed release availability.** With at least 2f + 1 votes present that are true shares and at most f that are not, a stage the right votes reach, and weights that do not hide too many wrong columns in any draw: the release returns the key, names exactly the wrong voters and counts the right ones. At the default widths of n = 100 and n = 2000 the hypothesis on the stages is discharged. | MC, with two assumptions: the list decoder returns every polynomial with the asked agreement (Guruswami–Sudan, locale `list_decoder`) and the row decoder decodes within the unique radius (Berlekamp–Massey, locale `row_decoder`). Both locales have instances (`ld_spec`, `rd_spec`, `found`). | `release_packed_available`, `release_available_100`, `release_available_2000` (`e2e/Release_Packed_Avail.thy`) |
+| The draws: one draw loses the true candidate with probability ≤ e/((a − d)·3329) (e wrong block columns, a right votes, d = f + ℓ_s − 1). With eight fresh draws at each multiplicity the right votes reach (the loop of `6f4ec59`), the release fails with probability ≤ that bound to the eighth power: ≤ (33/(27·3329))⁸ at n = 100 and ≤ (666/(540·3329))⁸ at n = 2000, both < 2⁻⁹¹. For weights uniform and independent between draws. Liveness only. | MC | `not_hid_prob`, `ldc_loop_fail_prob`, `release_packed_fails_rarely`, `release_packed_fails_at_most_eight_draws`, `release_fails_rarely_100`, `release_fails_rarely_2000`, `eight_draws_100`, `eight_draws_2000` |
+| **Do not state** C(e, 14)·3329⁻¹⁴ per draw: false against chosen votes (wrong votes that are multiples of one vector hide together with probability 1/3329) | MC countermodel | `parallel_errors_hide_together`, `parallel_errors_defeat_one_draw`; corrected in `docs/reports/pqtr-mpc-pk.md` §9.1 (`3f95e3f`) |
+| The release linked to the consensus model (a decided value releases); zero syndromes ⟺ codeword for `rs_parity_checks`; a concrete board on which the acceptance rule before `13cf42d` fails | NOT | |
+| Idealised in C: the weights of a draw and the opening salt are SHAKE expansions of the party seed, taken as independent randomness; classical adversary | | |
+
+### D. Dispute and blame (rules of `13cf42d`)
+
+The mapping for the four dead theorem names is the section "mpc-proof4: dispute theorem names" above; it stands. In addition:
+
+| The paper may state | Level | Where |
+|---|---|---|
+| An honest party in time is in neither `blamed` nor `silent` | MC | `honest_never_blamed`, `honest_never_silent` (`coupling/Dispute.thy`) |
+| No honest party, late ones included, is blamed, for a party that acts only on final rounds, which `Party::step` enforces since `13cf42d` | MC, under two assumptions on the programs (`causal_posts`, `causal_msgs`: the output of a round reads earlier rounds only; read off the code, proved for the toy instance only) | `final_never_blamed`, `final_reads_the_chain` (locale `dispute_final`) |
+| A party handed a chain that is not final can be blamed, and such a party breaks the finality rule | MC | `stale_view_blames_honest`, `stale_view_is_not_final` |
+| Complaint lists as posted (a list that is not strictly increasing counts as empty); the bounded inbox (`Party::receive` line by line); a final round reads the same on every later chain | MC | `malformed_complaint_run` (`Dispute.thy`); `party_run_bounded`, `two_versions_kept`, `closed_round_kept`, `final_round_read`, `guarded_reads_final` (`mpc_adaptive/Replay_Read.thy`) |
+| The run: at most Σf sessions abort for a reason, no honest party in time is excluded, no honest party is slashed, no committee goes over its threshold; the old hypothesis `ok_run` is derived from the sessions | MC | `run_of_sessions`, `sessions_ok_run`, `good_session_outcome`, `abort_blames_corrupt_final` (`mpc_active/Abort_Blame.thy`) |
+| A failed check names somebody | MC **given `complete`** (an honest run passes the checks) | `failed_check_names_someone` |
+| `complete` itself, for either mode | NOT. The algebraic half exists (B, last row; `unpacked_checks_complete`). The programs as functions are not modelled. For the packed mode it can hold only outside the exposing fold challenge. | |
+| The model's `blamed` and `silent` are executable: exported SML answers worked requests as computed by hand | MC for the export theory under a lane-private session name; **not bound to the code**: no Rust test runs both sides, `docs/CONFORMANCE.md` has no row for it | `export/coupling/Conf_Dispute.thy` |
+| The abort `ExposingChallenge` of `615b990` names nobody; the model's nobody-named abort covers it | read, not a theorem | |
+
+### E. The active bound and its scope (F1)
+
+- `core_active_secure`: … + 2·M·(κ+1)/3329¹³, **for a deviating set fixed before the attempt.** MC.
+- The code allows a member to be corrupted between the check coin (`Reveal`) and the check posts (`Check`). For that adversary the term 1/3329¹³ per first check is **false**: MC countermodel `late_corruption_second_shot` (two rows wrong at one honest position each; corrupt one of the two positions according to which row's challenge vanishes). MC upper bound: (number of sets still reachable)/3329¹³, `c1_error_caught_later_sets`, a binomial, not usable at real sizes.
+- The bound that covers it: (R·((2e + f + 1)·e + 1) + e)/3329¹³ per first check, R the rows of the check and e the corruptions left; below 2⁻¹¹⁸ at n = 2000. **PAPER**: a proximity gap for Reed–Solomon codes inside the unique-decoding radius (full proof in `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/unfinished/late-corruption-proof.md`; Isabelle text written, not green, `unfinished/Proximity_Gap.thy`). Not compared line by line with Ben-Sasson et al. (ePrint 2020/654, Theorem 4.1). The staged game it would plug into is not built; the lift lemma for it is MC (`staged_from_static`, `sview_res`, `staged_coincide`, `mpc_adaptive/Staged_Index.thy`).
+- Wording that is exact: "The active-security theorem is machine-checked for a deviating set fixed before an attempt. A member corrupted between the check coin and the check posts is not covered by it; for that case we have a proof on paper with a term larger by a factor polynomial in n, not machine-checked." No protocol change is proposed: binding the check inputs by signed roots does not help while nothing is opened on a passing check.
+- The same scope applies to `chunk_active_secure` (its ε is a parameter; the packed checks are not instantiated in it).
+
+### F. Sentences to change or avoid
+
+- §8 row 10 above ("build 8 FAILED"): `Core_Active` and `active_secure` are built under `MPC_Active` (real build 2).
+- "The packed mode is proved" in any form: see B. The headline numbers are for the packed mode; its proof status is: generic ℓ-key theorem MC, session-level fact MC in a locale, instance not checked, most rounds' laws MC, dealing and `insufficient` not.
+- "Guruswami–Sudan as the one assumption" for the packed release: there are two (list decoder, row decoder).
+- "An honest run passes the checks" as a theorem: it is the hypothesis `complete`.
+- Any per-draw figure of the form C(e, 14)·3329⁻¹⁴.
+- Rule (b) at privacy 2f as something the committee produces: the code shares at degree f.
+
+## General-f executions: machine-checked
+
+22 December 2026. Isabelle session `Consensus_Models` of the workshop tree (`docs/papers/consensus-release/isabelle/consensus_models/Runs_*.thy`, top-level theorems in `Runs_Results.thy`). Full statements are in `docs/papers/consensus-release/lanes/L4-crypthol-games/report-isa-runs.md` there. The changes listed below have been made in main.tex and appendix.tex.
+
+**The obstruction was not real.** The appendix (text of Theorem `thm:sixgeneral`), Table `tab:status` row 3 and Result `res:six` ("Does not cover") say that the line-by-line model has no run with the corrupt validators fixed from the start, citing `static_four_obstruction`. That is false and the theorem is deleted. In that model a corrupt validator sends any proposal, prevote or precommit (`AByzProposal`, `AByzPrevote`, `AByzPrecommit`). A correct validator accepts a proposal for round r exactly when its sender is the proposer of round r, whether or not that proposer is correct. A corrupt validator keeps no log and takes no honest step, so it never needs to receive its own proposal. The earlier run only let the future corrupt proposer behave honestly up to its proposal. A run with corruption from the start now exists, and the adaptive run is kept as a second theorem.
+
+### Proposer placement and schedule (all three models)
+
+Validators 0–3 are the seats G0, G1, Z, G2, and the validators from 4 on are assigned to G0, G1, Z in turn. So G0, G1 and Z have f members each, G2 = {3} (`sizeG`), and Z is the corrupt group. The proposer of round r is r mod (3f+1). Rounds 0–5 have proposers 0,1,2,3,0,1 for f = 1 and 0,1,2,3,4,5 for f ≥ 2, which are always in G0, G1, Z, G2, G0, G1 (`leaders`). In the numbering of Figure 1 (validator 3 corrupt) these are the groups of validators 0, 1, 3, 2, 0, 1, as main.tex already says. The proposer of round 2 is corrupt from the start. It sends u with valid round 0, which a correct proposer holding that valid pair would send. The correct proposers propose what the algorithm prescribes, and each has its own proposal in its log (`alg1_static_proposers`).
+
+| Round | Proposer | Proposal | Correct prevoters of u | Correct precommitters of u | Correct u-precommitters in rounds ≤ r | Shares of (h, a) held, f + previous column |
+|---:|---|---|---:|---:|---:|---:|
+| 0 | G0 | u, none | 2f | f | f | 2f |
+| 1 | G1 | w, none | 0 | 0 | f | 2f |
+| 2 | Z | u, 0 | 2f | f | 2f | 3f |
+| 3 | G2 | w, 1 | 0 | 0 | 2f | 3f |
+| 4 | G0 | u, 2 | 2f | 1 | 2f + 1 | 3f + 1 |
+| 5 | G1 | w, 3 | 0 | 0 | 2f + 1 | 3f + 1 |
+
+These are theorems for the abstract model and both line-by-line runs (`six_cumulative`, `six_prevotes`, `six_precommits`, `six_maxima`, `alg1_static_counts`, `alg1_adaptive_counts`). Under CometBFT's rule the precommit columns are the same and the locked validators also prevote u in rounds 1, 3 and 5 (f, f and 1 of them). The maximum over rounds stays 2f (`cb_counts`).
+
+### Rows of the status table (appendix.tex, `tab:status`)
+
+- **Row "Six-round execution, $f = 1$".** Unchanged. The theorems below at f = 1 give the same states with seats 2 and 3 exchanged, but the row may keep citing `round_free_binding_exposes_all` and `cb_round_free_binding_exposes_all`.
+- **Row "Six-round execution, every $f$, with the counts behind rows 2 and 3 of Table 1".** The status "checked, both lock rules, corruption from the start" is correct and can be widened. The run is now proved in the abstract model `tstep` itself, not only in its form with voting powers, and the counts cover all four rows of Table 1, not only rows 2 and 3.
+  - `round_free_binding_exposes_all_general` (abstract model, assumes 0 < f). There is a list of events of the abstract model with 3f + 1 validators, each event accepted in strict mode (`run f True`). Its first f events corrupt f distinct validators and no later event corrupts anyone. Its final state is reachable (`execution.reach tinit (tstep f False)`). In that state the corrupt validators are exactly those f, all below 3f + 1. A correct validator has decided w. Every correct validator (there are 2f + 1) has sent a precommit for u in some round. So the validators that are corrupt or have precommitted u are all 3f + 1.
+  - `cb_round_free_binding_exposes_all_general` (CometBFT model, unit powers, F = f, assumes 0 < f). The same, for `crun (3f+1) (λ_.1) f True` and `cstep … False`.
+  - `strict_outcome` (the same run in the model with powers, strict mode, at unit powers), with `six_runs_every_f` and `six_reach_every_f` giving the run in `tstep f`.
+- **Row "Six-round execution in the line-by-line model with round-robin proposers, every $f$".** The status should read "checked, corruption from the start; also checked with corruption during the execution".
+  - `alg1_round_free_binding_exposes_all_general` (assumes 0 < f). This is the same statement for the line-by-line model `astep (3f+1) (λ_.1) f (λr. r mod (3f+1)) (λ_. True)` from `ainit`, through the session's `arun`. The list of events begins with the corruption of the f validators of Z and no later event corrupts anyone. Every message a correct validator acts on is delivered under the model's rules, and timeouts fire only where the model allows. At four seats the list has 273 events (`ssix_length`).
+  - `alg1_static_agrees`. The run sends exactly the prevotes and precommits of the strict abstract run, so every count holds of it. `alg1_static_projection` shows its image under the simulation (Theorem `thm:sim`) is a run of the model with powers.
+  - `alg1_adaptive_round_free_binding_exposes_all_general`. The second run, in which Z follows the algorithm through rounds 0 and 1, makes and receives the round-2 proposal as a correct proposer, and is corrupted after that (299 events at four seats, `asix_length`). Its votes are those of the static run plus the nil precommits of rounds 0 and 1 from Z's members while correct (`alg1_adaptive_agrees`).
+
+### Cells of Table 1 (main.tex, `tab:rules`), "any $f$" column
+
+The "Shares held" entry is the number of validators that are corrupt or are correct and have sent the vote, for a key whose index conflicts with the decision w. With two blocks every conflicting key is a key for u. The f = 1 column is the same theorems at f = 1. Each cell is proved for the abstract model (`table1_rows`) and for the CometBFT model (`cb_table1_rows`). For the two line-by-line runs the first three rows follow from `alg1_static_counts` and `alg1_adaptive_counts` and the equal corrupt sets. The fourth is not stated for them separately and follows from `alg1_agreement`.
+
+| Row | Cell | Theorem | Statement |
+|---|---|---|---|
+| precommit, (h, a) | 3f+1 | `table1_rows(1)` | the corrupt validators together with those that have precommitted u in some round number 3f + 1 |
+| prevote, (h, r, v) | 3f | `table1_rows(2,3)` | for every round r the corrupt validators together with the correct prevoters of u in round r number at most 3f, and exactly 3f in round 0 |
+| precommit, (h, r, v) | 2f | `table1_rows(4,5)` | the same for precommits: at most 2f, exactly 2f in round 0 |
+| own decision, (h, a) | f | `table1_rows(6)` | the corrupt validators together with the correct validators that have decided u number f, because no correct validator has decided u (`strict_no_u_decision`, from `tm_agreement`) |
+
+The column "Thresholds" follows from these numbers and condition (1), f + e < k with k ≤ 2f + 1, by arithmetic outside Isabelle. The sentence "the adversary holds 2f shares after round 0, 3f after round 2 and 3f + 1 after round 4" (main.tex, after Figure 1) is f plus `six_cumulative`.
+
+### What the paper must say about static and adaptive corruption
+
+- In all three models there is a run with the f validators corrupt from the start: the first f events corrupt them and nothing else is corrupted later. The proposer of round 2 is one of them.
+- The "Does not cover" paragraph of Result `res:six` is false. It says "A run of the line-by-line model in which the corrupt validators are corrupt from the start … that model refuses the step in which a validator that is already corrupt receives its own proposal … open". It should go, with the "Assumes" sentence "In the line-by-line model the adversary corrupts the $f$ validators during the execution". The Assumes part becomes "The models only. The corrupt validators are corrupt from the start, and the timeout guards are enforced (in the line-by-line model by its timers)".
+- main.tex lines 151–153 ("… propose what the algorithm prescribes, while the adversary schedules deliveries and timeouts and corrupts the $f$ validators during the execution") should say that the f validators are corrupt from the start and that the proposer of round 2 is one of them. The correct proposers propose what the algorithm prescribes.
+- In appendix.tex, after Theorem `thm:sixgeneral`, the sentences from "The validators of the third seat follow the algorithm through rounds 0 and 1 …" to "… no counterpart with the corrupt validator fixed from the start" should be replaced. The four-validator run of (iii) is a list of 273 events (`ssix_length`) whose first event corrupts the third seat. That seat sends the round-2 proposal as a corrupt validator. A second run (299 events, `asix_length`) corrupts it after it has made that proposal as a correct validator. The theorem's item (i) may name the abstract model `tstep` itself.
+- If the paper wants a single sentence: "In each of the three models the execution exists with the $f$ corrupt validators corrupt from the start; in the line-by-line model it exists also with corruption during the execution."
+
+### Theorem names that changed (for the `\isa{}` citations)
+
+| Cited now in appendix.tex | Use instead |
+|---|---|
+| `alg1_round_free_binding_exposes_all_general` (was the adaptive run) | same name, now the run with corruption from the start; adaptive: `alg1_adaptive_round_free_binding_exposes_all_general` |
+| `round_free_binding_exposes_all_general` (was the image of the adaptive run in the model with powers) | same name, now the abstract model `tstep`; the images are `alg1_static_projection`, `alg1_adaptive_projection` |
+| `cb_round_free_binding_exposes_all_general` | same name, now stated at top level with the run and the corruption from the start |
+| `strict_outcome`, `strict_runs_general`, `csix_runs_general`, `sizeG`, `leaders`, `asix_length`, `six_cumulative`, `six_prevotes`, `six_precommits`, `six_maxima` | unchanged names; the counts are now of the strict abstract run, which both line-by-line runs match |
+| `asix_runs_general` | `alg1_adaptive_runs_general`; static: `alg1_static_runs_general`, `ssix_length` |
+| `strict_counts_agree` | `alg1_static_counts`, `alg1_adaptive_counts` |
+| `static_four_obstruction` | deleted |
+| new | `six_runs_every_f`, `six_reach_every_f`, `table1_rows`, `cb_table1_rows`, `cb_counts`, `alg1_static_proposers`, `alg1_static_agrees`, `alg1_adaptive_agrees` |
