@@ -4,7 +4,9 @@
 Run from the workspace root: python3 -I crates/pqtr-tske/research/mutations.py
 Each entry is (name, file, text to replace, replacement, test filters). The
 source file is restored after every run, also on error. A mutation is
-"killed" when at least one of its tests fails.
+"killed" when at least one of its tests fails. A run in which no test ran
+(cargo could not start, or no test matched) is reported as NO RUN, never as
+survived.
 """
 import subprocess, sys, re, os
 
@@ -159,6 +161,8 @@ def run(filters):
     out = p.stdout + p.stderr
     if "could not compile" in out:
         return None, out
+    if not re.search(r"^test \S+ \.\.\. (?:ok|FAILED)", out, re.M):
+        return "no run", out
     failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)))
     ran = len(re.findall(r"^test \S+ \.\.\. (?:ok|FAILED)", out, re.M))
     return (failed, ran), out
@@ -181,9 +185,9 @@ def main():
             res, out = run(filters)
         finally:
             open(path, "w").write(original)
-        if res is None:
+        if res is None or res == "no run":
             err = [l for l in out.splitlines() if l.startswith("error")][:2]
-            print(f"NO BUILD {name}: {err}")
+            print(f"{'NO BUILD' if res is None else 'NO RUN  '} {name}: {err}")
             continue
         failed, ran = res
         if failed:
@@ -194,6 +198,7 @@ def main():
         sys.stdout.flush()
     print(f"{killed} of {total} mutations killed")
     res, _ = run(["honest_generation"])
-    print("source restored; control run:", "ok" if res and not res[0] else "FAILED")
+    ok = isinstance(res, tuple) and not res[0]
+    print("source restored; control run:", "ok" if ok else "FAILED")
 
 main()

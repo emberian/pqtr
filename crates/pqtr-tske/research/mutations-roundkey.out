@@ -1,0 +1,49 @@
+KILLED   release share not checked against the share commitment
+           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
+KILLED   release signature not checked
+           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
+KILLED   share released with the precommit instead of after the decision
+           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_without_round_keys_release_after_the_decision
+KILLED   shares of losing outcomes not erased at decision
+           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   a certificate needs only one precommit
+           bft.rs; ran 1, failed: a_certificate_below_quorum_releases_nothing
+KILLED   LosingRelease accepts a release of the decided outcome
+           bft.rs; ran 1, failed: losing_and_early_releases_are_evidence_and_honest_releases_are_not
+KILLED   EarlyRelease accepts a release carried one height later
+           bft.rs; ran 3, failed: random_byzantine_schedules_never_open_a_losing_slot, random_byzantine_schedules_with_round_keys_never_open_a_losing_slot
+KILLED   a locked node prevotes any fresh proposal
+           bft.rs; ran 3, failed: a_precommitted_block_that_loses_stays_sealed
+KILLED   round seed does not depend on the round
+           roundkey.rs; ran 3, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   sealing keys shared at threshold 2f
+           roundkey.rs; ran 2, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   layer rides on the prevote of a fresh proposal as well
+           bft.rs; ran 2, failed: random_byzantine_schedules_with_round_keys_never_open_a_losing_slot, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   seed opening not checked against the commitment
+           roundkey.rs; ran 2, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
+KILLED   share tags not checked
+           roundkey.rs; ran 2, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share, a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
+KILLED   pads do not depend on the dealer
+           roundkey.rs; ran 1, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer
+KILLED   an absent holder's pad derives from the released seed
+           roundkey.rs; ran 1, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share
+KILLED   layer payload not bound to the block
+           roundkey.rs; ran 2, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
+KILLED   shares in a layer not checked against the pool commitment
+           bft.rs; ran 2, failed: the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
+KILLED   vote signature does not cover the layer
+           bft.rs; ran 1, failed: the_fast_path_opens_with_the_deciding_precommits_and_no_other_message
+KILLED   no release after the decision when the certificate does not open the slot
+           bft.rs; ran 2, failed: a_round_without_a_round_key_takes_the_slow_path, the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
+KILLED   round seeds of a decided height are kept
+           bft.rs; ran 1, failed: six_rounds_of_relocking_leave_the_losing_slot_sealed
+(first run stopped by hand here; the remaining three ran separately on the same committed sources)
+KILLED   WrongLayer accepts a share of a realised slot
+           bft.rs; ran 2, failed: layers_for_two_values_in_one_round_are_evidence
+KILLED   WrongLayer does not check the vote's signature
+           bft.rs; ran 1, failed: layers_for_two_values_in_one_round_are_evidence
+KILLED   DoubleVote accepts votes of different rounds
+           bft.rs; ran 1, failed: six_rounds_of_relocking_leave_the_losing_slot_sealed
+23 of 23 mutations killed
+source restored; control run: ok
