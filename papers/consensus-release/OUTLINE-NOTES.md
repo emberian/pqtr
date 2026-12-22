@@ -1,8 +1,8 @@
 # Paper 1: claims, evidence, pending
 
 Draft v0.1.0 of "When May a Validator Release Its Share?" (`main.tex`, `refs.bib`, `main.pdf`), written 21 December 2026
-and revised the same night after the second Isabelle audit and the landing of the packed protocol (see "Revision 2" below;
-where that section and an older row disagree, the section is current).
+revised the same night after the second Isabelle audit ("Revision 2"), and rebuilt on 22 December as paper 1 of two
+("Revision 3", which is current wherever it disagrees with anything below it).
 This file lists every claim in the draft with where its evidence is, then everything still pending. It is a working
 note for going through the draft, not part of the paper.
 
@@ -15,6 +15,97 @@ Tags: **RAN** a script, test or build produced it. **PROVED** an Isabelle theore
 grepped every name cited in the paper against the `.thy` files on 21 Dec; I did not rebuild the sessions). **READ-ME** I read
 the primary source for this draft. **READ-LANE** a research lane read it and I rely on its report. **ARGUED** reasoning
 only. **MEMORY** from my own recall, not checked against a source in this session.
+
+## Revision 3 (22 December 2026: the paper is split; this is paper 1)
+
+**Read this section first. It supersedes every older row that it contradicts.** Paper 1 now keeps the timing and binding
+rule, the six-round execution, the per-round key layer, the Isabelle coupling and the end-to-end chain. The dealer-free
+key-generation protocol, packing, the adaptive key-generation proofs, the dispute model and all key-generation
+measurements moved to paper 2 (`PQTR/papers/threshold-mlkem/`, another lane). The older sections below headed
+"Section 5", "Section 6", "Measurements" and "Packed protocol" describe text that is no longer in this paper; they are
+kept for paper 2's lane. 14 pages.
+
+New section and table numbers: §3.1 six rounds (Tables 1, 2), §3.2 binding (Propositions 1, 2), §3.3 the rule,
+§3.4 per-round key layer (Lemma 3, Table 3), §3.5 other protocols (Table 4), §3.6 earlier statements, §4 proofs
+(Table 5 sessions, Table 6 chain; Theorems 4 release, 5 Tendermint, 6 counterexample, 7 end-to-end), §5 related work
+(§5.1 comparison, Table 7), §6 limits, §7 conclusion.
+
+Inputs: `CR/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md` (P0 0, P1 1, P2 5), `audit-3.md` §6 (build),
+`PQTR/docs/reports/pqtr-roundkey.md`, `related-work-draft.tex` at `87cb9fb`, `CR/isabelle/coupling/Round_Key.thy` and
+`Round_Pad.thy`, `report-isa-adaptive-2.md` (§0 only; paper 2 material).
+
+### Corrections applied
+
+| Source | Change |
+|---|---|
+| crosscheck P1-1 | Proposition 1 now says "every value decided so far at that height is v" (state-local, as `tm_locking`). The text gives the f = 1 run that refutes "ever" (crosscheck §6 P1-1, four steps). New Proposition 2: once the adversary holds 2f+1 shares of (h, r, v), every decision is v in that and every later state; proof is the crosscheck's count (2f+1−c honest lockers, at most f−c further corruptions). The paper says Proposition 2 is **argued** on top of the machine-checked theorem and is not an Isabelle theorem. Rule condition 2 and the rule (b) locale description are reworded state-locally. "The value can no longer lose" now cites Proposition 2. |
+| crosscheck P2-1 | §4.3: guards are modelled "as necessary conditions"; the step from pseudocode to model "is argued and not mechanized", with the reason (no negative guard), the hand cross-check, and citations of the 2026 mechanized development (`hvanz2026consensus`) and of the Fast Tendermint failure (`ranchalpedrosa2026revisiting`). Abstract, introduction and §6 say the same. |
+| crosscheck P2-2 | §3.3: one sentence that CometBFT's lock rule differs (unlock on a later polka for nil or another block), new reference `cometbft2026state`; §6 "Model and pseudocode" says the transfer to CometBFT is an unchecked reading. I confirmed the unlock code myself in the saved `state-v0.38.x.go` (lines 1482–1493, 1538–1552, 2251–2267). |
+| crosscheck P2-3 | §4.3 after Theorem 6: the strict guards are necessary conditions; that the 60 events are a run of the pseudocode is the hand check. |
+| crosscheck P2-5 | Related work "Models of Tendermint" cites `hvanz2026consensus`; says its reported false statements concern termination. |
+| crosscheck §3 | §3.1 "Evidence" lists four checks and says the hand check "is a reading and not a proof". The Rust run with honest proposers in rounds 0, 1, 2, 4 is cited; the open question now says the execution needs the corrupt prevotes and at least two corrupt proposals. P2-4 (harness narrower at lines 36, 49, 55) is one clause. |
+| audit-3 §6 | §4.5: the single-revision build of the three sessions completed without error (7:38 release, 2:17 coupling, 1:30 adaptive; total 13:34, six threads). The paper gives the two times for its own sessions. The old "queued and not completed" sentence is gone. Old pending item 2 is closed. |
+| audit-3 (Revision 2) | All kept where the text survived the split: P2-4 (ρ a public draw; distinguishing terms absorb the distance) in §4.2; P2-3 (abstract KEM, toy instances) in the caveats; P2-7 in the abstract. P1-1 (erasure Δ) and P2-6 (row 6 of the chain) left with the text that moved to paper 2. |
+| rule (b) ROM lift | Not closed: `Coupled_ROM.thy` is unchanged since 20:11 on 21 Dec and has no rule (b) statement. §4.4 says: consensus side proved; coupled game proved for a fixed decapsulation function ("sealed once decided otherwise", `release_on_locked_vote_mlkem`); the random-oracle step not written for rule (b). Table 6 caption says steps 1–3 hold for rule (b) and 4–5 do not. |
+
+### Claims new in this revision, and their evidence
+
+| Claim | Evidence |
+|---|---|
+| ePrint 2025/279: the revision of 9 September 2025 is the latest; neither version mentions rounds in §7.1 | RAN by me 22 Dec: fetched the ePrint page, "History: 2025-09-09: last of 2 revisions; 2025-02-18: received". READ-ME §7.1.1–7.1.2 of the September text (the Commit Inclusion Condition, "block hash", the confidentiality proof paragraph, the latency paragraph naming Tendermint). READ-LANE (related-work lane) for the comparison of the two versions. **The ASIACRYPT 2025 proceedings text was not read.** |
+| The header hash has no round field | READ-LANE: related-work lane read `tendermint-rs 0.40.4 src/block/header.rs` (reference note lists the hashed fields). Closes old pending item 9. |
+| Rust run at n = 7: honest proposers in rounds 0, 1, 2, 4; corrupt in 3 and 5 | `pqtr-roundkey.md` §5 "About the six-round script" (RAN there); crosscheck §3 "Independent confirmation". Code `PQTR/crates/pqtr-tske/src/tests_roundkey.rs` `six_rounds` at `f268eb5`. Not re-run by me. |
+| Hand check of the f = 1 run through lines 11–67 | crosscheck §3 (READ-LANE) |
+| "Ever" counter-run, f = 1 | crosscheck §6 P1-1; I re-derived each step against the guards |
+| Per-round layer: construction (seeds in a Merkle tree, pad grants, degree-2f polynomial through the first 2f+1 pads, corrections, 8-byte tags, sealing key from P(0), associated data, signature covers the layer, erasure at decision) | `pqtr-roundkey.md` §2 (READ-ME the report, not the code) |
+| Lemma 3 (honest precommits of one round agree) and its proof | Paper proof is elementary (ARGUED). Isabelle `honest_precommits_agree`, `history_agrees` in `Round_Key.thy`: **written, not checked by a build** (see pending 3) |
+| Layer tests: 2 shares where 5 are needed; per-height seed opens; fast path with no release message; 12 random schedules; 23 of 23 mutations killed | `pqtr-roundkey.md` §0 items 2–4, §5, §6 (RAN there). Not re-run by me: the `pqtr-tske` tree had uncommitted edits by another lane when I looked. |
+| Table 3 bytes; 3.3 MB and 66.5 MB of grants; crossover near n = 155; factor 13 at n = 2000 | `pqtr-roundkey.md` §7 table (RAN there); crossover and factor are INFERRED there from the measured sizes (44,242 / 3,357 = 13.2). The inner share is the 2,794 B share of the `pqtr-tske` scheme; the table caption says so. |
+| Layer limits: early opening; false pads not attributable; private channel assumed; erasure in memory only; static test adversary | `pqtr-roundkey.md` §0 item 8, §5 last paragraph, §9 items 1–6 |
+| Three Isabelle statements about the layer exist, unbuilt; the hash-to-uniform step, tags and hybrid are not written | READ-ME `Round_Key.thy` (`round_key_rule_b`, `losing_layers_sealed`, `height_seed_exposes_losing_layer`), `Round_Pad.thy` (`pad_sharing_hides_secret` and its closing text). Build state: pending 3. |
+| CometBFT unlock rule | crosscheck P2-2; READ-ME the three `state.go` copies' unlock sites |
+| hvanz/consensus-proofs: TLAPS and Lean 4, agreement and termination, refinement chain, corrections concern termination | READ-ME its README (first 40 lines); READ-LANE crosscheck §5 for the refinement chain and the list of repairs |
+| Related work on Lie–Marsh, ABC++, Orcaella, Lewis-Pye–Roughgarden, Fast Tendermint, and §5.1 | Pasted from `related-work-draft.tex` (READ-LANE; that file's header lists what was read). My edits: citations of Proposition 2 where the draft cited Proposition 1 for a later-state claim; the Boneh et al. paragraph now uses "by the count in the proof of Proposition 2"; the ABC++ sampled-committee sentence is shortened; "Models of Tendermint" merged with the Ivy/TLA+ sentences and hvanz. |
+| Ladon: threshold KEM for key management in confidential computing | READ-ME the abstract in paperbin (old row said nobody had read it) |
+| SHAKE256 input lengths 33 and 1,120 bytes in ML-KEM-768 | READ-ME FIPS 203 eqs. (4.3), (4.4) and the decapsulation line `K̄ ← J(z‖c)` (32 + 1,088). Closes that part of old pending item 11. |
+| Session sizes 4,569 lines in 11 theories and 2,438 in 6; layer theories 603 lines in 2 | RAN `wc -l` on 22 Dec; the two sessions' files are committed at `273000b4d`, the revision the build used |
+
+Unchanged claims (six rounds, Tables 1, 2, 4, Theorems 4–7 and their caveats, Xiang et al., TrX, Aptos, FairyRing) keep
+their rows in the sections below.
+
+### Pending before Zenodo (current list; replaces the list at the end)
+
+1. **Paper 2 reference is a placeholder.** `arlynx2026keygen` has my invented title "Dealer-Free Key Generation for
+   Threshold ML-KEM" and "in preparation". Set the real title, and check that paper 2 states what paper 1 attributes to
+   it: stock FIPS 203 keys, bits from opened squares, blame by replay, a perfect simulation under adaptive corruption
+   with erasures "with stated limits", sharing degree f.
+2. **Companion archive does not exist.** The two sessions are committed in the workshop repository; `Round_Key.thy` and
+   `Round_Pad.thy` are untracked there; the scripts are in lane directories; the review reports contain machine names
+   and local paths and need a pass.
+3. **`Round_Key.thy` / `Round_Pad.thy` are unbuilt.** A lane's build of them (session `A3R_Coupling`) failed at 23:43
+   on 21 Dec on two proof steps of `Round_Key.thy`; a rebuild with the files as they now are (checksums match the local
+   copies) was still waiting for a slot at 00:20 on 22 Dec. When it is green: add them to a session in `ROOT`, change
+   the "had not completed" sentences in §3.4 and §4.5, and Lemma 3 can carry its theorem name.
+4. **Rule (b) is not lifted to the random oracle** (§4.4). The paper expects the lift to reuse the rule (a) argument.
+5. **Proposition 2 is not an Isabelle theorem.** It should be a short corollary of `tm_locking` and the corruption
+   bound, stated over the history of precommits sent while honest (`Round_Key.thy` already has that history).
+6. **Pseudocode-to-model refinement is by hand** (crosscheck P2-1), and so is the claim that the 60 events are a run of
+   the pseudocode (P2-3). The CometBFT transfer is an unchecked reading (P2-2).
+7. **The claim about Boneh et al. names authors.** It is conditional in the text ("read with the precommit as the
+   commit vote and the block hash as the context"). The proceedings version is unread. ember decides whether to write
+   to the authors before the deposit; I have not contacted anyone.
+8. **No composed statement with key generation** (audit-3 P1-3). Key-recovery and non-termination terms are unbounded
+   or not shown zero at protocol level. No ML-KEM-768-shaped instance of the oracle and Tendermint locales. All stated.
+9. **Per-round layer figures were not repeated by me**, and its inner share in the measurement is not the ML-KEM share.
+   The layer is not wired to the key generation of paper 2.
+10. **Table 4 rows outside Tendermint are unchecked arguments**, for static corruption. MonadBFT is left out.
+11. **Novelty sentence in §3.6** needs a reader who knows the Tendermint and encrypted-mempool literature.
+12. **Aptos statements are a snapshot** of 21 December 2026; consider pinning a commit hash.
+13. **Not read by me**: the Ivy and TLA+ Tendermint developments (summaries only); Lie–Marsh, ABC++, Orcaella,
+    Lewis-Pye–Roughgarden and Fast Tendermint (read by the related-work lane); the hvanz proofs beyond the README.
+14. **Length.** 14 pages, the top of the target. First candidates to cut: "Toward a quantum statement" (§5.1) and the
+    ABC++ paragraph, about half a page together.
+15. **DOI line** under the affiliation once the deposit exists; **disclosure wording** is ember's to set.
 
 ## Revision 2 (after `a6daaa5`)
 
@@ -260,9 +351,10 @@ mpc_bench --cheat --n 100:  n=100: attempts 2, excluded {1}, mean B/party total 
 - "The code and proofs were produced in a few days": commit dates of PQTR (first commit 21 Dec 13:22) and the report dates (20–21 Dec).
 - Disclosure paragraph names "Anthropic Claude, Google Gemini and collaborating AI agents". The first, broken version of the key generation and a design note came from a Gemini lane; everything else cited here from Claude lanes. **ember to set this wording**, including whether Codex should be named.
 
-## Pending
+## Pending (superseded)
 
-Items marked (blocks v0.1.0?) are my judgement; ember decides.
+**Superseded by the list in "Revision 3" above.** Kept for paper 2's lane: items 4, 5 and 13 concern key generation.
+Closed since: 2 (build), 9 (header hash), and the FIPS 203 lengths and Ladon in 11.
 
 1. **Companion archive does not exist yet.** The paper says it contains the Rust workspace, 22 theories with the session
    file, the timing and packing scripts with outputs, and the audit reports. The theories are uncommitted in `CR/isabelle/`;
