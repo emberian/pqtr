@@ -216,6 +216,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom",
  "libcrux-ml-kem",
+ "pqtr-arith",
  "pqtr-core",
  "pqtr-sched",
  "zeroize",
@@ -573,6 +574,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-arith"
+version = "0.0.0"
+
+[[package]]
 name = "pqtr-core"
 version = "0.0.0"
 dependencies = [
@@ -591,6 +596,7 @@ dependencies = [
  "chacha20poly1305",
  "getrandom",
  "libcrux-ml-kem",
+ "pqtr-arith",
  "pqtr-core",
  "zeroize",
 ]

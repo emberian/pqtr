@@ -36,6 +36,7 @@
 use crate::chain::{Bound, Chain, context};
 use crate::slot::{Committee, Member, Refusal, Verdict, View};
 use libcrux_ml_kem::mlkem768 as kem;
+use pqtr_arith::gf16::{self, Factor};
 use pqtr_core::{
     Hash, body,
     merkle::{Path, Tree},
@@ -43,7 +44,6 @@ use pqtr_core::{
 };
 use pqtr_sched::{Master, OneTimeKey, OneTimeSignature};
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 use zeroize::Zeroizing;
 
 pub type Key = [u8; 32];
@@ -90,50 +90,19 @@ pub enum Error {
     NotExcluded,
 }
 
-// ---------------------------------------------------------------- field
-
-/// GF(2^16) with x^16 + x^12 + x^3 + x + 1, by tables of powers of x.
-struct Field {
-    exp: Vec<u16>,
-    log: Vec<u16>,
+/// Sixteen little-endian elements of GF(2^16) per 32-byte value.
+fn limbs(bytes: &Key) -> Zeroizing<[u16; 16]> {
+    Zeroizing::new(std::array::from_fn(|l| {
+        u16::from_le_bytes([bytes[2 * l], bytes[2 * l + 1]])
+    }))
 }
 
-fn field() -> &'static Field {
-    static FIELD: OnceLock<Field> = OnceLock::new();
-    FIELD.get_or_init(|| {
-        let mut exp = vec![0u16; 2 * 65_535];
-        let mut log = vec![0u16; 65_536];
-        let mut a = 1u16;
-        for i in 0..65_535 {
-            exp[i] = a;
-            exp[i + 65_535] = a;
-            log[a as usize] = i as u16;
-            let high = a & 0x8000;
-            a <<= 1;
-            if high != 0 {
-                a ^= 0x100b;
-            }
-        }
-        assert_eq!(a, 1, "x generates the multiplicative group");
-        Field { exp, log }
-    })
-}
-
-fn mul(a: u16, b: u16) -> u16 {
-    if a == 0 || b == 0 {
-        return 0;
+fn bytes(limbs: &[u16; 16]) -> Zeroizing<Key> {
+    let mut out = Zeroizing::new([0u8; 32]);
+    for (l, limb) in limbs.iter().enumerate() {
+        out[2 * l..2 * l + 2].copy_from_slice(&limb.to_le_bytes());
     }
-    let f = field();
-    f.exp[f.log[a as usize] as usize + f.log[b as usize] as usize]
-}
-
-fn inv(a: u16) -> u16 {
-    let f = field();
-    f.exp[65_535 - f.log[a as usize] as usize]
-}
-
-fn limbs(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
-    bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]]))
+    out
 }
 
 // ------------------------------------------------------------ derivation
@@ -185,61 +154,31 @@ fn transport_pad(ss: &[u8; 32], head: &[u8], position: usize, ct: &[u8]) -> Zero
 fn shares(k: &Key, pre: &[u8], t: usize, n: usize) -> Vec<Zeroizing<Key>> {
     let mut coefficients = Zeroizing::new(vec![0u8; 32 * (t - 1)]);
     shake256(&[b"ef/private/coefficients", k, pre], &mut coefficients[..]);
-    // Sixteen limbs per coefficient, highest coefficient first, K last.
-    let mut rows: Vec<[u16; 16]> = coefficients
-        .chunks(32)
-        .rev()
-        .chain(std::iter::once(&k[..]))
-        .map(|c| {
-            let mut row = [0u16; 16];
-            row.iter_mut().zip(limbs(c)).for_each(|(r, l)| *r = l);
-            row
-        })
-        .collect();
-    let f = field();
-    let out = (1..=n as u16)
+    // Highest coefficient first, K last.
+    let mut rows: Vec<_> = coefficients.as_chunks::<32>().0.iter().map(limbs).collect();
+    rows.reverse();
+    rows.push(limbs(k));
+    (1..=n as u16)
         .map(|at| {
             // Horner's rule on all sixteen limbs at once.
-            let log_at = f.log[at as usize] as usize;
-            let mut acc = [0u16; 16];
-            for row in &rows {
-                for (a, r) in acc.iter_mut().zip(row) {
-                    let scaled = match *a {
-                        0 => 0,
-                        v => f.exp[f.log[v as usize] as usize + log_at],
-                    };
-                    *a = scaled ^ r;
-                }
+            let at = Factor::new(at);
+            let mut acc = rows[0].clone();
+            for row in &rows[1..] {
+                at.horner_step(&mut *acc, &**row);
             }
-            let mut share = Zeroizing::new([0u8; 32]);
-            for (bytes, a) in share.chunks_mut(2).zip(acc) {
-                bytes.copy_from_slice(&a.to_le_bytes());
-            }
-            share
+            bytes(&acc)
         })
-        .collect();
-    rows.iter_mut().for_each(|r| r.fill(0));
-    out
+        .collect()
 }
 
-/// The constant term of the polynomial through t points.
+/// The constant term of the polynomial through t points at distinct nonzero
+/// positions.
 fn interpolate(points: &[(u16, Key)]) -> Zeroizing<Key> {
-    let mut k = Zeroizing::new([0u8; 32]);
-    for (a, (xa, share)) in points.iter().enumerate() {
-        let (mut num, mut den) = (1u16, 1u16);
-        for (b, (xb, _)) in points.iter().enumerate() {
-            if a != b {
-                num = mul(num, *xb);
-                den = mul(den, xa ^ xb);
-            }
-        }
-        let weight = mul(num, inv(den));
-        for (l, s) in limbs(share).enumerate() {
-            let v = u16::from_le_bytes([k[2 * l], k[2 * l + 1]]) ^ mul(s, weight);
-            k[2 * l..2 * l + 2].copy_from_slice(&v.to_le_bytes());
-        }
-    }
-    k
+    let xs: Vec<u16> = points.iter().map(|p| p.0).collect();
+    let weights = gf16::lagrange(&xs, 0).expect("distinct positions");
+    let rows: Vec<_> = points.iter().map(|p| limbs(&p.1)).collect();
+    let k = Zeroizing::new(gf16::combine(&weights, rows.iter().map(|r| &**r)));
+    bytes(&k)
 }
 
 /// The number of hashes in a member's path.
@@ -1078,29 +1017,41 @@ mod tests {
         (seeds, keys)
     }
 
+    /// SHA3-256 of the shares, concatenated, that this file's own tables
+    /// produced before the field moved to pqtr-arith.
     #[test]
-    fn field_inverse_and_table() {
-        for a in 1..=u16::MAX {
-            assert_eq!(mul(a, inv(a)), 1);
-        }
-        // The table agrees with the shift-and-add product.
-        let slow = |mut a: u16, mut b: u16| {
-            let mut p = 0;
-            while b != 0 {
-                if b & 1 == 1 {
-                    p ^= a;
-                }
-                let high = a & 0x8000;
-                a <<= 1;
-                if high != 0 {
-                    a ^= 0x100b;
-                }
-                b >>= 1;
-            }
-            p
-        };
-        for (a, b) in [(2, 0x8000), (0xffff, 0xffff), (0x1234, 0xabcd), (7, 0)] {
-            assert_eq!(mul(a, b), slow(a, b));
+    fn shares_are_pinned() {
+        for (t, n, digest) in [
+            (
+                1usize,
+                4usize,
+                "5a4c386326f40d123a2fe32a12350e26f2a6eaa66828d75842ddd6a803df58f9",
+            ),
+            (
+                3,
+                5,
+                "b6e432e5d47c413292c59bf7e72e03d1787e39a3b7cc2b7386e1cd895d0220c8",
+            ),
+            (
+                34,
+                100,
+                "c91c91edba9ddc7460dfa0f2d363688f84eddda163bcf0658d461017dbb04c7e",
+            ),
+            (
+                134,
+                400,
+                "fd107299d2170a008b00a50ad23f9f5acbc78a0129d02028848698dd81baf8d1",
+            ),
+        ] {
+            let s = shares(&[0x5a; 32], b"pin", t, n);
+            let all: Vec<u8> = s.iter().flat_map(|k| k.to_vec()).collect();
+            let got: String = sha3_256(&[&all])
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(got, digest, "({t}, {n})");
+            let points: Vec<(u16, Key)> = (n - t..n).map(|i| (i as u16 + 1, *s[i])).collect();
+            assert_eq!(*interpolate(&points), [0x5a; 32], "({t}, {n})");
         }
     }
 
