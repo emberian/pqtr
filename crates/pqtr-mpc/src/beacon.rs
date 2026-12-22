@@ -9,7 +9,8 @@
 //!    recomputes every step; it is a sequential delay, not a verifiable delay function.
 //!
 //! Steady-state chaining hashes `(slot, ek, dkPKE = ByteEncode12(ŝ))` of a released, `KeyValid`-checked
-//! key. `ek` determines `ŝ` uniquely, and `z` is derived from `(ek, ŝ)`, so nothing chosen at release
+//! key. `ek` determines `ŝ` uniquely, and `z` is not hashed (it comes from shared randomness that
+//! the generation fixes and `2f + 1` agreeing votes reproduce), so nothing chosen at release
 //! changes the beacon. Which outcome's key is released is still decided by consensus.
 use crate::release::{ReleaseError, validate_dk_against_ek};
 use pqtr_core::{Hash, Slot, sha3_256};

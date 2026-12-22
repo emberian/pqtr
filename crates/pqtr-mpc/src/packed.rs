@@ -49,9 +49,15 @@
 //! keys), `Coin(last)` and `Claim` (one combination of each member's `t̂` shares, which decides the
 //! king's claim). The members that take part are those that posted a round root in `OSend`; a
 //! member that finality reached later than `Δ` is not among them, and the claim is decided
-//! without it. If the claim is not confirmed by all who take part, `ChainOpen`: every member posts
+//! without it. The claim is taken only if `t + Dc + 1` members take part
+//! ([`Packed::opening_quorum`]): then `Dc + 1` of them are honest whoever is late, and their
+//! confirmations fix the polynomial the claim is checked against. If fewer take part, or the
+//! claim is not confirmed by all who do, `ChainOpen`: every member posts
 //! its opening, authentic openings (hash and fingerprint) give `t̂`, whoever posted something wrong
-//! is listed as slashed, and whoever posted nothing as absent.
+//! is listed as slashed, and whoever posted nothing as absent. A member that sent an opening to
+//! the chain, by going silent in it or by staying out of it, is benched in the committee's
+//! record: from then on it takes part by posting its own opening on the chain in `OSend`, which
+//! counts like a confirmation and cannot hold anybody up.
 use crate::{
     ext::{EXT_DEG, Ext},
     field::F,
@@ -435,11 +441,13 @@ impl Packed {
         self.mem.len()
     }
 
-    /// Leave the members `who` out of the opening: they do not send their opening to the king,
-    /// their coin and their confirmation are not asked for, and none of them is the king (the
-    /// next member in order that is not benched takes its place). They count among the members
-    /// missing from the opening, of which the claim tolerates `t`. In the chain fallback their
-    /// openings are read like everyone's.
+    /// Bench the members `who`: the opening does not rely on them. Their coin and their
+    /// confirmation are not asked for, and none of them is the king (the next member in order
+    /// that is not benched takes its place). A benched member takes part by posting its opening
+    /// on the chain in `OSend`, where everyone checks it against the member's commitment and
+    /// fingerprint ([`Packed::opening_is_authentic`]); an authentic one counts towards
+    /// [`Packed::opening_quorum`] like a member that confirms, and a benched member that posts
+    /// nothing is missing and holds nobody up.
     pub(crate) fn bench(&mut self, who: &BTreeSet<Pid>) {
         self.benched = who.iter().filter_map(|p| self.index_of(*p)).collect();
         let m = self.m();
@@ -599,7 +607,7 @@ impl Packed {
     pub fn body_len(&self, round: Round, from: Pid, to: Pid) -> Option<usize> {
         let (i, j) = (self.index_of(from)?, self.index_of(to)?);
         if round == Round::OSend {
-            return (j == self.open_king).then_some(SEED_LEN + EXT_DEG + self.chunks * COEF);
+            return (j == self.open_king && !self.benched.contains(&i)).then_some(SEED_LEN + EXT_DEG + self.chunks * COEF);
         }
         if !self.expects(round, from, to) {
             return None;
@@ -624,10 +632,46 @@ impl Packed {
         (0..self.m()).filter(|&j| !self.benched.contains(&j) && matches!(chain.get(Round::OSend, self.mem[j]), Some(PostBody::Root { .. }))).collect()
     }
 
-    /// The members that took no part in the opening although it was open to them.
+    /// The members that took no part in the opening: those that are not benched and posted no
+    /// round root in `OSend`, and the benched ones that posted nothing there.
     pub fn not_ready(&self, chain: &Chain) -> BTreeSet<Pid> {
         let ready = self.ready(chain);
-        (0..self.m()).filter(|j| !ready.contains(j) && !self.benched.contains(j)).map(|j| self.mem[j]).collect()
+        (0..self.m()).filter(|j| !ready.contains(j) && !(self.benched.contains(j) && chain.posted(Round::OSend, self.mem[*j]))).map(|j| self.mem[j]).collect()
+    }
+
+    /// The benched members whose opening is on the chain in `OSend` and authentic, with it.
+    pub fn chain_opened<'c>(&self, plan: &Plan, chain: &'c Chain) -> Vec<(usize, &'c Vec<F>)> {
+        self.benched
+            .iter()
+            .filter_map(|&j| match chain.get(Round::OSend, self.mem[j]) {
+                Some(PostBody::Fields(body)) if self.opening_is_authentic(plan, chain, j, body) => Some((j, body)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// How many members have to take part in an opening for the king's claim to be taken:
+    /// `t + Dc + 1`. The claim is checked against a polynomial of degree `Dc` through the
+    /// confirmations, and what fixes that polynomial is `Dc + 1` true points. A confirmation of
+    /// a corrupt member is whatever suits it, and up to `t` of those that take part are
+    /// corrupt, **however many honest members are late**: with `t + Dc + 1` taking part,
+    /// `Dc + 1` confirmations are honest whatever the network did. (An authentic opening on the
+    /// chain is a true point whoever posted it.) With fewer, the honest confirmations could
+    /// be `Dc` or fewer, and the corrupt members could fit theirs to a public key of the king's
+    /// making; that was so under the rule before this one (at most `t` members missing) as soon
+    /// as more honest members were late than the round bound allows.
+    pub fn opening_quorum(&self) -> usize {
+        self.t + self.dc + 1
+    }
+
+    /// Do enough members take part in the opening for a claim to be taken, and enough of them
+    /// with a coin for the claim check: `opening_quorum` in all, and more than `t` that are not
+    /// benched (their commit-reveal makes the coin, and one of them has to be honest)? A
+    /// function of the round `OSend`, so it is known before the king posts; if not, the opening
+    /// goes to the chain at once and the rounds of the claim are closed empty.
+    pub fn enough_take_part(&self, plan: &Plan, chain: &Chain) -> bool {
+        let ready = self.ready(chain).len();
+        ready > self.t && ready + self.chain_opened(plan, chain).len() >= self.opening_quorum()
     }
 
     /// The coin of the claim check: commit-reveal over the members that take part in the opening.
@@ -645,8 +689,9 @@ pub struct Opened {
     pub rows: Vec<F>,
     pub slashed: BTreeSet<Pid>,
     pub absent: BTreeSet<Pid>,
-    /// Of `slashed` and `absent`: the members that had taken part in the opening. Their wrong or
-    /// missing post is what sent it to the chain.
+    /// The members that sent this opening to the chain: of `slashed` and `absent`, those that
+    /// had taken part in it (their wrong or missing post did), and, if too few took part for a
+    /// claim to be taken, those that stayed out.
     pub benched: BTreeSet<Pid>,
 }
 
@@ -844,6 +889,10 @@ impl PkState {
         self.ext.iter().flatten().map(Vec::len).sum::<usize>() + self.u.len() + self.c.len() + self.s_hat.len() + self.e_hat.len() + self.s_red.len() + self.stored.len() + self.t_hat.len() + self.ga.len() + self.gb.len()
     }
 
+    /// Wipe everything but what is kept. Every vector and value of the state is overwritten
+    /// before it is dropped: the extracted shares, the rows, the opened tiles, and the state of
+    /// the square check (`ga`, `gb`, `gz` are weighted and folded shares of the bit candidates,
+    /// `mul_open` a king's opened products, `fp_blind` the blind of the fingerprint).
     pub fn erase(&mut self) {
         let kept = self.kept.take();
         for v in self.ext.iter_mut().flatten() {
@@ -852,8 +901,14 @@ impl PkState {
         for v in [&mut self.coll_y, &mut self.u, &mut self.c, &mut self.s_hat, &mut self.e_hat, &mut self.tiles_open, &mut self.s_red, &mut self.stored, &mut self.t_hat, &mut self.salt] {
             v.zeroize();
         }
+        for v in [&mut self.ga, &mut self.gb, &mut self.mul_open] {
+            v.zeroize();
+        }
+        self.gz.zeroize();
+        self.fp_blind.zeroize();
         *self = Self { kept, ..Self::default() };
     }
+
 }
 
 fn ext_of(limbs: &[F]) -> Ext {
@@ -1421,8 +1476,12 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
         }
         // Nothing of the opening leaves a party that has not erased.
         Round::OSend | Round::KingPost | Round::Claim | Round::ChainOpen if !party.erased => {}
-        // A benched member is not asked for its opening, its coin or its confirmation.
-        Round::OSend | Round::Claim if pk.benched.contains(&me) => {}
+        // A benched member posts its opening on the chain, where everyone checks it; its coin
+        // and its confirmation are not asked for.
+        Round::OSend if pk.benched.contains(&me) => post = st.kept.as_ref().map(|k| PostBody::Fields(k.opening.clone())),
+        Round::Claim if pk.benched.contains(&me) => {}
+        // Its opening is on the chain already if it posted it in `OSend`.
+        Round::ChainOpen if pk.benched.contains(&me) && chain.posted(Round::OSend, party.me) => {}
         Round::OSend => {
             if let Some(k) = &st.kept {
                 p2p.push((pk.mem[pk.open_king], k.opening.clone()));
@@ -1430,8 +1489,10 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
         }
         Round::KingPost => {
             if pk.open_king == me {
+                // The openings sent to the king, and those the benched members posted.
                 let msgs = inbox(Round::OSend);
-                let valid: Vec<(usize, &Vec<F>)> = (0..m).filter_map(|j| msgs.get(&pk.mem[j]).filter(|b| pk.opening_is_authentic(party.plan, chain, j, b)).map(|b| (j, b))).take(pk.dc + 1).collect();
+                let sent = |j: usize| if pk.benched.contains(&j) { chain.get(Round::OSend, pk.mem[j]).and_then(|post| if let PostBody::Fields(b) = post { Some(b) } else { None }) } else { msgs.get(&pk.mem[j]) };
+                let valid: Vec<(usize, &Vec<F>)> = (0..m).filter_map(|j| sent(j).filter(|b| pk.opening_is_authentic(party.plan, chain, j, b)).map(|b| (j, b))).take(pk.dc + 1).collect();
                 if let Some(t) = pk.interpolate_openings(&valid) {
                     post = Some(PostBody::Fields(t));
                 }
@@ -1621,60 +1682,76 @@ impl Packed {
         Some(out)
     }
 
-    /// The king's posted `t̂`, if every member that takes part in the opening confirmed it: at most
-    /// `t` members are missing from the opening, all coins of the claim check are revealed, the
-    /// claim-check posts lie on one polynomial of degree `Dc`, and its slot values equal the same
-    /// combination of the posted rows. While corrupt and late members together are at most `t`,
-    /// at least `m - t > Dc` honest members take part, and their posts fix that polynomial.
+    /// The king's posted `t̂`, if the opening confirmed it: enough members take part
+    /// ([`Packed::enough_take_part`]: `t + Dc + 1`, counting the benched members whose authentic
+    /// opening is on the chain), all coins of the claim check are revealed, the confirmations
+    /// of the members that take part and the values that the openings on the chain give lie on
+    /// one polynomial of degree `Dc`, and its slot values equal the same combination of the
+    /// posted rows.
     ///
-    /// The count is exact only inside that model. What fixes the polynomial is `Dc + 1` honest
-    /// members in the opening; with `t` corrupt members in it and more than `m - 2t - Dc - 1`
-    /// honest ones late (two of ten at the smallest widths, twelve of a hundred at the default
-    /// ones), the corrupt members can fit their posts to a claim of the king's making, and this
-    /// function accepts it as long as no more than `t` are missing. A condition that holds for
-    /// any number of late members is `t + Dc + 1` members in the opening; it sends the opening to
-    /// the chain whenever more than `m - t - Dc - 1` members are missing, corrupt ones included,
-    /// who could then force that in every session at no cost. Not adopted here.
+    /// At least `Dc + 1` of those points are true (an authentic opening, or the confirmation of
+    /// an honest member), whoever is late, so the polynomial is the one the committed shares
+    /// define and a claim that is not `t̂` passes only with the probability of the check. The
+    /// integrity of the public key does not rest on a round bound. What rests on it is the
+    /// price: with more than `m - t - Dc - 1` members missing (one of ten at the smallest
+    /// widths, eleven of a hundred at the default ones) the opening goes to the chain, and no
+    /// rule can spare that while the claim has to be safe: to everyone else, that many silent
+    /// corrupt members look the same as that many honest members that are late while `t`
+    /// corrupt ones confirm, and there the claim must not be taken.
     pub fn claim_accepted(&self, plan: &Plan, chain: &Chain) -> Option<Vec<F>> {
         let rows = self.chunks * COEF;
-        let ready = self.ready(chain);
-        if ready.len() + self.t < self.m() {
+        if !chain.is_final(Round::Claim) || !self.enough_take_part(plan, chain) {
             return None;
         }
+        let ready = self.ready(chain);
+        let on_chain = self.chain_opened(plan, chain);
         let Some(PostBody::Fields(claim)) = chain.get(Round::KingPost, self.mem[self.open_king]) else { return None };
         if claim.len() != rows * self.ell {
             return None;
         }
         let coin = self.claim_coin_value(plan, chain).ok()?;
         let eta = self.eta2(&coin);
-        let mut posts = Vec::with_capacity(ready.len());
+        let mut posts = Vec::with_capacity(ready.len() + on_chain.len());
         for &j in &ready {
             match chain.get(Round::Claim, self.mem[j]) {
                 Some(PostBody::Check { values, .. }) if values.len() == 1 => posts.push(values[0]),
                 _ => return None,
             }
         }
-        let xs: Vec<F> = ready.iter().map(|&j| self.alpha[j]).collect();
+        // What a benched member would confirm follows from its opening on the chain.
+        posts.extend(on_chain.iter().map(|(_, body)| body[SEED_LEN + EXT_DEG..].iter().zip(&eta).fold(Ext::ZERO, |a, (&t, e)| a + e.scale(t))));
+        let xs: Vec<F> = ready.iter().copied().chain(on_chain.iter().map(|&(j, _)| j)).map(|j| self.alpha[j]).collect();
         let slots = opened(&xs, &posts, self.dc, self.m() - self.t - 1, &self.beta)?;
         let want = |u: usize| claim.chunks_exact(self.ell).zip(&eta).fold(Ext::ZERO, |a, (row, e)| a + e.scale(row[u]));
         (0..self.ell).all(|u| slots[u] == want(u)).then(|| claim.clone())
     }
 
-    /// The fallback: `t̂` from the openings posted on the chain.
+    /// The fallback: `t̂` from the openings posted on the chain (in `ChainOpen`; a benched
+    /// member's opening of `OSend` is read where it is). `None` on a chain in which the round
+    /// `ChainOpen` is not final.
     ///
     /// Slashed is who the chain shows to have posted something wrong: an opening that is not the
     /// committed one, a coin reveal that does not open its commitment, a claim-check value that
     /// its own opening does not give, a king's post that is not `t̂`. Absent is who posted nothing
     /// where a post was due: no part in the opening, no opening here, no coin reveal, no
-    /// claim-check value, no king's post.
+    /// claim-check value, no king's post. The king, the coin and the confirmations are judged
+    /// only if those rounds were run ([`Packed::enough_take_part`]).
+    ///
+    /// Benched for later openings ([`Opened::benched`]): the members that took part and then
+    /// posted something wrong or nothing, and, if the opening went to the chain because too few
+    /// took part, the members that stayed out of it.
     pub fn chain_open(&self, plan: &Plan, chain: &Chain) -> Option<Opened> {
+        if !chain.is_final(Round::ChainOpen) {
+            return None;
+        }
         let mut slashed = BTreeSet::new();
         let mut absent = self.not_ready(chain);
         let mut valid: Vec<(usize, &Vec<F>)> = Vec::new();
         for (j, &p) in self.mem.iter().enumerate() {
-            match chain.get(Round::ChainOpen, p) {
+            let posted_in = if self.benched.contains(&j) && chain.posted(Round::OSend, p) { Round::OSend } else { Round::ChainOpen };
+            match chain.get(posted_in, p) {
                 Some(PostBody::Fields(body)) if self.opening_is_authentic(plan, chain, j, body) => valid.push((j, body)),
-                _ if chain.posted(Round::ChainOpen, p) => {
+                _ if chain.posted(posted_in, p) => {
                     slashed.insert(p);
                 }
                 _ => {
@@ -1683,6 +1760,16 @@ impl Packed {
             }
         }
         let t_hat = self.interpolate_openings(&valid[..valid.len().min(self.dc + 1)])?;
+        let enough = self.enough_take_part(plan, chain);
+        let took_part: BTreeSet<Pid> = self.ready(chain).into_iter().map(|j| self.mem[j]).collect();
+        if !enough {
+            // The rounds of the claim were not run. Whoever stayed out of the opening sent it
+            // to the chain.
+            absent.retain(|p| !slashed.contains(p));
+            let mut benched: BTreeSet<Pid> = slashed.union(&absent).filter(|p| took_part.contains(p)).copied().collect();
+            benched.extend((0..self.m()).filter(|j| !self.benched.contains(j)).map(|j| self.mem[j]).filter(|p| !took_part.contains(p)));
+            return Some(Opened { rows: t_hat, slashed, absent, benched });
+        }
         match self.claim_coin_value(plan, chain) {
             Err(bad) => {
                 slashed.extend(bad.wrong);
@@ -1716,7 +1803,6 @@ impl Packed {
             }
         }
         absent.retain(|p| !slashed.contains(p));
-        let took_part: BTreeSet<Pid> = self.ready(chain).into_iter().map(|j| self.mem[j]).collect();
         let benched = slashed.union(&absent).filter(|p| took_part.contains(p)).copied().collect();
         Some(Opened { rows: t_hat, slashed, absent, benched })
     }

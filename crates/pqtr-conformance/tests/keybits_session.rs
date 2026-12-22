@@ -102,6 +102,14 @@ fn run(n: usize, session: [u8; 32], rhos: &[[u8; 32]]) -> Session {
             }
             chain.push(post);
         }
+        // The round is over. A party acts only on a chain in which the earlier rounds are
+        // final; in an honest session nobody complains, so the complaint and answer rounds of
+        // a point-to-point round close empty.
+        chain.finalize(round);
+        if let Some((complain, answer)) = plan.complaint_rounds(round) {
+            chain.finalize(complain);
+            chain.finalize(answer);
+        }
     }
     let view = public_view(&plan, &chain).expect("the coin opens");
     assert!(!view.missing_y);

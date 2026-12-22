@@ -22,7 +22,12 @@
 //! - Packed: if and only if `a >= 2f + 1` and the list decoder reaches the right votes, which it
 //!   does whenever every honest validator has voted ([`Params::with_widths`] admits no width for
 //!   which it would not) and otherwise when `a` is within reach of a multiplicity up to
-//!   [`MAX_MULTIPLICITY`] among the `m` votes.
+//!   [`MAX_MULTIPLICITY`] among the `m` votes (at the default widths for `n = 100` and
+//!   `n = 2000`: always). A decoded block polynomial is taken only if `2f + 1` votes lie on it
+//!   as well as its key being valid; a polynomial that is not, is passed over and the search
+//!   goes on. With at most `f` wrong votes only the polynomials fixed at generation pass both
+//!   tests (another one with the same slot values meets at most `f - 1` right votes and so
+//!   `2f - 1` votes in all), so no vote can put a decoy in front of them.
 //!
 //! What is released is always the key fixed at generation; otherwise the result is an error that
 //! names nobody. With `c` validators missing that is `c + e <= n - 2f - 1`: crashed, late and
@@ -50,13 +55,20 @@ use crate::{
     sharing::{dot, interpolate, rs_decode_row_f, rs_locate_errors_ext, slot_points},
 };
 use std::collections::BTreeSet;
-use subtle::ConstantTimeEq;
+use subtle::{ConstantTimeEq, ConstantTimeLess};
 use zeroize::{Zeroize, Zeroizing};
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Share {
     pub(crate) index: usize,
     pub(crate) data: Buffer,
+}
+
+/// The index and the length; never the share.
+impl std::fmt::Debug for Share {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Share").field("index", &self.index).field("len", &self.data.len()).finish_non_exhaustive()
+    }
 }
 
 impl Share {
@@ -180,23 +192,26 @@ impl Params {
             xs.push(F((v.index + 1) as u16));
         }
         let slots = slot_points(self.ell_s);
-        let key_valid = |s_hat: &[F]| validate_short_s_and_e(ek, &mut s_hat.to_vec()).is_ok();
+        let quorum = self.release_quorum();
+        let key_valid = |s_hat: &[F]| validate_short_s_and_e(ek, &mut Zeroizing::new(s_hat.to_vec())).is_ok();
         let (s_hat, r, bad) = if self.ell_s == 1 {
             // Unpacked: `(ŝ, r)` is one vector shared at one degree, and it is decoded as one. A
             // vote that is wrong in any coordinate counts once, and the radius is that of the
             // votes present: the codeword `p` with `f + 2 e(p) < m`, if there is one.
             let cols: Vec<&[F]> = votes.iter().map(|v| &v.data[..]).collect();
             let (mut all, bad) = decode_columns(&xs, k, &slots, &cols, ek).ok_or(ReleaseError::Uncorrectable)?;
-            let r = all.split_off(blocks);
+            let r = Zeroizing::new(all.split_off(blocks));
             (all, r, bad)
         } else {
             let cols: Vec<&[F]> = votes.iter().map(|v| &v.data[..blocks]).collect();
+            // The blocks are taken from a decoding only if `2f + 1` votes lie on it and its key
+            // is valid, whichever decoder found it. A unique decoding that fails either test
+            // may be a wrong polynomial within the unique radius of the votes (the degree is
+            // above f): look further.
             let (s_hat, mut bad) = match decode_columns(&xs, k, &slots, &cols, ek) {
-                // A unique decoding whose key is not valid may be a wrong polynomial within the
-                // unique radius of the votes (the degree is above f): look further.
-                Some((s, bad)) if key_valid(&s) => (s, bad),
+                Some((s, bad)) if votes.len() - bad.len() >= quorum && key_valid(&s) => (s, bad),
                 // A candidate on fewer than `2f + 1` votes could not be released: it is not looked for.
-                _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k).max(self.release_quorum()), &key_valid, ek).ok_or(ReleaseError::Uncorrectable)?,
+                _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k).max(quorum), quorum, &key_valid, ek).ok_or(ReleaseError::Uncorrectable)?,
             };
             // The rows of `r` have degree `f` and are decoded uniquely, by the same rule.
             let r_cols: Vec<&[F]> = votes.iter().map(|v| &v.data[blocks..]).collect();
@@ -204,8 +219,7 @@ impl Params {
             bad.extend(bad_r);
             (s_hat, r, bad)
         };
-        let r = Zeroizing::new(r);
-        validate_short_s_and_e(ek, &mut Zeroizing::new(s_hat.clone()))?;
+        validate_short_s_and_e(ek, &mut Zeroizing::new(s_hat.to_vec()))?;
         // Nothing public binds `r`: a decoding stands only on `2f + 1` votes that lie on it.
         let agreeing = votes.len() - bad.len();
         if agreeing < self.release_quorum() {
@@ -215,7 +229,9 @@ impl Params {
         ring::encode(&s_hat, &mut dk[..1152]);
         dk[1152..2336].copy_from_slice(ek);
         dk[2336..2368].copy_from_slice(&libcrux_sha3::sha256(ek));
-        dk[2368..].copy_from_slice(&z_from_shared(&r));
+        let mut z = z_from_shared(&r);
+        dk[2368..].copy_from_slice(&z);
+        z.zeroize();
         let mut bad_validators: Vec<usize> = bad.into_iter().map(|i| votes[i].index).collect();
         bad_validators.sort_unstable();
         Ok(ReleaseReport { dk, bad_validators, agreeing })
@@ -227,7 +243,10 @@ impl Params {
 /// indices of disagreeing columns. Joint error location over a random `GF(3329^13)` combination
 /// (weights hashed from `context` and all columns), then per-row verification on the agreeing set;
 /// rows that disagree are decoded individually.
-pub(crate) fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
+///
+/// What is decoded is a secret when the columns are release votes, so it is returned in a buffer
+/// that is wiped when dropped, and so is every intermediate copy of it here.
+pub(crate) fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], context: &[u8]) -> Option<(Buffer, BTreeSet<usize>)> {
     let rows = cols.first()?.len();
     if xs.len() < k || cols.iter().any(|c| c.len() != rows) {
         return None;
@@ -252,7 +271,7 @@ pub(crate) fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], c
         let mut all = targets.to_vec();
         all.extend_from_slice(xs);
         let m = interpolate(&basis, &all);
-        let mut out = vec![F(0); rows * nt];
+        let mut out = zeros(rows * nt);
         let mut bad = BTreeSet::new();
         let mut by = vec![F(0); k];
         for r in 0..rows {
@@ -271,12 +290,13 @@ pub(crate) fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], c
         }
     }
     // Slow path: decode every row on its own (unique radius) and take the union of disagreements.
-    let mut out = Vec::with_capacity(rows * nt);
+    let mut out = Zeroizing::new(Vec::with_capacity(rows * nt));
     let mut bad = BTreeSet::new();
     for r in 0..rows {
         let ys: Vec<F> = cols.iter().map(|c| c[r]).collect();
         let (vals, b) = rs_decode_row_f(xs, k, targets, &ys)?;
-        out.extend(vals);
+        let vals = Zeroizing::new(vals);
+        out.extend_from_slice(&vals);
         bad.extend(b);
     }
     Some((out, bad))
@@ -305,7 +325,16 @@ pub const MAX_MULTIPLICITY: usize = 24;
 /// beyond `d + 1`. Beyond that the candidate does not decode and fresh weights are drawn (eight
 /// draws per call at most). The weights are local, so no voter can aim at them, and the outcome
 /// does not depend on them: `accept` (`KeyValid`) admits one key.
-pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], floor: usize, accept: &dyn Fn(&[F]) -> bool, context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
+///
+/// **A candidate is taken only if at least `quorum` columns lie on its rows and `accept` holds
+/// of its values; otherwise the search goes on**, with the next candidate of the list, the next
+/// draw and the next multiplicity. The count is of the columns that lie on the decoded rows
+/// (after the hidden ones are corrected), not of the agreement in the combination. At release
+/// `quorum` is `2f + 1`: with at most `f` wrong columns, rows of degree `d = f + ell_s - 1` with
+/// the right `ell_s` slot values that are not the true rows meet at most `f - 1` right columns,
+/// so `2f - 1` columns in all. Hence what is returned is the true rows, and no candidate that
+/// comes first in a list can end the search without them.
+pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], floor: usize, quorum: usize, accept: &dyn Fn(&[F]) -> bool, context: &[u8]) -> Option<(Buffer, BTreeSet<usize>)> {
     let rows = cols.first()?.len();
     let m = xs.len();
     let (mut reached, mut draws) = (m + 1, 0);
@@ -322,7 +351,7 @@ pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F
             let mut undecoded = false;
             for agree in &candidates {
                 match decode_agreeing(xs, d, targets, cols, agree, context) {
-                    Some((out, good)) if accept(&out) => return Some((out, (0..m).filter(|i| !good.contains(i)).collect())),
+                    Some((out, good)) if good.len() >= quorum && accept(&out) => return Some((out, (0..m).filter(|i| !good.contains(i)).collect())),
                     Some(_) => {}
                     None => undecoded = true,
                 }
@@ -336,7 +365,7 @@ pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F
 }
 /// The rows that the columns `agree` lie on, decoded within the unique radius among those columns
 /// alone, and which of them are on those rows.
-pub(crate) fn decode_agreeing(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], agree: &[usize], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
+pub(crate) fn decode_agreeing(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], agree: &[usize], context: &[u8]) -> Option<(Buffer, BTreeSet<usize>)> {
     let sub_xs: Vec<F> = agree.iter().map(|&i| xs[i]).collect();
     let sub_cols: Vec<&[F]> = agree.iter().map(|&i| cols[i]).collect();
     let (out, hidden) = decode_columns(&sub_xs, d + 1, targets, &sub_cols, context)?;
@@ -370,7 +399,13 @@ pub(crate) fn validate_short_s_and_e(ek: &[u8; 1184], s: &mut [F]) -> Result<(),
     ring::Matrix::expand(ek[1152..].try_into().unwrap()).add_product(s, &mut neg_e);
     ring::inverse(s);
     ring::inverse(&mut neg_e);
-    if s.iter().chain(neg_e.iter()).any(|v| v.0 > 2 && v.0 < Q - 2) {
+    // Every coefficient of `s` and of `e` is looked at, whatever the others are: `v` is out of
+    // range iff `3 <= v <= q - 3`, that is iff `v - 3 < q - 5` without sign.
+    let mut out_of_range = subtle::Choice::from(0);
+    for v in s.iter().chain(neg_e.iter()) {
+        out_of_range |= v.0.wrapping_sub(3).ct_lt(&(Q - 5));
+    }
+    if bool::from(out_of_range) {
         return Err(ReleaseError::InvalidKey);
     }
     Ok(())

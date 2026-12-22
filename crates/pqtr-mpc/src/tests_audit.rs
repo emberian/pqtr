@@ -477,7 +477,12 @@ fn drive_recording(plan: &Plan) -> (BTreeSet<(Round, Pid, Pid)>, std::collection
     let mut boxes: BTreeMap<(Round, Pid), BTreeMap<Pid, Vec<F>>> = BTreeMap::new();
     let mut sent = BTreeSet::new();
     let mut lengths = BTreeMap::new();
-    for round in plan.schedule() {
+    for round in plan.sequence() {
+        // Nobody complains in an honest session: the complaint and answer rounds close empty.
+        if matches!(round, Round::Complain(_) | Round::Answer(_)) {
+            chain.finalize(round);
+            continue;
+        }
         let mut outs = Vec::new();
         for party in parties.iter_mut() {
             let me = party.me;
@@ -493,6 +498,7 @@ fn drive_recording(plan: &Plan) -> (BTreeSet<(Round, Pid, Pid)>, std::collection
                 chain.push(Post { round, from, body });
             }
         }
+        chain.finalize(round);
     }
     (sent, lengths)
 }
@@ -849,31 +855,38 @@ fn audit_fuzz_with_late_parties() {
 // Fault records that outlive a session; the opening and its silent members
 // ============================================================================
 
-/// The guard on the claim: it is accepted only if at most `t` members are missing from the
-/// opening. Inside the model (corrupt and late members together at most `t`) that always holds,
-/// and at least `m - t > Dc` honest members confirm, which fixes the polynomial of the claim
-/// check. Outside it the corrupt members can fit their confirmations to a public key the king
-/// made up, whenever the honest members in the opening are `Dc` or fewer: the polynomial has
-/// degree 5 here, and it has to pass through their confirmations and through two slot values.
+/// The guard on the claim: it is taken only from an opening that `t + Dc + 1` members take part
+/// in (nine of ten here; 89 of 100 at the default widths). Then `Dc + 1` of the confirmations
+/// are honest whoever is late, and they fix the polynomial the claim is checked against. The
+/// rule before this one (at most `t` members missing) was safe only while corrupt and late
+/// members together were at most `t`: the corrupt members could fit their confirmations to a
+/// public key the king made up whenever the honest members in the opening were `Dc` or fewer.
 ///
-/// - Finality reaches four honest members late, and the three corrupt ones include the opening
-///   king. Six of ten take part: the guard refuses the claim, the openings go on the chain, the
-///   key is the right one, the king and the two that confirmed its claim are slashed, and the
-///   late members are only absent. Without the guard the made-up key would stand.
-/// - **What the guard does not cover.** With three honest members late, seven take part, which
-///   is `m - t`: the guard lets the claim through, four honest confirmations do not fix a
-///   polynomial of degree 5, and the made-up key stands. That is three corrupt and three late of
-///   ten, twice what the model allows. The condition that would hold for any number of late
-///   members is `t + Dc + 1` members in the opening (nine of ten here; 89 of 100 at the default
-///   widths), at the price of a chain fallback whenever more are missing.
+/// - Three honest members are late and the three corrupt ones include the opening king, which
+///   would post a made-up public key; its accomplices would fit their confirmations to it
+///   (the polynomial has degree 5 and would have to pass through four honest confirmations
+///   and two slot values). Seven of ten take part. Under the rule before, that claim stood: a
+///   public key of the king's making, which no shared key belongs to. Now the claim is not
+///   asked for: the openings go on the chain and the keys are the right ones.
+/// - Four honest members late: the same.
+/// - One honest member late: nine take part and the claim is asked for. The king's made-up key
+///   does not pass, whatever the two others confirm (six honest confirmations fix the
+///   polynomial); the openings go on the chain, the keys are right and the king is slashed.
+///
+/// A member that stayed out of an opening that went to the chain for want of members is
+/// benched; nobody is slashed for being late.
 #[test]
-fn a_claim_is_not_taken_from_an_opening_that_too_many_members_are_missing_from() {
+fn a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in() {
     use crate::sharing::dot_base_ext;
     let p = fixed();
     let corrupt = BTreeSet::from([3usize, 4, 5]);
-    for late in [BTreeSet::from([6usize, 7, 8, 9]), BTreeSet::from([7usize, 8, 9])] {
+    let layout = p.packed_layout(2).unwrap();
+    assert_eq!((layout.t, layout.dc, layout.m(), layout.opening_quorum()), (3, 5, 10, 9));
+    let big = Params::packed(100).unwrap().packed_layout(12).unwrap();
+    assert_eq!((big.t, big.dc, big.opening_quorum()), (33, 55, 89));
+    for late in [BTreeSet::from([7usize, 8, 9]), BTreeSet::from([6usize, 7, 8, 9]), BTreeSet::from([9usize])] {
         let honest_ready: Vec<usize> = (0..10).filter(|j| !corrupt.contains(j) && !late.contains(j)).collect();
-        let mut fitted = 0;
+        let (mut fitted, mut claimed) = (0, 0);
         let inner = adversary(&[3, 4, 5], |ctx, me, mut out| {
             let pk = ctx.plan.packed();
             assert_eq!((pk.t, pk.dc, pk.open_king), (3, 5, 3));
@@ -881,16 +894,18 @@ fn a_claim_is_not_taken_from_an_opening_that_too_many_members_are_missing_from()
                 Round::KingPost if me == 3 => {
                     let Some(PostBody::Fields(claim)) = out.post.as_mut() else { panic!("the king has the openings it needs") };
                     claim[0] = claim[0] + F(1);
+                    claimed += 1;
                 }
                 Round::Claim => {
-                    // The polynomial through the honest confirmations and through the values that
-                    // the king's claim needs on the two slots.
+                    // The polynomial through honest confirmations and through the values that
+                    // the king's claim needs on the two slots (as many of the first as a
+                    // polynomial of degree Dc leaves room for).
                     let Some(PostBody::Fields(claim)) = ctx.chain.get(Round::KingPost, 3) else { panic!() };
                     let eta = pk.eta2(&pk.claim_coin_value(ctx.plan, ctx.chain).unwrap());
-                    let mut points: Vec<F> = honest_ready.iter().map(|&j| pk.alpha[j]).collect();
+                    let through = &honest_ready[..honest_ready.len().min(pk.dc + 1 - pk.ell)];
+                    let mut points: Vec<F> = through.iter().map(|&j| pk.alpha[j]).collect();
                     points.extend_from_slice(&pk.beta);
-                    assert!(points.len() <= pk.dc + 1);
-                    let mut values: Vec<Ext> = honest_ready
+                    let mut values: Vec<Ext> = through
                         .iter()
                         .map(|&j| match ctx.chain.get(Round::Claim, j) {
                             Some(PostBody::Check { values, .. }) => values[0],
@@ -908,33 +923,47 @@ fn a_claim_is_not_taken_from_an_opening_that_too_many_members_are_missing_from()
         });
         let mut adv = Delaying { inner, late: late.clone() };
         let out = p.generate_keys(&[random32(), random32()], &mut adv).unwrap();
-        assert_eq!(fitted, 3);
         let r = &out.report;
         assert_eq!(r.attempts.len(), 1);
-        let honest_shares = |k: &GeneratedKey| -> Vec<Share> { k.shares.iter().filter(|s| !corrupt.contains(&s.index())).cloned().collect() };
-        if late.len() > 3 {
-            assert!(r.traffic.by_round.contains_key(&Round::ChainOpen), "the claim was taken from six of ten members");
-            assert_eq!((&r.slashed, &r.absent), (&corrupt, &late));
-            for k in &out.keys {
-                assert_eq!(k.shares.len(), 10);
-                assert_key_ok(p, &k.ek, &k.shares, &corrupt);
-            }
+        assert!(r.traffic.by_round.contains_key(&Round::ChainOpen), "the claim was taken from {} of ten members", 10 - late.len());
+        for k in &out.keys {
+            assert_eq!(k.shares.len(), 10);
+            assert_key_ok(p, &k.ek, &k.shares, &corrupt);
+        }
+        assert_eq!(r.absent, late);
+        if late.len() > 1 {
+            // Too few take part: the king is not asked for a claim, and nobody confirms one.
+            assert_eq!((claimed, fitted), (0, 0), "the rounds of the claim were run with {} of ten members", 10 - late.len());
+            assert!(!r.traffic.by_round.contains_key(&Round::KingPost) && !r.traffic.by_round.contains_key(&Round::Claim));
+            assert!(r.slashed.is_empty());
+            assert_eq!(r.benched, late, "whoever stayed out of the opening sent it to the chain");
         } else {
-            assert!(!r.traffic.by_round.contains_key(&Round::ChainOpen) && r.slashed.is_empty(), "outside the model the guard lets this claim through");
-            assert!(p.release(&out.keys[0].ek, &honest_shares(&out.keys[0])).is_err(), "the first public key is the king's, and no shared key belongs to it");
-            assert!(p.release(&out.keys[1].ek, &honest_shares(&out.keys[1])).is_ok());
+            assert_eq!((claimed, fitted), (1, 3));
+            assert_eq!(r.slashed, corrupt, "the king's post is not the public key, and the confirmations are not what the openings give");
+            assert_eq!(r.benched, corrupt, "one late member of ten does not send an opening to the chain");
         }
     }
 }
 
-/// A member that takes part in the opening and then withholds its coin of the claim check sends
-/// every member's opening to the chain, and silence is no evidence, so it costs the member
-/// nothing. With a fault record that outlives the session it can do that once: the record
-/// benches it, and later openings do not ask for its coin or its confirmation.
+/// What sending an opening to the chain costs the member that does it, with a fault record
+/// that outlives the session.
 ///
-/// Three corrupt members take turns, the opening king first. Three sessions go to the chain and
-/// no more, however often they try; nobody is slashed or excluded, and every key is valid. The
-/// record goes through its byte form between sessions, as it would across a restart.
+/// **A member that takes part and then goes silent does it once.** It withholds its coin of
+/// the claim check, every member's opening goes on the chain, and silence is no evidence, so
+/// nothing happens to it but this: the record benches it. A benched member's coin and
+/// confirmation are not asked for, and it is not the king. It takes part by posting its own
+/// opening on the chain, which counts like a confirmation. Three corrupt members take turns,
+/// the opening king first: three sessions go to the chain and no more; nobody is slashed or
+/// excluded, and every key is valid. The record goes through its byte form between sessions.
+///
+/// **A benched member that posts nothing is missing, and holds nobody up by itself**: with one
+/// of ten silent the claim is taken (nine take part).
+///
+/// **What no rule bounds.** A claim is safe to take only from `t + Dc + 1` members, so more
+/// than `m - t - Dc - 1` members that stay out (two of ten here, twelve of a hundred at the
+/// default widths) send every opening to the chain, benched or not, for as long as they stay
+/// out. To the others they look like honest members that are late while `t` corrupt ones
+/// confirm, and there a claim must not be taken.
 #[test]
 fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
     let p = fixed();
@@ -945,23 +974,25 @@ fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
     for session in 0..5 {
         let mut adv = adversary(&corrupt, |ctx, me, mut out| {
             let pk = ctx.plan.packed();
+            let benched = pk.benched.contains(&me);
             if ctx.round == Round::KingPost && me == 3 {
                 kings.borrow_mut().push(pk.open_king);
             }
             // The corrupt member with the lowest index that the opening still relies on.
             let turn = corrupt.iter().copied().find(|c| !pk.benched.contains(c));
-            // A benched member that sends the king something all the same, and so posts a root
-            // in the round of the opening, still does not count as taking part.
-            if ctx.round == Round::OSend && pk.benched.contains(&me) {
-                assert!(out.p2p.is_empty(), "its program sends no opening");
-                out.p2p.push((pk.mem[pk.open_king], vec![F(0); 4]));
+            if ctx.round == Round::OSend {
+                // A benched member sends the king nothing and posts its opening on the chain.
+                assert_eq!((out.p2p.is_empty(), matches!(out.post, Some(PostBody::Fields(_)))), (benched, benched));
             }
             if ctx.round == Round::Coin(pk.claim_coin()) {
                 // (The benched ones would withhold too, but nothing is asked of them.)
-                assert_eq!(out.post.is_some(), !pk.benched.contains(&me));
-                if turn == Some(me) || pk.benched.contains(&me) {
+                assert_eq!(out.post.is_some(), !benched);
+                if turn == Some(me) {
                     out.post = None;
                 }
+            }
+            if ctx.round == Round::Claim || ctx.round == Round::ChainOpen {
+                assert!(!(benched && out.post.is_some()), "a benched member is asked for a confirmation or for its opening twice");
             }
             out
         });
@@ -982,6 +1013,141 @@ fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
         assert_eq!(store.load().benched, corrupt.iter().copied().take(session + 1).collect());
     }
     assert_eq!(*kings.borrow(), vec![3, 4, 4, 4, 4], "a benched king is replaced by the next member that is not benched");
+
+    // Benched members that post nothing. `silent` of the three benched ones stay out; a root in
+    // the round of the opening does not make a benched member count either.
+    for (silent, to_the_chain) in [(1usize, false), (2, true), (3, true), (3, true)] {
+        let mut adv = adversary(&corrupt, |ctx, me, mut out| {
+            let pk = ctx.plan.packed();
+            assert!(pk.benched.contains(&me));
+            if ctx.round == Round::OSend && corrupt[..silent].contains(&me) {
+                out.post = None;
+                if me == 3 {
+                    out.p2p.push((pk.mem[pk.open_king], vec![F(0); 4]));
+                }
+            }
+            out
+        });
+        let out = p.generate_keys_with(&random32(), &[random32(), random32()], &mut adv, &mut store).unwrap();
+        let r = &out.report;
+        assert_eq!(r.traffic.by_round.contains_key(&Round::ChainOpen), to_the_chain, "{silent} benched members stay out");
+        // A root where its program posts an opening is a post that the chain shows to be wrong.
+        assert_eq!(r.slashed, BTreeSet::from([3]));
+        assert_eq!(r.absent, corrupt[1..silent].iter().copied().collect());
+        assert!(r.benched.is_empty() && r.attempts.len() == 1);
+        for k in &out.keys {
+            assert_key_ok(p, &k.ek, &k.shares, &set);
+        }
+        // (A wrong post in an output phase excludes its author from later sessions; here the
+        // record is put back, so that the next case has the same ten members.)
+        store = MemoryFaults(FaultRecord { excluded: BTreeSet::new(), slashed: BTreeSet::new(), ..store.load() });
+    }
+}
+
+/// A member that stays out of an opening which then goes to the chain for want of members is
+/// benched, like one that goes silent in it: a late honest member is not told from a corrupt
+/// one that stays away, and neither is slashed.
+/// - Session 1: finality reaches honest members 6 and 8 late. Eight of ten take part, one
+///   fewer than a claim needs; the openings go on the chain and both are benched.
+/// - Session 2: both are in time. They post their openings on the chain in the round of the
+///   opening, the other eight confirm, and the claim is taken: ten points for a quorum of
+///   nine. The chain carries two openings and not ten.
+/// - Session 3: member 8 posts and member 6 (corrupt from here on) does not: nine points, the
+///   claim is taken. A benched member cannot send an opening to the chain a second time by
+///   anything but staying out in company (`a_member_sends_an_opening_to_the_chain_by_its_silence_once`).
+/// - A record with seven benched members: all of them post their openings, but only three
+///   members are left to make the coin of the claim check, and all three could be corrupt.
+///   The claim is not asked for.
+#[test]
+fn a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain() {
+    let p = fixed();
+    let late = BTreeSet::from([6usize, 8]);
+    let nobody = BTreeSet::new();
+    let mut store = MemoryFaults::default();
+    let mut chain_bytes = Vec::new();
+    for session in 1..=3 {
+        let inner = adversary(&[6], |ctx, me, mut out| {
+            if session == 3 && ctx.round == Round::OSend {
+                assert!(ctx.plan.packed().benched.contains(&ctx.plan.packed().index_of(me).unwrap()));
+                out.post = None;
+            }
+            out
+        });
+        let mut adv = Delaying { inner, late: if session == 1 { late.clone() } else { nobody.clone() } };
+        let out = p.generate_keys_with(&random32(), &[random32(), random32()], &mut adv, &mut store).unwrap();
+        let r = &out.report;
+        assert_eq!(r.traffic.by_round.contains_key(&Round::ChainOpen), session == 1, "session {session}");
+        assert_eq!(r.traffic.by_round.contains_key(&Round::Claim), session != 1, "session {session}");
+        assert_eq!(&r.benched, if session == 1 { &late } else { &nobody }, "session {session}");
+        assert_eq!(r.absent, match session { 1 => late.clone(), 2 => nobody.clone(), _ => BTreeSet::from([6]) }, "session {session}");
+        assert!(r.slashed.is_empty() && r.excluded.is_empty() && r.attempts.len() == 1);
+        assert_eq!(store.load().benched, late);
+        for k in &out.keys {
+            assert_eq!(k.shares.len(), 10);
+            assert_key_ok(p, &k.ek, &k.shares, &BTreeSet::from([6]));
+        }
+        chain_bytes.push(r.traffic.by_round.get(&Round::OSend).map_or(0, |t| t.posts) + r.traffic.by_round.get(&Round::ChainOpen).map_or(0, |t| t.posts));
+    }
+    // An opening is the same bytes wherever it is posted: eight in the fallback (the two late
+    // members had not erased, and post nothing), then two, then one.
+    assert_eq!((chain_bytes[1] * 4, chain_bytes[2] * 8), (chain_bytes[0], chain_bytes[0]), "{chain_bytes:?}");
+
+    let mut store = MemoryFaults(FaultRecord { benched: (3..10).collect(), ..FaultRecord::default() });
+    let out = p.generate_keys_with(&random32(), &[random32(), random32()], &mut Honest, &mut store).unwrap();
+    let r = &out.report;
+    assert!(r.traffic.by_round.contains_key(&Round::ChainOpen) && !r.traffic.by_round.contains_key(&Round::Claim), "a claim was checked with a coin of three members");
+    assert!(r.slashed.is_empty() && r.absent.is_empty() && r.benched.is_empty());
+    // Their openings are on the chain once, from the round of the opening.
+    let posted = |round: Round| r.traffic.by_round.get(&round).map_or(0, |t| t.posts);
+    assert_eq!(posted(Round::OSend) * 3, posted(Round::ChainOpen) * 7);
+    for k in &out.keys {
+        assert_key_ok(p, &k.ek, &k.shares, &BTreeSet::new());
+    }
+}
+
+/// A step closes the point-to-point rounds it reads. A driver that steps a party for the next
+/// round without having asked it for its complaints first (`Party::complaints`) still gets a
+/// party whose inbox is the inbox it acted on: a message of a round it has read that arrives
+/// afterwards is not stored. And on a chain in which a round is not final the party neither
+/// lists what is missing of it nor answers complaints about it.
+#[test]
+fn a_step_closes_the_rounds_it_reads_and_nothing_is_decided_on_a_round_that_is_not_final() {
+    use crate::protocol::Post;
+    use std::collections::BTreeMap;
+    let p = Params::new(4).unwrap();
+    let plan = p.keygen_plan(random32(), &[random32()], (0..4).collect(), 1, BTreeSet::new());
+    let mut table = Table::new(&plan, b"close");
+    let none = BTreeMap::new();
+    let (complain, answer) = plan.complaint_rounds(Round::Deal).unwrap();
+    // Party 0 commits to its deal for party 1 and does not deliver it.
+    table.act(Round::Deal, &[0, 1, 2, 3], &none, &BTreeSet::from([(0, 1)]));
+    let deals_held = |table: &Table<'_>| table.parties[1].dispute_reveal().inbox.iter().filter(|m| m.round == Round::Deal).count();
+    let held = deals_held(&table);
+    assert_eq!(held, 3, "its own deal and those of parties 2 and 3");
+    // The deal round is not final: nothing is missing yet, and nothing is closed.
+    assert!(table.parties[1].complaints(Round::Deal, &table.pki, &table.chain).is_none());
+    table.chain.finalize(Round::Deal);
+    // Party 1 is not asked for its complaints. The complaint round has party 2's complaint about
+    // party 3 in it (made up: party 3 delivered); while that round is not final party 3 answers nothing.
+    table.chain.push(Post { round: complain, from: 2, body: PostBody::Complain(vec![3]) });
+    assert!(table.parties[3].answers(Round::Deal, &table.chain).is_empty(), "an answer before the complaints are all there");
+    table.chain.finalize(complain);
+    let answers = table.parties[3].answers(Round::Deal, &table.chain);
+    assert_eq!(answers.iter().map(|m| (m.from, m.to)).collect::<Vec<_>>(), vec![(3, 2)]);
+    for m in answers {
+        table.chain.push(Post { round: answer, from: 3, body: PostBody::Relay(m) });
+    }
+    table.chain.finalize(answer);
+    // Party 1 is stepped for the next round. That reads the deal round, which is closed by it.
+    let did = table.act(Round::Square, &[1], &none, &BTreeSet::new());
+    assert!(did[&1].0 > 0 && did[&1].2);
+    // Now party 0's deal arrives: readable, under the root of the deal round. It is not stored.
+    let late = std::mem::take(&mut table.kept_back);
+    assert!(late.len() == 1 && crate::protocol::readable(&plan, &table.pki, &table.chain, &late[0]));
+    for m in late {
+        table.parties[1].receive(m, &table.pki, &table.chain);
+    }
+    assert_eq!(deals_held(&table), held, "a message of a round the party has read was stored");
 }
 
 /// What a committee knows about its members has to outlive the run that found it, and the
@@ -1263,7 +1429,7 @@ fn a_list_of_complaints_is_well_formed_or_no_post_and_is_never_scanned() {
         Post { round: c, from: 5, body: PostBody::Fields(vec![F(4000)]) },
     ];
     let mut indexed = Chain::default();
-    posts.iter().cloned().for_each(|post| indexed.push(post));
+    posts.iter().cloned().for_each(|post| assert!(indexed.push(post)));
     // The same posts on a chain that was not built through `push`.
     let mut raw = Chain::default();
     raw.posts = posts;
@@ -1278,5 +1444,280 @@ fn a_list_of_complaints_is_well_formed_or_no_post_and_is_never_scanned() {
         assert_eq!(plan.complaints(chain, Round::Deal).len(), 2 + 6);
         // Nobody complains about a round that has no messages.
         assert!(plan.complained_about(chain, Round::Check, 2).is_empty());
+    }
+}
+
+// ============================================================================
+// Finality: a party acts only on a chain in which the earlier rounds are final
+// ============================================================================
+
+/// A session driven by hand, in which a party can be stepped on a copy of the chain that is
+/// behind the chain itself. `run_session` never does that; a deployment's driver could.
+struct Table<'p> {
+    plan: &'p Plan,
+    pki: crate::protocol::Pki,
+    parties: Vec<crate::protocol::Party<'p>>,
+    chain: crate::protocol::Chain,
+    /// Messages that were committed to and not delivered.
+    kept_back: Vec<crate::protocol::Msg>,
+}
+
+impl<'p> Table<'p> {
+    fn new(plan: &'p Plan, tag: &[u8]) -> Self {
+        let members = plan.participants();
+        assert!(members.iter().enumerate().all(|(i, &p)| i == p));
+        Self { plan, pki: crate::protocol::Pki::new(tag, members.len()), parties: members.iter().map(|&p| crate::protocol::Party::new(plan, p, random32())).collect(), chain: Default::default(), kept_back: Vec::new() }
+    }
+
+    /// The parties `who` act for `round`, each on the copy of the chain in `views` if it has one
+    /// and on the chain otherwise. A party commits to its messages, posts its signed root and
+    /// its post, and its messages are delivered, but for those in `withheld`. Returns, per
+    /// party, how many messages it sent and whether it posted, and whether the chain took its
+    /// root.
+    fn act(&mut self, round: Round, who: &[Pid], views: &std::collections::BTreeMap<Pid, crate::protocol::Chain>, withheld: &BTreeSet<(Pid, Pid)>) -> std::collections::BTreeMap<Pid, (usize, bool, bool)> {
+        use crate::protocol::{Post, commit_round};
+        let Self { plan, pki, parties, chain, kept_back } = self;
+        let outs: Vec<(Pid, crate::protocol::Outgoing)> = who.iter().map(|&p| (p, parties[p].step_stored(round, pki, views.get(&p).unwrap_or(chain)))).collect();
+        let mut did = std::collections::BTreeMap::new();
+        for (p, out) in outs {
+            let (sent, posted) = (out.p2p.len(), out.post.is_some());
+            let mut admitted = false;
+            if let Some((root, count, msgs)) = commit_round(&plan.session, round, p, &out.p2p) {
+                admitted = chain.push(Post { round, from: p, body: PostBody::Root { root, count, sig: pki.sign_root(&plan.session, round, p, count, &root) } });
+                for m in msgs {
+                    parties[p].committed(m.clone());
+                    if !withheld.contains(&(p, m.to)) {
+                        let to = m.to;
+                        parties[to].receive(m, pki, chain);
+                    } else {
+                        kept_back.push(m);
+                    }
+                }
+            }
+            if let Some(body) = out.post {
+                chain.push(Post { round, from: p, body });
+            }
+            did.insert(p, (sent, posted, admitted));
+        }
+        did
+    }
+
+    /// The complaint round and the answer round after the point-to-point round `round`, each
+    /// closed when it is over. Returns the complaints as `(from, to)`.
+    fn settle(&mut self, round: Round, views: &std::collections::BTreeMap<Pid, crate::protocol::Chain>) -> BTreeSet<(Pid, Pid)> {
+        use crate::protocol::Post;
+        let Self { plan, pki, parties, chain, .. } = self;
+        let (complain, answer) = plan.complaint_rounds(round).unwrap();
+        for p in 0..parties.len() {
+            if let Some(missing) = parties[p].complaints(round, pki, views.get(&p).unwrap_or(chain)).filter(|m| !m.is_empty()) {
+                chain.push(Post { round: complain, from: p, body: PostBody::Complain(missing) });
+            }
+        }
+        chain.finalize(complain);
+        for p in 0..parties.len() {
+            for m in parties[p].answers(round, views.get(&p).unwrap_or(chain)) {
+                chain.push(Post { round: answer, from: p, body: PostBody::Relay(m) });
+            }
+        }
+        chain.finalize(answer);
+        plan.complaints(chain, round)
+    }
+}
+
+/// Found by the proof lane on the dispute rules (`stale_view_blames_honest`). Party 0 withholds
+/// its deal to honest party 1. Party 1 complains in time and party 0 answers on the chain. Then
+/// party 1 is stepped for the next round on a copy of the chain that does not hold the answer
+/// round yet. If it acted on that copy it would read nothing for the slot and go on without the
+/// deal; its messages and posts would reach the chain; the resolver, reading the whole chain,
+/// would replay party 1 on the answer and find that everything it sent contradicts the replay:
+/// an honest party slashed for a stale view.
+///
+/// A party does nothing for a round on a chain in which an earlier round is not final. Party 1
+/// acts when its copy has caught up. By then the round is closed, the chain does not take its
+/// root, and the session ends with party 1 excluded as silent: an unanswered complaint about
+/// its messages of that round, which is what lateness looks like.
+#[test]
+fn a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed() {
+    use crate::protocol::{Post, resolve_dispute};
+    use std::collections::BTreeMap;
+    let p = Params::new(4).unwrap();
+    let plan = p.keygen_plan(random32(), &[random32()], (0..4).collect(), 1, BTreeSet::new());
+    let all = [0usize, 1, 2, 3];
+    let mut table = Table::new(&plan, b"stale");
+    let none = BTreeMap::new();
+    // The deal: party 0 withholds its message to party 1.
+    table.act(Round::Deal, &all, &none, &BTreeSet::from([(0, 1)]));
+    table.chain.finalize(Round::Deal);
+    // The copy of the chain that party 1 will be handed: the complaint round is final in it and
+    // the answer round is not.
+    let (complain, answer) = plan.complaint_rounds(Round::Deal).unwrap();
+    let mut probe = table.chain.clone();
+    assert_eq!(table.settle(Round::Deal, &none), BTreeSet::from([(0, 1)]));
+    assert!(table.chain.answer(&plan, &table.pki, Round::Deal, 0, 1).is_some(), "party 0 answered");
+    probe.push(Post { round: complain, from: 1, body: PostBody::Complain(vec![0]) });
+    probe.finalize(complain);
+    assert!(probe.is_final(complain) && !probe.is_final(answer) && !plan.final_before(&probe, Round::Square) && plan.final_before(&table.chain, Round::Square));
+    let stale = BTreeMap::from([(1usize, probe)]);
+    // The next round. Party 1 is handed the stale copy.
+    let did = table.act(Round::Square, &all, &stale, &BTreeSet::new());
+    assert_eq!(did[&1], (0, false, false), "party 1 acted on a chain in which the answer round is not final");
+    assert!(did[&0].0 > 0 && did[&0].2);
+    table.chain.finalize(Round::Square);
+    // Its copy catches up: it acts now, on the answer. The round is over, so its root is not
+    // admitted and its messages are not readable.
+    let late = table.act(Round::Square, &[1], &none, &BTreeSet::new());
+    assert!(late[&1].0 > 0 && !late[&1].2, "a root posted after its round was closed is not admitted");
+    assert!(table.chain.get(Round::Square, 1).is_none());
+    // The others complain about what they did not get from party 1; its answers do not open
+    // under a root, because it has none: the complaints stay unanswered, and that is an omission.
+    let complaints = table.settle(Round::Square, &none);
+    assert!(!complaints.is_empty() && complaints.iter().all(|(from, _)| *from == 1));
+    for &(from, to) in &complaints {
+        let (_, answer) = plan.complaint_rounds(Round::Square).unwrap();
+        assert!(table.chain.answer(&plan, &table.pki, Round::Square, from, to).is_none());
+        assert!(!table.chain.carried_wrongly(&plan, &table.pki, answer, Round::Square, from, to), "a late party is silent, not wrong");
+    }
+    // Had the session gone on to its check and failed it, the replay would not blame party 1
+    // either: run the rest and the dispute.
+    for round in [Round::Announce, Round::Commit, Round::Reveal, Round::Check] {
+        table.act(round, &all, &none, &BTreeSet::new());
+        table.chain.finalize(round);
+    }
+    assert!(resolve_dispute(&plan, &table.pki, &table.chain).is_none(), "a chain whose dispute round is not final is not judged");
+    for q in 0..4 {
+        let reveal = table.parties[q].dispute_reveal();
+        table.chain.push(Post { round: Round::Dispute, from: q, body: PostBody::Dispute(Box::new(reveal)) });
+    }
+    table.chain.finalize(Round::Dispute);
+    let dispute = resolve_dispute(&plan, &table.pki, &table.chain).unwrap();
+    assert!(!dispute.blamed.contains(&1), "an honest party with a stale view is slashed: {dispute:?}");
+    assert!(dispute.silent.contains(&1), "{dispute:?}");
+    assert!(dispute.blamed.is_subset(&BTreeSet::from([0])), "{dispute:?}");
+}
+
+// ============================================================================
+// Release: a decoded polynomial is taken only on 2f + 1 votes; the tolerance at n = 100 and 2000
+// ============================================================================
+
+/// The acceptance rule of the list decoder, by itself: a candidate whose values the selector
+/// admits is passed over unless `quorum` columns lie on its rows, and it is the columns on the
+/// decoded rows that are counted. Twelve columns lie on one set of rows and nine on another;
+/// the selector admits only the second.
+#[test]
+fn a_candidate_on_fewer_columns_than_the_quorum_is_passed_over() {
+    use crate::release::list_decode_columns;
+    let (d, rows) = (3usize, 4usize);
+    let xs = parties(21);
+    let targets = slot_points(2);
+    let poly = |coeffs: &[F], x: F| coeffs.iter().rev().fold(F(0), |acc, &c| acc * x + c);
+    let (truth, decoy): (Vec<Vec<F>>, Vec<Vec<F>>) = ((0..rows).map(|_| random(d + 1).to_vec()).collect(), (0..rows).map(|_| random(d + 1).to_vec()).collect());
+    let columns: Vec<Vec<F>> = xs.iter().enumerate().map(|(i, &x)| (if i < 12 { &truth } else { &decoy }).iter().map(|c| poly(c, x)).collect()).collect();
+    let cols: Vec<&[F]> = columns.iter().map(|c| &c[..]).collect();
+    let values = |rows: &[Vec<F>]| -> Vec<F> { rows.iter().flat_map(|c| targets.iter().map(|&t| poly(c, t)).collect::<Vec<_>>()).collect() };
+    let (true_values, decoy_values) = (values(&truth), values(&decoy));
+    let only_decoy = |out: &[F]| out == &decoy_values[..];
+    let any = |out: &[F]| out == &decoy_values[..] || out == &true_values[..];
+    // Nine columns lie on the decoy: it is taken at a quorum of nine, and at ten it is not.
+    let (out, bad) = list_decode_columns(&xs, d, &targets, &cols, d + 1, 9, &only_decoy, b"rule").expect("nine columns are a quorum of nine");
+    assert_eq!((&out[..], bad), (&decoy_values[..], (0..12).collect()));
+    assert!(list_decode_columns(&xs, d, &targets, &cols, d + 1, 10, &only_decoy, b"rule").is_none(), "a candidate on nine columns was taken at a quorum of ten");
+    // With both admitted the one on more columns comes first, and it is the only one at ten.
+    for quorum in [9, 10, 12] {
+        let (out, bad) = list_decode_columns(&xs, d, &targets, &cols, d + 1, quorum, &any, b"rule").unwrap();
+        assert_eq!((&out[..], bad), (&true_values[..], (12..21).collect()));
+    }
+    assert!(list_decode_columns(&xs, d, &targets, &cols, d + 1, 13, &any, b"rule").is_none());
+}
+
+/// The schedule the proof lane found by reading (`report-isa-mpc-sync.md`, gap 3, finding 1):
+/// every honest validator votes, and the `f` corrupt ones, who have seen the honest votes, put
+/// theirs on polynomials with the right slot values that pass through `f - 1` honest votes, so
+/// that `2f - 1` votes lie on a valid key's blocks that are not the blocks fixed at generation.
+/// If such a candidate came first in a list and were taken, the release would count `2f - 1`
+/// agreeing votes and end `Uncorrectable` with every honest vote present.
+///
+/// It does not come first, and now it could not be taken if it did. The other polynomial
+/// differs from the true one by `Z * Z_S * c` in each block (`Z` vanishing on the slots, `Z_S`
+/// on the `f - 1` honest points, a constant `c` per block: the degree is used up). In the one
+/// combination that is list decoded, the two therefore differ at every other honest point or
+/// at none, so the candidate has `2f - 1 < 2f + 1` agreeing votes and is not in the list, or
+/// (one draw in 3,329) is the true candidate. A second kind of vote does get a candidate into
+/// the list beside the true one, on `2f + 1` votes: polynomials through `f + 1` honest votes.
+/// Its slot values are wrong, so the selector refuses it. Both are run here, 300 releases each
+/// at `n = 31` with fresh votes, and once at `n = 100`: every one releases the key and names
+/// exactly the corrupt voters.
+#[test]
+fn packed_release_with_every_honest_vote_is_not_stopped_by_votes_on_other_polynomials() {
+    for (n, trials) in [(31usize, 300usize), (100, 4)] {
+        let p = Params::packed(n).unwrap();
+        let f = p.f();
+        assert!(p.stored_width() >= 2);
+        let (ek, shares, _) = synthetic_packed_key(p);
+        let true_dk = p.release(&ek, &shares).expect("all shares release");
+        let slots = slot_points(p.stored_width());
+        let alpha = |v: usize| F((v + 1) as u16);
+        let corrupt: Vec<usize> = (0..f).collect();
+        let vanishing = |points: &[F], x: F| points.iter().fold(F(1), |a, &b| a * (x - b));
+        for trial in 0..trials {
+            // Kind 0: right slots, through f - 1 honest votes. Kind 1: through f + 1 honest votes.
+            for kind in 0..2 {
+                let through: Vec<F> = (0..if kind == 0 { f - 1 } else { f + 1 }).map(|i| alpha(f + (i + trial) % (n - f))).collect();
+                let scale = random(p.blocks());
+                let votes: Vec<Share> = shares
+                    .iter()
+                    .map(|s| {
+                        let v = s.index();
+                        let mut data = s.fields().to_vec();
+                        if corrupt.contains(&v) {
+                            let x = alpha(v);
+                            let shift = vanishing(&through, x) * if kind == 0 { vanishing(&slots, x) } else { F(1) };
+                            data[..p.blocks()].iter_mut().zip(scale.iter()).for_each(|(d, &c)| *d = *d + (c + F(1)) * shift);
+                        }
+                        Share::from_raw(v, data)
+                    })
+                    .collect();
+                let rep = p.release_attributed(&ek, &votes).unwrap_or_else(|e| panic!("n = {n}, trial {trial}, kind {kind}: {e:?} with every honest vote present"));
+                assert_eq!(&rep.dk[..], &true_dk[..]);
+                assert_eq!((rep.bad_validators, rep.agreeing), (corrupt.clone(), n - f), "n = {n}, trial {trial}, kind {kind}");
+            }
+        }
+    }
+}
+
+/// What a release tolerates, exactly, in both modes at `n = 100` and `n = 2000`: with `c`
+/// validators missing and `e` voting wrong (`e <= f`), the key is released if and only if
+/// `c + e <= n - 2f - 1`, which is 33 at `n = 100` and 667 at `n = 2000`. So `f` wrong votes
+/// need every validator at `n = 100` and all but one at `n = 2000`; with nobody wrong, 67 of
+/// 100 and 1,333 of 2,000 votes release. The cases are the two sides of that boundary at its
+/// two ends and in the middle. What is released is the key, and the wrong voters are named.
+#[test]
+fn release_tolerates_exactly_n_minus_2f_minus_1_missing_or_wrong_voters() {
+    for (n, quick) in [(100usize, false), (2000, true)] {
+        let f = (n - 1) / 3;
+        let slack = n - 2 * f - 1;
+        assert_eq!((f, slack), if n == 100 { (33, 33) } else { (666, 667) });
+        for p in [Params::new(n).unwrap(), Params::packed(n).unwrap()] {
+            let packed = p.stored_width() > 1;
+            assert_eq!(p.release_quorum(), n - slack);
+            let (ek, shares, _) = synthetic_packed_key(p);
+            let true_dk = p.release(&ek, &shares[..n - slack]).expect("a quorum of right votes releases");
+            // (missing, wrong): on the boundary, then one more missing.
+            let mut cases = vec![(slack - f, f), (slack, 0), (slack - f / 2, f / 2)];
+            if !quick {
+                cases.extend([(slack - 1, 1), (slack - f + 1, f - 1), (0, 0), (0, f)]);
+            }
+            for (c, e) in cases {
+                // The first `e` validators vote wrong, the next `c` are missing.
+                let wrong: Vec<usize> = (0..e).collect();
+                let votes = |missing: usize| votes_with(&shares, &(e..e + missing).collect::<Vec<_>>(), &wrong);
+                let rep = p.release_attributed(&ek, &votes(c)).unwrap_or_else(|err| panic!("n = {n}, packed {packed}, {c} missing, {e} wrong: {err:?}"));
+                assert_eq!(&rep.dk[..], &true_dk[..]);
+                assert_eq!((rep.bad_validators, rep.agreeing), (wrong.clone(), n - c - e), "n = {n}, packed {packed}, {c} missing, {e} wrong");
+                if c + e == slack {
+                    let want = if n - c - 1 < p.release_quorum() { ReleaseError::Insufficient } else { ReleaseError::Uncorrectable };
+                    assert_eq!(p.release_attributed(&ek, &votes(c + 1)).err(), Some(want), "n = {n}, packed {packed}, {} missing, {e} wrong", c + 1);
+                }
+            }
+        }
     }
 }

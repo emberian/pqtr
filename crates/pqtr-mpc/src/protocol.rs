@@ -32,10 +32,14 @@
 //!    so nobody is slashed for it. Only a post that the chain shows to be wrong is slashable
 //!    ([`DisputeResult`]). Every aborted session excludes a party that is corrupt or late, and of
 //!    those there are at most `f`, so at most `f` sessions are aborted. What keeps a late honest
-//!    party from being blamed: it acts on a round of the chain only once that round is final, and
-//!    it stores no message of a point-to-point round after it has closed that round
-//!    ([`Party::complaints`]). Its posts are then its program's output on the inbox it presents,
-//!    whenever they arrive; lateness shows as something missing and as nothing else.
+//!    party from being blamed, whatever drives it: the chain says which of its rounds are final
+//!    ([`Chain::finalize`]), a party acts for a round only on a chain in which every earlier
+//!    round is final ([`Party::step`]), and it stores no message of a point-to-point round after
+//!    it has closed that round, which it does when it lists what is missing of it or, at the
+//!    latest, when it first reads it ([`Party::complaints`], [`Party::step_stored`]). Its posts
+//!    are then its program's output on the inbox it presents and on the chain as every later
+//!    reader sees it, whenever they arrive; lateness shows as something missing and as nothing
+//!    else, and a post that arrives after its round is closed is not admitted.
 //! 2. **Output (never aborts).** After the checks pass, each party erases everything that could
 //!    explain its part in the session. Then, unpacked, it posts its share of the output (`t̂` for key
 //!    generation, `W = X + M` for resharing) on the chain and everyone Reed–Solomon decodes it at
@@ -313,6 +317,17 @@ pub struct Post {
 ///
 /// [`Chain::get`] and [`Chain::relay`] are the only readers of posts. The parties during a session
 /// and the dispute resolver afterwards both go through them, so they read the same thing.
+///
+/// **Finality.** A post names the round it belongs to, and the chain admits it only while that
+/// round is open. When the chain closes a round ([`Chain::finalize`]) the round is *final*: its
+/// posts are those the chain holds and no other will ever count. What is in a round that is not
+/// final can still grow, so "nothing was posted" is a fact only about a final round. A copy of
+/// the chain that a validator holds is a prefix of it, with the rounds final that were final
+/// when the copy was taken. [`Party`] acts for a round only on a chain in which every earlier
+/// round of the session is final ([`Plan::final_before`]), and [`resolve_dispute`] judges only
+/// a chain in which every round it reads is: a view that lacks posts which are still to come
+/// makes a party do nothing, and never something that a later reader of the whole chain finds
+/// to contradict it.
 #[derive(Clone, Debug, Default)]
 pub struct Chain {
     pub posts: Vec<Post>,
@@ -324,10 +339,17 @@ pub struct Chain {
     /// post is well formed is decided once, when it is indexed, and not again by every reader:
     /// a post can be as long as its author likes.
     malformed: std::collections::HashSet<usize>,
+    /// The rounds that are final.
+    finals: BTreeSet<Round>,
 }
 
 impl Chain {
-    pub fn push(&mut self, post: Post) {
+    /// Append a post, if its round is still open. A post of a round that is final is not
+    /// admitted (`false`): for every reader it does not exist.
+    pub fn push(&mut self, post: Post) -> bool {
+        if self.finals.contains(&post.round) {
+            return false;
+        }
         if self.indexed == self.posts.len() {
             if !matches!(post.body, PostBody::Relay(_)) && !self.first.contains_key(&(post.round, post.from)) {
                 self.first.insert((post.round, post.from), self.posts.len());
@@ -338,6 +360,19 @@ impl Chain {
             self.indexed += 1;
         }
         self.posts.push(post);
+        true
+    }
+
+    /// Close `round`: it is final from here on. A round that ends with no post is closed like
+    /// any other (an answer round when nobody complained; the rounds of a cheap opening that
+    /// too few members took part in).
+    pub fn finalize(&mut self, round: Round) {
+        self.finals.insert(round);
+    }
+
+    /// Is `round` final in this chain: are its posts all there?
+    pub fn is_final(&self, round: Round) -> bool {
+        self.finals.contains(&round)
     }
 
     /// `from`'s post of `round`: its first non-relay post made in that round. A malformed post
@@ -657,6 +692,65 @@ impl Plan {
         self.schedule().into_iter().filter(|r| r.is_p2p()).collect()
     }
 
+    /// The rounds of the abortable phase in the order the chain runs them: every round of the
+    /// schedule, and after each point-to-point round its complaint round and its answer round.
+    /// An answer round is in the list whether or not anybody complains; with no complaint the
+    /// chain closes it empty.
+    pub fn sequence(&self) -> Vec<Round> {
+        let mut out = Vec::new();
+        let mut i = 0u8;
+        for r in self.schedule() {
+            out.push(r);
+            if r.is_p2p() {
+                out.extend([Round::Complain(i), Round::Answer(i)]);
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// The rounds after the checks have passed, in order: the wait `Δ`, then the output. The
+    /// chain fallback of a packed opening is last; if the claim is accepted it is not run.
+    pub fn output_sequence(&self) -> Vec<Round> {
+        match self.kind {
+            Kind::KeyGenPacked => {
+                let mut v = vec![Round::Erase];
+                v.extend(self.packed().output_rounds());
+                v.push(Round::ChainOpen);
+                v
+            }
+            Kind::KeyGen { .. } | Kind::Reshare => vec![Round::Erase, Round::Open],
+            Kind::Refresh => vec![Round::Erase],
+        }
+    }
+
+    /// Is every round of this session that precedes `round` final in `chain`? Those are the
+    /// rounds whose posts a step of `round` reads. [`Round::Dispute`] and the output rounds come
+    /// after the whole abortable phase. `false` for a round the session does not have.
+    ///
+    /// This is what a party asks of the chain it is handed before it acts ([`Party::step`]): on
+    /// a chain where an earlier round can still grow it would read "no post" where a post is to
+    /// come, and its own posts would then differ from what the whole chain says they should be.
+    pub fn final_before(&self, chain: &Chain, round: Round) -> bool {
+        self.rounds_before(round).is_some_and(|rounds| rounds.iter().all(|r| chain.is_final(*r)))
+    }
+
+    /// The rounds of this session that precede `round`, in order; `None` for a round the
+    /// session does not have.
+    pub fn rounds_before(&self, round: Round) -> Option<Vec<Round>> {
+        let mut rounds = self.sequence();
+        if let Some(i) = rounds.iter().position(|r| *r == round) {
+            rounds.truncate(i);
+            return Some(rounds);
+        }
+        if round != Round::Dispute {
+            let output = self.output_sequence();
+            let i = output.iter().position(|r| *r == round)?;
+            rounds.extend_from_slice(&output[..i]);
+        }
+        Some(rounds)
+    }
+
     /// Does the honest program of `from` send `to` a point-to-point message in `round`? A public
     /// function of the plan: a party knows from whom it must hear, so it can complain on the
     /// chain when it does not ([`Round::Complain`]).
@@ -762,10 +856,11 @@ impl Plan {
         }
     }
 
-    /// Has the check round passed? What a party looks at when it sees that round final. (One
-    /// session has one chain, so the answer is computed once.)
+    /// Has the check round passed? What a party looks at when it sees that round final; on a
+    /// chain where it is not final the answer is no. (One session has one chain, so the answer
+    /// for the final round is computed once.)
     pub(crate) fn check_passed(&self, chain: &Chain) -> bool {
-        *self.checked.get_or_init(|| self.check(chain).is_ok())
+        self.final_before(chain, Round::Erase) && *self.checked.get_or_init(|| self.check(chain).is_ok())
     }
 
     fn check(&self, chain: &Chain) -> Result<(), CheckFailure> {
@@ -981,10 +1076,20 @@ impl<'p> Party<'p> {
         self.outbox.push(m);
     }
 
-    /// One round of this party's program on the messages it has stored.
+    /// One round of this party's program on the messages it has stored. Nothing, on a chain in
+    /// which a round before `round` is not final ([`Party::step`]).
+    ///
+    /// The step reads the earlier point-to-point rounds, so they are closed here if they are not
+    /// yet ([`Party::complaints`] closes a round in time to post what is missing of it): what
+    /// the party holds of them at this moment is what it reads, and what it will present.
+    /// Whatever order a driver calls this party in, the inbox it presents in a dispute is the
+    /// inbox it acted on.
     pub fn step_stored(&mut self, round: Round, pki: &Pki, chain: &Chain) -> Outgoing {
         use zeroize::Zeroize;
         let (plan, me, was_erased) = (self.plan, self.me, self.erased);
+        if let Some(before) = plan.rounds_before(round).filter(|rounds| rounds.iter().all(|r| chain.is_final(*r))) {
+            self.closed.extend(before.into_iter().filter(|r| r.is_p2p()));
+        }
         let mut inbox = std::mem::take(&mut self.inbox);
         let out = self.step(round, &|r| inbox_map(plan, pki, chain, &inbox, me, r), chain);
         if self.erased && !was_erased {
@@ -1008,7 +1113,19 @@ impl<'p> Party<'p> {
     /// After the point-to-point round `round`: the senders whose message this party expected on a
     /// direct link and does not hold in readable form. It posts them ([`PostBody::Complain`]).
     /// This closes the round: what the party holds of it now is what it will read and present.
-    pub fn complaints(&mut self, round: Round, pki: &Pki, chain: &Chain) -> Vec<Pid> {
+    ///
+    /// `None`, and nothing is closed, on a chain in which `round` is not final: a sender's root
+    /// may still come, and with it a message the party holds would become readable.
+    pub fn complaints(&mut self, round: Round, pki: &Pki, chain: &Chain) -> Option<Vec<Pid>> {
+        let (complain, _) = self.plan.complaint_rounds(round)?;
+        if !self.plan.final_before(chain, complain) {
+            return None;
+        }
+        Some(self.close(round, pki, chain))
+    }
+
+    /// Close the point-to-point round `round` and list the senders whose message is missing.
+    fn close(&mut self, round: Round, pki: &Pki, chain: &Chain) -> Vec<Pid> {
         self.closed.insert(round);
         let plan = self.plan;
         let have: BTreeSet<Pid> = self.inbox.iter().filter(|m| m.round == round && m.to == self.me && readable(plan, pki, chain, m)).map(|m| m.from).collect();
@@ -1016,9 +1133,13 @@ impl<'p> Party<'p> {
     }
 
     /// The messages of `round` that this party committed to for the recipients who complained
-    /// about it on the chain, to be posted there.
+    /// about it on the chain, to be posted there. None on a chain in which the complaint round
+    /// is not final: the complaints are not all there yet.
     pub fn answers(&self, round: Round, chain: &Chain) -> Vec<Msg> {
         let mut out: Vec<Msg> = Vec::new();
+        if !self.plan.complaint_rounds(round).is_some_and(|(_, answer)| self.plan.final_before(chain, answer)) {
+            return out;
+        }
         for m in self.outbox.iter().filter(|m| m.round == round && m.from == self.me) {
             if self.plan.complained(chain, round, self.me, m.to) && !out.iter().any(|a| a.to == m.to) {
                 out.push(m.clone());
@@ -1029,10 +1150,22 @@ impl<'p> Party<'p> {
 
     /// One round of this party's program: its point-to-point messages and its chain post.
     /// `inbox(r)` gives the bodies it reads for the earlier point-to-point round `r`, one per
-    /// sender; `chain` is the chain as it stands. The session driver, the dispute replay and
-    /// adversaries that rerun a corrupt party's program all go through this one function.
+    /// sender; `chain` is the copy of the chain the party is handed. The session driver, the
+    /// dispute replay and adversaries that rerun a corrupt party's program all go through this
+    /// one function.
+    ///
+    /// **A party acts for `round` only on a chain in which every earlier round of the session is
+    /// final** ([`Plan::final_before`]); on any other chain it sends and posts nothing and its
+    /// state does not change. A step reads posts of earlier rounds only, and of a final round
+    /// the chain holds every post there will ever be, so what the party does is a function of
+    /// its seed, its inbox and the chain as every later reader sees it. If the party's copy
+    /// catches up only after `round` is over, what it then posts is not admitted
+    /// ([`Chain::push`]): it shows as absent, which is what it was.
     pub fn step(&mut self, round: Round, inbox: &(dyn Fn(Round) -> BTreeMap<Pid, Vec<F>> + Sync), chain: &Chain) -> Outgoing {
         let plan = self.plan;
+        if !plan.final_before(chain, round) {
+            return Outgoing::default();
+        }
         if let Some(pk) = plan.packed.as_deref() {
             return crate::packed::step(self, pk, round, inbox, chain);
         }
@@ -1121,7 +1254,7 @@ impl<'p> Party<'p> {
         // The opening has one point-to-point round; every other message is of the abortable phase.
         let abortable = |msgs: &[Msg]| msgs.iter().filter(|m| m.round != Round::OSend).count();
         Footprint {
-            seed: self.seed != [0; 32],
+            seed: !bool::from(subtle::ConstantTimeEq::ct_eq(&self.seed[..], &[0u8; 32][..])),
             rows: self.rows.iter().map(Vec::len).sum::<usize>() + self.pk.as_ref().map_or(0, |pk| pk.rows_held()),
             pair_seeds: self.pair_seeds.len(),
             inbox: abortable(&self.inbox),
@@ -1697,7 +1830,7 @@ impl DisputeResult {
 /// Replay `p`'s honest program on a presented seed and inbox; return its expected point-to-point
 /// traffic keyed by `(round, to)` and its expected chain posts keyed by round.
 #[allow(clippy::type_complexity)]
-fn replay(
+pub(crate) fn replay(
     plan: &Plan,
     p: Pid,
     seed: [u8; 32],
@@ -1743,10 +1876,19 @@ fn replay(
 /// that every round reached in time is neither blamed nor silent: only what it committed to
 /// opens under its roots, its posts are what its replay produces on the inbox it used, and it
 /// presents every message it did not complain about. An honest party that a round reached late
-/// can be silent and is never blamed: the inbox it presents is the inbox it acted on (a message
-/// that arrives after it closed the round is not stored, [`Party::receive`]), so its posts are
-/// what the replay gives, and what it did not post in time is missing and nothing more.
-pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
+/// can be silent and is never blamed, for two reasons. The inbox it presents is the inbox it
+/// acted on (a message that arrives after it closed the round is not stored,
+/// [`Party::receive`]). And the chain it acted on agrees with this one on every round it read:
+/// it acts only on a chain in which those rounds are final ([`Party::step`]), and a final round
+/// does not change. So its posts are what the replay gives, and what it did not post in time
+/// is missing and nothing more.
+///
+/// `None` on a chain in which a round of the abortable phase or the dispute round is not final:
+/// nobody is judged by a round whose posts can still come.
+pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> Option<DisputeResult> {
+    if !plan.final_before(chain, Round::Dispute) || !chain.is_final(Round::Dispute) {
+        return None;
+    }
     let mut res = DisputeResult::default();
     let rounds = plan.rounds_p2p();
     let mut reveals: BTreeMap<Pid, &DisputeReveal> = BTreeMap::new();
@@ -1846,7 +1988,7 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
         }
     }
     res.pairs.extend(plan.complaint_pairs(chain));
-    res.settled()
+    Some(res.settled())
 }
 
 /// What an adversary sees when acting for corrupt parties in a round: the chain so far (including
@@ -2245,6 +2387,8 @@ impl Net<'_> {
             let (committed, sig) = commit(p, &mut out);
             self.deliver(round, p, delivered, out, committed, sig, traffic);
         }
+        // The round is over: the chain closes it, and its posts are those that are there.
+        self.chain.finalize(round);
     }
 
     /// After the point-to-point round `round`: every party posts the senders whose message it
@@ -2258,12 +2402,14 @@ impl Net<'_> {
         let (plan, pki, chain) = (self.plan, self.pki, &self.chain);
         let items: Vec<(Pid, &mut Party<'_>)> = self.parties.iter_mut().map(|(&p, party)| (p, party)).collect();
         let outs = par_map(items, |(p, party)| {
-            let missing = party.complaints(round, pki, chain);
+            let missing = party.complaints(round, pki, chain).unwrap_or_default();
             (p, Outgoing { post: (!missing.is_empty()).then_some(PostBody::Complain(missing)), ..Outgoing::default() })
         });
         self.round(complain, outs.into_iter().collect(), adv, traffic);
         let complaints = plan.complaints(&self.chain, round);
         if complaints.is_empty() {
+            // Nobody complained: the answer round is closed empty.
+            self.chain.finalize(answer);
             return Ok(());
         }
         let outs = self.parties.iter().map(|(&p, party)| (p, Outgoing { relays: party.answers(round, &self.chain), ..Outgoing::default() })).collect();
@@ -2340,7 +2486,7 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
     if let Err(fail) = plan.check(&net.chain) {
         let outs = net.parties.iter().map(|(&p, party)| (p, Outgoing { post: Some(PostBody::Dispute(Box::new(party.dispute_reveal()))), ..Outgoing::default() })).collect();
         net.round(Round::Dispute, outs, adv, traffic);
-        let dispute = resolve_dispute(plan, pki, &net.chain);
+        let dispute = resolve_dispute(plan, pki, &net.chain).expect("the dispute round is final");
         return SessionResult::Aborted { reason: AbortReason::Check(fail), dispute };
     }
     let pairs = plan.complaint_pairs(&net.chain);
@@ -2376,15 +2522,31 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
             }
             let late = adv.delayed();
             net.erase_round(&late, adv, traffic);
-            for round in pk.output_rounds() {
-                let outs = net.step_all(round);
-                net.round(round, outs, adv, traffic);
+            let [osend, claim_rounds @ ..] = pk.output_rounds();
+            let outs = net.step_all(osend);
+            net.round(osend, outs, adv, traffic);
+            // The claim is taken only from an opening that enough members take part in, whoever
+            // is late. Who takes part is fixed by the round `OSend`; with too few, the rounds of
+            // the claim are closed empty and the openings go on the chain at once.
+            let enough = pk.enough_take_part(plan, &net.chain);
+            for round in claim_rounds {
+                if enough {
+                    let outs = net.step_all(round);
+                    net.round(round, outs, adv, traffic);
+                } else {
+                    net.chain.finalize(round);
+                }
             }
             let opened = match pk.claim_accepted(plan, &net.chain) {
-                Some(rows) => crate::packed::Opened { rows, slashed: BTreeSet::new(), absent: pk.not_ready(&net.chain), benched: BTreeSet::new() },
+                Some(rows) => {
+                    // A benched member's opening on the chain that is not the committed one is a wrong post.
+                    let on_chain: BTreeSet<Pid> = pk.chain_opened(plan, &net.chain).into_iter().map(|(j, _)| pk.mem[j]).collect();
+                    let slashed = pk.benched.iter().map(|&j| pk.mem[j]).filter(|p| net.chain.posted(osend, *p) && !on_chain.contains(p)).collect();
+                    crate::packed::Opened { rows, slashed, absent: pk.not_ready(&net.chain), benched: BTreeSet::new() }
+                }
                 None => {
-                    // The claim was not confirmed by everyone who took part: the committed
-                    // openings go on the chain.
+                    // Too few took part, or the claim was not confirmed by everyone who did: the
+                    // committed openings go on the chain.
                     let outs = net.step_all(Round::ChainOpen);
                     net.round(Round::ChainOpen, outs, adv, traffic);
                     match pk.chain_open(plan, &net.chain) {
@@ -2472,5 +2634,5 @@ fn decode_open(plan: &Plan, chain: &Chain, com: &Committee, rows: usize) -> Opti
     }
     let (out, bad) = crate::release::decode_columns(&xs, com.degree + 1, &[F(0)], &cols, &plan.session)?;
     slashed.extend(bad.into_iter().map(|i| who[i]));
-    Some((out, slashed, absent))
+    Some((out.to_vec(), slashed, absent))
 }

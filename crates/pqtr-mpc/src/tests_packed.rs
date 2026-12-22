@@ -477,7 +477,12 @@ pub(crate) fn drive(plan: &Plan, upto: Round) -> (Vec<Party<'_>>, Chain) {
     let mut parties: Vec<Party<'_>> = plan.participants().into_iter().map(|p| Party::new(plan, p, random32())).collect();
     let mut chain = Chain::default();
     let mut boxes: BTreeMap<(Round, Pid), BTreeMap<Pid, Vec<F>>> = BTreeMap::new();
-    for round in plan.schedule() {
+    for round in plan.sequence() {
+        // Nobody complains in an honest session: the complaint and answer rounds close empty.
+        if matches!(round, Round::Complain(_) | Round::Answer(_)) {
+            chain.finalize(round);
+            continue;
+        }
         let mut outs = Vec::new();
         for party in parties.iter_mut() {
             let me = party.me;
@@ -491,6 +496,7 @@ pub(crate) fn drive(plan: &Plan, upto: Round) -> (Vec<Party<'_>>, Chain) {
                 chain.push(Post { round, from, body });
             }
         }
+        chain.finalize(round);
         if round == upto {
             break;
         }
@@ -992,14 +998,17 @@ impl<A: Adversary> Adversary for Delaying<A> {
 /// together must stay within `f`.)
 ///
 /// Being late is no evidence of anything: the late parties are listed as absent and nobody is
-/// slashed. Nor do they cost the others the fallback: in the packed protocol the claim is decided
-/// by the members that take part in the opening, and no opening goes on the chain. That happens
-/// only when the opening king itself is among the late (the third case).
+/// slashed. In the packed protocol the claim is decided by the members that take part in the
+/// opening, and one late member of ten does not cost the others the fallback: nine take part,
+/// which is what a claim needs (`Packed::opening_quorum`). The openings go on the chain when the
+/// opening king itself is late (the third case), or when two are late (the fourth): eight
+/// members could be three corrupt ones and five honest, and five confirmations do not fix the
+/// polynomial of the claim check. Only then is a late member benched.
 #[test]
 fn a_party_that_has_not_erased_by_delta_is_not_relied_on() {
-    for (packed, late) in [(false, [3usize, 8]), (true, [6, 8]), (true, [3, 8])] {
+    for (packed, late) in [(false, vec![3usize, 8]), (true, vec![6]), (true, vec![3]), (true, vec![6, 8])] {
         let p = if packed { fixed() } else { Params::new(10).unwrap() };
-        let late = BTreeSet::from(late);
+        let late: BTreeSet<Pid> = late.into_iter().collect();
         let corrupt = BTreeSet::from([5usize]);
         let (mut seen_opening, mut from_late) = (0, 0);
         let inner = adversary(&[5], |ctx, _me, out| {
@@ -1026,10 +1035,10 @@ fn a_party_that_has_not_erased_by_delta_is_not_relied_on() {
         assert_eq!(out.report.attempts.len(), 1);
         assert_eq!(out.report.absent, late, "the late parties are listed as absent");
         assert!(out.report.slashed.is_empty(), "nobody deviated, nobody is slashed: {:?}", out.report.slashed);
-        let king_is_late = packed && late.contains(&3);
-        assert_eq!(out.report.traffic.by_round.contains_key(&Round::ChainOpen), king_is_late, "the openings go on the chain only if the king is late");
-        // A member that was never in the opening did not send it to the chain: it is not benched.
-        assert!(out.report.benched.is_empty(), "a late party is benched: {:?}", out.report.benched);
+        let (king_is_late, too_few) = (packed && late.contains(&3), packed && late.len() > 1);
+        assert_eq!(out.report.traffic.by_round.contains_key(&Round::ChainOpen), king_is_late || too_few, "the openings go on the chain only if the king is late or fewer than nine take part");
+        // A member that stayed out of an opening is benched only if that is what sent it to the chain.
+        assert_eq!(out.report.benched, if too_few { late.clone() } else { BTreeSet::new() }, "{late:?}");
         for k in &out.keys {
             // The late parties do hold their shares in the end (they erase when finality reaches them).
             assert_eq!(k.shares.len(), 10);
@@ -1148,7 +1157,7 @@ fn packed_release_corrects_f_wrong_votes_and_names_only_them() {
         let valid = |s_hat: &[F]| crate::release::validate_short_s_and_e(&key.ek, &mut s_hat.to_vec()).is_ok();
         let (wrong, _) = crate::release::decode_columns(&xs, d + 1, &slots, &cols, &key.ek).expect("within the unique radius");
         assert!(!valid(&wrong), "trial {trial}: the unique decoding is the wrong polynomial");
-        let (s_hat, bad) = crate::release::list_decode_columns(&xs, d, &slots, &cols, d + 1, &valid, &key.ek).expect("list decoding finds the key");
+        let (s_hat, bad) = crate::release::list_decode_columns(&xs, d, &slots, &cols, d + 1, 2 * p.f(), &valid, &key.ek).expect("list decoding finds the key");
         assert!(valid(&s_hat));
         assert_eq!(bad.iter().map(|&i| fewer[i].index()).collect::<Vec<_>>(), corrupt, "trial {trial}");
         // The release has 2f agreeing votes there: no key.

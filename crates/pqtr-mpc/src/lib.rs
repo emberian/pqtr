@@ -27,8 +27,13 @@
 //!   or late, of which there are at most `f`, so at most `f` sessions are aborted; with a fault
 //!   record that outlives the run ([`faults`]) that is a bound for the life of the record.
 //! - Once the checks have passed, every party erases its seed, rows and messages, and only then
-//!   does anything of `t̂` leave it. Nothing aborts after that. A member that takes part in a
-//!   packed opening and then sends it to the chain by its silence can do so once per record.
+//!   does anything of `t̂` leave it. Nothing aborts after that. The king's claim of the public
+//!   keys in a packed opening is taken only if `t + Dc + 1` members take part, which is safe
+//!   whoever is late; a member that takes part and then sends the opening to the chain by its
+//!   silence can do so once per record.
+//! - The chain says which rounds are final, and a party acts for a round only on a chain in
+//!   which every earlier round is final. A copy of the chain that is behind makes a party
+//!   wait; it never makes an honest party post what the whole chain contradicts.
 //! - `z` comes from shared randomness: with every key the session makes 34 sharings of degree `f`
 //!   of uniform field elements `r` (dealt and extracted like every other sharing, never opened),
 //!   which are stored and released with the shares of `ŝ`, and `z` is `r` read as an integer
@@ -36,7 +41,7 @@
 //!   adversary with at most `f` shares `z` is uniform up to a statistical distance of `2^-143`.
 //! - Release ([`release`]) decodes stored shares (uniquely, or by list decoding when they are
 //!   packed), checks `KeyValid`, and gives out a key only when `2f + 1` votes agree, which is
-//!   what fixes `z`.
+//!   what fixes `z`. With `c` validators missing and `e` wrong that is `c + e <= n - 2f - 1`.
 #![forbid(unsafe_code)]
 
 pub mod beacon;
@@ -507,7 +512,7 @@ pub(crate) fn run_with_elimination<'i>(
 #[doc(hidden)]
 pub mod conformance {
     use crate::{Params, field::F, protocol::Plan};
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     pub fn canonical_root_inv(y: F) -> Option<F> {
         crate::canonical_root_inv(y)
@@ -515,12 +520,31 @@ pub mod conformance {
 
     /// The release decoder: rows of degree below `k` from the columns `cols[i]` at `xs[i]`.
     pub fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
-        crate::release::decode_columns(xs, k, targets, cols, context)
+        crate::release::decode_columns(xs, k, targets, cols, context).map(|(values, bad)| (values.to_vec(), bad))
     }
 
     /// The plan of an unpacked key-generation session of all validators, no pair relayed.
     pub fn keygen_plan(params: Params, session: pqtr_core::Hash, rhos: &[[u8; 32]]) -> Plan {
         params.keygen_plan(session, rhos, (0..params.n).collect(), params.f, BTreeSet::new())
+    }
+
+    /// The dispute's replay of `p`'s program on a presented seed and inbox: what it sends, by
+    /// `(round, recipient)`, and what it posts, by round.
+    #[allow(clippy::type_complexity)]
+    pub fn replay(
+        plan: &Plan,
+        p: crate::Pid,
+        seed: [u8; 32],
+        inbox: &BTreeMap<crate::Round, BTreeMap<crate::Pid, Vec<F>>>,
+        chain: &crate::protocol::Chain,
+    ) -> (BTreeMap<(crate::Round, crate::Pid), Vec<F>>, BTreeMap<crate::Round, crate::protocol::PostBody>) {
+        crate::protocol::replay(plan, p, seed, inbox, chain)
+    }
+
+    /// The reading rule of parties and of the resolver: does `m` open under the root its
+    /// sender signed on `chain`?
+    pub fn readable(plan: &Plan, pki: &crate::protocol::Pki, chain: &crate::protocol::Chain, m: &crate::protocol::Msg) -> bool {
+        crate::protocol::readable(plan, pki, chain, m)
     }
 }
 
