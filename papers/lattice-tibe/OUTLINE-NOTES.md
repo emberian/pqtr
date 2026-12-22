@@ -275,3 +275,18 @@ Written by the lane that closed §4 and §5 items 3 to 6 of this note. `main.tex
 - Table 1 (σ_p,deal; slack; B_z), the slack sentence, Table 2, the MSIS and n = 2000 estimator figures, the decryption-margin sentence, the DKG header size (32 bytes smaller, no reveal message).
 - Table 4 and the n = 2000 timings: the blinding width rose 12 to 15 % (B_R) and the dealing digests changed; sizes are unchanged, times are not re-measured (§5 item 1 stands).
 - Tests: 55 in the crate's library; mutations 43. §5 item 2 is done at the commit of this pass: `REP` §10.2 (50 fast tests passed, 2 slow by name, 6 pin tests, 43 of 43 mutations killed: 39 in the full run and the four added after it in a second run).
+
+## 8. After the fix pass (22 December 2026, evening)
+
+Sources: `V2/spec.md` §0.3 and §8, `V2/IMPLEMENTATION_NOTES.md` §8, `V2/consistency-liveness.md` §2.11, `V2/REFEREE.md`, `REP` §11. `main.tex` is unchanged.
+
+**What changed in the scheme the paper describes.**
+- Release has three steps after the decision, not two: ω, a signed echo of digest(w), ζ. ζ is sent only for a w that n − f validators echoed. The paper's "decision + 2 delays" is decision + 3; the pipelined variant has ω and the echo on the votes of h+1 and ζ standalone.
+- `KeyValid` is three bounds: ‖z̄‖₂ ≤ B_z, ‖c₀‖∞ ≤ M, ‖z₃‖₂ ≤ B₃. The proved decryption-failure figures (2^-142.5, 2^-177.0) are now about every key that passes it.
+- ω, echo and ζ are retransmitted while a validator has no key.
+
+**What the paper may state.** With at most f corrupt, all honest ζ of a pool are computed under one w, by quorum intersection alone (n − 2f ≥ f+1), with no assumption on the dealings. Two valid-looking keys that disagree on accept or reject can no longer differ in c₀'s size or z₃'s norm; "2KEY" remains an assumption.
+
+**What it must not state.** That secrecy does not use dealing soundness: the echo fixes w but the adversary can still choose it when shares are inconsistent (referee of the dealing proof); the proof with masked combinations is being built. That release is guaranteed under partial synchrony: the chain rules are not implemented, and one schedule still gives the adversary alone the key of a decided identity.
+
+**Numbers that moved.** Per release, per validator: +3.4 KB sent, +0.34 MB received at n = 100 (+6.9 MB at n = 2000); one more message delay. Certificate decoder: the term is (n − 2f)·n·q⁻³ per certificate per validator, not Q_H·q⁻³. Tests in the crate's library and the mutation count: `REP` §11.3. Timings (Table 4, n = 2000): still not re-measured since the blinding width rose.

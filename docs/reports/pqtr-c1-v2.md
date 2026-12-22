@@ -437,3 +437,25 @@ A DKG header is 32 bytes smaller and the salt reveal (one signed broadcast per d
 - The liveness rules of `consistency-liveness.md` §2.7, and tests for the two adversary-only-release schedules found there.
 - Timings after the width changes; NTRU estimated under the generator's output law.
 - A cold reading of `theorem.md` and of the new Isabelle statements by a reader who did not write them.
+
+## 11. 2026-12-22, later: one w per pool, `KeyValid`, retransmission (lane `c1-fix`)
+
+Commits `e199a06` to `ccfca9b`; the list with tests is `docs/c1/v2/IMPLEMENTATION_NOTES.md` §8.
+
+### 11.1 Answers first
+
+1. **A key-recovery path in the release code, confirmed and closed.** Two W-certificates with different w on one pool, one honest ζ under each, give the master secret. It needed a dealing whose inconsistent shares pass the 384-row proof (2^-384 per try; proved impossible for every schedule at n = 100, not proved at n = 2000). ζ now waits for n − f signed echoes of one digest of w.
+2. **Of the two schedules in which the adversary alone obtains a key, one is closed.** The validator that was behind gets the messages again (Rule 8). The other (one honest validator without the pool, corrupt validators withhold ζ) still ends with the adversary as the only holder of the key of a decided identity; it needs a second pool for the height, which needs the chain rules. **Those rules are not implemented.**
+3. **`KeyValid` bounds c₀ and z₃**; the second valid-looking key of Proposition K3 (b) is refused. Where posted keys are agreed is not decided in code (it is Rule 5).
+
+### 11.2 Cost of the echo
+
+- Bytes [READ `EchoMsg::wire_bytes`, ML-DSA-65 signature]: 114 + 3,313 = 3,427 B per validator per height. Received per validator per height: 0.34 MB at n = 100, 6.9 MB at n = 2000. RelMsg grows by 8 B (the pool number).
+- Delay: one message delay. Release is at decision + 3 delays in the standalone carriage (was 2). In the pipelined carriage ω rides on the prevotes of h+1 and the echo on the precommits; ζ is one standalone message per validator where it rode on the precommit before.
+- Work per validator per height [INFERRED]: one signature and n − 1 signature checks.
+
+### 11.3 Tests and mutations [RAN on the build host under a load average of 65 to 110]
+
+- `cargo test --release -p pqtr-c1 --lib c1v2_ -- --skip n100 --skip c1v2_decryption_noise_worst_case_dealers` at the tree of `ccfca9b`: 66 passed, 3 ignored, 3 filtered out. The count includes the tests of another lane's new module (`dealproof`), which was in the tree.
+- Mutations: of the 21 entries added or re-pointed by this lane, the runs recorded in the lane's report give the verdict for each; `scripts/mutation-sites.py` reports 61 sites, none stale. One entry (`echo-more-than-once`) made its test run without end until the test's run was bounded.
+- The full mutation list, the two slow tests by name at the final commit, and timings on the bench host's isolated cores at n = 100 and n = 2000: see the lane's report for which of these finished. **The n = 2000 timings were not re-measured.**
