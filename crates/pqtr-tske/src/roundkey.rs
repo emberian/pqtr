@@ -22,7 +22,7 @@
 //! layer carries a short tag per seat and an opener drops the shares whose
 //! tags fail.
 use crate::field::{Xof, add, inv, mul, sub};
-use crate::params::{Q_BITS, Seat};
+use crate::params::{Q, Q_BITS, Seat};
 use crate::ring::{pack_bits, packed_len};
 use crate::shamir::Domain;
 use pqtr_core::merkle::{Path, Tree};
@@ -275,22 +275,43 @@ pub struct Layer {
     pub inner: Vec<u8>,
 }
 
+/// The most siblings a seed path can have: its index is 32 bits.
+pub const MAX_SEED_DEPTH: usize = 32;
+
 impl Layer {
+    /// Every correction limb is reduced and no list is longer than its
+    /// length field on the wire can say. A vote whose layer fails this is
+    /// not a vote: [crate::bft::Vote::verify] refuses it before anything
+    /// reads the layer.
+    pub fn well_formed(&self) -> bool {
+        self.opening.path.siblings.len() <= MAX_SEED_DEPTH
+            && self.corrections.len() <= u16::MAX as usize
+            && self.tags.len() <= u16::MAX as usize
+            && self.inner.len() <= u32::MAX as usize
+            && self.corrections.iter().flatten().all(|&c| c < Q)
+    }
+
+    /// Injective encoding of whatever the sender put in the layer, valid or
+    /// not: every list carries its full length and every limb is written in
+    /// full. The digest a vote signs is over this, so no two layers share a
+    /// signature. (Limbs packed at Q_BITS run into each other when one is
+    /// not reduced, and a length cut to its field wraps.)
     pub fn encode(&self) -> Vec<u8> {
+        let len = |n: usize, out: &mut Vec<u8>| out.extend((n as u64).to_le_bytes());
         let mut out = vec![];
         out.extend(self.opening.seed);
         out.extend(self.opening.path.index.to_le_bytes());
-        out.push(self.opening.path.siblings.len() as u8);
+        len(self.opening.path.siblings.len(), &mut out);
         self.opening
             .path
             .siblings
             .iter()
             .for_each(|h| out.extend(h));
-        out.extend((self.corrections.len() as u16).to_le_bytes());
-        pack_bits(self.corrections.iter().flatten().copied(), Q_BITS, &mut out);
-        out.extend((self.tags.len() as u16).to_le_bytes());
+        len(self.corrections.len(), &mut out);
+        pack_bits(self.corrections.iter().flatten().copied(), 32, &mut out);
+        len(self.tags.len(), &mut out);
         self.tags.iter().for_each(|t| out.extend(t));
-        out.extend((self.inner.len() as u32).to_le_bytes());
+        len(self.inner.len(), &mut out);
         out.extend(&self.inner);
         out
     }

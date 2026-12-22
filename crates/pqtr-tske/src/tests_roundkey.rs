@@ -1366,3 +1366,67 @@ fn measure_layer_n100() {
 fn measure_layer_n2000() {
     measure_layer(2000, 256, 4, 64);
 }
+
+/// Two layers that differ are two messages: they have different digests,
+/// and a signature on a vote with one is not a signature on the vote with
+/// the other. The pair below is the one an encoding that packs limbs at 20
+/// bits confuses: a limb of 2^20 beside a 0, and a 0 beside a 1. With that
+/// confusion anyone could turn one honest vote into evidence of a double
+/// vote. A layer with an unreduced limb, or with a list longer than its
+/// length field on the wire can say, is refused before its signature is
+/// looked at.
+#[test]
+fn layers_that_differ_never_share_a_digest_or_a_signature() {
+    let (vks, keys) = crate::sim::roster(b"layer-digest", 4);
+    let chain = Chain {
+        chain_id: 9,
+        roster: vks,
+    };
+    let base = Layer {
+        opening: SeedOpening {
+            seed: [3; 32],
+            path: Path {
+                index: 0,
+                siblings: vec![],
+            },
+        },
+        corrections: vec![[0; LIMBS]; 2],
+        tags: vec![[0; TAG_LEN]; 4],
+        inner: vec![1, 2, 3],
+    };
+    let with = |change: &dyn Fn(&mut Layer)| {
+        let mut l = base.clone();
+        change(&mut l);
+        l
+    };
+    let vote = |seat: Seat, layer: &Layer| {
+        let block = Some([7; 32]);
+        let key = &keys[seat as usize];
+        Vote::sign_with_layer(9, key, seat, VoteKind::Precommit, 5, 0, block, Some(layer.clone()))
+    };
+    // Seat 1 signs a vote with an honest layer. The same signature under the
+    // other layer must not be a vote, and the two together no evidence.
+    let honest = with(&|l| l.corrections[0][1] = 1);
+    let forged = with(&|l| l.corrections[0][0] = 1 << 20);
+    assert_ne!(honest.digest(), forged.digest(), "one digest for two layers");
+    let signed = vote(1, &honest);
+    assert!(signed.verify(&chain));
+    let mut relabelled = signed.clone();
+    relabelled.layer = Some(forged);
+    assert!(!relabelled.verify(&chain), "a relabelled vote verifies");
+    let evidence = Evidence::DoubleVote(signed, relabelled);
+    assert_eq!(evidence.verify(&chain, &[]), None, "an honest seat is framed");
+    // Not votes, even under their sender's own signature.
+    for bad in [
+        with(&|l| l.corrections[1][LIMBS - 1] = Q),
+        with(&|l| l.opening.path.siblings = vec![[0; 32]; MAX_SEED_DEPTH + 1]),
+        with(&|l| l.opening.path.siblings = vec![[0; 32]; 256]),
+        with(&|l| l.tags = vec![[0; TAG_LEN]; 1 << 16]),
+        with(&|l| l.corrections = vec![[0; LIMBS]; 1 << 16]),
+    ] {
+        assert!(!bad.well_formed());
+        assert_ne!(bad.digest(), base.digest());
+        assert!(!vote(2, &bad).verify(&chain));
+    }
+    assert!(base.well_formed() && vote(2, &base).verify(&chain));
+}

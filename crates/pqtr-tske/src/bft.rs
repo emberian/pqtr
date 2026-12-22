@@ -158,6 +158,7 @@ impl Vote {
 
     pub fn verify(&self, chain: &Chain) -> bool {
         (self.seat as usize) < chain.n()
+            && self.layer.as_ref().is_none_or(Layer::well_formed)
             && chain.roster[self.seat as usize].verify(
                 &Self::digest(
                     chain.chain_id,
