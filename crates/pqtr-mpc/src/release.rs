@@ -111,16 +111,17 @@ pub struct ReleaseReport {
 }
 
 /// Field elements of the shared randomness `r` behind `z`. With 34 the map [`z_from_shared`] is
-/// within `2^-143` of uniform, and a release share keeps an even number of elements.
+/// within `2^-148` of uniform, and a release share keeps an even number of elements.
 pub const Z_ELEMS: usize = 34;
 
 /// `z` of a released key from the shared randomness `r`: the integer `sum r_i q^i`, reduced
 /// modulo `2^256`, as 32 little-endian bytes.
 ///
 /// No hash is involved. For `r` uniform in `[0, q)^k` the integer is uniform below `N = q^k`, and
-/// a uniform value below `N` reduced modulo `2^256` is at statistical distance at most
-/// `2^256 / (4 N)` from uniform: `2^-143.8` for `k = 34`. An adversary that holds at most `f`
-/// shares of `r` has no information about it, so `z` is uniform to it up to that distance.
+/// a uniform value below `N` reduced modulo `2^256` is at statistical distance exactly
+/// `b (2^256 - b) / (N 2^256)` from uniform, with `b = N mod 2^256`: below `2^-148` for `k = 34`
+/// (`z_eps_34`; the cruder bound `2^256 / (4 N)` gives `2^-143.8`). An adversary that holds at
+/// most `f` shares of `r` has no information about it, so `z` is uniform to it up to that distance.
 pub fn z_from_shared(r: &[F]) -> [u8; 32] {
     // Horner in the ring of integers modulo 2^256 (four 64-bit limbs, least significant first).
     let mut acc = [0u64; 4];

@@ -89,13 +89,21 @@ the mirror's copy, the arXiv and report entries with the library's.
    `tendermint_key_released`.
 4. **Conformance.** The shared harness is bound to no model; `export_code` of `astep`, `wtstep`, `cstep` passes and no test
    runs them against code.
-5. **Sources read on the web and not pinned to a commit:** CometBFT `state.go` (five branches), aptos-core, AIP-144,
-   FairyRing, the ABCI specification, the hvanz development (its README and not its proofs).
+5. **Sources read on the web and not pinned to a commit:** aptos-core, AIP-144, FairyRing, the ABCI specification.
+   (CometBFT `state.go` on the five branches, the hvanz development and the Ivy sources of the Galois work are pinned
+   in the bibliography since the cold review.)
 6. **Reading owed.** Boneh et al. in the ASIACRYPT text; Lie and Marsh beyond the abstract, Theorem 3 and Corollary 2; the
    specifications behind Table 3 were read by one reader.
 7. **A cold reader** for Appendix A against the theories, and one of the Tendermint and encrypted-mempool literature for
    "Novelty".
 8. **DOI line** once the deposit exists.
+9. **From the cold review (`REVIEW-COLD.md`, section "Resolution"), owed outside this repository:** an audit theory
+   that fails on any oracle for the theorems of Table 2 outside `Consensus_Coupling` (the archive's build record
+   covers the build, not an oracle audit); the stale z comments in the header of `coupling/Coupled_Release.thy` and in
+   `threshold_mlkem/Threshold_Release.thy` of the workshop repository. Both are in the deposit's known limitations
+   until fixed.
+10. **Per-row availability bounds for Table 3** (cold review C6): the caption states the bound in general; the
+    per-row values wait on a re-read of the Alpenglow fault model.
 
 ## Revision 4 (22 December 2026: the paper follows the code's key and the theories as they now stand)
 

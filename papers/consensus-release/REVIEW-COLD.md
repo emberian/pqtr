@@ -334,3 +334,148 @@ machine-checked for every f in three models, and stated at the right strength. T
 overstatements, not correctness of the mathematics. The biggest of these is the uncredited overlap with Boneh et al.
 §7.1.2, which is also the paper's most quotable result left unstated. Together with the stale DEPOSIT.md bullet,
 fixing the list above is about a day's editing and needs no new proof. After that, it is ready for a first deposit.
+
+---
+
+## Resolution
+
+Applied 22 December 2026 by the editor, headless. Each finding was checked at the source it cites before the paper
+was changed. Sources read for this pass: Boneh et al., ePrint 2025/279 (mirror copy, Sections 7.1.1 and 7.1.2);
+Xiang et al., arXiv 2407.12172v3 (Definition 4, Algorithm 2); the theories `Int_Z_Models`, `Coupled_Shared_Z`,
+`Shared_Z` (`std_keygen`, `int_bound`, `ideal0`), `KEM_Steps` (`dist_adv_same`), `Threshold_Release` (locale
+`threshold_release`), `Runs_Results`, `Runs_Transfer`, `Tendermint_Alg1`, `CometBFT_Model`, `Coupled_Release`;
+`hvanz/consensus-proofs` at commit 0ea8437 (`Refinement/AsyncToByzantine.lean`, `Byzantine/Model.lean`) and the
+TLA+ it includes (`circlefin/formal-tendermint` 0d8a39e, `TendermintByzantine.tla`); the Ivy sources of the Galois
+work (CometBFT `spec/ivy-proofs`, commit 3cab722); CometBFT `state.go` on `main` 3cab722, `v0.38.x` 4c3d0ad,
+`v0.37.x` aa3ef7b, `v0.34.x` 6b5d260 and `internal/consensus/state.go` on `v1.x` e069791; `tendermint` 0.40.4
+`src/block/header.rs`; `docs/CONFORMANCE.md` (D1 row). No build of the theories was run, and no number changed, so
+no script was rerun. The paper was rebuilt (17 pages, no warnings); the abstract has 199 words.
+
+### Must fix before deposit
+
+1. **W1, DEPOSIT.md bullet 2.** Fixed (the bullet was removed in commit 087770f, before this pass; confirmed against
+   `alg1_round_free_binding_exposes_all_general`, whose run is `map ACorrupt Z @ rest`, and `ssix_many_from_start`).
+   Before: "In the line-by-line model the six-round execution is machine-checked with adaptive corruption only: at
+   f = 1 that model has no run of the schedule with the corrupt validator fixed from the start." After: (deleted).
+2. **O1, C15, credit to Boneh et al.** Fixed: credit and novelty. The review is right that §7.1.1 states the commit
+   inclusion condition, §7.1.2 the release rule at n − f and the confidentiality argument from the last honest share.
+   Related work, before: "In their atomic broadcast a party sends its share, under a context derived from a block,
+   when it casts a commit vote for the block, at threshold n − f." After: "In their framework for leader-based atomic
+   broadcast a party sends its share, under a context derived from a block, when it casts a commit vote for the block
+   or once the block is committed, at threshold n − f. They assume a commit inclusion condition: if at least
+   n − f − f′ honest parties vote to commit a block, where f′ is the number of parties actually corrupt, the block is
+   eventually committed. From it they prove confidentiality by considering the moment at which the last honest share
+   is generated, and they explain that shares made for different blocks must not combine. That is the argument of
+   Section 4 after 2f+1 shares. C2 is a state-local form of their condition: … What we add is that the precommit of
+   Tendermint and of CometBFT's lock rule satisfies it under adaptive corruption when the block is taken together
+   with its round, with machine-checked proofs." Novelty item 2, before: "the form of the locking property that holds
+   under adaptive corruption, with its consequence that no decision can conflict with a key index once 2f+1 shares of
+   the key are published". After: "the form of the locking property that holds under adaptive corruption, stated in
+   one state over the validators still honest, which is the form of the commit inclusion condition that the
+   confidentiality argument of [Boneh et al.] needs, together with the execution that refutes the form quantified
+   over all later states"; and the known list now ends "the commit inclusion condition and the confidentiality
+   argument that rests on it are known". One-sentence credits were added where C2 is defined (§3) and after the
+   argument in §4. Not done, by the author's earlier decision: the refutation of the condition for Tendermint is not
+   stated and not listed as a contribution. The footnote headed "For implementers" is unchanged and still says their
+   construction is unaffected; their §7.1.2 derives the context from the payload "and any other necessary data to
+   distinguish that block from other blocks in the tree", so with the round included the condition is not refuted.
+3. **O2, "must" and "two rules remain".** Fixed. Abstract, before: "otherwise a validator must release only after it
+   has itself decided". After: "otherwise a validator can release after its own decision". §3, before: "Two rules
+   remain." After: "Of the four rules of Table 1, two are safe. In general form they are these." The decision rule's
+   bullet no longer opens with "Otherwise".
+4. **O4, the abstract's bound.** Fixed. The fair-bits instance holds: `int_bound` is universal in `seed_gen` and
+   `expand`, and with `seed_gen = ideal0`, `expand = id` both seed terms are `dist_adv ideal0 ideal0 _ = 0`
+   (`dist_adv_same`). Result 5, added: "When the seed is the public seed together with fair bits and the expansion is
+   the identity, each distinguisher compares a distribution with itself, so δ = 0 and the bound is
+   M(Adv_KG(B) + 2ζ) < M(Adv_KG(B) + 2⁻¹⁴⁷), where KG computes (ek, ŝ) from fair bits and draws z uniformly."
+   Appendix A.6 has the same after Theorem A.11, with the remark that the instance is not a separate theorem. Abstract,
+   before: "for M keys the adversary's advantage is at most M times the sum of the KEM advantage and 2⁻¹⁴⁷". After: "for
+   M keys drawn by an ideal dealer, the adversary's advantage is at most M times the sum of the KEM advantage and
+   2⁻¹⁴⁷".
+5. **W2, exposure.** Fixed; the review's counterexample is right for the old wording. §1, before: "Let the exposure e
+   of a key be the number of honest validators that publish a share of it in an execution in which the block decided
+   at h does not realize a. Then secrecy is the inequality f + e < k." After: "Consider an execution in which the block
+   decided at h does not realize a. The exposure e of the key in a state of that execution is the number of validators
+   that have published a share of it and are not corrupt in that state. The adversary then holds at most f + e
+   shares, so secrecy holds if in every state of the execution f + e < k." §4, before: "e ≤ f, and (1) holds at
+   k = 2f+1". After: "in every state with a conflicting decision e ≤ f, and (1) holds at k = 2f+1" (this e is the
+   `honest_shares` count of Theorem A.6(i)). §2, before: "The exposure is 2f+1, so (1) fails for every k up to n".
+   After: "The exposure is 2f+1 and the adversary holds all 3f+1 shares, so secrecy fails for every k up to n".
+6. **O3, "no such bound can hold" / "none is true".** Fixed. Result 6, before: "A challenge before a conflicting
+   decision, for which no such bound can hold." After: "A challenge issued before a conflicting decision: the
+   adversary can then obtain 2f+1 shares of the challenge index before any validator decides, unless the game refuses
+   the steps that give them (Section 8)." Appendix A.7, before: "There is no form with the challenge before a
+   conflicting decision, and none is true." After: "No form with the challenge before a conflicting decision is
+   stated. In a game that refuses only decisions of the challenge index, the adversary obtains 2f+1 shares of an
+   undecided index from f+1 honest precommits and its own f, and so the key."
+7. **C8, C9, scope in §8.** Fixed. Before: §8 had no such paragraph. After: a paragraph "Scope of the formal
+   results" (abstract KEM, no running time, δ bounded only with fair bits, generated keys for the decision rule in the
+   abstract model with passive validators and keys before consensus, one height and a slot being a block, the
+   fixed-list independent-key model of the vote rule against one long-term key with contexts, the CometBFT model as a
+   reading and conformance for the abstract model only against the archive's implementation, Table 3 argued). Result 6
+   gained under "Assumes" "The M indices form a list fixed before the game" and under "Does not cover" "Deployments
+   with one long-term key and a decryption context per block, as in [Boneh et al., TrX]".
+8. **U1–U3, unverified credits.** Fixed by verification at the source; the bib entries carry the commits.
+   U1: the layering is the refinement `Async` → `Byzantine` in `tendermint/lean/Refinement/AsyncToByzantine.lean`
+   ("`Async` is `Byzantine` with a per-validator received pool"). Before: "The layering follows [hvanz]." After: "The
+   layering, a log of received messages below the set of sent ones, follows [hvanz]." U2: in both developments the
+   faulty set is fixed (Lean `FaultModel.faulty`, "a prophecy constant"; TLA+ constant `Faulty`; Ivy `well_behaved`,
+   assigned by no action). Before: "Relative to these two developments, our models add adaptive corruption, …" After:
+   "In both, the set of faulty validators is fixed for the whole execution. Relative to these two developments, our
+   models add adaptive corruption, …". U3: on the four branches `defaultDoPrevote` prevotes the locked block and
+   `addVote` unlocks on a later polka for nil or another block; `v1.x` follows lines 22–33 and has no unlock. Result 2,
+   before: "CometBFT's branch v1.x, whose prevote rule is the algorithm's, has no model of its own." After: "CometBFT's
+   branch v1.x, whose prevote rule is the algorithm's and which has no unlock, has no model of its own; that the
+   weighted model covers it is a reading of the source and is not mechanized."
+9. **U4, K5, archive build and stale comments.** Open in part. The build record of all sessions at the committed tree
+   is being regenerated for the archive by another worker; DEPOSIT.md now says the archive carries it ("the build
+   record of every session at the committed tree"). No oracle audit of the Table 2 theorems outside
+   `Consensus_Coupling` was written (it needs an Isabelle build, which this pass may not run); it is in DEPOSIT.md's
+   limitations and OUTLINE-NOTES pending item 9. `release.rs` fixed: before "within `2^-143` of uniform" and
+   "at statistical distance at most `2^256 / (4 N)` from uniform: `2^-143.8` for `k = 34`"; after "within `2^-148`"
+   and "at statistical distance exactly `b (2^256 - b) / (N 2^256)` from uniform, with `b = N mod 2^256`: below
+   `2^-148` for `k = 34` (`z_eps_34`; the cruder bound `2^256 / (4 N)` gives `2^-143.8`)" (the old 2⁻¹⁴³·⁸ was a valid
+   but weaker bound, recomputed: −143.83; exact ζ₃₄: −148.57). Not fixed, other repository: the header of
+   `coupling/Coupled_Release.thy` (lines 389–391, "derives z = SHAKE256(tag, ek, ByteEncode12(s))") and the comment in
+   `threshold_mlkem/Threshold_Release.thy` (lines 47–49); listed in DEPOSIT.md's limitations.
+10. **K4, licence and "earlier preprint".** Fixed in commit 087770f, before this pass. Before: "The earlier preprint
+    (v0.3.0, doi:10.5281/zenodo.25318967) prints no licence line, so the licence of the paper is to be chosen at the
+    deposit." After: "Text: Creative Commons Attribution 4.0 International."
+11. **C2, Result 1 "Assumes".** Fixed. Before: "The corrupt validators are corrupt from the start. In the first two
+    models the timeout guards are enforced: a nil precommit needs 2f+1 prevotes of the round, and a round change
+    2f+1 precommits." After: "In the main run the f validators are corrupt from the start. The timeout guards are
+    enforced in every model: by the strict mode in the abstract, weighted and CometBFT models (Appendix A.1), and by
+    the algorithm's own rules and timeouts in the line-by-line model."
+
+### Other findings
+
+- C1: fixed. §3 now reads "a position r of a multi-shot broadcast (on a chain, a height) … In Tendermint the position
+  must be read as the pair of height and round"; related work "for a position of a multi-shot broadcast and a message"
+  (Definition 4 of Xiang et al.: r indexes the instances, at most one m per r).
+- C3: fixed (the clause on opened squares added to Result 5, "Assumes").
+- C4: fixed (a sentence after the list of §6 introduces the weighted model; "the abstract model with voting powers"
+  replaced by "the weighted model" in the line-by-line bullet and in Result 1).
+- C5: fixed ("is not detected by the harness. One such difference is known from a separate test at the quorum
+  boundary"; CONFORMANCE.md D1 row confirms).
+- C6: fixed in the caption ("'Secure?' concerns secrecy only. Availability bounds k from above in every row: k may not
+  exceed the stake of the correct validators."). Not fixed: per-row availability values, because the Alpenglow fault
+  model was not re-read; OUTLINE-NOTES pending item 10.
+- C7: fixed ("This statement is proved in this form for the abstract model (Theorem A.7) and in the generic form of
+  Result 3(ii) for all three models.").
+- C10: fixed. Results 5 and 6 say n = 3f+1 ≤ 3328. Result 4: "Nothing is assumed of the KEM beyond termination of its
+  key generation. The equality holds for the signed differences of the two games' probabilities (Theorem A.8), and so
+  for the advantages." Theorem A.8 lists the finite share space and the nonempty list of distinct slots (locale
+  `threshold_release`: `finite_shares`, `slots_nonempty`, `distinct_slots`).
+- C11: fixed ("Under the vote rule the degree is 2f, and 2f+1 validators are needed.").
+- C14: fixed ("by Result 3").
+- C15: see must-fix 2; the footnote is kept as it was, by the author's decision.
+- C16: fixed with must-fix 3 ("the vote is the precommit, which locks the block").
+- K1: fixed (the bib note lists the fourteen fields, with the last-commit and next-validator hashes; checked in
+  `header.rs` 0.40.4).
+- K2: fixed ("the adversary holds the shares of (100, 0, u) of one honest validator and of the corrupt one").
+- K3: fixed ("Of the four validators").
+- K5: see must-fix 9.
+- K6: fixed (NOTES.md §5 item 1 marked superseded; item 3 records the fault models read at the source).
+- H1–H3: answered through O1, O3, O4 and C8/C9 above; nothing further changed.
+
+MUST-FIX OPEN: 1

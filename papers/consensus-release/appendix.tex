@@ -123,7 +123,8 @@ prevote and nothing otherwise, rule 44 a nil precommit, rule 49 a decision when 
 55 a round change. A timeout for the current round becomes the nil vote or the round change it causes.
 Corruption and the votes of corrupt processes are kept. Deliveries, the start, rules 34 and 47 and the
 proposals of corrupt processes change nothing in the image. The layering, a log of received messages below
-the set of sent ones, is that of~\cite{hvanz2026consensus}.
+the set of sent ones, is that of the refinement of the Byzantine layer by the asynchronous layer
+in~\cite{hvanz2026consensus}.
 
 \subsection{The six-round execution}
 
@@ -300,7 +301,8 @@ queries are these.
 The shares \emph{revealed} for $s$ are those of the corrupt validators and those published for $s$.
 
 \begin{athm}[\isa{release\_exact}, \isa{release\_secure}, \isa{gf3329\_release\_secure}]\label{thm:relfull}
-Assume that key generation and sharing terminate, and that the shares of any $d$ validators are uniform and
+Assume that key generation and sharing terminate, that the set of share values is finite, that the list of
+slots is nonempty and its slots are distinct, and that the shares of any $d$ validators are uniform and
 independent, whatever $dk$ is. Then for every adversary $\mathcal{A}$ and the explicit adversary
 $\mathcal{R}(\mathcal{A})$,
 \begin{multline*}
@@ -404,6 +406,11 @@ $z$ uniformly below $2^{256}$, and $\delta_b$ is the advantage of an explicit di
 expansion and $(\rho, \text{fair bits})$. The bound holds for every seed distribution and expansion function.
 \end{athm}
 
+\noindent For the seed distribution $(\rho, \text{fair bits})$ and the identity as expansion, each
+distinguisher compares a distribution with itself, so $\delta_1 = \delta_0 = 0$ (\isa{dist\_adv\_same}) and the
+bound is $M\,(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + 2\zeta_k)$ with $\mathrm{KG}$ drawing fair bits and a
+uniform $z$. The same instance applies to Theorem~\ref{thm:modelsfull}. It is not stated as a separate theorem.
+
 \begin{athm}[generated keys; \isa{core\_tendermint\_is\_ideal}, \isa{core\_r\_indep},
 \isa{core\_tendermint\_int\_z\_while\_undecided},
 \isa{core\_tendermint\_int\_z\_once\_decided\_otherwise};
@@ -491,8 +498,10 @@ and validity predicate.
 assumptions of Theorem~\ref{thm:rulea} or~\ref{thm:ruleb} (\isa{sealed\_while\_undecided\_int\_z},
 \isa{sealed\_once\_decided\_otherwise\_int\_z}, \isa{locked\_vote\_sealed\_once\_decided\_otherwise\_int\_z}). Under the vote rule the
 adversary may obtain every share that was attached to a precommit, those sent before any decision included, and no
-enabled step is refused. There is no form with the challenge before a conflicting decision, and none is true. The list of
-key indices is fixed before the game, and rounds beyond it have no keys. Keys from the modelled session are treated for
+enabled step is refused. No form with the challenge before a conflicting decision is stated. In a game that refuses
+only decisions of the challenge index, the adversary obtains $2f+1$ shares of an undecided index from $f+1$ honest
+precommits and its own $f$, and so the key. The list of key indices is fixed before the game, and rounds beyond it
+have no keys. Keys from the modelled session are treated for
 the decision rule in the abstract model only (Theorem~\ref{thm:composedfull}).
 
 \subsection{The release function}\label{app:decoder}
@@ -572,7 +581,8 @@ function never trusts it. The key-validity predicate is a parameter as well.
 
 \begin{table*}[t]
 \caption{Release with a vote in other protocols, by key index and vote. $k$ is the reconstruction threshold.
-Every row is argued or replayed, and none is proved.}\label{tab:protocols}
+``Secure?'' concerns secrecy only. Availability bounds $k$ from above in every row: $k$ may not exceed the
+stake of the correct validators. Every row is argued or replayed, and none is proved.}\label{tab:protocols}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{2.5cm}>{\RR}p{2.3cm}>{\RR}p{1.8cm}>{\RR}p{2.6cm}>{\RR}X>{\RR}p{1.9cm}@{}}
 \toprule

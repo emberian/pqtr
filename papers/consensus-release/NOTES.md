@@ -174,6 +174,8 @@ numbers are those of the rewrite. Four changes are more than wording.
    nil) and treats neither timers, nor receipt, nor a proposer that receives its own proposal. That is an argument.
    Section 6, Result 1 and Table 2 now say "proved on paper" for f > 1 and "argued" for the other two; Table 2 has a
    row for each and its caption defines "argued".
+   *Superseded:* Result 1 for every f, in all three models and with corruption from the start, is machine-checked
+   (theories `Runs_General` to `Runs_Results`); the paper says so, and "proved on paper" and "argued" are gone.
 2. **Restored from the old draft (its 3.1, consequences):** an evidence rule that treats shares for two outcomes of
    one height as proof of misbehaviour would slash honest validators. It follows from the figure: validators 0 and 1
    precommit both u and w.
@@ -183,7 +185,10 @@ numbers are those of the rewrite. Four changes are more than wording.
    the EasyCrypt proofs for stake-based threshold multisignatures (ePrint 2026/3186; abstract and index terms read in
    the local mirror) as the nearest machine-checked cryptographic proof with adaptive corruption. "Our models add
    adaptive corruption" is now relative to the two Tendermint developments, and the novelty paragraph lists adaptive
-   corruption as new in this setting. Still unverified: the fault model of the `hvanz/consensus-proofs` development,
-   which its front page does not state.
+   corruption as new in this setting. The fault models were read at the source on 22 December: in
+   `hvanz/consensus-proofs` (commit 0ea8437, `tendermint/lean/Byzantine/Model.lean`) the faulty validators are a
+   fixed set, and the TLA+ part (`circlefin/formal-tendermint`, `TendermintByzantine.tla`) has a constant `Faulty`;
+   in the Ivy sources of the Galois work (CometBFT `spec/ivy-proofs`, commit 3cab722) `well_behaved` is a relation
+   that no action changes. The layering credit is `tendermint/lean/Refinement/AsyncToByzantine.lean`.
 4. **A definition was added** in Section 3: when a decision conflicts with a slot and with a key index. The text
    used "loses" for this without defining it.

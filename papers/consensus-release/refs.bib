@@ -143,7 +143,8 @@
   author       = {{Galois}},
   title        = {Formally Verifying the {Tendermint} Blockchain Protocol},
   howpublished = {\url{https://www.galois.com/articles/formally-verifying-the-tendermint-blockchain-protocol}},
-  year         = {2021}
+  year         = {2021},
+  note         = {The Ivy sources are in \texttt{spec/ivy-proofs} of \url{https://github.com/cometbft/cometbft}, commit 3cab722; the set of well-behaved nodes is a relation that no action changes. Read 2026-12-22}
 }
 
 @misc{lie2026finality,
@@ -158,7 +159,7 @@
   title        = {tendermint-rs: crate \texttt{tendermint} 0.40.4, \texttt{src/block/header.rs}},
   howpublished = {\url{https://crates.io/crates/tendermint}},
   year         = {2026},
-  note         = {The header hash covers version, chain, height, time, previous block, the data, validator, consensus, application, result and evidence hashes, and the proposer. Read 2026-12-21}
+  note         = {The header hash covers fourteen fields: version, chain, height, time, previous block, the last-commit, data, validator, next-validator, consensus, application, result and evidence hashes, and the proposer. Read 2026-12-21}
 }
 
 @misc{arlynx2026keygen,
@@ -187,7 +188,7 @@
   title        = {Consensus proofs: machine-checked agreement and termination of {Tendermint}, {Simplex} and {Fast Tendermint} in {TLA}$^+$ and {Lean} 4},
   howpublished = {\url{https://github.com/hvanz/consensus-proofs}},
   year         = {2026},
-  note         = {Read 2026-12-21}
+  note         = {Commit 0ea8437. The layering is \texttt{tendermint/lean/Refinement/AsyncToByzantine.lean}; the faulty validators are a fixed set, \texttt{tendermint/lean/Byzantine/Model.lean}. Read 2026-12-22}
 }
 
 @misc{cometbft2026state,
@@ -195,7 +196,7 @@
   title        = {\texttt{consensus/state.go}, branches \texttt{main}, \texttt{v0.38.x}, \texttt{v0.37.x} and \texttt{v0.34.x}, and \texttt{internal/consensus/state.go}, branch \texttt{v1.x}},
   howpublished = {\url{https://github.com/cometbft/cometbft}},
   year         = {2026},
-  note         = {Read 2026-12-22}
+  note         = {Commits 3cab722 (\texttt{main}), 4c3d0ad (\texttt{v0.38.x}), aa3ef7b (\texttt{v0.37.x}), 6b5d260 (\texttt{v0.34.x}) and e069791 (\texttt{v1.x}). Read 2026-12-22}
 }
 
 @misc{alturki2019algorand,
