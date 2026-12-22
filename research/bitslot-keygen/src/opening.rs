@@ -88,9 +88,14 @@ impl Round<'_> {
             for (v, row) in dealer.inbox.iter().enumerate() {
                 let mismatch =
                     |b: &Row| a.projected(j, b, true, &dual) != at(&poly, F(v as u16 + 1));
-                if mismatch(row) {
+                let forged = self.faults.contains(&Fault::ForgeTagComplaint(d, v));
+                if mismatch(row) || forged || self.faults.contains(&Fault::FalseTagComplaint(d, v))
+                {
                     let mut body = (d as u16).to_le_bytes().to_vec();
                     body.extend(&dealer.first.packets[v]);
+                    if forged {
+                        body[34] ^= 1;
+                    }
                     let complaint =
                         self.board
                             .post(Kind::ProjectionComplaint, v, &self.keys[v], body);
@@ -174,5 +179,44 @@ impl Round<'_> {
                 private: self.board.private[0],
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bitslot_judgment() {
+        let (board, keys) = crate::setup(16);
+        let r = vec![K::ONE; 768];
+        for v in 0..16 {
+            let sign = |kind, b| board.sign(kind, v, &keys[v], b);
+            let good = opening(&[F(0); 768], K::ZERO);
+            let commit = sign(Kind::Commit, digest(&good).to_vec());
+            let post = sign(Kind::Open, good.clone());
+            let decide = |c: &Signed, b: &Signed| judge(&board, v, c, b, &r, K::ZERO);
+            assert_eq!(decide(&commit, &post), Verdict::Valid(vec![F(0); 768]));
+            let mut forged = commit.clone();
+            forged.body[0] ^= 1;
+            assert_eq!(decide(&forged, &post), Verdict::Ignore);
+            let mut forged = post.clone();
+            forged.body[0] ^= 1;
+            assert_eq!(decide(&commit, &forged), Verdict::Ignore);
+            let mut changed = good.clone();
+            changed[0] ^= 1; // only the salt changed: projection still matches
+            assert_eq!(decide(&commit, &sign(Kind::Open, changed)), Verdict::Blame);
+            let mut wrong = good.clone();
+            wrong[32 + EXT_BYTES] = 1;
+            let mut bad_blind = good.clone();
+            bad_blind[32..34].fill(255);
+            let mut bad_t = good.clone();
+            bad_t[32 + EXT_BYTES..34 + EXT_BYTES].fill(255);
+            let mut long = good.clone();
+            long.push(0);
+            for body in [wrong, bad_blind, bad_t, long, vec![]] {
+                let c = sign(Kind::Commit, digest(&body).to_vec());
+                assert_eq!(decide(&c, &sign(Kind::Open, body)), Verdict::Blame);
+            }
+        }
     }
 }

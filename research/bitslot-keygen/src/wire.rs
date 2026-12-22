@@ -192,3 +192,56 @@ pub fn read(
     let aux = decode(ext, ext.len() / EXT_BYTES)?;
     Some(Row { bits, aux })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proof::{deal, evaluate};
+    #[test]
+    fn bitslot_wire() {
+        let p = Params::new(16);
+        let (mut board, keys) = crate::setup(p.n);
+        let poly = deal(p);
+        let rows: Vec<_> = pqtr_mpc::sharing::parties(p.n)
+            .into_iter()
+            .map(|x| evaluate(&poly, x))
+            .collect();
+        let kind = Kind::Bits;
+        let msg = commit(&mut board, kind, 3, &keys[3], rows.clone());
+        let verify = |k, d, b: &Signed| board.authentic(k, d, b);
+        assert!(verify(kind, 3, &msg.root));
+        assert!(!verify(Kind::Quotient, 3, &msg.root));
+        assert!(!verify(kind, 2, &msg.root));
+        let wrong_id = board.sign(kind, 2, &keys[3], msg.root.body.clone());
+        assert!(!verify(kind, 3, &wrong_id));
+        let mut altered = msg.root.clone();
+        altered.body[0] ^= 1;
+        assert!(!verify(kind, 3, &altered));
+        board.session[0] ^= 1;
+        assert!(!board.authentic(kind, 3, &msg.root));
+        let ok = |d, v, b: &[u8]| read(p, kind, d, v, &msg.root, b).is_some();
+        let mut packet = msg.packets[0].clone();
+        assert!(ok(3, 0, &packet));
+        assert!(!ok(4, 0, &packet));
+        assert!(!ok(3, 1, &packet));
+        for i in 0..packet.len() {
+            packet[i] ^= 1;
+            assert!(!ok(3, 0, &packet));
+            packet[i] ^= 1;
+        }
+        packet.push(0);
+        assert!(!ok(3, 0, &packet));
+        // Noncanonical field inputs under otherwise authentic roots.
+        let mut rows = rows;
+        // A malicious dealer can commit to a longer, well-encoded leaf.
+        rows[0].aux.push(K::ONE);
+        let long = commit(&mut board, kind, 3, &keys[3], rows.clone());
+        assert!(read(p, kind, 3, 0, &long.root, &long.packets[0]).is_none());
+        rows[0].aux.pop();
+        rows[0].bits[0] = F(3329);
+        let msg = commit(&mut board, kind, 3, &keys[3], rows);
+        assert!(read(p, kind, 3, 0, &msg.root, &msg.packets[0]).is_none());
+        assert!(decode(&[0; EXT_BYTES + 1], 1).is_none());
+        assert!(decode(&[255; EXT_BYTES], 1).is_none());
+    }
+}

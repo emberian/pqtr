@@ -23,7 +23,8 @@ impl From<Stage> for Error {
     }
 }
 
-// Deviations are injected before signing. No resolver takes this list.
+// The simulation can deviate before signing or corrupt a signed packet in
+// transit. No resolver takes this list.
 #[derive(PartialEq, Eq)]
 #[allow(dead_code)]
 enum Fault {
@@ -35,6 +36,8 @@ enum Fault {
     ForgeComplaint(usize, usize),
     FalseComplaint(usize, usize),
     BadTag(usize),
+    FalseTagComplaint(usize, usize),
+    ForgeTagComplaint(usize, usize),
     CommittedWrong(usize),
     Wrong(usize),
     Forged(usize),
@@ -123,10 +126,14 @@ pub struct Output {
     pub rejected: Vec<usize>,
     pub blamed: Vec<usize>,
     pub bytes: Bytes,
-    pub shares: Vec<Vec<pqtr_mpc::field::F>>,
+    shares: Vec<Vec<pqtr_mpc::field::F>>,
 }
 
 impl Output {
+    pub fn shares(&self) -> &[Vec<pqtr_mpc::field::F>] {
+        &self.shares
+    }
+
     /// The simulation holds all validators. Select distinct participants
     /// for honest release after publication of their stored ŝ shares.
     pub fn release(&self, ids: &[usize]) -> Result<[u8; 2400], Error> {

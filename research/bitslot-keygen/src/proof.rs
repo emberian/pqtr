@@ -133,11 +133,15 @@ pub struct Challenge {
     z: K,
 }
 
+fn outside_nodes(r: &K) -> bool {
+    r.0[1..].iter().any(|&x| x != F(0)) || r.0[0].0 > 2 * M as u16
+}
+
 impl Challenge {
     pub fn new(seed: &[u8; 32]) -> Self {
         let r = (0u64..)
             .map(|i| K::sample_shake(b"bitslot/r", &[seed, &i.to_le_bytes()], 1)[0])
-            .find(|r| r.0[1..].iter().any(|&x| x != F(0)) || r.0[0].0 > 2 * M as u16)
+            .find(outside_nodes)
             .unwrap();
         let xs = nodes(false);
         Self {
@@ -170,6 +174,10 @@ mod tests {
     use super::*;
     #[test]
     fn bitslot_combined_proof() {
+        for i in 0..=2 * M {
+            assert!(!outside_nodes(&K::from_base(F(i as u16))));
+        }
+        assert!(outside_nodes(&K::X));
         let p = Params::new(16);
         let rho = K::sample_shake(b"rho", &[], p.l);
         let beta = K::sample_shake(b"beta", &[], p.l + 1);

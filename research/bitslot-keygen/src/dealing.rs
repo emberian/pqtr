@@ -208,3 +208,34 @@ fn uphold(
     };
     mismatch(&b, &h)
 }
+
+#[test]
+fn bitslot_complaint_evidence() {
+    let p = Params::new(16);
+    let (mut board, keys) = crate::setup(p.n);
+    let b = deal(p);
+    let h = quotient(p, &b[0], &vec![K::ONE; p.l]);
+    let packets = |rows: &[Row]| {
+        parties(p.n)
+            .into_iter()
+            .map(|x| evaluate(rows, x))
+            .collect()
+    };
+    let first = commit(&mut board, Kind::Bits, 1, &keys[1], packets(&b));
+    let second = commit(&mut board, Kind::Quotient, 1, &keys[1], packets(&h));
+    let mut body = 1u16.to_le_bytes().to_vec();
+    body.extend(&first.packets[2]);
+    body.extend(&second.packets[2]);
+    let sign = |b| board.sign(Kind::Complaint, 2, &keys[2], b);
+    let valid = |m: &Signed| uphold(p, &board, 1, 2, &first.root, &second.root, m, |_, _| true);
+    let mut m = sign(body.clone());
+    assert!(valid(&m));
+    m.signature[0] ^= 1;
+    assert!(!valid(&m));
+    for offset in [0, 2, 2 + size(p, Kind::Bits)] {
+        let mut bad = body.clone();
+        bad[offset] ^= 1;
+        assert!(!valid(&sign(bad)));
+    }
+    assert!(!valid(&sign(vec![1, 0])));
+}

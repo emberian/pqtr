@@ -50,6 +50,8 @@ fn bitslot_dispute() {
         local_chain,
         &[
             NonBit(3),
+            FalseTagComplaint(1, 0),
+            ForgeTagComplaint(2, 5),
             Wrong(0),
             CommittedWrong(15),
             Forged(4),
@@ -68,4 +70,67 @@ fn bitslot_projection_complaint() {
         run(16, local_chain, &[Fault::BadTag(8)]),
         Err(Error::BadProjection(8))
     ));
+}
+
+#[test]
+fn bitslot_coin_order() {
+    use Stage::*;
+    let stages = [Bits, Quotient, Answers, Qualified, CommittedT];
+    let mut seen = vec![];
+    let result = generate(16, |req| {
+        assert_eq!(req.stage, stages[seen.len()]);
+        assert_eq!(req.finalized, 1 + seen.len() as u64 * 2);
+        assert!(!seen.contains(&req.checkpoint));
+        seen.push(req.checkpoint);
+        if req.stage == Qualified {
+            Coin {
+                known_at: 0,
+                value: [0; 32],
+            }
+        } else {
+            local_chain(req)
+        }
+    });
+    assert!(matches!(result, Err(Error::EarlyCoin(Qualified))));
+    assert_eq!(seen.len(), 4);
+    let result = generate(16, |req| Coin {
+        known_at: req.finalized + 1,
+        value: [1; 32],
+    });
+    assert!(matches!(result, Err(Error::EarlyCoin(Quotient))));
+}
+
+#[test]
+fn bitslot_quorum() {
+    let faults: Vec<_> = (0..6).map(Fault::NonBit).collect();
+    assert!(matches!(run(16, local_chain, &faults), Err(Error::TooFew)));
+}
+
+#[test]
+fn bitslot_release_checks() {
+    use pqtr_mpc::field::F;
+    let mut out = Output {
+        ek: [0; 1184],
+        shares: vec![vec![F(0); 768]; 16],
+        bytes: honest_bytes(16),
+        blamed: vec![],
+        rejected: vec![],
+    };
+    let ids: Vec<_> = (0..16).collect();
+    assert!(out.release(&ids).is_ok());
+    assert!(matches!(out.release(&ids[..10]), Err(Error::TooFew)));
+    assert!(matches!(out.release(&[3, 3]), Err(Error::Inconsistent)));
+    assert!(matches!(out.release(&[16]), Err(Error::Inconsistent)));
+    out.shares[15][0] = F(1);
+    assert!(out.release(&ids).is_err());
+    out.shares[15].pop();
+    assert!(matches!(out.release(&[15]), Err(Error::Inconsistent)));
+    let mut e = [F(0); 768];
+    e[17] = F(5);
+    pqtr_mpc::ring::ntt(&mut e);
+    pqtr_mpc::ring::encode(&e, &mut out.ek[..1152]);
+    assert!(out.release(&ids[..11]).is_err());
+    out.ek.fill(255);
+    assert!(out.release(&ids[..11]).is_err());
+    assert!(Output::encapsulate(out.ek).is_none());
 }
