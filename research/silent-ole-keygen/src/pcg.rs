@@ -223,6 +223,7 @@ pub struct Tamper {
     pub fault: Fault,
 }
 
+#[derive(Clone)]
 struct Acc {
     p: Vec<Products>,
     mac: Vec<Ext>,
@@ -409,13 +410,29 @@ impl DealtPcg {
         tamper: Option<Tamper>,
         threads: usize,
     ) -> Self {
+        Self::prefixes(params, seeds, public_seed, ot_tape, tamper, threads, &[], |_| {})
+    }
+
+    /// Benchmark nested committees on a common tape. Each pair is generated and
+    /// expanded exactly once. Intermediate snapshots are for honest runs only.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prefixes(
+        params: QaParams,
+        seeds: Vec<Hash>,
+        public_seed: &[u8],
+        ot_tape: Hash,
+        tamper: Option<Tamper>,
+        threads: usize,
+        prefixes: &[usize],
+        mut visit: impl FnMut(&Self),
+    ) -> Self {
         let members = seeds.len();
         let p = &params;
         let n = p.n();
         let a = PublicA::derive(p, public_seed);
         let prg = Prg::new();
         let start = Instant::now();
-        let commitments = seeds.iter().map(|s| h256(&[b"batch commitment", s])).collect();
+        let commitments: Vec<_> = seeds.iter().map(|s| h256(&[b"batch commitment", s])).collect();
         let inputs: Vec<_> = seeds.iter().map(|s| material(p, s)).collect();
         let xi: Vec<_> = inputs.iter().map(|(e, _)| expand_own(p, &a, e)).collect();
         let own = start.elapsed();
@@ -429,68 +446,101 @@ impl DealtPcg {
                 })
             })
             .collect();
-        let pairs: Vec<(usize, usize)> = (0..members).flat_map(|i| (i + 1..members).map(move |j| (i, j))).collect();
-        let next = Mutex::new(0usize);
+
         let shared = Mutex::new((Vec::new(), Duration::ZERO, Duration::ZERO, 0u64));
-        std::thread::scope(|scope| {
-            for _ in 0..threads.max(1) {
-                scope.spawn(|| {
-                    loop {
-                        let at = {
-                            let mut g = next.lock().unwrap();
-                            *g += 1;
-                            *g - 1
-                        };
-                        let Some(&(i, j)) = pairs.get(at) else { break };
-                        let ids = [i, j];
-                        let ot = h256(&[b"OT service pair", &ot_tape, &(i as u64).to_le_bytes(), &(j as u64).to_le_bytes()]);
-                        let mut transcript = Transcript::default();
-                        let mut setup = PairSetup::record(root_keys(&seeds, ids), ot, &mut transcript);
-                        let out =
-                            pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], tamper.filter(|m| m.pair == (i, j)));
-                        for (side, who) in ids.into_iter().enumerate() {
-                            let (pp, mm) = (&out.prod[side], &out.mac[side]);
-                            let mut g = acc[who].lock().unwrap();
-                            for s in 0..n {
-                                for k in 0..3 {
-                                    g.p[s][k] = g.p[s][k] + pp[s][k];
+        let mut prev = 0;
+        for size in prefixes.iter().copied().chain([members]) {
+            assert!(size > prev && size <= members);
+            let pairs: Vec<_> = (prev..size).flat_map(|j| (0..j).map(move |i| (i, j))).collect();
+            let next = Mutex::new(0usize);
+            std::thread::scope(|scope| {
+                for _ in 0..threads.max(1) {
+                    scope.spawn(|| {
+                        loop {
+                            let at = {
+                                let mut g = next.lock().unwrap();
+                                *g += 1;
+                                *g - 1
+                            };
+                            let Some(&(i, j)) = pairs.get(at) else { break };
+                            let ids = [i, j];
+                            let ot =
+                                h256(&[b"OT service pair", &ot_tape, &(i as u64).to_le_bytes(), &(j as u64).to_le_bytes()]);
+                            let mut transcript = Transcript::default();
+                            let mut setup = PairSetup::record(root_keys(&seeds, ids), ot, &mut transcript);
+                            let out =
+                                pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], tamper.filter(|m| m.pair == (i, j)));
+                            for (side, who) in ids.into_iter().enumerate() {
+                                let (pp, mm) = (&out.prod[side], &out.mac[side]);
+                                let mut g = acc[who].lock().unwrap();
+                                for s in 0..n {
+                                    for k in 0..3 {
+                                        g.p[s][k] = g.p[s][k] + pp[s][k];
+                                    }
+                                    g.mac[s] = g.mac[s] + mm[s];
                                 }
-                                g.mac[s] = g.mac[s] + mm[s];
+                                g.sent += transcript.bits[side];
+                                g.bits += out.bits;
                             }
-                            g.sent += transcript.bits[side];
-                            g.bits += out.bits;
+                            let mut g = shared.lock().unwrap();
+                            if prefixes.is_empty() {
+                                g.0.push(Log { members: ids, ot, transcript });
+                            } else {
+                                assert!(tamper.is_none());
+                                if at % 50 == 0 {
+                                    eprintln!(
+                                        "committee {size}, pair {at}/{} at {:.1}s",
+                                        pairs.len(),
+                                        start.elapsed().as_secs_f64()
+                                    );
+                                }
+                            }
+                            g.1 += out.keygen;
+                            g.2 += out.expand;
+                            g.3 = out.bits;
                         }
-                        let mut g = shared.lock().unwrap();
-                        g.0.push(Log { members: ids, ot, transcript });
-                        g.1 += out.keygen;
-                        g.2 += out.expand;
-                        g.3 = out.bits;
-                    }
+                    });
+                }
+            });
+            prev = size;
+            let mut shared = shared.lock().unwrap();
+            let (keygen, expand, pair_side_bits) = (shared.1, shared.2, shared.3);
+            let logs = std::mem::take(&mut shared.0);
+            let nu = least_non_residue::<F>();
+            let mut corr = Vec::new();
+            let mut seed_bits = Vec::new();
+            let mut setup_bits = Vec::new();
+            for (i, cell) in acc.iter().take(size).enumerate() {
+                let g = cell.lock().unwrap().clone();
+                setup_bits.push(g.sent);
+                seed_bits.push(g.bits);
+                let products: Vec<_> = g.p.into_iter().map(|v| unpack(v, nu)).collect();
+                corr.push(MemberCorr {
+                    x: xi[i].iter().map(|v| v.0[0]).collect(),
+                    m: (1..5).map(|l| xi[i].iter().map(|v| v.0[l]).collect()).collect(),
+                    w: products.iter().map(|v| v.0).collect(),
+                    c: (0..4).map(|l| products.iter().map(|v| v.1[l]).collect()).collect(),
+                    mu: (0..4).map(|l| products.iter().map(|v| v.2[l]).collect()).collect(),
+                    mac: g.mac,
+                    delta: inputs[i].1,
                 });
             }
-        });
-        let (logs, keygen, expand, pair_side_bits) = shared.into_inner().unwrap();
-        let nu = least_non_residue::<F>();
-        let mut corr = Vec::new();
-        let mut seed_bits = Vec::new();
-        let mut setup_bits = Vec::new();
-        for (i, cell) in acc.into_iter().enumerate() {
-            let g = cell.into_inner().unwrap();
-            setup_bits.push(g.sent);
-            seed_bits.push(g.bits);
-            let products: Vec<_> = g.p.into_iter().map(|v| unpack(v, nu)).collect();
-            corr.push(MemberCorr {
-                x: xi[i].iter().map(|v| v.0[0]).collect(),
-                m: (1..5).map(|l| xi[i].iter().map(|v| v.0[l]).collect()).collect(),
-                w: products.iter().map(|v| v.0).collect(),
-                c: (0..4).map(|l| products.iter().map(|v| v.1[l]).collect()).collect(),
-                mu: (0..4).map(|l| products.iter().map(|v| v.2[l]).collect()).collect(),
-                mac: g.mac,
-                delta: inputs[i].1,
-            });
+            let stats =
+                PcgStats { pairs: size * (size - 1) / 2, keygen, expand, own, seed_bits, setup_bits, pair_side_bits };
+            let pcg = DealtPcg {
+                params,
+                corr,
+                commitments: commitments[..size].to_vec(),
+                seeds: seeds[..size].to_vec(),
+                logs,
+                stats,
+            };
+            if size == members {
+                return pcg;
+            }
+            visit(&pcg);
         }
-        let stats = PcgStats { pairs: pairs.len(), keygen, expand, own, seed_bits, setup_bits, pair_side_bits };
-        DealtPcg { params, corr, commitments, seeds, logs, stats }
+        unreachable!()
     }
 }
 
@@ -514,6 +564,7 @@ impl Correlations<F, Ext> for DealtPcg {
         self.commitments[i]
     }
     fn audit(&self) -> CorrAudit {
+        assert_eq!(self.logs.len(), self.stats.pairs, "benchmark omitted audit logs");
         let mut bad: std::collections::BTreeSet<_> = self
             .seeds
             .iter()

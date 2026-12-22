@@ -132,9 +132,9 @@ fn full(threads: usize) {
     let n = if large { 100 } else { 7 };
     let params = QaParams { log_n: 13, c: 4, log_t: 4 };
     let sizes: &[usize] = if large { &[34, 67, 100] } else { &[4] };
-    for &members in sizes {
-        let start = Instant::now();
-        let corr = DealtPcg::deal(params, members, b"public", b"measure full", None, threads);
+    let start = Instant::now();
+    let mut report_one = |corr: &DealtPcg| {
+        let members = corr.members();
         let dealt = start.elapsed().as_secs_f64();
         assert!(consistent(&(0..members).map(|i| corr.member(i)).collect::<Vec<_>>(), params.n(), params.n(), 4));
         let st = &corr.stats;
@@ -152,7 +152,7 @@ fn full(threads: usize) {
             committee: (0..members).collect(),
             keys: 1,
             shape: &shape,
-            corr: &corr,
+            corr,
             session: h256(&[b"measure full"]),
             commitments: Commitments::Hash,
         };
@@ -161,7 +161,21 @@ fn full(threads: usize) {
         let wall = start.elapsed().as_secs_f64();
         check_key(&mut s);
         report("expanded", n, members, &s, wall);
-    }
+    };
+    let tape = b"measure full";
+    let seeds =
+        (0..*sizes.last().unwrap()).map(|i| h256(&[b"simulated private seed", tape, &(i as u64).to_le_bytes()])).collect();
+    let corr = DealtPcg::prefixes(
+        params,
+        seeds,
+        b"public",
+        h256(&[b"simulated OT service", tape]),
+        None,
+        threads,
+        &sizes[..sizes.len() - 1],
+        &mut report_one,
+    );
+    report_one(&corr);
 }
 
 fn main() {
@@ -174,6 +188,6 @@ fn main() {
         online();
     }
     if want("full") {
-        full(10);
+        full(18);
     }
 }
