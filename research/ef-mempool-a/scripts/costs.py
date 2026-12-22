@@ -74,3 +74,88 @@ print("|---:|---:|---:|---:|---:|")
 for bits in (6, 8, 10):
     gens = 8192 * 2 ** bits
     print(f"| {2 ** bits} | {gens:,} | {gens * 40e-6:,.0f} s | 56 B | {gens * 1184 / 1e9:,.2f} GB |")
+
+# ---------------------------------------------------------------------------
+# Private key delivery, public symmetric wraps (src/private.rs). The formulas
+# are the encodings of that module, checked against examples/private.rs
+# (out/private.txt).
+
+P_HEAD = 13 + 32 + 2 + 2 + 32   # magic, label, t, n, root
+BODY = 48                       # body overhead
+OTS = 608                       # the ticket key's one-time signature
+SIG = 3309                      # ML-DSA-65
+CELL = 686                      # what a pqtr-sched cell adds to its ciphertext
+WARRANT = 32 + 4 + P_HEAD + 32 + OTS
+STIBE = {128: 9600, 256: 17800, 2048: 132500}   # construction S, silent-tibe REPORT section 0
+
+
+def depth(n):
+    return (n - 1).bit_length()
+
+
+def p_public(n):
+    return P_HEAD + 32 * n + BODY + KEY
+
+
+def p_etx(n):
+    return 32 + 4 + OTS + p_public(n)
+
+
+def p_delivery(n, warrant=True):
+    return (WARRANT if warrant else 0) + 4 + 1088 + 32 + 32 * depth(n)
+
+
+def p_state(n):
+    return 64 + 32 * depth(n)
+
+
+def p_holding(k):
+    return 4 + 32 + -(-k // 8) + SIG
+
+
+def p_response(k):
+    return 4 + 32 + 4 + -(-k // 8) + 32 * k + SIG
+
+
+print()
+print("5. Private delivery: one encrypted transaction")
+print("| N | t | public ciphertext | against 1,120 B per member | delivery, one member | sender upstream, N deliveries | the same without the signed header | member state per ticket | proved key (key and path) |")
+print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+for n in (128, 256, 512, 2048):
+    t = -(-2 * n // 3)
+    print(f"| {n} | {t} | {kb(p_public(n))} | {etx(n) / p_public(n):.1f}x | {p_delivery(n):,} B | {kb(n * p_delivery(n))} | {kb(n * p_delivery(n, False))} | {p_state(n)} B | {32 + 32 * depth(n)} B |")
+
+print()
+print("6. Private delivery: per slot, k seen tickets, every member answers")
+print("| N | k | gossip: encrypted transactions | gossip: N signed holdings | gossip: N signed responses | gossip, total | of it ML-DSA signatures | original (b): cells and N covers | ratio | point to point, all senders together | one member receives point to point | one member's state | keys in the block |")
+print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+for n in (128, 256, 512, 2048):
+    for k in (16, 64, 256):
+        e = k * p_etx(n)
+        h = n * p_holding(k)
+        r = n * p_response(k)
+        total = e + h + r
+        nodes, hashes = prefix_shape(k, 8)
+        b = k * (etx(n) + CELL) + n * cover(nodes, hashes, 13)
+        print(f"| {n} | {k} | {kb(e)} | {kb(h)} | {kb(r)} | {kb(total)} | {kb(2 * n * SIG)} | {kb(b)} | {b / total:.1f}x | {kb(k * n * p_delivery(n))} | {kb(k * p_delivery(n))} | {kb(k * p_state(n))} | {kb(32 * k)} |")
+
+print()
+print("7. Where the per-member check value lives: per slot at k = 64, all N answer, without the two signatures per member")
+print("| N | root in the header, paths only on demand (built) | root in the header, a path with every key | a 16 B check value per member in the ciphertext | a 32 B hash per member in the ciphertext |")
+print("|---:|---:|---:|---:|---:|")
+for n in (128, 256, 512, 2048):
+    k = 64
+    base = k * (32 + 4 + OTS + P_HEAD + BODY + KEY)
+    built = base + k * 32 * n + n * k * 32
+    paths = base + k * 32 * n + n * k * (32 + 32 * depth(n))
+    tag16 = base - 32 * k + k * 48 * n + n * k * 32
+    tag32 = base - 32 * k + k * 64 * n + n * k * 32
+    print(f"| {n} | {kb(built)} | {kb(paths)} | {kb(tag16)} | {kb(tag32)} |")
+
+print()
+print("8. One encrypted transaction, threshold layer, across constructions")
+print("| N | (b) slot keys, public ML-KEM wraps | private delivery | construction S (silent-tibe) | C1 v2 (n = 100 profile) |")
+print("|---:|---:|---:|---:|---:|")
+for n in (128, 256, 512, 2048):
+    s_ct = kb(STIBE[n]) if n in STIBE else "-"
+    print(f"| {n} | {kb(etx(n))} | {kb(p_public(n))} | {s_ct} | 74.4 kB |")

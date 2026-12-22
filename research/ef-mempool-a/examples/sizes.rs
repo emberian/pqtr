@@ -5,8 +5,8 @@ use ef_mempool_a::chain::context;
 use ef_mempool_a::shares;
 use ef_mempool_a::slot::{Committee, Member, lane, reservation};
 use ef_mempool_a::ticketbound::{self, Stamper};
-use pqtr_core::sig::{self, SIG_LEN};
-use pqtr_sched::{Cell, admission_key};
+use pqtr_core::sig::SIG_LEN;
+use pqtr_sched::{Cell, OneTimeKey};
 use std::time::Instant;
 
 const BITS: u8 = 2;
@@ -31,9 +31,9 @@ fn main() {
         // 32-byte key; the transaction travels ahead under that key.
         let label = context(&[1; 32], 0, &[2; 32]);
         let ct = access.encrypt(&label, &[7; 32]).unwrap();
-        let (vk, sk) = sig::keygen(&[5; 32]);
-        let held = reservation(SLOT, BITS, 0, admission_key(&vk)).unwrap();
-        let cell = Cell::new(held, &vk, &sk, ct.clone()).unwrap();
+        let spend = || OneTimeKey::from_seed(zeroize::Zeroizing::new([5; 32]));
+        let held = reservation(SLOT, BITS, 0, spend().holder()).unwrap();
+        let cell = Cell::new(held, spend(), ct.clone()).unwrap();
         let release = |set: &[u32]| members[0].leak(SLOT, set).unwrap().encode().unwrap().len();
         let (all, half, odd) = (release(&[0, 1, 2, 3]), release(&[0, 1]), release(&[0, 2]));
         // Open with t releases, to time it.

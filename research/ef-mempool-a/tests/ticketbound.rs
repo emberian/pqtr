@@ -2,37 +2,39 @@
 //! slot do not share them.
 use ef_mempool_a::chain::*;
 use ef_mempool_a::ticketbound::*;
-use pqtr_core::{
-    Hash, sha3_256,
-    sig::{self, SigningKey, VerifyKey},
-};
-use pqtr_sched::{Access, Error, Release, admission_key};
+use pqtr_core::{Hash, sha3_256, sig::VerifyKey};
+use pqtr_sched::{Access, Error, OneTimeKey, Release};
+use zeroize::Zeroizing;
 
 const M: u32 = 7;
 const T: usize = 5;
 const W: u64 = 0;
 
 struct User {
-    verify: VerifyKey,
-    signer: SigningKey,
+    n: u8,
     ticket: TicketTx,
     tx: Vec<u8>,
 }
 
-fn user(n: u8) -> User {
-    let (verify, signer) = sig::keygen(&[n; 32]);
-    let tx = format!("transfer {n}").into_bytes();
-    let ticket = TicketTx {
-        commitment: sha3_256(&[b"commitment", &tx, &[n]]),
-        holder: admission_key(&verify),
-        nonce: u64::from(n),
-    };
-    User {
-        verify,
-        signer,
-        ticket,
-        tx,
+impl User {
+    fn key(&self) -> OneTimeKey {
+        OneTimeKey::from_seed(Zeroizing::new([self.n; 32]))
     }
+}
+
+fn user(n: u8) -> User {
+    let tx = format!("transfer {n}").into_bytes();
+    let mut u = User {
+        n,
+        ticket: TicketTx {
+            commitment: sha3_256(&[b"commitment", &tx, &[n]]),
+            holder: [0; 32],
+            nonce: u64::from(n),
+        },
+        tx,
+    };
+    u.ticket.holder = u.key().holder();
+    u
 }
 
 fn block(chain: &mut Chain, slot: u64, parent: Hash, tickets: &[&User]) -> Hash {
@@ -66,7 +68,7 @@ fn seal(members: &[Stamper], u: &User, stamps: &[Stamp], block: Hash, index: u32
     let ct = policy(members, u, stamps)
         .encrypt(&context(&block, index, &u.ticket.id()), &u.tx)
         .unwrap();
-    Etx::new(block, index, &u.ticket, &u.verify, &u.signer, ct)
+    Etx::new(block, index, &u.ticket, u.key(), ct)
 }
 
 fn open(

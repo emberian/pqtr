@@ -8,9 +8,9 @@
 //! each party follows and which blocks it holds as confirmed.
 use pqtr_core::{
     Hash, sha3_256,
-    sig::{SigningKey, VK_LEN, VerifyKey},
+    sig::{SigningKey, VerifyKey},
 };
-use pqtr_sched::admission_key;
+use pqtr_sched::{OneTimeKey, OneTimeSignature};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A ticket as it lands in a block: a hiding commitment to the transaction
@@ -18,7 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TicketTx {
     pub commitment: Hash,
-    /// `admission_key` of the ticket spending key.
+    /// The commitment of the one-time ticket spending key
+    /// ([OneTimeKey::holder]).
     pub holder: Hash,
     pub nonce: u64,
 }
@@ -279,8 +280,7 @@ pub fn context(block: &Hash, index: u32, ticket: &Hash) -> Hash {
 pub struct Etx {
     pub block: Hash,
     pub index: u32,
-    pub key: [u8; VK_LEN],
-    pub signature: Vec<u8>,
+    pub signature: OneTimeSignature,
     pub ciphertext: Vec<u8>,
 }
 
@@ -295,19 +295,18 @@ impl Etx {
         ])
     }
 
+    /// Sign with the ticket's one-time key, which is spent.
     pub fn new(
         block: Hash,
         index: u32,
         ticket: &TicketTx,
-        key: &VerifyKey,
-        signer: &SigningKey,
+        key: OneTimeKey,
         ciphertext: Vec<u8>,
     ) -> Self {
         Self {
             block,
             index,
-            key: key.bytes(),
-            signature: signer.sign(ETX, &Self::digest(&block, index, &ticket.id(), &ciphertext)),
+            signature: key.sign(&Self::digest(&block, index, &ticket.id(), &ciphertext)),
             ciphertext,
         }
     }
@@ -323,15 +322,10 @@ impl Etx {
         else {
             return false;
         };
-        let Some(key) = VerifyKey::from_bytes(&self.key) else {
-            return false;
-        };
-        admission_key(&key) == ticket.holder
-            && key.verify(
-                ETX,
-                &Self::digest(&self.block, self.index, &ticket.id(), &self.ciphertext),
-                &self.signature,
-            )
+        self.signature.verify(
+            &ticket.holder,
+            &Self::digest(&self.block, self.index, &ticket.id(), &self.ciphertext),
+        )
     }
 }
 

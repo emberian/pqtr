@@ -7,10 +7,9 @@ use pqtr_core::{
     Hash, sha3_256,
     sig::{self, SigningKey, VerifyKey},
 };
-use pqtr_sched::{
-    Cell, Error, ExcludedTicket, PublishedTicketKey, TicketBook, TicketRelease, admission_key,
-};
+use pqtr_sched::{Cell, Error, ExcludedTicket, OneTimeKey, PublishedTicketKey, TicketRelease};
 use std::collections::{BTreeMap, BTreeSet};
+use zeroize::Zeroizing;
 
 const BITS: u8 = 2;
 const M: u32 = 7;
@@ -18,26 +17,32 @@ const T: usize = 5;
 const PTC: usize = 10;
 
 struct User {
-    verify: VerifyKey,
-    signer: SigningKey,
+    n: u8,
     ticket: TicketTx,
     tx: Vec<u8>,
 }
 
-fn user(n: u8) -> User {
-    let (verify, signer) = sig::keygen(&[n; 32]);
-    let tx = format!("transfer {n}").into_bytes();
-    let ticket = TicketTx {
-        commitment: sha3_256(&[b"commitment", &tx, &[n]]),
-        holder: admission_key(&verify),
-        nonce: u64::from(n),
-    };
-    User {
-        verify,
-        signer,
-        ticket,
-        tx,
+impl User {
+    /// The ticket's one-time spending key. Signing consumes it; a test
+    /// signs once per user.
+    fn key(&self) -> OneTimeKey {
+        OneTimeKey::from_seed(Zeroizing::new([self.n; 32]))
     }
+}
+
+fn user(n: u8) -> User {
+    let tx = format!("transfer {n}").into_bytes();
+    let mut u = User {
+        n,
+        ticket: TicketTx {
+            commitment: sha3_256(&[b"commitment", &tx, &[n]]),
+            holder: [0; 32],
+            nonce: u64::from(n),
+        },
+        tx,
+    };
+    u.ticket.holder = u.key().holder();
+    u
 }
 
 /// An encrypted transaction as its sender broadcast it.
@@ -53,6 +58,9 @@ struct World {
     members: Vec<Member>,
     committee: Committee,
     proposer: (VerifyKey, SigningKey),
+    /// The encrypted transactions that were broadcast, by the block they
+    /// name and their ticket index.
+    cells: BTreeMap<Hash, BTreeMap<u32, Cell>>,
 }
 
 fn world() -> World {
@@ -65,6 +73,7 @@ fn world() -> World {
         members,
         committee,
         proposer: sig::keygen(&[200; 32]),
+        cells: BTreeMap::new(),
     }
 }
 
@@ -106,8 +115,9 @@ impl World {
         self.members.iter().map(|m| m.key(slot, index)).collect()
     }
 
-    /// A sender's part after it has seen its ticket in `block`.
-    fn seal(&self, u: &User, block: Hash, index: u32) -> Sent {
+    /// A sender's part after it has seen its ticket in `block`. The cell
+    /// is broadcast: every member holds it from now on.
+    fn seal(&mut self, u: &User, block: Hash, index: u32) -> Sent {
         let slot = self.chain.get(&block).unwrap().slot;
         let access = self
             .committee
@@ -117,11 +127,12 @@ impl World {
             .encrypt(&context(&block, index, &u.ticket.id()), &u.tx)
             .unwrap();
         let held = reservation(slot, BITS, index, u.ticket.holder).unwrap();
-        Sent {
-            block,
-            index,
-            cell: Cell::new(held, &u.verify, &u.signer, ct).unwrap(),
-        }
+        let cell = Cell::new(held, u.key(), ct).unwrap();
+        self.cells
+            .entry(block)
+            .or_default()
+            .insert(index, cell.clone());
+        Sent { block, index, cell }
     }
 
     /// Open one ticket's ciphertext with whatever releases are at hand.
@@ -146,6 +157,8 @@ impl World {
         block: Hash,
     ) -> (Vec<TicketRelease>, Vec<Refusal>) {
         let confirmed: BTreeSet<Hash> = confirmed.iter().copied().collect();
+        let none = BTreeMap::new();
+        let cells = self.cells.get(&block).unwrap_or(&none);
         let (mut releases, mut refusals) = (Vec::new(), Vec::new());
         for m in &mut self.members[who] {
             let view = View {
@@ -154,6 +167,7 @@ impl World {
                 confirmed: &confirmed,
                 ptc_size: PTC,
                 votes,
+                cells,
             };
             match m.act(&view, block).unwrap() {
                 Action::Release(r) => releases.push(r),
@@ -459,15 +473,65 @@ fn a_cell_counts_only_for_the_block_its_context_names() {
     // A second block of the slot, with the same ticket at the same index.
     let (y10, _) = w.block(10, g, &[&victim, &attacker]);
     let etx = w.seal(&victim, b10, 0);
-    // The second block's book admits the cell: lane, index and holder are
-    // the same.
-    let mut book = TicketBook::new(lane(10), BITS).unwrap();
-    book.reserve_at(0, victim.ticket.holder).unwrap();
-    book.reserve_at(1, attacker.ticket.holder).unwrap();
-    assert_eq!(book.admit(&etx.cell), Ok(0));
+    // The cell itself is good for the second block: it verifies, and its
+    // reservation is the one that block gives the victim at index 0.
+    assert_eq!(etx.cell.verify(), Ok(()));
+    assert_eq!(
+        Ok(etx.cell.reservation),
+        reservation(10, BITS, 0, w.chain.get(&y10).unwrap().tickets[0].holder)
+    );
     // The context is what refuses it.
     assert!(admits(&w.chain, BITS, b10, &etx.cell));
     assert!(!admits(&w.chain, BITS, y10, &etx.cell));
+    // A cell under the victim's context that another ticket's key signed
+    // is none for the victim's ticket.
+    let ct = w
+        .committee
+        .access(10, 0, &w.keys(10, 0).unwrap())
+        .unwrap()
+        .encrypt(&context(&b10, 0, &victim.ticket.id()), b"x")
+        .unwrap();
+    let held = reservation(10, BITS, 0, attacker.ticket.holder).unwrap();
+    let forged = Cell::new(held, attacker.key(), ct).unwrap();
+    assert_eq!(forged.verify(), Ok(()));
+    assert!(!admits(&w.chain, BITS, b10, &forged));
+}
+
+#[test]
+fn a_member_releases_only_with_a_valid_cell_for_every_seen_ticket() {
+    let mut w = world();
+    let (a, b) = (user(1), user(2));
+    let g = w.chain.genesis;
+    let (b10, _) = w.block(10, g, &[&a, &b]);
+    let (ea, eb) = (w.seal(&a, b10, 0), w.seal(&b, b10, 1));
+    let all = vec![vec![true, true]; PTC];
+
+    // Another block of the slot lists a's ticket at the same index, and
+    // its child sets the bit. The only cell for that ticket is the one a
+    // sealed for the first block: under this block it is no cell, whatever
+    // the votes say. No member releases, and none erases.
+    let (y10, _) = w.block(10, g, &[&a]);
+    w.cells.insert(y10, [(0, ea.cell.clone())].into());
+    let y11 = w.child(11, y10, &[true]);
+    let (none, refusals) = w.act(0..7, y11, &[y11], &all[..], y10);
+    assert!(none.is_empty());
+    assert_eq!(refusals.len(), 7);
+    assert!(refusals.iter().all(|r| r.reason == Reason::NoCell));
+
+    // On the first block's chain both bits are set. A member that never
+    // received b's cell refuses and keeps its lane.
+    let b11 = w.child(11, b10, &[true, true]);
+    w.cells.get_mut(&b10).unwrap().remove(&1);
+    let (none, refusals) = w.act(0..3, b11, &[b11], &all, b10);
+    assert!(none.is_empty());
+    assert!(refusals.iter().all(|r| r.reason == Reason::NoCell));
+    assert!(w.committee.refused(&b10, &refusals));
+    // The cell arrives: all seven release, the three included.
+    w.cells.get_mut(&b10).unwrap().insert(1, eb.cell.clone());
+    let (releases, _) = w.act(0..7, b11, &[b11], &all, b10);
+    assert_eq!(releases.len(), 7);
+    assert_eq!(w.open(&a, &ea, &releases), Ok(a.tx.clone()));
+    assert_eq!(w.open(&b, &eb, &releases), Ok(b.tx.clone()));
 }
 
 /// One proposer signs two blocks for slot 10. The victim's ticket is at
@@ -645,6 +709,7 @@ fn the_circuit_breaker_voids_pending_tickets() {
             confirmed: &confirmed,
             ptc_size: PTC,
             votes: &v,
+            cells: &w.cells[&b10],
         };
         assert_eq!(m.act(&view, b10).err(), Some(Error::Punctured));
     }

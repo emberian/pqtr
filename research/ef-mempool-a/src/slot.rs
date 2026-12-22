@@ -14,15 +14,17 @@
 //! [Member::refuse_twins] for the rule that answers it, and `ticketbound`
 //! and `shares` for the two bindings that do not need a rule.
 use crate::chain::{
-    Chain, KeyPart, ProposerEquivocation, Seen, SignedHeader, bounds, context, seen_valid,
+    Block, Bound, Chain, KeyPart, ProposerEquivocation, Seen, SignedHeader, bounds, context,
+    seen_valid,
 };
 use pqtr_core::{
     Hash, sha3_256,
     sig::{self, SigningKey, VerifyKey},
 };
 use pqtr_sched::{
-    Access, Cell, Commitment, Epoch, Error, Master, PublishedTicketKey, Reservation, Slot, Tag,
-    Ticket, TicketBook, TicketRelease, sealed_under,
+    Access, Ack, Admission, Cell, Commitment, Decision, Epoch, Error, Evidence, Funding, Kind,
+    Master, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Slot, Tag, Ticket,
+    TicketRelease, sealed_under,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -50,31 +52,47 @@ pub fn reservation(slot: u64, bits: u8, index: u32, holder: Hash) -> Result<Rese
 
 /// Whether a cell is a valid encrypted transaction for a ticket of
 /// `block`: what a member of the timeliness committee checks before it
-/// votes "seen". The block's ticket list is the book; the cell must be
-/// admitted under it (the holder's key signed this ciphertext, and the
-/// ciphertext names this ticket), and the ciphertext must be sealed under
-/// the context of this block. A cell does not name a block by itself: the
-/// context does, and without that check a cell made for one block of a slot
-/// would count for another block of the slot with the same ticket at the
-/// same index.
+/// votes "seen". The block's ticket list says who holds each ticket; the
+/// cell must be that holder's (its one-time key signed this ciphertext,
+/// and the ciphertext names this ticket), and the ciphertext must be sealed
+/// under the context of this block. A cell does not name a block by itself:
+/// the context does, and without that check a cell made for one block of a
+/// slot would count for another block of the slot with the same ticket at
+/// the same index.
 pub fn admits(chain: &Chain, bits: u8, block: Hash, cell: &Cell) -> bool {
     let Some(b) = chain.get(&block) else {
         return false;
     };
-    let Ok(mut book) = TicketBook::new(lane(b.slot), bits) else {
-        return false;
-    };
-    for (j, t) in (0u32..).zip(&b.tickets) {
-        if book.reserve_at(j, t.holder).is_err() {
-            return false;
-        }
-    }
     let j = cell.reservation.ticket.index;
     let Some(ticket) = b.tickets.get(j as usize) else {
         return false;
     };
-    book.admit(cell).is_ok()
+    reservation(b.slot, bits, j, ticket.holder) == Ok(cell.reservation)
+        && cell.verify().is_ok()
         && sealed_under(&cell.ciphertext, &context(&block, j, &ticket.id())) == Ok(true)
+}
+
+/// The lane's evidence in `pqtr-sched`'s terms. The member has checked its
+/// own chain before it submits (the conditions of [Member::judge]); the
+/// outcome of a slot's lane is always "the block's tickets".
+struct Judged;
+
+impl Evidence for Judged {
+    fn kind(&self) -> Kind {
+        Kind::OwnChain
+    }
+    fn outcome(&self, _: &[u8], _: Tag, _: &[u8]) -> Option<u32> {
+        Some(0)
+    }
+}
+
+/// The ticket's fee was charged when the block listed the ticket.
+struct Charged;
+
+impl Funding for Charged {
+    fn charge(&mut self, _: &Reservation, _: &Hash) -> Result<(), Error> {
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +108,9 @@ pub enum Reason {
     /// Two signed blocks for the ticket block's slot. Final: the member
     /// has erased the lane.
     Equivocation = 3,
+    /// A seen ticket whose encrypted transaction this member does not
+    /// hold, or holds only in a form that is not valid for the block.
+    NoCell = 4,
 }
 
 /// A member's signed "no key now" for one ticket block.
@@ -127,6 +148,21 @@ pub struct View<'a> {
     pub ptc_size: usize,
     /// The timeliness votes for the ticket block that reached this member.
     pub votes: &'a [Vec<bool>],
+    /// The encrypted transactions for the ticket block that reached this
+    /// member, by ticket index. `private` does not read them.
+    pub cells: &'a BTreeMap<u32, Cell>,
+}
+
+/// What a member's own view says about the tickets of one block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// The ticket block is unknown, or has no child on this member's chain.
+    Wait,
+    Refuse(Reason),
+    /// The payload was rejected: the tickets are void.
+    Void,
+    /// The lane resolves to the tickets that `seen` selects.
+    Resolve { slot: u64, child: u64, seen: Seen },
 }
 
 #[derive(Debug)]
@@ -207,56 +243,136 @@ impl Member {
         }
     }
 
-    fn refuse(&self, block: Hash, reason: Reason) -> Action {
-        Action::Refuse(Refusal {
+    /// This member's signed "no key now" for one ticket block.
+    pub fn refusal(&self, block: Hash, reason: Reason) -> Refusal {
+        Refusal {
             member: self.id,
             block,
             reason,
-            signature: self
-                .signer
-                .sign(REFUSAL, &Refusal::digest(self.id, &block, reason)),
-        })
+            signature: self.sign(REFUSAL, &Refusal::digest(self.id, &block, reason)),
+        }
+    }
+
+    pub(crate) fn sign(&self, ctx: &[u8], digest: &Hash) -> Vec<u8> {
+        self.signer.sign(ctx, digest)
+    }
+
+    /// The release predicate for the tickets of `block`, from this member's
+    /// own view: the block is on its chain, the block's child is confirmed,
+    /// and the child's bitfield is one its view of the votes allows.
+    pub fn judge(&self, view: &View, block: Hash) -> Verdict {
+        self.judge_with(view, block, &|_| {})
+    }
+
+    /// [Member::judge] with a further limit on what the votes allow for
+    /// each ticket.
+    pub fn judge_with(&self, view: &View, block: Hash, limit: &dyn Fn(&mut [Bound])) -> Verdict {
+        let Some(b) = view.chain.get(&block) else {
+            return Verdict::Wait;
+        };
+        if !view.chain.contains(view.head, block) {
+            return Verdict::Refuse(Reason::NotCanonical);
+        }
+        if view.chain.rejected.contains(&block) {
+            return Verdict::Void;
+        }
+        let Some(child) = view.chain.child_on(view.head, block) else {
+            return Verdict::Wait;
+        };
+        if !view.confirmed.contains(&child) {
+            return Verdict::Refuse(Reason::NotConfirmed);
+        }
+        let c = view.chain.get(&child).expect("child exists");
+        let seen = match &c.seen {
+            Some(s) if s.block == block => s,
+            _ => return Verdict::Refuse(Reason::BadSeen),
+        };
+        let mut allowed = bounds(view.ptc_size, b.tickets.len(), view.votes);
+        limit(&mut allowed);
+        if !seen_valid(&seen.bits, &allowed) {
+            return Verdict::Refuse(Reason::BadSeen);
+        }
+        Verdict::Resolve {
+            slot: b.slot,
+            child: c.slot,
+            seen: seen.clone(),
+        }
+    }
+
+    /// The lane of the block's slot as this member's chain fixes it, in
+    /// `pqtr-sched`'s terms. The post has no acknowledgment quorum: the
+    /// block's ticket list assigns the tickets and charges them. So the
+    /// lane's one acknowledger is the member itself, signing what its own
+    /// chain lists. The cells of the seen tickets are admitted at the
+    /// child's height, and the child is committed locally. The decision's
+    /// ticket list is then the bitfield. None if a seen ticket has no cell
+    /// that is valid for this block.
+    fn decide(
+        &self,
+        view: &View,
+        block: Hash,
+        b: &Block,
+        child: u64,
+        seen: &Seen,
+    ) -> Result<Option<Decision>, Error> {
+        let bits = self.epoch.ticket_bits(lane(b.slot)).ok_or(Error::WrongSlot)?;
+        let mut resolver = Resolver::new(CHAIN_ID, EPOCH);
+        resolver.found_ticketed(
+            b.slot,
+            Resolution {
+                kind: Kind::OwnChain,
+                outcomes: 2,
+                deadline: u64::MAX,
+                verifier: vec![],
+            },
+            bits,
+            Admission::new(vec![self.verify.clone()], 1, b.slot + 1)?,
+        )?;
+        for (j, t) in (0u32..).zip(&b.tickets) {
+            let (held, fee) = (reservation(b.slot, bits, j, t.holder)?, t.id());
+            resolver.request(b.slot, &held, &fee, &mut Charged)?;
+            let ack = Ack::sign(0, &self.signer, &held, &fee, b.slot);
+            resolver.acknowledge(b.slot, &Receipt::new(held, fee, b.slot, vec![ack]))?;
+        }
+        for j in seen.included() {
+            let Some(cell) = view
+                .cells
+                .get(&j)
+                .filter(|c| admits(view.chain, bits, block, c))
+            else {
+                return Ok(None);
+            };
+            resolver.admit_cell(child, cell)?;
+        }
+        resolver.submit(Kind::OwnChain, b.slot, child, &[], &Judged)?;
+        resolver.commit(child)?;
+        resolver.decision(Kind::OwnChain, b.slot).map(Some)
     }
 
     /// The release rule for the tickets of `block`. A member releases only
-    /// if the block is on its chain, the block's child is confirmed, the
-    /// child's bitfield is one its own view of the votes allows, and it
-    /// holds no second block for the slot.
+    /// if [Member::judge] resolves the lane, it holds no second block for
+    /// the slot, and it holds a valid cell for every seen ticket.
     pub fn act(&mut self, view: &View, block: Hash) -> Result<Action, Error> {
-        let Some(b) = view.chain.get(&block) else {
-            return Ok(Action::Wait);
+        let (slot, child, seen) = match self.judge(view, block) {
+            Verdict::Wait => return Ok(Action::Wait),
+            Verdict::Refuse(reason) => return Ok(Action::Refuse(self.refusal(block, reason))),
+            Verdict::Void => {
+                let slot = view.chain.get(&block).expect("judged").slot;
+                self.master.puncture_lane(lane(slot));
+                return Ok(Action::Empty);
+            }
+            Verdict::Resolve { slot, child, seen } => (slot, child, seen),
         };
-        let tag = lane(b.slot);
-        if !view.chain.contains(view.head, block) {
-            return Ok(self.refuse(block, Reason::NotCanonical));
+        if self.refuse_twins && self.equivocation(slot).is_some() {
+            self.master.puncture_lane(lane(slot));
+            return Ok(Action::Refuse(self.refusal(block, Reason::Equivocation)));
         }
-        if view.chain.rejected.contains(&block) {
-            self.master.puncture_lane(tag);
-            return Ok(Action::Empty);
-        }
-        let Some(child) = view.chain.child_on(view.head, block) else {
-            return Ok(Action::Wait);
+        let b = view.chain.get(&block).expect("judged");
+        let Some(decision) = self.decide(view, block, b, child, &seen)? else {
+            return Ok(Action::Refuse(self.refusal(block, Reason::NoCell)));
         };
-        if !view.confirmed.contains(&child) {
-            return Ok(self.refuse(block, Reason::NotConfirmed));
-        }
-        let seen = match &view.chain.get(&child).expect("child exists").seen {
-            Some(s) if s.block == block => s,
-            _ => return Ok(self.refuse(block, Reason::BadSeen)),
-        };
-        let allowed = bounds(view.ptc_size, b.tickets.len(), view.votes);
-        if !seen_valid(&seen.bits, &allowed) {
-            return Ok(self.refuse(block, Reason::BadSeen));
-        }
-        if self.refuse_twins && self.equivocation(b.slot).is_some() {
-            self.master.puncture_lane(tag);
-            return Ok(self.refuse(block, Reason::Equivocation));
-        }
         Ok(
-            match self
-                .master
-                .resolve_tickets(&self.epoch, tag, &seen.included())?
-            {
+            match self.master.resolve_tickets(&self.epoch, &decision)? {
                 Some(r) => Action::Release(r),
                 None => Action::Empty,
             },

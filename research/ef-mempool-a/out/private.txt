@@ -1,0 +1,13 @@
+| N | t | public etx, 32 B payload | delivery | of it: header and signature | ML-KEM part | path | member state per ticket | holding, 64 tickets | response, 1 key | response, 64 keys | proved key | key in the block |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 11 | 673 | 2009 | 757 | 1124 | 128 | 192 | 3353 | 3382 | 5405 | 160 | 32 |
+| 128 | 86 | 4257 | 2105 | 757 | 1124 | 224 | 288 | 3353 | 3382 | 5405 | 256 | 32 |
+| 256 | 171 | 8353 | 2137 | 757 | 1124 | 256 | 320 | 3353 | 3382 | 5405 | 288 | 32 |
+| 512 | 342 | 16545 | 2169 | 757 | 1124 | 288 | 352 | 3353 | 3382 | 5405 | 320 | 32 |
+| 2048 | 1366 | 65697 | 2233 | 757 | 1124 | 352 | 416 | 3353 | 3382 | 5405 | 384 | 32 |
+
+N = 16: seal 1.4 ms (N encapsulations); a member takes one delivery in 4.54 ms; counting 16 signed holdings 4 ms; a member's answer, that count included, 7 ms; checking 11 signed responses 3 ms; open with 11 keys 0.2 ms; check against K 0.09 ms
+N = 128: seal 7.3 ms (N encapsulations); a member takes one delivery in 4.85 ms; counting 128 signed holdings 40 ms; a member's answer, that count included, 44 ms; checking 86 signed responses 19 ms; open with 86 keys 1.7 ms; check against K 0.91 ms
+N = 256: seal 24.5 ms (N encapsulations); a member takes one delivery in 6.34 ms; counting 256 signed holdings 66 ms; a member's answer, that count included, 86 ms; checking 171 signed responses 86 ms; open with 171 keys 3.7 ms; check against K 5.73 ms
+N = 512: seal 44.8 ms (N encapsulations); a member takes one delivery in 7.89 ms; counting 512 signed holdings 219 ms; a member's answer, that count included, 185 ms; checking 342 signed responses 112 ms; open with 342 keys 43.7 ms; check against K 18.03 ms
+N = 2048: seal 166.9 ms (N encapsulations); a member takes one delivery in 5.17 ms; counting 2048 signed holdings 536 ms; a member's answer, that count included, 605 ms; checking 1366 signed responses 354 ms; open with 1366 keys 162.2 ms; check against K 110.46 ms

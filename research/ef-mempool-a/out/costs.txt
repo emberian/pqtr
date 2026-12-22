@@ -34,3 +34,43 @@
 | 64 | 524,288 | 21 s | 56 B | 0.62 GB |
 | 256 | 2,097,152 | 84 s | 56 B | 2.48 GB |
 | 1024 | 8,388,608 | 336 s | 56 B | 9.93 GB |
+
+5. Private delivery: one encrypted transaction
+| N | t | public ciphertext | against 1,120 B per member | delivery, one member | sender upstream, N deliveries | the same without the signed header | member state per ticket | proved key (key and path) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 86 | 4.3 kB | 33.7x | 2,105 B | 269.4 kB | 172.5 kB | 288 B | 256 B |
+| 256 | 171 | 8.4 kB | 34.3x | 2,137 B | 547.1 kB | 353.3 kB | 320 B | 288 B |
+| 512 | 342 | 16.5 kB | 34.7x | 2,169 B | 1.11 MB | 722.9 kB | 352 B | 320 B |
+| 2048 | 1366 | 65.7 kB | 34.9x | 2,233 B | 4.57 MB | 3.02 MB | 416 B | 384 B |
+
+6. Private delivery: per slot, k seen tickets, every member answers
+| N | k | gossip: encrypted transactions | gossip: N signed holdings | gossip: N signed responses | gossip, total | of it ML-DSA signatures | original (b): cells and N covers | ratio | point to point, all senders together | one member receives point to point | one member's state | keys in the block |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 16 | 78.4 kB | 428.4 kB | 494.5 kB | 1.00 MB | 847.1 kB | 2.39 MB | 2.4x | 4.31 MB | 33.7 kB | 4.6 kB | 0.5 kB |
+| 128 | 64 | 313.7 kB | 429.2 kB | 691.8 kB | 1.43 MB | 847.1 kB | 9.31 MB | 6.5x | 17.24 MB | 134.7 kB | 18.4 kB | 2.0 kB |
+| 128 | 256 | 1.25 MB | 432.3 kB | 1.48 MB | 3.17 MB | 847.1 kB | 37.00 MB | 11.7x | 68.98 MB | 538.9 kB | 73.7 kB | 8.2 kB |
+| 256 | 16 | 144.0 kB | 856.8 kB | 988.9 kB | 1.99 MB | 1.69 MB | 4.77 MB | 2.4x | 8.75 MB | 34.2 kB | 5.1 kB | 0.5 kB |
+| 256 | 64 | 575.8 kB | 858.4 kB | 1.38 MB | 2.82 MB | 1.69 MB | 18.56 MB | 6.6x | 35.01 MB | 136.8 kB | 20.5 kB | 2.0 kB |
+| 256 | 256 | 2.30 MB | 864.5 kB | 2.96 MB | 6.13 MB | 1.69 MB | 73.77 MB | 12.0x | 140.05 MB | 547.1 kB | 81.9 kB | 8.2 kB |
+| 512 | 16 | 275.0 kB | 1.71 MB | 1.98 MB | 3.97 MB | 3.39 MB | 9.53 MB | 2.4x | 17.77 MB | 34.7 kB | 5.6 kB | 0.5 kB |
+| 512 | 64 | 1.10 MB | 1.72 MB | 2.77 MB | 5.58 MB | 3.39 MB | 37.07 MB | 6.6x | 71.07 MB | 138.8 kB | 22.5 kB | 2.0 kB |
+| 512 | 256 | 4.40 MB | 1.73 MB | 5.93 MB | 12.05 MB | 3.39 MB | 147.31 MB | 12.2x | 284.30 MB | 555.3 kB | 90.1 kB | 8.2 kB |
+| 2048 | 16 | 1.06 MB | 6.85 MB | 7.91 MB | 15.83 MB | 13.55 MB | 38.09 MB | 2.4x | 73.17 MB | 35.7 kB | 6.7 kB | 0.5 kB |
+| 2048 | 64 | 4.25 MB | 6.87 MB | 11.07 MB | 22.18 MB | 13.55 MB | 148.10 MB | 6.7x | 292.68 MB | 142.9 kB | 26.6 kB | 2.0 kB |
+| 2048 | 256 | 16.98 MB | 6.92 MB | 23.70 MB | 47.60 MB | 13.55 MB | 588.54 MB | 12.4x | 1,170.74 MB | 571.6 kB | 106.5 kB | 8.2 kB |
+
+7. Where the per-member check value lives: per slot at k = 64, all N answer, without the two signatures per member
+| N | root in the header, paths only on demand (built) | root in the header, a path with every key | a 16 B check value per member in the ciphertext | a 32 B hash per member in the ciphertext |
+|---:|---:|---:|---:|---:|
+| 128 | 575.8 kB | 2.41 MB | 704.8 kB | 835.9 kB |
+| 256 | 1.10 MB | 5.29 MB | 1.36 MB | 1.62 MB |
+| 512 | 2.15 MB | 11.59 MB | 2.67 MB | 3.20 MB |
+| 2048 | 8.44 MB | 54.58 MB | 10.54 MB | 12.63 MB |
+
+8. One encrypted transaction, threshold layer, across constructions
+| N | (b) slot keys, public ML-KEM wraps | private delivery | construction S (silent-tibe) | C1 v2 (n = 100 profile) |
+|---:|---:|---:|---:|---:|
+| 128 | 143.6 kB | 4.3 kB | 9.6 kB | 74.4 kB |
+| 256 | 286.9 kB | 8.4 kB | 17.8 kB | 74.4 kB |
+| 512 | 573.6 kB | 16.5 kB | - | 74.4 kB |
+| 2048 | 2.29 MB | 65.7 kB | 132.5 kB | 74.4 kB |
