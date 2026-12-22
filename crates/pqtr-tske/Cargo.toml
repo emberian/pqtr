@@ -9,3 +9,8 @@ pqtr-core = { path = "../pqtr-core" }
 sha3 = { version = "0.10.9", features = ["zeroize"] }
 getrandom = "0.4"
 zeroize = "1.9"
+
+[features]
+# A read-only view of a consensus node's private state (`bft::Node::conformance_view`), for
+# the tests of pqtr-conformance that compare the node with the model's step function.
+conformance = []

@@ -1106,6 +1106,46 @@ impl Node {
     }
 }
 
+/// What the model's step function keeps for a party, read off the node's own fields, and what
+/// the tests need to name the model event of a vote: the proposals the node holds and the
+/// parent it extends. Nothing here is computed for the view.
+#[cfg(feature = "conformance")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConformanceView {
+    pub height: u64,
+    pub round: u32,
+    /// 0 propose, 1 prevote, 2 precommit.
+    pub step: u8,
+    pub locked: Option<(u32, Hash)>,
+    pub valid: Option<(u32, Hash)>,
+    pub prev: Hash,
+    /// (round, block, valid round) of every proposal held for the current height.
+    pub proposals: Vec<(u32, Hash, i64)>,
+    pub prevote_timer: bool,
+    pub precommit_timer: bool,
+}
+
+#[cfg(feature = "conformance")]
+impl Node {
+    pub fn conformance_view(&self) -> ConformanceView {
+        ConformanceView {
+            height: self.height,
+            round: self.round,
+            step: self.step as u8,
+            locked: self.locked,
+            valid: self.valid,
+            prev: self.prev,
+            proposals: self
+                .proposals
+                .iter()
+                .map(|(r, p)| (*r, p.block.hash(), p.valid_round))
+                .collect(),
+            prevote_timer: self.prevote_timer,
+            precommit_timer: self.precommit_timer,
+        }
+    }
+}
+
 /// The message log and the nodes. `None` marks a corrupt seat.
 pub struct Net {
     pub chain: Arc<Chain>,
