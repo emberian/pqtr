@@ -340,7 +340,9 @@
    "secret_share_manager.rs": "a file of the Aptos repository",
    "fast-confirmation.md": "a file of the Ethereum consensus specifications",
    "isa-audit3": "a lane name; its report is audit-3.md",
-   "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
+   "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record",
+   "isa-consA3": "a lane name; its report is report-isa-consA3.md",
+   "ethresear-26040-herold-post.txt": "third-party text (the forum post), not archived"
   },
   "superseded_sections": [
    "True, in the old draft, and not in",
