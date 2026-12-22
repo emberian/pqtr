@@ -233,6 +233,7 @@ name = "function-release"
 version = "0.1.0"
 dependencies = [
  "libcrux-ml-kem",
+ "pqtr-conformance",
  "pqtr-core",
  "pqtr-sched",
  "zeroize",
@@ -570,6 +571,10 @@ dependencies = [
  "opaque-debug",
  "universal-hash",
 ]
+
+[[package]]
+name = "pqtr-conformance"
+version = "0.0.0"
 
 [[package]]
 name = "pqtr-core"

@@ -11,3 +11,8 @@ pqtr-sched = { path = "../../crates/pqtr-sched" }
 pqtr-core = { path = "../../crates/pqtr-core" }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
 zeroize = "1.9"
+
+[dev-dependencies]
+# The harness of tests/conformance.rs, which runs a batch against code generated from the
+# Isabelle model (crates/pqtr-conformance/scripts/build-runner.sh builds that runner).
+pqtr-conformance = { path = "../../crates/pqtr-conformance" }
