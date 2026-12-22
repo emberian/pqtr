@@ -1,0 +1,25 @@
+{
+ "log2_q": 26.0,
+ "N": 2048,
+ "t": 1366,
+ "field_bits": 16,
+ "ell": 16,
+ "privacy_threshold_information_theoretic": 1350,
+ "privacy_threshold_2^128_search": 1358,
+ "wrong_shares": 0,
+ "worst_noise_over_q4": 0.592,
+ "kappa_from_t_random_sets": [
+  true,
+  true,
+  true
+ ],
+ "t_minus_1_shares_consistent_with_other_kappa": true,
+ "other_identity_key_opens_share": false,
+ "sizes": {
+  "c1_bytes": 1408,
+  "per_member_bytes": 4.0,
+  "ciphertext_bytes_without_aead": 9600.0,
+  "S_per_member_bytes": 64,
+  "S_ciphertext_bytes": 132480
+ }
+}
