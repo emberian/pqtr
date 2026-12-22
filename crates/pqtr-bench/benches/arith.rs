@@ -343,7 +343,8 @@ fn v3s_block(c: &mut C) {
         epoch: 1,
         pool: 0,
     };
-    for (n, degree) in [(100usize, 33usize)] {
+    {
+        let (n, degree) = (100usize, 33usize);
         let sh = ShamirCtx::new(p.q, n);
         let spec = V3sSpec {
             rows: 384,
@@ -447,7 +448,7 @@ fn small_fields(c: &mut C) {
         let a: Vec<u32> = (0..N).map(|_| rng.below(Q as u64) as u32).collect();
         let a_arr: [u32; N] = a.as_slice().try_into().unwrap();
         g.bench_function("ntt-256/old", |b| {
-            b.iter_batched_ref(|| a_arr, |v| pqtr_tske::ring::ntt(v), BatchSize::SmallInput)
+            b.iter_batched_ref(|| a_arr, pqtr_tske::ring::ntt, BatchSize::SmallInput)
         });
         g.bench_function("ntt-256/new", |b| {
             b.iter_batched_ref(|| a.clone(), |v| ntt.forward(v), BatchSize::SmallInput)
@@ -455,7 +456,7 @@ fn small_fields(c: &mut C) {
         g.bench_function("intt-256/old", |b| {
             b.iter_batched_ref(
                 || a_arr,
-                |v| pqtr_tske::ring::intt(v),
+                pqtr_tske::ring::intt,
                 BatchSize::SmallInput,
             )
         });
