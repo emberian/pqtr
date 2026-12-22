@@ -77,17 +77,20 @@ impl Drop for Limbs {
     }
 }
 
-/// `<row, x> mod q` for a row of at most `2^31` entries.
+/// `<row, x> mod q` for reduced `x` and a row of at most `2^31` entries
+/// (and at most `2^bits` of them, which only matters for a modulus below
+/// `2^31`).
 pub fn row_dot(zq: Zq62, row: &[i8], x: &Limbs) -> u64 {
     assert_eq!(row.len(), x.len());
-    assert!(row.len() <= 1 << 31);
-    // |sum| <= 2^31 * 2^31 in each limb.
+    // Each limb sum stays below 2^31 * 2^31, and the whole sum below
+    // len * q <= q * 2^bits, the range of `reduce_wide`.
+    assert!(row.len() as u64 <= 1 << zq.bits().min(31));
     let (mut lo, mut hi) = (0i64, 0i64);
     for ((&r, &a), &b) in row.iter().zip(&x.lo).zip(&x.hi) {
         lo += r as i64 * a as i64;
         hi += r as i64 * b as i64;
     }
-    // |total| < 2^94; reduce its absolute value and restore the sign.
+    // Reduce the absolute value and restore the sign.
     let total = lo as i128 + ((hi as i128) << LIMB);
     let sign = (total >> 127) as u128;
     let abs = ((total as u128) ^ sign).wrapping_sub(sign);

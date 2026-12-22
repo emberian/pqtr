@@ -49,6 +49,11 @@ impl Zq62 {
         }
     }
 
+    /// Bit length of `q`.
+    pub const fn bits(self) -> u32 {
+        self.bits
+    }
+
     /// The Shoup form of a public `w < q`. Not constant time in `w`.
     pub const fn factor(self, w: u64) -> Factor {
         assert!(w < self.q);
