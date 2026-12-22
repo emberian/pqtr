@@ -1116,68 +1116,22 @@
    ]
   },
   "search": [
-   "docs/reports/",
-   "docs/",
-   "docs/papers/consensus-release/",
-   "docs/papers/consensus-release/isabelle/",
-   "docs/papers/consensus-release/lanes/",
-   "docs/papers/consensus-release/lanes/L4-crypthol-games/",
-   "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/"
+   "docs/design/",
+   "docs/design/scripts/atomic-commit/",
+   "proofs/atomic-commit/"
   ],
   "prefer": [
    "docs/design/scripts/atomic-commit/"
   ],
   "aliases": {
-   "L1": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L1-trapdoor-ibe/report.md"
-   ],
-   "L9": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L9-mlkem-dkg/report.md"
-   ],
-   "L12": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L12-full-quorum/report.md"
-   ],
-   "L16": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L16-landscape/report.md"
-   ],
-   "L19": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L19-timing-bribery/report.md"
-   ],
-   "L20": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L20-c1-audit/audit.md"
-   ],
-   "L21": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L21-tmlkem-audit/audit.md"
-   ],
-   "crosscheck": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/tendermint-crosscheck.md"
-   ],
-   "audit-3": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-3.md"
-   ],
-   "audit-4": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4.md"
-   ],
-   "audit-4-astra": [
-    "workshop",
-    "docs/papers/consensus-release/lanes/L4-crypthol-games/audit/audit-4-astra.md"
-   ],
    "D": [
     "pqois",
     "docs/design/atomic-commit.md"
    ]
   },
-  "not_references": {},
+  "not_references": {
+   "refs-extra.bib": "merged into refs.bib and removed"
+  },
   "superseded_sections": [
    "True, in the old draft, and not in"
   ],

@@ -60,6 +60,7 @@ class Archive:
     def __init__(self, name, trees, run, root, source=None):
         self.name, self.p, self.trees, self.run, self.root = name, papers()[name], trees, run, root
         self.key, self.home, self.src = source_of(self.p, source)
+        self.others = [tuple(q["source"]) for n, q in papers().items() if n != name]
         self.out = root / "archive"
         self.review = root / "review"
         self.out.mkdir(parents=True)
@@ -90,6 +91,9 @@ class Archive:
         """Take one file. A file of the paper's own directory is taken only when papers.json names it."""
         if key == self.key and f.startswith(self.home + "/") and not named:
             self.excluded[f"{key}:{f}"] = "in the paper's own directory: a draft or working notes"
+            return
+        if any((key, f.split("/")[:len(d.split("/"))]) == (k, d.split("/")) for k, d in self.others):
+            self.excluded[f"{key}:{f}"] = "in the directory of another paper of the series"
             return
         for pat, reason in self.p["exclude"].items():
             if re.search(pat, f):

@@ -71,17 +71,17 @@ class Evidence:
                 break
         else:
             forced = None
-        bases = list(dict.fromkeys([self.beside + "/", self.src + "/", self.home + "/", ""])) + self.p.get("search", [])
-        for r in self.trees.values():
-            if forced and r.key != forced:
-                continue
-            for b in ([""] if forced else bases):
-                full = os.path.normpath(b + tok)
-                if full in r.fileset:
-                    return "ok", [(r.key, full)]
-                inside = [f for f in r.files if f.startswith(full + "/")]
-                if inside:
-                    return "dir", [(r.key, full)]
+        own = list(dict.fromkeys([self.beside + "/", self.src + "/", self.home + "/"]))
+        if forced:
+            tries = [(self.trees[forced], "")]
+        else:                                         # beside the notes first, then as written, then the usual places
+            tries = [(self.trees[self.key], b) for b in own] + [(r, b) for b in [""] + self.p.get("search", []) for r in self.trees.values()]
+        for r, b in tries:
+            full = os.path.normpath(b + tok)
+            if full in r.fileset:
+                return "ok", [(r.key, full)]
+            if any(f.startswith(full + "/") for f in r.files):
+                return "dir", [(r.key, full)]
         if "*" in tok:
             hits = [(r.key, f) for r in self.trees.values() if not forced or r.key == forced for f in r.files
                     if fnmatch.fnmatch(f, tok) or fnmatch.fnmatch(f, "*/" + tok)]
