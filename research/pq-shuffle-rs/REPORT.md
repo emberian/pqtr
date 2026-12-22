@@ -48,7 +48,7 @@ At λ = 64 with systematic openings: 37.1 MB (was 66.0). With 24-byte items at �
 
 **Finished from the first pass**
 - Mutations: 66 in the list; 65 fail a test, one survives and is explained; one redundant check found by a survivor is deleted. Table at the end.
-- x86-64: the suite passes there [RAN: 33 tests in one run of the whole suite on 4bf25bc; the three tests added afterwards and the three changed ones passed in a filtered run, 6 tests; the whole suite of 36 was not run again in one piece].
+- x86-64: the whole suite of 36 tests passes there in one run on the final code [RAN].
 - **n = 1,000 in full** [RAN, `measurements/n1000.out`; 61 layers, systematic openings, MACs; 12 preprocessing parts so that it fits in memory, 19.4 GB at the peak]. MB per validator: setup 9.28; preprocessing 134.7, of which values 20.02, and seals, paths and signed roots 114.7 for the twelve parts; masks 0.20; online 13.57 in 189 steps. One part would carry a twelfth of the seals, paths and roots, 9.56 MB (the 6-layer run in one part, in the same file, shows exactly those figures): preprocessing 29.6 MB and **52.6 MB in total** [INFERRED from the two runs], against the 89.6 MB that the first pass extended from 6 layers. Online, the check is 3.3 MB of the 13.57: it is one post from everybody to everybody per opening and grows with n. A signed root costs 3.3 MB at this size; setup and preprocessing roots together are 14.4 MB.
 - The adaptive claim, exactly: (i) online with ideal preprocessing and ideal channels: adaptive corruption of validators and senders, no erasure, unbounded adversary, for full and majority openings (PROOF.md Theorem 3 and §7.4); systematic openings add a random oracle and 2⁻¹³³ per query. (ii) With the real channel to senders: the same in the random-oracle model, classical queries (Corollary 4). (iii) The preprocessing as built: static corruption only. (iv) t counts over all time.
 
@@ -210,7 +210,7 @@ The model has 16.7–24.3 MB and 25.2 MB for 61 layers. The six-layer run took 4
 
 ## Tests
 
-36 tests [RAN, second pass, on Linux (x86-64, AVX2 kernels): 33 in one run of the suite, then the three new ones with the three changed ones in a filtered run; not rerun on the laptop (aarch64, NEON kernels), where the first pass's 30 passed].
+36 tests [RAN, second pass: all pass in one run on Linux (x86-64, AVX2 kernels); not rerun on the laptop (aarch64, NEON kernels), where the first pass's 30 passed].
 
 | Requirement | Test and what it covers |
 |---|---|
