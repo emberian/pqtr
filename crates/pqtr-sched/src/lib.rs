@@ -6,6 +6,7 @@ mod envelope;
 mod lanes;
 mod linear;
 mod master;
+mod mint;
 mod opening;
 mod ots;
 mod policy;
@@ -19,6 +20,7 @@ pub use envelope::{Access, Disclosure, open_branch, seal_branches, sealed_to, se
 pub use lanes::{Clock, Decision, Evidence, Resolution, Resolver};
 pub use linear::{LinearPolicy, SumRelease};
 pub use master::Master;
+pub use mint::{Cascade, Class, KeyList, Mint, Mixer, PadMint, Purchase, Spend};
 pub use opening::KeyOpening;
 pub use ots::{OneTimeKey, OneTimeSignature};
 pub use policy::{Formula, Roster};
@@ -95,6 +97,10 @@ pub enum Error {
     Unacknowledged,
     /// The two receipts do not assign one ticket to two holders.
     NotDoubleAssignment,
+    /// The key is not in the minted list of its class and epoch.
+    NotListed,
+    /// The listed key has paid for a reservation already.
+    KeySpent,
 }
 
 impl std::fmt::Display for Error {

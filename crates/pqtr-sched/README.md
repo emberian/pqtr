@@ -452,6 +452,30 @@ from public data and adds nothing to a member's own commitment.
   the member at that position, and the two key hashes differ. It refutes
   the row record, not the member.
 
+### Admission
+
+* Class = id:u16 with a payload length L. A cell's plaintext is
+  len:u32 || payload || zeros, 4 + L bytes; a frame of another length or
+  with a fill that is not zero is refused. Every public ciphertext of a
+  class under one policy has one length.
+* Purchase = account (32) || class:u16 || epoch:u64 || per key one hidden
+  value. Under the pad mint a hidden value is holder XOR pad, 32 bytes.
+  Under a cascade of m mixers it is, from the outside in, per mixer an
+  ML-KEM-768 ciphertext c (1088) to the mixer's key and the body sealed
+  under X(`pqtr/v2/mint-layer` || shared secret || c, 32 bytes) with
+  associated data `pqtr/v2/mint-layer`, around the 32-byte holder;
+  32 + 1136m bytes. Layer i's encapsulation coins are
+  X(`pqtr/v2/mint-layer` || coins || i:u32, 32 bytes).
+* Key list of a class and epoch: the opened holders in ascending order,
+  each once.
+* Spend = class:u16 || epoch:u64 || T || holder (32) || one-time signature
+  (608) over D(`pqtr/v2/admission-spend` || class || epoch || T ||
+  holder); 691 bytes. The key that signed is the listed key; it is
+  recovered from the signature. Funding reference =
+  D(`pqtr/v2/admission-spend-ref` || Spend). The list charges a
+  reservation whose tag and holder the posted spend names, once per
+  listed key.
+
 ### Lanes
 
 A resolution (kind, outcomes, deadline, verifier parameters) is founded

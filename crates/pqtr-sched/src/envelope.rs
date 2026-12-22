@@ -300,6 +300,12 @@ impl Access {
         self.formula.leaves.len()
     }
 
+    /// The length of a public ciphertext for a plaintext of this length:
+    /// it depends on the policy's shape and on nothing the sender chooses.
+    pub fn sealed_len(&self, plaintext: usize) -> usize {
+        self.header.len() + 1 + 32 + WRAP * self.wraps() + body::OVERHEAD + plaintext
+    }
+
     /// The roster tags, in roster order.
     pub fn tags(&self) -> Vec<Tag> {
         self.rosters.iter().map(|r| r.tag).collect()
@@ -378,7 +384,7 @@ impl Access {
         self.seal(ctx, plaintext, &key, Some((ct.as_ref(), &ss)), None)
     }
 
-    fn seal(
+    pub(crate) fn seal(
         &self,
         ctx: &[u8],
         plaintext: &[u8],
