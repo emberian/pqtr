@@ -20,6 +20,7 @@
 //!
 //! Release of the stored vector works like phase 4 on the other fingerprint.
 use crate::{
+    auth::{self, Identities, Kind, SIGNATURE_BITS},
     corr::{CorrAudit, Correlations},
     field::{ExtField, PrimeField, least_non_residue, mask_mul},
     rng::{Hash, Rng, h256},
@@ -162,6 +163,11 @@ pub enum Msg<'a, F, K> {
     SigmaOpening(&'a mut Option<K>),
     TOpen(&'a mut Option<TOpen<F, K>>),
     Release(&'a mut Option<Release<F, K>>),
+    /// Simulator fault after signing but before delivery.
+    Signature {
+        kind: Kind,
+        signature: &'a mut Vec<u8>,
+    },
     /// Asked on abort: does the party open its seeds?
     SeedOpening(&'a mut bool),
 }
@@ -263,6 +269,7 @@ pub struct Public<F, K> {
 pub struct Traffic {
     /// Bits sent (point-to-point and broadcast) per validator, by stage.
     pub sent: BTreeMap<Stage, Vec<u64>>,
+    pub signatures: usize,
 }
 impl Traffic {
     fn add(&mut self, stage: Stage, who: usize, n: usize, bits: u64) {
@@ -332,6 +339,8 @@ pub struct Session<F: PrimeField, K: ExtField<F>> {
     stored_nonce: Vec<Vec<Hash>>,
     stored_challenge: Vec<Vec<K>>,
     commitments: Commitments,
+    signing: Option<std::sync::Arc<Identities>>,
+    context: Hash,
 }
 
 fn enc_f<F: PrimeField>(out: &mut Vec<u8>, v: &[F]) {
@@ -477,6 +486,32 @@ impl Deviations {
     }
 }
 
+/// Sign after the sender has chosen the message. The destination checks the
+/// signature before consuming the batch. Private deals stay point-to-point.
+#[allow(clippy::too_many_arguments)]
+fn authenticate<F: PrimeField, K: ExtField<F>>(
+    signing: Option<&Identities>,
+    context: &Hash,
+    author: usize,
+    index: usize,
+    kind: Kind,
+    stage: Stage,
+    body: &[u8],
+    adv: &mut dyn Adversary<F, K>,
+    public: &Public<F, K>,
+    traffic: &mut Traffic,
+) -> bool {
+    let Some(ids) = signing else { return true };
+    let hash = auth::digest(context, kind, author, index, body);
+    let mut sig = ids.sign(author, &hash);
+    if adv.corrupt().contains(&author) {
+        adv.act(author, Msg::Signature { kind, signature: &mut sig }, public);
+    }
+    traffic.add(stage, author, ids.verify.len(), SIGNATURE_BITS);
+    traffic.signatures += 1;
+    auth::verify(&ids.verify[author], &hash, &sig)
+}
+
 pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
     setup: &Setup<'_, F, K, S>,
     coins: &mut dyn SharedCoins<F>,
@@ -510,7 +545,21 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         sigma_opens: Vec::new(),
         t_opens: Vec::new(),
     };
+    // Ideal commitments retain the original exhaustive toy functionality.
+    let signing = (setup.commitments == Commitments::Hash).then(|| std::sync::Arc::new(Identities::new(n)));
+    let context = if signing.is_some() {
+        let mut c = Vec::new();
+        for (i, &v) in setup.committee.iter().enumerate() {
+            c.extend_from_slice(&(v as u64).to_le_bytes());
+            c.extend_from_slice(&corr.commitment(i));
+        }
+        h256(&[b"session", &setup.session, &(n as u64).to_le_bytes(), &(keys as u64).to_le_bytes(), &c])
+    } else {
+        setup.session
+    };
     let session = |outcome, traffic, public, dealt_to| Session {
+        context,
+        signing: signing.clone(),
         outcome,
         traffic,
         public,
@@ -548,6 +597,27 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         Outcome::Abort(Abort { stage, blamed: who.into_iter().map(Blame::Validator).collect(), public_key_visible: false })
     };
 
+    macro_rules! signed {
+        ($who:expr,$kind:ident,$stage:ident,$index:expr,$body:expr) => {
+            if signing.is_some()
+                && !authenticate(
+                    signing.as_deref(),
+                    &context,
+                    $who,
+                    $index,
+                    Kind::$kind,
+                    Stage::$stage,
+                    $body,
+                    adv,
+                    &public,
+                    &mut traffic,
+                )
+            {
+                return session(direct(Stage::$stage, [$who].into()), traffic, public, Vec::new());
+            }
+        };
+    }
+
     // ---- 1. Products -------------------------------------------------------------------------
     let trees: Vec<_> =
         (0..members).map(|i| MuTree::new(&corr.member(i).mu, masked, corr.salt_key(i), setup.session)).collect();
@@ -567,7 +637,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         if corrupt.contains(&v) {
             adv.act(v, Msg::Products(&mut intended[i]), &public);
         }
-        public.product_commits.push(hash_products(&intended[i]));
+        let digest = hash_products(&intended[i]);
+        signed!(v, ProductCommit, Products, 0, &digest);
+        public.product_commits.push(digest);
         traffic.add(Stage::Products, v, n, 512 + (masked * (1 + d) + d) as u64 * fbits);
     }
     public.product_opens = intended.iter().cloned().map(Some).collect();
@@ -577,6 +649,11 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             let snapshot = public.clone();
             adv.act(v, Msg::ProductsOpening(&mut opening), &snapshot);
             public.product_opens[i] = opening;
+        }
+    }
+    for (i, &v) in setup.committee.iter().enumerate() {
+        if let Some(open) = &public.product_opens[i] {
+            signed!(v, Products, Products, 0, &hash_products(open));
         }
     }
     let unopened: BTreeSet<usize> = (0..members)
@@ -605,6 +682,17 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         let mut proofs: Vec<_> = zeros.iter().map(|&k| trees[i].open(&corr.member(i).mu, k)).collect();
         if corrupt.contains(&v) {
             adv.act(v, Msg::ZeroOpenings(&mut proofs), &public);
+        }
+        if !proofs.is_empty() && signing.is_some() {
+            let mut body = Vec::new();
+            for proof in &proofs {
+                enc_f(&mut body, &proof.value);
+                body.extend_from_slice(&proof.salt);
+                for h in &proof.path {
+                    body.extend_from_slice(h);
+                }
+            }
+            signed!(v, Zeros, Products, 0, &body);
         }
         if proofs.len() != zeros.len() || proofs.iter().zip(&zeros).any(|(p, &k)| !p.verifies(k, masked, d, opened[i].root))
         {
@@ -685,6 +773,19 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             }
         }
     }
+    if signing.is_some() {
+        // One private envelope per nonempty (dealer,recipient) window.
+        for (recipient, inbox) in dealt_to.iter().enumerate() {
+            for group in inbox.chunk_by(|a, b| a.0 == b.0) {
+                let mut body = Vec::new();
+                for &(_, round, value) in group {
+                    body.extend_from_slice(&(round as u64).to_le_bytes());
+                    enc_f(&mut body, &[value]);
+                }
+                signed!(group[0].0, Deal, Deal, recipient, &body);
+            }
+        }
+    }
     // Vandermonde extraction: output `g = round * outputs + o` is `sum_d points[d]^o R_{d,round}`.
     let powers: Vec<Vec<F>> = (0..n)
         .map(|d| {
@@ -726,6 +827,11 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
         dev.note(v, d != honest);
         traffic.add(Stage::Conversion, v, n, (keys * conv) as u64 * fbits);
+        signed!(v, Conversion, Conversion, 0, &{
+            let mut body = Vec::new();
+            enc_f(&mut body, &d);
+            body
+        });
         public.conv_opens.push(d);
     }
     let opened: Vec<F> = (0..keys * conv).map(|g| public.conv_opens.iter().fold(F::ZERO, |s, d| s + d[g])).collect();
@@ -763,6 +869,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
         dev.note(j, (cs.clone(), ct.clone()) != honest);
         traffic.add(Stage::Fingerprint, j, n, keys as u64 * 512);
+        signed!(j, ShareCommit, Fingerprint, 0, &[cs.as_flattened(), ct.as_flattened()].concat());
         public.share_commits.push((cs, ct));
     }
     // The challenge is fixed by everything committed so far.
@@ -801,6 +908,12 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
         dev.note(j, (fs.clone(), ft.clone()) != honest);
         traffic.add(Stage::Fingerprint, j, n, keys as u64 * 2 * kbits);
+        signed!(j, Fingerprint, Fingerprint, 0, &{
+            let mut body = Vec::new();
+            enc_k(&mut body, &fs);
+            enc_k(&mut body, &ft);
+            body
+        });
         public.fingerprints.push((fs, ft));
     }
     let mut at_zero = Vec::new();
@@ -860,7 +973,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         if corrupt.contains(&v) {
             adv.act(v, Msg::Sigma(&mut intended[i]), &public);
         }
-        public.sigma_commits.push(hash_sigma(intended[i]));
+        let digest = hash_sigma(intended[i]);
+        signed!(v, MacCommit, Mac, 0, &digest);
+        public.sigma_commits.push(digest);
         traffic.add(Stage::Mac, v, n, 256 + kbits);
     }
     public.sigma_opens = intended.iter().copied().map(Some).collect();
@@ -870,6 +985,11 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             let snapshot = public.clone();
             adv.act(v, Msg::SigmaOpening(&mut opening), &snapshot);
             public.sigma_opens[i] = opening;
+        }
+    }
+    for (i, &v) in setup.committee.iter().enumerate() {
+        if let Some(s) = public.sigma_opens[i] {
+            signed!(v, Mac, Mac, 0, &hash_sigma(s));
         }
     }
     let unopened: BTreeSet<usize> = (0..members)
@@ -905,6 +1025,25 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             p.public.len() == keys
                 && p.blind.len() == keys
                 && p.nonce.len() == keys
+                && (signing.is_none()
+                    || authenticate(
+                        signing.as_deref(),
+                        &context,
+                        j,
+                        0,
+                        Kind::Output,
+                        Stage::Output,
+                        &{
+                            let mut b = Vec::new();
+                            for k in 0..keys {
+                                b.extend_from_slice(&hash_share(mode, b"public", &p.public[k], p.blind[k], &p.nonce[k]));
+                            }
+                            b
+                        },
+                        adv,
+                        &public,
+                        &mut traffic,
+                    ))
                 && (0..keys).all(|k| {
                     p.public[k].len() == public_len
                         && match mode {
@@ -987,6 +1126,19 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
             let mode = self.commitments;
             let valid = post.as_ref().is_some_and(|p| {
                 p.stored.len() == len
+                    && (self.signing.is_none()
+                        || authenticate(
+                            self.signing.as_deref(),
+                            &self.context,
+                            j,
+                            key,
+                            Kind::Release,
+                            Stage::Release,
+                            &hash_share(mode, b"stored", &p.stored, p.blind, &p.nonce),
+                            adv,
+                            &self.public,
+                            &mut self.traffic,
+                        ))
                     && match mode {
                         Commitments::Hash => {
                             hash_share(mode, b"stored", &p.stored, p.blind, &p.nonce) == self.public.share_commits[j].0[key]

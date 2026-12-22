@@ -737,3 +737,45 @@ fn toy_slot_selection_preserves_the_enumeration() {
     }
     assert!(counts.iter().all(|&n| n > 0));
 }
+
+#[test]
+fn signed_envelopes_reject_mutations_at_every_stage() {
+    use crate::auth::Kind;
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"zero slots");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"signatures"]));
+    for (kind, stage) in [
+        (Kind::ProductCommit, Stage::Products),
+        (Kind::Products, Stage::Products),
+        (Kind::Zeros, Stage::Products),
+        (Kind::Deal, Stage::Deal),
+        (Kind::Conversion, Stage::Conversion),
+        (Kind::ShareCommit, Stage::Fingerprint),
+        (Kind::Fingerprint, Stage::Fingerprint),
+        (Kind::MacCommit, Stage::Mac),
+        (Kind::Mac, Stage::Mac),
+        (Kind::Output, Stage::Output),
+        (Kind::Release, Stage::Release),
+    ] {
+        let mut adv = adversary(
+            &[1],
+            Box::new(move |_, msg, _| {
+                if let Msg::Signature { kind: k, signature } = msg {
+                    if k == kind {
+                        signature[0] ^= 1;
+                    }
+                }
+            }),
+        );
+        let mut s = run(&st, &mut coins(), &mut adv);
+        match kind {
+            Kind::Output => {
+                assert_eq!(s.bad_output_shares, [1].into());
+                assert_keys_ok(&mut s, &mut Honest::new());
+            }
+            Kind::Release => assert_eq!(s.release(0, &mut adv).unwrap().1, [1].into()),
+            _ => assert_eq!(blamed(&s), (stage, only(1)), "{kind:?}"),
+        }
+    }
+}

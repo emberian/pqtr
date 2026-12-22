@@ -11,6 +11,7 @@
 //! Every member commits to a private seed before sending any setup messages. The pairwise
 //! OT and DPF messages can be regenerated from the two opened member seeds.
 use crate::{
+    auth::{self, Identities, Kind, SIGNATURE_BITS},
     corr::{CorrAudit, Correlations, MemberCorr},
     dpf::{self, DpfKey, Prg, Scratch},
     field::{L_DEG, L5, least_non_residue},
@@ -260,6 +261,7 @@ struct Log {
     members: [usize; 2],
     ot: Hash,
     transcript: Transcript,
+    signatures: [Vec<u8>; 2],
 }
 
 pub struct DealtPcg {
@@ -268,7 +270,28 @@ pub struct DealtPcg {
     commitments: Vec<Hash>,
     seeds: Vec<Hash>,
     logs: Vec<Log>,
+    context: Hash,
+    verification: Vec<pqtr_core::sig::VerifyKey>,
+    seed_signatures: Vec<Vec<u8>>,
     pub stats: PcgStats,
+}
+
+fn pair_digest(
+    context: &Hash,
+    ids: [usize; 2],
+    side: usize,
+    ot: &Hash,
+    commitments: &[Hash],
+    transcript: &Transcript,
+) -> Hash {
+    let body = h256(&[
+        ot,
+        &commitments[ids[0]],
+        &commitments[ids[1]],
+        &transcript.bits[side].to_le_bytes(),
+        &transcript.digest[side],
+    ]);
+    auth::digest(context, Kind::Pair, ids[side], ids[1 - side], &body)
 }
 
 fn material(p: &QaParams, seed: &Hash) -> (Sparse, Ext) {
@@ -443,6 +466,25 @@ impl DealtPcg {
         let prg = Prg::new();
         let start = Instant::now();
         let commitments: Vec<_> = seeds.iter().map(|s| h256(&[b"batch commitment", s])).collect();
+        let context = h256(&[
+            b"pair session",
+            public_seed,
+            &ot_context,
+            &p.log_n.to_le_bytes(),
+            &(p.c as u64).to_le_bytes(),
+            &p.log_t.to_le_bytes(),
+        ]);
+        let identities = Identities::new(members);
+        let seed_signatures: Vec<_> = commitments
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                let digest = auth::digest(&context, Kind::Seed, i, 0, h);
+                let signature = identities.sign(i, &digest);
+                assert!(auth::verify(&identities.verify[i], &digest, &signature));
+                signature
+            })
+            .collect();
         let inputs: Vec<_> = seeds.iter().map(|s| material(p, s)).collect();
         let xi: Vec<_> = inputs.iter().map(|(e, _)| expand_own(p, &a, e)).collect();
         let own = start.elapsed();
@@ -451,7 +493,7 @@ impl DealtPcg {
                 Mutex::new(Acc {
                     p: xi[i].iter().copied().map(squares).collect(),
                     mac: xi[i].iter().map(|v| inputs[i].1.scale(v.0[0])).collect(),
-                    sent: 256,
+                    sent: 256 + SIGNATURE_BITS,
                     bits: inputs[i].0.bits(p) + 12 * EXT_DEG as u64,
                 })
             })
@@ -489,6 +531,14 @@ impl DealtPcg {
                             let ot_elapsed = start.elapsed();
                             let out = pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], change.filter(|m| !is_ot(m)));
                             setup.finish().expect("record pair transcript");
+                            let signing = Instant::now();
+                            let signatures = std::array::from_fn(|side| {
+                                let hash = pair_digest(&context, ids, side, &ot, &commitments, &transcript);
+                                let signature = identities.sign(ids[side], &hash);
+                                assert!(auth::verify(&identities.verify[ids[side]], &hash, &signature));
+                                signature
+                            });
+                            let signing_time = signing.elapsed();
                             for (side, who) in ids.into_iter().enumerate() {
                                 let (pp, mm) = (&out.prod[side], &out.mac[side]);
                                 let mut g = acc[who].lock().unwrap();
@@ -498,12 +548,12 @@ impl DealtPcg {
                                     }
                                     g.mac[s] = g.mac[s] + mm[s];
                                 }
-                                g.sent += transcript.bits[side];
+                                g.sent += transcript.bits[side] + SIGNATURE_BITS;
                                 g.bits += out.bits;
                             }
                             let mut g = shared.lock().unwrap();
-                            g.0.push(Log { members: ids, ot, transcript });
-                            g.1 += out.keygen + ot_elapsed;
+                            g.0.push(Log { members: ids, ot, transcript, signatures });
+                            g.1 += out.keygen + ot_elapsed + signing_time;
                             g.2 += out.expand;
                             g.3 = out.bits;
                         }
@@ -545,6 +595,9 @@ impl DealtPcg {
             };
             let pcg = DealtPcg {
                 params,
+                context,
+                verification: identities.verify[..size].to_vec(),
+                seed_signatures: seed_signatures[..size].to_vec(),
                 corr,
                 commitments: commitments[..size].to_vec(),
                 seeds: seeds[..size].to_vec(),
@@ -581,6 +634,15 @@ impl Correlations<F, Ext> for DealtPcg {
     }
     fn audit(&self) -> CorrAudit {
         assert_eq!(self.logs.len(), self.stats.pairs);
+        for (i, h) in self.commitments.iter().enumerate() {
+            if !auth::verify(
+                &self.verification[i],
+                &auth::digest(&self.context, Kind::Seed, i, 0, h),
+                &self.seed_signatures[i],
+            ) {
+                return CorrAudit::BadSource;
+            }
+        }
         let mut bad: std::collections::BTreeSet<_> = self
             .seeds
             .iter()
@@ -592,6 +654,12 @@ impl Correlations<F, Ext> for DealtPcg {
         let inputs: Vec<_> = self.seeds.iter().map(|s| material(&self.params, s)).collect();
         for log in &self.logs {
             let ids = log.members;
+            for side in 0..2 {
+                let hash = pair_digest(&self.context, ids, side, &log.ot, &self.commitments, &log.transcript);
+                if !auth::verify(&self.verification[ids[side]], &hash, &log.signatures[side]) {
+                    return CorrAudit::BadSource;
+                }
+            }
             if ids.iter().any(|&i| h256(&[b"batch commitment", &self.seeds[i]]) != self.commitments[i]) {
                 continue;
             }
@@ -645,6 +713,12 @@ mod tests {
         first.logs[0].transcript.digest[0][0] ^= 1;
         assert_eq!(first.audit(), CorrAudit::BadSource);
         first.logs[0].transcript.digest[0][0] ^= 1;
+        first.logs[0].signatures[1][0] ^= 1;
+        assert_eq!(first.audit(), CorrAudit::BadSource);
+        first.logs[0].signatures[1][0] ^= 1;
+        first.seed_signatures[1][0] ^= 1;
+        assert_eq!(first.audit(), CorrAudit::BadSource);
+        first.seed_signatures[1][0] ^= 1;
         first.seeds[1][0] ^= 1;
         assert_eq!(first.audit(), CorrAudit::Deviators([1].into()));
     }

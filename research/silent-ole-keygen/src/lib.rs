@@ -4,6 +4,7 @@
 //! See `REPORT.md` for the protocol, what is built and what is a stub.
 #![forbid(unsafe_code)]
 
+pub mod auth;
 pub mod corr;
 pub mod dpf;
 pub mod field;
