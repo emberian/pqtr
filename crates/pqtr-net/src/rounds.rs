@@ -18,7 +18,7 @@ use pqtr_bft::codec::{CodecError, Reader, Wire, decode};
 use pqtr_bft::msg::{Extension, Slot};
 use pqtr_bft::node::App;
 use pqtr_core::auth::{
-    Address, Branch, Closed, Delivery, Opening, PUBLIC, Roots, Transcript, branch_len,
+    Address, Branch, Closed, Delivery, Handle, Opening, PUBLIC, Roots, Transcript, branch_len,
 };
 use pqtr_core::{Hash, keccak, sig::VerifyKey};
 use std::cell::RefCell;
@@ -43,6 +43,7 @@ pub struct Received {
 struct Sent {
     address: Address,
     body: Vec<u8>,
+    handle: Option<Handle>,
 }
 
 struct Inner {
@@ -57,6 +58,7 @@ struct Inner {
     early: BTreeMap<(u64, u32), Vec<u8>>,
     roots: Roots,
     received: BTreeMap<u64, Vec<Received>>,
+    sent: BTreeMap<u64, Vec<Received>>,
     coins: Vec<Hash>,
     /// Bytes of broadcasts on record, headers and all, and of private
     /// frames that opened.
@@ -135,7 +137,11 @@ impl Wire for ReadBundle {
             };
             let len = u32::take(r)? as usize;
             let body = r.bytes(len)?.to_vec();
-            messages.push(Sent { address, body });
+            messages.push(Sent {
+                address,
+                body,
+                handle: None,
+            });
         }
         let salt = Wire::take(r)?;
         let group = match <Option<(u32, u32)> as Wire>::take(r)? {
@@ -206,6 +212,7 @@ impl Party {
             early: BTreeMap::new(),
             roots: Roots::new(keys),
             received: BTreeMap::new(),
+            sent: BTreeMap::new(),
             coins: vec![],
             posted: 0,
             private: 0,
@@ -229,11 +236,15 @@ impl Party {
     /// [PUBLIC]. False if a message at this address was sent before.
     pub fn send(&self, address: Address, body: Vec<u8>) -> bool {
         let mut inner = self.0.borrow_mut();
-        let new = inner.open.register(address, &body).is_some();
-        if new {
-            inner.sends.push(Sent { address, body });
+        let handle = inner.open.register(address, &body);
+        if handle.is_some() {
+            inner.sends.push(Sent {
+                address,
+                body,
+                handle,
+            });
         }
-        new
+        handle.is_some()
     }
 
     /// Wait for the open round to end.
@@ -252,11 +263,23 @@ impl Party {
         inner.received.get(&round).cloned().unwrap_or_default()
     }
 
+    /// What this validator sent in a round that it has closed, with what
+    /// opens each message to anybody: a dealer repairs from here.
+    pub fn sent(&self, round: u64) -> Vec<Received> {
+        let inner = self.0.borrow();
+        inner.sent.get(&round).cloned().unwrap_or_default()
+    }
+
     /// Does this message open under the statement on record?
     pub fn readable(&self, m: &Received, round: u64) -> bool {
         let inner = self.0.borrow();
         let roots = &inner.roots;
         roots.readable(m.from, slot(round), &m.address, &m.body, &m.opening)
+    }
+
+    /// Read the record itself.
+    pub fn with_roots<R>(&self, f: impl FnOnce(&Roots) -> R) -> R {
+        f(&self.0.borrow().roots)
     }
 
     /// The digest of the statement on record for a sender and round.
@@ -300,6 +323,16 @@ impl Inner {
         }
         let closed = open.close([0; 32]);
         let mut sends = std::mem::take(&mut self.sends);
+        let own = |s: &Sent| {
+            Some(Received {
+                from: self.seat,
+                address: s.address,
+                body: s.body.clone(),
+                opening: closed.opening(s.handle?)?,
+            })
+        };
+        self.sent
+            .insert(round, sends.iter().filter_map(own).collect());
         sends.sort_by_key(|s| s.address.to);
         let mut data = vec![];
         let mut rest = sends.into_iter().peekable();
@@ -468,6 +501,7 @@ mod tests {
         let sent = |to, k: u8| Sent {
             address: address(to, u32::from(k)),
             body: vec![k; 40],
+            handle: None,
         };
         for to in [0, 3, PUBLIC] {
             for k in 0..3 {

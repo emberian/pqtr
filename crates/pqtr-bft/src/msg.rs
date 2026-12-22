@@ -257,9 +257,8 @@ impl Ratify {
         })
     }
 
-    /// The closing digest is signed and not sent: every member holds it.
     pub fn wire_len(&self) -> usize {
-        32 + 8 + 8 + 32 + 4 + self.ext.wire_len() + SIG_LEN
+        32 + 8 + 8 + 32 + 32 + 4 + self.ext.wire_len() + SIG_LEN
     }
 
     fn enc(&self) -> Hash {
@@ -285,7 +284,8 @@ pub struct Record {
 
 impl Record {
     pub fn wire_len(&self) -> usize {
-        self.votes.iter().map(Vote::wire_len).sum::<usize>()
+        4 + self.votes.iter().map(Vote::wire_len).sum::<usize>()
+            + 4
             + self.ratifies.iter().map(Ratify::wire_len).sum::<usize>()
     }
 
@@ -416,8 +416,10 @@ impl Block {
             + 32
             + 4
             + 4
+            + 4
             + self.items.iter().map(|i| 4 + i.len()).sum::<usize>()
             + self.record.wire_len()
+            + 1
             + self.handoff.as_ref().map_or(0, |_| 40)
     }
 }
@@ -563,7 +565,7 @@ impl Commit {
     }
 
     pub fn wire_len(&self) -> usize {
-        4 + self.votes.iter().map(Vote::wire_len).sum::<usize>()
+        4 + 4 + self.votes.iter().map(Vote::wire_len).sum::<usize>()
     }
 }
 
@@ -768,6 +770,7 @@ impl Proposal {
 
     pub fn wire_len(&self) -> usize {
         4 + 1
+            + self.valid_round.map_or(0, |_| 4)
             + 4
             + 4
             + SIG_LEN
@@ -805,13 +808,14 @@ impl Msg {
         }
     }
 
+    /// The length of its encoding (`codec`).
     pub fn wire_len(&self) -> usize {
-        match self {
+        1 + match self {
             Self::Proposal(p) => p.wire_len(),
             Self::Vote(v) => v.wire_len(),
             Self::Ratify(r) => r.wire_len(),
             Self::Commit { block, commit } => block.wire_len() + commit.wire_len(),
-            Self::App { bytes, .. } => 4 + bytes.len(),
+            Self::App { bytes, .. } => 4 + 4 + bytes.len(),
         }
     }
 }

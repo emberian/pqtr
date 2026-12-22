@@ -9,10 +9,13 @@ HOSTS.json is a file of yours, not of this repository:
     {"a": {"ssh": null, "bind": "127.0.0.1", "dir": "/scratch/pqtr",
            "binary": "/path/pqtr-node", "most": 8},
      "b": {"ssh": "alias", "bind": "192.168.1.5", ..., "wrap": "nice -n 10",
-           "via": "tunnel"}}
+           "tunnel": true}}
 
 `ssh` null is this machine. `bind` must be a loopback or private address;
-the node refuses any other. `most` caps the processes the host is given
+the node refuses any other. A host with `"tunnel": true` is not on the
+others' network: it binds loopback, goes last in --on so that its seats dial
+the others and never the reverse, and reaches them through the ssh
+connection of this script (`ssh -R`, bound to loopback there). `most` caps the processes the host is given
 whatever is asked for. `wrap` goes before the command, for a memory cap.
 
 A run copies the committee file and the host's own keys to a fresh
@@ -82,6 +85,28 @@ def cut(text, n):
     return {"from_ms": a, "until_ms": b, "groups": [int(s >= n - k) for s in range(n)]}
 
 
+def tunnels(hosts, places, spec):
+    """Routes for the hosts behind a tunnel, and the ssh processes."""
+    routes, started = [], []
+    for k, h in enumerate(hosts):
+        if not h.spec.get("tunnel"):
+            if any(g.spec.get("tunnel") for g in hosts[:k]):
+                sys.exit("hosts with a tunnel go last in --on")
+            continue
+        command = SSH + ["-N", "-o", "ExitOnForwardFailure=yes"]
+        for seat, place in enumerate(places):
+            if place is h:
+                continue
+            if place.spec.get("tunnel"):
+                sys.exit("one host with a tunnel at a time")
+            address = spec["validators"][seat]["address"]
+            local = "127.0.0.1:" + address.rsplit(":", 1)[1]
+            routes.append({"from": h.name, "seat": seat, "address": local})
+            command += ["-R", f"{local}:{address}"]
+        started.append(command + [h.spec["ssh"]])
+    return routes, started
+
+
 def make_spec(args, places):
     n = args.n
     profile = json.load(open(args.profile)) if args.profile else None
@@ -131,7 +156,13 @@ def execute(args):
     out = os.path.abspath(args.out)
     os.makedirs(out)
     first = hosts[0]
+    spec["routes"], commands = tunnels(hosts, places, spec)
+    links = [subprocess.Popen(c, stdin=subprocess.DEVNULL) for c in commands]
     try:
+        if links:
+            time.sleep(3)
+            if any(p.poll() is not None for p in links):
+                sys.exit("a tunnel did not open")
         for h in hosts:
             h.dir = h.run(f"mkdir -p {h.spec['dir']} && mktemp -d {h.spec['dir']}/run.XXXXXX").decode().strip()
         # The keys are made on the first host and pass through here.
@@ -170,6 +201,9 @@ def execute(args):
         for h in hosts:
             if h.dir:
                 collect(h, out)
+        for p in links:
+            p.terminate()
+            p.wait()
     summary = summarize(out)
     print(json.dumps(summary, indent=1))
     return 0 if summary["agree"] and summary["finished"] == summary["expected"] else 1

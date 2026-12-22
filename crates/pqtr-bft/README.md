@@ -87,7 +87,7 @@ Simulated: the network and its clock, storage (a value in memory), and all membe
 process. The simulator's rosters remember which signatures were found good (`Roster::remembering`)
 so that n nodes check each signature once.
 
-Not here: a byte encoding of messages (`Msg::wire_len` counts what one would take), an aggregate
+The byte form of messages is `codec`, and `Msg::wire_len` is its length exactly. Not here: an aggregate
 proof in place of a list of signatures, collectors, weighted rotation of proposers, fork recovery,
 a choice of the next roster by the chain itself (rosters are in `Config`), and rate limits against
 peers that send garbage.

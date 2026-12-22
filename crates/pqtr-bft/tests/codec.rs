@@ -81,6 +81,7 @@ fn messages_and_storage_survive_the_wire() {
         let back: Msg = decode(&bytes).unwrap();
         assert_eq!(format!("{back:?}"), format!("{m:?}"));
         assert_eq!(encode(&back), bytes);
+        assert_eq!(m.wire_len(), bytes.len());
     }
     for d in &decided {
         let back: Decided = decode(&encode(d)).unwrap();
