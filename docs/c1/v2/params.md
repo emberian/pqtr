@@ -177,6 +177,15 @@ Sections 1 to 6 are the derivation as first written and are kept for the record.
 
 `gamma_dec = gamma_key = 12.6` covers both blocks. A flat secret with zero blinding passes up to 5.25 times the honest norm without retrying [RAN R-13].
 
+Since the small dealing proof (`small-dealing-proof.md` §10; `IMPLEMENTATION_NOTES.md` §9) every figure of this table is unchanged: the matrices, the blinding widths, B′ and the detection lemma are the same, and the lemma is now applied to a secret fixed before R for every schedule. The proof adds two integers [RAN `c1v2_dealproof_masked_combination_count_is_the_integer_rule`, `c1v2_dealing_message_sizes_at_n100_match_bounds_py`]:
+
+| | P-R4096, n = 100, f = 33 | P-R4096-N2000, n = 2000, f = 666 |
+|---|---|---|
+| masked combinations t₁ (least t with C(n−1, f+2)·M^t·2^192 ≤ q^t; M = 13,056 for Prep, 8,576 for the DKG) | 6 | 42 |
+| projected combinations t₂ per block | 4 | 4 |
+| per hash query: inconsistent acceptors (Prep; DKG) | 2^-194.8; 2^-198.4 | 2^-198.1; 2^-223.6 |
+| per hash query: a wrong norm vector | q⁻⁴ = 2^-244 | 2^-248 |
+
 ### 7.3 The key bound and decryption failure
 
 - B_z (`Setup::b_z`, the triangle bound of theorem.md §7): 2^54.40 at (100, 33) and 2^55.53 at (2000, 666); 2·B_z/q = 0.021 and 0.023.

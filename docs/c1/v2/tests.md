@@ -56,6 +56,16 @@ Rules:
 - **`c1v2_dkg_vk_only_from_a_closed_transcript`** (added 2026-12-22). A validator with one dealer's verdict open refuses to make vk and aggregates nothing; with the transcript closed the same call gives vk. Mutation: the refusal removed.
 - **R-18 `c1v2_theorem_conditions_hold_at_the_profiles`** (added 2026-12-22). Conditions (C1) to (C4) of theorem.md evaluated from the constants of both profiles, (C4) with the tail allowance of the hint bound and (C2) with `NTRU_GS_BOUND`; a mask width half a percent narrower fails (C4).
 - **`c1v2_profile_must_cover_n_and_f`** also asserts (2026-12-22) that a profile whose modulus is below the range of the detection lemma (q < 40 times the norm the V3S check proves) is refused. Mutation: the check removed.
+- **The dealing proof** (added 2026-12-22 with `small-dealing-proof.md`; `src/tests/dealproof.rs`, and R-10 restated for it: 384 rows, a proof bound to its session and dealer, one share off the polynomial rejected by the masked combinations, a ×64 secret rejected by the norm check).
+  - `c1v2_dealproof_honest_dealing_is_accepted_by_everyone`: completeness against term-by-term arithmetic, at three shapes and without masked combinations.
+  - `c1v2_dealproof_malformed_dealings_are_rejected`: 34 kinds of malformed dealing, each rejected by the expected parties with the expected verdict. Mutations: each check, the mask in the leaf, the opening's place in the tree, every range, the powers of γ.
+  - `c1v2_dealproof_challenges_are_bound_to_what_precedes_them`: γ follows the root; R follows g; D follows g and v₀; all follow the session, the dealer and the shape. Mutations: each input dropped.
+  - `c1v2_dealproof_shares_checked_together_get_the_verdicts_they_get_alone`; `c1v2_dealproof_masked_combination_count_is_the_integer_rule` (t₁ against a second big-integer library and `bounds.py`; mutation: one fewer); `c1v2_dealproof_sizes_match_bounds_py` and `c1v2_dealing_message_sizes_at_n100_match_bounds_py` (byte for byte).
+  - `c1v2_dealproof_whoever_accepts_holds_shares_of_one_polynomial`: every g a dealer could publish for shares mixed from three polynomials.
+  - `c1v2_dealproof_inconsistent_accepting_set_needs_the_masked_combinations_off`: the search of `small-dealing-proof.md` §2.5 at toy size succeeds without masked combinations and never with them.
+  - `c1v2_dealing_malformed_proofs_blame_the_dealer_and_only_the_dealer`, `c1v2_dealing_header_digest_covers_the_proof`: blame and the signature, in a session.
+  - `c1v2_shares_on_two_polynomials_are_refused_by_the_masked_combinations` (`unique_w.rs`): the dealer of the two-certificate schedule is convicted at every challenge. Mutation: no masked combinations in a session; check (b) removed.
+  - `c1v2_dealproof_n2000_dealing_is_accepted` (`#[ignore]`, by name): one dealing at n = 2000, t₁ = 42.
 
 ## C. What a test run must report
 

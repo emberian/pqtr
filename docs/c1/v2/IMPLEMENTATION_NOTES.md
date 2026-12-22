@@ -7,6 +7,8 @@ Test names refer to `crates/pqtr-c1/src/tests/`; run one with `cargo test --rele
 
 ## 0. Summary
 
+**Update, 2026-12-22, the dealing proof.** The 384-polynomial V3S proof is replaced by the small dealing proof (§9). A5's figures are superseded: a validator receives 7.22 MiB per pool at n = 100 and 470.5 MiB at n = 2000, in place of 19.36 MiB and 5.06 GiB. §4's table and the rows of §3 about the V3S check describe the code before that.
+
 **Update, 2026-12-22.** A1 and A2 are closed by a different lemma and P2-8 by a protocol change; §7 below says how. Rows A1 and A2 of the table and §2.1, §2.2 describe the state before that and are kept for the record; the figures in force are in §7 and in `params.md` §7.
 
 Open issues that affect a security or liveness claim (as of 2026-12-21):
@@ -276,3 +278,48 @@ Commits `e199a06`, `89dae4d`, `111f99f`, `779c4ca`, `ccfca9b`. Tests named below
 6. **`min_honest_dkg_dealers`.** (C4) is evaluated with it and `Setup::try_new` requires n − 2f ≥ it; no code path used f+1 in its place. A comment in `dkg_round4` said f+1 and was corrected.
 
 **Not done.** Rules 1 to 7 of `consistency-liveness.md` (chain-assigned pools, the retry, `Done` on chain, late envelopes). A7 and A8 are open as in §0, and the adversary-only release under A7 is reproduced by `c1v2_adversary_alone_obtains_a_key_when_one_validator_lacks_the_pool`, which asserts the failure. No agreed place for posted keys. `consistency-liveness.md` §2.11 has the state and the design that was worked out. Slot-bound mode and the echo: the echo is sent when the certificate is verified, which in that mode is before the decision; not analysed.
+
+
+## 9. The small dealing proof (2026-12-22, later still)
+
+Commits `19c0c89` (the proof as a module with its own tests) and `acc1c61` (dealings use it; the old proof is deleted). Design, proof, the referee's report and the proof as built: `small-dealing-proof.md` (§10 is the code) and `small-dealing-proof/REFEREE.md`. Tests named below are in `src/tests/dealproof.rs` unless another file is given.
+
+1. **What a dealer publishes.** For the dealing: one Merkle root over every party's shares of every block and its mask share, and t₁ masked combinations g of all committed coordinates. For each block: the norm vector v₀ = R·x + y and four projected combinations u without their constant terms. γ is derived from the root, R from the root and the digest of g, D from those and v₀ (`v3s::Shape::statement`, `combination_points`, `matrix_seed`, `projection_challenge`). Before: the 384 polynomials R·x(X) + y(X) per block, with R from the root alone.
+2. **What it proves that the old proof did not.** For every schedule and every n: all honest validators that ever accept under one header hold shares of one polynomial, and that polynomial is fixed before R (`small-dealing-proof.md` §10.2). The old proof gave share consistency for an adversarially chosen set of acceptors only by a union bound that holds at n = 100 and is void at n ≥ 1000, and gave the norm for such a set at no n. Uniqueness of w and the norm bound of every qualified dealer with f + 1 honest holders now hold whatever messages are late. `proven_slack` is unchanged (11.05 and 12.46), so is `gamma_dec = gamma_key = 12.6`, and no input of the estimates moves.
+3. **t₁** is `Setup::masked_combinations`, the least t with C(n−1, f+2)·M^t·2^192 ≤ q^t in integer arithmetic (`v3s::masked_combinations`; M = 13,056 for Prep, 8,576 for the DKG at d = 4096): 6 at n = 100, 42 at n = 2000 with P-R4096-N2000. It is part of the shape of every proof. [RAN `c1v2_dealproof_masked_combination_count_is_the_integer_rule`; mutations `v3s-one-combination-fewer`, `v3s-one-combination-fewer-in-session`]
+4. **One commitment and one family of masked combinations per dealing** (the referee's optional item 8, taken). It is sound because every challenge of the dealing is derived from one statement digest that holds the one root, and every matrix also from the digest of g; there is no second root that could be changed after a matrix is seen. An envelope holds one opening: each block's shares, the mask share, one salt, one path.
+5. **The honest dealer's redraw** is of the whole dealing (fresh y for every block, masks, coefficients, salts; the same secrets) when some block's norm vector is above its bound. Lemma L's conditional law per block is unchanged (`small-dealing-proof.md` §10.2).
+6. **Sizes** [RAN `c1v2_dealproof_sizes_match_bounds_py`, `c1v2_dealing_message_sizes_at_n100_match_bounds_py`, `bounds.py` §7], replacing the table of §4:
+
+   | | n = 100, P-R4096 | n = 2000, P-R4096-N2000 |
+   |---|---|---|
+   | DKG header | 103.0 KB → 8,928 B | 1.99 MB → 244,169 B |
+   | DKG envelope | 66.0 KB → 66,008 B | 67.3 KB → 67,616 B |
+   | DKG received per validator | 16.1 MiB → 7.15 MiB | 3.83 GiB → 594.7 MiB |
+   | Prep header | 202,574 → 12,863 B | 3,973,454 → 267,791 B |
+   | Prep envelope | 100,383 → 100,168 B | 102,399 → 102,336 B |
+   | Prep received per validator per pool (committee 2f + 1) | 19.36 → 7.22 MiB | 5.06 GiB → 470.5 MiB |
+   | Prep sent per committee member per pool | 9.77 → 9.57 MiB | 199.1 → 195.5 MiB |
+
+   At n = 2000 the envelopes are 130.1 MiB of the 470.5 a validator receives per pool and the headers 340.4 MiB, of which the masked combinations are 276.0 MiB. The DKG at n = 2000 receives more than a Prep pool because all 2000 validators deal.
+7. **Blame is unchanged in rule and re-tested.** A header whose proof fails the public check (length, range, norm) is invalid for everyone and leaves no evidence object; a committed envelope that fails the receiver's check is opened by an `Open` complaint that the judge finds true, and the dealer alone is named; an `Open` complaint against a good envelope names its author. [RAN `c1v2_dealing_malformed_proofs_blame_the_dealer_and_only_the_dealer`, `c1v2_dealing_complaints_blame_only_the_guilty` (`dkg.rs`, unchanged), and the unchanged table of expected verdicts in `pqtr-bench`'s `dealings_checked_together_match_one_at_a_time`.]
+8. **The two-certificate schedule of §8 item 1 has no dealing to start from.** The dealer that moved two validators' shares and waited for a zero column of R is refused by both at every challenge. [RAN `c1v2_shares_on_two_polynomials_are_refused_by_the_masked_combinations` (`unique_w.rs`): 1469 valid headers, 6 with the zero column, both validators complain in all, the dealer is convicted, nobody else is named.] The earlier reproduction still runs, with `Mechanism::MaskedCombinations` and `V3sRows384` off; both switches exist only under `cfg(test)`. The echo rule stays in the release path (`small-dealing-proof.md` §10.5).
+9. **Shapes** (§8 item 5, restated): the lengths of g and u are products with the degree and are computed with checked arithmetic in one place (`Shape::lens`); the receiver's check validates the proof's lengths and ranges itself and does not rely on the public check having run. [RAN `c1v2_v3s_refuses_a_shape_before_it_allocates` (`shapes.rs`); mutations `v3s-shape-product-wraps`, `v3s-point-any-degree`, `v3s-share-shape-unchecked`]
+10. **§3's rows for the dealing proof, as they are now.**
+
+    | Mechanism | Test that fails without it |
+    |---|---|
+    | 384 rows; every challenge bound to session and dealer; norm check | `c1v2_v3s_384_rows_and_fs_binding` (`dkg.rs`) |
+    | check (b), the masked combinations; check (c), the projected combinations | `c1v2_dealproof_malformed_dealings_are_rejected` |
+    | γ after the root; R after g; D after g and v₀; the shape in every challenge | `c1v2_dealproof_challenges_are_bound_to_what_precedes_them` |
+    | the mask share is committed; an opening is the committed one; ranges | `c1v2_dealproof_malformed_dealings_are_rejected` |
+    | the powers of γ start at 1 | the same test, "an error in the first coordinate with the opposite error in the masks" |
+    | a session's proofs have masked combinations | `c1v2_shares_on_two_polynomials_are_refused_by_the_masked_combinations` |
+    | the signature covers g and u | `c1v2_dealing_header_digest_covers_the_proof` |
+    | a bad public part makes the header invalid for everyone | `c1v2_dealing_malformed_proofs_blame_the_dealer_and_only_the_dealer` |
+
+**Not done, and known costs.**
+- The digest of g is computed twice per received dealing: once inside the header's signed digest and once for the challenges (224 kB of Keccak at n = 2000). Hashing the digest of g into the header digest and keeping it with the proof would remove one pass; it needs a cached value that every test which edits g would have to invalidate, and was left out.
+- `research/c1-nonce-matrix` builds against the new API (`DealingSpec::new`); the sizes and timings in its `REPORT.md` were taken with the old proof and were not re-run.
+- The design's two further ideas (`small-dealing-proof.md` §5 and §9: a matrix shared by a pool; digests of g on the board with the polynomials in the envelopes) are not designed and not built.
+- A7 and A8 are as in §8.
