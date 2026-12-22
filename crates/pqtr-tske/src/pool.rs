@@ -12,6 +12,13 @@ pub struct PoolPublic {
     pub setup: Arc<Setup>,
     /// Dealers whose contributions are in the keys.
     pub qualified: Vec<Seat>,
+    /// Dealers named for an oversized projection: their contributions were
+    /// opened and are not in the keys.
+    pub named: Vec<Seat>,
+    /// Per slot, the named dealers' part of what the validators' shares add
+    /// up to. The shares were committed before anyone was named, so they
+    /// are shares of the key plus this; a combiner subtracts it.
+    pub correction: Vec<Vec<u32>>,
     /// Per slot, the sign candidate in force: it selects the leaf of each
     /// validator's share commitment.
     pub cand: Vec<u32>,
@@ -53,7 +60,9 @@ impl PoolPublic {
     pub fn new(setup: Arc<Setup>, public: Public) -> Self {
         Self {
             setup,
-            qualified: public.qualified,
+            qualified: public.active,
+            named: public.named,
+            correction: public.correction,
             cand: public.cand,
             signs: public.signs,
             t: public.t,

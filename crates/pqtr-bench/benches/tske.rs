@@ -5,7 +5,7 @@ use pqtr_bench::{CpuTime, Rng};
 use pqtr_core::{Slot, keccak};
 use pqtr_tske::dkg::{Phase, Projection, Public, opening_committed};
 use pqtr_tske::field::{self, Fp, Xof};
-use pqtr_tske::params::{FP, K, KN, N, Q, SLOT_COORDS, Setup};
+use pqtr_tske::params::{FP, K, KN, N, Q, Setup};
 use pqtr_tske::release::{SignedRelease, combine, verify_release};
 use pqtr_tske::ring::{self, Poly, PolyVec};
 use pqtr_tske::shamir::{Domain, fp_interpolate, fp_poly_eval, poly_eval};
@@ -217,14 +217,14 @@ fn dealing(c: &mut C) {
         });
         let root = keccak(&[b"root"]);
         g.bench_function(format!("projection-derive/n{n}"), |b| {
-            b.iter(|| Projection::derive(setup, black_box(&root), 0))
+            b.iter(|| Projection::derive(setup, black_box(&root), 0, 0))
         });
-        let proj = Projection::derive(setup, &root, 0);
+        let proj = Projection::derive(setup, &root, 0, 0);
         let x: Vec<u32> = (0..2 * KN as u32).map(|i| i * 7919 % Q).collect();
         g.bench_function(format!("projection-apply/n{n}"), |b| {
             b.iter(|| proj.apply(black_box(&x)))
         });
-        let _ = (SLOT_COORDS, Phase::Commit);
+        let _ = Phase::Commit;
     }
     // Whole network in one process, all phases, all validators (uses every core).
     let n = 16;

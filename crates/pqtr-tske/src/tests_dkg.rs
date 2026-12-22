@@ -11,6 +11,7 @@ use crate::sim::*;
 use crate::tests::*;
 use crate::validator::*;
 use pqtr_core::keccak;
+use std::sync::Arc;
 
 fn rng(tag: &str) -> Xof {
     Xof::new(&[b"test-dkg", tag.as_bytes()])
@@ -67,7 +68,7 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
     let public = Public {
         seed2: keccak(&[b"any second seed"]),
         projs: (0..setup.slots.len())
-            .map(|b| Projection::derive(setup, &keccak(&[b"any sign seed"]), b))
+            .map(|b| Projection::derive(setup, &keccak(&[b"any sign seed"]), b, 0))
             .collect(),
         ..Public::default()
     };
@@ -89,7 +90,7 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
     let mut delta = vec![0u32; coords];
     let mut x = rng("privacy-delta");
     for b in 0..setup.slots.len() {
-        let base = b * SLOT_COORDS;
+        let base = b * setup.slot_coords();
         // Any change of s, compensated in e, y, mu and z so that t, v and
         // the constant terms of the fingerprints stay put.
         let ds: PolyVec = std::array::from_fn(|_| std::array::from_fn(|_| x.fq()));
@@ -138,8 +139,8 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
     );
     let t = real.public_t(setup);
     assert_eq!(t, other.public_t(setup));
-    let v = real.projection(setup, &public.projs);
-    assert_eq!(v, other.projection(setup, &public.projs));
+    let v = real.projection(setup, &public.projs, 0);
+    assert_eq!(v, other.projection(setup, &public.projs, 0));
     assert_eq!(
         real.ties(setup, dealer, &public, &t, &v),
         other.ties(setup, dealer, &public, &t, &v)
@@ -225,9 +226,10 @@ fn aligned_secret(value: u32) -> impl Fn(usize) -> Option<Vec<u32>> {
 
 /// A dealer whose contribution is far too long cannot get it into a key: its
 /// projection is over the bound whichever way it posts it, the dealer is
-/// named, and the pool is abandoned.
+/// named, its contribution is opened and leaves the key, and the pool
+/// completes in a second pass.
 #[test]
-fn an_oversized_contribution_is_named_and_the_pool_abandoned() {
+fn an_oversized_contribution_is_named_and_leaves_the_key() {
     for variant in 0..4 {
         let world = World::new("oversized", 7, None, slots(1..2, &[0, 1]));
         let corrupt = [5, 6];
@@ -241,7 +243,7 @@ fn an_oversized_contribution_is_named_and_the_pool_abandoned() {
                     6,
                     &mut rng("oversized"),
                     &aligned_secret(8),
-                    &|_| None,
+                    &|_, _| None,
                     &|_, _| {},
                 );
                 puppet(vals, 6).dealing = Some(d);
@@ -270,17 +272,19 @@ fn an_oversized_contribution_is_named_and_the_pool_abandoned() {
             }
             repost(moves, vals, 6, Body::Fingerprint { t, wt, h, v, w });
         });
-        let gone = run_dkg(
+        let mut out = run_dkg(
             &world.setup,
             world.honest_except("oversized", &corrupt),
             &mut adv,
             beacons("oversized"),
         )
-        .err()
-        .unwrap_or_else(|| panic!("variant {variant}: a contribution of norm 362 is in a key"));
-        assert_eq!(gone.stall, Stall::Oversized);
-        assert_eq!(gone.faults.keys().collect::<Vec<_>>(), [&6]);
-        let faults = &gone.faults[&6];
+        .unwrap_or_else(|e| panic!("variant {variant}: {e:?}"));
+        assert_eq!((out.passes, out.pool.named.clone()), (2, vec![6]));
+        assert_eq!(out.pool.qualified, (0..6).collect::<Vec<Seat>>());
+        assert_keys_are_signed_sums(&out, &[]);
+        assert_honest_outcome(&world, &mut out, &corrupt);
+        assert_eq!(out.faults.keys().collect::<Vec<_>>(), [&6]);
+        let faults = &out.faults[&6];
         let over = [Fault::Oversized { slot: 0 }, Fault::Oversized { slot: 1 }];
         assert_eq!(faults[faults.len() - 2..], over);
         match variant {
@@ -290,6 +294,115 @@ fn an_oversized_contribution_is_named_and_the_pool_abandoned() {
             _ => assert_eq!(faults.len(), 2),
         }
     }
+}
+
+/// Corrupt dealers named one after the other each leave the key, and the
+/// pool completes. Seat 6 commits a contribution eight times too long and
+/// is named in the first pass. Seat 5 commits an honest contribution and a
+/// second mask far too wide, which shows only when the second pass uses it,
+/// and is named there. With three passes the third is clean and the keys
+/// are those of the five honest dealers. With two the pool is lost, and
+/// both seats are named.
+#[test]
+fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
+    for masks in [3, 2] {
+        let (vks, keys) = roster(b"named", 7);
+        let all = (0..7).collect();
+        let setup = Setup::with_masks(9, 1, 0, vks, all, slots(1..2, &[0, 1]), 4, masks).unwrap();
+        let world = World {
+            setup: Arc::new(setup),
+            keys,
+        };
+        let corrupt = [5, 6];
+        let mut adv = Puppets::new(&world, "named", &corrupt);
+        adv.before = Box::new(|phase, view, vals| {
+            if phase == Phase::Commit {
+                let wide = |_: usize, pass: usize| (pass == 1).then(|| vec![1500u32; ROWS]);
+                let long = aligned_secret(8);
+                let (none, keep) = (|_: usize, _: usize| None, |_: usize, _: &mut [u32]| {});
+                let d6 = Dealing::generate_with(view.setup, 6, &mut rng("named-6"), &long, &none, &keep);
+                let d5 = Dealing::generate_with(view.setup, 5, &mut rng("named-5"), &|_| None, &wide, &keep);
+                puppet(vals, 6).dealing = Some(d6);
+                puppet(vals, 5).dealing = Some(d5);
+            }
+        });
+        let result = run_dkg(
+            &world.setup,
+            world.honest_except("named", &corrupt),
+            &mut adv,
+            beacons("named"),
+        );
+        if masks == 2 {
+            let gone = result.err().expect("two passes, and a dealer named in each");
+            assert_eq!(gone.stall, Stall::Oversized);
+            assert_eq!(gone.faults.keys().collect::<Vec<_>>(), [&5, &6]);
+            continue;
+        }
+        let mut out = result.unwrap();
+        assert_eq!((out.passes, out.pool.named.clone()), (3, vec![6, 5]));
+        assert_eq!(out.pool.qualified, (0..5).collect::<Vec<Seat>>());
+        assert_eq!(out.faults.keys().collect::<Vec<_>>(), [&5, &6]);
+        assert!(out.pool.correction.iter().all(|c| c.iter().any(|&x| x != 0)));
+        assert_keys_are_signed_sums(&out, &[]);
+        assert_honest_outcome(&world, &mut out, &corrupt);
+    }
+    // A setup has between one and three passes.
+    let (vks, _) = roster(b"named", 7);
+    for masks in [0, 4] {
+        let all = (0..7).collect();
+        let refused = Setup::with_masks(9, 1, 0, vks.clone(), all, slots(1..2, &[0]), 4, masks);
+        assert_eq!(refused.err(), Some(SetupError::Masks));
+    }
+}
+
+/// The three beacons of a generation taken from an earlier pool: each is
+/// the released key of a slot set aside for its point, bound to the new
+/// generation and to the point.
+#[test]
+fn beacons_come_from_released_keys_of_an_earlier_pool() {
+    let world = World::new("beacon-source", 7, None, slots(1..4, &[OUTCOME_ANY, 0]));
+    let mut first = run_dkg(
+        &world.setup,
+        world.honest_except("beacon-source", &[]),
+        &mut Silent,
+        beacons("genesis"),
+    )
+    .unwrap();
+    let (vks, keys) = roster(b"beacon-source", 7);
+    let next = Setup::new(9, 1, 1, vks, (0..7).collect(), slots(10..11, &[0])).unwrap();
+    let next = World {
+        setup: Arc::new(next),
+        keys,
+    };
+    let mut key_of = |slot: usize| {
+        let releases = release_all(&mut first, &world, slot);
+        combine(&first.pool, slot, &releases).unwrap()
+    };
+    // Slots 0, 2 and 4 are the rounds' any-outcome slots.
+    let keys = [key_of(0), key_of(2), key_of(4)];
+    let other = key_of(1);
+    let from = |i: usize, setup: &Setup, point| generation_beacon(&first.pool, 2 * i, &keys[i], setup, point);
+    let found = (
+        from(0, &next.setup, BeaconPoint::AfterCommit).unwrap(),
+        from(1, &next.setup, BeaconPoint::Closed).unwrap(),
+        from(2, &next.setup, BeaconPoint::AfterShareCommit).unwrap(),
+    );
+    // One key gives another value for another point, and none for the
+    // generation it came from, for a slot with an outcome, or when it is
+    // not the slot's key.
+    assert_ne!(from(1, &next.setup, BeaconPoint::AfterCommit), Some(found.1));
+    assert_eq!(from(1, &world.setup, BeaconPoint::Closed), None);
+    let closed = BeaconPoint::Closed;
+    assert_eq!(generation_beacon(&first.pool, 1, &other, &next.setup, closed), None);
+    assert_eq!(generation_beacon(&first.pool, 2, &other, &next.setup, closed), None);
+    let mut out = run_dkg(
+        &next.setup,
+        next.honest_except("beacon-next", &[]),
+        &mut Silent,
+        found,
+    )
+    .unwrap();
+    assert_honest_outcome(&next, &mut out, &[]);
 }
 
 /// A contribution of twice the honest length is within what one dealer may
@@ -307,7 +420,7 @@ fn a_contribution_of_twice_the_honest_length_stays_in() {
                     seat,
                     &mut rng("double"),
                     &aligned_secret(2),
-                    &|_| None,
+                    &|_, _| None,
                     &|_, _| {},
                 );
                 puppet(vals, seat).dealing = Some(d);
@@ -530,8 +643,11 @@ fn a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict() {
         tree: true,
         ..receiving
     };
+    // The dealing is gone; the hint of the second pass, made from it, stays
+    // until the verdict.
     let posted = Holdings {
         dealing: false,
+        spare_hints: 1,
         ..summing
     };
     let want = [
@@ -579,7 +695,7 @@ fn committing_a_kernel_vector_of_a_guessed_projection_is_caught() {
     let world = World::new("projection", 7, None, slots(1..2, &[0]));
     let corrupt = [6];
     let guess = keccak(&[b"pqtr/tske/v1/seed-signs", &world.setup.id]);
-    let guessed = Projection::derive(&world.setup, &guess, 0);
+    let guessed = Projection::derive(&world.setup, &guess, 0, 0);
     let unit = |i: usize| {
         let mut e = vec![0u32; 2 * KN];
         e[i] = 1;
@@ -606,23 +722,23 @@ fn committing_a_kernel_vector_of_a_guessed_projection_is_caught() {
                 6,
                 &mut rng("projection"),
                 &|_| Some(secret.clone()),
-                &|_| None,
+                &|_, _| None,
                 &|_, _| {},
             );
             puppet(vals, 6).dealing = Some(d);
         }
     });
-    let gone = run_dkg(
+    let mut out = run_dkg(
         &world.setup,
         world.honest_except("projection", &corrupt),
         &mut adv,
         beacons("projection"),
     )
-    .err()
-    .unwrap_or_else(|| panic!("a contribution of norm {length:.0} is in a key"));
-    assert_eq!(gone.stall, Stall::Oversized);
-    assert_eq!(gone.faults.keys().collect::<Vec<_>>(), [&6]);
-    assert_eq!(gone.faults[&6].last(), Some(&Fault::Oversized { slot: 0 }));
+    .unwrap();
+    assert_eq!(out.pool.named, vec![6], "a contribution of norm {length:.0} is in a key");
+    assert_eq!(out.faults.keys().collect::<Vec<_>>(), [&6]);
+    assert_eq!(out.faults[&6].last(), Some(&Fault::Oversized { slot: 0 }));
+    assert_honest_outcome(&world, &mut out, &corrupt);
 }
 
 /// Vectors built to wrap around q under the projection do not come out short.
@@ -650,7 +766,7 @@ fn wraparound_vectors_fail_the_projection() {
     for (k, shape) in shapes.iter().enumerate() {
         let mut smallest = u64::MAX;
         for trial in 0..200u32 {
-            let proj = Projection::derive(&world.setup, &keccak(&[&trial.to_le_bytes()]), k);
+            let proj = Projection::derive(&world.setup, &keccak(&[&trial.to_le_bytes()]), k, 0);
             smallest = smallest.min(norm2(proj.apply(shape)));
         }
         assert!(
@@ -673,7 +789,7 @@ fn aligned_contributions_do_not_add_up_in_the_key() {
     let all: Vec<Seat> = (0..n as Seat).collect();
     let setup = Setup::new(9, 1, 0, vks, all.clone(), slots(1..2, &[0])).unwrap();
     let seed = keccak(&[b"aligned seed"]);
-    let proj = Projection::derive(&setup, &seed, 0);
+    let proj = Projection::derive(&setup, &seed, 0, 0);
     let mut x = rng("aligned");
     let common = vec![2u32; 2 * KN];
     let alone = (norm2(common.iter().copied()) as f64).sqrt();
@@ -907,8 +1023,8 @@ fn the_signs_depend_on_the_board_and_the_beacon() {
     );
     let unit: Vec<u32> = (0..2 * KN as u32).map(|i| (i == 0) as u32).collect();
     assert_ne!(
-        Projection::derive(&world.setup, &one, 0).apply(&unit),
-        Projection::derive(&world.setup, &two, 0).apply(&unit)
+        Projection::derive(&world.setup, &one, 0, 0).apply(&unit),
+        Projection::derive(&world.setup, &two, 0, 0).apply(&unit)
     );
 }
 

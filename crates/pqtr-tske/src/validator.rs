@@ -34,12 +34,12 @@
 use crate::dkg::{
     Board, Body, Deal, Opening, Phase, Post, Projection, Public, Signs, centered, commit_root,
     deal_challenge, deal_leaf, deal_weights, opening_committed, opening_shape_ok, proj_challenge,
-    proj_functional, share_leaf, share_leaf_index, share_salt, share_tree, t_functional,
-    t_weights,
+    hint_challenge, proj_functional, share_leaf, share_leaf_index, share_salt, share_tree,
+    t_functional, t_weights,
 };
 use crate::field::{Fp, Xof, add, from_i64};
 use crate::params::{
-    CANDIDATES, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, Q, ROWS, SLOT_COORDS, Seat, Setup,
+    CANDIDATES, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, Q, ROWS, SLOT_BASE, Seat, Setup,
 };
 use crate::ring::{PolyVec, mat_vec, ntt, vec_add};
 use crate::sig::SigningKey;
@@ -74,19 +74,20 @@ impl Dealing {
     /// Sample a contribution and a projection mask per slot and share every
     /// coordinate at degree d.
     pub fn generate(setup: &Setup, dealer: Seat, rng: &mut Xof) -> Self {
-        Self::generate_with(setup, dealer, rng, &|_| None, &|_| None, &|_, _| {})
+        Self::generate_with(setup, dealer, rng, &|_| None, &|_, _| None, &|_, _| {})
     }
 
     /// As [Self::generate], for dealers that deviate: `secret` may fix the
-    /// 2KN coordinates (s, e) of a slot, `mask` its ROWS mask coordinates,
-    /// and `tweak` may alter the shares of a slot (n rows of SLOT_COORDS)
+    /// 2KN coordinates (s, e) of a slot, `mask` the ROWS mask coordinates of
+    /// a slot and pass,
+    /// and `tweak` may alter the shares of a slot (n rows of slot coordinates)
     /// before they are committed.
     pub(crate) fn generate_with(
         setup: &Setup,
         dealer: Seat,
         rng: &mut Xof,
         secret: &dyn Fn(usize) -> Option<Vec<u32>>,
-        mask: &dyn Fn(usize) -> Option<Vec<u32>>,
+        mask: &dyn Fn(usize, usize) -> Option<Vec<u32>>,
         tweak: &dyn Fn(usize, &mut [u32]),
     ) -> Self {
         let (n, w, slots, coords) = (setup.n, setup.d + 1, setup.slots.len(), setup.coords());
@@ -111,35 +112,44 @@ impl Dealing {
                 }
             };
         for b in 0..slots {
-            let base = b * SLOT_COORDS;
+            let base = b * setup.slot_coords();
             let chosen = secret(b);
             for c in 0..2 * KN {
                 let honest = from_i64(rng.cbd(ETA) as i64);
                 let value = chosen.as_ref().map_or(honest, |x| x[c]);
                 share_coord(&mut coef, &mut shares, base + c, value, rng);
             }
-            let chosen = mask(b);
+            let chosen = mask(b, 0);
             for r in 0..ROWS {
                 let honest = from_i64(rng.cbd(ETA_Y) as i64);
                 let value = chosen.as_ref().map_or(honest, |y| y[r]);
                 share_coord(&mut coef, &mut shares, base + OFF_Y + r, value, rng);
             }
-            for c in OFF_MU..SLOT_COORDS {
+            for c in OFF_MU..SLOT_BASE {
                 let secret = rng.fq();
                 share_coord(&mut coef, &mut shares, base + c, secret, rng);
             }
+            // One more projection mask per further pass.
+            for pass in 1..setup.masks {
+                let chosen = mask(b, pass);
+                for r in 0..ROWS {
+                    let honest = from_i64(rng.cbd(ETA_Y) as i64);
+                    let value = chosen.as_ref().map_or(honest, |y| y[r]);
+                    share_coord(&mut coef, &mut shares, base + setup.off_y(pass) + r, value, rng);
+                }
+            }
             let salts: Vec<[u8; 32]> = (0..n).map(|_| rng.bytes()).collect();
             let mut rows: Vec<u32> = (0..n)
-                .flat_map(|j| shares[j * coords + base..j * coords + base + SLOT_COORDS].to_vec())
+                .flat_map(|j| shares[j * coords + base..j * coords + base + setup.slot_coords()].to_vec())
                 .collect();
             tweak(b, &mut rows);
             for j in 0..n {
-                shares[j * coords + base..j * coords + base + SLOT_COORDS]
-                    .copy_from_slice(&rows[j * SLOT_COORDS..(j + 1) * SLOT_COORDS]);
+                shares[j * coords + base..j * coords + base + setup.slot_coords()]
+                    .copy_from_slice(&rows[j * setup.slot_coords()..(j + 1) * setup.slot_coords()]);
             }
             let leaves = (0..n)
                 .map(|j| {
-                    let row = &shares[j * coords + base..j * coords + base + SLOT_COORDS];
+                    let row = &shares[j * coords + base..j * coords + base + setup.slot_coords()];
                     deal_leaf(setup, dealer, b, j as Seat, row, &salts[j])
                 })
                 .collect();
@@ -174,7 +184,7 @@ impl Dealing {
         let w = setup.d + 1;
         let at = |off: usize| -> PolyVec {
             std::array::from_fn(|k| {
-                std::array::from_fn(|i| self.coef[(b * SLOT_COORDS + off + k * N + i) * w])
+                std::array::from_fn(|i| self.coef[(b * setup.slot_coords() + off + k * N + i) * w])
             })
         };
         (at(OFF_S), at(crate::params::OFF_E))
@@ -225,18 +235,19 @@ impl Dealing {
         deal
     }
 
-    /// Per slot, the centered projection R (s, e) + y of the contribution.
-    pub fn projection(&self, setup: &Setup, projs: &[Projection]) -> Vec<Vec<i32>> {
+    /// Per slot, the centered projection R (s, e) + y of the contribution,
+    /// with the matrices and the mask of `pass`.
+    pub fn projection(&self, setup: &Setup, projs: &[Projection], pass: usize) -> Vec<Vec<i32>> {
         let w = setup.d + 1;
         projs
             .iter()
             .enumerate()
             .map(|(b, proj)| {
-                let base = b * SLOT_COORDS;
+                let base = b * setup.slot_coords();
                 let x: Vec<u32> = (0..2 * KN).map(|c| self.coef[(base + c) * w]).collect();
                 let rx = proj.apply(&x);
                 let v: Vec<u32> = (0..ROWS)
-                    .map(|r| add(rx[r], self.coef[(base + OFF_Y + r) * w]))
+                    .map(|r| add(rx[r], self.coef[(base + setup.off_y(pass) + r) * w]))
                     .collect();
                 centered(&v)
             })
@@ -255,24 +266,10 @@ impl Dealing {
         t: &[PolyVec],
         v: &[Vec<i32>],
     ) -> (Vec<Fp>, Vec<Fp>, Fp, Fp) {
-        let (slots, coords) = (setup.slots.len(), setup.coords());
         let challenge = proj_challenge(setup, &public.seed2, dealer, t, v);
         let (ww, ct) = t_weights(setup, &challenge);
         let (cv, p0) = proj_functional(setup, &challenge, v);
-        // The functional on the shared coordinates: cv on the mask, cv^T R
-        // on (s, e).
-        let mut weights = vec![0u32; FP * coords];
-        for b in 0..slots {
-            let base = b * SLOT_COORDS;
-            let cvb: Vec<u32> = (0..FP)
-                .flat_map(|a| cv[a * slots * ROWS + b * ROWS..][..ROWS].iter().copied())
-                .collect();
-            for a in 0..FP {
-                weights[a * coords + base + OFF_Y..][..ROWS]
-                    .copy_from_slice(&cvb[a * ROWS..(a + 1) * ROWS]);
-            }
-            public.projs[b].add_transpose(&cvb, &mut weights, |a, col| a * coords + base + col);
-        }
+        let weights = Self::projection_weights(setup, &public.projs, &cv, 0);
         (
             self.combine(setup, &ww),
             self.combine(setup, &weights),
@@ -281,20 +278,58 @@ impl Dealing {
         )
     }
 
+    /// The functional <cv, R (s, e) + y> on the shared coordinates, for the
+    /// matrices and the mask of `pass`: cv on the mask, cv^T R on (s, e).
+    fn projection_weights(setup: &Setup, projs: &[Projection], cv: &[u32], pass: usize) -> Vec<u32> {
+        let (slots, coords) = (setup.slots.len(), setup.coords());
+        let mut weights = vec![0u32; FP * coords];
+        for b in 0..slots {
+            let base = b * setup.slot_coords();
+            let cvb: Vec<u32> = (0..FP)
+                .flat_map(|a| cv[a * slots * ROWS + b * ROWS..][..ROWS].iter().copied())
+                .collect();
+            for a in 0..FP {
+                weights[a * coords + base + setup.off_y(pass)..][..ROWS]
+                    .copy_from_slice(&cvb[a * ROWS..(a + 1) * ROWS]);
+            }
+            projs[b].add_transpose(&cvb, &mut weights, |a, col| a * coords + base + col);
+        }
+        weights
+    }
+
+    /// The hint of a later pass: the projection under that pass's matrices
+    /// and mask, tied to the shares under a challenge drawn from it.
+    pub(crate) fn hint_body(&self, setup: &Setup, dealer: Seat, public: &Public, pass: usize) -> Body {
+        let projs: Vec<Projection> = (0..setup.slots.len())
+            .map(|b| Projection::derive(setup, &public.seed_signs, b, pass))
+            .collect();
+        let v = self.projection(setup, &projs, pass);
+        let challenge = hint_challenge(setup, &public.seed2, dealer, pass, &v);
+        let (cv, _) = proj_functional(setup, &challenge, &v);
+        let w = self.combine(setup, &Self::projection_weights(setup, &projs, &cv, pass));
+        let pass = pass as u8;
+        Body::Hint { pass, v, w }
+    }
+
     /// The phase-6 post of these shares.
     pub(crate) fn fingerprint_body(&self, setup: &Setup, dealer: Seat, public: &Public) -> Body {
         let t = self.public_t(setup);
         let h = self.fingerprints(setup, &public.rho2);
-        let v = self.projection(setup, &public.projs);
+        let v = self.projection(setup, &public.projs, 0);
         let (wt, w, _, _) = self.ties(setup, dealer, public, &t, &v);
         Body::Fingerprint { t, wt, h, v, w }
     }
 
     /// The phase-6 post, which is the first message to show this dealer's
-    /// t. It takes the dealing: when the post exists the dealing does not,
-    /// and dropping it has wiped the sharing polynomials and the shares.
-    pub fn into_fingerprint(self, setup: &Setup, dealer: Seat, public: &Public) -> Body {
-        self.fingerprint_body(setup, dealer, public)
+    /// t, and the hints of the later passes, which the dealer keeps and
+    /// posts only if their pass runs. It takes the dealing: when the posts
+    /// exist the dealing does not, and dropping it has wiped the sharing
+    /// polynomials and the shares.
+    pub fn into_fingerprint(self, setup: &Setup, dealer: Seat, public: &Public) -> (Body, Vec<Body>) {
+        let spare = (1..setup.masks)
+            .map(|pass| self.hint_body(setup, dealer, public, pass))
+            .collect();
+        (self.fingerprint_body(setup, dealer, public), spare)
     }
 
     /// Phase 6: per slot, <rho, S(Y)> + M(Y).
@@ -302,7 +337,7 @@ impl Dealing {
         let w = setup.d + 1;
         (0..setup.slots.len())
             .map(|b| {
-                let base = b * SLOT_COORDS;
+                let base = b * setup.slot_coords();
                 let mut acc = vec![[0u64; FP]; w];
                 for a in 0..FP {
                     for i in 0..KN {
@@ -377,6 +412,9 @@ pub struct Holdings {
     pub tree: bool,
     /// The key of the salts of that tree's leaves.
     pub salt_key: bool,
+    /// As dealer, its hints of the later passes, made before the dealing
+    /// was destroyed.
+    pub spare_hints: usize,
     /// Its shares of slot keys.
     pub key_shares: usize,
 }
@@ -389,6 +427,7 @@ pub struct Validator {
     pub(crate) salt_key: [u8; 32],
     stage: Stage,
     kept: BTreeMap<usize, KeyShare>,
+    spare: Vec<Body>,
     pub(crate) dealing: Option<Dealing>,
     /// Openings as they arrived on the private channels, by dealer.
     pub(crate) pending: BTreeMap<Seat, Vec<Opening>>,
@@ -414,6 +453,7 @@ impl Validator {
             salt_key,
             stage: Stage::Generating,
             kept: BTreeMap::new(),
+            spare: vec![],
             dealing: None,
             pending: BTreeMap::new(),
             inbox: BTreeMap::new(),
@@ -438,6 +478,7 @@ impl Validator {
             rows: self.rows.iter().map(Vec::len).sum(),
             tree: self.tree.is_some(),
             salt_key: self.salt_key != [0; 32],
+            spare_hints: self.spare.len(),
             key_shares: self.kept.len(),
         }
     }
@@ -556,7 +597,7 @@ impl Validator {
     /// This validator's shares of slot `b` from each qualified dealer: the
     /// KN coordinates of s, then the release mask.
     fn slot_rows(&self, public: &Public, b: usize) -> Option<Vec<(Seat, Vec<u32>)>> {
-        let base = b * SLOT_COORDS;
+        let base = b * self.setup.slot_coords();
         public
             .qualified
             .iter()
@@ -634,8 +675,48 @@ impl Validator {
         if !public.qualified.contains(&self.seat) {
             return None;
         }
-        let body = dealing.into_fingerprint(&self.setup, self.seat, public);
+        let (body, spare) = dealing.into_fingerprint(&self.setup, self.seat, public);
+        self.spare = spare;
         Some(self.post(body))
+    }
+
+    /// A later pass, its first phase: the hint made in phase 6, if this
+    /// dealer is still in the key.
+    pub fn hint(&mut self, public: &Public) -> Option<Post> {
+        if !public.active.contains(&self.seat) {
+            return None;
+        }
+        let wanted = |b: &&Body| matches!(b, Body::Hint { pass, .. } if *pass as usize == public.pass);
+        let body = self.spare.iter().find(wanted)?.clone();
+        Some(self.post(body))
+    }
+
+    /// A later pass, its second phase: an opening that a hint contradicts.
+    pub fn hint_complain(&mut self, public: &Public) -> Option<Post> {
+        let mut bad = vec![];
+        for (&i, hint) in &public.hints {
+            let Some(o) = self.opening_from(public, i) else {
+                continue;
+            };
+            if !public.hint_agrees(&self.setup, hint, o) {
+                bad.push(o.clone());
+            }
+        }
+        let pass = public.pass as u8;
+        (!bad.is_empty()).then(|| self.post(Body::HintComplain { pass, bad }))
+    }
+
+    /// A later pass, its third phase: the openings of dealers whose hint is
+    /// rebuilt and of every dealer named so far.
+    pub fn hint_reveal(&mut self, public: &Public) -> Option<Post> {
+        let openings: Vec<Opening> = public
+            .rebuild
+            .iter()
+            .chain(&public.named)
+            .filter_map(|&i| self.opening_from(public, i).cloned())
+            .collect();
+        let pass = public.pass as u8;
+        (!openings.is_empty()).then(|| self.post(Body::HintReveal { pass, openings }))
     }
 
     /// Phase 6 for a seat that does not follow the erasure rule: the post,
@@ -647,6 +728,9 @@ impl Validator {
         }
         let dealing = self.dealing.as_ref()?;
         let body = dealing.fingerprint_body(&self.setup, self.seat, public);
+        self.spare = (1..self.setup.masks)
+            .map(|pass| dealing.hint_body(&self.setup, self.seat, public, pass))
+            .collect();
         Some(self.post(body))
     }
 
@@ -697,6 +781,7 @@ impl Validator {
         self.seed.zeroize();
         self.salt_key.zeroize();
         self.dealing = None;
+        self.spare.clear();
         let unused = self.pending.values_mut().flatten();
         for o in unused.chain(self.inbox.values_mut()) {
             o.shares.zeroize();

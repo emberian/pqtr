@@ -4,7 +4,7 @@
 use crate::dkg::{share_leaf, share_leaf_index};
 use crate::field::{Fp, add, fp_dot, fp_sub, mul};
 use crate::kem::key_valid;
-use crate::params::{CANDIDATES, KN, Q_BITS, Seat};
+use crate::params::{Setup, CANDIDATES, KN, Q_BITS, Seat};
 use crate::pool::PoolPublic;
 use crate::ring::{
     PolyVec, all_reduced, flat, pack_bits, pack_fq, packed_len, unpack_bits, vec_from_flat,
@@ -278,6 +278,9 @@ pub fn interpolate(
             *acc = add(*acc, mul(*l, *x));
         }
     }
+    for (acc, x) in s.iter_mut().zip(&pp.correction[slot]) {
+        *acc = crate::field::sub(*acc, *x);
+    }
     let s = vec_from_flat(&s);
     if key_valid(&pp.public_key(slot), &s) {
         Ok(s)
@@ -302,4 +305,65 @@ pub fn beacon(pp: &PoolPublic, slot: usize, s: &PolyVec) -> Hash {
         &pp.public_key(slot).digest,
         &packed,
     ])
+}
+
+/// The three points of a generation at which a beacon is published.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BeaconPoint {
+    /// After phase 1: into the degree-test challenges.
+    AfterCommit = 1,
+    /// After phase 4, when the dealer set is closed: into the seed of the
+    /// projection matrices and the sign candidates. This is the one whose
+    /// bias costs something (see [generation_beacon]).
+    Closed = 4,
+    /// After phase 5: into the release challenge and the challenges of the
+    /// ties.
+    AfterShareCommit = 5,
+}
+
+/// A beacon of the generation `next` from a key of an earlier pool.
+///
+/// The rule a beacon must meet, whatever its source. It is fixed by data
+/// that existed before phase 1 of `next` opened, so that nobody chooses it
+/// with the board in view; it is unknown to every coalition of at most 2f
+/// seats until the phase it follows is final; and it is used for one
+/// generation and one point. Honest seats must not help to reveal it
+/// earlier. A value known before its phase closes does not let anyone
+/// predict a matrix at commitment time, because the seed also takes in the
+/// honest posts of phases 2 to 4; it lets the last poster of the phase try
+/// seeds, one per variant of its own post, and every bound stated per seed
+/// is then per try.
+///
+/// This source meets the rule if the slot is set aside for the point: its
+/// round is the height at which the phase closes on the chain and its
+/// outcome is [OUTCOME_ANY], so the validators release its key when that
+/// height is decided, which is after the phase's posts are final. The key
+/// was fixed when the earlier pool was generated, 2f+1 honest releases
+/// always reconstruct it, and fewer than 2f+1 seats cannot compute it. Its
+/// bias is the earlier pool's: the corrupt dealers of that pool chose, in
+/// its phases 2 to 4, which of them stayed in, without seeing any honest
+/// contribution. Refused: a key that is not the slot's, a slot with
+/// another outcome, and the pool's own generation.
+///
+/// [OUTCOME_ANY]: crate::params::OUTCOME_ANY
+pub fn generation_beacon(
+    prev: &PoolPublic,
+    slot: usize,
+    key: &PolyVec,
+    next: &Setup,
+    point: BeaconPoint,
+) -> Option<Hash> {
+    let source = prev.setup.slots.get(slot)?;
+    if source.outcome != crate::params::OUTCOME_ANY
+        || prev.setup.id == next.id
+        || !key_valid(&prev.public_key(slot), key)
+    {
+        return None;
+    }
+    Some(keccak(&[
+        b"pqtr/tske/v1/generation-beacon",
+        &beacon(prev, slot, key),
+        &next.id,
+        &[point as u8],
+    ]))
 }

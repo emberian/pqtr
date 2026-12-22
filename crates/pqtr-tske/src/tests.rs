@@ -426,6 +426,15 @@ impl Adversary for Puppets<'_> {
                 .map(|v| v.fp_complain(view.public))
                 .collect(),
             Phase::Reveal => vals.iter_mut().map(|v| v.reveal(view.public)).collect(),
+            Phase::Hint1 | Phase::Hint2 => vals.iter_mut().map(|v| v.hint(view.public)).collect(),
+            Phase::HintComplain1 | Phase::HintComplain2 => vals
+                .iter_mut()
+                .map(|v| v.hint_complain(view.public))
+                .collect(),
+            Phase::HintReveal1 | Phase::HintReveal2 => vals
+                .iter_mut()
+                .map(|v| v.hint_reveal(view.public))
+                .collect(),
         };
         moves.posts = posts.into_iter().flatten().collect();
         (self.after)(phase, view, &mut self.vals, &mut moves);
@@ -439,7 +448,11 @@ impl Adversary for Puppets<'_> {
 /// decrypts.
 pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &[Seat]) {
     let setup = &world.setup;
-    for seat in out.faults.keys().chain(&out.absent).chain(&out.rebuilt) {
+    // A pass after the first is there only because the one before it named
+    // a dealer, and no honest dealer is named.
+    assert!(out.passes <= 1 + out.pool.named.len());
+    let named = out.pool.named.iter();
+    for seat in out.faults.keys().chain(&out.absent).chain(&out.rebuilt).chain(named) {
         assert!(
             corrupt.contains(seat),
             "honest seat {seat} blamed, excluded or rebuilt: {:?}",
@@ -451,6 +464,7 @@ pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &
             corrupt.contains(d) || out.pool.qualified.contains(d),
             "honest dealer {d} not qualified"
         );
+        assert!(!(out.pool.named.contains(d) && out.pool.qualified.contains(d)));
     }
     for slot in 0..setup.slots.len() {
         let pk = out.pool.public_key(slot);

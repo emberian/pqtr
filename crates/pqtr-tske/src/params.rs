@@ -76,7 +76,18 @@ pub const OFF_E: usize = KN;
 pub const OFF_Y: usize = 2 * KN;
 pub const OFF_MU: usize = OFF_Y + ROWS;
 pub const OFF_Z: usize = OFF_MU + FP;
-pub const SLOT_COORDS: usize = OFF_Z + FP;
+/// The coordinates of a pool with one pass. Each further pass adds one
+/// projection mask of ROWS coordinates after them ([Setup::slot_coords],
+/// [Setup::off_y]).
+pub const SLOT_BASE: usize = OFF_Z + FP;
+/// Passes a pool has unless its setup says otherwise: the first, and one
+/// more if the first names a dealer.
+pub const MASKS: usize = 2;
+/// The most passes a setup may ask for. Every pass publishes ROWS noisy
+/// projections of each contribution under a new matrix, and a dealer
+/// corrupted after phase 6 gives up those of every pass; three sets are
+/// what the mask width leaves near 128 bits (the crate report).
+pub const MAX_MASKS: usize = 3;
 
 /// A slot with this outcome is released when its round decides anything.
 pub const OUTCOME_ANY: u32 = u32::MAX;
@@ -97,6 +108,8 @@ pub enum SetupError {
         have: usize,
         asked: usize,
     },
+    /// No pass, or more passes than [MAX_MASKS].
+    Masks,
 }
 
 /// Public description of one pool generation. Everything a validator needs to
@@ -115,6 +128,10 @@ pub struct Setup {
     /// this pool: [privacy_threshold] of the dealer set. It is 2f only when
     /// at least 2f+1 seats deal.
     pub privacy: usize,
+    /// Projection passes this pool can make. A pass that names a dealer is
+    /// followed by another without it while a mask is left; the pool is
+    /// lost only if `masks` passes in a row each name a dealer.
+    pub masks: usize,
     pub dealers: Vec<Seat>,
     pub slots: Vec<Slot>,
     pub roster: Vec<VerifyKey>,
@@ -186,6 +203,26 @@ impl Setup {
         slots: Vec<Slot>,
         privacy: usize,
     ) -> Result<Self, SetupError> {
+        Self::with_masks(chain_id, epoch, pool, roster, dealers, slots, privacy, MASKS)
+    }
+
+    /// As [Self::with_privacy], with `masks` projection passes instead of
+    /// [MASKS]. With one pass a named dealer costs the pool; each further
+    /// pass costs ROWS shared coordinates per slot.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_masks(
+        chain_id: u64,
+        epoch: u64,
+        pool: u32,
+        roster: Vec<VerifyKey>,
+        dealers: Vec<Seat>,
+        slots: Vec<Slot>,
+        privacy: usize,
+        masks: usize,
+    ) -> Result<Self, SetupError> {
+        if !(1..=MAX_MASKS).contains(&masks) {
+            return Err(SetupError::Masks);
+        }
         let n = roster.len();
         if !(4..=1 << 14).contains(&n) {
             return Err(SetupError::Roster);
@@ -226,6 +263,7 @@ impl Setup {
         h.extend(epoch.to_le_bytes());
         h.extend(pool.to_le_bytes());
         h.extend((n as u32).to_le_bytes());
+        h.extend((masks as u32).to_le_bytes());
         h.extend((dealers.len() as u32).to_le_bytes());
         for d in &dealers {
             h.extend(d.to_le_bytes());
@@ -246,6 +284,7 @@ impl Setup {
             f,
             d: 2 * f,
             privacy: have,
+            masks,
             dealers,
             matrices: slots.iter().map(crate::dkg::slot_matrix).collect(),
             slots,
@@ -261,7 +300,20 @@ impl Setup {
 
     /// Number of field elements one dealer sends one receiver.
     pub fn coords(&self) -> usize {
-        self.slots.len() * SLOT_COORDS
+        self.slots.len() * self.slot_coords()
+    }
+
+    /// Coordinates a dealer shares per slot.
+    pub fn slot_coords(&self) -> usize {
+        SLOT_BASE + (self.masks - 1) * ROWS
+    }
+
+    /// Within a slot, the projection mask of `pass`.
+    pub fn off_y(&self, pass: usize) -> usize {
+        match pass {
+            0 => OFF_Y,
+            _ => SLOT_BASE + (pass - 1) * ROWS,
+        }
     }
 
     /// Slots of this pool that belong to `round`.

@@ -1,7 +1,7 @@
 //! Runs key generation among validator objects over a board, with the
 //! corrupt seats driven by an adversary that sees every honest message of a
 //! phase before it sends its own and may send anything.
-use crate::dkg::{Board, Fault, Opening, PHASES, Phase, Post, Public, Stall};
+use crate::dkg::{Board, Fault, Opening, PHASES, Phase, Post, Public, Stall, Step};
 use crate::params::{Seat, Setup};
 use crate::pool::PoolPublic;
 use crate::sig::{SigningKey, VerifyKey, keygen};
@@ -70,6 +70,9 @@ pub struct Outcome {
     pub rebuilt: Vec<Seat>,
     pub books: Vec<ShareBook>,
     pub traffic: Traffic,
+    /// Projection passes the generation made: one, plus one for every pass
+    /// that named a dealer.
+    pub passes: usize,
 }
 
 /// A generation that produced no pool, with what the board proves about
@@ -230,7 +233,19 @@ pub fn run_dkg(
     public.after_fp_complain(setup, &board);
 
     phase!(Phase::Reveal, par_map(&mut honest, |v| v.reveal(&public)));
-    if let Err(stall) = public.after_reveal(setup, &board) {
+    let mut verdict = public.after_reveal(setup, &board);
+    // A pass that named a dealer is followed by another without it: the
+    // dealers post the hints they made in phase 6.
+    while verdict == Ok(Step::Rerun) {
+        let [hint, complain, reveal] = Phase::later(public.pass);
+        phase!(hint, par_map(&mut honest, |v| v.hint(&public)));
+        public.after_hint(setup, &board);
+        phase!(complain, par_map(&mut honest, |v| v.hint_complain(&public)));
+        public.after_hint_complain(setup, &board);
+        phase!(reveal, par_map(&mut honest, |v| v.hint_reveal(&public)));
+        verdict = public.after_hint_reveal(setup, &board);
+    }
+    if let Err(stall) = verdict {
         honest.iter_mut().for_each(Validator::abandon);
         return Err(Abandoned {
             stall,
@@ -243,6 +258,7 @@ pub fn run_dkg(
     let faults = public.faults.clone();
     let absent = public.absent.iter().copied().collect();
     let rebuilt = public.rebuild.iter().copied().collect();
+    let passes = public.pass + 1;
     let pool = Arc::new(PoolPublic::new(setup.clone(), public));
     let books = honest.into_iter().map(Validator::finish).collect();
     Ok(Outcome {
@@ -253,5 +269,6 @@ pub fn run_dkg(
         rebuilt,
         books,
         traffic,
+        passes,
     })
 }

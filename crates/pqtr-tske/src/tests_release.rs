@@ -115,7 +115,7 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
                     6,
                     &mut rng("off-poly"),
                     &|_| None,
-                    &|_| None,
+                    &|_, _| None,
                     &tweak,
                 );
                 puppet(vals, 6).dealing = Some(d);
@@ -359,6 +359,9 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                         bad.iter_mut().for_each(|o| corrupt_opening(o, &mut x));
                         Body::FpComplain { bad }
                     }
+                    // No pass after the first: nobody commits an oversized
+                    // contribution here.
+                    later => later,
                 };
                 repost(moves, vals, seat, altered);
             }
