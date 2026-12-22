@@ -1,0 +1,33 @@
+# candidate corrupted sets (exactly f): C(n, f)
+n=4 f=1: C(n,f) = 4;  sets of size <= f: 5
+n=7 f=2: C(n,f) = 21;  sets of size <= f: 29
+n=100 f=33: C(n,f) = 2^87.9;  sets of size <= f: 2^88.8
+n=2000 f=666: C(n,f) = 2^1830.2;  sets of size <= f: 2^1831.2
+
+# PRSS pad (claims, small committees): per attempt C(n,f) key commitments; seat i holds C(n-1,f) keys
+n=4 f=1: C(n,f)=4, keys per seat=3; K=3: commitments 384 B, per seat 1440 B, claim pad material 6144 B; XOF elements per seat per attempt 12288
+n=7 f=2: C(n,f)=21, keys per seat=15; K=3: commitments 2016 B, per seat 2592 B, claim pad material 20160 B; XOF elements per seat per attempt 61440
+n=10 f=3: C(n,f)=120, keys per seat=84; K=3: commitments 11520 B, per seat 9216 B, claim pad material 103680 B; XOF elements per seat per attempt 344064
+n=13 f=4: C(n,f)=715, keys per seat=495; K=3: commitments 68640 B, per seat 48672 B, claim pad material 701376 B; XOF elements per seat per attempt 2027520
+
+# dealt pad (claims, any n): one dealing of d uniform coordinates (the pad of z1) per attempt
+n=4 f=1: t1=4; header 3402 B; envelope per seat 32447 B; per attempt total 133190 B = 0.13 MiB
+n=7 f=2: t1=4; header 3433 B; envelope per seat 32447 B; per attempt total 230562 B = 0.22 MiB
+n=100 f=33: t1=6; header 4897 B; envelope per seat 32462 B; per attempt total 3251097 B = 3.10 MiB
+n=2000 f=666: t1=41; header 215281 B; envelope per seat 33246 B; per attempt total 66707281 B = 63.62 MiB
+
+# t1 of a Prep dealing (13,056 coordinates), for reference
+n=4 f=1: t1 = 5
+n=7 f=2: t1 = 5
+n=100 f=33: t1 = 6
+n=2000 f=666: t1 = 42
+
+# per-receiver envelope-key commitments in a Prep header: 32 n bytes
+n=4: 128 B
+n=7: 224 B
+n=100: 3200 B
+n=2000: 64000 B
+
+# padded RelMsg body: same rows as RelMsg (z1 + E1, z3), plus claim id, attempt, assignment number
+q_bits=61: rows 62464 B
+q_bits=62: rows 63488 B

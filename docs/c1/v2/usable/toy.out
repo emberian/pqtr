@@ -1,0 +1,19 @@
+ok   PRSS pad: shares from held keys lie on one degree-f polynomial, secret = sum of keys (n=4,f=1)
+ok   PRSS pad: same at n=7, f=2
+ok   PRSS pad, adaptive: Y and the revealed keys are independent of Z(0) after any f corruptions (n=4,f=1)
+ok   PRSS pad: f+1 corruptions expose Z(0) (the bound is tight)
+ok   PRSS pad, adaptive, n=7 f=2, corruption order [0, 5]
+ok   PRSS pad, adaptive, n=7 f=2, corruption order [6, 1]
+ok   PRSS pad, adaptive, n=7 f=2, corruption order [3, 4]
+ok   share system, unpadded: view depends on the constants only through (b', w, z1, z3), every |C|=f (n=4)
+ok   share system, z1 padded: view depends on the constants only through (b', w, z3), every |C|=f (n=4)
+ok   share system, unpadded: view depends on the constants only through (b', w, z1, z3), every |C|=f (n=7)
+ok   share system, z1 padded: view depends on the constants only through (b', w, z3), every |C|=f (n=7)
+ok   share system, padded, f+1 corrupted: the key is NOT hidden (sanity: the check can fail)
+ok   share system, no pad: the view does depend on z1 beyond (b', w, z3) (the pad is what hides it)
+ok   toy ring: certified w equals p0 + a p1 + h p3
+ok   toy ring: honest padded rows lie on one degree-f polynomial; a changed row is off it
+ok   toy ring: unpadded key satisfies F_id z = t
+ok   toy ring: unpadded key equals (p0 + s'c0 + c1, p1 + s c0, c0, p3)
+ok   toy ring: the padded value alone does not give the key (z1 + E1 in place of z1 is not a key)
+ok   two echo quorums of n-f share f+1 seats (n=4 f=1, n=7 f=2): one pool per budget index
