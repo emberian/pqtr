@@ -16,3 +16,4 @@ mod release_tests;
 mod shapes;
 mod support;
 mod unique_w;
+mod usable;

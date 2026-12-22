@@ -11,6 +11,7 @@ pub mod chain;
 pub mod codec;
 pub mod consensus;
 pub mod dealing;
+pub mod dem;
 pub mod field;
 pub mod gauss;
 pub mod ibe;
