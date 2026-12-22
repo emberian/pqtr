@@ -34,7 +34,7 @@ fn corrupt_release_shares_are_rejected_and_attributed() {
     )
     .unwrap();
     assert!(out.faults.is_empty());
-    let mut books: Vec<ShareBook> = adv.vals.into_iter().map(Validator::finish).collect();
+    let mut books: Vec<ShareBook> = adv.vals.into_iter().map(|v| v.finish(&out.pool)).collect();
     let (block, cert) = (keccak(&[b"block"]), keccak(&[b"cert"]));
     let honest = release_all(&mut out, &world, 0);
     let truth = combine(&out.pool, 0, &honest).unwrap();
@@ -111,7 +111,7 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
                     6,
                     &mut rng("off-poly"),
                     &|_| None,
-                    usize::MAX,
+                    &|_| None,
                     &tweak,
                 );
                 puppet(vals, 6).dealing = Some(d);
@@ -121,17 +121,17 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
             // Seat 0 does not report the off-polynomial share it received.
             Phase::Complain => moves.posts.retain(|p| p.from != 0),
             Phase::Fingerprint => {
-                let Some(Body::Fingerprint { mut h }) = body_of(moves, 6) else {
+                let Some(Body::Fingerprint { mut h, v, w }) = body_of(moves, 6) else {
                     unreachable!()
                 };
                 match variant {
                     0 => {
                         h[1][2][3] = add(h[1][2][3], 1);
-                        repost(moves, vals, 6, Body::Fingerprint { h });
+                        repost(moves, vals, 6, Body::Fingerprint { h, v, w });
                     }
                     2 => {
                         h[0].pop();
-                        repost(moves, vals, 6, Body::Fingerprint { h });
+                        repost(moves, vals, 6, Body::Fingerprint { h, v, w });
                     }
                     _ => moves.posts.retain(|p| p.from != 6),
                 }
@@ -294,15 +294,12 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                     Body::Commit { .. } => Body::Commit { root: x.bytes() },
                     Body::ShareCommit { .. } => Body::ShareCommit { root: x.bytes() },
                     Body::Deal(mut d) => {
-                        match x.below(9) {
+                        match x.below(6) {
                             0 => d.t[0][1][7] = add(d.t[0][1][7], 1),
-                            1 => d.v[1][9] += 1,
-                            2 => d.v[0][0] = 5000,
-                            3 => d.g[1][0] = add(d.g[1][0], 1),
-                            4 => d.w[0][2] = add(d.w[0][2], 1),
-                            5 => d.slot_roots[0][0] ^= 1,
-                            6 => d.v[0].truncate(10),
-                            7 => {
+                            1 => d.g[1][0] = add(d.g[1][0], 1),
+                            2 => d.w[0][2] = add(d.w[0][2], 1),
+                            3 => d.slot_roots[0][0] ^= 1,
+                            4 => {
                                 d.g.pop();
                             }
                             _ => d.t[1][0][0] = Q,
@@ -331,15 +328,24 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
                             Body::Reveal { openings }
                         }
                     }
-                    Body::Fingerprint { mut h } => {
-                        match x.below(3) {
+                    Body::Fingerprint {
+                        mut h,
+                        mut v,
+                        mut w,
+                    } => {
+                        match x.below(8) {
                             0 => h[0][0][0] = add(h[0][0][0], 1),
                             1 => {
                                 h.pop();
                             }
-                            _ => h[1][1][1] = Q + 1,
+                            2 => h[1][1][1] = Q + 1,
+                            3 => v[1][9] += 1,
+                            4 => v[0][0] = 5000,
+                            5 => v[0].truncate(10),
+                            6 => w[0][2] = add(w[0][2], 1),
+                            _ => w[1][0] = add(w[1][0], 1),
                         }
-                        Body::Fingerprint { h }
+                        Body::Fingerprint { h, v, w }
                     }
                     Body::FpComplain { mut bad } => {
                         bad.iter_mut().for_each(|o| corrupt_opening(o, &mut x));
@@ -365,7 +371,7 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
 /// decrypts. The margin printed is the largest decoding noise seen against
 /// q/4.
 #[test]
-fn decryption_survives_a_key_at_the_inflation_bound() {
+fn decryption_survives_a_key_at_the_noise_capacity() {
     let slot = pqtr_core::Slot {
         chain_id: 9,
         epoch: 1,
@@ -379,32 +385,18 @@ fn decryption_survives_a_key_at_the_inflation_bound() {
         s = vec_add(&s, &cbd_vec(&mut x, ETA));
         e = vec_add(&e, &cbd_vec(&mut x, ETA));
     }
-    // 33 dealers with the same (s_i, e_i), as long as the proven bound
-    // allows: every coefficient `base`, and the first `raised` one more.
+    // The longest key an accepted sign candidate can leave: on top of the
+    // honest sum, one direction with the same value in every coefficient,
+    // as large as the capacity allows.
     let dim = 2 * K * N;
-    let base = (BETA_D / (dim as f64).sqrt()) as u32;
-    let raised = ((BETA_D * BETA_D - (base * base) as f64 * dim as f64) / (2 * base + 1) as f64)
-        .floor() as usize;
-    let one = ((base * base) as usize * dim + (2 * base as usize + 1) * raised) as f64;
-    assert!(one.sqrt() <= BETA_D && one.sqrt() > BETA_D - 0.1, "{one}");
-    for (i, c) in s
-        .iter_mut()
-        .chain(e.iter_mut())
-        .flat_map(|v| v.iter_mut())
-        .enumerate()
-    {
-        *c = add(*c, 33 * (base + (i < raised) as u32));
+    let level = ((NOISE_CAP * NOISE_CAP - 67.0 * dim as f64 * 1.1) / dim as f64).sqrt() as u32;
+    for c in s.iter_mut().chain(e.iter_mut()).flat_map(|v| v.iter_mut()) {
+        *c = add(*c, level);
     }
     let a = crate::dkg::slot_matrix(&slot);
     let pk = PublicKey::new(slot, vec_add(&mat_vec(&a, &ntt_vec(&s)), &ntt_vec(&e)));
     let norm = (key_norm2(&pk, &s) as f64).sqrt();
-    // The honest sum is not aligned with the corrupt one, so the bound's
-    // triangle inequality leaves a few percent.
-    let allowed = inflation_bound(100, 33);
-    assert!(
-        norm > 0.95 * allowed && allowed <= NOISE_CAP,
-        "{norm} of {allowed}"
-    );
+    assert!(norm > 0.99 * NOISE_CAP, "{norm} of {NOISE_CAP}");
     assert!(key_valid(&pk, &s));
     let mut worst = 0u32;
     for trial in 0..300u32 {

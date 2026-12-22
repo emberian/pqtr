@@ -156,7 +156,11 @@ fn world(n: usize, slots: usize) -> World {
             Validator::new(setup.clone(), i as u16, keys[i].clone(), seed)
         })
         .collect();
-    let beacons = (keccak(&[b"beacon1"]), keccak(&[b"beacon2"]));
+    let beacons = (
+        keccak(&[b"beacon1"]),
+        keccak(&[b"beacon-signs"]),
+        keccak(&[b"beacon2"]),
+    );
     let out = run_dkg(&setup, honest, &mut Silent, beacons).expect("honest run");
     World { setup, out, keys }
 }
@@ -217,9 +221,9 @@ fn dealing(c: &mut C) {
         });
         let root = keccak(&[b"root"]);
         g.bench_function(format!("projection-derive/n{n}"), |b| {
-            b.iter(|| Projection::derive(setup, 0, 0, black_box(&root)))
+            b.iter(|| Projection::derive(setup, black_box(&root), 0))
         });
-        let proj = Projection::derive(setup, 0, 0, &root);
+        let proj = Projection::derive(setup, &root, 0);
         let x: Vec<u32> = (0..2 * KN as u32).map(|i| i * 7919 % Q).collect();
         g.bench_function(format!("projection-apply/n{n}"), |b| {
             b.iter(|| proj.apply(black_box(&x)))
@@ -250,7 +254,7 @@ fn dealing(c: &mut C) {
             let honest: Vec<Validator> = (0..n)
                 .map(|i| Validator::new(setup.clone(), i as u16, keys[i].clone(), [i as u8; 32]))
                 .collect();
-            run_dkg(&setup, honest, &mut Silent, ([1; 32], [2; 32]))
+            run_dkg(&setup, honest, &mut Silent, ([1; 32], [2; 32], [3; 32]))
                 .unwrap()
                 .pool
                 .qualified

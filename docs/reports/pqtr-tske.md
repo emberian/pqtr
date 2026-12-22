@@ -1,12 +1,298 @@
 # pqtr-tske: threshold slot-key encryption
 
-21 December 2026. Crate `crates/pqtr-tske`. Nothing here is audited or proved.
+21 December 2026. Crate `crates/pqtr-tske`. Nothing here is audited. The one thing proved is the detection lemma of the first section, by its author alone.
 
 Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and the output is quoted or saved next to it. **[INFERRED]** my own derivation or arithmetic, not checked by anyone else.
 
 Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
 
+## Signs chosen against a projection of the sum, a sharper detection lemma, n = 2000: 21 December 2026 (night)
+
+Added by the lane that followed the audit fixes. The sections below describe earlier states of the crate and are unchanged apart from pointers here; where a number below disagrees with this section, this section describes the code. Papers named by number: 2026/1920; LNP22 = 2022/284; GHL22 = 2021/1397.
+
+### Answers first
+
+**The sign trick.**
+- Signs alone, with the key bounded by the tail of the sign sum, are realistic and weak. At a tail of 2^-128 they change nothing below 179 corrupt dealers, and at n = 2000 they shorten the worst case by a factor 1.9 (§1). [INFERRED; RAN `params.py`]
+- What is built is the trick with one more step. Every contribution and mask is committed, the set of dealers is closed, and then one seed gives a projection matrix that is the same for every dealer and 128 sign vectors per slot. The signed sum of the dealers' projections is the projection of the signed sum of their contributions, so everyone can test the key itself. A sign vector is used only if that test passes (§2). [READ `dkg.rs`; RAN]
+- **New cap: the key norm is at most 12538, the noise capacity of q, at every roster size.** It no longer grows with the number of corrupt dealers. What grows with the roster is the length of the signed sum of projections, and that limits how many dealers q carries: every validator may deal up to n = 2015 at the modulus and rank the crate already had (was n = 105). [RAN `params.py`, test `setup_admits_every_validator_dealing_up_to_2015`]
+- The price: a dealer whose contribution is far too long is no longer dropped while the others carry on. It is named on the board and the pool is lost (§4).
+
+**The lemma.**
+- Proved (§3): for the projection matrix the crate uses, 256 rows, every fixed integer vector x and every shift y, Pr[‖Rx + y mod q‖² ≤ 27.86·b²] ≤ 2^-128 whenever ‖x‖ ≥ b and q ≥ 40·b. ENP24 Lemma 2 has 6.5 in place of 27.86 and needs q ≥ 82·n·b.
+- For one contribution under the acceptance bound the crate had, that is ‖x‖ ≤ 170.1 in place of 352.2. No constant of 30 or more can hold, so 170.1 is within 3.8% of the best possible. [RAN `lemma.py`]
+- The proof has no heuristic step and holds at the crate's modulus. The constants come from a script that bounds a one-variable supremum by subdivision, in double precision. I checked the proof and the script against exact row distributions. Nobody else has read either.
+
+**n = 1000 and n = 2000**, every validator dealing, full 2f threshold, Core-SVP with dual-hybrid counted (§5):
+
+| | n = 1000 | n = 2000 | n = 2000 by signs alone (§1), for comparison |
+|---|---|---|---|
+| q | 557057 = 17·2^15 + 1 | **737281, the crate's** | 3588097 |
+| module rank k | 4 | 4 | 5 (rank 4 gives 114.4 bits) |
+| projection mask σ_y | 47 | 47 | 40 |
+| key norm the modulus carries | 9473 | 12538 | 60687 |
+| lowest Core-SVP: key with hint, isotropic bound | 134.6 | 131.7 | 151.1 |
+| the same with the projection matrix chosen among 2^64 | 132.7 | 130.2 | not applicable |
+| ciphertext and one-honest-dealer key, Core-SVP | 143.7 | 140.2 | 162.7 |
+| ciphertext, empty message | 2808 B | 2808 B | 3768 B |
+| release share (plus a signature unless it rides in a vote) | 2891 B | 2891 B | 3851 B |
+| a dealer sends privately, per key | 6.17 MB (6165 B per seat) | 12.39 MB (6197 B per seat) | 16.37 MB |
+| a dealer posts, per key in a large pool | 16.3 kB | 29.6 kB | 33.3 kB |
+| every validator may deal up to | n = 1150 | n = 2015 | |
+
+- All Core-SVP figures are the lattice estimator's on SageMath, the lower of primal uSVP and dual-hybrid; dual-hybrid is the lower one in every row. [RAN; rows in `docs/c1/scripts/ESTIMATES.md` §5]
+- The crate has one parameter set, the middle column. It serves n = 1000 as well. The left column is the smallest modulus of the family that does, evaluated and not built; its sizes are computed.
+- Every validator also receives what one dealer sends, and reads n dealers' posts. At n = 2000 that is 12.4 MB of private shares and 59 MB of board per key per validator, and 24.8 GB of private traffic per key across the network. That is the price of every validator dealing. The signs do not change it.
+
+### 1. What signs alone give
+
+The key is Σ ε_j·x_j over the qualified dealers, with signs drawn after the contributions are committed. Suppose nothing is checked about the sum and each contribution is known to have norm at most β. [INFERRED]
+
+- **The corrupt dealers' best strategy.** The mean of the squared norm is Σ‖x_j‖² whatever they do, because the cross terms have mean zero. So each makes its contribution as long as it can. The shape decides only the spread:
+  - Orthogonal contributions give exactly √c·β for every sign vector. That is the strategy that is robust to the signs, and it is the least the trick can leave.
+  - Equal contributions give |S|·β with S a sum of c signs: about √c·β typically, t·√c·β with probability about 2·exp(−t²/2), and the full c·β with probability 2^(1−c).
+  - No shape does better than the equal one in the tail: Pr[‖Σ ε_j x_j‖ > t·√c·β] ≤ 2·exp(−t²/2) for any vectors of norm at most β (Pinelis 1994, sums of independent mean-zero vectors in a Hilbert space; quoted from memory, not reread).
+- **The tail decides everything.** At 2^-128, t = 13.37, and t·√c is below c only when c > 179. At 2^-40, t = 7.54 and the threshold is 57 dealers. So at n = 100 (33 corrupt) signs alone change nothing at either level, and at n = 2000 (666 corrupt) the corrupt part falls from 666·β to 345·β.
+- **Which tail.** If the signs come from a hash of the board, the last poster can redraw them at one hash each, and the tail has to be 2^-128. If they come from a beacon the adversary can bias by k bits, the tail has to be 2^-(κ+k) for a statistical κ: t grows by √((κ+k)/κ), 14% for 40 bits at κ = 128. Grinding is cheap to pay for. The base tail is what costs.
+- **Withdrawing after the signs** defeats the trick: with equal contributions the corrupt dealers keep those with a plus and the key has c/2 aligned contributions. So the set of dealers must be closed before the signs exist, and a dealer that stops afterwards must stay in the key.
+- **What it would cost here.** With the sharper lemma (β = 170) and signs at 2^-128, n = 2000 needs a key capacity of 60,687 and q = 3588097. At that modulus rank 4 has the ciphertext at 122.8 Core-SVP bits and the key with its hint at 114.4, so the rank goes to 5, where they are at 162.7 and 151.1 and every share and ciphertext is 33% larger. At n = 1000 it needs q = 2572289: rank 4 gives 126.1 and 116.9, rank 5 gives 166.8 and 155.1. [RAN `params.py`; estimator rows in `ESTIMATES.md` §5]
+
+That is why the crate does not stop at signs.
+
+### 2. What is built
+
+**Idea.** A projection v = R·x + y is linear in (x, y). If every dealer uses the same R, then Σ ε_j·v_j = R·(Σ ε_j·x_j) + Σ ε_j·y_j: the public vectors add up to a projection of the key. The detection lemma applies to that sum as it does to one contribution, provided R is drawn after the vector it tests is fixed. So a sign vector under which the corrupt contributions line up shows in public, and the pool takes another.
+
+**Protocol.** Eight phases as before (`dkg.rs` module comment). The changes: [READ `dkg.rs`, `validator.rs`]
+
+- *Phases 1 to 4* no longer carry a projection. A dealer shares s, e, the mask y and the two fingerprint masks as before. Its phase-2 post has t and two polynomials, and the second ties only t to the shares. Complaints and answers are unchanged. After phase 4 the qualified set is closed for good.
+- *One seed* is then derived from every post of phases 1 to 4 and a beacon published after them. It gives each slot a matrix R in {0, ±1}^(256×2048) and 128 sign vectors (one sign per seat).
+- *Phase 5.* Each validator commits to its signed sum of shares under every candidate: its Merkle tree has a leaf per slot and candidate.
+- *Phase 6.* Each qualified dealer posts, with its release fingerprints, its projection v = R·(s, e) + y per slot and one polynomial w(Y) = ⟨c, R·X(Y) + Y(Y)⟩ per pool, for a challenge c drawn from a hash of the board and of the posted v. Everyone checks w(0) = ⟨c, v⟩.
+- *Phase 7.* A receiver whose own shares contradict a release fingerprint or w posts them, as before.
+- *Phase 8.* A dealer whose phase-6 post is missing, malformed or refuted has its release fingerprint and its projection rebuilt from 2f+1 openings. It stays in the key.
+- *Verdict.* A dealer with ‖v‖² above 2.5 times the honest mean is named (`Fault::Oversized`) and the pool is abandoned (`Stall::Oversized`). Otherwise each slot takes the first candidate with ‖Σ ε_j·v_j mod q‖² ≤ 4,002,348,764 = 25.46·12538². The public key is Σ ε_j·t_j, the summed fingerprint Σ ε_j·h_j, and a release opens the leaf of that candidate.
+
+**What the signs touch.** [READ; RAN `honest_generation_release_and_decryption`, which compares every key with the signed sum of the seven dealers' secrets]
+- *Shamir shares.* A validator adds the shares it received with the signs. Nothing else: the sharing is linear and the degree does not change.
+- *Release verification.* The dealers' fingerprint polynomials are posted unsigned, under one challenge, and summed with the signs by everyone. The validators cannot know in phase 5 which candidate will be taken, since that depends on the projections of phase 6, so they commit to all 128 sums. This costs seven more hashes in a release path (224 B) and the summing work of phase 5 (§6). The alternative is three more phases before phase 5.
+- *Projection proofs.* There is one projection per dealer and slot, as before, with one mask. The matrix is no longer derived from the dealer's own commitment, so an honest dealer cannot resample a mask, and a dishonest one cannot resample a matrix. The per-dealer bound is set where an honest projection exceeds it with probability below 2^-83.
+- *Hint leakage.* Each honest dealer still publishes 256 noisy projections of (s, e) and nothing more: the signed sums are functions of them. What changes is that the matrix is common and comes from a seed the last poster of phase 4 can redraw (§5).
+
+### 3. The detection lemma
+
+**Statement.** R has k independent rows of M independent entries, each 0 with probability 1/2 and +1 or −1 with probability 1/4 each. Let x ∈ Z^M with entries in (−q/2, q/2], y ∈ Z^k, b > 0 with ‖x‖ ≥ b and q ≥ 40·b. Then for every u > 0
+
+  Pr_R[ ‖R·x + y mod q‖² ≤ ρ·b² ] ≤ exp(u·ρ)·(Φ(u) + ε)^k,
+
+where ‖·‖ of a vector mod q is the norm of its centered representative, ε ≤ 2.8·10^-11, and
+
+  Φ(u) = max( sup over w in [0.1, 1] of Λ(w, u), (1+u)^(-1/2) + Pr[|G| > π/√(0.2·u)] ),  Λ(w, u) = E|cos(√(u·w/2)·G)|^(2/w)
+
+for a standard normal G. The last probability is 4·10^-6 at u = 2.3. Λ(1, u) = (1 + e^-u)/2 is the value for a vector with one nonzero entry, and (1+u)^(-1/2) the value for a row that is Gaussian. With k = 256: ρ = 27.86 gives 2^-128 (at u = 2.3) and ρ = 25.46 gives 2^-136 (at u = 2.35). [RAN `lemma.py`; output `lemma.out`]
+
+**Proof.** [INFERRED: mine; each step is elementary, and `lemma.py` checks steps 3 and 5 numerically]
+
+1. *A row's characteristic function is nonnegative.* Write Z = ⟨r, x⟩ for one row r. An entry r_i has E exp(iθ·r_i) = (1 + cos θ)/2 = cos²(θ/2), so E exp(iθZ) = Π cos²(θ·x_i/2) ≥ 0. This is where the zero entries matter: for ±1 entries the factor is cos θ.
+2. *A shift does not help.* For s > 0 and any real c, exp(−s·t²) = E exp(i·√(2s)·G·t). Taking t = Z + c and the expectation over the row, E exp(−s(Z+c)²) = E_G[ exp(i√(2s)Gc)·Π cos²(√(s/2)·G·x_i) ]. The product is nonnegative, so the left side is largest at c = 0. LNP22 and 2026/1920 remove the shift by comparing two independent matrices, which halves the bound on the norm and squares the probability. That is the 1/2 and the 2^-256 behind ENP24's √26/2.
+3. *The worst vector.* With c = 0, w_i = x_i²/‖x‖² and u = s·‖x‖², Hölder's inequality with exponents 1/w_i gives E_G Π cos²(√(u·w_i/2)·G) ≤ Π Λ(w_i, u)^(w_i). The entries with w_i < 0.1 are taken as one factor: for |G| ≤ π/√(0.2u) each of their arguments is at most π/2, where cos²(t) ≤ exp(−t²), so that factor is at most exp(−u·w·G²/2) there (w their total weight) and at most 1 elsewhere, and its Hölder term is at most (1+u)^(-1/2) + Pr[|G| > π/√(0.2u)]. A weighted geometric mean is at most the largest term: E exp(−s·Z²) ≤ Φ(u). This is the argument Ball used for sections of the cube. It reduces all vectors to one parameter w, the share of the squared norm in one entry. Nothing in steps 1 to 3 needs x to be an integer vector.
+4. *Scaling and the rows.* E exp(−sZ²) only falls when x is scaled up, so the bound at ‖x‖ = b covers ‖x‖ ≥ b with u = s·b². The rows are independent, so by Markov's inequality on exp(−s·‖Rx + y‖²): Pr[‖Rx + y‖² ≤ ρb²] ≤ exp(uρ)·Φ(u)^k. This is the statement over the integers, with no condition on q.
+5. *Mod q.* The centered square satisfies exp(−s·v²) ≤ P(t) := Σ_j exp(−s(t + jq)²) at t = Z + y. P is q-periodic with positive Fourier coefficients (Poisson summation), so by step 1 again E P(Z + y) ≤ E P(Z), and the same holds with Z restricted to any subset of the entries of x, because dropping factors cos² only increases the sum.
+   - If some |x_i| ≥ b, keep that entry alone: E P(x_i·r_i) ≤ (1 + exp(−u))/2 plus terms of size exp(−u·q²/(4b²)).
+   - Otherwise every entry is below b in absolute value and, adding entries until the squared norm reaches b², there is a subset J with b² ≤ ‖x_J‖² < 2b². For it, the j = 0 term is the integer case of steps 3 and 4, and the other terms need |Z_J| > q/4, which by Hoeffding has probability at most 2·exp(−q²/(64b²)), or are of size exp(−u·q²·9/(16b²)).
+   Both cases give Φ(u) + ε with ε ≤ 2.8·10^-11 at q = 40b and 7·10^-24 at the crate's ratio q/b = 58.8. The condition on q does not involve the dimension.
+
+**The constants.** [RAN `lemma.py`]
+- Λ is evaluated by its cosine series, Σ a_n(1/w)·exp(−n²·u·w) with generalised binomial coefficients. Five values agree with direct quadrature to 12 digits.
+- The supremum over [0.1, 1] is bounded by halving cells until max(endpoints) + L·width/2 is within 10^-5 of the largest value seen, with L = (1/e + √(u/(2π)))/w an explicit bound on |∂Λ/∂w|.
+- For u ≥ 2.3 the supremum is at w = 1: the vector with one nonzero entry is the worst. Below that the Gaussian row is.
+- Exact row distributions of twelve sparse shapes, at three values of u, with shifts from 0 to the largest entry in steps of 1/4: every value is at or below Φ, and no shift beats shift 0.
+- The statement itself, computed exactly at 256 rows for twelve sparse shapes (one to 64 nonzero entries, with and without a shift): the largest probability is 2^-135.0 at ρ = 27.86 and 2^-141.3 at ρ = 25.46, both for the vector with one nonzero entry and no shift, which is the binomial tail below.
+- The arithmetic is double precision, not interval arithmetic. The margins it has to respect are 10^-5 in Φ and 0.01 in ρ.
+
+| rows | ρ at 2^-128 | ρ at 2^-136 | E‖Rx‖²/‖x‖² | proven norm over typical, at 2^-128 |
+|---|---|---|---|---|
+| 192 | 11.80 | 9.83 | 96 | 2.85 |
+| 256 | 27.86 | 25.46 | 128 | 2.14 |
+| 384 | 61.19 | 58.68 | 192 | 1.77 |
+| 512 | 97.43 | 94.12 | 256 | 1.62 |
+
+- 128 rows cannot reach 2^-128: a row is small with probability at least 1/2.
+- **How far from optimal.** A vector with one entry b passes whenever at most ρ rows have a nonzero entry there, and Pr[Bin(256, 1/2) ≤ 29] = 2^-129.0, ≤ 30: 2^-126.1. So no ρ of 30 or more holds, and 27.86 loses 3.8% in the norm. The loss is the Chernoff bound's.
+- **Against the literature.** GHL22 Fact 3.1 and LNP22 Lemma 2.8 state ρ = 30 for no shift "under the heuristic substitution" of Gaussian rows. LNP22 Lemma 2.9 and ENP24 Lemma 2 derive ρ = 26/4 with a shift from it, for q ≥ 41·n·b and 82·n·b. 2026/1920 Lemma 4.1 relaxes the condition to q of order 316·√n·b with the same heuristic for its constants. [READ the four statements and the proof of 2026/1920 Lemma 4.1; not the proofs in LNP22 or Ngu22] The statement here needs no heuristic, loses no factor to the shift, and has a condition on q without n. I have not searched for an earlier proof of the same thing.
+
+### 4. Why an accepted key is within the capacity
+
+**Claim.** If generation ends with a pool, then for each slot the key s with e = t − A·s has ‖(s, e)‖ ≤ 12538, except with probability 2^-129 per seed (128 candidates at 2^-136 each). [INFERRED]
+
+**Argument.**
+1. *Each qualified dealer's contribution and mask are fixed by the posts of phases 1 to 4.* Its Merkle roots are in its phase-1 commitment. The degree test and the complaints leave, for a qualified dealer, at least 2f+1 honest receivers whose committed shares lie on one polynomial of degree 2f per coordinate, except with probability q^-8 per attempt. (x_j, y_j) is that polynomial's value at 0.
+2. *The projection the verdict uses is R·x_j + y_j.* Either the dealer's w agrees with the functional of 2f+1 honest receivers' shares, so it is the functional of the sharing, and its constant equals ⟨c, v_j⟩ for a challenge drawn after v_j: a wrong v_j passes with probability q^-8 per attempt. Or the projection is rebuilt from 2f+1 openings that are committed and pass the degree test, which lie on the same polynomial.
+3. *The qualified set is fixed by the same posts*, and nothing after phase 4 changes it: a dealer that is silent, wrong or refuted in phases 6 to 8 is rebuilt, not removed.
+4. *R and the sign vectors are outputs of a hash of those posts*, under separate labels. So for each candidate, the signed sums K = Σ ε_j·x_j and Y = Σ ε_j·y_j are fixed before R is drawn, and the lemma applies to (K, Y): Pr[‖K‖ > 12538 and ‖R·K + Y mod q‖² ≤ 25.46·12538²] ≤ 2^-136.
+5. *The test is on R·K + Y mod q*, by item 2 and linearity. The key that the releases interpolate to is the s-part of K.
+
+**What the ordering is for.** Removing a dealer after R exists would let the corrupt dealers choose, knowing R and the signs, which of their contributions stay. With c corrupt dealers that is a choice among 2^c sums against a bound of 2^-136 on each. For c above about 250 I expect a subset whose projections cancel while its contributions do not to exist, because there are more subsets than short vectors in 256 dimensions. So the set closes first, a silent dealer stays in, and a dealer over the bound ends the pool instead of leaving it. [INFERRED]
+
+**What the corrupt dealers can still do.**
+- *End the pool, and be named.* A contribution or mask that makes ‖v_j‖² exceed 2.5 times the honest mean is on the board under the dealer's own signature, or rebuilt from the receivers' openings. This is decided by what it committed in phase 1 and by R; it cannot decide it after seeing the key. **This is the main cost of the design.** The earlier protocol excluded such a dealer and went on. This one loses the pool, with all its slots and all its traffic, and f corrupt seats can do that f times before all are excluded, one seat per pool. A remedy that keeps the ordering is in §8.
+- *Use up the budget.* The signed sum has mean squared norm Σ‖v_j‖² over the signs. With every corrupt dealer at the bound, that is at most 2/3 of what a candidate may have (this is the capacity condition in `Setup`), so by Markov's inequality each candidate is accepted with probability at least 1/3 and all 128 fail with probability at most 2^-74.9 per seed. That bound assumes nothing about the shape of the corrupt projections. It does assume the honest dealers' part is within 1.15 of its mean, which for a pool with the full threshold fails with probability below 2^-71. For the worst shape I know (all equal), a candidate is accepted with probability 0.848 at n = 2000 and all 128 fail with probability 2^-348. A pool that ends this way names nobody. [RAN `params.py`]
+- *Make the network rebuild it.* A dealer that posts nothing in phase 6 costs every validator one opening on the board (6.2 kB each at n = 2000). That path existed for a missing release fingerprint and one use costs what it did, but f dealers using it together cost 4 MB of board per validator per key. Not bounded (§7 item 8 below).
+- *Redraw the seed.* Without an unpredictable beacon after phase 4, the last poster of phase 4 can redraw the seed at the cost of a signature and a hash each time. That multiplies the two per-seed probabilities above and lets it pick among sign vectors, that is among public keys, each of which still contains every honest dealer's secret. It also lets it pick R (§5).
+- *Choose who stays, before the seed.* As before, a corrupt dealer can withdraw in phases 2 to 4 after seeing the honest t. It then does not know the signs.
+
+**An honest dealer is named** with probability below 2^-81 + 2^-83 per slot: its own (s, e) would have to be 30% longer than typical in square, or its projection 2.5 times its mean. The adversary cannot aim at this, since it sees nothing of an honest contribution but t before the seed. [RAN `params.py`]
+
+**Assumed, not proved.** The hash is modelled as a random oracle and every statement is per attempt. The eight phases have no simulation proof (§7 item 3 below stands). Synchrony (§7 item 6): an honest dealer whose phase-6 post is lost is rebuilt in public, as it was before.
+
+### 5. Parameters
+
+[RAN `research/params.py`, output `research/params.out`; test `parameter_constants_follow_from_each_other`]
+
+| | before | now |
+|---|---|---|
+| q, module rank, noise capacity | 737281, 4, 12538 | unchanged |
+| projection matrix | one per dealer and slot, from the dealer's own slot root | one per slot for every dealer, from the seed after phase 4 |
+| projection mask σ_y (`ETA_Y`) | 40 (3200) | 47 (4418) |
+| mean of ‖v‖² for an honest dealer (`EV2`) | 671744 | 827648 |
+| test on one dealer (`BV2`) | ‖v‖² ≤ 806092 = 1.2·mean, mask resampled until it holds; excluded above | ‖v‖² ≤ 2069120 = 2.5·mean, no resampling; named and the pool abandoned above |
+| bound on one contribution (`BETA_D`) | 352.2 | gone: no key bound rests on it |
+| test on the sum (`AGG2`, `RHO`) | none | ‖Σ ε_j·v_j mod q‖² ≤ 4002348764 = 25.46·12538², first of 128 candidates |
+| key norm | up to 12067 at n = 100, growing with the corrupt dealers | at most 12538 at every n |
+| every validator deals up to | n = 105 | n = 2015 |
+| some dealer set keeps the full 2f threshold up to | n = 105 | n = 2649 |
+| no dealer set admitted from | n = 109 | n = 3871 |
+| lowest Core-SVP | 129.9 | 131.7 (130.2 with a matrix chosen among 2^64) |
+
+- **The capacity condition.** `Setup` admits a dealer set iff 1.5·(1.15·honest + 2.5·corrupt)·`EV2` ≤ `AGG2`, with as many corrupt dealers as there may be (`projection_budget`). At n = 2000 that uses 99.2% of what q carries; at n = 1000, 49.6%; at n = 100, 4.9%. It is a condition for generation to end with a pool. The bound on the key does not depend on it.
+- **Why the mask went from 40 to 47.** The matrix is now common, and whoever posts last in phase 4 can redraw the seed. Under the isotropic bound a hint costs most when the matrix has a large top singular value, and a matrix can be picked for that. With a Gaussian-matrix bound on the best of 2^64 matrices (which I did not prove for this matrix), the mask of 40 would give 127.5 bits. 47 is the widest mask that still leaves room for n = 2000. It gives 131.7 without grinding and 130.2 with it. In the 300 matrices the audit sampled, the largest value of that quantity was 3% above the mean, so the true cost of grinding is probably a fraction of a bit.
+- **Why 2.5 for one dealer.** An honest dealer cannot resample, so the bound must sit far out: an honest projection exceeds 2.5 times its mean with probability below 2^-83. Each corrupt dealer can therefore use 2.5 times an honest dealer's part of the budget, and that sets the ceiling of 2015.
+- **Neighbouring moduli**, primes c·2^14 + 1, at the mask of 47, every validator dealing:
+
+| q | key norm carried | every validator deals up to | lowest Core-SVP (with a chosen matrix) | ciphertext |
+|---|---|---|---|---|
+| 557057 | 9473 | n = 1150 | 134.6 (132.7) | 143.7 |
+| 638977 | 10866 | n = 1513 | 133.0 (131.2) | 141.9 |
+| **737281** | 12538 | n = 2015 | 131.7 (130.2) | 140.2 |
+| 786433 | 13374 | n = 2292 | 131.1 (129.4) | 139.4 |
+
+- q = 638977 carries n = 2000 only with a mask of at most 37.7, where the key with its hint is at 130.4 and, with a chosen matrix, 127.7. So 737281 is the smallest modulus of the family that carries 2000 with every figure above 128. All four pack at 20 bits, so the sizes are the same.
+- Rank 3 is out at any of these moduli (the L6 rows at q of 2^17 are already at 115).
+- Key uniqueness (§3 below): a second valid key is a vector of norm at most 2·12538 in the q-ary lattice of dimension 2048. `SIS.lattice` costs it at 386.3 Core-SVP bits.
+
+### 6. Sizes and times
+
+**One validator's part of a generation, every validator dealing, one slot.** `measure_seat_n100`, `measure_seat_n1000`, `measure_seat_n2000`: seat 0 runs every phase as dealer and receiver against a board that holds all n dealers' real posts. The other seats exist only as their posts and the opening each sends seat 0. Outputs `research/measure-seat-n*.out`. [RAN on the measurement box, 24 cores, under other lanes' load: the load average is in each file, between 55 and 61]
+
+| | n = 100 | n = 1000 | n = 2000 |
+|---|---|---|---|
+| a dealer sends privately, per key | 606.9 kB | 6165 kB | 12394 kB |
+| to each seat | 6069 B | 6165 B | 6197 B |
+| a dealer posts per key (t, release fingerprint, projection) | 4.3 kB | 16.3 kB | 29.6 kB |
+| a dealer posts per pool (three polynomials, two roots) | 4.1 kB | 40.1 kB | 80.0 kB |
+| a validator reads from the board per key, large pool | 0.43 MB | 16.3 MB | 59.3 MB |
+| signatures a validator reads per pool (four posts per seat) | 1.3 MB | 13.2 MB | 26.5 MB |
+| release share, with its path (64-slot pool: 2891 + 192 B) | 2891 B | 2891 B | 2891 B |
+| ciphertext, empty message | 2808 B | 2808 B | 2808 B |
+| signed sum of projections, honest run, of what is accepted | 2.1% | 21.5% | 35.8% |
+| **one validator's own work per key, one thread** | **0.29 s** | **2.5 s** | **4.7 s** |
+| of which: sample and share its contribution, commit (phases 1, 2) | 0.04 s | 0.23 s | 0.50 s |
+| the public verdict on n phase-2 posts | 0.16 s | 1.32 s | 2.64 s |
+| check n openings (phase 3) | 0.01 s | 0.09 s | 0.21 s |
+| signed sums under 128 candidates (phase 5) | 0.007 s | 0.056 s | 0.121 s |
+| its own phase-6 post, and the verdict on n of them | 0.04 s | 0.18 s | 0.29 s |
+| apply the projection to the shares from n dealers (phase 7) | 0.04 s | 0.61 s | 0.83 s |
+| choice of signs and public key | 0.001 s | 0.04 s | 0.06 s |
+| verify one release | 0.29 ms | 0.26 ms | 0.26 ms |
+
+- The per-key and per-pool rows are read off the one-slot posts: the phase-2 post is 5275, 29275 and 55915 B and the phase-6 post 3067, 27067 and 53707 B, of which the polynomials g, w and the projection fingerprint are (2f+1)·20 B each. [RAN; INFERRED split]
+- **What the signs added to the traffic:** one polynomial per dealer per pool ((2f+1)·20 B), one beacon, seven more hashes in a release path, and 32 B more per projection (entries at 12 bits instead of 11). Nothing per key grows with n beyond what it did.
+- **What they added to the work.** Phase 5 sums the shares under 128 sign vectors, and phase 7 applies the projection matrix to the shares from every dealer: n matrix applications per validator per key, where the earlier protocol had that matrix work inside the public verdict, which the harness computes once for all seats. Together they are a fifth of a validator's work at n = 2000. The first run of these measurements had phase 7 at 5.3 s for n = 2000: the inner loop branched on a random sign bit. It now walks the plus and the minus columns separately (0.83 s). A common challenge for the projection fingerprints, drawn after all projections are posted, would let a receiver check all dealers with one matrix application. That costs a ninth phase and is not built.
+- The largest item is the earlier protocol's: deriving each dealer's fingerprint functionals in the verdict on phase 2.
+- The times are one run each on a loaded machine. Read them as orders of magnitude.
+
+**Whole generations among validator objects**, `measure_n16`, `measure_n100`, `measure_n100_committee`; outputs `research/measure-n16.out`, `measure-n100.out`. [RAN, same box]
+
+| | n = 16, 4 slots | n = 100, 2 slots | n = 100, 34 dealers, 2 slots |
+|---|---|---|---|
+| generation, whole network, wall | 1.8 s | 9.8 s | 4.1 s |
+| a dealer posts, per key | 5.85 kB | 11.31 kB | 11.31 kB |
+| a validator reads from the board, per key | 107.0 kB | 1298 kB | 551.7 kB |
+| release share | 2955 B | 2923 B | 2923 B |
+
+- Private traffic is unchanged (95.5 kB and 606.5 kB per dealer per key). The board per key grew by 1.4 kB and 70 kB at these pool sizes, the new polynomial; the release share by 224 B.
+- Earlier figures for the same tests, on another shared machine: 2.6 s, 9.5 s and 3.7 s. With the first inner loop of phase 7 the n = 100 run took 35.9 s here.
+
+### 7. Tests and mutations
+
+`cargo test --release -p pqtr-tske --lib -- --skip measure`: 61 pass, which is every test of the crate except the eight measurements. [RAN on a build box, in a tree and target directory of this lane's own; the count was checked]
+
+New or rewritten tests:
+
+| test | what it shows |
+|---|---|
+| `aligned_contributions_do_not_add_up_in_the_key` | 2000 dealers, 666 with the same contribution of twice the honest length (five times the capacity if added up). The candidate taken gives a key within the capacity. When the 666 are pre-signed against candidate 0, that candidate's projection is over the bound by a factor above 100 and another is taken. No generation is run: the test builds the contributions and projections and runs the choice of signs. |
+| `an_oversized_contribution_is_named_and_the_pool_abandoned` | a contribution eight times the honest length, with its projection posted truthfully, posted as zero, posted as zero with a matching constant, or not posted: the dealer is named for both slots each time and no pool results. |
+| `a_contribution_of_twice_the_honest_length_stays_in` | two corrupt dealers within the per-dealer bound stay in, nobody is blamed, the key is within the capacity. |
+| `a_dealer_silent_after_the_signs_stays_in_the_key` | a dealer that posts nothing from phase 6 on is rebuilt, and the public key is the signed sum of all seven posted t. |
+| `the_signs_depend_on_the_board_and_the_beacon` | the same generation with another beacon, or with one more complaint on the board, has other signs. |
+| `committing_a_kernel_vector_of_a_guessed_projection_is_caught` | a dealer that computes the matrix from a seed without the board commits a vector in its kernel, 100 times the capacity. Under the real matrix it is named. |
+| `a_release_under_another_sign_candidate_is_rejected` | a validator's committed share under a candidate that was not taken does not verify. |
+| `the_projection_challenge_binds_the_posted_projection` | the phase-6 challenge changes with any entry of the projection, the dealer and the seed. |
+| `honest_generation_release_and_decryption` (extended) | each of the four keys equals the signed sum of the seven dealers' secrets, and the signs are not all equal. |
+| `pooled_view_of_2f_colluders_…` (extended) | the two worlds also have the same projection and projection fingerprint. |
+| `parameter_constants_follow_from_each_other`, `setup_admits_every_validator_dealing_up_to_2015`, `projection_budget_assumes_no_honest_dealer` | the constants against their formulas; the ceilings 2015, 2649 and 3870; q is the smallest modulus of its family that carries 2000. |
+| `decryption_survives_a_key_at_the_noise_capacity` | a key of norm above 0.99·12538 decrypts 300 ciphertexts. As before, consistent with the budget and not evidence for it. |
+
+`research/mutations.py` has 86 entries: the 65 of the earlier work, nine of them with new anchors or names because the code under them changed, and 21 for this work. **86 of 86 killed.** [RAN as four shards on two build boxes, each in its own tree and target; output `research/mutations.out`]
+
+| mutation | tests that failed |
+|---|---|
+| every sign is plus | `honest_generation_…`, `aligned_contributions_…` |
+| signs not applied to the public key and its fingerprint | `honest_generation_…`, `a_dealer_silent_…` |
+| signs not applied in the validators' committed sums | `honest_generation_…` |
+| signs not applied in the validators' key shares | `honest_generation_…` |
+| a sign candidate is accepted without the test | `aligned_contributions_…` |
+| the candidate test adds the projections up without the signs | `aligned_contributions_…` |
+| every sign candidate of a slot is the same | `aligned_contributions_…`, `the_signs_depend_…` |
+| one sign candidate per slot | `aligned_contributions_…` |
+| projection and signs known before the shares are committed | `committing_a_kernel_vector_…`, `the_signs_depend_…` |
+| the sign seed ignores the posts of phases 2 to 4 | `the_signs_depend_…` |
+| the sign seed ignores the beacon | `the_signs_depend_…` |
+| a dealer silent after the signs is dropped from the key | `a_dealer_silent_…`, `wrong_or_missing_release_fingerprints_are_rebuilt` |
+| a projection over the per-dealer bound names nobody | `an_oversized_contribution_…`, `committing_a_kernel_vector_…` |
+| a rebuilt dealer's projection is taken as zero | `an_oversized_contribution_…` |
+| the projection fingerprint's constant is not checked | `an_oversized_contribution_…` |
+| receivers do not check their point of the projection fingerprint | `an_oversized_contribution_…` |
+| projection challenge does not depend on the posted projection | `the_projection_challenge_binds_…` |
+| a release fingerprint is not checked by its receivers | `wrong_or_missing_release_fingerprints_are_rebuilt` |
+| `ETA_Y` back to 3200; the per-dealer bound at 3·`EV2`; `RHO` at 27.86; `AGG2` ten times larger; the acceptance margin at 1 | `parameter_constants_…` (and `setup_admits_…` for the last) |
+| Setup skips the capacity check | `setup_admits_every_validator_dealing_up_to_2015` |
+| the projection budget assumes an honest dealer | `projection_budget_assumes_no_honest_dealer` |
+
+What the table does not show:
+- **Signs known before commitment do not by themselves break the key bound.** The dealers of the pre-signed scenario are exactly that adversary, and the test on the sum refuses their candidate. What known signs give is a way to make every candidate fail with nobody named (at large f), and what a known matrix gives is fatal: the kernel-vector dealer. The entry that removes the board and the beacon from the seed is killed by both tests.
+- The entry for the projection challenge is killed by a test of the challenge function. No dealer in the suite exploits a stale projection challenge, as `shifting_t_…` does for the phase-2 one.
+- The five constant entries are killed by one test that recomputes them. Nothing else in the suite depends on which consistent set is in force.
+- Nothing tests the lemma. `lemma.py` checks its constants and the crate takes 25.46 from it.
+- A generation at n = 2000 is not run among 2000 validator objects (it would need 60 GB for the dealings). The seat measurements run one seat's side against a full board.
+- **The mutation run is of the sources as they were before formatting, before two late tests** (`a_release_under_another_sign_candidate_is_rejected`, the last assertion of `aligned_contributions_…`) **and before the new inner loop of the projection.** After those I checked that every anchor still occurs exactly once and ran the fast suite. I did not run the 86 again.
+
+### 8. Not done
+
+- **Going on after a dealer is named.** Today the pool is lost (§4). A version that keeps the ordering: each dealer commits two or three independent masks in phase 1. If dealers are named after phase 8, they are removed, a new seed gives a new matrix and new signs, and phases 5 to 8 run again with the next mask. Who is removed is decided by the first matrix and the committed contributions, not by a choice made after seeing them, so the argument of §4 holds for the second run. Cost: 256 shared coordinates per spare mask (11% of a private share vector) and a second pass of four phases in the bad case. Not built.
+- **A common projection challenge** to make phase 7 one matrix application per validator (§6). Not built.
+- **An unpredictable beacon after phase 4.** The harness passes it in. With a hash of the board alone, every "per seed" probability above is per try of the last poster. The parameters assume 2^64 tries for the choice of the matrix and leave 2^-129 and 2^-75 per try for the other two.
+- **No proof of the hint figure for a chosen matrix.** The bound on the top singular value under grinding is the Gaussian-matrix one (§5). The isotropic bound and the volume heuristic are still not proofs (§7 item 2 below).
+- **No second reader.** The lemma's proof, its script and the argument of §4 have been read by me only. A cold audit should start with §3 step 5 (the reduction mod q), §4 item 4 (independence of the matrix from the signed sums), and the phase order in `dkg.rs`.
+- **Reduced-threshold pools near the capacity.** The 2^-71 for the honest part of the budget is computed for pools with at least 2f+1 dealers. A pool that asks for less than 2f, with more than 1289 dealers of whom few are honest, has no such figure.
+- The L6 specification and the paper draft still describe the earlier dealing. `docs/perf` figures for `projection-apply` predate the new inner loop.
+- No encrypted share delivery, no optimistic release fingerprints, no compression of u: as before. At n = 2000 the release fingerprint is 90% of what a dealer posts per key, and L12's optimistic variant would remove most of it.
+- Not read: Pinelis 1994 (used only in §1, on which nothing in the crate rests); Ball's paper on cube sections (the Hölder step is redone here in full); the proofs in LNP22 and Ngu22.
+
 ## Cold audit and fixes, 21 December 2026 (evening)
+
+*(The dealer-set figures of this section, n ≤ 105 and its neighbours, are those of the norm bound the crate had then. The bound has changed: every validator may now deal up to n = 2015. Section at the top.)*
 
 Added by the lane that made the parameter change. A cold audit of the crate at commit 0788746 (lane report `tske-audit/audit.md`, with five probe tests and its own mutation logs) found no P0, one P1 and eight P2. This section says what each finding was and what the code does now. The sections below it are the first report, unchanged apart from pointers here.
 
@@ -39,7 +325,7 @@ Added by the lane that made the parameter change. A cold audit of the crate at c
 - 2f+1 colluders always hold the key: they can combine their shares.
 - **n = 2000 is gone.** `measure_n2000` and `research/measure-n2000.out` are removed, because the configuration is refused. Its column in §4 stays as traffic figures of a configuration the crate no longer builds. A random committee of 34 at n = 2000 lies inside a fixed coalition of 2f seats with probability 2^-20.1 and inside f fixed seats with 2^-54.8; a coalition chosen after the committee is public needs 34 seats. [RAN `params.py`]
 
-**What would raise the ceiling: scoped, not claimed.** [RAN `params.py`, section "what a sharper norm bound would buy"; INFERRED]
+**What would raise the ceiling: scoped, not claimed.** *(Done since, by a lemma and by a different way to bound the key: section at the top. That section of `params.py` is gone.)* [RAN `params.py`, section "what a sharper norm bound would buy"; INFERRED]
 - The ceiling comes from the proven contribution norm 352.2. The lemma behind it counts only rows above ‖x‖/2; the acceptance test is on the whole of ‖Rx + y‖².
 - The audit estimated that a dealer who resamples its projection can get a contribution of norm about 110 accepted with 2^32 tries. That is a statement about an attacker's cost, and a bound for parameters has to hold at 2^-128.
 - For x with k equal coordinates and y = 0, a Chernoff bound on the exact row distribution puts the pass probability below 2^-128 from norm 159 to 169, depending on k (single coordinates are the worst case). So over these shapes a proven bound could not sit below about 170.
@@ -127,12 +413,14 @@ What the tables do not show: [RAN, same output]
 ### Not done
 
 - No encrypted share delivery in phase 1, so the timing condition above stands.
-- No sharper norm lemma; no parameter set for n above 105 with the full threshold.
+- No sharper norm lemma; no parameter set for n above 105 with the full threshold. *(Both done since: section at the top.)*
 - Stored releases, evidence and a Byzantine proposer's carried list are unbounded.
 - The measurement outputs `research/measure-n16.out` and `measure-n100.out` were regenerated (they now print the threshold). Their byte counts are identical to the earlier ones; their timings are from a different, shared machine and are not comparable with §4's.
 - The L6 specification still describes an f+1 dealer committee as an option at n = 100 without the threshold it costs (33 instead of 66).
 
 ## Parameter change, 21 December 2026 (later the same day): q = 737281, σ_y = 40
+
+*(Since this note: the mask is σ_y = 47, the per-dealer acceptance test and `BETA_D` are gone, and the key norm is bounded by a test on the signed sum. Section at the top. q, the rank and the noise capacity 12538 are as here.)*
 
 Added by a later lane. The sections below describe the first parameter set and are unchanged apart from pointers to this note; where a number below disagrees with this note, this note describes the code.
 
@@ -229,7 +517,7 @@ Only the new test separates the two parameter sets. Nothing else in the suite de
 
 **One corrupt dealer.**
 - Trapdoor: no. A dealer that moves last in phase 2, sees every honest t and posts the contribution that would make the slot key one it knows is excluded and named, in both ways of dressing the false post. Test `rushing_dealer_cannot_plant_a_trapdoor`. [RAN]
-- Norm: a contribution longer than the proven bound is excluded and named, whether the dealer posts the true projection, a false one, or a false one with a matching public constant. Tests `oversized_contribution_is_excluded_and_blamed`, `committing_a_kernel_vector_of_a_guessed_projection_is_caught`, `shifting_t_in_the_kernel_of_a_stale_challenge_is_caught`. [RAN] The bound itself rests on a lemma used outside its stated range (§7 item 1).
+- Norm *(now: the dealer is named and the pool abandoned, and the key norm is bounded by a test on the signed sum of all contributions; section at the top)*: a contribution longer than the proven bound is excluded and named, whether the dealer posts the true projection, a false one, or a false one with a matching public constant. Tests `oversized_contribution_is_excluded_and_blamed`, `committing_a_kernel_vector_of_a_guessed_projection_is_caught`, `shifting_t_in_the_kernel_of_a_stale_challenge_is_caught`. [RAN] The bound itself rests on a lemma used outside its stated range (§7 item 1).
 - Choice after seeing others: a dealer cannot change its dealing after phase 1. Test `dealing_changed_after_commitment_is_rejected`. [RAN]
 - **Residual bias, not closed:** a corrupt dealer that has seen the honest t values can still withdraw its own committed contribution (post nothing in phase 2, or fail to answer a complaint). It is then excluded, and the board shows it as absent, but absence is not transferable evidence. Each corrupt dealer therefore has one bit of influence: the key is the honest sum plus a subset of the corrupt contributions fixed in phase 1, at most 2^f candidates, each within the norm bound. [INFERRED] The exclusion path is exercised by `withheld_shares_must_be_opened_correctly_on_the_board` (variant 2). [RAN]
 
@@ -272,7 +560,7 @@ Phases (`dkg.rs` module comment): 1 Commit, 2 Deal, 3 Complain, 4 Answer, 5 Shar
 
 - **Per slot, a dealer shares** s and e (2·1024 coordinates), a projection mask y (256), a release mask mu (8) and a degree-test mask z (8): 2320 field elements per receiver per slot, each on its own degree-2f polynomial. e is shared at the same degree as s, as L12 §2.3 requires for opening anything linear in the shares.
 - **Commitment.** One Merkle tree per slot over the receivers' salted share vectors; phase 1 posts a hash of the slot roots.
-- **Norm.** v = R·(s, e) + y with R in {0, ±1}^(256×2048), accepted iff ‖v‖² ≤ 629146 [READ ENP24 §2.1, §4.2 Fig. 4, §6 Lemma 2]. R is derived from the dealer's own slot root, so the dealer can resample y until its proof passes (about 1.2% of slots need a retry [INFERRED, `params.out`]) and nobody can know R before the shares are committed.
+- **Norm.** *(Now one R per slot for every dealer, drawn after phase 4, posted against in phase 6, and tested on the signed sum: section at the top.)* v = R·(s, e) + y with R in {0, ±1}^(256×2048), accepted iff ‖v‖² ≤ 629146 [READ ENP24 §2.1, §4.2 Fig. 4, §6 Lemma 2]. R is derived from the dealer's own slot root, so the dealer can resample y until its proof passes (about 1.2% of slots need a retry [INFERRED, `params.out`]) and nobody can know R before the shares are committed.
 - **Consistency.** Two polynomials over Z_q^8 per dealer per pool:
   - g(Y) = ⟨c, X(Y)⟩ + Z(Y) for a random functional c of every shared coordinate. A receiver checks its point. This is the degree test; the mask z keeps g(0) uniform.
   - w(Y) = the functional whose value at the secret is ⟨c_t, t⟩ + ⟨c_v, v⟩. A receiver checks its point; everyone checks w(0) against the posted (t, v). It needs no mask: w is determined by w(0) and the coalition's own points.
@@ -289,7 +577,7 @@ Phases (`dkg.rs` module comment): 1 Commit, 2 Deal, 3 Complain, 4 Answer, 5 Shar
 - **Default: all validators deal.** At least n − f ≥ 2f+1 dealers are honest and every honest dealer is qualified, so no coalition of 2f contains every qualified dealer.
 - **Capacity.** A contribution is proven to have norm at most 311.1 against 45.3 for an honest one (slack 6.87; the spec's 1.5 was a placeholder). q = 638977 carries 33 aligned corrupt contributions. `Setup::new` rejects rosters whose worst case exceeds that: all-validator dealing is admitted up to n = 100. [RAN `params.py`] *(First parameter set; now see the parameter change note at the top.)*
 - **Committee dealing** (`sample_dealers`): at most 34 dealers at this q, at any n. *(Superseded: a committee must have more than f seats, which fits only up to n = 108, and its threshold is its size less one. Audit section at the top.)* Trade-off, stated plainly: the collusion threshold drops to the committee's qualified size; a public committee is a bribery target; with a corrupt fraction of 1/3 the committee has no honest member with probability 2^-54.8 at n = 2000. [RAN `params.py`]
-- **Beacon signs (O3): analysed, not built.** Random ±1 signs replace the aligned term c·γ by τ·√c·γ, where τ is the tail factor of the sign sum. That is smaller only when c > τ²: more than 57 corrupt dealers at a one-shot failure probability of 2^-40, more than 179 at 2^-128. At capacity 33 it does nothing. [INFERRED; `params.out` last line]
+- **Beacon signs (O3): analysed, not built.** *(Built since, with a test on the signed sum in place of a tail bound: section at the top.)* Random ±1 signs replace the aligned term c·γ by τ·√c·γ, where τ is the tail factor of the sign sum. That is smaller only when c > τ²: more than 57 corrupt dealers at a one-shot failure probability of 2^-40, more than 179 at 2^-128. At capacity 33 it does nothing. [INFERRED; `params.out` last line]
 - **Batching.** Slots are generated in pools. Signatures, g and w are per dealer per pool; the share commitment is per validator per pool. The norm proof is per slot and cannot be batched across slots: one projection over K slots proves only the total norm, so a dealer could put √K times the bound into one slot. The spec's "the shortness proofs can be batched across the slots of an epoch" (§3.1) is wrong for the ℓ2 proof. [INFERRED]
 
 ### 2.4 Release timing and evidence
@@ -328,6 +616,8 @@ All numbers are those of the first parameter set, from `research/params.py` as i
 - Condition (C) with the exact distributions instead of the sub-Gaussian bound.
 
 ## 4. Measurements
+
+*(Sizes and times after the change to signs: section at the top, §6.)*
 
 Honest executions, one process, 12 cores. Commands: `cargo test --release -p pqtr-tske measure_n16 -- --ignored --nocapture` and likewise `measure_n100` (two tests), `measure_n2000` (run once). Outputs: `research/measure-n16.out`, `measure-n100.out`, `measure-n2000.out`. [RAN]
 
@@ -413,7 +703,7 @@ The four requirements of the brief:
 
 ## 7. What is unproven
 
-1. **The norm proof at this modulus.** *(Numbers of the first parameter set; the new ones are in the note at the top.)* ENP24 Lemma 2 is stated for bounds b ≤ q/(82n), which for 2048 coordinates and b = 311 needs q ≥ 2^24.6. Here q = 2^19.3. [READ ENP24 §6 Lemma 2; RAN `params.py`] My argument for why detection still holds: [INFERRED, not a proof]
+1. **The norm proof at this modulus.** *(Closed since: the lemma in the section at the top is proved for q ≥ 40 times the bound, with no condition on the dimension.)* *(Numbers of the first parameter set; the new ones are in the note at the top.)* ENP24 Lemma 2 is stated for bounds b ≤ q/(82n), which for 2048 coordinates and b = 311 needs q ≥ 2^24.6. Here q = 2^19.3. [READ ENP24 §6 Lemma 2; RAN `params.py`] My argument for why detection still holds: [INFERRED, not a proof]
    - If some coordinate exceeds 2·793 in absolute value, each row lands within 793 of zero with probability at most 1/2, independently, by conditioning on the other entries of the row: 2^-256.
    - Otherwise, if ‖x‖₁ < q/2 − 793 there is no wrap-around and the integer lemma applies.
    - Otherwise x has at least about 200 coordinates and norm above 7000, and I only sketch that each row then lands in the window with probability below 1/2 (an anti-concentration bound with explicit constants is missing).
@@ -457,6 +747,8 @@ I read the L6 spec, L12, L19, and the L20 and L21 audits in full.
 ```
 cargo test --release -p pqtr-tske --lib -- --skip measure
 cargo test --release -p pqtr-tske --lib measure_n -- --ignored --nocapture --test-threads=1
+cargo test --release -p pqtr-tske --lib tests_measure::measure_seat_n2000 -- --exact --ignored --nocapture
+python3 -I crates/pqtr-tske/research/lemma.py
 python3 -I crates/pqtr-tske/research/params.py
 python3 -I crates/pqtr-tske/research/mutations.py
 ```

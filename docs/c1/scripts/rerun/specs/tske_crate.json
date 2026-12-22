@@ -30,42 +30,42 @@
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key, hint volume heuristic sigma=0.9696",
+  "tag": "tske k=4 q=737281 key, hint volume heuristic sigma=0.9765",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.9696
+   0.9765
   ],
   "Xe": [
    "D",
-   0.9696
+   0.9765
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.6784",
+  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.7354",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.6784
+   0.7354
   ],
   "Xe": [
    "D",
-   0.6784
+   0.7354
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=24131)",
+  "tag": "tske k=4 q=737281 key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=25076)",
   "kind": "sis",
   "n": 1024,
   "q": 737281,
   "m": 2048,
-  "length_bound": 24131,
+  "length_bound": 25076,
   "norm": 2
  },
  {
@@ -107,18 +107,18 @@
   ]
  },
  {
-  "tag": "tske k=5 q=737281 key, hint volume heuristic sigma=0.9696",
+  "tag": "tske k=5 q=737281 key, hint volume heuristic sigma=0.9765",
   "kind": "lwe",
   "n": 1280,
   "q": 737281,
   "m": 1280,
   "Xs": [
    "D",
-   0.9696
+   0.9765
   ],
   "Xe": [
    "D",
-   0.9696
+   0.9765
   ],
   "attacks": [
    "rough_usvp",
@@ -126,18 +126,18 @@
   ]
  },
  {
-  "tag": "tske k=5 q=737281 key, hint isotropic sigma=0.6784",
+  "tag": "tske k=5 q=737281 key, hint isotropic sigma=0.7354",
   "kind": "lwe",
   "n": 1280,
   "q": 737281,
   "m": 1280,
   "Xs": [
    "D",
-   0.6784
+   0.7354
   ],
   "Xe": [
    "D",
-   0.6784
+   0.7354
   ],
   "attacks": [
    "rough_usvp",

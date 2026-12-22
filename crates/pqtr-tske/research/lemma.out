@@ -1,0 +1,77 @@
+== LAM(w, u): the series against direct quadrature ==
+w=1.0    u=2.4  series 0.545358976645  quadrature 0.545358976645
+w=0.5    u=2.4  series 0.526625824337  quadrature 0.526625824337
+w=0.37   u=2.0  series 0.565047303864  quadrature 0.565047303864
+w=0.1    u=3.0  series 0.496453655035  quadrature 0.496453655035
+w=0.731  u=2.6  series 0.517238480597  quadrature 0.517238480597
+w=1: (1+e^-u)/2 at u=2.4 is 0.545358976645;  w=0.001: 0.542292363 against (1+u)^-1/2 = 0.542326145
+
+== sup over w of LAM(w, u), certified on [0.1, 1] by subdivision to within 1e-5 ==
+u=1.8  PHI <= 0.597614  (largest value 0.594488 at w=0.1000, 1186 evaluations; one coordinate 0.582649; Gaussian 0.597614; small-coordinate block 0.597614)
+u=2.0  PHI <= 0.577351  (largest value 0.574104 at w=0.1000, 1190 evaluations; one coordinate 0.567668; Gaussian 0.577350; small-coordinate block 0.577351)
+u=2.2  PHI <= 0.559019  (largest value 0.555677 at w=0.1000, 1231 evaluations; one coordinate 0.555402; Gaussian 0.559017; small-coordinate block 0.559019)
+u=2.3  PHI <= 0.550486  (largest value 0.550129 at w=1.0000, 283 evaluations; one coordinate 0.550129; Gaussian 0.550482; small-coordinate block 0.550486)
+u=2.4  PHI <= 0.545369  (largest value 0.545359 at w=1.0000, 210 evaluations; one coordinate 0.545359; Gaussian 0.542326; small-coordinate block 0.542332)
+u=2.5  PHI <= 0.541052  (largest value 0.541042 at w=1.0000, 176 evaluations; one coordinate 0.541042; Gaussian 0.534522; small-coordinate block 0.534531)
+u=2.6  PHI <= 0.537147  (largest value 0.537137 at w=1.0000, 158 evaluations; one coordinate 0.537137; Gaussian 0.527046; small-coordinate block 0.527059)
+u=2.8  PHI <= 0.530415  (largest value 0.530405 at w=1.0000, 136 evaluations; one coordinate 0.530405; Gaussian 0.512989; small-coordinate block 0.513016)
+u=3.0  PHI <= 0.524904  (largest value 0.524894 at w=1.0000, 124 evaluations; one coordinate 0.524894; Gaussian 0.500000; small-coordinate block 0.500050)
+
+== largest rho with Pr[||Rx + y mod q||^2 <= rho ||x||^2] <= 2^-bits, q >= 40 beta ==
+rows  bits   rho     u     PHI+eps    E||Rx||^2/||x||^2   norm slack sqrt(rows/2/rho)
+128   128   none: a row is small with probability at least 1/2
+128   136   none: a row is small with probability at least 1/2
+128   144   none: a row is small with probability at least 1/2
+192   128   11.80   2.75  0.531974   96                  2.852
+192   136   9.83    2.9   0.527522   96                  3.125
+192   144   8.00    3.15  0.521436   96                  3.464
+256   128   27.86   2.3   0.550486   128                 2.143
+256   136   25.46   2.35  0.547695   128                 2.242
+256   144   23.10   2.35  0.547695   128                 2.354
+384   128   61.19   2.15  0.563438   192                 1.771
+384   136   58.68   2.25  0.554703   192                 1.809
+384   144   56.26   2.3   0.550486   192                 1.847
+512   128   97.43   1.65  0.614295   256                 1.621
+512   136   94.12   1.7   0.608581   256                 1.649
+512   144   90.98   1.8   0.597614   256                 1.677
+for comparison at 256 rows: ENP24 Lemma 2 (= LNP22 Lemma 2.9) has rho = 26/4 = 6.5; the heuristic
+of GHL22 Fact 3.1 / LNP22 Lemma 2.8 (rows are Gaussian, no shift) has rho = 30.
+a vector with one nonzero coordinate b passes iff at most T/b^2 rows are nonzero:
+  Pr[Bin(256, 1/2) <= 26] = 2^-138.1
+  Pr[Bin(256, 1/2) <= 27] = 2^-135.0
+  Pr[Bin(256, 1/2) <= 28] = 2^-132.0
+  Pr[Bin(256, 1/2) <= 29] = 2^-129.0
+  Pr[Bin(256, 1/2) <= 30] = 2^-126.1
+so no rho of 30 or more holds at 2^-128, and the norm bound proved here is within 3.8% of the best possible.
+
+== the modular term eps_q ==
+q/beta = 30   : eps_q(u=2.4) = 1.56e-06
+q/beta = 40   : eps_q(u=2.4) = 2.78e-11
+q/beta = 58.8 : eps_q(u=2.4) = 6.91e-24
+q/beta = 100  : eps_q(u=2.4) = 2.77e-68
+
+== exact row values of sparse vectors against PHI (u = s ||x||^2), with and without a shift ==
+u=2.0: all 12 shapes at or below PHI <= 0.577351; no shift beats shift 0
+u=2.4: all 12 shapes at or below PHI <= 0.545369; no shift beats shift 0
+u=2.8: all 12 shapes at or below PHI <= 0.530415; no shift beats shift 0
+largest exact value over bound: 0.999982
+
+== the statement itself, exactly, for sparse vectors: log2 Pr[||Rx + y||^2 <= rho ||x||^2] at 256 rows ==
+(columns: y = 0, then the same shift in every row, half the largest entry and the largest entry;
+ the lemma says at most -128 at the first rho and -136 at the second)
+1 coordinate         rho=27.86:  -135.0    -inf  -364.1; rho=25.46:  -141.3    -inf  -372.3
+2 equal              rho=27.86:  -150.8    -inf  -279.1; rho=25.46:  -162.7    -inf  -292.9
+3 equal              rho=27.86:  -150.8  -176.1  -239.8; rho=25.46:  -163.4  -188.8  -253.9
+4 equal              rho=27.86:  -148.8  -166.7  -216.9; rho=25.46:  -162.8  -181.5  -232.2
+8 equal              rho=27.86:  -145.5  -153.9  -180.6; rho=25.46:  -158.7  -168.1  -194.6
+16 equal             rho=27.86:  -143.5  -148.1  -161.3; rho=25.46:  -156.6  -161.4  -174.9
+64 equal             rho=27.86:  -142.0  -143.2  -146.5; rho=25.46:  -155.3  -156.5  -159.9
+1 large + 8 small    rho=27.86:  -151.6  -186.7  -293.8; rho=25.46:  -165.3  -200.7  -309.8
+2 large + 4 small    rho=27.86:  -152.0  -179.0  -261.0; rho=25.46:  -165.3  -193.0  -276.2
+4:2:1                rho=27.86:  -157.4  -209.9  -352.1; rho=25.46:  -170.9  -225.2  -368.9
+3:2:1                rho=27.86:  -156.4  -197.8  -320.6; rho=25.46:  -170.1  -212.8  -336.5
+coprime pair         rho=27.86:  -155.0  -195.4  -318.9; rho=25.46:  -167.3  -214.4  -332.8
+
+== constants for the crate (rows = 256) ==
+RHO_128 = 27.86   (one fixed vector)
+RHO_136 = 25.46   (64 sign candidates per slot and 2^-2 to spare)

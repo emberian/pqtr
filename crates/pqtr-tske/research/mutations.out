@@ -1,15 +1,15 @@
-KILLED   projection norm bound not checked
-           dkg.rs; ran 1, failed: oversized_contribution_is_excluded_and_blamed
-KILLED   public constant of w not checked against (t, v)
-           dkg.rs; ran 3, failed: oversized_contribution_is_excluded_and_blamed, rushing_dealer_cannot_plant_a_trapdoor, shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
+KILLED   a projection over the per-dealer bound names nobody
+           dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_the_pool_abandoned, committing_a_kernel_vector_of_a_guessed_projection_is_caught
+KILLED   public constant of w not checked against t
+           dkg.rs; ran 2, failed: rushing_dealer_cannot_plant_a_trapdoor, shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
 KILLED   receivers do not check their point of w
-           dkg.rs; ran 2, failed: oversized_contribution_is_excluded_and_blamed, rushing_dealer_cannot_plant_a_trapdoor
+           dkg.rs; ran 1, failed: rushing_dealer_cannot_plant_a_trapdoor
 KILLED   degree test g not checked
            dkg.rs; ran 2, failed: wrong_or_missing_release_fingerprints_are_rebuilt
-KILLED   fingerprint challenge does not depend on the posted (t, v)
+KILLED   fingerprint challenge does not depend on the posted t
            dkg.rs; ran 1, failed: shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
-KILLED   projection does not depend on the committed shares
-           dkg.rs; ran 1, failed: committing_a_kernel_vector_of_a_guessed_projection_is_caught
+KILLED   projection and signs known before the shares are committed
+           dkg.rs; ran 2, failed: committing_a_kernel_vector_of_a_guessed_projection_is_caught, the_signs_depend_on_the_board_and_the_beacon
 KILLED   phase-2 post not checked against the phase-1 commitment
            dkg.rs; ran 1, failed: dealing_changed_after_commitment_is_rejected
 KILLED   a complaint with any committed opening convicts the dealer
@@ -92,16 +92,16 @@ KILLED   EarlyRelease accepts a block without a certificate
            bft.rs; ran 1, failed: votes_bind_the_round_and_early_release_needs_a_certificate
 KILLED   interpolation skips the key check
            release.rs; ran 1, failed: interpolation_refuses_shares_that_do_not_give_the_slot_key
-KILLED   Setup skips the inflation check
-           params.rs; ran 1, failed: setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109
+KILLED   Setup skips the capacity check
+           params.rs; ran 1, failed: setup_admits_every_validator_dealing_up_to_2015
 KILLED   rebuild interpolates openings without the degree test
            dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
 KILLED   Setup admits f or fewer dealers
-           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109, setup_refuses_dealer_sets_below_the_threshold_asked_for
+           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_2015, setup_refuses_dealer_sets_below_the_threshold_asked_for
 KILLED   Setup ignores the threshold asked for
-           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109, setup_refuses_dealer_sets_below_the_threshold_asked_for
-KILLED   the inflation bound assumes an honest dealer
-           params.rs; ran 1, failed: inflation_bound_assumes_no_honest_dealer
+           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_2015, setup_refuses_dealer_sets_below_the_threshold_asked_for
+KILLED   the projection budget assumes an honest dealer
+           params.rs; ran 1, failed: projection_budget_assumes_no_honest_dealer
 KILLED   an opening is taken from any channel
            validator.rs; ran 2, failed: an_opening_on_another_seats_channel_is_dropped, forged_openings_ahead_of_the_honest_ones_change_nothing
 KILLED   the first opening counts, committed or not
@@ -128,5 +128,47 @@ KILLED   a proposer carries releases whose share does not verify
            bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
 KILLED   a proposer carries every release of a seat for a slot
            bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
-65 of 65 mutations killed
-run as six shards (--shard=I/6), each in its own copy of the tree with its own target directory; the last entry was run again alone after its replacement text, which did not compile, was corrected; control run of honest_generation after restoring, all 7 runs: ok
+KILLED   every sign is plus
+           dkg.rs; ran 2, failed: honest_generation_release_and_decryption, aligned_contributions_do_not_add_up_in_the_key
+KILLED   signs not applied to the public key and its fingerprint
+           dkg.rs; ran 2, failed: honest_generation_release_and_decryption, a_dealer_silent_after_the_signs_stays_in_the_key
+KILLED   signs not applied in the validators' committed sums
+           validator.rs; ran 1, failed: honest_generation_release_and_decryption
+KILLED   signs not applied in the validators' key shares
+           validator.rs; ran 1, failed: honest_generation_release_and_decryption
+KILLED   a sign candidate is accepted without the test
+           dkg.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
+KILLED   the candidate test adds the projections up without the signs
+           dkg.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
+KILLED   every sign candidate of a slot is the same
+           dkg.rs; ran 2, failed: aligned_contributions_do_not_add_up_in_the_key, the_signs_depend_on_the_board_and_the_beacon
+KILLED   one sign candidate per slot
+           params.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
+KILLED   the sign seed ignores the posts of phases 2 to 4
+           dkg.rs; ran 1, failed: the_signs_depend_on_the_board_and_the_beacon
+KILLED   the sign seed ignores the beacon
+           dkg.rs; ran 1, failed: the_signs_depend_on_the_board_and_the_beacon
+KILLED   a dealer silent after the signs is dropped from the key
+           dkg.rs; ran 2, failed: a_dealer_silent_after_the_signs_stays_in_the_key, wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   a rebuilt dealer's projection is taken as zero
+           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_the_pool_abandoned
+KILLED   the projection fingerprint's constant is not checked
+           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_the_pool_abandoned
+KILLED   receivers do not check their point of the projection fingerprint
+           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_the_pool_abandoned
+KILLED   projection challenge does not depend on the posted projection
+           dkg.rs; ran 1, failed: the_projection_challenge_binds_the_posted_projection
+KILLED   a release fingerprint is not checked by its receivers
+           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   ETA_Y back to 3200
+           params.rs; ran 1, failed: parameter_constants_follow_from_each_other
+KILLED   the per-dealer bound at 3 EV2
+           params.rs; ran 1, failed: parameter_constants_follow_from_each_other
+KILLED   the lemma's constant at its one-vector value
+           params.rs; ran 1, failed: parameter_constants_follow_from_each_other
+KILLED   the acceptance bound ten times larger
+           params.rs; ran 1, failed: parameter_constants_follow_from_each_other
+KILLED   the acceptance margin at 1
+           params.rs; ran 2, failed: parameter_constants_follow_from_each_other, setup_admits_every_validator_dealing_up_to_2015
+86 of 86 mutations killed
+run as four shards (--shard=I/4), each in its own copy of the tree with its own target directory, on the sources as they were before formatting, the last two tests and the new inner loop of Projection::apply; control run of honest_generation after restoring, all 4 shards: ok

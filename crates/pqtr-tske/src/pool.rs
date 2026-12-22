@@ -1,6 +1,6 @@
 //! The public result of one generation: a pool of slot public keys with the
 //! data that makes every release share checkable.
-use crate::dkg::{Public, slot_matrix};
+use crate::dkg::{Public, Signs, slot_matrix};
 use crate::field::Fp;
 use crate::params::{Q_BITS, Seat, Setup};
 use crate::ring::{Matrix, PolyVec, flat, pack_bits};
@@ -12,11 +12,17 @@ pub struct PoolPublic {
     pub setup: Arc<Setup>,
     /// Dealers whose contributions are in the keys.
     pub qualified: Vec<Seat>,
+    /// Per slot, the sign candidate in force: it selects the leaf of each
+    /// validator's share commitment.
+    pub cand: Vec<u32>,
+    /// Per slot, the sign of each qualified dealer's contribution in the key.
+    pub signs: Vec<Signs>,
     /// Per slot, t = A s + e in the transform domain.
     pub t: Vec<PolyVec>,
     /// Per slot, the release-fingerprint challenge.
     pub rho2: Vec<Vec<u32>>,
-    /// Per slot, Psi(Y) = <rho2, S(Y)> + M(Y) for the summed sharing.
+    /// Per slot, Psi(Y) = <rho2, S(Y)> + M(Y) for the signed sum of the
+    /// sharings.
     pub psi: Vec<Vec<Fp>>,
     /// Each validator's commitment to its shares of the pool's slots.
     pub share_roots: BTreeMap<Seat, Hash>,
@@ -48,6 +54,8 @@ impl PoolPublic {
         Self {
             setup,
             qualified: public.qualified,
+            cand: public.cand,
+            signs: public.signs,
             t: public.t,
             rho2: public.rho2,
             psi: public.psi,

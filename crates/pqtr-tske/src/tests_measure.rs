@@ -1,13 +1,15 @@
 //! Traffic and time of an honest generation and release. Ignored by default:
 //! run one at a time, e.g.
 //! `cargo test --release -p pqtr-tske measure_n16 -- --ignored --nocapture`.
-use crate::dkg::Phase;
+use crate::dkg::{Board, Opening, Phase, Post, Public, signed_norm2};
 use crate::kem::*;
 use crate::params::*;
+use crate::pool::PoolPublic;
 use crate::release::*;
 use crate::sim::*;
 use crate::tests::*;
 use pqtr_core::keccak;
+use std::sync::Arc;
 use std::time::Instant;
 
 fn measure(n: usize, dealers: Option<usize>, slots_per_pool: usize) {
@@ -27,8 +29,8 @@ fn measure(n: usize, dealers: Option<usize>, slots_per_pool: usize) {
         setup.f, setup.d
     );
     println!(
-        "worst-case key norm {:.0} of capacity {NOISE_CAP}",
-        inflation_bound(c, setup.f)
+        "key norm capacity {NOISE_CAP}; projection budget {:.1}% of what a sign candidate accepts",
+        100.0 * ACCEPT_MARGIN * projection_budget(c, setup.f) / AGG2 as f64
     );
     println!(
         "collusion threshold {} of 2f = {}",
@@ -138,4 +140,216 @@ fn measure_n100() {
 #[ignore]
 fn measure_n100_committee() {
     measure(100, Some(34), 2);
+}
+
+/// One seat's part of an honest generation at a roster too large to hold
+/// whole in one process: seat 0 runs every phase as dealer and receiver
+/// against a board that carries every dealer's real posts, and the other
+/// seats exist only as the posts and the one opening each sends seat 0.
+/// The byte counts are those of the whole protocol per seat; the times are
+/// one validator's.
+fn measure_seat(n: usize) {
+    let tag = format!("seat-{n}");
+    let start = Instant::now();
+    let world = World::new(&tag, n, None, slots(1..2, &[0]));
+    let setup = world.setup.clone();
+    println!(
+        "n = {n}, f = {}, degree = {}, every seat deals, 1 slot; collusion threshold {}",
+        setup.f, setup.d, setup.privacy
+    );
+    println!(
+        "projection budget {:.1}% of what a sign candidate accepts",
+        100.0 * ACCEPT_MARGIN * projection_budget(n, setup.f) / AGG2 as f64
+    );
+    println!("roster and setup: {:.1} s", start.elapsed().as_secs_f64());
+    let clock = |label: &str, start: Instant| {
+        println!("  {label:<58}{:>9.3} s", start.elapsed().as_secs_f64())
+    };
+    let size = |p: &Post| p.wire_len() - crate::sig::SIG_LEN;
+    let known = beacons(&tag);
+    let mut board = Board::default();
+    let mut others: Vec<Seat> = (1..n as Seat).collect();
+    let post_all = |board: &mut Board, mine: Option<Post>, theirs: Vec<Post>| {
+        for p in mine.into_iter().chain(theirs) {
+            assert!(board.post(&setup, p));
+        }
+    };
+
+    println!("seat 0, one validator's work per key:");
+    let start = Instant::now();
+    let mut me = world.validator(&tag, 0);
+    let commit = me.commit().unwrap();
+    clock("phase 1: sample, share to n seats, commit", start);
+    let commits = par_map(&mut others, |s| world.validator(&tag, *s).commit().unwrap());
+    post_all(&mut board, Some(commit), commits);
+    board.beacon1 = known.0;
+    let mut public = Public::after_commit(&setup, &board);
+
+    let start = Instant::now();
+    let deal = me.deal(&public).unwrap();
+    let mut private = 0u64;
+    for to in 0..n as Seat {
+        let o = me.opening_for(to).unwrap();
+        private += o.wire_len() as u64;
+        if to == 0 {
+            me.receive(0, o);
+        }
+    }
+    clock("phase 2: public post and n private openings", start);
+    let deal_bytes = size(&deal);
+    // The other dealers generate again from their seeds: a dealing is 30 MB
+    // at n = 2000 and is not kept.
+    let dealt: Vec<(Post, Opening)> = par_map(&mut others, |s| {
+        let mut v = world.validator(&tag, *s);
+        v.commit();
+        (v.deal(&public).unwrap(), v.opening_for(0).unwrap())
+    });
+    let (deals, openings): (Vec<Post>, Vec<Opening>) = dealt.into_iter().unzip();
+    post_all(&mut board, Some(deal), deals);
+    let received: u64 = openings.iter().map(|o| o.wire_len() as u64).sum();
+    for o in openings {
+        me.receive(o.dealer, o);
+    }
+    let start = Instant::now();
+    public.after_deal(&setup, &board);
+    clock(
+        "verdict on phase 2 (n dealers' fingerprint functionals)",
+        start,
+    );
+    let start = Instant::now();
+    assert!(me.complain(&public).is_none());
+    clock(
+        "phase 3: check n openings against commitments and posts",
+        start,
+    );
+    board.beacon_signs = known.1;
+    let start = Instant::now();
+    public.after_answer(&setup, &board);
+    clock("verdict on phase 4 (projection matrix)", start);
+    assert_eq!(public.qualified.len(), n);
+
+    let start = Instant::now();
+    let share_commit = me.share_commit(&public).unwrap();
+    clock("phase 5: signed sums under 128 candidates, commit", start);
+    let share_commit_bytes = size(&share_commit);
+    post_all(&mut board, Some(share_commit), vec![]);
+    board.beacon2 = known.2;
+    public.after_share_commit(&setup, &board);
+
+    let start = Instant::now();
+    let fingerprint = me.fingerprint(&public).unwrap();
+    clock(
+        "phase 6: release fingerprint, projection, its fingerprint",
+        start,
+    );
+    let fingerprint_bytes = size(&fingerprint);
+    let fingerprints = par_map(&mut others, |s| {
+        let mut v = world.validator(&tag, *s);
+        v.commit();
+        v.fingerprint(&public).unwrap()
+    });
+    post_all(&mut board, Some(fingerprint), fingerprints);
+    let start = Instant::now();
+    public.after_fingerprint(&setup, &board);
+    clock("verdict on phase 6", start);
+    let start = Instant::now();
+    assert!(me.fp_complain(&public).is_none());
+    clock(
+        "phase 7: check n dealers' fingerprints and projections",
+        start,
+    );
+    public.after_fp_complain(&setup, &board);
+    let start = Instant::now();
+    public.after_reveal(&setup, &board).unwrap();
+    clock("verdict on phase 8 (choice of signs, public key)", start);
+    assert!(public.faults.is_empty() && public.rebuild.is_empty());
+
+    let own: Vec<u64> = public
+        .v
+        .values()
+        .map(|v| v[0].iter().map(|&x| (x as i64 * x as i64) as u64).sum())
+        .collect();
+    let projections: Vec<(Seat, &[i32])> = public
+        .v
+        .iter()
+        .map(|(j, v)| (*j, v[0].as_slice()))
+        .collect();
+    println!(
+        "projections: ||v||^2 from {} to {} (mean {EV2}, a dealer is named above {BV2})",
+        own.iter().min().unwrap(),
+        own.iter().max().unwrap()
+    );
+    println!(
+        "signs: candidate {} of {CANDIDATES}; signed sum {:.2}% of what is accepted ({AGG2})",
+        public.cand[0],
+        100.0 * signed_norm2(&public.signs[0], &projections) as f64 / AGG2 as f64
+    );
+
+    let pool = Arc::new(PoolPublic::new(setup.clone(), public));
+    let mut book = me.finish(&pool);
+    let release = book
+        .release(&world.keys[0], 0, keccak(&[b"block"]), keccak(&[b"cert"]))
+        .unwrap();
+    let start = Instant::now();
+    assert!(verify_release(&pool, &release).is_ok());
+    let verify = start.elapsed();
+    let (body, sig) = release.wire_len();
+    let ct = encrypt_with(&pool.public_key(0), b"", b"", &[3; 32]);
+
+    let kb = |x: u64| x as f64 / 1000.0;
+    println!(
+        "per key, per dealer (signatures of {} B per post not counted):",
+        crate::sig::SIG_LEN
+    );
+    println!(
+        "  sends privately    {:>12.1} kB ({:.0} B to each seat)",
+        kb(private),
+        private as f64 / n as f64
+    );
+    println!(
+        "  receives privately {:>12.1} kB",
+        kb(received + private / n as u64)
+    );
+    println!("  posts, phase 1     {:>12} B", 33);
+    println!(
+        "  posts, phase 2     {:>12} B (t, and two polynomials per pool)",
+        deal_bytes
+    );
+    println!(
+        "  posts, phase 5     {:>12} B (per pool)",
+        share_commit_bytes
+    );
+    println!(
+        "  posts, phase 6     {:>12} B (release fingerprint, projection; one polynomial per pool)",
+        fingerprint_bytes
+    );
+    let posts = 33 + deal_bytes + share_commit_bytes + fingerprint_bytes;
+    println!(
+        "  reads from the board {:>10.1} kB, and {:.1} kB of signatures (four posts per seat)",
+        kb((n * posts) as u64),
+        kb((n * 4 * crate::sig::SIG_LEN) as u64)
+    );
+    println!(
+        "release: {body} B per validator plus a {sig} B signature, verified in {:.2} ms; ciphertext {} B for an empty message",
+        verify.as_secs_f64() * 1e3,
+        ct.wire_len()
+    );
+}
+
+#[test]
+#[ignore]
+fn measure_seat_n100() {
+    measure_seat(100);
+}
+
+#[test]
+#[ignore]
+fn measure_seat_n1000() {
+    measure_seat(1000);
+}
+
+#[test]
+#[ignore]
+fn measure_seat_n2000() {
+    measure_seat(2000);
 }

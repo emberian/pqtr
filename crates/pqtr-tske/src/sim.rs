@@ -1,7 +1,7 @@
 //! Runs key generation among validator objects over a board, with the
 //! corrupt seats driven by an adversary that sees every honest message of a
 //! phase before it sends its own and may send anything.
-use crate::dkg::{Board, Opening, PHASES, Phase, Post, Public, Stall};
+use crate::dkg::{Board, Fault, Opening, PHASES, Phase, Post, Public, Stall};
 use crate::params::{Seat, Setup};
 use crate::pool::PoolPublic;
 use crate::sig::{SigningKey, VerifyKey, keygen};
@@ -62,11 +62,19 @@ pub struct Outcome {
     pub board: Board,
     pub pool: Arc<PoolPublic>,
     /// Seats the board proves misbehaved, with the faults.
-    pub faults: BTreeMap<Seat, Vec<crate::dkg::Fault>>,
+    pub faults: BTreeMap<Seat, Vec<Fault>>,
     pub absent: Vec<Seat>,
     pub rebuilt: Vec<Seat>,
     pub books: Vec<ShareBook>,
     pub traffic: Traffic,
+}
+
+/// A generation that produced no pool, with what the board proves about
+/// why: the faults name every dealer whose projection was over the bound.
+#[derive(Debug)]
+pub struct Abandoned {
+    pub stall: Stall,
+    pub faults: BTreeMap<Seat, Vec<Fault>>,
 }
 
 /// Apply `f` to every item on all cores, preserving order.
@@ -103,13 +111,13 @@ pub fn roster(tag: &[u8], n: usize) -> (Vec<VerifyKey>, Vec<Arc<SigningKey>>) {
 
 /// Run the eight phases. `honest` are the validators that follow the
 /// protocol; every other seat is the adversary's. `beacons` are published
-/// after phases 1 and 5 close.
+/// after phases 1, 4 and 5 close.
 pub fn run_dkg(
     setup: &Arc<Setup>,
     mut honest: Vec<Validator>,
     adv: &mut dyn Adversary,
-    beacons: (Hash, Hash),
-) -> Result<Outcome, Stall> {
+    beacons: (Hash, Hash, Hash),
+) -> Result<Outcome, Abandoned> {
     let mut board = Board::default();
     let mut traffic = Traffic::default();
     let mut adv_inbox: Vec<Opening> = vec![];
@@ -197,33 +205,40 @@ pub fn run_dkg(
         Phase::Answer,
         par_map(&mut honest, |v| v.answer(&board, &public))
     );
+    board.beacon_signs = beacons.1;
     public.after_answer(setup, &board);
 
     phase!(
         Phase::ShareCommit,
         par_map(&mut honest, |v| v.share_commit(&public))
     );
-    board.beacon2 = beacons.1;
+    board.beacon2 = beacons.2;
     public.after_share_commit(setup, &board);
 
     phase!(
         Phase::Fingerprint,
         par_map(&mut honest, |v| v.fingerprint(&public))
     );
+    public.after_fingerprint(setup, &board);
     phase!(
         Phase::FpComplain,
-        par_map(&mut honest, |v| v.fp_complain(&board, &public))
+        par_map(&mut honest, |v| v.fp_complain(&public))
     );
     public.after_fp_complain(setup, &board);
 
     phase!(Phase::Reveal, par_map(&mut honest, |v| v.reveal(&public)));
-    public.after_reveal(setup, &board)?;
+    if let Err(stall) = public.after_reveal(setup, &board) {
+        return Err(Abandoned {
+            stall,
+            faults: public.faults,
+        });
+    }
 
     let faults = public.faults.clone();
     let absent = public.absent.iter().copied().collect();
     let rebuilt = public.rebuild.iter().copied().collect();
     let pool = Arc::new(PoolPublic::new(setup.clone(), public));
-    let books = honest.into_iter().map(Validator::finish).collect();
+    let books = honest.into_iter().map(|v| v.finish(&pool)).collect();
     Ok(Outcome {
         board,
         pool,

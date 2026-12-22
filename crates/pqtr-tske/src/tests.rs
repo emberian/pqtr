@@ -108,31 +108,47 @@ fn samplers_have_the_stated_widths() {
     assert!((mean / Q as f64 - 0.5).abs() < 0.01);
 }
 
-/// The constants of `params.rs` against the formulas of `research/params.py`:
-/// the acceptance bound, the proven contribution norm, the noise capacity of
-/// q, and that q carries the worst case of the roster sizes the crate is
-/// measured at.
+/// The constants of `params.rs` against the formulas of `research/params.py`
+/// and `research/lemma.py`: the mean projection norm, the per-dealer bound,
+/// the noise capacity of q, the acceptance bound of a sign candidate, and
+/// the rosters q carries.
 #[test]
 fn parameter_constants_follow_from_each_other() {
     let dim = (2 * KN) as f64;
-    let expected_v2 = ROWS as f64 * (dim / 2.0 + ETA_Y as f64 / 2.0);
-    assert_eq!(BV2, (1.2 * expected_v2).floor() as u64);
-    let beta_d = 2.0 * (BV2 as f64).sqrt() / 26f64.sqrt();
-    assert!(BETA_D >= beta_d && BETA_D - beta_d < 0.1, "{beta_d}");
+    assert_eq!(EV2, (ROWS as f64 * (dim / 2.0 + ETA_Y as f64 / 2.0)) as u64);
+    assert_eq!(2 * BV2, 5 * EV2);
+    // A projection entry fits the 12 bits it is packed at.
+    assert!((BV2 as f64).sqrt() < 2048.0);
     // tau(2^-128): a union bound over the N coefficients of a sub-Gaussian.
     let tau = (2.0 * (2.0 * N as f64).ln() + 2.0 * 128.0 * 2f64.ln()).sqrt();
     let cap = (0.25 - 0.5f64.powi(DV as i32 + 1)) * Q as f64 / tau;
     assert!(NOISE_CAP <= cap && cap - NOISE_CAP < 1.0, "{cap}");
-    assert_eq!(HONEST_SLACK, 1.2);
-    // n = 100 with every validator dealing, and a committee of f + 1.
-    assert!(inflation_bound(100, 33) <= NOISE_CAP);
-    assert!(inflation_bound(34, 33) <= NOISE_CAP);
-    // q is the smallest prime of the form c * 2^14 + 1 that carries them.
+    // The lemma's constant is for 256 rows, a tail of 2^-136 (so that the
+    // union over CANDIDATES leaves 2^-128 and a bit) and q >= 40 * NOISE_CAP.
+    assert_eq!((ROWS, RHO), (256, 25.46));
+    assert!(CANDIDATES <= 128 && Q as f64 >= 40.0 * NOISE_CAP);
+    assert_eq!(AGG2, (RHO * NOISE_CAP * NOISE_CAP).floor() as u64);
+    // The budget counts every corrupt dealer at the bound and the honest
+    // ones a little over their mean.
+    let budget = |n: usize| {
+        let f = (n - 1) / 3;
+        HONEST_SUM * ((n - f) as u64 * EV2) as f64 + (f as u64 * BV2) as f64
+    };
+    for n in [4, 100, 1000, 2000] {
+        assert_eq!(projection_budget(n, (n - 1) / 3), budget(n));
+    }
+    assert_eq!(projection_budget(36, 66), (36 * BV2) as f64);
+    // The capacity is proportional to q, the acceptance bound to its square.
+    let carries =
+        |q: u32, n: usize| ACCEPT_MARGIN * budget(n) <= AGG2 as f64 * (q as f64 / Q as f64).powi(2);
+    // Every validator of 2015 may deal, and not of 2016.
+    assert!((4..=2015).all(|n| carries(Q, n)));
+    assert_eq!((4..).find(|&n| !carries(Q, n)), Some(2016));
+    // q is the smallest prime of the form c * 2^14 + 1 that carries 2000.
     let prime = |q: u32| (2..q).take_while(|d| d * d <= q).all(|d| q % d != 0);
-    let carries = |q: u32| cap * q as f64 / Q as f64 >= inflation_bound(100, 33);
     let smallest = (1..)
         .map(|c| c * (1 << 14) + 1)
-        .find(|&q| prime(q) && carries(q));
+        .find(|&q| prime(q) && carries(q, 2000));
     assert_eq!(smallest, Some(Q));
 }
 
@@ -201,9 +217,10 @@ impl World {
     }
 }
 
-pub(crate) fn beacons(tag: &str) -> (Hash, Hash) {
+pub(crate) fn beacons(tag: &str) -> (Hash, Hash, Hash) {
     (
         keccak(&[b"beacon1", tag.as_bytes()]),
+        keccak(&[b"beacon-signs", tag.as_bytes()]),
         keccak(&[b"beacon2", tag.as_bytes()]),
     )
 }
@@ -219,6 +236,38 @@ pub(crate) fn release_all(out: &mut Outcome, world: &World, slot: usize) -> Vec<
 #[test]
 fn honest_generation_release_and_decryption() {
     let world = World::new("honest", 7, None, slots(1..3, &[0, 1]));
+    let mut vals = world.honest_except("honest", &[]);
+    // What each dealer contributes to each slot.
+    let secrets: Vec<Vec<PolyVec>> = vals
+        .iter_mut()
+        .map(|v| {
+            v.commit();
+            let d = v.dealing.as_ref().unwrap();
+            (0..4).map(|b| d.secret(&world.setup, b).0).collect()
+        })
+        .collect();
+    let mut out = run_dkg(&world.setup, vals, &mut Silent, beacons("honest")).unwrap();
+    assert!(out.faults.is_empty() && out.absent.is_empty() && out.rebuilt.is_empty());
+    assert_eq!(out.pool.qualified, (0..7).collect::<Vec<Seat>>());
+    // Every key is the sum of the seven contributions under the pool's
+    // signs, and the signs are not all the same.
+    let signs = out.pool.signs.clone();
+    let negative = |b: usize, seat: Seat| signs[b].negative(seat);
+    let mut minus = 0;
+    for b in 0..4 {
+        let mut s = [[0u32; N]; K];
+        for (seat, secret) in secrets.iter().enumerate() {
+            let signed = match negative(b, seat as Seat) {
+                true => secret[b].map(|p| p.map(neg)),
+                false => secret[b],
+            };
+            s = vec_add(&s, &signed);
+            minus += negative(b, seat as Seat) as usize;
+        }
+        let releases = release_all(&mut out, &world, b);
+        assert_eq!(combine(&out.pool, b, &releases).unwrap(), s);
+    }
+    assert!((1..28).contains(&minus), "{minus} of 28 signs are minus");
     let mut out = run_dkg(
         &world.setup,
         world.honest_except("honest", &[]),
@@ -226,8 +275,6 @@ fn honest_generation_release_and_decryption() {
         beacons("honest"),
     )
     .unwrap();
-    assert!(out.faults.is_empty() && out.absent.is_empty() && out.rebuilt.is_empty());
-    assert_eq!(out.pool.qualified, (0..7).collect::<Vec<Seat>>());
     let pk = out.pool.public_key(2);
     let ct = encrypt_with(
         &pk,
@@ -364,7 +411,7 @@ impl Adversary for Puppets<'_> {
                 .collect(),
             Phase::FpComplain => vals
                 .iter_mut()
-                .map(|v| v.fp_complain(view.board, view.public))
+                .map(|v| v.fp_complain(view.public))
                 .collect(),
             Phase::Reveal => vals.iter_mut().map(|v| v.reveal(view.public)).collect(),
         };
@@ -376,7 +423,7 @@ impl Adversary for Puppets<'_> {
 
 /// The checks every adversarial run must pass: nobody honest is blamed,
 /// excluded or rebuilt, every honest release verifies, the honest releases
-/// alone give a key within the inflation bound, and a ciphertext to each slot
+/// alone give a key within the noise capacity, and a ciphertext to each slot
 /// decrypts.
 pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &[Seat]) {
     let setup = &world.setup;
@@ -393,7 +440,6 @@ pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &
             "honest dealer {d} not qualified"
         );
     }
-    let bound = inflation_bound(out.pool.qualified.len(), setup.f);
     for slot in 0..setup.slots.len() {
         let pk = out.pool.public_key(slot);
         let ct = encrypt_with(&pk, b"payload", b"", &[slot as u8; 32]);
@@ -410,8 +456,8 @@ pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &
             combine(&out.pool, slot, &releases).expect("honest releases reconstruct a valid key");
         let norm = (key_norm2(&pk, &sk) as f64).sqrt();
         assert!(
-            norm <= bound,
-            "key norm {norm} over the inflation bound {bound}"
+            norm <= NOISE_CAP,
+            "key norm {norm} over the noise capacity {NOISE_CAP}"
         );
         assert_eq!(decrypt(&pk, &sk, &ct, b"").unwrap(), b"payload");
     }

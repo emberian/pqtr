@@ -12,11 +12,11 @@ pub const N: usize = 256;
 /// Module rank.
 pub const K: usize = 4;
 /// 737281 = 45 * 2^14 + 1: NTT-friendly for the ring (512 | q-1) and for
-/// share domains of up to 2^14 seats. The smallest such prime that carries
-/// 33 aligned contributions of norm BETA_D beside 67 honest ones.
+/// share domains of up to 2^14 seats. The smallest such prime whose noise
+/// capacity carries 2000 validators all dealing ([projection_budget]).
 pub const Q: u32 = 737_281;
 pub const Q_BITS: u32 = 20;
-/// Rows of the shortness projection (ENP24 section 6 uses 256).
+/// Rows of the shortness projection.
 pub const ROWS: usize = 256;
 /// Width of a linear fingerprint over Z_q: soundness q^-8 < 2^-154 per attempt.
 pub const FP: usize = 8;
@@ -24,21 +24,47 @@ pub const FP: usize = 8;
 /// (standard deviation 1).
 pub const ETA: usize = 2;
 /// Centered-binomial parameter of the projection mask (standard deviation
-/// 40). The mask width sets how much of (s_i, e_i) the published projection
-/// leaks, and through BV2 and BETA_D how large q must be.
-pub const ETA_Y: usize = 3200;
-/// A dealing is accepted iff the squared norm of v = R x + y is at most this:
-/// 1.2 * ROWS * (2KN/2 + ETA_Y/2), rounded down.
-pub const BV2: u64 = 806_092;
-/// Norm bound on one accepted contribution (s_i, e_i): 2 sqrt(BV2) / sqrt(26),
-/// rounded up.
-pub const BETA_D: f64 = 352.2;
-/// Honest contributions summed over h dealers have norm at most
-/// HONEST_SLACK * sqrt(h * 2KN).
-pub const HONEST_SLACK: f64 = 1.2;
+/// 47). The mask width sets how much of (s_i, e_i) the published projection
+/// leaks, and through EV2 how many dealers q carries: 47 is the widest that
+/// leaves room for 2000.
+pub const ETA_Y: usize = 4418;
+/// Mean squared norm of an honest dealer's projection v = R x + y:
+/// ROWS * (2KN/2 + ETA_Y/2).
+pub const EV2: u64 = 827_648;
+/// A dealer whose projection has a squared norm above this is named and the
+/// pool is abandoned: 5/2 * EV2. An honest dealer cannot resample (the
+/// projection matrix is drawn after it has committed), so the bound sits
+/// where an honest projection exceeds it with probability below 2^-80
+/// (`research/params.py`). It bounds no key: it only keeps one dealer from
+/// using up the budget of [projection_budget].
+pub const BV2: u64 = 2_069_120;
 /// Largest key norm ||(s, e)|| for which decryption fails with probability at
 /// most 2^-128 at this q with v compressed to DV bits, rounded down.
 pub const NOISE_CAP: f64 = 12_538.0;
+/// Constant of the detection lemma for ROWS rows and a tail of 2^-136
+/// (`research/lemma.py`): for any fixed x and shift y,
+/// Pr[||R x + y mod q||^2 <= RHO * b^2] <= 2^-136 whenever ||x|| >= b.
+pub const RHO: f64 = 25.46;
+/// A sign candidate is accepted iff the signed sum of the qualified dealers'
+/// projections, reduced mod q, has squared norm at most this:
+/// RHO * NOISE_CAP^2, rounded down. By the lemma the key of an accepted
+/// candidate has norm at most NOISE_CAP.
+pub const AGG2: u64 = 4_002_348_764;
+/// Sign vectors drawn per slot. The key uses the first one that is accepted.
+pub const CANDIDATES: usize = 128;
+/// The allowance for the honest dealers in [projection_budget]: their
+/// projections' squared norms sum to at most HONEST_SUM * EV2 each on
+/// average. For the several hundred honest dealers of a roster where the
+/// budget is tight that holds with overwhelming probability
+/// (`research/params.py`).
+pub const HONEST_SUM: f64 = 1.15;
+/// AGG2 must be at least this multiple of the largest sum of squared
+/// projection norms. The signed sum's squared norm has that sum as its mean
+/// over the signs, so each candidate is accepted with probability at least
+/// 1 - 1/ACCEPT_MARGIN, whatever the corrupt dealers committed. This is
+/// about whether generation ends with a pool. The bound on the key does not
+/// depend on it.
+pub const ACCEPT_MARGIN: f64 = 1.5;
 /// Bits kept per coefficient of the ciphertext component v.
 pub const DV: u32 = 5;
 
@@ -60,7 +86,8 @@ pub enum SetupError {
     Roster,
     Dealers,
     Slots,
-    /// Aligned corrupt dealers could push the key norm past NOISE_CAP.
+    /// More dealers than the noise capacity carries: corrupt dealers could
+    /// make every sign candidate fail ([projection_budget]).
     Inflation,
     /// f or fewer dealers: the Byzantine seats could be all of them, and
     /// between them the dealers know every key of the pool.
@@ -114,14 +141,20 @@ pub fn privacy_threshold(n: usize, dealers: usize) -> usize {
     (2 * (n.saturating_sub(1) / 3)).min(dealers.saturating_sub(1))
 }
 
-/// Worst-case norm of the summed key (s, e) when up to f of `dealers`
-/// contributions are adversarial and aligned. No dealer is assumed honest:
-/// with f or fewer dealers the worst case is all of them.
-pub fn inflation_bound(dealers: usize, f: usize) -> f64 {
+/// Largest sum of squared projection norms over a qualified set of `dealers`
+/// seats of which up to f are corrupt: each corrupt dealer at BV2 (above
+/// that it is named and the pool abandoned), the honest ones at HONEST_SUM
+/// times their mean. No dealer is assumed honest.
+///
+/// The key norm does not grow with this number. A slot's key is the sum of
+/// the contributions under signs drawn after every contribution is fixed,
+/// and a sign vector is used only if the signed sum of the projections is
+/// within AGG2, which bounds the key by NOISE_CAP whatever the dealers
+/// committed. What grows with the number of dealers is the size of that
+/// signed sum, and with it the chance that a candidate is refused.
+pub fn projection_budget(dealers: usize, f: usize) -> f64 {
     let bad = f.min(dealers);
-    (0..=bad)
-        .map(|b| HONEST_SLACK * (((dealers - b) * 2 * KN) as f64).sqrt() + b as f64 * BETA_D)
-        .fold(0.0, f64::max)
+    HONEST_SUM * (dealers - bad) as f64 * EV2 as f64 + bad as f64 * BV2 as f64
 }
 
 impl Setup {
@@ -183,7 +216,7 @@ impl Setup {
         {
             return Err(SetupError::Slots);
         }
-        if inflation_bound(dealers.len(), f) > NOISE_CAP {
+        if ACCEPT_MARGIN * projection_budget(dealers.len(), f) > AGG2 as f64 {
             return Err(SetupError::Inflation);
         }
         let mut h = vec![];

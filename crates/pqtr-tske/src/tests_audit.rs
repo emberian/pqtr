@@ -50,50 +50,63 @@ fn setup_refuses_dealer_sets_below_the_threshold_asked_for() {
     }
 }
 
-/// What this parameter set admits. Every validator may deal up to n = 105.
-/// For n = 106 to 108 only dealer sets of 36 to 50 fit the noise capacity,
-/// which is below 2f+1 = 71, so the full threshold is not on offer. From
-/// n = 109 nothing is admitted: every set that fits has f seats or fewer.
+/// What this parameter set admits. Every validator may deal up to n = 2015.
+/// Above that a dealer set must leave seats out, and it keeps the full
+/// threshold as long as 2f+1 dealers fit the noise capacity, up to n = 2649.
+/// From n = 3871 nothing is admitted: every set that fits has f seats or
+/// fewer.
 #[test]
-fn setup_admits_every_validator_dealing_up_to_105_and_nothing_from_109() {
-    let try_all = |n: usize, floor: usize| -> Vec<(usize, usize)> {
-        let (vks, _) = roster(format!("audit-ceiling-{n}").as_bytes(), n);
-        (1..=n)
-            .filter_map(|d| {
-                let dealers = (0..d as Seat).collect();
-                Setup::with_privacy(9, 1, 0, vks.clone(), dealers, slots(1..2, &[0]), floor)
-                    .ok()
-                    .map(|s| (d, s.privacy))
-            })
-            .collect()
+fn setup_admits_every_validator_dealing_up_to_2015() {
+    let (vks, _) = roster(b"audit-ceiling", 3871);
+    let make = |n: usize, dealers: usize, floor: usize| {
+        let seats = (0..dealers as Seat).collect();
+        Setup::with_privacy(9, 1, 0, vks[..n].to_vec(), seats, slots(1..2, &[0]), floor)
+            .map(|s| s.privacy)
     };
-    // n = 105, f = 34: the full threshold of 68 needs 69 dealers or more.
-    let full = try_all(105, 68);
-    assert_eq!(full.first(), Some(&(69, 68)));
-    assert_eq!(full.last(), Some(&(105, 68)));
-    // n = 106, f = 35.
-    let (vks, _) = roster(b"audit-ceiling-106", 106);
-    let all = Setup::new(9, 1, 0, vks, (0..106).collect(), slots(1..2, &[0]));
-    assert_eq!(all.err(), Some(SetupError::Inflation));
-    assert!(try_all(106, 70).is_empty());
-    let reduced = try_all(106, 35);
-    assert_eq!(reduced.first(), Some(&(36, 35)));
-    assert_eq!(reduced.last(), Some(&(50, 49)));
-    assert!(try_all(109, 0).is_empty());
-    assert!(try_all(200, 0).is_empty());
+    let all = |n: usize| make(n, n, 2 * ((n - 1) / 3));
+    // n = 2000, f = 666; n = 2015, f = 671.
+    assert_eq!(all(100), Ok(66));
+    assert_eq!(all(2000), Ok(1332));
+    assert_eq!(all(2015), Ok(1342));
+    // n = 2016, f = 671: one seat must sit out, and the threshold stays 2f.
+    assert_eq!(all(2016), Err(SetupError::Inflation));
+    assert_eq!(make(2016, 2015, 1342), Ok(1342));
+    // n = 2649, f = 882: 2f+1 = 1765 dealers fit, and up to 1767.
+    assert_eq!(make(2649, 1765, 1764), Ok(1764));
+    assert_eq!(make(2649, 1767, 1764), Ok(1764));
+    assert_eq!(make(2649, 1768, 1764), Err(SetupError::Inflation));
+    // n = 2650, f = 883: 2f+1 = 1767 do not fit, and a smaller set gives
+    // less than 2f.
+    assert_eq!(make(2650, 1767, 1766), Err(SetupError::Inflation));
+    let short = Err(SetupError::Privacy {
+        have: 1765,
+        asked: 1766,
+    });
+    assert_eq!(make(2650, 1766, 1766), short);
+    assert_eq!(make(2650, 1766, 883), Ok(1765));
+    // n = 3870, f = 1289: f+1 dealers fit. n = 3871, f = 1290: no set of
+    // more than f does.
+    assert_eq!(make(3870, 1290, 1289), Ok(1289));
+    assert_eq!(make(3871, 1291, 1290), Err(SetupError::Inflation));
+    assert_eq!(make(3871, 1290, 0), Err(SetupError::NoHonestDealer));
 }
 
-/// The bound covers the case that every dealer is corrupt when f or fewer
+/// The budget covers the case that every dealer is corrupt when f or fewer
 /// deal, and at most f of them otherwise.
 #[test]
-fn inflation_bound_assumes_no_honest_dealer() {
-    let honest = |h: usize| HONEST_SLACK * ((h * 2 * KN) as f64).sqrt();
-    let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
-    assert!(close(inflation_bound(36, 66), 36.0 * BETA_D));
-    assert!(inflation_bound(36, 66) > NOISE_CAP);
-    assert!(close(inflation_bound(2, 2), 2.0 * BETA_D));
-    assert!(close(inflation_bound(100, 33), honest(67) + 33.0 * BETA_D));
-    assert!(close(inflation_bound(3, 2), honest(1) + 2.0 * BETA_D));
+fn projection_budget_assumes_no_honest_dealer() {
+    let honest = |h: u64| HONEST_SUM * (h * EV2) as f64;
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-3;
+    assert!(close(projection_budget(36, 66), (36 * BV2) as f64));
+    assert!(close(projection_budget(2, 2), (2 * BV2) as f64));
+    assert!(close(
+        projection_budget(100, 33),
+        honest(67) + (33 * BV2) as f64
+    ));
+    assert!(close(projection_budget(3, 2), honest(1) + (2 * BV2) as f64));
+    // 1290 corrupt dealers alone are over the capacity.
+    assert!(ACCEPT_MARGIN * projection_budget(1290, 1290) > AGG2 as f64);
+    assert!(ACCEPT_MARGIN * projection_budget(1289, 1289) <= AGG2 as f64);
 }
 
 /// Seven seats that have posted Commit and Deal; no opening delivered yet.
@@ -303,14 +316,24 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(reshaped(|o| o.shares.truncate(3)));
     let fingerprint = |polys: usize, len: usize| Body::Fingerprint {
         h: vec![vec![[0; FP]; len]; polys],
+        v: vec![vec![0; ROWS]],
+        w: vec![[0; FP]; 5],
     };
     assert!(admitted(fingerprint(1, 5)));
     assert!(!admitted(fingerprint(2, 5)));
     assert!(!admitted(fingerprint(1, 6)));
+    let projection = |slots: usize, rows: usize, len: usize| Body::Fingerprint {
+        h: vec![vec![[0; FP]; 5]],
+        v: vec![vec![0; rows]; slots],
+        w: vec![[0; FP]; len],
+    };
+    assert!(admitted(projection(1, ROWS, 5)));
+    assert!(!admitted(projection(2, ROWS, 5)));
+    assert!(!admitted(projection(1, ROWS + 1, 5)));
+    assert!(!admitted(projection(1, ROWS, 6)));
     let deal = Deal {
         slot_roots: vec![[0; 32]],
         t: vec![[[0; N]; K]],
-        v: vec![vec![0; ROWS]],
         g: vec![[0; FP]; 5],
         w: vec![[0; FP]; 5],
     };
@@ -322,8 +345,6 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(changed(|_| {}));
     assert!(!changed(|d| d.slot_roots.push([0; 32])));
     assert!(!changed(|d| d.t.push([[0; N]; K])));
-    assert!(!changed(|d| d.v.push(vec![])));
-    assert!(!changed(|d| d.v[0].push(0)));
     assert!(!changed(|d| d.g.push([0; FP])));
     assert!(!changed(|d| d.w.push([0; FP])));
 }

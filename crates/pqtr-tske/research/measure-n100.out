@@ -1,38 +1,38 @@
 test tests_measure::measure_n100 ... n = 100, f = 33, degree = 66, dealers = 100, slots = 2
-worst-case key norm 12067 of capacity 12538
+key norm capacity 12538; projection budget 4.9% of what a sign candidate accepts
 collusion threshold 66 of 2f = 66
 roster and setup: 0.1 s
-generation: 9.5 s wall for the whole network
+generation: 9.8 s wall for the whole network
   board commit              334400 B total,     3344.0 B per poster
-  board deal               1188000 B total,    11880.0 B per poster
+  board deal               1117600 B total,    11176.0 B per poster
   board share-commit        334400 B total,     3344.0 B per poster
-  board fingerprint         599200 B total,     5992.0 B per poster
+  board fingerprint         810000 B total,     8100.0 B per poster
   private shares         121300000 B total
 per key:
-  a dealer sends                 606.5 kB privately and    10.61 kB to the board
+  a dealer sends                 606.5 kB privately and    11.31 kB to the board
   a non-dealer sends             1.672 kB (its share commitment, amortised over the pool)
-  average sent per validator     618.8 kB
-  a validator receives           606.5 kB privately and reads   1228.0 kB of board
-release: 2699 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.10 s, verify one 0.20 ms, verify all and combine 0.03 s
-key norm 466
-ok
+  average sent per validator     619.5 kB
+  a validator receives           606.5 kB privately and reads   1298.2 kB of board
+release: 2923 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
+  sign all 0.06 s, verify one 0.25 ms, verify all and combine 0.02 s
+key norm 454
+machine: 24 cores, shared with other lanes; load average 57.02 when the test started, 56.85 when it ended
 test tests_measure::measure_n100_committee ... n = 100, f = 33, degree = 66, dealers = 34, slots = 2
-worst-case key norm 11677 of capacity 12538
+key norm capacity 12538; projection budget 2.6% of what a sign candidate accepts
 collusion threshold 33 of 2f = 66
-roster and setup: 0.0 s
-generation: 3.7 s wall for the whole network
+roster and setup: 0.1 s
+generation: 4.1 s wall for the whole network
   board commit              113696 B total,     3344.0 B per poster
-  board deal                403920 B total,    11880.0 B per poster
+  board deal                379984 B total,    11176.0 B per poster
   board share-commit        334400 B total,     3344.0 B per poster
-  board fingerprint         203728 B total,     5992.0 B per poster
+  board fingerprint         275400 B total,     8100.0 B per poster
   private shares          41242000 B total
 per key:
-  a dealer sends                 606.5 kB privately and    10.61 kB to the board
+  a dealer sends                 606.5 kB privately and    11.31 kB to the board
   a non-dealer sends             1.672 kB (its share commitment, amortised over the pool)
-  average sent per validator     211.5 kB
-  a validator receives           206.2 kB privately and reads    527.9 kB of board
-release: 2699 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.07 s, verify one 0.30 ms, verify all and combine 0.03 s
-key norm 273
-ok
+  average sent per validator     211.7 kB
+  a validator receives           206.2 kB privately and reads    551.7 kB of board
+release: 2923 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
+  sign all 0.09 s, verify one 0.23 ms, verify all and combine 0.03 s
+key norm 265
+machine: 24 cores, shared with other lanes; load average 56.85 when the test started, 56.94 when it ended

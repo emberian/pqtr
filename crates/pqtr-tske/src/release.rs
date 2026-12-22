@@ -1,10 +1,10 @@
 //! Release of a slot key: one signed message per validator, bound to the
 //! block and certificate that decided the slot; public verification of each
 //! share against the commitments made at generation; exact combination.
-use crate::dkg::share_leaf;
+use crate::dkg::{share_leaf, share_leaf_index};
 use crate::field::{Fp, add, fp_dot, fp_sub, mul};
 use crate::kem::key_valid;
-use crate::params::{KN, Q_BITS, Seat};
+use crate::params::{CANDIDATES, KN, Q_BITS, Seat};
 use crate::pool::PoolPublic;
 use crate::ring::{
     PolyVec, all_reduced, flat, pack_bits, pack_fq, packed_len, unpack_bits, vec_from_flat,
@@ -216,8 +216,10 @@ pub fn verify_share(
     // and the commitment fixed it before the fingerprint challenge existed.
     let psi: Fp = fp_poly_eval(&pp.psi[slot], setup.domain.points[seat as usize]);
     let mu = fp_sub(&psi, &fp_dot(&pp.rho2[slot], share));
-    let leaf = share_leaf(setup, slot, seat, share, &mu);
-    if path.index != slot as u32 || !path.verify(root, setup.slots.len() as u32, leaf) {
+    let cand = pp.cand[slot] as usize;
+    let leaf = share_leaf(setup, slot, cand, seat, share, &mu);
+    let leaves = (setup.slots.len() * CANDIDATES) as u32;
+    if path.index != share_leaf_index(slot, cand) || !path.verify(root, leaves, leaf) {
         return Err(ReleaseError::Share);
     }
     Ok(())

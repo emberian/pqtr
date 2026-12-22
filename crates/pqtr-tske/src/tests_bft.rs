@@ -502,7 +502,7 @@ fn losing_and_early_releases_are_evidence_and_honest_releases_are_not() {
         &world2.setup,
         world2.honest_except("next", &[]),
         &mut Silent,
-        (seed, keccak(&[&seed])),
+        (seed, keccak(&[&seed]), keccak(&[b"second", &seed])),
     )
     .unwrap();
     let mut dir = Directory::default();

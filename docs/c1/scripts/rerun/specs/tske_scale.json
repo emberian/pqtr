@@ -1,0 +1,477 @@
+[
+ {
+  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.6851",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6851
+  ],
+  "Xe": [
+   "D",
+   0.6851
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.6784",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6784
+  ],
+  "Xe": [
+   "D",
+   0.6784
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.6249",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6249
+  ],
+  "Xe": [
+   "D",
+   0.6249
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=557057 ct (n=1024, m=1280, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 557057,
+  "m": 1280,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=557057 key, one honest dealer (n=m=1024, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 557057,
+  "m": 1024,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.7354",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 557057,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.7354
+  ],
+  "Xe": [
+   "D",
+   0.7354
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.6851",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 557057,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6851
+  ],
+  "Xe": [
+   "D",
+   0.6851
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.7622",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 557057,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.7622
+  ],
+  "Xe": [
+   "D",
+   0.7622
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.7143",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 557057,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.7143
+  ],
+  "Xe": [
+   "D",
+   0.7143
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=638977 ct (n=1024, m=1280, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 638977,
+  "m": 1280,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.6565",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 638977,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6565
+  ],
+  "Xe": [
+   "D",
+   0.6565
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.6022",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 638977,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6022
+  ],
+  "Xe": [
+   "D",
+   0.6022
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.7354",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 638977,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.7354
+  ],
+  "Xe": [
+   "D",
+   0.7354
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.6851",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 638977,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6851
+  ],
+  "Xe": [
+   "D",
+   0.6851
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=786433 ct (n=1024, m=1280, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 786433,
+  "m": 1280,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=786433 key, hint isotropic sigma=0.7354",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 786433,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.7354
+  ],
+  "Xe": [
+   "D",
+   0.7354
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=786433 key, hint isotropic sigma=0.6851",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 786433,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6851
+  ],
+  "Xe": [
+   "D",
+   0.6851
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=2572289 ct (n=1024, m=1280, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 2572289,
+  "m": 1280,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=2572289 key, hint isotropic sigma=0.6784",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 2572289,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6784
+  ],
+  "Xe": [
+   "D",
+   0.6784
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=5 q=2572289 ct (n=1280, m=1536, CBD2)",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 2572289,
+  "m": 1536,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=5 q=2572289 key, hint isotropic sigma=0.6784",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 2572289,
+  "m": 1280,
+  "Xs": [
+   "D",
+   0.6784
+  ],
+  "Xe": [
+   "D",
+   0.6784
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=3588097 ct (n=1024, m=1280, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 3588097,
+  "m": 1280,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=3588097 key, hint isotropic sigma=0.6784",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 3588097,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6784
+  ],
+  "Xe": [
+   "D",
+   0.6784
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=5 q=3588097 ct (n=1280, m=1536, CBD2)",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 3588097,
+  "m": 1536,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=5 q=3588097 key, hint isotropic sigma=0.6784",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 3588097,
+  "m": 1280,
+  "Xs": [
+   "D",
+   0.6784
+  ],
+  "Xe": [
+   "D",
+   0.6784
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ }
+]
