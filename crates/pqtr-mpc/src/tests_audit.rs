@@ -419,8 +419,16 @@ fn a_party_that_complains_about_more_than_could_be_corrupt_is_excluded() {
 fn expected_messages_are_exactly_those_of_the_honest_programs() {
     use crate::protocol::Honest as NoCorruption;
     let exact = |plan: &Plan| {
-        let (parties, _) = drive_recording(plan);
+        let (parties, lengths) = drive_recording(plan);
         let sent: BTreeSet<(Round, Pid, Pid)> = parties;
+        // The plan gives every message its length, and no length to a message nobody sends.
+        for (&(round, from, to), &len) in &lengths {
+            assert_eq!(plan.body_len(round, from, to), Some(len), "{round:?} from {from} to {to}");
+        }
+        for (from, to) in [(0, 1), (1, 0), (3, 3)] {
+            assert_eq!(plan.body_len(Round::Check, from, to), None);
+            assert_eq!(plan.body_len(Round::Deal, from, 99), None);
+        }
         let mut expected = BTreeSet::new();
         for round in plan.schedule().into_iter().filter(|r| r.is_p2p()) {
             for from in plan.participants() {
@@ -461,13 +469,14 @@ fn expected_messages_are_exactly_those_of_the_honest_programs() {
 
 /// Drive honest parties through the abortable phase by hand and record who sent whom a message
 /// in which round.
-fn drive_recording(plan: &Plan) -> (BTreeSet<(Round, Pid, Pid)>, ()) {
+fn drive_recording(plan: &Plan) -> (BTreeSet<(Round, Pid, Pid)>, std::collections::BTreeMap<(Round, Pid, Pid), usize>) {
     use crate::protocol::{Chain, Party, Post};
     use std::collections::BTreeMap;
     let mut parties: Vec<Party<'_>> = plan.participants().into_iter().map(|p| Party::new(plan, p, random32())).collect();
     let mut chain = Chain::default();
     let mut boxes: BTreeMap<(Round, Pid), BTreeMap<Pid, Vec<F>>> = BTreeMap::new();
     let mut sent = BTreeSet::new();
+    let mut lengths = BTreeMap::new();
     for round in plan.schedule() {
         let mut outs = Vec::new();
         for party in parties.iter_mut() {
@@ -477,6 +486,7 @@ fn drive_recording(plan: &Plan) -> (BTreeSet<(Round, Pid, Pid)>, ()) {
         for (from, out) in outs {
             for (to, body) in out.p2p {
                 sent.insert((round, from, to));
+                lengths.insert((round, from, to), body.len());
                 boxes.entry((round, to)).or_default().insert(from, body);
             }
             if let Some(body) = out.post {
@@ -484,7 +494,7 @@ fn drive_recording(plan: &Plan) -> (BTreeSet<(Round, Pid, Pid)>, ()) {
             }
         }
     }
-    (sent, ())
+    (sent, lengths)
 }
 
 /// Audit P2-5. (1) Refresh and resharing sessions erase like key generation: once their checks
@@ -1133,4 +1143,134 @@ fn a_message_that_arrives_after_its_round_was_closed_is_not_stored() {
     assert_eq!((&r.attempts[0].dispute.silent, r.attempts[0].dispute.blamed.len()), (&BTreeSet::from([4]), 0), "no complaint on the chain and no copy presented: an omission");
     assert_eq!((&r.excluded, &r.absent, r.slashed.len()), (&BTreeSet::from([4]), &BTreeSet::from([4]), 0));
     assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
+// ============================================================================
+// What a party stores and computes is bounded by the plan, not by what it is sent
+// ============================================================================
+
+/// A party stores at most two messages for each message its plan expects, whatever arrives.
+/// Corrupt 3 sends party 0 its deal in five versions (all under its signed root), sends it
+/// twenty messages made to look like honest party 1's (they open under no root of 1's), and
+/// sends party 4 a square message that 4's plan has no slot for. Party 0 holds its seven deals
+/// and one second version from 3, which is what shows that 3 signed two; party 4 holds what
+/// its honest neighbour holds. Party 0 reads the version that came first. To party 6 it sends
+/// a deal that is one element too long: 6 does not store it and complains, and the bytes of the
+/// oversized message go on the chain under the name of 3, who has to answer.
+#[test]
+fn an_inbox_holds_two_messages_for_a_slot_of_the_plan_and_nothing_else() {
+    use crate::protocol::commit_round;
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    let mut seen = 0;
+    let mut adv = adversary(&[3], |ctx, _me, mut out| {
+        match ctx.round {
+            Round::Deal => {
+                let genuine = out.p2p.iter().find(|(to, _)| *to == 0).unwrap().1.clone();
+                for k in 1..5u16 {
+                    let mut version = genuine.clone();
+                    version[0] = version[0] + F(k);
+                    out.p2p.push((0, version));
+                }
+                for k in 0..20u16 {
+                    let mut body = genuine.clone();
+                    body[1] = body[1] + F(k);
+                    out.inject.push(commit_round(&ctx.plan.session, Round::Deal, 1, &[(0, body)]).unwrap().2.remove(0));
+                }
+                // To party 6, its deal with one element too many, and nothing else: under the
+                // root, and not of the length the plan gives the slot.
+                let at = out.p2p.iter().position(|(to, _)| *to == 6).unwrap();
+                out.p2p[at].1.push(F(0));
+            }
+            Round::Square => {
+                assert_eq!(ctx.footprints[&0].inbox, 7 + 1, "seven deals, and a second version of one");
+                assert_eq!(ctx.footprints[&6].inbox, 6, "a message of another length is stored");
+                assert_eq!(ctx.plan.complained_about(ctx.chain, Round::Deal, 6), vec![3], "6 asks for the deal it does not hold");
+                assert!(!ctx.plan.expects(Round::Square, 3, 4) && ctx.plan.expects(Round::Square, 3, 0));
+                out.p2p.push((4, vec![F(1); 3]));
+                seen += 1;
+            }
+            Round::Announce => {
+                assert_eq!(ctx.footprints[&4].inbox, ctx.footprints[&5].inbox, "a message outside the plan is stored");
+                seen += 1;
+            }
+            _ => {}
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    // 3 answers 6's complaint with what it committed to, which is not what its program sends:
+    // the session is lost and 3 is slashed, on a message that 3 put on the chain itself.
+    assert_eq!((seen, out.report.attempts.len(), &out.report.slashed), (2, 2, &corrupt));
+    assert_blame_sound(&out.report, &corrupt);
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
+/// A signed root is asked about once for every message under it. Whatever the answer, the
+/// signature is verified once: a sender whose root carries a bad signature does not buy a
+/// verification per message, and a signature of the wrong length buys none.
+#[test]
+fn a_root_is_verified_once_whether_it_is_accepted_or_rejected() {
+    use crate::protocol::{Chain, Pki, Post, commit_round, readable};
+    let p = Params::new(7).unwrap();
+    let session = random32();
+    let plan = p.keygen_plan(session, &[random32()], (0..7).collect(), 2, BTreeSet::new());
+    let pki = Pki::new(b"verdicts", 7);
+    let entries: Vec<(Pid, Vec<F>)> = (0..7).map(|to| (to, vec![F(to as u16); 4])).collect();
+    let mut chain = Chain::default();
+    let mut all = Vec::new();
+    for (sender, damage) in [(0usize, 0u8), (1, 1), (2, 2)] {
+        let (root, count, msgs) = commit_round(&session, Round::Deal, sender, &entries).unwrap();
+        let mut sig = pki.sign_root(&session, Round::Deal, sender, count, &root);
+        match damage {
+            1 => sig[100] ^= 1,
+            2 => sig.truncate(3000),
+            _ => {}
+        }
+        chain.push(Post { round: Round::Deal, from: sender, body: PostBody::Root { root, count, sig } });
+        all.push(msgs);
+    }
+    for (sender, verifications) in [(0usize, 1usize), (1, 1), (2, 0)] {
+        let before = pki.verifications();
+        for _ in 0..20 {
+            assert!(all[sender].iter().all(|m| readable(&plan, &pki, &chain, m) == (sender == 0)));
+        }
+        assert_eq!(pki.verifications() - before, verifications, "sender {sender}: 140 questions about one root");
+    }
+}
+
+/// A list of complaints is strictly increasing or it is no post, and that is decided once, when
+/// the post is put on the chain. A reader then finds a sender by bisection, and the work of
+/// listing whom a party complained about is bounded by the participants, not by the list: a list
+/// of 200,000 entries costs its author the bytes and the readers nothing more.
+#[test]
+fn a_list_of_complaints_is_well_formed_or_no_post_and_is_never_scanned() {
+    use crate::protocol::{Chain, Post};
+    let p = Params::new(7).unwrap();
+    let plan = p.keygen_plan(random32(), &[random32()], (0..7).collect(), 2, BTreeSet::new());
+    let c = Round::Complain(0);
+    let posts = vec![
+        Post { round: c, from: 0, body: PostBody::Complain(vec![3, 1]) },
+        Post { round: c, from: 1, body: PostBody::Complain(vec![2, 2]) },
+        Post { round: c, from: 2, body: PostBody::Complain(vec![1, 3]) },
+        Post { round: c, from: 4, body: PostBody::Complain((0..200_000).collect()) },
+        Post { round: c, from: 5, body: PostBody::Fields(vec![F(4000)]) },
+    ];
+    let mut indexed = Chain::default();
+    posts.iter().cloned().for_each(|post| indexed.push(post));
+    // The same posts on a chain that was not built through `push`.
+    let mut raw = Chain::default();
+    raw.posts = posts;
+    for chain in [&indexed, &raw] {
+        for author in [0, 1, 5] {
+            assert!(chain.get(c, author).is_none() && chain.posted(c, author), "a malformed post of {author} counts as no post");
+        }
+        assert!(plan.complained_about(chain, Round::Deal, 0).is_empty() && !plan.complained(chain, Round::Deal, 1, 0));
+        assert_eq!(plan.complained_about(chain, Round::Deal, 2), vec![1, 3]);
+        assert!(plan.complained(chain, Round::Deal, 3, 2) && !plan.complained(chain, Round::Deal, 4, 2) && !plan.complained(chain, Round::Deal, 2, 2));
+        assert_eq!(plan.complained_about(chain, Round::Deal, 4), vec![0, 1, 2, 3, 5, 6]);
+        assert_eq!(plan.complaints(chain, Round::Deal).len(), 2 + 6);
+        // Nobody complains about a round that has no messages.
+        assert!(plan.complained_about(chain, Round::Check, 2).is_empty());
+    }
 }

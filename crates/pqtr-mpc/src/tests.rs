@@ -1715,8 +1715,9 @@ fn release_guard_releases_one_outcome_per_round_across_restarts() {
 
 /// A forger does everything the scheme lets it do with its own key, in the name of an honest party.
 /// During the deal round, corrupt 3 builds a Merkle tree over a square message "from 0 to 5" for the
-/// next round, signs that tree's root itself, posts it, and puts the message with its correct path
-/// into honest 5's inbox, where it arrives before 0's real square message. 5 must not read it:
+/// next round, signs that tree's root itself, posts it, and sends the message with its correct path
+/// to honest 5, where it arrives before 0's real square message. 5 does not store it, let alone
+/// read it (it opens under no root that 0 signed, and 0's slot stays free for 0's message):
 /// the run completes in one attempt and nobody is blamed, slashed or paired.
 #[test]
 fn forged_message_is_unreadable_and_blames_nobody() {
@@ -1736,8 +1737,8 @@ fn forged_message_is_unreadable_and_blames_nobody() {
             forged += 1;
         }
         if ctx.round == Round::Square {
-            // As this round starts, 5 holds the seven deals and the forgery.
-            assert_eq!(ctx.footprints[&5].inbox, 7 + 1, "the forgery was delivered");
+            // As this round starts, 5 holds the seven deals and no forgery.
+            assert_eq!(ctx.footprints[&5].inbox, 7, "the forgery was stored");
         }
         out
     });
@@ -1922,14 +1923,17 @@ fn equivocation_in_dispute_is_blamed() {
                 }
             }
             Round::Square if party == 4 => assert_eq!(ctx.sent[&4].iter().filter(|m| m.round == Round::Deal && m.to == 1).count(), 2),
+            // It also posts no dispute reveal. A party with a wrong post is listed for that, and
+            // not as absent as well.
+            Round::Dispute if party == 4 => out.post = None,
             _ => {}
         }
         out
     });
     let out = p.generate_keys(&[random32()], &mut adv).unwrap();
     assert_blame_sound(&out.report, &corrupt);
-    assert!(out.report.attempts[0].dispute.blamed.contains(&4));
-    assert!(out.report.attempts[0].dispute.blamed.contains(&5));
+    assert_eq!((&out.report.attempts[0].dispute.blamed, out.report.attempts[0].dispute.silent.len()), (&corrupt, 0));
+    assert_eq!((&out.report.slashed, out.report.absent.len()), (&corrupt, 0));
 }
 
 #[test]

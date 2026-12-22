@@ -593,6 +593,28 @@ impl Packed {
         }
     }
 
+    /// The length of the message that [`Packed::expects`] says `from` sends `to` in `round`, or
+    /// of a member's opening to the king (`None`: there is no such message). These are the
+    /// lengths the steps of the program ask for when they read.
+    pub fn body_len(&self, round: Round, from: Pid, to: Pid) -> Option<usize> {
+        let (i, j) = (self.index_of(from)?, self.index_of(to)?);
+        if round == Round::OSend {
+            return (j == self.open_king).then_some(SEED_LEN + EXT_DEG + self.chunks * COEF);
+        }
+        if !self.expects(round, from, to) {
+            return None;
+        }
+        Some(match round {
+            Round::Deal => self.deal_len(i, j),
+            Round::Square => self.collectors.iter().find(|c| c.king == j)?.rows.len(),
+            Round::Roots => 2 * self.collectors.iter().find(|c| c.king == i)?.main.len(),
+            Round::TSend => self.tkings.iter().find(|k| k.king == j)?.tiles.len() * self.ell_s,
+            Round::TReturn => self.tkings.iter().find(|k| k.king == i)?.tiles.len() * (self.ell_s + self.ell),
+            Round::MulSend(l) | Round::MulReturn(l) => self.levels.get(l as usize)?.products() * EXT_DEG,
+            _ => return None,
+        })
+    }
+
     /// The members that take part in the opening: those that posted a round root in `OSend`,
     /// but for the benched ones. A member sends its opening, and so posts that root, only once it
     /// has erased, and the round is over before the king posts. A member that finality reached

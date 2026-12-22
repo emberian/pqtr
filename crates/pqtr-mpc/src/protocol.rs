@@ -259,6 +259,18 @@ pub enum PostBody {
 }
 
 impl PostBody {
+    /// Is this post in the one form its kind has? Field elements are canonical, and a list of
+    /// complaints is strictly increasing: no sender twice, and a reader finds a sender in it by
+    /// bisection, whatever its length.
+    pub fn well_formed(&self) -> bool {
+        match self {
+            PostBody::Fields(v) => canonical(v),
+            PostBody::Check { values, .. } => values.iter().all(|e| canonical(&e.0)),
+            PostBody::Complain(list) => list.windows(2).all(|w| w[0] < w[1]),
+            _ => true,
+        }
+    }
+
     fn wire_bytes(&self) -> usize {
         match self {
             PostBody::Fields(v) => (12 * v.len()).div_ceil(8),
@@ -308,34 +320,35 @@ pub struct Chain {
     /// posts. Posts appended through [`Chain::push`] are indexed; otherwise `get` scans.
     first: HashMap<(Round, Pid), usize>,
     indexed: usize,
+    /// Positions of indexed posts that are malformed ([`PostBody::well_formed`]). Whether a
+    /// post is well formed is decided once, when it is indexed, and not again by every reader:
+    /// a post can be as long as its author likes.
+    malformed: std::collections::HashSet<usize>,
 }
 
 impl Chain {
     pub fn push(&mut self, post: Post) {
         if self.indexed == self.posts.len() {
-            if !matches!(post.body, PostBody::Relay(_)) {
-                self.first.entry((post.round, post.from)).or_insert(self.posts.len());
+            if !matches!(post.body, PostBody::Relay(_)) && !self.first.contains_key(&(post.round, post.from)) {
+                self.first.insert((post.round, post.from), self.posts.len());
+                if !post.body.well_formed() {
+                    self.malformed.insert(self.posts.len());
+                }
             }
             self.indexed += 1;
         }
         self.posts.push(post);
     }
 
-    /// `from`'s post of `round`: its first non-relay post made in that round. A post that carries a
-    /// value outside `[0, q)` is malformed and counts as no post.
+    /// `from`'s post of `round`: its first non-relay post made in that round. A malformed post
+    /// ([`PostBody::well_formed`]) counts as no post.
     pub fn get(&self, round: Round, from: Pid) -> Option<&PostBody> {
-        let found = if self.indexed == self.posts.len() {
-            self.first.get(&(round, from)).map(|&i| &self.posts[i])
-        } else {
-            self.posts.iter().find(|p| p.round == round && p.from == from && !matches!(p.body, PostBody::Relay(_)))
-        };
-        found
-            .map(|p| &p.body)
-            .filter(|body| match body {
-                PostBody::Fields(v) => canonical(v),
-                PostBody::Check { values, .. } => values.iter().all(|e| canonical(&e.0)),
-                _ => true,
-            })
+        if self.indexed == self.posts.len() {
+            let &i = self.first.get(&(round, from))?;
+            return (!self.malformed.contains(&i)).then(|| &self.posts[i].body);
+        }
+        let found = self.posts.iter().find(|p| p.round == round && p.from == from && !matches!(p.body, PostBody::Relay(_)))?;
+        found.body.well_formed().then_some(&found.body)
     }
 
     /// The message `from` sent to `to` in `round` over the chain (a disputed pair's link): the first
@@ -423,9 +436,21 @@ const ROOT_SIG_CONTEXT: &[u8] = b"pqtr/mpc/v2/round-root";
 pub struct Pki {
     signing: Vec<sig::SigningKey>,
     verifying: Vec<sig::VerifyKey>,
-    /// Signatures already verified, by signed digest. Verification is a pure function; this only
-    /// spares the simulation from verifying one root once per reader.
-    accepted: Mutex<BTreeMap<Hash, Vec<Vec<u8>>>>,
+    /// Verdicts already reached, by signed digest: the signatures found valid and those found
+    /// invalid. Verification is a pure function, so this changes no answer. A root is asked
+    /// about once for every message under it and by every reader; a root whose signature was
+    /// rejected is asked about exactly as often, and costs a verification each time unless the
+    /// rejection is remembered too. One entry per root post read (a signature of another length
+    /// is refused before it gets here).
+    verdicts: Mutex<BTreeMap<Hash, RootVerdicts>>,
+    /// Signature verifications run (what the verdicts are there to bound).
+    verifications: std::sync::atomic::AtomicUsize,
+}
+
+#[derive(Default)]
+struct RootVerdicts {
+    valid: Vec<Vec<u8>>,
+    invalid: Vec<Vec<u8>>,
 }
 
 impl Pki {
@@ -435,7 +460,7 @@ impl Pki {
         let (verifying, signing) = (0..count)
             .map(|i| sig::keygen(&sha3_256(&[b"pqtr/mpc/v2/pki", tag, &master, &(i as u64).to_le_bytes()])))
             .unzip();
-        Self { signing, verifying, accepted: Mutex::new(BTreeMap::new()) }
+        Self { signing, verifying, verdicts: Mutex::new(BTreeMap::new()), verifications: Default::default() }
     }
 
     fn root_digest(session: &Hash, round: Round, from: Pid, count: u32, root: &Hash) -> Hash {
@@ -449,15 +474,29 @@ impl Pki {
     /// Did `from` sign `root` as the root of its `count` messages of `round` in `session`?
     pub fn verify_root(&self, session: &Hash, round: Round, from: Pid, count: u32, root: &Hash, sig: &[u8]) -> bool {
         let Some(key) = self.verifying.get(from) else { return false };
+        if sig.len() != sig::SIG_LEN {
+            return false;
+        }
         let digest = Self::root_digest(session, round, from, count, root);
-        if self.accepted.lock().unwrap().get(&digest).is_some_and(|sigs| sigs.iter().any(|s| s == sig)) {
-            return true;
+        if let Some(known) = self.verdicts.lock().unwrap().get(&digest) {
+            if known.valid.iter().any(|s| s == sig) {
+                return true;
+            }
+            if known.invalid.iter().any(|s| s == sig) {
+                return false;
+            }
         }
+        self.verifications.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let ok = key.verify(ROOT_SIG_CONTEXT, &digest, sig);
-        if ok {
-            self.accepted.lock().unwrap().entry(digest).or_default().push(sig.to_vec());
-        }
+        let mut verdicts = self.verdicts.lock().unwrap();
+        let known = verdicts.entry(digest).or_default();
+        if ok { known.valid.push(sig.to_vec()) } else { known.invalid.push(sig.to_vec()) }
         ok
+    }
+
+    /// How many signature verifications this has run.
+    pub fn verifications(&self) -> usize {
+        self.verifications.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -646,29 +685,62 @@ impl Plan {
         Some((Round::Complain(i), Round::Answer(i)))
     }
 
+    /// May `to` complain about `from`'s message of `round`? Only a message that is expected on a
+    /// direct link can be complained about.
+    fn complainable(&self, round: Round, from: Pid, to: Pid) -> bool {
+        from != to && !self.relayed(from, to) && self.expects(round, from, to)
+    }
+
     /// Did `to` complain on the chain that it does not hold `from`'s message of `round`? Only a
-    /// complaint about a message that is expected on a direct link counts.
+    /// complaint about a message that is expected on a direct link counts. A list of complaints
+    /// is strictly increasing ([`PostBody::well_formed`]), so it is searched by bisection.
     pub fn complained(&self, chain: &Chain, round: Round, from: Pid, to: Pid) -> bool {
-        from != to
-            && !self.relayed(from, to)
-            && self.expects(round, from, to)
-            && self.complaint_rounds(round).is_some_and(|(c, _)| matches!(chain.get(c, to), Some(PostBody::Complain(list)) if list.contains(&from)))
+        self.complainable(round, from, to)
+            && self.complaint_rounds(round).is_some_and(|(c, _)| matches!(chain.get(c, to), Some(PostBody::Complain(list)) if list.binary_search(&from).is_ok()))
+    }
+
+    /// The senders whose message of `round` `to` complained about on the chain. The work is
+    /// bounded by the number of participants, not by the length of the list `to` posted.
+    pub fn complained_about(&self, chain: &Chain, round: Round, to: Pid) -> Vec<Pid> {
+        let Some((c, _)) = self.complaint_rounds(round) else { return Vec::new() };
+        let Some(PostBody::Complain(list)) = chain.get(c, to) else { return Vec::new() };
+        self.participants().into_iter().filter(|&from| self.complainable(round, from, to) && list.binary_search(&from).is_ok()).collect()
     }
 
     /// Every complaint about a message of `round`, as `(from, to)`.
     pub fn complaints(&self, chain: &Chain, round: Round) -> BTreeSet<(Pid, Pid)> {
-        let Some((c, _)) = self.complaint_rounds(round) else { return BTreeSet::new() };
-        let mut out = BTreeSet::new();
-        for to in self.participants() {
-            if let Some(PostBody::Complain(list)) = chain.get(c, to) {
-                out.extend(list.iter().filter(|&&from| self.complained(chain, round, from, to)).map(|&from| (from, to)));
-            }
+        self.participants().into_iter().flat_map(|to| self.complained_about(chain, round, to).into_iter().map(move |from| (from, to))).collect()
+    }
+
+    /// The length of the point-to-point message that `from` sends `to` in `round`: one the honest
+    /// program of `from` sends in the abortable phase ([`Plan::expects`]), or a member's opening
+    /// to the king of a packed opening. `None`: the plan has no such message. A public function
+    /// of the plan, so a recipient knows the length of every message it is to store before it
+    /// arrives.
+    pub fn body_len(&self, round: Round, from: Pid, to: Pid) -> Option<usize> {
+        if let Some(pk) = self.packed.as_deref() {
+            return pk.body_len(round, from, to);
         }
-        out
+        if !self.expects(round, from, to) {
+            return None;
+        }
+        match round {
+            Round::Deal => {
+                let (cf, ct) = (self.committee_of(from)?, self.committee_of(to)?);
+                let shares: usize = self.types.iter().enumerate().filter(|(_, spec)| spec.dealers == cf).map(|(t, spec)| self.chunks(t) * spec.targets.iter().filter(|tg| tg.committee == ct).count()).sum();
+                Some(shares + if self.carries_pair_seed(from, to) { PAIR_SEED } else { 0 })
+            }
+            Round::Square => {
+                let members = &self.committees[0].members;
+                let ki = members.iter().position(|&p| p == to)?;
+                Some((ki..self.keygen_rows()?).step_by(members.len()).count())
+            }
+            _ => None,
+        }
     }
 
     /// The unordered pairs with a complaint between them in this session. One member of each is
-    /// corrupt: an honest sender's message reaches an honest recipient.
+    /// faulty: an honest sender's message reaches an honest recipient that is there in time.
     pub fn complaint_pairs(&self, chain: &Chain) -> BTreeSet<(Pid, Pid)> {
         self.rounds_p2p().into_iter().flat_map(|r| self.complaints(chain, r)).map(|(a, b)| (a.min(b), a.max(b))).collect()
     }
@@ -831,6 +903,8 @@ pub struct Party<'p> {
     /// The point-to-point rounds this party has closed: it has looked at what it holds of them
     /// and posted what is missing. A message of a closed round that arrives later is not stored.
     closed: BTreeSet<Round>,
+    /// Per slot `(round, sender)`: where in `inbox` its stored messages are (two at most).
+    held: BTreeMap<(Round, Pid), Vec<usize>>,
     /// Packed key generation: this party's state.
     pub(crate) pk: Option<Box<crate::packed::PkState>>,
 }
@@ -861,19 +935,45 @@ impl<'p> Party<'p> {
                 pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
             }
         }
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), closed: BTreeSet::new(), pk: None }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), closed: BTreeSet::new(), held: BTreeMap::new(), pk: None }
     }
 
-    /// Store a message that was delivered to this party, unless its round is closed
-    /// ([`Party::complaints`]). The inbox a party presents in a dispute is then the inbox it
-    /// acted on: if its complaint about a message did not make it to the chain in time and the
-    /// message arrives afterwards, the party neither read it nor presents it, and the resolver
-    /// finds an omission (no complaint, no copy) and not a party whose posts contradict its
-    /// inbox.
-    pub fn receive(&mut self, m: Msg) {
-        if !self.closed.contains(&m.round) {
-            self.inbox.push(m);
+    /// Messages a party stores per slot `(round, sender)`: the one it reads, and one more with
+    /// another body, which is all it takes to show that the sender signed two.
+    pub const HELD_PER_SLOT: usize = 2;
+
+    /// Store a message that was delivered to this party, if it is one the party can come to read
+    /// or to present. What is stored is bounded by the plan, whatever arrives:
+    /// - **Its round is not closed** ([`Party::complaints`]). The inbox a party presents in a
+    ///   dispute is then the inbox it acted on: if its complaint about a message did not make it
+    ///   to the chain in time and the message arrives afterwards, the party neither read it nor
+    ///   presents it, and the resolver finds an omission (no complaint, no copy) and not a party
+    ///   whose posts contradict its inbox.
+    /// - **It is for this party, on a direct link, in a slot where the plan has a message for it,
+    ///   and of that message's length** ([`Plan::body_len`]). A message of another length is
+    ///   read as missing by every step; not storing it makes it missing in fact, so the party
+    ///   complains and the sender has to post what it committed to under its own name.
+    /// - **It is readable now**: it opens under the root its sender signed, which is on the
+    ///   chain. Nobody but the sender can fill the sender's slot, so a slot cannot be used up by
+    ///   forgeries before the true message comes. (A transport delivers a message once its
+    ///   sender's root of the round is on the chain; what it holds until then is its own to
+    ///   bound.)
+    /// - **Its slot holds fewer than [`Party::HELD_PER_SLOT`] messages**, and none with this
+    ///   body.
+    ///
+    /// So a party stores at most two messages for each message its plan expects, each of the
+    /// length the plan gives it.
+    pub fn receive(&mut self, m: Msg, pki: &Pki, chain: &Chain) {
+        let plan = self.plan;
+        if self.closed.contains(&m.round) || m.to != self.me || plan.relayed(m.from, self.me) || plan.body_len(m.round, m.from, self.me) != Some(m.body.len()) {
+            return;
         }
+        let held = self.held.get(&(m.round, m.from)).map_or(&[][..], |v| &v[..]);
+        if held.len() >= Self::HELD_PER_SLOT || held.iter().any(|&i| self.inbox[i].body == m.body) || !readable(plan, pki, chain, &m) {
+            return;
+        }
+        self.held.entry((m.round, m.from)).or_default().push(self.inbox.len());
+        self.inbox.push(m);
     }
 
     /// Store a message this party committed to under one of its round roots.
@@ -1006,6 +1106,7 @@ impl<'p> Party<'p> {
         }
         self.inbox.clear();
         self.outbox.clear();
+        self.held.clear();
         self.erased = true;
     }
 
@@ -1413,15 +1514,11 @@ pub fn inbox_map(plan: &Plan, pki: &Pki, chain: &Chain, msgs: &[Msg], p: Pid, ro
         }
     }
     // Where `p` complained, the sender's answer on the chain is the message, whatever `p` holds.
-    if let Some((complain, _)) = plan.complaint_rounds(round)
-        && let Some(PostBody::Complain(list)) = chain.get(complain, p)
-    {
-        for &from in list.iter().filter(|&&from| plan.complained(chain, round, from, p)) {
-            match chain.answer(plan, pki, round, from, p) {
-                Some(m) => map.insert(from, m.body.clone()),
-                None => map.remove(&from),
-            };
-        }
+    for from in plan.complained_about(chain, round, p) {
+        match chain.answer(plan, pki, round, from, p) {
+            Some(m) => map.insert(from, m.body.clone()),
+            None => map.remove(&from),
+        };
     }
     map
 }
@@ -2061,7 +2158,7 @@ impl Net<'_> {
             self.adv_inboxes.entry(m.to).or_default().push(m.clone());
         }
         if let Some(party) = self.parties.get_mut(&m.to) {
-            party.receive(m);
+            party.receive(m, self.pki, &self.chain);
         }
     }
 

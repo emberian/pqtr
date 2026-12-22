@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Mutation runs for the rules of 2026-12-22 (release count, silence against wrong posts, fault
-records, the bench of the opening, the claim guard, salted leaves, closed rounds).
+records, the bench of the opening, the claim guard, salted leaves, closed rounds, and the bounds
+on what a party stores and computes).
 
 Each mutant is one exact replacement in one source file. The runner applies it, runs the lib
 tests of the crate, records which tests fail, and puts the file back. A mutant that fails no
@@ -119,14 +120,38 @@ MUTANTS = [
      "    plan.committee_of(m.from).is_some()\n        && canonical(&m.body)",
      "    canonical(&m.body)"),
     ("M33", "a message of a closed round is stored", "protocol.rs",
-     "        if !self.closed.contains(&m.round) {\n            self.inbox.push(m);\n        }",
-     "        self.inbox.push(m);"),
+     "if self.closed.contains(&m.round) || m.to != self.me || plan.relayed(m.from, self.me) || plan.body_len(m.round, m.from, self.me) != Some(m.body.len()) {",
+     "if m.to != self.me || plan.relayed(m.from, self.me) || plan.body_len(m.round, m.from, self.me) != Some(m.body.len()) {"),
     ("M34", "opening: a member that was not in the opening is benched for the fallback too", "packed.rs",
      "let benched = slashed.union(&absent).filter(|p| took_part.contains(p)).copied().collect();",
      "let benched = slashed.union(&absent).copied().collect();"),
     ("M36", "a key generation is planned with fewer than 2 * degree + 1 honest members", "protocol.rs",
      "                assert!(n - com.corrupt_bound >= size, \"the square check needs 2 * degree + 1 honest members\");",
      ""),
+    ("M37", "inbox: any number of messages is stored for a slot", "protocol.rs",
+     "        if held.len() >= Self::HELD_PER_SLOT || held.iter()",
+     "        if held.iter()"),
+    ("M38", "inbox: a message that does not open under its sender's root is stored", "protocol.rs",
+     " || !readable(plan, pki, chain, &m) {\n            return;\n        }\n        self.held.entry",
+     " {\n            return;\n        }\n        self.held.entry"),
+    ("M39", "inbox: a message of a length the plan does not give its slot is stored", "protocol.rs",
+     "if self.closed.contains(&m.round) || m.to != self.me || plan.relayed(m.from, self.me) || plan.body_len(m.round, m.from, self.me) != Some(m.body.len()) {",
+     "if self.closed.contains(&m.round) || m.to != self.me || plan.relayed(m.from, self.me) || plan.body_len(m.round, m.from, self.me).is_none() {"),
+    ("M44", "inbox: a message in a slot the plan does not have is stored", "protocol.rs",
+     "plan.relayed(m.from, self.me) || plan.body_len(m.round, m.from, self.me) != Some(m.body.len()) {",
+     "plan.relayed(m.from, self.me) || plan.body_len(m.round, m.from, self.me).is_some_and(|len| len != m.body.len()) {"),
+    ("M40", "a rejected root signature is verified again at every question", "protocol.rs",
+     "            if known.invalid.iter().any(|s| s == sig) {\n                return false;\n            }\n",
+     ""),
+    ("M41", "a root signature of the wrong length is verified", "protocol.rs",
+     "        if sig.len() != sig::SIG_LEN {\n            return false;\n        }\n",
+     ""),
+    ("M42", "a list of complaints in any order is a post", "protocol.rs",
+     "            PostBody::Complain(list) => list.windows(2).all(|w| w[0] < w[1]),",
+     "            PostBody::Complain(_) => true,"),
+    ("M43", "a malformed post is not marked when it is put on the chain", "protocol.rs",
+     "                if !post.body.well_formed() {\n                    self.malformed.insert(self.posts.len());",
+     "                if false {\n                    self.malformed.insert(self.posts.len());"),
     ("M35", "release: 2f agreeing votes are enough", "lib.rs",
      "    pub fn release_quorum(self) -> usize {\n        2 * self.f + 1\n    }",
      "    pub fn release_quorum(self) -> usize {\n        2 * self.f\n    }"),
