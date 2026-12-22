@@ -154,6 +154,7 @@ impl Sheaf {
         let path = path_bytes(self.items.len());
         for i in &self.items {
             if i.to.is_some() {
+                let sealed = sealed.min(i.body.len());
                 s.values += i.body.len() - sealed;
                 s.sealing += sealed;
                 s.paths += path;
@@ -354,7 +355,7 @@ impl MacKeys {
             .collect();
         (Self(keys), sent)
     }
-    pub fn tag(&self, session: &Hash, round: u32, from: Pid, to: Pid, body: &[u8]) -> [u8; MAC] {
+    fn tag(&self, session: &Hash, round: u32, from: Pid, to: Pid, body: &[u8]) -> [u8; MAC] {
         let mut out = [0; MAC];
         shake256(
             &[
@@ -369,6 +370,17 @@ impl MacKeys {
             &mut out,
         );
         out
+    }
+    /// The body with the tag that `from` computes.
+    pub fn wire(&self, session: &Hash, round: u32, from: Pid, to: Pid, body: &[u8]) -> Vec<u8> {
+        [body, &self.tag(session, round, from, to, body)].concat()
+    }
+    /// What `to` reads: the body, if the tag is right.
+    pub fn read<'a>(&self, session: &Hash, round: u32, from: Pid, to: Pid, wire: &'a [u8]) -> Option<&'a [u8]> {
+        let (body, tag) = wire.split_last_chunk::<MAC>()?;
+        let want = self.tag(session, round, from, to, body);
+        let diff = want.iter().zip(tag).fold(0, |d, (a, b)| d | (a ^ b));
+        (diff == 0).then_some(body)
     }
 }
 
@@ -435,14 +447,19 @@ mod tests {
         let pki = Pki::new(&[1; 32], 3);
         let secrets = [[1; 32], [2; 32], [3; 32]];
         let (k, _) = MacKeys::agree(&pki, &[9; 32], &secrets);
-        let t = k.tag(&[9; 32], 1, 0, 1, b"x");
-        let others = [
-            k.tag(&[8; 32], 1, 0, 1, b"x"),
-            k.tag(&[9; 32], 2, 0, 1, b"x"),
-            k.tag(&[9; 32], 1, 1, 0, b"x"),
-            k.tag(&[9; 32], 1, 0, 2, b"x"),
-            k.tag(&[9; 32], 1, 0, 1, b"y"),
-        ];
-        assert!(others.iter().all(|o| *o != t));
+        let s = [9; 32];
+        let w = k.wire(&s, 1, 0, 1, b"x");
+        assert_eq!(k.read(&s, 1, 0, 1, &w), Some(&b"x"[..]));
+        assert_eq!(k.read(&[8; 32], 1, 0, 1, &w), None);
+        assert_eq!(k.read(&s, 2, 0, 1, &w), None);
+        assert_eq!(k.read(&s, 1, 1, 0, &w), None);
+        assert_eq!(k.read(&s, 1, 0, 2, &w), None);
+        assert_eq!(k.read(&s, 1, 2, 1, &w), None);
+        for i in 0..w.len() {
+            let mut x = w.clone();
+            x[i] ^= 1;
+            assert_eq!(k.read(&s, 1, 0, 1, &x), None);
+        }
+        assert_eq!(k.read(&s, 1, 0, 1, &w[..8]), None);
     }
 }

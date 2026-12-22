@@ -215,21 +215,21 @@ impl<'a> Run<'a> {
 /// Two-level random combinations: a coefficient per row of `WIDTH`
 /// elements and one per column. A non-zero combination of errors vanishes
 /// with probability at most 2/|F| per repetition.
-struct Combine<F: Gf> {
+pub(crate) struct Combine<F: Gf> {
     rows: Vec<Vec<F::E>>,
     cols: Vec<Vec<F::E>>,
 }
 const WIDTH: usize = 512;
 
 impl<F: Gf> Combine<F> {
-    fn new(challenge: &Hash, domain: &[u8], reps: usize, vectors: usize, len: usize) -> Self {
+    pub(crate) fn new(challenge: &Hash, domain: &[u8], reps: usize, vectors: usize, len: usize) -> Self {
         let mut s = Stream::new(b"combine", &[challenge, domain]);
         Self {
             rows: (0..reps).map(|_| s.elements::<F>(vectors * len.div_ceil(WIDTH))).collect(),
             cols: (0..reps).map(|_| s.elements::<F>(WIDTH)).collect(),
         }
     }
-    fn apply(&self, rep: usize, vectors: &[&[F::E]]) -> F::E {
+    pub(crate) fn apply(&self, rep: usize, vectors: &[&[F::E]]) -> F::E {
         let mut acc = vec![F::E::default(); WIDTH];
         let mut c = self.rows[rep].iter();
         for v in vectors {
@@ -263,8 +263,12 @@ pub fn repetitions<F: Gf>() -> usize {
 fn coin(seed: &Hash) -> Hash {
     Stream::new(b"prep-coin", &[seed]).seed()
 }
-fn commitment(session: &Hash, p: Pid, coin: &Hash) -> Vec<u8> {
+pub(crate) fn commitment(session: &Hash, p: Pid, coin: &Hash) -> Vec<u8> {
     sha3_256(&[b"pqtr/shuffle/v1/coin", session, &(p as u64).to_le_bytes(), coin]).to_vec()
+}
+
+pub(crate) fn challenge(session: &Hash, coins: &[u8]) -> Hash {
+    sha3_256(&[b"pqtr/shuffle/v1/challenge", session, coins])
 }
 
 struct Dealt<F: Gf> {
@@ -282,7 +286,7 @@ impl Ctx<'_> {
         self.active.len()
     }
     /// Sizes of a deal: the low vector's four parts.
-    fn parts<F: Gf>(&self) -> [usize; 4] {
+    pub(crate) fn parts<F: Gf>(&self) -> [usize; 4] {
         let r = repetitions::<F>();
         [
             self.p.per_dealer(self.p.singles()),
@@ -761,7 +765,7 @@ impl Ctx<'_> {
         if !named.is_empty() {
             return Err(Stop::Named(named));
         }
-        let challenge = sha3_256(&[b"pqtr/shuffle/v1/challenge", &self.session, &all]);
+        let challenge = challenge(&self.session, &all);
         let singles = Combine::<F>::new(&challenge, b"singles", r, na, s);
         let pairs = Combine::<F>::new(&challenge, b"pairs", r, na, d);
         let coin_words = Combine::<F>::new(&challenge, b"coin-words", r, 1, k);
