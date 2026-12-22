@@ -27,11 +27,21 @@ The code described is 9f79875 and 74fa155 (receipts: 7949932). Figures are from 
 5. **Tests.** All 48 passed in one run. After it a redundant check was deleted and 11 affected tests were rerun, not the exhaustive view tests.
    Run all 48 once at the archived commit.
 6. **Runs.** One run per row, on a machine under load. The times in 6.2 should be repeated on a quiet machine or dropped.
-7. **Related work is not surveyed.** To read and cite: Jutla, ePrint 2015/550; Arote, Saiz, Kiffer, SoK arXiv:2610.12535; Arote et al. on
-   Renegade, arXiv:2609.27100; Ferreira, arXiv:2609.27402; Cartlidge et al. (AsiaCCS 2019, FC 2022); FuturesMEX (S&P 2018); P2DEX (ACNS 2021);
-   Zahedani et al. (ARES 2023); Penumbra; Budish, Cramton, Shim. None verified. The paper makes no priority claim.
-8. **Bogetoft et al.** §3 of the source says the quantities at the price are "made public"; §5 only says they were computed. One critique
-   reads the deployment as opening them to the servers alone. The paper says "made public"; settle it, and cite the FC 2009 venue.
+7. **Related work: surveyed by the literature lane (`RELATED-WORK-NOTES.md`), applied to the paper on 22 Dec.** The paper now makes one
+   priority claim, in §1 and §9: to our knowledge the first clearing of a batch double auction whose only public outputs about the book are
+   the exact uniform price and the order count. Evidence: the lane's title search of the ePrint index for auction and dark-pool terms, the
+   works cited in §9, and the SoK's account of the outputs of its 22 families; I re-read Chiang et al. §4.2, Jutla §2 with Remarks 1–4,
+   Bogetoft et al. §2–§3 with Fig. 3, Budish–Cramton–Shim §7.1, and the SoK's Table 6 notes. I did not re-derive "none of the 22 publishes an
+   exact price alone" from the SoK's table, whose text extraction is unreadable; a reader should check it against the PDF. Still unread and
+   uncited: Arote et al. on Renegade (arXiv:2609.27100), Ferreira (arXiv:2609.27402), Cartlidge et al. FC 2022, FuturesMEX, P2DEX, Zahedani
+   et al., Jutla–Mishra (ePrint 2022/451), da Gama et al. Penumbra's swap specification is known only from a web fetch and is not cited.
+   **Unverified scope of contribution (i):** a rotated random one-hot vector is how table lookups are done in MPC (one-time truth tables and
+   later work); that literature was not surveyed, so the paper claims the order-as-mask device only against auction protocols.
+   **Budish–Cramton–Shim** is cited as the 17 September 2013 working paper, which is on disk; the published version (Quarterly Journal of
+   Economics, 2015) was not opened, so whether the announcement passage survived is unchecked.
+8. **Bogetoft et al.: settled.** §3 says the quantities are "made public"; the ideal functionality (Fig. 3) sends every `Open` and `Compare`
+   result "to all servers" and has no other output. The paper now says the three computing parties (Danisco, DKS, SIMAP) saw each bidder's
+   quantity at the price, and no longer says "publishes". The FC 2009 venue is still cited as the ePrint only.
 9. **Table 6 is for another price rule** (it prints max(ask, bid)). The paper says so. Recompute under rule (1) or drop the table.
 10. **References.** From MEMORY: Beaver 1991, Shamir 1979, Han, Lin, Yu 2019. Chiang et al. is described from DARK. Read only in part:
     HoneyBadgerMPC (title page and overview, for masked inputs), Polychroniadou et al., Hsu et al., Budish et al. In `refs.bib` and not cited:
@@ -48,6 +58,11 @@ The code described is 9f79875 and 74fa155 (receipts: 7949932). Figures are from 
 | 1, 5.1(d) | Two batches at price 4, one trades | ARITH; same pattern as `no_trade_example`, `tie_order_example` |
 | 1 | 33,076 to 1,036 bytes; histogram; quotations | READ DARK §9 |
 | 1, 8 | 1,229 bidders, 4,000 prices, three servers, public comparisons, no protection against cheating bidders | READ ePrint 2008/068 §3, §5; see pending 8 |
+| 1, 9 | Bogetoft et al.: openings go to all servers; the three parties are Danisco (the only processor), DKS and SIMAP | READ ePrint 2008/068 §1, §3, Fig. 3 |
+| 1, 5.1, 9 | Budish–Cramton–Shim: "the exchange announces the aggregate supply and demand functions at the conclusion of each batch interval", likened to announcing the limit order book | READ paperbin copy of the 17 Sep 2013 draft, §7.1 |
+| 1, 9 | Jutla: functionality outputs order counts, price, filled orders with allotments; Remark 2 (price and volume only, fills encrypted to brokers); Remark 4 (rationing fraction leaks) | READ ePrint 2015/550 §2 |
+| 1, 9 | Chiang et al. §4.2: clearing price by exponential mechanism over a discrete range with utility the number of matched pairs, "publicly" released; unit orders with one willingness bit per price; trade outputs private; liquidity provider; honest-majority Shamir MPC with abort | READ ePrint 2023/943 §2, §4.1–4.2, §5 opening |
+| 9 | Cartlidge et al.: three mechanisms, two- and three-party MPC; COMMON: committee decrypts aggregated amounts; SoK: 22 families, 15 deliver output at least partly in plaintext; Polychroniadou et al. describe Asharov et al. as threshold FHE | READ ePrint 2018/1045 abstract and §1; ePrint 2023/1868 abstract and §1; SoK abstract and §6 text; arXiv:2502.13415 abstract and §1 |
 | 2 | Dots, price, tie rule, not volume-maximal | FR/REPORT.md 2.1, 2.4; FR/PROOF.md 1.1, 3 |
 | 3.1 | Decoding rule, tightness, no waiting | PROOF PROOF.md Lemma 3; SKETCH Proposition 11(b); RAN `wrong_and_missing_posts`, `late_posts_change_nothing` |
 | 3.2 | What a ticket holds; handing out; 9 and 17 bits | READ `mask.rs`, `clear.rs`; RS/REPORT.md "What an order is" |
@@ -73,3 +88,24 @@ The code described is 9f79875 and 74fa155 (receipts: 7949932). Figures are from 
 | 7.2 | 17 to 51 s, 9 to 27 s | ARITH at 1 to 3 s per height |
 | 7.3 | Escrow discloses side and size | HOST 1 (reasoning) |
 | 9 | Two goods | RAN `FR/dots2.py`; FR/REPORT.md 8 |
+
+## What the proofs now support (proof lane, 22 December 2026, second pass)
+
+`FR/PROOF.md` is restructured: the protocol as built comes first, the owner-dealt one is Appendix A. `main.tex` is not edited. Section numbers below are PROOF.md's.
+
+**The paper may now state**
+- Claim 2 as a **theorem** (Theorem 1, §5): perfect simulation against a static malicious adversary with at most f validators and any owners, given ideal preprocessing and private authenticated channels, for every search form and both fill modes. Two additions to the statement: the functionality lets the adversary blank an honest ticket without seeing its order (the paper assumes this away by "honest owners receive their answers and post before the batch closes"), and in the clamp mode the result is y_o = [L_o = p*] q_o turn_o.
+- Claim 3 as a **theorem** (Theorem 3, §6). The end of the batch needs 2f + 1 honest validators that hold shares, so at n = 3f + 1 none excluded in preprocessing.
+- A theorem for the preprocessing (Theorem 4, §8) and one for the channel (Lemma 11, §9), with explicit errors, so "which we have not bounded" in 4.1 can go. Corollary 1 is the statement for the protocol as built.
+- Adaptive corruption (Theorem 5, §10): any owners at any time and at most f validators in all, from the hand-out on, in the random-oracle model for the answers' keystream. Corruption during preprocessing is not covered.
+- All of these are paper proofs that nobody else has read. Item 1's cold review is still owed.
+
+**Section 3.5 and the paragraph "Synchrony before the batch" are out of date.** The products are now checked with openings of degree f and the extraction counts the active dealers (734c8a1). A stock that is output is well formed and secret even if honest validators were excluded as late. Synchrony is needed for preprocessing to end with everybody in. At 8263fd2 secrecy also needs private deals between honest validators to arrive in their round; the repair (relayed deals encrypted) is written and not committed.
+
+**Mechanisation (4.3).** The paragraph's list of what is not covered shrinks. `clearing_view`: for the clamp mode, any digit sizes, any steps, units and blocks, the joint distribution of the shares of fewer than t members, every post and every opened value (digit openings, masked excesses, the products inside the comparisons, signs, fills) is the same for two books with the same number of orders, price, and orders and results of the corrupted owners. `string_uniform`: the published string. Still on paper: the certificate mode, deviating parties and the simulator against them, decoding with wrong posts, preprocessing, channel, adaptive corruption. "No machine-checked theorem states Claim 2" stays true as worded; a fair sentence is that one states its clamp mode for a coalition that follows the protocol.
+
+**A condition to add.** The comparison in 3.3 needs the bound beta to be at least 1 (the paper says only 2 beta + 1 <= P). With beta = 0 the empty interval reads as the whole cycle.
+
+**Model and code.** `openings_are_the_models` compares every post of 54 clamp-mode runs with the list the theorem is about; D2 and D3 in `docs/CONFORMANCE.md` are closed.
+
+**Pending items above.** 1: proof written, cold review open. 2: closed except for committing the theories (the workshop tree is not committed by this lane). 3(a), 3(b): closed as above; 3(c): see the code lane's 2cbe59d. 4: bounded, §§8, 9. 9: nothing from this lane. 11: the lane kind exists (a63548f). Figures in Table 3 predate the product check.
