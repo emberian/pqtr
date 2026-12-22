@@ -54,7 +54,7 @@ def instrument(root):
         line = f'out[{span}].copy_from_slice(&self.{field}'
         change('address: ' + field.split(')')[0].split('.')[0], line, 'if !@ { ' + line + ' }')
     change('salt: recipient', '&to.to_le_bytes()])', '&(if @ {0} else {to}).to_le_bytes()])')
-    change('salt: seed', 'b"pqtr/auth/v1/group-salt", seed,', 'b"pqtr/auth/v1/group-salt", if @ {&ZERO} else {seed},')
+    change('salt: seed', 'b"pqtr/auth/v1/salt/group", seed,', 'b"pqtr/auth/v1/salt/group", if @ {&ZERO} else {seed},')
     change('salt: position', 'group, &at.to_le_bytes()])', 'group, &(if @ {0} else {at}).to_le_bytes()])')
     change('group: count', 'b"pqtr/auth/v1/group", &count.to_le_bytes()',
            'b"pqtr/auth/v1/group", &(if @ {0} else {count}).to_le_bytes()')

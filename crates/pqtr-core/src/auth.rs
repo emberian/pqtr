@@ -87,13 +87,13 @@ fn leaf(sender: u32, address: &Address, salt: &Hash, body: &[u8]) -> Hash {
 }
 
 fn group_salt(seed: &Hash, to: u32) -> Hash {
-    keccak(&[b"pqtr/auth/v1/group-salt", seed, &to.to_le_bytes()])
+    keccak(&[b"pqtr/auth/v1/salt/group", seed, &to.to_le_bytes()])
 }
 
 /// The salt of the leaf at position `at` of a recipient's group, from the
 /// group's salt.
 pub fn leaf_salt(group: &Hash, at: u32) -> Hash {
-    keccak(&[b"pqtr/auth/v1/leaf-salt", group, &at.to_le_bytes()])
+    keccak(&[b"pqtr/auth/v1/salt/leaf", group, &at.to_le_bytes()])
 }
 
 fn group_node(count: u32, root: &Hash) -> Hash {
