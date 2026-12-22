@@ -109,3 +109,34 @@ The code described is 9f79875 and 74fa155 (receipts: 7949932). Figures are from 
 **Model and code.** `openings_are_the_models` compares every post of 54 clamp-mode runs with the list the theorem is about; D2 and D3 in `docs/CONFORMANCE.md` are closed.
 
 **Pending items above.** 1: proof written, cold review open. 2: closed except for committing the theories (the workshop tree is not committed by this lane). 3(a), 3(b): closed as above; 3(c): see the code lane's 2cbe59d. 4: bounded, §§8, 9. 9: nothing from this lane. 11: the lane kind exists (a63548f). Figures in Table 3 predate the product check.
+
+## Instruction for the next revision, from the referee (22 December 2026)
+
+The cold review is `FR/REFEREE.md`; its repairs are in `FR/PROOF.md`, whose sections are cited here. Where this section and "What the proofs now support" differ, this one holds. `main.tex` is not edited.
+
+**May state, as proved on paper**
+- *Privacy, a theorem* (Theorem 1). Perfect simulation against a static malicious adversary with up to f of n >= 3f + 1 validators and any traders, given ideal preprocessing and private authenticated channels, in both fill modes and for every search form. The statement has to say: the reservations and the times of the strings are public before the decision; the adversary can blank an honest ticket without seeing its order; the number of tickets is capped by the field condition.
+- *Correctness, a theorem* (Theorem 3). The batch is sure to end only if 2f + 1 honest validators hold shares. At n = 3f + 1 with f corrupt, that means none was excluded in preprocessing.
+- *Preprocessing* (Theorem 4). A stock that is output is well formed and secret with error eps_prep, even if honest validators were excluded as late. At a7ef8dd this needs no bound on private deals; a KEM term replaces it. If all honest messages are in time, the adversary forces at most f(f + 1) failed attempts.
+- *Channel* (Lemma 11) and *the protocol as built, static* (Corollary 1).
+- *Adaptive corruption* (Theorem 5, Corollary 2). Static during the preprocessing and adaptive from the hand-out on, at most f validators in all while the batch's shares exist, any traders, random-oracle model, with the erasures of §10.4. Error at most eps_prep + eps_ch.
+- *Machine-checked*: the view in the clamp mode, for units and blocks, any digits and steps, for a coalition of at most f that follows the protocol, with ideal sharings. Cite a commit of the theories and a build at that commit; they are not committed yet.
+
+**Must not state**
+- that the batch always ends or never aborts, without the hypothesis above;
+- security against adaptive corruption during the preprocessing;
+- "128-bit security" for the preprocessing or the protocol. 2^-128 (about 2^-162 as provisioned) is the product check's error per attempt. At f = 33 and P = 8191 the audits' term over all attempts is 2^-127.8, and each oracle query adds about 2^-140.7. Give the formula;
+- that validators could force a shortage of random bits, or that settling shortages by replay closed a hole;
+- that a shortage has probability below 10^-7 for every batch: at 4,095 tickets in the hidden-bit mode it is up to 2 in 1,000 per attempt with 2^24 levels;
+- that Isabelle covers malicious validators, the certificate mode, decoding, the preprocessing, the channel or adaptive corruption;
+- that anything here bounds what a sequence of batches reveals.
+
+**Passages of `main.tex` to change**
+- 3.3: the comparison needs beta >= 1.
+- 3.5, "Every ticket is a well-formed random order": it no longer needs the bound on delay. The bound is needed for ending with everybody in.
+- 4.1: Claims 2 and 3 become theorems with the additions above; "which we have not bounded" goes. Claim 3's last sentence, "once all honest posts have arrived", needs "and no honest validator was excluded in preprocessing".
+- 4.3: the list of what is on paper only; "Adaptive corruption is open".
+- 8: "The security argument", including "Shares, used preprocessing ... are not erased"; "Synchrony before the batch"; "Adaptive corruption".
+- An owner that publishes evidence of a wrong answer publishes its mask, and with its posted string its order. One sentence.
+
+**Still open in the code** (asked of the code lane): the deal round's public items read as a whole, so that no validator can commit several coins under one root (Theorem 4 assumes one value per place); spare squares that grow with the batch. Until the first lands, Corollaries 1 and 2 are about the code plus that assumption.
