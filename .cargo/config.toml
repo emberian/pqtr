@@ -1,0 +1,7 @@
+# ChaCha20 (through chacha20poly1305 in pqtr-core) uses its portable code on
+# aarch64 unless this cfg is set; the NEON backend seals 1.40 times faster on
+# an M2 with identical output (docs/perf/PROFILE.md). x86 needs nothing: the
+# crate picks AVX2 or SSE2 at run time. A RUSTFLAGS environment variable
+# replaces this entry, so keep the cfg in it if you set one.
+[target.'cfg(target_arch = "aarch64")']
+rustflags = ["--cfg", "chacha20_force_neon"]
