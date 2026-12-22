@@ -143,6 +143,9 @@ pub enum Deviation {
     Withhold,
     /// A reveal of another coin than the committed one.
     Recoin,
+    /// Two coin commitments at one place under one root, and a reveal of the
+    /// second.
+    TwoCoins,
     /// No post in the first product round.
     Silent,
     /// A deal committed but not delivered to one party, another one in
@@ -256,6 +259,34 @@ pub struct Params {
     /// Bits of the check's soundness: its error per attempt is below
     /// 2^-sound.
     pub sound: u32,
+    /// Bits of the chance that an attempt runs out of random bits or
+    /// candidates with everybody honest: at most 2^-chance.
+    pub chance: u32,
+}
+
+/// The fewest spares s with which more than s of `need` + s independent
+/// trials fail with probability at most `bound`, each failing with
+/// probability q.
+fn spares(need: usize, q: f64, bound: f64) -> usize {
+    let enough = |s: usize| {
+        let n = (need + s) as f64;
+        // log P[X = i], from i = s + 1 up, summed until the terms vanish.
+        let odds = (q / (1.0 - q)).ln();
+        let mut term = n * (1.0 - q).ln();
+        let mut sum = 0.0;
+        for i in 1..=need + s {
+            term += ((n - i as f64 + 1.0) / i as f64).ln() + odds;
+            if i > s {
+                sum += term.exp();
+                // Past the mean the terms fall at least this fast.
+                if sum > bound || (i as f64 > n * q && term.exp() < bound * 1e-6) {
+                    break;
+                }
+            }
+        }
+        sum <= bound * (1.0 - 1e-3)
+    };
+    (0..).find(|&s| enough(s)).unwrap()
 }
 
 /// What the products' check of `n` products spends at `fold` chunks per
@@ -304,16 +335,14 @@ impl Params {
         let bits = k.p.ilog2() as usize + 1;
         assert_eq!(k.p, (1 << bits) - 1);
         let split = bits.div_ceil(2);
-        // Two spare tables for up to 64 comparisons where a reject has
-        // probability <= 1/8191: three rejects in 66 have probability below
-        // 10^-7. A shortage costs a fresh attempt before any order exists.
-        let candidates = self.comparisons
-            + if self.comparisons <= 64 && bits >= 13 {
-                2
-            } else {
-                8
-            };
-        let draws = bits * candidates + self.tickets * self.order.order_bits() + 32;
+        // A candidate is rejected if its bits are all ones; a draw makes no
+        // bit if its square is zero. Spares for each, so that together they
+        // run out with probability at most 2^-chance, whatever the batch.
+        let bound = 0.5f64.powi(self.chance as i32 + 1);
+        let all_ones = 0.5f64.powi(bits as i32);
+        let candidates = self.comparisons + spares(self.comparisons, all_ones, bound);
+        let wanted = bits * candidates + self.tickets * self.order.order_bits();
+        let draws = wanted + spares(wanted, 1.0 / k.p as f64, bound);
         // An indicator vector of w bits takes 2^w - w - 1 products.
         let table = table_products(bits, split);
         let products =
@@ -661,12 +690,13 @@ impl Live<'_, '_> {
                 .commit(c.pki, &c.session, round, me, items, [0; 32]);
             self.board.post(committed.signed.clone());
             if committed.items[0].body.len() == len
-                && self.board.readable_all(
+                && self.board.whole(
                     &c.session,
                     round,
                     me,
                     &committed.items,
-                    &committed.delivery(None).unwrap(),
+                    committed.delivery(None),
+                    &[(0, label, me as u32)],
                     bound,
                 )
             {
@@ -1929,12 +1959,20 @@ impl<'a> Ctx<'a> {
                     [0; 32],
                 );
                 board.post(posted.signed.clone());
-                let m = posted.message(0);
-                let key = kem::MlKem768PublicKey::try_from(&net::to_bytes(&m.item.body)[..])
-                    .ok()
-                    .filter(|key| {
-                        board.readable(&self.session, &m, 1 << 16) && kem::validate_public_key(key)
-                    });
+                let places = [(0, "relay-key", me as u32)];
+                let read = board.whole(
+                    &self.session,
+                    KEYS,
+                    me,
+                    &posted.items,
+                    posted.delivery(None),
+                    &places,
+                    1 << 16,
+                );
+                let key =
+                    kem::MlKem768PublicKey::try_from(&net::to_bytes(&posted.items[0].body)[..])
+                        .ok()
+                        .filter(|key| read && kem::validate_public_key(key));
                 match key {
                     Some(key) => self.keys.push(key),
                     None => {
@@ -1960,20 +1998,53 @@ impl<'a> Ctx<'a> {
         // Deal: commit, sign and deliver.
         let mut recv: Vec<Vec<Option<Row>>> = vec![vec![None; na]; na];
         let mut deliveries: Vec<Vec<net::Message>> = vec![vec![]; na];
-        let mut commits = vec![None; na];
+        // The one commitment of each dealer whose public part was readable.
+        let mut commits: Vec<Option<Row>> = vec![None; na];
         for di in 0..na {
             let me = self.active[di];
             let (mut bodies, items) = dealing(self, di, &self.seeds[di], adv, false);
             recv[di][di] = Some(bodies.swap_remove(di));
-            let committed = live.board.commit(
-                self.pki,
+            let committed = if adv.does(me, Deviation::TwoCoins) {
+                let first = items.into_iter().next_back().unwrap();
+                let mut second = first.clone();
+                second.body = commitment(&self.session, me, &coin(&coin(&self.seeds[di])));
+                live.board
+                    .commit_any(self.pki, &self.session, DEAL, me, vec![first, second])
+            } else {
+                live.board.commit(
+                    self.pki,
+                    &self.session,
+                    DEAL,
+                    me,
+                    items,
+                    salts(&self.seeds[di]),
+                )
+            };
+            live.board.post(committed.signed.clone());
+            // The public part, the relayed deals and the coin's commitment,
+            // is read as a whole or not at all.
+            let others = self.active.iter().filter(|&&to| to != me);
+            let mut places: Vec<(u32, &str, u32)> = others
+                .enumerate()
+                .filter(|(_, to)| self.relayed(me, **to))
+                .map(|(slot, &to)| (slot as u32, "relay", to as u32))
+                .collect();
+            places.push((na as u32 - 1, "commit", me as u32));
+            let public: Vec<Item> = committed
+                .items
+                .iter()
+                .filter(|i| i.to.is_none())
+                .cloned()
+                .collect();
+            let read = live.board.whole(
                 &self.session,
                 DEAL,
                 me,
-                items,
-                salts(&self.seeds[di]),
+                &public,
+                committed.delivery(None),
+                &places,
+                1 << 16,
             );
-            live.board.post(committed.signed.clone());
             if di == 0 {
                 let private = committed.items.iter().filter(|i| i.to.is_some());
                 live.traffic.private = private.map(|i| i.body.len()).sum();
@@ -2001,12 +2072,13 @@ impl<'a> Ctx<'a> {
                     None if item.label == "relay" => {
                         let to = item.index as Pid;
                         let ri = self.active.iter().position(|&x| x == to).unwrap();
-                        if live.board.readable(&self.session, &m, 1 << 16) {
+                        if read {
                             recv[di][ri] = self.read_relay(di, ri, &self.seeds[ri], &item.body);
                             live.relays.insert((di, ri), item.body.clone());
                         }
                     }
-                    None => commits[di] = Some(m),
+                    None if read => commits[di] = Some(m.item.body),
+                    None => {}
                 }
             }
             // A forger delivers a deal in an honest dealer's name.
@@ -2056,7 +2128,9 @@ impl<'a> Ctx<'a> {
             .map(|di| {
                 (!adv.does(self.active[di], Deviation::Withhold)).then(|| {
                     let c = coin(&self.seeds[di]);
-                    words(&if adv.does(self.active[di], Deviation::Recoin) {
+                    words(&if adv.does(self.active[di], Deviation::Recoin)
+                        || adv.does(self.active[di], Deviation::TwoCoins)
+                    {
                         coin(&c)
                     } else {
                         c
@@ -2077,10 +2151,6 @@ impl<'a> Ctx<'a> {
         };
         let mut wrong = BTreeSet::new();
         for di in 0..na {
-            let ok = commits[di]
-                .as_ref()
-                .is_some_and(|m| live.board.readable(&self.session, m, 1 << 16));
-            let committed = commits[di].as_ref().map(|m| m.item.body.clone());
             let reveal: Option<[u8; 32]> = (read[di].len() == 16).then(|| {
                 let mut out = [0u8; 32];
                 for i in 0..8 {
@@ -2089,10 +2159,9 @@ impl<'a> Ctx<'a> {
                 }
                 out
             });
-            let good = ok
-                && reveal.is_some_and(|r| {
-                    Some(commitment(&self.session, self.active[di], &r)) == committed
-                });
+            let good = reveal.is_some_and(|r| {
+                Some(commitment(&self.session, self.active[di], &r)) == commits[di]
+            });
             if !good {
                 wrong.insert(self.active[di]);
             }
@@ -2306,6 +2375,7 @@ mod tests {
             },
             fold: 4,
             sound: 128,
+            chance: 24,
         }
     }
 
@@ -2403,6 +2473,7 @@ mod tests {
             (1, Reveal),
             (3, Withhold),
             (3, Recoin),
+            (5, TwoCoins),
             (4, Silent),
         ] {
             let adv = Adversary {
@@ -2606,6 +2677,72 @@ mod tests {
         check(&s, 2);
     }
 
+    /// The spares, against the tail added up in another way, and at the
+    /// largest batch of each kind: 4,095 unit orders and 1,028 blocks.
+    #[test]
+    fn frel_spares_keep_their_bound() {
+        // P[more than s of n fail], by the recurrence over trials.
+        let tail = |n: usize, q: f64, s: usize| -> f64 {
+            let mut at = vec![0.0; s + 1];
+            at[0] = 1.0;
+            let mut over = 0.0;
+            for _ in 0..n {
+                over += at[s] * q;
+                for i in (0..=s).rev() {
+                    at[i] = at[i] * (1.0 - q) + if i > 0 { at[i - 1] * q } else { 0.0 }
+                }
+            }
+            over
+        };
+        for (need, q) in [
+            (0, 0.125),
+            (8, 1.0 / 8192.0),
+            (30, 0.125),
+            (1008, 1.0 / 8192.0),
+            (22_000, 1.0 / 8191.0),
+            (3000, 1.0 / 31.0),
+        ] {
+            for bits in [2, 25] {
+                let bound = 0.5f64.powi(bits);
+                let s = spares(need, q, bound);
+                assert!(tail(need + s, q, s) <= bound, "{need} {q} {bits}");
+                assert!(
+                    s == 0 || tail(need + s - 1, q, s - 1) > bound * 0.99,
+                    "{need} {q} {bits}"
+                );
+            }
+        }
+        for (p, price_bits, bits, tickets, comparisons) in [
+            (8191, 16, 0, 4095, 4111),
+            (8191, 24, 0, 4095, 4119),
+            (524287, 24, 8, 1028, 24),
+        ] {
+            let order = OrderShape {
+                price_bits,
+                digit: 2,
+                bits,
+            };
+            let p = Params {
+                k: Field::new(p),
+                f: 33,
+                n: 100,
+                comparisons,
+                tickets,
+                order,
+                ..params(0, 0, 0)
+            };
+            let s = p.shape(100);
+            let wanted = s.bits * s.candidates + tickets * order.order_bits();
+            let zero = 1.0 / p.k.p as f64;
+            let all = tail(
+                s.candidates,
+                0.5f64.powi(s.bits as i32),
+                s.candidates - comparisons,
+            ) + tail(s.draws, zero, s.draws - wanted);
+            assert!(all <= 0.5f64.powi(24), "{all}");
+        }
+    }
+
     /// Corrupt parties cannot starve the preprocessing unseen: with an
     /// honest party late they can move the word of every square, and the
     /// products' check names them. A shortage by chance, which the replay
@@ -2624,8 +2761,7 @@ mod tests {
         assert_eq!(a.len(), 2);
         assert!(matches!(a[1].failure, Some(Failure::Check(_))));
         assert_eq!(a[1].blamed, vec![5, 6]);
-        // Chance: at p = 7 one candidate in eight is rejected, and with 30
-        // wanted of 38 a few seeds in a hundred fall short.
+        // By chance: with spares for one attempt in four.
         let mut short = 0;
         for seed in 0..40 {
             let p = Params {
@@ -2636,6 +2772,7 @@ mod tests {
                     bits: 0,
                 },
                 sound: 16,
+                chance: 2,
                 ..params(0, 30, 0)
             };
             let pki = Pki::new(&[3; 32], 1);

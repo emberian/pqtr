@@ -269,6 +269,7 @@ impl Config {
             order: self.shape(),
             fold: prep::FOLD,
             sound: 128,
+            chance: 24,
         }
     }
     fn pki(&self) -> Arc<net::Pki> {

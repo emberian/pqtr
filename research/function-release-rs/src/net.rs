@@ -368,6 +368,27 @@ impl Board {
             .openings(from as u32, PUBLIC, &list)
             .is_some_and(|o| o.0 == root)
     }
+    /// Whether these are a sender's posts of a round, all of them, and at
+    /// the places (slot, label, index) that the protocol gives: exactly one
+    /// value per place. A post read by its own opening would leave room for
+    /// another at the same place under the same root, and its author could
+    /// choose later which one to show.
+    pub fn whole(
+        &self,
+        session: &Hash,
+        round: u32,
+        from: Pid,
+        items: &[Item],
+        delivery: Option<Delivery>,
+        places: &[(u32, &str, u32)],
+        p: u32,
+    ) -> bool {
+        items
+            .iter()
+            .map(|i| (i.slot, i.label, i.index))
+            .eq(places.iter().copied())
+            && delivery.is_some_and(|d| self.readable_all(session, round, from, items, &d, p))
+    }
     /// A readable message as evidence for anyone who holds its sender's key.
     pub fn proof(&self, session: &Hash, m: &Message) -> Option<Proof> {
         self.roots.proof(
@@ -499,5 +520,13 @@ mod tests {
         let keys: Vec<_> = (0..2).map(|i| pki.verifying_key(i)).collect();
         assert_eq!(Evidence::double_message(&a, &b).convicts(&keys), Some(1));
         assert_eq!(Evidence::double_message(&a, &a).convicts(&keys), None);
+        // Each opens by itself; read as a whole neither counts.
+        assert!(board.readable(&S, &c.message(0), P) && board.readable(&S, &c.message(1), P));
+        let whole = |items: &[Item], places: &[_]| {
+            board.whole(&S, 1, 1, items, c.delivery(None), places, P)
+        };
+        assert!(!whole(&c.items[..1], &[(0, "x", 0)]) && !whole(&c.items[1..], &[(0, "x", 0)]));
+        assert!(!whole(&c.items, &[(0, "x", 0)]));
+        assert!(whole(&c.items, &[(0, "x", 0), (0, "x", 0)]));
     }
 }
