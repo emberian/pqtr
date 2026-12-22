@@ -339,7 +339,9 @@
    "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
   },
   "superseded_sections": [
-   "True, in the old draft, and not in"
+   "True, in the old draft, and not in",
+   "superseded by the one list",
+   "Sentences that depended on work in flight"
   ],
   "exclude": {
    "ethresear-.*\\.txt$": "third-party text",
@@ -353,29 +355,46 @@
    "crates/pqtr-sched",
    "research/ef-mempool-a"
   ],
-  "files": {},
+  "files": {
+   "pqtr:docs/authentication-layer-checks/costs.py": "arithmetic of the per-slot totals",
+   "pqtr:docs/authentication-layer-checks/costs.out": "its output",
+   "pqtr:docs/reports/pqtr-a-late-corruption.md": "the report with the argument for a policy chosen after the keys"
+  },
   "reproduce": [
    {
-    "id": "access-sizes",
-    "shows": "the Bytes column of the table of construction A",
+    "id": "arithmetic",
+    "shows": "every size, count and probability of the text that is arithmetic on lengths and on saved outputs",
+    "cwd": "code/crates/pqtr-sched/research",
+    "cmd": "python3 -I paper_numbers.py",
+    "saved": "out/paper_numbers.out"
+   },
+   {
+    "id": "worked-example",
+    "shows": "the worked example really encrypted and decrypted (8,049 bytes); the cost of 100 encapsulations",
     "cwd": "code",
-    "cmd": "cargo bench -p pqtr-sched --bench schedule -- --test messages"
+    "cmd": "cargo run --release -p pqtr-sched --example worked_example",
+    "saved": "crates/pqtr-sched/research/out/worked_example.out",
+    "mixed": true
    },
    {
     "id": "ticket-sizes",
-    "shows": "the table of ticket release sizes",
+    "shows": "the table of ticket release sizes; the times of ticketed tags",
     "cwd": "code",
-    "cmd": "cargo run --release -p pqtr-sched --example ticket_sizes"
+    "cmd": "cargo run --release -p pqtr-sched --example ticket_sizes",
+    "saved": "crates/pqtr-sched/research/out/ticket_sizes.out",
+    "mixed": true
    },
    {
     "id": "ticket-bandwidth",
-    "shows": "what a sender downloads, by key path and by row",
+    "shows": "what a sender downloads, by key path and by row; the cascade",
     "cwd": "code",
-    "cmd": "cargo run --release -p pqtr-sched --example ticket_bandwidth"
+    "cmd": "cargo run --release -p pqtr-sched --example ticket_bandwidth",
+    "saved": "crates/pqtr-sched/research/out/ticket_bandwidth.out",
+    "mixed": true
    },
    {
     "id": "mempool-sizes",
-    "shows": "sizes of the mempool flow with public wraps",
+    "shows": "sizes of the mempool flow with public encrypted shares, and the time to decrypt a ticket",
     "cwd": "code/research/ef-mempool-a",
     "cmd": "cargo run --release --example sizes",
     "saved": "out/sizes.txt",
@@ -383,7 +402,7 @@
    },
    {
     "id": "private-delivery",
-    "shows": "the Public and Delivery columns of the table of private delivery",
+    "shows": "the table of private delivery",
     "cwd": "code/research/ef-mempool-a",
     "cmd": "cargo run --release --example private -- 16 128 256 512 2048",
     "saved": "out/private.txt",
@@ -398,7 +417,7 @@
    },
    {
     "id": "receipts",
-    "shows": "receipt sizes and the per-slot total with certificates",
+    "shows": "the per-slot totals with roots in votes and with certificates",
     "cwd": "code/docs/authentication-layer-checks",
     "cmd": "python3 -I costs.py",
     "saved": "costs.out"
@@ -407,26 +426,29 @@
     "id": "shared-randomness",
     "shows": "the two attacks on shared encryption randomness (needs numpy)",
     "cwd": "code/crates/pqtr-sched/research",
-    "cmd": "python3 shared_randomness.py"
-   },
-   {
-    "id": "library-tests",
-    "shows": "the tests of the library, by name (the test column counts them)",
-    "cwd": "code",
-    "cmd": "cargo test --release -p pqtr-sched -- --list"
-   },
-   {
-    "id": "mempool-tests",
-    "shows": "the tests of the prototype, by name",
-    "cwd": "code/research/ef-mempool-a",
-    "cmd": "cargo test --release -- --list"
+    "cmd": "python3 shared_randomness.py",
+    "saved": "out/shared_randomness.out"
    },
    {
     "id": "bench",
-    "shows": "the time columns of the table of construction A",
+    "shows": "the table of the scheme, the key schedule, summed release: sizes and times (saved: out/schedule-bench.out, with the machine in out/environment.txt)",
     "cwd": "code",
     "cmd": "cargo bench -p pqtr-sched --bench schedule",
     "by_name": "measures time"
+   },
+   {
+    "id": "library-tests",
+    "shows": "the tests of the library, by name (saved: out/tests.list)",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-sched -- --list",
+    "by_name": "a listing"
+   },
+   {
+    "id": "mempool-tests",
+    "shows": "the tests of the prototype, by name (saved: out/tests.list)",
+    "cwd": "code/research/ef-mempool-a",
+    "cmd": "cargo test --release -- --list",
+    "by_name": "a listing"
    },
    {
     "id": "mutations",
