@@ -8,13 +8,24 @@ compared byte for byte.
 
 Usage (from the workspace root):
     python3 crates/pqtr-sched/research/mutate_tickets.py [--only NAME[,NAME...]] [--out FILE]
+        [--allow-dirty FILE[,FILE...]] [--log-dir DIR]
 
 Exit status 0 if every mutation is killed, 1 otherwise. Do not run other cargo commands on
 this crate while it runs: the working tree is temporarily mutated.
 
+A mutation counts as survived only on positive evidence: cargo exited with success and both
+test targets reported a passing result. A run that failed without naming a failed test (a
+crashed test binary, a cargo error) is reported as ERROR, and a run whose test binaries are
+older than the mutated source (another build of the crate got in between, in a shared target
+directory) as STALE-BINARY. Neither says anything about the mutation; run it again.
+
 The runner refuses to start while another copy holds its lock, or while the crate's sources
 differ from git (a mutation left behind by a killed run, or uncommitted work that a restore
-could confuse). On SIGTERM or SIGINT it restores the file before exiting.
+could confuse). In a shared tree, --allow-dirty names source files whose uncommitted state
+is someone else's work in progress: they are taken as they stand, and the run fails at the
+end if any of them changed meanwhile. In a copy of the tree without git (a synced build
+directory, which is the better place to run this) there is nothing to compare with and the
+check is skipped. On SIGTERM or SIGINT it restores the file before exiting.
 """
 import argparse
 import fcntl
@@ -59,6 +70,12 @@ MUTATIONS = [
      "        self.leaf()?.verify(c, expected)\n    }\n\n    /// [TicketRelease::verify], and",
      "        Ok(())\n    }\n\n    /// [TicketRelease::verify], and",
      "a release is checked against the committed seed tree"),
+    ("release-verify-claimed-space", "tickets.rs",
+     "        c.check(self.member, self.tag, expected)?;\n        if self.bits != bits {\n"
+     "            return Err(Error::WrongSlot);\n        }\n        self.leaf()?.verify(c, expected)\n",
+     "        c.check(self.member, self.tag, expected)?;\n        let _ = bits;\n"
+     "        self.leaf()?.verify(c, expected)\n",
+     "a release is checked in the lane's ticket space, not the one it claims"),
     ("release-verify-any-cover", "tickets.rs",
      "            return Err(Error::WrongTickets);\n",
      "            return self.verify(c, expected, bits);\n",
@@ -144,6 +161,10 @@ MUTATIONS = [
      "        if self.included.contains_key(&r.ticket.index) {\n",
      "        if false {\n",
      "one cell per ticket"),
+    ("admit-after-close", "reservation.rs",
+     "    pub fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {\n        if self.closed {\n",
+     "    pub fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {\n        if false {\n",
+     "no cell enters after the block is closed"),
     ("double-assignment-same-holder", "reservation.rs",
      "        if a.ticket != b.ticket || a.holder == b.holder {\n",
      "        if a.ticket != b.ticket {\n",
@@ -180,6 +201,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--out", default="")
+    ap.add_argument("--allow-dirty", default="")
+    ap.add_argument("--log-dir", default="")
     args = ap.parse_args()
     only = {n for n in args.only.split(",") if n}
     unknown = only - {m[0] for m in MUTATIONS}
@@ -191,8 +214,20 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         sys.exit("another mutation run holds the lock")
-    if subprocess.run(["git", "diff", "--quiet", "--", SRC]).returncode != 0:
-        sys.exit(f"{SRC} differs from git; commit or restore it first")
+    allowed = {os.path.join(SRC, f) for f in args.allow_dirty.split(",") if f}
+    dirty = set()
+    if subprocess.run(["git", "rev-parse", "--is-inside-work-tree"],
+                      capture_output=True).returncode == 0:
+        dirty = set(subprocess.run(["git", "diff", "--name-only", "--", SRC],
+                                   capture_output=True, text=True, check=True).stdout.split())
+    else:
+        print("not a git work tree: taking the sources as they stand", flush=True)
+    if dirty - allowed:
+        sys.exit(f"{sorted(dirty - allowed)} differ from git; commit or restore them first")
+    held = {}
+    for path in sorted(dirty):
+        with open(path, "rb") as f:
+            held[path] = sha(f.read())
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
 
@@ -212,21 +247,37 @@ def main():
         try:
             with open(path, "wb") as f:
                 f.write(text.replace(old, new).encode())
-            run = subprocess.run(TEST, capture_output=True, text=True, timeout=1800)
+            written = os.stat(path).st_mtime_ns
+            run = subprocess.run(TEST, capture_output=True, text=True, timeout=3600)
         finally:
             restore()
         with open(path, "rb") as f:
             assert sha(f.read()) == sha(original), f"{path} not restored"
         out = run.stdout + run.stderr
+        if args.log_dir:
+            os.makedirs(args.log_dir, exist_ok=True)
+            with open(os.path.join(args.log_dir, name + ".log"), "w") as f:
+                f.write(out)
         failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)))
+        binaries = re.findall(r"^\s*Running .*\((\S+)\)$", out, re.M)
+        fresh = len(binaries) == 2 and all(os.stat(b).st_mtime_ns >= written for b in binaries)
+        passed = len(re.findall(r"^test result: ok\.", out, re.M))
         if "could not compile" in out:
             status = "BUILD"
+        elif len(binaries) != 2:
+            status = "ERROR"
+        elif not fresh:
+            status = "STALE-BINARY"
         elif failed:
             status = "killed"
-        else:
+        elif run.returncode == 0 and passed == 2:
             status = "SURVIVED"
+        else:
+            status = "ERROR"
         rows.append((name, status, failed, what))
         print(f"{name}: {status} {' '.join(failed)}", flush=True)
+        if status in ("ERROR", "STALE-BINARY", "BUILD"):
+            print("\n".join(out.splitlines()[-30:]), flush=True)
 
     lines = ["| Mutation | Removes | Result | Failing tests |", "|---|---|---|---|"]
     for name, status, failed, what in rows:
@@ -236,6 +287,10 @@ def main():
         with open(args.out, "w") as f:
             f.write(table)
     print(table)
+    for path, digest in held.items():
+        with open(path, "rb") as f:
+            if sha(f.read()) != digest:
+                sys.exit(f"{path} changed during the run; its results are void")
     sys.exit(0 if all(r[1] == "killed" for r in rows) else 1)
 
 
