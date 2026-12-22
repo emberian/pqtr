@@ -16,7 +16,8 @@
 # standalone crate under research/ and demo/. Untracked copies are not checked.
 #
 # check and clippy fail on a compile error and on any warning in one of the workspace's own
-# packages. Clippy runs at warning level, not with warnings denied, so that a lint in one crate
+# packages. When cargo stops at a compile error, the packages it reported no warnings for are
+# recorded as "unknown", since cargo may not have reached them. Clippy runs at warning level, not with warnings denied, so that a lint in one crate
 # does not hide the crates that depend on it; warnings of path dependencies outside the
 # workspace are not counted against it (they are counted where that crate is a member).
 #
@@ -41,7 +42,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --only) only="$2"; shift 2 ;;
     check|clippy|fmt|test|wasm) stages="$stages $1"; shift ;;
-    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -128,7 +129,12 @@ run_stage() { # workspace stage command...
       for pkg in $(members "$ws"); do
         w=$(package_warnings "$log" "$pkg")
         total=$((total + w))
-        record "$ws" "$pkg" "$stage" 0 "$w" 0
+        if [ "$rc" -ne 0 ] && [ "$w" -eq 0 ]; then
+          # Cargo stopped at an error: a package with no warnings may not have been built.
+          printf '%s\t%s\t%s\tunknown\t-\t-\t0\n' "$ws" "$pkg" "$stage" >> "$summary"
+        else
+          record "$ws" "$pkg" "$stage" 0 "$w" 0
+        fi
       done
       # A compile error is recorded against the workspace; the log names the package.
       [ "$rc" -eq 0 ] && [ "$total" -eq 0 ] && echo "   ok" >&2
