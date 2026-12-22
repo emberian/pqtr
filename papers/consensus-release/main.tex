@@ -15,6 +15,7 @@
 \usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
   pdftitle={When May a Validator Release Its Share? Post-quantum release on consensus outcomes},
   pdfauthor={Ember Arlynx}]{hyperref}
+\input{figures/preamble}
 
 \titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
 \titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
@@ -195,7 +196,17 @@ Let the honest validators form groups $G_0$ and $G_1$ of size $f$ and a single v
 $f$ corrupt validators. Table~\ref{tab:six} gives six rounds for two values $u$ and $w$. Other rounds in between
 are delayed past their timeouts and change nothing. In every round of the table the corrupt validators prevote the
 proposed value, and the adversary chooses who receives the proposal and who sees the resulting quorum of prevotes
-in time.
+in time. Figure~\ref{fig:six} draws the same rounds with the locks and the shares.
+
+\begin{figure*}[t]
+\centering
+\input{figures/six-rounds}
+\caption{The six rounds of Table~\ref{tab:six}. Each cell shows a validator's prevote and precommit; white is $u$, grey is
+$w$, and dotted is nil. Every round has $2f+1$ prevotes for its proposal. A bar shows a lock and the round in which it was
+taken. A dot marks a precommit for $u$, on which a share of $(h, X(u))$ leaves if shares ride on precommits under a key
+named by height and outcome. At most $f$ honest shares leave in one round, but by round~4 the adversary, which starts with $f$, holds
+all $3f+1$. Round~5 then decides $w$.}\label{fig:six}
+\end{figure*}
 
 \begin{table}[t]
 \caption{Six rounds of one Tendermint height. ``Prevote'' lists who prevotes the proposed value. ``Precommit'' lists
@@ -412,6 +423,18 @@ is not a corrupt validator's own left with a non-nil precommit of round $r$, whi
 $v$. The seeds therefore count as shares of $(h, r, v)$ in Proposition~\ref{prop:later}, and $v$ cannot lose.
 Conversely, if another value is decided, no layer for $v$ opens in any round, and the adversary holds only the
 corrupt validators' own $f$ shares of the slot $(h, X(v))$.
+
+Figure~\ref{fig:rules} sets the layer beside the two rules.
+
+\begin{figure}[t]
+\centering
+\input{figures/three-rules}
+\caption{When an honest validator's share leaves (filled dot) and when a quorum of votes can open the key (open circle).
+(a)~Release after the validator's own decision. (b)~Release on a locked vote, with the key bound to round and value and
+reconstructed at exactly $2f+1$. (c)~The per-round layer, which puts a sender-named share on the vote. Under (b) and (c) the key can open
+before any validator has decided, but then $v$ can no longer lose. Counts include the $f$ corrupt validators' own
+shares.}\label{fig:rules}
+\end{figure}
 
 \para{Tests.} At $n = 7$ and $f = 2$ the six rounds of Table~\ref{tab:six} run with every honest validator
 precommitting $u$ with a layer. The test adversary opens every layer in the log with every seed that verifies, adds
