@@ -175,3 +175,31 @@ Each item is in `old/main-2026-12-22.tex` at the place given; nothing was delete
   December). The sentence does not say how much is proved, so it survives either outcome; the companion paper's
   text has to carry the statement.
 - **The companion titles in the bibliography** are today's. Two of the companions are being rewritten.
+
+## 5. Register pass (22 December, after the abstracts)
+
+The body and both appendices were put into the field's vocabulary; `TERMS.md` has the table. Structure, claims and
+numbers are those of the rewrite. Four changes are more than wording.
+
+1. **Result 1 beyond f = 1.** The text said "proved on paper beyond it" for three things at once. Read against the
+   abstract model of Appendix A.1: the substitution of Section 2 (groups of f for validators 0 and 1, the f corrupt
+   for validator 3) is a proof for f > 1, because every guard of the model is either a condition on one validator's
+   own state, which replication keeps, or a count of senders, and any three of the four validators of the figure stand
+   for at least 2f + 1. The sentence that says so was made explicit. The step to round-robin proposers and to the
+   line-by-line model is two sentences (delay the proposal of an honest-led round until every validator has voted
+   nil) and treats neither timers, nor receipt, nor a proposer that receives its own proposal. That is an argument.
+   Section 6, Result 1 and Table 2 now say "proved on paper" for f > 1 and "argued" for the other two; Table 2 has a
+   row for each and its caption defines "argued".
+2. **Restored from the old draft (its 3.1, consequences):** an evidence rule that treats shares for two outcomes of
+   one height as proof of misbehaviour would slash honest validators. It follows from the figure: validators 0 and 1
+   precommit both u and w.
+3. **Mechanized prior art** (from `../PRIOR-ART-MECHANIZED.md`, section 2). Added: the Coq model of Algorand
+   (arXiv 1907.05523v2; abstract, the adversary paragraph, the user state with its `corrupt` field and the theorem
+   `asynchronous_safety` read in a local copy) as an earlier mechanized agreement proof with corruption in the state;
+   the EasyCrypt proofs for stake-based threshold multisignatures (ePrint 2026/3186; abstract and index terms read in
+   the local mirror) as the nearest machine-checked cryptographic proof with adaptive corruption. "Our models add
+   adaptive corruption" is now relative to the two Tendermint developments, and the novelty paragraph lists adaptive
+   corruption as new in this setting. Still unverified: the fault model of the `hvanz/consensus-proofs` development,
+   which its front page does not state.
+4. **A definition was added** in Section 3: when a decision conflicts with a slot and with a key index. The text
+   used "loses" for this without defining it.

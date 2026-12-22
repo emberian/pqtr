@@ -3,7 +3,7 @@
 \def\xl{1.3}\def\xq{4.15}\def\xd{6.45}
 \tikzset{share/.style={draw,fill=white,align=left,inner sep=2.2pt,font=\scriptsize},evt/.style={align=center,font=\scriptsize}}
 \node[evt] at (\xl,1.0) {locks $v$ in round $r$,\\precommits};
-\node[evt] at (\xq,1.0) {$2f+1$ shares\\of $(h,r,v)$ are out};
+\node[evt] at (\xq,1.0) {adversary holds $2f+1$\\shares of $(h,r,v)$};
 \node[evt] at (\xd,1.0) {decides $v$\\itself};
 \foreach \x in {\xl,\xq,\xd} \draw[black!35,densely dotted] (\x,0.6) -- (\x,-3.15);
 \foreach \y/\t in {0/{(a)},-1.75/{(b)}} {
@@ -14,11 +14,11 @@
 \fill (\xd,0) circle (0.08);
 \draw[->] (\xd,0) -- (\xd,-0.42);
 \node[share,anchor=north east] at (7.75,-0.42) {share of $(h,a)$};
-\node[lbl,fill=white,anchor=north west,align=left] at (0.1,-0.42) {Decision rule. Slot named by the sender.\\Slot that loses: at most $f$ shares out.};
+\node[lbl,fill=white,anchor=north west,align=left] at (0.1,-0.42) {Decision rule. Slot chosen by the sender.\\Conflicting decision: at most $f$ shares held.};
 % (b) vote rule
 \fill (\xl,-1.75) circle (0.08);
 \draw[->] (\xl,-1.75) -- (\xl,-2.17);
 \node[share,anchor=north west] at (0.1,-2.17) {share of $(h,r,v)$};
 \node[draw,circle,inner sep=1.3pt,fill=white] at (\xq,-1.75) {};
-\node[lbl,fill=white,anchor=north west,align=left] at (2.75,-2.13) {Vote rule. The key opens here, at $k=2f+1$.\\Key named by round and block.\\Binding that loses: at most $2f$ shares out.};
+\node[lbl,fill=white,anchor=north west,align=left] at (2.75,-2.13) {Vote rule. Reconstruction possible, at $k=2f+1$.\\Key indexed by round and block.\\Conflicting decision: at most $2f$ shares held.};
 \end{tikzpicture}

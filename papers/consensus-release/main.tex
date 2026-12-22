@@ -73,35 +73,36 @@ most $M$ times the sum of the KEM advantage and $2^{-147}$.\par}
 \vspace{2.5ex}
 }]
 
-\section{The problem}\label{sec:problem}
+\section{Setting and problem statement}\label{sec:problem}
 
-Alice seals a bid to the result of an auction that a chain settles at height 100. If the chain decides that
-batch $A$ closes there, her bid should open for everyone. If it decides anything else, the bid should stay
-sealed. Four validators, of whom one may be corrupt, hold shares of a decryption key for the pair $(100, A)$.
-When may a validator publish its share?
+Alice encrypts a bid for an auction that a chain settles at height 100. If the chain decides that batch $A$
+closes there, everyone should be able to decrypt her bid. If it decides anything else, the bid should remain
+secret. Four validators, of whom one may be corrupt, hold shares of a decryption key for the pair $(100, A)$.
+We ask when a validator may publish its share.
 
-In general a \emph{slot} is a pair $(h, a)$ of a height and an outcome, named by a sender in advance. The
-chain decides one block at each height, and a block \emph{realizes} exactly one outcome. Each slot has a key
-pair. Anyone can encapsulate to its public key. Its decapsulation key is shared among $n = 3f+1$ validators so
-that any $k$ shares reconstruct it and fewer reveal nothing. The adversary corrupts up to $f$ validators, at
-any time, and delays messages for as long as it likes. Throughout, $r$ is a round, $u$, $v$ and $w$ are
-blocks, and $M$ is the number of keys.
+In general a \emph{slot} is a pair $(h, a)$ of a height and an outcome, chosen by a sender in advance. The
+chain decides one block at each height. Each block determines exactly one outcome, and we say that the block
+\emph{realizes} that outcome. Each slot has a key pair. Anyone can encapsulate to its public key. Its
+decapsulation key is shared among $n = 3f+1$ validators with reconstruction threshold $k$: any $k$ shares
+reconstruct it and fewer reveal nothing. The adversary corrupts up to $f$ validators adaptively and controls
+the message schedule, delaying any message for as long as it likes. Throughout, $r$ is a round, $u$, $v$ and
+$w$ are blocks, and $M$ is the number of keys.
 
-Two things are required of a slot $(h, a)$.
+Two properties are required of a slot $(h, a)$.
 \begin{itemize}
-\item \emph{Sealed.} If the chain decides at $h$ a block that does not realize $a$, the adversary never holds
+\item \emph{Secrecy.} If the chain decides at $h$ a block that does not realize $a$, the adversary never holds
   $k$ shares of the key.
-\item \emph{Open.} If it decides a block that realizes $a$, the honest validators can reconstruct the key by
-  themselves. This needs $k \le n - f = 2f+1$.
+\item \emph{Availability.} If it decides a block that realizes $a$, the honest validators can reconstruct the
+  key without the corrupt ones. This needs $k \le n - f = 2f+1$.
 \end{itemize}
 The adversary holds the shares of the $f$ validators it corrupts and every share that an honest validator
 publishes. Let the \emph{exposure} $e$ of a key be the number of honest validators that publish a share of it
-in an execution in which its slot loses. Then \emph{Sealed} is the inequality
+in an execution in which the block decided at $h$ does not realize $a$. Then secrecy is the inequality
 \begin{equation}\label{eq:sealed}
   f + e < k .
 \end{equation}
 
-\section{Six rounds}\label{sec:six}
+\section{An attack on release with the precommit}\label{sec:six}
 
 The natural rule attaches the share to the vote that commits a block. For Tendermint we use the algorithm of
 Buchman, Kwon and Milosevic~\cite{buchman2018latest} and its line numbers. A height runs in rounds. In each
@@ -121,14 +122,15 @@ A lock therefore restricts prevotes. It does not stop a validator from precommit
 different rounds.
 
 \para{The natural rule.} A validator attaches its share of the slot $(h, a)$ to its precommit for a block
-that realizes $a$. Release then costs no message, and a decided block arrives with its key.
+that realizes $a$. Release then needs no additional message, and a block is decided together with the
+shares that reconstruct its key.
 
 \begin{figure*}[t]
 \centering
 \input{figures/six-rounds}
 \caption{Six rounds of height 100. Each cell shows a prevote and a precommit: white is $u$, grey is $w$,
-dotted is nil. A bar is a lock, with the round in which it was taken. A dot marks a precommit for $u$, with
-which a share of $(100, A)$ leaves under the natural rule.}\label{fig:six}
+dotted is nil. A bar is a lock, with the round in which it was acquired. A dot marks a precommit for $u$, to
+which a share of $(100, A)$ is attached under the natural rule.}\label{fig:six}
 \end{figure*}
 
 \para{The execution.} Of Alice's four validators, 0, 1 and 2 are honest and 3 is corrupt. Let $u$ be a block that realizes $A$ and $w$ one that does not. Figure~\ref{fig:six} shows six rounds
@@ -139,30 +141,39 @@ least its locked round: validator 0, locked at round 0, in rounds 3 and 5, and v
 in round 5. In round 5 both precommit $w$, validator 3 adds the third precommit, and $w$ is decided.
 
 Every honest validator has now precommitted $u$, and the chain has decided $w$. The adversary holds all four
-shares of the key of $(100, A)$, and Alice's bid is open although batch $A$ did not close.
+shares of the key of $(100, A)$ and can decrypt Alice's bid, although batch $A$ did not close.
 
-For general $f$, let validators 0 and 1 stand for groups of $f$ honest validators and validator 3 for the $f$
-corrupt ones. Every quorum in the figure then has at least $2f+1$ members, and the adversary's count runs
-through $2f$, $3f$ and $3f+1$. With proposers taking turns, the six rounds are rounds that a corrupt validator
-leads. In the rounds between, the adversary delays the proposal until every validator has voted nil.
+For general $f$, replace validators 0 and 1 by groups of $f$ honest validators each, and validator 3 by the
+$f$ corrupt ones. Every quorum of the execution contains at least three of the four validators of the figure, and
+any three of them now stand for at least $2f+1$ validators, so every quorum remains a quorum. The adversary holds
+$2f$ shares after round 0, $3f$ after round 2 and $3f+1$ after round 4. With round-robin proposers, the six
+rounds are rounds whose proposer is corrupt. In the rounds between them, the adversary delays the proposal
+until every validator has voted nil.
 
-The exposure is $2f+1$, so~\eqref{eq:sealed} fails for every $k$ up to $n$: no threshold repairs the natural
-rule (Result~\ref{res:six}).
+The exposure is $2f+1$, so~\eqref{eq:sealed} fails for every $k$ up to $n$: the natural rule is insecure at
+every reconstruction threshold (Result~\ref{res:six}). Validators 0 and 1 precommit both $u$ and $w$, so under
+the natural rule each of them publishes shares for two outcomes of one height while following the protocol. An
+evidence rule that treats shares for two outcomes of one height as proof of misbehaviour would therefore slash
+honest validators.
 
-\section{What the six rounds force}\label{sec:force}
+\section{Two safe release rules}\label{sec:force}
 
-The natural rule fixes three things: the name of the key that a share belongs to, the vote that carries the
-share, and the threshold. Call the name a \emph{binding}; shares combine only under one binding.
-Table~\ref{tab:rules} varies the three on the execution of Figure~\ref{fig:six}.
+The natural rule fixes three parameters: the index of the key to which a share belongs, the vote to which the
+share is attached, and the reconstruction threshold. The \emph{index} of a key is the tuple that identifies
+it, and shares combine only if they belong to the same index. A decision \emph{conflicts} with a slot $(h, a)$
+if it is for a block at height $h$ that does not realize $a$, and with an index $(h, r, v)$ if it is for a
+block at height $h$ other than $v$. Table~\ref{tab:rules} varies the three parameters on the execution of
+Figure~\ref{fig:six}.
 
 \begin{table}[t]
-\caption{The execution of Figure~\ref{fig:six} under four rules. ``Held'': shares the adversary holds of a
-binding that lost. ``Thresholds'': those that satisfy~\eqref{eq:sealed} here and
-$k \le 2f+1$.}\label{tab:rules}
+\caption{The execution of Figure~\ref{fig:six} under four rules. ``Published with'': the event with which a
+validator publishes its share. ``Shares held'': the number of shares that the
+adversary holds of a key whose index conflicts with the decision. ``Thresholds'': the values of $k$ that
+satisfy~\eqref{eq:sealed} in this execution and $k \le 2f+1$.}\label{tab:rules}
 \centering\small
 \begin{tabular}{@{}llrrl@{}}
 \toprule
-Share sent with & Binding & \multicolumn{2}{c}{Held} & Thresholds \\
+Published with & Key index & \multicolumn{2}{c}{Shares held} & Thresholds \\
  & & $f{=}1$ & any $f$ & \\
 \midrule
 precommit & $(h, a)$ & 4 & $3f+1$ & none \\
@@ -173,96 +184,103 @@ own decision & $(h, a)$ & 1 & $f$ & $f < k \le 2f+1$ \\
 \end{tabular}
 \end{table}
 
-\para{The name.} In the first row the shares sent in rounds 0, 2 and 4 combine, because the binding
-$(100, A)$ does not say in which round a share was sent. Put the round and the block into the binding:
-$(h, r, v)$.
+\para{The key index.} In the first row the shares published in rounds 0, 2 and 4 combine, because the index
+$(100, A)$ does not contain the round in which a share was published. The index must therefore contain the
+round and the block: $(h, r, v)$.
 
-\para{The vote.} That is not enough if the share rides on the prevote. In round 0 validators 0, 1 and 3
-prevote $u$, so the adversary holds three shares of $(100, 0, u)$, and $3f$ in general, which no threshold
-allowed by \emph{Open} exceeds. A prevote commits its sender to nothing. A precommit comes from a validator
-that has locked.
+\para{The vote.} This is not sufficient if the share is attached to the prevote. In round 0 validators 0, 1
+and 3 prevote $u$, so the adversary holds three shares of $(100, 0, u)$, and $3f$ in general, which is at
+least every threshold that availability allows. A prevote places no restriction on its sender's later votes.
+A precommit is sent only by a validator that has locked the block.
 
-\para{The threshold.} With the share on the precommit, $(100, 0, u)$ has one honest share out beside the
-corrupt one, and $2f$ in general. So $k$ must exceed $2f$, while \emph{Open} requires $k \le 2f+1$.
+\para{The threshold.} With the share attached to the precommit, one honest validator and the corrupt one have
+published shares of $(100, 0, u)$, and $2f$ validators in general. So $k$ must exceed $2f$, while availability
+requires $k \le 2f+1$.
 
-\para{Waiting.} The fourth row gives up the vote and waits for the validator's own decision. Nobody decides
-$u$, and the adversary keeps only its own share.
+\para{Release after the decision.} In the fourth row the share is not attached to a vote: a validator
+publishes it only after its own decision. No validator decides $u$, and the adversary holds only the shares of
+the corrupt validators.
 
 Two rules remain.
 \begin{itemize}
-\item \emph{Vote rule.} A validator sends its share with a vote if
-  (C1)~the key is named by the height, the round and the block voted for;
+\item \emph{Vote rule} (release with a locked vote). A validator attaches its share to a vote if
+  (C1)~the key is indexed by the height, the round and the block voted for;
   (C2)~the vote is a \emph{locked vote}: in any state in which more than $f$ validators that are still honest
-  have cast it for a binding, nothing that conflicts with the binding has been decided; and
-  (C3)~the key reconstructs from exactly $2f+1$ shares.
-\item \emph{Decision rule.} Otherwise a validator sends its share of a slot only after it has itself decided
-  a block that realizes the slot's outcome. The threshold is any $k$ with $f < k \le 2f+1$.
+  have cast it for an index, no decision conflicts with that index; and
+  (C3)~the reconstruction threshold is exactly $2f+1$.
+\item \emph{Decision rule} (release after decision). Otherwise a validator publishes its share of a slot only
+  after it has itself decided a block that realizes the slot's outcome. The threshold is any $k$ with
+  $f < k \le 2f+1$.
 \end{itemize}
 The first three rows show that the vote rule fails in Tendermint when a condition is dropped. The rule
 restates a construction of Xiang et al.~\cite{xiang2024latency}, who release a share for a round and a message
-when a party prefinalizes the message, at the finalization threshold. Figure~\ref{fig:rules} places the two
-rules on one validator's time line.
+when a party prefinalizes the message, at the finalization threshold. Figure~\ref{fig:rules} shows, on one
+validator's timeline, when a share is published under each rule.
 
 \begin{figure}[t]
 \centering
 \input{figures/two-rules}
-\caption{When an honest validator's share leaves (filled dot) and when the key can open (open circle).
-(a)~The decision rule. (b)~The vote rule, under which the key can open before any validator has decided; $v$
-can then no longer lose. Counts include the shares of the $f$ corrupt validators.}\label{fig:rules}
+\caption{When an honest validator publishes its share (filled dot) and when the key can first be reconstructed
+(open circle). (a)~The decision rule. (b)~The vote rule, under which the key can be reconstructed before any
+validator has decided; from then on no block other than $v$ can be decided. Counts include the shares of the
+$f$ corrupt validators, which the adversary holds without their being published.}\label{fig:rules}
 \end{figure}
 
-\para{Alice's slot.} A sender who names $(h, a)$ in advance cannot know the round in which $h$ will be
-decided. C1 fails for her slot, and its shares follow the decision rule, one message after the decision. The
-vote rule serves keys that the validators name themselves, such as the per-block decryption contexts of
-encrypted mempools~\cite{boneh2025context,fernando2025trx}. A second layer of keys that the validators name per
-round can carry a sender-named share on the precommit after all, and is described, with what is proved of it
-and its sizes, in the companion paper where its code lives~\cite{arlynx2026tske}.
+\para{Sender-chosen slots.} A sender who chooses $(h, a)$ in advance cannot know the round in which height $h$
+will be decided. C1 therefore fails for such a slot, and its shares follow the decision rule, with one
+additional message after the decision. The vote rule applies to keys whose indices the validators determine
+themselves, such as the per-block decryption contexts of encrypted
+mempools~\cite{boneh2025context,fernando2025trx}. A second layer of keys, which the validators index by round,
+allows a share of a sender-chosen slot to be attached to the precommit. It is described, together with the
+statements proved about it and its sizes, in the companion paper that contains its
+code~\cite{arlynx2026tske}.
 
-\section{Why the two rules suffice}\label{sec:suffice}
+\section{Security of the two rules}\label{sec:suffice}
 
-\para{The decision rule.} Tendermint has agreement: no two validators decide different blocks at one height.
-Under the decision rule an honest share of $(h, a)$ exists only if its owner has decided a block that realizes
-$a$. If the chain decides a block that does not, no honest share of $(h, a)$ ever exists. Then $e = 0$,
-and~\eqref{eq:sealed} holds for every $k > f$ (Result~\ref{res:a}).
+\para{The decision rule.} Tendermint satisfies agreement: no two validators decide different blocks at one
+height. Under the decision rule an honest validator publishes a share of $(h, a)$ only after it has decided a
+block that realizes $a$. If the chain decides a block that does not, no honest validator ever publishes a
+share of $(h, a)$. Then $e = 0$, and~\eqref{eq:sealed} holds for every $k > f$ (Result~\ref{res:a}).
 
-\para{The vote rule.} Here shares leave before anything is decided. What is needed is condition C2 for the
-precommit.
+\para{The vote rule.} Here shares are published before anything is decided. What is needed is condition C2
+for the precommit.
 
 \smallskip\noindent\emph{Locking.} In Tendermint, if in some state more than $f$ validators that are still
 honest have precommitted $v$ in round $r$, then every block decided so far at that height is $v$.
 
-\smallskip The reason is this. An honest validator precommits $v$ in round $r$ only on $2f+1$ prevotes for
+\smallskip The argument is as follows. An honest validator precommits $v$ in round $r$ only on $2f+1$ prevotes for
 $v$ in that round, and in a later round $r'$ it prevotes another block $w$ only if some round from $r$ to
 $r' - 1$ had $2f+1$ prevotes for $w$. Two blocks cannot both have $2f+1$ prevotes in one round, and every set
 of $2f+1$ prevotes contains one from the $f+1$ validators of the hypothesis. So the first round from $r$ on
-with $2f+1$ prevotes for $w$ can be neither $r$ nor a later one. There is none, and $w$ gathers no decision
-from round $r$ on. An earlier decision for $w$ is excluded by the same argument with $v$ and $w$ exchanged
+with $2f+1$ prevotes for $w$ can be neither $r$ nor a later one. There is none, and $w$ is not decided in
+round $r$ or later. An earlier decision for $w$ is excluded by the same argument with $v$ and $w$ exchanged
 (Result~\ref{res:lock}).
 
-The statement is about one state and about validators still honest in it. The familiar stronger wording, that
-no other block is \emph{ever} decided, is false under adaptive corruption: a validator that has precommitted
-$v$ can be corrupted afterwards and complete a quorum for $w$ with validators that hold no lock. What the vote
-rule needs is true all the same, because a share obtained by corruption counts against the $f$ corruptions.
+The statement concerns one state and the validators that are still honest in it. The usual stronger
+formulation, that no other block is \emph{ever} decided, is false under adaptive corruption: a validator that
+has precommitted $v$ can be corrupted afterwards and complete a quorum for $w$ with validators that hold no
+lock. The weaker statement is sufficient for the vote rule, because a share obtained by corruption is counted
+among the at most $f$ corruptions.
 
-\smallskip\noindent\emph{No loss after exposure.} Let $S$ be a set of $2f+1$ validators each of which, in some
+\smallskip\noindent\emph{No conflicting decision after $2f+1$ shares.} Let $S$ be a set of $2f+1$ validators each of which, in some
 state, is corrupt, or has precommitted $v$ in round $r$, or has decided $v$. Then every block decided at that
 height, in that state or in any later one, is $v$.
 
-\smallskip Each of the three conditions is permanent, so $S$ satisfies the hypothesis in every later state.
+\smallskip Each of the three conditions, once true, remains true, so $S$ satisfies the hypothesis in every later state.
 If a member of $S$ has decided $v$ in such a state, agreement gives the claim. Otherwise at most $f$
 members are corrupt, so $f+1$ are still honest and have precommitted $v$ in round $r$, and locking applies to
 that state.
 
 Under the vote rule, the validators whose share of $(h, r, v)$ the adversary holds form such a set as soon as
-there are $2f+1$ of them. So the adversary never holds $2f+1$ shares of a binding that loses: $e \le f$,
-and~\eqref{eq:sealed} holds at $k = 2f+1$ (Result~\ref{res:b}). In round 5 of Figure~\ref{fig:six}, once
-validators 0 and 1 have precommitted $w$, the adversary holds three shares of $(100, 5, w)$, its own included.
-From that moment $w$ cannot lose.
+there are $2f+1$ of them. So the adversary never holds $2f+1$ shares of a key whose index conflicts with a
+decision: $e \le f$, and~\eqref{eq:sealed} holds at $k = 2f+1$ (Result~\ref{res:b}). In round 5 of
+Figure~\ref{fig:six}, once validators 0 and 1 have precommitted $w$, the adversary holds three shares of
+$(100, 5, w)$, its own included. From that state on, no block other than $w$ can be decided.
 
-\section{From exposure to the KEM}\label{sec:kem}
+\section{Reduction to the IND-CCA security of the KEM}\label{sec:kem}
 
-\para{Keys.} Each slot has an ML-KEM-768 key pair~\cite{nist2024fips203}, used with the stock
-encapsulation and decapsulation. The secret that the validators share has two
+\para{Keys.} Each slot has an ML-KEM-768 key pair~\cite{nist2024fips203}, used with the standard's
+encapsulation and decapsulation, unchanged. The secret that the validators share has two
 parts, both vectors over $\GF(q)$ with $q = 3329$. The first is $\shat$, the 768 coefficients of the secret
 key. The second is $t$, 34 uniform field elements whose only use is to fix the implicit-rejection secret of
 the standard:
@@ -271,40 +289,42 @@ the standard:
 \end{equation}
 No hash is involved. For uniform $t$ the value $z$ is within statistical distance $\zeta < 2^{-148}$ of
 uniform. Both vectors are shared coordinate-wise by Shamir's scheme~\cite{shamir1979share} at degree $d$, so
-$k = d+1$. A share is 802 field elements in 1,203 bytes, and to release is to publish it. An ideal
-functionality draws each key pair and deals its shares; a companion paper~\cite{arlynx2026keygen} replaces it
-by a protocol.
+$k = d+1$. A share is 802 field elements in 1,203 bytes, and a validator releases its share by publishing
+it. An ideal functionality draws each key pair and distributes its shares; a companion
+paper~\cite{arlynx2026keygen} replaces it by a protocol.
 
 \para{The game.} The adversary submits consensus events one at a time: deliveries, timeouts, messages of
-corrupt validators, and up to $f$ corruptions. It reads a validator's share of a slot exactly when the
-consensus state says that the validator is corrupt or has sent that share under the rule in force. It may also obtain the whole secret of any slot but one, and the
-decapsulation of anything but one ciphertext. On the excepted slot it receives one challenge, a ciphertext
-with either its own key or a random key, and must tell which. For Alice the challenge slot is $(100, A)$ and
-the challenge key seals her bid.
+corrupt validators, and up to $f$ corruptions. It obtains a validator's share of a slot exactly when, in the
+consensus state, the validator is corrupt or has published that share under the rule in force. It may also
+obtain the whole secret of any slot but one, and the decapsulation of anything but one ciphertext. On the
+excepted slot it receives one challenge, a ciphertext with either its own key or a random key, and must tell
+which. For Alice the challenge slot is $(100, A)$ and the challenge key encrypts her bid.
 
-The challenge may be placed in two ways. \emph{While undecided}: no validator has decided the challenge slot,
-and from then on the game refuses a step in which one does. \emph{Once decided otherwise}: the challenge slot
-conflicts with a decision already taken, and the game refuses nothing.
+The challenge may be issued under either of two conditions. \emph{Undecided slot}: no validator has decided
+the challenge slot, and from then on the game refuses a step in which one does. \emph{Conflicting decision}: a
+decision already taken conflicts with the challenge slot, and the game refuses nothing.
 
-\para{Two steps.} First, by Section~\ref{sec:suffice} the adversary never reads more than $d$ shares of the
-challenge slot. The game is therefore equal, as a distribution, to a \emph{release game} without consensus, in
-which the adversary opens shares at will and an opening that would give it more than $d$ shares of the
-challenge slot is refused.
+\para{The reduction.} It has two steps. First, by Section~\ref{sec:suffice} the adversary never obtains more
+than $d$ shares of the challenge slot. The game is therefore equal, as a distribution, to a \emph{release
+game} without consensus, in which the adversary requests shares at will and a request that would give it more
+than $d$ shares of the challenge slot is refused.
 
 Second, the release game reduces to the IND-CCA game of the KEM for a single key. The reduction guesses the
-challenge slot, puts its own challenge key there, and answers reads of that slot's shares with fresh uniform
-values. These answers are exact, because any $d$ shares of a degree-$d$ sharing are uniform and independent of
-the secret. The guess costs a factor $M$ and nothing else (Result~\ref{res:release}).
+challenge slot, embeds its own challenge key there, and answers requests for that slot's shares with fresh
+uniform values. These answers are distributed exactly as in the game, because any $d$ shares of a degree-$d$
+sharing are uniform and independent of the secret. The guess loses a factor $M$, and the reduction loses
+nothing else (Result~\ref{res:release}).
 
 In the single-key game $t$ occurs only through $z$, and replacing $z$ by a uniform value costs $\zeta$ for
 each of the two challenge bits (Result~\ref{res:e2e}). For the vote rule the same two steps go through at
-$d = 2f$, in the second placement of the challenge only (Result~\ref{res:e2eb}).
+$d = 2f$, for a challenge after a conflicting decision only (Result~\ref{res:e2eb}).
 
-\section{What is proved}\label{sec:proved}
+\section{Formal results}\label{sec:proved}
 
 Results~\ref{res:lock} to~\ref{res:e2eb} are machine-checked in Isabelle/HOL with
-CryptHOL~\cite{basin2020crypthol}. Result~\ref{res:six} is machine-checked for $f = 1$ and proved on paper
-beyond it. Appendix~\ref{app:statements} states each theorem in full, with its name, the statements that this
+CryptHOL~\cite{basin2020crypthol}. Result~\ref{res:six} is machine-checked for $f = 1$. For $f > 1$ it is
+proved on paper by the substitution of Section~\ref{sec:six}, and its extension to round-robin proposers and
+to the line-by-line model is argued there. Appendix~\ref{app:statements} states each theorem in full, with its name, the statements that this
 section only summarizes, and one table of status (Table~\ref{tab:status}). In each of three models of consensus
 the adversary chooses every event and corrupts adaptively, and a decision is one taken by a validator while it
 was honest.
@@ -322,14 +342,15 @@ was honest.
   for another block.
 \end{itemize}
 
-\begin{res}[six rounds]\label{res:six}
+\begin{res}[attack on the natural rule]\label{res:six}
 With $f = 1$ there is a reachable state of the abstract model in which one validator is corrupt, an honest
 validator has decided $w$, and each honest validator has precommitted $u \ne w$ in some round. The same holds
-in the CometBFT model, by a variant of the run.
+in the CometBFT model, by a variant of the execution.
 \rpart{Assumes.} The model only, with its timeout guards enforced: a nil precommit needs $2f+1$ prevotes of
 the round, and a round change $2f+1$ precommits.
-\rpart{Does not cover.} $f > 1$, proposers in turn and the line-by-line model, for which the argument is that
-of Section~\ref{sec:six}. Rows two and three of Table~\ref{tab:rules} are read off the same run.
+\rpart{Does not cover.} $f > 1$, which is proved on paper by the substitution of Section~\ref{sec:six};
+round-robin proposers and the line-by-line model, which are argued there. Rows two and three of
+Table~\ref{tab:rules} are read off the same execution.
 \end{res}
 
 \begin{res}[agreement and locking]\label{res:lock}
@@ -338,23 +359,23 @@ not corrupt have precommitted $v$ in round $r$, every decision is for $v$.
 \rpart{Assumes.} Any of the three models. The last two have any number of validators with voting powers,
 corrupt power at most $F$ and $3F$ below the total; ``more than $f$'' then reads ``power above $F$''
 (Appendix~\ref{app:models}, Theorems~\ref{thm:agree} and~\ref{thm:sim}).
-\rpart{Does not cover.} Liveness. The CometBFT model was read off the source by hand and has no received
+\rpart{Does not cover.} Liveness. The CometBFT model was derived from the source by hand and has no received
 messages, proposals or valid block. CometBFT's branch \texttt{v1.x}, whose prevote rule is the algorithm's,
 has no model of its own.
 \end{res}
 
 \begin{res}[exposure]\label{res:a}\label{res:b}
 (i)~\emph{Decision rule.} While no validator has decided a slot, the adversary holds at most $f$ shares of
-it. Once a conflicting slot has been decided, no honest share of it is ever sent.
-(ii)~\emph{Vote rule.} In a state in which something that conflicts with a binding has been decided, the
-adversary holds at most $2f$ shares of the binding. If it holds more than $2f$ in some state, nothing that
-conflicts with the binding is decided in that state or in any later one.
-\rpart{Assumes.} For (i), a transition system with agreement in which a share leaves an honest validator only
-after it has decided the slot. For (ii), one that also has the locking property C2, in which a share leaves
-only with a locked vote for its binding or after its owner has decided it. The three models are instances.
-Both parts are also proved with voting powers and for a product of heights with one corruption budget
-(Appendix~\ref{app:rules}).
-\rpart{Does not cover.} When a key opens. Other protocols, for which Appendix~\ref{app:others} has arguments
+it. Once a conflicting slot has been decided, no honest validator ever publishes a share of it.
+(ii)~\emph{Vote rule.} In a state in which a decision conflicts with a key index, the adversary holds at most
+$2f$ shares of that key. If it holds more than $2f$ in some state, no decision conflicts with the index in
+that state or in any later one.
+\rpart{Assumes.} For (i), a transition system with agreement in which an honest validator publishes a share
+only after it has decided the slot. For (ii), one that also has the locking property C2, in which a share is
+published only with a locked vote for its index or after its owner has decided it. The three models are
+instances. Both parts are also proved with voting powers and for a product of heights with one corruption
+budget (Appendix~\ref{app:rules}).
+\rpart{Does not cover.} When a key can be reconstructed. Other protocols, for which Appendix~\ref{app:others} has arguments
 and no proofs.
 \end{res}
 
@@ -364,7 +385,7 @@ $\mathcal{R}(\mathcal{A})$ in the single-key IND-CCA game of the same KEM with
 $\Adv^{\mathrm{rel}}(\mathcal{A}) = M \cdot \Adv^{\cca}(\mathcal{R}(\mathcal{A}))$.
 \rpart{Assumes.} One key pair for each slot of a fixed list, drawn by an ideal functionality before the game.
 The secret is a vector over $\GF(3329)$, shared at degree $d$ with $d < n \le 3328$. The game refuses a
-corruption beyond $d$ validators and an opening that would bring the challenge slot above $d$ opened shares.
+corruption beyond $d$ validators and a request that would bring the challenge slot above $d$ revealed shares.
 Nothing is assumed of the KEM.
 \rpart{Does not cover.} More than one challenge. Slots or sharings created during the game. The running time
 of $\mathcal{R}(\mathcal{A})$. Appendix~\ref{app:game} has the queries of both games.
@@ -373,7 +394,7 @@ of $\mathcal{R}(\mathcal{A})$. Appendix~\ref{app:game} has the queries of both g
 \begin{res}[the decision rule, end to end]\label{res:e2e}
 Let $n = 3f+1$ validators run the abstract model while the adversary plays the game of Section~\ref{sec:kem}
 under the decision rule, with one key for each of $M$ blocks, $(\shat, t)$ shared at degree $d \ge f$, and $z$
-computed by~\eqref{eq:z}. In either placement of the challenge its advantage is at most
+computed by~\eqref{eq:z}. For a challenge under either condition its advantage is at most
 \[
   M\,\bigl(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \delta + 2\zeta\bigr)
 \]
@@ -382,7 +403,7 @@ $z$ uniformly, and $\delta$ is the sum of the advantages of two explicit disting
 and fair bits. With keys from a modelled session of the companion protocol the bound is
 $M\,(\Adv^{\cca}_{\mathrm{KG}^{\circ}}(\mathcal{B}') + 2\zeta)$, where $\mathrm{KG}^{\circ}$ uses a public
 seed and fair bits.
-\rpart{Assumes.} The first bound: the functionality of Result~\ref{res:release}, which also hands the
+\rpart{Assumes.} The first bound: the functionality of Result~\ref{res:release}, which also gives the
 adversary the squares that the companion protocol opens. The second: every validator follows the protocol
 during key generation, while the adversary corrupts adaptively, sees a corrupted validator's state and aborts
 attempts; all keys exist before consensus starts; the two phases together have at most $f$ corruptions.
@@ -395,62 +416,65 @@ full.
 \end{res}
 
 \begin{res}[the vote rule, end to end]\label{res:e2eb}
-Let each of $M$ bindings $(r, v)$ have a key of a KEM whose secret is a vector over $\GF(3329)$, shared at
-degree exactly $2f$, and let a validator's share of $(r, v)$ be readable once the validator is corrupt or has
-precommitted $v$ in round $r$. For a challenge on $(r, v)$, placed after some validator has decided a block
+Let each of $M$ key indices $(r, v)$ have a key of a KEM whose secret is a vector over $\GF(3329)$, shared at
+degree exactly $2f$, and let the adversary obtain a validator's share of $(r, v)$ once the validator is
+corrupt or has precommitted $v$ in round $r$. For a challenge on $(r, v)$, issued after some validator has
+decided a block
 other than $v$, the advantage is at most $M \cdot \Adv^{\cca}(\mathcal{B})$ for an explicit $\mathcal{B}$
 against that same KEM.
 \rpart{Assumes.} The functionality of Result~\ref{res:release} and the hypotheses of Result~\ref{res:b}(ii),
 which the three models satisfy at $n = 3f+1$ and equal weights.
-\rpart{Does not cover.} A challenge before a conflicting decision, for which no such bound can hold. Keys that
-a sender names. The step to a uniform $z$: with the secret $(\shat, t)$ the KEM on the right has $z$ computed
+\rpart{Does not cover.} A challenge before a conflicting decision, for which no such bound can hold. Keys
+of sender-chosen slots. The step to a uniform $z$: with the secret $(\shat, t)$ the KEM on the right has $z$ computed
 by~\eqref{eq:z}. Bounds with a uniform $z$ on the right exist for this rule only with a random oracle and for an
 earlier key format (Appendix~\ref{app:e2eb}).
 \end{res}
 
-\para{Models and code.} Three tests tie the models to a Rust implementation.
+\para{Models and code.} Three conformance tests relate the models to a Rust implementation.
 \begin{itemize}
-\item The transition function of the abstract model, exported from Isabelle, runs beside the nodes of a
+\item The transition function of the abstract model, exported from Isabelle, runs alongside the nodes of a
   consensus harness at $n = 4$ and $n = 7$ under seeded schedules. Every action of a node is an event the
   model accepts, and round, step, lock and decision agree after every call. A node that refuses a step the
-  model allows goes unseen, and the code refuses a certificate of $2f+1$ valid votes and one foreign vote
-  where the model decides.
+  model allows is not detected, and the code rejects a certificate of $2f+1$ valid votes and one vote that
+  does not belong to it, where the model decides.
 \item On the same executions every release of a share follows the model's decision of that validator.
 \item The field arithmetic, the evaluation of a sharing and the map~\eqref{eq:z} agree with the code's on the
   inputs tested.
 \end{itemize}
-The other two models, the games and the model of the key-generation session are tied to no code.
-Table~\ref{tab:status} lists the ties statement by statement.
+The other two models, the games and the model of the key-generation session are not tested against any code.
+Table~\ref{tab:status} lists the tests statement by statement.
 
 \section{Related work}\label{sec:related}
 
-\para{The rule.} Xiang et al.~\cite{xiang2024latency} have a party reveal its share for a round and a message
+\para{Share release with a vote.} Xiang et al.~\cite{xiang2024latency} have a party reveal its share for a round and a message
 when it prefinalizes that message, with the secrecy and reconstruction thresholds equal to the finalization
 threshold. They prove that with a gap between the two thresholds there is always an execution in which
-reconstruction comes after finalization. The vote rule is their construction with the binding stated as a
+reconstruction comes after finalization. The vote rule is their construction with the key index stated as a
 condition. They list Tendermint among the protocols that fit their definition ``or can be easily adapted'' to
-it, and the six rounds show at which granularity: a precommit fits for a height and a round, and not for a
-height. They also remark that a design which reveals shares with a Tendermint
-vote~\cite{bebel2022ferveo} is insecure because it assumes a single round of voting. The six rounds are that
-remark as an execution, carried to the point where every share is out.
+it, and the six-round execution shows at which granularity: a precommit fits for a height and a round, and not
+for a height. They also remark that a design which reveals shares with a Tendermint
+vote~\cite{bebel2022ferveo} is insecure because it assumes a single round of voting. The six-round execution
+makes that remark concrete and extends it until every honest validator has published a share.
 
-\para{Bindings.} Boneh et al.~\cite{boneh2025context} introduce decryption contexts: shares of one ciphertext
+\para{Decryption contexts.} Boneh et al.~\cite{boneh2025context} introduce decryption contexts: shares of one ciphertext
 made under different contexts do not combine. In their atomic broadcast a party sends its share, under a
 context derived from a block, when it casts a commit vote for the block, at threshold
 $n - f$.\footnote{For implementers. In Tendermint a block that is proposed again in a later round keeps its
 hash, since the header hash covers no round field~\cite{tendermintrs2026header}, so a context there has to
 include the round. The construction of~\cite{boneh2025context} is unaffected: it derives the context from the
-block's payload and ``any other necessary data''.} A context is a binding, and C1 says what it must contain.
+block's payload and ``any other necessary data''.} A decryption context plays the role of a key index, and
+C1 states what it must contain.
 TrX~\cite{fernando2025trx} releases shares with the final vote of AptosBFT under a context per block,
 following~\cite{xiang2024latency}. These systems decrypt the ciphertexts that a block contains. A slot key
-opens whatever was sealed to the slot, included or not, so it suits uses in which the outcome is the condition
-and does not suit mempool privacy.
+decrypts every ciphertext that was encrypted to the slot, whether or not a block includes it. It therefore
+suits applications in which the outcome is the condition for decryption, and does not suit mempool privacy.
 
-\para{A key for a future event.} Rabin and Thorpe~\cite{rabin2006timelapse} have a service generate an ElGamal
+\para{Keys for future events.} Rabin and Thorpe~\cite{rabin2006timelapse} have a service generate an ElGamal
 key pair for each release time by distributed key generation and publish the private key at that time.
 tlock~\cite{gailly2023tlock} encrypts to any future round of a randomness beacon under one public key, by
-identity-based encryption over pairings whose round keys are the beacon's threshold signatures. Slot keys follow the first pattern, with an outcome of
-consensus in place of a time and ML-KEM in place of ElGamal, and reach only as far as the keys generated.
+identity-based encryption over pairings whose round keys are the beacon's threshold signatures. Slot keys follow the first approach, with an outcome of
+consensus in place of a time and ML-KEM in place of ElGamal, and exist only for the slots for which keys have
+been generated.
 Generating them without a dealer is the subject of~\cite{arlynx2026keygen}. A second
 companion~\cite{arlynx2026ceremony} has no shared key at all, and its members release under the decision rule.
 
@@ -459,45 +483,53 @@ honest reveal discloses a credential that, with evidence built afterwards, could
 Finality is an abstract monotone prefix with a stated error, and consensus is not modelled. An adversary that
 censors the reveal forges with the probability that such evidence is admitted, up to stated error terms
 (their Theorem~3). So, where admission is otherwise public, the eligible precursors must be fixed in finalized
-state before the credential is first exposed (their Corollary~2). Our question is the counterpart for secrecy, with the consensus inside the model. The decision
+state before the credential is first exposed (their Corollary~2). Our question is the counterpart for secrecy, with the consensus protocol inside the model. The decision
 rule is their condition with a BFT decision as the finality cut. The vote rule does not meet it, since every
-share leaves before any decision. It asks instead that the outcome be closed before the $(2f+1)$-th share is
-out, and what closes it is the locking property and not a finalized fact. The six rounds are not an instance of
-their Theorem~3: nothing is rebound, and what changes after the disclosure is the block that the chain
+share is published before any decision. It requires instead that no conflicting block can be decided once the
+$(2f+1)$-th share is published, which follows from the locking property and not from a finalized fact. The
+six-round execution is not an instance of their Theorem~3: nothing is rebound, and what changes after the disclosure is the block that the chain
 decides.
 
 \para{Mechanized proofs.} Fork accountability of Tendermint is proved in Ivy~\cite{galois2021tendermint}, and
 agreement and termination of the algorithm of~\cite{buchman2018latest} in TLA$^+$ and
-Lean~4~\cite{hvanz2026consensus}. Our models add adaptive corruption, locking over the validators still honest,
-CometBFT's lock rule and the composition with a cryptographic game. The IND-CCA security of ML-KEM is
-machine-checked in EasyCrypt~\cite{almeida2024formally}. Our bounds end at an abstract KEM and are not
-connected to that proof.
+Lean~4~\cite{hvanz2026consensus}. Relative to these two developments, our models add adaptive corruption,
+locking over the validators still honest, CometBFT's lock rule and the composition with a cryptographic game.
+Corruption during the execution is not new for mechanized Byzantine agreement in general: in the Coq model
+of Algorand's consensus protocol~\cite{alturki2019algorand} the adversary can corrupt any user, each user's
+state records whether it is corrupt, and asynchronous safety is proved. That model has no locking property
+over the users still honest and no cryptographic game. We found no mechanized development that composes a model of a BFT
+protocol with a game-based cryptographic bound. On the cryptographic side, the nearest machine-checked proofs
+with adaptive corruption are EasyCrypt proofs for stake-based threshold
+multisignatures~\cite{wuyunsiqin2026every}. The IND-CCA security of ML-KEM is machine-checked in
+EasyCrypt~\cite{almeida2024formally}. Our bounds end at an abstract KEM and are not connected to that proof.
 
-\para{What is new.} To our knowledge three things are new: the execution that exposes every honest validator,
-and with it the statement that no threshold repairs a key named without the round in Tendermint; the form of
-the locking property that holds under adaptive corruption, with its consequence that a binding of which $2f+1$
-shares are out cannot lose; and machine-checked statements of both rules, composed with a cryptographic game.
-Two things are new in this setting only: a key per outcome, which is Rabin and Thorpe's key per time, and the
-reduction of Section~\ref{sec:kem}, whose two ingredients, a guess of the challenge key and the uniformity of
-$d$ Shamir shares, are standard. The vote rule and the notion of a binding are
-known~\cite{xiang2024latency,boneh2025context}.
+\para{Novelty.} To our knowledge three contributions are new: the execution in which every honest validator publishes
+a share, and with it the statement that in Tendermint a key indexed without the round is insecure at every
+reconstruction threshold; the form of the locking property that holds under adaptive corruption, with its
+consequence that no decision can conflict with a key index once $2f+1$ shares of the key are published; and
+machine-checked statements of both rules, composed with a cryptographic game. Three are new in this
+setting only: adaptive corruption in a machine-checked model of Tendermint and of CometBFT's lock rule, which
+the Coq model of Algorand has for another protocol; a key per outcome, which is Rabin and Thorpe's key per
+release time; and the reduction of Section~\ref{sec:kem}, whose two ingredients, a guess of the challenge key
+and the uniformity of $d$ Shamir shares, are standard. The vote rule and the key index, as a decryption
+context, are known~\cite{xiang2024latency,boneh2025context}.
 
-\section{Limits}\label{sec:limits}
+\section{Limitations}\label{sec:limits}
 
-\para{A key can open before a decision.} Under the vote rule, $f+1$ locked votes of honest validators and $f$
-corruptions give the adversary $2f+1$ shares before any validator has decided. The block can then no longer
-lose, but a consumer that needs ``decided'' must wait for the certificate.
+\para{Reconstruction before a decision.} Under the vote rule, $f+1$ locked votes of honest validators and $f$
+corruptions give the adversary $2f+1$ shares before any validator has decided. No conflicting block can then
+be decided, but an application that requires a decision must wait for the commit certificate.
 
-\para{Collusion.} At degree $f$ any $f+1$ validators can open any slot silently. That is also the number at
-which agreement can fail.
+\para{Collusion.} At degree $f$ any $f+1$ validators can reconstruct the key of any slot without detection.
+That is also the number at which agreement can fail.
 
 \para{Availability.} Nothing here shows that a decided slot's key becomes available: $k \le 2f+1$ is necessary
 and no more. Appendix~\ref{app:decoder} states what the release function returns on the shares that reach it.
-No model has a clock, so none can say that they do.
+No model has a clock, so none can state that they do.
 
 \para{Reproducibility and disclosure.} The companion archive contains the Isabelle theories with their session
 file, the scripts for the Tendermint and AptosBFT executions with their saved outputs, the Rust consensus harness
-with the tests that tie it to the models, and the internal review reports. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with derivations, proofs, software, audits, analysis
+with the conformance tests that relate it to the models, and the internal review reports. Ember Arlynx directed the research. Anthropic Claude, Google Gemini, OpenAI Codex and collaborating AI agents assisted with derivations, proofs, software, audits, analysis
 and drafting. This preprint has not undergone external peer review or a production security audit, and the
 software must not be used to protect anything of value.
 

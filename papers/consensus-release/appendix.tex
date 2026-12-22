@@ -4,10 +4,11 @@ This appendix states every machine-checked result in full, the ones that Section
 summarizes included. A name in typewriter is the name of a theorem. The theory that contains it is named at the
 head of its subsection, and the theories belong to four sessions of one Isabelle development:
 \isa{Threshold\_MLKEM\_Release}, \isa{Consensus\_Coupling}, \isa{Consensus\_Models} and \isa{Release\_E2E}.
-Table~\ref{tab:status}, at the end, gives the status of each statement and what ties its definitions to code.
+Table~\ref{tab:status}, at the end, gives the status of each statement and the test that compares its definitions
+with the code.
 
 Notation is that of the body, with these additions. $\sigma$ is a state of a transition system, $s$ a slot or
-a binding, $\rho$ the public seed of a key, and $W$ the total voting power.
+a key index, $\rho$ the public seed of a key, and $W$ the total voting power.
 
 \subsection{Four transition systems}\label{app:models}
 
@@ -41,8 +42,8 @@ A validator can be corrupted while fewer than $f$ are corrupt. A corrupt validat
 precommit, for any round. A \emph{strict} mode adds the timeout guards of the algorithm: a nil precommit needs
 $2f+1$ senders of prevotes of the round, and a round change goes to the next round and needs $2f+1$ senders of
 precommits of the round. Every strict step is a step (\isa{strict\_step}), and reachability is taken in the
-system without these guards, which has more runs. Proposals are not modelled: the environment names $v$ and
-$\mathit{vr}$. Guards read the sets of all messages sent, so receipt is not modelled either, and there is no
+system without these guards, which has more runs. Proposals are not modelled: the environment supplies $v$
+and $\mathit{vr}$. Guards read the sets of all messages sent, so receipt is not modelled either, and there is no
 valid value.
 
 \para{The weighted model} (\isa{wtstep}, theory \isa{Tendermint\_Weighted}) has the same events for $n$
@@ -123,7 +124,7 @@ Corruption and the votes of corrupt processes are kept. Deliveries, the start, r
 proposals of corrupt processes change nothing in the image. The layering, a log of received messages below
 the set of sent ones, is that of~\cite{hvanz2026consensus}.
 
-\subsection{The six rounds}
+\subsection{The six-round execution}
 
 \begin{athm}[\isa{round\_free\_binding\_exposes\_all}, \isa{cb\_round\_free\_binding\_exposes\_all}]\label{thm:sixfull}
 Let $f = 1$ and let $u \ne w$ be the two blocks. The abstract model has a reachable state in which exactly one
@@ -135,17 +136,17 @@ $F = 1$ has a reachable state with the same properties.
 
 \noindent The states are the ends of a list of 60 events (\isa{six\_rounds}, in \isa{Tendermint\_Model}) and
 of a list of 62 (\isa{csix\_rounds}, in \isa{CometBFT\_Model}). Every event is accepted in the strict mode,
-which the proof establishes by rewriting with the definitions inside the logic. The first list is
-Figure~\ref{fig:six}. The second differs where CometBFT's rule does: a locked validator prevotes its locked
+which the proof establishes by rewriting with the definitions inside the logic. The first list is the
+execution of Figure~\ref{fig:six}. The second differs where CometBFT's rule does: a locked validator prevotes its locked
 block and not nil (validator 0 in round 1, validator 1 in round 3, validator 2 in round 5), and it prevotes
 $w$ only after it has dropped its lock on the quorum of an earlier round (validator 0 in round 3 on the
 prevotes of round 1, validator 1 in round 5 on those of round 3). Two corollaries follow. The locking property
-is false for a binding without the round: it is not the case that, whenever more than one honest validator
+is false for a key index without the round: it is not the case that, whenever more than one honest validator
 has precommitted a block in some round, every decision is for that block
 (\isa{round\_free\_binding\_not\_locking}). And from the final state of either run every later decision is
 for $w$ (\isa{six\_w\_cannot\_lose}, \isa{csix\_w\_cannot\_lose}).
 
-\subsection{The two rules}\label{app:rules}
+\subsection{The two release rules}\label{app:rules}
 
 The rules are stated for any transition system, in the theory \isa{Consensus\_Coupling}. A \emph{BFT system}
 (locale \isa{bft}) is a transition system with a number $f$, a set of corrupt validators in each state, for
@@ -181,7 +182,7 @@ most $f$ honest shares of $s$ and at most $2f$ validators are exposed for $s$;
 later one no validator has decided a slot that conflicts with $s$.
 \end{athm}
 
-\begin{athm}[no loss after exposure, abstract model; \isa{tm\_exposed\_binding\_cannot\_lose}]\label{thm:later}
+\begin{athm}[no conflicting decision after exposure, abstract model; \isa{tm\_exposed\_binding\_cannot\_lose}]\label{thm:later}
 Let $\sigma$ be a reachable state of the abstract model and $S$ a set of at least $2f+1$ of its validators,
 each of which, in $\sigma$, is corrupt, or has sent a precommit for $v$ in round $r$, or has a decision for
 $v$. Then every decision $(r', w)$ in a state later than $\sigma$ has $w = v$.
@@ -207,7 +208,7 @@ preceding paragraphs are the case $n = 3f+1$, unit powers and $F = f$, in both d
 
 \para{Many heights} (locale \isa{heights}, theory \isa{Weighted}). A chain is a family of release systems, one
 for each height, each with its own validators, powers and bound. A state of the chain gives a state to each
-height. An event names its height and steps that system alone, and it is refused if the validators corrupt at
+height. An event specifies its height and is a step of that system alone, and it is refused if the validators corrupt at
 any height would then have power above the bound of some height. Slots are pairs of a height and a slot, and
 only slots of one height conflict. If every height satisfies the assumptions of the decision rule, so does
 the chain, and likewise for the vote rule (locales \isa{heights\_a}, \isa{heights\_b}). So
@@ -236,15 +237,15 @@ queries are these.
 \begin{itemize}
 \item The encapsulation key of a slot.
 \item \emph{Corrupt $j$.} Refused if more than $d$ validators would be corrupt, or if the challenge slot
-  would have more than $d$ shares opened. Afterwards the adversary reads $j$'s share of any slot.
+  would have more than $d$ shares revealed. Afterwards the adversary obtains $j$'s share of any slot.
 \item \emph{Vote $(j, s)$.} Validator $j$'s share of $s$ is published. Refused if the challenge slot would
-  have more than $d$ shares opened.
+  have more than $d$ shares revealed.
 \item \emph{Release $s$.} The whole $dk$ of any slot other than the challenge slot.
 \item \emph{Decapsulate} under the key of any slot, except the challenge ciphertext under the challenge
   slot.
-\item \emph{Challenge $s$}, once, on a slot that has not been released and has at most $d$ shares opened.
+\item \emph{Challenge $s$}, once, on a slot that has not been released and has at most $d$ shares revealed.
 \end{itemize}
-The shares \emph{opened} for $s$ are those of the corrupt validators and those published for $s$.
+The shares \emph{revealed} for $s$ are those of the corrupt validators and those published for $s$.
 
 \begin{athm}[\isa{release\_exact}, \isa{release\_secure}, \isa{gf3329\_release\_secure}]\label{thm:relfull}
 Assume that key generation and sharing terminate, and that the shares of any $d$ validators are uniform and
@@ -262,13 +263,13 @@ scheme at degree $d$ at the points $1, \dots, n$, with $d < n \le 3328$.
 \noindent The uniformity of Shamir shares is \isa{shamir\_shares\_uniform} (theory \isa{Shamir}): for distinct
 nonzero points, $d$ below their number, and any $d$ or fewer positions, the shares at those positions are
 uniform and independent for every secret. The reduction never holds the secret of the slot it guesses. That
-its uniform answers are exact for an adaptive adversary is proved by conditioning the sharing on the shares
-read so far.
+its uniform answers are distributed exactly as in the game for an adaptive adversary is proved by conditioning
+the sharing on the shares obtained so far.
 
 \para{The protocol game} replaces the queries \emph{corrupt} and \emph{vote} by a transition system
 (locale \isa{coupled\_release}). The adversary submits events, which the game executes when the system accepts
-them, and reads validator $j$'s share of $s$ exactly when, in the current state, $j$ is corrupt or has sent
-its share of $s$. The other queries are unchanged, and no query counts openings. A predicate says when a slot
+them, and obtains validator $j$'s share of $s$ exactly when, in the current state, $j$ is corrupt or has sent
+its share of $s$. The other queries are unchanged, and no query counts revealed shares. A predicate says when a slot
 is \emph{fresh} in a state. The challenge is allowed on a fresh slot only, and four things are assumed: the
 corrupt set and the set of sent shares only grow, at most $d$ of the $n$ validators are corrupt, and in a
 reachable state at most $d$ validators are exposed for a fresh slot. The game has a \emph{checked} form, which
@@ -277,20 +278,20 @@ refuses an event that would make the challenge slot no longer fresh.
 \begin{athm}[\isa{prot\_game\_is\_release\_game}, \isa{unchecked\_game}]\label{thm:protfull}
 (i)~For each challenge bit, the checked protocol game with an adversary $\mathcal{A}$ has the same output
 distribution as the release game with an explicit wrapper around $\mathcal{A}$, which runs the transition
-system itself and turns each share it reads into a query \emph{corrupt} or \emph{vote}.
+system itself and turns each share it obtains into a query \emph{corrupt} or \emph{vote}.
 (ii)~If a fresh slot stays fresh under every step, the unchecked game has the same output distribution as the
 checked one.
 \end{athm}
 
 \noindent With Theorem~\ref{thm:relfull} the advantage in the protocol game is at most $M$ times the IND-CCA
 advantage of an explicit adversary against the same KEM (\isa{coupled\_secure},
-\isa{coupled\_secure\_unchecked}). The two placements of the challenge in Section~\ref{sec:kem} are two
+\isa{coupled\_secure\_unchecked}). The two conditions for the challenge in Section~\ref{sec:kem} are two
 choices of the predicate, at $n = 3f+1$.
 \begin{itemize}
-\item \emph{While undecided.} A slot is fresh when no validator has decided it. The game is checked. The
+\item \emph{Undecided slot.} A slot is fresh when no validator has decided it. The game is checked. The
   exposure assumption is Theorem~\ref{thm:rulea}(i) and needs $f \le d$. Theorem
   \isa{sealed\_while\_undecided} of the locale \isa{release\_after\_decision\_mlkem}.
-\item \emph{Once decided otherwise.} A slot is fresh when some validator has decided a slot that conflicts
+\item \emph{Conflicting decision.} A slot is fresh when some validator has decided a slot that conflicts
   with it, which is stable, so the game is unchecked. The exposure assumption is
   Theorem~\ref{thm:rulea}(ii) with $f \le d$, or Theorem~\ref{thm:ruleb}(i) with $d = 2f$. Theorems
   \isa{sealed\_once\_decided\_otherwise} of \isa{release\_after\_decision\_mlkem} and of
@@ -326,7 +327,7 @@ plus the advantages of two explicit distinguishers between the expansion and $(\
 (\isa{uz\_seeded}). This holds for every seed distribution and every expansion function, and no
 pseudorandomness is assumed: it appears as those two terms, which the body calls $\delta$. Third, the
 companion protocol obtains each bit from a shared uniform nonzero $x$ by opening $x^2$. The squares are
-uniform nonzero squares and independent of the keys (\isa{mpc\_pool\_exact}), so an adversary that is handed
+uniform nonzero squares and independent of the keys (\isa{mpc\_pool\_exact}), so an adversary that is given
 every square before its first query gains nothing (\isa{mpc\_release\_secure}). There are no squares for $t$.
 
 \para{The ideal key generation} of Theorem~\ref{thm:idealfull} draws $\rho$ from a given distribution and a
@@ -339,7 +340,7 @@ theorems.
 \isa{tendermint\_sealed\_once\_decided\_otherwise\_int\_z}]\label{thm:idealfull}
 Let $f \le d < 3f+1 \le 3328$, and let each of $M$ distinct blocks have a key from the ideal key generation.
 Let the adversary receive every opened square and then play the protocol game on the abstract model, where it
-reads a validator's share of the key of $v$ exactly when the validator is corrupt or has decided $v$, and
+obtains a validator's share of the key of $v$ exactly when the validator is corrupt or has decided $v$, and
 decapsulation uses $z(t)$. Then, for a challenge on a block that no validator has decided, with the game
 checked, and also for a challenge on a block such that some validator has decided a different one, with the
 game unchecked, its advantage is at most
@@ -358,14 +359,14 @@ Let $f \le d < 3f+1 \le 3328$. In a first phase the validators generate one key 
 modelled session of the companion protocol, against a strategy that, as a function of what it has seen,
 corrupts validators one at a time, receives the state of each corrupted validator as it is before the opening,
 and aborts attempts of a session before their opening, at most a fixed number per key. Every validator follows
-the protocol. All sessions then open, and each validator erases everything but its share of $(\shat, t)$. In
+the protocol. All sessions then open their outputs, and each validator erases everything but its share of $(\shat, t)$. In
 a second phase the adversary plays the protocol game on these keys, on the abstract model started in the state
 in which the validators corrupted so far are corrupt, under the decision rule, with decapsulation using
 $z(t)$.
 (i)~With the game checked, this two-phase game has the output distribution of the release game with the ideal
 key generation, run by an explicit simulator.
 (ii)~In that ideal key generation $t$ is uniform and independent of $(ek, \shat)$.
-(iii)~In either placement of the challenge the advantage is at most
+(iii)~For a challenge under either condition the advantage is at most
 \[
   M\,\bigl(\Adv^{\cca}_{\mathrm{KG}^{\circ}}(\mathcal{B}') + 2\zeta_k\bigr),
 \]
@@ -388,7 +389,7 @@ read back. The restrictions of Theorem~\ref{thm:composedfull} are these.
   bits.
 \item \emph{A passive first phase.} The adversary corrupts, observes and aborts during key generation, and
   sends no wrong message.
-\item \emph{Two phases in order.} Every session opens before the first consensus event. Keys generated while
+\item \emph{Two phases in order.} Every session opens its output before the first consensus event. Keys generated while
   earlier slots are released, and refreshed sharings, are not covered.
 \item \emph{One budget.} If the strategy corrupts more than $f$ validators in the first phase, which is
   possible only for $d > f$, the game ends with no output. At $d = f$, the degree the protocol produces, this
@@ -407,9 +408,9 @@ Theories \isa{Coupled\_Release}, \isa{Coupled\_ROM} and \isa{Consensus\_Models\_
 \isa{ROM\_Release}, \isa{Random\_Function} and \isa{KEM\_Steps}.
 
 \para{Without an oracle.} What is proved of the vote rule without an oracle is the last item of
-Section~\ref{app:game}. For any KEM whose secret is a vector over $\GF(3329)$ dealt by an ideal functionality
+Section~\ref{app:game}. For any KEM whose secret is a vector over $\GF(3329)$ shared by an ideal functionality
 at degree exactly $2f$, and any transition system that satisfies the assumptions of
-Theorem~\ref{thm:ruleb}, the advantage for a challenge on a binding, placed after a conflicting decision, is
+Theorem~\ref{thm:ruleb}, the advantage for a challenge on a key index, issued after a conflicting decision, is
 at most $M$ times the IND-CCA advantage of that same KEM (\isa{sealed\_once\_decided\_otherwise} of
 \isa{release\_on\_locked\_vote\_mlkem}). The abstract, the CometBFT and the line-by-line model satisfy those
 assumptions at $n = 3f+1$ and unit powers. With the secret $(\shat, t)$ the KEM on the right computes $z$
@@ -440,11 +441,11 @@ Let the keys come from the ideal key generation without $t$, with every opened s
 and $z = H(ek, \shat)$ for a random oracle $H$, at $n = 3f+1$ and unit powers. In each of the following cases
 the advantage is at most $M\,\beta(\mathcal{B})$ for an explicit $\mathcal{B}$.
 \begin{itemize}
-\item \emph{Vote rule, abstract model.} A key for each of $M$ bindings $(r, v)$ of a fixed list, $\shat$
-  shared at degree exactly $2f$, a share readable once its validator is corrupt or has precommitted $v$ in
-  round $r$, and a challenge on a binding $(r, v)$ such that some validator has decided a block other than
+\item \emph{Vote rule, abstract model.} A key for each of $M$ key indices $(r, v)$ of a fixed list, $\shat$
+  shared at degree exactly $2f$, a share that the adversary obtains once its validator is corrupt or has
+  precommitted $v$ in round $r$, and a challenge on an index $(r, v)$ such that some validator has decided a block other than
   $v$ (\isa{tendermint\_locked\_vote\_sealed\_once\_decided\_otherwise}).
-\item \emph{Decision rule, abstract model}, $f \le d$, in both placements of the challenge
+\item \emph{Decision rule, abstract model}, $f \le d$, for a challenge under either condition
   (\isa{tendermint\_sealed\_while\_undecided}, \isa{tendermint\_sealed\_once\_decided\_otherwise}).
 \item \emph{Both rules, CometBFT model} (\isa{cometbft\_sealed\_while\_undecided},
   \isa{cometbft\_sealed\_once\_decided\_otherwise},
@@ -457,9 +458,10 @@ encapsulation terminates on generated keys and the draw of a random key terminat
 $\nu_1 = \nu_0 = 0$ (\isa{tendermint\_locked\_vote\_sealed\_lossless}, \isa{tendermint\_sealed\_lossless}).
 \end{athm}
 
-\noindent Under the vote rule the adversary may read every share that left with a precommit, those sent
-before any decision included, and after the challenge no enabled step is refused. There is no form with the
-challenge before a conflicting decision, and none is true. The list of bindings that have keys is fixed before
+\noindent Under the vote rule the adversary may obtain every share that was attached to a precommit, those
+sent before any decision included, and after the challenge no enabled step is refused. There is no form with
+the challenge before a conflicting decision, and none is true. The list of key indices that have keys is fixed
+before
 the game, and rounds beyond it have no keys. Three caveats belong to $\beta$ and not to the bounds of
 Section~\ref{app:e2ea}. Nothing bounds $\kappa_b$. The oracle is classical. And it is an independent random
 function on pairs $(ek, \shat)$, separate from the hashing inside the KEM, which is a hypothesis of the model;
@@ -469,21 +471,24 @@ the encapsulation keys must form a finite set.
 
 \begin{table*}[t]
 \caption{Status of every statement. ``Checked'' is machine-checked in Isabelle/HOL, with CryptHOL for the
-games. ``On paper'' is proved in the text and not mechanized. The last column names what compares the
+games. ``On paper'' is proved in the text and not mechanized. ``Argued'' is an argument in the text that is
+not a proof. The last column gives what compares the
 statement's definitions with the Rust code, by running the definition exported from Isabelle beside the code
 on the same inputs; ``none'' means that nothing does.}\label{tab:status}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{4.3cm}>{\RR}p{2.2cm}>{\RR}p{3.5cm}>{\RR}X@{}}
 \toprule
-Statement & Body & Status & Tie to code \\
+Statement & Body & Status & Conformance test \\
 \midrule
-Six rounds, $f = 1$ (Theorem~\ref{thm:sixfull}) & Result~\ref{res:six} & checked, both lock rules &
-  the consensus harness runs the six-round schedule under the strict guards beside the abstract model \\
-Six rounds, $f > 1$; proposers in turn; as a run of the line-by-line model; rows 2 and 3 of
-  Table~\ref{tab:rules} & Result~\ref{res:six} & on paper (Sections~\ref{sec:six} and~\ref{sec:force}) & none \\
+Six-round execution, $f = 1$ (Theorem~\ref{thm:sixfull}) & Result~\ref{res:six} & checked, both lock rules &
+  the consensus harness runs the six-round schedule under the strict guards alongside the abstract model \\
+Six-round execution, $f > 1$; rows 2 and 3 of Table~\ref{tab:rules} & Result~\ref{res:six} &
+  on paper (Sections~\ref{sec:six} and~\ref{sec:force}) & none \\
+Six-round execution with round-robin proposers; as a run of the line-by-line model & Result~\ref{res:six} &
+  argued (Section~\ref{sec:six}) & none \\
 \addlinespace
 Agreement and locking (Theorem~\ref{thm:agree}) & Result~\ref{res:lock} & checked, four models &
-  abstract model: its transition function beside the nodes of the harness, $n = 4$ and $7$, seeded schedules
+  abstract model: its transition function alongside the nodes of the harness, $n = 4$ and $7$, seeded schedules
   with late and duplicate deliveries, timeouts and an equivocating corrupt validator; the other three: none \\
 Simulation (Theorem~\ref{thm:sim}) & Result~\ref{res:lock} & checked & none \\
 The CometBFT model describes the Go code & Result~\ref{res:lock} & neither: a reading of the source & none \\
@@ -492,7 +497,7 @@ Decision rule and vote rule (Theorems~\ref{thm:rulea}, \ref{thm:ruleb}), with po
   Result~\ref{res:a} & checked &
   decision rule: on the harness executions every release follows the model's decision of that validator; the
   rest are assumptions of a locale \\
-No loss after exposure (Theorem~\ref{thm:later}) & Section~\ref{sec:suffice} & checked, abstract model & none \\
+No conflicting decision after exposure (Theorem~\ref{thm:later}) & Section~\ref{sec:suffice} & checked, abstract model & none \\
 \addlinespace
 Release game (Theorem~\ref{thm:relfull}) & Result~\ref{res:release} & checked &
   field arithmetic, evaluation points and the evaluation of a sharing; the games are not executable \\
@@ -512,36 +517,38 @@ Hashed $z$, random oracle (Theorem~\ref{thm:romfull}) & none & checked; for a ke
 Release function (Theorem~\ref{thm:decoderfull}) & Section~\ref{sec:limits} & checked; assumes the
   Berlekamp--Massey theorem for~(iii) and the parity-check property &
   the function with its errors at the share width of 802 elements, $n = 4$ and $7$; the row decoder's output
-  on boards around the decoding radius; the key-validity predicate has no model \\
+  on inputs around the decoding radius; the key-validity predicate has no model \\
 \bottomrule
 \end{tabularx}
 \end{table*}
 
-Theories \isa{Release\_Decoder} and \isa{Availability}. The theorems so far say when a key stays sealed. This
-subsection is about the function that opens it, as the implementation has it for shares that hold one field
-element per coordinate of $(\shat, t)$. The model (\isa{release\_unpacked}) has the function's control flow. A
-\emph{vote} is a validator's index and a vector. The function
+Theories \isa{Release\_Decoder} and \isa{Availability}. The theorems so far state when a key remains secret.
+This subsection concerns the function that reconstructs it, as the implementation has it for shares that hold
+one field element per coordinate of $(\shat, t)$. The model (\isa{release\_unpacked}) has the function's
+control flow. A \emph{submission} is a validator's index and a vector. The function
 \begin{enumerate}
-\item refuses fewer than $2f+1$ votes, then a vote whose index is out of range, then a repeated index;
+\item refuses fewer than $2f+1$ submissions, then a submission whose index is out of range, then a repeated
+  index;
 \item decodes all coordinates jointly at degree $f$, which gives a polynomial for each coordinate and a set
-  of \emph{bad} votes. A fast path interpolates each coordinate through the first $f+1$ votes that an error
-  locator has not marked. It accepts if every vote off the interpolants is marked and $f + 1$ plus twice
-  their number is at most the number of votes, and these votes are then the bad ones. Otherwise a slow path
-  decodes coordinate by coordinate with a row decoder, and the bad votes are all the positions it lists;
+  of \emph{rejected} submissions. A fast path interpolates each coordinate through the first $f+1$ submissions
+  that an error locator has not marked. It accepts if every submission off the interpolants is marked and
+  $f + 1$ plus twice their number is at most the number of submissions, and these submissions are then the
+  rejected ones. Otherwise a slow path decodes coordinate by coordinate with a row decoder, and the rejected
+  submissions are all the positions it lists;
 \item refuses if no decoding is found, or if a key-validity predicate fails of the decoded vector;
-\item refuses unless at least $2f+1$ votes are not bad;
-\item returns the decoded vector, the validators of the bad votes, and the number of the others.
+\item refuses unless at least $2f+1$ submissions are not rejected;
+\item returns the decoded vector, the validators of the rejected submissions, and the number of the others.
 \end{enumerate}
 The set that the locator marks is a parameter, and the statements hold for every such set, because the
 function never trusts it. The key-validity predicate is a parameter as well.
 
 \begin{table*}[t]
-\caption{Release on a vote in other protocols, by binding and vote. $k$ is the reconstruction threshold.
+\caption{Release with a vote in other protocols, by key index and vote. $k$ is the reconstruction threshold.
 Every row is argued or replayed, and none is proved.}\label{tab:protocols}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{2.5cm}>{\RR}p{2.3cm}>{\RR}p{1.8cm}>{\RR}p{2.6cm}>{\RR}X>{\RR}p{1.9cm}@{}}
 \toprule
-Protocol & Share bound to & Sent with & Sealed? & Reason & Basis \\
+Protocol & Share bound to & Sent with & Secure? & Reason & Basis \\
 \midrule
 AptosBFT: Jolteon~\cite{gelashvili2022jolteon} with order votes & epoch, round, digest & order vote &
   yes, at $k \ge 2/3$ of stake &
@@ -566,14 +573,15 @@ Alpenglow v1.2~\cite{kniep2026alpenglow} & slot & notarization vote &
 
 \begin{athm}[\isa{release\_unpacked\_sound}, \isa{no\_release\_below\_quorum},
 \isa{release\_unpacked\_available}]\label{thm:decoderfull}
-Let the validators hold a Shamir sharing of degree $f$ of a vector $s$ at distinct points. Call a vote
-\emph{true} if it is its validator's share.
-(i)~If at most $f$ of the votes are not true and the function returns a vector, then the vector is $s$, the
-count it returns is at least $2f+1$, and at least that many votes are true.
-(ii)~If at most $f$ of the votes are not true and fewer than $2f+1$ are true, the function returns an error.
-(iii)~If the votes have distinct indices in range and number at most $3f+1$, at least $2f+1$ of them are true,
-and the key-validity predicate holds of $s$, then the function returns $s$, exactly the validators whose
-votes are not true, and the number of true votes.
+Let the validators hold a Shamir sharing of degree $f$ of a vector $s$ at distinct points. Call a submission
+\emph{correct} if it is its validator's share.
+(i)~If at most $f$ of the submissions are not correct and the function returns a vector, then the vector is
+$s$, the count it returns is at least $2f+1$, and at least that many submissions are correct.
+(ii)~If at most $f$ of the submissions are not correct and fewer than $2f+1$ are correct, the function returns
+an error.
+(iii)~If the submissions have distinct indices in range and number at most $3f+1$, at least $2f+1$ of them are
+correct, and the key-validity predicate holds of $s$, then the function returns $s$, exactly the validators
+whose submissions are not correct, and the number of correct submissions.
 \end{athm}
 
 \noindent Parts~(i) and~(ii) assume of the row decoder only what the code tests before it returns a result:
@@ -585,17 +593,17 @@ also assumes that the row decoder is correct: a position it lists is an error, a
 radius is decoded. For the code's decoder this is the Berlekamp--Massey theorem, which is assumed and not
 formalized (locales \isa{row\_decoder}, \isa{locator}).
 
-The quorum of $2f+1$ in step~4 is forced by $t$. A reconstructed $\shat$ can be checked against $ek$, and
-nothing public binds $t$. With $f$ honest votes shown, $f$ corrupt validators can place their votes on a
-polynomial through them with a $t$ of their own. So the function differs from a decoder that returns the
-unique nearby codeword: on a board that shows fewer than $2f+1$ values, of which the honest shares exceed
-the corrupt values by more than $d$, that decoder returns the key and the function returns nothing
+The quorum of $2f+1$ in step~4 is needed because of $t$. A reconstructed $\shat$ can be checked against $ek$,
+and no public value determines $t$. Given $f$ honest submissions, $f$ corrupt validators can place their own
+submissions on a polynomial through them with a $t$ of their choice. So the function differs from a decoder
+that returns the unique nearby codeword: on a set of fewer than $2f+1$ submissions in which the honest shares
+exceed the corrupt values by more than $d$, that decoder returns the key and the function returns nothing
 (\isa{below\_quorum\_the\_decoders\_differ}).
 
 In the abstract model the statement becomes conditional availability
 (\isa{tendermint\_key\_released}). Let $d = f$ and let the keys come from the ideal key generation. In a
-reachable state in which every validator that is not corrupt has decided $v$, on any board that shows the
-share of each such validator and whatever the corrupt validators post, the function with a correct row
+reachable state in which every validator that is not corrupt has decided $v$, on any set of submissions that
+contains the share of each such validator and arbitrary submissions of the corrupt validators, the function with a correct row
 decoder returns the key of $v$, provided the key-validity predicate holds of it. No lemma exhibits such a
 state, and the statement is not proved for keys from the modelled session.
 
@@ -616,21 +624,22 @@ marked \emph{replayed} rests on a script that replays the vote rules of the publ
 guard. The rows that say ``yes'' are to be read as conjectures. They are argued for static corruption, and
 whether they hold under adaptive corruption in the form of Section~\ref{sec:suffice} is open.
 
-\para{The round, again.} The second row shows why the round matters outside Tendermint. Two blocks in
-different rounds can carry the same batch of ciphertexts. If the binding omitted the round, order votes for
-the two blocks would pool to $2f$ honest shares while a third block is ordered. Alpenglow is the one protocol
-in the table in which a sender can name the decision unit in advance, because its slots follow a clock.
+\para{The round in the key index.} The second row shows why the round matters outside Tendermint. Two blocks
+in different rounds can contain the same batch of ciphertexts. If the index omitted the round, the shares
+attached to order votes for the two blocks would combine, giving $2f$ honest shares, while a third block is
+ordered. Alpenglow is the one protocol in the table in which a sender can specify the decision unit in
+advance, because its slots follow a clock.
 
-\para{What is deployed.} TrX binds its shares to a context per block, and the accompanying proposal requires
+\para{Deployed systems.} TrX binds its shares to a context per block, and the accompanying proposal requires
 that shares cannot be combined across rounds~\cite{aptos2026aip144}, which is condition C1. As read on
 21~December 2026, the public source of the deployed system broadcasts a share only after the block is ordered,
 and the on-chain configuration has a secrecy threshold of one half and a reconstruction threshold of two
 thirds~\cite{aptos2026core}. Under those thresholds release on the order vote would fail C3, and release
 after ordering is the decision rule.
 
-\para{The decision rule in CometBFT.} A share of a sender-named slot $(h, a)$ can travel in the vote extension
+\para{The decision rule in CometBFT.} A share of a sender-chosen slot $(h, a)$ can be sent in the vote extension
 of height $h+1$, where the application may reject a precommit whose extension does not
 verify~\cite{cometbft2026abci}. Release then has the liveness of the chain, one block late, and relies on
 agreement only. This path is argued and not tested against a chain.
-FairyRing~\cite{fairblock2026fairyring} carries shares of keys named by height in vote extensions; its timing
+FairyRing~\cite{fairblock2026fairyring} sends shares of keys indexed by height in vote extensions; its timing
 is not analysed here.
