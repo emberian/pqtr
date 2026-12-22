@@ -5,6 +5,7 @@ use sha3::{
     digest::{ExtendableOutput, Update, XofReader},
 };
 use std::sync::LazyLock;
+use zeroize::Zeroize;
 
 #[inline]
 pub fn add(a: u32, b: u32) -> u32 {
@@ -169,7 +170,18 @@ impl Xof {
                 }
             }
         }
+        // The stream may be a secret's: leave no copy of it behind.
+        buf.zeroize();
         out
+    }
+
+    /// Read and discard two blocks of output, so that the reader's own
+    /// buffer no longer holds bytes that were used. The reader does not
+    /// wipe that buffer when it is dropped.
+    pub fn burn(&mut self) {
+        let mut waste = [0u8; 2 * 136];
+        self.0.read(&mut waste);
+        waste.zeroize();
     }
 
     pub fn fp(&mut self) -> Fp {
@@ -201,7 +213,9 @@ impl Xof {
         self.0.read(&mut buf);
         let (a, b) = buf.split_at(eta / 8);
         let ones = |s: &[u8]| s.iter().map(|x| x.count_ones() as i32).sum::<i32>();
-        ones(a) - ones(b)
+        let value = ones(a) - ones(b);
+        buf.zeroize();
+        value
     }
 }
 

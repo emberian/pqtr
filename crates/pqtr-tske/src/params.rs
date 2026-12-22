@@ -85,8 +85,11 @@ pub const SLOT_BASE: usize = OFF_Z + FP;
 pub const MASKS: usize = 2;
 /// The most passes a setup may ask for. Every pass publishes ROWS noisy
 /// projections of each contribution under a new matrix, and a dealer
-/// corrupted after phase 6 gives up those of every pass; three sets are
-/// what the mask width leaves near 128 bits (the crate report).
+/// corrupted after phase 6 gives up those of every pass. Lowest Core-SVP
+/// of a contribution with its hints, lattice estimator, isotropic bound:
+/// 131.7 bits for one pass, 130.5 for two, 129.7 for three; with the
+/// matrices chosen among 2^64 seeds, 130.2, 128.8 and 127.8. So a third
+/// pass is under 128 on the pessimistic figure.
 pub const MAX_MASKS: usize = 3;
 
 /// A slot with this outcome is released when its round decides anything.

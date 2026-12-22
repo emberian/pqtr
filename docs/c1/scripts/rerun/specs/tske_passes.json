@@ -1,0 +1,116 @@
+[
+ {
+  "tag": "tske k=4 q=737281 key, 1 hint set, isotropic sigma=0.7354",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.7354
+  ],
+  "Xe": [
+   "D",
+   0.7354
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, 1 hint set, matrix chosen among 2^64, isotropic sigma=0.6851",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6851
+  ],
+  "Xe": [
+   "D",
+   0.6851
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, 2 hint sets, isotropic sigma=0.6996",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6996
+  ],
+  "Xe": [
+   "D",
+   0.6996
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, 2 hint sets, matrix chosen among 2^64, isotropic sigma=0.6520",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.652
+  ],
+  "Xe": [
+   "D",
+   0.652
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, 3 hint sets, isotropic sigma=0.6734",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6734
+  ],
+  "Xe": [
+   "D",
+   0.6734
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, 3 hint sets, matrix chosen among 2^64, isotropic sigma=0.6279",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6279
+  ],
+  "Xe": [
+   "D",
+   0.6279
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ }
+]

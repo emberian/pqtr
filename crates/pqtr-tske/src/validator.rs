@@ -47,7 +47,7 @@ use pqtr_core::Hash;
 use pqtr_core::merkle::{Path, Tree};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// A dealer's secret material for one pool: the sharing polynomials of every
 /// coordinate and the shares they evaluate to.
@@ -62,11 +62,31 @@ pub struct Dealing {
     pub(crate) slot_roots: Vec<Hash>,
 }
 
-impl Drop for Dealing {
-    fn drop(&mut self) {
+impl Dealing {
+    /// Overwrite everything the dealing holds that is not on the board.
+    /// The trees go too: their leaves are hashes of the receivers' rows.
+    pub(crate) fn wipe(&mut self) {
+        #[cfg(test)]
+        crate::dkg::WIPES.with(|c| c.set(c.get() + 1));
         self.coef.zeroize();
         self.shares.zeroize();
         self.salts.iter_mut().flatten().for_each(|s| s.zeroize());
+        self.trees.clear();
+    }
+
+    /// Nothing is left to wipe.
+    #[cfg(test)]
+    pub(crate) fn is_wiped(&self) -> bool {
+        self.coef.is_empty()
+            && self.shares.is_empty()
+            && self.salts.iter().flatten().all(|s| *s == [0; 32])
+            && self.trees.is_empty()
+    }
+}
+
+impl Drop for Dealing {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 
@@ -91,9 +111,11 @@ impl Dealing {
         tweak: &dyn Fn(usize, &mut [u32]),
     ) -> Self {
         let (n, w, slots, coords) = (setup.n, setup.d + 1, setup.slots.len(), setup.coords());
-        let mut coef = vec![0u32; coords * w];
-        let mut shares = vec![0u32; n * coords];
-        let mut buf = vec![0u32; setup.domain.size];
+        // Every buffer below holds sharing coefficients or shares, and is
+        // wiped when it is dropped.
+        let mut coef = Zeroizing::new(vec![0u32; coords * w]);
+        let mut shares = Zeroizing::new(vec![0u32; n * coords]);
+        let mut buf = Zeroizing::new(vec![0u32; setup.domain.size]);
         let mut out = Self {
             coef: vec![],
             shares: vec![],
@@ -105,7 +127,7 @@ impl Dealing {
             |coef: &mut [u32], shares: &mut [u32], c: usize, secret: u32, rng: &mut Xof| {
                 let row = &mut coef[c * w..(c + 1) * w];
                 row[0] = secret;
-                row[1..].copy_from_slice(&rng.fq_vec(w - 1));
+                row[1..].copy_from_slice(&Zeroizing::new(rng.fq_vec(w - 1)));
                 setup.domain.eval_all(row, &mut buf);
                 for j in 0..n {
                     shares[j * coords + c] = buf[j];
@@ -113,13 +135,13 @@ impl Dealing {
             };
         for b in 0..slots {
             let base = b * setup.slot_coords();
-            let chosen = secret(b);
+            let chosen = secret(b).map(Zeroizing::new);
             for c in 0..2 * KN {
                 let honest = from_i64(rng.cbd(ETA) as i64);
                 let value = chosen.as_ref().map_or(honest, |x| x[c]);
                 share_coord(&mut coef, &mut shares, base + c, value, rng);
             }
-            let chosen = mask(b, 0);
+            let chosen = mask(b, 0).map(Zeroizing::new);
             for r in 0..ROWS {
                 let honest = from_i64(rng.cbd(ETA_Y) as i64);
                 let value = chosen.as_ref().map_or(honest, |y| y[r]);
@@ -131,7 +153,7 @@ impl Dealing {
             }
             // One more projection mask per further pass.
             for pass in 1..setup.masks {
-                let chosen = mask(b, pass);
+                let chosen = mask(b, pass).map(Zeroizing::new);
                 for r in 0..ROWS {
                     let honest = from_i64(rng.cbd(ETA_Y) as i64);
                     let value = chosen.as_ref().map_or(honest, |y| y[r]);
@@ -139,9 +161,10 @@ impl Dealing {
                 }
             }
             let salts: Vec<[u8; 32]> = (0..n).map(|_| rng.bytes()).collect();
-            let mut rows: Vec<u32> = (0..n)
-                .flat_map(|j| shares[j * coords + base..j * coords + base + setup.slot_coords()].to_vec())
-                .collect();
+            let mut rows = Zeroizing::new(Vec::with_capacity(n * setup.slot_coords()));
+            for j in 0..n {
+                rows.extend_from_slice(&shares[j * coords + base..][..setup.slot_coords()]);
+            }
             tweak(b, &mut rows);
             for j in 0..n {
                 shares[j * coords + base..j * coords + base + setup.slot_coords()]
@@ -158,8 +181,8 @@ impl Dealing {
             out.trees.push(tree);
             out.salts.push(salts);
         }
-        out.coef = coef;
-        out.shares = shares;
+        out.coef = std::mem::take(&mut *coef);
+        out.shares = std::mem::take(&mut *shares);
         out
     }
 
@@ -218,7 +241,10 @@ impl Dealing {
                 let (mut s, mut e) = self.secret(setup, b);
                 s.iter_mut().for_each(ntt);
                 e.iter_mut().for_each(ntt);
-                vec_add(&mat_vec(&setup.matrices[b], &s), &e)
+                let t = vec_add(&mat_vec(&setup.matrices[b], &s), &e);
+                s.zeroize();
+                e.zeroize();
+                t
             })
             .collect()
     }
@@ -244,11 +270,14 @@ impl Dealing {
             .enumerate()
             .map(|(b, proj)| {
                 let base = b * setup.slot_coords();
-                let x: Vec<u32> = (0..2 * KN).map(|c| self.coef[(base + c) * w]).collect();
-                let rx = proj.apply(&x);
+                let x: Zeroizing<Vec<u32>> =
+                    Zeroizing::new((0..2 * KN).map(|c| self.coef[(base + c) * w]).collect());
+                let mut rx = proj.apply(&x);
                 let v: Vec<u32> = (0..ROWS)
                     .map(|r| add(rx[r], self.coef[(base + setup.off_y(pass) + r) * w]))
                     .collect();
+                // R (s, e) without the mask.
+                rx.zeroize();
                 centered(&v)
             })
             .collect()
@@ -494,6 +523,7 @@ impl Validator {
         if self.dealing.is_none() {
             let mut rng = Xof::new(&[b"pqtr/tske/v1/dealer-rng", &self.seed, &self.setup.id]);
             self.dealing = Some(Dealing::generate(&self.setup, self.seat, &mut rng));
+            rng.burn();
             // The dealing is all that the seed was for.
             self.seed.zeroize();
         }
@@ -627,8 +657,11 @@ impl Validator {
             .collect();
         self.rows = all?;
         let mut leaves = Vec::with_capacity(setup.slots.len() * CANDIDATES);
+        // The sums below are this seat's key shares under every candidate;
+        // only the one in force is ever kept, and that is computed again at
+        // the verdict.
         for (b, rows) in self.rows.iter().enumerate() {
-            let mut total = vec![0u64; KN + FP];
+            let mut total = Zeroizing::new(vec![0u64; KN + FP]);
             for (_, row) in rows {
                 for (acc, x) in total.iter_mut().zip(row) {
                     *acc += *x as u64;
@@ -636,7 +669,7 @@ impl Validator {
             }
             for cand in 0..CANDIDATES {
                 let signs = Signs::derive(&setup, &public.seed_signs, b, cand);
-                let mut minus = vec![0u64; KN + FP];
+                let mut minus = Zeroizing::new(vec![0u64; KN + FP]);
                 for (i, row) in rows {
                     if signs.negative(*i) {
                         for (acc, x) in minus.iter_mut().zip(row) {
@@ -644,11 +677,13 @@ impl Validator {
                         }
                     }
                 }
-                let sum: Vec<u32> = total
-                    .iter()
-                    .zip(&minus)
-                    .map(|(t, m)| from_i64(*t as i64 - 2 * *m as i64))
-                    .collect();
+                let sum: Zeroizing<Vec<u32>> = Zeroizing::new(
+                    total
+                        .iter()
+                        .zip(minus.iter())
+                        .map(|(t, m)| from_i64(*t as i64 - 2 * *m as i64))
+                        .collect(),
+                );
                 let mu: Fp = std::array::from_fn(|a| sum[KN + a]);
                 let salt = share_salt(&self.salt_key, b, cand);
                 leaves.push(share_leaf(

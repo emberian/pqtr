@@ -60,6 +60,30 @@ use crate::sig::{SIG_LEN, SigningKey};
 use pqtr_core::merkle::{Path, Tree};
 use pqtr_core::{Hash, Slot, keccak};
 use std::collections::{BTreeMap, BTreeSet};
+use zeroize::{Zeroize, Zeroizing};
+
+#[cfg(test)]
+thread_local! {
+    /// Wipes of dealings and openings on this thread, so that a test can
+    /// see that dropping one wipes it.
+    pub(crate) static WIPES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Opening {
+    pub(crate) fn wipe(&mut self) {
+        #[cfg(test)]
+        WIPES.with(|c| c.set(c.get() + 1));
+        self.shares.zeroize();
+        self.salts.iter_mut().for_each(|s| s.zeroize());
+    }
+}
+
+/// An opening is a receiver's shares: wiped wherever a copy is dropped.
+impl Drop for Opening {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Phase {
@@ -450,7 +474,7 @@ pub fn deal_leaf(
     shares: &[u32],
     salt: &[u8; 32],
 ) -> Hash {
-    let mut packed = Vec::with_capacity(packed_len(shares.len(), Q_BITS));
+    let mut packed = Zeroizing::new(Vec::with_capacity(packed_len(shares.len(), Q_BITS)));
     pack_fq(shares, &mut packed);
     keccak(&[
         b"pqtr/tske/v1/deal-leaf",
@@ -508,7 +532,7 @@ pub fn share_leaf(
     mu: &Fp,
     salt: &[u8; 32],
 ) -> Hash {
-    let mut packed = Vec::with_capacity(packed_len(KN + FP, Q_BITS));
+    let mut packed = Zeroizing::new(Vec::with_capacity(packed_len(KN + FP, Q_BITS)));
     pack_fq(s, &mut packed);
     pack_fq(mu, &mut packed);
     keccak(&[
@@ -922,7 +946,10 @@ impl FpPublic {
             .all(|b| fp_poly_eval(&self.h[b], x) == opening_fingerprint(setup, &rho2[b], o, b))
             && fp_poly_eval(&self.wt, x) == fp_dot(&self.ww, &o.shares)
             && fp_poly_eval(&self.w, x)
-                == fp_dot(&self.cv, &opening_projection(setup, projs, o, 0))
+                == fp_dot(
+                    &self.cv,
+                    &Zeroizing::new(opening_projection(setup, projs, o, 0)),
+                )
     }
 }
 
@@ -1560,7 +1587,7 @@ impl Public {
 
     /// The receiver's shares lie on the dealer's hint of this pass.
     pub fn hint_agrees(&self, setup: &Setup, hint: &HintPublic, o: &Opening) -> bool {
-        let share = opening_projection(setup, &self.projs, o, self.pass);
+        let share = Zeroizing::new(opening_projection(setup, &self.projs, o, self.pass));
         fp_poly_eval(&hint.w, point(setup, o.to)) == fp_dot(&hint.cv, &share)
     }
 

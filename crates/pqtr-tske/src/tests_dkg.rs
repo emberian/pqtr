@@ -686,6 +686,41 @@ fn a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict() {
     assert!(gone.commit().is_none());
 }
 
+/// What is left of a dealing and of an opening once they are let go: the
+/// buffers a corrupted seat would still hand over are overwritten, not only
+/// released. `wipe` is what `drop` runs; the last block checks that it does.
+#[test]
+fn a_wiped_dealing_and_a_wiped_opening_hold_nothing() {
+    let world = World::new("wipe", 7, None, slots(1..2, &[0, 1]));
+    let setup = &world.setup;
+    let mut d = Dealing::generate(setup, 3, &mut rng("wipe"));
+    let mut o = d.opening(setup, 3, 5);
+    assert!(!d.is_wiped() && o.shares.iter().any(|&x| x != 0));
+    let (coef, shares) = (d.coef.len(), d.shares.len());
+    d.wipe();
+    assert!(d.is_wiped());
+    assert!(coef > 0 && shares > 0);
+    o.wipe();
+    assert!(o.shares.is_empty() && o.salts.iter().all(|s| *s == [0; 32]));
+
+    // Dropping is wiping, for a dealing, for an opening, and for the
+    // dealing a validator lets go of.
+    let wipes = || WIPES.with(|c| c.get());
+    let d = Dealing::generate(setup, 3, &mut rng("wipe"));
+    let o = d.opening(setup, 3, 5);
+    let before = wipes();
+    drop(o);
+    assert_eq!(wipes(), before + 1);
+    drop(d);
+    assert_eq!(wipes(), before + 2);
+    let mut v = world.validator("wipe", 3);
+    v.commit();
+    assert!(v.holdings().dealing && !v.holdings().seed);
+    v.abandon();
+    assert_eq!(wipes(), before + 3);
+    assert_eq!(v.holdings(), Holdings::default());
+}
+
 /// If the projection matrix could be known before the shares are committed,
 /// a dealer could commit a huge vector in its kernel under an honest mask,
 /// and that vector would be in the key. The dealer below computes the matrix
