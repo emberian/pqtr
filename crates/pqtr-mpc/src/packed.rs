@@ -55,7 +55,7 @@
 use crate::{
     ext::{EXT_DEG, Ext},
     field::F,
-    protocol::{Chain, Outgoing, Party, Pid, Plan, PostBody, Round, Tape},
+    protocol::{Chain, CoinFault, Outgoing, Party, Pid, Plan, PostBody, Round, Tape},
     ring::{self, Matrix},
     sharing::{dot, dot_base_ext, interpolate, slot_points, vandermonde_extractor},
 };
@@ -215,6 +215,9 @@ pub struct Packed {
     pub tile_home: Vec<(u32, u32)>,
     pub levels: Vec<Level>,
     pub open_king: usize,
+    /// Members (by index) that this session's opening does not rely on: in an earlier opening
+    /// they took part and then sent it to the chain ([`crate::FaultRecord::benched`]).
+    pub benched: BTreeSet<usize>,
     pub fams: Vec<Family>,
     matrices: Vec<Matrix>,
     pub0: Mutex<Option<(Hash, Arc<Pub0>)>>,
@@ -418,7 +421,7 @@ impl Packed {
             })
             .collect();
         let matrices = rhos.iter().map(|r| Matrix::expand(*r)).collect();
-        let mut pk = Self { ell, ell_s, keys, chunks, rhos, prf: false, t, tau, f, d, dc, ds, mem: members.to_vec(), idx: members.iter().enumerate().map(|(i, &p)| (p, i)).collect(), alpha, beta, e, e_s, z, rows, collectors, row_home, tpc, tiles, tkings, tile_home, levels, open_king, fams, matrices, pub0: Mutex::new(None) };
+        let mut pk = Self { ell, ell_s, keys, chunks, rhos, prf: false, t, tau, f, d, dc, ds, mem: members.to_vec(), idx: members.iter().enumerate().map(|(i, &p)| (p, i)).collect(), alpha, beta, e, e_s, z, rows, collectors, row_home, tpc, tiles, tkings, tile_home, levels, open_king, benched: BTreeSet::new(), fams, matrices, pub0: Mutex::new(None) };
         pk.prf = prf.unwrap_or_else(|| {
             let cost = |pk: &Packed| -> usize { (0..m).map(|i| (0..m).filter(|&j| j != i).map(|j| pk.deal_len(i, j)).sum::<usize>()).sum() };
             let plain = cost(&pk);
@@ -430,6 +433,19 @@ impl Packed {
 
     pub fn m(&self) -> usize {
         self.mem.len()
+    }
+
+    /// Leave the members `who` out of the opening: they do not send their opening to the king,
+    /// their coin and their confirmation are not asked for, and none of them is the king (the
+    /// next member in order that is not benched takes its place). They count among the members
+    /// missing from the opening, of which the claim tolerates `t`. In the chain fallback their
+    /// openings are read like everyone's.
+    pub(crate) fn bench(&mut self, who: &BTreeSet<Pid>) {
+        self.benched = who.iter().filter_map(|p| self.index_of(*p)).collect();
+        let m = self.m();
+        if let Some(king) = (0..m).map(|i| (self.open_king + i) % m).find(|j| !self.benched.contains(j)) {
+            self.open_king = king;
+        }
     }
 
     pub fn index_of(&self, p: Pid) -> Option<usize> {
@@ -577,24 +593,25 @@ impl Packed {
         }
     }
 
-    /// The members that take part in the opening: those that posted a round root in `OSend`. A
-    /// member sends its opening, and so posts that root, only once it has erased, and the round
-    /// is over before the king posts. A member that finality reached later than `Δ` is not among
-    /// them, and neither is one that stays silent; the two cannot be told apart.
+    /// The members that take part in the opening: those that posted a round root in `OSend`,
+    /// but for the benched ones. A member sends its opening, and so posts that root, only once it
+    /// has erased, and the round is over before the king posts. A member that finality reached
+    /// later than `Δ` is not among them, and neither is one that stays silent; the two cannot be
+    /// told apart.
     pub fn ready(&self, chain: &Chain) -> Vec<usize> {
-        (0..self.m()).filter(|&j| matches!(chain.get(Round::OSend, self.mem[j]), Some(PostBody::Root { .. }))).collect()
+        (0..self.m()).filter(|&j| !self.benched.contains(&j) && matches!(chain.get(Round::OSend, self.mem[j]), Some(PostBody::Root { .. }))).collect()
     }
 
-    /// The members that took no part in the opening.
+    /// The members that took no part in the opening although it was open to them.
     pub fn not_ready(&self, chain: &Chain) -> BTreeSet<Pid> {
         let ready = self.ready(chain);
-        (0..self.m()).filter(|j| !ready.contains(j)).map(|j| self.mem[j]).collect()
+        (0..self.m()).filter(|j| !ready.contains(j) && !self.benched.contains(j)).map(|j| self.mem[j]).collect()
     }
 
     /// The coin of the claim check: commit-reveal over the members that take part in the opening.
     /// That set is fixed before the king posts, and every one of them has to reveal, so nobody
     /// can choose among several coins by choosing who reveals.
-    pub fn claim_coin_value(&self, plan: &Plan, chain: &Chain) -> Result<Hash, BTreeSet<Pid>> {
+    pub fn claim_coin_value(&self, plan: &Plan, chain: &Chain) -> Result<Hash, CoinFault> {
         coin_among(plan, chain, self.claim_coin(), self.ready(chain).into_iter().map(|j| self.mem[j]))
     }
 }
@@ -606,6 +623,9 @@ pub struct Opened {
     pub rows: Vec<F>,
     pub slashed: BTreeSet<Pid>,
     pub absent: BTreeSet<Pid>,
+    /// Of `slashed` and `absent`: the members that had taken part in the opening. Their wrong or
+    /// missing post is what sent it to the chain.
+    pub benched: BTreeSet<Pid>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -618,13 +638,13 @@ pub fn coin_commitment(session: &Hash, me: Pid, index: u8, coin: &[u8; 32]) -> H
 
 /// Coin `index` from commit-reveal over all participants. `Err` lists the parties whose opening is
 /// missing or does not match their commitment.
-pub fn public_coin(plan: &Plan, chain: &Chain, index: u8) -> Result<Hash, BTreeSet<Pid>> {
+pub fn public_coin(plan: &Plan, chain: &Chain, index: u8) -> Result<Hash, CoinFault> {
     coin_among(plan, chain, index, plan.participants().into_iter())
 }
 
 /// Coin `index` from the commitments and reveals of `parties`.
-fn coin_among(plan: &Plan, chain: &Chain, index: u8, parties: impl Iterator<Item = Pid>) -> Result<Hash, BTreeSet<Pid>> {
-    let mut bad = BTreeSet::new();
+fn coin_among(plan: &Plan, chain: &Chain, index: u8, parties: impl Iterator<Item = Pid>) -> Result<Hash, CoinFault> {
+    let mut bad = CoinFault::default();
     let mut transcript = Vec::new();
     for p in parties {
         let commitment = match chain.get(Round::Commit, p) {
@@ -633,9 +653,7 @@ fn coin_among(plan: &Plan, chain: &Chain, index: u8, parties: impl Iterator<Item
         };
         match (commitment, chain.get(Round::Coin(index), p)) {
             (Some(c), Some(PostBody::Reveal(r))) if coin_commitment(&plan.session, p, index, r) == c => transcript.extend_from_slice(r),
-            _ => {
-                bad.insert(p);
-            }
+            (committed, _) => bad.file(chain, p, committed.is_some(), Round::Coin(index)),
         }
     }
     if bad.is_empty() { Ok(sha3_256(&[b"pqtr/mpc/v2/pk-coins", &plan.session, &[index], &transcript])) } else { Err(bad) }
@@ -1294,7 +1312,7 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
         }
         // The coin of the claim check belongs to the opening: only a party that has erased reveals it.
         Round::Coin(i) if i == pk.claim_coin() => {
-            if party.erased {
+            if party.erased && !pk.benched.contains(&me) {
                 post = st.kept.as_ref().map(|k| PostBody::Reveal(k.claim_coin));
             }
         }
@@ -1381,6 +1399,8 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
         }
         // Nothing of the opening leaves a party that has not erased.
         Round::OSend | Round::KingPost | Round::Claim | Round::ChainOpen if !party.erased => {}
+        // A benched member is not asked for its opening, its coin or its confirmation.
+        Round::OSend | Round::Claim if pk.benched.contains(&me) => {}
         Round::OSend => {
             if let Some(k) = &st.kept {
                 p2p.push((pk.mem[pk.open_king], k.opening.clone()));
@@ -1632,12 +1652,10 @@ impl Packed {
             }
         }
         let t_hat = self.interpolate_openings(&valid[..valid.len().min(self.dc + 1)])?;
-        let claim_coin = Round::Coin(self.claim_coin());
         match self.claim_coin_value(plan, chain) {
             Err(bad) => {
-                for p in bad {
-                    if chain.posted(claim_coin, p) { slashed.insert(p) } else { absent.insert(p) };
-                }
+                slashed.extend(bad.wrong);
+                absent.extend(bad.missing);
             }
             Ok(coin) => {
                 let eta = self.eta2(&coin);
@@ -1667,7 +1685,9 @@ impl Packed {
             }
         }
         absent.retain(|p| !slashed.contains(p));
-        Some(Opened { rows: t_hat, slashed, absent })
+        let took_part: BTreeSet<Pid> = self.ready(chain).into_iter().map(|j| self.mem[j]).collect();
+        let benched = slashed.union(&absent).filter(|p| took_part.contains(p)).copied().collect();
+        Some(Opened { rows: t_hat, slashed, absent, benched })
     }
 
     /// Per requested key: its 768 coefficients of `t̂`, from the row-major slot values.

@@ -3,6 +3,7 @@
 //! message-passing engine of [`crate::protocol`].
 use crate::{
     GenError, Params, RunReport, run_with_elimination,
+    faults::{FaultStore, MemoryFaults},
     beacon::{BeaconValue, derive_rho},
     field::F,
     protocol::{Adversary, BLIND, Committee, Kind, OutputInput, OutputValue, Pid, Pki, Plan, Target, TypeSpec},
@@ -49,13 +50,19 @@ impl KeyPool {
     /// Generate a pool of keys for `slot_list` in one batch, `rho` per slot derived from `beacon`.
     /// The `ek`s come from the chain (decoded `t̂`), so every validator holds the same pool root.
     pub fn generate(params: Params, beacon: BeaconValue, slot_list: &[Slot], adv: &mut dyn Adversary) -> Result<Self, GenError> {
+        Self::generate_with(params, beacon, slot_list, adv, &mut MemoryFaults::default())
+    }
+
+    /// [`KeyPool::generate`] for a committee that keeps its fault record in `faults`
+    /// ([`Params::generate_keys_with`]).
+    pub fn generate_with(params: Params, beacon: BeaconValue, slot_list: &[Slot], adv: &mut dyn Adversary, faults: &mut dyn FaultStore) -> Result<Self, GenError> {
         assert!(!slot_list.is_empty(), "KeyPool requires at least one slot");
         let unique: BTreeSet<_> = slot_list.iter().collect();
         assert_eq!(unique.len(), slot_list.len(), "duplicate slot in KeyPool::generate");
         let rhos: Vec<[u8; 32]> = slot_list.iter().map(|&s| derive_rho(beacon, s)).collect();
         // The session's context is public: the beacon value and the slots the pool is for.
         let slots: Vec<u8> = slot_list.iter().flat_map(|s| s.encode()).collect();
-        let out = params.generate_keys_in(&sha3_256(&[b"pqtr/mpc/v2/pool", &beacon.0, &slots]), &rhos, adv)?;
+        let out = params.generate_keys_with(&sha3_256(&[b"pqtr/mpc/v2/pool", &beacon.0, &slots]), &rhos, adv, faults)?;
         let mut leaves = Vec::with_capacity(slot_list.len());
         let mut entries = BTreeMap::new();
         for (idx, (&slot, gk)) in slot_list.iter().zip(out.keys).enumerate() {
@@ -176,6 +183,13 @@ impl KeyPool {
     /// Deviations during the mask preprocessing are identified and re-run; the stored shares
     /// change only after the masks pass their checks.
     pub fn proactive_refresh(&mut self, adv: &mut dyn Adversary) -> Result<RunReport, GenError> {
+        self.proactive_refresh_with(adv, &mut MemoryFaults::default())
+    }
+
+    /// [`KeyPool::proactive_refresh`] for a committee that keeps its fault record in `faults`. A
+    /// member the record excludes takes no part and loses its shares, like one excluded in the
+    /// refresh itself.
+    pub fn proactive_refresh_with(&mut self, adv: &mut dyn Adversary, faults: &mut dyn FaultStore) -> Result<RunReport, GenError> {
         let live = self.live();
         if live.is_empty() {
             return Ok(RunReport::default());
@@ -192,7 +206,7 @@ impl KeyPool {
         let nonce = sha3_256(&[&self.root(), &self.sessions.to_le_bytes()]);
         self.sessions += 1;
         let points: BTreeMap<Pid, F> = (0..n).map(|p| (p, F((p + 1) as u16))).collect();
-        let (value, mut report) = run_with_elimination(&[bound0], std::slice::from_ref(&holders), &pki, adv, |attempt, active, bounds, relay| {
+        let (value, mut report) = run_with_elimination(&[bound0], std::slice::from_ref(&holders), &pki, adv, faults, |attempt, active, bounds, relay| {
             let session = sha3_256(&[b"pqtr/mpc/v2/refresh", &nonce, &(attempt as u64).to_le_bytes()]);
             let com = Committee { members: active[0].clone(), degree: f, corrupt_bound: bounds[0] };
             let types = vec![
@@ -250,7 +264,8 @@ impl KeyPool {
         let (value, mut report) = if live.is_empty() {
             (OutputValue::Shares(BTreeMap::new()), RunReport::default())
         } else {
-            run_with_elimination(&[bound_old, f2], &[old.clone(), new.clone()], &pki, adv, |attempt, active, bounds, relay| {
+            // Two committees in one roster: the record of this run is its own, not either committee's.
+            run_with_elimination(&[bound_old, f2], &[old.clone(), new.clone()], &pki, adv, &mut MemoryFaults::default(), |attempt, active, bounds, relay| {
                 let session = sha3_256(&[b"pqtr/mpc/v2/reshare", &nonce, &(attempt as u64).to_le_bytes()]);
                 let coms = vec![
                     Committee { members: active[0].clone(), degree: f1, corrupt_bound: bounds[0] },

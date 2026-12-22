@@ -38,6 +38,7 @@
 pub mod beacon;
 pub mod bft;
 pub mod ext;
+pub mod faults;
 pub mod field;
 pub mod gs;
 pub mod guard;
@@ -55,6 +56,7 @@ pub use bft::{
     SealedSlotTx, SignedReleaseVote, ValidatorPubKey, ValidatorRoster, ValidatorSigner, VoteSignature,
     VoteVerifyError,
 };
+pub use faults::{FaultRecord, FaultStore, MemoryFaults};
 pub use guard::{GuardError, ReleaseGuard};
 pub use pool::{KeyPool, PoolPublicEntry};
 pub use protocol::{AbortReason, Adversary, AdvCtx, FnAdversary, Honest, Outgoing, Pid, RootPost, Round, Traffic};
@@ -283,12 +285,19 @@ impl Params {
     /// another (the hash of the block that schedules it, a beacon output). Session identifiers
     /// follow from it ([`Params::keygen_session`]), so no party chooses them.
     pub fn generate_keys_in(self, context: &pqtr_core::Hash, rhos: &[[u8; 32]], adv: &mut dyn Adversary) -> Result<KeyGenOutput, GenError> {
+        self.generate_keys_with(context, rhos, adv, &mut MemoryFaults::default())
+    }
+
+    /// [`Params::generate_keys_in`] for a committee that keeps its fault record in `faults`: the
+    /// run starts without the members the record excludes, relays the links of its pairs, leaves
+    /// its benched members out of the opening, and adds to it what it finds.
+    pub fn generate_keys_with(self, context: &pqtr_core::Hash, rhos: &[[u8; 32]], adv: &mut dyn Adversary, faults: &mut dyn FaultStore) -> Result<KeyGenOutput, GenError> {
         assert!(!rhos.is_empty());
         let k = rhos.len();
         let pki = Pki::new(b"keygen", self.n);
         let f = self.f;
         let roster = vec![(0..self.n).collect::<Vec<_>>()];
-        let (value, mut report) = run_with_elimination(&[f], &roster, &pki, adv, |attempt, active, bounds, relay| {
+        let (value, mut report) = run_with_elimination(&[f], &roster, &pki, adv, faults, |attempt, active, bounds, relay| {
             let session = self.keygen_session(context, rhos, attempt);
             if self.ell > 1 {
                 self.keygen_plan_packed(session, rhos, active[0].clone(), bounds[0], relay.clone())
@@ -362,41 +371,69 @@ pub struct AttemptLog {
 #[derive(Clone, Debug, Default)]
 pub struct RunReport {
     pub attempts: Vec<AttemptLog>,
-    /// Parties excluded as provably deviating (`blamed`) or in disputes with more than the corrupt bound.
+    /// Parties the run went on without: those with a wrong post in an aborted attempt (`slashed`),
+    /// those with nothing where something was due in one (`absent`), and those in complaints
+    /// with more parties than could be corrupt. They hold no share of the keys.
     pub excluded: BTreeSet<Pid>,
-    /// Parties with slashable evidence: blamed in an aborted attempt, or a wrong post in the
-    /// output phase.
+    /// Parties with slashable evidence: a post that the chain shows to be wrong, in an aborted
+    /// attempt ([`protocol::DisputeResult::blamed`]) or in the output phase.
     pub slashed: BTreeSet<Pid>,
-    /// Parties that posted nothing where a post was due in the output phase: they took no part in
-    /// the opening, or went silent in it. A validator that finality reached later than `Δ` looks
-    /// exactly like this, so it is no evidence and nobody is slashed for it. The session finished
-    /// without them, and they hold their shares of the keys.
+    /// Parties that posted nothing where a post was due. A validator that a round reached late
+    /// looks exactly like this, so it is no evidence and nobody is slashed for it.
+    /// - In an aborted attempt ([`protocol::DisputeResult::silent`]): no coin commitment or
+    ///   reveal, a complaint left unanswered, no dispute reveal, a missing post. These are in
+    ///   `excluded` too: a session cannot go on with a member that does not post.
+    /// - In the output phase: they took no part in the opening, or went silent in it. The session
+    ///   finished without them, and they hold their shares of the keys.
     pub absent: BTreeSet<Pid>,
-    /// Pairs with a complaint between them (one of each pair is corrupt; neither is slashed).
+    /// Pairs with a complaint between them (one of each pair is faulty; neither is slashed).
     pub pairs: BTreeSet<(Pid, Pid)>,
+    /// Members that took part in the opening of this run and then went silent in it, or posted
+    /// something wrong in it, which sent the opening to the chain. Later openings of a committee
+    /// that keeps its record ([`FaultStore`]) do not rely on them.
+    pub benched: BTreeSet<Pid>,
     pub traffic: Traffic,
 }
 
 /// Drive sessions until one reaches its output phase. `roster[c]` lists committee `c`'s parties,
-/// `f[c]` its corruption threshold. After an abort: blamed parties are excluded; pairs with a
-/// complaint between them talk over the chain from then on; a party in such pairs with more
-/// parties than could be corrupt is excluded.
+/// `f[c]` its fault threshold. After an abort: blamed and silent parties are excluded; pairs with
+/// a complaint between them talk over the chain from then on; a party in such pairs with more
+/// parties than could be faulty is excluded.
 ///
-/// Every abort blames at least one party, and only corrupt parties are blamed (a message that
-/// does not arrive is answered on the chain, [`protocol::Round::Complain`]; it does not end the
-/// session). So at most `f` attempts are aborted by corrupt parties. The only abort without blame
-/// is a session with too few usable rows, which has probability below `2^-160` per session.
+/// **Faulty** means corrupt, or honest and late: a party that some round of the abortable phase
+/// does not reach in time. The assumption is that at most `f[c]` members of committee `c` are
+/// faulty, the same assumption the output phase makes about corrupt and late parties. Every
+/// abort excludes at least one party, only faulty parties are excluded, and an excluded party
+/// does not come back. So at most `f` attempts are aborted. Only a party with a wrong post is
+/// slashed, and such a party is corrupt; a silent one is excluded and listed as absent. The one
+/// abort that excludes nobody is a session with too few usable rows, which has probability below
+/// `2^-160` per session.
+///
+/// The run starts from the committee's record in `faults` (members already excluded, pairs
+/// already made) and writes what it finds there after every attempt, before the next one. With
+/// a record that outlives the run, "does not come back" holds across runs and restarts, and the
+/// bound of `f` aborted attempts is one for the life of the record, not per run.
+///
+/// The next session runs with a corrupt bound lowered by the number excluded, silent parties
+/// included. That is what the assumption gives (each excluded party is one of the `f` faulty
+/// ones) and what the checks need: they open polynomials of degree up to `2f`, which the
+/// members' posts fix only if the honest ones among them number `2f + 1`. A session of `n - 1`
+/// members that still allowed for `f` corrupt ones would not have them at `n = 3f + 1`.
 pub(crate) fn run_with_elimination<'i>(
     f: &[usize],
     roster: &[Vec<Pid>],
     pki: &Pki,
     adv: &mut dyn Adversary,
+    faults: &mut dyn FaultStore,
     mut make_plan: impl FnMut(usize, &[Vec<Pid>], &[usize], &BTreeSet<(Pid, Pid)>) -> Plan,
     mut input: impl FnMut() -> OutputInput<'i>,
 ) -> Result<(OutputValue, RunReport), GenError> {
-    let mut report = RunReport::default();
+    let record = faults.load();
+    let mut report = RunReport { excluded: record.excluded, pairs: record.pairs, ..RunReport::default() };
     let total_f: usize = f.iter().sum();
     let max_attempts = total_f + 1 + 8;
+    // How many of the roster's members could still be faulty, given who is excluded.
+    let remaining = |excluded: &BTreeSet<Pid>| -> usize { roster.iter().zip(f).map(|(members, &fc)| fc.saturating_sub(members.iter().filter(|p| excluded.contains(p)).count())).sum() };
     for attempt in 0..max_attempts {
         let active: Vec<Vec<Pid>> = roster
             .iter()
@@ -410,13 +447,18 @@ pub(crate) fn run_with_elimination<'i>(
             }
             bounds.push(f[c] - gone);
         }
-        let plan = make_plan(attempt, &active, &bounds, &report.pairs);
+        let mut plan = make_plan(attempt, &active, &bounds, &report.pairs);
+        plan.bench(&record.benched);
         let result = protocol::run_session(&plan, pki, adv, input(), &mut report.traffic);
         match result {
-            SessionResult::Done { value, slashed, absent, pairs } => {
+            SessionResult::Done { value, slashed, absent, pairs, benched } => {
+                // A wrong post in the output phase is evidence: later sessions run without its
+                // author (who holds its shares of this run's keys all the same).
+                faults.add(&FaultRecord { excluded: slashed.clone(), slashed: slashed.clone(), pairs: pairs.clone(), benched: benched.clone() });
                 report.slashed.extend(slashed);
                 report.absent.extend(absent);
                 report.pairs.extend(pairs);
+                report.benched = benched;
                 report.attempts.push(AttemptLog { reason: None, dispute: DisputeResult::default(), reached_output: true });
                 return Ok((value, report));
             }
@@ -426,12 +468,14 @@ pub(crate) fn run_with_elimination<'i>(
             }
             SessionResult::Aborted { reason, dispute } => {
                 if std::env::var_os("PQTR_TRACE").is_some() {
-                    eprintln!("attempt {attempt}: {reason:?} blamed {:?} pairs {:?} (excluded so far {:?}, corrupt {:?})", dispute.blamed, dispute.pairs, report.excluded, adv.corrupt());
+                    eprintln!("attempt {attempt}: {reason:?} blamed {:?} silent {:?} pairs {:?} (excluded so far {:?}, corrupt {:?})", dispute.blamed, dispute.silent, dispute.pairs, report.excluded, adv.corrupt());
                 }
-                report.excluded.extend(dispute.blamed.iter().copied());
+                report.excluded.extend(dispute.excluded());
                 report.slashed.extend(dispute.blamed.iter().copied());
+                report.absent.extend(dispute.silent.iter().copied());
                 report.pairs.extend(dispute.pairs.iter().copied());
-                let remaining_bound: usize = total_f - report.excluded.len().min(total_f);
+                let remaining_bound = remaining(&report.excluded);
+                let mut gone = dispute.excluded();
                 let mut count: BTreeMap<Pid, usize> = BTreeMap::new();
                 for &(a, b) in &report.pairs {
                     if !report.excluded.contains(&a) && !report.excluded.contains(&b) {
@@ -442,8 +486,10 @@ pub(crate) fn run_with_elimination<'i>(
                 for (p, c) in count {
                     if c > remaining_bound {
                         report.excluded.insert(p);
+                        gone.insert(p);
                     }
                 }
+                faults.add(&FaultRecord { excluded: gone, slashed: dispute.blamed.clone(), pairs: dispute.pairs.clone(), benched: BTreeSet::new() });
                 report.attempts.push(AttemptLog { reason: Some(reason), dispute, reached_output: false });
             }
         }

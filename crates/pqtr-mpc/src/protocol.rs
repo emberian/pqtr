@@ -13,8 +13,8 @@
 //!    (key generation only) square-and-open the bit candidates through collectors, each square
 //!    share masked by pairwise mask streams that cancel in the collector's sum, then draw coins by commit-reveal
 //!    *after* everything checked is fixed, and open blinded random linear combinations over
-//!    `GF(3329^13)`. If any check fails, the batch is discarded and every party publishes its seed,
-//!    inbox and outbox; everyone replays every party's honest program and blames exactly the parties
+//!    `GF(3329^13)`. If any check fails, the batch is discarded and every party publishes its seed
+//!    and its inbox; everyone replays every party's honest program and blames exactly the parties
 //!    whose signed traffic differs from the replay ([`resolve_dispute`]). Nothing secret has been
 //!    opened yet, so publishing the discarded batch leaks nothing about any key.
 //!
@@ -22,10 +22,18 @@
 //!    hear in each round ([`Plan::expects`]); after every point-to-point round it posts the
 //!    senders it has not heard from ([`Round::Complain`]), and each sender named posts that
 //!    message on the chain ([`Round::Answer`]), where the recipient reads it. A sender that leaves
-//!    a complaint unanswered is blamed from the chain alone. The two members of a complaint are a
-//!    pair, of whom one is corrupt; their link goes over the chain in later sessions, and a party
-//!    in pairs with more parties than could be corrupt is excluded. So every aborted session
-//!    blames a corrupt party, and corrupt parties can end at most `f` sessions.
+//!    a complaint unanswered is excluded from the chain alone. The two members of a complaint are
+//!    a pair, of whom one is faulty; their link goes over the chain in later sessions, and a party
+//!    in pairs with more parties than could be faulty is excluded.
+//!
+//!    Silence is absence, not fault. A party with nothing on the chain where something was due
+//!    (a coin reveal, an answer, a dispute reveal, any post of its program) is excluded from the
+//!    session's re-run and listed as absent; a party that a round reached late looks like that,
+//!    so nobody is slashed for it. Only a post that the chain shows to be wrong is slashable
+//!    ([`DisputeResult`]). Every aborted session excludes a party that is corrupt or late, and of
+//!    those there are at most `f`, so at most `f` sessions are aborted. An honest party that
+//!    misses a round stops posting in that session: it will be excluded, and what it would post
+//!    on a view that came late could differ from its replay.
 //! 2. **Output (never aborts).** After the checks pass, each party erases everything that could
 //!    explain its part in the session. Then, unpacked, it posts its share of the output (`t̂` for key
 //!    generation, `W = X + M` for resharing) on the chain and everyone Reed–Solomon decodes it at
@@ -204,12 +212,13 @@ pub fn commit_round(session: &Hash, round: Round, from: Pid, entries: &[(Pid, Ve
     Some((tree.root(), entries.len() as u32, msgs.into_iter().collect::<Option<Vec<_>>>()?))
 }
 
-/// Everything a party publishes in a dispute: its seed and the messages it received and committed to.
+/// Everything a party publishes in a dispute: its seed and the messages it received. A message
+/// is published once, by its recipient: what a party sent is recomputed from its seed and inbox
+/// and compared with the copy the recipient holds, which opens under the sender's signed root.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisputeReveal {
     pub seed: [u8; 32],
     pub inbox: Vec<Msg>,
-    pub outbox: Vec<Msg>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -241,7 +250,7 @@ impl PostBody {
             PostBody::Relay(m) => msg_wire_bytes(m) + 4,
             PostBody::Complain(v) => 2 * v.len(),
             PostBody::Dispute(d) => {
-                32 + d.inbox.iter().chain(&d.outbox).map(|m| msg_wire_bytes(m) + 8).sum::<usize>()
+                32 + d.inbox.iter().map(|m| msg_wire_bytes(m) + 8).sum::<usize>()
             }
         }
     }
@@ -323,6 +332,23 @@ impl Chain {
     pub fn answer(&self, plan: &Plan, pki: &Pki, round: Round, from: Pid, to: Pid) -> Option<&Msg> {
         let (_, answer) = plan.complaint_rounds(round)?;
         self.carried(plan, pki, answer, round, from, to)
+    }
+
+    /// There is no readable message from `from` to `to` of `round` on the chain where one was due
+    /// (posted in `posted_in`: the round itself on a relayed link, the answer round after a
+    /// complaint). Is that a wrong post of `from`, and not only a missing one?
+    /// - `from`'s post of `round` is not a root with its signature: it posted, under its name,
+    ///   something its program never posts.
+    /// - Its signed root is there, and it posted a message for this slot that does not open
+    ///   under that root: a message it never committed to.
+    ///
+    /// With no post in `round`, or no message for the slot in `posted_in`, there is only an
+    /// omission, which a party that the round reached late shows too.
+    pub fn carried_wrongly(&self, plan: &Plan, pki: &Pki, posted_in: Round, round: Round, from: Pid, to: Pid) -> bool {
+        if self.signed_root(plan, pki, round, from).is_none() {
+            return self.posted(round, from);
+        }
+        self.posts.iter().any(|p| matches!(&p.body, PostBody::Relay(m) if p.round == posted_in && p.from == from && m.round == round && m.from == from && m.to == to && !readable(plan, pki, self, m)))
     }
 
     fn carried(&self, plan: &Plan, pki: &Pki, posted_in: Round, round: Round, from: Pid, to: Pid) -> Option<&Msg> {
@@ -632,7 +658,7 @@ impl Plan {
     }
 
     /// The coin with index `i`: `Err` lists the parties whose opening is missing or wrong.
-    pub(crate) fn coin(&self, chain: &Chain, i: u8) -> Result<Hash, BTreeSet<Pid>> {
+    pub(crate) fn coin(&self, chain: &Chain, i: u8) -> Result<Hash, CoinFault> {
         match self.kind {
             Kind::KeyGenPacked => crate::packed::public_coin(self, chain, i),
             _ => public_coin(self, chain),
@@ -649,6 +675,14 @@ impl Plan {
         match &self.packed {
             Some(pk) => crate::packed::check_values(self, pk, chain),
             None => check_values(self, chain),
+        }
+    }
+
+    /// Leave `benched` out of this session's opening (packed key generation; no other session has
+    /// an opening that a silent member can send to the chain).
+    pub(crate) fn bench(&mut self, benched: &BTreeSet<Pid>) {
+        if let Some(pk) = self.packed.as_deref_mut() {
+            pk.bench(benched);
         }
     }
 
@@ -827,9 +861,10 @@ impl<'p> Party<'p> {
         out
     }
 
-    /// What this party publishes when the session is discarded: its seed and its stored messages.
+    /// What this party publishes when the session is discarded: its seed and the messages it
+    /// received.
     pub fn dispute_reveal(&self) -> DisputeReveal {
-        DisputeReveal { seed: self.seed, inbox: self.inbox.clone(), outbox: self.outbox.clone() }
+        DisputeReveal { seed: self.seed, inbox: self.inbox.clone() }
     }
 
     /// After the point-to-point round `round`: the senders whose message this party expected on a
@@ -1257,16 +1292,44 @@ fn public_y(plan: &Plan, chain: &Chain) -> (Vec<F>, bool) {
     (y, missing)
 }
 
-/// Coin from commit-reveal over all session participants. `Err` lists parties whose opening is
-/// missing or does not match their commitment (attributable from the chain alone).
-fn public_coin(plan: &Plan, chain: &Chain) -> Result<Hash, BTreeSet<Pid>> {
-    let mut bad = BTreeSet::new();
+/// Why a coin could not be drawn, from the chain alone. `wrong` posted a commitment that is not
+/// one, or a reveal that does not open its commitment: a post the chain shows to be wrong.
+/// `missing` posted no commitment, or no reveal for one: a party that the round reached late
+/// looks exactly like that.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CoinFault {
+    pub wrong: BTreeSet<Pid>,
+    pub missing: BTreeSet<Pid>,
+}
+
+impl CoinFault {
+    /// File `p`, whose commitment (`committed`: is it well formed) or reveal in `reveal_round`
+    /// did not give a coin share.
+    pub(crate) fn file(&mut self, chain: &Chain, p: Pid, committed: bool, reveal_round: Round) {
+        let wrong = if committed { chain.posted(reveal_round, p) } else { chain.posted(Round::Commit, p) };
+        if wrong { self.wrong.insert(p) } else { self.missing.insert(p) };
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.wrong.is_empty() && self.missing.is_empty()
+    }
+
+    /// Everybody whose share of the coin is not there.
+    pub fn all(&self) -> BTreeSet<Pid> {
+        self.wrong.union(&self.missing).copied().collect()
+    }
+}
+
+/// Coin from commit-reveal over all session participants. `Err` lists the parties whose opening
+/// is missing or does not match their commitment (attributable from the chain alone).
+fn public_coin(plan: &Plan, chain: &Chain) -> Result<Hash, CoinFault> {
+    let mut bad = CoinFault::default();
     let mut transcript = Vec::new();
     for p in plan.participants() {
         let c = match chain.get(Round::Commit, p) {
             Some(PostBody::Commit(c)) => *c,
             _ => {
-                bad.insert(p);
+                bad.file(chain, p, false, Round::Reveal);
                 continue;
             }
         };
@@ -1274,9 +1337,7 @@ fn public_coin(plan: &Plan, chain: &Chain) -> Result<Hash, BTreeSet<Pid>> {
             Some(PostBody::Reveal(r)) if coin_commitment(&plan.session, p, r) == c => {
                 transcript.extend_from_slice(r);
             }
-            _ => {
-                bad.insert(p);
-            }
+            _ => bad.file(chain, p, true, Round::Reveal),
         }
     }
     if bad.is_empty() {
@@ -1454,13 +1515,45 @@ fn ext_degree_and_value(xs: &[F], ys: &[Ext], d: usize) -> Option<Ext> {
     Some(at0)
 }
 
-/// What every party computes from a published dispute: parties provably deviating (slashable) and
-/// pairs with a complaint between them (one of the two is corrupt; neither is blamed for that, and
-/// their traffic goes over the chain from then on).
+/// What every party computes from the chain of a discarded session.
+///
+/// - `blamed`: parties with a post that the chain shows to be wrong (it differs from what their
+///   own program gives on the seed and inbox they published, or it does not open what they
+///   committed to). That is evidence of a deviation, and slashable.
+/// - `silent`: parties with nothing where something was due (no coin commitment or reveal, a
+///   complaint left unanswered, no dispute reveal, a chain post or a relayed message missing, a
+///   message they neither complained about nor present). A party that a round reached late looks
+///   exactly like that, so it is evidence of nothing and nobody is slashed for it. A party in
+///   `blamed` is not listed here.
+/// - `pairs`: pairs with a complaint between them (one of the two is faulty; their traffic goes
+///   over the chain from then on).
+///
+/// Both `blamed` and `silent` are excluded from the sessions that follow: the session needs
+/// every member, so it cannot go on with one that does not post. Every discarded session has a
+/// party in one of the two sets (but for a session with too few usable rows), and an honest
+/// party that every round reached in time is in neither.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisputeResult {
     pub blamed: BTreeSet<Pid>,
+    pub silent: BTreeSet<Pid>,
     pub pairs: BTreeSet<(Pid, Pid)>,
+}
+
+impl DisputeResult {
+    /// The parties the next session runs without.
+    pub fn excluded(&self) -> BTreeSet<Pid> {
+        self.blamed.union(&self.silent).copied().collect()
+    }
+
+    /// A party with a wrong post is not also listed as silent, and the pairs of an excluded party
+    /// are moot.
+    fn settled(mut self) -> Self {
+        let (blamed, silent) = (&self.blamed, &mut self.silent);
+        silent.retain(|p| !blamed.contains(p));
+        let gone = self.excluded();
+        self.pairs.retain(|(a, b)| !gone.contains(a) && !gone.contains(b));
+        self
+    }
 }
 
 /// Replay `p`'s honest program on a presented seed and inbox; return its expected point-to-point
@@ -1490,24 +1583,30 @@ fn replay(
 
 /// Blame from a published dispute. Every party runs this on the same chain and gets the same answer.
 ///
-/// Rules, for each point-to-point message slot `(round, from, to)` the sender's replay says it sent:
-/// - the recipient complained during the session, so the sender's answer is on the chain: if the
-///   answer differs from the replay, blame the sender;
-/// - the recipient presents a readable copy that differs from the replay: blame the sender;
-/// - the sender and the recipient present different readable copies: blame the sender;
-/// - only the sender presents it: blame the recipient. It did not complain when the message was
-///   due, so it held a readable copy then, and an honest party presents what it held;
-/// - nobody presents it: blame the sender (an honest sender always presents its outbox).
+/// A party that posts no dispute reveal is silent. For every other party `p` its program is run
+/// again on the seed and the inbox it published. Then, for each point-to-point message slot
+/// `(round, p, to)` the replay says `p` sent:
+/// - the link is relayed, or `to` complained during the session, so the message is on the chain:
+///   if it differs from the replay, `p` is blamed; if it is not there, `p` is silent;
+/// - `to` presents a readable copy that differs from the replay: `p` is blamed;
+/// - `to` presents no readable copy: `to` is silent. It did not complain when the message was
+///   due, so it held a readable copy then, and a party that was there presents what it held.
 ///
-/// So a message that does not arrive never ends a session without blame: either its recipient
-/// complains and the sender answers on the chain (or is blamed for not answering, before any
-/// replay), or the recipient is the one that deviates.
+/// A sender's own copy is never asked for. If a recipient presents two different readable
+/// messages for one slot, their sender signed both and is blamed. Each chain post of `p` is
+/// compared with the replay: a different post blames `p`, a missing one makes it silent.
+///
+/// So a message that does not arrive never ends a session with nobody to exclude: either its
+/// recipient complains and the sender answers on the chain (or is excluded for not answering,
+/// before any replay), or the recipient is the one at fault.
 ///
 /// Only readable messages count: those that open under the root their sender signed and posted in
-/// the message's round (a sender with no valid root has sent nothing readable). Chain posts are
-/// compared to the replay directly. An honest party is never blamed: its outbox is what its replay
-/// produces, no message it did not commit to opens under its root, and its presented inbox is the
-/// one it used.
+/// the message's round (a sender with no valid root has sent nothing readable). An honest party
+/// that every round reached in time is neither blamed nor silent: only what it committed to
+/// opens under its roots, its posts are what its replay produces on the inbox it used, and it
+/// presents every message it did not complain about. An honest party that a round reached late
+/// can be silent, and is never blamed, provided it stops posting in the session once it has
+/// missed a round (what it would post later could differ from its replay).
 pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
     let mut res = DisputeResult::default();
     let rounds = plan.rounds_p2p();
@@ -1517,29 +1616,17 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
             Some(PostBody::Dispute(d)) => {
                 reveals.insert(p, d);
             }
-            _ => {
+            _ if chain.posted(Round::Dispute, p) => {
                 res.blamed.insert(p);
+            }
+            _ => {
+                res.silent.insert(p);
             }
         }
     }
     let valid = |m: &Msg| rounds.contains(&m.round) && readable(plan, pki, chain, m);
-    let mut sent: BTreeMap<(Round, Pid, Pid), &Vec<F>> = BTreeMap::new();
     let mut recv: BTreeMap<(Round, Pid, Pid), &Vec<F>> = BTreeMap::new();
     for (&p, d) in &reveals {
-        for m in &d.outbox {
-            if m.from == p && valid(m) && !plan.relayed(m.from, m.to) && !plan.complained(chain, m.round, m.from, m.to) {
-                let key = (m.round, m.from, m.to);
-                match sent.get(&key) {
-                    Some(prev) if **prev != m.body => {
-                        res.blamed.insert(p);
-                    }
-                    Some(_) => {}
-                    None => {
-                        sent.insert(key, &m.body);
-                    }
-                }
-            }
-        }
         for m in &d.inbox {
             if m.to == p && valid(m) && !plan.relayed(m.from, m.to) && !plan.complained(chain, m.round, m.from, m.to) {
                 let key = (m.round, m.from, m.to);
@@ -1553,13 +1640,6 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
                     }
                 }
             }
-        }
-    }
-    for (key, body) in &sent {
-        if let Some(r) = recv.get(key)
-            && r != body
-        {
-            res.blamed.insert(key.1);
         }
     }
     for (&p, d) in &reveals {
@@ -1586,43 +1666,48 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
         let (exp_p2p, exp_posts) = replay(plan, p, d.seed, &inbox, chain);
         for ((round, to), body) in &exp_p2p {
             if plan.relayed(p, *to) || plan.complained(chain, *round, p, *to) {
-                let carried = if plan.relayed(p, *to) { chain.relay(plan, pki, *round, p, *to) } else { chain.answer(plan, pki, *round, p, *to) };
-                match carried {
+                let posted_in = if plan.relayed(p, *to) { *round } else { plan.complaint_rounds(*round).map_or(*round, |(_, answer)| answer) };
+                match chain.carried(plan, pki, posted_in, *round, p, *to) {
                     Some(m) if &m.body == body => {}
+                    None if !chain.carried_wrongly(plan, pki, posted_in, *round, p, *to) => {
+                        res.silent.insert(p);
+                    }
                     _ => {
                         res.blamed.insert(p);
                     }
                 }
                 continue;
             }
-            let key = (*round, p, *to);
-            match (recv.get(&key), sent.contains_key(&key)) {
-                (Some(r), _) if *r != body => {
+            match recv.get(&(*round, p, *to)) {
+                Some(r) if *r != body => {
                     res.blamed.insert(p);
                 }
-                (Some(_), _) => {}
-                (None, true) if plan.expects(*round, p, *to) => {
-                    res.blamed.insert(*to);
+                Some(_) => {}
+                // A recipient with no dispute reveal is silent already.
+                None if !reveals.contains_key(to) => {}
+                None if plan.expects(*round, p, *to) => {
+                    res.silent.insert(*to);
                 }
-                (None, true) => {
+                // A message nobody could have complained about: no telling which of the two.
+                None => {
                     res.pairs.insert((p.min(*to), p.max(*to)));
-                }
-                (None, false) => {
-                    res.blamed.insert(p);
                 }
             }
         }
         for (round, post) in &exp_posts {
-            if chain.get(*round, p) != Some(post) {
-                res.blamed.insert(p);
+            match chain.get(*round, p) {
+                Some(found) if found == post => {}
+                _ if chain.posted(*round, p) => {
+                    res.blamed.insert(p);
+                }
+                _ => {
+                    res.silent.insert(p);
+                }
             }
         }
     }
     res.pairs.extend(plan.complaint_pairs(chain));
-    // A blamed party's pairs are moot.
-    let blamed = res.blamed.clone();
-    res.pairs.retain(|(a, b)| !blamed.contains(a) && !blamed.contains(b));
-    res
+    res.settled()
 }
 
 /// What an adversary sees when acting for corrupt parties in a round: the chain so far (including
@@ -1823,8 +1908,8 @@ pub enum OutputValue {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AbortReason {
     Coin,
-    /// A sender did not answer a complaint about one of its messages on the chain. It is blamed
-    /// from the chain alone.
+    /// A sender did not answer a complaint about one of its messages on the chain. It is excluded
+    /// from the chain alone: as silent, or as blamed if it posted an answer it never committed to.
     Unanswered,
     Check(CheckFailure),
     /// Too few usable rows (y = 0 rows); a fresh run with no blame.
@@ -1835,8 +1920,9 @@ pub enum SessionResult {
     Aborted { reason: AbortReason, dispute: DisputeResult },
     /// Output phase reached. `slashed` posted something wrong in it (corrected or ignored);
     /// `absent` posted nothing where a post was due, which a party that finality reached late
-    /// does too and is no evidence; `pairs` had a complaint between them.
-    Done { value: OutputValue, slashed: BTreeSet<Pid>, absent: BTreeSet<Pid>, pairs: BTreeSet<(Pid, Pid)> },
+    /// does too and is no evidence; `pairs` had a complaint between them; `benched` took part in
+    /// the opening and then sent it to the chain, by silence or by a wrong post.
+    Done { value: OutputValue, slashed: BTreeSet<Pid>, absent: BTreeSet<Pid>, pairs: BTreeSet<(Pid, Pid)>, benched: BTreeSet<Pid> },
     /// Decoding of the output failed. Impossible with at most `corrupt_bound` corrupt members unless a
     /// check was passed (probability at most 3329^-13 per check); never converted into a re-run.
     OutputUndecodable,
@@ -2019,9 +2105,11 @@ impl Net<'_> {
 
     /// After the point-to-point round `round`: every party posts the senders whose message it
     /// expected and does not hold, and every sender named posts that message on the chain, where
-    /// its recipient then reads it. `Err` lists the senders that left a complaint unanswered.
+    /// its recipient then reads it. `Err` lists the senders that left a complaint unanswered:
+    /// blamed if what they posted is wrong ([`Chain::carried_wrongly`]), silent if they posted
+    /// nothing.
     /// If nobody complains, nothing is posted and there is no answer round.
-    fn settle(&mut self, round: Round, adv: &mut dyn Adversary, traffic: &mut Traffic) -> Result<(), BTreeSet<Pid>> {
+    fn settle(&mut self, round: Round, adv: &mut dyn Adversary, traffic: &mut Traffic) -> Result<(), DisputeResult> {
         let Some((complain, answer)) = self.plan.complaint_rounds(round) else { return Ok(()) };
         let (plan, pki, chain) = (self.plan, self.pki, &self.chain);
         let items: Vec<(Pid, &Party<'_>)> = self.parties.iter().map(|(&p, party)| (p, party)).collect();
@@ -2036,8 +2124,11 @@ impl Net<'_> {
         }
         let outs = self.parties.iter().map(|(&p, party)| (p, Outgoing { relays: party.answers(round, &self.chain), ..Outgoing::default() })).collect();
         self.round(answer, outs, adv, traffic);
-        let unanswered: BTreeSet<Pid> = complaints.iter().filter(|(from, to)| self.chain.answer(plan, pki, round, *from, *to).is_none()).map(|(from, _)| *from).collect();
-        if unanswered.is_empty() { Ok(()) } else { Err(unanswered) }
+        let mut fault = DisputeResult::default();
+        for &(from, to) in complaints.iter().filter(|(from, to)| self.chain.answer(plan, pki, round, *from, *to).is_none()) {
+            if self.chain.carried_wrongly(plan, pki, answer, round, from, to) { fault.blamed.insert(from) } else { fault.silent.insert(from) };
+        }
+        if fault.blamed.is_empty() && fault.silent.is_empty() { Ok(()) } else { Err(fault) }
     }
 
     /// The erasure round, between the check round and the output. Every party that sees the
@@ -2058,12 +2149,11 @@ impl Net<'_> {
     }
 }
 
-/// An abort that needs no replay: `blamed` follows from the chain alone. With it go the pairs that
-/// complaints of the session made, except those of a blamed party, which are moot.
-fn blamed_from_the_chain(plan: &Plan, chain: &Chain, blamed: BTreeSet<Pid>) -> DisputeResult {
-    let mut pairs = plan.complaint_pairs(chain);
-    pairs.retain(|(a, b)| !blamed.contains(a) && !blamed.contains(b));
-    DisputeResult { blamed, pairs }
+/// An abort that needs no replay: who posted something wrong and who posted nothing follows from
+/// the chain alone. With them go the pairs that complaints of the session made, except those of
+/// an excluded party, which are moot.
+fn excluded_from_the_chain(plan: &Plan, chain: &Chain, blamed: BTreeSet<Pid>, silent: BTreeSet<Pid>) -> DisputeResult {
+    DisputeResult { blamed, silent, pairs: plan.complaint_pairs(chain) }.settled()
 }
 
 /// Run one session to completion.
@@ -2096,11 +2186,11 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
         if let Some(i) = plan.coin_of(round)
             && let Err(bad) = plan.coin(&net.chain, i)
         {
-            return SessionResult::Aborted { reason: AbortReason::Coin, dispute: blamed_from_the_chain(plan, &net.chain, bad) };
+            return SessionResult::Aborted { reason: AbortReason::Coin, dispute: excluded_from_the_chain(plan, &net.chain, bad.wrong, bad.missing) };
         }
         // A message that did not arrive is asked for, and answered, on the chain.
-        if let Err(silent) = net.settle(round, adv, traffic) {
-            return SessionResult::Aborted { reason: AbortReason::Unanswered, dispute: blamed_from_the_chain(plan, &net.chain, silent) };
+        if let Err(fault) = net.settle(round, adv, traffic) {
+            return SessionResult::Aborted { reason: AbortReason::Unanswered, dispute: excluded_from_the_chain(plan, &net.chain, fault.blamed, fault.silent) };
         }
     }
     if let Err(fail) = plan.check(&net.chain) {
@@ -2119,7 +2209,7 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
         (Kind::KeyGen { rhos, .. }, OutputInput::KeyGen) => {
             let coin = plan.coin(&net.chain, 0).expect("the coin was drawn");
             if select_rows(plan, &derive_view(plan, &net.chain, coin).y).is_none() {
-                return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult { blamed: BTreeSet::new(), pairs } };
+                return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult { pairs, ..DisputeResult::default() } };
             }
             let late = adv.delayed();
             net.erase_round(&late, adv, traffic);
@@ -2131,14 +2221,14 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
             net.late_erase(&late);
             let s_hat = net.parties.iter().filter_map(|(&p, party)| party.kept_shares().map(|s| (p, s.clone()))).collect();
             match decoded {
-                Some((t_hat, slashed, absent)) => SessionResult::Done { value: OutputValue::KeyGen { t_hat, s_hat }, slashed, absent, pairs },
+                Some((t_hat, slashed, absent)) => SessionResult::Done { value: OutputValue::KeyGen { t_hat, s_hat }, slashed, absent, pairs, benched: BTreeSet::new() },
                 None => SessionResult::OutputUndecodable,
             }
         }
         (Kind::KeyGenPacked, OutputInput::KeyGen) => {
             let pk = plan.packed();
             if pk.announced(&net.chain).insufficient {
-                return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult { blamed: BTreeSet::new(), pairs } };
+                return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult { pairs, ..DisputeResult::default() } };
             }
             let late = adv.delayed();
             net.erase_round(&late, adv, traffic);
@@ -2147,7 +2237,7 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
                 net.round(round, outs, adv, traffic);
             }
             let opened = match pk.claim_accepted(plan, &net.chain) {
-                Some(rows) => crate::packed::Opened { rows, slashed: BTreeSet::new(), absent: pk.not_ready(&net.chain) },
+                Some(rows) => crate::packed::Opened { rows, slashed: BTreeSet::new(), absent: pk.not_ready(&net.chain), benched: BTreeSet::new() },
                 None => {
                     // The claim was not confirmed by everyone who took part: the committed
                     // openings go on the chain.
@@ -2161,7 +2251,7 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
             };
             net.late_erase(&late);
             let s_hat = net.parties.iter().filter_map(|(&p, party)| party.pk.as_ref()?.kept.as_ref().map(|k| (p, k.stored.clone()))).collect();
-            SessionResult::Done { value: OutputValue::KeyGen { t_hat: pk.keys_t_hat(&opened.rows), s_hat }, slashed: opened.slashed, absent: opened.absent, pairs }
+            SessionResult::Done { value: OutputValue::KeyGen { t_hat: pk.keys_t_hat(&opened.rows), s_hat }, slashed: opened.slashed, absent: opened.absent, pairs, benched: opened.benched }
         }
         (Kind::Refresh, OutputInput::Stored(stored)) => {
             // Nothing is opened in a refresh, so nothing waits for Δ: every party erases when it
@@ -2173,7 +2263,7 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
                     out.insert(p, st.iter().zip(mask).map(|(&a, &b)| a + b).collect());
                 }
             }
-            SessionResult::Done { value: OutputValue::Shares(out), slashed: BTreeSet::new(), absent: BTreeSet::new(), pairs }
+            SessionResult::Done { value: OutputValue::Shares(out), slashed: BTreeSet::new(), absent: BTreeSet::new(), pairs, benched: BTreeSet::new() }
         }
         (Kind::Reshare, OutputInput::Stored(stored)) => {
             let old = &plan.committees[0];
@@ -2201,7 +2291,7 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
                     out.insert(p, w.iter().zip(mask).map(|(&a, &b)| a - b).collect());
                 }
             }
-            SessionResult::Done { value: OutputValue::Shares(out), slashed, absent, pairs }
+            SessionResult::Done { value: OutputValue::Shares(out), slashed, absent, pairs, benched: BTreeSet::new() }
         }
         _ => unreachable!("session kind and output input must match"),
     }

@@ -15,6 +15,31 @@
 //! from a wrong one. `r` is therefore accepted only when at least `2f + 1` votes lie on its decoded
 //! polynomials: `f + 1` of them are honest, and `f + 1` points fix a polynomial of degree `f`. With
 //! that rule `dk` is the same for everyone who releases, whatever the other votes are.
+//!
+//! **The release condition.** Among the `m` votes present let `a` be right (on the sharing fixed
+//! at generation) and `e = m - a` wrong; at most `f` validators are corrupt, so `e <= f`.
+//! - Unpacked: a key is released if and only if `a >= 2f + 1`.
+//! - Packed: if and only if `a >= 2f + 1` and the list decoder reaches the right votes, which it
+//!   does whenever every honest validator has voted ([`Params::with_widths`] admits no width for
+//!   which it would not) and otherwise when `a` is within reach of a multiplicity up to
+//!   [`MAX_MULTIPLICITY`] among the `m` votes.
+//!
+//! What is released is always the key fixed at generation; otherwise the result is an error that
+//! names nobody. With `c` validators missing that is `c + e <= n - 2f - 1`: crashed, late and
+//! corrupt validators together may number `f` at `n = 3f + 1`. A commit certificate has `n - f`
+//! signers, which is never fewer than `2f + 1`, so a release needs no more voters than the
+//! decision it follows.
+//!
+//! **Why a count, and not less.** A substituted `r` is not harmless. A valid ciphertext does not
+//! depend on `z`, but stock decapsulation answers an invalid one with `J(z || c)`. Corrupt voters
+//! who could steer the release to a `z` they fixed beforehand could post an invalid ciphertext
+//! with a body sealed under that value and decide at release, after reading the slot, whether
+//! the transaction exists; two parties that saw different sets of votes would also hold
+//! different keys for one `ek`. Binding `r` to each vote instead (a salted hash of the share
+//! posted before the coins, with a per-key fingerprint checked at degree `f`) would make wrong
+//! shares of `r` detectable one by one, at 52 bytes per validator per key of public record. It
+//! would not remove the need for every honest vote when `f` votes are wrong in `ŝ`, so it pays
+//! only for the whole share, in place of decoding.
 use crate::{
     Params,
     ext::Ext,
