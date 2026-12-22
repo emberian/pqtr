@@ -1,0 +1,26 @@
+% The bid of the introduction: 2 of 3 guardians and 3 of 4 validators.
+\begin{tikzpicture}[x=1cm,y=1cm]
+\tikzset{gate/.style={draw,rounded corners=2pt,inner sep=3pt,font=\scriptsize},
+  wr/.style={draw,minimum width=9.4mm,minimum height=8.6mm,inner sep=1pt,align=center,font=\scriptsize}}
+\node[gate] (top) at (4.05,0) {2 of 2};
+\node[anchor=west,font=\scriptsize] at (4.6,0.02) {secret $K$};
+\node[gate] (g) at (1.55,-1.0) {2 of 3};
+\node[gate] (v) at (5.75,-1.0) {3 of 4};
+\draw (top) -- (g) (top) -- (v);
+\foreach \i/\x/\n/\s/\p in {1/0.45/{G_1}/grey/g,2/1.55/{G_2}/{}/g,3/2.65/{G_3}/grey/g,4/4.1/{V_1}/grey/v,5/5.2/{V_2}/grey/v,6/6.3/{V_3}/{}/v,7/7.4/{V_4}/grey/v} {
+  \node[wr,\s] (w\i) at (\x,-2.2) {share \i\\for $\n$};
+  \draw (\p) -- (w\i.north);
+}
+\draw[decorate,decoration={brace,mirror,amplitude=3pt}] (0,-2.75) -- (3.1,-2.75) node[lbl,midway,below=4pt,align=center] {committee 1, tag $T$\\guardians};
+\draw[decorate,decoration={brace,mirror,amplitude=3pt}] (3.65,-2.75) -- (7.85,-2.75) node[lbl,midway,below=4pt,align=center] {committee 2, tag $T'$\\validators};
+\begin{scope}[yshift=-4.25cm]
+  \draw (0,0) rectangle (7.85,-0.5);
+  \draw (1.15,0) -- (1.15,-0.5) (4.65,0) -- (4.65,-0.5) (6.3,0) -- (6.3,-0.5);
+  \foreach \i in {1,...,6} \draw (1.15+0.5*\i,0) -- (1.15+0.5*\i,-0.5);
+  \foreach \i in {1,...,7} \node[font=\scriptsize] at (0.9+0.5*\i,-0.25) {\i};
+  \node[font=\scriptsize] at (0.575,-0.25) {header $h$};
+  \node[font=\scriptsize] at (5.475,-0.25) {commitment};
+  \node[font=\scriptsize] at (7.075,-0.25) {body};
+  \node[lbl,anchor=north] at (2.9,-0.53) {seven encrypted shares of 1,120 bytes};
+\end{scope}
+\end{tikzpicture}

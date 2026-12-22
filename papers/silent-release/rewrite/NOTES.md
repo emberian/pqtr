@@ -174,3 +174,53 @@ Each is in the old draft at the place given.
 6. The old draft's open reading items stand: Nielsen 2002; Daza et al. 2007; the search of formal-methods venues
    behind "we know of no earlier machine-checked proof"; the parameter sections of the lattice silent-threshold
    papers behind "we found no concrete ciphertext size".
+
+## 6. Register pass (22 December, after the abstracts)
+
+The body and both appendices were put into the field's vocabulary; `TERMS.md` has the table. The structure, the
+claims that the session does not change, and every number are those of the rewrite (the numeric tokens of the three
+files were compared before and after: none is lost, and the new ones are in the statements listed below).
+`figures/formula.tex` and `figures/ticket-lane.tex` are now copies in this directory with their labels changed, so
+that the parent's figures stay as the old draft has them.
+
+### Statements changed because the session changed (section 3 of these notes, applied)
+
+Source: `../OUTLINE-NOTES.md`, "Revision 6 input", read against the theory files in the session
+`Consensus_Release_A` (theory headers and theorem statements; no build was run for this pass). The outline notes
+record a build of the session under its own name on 22 December and say that the tree is not committed.
+
+| Piece | Was | Is | Theory read |
+|---|---|---|---|
+| Seed hash under corruption after the ciphertext | "proved on paper"; four hiding terms per leaf left as terms | Result 5 has the hash as a random oracle queried by both stages; per atom outside the initial opened set, 2(a + q_H)/2^256 and the tree's terms per challenge bit; both stages terminate. New Statement "the seed hash as a random oracle" | `Secrecy_Adaptive_Hash` (header), `Secrecy_Adaptive_Hash_GGM` (`hgleaf`, `hgterm`, `adaptive_hash_secrecy_ggm`) |
+| Policy chosen after the keys | "on paper ... the number of honest committed keys in scope replaces the number of leaves" | two statements kept apart: machine-checked for a family of N policies of one shape, at the sum of the N bounds (new Statement); on paper for any policy, in the number of committed keys | `Secrecy_Adaptive_Hash_Policy` (header, `policy_secrecy`) |
+| Several ciphertexts under corruption after the ciphertext | on paper | on paper (unchanged) | |
+| Tickets with the seed-leaf hash | bound for the KEM whose key carries the hash; "eight hiding terms per honest leaf and ticket" not covered | Result 6 for the plain KEM with the closed term 2m(m + c + mM + q_H)/2^256; every stage terminates; new assumption on the header; new Statement | `Tickets_Hash` (header, `hbound`, the three theorems) |
+| Tickets under corruption after the ciphertext | on paper (Result 5), not covered (Result 6) | machine-checked for a ticket fixed before the keys (new Statement); not for a ticket that the adversary chooses | `Tickets_Late` (header) |
+| Summed release: interleaved tags; a member corrupted before the batch | outside the statements | two new Statements; the second has a sum over the admissible corrupted sets, for fresh keys, and is not composed with the statement for the code | `Route_M_Interleave`, `Route_M_Late` (headers, `late_ind_cca`) |
+| Several ciphertexts per recipient key; the whole cascade | one challenge per key; "the cascade as a whole has no proof" | two new Statements; Appendix B.2 and B.4 cite them; the cascade is still not robust | `Recipient_Multi`, `Cascade_Whole` (headers) |
+
+The counts 5, 99 and 7,099 of admissible sets in the statement on summed release are the numbers of subsets of fewer
+than t of n members (n = 4, 7, 13; t = 2, 5, 9), with no member corrupted at the start; recomputed here.
+
+Still "in work" by the outline notes, and stated as not covered: the bound in the number of committed keys as a
+checked statement; several ciphertexts under corruption after the ciphertext; a policy per ticket challenge; a
+ticket chosen by the adversary together with corruption after the ciphertext; summed release under late corruption
+without the sum over sets.
+
+### Prior art for the machine-checked proofs
+
+`../../PRIOR-ART-MECHANIZED.md`, section 1. The novelty paragraph now says: among published papers and preprints
+we know of no earlier machine-checked security proof of a threshold encryption or threshold decryption scheme, with
+or without joint setup. It cites the two nearest works, each read in the local ePrint mirror for this pass (title
+page and abstract): ePrint 2026/3186 (EasyCrypt proofs for stake-based threshold multisignatures, adaptive
+corruption) and ePrint 2019/922 (EasyCrypt, secret sharing and proactive multiparty computation). The search
+behind the sentence was a title search of the ePrint mirror and the works listed in that note; proceedings of
+CPP, ITP and CSF as such and repositories without a paper were not searched, and the sentence is worded as what
+we know of.
+
+### Other changes that are more than wording
+
+- "Ticket" is defined at first use as the term of Herold's post (checked in the saved text of the post: "a
+  transaction ticket ... reserves some gas in one of the following blocks").
+- "Opened" is defined in Section 4 before it is used.
+- Table 2 lists the new theorem names beside the old ones.

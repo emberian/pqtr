@@ -1,13 +1,13 @@
 \section{Full statements}\label{app:statements}
 
 Every statement below is machine-checked in Isabelle/CryptHOL. Under each statement are its theory and the
-names of its theorems in the development. An advantage is always that of a reduction or test that
+names of its theorems in the development. An advantage is always that of a reduction or distinguisher that
 the development defines explicitly. ``The tree's terms'' for a path are those of Result~\ref{res:tree}: one
 advantage against the length-doubling generator per bit and one against the seed expansion. Every locale of
-assumptions has an instance, with trivial functions and the field $\GF(3329)$, which shows that the
+assumptions has an interpretation, with trivial functions and the field $\GF(3329)$, which shows that the
 assumptions are consistent and nothing more.
 
-\subsection*{Sharing, agreement, evidence}
+\subsection*{Sharing, consistency, evidence}
 
 \begin{stm}[sharing along a formula]\label{stm:sharing}
 For a well-formed formula and a set of atoms that satisfies it, reconstruction from the shares at the leaves of
@@ -17,17 +17,17 @@ needs $k$ children), is the same for any two secrets.
 \src{Formula\_Sharing}{\isa{recon\_dist}, \isa{share\_private}}
 \end{stm}
 
-\begin{stm}[agreement of two openings]\label{stm:agree}
+\begin{stm}[consistency of two decryptions]\label{stm:agree}
 Let the formula of a policy be well formed, and let two lists of releases each regenerate the policy's keys for
 a satisfying set. If no leaf fails for either list on the key $K$ that the other reconstructs from a given
-ciphertext, then both openings of that ciphertext, under one context, are equal: the same plaintext or the same
-error.
+ciphertext, then both decryptions of that ciphertext, under one context, are equal: the same plaintext or the
+same error.
 \src{Construction\_A}{\isa{agreement\_core}}
 \end{stm}
 
-\begin{stm}[the agreement game]
-The adversary outputs a ciphertext and two openers, each a policy with keys of its choice, a context and a list
-of releases. It wins if both hold enough admitted releases, neither refuses the header, and their outcomes
+\begin{stm}[the consistency game]
+The adversary outputs a ciphertext and two decryptors, each a policy with keys of its choice, a context and a
+list of releases. It wins if both hold enough admitted releases, neither refuses the header, and their results
 differ: two plaintexts, a plaintext and an error, or two errors. The probability that it wins is at most the
 advantage of an explicit finder of a collision in the map from policy and context to header, plus the
 probability that an explicit reduction outputs a seed, a key $K$, a header digest and a leaf at which
@@ -37,23 +37,23 @@ decapsulation under the seed's key fails on the encapsulation made with the coin
 
 \begin{stm}[the game's ciphertext is the scheme's]
 The ciphertext of the secrecy games, with coefficients, coins and body key taken from the hashes of $K$ and
-$h$, is the wire form of the sealing function of Statement~\ref{stm:agree}. If a list of releases regenerates
-the keys of a satisfying set, no leaf fails for it at $K$, and the body encryption is correct, the opener of
-Statement~\ref{stm:agree} returns the message.
+$h$, is the wire form of the output of the encryption function of Statement~\ref{stm:agree}. If a list of
+releases regenerates the keys of a satisfying set, no leaf fails for it at $K$, and the body encryption is
+correct, the decryption procedure of Statement~\ref{stm:agree} returns the message.
 \src{Scheme}{\isa{enc\_with\_is\_seal}, \isa{challenge\_opens}}
 \end{stm}
 
 \begin{stm}[evidence against an honest member]
 Let a member's tags be distinct and its commitment honestly built from seeds. If evidence is valid against that
 commitment, then either the list of values that the verifier hashed and the list that the member hashed contain
-two different values with the same hash, or the evidence is an equivocation whose two releases carry the
+two different values with the same hash, or the evidence is an equivocation whose two releases contain the
 member's own seeds for two conflicting tags.
 \src{Evidence}{\isa{evidence\_sound}}
 \end{stm}
 
 \begin{stm}[the framing game]
-The adversary sees the seed hash and the key of each of a member's tags, names a set of tags to be released,
-receives their seeds, and outputs evidence. It wins if no two named tags conflict and the evidence is valid. It
+The adversary sees the seed hash and the key of each of a member's tags, chooses a set of tags to be released,
+receives their seeds, and outputs evidence. It wins if no two chosen tags conflict and the evidence is valid. It
 wins with probability at most the advantage of an explicit collision finder against $H$ plus, for each tag, the
 advantage of an explicit inverter that is given $(H(\sigma), ek)$ for a fresh seed and must output $\sigma$.
 With the seeds taken from the member's tree, the tree's terms for the shape of that tree are added.
@@ -63,7 +63,7 @@ With the seeds taken from the member's tree, the tree's terms for the shape of t
 \subsection*{Static secrecy}
 
 \begin{stm}[the punctured tree]
-Result~\ref{res:tree}, for any shape of subtree below the prefix and any test.
+Result~\ref{res:tree}, for any shape of subtree below the prefix and any distinguisher.
 \src{GGM}{\isa{puncture\_forward\_secure}}
 \end{stm}
 
@@ -72,17 +72,17 @@ Let the opened set, with the atoms whose keys the adversary registers, be fixed 
 first stage receives every public key and the seeds of the opened atoms and outputs its keys, a context and two
 messages. The second receives the ciphertext. Both query a random oracle that maps a point $(K', h')$ to all
 coefficients, all coins and the body key for that point. Let the second stage always terminate and the two
-stages together ask at most $q_D$ points. The advantage is at most
+stages together query at most $q_D$ points. The advantage is at most
 \[ \sum_{l}\,\sum_{b}\,\sum_{D} \bigl(\Adv^{\mathrm{cpa}}_{l,b,D} + \Adv^{\mathrm{mask}}_{l,b,D}\bigr)
    + \Adv^{\mathrm{body}} + \frac{2 q_D}{|\mathcal{K}|}, \]
-with $l$ over the leaves, $b$ over the challenge bit and $D$ over the two tests of Result~\ref{res:static}. The
+with $l$ over the leaves, $b$ over the challenge bit and $D$ over the two events of Result~\ref{res:static}. The
 terms of a leaf whose atom is opened are zero. $\mathcal{K}$ is the space of message keys.
 \src{Secrecy\_ROM}{\isa{rom\_secrecy}}
 \end{stm}
 
 \begin{stm}[static secrecy with seeds from the trees]
 Statement~\ref{stm:rom} with the seeds of the policy's atoms taken from the members' trees, for an adversary
-that is also handed every node beside the paths to those atoms. The bound gains, for each challenge bit, the
+that is also given every node beside the paths to those atoms. The bound gains, for each challenge bit, the
 tree's terms for those paths.
 \src{Secrecy\_GGM}{\isa{ggm\_secrecy}}
 \end{stm}
@@ -97,46 +97,74 @@ alone.
 \src{Leaf\_Hiding, Leaf\_Hiding\_GGM}{\isa{leaf\_secrecy}, \isa{leaf\_ggm\_secrecy}}
 \end{stm}
 
-\begin{stm}[a branch that lost]\label{stm:branch}
-Fix a lane, an outcome of it that is realized and another that is not. The policy's honest atoms are the
-members' tags for the second. The first stage is given, for every honest member, the node of the realized tag
-and the nodes that the member keeps after puncturing the lane. The advantage is at most the bound of
-\isa{ggm\_secrecy} for the policy of the outcome that was not realized.
+\begin{stm}[an outcome that was not decided]\label{stm:branch}
+Fix an instance, an outcome of it that is decided and another that is not. The policy's honest atoms are the
+members' tags for the second. The first stage is given, for every honest member, the node of the decided tag
+and the nodes that the member keeps after puncturing the instance. The advantage is at most the bound of
+\isa{ggm\_secrecy} for the policy of the outcome that was not decided.
 \src{Tickets}{\isa{branch\_secrecy}}
 \end{stm}
 
 \subsection*{Corruption after the ciphertext}
 
-\begin{stm}[late corruption, abstract key material]
-Result~\ref{res:late} for abstract key material: a key state, the seed of each atom as a function of it,
-opening queries that each cover a set of atoms and return a function of the key state, and for each atom a
-\emph{punctured view} from which everything but that atom's seed can be computed. The term of a leaf is two
-IND-CPA advantages, $2 q_P \delta$ for $\delta$ a bound on the probability of any single KEM secret, and two
-advantages in telling the atom's punctured view and seed from an ideal view and a fresh seed. To these are
-added $2 q_D / |\mathcal{K}|$ and one advantage against the body. Before the challenge the first stage queries
-both oracles and may open only inside the fixed set.
+\begin{stm}[corruption after the ciphertext, abstract key material]\label{stm:adaptive}
+The game of Result~\ref{res:late} without the seed hashes, for abstract key material: a key state, the seed of
+each atom as a function of it, opening queries that each cover a set of atoms and return a function of the key
+state, and for each atom a \emph{punctured view} from which everything but that atom's seed can be computed.
+The bound is~\eqref{eq:late} in this form: the term of a leaf is two IND-CPA advantages, $2 q_P \delta$ for
+$\delta$ a bound on the probability of any single KEM secret, and two advantages in distinguishing the atom's
+punctured view and seed from an ideal view and a fresh seed. To these are added $2 q_D / |\mathcal{K}|$ and one
+advantage against the body. Before the challenge the first stage queries both oracles and may open only inside
+the fixed set.
 \src{Secrecy\_Adaptive}{\isa{adaptive\_secrecy}}
 \end{stm}
 
-\begin{stm}[late corruption, seeds from the trees]
-The instance with one tree per member, seeds at the nodes of the atoms' paths, and opening queries for a seed or
-for a single node. A node covers every atom of its tree whose path is not separated from the node's. The two
-advantages against the punctured view become the tree's terms for the atom's path. This is
-Result~\ref{res:late}.
+\begin{stm}[corruption after the ciphertext, seeds from the trees]\label{stm:adaptiveggm}
+The interpretation with one tree per member, seeds at the nodes of the atoms' paths, and opening queries for a
+seed or for a single node. A node covers every atom of its tree whose path is not separated from the node's.
+The two advantages against the punctured view become the tree's terms for the atom's path. The bound
+is~\eqref{eq:late}.
 \src{Secrecy\_Adaptive\_GGM}{\isa{adaptive\_secrecy\_ggm}}
 \end{stm}
 
 \begin{stm}[keys that carry a function of the seed]
 The same for the KEM whose public key is the pair of the encapsulation key and any fixed function of the seed.
 Each IND-CPA advantage against that KEM is at most one against the KEM without the function, for an adversary
-that draws the function's value itself, plus two advantages in telling the function's value on a fresh seed from
-an independent value, given the encapsulation key. The two hiding advantages are left as terms: four per leaf.
+that draws the function's value itself, plus two advantages in distinguishing the function's value on a fresh
+seed from an independent value, given the encapsulation key. The two hiding advantages are left as terms: four
+per leaf.
 \src{Secrecy\_Adaptive\_GGM, Tickets}{\isa{adaptive\_secrecy\_labelled}, \isa{labelled\_cpa}}
 \end{stm}
 
-\begin{stm}[two lemmas of the late-corruption proof]
+\begin{stm}[the seed hash as a random oracle]\label{stm:adaptivehash}
+Statements~\ref{stm:adaptive} and~\ref{stm:adaptiveggm} in the game where a seed is a pair whose second
+component $z$ is uniform over a finite set $Z$, the encapsulation key is a function of the first component,
+every public key is shown with the value of a uniformly random function on its seed, and both stages query that
+function beside the other two oracles, at no more than $q_H$ points. An opening returns the seeds of the atoms
+that it covers. With both stages terminating and $a$ atoms, the advantage is at most the bound of
+Statement~\ref{stm:adaptive} for the KEM whose public key is the encapsulation key alone, plus, for each atom
+that is not opened from the start and each challenge bit, $(a + q_H)/|Z|$ and one advantage against that atom's
+punctured view. With seeds from the trees the latter is the tree's terms for the atom's path. This is
+Result~\ref{res:late}.
+\src{Secrecy\_Adaptive\_Hash, Secrecy\_Adaptive\_Hash\_GGM}{\isa{adaptive\_hash\_hop},
+\isa{adaptive\_hash\_secrecy}, \isa{adaptive\_hash\_secrecy\_ggm}}
+\end{stm}
+
+\begin{stm}[a policy chosen after the keys, from a family]\label{stm:policy}
+In the game of Statement~\ref{stm:adaptivehash} for abstract key material, let the first stage, after it has
+seen the keys with their seed hashes and has queried the oracles, choose the policy together with the context
+and the messages, from a family of $N$ formulas over the atoms. The formulas have one shape: the same gates and
+leaf positions, with any atom at any leaf. None of them is satisfied by the initial opened set. Under the
+premises of Statement~\ref{stm:adaptivehash}, the advantage is at most the sum, over the $N$ formulas, of that
+statement's bound for the formula. The term of a formula is for the adversary that continues when the chosen
+formula is that one and stops otherwise; no policy is guessed. A bound in which each honest key is counted once,
+whatever the number of policies, is not part of this statement.
+\src{Secrecy\_Adaptive\_Hash\_Policy}{\isa{hp\_split}, \isa{policy\_secrecy}}
+\end{stm}
+
+\begin{stm}[two lemmas of the proof for corruption after the ciphertext]
 In the world of the IND-CPA game where the challenge key is independent of the encapsulation, the reduction for
-a leaf outputs 1 with probability at most $q_P \delta$: a uniform KEM secret is named in a pad query with that
+a leaf outputs 1 with probability at most $q_P \delta$: a uniform KEM secret occurs in a pad query with that
 probability. And the ciphertext of the game is that of Statement~\ref{stm:rom} with the pad added to the share.
 \src{Secrecy\_Adaptive}{\isa{cpa\_redA\_random}, \isa{act\_is\_enc\_with}}
 \end{stm}
@@ -149,29 +177,56 @@ of the $d$ bits of $j$ if and only if $j \in S$.
 \src{Tickets}{\isa{cover\_exact}}
 \end{stm}
 
-\begin{stm}[a ticket fixed in advance]
+\begin{stm}[a ticket fixed in advance]\label{stm:ticketstatic}
 For a ticket fixed before the keys, and an adversary whose first stage holds what the reduction of
 Result~\ref{res:ticket} computes for it, the advantage is at most the bound of \isa{ggm\_secrecy} for that
-ticket's policy and the KEM whose public key carries the seed-leaf hash. And for a list fixed in advance, the
-nodes that a member keeps after resolving, its release and the seeds of all excluded tickets are an instance
-of Result~\ref{res:tree}: the excluded seeds are indistinguishable from fresh ones given the rest.
+ticket's policy and the KEM whose public key carries the seed-leaf hash as a fixed function of the seed. And
+for a list fixed in advance, the nodes that a member keeps after the decision, its release and the seeds of all
+excluded tickets are a special case of Result~\ref{res:tree}: the excluded seeds are indistinguishable from
+fresh ones given the rest.
 \src{Tickets}{\isa{ticket\_static\_secrecy}, \isa{resolved\_forward\_secure}}
 \end{stm}
 
-\begin{stm}[a ticket that the adversary names]
-Result~\ref{res:ticket}, first part: the adversary names the ticket after it has seen every table, and the
-outcome and the list after the ciphertext. With the two later stages terminating and at most $q_D$ oracle
-points in all, the advantage is at most the sum over the $M$ tickets of the bound of
-\isa{ticket\_static\_secrecy}.
+\begin{stm}[a ticket that the adversary chooses]\label{stm:ticketadaptive}
+The adversary chooses the ticket after it has seen every table, and the outcome and the list after the
+ciphertext. With the two later stages terminating and at most $q_D$ oracle points in all, the advantage is at
+most the sum over the $M$ tickets of the bound of \isa{ticket\_static\_secrecy}.
 \src{Tickets\_Adaptive}{\isa{ticket\_adaptive\_secrecy}}
 \end{stm}
 
-\begin{stm}[several ciphertexts to tickets]
+\begin{stm}[several ciphertexts to tickets]\label{stm:ticketmulti}
 For $k$ challenge ciphertexts to tickets of one tag, chosen one after another under one policy over the
-members, and one resolution that includes none of them, the advantage is at most the sum of $k$ advantages in
-the single-challenge game, hence of $k$ bounds of the previous statement, each with $k - 1$ oracle points added
-to the adversary's own: one for every challenge that the reduction seals itself.
+members, and one decision whose list includes none of them, the advantage is at most the sum of $k$ advantages
+in the single-challenge game, hence of $k$ bounds of the previous statement, each with $k - 1$ oracle points
+added to the adversary's own: one for every challenge that the reduction encrypts itself.
 \src{Tickets\_Multi}{\isa{multi\_hybrid}, \isa{ticket\_multi\_secrecy}}
+\end{stm}
+
+\begin{stm}[tickets with the seed-leaf hash as a random oracle]
+Statements~\ref{stm:ticketstatic}, \ref{stm:ticketadaptive} and~\ref{stm:ticketmulti} in the game where the
+seed leaf of a ticket is the value of a uniformly random function on the ticket's index and the seed, and every
+stage queries that function, at no more than $q_H$ points in all. Every stage terminates, and the header
+depends on no key other than those of the committee's members. For a ticket $j$ fixed in advance the bound is
+that of \isa{rom\_secrecy} for the policy of ticket $j$ and the KEM whose public key is the encapsulation key
+alone, plus the tree's terms for each challenge bit, plus
+$2\,m\,(m + c + m\,2^d + q_H)/|Z|$ for $m$ honest and $c$ corrupted members and $2^d$ tickets. For a ticket that
+the adversary chooses it is the sum of these bounds over the tickets, and for $k$ ciphertexts it is $k$ such
+sums, each with $k - 1$ more points of each oracle. This is Result~\ref{res:ticket}.
+\src{Hash\_Inline, Tickets\_Hash}{\isa{hticket\_static}, \isa{hticket\_adaptive\_secrecy}, \isa{hmulti\_hybrid},
+\isa{hticket\_multi\_secrecy}}
+\end{stm}
+
+\begin{stm}[a ticket under corruption after the ciphertext]\label{stm:ticketlate}
+Fix one ticket of one tag before the keys, with the policy of that ticket and the seed leaves hashed by a
+random oracle. Statement~\ref{stm:adaptivehash} with seeds from the trees holds for it, in the game in which
+the adversary corrupts members adaptively by asking for nodes of their trees. The master secret of a member that
+has not punctured the instance opens exactly that member's atom, and is returned as long as the members
+corrupted so far, with this one, do not satisfy the policy. What a member holds after it has punctured the
+instance, the node of every other ticket, and the release for any list that omits the ticket open no atom, and
+are returned at any time, also before the ciphertext. The sum of this statement over the tickets, for a ticket
+that the adversary chooses, is not proved.
+\src{Tickets\_Late}{\isa{ticket\_late\_secrecy}, \isa{cov\_master}, \isa{cov\_other\_ticket},
+\isa{cov\_release}, \isa{cov\_lane}, \isa{cov\_outcome}, \isa{kept\_state}}
 \end{stm}
 
 \subsection*{Summed release (Appendix~\ref{app:sum})}
@@ -179,31 +234,31 @@ to the adversary's own: one for every challenge that the reduction seals itself.
 \begin{stm}[the view depends on the sum only]\label{stm:sumview}
 For any field, any $n$ and $t$, any set $C$ of fewer than $t$ members and any two lists of vectors of equal
 length with the same sum: the masked vectors, the sums of all members and the shares of the members in $C$,
-with all orders honestly dealt, have the same distribution for both lists.
+with all orders honestly generated, have the same distribution for both lists.
 \src{Linear\_Release}{\isa{view\_depends\_only\_on\_sum}}
 \end{stm}
 
 \begin{stm}[two batches; an altered share]\label{stm:twobatch}
 If $t$ members sum a batch and $t$ members sum the same batch without one order, the two interpolated totals
 differ by exactly the mask of that order. And if one member's masked share in one order of a batch is replaced,
-the batch rule gives the same verdict, the same honest orders count as contained, and that member's sum moves by
-the difference of the two masked shares.
+the batch rule gives the same verdict, the same honest orders count as contained, and that member's sum changes
+by the difference of the two masked shares.
 \src{Route\_M\_Code}{\isa{two\_batches\_open\_one\_mask}, \isa{altered\_share\_is\_a\_known\_shift}}
 \end{stm}
 
 \begin{stm}[summed release]\label{stm:sum}
-Fix a set $C$ of fewer than $t$ corrupted members before key generation. Each honest member has a master, and
-its KEM key and its signature key for the tag come from the node at the tag's path. The adversary receives every
-node beside that path in each honest member's tree and the honest members' encapsulation and verification keys.
-It chooses the corrupted members' keys and, for each of $N$ honest orders, two vectors. It receives the orders
-sealed for one of the two families, each expanded from one dealer seed, and outputs any batch: honest orders
-verbatim, altered or dropped, and orders of its own. If the batch rule accepts, it receives every honest
-member's signed sum. Its advantage counts only if the two families agree in their sum over the honest orders
-that the batch contains. An honest order counts as contained if its header, masked vector and KEM ciphertexts
-are in the batch, whatever happened to its masked shares. With $E = N(n - |C|)$ honest encapsulations and
-$L = N(N-1)(n - |C|)$, the advantage is at most $2E$ times the probability that an honest encapsulation fails to
-decapsulate, plus $2L$ times the probability that two honest encapsulations to one key coincide, plus, for each
-challenge bit,
+Fix a set $C$ of fewer than $t$ corrupted members before key generation. Each honest member has a master
+secret, and its KEM key and its signature key for the tag come from the node at the tag's path. The adversary
+receives every node beside that path in each honest member's tree and the honest members' encapsulation and
+verification keys. It chooses the corrupted members' keys and, for each of $N$ honest orders, two vectors. It
+receives the orders encrypted for one of the two families, each expanded from one dealer seed, and outputs any
+batch: honest orders verbatim, altered or dropped, and orders of its own. If the batch rule accepts, it
+receives every honest member's signed sum. Its advantage counts only if the two families agree in their sum
+over the honest orders that the batch contains. An honest order counts as contained if its header, masked
+vector and KEM ciphertexts are in the batch, whatever happened to its masked shares. With $E = N(n - |C|)$
+honest encapsulations and $L = N(N-1)(n - |C|)$, the advantage is at most $2E$ times the probability that an
+honest encapsulation fails to decapsulate, plus $2L$ times the probability that two honest encapsulations to
+one key coincide, plus, for each challenge bit,
 \begin{itemize}
 \item one single-key advantage per honest encapsulation, in the game with one real-or-random challenge followed
   by one list of decapsulation queries asked together;
@@ -220,9 +275,32 @@ Nothing is assumed about the adversary or about the signature scheme.
 \begin{stm}[several tags in order]\label{stm:sumtags}
 For $T$ tags played one after another, with the adversary seeing all keys at the start and carrying its state
 from tag to tag, the advantage is at most the sum of $T$ single-tag advantages of explicit reductions. Here the
-keys of different tags are independent and the dealing is uniform. This statement and the previous one are not
+keys of different tags are independent and the sharing is uniform. This statement and the previous one are not
 composed.
 \src{Route\_M\_Tags}{\isa{route\_m\_tags}}
+\end{stm}
+
+\begin{stm}[several tags, interleaved]\label{stm:suminterleave}
+The adversary makes two kinds of query, in any order and each for a tag of its choice. One asks for honest
+orders of a tag to be encrypted: the adversary chooses the header parts, the two families of vectors and the
+corrupted members' keys. The other fixes the batch of a tag: the adversary receives every honest member's sum,
+or nothing if the batch rule refuses the batch. The orders of a tag are encrypted once and its batch is fixed
+once, afterwards. One hidden bit selects the family in every tag. The advantage is at most the bound of
+Statement~\ref{stm:sumtags}, with no premise on the adversary. The keys of different tags are independent, and
+the corrupted set is fixed before the keys and is the same for every tag.
+\src{Route\_M\_Interleave}{\isa{route\_m\_interleaved}, \isa{route\_m\_interleaved\_ind\_cca}}
+\end{stm}
+
+\begin{stm}[summed release, corruption up to the batch]\label{stm:sumlate}
+The adversary corrupts members one at a time, while it sees the keys and while it sees the encrypted orders,
+until it fixes the batch. A corruption returns the member's seed. A member corrupted in this way does not
+release, and the corrupted members remain fewer than $t$. The advantage is at most the sum, over the sets of
+fewer than $t$ members that contain those corrupted from the start, of the bound for the game with that set
+corrupted before key generation. With no member corrupted at the start there are 5 such sets at $n = 4$ and
+$t = 2$, 99 at $n = 7$ and $t = 5$, and 7,099 at $n = 13$ and $t = 9$. In this statement the keys are fresh and
+independent, the sharing is uniform, and the pad is a pseudorandom function of the KEM secret. It is not
+composed with Statement~\ref{stm:sum}.
+\src{Route\_M\_Late}{\isa{late\_split}, \isa{late\_secure}, \isa{late\_ind\_cca}}
 \end{stm}
 
 \subsection*{Recipients and mixers (Appendices~\ref{app:modes} and~\ref{app:tickets})}
@@ -238,11 +316,32 @@ one one-time IND-CCA advantage against the body. There is one challenge per reci
 \src{Recipient\_CCA}{\isa{recipient\_cca\_secrecy}}
 \end{stm}
 
+\begin{stm}[several ciphertexts to one recipient key]\label{stm:recipientmulti}
+For $k$ challenge ciphertexts to one recipient key, made in rounds, with one hidden bit for all rounds and a
+decryption oracle that is available throughout and refuses every challenge made so far, the advantage is at
+most the sum of $k$ single-challenge advantages of explicit adversaries, hence $k$ times the bound of
+Statement~\ref{stm:recipient}.
+\src{Recipient\_Multi}{\isa{recipient\_multi}, \isa{recipient\_multi\_cca}}
+\end{stm}
+
 \begin{stm}[one honest mixer]\label{stm:mixer}
-Two honest items carry two payloads in one order or the other. The adversary sees both items, chooses the batch
-that an honest mixer opens, and sees everything that the mixer puts out. A batch that holds exactly one of the
-two items ends the game. The advantage is at most four times the failure probability above plus two advantages
-in the game of Statement~\ref{stm:recipient}. With each layer's coins expanded from the buyer's 32 bytes, as in
-the code, four advantages against that expansion are added. This is one honest mixer and two honest items.
+Two honest items contain two payloads in one order or the other. The adversary sees both items, chooses the
+batch that an honest mixer decrypts, and sees everything that the mixer outputs. A batch that contains exactly
+one of the two items ends the game. The advantage is at most four times the failure probability above plus two
+advantages in the game of Statement~\ref{stm:recipient}. With each layer's coins expanded from the buyer's 32
+bytes, as in the code, four advantages against that expansion are added. This is one honest mixer and two
+honest items.
 \src{Mixer\_CCA, Cascade\_Layer}{\isa{mixer\_unlinkable}, \isa{cascade\_layer\_unlinkable}}
+\end{stm}
+
+\begin{stm}[a cascade with one honest mixer]\label{stm:cascade}
+A cascade is a list of mixers with one honest mixer at any position. The adversary chooses the keys of all
+other mixers after it has seen the honest mixer's key, and plays them: it receives every hidden value as the
+buyers post it, chooses the batch that the honest mixer is given, and sees what the honest mixer outputs. It
+chooses the commitments of the honest buyers and a sequence of swaps of two buyers. Either buyer $i$ hides the
+$i$-th commitment, or the buyers hide the commitments after the swaps have been applied. A batch that contains
+some but not all of the honest buyers' items as they reach the honest mixer ends the game. The advantage is at
+most the sum, over the swaps, of the bound of Statement~\ref{stm:mixer} for one layer. Any reassignment of the
+commitments of $N$ buyers is a sequence of at most $N - 1$ swaps.
+\src{Cascade\_Whole}{\isa{cascade\_unlinkable}, \isa{cascade\_unlinkable\_layer}}
 \end{stm}
