@@ -8,6 +8,14 @@
 //! Every byte that a party sends is counted: 12-bit field elements, 20-byte extension elements,
 //! 32-byte hashes, the Merkle path of every point-to-point message, and the signed round roots
 //! (36 bytes and an ML-DSA-65 signature of 3,309 bytes per party and point-to-point round).
+//! Chain posts other than roots are charged their body: the chain is taken to authenticate their
+//! author. `--detail` also prints what they would cost with a signature of their own.
+//!
+//! What a clean session leaves out is measured by three more modes, each with one corrupt party:
+//! `--cheat` (a wrong dealt share: an aborted session with its dispute, then a clean one),
+//! `--withhold` (a withheld message: a complaint and its answer on the chain, no abort) and
+//! `--fallback` (a withheld coin of the claim check: the openings go on the chain). `--release`
+//! times the release of a packed key shared by a trusted dealer, with silent and wrong votes.
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_mpc::{FnAdversary, Honest, Params, Round, Share};
 use std::time::Instant;
@@ -112,7 +120,14 @@ fn detail(p: Params, keys: usize) {
     println!("\nsent per validator per key: {:.1} B = bodies {:.1} + paths {:.1} + signed roots {:.1} + other posts {:.1}", per(payload + paths + roots + posts), per(payload), per(paths), per(roots), per(posts));
     println!("chain per key (what every validator downloads): {:.1} B = signed roots {:.1} + other posts {:.1} (of which the public key itself: 1152)", (roots + posts) as f64 / keys as f64, roots as f64 / keys as f64, posts as f64 / keys as f64);
     let worst = (0..n).map(|i| tr.p2p_bytes.get(&i).copied().unwrap_or(0) + tr.chain_bytes.get(&i).copied().unwrap_or(0)).max().unwrap();
-    println!("largest sender: {:.1} B per key", worst as f64 / keys as f64);
+    println!("largest sender: {:.1} B per key ({:.1} times the mean)", worst as f64 / keys as f64, worst as f64 * n as f64 / (payload + paths + roots + posts) as f64);
+    let unsigned = tr.chain_posts - tr.signatures;
+    println!(
+        "chain posts: {} signed roots and {unsigned} others, charged their body only. With an ML-DSA-65 signature of its own on each of those: {:.1} B more sent per validator per key, {:.1} B more on the chain per key",
+        tr.signatures,
+        per(unsigned * 3309),
+        (unsigned * 3309) as f64 / keys as f64
+    );
     println!("\ndeal round bodies by purpose (from the message layout; B/validator/key):");
     let deal_total: usize = layout.deal_breakdown().iter().map(|(_, e)| e).sum();
     for (name, elements) in layout.deal_breakdown() {
@@ -141,6 +156,103 @@ fn detail(p: Params, keys: usize) {
     assert_eq!(kem::decapsulate(&kem::MlKem768PrivateKey::from(*dk), &ct), ss);
 }
 
+/// One session with one corrupt party (validator 1) that deviates by `act`, then what it cost.
+fn deviation(p: Params, keys: usize, what: &str, act: impl FnMut(&pqtr_mpc::AdvCtx<'_>, usize, pqtr_mpc::Outgoing) -> pqtr_mpc::Outgoing) {
+    let n = p.n();
+    let mut adv = FnAdversary { corrupt: [1usize].into_iter().collect(), act };
+    let t0 = Instant::now();
+    let out = p.generate_keys(&rhos(keys), &mut adv).unwrap();
+    let (tr, r) = (&out.report.traffic, &out.report);
+    let chain: usize = tr.chain_bytes.values().sum();
+    let round_posts = |pick: &dyn Fn(&Round) -> bool| tr.by_round.iter().filter(|(round, _)| pick(round)).map(|(_, t)| t.posts).sum::<usize>();
+    println!(
+        "{what}, n = {n}, ell = {}, keys = {keys}: attempts {}, first abort {:?}, excluded {:?}, slashed {:?}, absent {:?}, pairs {}",
+        p.width(),
+        r.attempts.len(),
+        r.attempts[0].reason,
+        r.excluded,
+        r.slashed,
+        r.absent,
+        r.pairs.len()
+    );
+    println!(
+        "  sent per validator per key {:.0} B (point to point {:.0}, chain {:.0}); chain in all {:.2} MB = {:.1} kB per key; {} rounds; {:.0} ms",
+        tr.mean_bytes_per_party_per_key(),
+        tr.mean_p2p_bytes_per_party_per_key(),
+        tr.mean_chain_bytes_per_party_per_key(),
+        chain as f64 / 1e6,
+        chain as f64 / 1e3 / keys as f64,
+        tr.rounds,
+        t0.elapsed().as_secs_f64() * 1000.0
+    );
+    println!(
+        "  of the chain: dispute reveals {:.2} MB, complaints {} B, answers {} B, openings of the fallback {:.1} kB ({:.1} kB per key)",
+        round_posts(&|r| *r == Round::Dispute) as f64 / 1e6,
+        round_posts(&|r| matches!(r, Round::Complain(_))),
+        round_posts(&|r| matches!(r, Round::Answer(_))),
+        round_posts(&|r| *r == Round::ChainOpen) as f64 / 1e3,
+        round_posts(&|r| *r == Round::ChainOpen) as f64 / 1e3 / keys as f64
+    );
+}
+
+/// Release of one packed key at `n`, shared by a trusted dealer: times with silent and wrong votes.
+fn release(p: Params) {
+    use pqtr_mpc::{field::F, gs::gs_params, sharing};
+    let (n, f, w, d) = (p.n(), p.f(), p.stored_width(), p.degree());
+    let mut seed = [0u8; 64];
+    getrandom::fill(&mut seed).unwrap();
+    let kp = kem::generate_key_pair(seed);
+    let ek: [u8; 1184] = *kp.pk();
+    let mut s_hat = vec![F(0); 768];
+    assert!(pqtr_mpc::ring::decode_canonical(&kp.sk()[..1152], &mut s_hat));
+    let mut def = sharing::slot_points(w);
+    def.extend_from_slice(&sharing::parties(n)[..f]);
+    let m = sharing::interpolate(&def, &sharing::parties(n));
+    let mut data = vec![Vec::with_capacity(p.blocks()); n];
+    for b in 0..p.blocks() {
+        let mut vals = s_hat[b * w..(b + 1) * w].to_vec();
+        vals.extend_from_slice(&sharing::random(f));
+        for (j, row) in m.chunks_exact(def.len()).enumerate() {
+            data[j].push(sharing::dot(row, &vals));
+        }
+    }
+    let shares: Vec<Share> = data.into_iter().enumerate().map(|(j, d)| Share::from_raw(j, d)).collect();
+    let dk = p.release(&ek, &shares).unwrap();
+    println!("release, n = {n}, f = {f}, stored width {w}, degree {d}, vote {} B\n", p.release_bytes());
+    println!("| silent | wrong | votes | right votes | multiplicity | ms | outcome |\n|---:|---:|---:|---:|---:|---:|---|");
+    // Votes: `missing` honest validators and `silent` corrupt ones do not vote, `wrong` corrupt ones vote wrong.
+    let run = |silent: usize, wrong: usize, missing: usize| {
+        let votes: Vec<Share> = shares
+            .iter()
+            .filter(|s| s.index() >= silent && s.index() < n - missing)
+            .map(|s| if s.index() < silent + wrong { Share::from_raw(s.index(), s.fields().iter().map(|&x| x + F(1 + s.index() as u16 % 7)).collect()) } else { s.clone() })
+            .collect();
+        let (m, right) = (votes.len(), votes.len() - wrong);
+        let unique = 2 * wrong + d + 1 <= m;
+        let mult = (1..=24).find(|&s| gs_params(m, d, right, s).is_some());
+        let t0 = Instant::now();
+        let res = p.release_attributed(&ek, &votes);
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        let outcome = match &res {
+            Ok(rep) if rep.dk[..] == dk[..] => format!("released, {} named", rep.bad_validators.len()),
+            Ok(_) => "WRONG KEY".into(),
+            Err(e) => format!("{e:?}"),
+        };
+        let how = if unique { "unique".to_string() } else { mult.map_or("above 24".into(), |s| s.to_string()) };
+        println!("| {silent} | {wrong} | {m} | {right} | {how} | {ms:.1} | {outcome} |");
+    };
+    run(0, 0, 0);
+    for silent in [0, f / 6, f / 3, f / 2, 2 * f / 3, f] {
+        run(silent, f - silent, 0);
+    }
+    // Honest votes missing as well, with all f corrupt votes wrong: up to the last number of votes
+    // that is decodable at all, and one below it.
+    let fewest = (d + 1..=n).find(|&m| 2 * f + d + 1 <= m || gs_params(m, d, m - f, 24).is_some()).unwrap();
+    for missing in [(n - fewest) / 4, (n - fewest) / 2, n - fewest, n - fewest + 1] {
+        run(0, f, missing);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let get = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<usize>().ok());
@@ -159,13 +271,17 @@ fn main() {
             p
         }
     };
-    if has("--cheat") {
-        // One corrupt dealer sends one bad share: one dispute, then a clean re-run.
+    if has("--release") {
+        release(Params::packed(get("--n").unwrap_or(100)).unwrap());
+        return;
+    }
+    if has("--cheat") || has("--withhold") || has("--fallback") {
         let n = get("--n").unwrap_or(31);
         let p = params(n);
-        let mut adv = FnAdversary {
-            corrupt: [1usize].into_iter().collect(),
-            act: |ctx: &pqtr_mpc::AdvCtx<'_>, _p: usize, mut out: pqtr_mpc::Outgoing| {
+        let keys = get("--keys").unwrap_or(1);
+        if has("--cheat") {
+            // One corrupt dealer sends one bad share: one dispute, then a clean re-run.
+            deviation(p, keys, "a wrong dealt share", |ctx, _p, mut out| {
                 if ctx.round == Round::Deal && ctx.plan.committees[0].members.contains(&1) {
                     if let Some((_, b)) = out.p2p.iter_mut().find(|(to, _)| *to != 1) {
                         let last = b.len() - 1;
@@ -173,23 +289,36 @@ fn main() {
                     }
                 }
                 out
-            },
-        };
-        let keys = get("--keys").unwrap_or(1);
-        let t0 = Instant::now();
-        let out = p.generate_keys(&rhos(keys), &mut adv).unwrap();
-        let tr = &out.report.traffic;
-        println!(
-            "cheat n={n} ell={} keys={keys}: attempts {}, first abort {:?}, excluded {:?}, mean B/validator/key (total {:.0}, p2p {:.0}, chain {:.0}), {:.0} ms",
-            p.width(),
-            out.report.attempts.len(),
-            out.report.attempts[0].reason,
-            out.report.excluded,
-            tr.mean_bytes_per_party_per_key(),
-            tr.mean_p2p_bytes_per_party_per_key(),
-            tr.mean_chain_bytes_per_party_per_key(),
-            t0.elapsed().as_secs_f64() * 1000.0
-        );
+            });
+        }
+        if has("--withhold") {
+            // One corrupt dealer withholds its deal to one validator, which complains; it answers.
+            deviation(p, keys, "a withheld deal, answered on the chain", |ctx, _p, mut out| {
+                if ctx.round == Round::Deal {
+                    let at = out.p2p.iter().position(|(to, _)| *to != 1).unwrap();
+                    let m = out.p2p.remove(at);
+                    out.withheld.push(m);
+                }
+                out
+            });
+            // The most one corrupt validator can put on the chain this way without being excluded:
+            // it complains about the collectors' root messages of `f` senders (the largest messages).
+            deviation(p, keys, "false complaints about f senders in every round", |ctx, _p, mut out| {
+                if matches!(ctx.round, Round::Complain(_)) {
+                    out.post = Some(pqtr_mpc::protocol::PostBody::Complain((2..2 + p.f()).collect()));
+                }
+                out
+            });
+        }
+        if has("--fallback") {
+            // One corrupt validator takes part in the opening and then withholds its coin.
+            deviation(p, keys, "a withheld coin of the claim check", |ctx, _p, mut out| {
+                if ctx.plan.kind_is_packed() && ctx.round == Round::Coin(ctx.plan.packed().claim_coin()) {
+                    out.post = None;
+                }
+                out
+            });
+        }
         return;
     }
     if let Some(n) = get("--n") {

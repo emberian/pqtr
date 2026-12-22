@@ -70,15 +70,13 @@ pub(crate) fn assert_key_ok(p: Params, ek: &[u8; 1184], shares: &[Share], corrup
 pub(crate) fn assert_blame_sound(report: &RunReport, corrupt: &BTreeSet<Pid>) {
     assert!(report.slashed.is_subset(corrupt), "slashed {:?} not within corrupt {:?}", report.slashed, corrupt);
     assert!(report.excluded.is_subset(corrupt), "excluded {:?} not within corrupt {:?}", report.excluded, corrupt);
+    assert!(report.absent.is_subset(corrupt), "absent {:?} not within corrupt {:?} (no party was late)", report.absent, corrupt);
     for &(a, b) in &report.pairs {
         assert!(corrupt.contains(&a) || corrupt.contains(&b), "pair ({a},{b}) has no corrupt member");
     }
     for a in &report.attempts {
         match &a.reason {
-            Some(AbortReason::Coin) => assert!(!a.dispute.blamed.is_empty(), "coin abort names nobody"),
-            Some(AbortReason::Check(_)) => {
-                assert!(!a.dispute.blamed.is_empty() || !a.dispute.pairs.is_empty(), "check abort names nobody")
-            }
+            Some(AbortReason::Coin | AbortReason::Unanswered | AbortReason::Check(_)) => assert!(!a.dispute.blamed.is_empty(), "an abort blames nobody"),
             _ => {}
         }
     }
@@ -922,7 +920,10 @@ fn regression_no_rerun_after_t_hat_is_visible() {
     assert!(seen_t_hat > 0);
     assert_blame_sound(&out.report, &corrupt);
     assert_eq!(out.report.attempts.len(), 1);
-    assert_eq!(out.report.slashed, corrupt);
+    // 5 posted something that is no share vector and 9 wrong shares: evidence. 0 posted nothing,
+    // which a party that finality reached late does too: listed, not slashed.
+    assert_eq!(out.report.slashed, BTreeSet::from([5, 9]));
+    assert_eq!(out.report.absent, BTreeSet::from([0]));
     for k in &out.keys {
         assert_key_ok(p, &k.ek, &k.shares, &corrupt);
     }
@@ -1026,8 +1027,9 @@ fn pairwise_mask_deviations_are_blamed_on_the_deviator() {
 }
 
 /// Relay posts under attack (found by modelling `resolve_dispute` in Isabelle: lemma
-/// `unverified_relay_blames_honest`). Attempt 1 makes the link between corrupt 3 and honest 0 a
-/// disputed pair, so attempt 2 carries it on the chain. There, 3 posts its deal to 0 as a relay
+/// `unverified_relay_blames_honest`). In attempt 1 corrupt 3 withholds its deal to honest 0, 0
+/// complains and 3 answers on the chain, which makes them a pair; corrupt 4 then withholds its
+/// coin, so there is an attempt 2, which carries the pair's link on the chain. There, 3 posts its deal to 0 as a relay
 /// that every reader must ignore, in one of three ways, and forces a dispute:
 /// 0. its Merkle path does not open under the root 3 signed;
 /// 1. the relay is valid but posted one round late, after 0 has processed its deals;
@@ -1038,10 +1040,16 @@ fn pairwise_mask_deviations_are_blamed_on_the_deviator() {
 fn regression_unreadable_relay_never_blames_honest_recipient() {
     use crate::protocol::{Msg, commit_round};
     let p = Params::new(7).unwrap();
-    let corrupt = BTreeSet::from([3usize]);
+    let corrupt = BTreeSet::from([3usize, 4]);
     for variant in 0..3 {
         let mut previous: Option<Msg> = None;
-        let mut adv = adversary(&[3], |ctx, me, mut out| {
+        let mut adv = adversary(&[3, 4], |ctx, me, mut out| {
+            if me == 4 {
+                if ctx.round == Round::Reveal {
+                    out.post = None;
+                }
+                return out;
+            }
             let relayed = ctx.plan.relayed(0, me);
             let my_deal_to_0 = || ctx.sent[&me].iter().find(|m| m.round == Round::Deal && m.to == 0).cloned().unwrap();
             match ctx.round {
@@ -1075,51 +1083,80 @@ fn regression_unreadable_relay_never_blames_honest_recipient() {
         let out = p.generate_keys(&[random32()], &mut adv).unwrap();
         let report = &out.report;
         assert_eq!(report.attempts[0].dispute.pairs, BTreeSet::from([(0, 3)]), "variant {variant}");
+        assert_eq!((report.attempts[0].reason.clone(), report.attempts[0].dispute.blamed.clone()), (Some(AbortReason::Coin), BTreeSet::from([4])), "variant {variant}");
         for (i, a) in report.attempts.iter().enumerate() {
             assert!(a.dispute.blamed.is_subset(&corrupt), "variant {variant}, attempt {i}: honest party blamed: {:?}", a.dispute.blamed);
         }
         assert_blame_sound(report, &corrupt);
-        assert_eq!(report.attempts[1].dispute.blamed, corrupt, "variant {variant}: the sender of the unreadable relay is blamed");
+        assert_eq!(report.attempts[1].dispute.blamed, BTreeSet::from([3]), "variant {variant}: the sender of the unreadable relay is blamed");
         assert_eq!(report.attempts.len(), 3, "variant {variant}");
         assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
     }
 }
 
-/// A message that arrives after its round. Corrupt 3 commits to its deal for honest 0 and withholds
-/// it; 0 acts without it. One round later 3 delivers it, with its valid path. If 0 kept it, the
-/// replay of 0 on its presented inbox would differ from what 0 did, and 0 would be blamed. A late
-/// message is not kept: the link becomes a disputed pair and nobody honest is blamed.
+/// A message that arrives after its round. Corrupt 3 commits to its deal for honest 0 and
+/// withholds it. 0 complains on the chain.
+/// 0. 3 answers there, and one round later also delivers the message directly, with its valid
+///    path. 0 and the replay read the answer and nothing else: one attempt, nobody blamed, and the
+///    two are a pair from then on.
+/// 1. 3 answers with a second version it also committed to, and delivers the first one late.
+///    What 0 computed with is the answer; 3's own program sends the first version, so 3 is blamed.
+/// 2. 3 does not answer and delivers the message late: 3 is blamed from the chain alone.
+/// The honest recipient is never blamed. (It once was: it kept the late message and presented it.)
 #[test]
 fn regression_message_delivered_after_its_round_never_blames_the_recipient() {
     let p = Params::new(7).unwrap();
     let corrupt = BTreeSet::from([3usize]);
-    let mut late = 0;
-    let mut adv = adversary(&[3], |ctx, me, mut out| {
-        if ctx.plan.relayed(0, me) {
-            return out;
-        }
-        match ctx.round {
-            Round::Deal => {
-                let i = out.p2p.iter().position(|(to, _)| *to == 0).unwrap();
-                let entry = out.p2p.remove(i);
-                out.withheld.push(entry);
+    for variant in 0..3 {
+        let mut late = 0;
+        let mut adv = adversary(&[3], |ctx, me, mut out| {
+            if !ctx.plan.committees[0].members.contains(&0) || ctx.plan.relayed(0, me) {
+                return out;
             }
-            Round::Square => {
-                out.inject.push(ctx.sent[&me].iter().find(|m| m.round == Round::Deal && m.to == 0).cloned().unwrap());
-                late += 1;
+            let committed = |ctx: &AdvCtx<'_>| -> Vec<crate::protocol::Msg> { ctx.sent[&me].iter().filter(|m| m.round == Round::Deal && m.to == 0).cloned().collect() };
+            match ctx.round {
+                Round::Deal => {
+                    let i = out.p2p.iter().position(|(to, _)| *to == 0).unwrap();
+                    let entry = out.p2p.remove(i);
+                    let mut other = entry.1.clone();
+                    other[0] = other[0] + F(1);
+                    out.withheld.push(entry);
+                    if variant == 1 {
+                        out.withheld.push((0, other));
+                    }
+                }
+                Round::Complain(0) => assert!(matches!(ctx.chain.get(Round::Complain(0), 0), Some(PostBody::Complain(list)) if list == &vec![3]), "0 complains about 3"),
+                Round::Answer(0) => {
+                    assert_eq!(out.relays.len(), 1, "the honest program answers the complaint");
+                    match variant {
+                        1 => out.relays = vec![committed(ctx).into_iter().find(|m| m.body != out.relays[0].body).unwrap()],
+                        2 => out.relays.clear(),
+                        _ => {}
+                    }
+                    // The direct message, now that its round is over.
+                    out.inject.push(committed(ctx).remove(0));
+                    late += 1;
+                }
+                _ => {}
             }
-            _ => {}
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+        assert_eq!(late, 1);
+        assert_blame_sound(&out.report, &corrupt);
+        let first = &out.report.attempts[0];
+        match variant {
+            0 => {
+                assert_eq!(out.report.attempts.len(), 1);
+                assert_eq!(out.report.pairs, BTreeSet::from([(0, 3)]));
+                assert!(out.report.slashed.is_empty() && out.report.excluded.is_empty());
+                assert!(out.report.traffic.by_round[&Round::Answer(0)].posts > 0);
+            }
+            1 => assert_eq!((matches!(first.reason, Some(AbortReason::Check(_))), first.dispute.blamed.clone()), (true, corrupt.clone())),
+            _ => assert_eq!((first.reason.clone(), first.dispute.blamed.clone()), (Some(AbortReason::Unanswered), corrupt.clone())),
         }
-        out
-    });
-    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
-    assert_eq!(late, 1);
-    for a in &out.report.attempts {
-        assert!(a.dispute.blamed.is_subset(&corrupt), "honest party blamed: {:?}", a.dispute.blamed);
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
     }
-    assert_blame_sound(&out.report, &corrupt);
-    assert_eq!(out.report.attempts[0].dispute.pairs, BTreeSet::from([(0, 3)]));
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
 }
 
 /// Validator signatures have no state to lose. A signer rebuilt from its seed after a restart has
@@ -1366,8 +1403,9 @@ fn forged_message_is_unreadable_and_blames_nobody() {
             out.inject.extend(msgs);
             forged += 1;
         }
-        if ctx.round == Round::Announce {
-            assert!(ctx.inboxes[&5].iter().any(|m| m.round == Round::Square && m.from == 0 && m.body[0] == F(1)), "the forgery was delivered");
+        if ctx.round == Round::Square {
+            // As this round starts, 5 holds the seven deals and the forgery.
+            assert_eq!(ctx.footprints[&5].inbox, 7 + 1, "the forgery was delivered");
         }
         out
     });
@@ -1383,7 +1421,8 @@ fn forged_message_is_unreadable_and_blames_nobody() {
 /// 0. with a damaged signature,
 /// 1. with its own signature for another round, or
 /// 2. not at all.
-/// Every recipient treats 3 as silent, the session aborts, and exactly 3 is blamed.
+/// Every recipient treats 3 as silent and complains on the chain. No answer can open under a root
+/// that is not validly signed, so the complaints stay unanswered and exactly 3 is blamed.
 #[test]
 fn round_root_without_a_valid_signature_silences_its_sender() {
     use crate::protocol::commit_round;
@@ -1410,7 +1449,7 @@ fn round_root_without_a_valid_signature_silences_its_sender() {
         let out = p.generate_keys(&[random32()], &mut adv).unwrap();
         assert_blame_sound(&out.report, &corrupt);
         assert_eq!(out.report.attempts.len(), 2, "variant {variant}");
-        assert!(matches!(out.report.attempts[0].reason, Some(AbortReason::Check(_))), "variant {variant}");
+        assert_eq!(out.report.attempts[0].reason, Some(AbortReason::Unanswered), "variant {variant}");
         assert_eq!(out.report.attempts[0].dispute.blamed, corrupt, "variant {variant}");
         assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
     }
@@ -1463,46 +1502,65 @@ fn regression_non_canonical_field_elements_are_rejected() {
     }
 }
 
-/// A corrupt recipient consistently behaves as if an honest dealer's message never arrived (it
-/// reruns its own program without that message in every later round and in its dispute reveal).
-/// Nobody can tell which of the two lies: the link becomes a disputed pair, neither is slashed, and
-/// the next attempt relays the pair's traffic over the chain and succeeds.
+/// A corrupt recipient behaves as if an honest dealer's message never arrived (it reruns its own
+/// program without that message in every later round and in its dispute reveal).
+/// 0. It says nothing when the message is due. The session fails its checks, the dealer presents
+///    the message, and the recipient, which neither complained nor presents it, is blamed. (This
+///    used to be a disputed pair with nobody blamed and the session re-run for free.)
+/// 1. It complains on the chain. The dealer posts the message there, which costs one chain post;
+///    the session goes on and completes, and the two are a pair with nobody blamed.
 #[test]
-fn hidden_message_creates_disputed_pair_not_blame() {
+fn a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_blamed() {
     use crate::protocol::{Party, public_view};
     let p = Params::new(7).unwrap();
     let corrupt = BTreeSet::from([3usize]);
-    let mut adv = adversary(&[3], |ctx, me, mut out| {
-        if ctx.plan.relayed(0, me) {
-            return out; // after the dispute: behave honestly
-        }
-        let mut deals = ctx.inbox(me, Round::Deal);
-        deals.remove(&0);
-        let mut party = Party::new(ctx.plan, me, ctx.corrupt_seeds[&me]);
-        party.receive_deals(&deals);
-        match ctx.round {
-            Round::Square => out.p2p = party.squares(),
-            Round::Announce => out.post = party.announce(&ctx.inbox(me, Round::Square)),
-            Round::Check => {
-                let _ = party.announce(&ctx.inbox(me, Round::Square));
-                out.post = Some(party.check(&public_view(ctx.plan, ctx.chain).unwrap()));
+    for variant in 0..2 {
+        let mut adv = adversary(&[3], |ctx, me, mut out| {
+            if !ctx.plan.committees[0].members.contains(&me) {
+                return out;
             }
-            Round::Dispute => {
-                if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
-                    d.inbox.retain(|m| !(m.from == 0 && m.round == Round::Deal));
+            if variant == 1 {
+                if ctx.round == Round::Complain(0) {
+                    out.post = Some(PostBody::Complain(vec![0]));
                 }
+                return out;
             }
-            _ => {}
+            let mut deals = ctx.inbox(me, Round::Deal);
+            deals.remove(&0);
+            let mut party = Party::new(ctx.plan, me, ctx.corrupt_seeds[&me]);
+            party.receive_deals(&deals);
+            match ctx.round {
+                Round::Square => out.p2p = party.squares(),
+                Round::Announce => out.post = party.announce(&ctx.inbox(me, Round::Square)),
+                Round::Check => {
+                    let _ = party.announce(&ctx.inbox(me, Round::Square));
+                    out.post = Some(party.check(&public_view(ctx.plan, ctx.chain).unwrap()));
+                }
+                Round::Dispute => {
+                    if let Some(PostBody::Dispute(d)) = out.post.as_mut() {
+                        d.inbox.retain(|m| !(m.from == 0 && m.round == Round::Deal));
+                    }
+                }
+                _ => {}
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+        assert_blame_sound(&out.report, &corrupt);
+        if variant == 0 {
+            assert_eq!(out.report.attempts.len(), 2);
+            assert_eq!(out.report.attempts[0].dispute.blamed, corrupt);
+            assert!(out.report.pairs.is_empty());
+            assert_eq!(out.report.slashed, corrupt);
+        } else {
+            assert_eq!(out.report.attempts.len(), 1);
+            assert_eq!(out.report.pairs, BTreeSet::from([(0, 3)]));
+            assert!(out.report.slashed.is_empty() && out.report.excluded.is_empty());
+            let answer = out.report.traffic.by_round[&Round::Answer(0)];
+            assert!(answer.posts > 0 && answer.messages == 0);
         }
-        out
-    });
-    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
-    assert_blame_sound(&out.report, &corrupt);
-    assert_eq!(out.report.attempts.len(), 2);
-    assert_eq!(out.report.attempts[0].dispute.blamed, BTreeSet::new());
-    assert_eq!(out.report.attempts[0].dispute.pairs, BTreeSet::from([(0, 3)]));
-    assert!(out.report.slashed.is_empty());
-    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+        assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+    }
 }
 
 /// A corrupt sender commits to two versions of a message under one signed root, delivers one, and

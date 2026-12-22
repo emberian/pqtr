@@ -8,7 +8,7 @@ use crate::{
     field::{F, Q},
     packed::{self, FMASK, PackedCheck, SEED_LEN},
     ext::EXT_DEG,
-    protocol::{AbortReason, CheckFailure, Outgoing, PostBody, Round},
+    protocol::{AbortReason, Plan, PostBody, Round},
     release::validate_short_s_and_e,
     sharing::{dot, interpolate, parties, random, slot_points},
 };
@@ -180,35 +180,217 @@ fn release_at_n_2000_against_f_wrong_votes_and_against_silent_plus_wrong() {
     }
 }
 
-/// Free aborts. Each attempt, one corrupt party withholds its deal from one honest party it has
-/// no dispute with yet. The replay finds a disputed pair and blames nobody.
+/// Audit P1-1. A corrupt party that withholds a message used to end the session with a disputed
+/// pair and no blame: `f^2` sessions for nothing (9 at `n = 10`). Now the recipient complains on
+/// the chain and the sender has to post the message there.
+/// 0. The audit's adversary, all at once: each corrupt party withholds its deal from three honest
+///    parties and answers the complaints. No session is lost: one attempt, nine messages on the
+///    chain, nine pairs, nobody excluded.
+/// 1. The most sessions the adversary can end: one corrupt party per session leaves a complaint
+///    unanswered. It is blamed from the chain and excluded. `f = 3` aborted sessions, each paid
+///    for with a validator, and the fourth completes among the honest.
 #[test]
-fn audit_free_aborts_by_disputed_pairs() {
+fn a_withheld_message_costs_a_chain_post_or_a_validator_and_never_a_free_session() {
     let p = fixed();
     let corrupt = [0usize, 1, 2];
-    let plan: Vec<(Pid, Pid)> = corrupt.iter().flat_map(|&c| [3usize, 4, 5].map(|h| (c, h))).collect();
-    let mut sessions: Vec<pqtr_core::Hash> = Vec::new();
-    let mut adv = adversary(&corrupt, |ctx, me, mut out: Outgoing| {
-        if !sessions.contains(&ctx.plan.session) {
-            sessions.push(ctx.plan.session);
+    let set: BTreeSet<Pid> = corrupt.iter().copied().collect();
+    for variant in 0..2 {
+        let mut adv = adversary(&corrupt, |ctx, me, mut out| {
+            // Variant 1: in each session the corrupt member with the lowest index is the one that acts.
+            let acts = variant == 0 || ctx.plan.committees[0].members.iter().find(|m| corrupt.contains(m)) == Some(&me);
+            match ctx.round {
+                Round::Deal if acts => {
+                    for h in [3usize, 4, 5] {
+                        let at = out.p2p.iter().position(|(to, _)| *to == h).unwrap();
+                        let m = out.p2p.remove(at);
+                        out.withheld.push(m);
+                    }
+                }
+                Round::Answer(0) if acts => {
+                    assert_eq!(out.relays.iter().map(|m| m.to).collect::<Vec<_>>(), vec![3, 4, 5], "the honest program answers every complaint");
+                    if variant == 1 {
+                        out.relays.remove(1);
+                    }
+                }
+                _ => {}
+            }
+            out
+        });
+        let out = p.generate_keys(&[random32(), random32()], &mut adv).unwrap();
+        assert_blame_sound(&out.report, &set);
+        let r = &out.report;
+        if variant == 0 {
+            assert_eq!(r.attempts.len(), 1, "no session is lost");
+            assert_eq!(r.pairs.len(), 9);
+            assert!(r.excluded.is_empty() && r.slashed.is_empty());
+            assert_eq!(r.traffic.by_round[&Round::Complain(0)].posts, 3 * 2 * 3, "three honest parties name three senders each");
+            assert!(r.traffic.by_round[&Round::Answer(0)].posts > 0);
+            assert_eq!(out.keys[0].shares.len(), 10);
+        } else {
+            assert_eq!(r.attempts.len(), 4, "f aborted sessions, then one that completes");
+            for (i, a) in r.attempts[..3].iter().enumerate() {
+                assert_eq!((a.reason.clone(), a.dispute.blamed.clone()), (Some(AbortReason::Unanswered), BTreeSet::from([i])));
+            }
+            assert_eq!((&r.excluded, &r.slashed), (&set, &set), "every aborted session cost the adversary a validator");
         }
-        let attempt = sessions.iter().position(|s| *s == ctx.plan.session).unwrap();
-        if ctx.round == Round::Deal
-            && let Some(&(c, h)) = plan.get(attempt)
-            && c == me
-        {
-            let at = out.p2p.iter().position(|(to, _)| *to == h).unwrap();
-            let m = out.p2p.remove(at);
-            out.withheld.push(m);
+    }
+}
+
+/// The rule that keeps complaints from being free for ever: a party with complaints between it
+/// and more parties than could be corrupt is excluded from the next session. Corrupt 0 complains
+/// about every other member's deal (nine messages go on the chain), corrupt 1 ends the session by
+/// withholding its coin. 0 is in nine pairs, every honest party in one: 0 is excluded with 1.
+#[test]
+fn a_party_that_complains_about_more_than_could_be_corrupt_is_excluded() {
+    let (out, _) = run(fixed(), 2, &[0, 1], |ctx, me, mut out| {
+        match ctx.round {
+            Round::Complain(0) if me == 0 && first(ctx) => out.post = Some(PostBody::Complain((1..10).collect())),
+            Round::Coin(0) if me == 1 => out.post = None,
+            _ => {}
         }
         out
     });
-    let out = p.generate_keys(&[random32(), random32()], &mut adv).unwrap();
-    let set: BTreeSet<Pid> = corrupt.iter().copied().collect();
-    assert_blame_sound(&out.report, &set);
-    eprintln!("AUDIT free aborts at n=10, f=3: attempts {}, excluded {:?}, slashed {:?}, pairs {}", out.report.attempts.len(), out.report.excluded, out.report.slashed, out.report.pairs.len());
-    assert_eq!(out.report.attempts.len(), 10, "f^2 = 9 aborted sessions, then one that completes");
-    assert!(out.report.excluded.is_empty() && out.report.slashed.is_empty(), "nobody pays for nine aborted sessions");
+    let r = &out.report;
+    assert_eq!(r.attempts.len(), 2);
+    assert_eq!((r.attempts[0].reason.clone(), r.attempts[0].dispute.blamed.clone()), (Some(AbortReason::Coin), BTreeSet::from([1])));
+    assert_eq!(r.attempts[0].dispute.pairs, (2..10).map(|h| (0, h)).collect(), "the pair with the blamed party is moot");
+    assert_eq!(r.excluded, BTreeSet::from([0, 1]));
+    assert_eq!(r.slashed, BTreeSet::from([1]), "0 is excluded by counting, which is no evidence against it");
+}
+
+/// What a party expects to receive is what honest parties send: in honest sessions of every kind,
+/// each point-to-point message is expected by its recipient, and every expected message is sent.
+/// (A party complains about an expected message that does not arrive, and a sender that cannot
+/// answer is blamed; so neither set may be larger than the other.)
+#[test]
+fn expected_messages_are_exactly_those_of_the_honest_programs() {
+    use crate::protocol::Honest as NoCorruption;
+    let exact = |plan: &Plan| {
+        let (parties, _) = drive_recording(plan);
+        let sent: BTreeSet<(Round, Pid, Pid)> = parties;
+        let mut expected = BTreeSet::new();
+        for round in plan.schedule().into_iter().filter(|r| r.is_p2p()) {
+            for from in plan.participants() {
+                for to in plan.participants() {
+                    if plan.expects(round, from, to) {
+                        expected.insert((round, from, to));
+                    }
+                }
+            }
+        }
+        assert!(!sent.is_empty());
+        assert_eq!(sent.difference(&expected).next(), None, "sent and not expected");
+        assert_eq!(expected.difference(&sent).next(), None, "expected and not sent");
+    };
+    for p in [pk(10, 2, 2), pk(10, 2, 1).with_seeded_dealing(false), pk(16, 3, 2), Params::new(7).unwrap()] {
+        let rhos = [random32(), random32(), random32()];
+        let members: Vec<Pid> = (0..p.n()).collect();
+        if p.width() > 1 {
+            exact(&p.keygen_plan_packed(random32(), &rhos, members.clone(), p.f(), BTreeSet::new()));
+            // After two exclusions, with fewer members and a lower bound.
+            exact(&p.keygen_plan_packed(random32(), &rhos, members[2..].to_vec(), p.f() - 2, BTreeSet::new()));
+        } else {
+            exact(&p.keygen_plan(random32(), &rhos[..1], members, p.f(), BTreeSet::new()));
+        }
+    }
+    // Refresh and resharing: an honest run has no complaint and no answer round.
+    let p = Params::new(7).unwrap();
+    let slot = pqtr_core::Slot { chain_id: 2, epoch: 1, round: 1, outcome: 0 };
+    let mut pool = crate::pool::KeyPool::generate(p, BeaconValue([4; 32]), &[slot], &mut NoCorruption).unwrap();
+    let refresh = pool.proactive_refresh(&mut NoCorruption).unwrap();
+    let (_, reshare) = pool.reshare_to(Params::new(10).unwrap(), &mut NoCorruption).unwrap();
+    for report in [pool.generation_report(), &refresh, &reshare] {
+        assert_eq!(report.attempts.len(), 1);
+        assert!(report.traffic.by_round.iter().all(|(round, t)| !matches!(round, Round::Complain(_) | Round::Answer(_)) || t.posts == 0));
+        assert!(report.pairs.is_empty());
+    }
+}
+
+/// Drive honest parties through the abortable phase by hand and record who sent whom a message
+/// in which round.
+fn drive_recording(plan: &Plan) -> (BTreeSet<(Round, Pid, Pid)>, ()) {
+    use crate::protocol::{Chain, Party, Post};
+    use std::collections::BTreeMap;
+    let mut parties: Vec<Party<'_>> = plan.participants().into_iter().map(|p| Party::new(plan, p, random32())).collect();
+    let mut chain = Chain::default();
+    let mut boxes: BTreeMap<(Round, Pid), BTreeMap<Pid, Vec<F>>> = BTreeMap::new();
+    let mut sent = BTreeSet::new();
+    for round in plan.schedule() {
+        let mut outs = Vec::new();
+        for party in parties.iter_mut() {
+            let me = party.me;
+            outs.push((me, party.step(round, &|r| boxes.get(&(r, me)).cloned().unwrap_or_default(), &chain)));
+        }
+        for (from, out) in outs {
+            for (to, body) in out.p2p {
+                sent.insert((round, from, to));
+                boxes.entry((round, to)).or_default().insert(from, body);
+            }
+            if let Some(body) = out.post {
+                chain.push(Post { round, from, body });
+            }
+        }
+    }
+    (sent, ())
+}
+
+/// Audit P2-5. (1) Refresh and resharing sessions erase like key generation: once their checks
+/// have passed, an honest party holds no seed, no rows and no messages, only its rows of the
+/// checked masks; in a resharing that is so before any `W = X + M` is posted. What a party holds
+/// is read from the party itself, which owns its stored messages. (2) Session identifiers are
+/// functions of public data: two pools generated from the same beacon value and slots run the
+/// same session, the identifier is the one `keygen_session` gives, and every refresh of a pool has
+/// its own.
+#[test]
+fn refresh_and_resharing_erase_and_session_identifiers_are_public() {
+    use crate::{beacon::derive_rho, pool::KeyPool};
+    use pqtr_core::{Slot, sha3_256};
+    let p = Params::new(7).unwrap();
+    let slot = Slot { chain_id: 2, epoch: 1, round: 1, outcome: 0 };
+    let beacon = BeaconValue([4; 32]);
+    let mut sessions: Vec<pqtr_core::Hash> = Vec::new();
+    let (mut held, mut erased) = (0, 0);
+    let mut adv = adversary(&[6], |ctx, _me, out| {
+        if ctx.round == Round::Deal {
+            sessions.push(ctx.plan.session);
+        }
+        if sessions.len() >= 3 {
+            // The refresh sessions and the resharing.
+            for (q, fp) in ctx.footprints.iter().filter(|(q, _)| **q != 6) {
+                match ctx.round {
+                    Round::Check => {
+                        assert!(fp.seed && fp.inbox > 0, "party {q} erased before the checks were final: {fp:?}");
+                        held += 1;
+                    }
+                    Round::Erase | Round::Open => {
+                        assert!(!fp.seed && fp.rows == 0 && fp.inbox == 0 && fp.outbox == 0, "party {q} still holds {fp:?} in {:?}", ctx.round);
+                        erased += 1;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        out
+    });
+    let mut pool = KeyPool::generate(p, beacon, &[slot], &mut adv).unwrap();
+    let twin = KeyPool::generate(p, beacon, &[slot], &mut adv).unwrap();
+    assert_eq!(pool.root() == twin.root(), false, "two runs of one session draw different keys");
+    let entry = pool.public_entry(slot).unwrap();
+    let dk = p.release(&entry.ek, &(0..7).map(|v| pool.validator_share(slot, v).unwrap()).collect::<Vec<_>>()).unwrap();
+    pool.proactive_refresh(&mut adv).unwrap();
+    pool.proactive_refresh(&mut adv).unwrap();
+    let (pool2, _) = pool.reshare_to(Params::new(10).unwrap(), &mut adv).unwrap();
+    drop(adv);
+    assert_eq!(sessions.len(), 5);
+    let context = sha3_256(&[b"pqtr/mpc/v2/pool", &beacon.0, &slot.encode()]);
+    assert_eq!(sessions[0], p.keygen_session(&context, &[derive_rho(beacon, slot)], 0));
+    assert_eq!(sessions[0], sessions[1], "the same public context gives the same session");
+    assert!(sessions[2] != sessions[3] && sessions[3] != sessions[4] && sessions[2] != sessions[0]);
+    // Two refreshes of 6 honest parties, a resharing of 6 + 10: each seen at the check, at the
+    // erasure, and (resharing) at the opening.
+    assert_eq!((held, erased), (6 + 6 + 16, 6 + 6 + 16 + 16));
+    let after: Vec<Share> = (0..10).filter_map(|v| pool2.validator_share(slot, v)).collect();
+    assert_eq!(&Params::new(10).unwrap().release(&entry.ek, &after).unwrap()[..], &dk[..]);
 }
 
 /// Storage king 0 shifts slot 0 of the first reduced row of two of its tiles by +5 and -5 (each a
@@ -334,21 +516,32 @@ fn audit_square_masks_are_of_full_degree() {
     assert!(!on(deg - 1), "the mask is not of full degree {deg}");
 }
 
-/// A check abort that only a complaint flag reports: a level king withholds its return from one
-/// honest party. (What the complaint flag is for.)
+/// A level king withholds its return from one honest party. The party complains and the king
+/// answers on the chain (the session goes on), or does not answer (it is blamed from the chain).
 #[test]
-fn audit_withheld_king_return_aborts() {
-    let (out, set) = run(fixed(), 2, &[0], |ctx, me, mut out| {
-        if first(ctx) && ctx.round == Round::MulReturn(0) && me == 0 {
-            let at = out.p2p.iter().position(|(to, _)| *to == 7).unwrap();
-            let m = out.p2p.remove(at);
-            out.withheld.push(m);
+fn a_king_that_withholds_a_return_answers_on_the_chain_or_is_blamed() {
+    for variant in 0..2 {
+        let (out, set) = run(fixed(), 2, &[0], |ctx, me, mut out| {
+            let i = ctx.plan.schedule().iter().filter(|r| r.is_p2p()).position(|r| *r == Round::MulReturn(0)).unwrap() as u8;
+            if first(ctx) && ctx.round == Round::MulReturn(0) && me == 0 {
+                let at = out.p2p.iter().position(|(to, _)| *to == 7).unwrap();
+                let m = out.p2p.remove(at);
+                out.withheld.push(m);
+            }
+            if first(ctx) && ctx.round == Round::Answer(i) && variant == 1 {
+                out.relays.clear();
+            }
+            out
+        });
+        if variant == 0 {
+            assert_eq!(out.report.attempts.len(), 1);
+            assert_eq!(out.report.pairs, BTreeSet::from([(0, 7)]));
+            assert!(out.report.slashed.is_empty());
+        } else {
+            assert_eq!(out.report.attempts.len(), 2);
+            assert_eq!((out.report.attempts[0].reason.clone(), out.report.attempts[0].dispute.blamed.clone()), (Some(AbortReason::Unanswered), set));
         }
-        out
-    });
-    assert!(out.report.attempts.len() >= 2, "a withheld return must abort the attempt");
-    assert!(matches!(out.report.attempts[0].reason, Some(AbortReason::Check(CheckFailure::Complaint(_) | CheckFailure::Packed(_)))));
-    assert!(out.report.pairs.iter().all(|(a, b)| set.contains(a) || set.contains(b)));
+    }
 }
 
 /// Collector 0 scales `U` on slot 0 of two live rows by `1 + e` and `1 - e` (degree < ell, `C`
@@ -435,15 +628,17 @@ fn audit_fallback_ignores_an_opening_that_is_not_the_committed_one() {
         out
     });
     assert_eq!(out.report.attempts.len(), 1);
-    assert_eq!(out.report.slashed, set);
+    assert_eq!(out.report.slashed, set, "it posted an opening that is not the one it committed to");
 }
 
-/// A longer fuzz than the suite's: `f` faulty parties in all, of which up to one is an honest
-/// party that finality reaches late; the rest deviate at random in every round and in the dispute.
+/// `f` faulty parties in all, of which every second session one is an honest party that finality
+/// reaches late; the rest deviate at random in every round, in complaints and answers, and in the
+/// dispute. Only corrupt parties are ever excluded or slashed, the late party is listed as absent,
+/// and no run has more than `f` aborted sessions.
 #[test]
 fn audit_fuzz_with_late_parties() {
     let mut rng = Rng::new();
-    let (mut aborted, mut fallback_slashed) = (0usize, 0usize);
+    let mut aborted = 0usize;
     for trial in 0..24 {
         let (n, p) = match trial % 3 {
             0 => (10, pk(10, 2, 2)),
@@ -471,13 +666,15 @@ fn audit_fuzz_with_late_parties() {
         let r = &out.report;
         assert!(r.excluded.is_subset(&corrupt), "trial {trial}: excluded {:?}, corrupt {corrupt:?}", r.excluded);
         let faulty: BTreeSet<Pid> = corrupt.union(&late).copied().collect();
-        assert!(r.slashed.is_subset(&faulty), "trial {trial}: slashed {:?}, corrupt {corrupt:?}, late {late:?}", r.slashed);
+        assert!(r.slashed.is_subset(&corrupt), "trial {trial}: slashed {:?}, corrupt {corrupt:?}, late {late:?}", r.slashed);
+        assert!(r.absent.is_subset(&faulty) && late.iter().all(|q| r.absent.contains(q) || r.excluded.contains(q)), "trial {trial}: absent {:?}, late {late:?}", r.absent);
+        assert!(r.attempts.len() <= p.f() + 1, "trial {trial}: {} attempts", r.attempts.len());
         assert!(r.pairs.iter().all(|(a, b)| corrupt.contains(a) || corrupt.contains(b)), "trial {trial}");
         for k in &out.keys {
             assert_key_ok(p, &k.ek, &k.shares, &corrupt);
         }
         aborted += r.attempts.len() - 1;
-        fallback_slashed += r.slashed.intersection(&late).count();
     }
-    eprintln!("fuzz with late parties: 24 sessions, aborted attempts {aborted}, honest late parties listed as slashed {fallback_slashed}");
+    eprintln!("fuzz with late parties: 24 sessions, aborted attempts {aborted}");
+    assert!(aborted > 0);
 }

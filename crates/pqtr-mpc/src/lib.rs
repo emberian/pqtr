@@ -19,8 +19,12 @@
 //!   chain posts and from messages that open under a Merkle root their sender signed with ML-DSA-65
 //!   ([`protocol::resolve_dispute`]).
 //! - Every check uses coins drawn by commit-reveal after the checked values are fixed.
+//! - A message that does not arrive is asked for and answered on the chain, inside the session.
+//!   Every aborted session blames a corrupt party, so corrupt parties end at most `f` sessions.
 //! - Once the checks have passed, every party erases its seed, rows and messages, and only then
-//!   does anything of `t̂` leave it. Nothing aborts after that.
+//!   does anything of `t̂` leave it. Nothing aborts after that. A party that posts something wrong
+//!   in the output phase is slashed; one that posts nothing (as a party does that finality
+//!   reached late) is listed as absent.
 //! - `z` is never shared: `z = SHAKE256("pqtr/mpc/v2/z" || ek || ByteEncode12(ŝ))` at release.
 //! - Release ([`release`]) decodes stored shares (uniquely, or by list decoding when they are
 //!   packed), checks `KeyValid`, and names wrong voters only on `2f` agreeing votes.
@@ -201,6 +205,14 @@ impl Params {
 
     /// The key-generation session among `members` (the validators not yet excluded), of which at
     /// most `corrupt_bound` are corrupt.
+    /// The identifier of attempt `attempt` of the key-generation session that the chain scheduled
+    /// under `context`: a function of public data only, so every validator computes the same one
+    /// (and with it the same collectors and kings).
+    pub fn keygen_session(self, context: &pqtr_core::Hash, rhos: &[[u8; 32]], attempt: usize) -> pqtr_core::Hash {
+        let shape = [self.n as u64, self.ell as u64, self.ell_s as u64, rhos.len() as u64, attempt as u64].map(u64::to_le_bytes).concat();
+        sha3_256(&[b"pqtr/mpc/v2/keygen", context, &shape, &sha3_256(&[&rhos.concat()])])
+    }
+
     pub(crate) fn keygen_plan(self, session: pqtr_core::Hash, rhos: &[[u8; 32]], members: Vec<Pid>, corrupt_bound: usize, relay: BTreeSet<(Pid, Pid)>) -> Plan {
         let f = self.f;
         let main_rows = main_rows_for(rhos.len());
@@ -233,20 +245,31 @@ impl Params {
         (self.ell > 1).then(|| *self.keygen_plan_packed([0; 32], &vec![[0; 32]; keys], (0..self.n).collect(), self.f, BTreeSet::new()).packed.expect("packed"))
     }
 
+    /// Dealer-free generation of `rhos.len()` keys in one batch against `adv`, in a simulation that
+    /// has no chain to take the session's context from: a random value stands for it. See
+    /// [`Params::generate_keys_in`].
+    pub fn generate_keys(self, rhos: &[[u8; 32]], adv: &mut dyn Adversary) -> Result<KeyGenOutput, GenError> {
+        let mut context = [0u8; 32];
+        getrandom::fill(&mut context).expect("OS randomness");
+        self.generate_keys_in(&context, rhos, adv)
+    }
+
     /// Dealer-free generation of `rhos.len()` keys in one batch against `adv`, re-running the
     /// abortable preprocessing after each identified deviation. Returns once the output phase is
     /// reached (exactly once per call). Packed generation makes keys in chunks of `ell`; if
     /// `rhos.len()` is not a multiple, the last chunk is filled with keys that are thrown away.
-    pub fn generate_keys(self, rhos: &[[u8; 32]], adv: &mut dyn Adversary) -> Result<KeyGenOutput, GenError> {
+    ///
+    /// `context` is a public value that the chain fixes for this session and never uses for
+    /// another (the hash of the block that schedules it, a beacon output). Session identifiers
+    /// follow from it ([`Params::keygen_session`]), so no party chooses them.
+    pub fn generate_keys_in(self, context: &pqtr_core::Hash, rhos: &[[u8; 32]], adv: &mut dyn Adversary) -> Result<KeyGenOutput, GenError> {
         assert!(!rhos.is_empty());
         let k = rhos.len();
         let pki = Pki::new(b"keygen", self.n);
-        let mut nonce = [0u8; 32];
-        getrandom::fill(&mut nonce).expect("OS randomness");
         let f = self.f;
         let roster = vec![(0..self.n).collect::<Vec<_>>()];
         let (value, mut report) = run_with_elimination(&[f], &roster, &pki, adv, |attempt, active, bounds, relay| {
-            let session = sha3_256(&[b"pqtr/mpc/v2/keygen", &nonce, &(attempt as u64).to_le_bytes()]);
+            let session = self.keygen_session(context, rhos, attempt);
             if self.ell > 1 {
                 self.keygen_plan_packed(session, rhos, active[0].clone(), bounds[0], relay.clone())
             } else {
@@ -320,16 +343,28 @@ pub struct RunReport {
     pub attempts: Vec<AttemptLog>,
     /// Parties excluded as provably deviating (`blamed`) or in disputes with more than the corrupt bound.
     pub excluded: BTreeSet<Pid>,
-    /// Parties with slashable evidence: blamed in a dispute, or wrong/silent in the output phase.
+    /// Parties with slashable evidence: blamed in an aborted attempt, or a wrong post in the
+    /// output phase.
     pub slashed: BTreeSet<Pid>,
-    /// Disputed pairs (one of each pair is corrupt; neither is slashed).
+    /// Parties that posted nothing where a post was due in the output phase: they took no part in
+    /// the opening, or went silent in it. A validator that finality reached later than `Δ` looks
+    /// exactly like this, so it is no evidence and nobody is slashed for it. The session finished
+    /// without them, and they hold their shares of the keys.
+    pub absent: BTreeSet<Pid>,
+    /// Pairs with a complaint between them (one of each pair is corrupt; neither is slashed).
     pub pairs: BTreeSet<(Pid, Pid)>,
     pub traffic: Traffic,
 }
 
 /// Drive sessions until one reaches its output phase. `roster[c]` lists committee `c`'s parties,
-/// `f[c]` its corruption threshold. After an abort: blamed parties are excluded; disputed pairs talk
-/// over the chain from then on; a party disputed by more parties than could be corrupt is excluded.
+/// `f[c]` its corruption threshold. After an abort: blamed parties are excluded; pairs with a
+/// complaint between them talk over the chain from then on; a party in such pairs with more
+/// parties than could be corrupt is excluded.
+///
+/// Every abort blames at least one party, and only corrupt parties are blamed (a message that
+/// does not arrive is answered on the chain, [`protocol::Round::Complain`]; it does not end the
+/// session). So at most `f` attempts are aborted by corrupt parties. The only abort without blame
+/// is a session with too few usable rows, which has probability below `2^-160` per session.
 pub(crate) fn run_with_elimination<'i>(
     f: &[usize],
     roster: &[Vec<Pid>],
@@ -340,7 +375,7 @@ pub(crate) fn run_with_elimination<'i>(
 ) -> Result<(OutputValue, RunReport), GenError> {
     let mut report = RunReport::default();
     let total_f: usize = f.iter().sum();
-    let max_attempts = (total_f + 1) * (total_f + 2) + 8;
+    let max_attempts = total_f + 1 + 8;
     for attempt in 0..max_attempts {
         let active: Vec<Vec<Pid>> = roster
             .iter()
@@ -357,8 +392,10 @@ pub(crate) fn run_with_elimination<'i>(
         let plan = make_plan(attempt, &active, &bounds, &report.pairs);
         let result = protocol::run_session(&plan, pki, adv, input(), &mut report.traffic);
         match result {
-            SessionResult::Done { value, slashed } => {
+            SessionResult::Done { value, slashed, absent, pairs } => {
                 report.slashed.extend(slashed);
+                report.absent.extend(absent);
+                report.pairs.extend(pairs);
                 report.attempts.push(AttemptLog { reason: None, dispute: DisputeResult::default(), reached_output: true });
                 return Ok((value, report));
             }

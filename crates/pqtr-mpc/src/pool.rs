@@ -41,6 +41,8 @@ pub struct KeyPool {
     finalized_slots: BTreeSet<Slot>,
     erased_siblings: BTreeSet<Slot>,
     generation_report: RunReport,
+    /// Refresh and resharing sessions run on this pool so far (part of their identifiers).
+    sessions: u64,
 }
 
 impl KeyPool {
@@ -51,7 +53,9 @@ impl KeyPool {
         let unique: BTreeSet<_> = slot_list.iter().collect();
         assert_eq!(unique.len(), slot_list.len(), "duplicate slot in KeyPool::generate");
         let rhos: Vec<[u8; 32]> = slot_list.iter().map(|&s| derive_rho(beacon, s)).collect();
-        let out = params.generate_keys(&rhos, adv)?;
+        // The session's context is public: the beacon value and the slots the pool is for.
+        let slots: Vec<u8> = slot_list.iter().flat_map(|s| s.encode()).collect();
+        let out = params.generate_keys_in(&sha3_256(&[b"pqtr/mpc/v2/pool", &beacon.0, &slots]), &rhos, adv)?;
         let mut leaves = Vec::with_capacity(slot_list.len());
         let mut entries = BTreeMap::new();
         for (idx, (&slot, gk)) in slot_list.iter().zip(out.keys).enumerate() {
@@ -65,6 +69,7 @@ impl KeyPool {
             finalized_slots: BTreeSet::new(),
             erased_siblings: BTreeSet::new(),
             generation_report: out.report,
+            sessions: 0,
         })
     }
 
@@ -177,8 +182,9 @@ impl KeyPool {
         let rows = live.len() * self.params.blocks();
         let (degree, slots) = (self.params.degree(), self.params.stored_width());
         let pki = Pki::new(b"refresh", n);
-        let mut nonce = [0u8; 32];
-        getrandom::fill(&mut nonce).expect("OS randomness");
+        // Public: the pool's root and how many sessions have run on it.
+        let nonce = sha3_256(&[&self.root(), &self.sessions.to_le_bytes()]);
+        self.sessions += 1;
         let points: BTreeMap<Pid, F> = (0..n).map(|p| (p, F((p + 1) as u16))).collect();
         let (value, mut report) = run_with_elimination(&[bound0], std::slice::from_ref(&holders), &pki, adv, |attempt, active, bounds, relay| {
             let session = sha3_256(&[b"pqtr/mpc/v2/refresh", &nonce, &(attempt as u64).to_le_bytes()]);
@@ -226,8 +232,7 @@ impl KeyPool {
         let bound_old = f1 - (n1 - old.len()).min(f1);
         let rows = live.len() * 768;
         let pki = Pki::new(b"reshare", n1 + n2);
-        let mut nonce = [0u8; 32];
-        getrandom::fill(&mut nonce).expect("OS randomness");
+        let nonce = sha3_256(&[&self.root(), &self.sessions.to_le_bytes(), &(n2 as u64).to_le_bytes()]);
         let mut points: BTreeMap<Pid, F> = (0..n1).map(|p| (p, F((p + 1) as u16))).collect();
         points.extend((0..n2).map(|j| (n1 + j, F((j + 1) as u16))));
         let (value, mut report) = if live.is_empty() {
@@ -266,6 +271,7 @@ impl KeyPool {
             finalized_slots: self.finalized_slots.clone(),
             erased_siblings: self.erased_siblings.clone(),
             generation_report: RunReport::default(),
+            sessions: self.sessions + 1,
         };
         pool.install(&live, &new_rows, |p| p - n1);
         Ok((pool, report))

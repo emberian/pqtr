@@ -45,8 +45,11 @@
 //! round final erases all but its stored blocks and its committed opening. Nothing of the opening
 //! leaves a member that has not erased. Then the session cannot abort any more: `OSend` (openings to a king), `KingPost` (the public
 //! keys), `Coin(last)` and `Claim` (one combination of each member's `t̂` shares, which decides the
-//! king's claim). If the claim is not confirmed by all members, `ChainOpen`: every member posts its
-//! opening, authentic openings (hash and fingerprint) give `t̂`, and whoever lied is listed.
+//! king's claim). The members that take part are those that posted a round root in `OSend`; a
+//! member that finality reached later than `Δ` is not among them, and the claim is decided
+//! without it. If the claim is not confirmed by all who take part, `ChainOpen`: every member posts
+//! its opening, authentic openings (hash and fingerprint) give `t̂`, whoever posted something wrong
+//! is listed as slashed, and whoever posted nothing as absent.
 use crate::{
     ext::{EXT_DEG, Ext},
     field::F,
@@ -544,6 +547,53 @@ impl Packed {
     fn is_spare(row: usize) -> bool {
         row % ROWS_PER_CHUNK >= BITS
     }
+
+    /// Does the honest program of `from` send `to` a point-to-point message in `round` of the
+    /// abortable phase? (What a recipient may complain about on the chain.)
+    pub fn expects(&self, round: Round, from: Pid, to: Pid) -> bool {
+        let (Some(i), Some(j)) = (self.index_of(from), self.index_of(to)) else { return false };
+        let to_king = |king: usize, basis: &[usize]| king == j && basis.contains(&i);
+        match round {
+            Round::Deal => self.deal_len(i, j) > 0,
+            Round::Square => self.collectors.iter().any(|c| to_king(c.king, &c.basis)),
+            Round::Roots => self.collectors.iter().any(|c| c.king == i),
+            Round::TSend => self.tkings.iter().any(|k| to_king(k.king, &k.basis)),
+            Round::TReturn => self.tkings.iter().any(|k| k.king == i),
+            Round::MulSend(l) => self.levels.get(l as usize).is_some_and(|lv| to_king(lv.king, &lv.basis)),
+            Round::MulReturn(l) => self.levels.get(l as usize).is_some_and(|lv| lv.king == i),
+            _ => false,
+        }
+    }
+
+    /// The members that take part in the opening: those that posted a round root in `OSend`. A
+    /// member sends its opening, and so posts that root, only once it has erased, and the round
+    /// is over before the king posts. A member that finality reached later than `Δ` is not among
+    /// them, and neither is one that stays silent; the two cannot be told apart.
+    pub fn ready(&self, chain: &Chain) -> Vec<usize> {
+        (0..self.m()).filter(|&j| matches!(chain.get(Round::OSend, self.mem[j]), Some(PostBody::Root { .. }))).collect()
+    }
+
+    /// The members that took no part in the opening.
+    pub fn not_ready(&self, chain: &Chain) -> BTreeSet<Pid> {
+        let ready = self.ready(chain);
+        (0..self.m()).filter(|j| !ready.contains(j)).map(|j| self.mem[j]).collect()
+    }
+
+    /// The coin of the claim check: commit-reveal over the members that take part in the opening.
+    /// That set is fixed before the king posts, and every one of them has to reveal, so nobody
+    /// can choose among several coins by choosing who reveals.
+    pub fn claim_coin_value(&self, plan: &Plan, chain: &Chain) -> Result<Hash, BTreeSet<Pid>> {
+        coin_among(plan, chain, self.claim_coin(), self.ready(chain).into_iter().map(|j| self.mem[j]))
+    }
+}
+
+/// What the opening gave: the slot values of every row of `t̂`; the members the chain shows to have
+/// posted something wrong in the opening; and the members that posted nothing where a post was
+/// due. The last is no evidence of a deviation: a member that finality reached late looks the same.
+pub struct Opened {
+    pub rows: Vec<F>,
+    pub slashed: BTreeSet<Pid>,
+    pub absent: BTreeSet<Pid>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -557,9 +607,14 @@ pub fn coin_commitment(session: &Hash, me: Pid, index: u8, coin: &[u8; 32]) -> H
 /// Coin `index` from commit-reveal over all participants. `Err` lists the parties whose opening is
 /// missing or does not match their commitment.
 pub fn public_coin(plan: &Plan, chain: &Chain, index: u8) -> Result<Hash, BTreeSet<Pid>> {
+    coin_among(plan, chain, index, plan.participants().into_iter())
+}
+
+/// Coin `index` from the commitments and reveals of `parties`.
+fn coin_among(plan: &Plan, chain: &Chain, index: u8, parties: impl Iterator<Item = Pid>) -> Result<Hash, BTreeSet<Pid>> {
     let mut bad = BTreeSet::new();
     let mut transcript = Vec::new();
-    for p in plan.participants() {
+    for p in parties {
         let commitment = match chain.get(Round::Commit, p) {
             Some(PostBody::Commits(c)) => c.get(1 + index as usize).copied(),
             _ => None,
@@ -1324,7 +1379,7 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
             }
         }
         Round::Claim => {
-            if let (Some(k), Ok(coin)) = (&st.kept, public_coin(party.plan, chain, pk.claim_coin())) {
+            if let (Some(k), Ok(coin)) = (&st.kept, pk.claim_coin_value(party.plan, chain)) {
                 let eta = pk.eta2(&coin);
                 let chi = k.opening[SEED_LEN + EXT_DEG..].iter().zip(&eta).fold(Ext::ZERO, |a, (&t, e)| a + e.scale(t));
                 post = Some(PostBody::Check { values: vec![chi], complaint: false });
@@ -1502,60 +1557,95 @@ impl Packed {
         Some(out)
     }
 
-    /// The king's posted `t̂`, if every member confirmed it: all coins of the claim check revealed,
-    /// all members' posts on one polynomial of degree `Dc` (which the honest posts fix), and its
-    /// slot values equal to the same combination of the posted rows.
+    /// The king's posted `t̂`, if every member that takes part in the opening confirmed it: at most
+    /// `t` members are missing from the opening, all coins of the claim check are revealed, the
+    /// claim-check posts lie on one polynomial of degree `Dc`, and its slot values equal the same
+    /// combination of the posted rows. While corrupt and late members together are at most `t`,
+    /// at least `m - t > Dc` honest members take part, and their posts fix that polynomial.
     pub fn claim_accepted(&self, plan: &Plan, chain: &Chain) -> Option<Vec<F>> {
         let rows = self.chunks * COEF;
+        let ready = self.ready(chain);
+        if ready.len() + self.t < self.m() {
+            return None;
+        }
         let Some(PostBody::Fields(claim)) = chain.get(Round::KingPost, self.mem[self.open_king]) else { return None };
         if claim.len() != rows * self.ell {
             return None;
         }
-        let coin = public_coin(plan, chain, self.claim_coin()).ok()?;
+        let coin = self.claim_coin_value(plan, chain).ok()?;
         let eta = self.eta2(&coin);
-        let mut posts = Vec::with_capacity(self.m());
-        for &p in &self.mem {
-            match chain.get(Round::Claim, p) {
+        let mut posts = Vec::with_capacity(ready.len());
+        for &j in &ready {
+            match chain.get(Round::Claim, self.mem[j]) {
                 Some(PostBody::Check { values, .. }) if values.len() == 1 => posts.push(values[0]),
                 _ => return None,
             }
         }
-        let slots = opened(&self.alpha, &posts, self.dc, self.m() - self.t - 1, &self.beta)?;
+        let xs: Vec<F> = ready.iter().map(|&j| self.alpha[j]).collect();
+        let slots = opened(&xs, &posts, self.dc, self.m() - self.t - 1, &self.beta)?;
         let want = |u: usize| claim.chunks_exact(self.ell).zip(&eta).fold(Ext::ZERO, |a, (row, e)| a + e.scale(row[u]));
         (0..self.ell).all(|u| slots[u] == want(u)).then(|| claim.clone())
     }
 
-    /// The fallback: `t̂` from the openings posted on the chain, and everyone the chain shows to
-    /// have deviated in the output phase (no authentic opening, a coin not revealed, a claim-check
-    /// post that is missing or not what its own opening gives, a king whose post is not `t̂`).
-    pub fn chain_open(&self, plan: &Plan, chain: &Chain) -> Option<(Vec<F>, BTreeSet<Pid>)> {
+    /// The fallback: `t̂` from the openings posted on the chain.
+    ///
+    /// Slashed is who the chain shows to have posted something wrong: an opening that is not the
+    /// committed one, a coin reveal that does not open its commitment, a claim-check value that
+    /// its own opening does not give, a king's post that is not `t̂`. Absent is who posted nothing
+    /// where a post was due: no part in the opening, no opening here, no coin reveal, no
+    /// claim-check value, no king's post.
+    pub fn chain_open(&self, plan: &Plan, chain: &Chain) -> Option<Opened> {
         let mut slashed = BTreeSet::new();
+        let mut absent = self.not_ready(chain);
         let mut valid: Vec<(usize, &Vec<F>)> = Vec::new();
         for (j, &p) in self.mem.iter().enumerate() {
             match chain.get(Round::ChainOpen, p) {
                 Some(PostBody::Fields(body)) if self.opening_is_authentic(plan, chain, j, body) => valid.push((j, body)),
-                _ => {
+                _ if chain.posted(Round::ChainOpen, p) => {
                     slashed.insert(p);
+                }
+                _ => {
+                    absent.insert(p);
                 }
             }
         }
         let t_hat = self.interpolate_openings(&valid[..valid.len().min(self.dc + 1)])?;
-        match public_coin(plan, chain, self.claim_coin()) {
-            Err(bad) => slashed.extend(bad),
+        let claim_coin = Round::Coin(self.claim_coin());
+        match self.claim_coin_value(plan, chain) {
+            Err(bad) => {
+                for p in bad {
+                    if chain.posted(claim_coin, p) { slashed.insert(p) } else { absent.insert(p) };
+                }
+            }
             Ok(coin) => {
                 let eta = self.eta2(&coin);
-                for &(j, body) in &valid {
+                let ready = self.ready(chain);
+                for &(j, body) in valid.iter().filter(|(j, _)| ready.contains(j)) {
                     let chi = body[SEED_LEN + EXT_DEG..].iter().zip(&eta).fold(Ext::ZERO, |a, (&t, e)| a + e.scale(t));
-                    if !matches!(chain.get(Round::Claim, self.mem[j]), Some(PostBody::Check { values, .. }) if values[..] == [chi]) {
-                        slashed.insert(self.mem[j]);
+                    match chain.get(Round::Claim, self.mem[j]) {
+                        Some(PostBody::Check { values, .. }) if values[..] == [chi] => {}
+                        _ if chain.posted(Round::Claim, self.mem[j]) => {
+                            slashed.insert(self.mem[j]);
+                        }
+                        _ => {
+                            absent.insert(self.mem[j]);
+                        }
                     }
                 }
             }
         }
-        if !matches!(chain.get(Round::KingPost, self.mem[self.open_king]), Some(PostBody::Fields(claim)) if *claim == t_hat) {
-            slashed.insert(self.mem[self.open_king]);
+        let king = self.mem[self.open_king];
+        match chain.get(Round::KingPost, king) {
+            Some(PostBody::Fields(claim)) if *claim == t_hat => {}
+            _ if chain.posted(Round::KingPost, king) => {
+                slashed.insert(king);
+            }
+            _ => {
+                absent.insert(king);
+            }
         }
-        Some((t_hat, slashed))
+        absent.retain(|p| !slashed.contains(p));
+        Some(Opened { rows: t_hat, slashed, absent })
     }
 
     /// Per requested key: its 768 coefficients of `t̂`, from the row-major slot values.

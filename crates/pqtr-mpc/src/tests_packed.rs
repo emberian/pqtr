@@ -688,6 +688,7 @@ fn lying_king_is_replaced_by_the_chain_and_the_key_does_not_change() {
     assert!(lied);
     assert_eq!(out.report.attempts.len(), 1);
     assert_eq!(out.report.slashed, corrupt);
+    assert!(out.report.absent.is_empty());
 }
 
 /// A party commits to shares of `t̂` that are not its own.
@@ -767,13 +768,18 @@ fn withheld_or_wrong_openings_do_not_stop_or_change_the_key() {
 }
 
 /// Deviations in the claim check itself, with an honest king. The claim is then not confirmed by
-/// all, the openings go on the chain, and exactly the deviators are listed.
-/// 0. Two corrupt parties post wrong claim-check values.
-/// 1. A party does not reveal its coin for the claim check.
-/// 2. The king posts nothing.
+/// all who take part, the openings go on the chain, and the key does not change. Who posted
+/// something wrong is slashed; who posted nothing is listed as absent (silence is what a party
+/// that finality reached late shows too, so it is no evidence).
+/// 0. Two corrupt parties post wrong claim-check values: slashed.
+/// 1. A party does not reveal its coin for the claim check: absent.
+/// 2. The king posts nothing: absent.
+/// 3. A party reveals a coin that does not open its commitment: slashed.
+/// 4. A party takes no part in the opening at all (as if finality had reached it late): absent,
+///    and this one does not send the openings to the chain.
 #[test]
 fn claim_check_deviations_fall_back_to_the_chain_and_name_the_deviators() {
-    for (variant, corrupt) in [(0, vec![0usize, 5]), (1, vec![6]), (2, vec![3])] {
+    for (variant, corrupt) in [(0, vec![0usize, 5]), (1, vec![6]), (2, vec![3]), (3, vec![6]), (4, vec![6])] {
         let (out, set) = run(fixed(), 2, &corrupt, |ctx, _me, mut out| {
             let claim_coin = Round::Coin(ctx.plan.packed().claim_coin());
             match (variant, ctx.round) {
@@ -783,12 +789,24 @@ fn claim_check_deviations_fall_back_to_the_chain_and_name_the_deviators() {
                 }
                 (1, r) if r == claim_coin => out.post = None,
                 (2, Round::KingPost) => out.post = None,
+                (3, r) if r == claim_coin => {
+                    let Some(PostBody::Reveal(coin)) = out.post.as_mut() else { panic!() };
+                    coin[0] ^= 1;
+                }
+                (4, Round::OSend) => {
+                    out.p2p.clear();
+                    out.root = crate::protocol::RootPost::Omit;
+                }
+                (4, Round::Claim) => out.post = None,
+                (4, r) if r == claim_coin => out.post = None,
                 _ => {}
             }
             out
         });
         assert_eq!(out.report.attempts.len(), 1, "variant {variant}");
-        assert_eq!(out.report.slashed, set, "variant {variant}");
+        let (slashed, absent) = if matches!(variant, 0 | 3) { (set.clone(), BTreeSet::new()) } else { (BTreeSet::new(), set.clone()) };
+        assert_eq!((&out.report.slashed, &out.report.absent), (&slashed, &absent), "variant {variant}");
+        assert_eq!(out.report.traffic.by_round.contains_key(&Round::ChainOpen), variant != 4, "variant {variant}");
     }
 }
 
@@ -869,9 +887,8 @@ fn packed_parties_erase_before_anything_of_t_hat_leaves_them() {
             }
             if opening {
                 // The only messages a party still has are openings (its own, and the king those it received).
-                let stored = ctx.inboxes.get(q).into_iter().chain(ctx.sent.get(q)).flatten();
                 assert!(!fp.seed && fp.rows == 0, "party {q} still holds {fp:?} in {:?}", ctx.round);
-                assert!(stored.into_iter().all(|m| m.round == Round::OSend), "party {q} kept messages of the abortable phase");
+                assert!(fp.inbox == 0 && fp.outbox == 0, "party {q} kept messages of the abortable phase: {fp:?}");
                 after += 1;
             } else if ctx.round != Round::Erase {
                 assert!(fp.seed, "party {q} has no seed in {:?}", ctx.round);
@@ -882,7 +899,7 @@ fn packed_parties_erase_before_anything_of_t_hat_leaves_them() {
             }
         }
         if !opening {
-            assert!(!ctx.inboxes.values().flatten().any(|m| m.round == Round::OSend), "an opening left a party before the erasure step");
+            assert!(ctx.footprints.values().all(|fp| fp.opening_in == 0 && fp.opening_out == 0), "an opening left a party before the erasure step");
         }
         out
     });
@@ -913,15 +930,19 @@ impl<A: Adversary> Adversary for Delaying<A> {
 /// only after it has erased, and the opening starts Δ after the check round is final. Here finality
 /// reaches two honest parties later than Δ (the synchrony assumption fails for them): when the
 /// opening starts they still hold their seeds. They are not relied on: nothing of `t̂` comes from
-/// them, the opening does not wait for them, the keys are fixed without them, and they are listed
-/// with the silent. Everybody else had erased before the first share of `t̂` was visible. (Late
-/// parties and corrupt parties together must stay within `f`.) In the packed protocol one of the
-/// late parties is the opening king, so the openings go on the chain.
+/// them, the opening does not wait for them, and the keys are fixed without them. Everybody else
+/// had erased before the first share of `t̂` was visible. (Late parties and corrupt parties
+/// together must stay within `f`.)
+///
+/// Being late is no evidence of anything: the late parties are listed as absent and nobody is
+/// slashed. Nor do they cost the others the fallback: in the packed protocol the claim is decided
+/// by the members that take part in the opening, and no opening goes on the chain. That happens
+/// only when the opening king itself is among the late (the third case).
 #[test]
 fn a_party_that_has_not_erased_by_delta_is_not_relied_on() {
-    for packed in [false, true] {
+    for (packed, late) in [(false, [3usize, 8]), (true, [6, 8]), (true, [3, 8])] {
         let p = if packed { fixed() } else { Params::new(10).unwrap() };
-        let late = BTreeSet::from([3usize, 8]);
+        let late = BTreeSet::from(late);
         let corrupt = BTreeSet::from([5usize]);
         let (mut seen_opening, mut from_late) = (0, 0);
         let inner = adversary(&[5], |ctx, _me, out| {
@@ -931,12 +952,13 @@ fn a_party_that_has_not_erased_by_delta_is_not_relied_on() {
                 for (q, fp) in ctx.footprints {
                     if late.contains(q) {
                         assert!(fp.seed && fp.rows > 0, "late party {q} erased in time after all");
+                        from_late += fp.opening_out;
                     } else if *q != 5 {
                         assert!(!fp.seed && fp.rows == 0, "party {q} had not erased when the opening started");
                     }
                 }
-                from_late += ctx.chain.posts.iter().filter(|post| late.contains(&post.from) && matches!(post.round, Round::Open | Round::KingPost | Round::Claim | Round::ChainOpen)).count();
-                from_late += ctx.inboxes.values().flatten().filter(|m| m.round == Round::OSend && late.contains(&m.from)).count();
+                let claim_coin = ctx.plan.packed.as_deref().map(|pk| Round::Coin(pk.claim_coin()));
+                from_late += ctx.chain.posts.iter().filter(|post| late.contains(&post.from) && (matches!(post.round, Round::Open | Round::OSend | Round::KingPost | Round::Claim | Round::ChainOpen) || Some(post.round) == claim_coin)).count();
             }
             out
         });
@@ -945,8 +967,10 @@ fn a_party_that_has_not_erased_by_delta_is_not_relied_on() {
         assert!(seen_opening > 0);
         assert_eq!(from_late, 0, "a party that had not erased took part in the opening");
         assert_eq!(out.report.attempts.len(), 1);
-        let faulty: BTreeSet<Pid> = late.union(&corrupt).copied().collect();
-        assert!(late.is_subset(&out.report.slashed) && out.report.slashed.is_subset(&faulty), "listed: {:?}", out.report.slashed);
+        assert_eq!(out.report.absent, late, "the late parties are listed as absent");
+        assert!(out.report.slashed.is_empty(), "nobody deviated, nobody is slashed: {:?}", out.report.slashed);
+        let king_is_late = packed && late.contains(&3);
+        assert_eq!(out.report.traffic.by_round.contains_key(&Round::ChainOpen), king_is_late, "the openings go on the chain only if the king is late");
         for k in &out.keys {
             // The late parties do hold their shares in the end (they erase when finality reaches them).
             assert_eq!(k.shares.len(), 10);
