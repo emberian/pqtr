@@ -973,3 +973,30 @@ fixes or the shared harness (`crates/pqtr-bft`) land.
 Still valid names cited beside them: `honest_never_blamed` (`honest_view C p ⟹ ¬ blamed C p`; the party is honest and in time), `failed_check_names_someone` (now `check_fails (posts C) ⟹ ∃p. blamed C p ∨ silent C p`, under `complete`), `abort_spares_honest` (for `abort_excluded`, with the pair count).
 
 What the text can no longer say with these: Theorem "dispute rules" of main.tex (lines 414–419) and the sentence at 805–807 describe the earlier rules ("blames a party or yields a disputed pair"). For the rules as coded the three parts are: an honest party in time is in neither `blamed` nor `silent` (`honest_never_blamed`, `honest_never_silent`); no honest party, late ones included, is in `blamed` (`final_never_blamed`, for a party that acts only on final rounds, which `Party::step` enforces since `13cf42d`); every pair has a member that is corrupt or late (`pair_has_corrupt`); a failed check puts somebody into `blamed` or `silent` (`failed_check_names_someone`, given `complete`). The run: `run_of_sessions` (at most Σf sessions aborted for a reason, no honest party in time excluded, no honest party slashed).
+
+## The per-round layer's sizes, corrected (22 December 2026, code lane `tske-finish`)
+
+The layer is the slot-key paper's now (`papers/tske`, Revision 5 above), and the same note is in its `OUTLINE-NOTES.md`. The sizes that Table 3 of the earlier draft (`old/main-2026-12-22.tex`) quotes for the layer cannot be reproduced and were too small. `Layer::wire_len` counted correction limbs at 20 bits and list lengths in 2 and 4 bytes; since `0f19a09` the encoding a vote signs (`Layer::encode`) writes each limb in 4 bytes and each length in 8, and that encoding is the only one the crate has. The two measurements assert that the two agree and panicked. `wire_len` is now the length of `encode` (test `a_layers_wire_length_is_the_length_of_its_encoding`), and the measurements are re-run: `crates/pqtr-tske/research/measure-layer-n100.out`, `-n2000.out`. [RAN] Two errors of the measurement itself are corrected with it: the sealed share carries the 32-byte salt of its leaf, and its Merkle path in a 64-slot pool has 13 siblings (64 × 128 leaves), not 6. Account: `docs/reports/pqtr-tske.md`, top section, §5.
+
+Epoch of 1,024 enumerated rounds, ML-DSA-65 signatures, one slot share of the slot-key scheme (3,050 B with its path and salt).
+
+| bytes | n = 100 | n = 2000 | was |
+|---|---|---|---|
+| Seed and Merkle path | 364 | 364 | 357 |
+| Corrections, 52 per seat past 2f+1, and 8 | 1,724 | 34,692 | 1,075; 21,680 ("32.5 per seat") |
+| Tags, 8 per seat, and 8 | 808 | 16,008 | 802; 16,002 |
+| Round-key part of a precommit | 2,896 | 51,064 | 2,234; 38,039 |
+| Precommit with layer | 9,359 | 57,527 | 8,437; 44,242 |
+| Bare precommit | 3,357 | 3,357 | 3,357 |
+| Bare precommit plus signed release | 9,781 | 9,781 | 9,525 |
+| Pad grants sent per validator per epoch | 3.3 MB | 66.5 MB | the same |
+
+What a sentence may say now. [INFERRED from the table]
+- The cost per validator per epoch, the pad grants, is unchanged: 32.5 B per pair and enumerated round (13 limbs of 20 bits, sent once, in no vote), 3.3 MB at n = 100 and 66.5 MB at n = 2000.
+- At n = 100 a precommit with its layer is 9,359 B against 3,357 B bare, and still smaller than a bare precommit followed by a signed release (by 422 B, not 1,088).
+- The two are equal near n = 115, not 155.
+- At n = 2000 a precommit with its layer is about 17 times a bare one, not 13.
+- "32.5 per seat past 2f+1" is no longer the size of a correction on a vote: it is 52 B (13 limbs of 4 bytes). 32.5 B remains the size of a pad in a grant.
+- The sealed share is 3,050 B (2,794 was without the salt and with a path of 6).
+
+Lines that quote the old figures: `papers/tske/main.tex`, the paragraph "Release after the decision costs one message…" ("a precommit at n = 100 is 8,437 bytes against 3,357 bytes bare"); the row "per-round layer figures (8,437 and 3,357 B; 3.3 MB)" of the claims table in `papers/tske/OUTLINE-NOTES.md`; `papers/consensus-release/old/main-2026-12-22.tex`, Table 3 with its caption and the paragraph "Cost" after it; `docs/reports/pqtr-roundkey.md` §0 item 5 and §7.
