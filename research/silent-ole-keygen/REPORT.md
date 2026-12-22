@@ -278,3 +278,61 @@ The estimate of 41 kB per member that this lane started from [READ negatives-rev
 
 - `src/field.rs`, `src/rng.rs`: fields and deterministic randomness. `src/dpf.rs`: point functions. `src/pcg.rs`: the generator and the dealer stub. `src/corr.rs`: the correlation interface and the ideal source. `src/protocol.rs`: the session. `src/mlkem.rs`: the ML-KEM-768 maps. `src/tests.rs`.
 - `examples/measure.rs`; `scripts/params.py`, `scripts/costs.py`; their outputs in `out/`.
+
+## 11. 2026-12-21 · Quartic masks and dealer-free pair setup
+
+**Summary.** The generator now uses four mask limbs and pairwise DPF generation from ideal random OT. A replay identifies the first inconsistent sender in each pair. All 20 selected release tests passed. At 100 validators the online protocol sent 52,687–53,595 bytes per committee member per key. With 42 keys per batch, setup averaged 387,874 bytes per member per partner per key and expansion took 1.53 seconds on the same basis. Setup traffic excludes the OT service. The four-member run generated, released and used an ML-KEM-768 key.
+
+### What changed
+
+The following results supersede the implementation status in §§0–1 and the setup design in §5. The earlier measurements and scripts refer to the quadratic generator.
+
+- **Step 2.** Each party commits once to its shares of y, the four limbs of c, the four limbs of the sum M and a Merkle root. The tree covers only non-blind μ shares. Each leaf binds a slot index, four limbs and a private salt. For y = 0 the verifier requires c = 0 and checks every member's opening against that slot and root. The sum of those openings and c²/y at all other slots must equal M. Zero masks and zero squares are skipped for sign selection after the check. The toy check keeps degree one.
+- The generator uses GF(3329⁵) with modulus Y⁵ + 4Y + 1. For each pair the five products with Frobenius exponents 0 through 4 give both orders of the cross terms. A precomputed inverse recovers the 15 quadratic monomials from three five-limb products. The mask square uses Y⁴ = 3. The two directional MAC sets use 65-limb leaves.
+- **Step 1.** `DealtPcg::from_seeds` accepts independent member seeds. `deal` supplies reproducible simulator inputs. Each member commits before setup, uses the same noise and MAC key across partners, and derives separate root randomness for each pair. Each side expands its own tree frontier. Two bit-times-string products per level select the seed correction from XOR-shared offsets. Gilboa products share payloads and the final correction with sign T₀ − T₁. One leaf holds one position. The old point generator is compiled only for reference tests.
+- The only ideal service in pair setup supplies random OT and can reopen its tape for replay. The simulator records the bytes sent in a fixed order. On abort, it checks seed commitments, regenerates the message sequence, records the first difference per pair and maps each sender's committee index to its validator index. Online product and MAC checks trigger replay. There is no additional DPF consistency round.
+
+### Release tests [RAN]
+
+The Step 2 selection passed 16/16, including the original 14 cases. The standalone DPF selection passed 3/3, and integration passed 19/19. After restoring the original zero-mask skip, five focused checks and both expanded-seed integration tests passed, bringing the total to 20 distinct cases. The two ignored `exhaustive_privacy_*` enumerations were filtered out. The tests below are grouped by what they cover.
+
+| Count | Test names |
+|---|---|
+| 4 | `quintic_is_irreducible`, `three_is_a_non_residue`, `exhaustive_product_check_soundness`, `zero_slots_require_bound_mask_openings` |
+| 3 | `point_function_shares_sum_to_the_point`, `distributed_keys_match_reference`, `replay_identifies_first_changed_message` |
+| 4 | `expanded_seeds_are_valid_correlations`, `seed_opening_and_pair_replay_are_independent`, `replay_blames_only_the_sender_in_every_set`, `a_tampered_correlation_is_caught_and_traced_to_its_sender` |
+| 3 | `honest_run_ideal_correlations_gives_valid_keys`, `honest_run_with_expanded_seeds_gives_a_valid_key`, `coefficients_follow_the_centred_binomial` |
+| 4 | `each_deviation_aborts_before_the_public_key_and_blames_only_its_author`, `fuzz_deviations_never_blame_an_honest_validator`, `output_and_release_never_abort_and_cannot_be_steered`, `a_coalition_of_2f_can_stall_the_output_and_is_named` |
+| 2 | `exhaustive_comparison_fails_for_a_full_quorum`, `toy_slot_selection_preserves_the_enumeration` |
+
+The reference comparison checks both keys with identical roots, position and payload at depths 0, 1, 4 and 9, including both signs of τ. Fault tests cover both senders, five message kinds, all seven DPF sets, and reordered committee membership. The zero-slot test changes the value, path or salt and also omits the proof. The exhaustive product test uses GF(5), GF(7) and GF(5²). The specified 2/q⁴ target for a modified slot remains a design bound. These runs do not measure a probability that small or establish security against arbitrary active behavior.
+
+### Measurements [RAN]
+
+`cargo run --release --example measure -- pcg short online full` and `-- pcg log_n=18`. Traffic counts packed message bits, with broadcasts counted once. Timings are single observations under shared load. Setup and online traffic are separate.
+
+**One pair, one thread, c = 4, t = 16.** The key count is the estimated capacity from the slot budget. Each run checked the expanded correlations over every slot. Setup includes a 32-byte seed commitment per member. The lower-index member supplies the receiver bits for the five product sets, so its outgoing traffic is smaller. Storage counts the DPF keys on one side. Expansion is half the time for both pair sides, excluding setup, the member's own vector and the final local projection.
+
+| Slots | Keys | DPF bytes/side/key | Setup bytes/key, lower | Setup bytes/key, higher | Setup seconds/pair/batch | Expansion ms/side/key |
+|---:|---:|---:|---:|---:|---:|---:|
+| 8,192 | 1 | 3,509,728 | 8,423,600 | 17,486,000 | 5.54 | 1,491.7 |
+| 65,536 | 10 | 451,437 | 1,042,515 | 1,948,755 | 29.61 | 1,059.1 |
+| 262,144 | 42 | 123,432 | 279,989 | 495,760 | 156.77 | 1,529.7 |
+
+At 42 keys the mean over the two roles is 387,874 bytes per key. For a 67-member committee this implies 25,599,653 setup bytes per member per key on average, counting the commitment once across 66 partners. This is an extrapolation from one pair. The 42-key run experienced substantial CPU contention, so its timing is unsuitable for estimating a scaling trend.
+
+Before the one-position switch, Step 2 with two positions per leaf took 1,181.3 and 999.2 ms per side per key at the first two sizes. The previous quadratic generator in §7 took 210 and 135 ms. The observed increase exceeded the 3–4× estimate.
+
+**Online, n = 100, one key, ideal correlations.** The 6,158 sign candidates include 14 spare slots. Each zero costs 454 bytes per member for the four limbs, salt and 13 sibling hashes. Totals include the product stage and exclude release.
+
+| Members | Zero slots | Product bytes/member | Online bytes/member | Mean kB/validator |
+|---:|---:|---:|---:|---:|
+| 34 | 1 | 46,709 | 52,687 | 20.28 |
+| 67 | 2 | 47,163 | 53,141 | 36.79 |
+| 100 | 3 | 47,617 | 53,595 | 53.59 |
+
+**End to end, n = 7, four members, six pairs, one key.** Setup sent 25,270,736 / 34,333,136 / 43,395,536 / 52,457,936 bytes in member order, averaging 38,864,336 bytes. Setup and expansion together took 34 seconds wall time with ten workers. Expansion averaged 17.92 summed seconds per member across three partners. Opening all 8,166 non-blind slots cost 62,677 product bytes and 67,941 total online bytes per member. Key validation, encapsulation and decapsulation passed here and in the three online runs.
+
+### Remaining work
+
+Replace ideal OT with silent OT and account for its traffic and replay interface. The simulator assumes authenticated delivery and holds all byte transcripts in memory. The n = 100 end-to-end runs are opt-in with `full large` and were not repeated because of transcript memory use. Even 561 pairs at the smallest measured batch require over 14 GB just for packed setup traffic, before byte-aligned logs and working memory. Batches above 2¹⁸, the (2, 64) comparison, signatures and transport, and the two ignored exhaustive privacy runs remain outside these measurements.

@@ -1,7 +1,9 @@
 //! Measurements for `REPORT.md`: seed sizes and expansion time of the correlation generator,
 //! and per-member traffic and time of a key-generation session at n = 100.
 //!
-//! `cargo run --release --example measure -- [pcg] [online] [full]`
+//! `cargo run --release --example measure -- pcg online full short` for a bounded sample.
+//! `pcg log_n=18` selects one (4,16) batch. The full 100-validator run is opt-in
+//! (`full large`) because it retains every pair transcript until the online checks finish.
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_mpc::{
     ext::{EXT_DEG, Ext},
@@ -9,7 +11,7 @@ use pqtr_mpc::{
     release::validate_dk_against_ek,
 };
 use silent_ole_keygen::{
-    corr::{CorrAudit, Correlations, IdealCorr},
+    corr::{Correlations, IdealCorr, consistent},
     mlkem::{MlKem768, decapsulation_key, encapsulation_key},
     pcg::{DealtPcg, QaParams},
     protocol::{Commitments, Honest, Outcome, PrfCoins, Session, Setup, Stage, run},
@@ -38,18 +40,26 @@ fn check_key(s: &mut Session<F, Ext>) {
 fn pcg() {
     println!("## correlation generator: one pair, one thread");
     println!(
-        "c t log2(N) | keys/batch | seed per pair side (kB) | per key (B) | dealer gen (s) | expand per side (s) | per key per pair side (ms)"
+        "c t log2(N) | keys/batch | seed per pair side (kB) | per key (B) | setup (s) | expand per side (s) | per key per pair side (ms)"
     );
+    let selected = std::env::args().find_map(|a| a.strip_prefix("log_n=").map(|n| n.parse::<u32>().expect("log_n")));
     for (c, log_t) in [(4usize, 4u32), (2, 6)] {
         for log_n in [13u32, 16, 18, 20] {
+            if selected.is_some_and(|n| log_n != n || c != 4) {
+                continue;
+            }
             if std::env::args().any(|x| x == "short") && (log_n > 16 || c != 4) {
                 continue;
             }
             let params = QaParams { log_n, c, log_t };
             let dealt = DealtPcg::deal(params, 2, b"public", b"measure", None, 1);
-            assert_eq!(dealt.audit(), CorrAudit::Consistent);
+            assert!(consistent(&[dealt.member(0), dealt.member(1)], params.n(), params.n(), 4));
             let keys = (params.n() as f64 * (1.0 - 1.0 / 3329.0) / SLOTS_PER_KEY as f64).floor().max(1.0);
             let side = dealt.stats.expand.as_secs_f64() / 2.0;
+            println!(
+                "setup bits by member {:?}, seed bits per pair side {}, per member {}",
+                dealt.stats.setup_bits, dealt.stats.pair_side_bits, dealt.stats.seed_bits[0]
+            );
             println!(
                 "{c} {} {log_n} | {keys} | {:.1} | {:.0} | {:.2} | {:.2} | {:.1}",
                 params.t(),
@@ -116,18 +126,21 @@ fn online() {
 }
 
 fn full(threads: usize) {
-    println!("## one key end to end with expanded seeds (trusted-dealer stub), c = 4, t = 16, N = 2^13");
+    println!("## one key end to end with expanded seeds (ideal random OT), c = 4, t = 16, N = 2^13");
     let shape = MlKem768::new();
-    let n = 100;
+    let large = std::env::args().any(|a| a == "large");
+    let n = if large { 100 } else { 7 };
     let params = QaParams { log_n: 13, c: 4, log_t: 4 };
-    for members in [34usize, 67, 100] {
+    let sizes: &[usize] = if large { &[34, 67, 100] } else { &[4] };
+    for &members in sizes {
         let start = Instant::now();
         let corr = DealtPcg::deal(params, members, b"public", b"measure full", None, threads);
         let dealt = start.elapsed().as_secs_f64();
-        assert_eq!(corr.audit(), CorrAudit::Consistent);
+        assert!(consistent(&(0..members).map(|i| corr.member(i)).collect::<Vec<_>>(), params.n(), params.n(), 4));
         let st = &corr.stats;
+        println!("setup bits by member {:?}", st.setup_bits);
         println!(
-            "dealt committee={members}: {} pairs, wall {dealt:.0} s on {threads} threads; seed per member {:.1} MB; expansion per member (its {} pair sides) {:.2} s; dealer gen per pair {:.3} s",
+            "dealt committee={members}: {} pairs, wall {dealt:.0} s on {threads} threads; seed per member {:.1} MB; expansion per member (its {} pair sides) {:.2} s; setup per pair {:.3} s",
             st.pairs,
             kb(st.seed_bits[0]) / 1000.0,
             members - 1,
