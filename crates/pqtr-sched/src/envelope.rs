@@ -120,25 +120,46 @@ pub struct Access {
     names: usize,
 }
 
+/// The roster names at the front of a header, after the tag. Leaves the
+/// cursor at the policy digest.
+fn read_names(b: &mut &[u8]) -> Option<Vec<(Tag, Option<Ticket>)>> {
+    let rosters = match pqtr_core::take(b) {
+        Some([r]) if r > 0 => r,
+        _ => return None,
+    };
+    (0..rosters)
+        .map(|_| {
+            if b.first()? & 0x80 == 0 {
+                Tag::read(b).map(|t| (t, None))
+            } else {
+                Ticket::read(b).map(|t| (t.tag, Some(t)))
+            }
+        })
+        .collect()
+}
+
 /// What a ciphertext says it is sealed to: per roster, its tag and, for a
 /// ticketed roster, its ticket. Read from the header alone; whether the
 /// wraps are sealed to those keys is the opener's check.
 pub fn sealed_to(ciphertext: &[u8]) -> Result<Vec<(Tag, Option<Ticket>)>, Error> {
     let mut b = ciphertext.strip_prefix(TAG).ok_or(Error::InvalidEncoding)?;
-    let rosters = match pqtr_core::take(&mut b) {
-        Some([r]) if r > 0 => r,
-        _ => return Err(Error::InvalidEncoding),
-    };
-    (0..rosters)
-        .map(|_| {
-            if b.first()? & 0x80 == 0 {
-                Tag::read(&mut b).map(|t| (t, None))
-            } else {
-                Ticket::read(&mut b).map(|t| (t.tag, Some(t)))
-            }
-        })
-        .collect::<Option<_>>()
-        .ok_or(Error::InvalidEncoding)
+    read_names(&mut b).ok_or(Error::InvalidEncoding)
+}
+
+/// Whether a ciphertext's header names this sender context. Read from the
+/// header alone, with no release: it is the comparison that makes an
+/// opener with another context fail with `WrongContext`. A chain that
+/// admits a ciphertext for one block, and puts that block's hash into the
+/// context, uses this to refuse a ciphertext that was sealed for another.
+pub fn sealed_under(ciphertext: &[u8], ctx: &[u8]) -> Result<bool, Error> {
+    let mut b = ciphertext.strip_prefix(TAG).ok_or(Error::InvalidEncoding)?;
+    let named = read_names(&mut b)
+        .and_then(|_| pqtr_core::take::<32>(&mut b))
+        .and_then(|_policy| pqtr_core::take::<1>(&mut b))
+        .filter(|[mode]| matches!(*mode, PUBLIC | TO_RECIPIENT))
+        .and_then(|_| pqtr_core::take::<32>(&mut b))
+        .ok_or(Error::InvalidEncoding)?;
+    Ok(named == sha3_256(&[b"pqtr/v2/context", ctx]))
 }
 
 /// Per-ciphertext values derived from K. Only openers that already hold

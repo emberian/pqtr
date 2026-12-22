@@ -238,7 +238,9 @@ D is SHA3-256 and X is SHAKE256.
 * Header = `pqtr/v2/sched` || r:u8 || the r roster tags || D(policy) ||
   mode:u8 || D(`pqtr/v2/context` || sender context), followed for mode 1
   (to a recipient) by the recipient's ML-KEM ciphertext c_R, made with
-  fresh coins. Let h = D(header, c_R included).
+  fresh coins. Let h = D(header, c_R included). Both the roster names and
+  the context digest are read from the header with no release
+  (`sealed_to`, `sealed_under`).
 * K is 32 fresh random bytes. Gate g (preorder, root 0) with k of c
   children takes k−1 coefficients X(`pqtr/v2/coefficients` || K || h ||
   g:u32, 32(k−1) bytes) and shares its secret at x = 1..c as below; the

@@ -437,6 +437,10 @@ fn release_is_admitted_only_if_it_regenerates_the_key() {
         sealed_to(&ct).unwrap(),
         vec![(lane, Some(ticket)), (guard, None)]
     );
+    // The header names the sender context too, with no release at hand.
+    assert_eq!(sealed_under(&ct, b"ctx"), Ok(true));
+    assert_eq!(sealed_under(&ct, b"ctX"), Ok(false));
+    assert_eq!(sealed_under(&ct[..60], b"ctx"), Err(Error::InvalidEncoding));
     let seed = g.master.release(&g.epoch, guard).unwrap();
     let mut all: Vec<&dyn Disclosure> = good.iter().map(|r| r as &dyn Disclosure).collect();
     assert_eq!(

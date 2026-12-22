@@ -13,7 +13,7 @@ mod schedule;
 mod sharing;
 mod tag;
 mod tickets;
-pub use envelope::{Access, Disclosure, open_branch, seal_branches, sealed_to};
+pub use envelope::{Access, Disclosure, open_branch, seal_branches, sealed_to, sealed_under};
 pub use lanes::{Clock, Evidence, Resolution, Resolver};
 pub use linear::{LinearPolicy, SumRelease};
 pub use master::Master;
