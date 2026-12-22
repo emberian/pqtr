@@ -2458,6 +2458,78 @@ mod tests {
         check(&s, 2);
     }
 
+    /// What the exhaustive test's two products do not reach: errors that
+    /// cancel inside a chunk are told apart by the weights, a level's point
+    /// is never in K, and every inner product of a level is posted before
+    /// the coins of its point open.
+    #[test]
+    fn frel_check_weights_points_and_order() {
+        struct Plain(Vec<String>);
+        impl Source for Plain {
+            fn exchange(&mut self, _: u32, _: Phase, items: &[(Deg, Row)]) -> Result<Row, Stop> {
+                let high = items.iter().filter(|i| i.0 == Deg::High).count();
+                self.0
+                    .push(format!("{high} products, {} openings", items.len() - high));
+                Ok(items.iter().map(|i| i.1[0]).collect())
+            }
+            fn audit(&mut self, _: Vec<Row>, _: usize, _: &[u32]) -> Result<(), Stop> {
+                Ok(())
+            }
+            fn challenge(&mut self, session: &Hash, coins: &[u32], what: &[u8]) -> Draw {
+                self.0.push(String::from_utf8(what.to_vec()).unwrap());
+                challenge(session, coins, what)
+            }
+        }
+        let k = Field::new(127);
+        let pki = Pki::new(&[3; 32], 1);
+        let (relay, tapes) = (BTreeSet::new(), BTreeMap::new());
+        let p = Params {
+            k,
+            f: 0,
+            n: 1,
+            fold: 2,
+            ..params(0, 0, 0)
+        };
+        let c = Ctx::new(p, &pki, [0; 32], vec![], &[0], &relay, &tapes);
+        let d = c.s.ext.d;
+        let run = |errors: [u32; 4]| {
+            let pairs = (0..40 * d)
+                .map(|i| (vec![i as u32 % 127], vec![i as u32 % 127]))
+                .collect();
+            let singles = (0..40 * d)
+                .map(|i| vec![(5 * i + 1) as u32 % 127])
+                .collect();
+            let mut f = Factory::new(k, pairs, singles, 0);
+            f.tuples = (2..6)
+                .zip(errors)
+                .map(|(x, e)| (vec![x], vec![x + 1], vec![x * (x + 1) + e]))
+                .collect();
+            let mut src = Plain(vec![]);
+            (c.check_products(&mut f, &mut src, &[1]).is_ok(), src.0)
+        };
+        let (ok, events) = run([0; 4]);
+        assert!(ok);
+        let level = |products: usize| {
+            [
+                format!("{} products, 0 openings", products * d),
+                format!("0 products, {} openings", c.s.checks),
+                "point".to_string(),
+            ]
+        };
+        let mut want = vec!["weights".to_string()];
+        want.extend([level(1), level(2), level(2)].concat());
+        want.push(format!("0 products, {} openings", 3 * d));
+        assert_eq!(events, want);
+        // Chunks are {0, 1} and {2, 3}.
+        assert!(!run([1, 126, 0, 0]).0 && !run([1, 0, 126, 0]).0 && !run([0, 0, 0, 1]).0);
+        let inside: Vec<u32> = std::iter::once(3).chain(vec![0; d - 1]).collect();
+        let outside: Vec<u32> = (1..=d as u32).collect();
+        assert_eq!(
+            c.point(&mut Draw::scripted([inside, outside.clone()].concat())),
+            outside
+        );
+    }
+
     /// The check's error, exactly, at GF(7) with an extension of 49
     /// elements: two products, two levels of two chunks. For every pattern
     /// of errors of 0 or 1 on the two products and on the three inner

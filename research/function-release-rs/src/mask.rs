@@ -340,6 +340,23 @@ pub struct Record<'a> {
     pub contact: &'a Hash,
 }
 
+#[cfg(test)]
+impl Shown {
+    /// The same answer shown with other coins, and with the ciphertext they
+    /// make if `swap`: an owner's attempt to have it decrypt to something
+    /// its validator did not say.
+    pub fn with_coins(mut self, roster: &Roster, coins: [u8; 32], swap: bool) -> Self {
+        self.coins = coins;
+        if swap {
+            self.hello.ciphertext = kem::encapsulate(&roster.keys[self.validator], coins)
+                .0
+                .as_ref()
+                .to_vec()
+        }
+        self
+    }
+}
+
 /// Evidence that a validator answered an owner wrongly. If its answer holds
 /// a value outside the field that is all of it. Otherwise 2f + 1 other
 /// validators' answers lie on one polynomial of degree f and the accused's

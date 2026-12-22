@@ -374,6 +374,8 @@ struct Fixture {
     forge: Vec<usize>,
     /// Corrupt validators whose answers hold a value outside the field.
     wide: Vec<usize>,
+    /// Corrupt validators whose first post stands past the last slot.
+    stray: Vec<usize>,
     /// Corrupt validators that sign a second statement for every round.
     tworoots: Vec<usize>,
     /// Honest validators whose answers to owners are changed on the way.
@@ -752,6 +754,9 @@ impl Engine {
                 .collect();
             if leaves.is_empty() {
                 continue;
+            }
+            if fx.stray.contains(&j) {
+                leaves[0].slot = items.len() as u32
             }
             if fx.equivocate.contains(&j) {
                 let mut twin = leaves[0].clone();

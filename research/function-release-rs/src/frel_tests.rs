@@ -952,6 +952,13 @@ fn equivocation_is_evidence() {
     check(&e, &b, &r, None);
     assert_eq!(faulty(&r), vec![7]);
     assert!(e.view.posts.iter().filter(|p| p.sent[6].is_none()).count() >= 13);
+    // A post at a slot the round does not have: nothing its author sent in
+    // the round is read.
+    let mut e = Engine::new(c, 2);
+    e.fixture.stray = vec![6];
+    let r = e.run(&b).unwrap();
+    check(&e, &b, &r, None);
+    assert!(e.view.posts.iter().all(|p| p.sent[6].is_none()));
     // Two statements for a round convict too, and the first stands.
     let mut e = Engine::new(c, 2);
     e.fixture.tworoots = vec![4];
@@ -1046,6 +1053,17 @@ fn wrong_answers_are_evidence() {
     let mut ev = a.evidence.clone();
     ev.accused.validator = 5;
     assert_eq!(judge(a, &ev), None);
+    // Coins other than the ones behind the ciphertext on record make an
+    // honest answer decrypt to noise: with the recorded ciphertext, and
+    // with the one they do make.
+    for swap in [false, true] {
+        let noise = honest.clone().with_coins(&a.roster, [8; 32], swap);
+        let ev = mask::WrongAnswer {
+            accused: noise,
+            others: a.evidence.others.clone(),
+        };
+        assert_eq!(judge(a, &ev), None);
+    }
     // Under another ticket's contact nothing holds.
     let other = &e.accusations[3];
     assert_eq!(
