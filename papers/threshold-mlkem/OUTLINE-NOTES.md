@@ -53,7 +53,7 @@ Sources: `PQTR/docs/reports/pqtr-mpc-pk.md` §2.3 and §9 (READ-ME), `PQTR/docs/
 
 ### Pending before deposit
 
-1. **z from shared randomness is in the uncommitted `pqtr-mpc` tree** (34 more rows per key; stored and released
+1. **z from shared randomness has landed (`f98527c`, 22 Dec; it was in the uncommitted `pqtr-mpc` tree when this was written)** (34 more rows per key; stored and released
    shares grow by 34 elements; release then needs 2f + 1 agreeing votes). The paper describes the committed code:
    z = SHAKE256(tag ‖ ek ‖ ŝ), shares of 1,152, 144 and 9 bytes. When that change lands: §3 "The parts that are not
    sampled", every share and vote size, the "nobody named" release rows, Tables 5 and 6, and the pointer to paper
@@ -270,7 +270,7 @@ protocol, the adaptive theorem, the dispute theorems, the measurements and the h
 | Bit formula b = (x/c + 1)/2 with c in [1, 1664]; CBD grouping (b0+b1)−(b2+b3) matches the code and FIPS 203 | `CR/lanes/L4-crypthol-games/audit/audit-3.md` §3 ("square-root-bit exactness is correct and matches the code", with file lines) |
 | Lemma 1 | PROVED `square_and_bit`, `CR/isabelle/threshold_mlkem/Sqrt_Bits.thy:170` |
 | 6,144 bits and squarings per key | 4 × 1,536; `Sqrt_Bits_3329.thy:60` |
-| z = SHAKE256(tag ‖ ek ‖ ByteEncode12(ŝ))[..32] | `pqtr-mpc-fix.md` §1 ("z is derived, never shared") |
+| z = SHAKE256(tag ‖ ek ‖ ByteEncode12(ŝ))[..32] | `pqtr-mpc-fix.md` §1 ("z is derived, never shared"). **Stale since `f98527c`:** `release::derive_z` is deleted; z = `release::z_from_shared(r)`, the integer of 34 shared field elements modulo 2^256 (`pqtr-mpc-improve.md` §11.1). |
 | ek determines ŝ; 2^−4117 | `PQTR/research/folded-and-bitslot/REPORT.md` §1.3, tagged INFERRED there. The text calls it heuristic. (`pqtr-mpc-fix.md` gives a different figure, 2^−5423, also inferred; I used the one whose derivation is written out.) |
 | Derived z costs a key-recovery event in the ROM | Paper 1 §4.4 (`derived_z_cca`) |
 | Keys pass FIPS 203 checks; every generated key exercised by an independent implementation (libcrux, not named in the text) | `pqtr-mpc-fix.md` §4 item 2 (`assert_key_ok`) |

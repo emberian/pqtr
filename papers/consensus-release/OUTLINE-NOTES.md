@@ -77,7 +77,8 @@ Process items that the paper no longer mentions. Each is to be finished or consc
       and `Consensus_Coupling`; do that before the deposit.
     - *z = G(r) without a random oracle: not cited*, on the coordinator's instruction: the code and the proof do not
       agree on how r is generated (audit-4 P1-1, P1-2), and the uncommitted `pqtr-mpc` tree is changing how z is
-      made. The paper describes the committed code, z = H(ek, ŝ).
+      made. The paper describes the committed code, z = H(ek, ŝ). (That change is committed since: `f98527c`,
+      22 Dec. The committed code is now z = `z_from_shared(r)`; the paper text has not followed.)
     - *Availability: not cited.* Audit-4 P1-4: it is determinacy of the decoder's output under a state condition
       with no reachable witness. "This paper proves nothing about when a decided slot's key becomes available"
       stays true.
@@ -475,7 +476,7 @@ that file is committed.
 | Deployed quorum-release systems use pairings (tlock, FairyRing, TrX) | READ-LANE `CR/lanes/L16-landscape/report.md` §4, §11, §19 |
 | drand documentation: no widespread quantum-resistant threshold IBE | READ-LANE L16 §19 quotes the timelock doc ("Currently, no widespread quantum-resistant schemes exist for threshold identity-based encryption"), accessed 2026-12-20. I did not re-fetch the page. |
 | Three motivating uses (sealed bids, fallback, last-round MPC messages) | `CR/OUTLINE.md` "Applications". Stated as motivation; "None of these is built here." |
-| Share size 1,152 B; z = H(ek, ŝ); secret is 768 coefficients mod 3329 | READ-ME `PQTR/crates/pqtr-mpc/src/release.rs` (`derive_z`, `parse_share`); `PQTR/docs/MPC_BENCH.md` |
+| Share size 1,152 B; z = H(ek, ŝ); secret is 768 coefficients mod 3329 | READ-ME `PQTR/crates/pqtr-mpc/src/release.rs` (`derive_z`, `parse_share`); `PQTR/docs/MPC_BENCH.md`. **Stale since `f98527c` (22 Dec):** `derive_z` is deleted. The code has `release::z_from_shared(r)` with r 34 shared field elements per key (z = Σ r_i q^i mod 2^256, no hash), a share is `Params::share_len()` = 768 + 34 elements = 1,203 B, and a release needs 2f + 1 agreeing votes (`Params::release_quorum`; `PQTR/docs/reports/pqtr-mpc-improve.md` §11.1, §12.1). |
 | Exposure condition f + E < k; k ≤ 2f+1 for honest-only opening | L19 report notation paragraph (ARGUED; elementary) |
 | ML-KEM-768 SHAKE256 input lengths 33 and 1,120 bytes (used in §4.4) | MEMORY of FIPS 203 (PRF input 32+1; J input 32+1088). The chain lane also had it from memory. **Check against the FIPS 203 text.** |
 
@@ -534,7 +535,7 @@ Theories: `CR/isabelle/threshold_mlkem/` (11 theories, 4,569 lines), `CR/isabell
 | Derived-z method (averaging over a random function; three new facts) | `report-isa-chain.md` §2 |
 | Theorem 7 and the shape of the bound | PROVED `tendermint_sealed_while_undecided`, `tendermint_sealed_once_decided_otherwise`; READ-ME the definition of `rom_bound` in `ROM_Release.thy` (IND-CCA term + 2 distinguishing terms + 2 × (key-recovery + non-termination)) |
 | Caveats: abstract KEM; key recovery unbounded and includes key collisions across slots; ν = 0 only at release level; H independent by modelling; terms measured with ideal randomness; finite ek type; rule (b) not lifted | `report-isa-chain.md` §5 items 2–7 |
-| SHAKE256 tag and lengths 13 + 1,184 + 1,152 | READ-ME `release.rs` `derive_z`; lengths as in `report-isa-chain.md` §5.4 |
+| SHAKE256 tag and lengths 13 + 1,184 + 1,152 | READ-ME `release.rs` `derive_z`; lengths as in `report-isa-chain.md` §5.4. **Stale since `f98527c`:** there is no `derive_z` and no SHAKE256 call in the making of z any more (`release::z_from_shared`); these lengths describe the code before that commit. |
 | Theorem 8 (adaptive, perfect simulation, core session) | PROVED `real_is_ideal`, `core_real_is_ideal`, `adaptive_keygen_secure`; `report-isa-adaptive.md` §0, §3 |
 | Not composed with the consensus model or the oracle | `report-isa-adaptive.md` §3 (it composes with `release_game` / `leak_game`). ARGUED from that; no statement in the theories says otherwise. |
 | Ordering condition on erasure and the failing schedule | `report-isa-adaptive.md` §1 (E1) |
@@ -567,7 +568,7 @@ Code: `PQTR/crates/pqtr-mpc`. Reports: `PQTR/docs/reports/pqtr-mpc-fix.md`, `pqt
 | No abort after t̂; aborts cannot choose the key; first version allowed a choice among f+1 | `pqtr-mpc-fix.md` §3 "Why aborting cannot bias the key" (ARGUED); audit P1-1 |
 | Blame rules, disputed pairs, exclusion, bound (f+1)(f+2)+8 | `pqtr-mpc-fix.md` §1 item 6, §3, §5 item 3 |
 | One reading predicate; Merkle roots signed with ML-DSA-65 | `pqtr-mpc-improve.md` §7, §9 |
-| Release: RS decoding with f wrong votes, coefficient range check on s and e, derived z | READ-ME `release.rs` `validate_dk_against_ek`, `validate_short_s_and_e`; `MPC_BENCH.md` |
+| Release: RS decoding with f wrong votes, coefficient range check on s and e, derived z | READ-ME `release.rs` `validate_dk_against_ek`, `validate_short_s_and_e`; `MPC_BENCH.md`. **Since `f98527c`:** z is not derived from ŝ; `validate_dk_against_ek` checks everything but z, and the release gives a key only on 2f + 1 agreeing votes. |
 | Degree f, coalition of f+1 opens silently, rule (b) needs 2f | `pqtr-mpc-fix.md` §5 item 4; L12 §0 item 4; L19 §5 last paragraph |
 | First version: 7.9 kB at n = 2000, 8 B release; five breaks with passing tests; 6 P1, 8 P2 | L21 audit §0–1 (RAN there); `pqtr-mpc-fix.md` §3.1 |
 | Break 4 numbers: n = 139 run, 34 honest attributed, key unchanged; 555 at n = 2000 by formula | L21 audit P0-4 (the n = 139 run is RAN; 555 is "RAN python, formula") |

@@ -3,8 +3,17 @@
 2026-12-22. Design for `crates/pqtr-mpc`. Status of each claim: [READ] from the code or a report,
 [INFERRED] argued here and not run or machine-checked.
 
-**Nothing in this document is implemented.** The complaint and answer rounds it builds on are in
-the crate (commit 14dae8e); the dispute still replays from seeds.
+**Status, later on 2026-12-22** (`docs/reports/pqtr-mpc-improve.md` §12). Built: a dispute
+publishes each message once (the reveal has no outbox, §6); silence is recorded as absence
+(§4.1 item 2, with one difference: the corrupt bound does fall for a silent party, for the
+reason given in §12.2 of the report); the bound on the free chain fallback, the test of N15 and
+durable records (§4.1 items 3 to 5); the salt in the leaves (§5.2). Not built: everything that
+removes the seed (§2, §3, rule E0 of §5.3, build steps 1 to 4). The dispute still replays from
+seeds, so a party cannot erase its seed or its dealt polynomials before the checks have passed:
+it would have nothing to reveal in a dispute.
+
+As first written: nothing in this document was implemented. The complaint and answer rounds it
+builds on are in the crate (commit 14dae8e).
 
 ## 0. Answer
 
