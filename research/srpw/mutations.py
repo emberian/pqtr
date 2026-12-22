@@ -5,12 +5,53 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+# (file, [(before, after), ...], the test that must then fail). A change
+# that weakens the verifier is paired with the same change in the prover
+# where an honest proof would otherwise stop verifying.
 CASES = [
-    ("lib.rs", "d > 2 && d < s.ring.q - 2", "false", "tests::release_mutations"),
-    ("lib.rs", "if seen[r.member]", "if false", "tests::release_mutations"),
-    ("cipher.rs", "if c.header(&self.id, &tape) != header", "if false",
+    ("lib.rs", [("d > 2 && d < s.ring.q - 2", "false")], "tests::release_mutations"),
+    ("lib.rs", [("if seen[r.member]", "if false")], "tests::release_mutations"),
+    ("cipher.rs", [("if c.header(&self.id, &tape) != header", "if false")],
      "cipher::tests::reauthenticated_absent_wrap"),
-    ("field.rs", "if v != 0 {", "if v != 0 && x != 49 {", "field::tests::privacy_rank"),
+    ("field.rs", [("if v != 0 {", "if v != 0 && x != 49 {")], "field::tests::privacy_rank"),
+    # Registration. The first is the prototype's assumption: no proof checked.
+    ("lib.rs", [("if !proof::Ctx::new(self, self.shape).verify(&statement, &columns, &posted.proof) {",
+                 "if false {")], "tests::malformed_registrations_name_their_member"),
+    ("lib.rs", [("        h.update(&(member as u32).to_be_bytes());\n", "")],
+     "tests::malformed_registrations_name_their_member"),
+    ("lib.rs", [("        h.update(&epoch.number.to_be_bytes());\n", "")],
+     "tests::malformed_registrations_name_their_member"),
+    ("lib.rs", [("        h.update(&epoch.first_slot.to_be_bytes());\n", "")],
+     "tests::malformed_registrations_name_their_member"),
+    ("lib.rs", [("if values.iter().any(|&v| v >= self.field.q) {", "if false {")],
+     "tests::malformed_registrations_name_their_member"),
+    ("lib.rs", [("roster[i].member != i || roster[i].epoch != epoch", "roster[i].epoch != epoch")],
+     "tests::committee_limits"),
+    ("lib.rs", [("roster[i].member != i || roster[i].epoch != epoch", "roster[i].member != i")],
+     "tests::committee_limits"),
+    ("lib.rs", [("if index >= epoch.slots as u64 {", "if false {")], "tests::committee_limits"),
+    # The proof's verifier.
+    ("proof.rs", [("if hash != root {", "if false {")], "proof::tests::every_part_of_a_proof_is_checked"),
+    ("proof.rs", [("rest.is_empty().then_some(())", "Some(())")],
+     "proof::tests::every_part_of_a_proof_is_checked"),
+    ("proof.rs", [("(0..self.shape.t)\n", "(0..1)\n")], "proof::tests::every_part_of_a_proof_is_checked"),
+    ("proof.rs", [("f.eval_ext(w, eta) == targets.0 &&", "true &&")],
+     "proof::tests::a_changed_combination_or_quotient_is_refused"),
+    ("proof.rs", [("&& f.ext_scale(&f.eval_ext(g, eta), vanish) == targets.1", "&& true")],
+     "proof::tests::a_changed_combination_or_quotient_is_refused"),
+    ("proof.rs", [("&& f.ext_scale(&f.eval_ext(g, eta), vanish) == targets.1", "&& true")],
+     "proof::tests::a_witness_that_is_not_ternary_has_no_proof"),
+    # No range check on the errors, then none on the secrets, in both
+    # the prover and the verifier.
+    ("proof.rs", [("self.cube(e[j]) as u64", "0"), ("self.cube(e) as u64", "0")],
+     "proof::tests::a_witness_that_is_not_ternary_has_no_proof"),
+    ("proof.rs", [("self.cube(c.evals[r][j]) as u64", "0"), ("self.cube(u[r]) as u64", "0")],
+     "proof::tests::a_witness_that_is_not_ternary_has_no_proof"),
+    # The mask of g no longer enters the check or the answer.
+    ("proof.rs", [("let for_g = f.ext_add(&acc.map(|x| f.red(x)), &f.ext_scale(&mask, vanish));",
+                   "let for_g = acc.map(|x| f.red(x)); let _ = mask;"),
+                  ("*slot = f.ext_add(slot, &blind(i + 1, d));", "let _ = slot;")],
+     "proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins"),
 ]
 
 
@@ -35,11 +76,14 @@ with tempfile.TemporaryDirectory(dir=HERE) as scratch:
     shutil.copytree(HERE / "src", root / "src", copy_function=shutil.copy)
     for name in dict.fromkeys(case[-1] for case in CASES):
         run(root, name, True)
-    for file, before, after, name in CASES:
+    for file, edits, name in CASES:
         path = root / "src" / file
         original = path.read_text()
-        assert original.count(before) == 1
-        path.write_text(original.replace(before, after))
-        print(f"Mutating {before!r} to {after!r}", flush=True)
+        changed = original
+        for before, after in edits:
+            assert changed.count(before) == 1, before
+            changed = changed.replace(before, after)
+            print(f"Mutating {before!r} to {after!r}", flush=True)
+        path.write_text(changed)
         run(root, name, False)
         path.write_text(original)

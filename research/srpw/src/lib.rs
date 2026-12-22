@@ -1,11 +1,14 @@
 //! Construction S with ramp-packed sliced wraps. Research prototype.
 //!
-//! Only for honest registrations. No proof of knowledge, side-channel
-//! protection, persistent one-release guard or production sampler.
+//! A committee is built only from registrations whose proof of well-formed
+//! keys verified (`Setup::admit`). No side-channel protection, persistent
+//! one-release guard or production sampler.
 mod cipher;
 mod field;
+mod proof;
 mod ring;
 mod wire;
+mod zq;
 
 use ring::{D, Poly, Ring};
 use sha3::{
@@ -68,9 +71,40 @@ pub struct Setup {
     bits: usize,
     du: usize,
     ring: Ring,
+    field: zq::Field,
+    shape: proof::Shape,
     matrix: Vector,
     domain: Hash,
 }
+
+/// The slots a member registers for at once, under one proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Epoch {
+    pub number: u64,
+    pub first_slot: u64,
+    /// At most `EPOCH_SLOTS`.
+    pub slots: usize,
+}
+pub const EPOCH_SLOTS: usize = 256;
+
+/// What a member posts for an epoch: one pair per slot, in slot order, and
+/// one proof that every column of them is A^T x + x' with ternary x, x'.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Registration {
+    pub pairs: Vec<Vec<u8>>,
+    pub proof: Vec<u8>,
+}
+
+/// A registration whose proof verified for this member and epoch. Only
+/// `Setup::admit` makes one.
+pub struct Admitted {
+    member: usize,
+    epoch: Epoch,
+    pairs: Vec<Vec<u8>>,
+}
+
+/// One slot's samples: x, x', y, y'.
+type Samples = [Vector; 4];
 
 impl Setup {
     /// Public seed, independent of member keys. Sizes follow params.py,
@@ -90,6 +124,9 @@ impl Setup {
             11
         };
         let ring = Ring::new(bits);
+        let field = zq::Field::new(ring.q as u32, bits);
+        let shape = proof::Shape::standard();
+        debug_assert!(shape.query_bits() >= 128.0 && shape.challenge_bits(field.q) >= 128.0);
         let domain = read(&mut xof(&[
             b"srpw/1/setup",
             &seed,
@@ -117,58 +154,167 @@ impl Setup {
             bits,
             du,
             ring,
+            field,
+            shape,
             matrix,
             domain,
         })
     }
 
-    /// Member numbers are zero-based roster indices. Send the returned
-    /// bytes under authenticated (setup, slot, member) metadata.
-    pub fn register(&self, slot: u64, member: usize) -> Result<(Vec<u8>, Secret), Error> {
-        if member >= self.n {
+    fn fits(&self, epoch: &Epoch, member: usize) -> bool {
+        member < self.n && epoch.slots >= 1 && 2 * epoch.slots <= self.shape.ell
+    }
+
+    /// Member numbers are zero-based roster indices. The registration is
+    /// bound to (setup, epoch, member) by its proof. One secret per slot.
+    pub fn register(&self, epoch: &Epoch, member: usize) -> Result<(Registration, Vec<Secret>), Error> {
+        if !self.fits(epoch, member) {
             return Err(Error::Registration(member));
         }
-        Ok(self.register_seeded(slot, member, entropy()?))
+        Ok(self.register_seeded(epoch, member, entropy()?))
     }
 
-    fn register_seeded(&self, slot: u64, member: usize, seed: Hash) -> (Vec<u8>, Secret) {
-        let mut rng = xof(&[
-            b"srpw/1/register",
-            &self.domain,
-            &slot.to_be_bytes(),
-            &(member as u32).to_be_bytes(),
-            &seed,
-        ]);
-        let mut sample = || {
-            (0..self.k)
-                .map(|_| {
-                    std::array::from_fn(|_| {
-                        loop {
-                            let [v] = read(&mut rng);
-                            if v < 255 {
-                                break (v % 3) as i32 - 1;
-                            }
-                        }
-                    })
+    fn register_seeded(&self, epoch: &Epoch, member: usize, seed: Hash) -> (Registration, Vec<Secret>) {
+        let samples = self.samples(epoch, member, seed);
+        let (pairs, secrets, witness) = self.build(epoch, member, samples);
+        let columns = self.columns(&pairs).unwrap();
+        let proof = proof::Ctx::new(self, self.shape)
+            .prove(&self.statement(epoch, member, &pairs), &columns, &witness, &seed)
+            .expect("ternary samples");
+        (Registration { pairs, proof }, secrets)
+    }
+
+    /// For measurement: the pairs of an epoch without their proof. Returns
+    /// their total length.
+    #[doc(hidden)]
+    pub fn keygen_only(&self, epoch: &Epoch, member: usize) -> usize {
+        let samples = self.samples(epoch, member, [0; 32]);
+        self.build(epoch, member, samples).0.iter().map(Vec::len).sum()
+    }
+
+    fn samples(&self, epoch: &Epoch, member: usize, seed: Hash) -> Vec<Samples> {
+        (0..epoch.slots as u64)
+            .map(|i| {
+                let mut rng = xof(&[
+                    b"srpw/1/register",
+                    &self.domain,
+                    &(epoch.first_slot + i).to_be_bytes(),
+                    &(member as u32).to_be_bytes(),
+                    &seed,
+                ]);
+                std::array::from_fn(|_| {
+                    (0..self.k)
+                        .map(|_| {
+                            std::array::from_fn(|_| {
+                                loop {
+                                    let [v] = read(&mut rng);
+                                    if v < 255 {
+                                        break (v % 3) as i32 - 1;
+                                    }
+                                }
+                            })
+                        })
+                        .collect()
                 })
-                .collect::<Vector>()
-        };
-        self.register_from(slot, member, sample(), sample(), sample(), sample())
+            })
+            .collect()
     }
 
-    fn register_from(
-        &self,
-        slot: u64,
-        member: usize,
-        x: Vector,
-        x1: Vector,
-        y: Vector,
-        y1: Vector,
-    ) -> (Vec<u8>, Secret) {
-        let a = self.product_plus(&x, &x1, true);
-        let b = self.product_plus(&y, &y1, true);
-        let bytes = pack(a.into_iter().chain(b).flatten(), self.bits);
-        (bytes, Secret { member, slot, x, y })
+    /// Pairs, secrets and the proof's witness (x then y of every slot).
+    fn build(&self, epoch: &Epoch, member: usize, samples: Vec<Samples>) -> (Vec<Vec<u8>>, Vec<Secret>, Vec<Vec<u32>>) {
+        let mut out = (vec![], vec![], vec![]);
+        for (slot, [x, x1, y, y1]) in (epoch.first_slot..).zip(samples) {
+            let a = self.product_plus(&x, &x1, true);
+            let b = self.product_plus(&y, &y1, true);
+            out.0.push(pack(a.into_iter().chain(b).flatten(), self.bits));
+            for v in [&x, &y] {
+                let column = v.iter().flatten().map(|&c| self.field.signed(c as i64));
+                out.2.push(column.collect());
+            }
+            out.1.push(Secret { member, slot, x, y });
+        }
+        out
+    }
+
+    /// The columns of well-sized pairs with every entry below q.
+    fn columns(&self, pairs: &[Vec<u8>]) -> Option<Vec<Vec<u32>>> {
+        let half = self.k * D;
+        let mut out = Vec::with_capacity(2 * pairs.len());
+        for raw in pairs {
+            if raw.len() != 2 * half * self.bits / 8 {
+                return None;
+            }
+            let values: Vec<u32> = unpack(raw, self.bits).map(|v| v as u32).collect();
+            if values.iter().any(|&v| v >= self.field.q) {
+                return None;
+            }
+            out.push(values[..half].to_vec());
+            out.push(values[half..].to_vec());
+        }
+        Some(out)
+    }
+
+    fn statement(&self, epoch: &Epoch, member: usize, pairs: &[Vec<u8>]) -> Hash {
+        let mut h = Shake256::default();
+        h.update(b"srpw/1/keyproof/statement");
+        h.update(&self.domain);
+        h.update(&(member as u32).to_be_bytes());
+        h.update(&epoch.number.to_be_bytes());
+        h.update(&epoch.first_slot.to_be_bytes());
+        let shape = self.shape;
+        for x in [epoch.slots, shape.ell, shape.h, shape.cosets, shape.t] {
+            h.update(&(x as u32).to_be_bytes());
+        }
+        for raw in pairs {
+            h.update(raw);
+        }
+        read(&mut h.finalize_xof())
+    }
+
+    /// Check a posted registration. A failure names the member, and
+    /// nothing of the registration is usable.
+    pub fn admit(&self, epoch: &Epoch, member: usize, posted: &Registration) -> Result<Admitted, Error> {
+        let refuse = Err(Error::Registration(member));
+        if !self.fits(epoch, member) || posted.pairs.len() != epoch.slots {
+            return refuse;
+        }
+        let Some(columns) = self.columns(&posted.pairs) else {
+            return refuse;
+        };
+        let statement = self.statement(epoch, member, &posted.pairs);
+        if !proof::Ctx::new(self, self.shape).verify(&statement, &columns, &posted.proof) {
+            return refuse;
+        }
+        Ok(Admitted {
+            member,
+            epoch: *epoch,
+            pairs: posted.pairs.clone(),
+        })
+    }
+
+    /// For tests: a smaller proof shape, so that large committees register
+    /// quickly. The statement binds the shape.
+    #[cfg(test)]
+    fn with_shape(mut self, shape: proof::Shape) -> Self {
+        self.shape = shape;
+        self
+    }
+
+    /// For tests: the prover's algorithm run on pairs and a witness that
+    /// need not match, with a pair encoding that need not be canonical.
+    #[cfg(test)]
+    fn register_with(&self, epoch: &Epoch, member: usize, pairs: Vec<Vec<u8>>, witness: &[Vec<u32>]) -> Registration {
+        let half = self.k * D;
+        let columns: Vec<Vec<u32>> = pairs
+            .iter()
+            .flat_map(|raw| {
+                let values: Vec<u32> = unpack(raw, self.bits).map(|v| v as u32 % self.field.q).collect();
+                [values[..half].to_vec(), values[half..].to_vec()]
+            })
+            .collect();
+        let statement = self.statement(epoch, member, &pairs);
+        let (proof, _) = proof::Ctx::new(self, self.shape).prove_any(&statement, &columns, witness, &[9; 32], |_, _| ());
+        Registration { pairs, proof }
     }
 
     fn product_plus(&self, x: &[Poly], e: &[Poly], transpose: bool) -> Vector {
@@ -179,15 +325,28 @@ impl Setup {
         v
     }
 
+    /// The committee of a slot, from admitted registrations in roster
+    /// order, all of one epoch.
+    pub fn committee(&self, slot: u64, roster: &[Admitted], t: usize, mode: Mode) -> Result<Committee<'_>, Error> {
+        let Some(first) = roster.first() else {
+            return Err(Error::Parameters);
+        };
+        let epoch = first.epoch;
+        let index = slot.wrapping_sub(epoch.first_slot);
+        if index >= epoch.slots as u64 {
+            return Err(Error::Parameters);
+        }
+        if let Some(i) = (0..roster.len()).find(|&i| roster[i].member != i || roster[i].epoch != epoch) {
+            return Err(Error::Registration(i));
+        }
+        let pairs: Vec<&[u8]> = roster.iter().map(|a| &a.pairs[index as usize][..]).collect();
+        self.committee_of(slot, &pairs, t, mode)
+    }
+
     /// Decode full precision columns, in roster order. This checks syntax
-    /// only. The caller must ensure honest key generation.
-    pub fn committee(
-        &self,
-        slot: u64,
-        roster: &[Vec<u8>],
-        t: usize,
-        mode: Mode,
-    ) -> Result<Committee<'_>, Error> {
+    /// only: with shared sender randomness, columns that nobody proved
+    /// well formed let their owners read every other member's wrap.
+    fn committee_of(&self, slot: u64, roster: &[&[u8]], t: usize, mode: Mode) -> Result<Committee<'_>, Error> {
         if roster.len() != self.n || t > self.n || t < 16 / mode.width() {
             return Err(Error::Parameters);
         }
@@ -343,4 +502,4 @@ impl<'s> Committee<'s> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

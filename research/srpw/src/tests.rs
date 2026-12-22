@@ -1,13 +1,29 @@
 use super::*;
 
-fn roster(s: &Setup) -> (Vec<Vec<u8>>, Vec<Secret>) {
-    (0..s.n).map(|i| s.register(42, i).unwrap()).unzip()
+/// One slot, number 42.
+const ONE: Epoch = Epoch { number: 3, first_slot: 42, slots: 1 };
+
+/// A setup whose proofs open four columns: the committees below are large
+/// and their tests are about encryption. Proofs at full strength are in
+/// `a_full_epoch_at_full_strength` and `malformed_registrations_name_their_member`.
+pub(crate) fn quick(seed: Hash, n: usize, k: usize) -> Setup {
+    Setup::new(seed, n, k).unwrap().with_shape(proof::tests::TOY)
+}
+
+/// Every member registers for `ONE` and is admitted.
+pub(crate) fn roster(s: &Setup) -> (Vec<Admitted>, Vec<Secret>) {
+    (0..s.n)
+        .map(|i| {
+            let (posted, mut secrets) = s.register(&ONE, i).unwrap();
+            (s.admit(&ONE, i, &posted).unwrap(), secrets.remove(0))
+        })
+        .unzip()
 }
 
 #[test]
 fn release_mutations() {
-    let s = Setup::new([2; 32], 16, 4).unwrap();
-    let (mut bytes, secrets) = roster(&s);
+    let s = quick([2; 32], 16, 4);
+    let (bytes, secrets) = roster(&s);
     let id = [3; 32];
     let c = s.committee(42, &bytes, 16, Mode::Ramp).unwrap();
     let mut rs: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
@@ -26,17 +42,12 @@ fn release_mutations() {
     assert_eq!(c.check(&id, &rs[5]), Err(Error::InvalidRelease(5)));
     rs[5].member = usize::MAX;
     assert_eq!(c.check(&id, &rs[5]), Err(Error::InvalidRelease(usize::MAX)));
-    bytes[3][..4].fill(255);
-    assert_eq!(
-        s.committee(42, &bytes, 16, Mode::Ramp).err(),
-        Some(Error::Registration(3))
-    );
 }
 
 fn round_trip(n: usize) {
     let id = [42; 32];
     for k in [4, 5] {
-        let s = Setup::new([9; 32], n, k).unwrap();
+        let s = quick([9; 32], n, k);
         let (bytes, secrets) = roster(&s);
         let releases: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
         for mode in [Mode::Ramp, Mode::Exact128] {
@@ -73,7 +84,7 @@ fn round_trip_512() {
 
 #[test]
 fn ciphertext_mutations() {
-    let s = Setup::new([1; 32], 32, 4).unwrap();
+    let s = quick([1; 32], 32, 4);
     let (bytes, secrets) = roster(&s);
     let c = s.committee(42, &bytes, 22, Mode::Ramp).unwrap();
     let id = [7; 32];
@@ -112,15 +123,18 @@ fn python_reference() {
     let mut expected = out.stdout.as_slice();
     let (n, t) = (256, 171);
     let tape = expected.split_off(..t * 2).unwrap();
-    let setup = Setup::new([2; 32], n, 4).unwrap();
-    let (pairs, keys): (Vec<_>, Vec<_>) = (0..n)
-        .map(|i| setup.register_seeded(4242, i, [3; 32]))
+    let setup = quick([2; 32], n, 4);
+    let epoch = Epoch { number: 0, first_slot: 4242, slots: 1 };
+    let (posted, keys): (Vec<_>, Vec<_>) = (0..n)
+        .map(|i| setup.register_seeded(&epoch, i, [3; 32]))
         .unzip();
     let id = [7; 32];
-    let releases: Vec<_> = keys.into_iter().map(|sk| sk.release(&id)).collect();
-    for pair in &pairs {
+    let releases: Vec<_> = keys.into_iter().flatten().map(|sk| sk.release(&id)).collect();
+    for post in &posted {
+        let pair = &post.pairs[0];
         assert_eq!(expected.split_off(..pair.len()).unwrap(), pair);
     }
+    let pairs: Vec<_> = (0..n).map(|i| setup.admit(&epoch, i, &posted[i]).unwrap()).collect();
     for r in &releases {
         assert_eq!(expected.split_off(..r.bytes.len()).unwrap(), r.bytes);
     }
@@ -139,12 +153,136 @@ fn python_reference() {
 #[test]
 fn committee_limits() {
     assert_eq!(Setup::new([0; 32], 2049, 4).err(), Some(Error::Parameters));
-    let setup = Setup::new([0; 32], 16, 4).unwrap();
-    let (pairs, _) = roster(&setup);
+    let setup = quick([0; 32], 16, 4);
+    let (mut pairs, _) = roster(&setup);
     for (mode, t) in [(Mode::Ramp, 15), (Mode::Exact128, 1), (Mode::Ramp, 17)] {
         assert_eq!(
             setup.committee(42, &pairs, t, mode).err(),
             Some(Error::Parameters)
         );
     }
+    // A slot outside the epoch the members registered for.
+    for slot in [41, 43] {
+        assert_eq!(setup.committee(slot, &pairs, 16, Mode::Ramp).err(), Some(Error::Parameters));
+    }
+    assert_eq!(setup.committee(42, &pairs[..15], 16, Mode::Ramp).err(), Some(Error::Parameters));
+    assert_eq!(setup.committee(42, &[], 16, Mode::Ramp).err(), Some(Error::Parameters));
+    // A member admitted for another epoch, in its own seat.
+    let other = Epoch { number: 4, ..ONE };
+    let (posted, _) = setup.register(&other, 9).unwrap();
+    let mine = std::mem::replace(&mut pairs[9], setup.admit(&other, 9, &posted).unwrap());
+    assert_eq!(setup.committee(42, &pairs, 16, Mode::Ramp).err(), Some(Error::Registration(9)));
+    pairs[9] = mine;
+    // An admitted registration in another member's seat.
+    pairs.swap(4, 11);
+    assert_eq!(setup.committee(42, &pairs, 16, Mode::Ramp).err(), Some(Error::Registration(4)));
+    pairs.swap(4, 11);
+    assert!(setup.committee(42, &pairs, 16, Mode::Ramp).is_ok());
+}
+
+/// The reference size: 256 slots under one proof per member, checked with
+/// the standard shape, then used at both ends of the epoch.
+#[test]
+fn a_full_epoch_at_full_strength() {
+    let epoch = Epoch { number: 11, first_slot: 5120, slots: EPOCH_SLOTS };
+    let s = Setup::new([6; 32], 16, 4).unwrap();
+    assert_eq!(s.shape, proof::Shape::standard());
+    let id = [1; 32];
+    let (roster, mut secrets): (Vec<_>, Vec<_>) = (0..16)
+        .map(|i| {
+            let (posted, secrets) = s.register(&epoch, i).unwrap();
+            assert_eq!(posted.pairs.len(), 256);
+            (s.admit(&epoch, i, &posted).unwrap(), secrets)
+        })
+        .unzip();
+    for last in [true, false] {
+        let slot = if last { 5120 + 255 } else { 5120 };
+        let c = s.committee(slot, &roster, 16, Mode::Ramp).unwrap();
+        let ct = c.encrypt(&id, b"sealed").unwrap();
+        let mut take = |own: bool| -> Vec<Release> {
+            let pick = |sk: &mut Vec<Secret>| match (own, last) {
+                (true, true) => sk.pop().unwrap(),
+                (true, false) => sk.remove(0),
+                (false, _) => sk.remove(1),
+            };
+            secrets.iter_mut().map(|sk| pick(sk).release(&id)).collect()
+        };
+        assert_eq!(c.combine(&id, &take(true)).unwrap().decrypt(&ct).unwrap(), b"sealed");
+        // The secret of another slot of the epoch is not a key here.
+        assert_eq!(c.combine(&id, &take(false)).err(), Some(Error::InvalidRelease(0)));
+    }
+    // Rank 5 and the two other moduli, one member each.
+    for (n, k) in [(16, 5), (300, 5), (2048, 4)] {
+        let s = Setup::new([6; 32], n, k).unwrap();
+        let (posted, _) = s.register(&epoch, n - 1).unwrap();
+        assert!(s.admit(&epoch, n - 1, &posted).is_ok());
+    }
+}
+
+/// What a member can post in place of well-formed keys, each at the
+/// reference size and the standard shape, each refused with its name.
+#[test]
+fn malformed_registrations_name_their_member() {
+    let epoch = Epoch { number: 11, first_slot: 5120, slots: EPOCH_SLOTS };
+    let s = Setup::new([6; 32], 16, 4).unwrap();
+    let (me, them) = (3, 5);
+    let refused = |epoch: &Epoch, member: usize, posted: &Registration| {
+        assert_eq!(s.admit(epoch, member, posted).err(), Some(Error::Registration(member)));
+    };
+    let samples = s.samples(&epoch, me, [7; 32]);
+    let (pairs, _, witness) = s.build(&epoch, me, samples.clone());
+    // The same algorithm on the honest samples is admitted.
+    let honest = s.register_with(&epoch, me, pairs.clone(), &witness);
+    assert!(s.admit(&epoch, me, &honest).is_ok());
+
+    // A secret coefficient of 2 in x of slot 200; the key is consistent.
+    // An error coefficient of 2, then of -40, in y' of the last slot.
+    for (slot, which, value) in [(200, 0, 2), (255, 3, 2), (255, 3, -40)] {
+        let mut bad = samples.clone();
+        bad[slot][which][1][77] = value;
+        let (pairs, _, witness) = s.build(&epoch, me, bad);
+        refused(&epoch, me, &s.register_with(&epoch, me, pairs, &witness));
+    }
+    // A pair that is not under the matrix at all, with the honest witness.
+    let mut random = pairs.clone();
+    random[100] = pack((0..2 * 4 * D as i32).map(|i| i * 16001 % s.ring.q), s.bits);
+    refused(&epoch, me, &s.register_with(&epoch, me, random, &witness));
+    // The honest pairs with one coefficient written as itself plus q.
+    let mut twice = pairs.clone();
+    let spare = (1 << s.bits) - s.ring.q;
+    let slot = (0..256).find(|&i| unpack(&twice[i], s.bits).any(|v| v < spare)).unwrap();
+    let mut values: Vec<i32> = unpack(&twice[slot], s.bits).collect();
+    let small = values.iter().position(|&v| v < spare).unwrap();
+    values[small] += s.ring.q;
+    twice[slot] = pack(values, s.bits);
+    refused(&epoch, me, &s.register_with(&epoch, me, twice, &witness));
+
+    // Another member's keys: with that member's proof, and with a proof
+    // of one's own from the witness one has.
+    let (posted, _) = s.register(&epoch, them).unwrap();
+    assert!(s.admit(&epoch, them, &posted).is_ok());
+    refused(&epoch, me, &posted);
+    refused(&epoch, me, &s.register_with(&epoch, me, posted.pairs.clone(), &witness));
+    // One's own registration under another epoch number, another first
+    // slot, another length, another identity.
+    refused(&Epoch { number: 12, ..epoch }, me, &honest);
+    refused(&Epoch { first_slot: 5121, ..epoch }, me, &honest);
+    refused(&Epoch { slots: 255, ..epoch }, me, &honest);
+    refused(&epoch, me + 1, &honest);
+    refused(&epoch, 16, &honest);
+    // Pairs or proof cut short or changed.
+    let mut short = honest.clone();
+    short.pairs.pop();
+    refused(&epoch, me, &short);
+    let mut cut = honest.clone();
+    cut.pairs[9].pop();
+    refused(&epoch, me, &cut);
+    let mut flipped = honest.clone();
+    flipped.pairs[255][0] ^= 1;
+    refused(&epoch, me, &flipped);
+    let mut flipped = honest.clone();
+    *flipped.proof.last_mut().unwrap() ^= 1;
+    refused(&epoch, me, &flipped);
+    assert_eq!(s.register(&Epoch { slots: 257, ..epoch }, me).err(), Some(Error::Registration(me)));
+    assert_eq!(s.register(&Epoch { slots: 0, ..epoch }, me).err(), Some(Error::Registration(me)));
 }

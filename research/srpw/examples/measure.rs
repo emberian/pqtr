@@ -1,5 +1,5 @@
 //! Single thread. Preload the directory, then time public API operations.
-use srpw::{Mode, Setup};
+use srpw::{Epoch, Mode, Setup};
 use std::{hint::black_box, time::Instant};
 
 fn timed<T>(f: impl FnOnce() -> T) -> (T, f64) {
@@ -16,13 +16,43 @@ fn median(mut vals: Vec<f64>) -> f64 {
 fn main() {
     let id = [17; 32];
     let payload = [0x42; 256];
+    // `measure [N...]`, the three reference sizes by default.
+    let mut sizes: Vec<usize> = std::env::args().skip(1).map(|x| x.parse().unwrap()).collect();
+    if sizes.is_empty() {
+        sizes = vec![128, 512, 2048];
+    }
     println!("K,N,t,mode,ct_overhead_B,release_B,pair_B,enc_ms,release_us,combine_ms,dec_ms");
     for k in [4, 5] {
-        for n in [128usize, 512, 2048] {
+        for &n in &sizes {
             let t = (2 * n).div_ceil(3);
             let s = Setup::new([1; 32], n, k).unwrap();
-            let (directory, secrets): (Vec<_>, Vec<_>) =
-                (0..n).map(|i| s.register(42, i).unwrap()).unzip();
+            // One slot per member here: the proof's cost is measured at
+            // the reference epoch in the keyproof example.
+            let epoch = Epoch { number: 0, first_slot: 42, slots: 1 };
+            let workers = std::thread::available_parallelism().map_or(1, |p| p.get());
+            let mut posted: Vec<_> = (0..n).map(|_| None).collect();
+            std::thread::scope(|scope| {
+                for (w, chunk) in posted.chunks_mut(n.div_ceil(workers)).enumerate() {
+                    let (s, epoch) = (&s, &epoch);
+                    scope.spawn(move || {
+                        for (j, slot) in chunk.iter_mut().enumerate() {
+                            let i = w * n.div_ceil(workers) + j;
+                            let (reg, mut secrets) = s.register(epoch, i).unwrap();
+                            let pair = reg.pairs[0].len();
+                            *slot = Some((s.admit(epoch, i, &reg).unwrap(), secrets.remove(0), pair));
+                        }
+                    });
+                }
+            });
+            let mut pair_len = 0;
+            let (directory, secrets): (Vec<_>, Vec<_>) = posted
+                .into_iter()
+                .map(|x| {
+                    let (admitted, secret, pair) = x.unwrap();
+                    pair_len = pair;
+                    (admitted, secret)
+                })
+                .unzip();
             let (releases, ms) = timed(|| {
                 secrets
                     .into_iter()
@@ -51,7 +81,7 @@ fn main() {
                 println!(
                     "{k},{n},{t},{mode:?},{overhead},{},{},{:.3},{release_us:.3},{:.3},{:.3}",
                     releases[0].bytes.len(),
-                    directory[0].len(),
+                    pair_len,
                     median(enc),
                     median(combine),
                     median(dec)

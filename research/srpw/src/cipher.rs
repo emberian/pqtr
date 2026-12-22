@@ -172,9 +172,8 @@ mod tests {
 
     #[test]
     fn reauthenticated_absent_wrap() {
-        let s = Setup::new([1; 32], 20, 4).unwrap();
-        let (pairs, secrets): (Vec<_>, Vec<_>) =
-            (0..20).map(|i| s.register(42, i).unwrap()).unzip();
+        let s = crate::tests::quick([1; 32], 20, 4);
+        let (pairs, secrets) = crate::tests::roster(&s);
         let id = [7; 32];
         let c = s.committee(42, &pairs, 17, Mode::Ramp).unwrap();
         let rs: Vec<_> = secrets.into_iter().map(|sk| sk.release(&id)).collect();
