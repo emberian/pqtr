@@ -11,7 +11,7 @@ RUN is a new directory outside every repository. `export` freezes the theories t
 them. `start` copies them to a build host, makes a private Isabelle user home (so a private heap
 store) and starts one detached build. It refuses a host that is not Linux, a host without free
 cores, and a second run at a time. `collect` brings the logs back and writes result.json and
-table.md. HOST is a key of "build_hosts" in the local configuration (see README.md); no host name
+table.md. `verify` compares a directory of sessions, such as an archive's isabelle/, with what the run built. HOST is a key of "build_hosts" in the local configuration (see README.md); no host name
 is stored in this repository.
 """
 import argparse, datetime, hashlib, json, os, re, shlex, shutil, subprocess, sys, tarfile, time, io
@@ -301,21 +301,49 @@ def cmd_collect(a):
     print(head + "\n".join(rows) + tail)
 
 
+def blocks(root_file):
+    """The session entries of a ROOT file, by name, without comments."""
+    text = re.sub(r"\(\*.*?\*\)", "", Path(root_file).read_text(), flags=re.S)
+    return {m[1]: b.strip() for b in re.split(r"(?=^session )", text, flags=re.M) if (m := re.match(r'session\s+"?([\w-]+)', b))}
+
+
 def cmd_verify(a):
-    """Ask Isabelle whether DIR's sessions are what this run built: every session there must be up to
-    date against the run's private heaps, which it is only if no source and no option differs."""
+    """Is DIR what this run built? Every session entry in DIR must be the entry the run built and must
+    have finished there, every theory of it must be in DIR with the recorded sha256, and DIR must hold
+    no other theory. Then the build host resolves DIR's sessions without building. (Isabelle's own
+    up-to-date test cannot answer this: it counts a copy of built sources at another path as stale.)"""
     run, src = Path(a.run), Path(a.dir)
+    res = json.loads((run / "result.json").read_text())["sessions"]
+    bad, covered = [], set()
+    for root in sorted(src.rglob("ROOT")):
+        for name, block in blocks(root).items():
+            if name not in res:
+                bad.append(f"{name}: not a session of this run")
+                continue
+            r = res[name]
+            tree = r["root"].split("/", 1)[0]
+            if blocks(run / "theories" / r["root"]).get(name) != block:
+                bad.append(f"{name}: its entry differs from the one the run built")
+            if r["status"] != "finished":
+                bad.append(f"{name}: {r['status']} in this run")
+            for f, digest in r["files"].items():
+                rel = f.removeprefix(tree + "/")
+                covered.add(rel)
+                if not (src / rel).is_file():
+                    bad.append(f"{name}: {rel} is missing")
+                elif sha(src / rel) != digest:
+                    bad.append(f"{name}: {rel} differs from the file the run built")
+    bad += [f"{f.relative_to(src)}: a theory of no session here" for f in sorted(src.rglob("*.thy")) if str(f.relative_to(src)) not in covered]
     job = json.loads((run / "job.json").read_text())
     h = host_config(job["host"])
     remote = f"{job['dir']}/verify"
     ssh(h, f"mkdir -p {shlex.quote(remote)}")
     subprocess.run(["rsync", "-a", "--delete", f"{src}/", f"{h['ssh']}:{remote}/"], check=True)
     script = (f"cd {shlex.quote(job['dir'])}; dirs=(); while read -r f; do dirs+=(-D \"$(dirname \"$f\")\"); done < <(find verify -name ROOT); "
-              f"USER_HOME=$PWD/home {h['isabelle']} build -n -v \"${{dirs[@]}}\" -o timeout=1800 -o threads={h.get('threads', 4)} "
-              f"-o timeout_scale={h.get('timeout_scale', 3)} -o quick_and_dirty=false 2>&1; echo rc=$?")
-    out = ssh(h, "bash -c " + shlex.quote(script))
-    print("\n".join(l for l in out.splitlines() if not l.startswith(("Session", "ML_", "ISABELLE_"))))
-    return 0 if out.rstrip().endswith("rc=0") else 1
+              f"USER_HOME=$PWD/home {h['isabelle']} build -n -l \"${{dirs[@]}}\" 2>&1")
+    bad += ["the build host cannot resolve the sessions: " + l for l in ssh(h, "bash -c " + shlex.quote(script), check=False).splitlines() if l.startswith("***")]
+    print("\n".join(bad) if bad else f"{len(covered)} theories in {src}: the sessions, entries and files the run built, and they resolve on the build host")
+    return 1 if bad else 0
 
 
 def main():

@@ -17,8 +17,11 @@ directory outside the repositories and upload nothing.
     #    A text that is not yet where papers.json puts the paper, such as a rewrite beside the old draft:
     ./make_archive.py tske --source papers/tske/rewrite --isabelle $A/isabelle/RUN --dry-run
 
-    # 3. The archive's own session file against the heaps of the run: nothing may need a rebuild.
+    # 3. The archive's sessions against the run: the same entries, the same files, and they resolve.
     ./isabelle_snapshot.py verify $A/isabelle/RUN ARCHIVE/archive/isabelle
+
+    # 4. From a finished paper to "ready to draft": steps 2, the deposition metadata from DEPOSIT.md, `zenodo preview`.
+    ./deposit.py consensus-release --isabelle $A/isabelle/RUN --pin pqtr=COMMIT --pin workshop=COMMIT --pin pqois=COMMIT
 
 A build host is an entry of the configuration. `start` refuses a Mac, a host without free cores (`--wait HOURS` waits
 for them) and a second run at a time; the build runs at the lowest priority with its own heap store.
@@ -36,6 +39,7 @@ working trees; both record every file that is not committed.
 | `evidence.py` | Reads a paper's notes, resolves every file, report, commit, theorem and test they name, and lists what cannot be found. Also checks each theorem name set in typewriter in the paper. |
 | `scrub.py` | Replaces machine names and local paths in reports and saved outputs by neutral words, with a summary and a diff. It never alters code or theories: a hit there is a finding, to be fixed in the source. |
 | `make_archive.py` | Assembles the archive, reruns what can be rerun, compares, and writes the findings. |
+| `deposit.py` | Assembles the archive, writes the deposition metadata from the paper's `DEPOSIT.md`, and checks both offline with `zenodo preview`. It sends nothing: the commands that create, update and publish the draft are written to `deposit/NEXT.md` beside the archive, for the author to run. |
 | `papers.json` | Per paper: where its notes' abbreviations point, its sessions and crates, its reproduction commands, and what is left out and why. |
 
 ## The paper and its notes
