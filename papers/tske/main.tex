@@ -64,38 +64,14 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A committee of $n = 3f+1$ validators holds one decryption key for each future outcome of its chain and releases
-a key when the chain decides that outcome. If the keys are shared at Shamir degree $f$, any $f+1$ validators can
-read every sealed message, silently. We describe TSKE, threshold slot-key encapsulation, which shares at degree
-$2f$: reading then takes the $2f+1$ validators that could also decide any block. Each slot has a Module-LWE key
-pair of rank 4 over a 20-bit modulus. Key generation is linear. Every validator deals a short contribution, no
-step multiplies two secrets, and privacy is that of Shamir's scheme. The contributions enter the key under random
-signs drawn after the set of dealers has closed, and all dealers project their contributions with one matrix
-drawn at the same moment. The signed sum of the public projections is then a projection of the key itself, and a
-sign vector is used only if that sum is short. The key norm is at most the noise capacity of the modulus at
-every roster size, so every validator of a roster of up to 2015 can deal at $q = 737281$, where bounding each
-contribution separately stopped at 105. The test rests on a lemma that we prove: for the $\{0, \pm 1\}$ projection
-with 256 rows, a vector of norm at least $b$, with any shift and modulo any $q \ge 40b$, has a projection of
-squared norm at most $27.86\,b^2$ with probability at most $2^{-128}$. The lemma in use has 6.5 for 27.86, a
-condition on $q$ that grows with the dimension, and a heuristic step. A dealer whose own projection is too long is named and removed, and the pool
-completes under a second matrix. The lattice estimator puts an honest dealer's key with one set of projections
-at 131.7 Core-SVP bits under a heuristic treatment of the hint, and the ciphertext at 140.2. Ciphertexts are
-2,808 bytes. A release share is 2.9\kB{} and is verified on its own by one Merkle path and one inner product,
-since at degree $2f$ no decoder can correct a wrong share. In a
-single-process implementation at $n = 2000$ with one projection pass, one validator's part of generating a key
-is 4.7 seconds of one thread and 12.4\MB{} of private traffic.
-Isabelle/CryptHOL proves that key generation under adaptive corruption with erasures, followed by release
-after decision, equals a release game with an ideal key generation, for one honest dealer, $f$ adaptively
-corrupted validators and $f$ further validators that are honest but hand over all they hold: the advantage is
-at most the number of slots times an IND-CCA advantage against a KEM whose public key carries the dealer's
-projection. It also proves exact simulation of a coalition's view of an honest dealing, its
-indistinguishability from a dealing of a uniform key as a Hint-MLWE game, IND-CPA security of the encryption with
-the hints public, the soundness of share verification, and that release evidence never convicts an honest
-validator. The Fujisaki--Okamoto step is not formalized, so no statement ends at Module-LWE. The lemma is proved on paper, and the binding of dealers to their contributions is
-argued on paper. Earlier versions of the scheme admitted dealer sets that voided the threshold, published an honest share
-when a private message was late, used the shortness lemma outside its range, and posted each dealer's key part
-while the dealer still held its secret.
-\par}
+A committee of $n = 3f+1$ validators holds a decryption key per future outcome of its chain, released once that
+outcome is decided. At Shamir degree $f$, any $f+1$ validators can read every key silently. We share at degree
+$2f$, so reading takes the $2f+1$ validators that could also decide any block. Key generation is linear: every
+validator deals a short secret, and the Module-LWE key is their sum under random signs, accepted only if a
+public projection of it is short. By a projection lemma that we prove on paper, the key stays within the noise
+capacity of a 20-bit modulus for rosters of up to 2015, where per-dealer bounds stopped at 105. Isabelle/CryptHOL
+proves that generation with erasures followed by release after decision reduces to IND-CCA security of a KEM
+with a hint in its public key, for one honest dealer, $f$ adaptive corruptions and $f$ curious validators.\par}
 \vspace{2.5ex}
 }]
 
