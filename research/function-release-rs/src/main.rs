@@ -20,13 +20,19 @@ fn main() {
         },
     );
     let tickets = (orders_n.max(2) - 1).ilog2() as u8 + 1;
-    for (c, (bits, mode, p, d, fan)) in [
-        (0, Mode::Value, 8191, 3, 1),
-        (0, Mode::Value, 8191, 3, 4),
-        (0, Mode::Bit, 8191, 3, 1),
-        (0, Mode::Bit, 8191, 3, 4),
-        (8, Mode::Value, 524287, 2, 1),
-        (8, Mode::Value, 524287, 2, 4),
+    for (c, (bits, mode, p, fan, digit)) in [
+        (0, Mode::Value, 8191, 1, 8),
+        (0, Mode::Value, 8191, 1, 4),
+        (0, Mode::Value, 8191, 1, 2),
+        (0, Mode::Value, 8191, 4, 4),
+        (0, Mode::Bit, 8191, 1, 4),
+        (0, Mode::Bit, 8191, 4, 4),
+        (8, Mode::Value, 524287, 1, 4),
+        (8, Mode::Value, 524287, 1, 2),
+        (8, Mode::Value, 524287, 4, 4),
+        (0, Mode::Value, 8191, 2, 2),
+        (0, Mode::Bit, 8191, 2, 2),
+        (8, Mode::Value, 524287, 2, 2),
     ]
     .into_iter()
     .enumerate()
@@ -36,20 +42,18 @@ fn main() {
         }
         let cfg = Config {
             tag,
-            field: Field::new(p, d),
+            field: Field::new(p),
             f,
             levels: 256,
             bits,
             mode,
             tickets,
             fan,
-            delta: 1,
+            digit,
         };
         let orders: Vec<_> = (0..orders_n)
             .map(|i| {
                 Order::new(
-                    256,
-                    bits,
                     (137 * i + 73) % 256,
                     i % 5 < 2,
                     if bits == 0 {
@@ -65,22 +69,21 @@ fn main() {
         let elapsed = start.elapsed();
         let out = sim.public;
         assert!(out.rejected.is_empty() && out.faulty.is_empty());
-        let mut supply: u32 = orders.iter().map(|o| o.supply).sum();
-        let demand = |j: usize| {
-            orders
-                .iter()
-                .map(|o| o.w[j + 1..].iter().sum::<u32>())
-                .sum::<u32>()
-        };
-        assert_eq!(out.price, (0..256).find(|&j| demand(j) <= supply).unwrap());
-        supply -= demand(out.price);
+        let mut supply: u32 = orders.iter().filter(|o| o.sell).map(|o| o.quantity).sum();
+        let above = |j: usize| orders.iter().filter(|o| o.limit > j).map(|o| o.quantity).sum::<u32>();
+        assert_eq!(out.price, (0..256).find(|&j| above(j) <= supply).unwrap());
+        supply -= above(out.price);
         for (i, o) in orders.iter().enumerate() {
-            let take = supply.min(o.w[out.price]);
-            supply -= take;
-            assert_eq!(
-                o.read(cfg.field, mode, out.price, out.padded[i].unwrap(), sim.pads[i]),
-                take + o.w[out.price + 1..].iter().sum::<u32>()
-            );
+            let fill = if o.limit == out.price {
+                let take = supply.min(o.quantity);
+                supply -= take;
+                take
+            } else if o.limit > out.price {
+                o.quantity
+            } else {
+                0
+            };
+            assert_eq!(o.read(cfg.field, mode, out.price, out.padded[i].unwrap(), sim.pads[i]), fill);
         }
         assert_eq!(supply, 0);
         let width = p.ilog2() as usize + 1;
@@ -92,7 +95,7 @@ fn main() {
         let offline_values = ((t.private + t.broadcasts) * width).div_ceil(8);
         let offline_roots = t.rounds * (44 + SIG);
         println!(
-            "{mode:?} b={bits} fan={fan} n={} B={} p*={} rounds={} cmp={} mul={}",
+            "{mode:?} b={bits} fan={fan} digit={digit} n={} B={} p*={} rounds={} cmp={} mul={}",
             3 * f + 1,
             orders_n,
             out.price,
@@ -116,13 +119,23 @@ fn main() {
             offline_traffic = t
         );
         println!(
-            "  chain: {:.3} MB sealed orders, {:.3} MB cells, {:.3} kB per order, per validator {:.3} kB per order; {} reservation acknowledgments ({:.3} MB)",
-            on.order_bytes as f64 / 1e6,
-            on.cell_bytes as f64 / 1e6,
-            kb(on.cell_bytes / orders_n),
-            kb(on.order_bytes / orders_n / (3 * f + 1)),
-            on.acknowledgments,
-            (on.acknowledgments * SIG) as f64 / 1e6
+            "  chain, bytes per order: order {}, cell {}, request {}, receipt {} ({} in all for one block of requests)",
+            on.order_bytes / orders_n,
+            on.cell_bytes / orders_n,
+            on.request_bytes / orders_n,
+            on.receipt_bytes / orders_n,
+            on.receipt_bytes
+        );
+        println!(
+            "  owner's channel, bytes per order: sends {}, gets {}; per validator per batch: gets {:.3} kB, sends {:.3} kB",
+            on.owner_sends,
+            on.owner_gets,
+            kb(on.owner_sends / (3 * f + 1) * orders_n),
+            kb(on.owner_gets / (3 * f + 1) * orders_n)
+        );
+        println!(
+            "  acknowledgments: {}",
+            on.acknowledgments
         );
         println!(
             "  signatures: {} round roots online (all validators), offline {} per validator; time offline {:?}, rest {:?}",

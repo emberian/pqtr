@@ -11,9 +11,10 @@
 <body>
 <header>
   <h1>A clearing price without a book</h1>
-  <p>Traders seal their orders to a committee of validators. The validators open only the values that a search for
-  the clearing price needs. Everyone learns the price, the number of orders and which orders were rejected. Each
-  trader also learns its own fill. This page runs the protocol with every party played by this browser tab, and it
+  <p>A committee of validators gives each trader a random order that no small group of them knows. The trader posts the
+  difference to its own order, a few bits. The validators open only the values that a search for the clearing price
+  needs. Everyone learns the price, the number of orders and which orders were rejected. Each trader also learns its
+  own fill. This page runs the protocol with every party played by this browser tab, and it
   sends nothing over a network. <a href="#real">What is real here, and what is not</a></p>
 </header>
 
@@ -53,7 +54,7 @@
     </div>
     <div class="scroll" id="editor-box">
       <table id="editor">
-        <thead><tr><th>#</th><th>Side</th><th>Limit</th><th class="q">Units</th><th>Defect</th><th></th></tr></thead>
+        <thead><tr><th>#</th><th>Side</th><th>Limit</th><th class="q">Units</th><th title="Post the order with one byte too many">Bad bytes</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -65,7 +66,7 @@
     <div class="pair">
       <div><label for="wrong">Post wrong values</label><input id="wrong" type="number" min="0" value="0"></div>
       <div><label for="silent">Post nothing</label><input id="silent" type="number" min="0" value="0"></div>
-      <div><label for="late">Late in the order check</label><input id="late" type="number" min="0" value="0"></div>
+      <div><label for="late">Late in every round</label><input id="late" type="number" min="0" value="0"></div>
       <div><label for="blocks">Late by (blocks)</label><input id="blocks" type="number" min="1" max="9" value="2"></div>
       <div><label for="cheats">Cheat in preprocessing</label><input id="cheats" type="number" min="0" value="0"></div>
     </div>
@@ -124,12 +125,14 @@
     <ul>
       <li>The protocol is the project's Rust implementation, compiled to WebAssembly. The page itself only draws and
       checks results.</li>
-      <li>Each order is Shamir-shared among the validators and sealed with ML-KEM-768 to each validator's key for that
-      order's ticket. Tickets are reserved with ML-DSA-65 acknowledgments from a majority of validators.</li>
+      <li>Each ticket's random order is Shamir-shared by the preprocessing. Its owner gets the shares over ML-KEM-768,
+      decodes them, and posts the difference to its own order under a one-time signature. Tickets are reserved with
+      one receipt for the whole batch, signed with ML-DSA-65 by a majority of validators.</li>
       <li>In every round each validator signs the Merkle root of its posts with ML-DSA-65. Every signature is
       verified and every root is recomputed before a post counts.</li>
       <li>Preprocessing runs as a protocol among the validators and names a validator that cheats.</li>
-      <li>Wrong, missing and late posts, bad orders and a preprocessing cheat go through the protocol's own checks.</li>
+      <li>Wrong, missing and late posts, malformed bytes and a preprocessing cheat go through the protocol's own checks.
+      Every string of the right length is a well-formed order, so nothing else about an order needs a check.</li>
       <li>Order sizes are the lengths of the actual byte strings. Traffic is counted from the messages of the run,
       with field elements packed at 13 or 19 bits.</li>
     </ul>
@@ -143,7 +146,8 @@
       <li>All parties' randomness is expanded from one 64-bit seed so that a run can be repeated. In use, each party
       would draw its own.</li>
       <li>Payments for tickets are a counter. Nothing settles: no order is tied to funds.</li>
-      <li>The privacy proof is on paper and assumes ideal preprocessing, delivery and beacon and synchronous rounds.
+      <li>The privacy proof is on paper and assumes ideal preprocessing and private channels. The rounds after
+      the orders need no time bound; the preprocessing does.
       The preprocessing that runs here has an argument and tests, and no full proof.</li>
       <li>More than a third of the validators acting together can read every order and leave no evidence.</li>
       <li>The comparison of two books uses preprocessing dealt by the program instead of the validators' protocol,

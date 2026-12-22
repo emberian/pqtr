@@ -15,8 +15,8 @@ orders, price levels and mode, edit the book, add faults, and clear the batch.
   demo, is the whole book. The page computes the price and fills from that book
   on its own and says whether the protocol agrees.
 - **Every posted value**, by round, with wrong and missing posts marked.
-- **One validator**: the shares it decrypted.
-- **One owner**: its sealed order, and how it reads its fill.
+- **One validator**: its shares of the random order behind each ticket.
+- **One owner**: the few bits it posted, and how it reads its fill.
 - **Messages and bytes** per round, for preprocessing and on chain.
 - **Two books, one price**: the program clears one book, finds private
   randomness with which another book gives the same posts, and clears that one.
@@ -31,9 +31,9 @@ orders, price levels and mode, edit the book, add faults, and clear the batch.
   the browser's CSPRNG unless you enter one, so that a run can be repeated.
 - Settlement. Ticket payments are a counter.
 - A full proof. The privacy proof is on paper and assumes ideal preprocessing,
-  delivery and beacon and synchronous rounds. "Two books, one price" replays
-  with preprocessing dealt by the program, not by the validators' protocol, and
-  leaves out the encrypted orders.
+  and private channels, and synchronous rounds in preprocessing only. "Two
+  books, one price" replays with preprocessing dealt by the program, not by the
+  validators' protocol, and leaves out the owners' encrypted requests.
 
 The report in `research/function-release-rs` lists the assumptions in full.
 
@@ -59,5 +59,5 @@ that there is no console output and no outside request, and retakes the
 screenshots in `docs/`. `LARGE=1` adds 100 validators with 256 orders.
 
 On an Apple laptop the page is ready in about 0.1 s. A clearing takes about
-0.2 s with 7 validators, 8 orders and 16 levels, 2.4 s with 100 validators, and
-24 to 28 s with 100 validators, 256 orders and 256 levels, the largest setting.
+0.2 s with 7 validators, 8 orders and 16 levels, 2.3 s with 100 validators, and
+11 to 16 s with 100 validators, 256 orders and 256 levels, the largest setting.

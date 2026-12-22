@@ -1,6 +1,6 @@
 //! Field elements from SHAKE256. `new` derives a stream from an experiment
 //! seed: a simulation fixture standing for a party's private coins. `keyed`
-//! expands a secret or a public coin; the online beacon is `keyed` on a
+//! expands a secret or a public coin; the certificate's weights are `keyed` on a
 //! coin opened from preprocessed sharings.
 use crate::field::Field;
 pub struct Draw {

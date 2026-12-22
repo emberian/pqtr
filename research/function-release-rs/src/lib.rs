@@ -1,28 +1,34 @@
 //! Price-only clearing among n = 3f + 1 validators. All parties live in one
 //! address space; every message between them is a real one:
-//! - owners seal their shares to the validators' per-ticket ML-KEM keys and
-//!   sign them into pqtr-sched cells, which the chain admits under reserved,
-//!   acknowledged, funded tickets (`seal`, `world`);
 //! - preprocessing is a protocol among the validators with identifiable
-//!   abort (`prep`);
+//!   abort (`prep`). It makes every sharing the batch uses, including each
+//!   ticket's sharing of a random order;
+//! - an owner reserves a ticket on a pqtr-sched lane, gets the validators'
+//!   shares of the ticket's random order over ML-KEM, decodes it, and
+//!   publishes the difference to its own order in a signed cell (`mask`,
+//!   `world`);
 //! - every round of posts is one ML-DSA-65 signature per validator over a
 //!   Merkle root, read by pqtr-mpc's readable rule (`net`);
-//! - the beacon is a set of preprocessed random sharings opened after the
-//!   batch is decided;
-//! - a validator whose validity post is off the decoded polynomial shows its
-//!   ticket key, and anyone settles the show.
+//! - the certificate's weights come from preprocessed random sharings opened
+//!   after everything they weigh is fixed.
+//!
+//! No order is checked, because none can be wrong (`mask`), and no round
+//! waits for a missing post: a sharing is on one polynomial by
+//! construction, so an opening is good as soon as it decodes.
 mod clear;
 mod draw;
 mod field;
+mod mask;
 mod net;
 pub mod prep;
-mod proof;
-mod seal;
 mod trial;
 mod world;
+#[cfg(test)]
+use clear::Placed;
 use draw::Draw;
 pub use field::Field;
 use field::*;
+use mask::{Fields, Shape, split};
 use net::{Board, Item};
 use pqtr_core::{Hash, sha3_256};
 use pqtr_sched::{Kind, Member, Tag};
@@ -40,28 +46,23 @@ pub enum Mode {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Order {
-    pub w: Vec<u32>,
-    pub supply: u32,
+    pub limit: usize,
+    pub sell: bool,
     pub quantity: u32,
-    pub bits: Vec<u32>,
-    pub mine: bool,
-    // Model-only malformed dealer and proof fixtures.
-    split: Vec<usize>,
-    cheat: Vec<u32>,
+    /// The adversary's own order: its owner's secrets are in the view.
+    mine: bool,
+    /// Fixture: the owner posts one byte too many.
+    malformed: bool,
 }
 impl Order {
-    pub fn new(levels: usize, bits: usize, limit: usize, sell: bool, q: u32) -> Self {
-        let mut w = vec![0; levels];
-        w[limit] = q;
-        Self {
-            w,
-            supply: if sell { q } else { 0 },
-            quantity: q,
-            bits: (0..bits).map(|i| q >> i & 1).collect(),
-            mine: false,
-            split: vec![],
-            cheat: vec![],
-        }
+    /// Unit orders have quantity 1.
+    pub fn new(limit: usize, sell: bool, quantity: u32) -> Self {
+        Self { limit, sell, quantity, mine: false, malformed: false }
+    }
+    /// This order, posted as bytes that are no order.
+    pub fn malformed(mut self) -> Self {
+        self.malformed = true;
+        self
     }
     // Owner computation, using its private pad and public result.
     pub fn read(&self, k: Field, mode: Mode, price: usize, z: u32, pad: u32) -> u32 {
@@ -73,21 +74,24 @@ impl Order {
         if q == 0 {
             return 0;
         }
-        match self.w.iter().position(|&x| x == q) {
-            Some(l) if l > price => q,
-            Some(l) if l == price => {
+        match self.limit.cmp(&price) {
+            std::cmp::Ordering::Greater => q,
+            std::cmp::Ordering::Equal => {
                 let turn = k.mul(v, k.inv(q));
                 if turn > k.p / 2 { 0 } else { turn.min(q) }
             }
-            _ => 0,
+            std::cmp::Ordering::Less => 0,
         }
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Undecodable,
-    Inconsistent,
+    /// Parameters out of range, or an order whose bytes are no order.
     Invalid,
+    /// Too few good answers for the owner to learn its mask: it posts
+    /// nothing and its ticket stays blank.
+    Blank,
     Certificate,
     Sign,
     Forcing,
@@ -111,17 +115,16 @@ struct View {
     held: Row,
     corrupt: Vec<Row>,
     owner: Row,
+    /// What the owners published.
+    orders: Vec<Vec<u8>>,
 }
 #[derive(Default, Debug)]
 pub struct Outcome {
     pub price: usize,
     pub padded: Vec<Option<u32>>,
     pub rejected: Vec<(usize, Error)>,
-    /// (order, member) for every published ticket key.
-    pub exposed: Vec<(usize, Member)>,
-    /// Members shown faulty: a show that settles against them, no show
-    /// when one was due, two readable posts for one slot, or a post off
-    /// the decoded polynomial after validity.
+    /// Members shown faulty: two readable posts for one slot, or a post off
+    /// the decoded polynomial.
     pub faulty: BTreeSet<Member>,
     pub certificate: Option<u32>,
     pub comparisons: usize,
@@ -150,9 +153,15 @@ pub struct Online {
     pub acknowledgments: usize,
     /// Blocks spent waiting for posts, over all rounds.
     pub waited: u64,
-    /// Bytes of all sealed orders and of all cells on chain.
+    /// Bytes on chain, all orders: requests, receipts, the orders
+    /// themselves, and the cells that carry them.
+    pub request_bytes: usize,
+    pub receipt_bytes: usize,
     pub order_bytes: usize,
     pub cell_bytes: usize,
+    /// Bytes one owner sends to and gets from all validators, privately.
+    pub owner_sends: usize,
+    pub owner_gets: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -169,13 +178,13 @@ pub struct Config {
     /// Each search step splits the remaining levels 2^fan ways: 1 is
     /// bisection. More comparisons, fewer rounds and signatures.
     pub fan: u32,
-    /// Synchrony bound: every honest post of a round is on the board within
-    /// this many blocks. The validity round waits this long for anybody
-    /// missing; the other rounds go on as soon as they decode.
-    pub delta: u64,
+    /// Bits of a price digit. A ticket holds one indicator vector per digit:
+    /// smaller digits, less preprocessing, and one more round and one more
+    /// post per order for each further digit.
+    pub digit: u32,
 }
 
-/// Field elements of the opened beacon: at least 128 bits.
+/// Field elements opened as the certificate's coins: at least 128 bits.
 pub fn coins(k: Field) -> usize {
     128usize.div_ceil(k.p.ilog2() as usize)
 }
@@ -184,31 +193,34 @@ impl Config {
     fn valid(&self, orders: usize) -> bool {
         let p = self.field.p as usize;
         !(self.tag.kind != Kind::Clock
-            || self.field.d < 2
             || !(p + 1).is_power_of_two()
             || self.f > (p - 2) / 3
             || !self.levels.is_power_of_two()
             || self.levels < 2
             || !(1..=8).contains(&self.fan)
-            || self.levels >= p
+            // A digit and a quantity have to fit below p.
+            || self.digit == 0
+            || self.digit.min(self.levels.ilog2()) > self.field.p.ilog2()
+            || self.levels.ilog2() > 24
             || self.bits >= 20
             || (self.bits > 0 && self.mode == Mode::Bit)
-            || self.levels + self.bits + 2 >= p
             || orders > 1 << self.tickets
             || orders.max(1) > (p / 2) / ((1usize << self.bits) - 1).max(1))
     }
-    /// log2 of the ways of each search step; the last takes the remainder.
-    fn steps(&self) -> Vec<u32> {
-        let mut left = self.levels.ilog2();
-        let mut out = vec![];
-        while left > 0 {
-            out.push(left.min(self.fan));
-            left -= left.min(self.fan);
+    fn shape(&self) -> Shape {
+        Shape {
+            price_bits: self.levels.ilog2(),
+            digit: self.digit,
+            bits: self.bits,
         }
-        out
+    }
+    /// For each price digit, log2 of the ways of each search step in it.
+    fn steps(&self) -> Vec<Vec<u32>> {
+        let digits = self.shape().digits();
+        digits.into_iter().map(|w| split(w, self.fan)).collect()
     }
     fn comparisons(&self, b: usize) -> usize {
-        let search: usize = self.steps().iter().map(|s| (1 << s) - 1).sum();
+        let search: usize = self.steps().iter().flatten().map(|s| (1 << s) - 1).sum();
         search + if self.mode == Mode::Bit { b } else { 0 }
     }
     fn triples(&self, b: usize) -> usize {
@@ -226,7 +238,10 @@ impl Config {
                 n,
                 comparisons: self.comparisons(b),
                 triples: self.triples(b),
-                coins: coins(self.field),
+                // Only the certificate needs coins.
+                coins: if self.mode == Mode::Bit { coins(self.field) } else { 0 },
+                tickets: b,
+                order: self.shape(),
             },
             &reg.pki,
             &self.tag.encode(),
@@ -253,8 +268,7 @@ impl Config {
         let mut public = e.run(orders)?;
         public.posts = std::mem::take(&mut e.view.posts);
         let net = e.net.as_ref().unwrap();
-        let mut online = net.traffic;
-        online.acknowledgments = net.world.acknowledgments;
+        let online = net.totals();
         Ok(Simulation {
             public,
             traffic,
@@ -279,32 +293,32 @@ struct Fixture {
     silent: Vec<usize>,
     leak: bool,
     no_pad: bool,
-    skip: bool,
     forced: Option<Vec<u32>>,
+    /// With `forced`: what the owners have to publish.
+    forced_orders: Vec<Vec<u8>>,
     replay: Option<Row>,
-    script: Vec<E>,
+    /// Faulty preprocessing, outside every assumption: this order's first
+    /// digit holds these entries.
+    crooked: Option<(usize, Row)>,
     /// Honest validators in whose name the adversary injects posts.
     forge: Vec<usize>,
+    /// Honest validators whose answers to owners are changed on the way.
+    tamper: Vec<usize>,
+    /// Restrict that to one order's owner.
+    only: Option<usize>,
     /// Corrupt validators that commit two values for one slot.
     equivocate: Vec<usize>,
     /// Corrupt validators whose round roots carry a broken signature.
     badsig: Vec<usize>,
-    /// (order, validator): the owner seals a non-canonical column.
-    garble: Vec<(usize, usize)>,
-    /// Corrupt validators that complain about order 0's wrap.
-    complain: Vec<usize>,
     /// (validator, round, blocks): a post that arrives late.
     late: Vec<(usize, usize, u64)>,
-    /// (order, validator): after validity this corrupt validator backs the
-    /// other polynomial of a `split` order.
-    turn: Vec<(usize, usize)>,
-    /// Corrupt wrong posters show their ticket key anyway.
-    show: bool,
+    /// Corrupt validators whose shares of every order's indicators move, so
+    /// that they back another order (`late_posts.py`).
+    turn: Vec<usize>,
 }
 
-/// One order as sealed: its roster, its bytes and its ticket.
-struct Sealed {
-    roster: seal::Roster,
+/// One order as posted: its bytes and its ticket.
+struct Posted {
     bytes: Vec<u8>,
     ticket: u32,
 }
@@ -315,9 +329,17 @@ struct Net {
     world: World,
     board: Board,
     session: Hash,
-    last: usize,
-    sealed: Vec<Option<Sealed>>,
+    posted: Vec<Option<Posted>>,
     traffic: Online,
+}
+impl Net {
+    fn totals(&self) -> Online {
+        Online {
+            acknowledgments: self.world.acknowledgments,
+            receipt_bytes: self.world.receipt_bytes,
+            ..self.traffic
+        }
+    }
 }
 
 struct Engine {
@@ -329,13 +351,12 @@ struct Engine {
     corrupt: Vec<usize>,
     weights: Vec<Row>,
     rng: Draw,
-    beacon: Option<Draw>,
     seed: u64,
     stock: Option<Stock>,
     /// Validators excluded by preprocessing: they hold no shares.
     absent: Vec<usize>,
-    /// (order, validator) pairs with no validity posts: a complaint.
-    mute: BTreeSet<(usize, usize)>,
+    /// Rounds of openings so far.
+    round: usize,
     net: Option<Net>,
     view: View,
     tape: Row,
@@ -352,16 +373,9 @@ struct Open {
     label: &'static str,
     index: usize,
     row: Row,
-    /// The order whose validity this checks, for complaints.
-    order: Option<usize>,
 }
 fn open(label: &'static str, index: usize, row: Row) -> Open {
-    Open {
-        label,
-        index,
-        row,
-        order: None,
-    }
+    Open { label, index, row }
 }
 type Opened = Option<(u32, Vec<usize>)>;
 
@@ -374,8 +388,7 @@ impl Engine {
             reg,
             board: Board::default(),
             session: [0; 32],
-            last: 0,
-            sealed: vec![],
+            posted: vec![],
             traffic: Online::default(),
         });
         e
@@ -394,7 +407,7 @@ impl Engine {
         } = cfg;
         assert!(levels.is_power_of_two() && levels > 1);
         assert!(
-            bits < 20 && (bits == 0 || mode == Mode::Value) && levels + bits + 2 < k.p as usize
+            bits < 20 && (bits == 0 || mode == Mode::Value)
         );
         let n = 3 * f + 1;
         let mut e = Self {
@@ -406,11 +419,10 @@ impl Engine {
             corrupt: vec![],
             weights: vec![],
             rng: Draw::new(seed, b"owner", 0),
-            beacon: None,
             seed,
             stock: None,
             absent: vec![],
-            mute: BTreeSet::new(),
+            round: 0,
             net: None,
             view: View::default(),
             tape: vec![],
@@ -441,6 +453,20 @@ impl Engine {
         if self.stock.is_none() {
             self.tape.push(x);
         }
+        x
+    }
+    /// A uniform value of w bits, recorded on the tape as one entry.
+    fn draw_bits(&mut self, w: u32) -> u32 {
+        let x = match &self.fixture.replay {
+            Some(r) => r.get(self.tape.len()).copied().unwrap_or(0),
+            None => loop {
+                let x = self.rng.next(self.k);
+                if x < self.k.p >> w << w {
+                    break x & ((1 << w) - 1);
+                }
+            },
+        };
+        self.tape.push(x);
         x
     }
     fn share(&mut self, x: u32) -> Row {
@@ -477,6 +503,10 @@ impl Engine {
     // Only the ideal-dealer differential tests request this operation.
     fn shift(&mut self, row: &mut Row, pos: usize, delta: u32) {
         self.tape[pos] = self.k.add(self.tape[pos], delta);
+        self.nudge(row, delta);
+    }
+    /// The same for a secret that is a function of others on the tape.
+    fn nudge(&self, row: &mut Row, delta: u32) {
         for (x, w) in row.iter_mut().zip(&self.weights) {
             *x = self.k.add(*x, self.k.mul(w[0], delta))
         }
@@ -500,20 +530,18 @@ impl Engine {
     /// One round: every validator posts its share of every opening under
     /// one signed root; readers keep readable posts and decode each opening
     /// from at least 2f + 1 posts on one degree-f polynomial.
-    fn open_round(&mut self, round: usize, items: Vec<Open>) -> Result<Vec<Opened>> {
+    fn open_round(&mut self, items: Vec<Open>) -> Result<Vec<Opened>> {
         let n = self.n;
         let k = self.k;
-        let silent = |j: usize, it: &Open| {
-            self.fixture.silent.contains(&j)
-                || self.absent.contains(&j)
-                || it.order.is_some_and(|i| self.mute.contains(&(i, j)))
-        };
+        self.round += 1;
+        let round = self.round;
+        let silent = |j: usize| self.fixture.silent.contains(&j) || self.absent.contains(&j);
         let sent: Vec<Vec<Option<u32>>> = items
             .iter()
             .map(|it| {
                 (0..n)
                     .map(|j| {
-                        (!silent(j, it)).then(|| {
+                        (!silent(j)).then(|| {
                             if self.fixture.wrong.contains(&j) {
                                 k.add(it.row[j], 1)
                             } else {
@@ -534,7 +562,7 @@ impl Engine {
                 got
             }
         };
-        self.close(round, &items, &mut got);
+        self.close(&mut got);
         let mut out = Vec::with_capacity(items.len());
         for (it, posts) in items.iter().zip(got) {
             let decoded = self.code.decode(&posts);
@@ -561,39 +589,26 @@ impl Engine {
         Ok(out)
     }
 
-    /// Close a round: drop the posts that are not on the board by then.
-    ///
-    /// Decoding from 2f + 1 agreeing posts is safe as soon as it succeeds
-    /// when the dealing is known to be consistent. The validity round is
-    /// what establishes that, and an honest post still missing there may be
-    /// the one that is off the polynomial. So it closes only when every
-    /// validator's posts are in or delta blocks have passed.
-    fn close(&mut self, round: usize, items: &[Open], got: &mut [Vec<Option<u32>>]) {
+    /// Close a round as soon as every opening decodes: drop the posts that
+    /// are not on the board by then. Every sharing lies on one polynomial at
+    /// all honest validators, so 2f + 1 agreeing posts hold f + 1 honest
+    /// ones and fix the value, whoever is missing. No bound on how late a
+    /// post is enters. A round that never decodes stops the batch.
+    fn close(&mut self, got: &mut [Vec<Option<u32>>]) {
         let late = |j: usize| {
-            let l = self.fixture.late.iter().find(|l| l.0 == j && l.1 == round);
+            let l = self.fixture.late.iter().find(|l| l.0 == j && l.1 == self.round);
             l.map_or(0, |l| l.2)
         };
         let arrival: Vec<u64> = (0..self.n).map(late).collect();
         let at = |posts: &[Option<u32>], t: u64| -> Vec<Option<u32>> {
             posts.iter().zip(&arrival).map(|(&v, &a)| v.filter(|_| a <= t)).collect()
         };
-        let done = |t: u64| {
-            items.iter().zip(&*got).all(|(it, posts)| {
-                let seen = at(posts, t);
-                match it.order {
-                    Some(i) => (0..self.n).all(|j| seen[j].is_some() || self.mute.contains(&(i, j))),
-                    None => self.code.decode(&seen).is_some(),
-                }
-            })
-        };
-        let delta = self.cfg.delta;
-        let validity = items.iter().any(|it| it.order.is_some());
-        // With nothing late, only the validity round can have to wait.
-        let t = if !validity && arrival.iter().all(|&a| a == 0) {
-            0
-        } else {
-            (0..delta).find(|&t| done(t)).unwrap_or(delta)
-        };
+        let mut times = arrival.clone();
+        times.sort_unstable();
+        times.dedup();
+        let last = times.pop().unwrap_or(0);
+        let decodes = |t: &u64| got.iter().all(|posts| self.code.decode(&at(posts, *t)).is_some());
+        let t = times.into_iter().find(decodes).unwrap_or(last);
         for posts in got.iter_mut() {
             *posts = at(posts, t)
         }
@@ -616,8 +631,6 @@ impl Engine {
     ) -> (Vec<Vec<Option<u32>>>, Vec<usize>) {
         let n = sent.first().map_or(0, |s| s.len());
         let r = round as u32;
-        assert!(round > net.last, "one root per validator and round");
-        net.last = round;
         let pki = net.reg.pki.clone();
         let mut got: Vec<Vec<Option<u32>>> = vec![vec![None; n]; items.len()];
         let mut clash: BTreeSet<(usize, usize)> = BTreeSet::new();
@@ -690,8 +703,8 @@ impl Engine {
         (got, conflicts.into_iter().collect())
     }
 
-    fn open_one(&mut self, round: usize, label: &'static str, index: usize, row: &Row) -> Result<u32> {
-        match self.open_round(round, vec![open(label, index, row.clone())])?.pop().unwrap() {
+    fn open_one(&mut self, label: &'static str, index: usize, row: &Row) -> Result<u32> {
+        match self.open_round(vec![open(label, index, row.clone())])?.pop().unwrap() {
             Some((v, bad)) => {
                 for j in bad {
                     self.faulty(j)
@@ -701,10 +714,10 @@ impl Engine {
             None => Err(Error::Undecodable),
         }
     }
-    /// Every opening of a round after validity must decode; off-polynomial
+    /// Every opening of a round must decode; off-polynomial
     /// posts are corrected and their authors listed.
-    fn open_all(&mut self, round: usize, items: Vec<Open>) -> Result<Row> {
-        let opened = self.open_round(round, items)?;
+    fn open_all(&mut self, items: Vec<Open>) -> Result<Row> {
+        let opened = self.open_round(items)?;
         let mut out = Vec::with_capacity(opened.len());
         for o in opened {
             let (v, bad) = o.ok_or(Error::Undecodable)?;
@@ -717,7 +730,15 @@ impl Engine {
     }
 
     /// Beaver products of one round: open x − a and y − b for every pair.
-    fn products(&mut self, round: usize, reqs: Vec<(&'static str, usize, Row, Row)>) -> Result<Vec<Row>> {
+    fn products(&mut self, reqs: Vec<(&'static str, usize, Row, Row)>) -> Result<Vec<Row>> {
+        Ok(self.products_and(reqs, vec![])?.0)
+    }
+    /// The same with further openings in the round.
+    fn products_and(
+        &mut self,
+        reqs: Vec<(&'static str, usize, Row, Row)>,
+        more: Vec<Open>,
+    ) -> Result<(Vec<Row>, Row)> {
         let k = self.k;
         let mut triples = Vec::with_capacity(reqs.len());
         for (q, (_, _, x, y)) in reqs.iter().enumerate() {
@@ -746,8 +767,10 @@ impl Engine {
             items.push(open(label, *i, self.sub(x, a)));
             items.push(open(label, *i, self.sub(y, b)));
         }
-        let opened = self.open_all(round, items)?;
-        Ok(triples
+        items.extend(more);
+        let mut opened = self.open_all(items)?;
+        let more = opened.split_off(2 * triples.len());
+        let products = triples
             .into_iter()
             .enumerate()
             .map(|(q, Triple(a, b, mut c))| {
@@ -757,11 +780,12 @@ impl Engine {
                 k.axpy(&mut c, 1, &self.constant(k.mul(d, e)));
                 c
             })
-            .collect())
+            .collect();
+        Ok((products, more))
     }
     #[cfg(test)]
-    fn product(&mut self, round: usize, label: &'static str, i: usize, x: &Row, y: &Row) -> Result<Row> {
-        Ok(self.products(round, vec![(label, i, x.clone(), y.clone())])?.pop().unwrap())
+    fn product(&mut self, label: &'static str, i: usize, x: &Row, y: &Row) -> Result<Row> {
+        Ok(self.products(vec![(label, i, x.clone(), y.clone())])?.pop().unwrap())
     }
 
     /// [r < a] from the digit tables: a sum, plus one product unless the
@@ -785,7 +809,7 @@ impl Engine {
     }
 
     /// Comparisons [x > 0] for |x| <= bound, two rounds for any number.
-    fn gts(&mut self, round: usize, reqs: Vec<(usize, Row)>, bound: u32) -> Result<Vec<Row>> {
+    fn gts(&mut self, reqs: Vec<(usize, Row)>, bound: u32) -> Result<Vec<Row>> {
         let k = self.k;
         assert!(bound <= k.p / 2);
         let mut tables = Vec::with_capacity(reqs.len());
@@ -815,7 +839,7 @@ impl Engine {
             .zip(&tables)
             .map(|((i, x), t)| open("masked", *i, self.add(x, &t.mask)))
             .collect();
-        let cs = self.open_all(round, items)?;
+        let cs = self.open_all(items)?;
         let mut parts = vec![];
         let mut wanted = vec![];
         for (((i, _), t), &c) in reqs.iter().zip(&tables).zip(&cs) {
@@ -830,7 +854,7 @@ impl Engine {
             }
             parts.push((a, b, lo > hi));
         }
-        let mut prods = self.products(round + 1, wanted)?.into_iter();
+        let mut prods = self.products(wanted)?.into_iter();
         Ok(parts
             .into_iter()
             .map(|((mut a, pa), (mut b, pb), wrap)| {
@@ -845,16 +869,15 @@ impl Engine {
             .collect())
     }
     #[cfg(test)]
-    fn gt(&mut self, round: usize, i: usize, x: &Row, bound: u32) -> Result<Row> {
-        Ok(self.gts(round, vec![(i, x.clone())], bound)?.pop().unwrap())
+    fn gt(&mut self, i: usize, x: &Row, bound: u32) -> Result<Row> {
+        Ok(self.gts(vec![(i, x.clone())], bound)?.pop().unwrap())
     }
 
-    /// Open preprocessed random sharings after the decision and key the
-    /// beacon to them. The coins are fixed before any order is sealed and
-    /// f validators hold f shares of each, so nobody predicts them; the
-    /// opening corrects f wrong posts, so nobody biases them. Every point,
-    /// coefficient and certificate weight is expanded from them with SHAKE.
-    fn open_beacon(&mut self, round: usize) -> Result<()> {
+    /// Preprocessed random sharings to open as the certificate's coins,
+    /// `offset` openings into their round. Fixed before any order is posted
+    /// and f validators hold f shares of each, so nobody predicts them; the
+    /// opening corrects f wrong posts, so nobody biases them.
+    fn coins(&mut self, offset: usize) -> Result<Vec<Open>> {
         let count = coins(self.k);
         let mut rows = Vec::with_capacity(count);
         for q in 0..count {
@@ -864,18 +887,20 @@ impl Engine {
                 let pos = self.tape.len();
                 let z = self.draw();
                 let mut row = self.share(z);
-                let change = self.delta(&row, q);
+                let change = self.delta(&row, offset + q);
                 self.shift(&mut row, pos, change);
                 row
             };
             rows.push(open("coin", q, row));
         }
-        let values = self.open_all(round, rows)?;
+        Ok(rows)
+    }
+    /// The certificate's weights, expanded from the opened coins with SHAKE.
+    fn weights_from(&self, coins: &[u32]) -> Draw {
         let session = self.net.as_ref().map_or([0; 32], |n| n.session);
-        let words: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let key = sha3_256(&[b"pqtr/frel/v1/beacon", &session, &words]);
-        self.beacon = Some(Draw::keyed(&key, b"beacon"));
-        Ok(())
+        let words: Vec<u8> = coins.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let key = sha3_256(&[b"pqtr/frel/v2/coins", &session, &words]);
+        Draw::keyed(&key, b"certificate")
     }
 }
 

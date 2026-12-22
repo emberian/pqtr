@@ -1,28 +1,33 @@
 //! The chain and the validators' keys around one batch, from pqtr-sched:
 //! a ticketed lane founded with an admission rule, funded reservations
-//! acknowledged by a quorum, cells admitted by the `Resolver`'s ticket book,
-//! the decision listing the included tickets, and each validator's per-ticket
+//! acknowledged by a quorum (one signature per acknowledger for a whole
+//! block of them), cells admitted by the `Resolver`'s ticket book, the
+//! decision listing the included tickets, and each validator's per-ticket
 //! ML-KEM keys from its own `Master`.
 //!
-//! Function release never releases a ticket key on inclusion. A validator
-//! derives its keys for the included tickets privately, decapsulates, and
-//! erases the lane after the validity round. It publishes one ticket's key
-//! (`TicketOpening`) only to show what it was dealt for that order.
+//! Function release never releases a ticket key. The key's only use is to
+//! answer the ticket's owner, before the batch is decided. At the decision
+//! every validator erases the lane.
+//!
+//! With each request the chain records the owner's *contact*, the root of
+//! its ciphertexts to the validators (`mask`). Whoever is recorded first
+//! for a ticket has it; an owner checks the record before it uses the
+//! ticket, so a copied request with another contact costs its maker the
+//! fee and gains nothing.
 //!
 //! pqtr-sched has no kind for "ticketed, never released": tickets refuse
 //! `Kind::Aggregate`, whose semantics this is. The lane here is a ticketed
 //! `Clock` lane, closed at its deadline, whose release rule is replaced by
 //! the above.
 use crate::net::Pki;
-use crate::seal::Roster;
+use crate::mask::Roster;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Hash, keccak, sha3_256};
 use pqtr_sched::{
-    Acknowledger, Admission, Cell, Decision, Epoch, Error, Funding, Kind, Master,
-    Member, OneTimeKey, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Tag, Ticket, TicketOpening,
-    TicketRelease,
+    Acknowledger, Admission, Cell, Decision, Epoch, Error, Funding, Grant, Kind, Master, Member,
+    OneTimeKey, Receipt, Reservation, Resolution, Resolver, Tag, Ticket, TicketRelease,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 use zeroize::Zeroizing;
 
@@ -105,13 +110,6 @@ impl Funding for Funds {
     }
 }
 
-/// Why a show settles against someone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fault {
-    Owner,
-    Member,
-}
-
 pub struct World {
     pub reg: Arc<Registry>,
     masters: Vec<Master>,
@@ -120,9 +118,16 @@ pub struct World {
     acks: Vec<Acknowledger>,
     funds: Funds,
     height: u64,
-    /// Each validator's private derivation for the included tickets. Never
-    /// published; dropped by `erase`.
-    releases: Vec<Option<TicketRelease>>,
+    /// Requests charged and not yet acknowledged.
+    pending: Vec<Grant>,
+    /// Ticket to contact, for every request on record.
+    contacts: BTreeMap<u32, Hash>,
+    acknowledged: BTreeSet<u32>,
+    /// Bytes of the receipts on chain.
+    pub receipt_bytes: usize,
+    /// Each validator's private derivation for the acknowledged tickets.
+    /// Never published; dropped by `erase`.
+    releases: Vec<TicketRelease>,
     /// ML-DSA acknowledgments issued, for counting.
     pub acknowledgments: usize,
 }
@@ -160,6 +165,10 @@ impl World {
             acks: (0..n)
                 .map(|j| Acknowledger::new(j as u16, reg.pki.signing_key(j)))
                 .collect(),
+            pending: vec![],
+            contacts: BTreeMap::new(),
+            acknowledged: BTreeSet::new(),
+            receipt_bytes: 0,
             releases: vec![],
             reg,
             resolver,
@@ -175,62 +184,80 @@ impl World {
     }
     /// The roster an owner seals to for `ticket`: every validator's published
     /// key, checked against its record.
-    pub fn roster(&self, ticket: Ticket, policy: &[u8], p: u32, len: usize) -> Roster {
+    pub fn roster(&self, ticket: Ticket, policy: &[u8]) -> Roster {
         let members: Vec<_> = self
             .reg
             .epochs
             .iter()
             .map(|e| (e.commitment(), e.publish_ticket(ticket).unwrap()))
             .collect();
-        Roster::new(ticket, &members, policy, p, len).expect("keys from the registry")
+        Roster::new(ticket, &members, policy).expect("keys from the registry")
     }
-    /// A funded request for the lowest free ticket in one block, a quorum
-    /// receipt in the next.
-    pub fn reserve(&mut self, holder: Hash) -> Result<Ticket, Error> {
-        let ticket = self
-            .resolver
-            .next_free(self.reg.tag)
-            .ok_or(Error::TicketTaken)?;
-        let r = Reservation { ticket, holder };
+    /// The lowest free ticket, for an owner to request.
+    pub fn next_free(&self) -> Result<Ticket, Error> {
+        self.resolver.next_free(self.reg.tag).ok_or(Error::TicketTaken)
+    }
+    /// A funded request in the open block. Records the contact beside it.
+    pub fn request(&mut self, r: Reservation, contact: Hash) -> Result<(), Error> {
         let funding = self.funds.pay();
-        let h = self.block();
+        let h = self.height.max(1);
         self.resolver.request(h, &r, &funding, &mut self.funds)?;
+        self.contacts.insert(r.ticket.index, contact);
+        self.pending.push(Grant { reservation: r, funding });
+        Ok(())
+    }
+    /// Close the block of requests; the next block carries one quorum
+    /// receipt for all of them. Then every validator derives its keys for
+    /// those tickets, to answer their owners.
+    pub fn acknowledge(&mut self) -> Result<(), Error> {
+        let grants = std::mem::take(&mut self.pending);
+        if grants.is_empty() {
+            return Ok(());
+        }
+        let h = self.height.max(1);
         let t = self.admission.threshold();
         let acks = self.acks[..t]
             .iter_mut()
-            .map(|a| a.ack(&self.admission, &r, &funding, h))
+            .map(|a| a.ack(&self.admission, &grants, h))
             .collect::<Result<Vec<_>, _>>()?;
         self.acknowledgments += t;
-        let receipt = Receipt::new(r, funding, h, acks);
+        let tickets: Vec<u32> = grants.iter().map(|g| g.reservation.ticket.index).collect();
+        let receipt = Receipt::new(grants, h, acks);
+        self.receipt_bytes += receipt.encode().len();
+        self.height = h;
         let h = self.block();
         self.resolver.acknowledge(h, &receipt)?;
-        Ok(ticket)
+        self.acknowledged.extend(tickets);
+        self.derive();
+        Ok(())
+    }
+    /// The contact a validator answers for a ticket: the one on record, once
+    /// a quorum has acknowledged the reservation.
+    pub fn contact(&self, ticket: u32) -> Option<&Hash> {
+        self.contacts.get(&ticket).filter(|_| self.acknowledged.contains(&ticket))
     }
     pub fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {
         let h = self.block();
         self.resolver.admit_cell(h, cell)
     }
-    /// Close the lane at its deadline and commit that block. Only then is
-    /// there a decision, and only then does anything about the batch leave a
-    /// validator.
+    /// Close the lane at its deadline and commit that block. Every validator
+    /// erases the lane's keys on the decision, before it opens anything.
     pub fn decide(&mut self) -> Result<Decision, Error> {
         self.height = self.height.max(DEADLINE);
         self.resolver.tick(self.height)?;
         self.resolver.commit(self.height)?;
         let d = self.resolver.decision(Kind::Clock, self.reg.tag.lane())?;
-        self.derive(&d.included().unwrap_or(&[]).to_vec());
+        self.erase();
         Ok(d)
     }
-    /// Each validator's private derivation of the included tickets' keys.
-    pub fn derive(&mut self, included: &[u32]) {
-        self.releases = (0..self.masters.len())
-            .map(|j| {
-                (!included.is_empty()).then(|| {
-                    self.masters[j]
-                        .ticket_release(&self.reg.epochs[j], self.reg.tag, included)
-                        .unwrap()
-                })
-            })
+    /// Each validator's private derivation of the acknowledged tickets' keys.
+    fn derive(&mut self) {
+        let tickets: Vec<u32> = self.acknowledged.iter().copied().collect();
+        self.releases = self
+            .masters
+            .iter()
+            .zip(&self.reg.epochs)
+            .map(|(m, e)| m.ticket_release(e, self.reg.tag, &tickets).unwrap())
             .collect();
     }
     /// Whether validator j can no longer derive any key of the lane.
@@ -241,18 +268,13 @@ impl World {
                 .ticket_release(&self.reg.epochs[j], self.reg.tag, &[0])
                 .is_err()
     }
-    /// Validator j's private key for an included ticket.
+    /// Validator j's private key for an acknowledged ticket.
     pub fn ticket_key(&self, j: usize, ticket: u32) -> kem::MlKem768KeyPair {
-        let seed = self.releases[j].as_ref().unwrap().seed(ticket).unwrap();
-        kem::generate_key_pair(*seed)
-    }
-    /// What validator j publishes to show its dealing for one ticket.
-    pub fn show(&self, j: usize, ticket: u32) -> TicketOpening {
-        self.releases[j].as_ref().unwrap().opening(ticket).unwrap()
+        kem::generate_key_pair(*self.releases[j].seed(ticket).unwrap())
     }
     /// Every validator erases the lane: its ticket subtree and its private
-    /// derivations. A later corruption opens nothing sealed to it.
-    pub fn erase(&mut self) {
+    /// derivations. A later corruption opens no owner's channel.
+    fn erase(&mut self) {
         for m in &mut self.masters {
             m.puncture_lane(self.reg.tag)
         }
@@ -274,20 +296,4 @@ impl World {
         });
         (key, h)
     }
-}
-
-/// The public check of a show against the validator's published key for the
-/// ticket, which the owner checked against the validator's record and sealed
-/// to (`Roster::new`). The shown seed must generate that key; this binds
-/// member and ticket, and no path is needed. Otherwise the validator is at
-/// fault. Returns the key pair to decapsulate with.
-pub fn check_show(
-    published: &PublishedTicketKey,
-    opening: &TicketOpening,
-) -> Result<kem::MlKem768KeyPair, Fault> {
-    let pair = kem::generate_key_pair(opening.seed);
-    if pair.pk() != &published.key {
-        return Err(Fault::Member);
-    }
-    Ok(pair)
 }

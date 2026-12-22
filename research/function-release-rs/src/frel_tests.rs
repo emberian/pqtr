@@ -1,21 +1,6 @@
 use super::*;
 use Mode::*;
 use pqtr_sched::Slot;
-use proof::Domain;
-
-impl Engine {
-    /// Deal and check one order on its own, under the scripted or opened
-    /// beacon.
-    fn check_one(&mut self, o: &Order, dom: &Domain) -> Result<()> {
-        let d = self.deal(0, o, dom)?;
-        let round = self.view.posts.iter().map(|p| p.round).max().unwrap_or(0) + 1;
-        if self.validity(round, vec![Some(d)], dom)?.is_empty() {
-            return Err(self.stats.rejected.pop().unwrap().1);
-        }
-        Ok(())
-    }
-}
-
 type Book = Vec<Order>;
 fn cfg(p: u32, f: usize, levels: usize, bits: usize, mode: Mode) -> Config {
     Config {
@@ -28,31 +13,25 @@ fn cfg(p: u32, f: usize, levels: usize, bits: usize, mode: Mode) -> Config {
                 outcome: 0,
             },
         ),
-        field: Field::new(p, if p == 251 || p == 524287 { 2 } else { 3 }),
+        field: Field::new(p),
         f,
         levels,
         bits,
         mode,
         tickets: 4,
         fan: 1,
-        delta: 3,
+        digit: 4,
     }
 }
 fn dot(l: usize, s: bool) -> Order {
-    Order::new(4, 0, l, s, 1)
+    Order::new(l, s, 1)
 }
 fn books(levels: usize, b: usize, bits: usize) -> Vec<Book> {
     let mut kinds = vec![];
     for l in 0..levels {
         for s in [false, true] {
             for q in 0..1 << bits {
-                kinds.push(Order::new(
-                    levels,
-                    bits,
-                    l,
-                    s,
-                    if bits == 0 { 1 } else { q },
-                ));
+                kinds.push(Order::new(l, s, if bits == 0 { 1 } else { q }));
             }
         }
     }
@@ -72,21 +51,21 @@ fn books(levels: usize, b: usize, bits: usize) -> Vec<Book> {
     out
 }
 fn reference(b: &[Order]) -> (usize, Row, u32) {
-    let supply: u32 = b.iter().map(|o| o.supply).sum();
-    let demand = |p: usize| {
-        b.iter()
-            .map(|o| o.w[p + 1..].iter().sum::<u32>())
-            .sum::<u32>()
-    };
+    let supply: u32 = b.iter().filter(|o| o.sell).map(|o| o.quantity).sum();
+    let demand = |p: usize| b.iter().filter(|o| o.limit > p).map(|o| o.quantity).sum::<u32>();
     let p = (0..).find(|&p| demand(p) <= supply).unwrap();
     let mut left = supply - demand(p);
     let turn = left;
     let fills = b
         .iter()
-        .map(|o| {
-            let at = left.min(o.w[p]);
-            left -= at;
-            at + o.w[p + 1..].iter().sum::<u32>()
+        .map(|o| match o.limit.cmp(&p) {
+            std::cmp::Ordering::Greater => o.quantity,
+            std::cmp::Ordering::Equal => {
+                let at = left.min(o.quantity);
+                left -= at;
+                at
+            }
+            std::cmp::Ordering::Less => 0,
         })
         .collect();
     assert_eq!(left, 0);
@@ -115,7 +94,6 @@ fn check(e: &Engine, b: &[Order], r: &Outcome, bad: Option<usize>) {
 }
 fn checked(e: &mut Engine, b: &Book) {
     let r = e.run(b).unwrap();
-    assert!(r.exposed.is_empty());
     check(e, b, &r, None)
 }
 fn random(c: Config, n: usize, seed: u64) -> Book {
@@ -123,8 +101,6 @@ fn random(c: Config, n: usize, seed: u64) -> Book {
     (0..n)
         .map(|_| {
             Order::new(
-                c.levels,
-                c.bits,
                 d.next(c.field) as usize % c.levels,
                 d.next(c.field) % 2 == 0,
                 if c.bits == 0 {
@@ -164,7 +140,7 @@ fn matches_reference_exhaustive() {
                 count += 1
             }
             let p = reference(&b).0;
-            assert!(p == 0 || b.iter().any(|o| o.w[p] > 0))
+            assert!(p == 0 || b.iter().any(|o| o.limit == p))
         }
     }
     assert_eq!(count, 1168)
@@ -219,52 +195,23 @@ fn adversary_recomputes_honest_posts() {
         }
     }
 }
-fn malformed(p: u32, bits: usize) -> Book {
-    let a = p - 1;
-    let cases = if bits == 0 {
-        vec![
-            ([0, 2, 0, 0], 0, 1, vec![]),
-            ([0, 1, 1, 0], 0, 1, vec![]),
-            ([0; 4], 1, 1, vec![]),
-            ([2, 0, 0, a], 0, 1, vec![]),
-            ([0, 0, 1, 0], 2, 1, vec![]),
-            ([0, 0, 1, 0], a, 1, vec![]),
-            ([0, 0, 0, 3], 0, 1, vec![]),
-        ]
-    } else {
-        vec![
-            ([0, 3, 3, 0], 0, 3, vec![1, 1]),
-            ([0, 2, 0, 0], 0, 3, vec![1, 1]),
-            ([1, 2, 0, 0], 0, 3, vec![1, 1]),
-            ([0, 5, 0, 0], 0, 5, vec![1, 0]),
-            ([0, 5, 0, 0], 0, 5, vec![1, 2]),
-            ([0, 3, 0, 0], 1, 3, vec![1, 1]),
-            ([0, a, 0, 0], 0, a, vec![1, 1]),
-        ]
-    };
-    cases
-        .into_iter()
-        .map(|(w, supply, quantity, bits)| Order {
-            w: w.to_vec(),
-            supply,
-            quantity,
-            bits,
-            mine: true,
-            ..dot(0, false)
-        })
-        .collect()
-}
+/// An order whose bytes are no order is dropped from its bytes alone, in
+/// every position, with and without spare bits, and the others clear as if
+/// it were absent. No opening concerns it.
 fn reject(bits: usize, mode: Mode, n: usize) {
-    let c = cfg(8191, 1, 4, bits, mode);
-    for i in 0..60 {
-        let mut b = random(c, n, i as u64);
-        let j = i % (n + 1);
-        b.insert(j, malformed(8191, bits)[i % 7].clone());
-        let mut e = Engine::new(c, i as u64);
-        let r = e.run(&b).unwrap();
-        check(&e, &b, &r, Some(j));
-        assert!(r.exposed.is_empty());
-        assert_eq!(r.rejected[0].1, Error::Invalid)
+    for (levels, digit) in [(4, 4), (128, 4), (8, 2)] {
+        let c = Config { digit, ..cfg(8191, 1, levels, bits, mode) };
+        for i in 0..20 {
+            let mut b = random(c, n, i as u64);
+            let j = i % (n + 1);
+            b.insert(j, Order::new(i % levels, i % 2 == 0, 1).malformed());
+            let mut e = Engine::new(c, i as u64);
+            let r = e.run(&b).unwrap();
+            check(&e, &b, &r, Some(j));
+            assert_eq!(r.rejected, vec![(j, Error::Invalid)]);
+            let per_order = ["take", "argmax", "fill", "digit", "quantity"];
+            assert!(e.view.posts.iter().all(|p| p.index != j || !per_order.contains(&p.label)));
+        }
     }
 }
 #[test]
@@ -277,85 +224,93 @@ fn malformed_orders_are_rejected() {
 fn malformed_blocks_are_rejected() {
     reject(2, Value, 3)
 }
+/// Whatever an owner publishes, the validators hold one well-formed order:
+/// for every payload, every digit size and both kinds of ticket (the ideal
+/// dealer's and the validators' own), the indicators open to one unit
+/// vector per digit, the side and quantity are in range, and the scaled
+/// tables are what `reach` needs. This replaces the validity proof.
 #[test]
-fn soundness_error_exhaustive() {
-    let mut c = cfg(31, 0, 4, 0, Bit);
-    c.field = Field::new(31, 1);
-    let domain = Domain::new(c.field, 5);
-    for cheat in [false, true] {
-        let mut worst = 0;
-        for o in malformed(31, 0) {
-            for seed in 0..4 {
-                let mut o = o.clone();
-                if cheat {
-                    o.cheat = (6 + seed..12 + seed).collect()
-                }
-                let mut hits = 0;
-                for t in 6..31 {
-                    let mut e = Engine::arithmetic(c, seed as u64);
-                    e.fixture.script = vec![ONE, lift(t)];
-                    hits += usize::from(e.check_one(&o, &domain).is_ok())
-                }
-                worst = worst.max(hits)
-            }
-        }
-        assert!(worst <= 10 && (!cheat || worst >= 6));
-        println!("fitted={cheat}, worst {worst}/25")
-    }
-}
-#[test]
-fn inconsistent_sharing_is_rejected() {
-    let c = cfg(8191, 1, 4, 0, Bit);
-    for trial in 0..30 {
-        for how in 0..3 {
-            let mut b = random(c, 3, trial);
-            let mut o = dot(1, false);
-            o.split = if how == 1 { vec![2, 3] } else { vec![2] };
-            b.insert(2, o);
-            let mut e = Engine::new(c, trial);
-            if how == 2 {
-                e.fixture.wrong = vec![3]
-            }
-            let r = e.run(&b).unwrap();
-            check(&e, &b, &r, Some(2));
-            if how == 2 {
-                assert_eq!(r.rejected[0].1, Error::Undecodable);
-                assert!(r.exposed.is_empty())
+fn every_payload_is_a_well_formed_order() {
+    for (bits, digit) in [(0, 4), (0, 1), (2, 4), (2, 1)] {
+        let c = Config { digit, ..cfg(127, 1, 4, bits, Value) };
+        let shape = c.shape();
+        for real in [false, true] {
+            let mut e = Engine::arithmetic(c, 5);
+            let o = Order::new(1, false, 1);
+            let mask = if real {
+                c.prepare(1, 5, &Adversary::default()).unwrap().masks.pop().unwrap()
             } else {
-                assert_eq!(r.rejected[0].1, Error::Inconsistent);
-                assert!(!r.exposed.is_empty());
-                assert!(r.exposed.iter().all(|&(j, m)| j == 2 && m <= 3))
+                e.ideal_mask(0, &o).0
+            };
+            let mut seen = BTreeSet::new();
+            for x in 0..1u8 << shape.order_bits() {
+                let public = Fields::decode(&shape, &[x]).unwrap();
+                let mut live = vec![Placed::new(e.k, 0, mask.clone(), &public, e.constant(1), None)];
+                let read = |e: &Engine, r: &Row| e.code.checked(r).expect("one polynomial");
+                let units: Vec<Row> =
+                    live[0].digits.iter().map(|d| d.iter().map(|r| read(&e, r)).collect()).collect();
+                let limit = units.iter().fold(0, |l, d| {
+                    assert_eq!((d.iter().sum::<u32>(), d.iter().max()), (1, Some(&1)));
+                    l * d.len() + d.iter().position(|&u| u == 1).unwrap()
+                });
+                let side = read(&e, &live[0].supply);
+                let q = read(&e, &live[0].units());
+                assert!(side <= 1 && q < 1 << bits.max(1) && (bits > 0 || q == 1));
+                assert!(seen.insert((limit, side, q)));
+                // The first digit, scaled, holds q at its place.
+                e.stock = Some(Stock::default());
+                e.reach(&mut live, 0).unwrap();
+                e.stock = None;
+                let scaled: Row = live[0].digits[0].iter().map(|r| read(&e, r)).collect();
+                assert_eq!(scaled, units[0].iter().map(|u| u * q).collect::<Row>());
+                assert_eq!(read(&e, &live[0].supply), side * q);
+            }
+            assert_eq!(seen.len(), 1 << shape.order_bits());
+        }
+    }
+}
+/// The consistency property behind the end of Proposition 10's attack.
+/// A checked ticket's sharings are on one polynomial at every validator that
+/// is left, so after any rotation every f + 1 honest validators read the
+/// same order. No owner takes part in making them.
+#[test]
+fn every_honest_subset_reads_the_same_order() {
+    let c = Config { digit: 2, ..cfg(8191, 2, 16, 2, Value) };
+    let shape = c.shape();
+    for adv in [
+        Adversary::default(),
+        Adversary { acts: vec![(1, Deviation::Deal)], late: vec![(0, 0)] },
+    ] {
+        let stock = c.prepare(2, 6, &adv).unwrap();
+        let here: Vec<usize> = (0..7).filter(|j| !stock.absent.contains(j)).collect();
+        assert_eq!(here.len(), if adv.acts.is_empty() { 7 } else { 5 });
+        let one = vec![1; 7];
+        for (i, mask) in stock.masks.into_iter().enumerate() {
+            let public = Fields::of(&shape, 9 + i, true, 3);
+            let d = Placed::new(c.field, i, mask, &public, one.clone(), None);
+            let rows = d.digits.iter().flatten().chain([&d.supply]);
+            for row in rows {
+                let mut values = BTreeSet::new();
+                for a in 0..here.len() {
+                    for b in 0..a {
+                        for s in 0..b {
+                            let at = [here[a], here[b], here[s]];
+                            let xs: Row = at.iter().map(|&j| j as u32 + 1).collect();
+                            let ys: Row = at.iter().map(|&j| row[j]).collect();
+                            values.insert(c.field.dot(&c.field.lagrange(&xs, 0), &ys));
+                        }
+                    }
+                }
+                assert_eq!(values.len(), 1);
             }
         }
     }
 }
+/// What the certificate covers: indicators that no preprocessing with at
+/// most f corrupt validators makes. It catches a fill that breaks the
+/// clearing and passes one that happens to clear.
 #[test]
-fn two_polynomials_decode_two_ways() {
-    let c = cfg(8191, 1, 4, 0, Bit);
-    let mut e = Engine::arithmetic(c, 3);
-    e.fixture.skip = true;
-    let mut o = dot(1, false);
-    o.split = vec![2];
-    let d = e.deal(0, &o, &Domain::new(c.field, 5)).unwrap();
-    let mut round = 0;
-    for back in [false, true] {
-        let mut result = vec![];
-        for (i, row) in d.w.iter().enumerate() {
-            let mut v = row.clone();
-            if back && i == 1 {
-                v[3] = e.k.add(v[3], 1)
-            }
-            if back && i == 3 {
-                v[3] = e.k.sub(v[3], 1)
-            }
-            round += 1;
-            result.push(e.open_one(round, "w", i, &v).unwrap())
-        }
-        assert_eq!(result, dot(if back { 3 } else { 1 }, false).w)
-    }
-}
-#[test]
-fn without_validity_a_bad_order_gets_through() {
+fn crooked_preprocessing_and_the_certificate() {
     for (i, mut b) in [
         vec![dot(0, true); 4],
         vec![dot(2, true), dot(1, true), dot(0, true), dot(3, false)],
@@ -363,10 +318,9 @@ fn without_validity_a_bad_order_gets_through() {
     .into_iter()
     .enumerate()
     {
-        b.push(malformed(8191, 0).pop().unwrap());
-        let c = cfg(8191, 1, 4, 0, Bit);
-        let mut e = Engine::new(c, 1);
-        e.fixture.skip = true;
+        b.push(dot(0, false));
+        let mut e = Engine::new(cfg(8191, 1, 4, 0, Bit), 1);
+        e.fixture.crooked = Some((4, vec![0, 0, 0, 3]));
         let r = e.run(&b);
         if i == 0 {
             let r = r.unwrap();
@@ -375,9 +329,6 @@ fn without_validity_a_bad_order_gets_through() {
         } else {
             assert_eq!(r.unwrap_err(), Error::Certificate)
         }
-        let mut e = Engine::new(c, 1);
-        let r = e.run(&b).unwrap();
-        check(&e, &b, &r, Some(4))
     }
 }
 #[test]
@@ -396,9 +347,9 @@ fn counts() {
             assert_eq!(r.entries, 192 * r.comparisons);
             assert_eq!(
                 e.view.posts.len(),
-                coins(c.field)
-                    + n * (13 + usize::from(bits > 0))
-                    + r.comparisons
+                r.comparisons
+                    + if mode == Bit { coins(c.field) } else { 0 }
+                    + if bits > 0 { n } else { 0 }
                     + 4
                     + 2 * r.products
                     + n
@@ -416,9 +367,10 @@ fn checked_stock_end_to_end() {
         let mut e = Engine::new(c, 3);
         e.pads = sim.pads;
         check(&e, &b, &sim.public, None);
-        assert_eq!(sim.public.rounds(), if mode == Bit { 17 } else { 13 });
+        // Three rounds per step, then the fills.
+        assert_eq!(sim.public.rounds(), 9 + if mode == Bit { 6 } else { 2 });
         assert_eq!(sim.online.roots, sim.public.rounds());
-        assert!(sim.public.faulty.is_empty() && sim.public.exposed.is_empty())
+        assert!(sim.public.faulty.is_empty());
     }
 }
 
@@ -440,7 +392,8 @@ fn opened(e: &Engine) -> Row {
 // The test is on the entire observed view, including every individual
 // post. Replay has no targets, only the resulting private draw tape.
 fn pair(a: &Book, b: &Book, mode: Mode, seed: u64, member: usize, mutation: &str) -> Result<()> {
-    let c = cfg(31, 1, 4, b[0].bits.len(), mode);
+    let bits = if mutation == "blocks" { 2 } else { 0 };
+    let c = cfg(31, 1, 4, bits, mode);
     pair_in(c, a, b, seed, member, mutation)
 }
 fn pair_in(c: Config, a: &Book, b: &Book, seed: u64, member: usize, mutation: &str) -> Result<()> {
@@ -455,6 +408,7 @@ fn pair_in(c: Config, a: &Book, b: &Book, seed: u64, member: usize, mutation: &s
     let r = first.run(a)?;
     let mut moved = new();
     moved.fixture.forced = Some(opened(&first));
+    moved.fixture.forced_orders = first.view.orders.clone();
     moved.run(b)?;
     let mut replay = new();
     replay.fixture.replay = Some(moved.tape.clone());
@@ -463,12 +417,8 @@ fn pair_in(c: Config, a: &Book, b: &Book, seed: u64, member: usize, mutation: &s
     assert_eq!(moved.view, first.view);
     assert_eq!(replay.view, first.view);
     assert_eq!(r.rejected, got.rejected);
-    assert_eq!(got.exposed, r.exposed);
-    let bad = if b.len() == 4 { Some(1) } else { None };
-    if bad.is_some() {
-        assert_eq!(got.rejected, vec![(1, Error::Invalid)]);
-        assert!(got.exposed.is_empty())
-    }
+    let bad = b.iter().position(|o| o.malformed);
+    assert_eq!(got.rejected, bad.map(|i| (i, Error::Invalid)).into_iter().collect::<Vec<_>>());
     check(&replay, b, &got, bad);
     Ok(())
 }
@@ -479,14 +429,15 @@ fn view_classes(n: usize, bits: usize, modes: &[Mode], second: usize) -> (usize,
         for (seed, member) in [(1, 4), (2, second)] {
             for (p, group) in &groups {
                 let a = &group[seed as usize % group.len()];
+                let kind = if bits > 0 { "blocks" } else { "" };
                 for b in group {
-                    pair(a, b, mode, seed, member, "").unwrap();
+                    pair(a, b, mode, seed, member, kind).unwrap();
                     same += 1
                 }
                 for (q, others) in &groups {
                     if q != p {
                         assert_eq!(
-                            pair(a, &others[0], mode, seed, member, ""),
+                            pair(a, &others[0], mode, seed, member, kind),
                             Err(Error::Forcing)
                         );
                         cross += 1
@@ -542,10 +493,10 @@ fn view_with_the_adversarys_own_orders() {
 #[test]
 fn view_with_a_malformed_order_in_the_batch() {
     let mut pairs = 0;
-    for j in [0, 3] {
+    for limit in [0, 3] {
         for mut g in classes(3, 0).into_values() {
             for b in &mut g {
-                b.insert(1, malformed(31, 0)[j].clone())
+                b.insert(1, dot(limit, false).malformed())
             }
             for b in g.iter().step_by(5) {
                 pair(&g[0], b, Bit, 4, 4, "").unwrap();
@@ -585,6 +536,7 @@ fn distribution(c: Config, depth: usize, mut run: impl FnMut(&mut Engine)) -> Di
         e.view.posts.clear();
         e.view.corrupt.clear();
         e.pads.clear();
+        e.round = 0;
         run(&mut e);
         let key = e
             .view
@@ -607,32 +559,49 @@ fn distribution(c: Config, depth: usize, mut run: impl FnMut(&mut Engine)) -> Di
     dist
 }
 fn toy(levels: usize, bits: usize) -> Config {
-    let mut c = cfg(7, 0, levels, bits, Value);
-    c.field = Field::new(7, 1);
-    c
+    cfg(7, 0, levels, bits, Value)
 }
+/// Exactly, over every random order and every sharing coefficient at GF(7),
+/// n = 4, f = 1: what an owner publishes, with the corrupt validator's
+/// shares of everything behind the ticket, is distributed the same for
+/// every order, and the published part is uniform.
 #[test]
-fn valid_order_validity_view_exhaustive() {
-    for bits in [0, 1] {
-        let c = toy(2, bits);
-        let dom = Domain::new(c.field, 3 + bits);
-        for t in 4 + bits..7 {
-            for lam in [1, 3] {
-                let mut prev = None;
-                for b in books(2, 1, bits) {
-                    let d = distribution(c, 4, |e| {
-                        e.fixture.script = vec![lift(lam), lift(t as u32)];
-                        e.check_one(&b[0], &dom).unwrap();
-                    });
-                    assert_eq!(d.len(), 343);
-                    assert!(
-                        d.keys()
-                            .flatten()
-                            .all(|&(name, _, v)| !matches!(name, "bits" | "sum") || v == 0)
-                    );
-                    assert_eq!(&d, prev.get_or_insert_with(|| d.clone()))
+fn published_order_view_exhaustive() {
+    for (levels, digit, bits) in [(4, 4, 0), (4, 1, 0), (2, 1, 1)] {
+        let c = Config { digit, ..cfg(7, 1, levels, bits, Value) };
+        let s = c.shape();
+        let mut orders = vec![];
+        for limit in 0..levels {
+            for sell in [false, true] {
+                for q in 0..1 << bits {
+                    orders.push(Order::new(limit, sell, if bits == 0 { 1 } else { q }))
                 }
             }
+        }
+        // Tape entries: the mask's fields, then coefficients and scalars.
+        // The latter are shares of the corrupt validator or free; vary the
+        // fields fully and the rest along a set of fixed tapes.
+        let fields = s.digits().len() + 1 + bits;
+        let mut first = None;
+        for o in &orders {
+            let mut dist: BTreeMap<(Vec<u8>, Row), u32> = BTreeMap::new();
+            for rest in 0..7u32 {
+                for m in 0..1u32 << s.order_bits() {
+                    let mask = Fields::decode(&s, &[m as u8]).unwrap();
+                    let mut tape: Row = mask.digits.clone();
+                    tape.push(mask.side);
+                    tape.extend(&mask.quantity);
+                    assert_eq!(tape.len(), fields);
+                    tape.extend((0..40).map(|i| (rest * i + rest + i) % 7));
+                    let mut e = Engine::arithmetic(c, 0);
+                    e.fixture.replay = Some(tape);
+                    e.place(std::slice::from_ref(o)).unwrap();
+                    *dist.entry((e.view.orders[0].clone(), e.view.held.clone())).or_default() += 1;
+                }
+            }
+            assert_eq!(dist.len(), 7 << s.order_bits());
+            assert!(dist.values().all(|&n| n == 1));
+            assert_eq!(&dist, first.get_or_insert_with(|| dist.clone()))
         }
     }
 }
@@ -647,10 +616,10 @@ fn gadgets_exhaustive() {
             for show in [false, true] {
                 let d = distribution(c, 5, |e| {
                     e.width = width;
-                    let b = e.gt(1, 0, &[x].to_vec(), 3).unwrap();
+                    let b = e.gt(0, &[x].to_vec(), 3).unwrap();
                     assert_eq!(b, [bit]);
                     if show {
-                        e.open_one(3, "sign", 0, &b).unwrap();
+                        e.open_one("sign", 0, &b).unwrap();
                     }
                 });
                 let group = if show {
@@ -668,7 +637,7 @@ fn gadgets_exhaustive() {
         for y in 0..7 {
             let d = distribution(c, 2, |e| {
                 assert_eq!(
-                    e.product(1, "mul", 0, &vec![x], &vec![y]).unwrap(),
+                    e.product("mul", 0, &vec![x], &vec![y]).unwrap(),
                     [x * y % 7]
                 )
             });
@@ -676,6 +645,11 @@ fn gadgets_exhaustive() {
             assert_eq!(&d, prev.get_or_insert_with(|| d.clone()))
         }
     }
+}
+/// One validator's view of a one-digit order: the values themselves.
+fn plain(i: usize, o: &Order, levels: usize) -> Placed {
+    let units = (0..levels).map(|l| vec![u32::from(l == o.limit)]).collect();
+    Placed::plain(i, units, vec![o.sell.into()])
 }
 #[test]
 fn price_search_exhaustive() {
@@ -685,16 +659,14 @@ fn price_search_exhaustive() {
         let mut groups = BTreeMap::new();
         for b in books(4, n, 0) {
             let p = reference(&b).0;
-            let live: Vec<_> = b
+            let live = || -> Vec<_> { b
                 .iter()
                 .enumerate()
-                .map(|(i, o)| {
-                    proof::Dealt::plain(i, o.w.iter().map(|&v| vec![v]).collect(), vec![o.supply])
-                })
-                .collect();
+                .map(|(i, o)| plain(i, o, 4))
+                .collect() };
             let d = distribution(c, 2, |e| {
                 e.width = 7;
-                assert_eq!(e.search(&live, n as u32).unwrap(), p)
+                assert_eq!(e.search(&mut live(), n as u32).unwrap(), p)
             });
             assert_eq!(&d, groups.entry(p).or_insert_with(|| d.clone()));
             count += 1
@@ -710,27 +682,41 @@ fn price_search_exhaustive() {
     assert_eq!(count, 584)
 }
 
-// Enumerate every eligible point in both extensions of GF(7).
+/// The search over two one-bit digits, exactly: every draw of the masks,
+/// scalars and tables at GF(7) for every one- and two-dot book. The opened
+/// signs, masked values and digit openings are a function of the price.
 #[test]
-fn extension_soundness() {
-    for d in [2, 3] {
-        let mut c = cfg(7, 0, 2, 0, Bit);
-        c.field = Field::new(7, d);
-        let dom = Domain::new(c.field, 3);
-        let mut bad = Order::new(2, 0, 0, false, 1);
-        bad.w = vec![2, 6]; // sum is one, both gates fail
-        let mut checked = 0;
-        let mut hits = 0;
-        for i in 4..7u32.pow(d as u32) {
-            let t = [i % 7, i / 7 % 7, i / 49];
-            let mut e = Engine::arithmetic(c, 28);
-            e.fixture.script = vec![[1, 1, 0], t];
-            hits += usize::from(e.check_one(&bad, &dom).is_ok());
-            checked += 1;
+fn digit_search_exhaustive() {
+    let c = Config { digit: 1, ..toy(4, 0) };
+    for n in 1..=2 {
+        let mut groups: BTreeMap<usize, Dist> = BTreeMap::new();
+        for b in books(4, n, 0) {
+            let p = reference(&b).0;
+            let d = distribution(c, 2 + n, |e| {
+                e.width = 7;
+                // Tickets whose random order is zero: only the scalars are
+                // drawn from the tape.
+                let mut live: Vec<_> = b.iter().enumerate().map(|(i, o)| two_digits(e, i, o)).collect();
+                assert_eq!(e.search(&mut live, n as u32).unwrap(), p)
+            });
+            assert_eq!(&d, groups.entry(p).or_insert_with(|| d.clone()));
         }
-        println!("degree {d}: {hits}/{checked}");
-        assert!(hits <= 6);
+        assert_eq!(groups.len(), 4);
     }
+}
+fn two_digits(e: &mut Engine, i: usize, o: &Order) -> Placed {
+    let s = e.cfg.shape();
+    let hot = |z: usize, x: u32| -> Vec<Row> { (0..2).map(|h| vec![if h == z { x } else { 0 }]).collect() };
+    let a = e.draw();
+    let mask = mask::Mask {
+        digits: vec![hot(o.limit / 2, 1), hot(o.limit % 2, 1)],
+        side: vec![o.sell.into()],
+        quantity: vec![],
+        scale: vec![None, Some(mask::Scale { a: vec![a], table: hot(o.limit % 2, a) })],
+        lot: None,
+        pad: vec![0],
+    };
+    Placed::new(e.k, i, mask, &Fields::of(&s, 0, false, 1), vec![1], None)
 }
 
 #[test]
@@ -755,7 +741,6 @@ fn hundred_validator_faults() {
         }
         let r = e.run(&b).unwrap();
         check(&e, &b, &r, None);
-        assert!(r.exposed.is_empty());
         let transcript = opened(&e);
         assert_eq!(
             &transcript,
@@ -768,10 +753,9 @@ fn hundred_validator_faults() {
 fn reject_bad_parameters() {
     let mut c = cfg(127, 2, 8, 0, Bit);
     for invalid in [
-        Config {
-            field: Field::new(127, 1),
-            ..c
-        },
+        Config { digit: 0, ..c },
+        // A digit of 7 bits does not fit below p = 127.
+        Config { digit: 8, levels: 256, ..c },
         Config { levels: 3, ..c },
         Config { f: 42, ..c },
         Config { bits: 3, ..c },
@@ -807,7 +791,7 @@ fn forged_posts_are_unreadable_and_blame_nobody() {
         let mut e = Engine::new(c, 9);
         e.fixture.forge = vec![0, 1, 2];
         let r = e.run(&b).unwrap();
-        assert!(r.faulty.is_empty() && r.exposed.is_empty());
+        assert!(r.faulty.is_empty());
         check(&e, &b, &r, None);
         let mut e = Engine::new(c, 9);
         e.fixture.badsig = vec![5, 6];
@@ -828,147 +812,155 @@ fn equivocation_is_evidence() {
     let r = e.run(&b).unwrap();
     check(&e, &b, &r, None);
     assert_eq!(faulty(&r), vec![7]);
-    assert!(e.view.posts.iter().filter(|p| p.sent[6].is_none()).count() >= 17);
+    assert!(e.view.posts.iter().filter(|p| p.sent[6].is_none()).count() >= 13);
 }
 
-/// An owner that seals a column that does not open to field elements is
-/// convicted by the recipient's show; the recipient is not blamed.
+/// The owner's channel: at most f wrong, silent, replaced or absent answers
+/// change nothing; one more, and the owner cannot learn its mask, posts
+/// nothing and leaves its ticket blank, while the others clear.
 #[test]
-fn bad_wrap_convicts_its_owner() {
-    for mode in [Bit, Value] {
-        let c = cfg(8191, 1, 4, 0, mode);
-        let b = random(c, 4, 1);
-        let mut e = Engine::new(c, 1);
-        e.fixture.garble = vec![(2, 1)];
-        let r = e.run(&b).unwrap();
-        check(&e, &b, &r, Some(2));
-        assert_eq!(r.rejected, vec![(2, Error::Inconsistent)]);
-        assert_eq!(r.exposed, vec![(2, 2)]);
-        assert!(r.faulty.is_empty());
-    }
-}
-
-/// A validator that complains about a wrap that opens, or posts off the
-/// polynomial, is faulty whether or not it shows; showing exposes only its
-/// own share of that order.
-#[test]
-fn false_complaints_and_wrong_shows_blame_the_validator() {
-    let c = cfg(8191, 1, 4, 0, Value);
-    let b = random(c, 3, 4);
-    for show in [false, true] {
-        let mut e = Engine::new(c, 4);
-        e.fixture.complain = vec![3];
-        e.fixture.show = show;
+fn owners_decode_their_masks_or_stay_out() {
+    let c = cfg(8191, 2, 8, 2, Value);
+    let b = random(c, 4, 2);
+    let mut clean = Engine::new(c, 2);
+    let want = clean.run(&b).unwrap();
+    type Set = fn(&mut Fixture);
+    let sets: [Set; 3] = [
+        |f| f.wrong = vec![0, 5],
+        |f| f.silent = vec![3, 4],
+        |f| (f.tamper, f.wrong) = (vec![1], vec![6]),
+    ];
+    for set in sets {
+        let mut e = Engine::new(c, 2);
+        set(&mut e.fixture);
         let r = e.run(&b).unwrap();
         check(&e, &b, &r, None);
-        assert_eq!(faulty(&r), vec![4]);
-        assert_eq!(r.exposed, if show { vec![(0, 4)] } else { vec![] });
-        let mut e = Engine::new(c, 4);
-        e.fixture.wrong = vec![3];
-        e.fixture.show = show;
-        let r = e.run(&b).unwrap();
-        check(&e, &b, &r, None);
-        assert_eq!(faulty(&r), vec![4]);
-        let shown: Vec<_> = r.exposed.iter().map(|x| x.1).collect();
-        assert_eq!(shown, if show { vec![4; 3] } else { vec![] });
+        assert_eq!((r.price, r.padded, &e.pads), (want.price, want.padded.clone(), &clean.pads));
     }
+    let mut e = Engine::new(c, 2);
+    e.fixture.tamper = vec![0, 1, 2];
+    assert!(e.place(&b).unwrap().is_empty());
+    assert_eq!(e.stats.rejected, (0..4).map(|i| (i, Error::Blank)).collect::<Vec<_>>());
+    assert!(e.view.orders.is_empty());
+    // One owner's trouble is its own: a blank ticket is skipped.
+    let mut e = Engine::new(c, 2);
+    e.fixture.tamper = vec![0, 1, 2];
+    e.fixture.only = Some(1);
+    let r = e.run(&b).unwrap();
+    assert_eq!(r.rejected, vec![(1, Error::Blank)]);
+    check(&e, &b, &r, Some(1));
 }
 
-/// The order's header names its ticket for construction A's reader, and a
-/// wrap moved to another ticket's order does not open there.
+/// Who gets an answer: only a hello under the contact the chain has for the
+/// ticket, only once the reservation is acknowledged, and only the owner can
+/// read or accept it.
 #[test]
-fn sealed_orders_name_their_ticket_and_do_not_move() {
+fn answers_go_to_the_contact_on_record() {
     let c = cfg(8191, 1, 4, 0, Bit);
+    let k = c.field;
     let reg = world::Registry::get(c.tag, 4, c.tickets);
     let mut w = World::new(reg);
-    let t0 = pqtr_sched::Ticket::new(c.tag, 4, 0).unwrap();
-    let t1 = pqtr_sched::Ticket::new(c.tag, 4, 1).unwrap();
-    let (r0, r1) = (w.roster(t0, b"x", 8191, 5), w.roster(t1, b"x", 8191, 5));
-    let cols: Vec<Row> = (0..4).map(|j| vec![j as u32, 1, 2, 3, 8190]).collect();
     let mut coins = Draw::keyed(&[1; 32], b"t");
-    let a = r0.seal(&cols, &mut || coins.bytes32());
-    let b = r1.seal(&cols, &mut || coins.bytes32());
-    assert_eq!(pqtr_sched::sealed_to(&a).unwrap(), vec![(c.tag, Some(t0))]);
-    w.derive(&[0, 1]);
-    for (j, col) in cols.iter().enumerate() {
-        assert_eq!(&r0.open(&a, j, w.ticket_key(j, 0).private_key()).unwrap(), col);
-        assert_eq!(&r1.open(&b, j, w.ticket_key(j, 1).private_key()).unwrap(), col);
-        // Ticket 0's wrap spliced into ticket 1's order.
-        let mut moved = b.clone();
-        let at = r1.wrap_range(j);
-        moved[at.clone()].copy_from_slice(&a[at]);
-        assert_ne!(r1.open(&moved, j, w.ticket_key(j, 1).private_key()).ok().as_ref(), Some(col));
-        // The right key for the wrong ticket opens nothing either.
-        assert_ne!(r0.open(&a, j, w.ticket_key(j, 1).private_key()).ok().as_ref(), Some(col));
+    let mut talks = vec![];
+    for i in 0..2 {
+        let ticket = w.next_free().unwrap();
+        let roster = w.roster(ticket, b"x");
+        let (ch, hellos) = roster.hello(&mut || coins.bytes32());
+        let r = pqtr_sched::Reservation { ticket, holder: [i; 32] };
+        w.request(r, ch.contact).unwrap();
+        talks.push((roster, ch, hellos));
     }
-    assert_eq!(
-        seal::Roster::check_batch(&[&r0, &r0], &[&a, &a]),
-        Err(seal::Bad::Repeated)
-    );
-    assert_eq!(seal::Roster::check_batch(&[&r0, &r1], &[&a, &b]), Ok(()));
-    // A value outside the field is refused on receipt.
-    let mut wide = cols.clone();
-    wide[1][2] = 8191;
-    let wide = r0.seal(&wide, &mut || coins.bytes32());
-    assert_eq!(r0.open(&wide, 1, w.ticket_key(1, 0).private_key()), Err(seal::Bad::Value));
-    // The pad is keyed to the header: the same wraps under a header for
-    // another column policy open to nothing.
-    let other = w.roster(t0, b"y", 8191, 5);
-    let mut reheaded = a.clone();
-    let h = a.len() - 4 * r0.wrap_range(0).len();
-    reheaded[..h].copy_from_slice(&other.seal(&cols, &mut || coins.bytes32())[..h]);
-    for (j, col) in cols.iter().enumerate() {
-        assert_ne!(other.open(&reheaded, j, w.ticket_key(j, 0).private_key()).ok().as_ref(), Some(col));
+    // Not acknowledged yet: nothing on record to answer.
+    assert_eq!(w.contact(0), None);
+    w.acknowledge().unwrap();
+    assert_eq!(w.contact(0), Some(&talks[0].1.contact));
+    assert_eq!(w.contact(2), None);
+    assert_eq!(w.acknowledgments, 3);
+    let shares = [5, 8190];
+    let (roster, ch, hellos) = &talks[0];
+    let (other, ch1, hellos1) = &talks[1];
+    let key = |j: usize, t: u32| w.ticket_key(j, t);
+    for j in 0..4 {
+        let sk = key(j, 0);
+        let a = roster.answer(k, j, sk.private_key(), &ch.contact, &hellos[j], &shares).unwrap();
+        assert_eq!(a.len(), mask::answer_bytes(k, 2));
+        assert_eq!(roster.read(k, ch, j, &a, 2), Some(shares.to_vec()));
+        // Another validator's place, another ticket's owner, a changed byte
+        // anywhere, a cut answer: unreadable.
+        assert_eq!(roster.read(k, ch, (j + 1) % 4, &a, 2), None);
+        assert_eq!(other.read(k, ch1, j, &a, 2), None);
+        for at in 0..a.len() {
+            let mut bad = a.clone();
+            bad[at] ^= 1;
+            assert_eq!(roster.read(k, ch, j, &bad, 2), None);
+        }
+        assert_eq!(roster.read(k, ch, j, &a[1..], 2), None);
+        // A hello of another ticket or another place, or a stranger's fresh
+        // one, is not under the contact on record.
+        let fresh = roster.hello(&mut || coins.bytes32()).1;
+        for h in [&hellos1[j], &hellos[(j + 1) % 4], &fresh[j]] {
+            let r = roster.answer(k, j, sk.private_key(), &ch.contact, h, &shares);
+            assert_eq!(r, Err(mask::Bad::Contact));
+        }
+        // A stranger that copies the contact and the hello onto its own
+        // ticket gets an answer under that ticket's key: unreadable to all.
+        let sk1 = key(j, 1);
+        assert_eq!(
+            other.answer(k, j, sk1.private_key(), &ch.contact, &hellos[j], &shares),
+            Err(mask::Bad::Contact)
+        );
+        let crossed = roster.answer(k, j, sk1.private_key(), &ch.contact, &hellos[j], &shares).unwrap();
+        assert_eq!(roster.read(k, ch, j, &crossed, 2), None);
+        // A value outside the field is refused.
+        let wide = roster.answer(k, j, sk.private_key(), &ch.contact, &hellos[j], &[5, 8191]).unwrap();
+        assert_eq!(roster.read(k, ch, j, &wide, 2), None);
     }
-}
-
-/// A show counts only as the shower's own key for that very ticket.
-#[test]
-fn shows_are_checked_against_the_published_key() {
-    let c = cfg(8191, 1, 4, 0, Bit);
-    let reg = world::Registry::get(c.tag, 4, c.tickets);
-    let mut w = World::new(reg.clone());
-    w.derive(&[0, 1]);
+    // The order names its ticket for construction A's reader, and does not
+    // count under another ticket.
+    let order = roster.order(&[3]);
     let t0 = pqtr_sched::Ticket::new(c.tag, 4, 0).unwrap();
-    let key = |t: u32| {
-        let t = pqtr_sched::Ticket { index: t, ..t0 };
-        reg.epochs[2].publish_ticket(t).unwrap()
-    };
-    assert!(world::check_show(&key(0), &w.show(2, 0)).is_ok());
-    // Another member's key, another ticket's key, a damaged seed.
-    assert_eq!(world::check_show(&key(0), &w.show(1, 0)).err(), Some(world::Fault::Member));
-    assert_eq!(world::check_show(&key(0), &w.show(2, 1)).err(), Some(world::Fault::Member));
-    let mut bad = w.show(2, 0);
-    bad.seed[0] ^= 1;
-    assert_eq!(world::check_show(&key(0), &bad).err(), Some(world::Fault::Member));
+    assert_eq!(pqtr_sched::sealed_to(&order).unwrap(), vec![(c.tag, Some(t0))]);
+    assert_eq!(roster.payload(&order), Some(&[3][..]));
+    assert_eq!(other.payload(&order), None);
 }
 
-/// The challenges are a function of the opened coins: other coins, other
-/// points; the same coins, the same points.
+/// The certificate's weights are a function of the opened coins, and the
+/// coins open with the last posts they weigh, not before.
 #[test]
-fn beacon_follows_the_opened_coins() {
-    let c = cfg(127, 2, 8, 0, Value);
+fn weights_follow_the_opened_coins() {
+    let c = cfg(127, 2, 8, 0, Bit);
     let b = random(c, 3, 1);
-    let mut points = vec![];
+    let mut weights = vec![];
     for seed in [1, 1, 2] {
-        let stock = c.prepare(b.len(), seed, &Adversary::default()).unwrap();
         let mut e = Engine::new(c, 1);
-        e.stock = Some(stock);
+        e.stock = c.prepare(b.len(), seed, &Adversary::default());
         e.run(&b).unwrap();
-        points.push(e.challenge(&Domain::new(c.field, 9)).t);
+        let of = |label| e.view.posts.iter().filter(move |p| p.label == label);
+        let coins: Row = of("coin").map(|p| p.value.unwrap()).collect();
+        assert_eq!(coins.len(), 22);
+        let round = of("coin").next().unwrap().round;
+        assert!(of("coin").chain(of("take")).all(|p| p.round == round));
+        assert!(of("argmax").all(|p| p.round == round + 1));
+        weights.push(e.weights_from(&coins).next(c.field));
+        let mut other = coins.clone();
+        other[0] = (other[0] + 1) % 127;
+        assert_ne!(e.weights_from(&coins).bytes32(), e.weights_from(&other).bytes32());
     }
-    assert_eq!(points[0], points[1]);
-    assert_ne!(points[0], points[2]);
+    assert_eq!(weights[0], weights[1]);
+    assert_ne!(weights[0], weights[2]);
+    // Without a certificate nothing needs coins.
+    assert!(cfg(127, 2, 8, 0, Value).prepare(3, 1, &Adversary::default()).unwrap().coins.is_empty());
 }
 
-/// After the validity round every validator has erased the lane: none can
-/// derive a ticket key of the batch.
+/// The decision erases the lane, before any opening: from then on no
+/// validator can derive a ticket key of the batch.
 #[test]
-fn keys_are_erased_after_validity() {
+fn keys_are_erased_at_the_decision() {
     let c = cfg(8191, 1, 4, 0, Value);
     let b = random(c, 3, 5);
     let mut e = Engine::new(c, 5);
-    e.run(&b).unwrap();
+    e.place(&b).unwrap();
+    assert_eq!(e.round, 0);
     let w = &e.net.as_ref().unwrap().world;
     assert!((0..4).all(|j| w.punctured(j)));
 }
@@ -981,7 +973,7 @@ fn faulty_preprocessing_names_its_author_and_the_batch_clears() {
         for mode in [Bit, Value] {
             let c = cfg(127, 2, 8, 0, mode);
             let b = random(c, 6, 3);
-            let stock = c.prepare(b.len(), 3, &Adversary { acts: vec![(who, dev)] }).unwrap();
+            let stock = c.prepare(b.len(), 3, &Adversary { acts: vec![(who, dev)], late: vec![] }).unwrap();
             assert_eq!(stock.attempts[0].blamed, vec![who]);
             let mut e = Engine::new(c, 3);
             e.absent = stock.absent.clone();
@@ -1001,7 +993,7 @@ fn faulty_preprocessing_names_its_author_and_the_batch_clears() {
 /// two-dot books.
 #[test]
 fn wide_search_matches_and_opens_only_the_price() {
-    for (levels, fan, rounds) in [(16, 4, 7), (16, 3, 10), (8, 2, 10), (4, 8, 7)] {
+    for (levels, fan, rounds) in [(16, 4, 5), (16, 3, 8), (8, 2, 8), (4, 8, 5)] {
         for mode in [Bit, Value] {
             for i in 0..6 {
                 let c = Config { fan, ..cfg(8191, 1, levels, 0, mode) };
@@ -1017,14 +1009,14 @@ fn wide_search_matches_and_opens_only_the_price() {
     let mut groups: BTreeMap<usize, Dist> = BTreeMap::new();
     for b in books(4, 2, 0) {
         let p = reference(&b).0;
-        let live: Vec<_> = b
+        let live = || -> Vec<_> { b
             .iter()
             .enumerate()
-            .map(|(i, o)| proof::Dealt::plain(i, o.w.iter().map(|&v| vec![v]).collect(), vec![o.supply]))
-            .collect();
+            .map(|(i, o)| plain(i, o, 4))
+            .collect() };
         let d = distribution(c, 3, |e| {
             e.width = 7;
-            assert_eq!(e.search(&live, 2).unwrap(), p)
+            assert_eq!(e.search(&mut live(), 2).unwrap(), p)
         });
         assert_eq!(&d, groups.entry(p).or_insert_with(|| d.clone()));
     }
@@ -1043,69 +1035,83 @@ fn wide_search_matches_and_opens_only_the_price() {
     }
 }
 
-/// The scenario of `late_posts.py`: an order on two polynomials (limit 1 or
-/// limit 3), and the honest validator that would expose it posts late.
+/// The scenario of `late_posts.py` cannot be set up any more. There an
+/// owner deals two orders, an honest validator that would expose it posts
+/// late, and the corrupt validator picks one. Here the owner's whole move is
+/// one public string. For every string, every late honest validator, any
+/// delay, and a corrupt validator that posts right, wrong, nothing, or
+/// shares of another order: the price and the fill are the ones that string
+/// has with everybody on time, and nobody is excluded.
 #[test]
 fn late_honest_post_does_not_admit_a_two_faced_order() {
-    let c = cfg(8191, 1, 4, 0, Value);
-    let mut o = dot(1, false);
-    o.split = vec![2];
-    let run = |blocks: u64, turn: bool| {
-        let mut e = Engine::new(c, 3);
-        e.fixture.late = vec![(2, 2, blocks)];
-        if turn {
-            e.fixture.turn = vec![(0, 3)];
-        }
-        let r = e.run(&vec![o.clone()]);
-        let waited = e.net.as_ref().unwrap().traffic.waited;
-        (r, waited, e.absent)
-    };
-    // Within the bound: the round waits for it, and the order is refused.
-    for blocks in 0..=3 {
-        for turn in [false, true] {
-            let (r, waited, absent) = run(blocks, turn);
-            let r = r.unwrap();
-            assert_eq!(r.rejected, vec![(0, Error::Inconsistent)]);
-            assert_eq!(r.exposed, vec![(0, 3)]);
-            assert!(r.faulty.is_empty() && absent.is_empty());
-            assert_eq!(waited, blocks);
+    let mut orders = BTreeSet::new();
+    for digit in [4, 1] {
+        for limit in 0..4 {
+            for sell in [false, true] {
+                let c = Config { digit, ..cfg(8191, 1, 4, 0, Value) };
+                // One owner's string against three fixed orders, so that the
+                // price depends on it.
+                let b = vec![dot(limit, sell), dot(1, true), dot(2, false), dot(3, true)];
+                let run = |late: Vec<(usize, usize, u64)>, how: usize| {
+                    let mut e = Engine::new(c, 3);
+                    e.fixture.late = late;
+                    match how {
+                        1 => e.fixture.wrong = vec![3],
+                        2 => e.fixture.silent = vec![3],
+                        3 => e.fixture.turn = vec![3],
+                        _ => (),
+                    }
+                    let r = e.run(&b).unwrap();
+                    check(&e, &b, &r, None);
+                    assert!(e.absent.is_empty());
+                    assert!(r.faulty.iter().all(|&m| m == 4));
+                    let string = e.view.orders[0].clone();
+                    (string, r.price, r.padded, e.net.unwrap().traffic.waited)
+                };
+                let (string, price, padded, waited) = run(vec![], 0);
+                assert_eq!(waited, 0);
+                orders.insert((digit, string));
+                for how in 0..4 {
+                    for victim in 0..3 {
+                        for blocks in [1, 4, 1000] {
+                            let late: Vec<_> = (1..12).map(|r| (victim, r, blocks)).collect();
+                            let got = run(late, how);
+                            assert_eq!((got.1, &got.2), (price, &padded));
+                            // The honest post is waited for only when the
+                            // corrupt one does not agree.
+                            assert_eq!(got.3 > 0, how > 0);
+                        }
+                    }
+                }
+            }
         }
     }
-    // Past the bound synchrony has failed and the order is accepted, but
-    // the late validator is out: the order opens at limit 1 or not at all.
-    let (r, waited, absent) = run(4, false);
-    let r = r.unwrap();
-    assert!(r.rejected.is_empty());
-    assert_eq!((r.price, waited, absent), (1, 3, vec![2]));
-    assert_eq!(run(4, true).0.unwrap_err(), Error::Undecodable);
+    // All eight strings of a unit order at four levels, for both digit sizes.
+    assert_eq!(orders.len(), 16);
 }
 
-/// Late honest posts in other rounds change nothing: those rounds go on as
-/// soon as they decode, and nobody is excluded or blamed.
+/// Late honest posts change nothing and cost nothing while 2f + 1 others
+/// agree; nobody is excluded or blamed.
 #[test]
-fn late_posts_elsewhere_change_nothing() {
+fn late_posts_change_nothing() {
     let c = cfg(8191, 1, 4, 0, Bit);
     let b = random(c, 4, 6);
     let mut e = Engine::new(c, 6);
     e.fixture.late = (1..20).map(|r| (r % 3, r, 2)).collect();
     let r = e.run(&b).unwrap();
     check(&e, &b, &r, None);
-    assert!(e.absent.is_empty() && r.faulty.is_empty() && r.exposed.is_empty());
-    assert_eq!(e.net.as_ref().unwrap().traffic.waited, 2);
+    assert!(e.absent.is_empty() && r.faulty.is_empty());
+    assert_eq!(e.net.as_ref().unwrap().traffic.waited, 0);
 }
 
-/// Signs that are not ones followed by zeros stop the batch. Only an order
-/// that skipped validity can produce them.
+/// Signs that are not ones followed by zeros stop the batch. Only a ticket
+/// that no checked preprocessing makes can produce them.
 #[test]
 fn wide_search_stops_on_signs_no_price_explains() {
     let c = Config { fan: 2, ..cfg(8191, 1, 4, 0, Value) };
-    let mut o = dot(0, false);
-    o.w = vec![0, 8190, 1, 0];
     let mut e = Engine::new(c, 1);
-    e.fixture.skip = true;
-    assert_eq!(e.run(&vec![o.clone()]).unwrap_err(), Error::Sign);
-    let r = Engine::new(c, 1).run(&vec![o]).unwrap();
-    assert_eq!(r.rejected, vec![(0, Error::Invalid)]);
+    e.fixture.crooked = Some((0, vec![0, 8190, 1, 0]));
+    assert_eq!(e.run(&[dot(0, false)]).unwrap_err(), Error::Sign);
 }
 
 /// `trial` is `simulate` step by step; its faults are the fixtures.
@@ -1125,21 +1131,22 @@ fn trial_is_simulate_with_faults() {
         assert_eq!(t.public.padded, sim.public.padded);
         assert_eq!(t.pads, sim.pads);
         assert_eq!(t.column.len(), 6);
-        assert_eq!(t.sealed.iter().flatten().map(|s| s.1.len()).sum::<usize>(), t.online.order_bytes);
-        // One wrong, one late past the bound: the same price, both named.
+        assert_eq!(t.posted.iter().flatten().map(|s| s.1.len()).sum::<usize>(), t.online.order_bytes);
+        // One wrong, one late: the same price, the wrong one named.
         let f = Faults { wrong: vec![6], late: vec![(5, 2, 4)], ..Faults::default() };
         let t = go(&f, &b);
         assert_eq!((t.public.price, &t.public.padded), (sim.public.price, &sim.public.padded));
-        assert_eq!((faulty(&t.public), t.absent.clone(), t.online.waited), (vec![7], vec![5], 3));
-        // An unreadable wrap, and an order with two faces.
-        let f = Faults { garbled: vec![(2, 1)], ..Faults::default() };
-        assert_eq!(go(&f, &b).public.rejected, vec![(2, Error::Inconsistent)]);
-        let mut two = b.clone();
-        two[3] = two[3].clone().two_faced(vec![2]);
-        assert_eq!(go(&Faults::default(), &two).public.rejected, vec![(3, Error::Inconsistent)]);
-        // f + 1 silent validators stop the batch.
+        assert_eq!((faulty(&t.public), t.absent.clone(), t.online.waited), (vec![7], vec![], 0));
+        // Bytes that are no order.
+        let mut bad = b.clone();
+        bad[3] = bad[3].clone().malformed();
+        assert_eq!(go(&Faults::default(), &bad).public.rejected, vec![(3, Error::Invalid)]);
+        // f + 1 silent validators: no owner learns its mask, nothing is
+        // posted, and the first opening stops the batch.
         let f = Faults { silent: vec![4, 5, 6], ..Faults::default() };
-        assert_eq!(go(&f, &b).stopped, Some(Error::Undecodable));
+        let t = go(&f, &b);
+        assert_eq!(t.public.rejected.len(), 6);
+        assert_eq!(t.stopped, Some(Error::Undecodable));
     }
 }
 

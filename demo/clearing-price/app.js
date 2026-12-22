@@ -16,18 +16,10 @@ const members = (xs) => (xs.length ? xs.map((j) => "V" + j).join(", ") : "none")
 
 const SIG = 3309; // ML-DSA-65 signature
 const ROOT = 44; // round, sender, leaf count, root
-const DELTA = 3; // blocks the order check waits for a missing post
-const DEFECTS = {
-  "": "none",
-  two_limits: "bids at two limits",
-  extra_supply: "supplies one unit extra",
-  two_faced: "V3 gets shares of another order",
-  garbled: "V2 gets an unreadable share",
-};
+const DIGIT = 4; // bits of a price digit, as in wasm/src/lib.rs
 const REASONS = {
-  Invalid: "its validity proof does not hold",
-  Inconsistent: "a validator showed that the owner dealt it bad shares",
-  Undecodable: "its shares do not lie on one polynomial",
+  Invalid: "its bytes are not an order",
+  Blank: "its owner could not learn its mask and posted nothing",
 };
 const STOPS = {
   Undecodable: "An opening had fewer than 2f + 1 posts that agree, so the batch stopped.",
@@ -54,7 +46,7 @@ function generator(seed) {
 }
 const maxQ = () => ($("mode").value === "blocks" ? (1 << +$("maxq").value) - 1 : 1);
 const levels = () => +$("levels").value;
-const randomOrder = (r) => ({ limit: r(levels()), sell: r(2) === 1, q: 1 + r(maxQ()), bad: "" });
+const randomOrder = (r) => ({ limit: r(levels()), sell: r(2) === 1, q: 1 + r(maxQ()), malformed: false });
 function randomBook() {
   const r = generator(+$("bookseed").value);
   book = Array.from({ length: clampCount() }, () => randomOrder(r));
@@ -96,7 +88,7 @@ const outcome = (o, f) =>
 function neighbour(b, same) {
   const r = generator(crypto.getRandomValues(new Uint32Array(1))[0]);
   const want = reference(b).price;
-  let cur = b.map((o) => ({ ...o, bad: "" }));
+  let cur = b.map((o) => ({ ...o, malformed: false }));
   const start = JSON.stringify(cur);
   let found = null;
   for (let k = 0; k < 60 * b.length + 400; k++) {
@@ -110,12 +102,11 @@ function neighbour(b, same) {
 
 function drawEditor() {
   $("editor").classList.toggle("units", maxQ() === 1);
-  const defects = (sel) => Object.entries(DEFECTS).map(([k, v]) => `<option value="${k}"${k === sel ? " selected" : ""}>${v}</option>`).join("");
   $("editor").tBodies[0].innerHTML = book.map((o, i) => `<tr data-i="${i}"><td>${i + 1}</td>
     <td><select data-k="sell" aria-label="Side of order ${i + 1}"><option value="">buy</option><option value="1"${o.sell ? " selected" : ""}>sell</option></select></td>
     <td><input data-k="limit" type="number" min="0" max="${levels() - 1}" value="${o.limit}" aria-label="Limit of order ${i + 1}"></td>
     <td><input data-k="q" type="number" min="1" max="${maxQ()}" value="${o.q}" aria-label="Units of order ${i + 1}"></td>
-    <td><select data-k="bad" aria-label="Defect of order ${i + 1}">${defects(o.bad)}</select></td>
+    <td><input data-k="malformed" type="checkbox"${o.malformed ? " checked" : ""} aria-label="Order ${i + 1} is posted with one byte too many"></td>
     <td><button type="button" data-del aria-label="Remove order ${i + 1}">×</button></td></tr>`).join("");
   $("count").value = book.length;
 }
@@ -129,16 +120,17 @@ function faults() {
   const take = (k) => Array.from({ length: k }, () => next--);
   const blocks = Math.max(1, count("blocks"));
   const cheats = take(count("cheats")), wrong = take(count("wrong")), silent = take(count("silent"));
-  const late = take(count("late")).map((j) => [j, 2, blocks]);
-  return { f, used: cheats.length + wrong.length + silent.length + late.length, cheats, wrong, silent, late };
+  const slow = take(count("late"));
+  const late = slow.flatMap((j) => Array.from({ length: 60 }, (_, r) => [j, r + 1, blocks]));
+  return { f, slow, used: cheats.length + wrong.length + silent.length, cheats, wrong, silent, late };
 }
 function settings() {
   const { f, cheats, wrong, silent, late } = faults();
   const mode = $("mode").value;
   return {
     seed: $("seed").value, f, levels: levels(), bits: mode === "blocks" ? +$("maxq").value : 0,
-    certificate: mode === "certificate", fan: +$("fan").value, delta: DELTA,
-    orders: book.map((o) => ({ ...o, bad: o.bad || null })), cheats, wrong, silent, late, watch: 0,
+    certificate: mode === "certificate", fan: +$("fan").value,
+    orders: book.map((o) => ({ ...o })), cheats, wrong, silent, late, watch: 0,
   };
 }
 const HINTS = {
@@ -155,7 +147,7 @@ function refresh() {
   h.textContent = used > f + 1
     ? `${used} faulty validators. Use at most f + 1 = ${f + 1}.`
     : used > f ? `${used} faulty validators, more than the f = ${f} the protocol tolerates. The batch is likely to stop.`
-      : `${used} of at most f = ${f} faulty validators. The order check waits ${DELTA} blocks for late posts.`;
+      : `${used} of at most f = ${f} faulty validators. A late one is honest and does not count.`;
   if (last && !worker) $("status").textContent = "The settings have changed since the last run.";
 }
 
@@ -185,7 +177,7 @@ function workerMain() {
 const STEPS = {
   keys: "Making every validator's keys…",
   preprocessing: "Preprocessing among the validators…",
-  clearing: "Sealing the orders and clearing…",
+  clearing: "Handing out tickets, posting orders and clearing…",
   pair: "Clearing book A, then looking for coins that make book B look the same…",
 };
 function engine(input, other) {
@@ -280,16 +272,12 @@ function drawPublic() {
   const s = out.stopped;
   const cheats = prep.absent.map((j) => j + 1);
   const offs = out.faulty.filter((j) => !cheats.includes(j));
-  const missing = out.absent.filter((j) => !cheats.includes(j));
   const rejected = out.rejected.map(([i, e]) => `order ${i + 1}: ${REASONS[e] || e}`);
-  const shown = out.exposed.map(([i, m]) => `V${m} published its key for order ${i + 1}`);
   $("public").querySelector(".body").innerHTML =
     (s ? `<p class="stop">${esc(STOPS[s] || s)}</p>` : `<div class="price" id="price">${out.price}</div><p class="sub">clearing price, one of the levels 0 to ${input.levels - 1}</p>`) +
     `<dl><dt>Orders</dt><dd>${b.length}</dd>
      <dt>Rejected</dt><dd id="rejected">${rejected.length ? rejected.map(esc).join("<br>") : "none"}</dd>
-     ${shown.length ? `<dt>Shares shown</dt><dd>${shown.join("<br>")}</dd>` : ""}
      <dt>Validators at fault</dt><dd id="faulty">${members(offs)}</dd>
-     ${missing.length ? `<dt>Left out</dt><dd>${members(missing)}, no post by the end of the order check</dd>` : ""}
      ${cheats.length ? `<dt>Excluded in preprocessing</dt><dd>${members(cheats)}</dd>` : ""}
      <dt>Rounds</dt><dd>${out.posts.length ? out.posts[out.posts.length - 1].round : 0}, with ${int(out.posts.length)} values opened</dd></dl>
      <h3>Not revealed</h3><p class="sub" style="margin:0">The volume, the buyers and sellers, the limits and quantities, the depth at any price, and whether anything traded. The price does say one thing: if it is above 0, it is the limit of some order.</p>`;
@@ -342,12 +330,8 @@ function drawBook() {
 
 const KINDS = {
   coin: ["Shared coin", "random, made in preprocessing"],
-  f: ["Order proof, left wire", "masked by the owner"],
-  g: ["Order proof, right wire", "masked by the owner"],
-  q: ["Order proof, quotient", "fixed by the two wires"],
-  sum: ["Order bids its quantity once", "zero for a good order"],
-  bits: ["Quantity matches its bits", "zero for a good order"],
-  degree: ["Shares lie on one polynomial", "masked by the owner"],
+  quantity: ["Quantity", "masked by preprocessing"],
+  digit: ["Units whose limit starts like the price", "masked by preprocessing"],
   masked: ["Compared number", "masked by preprocessing"],
   high: ["Comparison product, high digit", "masked by preprocessing"],
   low: ["Comparison product, low digit", "masked by preprocessing"],
@@ -355,13 +339,13 @@ const KINDS = {
   take: ["Fill product", "masked by preprocessing"],
   argmax: ["Certificate product", "masked by preprocessing"],
   certificate: ["Certificate", "zero for a correct clearing"],
-  fill: ["Fill", "masked by the owner's pad"],
+  fill: ["Fill", "masked by the ticket's pad"],
 };
-const DETERMINED = new Set(["sum", "bits", "sign", "certificate"]);
-const PER_ORDER = new Set(["f", "g", "q", "sum", "bits", "degree", "take", "argmax", "fill"]);
+const DETERMINED = new Set(["sign", "certificate"]);
+const PER_ORDER = new Set(["quantity", "digit", "take", "argmax", "fill"]);
 const ROUND = {
-  coin: "opens the beacon that fixes every random check",
-  f: "checks every order",
+  quantity: "ties each order's quantity to its limit",
+  digit: "carries each order's units to the next digit of the price",
   masked: "compares demand with supply",
   high: "finishes the comparisons", low: "finishes the comparisons",
   sign: "opens the outcome",
@@ -373,11 +357,12 @@ const ROUND = {
 /// Price level each opened sign tested: 1 means the price is above it.
 function tested(input, posts) {
   const at = [];
-  let lo = 0, len = input.levels, k = 0;
+  let lo = 0, len = input.levels, k = 0, used = 0;
   const signs = posts.filter((p) => p.label === "sign").map((p) => p.value);
   for (let left = Math.log2(input.levels); left > 0;) {
-    const s = Math.min(left, input.fan);
-    left -= s; len /= 2 ** s;
+    // A step never crosses from one price digit into the next.
+    const s = Math.min(left, input.fan, DIGIT - (used % DIGIT));
+    used += s; left -= s; len /= 2 ** s;
     let above = 0;
     for (let b = 1; b < 2 ** s; b++, k++) { at.push(lo + b * len - 1); if (signs[k] === 1) above++; }
     lo += above * len;
@@ -430,25 +415,23 @@ function roundTable(d, limit) {
 function drawValidator() {
   const { out, n, input, book: b, p } = last;
   const { f, watch } = input;
-  const N = input.levels, cut = Math.min(N, 16);
-  const blocks = input.bits > 0;
   const col = new Map(out.column);
-  const head = Array.from({ length: cut }, (_, l) => `<th>at ${l}</th>`).join("");
+  const kinds = Math.max(0, ...out.column.map((c) => c[1].length - 1));
+  const head = Array.from({ length: kinds }, (_, l) => `<th>random order${kinds > 1 ? `, part ${l + 1}` : ""}</th>`).join("");
   const line = b.map((_, i) => {
     const c = col.get(i);
-    if (!c) return `<tr><td class="l">${i + 1}</td><td class="l" colspan="${cut + 3}">its share did not open to field elements</td></tr>`;
-    const pad = N + 1 + (blocks ? 1 + input.bits : 0);
-    return `<tr><td class="l">${i + 1}</td>${c.slice(0, cut).map((v) => `<td>${v}</td>`).join("")}<td>${c[N]}</td><td>${c[pad]}</td><td>${c.length - cut - 2}</td></tr>`;
+    return c ? `<tr><td class="l">${i + 1}</td>${c.map((v) => `<td>${v}</td>`).join("")}</tr>` : "";
   }).join("");
   const posts = last.rows.reduce((a, r) => a + (r[watch] >= 0), 0);
   const roots = new Set(out.posts.filter((_, q) => last.rows[q][watch] >= 0).map((x) => x.round)).size;
   $("validator").innerHTML = `<div class="inline"><label for="watch">Validator</label><select id="watch">
     ${Array.from({ length: n }, (_, j) => `<option value="${j}"${j === watch ? " selected" : ""}>V${j + 1}</option>`).join("")}</select>
     <span class="sub" style="margin:0">Choosing another one repeats the run with the same seed.</span></div>
-    ${out.column.length ? `<p>These are the shares V${watch + 1} decrypted, one row per order. Each number is one point of a random polynomial of degree ${f} over the integers modulo ${int(p)}.
-    Any ${f} validators together hold numbers that are uniformly random whatever the orders say. Any ${f + 1} together can read every order.</p>
-    <div class="scroll" tabindex="0" role="region" aria-label="Shares of V${watch + 1}"><table class="posts"><thead><tr><th class="l">Order</th>${head}<th>supply</th><th>pad</th><th>others</th></tr></thead><tbody>${line}</tbody></table></div>
-    ${cut < N ? `<p class="sub">Columns for levels ${cut} to ${N - 1} are counted under “others”.</p>` : ""}`
+    ${out.column.length ? `<p>These are the shares V${watch + 1} sent to each ticket's owner, one row per ticket. The validators made a random order and a random pad for every ticket before
+    any real order existed. Each number is one point of a random polynomial of degree ${f} over the integers modulo ${int(p)}, and ${2 * f + 1} good points tell the owner its random order.
+    Any ${f} validators together hold numbers that are uniformly random. Any ${f + 1} together know the random orders, and with them can read every order.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Shares of V${watch + 1}"><table class="posts"><thead><tr><th class="l">Ticket</th>${head}<th>pad</th></tr></thead><tbody>${line}</tbody></table></div>
+    <p class="sub">It also holds shares of the same random orders written out level by level, which it uses for the clearing.</p>`
     : `<p>V${watch + 1} was excluded in preprocessing, so it received no shares it could use.</p>`}
     <p>In this batch V${watch + 1} posted ${int(posts)} readable values under ${plural(roots, "signature")}.
     It also saw the public board. It learned the price and no order.</p>`;
@@ -459,8 +442,9 @@ let ownerIndex = 0;
 function drawOwner() {
   const { out, book: b, p, input } = last;
   ownerIndex = Math.min(ownerIndex, b.length - 1);
-  const i = ownerIndex, o = b[i], s = out.sealed[i], z = out.padded[i], pad = out.pads[i];
+  const i = ownerIndex, o = b[i], s = out.posted[i], z = out.padded[i], pad = out.pads[i];
   const rejected = out.rejected.find((r) => r[0] === i);
+  const payload = Math.ceil((Math.log2(input.levels) + 1 + input.bits) / 8) + (o.malformed ? 1 : 0);
   let result;
   if (out.stopped) result = `<p class="stop">The batch stopped, so there is no fill.</p>`;
   else if (rejected) result = `<p class="stop">This order was rejected: ${esc(REASONS[rejected[1]] || rejected[1])}.</p>`;
@@ -479,10 +463,11 @@ function drawOwner() {
   }
   $("owner").innerHTML = `<div class="inline"><label for="who">Owner of order</label><select id="who">${b.map((_, k) => `<option value="${k}"${k === i ? " selected" : ""}>${k + 1}</option>`).join("")}</select></div>
     <h3>What the owner put in</h3>
-    <dl><dt>Order</dt><dd>${o.sell ? "sell" : "buy"} ${units(o.q)}, limit ${o.limit}${o.bad ? ` (defect: ${DEFECTS[o.bad]})` : ""}</dd>
-    ${s ? `<dt>Ticket</dt><dd>${s.ticket + 1}</dd><dt>Sealed order</dt><dd>${size(s.bytes)}, one ML-KEM-768 ciphertext and one padded column for each of ${last.n} validators</dd>
-    <dt>SHA3-256</dt><dd class="hex">${s.sha3}</dd><dt>Its last 64 bytes</dt><dd class="hex">${s.tail}</dd>` : ""}</dl>${result}
-    ${out.stopped || rejected ? "" : `<p class="sub">The owner needs the price, the posted number and its own pad. It can be offline during the clearing.</p>`}`;
+    <dl><dt>Order</dt><dd>${o.sell ? "sell" : "buy"} ${units(o.q)}, limit ${o.limit}${o.malformed ? " (posted with one byte too many)" : ""}</dd>
+    ${s ? `<dt>Ticket</dt><dd>${s.ticket + 1}</dd><dt>Got from the validators</dt><dd>${size(out.owner_gets)} over private channels: shares of a random order and of a pad</dd>
+    <dt>Posted order</dt><dd>${size(s.order.length / 2)}: the ticket, a hash that names the validators and the rules, and in bold the difference between this order and the random one</dd>
+    <dt>Its bytes</dt><dd class="hex">${s.order.slice(0, -2 * payload)}<strong>${s.order.slice(-2 * payload)}</strong></dd>` : ""}</dl>${result}
+    ${out.stopped || rejected ? "" : `<p class="sub">The owner needs the price, the posted number and its pad. It can be offline during the clearing.</p>`}`;
   $("who").addEventListener("change", (e) => { ownerIndex = +e.target.value; drawOwner(); $("who").focus(); });
 }
 
@@ -506,7 +491,7 @@ function drawTraffic() {
   }).join("");
   const t = prep.traffic;
   const offv = pack(t.private + t.broadcasts), offs = t.rounds * (ROOT + SIG);
-  const good = out.sealed.filter(Boolean).length || 1;
+  const good = out.posted.filter(Boolean).length || 1;
   $("traffic").innerHTML = `<p>One kB is 1,000 bytes. A field element takes ${width} bits. Each signed message is a ${ROOT}-byte root record and a ${int(SIG)}-byte ML-DSA-65 signature.
     Only posts that were readable in time are counted.</p>
     <h3>Online, by round</h3><div class="scroll" tabindex="0" role="region" aria-label="Traffic by round"><table id="rounds"><thead><tr><th class="num">Round</th><th>Purpose</th><th class="num">V${who + 1}: values</th><th class="num">V${who + 1}: value bytes</th><th class="num">V${who + 1}: root and signature bytes</th><th class="num">All: signed messages</th><th class="num">All: size</th></tr></thead>
@@ -518,16 +503,19 @@ function drawTraffic() {
       <dt>Attempts</dt><dd id="attempts">${prep.attempts.map(([a, why, blamed]) => `${a} validators: ${why}${blamed.length ? `, blamed ${members(blamed.map((j) => j + 1))}` : ""}`).join("<br>")}</dd></dl>
       <p class="sub">The traffic is that of the attempt that completed. It runs before any order exists.</p></div>
     <div><h3>On chain</h3><dl>
-      <dt>Sealed order</dt><dd>${size(out.order_bytes / good)}</dd><dt>With its reservation and one-time signature</dt><dd>${size(out.cell_bytes / good)}</dd>
-      <dt>All orders</dt><dd>${size(out.cell_bytes)}</dd><dt>Reservation acknowledgments</dt><dd>${int(out.acknowledgments)} signatures, ${size(out.acknowledgments * SIG)}</dd></dl>
+      <dt>Posted order</dt><dd>${size(out.order_bytes / good)}</dd><dt>With its reservation and one-time signature</dt><dd>${size(out.cell_bytes / good)}</dd>
+      <dt>All orders</dt><dd>${size(out.cell_bytes)}</dd><dt>All reservation requests</dt><dd>${size(out.request_bytes)}</dd>
+      <dt>One receipt for all of them</dt><dd>${size(out.receipt_bytes)}, with ${int(out.acknowledgments)} signatures</dd></dl>
+      <h3 style="margin-top:16px">Private, one owner</h3><dl>
+      <dt>Sends to all validators</dt><dd>${size(out.owner_sends)}</dd><dt>Gets from all validators</dt><dd>${size(out.owner_gets)}</dd></dl>
       <h3 style="margin-top:16px">Time on this machine, all parties on one thread</h3><dl>
-      <dt>Validators' keys</dt><dd>${secs(times.keys)}</dd><dt>Preprocessing</dt><dd>${secs(times.preprocessing)}</dd><dt>Sealing and clearing</dt><dd>${secs(times.clearing)}</dd>
+      <dt>Validators' keys</dt><dd>${secs(times.keys)}</dd><dt>Preprocessing</dt><dd>${secs(times.preprocessing)}</dd><dt>Orders and clearing</dt><dd>${secs(times.clearing)}</dd>
       <dt>Blocks waited for late posts</dt><dd>${out.waited}</dd></dl></div></div>`;
 }
 
 // ---- Two books ----
 
-const plain = (b) => b.map((o) => ({ ...o, bad: null }));
+const plain = (b) => b.map((o) => ({ ...o, malformed: false }));
 async function compare(a, b) {
   if ($("fresh").checked || !$("seed").value) newSeed();
   const input = { ...settings(), orders: plain(a), cheats: [], wrong: [], silent: [], late: [] };
@@ -556,20 +544,20 @@ async function compare(a, b) {
   const same = fixed[0].filter((v, k) => v === fixed[1][k]).length;
   const masked = fresh.map((x) => x.out.posts.filter((p) => !DETERMINED.has(p.label)));
   const differ = masked[0].filter((p, k) => p.value !== masked[1][k]?.value).length;
-  const all = equal === half && held === ca.length && ca.length === cb.length && A.price === B.price;
+  const all = equal === half && A.posted.every((x, k) => x.order === B.posted[k].order) && held === ca.length && ca.length === cb.length && A.price === B.price;
   const fills = (o) => [...o].map((x) => x ?? "–").join(" ");
   $("pair-out").innerHTML = `<h3 id="verdict">${all ? "The public views are identical" : "The public views differ. This is a bug."}</h3>
     <p>The program cleared book A. It then found private randomness for the honest parties with which book B leads to the very same posts, and cleared book B with it.
-    The board can therefore be explained by either book, equally well, and does not say which one was cleared. V${n} was dealt the same shares both times, so it cannot tell either.</p>
+    The board can therefore be explained by either book, equally well, and does not say which one was cleared. V${n} held the same shares both times, so it cannot tell either.</p>
     <table id="pair-table"><thead><tr><th></th><th class="num">Book A</th><th class="num">Book B</th><th>Comparison</th></tr></thead><tbody>
     <tr><td>Clearing price</td><td class="num">${A.price}</td><td class="num">${B.price}</td><td>${A.price === B.price ? "equal" : "different"}</td></tr>
     <tr><td>Orders</td><td class="num">${a.length}</td><td class="num">${b.length}</td><td>equal</td></tr>
     <tr><td>Values posted by all validators</td><td class="num">${int(half)}</td><td class="num">${int(half)}</td><td>${int(equal)} of ${int(half)} equal</td></tr>
-    <tr><td>Shares dealt to V${n}</td><td class="num">${int(ca.length)}</td><td class="num">${int(cb.length)}</td><td>${int(held)} of ${int(ca.length)} equal</td></tr>
+    <tr><td>Shares of the random orders held by V${n}</td><td class="num">${int(ca.length)}</td><td class="num">${int(cb.length)}</td><td>${int(held)} of ${int(ca.length)} equal</td></tr>
     <tr><td>Units traded (demo only)</td><td class="num">${int(ra.volume)}</td><td class="num">${int(rb.volume)}</td><td>${ra.volume === rb.volume ? "equal by chance" : "different"}</td></tr>
     <tr><td>Owners' decoded fills (demo only)</td><td class="num">${b.length <= 16 ? fills(A.fills) : ""}</td><td class="num">${b.length <= 16 ? fills(B.fills) : ""}</td><td>${fills(A.fills) === fills(B.fills) ? "equal by chance" : "different"}</td></tr>
     </tbody></table>
-    <p class="sub">The sealed orders are encrypted and are not part of this comparison. It uses preprocessing dealt by the program.</p>
+    <p class="sub">The posted orders are equal too: ${A.posted.filter((x, k) => x.order === B.posted[k].order).length} of ${a.length}. The owners' encrypted requests to the validators are not compared. The comparison uses preprocessing dealt by the program.</p>
     <h3>With fresh randomness</h3><p>The full protocol, run once on each book with its own seed: ${int(same)} of ${int(fixed[0].length)} values that the outcome fixes are equal,
     and ${int(differ)} of ${int(masked[0].length)} masked values differ, as fresh random numbers would.</p>${books}`;
   return `Compared in ${secs(total(r.times) + fresh.reduce((s, x) => s + total(x.times), 0))}, including two full runs.`;
@@ -596,7 +584,7 @@ tabs.forEach((t, i) => {
 $("editor").addEventListener("change", (e) => {
   const i = +e.target.closest("tr").dataset.i, k = e.target.dataset.k;
   if (k === "sell") book[i].sell = !!e.target.value;
-  else if (k === "bad") book[i].bad = e.target.value;
+  else if (k === "malformed") book[i].malformed = e.target.checked;
   else {
     const lo = k === "q" ? 1 : 0, hi = k === "q" ? maxQ() : levels() - 1;
     book[i][k] = Math.min(hi, Math.max(lo, Math.floor(+e.target.value) || lo));
@@ -630,8 +618,8 @@ $("another").addEventListener("click", () => { $("bookseed").value = (+$("bookse
 for (const id of ["count", "bookseed"]) $(id).addEventListener("change", remake);
 for (const id of ["levels", "maxq", "mode"]) $(id).addEventListener("change", reshape);
 for (const id of ["n", "fan", "wrong", "silent", "late", "blocks", "cheats"]) $(id).addEventListener("change", refresh);
-const ALICE = { limit: 4, sell: false, q: 1, bad: "" };
-const bobs = (limit) => [{ ...ALICE }, { limit, sell: true, q: 1, bad: "" }];
+const ALICE = { limit: 4, sell: false, q: 1, malformed: false };
+const bobs = (limit) => [{ ...ALICE }, { limit, sell: true, q: 1, malformed: false }];
 const example = (limit) => { if (levels() < 8) $("levels").value = 8; edited = true; book = bobs(limit); drawEditor(); refresh(); };
 $("ex5").addEventListener("click", () => example(5));
 $("ex4").addEventListener("click", () => example(4));

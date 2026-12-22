@@ -1,28 +1,14 @@
-//! Base-field arithmetic and a polynomial basis for proof wires.
+//! Prime-field arithmetic and Shamir decoding.
 pub type Row = Vec<u32>;
-pub type E = [u32; 3];
-pub const ZERO: E = [0; 3];
-pub const ONE: E = [1, 0, 0];
-pub fn lift(x: u32) -> E {
-    [x, 0, 0]
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Field {
     pub(crate) p: u32,
-    pub(crate) d: usize,
-    twist: u32,
 }
 impl Field {
-    pub fn new(p: u32, d: usize) -> Self {
+    pub fn new(p: u32) -> Self {
         assert!(matches!(p, 7 | 31 | 127 | 251 | 8191 | 524287));
-        let mut k = Self { p, d, twist: 1 };
-        // X^d - twist has no root, hence is irreducible for d=2,3.
-        if d != 1 {
-            assert!(matches!(d, 2 | 3) && (p - 1) % d as u32 == 0);
-            k.twist = (2..p).find(|&a| k.pow(a, (p - 1) / d as u32) != 1).unwrap();
-        }
-        k
+        Self { p }
     }
     pub fn add(self, x: u32, y: u32) -> u32 {
         let t = x + y;
@@ -48,51 +34,6 @@ impl Field {
     pub fn inv(self, x: u32) -> u32 {
         assert_ne!(x, 0);
         self.pow(x, self.p - 2)
-    }
-    pub fn plus(self, x: E, y: E) -> E {
-        std::array::from_fn(|i| self.add(x[i], y[i]))
-    }
-    pub fn minus(self, x: E, y: E) -> E {
-        std::array::from_fn(|i| self.sub(x[i], y[i]))
-    }
-    pub fn scale(self, x: E, c: u32) -> E {
-        x.map(|v| self.mul(v, c))
-    }
-    pub fn times(self, x: E, y: E) -> E {
-        let mut r = [0u64; 5];
-        for i in 0..self.d {
-            for j in 0..self.d {
-                r[i + j] += x[i] as u64 * y[j] as u64
-            }
-        }
-        for i in self.d..2 * self.d - 1 {
-            r[i - self.d] += r[i] * self.twist as u64
-        }
-        std::array::from_fn(|i| {
-            if i < self.d {
-                (r[i] % self.p as u64) as u32
-            } else {
-                0
-            }
-        })
-    }
-    pub fn inverse(self, x: E) -> E {
-        assert_ne!(x, ZERO);
-        let mut e = (self.p as u64).pow(self.d as u32) - 2;
-        let (mut r, mut b) = (ONE, x);
-        while e > 0 {
-            if e & 1 == 1 {
-                r = self.times(r, b)
-            }
-            b = self.times(b, b);
-            e >>= 1
-        }
-        r
-    }
-    pub fn eval(self, cs: &[E], x: E) -> E {
-        cs.iter()
-            .rev()
-            .fold(ZERO, |s, &c| self.plus(self.times(s, x), c))
     }
     pub fn dot(self, x: &[u32], y: &[u32]) -> u32 {
         debug_assert_eq!(x.len(), y.len());
@@ -260,18 +201,16 @@ mod tests {
     use super::*;
     #[test]
     fn frel_fields() {
-        for (p, d) in [(7, 1), (31, 3), (8191, 3), (524287, 2)] {
-            let k = Field::new(p, d);
-            for i in 1..p.min(400) {
-                let mut x = [i, i - 1, k.mul(i, i)];
-                x[d..].fill(0);
-                assert_eq!(k.times(x, k.inverse(x)), ONE);
+        for p in [7, 31, 8191, 524287] {
+            let k = Field::new(p);
+            for x in 1..p.min(400) {
+                assert_eq!(k.mul(x, k.inv(x)), 1);
             }
         }
     }
     #[test]
     fn frel_quorum() {
-        let c = Code::new(Field::new(31, 3), 7, 2);
+        let c = Code::new(Field::new(31), 7, 2);
         let mut posts = vec![Some(9); 7];
         posts[1] = None;
         posts[3] = Some(10);

@@ -10,16 +10,14 @@ use super::*;
 /// are accepted here and may stop the batch.
 #[derive(Clone, Debug, Default)]
 pub struct Faults {
-    /// Validators that post a wrong value in every opening.
+    /// Validators that post a wrong value in every opening and answer every
+    /// owner wrongly.
     pub wrong: Vec<usize>,
-    /// Validators that post nothing.
+    /// Validators that post nothing and answer no owner.
     pub silent: Vec<usize>,
     /// (validator, round, blocks): this validator's posts of that round
     /// arrive that many blocks late.
     pub late: Vec<(usize, usize, u64)>,
-    /// (order, validator): the owner seals this validator a value outside
-    /// the field.
-    pub garbled: Vec<(usize, usize)>,
 }
 
 /// A finished or stopped batch.
@@ -29,28 +27,15 @@ pub struct Trial {
     pub stopped: Option<Error>,
     pub public: Outcome,
     pub online: Online,
-    /// Validators that took no part at the end: excluded by preprocessing,
-    /// or missing at the close of the validity round.
+    /// Validators excluded by preprocessing.
     pub absent: Vec<usize>,
     /// Private owner state in order, excluded from the public view.
     pub pads: Vec<u32>,
-    /// The watched validator's column of each order as it decapsulated it:
-    /// its shares, in the order w, supply, quantity and bits (blocks), pad,
-    /// proof, mask. Private to that validator.
+    /// The watched validator's shares behind each ticket as it sent them to
+    /// the owner: the mask's bits, packed, and the pad. Private to the two.
     pub column: Vec<(usize, Vec<u32>)>,
-    /// (ticket, bytes) of each sealed order, as the chain carries it.
-    pub sealed: Vec<Option<(u32, Vec<u8>)>>,
-}
-
-impl Order {
-    /// This order dealt by an owner that gives the listed validators shares
-    /// of another order: they see one unit moved from level 1 to level 3.
-    /// Needs at least four levels.
-    pub fn two_faced(mut self, validators: Vec<usize>) -> Self {
-        assert!(self.w.len() >= 4);
-        self.split = validators;
-        self
-    }
+    /// (ticket, bytes) of each posted order, as the chain carries it.
+    pub posted: Vec<Option<(u32, Vec<u8>)>>,
 }
 
 impl Config {
@@ -73,7 +58,6 @@ impl Config {
         e.fixture.wrong = faults.wrong.clone();
         e.fixture.silent = faults.silent.clone();
         e.fixture.late = faults.late.clone();
-        e.fixture.garble = faults.garbled.clone();
         e.watch = Some(watch);
         let end = e.run(orders);
         Ok(e.finish(end))
@@ -82,7 +66,7 @@ impl Config {
     /// private coins for the honest parties with which `b` produces the
     /// same posts, and clear `b` with those coins and no other help. Both
     /// runs use the ideal preprocessing distribution, dealt inside the
-    /// engine; sealing, admission, signed rounds and the beacon are real.
+    /// engine; the owners' channels, admission and signed rounds are real.
     /// `watch` must be one of the last f validators, whose shares the
     /// construction holds fixed. `Err(Forcing)` if no coins exist, which is
     /// what books with different prices give.
@@ -101,6 +85,7 @@ impl Config {
         let values: Option<Row> = first.view.posts.iter().map(|p| p.value).collect();
         let mut moved = new();
         moved.fixture.forced = Some(values.ok_or(Error::Undecodable)?);
+        moved.fixture.forced_orders = first.view.orders.clone();
         moved.run(b)?;
         let mut second = new();
         second.fixture.replay = Some(std::mem::take(&mut moved.tape));
@@ -117,8 +102,7 @@ impl Engine {
         };
         public.posts = std::mem::take(&mut self.view.posts);
         let net = self.net.expect("a trial runs on the transport");
-        let mut online = net.traffic;
-        online.acknowledgments = net.world.acknowledgments;
+        let online = net.totals();
         Trial {
             stopped,
             public,
@@ -126,7 +110,7 @@ impl Engine {
             absent: self.absent,
             pads: self.pads,
             column: self.columns,
-            sealed: net.sealed.into_iter().map(|s| s.map(|s| (s.ticket, s.bytes))).collect(),
+            posted: net.posted.into_iter().map(|s| s.map(|s| (s.ticket, s.bytes))).collect(),
         }
     }
 }

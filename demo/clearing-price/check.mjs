@@ -23,7 +23,7 @@ const run = async (name, expect = {}) => {
   await p.click("#run");
   await idle();
   const got = await p.evaluate(() => ({
-    ...last.out, posts: null, sealed: null, column: null, ms: Object.values(last.times).map(Math.round).join(" + "),
+    ...last.out, posts: null, posted: null, column: null, ms: Object.values(last.times).map(Math.round).join(" + "),
     blamed: last.prep.attempts[0][2], off: last.off.reduce((a, s) => a + s.size, 0),
     counted: [...last.rows].filter((r) => r[0] >= 0).length,
   }));
@@ -36,7 +36,7 @@ const shot = async (name, tabs = false) => {
   await p.evaluate((t) => (t ? document.querySelector(".tabs").scrollIntoView() : scrollTo(0, 0)), tabs);
   await p.screenshot({ path: docs + name + ".png" });
 };
-const defect = (i, v) => p.locator(`#editor tr[data-i="${i}"] [data-k=bad]`).selectOption(v);
+const malformed = (i, on) => p.locator(`#editor tr[data-i="${i}"] [data-k=malformed]`).setChecked(on);
 
 await p.goto(url);
 await idle();
@@ -55,24 +55,24 @@ assert.notEqual(await board(), before);
 
 // Faulty validators.
 await set({ wrong: 1 }); await run("one wrong", { faulty: [7], absent: [] });
-await set({ wrong: 0, silent: 1 }); await run("one silent", { faulty: [], absent: [7] });
+await set({ wrong: 0, silent: 1 }); await run("one silent", { faulty: [], absent: [], waited: 0 });
 await set({ silent: 0, cheats: 1 }); await run("preprocessing cheat", { blamed: [6], absent: [7] });
-await set({ cheats: 0, late: 1, blocks: 2 }); await run("late within the bound", { waited: 2, absent: [] });
-await set({ blocks: 5 }); await run("late past the bound", { waited: 3, absent: [7] });
-await set({ late: 0, blocks: 2, wrong: 1, silent: 1 }); await run("f faulty", { faulty: [7], absent: [6] });
+await set({ cheats: 0, late: 1, blocks: 2 }); await run("one late, nobody waits", { waited: 0, absent: [], faulty: [] });
+await set({ late: 0, wrong: 1, silent: 1 }); await run("f faulty", { faulty: [7], absent: [] });
+await set({ late: 1, blocks: 5 }); await run("f faulty and one late", { faulty: [7], absent: [], rejected: [] });
+assert((await p.evaluate(() => last.out.waited)) > 0, "an honest post is waited for when it is needed");
+await set({ late: 0, blocks: 2 });
 await p.locator("#posts details summary").nth(1).click();
 await shot("faults-board", true);
 await set({ silent: 2 }); await run("f + 1 faulty", { stopped: "Undecodable" });
 await shot("stopped");
 await set({ wrong: 0, silent: 0 });
 
-// Bad orders.
-for (const [d, why] of [["two_limits", "Invalid"], ["extra_supply", "Invalid"], ["two_faced", "Inconsistent"], ["garbled", "Inconsistent"]]) {
-  await defect(2, d);
-  await run("order 3: " + d, { rejected: [[2, why]], faulty: [] });
-}
+// An order that is not one.
+await malformed(2, true);
+await run("order 3: bad bytes", { rejected: [[2, "Invalid"]], faulty: [] });
 await shot("rejected-order");
-await defect(2, "");
+await malformed(2, false);
 
 // Modes, searches, views.
 await set({ bookseed: 5 }); await set({ bookseed: 4 });
@@ -80,6 +80,12 @@ for (const mode of ["certificate", "blocks", "clamp"]) for (const fan of [4, 2, 
 await p.click("#tab-owner");
 const at = await p.evaluate(() => last.book.findIndex((o) => o.limit === last.out.price));
 await p.locator("#who").selectOption({ value: String(at) });
+// Every value of every list is on the page, in its own column.
+const lists = () => p.evaluate(() => [...document.querySelectorAll("dl")].filter((d) => d.offsetParent).every((d) => {
+  const kinds = [...d.children].map((c) => c.tagName).join(""), box = d.closest(".panel").getBoundingClientRect();
+  return /^(DTDD)*$/.test(kinds) && [...d.children].every((c) => c.getBoundingClientRect().right <= box.right + 1);
+}));
+assert(await lists(), "owner view");
 await shot("owner", true);
 await p.click("#tab-validator");
 const same = await board();
@@ -88,6 +94,7 @@ await idle();
 assert.equal(await board(), same);
 await shot("validator", true);
 await p.click("#tab-traffic");
+assert(await lists(), "traffic view");
 await shot("traffic", true);
 await p.click("#tab-pair");
 for (const mode of ["blocks", "certificate", "clamp"]) {

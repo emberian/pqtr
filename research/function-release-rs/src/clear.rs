@@ -1,406 +1,585 @@
 use super::*;
+use mask::{Channel, Hello, Mask, Roster, Scale, read_answer};
 use pqtr_sched::{Cell, Reservation, Ticket};
-use proof::{Challenge, Dealt, Domain, accepts, outputs};
-use world::{Fault, member};
+use world::World;
+
+/// One posted order as the validators hold it: the ticket's sharings,
+/// rotated by the public difference.
+pub(crate) struct Placed {
+    pub i: usize,
+    /// Per price digit: the indicator of the limit's digit. `reach` turns it
+    /// into "units here, if every digit above is the price's".
+    pub digits: Vec<Vec<Row>>,
+    scale: Vec<Option<Scale>>,
+    /// The side bit; for blocks `reach` turns it into units.
+    pub supply: Row,
+    lot: Option<Row>,
+    /// Units whose digits so far are the price's, and units above the price
+    /// so far.
+    at: Row,
+    strict: Row,
+    pad: Row,
+    /// Of the ideal dealer: what the exact view tests have to move.
+    ideal: Option<Ideal>,
+}
+
+/// Secrets and tape positions of an ideal ticket.
+pub(crate) struct Ideal {
+    digits: Vec<u32>,
+    side: u32,
+    scalars: Vec<Option<usize>>,
+    /// None for the adversary's own order: it knows the pad.
+    pad: Option<usize>,
+}
+
+impl Placed {
+    /// A mask rotated by what the owner published.
+    pub fn new(k: Field, i: usize, mask: Mask, public: &Fields, one: Row, ideal: Option<Ideal>) -> Self {
+        let turn = |table: Vec<Row>, by: u32| -> Vec<Row> {
+            let size = table.len();
+            (0..size).map(|h| table[(h + size - by as usize) % size].clone()).collect()
+        };
+        // c XOR r = c + (1 - 2c) r; the scaled side bit likewise, from a.
+        let flip = |c: u32, r: &Row, one: &Row| -> Row {
+            if c == 0 { r.clone() } else { one.iter().zip(r).map(|(&a, &r)| k.sub(a, r)).collect() }
+        };
+        let lot = mask.lot.as_ref().map(|l| {
+            let a = &mask.scale[0].as_ref().expect("blocks scale every digit").a;
+            flip(public.side, l, a)
+        });
+        let at = if mask.quantity.is_empty() {
+            one.clone()
+        } else {
+            let mut q = vec![0; one.len()];
+            for (b, (&c, r)) in public.quantity.iter().zip(&mask.quantity).enumerate() {
+                k.axpy(&mut q, 1 << b, &flip(c, r, &one))
+            }
+            q
+        };
+        Self {
+            i,
+            supply: flip(public.side, &mask.side, &one),
+            digits: mask.digits.into_iter().zip(&public.digits).map(|(t, &d)| turn(t, d)).collect(),
+            scale: mask
+                .scale
+                .into_iter()
+                .zip(&public.digits)
+                .map(|(s, &d)| s.map(|s| Scale { a: s.a, table: turn(s.table, d) }))
+                .collect(),
+            lot,
+            at,
+            strict: vec![0; one.len()],
+            pad: mask.pad,
+            ideal,
+        }
+    }
+    #[cfg(test)]
+    pub fn units(&self) -> Row {
+        self.at.clone()
+    }
+    /// Shares of a given one-digit order, for tests of the search alone.
+    #[cfg(test)]
+    pub fn plain(i: usize, units: Vec<Row>, supply: Row) -> Self {
+        let n = supply.len();
+        Self {
+            i,
+            digits: vec![units],
+            scale: vec![None],
+            supply,
+            lot: None,
+            at: vec![1; n],
+            strict: vec![0; n],
+            pad: vec![0; n],
+            ideal: None,
+        }
+    }
+}
+
+/// An owner between its request and its order.
+struct Waiting {
+    ticket: Ticket,
+    holder: Hash,
+    key: pqtr_sched::OneTimeKey,
+    roster: Roster,
+    channel: Channel,
+    hellos: Vec<Hello>,
+}
 
 impl Engine {
-    /// What an order's column means; the sealing header binds it.
+    /// What an order's bits mean; the order's header binds it.
     fn policy(&self) -> Vec<u8> {
         let c = &self.cfg;
-        let mut v = b"pqtr/frel/v1/columns".to_vec();
+        let mut v = b"pqtr/frel/v2/order".to_vec();
         v.extend(c.field.p.to_le_bytes());
-        v.push(c.field.d as u8);
         v.extend((c.f as u32).to_le_bytes());
         v.extend((c.levels as u32).to_le_bytes());
+        v.extend(c.digit.to_le_bytes());
         v.extend((c.bits as u32).to_le_bytes());
         v.push(c.mode as u8);
         v
     }
 
-    /// The batch. P0 dealing and delivery, the beacon, P1 validity, P2 the
-    /// price, P3 the fills.
+    /// The batch: tickets and orders, the decision, the price, the fills.
     pub(crate) fn run(&mut self, orders: &[Order]) -> Result<Outcome> {
         let Config { levels, bits, .. } = self.cfg;
         let max = if bits == 0 { 1 } else { (1 << bits) - 1 };
-        if orders.len().max(1) * max > self.k.p as usize / 2 {
+        let fits = |o: &Order| {
+            o.limit < levels && if bits == 0 { o.quantity == 1 } else { o.quantity <= max as u32 }
+        };
+        if orders.len().max(1) * max > self.k.p as usize / 2 || !orders.iter().all(fits) {
             return Err(Error::Invalid);
         }
-        let dom = Domain::new(self.k, levels + 1 + bits);
         self.stats.padded = vec![None; orders.len()];
-        let mut dealt = Vec::with_capacity(orders.len());
-        for (i, o) in orders.iter().enumerate() {
-            match self.deal(i, o, &dom) {
-                Ok(d) => dealt.push(Some(d)),
-                Err(Error::Forcing) => return Err(Error::Forcing),
-                Err(e) => {
-                    self.pads.resize(i + 1, 0);
-                    self.stats.rejected.push((i, e));
-                    dealt.push(None)
+        let mut live = self.place(orders)?;
+        if let Some((i, units)) = self.fixture.crooked.clone() {
+            live[i].digits[0] = units.into_iter().map(|u| self.share(u)).collect()
+        }
+        for d in &mut live {
+            for &j in &self.fixture.turn {
+                for row in d.digits.iter_mut().flatten() {
+                    row[j] = self.k.add(row[j], 1);
                 }
             }
         }
-        self.deliver(&mut dealt)?;
-        self.open_beacon(1)?;
-        let live = if self.fixture.skip {
-            dealt.into_iter().flatten().collect()
-        } else {
-            self.validity(2, dealt, &dom)?
-        };
-        let mut live = live;
-        for d in &mut live {
-            for &(_, j) in self.fixture.turn.iter().filter(|t| t.0 == d.i) {
-                d.w[1][j] = self.k.add(d.w[1][j], 1);
-                d.w[3][j] = self.k.sub(d.w[3][j], 1);
-            }
-        }
-        // Every show of the batch is settled, and a show needs the ticket
-        // key: only now does every validator erase the lane's keys.
-        if let Some(net) = &mut self.net {
-            net.world.erase()
-        }
-        self.stats.rejected.sort_by_key(|r| r.0);
         let bound = (live.len().max(1) * max) as u32;
-        let price = self.search(&live, bound)?;
+        let price = self.search(&mut live, bound)?;
         self.stats.price = price;
-        self.allocate(live, bound, price)?;
+        self.allocate(live, bound)?;
         Ok(std::mem::take(&mut self.stats))
     }
 
-    /// Each owner reserves a ticket, seals its columns to the validators'
-    /// keys for that ticket and signs them into a cell; the chain admits
-    /// the cells; at the deadline the lane is decided and committed. Only
-    /// then does each validator derive its ticket keys, open its wraps and
-    /// check them. A wrap that does not open to canonical values is a
-    /// complaint: that validator posts nothing for the order's validity and
-    /// shows its key.
-    fn deliver(&mut self, dealt: &mut [Option<Dealt>]) -> Result<()> {
-        let policy = self.policy();
-        let (k, n) = (self.k, self.n);
-        let Some(net) = self.net.as_mut() else {
-            return Ok(());
+    /// The ideal dealer's ticket, from the tape: the same sharings with the
+    /// same linear relations as `prep` makes. When the public orders are
+    /// forced, the random order is moved to fit.
+    pub(crate) fn ideal_mask(&mut self, i: usize, o: &Order) -> (Mask, Ideal) {
+        let k = self.k;
+        let s = self.cfg.shape();
+        let start = self.tape.len();
+        let widths = s.digits();
+        let mut fields = Fields {
+            digits: widths.iter().map(|&w| self.draw_bits(w)).collect(),
+            side: self.draw_bits(1),
+            quantity: (0..s.bits).map(|_| self.draw_bits(1)).collect(),
         };
-        let seed = sha3_256(&[b"pqtr/frel/v1/owners", &self.seed.to_le_bytes()]);
-        let mut coins = Draw::keyed(&seed, b"kem");
-        net.sealed = (0..dealt.len()).map(|_| None).collect();
-        for d in dealt.iter_mut().flatten() {
-            let (key, holder) = World::holder(&seed, d.i);
-            let ticket = net.world.reserve(holder).map_err(|_| Error::Admission)?;
-            let roster = net.world.roster(ticket, &policy, k.p, d.coordinates());
-            let mut cols: Vec<Row> = (0..n).map(|j| d.column(j)).collect();
-            for &(i, j) in &self.fixture.garble {
-                if i == d.i {
-                    cols[j][0] = k.p
-                }
-            }
-            let bytes = roster.seal(&cols, &mut || coins.bytes32());
-            let cell = Cell::new(Reservation { ticket, holder }, key, bytes.clone())
-                .map_err(|_| Error::Admission)?;
-            net.traffic.cell_bytes += cell.encode().len();
-            net.traffic.order_bytes += bytes.len();
-            net.world.admit(&cell).map_err(|_| Error::Admission)?;
-            net.sealed[d.i] = Some(Sealed {
-                roster,
-                bytes,
-                ticket: ticket.index,
-            });
-        }
-        let decision = net.world.decide().map_err(|_| Error::Admission)?;
-        let tickets: Vec<u32> = net.sealed.iter().flatten().map(|s| s.ticket).collect();
-        if decision.included().unwrap_or(&[]) != tickets {
-            return Err(Error::Admission);
-        }
-        net.session = sha3_256(&[
-            b"pqtr/frel/v1/online",
-            &net.reg.tag.encode(),
-            &decision.founding(),
-        ]);
-        let (rosters, orders): (Vec<_>, Vec<_>) = net
-            .sealed
-            .iter()
-            .flatten()
-            .map(|s| (&s.roster, &s.bytes[..]))
-            .unzip();
-        seal::Roster::check_batch(&rosters, &orders).map_err(|_| Error::Admission)?;
-        for d in dealt.iter_mut().flatten() {
-            let s = net.sealed[d.i].as_ref().unwrap();
-            for j in (0..n).filter(|j| !self.absent.contains(j)) {
-                let pair = net.world.ticket_key(j, s.ticket);
-                match s.roster.open(&s.bytes, j, pair.private_key()) {
-                    Ok(col) => {
-                        d.set_column(j, &col);
-                        if self.watch == Some(j) {
-                            self.columns.push((d.i, col))
-                        }
-                    }
-                    Err(_) => {
-                        self.mute.insert((d.i, j));
-                    }
-                }
-            }
-            if d.i == 0 {
-                for &j in &self.fixture.complain {
-                    self.mute.insert((0, j));
-                }
+        let real = Fields::of(&s, o.limit, o.sell, o.quantity);
+        if let Some(want) = self.fixture.forced_orders.get(i).and_then(|b| Fields::decode(&s, b)) {
+            fields = real.minus(&s, &want);
+            let flat = fields.digits.iter().chain([&fields.side]).chain(&fields.quantity);
+            for (at, &v) in flat.enumerate() {
+                self.tape[start + at] = v
             }
         }
-        Ok(())
+        // An indicator vector times x: entry 0 is x minus the others.
+        let table = |e: &mut Self, x: u32, whole: Row, w: u32, z: u32| -> Vec<Row> {
+            let mut out = vec![whole];
+            for h in 1..1 << w {
+                let row = e.share(if h == z { x } else { 0 });
+                out[0] = e.sub(&out[0], &row);
+                out.push(row)
+            }
+            out
+        };
+        let mut digits = vec![];
+        for (&w, &z) in widths.iter().zip(&fields.digits) {
+            let one = self.constant(1);
+            digits.push(table(self, 1, one, w, z))
+        }
+        let side = self.share(fields.side);
+        let quantity = fields.quantity.iter().map(|&b| self.share(b)).collect();
+        let mut scalars = vec![];
+        let mut scale = vec![];
+        for (j, (&w, &z)) in widths.iter().zip(&fields.digits).enumerate() {
+            let (pos, made) = if s.scaled(j) {
+                let pos = self.tape.len();
+                let x = self.draw();
+                let a = self.share(x);
+                (Some(pos), Some(Scale { table: table(self, x, a.clone(), w, z), a }))
+            } else {
+                (None, None)
+            };
+            scalars.push(pos);
+            scale.push(made)
+        }
+        let lot = (s.bits > 0).then(|| {
+            let x = self.tape[scalars[0].unwrap()];
+            self.share(k.mul(x, fields.side))
+        });
+        let pad_pos = self.tape.len();
+        let rho = self.draw();
+        let pad = self.share(rho);
+        if o.mine {
+            let own: Row = self.tape[start..start + widths.len() + 1 + s.bits].to_vec();
+            self.view.owner.extend(own);
+            self.view.owner.push(rho)
+        }
+        let ideal = Ideal {
+            digits: real.digits,
+            side: real.side,
+            scalars,
+            pad: (!o.mine).then_some(pad_pos),
+        };
+        (Mask { digits, side, quantity, scale, lot, pad }, ideal)
     }
 
-    /// P1 for every order in one round, then each order is accepted,
-    /// rejected as invalid, or rejected on a settled show.
-    pub(crate) fn validity(&mut self, round: usize, dealt: Vec<Option<Dealt>>, dom: &Domain) -> Result<Vec<Dealt>> {
-        let mut items = vec![];
-        let mut spans = vec![];
-        let mut ds = vec![];
-        for mut d in dealt.into_iter().flatten() {
-            let c = self.challenge(dom);
-            let base = items.len();
-            let outs = self.validity_rows(&mut d, dom, &c, base);
-            let mut lens = vec![];
-            for (label, rows) in outs {
-                lens.push(rows.len());
-                for row in rows {
-                    items.push(Open {
-                        label,
-                        index: d.i,
-                        row,
-                        order: Some(d.i),
-                    })
+    /// Every owner reserves a ticket, learns its mask, and posts its order;
+    /// the chain decides which tickets are in; every validator rotates.
+    pub(crate) fn place(&mut self, orders: &[Order]) -> Result<Vec<Placed>> {
+        let k = self.k;
+        let s = self.cfg.shape();
+        // Masks leave the stock whether or not their tickets bring an order.
+        let mut stock = self.stock.as_mut().map(|s| std::mem::take(&mut s.masks).into_iter());
+        let mut masks = vec![];
+        for (i, o) in orders.iter().enumerate() {
+            masks.push(match &mut stock {
+                Some(masks) => (masks.next().ok_or(Error::Offline)?, None),
+                None => {
+                    let (mask, ideal) = self.ideal_mask(i, o);
+                    (mask, Some(ideal))
                 }
-            }
-            spans.push((base, lens, c));
-            ds.push(d);
+            })
         }
-        let total = items.len();
-        let opened = self.open_round(round, items)?;
-        let first = self.view.posts.len() - total;
-        // A validator with a validity post missing at the close takes no
-        // further part in the batch. Every honest validator that does was
-        // checked, so an accepted order has one polynomial that 2f + 1 of
-        // the remaining posts can back: another agrees with it at no more
-        // than f honest points. Were an honest post later than delta, the
-        // batch could stall, but nobody could choose what the order says.
-        for j in 0..self.n {
-            let gone = self.view.posts[first..]
-                .iter()
-                .any(|p| p.sent[j].is_none() && !self.mute.contains(&(p.index, j)));
-            if gone && !self.absent.contains(&j) {
-                self.absent.push(j)
-            }
+        let answers: Vec<Vec<Row>> = masks.iter().map(|(m, _)| m.answer(k, &s)).collect();
+        let waiting = self.reserve(orders.len())?;
+        let mut posts = vec![];
+        for (i, (o, rows)) in orders.iter().zip(&answers).enumerate() {
+            let values = match (&waiting, &mut self.net) {
+                (Some(w), Some(net)) => {
+                    let read = Self::converse(net, &self.fixture, &self.absent, k, &w[i], rows);
+                    if self.watch.is_some_and(|j| !self.absent.contains(&j)) {
+                        let j = self.watch.unwrap();
+                        self.columns.push((i, rows.iter().map(|r| r[j]).collect()))
+                    }
+                    let columns: Vec<Vec<Option<u32>>> = (0..rows.len())
+                        .map(|q| read.iter().map(|r| r.as_ref().map(|r| r[q])).collect())
+                        .collect();
+                    columns.iter().map(|c| self.code.decode(c).map(|d| d.0)).collect()
+                }
+                _ => rows.iter().map(|r| self.code.checked(r)).collect::<Option<Row>>(),
+            };
+            posts.push(match values {
+                Some(values) => {
+                    let (mask, pad) = read_answer(k, &s, &values);
+                    self.pads.push(pad);
+                    let real = Fields::of(&s, o.limit, o.sell, o.quantity);
+                    let mut bytes = real.minus(&s, &mask).encode(&s);
+                    if o.malformed {
+                        bytes.push(0)
+                    }
+                    Some(bytes)
+                }
+                None => {
+                    self.pads.push(0);
+                    None
+                }
+            })
         }
+        let posts = self.admit(waiting, posts)?;
         let mut live = vec![];
-        for (d, (base, lens, c)) in ds.into_iter().zip(spans) {
-            match self.judge(&d, &opened, first, base, &lens, &c) {
-                Ok(()) => live.push(d),
-                Err(e) => self.stats.rejected.push((d.i, e)),
+        for (i, (post, (mask, ideal))) in posts.into_iter().zip(masks).enumerate() {
+            let Some(bytes) = post else {
+                self.stats.rejected.push((i, Error::Blank));
+                continue;
+            };
+            let public = Fields::decode(&s, &bytes);
+            self.view.orders.push(bytes);
+            match public {
+                Some(public) => live.push(Placed::new(k, i, mask, &public, self.constant(1), ideal)),
+                None => self.stats.rejected.push((i, Error::Invalid)),
             }
         }
         Ok(live)
     }
 
-    /// Every opening decodes, every validator due to show has shown and the
-    /// shows settled, and the proof accepts.
-    fn judge(&mut self, d: &Dealt, opened: &[Opened], first: usize, base: usize, lens: &[usize], c: &Challenge) -> Result<()> {
-        let count: usize = lens.iter().sum();
-        let mut values = vec![];
-        let mut error = None;
-        let mut due = BTreeSet::new();
-        let mut q = base;
-        for &len in lens {
-            let mut v = ZERO;
-            for x in v.iter_mut().take(len) {
-                match &opened[q] {
-                    Some((y, bad)) => {
-                        *x = *y;
-                        due.extend(bad.iter().copied())
-                    }
-                    None => error = Some(Error::Undecodable),
-                }
-                q += 1;
+    /// One block of funded requests, each with its owner's contact, and the
+    /// block with the one receipt that covers them.
+    fn reserve(&mut self, count: usize) -> Result<Option<Vec<Waiting>>> {
+        let policy = self.policy();
+        let Some(net) = self.net.as_mut() else {
+            return Ok(None);
+        };
+        let seed = sha3_256(&[b"pqtr/frel/v2/owners", &self.seed.to_le_bytes()]);
+        let mut coins = Draw::keyed(&seed, b"kem");
+        let mut out = vec![];
+        for i in 0..count {
+            let (key, holder) = World::holder(&seed, i);
+            let ticket = net.world.next_free().map_err(|_| Error::Admission)?;
+            let roster = net.world.roster(ticket, &policy);
+            let (channel, hellos) = roster.hello(&mut || coins.bytes32());
+            let r = Reservation { ticket, holder };
+            net.world.request(r, channel.contact).map_err(|_| Error::Admission)?;
+            // Reservation, funding reference, contact.
+            net.traffic.request_bytes += Reservation::LEN + 64;
+            out.push(Waiting { ticket, holder, key, roster, channel, hellos })
+        }
+        net.world.acknowledge().map_err(|_| Error::Admission)?;
+        Ok(Some(out))
+    }
+
+    /// One owner's exchange with every validator: what it read from each.
+    fn converse(net: &mut Net, fx: &Fixture, absent: &[usize], k: Field, w: &Waiting, rows: &[Row]) -> Vec<Option<Row>> {
+        let n = w.hellos.len();
+        let len = rows.len();
+        // Nothing leaves a validator before the reservation is final and
+        // acknowledged, and then only for the contact on record.
+        let contact = net.world.contact(w.ticket.index).copied();
+        let mut read = vec![None; n];
+        for (j, hello) in w.hellos.iter().enumerate() {
+            let sends = hello.ciphertext.len() + 32 * hello.path.siblings.len();
+            if w.ticket.index == 0 {
+                net.traffic.owner_sends += sends;
+                net.traffic.owner_gets += mask::answer_bytes(k, len);
             }
-            values.push(v);
+            let Some(contact) = contact.filter(|_| !absent.contains(&j) && !fx.silent.contains(&j)) else {
+                continue;
+            };
+            let mut shares: Row = rows.iter().map(|r| r[j]).collect();
+            if fx.wrong.contains(&j) {
+                shares.iter_mut().for_each(|x| *x = k.add(*x, 1))
+            }
+            let pair = net.world.ticket_key(j, w.ticket.index);
+            let answer = w.roster.answer(k, j, pair.private_key(), &contact, hello, &shares);
+            // Someone on the path replaces it: unreadable.
+            let answer = answer.map(|mut a| {
+                if fx.tamper.contains(&j) && fx.only.is_none_or(|i| i == w.ticket.index as usize) {
+                    a[0] ^= 1
+                }
+                a
+            });
+            read[j] = answer.ok().and_then(|a| w.roster.read(k, &w.channel, j, &a, len));
         }
-        due.extend((0..self.n).filter(|&j| self.mute.contains(&(d.i, j))));
-        if error.is_none() {
-            for j in due {
-                match self.settle(d, j, first + base, count, c) {
-                    Some(Fault::Owner) => error = Some(Error::Inconsistent),
-                    Some(Fault::Member) | None => self.faulty(j),
+        read
+    }
+
+    /// The owners' cells, the decision, and the order bytes it includes.
+    fn admit(&mut self, waiting: Option<Vec<Waiting>>, posts: Vec<Option<Vec<u8>>>) -> Result<Vec<Option<Vec<u8>>>> {
+        let (Some(net), Some(waiting)) = (self.net.as_mut(), waiting) else {
+            return Ok(posts);
+        };
+        let mut rosters = vec![];
+        for (w, payload) in waiting.into_iter().zip(posts) {
+            let Some(payload) = payload else {
+                net.posted.push(None);
+                rosters.push(w.roster);
+                continue;
+            };
+            let bytes = w.roster.order(&payload);
+            let r = Reservation { ticket: w.ticket, holder: w.holder };
+            let cell = Cell::new(r, w.key, bytes.clone()).map_err(|_| Error::Admission)?;
+            net.traffic.cell_bytes += cell.encode().len();
+            net.traffic.order_bytes += bytes.len();
+            net.world.admit(&cell).map_err(|_| Error::Admission)?;
+            net.posted.push(Some(Posted { bytes, ticket: w.ticket.index }));
+            rosters.push(w.roster)
+        }
+        let decision = net.world.decide().map_err(|_| Error::Admission)?;
+        let tickets: Vec<u32> = net.posted.iter().flatten().map(|s| s.ticket).collect();
+        if decision.included().unwrap_or(&[]) != tickets {
+            return Err(Error::Admission);
+        }
+        net.session = sha3_256(&[
+            b"pqtr/frel/v2/online",
+            &net.reg.tag.encode(),
+            &decision.founding(),
+        ]);
+        // A header for another ticket, roster or policy is no order either:
+        // it leaves an empty payload.
+        let payload = |(p, r): (&Option<Posted>, &Roster)| {
+            p.as_ref().map(|p| r.payload(&p.bytes).unwrap_or(&[]).to_vec())
+        };
+        Ok(net.posted.iter().zip(&rosters).map(payload).collect())
+    }
+
+    /// Turn digit j's indicators into units that reach this digit: open the
+    /// units (or the bit) that reached it minus the ticket's random scalar;
+    /// the product is then linear. One post per order.
+    pub(crate) fn reach(&mut self, live: &mut [Placed], j: usize) -> Result<()> {
+        let k = self.k;
+        if !self.cfg.shape().scaled(j) {
+            return Ok(());
+        }
+        let mut items = vec![];
+        for (q, d) in live.iter_mut().enumerate() {
+            let s = d.scale[j].as_mut().expect("a scaled digit");
+            if let Some(ideal) = &d.ideal {
+                // Move the scalar, and what was multiplied by it, to fit a
+                // forced opening.
+                let change = self.k.sub(0, self.delta(&self.sub(&d.at, &s.a), q));
+                self.shift(&mut s.a, ideal.scalars[j].unwrap(), change);
+                self.nudge(&mut s.table[ideal.digits[j] as usize], change);
+                if j == 0
+                    && let Some(lot) = d.lot.as_mut().filter(|_| ideal.side == 1)
+                {
+                    self.nudge(lot, change)
                 }
             }
+            items.push(open(if j == 0 { "quantity" } else { "digit" }, d.i, self.sub(&d.at, &s.a)));
         }
-        if let Some(e) = error {
-            return Err(e);
+        if items.is_empty() {
+            return Ok(());
         }
-        if !accepts(self.k, &values, c.z) {
-            return Err(Error::Invalid);
+        let opened = self.open_all(items)?;
+        for (d, x) in live.iter_mut().zip(opened) {
+            let s = d.scale[j].take().expect("a scaled digit");
+            for (row, mut scaled) in d.digits[j].iter_mut().zip(s.table) {
+                k.axpy(&mut scaled, x, row);
+                *row = scaled
+            }
+            if j == 0 {
+                let mut lot = d.lot.take().expect("blocks have a scaled side bit");
+                k.axpy(&mut lot, x, &d.supply);
+                d.supply = lot
+            }
         }
         Ok(())
     }
 
-    /// Validator j shows its key for this order's ticket, or does not
-    /// (None). Anyone checks the opening against j's record, decapsulates
-    /// j's wrap, and recomputes j's validity posts from the column. If they
-    /// are what j posted, or the column is not canonical, the owner dealt
-    /// it; otherwise j is at fault.
-    fn settle(&mut self, d: &Dealt, j: usize, at: usize, count: usize, c: &Challenge) -> Option<Fault> {
-        let deviating = self.fixture.wrong.contains(&j) || self.fixture.complain.contains(&j);
-        if deviating && !self.fixture.show {
-            return None;
+    /// The price, digit by digit from the top, and each digit in steps. A
+    /// step opens one sign at the end of every block but the last. The signs
+    /// are ones up to the price's block and zeros after it, so all of them
+    /// are a function of the price.
+    pub(crate) fn search(&mut self, live: &mut [Placed], bound: u32) -> Result<usize> {
+        let k = self.k;
+        let mut price = 0;
+        let mut tested = 0;
+        for (j, steps) in self.cfg.steps().into_iter().enumerate() {
+            self.reach(live, j)?;
+            // Demand strictly above each value of this digit, minus supply.
+            // Never post these rows.
+            let mut size = 1usize << steps.iter().sum::<u32>();
+            let mut excess = vec![self.constant(0); size];
+            for d in live.iter() {
+                k.axpy(&mut excess[size - 1], 1, &d.strict);
+                k.axpy(&mut excess[size - 1], k.p - 1, &d.supply);
+            }
+            for h in (1..size).rev() {
+                let mut row = excess[h].clone();
+                for d in live.iter() {
+                    k.axpy(&mut row, 1, &d.digits[j][h])
+                }
+                excess[h - 1] = row
+            }
+            let mut lo = 0;
+            for s in steps {
+                size >>= s;
+                let xs: Vec<(usize, Row)> = (1..1usize << s)
+                    .map(|b| (tested + b - 1, excess[lo + b * size - 1].clone()))
+                    .collect();
+                tested += xs.len();
+                let signs: Row = if self.fixture.leak {
+                    let items = xs.into_iter().map(|(q, x)| open("excess", q, x)).collect();
+                    let half = k.p / 2;
+                    let values = self.open_all(items)?;
+                    values.into_iter().map(|v| u32::from(v > 0 && v <= half)).collect()
+                } else {
+                    let index: Vec<usize> = xs.iter().map(|x| x.0).collect();
+                    let bits = self.gts(xs, bound)?;
+                    let items = index.into_iter().zip(bits).map(|(q, b)| open("sign", q, b)).collect();
+                    self.open_all(items)?
+                };
+                let above = signs.iter().take_while(|&&b| b == 1).count();
+                if signs[above..].iter().any(|&b| b != 0) {
+                    return Err(Error::Sign);
+                }
+                lo += above * size;
+            }
+            for d in live.iter_mut() {
+                let mut units = std::mem::take(&mut d.digits[j]);
+                for row in &units[lo + 1..] {
+                    k.axpy(&mut d.strict, 1, row)
+                }
+                d.at = units.swap_remove(lo);
+            }
+            price = price << self.cfg.shape().digits()[j] | lo;
         }
-        let net = self.net.as_ref().expect("a show needs the transport");
-        let s = net.sealed[d.i].as_ref().unwrap();
-        let ticket = Ticket::new(net.reg.tag, net.reg.bits, s.ticket).unwrap();
-        let published = net.reg.epochs[j].publish_ticket(ticket).unwrap();
-        let opening = net.world.show(j, s.ticket);
-        self.stats.exposed.push((d.i, member(j)));
-        let pair = match world::check_show(&published, &opening) {
-            Ok(p) => p,
-            Err(f) => return Some(f),
-        };
-        let Ok(col) = s.roster.open(&s.bytes, j, pair.private_key()) else {
-            return Some(Fault::Owner);
-        };
-        let (outs, _) = outputs(self.k, self.cfg.levels, &d.single(&col), c);
-        let expected: Vec<Option<u32>> = outs
-            .iter()
-            .flat_map(|(_, rows)| rows.iter().map(|r| Some(r[0])))
-            .collect();
-        let posted: Vec<Option<u32>> = self.view.posts[at..at + count].iter().map(|p| p.sent[j]).collect();
-        Some(if posted == expected { Fault::Owner } else { Fault::Member })
+        Ok(price)
     }
 
-    // Strict demand minus supply. Never post this row.
-    fn excess(&self, live: &[Dealt], price: usize) -> Row {
-        let mut ex = self.constant(0);
-        for d in live {
-            self.k.axpy(&mut ex, 1, &self.sum(&d.w[price + 1..]));
-            self.k.axpy(&mut ex, self.k.p - 1, &d.supply)
-        }
-        ex
-    }
-    /// Three rounds per step: open one sign at the end of every block but
-    /// the last. The signs of a step are ones up to the price's block and
-    /// zeros after it, so all of them are a function of the price.
-    pub(crate) fn search(&mut self, live: &[Dealt], bound: u32) -> Result<usize> {
-        let mut lo = 0;
-        let mut size = self.cfg.levels;
-        let mut tested = 0;
-        for (i, s) in self.cfg.steps().into_iter().enumerate() {
-            let round = 3 + 3 * i;
-            size >>= s;
-            let xs: Vec<(usize, Row)> = (1..1usize << s)
-                .map(|b| (tested + b - 1, self.excess(live, lo + b * size - 1)))
-                .collect();
-            tested += xs.len();
-            let signs: Row = if self.fixture.leak {
-                let items = xs.into_iter().map(|(q, x)| open("excess", q, x)).collect();
-                let half = self.k.p / 2;
-                let values = self.open_all(round, items)?;
-                values.into_iter().map(|v| u32::from(v > 0 && v <= half)).collect()
-            } else {
-                let index: Vec<usize> = xs.iter().map(|x| x.0).collect();
-                let bits = self.gts(round, xs, bound)?;
-                let items = index.into_iter().zip(bits).map(|(q, b)| open("sign", q, b)).collect();
-                self.open_all(round + 2, items)?
-            };
-            let above = signs.iter().take_while(|&&b| b == 1).count();
-            if signs[above..].iter().any(|&b| b != 0) {
-                return Err(Error::Sign);
-            }
-            lo += above * size;
-        }
-        Ok(lo)
-    }
-    fn coefficient(&mut self) -> u32 {
-        let k = self.k;
-        let beacon = self.beacon.as_mut().expect("the beacon is opened first");
-        loop {
-            let x = beacon.next(k);
-            if x != 0 {
-                return x;
-            }
-        }
-    }
-    fn allocate(&mut self, live: Vec<Dealt>, bound: u32, p: usize) -> Result<()> {
+    fn allocate(&mut self, live: Vec<Placed>, bound: u32) -> Result<()> {
         let k = self.k;
         let bit = self.cfg.mode == Mode::Bit;
-        let round = 3 + 3 * self.cfg.steps().len();
-        let mut turn = self.sub(&self.constant(0), &self.excess(&live, p));
+        // Units left after the strict demand, then after each order at the
+        // price in ticket order.
+        let mut turn = self.constant(0);
+        for d in &live {
+            k.axpy(&mut turn, 1, &d.supply);
+            k.axpy(&mut turn, k.p - 1, &d.strict)
+        }
         let mut turns = vec![];
-        let mut stricts = vec![];
         for d in &live {
             turns.push(turn.clone());
-            stricts.push(self.sum(&d.w[p + 1..]));
-            turn = self.sub(&turn, &d.w[p]);
+            turn = self.sub(&turn, &d.at);
         }
         let fills: Vec<Row> = if bit {
-            let firsts = self.gts(round, live.iter().map(|d| d.i).zip(turns).collect(), bound)?;
-            let reqs = live
+            let firsts = self.gts(live.iter().map(|d| d.i).zip(turns).collect(), bound)?;
+            let reqs: Vec<_> = live
                 .iter()
                 .zip(firsts)
-                .map(|(d, f)| ("take", d.i, d.w[p].clone(), f))
+                .map(|(d, f)| ("take", d.i, d.at.clone(), f))
                 .collect();
-            let takes = self.products(round + 2, reqs)?;
-            stricts.iter().zip(takes).map(|(s, t)| self.add(s, &t)).collect()
-        } else {
-            let reqs = live
-                .iter()
-                .zip(turns)
-                .map(|(d, t)| ("take", d.i, d.w[p].clone(), t))
-                .collect();
-            self.products(round, reqs)?
-        };
-        if bit {
+            // The fills are a fixed function of the stock and the orders
+            // once the posts before this round are in, and posts of this
+            // round are corrected: the coins can open with them.
+            let coins = self.coins(2 * reqs.len())?;
+            let (takes, coins) = self.products_and(reqs, coins)?;
+            let mut weights = self.weights_from(&coins);
+            let mut weight = || loop {
+                let x = weights.next(k);
+                if x != 0 {
+                    break x;
+                }
+            };
+            let fills: Vec<Row> = live.iter().zip(takes).map(|(d, t)| self.add(&d.strict, &t)).collect();
             let mut conservation = self.constant(0);
             for (d, fill) in live.iter().zip(&fills) {
                 k.axpy(&mut conservation, 1, &self.sub(fill, &d.supply));
             }
             let mut acc = self.constant(0);
-            let c = self.coefficient();
-            k.axpy(&mut acc, c, &conservation);
+            k.axpy(&mut acc, weight(), &conservation);
             let reqs = live
                 .iter()
                 .zip(&fills)
-                .zip(&stricts)
-                .map(|((d, fill), s)| {
-                    let a = self.sub(fill, s);
-                    let b = self.sub(&d.w[p], &a);
+                .map(|(d, fill)| {
+                    let a = self.sub(fill, &d.strict);
+                    let b = self.sub(&d.at, &a);
                     ("argmax", d.i, a, b)
                 })
                 .collect();
-            for term in self.products(round + 3, reqs)? {
-                let c = self.coefficient();
-                k.axpy(&mut acc, c, &term)
+            for term in self.products(reqs)? {
+                k.axpy(&mut acc, weight(), &term)
             }
-            let cert = self.open_one(round + 4, "certificate", 0, &acc)?;
+            let cert = self.open_one("certificate", 0, &acc)?;
             if cert != 0 {
                 return Err(Error::Certificate);
             }
-            self.stats.certificate = Some(cert)
-        }
+            self.stats.certificate = Some(cert);
+            fills
+        } else {
+            let reqs = live
+                .iter()
+                .zip(turns)
+                .map(|(d, t)| ("take", d.i, d.at.clone(), t))
+                .collect();
+            self.products(reqs)?
+        };
         let mut items = vec![];
         for (q, (mut d, fill)) in live.into_iter().zip(fills).enumerate() {
             let z = if self.fixture.no_pad {
                 self.pads[d.i] = 0;
                 fill
             } else {
-                if !d.mine && self.fixture.forced.is_some() {
+                if self.fixture.forced.is_some()
+                    && let Some(at) = d.ideal.as_ref().and_then(|ideal| ideal.pad)
+                {
                     let delta = self.delta(&self.add(&fill, &d.pad), q);
-                    self.shift(&mut d.pad, d.pad_pos, delta);
-                    self.pads[d.i] = self.tape[d.pad_pos];
-                    // Preserve the already-opened degree check on replay.
-                    for j in 0..k.d {
-                        let mu = &mut self.tape[d.mu_pos + j];
-                        *mu = k.sub(*mu, k.mul(delta, d.coef[j]))
-                    }
+                    self.shift(&mut d.pad, at, delta);
+                    self.pads[d.i] = self.tape[at];
                 }
                 self.add(&fill, &d.pad)
             };
             items.push(open("fill", d.i, z));
         }
         let index: Vec<usize> = items.iter().map(|it| it.index).collect();
-        let values = self.open_all(round + if bit { 5 } else { 1 }, items)?;
+        let values = self.open_all(items)?;
         for (i, v) in index.into_iter().zip(values) {
             self.stats.padded[i] = Some(v)
         }

@@ -18,21 +18,14 @@ fn start() {
     std::panic::set_hook(Box::new(|p| log_error(&p.to_string())));
 }
 
-#[derive(Deserialize, Clone, Copy, PartialEq)]
-#[serde(rename_all = "snake_case")]
-enum Bad {
-    TwoLimits,
-    ExtraSupply,
-    TwoFaced,
-    Garbled,
-}
-
 #[derive(Deserialize, Clone)]
 struct OrderIn {
     limit: usize,
     sell: bool,
     q: u32,
-    bad: Option<Bad>,
+    /// Post one byte too many.
+    #[serde(default)]
+    malformed: bool,
 }
 
 #[derive(Deserialize)]
@@ -45,7 +38,6 @@ struct Input {
     bits: usize,
     certificate: bool,
     fan: u32,
-    delta: u64,
     orders: Vec<OrderIn>,
     #[serde(default)]
     wrong: Vec<usize>,
@@ -68,11 +60,10 @@ struct PostOut {
 }
 
 #[derive(Serialize)]
-struct SealedOut {
+struct PostedOut {
     ticket: u32,
-    bytes: usize,
-    sha3: String,
-    tail: String,
+    /// The whole order as the chain carries it, in hexadecimal.
+    order: String,
 }
 
 #[derive(Serialize)]
@@ -89,7 +80,6 @@ struct Output {
     price: Option<usize>,
     certificate: Option<u32>,
     rejected: Vec<(usize, String)>,
-    exposed: Vec<(usize, usize)>,
     faulty: Vec<usize>,
     absent: Vec<usize>,
     padded: Vec<Option<u32>>,
@@ -97,12 +87,16 @@ struct Output {
     fills: Vec<Option<u32>>,
     posts: Vec<PostOut>,
     column: Vec<(usize, Vec<u32>)>,
-    sealed: Vec<Option<SealedOut>>,
+    posted: Vec<Option<PostedOut>>,
     comparisons: usize,
     products: usize,
     waited: u64,
+    request_bytes: usize,
+    receipt_bytes: usize,
     order_bytes: usize,
     cell_bytes: usize,
+    owner_sends: usize,
+    owner_gets: usize,
     acknowledgments: usize,
     signatures: usize,
     elements: usize,
@@ -133,14 +127,8 @@ fn orders(input: &[OrderIn], levels: usize, bits: usize) -> Result<Vec<Order>, S
             if o.limit >= levels || o.q >= 1 << bits.max(1) || (bits == 0 && o.q != 1) {
                 return Err("an order has a limit or a quantity out of range".to_string());
             }
-            let mut x = Order::new(levels, bits, o.limit, o.sell, o.q);
-            match o.bad {
-                Some(Bad::TwoLimits) => x.w[(o.limit + levels / 2) % levels] = o.q,
-                Some(Bad::ExtraSupply) => x.supply = o.q + 1,
-                Some(Bad::TwoFaced) => x = x.two_faced(vec![2]),
-                Some(Bad::Garbled) | None => (),
-            }
-            Ok(x)
+            let x = Order::new(o.limit, o.sell, o.q);
+            Ok(if o.malformed { x.malformed() } else { x })
         })
         .collect()
 }
@@ -166,25 +154,19 @@ impl Batch {
         );
         let cfg = Config {
             tag,
-            field: if i.bits == 0 { Field::new(8191, 3) } else { Field::new(524287, 2) },
+            field: if i.bits == 0 { Field::new(8191) } else { Field::new(524287) },
             f: i.f,
             levels: i.levels,
             bits: i.bits,
             mode: if i.certificate { Mode::Bit } else { Mode::Value },
             tickets: (i.orders.len().max(2) - 1).ilog2() as u8 + 1,
             fan: i.fan,
-            delta: i.delta,
+            digit: 4,
         };
         if i.orders.is_empty() || !cfg.accepts(i.orders.len()) {
             return Err("the protocol does not accept these parameters".into());
         }
-        let garbled = i.orders.iter().enumerate().filter(|(_, o)| o.bad == Some(Bad::Garbled));
-        let faults = Faults {
-            wrong: i.wrong,
-            silent: i.silent,
-            late: i.late,
-            garbled: garbled.map(|(k, _)| (k, 1)).collect(),
-        };
+        let faults = Faults { wrong: i.wrong, silent: i.silent, late: i.late };
         Ok(Batch {
             cfg,
             seed,
@@ -202,7 +184,8 @@ impl Batch {
     }
     /// Step 2: preprocessing. Returns its traffic and its attempts.
     pub fn prepare(&mut self) -> Result<String, String> {
-        let adv = Adversary { acts: self.cheats.iter().map(|&j| (j, Deviation::Deal)).collect() };
+        let acts = self.cheats.iter().map(|&j| (j, Deviation::Deal)).collect();
+        let adv = Adversary { acts, ..Adversary::default() };
         let stock = self
             .cfg
             .prepare(self.orders.len(), self.seed, &adv)
@@ -229,7 +212,7 @@ impl Batch {
         self.stock = Some(stock);
         Ok(out.to_string())
     }
-    /// Step 3: sealing, admission and the clearing.
+    /// Step 3: tickets, orders and the clearing.
     pub fn clear(&mut self) -> Result<String, String> {
         let stock = self.stock.take().ok_or("prepare first")?;
         let t = self
@@ -284,7 +267,6 @@ impl Batch {
             price,
             certificate: p.certificate,
             rejected: p.rejected.iter().map(|(i, e)| (*i, format!("{e:?}"))).collect(),
-            exposed: p.exposed.iter().map(|&(i, m)| (i, m as usize)).collect(),
             faulty: p.faulty.iter().map(|&m| m as usize).collect(),
             absent: t.absent.iter().map(|&j| j + 1).collect(),
             padded: p.padded.clone(),
@@ -296,23 +278,20 @@ impl Batch {
                 .map(|p| PostOut { round: p.round, label: p.label, index: p.index, value: p.value })
                 .collect(),
             column: t.column.clone(),
-            sealed: t
-                .sealed
+            posted: t
+                .posted
                 .iter()
-                .map(|s| {
-                    s.as_ref().map(|(ticket, b)| SealedOut {
-                        ticket: *ticket,
-                        bytes: b.len(),
-                        sha3: hex(&sha3_256(&[b])),
-                        tail: hex(&b[b.len() - 64..]),
-                    })
-                })
+                .map(|s| s.as_ref().map(|(ticket, b)| PostedOut { ticket: *ticket, order: hex(b) }))
                 .collect(),
             comparisons: p.comparisons,
             products: p.products,
             waited: t.online.waited,
+            request_bytes: t.online.request_bytes,
+            receipt_bytes: t.online.receipt_bytes,
             order_bytes: t.online.order_bytes,
             cell_bytes: t.online.cell_bytes,
+            owner_sends: t.online.owner_sends,
+            owner_gets: t.online.owner_gets,
             acknowledgments: t.online.acknowledgments,
             signatures: t.online.signatures,
             elements: t.online.elements,
