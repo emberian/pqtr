@@ -525,6 +525,255 @@ On `dev`, unsigned, not pushed:
   for a survival
 - this report
 
+## Round 2, 2026-12-21: the lane, the admission rule, one-time keys
+
+Items 1 to 3 of the coordinator's list after ember's "good start, need to
+improve". Items 4 to 6 (bandwidth, anonymity, proof sketch) belong to a
+parallel lane. Tags as above.
+
+### R2.1 Release only on a committed decision, and the book in the lane
+
+**What changed** [READ `src/lanes.rs`, `src/master.rs`].
+- `Resolver` separates applying a block (`submit`, `tick`, and the new
+  `request`, `acknowledge`, `admit_cell`) from committing it (`commit`).
+  A block at a committed height is refused, and commits only move forward.
+- `Resolver::decision(kind, lane)` returns a `Decision` only for an
+  outcome whose admitting block is committed locally, and `NotDecided`
+  while that block is still being voted on.
+- `Master::resolve` and `Master::resolve_tickets` take a `&Decision` and
+  nothing else. The timing rule of §0.6 and the README is now enforced by
+  the lane. `Master::release` and `Master::ticket_release` stay public as
+  the primitives (what a holder of the state can publish); the release
+  rule is the `resolve` pair.
+- A ticketed lane is founded with `Resolver::found_ticketed(lane,
+  resolution, bits, admission)`; the founding digest covers all three.
+  The book is the lane's state: tickets per (outcome, index), cells per
+  ticket, no cell or reservation once the outcome is admitted. The
+  standalone `TicketBook` is gone.
+- The decision carries the admitted outcome's ticket list.
+  `Resolver::verify_excluded` checks over-release evidence against it end
+  to end. It also takes an opening of any ticket of an outcome that lost,
+  which is evidence by itself: an honest member releases only the decided
+  tag.
+
+**Tests** [RAN]. `resolution_lanes` gains the commit gate (no decision
+before the commit, none for an uncommitted later block, no block at a
+committed height, no backwards commit). `excluded_ticket_end_to_end`:
+evidence refused before the decision, accepted after it for a reserved
+ticket without a cell and for a ticket of the losing outcome, refused
+against another member's record, for listed tickets, for an unknown lane
+and for a plain lane. Every other ticket test now gets its list from a
+decision.
+
+### R2.2 The admission rule: funded, signed, quorum receipt before the freeze
+
+**Order.** request, then receipt, then cell [READ `src/reservation.rs`].
+1. `Resolver::request(height, reservation, reference, funding)`: before
+   the freeze, for a ticket nobody holds, the chain charges the reference
+   through the `Funding` trait (the chain implements it) and then holds
+   the ticket. A refused request is not charged. `Resolver::next_free`
+   gives the lowest free ticket, so tickets still go out in order.
+2. `Resolver::acknowledge(height, receipt)`: a `Receipt` of at least t of
+   the lane's m acknowledgers (2t > m, required at founding), ML-DSA-65
+   signatures in ascending signer order over (reservation, funding
+   reference, height), dated before the freeze and no later than the block
+   that records it, for the holder and the funding on record.
+3. `Resolver::admit_cell(height, cell)`: only for an acknowledged hold.
+
+**The first ordering was wrong, and the tests showed it.** I first had
+acknowledgers sign before the chain charged. An honest acknowledger
+refuses a second holder for a ticket it has acknowledged, so an
+acknowledgment that costs nothing locks the ticket in that acknowledger's
+view: anyone could freeze a lane's tickets without paying. Charging at the
+request closes it: everything that holds a ticket has paid, and
+exhausting a lane costs 2^bits charges [RAN
+`reservations_cost_their_tickets`].
+
+**Double assignment.** Two receipts for one ticket and two holders each
+hold a quorum, and quorums intersect, so some acknowledger signed both.
+`DoubleAssignment::verify` returns exactly those acknowledgers [RAN: with
+acknowledgers 1, 2, 3 signing a second holder after 0, 1, 2 signed the
+first, it names 1 and 2]. The harm is still shown: on a chain view that
+holds the second reservation, the first holder's excluded order opens.
+
+**Tests** [RAN]. `admission_rule_quorum_freeze_funding`: unpaid, reused
+and already-held requests; a held but unacknowledged ticket admits no
+cell; receipts that are short, repeat a signer, are unsorted, name a
+signer outside the roster, carry a bad signature, another date or another
+funding reference; a valid receipt for another holder or funding; a
+receipt dated after its block; at the freeze, an honest acknowledgment, a
+receipt dated at the freeze, and any request or receipt in a block at the
+freeze; and founding records whose quorums need not meet.
+
+### R2.3 One-time hash-based admission keys
+
+**Construction** [READ `src/ots.rs`; grounded in Hülsing, Kudinov, Ronen,
+Yogev, SPHINCS+C, §3 (WOTS+C), paperbin copy]. WOTS+C with 24-byte chain
+values, w = 256, 24 chains, and digest digits whose sum is fixed at 3,060.
+The fixed sum is what replaces the checksum: among digit vectors with one
+sum, the only one that is at least d everywhere is d itself, so a forger
+needs a second (salt, message) with the same digest or a chain inversion.
+Every chain step is tweaked by the key's public seed, the chain and the
+position. The holder is a Keccak commitment to the public seed and the 24
+chain ends, and the verifier rebuilds it, so no public key travels. A
+`OneTimeKey` is consumed by signing. pqtr-tickets-2 builds its admission
+spend (`mint.rs`) on the same primitive.
+
+**Security level** [INFERRED]. 24-byte values: chain inversion costs
+2^192 classically, about 2^96 with Grover. The digest's 192 bits lose
+log2(907) to the fixed sum, so a second preimage of the digit vector
+costs about 2^182 classically, 2^91 with Grover. That is the SLH-DSA-192
+category, beside ML-KEM-768 and ML-DSA-65 elsewhere in the crate. The
+tight proof is the paper's (WOTS+C EU-CMA from WOTS+ and the digest's
+target-collision resistance); I did not redo it for these tweaks.
+
+**Measured** [RAN on an x86-64 build machine at a load average of about 49 to 66,
+so upper bounds; 200 keys].
+
+| | ML-DSA-65 (round 1) | WOTS+C (now) |
+|---|---|---|
+| Cell overhead beside the ciphertext | 5,339 B | **686 B** |
+| Key and holder | not measured | 7.0 ms |
+| Sign, with the signer's own check | not measured | 8.8 ms |
+| Check a cell | not measured | 4.0 ms |
+
+**The cost this moves to validators.** Checking a cell is 3,060 SHAKE256
+calls, about 4 ms here, so a block of 1,024 cells costs each validator
+about 4 s of CPU. w = 16 would cost 48 chains: 1,184-byte signatures
+(1,262-byte cells) and about 360 steps to check, roughly an eighth of the
+time [INFERRED from the step counts, not measured]. I kept w = 256 because
+the brief asked for hundreds of bytes; the choice is one constant pair in
+`ots.rs` and is open (R2.6).
+
+### R2.4 Tests and mutations
+
+[RAN on the committed tree, on a build machine, with a target directory of its own] unit 31
+(29 + 2 for `ots`), `tickets` 15 (12 + 3 new), `extensions` 9,
+`protocol` 11, doc tests 2. Counts are the number of tests each target
+holds.
+
+**Mutations** [RAN]. `research/mutate_tickets.py` holds 48 mutations,
+one per mechanism: the 29 of round 1, rewritten where the code moved, and
+19 new ones for this round's mechanisms. Each run applies one mutation, runs the unit tests,
+`tickets` and `extensions`, lists the failing tests, restores the file
+and compares it byte for byte. A survival needs positive evidence (cargo
+succeeded and all three targets reported a pass). The pass ran on an
+archive of fcefc0e in synced copies with target directories of their own:
+11 on one build machine and 37 on another, because the first was at a load average near 150.
+The runner's lock is now per tree, so copies on one host do not block
+each other.
+
+**48 of 48 killed.** "And N more" counts further failing tests.
+
+| Mutation | Removes | Killed by |
+|---|---|---|
+| no-erasure | resolve_tickets erases the lane after releasing | `excluded_tickets_stay_sealed_after_full_corruption`, `release_all_and_release_nothing` |
+| erase-tag-only | the erasure takes the lane's other outcomes with it | `excluded_tickets_stay_sealed_after_full_corruption` |
+| cover-half-full | a cover node is emitted only for a fully included subtree | `cover_never_derives_a_non_included_ticket`, `default_space_prefix_and_scattered`, `excluded_ticket_end_to_end` and 4 more |
+| cover-root | the cover is minimal (here: the whole space whenever anything is included) | `cell_admission_binds_holder_ticket_and_ciphertext`, `cover_never_derives_a_non_included_ticket`, `default_space_prefix_and_scattered` and 12 more |
+| release-unchecked-master | a master checks its cover against the schedule before publishing | `release_all_and_release_nothing` |
+| release-verify-no-proof | a release is checked against the committed seed tree | `release_all_and_release_nothing`, `release_is_admitted_only_if_it_regenerates_the_key`, `ticket_vector` |
+| release-verify-claimed-space | a release is checked in the lane's ticket space, not the one it claims | `ticketed_lane_end_to_end` |
+| release-verify-any-cover | verify_exact requires the cover of the finalized list | `over_release_and_fork_release_are_evidence`, `ticketed_lane_end_to_end` |
+| cover-not-canonical | a cover with two nodes their parent would replace is refused | `cover_is_exact_minimal_and_canonical` |
+| key-fetch-no-path | a fetched ticket key is checked against the member's root | `marked_key_is_refused` |
+| key-fetch-any-ticket | a fetched key must be the key of the ticket asked for | `marked_key_is_refused` |
+| admit-without-key-match | a disclosure is admitted only if its seed regenerates the policy's key | `mismatched_leaf_is_fraud`, `a_decapsulation_key_opens_its_position_and_no_other`, `release_is_admitted_only_if_it_regenerates_the_key` and 2 more |
+| header-omits-ticket | the policy and the header name the ticket | `admission_rule_quorum_freeze_funding`, `cell_admission_binds_holder_ticket_and_ciphertext`, `double_assignment_is_evidence` and 5 more |
+| opening-no-path | a ticket opening is checked against the member's root | `honest_member_is_never_framed`, `ticket_vector` |
+| seed-leaf-unbound | a seed leaf names its ticket (the path position still binds it) | `ticket_vector` |
+| excluded-any-opening | over-release evidence needs a verified opening | `excluded_ticket_end_to_end`, `honest_member_is_never_framed`, `over_release_and_fork_release_are_evidence` |
+| excluded-any-ticket | over-release evidence needs a ticket outside the finalized list | `cover_never_derives_a_non_included_ticket`, `excluded_ticket_end_to_end`, `honest_member_is_never_framed` and 1 more |
+| equivocation-any-tags | fork evidence needs two outcomes of one lane | `honest_member_is_never_framed`, `over_release_and_fork_release_are_evidence` |
+| fraud-any-key | a fraud proof's key hash is the one committed for the ticket | `honest_member_is_never_framed`, `seeds_that_miss_their_keys_are_fraud`, `two_ticket_leaves_for_one_tag_are_evidence` |
+| double-reserve | a ticket has one holder | `admission_rule_quorum_freeze_funding`, `double_assignment_is_evidence` |
+| admit-any-holder | a cell enters only under the reservation on record | `cell_admission_binds_holder_ticket_and_ciphertext`, `double_assignment_is_evidence` |
+| admit-unacknowledged | a cell enters only once a quorum receipt for its ticket is on record | `admission_rule_quorum_freeze_funding` |
+| cell-unsigned | the holder's one-time key signs the cell | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| cell-other-ticket | the ciphertext names the cell's ticket and no other of the tag | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| cell-unnamed | the ciphertext names the cell's tag at all | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| two-cells-one-ticket | one cell per ticket | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| request-unfunded | a request holds a ticket only if the chain charged it | `admission_rule_quorum_freeze_funding`, `reservations_cost_their_tickets` |
+| request-after-freeze | no request at or after the freeze | `admission_rule_quorum_freeze_funding` |
+| receipt-in-block-after-freeze | no receipt is recorded at or after the freeze | `admission_rule_quorum_freeze_funding` |
+| receipt-from-the-future | a receipt is dated no later than the block that records it | `admission_rule_quorum_freeze_funding` |
+| receipt-dated-after-freeze | no acknowledgment dated at or after the freeze counts | `admission_rule_quorum_freeze_funding` |
+| receipt-short-quorum | a receipt needs threshold acknowledgments | `admission_rule_quorum_freeze_funding` |
+| receipt-repeated-signer | a receipt's acknowledgers are distinct | `admission_rule_quorum_freeze_funding` |
+| receipt-other-holder | a receipt counts only for the holder on record | `admission_rule_quorum_freeze_funding` |
+| receipt-other-funding | a receipt counts only for the funding that was charged | `admission_rule_quorum_freeze_funding` |
+| honest-ack-reassigns | an honest acknowledger acknowledges a ticket for one holder | `double_assignment_is_evidence` |
+| honest-ack-after-freeze | an honest acknowledger stops at the freeze | `admission_rule_quorum_freeze_funding` |
+| quorums-need-not-meet | quorums intersect (2t > m) | `admission_rule_quorum_freeze_funding` |
+| double-assignment-same-holder | double assignment needs two holders | `double_assignment_is_evidence` |
+| double-assignment-one-quorum | both receipts carry a quorum | `double_assignment_is_evidence` |
+| decision-before-commit | a decision exists only after the local commit of the admitting block | `branch_sealing_and_forward_secrecy`, `double_assignment_is_evidence`, `excluded_ticket_end_to_end` and 7 more |
+| committed-height-reopened | no block is applied at a committed height | `resolution_lanes` |
+| commit-backwards | commits only move forward | `resolution_lanes` |
+| lane-open-after-admission | no reservation or cell once the outcome is admitted | `cell_admission_binds_holder_ticket_and_ciphertext` |
+| lost-outcome-is-no-evidence | an opening of a ticket of an outcome that lost is evidence | `excluded_ticket_end_to_end` |
+| excluded-against-any-list | over-release is judged against the decided list | `excluded_ticket_end_to_end` |
+| ots-any-sum | a one-time signature's digest has the fixed digit sum | `digit_sum_is_enforced` |
+| ots-chain-start | a verifier walks each chain from the digit the digest names | `admission_rule_quorum_freeze_funding`, `cell_admission_binds_holder_ticket_and_ciphertext`, `double_assignment_is_evidence` and 7 more |
+
+How the mutations map onto this round's three items:
+- *Release only on a committed decision:* decision-before-commit (killed
+  by ten tests, every test that releases), committed-height-reopened,
+  commit-backwards, lane-open-after-admission.
+- *Over-release checked end to end:* lost-outcome-is-no-evidence,
+  excluded-against-any-list.
+- *Funded:* request-unfunded. *Quorum:* receipt-short-quorum,
+  receipt-repeated-signer, quorums-need-not-meet, honest-ack-reassigns,
+  double-assignment-one-quorum. *Freeze:* request-after-freeze,
+  receipt-in-block-after-freeze, receipt-dated-after-freeze,
+  honest-ack-after-freeze, receipt-from-the-future. *Bound to the
+  record:* receipt-other-holder, receipt-other-funding,
+  admit-unacknowledged.
+- *One-time keys:* ots-any-sum (killed only by the unit test that has the
+  key's owner sign with a salt whose digits miss the sum), ots-chain-start,
+  cell-unsigned.
+
+### R2.5 Process: two commits that are not what their messages say
+
+- **Round 2's first commit is 4c3a27d**, whose message is about
+  docs/perf. I had staged my files in the shared git index while I
+  verified a snapshot of it; another lane's plain `git commit` took the
+  whole index. The content is exactly the tree I had verified (unit 29,
+  `tickets` 15, `extensions` 9, `protocol` 11, doc tests 2 on that
+  snapshot), so I did not rewrite a commit other lanes had built on.
+- **4dffc93 took another lane's README sections** with mine: I committed
+  the working-tree README after it had changed beside my verified
+  snapshot. 937a210 takes them back out; that lane's working tree keeps
+  them.
+- Since then I commit through a private `GIT_INDEX_FILE` built on the
+  current HEAD, compare every file against the verified snapshot, and
+  stop on any difference.
+
+Round 2 commits, on `dev`, unsigned, not pushed:
+- `4c3a27d` (another lane's message): ticketed lanes in the resolver,
+  decision-gated release, funded and quorum-acknowledged reservations;
+- `4dffc93` one-time hash-based admission keys (WOTS+C), cells of 686
+  bytes, the mutation runner for this round;
+- `937a210` takes another lane's README sections back out of 4dffc93;
+- `fcefc0e` the size example measures cells; the runner locks per tree;
+- this report section.
+
+### R2.6 What is open after round 2
+
+- **Validator cost of one-time keys** (R2.3): w = 256 costs about 4 ms of
+  hashing per cell; w = 16 doubles the bytes and cuts the time by about
+  eight. Measure both on a quiet core and choose.
+- **Receipts are ML-DSA-65.** A receipt of t acknowledgers is t × 3,311
+  bytes on chain per reservation (not per cell). An aggregate or a
+  single quorum certificate per block of reservations would cut it.
+- **The acknowledger model is local.** `Acknowledger` keeps its own
+  memory of what it signed; an honest one should acknowledge only what the
+  chain holds. Wiring it to the resolver it runs beside is not done.
+- **Refunds and deposits** are the chain's business through `Funding`;
+  nothing here returns a deposit when a cell comes.
+- From round 1, still open and now in the parallel lane: anonymity,
+  bandwidth, the proof sketch.
+
 ## Round 2, parallel lane (2026-12-21), items 4 to 6: bandwidth, unlinkable admission, proof sketch
 
 A second lane, in the same tree and at the same time as the lane that did
