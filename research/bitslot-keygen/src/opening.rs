@@ -53,13 +53,13 @@ fn judge(
         return Verdict::Ignore;
     }
     let b = &post.body;
-    if digest(b).as_slice() != commit.body || b.len() != 32 + EXT_BYTES + 1152 {
+    if digest(b).as_slice() != commit.body || b.len() != 32 + EXT_BYTES + r.len() * 3 / 2 {
         return Verdict::Blame;
     }
     let Some(blind) = K::decode(b[32..32 + EXT_BYTES].try_into().unwrap()) else {
         return Verdict::Blame;
     };
-    let mut t = vec![F(0); 768];
+    let mut t = vec![F(0); r.len()];
     if !ring::decode_canonical(&b[32 + EXT_BYTES..], &mut t) {
         return Verdict::Blame;
     }
@@ -141,15 +141,16 @@ impl Round<'_> {
         chain: &mut Chain<C>,
         dealers: &[Accepted],
         seed: Hash,
-    ) -> Result<super::Output, Error> {
-        let a = Assignment::new(dealers.len(), seed);
+    ) -> Result<Vec<super::Output>, Error> {
+        let a = Assignment::new(self.p, dealers.len(), seed);
         let mut shares = vec![];
         let mut pending = vec![];
         for v in 0..self.p.n {
             let (s, mut t, blind) = a.local(dealers.iter().map(|d| &d.inbox[v]));
             shares.push(s);
             if self.faults.contains(&Fault::CommittedWrong(v)) {
-                t[0] = t[0] + F(1);
+                let last = t.len() - 1;
+                t[last] = t[last] + F(1);
             }
             let mut body = opening(&t, blind);
             let commit = self
@@ -164,7 +165,7 @@ impl Round<'_> {
             Stage::CommittedT,
             (0..self.p.n).map(|v| self.board.record(Kind::Commit, v)),
         )?;
-        let r = K::sample_shake(b"bitslot/project", &[&coin], 768);
+        let r = K::sample_shake(b"bitslot/project", &[&coin], self.p.keys * 768);
         let total = self.projections(dealers, &a, &r)?;
         let mut valid = vec![];
         let mut blamed = vec![];
@@ -187,22 +188,32 @@ impl Round<'_> {
             }
         }
         let t = reconstruct(self.p.k(), &valid)?;
-        let mut ek = [0; 1184];
-        ring::encode(&t, &mut ek[..1152]);
-        ek[1152..].copy_from_slice(&a.rho);
-        let rejected = (0..self.p.n)
+        let rejected: Vec<_> = (0..self.p.n)
             .filter(|v| !dealers.iter().any(|d| d.id == *v))
             .collect();
-        Ok(super::Output {
-            ek,
-            shares,
-            rejected,
-            blamed,
-            bytes: super::Bytes {
-                posted: self.board.public,
-                private: self.board.private[0],
-            },
-        })
+        let bytes = super::Bytes {
+            posted: self.board.public,
+            private: self.board.private[0],
+        };
+        Ok(a.rho
+            .iter()
+            .enumerate()
+            .map(|(i, rho)| {
+                let mut ek = [0; 1184];
+                ring::encode(&t[i * 768..][..768], &mut ek[..1152]);
+                ek[1152..].copy_from_slice(rho);
+                super::Output {
+                    ek,
+                    shares: shares
+                        .iter()
+                        .map(|v| v[i * 768..][..768].to_vec())
+                        .collect(),
+                    rejected: rejected.clone(),
+                    blamed: blamed.clone(),
+                    bytes,
+                }
+            })
+            .collect())
     }
 }
 

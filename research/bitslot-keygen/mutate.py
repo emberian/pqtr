@@ -63,7 +63,7 @@ def instrument(root):
         ('open signature', '!board.readable(Kind::Open, v, PUBLIC, post)'),
         ('commit signature', '!board.readable(Kind::Commit, v, PUBLIC, commit)'),
         ('commitment', 'digest(b).as_slice() != commit.body'),
-        ('opening length', 'b.len() != 32 + EXT_BYTES + 1152'),
+        ('opening length', 'b.len() != 32 + EXT_BYTES + r.len() * 3 / 2'),
         ('t encoding', '!ring::decode_canonical(&b[32 + EXT_BYTES..], &mut t)'),
         ('fingerprint', 'blind + dot_base_ext(&t, r) != expected'),
     ]:

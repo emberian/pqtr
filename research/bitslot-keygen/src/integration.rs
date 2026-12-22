@@ -134,3 +134,59 @@ fn bitslot_release_checks() {
     assert!(out.release(&ids[..11]).is_err());
     assert!(Output::encapsulate(out.ek).is_none());
 }
+
+#[test]
+fn bitslot_batch_dispute() {
+    let mut phases = vec![];
+    let outputs = session(
+        16,
+        8,
+        |req| {
+            phases.push(req.stage);
+            local_chain(req)
+        },
+        &[Fault::CommittedWrong(7)],
+    )
+    .unwrap();
+    assert_eq!(
+        phases,
+        [
+            Stage::Bits,
+            Stage::Quotient,
+            Stage::Answers,
+            Stage::Qualified,
+            Stage::CommittedT
+        ]
+    );
+    assert_eq!(outputs.len(), 8);
+    for out in &outputs {
+        assert_eq!(out.blamed, [7]);
+        check(out);
+    }
+}
+
+#[test]
+#[ignore = "explicit serial bandwidth sweep"]
+fn bitslot_measure() {
+    for n in [16, 100] {
+        for keys in [1, 8, 96] {
+            let start = Instant::now();
+            let outputs = generate_batch(n, keys, local_chain).unwrap();
+            let elapsed = start.elapsed();
+            assert_eq!(outputs.len(), keys);
+            let mut seen = std::collections::BTreeSet::new();
+            for out in &outputs {
+                assert_eq!(out.bytes, batch_bytes(n, keys));
+                assert!(out.blamed.is_empty() && out.rejected.is_empty());
+                assert!(seen.insert(out.ek));
+                check(out);
+            }
+            let b = outputs[0].bytes;
+            eprintln!(
+                "n={n} keys={keys} {b:?} B/key={:.2} generation={elapsed:?} checks={:?}",
+                (b.private + b.posted) as f64 / keys as f64,
+                start.elapsed() - elapsed
+            );
+        }
+    }
+}

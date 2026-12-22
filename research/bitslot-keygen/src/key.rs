@@ -10,14 +10,33 @@ use pqtr_mpc::{
 };
 
 pub struct Assignment {
-    pub rho: Hash,
-    matrix: Matrix,
+    pub rho: Vec<Hash>,
+    matrices: Vec<Matrix>,
     // Indexed by qualified dealer, then successive (never reused) bit.
     slots: Vec<Vec<(usize, bool)>>,
 }
 
 impl Assignment {
-    pub fn new(count: usize, seed: Hash) -> Self {
+    pub fn new(p: Params, count: usize, seed: Hash) -> Self {
+        let mut slots = vec![vec![]; count];
+        let mut rho = vec![];
+        for key in 0..p.keys {
+            let sub = sha3_256(&[b"bitslot/key", &seed, &(key as u32).to_le_bytes()]);
+            let (r, used) = Self::assign(count, sub);
+            rho.push(r);
+            for (out, chunk) in slots.iter_mut().zip(used) {
+                assert!(chunk.len() <= p.stride);
+                out.extend(chunk.into_iter().map(|(i, b)| (i + key * WIDTH, b)));
+            }
+        }
+        let matrices = rho.iter().copied().map(Matrix::expand).collect();
+        Self {
+            rho,
+            slots,
+            matrices,
+        }
+    }
+    fn assign(count: usize, seed: Hash) -> (Hash, Vec<Vec<(usize, bool)>>) {
         let mut rho = [0; 32];
         shake256(&[b"bitslot/A", &seed], &mut rho);
         let mut flips = [0; WIDTH];
@@ -48,11 +67,7 @@ impl Assignment {
                 }
             }
         }
-        Self {
-            rho,
-            matrix: Matrix::expand(rho),
-            slots,
-        }
+        (rho, slots)
     }
 
     fn terms<'a>(
@@ -69,7 +84,7 @@ impl Assignment {
     }
 
     pub fn local<'a>(&self, rows: impl Iterator<Item = &'a Row>) -> (Vec<F>, Vec<F>, K) {
-        let mut se = vec![F(0) - F(4); WIDTH];
+        let mut se = vec![F(0) - F(4); WIDTH * self.matrices.len()];
         let mut blind = K::ZERO;
         for (d, row) in rows.enumerate() {
             blind = blind + *row.aux.last().unwrap();
@@ -77,20 +92,29 @@ impl Assignment {
                 se[i] = se[i] + x;
             }
         }
-        self.matrix.apply(&mut se);
-        let t = se.split_off(768);
-        (se, t, blind)
+        let mut t = Vec::with_capacity(se.len() / 2);
+        let mut s = Vec::with_capacity(se.len() / 2);
+        for (a, pair) in self.matrices.iter().zip(se.chunks_exact_mut(WIDTH)) {
+            a.apply(pair);
+            s.extend_from_slice(&pair[..768]);
+            t.extend_from_slice(&pair[768..]);
+        }
+        (s, t, blind)
     }
 
     /// Pull back the projection through the public map once. A sparse
     /// dealer contribution then costs one multiply-add per assigned bit.
     pub fn dual(&self, r: &[K]) -> Vec<K> {
-        (0..WIDTH)
-            .map(|i| {
-                let mut basis = [F(0); WIDTH];
-                basis[i] = F(1);
-                self.matrix.apply(&mut basis);
-                dot_base_ext(&basis[768..], r)
+        self.matrices
+            .iter()
+            .zip(r.chunks_exact(768))
+            .flat_map(|(matrix, r)| {
+                (0..WIDTH).map(move |i| {
+                    let mut basis = [F(0); WIDTH];
+                    basis[i] = F(1);
+                    matrix.apply(&mut basis);
+                    dot_base_ext(&basis[768..], r)
+                })
             })
             .collect()
     }
@@ -112,7 +136,7 @@ pub(crate) fn reconstruct(k: usize, points: &[(usize, Vec<F>)]) -> Result<Vec<F>
         .collect();
     let mut secret = vec![];
     for (i, weights) in interpolate(&xs[..k], &targets).chunks_exact(k).enumerate() {
-        let mut row = vec![F(0); 768];
+        let mut row = vec![F(0); points[0].1.len()];
         for (&w, (_, v)) in weights.iter().zip(points) {
             for (y, &x) in row.iter_mut().zip(v) {
                 *y = *y + w * x;
@@ -161,7 +185,7 @@ mod tests {
         for n in [16, 100, 2000] {
             let p = Params::new(n);
             for count in [n, n - p.f] {
-                let a = Assignment::new(count, [7; 32]);
+                let a = Assignment::new(p, count, [7; 32]);
                 let mut counts = [0; WIDTH];
                 for slots in a.slots {
                     assert!(slots.len() <= p.bits());

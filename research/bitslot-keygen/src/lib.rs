@@ -107,7 +107,7 @@ mod tests {
 mod key;
 mod opening;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bytes {
     pub posted: usize,
     pub private: usize,
@@ -117,6 +117,7 @@ pub struct Output {
     pub ek: [u8; 1184],
     pub rejected: Vec<usize>,
     pub blamed: Vec<usize>,
+    /// Total for the whole session. Divide once by the number of outputs.
     pub bytes: Bytes,
     shares: Vec<Vec<pqtr_mpc::field::F>>,
 }
@@ -160,7 +161,25 @@ pub fn generate(n: usize, provider: impl FnMut(Request) -> Coin) -> Result<Outpu
 }
 
 fn run(n: usize, provider: impl FnMut(Request) -> Coin, faults: &[Fault]) -> Result<Output, Error> {
-    let p = Params::new(n);
+    Ok(session(n, 1, provider, faults)?.pop().unwrap())
+}
+
+/// Generate 1..=96 keys in one dealing and opening session (11..=3328 parties).
+pub fn generate_batch(
+    n: usize,
+    keys: usize,
+    provider: impl FnMut(Request) -> Coin,
+) -> Result<Vec<Output>, Error> {
+    session(n, keys, provider, &[])
+}
+
+fn session(
+    n: usize,
+    keys: usize,
+    provider: impl FnMut(Request) -> Coin,
+    faults: &[Fault],
+) -> Result<Vec<Output>, Error> {
+    let p = Params::batch(n, keys);
     let (mut board, keys) = setup(n);
     let mut chain = coin::Chain {
         height: 0,
@@ -186,8 +205,11 @@ mod integration;
 /// Per receiver, including local slots. The chain provides addressing,
 /// finality and randomness. Every signed payload and private path is counted.
 pub fn honest_bytes(n: usize) -> Bytes {
+    batch_bytes(n, 1)
+}
+pub fn batch_bytes(n: usize, keys: usize) -> Bytes {
     use pqtr_mpc::ext::EXT_BYTES;
-    let p = Params::new(n);
+    let p = Params::batch(n, keys);
     let private = n * (wire::size(p, Kind::Bits) + wire::size(p, Kind::Quotient));
     let posted = n
         * (7 * sig::SIG_LEN
@@ -196,6 +218,6 @@ pub fn honest_bytes(n: usize) -> Bytes {
             + 32
             + 32
             + EXT_BYTES
-            + 1152);
+            + 1152 * keys);
     Bytes { private, posted }
 }
