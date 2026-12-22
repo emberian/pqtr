@@ -7,10 +7,10 @@ pub type Word = sharing::Word;
 pub const MAX_X: usize = sharing::MAX_X;
 
 pub fn mul(a: u16, b: u16) -> u16 {
-    sharing::mul(a, b)
+    pqtr_arith::gf16::mul(a, b)
 }
 pub fn inverse(a: u16) -> u16 {
-    sharing::inverse(a)
+    pqtr_arith::gf16::inv(a)
 }
 pub fn split(key: &Word, coeffs: &[Word], n: usize) -> Result<Vec<Word>, Error> {
     sharing::split(key, coeffs, n).map(|s| s.to_vec())

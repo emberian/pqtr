@@ -1,0 +1,9 @@
+# One compiler, formatter and linter for every machine that builds this tree: without the pin
+# the machines disagreed about what "no warnings" means. rustup reads this file from the
+# current directory upwards, so it covers the standalone crates under research/ and demo/ too.
+# Moving the pin is one commit: this line, then `scripts/check-all.sh check clippy fmt wasm test`.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

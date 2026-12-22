@@ -9,7 +9,8 @@
 //!   16 in 32-bit lanes, and tables with at least that many entries; for
 //!   `ntt32_*`, `1 <= layers <= log2(length)` and tables with at least
 //!   `2^layers` entries;
-//! - a lane-wise kernel or a dot product: every operand as long as the first;
+//! - a lane-wise kernel, a dot product or a linear map (`map8`, `map16`):
+//!   every operand as long as the first;
 //! - `ternary_dot_planes`: `count` planes of `row.len()` bytes.
 
 use crate::zq32::{Factor32, Zq32};
@@ -974,5 +975,71 @@ pub(super) unsafe fn zq32_dot_fixed(zq: Zq32, factors: &[Factor32], values: &[u3
             total,
             zq.dot_fixed_portable(&factors[full..], &values[full..]),
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GF(2)-linear maps on bytes and 16-bit words.
+
+/// The same sixteen bytes in both halves, for `_mm256_shuffle_epi8`.
+#[inline(always)]
+unsafe fn table(t: [u8; 16]) -> __m256i {
+    unsafe { _mm256_broadcastsi128_si256(_mm_loadu_si128(t.as_ptr().cast())) }
+}
+
+/// `dst = M(x) ^ dst` if `maps_x`, else `dst = M(dst) ^ x`, on the largest
+/// prefix of whole vectors, whose length is returned.
+#[target_feature(enable = "avx2")]
+pub unsafe fn map8(tables: &[[u8; 16]; 2], x: &[u8], maps_x: bool, dst: &mut [u8]) -> usize {
+    unsafe {
+        let (low, high, m) = (table(tables[0]), table(tables[1]), _mm256_set1_epi8(15));
+        let n = dst.len() / 32 * 32;
+        for at in (0..n).step_by(32) {
+            let p = dst.as_mut_ptr().add(at).cast::<__m256i>();
+            let (a, b) = (
+                _mm256_loadu_si256(x.as_ptr().add(at).cast()),
+                _mm256_loadu_si256(p),
+            );
+            let (v, add) = if maps_x { (a, b) } else { (b, a) };
+            let l = _mm256_shuffle_epi8(low, _mm256_and_si256(v, m));
+            let h = _mm256_shuffle_epi8(high, _mm256_and_si256(_mm256_srli_epi16::<4>(v), m));
+            _mm256_storeu_si256(p, _mm256_xor_si256(add, _mm256_xor_si256(l, h)));
+        }
+        n
+    }
+}
+
+/// [map8] on 16-bit words.
+#[target_feature(enable = "avx2")]
+pub unsafe fn map16(tables: &[[u16; 16]; 4], x: &[u16], maps_x: bool, dst: &mut [u16]) -> usize {
+    unsafe {
+        let low = tables.map(|t| table(t.map(|w| w as u8)));
+        let high = tables.map(|t| table(t.map(|w| (w >> 8) as u8)));
+        // The nibble sits in the low byte of each word; the high byte's
+        // index has its top bit set, which looks up zero.
+        let (m, z) = (_mm256_set1_epi16(15), _mm256_set1_epi16(i16::MIN));
+        let n = dst.len() / 16 * 16;
+        for at in (0..n).step_by(16) {
+            let p = dst.as_mut_ptr().add(at).cast::<__m256i>();
+            let (a, b) = (
+                _mm256_loadu_si256(x.as_ptr().add(at).cast()),
+                _mm256_loadu_si256(p),
+            );
+            let (v, add) = if maps_x { (a, b) } else { (b, a) };
+            let nibbles = [
+                v,
+                _mm256_srli_epi16::<4>(v),
+                _mm256_srli_epi16::<8>(v),
+                _mm256_srli_epi16::<12>(v),
+            ];
+            let (mut l, mut h) = (add, _mm256_setzero_si256());
+            for k in 0..4 {
+                let i = _mm256_or_si256(_mm256_and_si256(nibbles[k], m), z);
+                l = _mm256_xor_si256(l, _mm256_shuffle_epi8(low[k], i));
+                h = _mm256_xor_si256(h, _mm256_shuffle_epi8(high[k], i));
+            }
+            _mm256_storeu_si256(p, _mm256_xor_si256(l, _mm256_slli_epi16::<8>(h)));
+        }
+        n
     }
 }

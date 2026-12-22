@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
 zeroize = "1.9"
+pqtr-arith = { path = "../pqtr-arith" }
 pqtr-core = { path = "../pqtr-core" }
 getrandom = "0.4"
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }

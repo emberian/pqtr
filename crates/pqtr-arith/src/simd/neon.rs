@@ -1,4 +1,5 @@
-//! Advanced SIMD (NEON) kernels for 32-bit lanes. Every aarch64 target has
+//! Advanced SIMD (NEON) kernels for 32-bit lanes and for GF(2)-linear maps
+//! on bytes and 16-bit words. Every aarch64 target has
 //! NEON; the functions are `unsafe` because they read and write through raw
 //! pointers within the bounds their caller in `super` has checked.
 //!
@@ -8,7 +9,8 @@
 //!   power of two, at least 16, and tables with at least that many entries;
 //!   for `ntt32_*`, `1 <= layers <= log2(length)` and tables with at least
 //!   `2^layers` entries;
-//! - a lane-wise kernel or a dot product: every operand as long as the first.
+//! - a lane-wise kernel, a dot product or a linear map (`map8`, `map16`):
+//!   every operand as long as the first.
 //!
 //! There are no kernels here for `q < 2^62`. NEON has no 64-bit lane
 //! multiply, so a Shoup product takes about ten 32-bit multiplies per two
@@ -442,5 +444,53 @@ pub(super) unsafe fn zq32_dot_fixed(zq: Zq32, factors: &[Factor32], values: &[u3
             total,
             zq.dot_fixed_portable(&factors[full..], &values[full..]),
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GF(2)-linear maps on bytes and 16-bit words.
+
+/// `dst = M(x) ^ dst` if `maps_x`, else `dst = M(dst) ^ x`, on the largest
+/// prefix of whole vectors, whose length is returned.
+pub unsafe fn map8(tables: &[[u8; 16]; 2], x: &[u8], maps_x: bool, dst: &mut [u8]) -> usize {
+    unsafe {
+        let (low, high) = (vld1q_u8(tables[0].as_ptr()), vld1q_u8(tables[1].as_ptr()));
+        let m = vdupq_n_u8(15);
+        let n = dst.len() / 16 * 16;
+        for at in (0..n).step_by(16) {
+            let p = dst.as_mut_ptr().add(at);
+            let (a, b) = (vld1q_u8(x.as_ptr().add(at)), vld1q_u8(p));
+            let (v, add) = if maps_x { (a, b) } else { (b, a) };
+            let l = vqtbl1q_u8(low, vandq_u8(v, m));
+            let h = vqtbl1q_u8(high, vshrq_n_u8::<4>(v));
+            vst1q_u8(p, veorq_u8(add, veorq_u8(l, h)));
+        }
+        n
+    }
+}
+
+/// [map8] on 16-bit words, low and high bytes in separate registers.
+pub unsafe fn map16(tables: &[[u16; 16]; 4], x: &[u16], maps_x: bool, dst: &mut [u16]) -> usize {
+    unsafe {
+        let planes = tables.map(|t| vld2q_u8(t.as_ptr().cast()));
+        let m = vdupq_n_u8(15);
+        let n = dst.len() / 16 * 16;
+        for at in (0..n).step_by(16) {
+            let p = dst.as_mut_ptr().add(at).cast::<u8>();
+            let (a, b) = (vld2q_u8(x.as_ptr().add(at).cast()), vld2q_u8(p));
+            let (v, mut y) = if maps_x { (a, b) } else { (b, a) };
+            let nibbles = [
+                vandq_u8(v.0, m),
+                vshrq_n_u8::<4>(v.0),
+                vandq_u8(v.1, m),
+                vshrq_n_u8::<4>(v.1),
+            ];
+            for k in 0..4 {
+                y.0 = veorq_u8(y.0, vqtbl1q_u8(planes[k].0, nibbles[k]));
+                y.1 = veorq_u8(y.1, vqtbl1q_u8(planes[k].1, nibbles[k]));
+            }
+            vst2q_u8(p, y);
+        }
+        n
     }
 }

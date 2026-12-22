@@ -924,6 +924,7 @@ dependencies = [
  "criterion",
  "getrandom",
  "libcrux-ml-kem",
+ "pqtr-arith",
  "pqtr-core",
  "proptest",
  "zeroize",

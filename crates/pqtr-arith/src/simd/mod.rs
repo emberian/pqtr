@@ -366,6 +366,62 @@ impl<'a> Lanes32<'a> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// GF(2)-linear maps on bytes and 16-bit words, by nibble tables in registers.
+
+/// Which operand of `dst = M(..) ^ ..` the slice beside `dst` is.
+#[derive(Clone, Copy)]
+pub(crate) enum Xor<'a, W> {
+    /// `dst[i] ^= M(x[i])`.
+    Data(&'a [W]),
+    /// `dst[i] = M(dst[i]) ^ x[i]`.
+    Accumulator(&'a [W]),
+}
+
+impl<W> Xor<'_, W> {
+    /// The slice, and whether the map acts on it (or on `dst`).
+    #[inline]
+    fn parts(&self) -> (&[W], bool) {
+        match self {
+            Xor::Data(x) => (x, true),
+            Xor::Accumulator(x) => (x, false),
+        }
+    }
+}
+
+macro_rules! linear_map {
+    ($name:ident, $word:ty, $nibbles:literal) => {
+        /// Runs [crate::linear2]'s map on a prefix of `dst` that is a whole
+        /// number of vectors and returns its length; the caller does the
+        /// rest. `tables[k][v]` is the image of `v << 4k`.
+        #[inline]
+        pub(crate) fn $name(
+            tables: &[[$word; 16]; $nibbles],
+            x: Xor<$word>,
+            dst: &mut [$word],
+        ) -> usize {
+            let (x, maps_x) = x.parts();
+            if x.len() != dst.len() {
+                return 0;
+            }
+            #[cfg(target_arch = "x86_64")]
+            if avx2() {
+                // SAFETY: AVX2 was detected; the lengths are equal.
+                return unsafe { avx2::$name(tables, x, maps_x, dst) };
+            }
+            #[cfg(target_arch = "aarch64")]
+            if neon() {
+                // SAFETY: NEON is present; the lengths are equal.
+                return unsafe { neon::$name(tables, x, maps_x, dst) };
+            }
+            let _ = (tables, maps_x);
+            0
+        }
+    };
+}
+linear_map!(map8, u8, 2);
+linear_map!(map16, u16, 4);
+
 #[cfg(test)]
 mod tests {
     use super::*;
