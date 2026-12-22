@@ -89,7 +89,7 @@ pub const MASKS: usize = 2;
 /// corrupted after phase 6 gives up those of every pass. Lowest Core-SVP
 /// of a contribution with its hints, lattice estimator, isotropic bound:
 /// 131.7 bits for one pass, 130.5 for two, 129.7 for three; with the
-/// matrices chosen among 2^64 seeds, 130.2, 128.8 and 127.8. So a third
+/// matrices chosen among 2^64 seeds, 129.9, 128.8 and 127.8. So a third
 /// pass is under 128 on the pessimistic figure.
 pub const MAX_MASKS: usize = 3;
 

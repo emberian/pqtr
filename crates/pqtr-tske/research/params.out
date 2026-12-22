@@ -2,12 +2,12 @@
 usvp beta = 624 bits classical/quantum = 182 / 165
 
 == the projection of one contribution ==
-m = 2048, sigma_d = 1.00, sigma_y = 47.0, rows = 256, E||v||^2 = 827648
-a dealer is named above ||v||^2 = 2.5 * E = 2069120 (entries below 1438: 12 bits)
-honest dealer named: Pr[||x||^2 > 2695] <= 2^-81, then Pr[||v||^2 > 2069120] <= 2^-83.4
-hint leakage: s1(R^T R) about 1876; isotropic width factor (1 + s1/lam^2)^-1/2 = 0.7354
+m = 2048, sigma_d = 1.00, sigma_y = 47.0, rows = 256, E||v||^2 = 827392
+a dealer is named above ||v||^2 = 2.5 * E = 2068480 (entries below 1438: 12 bits)
+honest dealer named: Pr[||x||^2 > 2695] <= 2^-81, then Pr[||v||^2 > 2068480] <= 2^-83.4
+hint leakage: s1(R^T R) about 1876; isotropic width factor (1 + s1/lam^2)^-1/2 = 0.7353
 volume heuristic: 256 of 2048 directions shrink by sqrt(0.683); geometric-mean width factor 0.9765
-with a matrix chosen among 2^64: s1 up to about 2497; isotropic width factor 0.6851
+with a matrix chosen among 2^64: s1 up to about 2497; isotropic width factor 0.6850
 
 == the detection lemma (lemma.py) and the acceptance bound of a sign candidate ==
 lemma.out: RHO_128 = 27.86, RHO_136 = 25.46 (read and compared)
@@ -23,25 +23,25 @@ largest sum of ||v_j||^2: 1.15 E per honest dealer (their sum), 2.5 E per corrup
 
 == modulus: primes c * 2^14 + 1 (512 | q-1 for the ring, share domains of up to 2^14 seats) ==
 q        log2    capacity  AGG2          every validator deals up to   full threshold up to
-557057   19.087  9473      2284722580    n = 1150                      n = 1512
-638977   19.285  10866     3006061079    n = 1513                      n = 1992
-737281   19.492  12538     4002348764    n = 2015                      n = 2649
-786433   19.585  13374     4553874282    n = 2292                      n = 3015
+557057   19.087  9473      2284722580    n = 1151                      n = 1515
+638977   19.285  10866     3006061079    n = 1514                      n = 1992
+737281   19.492  12538     4002348764    n = 2016                      n = 2652
+786433   19.585  13374     4553874282    n = 2293                      n = 3015
 chosen q = 737281 (2^19.492), q-1 = 2^14 * 45: the smallest that carries n = 2000 with every validator dealing
-params.rs: Q = 737281, ETA_Y = 4418, EV2 = 827648, BV2 = 2069120, NOISE_CAP = 12538 (floor), RHO = 25.46, AGG2 = 4002348764 (floor)
+params.rs: Q = 737281, ETA_Y = 4416, EV2 = 827392, BV2 = 2068480, NOISE_CAP = 12538 (floor), RHO = 25.46, AGG2 = 4002348764 (floor)
 lemma range: q / capacity = 58.8 >= 40
 n=16    f=5    budget 0.8% of what q carries; a wider mask would still fit up to sigma_y = 643.0
 n=100   f=33   budget 4.9% of what q carries; a wider mask would still fit up to sigma_y = 253.6
 n=1000  f=333  budget 49.6% of what q carries; a wider mask would still fit up to sigma_y = 74.1
 n=2000  f=666  budget 99.2% of what q carries; a wider mask would still fit up to sigma_y = 47.3
-n=2015  f=671  budget 100.0% of what q carries; a wider mask would still fit up to sigma_y = 47.0
+n=2016  f=671  budget 100.0% of what q carries; a wider mask would still fit up to sigma_y = 47.0
 smallest q of the family by roster, every validator dealing, sigma_y = 47: n=100: 557057, n=500: 557057, n=1000: 557057, n=1500: 638977, n=2000: 737281
 
 == the worst case for the choice of signs: every corrupt dealer at the bound, all projections equal ==
 n=100   f=33   accepted iff |S| <= 43  : probability 1.000000 per candidate (Markov promises 0.333); all 128 refused: 2^-127562
 n=1000  f=333  accepted iff |S| <= 40  : probability 0.971771 per candidate (Markov promises 0.333); all 128 refused: 2^-659
 n=2000  f=666  accepted iff |S| <= 36  : probability 0.848402 per candidate (Markov promises 0.333); all 128 refused: 2^-348
-n=2015  f=671  accepted iff |S| <= 36  : probability 0.835448 per candidate (Markov promises 0.333); all 128 refused: 2^-333
+n=2016  f=671  accepted iff |S| <= 36  : probability 0.835448 per candidate (Markov promises 0.333); all 128 refused: 2^-333
 
 == what signs alone would give, without the projection of the sum ==
 one contribution alone: ||x|| <= 352.2 by ENP24 Lemma 2, 170.1 by the lemma here
@@ -54,40 +54,49 @@ n      f     aligned, beta=352   aligned, beta=170   signs at 2^-128     proved 
 (key norm the modulus must carry, and the smallest prime of the family that carries it)
 
 == Core-SVP for the chosen q: hand formula (primal uSVP only), then the lattice estimator ==
-estimator output: docs/c1/scripts/rerun/out/tske_crate.jsonl, tske_scale.jsonl
+estimator output: docs/c1/scripts/rerun/out/tske_crate.jsonl, tske_scale.jsonl, tske_passes.jsonl
 k=4:
   ct (n=1024, m=1280, CBD2)                            hand beta=493 (144/131) | Core-SVP usvp 144.0 / dual-hybrid 140.2; MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
   key, one honest dealer (n=m=1024, CBD2)              hand beta=493 (144/131) | Core-SVP usvp 144.0 / dual-hybrid 140.2; MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
   key, hint volume heuristic sigma=0.9765              hand beta=491 (143/130) | Core-SVP usvp 143.4 / dual-hybrid 139.6; MATZOV min 164.5 (dual_hybrid, of 8 attacks that returned)
-  key, hint isotropic sigma=0.7354                     hand beta=466 (136/123) | Core-SVP usvp 136.1 / dual-hybrid 131.7; MATZOV min 156.1 (dual_hybrid, of 7 attacks that returned)
+  key, hint isotropic sigma=0.7353                     hand beta=466 (136/123) | Core-SVP usvp 136.1 / dual-hybrid 131.7; MATZOV min 156.1 (dual_hybrid, of 7 attacks that returned)
      share = 2560 B, ciphertext KEM part = 2720 B (u at 20 bits, v at 5 bits)
 k=5:
   ct (n=1280, m=1536, CBD2)                            hand beta=654 (191/173) | Core-SVP usvp 191.0 / dual-hybrid 184.6
   key, one honest dealer (n=m=1280, CBD2)              hand beta=654 (191/173) | Core-SVP usvp 191.0 / dual-hybrid 184.6
   key, hint volume heuristic sigma=0.9765              hand beta=651 (190/173) | Core-SVP usvp 190.1 / dual-hybrid 183.8
-  key, hint isotropic sigma=0.7354                     hand beta=619 (181/164) | Core-SVP usvp 180.8 / dual-hybrid 173.1
+  key, hint isotropic sigma=0.7353                     hand beta=619 (181/164) | Core-SVP usvp 180.8 / dual-hybrid 173.1
      share = 3200 B, ciphertext KEM part = 3360 B (u at 20 bits, v at 5 bits)
 k=4, lowest Core-SVP over the four instances, estimator: 131.7
   key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=25076) | Core-SVP lattice 386.3; MATZOV min 400.6 (lattice, of 1 attacks that returned)
 
+== a contribution with the hints of 1, 2 and 3 projection passes (Core-SVP attacks only) ==
+  1 hint set, isotropic sigma=0.7353                                             | Core-SVP usvp 136.1 / dual-hybrid 131.7
+  1 hint set, matrices chosen among 2^64, isotropic sigma=0.6850                 | Core-SVP usvp 134.3 / dual-hybrid 129.9
+  2 hint sets, isotropic sigma=0.6995                                            | Core-SVP usvp 134.9 / dual-hybrid 130.5
+  2 hint sets, matrices chosen among 2^64, isotropic sigma=0.6519                | Core-SVP usvp 133.2 / dual-hybrid 128.8
+  3 hint sets, isotropic sigma=0.6733                                            | Core-SVP usvp 134.0 / dual-hybrid 129.7
+  3 hint sets, matrices chosen among 2^64, isotropic sigma=0.6278                | Core-SVP usvp 132.3 / dual-hybrid 127.8
+the crate's default is 2 passes (MASKS) and its most is 3 (MAX_MASKS)
+
 == other parameter points (Core-SVP attacks only) ==
-  k=4 q=737281 key, hint isotropic sigma=0.6851                  hand beta=460 (134) | Core-SVP usvp 134.3 / dual-hybrid 130.2
+  k=4 q=737281 key, hint isotropic sigma=0.6850                  hand beta=460 (134) | Core-SVP usvp 134.3 / dual-hybrid 129.9
   k=4 q=737281 key, hint isotropic sigma=0.6784                  hand beta=459 (134) | Core-SVP usvp 134.0 / dual-hybrid 129.9; MATZOV min 154.2 (dual_hybrid, of 7 attacks that returned)
   k=4 q=737281 key, hint isotropic sigma=0.6249                  hand beta=452 (132) | Core-SVP usvp 132.0 / dual-hybrid 127.5
   k=4 q=557057 ct (n=1024, m=1280, CBD2)                         hand beta=506 (148) | Core-SVP usvp 147.8 / dual-hybrid 143.7
   k=4 q=557057 key, one honest dealer (n=m=1024, CBD2)           hand beta=506 (148) | Core-SVP usvp 147.8 / dual-hybrid 143.7
-  k=4 q=557057 key, hint isotropic sigma=0.7354                  hand beta=478 (140) | Core-SVP usvp 139.6 / dual-hybrid 134.6
-  k=4 q=557057 key, hint isotropic sigma=0.6851                  hand beta=472 (138) | Core-SVP usvp 137.8 / dual-hybrid 132.7
+  k=4 q=557057 key, hint isotropic sigma=0.7353                  hand beta=478 (140) | Core-SVP usvp 139.6 / dual-hybrid 134.6
+  k=4 q=557057 key, hint isotropic sigma=0.6850                  hand beta=472 (138) | Core-SVP usvp 137.8 / dual-hybrid 132.7
   k=4 q=557057 key, hint isotropic sigma=0.7622                  hand beta=481 (140) | Core-SVP usvp 140.4 / dual-hybrid 135.4
   k=4 q=557057 key, hint isotropic sigma=0.7143                  hand beta=475 (139) | Core-SVP usvp 138.7 / dual-hybrid 133.8
   k=4 q=638977 ct (n=1024, m=1280, CBD2)                         hand beta=500 (146) | Core-SVP usvp 146.0 / dual-hybrid 141.9
   k=4 q=638977 key, hint isotropic sigma=0.6565                  hand beta=462 (135) | Core-SVP usvp 134.9 / dual-hybrid 130.4
   k=4 q=638977 key, hint isotropic sigma=0.6022                  hand beta=455 (133) | Core-SVP usvp 132.9 / dual-hybrid 127.7
-  k=4 q=638977 key, hint isotropic sigma=0.7354                  hand beta=472 (138) | Core-SVP usvp 137.8 / dual-hybrid 133.0
-  k=4 q=638977 key, hint isotropic sigma=0.6851                  hand beta=466 (136) | Core-SVP usvp 136.1 / dual-hybrid 131.2
+  k=4 q=638977 key, hint isotropic sigma=0.7353                  hand beta=472 (138) | Core-SVP usvp 137.8 / dual-hybrid 133.0
+  k=4 q=638977 key, hint isotropic sigma=0.6850                  hand beta=466 (136) | Core-SVP usvp 136.1 / dual-hybrid 131.2
   k=4 q=786433 ct (n=1024, m=1280, CBD2)                         hand beta=490 (143) | Core-SVP usvp 143.1 / dual-hybrid 139.4
-  k=4 q=786433 key, hint isotropic sigma=0.7354                  hand beta=463 (135) | Core-SVP usvp 135.2 / dual-hybrid 131.1
-  k=4 q=786433 key, hint isotropic sigma=0.6851                  hand beta=457 (133) | Core-SVP usvp 133.4 / dual-hybrid 129.4
+  k=4 q=786433 key, hint isotropic sigma=0.7353                  hand beta=463 (135) | Core-SVP usvp 135.2 / dual-hybrid 131.1
+  k=4 q=786433 key, hint isotropic sigma=0.6850                  hand beta=457 (133) | Core-SVP usvp 133.4 / dual-hybrid 129.4
   k=4 q=2572289 ct (n=1024, m=1280, CBD2)                        hand beta=442 (129) | Core-SVP usvp 129.1 / dual-hybrid 126.1
   k=4 q=2572289 key, hint isotropic sigma=0.6784                 hand beta=413 (121) | Core-SVP usvp 120.6 / dual-hybrid 116.9
   k=5 q=2572289 ct (n=1280, m=1536, CBD2)                        hand beta=588 (172) | Core-SVP usvp 171.7 / dual-hybrid 166.8
@@ -96,9 +105,9 @@ k=4, lowest Core-SVP over the four instances, estimator: 131.7
   k=4 q=3588097 key, hint isotropic sigma=0.6784                 hand beta=402 (117) | Core-SVP usvp 117.4 / dual-hybrid 114.4
   k=5 q=3588097 ct (n=1280, m=1536, CBD2)                        hand beta=573 (167) | Core-SVP usvp 167.3 / dual-hybrid 162.7
   k=5 q=3588097 key, hint isotropic sigma=0.6784                 hand beta=538 (157) | Core-SVP usvp 157.1 / dual-hybrid 151.1
-first three rows: this mask with a matrix chosen among 2^64 (sigma=0.6851); a mask of 40 (0.6784), and it with such a matrix (0.6249)
+first three rows: this mask with a matrix chosen among 2^64 (sigma=0.6850); a mask of 40 (0.6784), and it with such a matrix (0.6249)
 q = 557057 carries n = 1000 with every validator dealing, at sigma_y up to 51 (sigma=0.7622, ground 0.7143)
-q = 638977 carries n = 2000 only with a mask of sigma_y <= 37.7 (sigma=0.6565, ground 0.6022), and n = 1513 at this mask; q = 786433 carries n = 2292 at this mask
+q = 638977 carries n = 2000 only with a mask of sigma_y <= 37.7 (sigma=0.6565, ground 0.6022), and n = 1514 at this mask; q = 786433 carries n = 2293 at this mask
 q = 2572289 and 3588097 are what signs alone, bounded by their 2^-128 tail, would need at n = 1000 and 2000
 
 == sizes per key by roster (bytes; every validator deals; one slot of a large pool) ==
@@ -117,17 +126,17 @@ log2(count) about 2892 (positive: KeyValid alone does not make the key unique)
 Gaussian heuristic of the q-ary lattice: 9403; a second key needs a vector of norm <= 25076 = 2.67 GH
 
 == dealer sets and the collusion threshold at this q ==
-every validator deals (threshold 2f): admitted up to n = 2015
-some dealer set of 2f+1 or more fits (threshold 2f): up to n = 2649
+every validator deals (threshold 2f): admitted up to n = 2016
+some dealer set of 2f+1 or more fits (threshold 2f): up to n = 2652
 n=16    f=5    largest admitted dealer set 16   threshold min(2f, D-1) = 10   of 2f = 10
 n=100   f=33   largest admitted dealer set 100  threshold min(2f, D-1) = 66   of 2f = 66
 n=1000  f=333  largest admitted dealer set 1000 threshold min(2f, D-1) = 666  of 2f = 666
 n=2000  f=666  largest admitted dealer set 2000 threshold min(2f, D-1) = 1332 of 2f = 1332
-n=2015  f=671  largest admitted dealer set 2015 threshold min(2f, D-1) = 1342 of 2f = 1342
-n=2016  f=671  largest admitted dealer set 2015 threshold min(2f, D-1) = 1342 of 2f = 1342
-n=2649  f=882  largest admitted dealer set 1767 threshold min(2f, D-1) = 1764 of 2f = 1764
-n=2650  f=883  largest admitted dealer set 1766 threshold min(2f, D-1) = 1765 of 2f = 1766  (the dealers together hold every key)
-n=3870  f=1289 largest admitted dealer set 1290 threshold min(2f, D-1) = 1289 of 2f = 2578  (the dealers together hold every key)
+n=2016  f=671  largest admitted dealer set 2016 threshold min(2f, D-1) = 1342 of 2f = 1342
+n=2017  f=672  largest admitted dealer set 2015 threshold min(2f, D-1) = 1344 of 2f = 1344
+n=2652  f=883  largest admitted dealer set 1767 threshold min(2f, D-1) = 1766 of 2f = 1766
+n=2653  f=884  largest admitted dealer set 1766 threshold min(2f, D-1) = 1765 of 2f = 1768  (the dealers together hold every key)
+n=3870  f=1289 largest admitted dealer set 1291 threshold min(2f, D-1) = 1290 of 2f = 2578  (the dealers together hold every key)
 n=3871  f=1290 no dealer set of more than f seats fits the noise capacity: refused
 
 == a random dealer committee against a fixed coalition (f or fewer dealers: refused; up to 2f: lower threshold) ==

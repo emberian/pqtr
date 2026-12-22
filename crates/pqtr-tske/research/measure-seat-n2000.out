@@ -1,26 +1,31 @@
-test tests_measure::measure_seat_n2000 ... n = 2000, f = 666, degree = 1332, every seat deals, 1 slot; collusion threshold 1332
+cargo test --release -p pqtr-tske --lib -- tests_measure::measure_seat_n2000 --exact --ignored --nocapture
+22 December 2026, commit 76f34c9, a shared 24-core build box; load average 44.81, 43.33, 35.43 before the three runs and 90.92, 98.00, 80.06 after.
+Times: processor time of the measuring thread, then wall time.
+
+n = 2000, f = 666, degree = 1332, every seat deals, 1 slot; collusion threshold 1332
 projection budget 99.2% of what a sign candidate accepts
-roster and setup: 0.8 s
+roster and setup: 0.7 s
 seat 0, one validator's work per key:
-  phase 1: sample, share to n seats, commit                     0.417 s
-  phase 2: public post and n private openings                   0.081 s
-  verdict on phase 2 (n dealers' fingerprint functionals)       2.642 s
-  phase 3: check n openings against commitments and posts       0.211 s
-  verdict on phase 4 (projection matrix)                        0.002 s
-  phase 5: signed sums under 128 candidates, commit             0.121 s
-  phase 6: release fingerprint, projection, its fingerprint     0.079 s
-  verdict on phase 6                                            0.211 s
-  phase 7: check n dealers' fingerprints and projections        0.828 s
-  verdict on phase 8 (choice of signs, public key)              0.061 s
-projections: ||v||^2 from 588445 to 1122089 (mean 827648, a dealer is named above 2069120)
-signs: candidate 0 of 128; signed sum 35.83% of what is accepted (4002348764)
+  phase 1: sample, share to n seats, commit                     0.344 s cpu     0.366 s wall
+test tests_measure::measure_seat_n2000 has been running for over 60 seconds
+  phase 2: public post and n private openings                   0.040 s cpu     0.040 s wall
+  verdict on phase 2 (n dealers' fingerprint functionals)       1.470 s cpu     1.527 s wall
+  phase 3: check n openings against commitments and posts       0.170 s cpu     0.185 s wall
+  verdict on phase 4 (projection matrix)                        0.002 s cpu     0.002 s wall
+  phase 5: signed sums under 128 candidates, commit             0.073 s cpu     0.077 s wall
+  phase 6: release fingerprint, projection, its fingerprint     0.178 s cpu     0.194 s wall
+  verdict on phase 6                                            1.678 s cpu     2.000 s wall
+  phase 7: check n dealers' fingerprints and projections        1.022 s cpu     1.396 s wall
+  verdict on phase 8 (choice of signs)                          0.118 s cpu     0.274 s wall
+  at the verdict: key shares, erase                             0.010 s cpu     0.011 s wall
+projections: ||v||^2 from 611873 to 1102496 (mean 827392, a dealer is named above 2068480)
+signs: candidate 0 of 128; signed sum 45.60% of what is accepted (4002348764)
 per key, per dealer (signatures of 3309 B per post not counted):
-  sends privately         12394.0 kB (6197 B to each seat)
-  receives privately      12394.0 kB
+  sends privately         13674.0 kB (6837 B to each seat)
+  receives privately      13674.0 kB
   posts, phase 1               33 B
-  posts, phase 2            55915 B (t, and two polynomials per pool)
+  posts, phase 2            26695 B (one polynomial per pool)
   posts, phase 5               35 B (per pool)
-  posts, phase 6            53707 B (release fingerprint, projection; one polynomial per pool)
+  posts, phase 6            82927 B (t, release fingerprint, projection; two polynomials per pool)
   reads from the board   219380.0 kB, and 26472.0 kB of signatures (four posts per seat)
-release: 2891 B per validator plus a 3309 B signature, verified in 0.26 ms; ciphertext 2808 B for an empty message
-machine: 24 cores, shared with other lanes; load average 61.41 when the test started, 55.41 when it ended
+release: 2923 B per validator plus a 3309 B signature, verified in 0.62 ms; ciphertext 2808 B for an empty message

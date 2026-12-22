@@ -6,6 +6,185 @@ Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and t
 
 Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
 
+## Generation that composes with release; a named dealer leaves the key: 22 December 2026
+
+Commits 343f46a, 46b977a, 018a541, 0f19a09, 76f34c9 and the one that carries this text. Added by the lane that followed the one below. Where a statement below disagrees with this section, this section describes the code. "The proof lane" is the Isabelle lane working on generation composed with release; its design note is `docs/tske-composable-generation.md` when it lands.
+
+### Answers first
+
+- **Composition with adaptive release.** The proof lane's two objections to the generation of 8d88df8 were right [READ `dkg.rs`, `validator.rs` at 8d88df8]: every t was on the board in phase 2 while its dealer held the dealing, and the phase-2 polynomial that tied t to the shares had no mask. The generation is changed as that lane decided (§1). A dealer's t now appears in phase 6, in a post the dealer makes by destroying its dealing. No wait and no new phase.
+- **A named dealer no longer costs the pool** (§2). It is named, its contribution is opened and subtracted, and the pool completes in a further projection pass. A pool has 1 to 3 passes (`Setup::masks`, default 2) and is lost only if every pass names a dealer. So f corrupt seats burn at most f/2 pools at the default and f/3 with three passes, where they burned f. **Not "at most f reruns in one pool"**: each pass costs every honest dealer another 256 noisy projections of its contribution, and three sets is what the mask leaves near 128 bits.
+- **Beacon rule** (§3): stated on `release::generation_beacon`, which derives a beacon from the released key of a slot of an earlier pool.
+- **Two defects fixed** (§7), found by a read-only audit: two different round-key layers shared a digest and a signature, so an honest validator could be framed for a double vote; and the projection mask's parameter 4418 was not one the sampler draws, so debug builds panicked in every honest dealing and release builds sampled a narrower mask than the constants assumed. The mask is now `ETA_Y = 4416`, and **every validator may deal up to n = 2016** (was 2015).
+- **Hints over two passes, by the estimator** (§2): 130.5 Core-SVP bits for the default of two passes, 128.8 if the matrices are chosen among 2^64 seeds. One pass: 131.7 and 129.9 (the 129.9 was 130.2 before the mask change).
+- **Not done:** the common projection challenge (§3: the proof lane says how it can be done; not built), and the whole of the kernel switch to `pqtr-arith` (§8). No before/after timings exist.
+
+### 1. Generation as it is now
+
+[READ `dkg.rs` module comment, `validator.rs` module comment; RAN the tests of §6]
+
+| phase | posts | changed |
+|---|---|---|
+| 1 Commit | hash of the slot roots | no |
+| 2 Deal | roots, the masked degree-test polynomial g | t and its tie are gone; the challenge is H(seed1, dealer, roots) |
+| 3, 4 | complaints, answers: commitment and degree only | the tie of t is no longer judged here |
+| 5 ShareCommit | root of a tree with a salted leaf per slot and sign candidate | leaf = H(.., s, mu, salt), salt = H(key, slot, candidate) |
+| 6 Fingerprint | t, its tie wt, h per slot, v, its tie w | t and wt are new here; one challenge H(seed2, dealer, t, v) gives the functionals of both ties |
+| 7 FpComplain | an opening that contradicts h, wt or w | third clause |
+| 8 Reveal | openings of dealers under rebuild | t is rebuilt like v: Lagrange at 0 of A s + e of 2f+1 committed, degree-checked openings |
+
+- The dealer set closes in phase 4 with no t and no projection on the board. **The bias the proof lane pointed at is gone**: which corrupt dealers stay is still chosen once per pool, but before any honest t is visible. A dealer cannot leave after that: a wrong or missing phase-6 post is rebuilt and the dealer stays in.
+- wt has no mask and needs none, by the proof lane's argument: its non-constant coefficients are functionals of the uniform sharing coefficients of e.
+
+**What a seat holds** (`Validator::holdings`; the test `a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict` asserts this table after every phase):
+
+| after | dealing | seed | openings received | copies of s and mu shares, tree, salt key | later-pass hints | key shares |
+|---|---|---|---|---|---|---|
+| 1 | yes | no (erased once the dealing exists) | | | | |
+| 2 to 4 | yes | no | one per dealer | | | |
+| 5 | yes | no | yes | yes | | |
+| 6 to 8 | **no** | no | yes | yes | masks − 1 | |
+| verdict (`settle`) | no | no | **no** | **no** | no | one per slot: s-share, path, salt |
+
+- `Dealing::into_fingerprint(self, ..)` consumes the dealing and returns the phase-6 post and the later-pass hints; `Validator::fingerprint` takes the dealing out of the validator before it calls it. A second call returns nothing.
+- A dealer outside the closed set drops its dealing in phase 5. An abandoned generation erases everything (`abandon`).
+- **Is a wait like pqtr-mpc's needed?** No. There the public key is opened by every party after all have erased. Here each dealer's t is opened by that dealer alone, after it alone has erased; receivers keep their rows through phase 8 for the complaints and the rebuild, and the proof lane simulates those rows from (t, v) for up to 2f seats. A row is a public function of its s-part once T(Y) and V(Y) are fixed. [INFERRED by the proof lane; I checked that the pads it names exist in the code: z enters g with weight 1, mu enters h with weight 1, y enters w through the uniform 8×256 functional, e enters wt through the transposed transform.]
+- **Cost.** +32 B per release or vote share (the salt). Phase 2 loses t and one polynomial; phase 6 gains them. Receivers check one more functional in phase 7.
+
+### 2. A named dealer leaves the key
+
+**Why the sketch of the section below could not be built as written.** [INFERRED]
+- A further pass needs a matrix that is independent of the set of dealers it tests, and that set depends on every projection published so far. So each pass publishes a new projection of every contribution under a new matrix and a new mask: 256 more noisy hints per honest dealer per pass. That is intrinsic. At f passes the hints would give the contribution away, so the number of passes in a pool is capped by the hint budget, not by f.
+- After the change of §1 a dealer has no dealing after phase 6. A pass cannot ask it for a release fingerprint under a new challenge.
+
+**What is built.** [READ `dkg.rs` `conclude`, `after_hint*`; `validator.rs` `hint*`; RAN §6]
+- The seed after phase 4 gives the 128 sign candidates per slot once, and one matrix per pass.
+- In phase 6 a dealer also computes, for each later pass p, v^(p) = R_p·(s, e) + y^(p) with its tie under H(seed2, dealer, p, v^(p)). It keeps them and posts one only if pass p runs.
+- Verdict on a pass: every active dealer with ‖v‖² > BV2 is named. If nobody is: signs are chosen as before. If somebody is and a mask is left: the named leave the active set and the next pass runs, three phases (hints; complaints; reveals of dealers whose hint is rebuilt **and of every named dealer**). If no mask is left the pool is lost, as before.
+- **Shares do not change.** Every validator's committed share, and Ψ, stay the signed sums over the closed dealer set. The public key is the signed sum over the active dealers. The named dealers' s is rebuilt from the reveals and `release::interpolate` subtracts it (`PoolPublic::correction`). So a pass costs no new share commitment and release is unchanged.
+
+**The key bound.** [INFERRED; the per-seed figure is the lemma's of the section below]
+1. Who is named in pass p is a function of the phase-1 commitments and R_0..R_p. A wrong or missing hint is rebuilt to the true projection, so nothing a dealer does after the seed changes it.
+2. The signs and R_(p+1) are other outputs of the same seed. So for each candidate the signed sum over the pass-(p+1) set is fixed before R_(p+1) is drawn, and the lemma applies: per pass 128 × 2^-136.
+3. Per seed: at most masks × 2^-129 that some pass accepts a key over the capacity (2^-128 at the default). "No candidate" per seed: masks × 2^-74.9 by the same Markov bound, per pass.
+- **What the seed must be bound to:** the setup, every post of phases 1 to 4, the beacon after phase 4. Nothing later. A later matrix that took in posts of the pass before it would give the last poster of that pass seeds to try, and it would buy nothing: the named set is already fixed by item 1. So no pass needs a new beacon.
+- **Reused:** commitments, shares, share commitments, Ψ, the sign candidates, every t. **Redrawn:** the matrix and the mask. A reused mask under a new matrix would publish (R_0 − R_1)·(s, e) exactly; the mutation "a later pass reuses the first mask" is that.
+- **No choice among dealer subsets:** the set removed is exactly the set named. Dealers with other faults stay in, as before.
+
+**What it costs.**
+- Always: 256 more shared coordinates per slot per further pass, 640 B per seat and key (§5). [RAN]
+- In a later pass [INFERRED from `wire_len`, not measured]: each active dealer posts 384 B per slot and one polynomial per pool; each validator posts one opening per named dealer, about 6.8 kB per slot at n = 2000, so 13.7 MB of board per named dealer and key. That is the price of the rebuild path, which already existed for a silent dealer and is still unbounded.
+- **Hints.** A dealer corrupted after phase 6 gives up the hints of every pass, so all masks × 256 count as public, as one matrix of masks × 256 rows under the isotropic bound of the section below. [RAN: lattice estimator 6876cd0 on SageMath, the two Core-SVP attacks; instance list `docs/c1/scripts/rerun/specs/tske_passes.json` (written by `params.py --passes-spec`), raw output `rerun/out/tske_passes.jsonl`; `params.out` prints the rows]
+
+| hint sets (passes) | width | primal uSVP | dual-hybrid | width, matrices chosen among 2^64 | dual-hybrid |
+|---|---|---|---|---|---|
+| 1 | 0.7353 | 136.1 | 131.7 | 0.6850 | 129.9 |
+| 2 (default) | 0.6995 | 134.9 | **130.5** | 0.6519 | 128.8 |
+| 3 (`MAX_MASKS`) | 0.6733 | 134.0 | 129.7 | 0.6278 | 127.8 |
+
+  - The right-hand figure assumes the last poster of phase 4 tries 2^64 seeds and that the Gaussian-matrix bound on the top singular value holds for this matrix, which nobody has proved; in 300 sampled matrices the audit saw 3% of spread. With a beacon that meets the rule of §3 the left-hand figure applies.
+  - **Three passes are under 128 on the right-hand figure.** The setup admits them; whoever asks for three should know.
+  - Core-SVP is a step function of the block size, and the input is the width rounded to four digits. The one-pass right-hand figure moved from 130.2 to 129.9 when the mask went from variance 2209 to 2208 (0.6851 to 0.6850).
+
+### 3. The beacon, and the common challenge
+
+- **Rule** (doc comment of `release::generation_beacon`): a beacon is fixed by data that existed before phase 1 opened, is unknown to every coalition of at most 2f seats until the phase it follows is final, and serves one generation and one point. Only the beacon after phase 4 carries a statistical bound; the other two feed challenges with q^-8 per attempt.
+- **If it is known early:** no matrix can be predicted at commitment time, because the seed also takes in the honest posts of phases 2 to 4 (the kernel-vector test stays and passes). The last poster of phase 4 can try seeds, and every per-seed figure becomes per try.
+- **Built:** the released key of a slot of an earlier pool whose round is the height at which the phase closes and whose outcome is `OUTCOME_ANY`, hashed with the new setup id and the point. Bias: that of the earlier pool's key, chosen without sight of this board. Commit-reveal is not built; its bias would be one seed per subset of withheld reveals.
+- **Not built:** tying phases to chain heights (the harness still passes three values), and the first pool's beacon.
+- **The common projection challenge is not built.** Posting v a phase early is ruled out by the proof lane: a dealer corrupted between its v and its erasure gives up (s, e, y) for a public v. Its way to do it: in phase 5 each dealer posts a salted hash of (t, v and the later-pass hints); the functionals of both ties come once from the seed after phase 5, with no dealer, t or v in the hash; in phase 6 the dealer opens the hash, after erasing. A post that does not open it is rebuilt. Phase 7 is then one application of the transposed matrix per validator and slot, and an inner product per dealer. [INFERRED by the proof lane, checked by me only for consistency with the code's phase order.] Not built, not measured.
+- **Does the rerun rule bring the bias back?** No. With t out of phase 2, the corrupt dealers choose who stays before any honest t or v is visible. A pass removes exactly the dealers the board names, and who is named is fixed by the phase-1 commitments and the matrices. A corrupt dealer can commit a contribution or a spare mask that will be named under some matrices and not under others; that makes the dealer set of the key depend on public randomness drawn after its commitment, not on a choice made with any honest value in view.
+
+### 4. What the Isabelle model of generation must now include
+
+- Phase 2 carries no t; the dealer set closes before any t or v exists.
+- Phase 6 carries t and its tie, and the dealer's state after that post is empty except for the later-pass hints, which are a linear image of (s, e, y^(p)) under matrices fixed by the seed.
+- Share leaves are hiding commitments (salted); the seat's state after the verdict is (s-share, path, salt) per slot.
+- Passes: a named set that is a function of commitments and matrices, one matrix per pass from one seed, the same sign candidates in every pass, key = signed sum over the active set, shares = signed sum over the closed set, the difference public. Bound masks × N × ε per seed.
+- The oversize rule itself, which `TSKE_Signs` does not model.
+
+### 5. Sizes and one seat's work, new layout
+
+`measure_seat_n100`, `measure_seat_n1000`, `measure_seat_n2000` at commit 76f34c9: seat 0 runs every phase against a board with all n dealers' real posts, one slot, two passes provisioned, nobody named. Outputs `research/measure-seat-n*.out`. [RAN on a shared 24-core build box, load average 45 before and 91 after; times are processor time of the measuring thread, one run each]
+
+| | n = 100 | n = 1000 | n = 2000 |
+|---|---|---|---|
+| a dealer sends each seat privately, per key | 6709 B | 6805 B | 6837 B |
+| the same with one pass (the section below) | 6069 B | 6165 B | 6197 B |
+| a dealer posts in phase 2, one-slot pool | 1375 B | 13375 B | 26695 B |
+| a dealer posts in phase 6, one-slot pool | 6967 B | 42967 B | 82927 B |
+| a validator reads from the board, one-slot pool | 0.84 MB | 56.4 MB | 219.4 MB |
+| release share (64-slot pool: + 192 B of path) | 2923 B | 2923 B | 2923 B |
+| signed sum of projections, of what is accepted | 2.2% | 19.1% | 45.6% |
+| **one validator's own work per key, one thread** | **0.26 s** | **2.2 s** | **5.1 s** |
+| sample and share its contribution, commit, post (phases 1, 2) | 0.03 s | 0.21 s | 0.38 s |
+| the public verdict on n phase-2 posts | 0.06 s | 0.69 s | 1.47 s |
+| check n openings (phase 3) | 0.01 s | 0.08 s | 0.17 s |
+| signed sums under 128 candidates (phase 5) | 0.01 s | 0.04 s | 0.07 s |
+| its own phase-6 post with the spare hint | 0.04 s | 0.11 s | 0.18 s |
+| the public verdict on n phase-6 posts | 0.07 s | 0.69 s | 1.68 s |
+| check n dealers' three polynomials against its shares (phase 7) | 0.05 s | 0.38 s | 1.02 s |
+| choice of signs, public key, key shares, erase | 0.00 s | 0.04 s | 0.13 s |
+
+- **Private traffic: +640 B per seat and key**, the second mask (256 coordinates at 20 bits): 10.3% to 10.5%. At n = 2000 a dealer sends 13.67 MB per key (was 12.39).
+- **Board traffic is unchanged in total.** t and the polynomial that ties it moved from phase 2 to phase 6: the two posts of a one-slot pool sum to 109,622 B at n = 2000 as they did before (55,915 + 53,707). Per key in a large pool a dealer still posts 29.6 kB at n = 2000.
+- **Release share: +32 B**, the salt.
+- **Times are not comparable with the section below**, which has wall time on another loaded machine (0.29, 2.5 and 4.7 s). What can be said: the same order, and the work that was in the verdict on phase 2 (deriving each dealer's functional of t) is now in the verdict on phase 6. The matrix work of `deal_weights`, `t_weights` and `Projection::apply` is what the kernels of `pqtr-arith` would replace.
+- A later pass was not measured at these sizes. The seven-seat tests run two and three passes.
+
+### 6. Tests and mutations
+
+- `cargo test --release -p pqtr-tske --lib -- --skip measure`: **67 pass**, every test of the crate except the eight measurements. [RAN at 76f34c9 on a build box, in this lane's own tree and target directory; count checked] The two defect tests and an honest generation also pass in a debug build, where the old code panicked. [RAN]
+- New: `a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict`, `a_wiped_dealing_and_a_wiped_opening_hold_nothing`, `dealers_named_in_turn_leave_the_key_and_the_pool_completes` (three passes complete with the five honest dealers' keys; two passes lose the pool and name both), `beacons_come_from_released_keys_of_an_earlier_pool`, `layers_that_differ_never_share_a_digest_or_a_signature`. Rewritten: the trapdoor and stale-challenge dealers act in phase 6 and are rebuilt to their true t; the oversized and kernel-vector dealers leave and the pool completes; a release under a wrong salt is refused; the sampler test covers `Cbd`.
+- Every adversarial run asserts that no pass ran without a named dealer and that no honest dealer was named (`assert_honest_outcome`).
+- `research/mutations.py`: **113 of 113 killed**, none skipped. [RAN as four shards at 76f34c9, each in its own tree; output `research/mutations.out`] 108 entries are in the committed list; five more, another lane's for pad erasure, were in the working tree and ran with them. Of the 108: 82 from before this round, five that replace four older ones whose code moved (the tie of t, the signs on the key and on its fingerprint), and 21 new.
+
+| new or replaced mutation | tests that failed |
+|---|---|
+| the constant of the tie of t is not checked; receivers do not check their point of it; its challenge does not depend on t | `rushing_dealer_…`, `shifting_t_…` |
+| a dealer keeps its dealing after its phase-6 post; the seed outlives the dealing; the verdict does not erase the openings, the copies and tree, the salt key; an erased seat still acts | `a_dealer_erases_before_its_t_…` |
+| a dropped dealing or opening keeps its shares; dropping one does not wipe it | `a_wiped_dealing_…` |
+| share leaves are not salted | `a_release_under_another_sign_candidate_…` |
+| a rebuilt dealer's t is taken as zero | `a_dealer_silent_…`, `rushing_dealer_…` |
+| a named dealer stays in the key; the pool is lost as soon as a dealer is named; a later pass tests under the first matrix; the named dealers' part is not subtracted | `an_oversized_contribution_…`, `dealers_named_in_turn_…` |
+| a later pass reuses the first mask | `dealers_named_in_turn_…` |
+| a vote is verified without range-checking its layer; a layer's digest packs limbs at 20 bits; an unreduced limb is well formed | `layers_that_differ_…` |
+| the binomial sampler takes any parameter | `samplers_have_the_stated_widths` |
+
+- **An earlier run of this round reported 100 of 107 with six skipped and one survivor.** The six had anchors that later commits made stale or ambiguous. The survivor replaced a wipe by `clear()`, which the test could not tell apart; `wipe` now overwrites in place and the test reads the zeros.
+- Not tested: a false hint in a later pass (that rebuild path is exercised only through the code it shares with the first pass); a replay of a first-pass post into a later pass (the phase is in the signed encoding); the generation-beacon function against a chain (heights are the caller's).
+
+### 7. Defects fixed, and wiping
+
+**A layer's digest (0f19a09).** [READ `roundkey.rs`, `bft.rs` before and after; RAN the test in release and debug builds]
+- `Layer::encode` packed correction limbs at 20 bits with nothing having checked that they were below q, and cut list lengths to 8 and 16 bits. A limb of 2^20 beside a 0 encoded like a 0 beside a 1. `Vote::digest` hashes that encoding, and `Evidence::DoubleVote` needs only two verifying votes of one seat that differ. So anyone could turn one honest vote into evidence against its signer. In a debug build the same layer hit an assertion in `pack_bits` before the signature check.
+- Now the encoding writes limbs and lengths in full, as the crate's other signed encodings do, and `Vote::verify` refuses a layer that is not `well_formed` (reduced limbs, lists within their wire length fields) before it computes anything.
+- `layers_that_differ_never_share_a_digest_or_a_signature`: the colliding pair has two digests, the relabelled vote does not verify, the pair is no evidence, and five malformed layers are refused under their sender's own signature. Only the limb pair is a collision of the old encoding; I did not build one from the truncated lengths.
+
+**The mask's parameter (76f34c9).** [READ `field.rs`, `params.rs`; RAN `params.py`, the constants test]
+- `Xof::cbd` reads eta/4 bytes and splits them in two halves, so it draws the stated distribution only when eta is a multiple of 8 (its assertion said 4). At 4418 it drew 4416.
+- **Choice: 4416**, variance 2208. It is what every release-build test, measurement and mutation run has sampled; a byte-aligned parameter keeps the sampler simple; and the difference goes to the capacity, which is the binding constraint at n = 2000 (99.2% used). The other candidate, 4424, lowers the ceiling to 2013.
+- `field::Cbd` is the only way to name a parameter: `Cbd::new` returns None unless eta is 2 or a multiple of 8, and `Cbd::fixed` does not compile for a constant that is not. `EV2` and `BV2` are computed from `ETA_Y`; the constants test pins (4416, 827392, 2068480).
+- What moved: every validator deals up to n = 2016 (2015), full threshold up to 2652 (2649), nothing admitted from 3871 (unchanged), isotropic width 0.7353 (0.7354). The lowest Core-SVP stays 131.7; the figure with a chosen matrix is 129.9 (130.2). [RAN: estimator rows for the changed widths appended to `rerun/out/tske_crate.jsonl` and `tske_scale.jsonl`; `params.out` regenerated, no row "not run"]
+
+**Wiping (018a541, 76f34c9).** The proof lane's rule R3 is "no copy of the contribution exists when the post leaves". It listed copies that were dropped without being overwritten; all are now wiped on drop or before return [READ against its list]:
+- `Dealing::projection`'s copy of (s, e) and R·(s, e) before the mask; `public_t`'s (s, e); in `generate_with` the coefficient, share, row and transform buffers and the fixed secrets of the deviating paths.
+- The packed bytes of a row in `deal_leaf` and of a share in `share_leaf`; the candidate sums of `share_commit`; a receiver's share of a projection.
+- The byte buffers of `Xof::fq_vec` and `cbd`; `Xof::burn` overwrites the reader's own block buffer after a dealing is generated.
+- `Opening` wipes shares and salts on drop; `Dealing` also its salts and trees.
+- **What a test can and cannot show.** `a_wiped_dealing_and_a_wiped_opening_hold_nothing` reads the buffers after `wipe` (in place, all zero) and counts that dropping a dealing, an opening and a validator's dealing runs it. `a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict` asserts what a seat holds after each phase. Freed memory cannot be read from safe code, so the temporaries are covered by reading only. The rule to grep for: a buffer that receives `coef`, `shares`, rows or an opening's shares is `Zeroizing` or wiped.
+- Not covered: copies the compiler makes on the stack (arrays moved by value, such as the `PolyVec` pair in `public_t`, are wiped where they end up, not where they passed through), and the caller of `Validator::new`, which holds the seed; a deployment must hand over its only copy.
+
+### 8. Not done: this round
+
+- **The kernel switch (`Ntt32`, `Fft32`, `mul_lanes`, the ternary kernels) is not started.** No equivalence tests, no before/after timings. §5 is the "before" for whoever does it.
+- The common projection challenge (§3).
+- The audit's resource-exhaustion rows for `bft.rs` and `validator.rs` (unbounded rounds, proposals, releases, opening sizes) and its other wiping suspects. The list had not reached this lane when it stopped.
+- A timing run on isolated cores. §5's times are processor time of one thread on a shared machine.
+- Opening a named dealer costs every validator a full row per slot. Opening only the s-part needs a split leaf.
+- §8 of the section below ("going on after a dealer is named") is superseded by §2 here; its "common projection challenge" and "unpredictable beacon" items stand as §3 says.
+- The sections below say σ_y = 47, `ETA_Y` = 4418, `EV2` = 827648, `BV2` = 2069120, "up to n = 2015" and "2649". The code has 46.99, 4416, 827392, 2068480, 2016 and 2652 (§7). Their other figures were measured on release builds, which already drew the mask at 4416.
+
 ## Signs chosen against a projection of the sum, a sharper detection lemma, n = 2000: 21 December 2026 (night)
 
 Added by the lane that followed the audit fixes. The sections below describe earlier states of the crate and are unchanged apart from pointers here; where a number below disagrees with this section, this section describes the code. Papers named by number: 2026/1920; LNP22 = 2022/284; GHL22 = 2021/1397.

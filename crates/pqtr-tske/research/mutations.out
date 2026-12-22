@@ -1,174 +1,245 @@
+python3 -I crates/pqtr-tske/research/mutations.py --shard=I/4 for I = 0..3, each in its own tree and target directory on a build box.
+22 December 2026, sources of commit 76f34c9; the list as it stood in the working tree (113 entries, five of them another lane's, for the pad erasure in roundkey.rs and bft.rs).
+
+== shard 0/4 ==
 KILLED   a projection over the per-dealer bound names nobody
-           dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_the_pool_abandoned, committing_a_kernel_vector_of_a_guessed_projection_is_caught
-KILLED   public constant of w not checked against t
-           dkg.rs; ran 2, failed: rushing_dealer_cannot_plant_a_trapdoor, shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
-KILLED   receivers do not check their point of w
-           dkg.rs; ran 1, failed: rushing_dealer_cannot_plant_a_trapdoor
-KILLED   degree test g not checked
-           dkg.rs; ran 2, failed: wrong_or_missing_release_fingerprints_are_rebuilt
-KILLED   fingerprint challenge does not depend on the posted t
+           dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, committing_a_kernel_vector_of_a_guessed_projection_is_caught
+KILLED   the challenge of the ties does not depend on the posted t
            dkg.rs; ran 1, failed: shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
-KILLED   projection and signs known before the shares are committed
-           dkg.rs; ran 2, failed: committing_a_kernel_vector_of_a_guessed_projection_is_caught, the_signs_depend_on_the_board_and_the_beacon
-KILLED   phase-2 post not checked against the phase-1 commitment
-           dkg.rs; ran 1, failed: dealing_changed_after_commitment_is_rejected
-KILLED   a complaint with any committed opening convicts the dealer
-           dkg.rs; ran 2, failed: false_complaints_blame_the_complainer, honest_validators_are_never_blamed_under_random_misbehaviour
 KILLED   an answer to a missing-share complaint is accepted unchecked
            dkg.rs; ran 2, failed: withheld_shares_must_be_opened_correctly_on_the_board, honest_validators_are_never_blamed_under_random_misbehaviour
-KILLED   openings not checked against the dealer's Merkle roots
-           dkg.rs; ran 2, failed: false_complaints_blame_the_complainer
-KILLED   release challenge fixed before the share commitments
-           dkg.rs; ran 1, failed: a_share_committed_against_a_guessed_release_challenge_is_rejected
-KILLED   a refuted release fingerprint is not rebuilt
-           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
 KILLED   board admits posts without a valid signature
            dkg.rs; ran 1, failed: board_admits_one_signed_post_per_seat_and_phase
-KILLED   release share not checked against the share commitment
-           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
-KILLED   release signature not checked
-           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
-KILLED   shares dealt at degree f instead of 2f
-           params.rs; ran 2, failed: collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_otherwise, pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
 KILLED   release fingerprint not masked
            validator.rs; ran 1, failed: pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
-KILLED   degree test not masked
-           dkg.rs; ran 1, failed: pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
-KILLED   share released with the precommit instead of after the decision
-           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_without_round_keys_release_after_the_decision
-KILLED   shares of losing outcomes not erased at decision
-           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_of_relocking_leave_the_losing_slot_sealed
 KILLED   a certificate needs only one precommit
            bft.rs; ran 1, failed: a_certificate_below_quorum_releases_nothing
-KILLED   LosingRelease accepts a release of the decided outcome
-           bft.rs; ran 1, failed: losing_and_early_releases_are_evidence_and_honest_releases_are_not
-KILLED   EarlyRelease accepts a release carried one height later
-           bft.rs; ran 3, failed: random_byzantine_schedules_never_open_a_losing_slot, random_byzantine_schedules_with_round_keys_never_open_a_losing_slot
-KILLED   decryption skips the re-encryption check
-           kem.rs; ran 1, failed: honest_generation_release_and_decryption
 KILLED   a locked node prevotes any fresh proposal
            bft.rs; ran 3, failed: a_precommitted_block_that_loses_stays_sealed
-KILLED   round seed does not depend on the round
-           roundkey.rs; ran 3, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote, six_rounds_of_relocking_leave_the_losing_slot_sealed
-KILLED   sealing keys shared at threshold 2f
-           roundkey.rs; ran 2, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer, six_rounds_of_relocking_leave_the_losing_slot_sealed
-KILLED   layer rides on the prevote of a fresh proposal as well
-           bft.rs; ran 2, failed: random_byzantine_schedules_with_round_keys_never_open_a_losing_slot, six_rounds_of_relocking_leave_the_losing_slot_sealed
 KILLED   seed opening not checked against the commitment
            roundkey.rs; ran 2, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
-KILLED   share tags not checked
-           roundkey.rs; ran 2, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share, a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
-KILLED   pads do not depend on the dealer
-           roundkey.rs; ran 1, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer
-KILLED   an absent holder's pad derives from the released seed
-           roundkey.rs; ran 1, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share
 KILLED   layer payload not bound to the block
            roundkey.rs; ran 2, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
-KILLED   shares in a layer not checked against the pool commitment
-           bft.rs; ran 2, failed: the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
-KILLED   vote signature does not cover the layer
-           bft.rs; ran 1, failed: the_fast_path_opens_with_the_deciding_precommits_and_no_other_message
-KILLED   no release after the decision when the certificate does not open the slot
-           bft.rs; ran 2, failed: a_round_without_a_round_key_takes_the_slow_path, the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
 KILLED   round seeds of a decided height are kept
            bft.rs; ran 1, failed: six_rounds_of_relocking_leave_the_losing_slot_sealed
-KILLED   WrongLayer accepts a share of a realised slot
-           bft.rs; ran 2, failed: layers_for_two_values_in_one_round_are_evidence
-KILLED   WrongLayer does not check the vote's signature
-           bft.rs; ran 1, failed: layers_for_two_values_in_one_round_are_evidence
+KILLED   one stand-in seed for every round
+           roundkey.rs; ran 1, failed: stand_in_pads_are_erased_with_the_height
 KILLED   DoubleVote accepts votes of different rounds
            bft.rs; ran 1, failed: six_rounds_of_relocking_leave_the_losing_slot_sealed
-KILLED   release signature does not cover the block
-           release.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
-KILLED   release signature does not cover the slot
-           release.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
-KILLED   a certificate counts one seat's vote repeated
-           bft.rs; ran 1, failed: a_certificate_of_one_seats_vote_repeated_is_rejected
 KILLED   vote signature does not cover the round
            bft.rs; ran 1, failed: votes_bind_the_round_and_early_release_needs_a_certificate
-KILLED   LosingRelease accepts a block without a certificate
-           bft.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
-KILLED   EarlyRelease accepts a block without a certificate
-           bft.rs; ran 1, failed: votes_bind_the_round_and_early_release_needs_a_certificate
-KILLED   interpolation skips the key check
-           release.rs; ran 1, failed: interpolation_refuses_shares_that_do_not_give_the_slot_key
 KILLED   Setup skips the capacity check
-           params.rs; ran 1, failed: setup_admits_every_validator_dealing_up_to_2015
-KILLED   rebuild interpolates openings without the degree test
-           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
-KILLED   Setup admits f or fewer dealers
-           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_2015, setup_refuses_dealer_sets_below_the_threshold_asked_for
-KILLED   Setup ignores the threshold asked for
-           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_2015, setup_refuses_dealer_sets_below_the_threshold_asked_for
+           params.rs; ran 1, failed: setup_admits_every_validator_dealing_up_to_2016
 KILLED   the projection budget assumes an honest dealer
            params.rs; ran 1, failed: projection_budget_assumes_no_honest_dealer
-KILLED   an opening is taken from any channel
-           validator.rs; ran 2, failed: an_opening_on_another_seats_channel_is_dropped, forged_openings_ahead_of_the_honest_ones_change_nothing
-KILLED   the first opening counts, committed or not
-           validator.rs; ran 3, failed: an_uncommitted_opening_does_not_displace_the_dealers_own, honest_validators_are_never_blamed_under_random_misbehaviour
-KILLED   no allowance on a dealer's channel
-           validator.rs; ran 1, failed: an_uncommitted_opening_does_not_displace_the_dealers_own
 KILLED   the board admits posts of any length
            dkg.rs; ran 1, failed: board_refuses_posts_longer_than_any_honest_one
-KILLED   a decision settles the books of other chains
-           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
-KILLED   add_pool ignores the pool's chain
-           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
-KILLED   add_pool ignores the pool's roster
-           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
 KILLED   add_pool takes another seat's book
-           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
-KILLED   add_pool takes a pool of another epoch at a held height
-           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
-KILLED   add_pool keeps the shares of decided heights
-           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
-KILLED   add_pool does not release the realised slot of a decided height
            bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
 KILLED   a proposer carries releases whose share does not verify
            bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
-KILLED   a proposer carries every release of a seat for a slot
-           bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
-KILLED   every sign is plus
-           dkg.rs; ran 2, failed: honest_generation_release_and_decryption, aligned_contributions_do_not_add_up_in_the_key
-KILLED   signs not applied to the public key and its fingerprint
+KILLED   signs not applied to the public key
            dkg.rs; ran 2, failed: honest_generation_release_and_decryption, a_dealer_silent_after_the_signs_stays_in_the_key
-KILLED   signs not applied in the validators' committed sums
-           validator.rs; ran 1, failed: honest_generation_release_and_decryption
-KILLED   signs not applied in the validators' key shares
-           validator.rs; ran 1, failed: honest_generation_release_and_decryption
-KILLED   a sign candidate is accepted without the test
-           dkg.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
 KILLED   the candidate test adds the projections up without the signs
            dkg.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
-KILLED   every sign candidate of a slot is the same
-           dkg.rs; ran 2, failed: aligned_contributions_do_not_add_up_in_the_key, the_signs_depend_on_the_board_and_the_beacon
-KILLED   one sign candidate per slot
-           params.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
-KILLED   the sign seed ignores the posts of phases 2 to 4
-           dkg.rs; ran 1, failed: the_signs_depend_on_the_board_and_the_beacon
 KILLED   the sign seed ignores the beacon
            dkg.rs; ran 1, failed: the_signs_depend_on_the_board_and_the_beacon
-KILLED   a dealer silent after the signs is dropped from the key
-           dkg.rs; ran 2, failed: a_dealer_silent_after_the_signs_stays_in_the_key, wrong_or_missing_release_fingerprints_are_rebuilt
-KILLED   a rebuilt dealer's projection is taken as zero
-           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_the_pool_abandoned
-KILLED   the projection fingerprint's constant is not checked
-           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_the_pool_abandoned
 KILLED   receivers do not check their point of the projection fingerprint
-           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_the_pool_abandoned
-KILLED   projection challenge does not depend on the posted projection
-           dkg.rs; ran 1, failed: the_projection_challenge_binds_the_posted_projection
-KILLED   a release fingerprint is not checked by its receivers
-           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_leaves_the_key
+KILLED   the seed outlives the dealing
+           validator.rs; ran 1, failed: a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict
+KILLED   an erased seat still acts in phase 1
+           validator.rs; ran 1, failed: a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict
+KILLED   a dropped opening keeps its shares
+           dkg.rs; ran 1, failed: a_wiped_dealing_and_a_wiped_opening_hold_nothing
+KILLED   a layer's digest packs its limbs at 20 bits
+           roundkey.rs; ran 1, failed: layers_that_differ_never_share_a_digest_or_a_signature
+KILLED   the pool is lost as soon as a dealer is named
+           dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, dealers_named_in_turn_leave_the_key_and_the_pool_completes
 KILLED   ETA_Y back to 3200
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
+KILLED   the acceptance margin at 1
+           params.rs; ran 2, failed: parameter_constants_follow_from_each_other, setup_admits_every_validator_dealing_up_to_2016
+29 of 29 mutations killed
+source restored; control run: ok
+
+== shard 1/4 ==
+KILLED   the constant of the tie of t is not checked against the posted t
+           dkg.rs; ran 2, failed: rushing_dealer_cannot_plant_a_trapdoor, shifting_t_in_the_kernel_of_a_stale_challenge_is_caught
+KILLED   projection and signs known before the shares are committed
+           dkg.rs; ran 2, failed: committing_a_kernel_vector_of_a_guessed_projection_is_caught, the_signs_depend_on_the_board_and_the_beacon
+KILLED   openings not checked against the dealer's Merkle roots
+           dkg.rs; ran 2, failed: false_complaints_blame_the_complainer
+KILLED   release share not checked against the share commitment
+           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
+KILLED   degree test not masked
+           dkg.rs; ran 1, failed: pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
+KILLED   LosingRelease accepts a release of the decided outcome
+           bft.rs; ran 1, failed: losing_and_early_releases_are_evidence_and_honest_releases_are_not
+KILLED   round seed does not depend on the round
+           roundkey.rs; ran 3, failed: a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   share tags not checked
+           roundkey.rs; ran 2, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share, a_layer_is_bound_to_its_seed_commitment_its_round_and_its_vote
+KILLED   shares in a layer not checked against the pool commitment
+           bft.rs; ran 2, failed: the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
+KILLED   granted pads of a decided height are kept by the node
+           bft.rs; ran 1, failed: six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   erasing a height leaves the seeds
+           roundkey.rs; ran 2, failed: seeds_are_erased_by_height_and_absent_outside_the_epoch, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   release signature does not cover the block
+           release.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
+KILLED   LosingRelease accepts a block without a certificate
+           bft.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
+KILLED   rebuild interpolates openings without the degree test
+           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   an opening is taken from any channel
+           validator.rs; ran 2, failed: an_opening_on_another_seats_channel_is_dropped, forged_openings_ahead_of_the_honest_ones_change_nothing
+KILLED   a decision settles the books of other chains
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool takes a pool of another epoch at a held height
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   a proposer carries every release of a seat for a slot
+           bft.rs; ran 1, failed: a_proposer_carries_one_verified_release_per_seat_and_slot
+KILLED   signs not applied in the validators' committed sums
+           validator.rs; ran 1, failed: honest_generation_release_and_decryption
+KILLED   every sign candidate of a slot is the same
+           dkg.rs; ran 2, failed: aligned_contributions_do_not_add_up_in_the_key, the_signs_depend_on_the_board_and_the_beacon
+KILLED   a dealer silent after the signs is dropped from the key
+           dkg.rs; ran 2, failed: a_dealer_silent_after_the_signs_stays_in_the_key, wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   projection challenge does not depend on the posted projection
+           dkg.rs; ran 1, failed: the_projection_challenge_binds_the_posted_projection
+KILLED   the verdict does not erase the openings
+           validator.rs; ran 1, failed: a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict
+KILLED   share leaves are not salted
+           dkg.rs; ran 1, failed: a_release_under_another_sign_candidate_is_rejected
+KILLED   a dropped opening is not wiped
+           dkg.rs; ran 1, failed: a_wiped_dealing_and_a_wiped_opening_hold_nothing
+KILLED   a layer with an unreduced limb is well formed
+           roundkey.rs; ran 1, failed: layers_that_differ_never_share_a_digest_or_a_signature
+KILLED   a later pass tests under the first matrix
+           dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, dealers_named_in_turn_leave_the_key_and_the_pool_completes
 KILLED   the per-dealer bound at 3 EV2
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
+28 of 28 mutations killed
+source restored; control run: ok
+
+== shard 2/4 ==
+KILLED   receivers do not check their point of the tie of t
+           dkg.rs; ran 1, failed: rushing_dealer_cannot_plant_a_trapdoor
+KILLED   phase-2 post not checked against the phase-1 commitment
+           dkg.rs; ran 1, failed: dealing_changed_after_commitment_is_rejected
+KILLED   release challenge fixed before the share commitments
+           dkg.rs; ran 1, failed: a_share_committed_against_a_guessed_release_challenge_is_rejected
+KILLED   release signature not checked
+           release.rs; ran 1, failed: corrupt_release_shares_are_rejected_and_attributed
+KILLED   share released with the precommit instead of after the decision
+           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_without_round_keys_release_after_the_decision
+KILLED   EarlyRelease accepts a release carried one height later
+           bft.rs; ran 3, failed: random_byzantine_schedules_never_open_a_losing_slot, random_byzantine_schedules_with_round_keys_never_open_a_losing_slot
+KILLED   sealing keys shared at threshold 2f
+           roundkey.rs; ran 2, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   pads do not depend on the dealer
+           roundkey.rs; ran 1, failed: a_layer_opens_with_any_2f_plus_one_seeds_of_its_round_and_no_fewer
+KILLED   vote signature does not cover the layer
+           bft.rs; ran 1, failed: the_fast_path_opens_with_the_deciding_precommits_and_no_other_message
+KILLED   erasing a height leaves the granted pads
+           roundkey.rs; ran 2, failed: seeds_are_erased_by_height_and_absent_outside_the_epoch, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   WrongLayer accepts a share of a realised slot
+           bft.rs; ran 2, failed: layers_for_two_values_in_one_round_are_evidence
+KILLED   release signature does not cover the slot
+           release.rs; ran 1, failed: a_relabelled_honest_release_is_not_evidence
+KILLED   EarlyRelease accepts a block without a certificate
+           bft.rs; ran 1, failed: votes_bind_the_round_and_early_release_needs_a_certificate
+KILLED   Setup admits f or fewer dealers
+           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_2016, setup_refuses_dealer_sets_below_the_threshold_asked_for
+KILLED   the first opening counts, committed or not
+           validator.rs; ran 3, failed: an_uncommitted_opening_does_not_displace_the_dealers_own, honest_validators_are_never_blamed_under_random_misbehaviour
+KILLED   add_pool ignores the pool's chain
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool keeps the shares of decided heights
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   every sign is plus
+           dkg.rs; ran 2, failed: honest_generation_release_and_decryption, aligned_contributions_do_not_add_up_in_the_key
+KILLED   signs not applied in the validators' key shares
+           validator.rs; ran 1, failed: honest_generation_release_and_decryption
+KILLED   one sign candidate per slot
+           params.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
+KILLED   a rebuilt dealer's projection is taken as zero
+           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_leaves_the_key
+KILLED   a release fingerprint is not checked by its receivers
+           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   the verdict does not erase the copies of shares and the tree
+           validator.rs; ran 1, failed: a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict
+KILLED   a rebuilt dealer's t is taken as zero
+           dkg.rs; ran 2, failed: a_dealer_silent_after_the_signs_stays_in_the_key, rushing_dealer_cannot_plant_a_trapdoor
+KILLED   a dropped dealing is not wiped
+           validator.rs; ran 1, failed: a_wiped_dealing_and_a_wiped_opening_hold_nothing
+KILLED   the binomial sampler takes any parameter
+           field.rs; ran 1, failed: samplers_have_the_stated_widths
+KILLED   a later pass reuses the first mask
+           params.rs; ran 1, failed: dealers_named_in_turn_leave_the_key_and_the_pool_completes
 KILLED   the lemma's constant at its one-vector value
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
+28 of 28 mutations killed
+source restored; control run: ok
+
+== shard 3/4 ==
+KILLED   degree test g not checked
+           dkg.rs; ran 2, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   a complaint with any committed opening convicts the dealer
+           dkg.rs; ran 2, failed: false_complaints_blame_the_complainer, honest_validators_are_never_blamed_under_random_misbehaviour
+KILLED   a refuted release fingerprint is not rebuilt
+           dkg.rs; ran 1, failed: wrong_or_missing_release_fingerprints_are_rebuilt
+KILLED   shares dealt at degree f instead of 2f
+           params.rs; ran 2, failed: collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_otherwise, pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key
+KILLED   shares of losing outcomes not erased at decision
+           bft.rs; ran 2, failed: a_precommitted_block_that_loses_stays_sealed, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   decryption skips the re-encryption check
+           kem.rs; ran 1, failed: honest_generation_release_and_decryption
+KILLED   layer rides on the prevote of a fresh proposal as well
+           bft.rs; ran 2, failed: random_byzantine_schedules_with_round_keys_never_open_a_losing_slot, six_rounds_of_relocking_leave_the_losing_slot_sealed
+KILLED   an absent holder's pad derives from the released seed
+           roundkey.rs; ran 1, failed: a_false_or_missing_pad_grant_costs_only_that_holders_share
+KILLED   no release after the decision when the certificate does not open the slot
+           bft.rs; ran 2, failed: a_round_without_a_round_key_takes_the_slow_path, the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid
+KILLED   erasing a height leaves the stand-in seeds
+           roundkey.rs; ran 1, failed: stand_in_pads_are_erased_with_the_height
+KILLED   WrongLayer does not check the vote's signature
+           bft.rs; ran 1, failed: layers_for_two_values_in_one_round_are_evidence
+KILLED   a certificate counts one seat's vote repeated
+           bft.rs; ran 1, failed: a_certificate_of_one_seats_vote_repeated_is_rejected
+KILLED   interpolation skips the key check
+           release.rs; ran 1, failed: interpolation_refuses_shares_that_do_not_give_the_slot_key
+KILLED   Setup ignores the threshold asked for
+           params.rs; ran 2, failed: setup_admits_every_validator_dealing_up_to_2016, setup_refuses_dealer_sets_below_the_threshold_asked_for
+KILLED   no allowance on a dealer's channel
+           validator.rs; ran 1, failed: an_uncommitted_opening_does_not_displace_the_dealers_own
+KILLED   add_pool ignores the pool's roster
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   add_pool does not release the realised slot of a decided height
+           bft.rs; ran 1, failed: a_node_takes_only_its_chains_pools_and_settles_late_ones
+KILLED   signs not applied to the summed release fingerprint
+           dkg.rs; ran 1, failed: honest_generation_release_and_decryption
+KILLED   a sign candidate is accepted without the test
+           dkg.rs; ran 1, failed: aligned_contributions_do_not_add_up_in_the_key
+KILLED   the sign seed ignores the posts of phases 2 to 4
+           dkg.rs; ran 1, failed: the_signs_depend_on_the_board_and_the_beacon
+KILLED   the projection fingerprint's constant is not checked
+           dkg.rs; ran 1, failed: an_oversized_contribution_is_named_and_leaves_the_key
+KILLED   a dealer keeps its dealing after its phase-6 post
+           validator.rs; ran 1, failed: a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict
+KILLED   the verdict does not erase the key of the leaf salts
+           validator.rs; ran 1, failed: a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict
+KILLED   a dropped dealing keeps its shares
+           validator.rs; ran 1, failed: a_wiped_dealing_and_a_wiped_opening_hold_nothing
+KILLED   a vote is verified without range-checking its layer
+           bft.rs; ran 1, failed: layers_that_differ_never_share_a_digest_or_a_signature
+KILLED   a named dealer stays in the key
+           dkg.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, dealers_named_in_turn_leave_the_key_and_the_pool_completes
+KILLED   the named dealers' part is not taken out of the combined key
+           release.rs; ran 2, failed: an_oversized_contribution_is_named_and_leaves_the_key, dealers_named_in_turn_leave_the_key_and_the_pool_completes
 KILLED   the acceptance bound ten times larger
            params.rs; ran 1, failed: parameter_constants_follow_from_each_other
-KILLED   the acceptance margin at 1
-           params.rs; ran 2, failed: parameter_constants_follow_from_each_other, setup_admits_every_validator_dealing_up_to_2015
-86 of 86 mutations killed
-run as four shards (--shard=I/4), each in its own copy of the tree with its own target directory, on the sources as they were before formatting, the last two tests and the new inner loop of Projection::apply; control run of honest_generation after restoring, all 4 shards: ok
+28 of 28 mutations killed
+source restored; control run: ok
+
