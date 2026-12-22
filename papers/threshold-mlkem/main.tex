@@ -1191,7 +1191,9 @@ for the prototype's assignment rule.
 \section{Related work}\label{sec:related}
 
 \para{Exact lattice keys in multiparty computation.} Sharing a random bit as a square root of an opened square is
-a standard method for odd moduli. We cite the form in Damgård et al.~\cite{damgard2013practical}. Rotaru et al.~\cite{rotaru2022actively} use it to generate BGV keys with secrets
+a standard method for odd moduli. We cite the form in Damgård et al.~\cite{damgard2013practical}. Bogetoft et
+al.\ used it in a deployed auction and Bienstock et al.\ use it for ML-DSA, and both attribute it to Damgård,
+Fitzi, Kiltz, Nielsen and Toft~\cite{damgard2006unconditionally,bogetoft2008live,bienstock2026quorus}. Rotaru et al.~\cite{rotaru2022actively} use it to generate BGV keys with secrets
 from a centred binomial or an expected-Hamming-weight distribution under dishonest-majority computation with abort,
 so that the noise analysis is that of a trusted setup. Their key is shared additively among all parties and lives
 modulo two primes, and each shared bit must be carried into both. The published method for that step was attacked:

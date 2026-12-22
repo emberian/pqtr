@@ -489,10 +489,12 @@ Items marked (blocks?) are my judgement; ember decides.
     The same holds for the "we found no earlier" sentences in contributions (iii) and (iv).
 13. **Abstract length.** It is long because the limits are in it. Trim if the house style wants it shorter.
 14. **DOI line** under the affiliation once the deposit exists; cite paper 1 by DOI then.
-15. **Origin of the square-root bit is unverified.** Quorus 2.0 credits Damgård, Fitzi, Kiltz, Nielsen, Toft (TCC 2006);
-    Rotaru et al. and Noah's Ark call the method standard and point to Damgård et al. 2013. The TCC 2006 paper is not
-    on disk. The text now says "a standard method" and cites the 2013 form; open the 2006 paper and cite it if it
-    states the method.
+15. **Origin of the square-root bit: the original is unread.** Quorus 2.0 (§2.4) and Bogetoft et al. (ePrint 2008/068,
+    "Random Bits": "we borrow a trick from [13]") both credit Damgård, Fitzi, Kiltz, Nielsen, Toft (TCC 2006); Rotaru
+    et al. and Noah's Ark call the method standard and point to Damgård et al. 2013, whose Fig. for `Bits` has the
+    fixed square root (ePrint 2012/642). §12 now says "a standard method", cites the 2013 form and the two
+    attributions. The TCC 2006 paper is not on disk: `damgard2006unconditionally` has its title, authors and venue as
+    printed in Bogetoft et al.'s reference list. Open it before deposit.
 16. **Baum, Melissaris, Rachuri, Scholl (ePrint 2023/1548) and Hough et al. (ePrint 2026/1854)** are in the
     related-work notes and not cited: the first restates the replay history, the second surveys LWE key generation.
 
