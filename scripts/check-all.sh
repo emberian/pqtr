@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+# Whole-tree check: every Cargo workspace in the repository, one cargo process at a time.
+#
+#   scripts/check-all.sh                 check, clippy, fmt and wasm for every workspace
+#   scripts/check-all.sh check fmt       only the named stages
+#   scripts/check-all.sh test            every package's fast tests (heavy ones skipped by name, below)
+#   scripts/check-all.sh --only research/srpw check test
+#
+# Stages: check   cargo check --workspace --all-targets
+#         clippy  cargo clippy --workspace --all-targets --no-deps
+#         fmt     cargo fmt -p <each package of the workspace> -- --check
+#         test    cargo test -p <package>, one package at a time, minus heavy_skips()
+#         wasm    cargo check of the browser demo for wasm32-unknown-unknown
+#
+# A workspace is any tracked Cargo.toml with a [workspace] table: the root (crates/*) and each
+# standalone crate under research/ and demo/. Untracked copies are not checked.
+#
+# check and clippy fail on a compile error and on any warning in one of the workspace's own
+# packages. Clippy runs at warning level, not with warnings denied, so that a lint in one crate
+# does not hide the crates that depend on it; warnings of path dependencies outside the
+# workspace are not counted against it (they are counted where that crate is a member).
+#
+# Output: one log per workspace (or package) and stage under $PQTR_CHECK_OUT (default: a fresh
+# temporary directory), and summary.tsv there: workspace, package ("-" for a stage that covers
+# the workspace), stage, result, cargo's exit code, the number of warnings (for fmt: files that
+# differ), seconds, and for tests the passed/failed/ignored/filtered-out counts. The exit
+# status is 0 only when every stage passed everywhere. A failure does not stop the run.
+#
+# The run respects CARGO_TARGET_DIR if the caller sets it; by default each workspace builds
+# into its own target directory.
+
+set -u
+set -o pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 2
+
+only=""
+stages=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --only) only="$2"; shift 2 ;;
+    check|clippy|fmt|test|wasm) stages="$stages $1"; shift ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+[ -n "$stages" ] || stages="check clippy fmt wasm"
+
+out=${PQTR_CHECK_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/pqtr-check.XXXXXX")}
+mkdir -p "$out" || exit 2
+summary="$out/summary.tsv"
+[ -f "$summary" ] || printf 'workspace\tpackage\tstage\tresult\trc\twarnings\tseconds\tpassed\tfailed\tignored\tfiltered\n' > "$summary"
+
+# Tests that are measurements or long simulations, skipped by the fast run: substrings of test
+# paths, passed to the test binary as `--skip`. A crate's owner keeps its line current. Tests
+# marked #[ignore] need no entry. To run what is skipped: `cargo test -p <package> <name>`.
+heavy_skips() { # workspace package
+  case "$1:$2" in
+    .:pqtr-c1)  echo "n100 worst_case_dealers hint_bound_tail" ;;
+    .:pqtr-mpc) echo "n_2000" ;;
+    *) echo "" ;;
+  esac
+}
+
+# Extra arguments to `cargo test` for a workspace. Crates whose manifest sets an optimised
+# [profile.test] run in it; the others are too slow unoptimised and run in release.
+test_args() { # workspace
+  case "$1" in
+    .|research/function-release-rs|research/algebraic-timelock/isogeny/solver-rs) echo "--release" ;;
+    *) echo "" ;;
+  esac
+}
+
+workspaces() {
+  git ls-files '*Cargo.toml' | while read -r m; do
+    if grep -q '^\[workspace\]' "$m"; then dirname "$m"; fi
+  done
+}
+
+# The names of a workspace's own packages, one per line.
+members() { # workspace
+  cargo metadata --no-deps --format-version 1 --manifest-path "$1/Cargo.toml" 2>/dev/null |
+    python3 -c 'import json, sys
+for p in json.load(sys.stdin)["packages"]: print(p["name"])'
+}
+
+# Warnings cargo attributes to a package in a log ("warning: `name` (lib) generated 3 warnings"),
+# summed over its targets.
+package_warnings() { # log package
+  awk -v pkg="\`$2\`" '$1 == "warning:" && $2 == pkg && /generated [0-9]+ warning/ {
+    for (i = 3; i <= NF; i++) if ($i == "generated") n += $(i + 1)
+  } END { print n + 0 }' "$1"
+}
+
+fail=0
+
+record() { # workspace package stage rc warnings seconds [passed failed ignored filtered]
+  local result=ok
+  if [ "$4" -ne 0 ] || [ "$5" -ne 0 ] || [ "${8:-0}" -ne 0 ]; then
+    result=FAIL
+    fail=1
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$1" "$2" "$3" "$result" "$4" "$5" "$6" "${7:-}" "${8:-}" "${9:-}" "${10:-}" >> "$summary"
+  [ "$result" = ok ] || echo "   FAILED: $1 $2 $3 (rc=$4, warnings=$5${8:+, failed tests=$8})" >&2
+}
+
+logname() { # workspace [package]
+  local name
+  name=$(echo "$1" | tr '/' '_'); [ "$1" = . ] && name=workspace
+  echo "$out/$name${2:+.$2}"
+}
+
+# A stage over a whole workspace; warnings are recorded per package.
+run_stage() { # workspace stage command...
+  local ws=$1 stage=$2; shift 2
+  local log t0=$SECONDS rc pkg w total=0
+  log="$(logname "$ws").$stage.log"
+  echo "== $ws: $stage" >&2
+  nice -n 10 "$@" > "$log" 2>&1
+  rc=$?
+  case "$stage" in
+    fmt)
+      w=$(grep '^Diff in ' "$log" | sed -e 's/^Diff in //' -e 's/:[0-9]*:$//' | sort -u | wc -l | tr -d ' ')
+      record "$ws" - fmt "$rc" "$w" "$((SECONDS - t0))" ;;
+    *)
+      for pkg in $(members "$ws"); do
+        w=$(package_warnings "$log" "$pkg")
+        total=$((total + w))
+        record "$ws" "$pkg" "$stage" 0 "$w" 0
+      done
+      # A compile error is recorded against the workspace; the log names the package.
+      [ "$rc" -eq 0 ] && [ "$total" -eq 0 ] && echo "   ok" >&2
+      record "$ws" - "$stage" "$rc" 0 "$((SECONDS - t0))" ;;
+  esac
+}
+
+run_tests() { # workspace package
+  local ws=$1 pkg=$2 log t0=$SECONDS rc skips="" s
+  log="$(logname "$ws" "$pkg").test.log"
+  for s in $(heavy_skips "$ws" "$pkg"); do skips="$skips --skip $s"; done
+  echo "== $ws: test $pkg" >&2
+  # shellcheck disable=SC2046,SC2086
+  nice -n 10 cargo test --manifest-path "$ws/Cargo.toml" -p "$pkg" $(test_args "$ws") -- $skips > "$log" 2>&1
+  rc=$?
+  # "test result: ok. 22 passed; 0 failed; 3 ignored; 0 measured; 1 filtered out; finished in 0.61s"
+  record "$ws" "$pkg" test "$rc" 0 "$((SECONDS - t0))" \
+    "$(awk '/^test result:/ {n += $4} END {print n + 0}' "$log")" \
+    "$(awk '/^test result:/ {n += $6} END {print n + 0}' "$log")" \
+    "$(awk '/^test result:/ {n += $8} END {print n + 0}' "$log")" \
+    "$(awk '/^test result:/ {n += $12} END {print n + 0}' "$log")"
+}
+
+for ws in $(workspaces); do
+  if [ -n "$only" ] && [ "$ws" != "$only" ]; then continue; fi
+  m="$ws/Cargo.toml"
+  for stage in $stages; do
+    case "$stage" in
+      check)  run_stage "$ws" check cargo check --manifest-path "$m" --workspace --all-targets ;;
+      clippy) run_stage "$ws" clippy cargo clippy --manifest-path "$m" --workspace --all-targets --no-deps ;;
+      fmt)
+        # Named packages only: `--all` would also format path dependencies outside the workspace.
+        pkgs=""
+        for pkg in $(members "$ws"); do pkgs="$pkgs -p $pkg"; done
+        # shellcheck disable=SC2086
+        run_stage "$ws" fmt cargo fmt --manifest-path "$m" $pkgs -- --check ;;
+      test)
+        for pkg in $(members "$ws"); do run_tests "$ws" "$pkg"; done ;;
+      wasm)
+        if [ "$ws" = demo/clearing-price/wasm ]; then
+          if rustup target list --installed 2>/dev/null | grep -q '^wasm32-unknown-unknown$'; then
+            run_stage "$ws" wasm cargo check --manifest-path "$m" --target wasm32-unknown-unknown
+          else
+            echo "== $ws: wasm skipped (rustup target wasm32-unknown-unknown is not installed)" >&2
+          fi
+        fi ;;
+    esac
+  done
+done
+
+echo "summary: $summary" >&2
+column -t -s "$(printf '\t')" "$summary" >&2
+exit $fail

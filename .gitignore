@@ -1,2 +1,28 @@
-/target
+# Cargo: the workspace's target, every standalone crate's own, and per-lane ones
+# (CARGO_TARGET_DIR=target-<lane>).
+target/
+/target-*/
 *.profraw
+
+# Python
+__pycache__/
+*.pyc
+
+# LaTeX, under papers/ only (logs and .out files elsewhere are results and are tracked)
+/papers/**/*.aux
+/papers/**/*.bbl
+/papers/**/*.blg
+/papers/**/*.fdb_latexmk
+/papers/**/*.fls
+/papers/**/*.log
+/papers/**/*.nav
+/papers/**/*.out
+/papers/**/*.snm
+/papers/**/*.synctex.gz
+/papers/**/*.toc
+/papers/**/*.vrb
+/papers/**/*.pid
+
+# Editors and the OS
+.DS_Store
+*.swp
