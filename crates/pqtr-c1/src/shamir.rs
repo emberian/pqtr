@@ -10,7 +10,9 @@
 use crate::field::ModCtx;
 use crate::gauss::ShakeRng;
 use crate::ring::primitive_root_of_unity;
+use pqtr_arith::zq62::Fft62;
 use pqtr_core::Hash;
+use zeroize::Zeroize;
 
 /// Random column combinations per decoding. A row off the honest polynomial passes one
 /// combination with probability at most `1/q`, so with `m` rows a decoding goes wrong with
@@ -41,12 +43,15 @@ pub struct Decoded {
 pub struct ShamirCtx {
     pub m: ModCtx,
     pub n: usize,
-    n_fft: usize,
-    log_fft: u32,
-    omega: u64,
+    /// Evaluation at every power of `omega`, a root of unity of order the first power of two
+    /// above `n` (at least 4).
+    domain: Fft62,
     /// Party `i` holds the evaluation at `alphas[i] = omega^(i + 1)`.
     pub alphas: Vec<u64>,
 }
+
+/// Coordinates evaluated together before their values are spread over the parties' rows.
+const SHARE_BATCH: usize = 32;
 
 fn trim(p: &mut Vec<u64>) {
     while p.len() > 1 && *p.last().unwrap() == 0 {
@@ -63,7 +68,6 @@ impl ShamirCtx {
         assert!((1..2048).contains(&n));
         let m = ModCtx::new(q);
         let n_fft = (n + 1).next_power_of_two().max(4);
-        let log_fft = n_fft.trailing_zeros();
         let omega = primitive_root_of_unity(m, n_fft as u64);
         let mut alphas = Vec::with_capacity(n);
         let mut cur = omega;
@@ -74,84 +78,61 @@ impl ShamirCtx {
         Self {
             m,
             n,
-            n_fft,
-            log_fft,
-            omega,
+            domain: Fft62::new(q, n_fft, omega),
             alphas,
         }
     }
 
-    /// Evaluate the polynomial with coefficients `a` (zero-padded to the domain size) at
-    /// `1, omega, ..., omega^(n_fft - 1)`, in place.
-    fn fft_in_place(&self, a: &mut [u64], twiddles: &[u64]) {
-        let n = self.n_fft;
-        let shift = usize::BITS - self.log_fft;
-        for i in 0..n {
-            let j = i.reverse_bits() >> shift;
-            if i < j {
-                a.swap(i, j);
-            }
-        }
-        let mut len = 1usize;
-        while len < n {
-            let stride = n / (2 * len);
-            let mut start = 0usize;
-            while start < n {
-                for j in 0..len {
-                    let w = twiddles[j * stride];
-                    let u = a[start + j];
-                    let v = self.m.mul(w, a[start + j + len]);
-                    a[start + j] = self.m.add(u, v);
-                    a[start + j + len] = self.m.sub(u, v);
-                }
-                start += 2 * len;
-            }
-            len <<= 1;
-        }
-    }
-
-    fn twiddles(&self) -> Vec<u64> {
-        let mut t = Vec::with_capacity(self.n_fft / 2);
-        let mut cur = 1u64;
-        for _ in 0..self.n_fft / 2 {
-            t.push(cur);
-            cur = self.m.mul(cur, self.omega);
-        }
-        t
-    }
-
     /// Share each entry of `secrets` with an independent uniform polynomial of degree `degree`.
-    /// Returns `shares[party][coord]` and the non-constant coefficients `high[j][coord]`
-    /// (coefficient of `X^(j+1)`).
+    /// Returns `shares[party][coord]` and every coefficient, coordinate by coordinate:
+    /// `coeffs[coord * (degree + 1) + k]` is the coefficient of `X^k` (the secret at `k = 0`).
+    ///
+    /// The coefficients are drawn coordinate by coordinate, lowest power first; each
+    /// polynomial is evaluated on the whole domain by one transform.
     pub fn share_with_coeffs(
         &self,
         secrets: &[u64],
         degree: usize,
         rng: &mut ShakeRng,
-    ) -> (Vec<Vec<u64>>, Vec<Vec<u64>>) {
-        assert!(degree < self.n_fft);
-        let tw = self.twiddles();
+    ) -> (Vec<Vec<u64>>, Vec<u64>) {
+        let (width, size) = (degree + 1, self.domain.n);
+        assert!(degree < size);
         let mut shares = vec![vec![0u64; secrets.len()]; self.n];
-        let mut high = vec![vec![0u64; secrets.len()]; degree];
-        let mut buf = vec![0u64; self.n_fft];
-        for (c, &sec) in secrets.iter().enumerate() {
-            buf.fill(0);
-            buf[0] = sec;
-            for j in 1..=degree {
-                let coeff = rng.next_mod_q(self.m.q, self.m.q_bits);
-                buf[j] = coeff;
-                high[j - 1][c] = coeff;
+        let mut coeffs = vec![0u64; secrets.len() * width];
+        let mut values = vec![0u64; SHARE_BATCH * size];
+        for (batch, (secs, coef_rows)) in secrets
+            .chunks(SHARE_BATCH)
+            .zip(coeffs.chunks_mut(SHARE_BATCH * width))
+            .enumerate()
+        {
+            for ((&sec, row), buf) in secs
+                .iter()
+                .zip(coef_rows.chunks_exact_mut(width))
+                .zip(values.chunks_exact_mut(size))
+            {
+                row[0] = sec;
+                for slot in &mut row[1..] {
+                    *slot = rng.next_mod_q(self.m.q, self.m.q_bits);
+                }
+                buf[..width].copy_from_slice(row);
+                buf[width..].fill(0);
+                self.domain.evaluate(buf);
             }
-            self.fft_in_place(&mut buf, &tw);
+            let first = batch * SHARE_BATCH;
             for (p, row) in shares.iter_mut().enumerate() {
-                row[c] = buf[p + 1];
+                for (k, slot) in row[first..first + secs.len()].iter_mut().enumerate() {
+                    *slot = values[k * size + p + 1];
+                }
             }
         }
-        (shares, high)
+        values.zeroize();
+        (shares, coeffs)
     }
 
     pub fn share(&self, secrets: &[u64], degree: usize, rng: &mut ShakeRng) -> Vec<Vec<u64>> {
-        self.share_with_coeffs(secrets, degree, rng).0
+        let (shares, mut coeffs) = self.share_with_coeffs(secrets, degree, rng);
+        coeffs.zeroize();
+        shares
     }
 
     #[inline]

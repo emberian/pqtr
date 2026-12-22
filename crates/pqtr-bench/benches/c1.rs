@@ -2,6 +2,8 @@
 //! Gaussian sampling, Shamir and Reed-Solomon on the radix-2 domain, V3S
 //! proving and checking, DKG and Prep dealings, the identity-based KEM.
 use criterion::{BatchSize, Throughput, criterion_group, criterion_main};
+use pqtr_arith::ternary;
+use pqtr_arith::zq62::Zq62;
 use pqtr_bench::{CpuTime, Rng};
 use pqtr_c1::dealing::{self, DealingSpec, Received};
 use pqtr_c1::field::ModCtx;
@@ -177,7 +179,7 @@ fn v3s_parts(c: &mut C) {
     let mut g = c.benchmark_group("c1/v3s");
     g.sample_size(10);
     let params = C1Params::P_R4096;
-    let m = ModCtx::new(params.q);
+    let zq = Zq62::new(params.q);
     let session = SessionId {
         kind: SessionKind::Prep,
         chain: 1,
@@ -186,7 +188,7 @@ fn v3s_parts(c: &mut C) {
     };
     for dim in [params.d, 2 * params.d] {
         let mut ctr = 0u64;
-        // Uncached: a fresh root each time, as for each dealing a validator receives.
+        // A fresh root each time, as for each dealing a validator receives.
         g.bench_function(format!("challenge-derive/384x{dim}"), |b| {
             b.iter(|| {
                 ctr += 1;
@@ -212,7 +214,7 @@ fn v3s_parts(c: &mut C) {
         });
         let x = fq(&mut rng, params.q, dim);
         g.bench_function(format!("apply-mod-q/384x{dim}"), |b| {
-            b.iter(|| ch.apply_mod_q(m, black_box(&x)))
+            b.iter(|| ternary::apply(zq, ch.entries(), dim, black_box(&x)))
         });
     }
     g.finish();
@@ -259,8 +261,9 @@ fn dealings(c: &mut C) {
             )
         });
         let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [0; 32], &mut r);
-        // The challenge matrix is memoised after the first call: this is the cached cost.
-        g.bench_function(format!("{label}/receive-cached-challenge/n{n}"), |b| {
+        // The header checks (the harness keeps the signature's verdict), the envelope, and
+        // both blocks with their challenge matrices.
+        g.bench_function(format!("{label}/receive/n{n}"), |b| {
             b.iter(|| {
                 let got = dealing::receive(
                     &spec,

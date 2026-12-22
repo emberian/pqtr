@@ -34,12 +34,14 @@
 use crate::gauss::{GaussianSampler, ShakeRng};
 use crate::msg::{Hasher, PAIR_KEY_CTX, Roster, Signable, Signed, ValidatorKeys, pair_key_digest};
 use crate::pack::{pack_bits, unpack_bits};
+use crate::par;
 use crate::params::{Setup, V3S_ROWS};
 use crate::shamir::ShamirCtx;
 use crate::v3s::{self, SessionId, SessionKind, V3sOpening, V3sProof, V3sSpec};
 use pqtr_core::{
     Hash, body, keccak,
     merkle::{Path as MerklePath, Tree as MerkleTree},
+    shake_lanes,
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -565,6 +567,18 @@ pub fn header_valid(
             .all(|(b, p)| v3s::verify_public(shamir.m, b, p).is_ok())
 }
 
+/// The powers of `party`'s evaluation point for each block of the session.
+fn party_points(spec: &DealingSpec, shamir: &ShamirCtx, party: usize) -> Vec<v3s::PartyPoint> {
+    spec.blocks
+        .iter()
+        .map(|b| v3s::PartyPoint::new(shamir, party, b.degree))
+        .collect()
+}
+
+/// A ciphertext for one recipient with the header that should commit to it and the session
+/// key to open it with.
+type Sealed<'a> = (&'a DealHeader, [u8; 32], &'a [u8]);
+
 fn open_envelope(
     spec: &DealingSpec,
     shamir: &ShamirCtx,
@@ -573,23 +587,52 @@ fn open_envelope(
     key: &[u8; 32],
     ct: &[u8],
 ) -> Option<Vec<V3sOpening>> {
-    let pt = body::open(key, &envelope_aad(&spec.session, header.dealer, recipient), ct).ok()?;
-    let openings = decode_openings(spec, shamir.m.q, &pt)?;
-    // Callers have checked the header, which includes the public part of every proof.
-    for (b, (block, opening)) in spec.blocks.iter().zip(&openings).enumerate() {
-        v3s::verify_share(
-            block,
-            shamir,
-            &spec.session,
-            b as u8,
-            header.dealer,
-            recipient,
-            &header.proofs[b],
-            opening,
-        )
-        .ok()?;
+    let points = party_points(spec, shamir, recipient);
+    open_envelopes(spec, shamir, recipient, &points, &[(header, *key, ct)])
+        .pop()
+        .flatten()
+}
+
+/// Decrypt the ciphertexts several dealers addressed to `recipient` and check what they hold:
+/// for each, the openings if it decrypts to openings that pass the V3S share check. The verdict
+/// on a ciphertext is the one it gets alone; the share checks of one block run side by side
+/// ([`v3s::verify_shares`]).
+fn open_envelopes(
+    spec: &DealingSpec,
+    shamir: &ShamirCtx,
+    recipient: usize,
+    points: &[v3s::PartyPoint],
+    sealed: &[Sealed],
+) -> Vec<Option<Vec<V3sOpening>>> {
+    let mut opened: Vec<Option<Vec<V3sOpening>>> = sealed
+        .iter()
+        .map(|(header, key, ct)| {
+            let aad = envelope_aad(&spec.session, header.dealer, recipient);
+            let pt = body::open(key, &aad, ct).ok()?;
+            decode_openings(spec, shamir.m.q, &pt)
+        })
+        .collect();
+    // Callers have checked the headers, which includes the public part of every proof.
+    for (b, block) in spec.blocks.iter().enumerate() {
+        let live: Vec<usize> = (0..sealed.len()).filter(|&i| opened[i].is_some()).collect();
+        let shares: Vec<v3s::DealtShare> = live
+            .iter()
+            .filter_map(|&i| {
+                Some(v3s::DealtShare {
+                    dealer: sealed[i].0.dealer,
+                    proof: &sealed[i].0.proofs[b],
+                    opening: &opened[i].as_ref()?[b],
+                })
+            })
+            .collect();
+        let verdicts = v3s::verify_shares(block, shamir, &spec.session, b as u8, &points[b], &shares);
+        for (&i, verdict) in live.iter().zip(&verdicts) {
+            if verdict.is_err() {
+                opened[i] = None;
+            }
+        }
     }
-    Some(openings)
+    opened
 }
 
 pub enum Received {
@@ -599,6 +642,9 @@ pub enum Received {
     /// The header fails a public check; the dealer is unqualified for everyone.
     HeaderInvalid,
 }
+
+/// One dealer's header and the envelope that reached the receiving party, if one did.
+pub type Incoming<'a> = (&'a Signed<DealHeader>, Option<&'a Envelope>);
 
 /// Check one dealer's header and the envelope it gave party `me`, whether the envelope came
 /// directly or through an [`Answer`].
@@ -610,24 +656,73 @@ pub fn receive(
     header: &Signed<DealHeader>,
     envelope: Option<&Envelope>,
 ) -> Received {
-    if !header_valid(spec, shamir, roster, header) {
-        return Received::HeaderInvalid;
-    }
+    receive_many(spec, shamir, roster, keys, &[(header, envelope)], 1)
+        .pop()
+        .expect("one result per dealing")
+}
+
+/// [`receive`] for many dealers of one session, on up to `threads` threads: the result for
+/// each dealing, in order. Each result is the one [`receive`] gives for that dealing alone,
+/// whatever the other dealings hold and whatever `threads` is. The dealings are independent;
+/// they are taken a few at a time so that their challenge matrices are expanded together.
+pub fn receive_many(
+    spec: &DealingSpec,
+    shamir: &ShamirCtx,
+    roster: &Roster,
+    keys: &ValidatorKeys,
+    dealings: &[Incoming],
+    threads: usize,
+) -> Vec<Received> {
+    let points = party_points(spec, shamir, keys.index);
+    par::map_chunks(dealings, shake_lanes::width(), threads, |group| {
+        receive_group(spec, shamir, roster, keys, &points, group)
+    })
+}
+
+fn receive_group(
+    spec: &DealingSpec,
+    shamir: &ShamirCtx,
+    roster: &Roster,
+    keys: &ValidatorKeys,
+    points: &[v3s::PartyPoint],
+    group: &[Incoming],
+) -> Vec<Received> {
     let me = keys.index;
-    let dealer = header.signer;
-    let Some(env) = envelope.filter(|e| e.committed_under(&header.body, me, shamir.n)) else {
-        return Received::Complain(ComplaintKind::Missing);
-    };
-    let key = session_key(&keys.pair_in[dealer], &spec.session, dealer, me);
-    match open_envelope(spec, shamir, &header.body, me, &key, &env.ct) {
-        Some(openings) => Received::Accepted(openings.into_iter().map(|o| o.x_share).collect()),
-        None => Received::Complain(ComplaintKind::Open {
-            ct: env.ct.clone(),
-            env_path: env.env_path.clone(),
-            pair_key: keys.pair_in[dealer],
-            pair_sig: keys.pair_in_sig.from_dealer(dealer),
-        }),
+    let mut out: Vec<Option<Received>> = group.iter().map(|_| None).collect();
+    // The dealings with a valid header and a committed envelope: their place in the group,
+    // the envelope, and the ciphertext with its key.
+    let mut committed: Vec<(usize, &Envelope)> = Vec::new();
+    let mut sealed: Vec<Sealed> = Vec::new();
+    for (at, &(header, envelope)) in group.iter().enumerate() {
+        if !header_valid(spec, shamir, roster, header) {
+            out[at] = Some(Received::HeaderInvalid);
+            continue;
+        }
+        let dealer = header.signer;
+        let Some(env) = envelope.filter(|e| e.committed_under(&header.body, me, shamir.n)) else {
+            out[at] = Some(Received::Complain(ComplaintKind::Missing));
+            continue;
+        };
+        let key = session_key(&keys.pair_in[dealer], &spec.session, dealer, me);
+        committed.push((at, env));
+        sealed.push((&header.body, key, env.ct.as_slice()));
     }
+    let opened = open_envelopes(spec, shamir, me, points, &sealed);
+    for ((at, env), openings) in committed.into_iter().zip(opened) {
+        let dealer = env.dealer;
+        out[at] = Some(match openings {
+            Some(openings) => Received::Accepted(openings.into_iter().map(|o| o.x_share).collect()),
+            None => Received::Complain(ComplaintKind::Open {
+                ct: env.ct.clone(),
+                env_path: env.env_path.clone(),
+                pair_key: keys.pair_in[dealer],
+                pair_sig: keys.pair_in_sig.from_dealer(dealer),
+            }),
+        });
+    }
+    out.into_iter()
+        .map(|r| r.expect("every dealing has a result"))
+        .collect()
 }
 
 /// Measurement harness only. Decrypts the envelope and takes the shares without checking the
@@ -883,12 +978,40 @@ impl DealingState {
         envelope: Option<&Envelope>,
         check: bool,
     ) -> Option<Signed<Complaint>> {
-        let dealer = header.signer;
         let received = if check {
             receive(&self.spec, shamir, roster, keys, header, envelope)
         } else {
             receive_without_share_check(&self.spec, shamir, roster, keys, header, envelope)
         };
+        self.note_received(keys, header.signer, received)
+    }
+
+    /// Round 2 for many dealers at once: what [`Self::on_dealing`] returns for each, in order.
+    /// The checks run on up to `threads` threads ([`receive_many`]); the state then changes in
+    /// the order of `dealings`, as if they had been handed over one at a time.
+    pub fn on_dealings(
+        &mut self,
+        shamir: &ShamirCtx,
+        roster: &Roster,
+        keys: &ValidatorKeys,
+        dealings: &[Incoming],
+        threads: usize,
+    ) -> Vec<Option<Signed<Complaint>>> {
+        let received = receive_many(&self.spec, shamir, roster, keys, dealings, threads);
+        dealings
+            .iter()
+            .zip(received)
+            .map(|((header, _), r)| self.note_received(keys, header.signer, r))
+            .collect()
+    }
+
+    /// Keep an accepted share, or sign the complaint that the result calls for.
+    fn note_received(
+        &mut self,
+        keys: &ValidatorKeys,
+        dealer: usize,
+        received: Received,
+    ) -> Option<Signed<Complaint>> {
         let kind = match received {
             Received::Accepted(shares) => {
                 self.pending.insert(dealer, shares);

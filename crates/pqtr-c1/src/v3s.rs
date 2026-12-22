@@ -7,16 +7,24 @@
 //! share when its leaf is in the tree, `R [x]_i + [y]_i = v(alpha_i)`, and `||v(0)||_2 <= B'`.
 //!
 //! The challenge is drawn from the hash only after the root commits to every share.
+//!
+//! The arithmetic is `pqtr-arith`'s: sharing by one transform per coordinate, the dealer's
+//! projections accumulated column by column, a party's check as dot products of the ternary
+//! rows with its share. Nothing here branches on a share, a coefficient or a secret, or uses
+//! one as an index. A party that checks the dealings of several dealers reads their challenge
+//! matrices side by side from batched SHAKE256 ([`verify_shares`]).
 
 use crate::field::ModCtx;
 use crate::gauss::{GaussianSampler, ShakeRng};
 use crate::shamir::ShamirCtx;
+use pqtr_arith::ternary::{self, Accumulator, Limbs};
+use pqtr_arith::zq62::{Factor, Zq62};
 use pqtr_core::{
     Hash, keccak,
     merkle::{Path as MerklePath, Tree as MerkleTree},
+    shake_lanes::{self, ShakeLanes},
 };
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use zeroize::Zeroize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SessionKind {
@@ -160,88 +168,89 @@ impl ChallengeInput<'_> {
     }
 }
 
-type ChallengeCache = Mutex<(HashMap<Hash, Arc<Challenge>>, Vec<Hash>, usize)>;
-static CACHE: OnceLock<ChallengeCache> = OnceLock::new();
-/// Bytes of expanded matrices kept by the process-wide memo of [`Challenge::derive`].
-const CACHE_BYTES: usize = 1 << 30;
+impl ChallengeInput<'_> {
+    /// The input of the SHAKE256 stream the matrix is read from.
+    fn stream_input(&self) -> Vec<u8> {
+        shake_lanes::framed(&[b"c1v2/H_R/expand", &self.digest()])
+    }
+}
+
+/// The rows of several challenge matrices of one shape, read side by side: the next row of
+/// every matrix at each step. Independent SHAKE256 streams cost less together
+/// (`pqtr_core::shake_lanes`); each matrix is the one [`Challenge::derive`] gives alone.
+struct ChallengeRows {
+    lanes: ShakeLanes,
+    count: usize,
+    dim: usize,
+    /// One packed row per lane, two bits per entry.
+    packed: Vec<u8>,
+    /// The current row of each matrix, `dim` entries each.
+    rows: Vec<i8>,
+}
+
+impl ChallengeRows {
+    fn new(inputs: &[ChallengeInput]) -> Self {
+        let dim = inputs.first().map_or(0, |i| i.dim);
+        assert!(inputs.iter().all(|i| i.dim == dim), "one shape per group");
+        let mut streams: Vec<Vec<u8>> = inputs.iter().map(|i| i.stream_input()).collect();
+        // A vector permutation carries `width` lanes for little more than the cost of one, so a
+        // short last group of two or more is filled up with copies whose output is not read.
+        let width = shake_lanes::width();
+        let rest = streams.len() % width;
+        if rest >= 2 {
+            let filler = streams[streams.len() - 1].clone();
+            streams.resize(streams.len() + width - rest, filler);
+        }
+        let refs: Vec<&[u8]> = streams.iter().map(|s| s.as_slice()).collect();
+        Self {
+            lanes: ShakeLanes::new(&refs),
+            count: inputs.len(),
+            dim,
+            packed: vec![0u8; streams.len() * dim.div_ceil(4)],
+            rows: vec![0i8; inputs.len() * dim],
+        }
+    }
+
+    /// The next row of every matrix: `dim` entries for the first, then for the second, ...
+    fn next_rows(&mut self) -> &[i8] {
+        let bytes = self.dim.div_ceil(4);
+        if bytes > 0 {
+            let mut outs: Vec<&mut [u8]> = self.packed.chunks_exact_mut(bytes).collect();
+            self.lanes.fill(&mut outs);
+            for (packed, row) in self
+                .packed
+                .chunks_exact(bytes)
+                .zip(self.rows.chunks_exact_mut(self.dim))
+                .take(self.count)
+            {
+                ternary::unpack_row(packed, row);
+            }
+        }
+        &self.rows
+    }
+}
 
 impl Challenge {
     /// `H_R` expanded with SHAKE256: two bits per entry, `00 -> +1`, `01 -> -1`, `1x -> 0`.
-    /// The result is memoised process-wide; it is a pure function of the input.
-    pub fn derive(input: &ChallengeInput) -> Arc<Self> {
-        let key = input.digest();
-        let cache = CACHE.get_or_init(|| Mutex::new((HashMap::new(), Vec::new(), 0)));
-        if let Some(hit) = cache.lock().unwrap().0.get(&key) {
-            return hit.clone();
-        }
+    pub fn derive(input: &ChallengeInput) -> Self {
         let (rows, dim) = (input.rows, input.dim);
-        let mut rng = ShakeRng::from_parts(&[b"c1v2/H_R/expand", &key]);
+        let mut stream = ChallengeRows::new(std::slice::from_ref(input));
         let mut mat = vec![0i8; rows * dim];
-        let mut buf = vec![0u8; dim.div_ceil(4)];
-        for row in mat.chunks_exact_mut(dim) {
-            rng.fill_bytes(&mut buf);
-            for (c, slot) in row.iter_mut().enumerate() {
-                let bits = (buf[c >> 2] >> ((c & 3) * 2)) & 3;
-                *slot = match bits {
-                    0 => 1,
-                    1 => -1,
-                    _ => 0,
-                };
+        if dim > 0 {
+            for row in mat.chunks_exact_mut(dim) {
+                row.copy_from_slice(stream.next_rows());
             }
         }
-        let out = Arc::new(Self { rows, dim, mat });
-        let mut guard = cache.lock().unwrap();
-        let size = rows * dim;
-        while guard.2 + size > CACHE_BYTES && !guard.1.is_empty() {
-            let old = guard.1.remove(0);
-            if let Some(evicted) = guard.0.remove(&old) {
-                guard.2 -= evicted.rows * evicted.dim;
-            }
-        }
-        guard.0.insert(key, out.clone());
-        guard.1.push(key);
-        guard.2 += size;
-        out
+        Self { rows, dim, mat }
     }
 
     pub fn row(&self, j: usize) -> &[i8] {
         &self.mat[j * self.dim..(j + 1) * self.dim]
     }
 
-    /// `R x mod q`.
-    pub fn apply_mod_q(&self, m: ModCtx, x: &[u64]) -> Vec<u64> {
-        assert_eq!(x.len(), self.dim);
-        assert!(self.dim <= 16_384);
-        // Four 16-bit limbs; a signed sum of `dim` limbs fits in `i32`.
-        let mut limbs = [
-            vec![0i32; self.dim],
-            vec![0i32; self.dim],
-            vec![0i32; self.dim],
-            vec![0i32; self.dim],
-        ];
-        for (c, &v) in x.iter().enumerate() {
-            limbs[0][c] = (v & 0xffff) as i32;
-            limbs[1][c] = ((v >> 16) & 0xffff) as i32;
-            limbs[2][c] = ((v >> 32) & 0xffff) as i32;
-            limbs[3][c] = ((v >> 48) & 0xffff) as i32;
-        }
-        let mut out = Vec::with_capacity(self.rows);
-        for row in self.mat.chunks_exact(self.dim) {
-            let mut total = 0i128;
-            for (k, limb) in limbs.iter().enumerate() {
-                let mut acc = 0i32;
-                for (&r, &l) in row.iter().zip(limb.iter()) {
-                    acc += (r as i32) * l;
-                }
-                total += (acc as i128) << (16 * k);
-            }
-            out.push(if total >= 0 {
-                m.reduce_u128(total as u128)
-            } else {
-                m.neg(m.reduce_u128((-total) as u128))
-            });
-        }
-        out
+    /// Every entry, row after row.
+    pub fn entries(&self) -> &[i8] {
+        &self.mat
     }
 
     /// Largest singular value squared of `R`, by power iteration on `R^T R`.
@@ -373,13 +382,16 @@ pub fn deal_cheating(
     tamper: Option<&dyn Fn(&mut [Vec<u64>])>,
     rng: &mut ShakeRng,
 ) -> (V3sProof, Vec<V3sOpening>) {
-    let m = shamir.m;
+    assert_eq!(secret.len(), spec.dim);
+    assert_eq!(y.len(), spec.rows);
     let n = shamir.n;
-    let (mut x_shares, x_high) = shamir.share_with_coeffs(secret, spec.degree, rng);
+    let zq = Zq62::new(shamir.m.q);
+    let width = spec.degree + 1;
+    let (mut x_shares, mut x_coeffs) = shamir.share_with_coeffs(secret, spec.degree, rng);
     if let Some(t) = tamper {
         t(&mut x_shares);
     }
-    let (y_shares, y_high) = shamir.share_with_coeffs(y, spec.degree, rng);
+    let (y_shares, mut y_coeffs) = shamir.share_with_coeffs(y, spec.degree, rng);
     let salts: Vec<[u8; 32]> = (0..n).map(|_| rng.next_bytes32()).collect();
     let leaves: Vec<Hash> = (0..n)
         .map(|p| leaf_hash(session, block, dealer, p, &salts[p], &x_shares[p], &y_shares[p]))
@@ -394,13 +406,29 @@ pub fn deal_cheating(
         rows: spec.rows,
         dim: spec.dim,
     });
-    let mut v_coeffs = Vec::with_capacity(spec.rows * (spec.degree + 1));
-    let rx = challenge.apply_mod_q(m, secret);
-    v_coeffs.extend(rx.iter().zip(y).map(|(&a, &b)| m.add(a, b)));
-    for d_idx in 0..spec.degree {
-        let rx = challenge.apply_mod_q(m, &x_high[d_idx]);
-        v_coeffs.extend(rx.iter().zip(&y_high[d_idx]).map(|(&a, &b)| m.add(a, b)));
+    // Column-major copy of the matrix: one column is the signs one coordinate contributes to
+    // every projection.
+    let mut columns = vec![0i8; spec.rows * spec.dim];
+    for j in 0..spec.rows {
+        for (c, &sign) in challenge.row(j).iter().enumerate() {
+            columns[c * spec.rows + j] = sign;
+        }
     }
+    // Row `j` of the accumulator is `(R x_k)[j]` for the vector `x_k` of the `k`-th
+    // coefficients of every coordinate.
+    let mut acc = Accumulator::new(zq, spec.rows, width);
+    for (signs, coeffs) in columns.chunks_exact(spec.rows).zip(x_coeffs.chunks_exact(width)) {
+        acc.feed(signs.iter().copied(), coeffs);
+    }
+    let mut v_coeffs = vec![0u64; spec.rows * width];
+    for j in 0..spec.rows {
+        let (rx, yc) = (acc.row(j), &y_coeffs[j * width..(j + 1) * width]);
+        for k in 0..width {
+            v_coeffs[k * spec.rows + j] = zq.add(rx[k], yc[k]);
+        }
+    }
+    x_coeffs.zeroize();
+    y_coeffs.zeroize();
     let mut openings = Vec::with_capacity(n);
     for (p, (x_share, y_share)) in x_shares.into_iter().zip(y_shares).enumerate() {
         openings.push(V3sOpening {
@@ -466,6 +494,127 @@ pub fn verify_share(
     proof: &V3sProof,
     opening: &V3sOpening,
 ) -> Result<(), V3sError> {
+    let point = PartyPoint::new(shamir, party, spec.degree);
+    let share = DealtShare {
+        dealer,
+        proof,
+        opening,
+    };
+    verify_shares(spec, shamir, session, block, &point, &[share])
+        .pop()
+        .expect("one verdict per share")
+}
+
+/// The powers of one party's evaluation point. They are the same for every dealing the party
+/// checks at one degree.
+pub struct PartyPoint {
+    party: usize,
+    /// `1, alpha, ..., alpha^degree`; empty for an index outside the validator set.
+    powers: Vec<Factor>,
+}
+
+impl PartyPoint {
+    pub fn new(shamir: &ShamirCtx, party: usize, degree: usize) -> Self {
+        let powers = match shamir.alphas.get(party) {
+            Some(&alpha) => Zq62::new(shamir.m.q).powers(alpha, degree + 1),
+            None => Vec::new(),
+        };
+        Self { party, powers }
+    }
+
+    /// `v(alpha)` for the projection polynomials of a proof, all rows at once.
+    fn evaluate(&self, zq: Zq62, rows: usize, v_coeffs: &[u64]) -> Vec<u64> {
+        let mut acc = vec![0u64; rows];
+        for (coeff, &power) in v_coeffs.chunks_exact(rows).zip(&self.powers) {
+            zq.mul_add_lazy(&mut acc, power, coeff);
+        }
+        zq.finish_lazy(&mut acc);
+        acc
+    }
+}
+
+/// One dealer's proof and the opening it gave the checking party.
+#[derive(Clone, Copy)]
+pub struct DealtShare<'a> {
+    pub dealer: usize,
+    pub proof: &'a V3sProof,
+    pub opening: &'a V3sOpening,
+}
+
+/// [`verify_share`] for the shares several dealers gave one party in the same block of one
+/// session. Each verdict is the one that share gets alone; only the work is shared: the
+/// challenge matrices of the dealers are read side by side, a few at a time.
+pub fn verify_shares(
+    spec: &V3sSpec,
+    shamir: &ShamirCtx,
+    session: &SessionId,
+    block: u8,
+    point: &PartyPoint,
+    shares: &[DealtShare],
+) -> Vec<Result<(), V3sError>> {
+    let party = point.party;
+    let mut verdicts: Vec<Result<(), V3sError>> = shares
+        .iter()
+        .map(|s| committed_share(spec, shamir, session, block, s.dealer, party, s.proof, s.opening))
+        .collect();
+    let committed: Vec<usize> = (0..shares.len()).filter(|&i| verdicts[i].is_ok()).collect();
+    if committed.is_empty() {
+        return verdicts;
+    }
+    // A committed share has an index inside the validator set.
+    assert_eq!(point.powers.len(), spec.degree + 1, "the point's degree is the spec's");
+    let zq = Zq62::new(shamir.m.q);
+    for group in committed.chunks(shake_lanes::width()) {
+        let inputs: Vec<ChallengeInput> = group
+            .iter()
+            .map(|&i| ChallengeInput {
+                session,
+                block,
+                dealer: shares[i].dealer,
+                root: &shares[i].proof.root,
+                rows: spec.rows,
+                dim: spec.dim,
+            })
+            .collect();
+        let mut challenge = ChallengeRows::new(&inputs);
+        let limbs: Vec<Limbs> = group
+            .iter()
+            .map(|&i| Limbs::with_bits(&shares[i].opening.x_share, zq.bits()))
+            .collect();
+        let values: Vec<Vec<u64>> = group
+            .iter()
+            .map(|&i| point.evaluate(zq, spec.rows, &shares[i].proof.v_coeffs))
+            .collect();
+        let mut ok = vec![true; group.len()];
+        for j in 0..spec.rows {
+            let rows = challenge.next_rows();
+            for (l, &i) in group.iter().enumerate() {
+                let rx = ternary::row_dot(zq, &rows[l * spec.dim..(l + 1) * spec.dim], &limbs[l]);
+                ok[l] &= zq.add(rx, shares[i].opening.y_share[j]) == values[l][j];
+            }
+        }
+        for (&i, ok) in group.iter().zip(ok) {
+            if !ok {
+                verdicts[i] = Err(V3sError::ProjectionMismatch);
+            }
+        }
+    }
+    verdicts
+}
+
+/// The checks of [`verify_share`] that need no challenge: the shapes, the range of the share
+/// and its place in the dealer's tree.
+#[allow(clippy::too_many_arguments)]
+fn committed_share(
+    spec: &V3sSpec,
+    shamir: &ShamirCtx,
+    session: &SessionId,
+    block: u8,
+    dealer: usize,
+    party: usize,
+    proof: &V3sProof,
+    opening: &V3sOpening,
+) -> Result<(), V3sError> {
     let m = shamir.m;
     if proof.v_coeffs.len() != spec.rows * (spec.degree + 1) {
         return Err(V3sError::Malformed);
@@ -488,28 +637,6 @@ pub fn verify_share(
     if opening.path.index != party as u32 || !opening.path.verify(&proof.root, shamir.n as u32, leaf)
     {
         return Err(V3sError::InvalidMerkleOpening);
-    }
-    let challenge = Challenge::derive(&ChallengeInput {
-        session,
-        block,
-        dealer,
-        root: &proof.root,
-        rows: spec.rows,
-        dim: spec.dim,
-    });
-    let rx = challenge.apply_mod_q(m, &opening.x_share);
-    let alpha = shamir.alphas[party];
-    // Horner over the coefficient vectors, all rows at once.
-    let mut acc = vec![0u64; spec.rows];
-    for coeff in proof.v_coeffs.chunks_exact(spec.rows).rev() {
-        for (a, &c) in acc.iter_mut().zip(coeff) {
-            *a = m.add(m.mul(*a, alpha), c);
-        }
-    }
-    for j in 0..spec.rows {
-        if m.add(rx[j], opening.y_share[j]) != acc[j] {
-            return Err(V3sError::ProjectionMismatch);
-        }
     }
     Ok(())
 }

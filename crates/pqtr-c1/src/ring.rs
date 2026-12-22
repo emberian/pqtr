@@ -1,10 +1,12 @@
-//! `R_q = Z_q[X]/(X^d + 1)` for a power-of-two `d`, with a full negacyclic NTT.
+//! `R_q = Z_q[X]/(X^d + 1)` for a power-of-two `d`, with a full negacyclic NTT
+//! (`pqtr_arith::zq62::Ntt62`).
 //!
 //! [`Poly`] is the coefficient form and [`NttPoly`] the evaluation form; the two types keep the
 //! domains apart. Rank is 1 throughout (spec §2), so there are no vector or matrix types.
 
 use crate::field::ModCtx;
 use crate::params::C1Params;
+use pqtr_arith::zq62::Ntt62;
 use sha3::{
     Shake256,
     digest::{ExtendableOutput, Update, XofReader},
@@ -34,9 +36,7 @@ pub struct RingCtx {
     pub params: C1Params,
     pub m: ModCtx,
     pub d: usize,
-    zetas: Vec<u64>,
-    zetas_inv: Vec<u64>,
-    inv_d: u64,
+    transform: Ntt62,
 }
 
 /// A primitive `order`-th root of unity mod `q` for a power-of-two `order` dividing `q - 1`:
@@ -59,31 +59,13 @@ impl RingCtx {
         assert!(d.is_power_of_two() && (256..=4096).contains(&d));
         let m = ModCtx::new(params.q);
         assert_eq!(m.q_bits, params.q_bits);
-        let log_d = d.trailing_zeros();
         let psi = primitive_root_of_unity(m, 2 * d as u64);
         assert_eq!(m.pow_ct(psi, d as u64, 64), params.q - 1);
-        let mut psi_pows = vec![0u64; d];
-        let mut cur = 1u64;
-        for slot in &mut psi_pows {
-            *slot = cur;
-            cur = m.mul(cur, psi);
-        }
-        let mut zetas = vec![0u64; d];
-        let mut zetas_inv = vec![0u64; d];
-        for k in 0..d {
-            let br = k.reverse_bits() >> (usize::BITS - log_d);
-            zetas[k] = psi_pows[br];
-        }
-        let inv = m.batch_inv(&zetas).expect("roots of unity are nonzero");
-        zetas_inv.copy_from_slice(&inv);
-        let inv_d = m.inv(d as u64).expect("d invertible");
         Self {
             params,
             m,
             d,
-            zetas,
-            zetas_inv,
-            inv_d,
+            transform: Ntt62::new(params.q, d, psi),
         }
     }
 
@@ -91,57 +73,20 @@ impl RingCtx {
         Poly(vec![0u64; self.d])
     }
 
-    /// Forward negacyclic NTT (Cooley-Tukey, bit-reversed output order).
+    /// Forward negacyclic NTT: the values at the odd powers of the `2d`-th root, in
+    /// bit-reversed order.
     pub fn ntt(&self, p: &Poly) -> NttPoly {
-        debug_assert_eq!(p.0.len(), self.d);
+        assert_eq!(p.0.len(), self.d);
         let mut a = p.0.clone();
-        let m = self.m;
-        let mut k = 1usize;
-        let mut len = self.d / 2;
-        while len >= 1 {
-            let mut start = 0usize;
-            while start < self.d {
-                let zeta = self.zetas[k];
-                k += 1;
-                let (lo, hi) = a[start..start + 2 * len].split_at_mut(len);
-                for (x, y) in lo.iter_mut().zip(hi.iter_mut()) {
-                    let t = m.mul(zeta, *y);
-                    *y = m.sub(*x, t);
-                    *x = m.add(*x, t);
-                }
-                start += 2 * len;
-            }
-            len >>= 1;
-        }
+        self.transform.forward(&mut a);
         NttPoly(a)
     }
 
-    /// Inverse negacyclic NTT (Gentleman-Sande).
+    /// Inverse negacyclic NTT.
     pub fn inv_ntt(&self, p: &NttPoly) -> Poly {
-        debug_assert_eq!(p.0.len(), self.d);
+        assert_eq!(p.0.len(), self.d);
         let mut a = p.0.clone();
-        let m = self.m;
-        let mut len = 1usize;
-        while len < self.d {
-            let mut k = self.d / (2 * len);
-            let mut start = 0usize;
-            while start < self.d {
-                let zeta_inv = self.zetas_inv[k];
-                k += 1;
-                let (lo, hi) = a[start..start + 2 * len].split_at_mut(len);
-                for (x, y) in lo.iter_mut().zip(hi.iter_mut()) {
-                    let u = *x;
-                    let v = *y;
-                    *x = m.add(u, v);
-                    *y = m.mul(zeta_inv, m.sub(u, v));
-                }
-                start += 2 * len;
-            }
-            len <<= 1;
-        }
-        for x in &mut a {
-            *x = m.mul(*x, self.inv_d);
-        }
+        self.transform.inverse(&mut a);
         Poly(a)
     }
 

@@ -1,6 +1,6 @@
-//! `pqtr-arith` kernels beside the crate-local code they replace, on the
-//! shapes the C1 dealing uses: `old` is the code in pqtr-c1, `new` the shared
-//! kernel. `tests/equivalence.rs` checks that the two give equal outputs.
+//! `pqtr-arith` kernels on the shapes the C1 dealing uses. pqtr-c1 calls them
+//! now; an `old` benchmark is a copy, kept in this file, of the loop the crate
+//! had before, and `new` is the kernel.
 use criterion::{BatchSize, criterion_group, criterion_main};
 use pqtr_arith::ternary::{self, Accumulator};
 use pqtr_arith::zq62::{Factor, Fft62, Ntt62, Zq62};
@@ -8,7 +8,7 @@ use pqtr_bench::{CpuTime, Rng};
 use pqtr_c1::field::ModCtx;
 use pqtr_c1::gauss::ShakeRng;
 use pqtr_c1::params::C1Params;
-use pqtr_c1::ring::{NttPoly, Poly, RingCtx, primitive_root_of_unity};
+use pqtr_c1::ring::primitive_root_of_unity;
 use pqtr_c1::shamir::ShamirCtx;
 use pqtr_c1::v3s::{Challenge, ChallengeInput, SessionId, SessionKind};
 use std::hint::black_box;
@@ -23,7 +23,6 @@ fn transforms(c: &mut C) {
     let mut rng = Rng(41);
     let p = C1Params::P_R4096_N2000;
     let (m, zq) = (ModCtx::new(p.q), Zq62::new(p.q));
-    let ring = RingCtx::new(p);
     let ntt = Ntt62::new(p.q, p.d, primitive_root_of_unity(m, 2 * p.d as u64));
     let a = fq(&mut rng, p.q, p.d);
     let b2 = fq(&mut rng, p.q, p.d);
@@ -55,13 +54,8 @@ fn transforms(c: &mut C) {
     g.finish();
 
     let mut g = c.benchmark_group("arith/ntt-4096");
-    let (poly, poly_hat) = (Poly(a.clone()), NttPoly(a.clone()));
-    g.bench_function("forward/old", |b| b.iter(|| ring.ntt(black_box(&poly))));
     g.bench_function("forward/new", |b| {
         b.iter_batched_ref(|| a.clone(), |v| ntt.forward(v), BatchSize::SmallInput)
-    });
-    g.bench_function("inverse/old", |b| {
-        b.iter(|| ring.inv_ntt(black_box(&poly_hat)))
     });
     g.bench_function("inverse/new", |b| {
         b.iter_batched_ref(|| a.clone(), |v| ntt.inverse(v), BatchSize::SmallInput)
@@ -78,7 +72,7 @@ fn transforms(c: &mut C) {
         let n_fft = (n + 1).next_power_of_two().max(4);
         let fft = Fft62::new(p.q, n_fft, sh.alphas[0]);
         let coeffs = fq(&mut rng, p.q, degree + 1);
-        g.bench_function(format!("n{n}/old-sample-and-evaluate"), |b| {
+        g.bench_function(format!("n{n}/sample-and-evaluate"), |b| {
             b.iter_batched_ref(
                 || ShakeRng::from_parts(&[b"bench"]),
                 |r| sh.share_with_coeffs(black_box(&coeffs[..1]), degree, r),
@@ -160,7 +154,7 @@ fn projections(c: &mut C) {
     let mut g = c.benchmark_group("arith/challenge-384x8192");
     g.sample_size(10);
     let mut ctr = 0u64;
-    g.bench_function("expand/old", |b| {
+    g.bench_function("expand/derive", |b| {
         b.iter(|| {
             ctr += 1;
             let mut root = [0u8; 32];
@@ -239,8 +233,6 @@ fn projections(c: &mut C) {
     });
     let mat: Vec<i8> = (0..rows).flat_map(|j| ch.row(j).to_vec()).collect();
     let x = fq(&mut rng, p.q, dim);
-    assert_eq!(ternary::apply(zq, &mat, dim, &x), ch.apply_mod_q(m, &x));
-    g.bench_function("apply/old", |b| b.iter(|| ch.apply_mod_q(m, black_box(&x))));
     g.bench_function("apply/new", |b| {
         b.iter(|| ternary::apply(zq, &mat, dim, black_box(&x)))
     });
@@ -295,8 +287,8 @@ fn projections(c: &mut C) {
     g.finish();
 }
 
-/// `Challenge::apply_mod_q` of pqtr-c1, word for word, on a matrix with fewer columns than a
-/// real challenge has (a `Challenge` cannot be built from parts).
+/// The projection pqtr-c1 had before it called the kernels (`Challenge::apply_mod_q`), word
+/// for word, on a matrix with fewer columns than a real challenge has.
 struct SubMatrix<'a> {
     mat: &'a [i8],
     cols: usize,
@@ -337,10 +329,9 @@ impl SubMatrix<'_> {
     }
 }
 
-/// One V3S block of a Prep dealing end to end: the pqtr-c1 prover and check, and the same
-/// functions on the shared kernels (equal outputs, `tests/equivalence.rs`).
+/// One V3S block of a Prep dealing end to end: the pqtr-c1 prover and the check of one share
+/// (with its challenge matrix).
 fn v3s_block(c: &mut C) {
-    use pqtr_bench::fast_v3s;
     use pqtr_c1::gauss::GaussianSampler;
     use pqtr_c1::v3s::{self, V3sSpec};
     let mut g = c.benchmark_group("arith/v3s-block");
@@ -354,7 +345,6 @@ fn v3s_block(c: &mut C) {
     };
     for (n, degree) in [(100usize, 33usize)] {
         let sh = ShamirCtx::new(p.q, n);
-        let domain = fast_v3s::share_domain(&sh);
         let spec = V3sSpec {
             rows: 384,
             dim: 2 * p.d,
@@ -365,53 +355,19 @@ fn v3s_block(c: &mut C) {
         let secret = GaussianSampler::new(spec.sigma_deal).sample_vec_mod_q(sh.m, spec.dim, &mut r);
         let y = GaussianSampler::new(v3s::sigma_y(spec.rows, spec.dim, spec.sigma_deal))
             .sample_vec_mod_q(sh.m, spec.rows, &mut r);
-        g.bench_function(format!("deal/n{n}/old"), |b| {
+        g.bench_function(format!("deal/n{n}"), |b| {
             b.iter_batched_ref(
                 || ShakeRng::from_parts(&[b"bench-v3s-rng"]),
                 |r| v3s::deal_with_blinding(&spec, &sh, &session, 0, 1, black_box(&secret), &y, r),
                 BatchSize::SmallInput,
             )
         });
-        g.bench_function(format!("deal/n{n}/new"), |b| {
-            b.iter_batched_ref(
-                || ShakeRng::from_parts(&[b"bench-v3s-rng"]),
-                |r| {
-                    fast_v3s::deal_with_blinding(
-                        &spec,
-                        &sh,
-                        &domain,
-                        &session,
-                        0,
-                        1,
-                        black_box(&secret),
-                        &y,
-                        r,
-                    )
-                },
-                BatchSize::SmallInput,
-            )
-        });
         let (proof, openings) =
             v3s::deal_with_blinding(&spec, &sh, &session, 0, 1, &secret, &y, &mut r);
         let party = n / 2;
-        g.bench_function(format!("verify-share/n{n}/old"), |b| {
+        g.bench_function(format!("verify-share/n{n}"), |b| {
             b.iter(|| {
                 v3s::verify_share(
-                    &spec,
-                    &sh,
-                    &session,
-                    0,
-                    1,
-                    party,
-                    black_box(&proof),
-                    &openings[party],
-                )
-                .unwrap()
-            })
-        });
-        g.bench_function(format!("verify-share/n{n}/new"), |b| {
-            b.iter(|| {
-                fast_v3s::verify_share(
                     &spec,
                     &sh,
                     &session,

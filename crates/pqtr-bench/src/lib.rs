@@ -6,8 +6,6 @@
 //! is the time the code actually ran. It still moves with cache pressure and
 //! with the core the scheduler picks, so compare figures from one run.
 
-pub mod fast_v3s;
-
 use criterion::Criterion;
 use criterion::measurement::{Measurement, ValueFormatter, WallTime};
 use std::time::Duration;

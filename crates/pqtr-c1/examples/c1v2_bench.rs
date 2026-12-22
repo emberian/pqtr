@@ -80,7 +80,7 @@ fn single_party_dealing_costs(setup: &Setup) {
             let r = dealing::receive(&spec, &shamir, &roster, &keys[recipient], &dealt.header, Some(&dealt.envelopes[recipient]));
             assert!(matches!(r, dealing::Received::Accepted(_)));
         }
-        println!("op.{label}_receive_ms = {:.2} (one validator, one dealing, challenge matrix cached)", 1000.0 * t0.elapsed().as_secs_f64() / reps as f64);
+        println!("op.{label}_receive_ms = {:.2} (one validator, one dealing alone, with its challenge matrices)", 1000.0 * t0.elapsed().as_secs_f64() / reps as f64);
         let t0 = Instant::now();
         for (b, block) in spec.blocks.iter().enumerate() {
             let root = [0xab; 32];
@@ -93,7 +93,7 @@ fn single_party_dealing_costs(setup: &Setup) {
                 dim: block.dim,
             });
         }
-        println!("op.{label}_challenge_expand_ms = {:.2} (once per dealing per validator)", 1000.0 * t0.elapsed().as_secs_f64());
+        println!("op.{label}_challenge_expand_ms = {:.2} (part of the figure above)", 1000.0 * t0.elapsed().as_secs_f64());
     }
     let (vk, sk) = pqtr_core::sig::keygen(&[9; 32]);
     let d = pqtr_core::keccak(&[b"bench"]);

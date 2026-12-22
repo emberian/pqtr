@@ -391,18 +391,26 @@ impl Sim {
             let delays_ref = &delays;
             let new_complaints: Vec<Vec<Signed<Complaint>>> =
                 par_map_mut(&mut self.validators, threads, |i, v| {
-                    let mut out = Vec::new();
-                    for (h, (j, d, send)) in headers_ref.iter().zip(dealt_ref) {
-                        let env: Option<&Envelope> = d
-                            .envelopes
-                            .get(i)
-                            .filter(|_| send[i] && !delays_ref.envelopes.contains(&(*j, i)));
-                        let check = verify_sample.is_none_or(|k| i < k);
-                        if let Some(c) = v.deal_round2_with(spec, h, env, check) {
-                            out.push(c);
-                        }
+                    let incoming: Vec<dealing::Incoming> = headers_ref
+                        .iter()
+                        .zip(dealt_ref)
+                        .map(|(h, (j, d, send))| {
+                            let env: Option<&Envelope> = d
+                                .envelopes
+                                .get(i)
+                                .filter(|_| send[i] && !delays_ref.envelopes.contains(&(*j, i)));
+                            (&**h, env)
+                        })
+                        .collect();
+                    if verify_sample.is_none_or(|k| i < k) {
+                        // The threads here are spent on the validators; each checks the
+                        // group's dealings on its own.
+                        return v.deal_round2_many(spec, &incoming, 1).into_iter().flatten().collect();
                     }
-                    out
+                    incoming
+                        .iter()
+                        .filter_map(|&(h, env)| v.deal_round2_with(spec, h, env, false))
+                        .collect()
                 });
             stats.receive_time += t0.elapsed();
             for (i, mut cs) in new_complaints.into_iter().enumerate() {

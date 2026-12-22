@@ -380,6 +380,23 @@ impl Validator {
         run.state.on_dealing_with(&shamir, &roster, &self.keys, header, envelope, check)
     }
 
+    /// Round 2 for many dealers of one session at once, on up to `threads` threads: what
+    /// [`Self::deal_round2`] returns for each dealing, in order. A validator that holds the
+    /// dealings of a whole pool checks them this way (`par::available_threads()` for every
+    /// core); the complaints and the state afterwards do not depend on `threads`.
+    pub fn deal_round2_many(
+        &mut self,
+        spec: &DealingSpec,
+        dealings: &[dealing::Incoming],
+        threads: usize,
+    ) -> Vec<Option<Signed<Complaint>>> {
+        let shamir = self.shamir.clone();
+        let roster = self.roster.clone();
+        self.session_mut(spec);
+        let run = self.sessions.get_mut(&spec.session).unwrap();
+        run.state.on_dealings(&shamir, &roster, &self.keys, dealings, threads)
+    }
+
     /// Round 3: answer the `Missing` complaints against this validator's dealing with the
     /// committed envelopes.
     pub fn deal_round3(

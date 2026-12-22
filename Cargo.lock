@@ -864,6 +864,7 @@ dependencies = [
  "num-bigint",
  "num-integer",
  "num-traits",
+ "pqtr-arith",
  "pqtr-core",
  "sha3",
  "subtle",

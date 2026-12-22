@@ -1,5 +1,10 @@
-//! The shared kernels of `pqtr-arith` against the crate-local code they are
-//! to replace: equal outputs, value for value, on random and extreme inputs.
+//! The shared kernels of `pqtr-arith` against the crate-local code they
+//! replace: equal outputs, value for value, on random and extreme inputs.
+//!
+//! pqtr-mpc and pqtr-tske still have their own code, and the kernels are
+//! compared with it directly. pqtr-c1 calls the kernels; what its own code
+//! gave before is kept as digests (`PINNED`), and the kernels are compared
+//! with definitions written out here.
 use pqtr_arith::ternary::{self, Accumulator};
 use pqtr_arith::zq62::{Factor, Fft62, Ntt62, Zq62};
 use pqtr_bench::Rng;
@@ -70,7 +75,7 @@ fn negacyclic_transform_matches_c1() {
 }
 
 #[test]
-fn share_evaluation_matches_c1() {
+fn shares_are_the_values_of_the_returned_polynomials() {
     let mut rng = Rng(3);
     for (p, n, degree) in [
         (C1Params::TOY_D256, 4usize, 1usize),
@@ -85,13 +90,11 @@ fn share_evaluation_matches_c1() {
         let fft = Fft62::new(p.q, n_fft, sh.alphas[0]);
         let secrets = elements(&mut rng, p.q, 5);
         let mut stream = ShakeRng::from_parts(&[b"equivalence/share", &(n as u32).to_le_bytes()]);
-        let (shares, high) = sh.share_with_coeffs(&secrets, degree, &mut stream);
+        let (shares, coeffs) = sh.share_with_coeffs(&secrets, degree, &mut stream);
         for (c, &secret) in secrets.iter().enumerate() {
             let mut buf = vec![0u64; n_fft];
-            buf[0] = secret;
-            for j in 0..degree {
-                buf[j + 1] = high[j][c];
-            }
+            buf[..=degree].copy_from_slice(&coeffs[c * (degree + 1)..(c + 1) * (degree + 1)]);
+            assert_eq!(buf[0], secret);
             fft.evaluate(&mut buf);
             for party in 0..n {
                 assert_eq!(buf[party + 1], shares[party][c], "n = {n}, party {party}");
@@ -112,6 +115,21 @@ fn challenge_key(input: &ChallengeInput) -> [u8; 32] {
         &(input.dim as u32).to_le_bytes(),
         input.root,
     ])
+}
+
+/// `R x mod q` from the definition, in wide integers.
+fn project(ch: &Challenge, x: &[u64], q: u64) -> Vec<u64> {
+    (0..ch.rows)
+        .map(|j| {
+            let total: i128 = ch
+                .row(j)
+                .iter()
+                .zip(x)
+                .map(|(&r, &v)| r as i128 * v as i128)
+                .sum();
+            total.rem_euclid(q as i128) as u64
+        })
+        .collect()
 }
 
 fn expand(input: &ChallengeInput) -> Vec<i8> {
@@ -140,7 +158,7 @@ fn challenge_expansion_and_projection_match_c1() {
         (C1Params::P_R4096_N2000, 384, 8192),
         (C1Params::P_R4096, 5, 1001),
     ] {
-        let (m, zq) = (ModCtx::new(p.q), Zq62::new(p.q));
+        let zq = Zq62::new(p.q);
         let root: [u8; 32] = rng.bytes();
         let input = ChallengeInput {
             session: &session,
@@ -163,7 +181,7 @@ fn challenge_expansion_and_projection_match_c1() {
         ] {
             assert_eq!(
                 ternary::apply(zq, &ours, dim, &x),
-                theirs.apply_mod_q(m, &x),
+                project(&theirs, &x, p.q),
                 "{} {rows}x{dim}",
                 p.name
             );
@@ -177,7 +195,7 @@ fn challenge_expansion_and_projection_match_c1() {
         }
         for k in 0..width {
             let x: Vec<u64> = coeffs.iter().map(|v| v[k]).collect();
-            let want = theirs.apply_mod_q(m, &x);
+            let want = project(&theirs, &x, p.q);
             for j in 0..rows {
                 assert_eq!(acc.row(j)[k], want[j]);
             }
@@ -206,113 +224,6 @@ fn evaluation_by_power_table_matches_horner() {
                 }
                 assert_eq!(zq.dot_fixed(&powers, &coeffs), sh.eval_poly(&coeffs, alpha));
             }
-        }
-    }
-}
-
-#[test]
-fn v3s_prover_and_check_match_c1() {
-    use pqtr_bench::fast_v3s;
-    use pqtr_c1::gauss::GaussianSampler;
-    use pqtr_c1::v3s::{self, V3sSpec};
-    let mut rng = Rng(6);
-    for (p, n, degree, dim) in [
-        (C1Params::TOY_D256, 7usize, 2usize, 512usize),
-        (C1Params::P_R4096, 40, 13, 300),
-        (C1Params::P_R4096_N2000, 130, 43, 2 * 4096),
-    ] {
-        let sh = ShamirCtx::new(p.q, n);
-        let domain = fast_v3s::share_domain(&sh);
-        let spec = V3sSpec {
-            rows: 384,
-            dim,
-            sigma_deal: 1000.0,
-            degree,
-        };
-        let session = SessionId {
-            kind: SessionKind::Dkg,
-            chain: 1,
-            epoch: 2,
-            pool: 0,
-        };
-        let (block, dealer) = (1u8, n - 1);
-        let secret = GaussianSampler::new(spec.sigma_deal).sample_vec_mod_q(
-            sh.m,
-            dim,
-            &mut ShakeRng::from_parts(&[b"eq/secret"]),
-        );
-        // Any blinding vector: the equality does not depend on the norm check.
-        let y = elements(&mut rng, p.q, spec.rows);
-        let seed: [u8; 32] = rng.bytes();
-        let (proof, openings) = v3s::deal_with_blinding(
-            &spec,
-            &sh,
-            &session,
-            block,
-            dealer,
-            &secret,
-            &y,
-            &mut ShakeRng::from_parts(&[b"eq/deal", &seed]),
-        );
-        let mut stream = ShakeRng::from_parts(&[b"eq/deal", &seed]);
-        let (fast_proof, fast_openings) = fast_v3s::deal_with_blinding(
-            &spec,
-            &sh,
-            &domain,
-            &session,
-            block,
-            dealer,
-            &secret,
-            &y,
-            &mut stream,
-        );
-        assert_eq!(fast_proof, proof, "{} n = {n}", p.name);
-        assert_eq!(fast_openings, openings);
-        // The two dealers leave the stream at the same place.
-        let mut reference = ShakeRng::from_parts(&[b"eq/deal", &seed]);
-        v3s::deal_with_blinding(
-            &spec,
-            &sh,
-            &session,
-            block,
-            dealer,
-            &secret,
-            &y,
-            &mut reference,
-        );
-        assert_eq!(stream.next_u64(), reference.next_u64());
-        for party in [0, n / 2, n - 1] {
-            let good = &openings[party];
-            let check = |proof: &V3sProof, o: &V3sOpening| {
-                let theirs =
-                    v3s::verify_share(&spec, &sh, &session, block, dealer, party, proof, o);
-                let ours =
-                    fast_v3s::verify_share(&spec, &sh, &session, block, dealer, party, proof, o);
-                assert_eq!(ours, theirs);
-                theirs
-            };
-            assert_eq!(check(&proof, good), Ok(()));
-            // One wrong share coordinate, one wrong blinding share, one wrong projection
-            // coefficient, a wrong salt, a wrong root, an unreduced value: same verdicts.
-            let mut bad = good.clone();
-            bad.x_share[dim / 3] = (bad.x_share[dim / 3] + 1) % p.q;
-            assert!(check(&proof, &bad).is_err());
-            let mut bad = good.clone();
-            bad.y_share[5] = (bad.y_share[5] + p.q - 1) % p.q;
-            assert!(check(&proof, &bad).is_err());
-            let mut bad = good.clone();
-            bad.salt[0] ^= 1;
-            assert!(check(&proof, &bad).is_err());
-            let mut bad = good.clone();
-            bad.x_share[0] = p.q;
-            assert!(check(&proof, &bad).is_err());
-            let mut bad_proof = proof.clone();
-            let last = bad_proof.v_coeffs.len() - 1;
-            bad_proof.v_coeffs[last] = (bad_proof.v_coeffs[last] + 1) % p.q;
-            assert!(check(&bad_proof, good).is_err());
-            let mut bad_proof = proof.clone();
-            bad_proof.root[3] ^= 4;
-            assert!(check(&bad_proof, good).is_err());
         }
     }
 }
@@ -483,9 +394,9 @@ fn challenges_expanded_side_by_side_match_c1() {
 // Outputs of pqtr-c1 fixed by digest.
 //
 // The digests in `PINNED` were produced by pqtr-c1 while it had its own transform, challenge
-// expansion, sharing and projection code, in the same run in which the tests above compared
-// that code with the kernels. They stay when the crate calls the kernels instead: an equal
-// digest is an equal sequence of bytes.
+// expansion, sharing and projection code (the commit that added them ran these tests on that
+// code, beside direct comparisons of it with the kernels). The crate calls the kernels now: an
+// equal digest is an equal sequence of bytes.
 
 /// A running Keccak-256 over length-prefixed parts.
 struct Pin([u8; 32]);
@@ -837,4 +748,200 @@ fn c1_dealings_are_pinned() {
         }
     }
     check_pins(&got);
+}
+
+fn pin_received(pin: &mut Pin, r: &pqtr_c1::dealing::Received) {
+    use pqtr_c1::dealing::{ComplaintKind, Received};
+    match r {
+        Received::Accepted(shares) => {
+            pin.bytes(b"accepted");
+            for s in shares {
+                pin.u64s(s);
+            }
+        }
+        Received::Complain(ComplaintKind::Missing) => {
+            pin.bytes(b"missing");
+        }
+        Received::Complain(ComplaintKind::Open {
+            ct,
+            env_path,
+            pair_key,
+            pair_sig,
+        }) => {
+            pin.bytes(b"open")
+                .bytes(ct)
+                .bytes(&env_path.index.to_le_bytes())
+                .bytes(pair_key)
+                .bytes(pair_sig);
+        }
+        Received::HeaderInvalid => {
+            pin.bytes(b"header-invalid");
+        }
+    }
+}
+
+/// A validator that checks the dealings of a session together, on any number of threads,
+/// reaches for each dealing the result it reaches for that dealing alone: the same shares, the
+/// same complaints with the same signatures, the same aggregate. The session mixes honest
+/// dealers with every way a dealing can fail.
+#[test]
+fn dealings_checked_together_match_one_at_a_time() {
+    use pqtr_c1::dealing::{self, Cheat, DealingSpec, DealingState, Envelope, Incoming};
+    use pqtr_c1::msg::{Signed, trusted_setup};
+    use pqtr_c1::params::Setup;
+    for (p, n, f) in [
+        (C1Params::TOY_D256, 13usize, 4usize),
+        (C1Params::P_R4096, 13, 4),
+        (C1Params::P_R4096_N2000, 16, 5),
+    ] {
+        let setup = Setup::try_new(p, n, f).unwrap_or_else(|_| Setup::outside_profile(p, n, f));
+        let (roster, keys) = trusted_setup(n, &[6; 32]);
+        let sh = ShamirCtx::new(p.q, n);
+        for (kind, spec) in [
+            ("dkg", DealingSpec::dkg(&setup)),
+            ("prep", DealingSpec::prep(&setup, 1)),
+        ] {
+            let me = spec.dealers[0];
+            let blocks = spec.blocks.len();
+            // What each dealer does to the share or the envelope of `me`.
+            let faults = [
+                "none", "share-first-block", "none", "share-last-block", "no-envelope", "none",
+                "other-envelope", "forged-header", "none", "garbled-envelope", "blinding-share",
+            ];
+            let mut dealt = Vec::new();
+            for (k, &dealer) in spec.dealers.iter().enumerate() {
+                let fault = faults[k % faults.len()];
+                let tamper = |b: usize, shares: &mut [Vec<u64>]| {
+                    let hit = match fault {
+                        "share-first-block" => b == 0,
+                        "share-last-block" => b == blocks - 1,
+                        _ => false,
+                    };
+                    if hit {
+                        let last = shares[me].len() - 1;
+                        shares[me][last] = (shares[me][last] + 1) % p.q;
+                    }
+                };
+                let mut stream =
+                    ShakeRng::from_parts(&[b"together", kind.as_bytes(), &[dealer as u8]]);
+                let secrets = dealing::sample_secrets(&spec, &sh, &mut stream);
+                let cheat = Cheat {
+                    blindings: None,
+                    tamper: Some(&tamper),
+                };
+                let mut d = if fault.starts_with("share-") {
+                    dealing::deal_cheating(&spec, &sh, &keys[dealer], &secrets, &cheat, [1; 32], &mut stream)
+                } else {
+                    dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [1; 32], &mut stream)
+                };
+                match fault {
+                    "forged-header" => {
+                        let mut sig = d.header.sig.clone();
+                        sig[10] ^= 1;
+                        d.header = Signed::from_parts(d.header.body.clone(), dealer, sig);
+                    }
+                    "garbled-envelope" => {
+                        let mut ct = (*d.envelopes[me].ct).clone();
+                        ct[40] ^= 2;
+                        d.envelopes[me].ct = std::sync::Arc::new(ct);
+                        d.recommit(&sh, &keys[dealer]);
+                    }
+                    "blinding-share" => {
+                        // A committed envelope whose blinding share is off by one: sealed
+                        // again under the pairwise key, as only the dealer can.
+                        let mut mine: Vec<_> = d.openings.iter().map(|blk| blk[me].clone()).collect();
+                        mine[0].y_share[3] = (mine[0].y_share[3] + 1) % p.q;
+                        let refs: Vec<_> = mine.iter().collect();
+                        let ct = dealing::seal_openings(&spec, &keys[dealer].pair_out[me], dealer, me, &refs);
+                        d.envelopes[me].ct = std::sync::Arc::new(ct);
+                        d.recommit(&sh, &keys[dealer]);
+                    }
+                    _ => {}
+                }
+                dealt.push((fault, d));
+            }
+            let envelope = |k: usize| -> Option<&Envelope> {
+                match dealt[k].0 {
+                    "no-envelope" => None,
+                    "other-envelope" => Some(&dealt[k].1.envelopes[(me + 1) % n]),
+                    _ => Some(&dealt[k].1.envelopes[me]),
+                }
+            };
+            let incoming: Vec<Incoming> = (0..dealt.len())
+                .map(|k| (&dealt[k].1.header, envelope(k)))
+                .collect();
+            // One at a time.
+            let mut alone = Pin::new("received");
+            let mut kinds = Vec::new();
+            for &(header, env) in &incoming {
+                let r = dealing::receive(&spec, &sh, &roster, &keys[me], header, env);
+                kinds.push(match &r {
+                    dealing::Received::Accepted(_) => "accepted",
+                    dealing::Received::Complain(dealing::ComplaintKind::Missing) => "missing",
+                    dealing::Received::Complain(_) => "open",
+                    dealing::Received::HeaderInvalid => "header-invalid",
+                });
+                pin_received(&mut alone, &r);
+            }
+            let want_kinds: Vec<&str> = (0..dealt.len())
+                .map(|k| match dealt[k].0 {
+                    "none" => "accepted",
+                    "no-envelope" | "other-envelope" => "missing",
+                    "forged-header" => "header-invalid",
+                    _ => "open",
+                })
+                .collect();
+            assert_eq!(kinds, want_kinds, "{} {kind}", p.name);
+            let mut state_alone = DealingState::new(spec.clone());
+            let complaints_alone: Vec<_> = incoming
+                .iter()
+                .map(|&(header, env)| state_alone.on_dealing(&sh, &roster, &keys[me], header, env))
+                .collect();
+            // Together, on several thread counts, and in another order.
+            for threads in [1usize, 2, 3, 16] {
+                let mut together = Pin::new("received");
+                for r in dealing::receive_many(&spec, &sh, &roster, &keys[me], &incoming, threads) {
+                    pin_received(&mut together, &r);
+                }
+                assert_eq!(together.hex(), alone.hex(), "{} {kind}, {threads} threads", p.name);
+                let mut state = DealingState::new(spec.clone());
+                let complaints = state.on_dealings(&sh, &roster, &keys[me], &incoming, threads);
+                assert_eq!(complaints.len(), complaints_alone.len());
+                for (a, b) in complaints.iter().zip(&complaints_alone) {
+                    match (a, b) {
+                        (None, None) => {}
+                        (Some(a), Some(b)) => {
+                            assert!(a.body == b.body && a.signer == b.signer && a.sig == b.sig);
+                        }
+                        _ => panic!("a complaint in one run only"),
+                    }
+                }
+                // Settle every dealer the same way in both and compare what is left.
+                let mut reference = DealingState::new(spec.clone());
+                for &(header, env) in &incoming {
+                    reference.on_dealing(&sh, &roster, &keys[me], header, env);
+                }
+                for (k, (_, d)) in dealt.iter().enumerate() {
+                    let verdict = dealing::DealerVerdict {
+                        qualified: want_kinds[k] != "header-invalid",
+                        ..Default::default()
+                    };
+                    state.settle(&sh, d.header.signer, &verdict);
+                    reference.settle(&sh, d.header.signer, &verdict);
+                }
+                assert_eq!(state.aggregate(), reference.aggregate());
+                assert_eq!(state.qualified, reference.qualified);
+                assert_eq!(state.without_share, reference.without_share);
+            }
+            let reversed: Vec<Incoming> = incoming.iter().rev().copied().collect();
+            let mut backwards: Vec<_> =
+                dealing::receive_many(&spec, &sh, &roster, &keys[me], &reversed, 4);
+            backwards.reverse();
+            let mut together = Pin::new("received");
+            for r in &backwards {
+                pin_received(&mut together, r);
+            }
+            assert_eq!(together.hex(), alone.hex(), "{} {kind}, reversed", p.name);
+        }
+    }
 }

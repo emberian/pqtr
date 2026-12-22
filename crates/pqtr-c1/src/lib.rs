@@ -14,6 +14,7 @@ pub mod gauss;
 pub mod ibe;
 pub mod msg;
 pub mod pack;
+pub mod par;
 pub mod params;
 pub mod release;
 pub mod ring;
