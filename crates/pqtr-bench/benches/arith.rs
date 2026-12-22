@@ -443,17 +443,19 @@ fn small_fields(c: &mut C) {
         use pqtr_tske::field::root_of_unity;
         use pqtr_tske::params::{N, Q};
         use pqtr_tske::shamir::Domain;
+        // pqtr-tske calls these kernels itself: "tske" is the call through its
+        // own types, "new" the kernel on a slice.
         let mut g = c.benchmark_group("arith/zq737281");
         let ntt = Ntt32::new(Q, N, N.trailing_zeros(), root_of_unity(2 * N as u64));
         let a: Vec<u32> = (0..N).map(|_| rng.below(Q as u64) as u32).collect();
         let a_arr: [u32; N] = a.as_slice().try_into().unwrap();
-        g.bench_function("ntt-256/old", |b| {
+        g.bench_function("ntt-256/tske", |b| {
             b.iter_batched_ref(|| a_arr, pqtr_tske::ring::ntt, BatchSize::SmallInput)
         });
         g.bench_function("ntt-256/new", |b| {
             b.iter_batched_ref(|| a.clone(), |v| ntt.forward(v), BatchSize::SmallInput)
         });
-        g.bench_function("intt-256/old", |b| {
+        g.bench_function("intt-256/tske", |b| {
             b.iter_batched_ref(
                 || a_arr,
                 pqtr_tske::ring::intt,
@@ -464,7 +466,7 @@ fn small_fields(c: &mut C) {
             b.iter_batched_ref(|| a.clone(), |v| ntt.inverse(v), BatchSize::SmallInput)
         });
         let zq = Zq32::new(Q);
-        g.bench_function("mul-256/old", |b| {
+        g.bench_function("mul-256/tske", |b| {
             b.iter(|| pqtr_tske::ring::poly_mul_hat(black_box(&a_arr), &a_arr))
         });
         g.bench_function("mul-256/new", |b| {
@@ -475,7 +477,7 @@ fn small_fields(c: &mut C) {
             let fft = Fft32::new(Q, domain.size, root_of_unity(domain.size as u64));
             let coeffs: Vec<u32> = (0..=n / 3).map(|_| rng.below(Q as u64) as u32).collect();
             let mut buf = vec![0u32; domain.size];
-            g.bench_function(format!("eval-all-n{n}/old"), |b| {
+            g.bench_function(format!("eval-all-n{n}/tske"), |b| {
                 b.iter(|| domain.eval_all(black_box(&coeffs), &mut buf))
             });
             g.bench_function(format!("eval-all-n{n}/new"), |b| {

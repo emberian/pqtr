@@ -1,7 +1,8 @@
 //! R_q = Z_q[X]/(X^256 + 1): the number-theoretic transform, the public
 //! matrix, small samplers and bit packing.
-use crate::field::{Cbd, Xof, add, from_i64, inv, mul, neg, pow, root_of_unity, sub};
+use crate::field::{Cbd, Xof, ZQ, add, from_i64, mul, pow, root_of_unity, sub};
 use crate::params::{K, N, Q, Q_BITS};
+use pqtr_arith::zq32::Ntt32;
 use std::sync::LazyLock;
 
 pub type Poly = [u32; N];
@@ -16,45 +17,18 @@ static ZETAS: LazyLock<[u32; N]> = LazyLock::new(|| {
     let psi = root_of_unity(2 * N as u64);
     std::array::from_fn(|k| pow(psi, (k as u8).reverse_bits() as u64))
 });
-static N_INV: LazyLock<u32> = LazyLock::new(|| inv(N as u32));
+/// The complete transform of degree N with the same root: its tables are
+/// the zetas above.
+static NTT: LazyLock<Ntt32> =
+    LazyLock::new(|| Ntt32::new(Q, N, N.trailing_zeros(), root_of_unity(2 * N as u64)));
 
 /// Forward negacyclic transform, in place. Products become coefficient-wise.
 pub fn ntt(a: &mut Poly) {
-    let z = &*ZETAS;
-    let (mut k, mut len) = (1, N / 2);
-    while len >= 1 {
-        for start in (0..N).step_by(2 * len) {
-            let zeta = z[k];
-            k += 1;
-            for j in start..start + len {
-                let t = mul(zeta, a[j + len]);
-                a[j + len] = sub(a[j], t);
-                a[j] = add(a[j], t);
-            }
-        }
-        len /= 2;
-    }
+    NTT.forward(a);
 }
 
 pub fn intt(a: &mut Poly) {
-    let z = &*ZETAS;
-    let (mut k, mut len) = (N, 1);
-    while len < N {
-        for start in (0..N).step_by(2 * len) {
-            k -= 1;
-            let zeta = neg(z[k]);
-            for j in start..start + len {
-                let t = a[j];
-                a[j] = add(t, a[j + len]);
-                a[j + len] = mul(zeta, sub(t, a[j + len]));
-            }
-        }
-        len *= 2;
-    }
-    let ninv = *N_INV;
-    for x in a.iter_mut() {
-        *x = mul(*x, ninv);
-    }
+    NTT.inverse(a);
 }
 
 /// The transpose of [ntt] as a linear map: <u, ntt(x)> = <ntt_transpose(u), x>.
@@ -98,7 +72,9 @@ pub fn poly_sub(a: &Poly, b: &Poly) -> Poly {
 }
 
 pub fn poly_mul_hat(a: &Poly, b: &Poly) -> Poly {
-    std::array::from_fn(|i| mul(a[i], b[i]))
+    let mut out = *a;
+    ZQ.mul_lanes(&mut out, b);
+    out
 }
 
 pub fn vec_add(a: &PolyVec, b: &PolyVec) -> PolyVec {
@@ -110,7 +86,7 @@ pub fn mat_vec(a: &Matrix, s: &PolyVec) -> PolyVec {
     std::array::from_fn(|r| {
         let mut acc = ZERO;
         for c in 0..K {
-            acc = poly_add(&acc, &poly_mul_hat(&a[r][c], &s[c]));
+            ZQ.mul_add_lanes(&mut acc, &a[r][c], &s[c]);
         }
         acc
     })
@@ -121,7 +97,7 @@ pub fn mat_t_vec(a: &Matrix, r: &PolyVec) -> PolyVec {
     std::array::from_fn(|c| {
         let mut acc = ZERO;
         for row in 0..K {
-            acc = poly_add(&acc, &poly_mul_hat(&a[row][c], &r[row]));
+            ZQ.mul_add_lanes(&mut acc, &a[row][c], &r[row]);
         }
         acc
     })
@@ -131,7 +107,7 @@ pub fn mat_t_vec(a: &Matrix, r: &PolyVec) -> PolyVec {
 pub fn inner_hat(a: &PolyVec, b: &PolyVec) -> Poly {
     let mut acc = ZERO;
     for i in 0..K {
-        acc = poly_add(&acc, &poly_mul_hat(&a[i], &b[i]));
+        ZQ.mul_add_lanes(&mut acc, &a[i], &b[i]);
     }
     acc
 }

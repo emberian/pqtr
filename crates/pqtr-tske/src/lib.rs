@@ -40,6 +40,8 @@ mod tests_bft;
 #[cfg(test)]
 mod tests_dkg;
 #[cfg(test)]
+mod tests_kernels;
+#[cfg(test)]
 mod tests_measure;
 #[cfg(test)]
 mod tests_release;

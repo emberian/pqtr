@@ -2,7 +2,8 @@
 //! at omega^j, the secret is the value at 0. Dealing is one transform per
 //! coordinate.
 use crate::field::{Fp, add, fp_add, fp_scale, fp_sub, inv, mul, neg, pow, root_of_unity, sub};
-use crate::params::{FP, Seat};
+use crate::params::{FP, Q, Seat};
+use pqtr_arith::zq32::Fft32;
 
 pub struct Domain {
     pub n: usize,
@@ -10,25 +11,19 @@ pub struct Domain {
     pub size: usize,
     /// points[j] = omega^j is seat j's evaluation point.
     pub points: Vec<u32>,
-    twiddles: Vec<u32>,
+    fft: Fft32,
 }
 
 impl Domain {
     pub fn new(n: usize) -> Self {
         let size = n.next_power_of_two().max(2);
         let omega = root_of_unity(size as u64);
-        let mut twiddles = Vec::with_capacity(size / 2);
-        let mut w = 1;
-        for _ in 0..size / 2 {
-            twiddles.push(w);
-            w = mul(w, omega);
-        }
         let points = (0..n).map(|j| pow(omega, j as u64)).collect();
         Self {
             n,
             size,
             points,
-            twiddles,
+            fft: Fft32::new(Q, size, omega),
         }
     }
 
@@ -39,26 +34,7 @@ impl Domain {
         assert!(coeffs.len() <= m && buf.len() == m);
         buf[..coeffs.len()].copy_from_slice(coeffs);
         buf[coeffs.len()..].fill(0);
-        let bits = m.trailing_zeros();
-        for i in 0..m {
-            let j = i.reverse_bits() >> (usize::BITS - bits);
-            if i < j {
-                buf.swap(i, j);
-            }
-        }
-        let mut len = 2;
-        while len <= m {
-            let step = m / len;
-            for start in (0..m).step_by(len) {
-                for j in 0..len / 2 {
-                    let u = buf[start + j];
-                    let v = mul(buf[start + j + len / 2], self.twiddles[j * step]);
-                    buf[start + j] = add(u, v);
-                    buf[start + j + len / 2] = sub(u, v);
-                }
-            }
-            len <<= 1;
-        }
+        self.fft.evaluate(buf);
     }
 
     /// Lagrange coefficients at 0 for the given distinct seats.

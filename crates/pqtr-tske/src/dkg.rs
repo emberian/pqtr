@@ -46,7 +46,7 @@
 //! A dealer whose own projection is over BV2 is named, and the pool is
 //! abandoned: removing it would let the corrupt dealers choose, after R and
 //! the signs are known, which of their contributions stay.
-use crate::field::{Fp, Xof, add, center, fp_add, fp_dot, from_i64, mul};
+use crate::field::{Fp, Xof, ZQ, ZQ62, add, center, fp_add, fp_dot, from_i64, mul};
 use crate::params::{
     AGG2, BV2, CANDIDATES, FP, KN, N, OFF_E, OFF_MU, OFF_S, OFF_Z, Q_BITS, ROWS,
     Seat, Setup,
@@ -57,6 +57,7 @@ use crate::ring::{
 };
 use crate::shamir::{fp_interpolate, fp_poly_add, fp_poly_eval, fp_poly_sub};
 use crate::sig::{SIG_LEN, SigningKey};
+use pqtr_arith::ternary::{Accumulator, Limbs, row_dot};
 use pqtr_core::merkle::{Path, Tree};
 use pqtr_core::{Hash, Slot, keccak};
 use std::collections::{BTreeMap, BTreeSet};
@@ -555,11 +556,12 @@ pub fn share_leaf_index(slot: usize, cand: usize) -> u32 {
 /// entry is zero with probability 1/2. One matrix for every dealer, derived
 /// from the seed that exists once phase 4 has closed.
 pub struct Projection {
-    nonzero: Vec<u64>,
-    sign: Vec<u64>,
+    /// ROWS rows of 2KN entries.
+    rows: Vec<i8>,
 }
 
-const WORDS: usize = 2 * KN / 64;
+const DIM: usize = 2 * KN;
+const WORDS: usize = DIM / 64;
 
 impl Projection {
     /// The matrix of `slot` in pass `pass`. Every pass has its own, all
@@ -577,69 +579,54 @@ impl Projection {
                 .map(|_| u64::from_le_bytes(x.bytes()))
                 .collect()
         };
-        let nonzero = words(&mut x);
-        let sign = words(&mut x);
-        Self { nonzero, sign }
-    }
-
-    fn row(&self, r: usize, mut f: impl FnMut(usize, bool)) {
-        for w in 0..WORDS {
-            let mut nz = self.nonzero[r * WORDS + w];
-            let sg = self.sign[r * WORDS + w];
-            while nz != 0 {
-                let bit = nz.trailing_zeros() as usize;
-                f(64 * w + bit, sg >> bit & 1 == 1);
-                nz &= nz - 1;
+        // Entry (r, c): bit c of row r of the first ROWS * WORDS words says
+        // whether it is nonzero, the same bit of the next ROWS * WORDS its
+        // sign.
+        let nonzero: Vec<u64> = words(&mut x);
+        let sign: Vec<u64> = words(&mut x);
+        let mut rows = vec![0i8; ROWS * DIM];
+        for (w, (nz, sg)) in nonzero.iter().zip(&sign).enumerate() {
+            for (bit, entry) in rows[64 * w..64 * w + 64].iter_mut().enumerate() {
+                *entry = (nz >> bit & 1) as i8 * (1 - 2 * (sg >> bit & 1) as i8);
             }
         }
+        Self { rows }
     }
 
-    /// R x mod q for x of 2KN reduced entries. Every receiver applies R to
-    /// its shares from every dealer, so this is the inner loop of phase 7:
-    /// the plus and the minus columns of a word are walked separately, which
-    /// keeps a branch on a random sign bit out of it.
+    /// Row `r`: 2KN entries in {0, 1, -1}.
+    pub fn row(&self, r: usize) -> &[i8] {
+        &self.rows[r * DIM..(r + 1) * DIM]
+    }
+
+    /// R x mod q for x of 2KN reduced entries, which may be a secret's: the
+    /// work does not depend on them.
     pub fn apply(&self, x: &[u32]) -> [u32; ROWS] {
-        debug_assert_eq!(x.len(), 2 * KN);
-        let sum = |mut cols: u64, xs: &[u32]| {
-            let mut acc = 0u64;
-            while cols != 0 {
-                acc += xs[cols.trailing_zeros() as usize] as u64;
-                cols &= cols - 1;
-            }
-            acc
-        };
-        std::array::from_fn(|r| {
-            let (mut plus, mut minus) = (0u64, 0u64);
-            for w in 0..WORDS {
-                let nz = self.nonzero[r * WORDS + w];
-                let sg = self.sign[r * WORDS + w];
-                let xs = &x[64 * w..64 * w + 64];
-                plus += sum(nz & !sg, xs);
-                minus += sum(nz & sg, xs);
-            }
-            from_i64(plus as i64 - minus as i64)
-        })
+        assert_eq!(x.len(), DIM);
+        let wide = Zeroizing::new(x.iter().map(|&v| v as u64).collect::<Vec<u64>>());
+        let limbs = Limbs::with_bits(&wide, Q_BITS);
+        std::array::from_fn(|r| row_dot(ZQ62, self.row(r), &limbs) as u32)
     }
 
     /// Adds c^T R, for each of the FP functionals, onto `weights` (FP rows of
-    /// 2KN entries are addressed through `at`).
+    /// 2KN entries are addressed through `at`). `c` is FP rows of ROWS
+    /// entries.
     pub fn add_transpose(
         &self,
         c: &[u32],
         weights: &mut [u32],
         at: impl Fn(usize, usize) -> usize,
     ) {
-        for a in 0..FP {
-            for r in 0..ROWS {
-                let cr = c[a * ROWS + r];
-                self.row(r, |col, negative| {
-                    let w = &mut weights[at(a, col)];
-                    *w = if negative {
-                        crate::field::sub(*w, cr)
-                    } else {
-                        add(*w, cr)
-                    };
-                });
+        // Column `col` of R against the FP functionals at once: row r of R
+        // is the column that is fed with the FP values c[.][r].
+        let mut acc = Accumulator::new(ZQ62, DIM, FP);
+        for r in 0..ROWS {
+            let values: [u64; FP] = std::array::from_fn(|a| c[a * ROWS + r] as u64);
+            acc.feed(self.row(r).iter().copied(), &values);
+        }
+        for col in 0..DIM {
+            for (a, &sum) in acc.row(col).iter().enumerate() {
+                let w = &mut weights[at(a, col)];
+                *w = add(*w, sum as u32);
             }
         }
     }
@@ -760,10 +747,7 @@ pub fn t_weights(setup: &Setup, challenge: &Hash) -> (Vec<u32>, Vec<u32>) {
             for col in 0..crate::params::K {
                 let mut u = [0u32; N];
                 for row in 0..crate::params::K {
-                    let cr = crow(row);
-                    for i in 0..N {
-                        u[i] = add(u[i], mul(cr[i], a_hat[row][col][i]));
-                    }
+                    ZQ.mul_add_lanes(&mut u, &crow(row), &a_hat[row][col]);
                 }
                 ntt_transpose(&mut u);
                 ww[a * coords + base + OFF_S + col * N..][..N].copy_from_slice(&u);

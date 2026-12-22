@@ -288,59 +288,10 @@ fn small_field_kernels_match_mpc() {
     }
 }
 
-/// `Zq32` at q = 737281: the ring transform, products in the transform
-/// domain, and evaluation on the share domain, against pqtr-tske.
-#[cfg(feature = "tske")]
-#[test]
-fn small_field_kernels_match_tske() {
-    use pqtr_arith::zq32::{Fft32, Ntt32, Zq32};
-    use pqtr_tske::field::{mul, root_of_unity};
-    use pqtr_tske::params::{N, Q};
-    use pqtr_tske::shamir::Domain;
-    let mut rng = Rng(8);
-    let zq = Zq32::new(Q);
-    let ntt = Ntt32::new(Q, N, N.trailing_zeros(), root_of_unity(2 * N as u64));
-    let mut inputs = vec![vec![0u32; N], vec![Q - 1; N]];
-    for _ in 0..50 {
-        inputs.push(
-            elements(&mut rng, Q as u64, N)
-                .into_iter()
-                .map(|v| v as u32)
-                .collect(),
-        );
-    }
-    for (a, b) in inputs.iter().zip(inputs.iter().rev()) {
-        let mut want: [u32; N] = a.as_slice().try_into().unwrap();
-        pqtr_tske::ring::ntt(&mut want);
-        let mut got = a.clone();
-        ntt.forward(&mut got);
-        assert_eq!(got, want);
-        let mut prod = got.clone();
-        zq.mul_lanes(&mut prod, b);
-        let want_prod: Vec<u32> = got.iter().zip(b).map(|(&x, &y)| mul(x, y)).collect();
-        assert_eq!(prod, want_prod);
-        pqtr_tske::ring::intt(&mut want);
-        ntt.inverse(&mut got);
-        assert_eq!(got, want);
-        assert_eq!(&got, a);
-    }
-    for n in [3usize, 16, 100, 2000] {
-        let domain = Domain::new(n);
-        let fft = Fft32::new(Q, domain.size, root_of_unity(domain.size as u64));
-        for degree in [0usize, 1, 33, 666].map(|d| d.min(domain.size - 1)) {
-            let coeffs: Vec<u32> = elements(&mut rng, Q as u64, degree + 1)
-                .into_iter()
-                .map(|v| v as u32)
-                .collect();
-            let mut want = vec![0u32; domain.size];
-            domain.eval_all(&coeffs, &mut want);
-            let mut got = vec![0u32; domain.size];
-            got[..coeffs.len()].copy_from_slice(&coeffs);
-            fft.evaluate(&mut got);
-            assert_eq!(got, want, "n {n} degree {degree}");
-        }
-    }
-}
+// `Zq32` at q = 737281 (the ring transform, products in the transform domain,
+// evaluation on the share domain) and the ternary kernels at 20 bits are what
+// pqtr-tske itself calls since 2026-12-22. They are compared with the code they
+// replaced in `crates/pqtr-tske/src/tests_kernels.rs`, which keeps that code.
 
 /// Four, or any number of, challenges expanded side by side with batched SHAKE256 give the
 /// matrices `Challenge::derive` gives one at a time.

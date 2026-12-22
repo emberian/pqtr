@@ -1,5 +1,11 @@
 //! Arithmetic in Z_q, the fingerprint space Z_q^8, and the hash-to-stream helper.
+//!
+//! The field operations take reduced operands and run the same instructions
+//! whatever their values: they are `pqtr_arith`'s, which has the transforms
+//! and the vector kernels the rest of the crate calls.
 use crate::params::{FP, Q};
+use pqtr_arith::zq32::{Zq32, csub};
+use pqtr_arith::zq62::Zq62;
 use sha3::{
     Shake256,
     digest::{ExtendableOutput, Update, XofReader},
@@ -7,25 +13,38 @@ use sha3::{
 use std::sync::LazyLock;
 use zeroize::Zeroize;
 
+pub const ZQ: Zq32 = Zq32::new(Q);
+/// The same field for the ternary kernels, which work in 64-bit lanes.
+pub const ZQ62: Zq62 = Zq62::new(Q as u64);
+
 #[inline]
 pub fn add(a: u32, b: u32) -> u32 {
-    let s = a + b;
-    if s >= Q { s - Q } else { s }
+    ZQ.add(a, b)
 }
 
 #[inline]
 pub fn sub(a: u32, b: u32) -> u32 {
-    if a >= b { a - b } else { a + Q - b }
+    ZQ.sub(a, b)
 }
 
 #[inline]
 pub fn neg(a: u32) -> u32 {
-    if a == 0 { 0 } else { Q - a }
+    ZQ.sub(0, a)
 }
 
 #[inline]
 pub fn mul(a: u32, b: u32) -> u32 {
-    ((a as u64 * b as u64) % Q as u64) as u32
+    ZQ.mul(a, b)
+}
+
+/// x mod q for any x, by one multiplication with floor(2^64 / q): the
+/// quotient estimate is at most two short, so two conditional subtractions
+/// finish it.
+#[inline]
+pub fn reduce(x: u64) -> u32 {
+    const M: u64 = u64::MAX / Q as u64;
+    let quot = ((x as u128 * M as u128) >> 64) as u64;
+    csub(csub((x - quot * Q as u64) as u32, Q), Q)
 }
 
 pub fn pow(mut b: u32, mut e: u64) -> u32 {
@@ -47,16 +66,18 @@ pub fn inv(a: u32) -> u32 {
 /// Representative in (-q/2, q/2].
 #[inline]
 pub fn center(a: u32) -> i32 {
-    if a > Q / 2 {
-        a as i32 - Q as i32
-    } else {
-        a as i32
-    }
+    // All ones when a > q/2.
+    let over = ((Q / 2).wrapping_sub(a) as i32) >> 31;
+    a as i32 - (over & Q as i32)
 }
 
 #[inline]
 pub fn from_i64(x: i64) -> u32 {
-    x.rem_euclid(Q as i64) as u32
+    // All ones when x is negative: reduce |x| and negate.
+    let sign = (x >> 63) as u64;
+    let r = reduce(((x as u64) ^ sign).wrapping_sub(sign));
+    let keep = sign as u32;
+    (neg(r) & keep) | (r & !keep)
 }
 
 /// A generator of Z_q^*: an element whose order divides (q - 1)/p for no
@@ -140,38 +161,58 @@ pub fn fp_dot(weights: &[u32], values: &[u32]) -> Fp {
     debug_assert_eq!(weights.len(), FP * m);
     std::array::from_fn(|a| {
         let row = &weights[a * m..(a + 1) * m];
-        let mut acc = 0u64;
+        let mut acc = 0u32;
         for (chunk_w, chunk_v) in row.chunks(1 << 20).zip(values.chunks(1 << 20)) {
             let mut part = 0u64;
             for (w, v) in chunk_w.iter().zip(chunk_v) {
                 part += *w as u64 * *v as u64;
             }
-            acc = (acc + part % Q as u64) % Q as u64;
+            acc = add(acc, reduce(part));
         }
-        acc as u32
+        acc
     })
 }
 
 /// SHAKE256 over length-prefixed parts, read as a stream.
-pub struct Xof(sha3::Shake256Reader);
+pub struct Xof {
+    reader: sha3::Shake256Reader,
+    /// The stream is a secret's: see [Xof::secret].
+    secret: bool,
+}
 
 impl Xof {
-    pub fn new(parts: &[&[u8]]) -> Self {
+    fn absorb(parts: &[&[u8]], secret: bool) -> Self {
         let mut h = Shake256::default();
         for p in parts {
             h.update(&(p.len() as u64).to_le_bytes());
             h.update(p);
         }
-        Self(h.finalize_xof())
+        Self {
+            reader: h.finalize_xof(),
+            secret,
+        }
+    }
+
+    /// A stream anyone can compute.
+    pub fn new(parts: &[&[u8]]) -> Self {
+        Self::absorb(parts, false)
+    }
+
+    /// The same stream as [Xof::new] gives, for parts that include a
+    /// secret. The reader keeps its last output block in a buffer of its
+    /// own and frees it as it is; a stream made here reads one block more
+    /// when it is dropped, so that the buffer holds only bytes nobody used.
+    pub fn secret(parts: &[&[u8]]) -> Self {
+        Self::absorb(parts, true)
     }
 
     pub fn fill(&mut self, out: &mut [u8]) {
-        self.0.read(out);
+        self.reader.read(out);
     }
 
     pub fn bytes<const M: usize>(&mut self) -> [u8; M] {
         let mut out = [0; M];
-        self.0.read(&mut out);
+        self.reader.read(&mut out);
         out
     }
 
@@ -194,7 +235,7 @@ impl Xof {
         let mut buf = vec![0u8; 3 * len];
         while out.len() < len {
             let want = &mut buf[..3 * (len - out.len())];
-            self.0.read(want);
+            self.reader.read(want);
             for c in want.chunks_exact(3) {
                 let x = (c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16) & 0xF_FFFF;
                 if x < Q {
@@ -205,15 +246,6 @@ impl Xof {
         // The stream may be a secret's: leave no copy of it behind.
         buf.zeroize();
         out
-    }
-
-    /// Read and discard two blocks of output, so that the reader's own
-    /// buffer no longer holds bytes that were used. The reader does not
-    /// wipe that buffer when it is dropped.
-    pub fn burn(&mut self) {
-        let mut waste = [0u8; 2 * 136];
-        self.0.read(&mut waste);
-        waste.zeroize();
     }
 
     pub fn fp(&mut self) -> Fp {
@@ -241,12 +273,24 @@ impl Xof {
             return ((b & 1) + ((b >> 1) & 1)) as i32 - (((b >> 2) & 1) + ((b >> 3) & 1)) as i32;
         }
         let mut buf = vec![0u8; eta / 4];
-        self.0.read(&mut buf);
+        self.reader.read(&mut buf);
         let (a, b) = buf.split_at(eta / 8);
         let ones = |s: &[u8]| s.iter().map(|x| x.count_ones() as i32).sum::<i32>();
         let value = ones(a) - ones(b);
         buf.zeroize();
         value
+    }
+}
+
+impl Drop for Xof {
+    fn drop(&mut self) {
+        if self.secret {
+            // One block: whatever was left of the block in use, then a
+            // fresh one over it.
+            let mut waste = [0u8; 136];
+            self.reader.read(&mut waste);
+            waste.zeroize();
+        }
     }
 }
 

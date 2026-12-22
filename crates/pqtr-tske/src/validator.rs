@@ -37,9 +37,9 @@ use crate::dkg::{
     hint_challenge, proj_functional, share_leaf, share_leaf_index, share_salt, share_tree,
     t_functional, t_weights,
 };
-use crate::field::{Fp, Xof, add, from_i64};
+use crate::field::{Fp, Xof, add, from_i64, reduce};
 use crate::params::{
-    CANDIDATES, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, Q, ROWS, SLOT_BASE, Seat, Setup,
+    CANDIDATES, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, ROWS, SLOT_BASE, Seat, Setup,
 };
 use crate::ring::{PolyVec, mat_vec, ntt, vec_add};
 use crate::sig::SigningKey;
@@ -230,20 +230,22 @@ impl Dealing {
     /// to coefficient l of every coordinate's sharing polynomial.
     pub fn combine(&self, setup: &Setup, weights: &[u32]) -> Vec<Fp> {
         let (w, coords) = (setup.d + 1, setup.coords());
-        let mut acc = vec![[0u64; FP]; w];
-        for a in 0..FP {
-            for c in 0..coords {
+        assert!(coords < 1 << 24, "the sums below stay under 2^64");
+        // FP rows of d+1 sums of products of reduced values, each under
+        // 2^40: reduced once at the end. They are functionals of the
+        // sharing polynomials, wiped like them.
+        let mut acc = Zeroizing::new(vec![0u64; FP * w]);
+        for c in 0..coords {
+            let row = &self.coef[c * w..(c + 1) * w];
+            for a in 0..FP {
                 let wt = weights[a * coords + c] as u64;
-                if wt == 0 {
-                    continue;
-                }
-                for (l, &x) in self.coef[c * w..(c + 1) * w].iter().enumerate() {
-                    acc[l][a] += wt * x as u64 % Q as u64;
+                for (sum, &x) in acc[a * w..(a + 1) * w].iter_mut().zip(row) {
+                    *sum += wt * x as u64;
                 }
             }
         }
-        acc.iter()
-            .map(|f| std::array::from_fn(|a| (f[a] % Q as u64) as u32))
+        (0..w)
+            .map(|l| std::array::from_fn(|a| reduce(acc[a * w + l])))
             .collect()
     }
 
@@ -380,20 +382,25 @@ impl Dealing {
         (0..setup.slots.len())
             .map(|b| {
                 let base = b * setup.slot_coords();
-                let mut acc = vec![[0u64; FP]; w];
-                for a in 0..FP {
-                    for i in 0..KN {
+                // As in [Self::combine]: KN products and one mask per sum.
+                let mut acc = Zeroizing::new(vec![0u64; FP * w]);
+                for i in 0..KN {
+                    let row = &self.coef[(base + OFF_S + i) * w..][..w];
+                    for a in 0..FP {
                         let wt = rho2[b][a * KN + i] as u64;
-                        for (l, &x) in self.coef[(base + OFF_S + i) * w..][..w].iter().enumerate() {
-                            acc[l][a] += wt * x as u64 % Q as u64;
+                        for (sum, &x) in acc[a * w..(a + 1) * w].iter_mut().zip(row) {
+                            *sum += wt * x as u64;
                         }
                     }
-                    for (l, &x) in self.coef[(base + OFF_MU + a) * w..][..w].iter().enumerate() {
-                        acc[l][a] += x as u64;
+                }
+                for a in 0..FP {
+                    let row = &self.coef[(base + OFF_MU + a) * w..][..w];
+                    for (sum, &x) in acc[a * w..(a + 1) * w].iter_mut().zip(row) {
+                        *sum += x as u64;
                     }
                 }
-                acc.iter()
-                    .map(|f| std::array::from_fn(|a| (f[a] % Q as u64) as u32))
+                (0..w)
+                    .map(|l| std::array::from_fn(|a| reduce(acc[a * w + l])))
                     .collect()
             })
             .collect()
@@ -534,9 +541,9 @@ impl Validator {
             return None;
         }
         if self.dealing.is_none() {
-            let mut rng = Xof::new(&[b"pqtr/tske/v1/dealer-rng", &self.seed, &self.setup.id]);
+            let mut rng = Xof::secret(&[b"pqtr/tske/v1/dealer-rng", &self.seed, &self.setup.id]);
             self.dealing = Some(Dealing::generate(&self.setup, self.seat, &mut rng));
-            rng.burn();
+            drop(rng);
             // The dealing is all that the seed was for.
             self.seed.zeroize();
         }

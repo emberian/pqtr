@@ -927,6 +927,7 @@ name = "pqtr-tske"
 version = "0.0.0"
 dependencies = [
  "getrandom",
+ "pqtr-arith",
  "pqtr-core",
  "sha3",
  "zeroize",
