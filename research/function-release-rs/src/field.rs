@@ -1,4 +1,5 @@
 //! Prime-field arithmetic and Shamir decoding.
+use pqtr_arith::rs::{self, Points};
 pub type Row = Vec<u32>;
 
 #[derive(Clone, Copy, Debug)]
@@ -220,6 +221,28 @@ impl Ext {
     }
 }
 
+impl rs::Field for Field {
+    type Element = u32;
+    fn zero(&self) -> u32 {
+        0
+    }
+    fn one(&self) -> u32 {
+        1
+    }
+    fn add(&self, a: u32, b: u32) -> u32 {
+        Field::add(*self, a, b)
+    }
+    fn sub(&self, a: u32, b: u32) -> u32 {
+        Field::sub(*self, a, b)
+    }
+    fn mul(&self, a: u32, b: u32) -> u32 {
+        Field::mul(*self, a, b)
+    }
+    fn inv(&self, a: u32) -> u32 {
+        Field::inv(*self, a)
+    }
+}
+
 /// Evaluate a polynomial given its values at the first degree+1 points.
 /// Check all remaining positions, including for degree 2f offline
 /// broadcasts. The points are the parties' Shamir points: 1..=n, or the
@@ -275,67 +298,18 @@ impl Code {
         {
             return Some((s, vec![]));
         }
-        // Berlekamp-Welch: Q(x_i)=y_i E(x_i), E monic of degree e.
-        let q = f + e + 1;
-        let cols = q + e;
-        let mut a: Vec<Row> = xs
-            .iter()
-            .zip(&ys)
-            .map(|(&x, &y)| {
-                let mut r = vec![1; cols + 1];
-                for j in 1..q {
-                    r[j] = k.mul(r[j - 1], x)
-                }
-                for j in 0..e {
-                    r[q + j] = k.sub(0, k.mul(y, r[j]))
-                }
-                r[cols] = k.mul(y, r[e]);
-                r
-            })
-            .collect();
-        let mut piv = vec![];
-        for j in 0..cols {
-            let r = piv.len();
-            let Some(i) = (r..a.len()).find(|&i| a[i][j] != 0) else {
-                continue;
-            };
-            a.swap(i, r);
-            let inv = k.inv(a[r][j]);
-            for x in &mut a[r][j..] {
-                *x = k.mul(*x, inv)
-            }
-            let row = a[r].clone();
-            for (i, line) in a.iter_mut().enumerate() {
-                if i != r {
-                    let c = k.sub(0, line[j]);
-                    k.axpy(&mut line[j..], c, &row[j..])
-                }
-            }
-            piv.push(j);
+        // e is within the unique-decoding radius, (m - f - 1) / 2, as long as
+        // m <= 3f + 1.
+        assert!(self.xs.len() <= 3 * f + 1, "n = 3f + 1 parties at most");
+        let off = Points::new(k, xs.clone())?.errors(self.t, &ys)?;
+        if off.len() > e {
+            return None;
         }
-        let mut z = vec![0; cols];
-        for (i, j) in piv.into_iter().enumerate() {
-            z[j] = a[i][cols]
-        }
-        let mut locator = z.split_off(q);
-        locator.push(1);
-        let mut poly = vec![0; f + 1];
-        for d in (e..q).rev() {
-            poly[d - e] = z[d];
-            let c = k.sub(0, z[d]);
-            k.axpy(&mut z[d - e..=d], c, &locator)
-        }
-        // Re-evaluate independently, even on inconsistent systems.
-        let bad: Vec<_> = posts
-            .iter()
-            .zip(&self.xs)
-            .enumerate()
-            .filter_map(|(i, (&y, &x))| {
-                let v = poly.iter().rev().fold(0, |a, &b| k.add(k.mul(a, x), b));
-                (y? != v).then_some(i)
-            })
-            .collect();
-        (bad.len() <= e).then_some((poly[0], bad))
+        let good: Vec<usize> = (0..xs.len()).filter(|i| !off.contains(i)).collect();
+        let on = |v: &[u32]| good[..self.t].iter().map(|&i| v[i]).collect::<Row>();
+        let secret = k.dot(&k.lagrange(&on(&xs), 0), &on(&ys));
+        let present: Vec<usize> = (0..posts.len()).filter(|&i| posts[i].is_some()).collect();
+        Some((secret, off.into_iter().map(|i| present[i]).collect()))
     }
 }
 

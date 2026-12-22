@@ -233,6 +233,7 @@ name = "function-release"
 version = "0.1.0"
 dependencies = [
  "libcrux-ml-kem",
+ "pqtr-arith",
  "pqtr-conformance",
  "pqtr-core",
  "pqtr-sched",
