@@ -891,7 +891,76 @@ Real and not fixed:
 
 **Mutations**: `crates/pqtr-mpc/research/mutations.py`, 64 entries (44 of §12.8, of which M29 is rewritten for the new guard, and M45 to M64).
 
-[The run of all 64 on the sources of `6f4ec59` was under way on the build box when this section was committed (baseline 114 passed); its table is in the commit that follows this one. Until then: M01 to M44 were last run at the commits §12.8 names, and M45 to M64 have not been run.]
+[RAN on the build box, in a private copy of the sources of `6f4ec59` (the same bytes, by checksum), each mutant against the whole lib suite, after a baseline of 114 passed. The copy was built without link-time optimisation, which shortens a build and changes no verdict; the suite above ran with the standard profile.] **64 of 64 fail at least one test. Survivors: none.**
+
+| Mutant | What it breaks | Failing tests (up to four) |
+|---|---|---|
+| M01 | release: no quorum on the agreeing votes | `release_fixes_z_by_2f_plus_1_agreeing_votes_and_never_releases_a_forged_r`, `a_chosen_z_would_let_its_author_decide_at_release_whether_a_transaction_opens`, `release_tolerates_exactly_n_minus_2f_minus_1_missing_or_wrong_voters`, `the_release_boundary_is_2f_plus_1_right_votes_in_both_modes` and 1 more |
+| M02 | coin: a missing commitment or reveal is filed as a wrong post | `regression_unreadable_relay_never_blames_honest_recipient`, `silence_is_absence_and_only_a_wrong_post_is_slashed`, `a_member_sends_an_opening_to_the_chain_by_its_silence_once`, `a_party_that_complains_about_more_than_could_be_corrupt_is_excluded` and 2 more |
+| M03 | coin: a reveal that does not open, or a commitment that is not one, is filed as missing | `silence_is_absence_and_only_a_wrong_post_is_slashed`, `claim_check_deviations_fall_back_to_the_chain_and_name_the_deviators` |
+| M04 | coin: a commitment post that is not a commitment is filed as missing | `silence_is_absence_and_only_a_wrong_post_is_slashed` |
+| M05 | a message due on the chain and not readable there is never a wrong post | `regression_non_canonical_field_elements_are_rejected`, `regression_unreadable_relay_never_blames_honest_recipient`, `silence_is_absence_and_only_a_wrong_post_is_slashed` |
+| M06 | an unanswered complaint is always a wrong post | `regression_message_delivered_after_its_round_never_blames_the_recipient`, `round_root_without_a_valid_signature_silences_its_sender`, `silence_is_absence_and_only_a_wrong_post_is_slashed`, `a_king_that_withholds_a_return_answers_on_the_chain_or_is_excluded` and 1 more |
+| M07 | a root post without its author's signature is an omission | `round_root_without_a_valid_signature_silences_its_sender` |
+| M08 | dispute: no reveal is a wrong post | `silence_is_absence_and_only_a_wrong_post_is_slashed` |
+| M09 | dispute: a post that is no reveal is an omission | `silence_is_absence_and_only_a_wrong_post_is_slashed` |
+| M10 | dispute: a missing chain post is a wrong post | `silence_is_absence_and_only_a_wrong_post_is_slashed` |
+| M11 | dispute: a chain post that differs from the replay is an omission | `equivocation_in_dispute_is_blamed`, `regression_forged_or_foreign_messages_in_a_dispute_are_ignored`, `regression_kernel_shift_of_announced_squares_is_caught`, `regression_non_canonical_field_elements_are_rejected` and 3 more |
+| M12 | dispute: a recipient that neither complained nor presents is not excluded | `a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_excluded`, `fuzz_arbitrary_deviations_never_blame_honest`, `a_message_that_arrives_after_its_round_was_closed_is_not_stored` |
+| M13 | dispute: a recipient that neither complained nor presents is blamed (the rule before) | `a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_excluded`, `a_message_that_arrives_after_its_round_was_closed_is_not_stored`, `a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed` |
+| M14 | dispute: a relay that is missing from the chain is a wrong post | `regression_unreadable_relay_never_blames_honest_recipient`, `a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed` |
+| M15 | a party with a wrong post is also listed as silent | `equivocation_in_dispute_is_blamed` |
+| M16 | driver: silent parties are not excluded | `a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_excluded`, `regression_message_delivered_after_its_round_never_blames_the_recipient`, `regression_unreadable_relay_never_blames_honest_recipient`, `round_root_without_a_valid_signature_silences_its_sender` and 8 more |
+| M17 | driver: silent parties are slashed | `a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_excluded`, `regression_message_delivered_after_its_round_never_blames_the_recipient`, `regression_unreadable_relay_never_blames_honest_recipient`, `silence_is_absence_and_only_a_wrong_post_is_slashed` and 4 more |
+| M18 | driver: the corrupt bound falls only for slashed parties | `a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_excluded`, `fuzz_arbitrary_deviations_never_blame_honest`, `regression_message_delivered_after_its_round_never_blames_the_recipient`, `regression_unreadable_relay_never_blames_honest_recipient` and 8 more |
+| M19 | dispute: two readable messages for one slot blame nobody | `equivocation_in_dispute_is_blamed` |
+| M20 | record: a run does not start from the excluded members of the record | `fault_records_outlive_a_run_and_a_restart` |
+| M21 | record: an aborted attempt is not written to the record | `fault_records_outlive_a_run_and_a_restart` |
+| M22 | record: a wrong post in an output phase does not exclude its author later | `fault_records_outlive_a_run_and_a_restart` |
+| M23 | record: bytes after an encoding are accepted | `fault_records_outlive_a_run_and_a_restart` |
+| M24 | record: a run does not start from the pairs of the record | `fault_records_outlive_a_run_and_a_restart` |
+| M25 | opening: a benched member counts as taking part | `a_member_sends_an_opening_to_the_chain_by_its_silence_once` |
+| M26 | opening: a benched king stays the king | `a_member_sends_an_opening_to_the_chain_by_its_silence_once` |
+| M27 | opening: nobody is benched for sending it to the chain | `a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in`, `a_member_sends_an_opening_to_the_chain_by_its_silence_once` |
+| M28 | opening: a benched member still reveals its coin of the claim check | `a_member_sends_an_opening_to_the_chain_by_its_silence_once` |
+| M29 | opening: the claim is taken while at most t members are missing (the rule before; N15) | `a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in`, `a_member_sends_an_opening_to_the_chain_by_its_silence_once`, `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain`, `a_party_that_has_not_erased_by_delta_is_not_relied_on` |
+| M30 | leaves: the leaf does not contain the salt | `merkle_leaves_of_messages_are_salted` |
+| M31 | leaves: every salt is zero | `merkle_leaves_of_messages_are_salted` |
+| M32 | a message from a validator outside the session is read | `merkle_leaves_of_messages_are_salted` |
+| M33 | a message of a closed round is stored | `a_message_that_arrives_after_its_round_was_closed_is_not_stored`, `a_step_closes_the_rounds_it_reads_and_nothing_is_decided_on_a_round_that_is_not_final` |
+| M34 | opening: a member that was not in the opening is benched for the fallback too | `a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in`, `a_party_that_has_not_erased_by_delta_is_not_relied_on` |
+| M35 | release: 2f agreeing votes are enough | `honest_keygen_interop_libcrux_and_z_from_shared_randomness`, `regression_evidence_cannot_frame_honest_validator`, `release_fixes_z_by_2f_plus_1_agreeing_votes_and_never_releases_a_forged_r`, `a_chosen_z_would_let_its_author_decide_at_release_whether_a_transaction_opens` and 4 more |
+| M36 | a key generation is planned with fewer than 2 * degree + 1 honest members | `fault_records_outlive_a_run_and_a_restart` |
+| M37 | inbox: any number of messages is stored for a slot | `an_inbox_holds_two_messages_for_a_slot_of_the_plan_and_nothing_else` |
+| M38 | inbox: a message that does not open under its sender's root is stored | `an_inbox_holds_two_messages_for_a_slot_of_the_plan_and_nothing_else` |
+| M39 | inbox: a message of a length the plan does not give its slot is stored | `an_inbox_holds_two_messages_for_a_slot_of_the_plan_and_nothing_else` |
+| M40 | a rejected root signature is verified again at every question | `a_root_is_verified_once_whether_it_is_accepted_or_rejected` |
+| M41 | a root signature of the wrong length is verified | `a_root_is_verified_once_whether_it_is_accepted_or_rejected` |
+| M42 | a list of complaints in any order is a post | `a_list_of_complaints_is_well_formed_or_no_post_and_is_never_scanned` |
+| M43 | a malformed post is not marked when it is put on the chain | `regression_non_canonical_field_elements_are_rejected`, `a_list_of_complaints_is_well_formed_or_no_post_and_is_never_scanned` |
+| M44 | inbox: a message in a slot the plan does not have is stored | `an_inbox_holds_two_messages_for_a_slot_of_the_plan_and_nothing_else` |
+| M45 | a party acts for a round on a chain in which an earlier round is not final | `a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed` |
+| M46 | the chain admits a post of a round that is final | `a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed` |
+| M47 | a party lists what is missing of a round that is not final | `a_step_closes_the_rounds_it_reads_and_nothing_is_decided_on_a_round_that_is_not_final` |
+| M48 | a party answers complaints before the complaint round is final | `a_step_closes_the_rounds_it_reads_and_nothing_is_decided_on_a_round_that_is_not_final` |
+| M49 | a dispute is judged on a chain whose dispute round is not final | `a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed` |
+| M50 | a step does not close the point-to-point rounds it reads | `transcript_independence_and_unmasked_mutants_caught`, `a_step_closes_the_rounds_it_reads_and_nothing_is_decided_on_a_round_that_is_not_final` |
+| M51 | release: a candidate of the list decoder is taken on fewer than 2f + 1 votes | `a_candidate_on_fewer_columns_than_the_quorum_is_passed_over` |
+| M52 | opening: a benched member's opening on the chain does not count | `a_member_sends_an_opening_to_the_chain_by_its_silence_once`, `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain` |
+| M53 | opening: a claim is checked with a coin of t members or fewer | `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain` |
+| M54 | opening: a member that stays out of an opening that goes to the chain for want of members is not benched | `a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in`, `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain`, `a_party_that_has_not_erased_by_delta_is_not_relied_on` |
+| M55 | opening: an opening on the chain that is not the committed one counts | `a_member_sends_an_opening_to_the_chain_by_its_silence_once` |
+| M56 | opening: the rounds of the claim are run although too few take part | `a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in`, `a_member_sends_an_opening_to_the_chain_by_its_silence_once`, `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain` |
+| M57 | KeyValid: a coefficient of 3 or -3 is in range | `a_coefficient_is_small_exactly_in_minus_two_to_two` |
+| M58 | opening: a benched member posts its opening a second time in the fallback | `a_member_sends_an_opening_to_the_chain_by_its_silence_once`, `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain` |
+| M59 | opening: a benched member sends its opening to the king and not to the chain | `a_member_sends_an_opening_to_the_chain_by_its_silence_once`, `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain` |
+| M60 | release: only the first multiplicity of the list decoder draws again | `hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again`, `packed_release_with_every_honest_vote_is_not_stopped_by_votes_on_other_polynomials`, `wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight` |
+| M61 | square check: only the first real point counts as an exposing challenge | `the_random_pair_of_the_square_check_has_weight_zero_exactly_at_the_points_of_the_real_pairs` |
+| M62 | release: one draw of weights per multiplicity | `hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again`, `wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight` |
+| M63 | release: a pass is repeated only if a candidate did not decode, not if one decoded to other rows | `hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again` |
+| M64 | release: a refused candidate that hides nothing costs a new draw | `hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again` |
+
+M60's second test fails by chance: its 600 releases have votes that hide together once in 3,329 draws, and without a new draw such a release fails. That is the event of §13.2 met in passing, about one run in six.
 
 Not in the list: the count in the unique-decoding branch of the packed release (with 2f + 1 right votes a valid polynomial within the unique radius is the true one, and below that nothing is released either way, so the mutant is equivalent); the wiping changes (§13.5); the abort of §13.4 beyond its predicate.
 
