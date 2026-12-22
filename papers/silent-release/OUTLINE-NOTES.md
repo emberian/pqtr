@@ -278,3 +278,65 @@ by me).
 
 Claims added and their evidence: Theorem 6 = `route_m_ind_cca` with `length_hp` (statement READ-ME; meaning of the
 game from the report §1.2–1.3); "nothing is assumed about the adversary" (report §1.3); exclusions (report §1.5).
+
+## Revision 4 input (22 December, from the late-corruption lane; `main.tex` not edited by that lane)
+
+Source: `docs/reports/pqtr-a-late-corruption.md` (statement, proof, what is checked). Theory:
+`Secrecy_Adaptive.thy` and `Secrecy_Adaptive_Instance.thy` in the `Consensus_Release_A` development. The lane built
+both clean on the Mac under private session names (`LC_A`, `LC_Late`); the build record is in the report's commit
+message. Nobody else has read the theory.
+
+### New statement
+
+**Theorem (late corruption; `adaptive_secrecy`).** Fix a well-formed formula and an initial opened set, rogue atoms
+included, that does not satisfy it. Stage 0 of the adversary sees every key and the seeds of the initial set and
+outputs a context and two messages. Stage 1 receives the ciphertext, a pad oracle on (shared secret, digest, leaf), a
+derivation oracle on (K, h), and an opening oracle that returns the seed of any honest atom unless the opened set
+would then satisfy the formula. For every stage 1 that always terminates and asks at most q derivation points, the
+advantage is at most
+
+    Σ_b Σ_{leaves l outside the initial set} ( Adv^cpa(R_{l,b}) + hit_{l,b} ) + 2q/|𝒦| + Adv^body,
+
+each advantage that of an explicit reduction. `hit_{l,b}` is the probability that reduction `R_{l,b}` outputs 1 in
+the random-key world of its IND-CPA game, that is, that the adversary asks the pad oracle at an independent uniform
+KEM key; it is at most (pad queries)/2^256 by a paper argument and is carried as a term in the checked statement.
+
+Scope of the checked statement: one ciphertext, an independent fresh seed per atom, stage 0 without oracle access,
+classical oracles, the KEM abstract (its public key may carry the seed hash, so the assumption is IND-CPA of the
+labelled KEM).
+
+By paper argument in the report, not checked: tree-derived seeds with the punctured master returned on corruption
+(adds the bound of `puncture_forward_secure` per leaf; the position is fixed per reduction, so no adaptive GGM loss);
+a policy chosen after the keys are seen (loss becomes the number of honest committed keys in scope); several
+ciphertexts (factor in the number of challenge ciphertexts); ticketed lanes with corruption between ciphertext and
+resolution; the recipient mode against a party without a satisfying set.
+
+Loss, in one sentence for the text: linear in the number of leaves, no factor in the number of oracle queries, same
+assumption as Theorem 1 (IND-CPA of the KEM), the pad hash a second random oracle.
+
+### Sentences this replaces (line numbers of `main.tex` at `6884b69`)
+
+| Place | Now | Becomes |
+|---|---|---|
+| Abstract, l. 64–65 | "that the scheme is secret under static corruption in the random-oracle model from IND-CPA security of the KEM, with rogue keys and tree-derived seeds" | "that the scheme is secret in the random-oracle model from IND-CPA security of the KEM: under static corruption with rogue keys and tree-derived seeds, and, for independent seeds and one ciphertext, against corruption chosen after the ciphertext is seen" |
+| Abstract, limits, l. 73–74 | "the proofs do not cover corruption after encryption, the adaptive choice of a ticket, or private delivery" | "the proofs do not cover the adaptive choice of a ticket or private delivery, and against corruption after encryption the checked statement is for independent seeds and one ciphertext, the rest being a written argument" |
+| §1, l. 140–141 | "Nothing has a proof against corruption that is chosen after a ciphertext exists." | "Against corruption chosen after a ciphertext exists, the core has a machine-checked theorem for independent seeds and a written argument for tree-derived seeds and tickets; delivered keys have neither." |
+| §6, Table 5 | (no row) | rows `adaptive_until_bad` (real and ideal game agree until a pad query at an unopened leaf or a derivation query at (K, h)); `irun_indep` (adaptive privacy of the sharing: the ideal run has one distribution for all K); `ideal_leaf` (embedding into IND-CPA at a leaf, reduction `cpa_redA`); `adaptive_secrecy` (the theorem; assumes pad and derivation oracles, IND-CPA, one-time body, query bound as a premise on runs) |
+| §6.2, after Theorem 1 | (nothing) | new theorem environment with the statement above and a proof paragraph: one until-bad step for both oracles; the wraps do not commit to the shares (uniform wrap, pad defined as wrap minus share at opening); adaptive privacy by splitting on the final opened set; a union bound over leaves, no guess |
+| §6.6 "Out of scope of every secrecy statement", l. 1043–1046 | "Corruption chosen after the ciphertext exists. The opened set is a parameter fixed before key generation. … is not." | delete the paragraph; in "Also not covered" add: "The late-corruption theorem is for independent seeds, one ciphertext and a stage 0 without oracle access; its ciphertext is not formally linked to the sealing function; the bound on the random-key term is on paper." |
+| §9 "Late corruption", l. 1194–1196 | "No statement covers an adversary that chooses whom to corrupt after it has seen a ciphertext. With public wraps the opened values are ML-KEM seeds, and the question is the selective-opening security of the KEM in this use. We have neither a proof nor an attack." | "Theorem N covers an adversary that chooses whom to corrupt after it has seen the ciphertext, for independent seeds and one ciphertext. The selective-opening question does not arise for the KEM itself: the wrap masks the share with a hash of the shared secret, the reduction is the sender and knows every shared secret but one, and an unopened pad is an unqueried oracle value. For tree-derived seeds, tickets, a policy chosen after the keys and several ciphertexts there is a written argument with stated losses and no checked proof. Quantum oracle queries are not covered." |
+| §10, l. 1249 | "has a machine-checked core under static corruption" | "has a machine-checked core under static corruption and, for independent seeds, under corruption chosen after encryption" |
+| §10, l. 1258–1259 | "Prove something about corruption after encryption, for seeds and for delivered keys." | "Carry the late-corruption theorem to tree-derived seeds and tickets in the checked theory, and prove something about corruption after encryption for delivered keys." |
+
+Not changed by this result: §5, l. 752–753 (private delivery: the question arises for the delivered keys `k_i`, and
+that statement is still not written); summed release (IND-CCA, static); every claim about erasure.
+
+Related work to add in §8 (local copies, first pages read only): Hazay, Patra, Warinschi, ePrint 2015/860 (receiver
+selective opening); Bellare, Dowsley, Waters, Yilek, ePrint 2011/581; Jaeger, Tyagi, ePrint 2020/765 (adaptive
+compromise in ideal models); Fuchsbauer, Konstantinov, Pietrzak, Rao, ePrint 2014/416 (why a fixed puncture point
+matters).
+
+For paper 4 (`papers/clearing-price/main.tex`, "Adaptive corruption is open"): the wrap of construction A is "one
+whose key derivation is a programmable random oracle"; the report's Lemmas A and B give the channel term per wrap to
+an honest validator (`Adv^cpa + Adv^ggm + q/2^256`) and say blame is an opening the simulator answers with the real
+seed. The adaptive privacy theorem of paper 4 itself stays open.
