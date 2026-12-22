@@ -15,6 +15,7 @@
 \usepackage[colorlinks=true,linkcolor=linkc,citecolor=linkc,urlcolor=linkc,
   pdftitle={Threshold Release Without a Ceremony: committed ML-KEM key schedules, ticketed lanes, and a post-quantum encrypted mempool},
   pdfauthor={Ember Arlynx}]{hyperref}
+\input{figures/preamble}
 
 \titleformat{\section}{\Large\bfseries}{\thesection}{0.8em}{}
 \titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.7em}{}
@@ -190,6 +191,17 @@ and the root of the Merkle tree over the leaves of all its tags, sorted by path,
 binds the member, the event, the seed and the key. An earlier version did not bind seed and key in one leaf and
 was broken by permuting the tree.
 
+Figure~\ref{fig:schedule} draws a small schedule.
+
+\begin{figure}[t]
+\centering
+\input{figures/schedule}
+\caption{One member's schedule with two lanes of two outcomes, after lane $A$ resolved to $T_1$. $v_i$, $\sigma_i$ and $\ell_i$ belong to tag
+$T_i$, and most of the 232 levels are left out. Grey is what the release of $T_1$ reveals beside $H(ek_1)$: the seed and the path of
+its leaf. Dashed nodes are erased. The member keeps only the heavy node, from which lane $B$ can still be derived and lane $A$
+cannot.}\label{fig:schedule}
+\end{figure}
+
 A member publishes $ek$ for each tag with the hash of its seed and the path of its leaf. One kind of tag is
 different: the seed of a tag for summed release (Section~\ref{sec:linear}) is never released, and its leaf holds,
 in place of $H(\sigma)$, the hash of a one-time signature key. Committing 10,000 tags
@@ -212,6 +224,17 @@ gate can have up to 65,535 children. A member may appear at several leaves.
   & (c_l, \mathit{ss}_l) = \mathrm{Encaps}\bigl(ek_l;\, X(K \cat h \cat l)\bigr),
 \end{align*}
 that is, ML-KEM encapsulation with coins derived from $K$. A wrap is 1,120 bytes.
+
+Figure~\ref{fig:formula} shows Alice's bid from the introduction.
+
+\begin{figure}[t]
+\centering
+\input{figures/formula}
+\caption{Alice's bid, sealed to two of three guardians and three of four validators. Each gate shares its secret among its
+children, and each leaf is one wrap to one member's key for its roster's tag. The two committees share no key and no message.
+With the grey members' releases both gates are met and $K$ opens. Any set that misses one gate does not
+open it.}\label{fig:formula}
+\end{figure}
 
 \para{Body.} The body key is $X(K \cat h)$. The ciphertext is the header, the wraps in leaf order, a 32-byte
 commitment to the body key, and the sealed body with the header and all wraps as associated data. For one roster it
@@ -425,6 +448,16 @@ list: the smallest set of tree nodes whose leaves are exactly the listed tickets
 No node of the cover is an ancestor of an unlisted ticket's leaf, so no release derives an unlisted seed. We
 checked this for all 65,535 non-empty subsets of a 16-ticket space and, against a real master, for 45 sets in a
 space of 64. The cover has one accepted form, and any other is refused.
+
+Figure~\ref{fig:lane} follows eight tickets through a lane, with the reservations of Section~\ref{sec:admission}.
+
+\begin{figure}[t]
+\centering
+\input{figures/ticket-lane}
+\caption{A ticketed tag with eight tickets, at one member. Tickets 0 to 5 are reserved, and the order on ticket~3 is left out of the
+block. The cover of the list $\{0,1,2,4,5\}$ is the three dark nodes, and they are all that the member releases. No dark node lies above ticket~3,
+so its order stays sealed once the member has erased the dashed nodes.}\label{fig:lane}
+\end{figure}
 
 \para{Commitment.} The tag's leaf commits two trees: one over $H(j \cat \sigma_j)$ and one over
 $H(j \cat H(ek_j))$. A release is checked against the first: derive the seeds below the cover nodes, hash them,
@@ -759,6 +792,17 @@ To member $i$ the sender sends a \emph{delivery}: the signed header, an ML-KEM-7
 committed key for $(s, j)$ with fresh coins, $k_i$ masked under the encapsulated secret, the header and the
 ciphertext hash, and the path of $H(k_i)$ to the root. A delivery is 2,105 bytes at $N = 128$. It needs no private
 channel, and anyone can relay it.
+
+Figure~\ref{fig:mempool} places these messages in the three blocks.
+
+\begin{figure*}[t]
+\centering
+\input{figures/mempool}
+\caption{One encrypted transaction with private key delivery. The sender sends one public ciphertext and one delivery to each member, all
+between $B_n$ and the deadline. A bit in $B_{n+1}$ needs the committee's votes and enough signed holdings. The
+members release only after $B_{n+1}$ is confirmed, and $B_{n+2}$ carries one 32-byte $K$ per seen
+ticket.}\label{fig:mempool}
+\end{figure*}
 
 A member stores a key only after six checks: the delivery names its position; the block is known and has that
 ticket, and the header's label, $t$ and $N$ are right; the ticket's holder signed the header; no key is held for

@@ -1,0 +1,47 @@
+% One member's schedule, drawn with two lanes of two outcomes. Lane A resolves to T1.
+\begin{tikzpicture}[x=1cm,y=1cm]
+\tikzset{
+  nd/.style={draw,circle,minimum size=4.6mm,inner sep=0pt,font=\scriptsize},
+  gone/.style={nd,densely dashed,draw=black!55,text=black!55},
+  kept/.style={nd,line width=1.1pt},
+  bb/.style={draw,minimum width=1.5cm,minimum height=4.6mm,inner sep=1pt,font=\scriptsize},
+  h/.style={draw,minimum width=6.6mm,minimum height=4.6mm,inner sep=1pt,font=\scriptsize}}
+\def\xa{0}\def\xb{1.95}\def\xc{3.9}\def\xd{5.85}
+% the tree of pseudorandom values
+\node[gone] (s) at (2.925,0) {$s$};
+\node[gone] (A) at (0.975,-0.95) {};
+\node[kept] (B) at (4.875,-0.95) {};
+\node[gone] (v1) at (\xa,-1.9) {$v_1$};
+\node[gone] (v2) at (\xb,-1.9) {$v_2$};
+\node[nd] (v3) at (\xc,-1.9) {$v_3$};
+\node[nd] (v4) at (\xd,-1.9) {$v_4$};
+\foreach \a/\b in {s/A,A/v1,A/v2} \draw[densely dashed,black!55] (\a) -- (\b);
+\draw[densely dashed,black!55] (s) -- (B);
+\draw (B) -- (v3) (B) -- (v4);
+\node[lbl,anchor=east] at ([xshift=-1.5pt]A.west) {lane $A$};
+\node[lbl,anchor=west] at ([xshift=1.5pt]B.east) {lane $B$};
+\node[lbl,anchor=west] at ([xshift=1.5pt]s.east) {master, 32 bytes};
+% seeds and keys
+\foreach \i/\x/\f in {1/\xa/black!18,2/\xb/white,3/\xc/white,4/\xd/white} {
+  \node[bb,fill=\f] (g\i) at (\x,-2.75) {$\sigma_{\i}$};
+  \node[bb] (k\i) at (\x,-3.6) {$ek_{\i},\,dk_{\i}$};
+  \draw[->] (g\i) -- (k\i);
+}
+\draw[->,densely dashed,black!55] (v1) -- (g1);
+\draw[->,densely dashed,black!55] (v2) -- (g2);
+\draw[->] (v3) -- (g3); \draw[->] (v4) -- (g4);
+% the Merkle tree
+\node[h] (l1) at (\xa,-4.5) {$\ell_1$};
+\node[h,grey] (l2) at (\xb,-4.5) {$\ell_2$};
+\node[h] (l3) at (\xc,-4.5) {$\ell_3$};
+\node[h] (l4) at (\xd,-4.5) {$\ell_4$};
+\foreach \i in {1,...,4} \draw[->] (k\i) -- (l\i);
+\foreach \i/\x in {1/\xa,2/\xb,3/\xc,4/\xd} \draw[->] (g\i.east) -- ++(0.13,0) |- (l\i.east);
+\node[h] (m1) at (0.975,-5.4) {}; \node[h,grey] (m2) at (4.875,-5.4) {};
+\node[h] (r) at (2.925,-6.2) {root};
+\draw (l1) -- (m1) (l2) -- (m1) (l3) -- (m2) (l4) -- (m2) (m1) -- (r) (m2) -- (r);
+\node[lbl,anchor=west] at (3.35,-6.25) {in the public record};
+% braces
+\draw[decorate,decoration={brace,amplitude=3pt}] (-0.92,-2.1) -- (-0.92,0.2) node[lbl,midway,left=4pt,rotate=90,anchor=south] {$X$, one-way};
+\draw[decorate,decoration={brace,amplitude=3pt}] (-0.92,-6.4) -- (-0.92,-4.25) node[lbl,midway,left=4pt,rotate=90,anchor=south] {Merkle tree};
+\end{tikzpicture}
