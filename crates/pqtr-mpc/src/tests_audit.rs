@@ -1802,3 +1802,80 @@ fn the_random_pair_of_the_square_check_has_weight_zero_exactly_at_the_points_of_
     // An honest session does not meet such a challenge, and has the abort reason if it did.
     let _ = AbortReason::ExposingChallenge;
 }
+
+/// Hidden wrong votes that decode to rows of their own (found by the proof lane on the
+/// decoder's loop). The corrupt voters add `delta_q * g(x)` to block row `q`, with `g` of the
+/// stored degree vanishing at as many honest points: their votes lie, row by row, on `T + delta g`,
+/// which also passes through those honest votes. In a draw whose weights are orthogonal to
+/// `delta` (one in 3,329) all of them hide: the true candidate's agreeing set is every vote, and
+/// its nearest codeword is not the key but `T + delta g`, 27 votes away at `n = 100` against a
+/// radius of 29. That decodes, 73 votes lie on it, and its key is not valid. A decoder that
+/// draws again only when a candidate did not decode ends there with every honest vote present.
+///
+/// Here every draw hides the wrong votes but one: the second draw at the multiplicity that
+/// reaches the 67 right votes. Each hiding pass takes nothing and is repeated, eight times at
+/// the multiplicities before; the one clear draw has both candidates in its list, the other
+/// polynomial first (73 votes against 67), which is passed over. The key comes back and the 33
+/// are named. With clear draws throughout, the other polynomial is in every list and is
+/// refused without a new draw (all 73 votes of its agreeing set lie on it, so nothing is
+/// hidden there): one draw at each multiplicity.
+#[test]
+fn hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again() {
+    use crate::release::{DRAWS_PER_STAGE, list_decode_columns_drawing};
+    let p = Params::packed(100).unwrap();
+    let (n, f, d, rows) = (p.n(), p.f(), p.degree(), p.blocks());
+    assert_eq!((f, d, p.stored_width()), (33, 40, 8));
+    let (ek, shares, s_hat) = synthetic_packed_key(p);
+    let xs = parties(n);
+    // g vanishes at the d honest points after the corrupt ones; delta is any nonzero vector.
+    let g = |x: F| xs[f..f + d].iter().fold(F(1), |a, &root| a * (x - root));
+    let delta = random(rows).to_vec();
+    let votes: Vec<Share> = shares
+        .iter()
+        .map(|s| {
+            let mut data = s.fields().to_vec();
+            if s.index() < f {
+                let shift = g(xs[s.index()]);
+                data[..rows].iter_mut().zip(&delta).for_each(|(v, &e)| *v = *v + e * shift);
+            }
+            Share::from_raw(s.index(), data)
+        })
+        .collect();
+    let cols: Vec<&[F]> = votes.iter().map(|v| &v.fields()[..rows]).collect();
+    let slots = slot_points(p.stored_width());
+    let valid = |out: &[F]| validate_short_s_and_e(&ek, &mut out.to_vec()).is_ok();
+    // The unique decoding of all votes is the other polynomial, on 73 of them, and not a key.
+    let (other, off) = crate::release::decode_columns(&xs, d + 1, &slots, &cols, &ek).unwrap();
+    assert!(off.len() == n - f - d && off.iter().all(|&i| i >= f + d) && !valid(&other));
+    // The multiplicities the decoder goes through until one reaches the right votes.
+    let (mut reached, mut stages) = (n + 1, 0);
+    for s in 1..=crate::release::MAX_MULTIPLICITY {
+        if let Some(a) = crate::gs::smallest_agreement(n, d, 2 * f + 1, s).filter(|a| *a < reached) {
+            (reached, stages) = (a, stages + 1);
+            if a <= n - f {
+                break;
+            }
+        }
+    }
+    assert!(reached == n - f && stages >= 2, "{stages} multiplicities down to an agreement of {reached}");
+    let pivot = delta.iter().position(|e| e.0 != 0).unwrap();
+    let clear_draw = DRAWS_PER_STAGE * (stages - 1) + 2;
+    for hiding in [true, false] {
+        let mut seen = 0;
+        let mut draw = || {
+            seen += 1;
+            let mut w = random(rows).to_vec();
+            if hiding && seen != clear_draw {
+                w[pivot] = F(0);
+                w[pivot] = F(0) - dot(&w, &delta) * delta[pivot].inv();
+            }
+            w
+        };
+        let (out, bad) = list_decode_columns_drawing(&xs, d, &slots, &cols, 2 * f + 1, 2 * f + 1, &valid, &ek, &mut draw).expect("a pass that lost the true candidate was not repeated");
+        assert_eq!((&out[..], bad), (&s_hat[..], (0..f).collect()));
+        assert_eq!(seen, if hiding { clear_draw } else { stages }, "hiding draws: {hiding}");
+    }
+    // And the release itself, with its own draws.
+    let rep = p.release_attributed(&ek, &votes).unwrap();
+    assert_eq!((rep.bad_validators, rep.agreeing), ((0..f).collect(), n - f));
+}

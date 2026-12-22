@@ -322,14 +322,24 @@ pub const MAX_MULTIPLICITY: usize = 24;
 /// from those columns alone, within their unique radius. That matters when a wrong column hides
 /// in the combination: it is in the agreeing set and is corrected there like any error, as long
 /// as the hidden columns are at most half of what the set has beyond `d + 1`. Beyond that the
-/// candidate does not decode and fresh weights are drawn, **up to [`DRAWS_PER_STAGE`] times at
-/// each multiplicity**. One wrong column hides with probability `1/3329`, and so do all of them
-/// together if their voters chose them as multiples of one vector: per draw the true candidate
-/// fails to decode with probability at most about `1/3329` against chosen votes (not the
-/// product over the columns), and a multiplicity that reaches the right votes fails eight
-/// times in a row with probability about `3329^-8`, whatever happened at the multiplicities
-/// before it. The weights are local, so no voter can aim at them, and the outcome does not
-/// depend on them: `accept` (`KeyValid`) admits one key.
+/// agreeing set does not decode, or decodes to other rows: if the hidden columns were chosen
+/// to lie on rows of their own that also pass through enough right columns, those rows are
+/// the nearest codeword of the set, and they are refused by `accept`.
+///
+/// **A pass that takes no candidate is repeated with fresh weights, up to [`DRAWS_PER_STAGE`]
+/// times at each multiplicity, if some candidate of its list may have had the true rows hidden
+/// in it**: a candidate whose agreeing set did not decode, or decoded to rows that some column
+/// of the set is not on. (A candidate that is refused although every column of its agreeing
+/// set lies on its rows hides nothing: true rows with the same combination would have all the
+/// right columns in that set and on those rows, and would be those rows. It costs no draw.)
+/// One wrong column hides with probability `1/3329`, and so do all of them together if their
+/// voters chose them as multiples of one vector: per draw the true candidate is lost with
+/// probability at most about `1/3329` against chosen votes (not the product over the columns).
+/// At a multiplicity that reaches the right votes the true candidate is in every list, so a
+/// pass that loses it is always repeated, and eight are lost in a row with probability about
+/// `3329^-8`, whatever happened at the multiplicities before it. The weights are local, so no
+/// voter can aim at them, and the outcome does not depend on them: `accept` (`KeyValid`)
+/// admits one key.
 ///
 /// **A candidate is taken only if at least `quorum` columns lie on its rows and `accept` holds
 /// of its values; otherwise the search goes on**, with the next candidate of the list, the next
@@ -366,15 +376,19 @@ pub(crate) fn list_decode_columns_drawing(xs: &[F], d: usize, targets: &[F], col
             let agreement = |cand: &[F]| -> Vec<usize> { (0..m).filter(|&i| cand[i] == combined[i]).collect() };
             let mut candidates: Vec<Vec<usize>> = crate::gs::list_decode(xs, d, min_agree, &combined, s).iter().map(|c| agreement(c)).collect();
             candidates.sort_by_key(|agree| std::cmp::Reverse(agree.len()));
-            let mut undecoded = false;
+            let mut passed_over = false;
             for agree in &candidates {
                 match decode_agreeing(xs, d, targets, cols, agree, context) {
                     Some((out, good)) if good.len() >= quorum && accept(&out) => return Some((out, (0..m).filter(|i| !good.contains(i)).collect())),
-                    Some(_) => {}
-                    None => undecoded = true,
+                    // Refused, and nothing is hidden in it: every column of its agreeing set is
+                    // on the rows decoded from that set.
+                    Some((_, good)) if good.len() == agree.len() => {}
+                    // Not decoded, or decoded to rows that some column of the set is off:
+                    // either can be the true candidate with wrong columns hidden in it.
+                    _ => passed_over = true,
                 }
             }
-            if !undecoded || draws >= DRAWS_PER_STAGE {
+            if !passed_over || draws >= DRAWS_PER_STAGE {
                 break;
             }
         }
