@@ -82,8 +82,8 @@ completes under a second matrix. The lattice estimator puts an honest dealer's k
 at 131.7 Core-SVP bits under a heuristic treatment of the hint, and the ciphertext at 140.2. Ciphertexts are
 2,808 bytes. A release share is 2.9\kB{} and is verified on its own by one Merkle path and one inner product,
 since at degree $2f$ no decoder can correct a wrong share. In a
-single-process implementation at $n = 2000$, one validator's part of generating a key is 4.7 seconds of one
-thread and 12.4\MB{} of private traffic.
+single-process implementation at $n = 2000$ with one projection pass, one validator's part of generating a key
+is 4.7 seconds of one thread and 12.4\MB{} of private traffic.
 Isabelle/CryptHOL proves that key generation under adaptive corruption with erasures, followed by release
 after decision, equals a release game with an ideal key generation, for one honest dealer, $f$ adaptively
 corrupted validators and $f$ further validators that are honest but hand over all they hold: the advantage is
@@ -177,8 +177,8 @@ has itself decided.
   what is missing between them.
 \item \textbf{An implementation with its measurements and its defects} (Sections~\ref{sec:eval}
   and~\ref{sec:history}). A Rust crate with a
-  Tendermint-style harness. At $n = 2000$ with every validator dealing, one validator's work per key is 4.7
-  seconds of one thread, a dealer sends 12.4\MB{} privately, a release share is 2.9\kB{} and a ciphertext
+  Tendermint-style harness. At $n = 2000$ with every validator dealing and one projection pass, one validator's
+  work per key is 4.7 seconds of one thread, a dealer sends 12.4\MB{} privately, a release share is 2.9\kB{} and a ciphertext
   2,808 bytes. Earlier versions passed their tests while admitting dealer sets that voided the threshold,
   publishing an honest share when a private message was late, relying on a lemma outside its stated range, and
   posting each dealer's key part while the dealer still held the secret behind it.
