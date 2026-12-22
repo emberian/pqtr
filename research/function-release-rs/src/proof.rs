@@ -1,5 +1,7 @@
 //! The owner sends the quotient in the monomial basis. The verification
-//! map is linear over the base field until all its outputs are decoded.
+//! map is linear over the base field until all its outputs are decoded, so
+//! each validator's validity posts are a fixed linear function of the
+//! column it was dealt: anyone holding that column recomputes them.
 use super::*;
 
 pub(crate) struct Domain {
@@ -107,16 +109,96 @@ impl Domain {
     }
 }
 
+/// The owner's private proof state, kept only for the forced-tape
+/// construction of the exact view tests.
+pub(crate) struct Proving {
+    wires: [Row; 2],
+    coeffs: Row,
+    sigma_pos: usize,
+    cheat: Vec<u32>,
+}
+
+/// One order's sharings, one row per coordinate over the validators, in
+/// column order: w, supply, quantity and bits (blocks), pad, proof, mask.
 pub(crate) struct Dealt {
     pub i: usize,
     pub w: Vec<Row>,
     pub supply: Row,
+    pub qty: Option<Row>,
+    pub bits: Vec<Row>,
     pub pad: Row,
+    pub pi: Vec<Row>,
+    pub mu: Vec<Row>,
     pub pad_pos: usize,
     pub mu_pos: usize,
     pub coef: E,
     pub mine: bool,
+    proving: Option<Proving>,
 }
+impl Dealt {
+    pub fn plain(i: usize, w: Vec<Row>, supply: Row) -> Self {
+        Self {
+            i,
+            w,
+            supply,
+            qty: None,
+            bits: vec![],
+            pad: vec![],
+            pi: vec![],
+            mu: vec![],
+            pad_pos: 0,
+            mu_pos: 0,
+            coef: ZERO,
+            mine: false,
+            proving: None,
+        }
+    }
+    fn rows_mut(&mut self) -> Vec<&mut Row> {
+        let mut v: Vec<&mut Row> = self.w.iter_mut().collect();
+        v.push(&mut self.supply);
+        v.extend(self.qty.iter_mut());
+        v.extend(self.bits.iter_mut());
+        v.push(&mut self.pad);
+        v.extend(self.pi.iter_mut());
+        v.extend(self.mu.iter_mut());
+        v
+    }
+    pub fn coordinates(&mut self) -> usize {
+        self.rows_mut().len()
+    }
+    pub fn column(&mut self, j: usize) -> Row {
+        self.rows_mut().into_iter().map(|r| r[j]).collect()
+    }
+    pub fn set_column(&mut self, j: usize, col: &[u32]) {
+        for (r, &v) in self.rows_mut().into_iter().zip(col) {
+            r[j] = v
+        }
+    }
+    /// The same shape, holding one validator's column only.
+    pub fn single(&self, col: &[u32]) -> Self {
+        let mut it = col.iter().map(|&v| vec![v]);
+        let mut take = |n: usize| -> Vec<Row> { (0..n).map(|_| it.next().unwrap()).collect() };
+        let w = take(self.w.len());
+        let supply = take(1).pop().unwrap();
+        let qty = take(self.qty.iter().count()).pop();
+        let bits = take(self.bits.len());
+        let pad = take(1).pop().unwrap();
+        let pi = take(self.pi.len());
+        let mu = take(self.mu.len());
+        Self {
+            w,
+            supply,
+            qty,
+            bits,
+            pad,
+            pi,
+            mu,
+            proving: None,
+            ..Self::plain(self.i, vec![], vec![])
+        }
+    }
+}
+
 /// Flatten the d coordinates of each extension-valued wire for Shamir sharing.
 fn flatten(k: Field, cs: &[E]) -> Row {
     cs.iter().flat_map(|c| c[..k.d].iter().copied()).collect()
@@ -135,20 +217,113 @@ fn ext_dot(k: Field, rows: &[Row], coefs: &[E]) -> Vec<Row> {
     }
     weights.iter().map(|cs| k.combine(rows, cs)).collect()
 }
+
+/// The beacon's challenge for one order: the point, its Lagrange weights at
+/// the gate nodes, Z(t), and the degree-check coefficient.
+pub(crate) struct Challenge {
+    pub t: E,
+    pub lag: Vec<E>,
+    pub z: E,
+    pub lam: E,
+}
+
+/// Every validity opening of one order as rows over the dealing's width, in
+/// posting order: f(t), g(t), Q(t), the zeros, the degree check. Also the
+/// degree check's coefficient on the pad.
+pub(crate) fn outputs(k: Field, levels: usize, d: &Dealt, c: &Challenge) -> (Vec<(&'static str, Vec<Row>)>, E) {
+    let width = d.supply.len();
+    let one = vec![1; width];
+    let qty = d.qty.clone().unwrap_or_else(|| one.clone());
+    let b = d.bits.len();
+    let m = levels + 1 + b;
+    let mut inputs: Vec<Row> = d.w.clone();
+    inputs.push(d.supply.clone());
+    inputs.extend(d.bits.iter().cloned());
+    let mut outputs = vec![];
+    for j in 0..2 {
+        let mut f = ext_dot(k, &d.pi[j * k.d..(j + 1) * k.d], &c.lag[..1]);
+        for (a, row) in f.iter_mut().enumerate() {
+            let cs: Row = c.lag[1..].iter().map(|x| x[a]).collect();
+            k.axpy(row, 1, &k.combine(&inputs, &cs));
+            if j == 1 {
+                let sum = |s: &[u32]| s.iter().fold(0, |x, &y| k.sub(x, y));
+                k.axpy(row, sum(&cs[..=levels]), &qty);
+                k.axpy(row, sum(&cs[levels + 1..]), &one);
+            }
+        }
+        outputs.push((if j == 0 { "f" } else { "g" }, f))
+    }
+    let mut powers = vec![ONE];
+    for j in 0..m {
+        powers.push(k.times(powers[j], c.t))
+    }
+    outputs.push(("q", ext_dot(k, &d.pi[2 * k.d..], &powers)));
+    let mut sum = vec![0; width];
+    for r in &d.w {
+        k.axpy(&mut sum, 1, r)
+    }
+    k.axpy(&mut sum, k.p - 1, &qty);
+    outputs.push(("sum", vec![sum]));
+    if b > 0 {
+        let mut check = qty.clone();
+        for (j, x) in d.bits.iter().enumerate() {
+            k.axpy(&mut check, k.p - (1 << j), x)
+        }
+        outputs.push(("bits", vec![check]));
+        inputs.push(qty);
+    }
+    // Compress every BASE coordinate, including extension limbs.
+    inputs.push(d.pad.clone());
+    let pad_index = inputs.len() - 1;
+    inputs.extend(d.pi.iter().cloned());
+    let mut power = c.lam;
+    let mut cs = vec![];
+    let mut coef = ZERO;
+    for j in 0..inputs.len() {
+        if j == pad_index {
+            coef = power
+        }
+        cs.push(power);
+        power = k.times(power, c.lam)
+    }
+    let mut degree = d.mu.clone();
+    for (j, row) in degree.iter_mut().enumerate() {
+        k.axpy(row, 1, &k.combine(&inputs, &cs.iter().map(|x| x[j]).collect::<Row>()));
+    }
+    outputs.push(("degree", degree));
+    (outputs, coef)
+}
+
+/// Accept the decoded values of one order's outputs: Z(t) Q(t) = f(t) g(t)
+/// and the zeros are zero.
+pub(crate) fn accepts(k: Field, values: &[E], z: E) -> bool {
+    k.times(values[0], values[1]) == k.times(z, values[2])
+        && values[3..values.len() - 1].iter().all(|&x| x == ZERO)
+}
+
 impl Engine {
     fn point(&mut self, min: usize) -> E {
         if let Some(x) = self.fixture.script.pop() {
             return x;
         }
+        let k = self.k;
+        let beacon = self.beacon.as_mut().expect("the beacon is opened first");
         loop {
             let mut x = ZERO;
-            for v in &mut x[..self.k.d] {
-                *v = self.beacon.next(self.k)
+            for v in &mut x[..k.d] {
+                *v = beacon.next(k)
             }
             if x[1..] != [0, 0] || x[0] as usize >= min {
                 return x;
             }
         }
+    }
+    pub(crate) fn challenge(&mut self, dom: &Domain) -> Challenge {
+        let m = dom.z.len() - 1;
+        let t = self.point(m + 1);
+        let lam = self.point(1);
+        let (lag, z) = dom.weights(self.k, t);
+        Challenge { t, lag, z, lam }
     }
     fn draw_ext(&mut self) -> E {
         let mut x = ZERO;
@@ -157,11 +332,12 @@ impl Engine {
         }
         x
     }
+    /// The owner's dealing: every coordinate and the proof, shared. Nothing
+    /// here depends on the beacon, which is drawn after delivery.
     pub(crate) fn deal(&mut self, i: usize, o: &Order, dom: &Domain) -> Result<Dealt> {
         let k = self.k;
         let b = self.cfg.bits;
         let levels = self.cfg.levels;
-        let m = levels + 1 + b;
         if o.w.len() != levels
             || o.bits.len() != b
             || o.supply >= k.p
@@ -180,11 +356,7 @@ impl Engine {
             w[3][j] = k.add(w[3][j], a)
         }
         let supply = self.share(o.supply);
-        let qty = if b == 0 {
-            self.constant(1)
-        } else {
-            self.share(o.quantity)
-        };
+        let qty = (b > 0).then(|| self.share(o.quantity));
         let bits: Vec<_> = o.bits.iter().map(|&x| self.share(x)).collect();
         let pad_pos = self.tape.len();
         let rho = self.draw();
@@ -194,11 +366,16 @@ impl Engine {
             i,
             w,
             supply,
+            qty,
+            bits,
             pad,
+            pi: vec![],
+            mu: vec![],
             pad_pos,
             mu_pos: 0,
             coef: ZERO,
             mine: o.mine,
+            proving: None,
         };
         if self.fixture.skip {
             return Ok(deal);
@@ -216,136 +393,74 @@ impl Engine {
             .collect();
         let wires = [left, right];
         let sigma_pos = self.tape.len();
-        let mut sigma = [self.draw_ext(), self.draw_ext()];
-        let mu_pos = self.tape.len();
-        deal.mu_pos = mu_pos;
+        let sigma = [self.draw_ext(), self.draw_ext()];
+        deal.mu_pos = self.tape.len();
         let mu = self.draw_ext();
-        let proof = |s: [E; 2]| {
-            let mut v = flatten(k, &s);
-            v.extend(flatten(k, &dom.prove(k, &wires, s, &o.cheat)));
-            v
-        };
-        let mut coeffs = proof(sigma);
-        let mut pi: Vec<_> = coeffs.iter().map(|&x| self.share(x)).collect();
-        let mu_sh: Vec<_> = mu[..k.d].iter().map(|&x| self.share(x)).collect();
+        let mut coeffs = flatten(k, &sigma);
+        coeffs.extend(flatten(k, &dom.prove(k, &wires, sigma, &o.cheat)));
+        deal.pi = coeffs.iter().map(|&x| self.share(x)).collect();
+        deal.mu = mu[..k.d].iter().map(|&x| self.share(x)).collect();
         if o.mine {
             self.view.owner.extend(&self.tape[start..])
         }
-        // Only now sample the independent beacon for this order.
-        let t = self.point(m + 1);
-        let lam = self.point(1);
-        let (lag, z) = dom.weights(k, t);
-        if let Some(want) = &self.fixture.forced
-            && !o.mine
-        {
-            // Construct a second private tape. Recompute the quotient
-            // with the translated zeros, holding C's proof shares fixed.
-            for j in 0..2 {
-                let pos = self.view.posts.len() + j * k.d;
+        deal.proving = Some(Proving {
+            wires,
+            coeffs,
+            sigma_pos,
+            cheat: o.cheat.clone(),
+        });
+        Ok(deal)
+    }
+
+    /// One order's validity openings under the beacon's challenge. `base`
+    /// is the number of openings before this order's in the round.
+    pub(crate) fn validity_rows(
+        &mut self,
+        d: &mut Dealt,
+        dom: &Domain,
+        c: &Challenge,
+        base: usize,
+    ) -> Vec<(&'static str, Vec<Row>)> {
+        let k = self.k;
+        let forced = self.fixture.forced.is_some() && !d.mine;
+        if forced && let Some(pv) = &d.proving {
+            // Construct a second private tape. Recompute the quotient with
+            // the translated zeros, holding C's proof shares fixed.
+            let mut sigma = [ZERO; 2];
+            let want = self.fixture.forced.as_ref().unwrap();
+            for (j, s) in sigma.iter_mut().enumerate() {
+                let pos = self.view.posts.len() + base + j * k.d;
                 let mut target = ZERO;
                 target[..k.d].copy_from_slice(&want[pos..pos + k.d]);
-                for (&x, &c) in wires[j].iter().zip(&lag[1..]) {
-                    target = k.minus(target, k.scale(c, x))
+                for (&x, &l) in pv.wires[j].iter().zip(&c.lag[1..]) {
+                    target = k.minus(target, k.scale(l, x))
                 }
-                sigma[j] = k.times(target, k.inverse(lag[0]));
+                *s = k.times(target, k.inverse(c.lag[0]));
             }
-            self.tape[sigma_pos..mu_pos].copy_from_slice(&flatten(k, &sigma));
-            for ((row, old), new) in pi.iter_mut().zip(&mut coeffs).zip(proof(sigma)) {
-                let delta = k.sub(new, *old);
-                *old = new;
+            let mut coeffs = flatten(k, &sigma);
+            coeffs.extend(flatten(k, &dom.prove(k, &pv.wires, sigma, &pv.cheat)));
+            let (sp, mp) = (pv.sigma_pos, d.mu_pos);
+            self.tape[sp..mp].copy_from_slice(&flatten(k, &sigma));
+            let old = std::mem::replace(&mut d.proving.as_mut().unwrap().coeffs, coeffs.clone());
+            for ((row, o), new) in d.pi.iter_mut().zip(old).zip(coeffs) {
+                let delta = k.sub(new, o);
                 for (x, w) in row.iter_mut().zip(&self.weights) {
                     *x = k.add(*x, k.mul(delta, w[0]))
                 }
             }
         }
-        let mut inputs = deal.w.clone();
-        inputs.push(deal.supply.clone());
-        inputs.extend(bits.iter().cloned());
-        let mut outputs = vec![];
-        for j in 0..2 {
-            let mut f = ext_dot(k, &pi[j * k.d..(j + 1) * k.d], &lag[..1]);
-            for (a, row) in f.iter_mut().enumerate() {
-                let cs: Row = lag[1..].iter().map(|x| x[a]).collect();
-                k.axpy(row, 1, &k.combine(&inputs, &cs));
-                if j == 1 {
-                    let sum = |s: &[u32]| s.iter().fold(0, |x, &y| k.sub(x, y));
-                    k.axpy(row, sum(&cs[..=levels]), &qty);
-                    k.axpy(row, sum(&cs[levels + 1..]), &self.constant(1));
-                }
+        let (mut outs, coef) = outputs(k, self.cfg.levels, d, c);
+        d.coef = coef;
+        if forced {
+            let b = usize::from(self.cfg.bits > 0);
+            let degree = &mut outs.last_mut().unwrap().1;
+            let mut rows = std::mem::take(degree);
+            for (j, row) in rows.iter_mut().enumerate() {
+                let delta = self.delta(row, base + 3 * k.d + 1 + b + j);
+                self.shift(row, d.mu_pos + j, delta);
             }
-            outputs.push((if j == 0 { "f" } else { "g" }, f))
+            outs.last_mut().unwrap().1 = rows;
         }
-        let mut powers = vec![ONE];
-        for j in 0..m {
-            powers.push(k.times(powers[j], t))
-        }
-        outputs.push(("q", ext_dot(k, &pi[2 * k.d..], &powers)));
-        outputs.push(("sum", vec![self.sub(&self.sum(&deal.w), &qty)]));
-        if b > 0 {
-            let mut check = qty.clone();
-            for (j, x) in bits.iter().enumerate() {
-                k.axpy(&mut check, k.p - (1 << j), x)
-            }
-            outputs.push(("bits", vec![check]));
-            inputs.push(qty);
-        }
-        // Compress every BASE coordinate, including extension limbs.
-        inputs.push(deal.pad.clone());
-        let pad_index = inputs.len() - 1;
-        inputs.extend(pi);
-        let mut power = lam;
-        let mut cs = vec![];
-        for j in 0..inputs.len() {
-            if j == pad_index {
-                deal.coef = power
-            }
-            cs.push(power);
-            power = k.times(power, lam)
-        }
-        let mut degree = mu_sh;
-        for (j, row) in degree.iter_mut().enumerate() {
-            k.axpy(
-                row,
-                1,
-                &k.combine(&inputs, &cs.iter().map(|x| x[j]).collect::<Row>()),
-            );
-            if !o.mine && self.fixture.forced.is_some() {
-                let delta = self.delta(row, 3 * k.d + 1 + usize::from(b > 0) + j);
-                self.shift(row, mu_pos + j, delta);
-            }
-        }
-        outputs.push(("degree", degree));
-        let mut values = vec![];
-        let mut error = None;
-        for (name, rows) in outputs {
-            let mut v = ZERO;
-            for (j, row) in rows.iter().enumerate() {
-                match self.post(1, name, i, row) {
-                    Ok((x, bad)) => {
-                        v[j] = x;
-                        for member in bad {
-                            // Ideal ticket adjudication: reproduce the post
-                            // from this member's dealt share only.
-                            if !self.fixture.wrong.contains(&member) {
-                                self.stats.exposed.push((i, member as Member + 1));
-                                error = Some(Error::Inconsistent)
-                            }
-                        }
-                    }
-                    Err(Error::Forcing) => return Err(Error::Forcing),
-                    Err(e) => error = Some(e),
-                }
-            }
-            values.push(v)
-        }
-        if let Some(e) = error {
-            return Err(e);
-        }
-        if k.times(values[0], values[1]) != k.times(z, values[2])
-            || values[3..values.len() - 1].iter().any(|&x| x != ZERO)
-        {
-            return Err(Error::Invalid);
-        }
-        Ok(deal)
+        outs
     }
 }

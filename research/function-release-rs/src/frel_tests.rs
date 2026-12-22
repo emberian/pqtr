@@ -3,11 +3,24 @@ use Mode::*;
 use pqtr_sched::Slot;
 use proof::Domain;
 
+impl Engine {
+    /// Deal and check one order on its own, under the scripted or opened
+    /// beacon.
+    fn check_one(&mut self, o: &Order, dom: &Domain) -> Result<()> {
+        let d = self.deal(0, o, dom)?;
+        let round = self.view.posts.iter().map(|p| p.round).max().unwrap_or(0) + 1;
+        if self.validity(round, vec![Some(d)], dom)?.is_empty() {
+            return Err(self.stats.rejected.pop().unwrap().1);
+        }
+        Ok(())
+    }
+}
+
 type Book = Vec<Order>;
 fn cfg(p: u32, f: usize, levels: usize, bits: usize, mode: Mode) -> Config {
     Config {
         tag: Tag::new(
-            Kind::Aggregate,
+            Kind::Clock,
             Slot {
                 chain_id: 0,
                 epoch: 0,
@@ -20,6 +33,7 @@ fn cfg(p: u32, f: usize, levels: usize, bits: usize, mode: Mode) -> Config {
         levels,
         bits,
         mode,
+        tickets: 4,
     }
 }
 fn dot(l: usize, s: bool) -> Order {
@@ -276,9 +290,9 @@ fn soundness_error_exhaustive() {
                 }
                 let mut hits = 0;
                 for t in 6..31 {
-                    let mut e = Engine::new(c, seed as u64);
+                    let mut e = Engine::arithmetic(c, seed as u64);
                     e.fixture.script = vec![ONE, lift(t)];
-                    hits += usize::from(e.deal(0, &o, &domain).is_ok())
+                    hits += usize::from(e.check_one(&o, &domain).is_ok())
                 }
                 worst = worst.max(hits)
             }
@@ -316,11 +330,12 @@ fn inconsistent_sharing_is_rejected() {
 #[test]
 fn two_polynomials_decode_two_ways() {
     let c = cfg(8191, 1, 4, 0, Bit);
-    let mut e = Engine::new(c, 3);
+    let mut e = Engine::arithmetic(c, 3);
     e.fixture.skip = true;
     let mut o = dot(1, false);
     o.split = vec![2];
     let d = e.deal(0, &o, &Domain::new(c.field, 5)).unwrap();
+    let mut round = 0;
     for back in [false, true] {
         let mut result = vec![];
         for (i, row) in d.w.iter().enumerate() {
@@ -331,7 +346,8 @@ fn two_polynomials_decode_two_ways() {
             if back && i == 3 {
                 v[3] = e.k.sub(v[3], 1)
             }
-            result.push(e.open(1, "w", i, &v).unwrap())
+            round += 1;
+            result.push(e.open_one(round, "w", i, &v).unwrap())
         }
         assert_eq!(result, dot(if back { 3 } else { 1 }, false).w)
     }
@@ -378,7 +394,8 @@ fn counts() {
             assert_eq!(r.entries, 192 * r.comparisons);
             assert_eq!(
                 e.view.posts.len(),
-                n * (13 + usize::from(bits > 0))
+                coins(c.field)
+                    + n * (13 + usize::from(bits > 0))
                     + r.comparisons
                     + 4
                     + 2 * r.products
@@ -397,7 +414,9 @@ fn checked_stock_end_to_end() {
         let mut e = Engine::new(c, 3);
         e.pads = sim.pads;
         check(&e, &b, &sim.public, None);
-        assert_eq!(sim.public.rounds(), if mode == Bit { 16 } else { 12 })
+        assert_eq!(sim.public.rounds(), if mode == Bit { 17 } else { 13 });
+        assert_eq!(sim.online.roots, sim.public.rounds());
+        assert!(sim.public.faulty.is_empty() && sim.public.exposed.is_empty())
     }
 }
 
@@ -551,7 +570,7 @@ fn mutations_change_the_view() {
 // (e.g. a threshold falling on a digit boundary) receive their full mass.
 type Dist = BTreeMap<Vec<(&'static str, usize, u32)>, u64>;
 fn distribution(c: Config, depth: usize, mut run: impl FnMut(&mut Engine)) -> Dist {
-    let mut e = Engine::new(c, 0);
+    let mut e = Engine::arithmetic(c, 0);
     let mut dist = Dist::new();
     let mut digits = vec![];
     loop {
@@ -597,7 +616,7 @@ fn valid_order_validity_view_exhaustive() {
                 for b in books(2, 1, bits) {
                     let d = distribution(c, 4, |e| {
                         e.fixture.script = vec![lift(lam), lift(t as u32)];
-                        e.deal(0, &b[0], &dom).unwrap();
+                        e.check_one(&b[0], &dom).unwrap();
                     });
                     assert_eq!(d.len(), 343);
                     assert!(
@@ -625,7 +644,7 @@ fn gadgets_exhaustive() {
                     let b = e.gt(1, 0, &[x].to_vec(), 3).unwrap();
                     assert_eq!(b, [bit]);
                     if show {
-                        e.open(3, "sign", 0, &b).unwrap();
+                        e.open_one(3, "sign", 0, &b).unwrap();
                     }
                 });
                 let group = if show {
@@ -663,15 +682,8 @@ fn price_search_exhaustive() {
             let live: Vec<_> = b
                 .iter()
                 .enumerate()
-                .map(|(i, o)| proof::Dealt {
-                    i,
-                    w: o.w.iter().map(|&v| vec![v]).collect(),
-                    supply: vec![o.supply],
-                    pad: vec![],
-                    pad_pos: 0,
-                    mu_pos: 0,
-                    coef: ZERO,
-                    mine: false,
+                .map(|(i, o)| {
+                    proof::Dealt::plain(i, o.w.iter().map(|&v| vec![v]).collect(), vec![o.supply])
                 })
                 .collect();
             let d = distribution(c, 2, |e| {
@@ -705,9 +717,9 @@ fn extension_soundness() {
         let mut hits = 0;
         for i in 4..7u32.pow(d as u32) {
             let t = [i % 7, i / 7 % 7, i / 49];
-            let mut e = Engine::new(c, 28);
+            let mut e = Engine::arithmetic(c, 28);
             e.fixture.script = vec![[1, 1, 0], t];
-            hits += usize::from(e.deal(0, &bad, &dom).is_ok());
+            hits += usize::from(e.check_one(&bad, &dom).is_ok());
             checked += 1;
         }
         println!("degree {d}: {hits}/{checked}");
@@ -722,8 +734,10 @@ fn hundred_validator_faults() {
     let mut baseline = None;
     for how in 0..4 {
         let mut e = Engine::new(c, 15);
-        // Same offline tape in isolated counterfactual runs only.
-        e.stock = Some(prep::prepare(c.field, c.f, 5, 16, 15, prep::Mutation::None).unwrap());
+        // Same offline randomness in isolated counterfactual runs only.
+        let stock = c.prepare(b.len(), 15, &Adversary::default()).unwrap();
+        e.absent = stock.absent.clone();
+        e.stock = Some(stock);
         if how > 0 {
             let split = match how {
                 1 => 33,
@@ -763,6 +777,205 @@ fn reject_bad_parameters() {
     ] {
         assert!(matches!(invalid.simulate(&[], 1), Err(Error::Invalid)))
     }
+    // Tickets refuse aggregate tags.
+    c.tag.kind = Kind::Aggregate;
+    assert!(matches!(c.simulate(&[], 1), Err(Error::Invalid)));
     c.tag.kind = Kind::Clock;
-    assert!(matches!(c.simulate(&[], 1), Err(Error::Invalid)))
+    assert!(matches!(c.simulate(&vec![dot(0, true); 17], 1), Err(Error::Invalid)))
+}
+
+// ---- The real components ----
+
+fn faulty(r: &Outcome) -> Vec<Member> {
+    r.faulty.iter().copied().collect()
+}
+
+/// Posts injected in honest validators' names open under no signed root:
+/// nothing changes and nobody is blamed. Broken root signatures silence
+/// their senders, which decoding absorbs.
+#[test]
+fn forged_posts_are_unreadable_and_blame_nobody() {
+    for mode in [Bit, Value] {
+        let c = cfg(8191, 2, 8, 0, mode);
+        let b = random(c, 5, 9);
+        let mut e = Engine::new(c, 9);
+        e.fixture.forge = vec![0, 1, 2];
+        let r = e.run(&b).unwrap();
+        assert!(r.faulty.is_empty() && r.exposed.is_empty());
+        check(&e, &b, &r, None);
+        let mut e = Engine::new(c, 9);
+        e.fixture.badsig = vec![5, 6];
+        let r = e.run(&b).unwrap();
+        assert!(r.posts.iter().all(|p| p.sent[5].is_none() && p.sent[6].is_none()));
+        check(&e, &b, &r, None);
+    }
+}
+
+/// Two readable posts for one slot under one signed root are evidence
+/// against their author; that slot counts as missing.
+#[test]
+fn equivocation_is_evidence() {
+    let c = cfg(8191, 2, 8, 0, Bit);
+    let b = random(c, 4, 2);
+    let mut e = Engine::new(c, 2);
+    e.fixture.equivocate = vec![6];
+    let r = e.run(&b).unwrap();
+    check(&e, &b, &r, None);
+    assert_eq!(faulty(&r), vec![7]);
+    assert!(r.posts.iter().filter(|p| p.sent[6].is_none()).count() >= r.rounds());
+}
+
+/// An owner that seals a column that does not open to field elements is
+/// convicted by the recipient's show; the recipient is not blamed.
+#[test]
+fn bad_wrap_convicts_its_owner() {
+    for mode in [Bit, Value] {
+        let c = cfg(8191, 1, 4, 0, mode);
+        let b = random(c, 4, 1);
+        let mut e = Engine::new(c, 1);
+        e.fixture.garble = vec![(2, 1)];
+        let r = e.run(&b).unwrap();
+        check(&e, &b, &r, Some(2));
+        assert_eq!(r.rejected, vec![(2, Error::Inconsistent)]);
+        assert_eq!(r.exposed, vec![(2, 2)]);
+        assert!(r.faulty.is_empty());
+    }
+}
+
+/// A validator that complains about a wrap that opens, or posts off the
+/// polynomial, is faulty whether or not it shows; showing exposes only its
+/// own share of that order.
+#[test]
+fn false_complaints_and_wrong_shows_blame_the_validator() {
+    let c = cfg(8191, 1, 4, 0, Value);
+    let b = random(c, 3, 4);
+    for show in [false, true] {
+        let mut e = Engine::new(c, 4);
+        e.fixture.complain = vec![3];
+        e.fixture.show = show;
+        let r = e.run(&b).unwrap();
+        check(&e, &b, &r, None);
+        assert_eq!(faulty(&r), vec![4]);
+        assert_eq!(r.exposed, if show { vec![(0, 4)] } else { vec![] });
+        let mut e = Engine::new(c, 4);
+        e.fixture.wrong = vec![3];
+        e.fixture.show = show;
+        let r = e.run(&b).unwrap();
+        check(&e, &b, &r, None);
+        assert_eq!(faulty(&r), vec![4]);
+        let shown: Vec<_> = r.exposed.iter().map(|x| x.1).collect();
+        assert_eq!(shown, if show { vec![4; 3] } else { vec![] });
+    }
+}
+
+/// The order's header names its ticket for construction A's reader, and a
+/// wrap moved to another ticket's order does not open there.
+#[test]
+fn sealed_orders_name_their_ticket_and_do_not_move() {
+    let c = cfg(8191, 1, 4, 0, Bit);
+    let reg = world::Registry::get(c.tag, 4, c.tickets);
+    let mut w = World::new(reg);
+    let t0 = pqtr_sched::Ticket::new(c.tag, 4, 0).unwrap();
+    let t1 = pqtr_sched::Ticket::new(c.tag, 4, 1).unwrap();
+    let (r0, r1) = (w.roster(t0, b"x", 8191, 5), w.roster(t1, b"x", 8191, 5));
+    let cols: Vec<Row> = (0..4).map(|j| vec![j as u32, 1, 2, 3, 8190]).collect();
+    let mut coins = Draw::keyed(&[1; 32], b"t");
+    let a = r0.seal(&cols, &mut || coins.bytes32());
+    let b = r1.seal(&cols, &mut || coins.bytes32());
+    assert_eq!(pqtr_sched::sealed_to(&a).unwrap(), vec![(c.tag, Some(t0))]);
+    w.derive(&[0, 1]);
+    for (j, col) in cols.iter().enumerate() {
+        assert_eq!(&r0.open(&a, j, w.ticket_key(j, 0).private_key()).unwrap(), col);
+        assert_eq!(&r1.open(&b, j, w.ticket_key(j, 1).private_key()).unwrap(), col);
+        // Ticket 0's wrap spliced into ticket 1's order.
+        let mut moved = b.clone();
+        let at = r1.wrap_range(j);
+        moved[at.clone()].copy_from_slice(&a[at]);
+        assert_ne!(r1.open(&moved, j, w.ticket_key(j, 1).private_key()).ok().as_ref(), Some(col));
+        // The right key for the wrong ticket opens nothing either.
+        assert_ne!(r0.open(&a, j, w.ticket_key(j, 1).private_key()).ok().as_ref(), Some(col));
+    }
+    assert_eq!(
+        seal::Roster::check_batch(&[&r0, &r0], &[&a, &a]),
+        Err(seal::Bad::Repeated)
+    );
+    assert_eq!(seal::Roster::check_batch(&[&r0, &r1], &[&a, &b]), Ok(()));
+    // The pad is keyed to the header: the same wraps under a header for
+    // another column policy open to nothing.
+    let other = w.roster(t0, b"y", 8191, 5);
+    let mut reheaded = a.clone();
+    let h = a.len() - 4 * r0.wrap_range(0).len();
+    reheaded[..h].copy_from_slice(&other.seal(&cols, &mut || coins.bytes32())[..h]);
+    for (j, col) in cols.iter().enumerate() {
+        assert_ne!(other.open(&reheaded, j, w.ticket_key(j, 0).private_key()).ok().as_ref(), Some(col));
+    }
+}
+
+/// A show counts only as the shower's own key for that very ticket.
+#[test]
+fn shows_are_checked_against_the_record() {
+    let c = cfg(8191, 1, 4, 0, Bit);
+    let reg = world::Registry::get(c.tag, 4, c.tickets);
+    let mut w = World::new(reg.clone());
+    w.derive(&[0, 1]);
+    let t0 = pqtr_sched::Ticket::new(c.tag, 4, 0).unwrap();
+    assert!(world::check_show(&reg, 2, t0, &w.show(2, 0)).is_ok());
+    // Another member's key, another ticket's key, a damaged seed.
+    assert_eq!(world::check_show(&reg, 2, t0, &w.show(1, 0)).err(), Some(world::Fault::Member));
+    assert_eq!(world::check_show(&reg, 2, t0, &w.show(2, 1)).err(), Some(world::Fault::Member));
+    let mut bad = w.show(2, 0);
+    bad.seed[0] ^= 1;
+    assert_eq!(world::check_show(&reg, 2, t0, &bad).err(), Some(world::Fault::Member));
+}
+
+/// The challenges are a function of the opened coins: other coins, other
+/// points; the same coins, the same points.
+#[test]
+fn beacon_follows_the_opened_coins() {
+    let c = cfg(127, 2, 8, 0, Value);
+    let b = random(c, 3, 1);
+    let mut points = vec![];
+    for seed in [1, 1, 2] {
+        let stock = c.prepare(b.len(), seed, &Adversary::default()).unwrap();
+        let mut e = Engine::new(c, 1);
+        e.stock = Some(stock);
+        e.run(&b).unwrap();
+        points.push(e.challenge(&Domain::new(c.field, 9)).t);
+    }
+    assert_eq!(points[0], points[1]);
+    assert_ne!(points[0], points[2]);
+}
+
+/// After the validity round every validator has erased the lane: none can
+/// derive a ticket key of the batch.
+#[test]
+fn keys_are_erased_after_validity() {
+    let c = cfg(8191, 1, 4, 0, Value);
+    let b = random(c, 3, 5);
+    let mut e = Engine::new(c, 5);
+    e.run(&b).unwrap();
+    let w = &e.net.as_ref().unwrap().world;
+    assert!((0..4).all(|j| w.punctured(j)));
+}
+
+/// Real preprocessing with a deviating validator: it is named, excluded,
+/// and the batch clears with its positions absent.
+#[test]
+fn faulty_preprocessing_names_its_author_and_the_batch_clears() {
+    for (who, dev) in [(6, Deviation::Product), (5, Deviation::Deal), (4, Deviation::Audit)] {
+        for mode in [Bit, Value] {
+            let c = cfg(127, 2, 8, 0, mode);
+            let b = random(c, 6, 3);
+            let stock = c.prepare(b.len(), 3, &Adversary { acts: vec![(who, dev)] }).unwrap();
+            assert_eq!(stock.attempts[0].blamed, vec![who]);
+            let mut e = Engine::new(c, 3);
+            e.absent = stock.absent.clone();
+            e.stock = Some(stock);
+            let r = e.run(&b).unwrap();
+            let mut ideal = Engine::new(c, 3);
+            ideal.pads = e.pads.clone();
+            check(&ideal, &b, &r, None);
+            assert!(r.posts.iter().all(|p| p.sent[who].is_none()));
+        }
+    }
 }

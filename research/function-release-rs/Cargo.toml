@@ -9,3 +9,5 @@ publish = false
 [dependencies]
 pqtr-sched = { path = "../../crates/pqtr-sched" }
 pqtr-core = { path = "../../crates/pqtr-core" }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+zeroize = "1.9"

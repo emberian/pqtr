@@ -136,23 +136,33 @@ impl Field {
     }
 }
 
-/// Evaluate a polynomial given its values at 1..=degree+1. Check all
-/// remaining positions, including for degree 2f offline broadcasts.
+/// Evaluate a polynomial given its values at the first degree+1 points.
+/// Check all remaining positions, including for degree 2f offline
+/// broadcasts. The points are the parties' Shamir points: 1..=n, or the
+/// points of the parties still taking part.
 pub struct Code {
     pub k: Field,
+    xs: Row,
     weights: Vec<Row>,
     t: usize,
 }
 impl Code {
     pub fn new(k: Field, n: usize, degree: usize) -> Self {
-        assert!(degree < n && n < k.p as usize);
+        Self::on(k, &(1..=n as u32).collect::<Row>(), degree)
+    }
+    pub fn on(k: Field, xs: &[u32], degree: usize) -> Self {
+        assert!(degree < xs.len() && xs.iter().all(|&x| x > 0 && x < k.p));
         let t = degree + 1;
-        let xs: Row = (1..=t as u32).collect();
         let weights = std::iter::once(0)
-            .chain(t + 1..=n)
-            .map(|x| k.lagrange(&xs, x as u32))
+            .chain(xs[t..].iter().copied())
+            .map(|x| k.lagrange(&xs[..t], x))
             .collect();
-        Self { k, weights, t }
+        Self {
+            k,
+            xs: xs.to_vec(),
+            weights,
+            t,
+        }
     }
     pub fn checked(&self, y: &[u32]) -> Option<u32> {
         let (a, b) = y.split_at(self.t);
@@ -164,19 +174,19 @@ impl Code {
         }
         Some(self.k.dot(&self.weights[0], a))
     }
-    // n=3f+1. With m present posts, accept at most m-(2f+1)
+    // n>=3f+1 points. With m present posts, accept at most m-(2f+1)
     // disagreements. Missing messages do not lower the quorum.
     pub fn decode(&self, posts: &[Option<u32>]) -> Option<(u32, Vec<usize>)> {
         let k = self.k;
         let f = self.t - 1;
-        assert_eq!(posts.len(), 3 * f + 1);
+        assert_eq!(posts.len(), self.xs.len());
         let (xs, ys): (Row, Row) = posts
             .iter()
-            .enumerate()
-            .filter_map(|(i, &v)| Some((i as u32 + 1, v?)))
+            .zip(&self.xs)
+            .filter_map(|(&v, &x)| Some((x, v?)))
             .unzip();
         let e = xs.len().checked_sub(2 * f + 1)?;
-        if e == f
+        if xs.len() == self.xs.len()
             && let Some(s) = self.checked(&ys)
         {
             return Some((s, vec![]));
@@ -232,12 +242,13 @@ impl Code {
             k.axpy(&mut z[d - e..=d], c, &locator)
         }
         // Re-evaluate independently, even on inconsistent systems.
-        let bad: Vec<_> = xs
+        let bad: Vec<_> = posts
             .iter()
-            .zip(&ys)
-            .filter_map(|(&x, &y)| {
+            .zip(&self.xs)
+            .enumerate()
+            .filter_map(|(i, (&y, &x))| {
                 let v = poly.iter().rev().fold(0, |a, &b| k.add(k.mul(a, x), b));
-                (v != y).then_some(x as usize - 1)
+                (y? != v).then_some(i)
             })
             .collect();
         (bad.len() <= e).then_some((poly[0], bad))

@@ -1,5 +1,7 @@
-//! Reproducible simulation streams. The caller's seed is a test fixture.
-//! A real run needs independent private coins and fresh public beacons.
+//! Field elements from SHAKE256. `new` derives a stream from an experiment
+//! seed: a simulation fixture standing for a party's private coins. `keyed`
+//! expands a secret or a public coin; the online beacon is `keyed` on a
+//! coin opened from preprocessed sharings.
 use crate::field::Field;
 pub struct Draw {
     seed: [u8; 32],
@@ -20,6 +22,20 @@ impl Draw {
             block: [0; 4096],
             offset: 4096,
         }
+    }
+    pub fn keyed(key: &[u8; 32], domain: &[u8]) -> Self {
+        Self {
+            seed: pqtr_core::sha3_256(&[b"frel/keyed/v1", domain, key]),
+            counter: 0,
+            block: [0; 4096],
+            offset: 4096,
+        }
+    }
+    pub fn bytes32(&mut self) -> [u8; 32] {
+        let mut out = [0; 32];
+        pqtr_core::shake256(&[&self.seed, b"bytes", &self.counter.to_le_bytes()], &mut out);
+        self.counter += 1;
+        out
     }
     pub fn next(&mut self, k: Field) -> u32 {
         loop {
