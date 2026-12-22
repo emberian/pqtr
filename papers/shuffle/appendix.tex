@@ -17,11 +17,18 @@ validators choosing their own shares, and $\Fbeacon$, which outputs uniform publ
 
 \subsection{Mixing}\label{app:mixing}
 
-For a distribution $\nu$ on $S_M$ let $\hat\nu(\lambda) = \sum_\sigma \nu(\sigma)\rho_\lambda(\sigma)$ with $\rho_\lambda$
-unitary, and let $j(\lambda) = M - \lambda_1$.
+\para{Notation.} $M = 2m = 2^L$. Permutations act on positions, and $U$ is the uniform distribution on $S_M$. For a
+partition $\lambda \vdash M$, $\rho_\lambda$ is the unitary irreducible representation, $f_\lambda$ its dimension,
+$j(\lambda) = M - \lambda_1$ the number of cells below the first row, and $\lambda^* = (\lambda_2, \lambda_3, \dots)
+\vdash j(\lambda)$. For a distribution $\nu$ on $S_M$, $\hat\nu(\lambda) = \sum_\sigma \nu(\sigma)\rho_\lambda(\sigma)$. A
+\emph{round} with distribution $\nu$ and relabelling $\tau$ applies $\tau u \tau^{-1}$ with $u \sim \nu$. A schedule is
+a sequence of rounds $\nu_1, \dots, \nu_T$; its relabellings $\tau = (\tau_1, \dots, \tau_T)$ are independent, uniform
+on $S_M$, public, and independent of the $u_i$. $P_\tau$ is the distribution of the product $g_T \cdots g_1$ of the
+rounds given $\tau$, and $\chi^2_\tau = M!\sum_\sigma P_\tau(\sigma)^2 - 1$. A standard tableau has a \emph{descent} at
+$i$ if $i+1$ lies in a lower row than $i$.
 
 \begin{thm}[identity]\label{thm:identity}
-For rounds with gadgets $\nu_1,\dots,\nu_T$ and independent uniform public relabellings,
+For a schedule $\nu_1,\dots,\nu_T$,
 \[
 \E_\tau \chi^2_\tau = \sum_{\lambda \ne (M)} f_\lambda^2 \prod_{i=1}^{T} \beta_i(\lambda),\qquad
 \beta_i(\lambda) = \frac{\lVert \hat\nu_i(\lambda)\rVert_F^2}{f_\lambda}.
@@ -29,20 +36,50 @@ For rounds with gadgets $\nu_1,\dots,\nu_T$ and independent uniform public relab
 \end{thm}
 
 \begin{proof}
-By the Plancherel formula $M!\sum_\sigma P(\sigma)^2 = \sum_\lambda f_\lambda \operatorname{tr}(\hat P(\lambda)\hat
-P(\lambda)^*)$. Round $i$ has transform $A_i = \rho_\lambda(\tau_i)\hat\nu_i(\lambda)\rho_\lambda(\tau_i)^*$, and $\hat
-P_\tau = A_T\cdots A_1$. Take the expectation over $\tau_1$ first. $\E[A_1A_1^*]$ commutes with every
-$\rho_\lambda(\sigma)$, so by Schur's lemma it is a scalar, and its trace is $\lVert\hat\nu_1\rVert_F^2$; hence it
-is $\beta_1(\lambda) I$. Induction on $T$ gives $\E_\tau \operatorname{tr}(\hat P_\tau \hat P_\tau^*) = f_\lambda
-\prod_i \beta_i(\lambda)$. The trivial representation contributes the $1$ that is subtracted.
+By the Plancherel formula, $M!\sum_\sigma P(\sigma)^2 = \sum_\lambda f_\lambda \operatorname{tr}(\hat P(\lambda)\hat
+P(\lambda)^*)$ for every distribution $P$. The transform of a convolution is the product of the transforms, and
+round $i$ has transform $A_i = \rho_\lambda(\tau_i)\hat\nu_i(\lambda)\rho_\lambda(\tau_i)^*$, so $\hat P_\tau(\lambda) =
+A_T\cdots A_1$ and
+\[
+\operatorname{tr}(\hat P_\tau \hat P_\tau^*) = \operatorname{tr}\bigl(A_T \cdots A_2\,(A_1A_1^*)\,A_2^* \cdots A_T^*\bigr).
+\]
+Take the expectation over $\tau_1$ first. The matrix $\E_{\tau_1}[A_1A_1^*] =
+\E[\rho_\lambda(\tau_1)\hat\nu_1\hat\nu_1^*\rho_\lambda(\tau_1)^*]$ commutes with every $\rho_\lambda(\sigma)$, because
+$\sigma\tau_1$ is uniform when $\tau_1$ is. By Schur's lemma it is a scalar matrix; its trace is
+$\lVert\hat\nu_1(\lambda)\rVert_F^2$, so it equals $\beta_1(\lambda) I$. What remains has the same form with one
+round fewer, and induction on $T$ gives $\E_\tau \operatorname{tr}(\hat P_\tau \hat P_\tau^*) = f_\lambda
+\prod_i \beta_i(\lambda)$. The trivial representation $(M)$ contributes $1$, which $\chi^2$ subtracts.
 \end{proof}
 
+If $\nu$ is uniform on a subgroup $G$, then $\hat\nu(\lambda)$ is the orthogonal projector onto the $G$-invariant
+vectors of $\rho_\lambda$, and $\beta(\lambda) = \dim\rho_\lambda^G/f_\lambda$. Averaged over a hidden $\tau$, the
+same round would contribute the square of this number; conditioned on $\tau$ it contributes the number itself,
+because a projector equals its square.
 
 \begin{lem}[matching layer]\label{lem:c}
-For the uniform law on $H$, $\beta(\lambda) = c_\lambda := K_{\lambda,(2^m)}/f_\lambda$, where $K_{\lambda,(2^m)}$
-counts the semistandard tableaux of shape $\lambda$ in which each of $1,\dots,m$ occurs twice. Exactly,
-$c_{(M-1,1)} = \frac{m-1}{2m-1}$, $c_{(M-2,2)} = \frac{m-1}{2(2m-3)}$ and $c_{(M-2,1,1)} = \frac{m-2}{2(2m-1)}$.
+For the uniform distribution on $H$, $\beta(\lambda) = c_\lambda := K_{\lambda,(2^m)}/f_\lambda$, where
+$K_{\lambda,(2^m)}$ is the number of semistandard tableaux of shape $\lambda$ in which each of $1,\dots,m$ occurs
+twice. Equivalently, $c_\lambda$ is the probability that a uniform standard tableau of shape $\lambda$ has no
+descent at $1, 3, \dots, M-1$. In particular
+\[
+c_{(M-1,1)} = \tfrac{m-1}{2m-1},\quad c_{(M-2,2)} = \tfrac{m-1}{2(2m-3)},\quad c_{(M-2,1,1)} = \tfrac{m-2}{2(2m-1)}.
+\]
 \end{lem}
+
+\begin{proof}
+By the remark above, $\beta(\lambda) = \dim\rho_\lambda^H/f_\lambda$. By Frobenius reciprocity $\dim\rho_\lambda^H$ is
+the multiplicity of $\rho_\lambda$ in the permutation representation on $S_M/H$. $H$ is the Young subgroup of type
+$(2^m)$, and Young's rule gives the multiplicity $K_{\lambda,(2^m)}$. Replacing the two entries $i$ of a
+semistandard tableau by $2i-1$ and $2i$, from left to right, gives a standard tableau in which $2i$ is not in a
+lower row than $2i-1$, and every such standard tableau arises once.
+
+For the three values, count the orbits of $H$: the number of orbits on a set equals the sum, over the irreducible
+constituents of its permutation representation, of their multiplicity times $K_{\lambda,(2^m)}$. $H$ has $m$ orbits on
+positions, $m + \binom{m}{2}$ on unordered pairs and $m + m(m-1)$ on ordered pairs of distinct positions. These
+representations are $(M) + (M-1,1)$; $(M) + (M-1,1) + (M-2,2)$; and $(M) + 2(M-1,1) + (M-2,2) + (M-2,1,1)$. Hence
+$K_{(M-1,1)} = m-1$, $K_{(M-2,2)} = \binom{m}{2}$ and $K_{(M-2,1,1)} = \binom{m-1}{2}$, and the dimensions are $M-1$,
+$M(M-3)/2$ and $(M-1)(M-2)/2$.
+\end{proof}
 
 The $c_\lambda$ are the eigenvalues, at parameter $\tfrac12$, of the involution walk of
 Bernstein~\cite{bernstein2016random}, which is our layer with the matching hidden. She bounds every $c_\lambda$ by
@@ -50,43 +87,136 @@ that of a two-row shape. The two bounds below are different ones with elementary
 counts at $M = 1{,}024$ and one more layer at $M = 4{,}096$, $2^{-40}$.
 
 \begin{lem}[first-row bound]\label{lem:first}
-Let $j = j(\lambda) \ge 1$ and $b = \lambda_2$. Then $c_\lambda \le T(m,j)/N(M,j,b)$, where $T(m,j)$ is the
-coefficient of $x^j$ in $(1+x+x^2)^m$ and $N(M,j,b)$ is the number of $j$-subsets $\{b_1 < \dots < b_j\}$ of
-$\{1,\dots,M\}$ with $b_c \ge 2c$ for $c \le b$.
-\end{lem}
-
-\begin{lem}[sequential bound]\label{lem:seq}
-Let $\lambda_1 \le a$ and $\lambda_2 \le b$. Then $c_\lambda \le \prod_{k \in \{M, M-2, \dots\},\, k > a}
-\tfrac12\bigl(1 + \rho_{a,b}(k)\bigr)$, where $\rho_{a,b}(k)$ is the sum of the contents of the partition of $k$ with
-first row $a$ and further rows of length $b$ (and a remainder), divided by $\binom{k}{2}$.
-\end{lem}
-
-\begin{lem}[the pass on single items and pairs]\label{lem:pass}
-For the butterfly gadget write $b_\lambda = \beta(\lambda)$. Then $b_{(M-1,1)} = 0$, $b_{(M-2,1,1)} = 0$ and
-$b_{(M-2,2)} = 2(L-1)/(M^2(M-3))$. For every $\lambda$, $b_\lambda \le c_\lambda$.
+Let $j = j(\lambda) \ge 1$ and $\lambda_2 \le b \le j$. Then $c_\lambda \le T(m,j)/N(M,j,b)$, where $T(m,j)$ is the
+coefficient of $x^j$ in $(1+x+x^2)^m$ and $N(M,j,b)$ is the number of $j$-subsets $\{s_1 < \dots < s_j\}$ of
+$\{1,\dots,M\}$ with $s_i \ge 2i$ for $i \le b$. $N$ is non-increasing in $b$,
+\[
+N(M,j,b) = \sum_{k=b}^{M-j} \tfrac{k-b+2}{k+1}\tbinom{k+b-1}{b-1}\tbinom{M-k-b}{M-j-k},
+\]
+and $N(M,j,j) = \binom{M}{j} - \binom{M}{j-1}$ for $j \le m$.
 \end{lem}
 
 \begin{proof}
-Layer $k$ replaces bit $k$ of an item's position by a uniform bit, so after the pass one item is uniform: the
-transform vanishes on $(M-1,1)$. Two items that start at $x \ne y$ share a switch only at the layer of the highest
-set bit $h$ of $x \oplus y$, and only if the lower bits of their difference, by then uniform, are all zero. The
-first item ends uniform and, independently, the difference $\delta$ has probability $2/M$ if its bits below $h$ are
-zero and bit $h$ is set, $0$ if they are zero and bit $h$ is clear, and $1/M$ otherwise. Summing squares over ordered
-and over unordered pairs gives squared Frobenius norm $(M-1+L)/M$ for both transition matrices. The modules
-decompose as $1 + 2(M-1,1) + (M-2,2) + (M-2,1,1)$ and $1 + (M-1,1) + (M-2,2)$; subtracting gives the two values.
-For the last claim, $\hat\nu_B(\lambda)$ is a product of $L$ projectors of rank $K_{\lambda,(2^m)}$.
+\emph{Numerator.} In a semistandard tableau of shape $\lambda$ and content $(2^m)$, the rows below the first form a
+semistandard tableau of shape $\lambda^*$ whose content $\gamma$ has $\gamma_i \in \{0,1,2\}$ and $\sum_i \gamma_i =
+j$, and the first row is the remaining multiset in order. So $K_{\lambda,(2^m)} \le \sum_\gamma K_{\lambda^*,\gamma}$.
+There are $T(m,j)$ such $\gamma$, and $K_{\lambda^*,\gamma} \le f_{\lambda^*}$ because standardisation is injective.
+
+\emph{Denominator.} Take a set $S$ counted by $N(M,j,\lambda_2)$ and a standard tableau of shape $\lambda^*$ on the
+entries $S$, and put the complement of $S$ in the first row in increasing order. Rows increase, and columns
+increase below the second row. In column $i \le \lambda_2$ the entry of the second row is at least $s_i \ge 2i$, so
+at least $i$ elements of the complement are smaller than it, and the entry of the first row, the $i$-th smallest
+of the complement, is one of them. The result is a standard tableau of shape $\lambda$, and distinct choices give
+distinct tableaux. Hence $f_\lambda \ge f_{\lambda^*} N(M,j,\lambda_2) \ge f_{\lambda^*} N(M,j,b)$; the condition for
+$b$ contains the one for $\lambda_2$.
+
+\emph{The count.} Read $1,\dots,M$ as a lattice path with a step up for an element outside $S$ and a step right for
+an element of $S$. The condition says that the path has taken at least as many steps up as right when it takes
+its $i$-th step right, for $i \le b$. Split by the number $k$ of steps up before the $b$-th step right: the part
+before is a ballot path with $k$ steps up and $b-1$ right, of which there are
+$\frac{k-b+2}{k+1}\binom{k+b-1}{b-1}$, and the part after is free. For $b = j \le m$ the sum is the ballot number.
+\end{proof}
+
+\begin{lem}[sequential bound]\label{lem:seq}
+Let $\lambda_1 \le a$ and $\lambda_2 \le b$. For a partition $\kappa$ let $r(\kappa)$ be the sum of the contents of
+its cells (column index minus row index) divided by $\binom{|\kappa|}{2}$, and let $r_{a,b}(k) = r(\kappa)$ for the
+partition $\kappa$ of $k$ with first row $a$, then rows of length $b$, then a remainder shorter than $b$. Then
+\[
+c_\lambda \le \prod_{k \in \{M, M-2, \dots\},\; k > a} \tfrac12\bigl(1 + r_{a,b}(k)\bigr).
+\]
+\end{lem}
+
+\begin{proof}
+Let $D_i$ be the number of standard tableaux of shape $\lambda$ with no descent at $1, 3, \dots, 2i-1$, so that
+$D_0 = f_\lambda$ and, by Lemma~\ref{lem:c}, $D_m = K_{\lambda,(2^m)}$. A tableau counted by $D_i$ consists of a
+tableau of some shape $\nu \vdash 2i$ on the entries up to $2i$, with no odd descent, and a standard filling of the
+skew shape $\lambda/\nu$ with the remaining $k = M - 2i$ entries; whether $2i+1$ is a descent depends only on the
+two smallest entries of that filling. The number of fillings in which it is not is
+$\sum_\kappa c^\lambda_{\nu\kappa} K_{\kappa,(2,1^{k-2})}$, with Littlewood--Richardson coefficients
+$c^\lambda_{\nu\kappa}$, against $\sum_\kappa c^\lambda_{\nu\kappa} f_\kappa$ fillings in all. Now
+$K_{\kappa,(2,1^{k-2})}$ is the dimension of the invariants of one transposition in $\rho_\kappa$, which is
+$f_\kappa(1 + r(\kappa))/2$: the normalised character at a transposition is $r(\kappa)$ by Frobenius's formula. A
+coefficient $c^\lambda_{\nu\kappa}$ is non-zero only if $\kappa \subseteq \lambda$, so $\kappa_1 \le a$ and
+$\kappa_i \le b$ for $i \ge 2$. Moving a cell to a higher row increases the content sum, so among these $\kappa$ the
+sum is largest at the partition of the statement when $k > a$; when $k \le a$ a single row is allowed and the
+factor is $1$. Hence $D_{i+1} \le \tfrac12(1 + r_{a,b}(M-2i)) D_i$.
+\end{proof}
+
+Lemma~\ref{lem:first} is sharp for long first rows: it gives $2^{-j}$ up to a factor $1 + O(j^2/M)$.
+Lemma~\ref{lem:seq} is the useful one for short first rows, where it gives close to $2^{-m}$.
+
+\begin{lem}[the pass on single items and pairs]\label{lem:pass}
+For the distribution $\nu_B$ of a butterfly pass write $b_\lambda = \beta(\lambda)$. Then
+\[
+b_{(M-1,1)} = 0,\quad b_{(M-2,1,1)} = 0,\quad b_{(M-2,2)} = \frac{2(L-1)}{M^2(M-3)},
+\]
+and $b_\lambda \le c_\lambda$ for every $\lambda$.
+\end{lem}
+
+\begin{proof}
+\emph{One item.} Layer $k$ replaces bit $k$ of the item's position by a uniform bit. After the pass the position is
+uniform, whatever the start. So $\hat\nu_B$ vanishes on the permutation representation of positions minus the
+constants, which is $(M-1,1)$.
+
+\emph{Two items.} Let them start at $x \ne y$, and let $h$ be the highest set bit of $x \oplus y$. At layer $k$ the
+two share a switch exactly when their positions differ in bit $k$ only; then one control bit moves both and their
+difference remains $2^k$. Otherwise two independent control bits act, and bit $k$ of the difference becomes
+uniform and independent of the rest. For $k < h$ the difference has bit $h$ set, so they share no switch. At $k = h$
+they share one exactly when the $h$ lower bits of the difference, by then uniform, are all zero. For $k > h$ bit
+$k$ of the difference is zero, so they share none. Therefore the first item ends uniform and, independently, the
+final difference $\delta$ has probability
+\[
+q(\delta) = \begin{cases} 1/M & \text{if the bits of $\delta$ below $h$ are not all zero,}\\
+2/M & \text{if they are all zero and bit $h$ of $\delta$ is one,}\\
+0 & \text{if they are all zero and bit $h$ of $\delta$ is zero,}\end{cases}
+\]
+so that $\sum_\delta q(\delta)^2 = (1 + 2^{-h})/M$.
+
+\emph{The two representations.} Let $Q$ be the transition matrix of the pass on ordered pairs of distinct
+positions. Then $\lVert Q\rVert_F^2 = \sum_{(x,y)} \sum_\delta M\,(q(\delta)/M)^2 = \sum_{(x,y)} (1+2^{-h})/M^2$.
+There are $M 2^h$ ordered pairs with highest differing bit $h$, so $\lVert Q\rVert_F^2 = (M-1+L)/M$. The
+representation on ordered pairs is $(M) + 2(M-1,1) + (M-2,2) + (M-2,1,1)$, and the squared Frobenius norm of the
+transform on a representation is the sum over its constituents, so $(M-1+L)/M = 1 + 0 +
+f_{(M-2,2)}b_{(M-2,2)} + f_{(M-2,1,1)}b_{(M-2,1,1)}$. The same computation on unordered pairs, whose transition
+probabilities are $2q(\delta)/M$, again gives $(M-1+L)/M$, and that representation is $(M) + (M-1,1) + (M-2,2)$.
+Comparing, $f_{(M-2,2)}b_{(M-2,2)} = (L-1)/M$ and $b_{(M-2,1,1)} = 0$.
+
+\emph{All shapes.} $\hat\nu_B(\lambda)$ is a product of $L$ orthogonal projectors, one per layer, each of rank
+$K_{\lambda,(2^m)}$. A product of contractions with a projector of rank $K$ has squared Frobenius norm at most $K$.
 \end{proof}
 
 The bound $b_\lambda \le c_\lambda$ credits a whole pass with one layer. It is all we can prove for shapes with
 $j \ge 3$.
 
+\begin{lem}[mass]\label{lem:mass}
+For $1 \le a \le M$ and $b' \ge 1$,
+\begin{align*}
+\sum_{\lambda_1 = a} f_\lambda^2 &\le \min\bigl(M!,\ \tbinom{M}{a}^2 (M-a)!\bigr),\\
+\sum_{\lambda_1 = a,\, \lambda_2 \ge b'} f_\lambda^2 &\le \tbinom{M}{a}^2 (M-a)!\,\min\bigl(1,\ \tbinom{M-a}{b'}/b'!\bigr).
+\end{align*}
+\end{lem}
 
-Group the shapes with $j \ge 3$ by $\lambda_1$, and those with $\lambda_1 < m$ also by $\lambda_2$ on a geometric
-grid. For a group $g$ let $\mathrm{mass}(g)$ bound $\sum_{\lambda \in g} f_\lambda^2$ (Lemma~\ref{lem:mass}) and let $\Phi(g)$ be the smaller of the bounds of Lemmas~\ref{lem:first} and~\ref{lem:seq} at the group's
-corner. Put $G(r) = \sum_g \mathrm{mass}(g)\,\Phi(g)^r$.
+\begin{proof}
+$\sum_\lambda f_\lambda^2 = M!$. A standard tableau of shape $\lambda$ is determined by the set of entries of its
+first row and a standard tableau of shape $\lambda^*$, so $f_\lambda \le \binom{M}{\lambda_1} f_{\lambda^*}$. By the
+Robinson--Schensted correspondence, $\sum_{\mu \vdash N,\, \mu_1 \ge b'} f_\mu^2$ is the number of permutations of $N$
+elements with an increasing subsequence of length $b'$, which is at most $\binom{N}{b'}^2 (N-b')!$: choose its
+positions and its values. Apply this to $\mu = \lambda^*$ with $N = M - a$.
+\end{proof}
+
+\para{The sum over the remaining shapes.} Partition the shapes with $j(\lambda) \ge 3$ into groups. For each
+$a = \lambda_1 \ge m$ there is one group. For each $a < m$ there is one group for each interval $(b_{i-1}, b_i]$ of
+$\lambda_2$, on a grid $0 = b_0 < 1 = b_1 < b_2 < \dots \le a$ of ratio $1.08$. For a group $g$ let $\mathrm{mass}(g)$
+be the bound of Lemma~\ref{lem:mass} on $\sum_{\lambda \in g} f_\lambda^2$, with $b' = b_{i-1} + 1$, and let $\Phi(g)$
+be the smaller of the bounds of Lemmas~\ref{lem:first} and~\ref{lem:seq} at $b = b_i$; for $a \ge m$ they are taken
+at $b = j$ and $b = a$, which every shape of the group satisfies. Then $c_\lambda \le \Phi(g)$ for every
+$\lambda \in g$. Put
+\[
+G(r) = \sum_g \mathrm{mass}(g)\,\Phi(g)^r \;\ge \sum_{j(\lambda) \ge 3} f_\lambda^2 c_\lambda^r .
+\]
 
 \begin{thm}[mixing bound]\label{thm:bound}
-Let $M = 2^L$. For schedule P with $R'$ matching layers,
+Let $M = 2^L$. For schedule P with $R'$ matching layers, in any order of the pass and the layers,
 \begin{align*}
 \E_\tau \chi^2_\tau &= \sum_{\lambda \ne (M)} f_\lambda^2\, b_\lambda\, c_\lambda^{R'}\\
 &\le \frac{(M-3)(L-1)}{2}\, c_{(M-2,2)}^{R'} + G(R'+1),
@@ -97,50 +227,18 @@ c_{(M-2,2)}^R + f_{(M-2,1,1)}^2 c_{(M-2,1,1)}^R + G(R)$.
 \end{thm}
 
 \begin{proof}
-Theorem~\ref{thm:identity} with Lemma~\ref{lem:c} gives the equalities. Lemma~\ref{lem:pass} removes $(M-1,1)$ and
-$(M-2,1,1)$ and gives $f_{(M-2,2)}^2 b_{(M-2,2)} = (M-3)(L-1)/2$, and bounds $b_\lambda$ by $c_\lambda$ for
-$j \ge 3$. The rest is bounded group by group.
+Theorem~\ref{thm:identity} with Lemma~\ref{lem:c} gives the two equalities. The shapes with $j(\lambda) \le 2$ are
+$(M-1,1)$, $(M-2,2)$ and $(M-2,1,1)$. For schedule P, Lemma~\ref{lem:pass} removes the first and the third and gives
+$f_{(M-2,2)}^2 b_{(M-2,2)} = (M-3)(L-1)/2$; for $j(\lambda) \ge 3$ it gives $b_\lambda \le c_\lambda$, so these
+shapes contribute at most $G(R'+1)$. Without the pass the three shapes contribute the three terms exactly and the
+others at most $G(R)$. The bound on the total variation distance is~\eqref{eq:target}.
 \end{proof}
 
-
-\para{Lemma~\ref{lem:c}.} The transform of the uniform law on a subgroup is the projector onto its invariants, so
-$\beta = \dim\rho_\lambda^H/f_\lambda$. By Frobenius reciprocity the dimension is the multiplicity of $\rho_\lambda$ in
-the permutation representation on $S_M/H$, and $H$ is the Young subgroup of type $(2^m)$, so Young's rule gives
-$K_{\lambda,(2^m)}$. The three exact values follow from counting $H$-orbits on positions ($m$), unordered pairs
-($m + \binom{m}{2}$) and ordered pairs ($m + m(m-1)$) and decomposing the permutation modules.
-
-\para{Lemma~\ref{lem:first}.} \emph{Numerator.} In a semistandard tableau of shape $\lambda$ and content $(2^m)$, the
-rows below the first form a semistandard tableau of shape $\lambda^* = (\lambda_2,\lambda_3,\dots)$ whose content
-$\gamma$ has $\gamma_i \in \{0,1,2\}$ and sum $j$, and the first row is the rest in order. There are $T(m,j)$ such
-$\gamma$, and $K_{\lambda^*,\gamma} \le f_{\lambda^*}$ because standardisation is injective. \emph{Denominator.} Take a
-set $B$ counted by $N$ and a standard tableau of shape $\lambda^*$ on the entries $B$, and put the complement in the
-first row in order. In column $c \le b$ the entry of row 2 is at least $b_c \ge 2c$, so at least $c$ elements of the
-complement are smaller, and the entry of row 1 is one of them. The result is a standard tableau of shape $\lambda$,
-and the map is injective, so $f_\lambda \ge f_{\lambda^*} N(M,j,b)$. Reading $1,\dots,M$ as a lattice path gives
-$N(M,j,b) = \sum_{k=b}^{\lambda_1} \frac{k-b+2}{k+1}\binom{k+b-1}{b-1}\binom{M-k-b}{\lambda_1-k}$, and
-$N(M,j,j) = \binom{M}{j} - \binom{M}{j-1}$ for $j \le m$.
-
-\para{Lemma~\ref{lem:seq}.} $c_\lambda$ is the probability that a uniform standard tableau of shape $\lambda$ has no
-descent at any odd position. Let $D_k$ count the standard tableaux with no descent at $1,3,\dots,2k-1$. A tableau
-counted by $D_k$ is a tableau of some shape $\nu \vdash 2k$ with no odd descent and a standard filling of
-$\lambda/\nu$, and the descent at $2k+1$ depends on the two smallest entries of that filling only. The number of
-fillings without it is $\sum_\kappa c^\lambda_{\nu\kappa} K_{\kappa,(2,1^{k'-2})}$ with $k' = M - 2k$ and
-Littlewood--Richardson coefficients $c^\lambda_{\nu\kappa}$, and $K_{\kappa,(2,1^{k'-2})} = f_\kappa(1 + r(\kappa))/2$
-with $r(\kappa)$ the normalised character at a transposition, which is the content sum over $\binom{k'}{2}$. A
-coefficient is non-zero only for $\kappa \subseteq \lambda$, and among those the content sum is largest at the
-partition named in the statement. Hence $D_{k+1} \le \tfrac12(1+\rho_{a,b}(M-2k))D_k$.
-
-\begin{lem}[mass]\label{lem:mass}
-$\sum_{\lambda_1 = a} f_\lambda^2 \le \min\bigl(M!, \binom{M}{a}^2 (M-a)!\bigr)$, and
-$\sum_{\lambda_1 = a,\, \lambda_2 \ge b'} f_\lambda^2 \le \binom{M}{a}^2 (M-a)!\,\min\bigl(1, \binom{M-a}{b'}/b'!\bigr)$.
-\end{lem}
-
-\begin{proof}
-A standard tableau of shape $\lambda$ is fixed by the set of entries of its first row and a standard tableau of
-shape $\lambda^*$, so $f_\lambda \le \binom{M}{\lambda_1} f_{\lambda^*}$. By the Robinson--Schensted correspondence
-$\sum_{\mu \vdash N,\, \mu_1 \ge b'} f_\mu^2$ counts the permutations of $N$ with an increasing subsequence of length
-$b'$, at most $\binom{N}{b'}^2 (N-b')!$.
-\end{proof}
+\para{Evaluation.} Table~\ref{tab:layers} is the least $R = L + R'$ for which the right-hand side is at most the
+square of twice the target, computed in floating point through the logarithm of the gamma function. Where the
+groups with short first rows bind, the count can move by one layer with the grid; the theorem holds for every
+grid. The first term is the exact contribution of $(M-2,2)$ to the $\chi^2$ distance of the whole permutation. The
+$\chi^2$ distance of the positions of two items alone is smaller by the factor $f_{(M-2,2)}$.
 
 
 \subsection{Reconstruction}\label{app:open}
