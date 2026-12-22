@@ -676,8 +676,43 @@ decapsulate on request, except in linear release, which needs IND-CCA; a
 recipient and a cascade mixer also decapsulate ciphertexts that others
 chose, and whether the result opened can show, so their keys need IND-CCA
 as well),
-the PRF, hash and committing AEAD. There is no
-completed proof for this code and no adaptive post-ciphertext opening bound.
+the PRF, hash and committing AEAD.
+
+What is machine-checked (Isabelle/CryptHOL, session `Consensus_Release_A`
+of the consensus-release paper's theory tree; each statement is about a
+game, and the reports under `docs/reports/` set each game against this
+code):
+- the envelope against members fixed before the keys, with the derivation
+  hash a random oracle (`rom_secrecy`), with seeds from the members' trees
+  (`ggm_secrecy`) and with the published seed hashes a random oracle
+  (`leaf_secrecy`, `leaf_ggm_secrecy`);
+- the envelope against members corrupted after the ciphertext, by seed or
+  by tree node, with the pad, derivation and seed hashes random oracles
+  (`adaptive_secrecy`, `adaptive_secrecy_ggm`, `adaptive_hash_secrecy_ggm`).
+  The bound has no factor in the number of queries on its computational
+  terms and guesses nothing;
+- tickets, with the ticket named by the adversary, several ciphertexts,
+  and the seed-leaf hash a random oracle (`hticket_adaptive_secrecy`,
+  `hticket_multi_secrecy`); for a ticket fixed in advance, members
+  corrupted between the ciphertext and the resolution
+  (`ticket_late_secrecy`);
+- linear release (see "Linear release" above): `route_m_seeded_ind_cca`,
+  tags that interleave (`route_m_interleaved_ind_cca`), and a member
+  corrupted before its release at a bound with one term per admissible
+  corrupted set (`late_ind_cca`);
+- a recipient key with a decryption oracle and several ciphertexts
+  (`recipient_multi_cca`), and a mixer cascade with one honest mixer
+  (`cascade_unlinkable_layer`).
+
+What is not: a policy chosen after the keys at a bound in the number of
+keys (checked only as a sum over a fixed family of policies,
+`policy_secrecy`); several ciphertexts under late corruption; a different
+policy per ticket challenge; late corruption in linear release at a bound
+independent of the committee, or with the key tree; quantum queries;
+recipient anonymity; robustness of the cascade; any statement for the
+mempool prototype's pads and private delivery. The proofs model hashes
+with different labels as independent oracles and ML-KEM as an abstract
+KEM; erasure is assumed to erase.
 
 The ciphertext carries one ML-KEM ciphertext per leaf. Sharing the
 encryption randomness across members (one K-PKE "u" for all) would cut a
