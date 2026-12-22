@@ -359,3 +359,29 @@ Verdict on the revised closing sentence of §7.3 ("It applies to any scheme in w
 - The dealing timings above; this also re-measures the dealer and the check after the blinding width rose (§5 item 1, §7.3, §8), for the dealing rows only. Release-path rows were not measured by this lane.
 - Tests in the crate's library: 76 (72 run by the `c1v2_` filter with the slow ones, 3 ignored, 1 outside the filter). Mutations: 84 entries, 84 killed (`REP` §12.5).
 - The switching commit is `acc1c61`. `V2/theorem.md`'s State D is the crate from that commit on; its State E is the crate before it.
+
+## 11. After the chain rules (22 December 2026, code lane `c1-rules`)
+
+`main.tex` is not edited by this lane. Sources: the crate at `b87366f` (`chain.rs`, `validator.rs`), `V2/consistency-liveness.md` (§2.7 the rules, §2.7.1 the rules as built, §2.8 and §2.9 the proofs, §2.11 the tests), `V2/spec.md` §0.4, `REP` §13.
+
+**What the paper may now state.**
+
+- *Release.* A decided height is released by a pool that the chain's state assigns to it at or after its decision. If the key is not on chain T blocks later the height is given another pool; pools come from numbered sessions that the chain opens, each with four rounds of R blocks. Under partial synchrony, with the assumptions on the chain of `consistency-liveness.md` §2.9 ((CL), (SG), (BG)), every decided height is eventually released (Theorem R there, proved on paper). This is code and it is tested at toy size (n = 7, degree 256), including one run that starts with an unusable pool, a missing pool and a late envelope under a random schedule and then stabilises.
+- *One key per identity.* The key of id_h is the first valid key recorded on chain for h. All validators and all readers of the chain use that one. This removes the disagreement of Theorem K2 for readers of the chain without Assumption 2KEY; for a key taken from anywhere else, 2KEY or the bound of Proposition K3 (a) is still what there is.
+- *The budget.* At most Q pools are ever assigned to heights under one master key, and an honest validator sends ζ only on an assigned pool. Q counts attempts, not heights. Sessions are opened at most m per block, so the budget lasts at least Q/m blocks whatever the network does.
+- *Blame.* A signed ω, ζ or vk off a certified polynomial convicts its signer, and an honest validator is so convicted only if the dealing proof failed for a dealing it accepted (Theorem A's ε_A) or the decoder's combinations did (q⁻³ per decoding).
+
+**What it must state as a limit.**
+
+- *The adversary can be first.* Before the network is synchronous, f corrupt validators and the scheduler (one withheld envelope, one delayed complaint, ζ withheld) obtain a key of a decided identity T blocks, plus the time of one release, before any honest validator holds one. No honest validator is ever without a key for good. The paper's liveness statement must be "released to everyone, eventually", not "released to everyone at the same time".
+- *Two keys can exist for one identity* (one per completed attempt). They are both valid; a ciphertext made by colluding dealers and sender could be accepted by one and rejected by the other (Proposition K3 (c)), which is why decryptors read the key from the chain.
+- *The chain is assumed.* The crate's consensus has no inclusion bound and no block interval; R, W, m, T and the retransmission interval are parameters without derived values. The paper must present them as conditions on a deployment ((SG): a round outlasts delivery plus inclusion).
+- *When the budget is spent, heights wait.* Replacing the master key is not specified.
+- *Slot identities.* The mode in which ω is sent when the pool is dealt is removed from the code: the chain binds a pool to a height at the decision. Identities that are a function of the height alone remain possible, with the release after the decision; the security game still does not cover identities known before the pools are dealt.
+
+- *The echo record.* The one-w-per-pool argument assumes an honest validator never echoes twice for a pool. The crate keeps the record in memory and gives it to the deployment to store; a validator that restarts without it abstains for the pools assigned by then. The paper should state the assumption as "the echo record is durable, or the validator abstains", not as a property of the code alone.
+- *The decoder's term.* The number of certificate decodings per validator and height is now bounded by the protocol: n − 2f for ω and n − 2f for ζ per attempt, and 8 certificates received from others per height. N_dec in ε_dec is that number times the heights, not the adversary's message count.
+
+**What it must not state.** That the rules' proofs are machine-checked: `C1_Pool` still has the pool map as an injective function of the height, and Lemma I and Theorem R are on paper. That anything about the rules was run at degree 4096 or with more than seven validators. That the pipelined carriage was analysed with a retry.
+
+**Numbers.** `Done` is 48,717 B per height on chain at P-R4096, checked by one `KeyValid` of 0.57 ms; applying a block costs 0.58 ms with a `Done` in it and under 2 µs without. A height whose pool is unusable costs T blocks and one more pool, 7.22 MiB of Prep traffic per validator at n = 100. Echo: one message delay, one signature and n − 1 verifications per validator and height (13.8 ms at n = 100, from 0.58 ms and 0.134 ms). All from one run of the benchmark at n = 100 in a shared build slot (`REP` §13.4); nothing at n = 2000.

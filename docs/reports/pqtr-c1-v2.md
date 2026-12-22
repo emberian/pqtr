@@ -454,11 +454,14 @@ Commits `e199a06` to `ccfca9b`; the list with tests is `docs/c1/v2/IMPLEMENTATIO
 - Delay: one message delay. Release is at decision + 3 delays in the standalone carriage (was 2). In the pipelined carriage ω rides on the prevotes of h+1 and the echo on the precommits; ζ is one standalone message per validator where it rode on the precommit before.
 - Work per validator per height [INFERRED]: one signature and n − 1 signature checks.
 
-### 11.3 Tests and mutations [RAN on the build host under a load average of 65 to 110]
+### 11.3 Tests, mutations and timings of that state, as far as they ran
 
-- `cargo test --release -p pqtr-c1 --lib c1v2_ -- --skip n100 --skip c1v2_decryption_noise_worst_case_dealers` at the tree of `ccfca9b`: 66 passed, 3 ignored, 3 filtered out. The count includes the tests of another lane's new module (`dealproof`), which was in the tree.
-- Mutations: of the 21 entries added or re-pointed by this lane, the runs recorded in the lane's report give the verdict for each; `scripts/mutation-sites.py` reports 61 sites, none stale. One entry (`echo-more-than-once`) made its test run without end until the test's run was bounded.
-- The full mutation list, the two slow tests by name at the final commit, and timings on the bench host's isolated cores at n = 100 and n = 2000: see the lane's report for which of these finished. **The n = 2000 timings were not re-measured.**
+[READ, 2026-12-22, the two logs the lane left running when it stopped; both runs were of the tree of `ccfca9b` on the build host.]
+
+- Mutations: the run of the eleven entries that were still open (`ungated-rel`, `echo-more-than-once`, `offpolynomial-evidence-on-polynomial`, `echo-quorum-2f-plus-1`, the two `key-valid-*`, `no-retransmission`, the two `repeated-omega-*`, the two `v3s-*`) ended with "11 of 11 mutations killed".
+- The two slow tests by name (`c1v2_decryption_noise_worst_case_dealers`, `c1v2_release_robust_to_f_kernel_preserving_shares_n100`): 2 passed, 502.98 s.
+- `c1v2_bench --n 100 --f 33 --params r4096 --threads 8` in a build slot (not on isolated cores): ω phase 3.9 s wall for all validators, echo phase 0.23 s (every validator checks n − f signed echoes), ζ phase 0.2 s with three combiners; echo message 114 B + 3,309 B signature; 67 of 67 honest validators with the key.
+- Not run in that state: the full mutation list in one run, and n = 2000.
 
 ## 12. 2026-12-22, later still: the small dealing proof (lane `c1-dealproof`)
 
@@ -532,3 +535,83 @@ Commits `19c0c89` (the proof as a module with its tests), **`acc1c61` (the switc
 - The ideas of `IMPLEMENTATION_NOTES.md` §9, "not done" (one hashing of g instead of two; a matrix shared by a pool; g in the envelopes).
 - A cold reading of `v3s.rs` against `small-dealing-proof.md` §10 by a reader who did not write either.
 
+
+## 13. 2026-12-22, after the dealing proof: the chain rules (lane `c1-rules`)
+
+Commit `b87366f`, on top of `e877728` (the dealing proof with masked combinations and the crate's reformatting, other lanes'). The rules, as built, are in `docs/c1/v2/consistency-liveness.md` §2.7.1; `spec.md` §0.4 lists what changed in the protocol.
+
+### 13.1 Answers first
+
+1. **The last schedule in which the adversary alone held the key of a decided identity is closed.** In the A7 schedule (one withheld envelope, one delayed complaint, ζ withheld) the adversary still computes a key from the height's first pool. The chain then gives the height another pool, the honest validators release on it alone, and the key is recorded on chain. The adversary is first by T blocks and the time of one release; it is no longer the only holder. With no pool at all (A8) the chain opens a session and the height is released 4R blocks later.
+2. **One key per identity.** The first valid `Done(h, key)` in a decided block is the key of id_h; every validator replaces whatever key it held by that one. Before `Done` two honest validators can hold different valid keys for one identity (two pools give two keys).
+3. **The release budget is the chain's count of assignments**, not a pool index and not a count per validator.
+4. **A pool whose echoes split** releases under one w or not at all, and the height gets another pool. This needs a dealing whose accepted shares are not on one polynomial, which the dealing proof now excludes at both validator counts.
+5. **Slot-bound mode** no longer sends ω before the decision. Slot identities remain as an identity function.
+6. **An honest validator is blamed for an ω, ζ or vk off a certified polynomial only if the dealing proof failed** (or the decoder's q⁻³ event). The argument is `consistency-liveness.md` §2.7.1 (d). In the one test where the proof is weakened to plant inconsistent shares, the honest validators on the smaller polynomial are blamed and the evidence verifies: the release layer cannot tell them from corrupt ones, because dealings commit to shares by hash. That is stated, not fixed.
+7. **The echo record across a restart.** The crate has no storage layer, so keeping the record is the deployment's obligation: each entry is made before its echo is signed and must be on stable storage before the echo is sent (`Validator::echo_record`). `Validator::restart` takes the record as read back. A validator that restarts without it abstains, for good, from echoing for every pool its chain state had assigned by then, and echoes for pools assigned later; the pools it abstains for can lose their quorum, and their heights are then given other pools. This is sound only if the chain state at the restart holds every block the validator had applied before; a deployment that restores an older chain state must replay to that block first, and the crate cannot check it.
+8. **Certificates decoded per height are bounded.** A validator decodes at most 8 W-certificates from others per height (`MAX_WCERT_DECODINGS`); with the n − 2f decodings of its own ω and of its own ζ per attempt, the number of decodings per validator and height no longer depends on how many messages it is sent.
+
+### 13.2 What was built
+
+| Rule | Where | Test |
+|---|---|---|
+| 1, 2: numbered sessions, rounds of R blocks, record final at the close | `chain.rs` `apply_tx`, `close`; `validator.rs` `session_round1`, `session_rounds`, `session_close` | `c1v2_chain_session_rounds_and_final_record` |
+| 3, 4: demands, assignment, retry, budget, supply | `chain.rs` `apply` | `c1v2_chain_assigns_pools_once_in_order_and_within_the_budget`, `c1v2_release_budget_is_enforced` |
+| 5: `Done` | `chain.rs` `apply_tx`; `validator.rs` `key_obtained`, `submit_done`, `on_done`, `agreed_key` | `c1v2_the_chain_fixes_one_key_per_identity` |
+| 6: ω and ζ per (height, pool) | `validator.rs` `Attempt`, `open_attempt`, `send_pre`, `progress` | the A7 and A8 tests below |
+| 7: late envelopes | `validator.rs` `PartialPool`, `on_resend`, `on_envelope`, `try_late_envelopes` | `c1v2_a_late_envelope_completes_the_pool` |
+| A7 | | `c1v2_a_height_whose_pool_one_validator_lacks_is_given_another_pool` (replaces `c1v2_adversary_alone_obtains_a_key_when_one_validator_lacks_the_pool`, whose ending is now the branch with the retry switched off) |
+| A8 | | `c1v2_a_height_without_a_pool_is_given_one_by_the_chain` |
+| split echoes | | `c1v2_a_pool_whose_echoes_split_is_followed_by_another` |
+| no mpk, no block | `validator.rs` `apply_block` | `c1v2_a_validator_without_the_master_key_applies_no_block` |
+| all three failures, a random schedule, then order | | `c1v2_decided_heights_are_released_after_stabilisation` |
+| echo record and restart | `validator.rs` `echo_record`, `restart`, `send_echo` | `c1v2_a_restarted_validator_echoes_only_for_pools_it_can_account_for` |
+| cap on certificate decodings | `validator.rs` `on_wcert` | `c1v2_certificates_decoded_for_a_height_are_bounded` |
+
+The pool-machine statements of `C1_Pool.thy` (`honest_only_decided`, `one_identity_per_pool`, `one_release_per_pool`, `undecided_sealed`) are checked on the wire of three of these runs by `assert_pool_machine` (`tests/chain_rules.rs`), with the pool map read as the chain's assignment. The theory itself still has the map as an injective function of the height; whether its theorems survive the change is the proof lane's.
+
+Removed: `Setup::pool_of_height`, `Setup::pool_within_budget`, `PoolError::BudgetExhausted`, `Validator::slot_pre`, the per-height fields of `HeightRelease` (now per `Attempt`). `Validator::handle` takes the sender.
+
+### 13.3 Tests and mutations [RAN on the build hosts, each in a build slot]
+
+- Fast suite at `b87366f` (`cargo test --release -p pqtr-c1 --lib -- --skip n100 --skip c1v2_decryption_noise_worst_case_dealers --skip hint_bound_tail`): 79 passed, 0 failed, 3 ignored, 4 filtered out, 33.5 s. The library has 86 tests; eleven are this lane's, and `c1v2_release_budget_is_enforced` and the slot test were rewritten for the rules.
+- The two slow tests by name at `b87366f` (`c1v2_decryption_noise_worst_case_dealers`, `c1v2_release_robust_to_f_kernel_preserving_shares_n100`): 2 passed, 317.4 s.
+- `cargo check --release --workspace --all-targets`, and the same in `research/c1-nonce-matrix`: no error. `cargo fmt -p pqtr-c1 --check`: clean. `cargo clippy -p pqtr-c1 --all-targets`: 13 warnings, none in `chain.rs`; one is in `accept_pre` of `validator.rs`, a nested `if` kept as it was, the others are in files or functions this lane did not write. [RAN on the tree that was then committed; the check and the lints were not run again at the commit.]
+- `cc5496b`, the commit with the change, does not build: its two new files are one directory too deep. `b87366f` moves them and changes nothing else. Every figure here is of `b87366f`.
+- Mutations: `scripts/mutate.py` has 109 entries, none stale (`scripts/mutation-sites.py`). 28 are new: 25 for the chain rules and three for the cap and the restart. Six were re-pointed at the code as it now is. Two were dropped: `release-budget-per-validator` (a validator keeps no count any more; `no-release-budget` now removes the chain's bound) and `ungated-rel` (release state exists only for a height the validator has decided, so there is no line whose removal sends ζ before the decision). The run of the whole list at `b87366f` had not finished when this was written; its result is added below when it has.
+
+### 13.4 Measurements
+
+`c1v2_bench --n 100 --f 33 --params r4096 --threads 8` at `b87366f` [RAN once, in a build slot on a shared host that was running other lanes' builds, not on isolated cores]:
+
+| | |
+|---|---|
+| ω phase: all 100 validators certify w | 1.4 s wall |
+| echo phase: every validator checks n − f echoes | 0.08 s wall |
+| ζ phase, three combiners | 0.1 s wall |
+| one validator certifies w from 71 ω, 4 of them off the polynomial | 8.2 ms |
+| one validator combines from 71 ζ, 4 off | 16.9 ms |
+| ML-DSA-65: sign, verify | 0.58 ms, 0.134 ms |
+| `KeyValid` on a posted key | 0.57 ms |
+| applying a block that carries `Done` | 0.58 ms |
+| applying an empty block | 1.7 µs |
+| `Done` transaction | 48,717 B |
+| echo message | 114 B + 3,309 B signature |
+| Prep traffic received per validator for one pool | 7.22 MiB |
+
+- **The echo's added delay** is one message delay. Its work per validator and height is one signature and n − 1 verifications: 13.8 ms at n = 100 from the two figures above [INFERRED: the harness checks each signed message once for all validators, so its 0.08 s is not the work of 100 validators].
+- **What the chain rules add to the release path** of a height whose first pool is usable: the application of the block (microseconds) before ω, and afterwards one `Done` of 48.7 KB in a block and one `KeyValid` per validator. No message is added before the key exists.
+- The run of `ccfca9b` in §11.3 gave 3.9 s, 0.23 s and 0.2 s for the three phases. The two runs were on different hosts under different load; the difference is not a measurement of any change.
+- **n = 2000 was not run**, and nothing was run on isolated cores.
+
+### 13.5 Not done
+
+- n = 2000, and timings on isolated cores.
+- A session opened by the chain at degree 4096: the benchmark's pool comes from the stock dealt before the first block. The rules' tests are at degree 256 with seven validators (four for the budget).
+- A late envelope that is the committed one and fails the share check (Rule 7's evidence path) has no test, and so no mutation entry.
+- The pipelined carriage with a second attempt.
+- The form of `Done` with f + 1 signatures; replacing the master key when the budget is spent; storage for the chain state. The echo record is handed to the deployment (§13.1 item 7), not stored.
+- A dealer computes its whole dealing again to resend one envelope.
+- `C1_Pool.thy` still has the pool of a height as an injective function; the proof lane has the rules as built.
+- R, W, m, T and the tick are parameters, not derived from measured delays.
+- Two synced copies of the tree and their target directories from this lane's first builds are still on one build host, under the lane's name.

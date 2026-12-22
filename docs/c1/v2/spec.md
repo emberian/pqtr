@@ -58,6 +58,19 @@ The audit of `crates/pqtr-c1` at `bffd646` (`c1v2-audit/audit.md`, findings P0-1
 | 26 | A dealer publishes the 384 projection polynomials v(X) = R·x(X) + y(X) of each block; R = H_R(root) | **A dealer publishes, per dealing, t₁ masked combinations g of all committed coordinates, and per block the norm vector v₀ = R·x + y and four projected combinations u without their constant terms; γ = H_G(root), R = H_R(root, digest(g)), D = H_D(root, digest(g), v₀)** (§4 step 2) | With 384 polynomials, "all honest validators that accept hold shares of one polynomial" is proved for every schedule at n = 100 and has no proof at n ≥ 1000; the new proof gives it for every schedule and every n, with the polynomial fixed before R, and the header at n = 2000 falls from 3.97 MB to 268 kB (`small-dealing-proof.md` Theorem A and §10; its referee's report) |
 | 27 | one Merkle tree and one proof per block | one tree per dealing over every block's shares and the mask shares; one family of masked combinations per dealing | the referee's item 8: sound when every challenge of the dealing follows the one root and the digest of g |
 
+### 0.4 Revision with the chain rules (2026-12-22, `b87366f`)
+
+The rules, their proofs and what the code does where the rules leave a choice are in `consistency-liveness.md` §2.7 to §2.9 and §2.7.1. This document states the protocol with them; the changes are:
+
+| # | Before | Now | Reason |
+|---|---|---|---|
+| 26 | One pool per height, π(h) = h | Pools are made by numbered Prep sessions and **assigned to decided heights by the chain's state**, first come first served; a height whose key is not on chain T blocks after its assignment is given another pool (§3, §6) | A decided height whose pool one honest validator lacked, or that had no pool, was never released, and in the first case the adversary alone obtained its key (`consistency-liveness.md` §2.4, §2.5) |
+| 27 | ζ only for pool indices below Q | The chain makes at most Q assignments under one master key; a validator sends ω and ζ only on an assigned pool | With several pools per height an index bounds nothing |
+| 28 | A posted key is accepted on `KeyValid` by whoever receives it | **The first valid `Done(h, key)` in a decided block is the key of id_h** (§9) | Two attempts give two valid keys for one identity, and two holders of different valid keys can disagree on accept or reject (`consistency-liveness.md` Theorem K2) |
+| 29 | A Prep session "closes at a fixed point of the chain" | Four rounds of R blocks; the record is computed at block o + 4R and never changes (§5) | The rule that makes the record a function of the decided blocks |
+| 30 | A share missing at the close is missing for good | The dealer sends the committed envelope again on request (§5) | A pool that is unusable only because an honest dealer's envelope was late needs no second pool |
+| 31 | Slot-bound mode: ω when the pool is dealt, ζ the only message after the decision | Slot identities change the identity function only; ω, echo and ζ follow the decision as for any identity (§6) | ω before the decision needs a pool bound to a height before the height is decided; #26 binds at the decision |
+
 ## 1. Threshold decision: t = f+1, and what it buys and costs
 
 Setting: n ≥ 3f+1 validators, at most f Byzantine (the consensus bound). The sharing degree is t−1 = f.
@@ -99,15 +112,22 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 | Phase | When | Who | Messages |
 |---|---|---|---|
 | DKG | once per epoch, synchronous (ENP24's model) | all n | V3S dealings, complaints, vk_i |
-| Prep(π) | ahead of time (window of W heights) | committee V_π, 2f+1 distinct validators | V3S dealings of p_π, complaints, answers; the qualified set is recorded on chain |
+| Prep(π) | in sessions the chain opens, numbered π = 0, 1, 2, …, so that W pools are ready; four rounds of R blocks | committee V_π, 2f+1 distinct validators | V3S dealings of p_π (the header on chain, the envelopes in private), complaints and answers on chain; the qualified set is a function of the decided blocks |
 | Consensus for h | unchanged Tendermint | all | proposals, votes, decision certificate DC_h |
-| Pre(h) | after local decision of h | every validator | signed ω_i(h) |
+| Pre(h) | after local decision of h and of the block that assigns h a pool | every validator | signed ω_i(h) on that pool |
 | W-cert(h) | when 2f+1 consistent ω(h) are seen | anyone | none (derived) |
 | Echo(h) | on the first W-cert(h) a validator verifies | every validator | signed digest(w), once per pool |
 | Rel(h) | after DC_h, a W-cert(h) and n − f echoes of its digest | every validator | signed ζ_i(h) |
 | Comb(h) | anyone | — | none (derived) |
+| Done(h) | a later block | one validator that holds a key | the key of id_h, on chain |
 
-**Pool assignment: one pool per height.** π = π(h) is a deterministic function of h, e.g. π(h) = h within the epoch. Rounds do not consume pools. Pools are never bound to a round, so view changes neither burn pools nor create late-commit hazards (§6).
+**Pool assignment: by the chain's state.** The chain's state is a deterministic function of the decided blocks (`chain::ChainState`); every validator computes it from the blocks it has decided, so two validators at the same height hold the same state. It keeps: the open Prep sessions with their transcripts; the queue `ready` of pools whose session has closed; the queue `demand` of pairs (height, attempt); the assignment map; the count `used` of assignments under the master key; the set `done` of heights whose key is on chain.
+- Block h puts (h, 1) into `demand`. While both queues are non-empty and `used` < Q, the head of `ready` is assigned to the head of `demand` and `used` grows by one. A pool is assigned once.
+- A height that is not in `done` T blocks after its latest assignment puts its next attempt into `demand`.
+- The chain opens sessions, at most m per block, while fewer than W + |`demand`| pools are open or ready, and none that could not be assigned before `used` reaches Q.
+- Rounds of consensus do not consume pools. A pool is never bound to a round, so view changes neither burn pools nor create late-commit hazards (§6).
+- A validator without the master public key cannot evaluate the state (it judges `Done` with `KeyValid`) and sends nothing that depends on it.
+Parameters: R (blocks per round of a session), W, m, T, and the retransmission interval ρ. They must be set from the deployment's delivery and inclusion bounds: a round must outlast delivery plus inclusion, and W ≥ 4R + 1 keeps a pool ready at every block in the steady state.
 
 ## 4. DKG (per epoch)
 
@@ -151,7 +171,9 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
    - **A pool exists only if |V_π^q| ≥ f+1.** With |C| ≤ f, one qualified dealer is then honest. This holds for every schedule of the session: it does not need the session to be synchronous. (The audited implementation accepted |V_π^q| ≥ 1 with a committee of f+1; a delayed honest dealer then left a pool of corrupt masks, and z1 − Σ p1_j = s·c0 revealed s.)
    - A session that closes with fewer than f+1 qualified dealers creates no pool. After GST the ≥ f+1 honest committee members all qualify, so corrupt members cannot prevent a pool; before GST the network can.
    - ω and W-certificates name the pool record they were computed under; values under different records are never combined.
-   - A pool index is dealt once. A later session for the same index does not replace the pool.
+   - A pool index is dealt once: session numbers are never reused, and a validator closes a number once.
+   - **Rounds.** A session opened at block o counts a header in a block of height ≤ o + R (the first of its dealer; a second, different one is signed evidence against the dealer), a `Missing` complaint up to o + 2R, an answer up to o + 3R, an `Open` complaint up to o + 4R. The record is computed at block o + 4R. Nothing changes it afterwards.
+   - **A late envelope.** A validator that holds no share of a qualified dealer at the close keeps the sum of the shares it holds and asks that dealer for its envelope again. The dealer answers with the committed ciphertext, the message of round 1, in private. The validator checks it against the dealer's header exactly as in round 2 and, when no share is missing, holds the pool. The record does not change; a committed envelope that fails the check is evidence against the dealer.
 4. State: st_{i,π} = ([p0]_i, [p1]_i, [p3]_i), summed over V_π^q, at every validator that holds a share of every dealer in V_π^q. Status: `Unused`. A validator that lacks one of these shares has no state for π (§6, timing).
 5. Optional bandwidth saving (implementation choice): PRG-seeded shares for f recipients.
 
@@ -165,11 +187,12 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 - **Domain of consensus signatures.** Every proposal and vote signs (chain_id, epoch, roster digest) together with (h, r, id(v)). A certificate from another chain, another epoch or another validator set does not verify, even under reused signing keys. The game's "no other DC_h exists" (theorem.md §1 step 4) needs this.
 - **What release of height h depends on in time.** Secrecy depends on no timing assumption about Prep. Release of id_h does:
   1. the Prep session of π(h) closed with ≥ f+1 qualified dealers (true if its rounds ran after GST);
-  2. every honest validator holds a share of every qualified dealer of π(h). This holds if each honest validator's `Missing` complaints and their answers made the session. If a corrupt dealer withholds validator i's envelope and i's complaint misses the session, i has no share of that pool; with f validators silent, 2f ω are not enough and h is not released. **This case is open** (IMPLEMENTATION_NOTES A7 gives a candidate rule: complaints stay open until the pool is used, and an unanswered one removes the dealer);
+  2. every honest validator holds a share of every qualified dealer of π(h). This holds if each honest validator's `Missing` complaints and their answers made the session. If a corrupt dealer withholds validator i's envelope and i's complaint misses the session, i has no share of that pool; with f validators silent, 2f ω are not enough and that pool does not release h. The corrupt validators can then compute a key of id_h from the 2f honest ζ, before any honest validator holds one;
   3. each honest validator eventually holds the decision of h and its pool share, in either order (§7);
   4. all honest ω and ζ are eventually delivered.
-  A deployment should make (1) a validity rule (a block at height h is proposed only once the record of π(h) is on chain) or assign pools to heights from the chain's state; neither is specified here.
-- **Pool lifetime.** st_{i,π(h)} is kept until validator i has sent Rel(h), then erased. **There is no erasure on view timeout.** Because pools belong to heights rather than rounds, a decision in any round r* (including one delivered after the validator moved to r*+1) finds the pool intact.
+  Conditions (1) and (2) are about one pool. When they fail for the pool a height drew, the height is given another pool T blocks later (§3), and sessions opened after GST meet both. So every decided height is released, as long as the master key's budget lasts: `consistency-liveness.md` Theorem R, under the assumptions on the chain stated there. Before GST the adversary can hold a key of a decided identity up to T blocks, plus the time of one release, before the honest validators do.
+- **Slot identities.** A deployment may name the key of height h by h alone (id_h = (chain_id, epoch, h)), so that a sender can encrypt to a height before anything about it exists. Nothing else changes: ω, echo and ζ follow the decision and the assignment.
+- **Pool lifetime.** st_{i,π} is kept until validator i has sent ζ on it, or until the height it was assigned to is in `done`, and is then erased. **There is no erasure on view timeout.** Because pools belong to heights rather than rounds, a decision in any round r* (including one delivered after the validator moved to r*+1) finds the pool intact.
   - v1's per-(h, view) pools with erase-on-timeout let an f-coalition make a decided height unreleasable (P1-2).
 - **Message carriage.** Two options, equally secure:
   - (a) **Standalone.** PreMsg(h) right after local decision; RelMsg(h) once W-cert(h) is known. Release latency: decision + 2 message delays.
@@ -180,7 +203,7 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 
 ## 7. Pre(h): ω after decision
 
-When validator i holds both a verified DC_h and st_{i,π(h)} (at its local decision if the pool is already there; otherwise when the pool arrives), it:
+Below, π(h) is a pool the chain's state has assigned to h; a height with two attempts runs §7 to §9 once per pool, and the messages name the pool. When validator i holds a verified DC_h, has decided the block that assigns π(h), and holds st_{i,π(h)} (the pool may arrive last), it:
 1. derives id_h and h_id = H_id(id_h);
 2. checks st_{i,π(h)} is `Unused`, or `Locked(id_h)` for a retransmission; otherwise aborts and alarms;
 3. sets the status to `Locked(id_h)`;
@@ -201,11 +224,13 @@ A validator checks the signature of every ω and ζ it receives before it stores
 
 ## 8. Echo(h) and Rel(h)
 
-**Echo.** A validator that has decided h and verifies a W-certificate for (h, π, id_h), by decoding it or by checking one it was sent, signs `Echo(h, π, id_h, D)` with D = H(h, π, id_h, w), once per pool: for the first value it certifies, and never again for that pool, whatever certificate it is shown later. It records the pool and D before it signs (in a deployment, on stable storage). It does not need to hold the pool. Two different echoes signed by one validator for one pool are evidence against it. A receiver counts one echo per signer per pool, after checking the signature.
+**Echo.** A validator that has decided h and verifies a W-certificate for (h, π, id_h), by decoding it or by checking one it was sent, signs `Echo(h, π, id_h, D)` with D = H(h, π, id_h, w), once per pool: for the first value it certifies, and never again for that pool, whatever certificate it is shown later. It records the pool and D before it signs. The record must survive a restart: the crate has no storage layer and hands the record to the deployment (`Validator::echo_record`, `Validator::restart`). A validator that restarts without its record abstains from echoing for every pool that the chain's state had assigned when it stopped, and echoes for pools assigned afterwards; a pool that loses its quorum this way releases nothing, and its height is given another pool (§3). It does not need to hold the pool. Two different echoes signed by one validator for one pool are evidence against it. A receiver counts one echo per signer per pool, after checking the signature.
 
 **Why.** A W-certificate contains f+1 honest ω and no more. If the aggregate shares of the honest holders of a pool are not on one polynomial (one qualified dealing with inconsistent shares is enough), the corrupt validators can complete two certificates with w₁ ≠ w₂; an honest ζ under each gives p₁ + s·c₀ and p₁ + s·c₀′, hence s. With the echo rule no assumption about the dealings is needed: two digests with n − f echoes each share n − 2f ≥ f+1 signers, one of them honest, and an honest validator echoes one digest per pool. So all honest ζ of a pool are computed under one w. n − f is also what the honest validators reach alone.
 
-**What a validator does with a certificate for a value it did not echo.** It keeps the value (at most four per height) and echoes nothing. If n − f validators echo that digest, it sends ζ under that value. If the honest echoes split, no digest has n − f echoes, nobody sends ζ, and the pool releases nothing; the height then needs another pool (`consistency-liveness.md` Rule 3; not implemented).
+**What a validator does with a certificate for a value it did not echo.** It keeps the value (at most four per height) and echoes nothing. If n − f validators echo that digest, it sends ζ under that value. If the honest echoes split, no digest has n − f echoes, nobody sends ζ, and the pool releases nothing; the height is given another pool T blocks after the assignment (§3). (The honest echoes split only if the honest holders' shares are not on one polynomial, which the dealing proof excludes.)
+
+**Certificates from others.** A validator decodes at most 8 W-certificates that others send it per height. It needs none: the ω it holds certify w, and they are sent again until the height's key is on chain.
 
 **Cost.** One more message delay (release at decision + 3 delays in the standalone carriage) and one signed digest per validator per height: 3.4 KB each, 0.34 MB per height received by each validator at n = 100 and 6.9 MB at n = 2000.
 
@@ -229,6 +254,8 @@ Input: any set of RelMsgs for (h, id_h).
 5. Return z̄ = (z_full0, z1, c0, z3) if KeyValid holds: F_id·z̄ = t and ‖z̄‖₂ ≤ B_z. Any RelMsg off the accepted polynomial is signed evidence against its sender.
 
 Guarantee (theorem.md Theorem 3): with |C| ≤ f, Comb succeeds once all honest RelMsgs have arrived. Corrupt senders may send nothing, garbage, or kernel-preserving shifts; at degree f all of these are within radius (2e + s ≤ 2f).
+
+**The agreed key.** A validator that holds a valid key for id_h submits `Done(h, key)`; the validators take turns, so that one copy is sent when the first in turn is honest. `Done(h, key)` is valid in a block iff h was decided in an earlier block, no `Done` for h precedes it, and `KeyValid` accepts the key for id_h. The first valid one is the key of id_h for every validator and every reader of the chain. A key a validator combined or was sent before that is its own until then; from `Done` on it holds the chain's. A decryptor that must agree with others on accept or reject uses the key from `Done`.
 
 VerParity (optional): with vk_i and ω_i available, drop shares failing z0 + a·z1 + h_id·z3 = ω + vk·c0 before decoding. This only reduces decoding work; correctness does not rely on it.
 
