@@ -40,6 +40,11 @@ impl VerifyKey {
     pub fn bytes(&self) -> [u8; VK_LEN] {
         self.0.clone().into_bytes()
     }
+
+    /// A key received as bytes; None if it is not a valid encoding.
+    pub fn from_bytes(bytes: &[u8; VK_LEN]) -> Option<Self> {
+        ml_dsa_65::PublicKey::try_from_bytes(*bytes).ok().map(Self)
+    }
 }
 
 #[test]
@@ -54,4 +59,7 @@ fn sign_verify_and_context_separation() {
     assert!(!other.verify(b"ctx-a", &d, &sig));
     assert!(!vk.verify(b"ctx-a", &crate::keccak(&[b"other"]), &sig));
     assert!(!vk.verify(b"ctx-a", &d, &sig[1..]));
+    let again = VerifyKey::from_bytes(&vk.bytes()).unwrap();
+    assert_eq!(again.bytes(), vk.bytes());
+    assert!(again.verify(b"ctx-a", &d, &sig));
 }

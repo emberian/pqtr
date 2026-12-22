@@ -265,7 +265,9 @@ fn multiproof_matches_paths() {
                 swapped.swap(0, 1);
                 assert_eq!(multiproof_root(n, &swapped, &proof), None);
             }
-            let outside = set.iter().position(|&i| i + 1 < n && !set.contains(&(i + 1)));
+            let outside = set
+                .iter()
+                .position(|&i| i + 1 < n && !set.contains(&(i + 1)));
             if let Some(k) = outside {
                 assert!(multiproof_path(n, &given, &proof, set[k] + 1).is_none());
             }
