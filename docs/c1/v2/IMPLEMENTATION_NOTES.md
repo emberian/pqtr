@@ -178,7 +178,7 @@ The n = 2000 column is arithmetic on the measured message sizes of that run (667
 | σ_p′,deal | 2^33.16 |
 | ν_u1, ν_u2, ν_v | 33, 2, 57 |
 | noise bound | 2^58.38 at slack 4.75, 2^58.47 at 8, 2^58.75 at 15.6, 2^58.95 at 20.6, against q/4 = 2^60 |
-| margin | 1.62, 1.53, 1.25 and 1.05 bits; measured (R-13, 666 malicious dealers, 2^11 encryptions): 1.55, 1.26 and 1.05 at slacks 8, 15.6, 20.6, with the correction of §2.5 |
+| margin | 1.62, 1.53, 1.25 and 1.05 bits; measured (R-13, 666 malicious dealers, 2^16 encryptions per case): 1.54, 1.25 and 1.04 at slacks 8, 15.6, 20.6, with the correction of §2.5 |
 | core-SVP, key / ciphertext | 219.0 / 204.4 bits |
 | ciphertext | 77.5 KB; mpk 31.8 KB |
 

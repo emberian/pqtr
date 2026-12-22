@@ -22,11 +22,11 @@ Test names are in `crates/pqtr-c1/src/tests/`; `cargo test --release -p pqtr-c1 
 - Assumption 2: every honest ω and ζ is eventually delivered, and the pool for the height was dealt before the decision.
 - **Not proved: that f malicious Prep dealers cannot push the decryption noise above q/4.** The parameters were changed so that the margin is there if the dealing proof is sound; the soundness of the dealing proof for wide masks modulo q is open.
   - The V3S check proves that an accepted mask is at most 15.6 times the honest norm (2^-128 per challenge) or 20.4 times (2^-192), not the 8 that `params.md` budgets. I derived this from 2026/1920 Lemma 4.1 after the prior-constructs review reported 15.6; the two agree. [RAN `v3s::proven_slack`, asserted in R-13]
-  - With `params.md`'s widths, 33 dealers at slack 20.4 leave 0.08 bits of margin at the 2^-128 tail. [RAN R-13: `P-R4096-spec-Q40 gamma = 20.43 … margin +0.08 bits`]
-  - `P_R4096` now uses a release budget of 2^36 instead of 2^40. Margin: 1.42 bits at slack 15.6 and 1.30 bits at 20.6. The bound is the 2^-128 tail of the root-mean-square noise measured over 2^16 encryptions per case; no encryption failed. Sizes and q are unchanged. [RAN R-13, §4.3]
+  - With `params.md`'s widths, 33 dealers at slack 20.4 leave 0.09 bits of margin at the 2^-128 tail. [RAN R-13: `P-R4096-spec-Q40 … gamma = 20.43 … margin +0.09 bits`]
+  - `P_R4096` now uses a release budget of 2^36 instead of 2^40. Margin: 1.44 bits at slack 15.6 and 1.33 bits at 20.6. The bound is the 2^-128 tail of the root-mean-square noise measured over 2^16 encryptions per case; no encryption failed. Sizes and q are unchanged. [RAN R-13, §4.3]
   - What a dealer actually gets past the check without retrying is about 5 times the honest norm. [RAN R-13]
   - Open: the projection lemma needs the proved bound to be below q/(563·√M) = 2^45.4; the mask dealing needs 2^47.5. ENP24 uses a larger dealing modulus for this; the crate does not. (`IMPLEMENTATION_NOTES.md` §2.1.)
-  - At n = 2000 `params.md`'s profile misses the budget by 2 to 4 bits. `P_R4096_N2000` (q = 2^62, budget 2^30) measures 1.55, 1.26 and 1.05 bits at slacks 8, 15.6 and 20.6 with 666 malicious dealers. [RAN R-13]
+  - At n = 2000 `params.md`'s profile misses the budget by 2 to 4 bits. `P_R4096_N2000` (q = 2^62, budget 2^30) measures 1.54, 1.25 and 1.04 bits at slacks 8, 15.6 and 20.6 with 666 malicious dealers. [RAN R-13, 2^16 encryptions per case]
   - **A bug this exposed, now fixed.** The rounding of u1 and u2 has mean ½ per coefficient, not 0. Malicious dealers can give z3 a sign pattern that makes that mean add up over all 4096 coefficients: about 2^57.9 at n = 2000 and slack 20.6, where q/4 = 2^60. Before the fix R-13 measured −0.22 bits there. The decryptor now adds the known mean back (`ibe::rounding_bias`, no format change), and R-13's dealers use the worst sign pattern. Neither `spec.md` nor `params.md` has this; their noise analyses treat rounding as zero-mean. (`IMPLEMENTATION_NOTES.md` §2.5.)
 
 **Can one corrupt validator plant a trapdoor in the master key? No.**
@@ -105,7 +105,7 @@ Listed with reasons in `docs/c1/v2/IMPLEMENTATION_NOTES.md` §1. In short:
 | R-10 | `c1v2_v3s_384_rows_and_fs_binding`, `c1v2_v3s_64_rows_is_grindable` | 64 rows: oversized dealing accepted after 1080 tries |
 | R-11 | `c1v2_dkg_rank1_mpk_full_precision` | — |
 | R-12 | `c1v2_ntru_trapdoor_small_degree`; `c1v2_ntru_trapdoor_d4096_reduction_object` (ignored, recorded in §4.3) | — |
-| R-13 | `c1v2_decryption_noise_worst_case_dealers` (slack measured, 8, 15.6, 20.6; `P_R4096`, `params.md`'s widths, `P_R4096_N2000` with 666 dealers) | `params.md`'s widths: 0.08 bits at the proven slack; rounding mean not removed: fails at n = 2000 |
+| R-13 | `c1v2_decryption_noise_worst_case_dealers` (slack measured, 8, 15.6, 20.6; `P_R4096`, `params.md`'s widths, `P_R4096_N2000` with 666 dealers) | `params.md`'s widths: 0.09 bits at the proven slack; rounding mean not removed: fails at n = 2000 |
 | R-14 | `c1v2_hint_bound_tail` | — |
 | R-15 | `c1v2_releaser_oblivious_and_subset_agreement` | no FO check: a ciphertext with foreign coins opens |
 | R-16 | `c1v2_gaussian_sampler_precision` | — |
@@ -118,7 +118,7 @@ R-8 is checked from outside the validators: the event log is replayed, and every
 
 ### 3.1 Source-level mutation runs
 
-`crates/pqtr-c1/scripts/mutate.py` edits one line, runs one test, expects it to fail, and restores the file. [RAN at commit `6e3af93`, in two parts: the first 11 mutations in one run, the other 12 with `--only` after an interruption; output below, one line per mutation.]
+`crates/pqtr-c1/scripts/mutate.py` edits one line, runs one test, expects it to fail, and restores the file. [RAN at commit `6e3af93` in two parts (the first 11 in one run, the other 12 with `--only` after an interruption), and the mutation added with the rounding-mean fix at `cace86c`; output below, one line per mutation.]
 
 - In the first full run (commit `800a455`) `ungated-rel` survived: `c1v2_slot_bound_release_is_one_message_after_decision` did not try to release before the height's own decision. The test now does, and the mutation is killed.
 - A run interrupted by a session restart kept running unseen, and a second run overlapped it. Both mutated the same files, and three mutations were left in the tree. The tree was restored to the commit and both runs' later results were discarded. The runner now holds a lock, refuses to start when the crate's sources differ from git, and restores the file and stops cargo on SIGTERM.
@@ -147,7 +147,8 @@ first-t-combiner: KILLED by c1v2_release_robust_to_f_kernel_preserving_shares (t
 floor-decomp: KILLED by c1v2_decomp_ties_follow_algorithm_1 (Decomp ties round away from zero)
 cdt-53-bits: KILLED by c1v2_gaussian_sampler_precision (192-bit CDT thresholds (v1 had 53 bits))
 ungated-rel: KILLED by c1v2_slot_bound_release_is_one_message_after_decision (zeta needs the decision of its own height)
-summary: 23 of 23 mutations killed (11 in the first part, 12 in the second)
+no-rounding-bias-correction: KILLED by c1v2_decryption_noise_worst_case_dealers (the mean of the rounding terms is removed at decryption)
+summary: 24 of 24 mutations killed (11 in the first part, 12 in the second at 6e3af93; the last at cace86c, where no-fo-check was rerun and killed)
 ```
 
 ## 4. Measurements
@@ -201,22 +202,25 @@ Run in progress at the time of this commit (P-R4096-N2000 at the widths of `6e3a
 
 ### 4.3 Recorded heavy runs
 
-R-12, R-13 and R-5 at commit `6e3af93` (the test binary of `cargo test --release`, run one test at a time). R-12 took over 18 minutes with the earlier one-bit-per-round Babai reduction and was stopped; the reduction that takes up to 25 quotient bits per round finishes in 16 s.
+R-12 and R-5 at commit `6e3af93`, R-13 at `cace86c` (the test binary of `cargo test --release`, run one test at a time). R-12 took over 18 minutes with the earlier one-bit-per-round Babai reduction and was stopped; the reduction that takes up to 25 quotient bits per round finishes in 16 s.
 
 ```
 == R-12 NTRU trapdoor at d = 4096
 test tests::numeric::c1v2_ntru_trapdoor_d4096_reduction_object ... d = 4096, q = 2305843009213554689: ||(f,g)|| = 1.1687 sqrt(q), ||T||_GS = 1.1958 sqrt(q), ||(F,G)|| = 21.60 sqrt(q), 1 attempt(s), 15.91529875s
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 15.92s
-== R-13 with 2^16 encryptions per case
-test tests::numeric::c1v2_decryption_noise_worst_case_dealers ... proven slack of the mask dealing: 15.64 at 2^-128 per challenge, 20.43 at 2^-192
+== R-13 with 2^16 encryptions per case (commit cace86c, with the rounding-mean fix)
+proven slack of the mask dealing: 15.64 at 2^-128 per challenge, 20.43 at 2^-192
 largest flat secret accepted by V3S with zero blinding: 5.00 x honest norm
-P-R4096 gamma = 5.00: 65536 encryptions: max |noise| = 2^56.23, rms = 2^54.38; bound 13.93 x 2^53.25 + 2^55 = 2^57.36; q/4 = 2^59.00; margin +1.64 bits; 13.93 x rms = 2^58.18; key norm 2^53.24 (B_z 2^54.54)
-P-R4096 gamma = 8.00: 65536 encryptions: max |noise| = 2^56.29, rms = 2^54.38; bound 13.93 x 2^53.28 + 2^55 = 2^57.39; q/4 = 2^59.00; margin +1.61 bits; 13.93 x rms = 2^58.18; key norm 2^53.27 (B_z 2^54.54)
-P-R4096 gamma = 15.64: 65536 encryptions: max |noise| = 2^56.57, rms = 2^54.44; bound 13.93 x 2^53.51 + 2^55 = 2^57.58; q/4 = 2^59.00; margin +1.42 bits; 13.93 x rms = 2^58.24; key norm 2^53.47 (B_z 2^54.54)
-P-R4096 gamma = 20.60: 65536 encryptions: max |noise| = 2^56.54, rms = 2^54.48; bound 13.93 x 2^53.65 + 2^55 = 2^57.70; q/4 = 2^59.00; margin +1.30 bits; 13.93 x rms = 2^58.28; key norm 2^53.59 (B_z 2^54.54)
-P-R4096-spec-Q40 gamma = 8.00: 65536 encryptions: max |noise| = 2^56.74, rms = 2^54.59; bound 13.93 x 2^53.94 + 2^55 = 2^57.94; q/4 = 2^59.00; margin +1.06 bits; 13.93 x rms = 2^58.39; key norm 2^53.94 (B_z 2^55.58)
-P-R4096-spec-Q40 gamma = 20.43: 65536 encryptions: max |noise| = 2^57.63, rms = 2^55.22; bound 13.93 x 2^55.02 + 2^55 = 2^58.92; q/4 = 2^59.00; margin +0.08 bits; 13.93 x rms = 2^59.02; key norm 2^55.01 (B_z 2^55.58)
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 562.77s
+P-R4096 f = 33 gamma = 5.00: 65536 encryptions: max |noise| = 2^56.42, rms = 2^54.37; bound 13.93 x 2^53.24 + 2^55 = 2^57.35; q/4 = 2^59.00; margin +1.65 bits; 13.93 x rms = 2^58.17; key norm 2^53.24 (B_z 2^54.54)
+P-R4096 f = 33 gamma = 8.00: 65536 encryptions: max |noise| = 2^56.27, rms = 2^54.39; bound 13.93 x 2^53.31 + 2^55 = 2^57.41; q/4 = 2^59.00; margin +1.59 bits; 13.93 x rms = 2^58.19; key norm 2^53.30 (B_z 2^54.54)
+P-R4096 f = 33 gamma = 15.64: 65536 encryptions: max |noise| = 2^56.38, rms = 2^54.43; bound 13.93 x 2^53.49 + 2^55 = 2^57.56; q/4 = 2^59.00; margin +1.44 bits; 13.93 x rms = 2^58.23; key norm 2^53.47 (B_z 2^54.54)
+P-R4096 f = 33 gamma = 20.60: 65536 encryptions: max |noise| = 2^56.52, rms = 2^54.47; bound 13.93 x 2^53.62 + 2^55 = 2^57.67; q/4 = 2^59.00; margin +1.33 bits; 13.93 x rms = 2^58.27; key norm 2^53.59 (B_z 2^54.54)
+P-R4096-spec-Q40 f = 33 gamma = 8.00: 65536 encryptions: max |noise| = 2^56.72, rms = 2^54.58; bound 13.93 x 2^53.93 + 2^55 = 2^57.93; q/4 = 2^59.00; margin +1.07 bits; 13.93 x rms = 2^58.38; key norm 2^53.92 (B_z 2^55.58)
+P-R4096-spec-Q40 f = 33 gamma = 20.43: 65536 encryptions: max |noise| = 2^57.51, rms = 2^55.22; bound 13.93 x 2^55.01 + 2^55 = 2^58.91; q/4 = 2^59.00; margin +0.09 bits; 13.93 x rms = 2^59.02; key norm 2^55.00 (B_z 2^55.58)
+P-R4096-N2000 f = 666 gamma = 8.00: 65536 encryptions: max |noise| = 2^57.41, rms = 2^55.40; bound 13.93 x 2^54.37 + 2^56 = 2^58.46; q/4 = 2^60.00; margin +1.54 bits; 13.93 x rms = 2^59.20; key norm 2^54.35 (B_z 2^55.74)
+P-R4096-N2000 f = 666 gamma = 15.64: 65536 encryptions: max |noise| = 2^57.55, rms = 2^55.50; bound 13.93 x 2^54.72 + 2^56 = 2^58.75; q/4 = 2^60.00; margin +1.25 bits; 13.93 x rms = 2^59.30; key norm 2^54.67 (B_z 2^55.74)
+P-R4096-N2000 f = 666 gamma = 20.60: 65536 encryptions: max |noise| = 2^57.82, rms = 2^55.59; bound 13.93 x 2^54.96 + 2^56 = 2^58.96; q/4 = 2^60.00; margin +1.04 bits; 13.93 x rms = 2^59.39; key norm 2^54.90 (B_z 2^55.74)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 702.75s
 == R-5 at n = 100, P-R4096
 test tests::release_tests::c1v2_release_robust_to_f_kernel_preserving_shares_n100 ... n = 100 DKG + one Prep: 17.160913209s
 total 126.586374542s
