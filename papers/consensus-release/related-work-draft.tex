@@ -1,0 +1,178 @@
+% Draft related-work and comparison text for paper 1 (the consensus and release theory).
+% Not yet \input by main.tex. Intended placement:
+%   * \para{Finality before disclosure}, \para{A signed confirmation after agreement},
+%     \para{Client-chosen finality and rollback}, \para{Models of Tendermint}: Section "Related work".
+%   * The paragraph on Boneh et al. replaces the paragraph on them in Section 3.5 (sec:prior-timing),
+%     which begins "Boneh et al.~\cite{boneh2025context} introduce decryption contexts".
+%   * \subsection{Comparison with finality before disclosure}: after the related-work paragraphs.
+% Uses \para, \isa and the labels of main.tex (sec:timing, sec:rule, sec:limits, tab:six, tab:chain,
+% prop:lock, thm:e2e, eq:exposure). New citation keys are at the end of refs.bib.
+%
+% Read for this draft, from local copies:
+%   arXiv:2608.18605v1 in full; IACR ePrint 2025/279 (the revision of 9 September 2025 and the first version
+%   of 18 February 2025), Sections 1, 6 and 7.1; ePrint 2025/1277, Sections 4 to 6; arXiv:2607.04789v3,
+%   abstract and Section 1; ePrint 2025/070, abstract, Section 1 and Theorems 6.1 to 6.3; arXiv:2610.16442v2,
+%   abstract and Sections 1 to 3.2; ePrint 2018/904, Theorem 1; tendermint-rs 0.40.4, src/block/header.rs.
+
+\para{Finality before disclosure.} Lie and Marsh~\cite{lie2026finality} study authentication on a ledger whose
+verifier reads the finalized transcript. Their game, LA-EUF, places every honest event in a public pending pool
+before inclusion and lets the adversary order, censor and finalize. Finality is an abstract monotone prefix, with an
+error $\varepsilon_{\mathrm{fin}}$ for the event that it is not monotone, and consensus is not modelled. In a
+\emph{rebindable reveal} the honest final event discloses a credential that, with freshly built evidence, also opens
+another action. Their Theorem~3 shows that an adversary who censors the honest reveal and gets such evidence admitted
+forges with the probability of that admission. Their Corollary~2 concludes that, when admission is otherwise public,
+every precursor that may use the credential must be fixed in finalized state before the credential is first exposed.
+In the quantum random oracle model a finality cut is classical and leaves the adversary's quantum state intact. For a
+target set frozen at the cut their Lemma~1 bounds a fresh hit, and their Theorem~4 gives a lifetime bound for a
+commit--close--reveal authenticator. The proofs are on paper.
+
+Our question is the counterpart for secrecy, with the consensus inside the model. Nothing is rebound: a share does
+harm by being disclosed while the outcome it serves can still lose. Rule~(a) is their condition with a BFT decision as
+the finality cut. Rule~(b) does not satisfy it, since each share leaves before any decision. What rule~(b) requires
+instead is that reconstruction follow the closure. Any $2f+1$ shares of a binding $(h, r, v)$ include $f+1$ from
+honest validators, each of which has precommitted $(r, v)$ or decided $v$, and once $f+1$ honest validators have
+precommitted $(r, v)$ no other value can be decided at $h$ (Proposition~\ref{prop:lock}). Section~\ref{sec:cmp} compares the two results in detail.
+
+% ---- Replacement for the paragraph on Boneh et al. in Section 3.5 -------------------------------------------
+
+Boneh et al.~\cite{boneh2025context} introduce decryption contexts and apply them to atomic broadcast in their
+Section~7.1. A party sends its decryption share under a context derived from a block when it casts a commit vote for
+the block or identifies it as committed, at threshold $n - f$. Confidentiality follows from a Commit Inclusion
+Condition: if at least $n - f - f'$ honest parties vote to commit a block $B$, where $f'$ parties are actually corrupt,
+then $B$ is eventually committed. The framework is stated for a tree of locked blocks in which different blocks give
+different contexts. The text derives the context by hashing the payload ``and any other necessary data to distinguish
+that block from other blocks in the tree'', notes that a block hash is often at hand, and lists Tendermint among the
+protocols to which the framework applies. Their own explanation of why a context is needed is the argument of
+Section~\ref{sec:timing}: shares of one ciphertext sent for two blocks $B_1$ and $B_2$ must not pool. In Tendermint the
+same pooling happens across rounds for a single block. A proposer that re-proposes its valid value sends the same
+block, and the block's header hash covers no round field~\cite{tendermintrs2026header}. Read with the precommit as the
+commit vote and the block hash as the context, the condition fails: in Table~\ref{tab:six} every honest validator votes
+to commit $u$, in rounds 0, 2 and 4, and $u$ is never committed. Read with a block of the tree meaning the proposal of
+one round, the part of the condition that the confidentiality argument uses does hold. Once more than $f$ honest
+validators have precommitted $(r, v)$, no value other than $v$ is decided at that height
+(Proposition~\ref{prop:lock}). That $v$ is eventually committed needs liveness as well. We read Section~7.1 in the first
+version (February 2025) and in the revision of 9 September 2025. The revision adds a proof of the confidentiality
+property from the condition and otherwise leaves the section as it was, and neither version mentions rounds. Their
+construction is unaffected. The remark concerns which context an implementer must choose for Tendermint.
+
+% ---- Related work, continued ---------------------------------------------------------------------------------
+
+\para{A signed confirmation after agreement.} The ratifier of ABC++~\cite{civit2025abcpp} runs after any agreement
+protocol, which it treats as a closed box. A process that has pre-decided $v$ signs
+$\langle \mathit{step}, \textsc{submit}, H(v)\rangle$ and confirms $v$ on a quorum of such messages. Two conflicting
+quorum certificates convict the processes in their intersection (their Theorem~2). The paper's ratifier samples the
+submitting committee by a VRF, and notes that without sampling it is one all-to-all round in which every party signs and
+broadcasts its value. That unsampled message is a natural carrier for a release share. It is sent only after the inner
+protocol has decided, so a share of $(h, X(v))$ carried on the \textsc{submit} of step $h$ follows rule~(a) with respect
+to the inner protocol. The locale \isa{release\_after\_decision} would then be instantiated with the inner protocol's
+decisions and its agreement. The binding is one per step, and the reconstruction threshold can equal the confirmation
+quorum. The share therefore arrives with the certificate that makes the decision external, and release needs no
+message of its own beyond the ratifier's round. An evidence rule that Section~\ref{sec:timing} rejects for Tendermint
+precommits becomes sound on this message. An honest process submits once per step, so shares of two conflicting
+slots of one step under signed \textsc{submit} messages are a signed equivocation. With a sampled committee the
+confirmation quorum is a count of about $2\lambda/3$ members of a random committee, and condition~4 of
+Section~\ref{sec:rule} would tie the secrecy threshold to the committee draw. We would therefore use the unsampled
+ratifier. We have not modelled or tested any of this.
+
+\para{Client-chosen finality and rollback.} In flexible consensus each client chooses its own finality rule.
+Orcaella~\cite{kokoriskogias2026orcaella} is a two-delay protocol on $n \ge 5f + 3c - 1$ replicas with $f$ Byzantine and
+$c$ crashed, with client rules of two, three and four delays. At $n = 5f + 3c - 1$ under synchronous recovery,
+confirmations under these rules survive forks with up to $f$, $2f - 1$ and $3f + c - 2$ Byzantine replicas. Replicas
+recover from a fork using only their own signed evidence. Lewis-Pye and Roughgarden~\cite{lewispye2025beyond} give a
+recovery procedure that can be grafted onto any accountable protocol. It restores consistency after a violation and
+rolls back only transactions finalized in the last $2\Delta^*$, where $\Delta^*$ bounds message delays around the
+attack (their Theorem~6.1). They also prove that rollback is $\Omega(\Delta^*)$, so it cannot be bounded in pure partial
+synchrony (Theorem~6.2). A released key cannot be recalled, and this sits badly with both results. A share goes out
+once and for every reader, so the release rule is a single finality rule fixed in advance. A reader who waits for a
+stronger rule gains nothing for the secrecy of a slot that loses, because the key may already be out on a branch that
+recovery later discards. Recovery keeps finalized logs and reseals nothing. Our theorems assume at most $f$
+corruptions, where agreement holds and nothing is rolled back. Above that bound a slot can be decided, released and then
+rolled back. At sharing degree $f$, the degree our protocol produces, this adds no exposure, since $f+1$ colluding
+validators can open any slot anyway (Section~\ref{sec:limits}). At degree $2f$, which rule~(b) needs, it opens slots
+that the same coalition could not open alone. A deployment that relies on recovery has two choices: release only after
+the rollback window has passed, or accept that a rolled-back slot stays open.
+
+\para{Models of Tendermint.} Fast Tendermint~\cite{vandervos2026fast} decides on $n - f$ precommits of one round at
+$n \ge 5f + 1$. Ranchal-Pedrosa~\cite{ranchalpedrosa2026revisiting} found an agreement violation in its first
+specification. A validator could leave a round on a quorum from a higher round without recording the certificate held in
+that round. The accompanying Quint model let the timeout transition fire only in the current round, so its safety
+result did not reach the pseudocode. In the mode used for our safety theorems, timeouts and round changes are
+unconstrained, a decision may use the precommits of any round, and proposals carry any value and any valid round. The
+safety theorems therefore cover more behaviours than the algorithm allows, and only the counterexample runs under the
+algorithm's timeout guards. We have not compared the modelled guards line by line with the mechanized Tendermint
+proofs of 2026. The same paper shows that at most $f$ correct validators can miss a decision round and then vote for
+another value (its Lemma~4). That number is an exposure in the sense of~\eqref{eq:exposure} for a binding that includes
+the round, and it stays below the quorum $n - f$.
+
+\subsection{Comparison with finality before disclosure}\label{sec:cmp}
+
+\begin{table}[t]
+\caption{Lie and Marsh~\cite{lie2026finality} against this paper.}\label{tab:cmp}
+\centering\small
+\begin{tabularx}{\columnwidth}{@{}>{\RR}p{1.55cm}>{\RR}X>{\RR}X@{}}
+\toprule
+ & Lie and Marsh & This paper \\
+\midrule
+Property & no unrequested action is accepted & a key stays sealed unless its outcome is decided \\
+Secret & one credential per account cell, held by one party & Shamir shares of one key per slot, one per validator \\
+What fixes the outcome & an abstract finalized prefix; failure costs $\varepsilon_{\mathrm{fin}}$ & a modelled Tendermint decision; agreement and locking proved \\
+Adversary & pending pool, ordering, censorship, finalization calls, adaptive corruption & every consensus event, at most $f$ adaptive corruptions \\
+Disclosure rule & reveal after the eligible set is closed in finalized state & (a) after the local decision; (b) on a locked vote bound to $(h, r, v)$, at $k = 2f+1$ \\
+Necessity & Theorem~3: censor and rebind & Table~\ref{tab:six}: a binding without the round exposes all $2f+1$ honest shares \\
+Oracle & quantum, state kept across cuts, lifetime query count & classical, in one step \\
+Proofs & on paper & Isabelle/CryptHOL \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\para{Where the two meet.} Both results say that whatever makes a disclosure harmless must be irrevocable before the
+disclosure takes effect. For Lie and Marsh this is the set of evidence that may use the credential, and finalized state
+must close it before the credential appears in the pending pool. For us it is the set of outcomes still possible at the
+height. Rule~(a) closes it by a decision before any honest share leaves. Rule~(b) closes it by the locking property of
+the protocol, and the threshold ensures that the closure precedes reconstruction. The second form extends their
+condition in two ways that their model cannot express: disclosure is spread over $n$ holders and only the $k$-th
+share matters, and the closure is an invariant of the consensus state rather than a finalized ledger fact. In the other
+direction their framework is broader than ours. It covers any ledger whose finality has a stated error, integrity
+rather than secrecy, and quantum adversaries.
+
+\para{Table~\ref{tab:six} is not an instance of their Theorem~3.} That theorem needs a rebinding: the disclosed
+credential, together with fresh evidence admitted after the disclosure, opens a second action. In
+Table~\ref{tab:six} nothing is rebound and no evidence is admitted after a disclosure. The shares are the honest ones,
+bound to $(h, X(u))$ from the start, and what changes after they are out is the value that the chain decides. Their
+model has no counterpart for that change inside the game, since the adversary cannot revise a finalized prefix except
+through $\varepsilon_{\mathrm{fin}}$. In their vocabulary, Table~\ref{tab:six} shows that a Tendermint precommit is not a
+finality event for a binding without the round. It plays the part of inclusion in their warning that a credential
+revealed after mere inclusion may be exposed on a fork whose precursor later disappears (their Appendix~A). For a
+binding $(h, r, v)$, more than $f$ honest precommits fix the outcome as a decision would (Proposition~\ref{prop:lock}).
+
+\para{How the two compose.} Their attack needs the honest reveal to be readable before inclusion, and they name a
+confidential pending pool as one way out of it. A pool that hides transactions under threshold encryption is
+confidential only if its shares follow the rule of Section~\ref{sec:rule}. Suppose the shares ride on Tendermint
+precommits under a block-hash context. Then the execution of Table~\ref{tab:six} decrypts a reveal carried in $u$, the
+chain decides $w$, and the credential is public while the honest reveal stays out of the chain. That is the starting
+point of their Theorem~3.
+
+\para{What each covers that the other does not.} Theirs covers quantum adversaries with state kept across cuts,
+concrete lifetime bounds, multi-user hybrids under adaptive corruption, and integrity. Ours covers thresholds and the
+exact quorum condition, the consensus protocol under adversarial scheduling with adaptive corruption, secrecy, and an
+execution that shows the binding is necessary, with machine-checked statements. Censorship is explicit in their game.
+In ours it is included, because the adversary may delay any message forever and no liveness is assumed. Neither paper
+proves liveness for release. They state completeness separately under explicit bounds on inclusion and finalization
+delays.
+
+\para{Toward a quantum statement.} Their execution model, with classical ledger calls, quantum workspace kept across
+calls and every oracle evaluation by the environment charged, is the model in which to restate
+Theorem~\ref{thm:e2e} for quantum adversaries. Steps~1 to 3 of Table~\ref{tab:chain} are equalities of games whose
+oracles are classical, plus a guess of the challenge slot. They hold for any adversary that interacts through classical
+queries, with no rewinding, which is the same observation Lie and Marsh make for their Theorem~2. Step~5 becomes two
+terms against quantum distinguishers. Only step~4 uses the oracle classically. Its key-recovery term is the
+probability that the table of hash queries contains the challenge key $(ek, \shat)$, and a quantum adversary keeps no
+such table. The semi-classical one-way-to-hiding lemma~\cite{ambainis2018semiclassical} would replace each $\kappa_b$ by
+$2\sqrt{(d+1)\,P_{\mathrm{find}}}$. Here $d$ is the adversary's query depth and $P_{\mathrm{find}}$ the probability that
+a measured query finds the challenge key, which is still a key-recovery event. The reduction must keep the challenge
+slot's decapsulations off the oracle. Ours already does: it answers them through the IND-CCA oracle and queries $H$
+only at its own slots. This is the accounting that Lie and Marsh require for evaluations made through the verifier.
+Their Lemma~1 does not apply to this step, because its target is a set of oracle outputs frozen at a cut and our event
+is finding an input. For the per-round layer of Section~\ref{sec:rule}, their marked-slice argument (Lemma~2) is the
+natural template. The public values that depend on an unpublished round seed are its committed hash and oracle outputs
+at prescribed inputs that contain it, as for their committed credential. None of this is proved.
