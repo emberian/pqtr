@@ -75,8 +75,9 @@ The sections above use the old vocabulary; `TERMS.md` maps it to the paper's ("o
 
 - **Traffic.** Tables 4 and 6 now have the measurement at e3a8102 (`../OUTLINE-NOTES.md`, "New numbers from the code"; the last section of RS). The text had the one at f457cff, before the number of spares was computed. This settles the row on traffic in section 1.
   The abstract's 0.78 MB is unchanged (409.9 + 373 kB).
-- **Mechanization.** The paper states what PROOF section 11 records: the residual mode, for validators that follow the protocol. Theories for both modes against deviating validators (`Function_Release_Robust`, `_Order`, `_Gadgets`, `_Compare`, `_Rounds`, `_Stock`)
-  are in the workshop tree without a build record or an entry in PROOF or in `../OUTLINE-NOTES.md`. When they are recorded, change: the abstract, Result 3 and its row in Table 3, "Correspondence between proofs and code", A.7 and Table 5.
+- **Mechanization.** The paper states what `report-isa-frel-3.md` of the mechanization lane and the last section of `../OUTLINE-NOTES.md` record: privacy and correctness for both modes against deviating validators and owners (`malicious_private`, `malicious_correct`), and of Theorem A8 only `product_check_sound` and `word_exact`.
+  Statements were read in the theories; the session was not rebuilt for this. The theories are not committed: cite a commit and a build at it before deposit. PROOF section 11 still describes the earlier state. This supersedes the first three rows of section 1.
+- **A difference to settle.** After an abort the functionality of A.1 gives honest parties the signs opened so far, and some owners their results. The machine-checked functionality gives them nothing. A.7 says so.
 - **Subtitle** changed from "What a committee has to open, and what the price still says". The title is unchanged.
 - **References.** `refs-new.bib` is merged into `../refs.bib`.
 - **Figures** with the new terms are in `figures/`; those in `../figures/` belong to the old draft.

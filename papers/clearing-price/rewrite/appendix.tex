@@ -94,7 +94,7 @@ Appendix~\ref{app:ideal} with statistical distance $0$ against every static mali
 both modes and for all widths of digits and search steps.
 \end{thm}
 
-The proof is the argument of Section~\ref{sec:why}. Table~\ref{tab:openings} classifies the openings in the residual mode, and Appendix~\ref{app:cert} adds
+The theorem is machine-checked (\isa{malicious\_private}), with the differences listed in Appendix~\ref{app:isabelle}. The proof is the argument of Section~\ref{sec:why}. Table~\ref{tab:openings} classifies the openings in the residual mode, and Appendix~\ref{app:cert} adds
 those of the fill-only mode. Three points complete it. (i)~Whether an honest trader decodes the replies for its slot depends on which replies arrive and on their errors, not on the secret, so the simulator can decide it. (ii)~A
 corrupt trader knows the whole polynomials of its own slot's random order and mask, but not the scalars $a_j$, so its digit openings are masked like
 the others. (iii)~An honest masked order that arrives after the batch is fixed has been observed, is uniform, and its slot is not used again.
@@ -112,12 +112,13 @@ once their shares have arrived, so the batch terminates with $\ps$ and every fil
 value.
 \end{thm}
 
-Parts (a), (b) and (e) are the argument of Section~\ref{sec:why} with Lemma~\ref{lem:string}. Parts (c) and (d) follow from (b), Lemma~\ref{lem:cmp} and Theorem~\ref{thm:price}. For (f), let the corrupt shares lie on a polynomial that agrees with the
+Parts (a) to (e) are machine-checked, and (f) is proved on paper. Parts (a), (b) and (e) are the argument of Section~\ref{sec:why} with Lemma~\ref{lem:string}. Parts (c) and (d) follow from (b), Lemma~\ref{lem:cmp} and Theorem~\ref{thm:price}. For (f), let the corrupt shares lie on a polynomial that agrees with the
 correct one at $f$ honest points, and let the other honest shares be late.
 
 \subsection{The implemented protocol}\label{app:built}
 
-The proofs for this section and the next are in the proof manuscript of the companion archive.
+The proofs for this section and the next are on paper, in the proof manuscript of the companion archive, except for two parts of Theorem~\ref{thm:prep}. The error bound for the check of the products, the second term of $\eps_{\mathrm{prep}}$ for one attempt, is machine-checked (\isa{product\_check\_sound}), also against an adversary
+that sees all earlier challenges. So is the fact that a product whose shares include those of $2f+1$ honest validators has no error (\isa{word\_exact}).
 
 \begin{thm}[preprocessing]\label{thm:prep}
 Let $n = 3f+1$, let the broadcast channel be authenticated, and let the adversary be static with at most $f$ validators. Consider the material that a successful attempt
@@ -172,45 +173,63 @@ stack, in registers or in swapped pages are not covered.
 \subsection{Machine-checked statements}\label{app:isabelle}
 
 \begin{table*}[t]
-\caption{Machine-checked statements, by theory of the session \isa{Function\_Release}.}\label{tab:isabelle}
-\small
-\begin{tabularx}{\textwidth}{@{}>{\RR}p{4.6cm}>{\RR}p{5.7cm}>{\RR}X@{}}
+\caption{Machine-checked statements, by theory of the session \isa{Function\_Release}. Names that begin with an underscore omit the prefix \isa{Function\_Release}.}\label{tab:isabelle}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}>{\RR}p{3.6cm}>{\RR}p{6.6cm}>{\RR}X@{}}
 \toprule
 Theory & Theorems & Content \\
 \midrule
 \isa{Function\_Release} & \isa{equilibrium\_iff\_interval}, \isa{price\_least\_equilibrium}, \isa{price\_equilibrium}, \isa{fills\_demand}, \isa{sum\_fills} &
   Theorem~\ref{thm:price}(a), and the priority rule \\
-\addlinespace[2pt]
  & \isa{order\_at\_price}, \isa{price\_is\_highest\_bid}, \isa{price\_no\_buyer}, \isa{no\_trade\_when\_separated}, \isa{no\_trade\_example}, \isa{tie\_order\_example} &
   Theorem~\ref{thm:price}(b) to (d) \\
-\addlinespace
-\isa{Function\_Release\_Coded} & \isa{wsearch\_threshold}, \isa{coded\_search\_finds\_price}, \isa{coded\_search\_forms} &
+\isa{\_Coded} & \isa{wsearch\_threshold}, \isa{coded\_search\_finds\_price}, \isa{coded\_search\_forms} &
   The search returns $\ps$ for any digits and steps, and the opened signs are always consistent with some price \\
-\addlinespace[2pt]
  & \isa{coded\_row}, \isa{coded\_at\_next}, \isa{coded\_strict\_next}, \isa{coded\_last} & The values of the shared vectors after each digit \\
-\addlinespace
-\isa{Function\_Release\_View} & \isa{linear\_view}, \isa{mvals\_uniform}, \isa{masked\_transcript\_view}, \isa{string\_uniform}, \isa{beaver\_view} &
+\isa{\_View} & \isa{linear\_view}, \isa{mvals\_uniform}, \isa{masked\_transcript\_view}, \isa{string\_uniform}, \isa{beaver\_view} &
   Lemma~\ref{lem:masked} in general; the masked order of Lemma~\ref{lem:string} is uniform; one opened product \\
-\addlinespace
-\isa{Function\_Release\_Clearing} & \isa{sign\_value}, \isa{cmp\_out} & Lemma~\ref{lem:cmp} \\
-\addlinespace[2pt]
+\isa{\_Clearing} & \isa{sign\_value}, \isa{cmp\_out} & Lemma~\ref{lem:cmp} \\
  & \isa{clearing\_view}, \isa{opened\_simulated} & Result~\ref{res:view}; the opened values as an explicit function of the outputs and of uniform values \\
-\addlinespace
-\isa{Function\_Release\_Openings} & \isa{simout\_opens} & The same openings as an executable list, for comparison with the code \\
-\addlinespace
-\isa{Function\_Release\_Instance} & \isa{ex\_units}, \isa{ex\_blocks}, \isa{ex\_same\_view} & The assumptions hold for four validators, threshold 2 and GF(3329); one auction with a trade and one without \\
+\isa{\_Openings} & \isa{simout\_opens} & The same openings as an executable list, for comparison with the code \\
+\isa{\_Instance} & \isa{ex\_units}, \isa{ex\_blocks}, \isa{ex\_same\_view} & The assumptions of \isa{clearing\_view} hold for four validators, threshold 2 and GF(3329); one auction with a trade and one without \\
+\midrule
+\isa{\_Robust} & \isa{decoded\_right}, \isa{dec\_live}, \isa{dealt\_shift} & Decoding for any wrong, missing or late shares, Theorem~\ref{thm:correct}(b); a uniform sharing of $s$ with given corrupt shares is one of $0$ plus a fixed multiple of $s$ \\
+\isa{\_Order} & \isa{blk\_bij}, \isa{cadd\_bij}, \isa{csub\_uniform} & Lemma~\ref{lem:string}: the bijection for every random order, and uniformity \\
+\isa{\_Gadgets}, \isa{\_Compare} & \isa{prods\_sim}, \isa{gts\_sim} & Products and comparisons, simulated against every adversary \\
+\isa{\_Rounds} & \isa{clear\_sim} & The complete clearing in rounds, both modes \\
+\isa{\_Stock} & \isa{vrun\_lrun}, \isa{stock\_suffices} & The numbers of preprocessed comparison masks and triples that the code uses are sufficient \\
+\isa{\_Tickets}, \isa{\_Ends} & \isa{place\_rl}, \isa{owner\_reads\_fill}, \isa{sclr\_ends} & Theorem~\ref{thm:correct}(a) on the shared vectors, rotation included; (d); how an execution ends \\
+\isa{\_Malicious} & \isa{malicious\_private}, \isa{malicious\_correct}, \isa{real\_lossless} & Theorem~\ref{thm:privacy}; Theorem~\ref{thm:correct}(b) to (e); the real execution loses no probability \\
+\isa{\_Malicious\_Instance} & \isa{ex\_certificate}, \isa{ex\_clamp} & The assumptions of \isa{malicious\_private} hold for GF(3329), four validators, one of them corrupt, and one corrupt trader, in both modes \\
+\isa{\_Check} & \isa{product\_check\_sound}, \isa{word\_exact} & Two parts of Theorem~\ref{thm:prep} \\
 \bottomrule
 \end{tabularx}
 \end{table*}
 
-Table~\ref{tab:isabelle} lists the theorems. \isa{clearing\_view} states the following. Let $\mathcal C$ be a list of at most $f$ validators and $A$ a set of traders. Let $X$ and $X'$ be sets of $B$ orders with limits
+Table~\ref{tab:isabelle} lists the theorems. The lower part of the table concerns adversaries that deviate.
+
+\para{Real and ideal execution.} In \isa{malicious\_private}, $C$ is any set of at most $f$ of $n \ge 3f+1$ validators and $A$ any set of traders, both fixed in advance. The adversary chooses the corrupt validators' shares of all independently shared preprocessed values. It receives the replies to the traders in $A$. It chooses
+the sequence in which honest traders are served, with wrong or missing replies, and sees each masked order before the next step. It then chooses the masked orders of $A$ and which honest ones are included in the batch. In every round it sees all honest shares before it chooses the corrupt shares and which honest shares have arrived. If a round does not decode, the batch aborts
+and honest traders receive nothing. In the ideal execution the honest orders are given only to a functionality that returns the price, the results of $A$, and to each honest trader its fill. The theorem states that the adversary's view and the honest traders' outputs have the same joint distribution in both. \isa{malicious\_correct} states that no execution ends in an error,
+that one that ends returns the price of a set of orders in which every accepted honest order is the one its trader gave, with the fills of~\eqref{eq:turn} for the honest traders, and that the batch ends if $2f+1$ honest shares are present whenever a round is decoded.
+
+\para{The view in residual mode.} \isa{clearing\_view} states the following. Let $\mathcal C$ be a list of at most $f$ validators and $A$ a set of traders. Let $X$ and $X'$ be sets of $B$ orders with limits
 below $N$, quantities within range and at most $\beta$ units in all, with the same price, such that each trader in $A$ has the same order and the same result $\ind{L_o = \ps}\,q_o\turn_o$ in both. Then for every $K$ the joint distribution of the
 shares of $\mathcal C$, of every validator's published share in the first $K$ openings, and of the opened values is the same for $X$ and $X'$. The openings include, at the start, all shared values of the orders and masks of $A$. The assumptions
 are the field conditions, $\beta \ge 1$, digits that cover the level, steps that cover each digit, distinct nonzero points, and an injective naming of the shared values.
 
-The model differs from the code in the names of shared values, in the order of openings inside a round, and in one further respect. It shares every value independently. In the code the entries of a vector sum to $1$, those of a scaled vector to its scalar, and
-a comparison's mask is the weighted sum of its tables. For $|C| = f$ the theorem carries over: the coalition's shares are uniform and independent of the opened values, and one conditions on shares that satisfy these
-equations. The statement for smaller coalitions follows by restriction. This step is proved on paper.
+\para{Differences between model and code.} Three gaps remain between the machine-checked theorems and the code.
+\begin{itemize}
+\item \emph{Correspondence of the rounds.} That the model of \isa{malicious\_private} follows the code's rounds was established by reading. The conformance test of Section~\ref{sec:proved} compares the code with the older list \isa{simout\_opens} for the residual mode, and no theorem relates the two models.
+\item \emph{Unpacking of replies.} The theorems assume that a trader recovers its random order from the packed values in the validators' replies. This is proved for a plain packing with one component per field element, and not for the packing of the code.
+\item \emph{Levels of the product check.} In \isa{product\_check\_sound} the levels of the check are given by their defining equations. That the code's folding procedure satisfies these equations was established by reading and is not proved.
+\end{itemize}
+There are smaller differences. The coefficients of the certificate in the fill-only mode are an arbitrary function of the opened random values, so the theorems say nothing about which errors the certificate detects. The model has a scalar $a_j$ also for the first digit of unit orders, where the code has none and the protocol uses none. The functionality of Appendix~\ref{app:ideal} gives honest parties partial results after an abort; the
+machine-checked one gives them nothing.
+
+The older model of \isa{clearing\_view} differs from the code in the names of shared values and in the order of openings inside a round, and it shares every value independently. In the code the entries of a vector sum to $1$, those of a scaled vector to its scalar, and
+a comparison's mask is the weighted sum of its tables. For $|C| = f$ that theorem carries over by a step on paper: the coalition's shares are uniform and independent of the opened values, and one conditions on shares that satisfy these
+equations. The statement for smaller coalitions follows by restriction. The model of \isa{malicious\_private} includes these relations and covers every $|C| \le f$ directly.
 
 \section{Secondary material}\label{app:secondary}
 

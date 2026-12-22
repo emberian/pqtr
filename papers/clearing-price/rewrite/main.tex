@@ -69,10 +69,11 @@ order book, since the increments of the aggregate curves are the quantities rest
 clearing protocol whose only public outputs are the price and the number of orders. A committee of $n = 3f+1$ validators
 holds Shamir shares of sealed orders, computes the least equilibrium price by a search that opens only comparison
 results, and returns to each trader its own fill; every opened value is either uniformly distributed or determined by
-the public output. We prove on paper that a static malicious adversary corrupting up to $f$ validators
+the public output. We prove that a static malicious adversary corrupting up to $f$ validators
 and any set of traders learns only the price, the number of orders, which reserved order slots went unused, and the
-corrupted traders' own results, assuming ideal preprocessing and private channels. For validators that follow the
-protocol, privacy in one of the two fill modes is machine-checked in Isabelle/CryptHOL. We also characterize what the
+corrupted traders' own results, assuming ideal preprocessing and private channels. This privacy theorem and the
+correctness of the output are machine-checked in Isabelle/CryptHOL for both fill modes; the preprocessing and adaptive
+corruption are analysed on paper. We also characterize what the
 price itself reveals: when no bid exceeds any ask, it equals the highest bid. In a single-process implementation with
 100 validators, 1,000 unit orders and 256 price levels, each validator sends 0.78\,MB per batch and an order occupies
 94 bytes on chain.\par}
@@ -353,10 +354,10 @@ development with CryptHOL~\cite{basin2020crypthol}. Appendix~\ref{app:statements
  & Result & Status \\
 \midrule
 \ref{res:price} & Price and priority rule & machine-checked \\
-\ref{res:privacy} & Privacy against malicious adversaries & proved on paper \\
-\ref{res:view} & Privacy against semi-honest validators & machine-checked, residual mode \\
-\ref{res:correct} & Correctness and robustness & proved on paper; search and priority rule machine-checked \\
-\ref{res:built} & Security with the implemented preprocessing and channels & proved on paper \\
+\ref{res:privacy} & Privacy against malicious adversaries & machine-checked, both modes \\
+\ref{res:view} & Distribution of the view, semi-honest validators & machine-checked, residual mode \\
+\ref{res:correct} & Correctness and robustness & machine-checked, both modes \\
+\ref{res:built} & Security with the implemented preprocessing and channels & proved on paper; error of the product check machine-checked \\
 \ref{res:adaptive} & Adaptive corruption after preprocessing & proved on paper \\
 \bottomrule
 \end{tabularx}
@@ -377,26 +378,26 @@ corrupt traders' own orders and results. The result of an order is its fill in t
 \rpart{Assumes.} $n \ge 3f+1$. The adversary is malicious and static. The preprocessing is ideal, and
 so are the private channels from validators to traders. The field is large enough for the batch: $2\beta+1 \le P$ limits
 the number of orders, to 4,095 unit orders for the field we use.
-\rpart{Does not cover.} The adversary may exclude an honest order from the batch, for instance by disconnecting the trader. It does so without learning
+\rpart{Machine-checked.} The adversary's view and the honest traders' outputs have the same joint distribution in the real and the ideal execution. The simulator extracts a corrupt trader's order from its masked order.
+\rpart{Does not cover.} In the machine-checked model an adversary is a deterministic function; a randomized one is a mixture of these. The ideal channels and the rule of one string per slot are built into the model, and the public data of a reservation are not part of the view. The adversary may exclude an honest order from the batch, for instance by disconnecting the trader. It does so without learning
 the order. The identity of the party that reserves a slot is as public as the chain makes it.
 \end{res}
 
-\begin{res}[privacy, machine-checked]\label{res:view}
+\begin{res}[distribution of the view]\label{res:view}
 Consider two sets of orders with the same number of orders and the same price, and a set of traders whose orders and results are the same in both. In the
 residual mode, the joint distribution of the shares held by up to $f$ validators, of every validator's published share in every
 opening, and of all opened values is the same for both. This holds for unit and multi-unit orders and for digits and search steps of
 any width. The two auctions of Section~\ref{sec:problem}, moved to levels 1 and 2, are an instance with four validators.
 \rpart{Assumes.} Levels and quantities within the bounds of the field. The coalition is static and follows the protocol. Sharings and masks are ideal and independent.
-\rpart{Does not cover.} The fill-only mode, wrong shares and their decoding, corrupt masked orders, the simulator of
-Result~\ref{res:privacy}, the preprocessing and the channels. In the implementation the entries of a preprocessed vector add up to 1, which the model's independent sharings do not. The step from one to
-the other is proved on paper.
+\rpart{Does not cover.} The fill-only mode and validators or traders that deviate, which Result~\ref{res:privacy} covers. In the implementation the entries of a preprocessed vector add up to 1, which the independent sharings of this model do not. The step from one to
+the other is proved on paper; the model of Result~\ref{res:privacy} includes these relations and does not need it.
 \end{res}
 
 \begin{res}[correctness and robustness]\label{res:correct}
 Every masked order of the right form is accepted as the one order it encodes, and no other string is accepted. Every opening that decodes has the correct value, however late any
 share is. The price is~\eqref{eq:price} for the accepted orders, and the fills are those of Section~\ref{sec:price}. If $2f+1$ honest
 validators hold shares, the batch terminates with the price and every fill once their shares have arrived.
-\rpart{Assumes.} Ideal preprocessing, at most $f$ corrupt validators, and a chain that fixes one string for each slot before the first opening.
+\rpart{Assumes.} Ideal preprocessing and private channels, at most $f$ corrupt validators, fixed in advance, that deviate arbitrarily, and a chain that fixes one string for each slot before the first opening.
 \rpart{Does not cover.} Termination when an honest validator was excluded in the preprocessing and $n = 3f+1$. The
 adversary can then abort the batch, also after it has learned the price.
 \end{res}
@@ -407,6 +408,7 @@ up to an error $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$, given in Appendix~\r
 preprocessed material is well formed and secret up to $\eps_{\mathrm{prep}}$ even if honest validators were excluded as late. If all honest
 messages are in time, no honest validator is excluded, and the adversary can cause at most $f(f+1)$ failed attempts.
 \rpart{Assumes.} SHA3-256, SHAKE256 and Keccak-256 are random oracles, ML-KEM is IND-CCA secure, signatures are unforgeable, and corruption is static.
+\rpart{Machine-checked.} Only the error bound for the check of the products, and that a product fixed by $2f+1$ honest shares has no error. The rest is proved on paper.
 \rpart{Does not cover.} The chain. Quantum queries to the oracles.
 \end{res}
 
@@ -417,11 +419,11 @@ further validators, at most $f$ validators in all while the shares of the batch 
 \rpart{Does not cover.} Adaptive corruption during the preprocessing.
 \end{res}
 
-\para{Correspondence between proofs and code.} The protocol is implemented in Rust, with all parties in one process. Two tests relate it to the proofs.
+\para{Correspondence between proofs and code.} The protocol is implemented in Rust, with all parties in one process. The round-by-round model of Results~\ref{res:privacy} and~\ref{res:correct} was written to follow the code's rounds. This correspondence was established by reading the code; no test compares the two. Two tests relate the code to the older model of Result~\ref{res:view} and to the proof of privacy.
 \begin{itemize}
 \item The list of openings to which Result~\ref{res:view} applies is exported from Isabelle. On 54 random sets of orders at 16
   levels, unit and multi-unit, with nine choices of digit and step width, the shares published by the code are exactly those that the list predicts. The
-  fill-only mode has no such test.
+  fill-only mode has no such test, and no theorem relates this list to the model of Results~\ref{res:privacy} and~\ref{res:correct}.
 \item For small sets of orders the bijection of Section~\ref{sec:why} is computed in the code. The test clears one set of orders, computes the
   validators' random coins under which another set with the same price gives the same view, and runs the whole protocol
   with them, including the preprocessing. All 4,096 pairs of three unit orders or two small multi-unit orders agree, with one of four validators corrupt. If the
