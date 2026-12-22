@@ -17,6 +17,8 @@ What the finishing pass changed, with its evidence:
 - **Every figure of the cost table and of Appendix B.3 and B.4** is printed by `RS/measurements/table.py` from the saved runs: `RS/measurements/table.out`.
 - **Removed from the paper**: the column "before" of the cost table (51.4 MB in total; 2.51 MB of seals, paths and signed roots; 6.70 MB of masks) and the sentence "down from 2.3 MB". They describe an earlier version of the protocol whose runs were not saved; the figures are in `RS/REPORT.md` ("State after the first pass") and nothing reproduces them. Also removed: the split of preprocessing into 1.0, 1.5, 1.7 and 3.1 elements, which no output prints; the paper gives the total of 4.26 elements per switch and element, which `table.py` derives.
 
+- **Archive.** The dry run of the archive tool on this state reran `bound.py`, `spectrum.py`, `compare.py`, `table.py`, the two runs with withholding and the list of tests, each the same as its saved output, and found every number of the paper in a script's output. It lists nothing but the paper's own working files, which are left out on purpose. `n100` and `n1000` are reruns by name and were not rerun by it.
+
 ## Pending before deposit
 
 1. **The repairs have had no reader.** `PS/REFEREE-2.md` is one reading of `PS/PROOF.md` §7.3 and §7.4; the repaired Lemma 9(b) (three cases on when the coefficients are asked for) and the two new terms of Corollary 4 were written by that reader and read by nobody else.

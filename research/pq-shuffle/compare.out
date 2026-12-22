@@ -25,6 +25,7 @@ RPM, variant 3 [2022/1037]
   [ESTIMATE] offline, Table 7's 2 q k^1.5 elements of 16 B per server at t = 1, times t: 4.2 GB
 SLIDE [arXiv 2608.27129]
   payload M x 32 B = 131072 B; online rounds O(n): 100 hops
+  stated without constants: Theorem 5.2, online communication O(nm + n^2) in O(n) rounds; Corollary 5.3, offline communication O(((k + l)/log k) n^2 m log m)
   [ESTIMATE] online, a party other than the last: shares of z_1 (262144 B) and y_i (262144 B) = 0.5 MB, plus one multiplication of a vector by a shared scalar and the checks
   [ESTIMATE] online, the last party, if its broadcast is n - 1 sends: 26 MB
   [ESTIMATE] offline, radix 16: 19 to 46 MB per permuter and party; times n permuters: 1.9 to 4.6 GB
@@ -64,6 +65,7 @@ RPM, variant 3 [2022/1037]
   [ESTIMATE] offline, Table 7's 2 q k^1.5 elements of 16 B per server at t = 1, times t: 41.9 GB
 SLIDE [arXiv 2608.27129]
   payload M x 32 B = 131072 B; online rounds O(n): 1000 hops
+  stated without constants: Theorem 5.2, online communication O(nm + n^2) in O(n) rounds; Corollary 5.3, offline communication O(((k + l)/log k) n^2 m log m)
   [ESTIMATE] online, a party other than the last: shares of z_1 (262144 B) and y_i (262144 B) = 0.5 MB, plus one multiplication of a vector by a shared scalar and the checks
   [ESTIMATE] online, the last party, if its broadcast is n - 1 sends: 262 MB
   [ESTIMATE] offline, radix 16: 19 to 46 MB per permuter and party; times n permuters: 19.2 to 46.0 GB

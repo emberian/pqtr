@@ -131,6 +131,7 @@ def slide(n, t):
     ordinary = 2 * P + 2 * P
     last = 2 * P * (n - 1)
     print(f"  payload M x {ITEM} B = {P} B; online rounds O(n): {n} hops")
+    print("  stated without constants: Theorem 5.2, online communication O(nm + n^2) in O(n) rounds; Corollary 5.3, offline communication O(((k + l)/log k) n^2 m log m)")
     print(f"  [ESTIMATE] online, a party other than the last: shares of z_1 ({2 * P} B) and y_i ({2 * P} B) = {ordinary / MB:.1f} MB, plus one multiplication of a vector by a shared scalar and the checks")
     print(f"  [ESTIMATE] online, the last party, if its broadcast is n - 1 sends: {last / MB:.0f} MB")
     # p. 27, Corollary 5.3: offline O(((k + l)/log k) n^2 m log m) communication in total; no constants are given.

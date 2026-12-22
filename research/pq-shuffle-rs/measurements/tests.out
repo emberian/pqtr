@@ -39,3 +39,4 @@ schedule::tests::small_networks_have_the_proved_chi_square: test
 37 tests, 0 benchmarks
 0 tests, 0 benchmarks
 0 tests, 0 benchmarks
+   Doc-tests pq_shuffle
