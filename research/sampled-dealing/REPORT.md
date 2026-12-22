@@ -113,6 +113,8 @@ One thread, fastest of 9 runs on a shared laptop (load average near 90 during th
 | (232, 202) | 64 | 256 | 12 | 17 | 16,552 B | 5,151 B | 7,424 B | 273 B | 75 ms | 18 ms |
 | (800, 363), C's D3 | 64 | 256 | 12 | 74 | 17,572 B | 40,330 B | 25,600 B | 358 B | 506 ms | 18 ms |
 
+A second run on a Linux x86-64 machine (24 threads, load average 38, so not quiet either; `slotkeys/BENCH.second-machine.txt`) gives the same sizes and, at (171, 137), 64-bit, N = 256: 45 ms to deal and 25 ms to verify; for the lane below, 285 ms per maker, 78 ms for the board per post, 26 ms per holder, 71 ms to open. No timing here comes from a quiet machine. The slot-key tests also pass there and on a second Linux box [RAN].
+
 "Deal" includes the sharing; checking one share takes 0.003–0.16 ms.
 
 One lane, 32 makers × 2 outcomes, holders (171, 137), k = 28, need 26:
