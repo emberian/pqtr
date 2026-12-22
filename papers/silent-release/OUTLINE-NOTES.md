@@ -1,7 +1,8 @@
 # Paper 3: claims, evidence, pending
 
-Draft v0.1.0 of "Threshold Release Without a Ceremony" (`main.tex`, `refs.bib`, `main.pdf`, 16 pages), written
-22 December 2026. This file lists every claim in the draft with where its evidence is, then everything pending. It
+Draft v0.1.0 of "Threshold Release Without a Ceremony" (`main.tex`, `refs.bib`, `main.pdf`, 17 pages), written
+22 December 2026 and revised the same night after summed release was repaired in the code (see "Revision 2" at the
+end; where it and an older row disagree, it is current). This file lists every claim in the draft with where its evidence is, then everything pending. It
 is a working note for going through the draft, not part of the paper.
 
 Roots used below:
@@ -36,8 +37,9 @@ working title); "A Key for Every Event". Ember decides.
   `enc_with_is_seal`, `challenge_opens`, `recipient_secrecy`, `view_depends_only_on_sum`, `ciphertext_once`,
   `copy_refused`. Read only as quoted in the report: `recon_dist`, `share_private`, `merkle_binding`,
   `fresh_secrecy`, `rom_until_bad`, `member_sum_split`.
-- `crates/pqtr-sched/src/linear.rs` at HEAD: the pad is still XOR (`*a ^= b`, line 416) and the module comment
-  still says error correction absorbs changed padded shares. Last commit touching the file is `b47171a`.
+- `crates/pqtr-sched/src/linear.rs`: at `7689fc5` the pad was XOR (`*a ^= b`, line 416). At `3ed4f9d` it is added
+  in the field (`padded` = `add::<F32>`, `unpadded` = `sub::<F32>`, lines 346–362), and the module comment states
+  the three rules (both READ-ME).
 - `CR/isabelle/ROOT`: session `Consensus_Release_A` lists 13 theories. `Route_M.thy` and `Tickets.thy` are not
   listed. The working-tree `Instances.thy` (modified, uncommitted) imports `Route_M`.
 - Build machine, 22 Dec 00:08 and 00:20: the pass-3 lane (`isa-consA3`) had failed builds at 23:35 and 23:44 and
@@ -83,8 +85,12 @@ working title); "A Key for Every Event". Ember decides.
 | What KKPP and BBS cover | pqtr-a §3 "Papers read" (READ-LANE); the remark on reproducibility of LWE is the lane's inference |
 | Summed release: field, Berlekamp–Welch, exact enumeration in GF(5) | pqtr-a-2 §4 |
 | Copy attack, three variants, the repair, 7 mutations | pqtr-a-2 "Correction" (LANE-RAN at `800a455`, repair in `b47171a`) |
-| XOR-pad malleation: mechanism, test at n = 4, t = 2 | report-isa-consA3 §1.5 (LANE-RAN on a copy of the code at `49ca2a2`); pad still XOR at HEAD (READ-ME) |
-| Theory for the additive pad exists, unbuilt | `CR/isabelle/Route_M.thy` (UNBUILT) |
+| XOR-pad malleation: mechanism (4 − s, 4 − 2s), t − 1 corrupted or t flipped with n ≥ 2t, test at n = 4, t = 2 | report-isa-consA3 §1.5; pqtr-a-2 "Correction, 2026-12-22" (LANE-RAN at `7689fc5` with the proof lane's test appended) |
+| Repair: pad added in the field by rejection sampling, range refused in the public batch check, the earlier share-dependent refusal gone | pqtr-a-2 "Correction, 2026-12-22", "The fix"; README "Linear release"; `linear.rs` at `3ed4f9d` (READ-ME for the pad functions and module comment) |
+| Attack and ten variants recover nothing; each recovers the vector again under the XOR pad (control); 15 of 15 mutations; same order length | pqtr-a-2 "Correction, 2026-12-22", Tests, Mutations, Control (LANE-RAN) |
+| 19 tests of summed release pass, in two runs | the same report (13 unit, 6 integration); the coordinator's message says the root re-ran them (13 and 6 pass). I did not run them |
+| Members' keys need IND-CCA only for summed release, pads and private delivery; a recipient's key and a mixer's key also decapsulate chosen ciphertexts | pqtr-a-2 "Correction, 2026-12-22", "Other paths" (INFERRED there); ef-mempool-a §2.5, §7.2 |
+| Theory for the additive pad exists, unbuilt | `CR/isabelle/Route_M.thy` (UNBUILT; re-checked on the build machine 22 Dec 00:45: still no clean build, not in `ROOT`) |
 
 ### §4 Ticketed lanes
 
@@ -182,17 +188,12 @@ working title); "A Key for Every Event". Ember decides.
 1. **Pass-3 Isabelle build.** `Route_M.thy` and `Tickets.thy` need a clean build and a place in `ROOT`. Until
    then §3.8, §4.8, §6.4 and §6.5 say "unbuilt". When built: state `route_m_secure` and `ticket_static_secrecy`,
    `branch_secrecy`, `labelled_cpa` as theorems and update the abstract.
-2. **Summed release is broken in the code.** Either change the pad in `linear.rs` to field addition (and re-run
-   its tests, mutations and timings) or cut the mode from the paper's contributions. The abstract carries the
-   defect as a limit today.
-   *22 Dec, repaired in the code (the commit that adds this line; pqtr-a-2, correction of 22 December).*
-   `linear.rs` adds the pad in the field and unpads by subtraction, the form `route_m_secure` is stated for, and
-   refuses an order word at or above p in the public batch check, so no member's refusal depends on a share. The
-   proof lane's test recovered x1 on the parent commit; that attack and ten variants now recover nothing, and
-   each recovers the vector again when the pad is put back to XOR. 19 tests, 15 of 15 mutations. Order length
-   unchanged; no tag on the padded shares (reasons in the report). Not done: timings, and the theory is still
-   unbuilt (item 1). The text that changes: the abstract's limit, the "leaked single orders twice" sentence of
-   §1, §3.8, the limits paragraph on summed release, and a row in Table 7.
+2. **Summed release: repaired in the code, proof still unbuilt.** Done in `3ed4f9d` (pad added in the field,
+   public range check, 19 tests, 15 of 15 mutations); the paper now tells the leak as history. Still pending and
+   stated in the limits: `route_m_secure` unbuilt (item 1); its game is static, one batch per tag, and does not
+   model decoding; no verifiable sharing, so a batch builder can shift a member's sum by a known amount and spoil
+   a batch or get an honest member blamed; inputs unvalidated; sums unauthenticated; timings not re-measured after
+   either repair (`docs/BENCH.md` predates both).
 3. **Seed hashes in the secrecy game.** Put the labelled KEM into the built session, add the random-oracle
    leaf-hiding lemma, and restate Theorem 3 for what the code publishes. Verify against FIPS 203 that the
    encapsulation key depends on d alone.
@@ -226,5 +227,26 @@ working title); "A Key for Every Event". Ember decides.
 16. Title, and the AI-assistance wording (copied from paper 1's house style).
 17. No figures yet. A picture of the schedule tree with a cover, and one of the three-block flow with the
     delivery and holding messages, would carry §4.2 and §5.4.
-18. Length: 16 pages against paper 1's 14. Candidates to cut: §3.7 detail, §4.6, the second half of §5.3.
+18. Length: 17 pages (the last holds eight references) against paper 1's 14. Candidates to cut: §3.7 detail, §4.6, the second half of §5.3.
 19. The final citation of the companion paper (title and version).
+20. The recipient mode's checked statement is an IND-CPA game with no decryption oracle, while a recipient's key
+    answers chosen ciphertexts in use. Either state the mode's IND-CCA need as a theorem or keep the limit.
+
+## Revision 2 (22 December, after `3ed4f9d`)
+
+Input: the coordinator's message; `PQTR/docs/reports/pqtr-a-2.md`, "Correction, 2026-12-22" (read in full);
+`crates/pqtr-sched/README.md`, "Linear release" (read); `linear.rs` module comment and pad functions (read).
+I ran nothing.
+
+| Place | Change |
+|---|---|
+| Abstract, limits sentence | "summed release as built leaks an order" became "the theory for summed release, whose writing exposed a leak that is now repaired, is not yet built" |
+| §1 (ii), (v) | the leak is "now repaired"; "leaked single orders twice and was repaired twice" |
+| §3.8 | rewritten: both leaks as history; the repair (field-additive pad, public range check, removal of the share-dependent refusal); the eleven attack configurations and the control; 15 mutations; what remains by design (unverified sharing, shifting a sum, blame by error correction, unvalidated inputs, stuffed batches); IND-CCA scoped to the members' keys |
+| §6.2 | "IND-CPA suffices" now says "in this mode ... for the members' keys" |
+| §6.5 | claims nothing from the unbuilt theories; the leak was found by writing one, shown and shown repaired by tests |
+| §7.2, §7.4, Table 7 | times precede both repairs; a row "pad added in the field, 15 of 15"; the 19 tests |
+| §9 | "Summed release" paragraph rewritten to what stays true; new paragraph "Which keys need IND-CCA" |
+
+Not changed: Table 5 (the built theorems are the same). The mutation count "7 of 7" for the first repair stays in
+Table 7; the 22 December list of 15 supersedes it for the current code but was run on a different source.
