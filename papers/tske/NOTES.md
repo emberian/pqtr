@@ -60,7 +60,7 @@ new lemma; the 2^2892 kernel pairs and 386 bits; 2^-81 + 2^-83 for an honest dea
    the common challenge, on an idle core: 0.064 / 0.60 / 1.31 s; 6,709 / 6,805 / 6,837 bytes per seat; release
    verification 0.13 to 0.17 ms (old 0.26 ms).
 6. **1,088 bytes** for an ML-KEM-768 ciphertext is now read from FIPS 203 (the old notes had it from memory) and
-   FIPS 203 is cited (`more.bib`).
+   FIPS 203 is cited (its entry is in `refs.bib` now).
 7. **The collusion threshold with the layer on** is stated outright as f (Section 7, Appendix B.1, Limits). The
    old draft says the curious validators "do not fit under degree 2f as well". The reason given in the new text is
    derived here, not taken from a report: a curious seat hands over its seeds of every round, so 2f seeds of every
@@ -153,13 +153,13 @@ Nothing was deleted from the repository. Each item is in the old draft at the pl
    first) was not done; the paper says so.
 3. The "we found no ..." sentences rest on the literature lane's title search of the ePrint index through
    2026/3410.
-4. The companion paper on release changed its subtitle in its own rewrite; `../refs.bib` still has the old one.
+4. The companion paper on release changed its subtitle in its own rewrite; `refs.bib` still has the old one.
    The companion paper on key generation is cited for "squares a shared value" and "privacy below a third" from
    the old draft.
 5. Title: "2f validators" is f adaptive corruptions plus f curious seats fixed in advance, and with the layer on
    it is f. ember to decide whether the title stands.
 6. The disclosure paragraph is copied exactly from the old draft.
-7. `more.bib` holds the one entry the old bibliography lacks (FIPS 203).
+7. A second bibliography file held the one entry the old bibliography lacked (FIPS 203); it is merged.
 
 ## 6. Register pass (22 December, after the abstracts)
 
@@ -168,20 +168,20 @@ numbers are those of the rewrite (the numeric tokens of `main.tex` were compared
 Changes that are more than wording:
 
 1. **The per-round layer and honest-but-curious validators** (Section 7, Limitations, Appendix A, Appendix B.1).
-   The sentence marked "argued" is replaced by the verdict in `../OUTLINE-NOTES.md` ("The per-round layer and curious
+   The sentence marked "argued" is replaced by the verdict in `OUTLINE-NOTES.md` ("The per-round layer and curious
    seats: verdict"): with the layer enabled a slot with a conflicting decision is secret against f colluding
    validators and not against f + 1; the count of known seeds is machine-checked for f = 1
    (`one_curious_seat_reaches_the_threshold`) and the bound 2f + c for every f (`losing_layer_with_curious`), both
    in theory `Round_Curious`, whose header and two statements were read for this pass. The variant with n >= 4f + 1
    stays "argued".
-2. **Prior art for the lemma** (`../PRIOR-ART.md`), each source opened in a local copy for this pass. "The first
+2. **Prior art for the lemma** (`PRIOR-ART.md`), each source opened in a local copy for this pass. "The first
    proved bound we found that allows a shift" now says "in the Euclidean norm": Baum and Lyubashevsky (ePrint
    2017/759, Lemma 2.3 and its statement read) have a shift and a modulus in the infinity norm. Klooss et al. (ePrint
    2025/1220, Lemmas 4 and 5 and the paragraph before them read) are cited as an earlier bound without a heuristic,
    which loses a factor 2 sqrt(m); the condition on x in their Lemma 4 is damaged in the text extraction, so the
    lemma is not added to Table 9. Tao and Vu (arXiv math/0511215v2, equations (7) and (8) read) are cited in Step 1
    of the proof and in the related work for the positivity of the characteristic function.
-3. **Mechanized Fujisaki-Okamoto proofs** (`../../PRIOR-ART-MECHANIZED.md`, section 3). The sentence "no
+3. **Mechanized Fujisaki-Okamoto proofs** (`../PRIOR-ART-MECHANIZED.md`, section 3). The sentence "no
    machine-checked Fujisaki-Okamoto proof in Isabelle" was wrong as worded: Unruh (ePrint 2020/962, abstract and
    introduction read) has one in the qrhl-tool, whose ambient logic is Isabelle/HOL. The paragraph now says that we
    know of none in CryptHOL, and states what Kreuzer's CryptHOL development covers (ePrint 2023/087: abstract, and

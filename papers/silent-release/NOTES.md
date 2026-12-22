@@ -44,8 +44,8 @@ Read at the source for this rewrite:
 | Herold's post: the quoted caveat, committee of 128 or 256, the requirements | the saved text of the post, by search |
 | Hall-Andersen, Simkin, Wagner: m ≥ 500 at t ≤ n/3, V = 860 bytes, κ = 40, Kyber512 and an isogeny key exchange, `PartDec(dk, id, ctxt)`, full adaptive security not proved | ePrint 2025/1384, local mirror, by search |
 | The quoted sentences of Rivest, Shamir, Wagner; Reyzin et al. (share-and-encrypt, static security); Champion et al. ("trivial construction"); Goyal, Yadugiri (compactness); Choudhuri et al. (80 bytes, pending transaction privacy); Passerat-Palmbach (the quoted sentence); Canetti, Halevi, Katz (trivial solution); Bellare et al., Hazay et al., Pan and Zeng (abstracts) | local copies, by search for the quoted words |
-| The lattice scheme's 74.4 kB ciphertext and its interactive preparation | `../../lattice-tibe/main.tex`, its comparison table |
-| That the shuffle paper's list is of commitments to one-time keys | `../../shuffle/main.tex` |
+| The lattice scheme's 74.4 kB ciphertext and its interactive preparation | `../lattice-tibe/main.tex`, its comparison table |
+| That the shuffle paper's list is of commitments to one-time keys | `../shuffle/main.tex` |
 
 Taken from the old draft or `OUTLINE-NOTES.md` and not re-read at the source by this rewrite: the Ethereum facts
 (the 1/4096 penalty, 64 to 95 slots to finality, the fast-confirmation quotation and its assumptions); the drand
@@ -101,7 +101,7 @@ reservation.
 11. **Subtitle.** Was "Committed ML-KEM key schedules, ticketed lanes, and a post-quantum encrypted mempool at 32
     bytes per committee member". Now "Committed ML-KEM key schedules, and their secrecy when corruption follows
     the ciphertext". Four sibling papers cite the old full title in their bibliographies.
-12. **Bibliography.** The paper reads `../refs.bib` and three entries of `refs-extra.bib` (the key-generation,
+12. **Bibliography.** The paper reads `refs.bib` and three entries that were in a second file and are in `refs.bib` now (the key-generation,
     lattice and shuffle companions, with titles taken from their `main.tex`). All 48 works that the old draft
     cites are still cited.
 
@@ -185,7 +185,7 @@ that the parent's figures stay as the old draft has them.
 
 ### Statements changed because the session changed (section 3 of these notes, applied)
 
-Source: `../OUTLINE-NOTES.md`, "Revision 6 input", read against the theory files in the session
+Source: `OUTLINE-NOTES.md`, "Revision 6 input", read against the theory files in the session
 `Consensus_Release_A` (theory headers and theorem statements; no build was run for this pass). The outline notes
 record a build of the session under its own name on 22 December and say that the tree is not committed.
 
@@ -209,7 +209,7 @@ without the sum over sets.
 
 ### Prior art for the machine-checked proofs
 
-`../../PRIOR-ART-MECHANIZED.md`, section 1. The novelty paragraph now says: among published papers and preprints
+`../PRIOR-ART-MECHANIZED.md`, section 1. The novelty paragraph now says: among published papers and preprints
 we know of no earlier machine-checked security proof of a threshold encryption or threshold decryption scheme, with
 or without joint setup. It cites the two nearest works, each read in the local ePrint mirror for this pass (title
 page and abstract): ePrint 2026/3186 (EasyCrypt proofs for stake-based threshold multisignatures, adaptive
