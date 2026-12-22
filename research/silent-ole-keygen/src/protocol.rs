@@ -22,7 +22,7 @@
 use crate::{
     auth::{self, Identities, Kind, SIGNATURE_BITS},
     corr::{CorrAudit, Correlations},
-    field::{ExtField, PrimeField, least_non_residue, mask_mul},
+    field::{ExtField, Field, PrimeField, least_non_residue, mask_mul},
     rng::{Hash, Rng, h256},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,12 +76,12 @@ fn leaf<F: PrimeField>(slot: usize, value: &[F], salt: &Hash) -> Hash {
     h256(&[b"mu leaf", &(slot as u64).to_le_bytes(), salt, &bytes])
 }
 
-struct MuTree {
-    nodes: Vec<Hash>,
+pub(crate) struct MuTree {
+    pub(crate) nodes: Vec<Hash>,
     salts: Vec<Hash>,
 }
 impl MuTree {
-    fn new<F: PrimeField>(mu: &[Vec<F>], slots: usize, key: Hash, session: Hash) -> Self {
+    pub(crate) fn new<F: PrimeField>(mu: &[Vec<F>], slots: usize, key: Hash, session: Hash) -> Self {
         let n = slots.next_power_of_two();
         let mut nodes = vec![[0; 32]; 2 * n];
         let mut salts = vec![[0; 32]; slots];
@@ -96,7 +96,7 @@ impl MuTree {
         }
         Self { nodes, salts }
     }
-    fn open<F: PrimeField>(&self, mu: &[Vec<F>], slot: usize) -> MuProof<F> {
+    pub(crate) fn open<F: PrimeField>(&self, mu: &[Vec<F>], slot: usize) -> MuProof<F> {
         let mut j = self.nodes.len() / 2 + slot;
         let mut path = Vec::new();
         while j > 1 {
@@ -111,9 +111,13 @@ impl<F: PrimeField> MuProof<F> {
         if self.value.len() != d || self.path.len() != slots.next_power_of_two().ilog2() as usize {
             return false;
         }
+        // The root is the sender's own: it binds the value, not the value's form.
+        if !canonical(&self.value) {
+            return false;
+        }
         let mut h = leaf(k, &self.value, &self.salt);
         for sibling in &self.path {
-            let (l, r) = if k % 2 == 0 { (&h, sibling) } else { (sibling, &h) };
+            let (l, r) = if k.is_multiple_of(2) { (&h, sibling) } else { (sibling, &h) };
             h = h256(&[b"mu node", l, r]);
             k /= 2;
         }
@@ -361,6 +365,11 @@ fn enc_k<F: PrimeField, K: ExtField<F>>(out: &mut Vec<u8>, v: &[K]) {
         enc_f(out, &x.limbs());
     }
 }
+/// Every value is a reduced field element. Checked on each vector another party sent, before any
+/// arithmetic on it: the field operations are defined on reduced values only.
+fn canonical<T: Field>(v: &[T]) -> bool {
+    v.iter().all(|x| x.is_canonical())
+}
 fn hash_products<F: PrimeField>(m: &ProductOpen<F>) -> Hash {
     let mut b = Vec::new();
     enc_f(&mut b, &m.w);
@@ -370,7 +379,7 @@ fn hash_products<F: PrimeField>(m: &ProductOpen<F>) -> Hash {
     enc_f(&mut b, &m.total);
     h256(&[b"products", &b, &m.root])
 }
-fn hash_share<F: PrimeField, K: ExtField<F>>(mode: Commitments, tag: &[u8], v: &[F], blind: K, nonce: &Hash) -> Hash {
+pub(crate) fn hash_share<F: PrimeField, K: ExtField<F>>(mode: Commitments, tag: &[u8], v: &[F], blind: K, nonce: &Hash) -> Hash {
     if mode == Commitments::Ideal {
         return h256(&[b"ideal commitment", tag]);
     }
@@ -674,6 +683,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
                     || m.c.len() != d
                     || m.c.iter().any(|v| v.len() != masked)
                     || hash_products(m) != public.product_commits[i]
+                    || !canonical(&m.w)
+                    || !canonical(&m.total)
+                    || m.c.iter().any(|v| !canonical(v))
             })
         })
         .map(|i| setup.committee[i])
@@ -773,6 +785,14 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
                 let mut sent = honest;
                 if corrupt.contains(&d) {
                     adv.act(d, Msg::Deal { round, to: j, share: &mut sent }, &public);
+                }
+                if !sent.is_canonical() {
+                    if j != d {
+                        // The recipient holds the dealer's commitment to this value and its salt.
+                        return session(direct(Stage::Deal, [d].into()), traffic, public, Vec::new());
+                    }
+                    // The dealer's own share never leaves it: only the residue means anything.
+                    sent = F::from_u64(sent.to_u32() as u64);
                 }
                 dev.note(d, sent != honest);
                 share[d][round][j] = sent;
@@ -882,6 +902,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             enc_f(&mut body, &d);
             body
         });
+        if !canonical(&d) {
+            return session(direct(Stage::Conversion, [v].into()), traffic, public, dealt_to);
+        }
         public.conv_opens.push(d);
     }
     let opened: Vec<F> = (0..keys * conv).map(|g| public.conv_opens.iter().fold(F::ZERO, |s, d| s + d[g])).collect();
@@ -967,6 +990,9 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
             enc_k(&mut body, &ft);
             body
         });
+        if !canonical(&fs) || !canonical(&ft) {
+            return session(direct(Stage::Fingerprint, [j].into()), traffic, public, dealt_to);
+        }
         public.fingerprints.push((fs, ft));
     }
     let mut at_zero = Vec::new();
@@ -1046,7 +1072,7 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
         }
     }
     let unopened: BTreeSet<usize> = (0..members)
-        .filter(|&i| public.sigma_opens[i].is_none_or(|s| hash_sigma(s) != public.sigma_commits[i]))
+        .filter(|&i| public.sigma_opens[i].is_none_or(|s| hash_sigma(s) != public.sigma_commits[i] || !s.is_canonical()))
         .map(|i| setup.committee[i])
         .collect();
     if !unopened.is_empty() {
@@ -1099,6 +1125,8 @@ pub fn run<F: PrimeField, K: ExtField<F>, S: Shape<F>>(
                     ))
                 && (0..keys).all(|k| {
                     p.public[k].len() == public_len
+                        && canonical(&p.public[k])
+                        && p.blind[k].is_canonical()
                         && match mode {
                             Commitments::Hash => {
                                 hash_share(mode, b"public", &p.public[k], p.blind[k], &p.nonce[k])
@@ -1163,7 +1191,8 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
     pub fn release(&mut self, key: usize, adv: &mut dyn Adversary<F, K>) -> Option<(Vec<F>, BTreeSet<usize>)> {
         let corrupt = adv.corrupt().clone();
         let points: Vec<F> = (1..=self.n as u64).map(F::from_u64).collect();
-        let len = self.stored[0][key].len();
+        // No stored shares: the session gave no keys, or not this one.
+        let len = self.stored.first()?.get(key)?.len();
         let mut posts = Vec::new();
         let mut bad = BTreeSet::new();
         for j in 0..self.n {
@@ -1202,6 +1231,8 @@ impl<F: PrimeField, K: ExtField<F>> Session<F, K> {
                                 && *p == honest
                         }
                     }
+                    && canonical(&p.stored)
+                    && p.blind.is_canonical()
                     && dot_fk(&self.stored_challenge[key], &p.stored) + p.blind == self.public.fingerprints[j].0[key]
             });
             if !valid {

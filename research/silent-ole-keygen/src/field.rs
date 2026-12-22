@@ -14,6 +14,9 @@ pub trait Field:
     const ZERO: Self;
     const ONE: Self;
     fn inv(self) -> Self;
+    /// Whether the representation is the element's one reduced form. The arithmetic assumes it;
+    /// a value from another party is checked before it is used.
+    fn is_canonical(self) -> bool;
     fn neg(self) -> Self {
         Self::ZERO - self
     }
@@ -57,6 +60,9 @@ impl Field for F {
     fn inv(self) -> Self {
         F::inv(self)
     }
+    fn is_canonical(self) -> bool {
+        (self.0 as u32) < Q
+    }
 }
 
 impl PrimeField for F {
@@ -77,8 +83,8 @@ impl PrimeField for F {
             }
             t
         });
-        let v = TABLE[self.0 as usize];
-        (v != 0).then_some(F(v))
+        // A value at or above `q` is no element and has no root.
+        TABLE.get(self.0 as usize).filter(|&&v| v != 0).map(|&v| F(v))
     }
 }
 
@@ -87,6 +93,9 @@ impl Field for Ext {
     const ONE: Self = Ext::ONE;
     fn inv(self) -> Self {
         Ext::inv(self)
+    }
+    fn is_canonical(self) -> bool {
+        self.0.iter().all(|x| x.is_canonical())
     }
 }
 
@@ -141,6 +150,9 @@ impl<const P: u32> Field for Fp<P> {
             e >>= 1;
         }
         r
+    }
+    fn is_canonical(self) -> bool {
+        self.0 < P
     }
 }
 impl<const P: u32> PrimeField for Fp<P> {

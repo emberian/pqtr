@@ -106,14 +106,14 @@ impl Wire<'_> {
                 sent
             }
             Mode::Replay(log) => {
-                if let Some(&(at, sent)) = log.edits.get(self.cursor) {
-                    if index == at {
-                        self.cursor += 1;
-                        if sent != expected {
-                            self.first.get_or_insert(side);
-                        }
-                        return sent;
+                if let Some(&(at, sent)) = log.edits.get(self.cursor)
+                    && index == at
+                {
+                    self.cursor += 1;
+                    if sent != expected {
+                        self.first.get_or_insert(side);
                     }
+                    return sent;
                 }
                 expected
             }

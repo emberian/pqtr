@@ -97,6 +97,6 @@ impl<F: crate::field::PrimeField> Shape<F> for Toy {
         vec![vals[0]]
     }
     fn public_from_vals(&self, _: &Hash, vals: &[F]) -> Vec<F> {
-        if self.0 == 1 { vec![vals[0] - vals[0]] } else { vec![vals.iter().fold(F::ZERO, |s, &v| s + v)] }
+        if self.0 == 1 { vec![F::ZERO] } else { vec![vals.iter().fold(F::ZERO, |s, &v| s + v)] }
     }
 }

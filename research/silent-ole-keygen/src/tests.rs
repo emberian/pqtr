@@ -4,8 +4,8 @@ use crate::{
     mlkem::{MlKem768, Toy, decapsulation_key, encapsulation_key},
     pcg::{DealtPcg, QaParams, Set, Tamper},
     protocol::{
-        Abort, Adversary, Blame, Commitments, FnAdversary, Honest, Msg, Outcome, PrfCoins, ProductOpen, Public, Session,
-        Setup, Shape, SharedCoins, Stage, check_products, lagrange_rows, run,
+        Abort, Adversary, Blame, Commitments, FnAdversary, Honest, Msg, MuTree, Outcome, PrfCoins, ProductOpen, Public,
+        Session, Setup, Shape, SharedCoins, Stage, check_products, hash_share, lagrange_rows, run,
     },
     rng::{Hash, Rng, Tape, h256},
     setup::{Fault, Message},
@@ -761,10 +761,10 @@ fn signed_envelopes_reject_mutations_at_every_stage() {
         let mut adv = adversary(
             &[1],
             Box::new(move |_, msg, _| {
-                if let Msg::Signature { kind: k, signature } = msg {
-                    if k == kind {
-                        signature[0] ^= 1;
-                    }
+                if let Msg::Signature { kind: k, signature } = msg
+                    && k == kind
+                {
+                    signature[0] ^= 1;
                 }
             }),
         );
@@ -796,13 +796,278 @@ fn private_deal_openings_bind_each_recipient() {
         let mut adv = adversary(
             &[3],
             Box::new(move |_, msg, _| {
-                if let Msg::DealOpening { to, salt } = msg {
-                    if to == recipient {
-                        salt[0] ^= 1;
-                    }
+                if let Msg::DealOpening { to, salt } = msg
+                    && to == recipient
+                {
+                    salt[0] ^= 1;
                 }
             }),
         );
         assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Deal, only(3)));
     }
+}
+
+/// `x + q`: the same residue as `x`, and not a field element.
+fn lifted(x: F) -> F {
+    F(x.0 + 3329)
+}
+
+#[test]
+fn canonical_root_inv_is_total() {
+    use crate::field::PrimeField;
+    assert_eq!(F(4).canonical_root_inv(), Some(F::inv(F(2))));
+    assert_eq!(F(0).canonical_root_inv(), None);
+    for x in [3329, 3330, 3329 + 4, 6657, u16::MAX] {
+        assert_eq!(F(x).canonical_root_inv(), None, "{x}");
+    }
+}
+
+/// A member's term is the last one added to each sum when it is last in committee order, so a
+/// lifted share of `x^2` leaves the opened square at or above `q` in about half of the slots.
+#[test]
+fn a_non_canonical_product_share_is_blamed_at_the_opening() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"canonical products");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"canonical"]));
+    for part in 0..3 {
+        let mut adv = adversary(
+            &[2],
+            Box::new(move |_, msg, _| {
+                if let Msg::Products(m) = msg {
+                    match part {
+                        0 => m.w[..64].iter_mut().for_each(|x| *x = lifted(*x)),
+                        1 => m.c[0][..64].iter_mut().for_each(|x| *x = lifted(*x)),
+                        _ => m.total[0] = lifted(m.total[0]),
+                    }
+                }
+            }),
+        );
+        assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Products, only(2)), "part {part}");
+    }
+}
+
+/// The root of the mask tree is the member's own, so it can commit to leaves that are not field
+/// elements and open them with valid paths.
+#[test]
+fn a_non_canonical_zero_opening_is_blamed_under_the_senders_own_root() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"zero slots");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let masked = corr.slots() - st.blind_slots();
+    let mut mu = corr.member(2).mu.clone();
+    mu[0].iter_mut().for_each(|x| *x = F(u16::MAX));
+    let tree = MuTree::new(&mu, masked, corr.salt_key(2), st.session);
+    let mut opened = 0;
+    let mut adv = adversary(
+        &[2],
+        Box::new(|_, msg, public| match msg {
+            Msg::Products(m) => m.root = tree.nodes[1],
+            Msg::ZeroOpenings(proofs) => {
+                let square = |k: usize| public.product_opens.iter().flatten().fold(F(0), |a, m| a + m.w[k]);
+                *proofs = (0..masked).filter(|&k| square(k) == F(0)).map(|k| tree.open(&mu, k)).collect();
+                opened = proofs.len();
+            }
+            _ => {}
+        }),
+    );
+    let s = run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv);
+    drop(adv);
+    assert!(opened > 0);
+    assert_eq!(blamed(&s), (Stage::Products, only(2)));
+}
+
+/// A dealer's explicit share reaches one validator. That validator holds the dealer's signed
+/// commitment to it and its salt, so a value that is not an element convicts the dealer. The
+/// dealer's own share is its own state: its representation is nobody's business.
+#[test]
+fn a_non_canonical_dealt_share_is_blamed_on_its_dealer() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"canonical deal");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"canonical"]));
+    let mut done = false;
+    let mut adv = adversary(
+        &[3],
+        Box::new(|_, msg, _| {
+            if let Msg::Deal { to, share, .. } = msg
+                && to != 3
+                && !done
+            {
+                *share = lifted(*share);
+                done = true;
+            }
+        }),
+    );
+    assert_eq!(blamed(&run(&st, &mut coins(), &mut adv)), (Stage::Deal, only(3)));
+    let mut adv = adversary(
+        &[3],
+        Box::new(|_, msg, _| {
+            if let Msg::Deal { to: 3, share, .. } = msg {
+                *share = lifted(*share);
+            }
+        }),
+    );
+    let mut s = run(&st, &mut coins(), &mut adv);
+    assert_keys_ok(&mut s, &mut Honest::new());
+}
+
+#[test]
+fn a_non_canonical_conversion_opening_is_blamed_on_its_sender() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"canonical conversion");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let mut adv = adversary(
+        &[1],
+        Box::new(|_, msg, _| {
+            if let Msg::ConvOpen(d) = msg {
+                d[0] = lifted(d[0]);
+            }
+        }),
+    );
+    assert_eq!(blamed(&run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv)), (Stage::Conversion, only(1)));
+}
+
+#[test]
+fn a_non_canonical_fingerprint_is_blamed_on_its_sender() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"canonical fingerprint");
+    let st = setup(4, 3, 1, &shape, &corr);
+    for which in 0..2 {
+        let mut adv = adversary(
+            &[1],
+            Box::new(move |_, msg, _| {
+                if let Msg::Fingerprint { stored, public } = msg {
+                    let limb = if which == 0 { &mut stored[0].0[0] } else { &mut public[0].0[12] };
+                    *limb = lifted(*limb);
+                }
+            }),
+        );
+        let s = run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv);
+        assert_eq!(blamed(&s), (Stage::Fingerprint, only(1)), "which {which}");
+    }
+}
+
+/// The first member's term is the first one added to the sum of the MAC shares, and one addition
+/// reduces it: before the check a lifted share went through with nobody named.
+#[test]
+fn a_non_canonical_mac_share_is_blamed_on_its_sender() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"canonical mac");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let mut adv = adversary(
+        &[0],
+        Box::new(|_, msg, _| {
+            if let Msg::Sigma(s) = msg {
+                s.0[0] = lifted(s.0[0]);
+            }
+        }),
+    );
+    assert_eq!(blamed(&run(&st, &mut PrfCoins(h256(&[b"canonical"])), &mut adv)), (Stage::Mac, only(0)));
+}
+
+/// A validator that commits to a second encoding of its share of the public vector and opens it.
+/// The fingerprint is the same for both encodings.
+#[test]
+fn a_non_canonical_output_share_is_rejected_under_the_senders_own_commitment() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"canonical output");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"canonical"]));
+    let mut honest = run(&st, &mut coins(), &mut Honest::new());
+    let ek = assert_keys_ok(&mut honest, &mut Honest::new());
+    let open = honest.public.t_opens[1].clone().unwrap();
+    for which in 0..2 {
+        let (mut public, mut blind) = (open.public[0].clone(), open.blind[0]);
+        if which == 0 {
+            public[0] = lifted(public[0]);
+        } else {
+            blind.0[0] = lifted(blind.0[0]);
+        }
+        let commit = hash_share(Commitments::Hash, b"public", &public, blind, &open.nonce[0]);
+        let mut adv = adversary(
+            &[1],
+            Box::new(|_, msg, _| match msg {
+                Msg::ShareCommit { public: commits, .. } => commits[0] = commit,
+                Msg::TOpen(Some(post)) => {
+                    post.public[0] = public.clone();
+                    post.blind[0] = blind;
+                }
+                _ => {}
+            }),
+        );
+        let s = run(&st, &mut coins(), &mut adv);
+        drop(adv);
+        assert_eq!(s.bad_output_shares, [1].into(), "which {which}");
+        let Outcome::Keys(keys) = &s.outcome else { panic!("no keys") };
+        assert_eq!(encapsulation_key(&keys[0].seed, &keys[0].public), ek[0]);
+    }
+}
+
+#[test]
+fn a_non_canonical_released_share_is_rejected_under_the_senders_own_commitment() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"canonical release");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"canonical"]));
+    let mut honest = run(&st, &mut coins(), &mut Honest::new());
+    let mut seen = None;
+    let mut spy = adversary(
+        &[1],
+        Box::new(|_, msg, _| {
+            if let Msg::Release(Some(post)) = msg {
+                seen = Some(post.clone());
+            }
+        }),
+    );
+    let (want, _) = honest.release(0, &mut spy).unwrap();
+    drop(spy);
+    let post = seen.unwrap();
+    for which in 0..2 {
+        let (mut stored, mut blind) = (post.stored.clone(), post.blind);
+        if which == 0 {
+            stored[0] = lifted(stored[0]);
+        } else {
+            blind.0[0] = lifted(blind.0[0]);
+        }
+        let commit = hash_share(Commitments::Hash, b"stored", &stored, blind, &post.nonce);
+        let mut adv = adversary(
+            &[1],
+            Box::new(|_, msg, _| match msg {
+                Msg::ShareCommit { stored: commits, .. } => commits[0] = commit,
+                Msg::Release(Some(post)) => {
+                    post.stored = stored.clone();
+                    post.blind = blind;
+                }
+                _ => {}
+            }),
+        );
+        let mut s = run(&st, &mut coins(), &mut adv);
+        assert!(matches!(s.outcome, Outcome::Keys(_)));
+        let (got, rejected) = s.release(0, &mut adv).unwrap();
+        assert_eq!(rejected, [1].into(), "which {which}");
+        assert_eq!(got, want);
+    }
+}
+
+#[test]
+fn release_on_a_session_without_that_key_returns_none() {
+    let shape = MlKem768::new();
+    let corr = ideal(3, 1, 4, b"release none");
+    let st = setup(4, 3, 1, &shape, &corr);
+    let coins = || PrfCoins(h256(&[b"canonical"]));
+    let mut adv = adversary(
+        &[1],
+        Box::new(|_, msg, _| {
+            if let Msg::ProductsOpening(m) = msg {
+                *m = None
+            }
+        }),
+    );
+    let mut aborted = run(&st, &mut coins(), &mut adv);
+    assert!(matches!(aborted.outcome, Outcome::Abort(_)));
+    assert_eq!(aborted.release(0, &mut Honest::new()), None);
+    let mut s = run(&st, &mut coins(), &mut Honest::new());
+    assert_eq!(s.release(1, &mut Honest::new()), None);
+    assert!(s.release(0, &mut Honest::new()).is_some());
 }
