@@ -193,6 +193,28 @@ pub(crate) fn single_root(bits: u8, j: u32, leaf: Hash, path: &[Hash]) -> Result
     merkle::multiproof_root(1 << bits, &[(j, leaf)], path).ok_or(Error::WrongRoot)
 }
 
+/// Ticket j's seed from the tag's node, as [TicketTable::build] makes it,
+/// if it is the seed this table commits: a node of another master is
+/// refused. Keccak only.
+pub(crate) fn committed_seed(
+    table: &TicketTable,
+    node: &[u8; 32],
+    member: Member,
+    ticket: Ticket,
+) -> Result<Zeroizing<[u8; 64]>, Error> {
+    let mut leaf = Zeroizing::new(*node);
+    for d in 0..ticket.bits {
+        leaf = child(&leaf, (ticket.index >> (ticket.bits - 1 - d) & 1) as u8);
+    }
+    let seed = ticket_seed(&leaf, member, ticket.tag, ticket.bits, ticket.index);
+    let path = table.seed_tree.path(ticket.index).ok_or(Error::WrongSlot)?;
+    let root = single_root(ticket.bits, ticket.index, seed_leaf(ticket.index, &seed), &path.siblings)?;
+    if root != table.seed_tree.root() {
+        return Err(Error::WrongRoot);
+    }
+    Ok(seed)
+}
+
 /// One member's public ticket data for one tag: every key and both trees.
 pub(crate) struct TicketTable {
     pub(crate) bits: u8,
@@ -801,6 +823,44 @@ impl ExcludedTicket {
     }
     pub fn decode(data: &[u8]) -> Result<Self, Error> {
         TicketOpening::decode(data).map(Self)
+    }
+}
+
+/// A member's seed for a ticket of a sealed lane ([Kind::Sealed]). Such a
+/// lane is never released: the member uses each ticket key privately and
+/// erases the lane when it closes. Whatever the lane decided, a seed that
+/// generates the key the member committed for the ticket shows that the
+/// member let it out. Anyone who sees the seed can make this evidence from
+/// the published key; checking it takes one ML-KEM key generation, like
+/// [crate::FraudProof]. An honest member never publishes a seed of a sealed
+/// lane ([crate::Master::ticket_release] refuses).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SealedOpening {
+    pub key: PublishedTicketKey,
+    pub seed: [u8; 64],
+}
+
+impl SealedOpening {
+    pub fn verify(&self, c: &Commitment) -> Result<(), Error> {
+        if self.key.ticket.tag.kind != Kind::Sealed {
+            return Err(Error::NotSealed);
+        }
+        self.key.verify(c, self.key.ticket)?;
+        if *kem::generate_key_pair(self.seed).pk() != self.key.key {
+            return Err(Error::KeyMismatch);
+        }
+        Ok(())
+    }
+
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let mut out = self.key.encode()?;
+        out.extend(self.seed);
+        Ok(out)
+    }
+    pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
+        let key = PublishedTicketKey::read(&mut data).ok_or(Error::InvalidEncoding)?;
+        let seed = take(&mut data).filter(|_| data.is_empty()).ok_or(Error::InvalidEncoding)?;
+        Ok(Self { key, seed })
     }
 }
 

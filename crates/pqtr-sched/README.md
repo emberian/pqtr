@@ -209,6 +209,27 @@ grows by 5 bytes; a cell adds its reservation and a one-time signature,
 one node and two hashes, 192 bytes. For 1,024 tickets scattered at random
 it is about 892 nodes and 1,543 hashes, 82 kB, so 8.2 MB over all members.
 
+### Sealed lanes
+
+A lane of kind `Sealed` is ticketed and never released. Reservation, cells
+and the decision are those of any ticketed lane; the lane has one outcome
+and only the clock closes it. What differs is the member's side:
+
+* While the lane is open a member takes a ticket's seed for itself
+  (`Master::sealed_seed`) and uses the key privately, for example to read
+  what the ticket's holder sent it and to answer.
+* `Master::ticket_release` and `Master::release` refuse a sealed tag.
+  `Master::resolve_tickets`, the release rule, publishes nothing on a sealed
+  lane whatever the decision lists, and erases the lane.
+* A seed that gets out is evidence against its member: `SealedOpening` is
+  the published key of a ticket with a seed that generates it, checked with
+  one ML-KEM key generation (`Resolver::verify_sealed` also checks the
+  lane's founding). An honest member has no way to make one after the lane
+  closes, and no reason to before.
+
+A sealed tag cannot be committed without tickets, and a sealed lane cannot
+be founded without them.
+
 ## Trust boundary
 
 Give each member an independent random 32-byte master. For persistence
@@ -262,7 +283,7 @@ D is SHA3-256 and X is SHAKE256.
 * S = `pqtr/v1/slot` || chain:u64 || epoch:u64 || lane:u64 || outcome:u32
   (the slot's `round` field is the lane). T = kind:u8 || S, 41 bytes, with
   kinds 0 own chain, 1 clock, 2 light client, 3 signed packets,
-  4 notarized, 5 aggregate. The path of T is chain, epoch, kind, lane,
+  4 notarized, 5 aggregate, 6 sealed. The path of T is chain, epoch, kind, lane,
   outcome, big-endian, 232 bits; tags sort by path and are unique within
   one chain and epoch. Two tags conflict when only the outcome differs.
 * Master: a GGM tree. A node's children are the two halves of
@@ -494,7 +515,7 @@ last outcome (failure; for a clock lane its only outcome). Admission means
 the block that admits the outcome is decided. Operators release exactly the
 admitted tag with `Master::resolve`, after their own local commit of that
 block (see the timing rule above), which then punctures the lane. Aggregate
-tags are never released. An aggregate lane (`Resolver::found_aggregate`) has
+and sealed tags are never released. An aggregate lane (`Resolver::found_aggregate`) has
 one outcome and resolves to a batch: the block that lists the orders of a
 linear release fixes their batch digest (`Resolver::submit_batch`), before
 the deadline and at most once, and the lane's `Decision` carries it.

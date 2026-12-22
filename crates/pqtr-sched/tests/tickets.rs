@@ -1539,6 +1539,113 @@ fn honest_member_is_never_framed() {
 /// The default space: 4,096 tickets, a quarter of them included. A prefix
 /// costs one node and two hashes; a scattered set costs most of a node per
 /// ticket.
+/// A sealed lane: ticketed, closed by the clock, never released. Owners
+/// reserve and post cells as on any ticketed lane and the decision lists
+/// the tickets. A member takes a ticket's seed for its own use while the
+/// lane is open. The release rule publishes nothing and erases the lane;
+/// asking for a release is refused; a seed that gets out is evidence.
+#[test]
+fn sealed_lane_is_never_released() {
+    let sealed = |lane: u64| Tag::new(Kind::Sealed, tag(lane, 0).slot);
+    let t = sealed(5);
+    let plain = tag(6, 1);
+    // A sealed tag has tickets or it is refused, by the member and the chain.
+    let m = Master::generate().unwrap();
+    assert_eq!(m.commit(0, &[t]).err(), Some(Error::InvalidEpoch));
+    let mut ops = operators(N, &[], &[(t, BITS), (plain, BITS)]);
+    let res = |kind, outcomes| Resolution { kind, outcomes, deadline: 50, verifier: vec![] };
+    let mut chain = Chain::new(&[plain.lane()]);
+    assert_eq!(chain.resolver.found(5, res(Kind::Sealed, 1)).err(), Some(Error::InvalidAccess));
+    let two = chain.resolver.found_ticketed(5, res(Kind::Sealed, 2), BITS, chain.policy.clone());
+    assert_eq!(two.err(), Some(Error::InvalidAccess));
+    chain.resolver.found_ticketed(5, res(Kind::Sealed, 1), BITS, chain.policy.clone()).unwrap();
+
+    // Three tickets reserved, cells for 0 and 2.
+    let mut reserved = vec![];
+    for j in 0..3u8 {
+        let s = Sender::new(40 + j);
+        let r = chain.reserve(t, s.holder());
+        assert_eq!(r.ticket.index, u32::from(j));
+        if j != 1 {
+            let one = Access::ticket_threshold(r.ticket, 1, &keys(&ops, r.ticket)).unwrap();
+            chain.admit(&s.sign(r, one.encrypt(b"ctx", b"x").unwrap())).unwrap();
+        }
+        reserved.push(r.ticket);
+    }
+    // While the lane is open each member derives its own keys, and they
+    // are the published ones. Nothing else of the master gives them.
+    for o in &ops {
+        for &ticket in &reserved {
+            let seed = o.master.sealed_seed(&o.epoch, ticket).unwrap();
+            let published = o.epoch.publish_ticket(ticket).unwrap();
+            assert_eq!(*kem::generate_key_pair(*seed).pk(), published.key);
+        }
+        // Not for a ticketed tag that is released, a ticket outside the
+        // space, or another member's epoch.
+        let other = Ticket::new(plain, BITS, 0).unwrap();
+        assert_eq!(o.master.sealed_seed(&o.epoch, other).err(), Some(Error::WrongSlot));
+        let wide = Ticket { bits: BITS + 1, ..reserved[0] };
+        assert_eq!(o.master.sealed_seed(&o.epoch, wide).err(), Some(Error::WrongSlot));
+        assert_eq!(o.master.ticket_release(&o.epoch, t, &[0, 2]).err(), Some(Error::NotReleasable));
+        assert_eq!(o.master.release(&o.epoch, t).err(), Some(Error::NotReleasable));
+    }
+    let stranger = Master::generate().unwrap();
+    assert_eq!(stranger.sealed_seed(&ops[0].epoch, reserved[0]).err(), Some(Error::WrongRoot));
+
+    // Evidence cannot close the lane; the clock does, and the block is
+    // committed before anyone acts on it.
+    struct Closer;
+    impl Evidence for Closer {
+        fn kind(&self) -> Kind {
+            Kind::Sealed
+        }
+        fn outcome(&self, _: &[u8], _: Tag, _: &[u8]) -> Option<u32> {
+            Some(0)
+        }
+    }
+    let h = chain.block();
+    assert_eq!(
+        chain.resolver.submit(Kind::Sealed, 5, h, &[0], &Closer).err(),
+        Some(Error::RejectedEvidence)
+    );
+    assert_eq!(chain.resolver.decision(Kind::Sealed, 5), Err(Error::NotDecided));
+    assert_eq!(chain.resolver.tick(50).unwrap(), vec![t]);
+    chain.resolver.commit(50).unwrap();
+    let d = chain.resolver.decision(Kind::Sealed, 5).unwrap();
+    assert_eq!((d.tag(), d.included()), (t, Some(&[0u32, 2][..])));
+
+    // A seed that a member lets out: anyone makes the evidence from the
+    // published key. A seed of another ticket, or of a released kind, is none.
+    let leaked = *ops[1].master.sealed_seed(&ops[1].epoch, reserved[2]).unwrap();
+    let c = ops[1].epoch.commitment();
+    let key = ops[1].epoch.publish_ticket(reserved[2]).unwrap();
+    let evidence = SealedOpening { key, seed: leaked };
+    assert_eq!(evidence.verify(&c), Ok(()));
+    assert_eq!(chain.resolver.verify_sealed(&evidence, &c), Ok(()));
+    assert_eq!(SealedOpening::decode(&evidence.encode().unwrap()), Ok(evidence.clone()));
+    assert_eq!(evidence.verify(&ops[0].epoch.commitment()), Err(Error::WrongMember));
+    let wrong = SealedOpening { key: ops[1].epoch.publish_ticket(reserved[0]).unwrap(), seed: leaked };
+    assert_eq!(wrong.verify(&c), Err(Error::KeyMismatch));
+    let open_kind = Ticket::new(plain, BITS, 0).unwrap();
+    let released = ops[1].master.ticket_release(&ops[1].epoch, plain, &[0]).unwrap();
+    let public = SealedOpening {
+        key: ops[1].epoch.publish_ticket(open_kind).unwrap(),
+        seed: *released.seed(0).unwrap(),
+    };
+    assert_eq!(public.verify(&c), Err(Error::NotSealed));
+    assert_eq!(chain.resolver.verify_sealed(&public, &c), Err(Error::NotSealed));
+
+    // The standard release rule on the decision: nothing comes out, and
+    // the lane is gone from every master.
+    for o in &mut ops {
+        assert_eq!(o.master.resolve_tickets(&o.epoch, &d), Ok(None));
+        assert_eq!(o.master.sealed_seed(&o.epoch, reserved[0]).err(), Some(Error::Punctured));
+        assert!(!o.master.covers(t));
+        // The other lane is untouched.
+        assert!(o.master.ticket_release(&o.epoch, plain, &[1]).is_ok());
+    }
+}
+
 #[test]
 fn default_space_prefix_and_scattered() {
     let lane = tag(130, 0);

@@ -25,6 +25,13 @@ pub enum Kind {
     /// Private use only: the slot key decapsulates mask shares for a linear
     /// release (`linear`). Its seed is never released.
     Aggregate = 5,
+    /// Private use only, and ticketed: a ticket's key decapsulates what the
+    /// ticket's holder sends the member while the lane is open. The lane
+    /// closes at its deadline and resolves to the list of tickets that
+    /// brought a cell. No seed of it is ever released: the release rule
+    /// erases the lane and publishes nothing, and a published seed of one
+    /// of its tickets is evidence against the member ([crate::SealedOpening]).
+    Sealed = 6,
 }
 
 impl Kind {
@@ -36,6 +43,7 @@ impl Kind {
             3 => Self::Packets,
             4 => Self::Notarized,
             5 => Self::Aggregate,
+            6 => Self::Sealed,
             _ => return None,
         })
     }

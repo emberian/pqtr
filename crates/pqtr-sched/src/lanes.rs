@@ -72,8 +72,9 @@ impl Resolution {
     fn valid(&self) -> bool {
         match self.kind {
             // An aggregate lane has one outcome, "summed"; what it resolves
-            // to is the batch.
-            Kind::Clock | Kind::Aggregate => self.outcomes == 1,
+            // to is the batch. A sealed lane has one, "closed"; what it
+            // resolves to is its ticket list.
+            Kind::Clock | Kind::Aggregate | Kind::Sealed => self.outcomes == 1,
             _ => self.outcomes >= 2,
         }
     }
@@ -399,6 +400,22 @@ impl Resolver {
         book.holder(ticket.tag.outcome(), ticket.index)
     }
 
+    /// Check a published seed of a sealed lane's ticket against the lane's
+    /// founding: the lane is sealed with this ticket space, and the seed
+    /// generates the member's key for the ticket. No decision is needed,
+    /// because no decision releases anything of a sealed lane.
+    pub fn verify_sealed(&self, evidence: &crate::SealedOpening, c: &Commitment) -> Result<(), Error> {
+        let t = evidence.key.ticket;
+        if t.tag.kind != Kind::Sealed {
+            return Err(Error::NotSealed);
+        }
+        let l = self.lanes.get(&(t.tag.kind, t.tag.lane())).ok_or(Error::WrongLane)?;
+        if l.book.as_ref().is_none_or(|b| b.bits != t.bits) || t.tag != self.tag(t.tag.kind, t.tag.lane(), 0) {
+            return Err(Error::WrongSlot);
+        }
+        evidence.verify(c)
+    }
+
     /// Check over-release evidence against the lane's own decision. The
     /// opening shows that its member published a ticket seed of this lane
     /// that the decision does not release: a ticket of the decided tag
@@ -442,7 +459,8 @@ impl Resolver {
         digest: Hash,
         book: Option<TicketBook>,
     ) -> Result<Hash, Error> {
-        if !resolution.valid() {
+        // A sealed lane is nothing without tickets.
+        if !resolution.valid() || (resolution.kind == Kind::Sealed && book.is_none()) {
             return Err(Error::InvalidAccess);
         }
         let key = (resolution.kind, lane);
@@ -484,7 +502,7 @@ impl Resolver {
         }
         let outcome = verifier
             .outcome(&l.resolution.verifier, probe, evidence)
-            .filter(|&o| kind != Kind::Clock && o < l.resolution.failure())
+            .filter(|&o| !matches!(kind, Kind::Clock | Kind::Sealed) && o < l.resolution.failure())
             .ok_or(Error::RejectedEvidence)?;
         l.admitted = Some((outcome, height));
         Ok(self.tag(kind, lane, outcome))

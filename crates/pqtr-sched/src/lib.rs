@@ -36,8 +36,8 @@ pub use rows::{RowEntry, RowFraud, RowOpening, RowRecord, TicketColumn, TicketRo
 pub use schedule::*;
 pub use tag::{Kind, Tag};
 pub use tickets::{
-    CoverNode, Disclosed, ExcludedTicket, MAX_TICKET_BITS, PublishedTicketKey, Span, TICKET_BITS,
-    Ticket, TicketEquivocation, TicketFraud, TicketOpening, TicketRelease, cover,
+    CoverNode, Disclosed, ExcludedTicket, MAX_TICKET_BITS, PublishedTicketKey, SealedOpening, Span,
+    TICKET_BITS, Ticket, TicketEquivocation, TicketFraud, TicketOpening, TicketRelease, cover,
 };
 use zeroize::Zeroizing;
 
@@ -67,8 +67,10 @@ pub enum Error {
     BodyAuthentication,
     /// The master no longer holds this tag's subtree.
     Punctured,
-    /// Aggregate tags are used privately and never released.
+    /// Aggregate and Sealed tags are used privately and never released.
     NotReleasable,
+    /// The opened ticket is not of a sealed lane, so its seed may be public.
+    NotSealed,
     /// The policy layer checked out; the body needs the recipient's key.
     RecipientOnly,
     /// A lane is unknown, already founded, or already resolved.
