@@ -70,32 +70,14 @@ the randomness each key consumes\par}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
 A sender wants to encrypt to a block that does not exist yet, under one committee key that serves every future
-block, so that the committee opens exactly the block the chain decides. This is threshold identity-based encryption
-with the consensus outcome as the identity. We built one from lattices and report what it costs. The master public
-key is one element of $\mathbb{Z}_q[X]/(X^{4096}+1)$, $q \approx 2^{61}$. The $n = 3f+1$ validators hold
-degree-$f$ Shamir shares of its trapdoor, generated without a dealer. After a validator has decided height $h$ it
-sends a share of a syndrome and then, once $2f+1$ syndrome shares lie on one polynomial, a share of the identity
-key. Anyone decodes the key from $2f+1$ agreeing shares, $f$ wrong or missing shares do not prevent it, and every
-wrong share is signed evidence. Secrecy against $f$ static corruptions is argued in the random-oracle model from
-RLWE, Hint-RLWE and NTRU. Isabelle/CryptHOL checks the parts of that argument that are algebra, counting and
-simulation: the key relation and two attacks as ring identities; that $2f+1$ agreeing shares certify the honest
-polynomial at degree $f$ and nothing at degree $2f$; that over any consensus with agreement an honest validator
-releases for one identity per pool and for no undecided outcome; that an adversary's view of a pool is an exact
-function of four aggregates; and the hybrid that reverses the order of masks and syndrome, for any number of
-adaptive releases, from two named statistical assumptions. The reductions to the lattice problems are proved on paper
-only, at the level of a sketch. The cost is large. Each identity key consumes a pool of shared Gaussian masks that $2f+1$ validators deal in
-advance with proofs of shortness: 19.4\MiB{} received per validator per block at $n = 100$, and about 5.1\GiB{} at
-$n = 2000$. A ciphertext is 74.4\kB{} and a validator sends 100\kB{} after the decision. The first
-implementation dealt each pool with a committee of $f+1$; its $f$ corrupt members and one delayed message then
-give the adversary the master trapdoor. The committee is now $2f+1$ and a pool needs $f+1$ qualified dealers. We argue that the cost is structural: an identity key is a randomized short preimage, and a committee can
-only produce it from shared randomness that is fresh for that identity. We prove two limits on avoiding this and
-report the variants we tried: one message from a matrix of pre-dealt nonces (2.5 times the dealing, a proof with a
-named gap); masks from a threshold pseudorandom function (the master trapdoor from one release); pairwise-masked
-synchronous release (no dealing, shares that cannot be checked); and silent-setup constructions that give up the
-single key. Limits: corruption is static; any $f+1$ validators hold the trapdoor; a key serves $2^{36}$ releases;
-the shortness proof for wide masks is used outside the range its lemma covers; two liveness cases under partial
-synchrony are open; the hardness estimates are classical, for rank-one RLWE over a power-of-two cyclotomic ring of
-degree 4096.\par}
+block, so that the committee opens exactly the block the chain decides. This is threshold identity-based
+encryption with the consensus outcome as the identity. We built one from lattices for $n = 3f+1$ validators,
+without a dealer. Secrecy against $f$ static corruptions is argued on paper in the random-oracle model from
+RLWE, Hint-RLWE and NTRU, and Isabelle/CryptHOL checks the algebra, counting and simulation steps of that
+argument. Each identity key consumes a pool of shared Gaussian masks dealt in advance with proofs of shortness:
+19.4\MiB{} received per validator per block, measured at $n = 100$, and about 5.1\GiB{}, computed, at
+$n = 2000$. We argue that this cost is structural: a committee can produce a randomized short preimage only
+from shared randomness that is fresh for each identity.\par}
 \vspace{2.5ex}
 }]
 
