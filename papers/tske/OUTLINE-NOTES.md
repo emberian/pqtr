@@ -1,0 +1,309 @@
+# TSKE paper: claims, evidence, pending
+
+Draft v0.1.0 of "Slot Keys That 2f Validators Cannot Read" (`main.tex`, `refs.bib`, `main.pdf`), written
+22 December 2026. This file maps each claim of the draft to its evidence and lists what is pending before
+deposit. It is a working note, not part of the paper.
+
+Roots:
+- `PQTR/` = this repository, branch `dev`. The crate is `PQTR/crates/pqtr-tske`; its report is
+  `PQTR/docs/reports/pqtr-tske.md` ("report"; its newest section is "report top", §n of that section "top §n").
+- `CR/` = `docs/papers/consensus-release/` in the dregg-winter-workshop repository: theories under
+  `CR/isabelle/tske/` and `CR/isabelle/lattice/`, proof reports `CR/lanes/L4-crypthol-games/report-isa-tske.md`
+  ("isa-1") and `report-isa-tske-2.md` ("isa-2"), audits `CR/lanes/tske-audit/audit.md` ("cold audit") and
+  `CR/lanes/L4-crypthol-games/audit/audit-4.md`, `audit-4-astra.md`.
+- `mirror` = the local IACR ePrint mirror.
+
+Tags: **RAN-ME** I ran it for this draft. **RAN-LANE** a lane ran it and I read its report or saved output.
+**PROVED** an Isabelle theorem of that name is in the theory files (I grepped every name cited; I rebuilt
+nothing). **READ-ME** I read the primary source for this draft. **ARGUED** reasoning only. **MEMORY** from recall.
+
+## State of the code the paper describes
+
+The paper describes `PQTR/crates/pqtr-tske` at commit `46b977a` (on top of `343f46a` and `8d88df8`):
+- `8d88df8`: signs and one projection matrix per slot after the dealer set closes; test on the signed sum.
+- `343f46a`: a dealer's t leaves phase 2 and appears in phase 6, in a post made by consuming the dealing; the
+  seed of a dealing is erased in phase 1; a seat settles and erases at the verdict on phase 8; share leaves are
+  salted and a release carries the salt.
+- `46b977a`: a named dealer leaves the key and the pool completes in a further projection pass (1 to 3 passes,
+  default 2); `release::generation_beacon` and the rule a beacon must meet.
+
+While the paper was being written the tree went through a version with ten phases (a commitment to t in phase 1,
+a mask on the t tie, phases Open and OpenReveal, a wait Δ). That version was never committed and the paper does
+not describe it.
+
+Read for this draft (READ-ME): `lib.rs`, `params.rs`, `kem.rs`, `release.rs`, `pool.rs` in full; `dkg.rs` module
+comment, message types, commitments, projection, signs, challenges, the verdicts after phase 8 (at `8d88df8` and
+the head of the file again at `46b977a`); `validator.rs` module comment and `Dealing::generate`; `sim.rs`
+`run_dkg`; `bft.rs` header, `Evidence`, `Evidence::verify`, `decide`; `research/lemma.py`, `lemma.out`,
+`params.out`, the measurement outputs; the report in full (all dated sections); the design note
+`PQTR/docs/tske-composable-generation.md` in full; the cold audit in full; isa-1 and isa-2 in full; the TSKE
+sections of `audit-4.md` (P1-7 to P1-10, target-5 P2s) and of `audit-4-astra.md` (P1-10, P2-5).
+Not read: `roundkey.rs`, `shamir.rs`, `ring.rs`, the test files beyond the tests named below, `params.py`
+(its output only), `mutations.py`, the `after_hint*` verdicts and `conclude` of `46b977a` (the paper's account of
+the passes is from the report's new top section §2 and the commit message, checked against `params.rs`,
+`pool.rs` and `release.rs`).
+
+## Pending before deposit
+
+1. **The composed theorems are checked as theories, in a session that is not yet green.** Evidence I read: the
+   proof lane's build log c6 (22 December 03:14, lane-private session `TKC_Compose` on parents
+   `TKC_E2E` ← `TKC_Active` ← `TKC_Adaptive`/`TKC_Coupling` ← `TKC_Threshold`) reports
+   `theory TSKE_Compose 100%` and `theory TSKE_Compose_2f 100%`, and its only errors are in a third theory,
+   `TSKE_Compose_Shape.thy`. The staged inputs of that build equal the tree's `TSKE_Compose.thy` and
+   `TSKE_Compose_2f.thy` byte for byte up to the session name (I ran the comparison). The proof lane's bus
+   message of 03:15: "the session theory is green; the 2f extension is building". So Theorem 8
+   (`tske_2f_generation_release_is_ideal`, `tske_2f_sealed_while_undecided`,
+   `tske_2f_sealed_once_decided_otherwise`; and the three without the prefix for any d ≥ f) is marked
+   machine-checked. **Owed before deposit:** a build in which the whole session finishes (rc 0), under the ROOT's
+   own session names; the session is not in `CR/isabelle/ROOT`; no lane report exists yet (expected beside
+   isa-2); my questions to the proof lane (#18591, #18603) were unanswered when I stopped.
+2. **`TSKE_Compose_Shape.thy` is red** (c6: a `finite UNIV` step and the row-inversion step fail). It is the
+   instance of the session locale at the protocol's shape (coordinates s, e, y, mu; images t, v, h). The paper
+   says the checked instance is a toy with one coordinate of each kind and that the protocol's maps meeting the
+   hypotheses is "immediate on paper and is not a checked instance". When the shape instance is green, replace
+   that bullet in §8.2. I did not read this theory.
+3. **Fujisaki–Okamoto.** No `report-isa-fo.md` and no change to `TSKE_FO.thy` since 02:04. The paper says the step
+   is not formalized. If the FO lane lands a theorem: §8.4 "From IND-CPA to IND-CCA", the abstract's sentence,
+   Table 3 (new row), the conclusion.
+4. **Measurements are of the protocol before `343f46a`.** Tables 7 and 8 (seat and whole-generation figures) are
+   from `research/measure-*.out` at `8d88df8`: one pass, t in phase 2, unsalted leaves. The paper says so and
+   gives the differences as computed (t and its tie move from the phase-2 to the phase-6 post; +32 B per
+   release; +256 coordinates = 640 B per receiver and key at the default of two passes). The pool lane reported
+   new seat measurements as "still running". When they land: Tables 7 and 8, the abstract's 4.7 s and 12.4 MB,
+   §1 (v), §10.2 prose (5,800 B of shares per row becomes 6,440; "three polynomials per pool"; the split of the
+   posts), §13 "Cost" (61 MB and 24.8 GB), the release sizes.
+5. **Mutation run.** The paper says 86 of 86 for the protocol with the sign rule, "before its posts were
+   reordered and the passes added". `mutations.py` has 99 entries at `46b977a`; the run was in progress. Also
+   from the report top §7 of the older section: the 86 were run on sources before formatting, before two late
+   tests and before the new inner loop of the projection, and not rerun. The 64-test suite was not run whole
+   after the last two edits of `46b977a` (report top §5): 62 of 63 passed before, the failing expectation was
+   fixed, it and the 64th pass by name.
+6. **Estimator for two and three hint sets not run.** The paper gives 130.6 / 129.1 (two sets) and 129.7 / 128.3
+   (three) as interpolated, and says the limit of three passes rests on them. The default configuration is two
+   passes, so **the paper's headline 131.7 is for a configuration (one pass) that is not the default**; the
+   abstract says "one set of projections". Run the estimator at widths 0.700 and 0.673 (and with a chosen
+   matrix), then fix Table 5, §9.2 "Passes", the abstract, §13.
+7. **The lemma has had one reader besides its author** (me, while writing it out). I re-derived each step and
+   reran `lemma.py`; I did not check the Lipschitz bound of `lemma.py` beyond reading its derivation in the
+   docstring, and the constants are double precision. Before deposit: an independent reading of §6 Step 5 and
+   an interval-arithmetic run for Φ(2.3), Φ(2.35). In the paper's Step 5 the remainder bound "dominated by
+   2e^{-κ²/64}" is for κ ≥ 40, u ≥ 1; `lemma.py` prints 2.78e-11 at κ = 40, u = 2.4.
+8. **Lemma, prior art.** The Hölder step is Ball's (cube sections); the report says so from memory and Ball's
+   paper is not in the local library, so the paper does not cite it and says "we have not searched the
+   probability literature". Find and cite: K. Ball, "Cube slicing in R^n" (Proc. AMS 1986) — title and venue
+   from MEMORY, unverified. Also unverified and uncited: Pinelis 1994 (the report's §1 tail bound for vector
+   sums). A small-ball / anti-concentration literature search for the {0, ±1} projection is owed.
+9. **The binding argument (§4.3) and the key-norm theorem with passes (§5) are paper arguments.** `TSKE_Signs`
+   has one pass and no naming rule; the multi-pass step in the proof of Theorem 3 is from the report top §2
+   ("INFERRED" there). A cold reading of: the independence of the named set from the next matrix; the claim
+   that a rebuilt projection is the true one; `conclude` in `dkg.rs`.
+10. **Model text in the theories is stale** against the code (audit-4 target-5 P2-1): comments in
+    `Lattice_Assumptions.thy`, `TSKE_Generation.thy` and `TSKE_Release.thy` describe a dealer that redraws and
+    unit coefficients; `TSKE_DKG`'s view has the t tie in the same post as the degree test. The locales still
+    cover the code as distributions of the whole view. `slot_cpa` (`cpa_hint_mlwe`) lets the adversary choose
+    which of its dealers stay after seeing t0, which the protocol no longer allows; the paper says so.
+11. **Sessions.** `TSKE_Release` and the six later TSKE theories were built under lane-private session names on
+    two different machines (isa-1 §1, isa-2 §1), not under the ROOT's own name, and without
+    `Lattice_Sampling.thy`. Build `TSKE_Release` and the compose session from the shared ROOT once before
+    deposit. The instances are over GF(3329); no field type for q = 737281 exists.
+12. **Not in the paper and maybe wanted:** the common projection challenge (one matrix application per validator
+    in phase 7; the proof lane's commit-then-open variant, bus message of 03:05); the kernel switch to
+    `pqtr-arith` (not started; the brief expected "faster kernels"); tying phases to chain heights; the first
+    pool's beacon; opening only the s-part of a named dealer (needs a split leaf).
+13. **Title.** "Slot Keys That 2f Validators Cannot Read". What is proved: f adaptive corruptions plus f fixed
+    curious seats, one honest dealer, reduction to IND-CCA of a KEM with a hint (not to a lattice assumption).
+    ember to decide whether the title stands.
+14. **References taken from the companion papers' bib files** were not re-verified here (see those papers'
+    notes). ML-KEM-768's 1,088-byte ciphertext ("1.1 kB" in §1) is from memory.
+15. **Not committed by the lanes:** `PQTR/docs/tske-composable-generation.md` is untracked; the `CR/` theories
+    and reports are uncommitted in their repository.
+
+## Claims and evidence, by section
+
+### Abstract, §1
+
+| Claim | Evidence |
+|---|---|
+| f+1 read silently at degree f; 2f+1 is the quorum; k ≤ n − f | ARGUED; `arlynx2026when` §2 (exposure condition) READ-ME |
+| degree 2f squared is 4f; perfect MPC bound | READ-ME mirror 2011/094 Theorem 1 (t_ca + 2 t_sp < n, perfect security, tight). The paper cites it for perfect security of general functions only |
+| earlier design stopped at n = 105 | report "Cold audit and fixes" P1 table; cold audit P1-1 (RAN-LANE) |
+| every validator deals up to 2015 at q = 737281 | report top §5; `research/params.out` "every validator deals ... up to n = 2015"; test `setup_admits_every_validator_dealing_up_to_2015` (RAN-LANE) |
+| ciphertext 2.8 kB against 1.1 kB for ML-KEM-768 | `kem.rs` `wire_len`; measured 2808 B (report top §6). ML-KEM-768 ciphertext 1088 B: MEMORY of FIPS 203 |
+
+### §2 Setting
+
+| Claim | Evidence |
+|---|---|
+| threshold min(2f, D − 1); refusal of ≤ f dealers; 2f+1 for the full threshold; recorded per pool | `params.rs` `privacy_threshold`, `Setup::new`, `Setup::with_privacy`, `SetupError::NoHonestDealer` READ-ME |
+| counting lemmas | PROVED `dealer_outside_coalition`, `all_deal_honest_outside` (`TSKE_Dealers.thy`); isa-2 §4 |
+| release rule and erasure of the round's other slots | `bft.rs` `Node::decide` READ-ME; report §2.4 |
+| ML-DSA-65, 3,309 B; Keccak-256, SHAKE-256 | `pqtr-core` `sig.rs` (per the crate's bus note), `lib.rs`, `field.rs` READ-ME |
+
+### §3 The slot KEM
+
+| Claim | Evidence |
+|---|---|
+| the scheme as described (G from m and pk digest, CBD_2 coins, u uncompressed, v at 5 bits, explicit rejection, ChaCha20-Poly1305 with a 32-byte key commitment, AAD) | `kem.rs`, `pqtr-core/src/body.rs`, `pool.rs` READ-ME |
+| sizes 2560 + 160 + 40 + 48 = 2808 | `Ciphertext::wire_len`; RAN-LANE measured 2808 |
+| Proposition 1 (decryption, paper proof) | ARGUED here; the same derivation is `params.py` (τ = 13.78, capacity 0.017007 q) and cold audit §2. RAN-ME: compression error max 11520 ≤ q/64 over all x (script in the session scratchpad); (q/4 − 11520)/13.7813 = 12538.8 |
+| Isabelle part | PROVED `decrypt_identity`, `decryption_failure` (`TSKE_KEM.thy`), tail as locale assumption (isa-2 §5b) |
+| 2^2892 short kernel pairs expected; SIS at norm 25076 costs 386.3 Core-SVP bits | `params.out` "KeyValid uniqueness"; `ESTIMATES.md` §5 second follow-up (RAN-LANE) |
+
+### §4 Key generation
+
+| Claim | Evidence |
+|---|---|
+| coordinates 2,320 per slot, 2,576 at two passes; each on its own degree-2f polynomial; e shared at the degree of s | `params.rs` `SLOT_BASE`, `Setup::slot_coords`, `validator.rs` `Dealing::generate_with` READ-ME; why e: `CR/lanes/L12-full-quorum/report.md` §2.3 (READ-ME) |
+| leaf contents; phase-1 post | `dkg.rs` `deal_leaf`, `commit_root` READ-ME at `8d88df8`/`343f46a` |
+| Table 1 (phases) | `dkg.rs` module comment at `343f46a`, `Deal`, `Body::Fingerprint`, `deal_challenge`, `proj_challenge` READ-ME; report top §1 |
+| three public random values and where they enter | `sim.rs` `run_dkg` (`beacon1`, `beacon_signs`, `beacon2`) READ-ME |
+| one post per seat and phase; over-long posts refused | report "Cold audit and fixes" P2-7; tests `board_admits_one_signed_post_per_seat_and_phase`, `board_refuses_posts_longer_than_any_honest_one` (RAN-LANE) |
+| §4.3 binding arguments, q^-8 per attempt | ARGUED; report top(old) §4 items 1–2, cold audit §3.2–3.3. Not machine-checked |
+| blame rules; no honest seat blamed | report §2.2 "Complaints"; cold audit §3.4; tests `false_complaints_blame_the_complainer`, `honest_validators_are_never_blamed_under_random_misbehaviour`, `assert_honest_outcome` READ-ME (RAN-LANE) |
+| Proposition 2 (view) | PROVED `dealer_view_simulatable`, `generation_view_simulatable` (`TSKE_DKG.thy`); isa-1 §2.1 with its "not in the model" list. The Isabelle view has g, the t tie and h; the code's order of posts differs (item 10 of Pending) |
+| before phase 6 nothing depends on a contribution | `dkg.rs` comment; report top §1; design note §3 |
+| private channels: late row published; four rows kept; first committed one used | `validator.rs` header and `receive`; report P2-2; tests in `tests_audit.rs` (RAN-LANE) |
+| no choice after seeing a key | report top §1 ("the bias ... is gone"); design note R1 |
+| §4.5 holdings | `validator.rs` module comment at `343f46a`; report top §1 table; test `a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict` (RAN-LANE, by name) |
+| a row is a function of its s-part and the board; s-parts are a fresh sharing | design note §4 (ARGUED there; `row_from_kept_share`, `mask_pad`, `uniform_linear_pair2` in `TSKE_Compose.thy`, see Pending 1) |
+| salted leaves and why | design note §1 "Found besides", R5; `dkg.rs` `share_leaf` READ-ME |
+| no batching | report §2.3 "Batching" (INFERRED there) |
+
+### §5 A key that stays short
+
+| Claim | Evidence |
+|---|---|
+| earlier per-dealer bound 352, 33 aligned, ceiling 105; 170 and 210 with the new lemma | report "Parameter change" table; report "What would raise the ceiling"; `params.out` (RAN-LANE) |
+| signs alone: c > 179 at 2^-128; 666β → 345β; q = 3588097, rank 5 | report top §1; `params.out` "what signs alone would give" (RAN-LANE). The tail bound in the paper is Hoeffding's for equal contributions (ARGUED). The report's "no shape does better" cites Pinelis 1994 from memory; the paper does not make that claim |
+| linearity (2); the four steps; 128 candidates; leaf per candidate | `dkg.rs` `signed_norm2`, `choose_signs`, `Signs::derive`, `Projection::derive`, `share_leaf` READ-ME |
+| Theorem 3 (key norm), paper proof from Corollary 5 | ARGUED here; report top §4 has the same argument |
+| its counting step | PROVED `long_key_passes_bound`, `selected_key_short`, `selected_key_short_tries`, `signed_projection`, `signed_public_key` (`TSKE_Signs.thy`); isa-2 §2. The Isabelle locale takes the lemma as assumption `projection_proof` with error ε |
+| subsets argument ("we expect") | report top §4 "What the ordering is for", INFERRED there; ARGUED |
+| accept probability ≥ 1/3; (2/3)^128 = 2^-74.9; honest part within 1.15 fails below 2^-71; 0.85 at n = 2000 | `params.out` (RAN-LANE); RAN-ME (2/3)^128 |
+| rebuild griefing 6 kB per row, 4 MB at n = 2000 | report top §4 |
+| honest dealer named below 2^-81 + 2^-83 | `params.out` |
+
+### §6 The projection lemma
+
+| Claim | Evidence |
+|---|---|
+| Lemma 4 and its proof | ARGUED: I re-derived every step of report top §3 while writing it out (the Hölder step, the small-entry block, the scaling step, the Poisson step, both cases of Step 5 and the two remainders, which are the two branches of `eps_q` in `lemma.py`). No one else has read the proof. See Pending |
+| Corollary 5 arithmetic | RAN-ME: (2.3·27.86 + 256 ln(0.550486 + 2.8e-11))/ln 2 = −128.03; (2.35·25.46 + 256 ln 0.547695)/ln 2 = −136.03 |
+| Φ(2.3) ≤ 0.550486, Φ(2.35) ≤ 0.547695; the method; exact checks; Table 2; binomial tails | RAN-ME: `python3 -I research/lemma.py` reproduces `research/lemma.out` byte for byte (11 s) |
+| GHL22 Corollary 3.2 heuristic, constant 30 | READ-ME mirror 2021/1397 §3.2 |
+| LNP22 Lemma 2.8 heuristic; Lemma 2.9 with b ≤ P/41m, two-matrix proof; "we don't know how to extend the proof" | READ-ME mirror 2022/284 pp. 13–14 |
+| ENP24 Lemma 2 with b ≤ q/(82n); q_V3S a multiple of q | READ-ME mirror 2024/959 §6 |
+| Jeudy–Sanders Lemma 4.1 condition and heuristic evaluation of α, β | READ-ME mirror 2026/1920 §4 (statement and the paragraph after the proof) |
+| "not searched the probability literature" | true; the Hölder step is the one K. Ball used for sections of the cube (report top §3). Ball's paper is not in the local library, so it is not cited: see Pending |
+
+### §7 Release
+
+| Claim | Evidence |
+|---|---|
+| pool public data, leaf, verification, sizes | `pool.rs`, `release.rs` `verify_share`, `dkg.rs` `share_leaf` READ-ME; 2891 B and 0.26 ms from `measure-seat-n*.out` (RAN-LANE) |
+| Proposition 6 | PROVED `public_fingerprint_is_true`, `wrong_share_detected_checked` (`TSKE_Avail.thy`); isa-2 §6 P1-10 |
+| availability | PROVED `slot_key_available`; isa-2 §5c |
+| timing, erasure, pool acceptance rules | `bft.rs` READ-ME (`decide`, `PoolError`); report "Cold audit and fixes" P2-3 |
+| evidence kinds | `bft.rs` `Evidence::verify` READ-ME |
+| evidence theorems and their assumptions | PROVED three `*_never_names_honest` (`TSKE_Verify.thy`); isa-1 §2.6. Double votes and the layer evidence have no theorem (audit-4 P1-9) |
+| per-round layer figures (8,437 and 3,357 B; 3.3 MB) | `research/measure-layer-n100.out`; `arlynx2026when` Table 3 (READ-ME) |
+| with the layer, f locked honest + f Byzantine = 2f exposed | isa-2 §6 P1-9, INFERRED there |
+
+### §8 What is proved
+
+| Claim | Evidence |
+|---|---|
+| Theorem 7 (release, ideal generation) | PROVED `tske_sealed_while_undecided`, `tske_sealed_once_decided_otherwise` in `TSKE_Release.thy` (locale `tske_release_after_decision`); isa-1 §2.4; audit-4 P1-7, target-5 P2-4 for its strength |
+| Theorem 8 (generation and release, f adaptive + f curious) | `TSKE_Compose_2f.thy` locale `tske_curious`: `tske_2f_generation_release_is_ideal`, `tske_2f_sealed_while_undecided`, `tske_2f_sealed_once_decided_otherwise` (READ-ME: locale, `tm_start_cur`, the two sublocale proofs, the statements). Without curious seats, any d ≥ f: `TSKE_Compose.thy` locale `tske_tendermint`, `tske_generation_release_is_ideal` and two theorems named as in `TSKE_Release`. Design note §5. Build evidence and what is owed: Pending 1 |
+| the game's three stages; "more than the ties reveal" | theory header of `TSKE_Compose.thy` READ-ME; design note §5 |
+| what the theorem does not model | design note §5 "What the model leaves out", §8 |
+| Hint-MLWE game; equality | PROVED `generation_secrecy` (`TSKE_Generation.thy`); `hint_mlwe` in `Lattice_Assumptions.thy`; isa-1 §2.2; isa-2 §7 ("ENP24 Definition 3 with Q = 1"); ENP24 Definition 3 READ-ME |
+| IND-CPA with hints | PROVED `cpa_hint_mlwe` (`TSKE_KEM.thy`); isa-2 §3 |
+| bias bound | PROVED `bias_bound` (`TSKE_Release.thy`); used by no other theorem (audit-4 target-5 P2-5) |
+| the `hint_adv` form is not stated | audit-4 P1-8; isa-2 §6 |
+| no instance at q = 737281; instances over GF(3329) | isa-1 §4, isa-2 §1 |
+| FO: definitions and `decaps_encaps` only | `TSKE_FO.thy` READ-ME (lemma at line 35); isa-2 §3, §5a |
+
+### §9 Parameters
+
+| Claim | Evidence |
+|---|---|
+| Table 4 (parameter set) values | `params.rs` READ-ME |
+| capacity, budget condition, ceilings 2015 / 2649 / 3871, percentages | `params.out`, `params.rs` `projection_budget` (RAN-LANE) |
+| Core-SVP rows (Table 5), Table 6 (moduli), signs-alone row, rank 3 | `ESTIMATES.md` §5 with both follow-ups; `params.out` (RAN-LANE; SageMath lattice estimator, lane-run) |
+| isotropic width formula, factor 2 ignored | READ-ME ENP24 Theorem 1 and §6.2 "Leakage from the V3S" ("we ignore the factor 2 which could be removed in the proof using Theorem 2") |
+| s_1 typical 1876; 300 samples mean 1857, max 1918 | cold audit P2-6 (RAN-LANE) |
+| worst of 2^64 matrices by a Gaussian-matrix bound, unproved | report top §5 |
+| primal block size 493 | `params.out` |
+
+### §10 Evaluation
+
+| Claim | Evidence |
+|---|---|
+| harness description | report §1; `sim.rs` READ-ME |
+| Table 7 (seat) | `research/measure-seat-n100.out`, `-n1000.out`, `-n2000.out`; report (older top) §6 table (RAN-LANE at `8d88df8`; one run each, 24 cores, load average 55–61) |
+| Table 8 (whole generations), release timings | `research/measure-n16.out`, `measure-n100.out` (RAN-LANE at `8d88df8`) |
+| 60 GB for 2000 objects | report (older top) §7 last list |
+| per-row 5,800 B of shares; post composition | report §4; (older top) §6 notes |
+| 24.8 GB; 59 MB | report (older top) "Answers first" |
+| differences after `343f46a`/`46b977a` | computed: 256 coordinates × 20 bits = 640 B; +32 B salt (report top §1 "Cost"); not measured: Pending 4 |
+| tests list | report top §5 and (older top) §7; test names in `tests_dkg.rs`, `tests_release.rs`, `tests_bft.rs`; I read `rushing_dealer_cannot_plant_a_trapdoor` and `assert_honest_outcome` at `46b977a`. 64 tests: report top §5, with the caveat of Pending 5 |
+| mutation figure | report (older top) §7: 86 of 86; Pending 5 |
+
+### §11 What earlier versions got wrong
+
+| Paragraph | Evidence |
+|---|---|
+| dealer sets | cold audit P1-1; report "Cold audit and fixes" |
+| late or forged private message | cold audit P2-2; report P2-2 |
+| lemma outside its range | report §7 item 1, "Parameter change" last list; cold audit P2-4 |
+| no dual attack | report "Parameter change"; `ESTIMATES.md` §5 |
+| signs by themselves | report §2.3 "Beacon signs", top §1; the L6 specification's randomized-signs row |
+| batching | report §2.3 "Batching" |
+| tests on broken evidence checks | cold audit P2-1, §4 |
+| decisions on every pool | cold audit P2-3 |
+| consensus harness | report §6 |
+| order of posts did not compose; factor up to the number of dealers; unsalted leaves | design note §1; isa-2 §2 "Why the composition is not done"; report top "Answers first" |
+
+The paper's history section leaves out, on purpose: that a named dealer used to cost the whole pool (a cost of
+the `8d88df8` design, now §5.4), and the lanes' build-machine incidents.
+
+### §12 Related work
+
+Titles and authors of every entry were checked against the first page of the local copy (mirror), except the
+entries taken over from the companion papers' `refs.bib`, which those papers' notes cover.
+
+| Claim | Evidence |
+|---|---|
+| ENP24: T ≤ N/3, V3S with R = H(h), public key by Reed–Solomon decoding | READ-ME mirror 2024/959 §1.3, §2, Fig. 3, security game line "T ≤ N/3" |
+| Yang et al. (asynchronous, AV3S) | READ-ME abstract, mirror 2025/1946 |
+| Kraitsberg et al., Alborch et al., Bootland et al. | taken from `arlynx2026keygen` §12 (its notes) |
+| Bendlin–Damgård: threshold Regev, DKG described | READ-ME abstract, mirror 2009/391 |
+| Boneh et al. flooding with superpolynomial noise | MEMORY for the flooding detail; abstract READ-ME (mirror 2017/956) |
+| Boudgoust–Scholl polynomial modulus by Rényi divergence | title READ-ME (mirror 2023/016); the Rényi description is from Micciancio–Suhl's abstract (READ-ME mirror 2023/1728) |
+| Hwang et al. | READ-ME abstract, mirror 2026/1585 |
+| Kim et al. Hint-MLWE | READ-ME abstract, mirror 2023/623 |
+| threshold KEM sizes 540 and under 30 KiB | READ-ME first pages, mirror 2025/1958, 2026/021 |
+| "no machine-checked FO proof in Isabelle to build on" | isa-2 §3 (AFP entries searched by the proof lane) |
+
+Venue names in `refs.bib` (EUROCRYPT 2010 for LPR, CRYPTO 2022 for LNP22, ICITS 2011 for HLMR) are from the
+local copies' own first-page notes where present (LNP22, HLMR) and otherwise MEMORY (LPR).
+
+## Text kept out of the paper (process)
+
+- Who found what: the dealer-set, private-message, evidence-test and pool-height defects were found by a cold
+  audit of the crate at `0788746` (one P1, eight P2; `CR/lanes/tske-audit/audit.md`) and fixed in `0705e3c`. The
+  lemma's range gap was named by the crate's first report and closed in `8d88df8`. The composition defect was
+  found by the second Isabelle lane (isa-2 §2) and fixed in `343f46a` to a design by the proof lane
+  (`tske-compose`), after a larger variant by the code lane (`tske-pool`) was built and withdrawn.
+- Build facts: isa-1's green build t10 and isa-2's p7, both under lane-private session names (Pending 11).
+- The audits of the proofs (`audit-4.md`, `audit-4-astra.md`) are the source of the paper's wording of what the
+  release theorem and the hint terms do not say.
+- This draft: main.tex built with latexmk; `lemma.py` rerun (identical output). Nothing else was run by the
+  writing lane. No cargo, no Isabelle.
+- From the proof lane to the code lane at 03:15 (bus), for the crate report and not in the paper beyond one
+  sentence in §8.2 and §13: several temporaries that hold (s, e) or rows inside `into_fingerprint`,
+  `generate_with` and `share_commit` are dropped without being wiped, so "erase" in the code is the rule of the
+  model up to memory hygiene; and the caller of `Validator::new` keeps the dealing's seed (the harness derives
+  it), so a deployment must hand over the only copy. **This is a defect of the code against the model**: fix in
+  the crate (Zeroizing buffers), then drop the caveat.
