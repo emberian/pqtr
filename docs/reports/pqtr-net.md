@@ -6,15 +6,16 @@ one process per validator and authenticated TCP links. Tags: [RAN] measured in a
 
 ## Results in brief
 
-- Consensus alone decided and agreed at n = 4, 16 and 64 on one host, and at n = 4 and 16 over two
-  and three hosts. Bytes received per validator and height are within 0.6% of the simulator's count
-  [RAN].
+- Consensus alone decided and agreed at n = 4, 16 and 64 on one host, at n = 4 and 16 over two and
+  three hosts, and at n = 100 over two hosts. On one host the bytes received per validator and height
+  are within 0.6% of the simulator's count [RAN].
 - Bit-slot key generation ran at n = 16 and 64 on one host, and at n = 16 over two and three hosts,
   with and without emulated wide-area delays. Each validator held only its own secrets. The shares
   the processes reported lie on one polynomial, and the key they give decapsulates [RAN].
-- **No run at n = 100 has finished, and none at n = 64 over hosts.** The hosts' links are the limit,
-  not their cores: a height at n = 100 moves 194 MB, and the links between the hosts carry 4 to
-  15 MB/s. Section 3 has what was tried and what each attempt showed.
+- **At n = 100 a height took 17 s at the median, and that is the testbed's link, not the hosts'
+  cores**: a height moves 194 MB by the simulator's count and 338 MB in this run, and the link
+  between the two hosts carries 4 to 15 MB/s. **Key generation at n = 100 and consensus at n = 64
+  over hosts have not finished.** Section 3 has what was tried and what each attempt showed.
 
 ## 1. What is built
 
@@ -98,23 +99,33 @@ runs the script (`"tunnel": true`), which is on the same wireless LAN.
 | 16 | 0 + 6 + 10 | 465 / 638 | 370 ms | 304,121 | 41.8 |
 | 4 | 1 + 1 + 2, A and B overloaded | 318 / 366 | 188 ms | 62,373 | 9.0 |
 | 16 | 4 + 4 + 8, A and B overloaded | 492 / 640 | 400 ms | 304,186 | 28.2 |
+| 100 | 50 + 50 + 0, propose timeout 60 s | 16,878 / 31,829 | 15.6 s | 3,384,812 | 345 |
 
 In the first row three of the four validators are on C and decide among themselves; the interval is
 the wait for B's RATIFY [INFERRED]. The last two rows were measured while A and B had a load of 43 and 58 on
 their 24 threads: they show that it works and are not timings.
 
-**n = 64 and n = 100 over hosts did not finish**, each for a reason of the testbed's links:
+At n = 100 all hundred decided the 15 heights in their first round and agreed; the run took 274 s.
+Of the 3,384,812 bytes a validator received per height, 1,646,278 are commits: a validator that
+hears another above its height asks for the block with its votes, and over this link it did so at
+about every height, because the other host's votes came later than word of its decisions. The rest
+is 1,738,534 (proposals 841,740, votes 554,250, RATIFYs 342,528) against the simulator's 1,935,882.
+A validator received 163 votes per height where the simulator delivers all 198; why the others
+were not sent was not looked into. So on a slow link the traffic is 1.7 times the simulator's, where
+on one host it was the same.
+
+**The earlier attempts at n = 64 and n = 100 did not finish**, each for a reason of the testbed's links:
 
 | Attempt | What happened |
 |---|---|
 | n = 64, 19 + 19 + 26, 20 heights | With one ssh process for C's 988 links that process ended (`poll: Invalid argument`) and nothing was decided. The script now opens one for every 250 links. With that all 64 connected and decided 18 heights in their first round, 3.2 s apart at the median (p90 4.6 s); about 20 MB cross the tunnel each way per height [INFERRED from the simulator's count]. The 19th height took six rounds and 68 s: connections of B's validators had ended with 437 frames queued (a link on which nothing arrives for 10 s is dropped), and the run reached its limit of 170 s before the 20th |
 | n = 100, 30 + 30 + 40, under key generation | Tried only with the single ssh process: four heights in 150 s, then the limit; no validator had a key |
-| n = 100, 50 + 50 + 0, propose timeout 3 s | Two heights in 220 s, the second in its third round. A proposal is 1.6 MB and goes to 99 validators, 82 MB of it across the link: 6 s from A to B and 20 s from B to A, so every round ends before its proposal has arrived, and each new round sends another |
+| n = 100, 50 + 50 + 0, propose timeout 3 s | Two heights in 220 s, the second in its third round. The proposals of this run averaged 1.6 MB, and one goes to 99 validators, 82 MB of it across the link: 6 s from A to B and 20 s from B to A at the measured rates, so a round ends before its proposal has arrived, and each new round sends another [INFERRED] |
 
 So at these sizes the propose timeout has to be above the time the slowest link needs for a height's
-traffic, which is tens of seconds here [INFERRED from the transfer rates and the sizes]. A run with
-such timeouts is in the list of section 2. **It has not been made: host A has had no free cores
-since**, and a run waits for them.
+traffic, which is tens of seconds here: with 60 s the committee of 100 decided every height in its
+first round (the row above). n = 64 over two hosts with such a timeout has not been run: host A had
+free cores for one run.
 
 Emulated wide area on the one host (`wan5.json`: five regions, 31 to 128 ms one way, 5% jitter, 0.1%
 packet loss, 1 Gbit/s uplink; the figures are chosen to be plausible, not taken from a measurement):
