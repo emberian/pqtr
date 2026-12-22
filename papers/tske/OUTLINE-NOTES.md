@@ -593,8 +593,32 @@ seats one honest precommit suffices. No hash-only layer whose certificate opens 
 n = 3f + 1; with n ≥ 4f + 1 and thresholds n − f it would keep 2f." The word "argued" can go for the count; it
 stays for the n ≥ 4f + 1 variant, which is arithmetic on the same count and not a construction.
 
-**Where `Round_Joint` lives.** `isabelle/Round_Joint.thy` and `Round_Joint_Instance.thy`, session
-`Consensus_Release_A` (which now names `Consensus_Coupling` in a `sessions` line); `isabelle/coupling/
-Round_Slot.thy` and `Round_Curious.thy`, session `Consensus_Coupling`. Cite `Round_Joint.gate`,
-`Round_Joint.dummy_is_inner`, `Round_Joint.round_key_release_steps` (the composition up to the one-layer step,
-which is not yet bounded: see the lane report), `Round_Slot.lost_not_crossed`. REAL-built under the session's own name, 22 December 07:27, with `Round_Slot`
+**Where `Round_Joint` lives, and what the paper can now cite** (rewritten 22 December 14:55; the earlier text
+of this paragraph ended in a garbled line). Session `Consensus_Release_A` of `CR/isabelle/ROOT` (it names
+`Consensus_Coupling` in a `sessions` line): `Round_Joint.thy`, `Round_Joint_Instance.thy`, `Round_Joint_Step.thy`,
+`Round_Joint_Sim.thy`, `Round_Joint_Release.thy`, `Round_Joint_Release_Instance.thy`. Session
+`Consensus_Coupling`: `coupling/Round_Slot.thy`, `coupling/Round_Curious.thy`. Both sessions were built under
+their own names on 22 December 14:52 (`Finished Consensus_Release_A (0:02:59 …)`, 65 theories; `Finished
+Consensus_Coupling (0:00:45 …)`, 9 theories); the files are in `CR/isabelle/`, which is not committed.
+
+**The composed statement now exists.** The rewrite's Appendix B.1 says "No theorem says that the key of a losing
+slot stays sealed with the layer on … the step that replaces one layer's payload is not proved. It also needs
+a rule the code does not have". Both are done:
+- The rule is in the code (pqtr `1761ca8`): `RoundBook::layer` destroys the round's granted pads, its stand-in
+  seed and its seed when it has made the layer; a second layer for a round is `None`. Tests `tests_roundkey` 18
+  passed; the rule's 11 mutation entries killed. The erasure paragraph of B.1 should say "when it sends its
+  layer of the round", not "at decision", for the pads.
+- `Round_Joint_Release.round_key_release_bound` (machine-checked, for that rule; the three hashes are random
+  oracles): in the joint game (the adversary drives the consensus, corrupts up to f seats at any time, queries
+  the hashes from the first step, sees every honest layer of every enumerated round as the code builds it, and
+  is challenged on a value once another value is decided), the advantage against the key of the losing value
+  is at most, for each (round, dealer), two one-time advantages against the payload sealing, plus (number of
+  dealers × rounds) × (4(q_K + n q_T)/|F|^13 + 4 n q_P/2^256), plus the term of the inner release statement for
+  the slot keys (`coupled_secure_unchecked`: any KEM with a sharing that meets `threshold_release` at degree
+  d ≥ f). `layer_step_bound` is the one-layer step; `gate`, `dummy_is_inner`, `lost_not_crossed` the earlier ones.
+- Its limits, to keep in the paper: f corrupted seats and no curious seat (the verdict above); the challenged
+  value is fixed before the run; the inner term is the plain statement, not the random-oracle one, and the
+  inner key is abstract, so TSKE's own release theorem has to supply `threshold_release`; seeds of different
+  rounds are independent in the model; every seat not corrupted at the start granted its true pads (the
+  stand-in pad for a missing grant is in `layer_secrecy` only); classical queries; the query counts are per
+  layer. The conformance test `coupling_release` was not run after `1761ca8`.
