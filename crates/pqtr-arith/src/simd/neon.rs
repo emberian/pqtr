@@ -2,6 +2,14 @@
 //! NEON; the functions are `unsafe` because they read and write through raw
 //! pointers within the bounds their caller in `super` has checked.
 //!
+//! What a kernel requires of its arguments, all of it checked by its
+//! wrapper in `super` before the call:
+//! - a transform (`ntt32_*`, `fft32_layers`): a slice whose length is a
+//!   power of two, at least 16, and tables with at least that many entries;
+//!   for `ntt32_*`, `1 <= layers <= log2(length)` and tables with at least
+//!   `2^layers` entries;
+//! - a lane-wise kernel or a dot product: every operand as long as the first.
+//!
 //! There are no kernels here for `q < 2^62`. NEON has no 64-bit lane
 //! multiply, so a Shoup product takes about ten 32-bit multiplies per two
 //! lanes, against two `mul` and one `umulh` per lane in the scalar code; by
@@ -56,8 +64,10 @@ impl F4 {
             }
         }
     }
+    /// Entries `t[i..i + 4]`.
     #[inline(always)]
     unsafe fn at(zw: &[u32], zs: &[u32], i: usize) -> Self {
+        debug_assert!(i + 4 <= zw.len() && i + 4 <= zs.len());
         unsafe {
             Self {
                 w: load(zw.as_ptr().add(i)),
@@ -68,6 +78,7 @@ impl F4 {
     /// `(t[i], t[i], t[i + 1], t[i + 1])`.
     #[inline(always)]
     unsafe fn doubled(zw: &[u32], zs: &[u32], i: usize) -> Self {
+        debug_assert!(i + 2 <= zw.len() && i + 2 <= zs.len());
         unsafe {
             let g = |t: &[u32]| {
                 let v = vld1_u32(t.as_ptr().add(i));
@@ -79,6 +90,7 @@ impl F4 {
     /// `(t[i], t[i + 1], t[i], t[i + 1])`.
     #[inline(always)]
     unsafe fn repeated(zw: &[u32], zs: &[u32], i: usize) -> Self {
+        debug_assert!(i + 2 <= zw.len() && i + 2 <= zs.len());
         unsafe {
             let g = |t: &[u32]| {
                 let v = vld1_u32(t.as_ptr().add(i));

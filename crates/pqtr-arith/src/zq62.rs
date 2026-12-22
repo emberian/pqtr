@@ -193,10 +193,22 @@ impl Zq62 {
 /// evaluation at the odd powers of a primitive `2d`-th root `psi`, in
 /// bit-reversed order. Tables follow the usual layout `zetas[k] =
 /// psi^bitrev(k)`.
+///
+/// The size and the tables are fixed by [Ntt62::new]; they are read through
+/// [Ntt62::d] and [Ntt62::zq] and cannot be changed afterwards:
+///
+/// ```
+/// let ntt = pqtr_arith::zq62::Ntt62::new(97, 16, 19);
+/// assert_eq!((ntt.d(), ntt.zq().q), (16, 97));
+/// ```
+/// ```compile_fail
+/// let mut ntt = pqtr_arith::zq62::Ntt62::new(97, 16, 19);
+/// ntt.d = 12;
+/// ```
 #[derive(Clone, Debug)]
 pub struct Ntt62 {
-    pub zq: Zq62,
-    pub d: usize,
+    zq: Zq62,
+    d: usize,
     /// `zetas[k]` split into factors and Shoup companions, for vector loads.
     zw: Vec<u64>,
     zs: Vec<u64>,
@@ -237,6 +249,15 @@ impl Ntt62 {
             zs_inv,
             inv_d: zq.factor(zq.inv_public(d as u64 % q)),
         }
+    }
+
+    pub fn zq(&self) -> Zq62 {
+        self.zq
+    }
+
+    /// The degree: the length of every slice the transform takes.
+    pub fn d(&self) -> usize {
+        self.d
     }
 
     /// Coefficients in `[0, q)` to evaluations in `[0, q)`, in place.
@@ -313,10 +334,22 @@ impl Ntt62 {
 
 /// Evaluation of a polynomial at all powers of a root of unity `omega` of
 /// order `n`, a power of two: `out[i] = p(omega^i)`.
+///
+/// The size and the tables are fixed by [Fft62::new]; they are read through
+/// [Fft62::n] and [Fft62::zq] and cannot be changed afterwards:
+///
+/// ```
+/// let fft = pqtr_arith::zq62::Fft62::new(97, 16, 8);
+/// assert_eq!((fft.n(), fft.zq().q), (16, 97));
+/// ```
+/// ```compile_fail
+/// let mut fft = pqtr_arith::zq62::Fft62::new(97, 16, 8);
+/// fft.n = 12;
+/// ```
 #[derive(Clone, Debug)]
 pub struct Fft62 {
-    pub zq: Zq62,
-    pub n: usize,
+    zq: Zq62,
+    n: usize,
     /// `omega^(j * n / (2 len))` at `len + j` for each power of two
     /// `len < n` and `j < len`, split into factors and Shoup companions.
     lw: Vec<u64>,
@@ -348,6 +381,15 @@ impl Fft62 {
         }
         let (lw, ls) = split(layers);
         Self { zq, n, lw, ls }
+    }
+
+    pub fn zq(&self) -> Zq62 {
+        self.zq
+    }
+
+    /// The size of the domain: the length of every slice [Self::evaluate] takes.
+    pub fn n(&self) -> usize {
+        self.n
     }
 
     /// Coefficients in `[0, q)` (lowest first, `n` of them) to the values at
@@ -585,6 +627,33 @@ mod tests {
             }
             assert_eq!(prod, want);
         }
+    }
+
+    /// A size that is not a power of two never reaches a vector kernel. No
+    /// caller can make one, the size being private; this module still can.
+    /// When the size was a public field and the kernels' wrappers took any
+    /// length, these transforms of 24 values wrote past the end of their
+    /// slice where AVX2 is present.
+    #[test]
+    fn a_changed_size_gets_the_portable_code() {
+        let q = prime_below(62);
+        let mut ntt = Ntt62::new(q, 32, root(q, 64));
+        let mut fft = Fft62::new(q, 32, root(q, 32));
+        ntt.d = 24;
+        fft.n = 24;
+        let mut next = rng(24);
+        let a: Vec<u64> = (0..24).map(|_| next() % q).collect();
+        let (mut fast, mut slow) = (a.clone(), a.clone());
+        ntt.forward(&mut fast);
+        ntt.forward_portable(&mut slow);
+        assert_eq!(fast, slow);
+        ntt.inverse(&mut fast);
+        ntt.inverse_portable(&mut slow);
+        assert_eq!(fast, slow);
+        let (mut fast, mut slow) = (a.clone(), a);
+        fft.evaluate(&mut fast);
+        fft.evaluate_portable(&mut slow);
+        assert_eq!(fast, slow);
     }
 
     #[test]

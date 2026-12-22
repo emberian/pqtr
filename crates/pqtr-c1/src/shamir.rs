@@ -95,7 +95,7 @@ impl ShamirCtx {
         degree: usize,
         rng: &mut ShakeRng,
     ) -> (Vec<Vec<u64>>, Vec<u64>) {
-        let (width, size) = (degree + 1, self.domain.n);
+        let (width, size) = (degree + 1, self.domain.n());
         assert!(degree < size);
         let mut shares = vec![vec![0u64; secrets.len()]; self.n];
         let mut coeffs = vec![0u64; secrets.len() * width];

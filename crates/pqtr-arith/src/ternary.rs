@@ -166,7 +166,7 @@ pub fn row_dot(zq: Zq62, row: &[i8], x: &Limbs) -> u64 {
 /// `R x mod q` for the row-major matrix `mat` of `dim` columns.
 pub fn apply(zq: Zq62, mat: &[i8], dim: usize, x: &[u64]) -> Vec<u64> {
     assert_eq!(x.len(), dim);
-    assert!(dim > 0 && mat.len() % dim == 0);
+    assert!(dim > 0 && mat.len().is_multiple_of(dim));
     let limbs = Limbs::with_bits(x, zq.bits());
     mat.chunks_exact(dim)
         .map(|row| row_dot(zq, row, &limbs))
@@ -178,10 +178,14 @@ pub fn apply(zq: Zq62, mat: &[i8], dim: usize, x: &[u64]) -> Vec<u64> {
 ///
 /// A dealer that shares `dim` coordinates at degree `deg` holds, for each
 /// coordinate `c`, the `deg + 1` coefficients of its sharing polynomial, and
-/// must publish `R x_m` for the vector `x_m` of the `m`-th coefficients.
-/// Feeding the coordinates in turn costs one addition per nonzero entry of
-/// `R` and coefficient, on consecutive memory, where a product per `m` costs
-/// a pass over the whole matrix.
+/// needs `R x_m` for the vector `x_m` of the `m`-th coefficients (it
+/// publishes them blinded). Feeding the coordinates in turn costs one
+/// addition per nonzero entry of `R` and coefficient, on consecutive memory,
+/// where a product per `m` costs a pass over the whole matrix.
+///
+/// The products are as secret as the vectors until they are blinded: they
+/// are overwritten when the accumulator is dropped, and what
+/// [Accumulator::into_rows] hands out is the caller's to erase.
 pub struct Accumulator {
     zq: Zq62,
     rows: usize,
@@ -240,12 +244,21 @@ impl Accumulator {
     pub fn into_rows(mut self) -> Vec<u64> {
         std::mem::take(&mut self.acc)
     }
+
+    /// Overwrite the sums and the negated values with zeros. Best effort, as
+    /// for [Limbs]: `black_box` asks the compiler to keep the writes, which
+    /// it does in practice and does not promise, and copies outside these
+    /// two buffers (registers, the stack, the caller's inputs) are not reached.
+    fn wipe(&mut self) {
+        self.acc.fill(0);
+        self.negated.fill(0);
+        std::hint::black_box((&self.acc, &self.negated));
+    }
 }
 
 impl Drop for Accumulator {
     fn drop(&mut self) {
-        self.negated.fill(0);
-        std::hint::black_box(&self.negated);
+        self.wipe();
     }
 }
 
@@ -408,5 +421,10 @@ mod tests {
                 assert_eq!(acc.row(j)[m], want[j]);
             }
         }
+        // What `drop` runs leaves neither the sums nor the negated values.
+        assert!(acc.acc.iter().any(|&v| v != 0) && acc.negated.iter().any(|&v| v != 0));
+        acc.wipe();
+        assert_eq!(acc.acc, vec![0; rows * width]);
+        assert_eq!(acc.negated, vec![0; width]);
     }
 }

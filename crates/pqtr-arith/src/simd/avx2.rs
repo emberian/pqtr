@@ -1,6 +1,16 @@
 //! AVX2 kernels. Every function is `unsafe` only because it needs AVX2,
 //! which the caller in `super` has detected, and reads and writes through
 //! raw pointers within the bounds its caller has checked.
+//!
+//! What a kernel requires of its arguments, all of it checked by its
+//! wrapper in `super` before the call:
+//! - a transform (`ntt62_*`, `fft62_layers`, `ntt32_*`, `fft32_layers`): a
+//!   slice whose length is a power of two, at least 8 in 64-bit lanes and
+//!   16 in 32-bit lanes, and tables with at least that many entries; for
+//!   `ntt32_*`, `1 <= layers <= log2(length)` and tables with at least
+//!   `2^layers` entries;
+//! - a lane-wise kernel or a dot product: every operand as long as the first;
+//! - `ternary_dot_planes`: `count` planes of `row.len()` bytes.
 
 use crate::zq32::{Factor32, Zq32};
 use crate::zq62::Factor;
@@ -22,8 +32,7 @@ unsafe fn store(p: *mut u64, v: __m256i) {
 }
 
 #[inline(always)]
-fn splat(x: u64) -> __m256i {
-    // SAFETY: AVX (implied by AVX2) is enabled in every caller.
+unsafe fn splat(x: u64) -> __m256i {
     unsafe { _mm256_set1_epi64x(x as i64) }
 }
 
@@ -500,8 +509,10 @@ impl F8 {
             }
         }
     }
+    /// Entries `t[i..i + 8]`.
     #[inline(always)]
     unsafe fn at(zw: &[u32], zs: &[u32], i: usize) -> Self {
+        debug_assert!(i + 8 <= zw.len() && i + 8 <= zs.len());
         unsafe {
             Self {
                 w: load32(zw.as_ptr().add(i)),
@@ -512,6 +523,7 @@ impl F8 {
     /// Lane `l` takes entry `i + idx[l]`, reading `t[i..i + 8]`.
     #[inline(always)]
     unsafe fn permuted8(zw: &[u32], zs: &[u32], i: usize, idx: __m256i) -> Self {
+        debug_assert!(i + 8 <= zw.len() && i + 8 <= zs.len());
         unsafe {
             Self {
                 w: _mm256_permutevar8x32_epi32(load32(zw.as_ptr().add(i)), idx),
@@ -519,9 +531,22 @@ impl F8 {
             }
         }
     }
+    /// Lane `l` takes entry `i + idx[l]` for `idx[l] < 2`, reading `t[i..i + 2]`.
+    #[inline(always)]
+    unsafe fn permuted2(zw: &[u32], zs: &[u32], i: usize, idx: __m256i) -> Self {
+        debug_assert!(i + 2 <= zw.len() && i + 2 <= zs.len());
+        unsafe {
+            let g = |t: &[u32]| {
+                let v = _mm_loadl_epi64(t.as_ptr().add(i).cast());
+                _mm256_permutevar8x32_epi32(_mm256_broadcastsi128_si256(v), idx)
+            };
+            Self { w: g(zw), s: g(zs) }
+        }
+    }
     /// Lane `l` takes entry `i + idx[l]`, reading `t[i..i + 4]`.
     #[inline(always)]
     unsafe fn permuted4(zw: &[u32], zs: &[u32], i: usize, idx: __m256i) -> Self {
+        debug_assert!(i + 4 <= zw.len() && i + 4 <= zs.len());
         unsafe {
             let g = |t: &[u32]| {
                 let v = _mm_loadu_si128(t.as_ptr().add(i).cast());
@@ -672,6 +697,9 @@ unsafe fn small_layer_idx() -> (__m256i, __m256i, __m256i) {
 
 /// One small layer (`len` 4, 2 or 1) over the whole slice; `k0` is the
 /// table index of the layer's first block; `inverse` picks the butterfly.
+/// A group of sixteen elements holds `8 / len` blocks, and only their
+/// factors are read: the last group ends at the layer's last factor, which
+/// is the end of the tables when the transform stops at this layer.
 #[inline(always)]
 unsafe fn small_layer32(
     m: Q32,
@@ -698,7 +726,7 @@ unsafe fn small_layer32(
             let (x, y) = match len {
                 4 => {
                     let (lo, hi) = split4(va, vb);
-                    let (lo, hi) = bf(lo, hi, F8::permuted4(zw, zs, k0 + 2 * g, i4));
+                    let (lo, hi) = bf(lo, hi, F8::permuted2(zw, zs, k0 + 2 * g, i4));
                     split4(lo, hi)
                 }
                 2 => {

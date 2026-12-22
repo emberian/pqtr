@@ -233,11 +233,28 @@ fn split_table(zq: Zq32, values: impl Iterator<Item = u32>) -> (Vec<u32>, Vec<u3
 /// The factor of block `k` (counted over all layers, from 1) is
 /// `root^bitrev(k)` with `bitrev` over `layers` bits, for a root of order
 /// exactly `2^(layers + 1)`. Outputs are in bit-reversed order.
+///
+/// The shape and the tables are fixed by [Ntt32::new]; they are read through
+/// [Ntt32::d], [Ntt32::layers] and [Ntt32::zq] and cannot be changed
+/// afterwards:
+///
+/// ```
+/// let ntt = pqtr_arith::zq32::Ntt32::new(3329, 256, 7, 17);
+/// assert_eq!((ntt.d(), ntt.layers(), ntt.zq().q), (256, 7, 3329));
+/// ```
+/// ```compile_fail
+/// let mut ntt = pqtr_arith::zq32::Ntt32::new(3329, 256, 7, 17);
+/// ntt.layers = 8;
+/// ```
+/// ```compile_fail
+/// let mut ntt = pqtr_arith::zq32::Ntt32::new(3329, 256, 7, 17);
+/// ntt.d = 96;
+/// ```
 #[derive(Clone, Debug)]
 pub struct Ntt32 {
-    pub zq: Zq32,
-    pub d: usize,
-    pub layers: u32,
+    zq: Zq32,
+    d: usize,
+    layers: u32,
     zw: Vec<u32>,
     zs: Vec<u32>,
     zw_inv: Vec<u32>,
@@ -269,6 +286,20 @@ impl Ntt32 {
             zs_inv,
             scale: zq.factor(zq.inv_public(count as u32 % q)),
         }
+    }
+
+    pub fn zq(&self) -> Zq32 {
+        self.zq
+    }
+
+    /// The degree: the length of every slice the transform takes.
+    pub fn d(&self) -> usize {
+        self.d
+    }
+
+    /// The number of layers of butterflies.
+    pub fn layers(&self) -> u32 {
+        self.layers
     }
 
     #[inline(always)]
@@ -363,10 +394,22 @@ impl Ntt32 {
 /// Evaluation of a polynomial at all powers of a root of unity `omega` of
 /// order `n`, a power of two: `out[i] = p(omega^i)`. The radix-2 transform
 /// of [crate::zq62::Fft62], in 32-bit lanes.
+///
+/// The size and the tables are fixed by [Fft32::new]; they are read through
+/// [Fft32::n] and [Fft32::zq] and cannot be changed afterwards:
+///
+/// ```
+/// let fft = pqtr_arith::zq32::Fft32::new(3329, 16, 630);
+/// assert_eq!((fft.n(), fft.zq().q), (16, 3329));
+/// ```
+/// ```compile_fail
+/// let mut fft = pqtr_arith::zq32::Fft32::new(3329, 16, 630);
+/// fft.n = 12;
+/// ```
 #[derive(Clone, Debug)]
 pub struct Fft32 {
-    pub zq: Zq32,
-    pub n: usize,
+    zq: Zq32,
+    n: usize,
     /// `omega^(j * n / (2 len))` at `len + j`, split as in [Ntt32].
     lw: Vec<u32>,
     ls: Vec<u32>,
@@ -390,6 +433,15 @@ impl Fft32 {
         }
         let (lw, ls) = split_table(zq, layers.into_iter());
         Self { zq, n, lw, ls }
+    }
+
+    pub fn zq(&self) -> Zq32 {
+        self.zq
+    }
+
+    /// The size of the domain: the length of every slice [Self::evaluate] takes.
+    pub fn n(&self) -> usize {
+        self.n
     }
 
     /// Coefficients in `[0, q)` (lowest first, `n` of them) to the values at
@@ -512,13 +564,21 @@ mod tests {
 
     #[test]
     fn transforms_match_schoolbook() {
-        // (q, d, layers): complete transforms, and ML-KEM's seven layers.
+        // (q, d, layers): complete transforms, ML-KEM's seven layers, and
+        // transforms that stop at blocks of four and of eight, where a
+        // vector kernel's last layer uses the end of the factor tables.
         for (q, d, layers) in [
             (737_281u32, 256usize, 8u32),
             (3329, 256, 7),
             (1_073_692_673, 64, 6),
             (737_281, 16, 4),
             (3329, 16, 3),
+            (3329, 64, 4),
+            (737_281, 16, 2),
+            (737_281, 256, 6),
+            (1_073_692_673, 32, 3),
+            (3329, 64, 3),
+            (737_281, 128, 1),
         ] {
             let zq = Zq32::new(q);
             let r = root(q, 1 << (layers + 1));
@@ -556,11 +616,38 @@ mod tests {
         }
     }
 
+    /// A size that is not a power of two never reaches a vector kernel. No
+    /// caller can make one, the shape being private; this module still can.
+    /// When the shape was in public fields and the kernels' wrappers took
+    /// any length, these transforms wrote past the end of their slice, on
+    /// AVX2 and on NEON.
+    #[test]
+    fn a_changed_shape_gets_the_portable_code() {
+        let q = 737_281;
+        let mut ntt = Ntt32::new(q, 64, 6, root(q, 128));
+        let mut fft = Fft32::new(q, 32, root(q, 32));
+        (ntt.d, ntt.layers) = (48, 4);
+        fft.n = 24;
+        let mut next = rng(48);
+        let a = values(&mut next, q, 48);
+        let (mut fast, mut slow) = (a.clone(), a.clone());
+        ntt.forward(&mut fast);
+        ntt.forward_portable(&mut slow);
+        assert_eq!(fast, slow);
+        ntt.inverse(&mut fast);
+        ntt.inverse_portable(&mut slow);
+        assert_eq!(fast, slow);
+        let (mut fast, mut slow) = (a[..24].to_vec(), a[..24].to_vec());
+        fft.evaluate(&mut fast);
+        fft.evaluate_portable(&mut slow);
+        assert_eq!(fast, slow);
+    }
+
     #[test]
     fn evaluation_matches_horner() {
         for q in MODULI {
             for n in [2usize, 4, 8, 16, 32, 256, 512] {
-                if (q - 1) as usize % n != 0 {
+                if !((q - 1) as usize).is_multiple_of(n) {
                     continue;
                 }
                 let zq = Zq32::new(q);
