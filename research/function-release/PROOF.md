@@ -2,7 +2,7 @@
 
 Proof lane, 22 December 2026. The protocol proved here is the one that runs in `research/function-release-rs` (`src/clear.rs`, `mask.rs`, `prep.rs`, `lib.rs`): validators prepare a random order behind each ticket, the owner posts the difference to its own order, and there is no validity round. Sections 1 to 12 are about that protocol. The appendix keeps the manuscript of 21 December for the earlier protocol, in which owners dealt shares and proved them well formed; that code is deleted.
 
-Revised the same day after a cold review (`REFEREE.md`) and brought to the code at a7ef8dd, and for the reading of the board and the spares to 2664a08 and e3a8102. What changed: the ideal preprocessing has free and derived rows (§1.3), Theorem 4 holds for every number of corruptions up to $f$, Corollary 2 is new, the functionality states what is public before the decision, and §8.5 is rewritten.
+Revised the same day after a cold review (`REFEREE.md`) and brought to the code at a7ef8dd, and for the reading of the board and the spares to 2664a08 and e3a8102. Later that day: a stopped batch gives honest parties no price and no result, as in the code (§§2, 3, 5, 9, 10), and §11 follows the second round of Isabelle work. What changed: the ideal preprocessing has free and derived rows (§1.3), Theorem 4 holds for every number of corruptions up to $f$, Corollary 2 is new, the functionality states what is public before the decision, and §8.5 is rewritten.
 
 Tags: [READ source, place], [RAN], [INFERRED]. "Mechanized" names an Isabelle theorem in `dregg-winter-workshop/docs/papers/consensus-release/isabelle/function_release/`; §11 lists the statements and what stays on paper.
 
@@ -10,7 +10,7 @@ Numbering. Lemmas 1 to 3 and 6 to 9 and Theorem 2 keep their numbers from the ea
 
 ## 0. Results
 
-**Theorem 1 (privacy, static).** Let a static adversary corrupt at most $f$ of $n\ge3f+1$ validators and any set $A$ of owners, and deviate arbitrarily. With ideal preprocessing $\mathcal F_{\rm prep}$ and private authenticated channels from validators to owners, the protocol realizes $\mathcal F_{\rm price}^{\rm mode}$ perfectly, in every search form (digits of any width, steps of 2, 4 or 16 ways) and both fill modes. The adversary's view, jointly with the honest owners' outputs, is an exact function of: the reservations and the times of the strings, which the chain shows before the decision, the number of orders $B$, the blank tickets $R$, the price $p^\star$, the corrupted owners' orders and their results $y_o$ (the fill in certificate mode; $[L_o=p^\star]\,q_o\,\mathit{turn}_o$ in the clamp mode), its own coins, and independent uniform values. Nothing else is revealed. The functionality lets the adversary blank honest tickets without seeing their orders; with channels that deliver in time it never can. The number of tickets is capped (§3).
+**Theorem 1 (privacy, static).** Let a static adversary corrupt at most $f$ of $n\ge3f+1$ validators and any set $A$ of owners, and deviate arbitrarily. With ideal preprocessing $\mathcal F_{\rm prep}$ and private authenticated channels from validators to owners, the protocol realizes $\mathcal F_{\rm price}^{\rm mode}$ perfectly, in every search form (digits of any width, steps of 2, 4 or 16 ways) and both fill modes. The adversary's view, jointly with the honest owners' outputs, is an exact function of: the reservations and the times of the strings, which the chain shows before the decision, the number of orders $B$, the blank tickets $R$, the price $p^\star$, the corrupted owners' orders and their results $y_o$ (the fill in certificate mode; $[L_o=p^\star]\,q_o\,\mathit{turn}_o$ in the clamp mode), its own coins, and independent uniform values. Nothing else is revealed. The functionality lets the adversary blank honest tickets without seeing their orders; with channels that deliver in time it never can. The number of tickets is capped (§3). If fewer than $2f+1$ honest validators hold shares, the same holds for the functionality with a stop: the adversary may end the batch after it has its outputs, and then no honest party has a price or a result.
 
 **Corollary 1 (as built, static).** With the preprocessing of `prep.rs` and the channel of `mask.rs` in place of the ideal resources, the distance from the ideal execution is at most $\varepsilon_{\rm prep}+\varepsilon_{\rm ch}$, with $\varepsilon_{\rm prep}$ from Theorem 4 and $\varepsilon_{\rm ch}$ from Lemma 11, in the random-oracle model for SHA3-256 and SHAKE256.
 
@@ -22,7 +22,7 @@ Numbering. Lemmas 1 to 3 and 6 to 9 and Theorem 2 keep their numbers from the ea
 
 **Theorem 5 (adaptive corruption).** With $\mathcal F_{\rm prep}$, in the random-oracle model for the answer keystream, the protocol realizes $\mathcal F_{\rm price}^{\rm mode}$ against an adversary that corrupts owners at any time and up to $f$ validators in total at any time from the hand-out on, as long as the batch's shares exist. The error is $\varepsilon_{\rm ch}$ over the answers whose two ends are honest when they are sent. There is no obstacle in the sharing: the proof is lazy sampling of linear functionals (Lemma 12), applied to the free rows of the stock. **Corollary 2** composes this with Theorem 4: for an adversary that is static during the preprocessing and adaptive afterwards, with at most $f$ validators in all, the error is at most $\varepsilon_{\rm prep}+\varepsilon_{\rm ch}$. Erasure decides how long the bound of $f$ has to hold, not whether the simulation exists (§10.4).
 
-**Mechanized** (§11): for the clamp mode with any digit sizes, any steps, units and blocks, the joint distribution of the shares that fewer than $t$ members hold, of all posts and of all opened values depends only on the number of orders, the price, and the corrupted owners' orders and results; the opened values are an explicit function of these and of uniform values. The coalition follows the protocol; deviation, the certificate mode, the preprocessing, the channel and Theorem 5 are on paper.
+**Mechanized** (§11): Theorem 1 and Theorem 3(a) to (e), for static adversaries that deviate in any way, both modes, with ideal preprocessing and channels; the error of the preprocessing's product check. The rest of Theorem 4, the channel, Theorem 5 and the corollaries are on paper.
 
 **What the code had to change, or has to:** §12.
 
@@ -74,7 +74,7 @@ $\mathrm{REAL}$ is the joint distribution of the adversary's view and the honest
 
 ## 2. The protocol as built
 
-**Opening.** Every validator that holds shares posts its share of the row. The value is $D(0)$ for the polynomial $D$ of degree at most $f$ that agrees with at least $2f+1$ of the posts that have arrived (`Code::decode`: with $m$ posts present it accepts at most $m-(2f+1)$ disagreements). A round closes as soon as each of its openings decodes (`Engine::close`); nobody is excluded.
+**Opening.** Every validator that holds shares posts its share of the row. The value is $D(0)$ for the polynomial $D$ of degree at most $f$ that agrees with at least $2f+1$ of the posts that have arrived (`Code::decode`: with $m$ posts present it accepts at most $m-(2f+1)$ disagreements). A round closes as soon as each of its openings decodes (`Engine::close`); nobody is excluded. A round is used as a whole: if one of its openings never decodes, the batch stops there (`open_all`, `Error::Undecodable`).
 
 **Tickets.** $\mathcal F_{\rm prep}$ gives the rows of §1.3 for every ticket [READ `mask.rs` `Mask`].
 
@@ -106,6 +106,8 @@ Output $p=\mathit{pre}$.
 
 **Delivery** (`Order::read`). The owner computes $v_o=z_o-\pi_o$. `Bit`: its fill is $v_o$. `Value`: $q_o$ if $L_o>p$; $0$ if $L_o<p$ or $q_o=0$; otherwise $\tau=v_o/q_o$ in $\mathbb F$, and the fill is $0$ if $\tau>P/2$ and $\min(\tau,q_o)$ otherwise.
 
+**Ending and stopping.** The batch ends when the last round, the one of the $z_o$, has decoded. Only then does the protocol output anything: the price to everyone, and to each owner its result. If the batch stops, in whatever round and in either mode, honest parties output that it stopped and nothing else, and the validators erase the stock and every row computed from it, so it cannot be resumed [READ `Config::simulate`, `Engine::run`, `batch`, `allocate` at 5a3afb6: `simulate` returns the error alone, and the padded results are recorded only after `open_all` has decoded the whole last round]. The posts made before a stop stay on the board, and anyone can decode those openings that have $2f+1$ agreeing posts. That is public data and part of the adversary's view, not an output. `Config::trial`, the interface for the demo, returns that record, with the price if the search had ended, beside the error.
+
 **Rounds.** One per scaled digit, three per step, and for the fills two (`Value`: the products, the results) or six (`Bit`: two for the comparison, the products with the coins, the certificate's products, the certificate, the results).
 
 ## 3. The ideal functionality $\mathcal F_{\rm price}^{\rm mode}$
@@ -117,7 +119,9 @@ Output $p=\mathit{pre}$.
 
 There is no abort, given that $2f+1$ honest validators hold shares. With delivery in time the simulator blanks no honest ticket.
 
-*With a stop.* If fewer than $2f+1$ honest validators hold shares (one was excluded in the preprocessing), the functionality is weaker. After the adversary has its outputs it may stop the batch. The honest parties then get what the decoded signs say of $p^\star$ up to a step of the adversary's choice, and, if the search has ended, the owners in a set of its choice get their results.
+*With a stop.* If fewer than $2f+1$ honest validators hold shares (at $n=3f+1$ with $f$ corrupted: if one was excluded in the preprocessing), step 3 becomes: give the adversary $(B,R,p^\star)$ and the $y_o$ of the corrupted owners; it answers *go on* or *stop*. On *go on* the honest parties get their outputs as above. On *stop* every honest party gets the message that the batch stopped: no price, and no owner a result, in both modes. There is no stop in which some honest owners have results and others do not.
+
+What the public can still decode from the posts of a stopped batch (some signs, hence a range for $p^\star$; $p^\star$ itself if the search had ended; some $z_o$) is a function of the adversary's view, and the view is simulated from the adversary's outputs. It needs no clause here.
 
 ## 4. Lemmas
 
@@ -168,11 +172,11 @@ Then (i) the masked values are uniform on $\mathbb F^M$ and independent of the i
 
 *Proof.* (i) The map $\zeta\mapsto(\eta_i\zeta_i+\phi_i)_i$ is triangular with nonzero diagonal. (ii) Let $\tau$ be that map for the first input followed by the inverse of the map for the second. Under $\tau$ the opened values of the two runs agree: the masked ones by construction, the determined ones because their arguments do. Now move every sharing by (its new secret minus its old one) times $h_C$ (Lemma 1); for a derived sharing this is what the moves of the free ones give. The shares in $C$ do not change, and the post of validator $j$ in an opening with coefficients $\lambda$ changes by $h_C(\alpha_j)\sum_k\lambda_k\delta_k$, which is $h_C(\alpha_j)$ times the change of the opened value, zero. $\square$
 
-*Mechanized:* `linear_view` (the second half, for any schedule of linear forms and any two lists of secrets with the same opened values), `mvals_uniform` and `unmask_mvals`, `mvals_unmask` (the first half), `masked_transcript_view` (their composition, with public strings drawn first) and `opened_values_simulated` (the opened values are a fixed function of uniform values, which is what the simulator samples). For the clamp mode the whole classification is mechanized (`clearing_view`, §11.1), for a coalition that follows the protocol; Theorem 1's proof adds the deviations.
+*Mechanized:* `linear_view` (the second half, for any schedule of linear forms and any two lists of secrets with the same opened values), `mvals_uniform` and `unmask_mvals`, `mvals_unmask` (the first half), `masked_transcript_view` (their composition, with public strings drawn first) and `opened_values_simulated` (the opened values are a fixed function of uniform values, which is what the simulator samples). For the clamp mode the whole classification is mechanized (`clearing_view`, §11.2) for a coalition that follows the protocol, and the simulation with deviations is `malicious_private` (§11.1).
 
 ## 5. Theorem 1 (privacy)
 
-**Theorem 1.** Under $\mathcal F_{\rm prep}$, $\mathcal F_{\rm ch}$, (F1)–(F3) and $n\ge3f+1$, the protocol of §2 realizes $\mathcal F_{\rm price}^{\rm mode}$ with $\Delta(\mathrm{REAL},\mathrm{IDEAL})=0$ against every static adversary corrupting at most $f$ validators and any owners.
+**Theorem 1.** Under $\mathcal F_{\rm prep}$, $\mathcal F_{\rm ch}$, (F1)–(F3) and $n\ge3f+1$, the protocol of §2 realizes $\mathcal F_{\rm price}^{\rm mode}$ with $\Delta(\mathrm{REAL},\mathrm{IDEAL})=0$ against every static adversary corrupting at most $f$ validators and any owners. If the preprocessing excluded honest validators, so that $\mathcal F_{\rm prep}$ gives shares only to a set $H'\subseteq H$ of the honest ones with $|H'|<2f+1$, the same holds for the functionality with a stop.
 
 ### 5.1 Every opened value
 
@@ -211,7 +215,7 @@ $\mathcal S$ runs the adversary and plays $\mathcal F_{\rm prep}$, $\mathcal F_{
 2. *Hand-out.* To a corrupted owner send, for each honest validator, the shares of its answer rows: by Lemma 2 from the secret and the corrupted shares. For an honest owner collect what the corrupted validators and the network deliver, and decide as the owner does whether it decodes: this uses only who delivered and whether the delivered values lie on the polynomial fixed by the corrupted shares and a secret, and by Lemma 3 it does not depend on the secret.
 3. *Strings.* For each honest owner that decodes, publish a uniform string of the right form. Blank at $\mathcal F_{\rm price}$ the honest tickets whose owner does not decode and those whose string misses the decision: such a string has been seen, it is uniform like the others, and its ticket's rows are not used again. At the decision read every corrupted ticket's string: if it has the right form send $o(\Delta_o)$, computed from the ticket's mask, else $\bot$.
 4. *Outputs.* Receive $(B,R,p^\star)$ and $y_o$ for the corrupted owners.
-5. *Openings*, in protocol order: sample a masked value uniformly; compute a determined one from row 6, 12 or 14. For each opening give the adversary the honest posts: by Lemma 2 from the opened value and the corrupted shares of the opened row, which are the public linear combination of the corrupted shares of prepared rows. Take the adversary's posts and delays, and close rounds as the protocol does.
+5. *Openings*, in protocol order: sample a masked value uniformly; compute a determined one from row 6, 12 or 14. For each opening give the adversary the honest posts: by Lemma 2 from the opened value and the corrupted shares of the opened row, which are the public linear combination of the corrupted shares of prepared rows. Take the adversary's posts and delays, and close rounds as the protocol does. If a round stops the batch, send *stop* to $\mathcal F_{\rm price}$ and sample nothing more; if the last round decodes, send *go on*.
 6. Output what the adversary outputs.
 
 ### 5.3 Proof
@@ -223,7 +227,9 @@ Take $|C|=f$. In the real execution, by Lemma 3 and Theorem 3(b), every opening 
 - The honest strings are uniform and independent of the honest orders, of $\kappa$ and of the adversary's tickets (Lemma 4(d)); so the corrupted strings, which the adversary may choose after seeing them, and the orders extracted from them, are distributed as in the ideal world. The set of honest tickets that end blank is a function of the adversary's actions in both worlds (step 2).
 - Given all that, the masked opened values are uniform and independent (Lemma 9(i) with the classification of §5.1), and each determined value is the stated function of $(B,R,p^\star)$, the $y_o$ of corrupted owners, their pads, and earlier values (Lemmas 5 to 8, Theorem 3(c),(d)).
 
-$\mathcal S$ samples exactly this, so the views are identically distributed. The honest owners' outputs: in the real world an honest owner that decoded holds the true $\pi_o$ (Lemma 3 for its answer rows) and reads $z_o-\pi_o=v_o$, which is $y_o$ of the functionality on the book $X$ by Theorem 3(d); in the ideal world it gets $y_o$. Jointly with the view the two agree, because given the view the honest outputs are a function of the honest orders and $X$ in both worlds. $\square$
+$\mathcal S$ samples exactly this, so the views are identically distributed. The honest owners' outputs: in the real world an honest owner that decoded holds the true $\pi_o$ (Lemma 3 for its answer rows) and reads $z_o-\pi_o=v_o$, which is $y_o$ of the functionality on the book $X$ by Theorem 3(d); in the ideal world it gets $y_o$. Jointly with the view the two agree, because given the view the honest outputs are a function of the honest orders and $X$ in both worlds.
+
+*With a stop.* Only validators of $H'$ post for the honest side, and Lemma 2 gives their posts as before. Whether an opening decodes depends on which posts have arrived and on their errors relative to the row's polynomial, not on its secret (Lemma 3: what decodes is the row). So the round in which the batch stops, if it does, is the same function of the view in both worlds. On a stop the honest outputs are the constant "stopped" in both worlds; otherwise they agree as above. $\square$
 
 **Remarks.**
 - *No error term.* Extraction is the inverse of a bijection. Nothing is checked about an order, so there is no soundness error to count.
@@ -236,7 +242,7 @@ $\mathcal S$ samples exactly this, so the views are identically distributed. The
 - (a) *Orders.* A ticket is live iff its string has the right form, and then the validators hold consistent sharings of exactly the order $o(\Delta)$. No owner, network or $f$ validators can make a live ticket hold two orders, or none.
 - (b) *Openings.* Every row that is opened is a sharing of degree at most $f$ consistent on all validators that hold shares. An opening that decodes, at any reader and at any time, decodes to the row's secret. No post is ever needed in time and no validator is excluded.
 - (c) *Price.* No step meets signs that no price explains. The output is $p^\star(X)$ for the book $X$ of live orders, the least equilibrium price.
-- (d) *Fills.* Every owner that decoded its pad reads the fill of the tie rule: $q_o$ above the price, $\min(\max(\mathit{turn}_o,0),q_o)$ at it, $0$ below. The fills lie in every order's demand at $p^\star$ and sum to $S$. In mode `Bit` the certificate opens $0$.
+- (d) *Fills.* When the batch has ended, every owner that decoded its pad reads the fill of the tie rule: $q_o$ above the price, $\min(\max(\mathit{turn}_o,0),q_o)$ at it, $0$ below. The fills lie in every order's demand at $p^\star$ and sum to $S$. In mode `Bit` the certificate opens $0$.
 - (e) *End.* Let $H'$ be the honest validators that hold shares. If $|H'|\ge2f+1$, then once the posts of $H'$ for a round have arrived the round decodes; so the batch ends with $p^\star$ and every $z_o$, and no step can stop it.
 - (f) *Tightness.* $f+1$ corrupted validators can make an opening decode to another value.
 
@@ -245,7 +251,7 @@ $\mathcal S$ samples exactly this, so the views are identically distributed. The
 
 **What remains assumed before the decision.**
 1. *The stock is $\mathcal F_{\rm prep}$'s.* Theorem 4 gives that for the preprocessing as coded. A validator excluded there holds no shares (`Stock::absent`) and posts nothing online.
-2. *$|H'|\ge2f+1$ for (e).* At $n=3f+1$ this means that no honest validator was excluded, so that every honest post of the preprocessing was in time. Safety, (a) to (d), does not need it: at least $f+1$ of any $2f+1$ agreeing posts are honest, and that is all Lemma 3 uses.
+2. *$|H'|\ge2f+1$ for (e).* At $n=3f+1$ this means that no honest validator was excluded, so that every honest post of the preprocessing was in time. Without it the adversary can stop the batch, also after the price is decided, and then no honest party has an output (§3). Safety, (a) to (d), does not need it: at least $f+1$ of any $2f+1$ agreeing posts are honest, and that is all Lemma 3 uses.
 3. *Owners.* An owner needs $2f+1$ agreeing answers and its cell on chain before the close; otherwise its ticket is blank. Nothing about its order is exposed, but whoever can cut owners off can thin a batch (Theorem 2(e) then applies to the thin batch).
 4. *The chain.* One decision, one string per ticket.
 
@@ -409,7 +415,9 @@ An owner that got a wrong answer can show it, with $2f+1$ others on one polynomi
 
 *Proof.* By Theorem 4(c) the real execution is within $\varepsilon_{\rm prep}$ of the execution in which, after the preprocessing, the honest validators' stock is replaced by $\mathcal F_{\rm prep}$'s for the corrupted shares the adversary holds. That is an execution with $\mathcal F_{\rm prep}$ and an adversary that has its preprocessing view as extra input, which is independent of the stock's secrets. Lemma 11 replaces the channel. Theorem 1 holds for every adversary. $\square$
 
-Without (T1) and (T2) the same bound holds, now with $\varepsilon_{\rm rel}$, for the functionality with a stop (§3) whenever a stock is output: excluded honest validators post nothing, and Lemma 2 gives the others' posts. What is lost is the end: with $|H'|<2f+1$ the adversary can stop a batch, also after it has seen the price.
+**Without (T1) and (T2)**, whenever a stock is output, the same bound holds, now with $\varepsilon_{\rm rel}$, for the functionality with a stop (§3), and Theorem 3(a) to (d) holds except with that probability. *Proof.* As above, with the second half of Theorem 1: Theorem 4(b) and (c) hold however many honest validators were excluded. $\square$ What is lost is the end: with $|H'|<2f+1$ the adversary can stop a batch, also after it has seen the price.
+
+*Relation to the earlier text.* Until this revision the functionality with a stop gave honest parties the signs decoded so far and gave a set of owners their results. That was not what the code does. The bounds carry over from that version: whether the batch stopped is part of the honest outputs in both executions, so the new outputs are one function of the old ones, applied to both (replace every output by "stopped" if the batch stopped), and a function applied to both sides cannot increase the distance. The converse does not follow, so the proof above is given for the new functionality directly.
 
 Not included: the chain.
 
@@ -417,7 +425,7 @@ Not included: the chain.
 
 ### 10.1 Model
 
-The preprocessing has ended with the stock of $\mathcal F_{\rm prep}$, relations between its rows included (§1.3), and every validator holds its stock shares and its ticket keys and nothing else of the preprocessing (erasure E0 below). From the first reservation on, the adversary may corrupt any owner at any time and validators one by one, at most $f$ in all while the batch's shares exist, those corrupted during the preprocessing counted. A corrupted party's state is given to the adversary and the party is the adversary's from then on. $\mathcal F_{\rm price}$ is extended as usual: when the simulator corrupts an owner it gets the owner's order, and $y_o$ once the outputs exist; a corrupted owner's order can be replaced until its string is on chain.
+The preprocessing has ended with the stock of $\mathcal F_{\rm prep}$, relations between its rows included (§1.3), and every validator holds its stock shares and its ticket keys and nothing else of the preprocessing (erasure E0 below). From the first reservation on, the adversary may corrupt any owner at any time and validators one by one, at most $f$ in all while the batch's shares exist, those corrupted during the preprocessing counted. A corrupted party's state is given to the adversary and the party is the adversary's from then on. $\mathcal F_{\rm price}$ is extended as usual: when the simulator corrupts an owner it gets the owner's order, and $y_o$ if the book is decided, whether or not the honest parties have their outputs and also after a stop; a corrupted owner's order can be replaced until its string is on chain. (After a stop an owner still holds its order and pad, and the posts of the last round may already fix $z_o$; so its state fixes $y_o$, and the simulator has to be told.)
 
 **What a state contains.**
 
@@ -428,7 +436,7 @@ The preprocessing has ended with the stock of $\mathcal F_{\rm prep}$, relations
 | validator $j$ | after the batch | signing key, if E3 is done; else as before |
 | owner $o$ | between request and answers | the KEM shared secrets $ss_{o,j}$ and encapsulation coins; its one-time key |
 | owner $o$ | after decoding | $(\rho_o,\beta_o,r_o)$, $\pi_o$, its order, the $ss_{o,j}$ and the answers |
-| owner $o$ | after posting | its order, $\pi_o$ (kept until it reads its result) |
+| owner $o$ | after posting | its order, $\pi_o$ (kept until it reads its result; after a stop, kept) |
 
 **Which messages are wraps.** The answers of validators to owners, and nothing else. Posts, strings, requests, receipts and the decision are public. The owner's hello is a KEM ciphertext, public as far as secrecy goes.
 
@@ -450,7 +458,7 @@ This is where a static proof would use "without loss of generality $|C|=f$"; her
 
 *Values.* It simulates strings and opened values as in §5.2: masked ones uniform, determined ones computed. The designated secrets of rows 3 to 5 and 7 to 11 of §5.1 (scalars, comparison masks, triple factors, coins) are in no party's state, so no corruption ever has to explain them. The other two kinds are in an owner's state and are explained when the owner is corrupted, from what $\mathcal F_{\rm price}$ then gives:
 - the ticket's random order is $o$'s order minus its string (Lemma 4(c)), uniform as in the real execution; if the owner has not posted yet the simulator samples it;
-- the pad is $z_o-y_o$ if $z_o$ is open, and uniform otherwise, after which $z_o$ is determined (row 14).
+- the pad is $z_o-y_o$ if $z_o$ has been sampled for the posts of the last round, whether or not that round decodes, and uniform otherwise, after which $z_o$ is determined (row 14).
 
 Both are the real conditional distributions, because the string and $z_o$ are one-time pads of the order and of $y_o$.
 
@@ -458,13 +466,13 @@ Both are the real conditional distributions, because the string and $z_o$ are on
 
 *Wraps.* For an answer from an honest validator to an honest owner the simulator sends a uniform body under the validator's statement. If the validator is corrupted before the decision, or the owner before it erases $ss_{o,j}$, the simulator gives the real ticket key or the real $ss_{o,j}$ and programs $\mathsf P(ss_{o,j},\ldots)$ to the body minus the packed shares, which it takes from the lazy sampler at that moment. This is Lemma B of the late-corruption report. It fails only if the point was queried before, with probability at most the per-pair term of Lemma 11 (Lemma A there; the one decapsulation query as in Lemma 11). An answer to a corrupted owner is made with the real key from sampled shares; an answer from a corrupted validator is the adversary's.
 
-*Outputs.* As in §5.3; Theorem 3 does not depend on when parties are corrupted, as long as at most $f$ validators are. $\square$
+*Outputs.* As in §5.3, with a stop too; Theorem 3 does not depend on when parties are corrupted, as long as at most $f$ validators are. $\square$
 
 **Corollary 2 (static during the preprocessing, adaptive afterwards).** Take the protocol as built, with the preprocessing of Theorem 4 ((T1), (T2)), the channel of §9 and erasure E0. Let an adversary corrupt a fixed set $C_0$ of validators before the preprocessing, and from the hand-out on any owners and further validators at times of its choice, at most $f$ validators in all while the batch's shares exist. Then the distance from the ideal execution with the adaptive $\mathcal F_{\rm price}^{\rm mode}$ is at most $\varepsilon_{\rm prep}+\varepsilon_{\rm ch}$.
 
 *Proof.* Theorem 4(c), for $C=C_0$ of any size up to $f$, bounds the distance between two pairs: the adversary's view of the preprocessing with all honest stock shares, real, and the same with the shares of $\mathcal F_{\rm prep}$. By E0 the stock shares are all that an honest validator's state keeps of the preprocessing; its ticket keys and signing key are independent of the stock. So everything after the hand-out, later corruptions included, is one and the same randomized function of the pair, and the distance does not grow. What is left is an execution with $\mathcal F_{\rm prep}$ and an adversary with an extra input that, given the shares in $C_0$, is independent of the stock. Theorem 5 holds for every such adversary. $\square$
 
-Without (T1) and (T2) the same holds for the functionality with a stop, as under Corollary 1.
+Without (T1) and (T2), whenever a stock is output, the same holds with $\varepsilon_{\rm rel}$ for the functionality with a stop: the proof above uses (T1) and (T2) only for Theorem 4(d), and Theorem 5's proof covers a stop.
 
 ### 10.4 What has to be erased, and when
 
@@ -485,9 +493,34 @@ With E0 to E3, after the batch any number of validators may be corrupted: what r
 
 ## 11. Mechanization
 
-Theories in `isabelle/function_release/` of `dregg-winter-workshop/docs/papers/consensus-release/`, session `Function_Release`: `Function_Release` (as before; the lemmas about moving a sharing now sit in the locale `linear_release`), `Function_Release_Coded`, `Function_Release_View`, `Function_Release_Clearing`, `Function_Release_Openings`, `Function_Release_Instance`.
+Theories in `isabelle/function_release/` of `dregg-winter-workshop/docs/papers/consensus-release/`, session `Function_Release`, 17 theories. Reports: `lanes/L4-crypthol-games/report-isa-frel-2.md` (the first six theories: §§11.2, 11.3) and `report-isa-frel-3.md` (eleven more: §11.1). Names below omit the prefix `Function_Release`.
 
-### 11.1 The main theorem
+### 11.1 Theorems 1 and 3 against deviating validators
+
+$C$ is any set of at most $f$ of $n\ge3f+1$ validators and $A$ any set of owners, both fixed in advance, with ideal preprocessing and channels; both modes, units and blocks (blocks in mode `Value`), any digits and steps.
+
+- **`malicious_private`** (`_Malicious`): `REAL = IDEAL`, equality of the distributions of the adversary's view together with the honest owners' outputs. In `IDEAL` the honest orders go only to the functionality.
+- **`malicious_correct`**: no run ends in an error (`Bad`: signs that no price explains, or a certificate that is not 0). A run that ends gives the price of a book in which every live honest order stands as its owner gave it, and every live honest owner reads the tie rule's fill. If $2f+1$ honest posts are there whenever a round is read, the batch ends.
+- `real_lossless`: neither execution loses probability.
+
+*The adversary* fixes the corrupted shares of every free row; sees the answers to corrupted owners; serves honest owners in an order of its choice, with wrong or missing answers, and sees each string before its next step; then chooses the corrupted strings and which honest strings make the decision. In every round it sees all honest posts and then chooses the corrupted posts and which honest posts have arrived.
+
+*Stops.* This is the functionality with a stop of §3. A round is read once, and decodes only if every opening does (`opn`); otherwise the result is `Stall`, which carries neither price nor fills (`mapf`), in both modes. The code reads a round again as posts arrive; a run that waits long enough is one in which the adversary lets them arrive. Validators that were excluded and hold no shares are covered as honest ones whose posts never arrive: the adversary then sees more than it does in the protocol.
+
+*What they rest on.* `decoded_right`, `dec_live` (Lemma 3); `blk_bij`, `cadd_bij`, `csub_uniform` (Lemma 4(c), (d)); `place_rl` (Lemma 4(a), (b), the rotation included); `prods_sim`, `gts_sim`, `clear_sim` (rows 3 to 14 of §5.1 as simulations in rounds, the certificate mode included); `vrun_lrun`, `stock_suffices` (dealing the items first, and in the numbers of `Config::comparisons` and `triples`); `owner_reads_fill` (Theorem 3(d)). The free and derived rows of §1.3 are in the model, and coalitions smaller than $f$ are covered directly. `_Malicious_Instance` instantiates the assumptions at GF(3329) with four validators, one of them corrupted, and one corrupted owner, in both modes.
+
+**The product check** (`_Check`): `product_check_sound` is Lemma P6 against an adversary that sees every earlier challenge, with error at most $1/|\mathbb E|+\sum_i2(c_i-1)/|\mathbb E\setminus\mathbb F|$; `word_exact` is the case $|H_a|\ge2f+1$ of Lemma P5.
+
+**Where this model and the code differ.**
+- The program `rclr` follows the code's rounds by reading. No test runs it against the Rust: the conformance test (§11.5) binds the older list `opens` of §11.2, mode `Value` only, and no theorem relates the two programs.
+- That an owner reads its random order off the packed answer is an assumption (`rdm`), proved for one field to an element and not for `Shape::packing`.
+- The certificate's weights are an arbitrary function of the opened coins. Nothing is claimed about what the certificate detects.
+- Scalars are dealt for every digit. The code deals none for the first digit of unit orders, and the program does not use it.
+- Adversaries are deterministic functions. A randomized one is a mixture of these; that step is not stated as a theorem.
+- What is public at reservation (§3, step 0) is not in the view.
+- In `product_check_sound` the levels are given by their defining equations. That `fold` meets them is read.
+
+### 11.2 The view of a coalition that follows the protocol
 
 `Function_Release_Clearing` writes the clearing in mode `Value` as a program that opens linear forms of named rows (`clr`), with coefficients that depend on what was opened before. It has every opening of `reach`, `search`, `gts`, `below`, `products` and `allocate` in that mode: the digit openings, the masked excess of every comparison, the two Beaver differences of every table lookup that needs a product, every sign (a linear form of the tables and triples, not an assumption), the fills' products and the padded results. It covers units and blocks, any digit widths and any steps.
 
@@ -500,7 +533,7 @@ is the same for $X$ and $X'$. The program begins by opening to the coalition eve
 
 **`opened_simulated`.** The opened values are `simout` of uniform masks: an explicit function of the price, $A$'s orders and $A$'s results, and of uniform values. This is what the simulator of §5.2 samples. With `linear_view` it gives the posts and shares.
 
-**`simout_opens`** (`Function_Release_Openings`). `simout` is the executable list `opens` with a uniform value for every masked entry. The conformance test runs the Rust port against `opens` (§11.4).
+**`simout_opens`** (`Function_Release_Openings`). `simout` is the executable list `opens` with a uniform value for every masked entry. The conformance test runs the Rust port against `opens` (§11.5).
 
 The proof is Lemma 9 for this program: `tau0` is the bijection on the masks (`tau_bij`), `clr_out` the classification of §5.1.
 
@@ -508,26 +541,27 @@ Its assumptions (locale `clearing`): a field whose elements are read as numbers 
 
 Where the model differs from the code, in names or order only: ticket rows are named after the public rotation (Lemma 4 is the renaming); the comparison at a level uses the table named by that level where the code pops the next unused one; openings of one round are listed one after another; a corrupted owner gets each row of its order where the code gives a packed combination of them.
 
-One difference is not in names: the model shares every row independently, and the code's tables have the relations of §1.3. For $|C|=t-1=f$ the theorem carries over. In the model the shares in $C$ are uniform and independent of the opened values, and the posts are a function of the two. Conditioning on shares in $C$ that satisfy the relations therefore gives the code's distribution, for both books alike. Fewer members follow by forgetting. This step is on paper.
+One difference is not in names: this model shares every row independently, and the code's tables have the relations of §1.3. The theorems of §11.1 have the relations, so nothing rests on this difference any more. `clearing_view` stays because the exported list `opens`, which the conformance test uses, belongs to it.
 
 The mechanization found one missing hypothesis: Lemma 7 is false for $\beta=0$, where the empty interval $[c,c-1]$ reads as the whole cycle and the sign of $0$ comes out as $1$. The code's bound is at least 1.
 
-### 11.2 The other statements
+### 11.3 The other statements
 
 - *`Function_Release`*, unchanged: `bisect_threshold`, `sign_threshold`, `price_lt`, `equilibrium_iff_interval`, `price_equilibrium`, `price_least_equilibrium`, `fills_demand`, `sum_fills`, `order_at_price`, `price_is_highest_bid`, `price_no_buyer`, `no_trade_when_separated`, the two examples, and the one-digit bisection view `search_view_depends_only_on_price`, which `clearing_view` supersedes for the code.
 - *`Function_Release_Coded`*: `kstep_threshold`, `no_sign_error_threshold`, `dsearch_threshold`, `digit_found`, `wsearch_threshold`: the search with any digits and steps finds the threshold and never meets signs that no price explains. `coded_row`, `coded_at_next`, `coded_strict_next`, `coded_first`, `coded_last`: the clear values of the code's rows (Lemma 5). `coded_search_finds_price`, `coded_search_forms`: for books of blocks it finds the price, for every digit size and fan.
 - *`Function_Release_View`*: `linear_view`, `mvals_uniform`, `masked_transcript_view` (Lemma 9 in general), `string_uniform` (Lemma 4(d)), `beaver_view`.
 - *`Function_Release_Clearing`*: `view_from_values` (the view's distribution is determined by that of the opened values), `cyclic_sign` and `sign_value` (Lemma 7(a)), `bel_out`, `cmp_out` (Lemma 7(b)), `sprog_out`, `fprog_out`.
 
-### 11.3 What is on paper only
+### 11.4 What is on paper only
 
-- Mode `Bit`: the hidden comparison, the coins and the certificate (rows 8 to 12 of §5.1).
-- Deviation: wrong and late posts (Lemma 3), corrupted strings chosen after honest ones and their extraction (Lemma 4(c)), the simulator as an algorithm against an adversary that acts in rounds. The mechanized coalition follows the protocol.
-- Theorem 3 beyond the search and the tie rule. Theorem 4 beyond the extraction. Lemma 11. Lemma 12, Theorem 5 and Corollary 2.
+- Theorem 1: what is public at reservation. Channels and one string per ticket are ideal in the model.
+- Theorem 3(f), tightness.
+- Theorem 4 apart from Lemma P6 and `word_exact`: the audit (P2), the challenges (P3), the extraction applied to this stock with honest validators excluded (P4; the matrix lemma is `Dealt_Rows.vext_uniform`), the secrecy of the check (P7), the form of the stock (P8), blame and ending.
+- Lemma 11, Corollary 1, Lemma 12, Theorem 5, Corollary 2.
 
-### 11.4 Build record and conformance
+### 11.5 Build record and conformance
 
-The session built from a copy of the workshop tree under private session names, on the Mac with Isabelle2026 and afp-2026-12-20, 22 December 2026: `Consensus_Release_Base`, `Consensus_Release_A`, `Function_Release` with all six theories (46 s for the session), and the export session `Conformance_Frel`. The workshop tree is not committed.
+`Function_Release` with all 17 theories (45 s after its parents) and the export session `Conformance_Frel` built under their real names from the workshop tree on the Mac, 22 December 2026 [RAN by the Isabelle lane; not rebuilt for this revision]. The theories are not committed.
 
 `export/frel/Conf_Frel.thy` exports `opens`. The test `openings_are_the_models` (`function-release-rs/tests/conformance.rs`) runs whole batches, preprocessing included, and compares every post with it: digit openings, masked excesses by level, which lookups need a product, signs, fills. It passed on 54 books: fan 1, 2 and 4, digits of 1 to 4 bits, units and blocks, 16 levels [RAN, 22 December, crate at 49566aa with the code lane's uncommitted edits].
 
