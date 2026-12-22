@@ -1,0 +1,13 @@
+T5 sqrt(-1) mod 3329: 17^64 = 1729 and 1600 ; check True ; Carbon's 1834^2 = 1266 order of 1834: 3328
+   maps mu_4 -> {-1,0,0,1} with no u^3 term: 0 of 12
+T8 rank-2 errors, 9 columns along b1 and 1 along b2 (e=10, n-k=17): located 0/20
+T8 rank-2 errors, 8 columns along b1 and 2 along b2 (e=10, n-k=17): located 0/20
+T8 rank-2 errors, 7 columns along b1 and 3 along b2 (e=10, n-k=17): located 0/20
+T8 rank-2 errors, 5 columns along b1 and 5 along b2 (e=10, n-k=17): located 20/20
+T9 votes needed for list decoding when f of the m votes present are wrong
+   n=100 w=8: m >= 95 of 100 votes (at most 5 honest votes missing; multiplicity 30 at that edge); with anchors any 41 valid votes do
+   n=100 w=10: m >= 97 of 100 votes (at most 3 honest votes missing; multiplicity 64 at that edge); with anchors any 43 valid votes do
+   n=100 w=12: m >= 100 of 100 votes (at most 0 honest votes missing; multiplicity 17 at that edge); with anchors any 45 valid votes do
+   n=2000 w=128: m >= 1891 of 2000 votes (at most 109 honest votes missing; multiplicity 498 at that edge); with anchors any 794 valid votes do
+   n=2000 w=160: m >= 1927 of 2000 votes (at most 73 honest votes missing; multiplicity 1588 at that edge); with anchors any 826 valid votes do
+   n=2000 w=192: m >= 1964 of 2000 votes (at most 36 honest votes missing; multiplicity 345 at that edge); with anchors any 858 valid votes do

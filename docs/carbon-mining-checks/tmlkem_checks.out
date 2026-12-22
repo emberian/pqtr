@@ -1,0 +1,66 @@
+== 1. zero-slack inequalities (IDEAS §2), brute force 4<=n<=3328
+  cases=794199  violations of (D+w-1)+1<=n-f: 0;  of 2(w-1)<=D: 0
+  n=16 w=3 f=5 D=7 2D<n:True | honest-determined bound n-f-1=10 | D+w-1=9 | 2D=14 (slack over bound 4; claimed 2w-2=4) | f+3w-3=11
+  n=100 w=12 f=33 D=44 2D<n:True | honest-determined bound n-f-1=66 | D+w-1=55 | 2D=88 (slack over bound 22; claimed 2w-2=22) | f+3w-3=66
+  n=100 w=16 f=33 D=48 2D<n:True | honest-determined bound n-f-1=66 | D+w-1=63 | 2D=96 (slack over bound 30; claimed 2w-2=30) | f+3w-3=78
+  n=2000 w=192 f=666 D=857 2D<n:True | honest-determined bound n-f-1=1333 | D+w-1=1048 | 2D=1714 (slack over bound 381; claimed 2w-2=382) | f+3w-3=1239
+  n=2000 w=223 f=666 D=888 2D<n:True | honest-determined bound n-f-1=1333 | D+w-1=1110 | 2D=1776 (slack over bound 443; claimed 2w-2=444) | f+3w-3=1332
+  n=2000 w=256 f=666 D=921 2D<n:True | honest-determined bound n-f-1=1333 | D+w-1=1176 | 2D=1842 (slack over bound 509; claimed 2w-2=510) | f+3w-3=1431
+== 2. z-forgery / unique-RS hijack arithmetic (IDEAS §1)
+  n=16 w=3: forged agreement D+f=12 vs honest n-f=11 -> >; hijack needs n-f-D=4 <= floor((n-D-1)/2)=4: True
+  n=100 w=12: forged agreement D+f=77 vs honest n-f=67 -> >; hijack needs n-f-D=23 <= floor((n-D-1)/2)=27: True
+  n=2000 w=223: forged agreement D+f=1554 vs honest n-f=1334 -> >; hijack needs n-f-D=446 <= floor((n-D-1)/2)=555: True
+  n=13 w=3: forged agreement D+f=10 vs honest n-f=9 -> >; hijack needs n-f-D=3 <= floor((n-D-1)/2)=3: True
+  n=16 w=2: forged agreement D+f=11 vs honest n-f=11 -> <=; hijack needs n-f-D=5 <= floor((n-D-1)/2)=4: False
+  n=100 w=2: forged agreement D+f=67 vs honest n-f=67 -> <=; hijack needs n-f-D=33 <= floor((n-D-1)/2)=32: False
+  for n=3f+1: hijack iff w>=3: True
+  (256/3329)^2 = 0.00591; valid scalars c per root set ~ 19.7
+  second dkPKE: log2(5^1536/3329^768) = -5419.8; log2((5/3329)^768) = -7203.0
+  ZTag binding: log2(10^256/3329^256) = -2145.0
+== 3. evidence boundary (IDEAS §4): fake agreement (D-w)+f vs n-f
+  n=16 f=5 w=3 D=7: (D-w)+f=9 < n-f=11: True;  witnesses max(D+1,2f)=10 <= n-f: True
+  n=100 f=33 w=12 D=44: (D-w)+f=65 < n-f=67: True;  witnesses max(D+1,2f)=66 <= n-f: True
+  n=2000 f=666 w=223 D=888: (D-w)+f=1331 < n-f=1334: True;  witnesses max(D+1,2f)=1332 <= n-f: True
+  n=100 f=33 w=1 D=66: (D-w)+f=98 < n-f=67: False;  witnesses max(D+1,2f)=67 <= n-f: True
+  n=4 f=1 w=1 D=2: (D-w)+f=2 < n-f=3: True;  witnesses max(D+1,2f)=3 <= n-f: True
+  n=7 f=2 w=1 D=4: (D-w)+f=5 < n-f=5: False;  witnesses max(D+1,2f)=5 <= n-f: True
+  demo n=10,f=3,w=2,D=4: fake poly keeps both slots, agreeing voters = 5 (= D-w+f = 5), honest = 7
+== 4. Carbon GS decoder limits (release.rs find_gs_params, max_mult=6, assert weight<64)
+  n=13 w=3 D=6 agree=9 johnson:True | cap6: None returns None -> Uncorrectable | min multiplicity any: 9 (system 585x588)
+  n=16 w=3 D=7 agree=11 johnson:True | cap6: (4, 6, 43, 161, 160) RUNS | min multiplicity any: 4 (system 160x161)
+  n=23 w=5 D=11 agree=16 johnson:True | cap6: None returns None -> Uncorrectable | min multiplicity any: 26 (system 8073x8075)
+  n=31 w=5 D=14 agree=21 johnson:True | cap6: None returns None -> Uncorrectable | min multiplicity any: 21 (system 7161x7168)
+  n=64 w=8 D=28 agree=43 johnson:True | cap6: None returns None -> Uncorrectable | min multiplicity any: 11 (system 4224x4233)
+  n=100 w=1 D=33 agree=67 johnson:True | cap6: (1, 2, 66, 102, 100) PANICS (assert weight<64) | min multiplicity any: 1 (system 100x102)
+  n=100 w=8 D=40 agree=67 johnson:True | cap6: (3, 5, 200, 606, 600) PANICS (assert weight<64) | min multiplicity any: 3 (system 600x606)
+  n=100 w=12 D=44 agree=67 johnson:True | cap6: None returns None -> Uncorrectable | min multiplicity any: 17 (system 15300x15314)
+  n=139 w=24 D=69 agree=93 johnson:False | cap6: None returns None -> Uncorrectable | min multiplicity any: None
+  n=2000 w=128 D=793 agree=1334 johnson:True | cap6: (3, 5, 4001, 12117, 12000) PANICS (assert weight<64) | min multiplicity any: 3 (system 12000x12117)
+  n=2000 w=192 D=857 agree=1334 johnson:True | cap6: None returns None -> Uncorrectable | min multiplicity any: 9 (system 90000x90105)
+  n=2000 w=223 D=888 agree=1334 johnson:True | cap6: None returns None -> Uncorrectable | min multiplicity any: 167 (system 28056000x28056278)
+== 5. refill probability with +8 spare rows
+  rows=6400 w=223: mean zeros/slot=1.92; P[slot needs >8 spares]=1.775e-04; P[some slot of w]=0.0388
+  rows=6400 w=12: mean zeros/slot=1.92; P[slot needs >8 spares]=1.775e-04; P[some slot of w]=0.0021
+  rows=51200 w=12: mean zeros/slot=15.38; P[slot needs >8 spares]=9.693e-01; P[some slot of w]=1.0000
+  rows=51200 w=223: mean zeros/slot=15.38; P[slot needs >8 spares]=9.693e-01; P[some slot of w]=1.0000
+  drop-whole-row loss at width l: l=12 0.0036, l=192 0.0561, l=223 0.0648
+== 6. subgroup structure (IDEAS §7)
+  q-1 = 3328 {2: 8, 13: 1} | q^2-1 = 11082240 {2: 9, 3: 2, 5: 1, 13: 1, 37: 1}
+  w=12: divides q-1: False; divides q^2-1: True
+  w=16: divides q-1: True; divides q^2-1: True
+  w=192: divides q-1: False; divides q^2-1: True
+  w=208: divides q-1: True; divides q^2-1: True
+  w=223: divides q-1: False; divides q^2-1: False
+  w=256: divides q-1: True; divides q^2-1: True
+  w=768: divides q-1: False; divides q^2-1: True
+== 7. field constants
+  Barrett 5039>>24 (sampled grid) remainder in [0,2q): True | 2^44//q = 5284525696 | 2^32 mod q = 1353
+  X^(q^11)==X: True | (X^q-X)^(q^11-1)==1: True | log2 q^11 = 128.71
+== 8. two-opening bilinear transpose check (active.rs:2143-2205 form), end-to-end variant
+  n=31 f=10 w=6: honest: accepted 6/6; opened degrees 20 and 15 (honest-determined bound 20; contracted-in-sharing form would be f+3w-3=25)
+  n=31 f=10 w=6: stored error: accepted 0/6; opened degrees 20 and 15 (honest-determined bound 20; contracted-in-sharing form would be f+3w-3=25)
+  n=31 f=10 w=6: stored error + cancelling blind, NO per-tile weights: accepted 0/6; opened degrees 20 and 15 (honest-determined bound 20; contracted-in-sharing form would be f+3w-3=25)
+  n=31 f=10 w=6: stored error + cancelling blind, per-tile weights: accepted 0/6; opened degrees 20 and 15 (honest-determined bound 20; contracted-in-sharing form would be f+3w-3=25)
+== 9. widths available
+  n=100: t-hat at f+3w-3<=2f -> w<=12 (divisor of 768: 12);  at f+2w-2<=2f -> w<=17 (divisor: 16); list-decodable storage needs D<=(n-f)^2/n=44.9 -> w<=12
+  n=2000: t-hat at f+3w-3<=2f -> w<=223 (divisor of 768: 192);  at f+2w-2<=2f -> w<=334 (divisor: 256); list-decodable storage needs D<=(n-f)^2/n=889.8 -> w<=224

@@ -1,0 +1,80 @@
+{
+  "protocol_and_equivocation": {
+    "N128": {
+      "N": 128,
+      "t": 86,
+      "f_byzantine": 42,
+      "field_size_leaves_per_slot": 256,
+      "k_rs": 32,
+      "digest_collision_bits": 128,
+      "algebraic_max_collisions_per_twin": 31,
+      "measured_max_collisions_25k_grind": 5,
+      "collision_histogram_25k": {
+        "0": 15312,
+        "1": 7443,
+        "2": 1883,
+        "3": 315,
+        "4": 39,
+        "5": 8
+      },
+      "worst_case_exposed_shares_1_twin": 73,
+      "safety_margin_shares_below_t": 13,
+      "victim_stays_information_theoretically_sealed": true,
+      "max_disjoint_released_blocks_same_slot_safe": 1,
+      "batch_open_2_txs_ok": true,
+      "post_release_erasure_ok": true
+    },
+    "N512": {
+      "N": 512,
+      "t": 342,
+      "f_byzantine": 170,
+      "field_size_leaves_per_slot": 512,
+      "k_rs": 29,
+      "digest_collision_bits": 130,
+      "algebraic_max_collisions_per_twin": 28,
+      "measured_max_collisions_25k_grind": 7,
+      "collision_histogram_25k": {
+        "0": 9069,
+        "1": 9240,
+        "2": 4613,
+        "3": 1561,
+        "4": 414,
+        "5": 89,
+        "6": 12,
+        "7": 2
+      },
+      "worst_case_exposed_shares_1_twin": 198,
+      "safety_margin_shares_below_t": 144,
+      "victim_stays_information_theoretically_sealed": true,
+      "max_disjoint_released_blocks_same_slot_safe": 6,
+      "batch_open_2_txs_ok": true,
+      "post_release_erasure_ok": true
+    }
+  },
+  "bandwidth_estimates": {
+    "N=128,t=86": {
+      "leaves_per_slot": 256,
+      "onchain_reg_per_member_epoch_B": 56,
+      "release_per_member_full_merkle_B": 704,
+      "release_per_member_slot_cached_B": 288,
+      "onchain_B_n_plus_2_t_releases_KB": 59.12,
+      "ct_mlkem512_KB": 100.17,
+      "ct_mlkem768_KB": 140.17,
+      "ct_star_poke_KB": 23.5,
+      "mirror_slot_table_per_member_mlkem512_KB": 200.0,
+      "mirror_slot_table_per_member_spoke_KB": 66.75
+    },
+    "N=512,t=342": {
+      "leaves_per_slot": 512,
+      "onchain_reg_per_member_epoch_B": 56,
+      "release_per_member_full_merkle_B": 736,
+      "release_per_member_slot_cached_B": 320,
+      "onchain_B_n_plus_2_t_releases_KB": 245.81,
+      "ct_mlkem512_KB": 400.17,
+      "ct_mlkem768_KB": 560.17,
+      "ct_star_poke_KB": 93.5,
+      "mirror_slot_table_per_member_mlkem512_KB": 400.0,
+      "mirror_slot_table_per_member_spoke_KB": 133.5
+    }
+  }
+}

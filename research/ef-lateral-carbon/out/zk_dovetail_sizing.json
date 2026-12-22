@@ -1,0 +1,45 @@
+{
+  "zk_offload_tibe": {
+    "N=128,t=86": {
+      "ciphertext_B": 10000,
+      "ciphertext_KB": 9.77,
+      "whispered_release_per_member_B": 480,
+      "epoch_reg_per_member_KB": 110.95,
+      "amortized_committee_reg_per_slot_KB": 1.73,
+      "epoch_prove_s_M5Max": 1.032,
+      "epoch_verify_s_1thread": 0.253,
+      "onchain_B_n_plus_2_happy_path_per_tx_B": 32,
+      "onchain_B_n_plus_2_malformed_proof_KB": 106.48,
+      "malformed_1_etx_prove_s": 0.768,
+      "malformed_64_etx_batch_prove_s": 2.973
+    },
+    "N=512,t=342": {
+      "ciphertext_B": 34736,
+      "ciphertext_KB": 33.92,
+      "whispered_release_per_member_B": 480,
+      "epoch_reg_per_member_KB": 110.95,
+      "amortized_committee_reg_per_slot_KB": 6.93,
+      "epoch_prove_s_M5Max": 1.032,
+      "epoch_verify_s_1thread": 0.253,
+      "onchain_B_n_plus_2_happy_path_per_tx_B": 32,
+      "onchain_B_n_plus_2_malformed_proof_KB": 106.48,
+      "malformed_1_etx_prove_s": 0.768,
+      "malformed_64_etx_batch_prove_s": 2.973
+    }
+  },
+  "lfe_depth2_tibe": {
+    "d": 8192,
+    "log2_q": 56,
+    "gadget_base_bits": 8,
+    "l_g": 7,
+    "ring_elem_KB": 56.0,
+    "packed_input_slots": 20,
+    "input_encoding_MB": 7.71,
+    "additive_output_N128_MB": 0.39,
+    "additive_output_N512_MB": 1.56,
+    "total_ct_N128_MB": 8.1,
+    "total_ct_N512_MB": 9.27,
+    "crossover_N_vs_MLKEM512": 10107,
+    "crossover_N_with_64B_wraps_vs_MLKEM512": 10986
+  }
+}

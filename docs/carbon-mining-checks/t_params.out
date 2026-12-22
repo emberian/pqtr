@@ -1,0 +1,23 @@
+T3 minimal Guruswami-Sudan multiplicity s (exact monomial count, as sharing.rs:434) for f wrong votes among all n
+   n     w    D   agree  unique-radius  s_min  l_max  unknowns(=monomials)  Carbon cap s<=18
+   16     3     7    11        4          4      6          161        ok
+   31     4    13    21        8          4      6          315        ok
+   31     6    15    21        7        impossible (agree^2 <= n*D: 441 vs 465)
+  100     8    40    67       29          3      5          606        ok
+  100    10    42    67       28          5      7         1504        ok
+  100    12    44    67       27         17     25        15314        ok
+  100    16    48    67       25        impossible (agree^2 <= n*D: 4489 vs 4800)
+ 2000   128   793  1334      603          3      5        12117        ok
+ 2000   160   825  1334      587          4      6        20027        ok
+ 2000   192   857  1334      571          9     14        90105        ok
+ 2000   223   888  1334      555        167    250     28056278        returns empty list
+T4 Pr[Bin(6192,1/3329) > 8] = 2^-12.8
+T4 Pr[Bin(6192,1/3329) > 16] = 2^-35.7
+T4 Pr[Bin(6192,1/3329) > 24] = 2^-63.9
+T4 Pr[Bin(6192,1/3329) > 32] = 2^-95.9
+T4 Pr[Bin(6192,1/3329) > 48] = 2^-167.6
+T5 1834^2 mod 3329 = 1266 (= -1: False )
+   maps mu_4 -> {-1,0,0,1} whose interpolant has no u^3 term: 0 of 12
+T6 refill polynomial has degree <= D+w-1, a bit at slot u and zero at the other slots: True
+T7 n=100: P2/PK open degree f+3w-3<=2f -> w<=12; P1 open degree f+2w-2<=2f -> w<=17; b(b-1) direct 2f+4w-4<=n-1 -> w<=9; 2D<n -> w<=17
+T7 n=2000: P2/PK open degree f+3w-3<=2f -> w<=223; P1 open degree f+2w-2<=2f -> w<=334; b(b-1) direct 2f+4w-4<=n-1 -> w<=167; 2D<n -> w<=334

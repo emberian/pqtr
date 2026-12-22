@@ -1,0 +1,9 @@
+T1a stacked-Hankel, full-rank errors, e=10 > unique radius 8: located exactly
+T1b GS (Koetter+RR), one row, 10 errors: truth in list list size 1, params (s,c_max,l_max)=(4, 83, 6), 0.1s
+T2 stacked-Hankel vs error rank at n=31,k=14,e=10 (n-k=17; unique radius 8); 20 trials each
+   rank  1: located 0/20   Carbon's stated condition holds: False   2e-r<=n-k-1: False
+   rank  2: located 20/20   Carbon's stated condition holds: True   2e-r<=n-k-1: False
+   rank  3: located 20/20   Carbon's stated condition holds: True   2e-r<=n-k-1: False
+   rank  4: located 20/20   Carbon's stated condition holds: True   2e-r<=n-k-1: True
+   rank  5: located 20/20   Carbon's stated condition holds: True   2e-r<=n-k-1: True
+   rank 10: located 20/20   Carbon's stated condition holds: True   2e-r<=n-k-1: True

@@ -1,0 +1,147 @@
+{
+  "scaled_prototype": {
+    "N": 32,
+    "t": 22,
+    "J_syndrome_wraps": 11,
+    "rogue_keys_injected_and_rejected": 10,
+    "honest_releasers": 22,
+    "symbol_errors_out_of_32": 4,
+    "rs_correction_radius": 12,
+    "exact_recovery": true,
+    "wrong_identity_rejected": true
+  },
+  "real_parameters": {
+    "N128_naive_w66_L256": {
+      "N": 128,
+      "t": 86,
+      "J_wraps": 43,
+      "w_key": 66,
+      "w_sender": 66,
+      "n_ring_bits": 9220243,
+      "p_sym_error": 0.1501,
+      "rs_L_K": [
+        256,
+        16
+      ],
+      "log2_DFR": -111.3,
+      "isd_stern_key_pre_release_bits": 132.0,
+      "mitm_support_split_post_1_release_bits": 64.1,
+      "isd_stern_sender_ct_bits": 132.0,
+      "c1_KB": 1125.52,
+      "J_wraps_KB": 21.5,
+      "ciphertext_total_KB": 1147.02,
+      "reg_pair_per_member_slot_KB": 2251.04,
+      "release_per_member_B": 528
+    },
+    "N128_mitm_safe_w132_L256": {
+      "N": 128,
+      "t": 86,
+      "J_wraps": 43,
+      "w_key": 132,
+      "w_sender": 66,
+      "n_ring_bits": 18440487,
+      "p_sym_error": 0.1501,
+      "rs_L_K": [
+        256,
+        16
+      ],
+      "log2_DFR": -111.3,
+      "isd_stern_key_pre_release_bits": 264.0,
+      "mitm_support_split_post_1_release_bits": 129.8,
+      "isd_stern_sender_ct_bits": 132.0,
+      "c1_KB": 2251.04,
+      "J_wraps_KB": 21.5,
+      "ciphertext_total_KB": 2272.54,
+      "reg_pair_per_member_slot_KB": 4502.07,
+      "release_per_member_B": 1056
+    },
+    "N128_mitm_safe_w132_L512": {
+      "N": 128,
+      "t": 86,
+      "J_wraps": 43,
+      "w_key": 132,
+      "w_sender": 66,
+      "n_ring_bits": 9122957,
+      "p_sym_error": 0.2805,
+      "rs_L_K": [
+        512,
+        16
+      ],
+      "log2_DFR": -73.9,
+      "isd_stern_key_pre_release_bits": 264.0,
+      "mitm_support_split_post_1_release_bits": 129.8,
+      "isd_stern_sender_ct_bits": 132.0,
+      "c1_KB": 1113.64,
+      "J_wraps_KB": 43.0,
+      "ciphertext_total_KB": 1156.64,
+      "reg_pair_per_member_slot_KB": 2227.29,
+      "release_per_member_B": 1056
+    },
+    "N512_naive_w66_L256": {
+      "N": 512,
+      "t": 342,
+      "J_wraps": 171,
+      "w_key": 66,
+      "w_sender": 66,
+      "n_ring_bits": 36666549,
+      "p_sym_error": 0.15,
+      "rs_L_K": [
+        256,
+        16
+      ],
+      "log2_DFR": -111.4,
+      "isd_stern_key_pre_release_bits": 132.0,
+      "mitm_support_split_post_1_release_bits": 64.1,
+      "isd_stern_sender_ct_bits": 132.0,
+      "c1_KB": 4475.9,
+      "J_wraps_KB": 85.5,
+      "ciphertext_total_KB": 4561.4,
+      "reg_pair_per_member_slot_KB": 8951.79,
+      "release_per_member_B": 528
+    },
+    "N512_mitm_safe_w132_L256": {
+      "N": 512,
+      "t": 342,
+      "J_wraps": 171,
+      "w_key": 132,
+      "w_sender": 66,
+      "n_ring_bits": 73333095,
+      "p_sym_error": 0.15,
+      "rs_L_K": [
+        256,
+        16
+      ],
+      "log2_DFR": -111.4,
+      "isd_stern_key_pre_release_bits": 264.0,
+      "mitm_support_split_post_1_release_bits": 129.8,
+      "isd_stern_sender_ct_bits": 132.0,
+      "c1_KB": 8951.79,
+      "J_wraps_KB": 85.5,
+      "ciphertext_total_KB": 9037.29,
+      "reg_pair_per_member_slot_KB": 17903.59,
+      "release_per_member_B": 1056
+    },
+    "N512_mitm_safe_w132_L512": {
+      "N": 512,
+      "t": 342,
+      "J_wraps": 171,
+      "w_key": 132,
+      "w_sender": 66,
+      "n_ring_bits": 36279661,
+      "p_sym_error": 0.2801,
+      "rs_L_K": [
+        512,
+        16
+      ],
+      "log2_DFR": -74.2,
+      "isd_stern_key_pre_release_bits": 264.0,
+      "mitm_support_split_post_1_release_bits": 129.8,
+      "isd_stern_sender_ct_bits": 132.0,
+      "c1_KB": 4428.67,
+      "J_wraps_KB": 171.0,
+      "ciphertext_total_KB": 4599.67,
+      "reg_pair_per_member_slot_KB": 8857.34,
+      "release_per_member_B": 1056
+    }
+  }
+}

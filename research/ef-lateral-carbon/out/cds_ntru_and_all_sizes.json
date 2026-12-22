@@ -1,0 +1,108 @@
+{
+  "cds_ntru_toy_check": {
+    "toy_d": 16,
+    "q": 4194433,
+    "N": 7,
+    "t": 5,
+    "rogue_offline_validators": [
+      0,
+      1
+    ],
+    "all_t_parity_equations_hold": true,
+    "decryption_exact": true,
+    "max_noise_vs_q_over_4": [
+      1075,
+      1048608
+    ]
+  },
+  "seven_ideas_sizes": {
+    "N=128,t=86": {
+      "1_RS_Sched_MLKEM512": {
+        "ct_KB": 100.2,
+        "reg_B_epoch": 56,
+        "rel_B_member": 704
+      },
+      "2_QC_LPN_MDS_w132": {
+        "ct_KB": 2272.5,
+        "c1_KB": 2251.0,
+        "wraps_KB": 21.5,
+        "reg_KB_slot": 4502.1,
+        "rel_B_member": 1056
+      },
+      "3_Star_POKE_RS": {
+        "ct_KB": 23.5,
+        "reg_B_epoch": 56,
+        "rel_B_member": 704
+      },
+      "4_CDS_NTRU_TIBE": {
+        "log2_q": 34,
+        "ct_KB": 960.5,
+        "mpk_B_member_once": 4352,
+        "rel_B_member": 4864
+      },
+      "5_ZK_Offload_TIBE": {
+        "ct_KB": 9.77,
+        "reg_KB_member_epoch": 110.95,
+        "reg_KB_committee_slot_amortized": 1.73,
+        "onchain_sk_happy_B_per_tx": 32,
+        "onchain_malformed_proof_KB": 106.48
+      },
+      "6_LFE_TIBE": {
+        "ct_MB": 8.1,
+        "input_enc_MB": 7.71,
+        "output_term_MB": 0.39,
+        "mpk_B_member_once": 2944,
+        "rel_B_member": 2944
+      },
+      "7_SP_CPRF_TIBE": {
+        "pk_MB_member_once": 200,
+        "committee_dir_GB": 25.0,
+        "ct_B_per_member": 33
+      }
+    },
+    "N=512,t=342": {
+      "1_RS_Sched_MLKEM512": {
+        "ct_KB": 400.2,
+        "reg_B_epoch": 56,
+        "rel_B_member": 736
+      },
+      "2_QC_LPN_MDS_w132": {
+        "ct_KB": 9037.3,
+        "c1_KB": 8951.8,
+        "wraps_KB": 85.5,
+        "reg_KB_slot": 17903.6,
+        "rel_B_member": 1056
+      },
+      "3_Star_POKE_RS": {
+        "ct_KB": 93.5,
+        "reg_B_epoch": 56,
+        "rel_B_member": 736
+      },
+      "4_CDS_NTRU_TIBE": {
+        "log2_q": 36,
+        "ct_KB": 4096.5,
+        "mpk_B_member_once": 4608,
+        "rel_B_member": 5120
+      },
+      "5_ZK_Offload_TIBE": {
+        "ct_KB": 33.92,
+        "reg_KB_member_epoch": 110.95,
+        "reg_KB_committee_slot_amortized": 6.93,
+        "onchain_sk_happy_B_per_tx": 32,
+        "onchain_malformed_proof_KB": 106.48
+      },
+      "6_LFE_TIBE": {
+        "ct_MB": 9.27,
+        "input_enc_MB": 7.71,
+        "output_term_MB": 1.56,
+        "mpk_B_member_once": 2944,
+        "rel_B_member": 2944
+      },
+      "7_SP_CPRF_TIBE": {
+        "pk_MB_member_once": 200,
+        "committee_dir_GB": 100.0,
+        "ct_B_per_member": 33
+      }
+    }
+  }
+}
