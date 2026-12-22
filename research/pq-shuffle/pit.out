@@ -1,0 +1,10 @@
+M = 3, 2 mixers, corrupt mixer at step 1: worst TV from uniform over all corrupt strategies = 0
+M = 3, 2 mixers, corrupt mixer at step 2: worst TV from uniform over all corrupt strategies = 0
+M = 3, 3 mixers, corrupt mixer at step 1: worst TV from uniform over all corrupt strategies = 0
+M = 3, 3 mixers, corrupt mixer at step 2: worst TV from uniform over all corrupt strategies = 0
+M = 3, 3 mixers, corrupt mixer at step 3: worst TV from uniform over all corrupt strategies = 0
+M = 4, 2 mixers, corrupt mixer at step 1: worst TV from uniform over all corrupt strategies = 0
+M = 4, 2 mixers, corrupt mixer at step 2: worst TV from uniform over all corrupt strategies = 0
+dropped item: the product check passes for 7 of 97 values of rho (bound M - 1 = 7)
+single-helper mask: corrupt mixer 1 + helper read all inputs in sender order: True
+mask with one honest contributor: same coalition reads them: False

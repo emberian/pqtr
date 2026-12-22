@@ -1,0 +1,46 @@
+One item, M = 4096: -log2 TV of its position after r layers
+  r                   random  relabelled-butterfly             butterfly
+  6                     0.02                  0.02                  0.02
+  12                    1.50                   inf                   inf
+  18                    4.45                   inf                   inf
+  24                    7.43                   inf                   inf
+  36                   13.38                   inf                   inf
+  48                   19.32                   inf                   inf
+  60                   25.31                   inf                   inf
+  80                   35.45                   inf                   inf
+  100                  45.52                   inf                   inf
+  120                  55.83                   inf                   inf
+  layers to 2^-40: {'random': 90, 'relabelled-butterfly': 12, 'butterfly': 12}
+
+Ordered pair of items, M = 256: -log2 TV of their joint position
+  r                   random  relabelled-butterfly             butterfly
+  8                     0.57                  8.01                  1.01
+  16                    4.36                 16.17                  9.01
+  24                    8.47                 25.69                 17.01
+  32                   12.75                 37.00                 25.01
+  40                   16.89                 48.10                 33.01
+  50                   21.76                   inf                 48.01
+  60                   26.95                   inf                 57.00
+  70                   31.90                   inf                   inf
+  80                   36.94                   inf                   inf
+  100                  47.26                   inf                   inf
+  120                    inf                   inf                   inf
+  140                    inf                   inf                   inf
+  layers to 2^-20 / 2^-40: {'random': (47, 87), 'relabelled-butterfly': (21, 35), 'butterfly': (25, 41)}
+
+Ordered pair of items, M = 1024: -log2 TV of their joint position
+  r                   random  relabelled-butterfly             butterfly
+  8                     0.07                  0.09                  0.05
+  16                    3.74                 12.56                 10.05
+  24                    7.76                 23.38                 20.01
+  32                   11.76                 33.93                 30.00
+  40                   15.73                 45.88                 31.00
+  50                   20.65                   inf                 41.00
+  60                   25.57                   inf                 51.00
+  70                   30.57                   inf                   inf
+  80                   35.57                   inf                   inf
+  100                  45.67                   inf                   inf
+  120                  66.39                   inf                   inf
+  140                    inf                   inf                   inf
+  layers to 2^-20 / 2^-40: {'random': (49, 89), 'relabelled-butterfly': (20, 38), 'butterfly': (21, 41)}
+

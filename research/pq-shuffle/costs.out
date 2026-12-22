@@ -1,0 +1,57 @@
+Per validator, per shuffle. MB = 10^6 bytes. prep = preprocessing (input-independent).
+
+Items of 32 B (5 elements), lambda = 40
+  construction                           n      M  rounds           prep MB     online MB
+  A coin-matching, 60 layers           100   1024      63      6.9-9.6                7.6
+  A coin-matching, 64 layers           100   4096      67     29.4-40.8              32.2
+  A, 4 layers fused per round          100   4096      19    124.7-217.2             16.8
+  A coin-matching, 68 layers           100  16384      71    125.1-173.3            136.6
+  B permute-in-turn, 34 mixers         100   4096     102    731.1-846.4             38.8
+  A coin-matching, 60 layers          1000   1024      63      6.9-9.6                7.7
+  A coin-matching, 64 layers          1000   4096      67     29.6-40.9              32.8
+  A, 4 layers fused per round         1000   4096      19    124.8-217.3             17.1
+  A coin-matching, 68 layers          1000  16384      71    125.6-173.7            139.0
+  B permute-in-turn, 334 mixers       1000   4096    1002   7248.7-8381.4           385.2
+
+Items of 32 B (5 elements), lambda = 64
+  construction                           n      M  rounds           prep MB     online MB
+  A coin-matching, 84 layers           100   1024      87      9.7-13.4              10.5
+  A coin-matching, 88 layers           100   4096      91     40.5-56.1              43.8
+  A, 4 layers fused per round          100   4096      25    171.5-298.6             22.6
+  A coin-matching, 92 layers           100  16384      95    169.3-234.4            182.8
+  A coin-matching, 84 layers          1000   1024      87      9.7-13.4              10.6
+  A coin-matching, 88 layers          1000   4096      91     40.6-56.2              44.6
+  A, 4 layers fused per round         1000   4096      25    171.6-298.8             23.0
+  A coin-matching, 92 layers          1000  16384      95    170.0-235.1            186.1
+
+Items of 1500 B (197 elements), lambda = 40
+  construction                           n      M  rounds           prep MB     online MB
+  A coin-matching, 60 layers           100   1024      63    181.5-269.1            298.3
+  A coin-matching, 64 layers           100   4096      67    774.4-1148.1          1269.2
+  A, 4 layers fused per round          100   4096      19   3819.1-6810.6           661.7
+  A coin-matching, 68 layers           100  16384      71   3291.0-4879.3          5380.7
+  B permute-in-turn, 34 mixers         100   4096     102  28314.1-32857.4         1518.7
+  A coin-matching, 60 layers          1000   1024      63    181.5-269.1            303.6
+  A coin-matching, 64 layers          1000   4096      67    774.5-1148.2          1291.7
+  A, 4 layers fused per round         1000   4096      19   3819.2-6810.8           673.3
+  A coin-matching, 68 layers          1000  16384      71   3291.5-4879.8          5476.2
+  B permute-in-turn, 334 mixers       1000   4096    1002 280764.7-325395.3       15089.4
+
+Items of 1500 B (197 elements), lambda = 64
+  construction                           n      M  rounds           prep MB     online MB
+  A coin-matching, 84 layers           100   1024      87    254.1-376.7            412.2
+  A coin-matching, 88 layers           100   4096      91   1064.7-1578.6          1724.9
+  A, 4 layers fused per round          100   4096      25   5251.2-9364.6           889.5
+  A coin-matching, 92 layers           100  16384      95   4452.5-6601.4          7203.4
+  A coin-matching, 84 layers          1000   1024      87    254.1-376.7            419.6
+  A coin-matching, 88 layers          1000   4096      91   1064.9-1578.7          1755.6
+  A, 4 layers fused per round         1000   4096      25   5251.3-9364.8           905.2
+  A coin-matching, 92 layers          1000  16384      95   4453.2-6602.0          7331.6
+
+Reference [L24 via lane W]: AsynchroMix switching network, n = 100, 4,096 x 32 B:
+  144 rounds, 113 MB sent per server per list, epsilon not stated.
+
+Heuristic layer counts (log2 M + lambda/1.15) against the design value (2 log2 M + lambda):
+  M = 1024: lambda 40: 45 vs 60, lambda 64: 66 vs 84, lambda 128: 122 vs 148
+  M = 4096: lambda 40: 47 vs 64, lambda 64: 68 vs 88, lambda 128: 124 vs 152
+  M = 16384: lambda 40: 49 vs 68, lambda 64: 70 vs 92, lambda 128: 126 vs 156
