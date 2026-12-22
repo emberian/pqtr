@@ -1,6 +1,7 @@
 //! One parameter set. The derivation is `research/params.py`; its output is
 //! `research/params.out`, which lists hand Core-SVP formulas (primal only)
 //! beside lattice-estimator figures that include the dual-hybrid attack.
+use crate::field::Cbd;
 use crate::shamir::Domain;
 use crate::sig::VerifyKey;
 use pqtr_core::{Hash, Slot, keccak};
@@ -20,24 +21,24 @@ pub const Q_BITS: u32 = 20;
 pub const ROWS: usize = 256;
 /// Width of a linear fingerprint over Z_q: soundness q^-8 < 2^-154 per attempt.
 pub const FP: usize = 8;
-/// Centered-binomial parameter of honest dealer secrets and of sender coins
-/// (standard deviation 1).
-pub const ETA: usize = 2;
-/// Centered-binomial parameter of the projection mask (standard deviation
-/// 47). The mask width sets how much of (s_i, e_i) the published projection
-/// leaks, and through EV2 how many dealers q carries: 47 is the widest that
-/// leaves room for 2000.
-pub const ETA_Y: usize = 4418;
+/// Centered binomial of honest dealer secrets and of sender coins (standard
+/// deviation 1).
+pub const ETA: Cbd = Cbd::fixed(2);
+/// Centered binomial of the projection mask: variance 2208, standard
+/// deviation 46.99. The mask width sets how much of (s_i, e_i) the published
+/// projection leaks, and through EV2 how many dealers q carries: this is the
+/// widest the sampler draws that leaves room for 2000.
+pub const ETA_Y: Cbd = Cbd::fixed(4416);
 /// Mean squared norm of an honest dealer's projection v = R x + y:
-/// ROWS * (2KN/2 + ETA_Y/2).
-pub const EV2: u64 = 827_648;
+/// ROWS * (2KN/2 + ETA_Y/2) = 827392.
+pub const EV2: u64 = (ROWS * (KN + ETA_Y.eta() / 2)) as u64;
 /// A dealer whose projection has a squared norm above this is named and the
 /// pool is abandoned: 5/2 * EV2. An honest dealer cannot resample (the
 /// projection matrix is drawn after it has committed), so the bound sits
 /// where an honest projection exceeds it with probability below 2^-80
 /// (`research/params.py`). It bounds no key: it only keeps one dealer from
 /// using up the budget of [projection_budget].
-pub const BV2: u64 = 2_069_120;
+pub const BV2: u64 = 5 * EV2 / 2;
 /// Largest key norm ||(s, e)|| for which decryption fails with probability at
 /// most 2^-128 at this q with v compressed to DV bits, rounded down.
 pub const NOISE_CAP: f64 = 12_538.0;

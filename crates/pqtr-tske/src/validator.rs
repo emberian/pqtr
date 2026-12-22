@@ -68,17 +68,17 @@ impl Dealing {
     pub(crate) fn wipe(&mut self) {
         #[cfg(test)]
         crate::dkg::WIPES.with(|c| c.set(c.get() + 1));
-        self.coef.zeroize();
-        self.shares.zeroize();
+        self.coef.as_mut_slice().zeroize();
+        self.shares.as_mut_slice().zeroize();
         self.salts.iter_mut().flatten().for_each(|s| s.zeroize());
         self.trees.clear();
     }
 
-    /// Nothing is left to wipe.
+    /// Every sharing coefficient, share and salt reads zero, and no tree is
+    /// left.
     #[cfg(test)]
     pub(crate) fn is_wiped(&self) -> bool {
-        self.coef.is_empty()
-            && self.shares.is_empty()
+        self.coef.iter().chain(&self.shares).all(|&x| x == 0)
             && self.salts.iter().flatten().all(|s| *s == [0; 32])
             && self.trees.is_empty()
     }
@@ -87,6 +87,9 @@ impl Dealing {
 impl Drop for Dealing {
     fn drop(&mut self) {
         self.wipe();
+        // And whatever capacity the vectors have beyond their length.
+        self.coef.zeroize();
+        self.shares.zeroize();
     }
 }
 

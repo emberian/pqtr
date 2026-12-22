@@ -49,13 +49,13 @@ fn field_and_ring(c: &mut C) {
     g.bench_function("xof-cbd-eta2-1024", |b| {
         b.iter(|| {
             let mut x = Xof::new(&[b"bench", black_box(&[1u8; 32])]);
-            (0..KN).map(|_| x.cbd(2)).sum::<i32>()
+            (0..KN).map(|_| x.cbd(field::Cbd::fixed(2))).sum::<i32>()
         })
     });
     g.bench_function("xof-cbd-eta3200-256", |b| {
         b.iter(|| {
             let mut x = Xof::new(&[b"bench", black_box(&[1u8; 32])]);
-            (0..256).map(|_| x.cbd(3200)).sum::<i32>()
+            (0..256).map(|_| x.cbd(field::Cbd::fixed(3200))).sum::<i32>()
         })
     });
     g.finish();

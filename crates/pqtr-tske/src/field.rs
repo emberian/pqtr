@@ -84,6 +84,38 @@ pub fn root_of_unity(order: u64) -> u32 {
     pow(*GENERATOR, (Q as u64 - 1) / order)
 }
 
+/// A centered binomial that [Xof::cbd] can draw: the difference of two sums
+/// of `eta` fair bits, variance `eta / 2`. The bits are read as whole bytes,
+/// half of them for each sum, so `eta` is 2 (four bits of one byte) or a
+/// multiple of 8. Any other value would be sampled as a different
+/// distribution, so there is no way to make one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cbd {
+    eta: usize,
+}
+
+impl Cbd {
+    pub const fn new(eta: usize) -> Option<Self> {
+        if eta == 2 || (eta > 0 && eta % 8 == 0) {
+            Some(Self { eta })
+        } else {
+            None
+        }
+    }
+
+    /// For a constant: an `eta` the sampler cannot draw does not compile.
+    pub const fn fixed(eta: usize) -> Self {
+        match Self::new(eta) {
+            Some(cbd) => cbd,
+            None => panic!("a centered binomial needs eta = 2 or a multiple of 8"),
+        }
+    }
+
+    pub const fn eta(self) -> usize {
+        self.eta
+    }
+}
+
 pub type Fp = [u32; FP];
 
 #[inline]
@@ -200,10 +232,9 @@ impl Xof {
         }
     }
 
-    /// Centered binomial with parameter eta: the difference of two sums of
-    /// eta fair bits. eta must be a multiple of 4.
-    pub fn cbd(&mut self, eta: usize) -> i32 {
-        debug_assert!(eta.is_multiple_of(4) || eta == 2);
+    /// Centered binomial: the difference of two sums of eta fair bits.
+    pub fn cbd(&mut self, cbd: Cbd) -> i32 {
+        let eta = cbd.eta();
         if eta == 2 {
             let b: [u8; 1] = self.bytes();
             let b = b[0];

@@ -50,13 +50,13 @@ fn setup_refuses_dealer_sets_below_the_threshold_asked_for() {
     }
 }
 
-/// What this parameter set admits. Every validator may deal up to n = 2015.
+/// What this parameter set admits. Every validator may deal up to n = 2016.
 /// Above that a dealer set must leave seats out, and it keeps the full
-/// threshold as long as 2f+1 dealers fit the noise capacity, up to n = 2649.
+/// threshold as long as 2f+1 dealers fit the noise capacity, up to n = 2652.
 /// From n = 3871 nothing is admitted: every set that fits has f seats or
 /// fewer.
 #[test]
-fn setup_admits_every_validator_dealing_up_to_2015() {
+fn setup_admits_every_validator_dealing_up_to_2016() {
     let (vks, _) = roster(b"audit-ceiling", 3871);
     let make = |n: usize, dealers: usize, floor: usize| {
         let seats = (0..dealers as Seat).collect();
@@ -64,26 +64,26 @@ fn setup_admits_every_validator_dealing_up_to_2015() {
             .map(|s| s.privacy)
     };
     let all = |n: usize| make(n, n, 2 * ((n - 1) / 3));
-    // n = 2000, f = 666; n = 2015, f = 671.
+    // n = 2000, f = 666; n = 2016, f = 671.
     assert_eq!(all(100), Ok(66));
     assert_eq!(all(2000), Ok(1332));
-    assert_eq!(all(2015), Ok(1342));
-    // n = 2016, f = 671: one seat must sit out, and the threshold stays 2f.
-    assert_eq!(all(2016), Err(SetupError::Inflation));
-    assert_eq!(make(2016, 2015, 1342), Ok(1342));
-    // n = 2649, f = 882: 2f+1 = 1765 dealers fit, and up to 1767.
-    assert_eq!(make(2649, 1765, 1764), Ok(1764));
-    assert_eq!(make(2649, 1767, 1764), Ok(1764));
-    assert_eq!(make(2649, 1768, 1764), Err(SetupError::Inflation));
-    // n = 2650, f = 883: 2f+1 = 1767 do not fit, and a smaller set gives
+    assert_eq!(all(2016), Ok(1342));
+    // n = 2017, f = 672: two seats must sit out, and the threshold stays 2f.
+    assert_eq!(all(2017), Err(SetupError::Inflation));
+    assert_eq!(make(2017, 2016, 1344), Err(SetupError::Inflation));
+    assert_eq!(make(2017, 2015, 1344), Ok(1344));
+    // n = 2652, f = 883: 2f+1 = 1767 dealers fit, and no more.
+    assert_eq!(make(2652, 1767, 1766), Ok(1766));
+    assert_eq!(make(2652, 1768, 1766), Err(SetupError::Inflation));
+    // n = 2653, f = 884: 2f+1 = 1769 do not fit, and a smaller set gives
     // less than 2f.
-    assert_eq!(make(2650, 1767, 1766), Err(SetupError::Inflation));
+    assert_eq!(make(2653, 1769, 1768), Err(SetupError::Inflation));
     let short = Err(SetupError::Privacy {
         have: 1765,
-        asked: 1766,
+        asked: 1768,
     });
-    assert_eq!(make(2650, 1766, 1766), short);
-    assert_eq!(make(2650, 1766, 883), Ok(1765));
+    assert_eq!(make(2653, 1766, 1768), short);
+    assert_eq!(make(2653, 1766, 884), Ok(1765));
     // n = 3870, f = 1289: f+1 dealers fit. n = 3871, f = 1290: no set of
     // more than f does.
     assert_eq!(make(3870, 1290, 1289), Ok(1289));

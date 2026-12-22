@@ -1,6 +1,6 @@
 //! R_q = Z_q[X]/(X^256 + 1): the number-theoretic transform, the public
 //! matrix, small samplers and bit packing.
-use crate::field::{Xof, add, from_i64, inv, mul, neg, pow, root_of_unity, sub};
+use crate::field::{Cbd, Xof, add, from_i64, inv, mul, neg, pow, root_of_unity, sub};
 use crate::params::{K, N, Q, Q_BITS};
 use std::sync::LazyLock;
 
@@ -147,11 +147,11 @@ pub fn expand_a(rho: &[u8; 32]) -> Matrix {
     })
 }
 
-pub fn cbd_poly(x: &mut Xof, eta: usize) -> Poly {
+pub fn cbd_poly(x: &mut Xof, eta: Cbd) -> Poly {
     std::array::from_fn(|_| from_i64(x.cbd(eta) as i64))
 }
 
-pub fn cbd_vec(x: &mut Xof, eta: usize) -> PolyVec {
+pub fn cbd_vec(x: &mut Xof, eta: Cbd) -> PolyVec {
     std::array::from_fn(|_| cbd_poly(x, eta))
 }
 

@@ -7,7 +7,7 @@
 //! How many colluding validators a pool withstands depends on who dealt it:
 //! `params::privacy_threshold` is min(2f, dealers - 1), `params::Setup::new`
 //! insists on the full 2f, and with these parameters every validator of a
-//! roster of up to 2015 may deal.
+//! roster of up to 2016 may deal.
 //!
 //! A slot's key is the sum of the dealers' contributions under signs drawn
 //! after every contribution is fixed, and the signs are used only if a

@@ -1,17 +1,17 @@
 [
  {
-  "tag": "tske k=4 q=737281 key, 1 hint set, isotropic sigma=0.7354",
+  "tag": "tske k=4 q=737281 key, 1 hint set, isotropic sigma=0.7353",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.7354
+   0.7353
   ],
   "Xe": [
    "D",
-   0.7354
+   0.7353
   ],
   "attacks": [
    "rough_usvp",
@@ -19,18 +19,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key, 1 hint set, matrix chosen among 2^64, isotropic sigma=0.6851",
+  "tag": "tske k=4 q=737281 key, 1 hint set, matrices chosen among 2^64, isotropic sigma=0.6850",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.6851
+   0.685
   ],
   "Xe": [
    "D",
-   0.6851
+   0.685
   ],
   "attacks": [
    "rough_usvp",
@@ -38,18 +38,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key, 2 hint sets, isotropic sigma=0.6996",
+  "tag": "tske k=4 q=737281 key, 2 hint sets, isotropic sigma=0.6995",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.6996
+   0.6995
   ],
   "Xe": [
    "D",
-   0.6996
+   0.6995
   ],
   "attacks": [
    "rough_usvp",
@@ -57,18 +57,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key, 2 hint sets, matrix chosen among 2^64, isotropic sigma=0.6520",
+  "tag": "tske k=4 q=737281 key, 2 hint sets, matrices chosen among 2^64, isotropic sigma=0.6519",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.652
+   0.6519
   ],
   "Xe": [
    "D",
-   0.652
+   0.6519
   ],
   "attacks": [
    "rough_usvp",
@@ -76,18 +76,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key, 3 hint sets, isotropic sigma=0.6734",
+  "tag": "tske k=4 q=737281 key, 3 hint sets, isotropic sigma=0.6733",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.6734
+   0.6733
   ],
   "Xe": [
    "D",
-   0.6734
+   0.6733
   ],
   "attacks": [
    "rough_usvp",
@@ -95,18 +95,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=737281 key, 3 hint sets, matrix chosen among 2^64, isotropic sigma=0.6279",
+  "tag": "tske k=4 q=737281 key, 3 hint sets, matrices chosen among 2^64, isotropic sigma=0.6278",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.6279
+   0.6278
   ],
   "Xe": [
    "D",
-   0.6279
+   0.6278
   ],
   "attacks": [
    "rough_usvp",

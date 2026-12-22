@@ -698,8 +698,9 @@ fn a_wiped_dealing_and_a_wiped_opening_hold_nothing() {
     assert!(!d.is_wiped() && o.shares.iter().any(|&x| x != 0));
     let (coef, shares) = (d.coef.len(), d.shares.len());
     d.wipe();
+    // In place: the buffers are as long as they were and read zero.
     assert!(d.is_wiped());
-    assert!(coef > 0 && shares > 0);
+    assert!(coef > 0 && (d.coef.len(), d.shares.len()) == (coef, shares));
     o.wipe();
     assert!(o.shares.is_empty() && o.salts.iter().all(|s| *s == [0; 32]));
 

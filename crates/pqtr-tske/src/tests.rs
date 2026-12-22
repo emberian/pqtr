@@ -97,13 +97,27 @@ fn domain_evaluation_and_interpolation() {
 fn samplers_have_the_stated_widths() {
     let mut x = rng("widths");
     let m = 20_000;
-    let var = |eta: usize, x: &mut Xof| {
+    let var = |eta: Cbd, x: &mut Xof| {
         (0..m).map(|_| (x.cbd(eta) as f64).powi(2)).sum::<f64>() / m as f64
     };
     let v2 = var(ETA, &mut x);
     assert!((v2 - 1.0).abs() < 0.05, "{v2}");
     let vy = var(ETA_Y, &mut x);
-    assert!((vy / (ETA_Y as f64 / 2.0) - 1.0).abs() < 0.04, "{vy}");
+    assert!((vy / (ETA_Y.eta() as f64 / 2.0) - 1.0).abs() < 0.04, "{vy}");
+    // The sampler reads whole bytes: it draws 2 and the multiples of 8, and
+    // nothing else can be asked of it.
+    for eta in 0..=64usize {
+        assert_eq!(Cbd::new(eta).is_some(), eta == 2 || (eta > 0 && eta % 8 == 0));
+    }
+    assert_eq!(Cbd::new(4418), None);
+    // Exactly: every bit of a draw counts. All-ones input gives eta - eta.
+    for eta in [8usize, 16, 4416] {
+        let d = Cbd::new(eta).unwrap();
+        let draws: Vec<i32> = (0..400).map(|_| x.cbd(d)).collect();
+        assert!(draws.iter().all(|v| v.unsigned_abs() as usize <= eta));
+        let var = draws.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / 400.0;
+        assert!((var / (eta as f64 / 2.0) - 1.0).abs() < 0.25, "eta {eta}: {var}");
+    }
     let mean = (0..m).map(|_| x.fq() as f64).sum::<f64>() / m as f64;
     assert!((mean / Q as f64 - 0.5).abs() < 0.01);
 }
@@ -115,7 +129,8 @@ fn samplers_have_the_stated_widths() {
 #[test]
 fn parameter_constants_follow_from_each_other() {
     let dim = (2 * KN) as f64;
-    assert_eq!(EV2, (ROWS as f64 * (dim / 2.0 + ETA_Y as f64 / 2.0)) as u64);
+    assert_eq!((ETA_Y.eta(), EV2, BV2), (4416, 827_392, 2_068_480));
+    assert_eq!(EV2, (ROWS as f64 * (dim / 2.0 + ETA_Y.eta() as f64 / 2.0)) as u64);
     assert_eq!(2 * BV2, 5 * EV2);
     // A projection entry fits the 12 bits it is packed at.
     assert!((BV2 as f64).sqrt() < 2048.0);
@@ -141,9 +156,9 @@ fn parameter_constants_follow_from_each_other() {
     // The capacity is proportional to q, the acceptance bound to its square.
     let carries =
         |q: u32, n: usize| ACCEPT_MARGIN * budget(n) <= AGG2 as f64 * (q as f64 / Q as f64).powi(2);
-    // Every validator of 2015 may deal, and not of 2016.
-    assert!((4..=2015).all(|n| carries(Q, n)));
-    assert_eq!((4..).find(|&n| !carries(Q, n)), Some(2016));
+    // Every validator of 2016 may deal, and not of 2017.
+    assert!((4..=2016).all(|n| carries(Q, n)));
+    assert_eq!((4..).find(|&n| !carries(Q, n)), Some(2017));
     // q is the smallest prime of the form c * 2^14 + 1 that carries 2000.
     let prime = |q: u32| (2..q).take_while(|d| d * d <= q).all(|d| q % d != 0);
     let smallest = (1..)

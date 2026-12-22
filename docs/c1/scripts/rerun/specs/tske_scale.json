@@ -1,17 +1,17 @@
 [
  {
-  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.6851",
+  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.6850",
   "kind": "lwe",
   "n": 1024,
   "q": 737281,
   "m": 1024,
   "Xs": [
    "D",
-   0.6851
+   0.685
   ],
   "Xe": [
    "D",
-   0.6851
+   0.685
   ],
   "attacks": [
    "rough_usvp",
@@ -95,18 +95,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.7354",
+  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.7353",
   "kind": "lwe",
   "n": 1024,
   "q": 557057,
   "m": 1024,
   "Xs": [
    "D",
-   0.7354
+   0.7353
   ],
   "Xe": [
    "D",
-   0.7354
+   0.7353
   ],
   "attacks": [
    "rough_usvp",
@@ -114,18 +114,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.6851",
+  "tag": "tske k=4 q=557057 key, hint isotropic sigma=0.6850",
   "kind": "lwe",
   "n": 1024,
   "q": 557057,
   "m": 1024,
   "Xs": [
    "D",
-   0.6851
+   0.685
   ],
   "Xe": [
    "D",
-   0.6851
+   0.685
   ],
   "attacks": [
    "rough_usvp",
@@ -228,18 +228,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.7354",
+  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.7353",
   "kind": "lwe",
   "n": 1024,
   "q": 638977,
   "m": 1024,
   "Xs": [
    "D",
-   0.7354
+   0.7353
   ],
   "Xe": [
    "D",
-   0.7354
+   0.7353
   ],
   "attacks": [
    "rough_usvp",
@@ -247,18 +247,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.6851",
+  "tag": "tske k=4 q=638977 key, hint isotropic sigma=0.6850",
   "kind": "lwe",
   "n": 1024,
   "q": 638977,
   "m": 1024,
   "Xs": [
    "D",
-   0.6851
+   0.685
   ],
   "Xe": [
    "D",
-   0.6851
+   0.685
   ],
   "attacks": [
    "rough_usvp",
@@ -285,18 +285,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=786433 key, hint isotropic sigma=0.7354",
+  "tag": "tske k=4 q=786433 key, hint isotropic sigma=0.7353",
   "kind": "lwe",
   "n": 1024,
   "q": 786433,
   "m": 1024,
   "Xs": [
    "D",
-   0.7354
+   0.7353
   ],
   "Xe": [
    "D",
-   0.7354
+   0.7353
   ],
   "attacks": [
    "rough_usvp",
@@ -304,18 +304,18 @@
   ]
  },
  {
-  "tag": "tske k=4 q=786433 key, hint isotropic sigma=0.6851",
+  "tag": "tske k=4 q=786433 key, hint isotropic sigma=0.6850",
   "kind": "lwe",
   "n": 1024,
   "q": 786433,
   "m": 1024,
   "Xs": [
    "D",
-   0.6851
+   0.685
   ],
   "Xe": [
    "D",
-   0.6851
+   0.685
   ],
   "attacks": [
    "rough_usvp",

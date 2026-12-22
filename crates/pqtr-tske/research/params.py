@@ -9,9 +9,11 @@ SageMath:
 
     python3 -I params.py --estimator-spec > ../../../docs/c1/scripts/rerun/specs/tske_crate.json
     python3 -I params.py --scale-spec     > ../../../docs/c1/scripts/rerun/specs/tske_scale.json
+    python3 -I params.py --passes-spec    > ../../../docs/c1/scripts/rerun/specs/tske_passes.json
     sage -python ../../../docs/c1/scripts/rerun/est.py <spec> <out.jsonl> <estimator checkout>
 
-with outputs docs/c1/scripts/rerun/out/tske_crate.jsonl and tske_scale.jsonl.
+with outputs docs/c1/scripts/rerun/out/tske_crate.jsonl, tske_scale.jsonl and
+tske_passes.jsonl.
 This script reads them and prints "not run" for any instance whose tag (which
 carries q and the widths) is in neither.
 """
@@ -20,10 +22,11 @@ from math import sqrt, log, log2, pi, e, exp, lgamma, comb, ceil
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RERUN_OUT = os.path.join(HERE, "..", "..", "..", "docs", "c1", "scripts", "rerun", "out")
-ESTIMATOR_OUTS = [os.path.join(RERUN_OUT, f) for f in ("tske_crate.jsonl", "tske_scale.jsonl")]
+ESTIMATOR_OUTS = [os.path.join(RERUN_OUT, f) for f in ("tske_crate.jsonl", "tske_scale.jsonl", "tske_passes.jsonl")]
 SPEC_ONLY = "--estimator-spec" in sys.argv[1:]
 SCALE_SPEC = "--scale-spec" in sys.argv[1:]
-if SPEC_ONLY or SCALE_SPEC:
+PASSES_SPEC = "--passes-spec" in sys.argv[1:]
+if SPEC_ONLY or SCALE_SPEC or PASSES_SPEC:
     sys.stdout = open(os.devnull, "w")
 
 N = 256
@@ -85,8 +88,12 @@ m = 2 * K * N                # coordinates of one dealer contribution (s, e)
 sigma_d = 1.0                # CBD_2
 # sigma_y / sigma_d: the width of the mask on v = R x + y. A wider mask leaks
 # less of (s_i, e_i) through v and makes every projection longer, so that q
-# carries fewer dealers. 47 is the widest that leaves room for n = 2000.
-lam = 47.0
+# carries fewer dealers. The crate draws the mask as a centered binomial
+# from whole bytes, so its variance is a multiple of 4: 2208 (ETA_Y = 4416),
+# the widest such mask that leaves room for n = 2000. 2209 = 47^2, which this
+# script and the crate's constants had before, is not one the sampler draws.
+ETA_Y = 4416
+lam = sqrt(ETA_Y / 2)
 def ev2(lam_=lam, rows=ROWS):
     return rows * (m * sigma_d ** 2 / 2 + (lam_ * sigma_d) ** 2)
 Ev2 = ev2()
@@ -317,9 +324,26 @@ def scale_instances():
             out += [got[0], got[3]]
     return out
 
-if SPEC_ONLY or SCALE_SPEC:
+# A pool makes up to three projection passes, each under its own matrix and
+# mask, and a dealer corrupted after its phase-6 post gives up the hints of
+# all of them. p sets of ROWS hints are one matrix of p * ROWS rows.
+def pass_iso(p, ground=False):
+    s1_ = (sqrt(p * ROWS) + sqrt(m) + (u64 if ground else 0)) ** 2 / 2
+    return iso_of(lam, s1_)
+def pass_instances():
+    out = []
+    for p in (1, 2, 3):
+        for ground in (False, True):
+            x_ = round(pass_iso(p, ground), 4)
+            tag = "tske k=%d q=%d key, %d hint set%s%s, isotropic sigma=%.4f" % (
+                K, q, p, "s" if p > 1 else "", ", matrices chosen among 2^64" if ground else "", x_)
+            out.append(lwe(tag, K * N, K * N, ["D", x_], q, True))
+    return out
+
+if SPEC_ONLY or SCALE_SPEC or PASSES_SPEC:
     sys.stdout = sys.__stdout__
-    json.dump(scale_instances() if SCALE_SPEC else instances(4) + [UNIQUE] + instances(5), sys.stdout, indent=1)
+    json.dump(pass_instances() if PASSES_SPEC else scale_instances() if SCALE_SPEC else instances(4) + [UNIQUE] + instances(5),
+              sys.stdout, indent=1)
     print()
     sys.exit(0)
 
@@ -361,7 +385,7 @@ def core_svp(rows, tag):
 print()
 print("== Core-SVP for the chosen q: hand formula (primal uSVP only), then the lattice estimator ==")
 rows = estimator_rows()
-print("estimator output: %s" % ("docs/c1/scripts/rerun/out/tske_crate.jsonl, tske_scale.jsonl" if rows else "not found"))
+print("estimator output: %s" % ("docs/c1/scripts/rerun/out/tske_crate.jsonl, tske_scale.jsonl, tske_passes.jsonl" if rows else "not found"))
 worst = None
 for k in (4, 5):
     n = k * N
@@ -379,6 +403,12 @@ for k in (4, 5):
         k * N * logq // 8, (k * N * logq + N * dv) // 8, logq, dv))
 print("k=%d, lowest Core-SVP over the four instances, estimator: %s" % (K, "%.1f" % worst if worst is not None else "not run"))
 print("  %s | %s" % (UNIQUE["tag"].split("q=%d " % q)[1], estimated(rows, UNIQUE["tag"])))
+
+print()
+print("== a contribution with the hints of 1, 2 and 3 projection passes (Core-SVP attacks only) ==")
+for inst in pass_instances():
+    print("  %-78s | %s" % (inst["tag"].split("key, ")[1], estimated(rows, inst["tag"])))
+print("the crate's default is 2 passes (MASKS) and its most is 3 (MAX_MASKS)")
 
 print()
 print("== other parameter points (Core-SVP attacks only) ==")
