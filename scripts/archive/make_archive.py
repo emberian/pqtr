@@ -359,9 +359,12 @@ class Archive:
                  '  case "$want" in *" $1 "*) ;; "  ") [ "$2" = no ] || return 0 ;; *) return 0 ;; esac',
                  '  echo "== $1: $6"', '  if ! (cd "$top/$3" && bash -c "$6") > "$top/reproduced/$1.out" 2> "$top/reproduced/$1.err"; then echo "   FAILED, see reproduced/$1.err"; bad=1; return; fi',
                  '  [ -n "$4" ] || { echo "   ok (no saved output)"; return; }',
-                 "  clean() { if [ \"$2\" = yes ]; then sed -E 's/[0-9.]+ ?(ms|s|us)([^a-z]|$)/T\\2/g' \"$1\" | grep -vE '^(running|test |$)'; else cat \"$1\"; fi; }",
-                 '  if diff <(clean "$top/reproduced/$1.out" "$5") <(clean "$top/$3/$4" "$5") > "$top/reproduced/$1.diff"; then echo "   same as the saved output"; '
-                 'else echo "   DIFFERS from the saved output, see reproduced/$1.diff"; bad=1; fi', "}"]
+                 "  # An output that mixes sizes with times: both streams, without the build tool's lines, times masked, as a set of lines.",
+                 "  mixed() { grep -hvE '^ *(Compiling|Finished|Running|Downloaded|Downloading|Locking|Updating|Blocking|warning|running [0-9]+ tests?|test |$)' \"$@\" "
+                 "| sed -E 's/[0-9.]+ ?(ms|s|us)([^a-z]|$)/T\\2/g' | sort -u; }",
+                 '  if [ "$5" = yes ]; then diff <(mixed "$top/reproduced/$1.out" "$top/reproduced/$1.err") <(mixed "$top/$3/$4") > "$top/reproduced/$1.diff"',
+                 '  else diff "$top/reproduced/$1.out" "$top/$3/$4" > "$top/reproduced/$1.diff"; fi',
+                 '  if [ $? = 0 ]; then echo "   same as the saved output"; else echo "   DIFFERS from the saved output, see reproduced/$1.diff"; bad=1; fi', "}"]
         for r in self.p["reproduce"]:
             q = lambda s: "'" + s.replace("'", "'\\''") + "'"
             lines.append(f"item {r['id']} {'yes' if r.get('by_name') else 'no'} {q(r['cwd'])} {q(r.get('saved', ''))} {'yes' if r.get('mixed') else 'no'} {q(r['cmd'])}")
