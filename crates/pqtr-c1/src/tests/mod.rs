@@ -6,6 +6,7 @@ mod audit_v2;
 mod conformance;
 mod consensus_tests;
 mod dkg;
+mod liveness;
 mod numeric;
 mod protocol;
 mod release_tests;
