@@ -72,8 +72,8 @@ release share. A variant that packs across keys sent 4.5\kB{} at $n = 100$ in a 
 at $n = 2000$ in a session of 1,536, with release shares of 144 and 9 bytes and release by list decoding.
 Isabelle/CryptHOL proves that the key distribution is exact given every opened square, and that a core session with
 erasures is perfectly simulated under adaptive corruption, including aborted attempts and the blinded check values.
-A bound against parties that deviate before the key opens is proved from a stated hypothesis on the checks. Its
-instance did not pass its last build. The first version of the protocol was broken in five ways by an internal
+A bound against parties that deviate before the key opens is proved from a stated hypothesis on the checks, and
+the hypothesis is discharged for one narrow family of deviations. The first version of the protocol was broken in five ways by an internal
 audit. Twelve further defects were found afterwards, by mutation runs, by new adversarial tests and in one case by
 trying to state a theorem. An internal audit of the packed variant then found no way for $f$ validators to learn
 or bias a key, and found that its release as built can be blocked by $f$ validators even when every honest
@@ -668,7 +668,7 @@ compared the statement with its informal reading. The session of rows 5 to 10 ha
     the timing bound, as an assumption & built \\
 10 & Deviating parties: advantage at most $M \cdot \Adv^{\cca} + 2M(\kappa+1)\varepsilon$ &
     \isa{active\_\allowbreak secure} & every deviation is a choice of own inputs or is caught except with probability
-    $\varepsilon$; fixed deviating set & generic theorem processed; instance failed its build \\
+    $\varepsilon$; fixed deviating set & built; instance for one family of deviations \\
 \bottomrule
 \end{tabularx}
 \end{table*}
@@ -781,20 +781,23 @@ where $M$ is the number of slots, $\kappa$ the abort budget per slot and $\mathc
 For the protocol the intended value is $\varepsilon = 3 \cdot 3329^{-13}$. Three things separate the theorem from
 that reading.
 
-\emph{Build status.} The theory that contains \isa{active\_secure} was processed to its end by the last build
-of the session, as were the nine other theories of rows 5 to 9. That build failed in the one theory after it,
-which instantiates the hypothesis on the core session: an application at its first lemma does not type-check. A
-failed session leaves no checked image, so we report \isa{active\_secure} as processed by the prover and not as
-part of a finished build, and we claim nothing from the instance.
+\emph{The instance.} The session builds under its own name, all eleven theories, and \isa{active\_secure} has a
+checked instance on the core session (\isa{core\_active\_secure}, with a small concrete instance
+\isa{toy\_active}). The hypothesis is discharged for exactly this family: a deviating set of at most $d$ parties,
+fixed from the start, whose rule sees only the shares of the $x$ rows it received in that attempt, and which may
+add a zero-secret sharing of degree at most $d$ to the row sharings or put an error into check C1, given by its
+syndrome. For that family $\varepsilon = 3329^{-K}$. Not covered: checks C2 and C3, errors given as vectors on
+the honest positions, shifts of a secret, rules that depend on the challenge, on the squares or on other attempts,
+and parties that start deviating later.
 
-\emph{The hypothesis.} The dichotomy is assumed, and whether the protocol's checks meet it for every deviation is
-the real obligation. Row~8 gives the probabilistic core: a blinded random combination of error vectors fixed
+\emph{The hypothesis.} Outside that family the dichotomy is assumed, and whether the protocol's checks meet it
+for every deviation is the real obligation. Row~8 gives the probabilistic core: a blinded random combination of error vectors fixed
 before the challenge lies in a linear property with probability at most $|F|^{-K}$ if some error is outside it,
 where a challenge in $\GF(3329^K)$ acts as $K$ independent base-field challenges. The map from protocol messages to
 error vectors is not formalized. For C3 the error is $2 x \epsilon + \epsilon^2 - \delta y$, which depends on
 honest shares, and that it falls outside the property whenever $y$ is wrong is argued. A corrupt dealer's shift of
-a secret is harmless in the protocol and is not in the intended instance, because the modelled session draws
-nonzero secrets. The commit-reveal coin is modelled as a uniform challenge independent of the deviation.
+a secret is harmless in the protocol and is not in the instance, because the modelled session draws nonzero
+secrets. The commit-reveal coin is modelled as a uniform challenge independent of the deviation.
 
 \emph{The adversary.} Parties corrupted after the start are observed and can abort but do not deviate. A deviation
 is chosen per attempt and cannot depend on other attempts or slots.
@@ -829,9 +832,8 @@ stands. It read rows 5 to 10 only as they stood during writing and advised readi
 the code's message set before the word ``active'' is used. That reading has not happened. Both audits were by AI
 agents within the project.
 
-Rows 1 to 4 were built together with the consensus session at one revision in 13.5 minutes of elapsed time. Rows 5 to 9 were built under
-temporary session names from sources that differ from the released ones only in an import qualifier. The fourth
-session has 11 theories and about 3,300 lines.
+Rows 1 to 4 were built together with the consensus session at one revision in 13.5 minutes of elapsed time. Rows 5 to 10
+were built as one session under its own name, all eleven theories, about 3,300 lines.
 
 \section{What broke}\label{sec:history}
 
@@ -1265,8 +1267,8 @@ for these were in progress and had not landed.
 \para{Active security.} The unpacked protocol's goals against deviating parties rest on tests, on arguments, and
 on a soundness error of at most $3 \cdot 3329^{-13}$ per session whose probabilistic core is proved and whose
 connection to the protocol's messages is not. Theorem~\ref{thm:active} assumes the dichotomy it would take to
-prove this, its theory was processed by the prover in a build that failed in the next theory, and its instance is
-unchecked. The fourth Isabelle session is unaudited.
+prove this. Its checked instance covers a fixed deviating set that adds zero-secret sharings or an error in C1,
+and nothing about C2, C3, secret shifts or parties that deviate later. The fourth Isabelle session is unaudited.
 
 \para{Adaptive corruption.} Proved for a model of a core session with ideal randomness, with the deviating set
 fixed, with dealt polynomials and pair seeds outside the view, and with all sessions opened before any release.
