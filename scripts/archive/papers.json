@@ -112,7 +112,12 @@
    "fast-confirmation.md": "a file of the Ethereum consensus specifications",
    "isa-audit3": "a lane name; its report is audit-3.md",
    "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record",
-   "src/block/header.rs": "a file of the tendermint crate 0.40.4, not of these repositories"
+   "src/block/header.rs": "a file of the tendermint crate 0.40.4, not of these repositories",
+   "CR/lanes/L4-crypthol-games/isa-mpc-4-logs/real-1.log": "a build log of the proof lane, not tracked in its repository; replaced by the archive's build record",
+   "real-2.log": "a build log of the proof lane, not tracked in its repository; replaced by the archive's build record",
+   "asix_runs_general": "an old name in the notes' table of renamed theorems; now alg1_adaptive_runs_general",
+   "strict_counts_agree": "an old name in the notes' table of renamed theorems; now alg1_static_counts and alg1_adaptive_counts",
+   "static_four_obstruction": "a deleted theorem, named in the notes only to say so"
   },
   "superseded_sections": [
    "Section 5 \\(key generation\\)",

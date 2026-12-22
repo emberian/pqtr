@@ -22,8 +22,8 @@ threshold decryption; BFT consensus; Tendermint; CometBFT; key release; adaptive
 
 ## Licence
 
-The earlier preprint (v0.3.0, doi:10.5281/zenodo.25318967) prints no licence line, so the licence of the paper is to be
-chosen at the deposit. The software in the archive is under the GNU General Public License, version 3 (`LICENSE`).
+Text: Creative Commons Attribution 4.0 International. The software in the archive is under the GNU General Public
+License, version 3 (`LICENSE`).
 
 ## Contents of the archive
 
@@ -37,7 +37,6 @@ chosen at the deposit. The software in the archive is under the GNU General Publ
 ## Known limitations of this draft
 
 - The KEM in the bounds is abstract: nothing links it to FIPS 203 or to its mechanized security proof.
-- In the line-by-line model the six-round execution is machine-checked with adaptive corruption only: at f = 1 that model has no run of the schedule with the corrupt validator fixed from the start.
 - Keys from the modelled key-generation session are treated for the decision rule only, with validators that follow the protocol during generation and all keys made before consensus starts.
 - Nothing shows that a decided slot's key becomes available: no model has a clock.
 - Under the vote rule a key can be reconstructed before any validator has decided.

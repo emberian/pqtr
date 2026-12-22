@@ -23,8 +23,8 @@ threshold encryption; silent setup; ML-KEM; share-and-encrypt; selective opening
 
 ## Licence
 
-The earlier preprint (v0.3.0, doi:10.5281/zenodo.25318967) prints no licence line, so the licence of the paper is to be
-chosen at the deposit. The software in the archive is under the GNU General Public License, version 3 (`LICENSE`).
+Text: Creative Commons Attribution 4.0 International. The software in the archive is under the GNU General Public
+License, version 3 (`LICENSE`).
 
 ## Contents of the archive
 

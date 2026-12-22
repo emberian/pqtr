@@ -78,18 +78,10 @@ the mirror's copy, the arXiv and report entries with the library's.
 
 ### Pending before deposit (the one list; every item still open, once)
 
-1. **The general-f executions need a build record.** Result 1, Theorem "every f" of Appendix A.3 and two rows of
-   the status table cite `strict_outcome`, `cb_round_free_binding_exposes_all_general`,
-   `alg1_round_free_binding_exposes_all_general`, `round_free_binding_exposes_all_general`, `six_cumulative`,
-   `six_prevotes`, `six_precommits`, `six_maxima`, `strict_counts_agree`, `strict_runs_general`,
-   `csix_runs_general`, `asix_runs_general`, `asix_length`, `leaders`, `sizeG` and `static_four_obstruction`
-   (`consensus_models/Runs_General.thy` to `consensus_models/Runs_Results.thy`, session `Consensus_Models`;
-   statements read in `CR/lanes/L4-crypthol-games/report-isa-runs.md` and in `consensus_models/Runs_Results.thy`).
-   The nine theories are committed in the workshop repository since 22 December; the archive's all-sessions build
-   record still has to be made at that commit. In the line-by-line model the run corrupts adaptively, and
-   `static_four_obstruction` shows that at f = 1 a validator corrupt from the start cannot receive its own proposal
-   there; the paper says so. If a run with corruption from the start is found, or the model is changed, Result 1 and
-   the last row but one of the status table change.
+1. **The general-f executions: closed.** They are built in the archive's all-sessions record, made from workshop commit
+   `103ef9ef3` (session `Consensus_Models`, `consensus_models/Runs_General.thy` to `consensus_models/Runs_Results.thy`).
+   The run with corruption from the start exists in all three models; the names are in the section "General-f
+   executions: machine-checked" at the end of this file.
 2. **Restrictions of the theorem on generated keys** that are the key-generation paper's to close: a passive first phase; all
    sessions before consensus; the model's view of a corrupted validator; packed sessions.
 3. **Release function: what is assumed.** `rd_exact`, `rd_complete` (Berlekamp-Massey), "zero syndromes iff codeword" in
@@ -1026,8 +1018,8 @@ There is **no machine-checked security theorem for the packed mode as a whole.**
 |---|---|---|
 | For any session that yields ℓ keys and meets `pre_open_chunk`: the real game with adaptive corruptions, erasures and up to κ + 1 attempts per session is the release game run by a simulator; advantage ≤ (keys)·(IND-CCA advantage). With checks: + 2·S·(κ+1)·ε, ε paid once per attempt of a session, not per key. The one-key theorems are the case ℓ = 1. | MC | `chunk_real_is_ideal`, `chunk_secure` (`mpc_active/Chunk_Keygen.thy`), `chunk_active_secure` (`Chunk_Ext.thy`), `session_leak_ext`, `session_active`, `pool_close` (`Session_Pool.thy`); instance with two linked keys `toy_chunk`, `toy_chunk_keys_linked` (`Chunk_Instances.thy`) |
 | The packed session, for a fixed set of at most f corrupted members: the seeds, the set's view before the opening, the opening, the ℓ keys and everybody's stored blocks are distributed as an independent run's view with ℓ independent ideal keys whose sharings are moved onto what the set holds. For the secret-vector part of a key; the session's sharings drawn as uniform sharings; no checks; the opening as its largest disclosure (every member's share of the public vector). | MC, in a locale without a checked instance | `packed_static` (`mpc_adaptive/Packed_Session.thy`, locale `packed_session`) |
-| That the packed session is an instance of the ℓ-key theorem (so that the adaptive theorem holds for it) | PAPER (written, two proof steps failing, never green) | `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/unfinished/Packed_Chunk.thy` |
-| That the code's squaring step meets the three assumptions of `packed_session` | PAPER (shapes compared by hand) | `refill_S1_lists`, `refill_S2`, `bsh_slot` are MC in `mpc_active/Packed_Refill.thy`; the interpretation is not written |
+| That the packed session is an instance of the ℓ-key theorem (so that the adaptive theorem holds for it) | MC (session `MPC_Active`) | `packed_chunk_real_is_ideal`, `packed_chunk_secure` (`mpc_active/Packed_Chunk.thy`) |
+| That the code's squaring step meets the three assumptions of `packed_session` | MC (session `MPC_Active`), for the model of the squaring step | `code_squaring`, `code_packed_real_is_ideal` (`mpc_active/Packed_Code_Session.thy`), from `refill_S1_lists`, `refill_S2`, `bsh_slot` (`mpc_active/Packed_Refill.thy`) |
 | One packed sharing: the shares of any set of as many members as the sharing has free values are uniform whatever the slot values; the same law whichever members' values are drawn; kept shares of a fixed secret can be exchanged for those of another secret plus a translation | MC | `fsh_at_uniform`, `fsh_recoord`, `packed_kept_static` (`mpc_adaptive/Packed_Sharing.thy`) |
 | **Dealing** (linked families, seeded dealing): the triple a dealer deals is, to at most t members, independent fresh sharings linked only through their slot values | NOT (argument: `Packed::deal` draws a fresh stream value for every free member of every component) | |
 | **Squaring step and dead-slot refill** (collector honest, column sufficient): the public squares and the bits of the ℓ keys are independent and the bits are fair coins; the bit rows are polynomials of degree τ + 2ℓ − 2 whose value at slot u is key u's bit vector | MC | `refill_bits_fair`, `refill_fair_cond`, `refill_S1_lists`, `refill_S2` (`Packed_Refill.thy`) |
@@ -1081,7 +1073,7 @@ The mapping for the four dead theorem names is the section "mpc-proof4: dispute 
 
 - `core_active_secure`: … + 2·M·(κ+1)/3329¹³, **for a deviating set fixed before the attempt.** MC.
 - The code allows a member to be corrupted between the check coin (`Reveal`) and the check posts (`Check`). For that adversary the term 1/3329¹³ per first check is **false**: MC countermodel `late_corruption_second_shot` (two rows wrong at one honest position each; corrupt one of the two positions according to which row's challenge vanishes). MC upper bound: (number of sets still reachable)/3329¹³, `c1_error_caught_later_sets`, a binomial, not usable at real sizes.
-- The bound that covers it: (R·((2e + f + 1)·e + 1) + e)/3329¹³ per first check, R the rows of the check and e the corruptions left; below 2⁻¹¹⁸ at n = 2000. **PAPER**: a proximity gap for Reed–Solomon codes inside the unique-decoding radius (full proof in `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/unfinished/late-corruption-proof.md`; Isabelle text written, not green, `unfinished/Proximity_Gap.thy`). Not compared line by line with Ben-Sasson et al. (ePrint 2020/654, Theorem 4.1). The staged game it would plug into is not built; the lift lemma for it is MC (`staged_from_static`, `sview_res`, `staged_coincide`, `mpc_adaptive/Staged_Index.thy`).
+- The bound that covers it: (R·((2e + f + 1)·e + 1) + e)/3329¹³ per first check, R the rows of the check and e the corruptions left; below 2⁻¹¹⁸ at n = 2000. **MC** (session `MPC_Active`): `c1_error_caught_late_3329` (`mpc_active/Late_Check.thy`), from a proximity gap for Reed–Solomon codes inside the unique-decoding radius (`mpc_active/Proximity_Gap.thy`; the argument in prose is `CR/lanes/L4-crypthol-games/isa-mpc-4-logs/unfinished/late-corruption-proof.md`). Not compared line by line with Ben-Sasson et al. (ePrint 2020/654, Theorem 4.1). The staged game it would plug into is not built; the lift lemma for it is MC (`staged_from_static`, `sview_res`, `staged_coincide`, `mpc_adaptive/Staged_Index.thy`).
 - Wording that is exact: "The active-security theorem is machine-checked for a deviating set fixed before an attempt. A member corrupted between the check coin and the check posts is not covered by it; for that case we have a proof on paper with a term larger by a factor polynomial in n, not machine-checked." No protocol change is proposed: binding the check inputs by signed roots does not help while nothing is opened on a passing check.
 - The same scope applies to `chunk_active_secure` (its ε is a parameter; the packed checks are not instantiated in it).
 
