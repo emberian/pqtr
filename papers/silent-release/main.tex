@@ -61,8 +61,9 @@ whole schedule under one Merkle root, and posts a 56-byte record. A sender choos
 over members and events, across committees that never exchanged a message, and encapsulates one share to each
 key. A member's release is a 64-byte seed that anyone checks by hashing. It serves every ciphertext sealed to that
 event, and the member reads none of them. Isabelle/CryptHOL proves that honest openers agree against a malicious
-sender, that the scheme is secret under static corruption in the random-oracle model from IND-CPA security of the
-KEM, with rogue keys and tree-derived seeds, and that evidence against a member is sound. \emph{Ticketed lanes} then
+sender, that evidence against a member is sound, and that the scheme is secret in the random-oracle model from
+IND-CPA security of the KEM: under static corruption with rogue keys and tree-derived seeds, and, for independent
+seeds and one ciphertext, against corruption chosen after the ciphertext is seen. \emph{Ticketed lanes} then
 give a key per reserved ticket, so that an order left out of a block stays sealed even after every member is later
 corrupted. We apply both to the encrypted mempool that Herold posed for Ethereum. Silent setup, post-quantum
 security, non-interactive release, public combination and an exact threshold are met, and bandwidth is not: a
@@ -71,11 +72,11 @@ $161 + 32N$ bytes in public, 4.3\kB{} at $N = 128$, and binds each ciphertext to
 costs $N$ point-to-point messages per transaction and two signed messages per member per slot. An earlier argument
 of ours that committed keys cannot bind to a block hash without interaction is wrong, and we give the
 counterexample. Limits: ciphertexts or deliveries are linear in the committee; the proofs do not
-cover corruption after encryption, the adaptive choice of a ticket, or private delivery; the game for plain events
-omits the seed hashes that the code publishes, and for tickets their hiding is an assumed term; the newest theories,
-among them the one for summed release, whose writing exposed a leak that is now repaired, were built under private
-session names and no cold reader has seen their statements; Ethereum has no decision short of finality, so release on fast confirmation can be
-reorged without slashing; timings are from shared machines.\par}
+cover the adaptive choice of a ticket or private delivery; against corruption after encryption the machine-checked
+statement is for independent seeds and one ciphertext, and the rest is proved on paper; the game for plain events
+omits the seed hashes that the code publishes, and for tickets their hiding is an assumed term; summed release is
+proved only when every honest member sums the same batch; Ethereum has no decision short of finality, so release
+on fast confirmation can be reorged without slashing.\par}
 \vspace{2.5ex}
 }]
 
@@ -98,10 +99,10 @@ without a ceremony, and a sender can compose committees that do not know of each
 standard.} Members hold ML-KEM-768 keys and senders run its encapsulation~\cite{nist2024fips203}. The threshold is
 exact for any $t$, and nothing depends on a lattice assumption beyond the KEM. \emph{Release is a key, not a
 computation.} A member that publishes the seed of one event's key serves every ciphertext sealed to that event with
-one message of fixed size, and a member that has erased the seed can serve none. Deployed systems in which a quorum
-releases keys use pairings~\cite{gailly2023tlock,fairblock2026fairyring,fernando2025trx}, and the documentation of
-one of them states that no widespread quantum-resistant replacement exists for the threshold identity-based
-encryption they rely on~\cite{drand2026timelock}.
+one message of fixed size, and a member that has erased the seed can serve none. In tlock, FairyRing and TrX a
+quorum releases keys, and all three use pairings~\cite{gailly2023tlock,fairblock2026fairyring,fernando2025trx}. The
+documentation of the first states that no widespread quantum-resistant replacement exists for the threshold
+identity-based encryption it relies on~\cite{drand2026timelock}.
 
 The price is size. A ciphertext has one ML-KEM ciphertext per member, 1,120 bytes with the share, and a member needs
 one key per event that a sender may name. Most of the paper is about what that price buys and where it can be moved.
@@ -113,13 +114,14 @@ The contributions are these.
   is checked with Keccak alone and either opens its wraps or is evidence against its member. Every opener re-encrypts
   the whole ciphertext, so a malicious sender cannot make two openers disagree. Lanes fix which events exclude each
   other, and a member that resolves a lane erases the keys of the outcomes that lost.
-\item \textbf{Machine-checked security of that core} (Section~\ref{sec:proofs}). Sixteen Isabelle/CryptHOL
-  theories~\cite{basin2020crypthol} prove agreement, static secrecy in the random-oracle model, forward security of
-  the punctured tree, and soundness of evidence, for a model that follows the implementation's opening procedure
-  step by step. Three of them, built last, add summed release against an adversary that chooses the batch, and
-  secrecy of a branch that lost and of an excluded ticket fixed in advance. Stating summed release as a game
-  found a leak in the code, which is now repaired, and the ticket argument found a value that the code publishes
-  and the first game does not model. Both are reported.
+\item \textbf{Machine-checked security of that core} (Section~\ref{sec:proofs}).
+  Isabelle/CryptHOL~\cite{basin2020crypthol} proves agreement, static secrecy in the random-oracle model, forward
+  security of the punctured tree, and soundness of evidence, for a model that follows the implementation's opening
+  procedure step by step. Further theorems give secrecy against corruption chosen after the ciphertext, for
+  independent seeds, summed release against an adversary that chooses the batch, and secrecy of a branch that lost
+  and of an excluded ticket fixed in advance. Stating summed release as a game
+  found a leak in the code, and the ticket argument found a value that the code publishes
+  and the first game did not model.
 \item \textbf{Ticketed lanes} (Section~\ref{sec:tickets}). With one key per event, the seed that opens a block's
   orders also opens the orders that the block left out. A ticketed event has a key per ticket. A member releases the
   smallest set of tree nodes that covers the tickets in the decided block and erases the rest. Reservations are
@@ -137,8 +139,10 @@ The contributions are these.
 \end{enumerate}
 
 The parts have different standing, and the paper keeps them apart. The core construction has machine-checked
-proofs under static corruption. Tickets have tests, mutation runs and a written proof sketch. The mempool variants
-are prototypes with tests. Nothing has a proof against corruption that is chosen after a ciphertext exists.
+proofs under static corruption. Tickets have tests, mutation runs, a machine-checked statement for a ticket fixed
+in advance and a paper argument for a ticket chosen adaptively. The mempool variants
+are prototypes with tests. Against corruption chosen after a ciphertext exists, the core has a machine-checked
+theorem for independent seeds and a paper proof for tree-derived seeds and tickets. Delivered keys have neither.
 Section~\ref{sec:limits} lists what is not established.
 
 A companion paper treats the complementary design, one jointly generated ML-KEM key per event, and the question of
@@ -195,8 +199,8 @@ a tag $T$ for member $i$ is
 generation and yields the pair $(ek, dk)$. The member's leaf for $T$ is
 \[ \ell = H(i \cat T \cat H(\sigma) \cat H(ek)) , \]
 and the root of the Merkle tree over the leaves of all its tags, sorted by path, is the root in its record. One leaf
-binds the member, the event, the seed and the key. An earlier version did not bind seed and key in one leaf, and an
-internal audit broke it by permuting the tree.
+binds the member, the event, the seed and the key. An earlier version did not bind seed and key in one leaf and
+was broken by permuting the tree.
 
 A member publishes $ek$ for each tag with the hash of its seed and the path of its leaf. Committing 10,000 tags
 took 244\,ms, almost all of it key generation, and the public keys alone are 11.8\MB{} (Section~\ref{sec:eval}).
@@ -336,8 +340,8 @@ recipients' shares.
 \para{Honest keys, opened members.} A member whose secret key is known yields a noisy linear equation over the
 integers in the shared randomness. Least squares over the opened members recovered 537 of the 768 coefficients
 from 64 members, 765 from 512, and all 768 from 1,024, after which every unopened member's share decrypted. At
-$n = 2000$ with $t = 1334$, 1,024 opened members is below the threshold. Lattice methods should need fewer. We did
-not run them.
+$n = 2000$ with $t = 1334$, 1,024 opened members is below the threshold. Lattice methods should need fewer and
+were not tried.
 
 Proofs of good form for every key would stop the first attack and not the second. Noise large enough to hide the
 signal does not fit under the modulus 3329. So the shipped scheme pays 1,120 bytes per member, and the two
@@ -352,8 +356,8 @@ threshold $t$, one wrap each. For a decided batch each member decapsulates its w
 releases only the sum, and punctures the key. Any $t$ correct sums give the sum of the masks, hence the sum of the
 vectors, and Berlekamp--Welch decoding corrects up to $(n - t)/2$ wrong sums. In a field of five elements with
 three members, the public view together with everything one corrupted member decrypts has the same distribution for
-every pair of orders with the same sum, by exact enumeration. Section~\ref{sec:proofs} proves this for every field
-and size.
+every pair of orders with the same sum, by exact enumeration. Section~\ref{sec:proofs} proves the algebraic
+statement, with ideal sharings, for every field and size.
 
 This is the one mode in which the members' committed keys decapsulate ciphertexts that others chose and the
 members publish a function of the result. It therefore needs IND-CCA security of the KEM for those keys, where
@@ -364,7 +368,7 @@ batch refused only a byte-identical repeat. An outsider who could place orders c
 another masked vector. Every member then unpadded the honest share twice, and the result held $2x - y$, which
 gives $x$. Twenty-seven copies among three other honest orders separated the victim by division. The enumeration
 above could not have caught this, because its batch has no adversarial order. The repair keys each pad to a digest
-of the whole order, and a batch in which one KEM ciphertext is addressed to one member twice is refused before
+of the order's header, masked vector and KEM ciphertexts, and a batch in which one KEM ciphertext is addressed to one member twice is refused before
 anyone decapsulates. The three attacks are kept as tests.
 
 \para{The malleable pad.} After that repair the code still masked a share by exclusive-or into its bytes, and the
@@ -386,7 +390,10 @@ recover nothing, and each recovers the sealed vector again when the pad is put b
 are not vacuous. Fifteen mutations of the mode, that reversion among them, are each killed by a test. The order
 format has the same length. Theorem~\ref{thm:routem} is stated for this pad.
 
-What remains by design: the sharing is not verified. A batch builder can still shift any member's sum by an amount
+What remains by design. Every honest member must sum the same batch. Puncturing stops one member from summing
+twice for a tag, but the library takes the batch from its caller, and only the decided block can make it common.
+If two groups of honest members summed batches that differ in one honest order, that order would come out by
+subtraction whenever $n - |C| \ge 2(t - |C|)$ for a corrupted set $C$. The sharing is not verified. A batch builder can still shift any member's sum by an amount
 it knows, with an altered copy or an order of its own, and so spoil a batch or have error correction blame an
 honest member. Nothing proves that an order's values are in range or funded. And a batch stuffed with the
 adversary's own orders reveals the one honest order through the sum.
@@ -451,7 +458,7 @@ all 4,096 & 1 & 128 \\
 schedule (Table~\ref{tab:cover}). For the same 1,024 tickets a random set costs 430 times the bytes of a prefix:
 82\kB{} per member, 8.2\MB{} over 100 members. Tickets are therefore issued lowest first, so that a block that
 takes what was reserved releases a prefix. One order left out adds about 0.7\kB{} to every member's release.
-Releasing 1,024 random tickets took 18\,ms per member and verifying that release 4\,ms, on a loaded machine.
+Releasing 1,024 random tickets took 18\,ms per member and verifying that release 4\,ms.
 
 \para{What it costs elsewhere.} A member generates $M$ keys per ticketed tag, 144 to 212\,ms for 4,096. Its public
 table for one tag is 4.85\MB. A sender fetches the $n$ keys of its ticket with their paths, 1,655 bytes each. The
@@ -495,7 +502,7 @@ everywhere is that vector. By our estimate, inverting a chain costs about $2^{19
 second salt and message with the same digits about $2^{182}$, each halved in the exponent by Grover search. The
 tight argument is that of~\cite{hulsing2022sphincsc}. We did not redo it for our tweaks.
 
-The cost moves to validators. Checking a cell is 3,060 hash calls, about 4\,ms on a loaded machine, so a block of
+The cost moves to validators. Checking a cell is 3,060 hash calls, about 4\,ms, so a block of
 1,024 cells costs each validator about four seconds of one core. With $w = 16$ a signature would be 1,184 bytes
 and checking about an eighth of the time. That figure is from step counts and was not measured.
 
@@ -559,12 +566,12 @@ All of this is sound only if honest members release after their local decision.
 \subsection{The secrecy argument}\label{sec:tproof}
 
 The statement for a ticket fixed in advance is machine-checked. The step from there to an adversary that picks
-its ticket is a written argument. The adaptive game: the adversary corrupts, before keys exist, a set of
+its ticket is argued on paper. The adaptive game: the adversary corrupts, before keys exist, a set of
 members that does not satisfy the policy. It sees every ticket key and every seed-leaf hash of every honest member.
 It then chooses the challenge ticket $j^*$ and, also after seeing the ciphertext, the included set $S$. It receives
 every honest release for $S$ and afterwards every honest member's remaining state. It loses if $j^* \in S$.
 
-\begin{prop}[the sum is a proof sketch; each term is machine-checked]\label{prop:ticket}
+\begin{prop}[the sum is argued on paper; each term is machine-checked]\label{prop:ticket}
 The adversary's advantage is at most the sum, over the $M$ tickets, of its advantage in the game with the challenge
 ticket fixed in advance. With the ticket fixed, the bound is that of static secrecy
 (Theorem~\ref{thm:secrecy}) for a tree in which the adversary is handed every node beside the path to the ticket.
@@ -574,22 +581,26 @@ The reduction for ticket $j$ holds the nodes beside the path to $j$. From them i
 seed, every cover for every set that omits $j$, and the state a member keeps after resolving. It stops if the
 adversary names another ticket. No guess is sampled, so the loss is a sum and at most a factor $M$. The adaptive
 choice of $S$ costs nothing more, because the only values that the proof replaces are the seeds of ticket $j$, and
-those are never opened. For $S$ fixed in advance there is no factor at all: a member's kept state, its release and
+those are never opened. For $S$ fixed in advance the tree costs no factor: a member's kept state, its release and
 the seeds of all excluded tickets together are an instance of the forward-security theorem for the punctured tree
-(Theorem~\ref{thm:ggm}).
+(Theorem~\ref{thm:ggm}). That is a statement about seeds. The choice of the challenge ticket among the excluded
+ones still costs the sum.
 
 What is checked (Section~\ref{sec:new}): that a cover reaches exactly the included tickets; that every node
 off a punctured path is computed from the punctured state; the fixed-ticket game with the included set chosen after
 the ciphertext and every member's state handed over after resolution (\isa{ticket\_static\_secrecy}); that the
-adaptive game, restricted to the runs whose challenge ticket is $j$, equals that fixed-ticket game for a derived
-adversary (\isa{adj\_leak}); and the statement for $S$ fixed in advance (\isa{resolved\_forward\_secure}). The
-checked game shows the adversary the seed-leaf hashes, at the price of two hiding terms per key. What is not
-written: the finite sum over the $M$ tickets that joins the per-ticket statements into the adaptive bound, the
-bound for the hiding term in the random-oracle model, and several challenge ciphertexts.
+adaptive game, restricted to the runs whose challenge ticket is $j$, is won with the probability of that
+fixed-ticket game for a derived adversary (\isa{adj\_leak}); and the statement for $S$ fixed in advance
+(\isa{resolved\_forward\_secure}). In these games the corrupted members are those whose keys the adversary chose.
+The checked game shows the adversary a hash of every seed, as an abstraction of the code's indexed seed-leaf
+hashes, and its bound carries hiding terms for them. Not machine-checked: the finite sum over the $M$ tickets that
+joins the per-ticket statements into the adaptive bound, the bound for the hiding term in the random-oracle
+model, and several challenge ciphertexts.
 
-The argument leaves out corruption between the ciphertext and the resolution, a member that does not erase,
-quantum queries to the oracle, and the premise $j^* \notin S$, which is the reservation rule's job. Writing it
-showed that the first machine-checked game was missing a value that the code publishes (Section~\ref{sec:gap}).
+The checked statements leave out corruption between the ciphertext and the resolution, which
+Section~\ref{sec:late} treats on paper, a member that does not erase, quantum queries to the oracle, and the
+premise $j^* \notin S$, which is the reservation rule's job. Writing the argument showed that the first game was
+missing a value that the code publishes (Section~\ref{sec:gap}).
 
 \section{An encrypted mempool for Ethereum}\label{sec:mempool}
 
@@ -681,8 +692,8 @@ per-member ML-KEM keys the public parameters are a finite list of keys, two iden
 are more identities than keys, and the equivocating proposer chooses both identities. So a construction from
 committed keys must give up one of the four.
 
-The last step fails. Two identities that share one member's key expose one share. Opening needs $t$. An internal
-cold audit of a later proposal made the counterexample explicit: let every member index its keys differently.
+The last step fails. Two identities that share one member's key expose one share. Opening needs $t$. The
+counterexample: let every member index its keys differently.
 
 \para{Per-member hashed slot keys.} Each member commits $L$ keys per slot. Its key for a block with hash
 $\mathit{id}$ in slot $s$ is the leaf $y_i = H(i \cat s \cat \mathit{id}) \bmod L$. The sender seals to the $N$
@@ -692,11 +703,11 @@ select the same leaf at $i$. With $f$ corrupted members the losing block opens o
 more honest members. For $N = 128$, $t = 86$ and $f = 42$ that is 44 of 86 positions, and for one pair of
 hashes the probability is $2^{-139.5}$ at $L = 32$. For $N = 512$ it is $2^{-211}$ at $L = 8$. An adversary that
 tries $2^{80}$ pairs is left with about $2^{-60}$ and $2^{-131}$. All four properties hold, the fourth
-computationally, provided the whole table exists before the block, at members or at mirrors. The original proposal
-used Reed--Solomon codewords as indices, to cap the number of agreements. That needs at least $N$ leaves, 8 to 64
+computationally, provided the whole table exists before the block, at members or at mirrors. Reed--Solomon
+codewords as indices would cap the number of agreements. That needs at least $N$ leaves, 8 to 64
 times more than hashing, for a cap that only hash collisions reach.
 
-This variant is arithmetic and a script. It is not built, and the proposal's prototype has no KEM in it. It costs
+This variant is not built, and its figures are arithmetic. It costs
 $L$ key generations per member per slot and $L$ times the tables. It leaves the ciphertext at 1,120 bytes per
 member. A release opens every ciphertext addressed to the block, so it gives up the sealing of unseen tickets unless
 leaves are nested per ticket, which multiplies the tables again. The threshold must exceed $f$ plus the agreements an
@@ -750,11 +761,11 @@ $K$, rebuilds the whole public ciphertext from $K$ and compares.
 and a validator checks it with hashes alone and holds no member's ML-KEM key. Two blocks of one slot share nothing
 that is released: in the test all seven members answer for the block that won, and the losing block's ticket stays
 sealed. The seed of a committed ML-KEM key is never published, so the question of keys opened after encryption
-does not arise for the KEM. It arises for the $k_i$ instead, and that statement is not written.
+does not arise for the KEM. It arises for the $k_i$ instead, and nothing is proved about them.
 
 \begin{table}[t]
-\caption{Private key delivery, measured. Bytes for a 32-byte payload. Times are single runs on a shared 24-thread
-machine and are upper bounds. Seal includes $N$ encapsulations. Check is a validator's work per ticket given
+\caption{Private key delivery, measured. Bytes for a 32-byte payload. Times are single runs and are upper
+bounds. Seal includes $N$ encapsulations. Check is a validator's work per ticket given
 $K$.}\label{tab:private}
 \centering\small
 \begin{tabular}{@{}rrrrrr@{}}
@@ -793,7 +804,7 @@ with no message from the member, the sender can compute everything the member's 
 
 \emph{The KEM must be IND-CCA secure.} A member decapsulates what a sender chose, and its signed holding says in
 public whether the result matched. The same committed key decapsulates the deliveries for both blocks of a
-slot. ML-KEM is designed for this. No proof is written.
+slot. ML-KEM is designed for this. Nothing is proved.
 
 \para{Per slot.} With 64 encrypted transactions at $N = 128$, every validator receives about 1.43\MB{} per slot
 where public wraps cost 9.31\MB, a factor of 6.5 and not 34. Encrypted transactions are 0.31\MB{} of it. The
@@ -811,17 +822,16 @@ The prototype's 34 tests pass, and 54 source mutations, one per mechanism, are e
 
 \subsection{Against two lattice constructions}\label{sec:compare}
 
-Table~\ref{tab:compare} sets the two variants beside two unpublished constructions from the same project, whose
-reports are in the companion archive. \emph{S} is a threshold identity-based scheme with silent setup in which each
+Table~\ref{tab:compare} sets the two variants beside two unpublished constructions of ours, which are described
+in the companion archive. \emph{S} is a threshold identity-based scheme with silent setup in which each
 member registers a fresh pair of module-LWE keys per slot under a common matrix, the key for a block hash is a
 hashed combination of the pair, and senders share encapsulation randomness across members. With ramp-packed wraps
 each member's part of the ciphertext is 4 bytes. \emph{C1}, in its second version, is a lattice threshold
 identity-based scheme with an interactive key generation and an interactive pool per identity.
 
 \begin{table*}[t]
-\caption{Four ways to meet the post's interface. S and C1 are internal constructions; their columns come from their
-own reports. S was measured for honest registrations only, at rank 5, and its report makes no claim of 128-bit
-security. The S ciphertext figures exclude the payload. C1 was measured at 100 validators.}\label{tab:compare}
+\caption{Four ways to meet the post's interface. S and C1 are unpublished constructions of ours. S was measured
+for honest registrations only, at rank 5, and we make no claim of 128-bit security for it. The S ciphertext figures exclude the payload. C1 was measured at 100 validators.}\label{tab:compare}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{2.6cm}>{\RR}X>{\RR}X>{\RR}X>{\RR}X@{}}
 \toprule
@@ -845,7 +855,7 @@ Rests on & ML-KEM (IND-CPA), hashes & ML-KEM (IND-CCA), hashes & module-LWE with
 Three readings. First, at the committee sizes the post considers, a ciphertext that is linear in $N$ at 4 or 32
 bytes per member is smaller than the constant 74\kB{} of C1: private delivery stays below it up to $N$ of about
 2,300. Succinctness in $N$ is not where the bytes are. Second, S moves the cost into a stream of registered keys,
-and it stands or falls with a proof of good form for those keys that nobody has built or sized. Without the proof,
+and it stands or falls with a proof of good form for those keys that is neither built nor sized. Without the proof,
 shared randomness falls to the rogue-key attack of Section~\ref{sec:shared}. Private delivery uses the standard
 KEM and hashes and needs no such proof, and it pays with messages to members and with signatures. Third, only the
 two schedule-based variants keep unseen tickets sealed.
@@ -873,25 +883,22 @@ evidence can only be an accusation that the member answers with the block and th
 exchange is not specified. Evidence is fit for slashing only if release waits for finality. Under the proposed
 three-slot finality, a chain proposed by an honest validator is finalized within about two more
 slots~\cite{damato2024three}, so the keys would arrive in the fourth or fifth block after the ticket and not the
-second. That last figure is our inference from the introduction of that paper.
+second. That last figure is our inference from~\cite{damato2024three}.
 
 \section{Machine-checked security of the core}\label{sec:proofs}
 
-One Isabelle session built on CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol} holds the results of this
-section: 16 theories, 6,964 lines with comments, none with an unfinished proof. Thirteen of them were built under
-the session's own name. Three more were added last and built, together with the thirteen, under a private session
-name on another machine (Section~\ref{sec:new}). Every statement cited here is proved in full, and every reduction is an explicit definition. Names in typewriter are theorem names
-(Table~\ref{tab:thms}).
+The results of this section are machine-checked in Isabelle2026 with
+CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol}. Every reduction is an explicit definition. Names in
+typewriter are theorem names (Table~\ref{tab:thms}).
 
 \para{The model.} A formula is a tree of atoms and threshold gates. Shares are vectors over any finite field with
 enough distinct nonzero points. The KEM is abstract: key generation from a seed, encapsulation with explicit coins,
 and total decapsulation. The envelope follows the implementation's opening procedure: admission by key
-regeneration, the first-$k$ plan, interpolation, re-encryption of every wrap, the body. The model was rewritten to
-follow the code after the code was finished. An earlier adaptive model with nine unfinished proofs was set aside.
+regeneration, the first-$k$ plan, interpolation, re-encryption of every wrap, the body.
 
 \begin{table*}[t]
-\caption{Machine-checked statements for construction~A. The rows below the rule are in the three theories that were
-built last, under a private session name.}\label{tab:thms}
+\caption{Machine-checked statements for construction~A. The rows below the rule concern summed release against a
+chosen batch, branches and tickets.}\label{tab:thms}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{4.2cm}>{\RR}p{5.6cm}>{\RR}X@{}}
 \toprule
@@ -901,6 +908,7 @@ Theorem & Says & Assumes or costs \\
 \isa{agreement\_core}, \isa{agreement} & Proposition~\ref{prop:agree}, and its game: the sender and all members are the adversary & one collision of the header map for openers with different policies; the probability of exhibiting a failing leaf \\
 \isa{enc\_with\_is\_seal}, \isa{challenge\_opens} & The ciphertext of the secrecy game is the sealing function of the agreement theory, and its opener opens it & nothing \\
 \isa{rom\_secrecy} & Static secrecy, Theorem~\ref{thm:secrecy} & random oracle on $(K, h)$; IND-CPA of the KEM; one-time mask and body; opened set fixed in advance \\
+\isa{adaptive\_secrecy} & Secrecy when atoms are opened after the ciphertext, Theorem~\ref{thm:late} & random oracles for pads and derivations; IND-CPA of the KEM; one-time body; independent seeds; one ciphertext; the pad-query term carried as a probability \\
 \isa{puncture\_forward\_secure} & Theorem~\ref{thm:ggm} & one generator advantage per tree level, one seed-expansion advantage per seed \\
 \isa{ggm\_secrecy} & Theorem~\ref{thm:secrecy} with seeds from the members' trees, the adversary holding every node beside the policy's atoms & adds the tree's bound for each challenge bit \\
 \isa{evidence\_sound}, \isa{framing\_bound}, \isa{ggm\_framing\_bound} & Theorem~\ref{thm:evidence} & collision resistance of $H$; for equivocation, one-wayness of $\sigma \mapsto (H(\sigma), ek(\sigma))$; the tree's bound \\
@@ -908,8 +916,8 @@ Theorem & Says & Assumes or costs \\
 \isa{view\_depends\_only\_on\_sum} & Summed release: masked vectors, all sums and fewer than $t$ members' shares depend on the vectors only through their sum & nothing; every field, $n$, $t$ and batch size; all orders honestly dealt \\
 \isa{ciphertext\_once}, \isa{member\_sum\_split} & In an accepted batch an honest order's KEM ciphertext is decapsulated once & deterministic; says nothing about the pad \\
 \midrule
-\isa{route\_m\_ind\_cca} & Theorem~\ref{thm:routem}: summed release against an adversary that chooses the batch & single-key IND-CCA per honest encapsulation; a two-query PRF; one digest collision; two KEM probabilities \\
-\isa{branch\_secrecy} & A branch that lost stays sealed against an adversary holding every honest member's released node of the realized outcome and its punctured lane & the bound of \isa{ggm\_secrecy} \\
+\isa{route\_m\_ind\_cca} & Theorem~\ref{thm:routem}: summed release against an adversary that chooses the batch & single-key IND-CCA per honest encapsulation; a two-query PRF under many independent keys; one digest collision; two KEM probabilities; one common batch; ideal dealing \\
+\isa{branch\_secrecy} & A branch that lost stays sealed against an adversary holding every honest member's released node of the realized outcome and its punctured lane & the bound of \isa{ggm\_secrecy}; both outcomes fixed in advance \\
 \isa{ticket\_static\_secrecy}, \isa{adj\_leak}, \isa{resolved\_forward\_secure} & Section~\ref{sec:tproof}: an excluded ticket fixed in advance & the bound of \isa{ggm\_secrecy} for the KEM whose key carries the seed hash \\
 \isa{labelled\_cpa} & Publishing a hash of the seed with the key costs two hiding terms on top of IND-CPA & the hiding term is left as an assumption \\
 \bottomrule
@@ -968,6 +976,42 @@ outside the policy's atoms. A branch that lost (Section~\ref{sec:modes}) is this
 policy, with the released seed of the realized outcome as one of the handed nodes. That instance is
 \isa{branch\_secrecy} (Section~\ref{sec:new}).
 
+\subsection{Corruption after the ciphertext}\label{sec:late}
+
+In the next game the opened set grows after the ciphertext exists. An initial set $O_0$, rogue atoms included, is
+fixed before key generation and does not satisfy the formula. Stage zero receives every public key and the seeds of
+$O_0$ and outputs a context and two messages. Stage one receives the ciphertext and three oracles: a random oracle
+for the pads, on a shared secret, the header digest and a leaf; the random oracle on $(K, h)$; and an opening
+oracle, which returns the seed of any honest atom unless the opened set would then satisfy the formula. Corrupting
+a member is opening the atoms it still holds.
+
+\begin{thm}[late corruption; \isa{adaptive\_secrecy}]\label{thm:late}
+For every stage one that always terminates and asks at most $q_D$ points of the oracle on $(K, h)$, the advantage
+is at most
+\[ \sum_{b \in \{0,1\}}\,\sum_{l \notin O_0} \bigl(\Adv^{\mathrm{cpa}}_{l,b} + \pi_{l,b}\bigr)
+   + \frac{2 q_D}{|\mathcal{K}|} + \Adv^{\mathrm{body}} , \]
+where $l$ ranges over the leaves whose atom is outside $O_0$, each advantage is that of an explicit reduction that
+runs the adversary once, and $\pi_{l,b}$ is the probability that the adversary asks the pad oracle at an
+independent uniform shared secret.
+\end{thm}
+
+With $q_P$ pad queries $\pi_{l,b} \le q_P / 2^{256}$. That bound is proved on paper, and the machine-checked
+statement carries $\pi_{l,b}$ as a term. The loss is linear in the number of leaves. There is no factor in the
+number of oracle queries and no guess of the opened set. The assumption is that of Theorem~\ref{thm:secrecy},
+IND-CPA of the KEM, whose public key may carry the seed hash. The selective-opening question does not arise for
+the KEM itself. A wrap masks its share with a hash of the shared secret, so a wrap does not commit to its share:
+the reduction is the sender and knows every shared secret but one, and an unopened pad is an oracle value that
+nobody has asked for. The proof is one until-bad step for both oracles, the privacy of the sharing against an
+adaptively growing set by splitting on the final opened set, and a union bound over the leaves.
+
+The machine-checked statement is for an independent fresh seed per atom, one ciphertext, a stage zero without
+oracle access and classical oracles. Its ciphertext has the shape of the sealing function and is not formally
+linked to it. Four extensions are proved on paper: seeds derived from the members' trees, with the punctured
+master returned on corruption, at the cost of the bound of Theorem~\ref{thm:ggm} per leaf; ticketed lanes with
+corruption between the ciphertext and the resolution; several ciphertexts, at a factor in their number; and the
+recipient mode against a party without a satisfying set. For a policy chosen after the keys are seen, the number
+of honest committed keys in scope replaces the number of leaves.
+
 \subsection{Evidence}
 
 \begin{thm}[evidence soundness; \isa{evidence\_sound}, \isa{framing\_bound}]\label{thm:evidence}
@@ -988,9 +1032,8 @@ are conflict-free is the release rule.
 The secrecy game gives the adversary the public keys and nothing else of an unopened seed. The implementation
 publishes more: the leaf of every tag is $H(i \cat T \cat H(\sigma) \cat H(ek))$, and a published key travels with
 $H(\sigma)$ so that its leaf can be checked. For tickets it is the seed-leaf hash. The framing game of
-Theorem~\ref{thm:evidence} does show these hashes. The secrecy game does not. So Theorem~\ref{thm:secrecy} as built
-does not yet cover what the code publishes, with or without tickets. The lane that wrote the ticket argument found
-this by reading the theory against the code.
+Theorem~\ref{thm:evidence} does show these hashes. The secrecy game does not. So Theorem~\ref{thm:secrecy}
+does not cover what the code publishes for plain events.
 
 The repair is small. Let the public key of the KEM carry the hash. The IND-CPA
 advantage of this labelled KEM is at most that of the KEM plus two terms for telling the hash of a fresh seed from
@@ -998,14 +1041,13 @@ an independent value, given the key. In the random-oracle model that term is at 
 without any lattice assumption, because of how the standard builds its keys: the 64-byte seed is two halves, the
 encapsulation key depends on the first alone, and the second enters only the decapsulation key, for implicit
 rejection~\cite{nist2024fips203}. No party decapsulates under an unopened key on the seed-release path. The lemma
-for the labelled KEM is now checked (\isa{labelled\_cpa}), and the ticket theorems are stated over it. Two things
-remain. Theorem~\ref{thm:secrecy} for plain events has not been restated over the labelled KEM. And the
-random-oracle bound for the hiding term is a paper argument, so the term stands as an assumption.
+for the labelled KEM is machine-checked (\isa{labelled\_cpa}), and the ticket theorems are stated over it.
+Theorem~\ref{thm:secrecy} for plain events is not stated over the labelled KEM. The random-oracle bound for the
+hiding term is argued on paper, so in the checked statements the term is an assumption. The repair does not
+carry over to summed release, where members decapsulate chosen ciphertexts under unopened keys and the lemma is
+for IND-CPA only.
 
 \subsection{Summed release, branches and tickets}\label{sec:new}
-
-Three theories were finished last: summed release as a game, its reduction to single-key IND-CCA, and branches and
-tickets on the tree.
 
 \begin{thm}[summed release; \isa{route\_m\_ind\_cca}]\label{thm:routem}
 Fix a set of fewer than $t$ corrupted members before key generation. The adversary sees the honest members' public
@@ -1014,62 +1056,53 @@ sealed for one of the two families and outputs any batch: honest orders verbatim
 its own. If the batch rule accepts, it receives every honest member's sum. Its advantage counts only if the two
 families agree in their sum over the honest orders that the batch contains. That advantage is at most, for each
 challenge bit, one single-key IND-CCA advantage per honest encapsulation, one advantage against the pad generator
-as a two-query pseudorandom function under a KEM secret, and one collision of the order digest, plus twice the
-probability that an honest encapsulation fails to decapsulate and twice the probability that two honest
-encapsulations to one key coincide.
+as a pseudorandom function with two queries under each of $H$ independent KEM secrets, and one collision of the
+order digest, plus $2H$ times the probability that one honest encapsulation fails to decapsulate and $2L$ times
+the probability that two honest encapsulations to one key coincide. Here $H = N(n - |C|)$ is the number of honest
+encapsulations for the corrupted set $C$ and $L = N(N-1)(n - |C|)$.
 \end{thm}
 
-The pad is the field-additive one that the code now has. There are $N(n - |C|)$ honest encapsulations for a
-corrupted set $C$, and nothing is assumed about the adversary. The last step is the enumeration of
+The pad is the field-additive one of Section~\ref{sec:linear}. Nothing is assumed about the adversary. An honest
+order counts as contained in the batch if its header, masked vector and KEM ciphertexts are there, whatever
+happened to its masked shares. All $N$ pairs of vectors are chosen at once. The last step is the enumeration of
 Section~\ref{sec:linear} made adaptive: in an accepted batch without the two bad events, an honest member's sum is
 its shares of the contained honest orders plus terms in which no share occurs. The theorem gives the adversary the
-raw sums, which is more than decoding publishes. It does not cover more than one batch per tag, which the code
-prevents by puncturing, or corruption chosen later. Its single-key game uses this session's KEM interface and is
-not tied by a lemma to the IND-CCA game of the companion paper's session.
+raw sums, which is more than decoding publishes.
+
+Five things are outside it. The game gives every honest member one and the same batch. Puncturing stops a member
+from summing twice and does not make the batch common, which is the decided block's job
+(Section~\ref{sec:linear}). The game shows the adversary public keys of fresh independent seeds, without the seed
+hashes and the tree that the code has. It draws an order's mask and coefficients uniformly, where the code expands
+one seed per order. Corruption is fixed in advance. And its single-key IND-CCA game is stated separately from
+that of the companion paper, with no lemma between the two.
 
 For branches and tickets, one generic step (\isa{leak\_secrecy}) says that any leakage computable from a
 member's state punctured at the challenge path costs nothing beyond \isa{ggm\_secrecy}. A branch that lost and an
 excluded ticket are two instances. Section~\ref{sec:tproof} says what the ticket instance covers and what is
-still a sketch.
-
-\para{How these were built.} The session file now lists the three theories. They were built clean together with
-the other thirteen, from files that the proof report states are byte-identical to the archived ones, under a
-private session name on a second machine. The session has not been rebuilt under its own name since they were
-added. The leak of Section~\ref{sec:linear} was found by writing the first of them, and tests against the code
-showed it and show its repair independently of any theory.
+argued on paper. The leak of Section~\ref{sec:linear} was found by stating Theorem~\ref{thm:routem}, and tests
+against the code show it and its repair independently of the proof.
 
 \subsection{What is out of scope}\label{sec:inflight}
 
-\para{Out of scope of every secrecy statement.} Corruption chosen after the ciphertext exists. The opened set is a
-parameter fixed before key generation. A member that releases an honest seed after a ciphertext was sealed to
-another atom of the same policy is covered. An adversary that picks whom to corrupt after seeing the ciphertext is
-not.
-
-\para{Also not covered.} The oracle is classical. The query bound is a premise on the runs, and stage two must
+\para{Not covered.} The oracles are classical. The query bound is a premise on the runs, and stage two must
 terminate. The KEM is abstract and is not connected to any formalization of ML-KEM~\cite{almeida2024formally}. Every
-locale has an instance, which shows consistency, but the instances use trivial functions and the field $\GF(3329)$
-of a sibling session, not $\GF(2^{16})$. Rosters and tags are abstracted to atoms. The other direction of recipient
+locale has an instance, which shows consistency, but the instances use trivial functions and the field
+$\GF(3329)$, not $\GF(2^{16})$. Rosters and tags are abstracted to atoms. The other direction of recipient
 release, a recipient without a qualified set of releases, is not proved. The framing game has one round of
-adaptivity.
-
-\para{Trust.} The theories were written in two days by AI agents within the project, and the session has not been
-audited by anyone. No cold reader has seen these statements. For this paper the statements of the cited theorems were read against the text, in the theory files or as
-quoted in the proof reports, and the log of the clean build of the thirteen was read. The build of the last three is known from its report. Nothing was rebuilt for this paper.
+adaptivity. Theorem~\ref{thm:late} is machine-checked only in the scope stated with it.
 
 \section{Evaluation}\label{sec:eval}
 
 \subsection{What was measured}
 
-Sizes are lengths of encoded messages produced by the code. Times for construction~A are Criterion point estimates
-from one run on a shared 12-core arm64 laptop at a load average of about 7. Times for tickets and the mempool
-prototype are single runs on machines at load averages between 48 and 90, and should be read as upper bounds with
-unknown slack. Encryption and decryption times exclude key retrieval, the checks of key paths and the creation of
+Sizes are lengths of encoded messages produced by the code. Times are from single runs on machines under other
+load and should be read as upper bounds. Encryption and decryption times exclude key retrieval, the checks of key paths and the creation of
 releases. Nothing here includes a network, a consensus protocol or the cost of putting anything on a chain. Per-slot
 totals in Section~\ref{sec:mempool} are arithmetic from measured message sizes.
 
 \begin{table}[t]
-\caption{Construction~A, one roster, 32-byte plaintext, threshold $\lfloor 2n/3 \rfloor + 1$. The times were
-measured on a format two bytes shorter. The last row is two of three guardians and 67 of 100 validators.}
+\caption{Construction~A, one roster, 32-byte plaintext, threshold $\lfloor 2n/3 \rfloor + 1$. The last row is two
+of three guardians and 67 of 100 validators.}
 \label{tab:a}
 \centering\small
 \begin{tabular}{@{}rrrrr@{}}
@@ -1085,39 +1118,34 @@ $3 + 100$ & & 115,601 & 1.69 & 3.77 \\
 \end{tabular}
 
 \smallskip
-{\footnotesize $^{*}$ Measured once, before a fix that cut decryption by 12 to 21\% at smaller $n$. Not re-run.}
+{\footnotesize $^{*}$ Measured before a change that cut decryption by 12 to 21\% at smaller $n$.}
 \end{table}
 
 \subsection{Construction A}
 
 Table~\ref{tab:a} gives ciphertext sizes and times. Decryption costs about twice encryption because it regenerates
 the keys of the releasing members and re-encapsulates every wrap. A release is 594 bytes in a schedule of 10,000
-tags and 690 in one of 100,000. Committing 10,000 tags took 244\,ms. The run for 100,000 took about 4 seconds on a
-busy machine, with a wide interval. To a recipient at $n = 100$ a ciphertext is 113,288 bytes and takes 1.65\,ms to
+tags and 690 in one of 100,000. Committing 10,000 tags took 244\,ms and 100,000 about 4 seconds. To a recipient at $n = 100$ a ciphertext is 113,288 bytes and takes 1.65\,ms to
 encrypt.
 
 For summed release with 256 ticks and a batch of 100 orders, an order is 34.9\kB{} at $n = 16$ and 212\kB{} at
 $n = 100$, a member's sum took 7.4 and 35\,ms, and combining took 5.7 and 37\,ms. Each member's release is
-1,024 bytes. These times precede both repairs and were not measured again.
+1,024 bytes. These times precede both repairs.
 
 \subsection{Tickets}
 
-Table~\ref{tab:cover} gives the release sizes. The measured node and hash counts agree with estimates made before
-the code existed: 892 nodes and 1,543 hashes for a random 1,024 of 4,096, and 11, 51 and 137 nodes for 1, 8 and
+Table~\ref{tab:cover} gives the release sizes. The measured node and hash counts agree with estimates made from
+the definition of the cover: 892 nodes and 1,543 hashes for a random 1,024 of 4,096, and 11, 51 and 137 nodes for 1, 8 and
 32 holes. Sealing 32 bytes to 100 members' ticket keys took 2 to 5\,ms, and opening with 67 ticket releases 4 to
 8\,ms. Deriving a row record from 100 members' columns took 3 seconds. A list of 4,096 admission keys was minted
 through the mixer cascade in 0.9 seconds.
 
 \subsection{Tests and mutations}
 
-Table~\ref{tab:tests} counts tests and source mutations. Each mutation removes one mechanism in place. A named test
-must then fail, the file is restored and compared byte for byte, and for the later runs a mutation counts as
-survived only on positive evidence that the tests ran and passed. Twice a mutation survived a first pass: a tag lookup that
+Table~\ref{tab:tests} counts tests and source mutations. Each mutation removes one mechanism in place, and a named
+test must then fail. Twice a mutation survived a first pass: a tag lookup that
 accepted nodes below the tag, for which a test was added, and a seed leaf that did not name its ticket, which is
-redundant for soundness and is now pinned by the test vector alone. Several more gaps were found by reading the
-tests against the mutation list before a run, and tests were added first. Twice a ``survivor'' was an artefact of a
-broken or stale build, which is why the runner now demands positive evidence. The nine mutations of the first pass were not re-run on later code. The 19 tests of summed release, 13 unit and 6
-integration, pass after the second repair in two separate runs.
+redundant for soundness and is pinned by the test vector alone.
 
 The wire formats of releases, ticket releases, openings and published keys are reproduced byte for byte by an
 independent Python implementation written from the format description, using a different ML-KEM implementation.
@@ -1149,17 +1177,16 @@ build silent threshold encryption from public-key encryption for \emph{soft} thr
 parties cannot and $(c + \epsilon)n$ can decrypt, with ciphertexts and keys whose size does not depend on $n$, a
 plausibly post-quantum instantiation, and security under a notion of adaptive corruption that they
 introduce~\cite{hallandersen2025silent}. Our scheme is the exact-threshold end of that design space: one
-ciphertext per member, no gap between secrecy and reconstruction, and no adaptive security at all. It differs in
-what is released. Their members produce a partial decryption per ciphertext, by an earlier internal reading that we
-did not repeat. Ours release a key per event, which is what makes release independent of the number of ciphertexts
-and lets a member erase. Champion, Wu and Yamada construct silent
-threshold encryption from lattices~\cite{champion2026silent}. We read only its abstract, and an earlier internal
-reading found no concrete parameters in that line of work.
+ciphertext per member, no gap between secrecy and reconstruction, and security against corruption after the
+ciphertext only in the random-oracle model and the scope of Theorem~\ref{thm:late}. It differs in
+what is released. Our members release a key per event, which is what makes release independent of the number of
+ciphertexts and lets a member erase. Champion, Wu and Yamada construct silent
+threshold encryption from lattices~\cite{champion2026silent}. We know of no concrete parameters for that line of
+work.
 
 \para{Lattice threshold schemes.} The lattice threshold KEMs of~\cite{lapiha2025lattice,boudgoust2026indcca}
-start from a dealt or jointly generated key and take more than one round to decrypt, by an internal reading of
-their abstracts and protocol sections. Our comparison with a threshold identity-based
-scheme uses an internal construction, because we know of no published post-quantum one with silent setup.
+start from a trusted setup, and their senders do not use ML-KEM. Our comparison with a threshold identity-based
+scheme uses an unpublished construction of ours, because we know of no published post-quantum one with silent setup.
 
 \para{Multi-recipient encryption.} Reusing randomness across recipients goes back to Bellare, Boldyreva and
 Staddon~\cite{bellare2003multi}. Katsumata et al.\ compress post-quantum KEM ciphertexts for many
@@ -1172,13 +1199,13 @@ second and inherits its need for well-formed keys.
 puncturing it is the constrained or delegatable pseudorandom function of~\cite{boneh2013constrained,
 kiayias2013delegatable,boyle2014functional}. Guessing the punctured point costs a factor in the number of points against an adversary that
 picks it adaptively, and Proposition~\ref{prop:ticket} pays that factor. Fuchsbauer et al.\ study when such
-losses can be reduced~\cite{fuchsbauer2014adaptive}. We cite these five from memory of their results and did not
-re-read them for this draft.
+losses can be reduced~\cite{fuchsbauer2014adaptive}. Theorem~\ref{thm:late} avoids the loss for corruption,
+because each of its reductions fixes one leaf.
 
 \para{Encrypted mempools.} Besides the post we answer~\cite{herold2026towards}, deployed and proposed designs use
 pairing-based threshold or identity-based encryption~\cite{bebel2022ferveo,fernando2025trx,fairblock2026fairyring}.
 The post refers to an earlier Ethereum proposal that accepts optionality in exchange for using today's
-cryptography. We did not read that proposal.
+cryptography.
 
 \para{One-time signatures.} The admission key is WOTS+C~\cite{hulsing2022sphincsc} with different parameters and
 tweaks.
@@ -1191,24 +1218,29 @@ committees that must not interact.
 
 \section{What is not established}\label{sec:limits}
 
-\para{Late corruption.} No statement covers an adversary that chooses whom to corrupt after it has seen a
-ciphertext. With public wraps the opened values are ML-KEM seeds, and the question is the selective-opening
-security of the KEM in this use. We have neither a proof nor an attack.
+\para{Late corruption.} Theorem~\ref{thm:late} covers an adversary that chooses whom to corrupt after it has seen
+the ciphertext, and is machine-checked for independent seeds and one ciphertext, with its pad-query term bounded
+on paper. Tree-derived seeds, tickets, several ciphertexts, a policy chosen after the keys and the recipient mode
+are proved on paper with stated losses. Quantum oracle queries are not covered. Nothing is proved about corruption
+after encryption for privately delivered keys or for summed release.
 
 \para{The secrecy theorem and the code.} For plain events the game omits the seed hashes, and where they are modelled their hiding is an assumed term (Section~\ref{sec:gap}). The failure term
 of agreement is unbounded for adversarial keys. The random oracle is classical. The KEM is abstract.
 
-\para{Summed release.} Theorem~\ref{thm:routem} has static corruption and one batch per tag, does not model
-decoding, and is not linked to the companion session's IND-CCA game. The sharing is unverified: a batch builder can shift a member's sum by a
-known amount, spoil a batch, or get an honest member blamed by error correction. Inputs are unvalidated and released
-sums are unauthenticated. Timings were not re-measured after either repair.
+\para{Summed release.} Theorem~\ref{thm:routem} has static corruption, one batch that every honest member sums,
+all challenges chosen at once, a pseudorandom function under many keys, ideal dealing of each order and public
+keys without seed hashes. It does not model decoding and is not linked to the companion paper's IND-CCA game.
+Nothing in the library makes the batch common. The sharing is unverified: a batch builder can shift a member's sum
+by a known amount, spoil a batch, or get an honest member blamed by error correction. Inputs are unvalidated and
+released sums are unauthenticated. Its timings precede both repairs.
 
 \para{Which keys need IND-CCA.} Among the members' committed keys, only those used for summed release, for pads
 and for private delivery decapsulate ciphertexts that others chose. Two other keys do so as well: a recipient's
 key, which answers chosen ciphertexts with ``opened'' or not, and the key of a mixer in the cascade. The
 machine-checked statement for the recipient mode is an IND-CPA game without a decryption oracle.
 
-\para{Tickets.} The sum in Proposition~\ref{prop:ticket} is a sketch, so the adaptive bound is unproved. That an excluded ticket is in fact excluded rests on the
+\para{Tickets.} The sum in Proposition~\ref{prop:ticket} is argued on paper and not machine-checked. That an
+excluded ticket is in fact excluded rests on the
 reservation rule, whose acknowledgers keep their own memory and are not wired to the chain model. Who serves the
 key tables is open: 4.85\MB{} per member and tag, and every opener needs all $n$ keys of a ticket. A member may
 commit a copy of another member's key. A policy that names both is then refused, and the sender must drop one
@@ -1219,13 +1251,11 @@ cells anonymously, and the private fetch of a row is not built.
 
 \para{The mempool.} No proof of any binding. The private-delivery statement, a labelled threshold scheme with
 ML-KEM as an IND-CCA transport, a public check bit, adaptive release of the delivered keys and erasure, is not
-written. The holding rule has one threshold, no margin for differing views and no fallback when a delivery is
+stated or proved. The holding rule has one threshold, no margin for differing views and no fallback when a delivery is
 missing. $N$ point-to-point messages inside half a slot were not studied on a network. Deliveries that fail under a
 valid header cost a member a decapsulation each and are not rate-limited. Two valid encrypted transactions for one
 ticket are not treated. The key fetch before sealing remains on the critical path. Hashed slot keys are not built.
-The prototype has no fork choice, and ``confirmed'' is an input to it. Of Ethereum's own documents we read the
-specification files named in the references and the introduction of the three-slot-finality paper, and not the
-proposals for inclusion lists or proposer--builder separation beyond what the post says of them.
+The prototype has no fork choice, and ``confirmed'' is an input to it.
 
 \para{Timing and evidence.} The library gates release on a decision object, but what makes a block decided is the
 caller's. Evidence does not date a release and does not see private decryption by $t$ members. $t$ members that
@@ -1234,11 +1264,8 @@ pool their masters read everything sealed to them as it is broadcast, as in any 
 \para{Erasure.} Every forward-secrecy claim is about members that erased, in memory. Nothing is established about
 durable storage, backups or swap.
 
-\para{Measurement.} Shared machines, single runs for most timings, no network. The one-time-key verification cost
+\para{Measurement.} Timings are single runs and upper bounds, with no network. The one-time-key verification cost
 of four seconds per block of 1,024 cells is a real cost that we did not reduce.
-
-\para{Review.} The code, proofs and reports were produced in a few days. Internal cold audits by AI agents found
-several of the defects reported here. Nothing has been reviewed by anyone outside the project.
 
 \section{Conclusion}
 
@@ -1246,7 +1273,7 @@ The trivial threshold scheme has a property that its better-compressed relatives
 release is tied to events, that makes each member's secret a schedule of keys that it can commit to, release by
 hashing, and erase. The construction then supports sender-chosen policies across committees, convicts a member with
 a hash check, keeps unrealized branches and excluded orders sealed after the fact, and has a machine-checked core
-under static corruption.
+under static corruption and, for independent seeds, under corruption chosen after encryption.
 
 For the encrypted mempool the result is mixed and specific. Every requirement of Herold's list except bandwidth is
 met with the standard KEM. Bandwidth is met in the public ciphertext, at 32 bytes per member, by moving the KEM
@@ -1255,8 +1282,8 @@ lattice alternative reaches 4 bytes per member and waits on a proof for its keys
 short public key and a ciphertext independent of the committee, and at 128 to 256 members that may not be what
 matters.
 
-The decisive next steps are three. Prove something about corruption after encryption, for seeds and for delivered
-keys. Run private delivery and its holding rule on a real network inside Ethereum's deadlines. And fix a release
+The decisive next steps are three. Machine-check the late-corruption theorem for tree-derived seeds and tickets,
+and prove something about corruption after encryption for delivered keys. Run private delivery and its holding rule on a real network inside Ethereum's deadlines. And fix a release
 rule for a chain whose only decision is finality.
 
 \para{Reproducibility and disclosure.} The companion archive contains the Rust library and the mempool prototype

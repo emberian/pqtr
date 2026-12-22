@@ -22,6 +22,112 @@ Tags:
 Title alternatives considered: "Seeds, Not Shares"; "Silent post-quantum release from committed key schedules" (the
 working title); "A Key for Every Event". Ember decides.
 
+## Editorial pass (22 December 2026, after `6884b69`; takes in "Revision 4 input")
+
+ember's instruction: process narration comes out of the paper. Results are stated as machine-checked in
+Isabelle/CryptHOL or as proved or argued on paper; limits stay; nothing about who built or read what. This pass
+also takes in the late-corruption theorem (the "Revision 4 input" section at the end of this file, and
+`PQTR/docs/reports/pqtr-a-late-corruption.md` §2, §3, §7–§9, READ-ME) and the paper-sentence corrections of two
+audits of the newest theories (`CR/lanes/L4-crypthol-games/audit/audit-4.md` P1-5, P1-6, target-4 P2 list, §5;
+`audit-4-astra.md` P1-7 to P1-9 and its SR table, READ-ME). Where this section and an older one disagree about what
+the paper says, this section is current. 18 pages before, 19 after (the new theorem).
+
+### Changes of substance
+
+| Place | Change | Source |
+|---|---|---|
+| abstract, §1, new §6.3 (Theorem `thm:late`), Table 5 row, §6.7, §8, §9 "Late corruption", §10 | Late corruption: `adaptive_secrecy` stated for independent seeds, one ciphertext, stage zero without oracles, classical oracles; bound Σ_b Σ_{l∉O₀}(IND-CPA + π) + 2q_D/2^256 + body; π ≤ q_P/2^256 on paper and carried as a term in the checked statement; four extensions "proved on paper" (tree-derived seeds with the punctured master, tickets, several ciphertexts, recipient mode), policy chosen after the keys costs the number of honest committed keys | Revision 4 input; report §3, §5, §7 |
+| §3.7 "What remains by design", §6.5 after Theorem `thm:routem`, §9 "Summed release", abstract | every honest member must sum the same batch; puncturing is per member; the subtraction attack when n − |C| ≥ 2(t − |C|); the game omits seed hashes and the tree; ideal dealing; all challenges at once | audit-4 P1-5, P1-6, target-4 P2-3, P2-4; astra P1-8 |
+| Theorem `thm:routem`, Table 5 | PRF with two queries under each of H independent keys; 2H·(decapsulation failure) + 2L·(coincidence), H = N(n−|C|), L = N(N−1)(n−|C|); "contained" means header, masked vector and KEM ciphertexts | audit-4 target-4 P2-2, P2-5; astra P1-7, P1-8. The two audits agree. |
+| §4.8 | "For S fixed in advance there is no factor at all" now says the tree costs no factor and the choice of ticket still costs the sum; `adj_leak` is equality of winning probability for the restricted game; corrupted members are rogue keys; "two hiding terms per key" is now "its bound carries hiding terms", and the seed hashes of the game are called an abstraction of the code's indexed hashes | audit-4 target-4 P2-8, P2-9; astra P1-9 (it counts eight terms per honest leaf occurrence by direct substitution; the paper no longer gives a count) |
+| §1 | "Tickets have ... a written proof sketch" now names the machine-checked fixed-ticket statement | audit-4 §5, p3:140 |
+| §6.4 | the labelled-KEM repair does not carry over to summed release | audit-4 P1-6 |
+| Table 5 | `branch_secrecy`: both outcomes fixed in advance | audit-4 target-4 P2-10 |
+| §3.7 | "proves this for every field and size" now "proves the algebraic statement, with ideal sharings"; the pad's digest is of header, masked vector and KEM ciphertexts | astra SR table, lines 349–356 and 367–368 |
+| §1, §8 | "Deployed systems ... use pairings" names the three systems (TrX is a prototype, as in paper 1); lattice threshold KEMs described as paper 2 describes them | second critique of paper 1, item 11; paper 2 §12 |
+
+Not applied: astra's remarks on lines 990 (what travels with a ticket key) beyond the "abstraction" clause, on
+`cca1_game`'s name, and on line 66 ("needs actual erasure and exclusion": the sentence already says "left out of a
+block" and §4.2 says the claim is about members that erased).
+
+### Pending before deposit
+
+1. **Build under the sessions' own names.** `Consensus_Release_A` has 17 theories and 7,251 lines with
+   `Round_Pad` (audit-4), plus `Secrecy_Adaptive.thy` (876 lines) and `Secrecy_Adaptive_Instance.thy`. Thirteen
+   theories were built under the session's own name; `Route_M`, `Route_M_CCA` and `Tickets` under a private name
+   on a second machine; the two late-corruption theories under private names on the Mac (`LC_A`, `LC_Late`,
+   11 s). The session has not been built with all of them. The paper no longer says any of this.
+2. **Cold reader.** Audit-4 and its second reading have now read `Route_M`, `Tickets` and the round statements;
+   nobody but its author has read `Secrecy_Adaptive.thy`. All readers are AI agents within the project.
+3. **Paper proofs to check or mechanize**: π ≤ q_P/2^256 (report §3, Lemma A second half); the four extensions of
+   Theorem `thm:late` (report §5, §6); the sum over tickets in Proposition `prop:ticket`; the random-oracle bound
+   for the seed-hash hiding term; `rom_secrecy` for plain events over the labelled KEM.
+4. **Batch agreement for summed release is not enforced by the library** (`linear.rs` `release_sum` takes the
+   orders from its caller). Either bind the batch to a decision in the code or keep the limit. Stale comments in
+   `Route_M.thy:17-18` and `Linear_Release.thy:379, 465` (audit-4 target-4 P2-1).
+5. **Related work to add** (Revision 4 input): Hazay–Patra–Warinschi 2015/860, Bellare–Dowsley–Waters–Yilek
+   2011/581, Jaeger–Tyagi 2020/765; Fuchsbauer et al. 2014/416 is already cited. First pages only were read.
+6. **Reading owed**: the five punctured-tree citations were from memory; Champion–Wu–Yamada from its abstract;
+   Hall-Andersen–Simkin–Wagner's release (a partial decryption per ciphertext) was an earlier reading not repeated,
+   and the sentence is out of the paper; the earlier Ethereum proposal the post refers to is unread; of Ethereum's
+   documents only the specification files in the references and the introduction of the three-slot-finality paper
+   were read; the WOTS+C argument was not redone for our tweaks (still said in §4.4).
+7. **Measurements**: Criterion point estimates from one run on a 12-core arm64 laptop at load about 7 for
+   construction A; single runs at load 48 to 90 for tickets and the mempool prototype (Table 4: a shared
+   24-thread machine); Table 6 times were measured on a format two bytes shorter; the n = 2,000 decryption was
+   measured once before a fix; the 100,000-tag commit had a wide interval; summed-release times precede both
+   repairs. The paper keeps "single runs ... upper bounds" and the two caveats that change a number.
+8. **Mutation runner details** (out of §7.4): files restored and compared byte for byte; later runs count a
+   survivor only on positive evidence that the tests ran; several gaps found by reading tests against the
+   mutation list before a run; two "survivors" were artefacts of a broken or stale build; the nine mutations of
+   the first pass were not re-run on later code; the 19 summed-release tests (13 unit, 6 integration) pass after
+   the second repair in two separate runs.
+9. **Companion archive, DOI, companions' references**: as in section 3 below.
+
+### Text moved out of the paper, verbatim
+
+- Abstract: "the newest theories, among them the one for summed release, whose writing exposed a leak that is now
+  repaired, were built under private session names and no cold reader has seen their statements"; "timings are
+  from shared machines".
+- §1 (ii): "Sixteen Isabelle/CryptHOL theories"; "Three of them, built last"; "which is now repaired"; "Both are
+  reported."
+- §3.1: "and an internal audit broke it by permuting the tree".
+- §5.3: "An internal cold audit of a later proposal made the counterexample explicit"; "The original proposal
+  used Reed–Solomon codewords as indices"; "This variant is arithmetic and a script. It is not built, and the
+  proposal's prototype has no KEM in it."
+- §5.5: "two unpublished constructions from the same project, whose reports are in the companion archive"; "their
+  columns come from their own reports"; "its report makes no claim of 128-bit security"; "that nobody has built or
+  sized".
+- §6 head: "One Isabelle session built on CryptHOL holds the results of this section: 16 theories, 6,964 lines
+  with comments, none with an unfinished proof. Thirteen of them were built under the session's own name. Three
+  more were added last and built, together with the thirteen, under a private session name on another machine.
+  Every statement cited here is proved in full"; "The model was rewritten to follow the code after the code was
+  finished. An earlier adaptive model with nine unfinished proofs was set aside."; Table 5's caption "in the three
+  theories that were built last, under a private session name".
+- §6.4: "The lane that wrote the ticket argument found this by reading the theory against the code."
+- §6.5: "Three theories were finished last: summed release as a game, its reduction to single-key IND-CCA, and
+  branches and tickets on the tree."; "which the code prevents by puncturing" (wrong: see above); "How these were
+  built. The session file now lists the three theories. They were built clean together with the other thirteen,
+  from files that the proof report states are byte-identical to the archived ones, under a private session name on
+  a second machine. The session has not been rebuilt under its own name since they were added."
+- §6.6: "Out of scope of every secrecy statement. Corruption chosen after the ciphertext exists. The opened set is
+  a parameter fixed before key generation. A member that releases an honest seed after a ciphertext was sealed to
+  another atom of the same policy is covered. An adversary that picks whom to corrupt after seeing the ciphertext
+  is not." (superseded by Theorem `thm:late`); "Trust. The theories were written in two days by AI agents within
+  the project, and the session has not been audited by anyone. No cold reader has seen these statements. For this
+  paper the statements of the cited theorems were read against the text, in the theory files or as quoted in the
+  proof reports, and the log of the clean build of the thirteen was read. The build of the last three is known
+  from its report. Nothing was rebuilt for this paper."
+- §7: the machine descriptions and runner details (items 7 and 8 above).
+- §8: "by an earlier internal reading that we did not repeat"; "We read only its abstract, and an earlier internal
+  reading found no concrete parameters in that line of work."; "by an internal reading of their abstracts and
+  protocol sections"; "We cite these five from memory of their results and did not re-read them for this draft.";
+  "We did not read that proposal."
+- §9: "We have neither a proof nor an attack." (late corruption, superseded); "Timings were not re-measured after
+  either repair."; the sentence on which Ethereum documents were read; "Shared machines"; "Review. The code,
+  proofs and reports were produced in a few days. Internal cold audits by AI agents found several of the defects
+  reported here. Nothing has been reviewed by anyone outside the project."
+
 ## 1. What I checked myself
 
 - Read in full: `PQTR/docs/reports/pqtr-a.md`, `pqtr-a-2.md`, `pqtr-tickets.md`, `pqtr-tickets-proof.md`;
