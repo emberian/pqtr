@@ -26,8 +26,8 @@ use crate::schedule::{Commitment, Epoch, LeafOpening, Member, PublicKey, read_pa
 use crate::sharing::MAX_X;
 use crate::tag::Tag;
 use crate::tickets::{
-    MAX_TICKET_BITS, Ticket, key_leaf, keys_commitment, read_hashes, single_root, write_path,
-    write_ticket_path,
+    MAX_TICKET_BITS, Ticket, key_leaf, keys_commitment, read_hashes, seeds_field, single_root,
+    write_path, write_ticket_path,
 };
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{
@@ -62,7 +62,8 @@ pub struct TicketColumn {
     pub bits: u8,
     /// Keccak of each ticket's key, 2^bits of them.
     pub key_hashes: Vec<Hash>,
-    /// The seed-hash field of the tag's leaf.
+    /// The seed-hash field of the tag's leaf. For a Sealed tag it is
+    /// [crate::sealed_seeds].
     pub seeds: Hash,
     /// The tag's leaf in the member's tree.
     pub slot: Path,
@@ -84,7 +85,8 @@ impl Epoch {
 
 impl TicketColumn {
     /// Keccak only: rebuild the member's key tree from the hashes and open
-    /// the tag's leaf. Check against the expected tag and ticket space.
+    /// the tag's leaf. Check against the expected tag and ticket space. A
+    /// column of a Sealed tag is taken only from a leaf that commits no seed.
     pub fn verify(&self, c: &Commitment, expected: Tag, bits: u8) -> Result<(), Error> {
         if self.bits != bits || bits > MAX_TICKET_BITS {
             return Err(Error::WrongSlot);
@@ -102,7 +104,8 @@ impl TicketColumn {
             key_hash: keys_commitment(bits, &tree.root()),
             path: self.slot.clone(),
         }
-        .verify(c, expected)
+        .verify(c, expected)?;
+        seeds_field(expected, &self.seeds)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {

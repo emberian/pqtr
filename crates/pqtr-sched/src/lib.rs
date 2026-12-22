@@ -38,6 +38,7 @@ pub use tag::{Kind, Tag};
 pub use tickets::{
     CoverNode, Disclosed, ExcludedTicket, MAX_TICKET_BITS, PublishedTicketKey, SealedOpening, Span,
     TICKET_BITS, Ticket, TicketEquivocation, TicketFraud, TicketOpening, TicketRelease, cover,
+    sealed_seeds,
 };
 use zeroize::Zeroizing;
 
@@ -71,6 +72,10 @@ pub enum Error {
     NotReleasable,
     /// The opened ticket is not of a sealed lane, so its seed may be public.
     NotSealed,
+    /// The leaf of a sealed tag holds something other than the fixed value
+    /// in its seed-hash field. A sealed tag's keys decapsulate, and their
+    /// seeds are committed nowhere.
+    SeedCommitted,
     /// The policy layer checked out; the body needs the recipient's key.
     RecipientOnly,
     /// A lane is unknown, already founded, or already resolved.

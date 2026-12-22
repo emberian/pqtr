@@ -1236,6 +1236,23 @@ fn admission_rule_quorum_freeze_funding() {
     assert_eq!(backdated.verify(&chain.policy), Err(Error::Frozen));
     let in_time = of(grant(r2, f2), h);
     assert_eq!(in_time.verify(&chain.policy), Ok(()));
+    // A grant cut out of a receipt is dated as the receipt is: an excerpt
+    // dated at the freeze is refused, alone and as half of the evidence
+    // for a double assignment.
+    assert_eq!(in_time.excerpt(0).unwrap().verify(&chain.policy), Ok(()));
+    assert_eq!(
+        backdated.excerpt(0).unwrap().verify(&chain.policy),
+        Err(Error::Frozen)
+    );
+    let twin = Reservation {
+        holder: [8; 32],
+        ..r2
+    };
+    let late = of(grant(twin, f2), freeze).excerpt(0).unwrap();
+    assert_eq!(
+        DoubleAssignment(in_time.excerpt(0).unwrap(), late).verify(&chain.policy),
+        Err(Error::Frozen)
+    );
     let h = chain.block();
     assert_eq!(h, freeze);
     assert_eq!(chain.resolver.acknowledge(h, &in_time), Err(Error::Frozen));
@@ -1579,7 +1596,31 @@ fn sealed_lane_is_never_released() {
             let seed = o.master.sealed_seed(&o.epoch, ticket).unwrap();
             let published = o.epoch.publish_ticket(ticket).unwrap();
             assert_eq!(*kem::generate_key_pair(*seed).pk(), published.key);
+            // The leaf commits no seed: the field is the fixed value.
+            assert_eq!(published.seeds, sealed_seeds());
         }
+        // The whole leaf follows from the public keys: a column made of the
+        // key hashes and the fixed value opens it. A released ticketed tag
+        // commits its seed leaves there.
+        let column = TicketColumn {
+            member: o.epoch.commitment().member,
+            tag: t,
+            bits: BITS,
+            key_hashes: (0..1u32 << BITS)
+                .map(|j| {
+                    keccak(&[&o
+                        .epoch
+                        .publish_ticket(Ticket::new(t, BITS, j).unwrap())
+                        .unwrap()
+                        .key])
+                })
+                .collect(),
+            seeds: sealed_seeds(),
+            slot: o.epoch.publish_ticket(reserved[0]).unwrap().slot,
+        };
+        assert_eq!(column.verify(&o.epoch.commitment(), t, BITS), Ok(()));
+        assert_eq!(o.epoch.publish_column(t).unwrap(), column);
+        assert_ne!(o.epoch.publish_column(plain).unwrap().seeds, sealed_seeds());
         // Not for a ticketed tag that is released, a ticket outside the
         // space, or another member's epoch.
         let other = Ticket::new(plain, BITS, 0).unwrap();

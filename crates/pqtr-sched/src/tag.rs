@@ -31,6 +31,9 @@ pub enum Kind {
     /// brought a cell. No seed of it is ever released: the release rule
     /// erases the lane and publishes nothing, and a published seed of one
     /// of its tickets is evidence against the member ([crate::SealedOpening]).
+    /// Its leaf commits the ticket keys and no function of a seed
+    /// ([crate::sealed_seeds]): a key that answers decapsulations has no
+    /// hash of its seed in public.
     Sealed = 6,
 }
 

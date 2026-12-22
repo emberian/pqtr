@@ -226,6 +226,21 @@ and only the clock closes it. What differs is the member's side:
   one ML-KEM key generation (`Resolver::verify_sealed` also checks the
   lane's founding). An honest member has no way to make one after the lane
   closes, and no reason to before.
+* The leaf of a sealed tag commits the ticket keys and no function of a
+  seed. Where a released ticketed tag's leaf holds the commitment to its
+  seed leaves, a sealed tag's holds one fixed value (`sealed_seeds()`), and
+  no tree over its seeds is built. A sealed ticket's key decapsulates what
+  others send, and half of an ML-KEM seed is the value z that decapsulation
+  hashes with a malformed ciphertext; a hash of the seed in public beside
+  such a key is outside what the hiding argument for seed hashes covers,
+  which is about keys nobody decapsulates with before their seed is
+  public. This is the rule of the Aggregate leaf, for the same reason. A
+  sender (`PublishedTicketKey::verify`) and a registry that derives rows
+  (`TicketColumn::verify`) refuse a sealed tag's keys under a leaf that
+  holds anything else in that field (`SeedCommitted`).
+  `Master::sealed_seed` recognizes a master that is not the schedule's by
+  generating the key pair and comparing its public key with the committed
+  one, since there is no seed hash to compare with.
 
 A sealed tag cannot be committed without tickets, and a sealed lane cannot
 be founded without them.
@@ -374,10 +389,14 @@ header. A reader tells them apart by the high bit of the first byte.
   Each set of 2^bits leaves is a tree with the usual parents. The tag's
   Leaf is the ordinary one with H(seed) replaced by H(`pqtr/v2/ticket-
   seeds` || bits:u8 || seed root) and H(key) by H(`pqtr/v2/ticket-keys` ||
-  bits:u8 || key root). The registry record is unchanged.
+  bits:u8 || key root). The registry record is unchanged. A sealed tag
+  (kind 6) has no seed leaves and no seed root: the field that replaces
+  H(seed) is H(`pqtr/v2/sealed-no-seed`), 22 bytes hashed, the same for
+  every member, tag and bits.
 * Published ticket key = member:u32 || N || key (1184) || the leaf's seed
   field (32) || the key leaf's `bits` siblings || the Leaf's index:u32 ||
-  depth:u8 || siblings; 1271 + 32(bits + d) bytes.
+  depth:u8 || siblings; 1271 + 32(bits + d) bytes. For a sealed tag the
+  seed field must be H(`pqtr/v2/sealed-no-seed`); the format is the same.
 * Ticket release = member:u32 || T || bits:u8 || count:u32 || per cover
   node (depth:u8 || index:u32 || node, 37 bytes) || count:u32 || multiproof
   hashes || the leaf's key field (32) || index:u32 || depth:u8 || siblings;

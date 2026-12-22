@@ -26,13 +26,17 @@
 //! ticket's seed with [Master::sealed_seed], for private use, and the
 //! release rule ([Master::resolve_tickets]) publishes nothing and erases
 //! the lane. A seed that gets out generates the published key of its
-//! ticket, which is evidence ([crate::SealedOpening]).
+//! ticket, which is evidence ([crate::SealedOpening]). As for an Aggregate
+//! tag, no hash of a sealed ticket's seed exists anywhere: the leaf holds
+//! the fixed value [crate::sealed_seeds] where a released ticketed tag
+//! holds the commitment to its seed leaves.
 use crate::lanes::Decision;
 use crate::ots::OneTimeKey;
 use crate::schedule::{Commitment, Entry, Epoch, Member, Release, slot_leaf};
 use crate::tag::{Kind, PATH, Tag};
 use crate::tickets::{
-    CoverNode, MAX_TICKET_BITS, Ticket, TicketRelease, TicketTable, committed_seed, cover, position,
+    CoverNode, MAX_TICKET_BITS, Ticket, TicketRelease, TicketTable, cover, position,
+    sealed_ticket_seed,
 };
 use crate::{Error, random};
 use libcrux_ml_kem::mlkem768 as kem;
@@ -302,6 +306,12 @@ impl Master {
     /// to another ticket, so no excluded ticket's key follows from it. Call
     /// only after the local commit of the block that lists the tickets. A
     /// Sealed tag has no release.
+    ///
+    /// A release is for publication. A member that decapsulates with a
+    /// ticket's key itself, before or without publishing the seed, commits
+    /// a Sealed tag and takes the seed with [Master::sealed_seed]: the leaf
+    /// of a released tag commits a hash of every seed, which must not
+    /// stand beside a key that answers decapsulations.
     pub fn ticket_release(
         &self,
         epoch: &Epoch,
@@ -312,6 +322,8 @@ impl Master {
             return Err(Error::NotReleasable);
         }
         let (index, table) = epoch.tickets(tag)?;
+        // Only a released tag has a seed tree to open.
+        let seed_tree = table.seed_tree.as_ref().ok_or(Error::NotReleasable)?;
         let mut sorted = included.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -343,7 +355,7 @@ impl Master {
             tag,
             bits: table.bits,
             cover: nodes,
-            proof: table.seed_tree.multiproof(&sorted).unwrap(),
+            proof: seed_tree.multiproof(&sorted).unwrap(),
             keys: table.commitments().1,
             slot: epoch.tree.path(index).unwrap(),
         };
@@ -394,7 +406,9 @@ impl Master {
     /// ticket's holder sent. Never publish it or anything derived from it
     /// but the answers it protects; [crate::SealedOpening] is evidence
     /// against a member whose seed is seen. A master that is not this
-    /// epoch's, or that has erased the lane, is refused.
+    /// epoch's, or that has erased the lane, is refused. The schedule
+    /// holds no hash of the seed, so the first check generates the key
+    /// pair and compares its public key with the committed one.
     pub fn sealed_seed(&self, epoch: &Epoch, ticket: Ticket) -> Result<Zeroizing<[u8; 64]>, Error> {
         if ticket.tag.kind != Kind::Sealed {
             return Err(Error::WrongSlot);
@@ -404,7 +418,7 @@ impl Master {
             return Err(Error::WrongSlot);
         }
         let node = self.node(&wide(ticket.tag), BITS)?;
-        committed_seed(table, &node, epoch.commitment.member, ticket)
+        sealed_ticket_seed(table, &node, epoch.commitment.member, ticket)
     }
 
     /// The release rule for an exclusive lane: release the decided

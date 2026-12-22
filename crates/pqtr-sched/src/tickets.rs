@@ -18,6 +18,16 @@
 //! operation and without one hash per released key: the verifier derives
 //! the released seeds and folds their leaves with the multiproof.
 //!
+//! A tag of kind Sealed is ticketed and never released: its ticket keys
+//! decapsulate what others send the member. Such a key has no function of
+//! its seed in public. Half of an ML-KEM seed is the value that
+//! decapsulation hashes with a malformed ciphertext, so the argument that
+//! a seed hash hides the key's secret, which is about keys nobody
+//! decapsulates with before the seed is public, does not reach a key with
+//! a decapsulation oracle. A sealed tag has no seed tree: the seed-hash
+//! field of its leaf is the fixed value [sealed_seeds], and a key or a
+//! column whose leaf holds anything else there is refused.
+//!
 //! Evidence is checked with Keccak-256 alone. Its unit is a [TicketOpening]:
 //! one ticket's seed with its path. Anyone holding a release can extract
 //! one, and nobody else can make one, so an opening shows that the member's
@@ -180,6 +190,23 @@ fn seeds_commitment(bits: u8, root: &Hash) -> Hash {
     keccak(&[b"pqtr/v2/ticket-seeds", &[bits], root])
 }
 
+/// The seed-hash field of a Sealed tag's leaf: a fixed value, the same for
+/// every member, tag and ticket space. Nothing computed from a sealed
+/// ticket's seed is committed anywhere; the ticket space is bound by the
+/// key-hash field.
+pub fn sealed_seeds() -> Hash {
+    keccak(&[b"pqtr/v2/sealed-no-seed"])
+}
+
+/// What the seed-hash field of a ticketed tag's leaf may be where its keys
+/// are taken for use: for a Sealed tag, [sealed_seeds] and nothing else.
+pub(crate) fn seeds_field(tag: Tag, seeds: &Hash) -> Result<(), Error> {
+    if tag.kind == Kind::Sealed && *seeds != sealed_seeds() {
+        return Err(Error::SeedCommitted);
+    }
+    Ok(())
+}
+
 /// The key-hash field of a ticketed tag's leaf.
 pub(crate) fn keys_commitment(bits: u8, root: &Hash) -> Hash {
     keccak(&[b"pqtr/v2/ticket-keys", &[bits], root])
@@ -194,9 +221,10 @@ pub(crate) fn single_root(bits: u8, j: u32, leaf: Hash, path: &[Hash]) -> Result
 }
 
 /// Ticket j's seed from the tag's node, as [TicketTable::build] makes it,
-/// if it is the seed this table commits: a node of another master is
-/// refused. Keccak only.
-pub(crate) fn committed_seed(
+/// if it generates the key this table holds for the ticket: a node of
+/// another master is refused. A sealed table commits nothing of a seed to
+/// compare with, so the check is one ML-KEM key generation.
+pub(crate) fn sealed_ticket_seed(
     table: &TicketTable,
     node: &[u8; 32],
     member: Member,
@@ -207,20 +235,23 @@ pub(crate) fn committed_seed(
         leaf = child(&leaf, (ticket.index >> (ticket.bits - 1 - d) & 1) as u8);
     }
     let seed = ticket_seed(&leaf, member, ticket.tag, ticket.bits, ticket.index);
-    let path = table.seed_tree.path(ticket.index).ok_or(Error::WrongSlot)?;
-    let root = single_root(ticket.bits, ticket.index, seed_leaf(ticket.index, &seed), &path.siblings)?;
-    if root != table.seed_tree.root() {
+    let key = table
+        .keys
+        .get(ticket.index as usize)
+        .ok_or(Error::WrongSlot)?;
+    if kem::generate_key_pair(*seed).pk() != key {
         return Err(Error::WrongRoot);
     }
     Ok(seed)
 }
 
 /// One member's public ticket data for one tag: every key and both trees.
+/// A Sealed tag has no seed tree.
 pub(crate) struct TicketTable {
     pub(crate) bits: u8,
     pub(crate) keys: Vec<PublicKey>,
     pub(crate) key_tree: Tree,
-    pub(crate) seed_tree: Tree,
+    pub(crate) seed_tree: Option<Tree>,
 }
 
 impl TicketTable {
@@ -232,6 +263,8 @@ impl TicketTable {
         bits: u8,
     ) -> Result<Self, Error> {
         let leaves = expand(node, bits);
+        // A sealed tag's seeds are hashed into nothing that is published.
+        let sealed = tag.kind == Kind::Sealed;
         let mut keys = Vec::with_capacity(leaves.len());
         let mut key_leaves = Vec::with_capacity(leaves.len());
         let mut seed_leaves = Vec::with_capacity(leaves.len());
@@ -239,24 +272,32 @@ impl TicketTable {
             let j = j as u32;
             let seed = ticket_seed(leaf, member, tag, bits, j);
             let pair = kem::generate_key_pair(*seed);
-            seed_leaves.push(seed_leaf(j, &seed));
+            if !sealed {
+                seed_leaves.push(seed_leaf(j, &seed));
+            }
             key_leaves.push(key_leaf(j, &keccak(&[pair.pk()])));
             keys.push(*pair.pk());
         }
+        let seed_tree = if sealed {
+            None
+        } else {
+            Some(Tree::new(seed_leaves).ok_or(Error::InvalidEpoch)?)
+        };
         Ok(Self {
             bits,
             keys,
             key_tree: Tree::new(key_leaves).ok_or(Error::InvalidEpoch)?,
-            seed_tree: Tree::new(seed_leaves).ok_or(Error::InvalidEpoch)?,
+            seed_tree,
         })
     }
 
     /// The (seed-hash, key-hash) fields of the tag's leaf.
     pub(crate) fn commitments(&self) -> (Hash, Hash) {
-        (
-            seeds_commitment(self.bits, &self.seed_tree.root()),
-            keys_commitment(self.bits, &self.key_tree.root()),
-        )
+        let seeds = match &self.seed_tree {
+            Some(tree) => seeds_commitment(self.bits, &tree.root()),
+            None => sealed_seeds(),
+        };
+        (seeds, keys_commitment(self.bits, &self.key_tree.root()))
     }
 }
 
@@ -271,7 +312,8 @@ pub struct PublishedTicketKey {
     pub key: PublicKey,
     /// Sibling path of the key leaf, `bits` hashes.
     pub path: Vec<Hash>,
-    /// The seed-hash field of the tag's leaf.
+    /// The seed-hash field of the tag's leaf. For a Sealed tag it is
+    /// [sealed_seeds].
     pub seeds: Hash,
     /// The tag's leaf in the member's tree.
     pub slot: Path,
@@ -318,7 +360,8 @@ impl PublishedTicketKey {
     }
 
     /// Keccak paths plus libcrux key validation, against the expected
-    /// ticket, not just the claimed one.
+    /// ticket, not just the claimed one. A key of a Sealed tag is taken
+    /// only from a leaf that commits no seed.
     pub fn verify(&self, c: &Commitment, expected: Ticket) -> Result<(), Error> {
         if self.ticket != expected {
             return Err(Error::WrongSlot);
@@ -327,7 +370,7 @@ impl PublishedTicketKey {
         if !kem::validate_public_key(&self.key.into()) {
             return Err(Error::InvalidKey);
         }
-        Ok(())
+        seeds_field(expected.tag, &self.seeds)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
@@ -1052,19 +1095,110 @@ mod tests {
     }
 
     fn epoch(member: Member, leaves: Vec<Hash>, table: TicketTable) -> Epoch {
+        epoch_of(TAG, member, leaves, table)
+    }
+
+    fn epoch_of(tag: Tag, member: Member, leaves: Vec<Hash>, table: TicketTable) -> Epoch {
         let tree = Tree::new(leaves).unwrap();
         Epoch {
             commitment: Commitment {
                 member,
-                chain_id: TAG.slot.chain_id,
-                epoch: TAG.slot.epoch,
+                chain_id: tag.slot.chain_id,
+                epoch: tag.slot.epoch,
                 count: 1,
                 root: tree.root(),
             },
-            tags: vec![TAG],
+            tags: vec![tag],
             tree,
             entries: vec![Entry::Tickets(table)],
         }
+    }
+
+    /// A sealed tag's keys decapsulate, so its leaf commits no function of
+    /// a seed: the seed-hash field is one fixed value for every master, and
+    /// the leaf is computed from the public keys alone. A member that
+    /// commits a tree of seed leaves for a sealed tag all the same has a
+    /// leaf in its tree that no sender and no registry takes keys from.
+    #[test]
+    fn a_sealed_leaf_commits_no_seed() {
+        const SEALED: Tag = Tag::new(Kind::Sealed, TAG.slot);
+        let (member, bits) = (9, 3);
+        let build = |secret: u8, tag: Tag| {
+            let m = Master::from_secret(Zeroizing::new([secret; 32]));
+            let node = m.node(&wide(tag), crate::master::BITS).unwrap();
+            TicketTable::build(&node, member, tag, bits).unwrap()
+        };
+        let (a, b, released) = (build(1, SEALED), build(2, SEALED), build(1, TAG));
+        assert!(a.seed_tree.is_none() && b.seed_tree.is_none() && released.seed_tree.is_some());
+        assert_eq!(a.commitments().0, sealed_seeds());
+        assert_eq!(b.commitments().0, sealed_seeds());
+        assert_ne!(a.commitments().1, b.commitments().1);
+        assert_ne!(released.commitments().0, sealed_seeds());
+        // The leaf from the public keys and the fixed value, nothing else.
+        let key_leaves = (0u32..)
+            .zip(&a.keys)
+            .map(|(j, k)| key_leaf(j, &keccak(&[k])));
+        let key_root = Tree::new(key_leaves.collect()).unwrap().root();
+        let leaf = slot_leaf(
+            member,
+            SEALED,
+            &sealed_seeds(),
+            &keys_commitment(bits, &key_root),
+        );
+        let (seeds, keys) = a.commitments();
+        assert_eq!(slot_leaf(member, SEALED, &seeds, &keys), leaf);
+        let e = epoch_of(SEALED, member, vec![leaf], a);
+        let c = e.commitment();
+        let ticket = Ticket::new(SEALED, bits, 5).unwrap();
+        let published = e.publish_ticket(ticket).unwrap();
+        assert_eq!(published.seeds, sealed_seeds());
+        assert_eq!(published.verify(&c, ticket), Ok(()));
+        let column = e.publish_column(SEALED).unwrap();
+        assert_eq!(column.seeds, sealed_seeds());
+        assert_eq!(column.verify(&c, SEALED, bits), Ok(()));
+
+        // The same keys under a leaf that commits the seeds of a released
+        // table: the leaf is in the member's tree, and its keys are refused.
+        let honest = build(1, SEALED);
+        let rogue = TicketTable {
+            bits,
+            keys: honest.keys,
+            key_tree: honest.key_tree,
+            seed_tree: released.seed_tree,
+        };
+        let (seeds, keys) = rogue.commitments();
+        assert_ne!(seeds, sealed_seeds());
+        let e = epoch_of(
+            SEALED,
+            member,
+            vec![slot_leaf(member, SEALED, &seeds, &keys)],
+            rogue,
+        );
+        let c = e.commitment();
+        let published = e.publish_ticket(ticket).unwrap();
+        assert_eq!(published.leaf().unwrap().verify(&c, SEALED), Ok(()));
+        assert_eq!(published.verify(&c, ticket), Err(Error::SeedCommitted));
+        assert_eq!(
+            Access::ticket_threshold(ticket, 1, &[(c, published)]).err(),
+            Some(Error::SeedCommitted)
+        );
+        let column = e.publish_column(SEALED).unwrap();
+        assert_eq!(column.verify(&c, SEALED, bits), Err(Error::SeedCommitted));
+        // A released tag's field is free: it is whatever its seed tree gives.
+        let released = build(1, TAG);
+        let (seeds, keys) = released.commitments();
+        let e = epoch(
+            member,
+            vec![slot_leaf(member, TAG, &seeds, &keys)],
+            released,
+        );
+        let open = Ticket::new(TAG, bits, 5).unwrap();
+        assert_eq!(
+            e.publish_ticket(open)
+                .unwrap()
+                .verify(&e.commitment(), open),
+            Ok(())
+        );
     }
 
     /// A member whose seed tree and key tree do not belong together: its
