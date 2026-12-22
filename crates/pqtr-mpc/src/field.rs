@@ -5,8 +5,10 @@ use zeroize::{Zeroize, Zeroizing};
 pub const Q: u16 = 3329;
 /// floor(2^24 / 3329) = 5039; exact Barrett multiplier for products up to 3328^2.
 const BARRETT_24: u32 = 5039;
-/// floor(2^44 / 3329) = 5_284_525_696; exact Barrett multiplier for all u32 inputs.
+/// floor(2^44 / 3329) = 5_284_525_696; exact Barrett multiplier for inputs below 2^28.
 const BARRETT_44: u64 = 5_284_525_696;
+/// 2^16 mod 3329 = 2285.
+const TWO16_MOD_Q: u32 = 2285;
 /// 2^32 mod 3329 = 1353.
 const TWO32_MOD_Q: u32 = 1353;
 
@@ -43,10 +45,16 @@ impl F {
     }
 
     /// Branchless Barrett reduction for any u32 input (no `%` or `udiv` in any build profile).
+    ///
+    /// The input is first folded to below 2^28 (2^16 ≡ 2285 mod q), so that the product with the
+    /// 33-bit Barrett multiplier stays below 2^61: nothing here can overflow, in any profile. (The
+    /// multiplier applied to the raw input overflowed u64 for inputs above 3,490,709,504.)
     #[inline]
     pub fn reduce_u32(x: u32) -> Self {
-        let q_est = ((x as u64 * BARRETT_44) >> 44) as u32;
-        let r = (x - q_est * (Q as u32)) as u16;
+        // (2^16 - 1) * 2285 + (2^16 - 1) = 149,812,810 < 2^28.
+        let folded = (x >> 16) * TWO16_MOD_Q + (x & 0xffff);
+        let q_est = ((folded as u64 * BARRETT_44) >> 44) as u32;
+        let r = (folded - q_est * (Q as u32)) as u16;
         Self::normalize(r)
     }
 
@@ -110,8 +118,21 @@ mod tests {
                 assert_eq!(got, want);
             }
         }
-        for &x in &[0u32, 1, 3328, 3329, 6657, 6658, 2_835_352_832, u32::MAX] {
+        for &x in &[0u32, 1, 3328, 3329, 6657, 6658, 2_835_352_832, 3_490_709_503, 3_490_709_504, 3_490_709_505, u32::MAX - 1, u32::MAX] {
             assert_eq!(F::reduce_u32(x).0, (x % Q as u32) as u16);
+        }
+        // Every residue class and every high half, in a stride that is coprime to q and to 2^16,
+        // and every value of the folded range's ends.
+        let mut x = 0u32;
+        for _ in 0..(1u32 << 22) {
+            assert_eq!(F::reduce_u32(x).0, (x % Q as u32) as u16);
+            x = x.wrapping_add(1_000_003);
+        }
+        for hi in 0..=u16::MAX as u32 {
+            for lo in [0u32, 1, 0xfffe, 0xffff] {
+                let x = (hi << 16) | lo;
+                assert_eq!(F::reduce_u32(x).0, (x % Q as u32) as u16);
+            }
         }
         for &x in &[0u64, 1, 1 << 32, (1 << 32) + 3328, u64::MAX] {
             assert_eq!(F::reduce_u64(x).0, (x % Q as u64) as u16);

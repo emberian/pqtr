@@ -16,43 +16,43 @@ use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Slot, sha3_256};
 use std::collections::BTreeSet;
 
-fn random32() -> [u8; 32] {
+pub(crate) fn random32() -> [u8; 32] {
     let mut v = [0u8; 32];
     getrandom::fill(&mut v).unwrap();
     v
 }
 
 /// Small deterministic RNG for adversaries.
-struct Rng(u64);
+pub(crate) struct Rng(pub u64);
 impl Rng {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let b = random32();
         Self(u64::from_le_bytes(b[..8].try_into().unwrap()) | 1)
     }
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         self.0
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
-    fn chance(&mut self, num: u64, den: u64) -> bool {
+    pub(crate) fn chance(&mut self, num: u64, den: u64) -> bool {
         self.next() % den < num
     }
-    fn nonzero(&mut self) -> F {
+    pub(crate) fn nonzero(&mut self) -> F {
         F(1 + (self.next() % (Q as u64 - 1)) as u16)
     }
 }
 
-fn adversary<G: FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing>(corrupt: &[Pid], act: G) -> FnAdversary<G> {
+pub(crate) fn adversary<G: FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing>(corrupt: &[Pid], act: G) -> FnAdversary<G> {
     FnAdversary { corrupt: corrupt.iter().copied().collect(), act }
 }
 
 /// The key is a valid stock ML-KEM-768 key pair: release from honest shares only and from all
 /// shares agree, `KeyValid` holds, and libcrux encapsulates and decapsulates.
-fn assert_key_ok(p: Params, ek: &[u8; 1184], shares: &[Share], corrupt: &BTreeSet<Pid>) -> Zeroizing<[u8; 2400]> {
+pub(crate) fn assert_key_ok(p: Params, ek: &[u8; 1184], shares: &[Share], corrupt: &BTreeSet<Pid>) -> Zeroizing<[u8; 2400]> {
     let honest: Vec<Share> = shares.iter().filter(|s| !corrupt.contains(&s.index())).cloned().collect();
     let dk = p.release(ek, &honest).expect("honest shares release");
     let dk_all = p.release(ek, shares).expect("all shares release");
@@ -67,7 +67,7 @@ fn assert_key_ok(p: Params, ek: &[u8; 1184], shares: &[Share], corrupt: &BTreeSe
     dk
 }
 
-fn assert_blame_sound(report: &RunReport, corrupt: &BTreeSet<Pid>) {
+pub(crate) fn assert_blame_sound(report: &RunReport, corrupt: &BTreeSet<Pid>) {
     assert!(report.slashed.is_subset(corrupt), "slashed {:?} not within corrupt {:?}", report.slashed, corrupt);
     assert!(report.excluded.is_subset(corrupt), "excluded {:?} not within corrupt {:?}", report.excluded, corrupt);
     for &(a, b) in &report.pairs {

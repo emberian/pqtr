@@ -21,6 +21,8 @@ pub mod beacon;
 pub mod bft;
 pub mod ext;
 pub mod field;
+pub mod gs;
+pub mod packed;
 pub mod pool;
 pub mod protocol;
 pub mod release;
@@ -70,12 +72,72 @@ pub(crate) fn canonical_root_inv(y: F) -> Option<F> {
 pub struct Params {
     pub(crate) n: usize,
     pub(crate) f: usize,
+    /// Slots per sharing during generation (keys per chunk) and per stored block. Both 1: unpacked.
+    pub(crate) ell: usize,
+    pub(crate) ell_s: usize,
+    /// Packed generation: are most dealt shares defined by a seed? `None`: whichever is cheaper.
+    pub(crate) prf: Option<bool>,
+    /// Packed generation: fixes which members are collectors and kings (tests).
+    pub(crate) rotation: Option<usize>,
+}
+
+/// The largest divisor of 768 that is at most `x` (and at least 1).
+fn divisor_of_768_up_to(x: usize) -> usize {
+    (1..=x.max(1)).rev().find(|w| 768 % w == 0).unwrap_or(1)
 }
 
 impl Params {
-    /// `n` validators, privacy and corruption threshold `f = floor((n - 1) / 3) >= 1`.
+    /// `n` validators, privacy and corruption threshold `f = floor((n - 1) / 3) >= 1`, unpacked.
     pub fn new(n: usize) -> Option<Self> {
-        (4..=3328).contains(&n).then_some(Self { n, f: (n - 1) / 3 })
+        (4..=3328).contains(&n).then_some(Self { n, f: (n - 1) / 3, ell: 1, ell_s: 1, prf: None, rotation: None })
+    }
+
+    /// Packed generation and storage with the default widths: `ell` is `floor(f / 3) + 1` rounded
+    /// down to a divisor of 768 (12 at `n = 100`, 192 at `n = 2000`), and stored blocks are two
+    /// thirds as wide (8 and 128), which keeps release list-decodable against `f` wrong votes at a
+    /// small multiplicity. For `n < 10` this is the unpacked protocol.
+    pub fn packed(n: usize) -> Option<Self> {
+        let f = n.checked_sub(1)? / 3;
+        let ell = divisor_of_768_up_to(f / 3 + 1);
+        Self::with_widths(n, ell, divisor_of_768_up_to(2 * ell / 3))
+    }
+
+    /// Packed generation with `ell` keys per chunk and stored blocks of `ell_s` coefficients.
+    /// Requirements: both widths divide 768 (so there are no padding slots anywhere) and
+    /// `ell_s <= ell`; every posted polynomial is fixed by the honest shares
+    /// (`f + 2 ell - 2 <= 2f`, which also gives the `2 (f + ell - 1) + 1 <= n` members that
+    /// squaring needs); slot points and member points are distinct (`n + ell <= 3329`); `f` wrong
+    /// votes among `n` are list-decodable at release (`(n - f)^2 > n (f + ell_s - 1)`); and a
+    /// release vote has an even number of elements.
+    pub fn with_widths(n: usize, ell: usize, ell_s: usize) -> Option<Self> {
+        let p = Self::new(n)?;
+        let f = p.f;
+        let ok = ell >= 1
+            && ell_s >= 1
+            && 768 % ell == 0
+            && 768 % ell_s == 0
+            && (768 / ell_s) % 2 == 0
+            && ell_s <= ell
+            && (ell == 1 || 2 * ell <= f + 2)
+            && n + ell <= 3329
+            && (n - f) * (n - f) > n * (f + ell_s - 1);
+        ok.then_some(Self { ell, ell_s, ..p })
+    }
+
+    /// Packed generation: define most dealt shares by a seed sent once per dealer and recipient
+    /// (`true`), or send every share (`false`). The default is whichever is cheaper for the batch.
+    pub fn with_seeded_dealing(self, on: bool) -> Self {
+        Self { prf: Some(on), ..self }
+    }
+
+    /// Keys per chunk of a packed generation (1: unpacked).
+    pub fn width(self) -> usize {
+        self.ell
+    }
+
+    /// Coefficients per stored block (1: unpacked).
+    pub fn stored_width(self) -> usize {
+        self.ell_s
     }
 
     pub fn n(self) -> usize {
@@ -86,26 +148,32 @@ impl Params {
         self.f
     }
 
-    /// Sharing degree of stored keys (= `f`).
+    /// Sharing degree of stored keys: `f + ell_s - 1` (any `f` shares are independent of the key).
     pub fn degree(self) -> usize {
-        self.f
+        self.f + self.ell_s - 1
     }
 
-    /// Shares needed to reconstruct (`f + 1`).
+    /// Shares needed to reconstruct (`degree + 1`).
     pub fn threshold(self) -> usize {
-        self.f + 1
+        self.degree() + 1
     }
 
-    /// Release share: 768 canonical 12-bit coefficients of `ŝ`.
+    /// Blocks per stored key: a release share has one element per block.
+    pub fn blocks(self) -> usize {
+        768 / self.ell_s
+    }
+
+    /// Release share: `768 / ell_s` canonical 12-bit values.
     pub fn release_bytes(self) -> usize {
-        1152
+        1152 / self.ell_s
     }
 
-    /// Minimum witnesses for [`InvalidShareEvidence`]: `f + (degree + 1 - bound_slots)`, where every
-    /// one of the 768 rows has exactly one slot (the secret at 0) and it is bound by `KeyValid`.
-    /// With at least `f` honest witnesses plus the bound slot, the witness polynomial is the true one.
+    /// Minimum witnesses for [`InvalidShareEvidence`]: `f + (degree + 1 - bound_slots)`. Every
+    /// block has `ell_s` slots and `KeyValid` binds all of them (there are no padding slots), so
+    /// this is `2f`: with at least `f` honest witnesses plus the bound slots, the witness
+    /// polynomial is the true one.
     pub fn evidence_min_witnesses(self) -> usize {
-        self.f + (self.degree() + 1 - 1)
+        self.f + (self.degree() + 1 - self.ell_s)
     }
 
     /// Generate one key with no corruption (convenience).
@@ -133,9 +201,22 @@ impl Params {
         Plan::new(session, Kind::KeyGen { rhos: rhos.to_vec(), main_rows }, vec![com], types, relay, points)
     }
 
+    /// The packed key-generation session among `members`, of which at most `corrupt_bound` are
+    /// corrupt. Generation runs at privacy `corrupt_bound` (every excluded validator was corrupt,
+    /// so that many fewer remain); stored shares always have privacy `f`.
+    pub(crate) fn keygen_plan_packed(self, session: pqtr_core::Hash, rhos: &[[u8; 32]], members: Vec<Pid>, corrupt_bound: usize, relay: BTreeSet<(Pid, Pid)>) -> Plan {
+        let points: BTreeMap<Pid, F> = (0..self.n).map(|p| (p, F((p + 1) as u16))).collect();
+        let pk = packed::Packed::new(&session, self.ell, self.ell_s, rhos, &members, &points, corrupt_bound, self.f, self.prf, self.rotation);
+        let com = Committee { members, degree: self.f, corrupt_bound };
+        let mut plan = Plan::new(session, Kind::KeyGenPacked, vec![com], Vec::new(), relay, points);
+        plan.packed = Some(Box::new(pk));
+        plan
+    }
+
     /// Dealer-free generation of `rhos.len()` keys in one batch against `adv`, re-running the
     /// abortable preprocessing after each identified deviation. Returns once the output phase is
-    /// reached (exactly once per call).
+    /// reached (exactly once per call). Packed generation makes keys in chunks of `ell`; if
+    /// `rhos.len()` is not a multiple, the last chunk is filled with keys that are thrown away.
     pub fn generate_keys(self, rhos: &[[u8; 32]], adv: &mut dyn Adversary) -> Result<KeyGenOutput, GenError> {
         assert!(!rhos.is_empty());
         let k = rhos.len();
@@ -146,10 +227,15 @@ impl Params {
         let roster = vec![(0..self.n).collect::<Vec<_>>()];
         let (value, mut report) = run_with_elimination(&[f], &roster, &pki, adv, |attempt, active, bounds, relay| {
             let session = sha3_256(&[b"pqtr/mpc/v2/keygen", &nonce, &(attempt as u64).to_le_bytes()]);
-            self.keygen_plan(session, rhos, active[0].clone(), bounds[0], relay.clone())
+            if self.ell > 1 {
+                self.keygen_plan_packed(session, rhos, active[0].clone(), bounds[0], relay.clone())
+            } else {
+                self.keygen_plan(session, rhos, active[0].clone(), bounds[0], relay.clone())
+            }
         }, || OutputInput::KeyGen)?;
         report.traffic.keys = k;
         let OutputValue::KeyGen { t_hat, s_hat } = value else { unreachable!() };
+        let blocks = self.blocks();
         let keys = (0..k)
             .map(|key| {
                 let mut ek = [0u8; 1184];
@@ -157,7 +243,7 @@ impl Params {
                 ek[1152..].copy_from_slice(&rhos[key]);
                 let shares = s_hat
                     .iter()
-                    .map(|(&p, s)| Share::from_raw(p, s[key * 768..(key + 1) * 768].to_vec()))
+                    .map(|(&p, s)| Share::from_raw(p, s[key * blocks..(key + 1) * blocks].to_vec()))
                     .collect();
                 GeneratedKey { ek, shares }
             })
@@ -284,3 +370,5 @@ pub(crate) fn run_with_elimination<'i>(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_packed;

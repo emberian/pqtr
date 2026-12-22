@@ -1,0 +1,1525 @@
+//! Packed key generation ("PK"): pack across keys, move to per-key storage once, verify end to end.
+//!
+//! One packed sharing holds one value of `ell` keys: its slot `u` belongs to key `u` of a chunk.
+//! With privacy `t` (the corrupt bound of the session) the degrees are
+//! - `D = t + ell - 1` for a fresh sharing,
+//! - `Dc = t + 2 ell - 2` for a sharing multiplied by one public interpolant of degree `ell - 1`
+//!   (bit rows, NTT rows, and the rows of `t̂`),
+//! - `Ds = f + ell_s - 1` for the stored blocks, which hold `ell_s` coefficients of one key.
+//!
+//! All of them are at most `2f`, so the honest parties' shares alone fix every polynomial that is
+//! posted as evidence ([`opened`] refuses anything above that). Products of two sharings (degree
+//! `2D`) exist only as masked values sent to one collector or king and are never evidence.
+//!
+//! Rounds (`Packed::schedule`), all abortable until the check passes:
+//! 1. `Deal`: random sharings, Vandermonde-extracted. Families: bit candidates `x` (degree `D`);
+//!    square masks `r` (the mask is `Z r` with `Z` the vanishing polynomial of the slots, so it is
+//!    zero on the slots whatever a dealer does); storage triples (a tile of `ell_s` rows at `Dc`,
+//!    the same rows at `D`, and the tile's `ell` columns at `Ds`); double sharings for the square
+//!    check; re-randomisers for `t̂`; a blind for the opening fingerprint. No family has a check of
+//!    its own: an error in any of them surfaces in one of the checks below, and the replay then
+//!    names its author.
+//! 2. `Square`, `Announce`, `Roots`: a basis of `2D + 1` members sends `x^2 + Z r` to the row's
+//!    collector, which learns the slot values `y = x^2`, posts which slots are zero (and the
+//!    squares of the spare rows), and sends every member one evaluation of `U` and of `C`, the
+//!    interpolants of `1 / sqrt(y)` and `sqrt(y)`. A bit row is `(U x + A) / 2` with `A` the
+//!    interpolant of the row's live slots; a dead slot is refilled from a spare row.
+//! 3. CBD, NTT: local. `TSend`, `TReturn`: per tile, members send rows masked by the triple to a
+//!    king, which returns the same rows at degree `D` and the transposed blocks. The reduced rows
+//!    go into `t̂ = Â ∘ ŝ + ê`, which so has degree `Dc`; the blocks are what a member stores.
+//!    `t̂` gets `Z r` added before anything of it can be opened.
+//! 4. `Commit`: a hash of (salt, the member's shares of `t̂`, its blind share) and one commitment
+//!    per coin. Every coin is revealed only after what it tests is fixed.
+//! 5. `Coin(0)`, then the square check: all relations `x^2 = C^2` are compressed, level by level,
+//!    into one product of three opened degree-`D` sharings (Goyal–Song 2020). Each level's
+//!    products go through a king (`MulSend`, `MulReturn`) and are fixed before that level's coin.
+//! 6. `Check`: one post per member with nine values of the challenge field:
+//!    the public data `U, C` (two), the storage step (three), the fingerprint of the committed
+//!    `t̂` shares, and the three openings of the square check.
+//!
+//! After the check passes every member erases all but its stored blocks and its committed opening
+//! and the session cannot abort any more: `OSend` (openings to a king), `KingPost` (the public
+//! keys), `Coin(last)` and `Claim` (one combination of each member's `t̂` shares, which decides the
+//! king's claim). If the claim is not confirmed by all members, `ChainOpen`: every member posts its
+//! opening, authentic openings (hash and fingerprint) give `t̂`, and whoever lied is listed.
+use crate::{
+    ext::{EXT_DEG, Ext},
+    field::F,
+    protocol::{Chain, Outgoing, Party, Pid, Plan, PostBody, Round, Tape},
+    ring::{self, Matrix},
+    sharing::{dot, dot_base_ext, interpolate, slot_points, vandermonde_extractor},
+};
+use pqtr_core::{Hash, sha3_256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex},
+};
+use zeroize::Zeroize;
+
+/// Spare rows per chunk. A column (one key) of a chunk has `6144` bit positions, each dead with
+/// probability `1/3329`; more than 48 dead in one column has probability `2^-167`.
+pub const SPARES: usize = 48;
+/// At most this many collectors, and this many kings of the storage step, per session.
+pub const MAX_KINGS: usize = 16;
+/// Field elements of a stream seed (22 * log2(3329) > 257 bits).
+pub const SEED_LEN: usize = 22;
+const BITS: usize = 6144;
+const COEF: usize = 768;
+/// Rows per chunk: one per bit position, and the spares.
+pub const ROWS_PER_CHUNK: usize = BITS + SPARES;
+
+/// Dealt families, in the order of the deal message: bit candidates; storage triples;
+/// re-randomisers of `t̂`; the fingerprint blind; then one family of square masks per collector and
+/// one of double sharings per compression level.
+pub(crate) const FX: usize = 0;
+pub(crate) const FTILE: usize = 1;
+pub(crate) const FTM: usize = 2;
+pub(crate) const FFP: usize = 3;
+pub(crate) const FMASK: usize = 4;
+
+/// How one component of a dealt object is laid out. Shared by all components of the same shape.
+pub struct Class {
+    /// Member indices that hold a share.
+    pub group: Vec<usize>,
+    pub degree: usize,
+    /// Number of slot values fixed by earlier components (at the first slot points).
+    pub fixed: usize,
+    /// Members whose share is a value of the dealer's stream to them. Together with the fixed slots
+    /// these `degree + 1` values define the polynomial.
+    pub free: Vec<usize>,
+    /// The other members of the group: their share is computed and sent.
+    pub explicit: Vec<usize>,
+    /// `explicit.len() x (degree + 1)`: shares of the explicit members from the defining values.
+    table: Vec<F>,
+    /// `slots x (degree + 1)`: slot values from the defining values (for components others link to).
+    slot_table: Vec<F>,
+    /// Per member index: 0 no share, 1 stream value, 2 sent.
+    role: Vec<u8>,
+}
+
+pub struct Comp {
+    pub class: Arc<Class>,
+    /// Fixed slot `v` is slot `.1` of the earlier component `.0` of the same object.
+    pub link: Vec<(usize, usize)>,
+}
+
+/// A family of dealt objects. Each dealer deals `per` objects; `k = dealers - t` objects are
+/// extracted from each round of dealing with a Vandermonde matrix.
+pub struct Family {
+    pub comps: Vec<Comp>,
+    pub count: usize,
+    /// Dealers, by member index, in extraction order.
+    pub dealers: Vec<usize>,
+    pub per: usize,
+    pub k: usize,
+    /// `k x dealers`: extracted object `o` of a batch is the sum over dealers of `vmat[o][dealer]`
+    /// times that dealer's object.
+    pub(crate) vmat: Vec<F>,
+    pub(crate) dealer_pos: Vec<Option<usize>>,
+    /// Per member: shares per object that are sent, and that come from the stream.
+    n_explicit: Vec<usize>,
+    n_free: Vec<usize>,
+}
+
+pub struct Collector {
+    /// Member index of the collector.
+    pub king: usize,
+    /// The `2D + 1` members that send it square shares.
+    pub basis: Vec<usize>,
+    /// Its rows (global row numbers, ascending).
+    pub rows: Vec<usize>,
+    /// Positions in `rows` of the main rows and of the spare rows.
+    pub main: Vec<usize>,
+    pub spare: Vec<usize>,
+    /// `ell x basis`: slot values from basis shares of a degree-`2D` polynomial.
+    open: Vec<F>,
+}
+
+pub struct TileKing {
+    pub king: usize,
+    /// The `Dc + 1` members that send it masked rows.
+    pub basis: Vec<usize>,
+    pub tiles: Vec<usize>,
+    open: Vec<F>,
+}
+
+/// One level of the compression of the square check.
+pub struct Level {
+    /// Pairs entering this level.
+    pub n_in: usize,
+    /// Groups whose inner products sum to the claim, and groups in all (the last level has one
+    /// more: a random pair).
+    pub groups: usize,
+    pub total: usize,
+    pub size: usize,
+    pub king: usize,
+    pub basis: Vec<usize>,
+    open: Vec<F>,
+    /// `(total - 1) x total`: values at points `total + 1 ..= 2 total - 1` from values at `1 ..= total`.
+    lmat: Vec<F>,
+}
+
+impl Level {
+    pub fn products(&self) -> usize {
+        2 * self.total - 2
+    }
+}
+
+/// Everything public about one packed key-generation session.
+pub struct Packed {
+    pub ell: usize,
+    pub ell_s: usize,
+    /// Keys asked for, and keys generated (a multiple of `ell`).
+    pub keys: usize,
+    pub chunks: usize,
+    pub rhos: Vec<[u8; 32]>,
+    /// Are most dealt shares defined by a seed (D1')?
+    pub prf: bool,
+    /// Privacy of this session (its corrupt bound) and the privacy of stored shares.
+    pub t: usize,
+    pub f: usize,
+    pub d: usize,
+    pub dc: usize,
+    pub ds: usize,
+    pub mem: Vec<Pid>,
+    idx: BTreeMap<Pid, usize>,
+    pub alpha: Vec<F>,
+    pub beta: Vec<F>,
+    /// `m x ell`: evaluation at member `j` of the unit interpolant of slot `u` (width `ell`).
+    pub e: Vec<F>,
+    /// `m x ell_s`: the same for the stored width.
+    pub e_s: Vec<F>,
+    /// The vanishing polynomial of the `ell` slots at every member.
+    pub z: Vec<F>,
+    pub rows: usize,
+    pub collectors: Vec<Collector>,
+    /// Per row: its collector and its position among that collector's rows.
+    pub row_home: Vec<(u32, u32)>,
+    /// Tiles per chunk and in all.
+    pub tpc: usize,
+    pub tiles: usize,
+    pub tkings: Vec<TileKing>,
+    pub tile_home: Vec<(u32, u32)>,
+    pub levels: Vec<Level>,
+    pub open_king: usize,
+    pub fams: Vec<Family>,
+    matrices: Vec<Matrix>,
+    pub0: Mutex<Option<(Hash, Arc<Pub0>)>>,
+}
+
+/// Challenges drawn from coin 0.
+pub struct Pub0 {
+    /// One weight per row for the square relation.
+    pub gamma: Vec<Ext>,
+    /// Four weights per row for the public data `U, C`.
+    pub g: Vec<Ext>,
+    /// Storage step: one weight per tile, per row of a tile, per column of a tile.
+    pub tau: Vec<Ext>,
+    pub theta: Vec<Ext>,
+    pub psi: Vec<Ext>,
+    /// One weight per row of `t̂` for the fingerprint.
+    pub eta: Vec<Ext>,
+}
+
+fn rotate(start: usize, len: usize, m: usize) -> Vec<usize> {
+    (0..len).map(|i| (start + i) % m).collect()
+}
+
+/// Number of compression levels and arity for `rows` relations.
+fn gs_shape(rows: usize) -> Vec<(usize, usize, usize, usize)> {
+    let levels = if rows < 1000 { 2 } else { 3 };
+    let mut k = (rows as f64).powf(1.0 / levels as f64).ceil() as usize;
+    while k.pow(levels as u32) < rows {
+        k += 1;
+    }
+    let k = k.max(2);
+    let mut out = Vec::new();
+    let mut n_in = rows;
+    for _ in 0..levels - 1 {
+        let size = n_in.div_ceil(k);
+        out.push((n_in, k, k, size));
+        n_in = size;
+    }
+    // Last level: every pair is a group of its own, and one random pair is added.
+    out.push((n_in, n_in, n_in + 1, 1));
+    out
+}
+
+impl Packed {
+    /// `members` are the active validators, `t` the bound on corrupt ones among them, `f` the
+    /// privacy of stored shares. `prf = None` picks the cheaper dealing. `rotation` fixes which
+    /// members are collectors and kings (otherwise it follows from the session identifier).
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(session: &Hash, ell: usize, ell_s: usize, rhos: &[[u8; 32]], members: &[Pid], points: &BTreeMap<Pid, F>, t: usize, f: usize, prf: Option<bool>, rotation: Option<usize>) -> Self {
+        let m = members.len();
+        let keys = rhos.len();
+        let chunks = keys.div_ceil(ell);
+        let mut rhos = rhos.to_vec();
+        for i in keys..chunks * ell {
+            rhos.push(sha3_256(&[b"pqtr/mpc/v2/pk-filler-rho", session, &(i as u64).to_le_bytes()]));
+        }
+        let (d, dc, ds) = (t + ell - 1, t + 2 * ell - 2, f + ell_s - 1);
+        assert!(ell >= 2 && COEF % ell == 0 && COEF % ell_s == 0 && ell_s <= ell, "widths must divide 768");
+        assert!(2 * d + 1 <= m && dc <= m - t - 1 && ds <= m - t - 1, "degrees must be fixed by the honest shares");
+        let alpha: Vec<F> = members.iter().map(|p| points[p]).collect();
+        let beta = slot_points(ell);
+        assert!(alpha.iter().all(|a| !beta.contains(a)), "slot points and member points must differ");
+        let e = interpolate(&beta, &alpha);
+        let e_s = interpolate(&beta[..ell_s], &alpha);
+        let z = alpha.iter().map(|&a| beta.iter().fold(F(1), |acc, &b| acc * (a - b))).collect();
+        let base = rotation.unwrap_or_else(|| u64::from_le_bytes(session[..8].try_into().unwrap()) as usize % m);
+        let all: Vec<usize> = (0..m).collect();
+        let pts = |g: &[usize]| -> Vec<F> { g.iter().map(|&j| alpha[j]).collect() };
+
+        // Rows and collectors.
+        let rows = chunks * ROWS_PER_CHUNK;
+        let nc = (rows / (m - t)).clamp(1, MAX_KINGS.min(m));
+        let mut collectors: Vec<Collector> = (0..nc)
+            .map(|ci| {
+                let king = (base + ci) % m;
+                let basis = rotate(king, 2 * d + 1, m);
+                let open = interpolate(&pts(&basis), &beta);
+                Collector { king, basis, rows: Vec::new(), main: Vec::new(), spare: Vec::new(), open }
+            })
+            .collect();
+        let mut row_home = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let ci = row * nc / rows;
+            let c = &mut collectors[ci];
+            row_home.push((ci as u32, c.rows.len() as u32));
+            if row % ROWS_PER_CHUNK < BITS { c.main.push(c.rows.len()) } else { c.spare.push(c.rows.len()) }
+            c.rows.push(row);
+        }
+
+        // Tiles of the storage step and their kings.
+        let tpc = COEF / ell_s;
+        let tiles = chunks * tpc;
+        let nk = tiles.min(MAX_KINGS).min(m);
+        let mut tkings: Vec<TileKing> = (0..nk)
+            .map(|i| {
+                let king = (base + nc + i) % m;
+                let basis = rotate(king, dc + 1, m);
+                let open = interpolate(&pts(&basis), &beta);
+                TileKing { king, basis, tiles: Vec::new(), open }
+            })
+            .collect();
+        let mut tile_home = Vec::with_capacity(tiles);
+        for tile in 0..tiles {
+            let ki = tile * nk / tiles;
+            tile_home.push((ki as u32, tkings[ki].tiles.len() as u32));
+            tkings[ki].tiles.push(tile);
+        }
+
+        // Compression levels of the square check.
+        let levels: Vec<Level> = gs_shape(rows)
+            .into_iter()
+            .enumerate()
+            .map(|(l, (n_in, groups, total, size))| {
+                assert!(2 * total < crate::field::Q as usize);
+                let king = (base + nc + nk + l) % m;
+                let basis = rotate(king, 2 * d + 1, m);
+                let open = interpolate(&pts(&basis), &beta);
+                let from: Vec<F> = (1..=total).map(|i| F(i as u16)).collect();
+                let to: Vec<F> = (total + 1..2 * total).map(|i| F(i as u16)).collect();
+                Level { n_in, groups, total, size, king, basis, open, lmat: interpolate(&from, &to) }
+            })
+            .collect();
+        let open_king = (base + nc + nk + levels.len()) % m;
+
+        // Dealt families.
+        let free_start = base;
+        let mut classes: BTreeMap<(Vec<usize>, usize, usize, usize), Arc<Class>> = BTreeMap::new();
+        let mut class = |group: &[usize], degree: usize, fixed: usize, slots: usize| -> Arc<Class> {
+            classes
+                .entry((group.to_vec(), degree, fixed, slots))
+                .or_insert_with(|| {
+                    let n_free = degree + 1 - fixed;
+                    assert!(n_free <= group.len());
+                    // The free members are a window of the group; the window moves with the session.
+                    let start = free_start % group.len();
+                    let free: Vec<usize> = (0..n_free).map(|i| group[(start + i) % group.len()]).collect();
+                    let explicit: Vec<usize> = group.iter().copied().filter(|j| !free.contains(j)).collect();
+                    let mut def: Vec<F> = beta[..fixed].to_vec();
+                    def.extend(pts(&free));
+                    let mut role = vec![0u8; m];
+                    free.iter().for_each(|&j| role[j] = 1);
+                    explicit.iter().for_each(|&j| role[j] = 2);
+                    Arc::new(Class { group: group.to_vec(), degree, fixed, table: interpolate(&def, &pts(&explicit)), slot_table: interpolate(&def, &beta[..slots]), free, explicit, role })
+                })
+                .clone()
+        };
+        let free_comp = |c: Arc<Class>| Comp { class: c, link: Vec::new() };
+        let mut shapes: Vec<(Vec<Comp>, usize)> = Vec::new();
+        // FX: bit candidates, and the two sharings of the random pair of the square check.
+        shapes.push((vec![free_comp(class(&all, d, 0, 0))], rows + 2 * EXT_DEG));
+        // FTILE: per tile, `ell_s` rows at `Dc`, the same rows at `D`, the `ell` columns at `Ds`.
+        let mut tile = Vec::new();
+        for _ in 0..ell_s {
+            tile.push(free_comp(class(&all, dc, 0, ell)));
+        }
+        for r in 0..ell_s {
+            tile.push(Comp { class: class(&all, d, ell, 0), link: (0..ell).map(|v| (r, v)).collect() });
+        }
+        for k in 0..ell {
+            tile.push(Comp { class: class(&all, ds, ell_s, 0), link: (0..ell_s).map(|v| (v, k)).collect() });
+        }
+        shapes.push((tile, tiles + EXT_DEG));
+        // FTM: re-randomisers of `t̂` (multiplied by Z when used).
+        shapes.push((vec![free_comp(class(&all, dc - ell, 0, 0))], chunks * COEF));
+        // FFP: the blind of the fingerprint.
+        shapes.push((vec![free_comp(class(&all, dc, 0, 0))], EXT_DEG));
+        // FMASK: square masks on each collector's basis (multiplied by Z when used).
+        for c in &collectors {
+            shapes.push((vec![free_comp(class(&c.basis, 2 * d - ell, 0, 0))], c.rows.len()));
+        }
+        // Double sharings per level: the same slots at degree `D` (all) and `2D` (the king's basis).
+        for lv in &levels {
+            let comps = vec![free_comp(class(&all, d, 0, ell)), Comp { class: class(&lv.basis, 2 * d, ell, 0), link: (0..ell).map(|v| (0, v)).collect() }];
+            shapes.push((comps, EXT_DEG * lv.products()));
+        }
+        let fams: Vec<Family> = shapes
+            .into_iter()
+            .enumerate()
+            .map(|(fi, (comps, count))| {
+                // With few objects only `t + count` members deal (one object each).
+                let nd = m.min(t + count);
+                let dealers = rotate((base + fi) % m, nd, m);
+                let k = nd - t;
+                let mut dealer_pos = vec![None; m];
+                dealers.iter().enumerate().for_each(|(i, &j)| dealer_pos[j] = Some(i));
+                let mut n_explicit = vec![0; m];
+                let mut n_free = vec![0; m];
+                for c in &comps {
+                    c.class.free.iter().for_each(|&j| n_free[j] += 1);
+                    c.class.explicit.iter().for_each(|&j| n_explicit[j] += 1);
+                }
+                Family { comps, count, per: count.div_ceil(k), k, vmat: vandermonde_extractor(k, nd), dealers, dealer_pos, n_explicit, n_free }
+            })
+            .collect();
+        let matrices = rhos.iter().map(|r| Matrix::expand(*r)).collect();
+        let mut pk = Self { ell, ell_s, keys, chunks, rhos, prf: false, t, f, d, dc, ds, mem: members.to_vec(), idx: members.iter().enumerate().map(|(i, &p)| (p, i)).collect(), alpha, beta, e, e_s, z, rows, collectors, row_home, tpc, tiles, tkings, tile_home, levels, open_king, fams, matrices, pub0: Mutex::new(None) };
+        pk.prf = prf.unwrap_or_else(|| {
+            let cost = |pk: &Packed| -> usize { (0..m).map(|i| (0..m).filter(|&j| j != i).map(|j| pk.deal_len(i, j)).sum::<usize>()).sum() };
+            let plain = cost(&pk);
+            pk.prf = true;
+            cost(&pk) < plain
+        });
+        pk
+    }
+
+    pub fn m(&self) -> usize {
+        self.mem.len()
+    }
+
+    pub fn index_of(&self, p: Pid) -> Option<usize> {
+        self.idx.get(&p).copied()
+    }
+
+    /// The collector of `row` (participant) and the row's position among that collector's main rows.
+    pub fn collector_of(&self, row: usize) -> (Pid, usize) {
+        let (ci, pos) = self.row_home[row];
+        let c = &self.collectors[ci as usize];
+        (self.mem[c.king], c.main.iter().position(|&x| x == pos as usize).unwrap_or(usize::MAX))
+    }
+
+    pub fn schedule(&self) -> Vec<Round> {
+        let mut s = vec![Round::Deal, Round::Square, Round::Announce, Round::Roots, Round::TSend, Round::TReturn, Round::Commit, Round::Coin(0)];
+        for l in 0..self.levels.len() as u8 {
+            s.extend([Round::MulSend(l), Round::MulReturn(l), Round::Coin(l + 1)]);
+        }
+        s.push(Round::Check);
+        s
+    }
+
+    /// The coin drawn after the opening king has posted.
+    pub fn claim_coin(&self) -> u8 {
+        self.levels.len() as u8 + 1
+    }
+
+    pub fn output_rounds(&self) -> [Round; 4] {
+        [Round::OSend, Round::KingPost, Round::Coin(self.claim_coin()), Round::Claim]
+    }
+
+    fn fam_dbl(&self, level: usize) -> usize {
+        FMASK + self.collectors.len() + level
+    }
+
+    /// Does dealer `i` send member `j` a stream seed?
+    fn sends_seed(&self, i: usize, j: usize) -> bool {
+        self.prf && self.fams.iter().any(|fam| fam.dealer_pos[i].is_some() && fam.n_free[j] > 0)
+    }
+
+    /// Length of the deal message from member `i` to member `j` (a public function of the plan).
+    pub fn deal_len(&self, i: usize, j: usize) -> usize {
+        let shares: usize = self
+            .fams
+            .iter()
+            .filter(|fam| fam.dealer_pos[i].is_some())
+            .map(|fam| fam.per * (fam.n_explicit[j] + if self.prf { 0 } else { fam.n_free[j] }))
+            .sum();
+        shares + if self.sends_seed(i, j) { SEED_LEN } else { 0 }
+    }
+
+    /// Position in the deal message from member `i` to member `j` of `j`'s share of component
+    /// `comp` of `i`'s object number `obj` of family `fam`; `None` if that share is not sent (it
+    /// comes from the stream, or `j` holds none).
+    pub(crate) fn deal_offset(&self, i: usize, j: usize, fam: usize, obj: usize, comp: usize) -> Option<usize> {
+        let mut off = if self.sends_seed(i, j) { SEED_LEN } else { 0 };
+        for (fi, family) in self.fams.iter().enumerate() {
+            if family.dealer_pos[i].is_none() {
+                continue;
+            }
+            for o in 0..family.per {
+                for (q, c) in family.comps.iter().enumerate() {
+                    let sent = c.class.role[j] == 2 || (c.class.role[j] == 1 && !self.prf);
+                    if (fi, o, q) == (fam, obj, comp) {
+                        return sent.then_some(off);
+                    }
+                    off += usize::from(sent);
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn pub0(&self, coin: &Hash) -> Arc<Pub0> {
+        let mut guard = self.pub0.lock().unwrap();
+        if let Some((c, p)) = guard.as_ref()
+            && c == coin
+        {
+            return p.clone();
+        }
+        let s = |tag: &[u8], n: usize| Ext::sample_shake(tag, &[coin], n);
+        let p = Arc::new(Pub0 {
+            gamma: s(b"pqtr/mpc/v2/pk-gamma", self.rows),
+            g: s(b"pqtr/mpc/v2/pk-uc", 4 * self.rows),
+            tau: s(b"pqtr/mpc/v2/pk-tau", self.tiles),
+            theta: s(b"pqtr/mpc/v2/pk-theta", self.ell_s),
+            psi: s(b"pqtr/mpc/v2/pk-psi", self.ell),
+            eta: s(b"pqtr/mpc/v2/pk-eta", self.chunks * COEF),
+        });
+        *guard = Some((*coin, p.clone()));
+        p
+    }
+
+    /// Challenges of the claim check, from the coin drawn after the king's post.
+    pub(crate) fn eta2(&self, coin: &Hash) -> Vec<Ext> {
+        Ext::sample_shake(b"pqtr/mpc/v2/pk-claim", &[coin], self.chunks * COEF)
+    }
+
+    fn is_spare(row: usize) -> bool {
+        row % ROWS_PER_CHUNK >= BITS
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Coins
+// ---------------------------------------------------------------------------------------------
+
+pub fn coin_commitment(session: &Hash, me: Pid, index: u8, coin: &[u8; 32]) -> Hash {
+    sha3_256(&[b"pqtr/mpc/v2/pk-coin", session, &(me as u64).to_le_bytes(), &[index], coin])
+}
+
+/// Coin `index` from commit-reveal over all participants. `Err` lists the parties whose opening is
+/// missing or does not match their commitment.
+pub fn public_coin(plan: &Plan, chain: &Chain, index: u8) -> Result<Hash, BTreeSet<Pid>> {
+    let mut bad = BTreeSet::new();
+    let mut transcript = Vec::new();
+    for p in plan.participants() {
+        let commitment = match chain.get(Round::Commit, p) {
+            Some(PostBody::Commits(c)) => c.get(1 + index as usize).copied(),
+            _ => None,
+        };
+        match (commitment, chain.get(Round::Coin(index), p)) {
+            (Some(c), Some(PostBody::Reveal(r))) if coin_commitment(&plan.session, p, index, r) == c => transcript.extend_from_slice(r),
+            _ => {
+                bad.insert(p);
+            }
+        }
+    }
+    if bad.is_empty() { Ok(sha3_256(&[b"pqtr/mpc/v2/pk-coins", &plan.session, &[index], &transcript])) } else { Err(bad) }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What collectors announce
+// ---------------------------------------------------------------------------------------------
+
+/// The public outcome of the squaring step, read from the collectors' posts.
+pub struct Announced {
+    /// A collector's post is missing or malformed.
+    pub missing: bool,
+    /// Dead slots of main rows (by global row).
+    pub dead: BTreeMap<usize, Vec<usize>>,
+    /// Squares of the spare rows: `chunks x SPARES x ell`.
+    pub spare_y: Vec<F>,
+    /// Per main row with dead slots: `(slot, spare row, 1 / sqrt(y) of that spare slot)`.
+    pub patches: BTreeMap<usize, Vec<(usize, usize, F)>>,
+    /// Some column has more dead slots than live spares (probability `2^-167` per column).
+    pub insufficient: bool,
+}
+
+fn digits(v: usize) -> [F; 2] {
+    let q = crate::field::Q as usize;
+    [F((v / q) as u16), F((v % q) as u16)]
+}
+
+fn undigits(hi: F, lo: F) -> usize {
+    hi.0 as usize * crate::field::Q as usize + lo.0 as usize
+}
+
+impl Packed {
+    /// A collector's post: the number of dead slots among its main rows, each as (position among
+    /// its main rows, slot) in ascending order, then the squares of its spare rows.
+    fn encode_announce(&self, c: &Collector, y: &[F]) -> Vec<F> {
+        let ell = self.ell;
+        let mut marks = Vec::new();
+        for (mi, &pos) in c.main.iter().enumerate() {
+            for u in 0..ell {
+                if y[pos * ell + u] == F(0) {
+                    marks.extend(digits(mi));
+                    marks.push(F(u as u16));
+                }
+            }
+        }
+        let mut out = digits(marks.len() / 3).to_vec();
+        out.extend(marks);
+        for &pos in &c.spare {
+            out.extend_from_slice(&y[pos * ell..(pos + 1) * ell]);
+        }
+        out
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn decode_announce(&self, c: &Collector, v: &[F]) -> Option<(Vec<(usize, usize)>, Vec<F>)> {
+        let ell = self.ell;
+        let count = undigits(*v.first()?, *v.get(1)?);
+        if count > c.main.len() * ell || v.len() != 2 + 3 * count + c.spare.len() * ell {
+            return None;
+        }
+        let mut marks = Vec::with_capacity(count);
+        for t in v[2..2 + 3 * count].chunks_exact(3) {
+            let mark = (undigits(t[0], t[1]), t[2].0 as usize);
+            if mark.0 >= c.main.len() || mark.1 >= ell || marks.last().is_some_and(|last| *last >= mark) {
+                return None;
+            }
+            marks.push(mark);
+        }
+        Some((marks, v[2 + 3 * count..].to_vec()))
+    }
+
+    pub fn announced(&self, chain: &Chain) -> Announced {
+        let ell = self.ell;
+        let mut out = Announced { missing: false, dead: BTreeMap::new(), spare_y: vec![F(1); self.chunks * SPARES * ell], patches: BTreeMap::new(), insufficient: false };
+        for c in &self.collectors {
+            let decoded = match chain.get(Round::Announce, self.mem[c.king]) {
+                Some(PostBody::Fields(v)) => self.decode_announce(c, v),
+                _ => None,
+            };
+            let Some((marks, ys)) = decoded else {
+                out.missing = true;
+                continue;
+            };
+            for (mi, u) in marks {
+                out.dead.entry(c.rows[c.main[mi]]).or_default().push(u);
+            }
+            for (si, &pos) in c.spare.iter().enumerate() {
+                let row = c.rows[pos];
+                let at = (row / ROWS_PER_CHUNK * SPARES + row % ROWS_PER_CHUNK - BITS) * ell;
+                out.spare_y[at..at + ell].copy_from_slice(&ys[si * ell..(si + 1) * ell]);
+            }
+        }
+        // Column `u` of chunk `c`: its dead positions, in order, take its live spares, in order.
+        let mut next = vec![0usize; self.chunks * ell];
+        for (&row, slots) in &out.dead {
+            let chunk = row / ROWS_PER_CHUNK;
+            for &u in slots {
+                let cursor = &mut next[chunk * ell + u];
+                let found = (*cursor..SPARES).find_map(|s| crate::canonical_root_inv(out.spare_y[(chunk * SPARES + s) * ell + u]).map(|inv| (s, inv)));
+                match found {
+                    Some((s, inv)) => {
+                        *cursor = s + 1;
+                        out.patches.entry(row).or_default().push((u, chunk * ROWS_PER_CHUNK + BITS + s, inv));
+                    }
+                    None => {
+                        *cursor = SPARES;
+                        out.insufficient = true;
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A member's state
+// ---------------------------------------------------------------------------------------------
+
+/// What a member keeps after the erasure step.
+#[derive(Clone, Default)]
+pub struct Kept {
+    /// Its shares of the stored blocks: per generated key, `768 / ell_s` values.
+    pub stored: Vec<F>,
+    /// Its committed opening: salt, blind share, shares of the rows of `t̂`. Needed until the public
+    /// keys are fixed; everything in it is opened to the king anyway.
+    pub opening: Vec<F>,
+    /// The coin it committed to for the claim check.
+    pub claim_coin: [u8; 32],
+}
+
+#[derive(Default)]
+pub struct PkState {
+    /// Extracted shares: per family, per component, one per object.
+    pub ext: Vec<Vec<Vec<F>>>,
+    /// As a collector: slot values of the squares of its rows.
+    coll_y: Vec<F>,
+    /// Evaluations of `U` and `C` per row (spare rows: `C` from the posted squares).
+    pub u: Vec<F>,
+    pub c: Vec<F>,
+    /// Shares of the NTT-domain rows of `ŝ` and `ê` (degree `Dc`).
+    pub s_hat: Vec<F>,
+    pub e_hat: Vec<F>,
+    /// As a king of the storage step: the opened tiles.
+    tiles_open: Vec<F>,
+    pub s_red: Vec<F>,
+    pub stored: Vec<F>,
+    pub t_hat: Vec<F>,
+    pub salt: Vec<F>,
+    pub fp_blind: Ext,
+    /// Square check: the pairs entering the current level, their claimed sum, and this member's
+    /// masked local products of the level.
+    ga: Vec<Ext>,
+    gb: Vec<Ext>,
+    gz: Ext,
+    gs_level: usize,
+    /// As a king of a level: the opened products.
+    mul_open: Vec<Ext>,
+    pub kept: Option<Kept>,
+}
+
+impl PkState {
+    pub fn rows_held(&self) -> usize {
+        self.ext.iter().flatten().map(Vec::len).sum::<usize>() + self.u.len() + self.c.len() + self.s_hat.len() + self.e_hat.len() + self.s_red.len() + self.stored.len() + self.t_hat.len() + self.ga.len() + self.gb.len()
+    }
+
+    pub fn erase(&mut self) {
+        let kept = self.kept.take();
+        for v in self.ext.iter_mut().flatten() {
+            v.zeroize();
+        }
+        for v in [&mut self.coll_y, &mut self.u, &mut self.c, &mut self.s_hat, &mut self.e_hat, &mut self.tiles_open, &mut self.s_red, &mut self.stored, &mut self.t_hat, &mut self.salt] {
+            v.zeroize();
+        }
+        *self = Self { kept, ..Self::default() };
+    }
+}
+
+fn ext_of(limbs: &[F]) -> Ext {
+    let mut e = Ext::ZERO;
+    e.0.copy_from_slice(&limbs[..EXT_DEG]);
+    e
+}
+
+/// Values that are either base-field or extension-field elements (the second factor of the
+/// square relation is a base-field share at the first level).
+trait Lin: Copy {
+    fn comb(weights: &[F], v: &[Self], t: usize, size: usize) -> Self;
+    fn mul_ext(self, a: Ext) -> Ext;
+}
+
+impl Lin for F {
+    fn comb(weights: &[F], v: &[F], t: usize, size: usize) -> F {
+        let mut acc = 0u64;
+        for (i, w) in weights.iter().enumerate() {
+            if let Some(x) = v.get(i * size + t) {
+                acc += w.0 as u64 * x.0 as u64;
+            }
+        }
+        F::reduce_u64(acc)
+    }
+    fn mul_ext(self, a: Ext) -> Ext {
+        a.scale(self)
+    }
+}
+
+impl Lin for Ext {
+    fn comb(weights: &[F], v: &[Ext], t: usize, size: usize) -> Ext {
+        let mut acc = [0u64; EXT_DEG];
+        for (i, w) in weights.iter().enumerate() {
+            if let Some(x) = v.get(i * size + t) {
+                for (a, limb) in acc.iter_mut().zip(&x.0) {
+                    *a += w.0 as u64 * limb.0 as u64;
+                }
+            }
+        }
+        Ext(acc.map(F::reduce_u64))
+    }
+    fn mul_ext(self, a: Ext) -> Ext {
+        self * a
+    }
+}
+
+/// The challenge at which a level of the square check is folded.
+pub(crate) fn fold_challenge(coin: &Hash) -> Ext {
+    Ext::sample_shake(b"pqtr/mpc/v2/pk-fold", &[coin], 1)[0]
+}
+
+/// The Lagrange basis on the points `1 ..= n`, evaluated at `r`.
+pub(crate) fn lagrange_at(n: usize, r: Ext) -> Vec<Ext> {
+    let pts: Vec<F> = (1..=n).map(|i| F(i as u16)).collect();
+    let w = crate::sharing::weights(&pts);
+    let diff: Vec<Ext> = pts.iter().map(|&p| r - Ext::from_base(p)).collect();
+    let mut out = vec![Ext::ONE; n];
+    let mut acc = Ext::ONE;
+    for i in 0..n {
+        out[i] = acc;
+        acc = acc * diff[i];
+    }
+    acc = Ext::ONE;
+    for i in (0..n).rev() {
+        out[i] = (out[i] * acc).scale(w[i]);
+        acc = acc * diff[i];
+    }
+    out
+}
+
+impl Level {
+    /// This member's shares of the products that go through the king, in order of their points.
+    fn local_products<B: Lin>(&self, a: &[Ext], b: &[B]) -> Vec<Ext> {
+        let (kk, size) = (self.total, self.size);
+        let mut out = Vec::with_capacity(self.products());
+        for e in 1..2 * kk {
+            if e == self.groups {
+                continue;
+            }
+            let mut acc = Ext::ZERO;
+            if e <= kk {
+                for i in (e - 1) * size..(e * size).min(a.len()) {
+                    acc = acc + b[i].mul_ext(a[i]);
+                }
+            } else {
+                let row = &self.lmat[(e - kk - 1) * kk..(e - kk) * kk];
+                for t in 0..size {
+                    acc = acc + B::comb(row, b, t, size).mul_ext(Ext::comb(row, a, t, size));
+                }
+            }
+            out.push(acc);
+        }
+        out
+    }
+
+    /// Fold the level at `r`: the pairs and the claim of the next level. `h` are this member's
+    /// shares of the products that went through the king.
+    fn fold<B: Lin>(&self, a: &[Ext], b: &[B], z: Ext, h: &[Ext], r: Ext) -> (Vec<Ext>, Vec<Ext>, Ext) {
+        let (kk, size) = (self.total, self.size);
+        let li = lagrange_at(kk, r);
+        let lam = lagrange_at(2 * kk - 1, r);
+        let mut hv = vec![Ext::ZERO; 2 * kk - 1];
+        let mut it = h.iter();
+        let mut partial = Ext::ZERO;
+        for e in 1..2 * kk {
+            if e == self.groups {
+                continue;
+            }
+            hv[e - 1] = it.next().copied().unwrap_or(Ext::ZERO);
+            if e < self.groups {
+                partial = partial + hv[e - 1];
+            }
+        }
+        hv[self.groups - 1] = z - partial;
+        let z_next = hv.iter().zip(&lam).fold(Ext::ZERO, |acc, (&h, &l)| acc + h * l);
+        let mut a_next = vec![Ext::ZERO; size];
+        let mut b_next = vec![Ext::ZERO; size];
+        for t in 0..size {
+            for (i, &l) in li.iter().enumerate() {
+                if let Some(&x) = a.get(i * size + t) {
+                    a_next[t] = a_next[t] + x * l;
+                    b_next[t] = b_next[t] + b[i * size + t].mul_ext(l);
+                }
+            }
+        }
+        (a_next, b_next, z_next)
+    }
+}
+
+/// The body of a member's opening: salt, blind share, shares of `t̂`.
+fn opening_body(salt: &[F], blind: Ext, t_hat: &[F]) -> Vec<F> {
+    let mut v = Vec::with_capacity(SEED_LEN + EXT_DEG + t_hat.len());
+    v.extend_from_slice(salt);
+    v.extend_from_slice(&blind.0);
+    v.extend_from_slice(t_hat);
+    v
+}
+
+pub fn opening_commitment(session: &Hash, who: Pid, body: &[F]) -> Hash {
+    let mut bytes = Vec::with_capacity(2 * body.len());
+    for x in body {
+        bytes.extend_from_slice(&x.0.to_le_bytes());
+    }
+    sha3_256(&[b"pqtr/mpc/v2/pk-opening", session, &(who as u64).to_le_bytes(), &bytes])
+}
+
+impl Packed {
+    /// The deal messages of member `i`. Every polynomial is defined by its fixed slots and by the
+    /// values of the dealer's streams to the free members of its class; with seeded dealing a
+    /// free member gets the seed of its stream once and no shares.
+    fn deal(&self, session: &Hash, seed: &[u8; 32], i: usize) -> Vec<(Pid, Vec<F>)> {
+        let m = self.m();
+        if self.fams.iter().all(|fam| fam.dealer_pos[i].is_none()) {
+            return Vec::new();
+        }
+        let sigma: Vec<Vec<F>> = (0..m).map(|j| Tape::new(session, seed, &[b"deal-stream".as_slice(), &(j as u64).to_le_bytes()].concat()).fields(SEED_LEN)).collect();
+        let mut streams: Vec<Tape> = sigma.iter().map(|s| Tape::stream(s)).collect();
+        let mut bodies: Vec<Vec<F>> = (0..m).map(|j| if self.sends_seed(i, j) { sigma[j].clone() } else { Vec::new() }).collect();
+        let mut def = Vec::new();
+        for fam in self.fams.iter().filter(|fam| fam.dealer_pos[i].is_some()) {
+            let mut slots: Vec<Vec<F>> = vec![Vec::new(); fam.comps.len()];
+            for _ in 0..fam.per {
+                for (q, comp) in fam.comps.iter().enumerate() {
+                    let cl = &comp.class;
+                    def.clear();
+                    def.extend(comp.link.iter().map(|&(src, v)| slots[src][v]));
+                    for &j in &cl.free {
+                        let v = streams[j].field();
+                        def.push(v);
+                        if !self.prf {
+                            bodies[j].push(v);
+                        }
+                    }
+                    let width = cl.degree + 1;
+                    if !cl.slot_table.is_empty() {
+                        slots[q] = cl.slot_table.chunks_exact(width).map(|row| dot(row, &def)).collect();
+                    }
+                    for (row, &j) in cl.table.chunks_exact(width).zip(&cl.explicit) {
+                        bodies[j].push(dot(row, &def));
+                    }
+                }
+            }
+        }
+        bodies.into_iter().enumerate().filter(|(_, b)| !b.is_empty()).map(|(j, b)| (self.mem[j], b)).collect()
+    }
+
+    /// Read the deals and extract. Returns the shares and whether some deal was missing or malformed.
+    fn receive_deals(&self, j: usize, inbox: &BTreeMap<Pid, Vec<F>>) -> (Vec<Vec<Vec<F>>>, bool) {
+        let m = self.m();
+        let mut complaint = false;
+        // raw[family][component][object * dealers + dealer]
+        let mut raw: Vec<Vec<Vec<F>>> = self
+            .fams
+            .iter()
+            .map(|fam| fam.comps.iter().map(|c| if c.class.role[j] == 0 { Vec::new() } else { vec![F(0); fam.per * fam.dealers.len()] }).collect())
+            .collect();
+        for i in 0..m {
+            let expected = self.deal_len(i, j);
+            if expected == 0 {
+                continue;
+            }
+            let Some(body) = inbox.get(&self.mem[i]).filter(|b| b.len() == expected) else {
+                complaint = true;
+                continue;
+            };
+            let mut off = 0;
+            let mut stream = None;
+            if self.sends_seed(i, j) {
+                stream = Some(Tape::stream(&body[..SEED_LEN]));
+                off = SEED_LEN;
+            }
+            for (fi, fam) in self.fams.iter().enumerate() {
+                let Some(di) = fam.dealer_pos[i] else { continue };
+                let nd = fam.dealers.len();
+                for obj in 0..fam.per {
+                    for (q, comp) in fam.comps.iter().enumerate() {
+                        let v = match (comp.class.role[j], stream.as_mut()) {
+                            (0, _) => continue,
+                            (1, Some(s)) => s.field(),
+                            _ => {
+                                off += 1;
+                                body[off - 1]
+                            }
+                        };
+                        raw[fi][q][obj * nd + di] = v;
+                    }
+                }
+            }
+        }
+        let ext = self
+            .fams
+            .iter()
+            .zip(raw)
+            .map(|(fam, comps)| {
+                let nd = fam.dealers.len();
+                comps
+                    .into_iter()
+                    .map(|col| {
+                        let mut out = Vec::with_capacity(col.len() / nd * fam.k);
+                        for batch in col.chunks_exact(nd) {
+                            out.extend(fam.vmat.chunks_exact(nd).map(|row| dot(row, batch)));
+                        }
+                        out.truncate(if col.is_empty() { 0 } else { fam.count });
+                        out
+                    })
+                    .collect()
+            })
+            .collect();
+        (ext, complaint)
+    }
+}
+
+/// One round of a member's program in a packed session.
+pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dyn Fn(Round) -> BTreeMap<Pid, Vec<F>> + Sync), chain: &Chain) -> Outgoing {
+    let Some(me) = pk.index_of(party.me) else { return Outgoing::default() };
+    let session = party.plan.session;
+    let (ell, ell_s, m) = (pk.ell, pk.ell_s, pk.m());
+    let mut p2p: Vec<(Pid, Vec<F>)> = Vec::new();
+    let mut post = None;
+    let mut complaint = false;
+    let st = party.pk.get_or_insert_with(Default::default);
+    let inv2 = F(2).inv();
+    // Read one message per expected sender; a missing or malformed one is a complaint and counts as zeros.
+    let read = |round: Round, senders: &[usize], len: usize, complaint: &mut bool| -> Vec<Vec<F>> {
+        let mut inb = inbox(round);
+        senders
+            .iter()
+            .map(|&j| match inb.remove(&pk.mem[j]) {
+                Some(body) if body.len() == len => body,
+                _ => {
+                    *complaint = true;
+                    vec![F(0); len]
+                }
+            })
+            .collect()
+    };
+    match round {
+        Round::Deal => p2p = pk.deal(&session, &party.seed, me),
+        Round::Square => {
+            let (ext, bad) = pk.receive_deals(me, &inbox(Round::Deal));
+            st.ext = ext;
+            complaint |= bad;
+            for (ci, c) in pk.collectors.iter().enumerate() {
+                if !c.basis.contains(&me) {
+                    continue;
+                }
+                let x = &st.ext[FX][0];
+                let r = &st.ext[FMASK + ci][0];
+                let body = c.rows.iter().zip(r).map(|(&row, &r)| x[row] * x[row] + pk.z[me] * r).collect();
+                p2p.push((pk.mem[c.king], body));
+            }
+        }
+        Round::Announce => {
+            if let Some(c) = pk.collectors.iter().find(|c| c.king == me) {
+                let msgs = read(Round::Square, &c.basis, c.rows.len(), &mut complaint);
+                let mut y = vec![F(0); c.rows.len() * ell];
+                let mut col = vec![F(0); c.basis.len()];
+                for pos in 0..c.rows.len() {
+                    col.iter_mut().zip(&msgs).for_each(|(v, msg)| *v = msg[pos]);
+                    for (u, row) in c.open.chunks_exact(c.basis.len()).enumerate() {
+                        y[pos * ell + u] = dot(row, &col);
+                    }
+                }
+                post = Some(PostBody::Fields(pk.encode_announce(c, &y)));
+                st.coll_y = y;
+            }
+        }
+        Round::Roots => {
+            if let Some(c) = pk.collectors.iter().find(|c| c.king == me) {
+                // Slot values of U and C per main row: 1/c and c for the canonical root c of y,
+                // both 0 on a dead slot. (A non-residue cannot come from honest senders; any fixed
+                // value will do, the square check fails.)
+                let mut bodies: Vec<Vec<F>> = vec![Vec::with_capacity(2 * c.main.len()); m];
+                let mut uv = vec![F(0); ell];
+                let mut cv = vec![F(0); ell];
+                for &pos in &c.main {
+                    for u in 0..ell {
+                        let y = st.coll_y.get(pos * ell + u).copied().unwrap_or(F(0));
+                        (uv[u], cv[u]) = if y == F(0) {
+                            (F(0), F(0))
+                        } else {
+                            let inv = crate::canonical_root_inv(y).unwrap_or(F(1));
+                            (inv, inv.inv())
+                        };
+                    }
+                    for (j, body) in bodies.iter_mut().enumerate() {
+                        let e = &pk.e[j * ell..(j + 1) * ell];
+                        body.push(dot(e, &uv));
+                        body.push(dot(e, &cv));
+                    }
+                }
+                p2p = bodies.into_iter().enumerate().map(|(j, b)| (pk.mem[j], b)).collect();
+            }
+        }
+        Round::TSend => {
+            let ann = pk.announced(chain);
+            complaint |= ann.missing;
+            let e_me = &pk.e[me * ell..(me + 1) * ell];
+            st.u = vec![F(0); pk.rows];
+            st.c = vec![F(0); pk.rows];
+            for c in &pk.collectors {
+                let body = read(Round::Roots, &[c.king], 2 * c.main.len(), &mut complaint).pop().unwrap();
+                for (mi, &pos) in c.main.iter().enumerate() {
+                    st.u[c.rows[pos]] = body[2 * mi];
+                    st.c[c.rows[pos]] = body[2 * mi + 1];
+                }
+                // Spare rows: C is the interpolant of the canonical roots of the posted squares.
+                for &pos in &c.spare {
+                    let row = c.rows[pos];
+                    let at = (row / ROWS_PER_CHUNK * SPARES + row % ROWS_PER_CHUNK - BITS) * ell;
+                    let roots: Vec<F> = ann.spare_y[at..at + ell].iter().map(|&y| if y == F(0) { F(0) } else { crate::canonical_root_inv(y).map_or(F(1), F::inv) }).collect();
+                    st.c[row] = dot(e_me, &roots);
+                }
+            }
+            let x = &st.ext[FX][0];
+            let (mut s_hat, mut e_hat) = (Vec::with_capacity(pk.chunks * COEF), Vec::with_capacity(pk.chunks * COEF));
+            for chunk in 0..pk.chunks {
+                let bit = |b: usize| -> F {
+                    let row = chunk * ROWS_PER_CHUNK + b;
+                    // (U x + A) / 2, A the interpolant of the live slots; a dead slot takes the
+                    // bit of its spare row, moved there by the unit interpolant of the slot.
+                    let mut live = F(1);
+                    let mut patch = F(0);
+                    if let Some(slots) = ann.dead.get(&row) {
+                        live = slots.iter().fold(live, |a, &u| a - e_me[u]);
+                        for &(u, spare, root_inv) in ann.patches.get(&row).map_or(&[][..], |v| &v[..]) {
+                            patch = patch + e_me[u] * (root_inv * x[spare] + F(1));
+                        }
+                    }
+                    (st.u[row] * x[row] + live + patch) * inv2
+                };
+                let mut se: Vec<F> = (0..2 * COEF).map(|i| bit(4 * i) + bit(4 * i + 1) - bit(4 * i + 2) - bit(4 * i + 3)).collect();
+                ring::ntt(&mut se);
+                s_hat.extend_from_slice(&se[..COEF]);
+                e_hat.extend_from_slice(&se[COEF..]);
+            }
+            for k in &pk.tkings {
+                if !k.basis.contains(&me) {
+                    continue;
+                }
+                let mut body = Vec::with_capacity(k.tiles.len() * ell_s);
+                for &tile in &k.tiles {
+                    let base = tile / pk.tpc * COEF + tile % pk.tpc * ell_s;
+                    body.extend((0..ell_s).map(|r| s_hat[base + r] + st.ext[FTILE][r][tile]));
+                }
+                p2p.push((pk.mem[k.king], body));
+            }
+            st.s_hat = s_hat;
+            st.e_hat = e_hat;
+        }
+        Round::TReturn => {
+            if let Some(k) = pk.tkings.iter().find(|k| k.king == me) {
+                let msgs = read(Round::TSend, &k.basis, k.tiles.len() * ell_s, &mut complaint);
+                let mut bodies: Vec<Vec<F>> = vec![Vec::with_capacity(k.tiles.len() * (ell_s + ell)); m];
+                let mut col = vec![F(0); k.basis.len()];
+                let mut w = vec![F(0); ell_s * ell];
+                let mut column = vec![F(0); ell_s];
+                for ti in 0..k.tiles.len() {
+                    for r in 0..ell_s {
+                        col.iter_mut().zip(&msgs).for_each(|(v, msg)| *v = msg[ti * ell_s + r]);
+                        for (u, row) in k.open.chunks_exact(k.basis.len()).enumerate() {
+                            w[r * ell + u] = dot(row, &col);
+                        }
+                    }
+                    for (j, body) in bodies.iter_mut().enumerate() {
+                        // The rows again (their interpolants on the slots), then the columns.
+                        let e = &pk.e[j * ell..(j + 1) * ell];
+                        body.extend(w.chunks_exact(ell).map(|row| dot(e, row)));
+                        let es = &pk.e_s[j * ell_s..(j + 1) * ell_s];
+                        for key in 0..ell {
+                            column.iter_mut().enumerate().for_each(|(r, v)| *v = w[r * ell + key]);
+                            body.push(dot(es, &column));
+                        }
+                    }
+                }
+                p2p = bodies.into_iter().enumerate().map(|(j, b)| (pk.mem[j], b)).collect();
+            }
+        }
+        Round::Commit => {
+            st.s_red = vec![F(0); pk.chunks * COEF];
+            st.stored = vec![F(0); pk.chunks * ell * pk.tpc];
+            for k in &pk.tkings {
+                let body = read(Round::TReturn, &[k.king], k.tiles.len() * (ell_s + ell), &mut complaint).pop().unwrap();
+                for (ti, &tile) in k.tiles.iter().enumerate() {
+                    let (chunk, tau) = (tile / pk.tpc, tile % pk.tpc);
+                    let part = &body[ti * (ell_s + ell)..(ti + 1) * (ell_s + ell)];
+                    for r in 0..ell_s {
+                        st.s_red[chunk * COEF + tau * ell_s + r] = part[r] - st.ext[FTILE][ell_s + r][tile];
+                    }
+                    for key in 0..ell {
+                        st.stored[(chunk * ell + key) * pk.tpc + tau] = part[ell_s + key] - st.ext[FTILE][2 * ell_s + key][tile];
+                    }
+                }
+            }
+            // t̂ = Â ∘ ŝ + ê with ŝ at degree D, then re-randomised by Z r.
+            let e_me = &pk.e[me * ell..(me + 1) * ell];
+            let mut t_hat = Vec::with_capacity(pk.chunks * COEF);
+            let mut column = vec![F(0); ell];
+            for chunk in 0..pk.chunks {
+                let mats = &pk.matrices[chunk * ell..(chunk + 1) * ell];
+                let mut pa = [[F(0); 256]; 9];
+                for (entry, poly) in pa.iter_mut().enumerate() {
+                    for (coef, v) in poly.iter_mut().enumerate() {
+                        column.iter_mut().zip(mats).for_each(|(c, mat)| *c = mat.0[entry][coef]);
+                        *v = dot(e_me, &column);
+                    }
+                }
+                let s = &st.s_red[chunk * COEF..(chunk + 1) * COEF];
+                let mut t: Vec<F> = (0..COEF).map(|i| st.e_hat[chunk * COEF + i] + pk.z[me] * st.ext[FTM][0][chunk * COEF + i]).collect();
+                for (i, row) in t.chunks_exact_mut(256).enumerate() {
+                    for (j, b) in s.chunks_exact(256).enumerate() {
+                        let a = &pa[3 * i + j];
+                        for k in (0..256).step_by(2) {
+                            let gamma = ring::base_gamma(k / 2);
+                            row[k] = row[k] + a[k] * b[k] + gamma * a[k + 1] * b[k + 1];
+                            row[k + 1] = row[k + 1] + a[k] * b[k + 1] + a[k + 1] * b[k];
+                        }
+                    }
+                }
+                t_hat.extend(t);
+            }
+            st.t_hat = t_hat;
+            st.salt = Tape::new(&session, &party.seed, b"opening-salt").fields(SEED_LEN);
+            st.fp_blind = ext_of(&st.ext[FFP][0]);
+            let mut commits = vec![opening_commitment(&session, party.me, &opening_body(&st.salt, st.fp_blind, &st.t_hat))];
+            commits.extend((0..=pk.claim_coin()).map(|i| coin_commitment(&session, party.me, i, &coin_value(&session, &party.seed, i))));
+            post = Some(PostBody::Commits(commits));
+        }
+        Round::Coin(i) => {
+            let value = match &st.kept {
+                Some(k) if i == pk.claim_coin() => k.claim_coin,
+                _ => coin_value(&session, &party.seed, i),
+            };
+            post = Some(PostBody::Reveal(value));
+        }
+        Round::MulSend(l) => {
+            if gs_advance(pk, st, l as usize, inbox, chain, party.plan, &mut complaint) {
+                let lv = &pk.levels[l as usize];
+                if lv.basis.contains(&me) {
+                    let local = if l == 0 { lv.local_products(&st.ga, &st.ext[FX][0][..pk.rows]) } else { lv.local_products(&st.ga, &st.gb) };
+                    let dbl = &st.ext[pk.fam_dbl(l as usize)][1];
+                    let body = local.iter().enumerate().flat_map(|(e, &p)| (p + ext_of(&dbl[e * EXT_DEG..])).0).collect();
+                    p2p.push((pk.mem[lv.king], body));
+                }
+            }
+        }
+        Round::MulReturn(l) => {
+            let lv = &pk.levels[l as usize];
+            if lv.king == me {
+                let np = lv.products();
+                let msgs = read(Round::MulSend(l), &lv.basis, np * EXT_DEG, &mut complaint);
+                let shares: Vec<Vec<Ext>> = msgs.iter().map(|b| b.chunks_exact(EXT_DEG).map(ext_of).collect()).collect();
+                let mut bodies: Vec<Vec<F>> = vec![Vec::with_capacity(np * EXT_DEG); m];
+                let mut col = vec![Ext::ZERO; lv.basis.len()];
+                st.mul_open.clear();
+                for e in 0..np {
+                    col.iter_mut().zip(&shares).for_each(|(v, s)| *v = s[e]);
+                    let w: Vec<Ext> = lv.open.chunks_exact(lv.basis.len()).map(|row| dot_base_ext(row, &col)).collect();
+                    for (j, body) in bodies.iter_mut().enumerate() {
+                        body.extend(dot_base_ext(&pk.e[j * ell..(j + 1) * ell], &w).0);
+                    }
+                    st.mul_open.extend(w);
+                }
+                p2p = bodies.into_iter().enumerate().map(|(j, b)| (pk.mem[j], b)).collect();
+            }
+        }
+        Round::Check => {
+            let last = pk.levels.len();
+            if gs_advance(pk, st, last, inbox, chain, party.plan, &mut complaint)
+                && let Ok(coin) = public_coin(party.plan, chain, 0)
+            {
+                let p0 = pk.pub0(&coin);
+                let ann = pk.announced(chain);
+                let e_me = &pk.e[me * ell..(me + 1) * ell];
+                // Public data: U and C have degree < ell; on the slots U C is 1 where the row is
+                // live and C is 0 where it is dead.
+                let (mut p1, mut p2) = (Ext::ZERO, Ext::ZERO);
+                for row in (0..pk.rows).filter(|&r| !Packed::is_spare(r)) {
+                    let (u, c) = (st.u[row], st.c[row]);
+                    let dead = ann.dead.get(&row).map_or(F(0), |slots| slots.iter().fold(F(0), |a, &s| a + e_me[s]));
+                    let g = &p0.g[4 * row..4 * row + 4];
+                    p1 = p1 + g[0].scale(u) + g[1].scale(c);
+                    p2 = p2 + g[2].scale(u * c - (F(1) - dead)) + g[3].scale(c * dead);
+                }
+                // Storage step: the rows as sent, the rows as reduced, the stored columns, each
+                // with rank-one weights per tile and blinded by a tile that nothing else uses.
+                let blind = |comp: usize| -> Ext { Ext(std::array::from_fn(|limb| st.ext[FTILE][comp][pk.tiles + limb])) };
+                let combine = |weights: &[Ext], value: &dyn Fn(usize, usize) -> F, blind_base: usize| -> Ext {
+                    let mut acc = Ext::ZERO;
+                    for (tile, &tau) in p0.tau.iter().enumerate() {
+                        let inner = weights.iter().enumerate().fold(Ext::ZERO, |a, (i, w)| a + w.scale(value(tile, i)));
+                        acc = acc + inner * tau;
+                    }
+                    weights.iter().enumerate().fold(acc, |a, (i, &w)| a + w * blind(blind_base + i))
+                };
+                let row_at = |tile: usize, r: usize| tile / pk.tpc * COEF + tile % pk.tpc * ell_s + r;
+                let phi_in = combine(&p0.theta, &|tile, r| st.s_hat[row_at(tile, r)], 0);
+                let phi_red = combine(&p0.theta, &|tile, r| st.s_red[row_at(tile, r)], ell_s);
+                let phi_out = combine(&p0.psi, &|tile, key| st.stored[(tile / pk.tpc * ell + key) * pk.tpc + tile % pk.tpc], 2 * ell_s);
+                // Fingerprint of the committed shares of t̂.
+                let phi_fp = st.t_hat.iter().zip(&p0.eta).fold(st.fp_blind, |a, (&t, eta)| a + eta.scale(t));
+                let values = vec![p1, p2, phi_in, phi_red, phi_out, phi_fp, st.ga[0], st.gb[0], st.gz];
+                post = Some(PostBody::Check { values, complaint: party.complaint | complaint });
+                // What survives the erasure step.
+                st.kept = Some(Kept {
+                    stored: st.stored[..pk.keys * pk.tpc].to_vec(),
+                    opening: opening_body(&st.salt, st.fp_blind, &st.t_hat),
+                    claim_coin: coin_value(&session, &party.seed, pk.claim_coin()),
+                });
+            }
+        }
+        Round::OSend => {
+            if let Some(k) = &st.kept {
+                p2p.push((pk.mem[pk.open_king], k.opening.clone()));
+            }
+        }
+        Round::KingPost => {
+            if pk.open_king == me {
+                let msgs = inbox(Round::OSend);
+                let valid: Vec<(usize, &Vec<F>)> = (0..m).filter_map(|j| msgs.get(&pk.mem[j]).filter(|b| pk.opening_is_authentic(party.plan, chain, j, b)).map(|b| (j, b))).take(pk.dc + 1).collect();
+                if let Some(t) = pk.interpolate_openings(&valid) {
+                    post = Some(PostBody::Fields(t));
+                }
+            }
+        }
+        Round::Claim => {
+            if let (Some(k), Ok(coin)) = (&st.kept, public_coin(party.plan, chain, pk.claim_coin())) {
+                let eta = pk.eta2(&coin);
+                let chi = k.opening[SEED_LEN + EXT_DEG..].iter().zip(&eta).fold(Ext::ZERO, |a, (&t, e)| a + e.scale(t));
+                post = Some(PostBody::Check { values: vec![chi], complaint: false });
+            }
+        }
+        Round::ChainOpen => post = st.kept.as_ref().map(|k| PostBody::Fields(k.opening.clone())),
+        _ => {}
+    }
+    party.complaint |= complaint;
+    Outgoing { p2p, post, ..Outgoing::default() }
+}
+
+fn coin_value(session: &Hash, seed: &[u8; 32], index: u8) -> [u8; 32] {
+    Tape::new(session, seed, &[b"pk-coin".as_slice(), &[index]].concat()).bytes32()
+}
+
+/// Bring the square check to the start of level `level` (or, for `level = levels`, to its three
+/// final openings): set up the pairs from coin 0, or fold the level before with its coin. Returns
+/// false if a coin it needs is not on the chain.
+#[allow(clippy::too_many_arguments)]
+fn gs_advance(pk: &Packed, st: &mut PkState, level: usize, inbox: &(dyn Fn(Round) -> BTreeMap<Pid, Vec<F>> + Sync), chain: &Chain, plan: &Plan, complaint: &mut bool) -> bool {
+    if level == 0 {
+        let Ok(coin) = public_coin(plan, chain, 0) else { return false };
+        let p0 = pk.pub0(&coin);
+        let x = &st.ext[FX][0];
+        // Claim: sum of gamma x^2 equals sum of gamma C^2 on every slot. The right-hand side is a
+        // public polynomial of degree 2 ell - 2 <= D, of which each member holds one evaluation.
+        st.ga = p0.gamma.iter().zip(x).map(|(g, &x)| g.scale(x)).collect();
+        st.gz = p0.gamma.iter().zip(&st.c).fold(Ext::ZERO, |a, (g, &c)| a + g.scale(c * c));
+        st.gs_level = 0;
+        return true;
+    }
+    if st.gs_level + 1 != level || st.ga.is_empty() {
+        return st.gs_level == level && !st.ga.is_empty();
+    }
+    let Ok(coin) = public_coin(plan, chain, level as u8) else { return false };
+    let r = fold_challenge(&coin);
+    let lv = &pk.levels[level - 1];
+    // Shares of the reduced products: what the king returned minus the degree-D half of the double sharing.
+    let np = lv.products();
+    let body = match inbox(Round::MulReturn(level as u8 - 1)).remove(&pk.mem[lv.king]) {
+        Some(b) if b.len() == np * EXT_DEG => b,
+        _ => {
+            *complaint = true;
+            vec![F(0); np * EXT_DEG]
+        }
+    };
+    let dbl = &st.ext[pk.fam_dbl(level - 1)][0];
+    let h: Vec<Ext> = (0..np).map(|e| ext_of(&body[e * EXT_DEG..]) - ext_of(&dbl[e * EXT_DEG..])).collect();
+    let (a, b, z) = if level == 1 { lv.fold(&st.ga, &st.ext[FX][0][..pk.rows], st.gz, &h, r) } else { lv.fold(&st.ga, &st.gb, st.gz, &h, r) };
+    (st.ga, st.gb, st.gz) = (a, b, z);
+    st.gs_level = level;
+    // The last level also takes the random pair, as one more group.
+    if level + 1 == pk.levels.len() {
+        let x = &st.ext[FX][0];
+        st.ga.push(ext_of(&x[pk.rows..]));
+        st.gb.push(ext_of(&x[pk.rows + EXT_DEG..]));
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------------------------
+// What everyone computes from the chain
+// ---------------------------------------------------------------------------------------------
+
+/// The one way a posted polynomial is read: if the values `ys` at the member points `xs` lie on
+/// one polynomial of degree at most `d`, its values at `targets`. `d` must not exceed
+/// `honest`, the degree that the honest members' shares alone determine (`members - t - 1`);
+/// anything above that is not evidence and is refused here.
+pub fn opened(xs: &[F], ys: &[Ext], d: usize, honest: usize, targets: &[F]) -> Option<Vec<Ext>> {
+    assert!(d <= honest, "a polynomial of degree {d} > {honest} is not fixed by the honest shares");
+    if xs.len() < d + 1 || ys.len() != xs.len() {
+        return None;
+    }
+    let mut all = targets.to_vec();
+    all.extend_from_slice(&xs[d + 1..]);
+    let m = interpolate(&xs[..d + 1], &all);
+    let mut out = Vec::with_capacity(targets.len());
+    for (i, row) in m.chunks_exact(d + 1).enumerate() {
+        let v = dot_base_ext(row, &ys[..d + 1]);
+        if i < targets.len() {
+            out.push(v);
+        } else if v != ys[d + 1 + i - targets.len()] {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackedCheck {
+    /// `U` or `C` is not of degree `< ell`.
+    RootDegree,
+    /// `U C` is not the row's live mask on the slots, or `C` is not zero on a dead slot.
+    RootProduct,
+    /// Some `x^2` is not `C^2`, or a sharing of the square check is not of degree `D`.
+    Squares,
+    /// The reduced rows or the stored blocks are not the checked rows, or not of their degree.
+    Storage,
+    /// The committed shares of `t̂` do not lie on one polynomial of degree `Dc`.
+    Fingerprint,
+}
+
+/// The nine posted values per member, checked.
+pub fn check_values(plan: &Plan, pk: &Packed, chain: &Chain) -> Result<(), crate::protocol::CheckFailure> {
+    use crate::protocol::CheckFailure;
+    let mut cols: Vec<Vec<Ext>> = vec![Vec::with_capacity(pk.m()); 9];
+    for &p in &pk.mem {
+        match chain.get(Round::Check, p) {
+            Some(PostBody::Check { complaint: true, .. }) => return Err(CheckFailure::Complaint(p)),
+            Some(PostBody::Check { values, .. }) if values.len() == 9 => cols.iter_mut().zip(values).for_each(|(c, &v)| c.push(v)),
+            _ => return Err(CheckFailure::Missing(p)),
+        }
+    }
+    let Ok(coin) = public_coin(plan, chain, 0) else { return Err(CheckFailure::Missing(pk.mem[0])) };
+    let p0 = pk.pub0(&coin);
+    let honest = pk.m() - pk.t - 1;
+    let open = |i: usize, d: usize, slots: usize| opened(&pk.alpha, &cols[i], d, honest, &pk.beta[..slots]);
+    let fail = |c: PackedCheck| Err(CheckFailure::Packed(c));
+    if open(0, pk.ell - 1, 0).is_none() {
+        return fail(PackedCheck::RootDegree);
+    }
+    if !open(1, 2 * pk.ell - 2, pk.ell).is_some_and(|s| s.iter().all(Ext::is_zero)) {
+        return fail(PackedCheck::RootProduct);
+    }
+    match (open(6, pk.d, pk.ell), open(7, pk.d, pk.ell), open(8, pk.d, pk.ell)) {
+        (Some(a), Some(b), Some(c)) if a.iter().zip(&b).zip(&c).all(|((&a, &b), &c)| a * b == c) => {}
+        _ => return fail(PackedCheck::Squares),
+    }
+    match (open(2, pk.dc, pk.ell), open(3, pk.d, pk.ell), open(4, pk.ds, pk.ell_s)) {
+        (Some(rows), Some(reduced), Some(columns)) => {
+            let by_columns = rows.iter().zip(&p0.psi).fold(Ext::ZERO, |a, (&v, &w)| a + v * w);
+            let by_rows = columns.iter().zip(&p0.theta).fold(Ext::ZERO, |a, (&v, &w)| a + v * w);
+            if rows != reduced || by_columns != by_rows {
+                return fail(PackedCheck::Storage);
+            }
+        }
+        _ => return fail(PackedCheck::Storage),
+    }
+    if open(5, pk.dc, 0).is_none() {
+        return fail(PackedCheck::Fingerprint);
+    }
+    Ok(())
+}
+
+impl Packed {
+    /// Is `body` the opening member `j` committed to, with the shares that its posted fingerprint
+    /// (a point of a polynomial that the check found to be of degree `Dc`) speaks for?
+    pub fn opening_is_authentic(&self, plan: &Plan, chain: &Chain, j: usize, body: &[F]) -> bool {
+        let who = self.mem[j];
+        if body.len() != SEED_LEN + EXT_DEG + self.chunks * COEF || body.iter().any(|x| x.0 >= crate::field::Q) {
+            return false;
+        }
+        let committed = matches!(chain.get(Round::Commit, who), Some(PostBody::Commits(c)) if c.first() == Some(&opening_commitment(&plan.session, who, body)));
+        let (Some(PostBody::Check { values, .. }), Ok(coin)) = (chain.get(Round::Check, who), public_coin(plan, chain, 0)) else { return false };
+        let p0 = self.pub0(&coin);
+        let fp = body[SEED_LEN + EXT_DEG..].iter().zip(&p0.eta).fold(ext_of(&body[SEED_LEN..]), |a, (&t, eta)| a + eta.scale(t));
+        committed && values.get(5) == Some(&fp)
+    }
+
+    /// The slot values of every row of `t̂` (row-major) from `Dc + 1` openings.
+    fn interpolate_openings(&self, openings: &[(usize, &Vec<F>)]) -> Option<Vec<F>> {
+        if openings.len() < self.dc + 1 {
+            return None;
+        }
+        let pts: Vec<F> = openings.iter().map(|&(j, _)| self.alpha[j]).collect();
+        let mat = interpolate(&pts, &self.beta);
+        let rows = self.chunks * COEF;
+        let mut out = Vec::with_capacity(rows * self.ell);
+        let mut col = vec![F(0); openings.len()];
+        for r in 0..rows {
+            col.iter_mut().zip(openings).for_each(|(v, (_, b))| *v = b[SEED_LEN + EXT_DEG + r]);
+            out.extend(mat.chunks_exact(openings.len()).map(|row| dot(row, &col)));
+        }
+        Some(out)
+    }
+
+    /// The king's posted `t̂`, if every member confirmed it: all coins of the claim check revealed,
+    /// all members' posts on one polynomial of degree `Dc` (which the honest posts fix), and its
+    /// slot values equal to the same combination of the posted rows.
+    pub fn claim_accepted(&self, plan: &Plan, chain: &Chain) -> Option<Vec<F>> {
+        let rows = self.chunks * COEF;
+        let Some(PostBody::Fields(claim)) = chain.get(Round::KingPost, self.mem[self.open_king]) else { return None };
+        if claim.len() != rows * self.ell {
+            return None;
+        }
+        let coin = public_coin(plan, chain, self.claim_coin()).ok()?;
+        let eta = self.eta2(&coin);
+        let mut posts = Vec::with_capacity(self.m());
+        for &p in &self.mem {
+            match chain.get(Round::Claim, p) {
+                Some(PostBody::Check { values, .. }) if values.len() == 1 => posts.push(values[0]),
+                _ => return None,
+            }
+        }
+        let slots = opened(&self.alpha, &posts, self.dc, self.m() - self.t - 1, &self.beta)?;
+        let want = |u: usize| claim.chunks_exact(self.ell).zip(&eta).fold(Ext::ZERO, |a, (row, e)| a + e.scale(row[u]));
+        (0..self.ell).all(|u| slots[u] == want(u)).then(|| claim.clone())
+    }
+
+    /// The fallback: `t̂` from the openings posted on the chain, and everyone the chain shows to
+    /// have deviated in the output phase (no authentic opening, a coin not revealed, a claim-check
+    /// post that is missing or not what its own opening gives, a king whose post is not `t̂`).
+    pub fn chain_open(&self, plan: &Plan, chain: &Chain) -> Option<(Vec<F>, BTreeSet<Pid>)> {
+        let mut slashed = BTreeSet::new();
+        let mut valid: Vec<(usize, &Vec<F>)> = Vec::new();
+        for (j, &p) in self.mem.iter().enumerate() {
+            match chain.get(Round::ChainOpen, p) {
+                Some(PostBody::Fields(body)) if self.opening_is_authentic(plan, chain, j, body) => valid.push((j, body)),
+                _ => {
+                    slashed.insert(p);
+                }
+            }
+        }
+        let t_hat = self.interpolate_openings(&valid[..valid.len().min(self.dc + 1)])?;
+        match public_coin(plan, chain, self.claim_coin()) {
+            Err(bad) => slashed.extend(bad),
+            Ok(coin) => {
+                let eta = self.eta2(&coin);
+                for &(j, body) in &valid {
+                    let chi = body[SEED_LEN + EXT_DEG..].iter().zip(&eta).fold(Ext::ZERO, |a, (&t, e)| a + e.scale(t));
+                    if !matches!(chain.get(Round::Claim, self.mem[j]), Some(PostBody::Check { values, .. }) if values[..] == [chi]) {
+                        slashed.insert(self.mem[j]);
+                    }
+                }
+            }
+        }
+        if !matches!(chain.get(Round::KingPost, self.mem[self.open_king]), Some(PostBody::Fields(claim)) if *claim == t_hat) {
+            slashed.insert(self.mem[self.open_king]);
+        }
+        Some((t_hat, slashed))
+    }
+
+    /// Per requested key: its 768 coefficients of `t̂`, from the row-major slot values.
+    pub fn keys_t_hat(&self, rows: &[F]) -> Vec<F> {
+        let mut out = Vec::with_capacity(self.keys * COEF);
+        for key in 0..self.keys {
+            let (chunk, u) = (key / self.ell, key % self.ell);
+            out.extend((0..COEF).map(|i| rows[(chunk * COEF + i) * self.ell + u]));
+        }
+        out
+    }
+}

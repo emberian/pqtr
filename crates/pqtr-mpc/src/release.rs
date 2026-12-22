@@ -1,6 +1,14 @@
 //! Robust threshold release: Reed–Solomon decoding of the `ŝ` shares, `KeyValid`, derived `z`,
 //! and attribution of every validator whose share disagrees with the decoded key.
 //!
+//! A stored key is `768 / ell_s` blocks, each a sharing of degree `f + ell_s - 1` with `ell_s`
+//! coefficients of `ŝ` in its slots (`ell_s = 1`: plain Shamir with the secret at 0). Decoding
+//! tries, in this order: unique decoding (one error location for all blocks; if all votes agree
+//! this is a single interpolation), then, for packed shares, list decoding of a random combination
+//! of the blocks with `KeyValid` as the selector. Wrong votes are attributed only when at least
+//! `2f` votes agree with the decoded polynomials: a wrong polynomial with the right slots agrees
+//! with at most `f - 1` honest votes, so it never gathers `2f`.
+//!
 //! `z` is never shared. The released key is `dk = ByteEncode12(ŝ) || ek || H(ek) || z` with
 //! `z = SHAKE256("pqtr/mpc/v2/z" || ek || ByteEncode12(ŝ))[..32]`. Because `ek` determines `ŝ` uniquely
 //! (`KeyValid`), `dk` is a function of `ek` and nothing an adversary submits at release can change it.
@@ -9,7 +17,7 @@ use crate::{
     ext::Ext,
     field::{Buffer, F, Q, zeros},
     ring,
-    sharing::{dot, interpolate, rs_decode_row_f, rs_locate_errors_ext},
+    sharing::{dot, interpolate, rs_decode_row_f, rs_locate_errors_ext, slot_points},
 };
 use pqtr_core::shake256;
 use std::collections::BTreeSet;
@@ -35,7 +43,7 @@ impl Share {
         &self.data
     }
 
-    /// 768 coefficients, 12 bits each, little-endian pairs. The authenticated sender supplies the index.
+    /// One value per block (768 unpacked), 12 bits each, little-endian pairs. The authenticated sender supplies the index.
     pub fn payload(&self) -> Zeroizing<Vec<u8>> {
         let mut out = Zeroizing::new(vec![0; (12 * self.data.len()).div_ceil(8)]);
         ring::encode(&self.data, &mut out);
@@ -55,8 +63,10 @@ pub enum ReleaseError {
 pub struct ReleaseReport {
     pub dk: Zeroizing<[u8; 2400]>,
     /// Validators whose shares disagree with the decoded key (slashable: their signed votes plus `ek`
-    /// prove it, see `bft::InvalidShareEvidence`).
+    /// prove it, see `bft::InvalidShareEvidence`). Empty unless at least `2f` votes agree.
     pub bad_validators: Vec<usize>,
+    /// Number of votes that lie on the decoded polynomials.
+    pub agreeing: usize,
 }
 
 /// `z` for a released key.
@@ -71,7 +81,7 @@ impl Params {
         if index >= self.n || bytes.len() != self.release_bytes() {
             return Err(ReleaseError::InvalidShare);
         }
-        let mut data = zeros(768);
+        let mut data = zeros(self.blocks());
         if !ring::decode_canonical(bytes, &mut data) {
             return Err(ReleaseError::InvalidShare);
         }
@@ -82,9 +92,13 @@ impl Params {
         Ok(self.release_attributed(ek, votes)?.dk)
     }
 
-    /// Decode `ŝ` from `votes` (unique Reed–Solomon decoding, radius `floor((m - f - 1) / 2)` for `m`
-    /// votes; with every honest validator voting this covers all `f` corrupt ones), check `KeyValid`,
-    /// derive `z`, and list the validators whose shares disagree.
+    /// Decode `ŝ` from `votes`, check `KeyValid`, derive `z`, and list the validators whose shares
+    /// disagree.
+    ///
+    /// With `m` votes of which `e` are wrong: unique decoding succeeds if `2e <= m - degree - 1`;
+    /// list decoding (packed shares) if `e <= f` and `(m - f)^2 > m * degree`. With every honest
+    /// validator voting, both cover all `f` corrupt ones for the widths `Params` admits.
+    /// `bad_validators` is empty unless at least `2f` votes agree with the decoded polynomials.
     pub fn release_attributed(self, ek: &[u8; 1184], votes: &[Share]) -> Result<ReleaseReport, ReleaseError> {
         let k = self.threshold();
         if votes.len() < k {
@@ -93,7 +107,7 @@ impl Params {
         let mut seen = vec![false; self.n];
         let mut xs = Vec::with_capacity(votes.len());
         for v in votes {
-            if v.index >= self.n || v.data.len() != 768 || v.data.iter().any(|x| x.0 >= Q) {
+            if v.index >= self.n || v.data.len() != self.blocks() || v.data.iter().any(|x| x.0 >= Q) {
                 return Err(ReleaseError::InvalidShare);
             }
             if seen[v.index] {
@@ -103,30 +117,40 @@ impl Params {
             xs.push(F((v.index + 1) as u16));
         }
         let cols: Vec<&[F]> = votes.iter().map(|v| &v.data[..]).collect();
-        let (s_hat, bad) = decode_columns(&xs, k, &cols, ek).ok_or(ReleaseError::Uncorrectable)?;
-        let mut s_check = Zeroizing::new(s_hat.clone());
-        validate_short_s_and_e(ek, &mut s_check)?;
+        let slots = slot_points(self.ell_s);
+        let key_valid = |s_hat: &[F]| validate_short_s_and_e(ek, &mut s_hat.to_vec()).is_ok();
+        let (s_hat, bad) = match decode_columns(&xs, k, &slots, &cols, ek) {
+            // A unique decoding whose key is not valid may be a wrong polynomial within the unique
+            // radius of the votes (possible once packing puts the degree above f): look further.
+            Some((s, bad)) if key_valid(&s) || self.ell_s == 1 => (s, bad),
+            _ if self.ell_s == 1 => return Err(ReleaseError::Uncorrectable),
+            _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k), &key_valid).ok_or(ReleaseError::Uncorrectable)?,
+        };
+        validate_short_s_and_e(ek, &mut Zeroizing::new(s_hat.clone()))?;
         let mut dk = Zeroizing::new([0u8; 2400]);
         ring::encode(&s_hat, &mut dk[..1152]);
         dk[1152..2336].copy_from_slice(ek);
         dk[2336..2368].copy_from_slice(&libcrux_sha3::sha256(ek));
         let z = derive_z(ek, &dk[..1152]);
         dk[2368..].copy_from_slice(&z);
-        let mut bad_validators: Vec<usize> = bad.into_iter().map(|i| votes[i].index).collect();
+        let agreeing = votes.len() - bad.len();
+        let mut bad_validators: Vec<usize> = if agreeing >= 2 * self.f { bad.into_iter().map(|i| votes[i].index).collect() } else { Vec::new() };
         bad_validators.sort_unstable();
-        Ok(ReleaseReport { dk, bad_validators })
+        Ok(ReleaseReport { dk, bad_validators, agreeing })
     }
 }
 
-/// Robustly decode the values at 0 of `rows` degree-`< k` codewords whose columns are `cols[i]` at
-/// point `xs[i]`. Joint error location over a random `GF(3329^13)` combination (weights hashed from
-/// `context` and all columns), then per-row verification on the agreeing set; rows that disagree are
-/// decoded individually. Returns the values and the indices of disagreeing columns.
-pub(crate) fn decode_columns(xs: &[F], k: usize, cols: &[&[F]], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
+/// Robustly decode `rows` codewords of degree `< k` whose columns are `cols[i]` at point `xs[i]`,
+/// within the unique decoding radius. Returns, row by row, the values at `targets`, and the
+/// indices of disagreeing columns. Joint error location over a random `GF(3329^13)` combination
+/// (weights hashed from `context` and all columns), then per-row verification on the agreeing set;
+/// rows that disagree are decoded individually.
+pub(crate) fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
     let rows = cols.first()?.len();
     if xs.len() < k || cols.iter().any(|c| c.len() != rows) {
         return None;
     }
+    let nt = targets.len();
     let mut transcript = Vec::with_capacity(cols.len() * rows * 2);
     for c in cols {
         for v in c.iter() {
@@ -143,19 +167,20 @@ pub(crate) fn decode_columns(xs: &[F], k: usize, cols: &[&[F]], context: &[u8]) 
     // Fast path: the agreeing set determines every row; then a column is bad iff it disagrees anywhere.
     if good.len() >= k {
         let basis: Vec<F> = good[..k].iter().map(|&i| xs[i]).collect();
-        let mut targets = vec![F(0)];
-        targets.extend_from_slice(xs);
-        let m = interpolate(&basis, &targets);
-        let mut out = vec![F(0); rows];
+        let mut all = targets.to_vec();
+        all.extend_from_slice(xs);
+        let m = interpolate(&basis, &all);
+        let mut out = vec![F(0); rows * nt];
         let mut bad = BTreeSet::new();
-        for (r, o) in out.iter_mut().enumerate() {
-            let by: Vec<F> = good[..k].iter().map(|&i| cols[i][r]).collect();
+        let mut by = vec![F(0); k];
+        for r in 0..rows {
+            by.iter_mut().zip(&good).for_each(|(v, &i)| *v = cols[i][r]);
             for (j, c) in m.chunks_exact(k).enumerate() {
                 let v = dot(c, &by);
-                if j == 0 {
-                    *o = v;
-                } else if v != cols[j - 1][r] {
-                    bad.insert(j - 1);
+                if j < nt {
+                    out[r * nt + j] = v;
+                } else if v != cols[j - nt][r] {
+                    bad.insert(j - nt);
                 }
             }
         }
@@ -164,17 +189,65 @@ pub(crate) fn decode_columns(xs: &[F], k: usize, cols: &[&[F]], context: &[u8]) 
         }
     }
     // Slow path: decode every row on its own (unique radius) and take the union of disagreements.
-    let mut out = vec![F(0); rows];
+    let mut out = Vec::with_capacity(rows * nt);
     let mut bad = BTreeSet::new();
-    for (r, o) in out.iter_mut().enumerate() {
+    for r in 0..rows {
         let ys: Vec<F> = cols.iter().map(|c| c[r]).collect();
-        let (vals, b) = rs_decode_row_f(xs, k, &[F(0)], &ys)?;
-        *o = vals[0];
+        let (vals, b) = rs_decode_row_f(xs, k, targets, &ys)?;
+        out.extend(vals);
         bad.extend(b);
     }
     Some((out, bad))
 }
 
+/// Decode beyond the unique radius: find the codewords of degree `<= d` that agree with at least
+/// `min_agree` columns on every row and whose values at `targets` satisfy `accept`.
+///
+/// One combination of the rows with weights drawn here, by the decoder, is list decoded
+/// (Guruswami–Sudan). A candidate gives a set of agreeing columns; the rows are interpolated from
+/// it and must agree on all of it. A wrong column can hide in one combination with probability
+/// `1/3329`; then that candidate fails and fresh weights are drawn. The weights are local, so no
+/// voter can aim at them, and the outcome does not depend on them: `accept` (`KeyValid`) admits
+/// one key.
+pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], min_agree: usize, accept: &dyn Fn(&[F]) -> bool) -> Option<(Vec<F>, BTreeSet<usize>)> {
+    let rows = cols.first()?.len();
+    let nt = targets.len();
+    for _ in 0..8 {
+        let weights = crate::sharing::random(rows);
+        let combined: Vec<F> = cols.iter().map(|c| dot(c, &weights)).collect();
+        let mut candidates = crate::gs::list_decode(xs, d, min_agree, &combined, 24);
+        if candidates.is_empty() {
+            return None;
+        }
+        let agreement = |cand: &[F]| -> Vec<usize> { (0..xs.len()).filter(|&i| cand[i] == combined[i]).collect() };
+        candidates.sort_by_key(|c| std::cmp::Reverse(agreement(c).len()));
+        'candidate: for cand in &candidates {
+            let agree = agreement(cand);
+            let basis: Vec<F> = agree[..d + 1].iter().map(|&i| xs[i]).collect();
+            let mut all = targets.to_vec();
+            all.extend(agree[d + 1..].iter().map(|&i| xs[i]));
+            let m = interpolate(&basis, &all);
+            let mut out = vec![F(0); rows * nt];
+            let mut by = vec![F(0); d + 1];
+            for r in 0..rows {
+                by.iter_mut().zip(&agree).for_each(|(v, &i)| *v = cols[i][r]);
+                for (j, c) in m.chunks_exact(d + 1).enumerate() {
+                    let v = dot(c, &by);
+                    if j < nt {
+                        out[r * nt + j] = v;
+                    } else if v != cols[agree[d + 1 + j - nt]][r] {
+                        continue 'candidate;
+                    }
+                }
+            }
+            if accept(&out) {
+                let bad = (0..xs.len()).filter(|i| !agree.contains(i)).collect();
+                return Some((out, bad));
+            }
+        }
+    }
+    None
+}
 /// Full `KeyValid` on a serialized `(ek, dk)`: embedded `ek`, `H(ek)`, canonical `ŝ`, `s, e in [-2, 2]`,
 /// and `z` equal to the derived value.
 pub fn validate_dk_against_ek(ek: &[u8; 1184], dk: &[u8; 2400]) -> Result<(), ReleaseError> {

@@ -502,12 +502,13 @@ impl ForkEquivocationEvidence {
 /// authenticated pool entry `(slot, ek)` under `pool_root`.
 ///
 /// Requires `params.evidence_min_witnesses()` (= `2f`) distinct validly signed votes on the same
-/// `(slot, finalized_block_hash)` that lie on one degree-`f` sharing passing `KeyValid`. Every row of a
-/// release share has exactly one slot (the secret at 0) and `KeyValid` binds it, because `ek`
-/// determines `ŝ`. Among `2f` witnesses at least `f` are honest; `f` honest points plus the bound slot
-/// are `f + 1` points of a degree-`f` polynomial, so the witness polynomial is the true one and an
-/// honest accused share always matches it. (The previous packed version left padding slots unbound,
-/// which let `f` validators frame honest ones; there are no padding slots here.)
+/// `(slot, finalized_block_hash)` that all lie on one sharing of the stored degree `f + ell_s - 1`
+/// passing `KeyValid`. Every block of a release share has `ell_s` slots and `KeyValid` binds all of
+/// them, because `ek` determines `ŝ` and `ell_s` divides 768 (no padding slots). Among `2f`
+/// witnesses at least `f` are honest; `f` honest points plus the `ell_s` bound slots are
+/// `degree + 1` points, so the witness polynomial is the true one and an honest accused share
+/// always matches it. (The first packed version left padding slots unbound, which let `f`
+/// validators frame honest ones.)
 #[derive(Clone, Debug)]
 pub struct InvalidShareEvidence {
     pub pool_entry: PoolPublicEntry,
@@ -571,15 +572,15 @@ impl InvalidShareEvidence {
         let rep = params
             .release_attributed(&self.pool_entry.ek, &witness_shares)
             .ok()?;
-        if !rep.bad_validators.is_empty() {
+        if rep.agreeing != witness_shares.len() {
             return None;
         }
         if validate_dk_against_ek(&self.pool_entry.ek, &rep.dk).is_err() {
             return None;
         }
 
-        // Interpolate the witness polynomial at the accused point and compare all 768 rows.
-        let check_rows = 768;
+        // Interpolate the witness polynomials at the accused point and compare every block.
+        let check_rows = params.blocks();
         let all_xs = parties(params.n);
         let base_xs: Vec<F> = witness_shares[..params.degree() + 1]
             .iter()
@@ -853,7 +854,7 @@ impl BftHarness {
             verified_shares.push(sh);
         }
 
-        let ReleaseReport { dk, bad_validators } = params.release_attributed(&pool_entry.ek, &verified_shares)?;
+        let ReleaseReport { dk, bad_validators, .. } = params.release_attributed(&pool_entry.ek, &verified_shares)?;
 
         // Build `InvalidShareEvidence` for every bad validator when enough clean witnesses voted.
         // Evidence is included only if it verifies; nothing in the release path asserts.

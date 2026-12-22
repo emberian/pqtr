@@ -379,6 +379,8 @@ pub struct TypeSpec {
 #[derive(Clone, Debug)]
 pub enum Kind {
     KeyGen { rhos: Vec<[u8; 32]>, main_rows: usize },
+    /// Packed key generation; everything about it is in [`Plan::packed`].
+    KeyGenPacked,
     Refresh,
     Reshare,
 }
@@ -397,6 +399,8 @@ pub struct Plan {
     /// Key generation: per collector (by member index), its basis of `2 * degree + 1` members and
     /// their Lagrange coefficients at 0.
     square: Vec<(Vec<Pid>, Vec<F>)>,
+    /// Packed key generation: its layout and public tables.
+    pub(crate) packed: Option<Box<crate::packed::Packed>>,
 }
 
 impl Plan {
@@ -433,7 +437,7 @@ impl Plan {
             }
             _ => Vec::new(),
         };
-        Self { session, kind, committees, types, relay, points, member_of, extractors, square }
+        Self { session, kind, committees, types, relay, points, member_of, extractors, square, packed: None }
     }
 
     /// Key generation: the members that send square shares to the collector with member index
@@ -485,6 +489,7 @@ impl Plan {
     /// dispute; nothing after them can.
     pub fn schedule(&self) -> Vec<Round> {
         match self.kind {
+            Kind::KeyGenPacked => self.packed().schedule(),
             Kind::KeyGen { .. } => vec![Round::Deal, Round::Square, Round::Announce, Round::Commit, Round::Reveal, Round::Check],
             Kind::Refresh | Kind::Reshare => vec![Round::Deal, Round::Commit, Round::Reveal, Round::Check],
         }
@@ -505,18 +510,28 @@ impl Plan {
 
     /// The coin with index `i`: `Err` lists the parties whose opening is missing or wrong.
     pub(crate) fn coin(&self, chain: &Chain, i: u8) -> Result<Hash, BTreeSet<Pid>> {
-        debug_assert_eq!(i, 0);
-        public_coin(self, chain)
+        match self.kind {
+            Kind::KeyGenPacked => crate::packed::public_coin(self, chain, i),
+            _ => public_coin(self, chain),
+        }
     }
 
     fn check(&self, chain: &Chain) -> Result<(), CheckFailure> {
-        check_values(self, chain)
+        match &self.packed {
+            Some(pk) => crate::packed::check_values(self, pk, chain),
+            None => check_values(self, chain),
+        }
+    }
+
+    /// The packed layout of a packed key-generation session.
+    pub fn packed(&self) -> &crate::packed::Packed {
+        self.packed.as_deref().expect("a packed session")
     }
 
 }
 
 /// A SHAKE256 output stream, read one rate block at a time.
-struct Tape {
+pub(crate) struct Tape {
     reader: sha3::Shake256Reader,
     buf: [u8; 136],
     pos: usize,
@@ -536,6 +551,21 @@ impl Tape {
         Self::from_reader(h.finalize_xof())
     }
 
+    /// The stream of dealt values that a dealer and one recipient share (the recipient gets `seed`
+    /// in the dealer's message). The seed is fresh in every session.
+    pub(crate) fn stream(seed: &[F]) -> Self {
+        let mut h = Shake256::default();
+        h.update(b"pqtr/mpc/v2/deal-stream");
+        for x in seed {
+            h.update(&x.0.to_le_bytes());
+        }
+        Self::from_reader(h.finalize_xof())
+    }
+
+    pub(crate) fn fields(&mut self, n: usize) -> Vec<F> {
+        (0..n).map(|_| self.field()).collect()
+    }
+
     fn from_reader(reader: sha3::Shake256Reader) -> Self {
         Self { reader, buf: [0; 136], pos: 136 }
     }
@@ -551,7 +581,7 @@ impl Tape {
         }
     }
 
-    fn new(session: &Hash, seed: &[u8; 32], label: &[u8]) -> Self {
+    pub(crate) fn new(session: &Hash, seed: &[u8; 32], label: &[u8]) -> Self {
         let mut h = Shake256::default();
         h.update(b"pqtr/mpc/v2/tape");
         h.update(session);
@@ -561,7 +591,7 @@ impl Tape {
         Self::from_reader(h.finalize_xof())
     }
 
-    fn field(&mut self) -> F {
+    pub(crate) fn field(&mut self) -> F {
         loop {
             let mut b = [0u8; 2];
             self.read(&mut b);
@@ -572,7 +602,7 @@ impl Tape {
         }
     }
 
-    fn bytes32(&mut self) -> [u8; 32] {
+    pub(crate) fn bytes32(&mut self) -> [u8; 32] {
         let mut b = [0u8; 32];
         self.read(&mut b);
         b
@@ -587,16 +617,18 @@ fn ext_from_rows(rows: &[F]) -> Ext {
 
 /// One participant's honest program. Holds only this participant's seed and state.
 pub struct Party<'p> {
-    plan: &'p Plan,
+    pub(crate) plan: &'p Plan,
     pub me: Pid,
-    seed: [u8; 32],
+    pub(crate) seed: [u8; 32],
     /// Per type: this party's extracted rows (empty if it is not a target of the type).
     rows: Vec<Vec<F>>,
     /// Key generation: the mask seed of each pair this party is in. The seeds this party chooses
     /// come from its tape; the others arrive with the deals.
     pair_seeds: BTreeMap<Pid, Vec<F>>,
-    complaint: bool,
+    pub(crate) complaint: bool,
     erased: bool,
+    /// Packed key generation: this party's state.
+    pub(crate) pk: Option<Box<crate::packed::PkState>>,
 }
 
 /// What a party still holds, by size: what an adversary that corrupts it at this moment finds.
@@ -621,7 +653,7 @@ impl<'p> Party<'p> {
                 pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
             }
         }
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, pk: None }
     }
 
     /// One round of this party's program: its point-to-point messages and its chain post.
@@ -630,6 +662,9 @@ impl<'p> Party<'p> {
     /// adversaries that rerun a corrupt party's program all go through this one function.
     pub fn step(&mut self, round: Round, inbox: &(dyn Fn(Round) -> BTreeMap<Pid, Vec<F>> + Sync), chain: &Chain) -> Outgoing {
         let plan = self.plan;
+        if let Some(pk) = plan.packed.as_deref() {
+            return crate::packed::step(self, pk, round, inbox, chain);
+        }
         let keygen = plan.keygen_rows().is_some();
         let (p2p, post) = match round {
             Round::Deal => (self.deal(), None),
@@ -666,13 +701,16 @@ impl<'p> Party<'p> {
             s.zeroize();
         }
         self.pair_seeds.clear();
+        if let Some(pk) = self.pk.as_mut() {
+            pk.erase();
+        }
         self.erased = true;
     }
 
     pub fn footprint(&self) -> Footprint {
         Footprint {
             seed: !self.erased,
-            rows: self.rows.iter().map(Vec::len).sum(),
+            rows: self.rows.iter().map(Vec::len).sum::<usize>() + self.pk.as_ref().map_or(0, |pk| pk.rows_held()),
             pair_seeds: self.pair_seeds.len(),
             ..Footprint::default()
         }
@@ -1064,6 +1102,7 @@ pub enum CheckFailure {
     NonZero { family: usize, target: usize },
     CrossMismatch { family: usize },
     SquareCheck,
+    Packed(crate::packed::PackedCheck),
 }
 
 fn check_values(plan: &Plan, chain: &Chain) -> Result<(), CheckFailure> {
@@ -1749,6 +1788,34 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
                 None => SessionResult::OutputUndecodable,
             }
         }
+        (Kind::KeyGenPacked, OutputInput::KeyGen) => {
+            let pk = plan.packed();
+            if pk.announced(&net.chain).insufficient {
+                return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult::default() };
+            }
+            // The check round is final: everyone erases all but the stored blocks and the committed
+            // opening. Only then does any opening leave a party.
+            net.erase(&mut parties);
+            for round in pk.output_rounds() {
+                let outs = net.step_all(&mut parties, round);
+                let fps = net.footprints(&parties);
+                net.round(round, outs, &fps, adv, traffic);
+            }
+            let (rows, slashed) = match pk.claim_accepted(plan, &net.chain) {
+                Some(rows) => (rows, BTreeSet::new()),
+                None => {
+                    let outs = net.step_all(&mut parties, Round::ChainOpen);
+                    let fps = net.footprints(&parties);
+                    net.round(Round::ChainOpen, outs, &fps, adv, traffic);
+                    match pk.chain_open(plan, &net.chain) {
+                        Some(found) => found,
+                        None => return SessionResult::OutputUndecodable,
+                    }
+                }
+            };
+            let s_hat = parties.iter().filter_map(|(&p, party)| party.pk.as_ref()?.kept.as_ref().map(|k| (p, k.stored.clone()))).collect();
+            SessionResult::Done { value: OutputValue::KeyGen { t_hat: pk.keys_t_hat(&rows), s_hat }, slashed }
+        }
         (Kind::Refresh, OutputInput::Stored(stored)) => {
             let mut out = BTreeMap::new();
             for (&p, party) in &parties {
@@ -1807,7 +1874,7 @@ fn decode_open(plan: &Plan, chain: &Chain, com: &Committee, rows: usize) -> Opti
     if rows == 0 {
         return Some((Vec::new(), slashed));
     }
-    let (out, bad) = crate::release::decode_columns(&xs, com.degree + 1, &cols, &plan.session)?;
+    let (out, bad) = crate::release::decode_columns(&xs, com.degree + 1, &[F(0)], &cols, &plan.session)?;
     slashed.extend(bad.into_iter().map(|i| who[i]));
     Some((out, slashed))
 }

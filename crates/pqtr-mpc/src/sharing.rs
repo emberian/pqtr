@@ -6,6 +6,12 @@ use crate::{
 };
 use zeroize::Zeroizing;
 
+/// Slot points of a packed sharing of width `w`: `0, q - 1, q - 2, ...`. They differ from the
+/// member points `1 ..= n` while `n + w <= q`. A sharing of width 1 keeps its secret at 0.
+pub fn slot_points(w: usize) -> Vec<F> {
+    (0..w).map(|u| F(0) - F(u as u16)).collect()
+}
+
 pub fn parties(n: usize) -> Vec<F> {
     (1..=n).map(|i| F(i as u16)).collect()
 }
