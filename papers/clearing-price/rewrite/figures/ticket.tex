@@ -1,0 +1,20 @@
+% Alice's ticket at eight levels: random order (1, sell), her order (4, buy), string (3, flip).
+\begin{tikzpicture}[x=1cm,y=1cm]
+\def\w{0.62}
+\newcommand\vect[3]{% y, position of the one, side bit
+  \foreach \i in {0,...,7} {
+    \ifnum\i=#2 \fill[black!18] (\w*\i,#1) rectangle (\w*\i+\w,#1-0.46);\fi
+    \draw (\w*\i,#1) rectangle (\w*\i+\w,#1-0.46);
+    \node[font=\scriptsize] at (\w*\i+0.5*\w,#1-0.23) {\ifnum\i=#2 1\else 0\fi};}
+  \draw (\w*8+0.35,#1) rectangle (\w*9+0.35,#1-0.46);
+  \node[font=\scriptsize] at (\w*8.5+0.35,#1-0.23) {#3};}
+\foreach \i in {0,...,7} \node[lbl] at (\w*\i+0.5*\w,0.17) {\i};
+\node[lbl] at (\w*8.5+0.35,0.17) {side};
+\vect{0}{1}{1}
+\vect{-1.75}{4}{0}
+\node[font=\scriptsize,anchor=west,align=left] at (\w*9+0.5,-0.23) {the ticket:\\sell at 1};
+\node[font=\scriptsize,anchor=west,align=left] at (\w*9+0.5,-1.98) {the order:\\buy at 4};
+\draw[->] (\w*1.5,-0.52) -- (\w*4.5,-1.69);
+\draw[->] (\w*8.5+0.35,-0.52) -- (\w*8.5+0.35,-1.69);
+\node[draw,line width=0.9pt,fill=white,font=\scriptsize,inner sep=3pt] at (\w*5.9,-0.98) {public: add 3, flip};
+\end{tikzpicture}
