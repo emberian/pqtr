@@ -1014,16 +1014,24 @@ fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
     }
     assert_eq!(*kings.borrow(), vec![3, 4, 4, 4, 4], "a benched king is replaced by the next member that is not benched");
 
-    // Benched members that post nothing. `silent` of the three benched ones stay out; a root in
-    // the round of the opening does not make a benched member count either.
-    for (silent, to_the_chain) in [(1usize, false), (2, true), (3, true), (3, true)] {
+    // Benched members that post nothing. `silent` of the three benched ones stay out. Member 3
+    // does not stay out quietly: it posts an opening that is not the one it committed to, or
+    // sends the king something and so posts a round root, as a member that is not benched
+    // would. Neither makes it count.
+    for (silent, a_root, to_the_chain) in [(1usize, false, false), (2, true, true), (3, true, true), (3, false, true)] {
         let mut adv = adversary(&corrupt, |ctx, me, mut out| {
             let pk = ctx.plan.packed();
             assert!(pk.benched.contains(&me));
             if ctx.round == Round::OSend && corrupt[..silent].contains(&me) {
-                out.post = None;
-                if me == 3 {
-                    out.p2p.push((pk.mem[pk.open_king], vec![F(0); 4]));
+                let opening = out.post.take();
+                match (me, opening) {
+                    (3, _) if a_root => out.p2p.push((pk.mem[pk.open_king], vec![F(0); 4])),
+                    (3, Some(PostBody::Fields(mut body))) => {
+                        let last = body.len() - 1;
+                        body[last] = body[last] + F(1);
+                        out.post = Some(PostBody::Fields(body));
+                    }
+                    _ => {}
                 }
             }
             out
@@ -1031,7 +1039,9 @@ fn a_member_sends_an_opening_to_the_chain_by_its_silence_once() {
         let out = p.generate_keys_with(&random32(), &[random32(), random32()], &mut adv, &mut store).unwrap();
         let r = &out.report;
         assert_eq!(r.traffic.by_round.contains_key(&Round::ChainOpen), to_the_chain, "{silent} benched members stay out");
-        // A root where its program posts an opening is a post that the chain shows to be wrong.
+        assert_eq!(r.traffic.by_round.contains_key(&Round::KingPost), !to_the_chain, "the king is asked for a claim exactly when nine take part");
+        // A root, or an opening that is not the committed one, where its program posts its
+        // opening: a post that the chain shows to be wrong.
         assert_eq!(r.slashed, BTreeSet::from([3]));
         assert_eq!(r.absent, corrupt[1..silent].iter().copied().collect());
         assert!(r.benched.is_empty() && r.attempts.len() == 1);
@@ -1720,4 +1730,75 @@ fn release_tolerates_exactly_n_minus_2f_minus_1_missing_or_wrong_voters() {
             }
         }
     }
+}
+
+/// Wrong votes that hide together. A wrong column is hidden in a draw if the weights are
+/// orthogonal to its error. If the corrupt voters choose their errors as multiples of one
+/// vector, one such draw (probability `1/3329`) hides all of them at once: the true
+/// candidate's agreeing set is then every vote, the `f` wrong ones are beyond its unique
+/// radius, and the candidate does not decode. Found by the proof lane; the bound of the packed
+/// report (a product over the hidden columns) does not hold against chosen votes.
+///
+/// What saves the release is a fresh draw, and each multiplicity has its own eight
+/// (`DRAWS_PER_STAGE`): with seven such draws handed to the decoder at every multiplicity it
+/// still returns the key and names the wrong voters, and with eight it fails.
+#[test]
+fn wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight() {
+    use crate::release::{DRAWS_PER_STAGE, MAX_MULTIPLICITY, list_decode_columns_drawing};
+    let p = Params::packed(31).unwrap();
+    let (n, f, d) = (p.n(), p.f(), p.degree());
+    let (ek, shares, s_hat) = synthetic_packed_key(p);
+    let rows = p.blocks();
+    // One error vector over the block rows, scaled per voter.
+    let delta = random(rows).to_vec();
+    let cols_owned: Vec<Vec<F>> = shares.iter().map(|s| s.fields()[..rows].iter().zip(&delta).map(|(&v, &e)| if s.index() < f { v + F(s.index() as u16 + 1) * e } else { v }).collect()).collect();
+    let cols: Vec<&[F]> = cols_owned.iter().map(|c| &c[..]).collect();
+    let xs = parties(n);
+    let slots = slot_points(p.stored_width());
+    let valid = |out: &[F]| validate_short_s_and_e(&ek, &mut out.to_vec()).is_ok();
+    // Weights orthogonal to the error vector: random but for one coordinate.
+    let pivot = delta.iter().position(|e| e.0 != 0).unwrap();
+    let hiding = || {
+        let mut w = random(rows).to_vec();
+        w[pivot] = F(0);
+        w[pivot] = F(0) - dot(&w, &delta) * delta[pivot].inv();
+        assert_eq!(dot(&w, &delta), F(0));
+        w
+    };
+    for (bad_draws, released) in [(DRAWS_PER_STAGE - 1, true), (DRAWS_PER_STAGE, false)] {
+        // At every multiplicity the first `bad_draws` draws hide the wrong votes.
+        let mut seen = 0;
+        let mut draw = || {
+            seen += 1;
+            if (seen - 1) % DRAWS_PER_STAGE < bad_draws { hiding() } else { random(rows).to_vec() }
+        };
+        let got = list_decode_columns_drawing(&xs, d, &slots, &cols, 2 * f + 1, 2 * f + 1, &valid, &ek, &mut draw);
+        assert!(seen <= DRAWS_PER_STAGE * MAX_MULTIPLICITY);
+        match got {
+            Some((out, bad)) => {
+                assert!(released, "decoded although every draw of a multiplicity hid the wrong votes");
+                assert_eq!((&out[..], bad), (&s_hat[..], (0..f).collect()));
+            }
+            None => assert!(!released, "seven hiding draws at a multiplicity left no draw to decode with"),
+        }
+    }
+}
+
+/// The challenge of the last fold of the square check must not be a point of the real pairs:
+/// there, and only there, the random pair that blinds the three openings has weight zero.
+#[test]
+fn the_random_pair_of_the_square_check_has_weight_zero_exactly_at_the_points_of_the_real_pairs() {
+    use crate::packed::{exposing_challenge, lagrange_at};
+    let total = 7;
+    for v in 0..40u16 {
+        let r = Ext::from_base(F(v));
+        // (At the pair's own point the weight is one, and r = 0 is no node.)
+        assert_eq!(exposing_challenge(total, r), (1..total as u16).contains(&v), "{v}");
+        assert_eq!(lagrange_at(total, r)[total - 1].is_zero(), (1..total as u16).contains(&v), "{v}");
+    }
+    let mut limbs = [F(0); EXT_DEG];
+    (limbs[0], limbs[1]) = (F(3), F(1));
+    assert!(!exposing_challenge(total, Ext(limbs)) && !lagrange_at(total, Ext(limbs))[total - 1].is_zero());
+    // An honest session does not meet such a challenge, and has the abort reason if it did.
+    let _ = AbortReason::ExposingChallenge;
 }

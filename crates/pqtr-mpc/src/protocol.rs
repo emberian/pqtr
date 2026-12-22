@@ -2199,6 +2199,10 @@ pub enum AbortReason {
     Check(CheckFailure),
     /// Too few usable rows (y = 0 rows); a fresh run with no blame.
     InsufficientRows,
+    /// Packed key generation: the challenge of the last fold of the square check fell on a
+    /// point of the real pairs ([`crate::packed::Packed::fold_exposes`]; probability below
+    /// `2^-140` per session). Nothing was opened; a fresh run with no blame.
+    ExposingChallenge,
 }
 
 pub enum SessionResult {
@@ -2466,6 +2470,9 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
     // ---- Abortable phase: every round of the schedule, each coin drawn after what it checks. ----
     let trace = std::env::var_os("PQTR_TRACE").is_some();
     for round in plan.schedule() {
+        if round == Round::Check && plan.packed.as_deref().is_some_and(|pk| pk.fold_exposes(plan, &net.chain)) {
+            return SessionResult::Aborted { reason: AbortReason::ExposingChallenge, dispute: DisputeResult { pairs: plan.complaint_pairs(&net.chain), ..DisputeResult::default() } };
+        }
         let t0 = std::time::Instant::now();
         let outs = net.step_all(round);
         let t1 = std::time::Instant::now();

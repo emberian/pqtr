@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mutation runs for the rules of 2026-12-22 (release count, silence against wrong posts, fault
-records, the bench of the opening, the claim guard, salted leaves, closed rounds, and the bounds
-on what a party stores and computes).
+records, the bench of the opening, the claim guard, salted leaves, closed rounds, the bounds
+on what a party stores and computes, finality of rounds, the acceptance rule of the packed
+release, and the quorum of the opening).
 
 Each mutant is one exact replacement in one source file. The runner applies it, runs the lib
 tests of the crate, records which tests fail, and puts the file back. A mutant that fails no
@@ -107,9 +108,9 @@ MUTANTS = [
     ("M28", "opening: a benched member still reveals its coin of the claim check", "packed.rs",
      "            if party.erased && !pk.benched.contains(&me) {",
      "            if party.erased {"),
-    ("M29", "opening: the claim is accepted with more than t members missing (N15)", "packed.rs",
-     "        if ready.len() + self.t < self.m() {\n            return None;\n        }",
-     ""),
+    ("M29", "opening: the claim is taken while at most t members are missing (the rule before; N15)", "packed.rs",
+     "ready > self.t && ready + self.chain_opened(plan, chain).len() >= self.opening_quorum()",
+     "ready > self.t && ready + self.chain_opened(plan, chain).len() + self.t >= self.m()"),
     ("M30", "leaves: the leaf does not contain the salt", "protocol.rs",
      "        out.extend_from_slice(salt);\n        out\n    }",
      "        let _ = salt;\n        out\n    }"),
@@ -155,6 +156,61 @@ MUTANTS = [
     ("M35", "release: 2f agreeing votes are enough", "lib.rs",
      "    pub fn release_quorum(self) -> usize {\n        2 * self.f + 1\n    }",
      "    pub fn release_quorum(self) -> usize {\n        2 * self.f\n    }"),
+    # Finality, the acceptance rule of the packed release, the quorum of the opening (lane mpc-code3).
+    ("M45", "a party acts for a round on a chain in which an earlier round is not final", "protocol.rs",
+     "        if !plan.final_before(chain, round) {\n            return Outgoing::default();\n        }\n",
+     ""),
+    ("M46", "the chain admits a post of a round that is final", "protocol.rs",
+     "        if self.finals.contains(&post.round) {\n            return false;\n        }\n",
+     ""),
+    ("M47", "a party lists what is missing of a round that is not final", "protocol.rs",
+     "        if !self.plan.final_before(chain, complain) {\n            return None;\n        }\n",
+     ""),
+    ("M48", "a party answers complaints before the complaint round is final", "protocol.rs",
+     "        if !self.plan.complaint_rounds(round).is_some_and(|(_, answer)| self.plan.final_before(chain, answer)) {\n            return out;\n        }\n",
+     ""),
+    ("M49", "a dispute is judged on a chain whose dispute round is not final", "protocol.rs",
+     "    if !plan.final_before(chain, Round::Dispute) || !chain.is_final(Round::Dispute) {\n        return None;\n    }\n",
+     ""),
+    ("M50", "a step does not close the point-to-point rounds it reads", "protocol.rs",
+     "            self.closed.extend(before.into_iter().filter(|r| r.is_p2p()));",
+     "            let _ = before;"),
+    ("M51", "release: a candidate of the list decoder is taken on fewer than 2f + 1 votes", "release.rs",
+     "Some((out, good)) if good.len() >= quorum && accept(&out) =>",
+     "Some((out, good)) if accept(&out) =>"),
+    ("M52", "opening: a benched member's opening on the chain does not count", "packed.rs",
+     "ready > self.t && ready + self.chain_opened(plan, chain).len() >= self.opening_quorum()",
+     "ready > self.t && ready >= self.opening_quorum()"),
+    ("M53", "opening: a claim is checked with a coin of t members or fewer", "packed.rs",
+     "ready > self.t && ready + self.chain_opened(plan, chain).len() >= self.opening_quorum()",
+     "ready + self.chain_opened(plan, chain).len() >= self.opening_quorum()"),
+    ("M54", "opening: a member that stays out of an opening that goes to the chain for want of members is not benched", "packed.rs",
+     "            benched.extend((0..self.m()).filter(|j| !self.benched.contains(j)).map(|j| self.mem[j]).filter(|p| !took_part.contains(p)));\n",
+     ""),
+    ("M55", "opening: an opening on the chain that is not the committed one counts", "packed.rs",
+     "                Some(PostBody::Fields(body)) if self.opening_is_authentic(plan, chain, j, body) => Some((j, body)),\n                _ => None,",
+     "                Some(PostBody::Fields(body)) => Some((j, body)),\n                _ => None,"),
+    ("M56", "opening: the rounds of the claim are run although too few take part", "protocol.rs",
+     "                if enough {\n                    let outs = net.step_all(round);",
+     "                if enough || true {\n                    let outs = net.step_all(round);"),
+    ("M57", "KeyValid: a coefficient of 3 or -3 is in range", "release.rs",
+     "    v.0.wrapping_sub(3).ct_lt(&(Q - 5))",
+     "    v.0.wrapping_sub(4).ct_lt(&(Q - 7))"),
+    ("M58", "opening: a benched member posts its opening a second time in the fallback", "packed.rs",
+     "        Round::ChainOpen if pk.benched.contains(&me) && chain.posted(Round::OSend, party.me) => {}\n",
+     ""),
+    ("M60", "release: only the first multiplicity of the list decoder draws again", "release.rs",
+     "        reached = min_agree;\n        let mut draws = 0;\n        loop {",
+     "        reached = min_agree;\n        let mut draws = if s > 1 { DRAWS_PER_STAGE } else { 0 };\n        loop {"),
+    ("M62", "release: one draw of weights per multiplicity", "release.rs",
+     "            if !undecoded || draws >= DRAWS_PER_STAGE {",
+     "            if !undecoded || draws >= 1 {"),
+    ("M61", "square check: only the first real point counts as an exposing challenge", "packed.rs",
+     "    (1..total).any(|i| r == Ext::from_base(F(i as u16)))",
+     "    (1..2).any(|i| r == Ext::from_base(F(i as u16)))"),
+    ("M59", "opening: a benched member sends its opening to the king and not to the chain", "packed.rs",
+     "        Round::OSend if pk.benched.contains(&me) => post = st.kept.as_ref().map(|k| PostBody::Fields(k.opening.clone())),\n",
+     ""),
 ]
 
 

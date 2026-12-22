@@ -674,6 +674,20 @@ impl Packed {
         ready > self.t && ready + self.chain_opened(plan, chain).len() >= self.opening_quorum()
     }
 
+    /// Would the three openings of the square check show an unblinded value? The last level of
+    /// the compression folds its pairs together with one random pair, at the point after
+    /// theirs, by Lagrange weights at the level's challenge `r`. If `r` is one of the points of
+    /// the real pairs (a base-field element `1..total`; probability below `total / 3329^13`),
+    /// the weight of the random pair is zero and the folded pair that everyone opens in the
+    /// check round is one of the real ones: a public combination of the bit candidates. Such a
+    /// session opens nothing and is run again, with nobody to blame (Goyal and Song 2020,
+    /// Protocol 5, has the same abort). `false` while that level's coin is not on the chain.
+    pub fn fold_exposes(&self, plan: &Plan, chain: &Chain) -> bool {
+        let last = self.levels.len();
+        let Some(level) = self.levels.last() else { return false };
+        public_coin(plan, chain, last as u8).is_ok_and(|coin| exposing_challenge(level.total, fold_challenge(&coin)))
+    }
+
     /// The coin of the claim check: commit-reveal over the members that take part in the opening.
     /// That set is fixed before the king posts, and every one of them has to reveal, so nobody
     /// can choose among several coins by choosing who reveals.
@@ -962,6 +976,12 @@ pub(crate) fn fold_challenge(coin: &Hash) -> Ext {
 }
 
 /// The Lagrange basis on the points `1 ..= n`, evaluated at `r`.
+/// Is `r` one of the points `1..total` of a level's real groups, at which the random pair of
+/// the last level (at point `total`) gets weight zero?
+pub(crate) fn exposing_challenge(total: usize, r: Ext) -> bool {
+    (1..total).any(|i| r == Ext::from_base(F(i as u16)))
+}
+
 pub(crate) fn lagrange_at(n: usize, r: Ext) -> Vec<Ext> {
     let pts: Vec<F> = (1..=n).map(|i| F(i as u16)).collect();
     let w = crate::sharing::weights(&pts);
@@ -1425,6 +1445,8 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
                 p2p = bodies.into_iter().enumerate().map(|(j, b)| (pk.mem[j], b)).collect();
             }
         }
+        // Nothing is opened in a session whose last fold would show an unblinded pair.
+        Round::Check if pk.fold_exposes(party.plan, chain) => {}
         Round::Check => {
             let last = pk.levels.len();
             if gs_advance(pk, st, last, inbox, chain, party.plan, &mut complaint)

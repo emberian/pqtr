@@ -320,11 +320,16 @@ pub const MAX_MULTIPLICITY: usize = 24;
 /// At each step one combination of the rows, with weights drawn here by the decoder, is list
 /// decoded (Guruswami–Sudan). A candidate gives a set of agreeing columns, and the rows are decoded
 /// from those columns alone, within their unique radius. That matters when a wrong column hides
-/// in the combination (probability `1/3329` each): it is in the agreeing set and is corrected
-/// there like any error, as long as the hidden columns are at most half of what the set has
-/// beyond `d + 1`. Beyond that the candidate does not decode and fresh weights are drawn (eight
-/// draws per call at most). The weights are local, so no voter can aim at them, and the outcome
-/// does not depend on them: `accept` (`KeyValid`) admits one key.
+/// in the combination: it is in the agreeing set and is corrected there like any error, as long
+/// as the hidden columns are at most half of what the set has beyond `d + 1`. Beyond that the
+/// candidate does not decode and fresh weights are drawn, **up to [`DRAWS_PER_STAGE`] times at
+/// each multiplicity**. One wrong column hides with probability `1/3329`, and so do all of them
+/// together if their voters chose them as multiples of one vector: per draw the true candidate
+/// fails to decode with probability at most about `1/3329` against chosen votes (not the
+/// product over the columns), and a multiplicity that reaches the right votes fails eight
+/// times in a row with probability about `3329^-8`, whatever happened at the multiplicities
+/// before it. The weights are local, so no voter can aim at them, and the outcome does not
+/// depend on them: `accept` (`KeyValid`) admits one key.
 ///
 /// **A candidate is taken only if at least `quorum` columns lie on its rows and `accept` holds
 /// of its values; otherwise the search goes on**, with the next candidate of the list, the next
@@ -336,14 +341,27 @@ pub const MAX_MULTIPLICITY: usize = 24;
 /// comes first in a list can end the search without them.
 pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], floor: usize, quorum: usize, accept: &dyn Fn(&[F]) -> bool, context: &[u8]) -> Option<(Buffer, BTreeSet<usize>)> {
     let rows = cols.first()?.len();
+    list_decode_columns_drawing(xs, d, targets, cols, floor, quorum, accept, context, &mut || crate::sharing::random(rows).to_vec())
+}
+
+/// Draws of weights at one multiplicity of [`list_decode_columns`], while a candidate of the
+/// list does not decode.
+pub const DRAWS_PER_STAGE: usize = 8;
+
+/// [`list_decode_columns`] with the weights of each draw taken from `draw` (the decoder draws
+/// them itself; a test hands it the draws it wants to see decoded).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn list_decode_columns_drawing(xs: &[F], d: usize, targets: &[F], cols: &[&[F]], floor: usize, quorum: usize, accept: &dyn Fn(&[F]) -> bool, context: &[u8], draw: &mut dyn FnMut() -> Vec<F>) -> Option<(Buffer, BTreeSet<usize>)> {
+    cols.first()?;
     let m = xs.len();
-    let (mut reached, mut draws) = (m + 1, 0);
+    let mut reached = m + 1;
     for s in 1..=MAX_MULTIPLICITY {
         let Some(min_agree) = crate::gs::smallest_agreement(m, d, floor.max(d + 1), s).filter(|a| *a < reached) else { continue };
         reached = min_agree;
+        let mut draws = 0;
         loop {
             draws += 1;
-            let weights = crate::sharing::random(rows);
+            let weights = Zeroizing::new(draw());
             let combined: Vec<F> = cols.iter().map(|c| dot(c, &weights)).collect();
             let agreement = |cand: &[F]| -> Vec<usize> { (0..m).filter(|&i| cand[i] == combined[i]).collect() };
             let mut candidates: Vec<Vec<usize>> = crate::gs::list_decode(xs, d, min_agree, &combined, s).iter().map(|c| agreement(c)).collect();
@@ -356,7 +374,7 @@ pub(crate) fn list_decode_columns(xs: &[F], d: usize, targets: &[F], cols: &[&[F
                     None => undecoded = true,
                 }
             }
-            if !undecoded || draws >= 8 {
+            if !undecoded || draws >= DRAWS_PER_STAGE {
                 break;
             }
         }
@@ -399,14 +417,19 @@ pub(crate) fn validate_short_s_and_e(ek: &[u8; 1184], s: &mut [F]) -> Result<(),
     ring::Matrix::expand(ek[1152..].try_into().unwrap()).add_product(s, &mut neg_e);
     ring::inverse(s);
     ring::inverse(&mut neg_e);
-    // Every coefficient of `s` and of `e` is looked at, whatever the others are: `v` is out of
-    // range iff `3 <= v <= q - 3`, that is iff `v - 3 < q - 5` without sign.
+    // Every coefficient of `s` and of `e` is looked at, whatever the others are.
     let mut out_of_range = subtle::Choice::from(0);
     for v in s.iter().chain(neg_e.iter()) {
-        out_of_range |= v.0.wrapping_sub(3).ct_lt(&(Q - 5));
+        out_of_range |= not_small(*v);
     }
     if bool::from(out_of_range) {
         return Err(ReleaseError::InvalidKey);
     }
     Ok(())
+}
+
+/// Is `v` outside `[-2, 2]`, the range of a coefficient of `s` or `e`? That is `3 <= v <= q - 3`,
+/// or `v - 3 < q - 5` without sign. No branch on `v`.
+pub(crate) fn not_small(v: F) -> subtle::Choice {
+    v.0.wrapping_sub(3).ct_lt(&(Q - 5))
 }

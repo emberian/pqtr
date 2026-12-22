@@ -194,6 +194,14 @@ fn z_from_shared_is_the_integer_of_r_modulo_2_to_256() {
 /// and put their own on a polynomial through them, with an `r` of their choice, get no key out:
 /// not with those `2f` votes, and not when one more honest vote makes their polynomial the unique
 /// decoding of the `2f + 1`.
+/// The range test of `KeyValid` on a coefficient of `s` or `e`, for every field element.
+#[test]
+fn a_coefficient_is_small_exactly_in_minus_two_to_two() {
+    for v in 0..Q {
+        assert_eq!(bool::from(crate::release::not_small(F(v))), v > 2 && v < Q - 2, "{v}");
+    }
+}
+
 #[test]
 fn release_fixes_z_by_2f_plus_1_agreeing_votes_and_never_releases_a_forged_r() {
     for n in [7usize, 10, 13] {
