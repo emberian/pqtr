@@ -690,3 +690,55 @@ fn price_search_exhaustive() {
     }
     assert_eq!(count, 584)
 }
+
+// Enumerate every eligible point in both extensions of GF(7).
+#[test]
+fn extension_soundness() {
+    for d in [2, 3] {
+        let mut c = cfg(7, 0, 2, 0, Bit);
+        c.field = Field::new(7, d);
+        let dom = Domain::new(c.field, 3);
+        let mut bad = Order::new(2, 0, 0, false, 1);
+        bad.w = vec![2, 6]; // sum is one, both gates fail
+        let mut checked = 0;
+        let mut hits = 0;
+        for i in 4..7u32.pow(d as u32) {
+            let t = [i % 7, i / 7 % 7, i / 49];
+            let mut e = Engine::new(c, 28);
+            e.fixture.script = vec![[1, 1, 0], t];
+            hits += usize::from(e.deal(0, &bad, &dom).is_ok());
+            checked += 1;
+        }
+        println!("degree {d}: {hits}/{checked}");
+        assert!(hits <= 6);
+    }
+}
+
+#[test]
+fn hundred_validator_faults() {
+    let c = cfg(8191, 33, 4, 0, Bit);
+    let b = vec![dot(0, true), dot(2, false), dot(3, false)];
+    let mut baseline = None;
+    for how in 0..4 {
+        let mut e = Engine::new(c, 15);
+        // Same offline tape in isolated counterfactual runs only.
+        e.stock = Some(prep::prepare(c.field, c.f, 5, 16, 15, prep::Mutation::None).unwrap());
+        if how > 0 {
+            let split = match how {
+                1 => 33,
+                2 => 0,
+                _ => 17,
+            };
+            e.fixture.wrong = (0..split).map(|i| i * 3).collect();
+            e.fixture.silent = (split..33).map(|i| i * 3).collect();
+        }
+        let r = e.run(&b).unwrap();
+        check(&e, &b, &r, None);
+        assert!(r.exposed.is_empty());
+        let transcript = opened(&e);
+        assert_eq!(
+            &transcript,
+            baseline.get_or_insert_with(|| transcript.clone())
+        );
+    }
+}
