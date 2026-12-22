@@ -1,7 +1,7 @@
 //! Traffic and time of dealer-free key generation on the message-passing engine.
 //!
 //! Usage: `cargo run --release -p pqtr-mpc --example mpc_bench [-- --n N --keys K --trials T]`.
-//! Without arguments it runs a small grid. Bytes count 12-bit field elements, 17-byte extension
+//! Without arguments it runs a small grid. Bytes count 12-bit field elements, 20-byte extension
 //! elements, 32-byte hashes, the Merkle path of every message and the signed round roots.
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_mpc::{FnAdversary, Honest, Params, Round};

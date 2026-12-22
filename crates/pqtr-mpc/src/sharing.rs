@@ -1,5 +1,5 @@
 //! Shamir sharing helpers over GF(3329): interpolation, Vandermonde extraction, and Reed–Solomon
-//! error location and decoding (Berlekamp–Massey) over GF(3329) and GF(3329^11).
+//! error location and decoding (Berlekamp–Massey) over GF(3329) and GF(3329^13).
 use crate::{
     ext::{EXT_DEG, Ext},
     field::{Buffer, F, Q, zeros},
@@ -138,7 +138,7 @@ pub fn berlekamp_massey_f(s: &[F]) -> Vec<F> {
     c
 }
 
-/// Berlekamp-Massey over GF(3329^11) for joint multi-block error location.
+/// Berlekamp-Massey over GF(3329^13) for joint multi-block error location.
 pub fn berlekamp_massey_ext(s: &[Ext]) -> Vec<Ext> {
     let mut c = vec![Ext::ZERO; s.len() + 1];
     c[0] = Ext::ONE;

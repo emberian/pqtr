@@ -119,7 +119,7 @@ impl Params {
 }
 
 /// Robustly decode the values at 0 of `rows` degree-`< k` codewords whose columns are `cols[i]` at
-/// point `xs[i]`. Joint error location over a random `GF(3329^11)` combination (weights hashed from
+/// point `xs[i]`. Joint error location over a random `GF(3329^13)` combination (weights hashed from
 /// `context` and all columns), then per-row verification on the agreeing set; rows that disagree are
 /// decoded individually. Returns the values and the indices of disagreeing columns.
 pub(crate) fn decode_columns(xs: &[F], k: usize, cols: &[&[F]], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {

@@ -1,7 +1,10 @@
-//! Degree-11 extension field K = GF(3329^11) = GF(3329)[X] / (X^11 + X + 10).
+//! Degree-13 extension field K = GF(3329^13) = GF(3329)[X] / (X^13 - 2).
 //!
-//! |K| = 3329^11 ≈ 2^128.71. A random linear check with one fresh challenge per checked row misses
-//! a nonzero error with probability 1/|K|; see `docs/reports/pqtr-mpc-fix.md` for the overall bound.
+//! |K| = 3329^13 ≈ 2^152.1. 13 divides q - 1 = 2^8 * 13 and 2 is not a 13th power
+//! (2^256 = 1492 mod 3329), so the binomial is irreducible; reduction is one doubling per high
+//! limb. A random linear check with one fresh challenge per checked row misses a nonzero error
+//! with probability 1/|K|; the compressed square check of the packed protocol loses a factor of a
+//! few hundred (`docs/reports/pqtr-mpc-pk.md`), which is why the field is larger than 128 bits.
 //! All arithmetic and Itoh-Tsujii Frobenius inversion are constant-time.
 use crate::field::{F, Q};
 use sha3::{
@@ -15,9 +18,9 @@ use std::{
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 use zeroize::{Zeroize, Zeroizing};
 
-pub const EXT_DEG: usize = 11;
-/// Packed wire size of one extension-field element: ceil(11 * 12 / 8) = 17 bytes.
-pub const EXT_BYTES: usize = 17;
+pub const EXT_DEG: usize = 13;
+/// Packed wire size of one extension-field element: ceil(13 * 12 / 8) = 20 bytes.
+pub const EXT_BYTES: usize = 20;
 
 #[derive(Copy, Clone, Default, Debug, PartialEq, Eq)]
 pub struct Ext(pub [F; EXT_DEG]);
@@ -50,22 +53,10 @@ impl ConditionallySelectable for Ext {
     }
 }
 
-// Precomputed Frobenius linear operator phi(a) = a^q mod (X^11 + X + 10).
+// Precomputed Frobenius linear operator phi(a) = a^q mod (X^13 - 2).
 // Column j holds (X^j)^q = (X^q)^j.
 static FROB_COLS: LazyLock<[Ext; EXT_DEG]> = LazyLock::new(|| {
-    let x = Ext([
-        F(0),
-        F(1),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-    ]);
+    let x = Ext::X;
     let x_q = x.pow_u64(Q as u64);
     let mut cols = [Ext::ZERO; EXT_DEG];
     let mut cur = Ext::ONE;
@@ -78,19 +69,13 @@ static FROB_COLS: LazyLock<[Ext; EXT_DEG]> = LazyLock::new(|| {
 
 impl Ext {
     pub const ZERO: Self = Self([F(0); EXT_DEG]);
-    pub const ONE: Self = Self([
-        F(1),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-        F(0),
-    ]);
+    pub const ONE: Self = Self::from_base(F(1));
+    /// The generator `X` of the extension.
+    pub const X: Self = {
+        let mut limbs = [F(0); EXT_DEG];
+        limbs[1] = F(1);
+        Self(limbs)
+    };
 
     #[inline]
     pub const fn from_base(x: F) -> Self {
@@ -116,7 +101,7 @@ impl Ext {
         res
     }
 
-    /// Frobenius endomorphism a -> a^3329 in GF(3329^11).
+    /// Frobenius endomorphism a -> a^3329 in GF(3329^13).
     pub fn frobenius(self) -> Self {
         let cols = &*FROB_COLS;
         let mut sums = [0u32; EXT_DEG];
@@ -134,7 +119,7 @@ impl Ext {
     }
 
     /// Constant-time Itoh-Tsujii multiplicative inverse via the field norm
-    /// N(a) = a^(1 + q + q^2 + ... + q^10) in GF(3329).
+    /// N(a) = a^(1 + q + q^2 + ... + q^12) in GF(3329).
     /// Returns ZERO on ZERO input, matching F::inv().
     pub fn inv(self) -> Self {
         let mut conj_prod = Self::ONE;
@@ -156,25 +141,25 @@ impl Ext {
         Self(out)
     }
 
-    /// Pack 11 canonical 12-bit limbs into 17 bytes (little-endian, top 4 bits zero).
+    /// Pack 13 canonical 12-bit limbs into 20 bytes (little-endian, top 4 bits zero).
     pub fn encode(self) -> [u8; EXT_BYTES] {
         let mut out = [0u8; EXT_BYTES];
-        for i in 0..5 {
+        for i in 0..EXT_DEG / 2 {
             let x = self.0[2 * i].0;
             let y = self.0[2 * i + 1].0;
             out[3 * i] = x as u8;
             out[3 * i + 1] = ((x >> 8) | (y << 4)) as u8;
             out[3 * i + 2] = (y >> 4) as u8;
         }
-        let last = self.0[10].0.to_le_bytes();
-        out[15] = last[0];
-        out[16] = last[1];
+        let last = self.0[EXT_DEG - 1].0.to_le_bytes();
+        out[EXT_BYTES - 2] = last[0];
+        out[EXT_BYTES - 1] = last[1];
         out
     }
 
     pub fn decode(bytes: &[u8; EXT_BYTES]) -> Option<Self> {
         let mut limbs = [F(0); EXT_DEG];
-        for i in 0..5 {
+        for i in 0..EXT_DEG / 2 {
             let b0 = bytes[3 * i] as u16;
             let b1 = bytes[3 * i + 1] as u16;
             let b2 = bytes[3 * i + 2] as u16;
@@ -186,15 +171,15 @@ impl Ext {
             limbs[2 * i] = F(x);
             limbs[2 * i + 1] = F(y);
         }
-        let last = u16::from_le_bytes([bytes[15], bytes[16]]);
+        let last = u16::from_le_bytes([bytes[EXT_BYTES - 2], bytes[EXT_BYTES - 1]]);
         if last >= Q {
             return None;
         }
-        limbs[10] = F(last);
+        limbs[EXT_DEG - 1] = F(last);
         Some(Self(limbs))
     }
 
-    /// Sample `count` uniform elements of GF(3329^11) deterministically from SHAKE256
+    /// Sample `count` uniform elements of GF(3329^13) deterministically from SHAKE256
     /// using unbiased rejection below 19 * 3329 = 63251.
     pub fn sample_shake(tag: &[u8], parts: &[&[u8]], count: usize) -> Vec<Self> {
         let mut h = Shake256::default();
@@ -279,11 +264,10 @@ impl Mul for Ext {
         for (dst, &p) in c.iter_mut().zip(&prod) {
             *dst = F::reduce_u32(p);
         }
-        // Reduce modulo X^11 + X + 10 => X^11 = -X - 10.
-        for k in (EXT_DEG..2 * EXT_DEG - 1).rev() {
+        // Reduce modulo X^13 - 2: X^13 = 2.
+        for k in EXT_DEG..2 * EXT_DEG - 1 {
             let hi = c[k];
-            c[k - 10] = c[k - 10] - hi;
-            c[k - 11] = c[k - 11] - F(10) * hi;
+            c[k - EXT_DEG] = c[k - EXT_DEG] + hi + hi;
         }
         let mut out = [F(0); EXT_DEG];
         out.copy_from_slice(&c[..EXT_DEG]);
@@ -291,12 +275,12 @@ impl Mul for Ext {
     }
 }
 
-/// Constant-time dot product over GF(3329^11).
+/// Constant-time dot product over GF(3329^13).
 pub fn dot_ext(a: &[Ext], b: &[Ext]) -> Ext {
     debug_assert_eq!(a.len(), b.len());
     let mut acc = [0u64; 2 * EXT_DEG - 1];
     for (x, y) in a.iter().zip(b) {
-        // Per pair per limb at most 11 * 3328^2 < 2^27; u64 accumulators never overflow here.
+        // Per pair per limb at most 13 * 3328^2 < 2^28; u64 accumulators never overflow here.
         for i in 0..EXT_DEG {
             let xi = x.0[i].0 as u64;
             for j in 0..EXT_DEG {
@@ -308,10 +292,9 @@ pub fn dot_ext(a: &[Ext], b: &[Ext]) -> Ext {
     for (dst, &s) in c.iter_mut().zip(&acc) {
         *dst = F::reduce_u64(s);
     }
-    for k in (EXT_DEG..2 * EXT_DEG - 1).rev() {
+    for k in EXT_DEG..2 * EXT_DEG - 1 {
         let hi = c[k];
-        c[k - 10] = c[k - 10] - hi;
-        c[k - 11] = c[k - 11] - F(10) * hi;
+        c[k - EXT_DEG] = c[k - EXT_DEG] + hi + hi;
     }
     let mut out = [F(0); EXT_DEG];
     out.copy_from_slice(&c[..EXT_DEG]);
@@ -322,34 +305,26 @@ pub fn dot_ext(a: &[Ext], b: &[Ext]) -> Ext {
 mod tests {
     use super::*;
 
-    /// Rabin irreducibility check for P(X) = X^11 + X + 10 over GF(3329):
-    /// Since 11 is prime, P(X) is irreducible iff
-    /// (1) X^(3329^11) == X mod P(X), and
+    /// Rabin irreducibility check for P(X) = X^13 - 2 over GF(3329):
+    /// Since 13 is prime, P(X) is irreducible iff
+    /// (1) X^(3329^13) == X mod P(X), and
     /// (2) X^3329 - X is invertible in GF(3329)[X]/(P(X)) (meaning gcd(P, X^q - X) = 1).
     #[test]
     fn rabin_irreducibility_and_field_axioms() {
-        let x = Ext([
-            F(0),
-            F(1),
-            F(0),
-            F(0),
-            F(0),
-            F(0),
-            F(0),
-            F(0),
-            F(0),
-            F(0),
-            F(0),
-        ]);
+        let x = Ext::X;
         let x_q = x.pow_u64(Q as u64);
         assert_eq!(x_q, x.frobenius());
+        // X^13 = 2, so X^q = 2^256 * X: the Frobenius is diagonal, and 2 is not a 13th power.
+        assert_eq!(x.pow_u64(13), Ext::from_base(F(2)));
+        assert_eq!(F(2).pow(256), F(1492));
+        assert_eq!(x_q, x.scale(F(1492)));
         let diff = x_q - x;
         assert!(!diff.is_zero());
         // If gcd(P(X), X^q - X) == 1, diff is a unit in GF(q)[X]/(P(X)).
         let diff_inv = diff.inv();
         assert_eq!(diff * diff_inv, Ext::ONE);
 
-        // Apply Frobenius 11 times: X^(q^11) must equal X.
+        // Apply Frobenius 13 times: X^(q^13) must equal X.
         let mut cur = x;
         for _ in 0..EXT_DEG {
             cur = cur.frobenius();
@@ -369,6 +344,7 @@ mod tests {
             }
             let enc = a.encode();
             assert_eq!(Ext::decode(&enc), Some(a));
+            assert_eq!(dot_ext(&[a, b], &[c, a]), a * c + b * a);
         }
         assert_eq!(Ext::ZERO.inv(), Ext::ZERO);
     }

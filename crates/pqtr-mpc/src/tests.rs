@@ -512,7 +512,7 @@ fn transcript_independence_and_unmasked_mutants_caught() {
 // Regressions for the L21 audit (old findings P0-1 .. P1-6)
 // ============================================================================
 
-/// P0-1 regression: a corrupt collector shifts 12 announced squares by a kernel vector of a
+/// P0-1 regression: a corrupt collector shifts 14 announced squares by a kernel vector of a
 /// challenge it predicts. Challenges now come from commit-reveal coins drawn after the
 /// announcement, so the check fails, the dispute blames exactly the collector, and the re-run gives
 /// a valid key.
@@ -524,11 +524,11 @@ fn regression_kernel_shift_of_announced_squares_is_caught() {
     let mut adv = adversary(&[1], |ctx, _party, mut out| {
         if ctx.round == Round::Announce
             && let Some(PostBody::Fields(ys)) = out.post.as_mut()
-            && ys.len() >= 12
+            && ys.len() > EXT_DEG
         {
             // The best the collector can do is predict the challenges from public data.
-            let guess = Ext::sample_shake(b"pqtr/mpc/v1/unpacked-ek-chk", &[&ctx.plan.session], 12);
-            for (y, d) in ys.iter_mut().zip(kernel12(&guess)) {
+            let guess = Ext::sample_shake(b"pqtr/mpc/v1/unpacked-ek-chk", &[&ctx.plan.session], EXT_DEG + 1);
+            for (y, d) in ys.iter_mut().zip(kernel_shift(&guess)) {
                 *y = *y + d;
             }
             attacked = true;
@@ -542,7 +542,7 @@ fn regression_kernel_shift_of_announced_squares_is_caught() {
     assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
 }
 
-/// P0-1 regression (output phase): every corrupt party posts its `t̂` share shifted by a 12-coefficient
+/// P0-1 regression (output phase): every corrupt party posts its `t̂` share shifted by a 14-coefficient
 /// kernel vector. Decoding corrects it (no abort), the key is valid, and exactly the corrupt are slashed.
 #[test]
 fn regression_corrupt_t_hat_shares_are_corrected_not_aborted() {
@@ -552,8 +552,8 @@ fn regression_corrupt_t_hat_shares_are_corrected_not_aborted() {
         if ctx.round == Round::Open
             && let Some(PostBody::Fields(t)) = out.post.as_mut()
         {
-            let guess = Ext::sample_shake(b"guess", &[&ctx.plan.session], 12);
-            for (v, d) in t.iter_mut().zip(kernel12(&guess)) {
+            let guess = Ext::sample_shake(b"guess", &[&ctx.plan.session], EXT_DEG + 1);
+            for (v, d) in t.iter_mut().zip(kernel_shift(&guess)) {
                 *v = *v + d;
             }
         }
@@ -566,9 +566,9 @@ fn regression_corrupt_t_hat_shares_are_corrected_not_aborted() {
     assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
 }
 
-/// Nonzero `delta in F^12` with `sum delta_c * v_c = 0` in GF(3329^11).
-fn kernel12(v: &[Ext]) -> Vec<F> {
-    let cols = 12;
+/// Nonzero `delta in F^(EXT_DEG + 1)` with `sum delta_c * v_c = 0` in the challenge field.
+pub(crate) fn kernel_shift(v: &[Ext]) -> Vec<F> {
+    let cols = EXT_DEG + 1;
     let mut m: Vec<Vec<F>> = (0..EXT_DEG).map(|l| (0..cols).map(|c| v[c].0[l]).collect()).collect();
     let mut piv = Vec::new();
     let mut r = 0;

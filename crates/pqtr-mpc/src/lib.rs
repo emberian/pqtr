@@ -195,7 +195,7 @@ pub struct KeyGenOutput {
 pub enum GenError {
     /// More deviations than `f` corrupt parties could produce, or the attempt budget ran out.
     TooManyFaults,
-    /// The output phase could not decode (only if a check was passed, probability at most 3329^-11 per check).
+    /// The output phase could not decode (only if a check was passed, probability at most 3329^-13 per check).
     OutputUndecodable,
 }
 

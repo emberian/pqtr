@@ -13,7 +13,7 @@
 //!    (key generation only) square-and-open the bit candidates through collectors, each square
 //!    share masked by pairwise mask streams that cancel in the collector's sum, then draw coins by commit-reveal
 //!    *after* everything checked is fixed, and open blinded random linear combinations over
-//!    `GF(3329^11)`. If any check fails, the batch is discarded and every party publishes its seed,
+//!    `GF(3329^13)`. If any check fails, the batch is discarded and every party publishes its seed,
 //!    inbox and outbox; everyone replays every party's honest program and blames exactly the parties
 //!    whose signed traffic differs from the replay ([`resolve_dispute`]). Nothing secret has been
 //!    opened yet, so publishing the discarded batch leaks nothing about any key.
@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Participant index inside one session's roster (all committees concatenated).
 pub type Pid = usize;
 
-/// Rows sacrificed per sharing type as the `GF(3329^11)` blind of its check.
+/// Rows sacrificed per sharing type as the `GF(3329^13)` blind of its check.
 pub const BLIND: usize = EXT_DEG;
 /// Field elements of a pairwise mask seed (22 * log2(3329) > 257 bits).
 pub const PAIR_SEED: usize = 22;
@@ -1229,7 +1229,7 @@ impl<G: FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing> Adversary for FnAdversary
     }
 }
 
-/// Per-participant traffic, honest accounting: 12-bit field elements, 17-byte extension elements,
+/// Per-participant traffic, honest accounting: 12-bit field elements, 20-byte extension elements,
 /// 32-byte hashes, and everything that authenticates point-to-point messages: a 4-byte index and
 /// 32 bytes per tree level of Merkle path in each message, and per sender and round one posted
 /// root (36 bytes) with its ML-DSA-65 signature (3,309 bytes). `signatures` counts those.
@@ -1302,7 +1302,7 @@ pub enum SessionResult {
     /// Output phase reached; `slashed` posted wrong or no output shares (corrected by decoding).
     Done { value: OutputValue, slashed: BTreeSet<Pid> },
     /// Decoding of the output failed. Impossible with at most `corrupt_bound` corrupt members unless a
-    /// check was passed (probability at most 3329^-11 per check); never converted into a re-run.
+    /// check was passed (probability at most 3329^-13 per check); never converted into a re-run.
     OutputUndecodable,
 }
 
