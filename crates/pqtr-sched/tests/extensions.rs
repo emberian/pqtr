@@ -440,7 +440,7 @@ fn linear_release() {
         Err(Error::WrongPolicy)
     );
     let dup: Vec<&[u8]> = vec![&orders[0], &orders[0]];
-    assert_eq!(policy.batch(b"grid", &dup), Err(Error::DuplicateRelease));
+    assert_eq!(policy.batch(b"grid", &dup), Err(Error::RepeatedCiphertext));
     assert_eq!(
         policy.seal(b"grid", &[u32::MAX; 8]),
         Err(Error::InvalidEncoding)
@@ -484,4 +484,196 @@ fn linear_release_needs_one_shot_and_erasure() {
         .map(|(mut m, o)| m.release_sum(&o.epoch, &policy, b"g", &single).unwrap())
         .collect();
     assert_eq!(policy.combine(b"g", &single, &leaked).unwrap(), x);
+}
+
+const P: u64 = (1 << 32) - 5;
+const KEM: usize = 1088;
+
+/// Where an order's masked vector and its first wrap start, from public
+/// lengths alone.
+fn layout(policy: &LinearPolicy, n: usize, ticks: usize) -> (usize, usize) {
+    let wraps = policy.order_len() - n * (KEM + 4 * ticks);
+    (wraps - 4 * ticks, wraps)
+}
+
+fn words(bytes: &[u8]) -> Vec<u64> {
+    bytes
+        .chunks(4)
+        .map(|c| u64::from(u32::from_le_bytes(c.try_into().unwrap())))
+        .collect()
+}
+
+/// Ask every operator for its sum over the batch and combine what comes
+/// back. If no operator releases, the first refusal.
+fn settle(
+    ops: &mut [Operator],
+    policy: &LinearPolicy,
+    ctx: &[u8],
+    batch: &[&[u8]],
+) -> Result<Vec<u32>, Error> {
+    let mut refusal = None;
+    let mut sums = Vec::new();
+    for o in ops.iter_mut() {
+        match o.master.release_sum(&o.epoch, policy, ctx, batch) {
+            Ok(s) => sums.push(s),
+            Err(e) => {
+                refusal.get_or_insert(e);
+            }
+        }
+    }
+    match refusal {
+        Some(e) if sums.is_empty() => Err(e),
+        _ => policy.combine(ctx, batch, &sums),
+    }
+}
+
+/// The copy attack. An outsider who sees one honest order copies all of
+/// its wraps under a masked vector of its own (here zero). If the members
+/// added the same mask share twice, the batch result would be
+/// y − 2r = 2x − y and the outsider would solve for x, whatever x is. The
+/// members refuse the batch instead, and keep their one release for a
+/// batch without the copy.
+#[test]
+fn linear_copy_under_another_masked_vector() {
+    let (n, t, ticks) = (5, 3, 4);
+    let (mut ops, policy) = linear_setup(n as u32, t, ticks);
+    let x = vec![0, 1, 0xdead_beef, (P - 1) as u32];
+    let order = policy.seal(b"g", &x).unwrap();
+    let (y_at, wraps_at) = layout(&policy, n, ticks);
+    let y = words(&order[y_at..wraps_at]);
+    let mut copy = order.clone();
+    copy[y_at..wraps_at].fill(0);
+    let batch: Vec<&[u8]> = vec![&order, &copy];
+    let recovered = settle(&mut ops, &policy, b"g", &batch).map(|r| {
+        r.iter()
+            .zip(&y)
+            .map(|(&r, &y)| ((u64::from(r) + y) % P * P.div_ceil(2) % P) as u32)
+            .collect::<Vec<u32>>()
+    });
+    assert_ne!(recovered, Ok(x.clone()), "the copy isolated the order");
+    assert_eq!(recovered, Err(Error::RepeatedCiphertext));
+    let other = vector(3, ticks);
+    let second = policy.seal(b"g", &other).unwrap();
+    let batch: Vec<&[u8]> = vec![&order, &second];
+    let want: Vec<u32> = x
+        .iter()
+        .zip(&other)
+        .map(|(&a, &b)| ((u64::from(a) + u64::from(b)) % P) as u32)
+        .collect();
+    assert_eq!(settle(&mut ops, &policy, b"g", &batch), Ok(want));
+}
+
+/// The same attack inside a batch of honest orders, censoring nobody. Lots
+/// are at most 9, so three other orders add at most 27 per tick; with 27
+/// copies the result would hold 28·x + (the others' sum) and both would
+/// come apart by division.
+#[test]
+fn linear_copies_among_honest_orders() {
+    let (n, t, ticks) = (5, 3, 4);
+    let (mut ops, policy) = linear_setup(n as u32, t, ticks);
+    let lots =
+        |seed: u32| -> Vec<u32> { (0..ticks as u32).map(|i| (seed * 7 + i * 3) % 10).collect() };
+    let x = vec![9, 0, 4, 7];
+    let others: Vec<Vec<u32>> = (1..4).map(lots).collect();
+    let order = policy.seal(b"g", &x).unwrap();
+    let honest: Vec<Vec<u8>> = others
+        .iter()
+        .map(|o| policy.seal(b"g", o).unwrap())
+        .collect();
+    let (y_at, wraps_at) = layout(&policy, n, ticks);
+    let y = words(&order[y_at..wraps_at]);
+    let k = 27u64;
+    let copies: Vec<Vec<u8>> = (1..=k as u32)
+        .map(|c| {
+            let mut copy = order.clone();
+            copy[y_at..wraps_at].fill(0);
+            copy[y_at..y_at + 4].copy_from_slice(&c.to_le_bytes());
+            copy
+        })
+        .collect();
+    let mut batch: Vec<&[u8]> = vec![&honest[0], &order, &honest[1], &honest[2]];
+    batch.extend(copies.iter().map(|c| c.as_slice()));
+    // Σ of the copies' masked vectors: 1 + … + k in tick 0, zero elsewhere.
+    let known = |i: usize| if i == 0 { k * (k + 1) / 2 } else { 0 };
+    let recovered = settle(&mut ops, &policy, b"g", &batch).map(|r| {
+        r.iter()
+            .enumerate()
+            .map(|(i, &r)| {
+                let s = (u64::from(r) + P - known(i) + k * y[i] % P) % P;
+                ((s / (k + 1)) as u32, (s % (k + 1)) as u32)
+            })
+            .collect::<Vec<(u32, u32)>>()
+    });
+    let want: Vec<(u32, u32)> = (0..ticks)
+        .map(|i| (x[i], others.iter().map(|o| o[i]).sum()))
+        .collect();
+    assert_ne!(recovered, Ok(want), "the copies isolated the order");
+    assert_eq!(recovered, Err(Error::RepeatedCiphertext));
+}
+
+/// A copy that keeps the masked vector and every KEM ciphertext and
+/// changes one bit of one member's padded share, so every pad still fits.
+/// That member's sum would be wrong and Berlekamp–Welch would drop it; the
+/// others would add the mask share twice, for a result of 2y − 2r = 2x.
+/// Only the batch rule stops this one.
+#[test]
+fn linear_copy_with_one_spoiled_wrap() {
+    let (n, t, ticks) = (5, 3, 4);
+    let (mut ops, policy) = linear_setup(n as u32, t, ticks);
+    let x = vec![0, 1, 0xdead_beef, (P - 1) as u32];
+    let order = policy.seal(b"g", &x).unwrap();
+    let (_, wraps_at) = layout(&policy, n, ticks);
+    let mut copy = order.clone();
+    copy[wraps_at + (n - 1) * (KEM + 4 * ticks) + KEM] ^= 1;
+    let batch: Vec<&[u8]> = vec![&order, &copy];
+    let recovered = settle(&mut ops, &policy, b"g", &batch).map(|r| {
+        r.iter()
+            .map(|&r| (u64::from(r) * P.div_ceil(2) % P) as u32)
+            .collect::<Vec<u32>>()
+    });
+    assert_ne!(recovered, Ok(x), "the copy isolated the order");
+    assert_eq!(recovered, Err(Error::RepeatedCiphertext));
+}
+
+/// The batch rule itself: no member is handed the same KEM ciphertext in
+/// two orders. One shared ciphertext is enough, for any member, in any
+/// position of the batch, and both the members and the combiner refuse. A
+/// second sealing of the same vector shares nothing and is admitted.
+#[test]
+fn linear_batch_refuses_a_repeated_ciphertext() {
+    let (n, t, ticks) = (5, 3, 4);
+    let (mut ops, policy) = linear_setup(n as u32, t, ticks);
+    let x = vector(1, ticks);
+    let first = policy.seal(b"g", &x).unwrap();
+    let again = policy.seal(b"g", &x).unwrap();
+    let between = policy.seal(b"g", &vector(2, ticks)).unwrap();
+    let (_, wraps_at) = layout(&policy, n, ticks);
+    for j in 0..n {
+        let at = wraps_at + j * (KEM + 4 * ticks);
+        let mut spliced = again.clone();
+        spliced[at..at + KEM].copy_from_slice(&first[at..at + KEM]);
+        for batch in [
+            vec![&first[..], &spliced[..]],
+            vec![&spliced[..], &between[..], &first[..]],
+        ] {
+            assert_eq!(
+                policy.batch(b"g", &batch),
+                Err(Error::RepeatedCiphertext),
+                "member {j}"
+            );
+            assert_eq!(
+                policy.combine(b"g", &batch, &[]),
+                Err(Error::RepeatedCiphertext)
+            );
+            for o in ops.iter_mut() {
+                assert_eq!(
+                    o.master.release_sum(&o.epoch, &policy, b"g", &batch),
+                    Err(Error::RepeatedCiphertext)
+                );
+            }
+        }
+    }
+    let batch: Vec<&[u8]> = vec![&first, &between, &again];
+    let want: Vec<u32> = (0..ticks).map(|i| 2 * x[i] + vector(2, ticks)[i]).collect();
+    assert_eq!(settle(&mut ops, &policy, b"g", &batch), Ok(want));
 }

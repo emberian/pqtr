@@ -20,7 +20,8 @@ Beyond plain release the crate provides:
 * branch sealing (`seal_branches`, `open_branch`): equal-length payloads for
   the outcomes of one lane;
 * linear release (`LinearPolicy`): members release sums of private mask
-  shares, so a batch of sealed vectors reveals only its sum.
+  shares, so that a batch of sealed vectors reveals only its sum (no proof;
+  see "Linear release" for the two rules this rests on).
 
 ```rust
 use pqtr_sched::{Access, Error, Formula, Master, Roster, Slot, Tag};
@@ -203,13 +204,43 @@ tags are never released.
 Field p = 2^32 − 5. Order = `pqtr/v2/linear` || T || D(`pqtr/v2/linear-
 policy` || t:u16 || ticks:u32 || n:u16 || per member (member || count ||
 root || H(key))) || D(context) || y (4 per tick) || n wraps of c_j (1088) ||
-share_j ⊕ X(`pqtr/v2/linear-wrap` || ss_j || h || j:u32, 4 per tick). Here
+share_j ⊕ X(`pqtr/v2/linear-wrap` || ss_j || h_o || j:u32, 4 per tick). Here
 y = x + r, share_j = r + Σ_k a_k j^k with t−1 fresh coefficient vectors, and
-h = D(header). A member's release is the tick-wise sum of its shares over
-the batch, bound to D(`pqtr/v2/linear-batch` || D(order) each); after it
-the member punctures the tag. Combining interpolates Σr from t sums, checks
-the rest, corrects up to (m − t)/2 wrong sums by Berlekamp–Welch on a
-public random combination of ticks, and returns Σy − Σr.
+h_o = D(`pqtr/v2/linear-order` || the order up to and including y || c_1 ||
+… || c_n). Every pad is therefore keyed to y and to all n KEM ciphertexts
+of its order.
+
+A batch is refused with `RepeatedCiphertext`, by members and by the
+combiner, when two of its orders carry the same c_j for the same member j.
+A refused batch costs a member nothing: it decapsulates nothing and keeps
+its tag. Otherwise a member's release is the tick-wise sum of its shares
+over the batch, bound to D(`pqtr/v2/linear-batch` || D(h_o || the order's n
+padded shares) each); after it the member punctures the tag. Combining
+interpolates Σr from t sums, checks the rest, corrects up to (m − t)/2 wrong
+sums by Berlekamp–Welch on a public random combination of ticks, and
+returns Σy − Σr.
+
+Both rules answer one attack. A member's sum must hold each order's mask
+share once. An outsider who copies an honest order's wraps into orders of
+its own makes members add that share again, and the result then holds a
+multiple of the honest vector: one copy under y′ in a batch of two gives
+2x + y′ − y, and k copies among honest orders pull x out by division once
+k + 1 exceeds the others' largest possible sum. Keying the pad stops a copy
+under another y or with any other ciphertext. It cannot stop a copy that
+changes only padded shares, because up to (m − t)/2 of those are corrected
+away, so the batch rule is the one that carries the argument and the keying
+makes a wrap meaningless outside its order.
+
+Members here decapsulate ciphertexts that other parties chose and publish a
+function of the result. This route therefore relies on IND-CCA security of
+ML-KEM, where the rest of the crate needs only IND-CPA.
+
+The batch builder chooses which of two conflicting orders to drop. If it
+keeps the first it saw, a party that gets a copy in ahead of the honest
+order displaces it. The copy reveals nothing; it counts as the same vector
+if only padded shares changed, and spoils the batch like any inconsistent
+sharing otherwise. Orders carry no sender identity, so the trader's remedy
+is to seal again.
 
 ## Threshold argument and limits
 
@@ -226,7 +257,8 @@ share privacy holds in the random-oracle model: until someone queries X on
 K the coefficients and coins are uniform. Count the union of compromised
 members and released members of each roster's tag. Secrecy further assumes
 honest independent setup, IND-CPA of ML-KEM's K-PKE (validators never
-decapsulate on request), the PRF, hash and committing AEAD. There is no
+decapsulate on request, except in linear release, which needs IND-CCA),
+the PRF, hash and committing AEAD. There is no
 completed proof for this code and no adaptive post-ciphertext opening bound.
 
 The ciphertext carries one ML-KEM ciphertext per leaf. Sharing the

@@ -54,6 +54,9 @@ pub enum Error {
     WrongLane,
     /// Evidence of the wrong kind, or evidence its verifier rejects.
     RejectedEvidence,
+    /// Two orders of one linear batch address the same KEM ciphertext to
+    /// the same member, who would add one mask share twice.
+    RepeatedCiphertext,
 }
 
 impl std::fmt::Display for Error {

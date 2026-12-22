@@ -10,6 +10,133 @@ This builds the L13 generalizations report's §0 "build first" list, items
 6, 3, 2 and 4 (route M), on construction A, plus two corrections the
 coordinator raised during the work.
 
+## Correction, 2026-12-21: a copied order isolated an honest one in route M
+
+Added after the report by a later lane on the same day. The report's text
+below is unchanged apart from three pointers to this section (summary, §4,
+cold question (b)).
+
+**The claim that was false.** The summary and §4 say a batch reveals only
+Σx, with adversarial filler as the one stated exception. For the code this
+report describes that did not hold: an outsider who could place orders in
+the batch recovered an honest order exactly, with other honest orders
+present and nobody censored. A research lane found it by reading
+`linear.rs`; the runs are below.
+
+**Why** [READ `src/linear.rs` at 800a455].
+- Every pad was X(`linear-wrap` ‖ ss_j ‖ h ‖ j) with h = D(header ‖
+  D(context)). h was the same for every order of a policy and context. It
+  covered neither y nor any KEM ciphertext.
+- `batch` refused only an order that repeated byte for byte.
+- So an order made of an honest order's n wraps under another y was
+  admitted, and every member unpadded the honest mask share from it a
+  second time.
+
+**The attack against that code** [RAN at 800a455 with only
+`tests/extensions.rs` changed; each of the three recovered x exactly].
+- One copy under y′ = 0, in a batch of two. The result is 2x − y, which
+  gives x for any x in the field.
+- 27 copies with distinct y′ among three other honest orders of lots up to
+  9. The result holds 28·x plus the others' sum, and division separates
+  them.
+- One copy that differs from the honest order in one bit of one member's
+  padded share (n = 5, t = 3). That member's sum is corrected away and the
+  result is 2x.
+
+**The fix** [READ `src/linear.rs`; RAN].
+- *Keyed pads.* h is replaced by an order digest h_o = D(`linear-order` ‖
+  header ‖ D(context) ‖ y ‖ c_1 ‖ … ‖ c_n). `seal` encapsulates to every
+  member first and pads afterwards.
+- *Batch rule.* `batch` returns `RepeatedCiphertext` when two orders carry
+  the same KEM ciphertext for the same member. `release_sum` and `combine`
+  both go through it. A member refuses before it decapsulates anything and
+  before it punctures, so it can still release for a batch without the
+  copy [RAN `linear_copy_under_another_masked_vector`]. The rule covers a
+  repeated order, so the separate whole-order check is gone and that case
+  now reports `RepeatedCiphertext` too.
+- *Why both.* Keying cannot cover the padded shares, since a pad cannot key
+  itself. With keying and no batch rule the third attack still recovers x
+  [RAN, mutation C3]. With the batch rule, every order beside an honest one
+  must carry different KEM ciphertexts for every member, and a member uses
+  its slot key for one batch only. Whether that is enough rests on IND-CCA
+  security of ML-KEM [INFERRED, no proof]. Keying then adds that a wrap
+  means nothing outside its own order.
+- *Format.* Order length and layout are unchanged. Pads and the batch
+  digest changed, so orders sealed by the earlier code do not open. The
+  batch digest is now D(`linear-batch` ‖ D(h_o ‖ padded shares) each), so
+  each order byte is still hashed once per call [READ]. The new work per
+  call is one set lookup per member and order. Timings are not
+  re-measured: one run of the linear group after the fix, with other
+  builds running on the same machine, gave intervals too wide to compare
+  (11 to 24 ms for a member's sum at n = 16, against 7.4 ms before)
+  [RAN], and a before/after comparison was interrupted. `docs/BENCH.md`
+  still shows the earlier numbers.
+
+**Tests** [RAN `cargo test --release -p pqtr-sched linear`: 11 pass, 5 unit
+and 6 in `tests/extensions.rs`].
+- The three attacks above are kept as tests. Each computes what the
+  attacker would recover and asserts both that it is not x and that the
+  members answered `RepeatedCiphertext`.
+- `linear_batch_refuses_a_repeated_ciphertext`: one shared KEM ciphertext
+  is refused for each member in turn, adjacent or not, by `batch`,
+  `combine` and every member. A second sealing of the same vector is
+  admitted.
+- `pad_is_keyed_to_y_and_every_ciphertext` (unit): one changed bit in any
+  tick of y, or in any other member's KEM ciphertext, changes what every
+  member unpads. A changed padded share does not, which is the gap the
+  batch rule closes.
+- The envelope got one new test, `wraps_of_another_ciphertext_never_open`
+  [RAN]; see the last item below.
+
+**Mutations** [RAN; each applied in place to `src/linear.rs`, run with the
+`linear` filter, restored, and the source compared byte for byte]. The
+module comment was reworded after these runs; no line of code changed, and
+the 11 tests were run again on the final source.
+
+| Mutation | Killed by |
+|---|---|
+| C1: h_o does not cover y | `pad_is_keyed_to_y_and_every_ciphertext` |
+| C2: h_o covers no KEM ciphertext | `pad_is_keyed_to_y_and_every_ciphertext` |
+| C2b: h_o skips the first member's KEM ciphertext | `pad_is_keyed_to_y_and_every_ciphertext` |
+| C3: no batch rule | `linear_copy_with_one_spoiled_wrap` (recovers x), `linear_batch_refuses_a_repeated_ciphertext`, `linear_release`, and the other two attack tests (wrong error: the members answer and the sums do not decode) |
+| C4: the earlier rule, only a byte-identical order is refused | `linear_copy_with_one_spoiled_wrap` (recovers x), `linear_batch_refuses_a_repeated_ciphertext`, and the other two attack tests (wrong error) |
+| C5: the rule compares only the first member's ciphertexts | `linear_batch_refuses_a_repeated_ciphertext` |
+| C6: C1, C2 and C4 together, the behaviour before the fix | all three attack tests (each recovers x), `linear_batch_refuses_a_repeated_ciphertext`, `pad_is_keyed_to_y_and_every_ciphertext` |
+
+With the batch rule in place the attack tests stop at the refusal, so C1,
+C2 and C2b are killed only by the unit test. The other tests in the crate
+do not touch the changed lines and were not re-run; all test targets
+compile.
+
+**What this does not settle.**
+- There is still no proof for route M. `view_depends_only_on_the_sum`
+  enumerates two honestly dealt orders. It never modelled an adversary's
+  order in the batch and still does not, so it could not have caught this.
+- Route M is the one place in the crate where members decapsulate
+  ciphertexts chosen by others and publish a function of the result. It
+  needs IND-CCA security of ML-KEM; the rest of construction A needs
+  IND-CPA [INFERRED].
+- The batch builder must drop one of two orders that share a ciphertext,
+  and the crate gives no rule for which. With "first seen wins", a party
+  that gets a copy in ahead of the honest order displaces it. The copy
+  reveals nothing: it counts as the same vector if only padded shares
+  changed, and otherwise it is an inconsistent sharing that spoils the
+  batch like any other [INFERRED]. Orders carry no sender identity.
+- Other paths of construction A [READ `src/envelope.rs`; `decapsulate`
+  occurs only there and in `linear.rs`]. The envelope's pads are also keyed
+  to a header digest that is shared by every ciphertext of a policy and
+  context (plus c_R in recipient mode), not to the wraps or the body.
+  Recipient release and branch sealing use the same code. That is not this
+  bug, for two reasons. Members there release seeds and never compute on a
+  ciphertext, so there is no sum to count a share twice in [READ]. And an
+  opener recomputes every wrap from the reconstructed K and checks the body
+  under a key derived from K, so wraps moved between ciphertexts fail: all
+  of one ciphertext's wraps under another body give `KeyCommitment`, a
+  mixed set gives `Inconsistent`, and a whole set under another context
+  gives `Inconsistent` [RAN `wraps_of_another_ciphertext_never_open`]. A
+  ciphertext replayed whole opens to the same plaintext, as before; that is
+  for the application to refuse.
+
 ## Summary
 
 - **Tags.** A tag names an event: (evidence kind, chain, epoch, lane,
@@ -26,7 +153,7 @@ coordinator raised during the work.
   outcomes of one lane.
 - **Linear release (`LinearPolicy`, route M).** Members release sums of
   private mask shares. A batch reveals only Σx, and up to (m − t)/2 wrong
-  sums are corrected.
+  sums are corrected. *(False as first built: see the correction above.)*
 - **Tests and mutations.** 39 tests pass. All 13 mutations of the new
   mechanisms are killed, one of them only after I added a test (N13). The
   nine earlier mutations (first report) were not re-run on this code.
@@ -179,7 +306,8 @@ README says to overwrite the stored state after every puncture.
 - `combine` interpolates from t sums and requires every other sum to agree.
   On disagreement it runs Berlekamp–Welch on a public random combination of
   ticks, drops the located sums, and rechecks every tick. Duplicate orders
-  are refused.
+  are refused. *(True and not enough: see the correction at the top. The
+  rule is now per member and KEM ciphertext.)*
 
 **Tests that fail when the masking is removed** [RAN; mutations in §6].
 - `view_depends_only_on_the_sum` enumerates exactly, in a five-element
@@ -319,7 +447,9 @@ mutated lines.
 - **What everyone sees.** The masked vectors and all n sums. In the exact
   small-field model this view, together with one corrupted member's
   decrypted shares, depends on the orders only through Σx [RAN
-  `view_depends_only_on_the_sum`].
+  `view_depends_only_on_the_sum`]. *(That model has two honestly dealt
+  orders and no adversary's order in the batch. Against one, the code as
+  first built gave up individual orders: see the correction at the top.)*
 - **Operators that kept their slot key.** t of them can release a second
   sum over any sub-batch, including a one-order batch. That reveals the
   order [RAN], and more generally decapsulates every share of every order,

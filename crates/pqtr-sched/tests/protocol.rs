@@ -192,6 +192,38 @@ fn wire_tamper() {
     }
 }
 
+/// Wraps moved between ciphertexts. Two ciphertexts of one policy and
+/// context share the header digest, so their pads differ only through the
+/// encapsulated secrets. Nothing built from another ciphertext's wraps
+/// opens: its key fails the body's commitment, a mixed set fails the
+/// re-encryption check, and so does a whole set moved under another
+/// context, whose pads no longer fit.
+#[test]
+fn wraps_of_another_ciphertext_never_open() {
+    let (members, r) = setup(&[11, 42, 74]);
+    let a = Access::threshold(S, 2, &members).unwrap();
+    let first = a.encrypt(b"ctx", b"bid: 40").unwrap();
+    let second = a.encrypt(b"ctx", b"bid: 41").unwrap();
+    let body = HEADER + WRAP * 3;
+    let both = |ct: &[u8], err: Error| {
+        assert_eq!(a.decrypt(b"ctx", ct, &r[..2]), Err(err));
+        assert_eq!(a.decrypt(b"ctx", ct, &r[1..]), Err(err));
+    };
+    let mut all = second.clone();
+    all[HEADER..body].copy_from_slice(&first[HEADER..body]);
+    both(&all, Error::KeyCommitment);
+    for l in 0..3 {
+        let at = HEADER + WRAP * l;
+        let mut one = second.clone();
+        one[at..at + WRAP].copy_from_slice(&first[at..at + WRAP]);
+        both(&one, Error::Inconsistent);
+    }
+    let elsewhere = a.encrypt(b"other", b"bid: 40").unwrap();
+    let mut moved = elsewhere.clone();
+    moved[..HEADER].copy_from_slice(&first[..HEADER]);
+    both(&moved, Error::Inconsistent);
+}
+
 /// 2 of 3 personal guardians, on their own chain and slot, AND 3 of 4
 /// validators. Every one of the 128 release sets opens exactly when the
 /// formula holds, and every qualified set gives the same plaintext.
