@@ -259,6 +259,46 @@ fn c1v2_prep_under_delays_exposes_no_share_and_blames_nobody() {
         assert_eq!(sim.validators[i].pool_record(pool).unwrap().qualified, vec![0, 1, 4, 6]);
     }
 
+    // 3b. The same dealer withholds the envelope and answers the complaint with a ciphertext it
+    //     did not commit to. That is not an answer: the dealer is dropped, without evidence,
+    //     and nobody is left holding a pool with a dealer whose share it lacks.
+    let mut sim = Sim::new(setup, &[5, 6], b"prep-delays");
+    sim.run_dkg();
+    let mut hooks = DealingHooks {
+        round1: Some(Box::new(|ctx, _dealt, send| {
+            if ctx.me == 5 {
+                send[2] = false;
+            }
+        })),
+        round3: Some(Box::new(|ctx, answers| {
+            if ctx.me == 5 {
+                for a in answers.iter_mut() {
+                    let mut env = a.body.envelope.clone();
+                    let mut ct = (*env.ct).clone();
+                    ct[40] ^= 1;
+                    env.ct = Arc::new(ct);
+                    *a = Signed::sign(crate::dealing::Answer { envelope: env }, 5, &ctx.keys.sig_sk);
+                }
+            }
+        })),
+        ..Default::default()
+    };
+    let report = sim.run_dealing(&spec, &mut hooks);
+    drop(hooks);
+    for i in 0..7 {
+        sim.finish_prep_at(i, pool);
+    }
+    assert_eq!(report.answers.len(), 1);
+    assert!(!crate::dealing::answer_valid(&sim.shamir, &sim.roster, &report.headers[&5], 2, &report.answers[0]));
+    assert_eq!(report.complaints.len(), 1, "an answer that is not the committed envelope draws no Open complaint");
+    assert!(!report.verdicts[&5].qualified && report.verdicts[&5].evidence.is_empty());
+    assert_eq!(report.verdicts[&5].excluded_without_evidence, Some("unanswered complaint"));
+    for i in 0..7 {
+        assert_eq!(sim.validators[i].pool_record(pool).unwrap().qualified, vec![0, 1, 4, 6]);
+        assert!(matches!(sim.validators[i].pool_state(pool), Some(PoolState::Unused(_))), "pool at {i}");
+    }
+    assert!(sim.honest_evidence().is_empty());
+
     // 4. Open issue (IMPLEMENTATION_NOTES A7): corrupt dealer 5 withholds validator 2's envelope
     //    and 2's complaint misses the session. 5 stays qualified and 2 has no share of the pool.
     //    Secrecy is unaffected. With the f corrupt validators silent, height 4 has 2f ω and is

@@ -14,6 +14,11 @@ cargo commands on this crate while it runs: the working tree is temporarily muta
 The runner refuses to start while another copy holds its lock, or while the crate's sources
 differ from git (a mutation left behind by a run that was killed with SIGKILL). On SIGTERM or
 SIGINT it restores the file before exiting.
+
+It is meant to run on a build machine, in a synced copy of the workspace, so that the working
+tree people edit is never the one being mutated. Such a copy has no .git; the clean-tree check
+is then skipped, and the copy is expected to be fresh. Extra cargo arguments (for example
+--offline) come from the environment variable MUTATE_CARGO_ARGS.
 """
 import argparse
 import fcntl
@@ -207,7 +212,8 @@ MUTATIONS = [
 
 
 def run_test(test_filter):
-    cmd = ["cargo", "test", "--release", "--offline", "-p", "pqtr-c1", test_filter]
+    extra = os.environ.get("MUTATE_CARGO_ARGS", "").split()
+    cmd = ["cargo", "test", "--release", *extra, "-p", "pqtr-c1", test_filter]
     # cargo runs in its own process group so that a SIGTERM to this runner can stop it and its
     # compilers before the source file is restored.
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -236,7 +242,9 @@ def main():
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit("another mutate.py run holds the lock")
-    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", SRC]).returncode != 0:
+    in_git = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    if in_git and subprocess.run(["git", "diff", "--quiet", "HEAD", "--", SRC]).returncode != 0:
         sys.exit(f"{SRC} differs from HEAD (a leftover mutation, or uncommitted work); not starting")
     # Turn SIGTERM into an exception so that the `finally` below restores the source file.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
