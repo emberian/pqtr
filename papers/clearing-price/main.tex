@@ -107,7 +107,8 @@ asking what the permitted outputs themselves give away.
   (Section~\ref{sec:protocol}).
 \item \textbf{A security statement} with named ideal resources. The joint view of at most $f$ validators and any
   traders is simulatable from the price, the count, the rejected set, and those traders' own orders and results
-  (Section~\ref{sec:security}). The proof is on paper.
+  (Section~\ref{sec:security}). The proof is on paper, and
+  its core for the price search is also checked in Isabelle.
 \item \textbf{An account of what the outputs say.} The price names somebody's limit. It does not say whether there was
   a trade. One of the two ways to deliver fills tells an owner at the price more than its fill
   (Section~\ref{sec:leak}).
@@ -381,11 +382,20 @@ its two error terms are about $9.4\times10^{-10}$ and $1.9\times10^{-9}$ per uni
 rates. They are tolerable only if a rejected order costs its owner something, such as a forfeited admission key. A proof
 field of $2^{128}$ elements or more would remove that condition.
 
-\emph{Mechanisation.} An Isabelle theory accompanies the manuscript. It states that the bisection returns the threshold
-and that its run depends only on the threshold, the price facts of Theorem~\ref{thm:price}, and the case of
-Lemma~\ref{lem:masked} needed for the search, for any number of validators and orders. It takes the sign as opened directly after the masked
-excess. The comparison's internal products, the validity check, the delivery of fills and the composition are on paper only. We
-have no recorded build of this theory, so we do not count it as evidence in this version.
+\emph{Mechanisation.} Part of the argument is checked in Isabelle. The theory has one recorded clean build, made within the project. It
+has had no audit, so nobody has independently compared its definitions with the protocol. It proves the following.
+\begin{itemize}
+\item \emph{Search.} The bisection returns the price, and the bits it meets are a function of the price.
+\item \emph{View of the search.} Take two books of the same number of orders with the same price. Then the joint
+distribution of three things is the same for both: the shares that up to $f$ validators hold of every order and search mask, every
+validator's post of every masked excess, and the signs. This is the case of Lemma~\ref{lem:masked} that the search needs. It
+is exact, and it holds for any number of validators, orders and levels, in a field large enough for the excess.
+\item \emph{Price.} For books of blocks in one good, $\ps$ is the least equilibrium price, the tie rule gives an equilibrium allocation at it, a positive price is
+the limit of some order of positive quantity, and $\ps$ is the highest bid when no bid is above any ask. The two kinds of batch in the introduction are checked as examples.
+\end{itemize}
+The rest is on paper only. In the theory the sign is opened directly after the masked excess, so the comparison's tables and products are not covered. Nor are the validity
+check and blame, decoding with wrong posts, the protocol that computes and delivers fills, or the simulator and its error bound. No theorem in Isabelle
+states Theorem~\ref{thm:privacy}. The converse half of the interval in Theorem~\ref{thm:price}(a) and the no-trade clause of~(c) are also on paper.
 
 \emph{Adaptive corruption is open.} The theorem is for corruption fixed before the batch. The obstacle is the channel. Ciphertexts stay public, so corrupting a
 validator later reveals its ticket keys, and a simulator would have to open them to shares it had not yet chosen. Erasing ticket keys early is not

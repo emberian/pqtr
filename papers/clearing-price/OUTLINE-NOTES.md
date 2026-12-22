@@ -32,7 +32,9 @@ unit costs. **ARITH** my arithmetic for this draft. **READ-ME** I read the sourc
 | 4.1 | Field conditions | PROOF.md 1.1 (F1) to (F4) at 420e1bc; the paper folds (F3) into its last condition |
 | 3.3 | Synchrony essential in the validity round | PROOF.md 7 "Late posts"; RAN-ME `FR/late_posts.py` (n = 4): on time rejected, late accepted and opened as limit 1 or 3. The "known bound on delay" is my wording of the synchrony assumption |
 | 4.3 | Adaptive corruption open; key must outlive the validity check | PROOF.md 8 at 420e1bc (conjecture with a sketch) |
-| 4.3 | Isabelle theory exists, no recorded build | PROOF.md 10.2 at 420e1bc: one full run failed at four steps, since rewritten and not rebuilt |
+| 4.3 | What Isabelle checks | `Function_Release.thy` (READ-ME, every statement): `bisect_threshold`, `search_finds_price`, `run_orders`; `search_view_depends_only_on_price`; `price_least_equilibrium`, `price_equilibrium`, `order_at_price`, `price_is_highest_bid`, `price_no_buyer`; `no_trade_example`, `tie_order_example` |
+| 4.3 | One recorded clean build, no audit | PROOF.md 10.2 (`Finished Function_Release`, after four failed runs). That section is uncommitted in this repository, and the theory is untracked in dregg-winter-workshop. I did not rebuild. The record names no file hash; the file I read has sha256 0060ff22... (mtime 00:32:29, 22 Dec) |
+| 4.3 | On paper only | PROOF.md 10.1; and from my reading: `equilibrium_interval` is one direction, and no lemma says that strictly separated books never trade (only the two-order example) |
 | Thm 5(a), (b), (d) | Equilibrium interval, someone's limit, trade not visible | PAPER-PROOF PROOF.md Theorem 2(a) to (d); proof repeated in the paper |
 | Thm 5(c) | No bid above any ask: price is the highest bid; strictly below: no trade | PAPER-PROOF PROOF.md Theorem 2(e). The proof lane reports an enumeration of 11,592 non-crossing books (no script at 420e1bc). RAN-ME a separate throwaway enumeration of 5,095 (up to four orders of 1 or 2 units on 5 levels); the paper cites neither |
 | 5.1 | Posterior given the price | PAPER-PROOF PROOF.md Theorem 2(f) |
@@ -59,7 +61,7 @@ Polychroniadou et al., Hsu et al.: abstract and introduction only (READ-ME). Bud
 1. **Later revision's costs.** Table 3 is from the measured revision. When the implementation lane reports, replace the table and the
    signature arithmetic in 6.2, and rerun the 43 tests at one named commit.
 2. **Proof.** PROOF.md is committed at 420e1bc. Theorem 1 still needs a cold review.
-3. **Isabelle build.** Record a clean build. Then 4.3 can say what is machine-checked.
+3. **Isabelle theory.** Commit it, with PROOF.md 10.2, and record a build at that commit. Audit the statements against the protocol. The paper says there has been no audit.
 4. **Synchrony.** The later revision must wait for all honest posts in the validity round, not for 2f + 1. Not checked in the Rust code. Adaptive corruption stays open.
 5. **Preprocessing.** No simulation proof for the implemented protocol. The later revision's challenge has commit-reveal bias (factor f + 1, per `prep.rs`).
 6. **Literature.** Double auctions by multiparty computation were not surveyed (Zahedani et al., ARES 2023, is known from a search result only). Do this
