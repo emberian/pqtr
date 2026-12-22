@@ -76,8 +76,8 @@ without a dealer. Secrecy against $f$ static corruptions is argued on paper in t
 RLWE, Hint-RLWE and NTRU, and Isabelle/CryptHOL checks the algebra, counting and simulation steps of that
 argument. Each identity key consumes a pool of shared Gaussian masks dealt in advance with proofs of shortness:
 19.4\MiB{} received per validator per block, measured at $n = 100$, and about 5.1\GiB{}, computed, at
-$n = 2000$. We argue that this cost is structural: a committee can produce a randomized short preimage only
-from shared randomness that is fresh for each identity.\par}
+$n = 2000$. We argue that this cost is structural for exact, robust, linear, set-oblivious release at a
+polynomial modulus: it needs shared randomness fresh for each identity.\par}
 \vspace{2.5ex}
 }]
 
@@ -106,7 +106,22 @@ Prest~\cite{boudgoust2026indcca}, without their trusted dealer and for a committ
 which a third may be Byzantine. We call it C1. This paper reports the construction as built, its security argument
 and how much of it is machine-checked, its measured cost, and why the cost is what it is. The cost is large
 enough that we do not propose C1 for deployment. We publish it because it has proofs, because it is measured, and
-because the reasons it is expensive apply to every scheme of its family.
+because the reasons it is expensive are not particular to it: they apply to every scheme whose release is exact,
+robust, linear in Shamir shares and oblivious to the release set at a polynomial modulus
+(Section~\ref{sec:structural}).
+
+Lattice threshold IBE exists in three earlier forms. Bendlin, Krehbiel and Peikert share the trapdoor of the
+Gentry--Peikert--Vaikuntanathan IBE and extract keys in one robust message that is oblivious to the release
+set~\cite{bendlin2013share}. Each key consumes one shared Gaussian perturbation prepared in advance, by a trusted
+party or by generic multiparty computation, together with precomputed samples for every residue modulo $q$, and
+the scheme has no concrete parameters. Lapiha and Prest and Boudgoust et al.\ have concrete sizes, a trusted
+dealer, three rounds and an agreed set of active parties~\cite{lapiha2025lattice,boudgoust2026indcca}. Two
+further schemes need no shared randomness per identity. Albrecht et al.\ split the trapdoor into partial
+trapdoors with which each party samples locally, at the price of keys that depend on the release set, sizes that
+grow with the threshold and a superpolynomial modulus for indistinguishability~\cite{albrecht2025partial}. Cheng
+and Datta obtain one-round threshold key generation after a trusted setup from threshold fully homomorphic
+encryption~\cite{cheng2026adaptively}. C1 has the architecture of the first form and the key equation of the
+second. It has no dealer and no trusted setup, and it is built and measured at $n = 100$.
 
 \para{The scheme in one paragraph.} The master public key is $b = \beta - (a s + s')$ for a public ring element
 $a$ and short secrets $s, s'$ that are Shamir-shared at degree $f$. A key for identity $\mathit{id}$ is a short
@@ -122,19 +137,27 @@ first a share of $w$, then a share of the response. Each mask is used for one id
   without a dealer, a master key that one corrupt validator cannot set, release that completes with $f$ wrong or
   silent validators, and signed evidence against every wrong share. Shares are released only after the validator's
   local decision, which is the rule of~\cite{arlynx2026when} for a key whose name does not contain the round
-  (Section~\ref{sec:timing}).
+  (Section~\ref{sec:timing}). \emph{New as a concrete scheme.} Bendlin et al.\ already describe threshold key
+  extraction without a trusted party, robust and oblivious to the release set, with offline generic multiparty
+  computation and no parameters~\cite{bendlin2013share}. Every other lattice threshold IBE we found assumes a
+  trusted dealer or a trusted setup.
 \item \textbf{A security argument with its machine-checked part marked} (Section~\ref{sec:security}). A game in
   which the adversary schedules consensus and dealing, a theorem with its assumptions and conditions, seven hybrids,
-  and for each step whether Isabelle/CryptHOL~\cite{basin2020crypthol} checks it or it is proved on paper.
+  and for each step whether Isabelle/CryptHOL~\cite{basin2020crypthol} checks it or it is proved on paper. We
+  found no machine-checked statement about another lattice threshold scheme.
 \item \textbf{A finding about committee size} (Section~\ref{sec:committee}). The first implementation dealt each
   pool of masks with $f+1$ dealers, ``so one is honest''. Under partial synchrony the honest one can miss the
   session. The pool is then made of masks the adversary knows, and one release gives it the master trapdoor. The
-  fix doubles the dealing, and its key property is a machine-checked lemma.
+  fix doubles the dealing, and its key property is a machine-checked lemma. This is a finding about our own first
+  implementation. We do not claim the rule as new.
 \item \textbf{Measured cost} (Section~\ref{sec:cost}). Bytes and times at $n = 100$ with the full parameter set,
-  per-operation figures at $n = 2000$, and where the bytes go.
+  per-operation figures at $n = 2000$, and where the bytes go. We found no other lattice threshold IBE that is
+  implemented at a committee of this size or whose dealing is measured.
 \item \textbf{Why the cost is structural, and what we tried} (Sections~\ref{sec:structural}
   and~\ref{sec:variants}). The mask is shared randomness that must be fresh for each identity, committed before
-  the response, and unknown to everyone. We prove that shares which form an exact codeword must be affine in a
+  the response, and unknown to everyone. The architecture, one shared perturbation per key prepared before the
+  identity is known, is that of Bendlin et al., who leave cheaper preparation open~\cite{bendlin2013share}. What
+  is new is the argument that, in the scope stated above, it cannot be removed. We prove that shares which form an exact codeword must be affine in a
   validator's state (Proposition~\ref{prop:affine}), and that a one-message scheme with a syndrome published before
   the identity has no proof by a reduction that keeps the master key uniform
   (Proposition~\ref{prop:barrier}). Seven variants and two silent-setup alternatives are reported with what each
@@ -801,6 +824,14 @@ size: gigabytes received and tens of CPU-seconds per validator per block, before
 The dealing is not an implementation choice that a better protocol in the same family removes. It is the form
 that three requirements take when they meet.
 
+The architecture is not ours. In the threshold Gaussian sampler of Bendlin, Krehbiel and Peikert an offline phase
+chooses one Gaussian perturbation for each future call, shares it and reveals its syndromes, each online call
+consumes a fresh one, and a bound on the number of calls is fixed when the shares are prepared. They name as open
+a sampler without trusted setup whose offline phase is efficient~\cite{bendlin2013share}. A pool is such a
+perturbation. This section argues that it cannot be removed while release stays exact, robust, linear in Shamir
+shares and oblivious to the release set at a polynomial modulus. Outside that scope it can be, and
+Section~\ref{sec:affine} says where the published alternatives sit.
+
 \subsection{An identity key consumes fresh shared randomness}
 
 A lattice identity key is a short preimage: $\Fid \zb = t$ with $\zb$ small. Two different short preimages for one
@@ -830,7 +861,7 @@ So the committee needs, for every identity, a verified sharing of a fresh Gaussi
 is the direct way. The alternatives are to derive it from something dealt once, or to let each validator derive
 its own. The next two statements say how far each goes.
 
-\subsection{Exact shares are affine in the state}
+\subsection{Exact shares are affine in the state}\label{sec:affine}
 
 Suppose each validator derives its share for identity $x$ by a public function of a share of long-lived state.
 
@@ -859,9 +890,16 @@ dimensions. \textbf{Exact, robust, linear release costs about one dealt column o
 identity.} A pool is three such columns. Section~\ref{sec:variants} reports the measured version of this count for
 a matrix of pre-dealt columns.
 
-There are three ways out of the hypothesis. The state can grow with the number of releases, which is what pools
-are. The state can fail to be a Shamir sharing of one master state, as with replicated keys, at a cost exponential
-in $f$. Or the shares can fail to be an exact codeword.
+There are three ways out of the hypothesis, and each is taken by a published scheme. The state can grow with the
+number of releases, which is what pools are, and what the perturbations and precomputed samples of Bendlin et
+al.\ are~\cite{bendlin2013share}. The state can fail to be a Shamir sharing of one master state. Replicated keys
+do this at a cost exponential in $f$. The partial trapdoors of Albrecht, Lai, Lapiha and Woo do it at polynomial
+cost: each party holds a trapdoor for a sublattice and samples its part of the preimage locally, an unbounded
+number of times and with no shared randomness per identity~\cite{albrecht2025partial}. They pay elsewhere. A party
+must know the set of parties it releases with, and two sets for one identity are outside the security experiment.
+The preimage is linear and the public matrix quadratic in the threshold. Indistinguishability needs a
+superpolynomial modulus, security is proved for queries fixed in advance, the setup is trusted, and robustness
+is left open. Or the shares can fail to be an exact codeword.
 
 \para{Inexact shares decode.} If honest shares are a codeword plus a small residual, as when each validator adds a
 rounded pseudorandom value of its own, the adversary who holds $f$ shares of $s$ sees, in each coefficient, one
@@ -870,7 +908,10 @@ succeeds whenever the residual is far below $q^{(n-f-1)/(n-f)}$. We ran it (Sect
 that is safe must be about as large as $q$ relative to the reconstruction coefficients, which is the regime of
 threshold cryptosystems from large-modulus smudging~\cite{boneh2017threshold}, where Cho, Kim and Lee show how
 small noise is attacked~\cite{cho2024insecurity}. At $n = 100$ the integer reconstruction coefficients put $\log_2
-q$ near 690.
+q$ near 690. The threshold batched IBE of Cheng and Datta is built on those cryptosystems: a trusted setup
+publishes an encryption of the master secret key under threshold fully homomorphic encryption, the parties
+evaluate key generation on it, and each publishes a partial decryption, so that key generation takes one round and
+no randomness is dealt per identity~\cite{cheng2026adaptively}.
 
 \subsection{One message means a syndrome before the identity}
 
@@ -915,14 +956,25 @@ master key uniform and hold no trapdoor for it. A reduction that programs $a$ wi
 identities per pool, but then its final step cannot be RLWE on that key. Key unforgeability of schemes of this
 shape is provable from one-more assumptions~\cite{zhu2025algebraic}; what is missing is a step from ``no key for
 the challenge identity can be forged'' to ``ciphertexts to it are hidden''. The argument uses nothing about
-flooding: it applies to any scheme in which release is one message that is linear, with public coefficients, in
-long-term shares and in shares dealt before the identity is known, with one identity per pool.
+flooding. It applies to any scheme in which release is one message and a key is a mask dealt before the identity
+is known plus the long-term secret times a public challenge, with one identity per pool, because every such scheme
+has a relation of the form above.
+
+It does not apply to every one-message scheme with shares dealt in advance. In the sampler of Bendlin et al.\
+the syndromes of a perturbation do not depend on the target either, and the online phase is one message. But the
+term added to the perturbation is not the trapdoor times a challenge. It is a sum of Gaussian samples that were
+themselves shared in advance, one queue for each coordinate and each residue modulo
+$q$~\cite{bendlin2013share}. Two keys on one perturbation then give no kernel vector, and the key is an exact
+Gaussian preimage, which a reduction samples without a trapdoor. The price is the table of queues, which needs
+$q$ polynomial in the dimension and grows with it.
 
 Three designs escape it. If the identity is fixed before the pool is dealt, the syndrome can be agreed at dealing
 time and release is one message; this covers identities that are a function of the slot and not those that contain
 a block hash. C1 itself escapes by revealing the identity-dependent part of the syndrome after the identity is
 fixed, at the price of the second message. And a matrix of nonces makes the right side of the relation depend on
-the identity, which is the first variant below.
+the identity, which is the first variant below. Partial trapdoors and the threshold-FHE transformation are
+outside the hypothesis for a different reason: their release is not linear with public coefficients in Shamir
+shares.
 
 \section{Variants}\label{sec:variants}
 
@@ -1081,9 +1133,38 @@ static corruption; the robust parameter sets of the second cover up to 32 partie
 their reduction's identity trapdoor. It replaces the dealer by a distributed key generation, the per-party masks by
 jointly dealt ones so that shares are release-set oblivious and decodable, and the agreed active set by agreement on
 a polynomial, and it pays for these with ring degree 4096 and the dealing. Boneh, Laufer and Tas give a two-round
-threshold Gaussian sampler for a batch IBE with asymptotic parameters and a dealer~\cite{boneh2025batch}. Bendlin,
-Krehbiel and Peikert share a trapdoor and sample Gaussians in a threshold manner with an offline
-phase~\cite{bendlin2013share}.
+threshold Gaussian sampler for a batch IBE with asymptotic parameters and a dealer~\cite{boneh2025batch}.
+
+\para{Shared trapdoors with an offline phase.} Bendlin, Krehbiel and Peikert~\cite{bendlin2013share} give
+threshold protocols for generating a trapdoor and for Gaussian sampling with it, which are the setup and the key
+extraction of the Gentry--Peikert--Vaikuntanathan IBE. Their security is statistical, in the UC framework, against
+adaptive corruptions, with robustness against an optimal number of malicious parties. Sampling is one broadcast
+of shares, oblivious to who else answers, given material prepared before the target is known: a shared
+perturbation for each future sample, with its syndromes revealed, and queues of shared samples for every
+coordinate and every residue modulo $q$, for an a priori bounded number of samples. A trusted party prepares the
+material, or the parties do with generic multiparty computation for the integer Gaussians, which the authors call
+somewhat inefficient and whose improvement they leave open. C1's pool is their perturbation, and
+Section~\ref{sec:structural} argues why it stays. What C1 adds is a concrete parameter set at a modulus of 61
+bits with no table over residues, since its correction is the shared secret times a challenge, a dealing protocol
+with proofs of shortness in place of generic computation, and an implementation with measured cost. What C1 lacks
+relative to them is adaptive corruption, statistical security and the single message: its secrecy is
+computational, for static corruption, and release takes two messages.
+
+\para{Threshold preimages without shared randomness per key.} Albrecht, Lai, Lapiha and
+Woo~\cite{albrecht2025partial} ask whether lattice trapdoors can be distributed non-interactively and answer with
+partial trapdoors, from which a threshold IBE follows by substituting the preimage sampler. Each party samples
+locally and repeatedly with no perturbation dealt per identity. A releasing party must know its collaborators,
+the preimage is linear and the public matrix quadratic in the threshold, indistinguishability needs a
+superpolynomial modulus, the setup is trusted, security is proved when all queries are given in advance, and the
+paper gives no concrete parameters. Cheng and Datta~\cite{cheng2026adaptively} transform a batched IBE into a threshold one with
+the threshold fully homomorphic encryption of Boneh et al.~\cite{boneh2017threshold}: batch-key generation takes
+one round after a trusted setup, with adaptive security against static corruptions, and the result is asymptotic.
+Both show that fresh shared randomness per identity is not necessary for a committee to produce a short preimage.
+Neither is exact, robust and oblivious to the release set at a polynomial modulus, which is the scope of our
+claim. Garg et al.~\cite{garg2026thresholdizing} run Falcon's own sampler inside multiparty computation, with key
+generation as a trusted setup: 16.02\MB{} per Falcon-512 signature for three semi-honest parties with an honest
+majority, and 162.51\MB{} for four parties of which all but one may be corrupt. A three-party threshold Falcon
+with distributed key generation was posted as ePrint 2026/3449 in December 2026. We have not read it.
 
 \para{Dealing and hints.} The proof of shortness, the key generation and the analysis of what a proof leaks are
 those of Espitau, Niot and Prest~\cite{espitau2024flood}, with the sharper large-norm lemma of Jeudy and

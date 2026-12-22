@@ -201,8 +201,35 @@ Record these as defects in the documents or the code; the paper describes the st
    identifier. Not cited because no local copy was found: Gao's decoder, Berlekamp–Welch, the Falcon specification, Plover,
    the one-time signatures of Lyubashevsky–Micciancio and Boneh–Kim, BFM+25. Verified locally and not cited: Mitaka 2021/1486,
    DLP 2014/794, LNP 2022/284, 2026/2898, 2019/1029, 2014/061, 2022/1515, 2026/1609, 2025/1691.
-8. **Related work is thin.** It covers the direct ancestors. Not surveyed: threshold GPV and Falcon work after 2013, lattice
-   DKG other than ENP24, encrypted-mempool designs. `L16` (landscape) was not read for this draft.
+8. **Related work: positioning pass of 22 Dec** (from `RELATED-WORK-NOTES.md`, each source re-opened). The abstract's
+   structural sentence, the introduction, §7 and §10 now carry the scope *exact, robust, linear, set-oblivious release at a
+   polynomial modulus*. Evidence for what the paper says of others:
+   - Bendlin–Krehbiel–Peikert, mirror `2013/419.pdf`: abstract, §1 (properties, open problems), §3.1–3.3 (perturbation per
+     future call, syndromes revealed by F_Perturb, bound B, queues Q_{j,v} for j in [n], v in Z_q with q = poly(n), one
+     broadcast online), App. A opening. "No concrete parameters" is from a search of the text for parameter sets.
+   - Albrecht–Lai–Lapiha–Woo, paperbin copy of 2025/367: abstract, §1, the comparison with BKP13, §2 limitations ("preimages
+     are linear in the threshold t and our public parameter A quadratic in t"; superpolynomial q for indistinguishability;
+     each party must know T; trusted setup), §6 closing remarks (highly-selective security; two sets for one identity
+     forbidden by the experiment; robustness future work).
+   - Cheng–Datta, mirror `2026/2919.pdf`: abstract, §1 to "Our Results", technical overview of the threshold transformation,
+     §3.6. It uses TFHE "as defined in [BGG+18]" as a black box; that this puts it in the large-modulus smudging regime rests
+     on the paper's existing description of `boneh2017threshold`, which this pass did not re-read.
+   - Garg et al., mirror `2026/1300.pdf`: abstract, §1 on key generation, evaluation summary. 16.02 MB is amortized over
+     10 messages for three *semi-honest* parties; 4,643 is the round count for ten signatures, not one.
+   **A sentence of §7.3 was corrected.** It said the one-message barrier "applies to any scheme in which release is one
+   message that is linear, with public coefficients, in long-term shares and in shares dealt before the identity is known".
+   BKP's online phase is such a scheme and has a proof, so the sentence now restricts the argument to keys of the form mask
+   plus secret times challenge, and says why BKP escapes (dealt Gaussian corrections; no kernel vector). The proposition
+   and its proof are unchanged. The proof lane should read the new paragraph.
+   **Not read:** Tiercel, ePrint 2026/3449 (three-party threshold Falcon with distributed key generation, by its title in
+   the ePrint index; not in the mirror on 22 Dec). The paper names it by number and says it was not read; it has no entry
+   in `refs.bib`. If it has a dealer-free key generation for a GPV-type trapdoor, contribution (i)'s "every other lattice
+   threshold IBE we found assumes a trusted dealer or a trusted setup" needs a clause.
+   Still uncited from the literature notes: Oriole 2026/793, Olingo 2025/1789, Hermine 2026/419, Agrawal–Stehlé–Yadav
+   2022/634, the two further silent-setup papers; C2 (Hall-Andersen et al. is described too thinly) and C3 are open.
+   "We found no ..." sentences in the contribution list rest on the literature lane's title search of the ePrint index
+   through 2026/3410. Contribution (iii) is not claimed as new because the DKG literature on qualified-set size was not
+   surveyed. Not surveyed either: encrypted-mempool designs. `L16` (landscape) was not read for this draft.
 9. **Table 6** compares received bytes for C1 with sent bytes for the ML-KEM route; the text says "several hundred times".
    Get the received figure for the ML-KEM route from its lane, or state both as sent.
 10. **The variants' figures** are at toy ring degree except C1″; the paper says so. `NM` §4.3 (gadget width) and its
