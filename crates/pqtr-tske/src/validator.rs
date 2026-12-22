@@ -93,6 +93,16 @@ impl Drop for Dealing {
     }
 }
 
+#[cfg(feature = "conformance")]
+impl Dealing {
+    /// The sharing polynomials, for the tests of pqtr-conformance: `coords`
+    /// rows of d+1 coefficients, column 0 the secret.
+    #[doc(hidden)]
+    pub fn conformance_coef(&self) -> &[u32] {
+        &self.coef
+    }
+}
+
 impl Dealing {
     /// Sample a contribution and a projection mask per slot and share every
     /// coordinate at degree d.
