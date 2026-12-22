@@ -1,7 +1,8 @@
 //! Canonical public encodings, commitments and one-time body encryption.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 pub mod body;
 pub mod merkle;
+pub mod shake_lanes;
 pub mod sig;
 
 use sha3::{
