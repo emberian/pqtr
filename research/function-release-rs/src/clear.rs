@@ -126,7 +126,12 @@ impl Engine {
             for j in (0..n).filter(|j| !self.absent.contains(j)) {
                 let pair = net.world.ticket_key(j, s.ticket);
                 match s.roster.open(&s.bytes, j, pair.private_key()) {
-                    Ok(col) => d.set_column(j, &col),
+                    Ok(col) => {
+                        d.set_column(j, &col);
+                        if self.watch == Some(j) {
+                            self.columns.push((d.i, col))
+                        }
+                    }
                     Err(_) => {
                         self.mute.insert((d.i, j));
                     }

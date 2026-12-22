@@ -1107,3 +1107,79 @@ fn wide_search_stops_on_signs_no_price_explains() {
     let r = Engine::new(c, 1).run(&vec![o]).unwrap();
     assert_eq!(r.rejected, vec![(0, Error::Invalid)]);
 }
+
+/// `trial` is `simulate` step by step; its faults are the fixtures.
+#[test]
+fn trial_is_simulate_with_faults() {
+    for mode in [Bit, Value] {
+        let c = cfg(8191, 2, 16, 0, mode);
+        let b = random(c, 6, 8);
+        let sim = c.simulate(&b, 8).unwrap();
+        let go = |f: &Faults, b: &Book| {
+            let stock = c.prepare(b.len(), 8, &Adversary::default()).unwrap();
+            c.trial(b, 8, stock, f, 0).unwrap()
+        };
+        let t = go(&Faults::default(), &b);
+        assert_eq!(t.stopped, None);
+        assert_eq!(t.public.posts, sim.public.posts);
+        assert_eq!(t.public.padded, sim.public.padded);
+        assert_eq!(t.pads, sim.pads);
+        assert_eq!(t.column.len(), 6);
+        assert_eq!(t.sealed.iter().flatten().map(|s| s.1.len()).sum::<usize>(), t.online.order_bytes);
+        // One wrong, one late past the bound: the same price, both named.
+        let f = Faults { wrong: vec![6], late: vec![(5, 2, 4)], ..Faults::default() };
+        let t = go(&f, &b);
+        assert_eq!((t.public.price, &t.public.padded), (sim.public.price, &sim.public.padded));
+        assert_eq!((faulty(&t.public), t.absent.clone(), t.online.waited), (vec![7], vec![5], 3));
+        // An unreadable wrap, and an order with two faces.
+        let f = Faults { garbled: vec![(2, 1)], ..Faults::default() };
+        assert_eq!(go(&f, &b).public.rejected, vec![(2, Error::Inconsistent)]);
+        let mut two = b.clone();
+        two[3] = two[3].clone().two_faced(vec![2]);
+        assert_eq!(go(&Faults::default(), &two).public.rejected, vec![(3, Error::Inconsistent)]);
+        // f + 1 silent validators stop the batch.
+        let f = Faults { silent: vec![4, 5, 6], ..Faults::default() };
+        assert_eq!(go(&f, &b).stopped, Some(Error::Undecodable));
+    }
+}
+
+/// `same_view` at the parameters the demo uses: equal posts and equal
+/// columns of a corrupt validator for two books with one price, none for
+/// books with different prices.
+#[test]
+fn same_view_beyond_toy_size() {
+    for (p, bits, mode, fan) in [(8191, 0, Value, 1), (8191, 0, Bit, 4), (524287, 4, Value, 1)] {
+        let c = Config { fan, ..cfg(p, 2, 16, bits, mode) };
+        let a = random(c, 5, 1);
+        let want = reference(&a).0;
+        let mut seen = [0, 0];
+        for s in 2.. {
+            let b = random(c, 5, s);
+            let same = reference(&b).0 == want;
+            if seen[usize::from(same)] == 1 {
+                continue;
+            }
+            seen[usize::from(same)] = 1;
+            match c.same_view(&a, &b, 7, 6) {
+                Ok([x, y]) => {
+                    assert!(same);
+                    assert_eq!(x.public.posts, y.public.posts);
+                    assert_eq!(x.column, y.column);
+                    assert_ne!(x.pads, y.pads);
+                    for (book, t) in [(&a, &x), (&b, &y)] {
+                        let fills: Row = book
+                            .iter()
+                            .enumerate()
+                            .map(|(i, o)| o.read(c.field, mode, want, t.public.padded[i].unwrap(), t.pads[i]))
+                            .collect();
+                        assert_eq!(fills, reference(book).1);
+                    }
+                }
+                Err(e) => assert_eq!((same, e), (false, Error::Forcing)),
+            }
+            if seen == [1, 1] {
+                break;
+            }
+        }
+    }
+}

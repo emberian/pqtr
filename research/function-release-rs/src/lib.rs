@@ -18,6 +18,7 @@ mod net;
 pub mod prep;
 mod proof;
 mod seal;
+mod trial;
 mod world;
 use draw::Draw;
 pub use field::Field;
@@ -27,6 +28,7 @@ use pqtr_core::{Hash, sha3_256};
 use pqtr_sched::{Kind, Member, Tag};
 pub use prep::{Adversary, Deviation, Stock, Traffic};
 use prep::{Table, Triple};
+pub use trial::{Faults, Trial};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use world::{Registry, World};
@@ -340,6 +342,9 @@ struct Engine {
     fixture: Fixture,
     pads: Row,
     stats: Outcome,
+    /// A validator whose opened columns are kept in `columns` for display.
+    watch: Option<usize>,
+    columns: Vec<(usize, Row)>,
 }
 
 /// One opening of a round.
@@ -412,6 +417,8 @@ impl Engine {
             fixture: Fixture::default(),
             pads: vec![],
             stats: Outcome::default(),
+            watch: None,
+            columns: vec![],
         };
         e.set_corrupt((n - f..n).collect());
         e
