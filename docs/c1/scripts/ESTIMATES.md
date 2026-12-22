@@ -324,3 +324,21 @@ Notes.
 The norm check alone gives no bound: a vector of norm `b_z()` concentrated in c0 or in z3 is multiplied by rounding errors of size 2^32 or 2^4 (2^1 at n = 2000). The statement and the steps of its proof are in the docstring of `decfail.py`; `decfail.py --selftest` checks the noise identity against a transcription of `kem_encrypt` and `kem_decaps_raw` at degree 32.
 
 **Note added by the proof lane, 2026-12-22, after this section was written.** `Setup::b_z()` now is the triangle bound named above ((√2·l_p + c1)² in place of 2·l_p² + 2·l_p·c1 + c1²): b_z = 2^54.40 and 2^55.53. The rows in force are therefore the "triangle bound" variants of this section: MSIS 298.29 / 276.23 (P-R4096, 2·b_z = 2^55.40) and 289.89 / 267.47 (P-R4096-N2000, 2^56.53); decryption failure (A) 2^-142.5 and 2^-177.0. `docs/c1/v2/params.md` §7 carries them.
+
+## 11. The small-committee profiles P-R4096-N4 and P-R4096-N7 (2026-12-22)
+
+`crates/pqtr-c1/src/params.rs` as of commit `3e7d1e3`; derivation in `docs/c1/v2/params.md` §7.6. Same estimator, commit, runner and cost models as §10 (SageMath 10.9, `malb/lattice-estimator` at `6876cd0`, `rerun/est.py`). Instance list `rerun/specs/c1v2_small.json`, raw output `rerun/out/c1v2_small.jsonl`. Run on the Mac in a build slot.
+
+Both profiles have P-R4096's modulus (q = 2305843009213554689), σ_r and trapdoor width, so the ciphertext and NTRU rows of §10's P-R4096 table are these profiles' rows as they stand; they were not run again. What differs:
+
+| Instance | Parameters as passed | MATZOV min | MATZOV per attack (bits) | Core-SVP: usvp / dual-hybrid |
+|---|---|---|---|---|
+| N4 key RLWE | `LWE.Parameters(n=4096, q, Xs=Xe=D(3.14682459863248), m=4096)` | **245.88** (bdd) | usvp 246.94 (β=763), bdd 245.88 (β=758), bdd_hybrid 245.88, bdd_mitm_hybrid 585.73, dual 250.41, dual_hybrid 246.60, arora-gb ∞, bkw: error | 222.80 (β=763) / 221.63 (β=759) |
+| N7 key RLWE | `LWE.Parameters(n=4096, q, Xs=Xe=D(3.146826648441102), m=4096)` | **245.88** (bdd) | identical to N4, attack by attack | 222.80 / 221.63 |
+| N4 MSIS on [1 \| a \| b − β] at 2·b_z | `SIS.Parameters(n=4096, q, length_bound=3.699811538058865e16, m=12288, norm=2)` (2·b_z = 2^55.04) | **303.07** (SIS.lattice, β=963) | lattice 303.07 | 281.20 / — |
+| N7 MSIS at 2·b_z | `length_bound=3.731562842893487e16` (2^55.05) | **302.79** (β=962) | lattice 302.79 | 280.90 / — |
+
+Notes.
+- σ₀ is (C4)'s value by construction in every profile, so the key instance is the same lattice problem to the sixth digit; the estimator gives the same figures as for P-R4096 (§10) to two decimals.
+- `bkw` (coded BKW) stopped with `ValueError: Calling ceil() on infinity or NaN` in both runs; in §10 it is "n/a" for the same instance. It is far from the minimum wherever it runs (§10: 693.9 bits for the ciphertext instance).
+- MSIS is 4.8 bits (MATZOV) above P-R4096's 298.29 because B_z is smaller: with f = 1 or 2 the masks' part of the key is small and B_z is dominated by the c₁ term.

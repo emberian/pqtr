@@ -253,4 +253,11 @@ The V3S table of §7.2 is unchanged (the matrices and the detection lemma do not
 
 So a release costs a seat (n − 1)·(34,687 + 3,423 + 65,919) B received when every seat sends its own ω, echo and ζ: 312 kB at n = 4 and 624 kB at n = 7, plus one posted key (`Done`, 48.7 kB) in a block.
 
-**Estimates.** The key RLWE instance is at σ₀ of (C4), equal to P-R4096's to the sixth digit (3.146825 and 3.146827 against 3.146834), and the ciphertext and NTRU instances are P-R4096's exactly (same q, σ_r, trapdoor width). The key instances and MSIS at 2·B_z were run with the estimator; the rows are in `docs/c1/scripts/ESTIMATES.md` §11.
+**Estimates** [RAN on SageMath 10.9, lattice-estimator `6876cd0`, `docs/c1/scripts/ESTIMATES.md` §11]. The key RLWE instance is at σ₀ of (C4), equal to P-R4096's to the sixth digit (3.146825 and 3.146827 against 3.146834); the ciphertext and NTRU instances are P-R4096's exactly (same q, σ_r, trapdoor width) and were not run again.
+
+| Instance | P-R4096-N4: MATZOV; Core-SVP (primal / dual-hybrid) | P-R4096-N7 |
+|---|---|---|
+| key RLWE, n = m = 4096, σ₀ of (C4) | 245.9; 222.8 / 221.6 | 245.9; 222.8 / 221.6 |
+| ciphertext RLWE (P-R4096's row, §7.4) | 229.8; 207.3 / 204.7 | the same |
+| MSIS at 2·B_z = 2^55.04 and 2^55.05 | 303.1; 281.2 | 302.8; 280.9 |
+| NTRU (P-R4096's row) | no attack below the estimator's ceiling | the same |
