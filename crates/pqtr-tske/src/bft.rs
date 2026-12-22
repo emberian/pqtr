@@ -1159,7 +1159,8 @@ impl Node {
 
     /// Store a verified release if its slot is one this node still has a
     /// use for: to carry it in a block of the next height, or to judge it
-    /// when its height is decided.
+    /// when its height is decided. How many a seat may have here is
+    /// [Self::on_release]'s to say; the node's own is one per slot.
     fn keep(&mut self, r: &SignedRelease) {
         let Some(round) = self.round_of(&r.rel.pool, r.rel.slot) else {
             return;
@@ -1172,7 +1173,7 @@ impl Node {
             .entry((r.rel.pool, r.rel.slot, r.rel.seat))
             .or_default();
         let digest = r.rel.digest();
-        if held.len() < RELEASES_PER_SEAT && !held.contains(&digest) {
+        if !held.contains(&digest) {
             held.push(digest);
             self.releases.insert(digest, r.clone());
         }

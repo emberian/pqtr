@@ -971,6 +971,8 @@ fn releases_are_checked_once_and_kept_per_seat_and_slot() {
     }
     let held = node(&st, 0).stored();
     assert_eq!(held.releases - before.releases, RELEASES_PER_SEAT);
+    let sound = |r: &SignedRelease| verify_release(&st.pool, r).is_ok();
+    assert!(node(&st, 0).releases.values().all(sound));
     assert_eq!(held.evidence - before.evidence, 1, "one bad release");
 
     // Height 2 decides a block of outcome 1, which the slot realises. Both

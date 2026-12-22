@@ -179,15 +179,21 @@ impl RoundSetup {
     /// before the dealer's correction. For a seed that has not been
     /// released.
     pub(crate) fn pad(&self, seed: &Seed, holder: Seat, dealer: Seat, index: u32) -> Limbs {
-        let (holder, dealer, index) = (holder.to_le_bytes(), dealer.to_le_bytes(), index.to_le_bytes());
-        let mut x = Xof::secret(&[PAD, &self.id, seed, &holder, &dealer, &index]);
-        std::array::from_fn(|_| x.fq())
+        self.pad_of(seed, holder, dealer, index, false)
     }
 
     /// [Self::pad] of a seed that a layer has released.
     fn released_pad(&self, seed: &Seed, holder: Seat, dealer: Seat, index: u32) -> Limbs {
+        self.pad_of(seed, holder, dealer, index, true)
+    }
+
+    fn pad_of(&self, seed: &Seed, holder: Seat, dealer: Seat, index: u32, released: bool) -> Limbs {
         let (holder, dealer, index) = (holder.to_le_bytes(), dealer.to_le_bytes(), index.to_le_bytes());
-        let mut x = Xof::new(&[PAD, &self.id, seed, &holder, &dealer, &index]);
+        let parts: [&[u8]; 6] = [PAD, &self.id, seed, &holder, &dealer, &index];
+        let mut x = match released {
+            true => Xof::new(&parts),
+            false => Xof::secret(&parts),
+        };
         std::array::from_fn(|_| x.fq())
     }
 
