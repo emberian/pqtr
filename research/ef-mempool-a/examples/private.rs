@@ -65,7 +65,7 @@ fn main() {
             tickets: vec![ticket.clone()],
             seen: None,
             key: KeyPart::None,
-        });
+        }).unwrap();
         let label = context(&b, 0, &ticket.id());
 
         // The post's key encapsulation: the threshold layer carries a
@@ -100,7 +100,7 @@ fn main() {
                 bits: vec![true],
             }),
             key: KeyPart::None,
-        });
+        }).unwrap();
         let confirmed: BTreeSet<_> = [child].into();
         let votes = vec![vec![true]; PTC];
         let cells = BTreeMap::new();

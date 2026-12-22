@@ -185,6 +185,8 @@ pub struct Member {
     signer: SigningKey,
     pub verify: VerifyKey,
     headers: BTreeMap<u64, Vec<SignedHeader>>,
+    /// The end (exclusive) of the slots this member committed lanes for; 0 if it committed none.
+    end: u64,
     /// Refuse, for good, a slot for which this member holds two signed
     /// blocks. Without it the block that wins releases the keys that the
     /// tickets of the block that lost were sealed to.
@@ -196,6 +198,7 @@ impl Member {
     /// takes part: this is the whole setup.
     pub fn new(id: u32, slots: std::ops::Range<u64>, bits: u8) -> Result<Self, Error> {
         let master = Master::generate()?;
+        let end = if slots.is_empty() { 0 } else { slots.end };
         let lanes: Vec<(Tag, u8)> = slots.map(|s| (lane(s), bits)).collect();
         let epoch = master.commit_ticketed(id, &[], &lanes)?;
         let mut seed = [0u8; 32];
@@ -208,6 +211,7 @@ impl Member {
             signer,
             verify,
             headers: BTreeMap::new(),
+            end,
             refuse_twins: true,
         })
     }
@@ -224,13 +228,14 @@ impl Member {
         self.epoch.publish_ticket(Ticket::new(tag, bits, index)?)
     }
 
-    /// Record a proposer's signed block header.
+    /// Record a proposer's signed block header. Two headers with different roots are the
+    /// whole of an equivocation: a third for the same slot adds nothing and is not kept.
     pub fn observe(&mut self, header: &SignedHeader, proposer: &VerifyKey) {
         if !header.verify(proposer) {
             return;
         }
         let seen = self.headers.entry(header.slot).or_default();
-        if seen.iter().all(|h| h.root != header.root) {
+        if seen.len() < 2 && seen.iter().all(|h| h.root != header.root) {
             seen.push(header.clone());
         }
     }
@@ -390,11 +395,16 @@ impl Member {
     /// Erase the lane of every slot up to the finalized block's that has no
     /// block on the finalized chain. Whatever was sealed to a block that
     /// lost such a slot can then be opened by nothing this member holds.
+    ///
+    /// The walk stops at the last slot this member committed a lane for,
+    /// so its length is set by the member's own schedule and not by the
+    /// slot number of a block someone else made. A lane past that slot never
+    /// had a key published, so nothing was sealed to it and it is left alone.
     pub fn finalize(&mut self, chain: &Chain, finalized: Hash) {
         let Some(last) = chain.get(&finalized).map(|b| b.slot) else {
             return;
         };
-        for slot in 1..=last {
+        for slot in 1..=last.min(self.end.saturating_sub(1)) {
             if chain.at_slot(finalized, slot).is_none() {
                 self.master.puncture_lane(lane(slot));
             }
@@ -590,5 +600,49 @@ impl Committee {
             block,
             transactions,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A proposer that signs many blocks for one slot does not grow a member's state: the
+    /// member keeps the two headers that convict it.
+    #[test]
+    fn a_member_keeps_two_headers_of_a_slot_and_no_more() {
+        let (proposer, key) = sig::keygen(&[3; 32]);
+        let mut member = Member::new(0, 10..11, 1).unwrap();
+        for parent in 0..5u8 {
+            let block = Block { slot: 10, parent: [parent; 32], proposer: 9, tickets: vec![], seen: None, key: KeyPart::None };
+            let header = SignedHeader::sign(&block, &key);
+            member.observe(&header, &proposer);
+            member.observe(&header, &proposer);
+            assert_eq!(member.headers[&10].len(), usize::from(parent).min(1) + 1);
+        }
+        assert!(member.equivocation(10).unwrap().verify(&proposer));
+        assert!(member.equivocation(11).is_none());
+    }
+
+    /// A finalized block far past a member's last committed slot costs the member what
+    /// finalizing at that last slot costs: the same lanes are erased and the master is no larger.
+    #[test]
+    fn finalizing_far_past_the_committed_slots_stops_at_the_last_of_them() {
+        let block = |slot, parent| Block { slot, parent, proposer: 9, tickets: vec![], seen: None, key: KeyPart::None };
+        let mut chain = Chain::new();
+        let b11 = chain.add(block(11, chain.genesis)).unwrap();
+        let far = chain.add(block(1 << 40, b11)).unwrap();
+        let mut near_member = Member::new(0, 10..12, 1).unwrap();
+        let mut far_member = Member::new(1, 10..12, 1).unwrap();
+        near_member.finalize(&chain, b11);
+        far_member.finalize(&chain, far);
+        for m in [&near_member, &far_member] {
+            // Slot 10 has no block on the finalized chain; slot 11 has one.
+            assert_eq!(m.leak(10, &[0]).err(), Some(Error::Punctured));
+            assert!(m.leak(11, &[0]).is_ok());
+        }
+        assert_eq!(far_member.stolen().nodes(), near_member.stolen().nodes());
+        // No member exists without a committed slot.
+        assert!(Member::new(2, 5..5, 1).is_err());
     }
 }

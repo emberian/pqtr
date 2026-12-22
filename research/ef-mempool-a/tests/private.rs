@@ -85,7 +85,7 @@ impl World {
             tickets: tickets.iter().map(|u| u.ticket.clone()).collect(),
             seen: None,
             key: KeyPart::None,
-        })
+        }).unwrap()
     }
 
     /// B[n+1] for `block` with the given bitfield.
@@ -100,7 +100,7 @@ impl World {
                 bits: bits.to_vec(),
             }),
             key: KeyPart::None,
-        })
+        }).unwrap()
     }
 
     /// A sender's part once its ticket is in `block`: fetch every member's

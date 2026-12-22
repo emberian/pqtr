@@ -36,7 +36,11 @@
 use crate::chain::{Bound, Chain, context};
 use crate::slot::{Committee, Member, Refusal, Verdict, View};
 use libcrux_ml_kem::mlkem768 as kem;
-use pqtr_core::{Hash, body, sha3_256, shake256};
+use pqtr_core::{
+    Hash, body,
+    merkle::{Path, Tree},
+    sha3_256, shake256,
+};
 use pqtr_sched::{Master, OneTimeKey, OneTimeSignature};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -238,59 +242,31 @@ fn interpolate(points: &[(u16, Key)]) -> Zeroizing<Key> {
     k
 }
 
-const EMPTY: Hash = [0; 32];
-
-fn node(left: &Hash, right: &Hash) -> Hash {
-    sha3_256(&[b"ef/private/node", left, right])
-}
-
-/// Every level of the tree over the leaves, leaves first. A node without a
-/// right sibling is paired with a constant.
-fn tree(leaves: Vec<Hash>) -> Vec<Vec<Hash>> {
-    let mut levels = vec![leaves];
-    while levels.last().unwrap().len() > 1 {
-        let next = levels
-            .last()
-            .unwrap()
-            .chunks(2)
-            .map(|pair| node(&pair[0], pair.get(1).unwrap_or(&EMPTY)))
-            .collect();
-        levels.push(next);
-    }
-    levels
-}
-
-fn path(levels: &[Vec<Hash>], position: usize) -> Vec<Hash> {
-    levels[..levels.len() - 1]
-        .iter()
-        .enumerate()
-        .map(|(d, level)| *level.get((position >> d) ^ 1).unwrap_or(&EMPTY))
-        .collect()
-}
-
 /// The number of hashes in a member's path.
 pub fn depth(n: usize) -> usize {
     n.next_power_of_two().trailing_zeros() as usize
 }
 
-/// The root that a leaf at `position` and its path give.
-fn climb(n: usize, position: usize, leaf: Hash, path: &[Hash]) -> Option<Hash> {
-    if position >= n || path.len() != depth(n) {
-        return None;
-    }
-    Some(path.iter().enumerate().fold(leaf, |at, (d, sibling)| {
-        if (position >> d) & 1 == 0 {
-            node(&at, sibling)
-        } else {
-            node(sibling, &at)
-        }
-    }))
+/// Whether `path` takes `leaf` at `position` to `root` in the tree over `n` leaves
+/// (`pqtr_core::merkle`, which fixes the path length and the position).
+fn on_path(root: &[u8], n: usize, position: usize, leaf: Hash, path: &[Hash]) -> bool {
+    let Ok(root) = <&Hash>::try_from(root) else {
+        return false;
+    };
+    let (Ok(index), Ok(count)) = (u32::try_from(position), u32::try_from(n)) else {
+        return false;
+    };
+    let path = Path {
+        index,
+        siblings: path.to_vec(),
+    };
+    path.verify(root, count, leaf)
 }
 
 struct Derived {
     public: Vec<u8>,
     keys: Vec<Zeroizing<Key>>,
-    levels: Vec<Vec<Hash>>,
+    tree: Tree,
 }
 
 /// The public ciphertext and the members' keys. Everything is a function
@@ -302,14 +278,14 @@ fn derive(k: &Key, label: &Hash, t: usize, n: usize, plaintext: &[u8]) -> Result
     }
     let pre = prefix(label, t, n);
     let keys: Vec<Zeroizing<Key>> = (0..n).map(|i| member_key(k, &pre, i)).collect();
-    let levels = tree(
-        keys.iter()
-            .enumerate()
-            .map(|(i, key)| leaf(&pre, i, key))
-            .collect(),
-    );
+    let leaves = keys
+        .iter()
+        .enumerate()
+        .map(|(i, key)| leaf(&pre, i, key))
+        .collect();
+    let tree = Tree::new(leaves).ok_or(Error::Encoding)?;
     let mut public = pre.clone();
-    public.extend(levels.last().unwrap()[0]);
+    public.extend(tree.root());
     for (i, (share, key)) in shares(k, &pre, t, n).iter().zip(&keys).enumerate() {
         let pad = wrap_pad(key, &pre, i);
         public.extend(share.iter().zip(pad.iter()).map(|(s, p)| s ^ p));
@@ -320,7 +296,7 @@ fn derive(k: &Key, label: &Hash, t: usize, n: usize, plaintext: &[u8]) -> Result
     Ok(Derived {
         public,
         keys,
-        levels,
+        tree,
     })
 }
 
@@ -372,7 +348,7 @@ fn seal_with(
             position: i as u32,
             kem: ct.as_ref().to_vec(),
             masked,
-            path: path(&d.levels, i),
+            path: d.tree.path(i as u32).ok_or(Error::Encoding)?.siblings,
         });
     }
     Ok(Sealed {
@@ -627,7 +603,7 @@ pub fn open_proved(
     let good: Vec<(usize, Key)> = keys
         .iter()
         .filter(|(i, key, path)| {
-            climb(n, *i, leaf(&pre, *i, key), path).is_some_and(|r| r == root)
+            on_path(root, n, *i, leaf(&pre, *i, key), path)
         })
         .map(|(i, key, _)| (*i, *key))
         .collect();
@@ -756,7 +732,7 @@ impl Keeper {
         let head = &d.warrant.head;
         let key = unmask(&seed, head, self.position, &d.part.kem, &d.part.masked)?;
         let leaf = leaf(&head[..PRE], self.position, &key);
-        if climb(n, self.position, leaf, &d.part.path).is_none_or(|r| r != head[PRE..]) {
+        if !on_path(&head[PRE..], n, self.position, leaf, &d.part.path) {
             return Err(Error::Key);
         }
         self.held.insert(
@@ -1047,7 +1023,7 @@ impl Unseen {
             .ok_or(Error::NotExcluded)?;
         let head = &self.warrant.head;
         let leaf = leaf(&head[..PRE], position, &key);
-        if climb(n, position, leaf, &self.path).is_none_or(|r| r != head[PRE..]) {
+        if !on_path(&head[PRE..], n, position, leaf, &self.path) {
             return Err(Error::Key);
         }
         if seen {
@@ -1147,17 +1123,18 @@ mod tests {
     fn a_path_names_one_position() {
         for n in [1usize, 2, 5, 8] {
             let leaves: Vec<Hash> = (0..n).map(|i| [i as u8 + 1; 32]).collect();
-            let levels = tree(leaves.clone());
-            let root = levels.last().unwrap()[0];
+            let tree = Tree::new(leaves.clone()).unwrap();
+            let root = tree.root();
             for i in 0..n {
-                let p = path(&levels, i);
+                let p = tree.path(i as u32).unwrap().siblings;
                 assert_eq!(p.len(), depth(n));
-                assert_eq!(climb(n, i, leaves[i], &p), Some(root));
-                assert_ne!(climb(n, i, [0xee; 32], &p), Some(root));
+                assert!(on_path(&root, n, i, leaves[i], &p));
+                assert!(!on_path(&root, n, i, [0xee; 32], &p));
                 if n > 1 {
-                    assert_ne!(climb(n, (i + 1) % n, leaves[i], &p), Some(root));
+                    assert!(!on_path(&root, n, (i + 1) % n, leaves[i], &p));
                 }
-                assert_eq!(climb(n, n, leaves[i], &p), None);
+                assert!(!on_path(&root, n, n, leaves[i], &p));
+                assert!(!on_path(&root[..31], n, i, leaves[i], &p));
             }
         }
     }
@@ -1192,7 +1169,7 @@ mod tests {
         let (label, k, t, n) = ([4u8; 32], [5u8; 32], 3, 5);
         let d = derive(&k, &label, t, n, b"pay").unwrap();
         let proved: Vec<Proved> = (0..n)
-            .map(|i| (i, *d.keys[i], path(&d.levels, i)))
+            .map(|i| (i, *d.keys[i], d.tree.path(i as u32).unwrap().siblings))
             .collect();
         let bare: Vec<(usize, Key)> = proved.iter().map(|(i, k, _)| (*i, *k)).collect();
         assert_eq!(open(&d.public, &label, t, n, &bare).unwrap().plaintext, b"pay");
@@ -1238,7 +1215,7 @@ mod tests {
         let (label, k, t, n) = ([4u8; 32], [5u8; 32], 3, 5);
         let d = derive(&k, &label, t, n, b"pay").unwrap();
         let mut proved: Vec<Proved> = (0..n)
-            .map(|i| (i, *d.keys[i], path(&d.levels, i)))
+            .map(|i| (i, *d.keys[i], d.tree.path(i as u32).unwrap().siblings))
             .collect();
         proved[1].1 = [9; 32];
         let bare: Vec<(usize, Key)> = proved.iter().map(|(i, k, _)| (*i, *k)).collect();

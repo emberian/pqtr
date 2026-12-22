@@ -99,7 +99,7 @@ impl World {
             key,
         };
         let header = SignedHeader::sign(&block, &self.proposer.1);
-        (self.chain.add(block), header)
+        (self.chain.add(block).unwrap(), header)
     }
 
     /// B[n+1] for `block` with the given bitfield.
