@@ -51,6 +51,7 @@ Source files:
   packing. `src/par.rs`: threads.
 - `src/msg.rs`: signed messages, the roster, the trusted setup of keys.
 - `src/codec.rs`: byte encodings of every message and every stored record, strict on input.
+- `src/dem.rs`: the hash-based DEM of `docs/c1/v2/usable.md` §1.4.1.
 - `src/store.rs`: what a validator keeps on stable storage, the `Store` interface, `MemStore`
   and `FileStore`.
 - `src/sim.rs`: the harness: dealing rounds, a message queue in any order, the adversary.

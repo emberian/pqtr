@@ -84,3 +84,123 @@ fn c1u_dem_vectors() {
         assert_eq!(dem::open(&key, ctx, &body).unwrap(), m);
     }
 }
+
+// ------------------------------------------------------------------ item 2: E1
+
+use super::support::*;
+use crate::dealing::{self, DealingSpec};
+use crate::gauss::ShakeRng;
+use crate::sim::{DealingDelays, Sim};
+use crate::validator::NetMsg;
+use pqtr_core::keccak;
+
+/// After round 1 a dealer holds its signed header and the n committed envelopes and nothing
+/// from which the dealing follows: no secret, no plaintext opening, no randomness. Checked by
+/// trying: every long-lived value in what a corruption hands over (`corruption_view`), used as
+/// the seed of the dealing the way the code before E1 used its long-term seed, gives another
+/// dealing (another root), and the secrets of the kept dealing are not in the view.
+///
+/// What remains until item 3 (E2): the view holds the pairwise keys, under which the kept
+/// envelopes open; the last assertion shows it, and item 3's
+/// `c1a_dealer_after_window_cannot_open_its_envelopes` removes it.
+#[test]
+fn c1a_dealer_state_after_round1_has_no_dealing() {
+    let mut sim = boot(toy(4, 1), &[], &[], b"e1-view");
+    let spec = DealingSpec::prep(&sim.setup, 1);
+    let j = spec.dealers[0];
+    let dealt = sim.validators[j].deal_round1(&spec);
+    let root = dealt.header.body.proof.root;
+    drop(dealt);
+    let view = sim.validators[j].corruption_view();
+    let copy = view.dealt.get(&1).expect("the dealer keeps its dealing");
+    assert_eq!(copy.header.body.proof.root, root);
+    assert_eq!(copy.envelopes.len(), sim.setup.n);
+    // A second round 1 for the session gives the kept header, not a second dealing.
+    let again = sim.validators[j].deal_round1(&spec);
+    assert_eq!(again.header.body.proof.root, root);
+    assert!(again.openings.is_empty());
+    // Every value of the view, as a seed in the derivation before E1.
+    let mut candidates: Vec<[u8; 32]> = vec![view.decode_salt];
+    candidates.extend(view.pair_out.iter().copied());
+    candidates.extend(view.pair_in.iter().copied());
+    for seed in candidates {
+        let dseed = keccak(&[b"c1v2/deal-seed", &seed, &spec.session.bytes()]);
+        let mut rng = ShakeRng::from_parts(&[b"c1v2/dealing", &dseed]);
+        let secrets = dealing::sample_secrets(&spec, &sim.shamir, &mut rng);
+        let keys = crate::msg::trusted_setup(sim.setup.n, &[0; 32]).1;
+        let d = dealing::deal(&spec, &sim.shamir, &keys[j], &secrets, None, &mut rng);
+        assert_ne!(
+            d.header.body.proof.root, root,
+            "a seed in the view gives the dealing"
+        );
+    }
+    // The pairwise key still opens the kept envelope for receiver i (E2 is item 3).
+    let i = (j + 1) % sim.setup.n;
+    assert!(
+        matches!(
+            dealing::receive(
+                &spec,
+                &sim.shamir,
+                &sim.roster,
+                sim.validators[i].keys(),
+                &copy.header,
+                Some(&copy.envelopes[i])
+            ),
+            dealing::Received::Accepted(_)
+        ),
+        "until E2 the kept envelopes open under the long-lived pairwise keys"
+    );
+}
+
+/// A dealer asked for an envelope again (Rule 7) sends the committed one, byte for byte, from
+/// the copy it kept since round 1: it cannot make the dealing again.
+#[test]
+fn c1a_resend_is_the_committed_ciphertext() {
+    let mut sim = Sim::new(toy(7, 2), &[5, 6], b"e1-resend");
+    sim.record_events = true;
+    sim.corrupt_filter = Some(Box::new(|_, m: NetMsg| match m {
+        NetMsg::Pre(_) | NetMsg::Echo(_) | NetMsg::Rel(_) => vec![],
+        other => vec![other],
+    }));
+    sim.run_dkg();
+    sim.dealing_delays = DealingDelays {
+        envelopes: [(4, 2)].into(),
+        complaints: [(2, 4)].into(),
+        ..Default::default()
+    };
+    sim.run_prep(4);
+    sim.dealing_delays = DealingDelays::default();
+    assert!(sim.validators[2].pool_state(4).is_none());
+    let kept = sim.validators[4].corruption_view().dealt[&4].envelopes[2].clone();
+    let ctx = crate::codec::Ctx::new(&sim.setup, &sim.roster);
+    let kept_bytes = crate::codec::encode(&ctx, &kept);
+    sim.start_consensus(4, 4);
+    sim.run(10_000_000);
+    let resent: Vec<_> = sim
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            crate::sim::Event::Deliver {
+                from: 4,
+                to: 2,
+                msg: NetMsg::Envelope(env),
+            } => Some(env.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(resent.len(), 1, "one envelope sent again");
+    assert_eq!(crate::codec::encode(&ctx, &*resent[0]), kept_bytes);
+    assert!(
+        sim.validators[2]
+            .trace
+            .contains(&crate::validator::Trace::PoolCompleted { pool: 4 })
+    );
+    assert_released(&sim, 4);
+    // The pool is consumed: the dealer no longer keeps the dealing, nor its record.
+    assert!(!sim.validators[4].corruption_view().dealt.contains_key(&4));
+    assert!(
+        !crate::store::Store::keys(&sim.stores[4])
+            .unwrap()
+            .contains(&crate::store::Key::Dealt(4))
+    );
+}

@@ -27,7 +27,9 @@ use crate::release::{
 };
 use crate::ring::Poly;
 use crate::v3s::{BlockProof, SessionId, SessionKind, V3sProof};
-use crate::validator::{Evidence, Extension, KeyRecord, NetMsg, PartialRecord, SyncReply, VoteMsg};
+use crate::validator::{
+    DealtCopy, Evidence, Extension, KeyRecord, NetMsg, PartialRecord, SyncReply, VoteMsg,
+};
 use pqtr_core::merkle::Path as MerklePath;
 use pqtr_core::{Hash, sig};
 use std::collections::BTreeMap;
@@ -1158,6 +1160,19 @@ impl Wire for PartialRecord {
             agg,
             missing: r.indices()?,
             bad: r.indices()?,
+        })
+    }
+}
+
+impl Wire for DealtCopy {
+    fn put(&self, w: &mut Writer) {
+        self.header.put(w);
+        w.seq(&self.envelopes);
+    }
+    fn get(r: &mut Reader) -> Result<Self, DecodeError> {
+        Ok(Self {
+            header: r.get()?,
+            envelopes: r.seq()?,
         })
     }
 }

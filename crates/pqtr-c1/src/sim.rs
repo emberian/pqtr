@@ -211,6 +211,9 @@ pub struct Sim {
     pub down: BTreeSet<usize>,
     /// The seed every key and validator seed is derived from.
     seed32: [u8; 32],
+    /// Restarts of each validator so far (its dealings draw from a stream per life).
+    #[cfg(test)]
+    lives: BTreeMap<usize, u64>,
 }
 
 /// Wire size of a transaction.
@@ -331,7 +334,8 @@ impl Sim {
             .into_iter()
             .map(|k| {
                 let i = k.index;
-                Validator::new(
+                #[allow(unused_mut)]
+                let mut v = Validator::new(
                     setup,
                     k,
                     roster.clone(),
@@ -339,7 +343,14 @@ impl Sim {
                     shamir.clone(),
                     Self::validator_seed(&seed32, i),
                     Box::new(stores[i].clone()),
-                )
+                );
+                #[cfg(test)]
+                v.seed_dealings(keccak(&[
+                    b"c1v2/sim-dealing",
+                    &seed32,
+                    &(i as u32).to_le_bytes(),
+                ]));
+                v
             })
             .collect();
         assert!(
@@ -369,6 +380,8 @@ impl Sim {
             stores,
             down: BTreeSet::new(),
             seed32,
+            #[cfg(test)]
+            lives: BTreeMap::new(),
         }
     }
 
@@ -385,7 +398,7 @@ impl Sim {
 
     /// A fresh validator `i` on `store`: the same keys, seed and configuration as the one it
     /// replaces.
-    fn fresh_validator(&self, i: usize, store: Box<dyn Store>) -> Validator {
+    fn fresh_validator(&mut self, i: usize, store: Box<dyn Store>) -> Validator {
         let (_, mut keys) = trusted_setup(self.setup.n, &self.seed32);
         let mut v = Validator::new(
             self.setup,
@@ -397,6 +410,18 @@ impl Sim {
             store,
         );
         v.config = self.validators[i].config;
+        // A new process draws new randomness: a stream of its own per life.
+        #[cfg(test)]
+        {
+            let life = self.lives.entry(i).or_insert(0);
+            *life += 1;
+            v.seed_dealings(keccak(&[
+                b"c1v2/sim-dealing",
+                &self.seed32,
+                &(i as u32).to_le_bytes(),
+                &life.to_le_bytes(),
+            ]));
+        }
         v
     }
 

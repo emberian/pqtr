@@ -381,8 +381,47 @@ pub enum PrepError {
 
 struct SessionRun {
     state: DealingState,
-    /// Seed of this validator's own dealing in the session, if it is a dealer.
-    deal_seed: Option<[u8; 32]>,
+    /// This validator's own dealing in a DKG session: its header and committed envelopes
+    /// (`usable.md` E1). A Prep dealing's copy is in `Validator::dealt`.
+    dealt: Option<DealtCopy>,
+}
+
+/// What a dealer keeps of its dealing after round 1 (`usable.md` E1): the signed header and the
+/// n committed envelopes, which answer `Missing` complaints and requests to send an envelope
+/// again (Rule 7). The randomness, the secrets and the plaintext openings are erased when round
+/// 1 ends: nothing kept lets anyone compute the dealing's shares except through the envelopes.
+#[derive(Clone, Debug)]
+pub struct DealtCopy {
+    pub header: Signed<DealHeader>,
+    pub envelopes: Vec<Envelope>,
+}
+
+/// Where the randomness of a dealing comes from: the operating system, or, in the crate's own
+/// tests, a seeded stream so that a run can be repeated.
+enum Entropy {
+    Os,
+    #[cfg(test)]
+    Seeded([u8; 32], u64),
+}
+
+/// What [`Validator::corruption_view`] returns (`usable.md` §2.1's table): the decoder's salt
+/// (the long-term seed now feeds nothing else; before E1 it fed every dealing), the pairwise keys, the
+/// long-term share, the pool shares not yet erased, partial pools, buffered envelopes, the
+/// sessions' aggregates of received shares and the copies of its own dealings (header and
+/// committed envelopes). The signing key, the echo record, the chain state, the evidence and the
+/// messages are not secret and are not listed.
+#[cfg(test)]
+pub(crate) struct CorruptionView {
+    pub decode_salt: Hash,
+    pub pair_out: Vec<[u8; 32]>,
+    pub pair_in: Vec<[u8; 32]>,
+    pub sk: Option<(Poly, Poly)>,
+    pub pools: Vec<(u64, PoolShare)>,
+    pub partial: Vec<(u64, Vec<Vec<u64>>)>,
+    pub envelopes: Vec<Envelope>,
+    #[allow(clippy::type_complexity)]
+    pub sessions: Vec<(SessionId, Vec<Vec<u64>>, Option<DealtCopy>)>,
+    pub dealt: BTreeMap<u64, DealtCopy>,
 }
 
 /// Long-term key share `([s']_i, [s]_i)`.
@@ -486,10 +525,11 @@ pub struct Validator {
     pub roster: Arc<Roster>,
     pub ring: Arc<RingCtx>,
     pub shamir: Arc<ShamirCtx>,
-    seed: [u8; 32],
     /// Salt of this validator's certificate decoder ([`release::combination_seed`]). Private.
     decode_salt: Hash,
     sessions: BTreeMap<SessionId, SessionRun>,
+    /// Source of the randomness of this validator's dealings ([`Entropy`]).
+    entropy: Entropy,
     /// The public seeds of the epoch ([`public_seeds`]).
     dkg_rho: Hash,
     dkg_seeds: ([u8; 32], [u8; 32]),
@@ -503,9 +543,9 @@ pub struct Validator {
     pool_records: BTreeMap<u64, PoolRecord>,
     /// Session numbers this validator has closed (Rule 1: a number is used once).
     closed: BTreeSet<u64>,
-    /// Prep sessions this validator dealt in. It can deal the same envelopes again from its
-    /// seed.
-    dealt: BTreeSet<u64>,
+    /// This validator's Prep dealings, by session: the header and the committed envelopes,
+    /// kept (and on stable storage, `Key::Dealt`) until its pool is consumed here.
+    dealt: BTreeMap<u64, DealtCopy>,
     /// Envelopes addressed to this validator, by session and dealer, kept until the session
     /// closes or the share is taken.
     envelopes: BTreeMap<(u64, usize), Arc<Envelope>>,
@@ -589,8 +629,8 @@ impl Validator {
             ring,
             shamir,
             decode_salt: keccak(&[b"c1v2/decode-salt", &seed]),
-            seed,
             sessions: BTreeMap::new(),
+            entropy: Entropy::Os,
             dkg_rho: rho,
             dkg_seeds: (rho_a, rho_t),
             a,
@@ -600,7 +640,7 @@ impl Validator {
             pools: BTreeMap::new(),
             pool_records: BTreeMap::new(),
             closed: BTreeSet::new(),
-            dealt: BTreeSet::new(),
+            dealt: BTreeMap::new(),
             envelopes: BTreeMap::new(),
             partial: BTreeMap::new(),
             resent: BTreeSet::new(),
@@ -667,6 +707,40 @@ impl Validator {
     /// ζ sent under the current master key.
     pub fn releases(&self) -> u64 {
         self.releases
+    }
+
+    /// What a corruption of this validator hands over at this moment (`usable.md` §2.1): every
+    /// part of its state that holds or derives a secret. Test-only; the adaptive tests read it.
+    #[cfg(test)]
+    pub(crate) fn corruption_view(&self) -> CorruptionView {
+        CorruptionView {
+            decode_salt: self.decode_salt,
+            pair_out: self.keys.pair_out.clone(),
+            pair_in: self.keys.pair_in.clone(),
+            sk: self.sk.as_ref().map(|s| (s.s_prime.clone(), s.s.clone())),
+            pools: self
+                .pools
+                .iter()
+                .filter_map(|(p, st)| match st {
+                    PoolState::Unused(sh) | PoolState::Locked { share: sh, .. } => {
+                        Some((*p, sh.clone()))
+                    }
+                    PoolState::Consumed { .. } => None,
+                })
+                .collect(),
+            partial: self
+                .partial
+                .iter()
+                .map(|(p, pp)| (*p, pp.agg.clone()))
+                .collect(),
+            envelopes: self.envelopes.values().map(|e| (**e).clone()).collect(),
+            sessions: self
+                .sessions
+                .iter()
+                .map(|(id, r)| (*id, r.state.aggregate().to_vec(), r.dealt.clone()))
+                .collect(),
+            dealt: self.dealt.clone(),
+        }
     }
 
     /// The `w` digest this validator echoed for each pool.
@@ -738,36 +812,89 @@ impl Validator {
 
     // ---------------------------------------------------------------- dealing sessions
 
-    fn deal_seed(&self, session: &SessionId) -> [u8; 32] {
-        keccak(&[b"c1v2/deal-seed", &self.seed, &session.bytes()])
-    }
-
     fn session_mut(&mut self, spec: &DealingSpec) -> &mut SessionRun {
         self.sessions
             .entry(spec.session)
             .or_insert_with(|| SessionRun {
                 state: DealingState::new(spec.clone()),
-                deal_seed: None,
+                dealt: None,
             })
     }
 
-    /// The dealing of this validator in a session, a deterministic function of its seed. The
-    /// validator does not store the dealing; it recomputes it to answer complaints.
-    fn my_dealing(&self, spec: &DealingSpec, seed: &[u8; 32]) -> Dealt {
-        let mut rng = ShakeRng::from_parts(&[b"c1v2/dealing", seed]);
-        let secrets = dealing::sample_secrets(spec, &self.shamir, &mut rng);
-        dealing::deal(spec, &self.shamir, &self.keys, &secrets, None, &mut rng)
+    /// The crate's own tests make dealings repeatable: the randomness of each comes from `seed`
+    /// and a counter instead of the operating system.
+    #[cfg(test)]
+    pub(crate) fn seed_dealings(&mut self, seed: [u8; 32]) {
+        self.entropy = Entropy::Seeded(seed, 0);
     }
 
-    /// Round 1 of a dealing session, for a dealer of that session.
+    /// 32 fresh bytes for one dealing.
+    fn fresh(&mut self) -> zeroize::Zeroizing<[u8; 32]> {
+        let mut out = zeroize::Zeroizing::new([0u8; 32]);
+        match &mut self.entropy {
+            Entropy::Os => getrandom::fill(&mut *out).expect("operating system randomness"),
+            #[cfg(test)]
+            Entropy::Seeded(seed, counter) => {
+                *counter += 1;
+                *out = keccak(&[b"c1v2/test-dealing", seed, &counter.to_le_bytes()]);
+            }
+        }
+        out
+    }
+
+    /// This validator's copy of its dealing in a session.
+    fn dealt_copy(&self, session: &SessionId) -> Option<&DealtCopy> {
+        match session.kind {
+            SessionKind::Prep => self.dealt.get(&session.pool),
+            SessionKind::Dkg => self.sessions.get(session).and_then(|r| r.dealt.as_ref()),
+        }
+    }
+
+    /// Round 1 of a dealing session, for a dealer of that session (`usable.md` E1). The dealing
+    /// is drawn from fresh randomness, never from the long-term seed; the header and the
+    /// committed envelopes are kept (a Prep dealing's on stable storage before the header is
+    /// returned) and everything else is erased when the dealing is dropped: the secrets here,
+    /// the openings with the returned [`Dealt`] (`V3sOpening` zeroizes itself), the randomness
+    /// with the generator. A second call for the same session returns the kept header and
+    /// envelopes and no openings: a dealer that dealt twice would have signed two headers.
     pub fn deal_round1(&mut self, spec: &DealingSpec) -> Dealt {
         assert!(spec.is_dealer(self.index));
-        let seed = self.deal_seed(&spec.session);
-        self.session_mut(spec).deal_seed = Some(seed);
-        if spec.session.kind == SessionKind::Prep {
-            self.dealt.insert(spec.session.pool);
+        if let Some(copy) = self.dealt_copy(&spec.session) {
+            return Dealt {
+                header: copy.header.clone(),
+                envelopes: copy.envelopes.clone(),
+                openings: Vec::new(),
+            };
         }
-        self.my_dealing(spec, &seed)
+        let fresh = self.fresh();
+        let mut rng = ShakeRng::from_parts(&[b"c1v2/dealing", &*fresh]);
+        drop(fresh);
+        let mut secrets = dealing::sample_secrets(spec, &self.shamir, &mut rng);
+        let dealt = dealing::deal(spec, &self.shamir, &self.keys, &secrets, None, &mut rng);
+        for s in &mut secrets {
+            s.zeroize();
+        }
+        drop(rng);
+        let copy = DealtCopy {
+            header: dealt.header.clone(),
+            envelopes: dealt.envelopes.clone(),
+        };
+        match spec.session.kind {
+            SessionKind::Prep => {
+                self.persist(Key::Dealt(spec.session.pool), &copy);
+                self.dealt.insert(spec.session.pool, copy);
+            }
+            SessionKind::Dkg => self.session_mut(spec).dealt = Some(copy),
+        }
+        dealt
+    }
+
+    /// The dealing of a Prep session is no longer needed once its pool is consumed here, or
+    /// the session closed without a pool: the copy and its record are dropped.
+    fn forget_dealing(&mut self, pool: u64) {
+        if self.dealt.remove(&pool).is_some() {
+            self.unpersist(Key::Dealt(pool));
+        }
     }
 
     /// Round 2 for one dealer: check its header and this validator's envelope.
@@ -822,9 +949,9 @@ impl Validator {
         spec: &DealingSpec,
         complaints: &[Arc<Signed<Complaint>>],
     ) -> Vec<Signed<Answer>> {
-        let Some(seed) = self.sessions.get(&spec.session).and_then(|r| r.deal_seed) else {
+        if self.dealt_copy(&spec.session).is_none() {
             return Vec::new();
-        };
+        }
         let mine: Vec<Arc<Signed<Complaint>>> = complaints
             .iter()
             .filter(|c| {
@@ -835,8 +962,8 @@ impl Validator {
         if mine.is_empty() {
             return Vec::new();
         }
-        let dealt = self.my_dealing(spec, &seed);
-        dealing::answer_complaints(spec, &self.roster, &self.keys, &dealt.envelopes, &mine)
+        let copy = self.dealt_copy(&spec.session).expect("checked above");
+        dealing::answer_complaints(spec, &self.roster, &self.keys, &copy.envelopes, &mine)
     }
 
     /// Round 4: an answer to one of this validator's `Missing` complaints. Returns an `Open`
@@ -1055,6 +1182,10 @@ impl Validator {
             None
         };
         if let Some(reason) = refusal {
+            if matches!(reason, PrepError::TooFewQualifiedDealers { .. }) {
+                // The pool does not exist for anyone: nobody will ask for an envelope of it.
+                self.forget_dealing(pool);
+            }
             self.trace.push(Trace::PrepUnusable { pool, reason });
             return out;
         }
@@ -1138,24 +1269,21 @@ impl Validator {
     }
 
     /// A validator asks for its envelope of a session this validator dealt in. The answer is
-    /// the committed envelope, the message of round 1: a ciphertext under the key of the pair,
-    /// which an answer to a `Missing` complaint would publish to everyone. One answer per
-    /// asker and session (the dealing is computed again from its seed for it); none once this
-    /// validator has consumed the pool.
+    /// the committed envelope, the message of round 1 byte for byte, from the copy kept since
+    /// then (`usable.md` E1): a ciphertext under the key of the pair, which an answer to a
+    /// `Missing` complaint would publish to everyone. One answer per asker and session; none
+    /// once this validator has consumed the pool.
     fn on_resend(&mut self, from: usize, pool: u64, out: &mut Vec<Out>) {
         if !self.setup.mech.on(Mechanism::LateEnvelope)
             || from >= self.setup.n
             || from == self.index
-            || !self.dealt.contains(&pool)
+            || !self.dealt.contains_key(&pool)
             || matches!(self.pools.get(&pool), Some(PoolState::Consumed { .. }))
             || !self.resent.insert((pool, from))
         {
             return;
         }
-        let spec = DealingSpec::prep(&self.setup, pool);
-        let seed = self.deal_seed(&spec.session);
-        let dealt = self.my_dealing(&spec, &seed);
-        if let Some(env) = dealt.envelopes.get(from) {
+        if let Some(env) = self.dealt.get(&pool).and_then(|c| c.envelopes.get(from)) {
             out.push(Out::Send {
                 to: from,
                 msg: NetMsg::Envelope(Arc::new(env.clone())),
@@ -1451,31 +1579,13 @@ impl Validator {
                 self.pools.insert(p, state);
             }
         }
-        // The sessions this validator dealt in, from the chain's transcripts: it answers a
-        // request for an envelope again (Rule 7) and complaints against its dealing (round 3)
-        // from its seed.
-        if let Some(chain) = &self.chain {
-            let mut dealt: Vec<u64> = chain
-                .open_sessions()
-                .filter(|s| s.headers.contains_key(&self.index))
-                .map(|s| s.number)
-                .collect();
-            for p in self.pool_records.keys() {
-                if chain
-                    .pool(*p)
-                    .is_some_and(|pool| pool.headers.contains_key(&self.index))
-                {
-                    dealt.push(*p);
-                }
-            }
-            let open: Vec<u64> = chain.open_sessions().map(|s| s.number).collect();
-            for p in dealt {
-                self.dealt.insert(p);
-                if open.contains(&p) {
-                    let spec = DealingSpec::prep(&self.setup, p);
-                    let seed = self.deal_seed(&spec.session);
-                    self.session_mut(&spec).deal_seed = Some(seed);
-                }
+        // The dealings it made (E1: kept, not recomputed): it answers a request for an envelope
+        // again (Rule 7) and the complaints against its dealing (round 3) from them, and a
+        // header of an open session that no block counted yet goes out again unchanged.
+        for &k in &keys {
+            if let Key::Dealt(p) = k {
+                let copy: DealtCopy = self.read(k)?.expect("listed");
+                self.dealt.insert(p, copy);
             }
         }
         self.restored = self.read::<ConsensusRecord>(Key::Consensus)?;
@@ -1744,9 +1854,10 @@ impl Validator {
     }
 
     /// After a restart: a header of an open session this validator deals in that is not in
-    /// the transcript is dealt again while round 1 lasts, and while round 3 lasts the answers
-    /// to the complaints against its dealing are made again. Both are deterministic in its
-    /// seed, so they are the messages it sent before, byte for byte.
+    /// the transcript goes out again while round 1 lasts, and while round 3 lasts the answers
+    /// to the complaints against its dealing are made again. Both come from the kept copy of
+    /// its dealing (E1), so they are the messages it sent before, byte for byte; a dealing
+    /// with no copy on record was never sent, and is made now.
     fn redo_open_sessions(&mut self, out: &mut Vec<Out>) {
         let Some(chain) = &self.chain else {
             return;
@@ -2083,6 +2194,7 @@ impl Validator {
                 self.persist(Key::Pool(pool), &state);
                 self.pools.insert(pool, state);
             }
+            self.forget_dealing(pool);
             if self.partial.remove(&pool).is_some() {
                 self.unpersist(Key::Partial(pool));
             }
@@ -2280,6 +2392,7 @@ impl Validator {
         self.persist(Key::Rel(height, pool), &rel);
         self.persist(Key::Pool(pool), &state);
         self.pools.insert(pool, state);
+        self.forget_dealing(pool);
         self.releases += 1;
         Ok(rel)
     }

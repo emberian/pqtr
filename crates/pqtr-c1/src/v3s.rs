@@ -533,7 +533,8 @@ pub struct V3sProof {
     pub blocks: Vec<BlockProof>,
 }
 
-/// One party's committed values.
+/// One party's committed values. Zeroized when dropped (`usable.md` E1: a dealer erases the
+/// plaintext openings when round 1 ends).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct V3sOpening {
     /// The party's share of each block's secret.
@@ -544,6 +545,16 @@ pub struct V3sOpening {
     pub m_share: Vec<u64>,
     pub salt: [u8; 32],
     pub path: MerklePath,
+}
+
+impl Drop for V3sOpening {
+    fn drop(&mut self) {
+        for v in self.x_shares.iter_mut().chain(self.y_shares.iter_mut()) {
+            v.zeroize();
+        }
+        self.m_share.zeroize();
+        self.salt.zeroize();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

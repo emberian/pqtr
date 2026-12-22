@@ -172,6 +172,10 @@ fn c1v2_codec_round_trips_every_message_of_a_run() {
                     &c,
                     &codec::decode::<crate::validator::Evidence>(&c, &bytes).unwrap(),
                 ),
+                Key::Dealt(_) => codec::encode(
+                    &c,
+                    &codec::decode::<crate::validator::DealtCopy>(&c, &bytes).unwrap(),
+                ),
             };
             assert_eq!(again, bytes, "record {key:?} of validator {i}");
         }

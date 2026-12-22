@@ -23,6 +23,7 @@
 //! | [`Key::Echo`]`(p)` | before the echo leaves | one echo per pool, ever |
 //! | [`Key::Pre`]`(h, p)`, [`Key::Rel`]`(h, p)` | before ω or ζ leaves | the message, sent again after a restart (Rule 8) |
 //! | [`Key::Evidence`]`(k)` | when evidence is found | fault records |
+//! | [`Key::Dealt`]`(p)` | in round 1 of Prep session `p`, before the header is returned; removed when the pool is consumed here | the dealing's header and committed envelopes, which answer complaints and requests again (`usable.md` E1: the dealing cannot be made again) |
 //!
 //! Erasure. Replacing a pool record by its consumed form removes the share from the record. A
 //! file system may keep the old blocks: [`FileStore`] overwrites a record's file with zeros and
@@ -54,6 +55,8 @@ pub enum Key {
     /// This validator's ζ for `(height, pool)`.
     Rel(u64, u64),
     Evidence(u64),
+    /// This validator's dealing in Prep session `p`: header and committed envelopes.
+    Dealt(u64),
 }
 
 impl Key {
@@ -70,6 +73,7 @@ impl Key {
             Key::Pre(h, p) => format!("pre-{h:020}-{p:020}"),
             Key::Rel(h, p) => format!("rel-{h:020}-{p:020}"),
             Key::Evidence(k) => format!("evidence-{k:020}"),
+            Key::Dealt(p) => format!("dealt-{p:020}"),
         }
     }
 
@@ -104,6 +108,7 @@ impl Key {
                         Key::Rel(h, p)
                     }
                     "evidence" => Key::Evidence(num(rest)?),
+                    "dealt" => Key::Dealt(num(rest)?),
                     _ => return None,
                 }
             }

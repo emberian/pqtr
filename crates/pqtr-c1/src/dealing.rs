@@ -676,7 +676,7 @@ fn receive_group(
     for ((at, env), openings) in committed.into_iter().zip(opened) {
         let dealer = env.dealer;
         out[at] = Some(match openings {
-            Some(opening) => Received::Accepted(opening.x_shares),
+            Some(mut opening) => Received::Accepted(std::mem::take(&mut opening.x_shares)),
             None => Received::Complain(ComplaintKind::Open {
                 ct: env.ct.clone(),
                 env_path: env.env_path.clone(),
@@ -714,7 +714,7 @@ pub fn receive_without_share_check(
         .ok()
         .and_then(|pt| decode_opening(spec, shamir.m.q, &pt));
     match opened {
-        Some(opening) => Received::Accepted(opening.x_shares),
+        Some(mut opening) => Received::Accepted(std::mem::take(&mut opening.x_shares)),
         None => Received::Complain(ComplaintKind::Missing),
     }
 }
