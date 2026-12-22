@@ -338,3 +338,172 @@ The last mutation first failed only the new signer test: no test of the certific
 - `crates/pqtr-mpc/research/packed_degree_attack.py`, `packing_cost_model.py`: the scripts of §5.
 - `docs/MPC_BENCH.md`, `docs/MPC_BENCH.txt`: measurements.
 - `docs/mpc-design-alternatives.md`: Carbon's comparison, with a correction note at its end.
+
+## 11. 2026-12-22: z from shared randomness; blame without seeds (design)
+
+Status tags: [READ] from code or a report, [RAN] a command of this lane, [INFERRED] argued and not run.
+
+### 11.1 z from shared randomness (built, both modes)
+
+**What changed.** `z` was `SHAKE256(tag ‖ ek ‖ ŝ)` (`release::derive_z`, now deleted). It is now a
+function of a second shared secret `r`:
+- With every key a session makes `Z_ELEMS = 34` sharings of degree `f` of uniform field elements.
+  Unpacked they are 34 more rows of the extracted family, after the bit candidates. Packed they
+  are a dealt family of their own (`packed::FZ`): not packed, degree `f` at every session privacy,
+  with a degree check of their own (a tenth check value, blinded by 13 sharings of the family).
+  They are never squared and never opened.
+- A validator stores its shares of `r` after its shares of `ŝ`, and a release share carries both:
+  `Params::share_len() = 768/ℓ_s + 34` elements.
+- `z = release::z_from_shared(r)`: the integer `Σ r_i q^i` modulo `2^256`, little-endian.
+
+**Why not a hash.** The sketch was `z = G(r)` for a hash `G` and a PRG assumption. For `r` uniform in
+`[0, q)^34` the integer is uniform below `N = q^34 ≈ 2^397.8`, and a uniform value below `N` reduced
+modulo `2^256` is at statistical distance exactly `b(2^256 − b)/(N·2^256)` from uniform, with
+`b = N mod 2^256`: that is `2^-148.57` [RAN, exact rational arithmetic], below the general bound
+`2^256/(4N) = 2^-143.83`. So no assumption is needed. In the proof lane's bound (`shared_z_step`) the two terms for `G` are each at
+most `2^-143` for every distinguisher. [INFERRED; the distance bound is elementary and not
+machine-checked. The map itself is tested against Python integers and schoolbook arithmetic, RAN.]
+
+**Uniform to the adversary.** `r` is the secret of extracted sharings of degree `f`: any `f` shares
+are independent of it, with at least one honest dealer behind every extracted row. The only
+published values that depend on these sharings are the blinded degree-check combinations (`C1`
+unpacked, the tenth check value packed). [RAN `a_corrupt_party_s_view_leaves_the_randomness_of_z_uniform`:
+at n = 4, f = 1, on the protocol's own extraction and check code, the map from the honest dealers'
+polynomials to (one party's received shares, all four `C1` values, the polynomials of the bit
+candidates in the same chunks) has the 34 secrets as exactly its free directions; with a second
+party's shares they are determined. RAN `check_openings_are_blinded` for the packed check value.]
+
+**Nothing binds z at release, so 2f + 1 votes must.** `ek` determines `ŝ` and says nothing about
+`z`. Corrupt voters who see `f` honest votes can put theirs on a polynomial through them with any
+`r`. With `KeyValid` that fails for `ŝ`; for `r` only a count can stop it. A key is released only
+when at least `2f + 1` votes lie on every decoded polynomial (`Params::release_quorum`): `f + 1` of
+them are honest and fix a polynomial of degree `f`. Consequences:
+- The votes of all honest validators always release, however the corrupt ones divide into silent
+  and wrong (`2(m − a) ≤ m − f − 1` for `a ≥ 2f + 1`, `m ≤ 3f + 1`).
+- **Fewer than `2f + 1` agreeing votes never release.** Before, `f + 1` right votes did (and
+  packed, any `degree + 1`). This is a loss of liveness in the fast case and it is the price of
+  an information-theoretic `z`. `ŝ` alone, which decrypts every valid ciphertext, is still
+  determined by fewer votes; the API does not give it out separately.
+- Evidence of a wrong share takes `2f + 1` witnesses (`2f` before): with `2f`, the corrupt
+  witnesses can frame an honest validator on a row of `r`.
+- `dk` is no longer a function of `ek`. `validate_dk_against_ek` checks everything but `z`. The
+  beacon hashes `ek` and `ŝ` only, as before.
+- Packing `r` is not possible with this rule: a block with `u` slots that nothing binds needs
+  `2f + u` agreeing votes. That is why the 34 elements are stored at degree `f` in packed mode.
+
+**Against the proof (`report-isa-noroacle.md`).**
+1. Shared secret `(ŝ, r)` as one vector, stored and released together, `z = G(r)` for a fixed `G`:
+   as built. Unpacked, release decodes the 802 coordinates as one vector at degree `f`. Packed, the
+   blocks have degree `f + ℓ_s − 1` and are list decoded, `r` has degree `f`: two decodings, one
+   set of wrong voters.
+2. The proof's pool instance makes `r` from further square-root bits. **The code makes `r` uniform
+   field elements from dealt random sharings**, because (a) nothing is then published about `r`
+   (bits come with opened squares), (b) the map to `z` is statistically uniform, so the `G` terms
+   are numbers and not assumptions, (c) 34 unsquared rows cost a tenth of 256 squared ones, and
+   (d) packed bit rows live across keys and would need a second storage step to become per-key
+   sharings of degree `f`. The instance to write: `rgen` uniform on `GF(3329)^34`, independent of
+   the bits and with no squares; `G = z_from_shared`; `dist_adv (map_spmf G rgen) zgen D ≤
+   2^256/(4·3329^34)` for every `D`. In the session model `r` is a kept vector of uniform extracted
+   sharings with no part in the opening.
+3. Nothing is published about `r` (see above).
+4. Decoding uses the radius of the votes present (`decode_columns`: the codeword with
+   `d + 2e < m`). **The code adds one rule the proved decoder does not have**: the result stands
+   only on `2f + 1` agreeing votes. `vec_decode` returns the forged `r` on the board of the
+   forgery above (`m = 2f`, no vote off the forged polynomial); its theorem does not apply there
+   because the board has too few honest shares, which a decoder cannot see. On every board of
+   `released_key_available_quorum`, `_all_honest` and `tendermint_key_available` the code releases
+   the key. On a board with `d + c < h < 2f + 1` (`h` honest shares shown, `c` corrupt)
+   the general theorem says the decoder's output is the key and the code releases nothing. A
+   soundness statement for the code's rule is not in the theories: if at most `f` shown values
+   are from corrupted parties and `d + f + 1` shown values lie on `p`, then `p` is the shared
+   polynomial.
+
+**Sizes.**
+
+| | before | now |
+|---|---:|---:|
+| release share, unpacked | 1,152 B | 1,203 B |
+| release share, packed, n = 100 | 144 B | 195 B |
+| release share, packed, n = 2000 | 9 B | 60 B |
+| signed vote, unpacked | 4,593 B | 4,644 B |
+| check post, packed | 9 values, 181 B | 10 values, 201 B |
+
+Key generation [RAN on the build box, one honest session each, in a private copy with a printing
+test]:
+- Unpacked, 8 keys: 34 of 6,190 rows per key are rows of `r` (0.55%). 21,468 B sent per validator
+  per key at n = 16 and 26,859 B at n = 100 (§9 above and the packed report have 21,399 and
+  26.8 kB before; those runs are not at this revision, so the difference is not a measurement of
+  this change).
+- Packed, n = 100, 96 keys: the new family is 320,166 dealt field elements, 50.0 B per validator
+  per key, of 1,291.9 B of dealt elements and 4,564 B sent per validator per key in all (1.1%).
+  The check post grows by one value of 20 B per validator per session.
+
+**Tests** [RAN, `cargo test --release -p pqtr-mpc --lib -- tests:: tests_packed:: tests_audit::`:
+93 passed, 0 failed, on the build box at the committed revision]. New: `z_from_shared_is_the_integer_of_r_modulo_2_to_256`,
+`honest_keygen_interop_libcrux_and_z_from_shared_randomness` (z is the integer of the `r`
+interpolated from shares; stock libcrux answers an invalid ciphertext with `SHAKE256(z ‖ c)`, the
+implicit-rejection key of FIPS 203; two keys have two `z`),
+`release_fixes_z_by_2f_plus_1_agreeing_votes_and_never_releases_a_forged_r`,
+`a_corrupt_party_s_view_leaves_the_randomness_of_z_uniform`,
+`randomness_of_z_keeps_degree_f_and_an_off_polynomial_sharing_blames_its_dealer` (packed).
+Changed: seven tests that released with fewer than `2f + 1` agreeing votes or gave evidence with
+`2f` witnesses now assert the refusal; where they covered the list decoder below the quorum they
+call the decoder directly.
+
+**Mutations** [RAN on the build box in a private copy of the committed sources, each against the
+tests named, after a baseline of 94 passed with a printing test added: 16 of 16 killed].
+
+| Mutant | Killed by |
+|---|---|
+| release: no quorum on agreeing votes | `release_fixes_z…` |
+| release: `f + 1` votes are enough to try | `release_fixes_z…`, `honest_keygen_interop…` |
+| z map: elements read in the other order | `z_from_shared_is_the_integer…` |
+| z map: radix 3328 | `z_from_shared_is_the_integer…` |
+| unpacked: every key keeps the rows of key 0 | `honest_keygen_interop…` |
+| unpacked: no rows dealt for `r` | `honest_keygen_interop…` |
+| release, unpacked: `r` in the other order | `honest_keygen_interop…` |
+| release, packed: `r` read at point 1 | `packed_honest_keygen_gives_valid_keys` |
+| release, packed: voters wrong on `r` not counted | `randomness_of_z_keeps_degree_f…` |
+| packed: degree check of `r` skipped | `randomness_of_z_keeps_degree_f…` |
+| packed: `r` dealt at the session degree | `randomness_of_z_keeps_degree_f…`, `packed_honest_keygen…` |
+| packed: degree check of `r` without its blind | `check_openings_are_blinded` |
+| packed: every key keeps the `r` of key 0 | `packed_honest_keygen_gives_valid_keys` |
+| evidence: rows of `r` not compared | `regression_evidence_cannot_frame_honest_validator` |
+| refresh: mask of `r` with a nonzero secret | the three refresh tests |
+| refresh: masks of the first family only | the three refresh tests |
+
+Not mutated: `evidence_min_witnesses` at `2f` (the release quorum refuses `2f` witnesses anyway, so
+the mutant is equivalent while the quorum stands).
+
+**FIPS 203.** `dk` has the format of the standard and `z` is 32 bytes within `2^-143` of uniform,
+independent of `(ek, ŝ)`. The decapsulation input checks (lengths, `H(ek)`) do not look at `z`.
+The keys are still not the output of an approved key-generation procedure.
+
+**Elsewhere.** `research/silent-ole-keygen` and `research/sampled-dealing/slotkeys` imported
+`derive_z`. They share no `r`, so each now has a private function with the old body (both
+compile, RAN `cargo check`; their tests were not run). `pqtr-bench`: the bench `release/n*/threshold-votes` is
+`release/n*/quorum-votes`. Paper 1's outline notes cite `derive_z` and the SHAKE lengths.
+
+**Not done.** Resharing and refresh of `r` are built and covered by the existing pool tests, not
+by tests of their own. At a sharing degree of `2f` (rule (b) of paper 1) the count rule would
+need `3f + 1` agreeing votes, so `r` would have to stay at degree `f`, where `f + 1` to `2f`
+exposed shares give `z` and not `ŝ`: that KEM (implicit rejection with a known `z`) is not the one
+the theorems are about.
+
+### 11.2 Blame from signed messages (designed, not built)
+
+`docs/mpc-blame-by-reveal.md`. In short: blame needs no seed (free choices are judged by validity
+on the recipients' copies, everything else is recomputed from the inbox), every discarded session
+then names a corrupt party and a dispute publishes each message once. The wait `Δ` does not go:
+the signed roots bind the received shares, so a party that still holds its inbox after the key is
+visible cannot be explained by a simulator. The erasure hypothesis can be weakened to "parties
+corrupted before the opening plus honest parties not yet erased number at most `f`", for the
+present protocol as well. None of it is implemented: the complaint rounds it builds on landed in
+the same files during this session (14dae8e).
+
+**Open items handed to this lane and not done** (design document §4.1): silence in the abortable
+phase recorded as absence and not as slashable; a bound on the free chain fallback by a silent
+member of the opening; a test for mutation N15; durable pair records. The proved robust
+reconstruction (`Availability.thy`: the unique codeword with `d + 2e < m` on the board seen) is
+what the unpacked release computes (`decode_columns`, one decoding of the whole vector), with the
+`2f + 1` rule on top (§11.1).
