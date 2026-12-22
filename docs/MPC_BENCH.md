@@ -10,10 +10,11 @@
   - Every dealt sharing is checked for degree, and for zero secret where required. The square relation y = x² is checked too.
   - Each check opens a blinded random linear combination over GF(3329¹³), with challenges from a commit-reveal coin drawn after the checked values. A check is missed with probability ≤ 3329⁻¹³ per check.
   - On failure, every party publishes its seed, its inbox and its outbox for the discarded batch. Everyone replays everyone, and only parties whose committed traffic contradicts their own program are blamed.
+- **A message that does not arrive does not end the session.** After every point-to-point round each party posts the senders it has not heard from, and each sender named posts the message on the chain. A complaint left unanswered blames the sender. Every aborted session blames a corrupt party, so corrupt parties abort at most f sessions (it was f² for free; [reports/pqtr-mpc-pk.md](reports/pqtr-mpc-pk.md) §9.2).
 - **Messages are authenticated by real signatures.** Per round, each party signs one Merkle root over its point-to-point messages with ML-DSA-65 and posts it on the chain; each message carries its Merkle path. A message that does not open under its sender's signed root of that round is ignored by its recipient and by the dispute.
 - **Packed generation** (optional): one sharing holds one value of several keys, a stored block several coefficients of one key; votes shrink to 144 B at n = 100 and 9 B at n = 2000. Its checks, tests and measurements are in [reports/pqtr-mpc-pk.md](reports/pqtr-mpc-pk.md).
-- **Erasure before the opening.** Once the checks have passed, every party erases its seed, rows and messages before anything of t̂ leaves it.
-- **No abort after t̂ is visible.** t̂ shares are posted on the chain and Reed–Solomon decoded at degree f; wrong or silent posters are slashed. The chain is the ek broadcast.
+- **Erasure before the opening.** Once the checks have passed, every party erases its seed, rows and messages before anything of t̂ leaves it. Refresh and resharing sessions erase too.
+- **No abort after t̂ is visible.** t̂ shares are posted on the chain and Reed–Solomon decoded at degree f. Wrong posters are slashed. Silent ones are listed as absent and not slashed: a validator that finality reached late looks the same. The chain is the ek broadcast.
 - **z is derived, not shared:** z = SHAKE256(domain ‖ ek ‖ ŝ). The released dk is a function of ek.
 - **Release** decodes the 768 ŝ coefficients (1,152 B per vote) within the unique radius, which covers all f corrupt voters when the honest validators vote. It checks `KeyValid` and attributes the disagreeing voters. `InvalidShareEvidence` needs 2f witnesses.
 - **Proactive refresh and cross-committee resharing** use the same checked preprocessing. Resharing opens W = X + M only after the masks are verified, and the opening never aborts.
@@ -38,10 +39,14 @@ Packed protocol (`Params::packed`; [reports/pqtr-mpc-pk.md](reports/pqtr-mpc-pk.
 
 All figures include the Merkle path of every message and the signed round roots, which are costs per session: a path on each point-to-point message, and one ML-DSA-65 signature per validator and point-to-point round (two rounds unpacked, seven packed). A message a party addresses to itself is no longer counted. Every validator also downloads all chain posts; with the signed roots that is 25 kB per key at n = 100 in a session of 96 keys and 28 kB per key at n = 2000 in a session of 1,536 keys.
 
+What these figures leave out, at n = 100 with 96 keys per session (the packed report's §9.8): the largest sender sends 2.7 times the mean; one aborted session and its re-run put 85 MB on the chain (of which 81 MB are the dispute reveals), and there are at most f of them, each excluding a corrupt validator; a withheld message costs 0.5 kB on the chain and no re-run; the fallback of the opening costs 9.7 kB per key on the chain; and the 817 chain posts of a session that are not signed roots are charged their body only (with an ML-DSA-65 signature each: 28 kB more chain per key). A packed session is 34 chain rounds and the wait before the opening, an unpacked one 10; 11 and 2 of them are the slots for complaints, which are empty in an honest session.
+
+Release of packed shares with every honest vote present succeeds however the f corrupt validators divide into silent and wrong: 5.6 ms at n = 100 and 4.7 s at n = 2000 when all f vote wrong. With honest votes missing as well it needs 96 of 100 and 1,904 of 2,000 votes, and near those limits it is slow (1.6 s at n = 100; not run at n = 2000).
+
 Raw output is in [MPC_BENCH.txt](MPC_BENCH.txt); reproduce with `cargo run --release -p pqtr-mpc --example mpc_bench` (add `--n N --packed --keys K --detail` for one packed session split by round).
 - Unpacked, the payload per key is flat in n (n/(n−f) ≈ 1.5). Packed, it falls roughly as 1/n once sessions are large; small sessions pay for the storage step and for the transport (the report's §6).
 - One dispute plus its re-run costs 129 kB per validator at n = 31 and 255 kB at n = 100 unpacked; packed, 33 kB per validator per key at n = 100 with 12 keys.
-- n = 2000 was run packed, once per size, with 192 and with 1,536 keys.
+- n = 2000 was run packed, once per size, with 192 and with 1,536 keys (on 2026-12-21; not run again after the changes of 2026-12-22, which leave the bytes of an honest session as they were).
 
 ## What is not implemented
 
