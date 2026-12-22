@@ -88,7 +88,9 @@ pub struct Report {
     /// The target height was reached within the limit.
     pub finished: bool,
     pub heights: Vec<Height>,
-    /// The digest of the chain at the target height.
+    /// The height at which this node had finished, and the chain's digest
+    /// there.
+    pub target: u64,
     pub digest: Option<String>,
     /// Before the first height, at the target height, at the exit.
     pub at_begin: Sum,
@@ -98,6 +100,8 @@ pub struct Report {
     pub refused: BTreeMap<String, u64>,
     pub garbage: u64,
     pub evidence: usize,
+    /// What the protocol says of itself.
+    pub protocol: serde_json::Value,
 }
 
 impl Report {

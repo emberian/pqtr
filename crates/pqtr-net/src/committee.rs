@@ -61,14 +61,6 @@ pub struct Profile {
     pub uplink_mbit: Option<f64>,
 }
 
-/// What runs on the chain.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Protocol {
-    /// Blocks with one item of this many bytes.
-    Consensus { item: usize },
-}
-
 fn yes() -> bool {
     true
 }
@@ -80,8 +72,10 @@ pub struct Committee {
     pub validators: Vec<Validator>,
     #[serde(default)]
     pub routes: Vec<Route>,
-    pub protocol: Protocol,
-    /// The run ends when this many heights are decided.
+    /// What runs on the chain: read by the program that runs it.
+    pub protocol: serde_json::Value,
+    /// The run ends when this many heights are decided and the protocol has
+    /// finished.
     pub heights: u64,
     pub timeouts: Timeouts,
     /// Blocks record prevotes too.
@@ -113,7 +107,7 @@ pub fn hex(bytes: &[u8]) -> String {
 }
 
 pub fn unhex(s: &str) -> Option<Vec<u8>> {
-    if !s.is_ascii() || s.len() % 2 != 0 {
+    if !s.is_ascii() || !s.len().is_multiple_of(2) {
         return None;
     }
     let pair = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).ok();

@@ -3,12 +3,14 @@
 //! clock ([host]).
 #![forbid(unsafe_code)]
 
+pub mod cli;
 pub mod committee;
 pub mod frame;
 pub mod handshake;
 pub mod host;
 pub mod mesh;
 pub mod report;
+pub mod rounds;
 pub mod run;
 pub mod shape;
 pub mod store;

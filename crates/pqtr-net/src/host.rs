@@ -9,6 +9,7 @@
 //! nothing more. Messages the node refuses because it is behind are held,
 //! within a bound per peer, until it has caught up.
 use crate::mesh::{Event as Link, Mesh, SendError};
+use crate::rounds::Party;
 use crate::store::Store;
 use pqtr_bft::codec::{decode, encode};
 use pqtr_bft::msg::Msg;
@@ -88,6 +89,8 @@ pub struct Host {
     alarms: BTreeSet<(Instant, u64, u32, u8)>,
     asked: Option<(Instant, u64)>,
     ask_turn: usize,
+    /// The protocol whose private messages go out with the node's RATIFY.
+    pub party: Option<Party>,
     pub refused: BTreeMap<String, u64>,
     /// Bodies that are not messages.
     pub garbage: u64,
@@ -107,6 +110,14 @@ impl Network for Host {
 
     fn broadcast(&mut self, msg: Msg) {
         let height = msg.height().unwrap_or(self.height);
+        if matches!(msg, Msg::Ratify(_)) {
+            // First on every link, so that a recipient has its messages by
+            // the time their root is on record.
+            let outgoing = self.party.as_ref().map(Party::take_outgoing);
+            for (to, bytes) in outgoing.into_iter().flatten() {
+                self.keep(height, Some(to), PRIVATE, bytes);
+            }
+        }
         self.keep(height, None, category(&msg), encode(&msg));
     }
 
@@ -183,6 +194,7 @@ impl Host {
             alarms: BTreeSet::new(),
             asked: None,
             ask_turn: 0,
+            party: None,
             refused: BTreeMap::new(),
             garbage: 0,
         }
@@ -199,11 +211,6 @@ impl Host {
             category,
             body: body.into(),
         });
-    }
-
-    /// To one member, kept and offered again as a broadcast is.
-    pub fn send_private(&mut self, to: u32, bytes: Vec<u8>) {
-        self.keep(self.height, Some(to), PRIVATE, bytes);
     }
 
     /// Tell everybody that this validator needs nothing more.

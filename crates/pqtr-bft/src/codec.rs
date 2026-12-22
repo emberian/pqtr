@@ -28,7 +28,7 @@ pub enum CodecError {
 pub struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn bytes(&mut self, n: usize) -> Result<&'a [u8], CodecError> {
+    pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], CodecError> {
         let (head, rest) = self.0.split_at_checked(n).ok_or(CodecError::Short)?;
         self.0 = rest;
         Ok(head)

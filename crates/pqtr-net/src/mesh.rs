@@ -535,7 +535,7 @@ impl Pipe {
 enum Stage {
     /// Dialed; the socket is not connected yet.
     Connecting,
-    Dialed(Dialing),
+    Dialed(Box<Dialing>),
     /// Accepted; no Hello yet.
     Stranger,
     Accepted(Accepting),
@@ -731,12 +731,13 @@ impl Reactor {
                 if room {
                     self.shared.arrived.notify_all();
                 }
-                if due.is_empty() && now.duration_since(open.spoke) >= self.cfg.limits.heartbeat {
-                    if open.pipe.unwritten() == 0 {
-                        open.seal.seal(HEARTBEAT, &[], &mut open.pipe.write);
-                        self.shared.state().slots[peer].counters.heartbeats += 1;
-                        open.spoke = now;
-                    }
+                if due.is_empty()
+                    && open.pipe.unwritten() == 0
+                    && now.duration_since(open.spoke) >= self.cfg.limits.heartbeat
+                {
+                    open.seal.seal(HEARTBEAT, &[], &mut open.pipe.write);
+                    self.shared.state().slots[peer].counters.heartbeats += 1;
+                    open.spoke = now;
                 }
                 // With the buffer full from last time nothing was taken, but
                 // there may be more once it has gone out.
@@ -979,7 +980,7 @@ impl Reactor {
             let to = h.dialed.ok_or(End::Lost)?;
             let (hello, state) = handshake::dial(me, to);
             h.pipe.write = hello;
-            h.stage = Stage::Dialed(state);
+            h.stage = Stage::Dialed(Box::new(state));
         }
         h.pipe.flush()?;
         while h.pipe.fill(&mut self.scratch)? {

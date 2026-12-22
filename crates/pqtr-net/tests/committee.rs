@@ -4,11 +4,13 @@ use pqtr_bft::codec::{decode, encode};
 use pqtr_bft::msg::Msg;
 use pqtr_bft::node::{Idle, Node};
 use pqtr_bft::sim::{Members, Rng, Sim};
+use pqtr_core::auth::{Address, PUBLIC};
 use pqtr_core::{keccak, sig};
-use pqtr_net::committee::{Committee, Protocol, Timeouts, Validator, hex};
+use pqtr_net::committee::{Committee, Timeouts, Validator, hex};
 use pqtr_net::mesh::unix_ms;
 use pqtr_net::report::Report;
-use pqtr_net::run::run;
+use pqtr_net::rounds::{Party, Rounds};
+use pqtr_net::run::{Load, Program, run};
 use pqtr_net::shape::Cut;
 use pqtr_net::store::Store;
 use std::net::TcpListener;
@@ -50,7 +52,7 @@ fn committee(n: usize, tweak: impl FnOnce(&mut Committee)) -> Committee {
         name: "test".into(),
         validators: free.iter().enumerate().map(validator).collect(),
         routes: vec![],
-        protocol: Protocol::Consensus { item: 100 },
+        protocol: serde_json::Value::Null,
         heights: 5,
         timeouts: Timeouts {
             propose: 2000,
@@ -74,10 +76,20 @@ fn committee(n: usize, tweak: impl FnOnce(&mut Committee)) -> Committee {
 }
 
 fn all(c: &Committee, dir: &Path) -> Vec<Report> {
+    all_with(c, dir, |_| Load { item: 100 })
+}
+
+fn all_with<P: Program>(c: &Committee, dir: &Path, p: impl Fn(u32) -> P + Sync) -> Vec<Report> {
+    let p = &p;
     std::thread::scope(|s| {
         let seats = (0..c.n()).filter(|s| !c.absent.contains(&(*s as u32)));
         let threads: Vec<_> = seats
-            .map(|seat| s.spawn(move || run(c, seat as u32, &seed(seat), dir).unwrap()))
+            .map(|seat| {
+                s.spawn(move || {
+                    let seat = seat as u32;
+                    run(c, seat, &seed(seat as usize), dir, p(seat)).unwrap()
+                })
+            })
             .collect();
         threads.into_iter().map(|t| t.join().unwrap()).collect()
     })
@@ -148,6 +160,81 @@ fn one_absent_validator_of_four_does_not_stop_the_others() {
     assert_eq!(reports.len(), 3);
     agree(&reports);
     assert!(reports[0].heights.iter().any(|h| h.round > 0));
+}
+
+/// A protocol of three rounds: everybody sends everybody a secret number,
+/// then posts the sum of what it got, then posts the total.
+async fn sums(party: Party, quiet: Option<u32>) -> (u64, Vec<u32>, usize) {
+    let to = |to, kind| Address {
+        session: [8; 32],
+        kind,
+        to,
+        index: 0,
+    };
+    let (me, n) = (party.seat(), party.n() as u32);
+    let number = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap());
+    if quiet != Some(me) {
+        for v in 0..n {
+            let secret = u64::from(me * 100 + v);
+            assert!(party.send(to(v, 0), secret.to_le_bytes().to_vec()));
+            assert!(!party.send(to(v, 0), vec![]));
+        }
+    }
+    let r = party.end_round().await;
+    let mine: Vec<_> = party.received(r);
+    assert!(
+        mine.iter()
+            .all(|m| m.address == to(me, 0) && party.readable(m, r))
+    );
+    let sum: u64 = mine.iter().map(|m| number(&m.body)).sum();
+    assert!(party.send(to(PUBLIC, 1), sum.to_le_bytes().to_vec()));
+    let r = party.end_round().await;
+    let posts = party.received(r);
+    assert!(
+        posts
+            .iter()
+            .all(|m| m.address == to(PUBLIC, 1) && party.readable(m, r))
+    );
+    let total = posts.iter().map(|m| number(&m.body)).sum();
+    // A round in which nobody sends ends too.
+    party.end_round().await;
+    assert!(party.coin(r).is_some() && party.coin(r) != party.coin(r - 1));
+    (total, posts.iter().map(|m| m.from).collect(), mine.len())
+}
+
+#[test]
+fn a_protocol_in_rounds_with_private_messages() {
+    for quiet in [None, Some(2)] {
+        let dir = Dir::new(&format!("rounds-{}", quiet.is_some()));
+        let c = committee(4, |c| c.heights = 1);
+        let reports = all_with(&c, &dir.0, |seat| {
+            let mut k = 0u64;
+            let salt = move || {
+                k += 1;
+                keccak(&[&seed(seat as usize), &k.to_le_bytes()])
+            };
+            let party = Party::new(seat, c.keys().unwrap(), Box::new(salt));
+            Rounds::new(party.clone(), sums(party, quiet))
+        });
+        agree(&reports);
+        let senders: Vec<u64> = (0..4)
+            .filter(|s| Some(*s) != quiet.map(u64::from))
+            .collect();
+        let total: u64 = senders.iter().map(|d| 4 * d * 100 + 6).sum();
+        for r in &reports {
+            // Rounds 0 to 2 end with blocks 2 to 4.
+            assert_eq!((r.target, r.protocol["height"].as_u64()), (4, Some(4)));
+            assert_eq!(
+                r.protocol["result"],
+                serde_json::json!([total, [0, 1, 2, 3], senders.len()])
+            );
+            let sent = r.at_target.received["private"].frames;
+            assert_eq!(
+                sent,
+                senders.iter().filter(|s| **s != u64::from(r.seat)).count() as u64
+            );
+        }
+    }
 }
 
 /// At every point of a run, what was stored is what is read back, and a
