@@ -146,9 +146,11 @@ shares of the key of $(100, A)$ and can decrypt Alice's bid, although batch $A$ 
 For general $f$, replace validators 0 and 1 by groups of $f$ honest validators each, and validator 3 by the
 $f$ corrupt ones. Every quorum of the execution contains at least three of the four validators of the figure, and
 any three of them now stand for at least $2f+1$ validators, so every quorum remains a quorum. The adversary holds
-$2f$ shares after round 0, $3f$ after round 2 and $3f+1$ after round 4. With round-robin proposers, the six
-rounds are rounds whose proposer is corrupt. In the rounds between them, the adversary delays the proposal
-until every validator has voted nil.
+$2f$ shares after round 0, $3f$ after round 2 and $3f+1$ after round 4. The execution does not need a corrupt
+validator to make every proposal. With round-robin proposers it takes place in six consecutive rounds, whose
+proposers belong to the groups of validators 0, 1, 3, 2, 0 and 1 in that order and propose what the algorithm
+prescribes, while the adversary schedules deliveries and timeouts and corrupts the $f$ validators during the
+execution (Result~\ref{res:six}).
 
 The exposure is $2f+1$, so~\eqref{eq:sealed} fails for every $k$ up to $n$: the natural rule is insecure at
 every reconstruction threshold (Result~\ref{res:six}). Validators 0 and 1 precommit both $u$ and $w$, so under
@@ -321,10 +323,8 @@ $d = 2f$, for a challenge after a conflicting decision only (Result~\ref{res:e2e
 
 \section{Formal results}\label{sec:proved}
 
-Results~\ref{res:lock} to~\ref{res:e2eb} are machine-checked in Isabelle/HOL with
-CryptHOL~\cite{basin2020crypthol}. Result~\ref{res:six} is machine-checked for $f = 1$. For $f > 1$ it is
-proved on paper by the substitution of Section~\ref{sec:six}, and its extension to round-robin proposers and
-to the line-by-line model is argued there. Appendix~\ref{app:statements} states each theorem in full, with its name, the statements that this
+Results~\ref{res:six} to~\ref{res:e2eb} are machine-checked in Isabelle/HOL with
+CryptHOL~\cite{basin2020crypthol}. Appendix~\ref{app:statements} states each theorem in full, with its name, the statements that this
 section only summarizes, and one table of status (Table~\ref{tab:status}). In each of three models of consensus
 the adversary chooses every event and corrupts adaptively, and a decision is one taken by a validator while it
 was honest.
@@ -343,14 +343,20 @@ was honest.
 \end{itemize}
 
 \begin{res}[attack on the natural rule]\label{res:six}
-With $f = 1$ there is a reachable state of the abstract model in which one validator is corrupt, an honest
-validator has decided $w$, and each honest validator has precommitted $u \ne w$ in some round. The same holds
-in the CometBFT model, by a variant of the execution.
-\rpart{Assumes.} The model only, with its timeout guards enforced: a nil precommit needs $2f+1$ prevotes of
-the round, and a round change $2f+1$ precommits.
-\rpart{Does not cover.} $f > 1$, which is proved on paper by the substitution of Section~\ref{sec:six};
-round-robin proposers and the line-by-line model, which are argued there. Rows two and three of
-Table~\ref{tab:rules} are read off the same execution.
+For every $f \ge 1$ and $3f+1$ validators of equal power there is a reachable state in which $f$ validators are
+corrupt, an honest validator has decided $w$, and each of the $2f+1$ honest validators has precommitted
+$u \ne w$ in some round, at most $f$ of them in any one round. This holds in the abstract model in its form with
+voting powers, in the CometBFT model by a variant of the execution, and in the line-by-line model with round-robin
+proposers.
+\rpart{Assumes.} The models only. In the first two the corrupt validators are corrupt from the start and the timeout
+guards are enforced: a nil precommit needs $2f+1$ prevotes of the round, and a round change $2f+1$ precommits. In
+the line-by-line model the adversary corrupts the $f$ validators during the execution.
+\rpart{Does not cover.} A run of the line-by-line model in which the corrupt validators are corrupt from the start.
+At $f = 1$ the schedule has none: its third proposer is the corrupt validator, and that model refuses the step in
+which a validator that is already corrupt receives its own proposal. Whether this restriction is one of the algorithm or of how the
+model treats corrupt proposers is open. Rows two and three of Table~\ref{tab:rules} are the counts of honest
+prevotes and precommits for $u$ in one round of the same execution, $2f$ and $f$
+(Theorem~\ref{thm:sixgeneral}).
 \end{res}
 
 \begin{res}[agreement and locking]\label{res:lock}

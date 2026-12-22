@@ -157,8 +157,8 @@ Each item is in `old/main-2026-12-22.tex` at the place given; nothing was delete
 ## 4. Sentences that depended on work in flight
 
 Settled in Revision 6 of `OUTLINE-NOTES.md`: the vote rule and the other two models have the bound for the code's key, the
-session has dealers and seed expansion, and the certificate difference is stated for the code under test. Still open: the
-six rounds beyond f = 1 (pending item 1 there).
+session has dealers and seed expansion, and the certificate difference is stated for the code under test. The six rounds for every f are machine-checked since
+(pending item 1 there has what is still owed).
 
 ## 5. Register pass (22 December, after the abstracts)
 

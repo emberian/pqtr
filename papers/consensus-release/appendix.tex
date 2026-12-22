@@ -147,6 +147,40 @@ has precommitted a block in some round, every decision is for that block
 (\isa{round\_free\_binding\_not\_locking}). And from the final state of either run every later decision is
 for $w$ (\isa{six\_w\_cannot\_lose}, \isa{csix\_w\_cannot\_lose}).
 
+\begin{athm}[every $f$; \isa{strict\_outcome}, \isa{cb\_round\_free\_binding\_exposes\_all\_general},
+\isa{alg1\_round\_free\_binding\_exposes\_all\_general}]\label{thm:sixgeneral}
+Let $f \ge 1$, let there be $3f+1$ validators of unit power with $F = f$, and let $u \ne w$ be the two blocks.
+Each of the following models has a reachable state in which exactly $f$ validators are corrupt, validator 0 is not
+corrupt and has the decision $(5, w)$, and every validator is corrupt or has sent a precommit for $u$ in some round.
+(i)~The weighted model in its strict mode.
+(ii)~The CometBFT model in its strict mode.
+(iii)~The line-by-line model with the proposer of round $r$ the validator $r \bmod (3f+1)$ and every block valid.
+\end{athm}
+
+\noindent Theories \isa{Runs\_General} to \isa{Runs\_Results}. Validators 0, 1, 2 and 3 stand for four
+\emph{seats}: two groups of $f$ honest validators, the $f$ corrupt ones, and one honest validator; the validators
+from 4 on are assigned to the first three seats in turn (\isa{sizeG}). Each run is a run with four validators in which
+every event of a seat is replaced by the events of its members, and the proofs show that each such replacement is a
+sequence of steps of the model with $3f+1$ validators, with no assumption that one vote of power $f$ stands for $f$
+votes. In~(i) and~(ii) the runs are those of Theorem~\ref{thm:sixfull} with two validators exchanged, and the $f$
+corrupt validators are corrupted before any other event (\isa{strict\_runs\_general}, \isa{csix\_runs\_general}).
+In~(iii) the four-validator run is a list of 299 events of the line-by-line model (\isa{asix\_length},
+\isa{asix\_runs\_general}). Its six proposers are the seats in the order of the validators 0 to 5
+(\isa{leaders}), and each receives its own proposal. The validators of the third seat follow the algorithm through
+rounds 0 and 1, one of them makes the proposal of round 2 and receives it, and they are corrupted after that. With four validators that model has no step in
+which a proposer that is already corrupt receives its own proposal (\isa{static\_four\_obstruction}), so this run
+has no counterpart with the corrupt validator fixed from the start. The image of the run~(iii) under the map of
+Theorem~\ref{thm:sim} is a run of the weighted model outside its strict mode
+(\isa{round\_free\_binding\_exposes\_all\_general}), which has the same prevotes and the same precommits of honest
+validators as the run~(i), round by round (\isa{strict\_counts\_agree}).
+
+The counts of honest validators in that state are theorems. Those that have precommitted $u$ in round $r$ or
+earlier number $f$ for $r < 2$, $2f$ for $r < 4$ and $2f+1$ from round 4 on (\isa{six\_cumulative}). Those that
+prevoted $u$ in one round number $2f$ in rounds 0, 2 and 4 and none otherwise, and those that precommitted $u$ in
+one round number $f$ in rounds 0 and 2, one in round 4 and none otherwise (\isa{six\_prevotes},
+\isa{six\_precommits}, \isa{six\_maxima}). With the $f$ corrupt validators these are the entries $3f$ and $2f$ of
+Table~\ref{tab:rules}.
+
 \subsection{The two release rules}\label{app:rules}
 
 The rules are stated for any transition system, in the theory \isa{Consensus\_Coupling}. A \emph{BFT system}
@@ -448,8 +482,7 @@ the decision rule in the abstract model only (Theorem~\ref{thm:composedfull}).
 
 \begin{table*}[t]
 \caption{Status of every statement. ``Checked'' is machine-checked in Isabelle/HOL, with CryptHOL for the
-games. ``On paper'' is proved in the text and not mechanized. ``Argued'' is an argument in the text that is
-not a proof. The last column gives what compares the
+games. The last column gives what compares the
 statement's definitions with the Rust code, by running the definition exported from Isabelle beside the code
 on the same inputs; ``none'' means that nothing does.}\label{tab:status}
 \centering\small
@@ -459,10 +492,12 @@ Statement & Body & Status & Conformance test \\
 \midrule
 Six-round execution, $f = 1$ (Theorem~\ref{thm:sixfull}) & Result~\ref{res:six} & checked, both lock rules &
   the consensus harness runs the six-round schedule under the strict guards alongside the abstract model \\
-Six-round execution, $f > 1$; rows 2 and 3 of Table~\ref{tab:rules} & Result~\ref{res:six} &
-  on paper (Sections~\ref{sec:six} and~\ref{sec:force}) & none \\
-Six-round execution with round-robin proposers; as a run of the line-by-line model & Result~\ref{res:six} &
-  argued (Section~\ref{sec:six}) & none \\
+Six-round execution, every $f$, with the counts behind rows 2 and 3 of Table~\ref{tab:rules}
+  (Theorem~\ref{thm:sixgeneral}) & Result~\ref{res:six} &
+  checked, both lock rules, corruption from the start & none \\
+Six-round execution in the line-by-line model with round-robin proposers, every $f$
+  (Theorem~\ref{thm:sixgeneral}) & Result~\ref{res:six} &
+  checked, with adaptive corruption; no run with corruption from the start & none \\
 \addlinespace
 Agreement and locking (Theorem~\ref{thm:agree}) & Result~\ref{res:lock} & checked, four models &
   abstract model: its transition function alongside the nodes of the harness, $n = 4$ and $7$, seeded schedules
