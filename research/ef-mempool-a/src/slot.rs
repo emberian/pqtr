@@ -22,8 +22,8 @@ use pqtr_core::{
     sig::{self, SigningKey, VerifyKey},
 };
 use pqtr_sched::{
-    Access, Ack, Admission, Cell, Commitment, Decision, Epoch, Error, Evidence, Funding, Kind,
-    Master, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Slot, Tag, Ticket,
+    Access, Ack, Admission, Cell, Commitment, Decision, Epoch, Error, Evidence, Funding, Grant,
+    Kind, Master, PublishedTicketKey, Receipt, Reservation, Resolution, Resolver, Slot, Tag, Ticket,
     TicketRelease, sealed_under,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -328,11 +328,19 @@ impl Member {
             bits,
             Admission::new(vec![self.verify.clone()], 1, b.slot + 1)?,
         )?;
+        let mut grants = Vec::with_capacity(b.tickets.len());
         for (j, t) in (0u32..).zip(&b.tickets) {
-            let (held, fee) = (reservation(b.slot, bits, j, t.holder)?, t.id());
-            resolver.request(b.slot, &held, &fee, &mut Charged)?;
-            let ack = Ack::sign(0, &self.signer, &held, &fee, b.slot);
-            resolver.acknowledge(b.slot, &Receipt::new(held, fee, b.slot, vec![ack]))?;
+            let reservation = reservation(b.slot, bits, j, t.holder)?;
+            let funding = t.id();
+            resolver.request(b.slot, &reservation, &funding, &mut Charged)?;
+            grants.push(Grant {
+                reservation,
+                funding,
+            });
+        }
+        if !grants.is_empty() {
+            let ack = Ack::sign(0, &self.signer, &grants, b.slot)?;
+            resolver.acknowledge(b.slot, &Receipt::new(grants, b.slot, vec![ack]))?;
         }
         for j in seen.included() {
             let Some(cell) = view

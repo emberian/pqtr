@@ -248,11 +248,17 @@ impl Resolver {
             .request(height, reservation, reference, funding)
     }
 
-    /// Apply a block at `height` that carries a quorum receipt for a held
-    /// ticket. Before the freeze, dated no later than the block, for the
-    /// holder and funding on record. Only then may the ticket's cell come.
+    /// Apply a block at `height` that carries a quorum receipt for held
+    /// tickets of one lane. Before the freeze, dated no later than the
+    /// block, for the holders and funding on record. Only then may the
+    /// tickets' cells come.
     pub fn acknowledge(&mut self, height: u64, receipt: &Receipt) -> Result<(), Error> {
-        let tag = receipt.reservation.ticket.tag;
+        let mut tags = receipt.grants.iter().map(|g| g.reservation.ticket.tag);
+        let tag = tags.next().ok_or(Error::InvalidAccess)?;
+        let lane = |t: Tag| (t.kind, t.slot.chain_id, t.slot.epoch, t.lane());
+        if !tags.all(|t| lane(t) == lane(tag)) {
+            return Err(Error::WrongLane);
+        }
         self.book(tag, height)?.acknowledge(height, receipt)
     }
 

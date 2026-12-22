@@ -111,9 +111,11 @@ let mut ledger = Ledger(vec![[1; 32], [2; 32]]);
 let mut reserve = |chain: &mut Resolver, holder, paid: [u8; 32], h: u64| -> Result<_, Error> {
     let r = Reservation { ticket: chain.next_free(lane).unwrap(), holder };
     chain.request(h, &r, &paid, &mut ledger)?;
+    // One signature per acknowledger covers all the grants of a block.
+    let grants = vec![Grant { reservation: r, funding: paid }];
     let signed = acks[..2].iter_mut()
-        .map(|a| a.ack(&admission, &r, &paid, h)).collect::<Result<_, _>>()?;
-    chain.acknowledge(h, &Receipt::new(r, paid, h, signed))?;
+        .map(|a| a.ack(&admission, &grants, h)).collect::<Result<_, _>>()?;
+    chain.acknowledge(h, &Receipt::new(grants, h, signed))?;
     Ok(r)
 };
 let key = OneTimeKey::generate()?;
@@ -382,12 +384,15 @@ header. A reader tells them apart by the high bit of the first byte.
 * Reservation = N || holder (32). A lane's founding record is
   D(`pqtr/v2/ticketed-resolution` || resolution || bits:u8 ||
   threshold:u16 || freeze:u64 || m:u16 || the m ML-DSA-65 acknowledger
-  keys), with 2·threshold > m. Ack = signer:u16 || ML-DSA-65 signature
-  (3309), context `pqtr/v2/ticket-ack`, over D(`pqtr/v2/ticket-ack` ||
-  Reservation || funding (32) || height:u64). Receipt = Reservation ||
-  funding || height:u64 || count:u16 || acks in ascending signer order;
-  valid with at least threshold distinct valid acks and height below the
-  freeze.
+  keys), with 2·threshold > m. Grant = Reservation || funding (32), leaf
+  D(`pqtr/v2/ticket-grant` || Grant) of a Merkle tree over the grants of a
+  block. Ack = signer:u16 || ML-DSA-65 signature (3309), context
+  `pqtr/v2/ticket-acks`, over D(`pqtr/v2/ticket-acks` || root ||
+  count:u32 || height:u64). Receipt = height:u64 || count:u32 || the
+  Grants || acks:u16 || acks in ascending signer order; valid with at
+  least one grant, at least threshold distinct valid acks and height below
+  the freeze. Excerpt = Grant || root || count:u32 || index:u32 ||
+  depth:u8 || siblings || height:u64 || the acks: one grant of a receipt.
 * Cell = Reservation || one-time signature (608) || ciphertext, the
   signature by the holder's key over D(`pqtr/v2/ticket-cell` ||
   Reservation || D(ciphertext)). A cell is valid if the signature
@@ -395,7 +400,8 @@ header. A reader tells them apart by the high bit of the first byte.
   reservation's tag is named N, at least one. A cell adds 686 bytes.
 * Chain order for a ticketed lane, all before the freeze except the cell:
   a request (Reservation, funding reference) is charged and holds its
-  ticket; a Receipt for that holder and funding makes it admissible; one
+  ticket; a Receipt that grants it to that holder for that funding makes it
+  admissible, and is refused whole if any of its grants is not on record; one
   cell per ticket is admitted until the lane's outcome is. The decision's
   list is the admitted outcome's tickets with a cell.
 
@@ -415,7 +421,7 @@ Evidence about tickets:
 * TicketFraud = ticket opening || H(key_j) || the key leaf's `bits`
   siblings, where Seed_j does not generate a key with that hash. Needs
   ML-KEM key generation.
-* DoubleAssignment = two Receipts for one N with different holders. Both
+* DoubleAssignment = two Excerpts for one N with different holders. Both
   hold a quorum, so the acknowledgers in both signed two holders for one
   ticket; verification returns them. Needs ML-DSA verifications.
 

@@ -143,6 +143,20 @@ fn admission(freeze: u64) -> Admission {
     Admission::new(keys, QUORUM, freeze).unwrap()
 }
 
+fn grant(reservation: Reservation, funding: [u8; 32]) -> Grant {
+    Grant {
+        reservation,
+        funding,
+    }
+}
+
+/// A quorum's signatures without an honest acknowledger's checks.
+fn signed(signers: std::ops::Range<u8>, grants: &[Grant], height: u64) -> Vec<Ack> {
+    signers
+        .map(|i| Ack::sign(u16::from(i), &acknowledger_key(i).1, grants, height).unwrap())
+        .collect()
+}
+
 /// One validator's view of the home chain: ticketed own-chain lanes with
 /// three outcomes (the last is failure), M acknowledgers at threshold
 /// QUORUM, and a ledger. Every call that changes state is one block.
@@ -192,13 +206,13 @@ impl Chain {
 
     /// Acknowledgments of the first QUORUM acknowledgers at the current
     /// height.
-    fn receipt(&mut self, r: Reservation, funding: [u8; 32]) -> Receipt {
+    fn receipt(&mut self, grants: &[Grant]) -> Receipt {
         let height = self.height;
         let acks = self.acks[..QUORUM]
             .iter_mut()
-            .map(|a| a.ack(&self.policy, &r, &funding, height).unwrap())
+            .map(|a| a.ack(&self.policy, grants, height).unwrap())
             .collect();
-        Receipt::new(r, funding, height, acks)
+        Receipt::new(grants.to_vec(), height, acks)
     }
 
     /// Request the lowest free ticket of `t` for `holder` with a fresh
@@ -212,14 +226,14 @@ impl Chain {
             .request(h, &r, &funding, &mut self.funds)
             .unwrap();
         assert_eq!(self.resolver.holder(ticket), Some(holder));
-        let receipt = self.receipt(r, funding);
+        let receipt = self.receipt(&[grant(r, funding)]);
         let h = self.block();
         self.resolver.acknowledge(h, &receipt).unwrap();
         receipt
     }
 
     fn reserve(&mut self, t: Tag, holder: [u8; 32]) -> Reservation {
-        self.reserve_receipt(t, holder).reservation
+        self.reserve_receipt(t, holder).grants[0].reservation
     }
 
     fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {
@@ -849,7 +863,7 @@ fn double_assignment_is_evidence() {
     let mut chain = Chain::new(&[100]);
     let (alice, mallory) = (Sender::new(1), Sender::new(9));
     let first = chain.reserve_receipt(lane, alice.holder());
-    let ra = first.reservation;
+    let ra = first.grants[0].reservation;
     assert_eq!(first.verify(&chain.policy), Ok(()));
     assert_eq!(Receipt::decode(&first.encode()).unwrap(), first);
     let rm = Reservation {
@@ -867,15 +881,13 @@ fn double_assignment_is_evidence() {
     assert!(chain.funds.unspent.contains(&funding));
     for a in &mut chain.acks[..QUORUM] {
         assert_eq!(
-            a.ack(&chain.policy, &rm, &funding, h).err(),
+            a.ack(&chain.policy, &[grant(rm, funding)], h).err(),
             Some(Error::TicketTaken)
         );
     }
     // Acknowledgers 1, 2 and 3 sign anyway.
-    let signed = (1..=3u8)
-        .map(|i| Ack::sign(u16::from(i), &acknowledger_key(i).1, &rm, &funding, h))
-        .collect();
-    let second = Receipt::new(rm, funding, h, signed);
+    let bad = vec![grant(rm, funding)];
+    let second = Receipt::new(bad.clone(), h, signed(1..4, &bad, h));
     assert_eq!(second.verify(&chain.policy), Ok(()));
     // The chain does not take it for Alice's ticket.
     let h = chain.block();
@@ -883,7 +895,8 @@ fn double_assignment_is_evidence() {
         chain.resolver.acknowledge(h, &second),
         Err(Error::BadSignature)
     );
-    let evidence = DoubleAssignment(first.clone(), second.clone());
+    let one = |r: &Receipt| r.excerpt(0).unwrap();
+    let evidence = DoubleAssignment(one(&first), one(&second));
     assert_eq!(evidence.verify(&chain.policy), Ok(vec![1, 2]));
     assert_eq!(
         DoubleAssignment::decode(&evidence.encode()).unwrap(),
@@ -891,18 +904,18 @@ fn double_assignment_is_evidence() {
     );
     // Not double assignment: one receipt twice, the same holder in another
     // receipt, two tickets. An edited holder breaks the signatures.
-    let again = chain.receipt(ra, first.funding);
+    let again = chain.receipt(&first.grants);
     let next = chain.reserve_receipt(lane, mallory.holder());
     for (a, b) in [(&first, &first), (&first, &again), (&first, &next)] {
         assert_eq!(
-            DoubleAssignment(a.clone(), b.clone()).verify(&chain.policy),
+            DoubleAssignment(one(a), one(b)).verify(&chain.policy),
             Err(Error::NotDoubleAssignment)
         );
     }
-    let mut edited = first.clone();
-    edited.reservation.holder = mallory.holder();
+    let mut edited = one(&first);
+    edited.grant.reservation.holder = mallory.holder();
     assert_eq!(
-        DoubleAssignment(first.clone(), edited).verify(&chain.policy),
+        DoubleAssignment(one(&first), edited).verify(&chain.policy),
         Err(Error::BadSignature)
     );
     // Another lane's acknowledgers do not vouch for these receipts.
@@ -1154,7 +1167,7 @@ fn admission_rule_quorum_freeze_funding() {
     // Quorum: fewer than QUORUM, a repeated signer, an unsorted list, a
     // signer outside the roster, a bad signature, another date and another
     // funding reference are all refused.
-    let good = chain.receipt(r, funding);
+    let good = chain.receipt(&[grant(r, funding)]);
     let mut short = good.clone();
     short.acks.pop();
     let mut repeated = good.clone();
@@ -1168,7 +1181,7 @@ fn admission_rule_quorum_freeze_funding() {
     let mut moved = good.clone();
     moved.height -= 1;
     let mut refunded = good.clone();
-    refunded.funding[0] ^= 1;
+    refunded.grants[0].funding[0] ^= 1;
     let h = chain.block();
     for bad in [
         &short, &repeated, &unsorted, &outside, &bent, &moved, &refunded,
@@ -1181,48 +1194,20 @@ fn admission_rule_quorum_freeze_funding() {
         ticket: r.ticket,
         holder: [9; 32],
     };
-    let unheld = Receipt::new(
-        stranger,
-        funding,
-        good.height,
-        (0..QUORUM as u8)
-            .map(|i| {
-                Ack::sign(
-                    u16::from(i),
-                    &acknowledger_key(i).1,
-                    &stranger,
-                    &funding,
-                    good.height,
-                )
-            })
-            .collect(),
-    );
+    let of = |g: Grant, at: u64| Receipt::new(vec![g], at, signed(0..QUORUM as u8, &[g], at));
+    let unheld = of(grant(stranger, funding), good.height);
     assert_eq!(unheld.verify(&chain.policy), Ok(()));
     assert_eq!(
         chain.resolver.acknowledge(h, &unheld),
         Err(Error::BadSignature)
     );
-    let mut unpaid = Receipt::new(r, fresh, good.height, Vec::new());
-    unpaid.acks = (0..QUORUM as u8)
-        .map(|i| {
-            Ack::sign(
-                u16::from(i),
-                &acknowledger_key(i).1,
-                &r,
-                &fresh,
-                good.height,
-            )
-        })
-        .collect();
+    let unpaid = of(grant(r, fresh), good.height);
     assert_eq!(
         chain.resolver.acknowledge(h, &unpaid),
         Err(Error::BadSignature)
     );
     // A receipt dated after the block that carries it.
-    let mut ahead = Receipt::new(r, funding, h + 1, Vec::new());
-    ahead.acks = (0..QUORUM as u8)
-        .map(|i| Ack::sign(u16::from(i), &acknowledger_key(i).1, &r, &funding, h + 1))
-        .collect();
+    let ahead = of(grant(r, funding), h + 1);
     assert_eq!(chain.resolver.acknowledge(h, &ahead), Err(Error::Frozen));
     // The good one, and then the cell.
     chain.resolver.acknowledge(h, &good).unwrap();
@@ -1242,17 +1227,14 @@ fn admission_rule_quorum_freeze_funding() {
         .request(h, &r2, &f2, &mut chain.funds)
         .unwrap();
     assert_eq!(
-        chain.acks[0].ack(&chain.policy, &r2, &f2, freeze).err(),
+        chain.acks[0]
+            .ack(&chain.policy, &[grant(r2, f2)], freeze)
+            .err(),
         Some(Error::Frozen)
     );
-    let signed = |at: u64| {
-        (0..QUORUM as u8)
-            .map(|i| Ack::sign(u16::from(i), &acknowledger_key(i).1, &r2, &f2, at))
-            .collect::<Vec<_>>()
-    };
-    let backdated = Receipt::new(r2, f2, freeze, signed(freeze));
+    let backdated = of(grant(r2, f2), freeze);
     assert_eq!(backdated.verify(&chain.policy), Err(Error::Frozen));
-    let in_time = Receipt::new(r2, f2, h, signed(h));
+    let in_time = of(grant(r2, f2), h);
     assert_eq!(in_time.verify(&chain.policy), Ok(()));
     let h = chain.block();
     assert_eq!(h, freeze);
@@ -1269,6 +1251,139 @@ fn admission_rule_quorum_freeze_funding() {
     // r2 is held and paid for, but never acknowledged: it admits no cell.
     let late = s.cell(&ops, r2, b"late");
     assert_eq!(chain.admit(&late), Err(Error::Unacknowledged));
+}
+
+/// One receipt covers a block of reservations with one signature per
+/// acknowledger. It is all or nothing: one grant the chain does not hold,
+/// one of another lane, or one ticket an acknowledger already gave to
+/// somebody else refuses the whole list and leaves no trace. A grant can be
+/// shown alone, by its path.
+#[test]
+fn one_receipt_covers_a_block_of_reservations() {
+    let (lane, other) = (tag(100, 0), tag(101, 0));
+    let mut chain = Chain::new(&[100, 101]);
+    let h = chain.block();
+    let mut hold = |t: Tag, i: u8| {
+        let r = Reservation {
+            ticket: chain.resolver.next_free(t).unwrap(),
+            holder: [i; 32],
+        };
+        let f = chain.funds.pay();
+        chain.resolver.request(h, &r, &f, &mut chain.funds).unwrap();
+        grant(r, f)
+    };
+    let grants: Vec<Grant> = (0..5).map(|i| hold(lane, i)).collect();
+    let elsewhere = hold(other, 9);
+    let receipt = chain.receipt(&grants);
+    assert_eq!(receipt.acks.len(), QUORUM);
+    assert_eq!(Receipt::decode(&receipt.encode()).unwrap(), receipt);
+    // The size: one quorum of signatures, and 110 bytes a reservation.
+    let sigs = QUORUM * (2 + pqtr_core::sig::SIG_LEN);
+    assert_eq!(receipt.encode().len(), 14 + 5 * Grant::LEN + sigs);
+
+    let h = chain.block();
+    // One grant the chain does not hold, in a list the quorum signed.
+    let mut wrong = grants.clone();
+    wrong[4].reservation.holder = [77; 32];
+    let wrong = Receipt::new(wrong.clone(), h, signed(0..QUORUM as u8, &wrong, h));
+    assert_eq!(wrong.verify(&chain.policy), Ok(()));
+    assert_eq!(
+        chain.resolver.acknowledge(h, &wrong),
+        Err(Error::BadSignature)
+    );
+    // Two lanes in one receipt, and no grant at all.
+    let two = vec![grants[0], elsewhere];
+    let two = Receipt::new(two.clone(), h, signed(0..QUORUM as u8, &two, h));
+    assert_eq!(chain.resolver.acknowledge(h, &two), Err(Error::WrongLane));
+    let none = Receipt::new(vec![], h, receipt.acks.clone());
+    assert!(chain.resolver.acknowledge(h, &none).is_err());
+    assert_eq!(none.verify(&chain.policy), Err(Error::InvalidAccess));
+    // Neither refusal acknowledged grant 0: its cell is still refused.
+    let ops = operators(N, &[], &[(lane, BITS)]);
+    let s = Sender::new(1);
+    let r = Reservation {
+        ticket: chain.resolver.next_free(lane).unwrap(),
+        holder: s.holder(),
+    };
+    let f = chain.funds.pay();
+    chain.resolver.request(h, &r, &f, &mut chain.funds).unwrap();
+    let mut with = grants[..2].to_vec();
+    with.push(grant(r, f));
+    let mut half = with.clone();
+    half.reverse();
+    half[2].funding = [1; 32];
+    let half = Receipt::new(half.clone(), h, signed(0..QUORUM as u8, &half, h));
+    assert_eq!(
+        chain.resolver.acknowledge(h, &half),
+        Err(Error::BadSignature)
+    );
+    let cell = s.cell(&ops, r, b"bid");
+    assert_eq!(chain.admit(&cell), Err(Error::Unacknowledged));
+    // Reordering, dropping or adding a grant breaks the signatures.
+    // Repeating the last of an odd number keeps the root: the count is what
+    // tells the lists apart.
+    for edit in 0..4 {
+        let mut bad = receipt.clone();
+        match edit {
+            0 => bad.grants.swap(1, 2),
+            1 => drop(bad.grants.pop()),
+            2 => bad.grants.push(grants[4]),
+            _ => bad.grants.push(grant(r, f)),
+        }
+        assert_eq!(bad.verify(&chain.policy), Err(Error::BadSignature));
+    }
+    // The good ones.
+    let h = chain.block();
+    chain.resolver.acknowledge(h, &receipt).unwrap();
+    let last = chain.receipt(&with);
+    chain.resolver.acknowledge(h, &last).unwrap();
+    assert_eq!(chain.admit(&cell), Ok(5));
+
+    // An acknowledger refuses a list with a ticket it gave to another
+    // holder, and one that gives a ticket twice, and remembers nothing of
+    // either.
+    let fresh = Reservation {
+        ticket: chain.resolver.next_free(lane).unwrap(),
+        holder: [5; 32],
+    };
+    let mut taken = grants[1];
+    taken.reservation.holder = [6; 32];
+    let twin = Reservation {
+        holder: [7; 32],
+        ..fresh
+    };
+    let at = chain.height;
+    let acker = &mut chain.acks[0];
+    for bad in [[grant(fresh, f), taken], [grant(fresh, f), grant(twin, f)]] {
+        assert_eq!(
+            acker.ack(&chain.policy, &bad, at).err(),
+            Some(Error::TicketTaken)
+        );
+    }
+    assert!(acker.ack(&chain.policy, &[grant(twin, f)], at).is_ok());
+
+    // An excerpt: every grant verifies alone; its path is part of it.
+    for i in 0..5 {
+        let e = receipt.excerpt(i).unwrap();
+        assert_eq!(e.grant, grants[i]);
+        assert_eq!(e.verify(&chain.policy), Ok(()));
+        let mut moved = e.clone();
+        moved.grant = grants[(i + 1) % 5];
+        assert_eq!(moved.verify(&chain.policy), Err(Error::BadSignature));
+        let mut rooted = e.clone();
+        rooted.root[0] ^= 1;
+        assert_eq!(rooted.verify(&chain.policy), Err(Error::BadSignature));
+    }
+    assert!(receipt.excerpt(5).is_none());
+    // Double assignment is found inside larger receipts.
+    let list = vec![grant(fresh, f), taken];
+    let second = Receipt::new(list.clone(), at, signed(1..4, &list, at));
+    let evidence = DoubleAssignment(receipt.excerpt(1).unwrap(), second.excerpt(1).unwrap());
+    assert_eq!(evidence.verify(&chain.policy), Ok(vec![1, 2]));
+    assert_eq!(
+        DoubleAssignment::decode(&evidence.encode()).unwrap(),
+        evidence
+    );
 }
 
 /// Exhausting a lane costs one charge per ticket. A spender that can pay

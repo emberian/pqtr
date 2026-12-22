@@ -26,7 +26,8 @@ pub use ots::{OneTimeKey, OneTimeSignature};
 pub use policy::{Formula, Roster};
 pub use pqtr_core::Slot;
 pub use reservation::{
-    Ack, Acknowledger, Admission, Cell, DoubleAssignment, Funding, Receipt, Reservation,
+    Ack, Acknowledger, Admission, Cell, DoubleAssignment, Excerpt, Funding, Grant, Receipt,
+    Reservation,
 };
 pub use rows::{RowEntry, RowFraud, RowOpening, RowRecord, TicketColumn, TicketRows};
 pub use schedule::*;

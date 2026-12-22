@@ -28,6 +28,11 @@
 //! its funded request on, and admits a cell once a quorum receipt for that
 //! holder and that funding is on record.
 //!
+//! One receipt covers a whole block of requests: each acknowledger signs
+//! once, over the Merkle root of the block's [Grant]s. A block of R
+//! reservations costs one quorum of signatures instead of R. [Excerpt] cuts
+//! out one grant with its path, for a holder to show and for evidence.
+//!
 //! The holder is a 32-byte commitment to a one-time hash-based admission
 //! key ([crate::OneTimeKey]), not an account.
 //! For sender anonymity the key must be unlinkable to its buyer and the
@@ -42,13 +47,16 @@ use crate::envelope::sealed_to;
 use crate::ots::{OneTimeKey, OneTimeSignature};
 use crate::tickets::Ticket;
 use pqtr_core::{
-    Hash, sha3_256,
+    Hash,
+    merkle::{self, Path, Tree},
+    sha3_256,
     sig::{SIG_LEN, SigningKey, VerifyKey},
     take,
 };
 use std::collections::BTreeMap;
 
-const ACK: &[u8] = b"pqtr/v2/ticket-ack";
+const ACK: &[u8] = b"pqtr/v2/ticket-acks";
+const GRANT: &[u8] = b"pqtr/v2/ticket-grant";
 const CELL: &[u8] = b"pqtr/v2/ticket-cell";
 
 /// One ticket assigned to one holder.
@@ -140,31 +148,73 @@ pub trait Funding {
     fn charge(&mut self, reservation: &Reservation, reference: &Hash) -> Result<(), Error>;
 }
 
-/// One acknowledger's signature on a funded reservation at a height.
+/// One acknowledger's signature on a block of funded reservations at a height.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ack {
     pub signer: u16,
     pub signature: Vec<u8>,
 }
 
-fn ack_digest(r: &Reservation, funding: &Hash, height: u64) -> Hash {
-    sha3_256(&[ACK, &r.encode(), funding, &height.to_le_bytes()])
+/// A reservation with the funding reference that the chain charged for it:
+/// one entry of a receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grant {
+    pub reservation: Reservation,
+    pub funding: Hash,
+}
+
+impl Grant {
+    pub const LEN: usize = Reservation::LEN + 32;
+
+    /// reservation || funding.
+    pub fn encode(&self) -> [u8; Self::LEN] {
+        let mut out = [0; Self::LEN];
+        out[..Reservation::LEN].copy_from_slice(&self.reservation.encode());
+        out[Reservation::LEN..].copy_from_slice(&self.funding);
+        out
+    }
+
+    fn read(b: &mut &[u8]) -> Option<Self> {
+        Some(Self {
+            reservation: Reservation::read(b)?,
+            funding: take(b)?,
+        })
+    }
+
+    fn leaf(&self) -> Hash {
+        merkle::leaf(&sha3_256(&[GRANT, &self.encode()]))
+    }
+}
+
+/// What an acknowledger signs: the root and number of the grants, and the
+/// height.
+fn ack_digest(root: &Hash, count: u32, height: u64) -> Hash {
+    sha3_256(&[ACK, root, &count.to_le_bytes(), &height.to_le_bytes()])
+}
+
+fn tree(grants: &[Grant]) -> Option<Tree> {
+    Tree::new(grants.iter().map(Grant::leaf).collect())
+}
+
+fn grants_digest(grants: &[Grant], height: u64) -> Result<Hash, Error> {
+    let root = tree(grants).ok_or(Error::InvalidAccess)?.root();
+    Ok(ack_digest(&root, grants.len() as u32, height))
 }
 
 impl Ack {
     /// Sign without any of an honest acknowledger's checks: what a
     /// dishonest one can do. Honest code goes through [Acknowledger].
+    /// `grants` must not be empty.
     pub fn sign(
         signer: u16,
         key: &SigningKey,
-        r: &Reservation,
-        funding: &Hash,
+        grants: &[Grant],
         height: u64,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, Error> {
+        Ok(Self {
             signer,
-            signature: key.sign(ACK, &ack_digest(r, funding, height)),
-        }
+            signature: key.sign(ACK, &grants_digest(grants, height)?),
+        })
     }
 }
 
@@ -185,35 +235,76 @@ impl Acknowledger {
         }
     }
 
-    pub fn ack(
-        &mut self,
-        policy: &Admission,
-        r: &Reservation,
-        funding: &Hash,
-        height: u64,
-    ) -> Result<Ack, Error> {
+    /// Acknowledge all the grants of one block with one signature, or none
+    /// of them: a refused list leaves no trace. The list is what the chain
+    /// charged and holds, in the chain's order, so honest acknowledgers sign
+    /// the same root.
+    pub fn ack(&mut self, policy: &Admission, grants: &[Grant], height: u64) -> Result<Ack, Error> {
         if height >= policy.freeze {
             return Err(Error::Frozen);
         }
-        if !r.ticket.valid() {
-            return Err(Error::InvalidAccess);
+        let mut given = BTreeMap::new();
+        for r in grants.iter().map(|g| g.reservation) {
+            if !r.ticket.valid() {
+                return Err(Error::InvalidAccess);
+            }
+            let before = self.given.get(&r.ticket).or(given.get(&r.ticket));
+            if before.is_some_and(|h| *h != r.holder) {
+                return Err(Error::TicketTaken);
+            }
+            given.insert(r.ticket, r.holder);
         }
-        match self.given.get(&r.ticket) {
-            Some(h) if *h != r.holder => return Err(Error::TicketTaken),
-            _ => {}
-        }
-        self.given.insert(r.ticket, r.holder);
-        Ok(Ack::sign(self.index, &self.key, r, funding, height))
+        let ack = Ack::sign(self.index, &self.key, grants, height)?;
+        self.given.append(&mut given);
+        Ok(ack)
     }
 }
 
-/// A funded reservation acknowledged by a quorum before the freeze: what a
-/// sender holds, and what the chain records.
+/// count:u16 || per ack (signer:u16 || signature).
+fn encode_acks(out: &mut Vec<u8>, acks: &[Ack]) {
+    out.extend((acks.len() as u16).to_le_bytes());
+    for a in acks {
+        out.extend(a.signer.to_le_bytes());
+        out.extend(&a.signature);
+    }
+}
+
+fn read_acks(b: &mut &[u8]) -> Option<Vec<Ack>> {
+    let count = u16::from_le_bytes(take(b)?);
+    (0..count)
+        .map(|_| {
+            let signer = u16::from_le_bytes(take(b)?);
+            let signature = take::<SIG_LEN>(b)?.to_vec();
+            Some(Ack { signer, signature })
+        })
+        .collect()
+}
+
+/// At least `threshold` signatures on `digest` by distinct acknowledgers,
+/// listed in ascending order, all valid.
+fn verify_acks(policy: &Admission, digest: &Hash, acks: &[Ack]) -> Result<(), Error> {
+    let ascending = acks.windows(2).all(|p| p[0].signer < p[1].signer);
+    if !ascending || acks.len() < policy.threshold {
+        return Err(Error::BadSignature);
+    }
+    let valid = acks.iter().all(|a| {
+        policy
+            .acknowledgers
+            .get(usize::from(a.signer))
+            .is_some_and(|k| k.verify(ACK, digest, &a.signature))
+    });
+    if valid {
+        Ok(())
+    } else {
+        Err(Error::BadSignature)
+    }
+}
+
+/// The funded reservations of one block, acknowledged by a quorum before the
+/// freeze with one signature each: what the chain records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
-    pub reservation: Reservation,
-    /// The funding reference the chain charges.
-    pub funding: Hash,
+    pub grants: Vec<Grant>,
     /// The height at which the acknowledgers signed.
     pub height: u64,
     /// Ascending by signer.
@@ -222,103 +313,158 @@ pub struct Receipt {
 
 impl Receipt {
     /// Collect acknowledgments into a receipt, in signer order.
-    pub fn new(reservation: Reservation, funding: Hash, height: u64, mut acks: Vec<Ack>) -> Self {
+    pub fn new(grants: Vec<Grant>, height: u64, mut acks: Vec<Ack>) -> Self {
         acks.sort_by_key(|a| a.signer);
         Self {
-            reservation,
-            funding,
+            grants,
             height,
             acks,
         }
     }
 
-    /// Dated before the freeze, and at least `threshold` signatures by
-    /// distinct acknowledgers, listed in ascending order, all valid.
+    /// At least one grant, every ticket valid, dated before the freeze, and
+    /// signed by a quorum.
     pub fn verify(&self, policy: &Admission) -> Result<(), Error> {
-        if !self.reservation.ticket.valid() {
+        if !self.grants.iter().all(|g| g.reservation.ticket.valid()) {
             return Err(Error::InvalidAccess);
         }
         if self.height >= policy.freeze {
             return Err(Error::Frozen);
         }
-        let digest = ack_digest(&self.reservation, &self.funding, self.height);
-        let ascending = self.acks.windows(2).all(|p| p[0].signer < p[1].signer);
-        let valid = self.acks.iter().all(|a| {
-            policy
-                .acknowledgers
-                .get(usize::from(a.signer))
-                .is_some_and(|k| k.verify(ACK, &digest, &a.signature))
-        });
-        if !ascending || !valid || self.acks.len() < policy.threshold {
-            return Err(Error::BadSignature);
-        }
-        Ok(())
+        verify_acks(
+            policy,
+            &grants_digest(&self.grants, self.height)?,
+            &self.acks,
+        )
     }
 
-    fn signers(&self) -> impl Iterator<Item = u16> + '_ {
-        self.acks.iter().map(|a| a.signer)
-    }
-
-    /// reservation || funding || height:u64 || count:u16 || per ack
-    /// (signer:u16 || signature).
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = self.reservation.encode().to_vec();
-        out.extend(self.funding);
-        out.extend(self.height.to_le_bytes());
-        out.extend((self.acks.len() as u16).to_le_bytes());
-        for a in &self.acks {
-            out.extend(a.signer.to_le_bytes());
-            out.extend(&a.signature);
-        }
-        out
-    }
-
-    fn read(b: &mut &[u8]) -> Option<Self> {
-        let reservation = Reservation::read(b)?;
-        let funding = take(b)?;
-        let height = u64::from_le_bytes(take(b)?);
-        let count = u16::from_le_bytes(take(b)?);
-        let acks = (0..count)
-            .map(|_| {
-                let signer = u16::from_le_bytes(take(b)?);
-                let signature = take::<SIG_LEN>(b)?.to_vec();
-                Some(Ack { signer, signature })
-            })
-            .collect::<Option<_>>()?;
-        Some(Self {
-            reservation,
-            funding,
-            height,
-            acks,
+    /// Grant `index` alone, with its path to the signed root.
+    pub fn excerpt(&self, index: usize) -> Option<Excerpt> {
+        let tree = tree(&self.grants)?;
+        Some(Excerpt {
+            grant: *self.grants.get(index)?,
+            root: tree.root(),
+            count: self.grants.len() as u32,
+            path: tree.path(index as u32)?,
+            height: self.height,
+            acks: self.acks.clone(),
         })
     }
 
+    /// height:u64 || count:u32 || the grants || the acks.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = self.height.to_le_bytes().to_vec();
+        out.extend((self.grants.len() as u32).to_le_bytes());
+        for g in &self.grants {
+            out.extend(g.encode());
+        }
+        encode_acks(&mut out, &self.acks);
+        out
+    }
+
     pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
-        Self::read(&mut data)
+        fn read(b: &mut &[u8]) -> Option<Receipt> {
+            let height = u64::from_le_bytes(take(b)?);
+            let count = u32::from_le_bytes(take(b)?);
+            Some(Receipt {
+                height,
+                grants: (0..count).map(|_| Grant::read(b)).collect::<Option<_>>()?,
+                acks: read_acks(b)?,
+            })
+        }
+        read(&mut data)
             .filter(|_| data.is_empty())
             .ok_or(Error::InvalidEncoding)
     }
 }
 
-/// Two receipts that give one ticket to two holders. Both carry a quorum,
-/// and quorums intersect, so some acknowledger signed both; `verify`
-/// returns every such signer. Checking it needs the signatures and the
-/// lane's founding record, and no chain state.
+/// One grant of a receipt with its path to the root the quorum signed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DoubleAssignment(pub Receipt, pub Receipt);
+pub struct Excerpt {
+    pub grant: Grant,
+    /// The signed root and the number of grants under it.
+    pub root: Hash,
+    pub count: u32,
+    pub path: Path,
+    pub height: u64,
+    pub acks: Vec<Ack>,
+}
+
+impl Excerpt {
+    /// As [Receipt::verify], for this grant.
+    pub fn verify(&self, policy: &Admission) -> Result<(), Error> {
+        if !self.grant.reservation.ticket.valid() {
+            return Err(Error::InvalidAccess);
+        }
+        if self.height >= policy.freeze {
+            return Err(Error::Frozen);
+        }
+        if !self.path.verify(&self.root, self.count, self.grant.leaf()) {
+            return Err(Error::BadSignature);
+        }
+        verify_acks(
+            policy,
+            &ack_digest(&self.root, self.count, self.height),
+            &self.acks,
+        )
+    }
+
+    /// grant || root || count:u32 || index:u32 || depth:u8 || siblings ||
+    /// height:u64 || the acks.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = self.grant.encode().to_vec();
+        out.extend(self.root);
+        out.extend(self.count.to_le_bytes());
+        out.extend(self.path.index.to_le_bytes());
+        out.push(self.path.siblings.len() as u8);
+        for s in &self.path.siblings {
+            out.extend(s);
+        }
+        out.extend(self.height.to_le_bytes());
+        encode_acks(&mut out, &self.acks);
+        out
+    }
+
+    fn read(b: &mut &[u8]) -> Option<Self> {
+        let grant = Grant::read(b)?;
+        let root = take(b)?;
+        let count = u32::from_le_bytes(take(b)?);
+        let index = u32::from_le_bytes(take(b)?);
+        let [depth] = take::<1>(b)?;
+        let siblings = (0..depth).map(|_| take(b)).collect::<Option<_>>()?;
+        Some(Self {
+            grant,
+            root,
+            count,
+            path: Path { index, siblings },
+            height: u64::from_le_bytes(take(b)?),
+            acks: read_acks(b)?,
+        })
+    }
+}
+
+/// Two receipts that give one ticket to two holders, each cut down to that
+/// grant. Both carry a quorum, and quorums intersect, so some acknowledger
+/// signed both; `verify` returns every such signer. Checking it needs the
+/// signatures and the lane's founding record, and no chain state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DoubleAssignment(pub Excerpt, pub Excerpt);
 
 impl DoubleAssignment {
     pub fn verify(&self, policy: &Admission) -> Result<Vec<u16>, Error> {
         self.0.verify(policy)?;
         self.1.verify(policy)?;
-        let (a, b) = (self.0.reservation, self.1.reservation);
+        let (a, b) = (self.0.grant.reservation, self.1.grant.reservation);
         if a.ticket != b.ticket || a.holder == b.holder {
             return Err(Error::NotDoubleAssignment);
         }
+        let signed = |s: u16| self.1.acks.iter().any(|t| t.signer == s);
         let both: Vec<u16> = self
             .0
-            .signers()
-            .filter(|s| self.1.signers().any(|t| t == *s))
+            .acks
+            .iter()
+            .map(|a| a.signer)
+            .filter(|&s| signed(s))
             .collect();
         if both.is_empty() {
             return Err(Error::NotDoubleAssignment);
@@ -333,9 +479,12 @@ impl DoubleAssignment {
     }
 
     pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
-        let a = Receipt::read(&mut data).ok_or(Error::InvalidEncoding)?;
-        let b = Receipt::decode(data)?;
-        Ok(Self(a, b))
+        fn read(b: &mut &[u8]) -> Option<DoubleAssignment> {
+            Some(DoubleAssignment(Excerpt::read(b)?, Excerpt::read(b)?))
+        }
+        read(&mut data)
+            .filter(|_| data.is_empty())
+            .ok_or(Error::InvalidEncoding)
     }
 }
 
@@ -481,18 +630,25 @@ impl TicketBook {
     }
 
     /// A quorum receipt in a block at `height`, before the freeze, dated no
-    /// later than the block, for the holder and funding on record.
+    /// later than the block, every grant for the holder and funding on
+    /// record. One grant that is not refuses the whole receipt.
     pub(crate) fn acknowledge(&mut self, height: u64, receipt: &Receipt) -> Result<(), Error> {
         if height >= self.admission.freeze || receipt.height > height {
             return Err(Error::Frozen);
         }
-        let at = self.at(&receipt.reservation)?;
         receipt.verify(&self.admission)?;
-        let hold = self.holds.get_mut(&at).ok_or(Error::BadSignature)?;
-        if hold.holder != receipt.reservation.holder || hold.funding != receipt.funding {
-            return Err(Error::BadSignature);
+        let mut slots = Vec::with_capacity(receipt.grants.len());
+        for g in &receipt.grants {
+            let at = self.at(&g.reservation)?;
+            self.holds
+                .get(&at)
+                .filter(|h| h.holder == g.reservation.holder && h.funding == g.funding)
+                .ok_or(Error::BadSignature)?;
+            slots.push(at);
         }
-        hold.acknowledged = true;
+        for at in slots {
+            self.holds.get_mut(&at).expect("checked above").acknowledged = true;
+        }
         Ok(())
     }
 

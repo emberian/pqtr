@@ -137,7 +137,13 @@ fn a_listed_key_reserves_a_ticket_and_its_cell_is_uniform() {
     // listed key's spend used for a holder it does not name.
     let ticket = resolver.next_free(lane).unwrap();
     let stranger = one_time(b"stranger", 0);
-    let spend = Spend::new(CLASS.id, EPOCH, stranger, lane, wallets[0].signer().holder());
+    let spend = Spend::new(
+        CLASS.id,
+        EPOCH,
+        stranger,
+        lane,
+        wallets[0].signer().holder(),
+    );
     assert_eq!(list.post(spend), Err(Error::NotListed));
     let thief = Reservation {
         ticket,
@@ -170,13 +176,17 @@ fn a_listed_key_reserves_a_ticket_and_its_cell_is_uniform() {
         resolver
             .request(block(), &r, &reference, &mut list)
             .unwrap();
+        let grant = Grant {
+            reservation: r,
+            funding: reference,
+        };
         let h = block();
         let signed = acks[..QUORUM]
             .iter_mut()
-            .map(|a| a.ack(&policy, &r, &reference, h - 1).unwrap())
+            .map(|a| a.ack(&policy, &[grant], h - 1).unwrap())
             .collect();
         resolver
-            .acknowledge(h, &Receipt::new(r, reference, h - 1, signed))
+            .acknowledge(h, &Receipt::new(vec![grant], h - 1, signed))
             .unwrap();
 
         let keys: Vec<(u16, [u8; 1184])> = ops
@@ -184,8 +194,8 @@ fn a_listed_key_reserves_a_ticket_and_its_cell_is_uniform() {
             .zip(0u16..)
             .map(|(o, p)| (p, o.epoch.publish_ticket(ticket).unwrap().key))
             .collect();
-        let opening = RowOpening::decode(&rows.open(ticket, &keys).unwrap().encode(4).unwrap())
-            .unwrap();
+        let opening =
+            RowOpening::decode(&rows.open(ticket, &keys).unwrap().encode(4).unwrap()).unwrap();
         let roster = Roster::ticketed_row(&record, &opening, ticket, &commitments).unwrap();
         let access = Access::new(vec![roster], &Formula::roster(0, T, 4)).unwrap();
         let ct = CLASS.seal(&access, b"lane 60", payload).unwrap();
