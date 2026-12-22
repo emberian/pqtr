@@ -53,5 +53,13 @@
   "launch_env": "",
   "launcher": "a wrapper that limits memory, or empty",
   "limit": "3h"
+ },
+ "local": {
+  "slot": [
+   "/path/to/the/slot/wrapper",
+   "--lane",
+   "archive"
+  ],
+  "threads": 4
  }
 }

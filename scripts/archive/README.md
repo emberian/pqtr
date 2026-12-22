@@ -21,6 +21,10 @@ directory outside the repositories and upload nothing.
 A build host is an entry of the configuration. `start` refuses a Mac, a host without free cores (`--wait HOURS` waits
 for them) and a second run at a time; the build runs at the lowest priority with its own heap store.
 
+`make_archive.py` compiles nothing on the machine it runs on: Rust items go to the host under "reproduce", through its
+build slots. Script items and the paper's LaTeX build run locally, one at a time, each behind the slot wrapper under "local" in the configuration,
+at low priority and with worker threads capped at 4; without a configured wrapper they are refused.
+
 While work is in progress, `--tree NAME=DIR` exports a working tree and `make_archive.py PAPER --dry-run` reads the
 working trees; both record every file that is not committed.
 

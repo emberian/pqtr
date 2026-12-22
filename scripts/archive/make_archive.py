@@ -31,6 +31,29 @@ def ssh_system(host):
     return subprocess.run(["ssh", host, "uname -s"], stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
+THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS",
+               "BLIS_NUM_THREADS", "RAYON_NUM_THREADS", "CARGO_BUILD_JOBS")
+
+
+def slotted(argv):
+    """A command for this machine: behind the slot wrapper the configuration names, at low priority, with
+    every worker pool capped at 4. Without a configured wrapper nothing is run."""
+    local = config().get("local")
+    if local is None or "slot" not in local:
+        sys.exit('refused: the configuration has no "local": {"slot": [...]}; commands on this machine run only '
+                 "through its slot wrapper (see config.example.json)")
+    slot = [os.path.expanduser(x) for x in local["slot"]]
+    threads = str(min(4, int(local.get("threads", 4))))
+    env = {**os.environ, **{v: threads for v in THREAD_VARS}, "PYTHONDONTWRITEBYTECODE": "1"}
+    return [*slot, "nice", "-n", "15", *argv], env
+
+
+def run_local(archive, item):
+    """One reproduction item, in its own slot."""
+    argv, env = slotted(["./reproduce.sh", item])
+    return subprocess.run(argv, cwd=archive, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+
+
 class Archive:
     def __init__(self, name, trees, run, root):
         self.name, self.p, self.trees, self.run, self.root = name, papers()[name], trees, run, root
@@ -141,7 +164,8 @@ class Archive:
         tmp = self.root / "build" / "paper"
         shutil.copytree(self.out / "paper", tmp)
         (tmp / "main.pdf").unlink()
-        r = subprocess.run(["latexmk", "-pdf", "-interaction=nonstopmode", "main.tex"], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        argv, env = slotted(["latexmk", "-pdf", "-interaction=nonstopmode", "main.tex"])
+        r = subprocess.run(argv, cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if not (tmp / "main.pdf").exists():
             self.find("Paper does not build", r.stdout.decode(errors="replace")[-600:])
             return
@@ -357,9 +381,9 @@ class Archive:
         small = [r["id"] for r in self.p["reproduce"] if r["cmd"].startswith("python3") and not r.get("by_name")]
         rust = [r["id"] for r in self.p["reproduce"] if r["cmd"].startswith("cargo") and not r.get("by_name")]
         log = ""
-        if small:                                       # small scripts here; anything that compiles goes to the host
-            log = subprocess.run(["nice", "-n", "15", "./reproduce.sh", *small], cwd=self.out, text=True, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}).stdout
+        for item in small:                              # scripts run here, each in a slot; what compiles goes to the host
+            log += run_local(self.out, item)
+        if small:
             shutil.copytree(self.out / "reproduced", self.review / "reproduced")
             shutil.rmtree(self.out / "reproduced")
         if rust:
