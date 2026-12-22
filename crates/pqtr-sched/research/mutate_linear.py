@@ -114,8 +114,8 @@ runner.MUTATIONS = [
      "        let _ = l;\n",
      "a lane's batch is a batch of the policy it was founded for"),
     ("aggregate-lane-with-two-outcomes", "lanes.rs",
-     "            Kind::Clock | Kind::Aggregate => self.outcomes == 1,\n",
-     "            Kind::Clock => self.outcomes == 1,\n            Kind::Aggregate => self.outcomes >= 1,\n",
+     "            Kind::Clock | Kind::Aggregate | Kind::Sealed => self.outcomes == 1,\n",
+     "            Kind::Clock | Kind::Sealed => self.outcomes == 1,\n            Kind::Aggregate => self.outcomes >= 1,\n",
      "an aggregate lane has one outcome, which no evidence admits"),
     # Signed sum releases and their evidence.
     ("aggregate-leaf-holds-a-seed-hash", "master.rs",
