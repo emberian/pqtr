@@ -9,6 +9,7 @@ Files here:
 | File | What it is |
 |---|---|
 | `abort_option.py`, `abort_option.out`, `abort_option.json` | Item 1: exact enumeration of the two-seat fixture |
+| `abort_option_least_price.py`, `.out`, `.json` | Item 1 under the price rule of the clearing-price paper (section 1.5) |
 | `tropical_gc.py`, `tropical_gc.out`, `tropical_gc.json` | Item 2: circuits, a working half-gates garbling, the n-party cost model |
 | `wombat_pok_cost.py`, `wombat_pok_cost.out` | Item 3: witness sizes and prover-time estimates |
 
@@ -59,11 +60,11 @@ Option value is the first learner's expected gain over honest play at D = 0. "De
 |---|---|---:|---:|---:|---:|---:|
 | none | buyer | 0 | 0 | 0.2222 | 2 | 0.3611 |
 | none | seller | 0 | 0 | 0 | 0 | 0 |
-| 0.71, ±1 | buyer | 0 | 0 | 0.2847 | 3 | 0.4028 |
+| 0.71, ±1 | buyer | 0 | 0 | 0.2639 | 3 | 0.4028 |
 | 0.71, ±1 | seller | 0.0347 | 1 | 0.0347 | 1 | 0.0347 |
-| 1.00, ±2 | buyer | 0.0017 | 1 | 0.3299 | 4 | 0.4410 |
+| 1.00, ±2 | buyer | 0.0017 | 1 | 0.3056 | 4 | 0.4410 |
 | 1.00, ±2 | seller | 0.0573 | 2 | 0.0660 | 2 | 0.0660 |
-| 2.00, ±8 | buyer | 0.0308 | 7 | 0.5455 | 10 | 0.6435 |
+| 2.00, ±8 | buyer | 0.0308 | 7 | 0.5242 | 10 | 0.6435 |
 | 2.00, ±8 | seller | 0.1454 | 8 | 0.2292 | 8 | 0.2292 |
 
 Reading it:
@@ -72,7 +73,7 @@ Reading it:
 - **Fills fixed, with a move: a pure time option.** The seller asks its cost, so its fill can have zero margin and any upward move makes it want out. It gains 0.035, 0.057, 0.145 ticks, which is 25%, 41% and 105% of its honest surplus, and the buyer loses 0.111, 0.172, 0.352 (18%, 28%, 58% of its own). The buyer shades its bid by at least one tick, so it aborts only when the move exceeds its margin: 0, 0.002, 0.031.
 - **Deposit with fills fixed = largest adverse move, less the smallest honest margin.** 1, 2, 8 ticks for the seller; 0, 1, 7 for the buyer.
 - **Fills not fixed: an information rent on top.** One rerun is enough for the buyer here, because a no-fill print shows the ask: it bids low, reads the ask, and bids exactly that. With three reruns, or one rerun and an admission order chosen for probing, the buyer takes 0.3611, which brings it to 0.9722 = E[(v − c)⁺], every tick of surplus there is, and leaves the seller 0.
-- If the output shows the first learner only its fill bit and no price, one rerun is worth 0.1667 and three are worth the same 0.3611 (bisection on the ask); the deposit is still 2.
+- If the output shows the first learner only its fill bit and no price, one rerun is worth 0.1667 and three are worth the same 0.3611 (bisection on the ask); the deposit is 0.75.
 - **Deposit without fills fixed = the information part plus the move.** 2 ticks with no move, which is the largest honest bid and 40% of the top value; 3, 4, 10 with moves.
 - The seller gains nothing from reruns in this fixture because a fill already pays it the bid. That is a property of the price rule. Under a rule that splits the surplus the seller would have the same rent.
 
@@ -91,6 +92,8 @@ A deposit below the full one, fills fixed, seller first [RAN]:
 | ±8 | 8 | 0 | 0 | 0 |
 
 A deposit of one standard deviation of the move removes about 80% of the buyer's loss; two remove 98% or more.
+
+(Corrected on 22 December. After a fill the first learner knows only a range for the other seat's type, and the script let it decide on a rerun as if it knew the type. It now decides on the expectation over that range. The one-rerun values of a buyer with a move were 0.2847, 0.3299 and 0.5455, and the deposit without a printed price was 2. No other figure of this section changes.)
 
 ### 1.3 Sizing the deposit
 
@@ -123,6 +126,31 @@ What I would do with the number:
 - The free option in atomic swaps is prior work on the same quantity (Han, Lin and Yu, 2019). I cite it from memory and did not read it in this lane.
 
 ---
+
+### 1.5 Under the price rule of the clearing-price paper
+
+22 December. The paper prints the least price at which demand strictly above it fits the supply, and serves orders at the price in ticket order. For the two seats that is min(ask, bid): a trade is at the ask, and at a tie it happens only if the buyer's ticket comes first. So the buyer bids its value and the seller shades its ask. Everything else is as in 1.1 and 1.2 [RAN `abort_option_least_price.out`; the clearing is computed from the paper's definition].
+
+Honest surplus per batch: with the buyer's ticket first, seller 0.6111, buyer 0.1389, a quarter of batches trade; with the seller's ticket first, seller 0.3611, buyer 0.2222, a sixth trade.
+
+| Move (sd, max) | First learner | Ticket first | F: value | F: deposit | N₁: value | N₁: deposit | N₃: value |
+|---|---|---|---:|---:|---:|---:|---:|
+| none | buyer | buyer | 0 | 0 | 0 | 0 | 0 |
+| none | buyer | seller | 0 | 0 | 0 | 0 | 0 |
+| none | seller | buyer | 0 | 0 | 0.2222 | 2 | 0.3611 |
+| none | seller | seller | 0 | 0 | 0.1389 | 2 | 0.1944 |
+| 1.00, ±2 | buyer | buyer | 0.0573 | 2 | 0.0660 | 2 | 0.0660 |
+| 1.00, ±2 | buyer | seller | 0.0069 | 1 | 0.0556 | 1 | 0.0556 |
+| 1.00, ±2 | seller | buyer | 0.0017 | 1 | 0.3056 | 4 | 0.4410 |
+| 1.00, ±2 | seller | seller | 0.0017 | 1 | 0.2083 | 4 | 0.2622 |
+| 2.00, ±8 | buyer | buyer | 0.1454 | 8 | 0.2292 | 8 | 0.2292 |
+| 2.00, ±8 | buyer | seller | 0.0513 | 7 | 0.2051 | 7 | 0.2051 |
+| 2.00, ±8 | seller | buyer | 0.0308 | 7 | 0.5242 | 10 | 0.6435 |
+| 2.00, ±8 | seller | seller | 0.0266 | 7 | 0.3919 | 10 | 0.4382 |
+
+- With the buyer's ticket first the table is the one of 1.2 with the seats exchanged, in all 24 rows; the script asserts it. The information rent of a rerun now goes to the seller, because a print without a trade shows the bid.
+- With the seller's ticket first every option is worth no more: ties do not trade, so whoever does trade has a margin of at least a tick.
+- What the paper concludes from its table does not depend on the rule: with fills fixed and no move the option is worth nothing; with a move it is worth the move beyond the margin; a rerun adds a rent.
 
 ## 2. A garbled tropical clear at n = 8, 64, 256
 

@@ -150,7 +150,10 @@ class Fixture:
                 c = rerun(rr - 1, S2, vL, s)
                 cont_t = c[1][t]
                 again = (-D + c[0][t], D + cont_t[0], 1.0 + cont_t[1], cont_t[2])
-                if again[0] > best[0] + 1e-12:
+                # L does not know t, only that it is in S2; what it has in
+                # hand (done or walk) is the same for all of S2.  So it
+                # decides on the expectation over S2.
+                if -D + sum(c[0].values()) / len(S2) > best[0] + 1e-12:
                     best = again
             return best
 
