@@ -7,8 +7,10 @@
 //! `c1-challenge`, `c1-v3s`, `c1-prep-pool`, `c1-dkg-pool`, `mpc-generate`, `tske-dkg`,
 //! `tske-dealer`.
 //!
-//! `c1-prep-pool [--dealers K] [--threads 1,4,12] [--gen-threads T]`: one validator's check
-//! of every dealing of a session, in wall and CPU seconds for each thread count.
+//! `c1-prep-pool [--dealers K] [--threads 1,4,12] [--gen-threads T] [--pin 1,2,3]`: one
+//! validator's check of every dealing of a session, in wall and CPU seconds for each thread
+//! count. `--pin` (Linux) spreads the process's threads over the listed CPUs, one each in
+//! turn, for cores that the scheduler does not balance (isolated benchmark cores).
 use pqtr_bench::{cpu_secs, prefer_fast_cores};
 use pqtr_c1::dealing::{self, DealingSpec, Received};
 use pqtr_c1::gauss::ShakeRng;
@@ -108,6 +110,56 @@ fn c1(op: &str, n: usize, secs: f64) {
     }
 }
 
+/// Run `f` while a helper pins every other thread of this process to one of `cpus`, in turn,
+/// as the threads appear. On isolated cores a new thread stays on its parent's CPU otherwise.
+#[cfg(target_os = "linux")]
+fn with_threads_pinned<R>(cpus: &[usize], f: impl FnOnce() -> R) -> R {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if cpus.is_empty() {
+        return f();
+    }
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // SAFETY: no arguments; returns the caller's thread id.
+            let me = unsafe { libc::gettid() };
+            let mut seen: Vec<libc::pid_t> = Vec::new();
+            while !done.load(Ordering::Relaxed) {
+                let tids: Vec<libc::pid_t> = std::fs::read_dir("/proc/self/task")
+                    .map(|dir| {
+                        dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for tid in tids {
+                    if tid == me || seen.contains(&tid) {
+                        continue;
+                    }
+                    let cpu = cpus[seen.len() % cpus.len()];
+                    // SAFETY: `set` is a valid, zeroed CPU set of the size passed; the call
+                    // changes the affinity of a thread of this process, or fails.
+                    unsafe {
+                        let mut set: libc::cpu_set_t = std::mem::zeroed();
+                        libc::CPU_SET(cpu, &mut set);
+                        libc::sched_setaffinity(tid, std::mem::size_of::<libc::cpu_set_t>(), &set);
+                    }
+                    seen.push(tid);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(3));
+            }
+        });
+        let out = f();
+        done.store(true, Ordering::Relaxed);
+        out
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn with_threads_pinned<R>(cpus: &[usize], f: impl FnOnce() -> R) -> R {
+    assert!(cpus.is_empty(), "--pin needs Linux");
+    f()
+}
+
 /// One validator's check of the dealings of a session: the `--dealers` first dealers of the
 /// committee (default: all of it), each with its own secrets and proof.
 fn c1_pool(op: &str, n: usize) {
@@ -137,6 +189,9 @@ fn c1_pool(op: &str, n: usize) {
         Some(list) => list.split(',').filter_map(|t| t.parse().ok()).collect(),
         None => vec![1, par::available_threads()],
     };
+    let pin: Vec<usize> = arg("--pin")
+        .map(|list| list.split(',').filter_map(|c| c.parse().ok()).collect())
+        .unwrap_or_default();
     let start = Instant::now();
     let (roster, keys) = trusted_setup(n, &[7; 32]);
     let sh = ShamirCtx::new(params.q, n);
@@ -145,33 +200,48 @@ fn c1_pool(op: &str, n: usize) {
     // The header and the recipient's envelope of each dealer; the rest of a dealing is
     // dropped as soon as it is made.
     let start = Instant::now();
-    let mut made: Vec<(Signed<DealHeader>, Envelope)> =
+    let mut made: Vec<(Signed<DealHeader>, Envelope)> = with_threads_pinned(&pin, || {
         par::map_chunks(&spec.dealers[..count], 1, gen_threads, |dealer| {
             let dealer = dealer[0];
             let mut rng = ShakeRng::from_parts(&[b"prof-pool", &(dealer as u32).to_le_bytes()]);
             let secrets = dealing::sample_secrets(&spec, &sh, &mut rng);
             let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [0; 32], &mut rng);
             vec![(dealt.header, dealt.envelopes[recipient].clone())]
-        });
+        })
+    });
     println!(
         "{op} {} n={n}: {count} dealings made in {:.1} s wall on {gen_threads} threads",
         params.name,
         start.elapsed().as_secs_f64()
     );
-    let mut first: Option<pqtr_core::Hash> = None;
-    for threads in thread_counts {
-        // A message keeps the verdict on its signature; rebuilt, it is verified again.
-        made = made
-            .into_iter()
+    // A message keeps its digest and the verdict on its signature; rebuilt, it is hashed and
+    // verified again, as a message from the network is.
+    let fresh = |made: Vec<(Signed<DealHeader>, Envelope)>| -> Vec<(Signed<DealHeader>, Envelope)> {
+        made.into_iter()
             .map(|(h, e)| {
                 let Signed { body, signer, sig, .. } = h;
                 (Signed::from_parts(body, signer, sig), e)
             })
-            .collect();
+            .collect()
+    };
+    made = fresh(made);
+    let hashed: usize = made[0].0.body.proofs.iter().map(|p| 32 + 8 * p.v_coeffs.len()).sum();
+    let (valid, cpu) = cpu_secs(|| made.iter().filter(|(h, _)| h.verify(&roster)).count());
+    assert_eq!(valid, count);
+    println!(
+        "{op} {} n={n} dealings={count}: hashing the headers ({hashed} bytes each) and verifying their signatures alone, {cpu:.3} CPU-s, {:.3} ms per dealing",
+        params.name,
+        1e3 * cpu / count as f64
+    );
+    let mut first: Option<pqtr_core::Hash> = None;
+    for threads in thread_counts {
+        made = fresh(made);
         let incoming: Vec<Incoming> = made.iter().map(|(h, e)| (h, Some(e))).collect();
         let start = Instant::now();
         let (received, cpu) = cpu_secs(|| {
-            dealing::receive_many(&spec, &sh, &roster, &keys[recipient], &incoming, threads)
+            with_threads_pinned(&pin, || {
+                dealing::receive_many(&spec, &sh, &roster, &keys[recipient], &incoming, threads)
+            })
         });
         let wall = start.elapsed().as_secs_f64();
         let mut digest = [0u8; 32];
