@@ -421,6 +421,37 @@ Evidence about tickets:
 Between them a verified ticket release either opens the wraps of its
 tickets or is evidence against its member, as for slot releases.
 
+### Ticket rows
+
+A second commitment to the same ticket keys, across members. It is derived
+from public data and adds nothing to a member's own commitment.
+
+* Column = member:u32 || T || bits:u8 || the 2^bits hashes H(key_j) || the
+  leaf's seed field (32) || the Leaf's index:u32 || depth:u8 || siblings.
+  Verify: rebuild the key tree from the hashes, form the Leaf, fold its
+  path. H only.
+* Row j over members m_0 < m_1 < … (n of them, position = rank): entry i =
+  H(`pqtr/v2/ticket-row-key` || m_i:u32 || H(key of m_i for j)); the
+  entries form a tree with the usual parents; row leaf j =
+  H(`pqtr/v2/ticket-row-leaf` || j:u32 || n:u32 || entries root); the 2^bits
+  row leaves form a tree.
+* Row record = T || bits:u8 || n:u16 || the n member ids:u32 || rows root.
+  The registry authenticates it as it authenticates a registry record,
+  after deriving it from columns it has verified.
+* Row opening = N || n:u16 || k:u16 || the k positions:u16 (left out when
+  k = n) || the k keys (1184 each) || count:u16 || multiproof hashes of the
+  opened entries in the row || the row leaf's `bits` siblings;
+  52 + 1184k + 32(hashes + bits) bytes for k = n. A roster built from a
+  row opening has the policy digest of the roster built from the members'
+  published ticket keys.
+* RowFraud = N || position:u16 || the entry's key hash || depth:u8 || the
+  entry's siblings in the row || the row leaf's `bits` siblings || the
+  member's own H(key_j) || its `bits` siblings in the member's key tree ||
+  the leaf's seed field || index:u32 || depth:u8 || siblings. Valid if both
+  paths verify, against the row record and against the registry record of
+  the member at that position, and the two key hashes differ. It refutes
+  the row record, not the member.
+
 ### Lanes
 
 A resolution (kind, outcomes, deadline, verifier parameters) is founded

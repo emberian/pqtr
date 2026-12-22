@@ -170,7 +170,7 @@ fn seed_leaf(j: u32, seed: &[u8; 64]) -> Hash {
     keccak(&[b"pqtr/v2/ticket-seed-leaf", &j.to_le_bytes(), seed])
 }
 
-fn key_leaf(j: u32, key_hash: &Hash) -> Hash {
+pub(crate) fn key_leaf(j: u32, key_hash: &Hash) -> Hash {
     keccak(&[b"pqtr/v2/ticket-key-leaf", &j.to_le_bytes(), key_hash])
 }
 
@@ -181,12 +181,12 @@ fn seeds_commitment(bits: u8, root: &Hash) -> Hash {
 }
 
 /// The key-hash field of a ticketed tag's leaf.
-fn keys_commitment(bits: u8, root: &Hash) -> Hash {
+pub(crate) fn keys_commitment(bits: u8, root: &Hash) -> Hash {
     keccak(&[b"pqtr/v2/ticket-keys", &[bits], root])
 }
 
 /// The root over one leaf of a ticket tree and its sibling path.
-fn single_root(bits: u8, j: u32, leaf: Hash, path: &[Hash]) -> Result<Hash, Error> {
+pub(crate) fn single_root(bits: u8, j: u32, leaf: Hash, path: &[Hash]) -> Result<Hash, Error> {
     if path.len() != usize::from(bits) {
         return Err(Error::InvalidEncoding);
     }
@@ -342,7 +342,7 @@ impl PublishedTicketKey {
     }
 }
 
-fn write_ticket_path(out: &mut Vec<u8>, bits: u8, path: &[Hash]) -> Result<(), Error> {
+pub(crate) fn write_ticket_path(out: &mut Vec<u8>, bits: u8, path: &[Hash]) -> Result<(), Error> {
     if path.len() != usize::from(bits) {
         return Err(Error::InvalidEncoding);
     }
@@ -350,7 +350,7 @@ fn write_ticket_path(out: &mut Vec<u8>, bits: u8, path: &[Hash]) -> Result<(), E
     Ok(())
 }
 
-fn write_path(out: &mut Vec<u8>, path: &Path) -> Result<(), Error> {
+pub(crate) fn write_path(out: &mut Vec<u8>, path: &Path) -> Result<(), Error> {
     if path.siblings.len() > 32 {
         return Err(Error::InvalidEncoding);
     }
@@ -360,7 +360,7 @@ fn write_path(out: &mut Vec<u8>, path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_hashes(b: &mut &[u8], count: usize) -> Option<Vec<Hash>> {
+pub(crate) fn read_hashes(b: &mut &[u8], count: usize) -> Option<Vec<Hash>> {
     (0..count).map(|_| take(b)).collect()
 }
 

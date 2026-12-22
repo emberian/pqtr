@@ -59,7 +59,7 @@ impl Roster {
         Self::build(ticket.tag, Some(ticket), members.len(), checked)
     }
 
-    fn build<'a>(
+    pub(crate) fn build<'a>(
         tag: Tag,
         ticket: Option<Ticket>,
         n: usize,

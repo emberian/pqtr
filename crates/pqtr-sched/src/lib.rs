@@ -10,6 +10,7 @@ mod opening;
 mod ots;
 mod policy;
 mod reservation;
+mod rows;
 mod schedule;
 mod sharing;
 mod tag;
@@ -25,6 +26,7 @@ pub use pqtr_core::Slot;
 pub use reservation::{
     Ack, Acknowledger, Admission, Cell, DoubleAssignment, Funding, Receipt, Reservation,
 };
+pub use rows::{RowEntry, RowFraud, RowOpening, RowRecord, TicketColumn, TicketRows};
 pub use schedule::*;
 pub use tag::{Kind, Tag};
 pub use tickets::{
