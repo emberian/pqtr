@@ -61,18 +61,27 @@ fn access(ops: &[Operator], ticket: Ticket) -> Access {
     Access::ticket_threshold(ticket, T, &keys(ops, ticket)).unwrap()
 }
 
+/// A sender with one admission key per cell it signs: the key restored
+/// from its seed each time. Signing twice under one key gives the key up,
+/// which only the tests that do it on purpose do.
 struct Sender {
-    vk: VerifyKey,
-    sk: SigningKey,
+    seed: [u8; 32],
+    holder: [u8; 32],
 }
 
 impl Sender {
     fn new(seed: u8) -> Self {
-        let (vk, sk) = sig::keygen(&[seed; 32]);
-        Self { vk, sk }
+        let holder = OneTimeKey::from_seed(Zeroizing::new([seed; 32])).holder();
+        Self {
+            seed: [seed; 32],
+            holder,
+        }
     }
     fn holder(&self) -> [u8; 32] {
-        admission_key(&self.vk)
+        self.holder
+    }
+    fn key(&self) -> OneTimeKey {
+        OneTimeKey::from_seed(Zeroizing::new(self.seed))
     }
     /// Seal a payload to the reserved ticket and sign it into a cell.
     fn cell(&self, ops: &[Operator], r: Reservation, payload: &[u8]) -> Cell {
@@ -80,7 +89,7 @@ impl Sender {
         self.sign(r, ct)
     }
     fn sign(&self, r: Reservation, ciphertext: Vec<u8>) -> Cell {
-        Cell::new(r, &self.vk, &self.sk, ciphertext).unwrap()
+        Cell::new(r, self.key(), ciphertext).unwrap()
     }
 }
 
@@ -722,11 +731,11 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
     let honest = alice.cell(&ops, ra, b"alice");
     // Mallory cannot enter Alice's ticket under its own key.
     assert_eq!(
-        Cell::new(ra, &mallory.vk, &mallory.sk, honest.ciphertext.clone()).err(),
+        Cell::new(ra, mallory.key(), honest.ciphertext.clone()).err(),
         Some(Error::BadSignature)
     );
     let mut forged = honest.clone();
-    forged.key = mallory.vk.bytes();
+    forged.signature = mallory.cell(&ops, rm, b"mallory").signature;
     assert_eq!(chain.admit(&forged), Err(Error::BadSignature));
     // Nor with a reservation of its own for that ticket, not on record.
     let claim = Reservation {
@@ -734,12 +743,12 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
         holder: mallory.holder(),
     };
     let own = access(&ops, ra.ticket).encrypt(b"ctx", b"mallory").unwrap();
-    let rival = Cell::new(claim, &mallory.vk, &mallory.sk, own).unwrap();
+    let rival = Cell::new(claim, mallory.key(), own).unwrap();
     assert_eq!(chain.admit(&rival), Err(Error::BadSignature));
     // A copy of Alice's ciphertext does not ride on Mallory's ticket: its
     // header names Alice's.
     assert_eq!(
-        Cell::new(rm, &mallory.vk, &mallory.sk, honest.ciphertext.clone()).err(),
+        Cell::new(rm, mallory.key(), honest.ciphertext.clone()).err(),
         Some(Error::WrongSlot)
     );
     let mut copied = mallory.cell(&ops, rm, b"mallory");
@@ -757,7 +766,7 @@ fn cell_admission_binds_holder_ticket_and_ciphertext() {
     .encrypt(b"ctx", b"untied")
     .unwrap();
     assert_eq!(
-        Cell::new(rm, &mallory.vk, &mallory.sk, untied).err(),
+        Cell::new(rm, mallory.key(), untied).err(),
         Some(Error::WrongSlot)
     );
     // A signature does not move to another ciphertext.

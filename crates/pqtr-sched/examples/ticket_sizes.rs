@@ -203,6 +203,36 @@ fn main() {
         1000.0 * open
     );
     println!("ticket opening (evidence): {opening_len} B");
+
+    // A cell: the reservation and a one-time signature over it and the
+    // ciphertext. Times are means over 200 keys.
+    let reps = 200;
+    let (mut keygen, mut sign, mut check) = (0.0, 0.0, 0.0);
+    let mut overhead = 0;
+    for i in 0..reps {
+        let t = Instant::now();
+        let key = OneTimeKey::generate().unwrap();
+        let holder = key.holder();
+        keygen += t.elapsed().as_secs_f64();
+        let r = Reservation {
+            ticket: Ticket::new(lane, BITS, i).unwrap(),
+            holder,
+        };
+        let t = Instant::now();
+        let cell = Cell::new(r, key, ct.clone()).unwrap();
+        sign += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        cell.verify().unwrap();
+        check += t.elapsed().as_secs_f64();
+        overhead = cell.encode().len() - ct.len();
+    }
+    let per = |x: f64| 1000.0 * x / f64::from(reps);
+    println!(
+        "cell overhead: {overhead} B; one-time key and holder: {:.3} ms; sign (with its own check): {:.3} ms; check a cell: {:.3} ms",
+        per(keygen),
+        per(sign),
+        per(check)
+    );
     println!(
         "master state: {} B before the slot, {} B after resolve_tickets",
         state.0, state.1

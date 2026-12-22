@@ -39,7 +39,8 @@ import tempfile
 
 SRC = os.path.join("crates", "pqtr-sched", "src")
 TEST = ["cargo", "test", "--release", "-p", "pqtr-sched", "--lib", "--test", "tickets",
-        "--no-fail-fast"]
+        "--test", "extensions", "--no-fail-fast"]
+TARGETS = 3
 
 # (name, file, old text, new text, what the mutation removes)
 MUTATIONS = [
@@ -132,23 +133,21 @@ MUTATIONS = [
      "        if false {\n",
      "a fraud proof's key hash is the one committed for the ticket"),
     ("double-reserve", "reservation.rs",
-     "        if self.holders.contains_key(&index) {\n",
+     "        if self.holds.contains_key(&at) {\n",
      "        if false {\n",
      "a ticket has one holder"),
     ("admit-any-holder", "reservation.rs",
-     "        if self.holders.get(&r.ticket.index) != Some(&r.holder) {\n",
-     "        if false {\n",
+     "            .filter(|h| h.holder == r.holder)\n",
+     "",
      "a cell enters only under the reservation on record"),
+    ("admit-unacknowledged", "reservation.rs",
+     "        if !hold.acknowledged {\n",
+     "        if false {\n",
+     "a cell enters only once a quorum receipt for its ticket is on record"),
     ("cell-unsigned", "reservation.rs",
-     "            || !key.verify(\n                CELL,\n"
-     "                &Self::digest(&self.reservation, &self.ciphertext),\n"
-     "                &self.signature,\n            )\n",
+     " || !self.signature.verify(&self.reservation.holder, &digest)",
      "",
-     "the holder's key signs the ciphertext"),
-    ("cell-any-key", "reservation.rs",
-     "            || admission_key(&key) != self.reservation.holder\n",
-     "",
-     "the signing key is the reservation's holder"),
+     "the holder's one-time key signs the cell"),
     ("cell-other-ticket", "reservation.rs",
      "                if t != Some(ticket) {\n",
      "                if false {\n",
@@ -158,21 +157,97 @@ MUTATIONS = [
      "        if false {\n",
      "the ciphertext names the cell's tag at all"),
     ("two-cells-one-ticket", "reservation.rs",
-     "        if self.included.contains_key(&r.ticket.index) {\n",
+     "        if self.cells.contains_key(&at) {\n",
      "        if false {\n",
      "one cell per ticket"),
-    ("admit-after-close", "reservation.rs",
-     "    pub fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {\n        if self.closed {\n",
-     "    pub fn admit(&mut self, cell: &Cell) -> Result<u32, Error> {\n        if false {\n",
-     "no cell enters after the block is closed"),
+    ("request-unfunded", "reservation.rs",
+     "        funding.charge(r, reference)?;\n",
+     "        let _ = funding.charge(r, reference);\n",
+     "a request holds a ticket only if the chain charged it"),
+    ("request-after-freeze", "reservation.rs",
+     "            return Err(Error::Frozen);\n        }\n        let at = self.at(r)?;\n",
+     "        }\n        let at = self.at(r)?;\n",
+     "no request at or after the freeze"),
+    ("receipt-in-block-after-freeze", "reservation.rs",
+     "        if height >= self.admission.freeze || receipt.height > height {\n",
+     "        if receipt.height > height {\n",
+     "no receipt is recorded at or after the freeze"),
+    ("receipt-from-the-future", "reservation.rs",
+     "        if height >= self.admission.freeze || receipt.height > height {\n",
+     "        if height >= self.admission.freeze {\n",
+     "a receipt is dated no later than the block that records it"),
+    ("receipt-dated-after-freeze", "reservation.rs",
+     "        if self.height >= policy.freeze {\n",
+     "        if false {\n",
+     "no acknowledgment dated at or after the freeze counts"),
+    ("receipt-short-quorum", "reservation.rs",
+     " || self.acks.len() < policy.threshold",
+     "",
+     "a receipt needs threshold acknowledgments"),
+    ("receipt-repeated-signer", "reservation.rs",
+     "        let ascending = self.acks.windows(2).all(|p| p[0].signer < p[1].signer);\n",
+     "        let ascending = true;\n",
+     "a receipt's acknowledgers are distinct"),
+    ("receipt-other-holder", "reservation.rs",
+     "        if hold.holder != receipt.reservation.holder || hold.funding != receipt.funding {\n",
+     "        if hold.funding != receipt.funding {\n",
+     "a receipt counts only for the holder on record"),
+    ("receipt-other-funding", "reservation.rs",
+     "        if hold.holder != receipt.reservation.holder || hold.funding != receipt.funding {\n",
+     "        if hold.holder != receipt.reservation.holder {\n",
+     "a receipt counts only for the funding that was charged"),
+    ("honest-ack-reassigns", "reservation.rs",
+     "            Some(h) if *h != r.holder => return Err(Error::TicketTaken),\n",
+     "            Some(h) if false && *h != r.holder => return Err(Error::TicketTaken),\n",
+     "an honest acknowledger acknowledges a ticket for one holder"),
+    ("honest-ack-after-freeze", "reservation.rs",
+     "        if height >= policy.freeze {\n            return Err(Error::Frozen);\n        }\n        if !r.ticket.valid()",
+     "        if !r.ticket.valid()",
+     "an honest acknowledger stops at the freeze"),
+    ("quorums-need-not-meet", "reservation.rs",
+     " || 2 * threshold <= m",
+     "",
+     "quorums intersect (2t > m)"),
     ("double-assignment-same-holder", "reservation.rs",
      "        if a.ticket != b.ticket || a.holder == b.holder {\n",
      "        if a.ticket != b.ticket {\n",
      "double assignment needs two holders"),
-    ("double-assignment-one-signature", "reservation.rs",
-     "        self.0.verify(assigner)?;\n        self.1.verify(assigner)?;\n",
-     "        self.0.verify(assigner)?;\n",
-     "both receipts carry the assigner's signature"),
+    ("double-assignment-one-quorum", "reservation.rs",
+     "        self.0.verify(policy)?;\n        self.1.verify(policy)?;\n",
+     "        self.0.verify(policy)?;\n",
+     "both receipts carry a quorum"),
+    ("decision-before-commit", "lanes.rs",
+     "        if self.committed.is_none_or(|c| c < height) {\n",
+     "        if false {\n",
+     "a decision exists only after the local commit of the admitting block"),
+    ("committed-height-reopened", "lanes.rs",
+     "            Some(c) if height <= c => Err(Error::WrongLane),\n",
+     "            Some(c) if height < c => Err(Error::WrongLane),\n",
+     "no block is applied at a committed height"),
+    ("commit-backwards", "lanes.rs",
+     "        if self.committed.is_some_and(|c| height < c) {\n",
+     "        if false {\n",
+     "commits only move forward"),
+    ("lane-open-after-admission", "lanes.rs",
+     "        if l.admitted.is_some() || tag.outcome() >= l.resolution.outcomes {\n",
+     "        if tag.outcome() >= l.resolution.outcomes {\n",
+     "no reservation or cell once the outcome is admitted"),
+    ("lost-outcome-is-no-evidence", "lanes.rs",
+     "            return evidence.0.verify(c, t.tag);\n",
+     "            return Err(Error::NotExcluded);\n",
+     "an opening of a ticket of an outcome that lost is evidence"),
+    ("excluded-against-any-list", "lanes.rs",
+     "        evidence.verify(c, d.tag, included)\n",
+     "        evidence.verify(c, d.tag, &[])\n",
+     "over-release is judged against the decided list"),
+    ("ots-any-sum", "ots.rs",
+     "        if sum(&d) != SUM {\n            return None;\n        }\n",
+     "",
+     "a one-time signature's digest has the fixed digit sum"),
+    ("ots-chain-start", "ots.rs",
+     "            std::array::from_fn(|i| walk(&self.public, i, d[i], TOP, &self.chains[i]));",
+     "            std::array::from_fn(|i| walk(&self.public, i, 0, TOP, &self.chains[i]));",
+     "a verifier walks each chain from the digit the digest names"),
 ]
 
 ACTIVE = None  # (path, original bytes) while a file is mutated
@@ -260,17 +335,17 @@ def main():
                 f.write(out)
         failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)))
         binaries = re.findall(r"^\s*Running .*\((\S+)\)$", out, re.M)
-        fresh = len(binaries) == 2 and all(os.stat(b).st_mtime_ns >= written for b in binaries)
+        fresh = all(os.stat(b).st_mtime_ns >= written for b in binaries)
         passed = len(re.findall(r"^test result: ok\.", out, re.M))
         if "could not compile" in out:
             status = "BUILD"
-        elif len(binaries) != 2:
+        elif len(binaries) != TARGETS:
             status = "ERROR"
         elif not fresh:
             status = "STALE-BINARY"
         elif failed:
             status = "killed"
-        elif run.returncode == 0 and passed == 2:
+        elif run.returncode == 0 and passed == TARGETS:
             status = "SURVIVED"
         else:
             status = "ERROR"

@@ -7,6 +7,7 @@ mod lanes;
 mod linear;
 mod master;
 mod opening;
+mod ots;
 mod policy;
 mod reservation;
 mod schedule;
@@ -18,11 +19,11 @@ pub use lanes::{Clock, Decision, Evidence, Resolution, Resolver};
 pub use linear::{LinearPolicy, SumRelease};
 pub use master::Master;
 pub use opening::KeyOpening;
+pub use ots::{OneTimeKey, OneTimeSignature};
 pub use policy::{Formula, Roster};
 pub use pqtr_core::Slot;
 pub use reservation::{
     Ack, Acknowledger, Admission, Cell, DoubleAssignment, Funding, Receipt, Reservation,
-    admission_key,
 };
 pub use schedule::*;
 pub use tag::{Kind, Tag};

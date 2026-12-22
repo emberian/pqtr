@@ -28,7 +28,8 @@
 //! its funded request on, and admits a cell once a quorum receipt for that
 //! holder and that funding is on record.
 //!
-//! The holder is a 32-byte commitment to an admission key, not an account.
+//! The holder is a 32-byte commitment to a one-time hash-based admission
+//! key ([crate::OneTimeKey]), not an account.
 //! For sender anonymity the key must be unlinkable to its buyer and the
 //! reservation must travel as anonymously as the ciphertext it admits;
 //! neither is this module's doing.
@@ -38,21 +39,17 @@
 //! decision carries the finalized ticket list.
 use crate::Error;
 use crate::envelope::sealed_to;
+use crate::ots::{OneTimeKey, OneTimeSignature};
 use crate::tickets::Ticket;
 use pqtr_core::{
-    Hash, keccak, sha3_256,
-    sig::{SIG_LEN, SigningKey, VK_LEN, VerifyKey},
+    Hash, sha3_256,
+    sig::{SIG_LEN, SigningKey, VerifyKey},
     take,
 };
 use std::collections::BTreeMap;
 
 const ACK: &[u8] = b"pqtr/v2/ticket-ack";
 const CELL: &[u8] = b"pqtr/v2/ticket-cell";
-
-/// The 32-byte name under which a ticket is held.
-pub fn admission_key(key: &VerifyKey) -> Hash {
-    keccak(&[b"pqtr/v2/admission-key", &key.bytes()])
-}
 
 /// One ticket assigned to one holder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,13 +339,13 @@ impl DoubleAssignment {
     }
 }
 
-/// A ciphertext entering a block under a ticket: the reservation, the
-/// holder's admission key, and that key's signature over both.
+/// A ciphertext entering a block under a ticket: the reservation, and the
+/// one-time signature of the holder's admission key over both. 686 bytes
+/// besides the ciphertext.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cell {
     pub reservation: Reservation,
-    pub key: [u8; VK_LEN],
-    pub signature: Vec<u8>,
+    pub signature: OneTimeSignature,
     pub ciphertext: Vec<u8>,
 }
 
@@ -357,38 +354,31 @@ impl Cell {
         sha3_256(&[CELL, &reservation.encode(), &sha3_256(&[ciphertext])])
     }
 
-    /// Sign a sealed ciphertext into the reserved ticket.
+    /// Sign a sealed ciphertext into the reserved ticket with the one-time
+    /// key the holder commits to. The key is spent.
     pub fn new(
         reservation: Reservation,
-        key: &VerifyKey,
-        signer: &SigningKey,
+        key: OneTimeKey,
         ciphertext: Vec<u8>,
     ) -> Result<Self, Error> {
+        let signature = key.sign(&Self::digest(&reservation, &ciphertext));
         let cell = Self {
             reservation,
-            key: key.bytes(),
-            signature: signer.sign(CELL, &Self::digest(&reservation, &ciphertext)),
+            signature,
             ciphertext,
         };
         cell.verify()?;
         Ok(cell)
     }
 
-    /// The cell's own validity, without chain state: the key is the
-    /// reservation's holder, it signed this ciphertext for this ticket, and
-    /// the ciphertext's header names this ticket for the ticket's tag and
-    /// no other ticket of it.
+    /// The cell's own validity, without chain state: the reservation's
+    /// holder signed this ciphertext for this ticket, and the ciphertext's
+    /// header names this ticket for the ticket's tag and no other ticket of
+    /// it. Hashing only: 3,060 chain steps.
     pub fn verify(&self) -> Result<(), Error> {
         let ticket = self.reservation.ticket;
-        let key = VerifyKey::from_bytes(&self.key).ok_or(Error::BadSignature)?;
-        if !ticket.valid()
-            || admission_key(&key) != self.reservation.holder
-            || !key.verify(
-                CELL,
-                &Self::digest(&self.reservation, &self.ciphertext),
-                &self.signature,
-            )
-        {
+        let digest = Self::digest(&self.reservation, &self.ciphertext);
+        if !ticket.valid() || !self.signature.verify(&self.reservation.holder, &digest) {
             return Err(Error::BadSignature);
         }
         let mut named = false;
@@ -406,10 +396,10 @@ impl Cell {
         Ok(())
     }
 
+    /// reservation || signature || ciphertext.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = self.reservation.encode().to_vec();
-        out.extend(self.key);
-        out.extend(&self.signature);
+        out.extend(self.signature.encode());
         out.extend(&self.ciphertext);
         out
     }
@@ -417,12 +407,10 @@ impl Cell {
     /// Everything after the signature is the ciphertext.
     pub fn decode(mut data: &[u8]) -> Result<Self, Error> {
         let reservation = Reservation::read(&mut data).ok_or(Error::InvalidEncoding)?;
-        let key = take(&mut data).ok_or(Error::InvalidEncoding)?;
-        let signature = take::<SIG_LEN>(&mut data).ok_or(Error::InvalidEncoding)?;
+        let signature = OneTimeSignature::read(&mut data).ok_or(Error::InvalidEncoding)?;
         Ok(Self {
             reservation,
-            key,
-            signature: signature.to_vec(),
+            signature,
             ciphertext: data.to_vec(),
         })
     }

@@ -115,8 +115,8 @@ let mut reserve = |chain: &mut Resolver, holder, paid: [u8; 32], h: u64| -> Resu
     chain.acknowledge(h, &Receipt::new(r, paid, h, signed))?;
     Ok(r)
 };
-let (vk, sk) = sig::keygen(&[7; 32]);
-let mine = reserve(&mut chain, admission_key(&vk), [1; 32], 1)?;
+let key = OneTimeKey::generate()?;
+let mine = reserve(&mut chain, key.holder(), [1; 32], 1)?;
 let other = reserve(&mut chain, [9; 32], [2; 32], 2)?;
 // Seal to the keys of the reserved ticket, each checked against its root.
 let seal_to = |t: Ticket| {
@@ -127,7 +127,7 @@ let seal_to = |t: Ticket| {
     Access::ticket_threshold(t, 2, &keys)
 };
 let access = seal_to(mine.ticket)?;
-let cell = Cell::new(mine, &vk, &sk, access.encrypt(b"auction-3", b"bid")?)?;
+let cell = Cell::new(mine, key, access.encrypt(b"auction-3", b"bid")?)?;
 let left_out = seal_to(other.ticket)?;
 let unseen = left_out.encrypt(b"auction-3", b"other bid")?;
 // Block 3 includes the first cell only; block 4 admits the outcome.
@@ -192,7 +192,8 @@ What it does not give:
   public. Sender anonymity needs admission keys that are unlinkable to
   their buyer, reservations that travel as anonymously as the ciphertext,
   and a private way to fetch one ticket's keys out of 2^bits. None of that
-  is here. A sender that reuses an admission key links its orders.
+  is here. Admission keys are one-time, so two cells never share one;
+  a request still names the funding that paid for it.
 * An included order is opened to everyone, as before.
 * The price of a reservation is the chain's: `Funding` only charges it.
 * Rogue keys: a member may still commit a copy of another member's key.
@@ -200,8 +201,8 @@ What it does not give:
 Cost at 4,096 tickets and n = 100 members (measured by
 `examples/ticket_sizes.rs`): a member generates 4,096 keys per ticketed
 tag; a sender fetches n keys with paths (1,655 bytes each); the ciphertext
-grows by 5 bytes; a cell adds an admission key and a signature (5,339
-bytes with ML-DSA-65). A member's release for a prefix of 1,024 tickets is
+grows by 5 bytes; a cell adds its reservation and a one-time signature,
+686 bytes. A member's release for a prefix of 1,024 tickets is
 one node and two hashes, 192 bytes. For 1,024 tickets scattered at random
 it is about 892 nodes and 1,543 hashes, 82 kB, so 8.2 MB over all members.
 
@@ -367,15 +368,35 @@ header. A reader tells them apart by the high bit of the first byte.
 * Opening a ciphertext sealed to ticket j: a member's release counts only
   if a cover node reaches j and the Seed_j it derives regenerates exactly
   the key in the policy. The opener does not need the multiproof.
-* Reservation = N || holder (32), with holder = H(`pqtr/v2/admission-key`
-  || ML-DSA-65 key, 1952 bytes). Receipt = Reservation || signature (3309)
-  by the assigner, context `pqtr/v2/ticket-reservation`, over
-  D(`pqtr/v2/ticket-reservation` || Reservation). Cell = Reservation ||
-  key || signature || ciphertext, signed by the holder's key with context
-  `pqtr/v2/ticket-cell` over D(`pqtr/v2/ticket-cell` || Reservation ||
-  D(ciphertext)). A cell is valid if the key hashes to the holder, the
-  signature verifies, and every roster of the ciphertext with the
-  reservation's tag is named N, at least one.
+* Admission keys are one-time WOTS+C keys (`OneTimeKey`): 24 chains of
+  24-byte values, w = 256, digest digits with a fixed sum of 3,060. With
+  seed s: P = X(`pqtr/v2/ots-public-seed` || s, 24 bytes); chain i starts
+  at X(`pqtr/v2/ots-secret` || s || i:u8, 24 bytes); a step at position p
+  is X(`pqtr/v2/ots-chain` || P || i:u8 || p:u8 || x, 24 bytes); the
+  chain end is position 255. holder = H(`pqtr/v2/ots-key` || P || the 24
+  ends). To sign a 32-byte m, take the least salt:u64 for which the 24
+  bytes X(`pqtr/v2/ots-digest` || P || salt || m) sum to 3,060, and
+  publish P || salt || chain i at position digit i, 608 bytes. A verifier
+  walks each chain to 255 and compares the holder.
+* Reservation = N || holder (32). A lane's founding record is
+  D(`pqtr/v2/ticketed-resolution` || resolution || bits:u8 ||
+  threshold:u16 || freeze:u64 || m:u16 || the m ML-DSA-65 acknowledger
+  keys), with 2·threshold > m. Ack = signer:u16 || ML-DSA-65 signature
+  (3309), context `pqtr/v2/ticket-ack`, over D(`pqtr/v2/ticket-ack` ||
+  Reservation || funding (32) || height:u64). Receipt = Reservation ||
+  funding || height:u64 || count:u16 || acks in ascending signer order;
+  valid with at least threshold distinct valid acks and height below the
+  freeze.
+* Cell = Reservation || one-time signature (608) || ciphertext, the
+  signature by the holder's key over D(`pqtr/v2/ticket-cell` ||
+  Reservation || D(ciphertext)). A cell is valid if the signature
+  verifies against the holder and every roster of the ciphertext with the
+  reservation's tag is named N, at least one. A cell adds 686 bytes.
+* Chain order for a ticketed lane, all before the freeze except the cell:
+  a request (Reservation, funding reference) is charged and holds its
+  ticket; a Receipt for that holder and funding makes it admissible; one
+  cell per ticket is admitted until the lane's outcome is. The decision's
+  list is the admitted outcome's tickets with a cell.
 
 Evidence about tickets:
 
@@ -393,11 +414,67 @@ Evidence about tickets:
 * TicketFraud = ticket opening || H(key_j) || the key leaf's `bits`
   siblings, where Seed_j does not generate a key with that hash. Needs
   ML-KEM key generation.
-* DoubleAssignment = two Receipts of one assigner for one N with different
-  holders. Needs two ML-DSA verifications.
+* DoubleAssignment = two Receipts for one N with different holders. Both
+  hold a quorum, so the acknowledgers in both signed two holders for one
+  ticket; verification returns them. Needs ML-DSA verifications.
 
 Between them a verified ticket release either opens the wraps of its
 tickets or is evidence against its member, as for slot releases.
+
+### Ticket rows
+
+A second commitment to the same ticket keys, across members. It is derived
+from public data and adds nothing to a member's own commitment.
+
+* Column = member:u32 || T || bits:u8 || the 2^bits hashes H(key_j) || the
+  leaf's seed field (32) || the Leaf's index:u32 || depth:u8 || siblings.
+  Verify: rebuild the key tree from the hashes, form the Leaf, fold its
+  path. H only.
+* Row j over members m_0 < m_1 < … (n of them, position = rank): entry i =
+  H(`pqtr/v2/ticket-row-key` || m_i:u32 || H(key of m_i for j)); the
+  entries form a tree with the usual parents; row leaf j =
+  H(`pqtr/v2/ticket-row-leaf` || j:u32 || n:u32 || entries root); the 2^bits
+  row leaves form a tree.
+* Row record = T || bits:u8 || n:u16 || the n member ids:u32 || rows root.
+  The registry authenticates it as it authenticates a registry record,
+  after deriving it from columns it has verified.
+* Row opening = N || n:u16 || k:u16 || the k positions:u16 (left out when
+  k = n) || the k keys (1184 each) || count:u16 || multiproof hashes of the
+  opened entries in the row || the row leaf's `bits` siblings;
+  52 + 1184k + 32(hashes + bits) bytes for k = n. A roster built from a
+  row opening has the policy digest of the roster built from the members'
+  published ticket keys.
+* RowFraud = N || position:u16 || the entry's key hash || depth:u8 || the
+  entry's siblings in the row || the row leaf's `bits` siblings || the
+  member's own H(key_j) || its `bits` siblings in the member's key tree ||
+  the leaf's seed field || index:u32 || depth:u8 || siblings. Valid if both
+  paths verify, against the row record and against the registry record of
+  the member at that position, and the two key hashes differ. It refutes
+  the row record, not the member.
+
+### Admission
+
+* Class = id:u16 with a payload length L. A cell's plaintext is
+  len:u32 || payload || zeros, 4 + L bytes; a frame of another length or
+  with a fill that is not zero is refused. Every public ciphertext of a
+  class under one policy has one length.
+* Purchase = account (32) || class:u16 || epoch:u64 || per key one hidden
+  value. Under the pad mint a hidden value is holder XOR pad, 32 bytes.
+  Under a cascade of m mixers it is, from the outside in, per mixer an
+  ML-KEM-768 ciphertext c (1088) to the mixer's key and the body sealed
+  under X(`pqtr/v2/mint-layer` || shared secret || c, 32 bytes) with
+  associated data `pqtr/v2/mint-layer`, around the 32-byte holder;
+  32 + 1136m bytes. Layer i's encapsulation coins are
+  X(`pqtr/v2/mint-layer` || coins || i:u32, 32 bytes).
+* Key list of a class and epoch: the opened holders in ascending order,
+  each once.
+* Spend = class:u16 || epoch:u64 || T || holder (32) || one-time signature
+  (608) over D(`pqtr/v2/admission-spend` || class || epoch || T ||
+  holder); 691 bytes. The key that signed is the listed key; it is
+  recovered from the signature. Funding reference =
+  D(`pqtr/v2/admission-spend-ref` || Spend). The list charges a
+  reservation whose tag and holder the posted spend names, once per
+  listed key.
 
 ### Lanes
 
