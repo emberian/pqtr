@@ -78,9 +78,18 @@ the mirror's copy, the arXiv and report entries with the library's.
 
 ### Pending before deposit (the one list; every item still open, once)
 
-1. **The six rounds for f > 1 and as a run of the line-by-line model** are not machine-checked. The first is proved on paper
-   in Section 2, the second argued there. A proof lane works on both; when its theorems are in the committed tree, change
-   Result 1, the two rows of the status table and the opening of Section 6.
+1. **The general-f executions are cited from theories that are not yet in the committed tree.** Result 1, Theorem
+   "every f" of Appendix A.3 and two rows of the status table cite `strict_outcome`,
+   `cb_round_free_binding_exposes_all_general`, `alg1_round_free_binding_exposes_all_general`,
+   `round_free_binding_exposes_all_general`, `six_cumulative`, `six_prevotes`, `six_precommits`, `six_maxima`,
+   `strict_counts_agree`, `strict_runs_general`, `csix_runs_general`, `asix_runs_general`, `asix_length`, `leaders`,
+   `sizeG` and `static_four_obstruction` (`consensus_models/Runs_General.thy` to `Runs_Results.thy`, nine files, in
+   session `Consensus_Models`; statements read in the proof lane's report `report-isa-runs.md` and in
+   `Runs_Results.thy`). Before deposit: commit the nine files, make the build record again, pin the archive to that
+   commit. In the line-by-line model the run corrupts adaptively, and `static_four_obstruction` shows that at f = 1
+   a validator corrupt from the start cannot receive its own proposal there; the paper says so. If a run with
+   corruption from the start is found, or the model is changed, Result 1 and the last row but one of the status
+   table change.
 2. **Restrictions of the theorem on generated keys** that are the key-generation paper's to close: a passive first phase; all
    sessions before consensus; the model's view of a corrupted validator; packed sessions.
 3. **Release function: what is assumed.** `rd_exact`, `rd_complete` (Berlekamp-Massey), "zero syndromes iff codeword" in
