@@ -56,14 +56,15 @@
 \end{center}
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
-A BFT chain can hold a threshold ML-KEM key per future outcome, released once that outcome is decided, so that a
+A BFT chain can hold a threshold ML-KEM key per future outcome, released once that outcome is decided, so a
 sealed message opens only if its outcome wins. We ask when a validator may send its share. If shares ride on
-Tendermint precommits under a key named by height and outcome alone, six rounds let an adversary with $f$ of
-$3f+1$ validators collect every share of a losing outcome. A share may ride on a vote only if its key is bound
+Tendermint precommits under a key named by height and outcome, six rounds let an adversary with $f$ of
+$3f+1$ validators collect every share of a losing outcome. A share may ride on a vote if its key is bound
 to round and block, its sender is locked, and reconstruction needs exactly a quorum; otherwise it follows the
-sender's own decision. Isabelle/CryptHOL proves the consensus side of both rules for a Tendermint model. With
-ideal key generation and a random oracle, it bounds the advantage under release after decision by the number of
-slots times the sum of an ML-KEM-shaped KEM's IND-CCA advantage and explicit terms.\par}
+sender's decision. Isabelle/CryptHOL proves the consensus side of both rules for Tendermint and CometBFT's
+lock rule. For release after decision, with keys from a modelled dealer-free generation whose parties follow the
+protocol, the advantage is at most the number of slots times (an ML-KEM-shaped KEM's IND-CCA advantage plus
+$2^{-147}$), without random oracles.\par}
 \vspace{2.5ex}
 }]
 
@@ -103,33 +104,37 @@ They explain why the sender, and not the chain, names the slot.
   honest validators precommit a value that loses, with at most $f$ of them in any one round
   (Section~\ref{sec:six}). Release on the precommit under a key named by (height, outcome) therefore fails at every
   threshold.
-\item \textbf{A rule.} A share may ride on a vote only if it is bound to the protocol's decision unit (the round or
+\item \textbf{A rule.} A share may ride on a vote if it is bound to the protocol's decision unit (the round or
   view together with the block digest), carried on the vote of a validator that is already locked, and
-  reconstructed at exactly the quorum. Otherwise it is released after the validator's local decision. We state
-  what the locking property gives under adaptive corruption, which is less than its usual wording
-  (Section~\ref{sec:binding}), and apply the rule to other protocols (Section~\ref{sec:others}).
+  reconstructed at exactly the quorum. Otherwise it is released after the validator's local decision. These
+  conditions are sufficient for the exposure argument, and the execution of~(i) shows that the round cannot be
+  dropped in Tendermint. We state what the locking property gives under adaptive corruption, which is less than
+  its usual wording (Section~\ref{sec:binding}), and apply the rule to other protocols
+  (Section~\ref{sec:others}).
 \item \textbf{A per-round key layer.} A sender cannot name the round. We built a second, hash-based key layer
   that the validators name per round, so that a sender-named share rides on the precommit after all. It is tested
-  against the six-round execution and measured, and its security is proved only in part
-  (Section~\ref{sec:roundkey}).
+  against the six-round execution and measured. One layer is proved secret in the random-oracle model, and its
+  composition with consensus is not proved (Section~\ref{sec:roundkey}).
 \item \textbf{A machine-checked reduction.} Isabelle/CryptHOL~\cite{basin2020crypthol} proves agreement and
-  locking for a Tendermint model with adaptive corruption, checks the six-round execution for $f = 1$, and composes
-  each rule with Shamir sharing over $\GF(3329)$ and a random-oracle step for the implicit-rejection secret $z$.
-  The end-to-end bound is the number of slots times the sum of an IND-CCA advantage against a KEM with the shape
-  of uniform-$z$ ML-KEM key generation and explicit terms (Section~\ref{sec:proofs}). The KEM's algorithms are
-  abstract functions in the theorems.
+  locking under adaptive corruption for the Tendermint algorithm, modelled line by line, and for CometBFT's lock
+  rule, with voting powers and many heights. It checks the six-round execution for $f = 1$ under both lock rules.
+  It composes release after decision with Shamir sharing over $\GF(3329)$ and with a model of dealer-free key
+  generation. The implicit-rejection secret $z$ is computed from 34 further shared field elements and not by a
+  hash, so the end-to-end bound has no random oracle: it is the number of slots times the sum of an IND-CCA
+  advantage against a KEM with the shape of ML-KEM key generation and a statistical term below $2^{-147}$
+  (Section~\ref{sec:proofs}). The KEM's algorithms are abstract functions in the theorems.
 \end{enumerate}
 
-The parts are connected by one reduction and separated by several gaps, and the paper states both. The end-to-end
-theorems treat key generation as an ideal functionality. A companion paper~\cite{arlynx2026keygen} describes a
-dealer-free protocol that generates the keys and what is proved about it. The two are composed only for a
-key-generation phase in which every party follows the protocol and which ends before consensus starts
-(Section~\ref{sec:keys}). For release
-on a locked vote the bound concerns keys named by round and value, which a sender cannot name, and it says nothing
-before a conflicting decision. The Tendermint results concern a model of the algorithm
-in~\cite{buchman2018latest}, one height at a time. That the model covers the pseudocode is argued on paper and not
-mechanized, and CometBFT runs a different lock rule that the model does not cover. Liveness is not proved
-anywhere. Section~\ref{sec:limits} lists what is not established.
+The parts are connected by one reduction and separated by several gaps, and the paper states both. The headline
+is Theorem~\ref{thm:e2e}. Its keys come from a model of the core session of the dealer-free protocol of a
+companion paper~\cite{arlynx2026keygen}, and it has no ideal key generation. In it every party follows the
+protocol during key generation, all keys are generated before consensus starts, and one budget of $f$ adaptive
+corruptions covers both phases. Theorem~\ref{thm:ideal} keeps an ideal key generation and puts the seed
+expansion of FIPS~203 on the right-hand side. Both are for release after decision, one height, $n = 3f+1$
+validators of equal weight and one challenge. For release on a locked vote the end-to-end bound concerns keys
+named by round and value, which a sender cannot name. It says nothing before a conflicting decision, and it is
+proved in the random-oracle model for a key with a hash-derived $z$ (Section~\ref{sec:rom}). The CometBFT model was read
+off the source by hand. Liveness is not proved anywhere. Section~\ref{sec:limits} lists what is not established.
 
 \section{Setting}\label{sec:setting}
 
@@ -137,26 +142,36 @@ anywhere. Section~\ref{sec:limits} lists what is not established.
 schedules all messages until an unknown stabilization time. The chain decides one block per height. An
 \emph{outcome} is the value $X(B)$ of one fixed function $X$ of the decided block $B$, such as the batch that
 closed or whether a price band was crossed. Two slots with the same height and different outcomes \emph{conflict}:
-no block realizes both.
+no block realizes both. The consensus statements of Section~\ref{sec:coupling} also hold with voting powers. The
+keys and the security game are for $n = 3f+1$ validators of equal weight.
 
 \para{Keys.} Each slot $s$ in a fixed list of $M$ slots has an ML-KEM-768 key pair. The public part is the
-encapsulation key $ek_s$. The secret part is the vector $\shat_s$ of 768 coefficients modulo $q = 3329$ in the
-transform domain. It is shared coordinate-wise by Shamir's scheme~\cite{shamir1979share} at degree $d$ over
-$\GF(3329)$, with validator $j$ holding the evaluations at $j$. The implicit-rejection secret is derived as
-$z_s = H(ek_s, \shat_s)$, so the whole decapsulation key is a function of $ek_s$ and $\shat_s$. A sender computes
-$(c, K) \leftarrow \mathrm{Encaps}(ek_s)$ and encrypts the message body under $K$. We treat only the KEM. Body
-encryption is the usual composition and is out of scope.
+encapsulation key $ek_s$. The secret part has two vectors over $\GF(3329)$. The first is $\shat_s$, the 768
+coefficients modulo $q = 3329$ of the secret in the transform domain. The second is $r_s$, 34 uniform field
+elements that have no other use than to fix the implicit-rejection secret:
+\begin{equation}\label{eq:z}
+  z_s = \Bigl(\,\sum_{i < 34} r_{s,i}\, q^{\,i}\Bigr) \bmod 2^{256},
+\end{equation}
+written as 32 bytes. No hash is involved. For uniform $r_s$ the value $z_s$ is within statistical distance
+$2^{-148}$ of uniform (Lemma~\ref{lem:zdist}). Both vectors are shared coordinate-wise by Shamir's
+scheme~\cite{shamir1979share} at degree $d$ over $\GF(3329)$, with validator $j$ holding the evaluations at $j$.
+The whole decapsulation key is therefore a function of $ek_s$ and the shared vector $(\shat_s, r_s)$. A sender
+computes $(c, K) \leftarrow \mathrm{Encaps}(ek_s)$ and encrypts the message body under $K$. We treat only the KEM.
+Body encryption is the usual composition and is out of scope.
 
-\para{Key generation.} In this paper the keys and their sharings come from an ideal functionality
-(Section~\ref{sec:game}). The companion paper~\cite{arlynx2026keygen} gives a protocol among the validators that
-outputs key pairs in the FIPS~203 format with no dealer, produces each secret bit by opening the square of a shared
-uniform value, and assigns blame by replay. What this paper takes from it is the shape of the functionality: a
-public seed, a secret with exact centred-binomial coefficients, a degree-$d$ sharing, and a set of opened squares
-that the adversary also sees.
+\para{Key generation.} The companion paper~\cite{arlynx2026keygen} gives a protocol among the validators that
+outputs key pairs in the FIPS~203 format with no dealer, produces each secret bit by opening the square of a
+shared uniform value, and assigns blame by replay. In the implementation the same session deals $r_s$ as further
+shared uniform values that are never squared and never opened. Theorem~\ref{thm:e2e} takes its keys from a model
+of that session. The other statements of Section~\ref{sec:proofs} take them from an ideal functionality with the
+same shape: a public seed, a secret with exact centred-binomial coefficients, an independent uniform $r$, a
+degree-$d$ sharing, and a set of opened squares that the adversary also sees.
 
-\para{Release.} A validator releases a slot by publishing its share of $\shat_s$, which is 1,152 bytes. Any $d+1$
-correct shares determine $\shat_s$. A released vector is checked against $ek_s$, so a single honest party that
-reconstructs it can publish it for everyone.
+\para{Release.} A validator releases a slot by publishing its share of $(\shat_s, r_s)$, which is 802 field
+elements in 1,203 bytes. Any $d+1$ correct shares determine the vector. A reconstructed $\shat_s$ can be checked
+against $ek_s$. Nothing public binds $r_s$. The release function of the implementation, which works at $d = f$,
+therefore decodes with error correction and accepts a result only if at least $2f+1$ of the votes it was given
+lie on the decoded polynomials (Section~\ref{sec:decoder}).
 
 \para{Exposure.} A share is released under a \emph{binding}: the name that tells an observer which key the share
 belongs to. For a binding $\beta$ let $E(\beta)$ be the largest number of validators that the adversary can cause
@@ -170,8 +185,9 @@ If the honest validators alone must be able to open a decided slot, then $k \le 
 
 \para{Post-quantum.} The only public-key primitives are ML-KEM and, for authentication, ML-DSA. Everything else
 is Shamir sharing and hashing. The statistical steps of the analysis hold against unbounded adversaries. The
-computational steps are stated as explicit advantages against the KEM and the seed expansion. One step uses a
-random oracle, and our proof of it is in the classical model.
+computational steps are stated as explicit advantages against the KEM and the seed expansion. The end-to-end
+theorems for release after decision use no random oracle. The end-to-end statements for release on a locked vote
+and the statement about the per-round layer do, and their proofs are in the classical model.
 
 \para{Two rules.} Under rule~(a) a validator releases its share of $(h, X)$ only after it has itself decided a block
 at height $h$ with outcome $X$. Under rule~(b) the share rides on a vote, which the validator sends before it knows
@@ -306,7 +322,8 @@ quorum of prevotes for $w$, hence no honest precommit and no decision for $w$ th
 round $r$ is excluded by the same argument with the roles exchanged.
 \end{proof}
 
-Isabelle proves this for every $f$ (\isa{tm\_locking}, Theorem~\ref{thm:tm}). The statement is about one state, and
+Isabelle proves this for every $f$, and with voting powers in place of counts, for the lock rule
+of~\cite{buchman2018latest} and for CometBFT's (Theorem~\ref{thm:tm}). The statement is about one state, and
 the usual stronger wording, that no other value is \emph{ever} decided, is false under adaptive corruption. Take
 $f = 1$ and four honest validators. In round~0 validators 0 and 1 see three prevotes for $v$ and precommit it, and
 validators 2 and 3 time out. Two validators that are still honest have precommitted $v$. The adversary now corrupts
@@ -338,15 +355,21 @@ hypothesis is satisfiable: at the end of the six-round execution for $f = 1$ the
 shares of (round~5, $w$) (\isa{six\_w\_cannot\_lose}). In that state a validator has already decided $w$, so the
 instance does not exercise the locking branch of the proof.
 
-It follows that $E(h, r, v) \le f$, and the search attains $f$. With
-$k = 2f+1$ the adversary holds at most $2f$ shares of any such binding. A larger $k$ would stop the honest
-validators from opening decided slots. A smaller $k$ fails, since $f$ honest shares plus $f$ corrupt ones are
-$2f$. Release on the precommit is therefore safe at exactly the quorum and at no other threshold.
+It follows that $E(h, r, v) \le f$, and that the adversary holds at most $2f$ shares of a binding that loses,
+its own included. A threshold of $k = 2f+1$ is therefore sufficient. Two further facts make it the only choice,
+and they are not part of the machine-checked statement. First, the bound is attained in the executions we found:
+the search and the replays of Table~\ref{tab:search} reach $f$ honest precommits of a losing value in one round,
+beside $f$ corrupt validators, so a threshold of $2f$ or less would open that binding. Second, a threshold above
+$n - f = 2f+1$ would stop the honest validators from opening decided slots on their own. At the quorum, release
+on the precommit is both sealed and available. At no other threshold do we have both.
 
 \subsection{The rule}\label{sec:rule}
 
-Generalizing from Tendermint, a share may ride on a vote of type $V$ under binding $\beta$ only if all of the following
-hold.
+Generalizing from Tendermint, a share may ride on a vote of type $V$ under binding $\beta$ when all of the
+following hold. The conditions are sufficient for the exposure argument of Section~\ref{sec:binding}.
+Condition~2 is the hypothesis of its machine-checked form (Section~\ref{sec:coupling}). The others are how a
+protocol meets that hypothesis and keeps a decided slot openable. We do not claim that each is necessary in every
+protocol.
 \begin{enumerate}[leftmargin=1.5em]
 \item An honest validator sends $V$ for at most one $\beta$ in each round or view.
 \item In any state in which $f+1$ validators that are still honest have sent $V$ for $\beta$, nothing that
@@ -362,20 +385,32 @@ hold.
   reconstruction thresholds differ, a second sharing is needed~\cite{xiang2024latency}.
 \item A slow path releases after the local decision whenever too few votes carried valid shares.
 \end{enumerate}
-When a condition fails, the share is released after the local decision.
+When a condition is not met, the share is released after the local decision.
 
 A sender who names a slot $(h, X)$ in advance cannot know the round in which $h$ will be decided, so condition~3
 fails for sender-named slots in Tendermint and in the HotStuff family. Their shares follow rule~(a). In CometBFT the
 share for $(h, X)$ can travel in the vote extension of height $h+1$, where the application may reject a precommit
 whose extension does not verify~\cite{cometbft2026abci}. Release then has the liveness of the chain, one block late.
-This use relies on CometBFT's agreement only. CometBFT's lock rule is not that of~\cite{buchman2018latest}: a locked
-validator unlocks on a later quorum of prevotes for nil or for another block~\cite{cometbft2026state}. Our model
-does not cover that rule, and what we say about release on the precommit is about the algorithm
-of~\cite{buchman2018latest}.
+This use relies on CometBFT's agreement only.
+
+\para{CometBFT's lock rule.} In its branches \texttt{v0.34.x}, \texttt{v0.37.x}, \texttt{v0.38.x} and
+\texttt{main}, CometBFT does not run the lock rule of~\cite{buchman2018latest}. A locked validator prevotes its
+locked block whatever is proposed, and it drops its lock when a later round has a quorum of prevotes for nil or
+for another block~\cite{cometbft2026state}. The branch \texttt{v1.x} has no unlock and prevotes by lines 22--33
+of the algorithm. Both rules of this section hold under the unlock rule in the same form. Agreement and the
+state-local locking property are machine-checked for a model of it (Section~\ref{sec:coupling}). So a binding
+$(h, r, v)$ of which the adversary holds $2f+1$ shares cannot lose there either, and release after decision
+needs agreement only. The binding without the round fails in the same way. Table~\ref{tab:six} is not a run
+under the unlock rule as written: its locked validators prevote nil where CometBFT's prevote their locked block,
+and they change value on a proposal's valid round where CometBFT's must first have dropped the lock. A variant
+is a run. For $f = 1$, $G_0$ prevotes its locked $u$ in round~1, unlocks in round~3 on round~1's quorum for $w$
+and then prevotes $w$; $G_1$ prevotes its locked $u$ in round~3 and unlocks in round~5 on round~3's quorum; and
+$G_2$ prevotes its locked $u$ in round~5. It ends as Table~\ref{tab:six} does, with $w$ decided and every honest
+validator having precommitted $u$ (Theorem~\ref{thm:cex}).
 
 \para{What ``sealed'' means under each rule.} Rule~(a) seals a slot until some honest validator has decided it.
-Rule~(b) is weaker. Once $f+1$ honest validators have sent locked votes for a binding, the adversary can add its own
-$f$ shares and open the key before any validator decides. By Proposition~\ref{prop:later} the value can no longer
+Rule~(b) is weaker. Once $f+1$ validators that are still honest have sent locked votes for a binding and $f$
+others are corrupt, the adversary holds $2f+1$ shares and can open the key before any validator decides. By Proposition~\ref{prop:later} the value can no longer
 lose, but it has not been decided either. Every fast path at a tight threshold has this window. A consumer that
 needs ``decided'' must wait for the certificate.
 
@@ -399,17 +434,19 @@ the chain, height, round, seat and block hash as associated data. The precommit 
 correction for every later seat, an 8-byte tag per seat, and $i$'s own seed of round $r$ with its Merkle path. The
 vote's signature covers all of it. Prevotes and nil precommits carry nothing.
 
-\para{Opening.} Any $2f+1$ seeds of round $r$ that verify against their roots yield $2f+1$ shares of every
-sealing key of round $r$. A validator that decides on a certificate opens the slot from the certificate's own
+\para{Opening.} Each seed of round $r$ that verifies against its root yields a share of every sealing key of
+round $r$. A share enters the interpolation only if it matches the tag that the layer carries for its seat. A
+seat that granted a dealer a pad other than the one its seed yields thereby loses its share of that dealer's
+keys and spoils nothing else. With $2f+1$ shares that match, the key opens. A validator that decides on a certificate opens the slot from the certificate's own
 votes and sends nothing more. If those votes do not open it, or the round is beyond $R$, the validator releases its
-share after deciding, as under rule~(a). At the decision it destroys its unreleased seeds of the height and its
-shares of the height's other slots.
+share after deciding, as under rule~(a). At the decision it destroys its unreleased seeds of the height, the
+pads it was granted for the height's rounds, and its shares of the height's other slots.
 
 A seed must be committed before any block exists, so it is indexed by the round and not by the value. It is a
 share toward every layer of its round, whatever value that layer is for. The binding to the value comes from the
 vote rule alone.
 
-\begin{lem}[honest precommits of one round agree; \isa{honest\_precommits\_agree}]\label{lem:round}
+\begin{lem}[honest precommits of one round agree; \isa{history\_agrees}]\label{lem:round}
 In Tendermint, the non-nil precommits that validators send in one round while honest are all for the same value.
 \end{lem}
 
@@ -418,11 +455,12 @@ Each needs $2f+1$ prevotes for its value in that round. Two such sets share $f+1
 still honest, and a validator that is still honest has prevoted at most once in the round.
 \end{proof}
 
-An honest layer of round $r$ for $v$ opens only if the adversary holds $2f+1$ seeds of round $r$. Each seed that
-is not a corrupt validator's own left with a non-nil precommit of round $r$, which by Lemma~\ref{lem:round} was for
-$v$. The seeds therefore count as shares of $(h, r, v)$ in Proposition~\ref{prop:later}, and $v$ cannot lose.
-Conversely, if another value is decided, no layer for $v$ opens in any round, and the adversary holds only the
-corrupt validators' own $f$ shares of the slot $(h, X(v))$.
+Consider a layer of round $r$ for $v$ whose dealer is honest. It opens only if the adversary holds $2f+1$
+seeds of round $r$. Each seed that is not a corrupt validator's own left with a non-nil precommit of round $r$,
+which by Lemma~\ref{lem:round} was for $v$. The seeds therefore count as shares of $(h, r, v)$ in
+Proposition~\ref{prop:later}, and $v$ cannot lose. Conversely, if a block is decided that does not realize the
+slot $(h, X(v))$, no honest dealer's layer for a block that realizes it opens in any round, and of that slot the
+adversary holds only the corrupt validators' own $f$ shares.
 
 Figure~\ref{fig:rules} sets the layer beside the two rules.
 
@@ -449,7 +487,7 @@ each time. The test adversary is static and does not search for attacks.
 \begin{table}[t]
 \caption{Measured sizes of the per-round layer, in bytes, for an epoch of 1,024 enumerated rounds. Signatures are
 ML-DSA-65. The sealed share in these runs is a 2,794-byte share of a different threshold scheme in the same code
-base and not the 1,152-byte share of Section~\ref{sec:setting}. The round-key part does not depend on
+base and not the 1,203-byte share of Section~\ref{sec:setting}. The round-key part does not depend on
 it.}\label{tab:layer}
 \centering\small
 \begin{tabular}{@{}lrr@{}}
@@ -479,30 +517,52 @@ each share under a per-round ML-KEM key from a committed schedule~\cite{arlynx20
 pairwise setup at 1,120 bytes per recipient in every vote, which is 112\kB{} per vote at $n = 100$. That variant
 is not built.
 
-\para{What is proved.} Four machine-checked statements cover parts of the argument. Lemma~\ref{lem:round} is proved for
-the Tendermint model, also for precommits sent while honest by a validator that was corrupted later
-(\isa{history\_agrees}). The construction is an instance of the rule~(b) locale of Section~\ref{sec:coupling}
-(\isa{round\_key\_rule\_b}). In it a slot is an honest dealer's layer, and a round seed is modelled as a share
-toward every layer of its round, whatever its owner voted for. The step that makes this an instance is that the
-seeds that are out are exactly the locked votes (\isa{seed\_exposure\_is\_locked\_vote}). It follows that once $w$
-is decided, at most $2f$ seats' shares of a layer for another value can be computed while its dealer is honest
-(\isa{losing\_layers\_sealed}). The fourth statement is about the sharing itself and is information-theoretic:
-with the pads of fewer than $t$ seats known and the others uniform, the polynomial's value at zero is uniform and
-independent of the corrections (\isa{pad\_sharing\_hides\_secret}).
+\para{What is proved.} Five machine-checked statements cover parts of the argument. Lemma~\ref{lem:round} is
+proved for the abstract Tendermint model of Section~\ref{sec:coupling}, for precommits sent while honest,
+including those of a validator that was corrupted later. The construction is an instance of the rule~(b) locale
+of that section (\isa{round\_key\_rule\_b}). In it a slot is an honest dealer's layer, and a round seed is
+modelled as a share toward every layer of its round, whatever its owner voted for. The step that makes this an
+instance is that the seeds that are out are exactly the locked votes (\isa{seed\_exposure\_is\_locked\_vote}).
+It follows that once $w$ is decided, for a layer for another value at most $2f$ seats are corrupt or have
+released their seed of the layer's round (\isa{losing\_layers\_sealed}). The same count holds in every earlier
+state of an execution that decides $w$ (\isa{losing\_layer\_below\_threshold}). Both statements count seats.
+The fourth statement is about the sharing itself and is information-theoretic: with the pads of fewer than $t$
+seats known and the others uniform, the polynomial's value at zero is uniform and independent of the corrections
+(\isa{pad\_sharing\_hides\_secret}).
+
+The fifth is a security statement about one layer (\isa{layer\_secrecy}). The pad, tag and sealing-key hashes
+are three independent random oracles. The adversary is given the layer of an honest dealer: the corrections, the
+tags of all $n$ shares and the sealed payload, with the public parts of every seed's hash values. The seats it
+controls from the start, fewer than $2f+1$ with the dealer's own, may have granted any pads. It then obtains
+seeds one at a time, as long as the seats it knows stay below $2f+1$, and queries the three oracles in any order.
+Its advantage in telling two payloads apart is at most the one-time advantage against the sealing plus
+\[
+  \frac{2\,(q_K + n\,q_T)}{S} + \frac{2\,n\,q_P}{D},
+\]
+for $q_K$ key queries, $q_T$ tag queries and $q_P$ pad queries at seats not known at the time, where $S$ is the
+number of possible shares and $D$ the number of seeds. In the implementation $S \approx 2^{253}$ and
+$D = 2^{256}$. The adversary must terminate under every answer. In an execution in which the layer's value
+loses, the limit on known seats is never reached, by \isa{losing\_layer\_below\_threshold}, so the restriction
+of the game is the one that consensus enforces. That identification is by inspection: the two statements are in
+different theories and no lemma joins them.
 
 \para{Limits.} The layer seals a slot until its outcome can no longer lose, which may be long before any validator
-decides. Its security is not proved. Three steps are missing: the random-oracle step that makes the pads of
-unpublished seeds uniform, a set of known seats that grows adaptively after the corrections are public, and the
-hybrid from sealing keys to slot keys that would end in the game of Section~\ref{sec:coupling}. Each layer also
-publishes a hash tag of every seat's share, keyed by a salt that is public once the layer is sent. Every share
-therefore has a public hash, including the shares of seats whose seeds are unpublished. The pad-sharing statement
-does not model the tags, and only a random-oracle argument could cover them. A validator that grants false pads
+decides. One layer is proved secret in the random-oracle model, including its tags and against seeds released
+adaptively. The statement is for a layer whose dealer stays honest until it has decided the height. A dealer
+corrupted earlier holds the sealed shares itself. The statement gives the adversary no oracle access before it
+sees the layer, treats the three hashes as independent oracles, and takes the seeds of different rounds as
+independent, where the implementation derives them from one master secret that it then destroys. The composition
+is not proved: a hybrid over the honest dealers and rounds of a height, driven by the consensus execution, that
+would end in the game of Section~\ref{sec:coupling}. The tags cannot be covered without the oracle. With $2f$
+shares known and $f \ge 3$, the tags of the other $f+1$ determine the key. A validator that grants false pads
 loses its own share of the fast path and cannot be shown to have lied. A certificate holds exactly $2f+1$ votes,
 so one wrong sealed share cannot be corrected and forces the slow path unless shares can be verified one by one.
 The shares measured here can. Those of Section~\ref{sec:setting} are checked only after reconstruction. The
-private channel for grants is assumed. The checked statements do not use the erasure of seeds at decision. It
-matters only for corruptions beyond the model's bound after the height, and the harness performs it in memory
-only. We do not rely on this layer elsewhere in the paper.
+private channel for grants is assumed. At decision a validator destroys its seeds of the height and the pads it
+was granted for the height's rounds, which are the shares of its own sealing keys. Without the second erasure a
+validator corrupted after the decision could open the layers it had sent, and with them its shares of slots that
+lost. The layer statement relies on that erasure for a dealer corrupted after it decided. The harness performs
+it in memory only. We do not rely on this layer elsewhere in the paper.
 
 \subsection{Other protocols}\label{sec:others}
 
@@ -513,15 +573,16 @@ The remaining rows are argued from the cited specifications and should be read a
 \begin{table*}[t]
 \caption{Release on a vote, by protocol, binding and vote type. $k$ is the reconstruction threshold. ``Checked'':
 machine-checked in Isabelle for a model. ``Replayed'': a script replays the vote rules and asserts each guard.
-``Argued'': a paper argument from the cited specification.}\label{tab:protocols}
+``Argued'': a paper argument from the cited specification. ``Either lock rule'': that of~\cite{buchman2018latest} and
+CometBFT's unlock rule (Section~\ref{sec:rule}); the prevote row and the replays are for the first only.}\label{tab:protocols}
 \centering\small
 \begin{tabularx}{\textwidth}{@{}>{\RR}p{2.35cm}>{\RR}p{2.5cm}>{\RR}p{1.9cm}>{\RR}p{2.6cm}>{\RR}X>{\RR}p{2.2cm}@{}}
 \toprule
 Protocol & Share bound to & Sent with & Safe? & Reason & Basis \\
 \midrule
-Tendermint~\cite{buchman2018latest} & height, outcome & precommit & no, at any $k \le n$ & six rounds expose all $2f+1$ honest validators & checked ($f{=}1$), replayed \\
- & height, round, block & precommit & yes, at $k = 2f+1$ only & Propositions~\ref{prop:lock} and~\ref{prop:later}; exposure $f$ is attained & checked \\
- & height, outcome & after local decision & yes, at $f < k \le 2f+1$ & honest shares exist only for decided outcomes & checked \\
+Tendermint~\cite{buchman2018latest}, either lock rule & height, outcome & precommit & no, at any $k \le n$ & six rounds expose all $2f+1$ honest validators & checked ($f{=}1$, each lock rule), replayed \\
+ & height, round, block & precommit & yes, at $k = 2f+1$ only & Propositions~\ref{prop:lock} and~\ref{prop:later}; exposure $f$ is attained in the search & checked, with voting powers; attainment replayed \\
+ & height, outcome & after local decision & yes, at $f < k \le 2f+1$ & honest shares exist only for decided outcomes & checked, with voting powers \\
  & any & prevote & no & all honest validators can prevote a value that loses & replayed ($f{=}1$) \\
 \addlinespace
 AptosBFT: Jolteon~\cite{gelashvili2022jolteon} with order votes & epoch, round, digest & order vote & yes, at $k \ge 2/3$ of stake & $f+1$ honest order voters force every later certified block to extend this one & argued; replay attains $f$ \\
@@ -584,37 +645,42 @@ binding made explicit.
 The statements of this section are machine-checked in Isabelle2026 with
 CryptHOL~\cite{basin2020crypthol,lochbihler2017crypthol}. A name in typewriter is the name of a theorem in the
 development. This section says what the theorems state, in the order in which they compose
-(Table~\ref{tab:chain}).
+(Table~\ref{tab:chain}). There are two end-to-end theorems for release after decision.
+Theorem~\ref{thm:ideal} has an ideal key generation, and a KEM with seed-expanded keys on its right-hand side.
+Theorem~\ref{thm:e2e} has key generation by a modelled session in place of the ideal one. Neither uses a random
+oracle. Section~\ref{sec:rom} lists the statements that do.
 
 \begin{table*}[t]
-\caption{The chain of machine-checked statements. Steps 1 to 5 compose into Theorem~\ref{thm:e2e} for rule~(a)
-and into Theorem~\ref{thm:e2eb} for rule~(b). For rule~(b) the slots are (round, value) bindings, the degree is
-$2f$, and only the form ``sealed once decided otherwise'' exists. No step relates the ideal key generation of
-step~2 to a protocol.}\label{tab:chain}
+\caption{The chain of machine-checked statements for release after decision. Steps 1 to 5 compose into
+Theorem~\ref{thm:ideal}. Step 6 with steps 1, 2 and 4 composes into Theorem~\ref{thm:e2e}, whose session publishes
+the squares itself. Release on a locked vote has steps 1 and 2 at degree $2f$, for (round, value) bindings and
+only in the form ``sealed once decided otherwise'' (Section~\ref{sec:rom}).}\label{tab:chain}
 \centering\small
-\begin{tabularx}{\textwidth}{@{}r>{\RR}p{4.6cm}>{\RR}p{3.3cm}>{\RR}X@{}}
+\begin{tabularx}{\textwidth}{@{}r>{\RR}p{4.9cm}>{\RR}p{3.4cm}>{\RR}X@{}}
 \toprule
  & Step & Cost & Assumes \\
 \midrule
-1 & Protocol game with adversarial consensus to the budgeted release game & none (equal games) & the release rule; agreement, and for rule~(b) the locking property, both proved for the Tendermint model \\
+1 & Protocol game with adversarial consensus to the budgeted release game & none (equal games) & the release rule; agreement, and for rule~(b) the locking property, both proved for the consensus models \\
 2 & Release game to single-key IND-CCA & factor $M$ (equality) & ideal key generation; Shamir over $\GF(3329)$ with $d < n \le 3328$; at most $d$ openings of the challenge slot \\
 3 & Opened squares added to the adversary's view & none (independent) & each squared value uniform and nonzero; nothing else opened \\
-4 & Derived $z$ to uniform $z$ & key-recovery terms; non-termination terms, zero for an adversary that terminates (Corollary~\ref{cor:term}) & $H$ a random oracle on $(ek, \shat)$, independent of the KEM's own hashing \\
+4 & $z$ computed from the shared $r$ to uniform $z$ & $2\zeta_k$, a statistical distance; below $2^{-147}$ for $k = 34$ & $r$ uniform and independent of $(ek, \shat)$, which holds in both key generations \\
 5 & Keys from fair bits to keys from an expanded seed & two distinguishing terms & nothing; the terms are explicit \\
+6 & Key generation by the modelled session to the ideal key generation & none (equal games) & every party follows the protocol; every session opens before consensus starts; one corruption budget for both phases \\
 \bottomrule
 \end{tabularx}
 \end{table*}
 
 \subsection{The release game}\label{sec:game}
 
-Key generation is ideal in this game. For every slot of a fixed list, a functionality samples a key pair
-$(ek, \shat)$ and deals a degree-$d$ Shamir sharing of $\shat$ over $\GF(3329)$ at the points $1, \dots, n$, with
-$d < n \le 3328$. The adversary may ask for any slot's encapsulation key, corrupt up to $d$ validators at any time and
-read their shares of every slot, read an honest validator's share of any slot as if it had been published in a vote,
-obtain the secret vector of any slot other than the challenge slot, and decapsulate under any slot's key except on
-the challenge ciphertext. It asks for one real-or-random challenge on a slot. The game enforces one condition: over
-the whole run, the corrupted validators together with the honest validators whose share of the challenge slot was
-published number at most $d$. A query that would exceed this budget is refused.
+Key generation is ideal in this game. For every slot of a fixed list, a functionality samples a key pair whose
+secret part is a vector $w$ over $\GF(3329)$, and deals a degree-$d$ Shamir sharing of $w$ at the points
+$1, \dots, n$, with $d < n \le 3328$. In the end-to-end theorems $w = (\shat, r)$. The adversary may ask for any
+slot's encapsulation key, corrupt up to $d$ validators at any time and read their shares of every slot, read an
+honest validator's share of any slot as if it had been published in a vote, obtain the secret vector of any slot
+other than the challenge slot, and decapsulate under any slot's key except on the challenge ciphertext. It asks
+for one real-or-random challenge on a slot. The game enforces one condition: over the whole run, the corrupted
+validators together with the honest validators whose share of the challenge slot was published number at most
+$d$. A query that would exceed this budget is refused.
 
 \begin{thm}[\isa{release\_exact}, \isa{gf3329\_release\_secure}]\label{thm:release}
 For every adversary $\mathcal{A}$ in the release game with $M$ slots there is an explicit adversary
@@ -636,42 +702,50 @@ The privacy of Shamir's scheme is proved from root counting and is not assumed (
 field is constructed as a type and the primality of 3329 is proved in the kernel.
 
 The budget of $d$ openings is a hypothesis about the consensus layer, and Section~\ref{sec:coupling} discharges
-it. Ideal key generation stays a hypothesis in this paper.
+it. Section~\ref{sec:keys} replaces the ideal key generation by a modelled session, under restrictions.
 
-\subsection{The ideal key generation}\label{sec:keys}
+\subsection{Key generation}\label{sec:keys}
 
-The functionality draws a public seed $\rho$ and fair bits for each slot, and computes the key pair from them by a
-fixed function. This is K-PKE key generation with ideal randomness: for ML-KEM-768, 6,144 bits grouped in fours
-into 1,536 coefficients with the exact centred binomial distribution. It is the distribution of FIPS~203 key
-generation when both its hash $G$ and its PRF are replaced: $\rho$ is drawn from a separate public distribution,
-independently for each slot, and the bits are fair coins. The map from $(\rho, \text{bits})$ to the key pair, which
-stands for matrix expansion, the number-theoretic transform and encoding, is an abstract function in the
-theorems.
+\para{The ideal functionality.} The functionality draws a public seed $\rho$ and fair bits for each slot, and
+computes $(ek, \shat)$ from them by a fixed function. This is K-PKE key generation with ideal randomness: for
+ML-KEM-768, 6,144 bits grouped in fours into 1,536 coefficients with the exact centred binomial distribution. It
+is the distribution of FIPS~203 key generation when both its hash $G$ and its PRF are replaced: $\rho$ is drawn
+from a separate public distribution, independently for each slot, and the bits are fair coins. The map from
+$(\rho, \text{bits})$ to $(ek, \shat)$, which stands for matrix expansion, the number-theoretic transform and
+encoding, is an abstract function in the theorems. The functionality also draws $r$, a uniform vector of $k$
+field elements, independently of the seed and the bits. The vector it shares is $(\shat, r)$.
 
 Two further statements adapt the functionality to the protocol of the companion paper. That protocol obtains
 each bit from a shared uniform nonzero $x$ by opening $x^2$. The squares are independent of the bits, so the
 release theorem holds for an adversary that is handed every opened square before its first query
 (\isa{mpc\_pool\_exact}, \isa{mpc\_release\_secure}). This covers the squares and nothing else that a protocol
-opens. A second statement bounds the IND-CCA advantage for keys from fair bits by the advantage for keys expanded
-from a short seed, plus the advantages of two explicit distinguishers between the expansion and fair bits
-(\isa{seeded\_keygen\_step}). No pseudorandomness assumption is made. It appears only as those terms. The terms
-also absorb any distance between a protocol's $\rho$ and the seed FIPS~203 would derive, and they are small only if
-that $\rho$ is close to uniform.
+opens. There are no squares for $r$, which is never squared. A second statement bounds the IND-CCA advantage for
+keys from fair bits by the advantage for keys expanded from a short seed, plus the advantages of two explicit
+distinguishers between the expansion and fair bits (\isa{seeded\_keygen\_step}, and \isa{uz\_seeded} for the KEM
+with a uniform $z$). It holds for every seed distribution and every expansion function. No pseudorandomness
+assumption is made. It appears only as those terms. The terms also absorb any distance between a protocol's
+$\rho$ and the seed FIPS~203 would derive, and nothing here bounds them.
 
-Whether a protocol realizes this functionality is outside this paper. The companion paper proves a perfect
-simulation of a model of its core session under adaptive corruption with erasures, including aborted attempts and
-blinded check values. Against parties that deviate it has a bound under a stated hypothesis on its checks. Those
-results are in the budgeted release game of this section.
+\para{The modelled session.} The companion paper~\cite{arlynx2026keygen} proves a perfect simulation of a model
+of its core session under adaptive corruption with erasures, including aborted attempts and blinded check values.
+In that model the parties hold, for each key, degree-$d$ sharings of the candidates $x$ and of $r$. The squares,
+the challenges, the masked square messages and three check values of every party are public. The first check
+value also combines the rows of $r$, under the same blind, and it is the only public value that depends on $r$.
+At the opening the parties publish their shares of the public vector and erase everything except their share of
+$(\shat, r)$. The key is $ek = \mathrm{enc}(\rho,\, A_\rho \shat + \hat{e})$, where $\shat$ and $\hat{e}$ are
+linear images of the bits, $A_\rho$ is a linear map and $\mathrm{enc}$ an injective encoding. These maps are
+abstract, as before.
 
-One composition with the consensus model is machine-checked (\isa{composed\_is\_ideal},
-\isa{core\_tendermint\_sealed\_while\_undecided}, \isa{core\_tendermint\_sealed\_once\_decided\_otherwise}). It is
-one game in two phases. In the first the adversary corrupts adaptively, observes and aborts during the model of
-key generation, whose parties follow the protocol. After every session has opened and erased, the second phase
-runs the Tendermint model of Section~\ref{sec:coupling} on the generated keys under rule~(a), with the same
-parties corrupted and at most $f$ corruptions in total. The advantage is at most $M$ times the IND-CCA advantage
-of the KEM with a fixed decapsulation function. The statement does not cover parties that deviate during key
-generation, key generation that runs while earlier slots are released, rule~(b), or the random-oracle step
-below. No statement here covers a protocol-generated key through to uniform-$z$ ML-KEM.
+This session is composed with the consensus model of Section~\ref{sec:coupling} in one game of two phases. In the
+first phase a strategy corrupts parties one at a time, receives the pre-opening state of each corrupted party as
+the model defines it, and may abort an attempt of a session before its opening, a bounded number of times per
+key. Each move is a function of what the strategy has seen. Every party follows the protocol. After every
+session has opened and erased, the second phase runs the Tendermint model on the generated keys under rule~(a),
+from a state in which the same parties are corrupted. The game equals the release game of
+Section~\ref{sec:game} with the ideal key generation, run by an explicit simulator (\isa{composed\_is\_ideal},
+\isa{core\_tendermint\_is\_ideal}). That $r$ is uniform and independent of the public key and of $\shat$ in the
+session's key distribution is a lemma and not an assumption (\isa{core\_r\_indep}). Theorem~\ref{thm:e2e} states
+the resulting bound and its restrictions.
 
 \subsection{Consensus coupling}\label{sec:coupling}
 
@@ -693,43 +767,94 @@ at most $f$ honest shares are out and the adversary holds at most $2f$ (\isa{loc
 shares the adversary holds only grow in number. So once it holds more than $2f$ shares of a binding, no conflicting
 slot is decided, then or later (\isa{exposed\_binding\_cannot\_lose}).
 
-\para{The Tendermint model.} The model covers one height with $n = 3f+1$ parties of unit weight. A party has a
-round, a step, a locked value and round, and a decision. The events are a prevote for a value with a valid round,
-a nil prevote, a precommit, a nil precommit, a decision, a round change, a corruption while fewer than $f$ parties
-are corrupted, and arbitrary prevotes and precommits by corrupted parties. The guards of lines 22--33, 36--43,
-44--46, 49 and 57--64 are modelled as necessary conditions. Receipt of the proposal and the validity predicate are
-dropped, guards read the set of all messages sent, and proposals come from the environment with any value and any
-valid round, so the proposer's own rule is abstracted. In the mode used for the safety proofs, timeouts and round
-changes are unconstrained. A strict mode follows the algorithm's timeout guards, and every step of it is a step of
-the unconstrained mode.
+Both locales are restated with voting powers. Parties have powers, the corrupted power stays at most $F$ with
+$3F$ below the total, a quorum is a set of power at least the total minus $F$, which at the largest such $F$
+means more than two thirds, and exposure is measured in power. The four statements hold in that form, with $F$
+and $2F$ in place of $f$ and $2f$. A threshold $T$ with $2F < T \le \text{total} - F$ exists, and the honest
+parties reach it (\isa{threshold\_window}, \isa{honest\_weight}).
 
-That every run of the pseudocode is a run of the model is argued on paper and not mechanized. The argument is
-that no guard of the algorithm is negative: each rule asks for messages to be present, so reading the global set of
-sent messages, dropping conjuncts and freeing timeouts can only enable more steps. A mechanized Tendermint
-development of 2026~\cite{hvanz2026consensus} proves this kind of refinement, from received messages to a voting
-model. Our model is not connected to it. The question is not idle. A model of Fast Tendermint restricted round changes in a way
-its pseudocode did not, and its safety result missed an agreement
-violation~\cite{ranchalpedrosa2026revisiting}. Our safety mode places no constraint on round changes.
+\para{Four models.} The \emph{abstract model} covers one height with $n = 3f+1$ parties of unit weight. A party
+has a round, a step, a locked value and round, and a decision. The events are a prevote for a value with a valid
+round, a nil prevote, a precommit, a nil precommit, a decision, a round change, a corruption while fewer than $f$
+parties are corrupted, and arbitrary prevotes and precommits by corrupted parties. The guards of lines 22--33,
+36--43, 44--46, 49 and 57--64 of~\cite{buchman2018latest} are modelled as necessary conditions. Receipt of the
+proposal and the validity predicate are dropped, guards read the set of all messages sent, and proposals come from
+the environment with any value and any valid round. In the mode used for the safety proofs, timeouts and round
+changes are unconstrained. A strict mode follows the algorithm's timeout guards, and every step of it is a step
+of the unconstrained mode.
 
-\begin{thm}[\isa{tm\_agreement}, \isa{tm\_locking}]\label{thm:tm}
-For every $f$, in every reachable state of the model: any two recorded decisions are for the same value, and if more
-than $f$ parties that are not corrupted have precommitted $(r, v)$, every recorded decision is for $v$.
+The \emph{weighted model} has the same events with quorums by power. Each step of the abstract model from a
+reachable state is a step of the weighted model at unit weights (\isa{reach\_tstep\_wtstep}). In its safety mode a
+precommit may also be sent from the propose step.
+
+The \emph{CometBFT model} has the unlock rule of Section~\ref{sec:rule}, read off the source: a locked party
+prevotes its locked block, drops its lock on a quorum of prevotes for nil or another block in a round after its
+locked round, relocks on a quorum for a block, and may precommit from the propose step. It is weighted as well. Like the
+abstract model it works on the set of sent messages and takes proposals from the environment. That every run of
+the Go code is a run of this model is a reading of the code and is not mechanized.
+
+The \emph{line-by-line model} follows Algorithm~1 of~\cite{buchman2018latest} for one height. A process has the
+variables of lines 1--9, logs of the proposals, prevotes and precommits it has received, a set of scheduled
+timeouts and a record of the rules that fire once. The network is the set of sent messages, and a delivery copies
+one sent message into one log, at any time and in any order, or never. Each \texttt{upon} rule is one event,
+enabled exactly when the rule's condition holds of the process's own variables and log. This includes receipt of
+the proposal from the proposer of the round, the validity predicate, the valid value and round, and the
+proposer's rule of lines 14--19. Corrupted processes send any proposal and any vote. The model is weighted.
+
+\begin{thm}[\isa{astep\_simulates}]\label{thm:sim}
+From every reachable state of the line-by-line model, each step is a step of the weighted model on the abstracted
+states, or leaves the abstracted state unchanged. The abstraction forgets proposals, the valid value and round,
+logs, timers and the once-records.
 \end{thm}
 
-The proof is an inductive invariant of ten clauses followed by quorum intersection. The model is thereby an instance
-of both rule locales, for every $f$: of rule~(a) with a slot being a value, and of rule~(b) with a slot being a
-(round, value) pair and the precommit as the locked vote.
+So every reachable state of the line-by-line model abstracts to a reachable state of the weighted model
+(\isa{areach\_abs}), and the safety statements below are theorems about Algorithm~1 as written. The layering, a
+log of received messages below the set of sent ones with guards that only ask for messages to be present, is
+that of a mechanized Tendermint development of 2026~\cite{hvanz2026consensus}, which goes on to a voting model and
+to termination. Ours stops at safety and adds voting powers and adaptive corruption. The question of what a
+model covers is not idle. A model of Fast Tendermint restricted round changes in a way its pseudocode did not,
+and its safety result missed an agreement violation~\cite{ranchalpedrosa2026revisiting}.
 
-\begin{thm}[\isa{round\_free\_binding\_exposes\_all}]\label{thm:cex}
-For $f = 1$ there is a reachable state of the model, reached under the strict timeout guards, in which one party is
-corrupted, an honest party has decided $w$, and every honest party has precommitted $u \ne w$ in some round.
+\begin{thm}[\isa{tm\_agreement}, \isa{tm\_locking}; \isa{wt\_agreement}, \isa{wt\_locking};
+\isa{cb\_agreement}, \isa{cb\_locking}; \isa{alg1\_agreement}, \isa{alg1\_locking}]\label{thm:tm}
+In every reachable state of each of the four models, for every $f$ in the abstract model and for every number of
+parties, powers and $F$ with $3F$ below the total power in the other three: any two recorded decisions are for
+the same value, and if the parties that are not corrupted and have precommitted $(r, v)$ have power above $F$,
+every recorded decision is for $v$.
 \end{thm}
 
-The proof runs the 60 events of the $f = 1$ execution through the transition function by kernel-checked evaluation.
-A corollary states that the locking property fails for the binding without the round. In the strict mode a nil
+For the abstract model the proof is an inductive invariant of ten clauses followed by quorum intersection. Two of
+the ten clauses are false under CometBFT's unlock rule. The weighted and the CometBFT proofs use one clause in
+their place: once a round after $r$ has a quorum of prevotes for nil or for a block other than $v$, the honest
+parties that have precommitted $(r, v)$, or still can, have power at most $F$. The same clause serves both lock
+rules. The abstract model, the CometBFT model and the line-by-line model are thereby instances of both rule
+locales, the last two in the weighted form as well: of rule~(a) with a slot being a value, and of rule~(b) with a
+slot being a (round, value) pair and the precommit as the locked vote. The instances at $n = 3f+1$ and unit
+weights are the ones the cryptographic statements consume.
+
+\begin{thm}[\isa{round\_free\_binding\_exposes\_all}, \isa{cb\_round\_free\_binding\_exposes\_all}]\label{thm:cex}
+For $f = 1$ there is a reachable state of the abstract model, and one of the CometBFT model at unit weights, each
+reached by a run that satisfies the strict timeout guards, in which one party is corrupted, an honest party has
+decided $w$, and every honest party has precommitted $u \ne w$ in some round.
+\end{thm}
+
+The proofs run the 60 events of the $f = 1$ execution of Table~\ref{tab:six}, and the 62 events of its variant
+for the unlock rule (Section~\ref{sec:rule}), through the transition functions by kernel-checked evaluation. A
+corollary states that the locking property fails for the binding without the round. In the strict mode a nil
 precommit needs $2f+1$ prevotes of the round, and a round change goes to the next round after $2f+1$ precommits of
-the round. That the 60 events form a run of the pseudocode, with proposals received and proposers in turn, is the
-paper check of Section~\ref{sec:six}.
+the round. Both runs are at the level of sent messages. That the 60 events form a run of the pseudocode, with
+proposals received and proposers in turn, is the paper check of Section~\ref{sec:six}. It has not been replayed in
+the line-by-line model.
+
+\para{Heights.} A chain is modelled as a product of heights. Each height is an instance of a weighted model
+with its own parties, powers and $F$. An event names its height and steps that instance alone, and a corruption
+is refused if the corrupted set would exceed the bound of any height. Slots are pairs of a height and a slot,
+and only slots of one height conflict. The chain is an instance of the weighted rule locales when every height
+is, so the exposure statements hold per height. What carries across heights is corruption and nothing else: a
+step at another height adds to the shares the adversary holds of a slot only by corrupting
+(\isa{share\_of\_another\_height\_does\_not\_help}). The product allows more than a chain does, since heights run
+concurrently and their validator sets are arbitrary. A chain that starts a height after deciding the previous
+one, with a validator set derived from decided blocks, is a restriction of it.
 
 \para{The coupled game.} In the protocol game the adversary submits consensus events, which the game executes when
 they are enabled, and reads a party's share of a slot exactly when the consensus state says that the party is
@@ -737,106 +862,250 @@ corrupted or has sent it. No query counts openings. The model has no clock, so t
 last forever, and no liveness property is used. An explicit wrapper runs the transition system inside the adversary
 and translates share reads into corruption and vote queries of the release game. Under an exposure assumption that
 the two rule locales provide, the release game never refuses one of these queries and the two games are equal as
-distributions (\isa{prot\_game\_is\_release\_game}). Theorem~\ref{thm:release} then transfers.
+distributions (\isa{prot\_game\_is\_release\_game}). Theorem~\ref{thm:release} then transfers. The game has one
+share per party, so it is stated for $n = 3f+1$ and unit weights. The weighted exposure statements are not
+connected to it.
 
 Two forms result. \emph{Sealed while undecided} (rule~a): the challenge is on a slot that no party has decided, and
 the game refuses a step in which a party decides the challenge slot. The refusal is the definition of the claim.
 \emph{Sealed once decided otherwise} (rules a and b): the challenge is on a slot such that a conflicting slot has
-been decided, and from then on no step is refused. The challenge ciphertext is therefore issued after the
-conflicting decision. An adversary that sees the ciphertext while it still steers the height is covered by the
-first form only. For rule~(b) only the second form holds, for the reason given in Section~\ref{sec:rule}, and it
-requires $d = 2f$.
+been decided, and from then on the game refuses no enabled consensus step. The challenge ciphertext is therefore
+issued after the conflicting decision. An adversary that sees the ciphertext while it still steers the height is
+covered by the first form only. For rule~(b) only the second form holds, for the reason given in
+Section~\ref{sec:rule}, and it requires $d = 2f$.
 
-\subsection{Derived $z$ and the end-to-end bound}\label{sec:rom}
+\para{Model and code.} Three ties between the models and the Rust code are tests and not proofs. The transition
+function of the abstract model, exported from Isabelle, runs beside the nodes of the Rust consensus harness at
+$n = 4$ and $n = 7$ under seeded schedules with late and duplicate deliveries, timeouts and an equivocating corrupt
+seat. Every action a node takes is an event the model accepts, and round, step, lock and decision agree after
+every call. In the other direction only one case is tested, so a node that refuses a step the model allows would
+go unseen. The release function and the map from $r$ to $z$ are tied to their models in the same way
+(Sections~\ref{sec:e2e} and~\ref{sec:decoder}). The weighted, CometBFT and line-by-line models, the games and
+the key-generation session are not tied to code by any test.
 
-The implementation shares only $\shat$ and sets $z = H(ek, \shat)$. For a fixed function $H$ this is one more KEM, and
-the theorems above hold for it with its own IND-CCA advantage on the right. To reach standard ML-KEM, whose $z$ is
-uniform and independent, we model $H$ as a random oracle that the adversary may query at any time.
+\subsection{The implicit-rejection value and the end-to-end bounds}\label{sec:e2e}
 
-Because Theorem~\ref{thm:release} and the coupling hold for every fixed decapsulation function, they hold for each
-function $H$ against an adversary whose hash queries are answered by $H$, and averaging over a random function gives
-the random-oracle statement. Three things had to be proved for this: that lazy sampling of the oracle is exact, that
-a construction which passes hash queries through commutes with answering them, and that the reduction uses $H$ only
-at its own slots' keys and can therefore query for those values. In the single-key game, replacing derived $z$ by
-uniform $z$ costs the probability that the adversary queries $H$ at the challenge key's $(ek, \shat)$, which is a
-key-recovery event (\isa{derived\_z\_cca}).
+The shared vector is $(\shat, r)$ with $r$ of $k$ field elements, and decapsulation uses the value $z$
+of~\eqref{eq:z}. In the implementation $k = 34$.
 
-\begin{thm}[\isa{tendermint\_sealed\_while\_undecided},
-\isa{tendermint\_sealed\_once\_decided\_otherwise}]\label{thm:e2e}
-Let $n = 3f+1$ parties run the Tendermint model, with the adversary choosing every delivery, timeout, corrupt message
-and adaptive corruption of at most $f$ parties. Let each of $M$ values have a key pair from the ideal key generation
-of Section~\ref{sec:keys}, shared at degree $d \ge f$, with every opened square given to the adversary. Let each party
-send its share of a value's key only after deciding that value, and let decapsulation use $z = H(ek, \shat)$ for a
-random oracle $H$. Then for a challenge on a value that no party has decided, and also for a challenge on a value
-such that a different value has been decided, the adversary's advantage is at most
+\begin{lem}[\isa{z\_of\_uniform}, \isa{z\_eps\_34}]\label{lem:zdist}
+Let $r$ be uniform in $\GF(3329)^k$, let $N = 3329^k$ and $b = N \bmod 2^{256}$, and let
+$z = (\sum_{i<k} r_i\, 3329^i) \bmod 2^{256}$. For every distinguisher, bounded or not, the advantage between $z$
+and a uniform integer below $2^{256}$ is at most
 \[
- M \,\bigl(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \varepsilon_0 + \varepsilon_1
-   + \kappa_0 + \kappa_1 + \nu_0 + \nu_1 \bigr).
+  \zeta_k = \frac{b\,(2^{256} - b)}{N \cdot 2^{256}}, \qquad\text{and}\qquad \zeta_{34} < 2^{-148}.
+\]
+\end{lem}
+
+The integer $\sum_i r_i\, 3329^i$ is uniform below $N$, and $\zeta_k$ bounds the distance from uniform of such a
+value reduced modulo $2^{256}$. The theorems treat $z$ as an integer below $2^{256}$. Its encoding as 32 bytes is
+a bijection and is not modelled. A test compares the model's map with the code's on $r$.
+
+The step from this KEM to the one whose $z$ is uniform is taken in the single-key IND-CCA game, after
+Theorem~\ref{thm:release} has removed the shares. The release game hands out $r$ for every other slot and shares
+of $r$ for the challenge slot, and a replacement made there would have to stay consistent with them. In the
+single-key game $r$ occurs only as $z$. The game with the computed $z$ and the game with a uniform $z$ are then one
+algorithm run on two inputs, and by Lemma~\ref{lem:zdist} they differ by at most $\zeta_k$ for each challenge bit
+(\isa{shared\_z\_step}, \isa{int\_z\_cca}). There is no oracle and no event up to which two games agree, hence no
+key-recovery term and no term for runs that do not end. The step needs $r$ to be uniform and independent of
+$(ek, \shat)$.
+
+\begin{thm}[ideal key generation; \isa{tendermint\_sealed\_\allowbreak while\_undecided\_int\_z},
+\isa{tendermint\_sealed\_once\_\allowbreak decided\_otherwise\_int\_z}]\label{thm:ideal}
+Let $n = 3f+1$ parties run the abstract Tendermint model, with the adversary choosing every delivery, timeout,
+corrupt message and adaptive corruption of at most $f$ parties. Let each of $M$ values have a key from the ideal
+key generation of Section~\ref{sec:keys}, with $(\shat, r)$ shared at degree $d \ge f$ and every opened square
+given to the adversary. Let a party's share of a value's key be readable only once the party is corrupted or has
+decided that value, and let decapsulation use $z$ computed from $r$ by~\eqref{eq:z}. Then for a challenge on a
+value that no party has decided, and also for a challenge on a value such that a different value has been
+decided, the adversary's advantage is at most
+\[
+ M \,\bigl(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \varepsilon_0 + \varepsilon_1 + 2\zeta_k \bigr).
 \]
 \end{thm}
 
-Here $\mathcal{B}$ is an explicit standard-model adversary. $\Adv^{\cca}_{\mathrm{KG}}$ is the IND-CCA advantage
-against the KEM whose key is expanded from a short seed and whose $z$ is uniform and part of the key, which is the
-shape of ML-KEM key generation. The terms $\varepsilon_b$ are the advantages of two explicit distinguishers between
-the seed expansion and $(\rho, \text{fair bits})$. The terms $\kappa_b$ are the probabilities, in the IND-CCA game with
-challenge bit $b$, that the table of hash queries made by $\mathcal{B}$ contains the challenge key's
-$(ek, \shat)$. The terms $\nu_b$ are the probabilities that this game does not end.
+Here $\mathcal{B}$ is an explicit adversary. $\Adv^{\cca}_{\mathrm{KG}}$ is the IND-CCA advantage against the KEM
+whose $(ek, \shat)$ is computed from an expanded short seed and whose $z$ is an independent uniform integer below
+$2^{256}$ and part of the key. That is the shape of ML-KEM key generation, and there is no $r$ in this KEM. The
+terms $\varepsilon_b$ are the advantages of two explicit distinguishers between the seed expansion and
+$(\rho, \text{fair bits})$. The bound holds for every seed distribution and expansion function. With $k = 34$ the
+last term is below $2^{-147}$.
 
-Each term has a caveat.
+\begin{thm}[generated keys; \isa{core\_tendermint\_int\_z\_\allowbreak while\_undecided},
+\isa{core\_tendermint\_int\_z\_once\_\allowbreak decided\_otherwise}]\label{thm:e2e}
+Let $n = 3f+1$ parties generate one key for each of $M$ values by the modelled session of Section~\ref{sec:keys}
+at degree $d \ge f$, against a strategy that corrupts parties adaptively, receives the pre-opening state of each
+corrupted party and aborts attempts before their opening, while every party follows the protocol. After every
+session has opened and its parties have erased all but their shares of $(\shat, r)$, let the parties run the
+abstract Tendermint model on these keys from a state in which the same parties are corrupted, with the adversary
+choosing every event and at most $f$ corruptions over both phases. Let a party's share of a value's key be
+readable only once the party is corrupted or has decided that value, and let decapsulation use $z$ computed from
+$r$ by~\eqref{eq:z}. Then for a challenge on a value that no party has decided, and also for a challenge on a
+value such that a different value has been decided, the adversary's advantage is at most
+\[
+ M \,\bigl(\Adv^{\cca}_{\mathrm{KG}^{\circ}}(\mathcal{B}') + 2\zeta_k \bigr).
+\]
+\end{thm}
+
+Here $\mathcal{B}'$ is an explicit adversary, built from the simulator of the session, the wrapper of the
+consensus model and the reduction of Theorem~\ref{thm:release}. $\mathrm{KG}^{\circ}$ computes $(ek, \shat)$ by
+the session's key map from a public seed and fair bits, and draws $z$ as an independent uniform integer below
+$2^{256}$. No ideal functionality, no random oracle and no assumption on a generator appear in the statement. Its
+only computational term is the IND-CCA advantage.
+
+Each theorem has caveats, and Theorem~\ref{thm:e2e} has restrictions of its own.
 \begin{itemize}[leftmargin=1.2em]
-\item \emph{ML-KEM is abstract.} Encapsulation, decapsulation and the map from randomness to keys are arbitrary
-  fixed functions. ``ML-KEM'' on the right-hand side means the IND-CCA advantage of whatever is supplied, for a key
-  generation with the shape of FIPS~203. The shape of ML-KEM-768 itself, 6,144 bits grouped into centred binomial
-  coefficients, is instantiated only for the statements of Section~\ref{sec:keys}. The random-oracle and
-  Tendermint statements are not instantiated at that shape. Their only instances use a one-bit toy KEM, which
-  shows that the assumptions are satisfiable without forcing any advantage to zero. The right-hand side is not
-  linked to FIPS~203 as specified, for instance through~\cite{almeida2024formally}.
+\item \emph{ML-KEM is abstract.} Encapsulation, decapsulation and the maps from randomness to keys are arbitrary
+  fixed functions, in the session up to linearity. ``ML-KEM'' on the right-hand side means the IND-CCA advantage
+  of whatever is supplied, for a key generation with the shape of FIPS~203. The shape of ML-KEM-768 itself, 6,144
+  bits grouped into centred binomial coefficients, is instantiated only for the statements of
+  Section~\ref{sec:keys} about the ideal functionality. The instances of the two theorems use an insecure toy
+  KEM with $r$ of 34 elements, which shows that the assumptions are satisfiable without forcing any advantage to
+  zero. The right-hand side is not linked to FIPS~203 as specified, for instance
+  through~\cite{almeida2024formally}.
+\item \emph{Seed expansion.} The right-hand side of Theorem~\ref{thm:e2e} has keys from a public seed and fair
+  bits. The step to an expanded seed is the one of Theorem~\ref{thm:ideal}, with the same two terms. It is proved
+  for any key generation that is a function of its randomness and is not instantiated in the composed statement.
+\item \emph{A passive first phase.} In Theorem~\ref{thm:e2e} the adversary corrupts, observes and aborts during
+  key generation, and sends no wrong message. The companion paper bounds a family of deviations for the same
+  session. That bound is not composed with consensus.
+\item \emph{Two phases in order.} Every session of every value opens before the first consensus event. Nothing
+  learned in the consensus phase can influence a corruption or an abort in key generation. Keys generated while
+  earlier slots are released, and refreshed sharings, are not covered.
+\item \emph{One budget.} The corruptions of both phases together number at most $f$. If $d > f$ and the strategy
+  corrupts more than $f$ parties during key generation, the game ends with no output, and such strategies are
+  outside the claim. At $d = f$, the degree the protocol produces, this cannot happen.
+\item \emph{The session is a model.} A corrupted party's state is what the model of the companion paper puts in
+  it, and each opening is one atomic step after erasure. The model draws every squared value uniform and nonzero.
+  It draws the sharing of $r$ as one uniform sharing. That the secrets of rows extracted from sharings dealt by
+  the parties are uniform given what any $f$ parties received, whatever the other dealers deal, is proved
+  separately (\isa{dealt\_rows\_secrets\_uniform}) and is not joined to the session.
+\item \emph{Scope.} Rule~(a), one height, the abstract Tendermint model at $n = 3f+1$ and unit weights, a slot
+  being a value, a fixed list of values and one challenge. No running time is stated for $\mathcal{B}$
+  or~$\mathcal{B}'$.
+\end{itemize}
+
+\subsection{The release function}\label{sec:decoder}
+
+The theorems above say when a key stays sealed. Three further statements concern the function that opens it. They
+are about a model of the implementation's release function for unpacked shares, which hold one field element
+per coordinate of $(\shat, r)$. The model has the function's control flow: it refuses fewer than $2f+1$ votes, votes with an index out of range and
+repeated indices; it decodes all coordinates jointly at degree $f$, through a fast path that interpolates and
+verifies and a slow path that decodes row by row; it tests the decoded vector with a key-validity predicate; and
+it releases only if at least $2f+1$ votes lie on the decoded polynomials. It returns the vector, the validators
+whose votes disagree with it, and the number that agree. Let the shares be a degree-$f$ Shamir sharing of the
+vector among the validators.
+
+\begin{thm}[\isa{release\_unpacked\_sound}, \isa{no\_release\_\allowbreak below\_quorum},
+\isa{release\_unpacked\_\allowbreak available}]\label{thm:decoder}
+\emph{(i)}~If at most $f$ of the votes given to the function are not true shares, then whatever it releases is
+the shared vector, and at least $2f+1$ of the votes are true shares. \emph{(ii)}~Under the same hypothesis, if
+fewer than $2f+1$ of the votes are true shares the function releases nothing. \emph{(iii)}~If the votes come
+from distinct validators, number at most $3f+1$, include at least $2f+1$ true shares, and the key-validity
+predicate holds of the shared vector, then the function releases that vector and names exactly the validators
+whose votes are not their shares.
+\end{thm}
+
+Parts~(i) and~(ii) hold for every output of the error locator, which the function never trusts, and for the row
+decoder as coded with an arbitrary locator inside it. They rest on the specification of its syndrome test.
+Part~(iii) also needs the row decoder to be correct: a position it lists is an error, and a row within the
+decoding radius is decoded. This is the Berlekamp--Massey theorem for the code's decoder. It is specified here
+and not modelled. The key-validity predicate is a parameter. A test runs the model beside the code at the share
+width of 802 elements and $n = 4$ and $7$, and compares the released vector, the validators named, the count and
+each error.
+
+The quorum of $2f+1$ in this function is a choice forced by $r$. With $f$ honest votes shown, $f$ corrupt
+validators can place their votes on a polynomial through them with an $r$ of their own, and nothing public tells
+that board from an honest one. An unconstrained decoder would return the key from fewer votes
+(\isa{below\_quorum\_the\_decoders\_differ}).
+
+In the consensus model the statement becomes conditional availability: in a reachable state of the abstract
+Tendermint model in which every honest party has decided $v$, on any board that shows each honest party's true
+share and whatever the corrupted parties post, the function with a correct row decoder returns the key of $v$
+(\isa{tendermint\_key\_released}, at $d = f$). Nothing here shows that such a state is reached or that the votes arrive. The
+statement is for the ideal key table, not for keys from the modelled session.
+
+\subsection{Statements in the random-oracle model}\label{sec:rom}
+
+Several end-to-end statements are proved for a second key format, in which only $\shat$ is shared and
+$z = H(ek, \shat)$ for a hash $H$, modelled as a random oracle that the adversary may query. The implementation
+does not use this format, and these statements have not been restated for the one it uses. They use an oracle
+for that reason and no other: the chain without an oracle (Table~\ref{tab:chain}) is instantiated only for
+release after decision in the abstract Tendermint model.
+
+In the second format, for a fixed function $H$ the theorems of Sections~\ref{sec:game} and~\ref{sec:coupling} hold with
+the KEM's own IND-CCA advantage on the right. Averaging over a random function gives the random-oracle statement.
+Three things had to be proved for this: that lazy sampling of the oracle is exact, that a construction which
+passes hash queries through commutes with answering them, and that the reduction uses $H$ only at its own slots'
+keys. In the single-key game, replacing the derived $z$ by a uniform one costs, for each challenge bit $b$, the
+probability $\kappa_b$ that the table of hash queries at the end of the game contains the challenge key's
+$(ek, \shat)$, and the probability $\nu_b$ that the game does not end (\isa{derived\_z\_cca}). The resulting
+bound for one slot is
+\[
+ \beta(\mathcal{B}) = \Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \varepsilon_0 + \varepsilon_1
+   + \kappa_0 + \kappa_1 + \nu_0 + \nu_1 .
+\]
+
+\begin{thm}[\isa{tendermint\_locked\_vote\_\allowbreak sealed\_\allowbreak once\_\allowbreak decided\_\allowbreak otherwise}]\label{thm:e2eb}
+Let $n = 3f+1$ parties run the abstract Tendermint model under the adversary of Theorem~\ref{thm:ideal}. Let each
+binding $(r, v)$ of a fixed list of $M$ bindings have a key pair from the ideal key generation without the
+vector $r$ of Section~\ref{sec:keys}, with $\shat$ shared at degree exactly $2f$ and every opened square given
+to the adversary. Let a party's share of the key of $(r, v)$ be readable once the party has precommitted $v$ in
+round $r$ or is corrupted, and let decapsulation use $z = H(ek, \shat)$ for a random oracle $H$. Then for a
+challenge on a binding $(r, v)$ such that some party has decided a value other than $v$, the adversary's
+advantage is at most $M\,\beta(\mathcal{B})$ for an explicit adversary $\mathcal{B}$.
+\end{thm}
+
+After the challenge the game refuses no enabled consensus step, and the adversary may read every share that left
+with a precommit, including those sent before any decision. The theorem assumes nothing beyond the release game
+at degree $2f$ and the rule~(b) locale, which the Tendermint model instantiates through its locking property.
+Four limits are specific to it. There is no ``sealed while undecided'' form, and none is true: with $f+1$
+precommits of $(r, v)$ from parties that are still honest, $f$ corrupted parties and no decision yet, the
+adversary holds $2f+1$ shares. The challenge is issued only after a conflicting decision. The list of bindings
+that have keys is fixed before the game. The adversary may run more rounds, and they have no keys. And the keys
+are per round, which is the binding that Section~\ref{sec:binding} requires and a sender cannot name. The theorem
+is not a statement about the layer of Section~\ref{sec:roundkey}, whose per-round keys are hash-derived and are
+not KEM keys.
+
+\begin{cor}[termination; \isa{tendermint\_locked\_\allowbreak vote\_\allowbreak sealed\_lossless}]\label{cor:term}
+Suppose that the adversary terminates with probability one whenever its protocol queries receive protocol answers
+and its hash queries receive hash values, that encapsulation terminates on honestly generated keys, and that the
+session-key distribution is lossless. Then Theorem~\ref{thm:e2eb} holds with $\nu_0 = \nu_1 = 0$.
+\end{cor}
+
+The corollary rests on the fact that the IND-CCA game against the reduction then ends with probability one
+(\isa{prot\_red\_lossless}). The hypothesis ranges over all well-typed answers and does not bound running time.
+
+The other statements in this form are the following. For release after decision the bound $M\,\beta(\mathcal{B})$
+holds in both challenge forms, with the same corollary (\isa{tendermint\_sealed\_while\_undecided},
+\isa{tendermint\_sealed\_once\_decided\_otherwise}, \isa{tendermint\_sealed\_lossless}).
+Theorems~\ref{thm:ideal} and~\ref{thm:e2e} supersede it for the present key format. With the CometBFT model, and
+with the line-by-line model, in place of the abstract Tendermint model, the bound holds for both rules at
+$n = 3f+1$ and unit weights (\isa{cometbft\_sealed\_while\_undecided},
+\isa{cometbft\_sealed\_once\_decided\_otherwise},
+\isa{cometbft\_locked\_vote\_\allowbreak sealed\_once\_decided\_otherwise}, and the three with \isa{alg1} in
+place of \isa{cometbft}). For these two models the consensus hypotheses of Table~\ref{tab:chain} are therefore
+proved, and the instantiated end-to-end statements are the ones with the oracle.
+
+The terms of $\beta$ have caveats that Theorems~\ref{thm:ideal} and~\ref{thm:e2e} do not share.
+\begin{itemize}[leftmargin=1.2em]
 \item \emph{Key recovery is stated and not bounded.} The table also holds the reduction's own queries at the other
   slots' keys, so $\kappa_b$ includes the event that two slots draw the same key pair. Bounding it by a hardness
   assumption needs structure that the abstract KEM lacks.
-\item \emph{Termination.} Corollary~\ref{cor:term} removes $\nu_b$ for an adversary that terminates with
-  probability one when its queries are answered with values of the right type. An adversary that may run forever
-  keeps the terms. The hypothesis does not bound running time.
-\item \emph{The oracle.} $H$ is an independent random function on pairs $(ek, \shat)$. The implementation computes
-  SHAKE256 on a 13-byte tag, the 1,184-byte key and the 1,152-byte vector. ML-KEM-768 itself calls SHAKE256 on
-  inputs of 33 and 1,120 bytes, so the inputs are disjoint by length. Treating the tagged use as an independent
-  oracle is a modelling hypothesis.
-\item \emph{Where the terms live.} $\kappa_b$ and $\nu_b$ are measured for keys from ideal randomness, not from the
-  seed. The type of encapsulation keys must be finite, which holds for byte strings of fixed length.
-\item \emph{Classical model.} The oracle is classical, and no running time is stated for $\mathcal{B}$.
+\item \emph{The oracle.} $H$ is an independent random function on pairs $(ek, \shat)$, separate from the KEM's
+  own hashing. That separation is a modelling hypothesis. The type of encapsulation keys must be finite.
+\item \emph{Where the terms live.} $\kappa_b$ and $\nu_b$ are measured for keys from ideal randomness, not from
+  the seed.
+\item \emph{Classical model.} The oracle is classical.
 \end{itemize}
 
-Theorem~\ref{thm:e2e} is for rule~(a), where a slot is a value. For rule~(b) a slot is a binding.
-
-\begin{thm}[\isa{tendermint\_locked\_vote\_\allowbreak sealed\_\allowbreak once\_\allowbreak decided\_\allowbreak otherwise}]\label{thm:e2eb}
-Let $n = 3f+1$ parties run the Tendermint model under the same adversary. Let each binding $(r, v)$ of a fixed
-list of $M$ bindings have a key pair from the ideal key generation of Section~\ref{sec:keys}, shared at degree
-exactly $2f$, with every opened square given to the adversary. Let a party's share of the key of $(r, v)$ be
-readable once the party has precommitted $v$ in round $r$ or is corrupted, and let decapsulation use
-$z = H(ek, \shat)$ for a random oracle $H$. Then for a challenge on a binding $(r, v)$ such that some party has
-decided a value other than $v$, the adversary's advantage is at most the bound of Theorem~\ref{thm:e2e}.
-\end{thm}
-
-No step of the adversary is refused in this game, and it has read every share that left with a precommit before
-any decision. The theorem assumes nothing beyond the release game at degree $2f$ and the rule~(b) locale, which
-the Tendermint model instantiates through its locking property. Four limits are specific to it. There is no
-``sealed while undecided'' form, and none is true: with $f+1$ honest precommits of $(r, v)$ and no decision yet,
-the adversary holds $2f+1$ shares. The challenge is issued only after a conflicting decision. The list of bindings that have keys is fixed before the game. The adversary may
-run more rounds, and they have no keys. And the keys are per round, which is the binding that
-Section~\ref{sec:binding} requires and a sender cannot name. The theorem is not a statement about the layer of
-Section~\ref{sec:roundkey}, whose per-round keys are hash-derived and are not KEM keys.
-
-\begin{cor}[termination]\label{cor:term}
-Suppose that the adversary terminates with probability one whenever its protocol queries receive protocol answers
-and its hash queries receive hash values, that encapsulation terminates on honestly generated keys, and that the
-session-key distribution is lossless. Then Theorems~\ref{thm:e2e} and~\ref{thm:e2eb} hold with
-$\nu_0 = \nu_1 = 0$: the advantage is at most
-$M\,(\Adv^{\cca}_{\mathrm{KG}}(\mathcal{B}) + \varepsilon_0 + \varepsilon_1 + \kappa_0 + \kappa_1)$.
-\end{cor}
-
-The corollary is \isa{tendermint\_sealed\_lossless} for rule~(a) and
-\isa{tendermint\_locked\_\allowbreak vote\_\allowbreak sealed\_lossless} for rule~(b). It rests on the fact that the IND-CCA game
-against the reduction then ends with probability one (\isa{prot\_red\_lossless}). The key-recovery terms remain, and remain unbounded.
+Without an oracle, what is proved for rule~(b) is a statement with the given KEM on both sides. For any KEM
+whose secret key is a vector over $\GF(3329)$ dealt by an ideal functionality at degree exactly $2f$, and any
+consensus system that satisfies the rule~(b) locale, the advantage for a challenge on a binding after a
+conflicting decision is at most $M$ times the IND-CCA advantage of that same KEM
+(\isa{sealed\_once\_decided\_otherwise} in the locale \isa{release\_on\_locked\_vote\_mlkem}). The abstract,
+CometBFT and line-by-line models satisfy the consensus part of the locale at $n = 3f+1$ and unit weights. With the vector $(\shat, r)$ this has the KEM with the computed $z$ on its right-hand side.
+The step of Lemma~\ref{lem:zdist} to a uniform $z$ is not instantiated for rule~(b).
 
 \section{Related work}\label{sec:related}
 
@@ -933,15 +1202,17 @@ parameters~\cite{konnov2021tendermint}. A 2026
 development proves agreement and termination of the algorithm of~\cite{buchman2018latest} in TLA$^+$ with TLAPS
 and in Lean~4, through a chain of refinements from a partially synchronous model with received messages down to
 a voting model~\cite{hvanz2026consensus}. The false statements it reports in the Tendermint paper concern the
-termination argument, and we use safety only. Its agreement result is independent of ours. Fast Tendermint~\cite{vandervos2026fast} decides on $n - f$ precommits of
+termination argument, and we use safety only. Its agreement result is independent of ours, and our line-by-line
+model follows its layering (Section~\ref{sec:coupling}). Fast Tendermint~\cite{vandervos2026fast} decides on $n - f$ precommits of
 one round at $n \ge 5f + 1$. Ranchal-Pedrosa~\cite{ranchalpedrosa2026revisiting} found an agreement violation in
 its first specification. A validator could leave a round on a quorum from a higher round without recording the
 certificate held in that round, and the accompanying Quint model let the timeout transition fire only in the
 current round, so its safety result did not reach the pseudocode. The same paper shows that at most $f$ correct
 validators can miss a decision round and then vote for another value (its Lemma~4). That number is an exposure
 in the sense of~\eqref{eq:exposure} for a binding that includes the round, and it stays below the quorum $n - f$.
-Relative to these, our model adds adaptive corruption, the locking property over currently honest parties, the
-counterexample for the round-free binding, and the composition with a cryptographic game.
+Relative to these, our models add adaptive corruption, the locking property over currently honest parties,
+CometBFT's unlock rule, the counterexample for the round-free binding under both lock rules, and the composition
+with a cryptographic game.
 
 \para{Mechanized cryptography.} ML-KEM's correctness and IND-CCA security are machine-checked in
 EasyCrypt~\cite{almeida2024formally} and parts of Kyber in Isabelle~\cite{kreuzer2024verification}. Our theorems end
@@ -958,11 +1229,11 @@ where those begin and the two are not formally connected.
 \midrule
 Property & no unrequested action is accepted & a key stays sealed unless its outcome is decided \\
 Secret & one credential per account cell, held by one party & Shamir shares of one key per slot, one per validator \\
-What fixes the outcome & an abstract finalized prefix; failure costs $\varepsilon_{\mathrm{fin}}$ & a modelled Tendermint decision; agreement and locking proved \\
+What fixes the outcome & an abstract finalized prefix; failure costs $\varepsilon_{\mathrm{fin}}$ & a modelled Tendermint or CometBFT decision; agreement and locking proved \\
 Adversary & pending pool, ordering, censorship, finalization calls, adaptive corruption & every consensus event, at most $f$ adaptive corruptions \\
 Disclosure rule & reveal after the eligible set is closed in finalized state & (a) after the local decision; (b) on a locked vote bound to $(h, r, v)$, at $k = 2f+1$ \\
 Necessity & Theorem~3: censor and rebind & Table~\ref{tab:six}: a binding without the round exposes all $2f+1$ honest shares \\
-Oracle & quantum, state kept across cuts, lifetime query count & classical, in one step \\
+Oracle & quantum, state kept across cuts, lifetime query count & none for rule~(a); classical for rule~(b) and the per-round layer \\
 Proofs & on paper & Isabelle/CryptHOL \\
 \bottomrule
 \end{tabularx}
@@ -997,52 +1268,64 @@ point of their Theorem~3.
 
 \para{Toward a quantum statement.} Their execution model, with classical ledger calls, quantum workspace kept across
 calls and every oracle evaluation by the environment charged, is the model in which to restate
-Theorem~\ref{thm:e2e} for quantum adversaries. Steps~1 to 3 of Table~\ref{tab:chain} are equalities of games whose
-oracles are classical, plus a guess of the challenge slot. They hold for any adversary that interacts through classical
-queries, with no rewinding, which is the same observation Lie and Marsh make for their Theorem~2. Step~5 becomes two
-terms against quantum distinguishers. Only step~4 uses the oracle classically. Its key-recovery term is the
-probability that the table of hash queries contains the challenge key $(ek, \shat)$, and a quantum adversary keeps no
-such table. The semi-classical one-way-to-hiding lemma~\cite{ambainis2018semiclassical} would replace each $\kappa_b$ by
-$2\sqrt{(d+1)\,P_{\mathrm{find}}}$. Here $d$ is the adversary's query depth and $P_{\mathrm{find}}$ the probability that
-a measured query finds the challenge key, which is still a key-recovery event. The reduction must keep the challenge
-slot's decapsulations off the oracle. Ours already does: it answers them through the IND-CCA oracle and queries $H$
-only at its own slots. This is the accounting that Lie and Marsh require for evaluations made through the verifier.
-Their Lemma~1 does not apply to this step, because its target is a set of oracle outputs frozen at a cut and our event
-is finding an input. For the per-round layer of Section~\ref{sec:roundkey}, their marked-slice argument (Lemma~2) is the
-natural template. The public values that depend on an unpublished round seed are its committed hash and oracle outputs
-at prescribed inputs that contain it, as for their committed credential. None of this is proved.
+Theorems~\ref{thm:ideal} and~\ref{thm:e2e} for quantum adversaries. Neither theorem contains an oracle. Their
+chain (Table~\ref{tab:chain}) consists of equalities of games whose queries are classical, an identity of
+advantages with a guess of the challenge slot, differences of one algorithm run on two inputs, and a statistical
+distance that holds against unbounded distinguishers. No step rewinds the adversary or programs an oracle, which
+is the observation Lie and Marsh make for their Theorem~2. The theorems are proved for classical probabilistic
+adversaries. We expect a restatement for adversaries with quantum workspace and classical queries to leave the
+IND-CCA and seed-expansion terms as advantages of quantum algorithms and to change nothing else, and we have
+not proved it. The statements of Section~\ref{sec:rom} are different. Their key-recovery term is the probability
+that the table of hash queries contains the challenge key $(ek, \shat)$, and a quantum adversary keeps no such
+table. The semi-classical one-way-to-hiding lemma~\cite{ambainis2018semiclassical} would replace each $\kappa_b$
+by $2\sqrt{(d+1)\,P_{\mathrm{find}}}$. Here $d$ is the adversary's query depth and $P_{\mathrm{find}}$ the
+probability that a measured query finds the challenge key, which is still a key-recovery event. Their Lemma~1
+does not apply to that step, because its target is a set of oracle outputs frozen at a cut and the event is
+finding an input. For the per-round layer of Section~\ref{sec:roundkey}, their marked-slice argument (Lemma~2)
+is the natural template. The public values that depend on an unpublished round seed are its committed hash and
+oracle outputs at prescribed inputs that contain it, as for their committed credential. None of this is proved.
 
 \section{What is not established}\label{sec:limits}
 
-\para{End-to-end security of a system.} Three statements would have to be joined to Theorem~\ref{thm:e2e}. The
-first is that a key-generation protocol realizes the ideal functionality against the same adversary. The companion
-paper has partial results, and the composition of Section~\ref{sec:keys} is for a passive key-generation phase
-and a fixed decapsulation function. The second is that the abstract KEM is ML-KEM, with the key-recovery
-terms bounded. The third is that deployed consensus code satisfies the model's guards.
+\para{End-to-end security of a system.} Theorem~\ref{thm:e2e} joins consensus to a model of key generation.
+Three statements would still have to be joined to it. The first is key generation against parties that deviate,
+and key generation that runs while earlier slots are released. The companion paper bounds a family of deviations
+for the same session, and that bound is not composed with consensus. The second is that the abstract KEM is
+ML-KEM. The right-hand side is not linked to FIPS~203, and the seed-expansion step is not instantiated in the
+composed statement. The third is that deployed consensus code satisfies a model's guards. The CometBFT model was
+read off the source, and the tests of Section~\ref{sec:coupling} tie one model to one harness.
 
-\para{Model and pseudocode.} The step from the algorithm of~\cite{buchman2018latest} to the model is argued on
-paper. CometBFT's lock rule is different and outside the model. Whether the conclusions and the six-round
-execution transfer to it is not established.
+\para{Models and code.} Algorithm~1 is modelled line by line and simulated by the weighted model. CometBFT is
+not: its model has no received logs, no proposals and no valid block. The branch \texttt{v1.x} is covered by an
+argument and not by a model of its own: its prevote rule is that of the algorithm, and the weighted model allows
+its early precommit. The six rounds are machine-checked as runs of the abstract model and of the CometBFT model,
+and not of the line-by-line model.
 
-\para{Rule (b).} Theorem~\ref{thm:e2eb} holds only for a challenge issued after a conflicting value is decided.
-Before that a slot under rule~(b) can open with no decision, and no theorem can exclude it. The theorem is for a fixed list of
-(round, value) bindings with one KEM key each, which is not what a sender names. The per-round layer that would
-connect the two has no security proof. Its consensus side and the information-theoretic core of its sharing are
-machine-checked. The random-oracle step for its pads, the adaptive growth of the known set, its published tags
-and the hybrid to the release game are not. Rule~(b) needs a sharing of degree $2f$. The companion protocol
-produces degree $f$, and reports two prototypes that aim at $2f$~\cite{arlynx2026keygen}.
+\para{Rule (b).} The end-to-end statement for release on a locked vote, Theorem~\ref{thm:e2eb}, is in the
+random-oracle model for a key with a hash-derived $z$, and holds only for a challenge issued after a conflicting
+value is decided. Before that a slot under rule~(b) can open with no decision, and no theorem can exclude it. The
+theorem is for a fixed list of (round, value) bindings with one KEM key each, which is not what a sender names.
+The per-round layer that would connect the two has a security proof for one layer and none for the composition
+with consensus. Rule~(b) needs a sharing of degree $2f$. The companion protocol produces degree $f$, and reports
+two prototypes that aim at $2f$~\cite{arlynx2026keygen}.
 
-\para{Liveness and availability.} This paper proves nothing about when a decided slot's key becomes available.
-The slow path and the interplay of release with vote-extension rules are not tested against a real chain.
+\para{Liveness and availability.} No liveness property is proved for any model. Theorem~\ref{thm:decoder} is
+conditional on the votes that are present, it is about unpacked shares, and its availability part assumes that
+the row decoder is correct. Nothing proves that the honest validators all decide or that their votes arrive. The
+slow path and the interplay of release with vote-extension rules are not tested against a real chain.
 
-\para{Scope of the consensus results.} One height, $n = 3f+1$ exactly, no stake weights, environment-supplied
-proposals. The counterexample is machine-checked for $f = 1$ and replayed by script and by a second implementation
-for larger $f$. The rows of Table~\ref{tab:protocols} outside Tendermint are paper arguments. Whether exposure $2f$ is the
-most an adversary can reach for round-free bindings in the HotStuff family is open, as is the network-only
-adversary in Tendermint.
+\para{Scope of the consensus results.} The cryptographic game has one height and $n = 3f+1$ validators of unit
+weight. The consensus statements hold with voting powers and for a product of heights, and they are not
+connected to a game in that generality. That needs a sharing in which a validator's shares follow its power. The
+reset between heights and validator sets that depend on decided blocks are not transitions of any model. The
+counterexample is machine-checked for $f = 1$ under both lock rules, and replayed by script and by a second
+implementation for larger $f$ under the rule of~\cite{buchman2018latest} only. The rows of
+Table~\ref{tab:protocols} outside Tendermint are paper arguments. Whether exposure $2f$ is the most an adversary
+can reach for round-free bindings in the HotStuff family is open, as is the network-only adversary in Tendermint.
 
-\para{The game.} One challenge, a static list of slots, keys generated ahead, no proactive refresh, no running-time
-statement, a classical random oracle. Openings are counted over a slot's whole lifetime.
+\para{The game.} One challenge, a static list of slots, keys generated ahead, no proactive refresh, no
+running-time statement. Openings are counted over a slot's whole lifetime. The theorems are about classical
+probabilistic adversaries, and the oracle of Section~\ref{sec:rom} is classical.
 
 \para{Collusion.} At sharing degree $f$, a coalition of $f+1$ validators decrypts any slot silently. That is the
 number of corruptions at which consensus safety can also fail. Above $f$ corruptions a slot can also be decided,
@@ -1062,11 +1345,13 @@ rounds expose all of them. A sender who names the slot in advance must therefore
 then the argument needs agreement and nothing else from consensus. Or the validators add a key of their own per
 round, and the sender accepts that the slot opens when its outcome can no longer lose.
 
-Stock ML-KEM keys fit this use because the key is opened once. Release is reconstruction of a shared vector, and
-the cryptographic assumption is that of the standard KEM. The decisive next test is a single statement: an
-adaptive adversary against a key-generation protocol, composed with the consensus model and with a concrete
-ML-KEM, with every term bounded, for both rules. The theorems proved here are parts of that statement. They are
-not yet the statement.
+Stock ML-KEM keys fit this use because the key is opened once. Release is reconstruction of a shared vector. With
+the implicit-rejection secret computed from shared field elements, the bound for release after decision has one
+computational term, the IND-CCA advantage of a KEM with the shape of ML-KEM key generation, and a statistical
+term below $2^{-147}$ for each slot. Reaching the key generation of FIPS~203 adds two explicit seed-expansion
+terms, and the KEM itself is abstract. The decisive next test is a single statement: an adaptive adversary that
+may also deviate during key generation, composed with the consensus model and with a concrete ML-KEM, for both
+rules. The theorems proved here are parts of that statement. They are not yet the statement.
 
 \para{Reproducibility and disclosure.} The companion archive contains the Isabelle theories with their session
 file, the scripts for the Tendermint and AptosBFT executions with their saved outputs, the Rust harness with the

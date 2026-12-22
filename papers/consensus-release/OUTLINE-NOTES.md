@@ -16,6 +16,110 @@ grepped every name cited in the paper against the `.thy` files on 21 Dec; I did 
 the primary source for this draft. **READ-LANE** a research lane read it and I rely on its report. **ARGUED** reasoning
 only. **MEMORY** from my own recall, not checked against a source in this session.
 
+## Revision 4 (22 December 2026: the paper follows the code's key and the theories as they now stand)
+
+Current wherever it disagrees with a section below. Sources read for it: `CR/lanes/L4-crypthol-games/`
+`report-isa-mpc-sync.md`, `report-isa-small.md`, `report-isa-consensus-2.md`, `report-isa-consA-sync.rk.md`,
+`audit/audit-4.md`, `audit/audit-4-astra.md`; `PQTR/docs/CONFORMANCE.md`; and the theory files named below, in which
+every theorem name the paper cites was read as a statement (not rebuilt by this pass).
+
+### What changed in the paper
+
+- **Key.** z is no longer H(ek, ŝ). The shared vector is (ŝ, r), r of 34 field elements, z = int(r) mod 2^256
+  (`PQTR/crates/pqtr-mpc/src/release.rs`, `z_from_shared`, `Z_ELEMS = 34`). Share: 802 elements, 1,203 bytes
+  (computed from `Share::payload`, 12 bits an element, and the assertion `768 + Z_ELEMS` in `tests.rs`; not a
+  measurement of a run). §2 Keys, Release; eq. (1) is the definition of z.
+- **Headline.** Theorem 10 (`thm:e2e`) = `core_tendermint_int_z_while_undecided`,
+  `core_tendermint_int_z_once_decided_otherwise` (`e2e/Composed_Shared_Z.thy`): key generation by the modelled core
+  session, then the abstract Tendermint model, bound M(IND-CCA of the KEM with keys `keys0c` and uniform z + 2 z_eps k).
+  Theorem 9 (`thm:ideal`) = `tendermint_sealed_while_undecided_int_z`, `tendermint_sealed_once_decided_otherwise_int_z`
+  (`e2e/Coupled_Shared_Z.thy`): ideal key generation, bound M(IND-CCA of the seeded KEM + two seed terms + 2 z_eps k).
+  Lemma 8 (`lem:zdist`) = `z_of_uniform`, `z_eps_34` (`e2e/Shared_Z.thy`); the single-key step is `shared_z_step`,
+  `int_z_cca`. `core_r_indep` is the lemma that r is independent in the session's key law.
+- **Random oracle.** Out of the main theorems, the abstract and contribution (iv). §4.6 keeps the statements that
+  still use one and says why: rule (b) end to end (`tendermint_locked_vote_sealed_once_decided_otherwise`, with
+  Corollary 13 `tendermint_locked_vote_sealed_lossless`), rule (a) in the old key format, and both rules with the
+  CometBFT and line-by-line models (`consensus_models/Consensus_Models_ROM.thy`). All are for the key format with
+  z = H(ek, ŝ), which the code no longer has. The oracle-free statement for rule (b) that the paper cites is the generic
+  `release_on_locked_vote_mlkem.sealed_once_decided_otherwise` (`coupling/Coupled_Release.thy`).
+- **Consensus.** §3.3 "CometBFT's lock rule", §4.3 "Four models", Theorems 5 to 7, "Heights": from
+  `consensus_models/` (`CometBFT_Model`, `Tendermint_Weighted`, `Tendermint_Alg1`, `Weighted`, `Heights_Instances`).
+  The six items of the consensus lane's section at the end of this file are applied.
+- **Release function.** §4.5, Theorem 11 = `release_unpacked_sound`, `no_release_below_quorum`,
+  `release_unpacked_available` (with `release_unpacked_names_the_wrong`), `below_quorum_the_decoders_differ`,
+  `tendermint_key_released` (`e2e/Release_Decoder.thy`).
+- **Per-round layer.** §3.4 "What is proved" and "Limits" follow `report-isa-consA-sync.rk.md` §7: `layer_secrecy`
+  (`Round_Layer.thy`), `losing_layer_below_threshold` (`coupling/Round_Key.thy`), the two erasures at decision.
+- **Model and code.** §4.3 last paragraph, from `PQTR/docs/CONFORMANCE.md`: `tstep` against the harness nodes
+  (tests `tendermint`), `release_unpacked` against `Params::release_attributed` (test `release_rule`, width 802,
+  n = 4 and 7), `zint`/`z_of` against `z_from_shared` (tests `keybits_z`, `keybits_session`).
+- **Second audit's wording items for this paper, applied:** the rule is presented as sufficient for the exposure
+  argument (abstract, contribution (ii), §3.2 last paragraph, §3.3 first paragraph), with attainment (search) and
+  availability (k ≤ n − f) kept apart from the proved upper bound; "still honest" where the count needs it (§3.3
+  "What sealed means", the limits of Theorem 12); Lemma 3 cites `history_agrees`; `losing_layers_sealed` is worded as a
+  count of seats; a layer is "for a dealer that is honest", a slot is distinguished from a block (§3.4); "no enabled
+  consensus step is refused" (§4.3, Theorem 12); the seed terms "nothing here bounds them" in place of "small only
+  if ρ is close to uniform"; the conclusion no longer says the assumption is that of the standard KEM; the quantum
+  paragraph says "advantages" and "expect", not equality of games throughout.
+- **Bibliography.** `cometbft2026state` now names the file path per branch and the five branches. I fetched
+  `state.go` of `main`, `v0.38.x`, `v0.37.x`, `v0.34.x` (`consensus/`) and `v1.x` (`internal/consensus/`) on
+  22 December and checked only this: the first four contain the unlock code (`LockedBlock = nil` in `addVote` and
+  `enterPrecommit`), `v1.x` does not and its `defaultDoPrevote` quotes lines 22 to 33. No other reference changed.
+  `arlynx2026keygen` carries the companion's current title.
+- Abstract: 150 words. PDF: 19 pages.
+
+### Pending before deposit (Revision 4; adds to the list under "Editorial pass", whose items 5 and 13 it replaces)
+
+1. **Own-name builds.** `Release_E2E`, `Consensus_Models`, `Consensus_Coupling` (with `Round_Key`'s new theorem) and
+   `Consensus_Release_A` (with `Round_Layer`) have been built only under lane-private session names. The whole
+   `ROOT` (fifteen sessions) built green under private names on the tree of 22 Dec 04:48 (`report-isa-mpc-sync.md`
+   §7). Build under the real names from the tree that goes in the archive.
+2. **No cold reader for what is new here.** Audit-4 and its second reading predate: the integer-z chain
+   (`Shared_Z` from `z_of` on, `Coupled_Shared_Z` last section, `Composed_Shared_Z` as rewritten),
+   `Release_Decoder`, all of `consensus_models/`, `Round_Layer`, `losing_layer_below_threshold`, `Dealt_Rows`.
+3. **Defect: rule (b) and the two other consensus models have no end-to-end theorem for the code's key.** The
+   oracle-free chain is instantiated at `tstep` and rule (a) only. To fix by moving the proof, not the text:
+   instantiate `mpc_int_z` with `cstep` and `astep` (the consensus premise is `cbu_release_after_decision`,
+   `a1u_release_after_decision`), and write the rule (b) locale over `mpc_release` keys with (ŝ, r) at degree 2f.
+   Until then §4.6 stands as written.
+4. **Seed expansion in the composed statement.** `uz_seeded` is proved in `mpc_shared_z`; `tendermint_core_int_z`
+   stops at `keys0c` (ideal randomness). One instantiation closes it. The paper says "not instantiated".
+5. **Restrictions of Theorem 10 that are the companion paper's to close** (`report-isa-mpc-sync.md` gap 2, audit-4
+   P1-3): passive first phase (`core_active_secure` is not composed with consensus); all sessions before consensus;
+   the `Full_State` view has no dealt polynomials, per-dealer inbox or pair seeds, and has dealt masks where the code
+   has pair streams; x uniform nonzero by assumption (`Row_Select` not wired in); `Dealt_Rows` not joined to the
+   session; packed sessions are not an instance.
+6. **Per-round layer: the hybrid to the consensus statement is open** (a lane is working on it). `Round_Layer`
+   (session `Consensus_Release_A`) and `Round_Key` (session `Consensus_Coupling`) are in different sessions; the
+   identification of the game's limit with `losing_layer_below_threshold` is by inspection. `Round_Pad.thy`'s
+   closing text is out of date. The inner shares of a layer are those of another threshold scheme whose own release
+   statement has a different shape (audit-4 P1-9). The code fixes that the layer statement relies on are
+   `eb32b79`, `ed7b89f` (pads and stand-in seeds erased at decision).
+7. **Release function: what is assumed.** `rd_exact`, `rd_complete` (Berlekamp–Massey), "zero syndromes iff
+   codeword" in `row_decode`, `KeyValid` as a predicate parameter, `sharing::interpolate` taken as the Lagrange
+   interpolant. `tendermint_key_released` is for the ideal key table and has no lemma that exhibits a reachable
+   state meeting its hypothesis. The packed release (soundness proved, availability not provable for the code as
+   it is: `report-isa-mpc-sync.md` gap 3, finding 1) is paper 2's and is not mentioned in this paper.
+8. **Conformance, as cited.** Last run at `89dae4d` with uncommitted edits of the crate owners in the tree
+   (`CONFORMANCE.md` footnote). The harness bound to `tstep` is `pqtr-tske`'s `bft::Node`. Since then `pqtr-bft`
+   (`73aeb4b`, one harness, Algorithm 1 rule by rule, CometBFT's lock rules on request) has landed and is not bound
+   to any model. Not in the paper and to recheck: difference D1 (the certificate check refused 2f+1 valid votes
+   plus one foreign vote; the `pqtr-bft` commit message says a certificate now passes over votes that do not belong);
+   the third evidence item of §3.1 and its two narrowings describe the `pqtr-tske` harness and were not rechecked
+   against `pqtr-bft`. `export_code` of `astep`, `wtstep`, `cstep` passes; no test runs them against code.
+9. **CometBFT.** The model is a reading of `state.go` (theory header lists it rule by rule). Pin commits for the
+   five branches in the reference. `v1.x` is covered by argument only.
+10. **Attribution of the layering** to `hvanz/consensus-proofs` (`AsyncToByzantine`) is taken from the consensus
+    lane's report and the header of `Tendermint_Alg1.thy`; I did not read that development (READ-LANE; old item 10).
+11. **The six rounds as a run of the line-by-line model** are not built; the paper says so.
+12. **Cross-paper consistency.** Paper 2's text still describes a derived z (its line 201 on 22 Dec). This paper's
+    sentences about r in the session come from the code and `report-isa-mpc-sync.md`, not from paper 2's text.
+13. **Code comment.** `release.rs` states the cruder bound 2^-143.8 for z; the paper states the proved 2^-148
+    (`z_eps_34`; the exact value 2^-148.57 was computed outside Isabelle and is not in the paper).
+14. **Quantum paragraph (§5.1)** is an expectation about a restatement, not a result.
+15. Carried over unchanged from the list below: 6 to 12 and 14 to 16 (search limit, layer measurements, reviews,
+    reading owed, Aptos commit, novelty sentence, honest-proposer variant, subtitle, DOI) and 1 to 4 (archive).
+
 ## Editorial pass (22 December 2026, after Revision 3c)
 
 ember's instruction: process narration comes out of the paper; the paper states results (machine-checked in
@@ -693,3 +797,66 @@ Closed since: 2 (build), 9 (header hash), and the FIPS 203 lengths and Ladon in 
     identity-based construction, the per-round key layer (one paragraph here), bribery and evidence (one sentence),
     function release, resolution lanes.
 16. **DOI line.** The previous preprint carries a Zenodo DOI line under the affiliation; this draft has none until the deposit exists.
+
+## Consensus side, second pass (22 December 2026, lane `consensus-model`; main.tex not edited)
+
+Source: `dregg-winter-workshop/docs/papers/consensus-release/lanes/L4-crypthol-games/report-isa-consensus-2.md`.
+Theories: `isabelle/consensus_models/` (session `Consensus_Models`): `Weighted`, `CometBFT_Model`, `Tendermint_Weighted`,
+`Tendermint_Alg1`, `Heights_Instances`, `Consensus_Models_ROM`.
+
+**What the paper may now state.**
+
+1. **CometBFT's lock rule (§3.3 "The rule", §4.3, "What is not established").** Agreement and the state-local locking
+   property are machine-checked for the lock rule of CometBFT's branches up to v0.38 (a locked validator prevotes its
+   locked block; it unlocks on a later +2/3 of prevotes for nil or another block, in `addVote` and in `enterPrecommit`;
+   relock; precommit from the propose step) (`cb_agreement`, `cb_locking`). Release on the precommit with the binding
+   (height, round, block) is safe there in the same form as for the algorithm of the Tendermint paper: at most f honest
+   shares of a binding that loses, and an exposed binding cannot lose. Rule (a) too. The end-to-end theorems hold with
+   that model in place of the Tendermint model (`cometbft_sealed_while_undecided`,
+   `cometbft_sealed_once_decided_otherwise`, `cometbft_locked_vote_sealed_once_decided_otherwise`). The sentences "Our
+   model does not cover that rule" and "Whether the conclusions and the six-round execution transfer to it is not
+   established" can go. What remains true: the CometBFT model is read off `state.go` by hand, at the level of sent
+   messages; it is not a line-by-line model of the Go code.
+2. **CometBFT versions.** The unlock rule is in `v0.34.x`, `v0.37.x`, `v0.38.x` and `main`. The branch `v1.x` has no
+   unlock and prevotes by lines 22–33 of the algorithm. Say which branches, or say "CometBFT up to v0.38". Cite
+   `state.go` per branch.
+3. **Six rounds under CometBFT's rule (§3.1).** The round-free binding is exposed by all n validators under CometBFT's
+   rule as well (`cb_round_free_binding_exposes_all`, f = 1, 62 events, under the strict timeout guards). The schedule
+   is not the paper's: a locked validator prevotes its locked block instead of nil, and it switches only after it has
+   unlocked on the earlier opposite quorum (validator 0 in round 3 on round 1's prevotes, validator 1 in round 5 on
+   round 3's). One sentence suffices.
+4. **Model and pseudocode (§4.3, "Model and pseudocode").** The step from the pseudocode to the model is mechanized.
+   A second model follows Algorithm 1 line by line: per-process variables, logs of received messages, proposals from
+   the proposer of the round, the validity predicate, the valid pair, scheduled timeouts, one event per `upon` rule,
+   delivery in any order. Every step of it is a step of the abstract model on the abstract states or leaves them
+   unchanged (`astep_simulates`), so agreement and locking are theorems about the line-by-line system
+   (`alg1_agreement`, `alg1_locking`), and it is itself an instance of both rule locales and of the end-to-end theorems.
+   "Argued on paper and not mechanized" and "Our model is not connected to it" should be replaced; the layering is that
+   of `AsyncToByzantine` in hvanz/consensus-proofs, which should be cited for it.
+5. **Scope of the consensus results ("What is not established").** "One height, n = 3f+1 exactly, no stake weights,
+   environment-supplied proposals" becomes: the consensus results hold for any n and voting powers with corrupted power
+   F and 3F below the total, quorums of power at least total − F (more than two thirds at the largest F), exposure
+   measured in power, and for a chain of heights with per-height validator sets under one corruption budget; a share
+   released at one height adds nothing to what the adversary holds of a slot of another
+   (`share_of_another_height_does_not_help`). Proposals are no longer environment-supplied in the line-by-line model.
+   The Setting may keep n = 3f+1 for the key side and say the consensus side is general.
+6. **Theorem `thm:tm`** can be stated for the weighted model and both lock rules: for every n, weights and F with
+   3F < total, in every reachable state any two decisions agree, and if the honest parties that precommitted (r, v)
+   have power above F every decision is for v.
+
+**What it still may not state.**
+
+- That the cryptographic bounds hold with stake weights. The release game has one share per validator and n = 3f+1.
+  The weighted statements are about exposure only. Condition 4 of the rule (a second sharing when secrecy and
+  reconstruction thresholds differ) is unchanged.
+- That deployed CometBFT code satisfies the model's guards: read, not proved.
+- That the six-round execution is a run of the line-by-line model with proposers in turn: the machine-checked runs are
+  at the abstract level; the hand check of the cross-check covers the rest.
+- Liveness, for any model.
+- Heights are composed as a product (any interleaving, any validator sets); the reset between heights and validator-set
+  changes driven by decisions are restrictions of it and are not modelled as transitions.
+
+**Harness.** `pqtr-tske/src/bft.rs` is narrower than Algorithm 1 in two places (first proposal per round only; the f+1
+round skip ignores proposers). If the paper says the Rust run "is a run of the pseudocode", that stays true (narrower
+code has fewer runs). It should not say the harness explores the algorithm's Byzantine-proposer schedules until the
+fixes or the shared harness (`crates/pqtr-bft`) land.
