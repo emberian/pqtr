@@ -198,7 +198,25 @@ The harness memoises signature verification per message object: 75,255 verificat
 
 ### 4.2 n = 2000, f = 666, P-R4096-N2000 (one run)
 
-Run in progress at the time of this commit (P-R4096-N2000 at the widths of `6e3af93`); results follow in the next commit.
+[RAN `c1v2_bench --n 2000 --f 666 --params n2000 --threads 6 --verify-sample 200 --share-verdicts` at commit `6e3af93`, P-R4096-N2000 at its current widths. The run did not finish in this lane: at a load average of 100–135 it got about 2.3 cores, and the whole network's work is about 41,000 CPU-seconds (below). The per-operation figures it printed first are these.]
+
+| Operation (one thread) | Time |
+|---|---|
+| one DKG dealing (dealer: 2000 shares, V3S proof) | 7.07 s |
+| check one DKG dealing (one validator) | 11.9 ms, plus 9.2 ms once per dealing to expand the challenge |
+| one Prep dealing (committee member) | 12.1 s |
+| check one Prep dealing (one validator) | 29.4 ms, plus 48.2 ms once per dealing to expand the challenge |
+| ML-DSA-65 sign / verify | 0.46 / 0.116 ms |
+| setup: 2000 signing keys and pairwise keys | 39.1 s wall |
+
+What follows from them [INFERRED arithmetic]:
+- **Prep is the cost at this size.** Each validator checks 667 Prep dealings per pool: 667 × 77.6 ms = 52 CPU-seconds per pool, one pool per height. Each committee member spends 12 s per pool dealing. At one height per second a validator needs about 50 cores for Prep checking alone, or pools dealt well ahead and checking spread over time. The DKG is a one-time 42 CPU-seconds per validator (2000 × 21.1 ms) and 7 s per dealer.
+- The whole simulated network: DKG 2000 × 7.07 s of dealing plus 200 × 2000 × 21.1 ms of checking (with `--verify-sample 200`), about 22,600 CPU-seconds; Prep 667 × 12.1 s plus 200 × 667 × 77.6 ms, about 18,400.
+- Sizes are not from this run. The dealing traffic per validator scales as in `IMPLEMENTATION_NOTES.md` §4 (about 2.7 GiB per pool at n = 2000).
+
+The two shortcuts, used only here: `--verify-sample 200` lets validators 200–1999 take shares without checking them (the first 200 check everything, so the per-validator figures above are real); `--share-verdicts` computes each complaint verdict once and gives it to every validator, where a deployment has each validator compute it.
+
+The run was left going under a 4-hour limit; its log is outside the repository. Its whole-network figures are not in this report.
 
 ### 4.3 Recorded heavy runs
 
