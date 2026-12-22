@@ -513,6 +513,11 @@ pub mod conformance {
         crate::canonical_root_inv(y)
     }
 
+    /// The release decoder: rows of degree below `k` from the columns `cols[i]` at `xs[i]`.
+    pub fn decode_columns(xs: &[F], k: usize, targets: &[F], cols: &[&[F]], context: &[u8]) -> Option<(Vec<F>, BTreeSet<usize>)> {
+        crate::release::decode_columns(xs, k, targets, cols, context)
+    }
+
     /// The plan of an unpacked key-generation session of all validators, no pair relayed.
     pub fn keygen_plan(params: Params, session: pqtr_core::Hash, rhos: &[[u8; 32]]) -> Plan {
         params.keygen_plan(session, rhos, (0..params.n).collect(), params.f, BTreeSet::new())
