@@ -1,0 +1,920 @@
+{
+ "circuits": [
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "ands": 748,
+   "depth": 287,
+   "in_bits": 384,
+   "out_bits": 144,
+   "table_bytes": 23936,
+   "garble_s": 0.008585417061112821,
+   "eval_s": 0.0012828329345211387
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 8,
+   "ands": 2231,
+   "depth": 132,
+   "in_bits": 384,
+   "out_bits": 144,
+   "table_bytes": 71392,
+   "garble_s": 0.006884041940793395,
+   "eval_s": 0.003178625018335879
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 8,
+   "ands": 9918,
+   "depth": 73,
+   "in_bits": 384,
+   "out_bits": 144,
+   "table_bytes": 317376,
+   "garble_s": 0.15380354202352464,
+   "eval_s": 0.07080245797988027
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 8,
+   "ands": 4512,
+   "depth": 68,
+   "in_bits": 384,
+   "out_bits": 16,
+   "table_bytes": 144384,
+   "garble_s": 0.04025145806372166,
+   "eval_s": 0.006339541985653341
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 8,
+   "ands": 503,
+   "depth": 55,
+   "in_bits": 72,
+   "out_bits": 16,
+   "table_bytes": 16096,
+   "garble_s": 0.0015170410042628646,
+   "eval_s": 0.0007398340385407209
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 8,
+   "ands": 375,
+   "depth": 53,
+   "in_bits": 72,
+   "out_bits": 8,
+   "table_bytes": 12000,
+   "garble_s": 0.0011365000391378999,
+   "eval_s": 0.0005344590172171593
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "ands": 6012,
+   "depth": 2191,
+   "in_bits": 3072,
+   "out_bits": 1040,
+   "table_bytes": 192384,
+   "garble_s": 0.09704716701526195,
+   "eval_s": 0.044116250006482005
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 64,
+   "ands": 18136,
+   "depth": 1028,
+   "in_bits": 3072,
+   "out_bits": 1040,
+   "table_bytes": 580352,
+   "garble_s": 0.2049504170427099,
+   "eval_s": 0.13267308298964053
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 64,
+   "ands": 161951,
+   "depth": 127,
+   "in_bits": 3072,
+   "out_bits": 1040,
+   "table_bytes": 5182432,
+   "garble_s": 1.6563483329955488,
+   "eval_s": 0.6422929579857737
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 64,
+   "ands": 45432,
+   "depth": 122,
+   "in_bits": 3072,
+   "out_bits": 16,
+   "table_bytes": 1453824,
+   "garble_s": 0.32030962489079684,
+   "eval_s": 0.11661145801190287
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 64,
+   "ands": 4737,
+   "depth": 82,
+   "in_bits": 576,
+   "out_bits": 72,
+   "table_bytes": 151584,
+   "garble_s": 0.020878750015981495,
+   "eval_s": 0.009379833936691284
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 64,
+   "ands": 2575,
+   "depth": 77,
+   "in_bits": 576,
+   "out_bits": 8,
+   "table_bytes": 82400,
+   "garble_s": 0.010500125004909933,
+   "eval_s": 0.01246962498407811
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "ands": 24062,
+   "depth": 8719,
+   "in_bits": 12288,
+   "out_bits": 4112,
+   "table_bytes": 769984,
+   "garble_s": 0.14622408302966505,
+   "eval_s": 0.05807220900896937
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 256,
+   "ands": 72658,
+   "depth": 4100,
+   "in_bits": 12288,
+   "out_bits": 4112,
+   "table_bytes": 2325056,
+   "garble_s": 0.5859581250697374,
+   "eval_s": 0.3747823329176754
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 256,
+   "ands": 914904,
+   "depth": 171,
+   "in_bits": 12288,
+   "out_bits": 4112,
+   "table_bytes": 29276928,
+   "garble_s": 8.87879470793996,
+   "eval_s": 4.899289250024594
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 256,
+   "ands": 201991,
+   "depth": 166,
+   "in_bits": 12288,
+   "out_bits": 16,
+   "table_bytes": 6463712,
+   "garble_s": 1.7886441249866039,
+   "eval_s": 1.1379215420456603
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 256,
+   "ands": 20979,
+   "depth": 100,
+   "in_bits": 2304,
+   "out_bits": 264,
+   "table_bytes": 671328,
+   "garble_s": 0.2433444169582799,
+   "eval_s": 0.09155283309519291
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 256,
+   "ands": 9919,
+   "depth": 101,
+   "in_bits": 2304,
+   "out_bits": 8,
+   "table_bytes": 317408,
+   "garble_s": 0.16205529193393886,
+   "eval_s": 0.05743024998810142
+  }
+ ],
+ "model": [
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "protocol": "half gates, 2 servers",
+   "s": 2,
+   "rounds": 2,
+   "offline_mb": 0.0,
+   "online_mb": 0.042368,
+   "per_party_mb": 0.021184
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "protocol": "auth. garbling",
+   "s": 4,
+   "rounds": 3,
+   "offline_mb": 0.6389484,
+   "online_mb": 0.025488,
+   "per_party_mb": 0.16610909999999998
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "protocol": "auth. garbling",
+   "s": 8,
+   "rounds": 3,
+   "offline_mb": 2.8991452,
+   "online_mb": 0.059472,
+   "per_party_mb": 0.36982715
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "protocol": "auth. garbling",
+   "s": 16,
+   "rounds": 3,
+   "offline_mb": 12.247878,
+   "online_mb": 0.12744,
+   "per_party_mb": 0.773457375
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 289,
+   "offline_mb": 0.05279999999999999,
+   "online_mb": 0.064812,
+   "per_party_mb": 0.029403
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 8,
+   "rounds": 289,
+   "offline_mb": 0.18473,
+   "online_mb": 0.30212,
+   "per_party_mb": 0.06085625
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 289,
+   "offline_mb": 0.65955,
+   "online_mb": 1.29408,
+   "per_party_mb": 0.122101875
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 134,
+   "offline_mb": 0.12042479999999998,
+   "online_mb": 0.050661,
+   "per_party_mb": 0.042771449999999996
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 8,
+   "rounds": 134,
+   "offline_mb": 0.46397889999999997,
+   "online_mb": 0.236082,
+   "per_party_mb": 0.0875076125
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 134,
+   "offline_mb": 1.7784735,
+   "online_mb": 1.01106,
+   "per_party_mb": 0.17434584375
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 75,
+   "offline_mb": 0.4709519999999999,
+   "online_mb": 0.066642,
+   "per_party_mb": 0.13439849999999998
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 8,
+   "rounds": 75,
+   "offline_mb": 1.911441,
+   "online_mb": 0.31066,
+   "per_party_mb": 0.277762625
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 75,
+   "offline_mb": 7.578315,
+   "online_mb": 1.33068,
+   "per_party_mb": 0.5568121875
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 70,
+   "offline_mb": 0.22443839999999998,
+   "online_mb": 0.025056,
+   "per_party_mb": 0.062373599999999994
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 8,
+   "rounds": 70,
+   "offline_mb": 0.8934911999999999,
+   "online_mb": 0.116592,
+   "per_party_mb": 0.1262604
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 70,
+   "offline_mb": 3.499488,
+   "online_mb": 0.49896,
+   "per_party_mb": 0.249903
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 8,
+   "protocol": "half gates, 2 servers",
+   "s": 2,
+   "rounds": 2,
+   "offline_mb": 0.0,
+   "online_mb": 0.019552,
+   "per_party_mb": 0.009776
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 8,
+   "protocol": "auth. garbling",
+   "s": 4,
+   "rounds": 3,
+   "offline_mb": 0.4206813,
+   "online_mb": 0.004251,
+   "per_party_mb": 0.106233075
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 8,
+   "protocol": "auth. garbling",
+   "s": 8,
+   "rounds": 3,
+   "offline_mb": 1.9286448999999999,
+   "online_mb": 0.009919,
+   "per_party_mb": 0.2423204875
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 8,
+   "protocol": "auth. garbling",
+   "s": 16,
+   "rounds": 3,
+   "offline_mb": 8.1916185,
+   "online_mb": 0.021255,
+   "per_party_mb": 0.51330459375
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 55,
+   "offline_mb": 0.020604599999999994,
+   "online_mb": 0.00918,
+   "per_party_mb": 0.007446149999999999
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 8,
+   "rounds": 55,
+   "offline_mb": 0.0788403,
+   "online_mb": 0.042777,
+   "per_party_mb": 0.015202162500000001
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 8,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 55,
+   "offline_mb": 0.3007845,
+   "online_mb": 0.183195,
+   "per_party_mb": 0.03024871875
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "protocol": "half gates, 2 servers",
+   "s": 2,
+   "rounds": 2,
+   "offline_mb": 0.0,
+   "online_mb": 0.33984,
+   "per_party_mb": 0.16992
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "protocol": "auth. garbling",
+   "s": 4,
+   "rounds": 3,
+   "offline_mb": 5.1331164000000005,
+   "online_mb": 0.198528,
+   "per_party_mb": 1.3329111
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "protocol": "auth. garbling",
+   "s": 16,
+   "rounds": 3,
+   "offline_mb": 98.404158,
+   "online_mb": 0.99264,
+   "per_party_mb": 6.212299874999999
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "protocol": "auth. garbling",
+   "s": 64,
+   "rounds": 3,
+   "offline_mb": 1635.3055404000002,
+   "online_mb": 4.169088,
+   "per_party_mb": 25.616791068750004
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 2193,
+   "offline_mb": 0.4236767999999999,
+   "online_mb": 0.483468,
+   "per_party_mb": 0.2267862
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 2193,
+   "offline_mb": 5.297526,
+   "online_mb": 9.65208,
+   "per_party_mb": 0.934350375
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 64,
+   "rounds": 2193,
+   "offline_mb": 75.65919479999998,
+   "online_mb": 162.082368,
+   "per_party_mb": 3.71471191875
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 1030,
+   "offline_mb": 0.9765311999999998,
+   "online_mb": 0.38028,
+   "per_party_mb": 0.33920279999999997
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 1030,
+   "offline_mb": 14.445084,
+   "online_mb": 7.58832,
+   "per_party_mb": 1.37708775
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 64,
+   "rounds": 1030,
+   "offline_mb": 221.31814319999995,
+   "online_mb": 127.4112,
+   "per_party_mb": 5.448895987499999
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 129,
+   "offline_mb": 7.5344951999999985,
+   "online_mb": 0.703605,
+   "per_party_mb": 2.0595250499999995
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 129,
+   "offline_mb": 122.9535015,
+   "online_mb": 14.05482,
+   "per_party_mb": 8.56302009375
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 64,
+   "rounds": 129,
+   "offline_mb": 1949.1259346999996,
+   "online_mb": 236.0484,
+   "per_party_mb": 34.143348979687495
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 124,
+   "offline_mb": 2.2212288,
+   "online_mb": 0.155304,
+   "per_party_mb": 0.5941332
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 124,
+   "offline_mb": 35.039916,
+   "online_mb": 3.0888,
+   "per_party_mb": 2.38304475
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 64,
+   "rounds": 124,
+   "offline_mb": 549.2550167999999,
+   "online_mb": 51.819264,
+   "per_party_mb": 9.391785637499998
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 64,
+   "protocol": "half gates, 2 servers",
+   "s": 2,
+   "rounds": 2,
+   "offline_mb": 0.0,
+   "online_mb": 0.179232,
+   "per_party_mb": 0.089616
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 64,
+   "protocol": "auth. garbling",
+   "s": 4,
+   "rounds": 3,
+   "offline_mb": 3.9547761,
+   "online_mb": 0.03132,
+   "per_party_mb": 0.996524025
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 64,
+   "protocol": "auth. garbling",
+   "s": 16,
+   "rounds": 3,
+   "offline_mb": 77.0788245,
+   "online_mb": 0.1566,
+   "per_party_mb": 4.82721403125
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 64,
+   "protocol": "auth. garbling",
+   "s": 64,
+   "rounds": 3,
+   "offline_mb": 1286.4541221,
+   "online_mb": 0.65772,
+   "per_party_mb": 20.111122532812498
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 79,
+   "offline_mb": 0.1454568,
+   "online_mb": 0.018849,
+   "per_party_mb": 0.04107645
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 79,
+   "offline_mb": 2.0856135,
+   "online_mb": 0.37374,
+   "per_party_mb": 0.15370959375
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 64,
+   "protocol": "GMW, auth. shares",
+   "s": 64,
+   "rounds": 79,
+   "offline_mb": 31.579512299999998,
+   "online_mb": 6.265224,
+   "per_party_mb": 0.5913240046874999
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "protocol": "half gates, 2 servers",
+   "s": 2,
+   "rounds": 2,
+   "offline_mb": 0.0,
+   "online_mb": 1.359808,
+   "per_party_mb": 0.679904
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "protocol": "auth. garbling",
+   "s": 4,
+   "rounds": 3,
+   "offline_mb": 20.5433502,
+   "online_mb": 0.791808,
+   "per_party_mb": 5.33378955
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "protocol": "auth. garbling",
+   "s": 16,
+   "rounds": 3,
+   "offline_mb": 393.829599,
+   "online_mb": 3.95904,
+   "per_party_mb": 24.8617899375
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "protocol": "auth. garbling",
+   "s": 256,
+   "rounds": 3,
+   "offline_mb": 105673.471503,
+   "online_mb": 67.30368,
+   "per_party_mb": 413.0499030585937
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 8721,
+   "offline_mb": 1.6953455999999998,
+   "online_mb": 1.918866,
+   "per_party_mb": 0.9035529
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 8721,
+   "offline_mb": 21.200667,
+   "online_mb": 38.3082,
+   "per_party_mb": 3.7193041874999997
+  },
+  {
+   "circuit": "scan seq, size",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 256,
+   "rounds": 8721,
+   "offline_mb": 4686.550599,
+   "online_mb": 10413.9552,
+   "per_party_mb": 58.98635077734375
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 4102,
+   "offline_mb": 3.9113231999999996,
+   "online_mb": 1.510374,
+   "per_party_mb": 1.3554243
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 4102,
+   "offline_mb": 57.866349,
+   "online_mb": 30.13836,
+   "per_party_mb": 5.5002943124999994
+  },
+  {
+   "circuit": "scan seq, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 256,
+   "rounds": 4102,
+   "offline_mb": 14009.037153,
+   "online_mb": 8191.75872,
+   "per_party_mb": 86.72185887890625
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 173,
+   "offline_mb": 42.317740799999996,
+   "online_mb": 3.565632,
+   "per_party_mb": 11.4708432
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 173,
+   "offline_mb": 693.340956,
+   "online_mb": 71.24352,
+   "per_party_mb": 47.78652975
+  },
+  {
+   "circuit": "scan prefix, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 256,
+   "rounds": 173,
+   "offline_mb": 175582.561932,
+   "online_mb": 19372.36224,
+   "per_party_mb": 761.542672546875
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 168,
+   "offline_mb": 9.808908,
+   "online_mb": 0.633717,
+   "per_party_mb": 2.6106562500000003
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 168,
+   "offline_mb": 155.4480975,
+   "online_mb": 12.60522,
+   "per_party_mb": 10.50333234375
+  },
+  {
+   "circuit": "scan tree (final only)",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 256,
+   "rounds": 168,
+   "offline_mb": 38819.8272075,
+   "online_mb": 3422.74464,
+   "per_party_mb": 165.01004627929686
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 256,
+   "protocol": "half gates, 2 servers",
+   "s": 2,
+   "rounds": 2,
+   "offline_mb": 0.0,
+   "online_mb": 0.78192,
+   "per_party_mb": 0.39096
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 256,
+   "protocol": "auth. garbling",
+   "s": 4,
+   "rounds": 3,
+   "offline_mb": 17.5018803,
+   "online_mb": 0.124128,
+   "per_party_mb": 4.406502075
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 256,
+   "protocol": "auth. garbling",
+   "s": 16,
+   "rounds": 3,
+   "offline_mb": 341.2853535,
+   "online_mb": 0.62064,
+   "per_party_mb": 21.369124593749998
+  },
+  {
+   "circuit": "uniform price + fills",
+   "n": 256,
+   "protocol": "auth. garbling",
+   "s": 256,
+   "rounds": 3,
+   "offline_mb": 92085.6746895,
+   "online_mb": 10.55088,
+   "per_party_mb": 359.75088113085934
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 4,
+   "rounds": 103,
+   "offline_mb": 0.5644536,
+   "online_mb": 0.044409,
+   "per_party_mb": 0.15221565
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 16,
+   "rounds": 103,
+   "offline_mb": 8.0549895,
+   "online_mb": 0.87522,
+   "per_party_mb": 0.55813809375
+  },
+  {
+   "circuit": "uniform price only, depth",
+   "n": 256,
+   "protocol": "GMW, auth. shares",
+   "s": 256,
+   "rounds": 103,
+   "offline_mb": 1916.0601315,
+   "online_mb": 236.95824,
+   "per_party_mb": 8.410228013671874
+  }
+ ],
+ "triptych_check": [
+  {
+   "s": 2,
+   "model_mb": 5.904708599999999,
+   "measured_mb": 5.9,
+   "garble_share": 0.46509966639166583
+  },
+  {
+   "s": 8,
+   "model_mb": 134.03292629999999,
+   "measured_mb": 135,
+   "garble_share": 0.5159510420985265
+  },
+  {
+   "s": 16,
+   "model_mb": 552.0704595,
+   "measured_mb": 555,
+   "garble_share": 0.5268287317227848
+  },
+  {
+   "s": 64,
+   "model_mb": 8993.093489099998,
+   "measured_mb": 9047,
+   "garble_share": 0.5355832612924416
+  }
+ ]
+}

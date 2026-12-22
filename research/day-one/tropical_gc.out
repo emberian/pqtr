@@ -1,0 +1,98 @@
+## model check against Triptych's measured offline totals (2026/3084, Fig. 11c)
+  s=  2  model       5.9 MB   measured     5.9 MB   garbling share 47%
+  s=  8  model     134.0 MB   measured     135 MB   garbling share 52%
+  s= 16  model     552.1 MB   measured     555 MB   garbling share 53%
+  s= 64  model    8993.1 MB   measured    9047 MB   garbling share 54%
+
+## circuits (checked against a reference, then garbled and evaluated)
+                   circuit    n      ANDs  depth  in bits out bits   tables B  garble s  eval s
+            scan seq, size    8       748    287      384      144      23936      0.01    0.00
+           scan seq, depth    8      2231    132      384      144      71392      0.01    0.00
+        scan prefix, depth    8      9918     73      384      144     317376      0.15    0.07
+    scan tree (final only)    8      4512     68      384       16     144384      0.04    0.01
+     uniform price + fills    8       503     55       72       16      16096      0.00    0.00
+ uniform price only, depth    8       375     53       72        8      12000      0.00    0.00
+            scan seq, size   64      6012   2191     3072     1040     192384      0.10    0.04
+           scan seq, depth   64     18136   1028     3072     1040     580352      0.20    0.13
+        scan prefix, depth   64    161951    127     3072     1040    5182432      1.66    0.64
+    scan tree (final only)   64     45432    122     3072       16    1453824      0.32    0.12
+     uniform price + fills   64      4737     82      576       72     151584      0.02    0.01
+ uniform price only, depth   64      2575     77      576        8      82400      0.01    0.01
+            scan seq, size  256     24062   8719    12288     4112     769984      0.15    0.06
+           scan seq, depth  256     72658   4100    12288     4112    2325056      0.59    0.37
+        scan prefix, depth  256    914904    171    12288     4112   29276928      8.88    4.90
+    scan tree (final only)  256    201991    166    12288       16    6463712      1.79    1.14
+     uniform price + fills  256     20979    100     2304      264     671328      0.24    0.09
+ uniform price only, depth  256      9919    101     2304        8     317408      0.16    0.06
+
+## cost among s computing parties (MB, summed over all senders; per party = total / s)
+                   circuit    n               protocol    s  rounds   offline MB  online MB  per party MB
+            scan seq, size    8  half gates, 2 servers    2       2         0.00      0.042         0.021
+            scan seq, size    8         auth. garbling    4       3         0.64      0.025         0.166
+            scan seq, size    8         auth. garbling    8       3         2.90      0.059         0.370
+            scan seq, size    8         auth. garbling   16       3        12.25      0.127         0.773
+            scan seq, size    8      GMW, auth. shares    4     289         0.05      0.065         0.029
+            scan seq, size    8      GMW, auth. shares    8     289         0.18      0.302         0.061
+            scan seq, size    8      GMW, auth. shares   16     289         0.66      1.294         0.122
+           scan seq, depth    8      GMW, auth. shares    4     134         0.12      0.051         0.043
+           scan seq, depth    8      GMW, auth. shares    8     134         0.46      0.236         0.088
+           scan seq, depth    8      GMW, auth. shares   16     134         1.78      1.011         0.174
+        scan prefix, depth    8      GMW, auth. shares    4      75         0.47      0.067         0.134
+        scan prefix, depth    8      GMW, auth. shares    8      75         1.91      0.311         0.278
+        scan prefix, depth    8      GMW, auth. shares   16      75         7.58      1.331         0.557
+    scan tree (final only)    8      GMW, auth. shares    4      70         0.22      0.025         0.062
+    scan tree (final only)    8      GMW, auth. shares    8      70         0.89      0.117         0.126
+    scan tree (final only)    8      GMW, auth. shares   16      70         3.50      0.499         0.250
+     uniform price + fills    8  half gates, 2 servers    2       2         0.00      0.020         0.010
+     uniform price + fills    8         auth. garbling    4       3         0.42      0.004         0.106
+     uniform price + fills    8         auth. garbling    8       3         1.93      0.010         0.242
+     uniform price + fills    8         auth. garbling   16       3         8.19      0.021         0.513
+ uniform price only, depth    8      GMW, auth. shares    4      55         0.02      0.009         0.007
+ uniform price only, depth    8      GMW, auth. shares    8      55         0.08      0.043         0.015
+ uniform price only, depth    8      GMW, auth. shares   16      55         0.30      0.183         0.030
+            scan seq, size   64  half gates, 2 servers    2       2         0.00      0.340         0.170
+            scan seq, size   64         auth. garbling    4       3         5.13      0.199         1.333
+            scan seq, size   64         auth. garbling   16       3        98.40      0.993         6.212
+            scan seq, size   64         auth. garbling   64       3      1635.31      4.169        25.617
+            scan seq, size   64      GMW, auth. shares    4    2193         0.42      0.483         0.227
+            scan seq, size   64      GMW, auth. shares   16    2193         5.30      9.652         0.934
+            scan seq, size   64      GMW, auth. shares   64    2193        75.66    162.082         3.715
+           scan seq, depth   64      GMW, auth. shares    4    1030         0.98      0.380         0.339
+           scan seq, depth   64      GMW, auth. shares   16    1030        14.45      7.588         1.377
+           scan seq, depth   64      GMW, auth. shares   64    1030       221.32    127.411         5.449
+        scan prefix, depth   64      GMW, auth. shares    4     129         7.53      0.704         2.060
+        scan prefix, depth   64      GMW, auth. shares   16     129       122.95     14.055         8.563
+        scan prefix, depth   64      GMW, auth. shares   64     129      1949.13    236.048        34.143
+    scan tree (final only)   64      GMW, auth. shares    4     124         2.22      0.155         0.594
+    scan tree (final only)   64      GMW, auth. shares   16     124        35.04      3.089         2.383
+    scan tree (final only)   64      GMW, auth. shares   64     124       549.26     51.819         9.392
+     uniform price + fills   64  half gates, 2 servers    2       2         0.00      0.179         0.090
+     uniform price + fills   64         auth. garbling    4       3         3.95      0.031         0.997
+     uniform price + fills   64         auth. garbling   16       3        77.08      0.157         4.827
+     uniform price + fills   64         auth. garbling   64       3      1286.45      0.658        20.111
+ uniform price only, depth   64      GMW, auth. shares    4      79         0.15      0.019         0.041
+ uniform price only, depth   64      GMW, auth. shares   16      79         2.09      0.374         0.154
+ uniform price only, depth   64      GMW, auth. shares   64      79        31.58      6.265         0.591
+            scan seq, size  256  half gates, 2 servers    2       2         0.00      1.360         0.680
+            scan seq, size  256         auth. garbling    4       3        20.54      0.792         5.334
+            scan seq, size  256         auth. garbling   16       3       393.83      3.959        24.862
+            scan seq, size  256         auth. garbling  256       3    105673.47     67.304       413.050
+            scan seq, size  256      GMW, auth. shares    4    8721         1.70      1.919         0.904
+            scan seq, size  256      GMW, auth. shares   16    8721        21.20     38.308         3.719
+            scan seq, size  256      GMW, auth. shares  256    8721      4686.55  10413.955        58.986
+           scan seq, depth  256      GMW, auth. shares    4    4102         3.91      1.510         1.355
+           scan seq, depth  256      GMW, auth. shares   16    4102        57.87     30.138         5.500
+           scan seq, depth  256      GMW, auth. shares  256    4102     14009.04   8191.759        86.722
+        scan prefix, depth  256      GMW, auth. shares    4     173        42.32      3.566        11.471
+        scan prefix, depth  256      GMW, auth. shares   16     173       693.34     71.244        47.787
+        scan prefix, depth  256      GMW, auth. shares  256     173    175582.56  19372.362       761.543
+    scan tree (final only)  256      GMW, auth. shares    4     168         9.81      0.634         2.611
+    scan tree (final only)  256      GMW, auth. shares   16     168       155.45     12.605        10.503
+    scan tree (final only)  256      GMW, auth. shares  256     168     38819.83   3422.745       165.010
+     uniform price + fills  256  half gates, 2 servers    2       2         0.00      0.782         0.391
+     uniform price + fills  256         auth. garbling    4       3        17.50      0.124         4.407
+     uniform price + fills  256         auth. garbling   16       3       341.29      0.621        21.369
+     uniform price + fills  256         auth. garbling  256       3     92085.67     10.551       359.751
+ uniform price only, depth  256      GMW, auth. shares    4     103         0.56      0.044         0.152
+ uniform price only, depth  256      GMW, auth. shares   16     103         8.05      0.875         0.558
+ uniform price only, depth  256      GMW, auth. shares  256     103      1916.06    236.958         8.410
