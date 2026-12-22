@@ -15,7 +15,7 @@ with this file, this file is current.
 | wrong voters named on 2f agreeing votes; release from f + 1 right votes | §11.1, §12.1, §13.2 of the same report: nothing is released below 2f + 1 agreeing votes | Section 5, the count rule, equation (2), Table 2 |
 | packed release needs "96 of 100 and 1,904 of 2,000" votes | `PQTR/docs/reports/pqtr-mpc-pk.md` §9.1: these are limits of the decoder's parameters and no longer release conditions | not in the paper |
 | 26.8 kB and 4.5 kB per validator per key | `PQTR/docs/MPC_BENCH.txt`: 27,519 and 4,617 bytes | 27.5 kB and 4.6 kB, ratio 5.96 |
-| Theorem 2 with `unverified_relay_blames_honest`, `disputed_pair_not_delivered`, `abort_names_corrupt` | none of the three exists; `OUTLINE-NOTES.md`, "mpc-proof4: dispute theorem names" | Result 6 and Appendix A.7 with the names that exist |
+| Theorem 2, with three theorem names for the relay defect, the disputed pair and the abort | none of the three exists; `OUTLINE-NOTES.md`, "mpc-proof4: dispute theorem names" | Result 6 and Appendix A.7 with the names that exist |
 | a silent validator is blamed and slashed | `pqtr-mpc-improve.md` §12.2: two sets, only wrong posts are slashed | Section 4, "Blamed and absent" |
 | "No theorem covers the packed protocol" | `OUTLINE-NOTES.md`, "mpc-proof4: what the papers may state", part B | Result 7 and Appendix A.8: what is machine-checked, statement by statement, and that no theorem covers the whole |
 | the active theorem "discharged for one family of deviations", C2 and C3 not covered | `CR/lanes/L4-crypthol-games/report-isa-mpc-4.md`: `core_active_secure` with five error components | Result 3 |
@@ -34,7 +34,7 @@ Two things in the paper are argued by this rewrite and not taken from a source a
 ## 2. Evidence for what the paper states
 
 Numbers. Every number with a unit, and every table entry, is printed by
-`PQTR/docs/threshold-mlkem-checks/numbers.py` (output `numbers.out`: sizes of shares, degrees and quorums, the
+`PQTR/docs/threshold-mlkem-checks/numbers.py` (output `PQTR/docs/threshold-mlkem-checks/numbers.out`: sizes of shares, degrees and quorums, the
 error terms, the bounds of the packed release, the distance of z, the ratio 5.96) or is in
 `PQTR/docs/MPC_BENCH.txt`, which `PQTR/crates/pqtr-mpc/research/bench.sh` writes (traffic, rounds, aborted
 sessions, complaints, the opening on the chain, release times). The row for n = 2000 of Table 3 is from the last

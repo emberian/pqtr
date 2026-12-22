@@ -555,7 +555,7 @@
    "Title, style, build",
    "Revision 2",
    "Overlap with paper 1",
-   "^§\\d+ ",
+   "§\\d+ ",
    "Pending before Zenodo",
    "mpc-proof4: dispute theorem names"
   ],
@@ -1457,7 +1457,7 @@
     "cwd": "pqois/docs/design/scripts/atomic-commit",
     "cmd": "python3 -I run.py",
     "saved": "run.out",
-    "by_name": "about 18 minutes and 1 GB of memory"
+    "by_name": "20 to 45 minutes and 1 GB of memory"
    },
    {
     "id": "tables",

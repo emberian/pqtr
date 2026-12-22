@@ -44,8 +44,8 @@ the editorial pass, "Pending before Zenodo") are superseded by it.
 
 Roots:
 - `PQTR/` = this repository, branch `dev`.
-- `CR/` = `docs/papers/consensus-release/` in the dregg-winter-workshop repository (lane reports under `CR/lanes/`,
-  theories under `CR/isabelle/`).
+- `CR/` = `docs/papers/consensus-release/` in the dregg-winter-workshop repository (lane reports under its lanes directory,
+  theories under its isabelle directory).
 - `mirror` = the local IACR ePrint mirror; `paperbin` = the local paper library.
 
 Tags: **RAN-LANE** a lane ran it and I read the lane's report (I re-ran nothing in this draft). **PROVED** an Isabelle
