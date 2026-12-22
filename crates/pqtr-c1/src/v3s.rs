@@ -274,7 +274,7 @@ pub fn masked_combinations(n: usize, f: usize, q: u64, coords: usize, tail_bits:
     let mut lhs = Natural::binomial(n.saturating_sub(1) as u64, f as u64 + 2);
     lhs.shl(tail_bits);
     let mut rhs = Natural::from(1);
-    let mut t = 0;
+    let mut t = 0usize;
     while lhs.exceeds(&rhs) {
         lhs.mul_small(coords as u64);
         rhs.mul_small(q);
