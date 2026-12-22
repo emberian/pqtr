@@ -445,8 +445,10 @@ Pad grants sent per validator per epoch & 3.3\,MB & 66.5\,MB \\
 layer is smaller than a bare precommit followed by a signed release, because the release's own signature is saved.
 By the measured sizes the two are equal near $n = 155$, and at $n = 2000$ the layer multiplies vote traffic by
 about 13. The setup is the larger cost. A validator sends 32.5 bytes to every other validator for every enumerated
-round, whether or not the round ever happens: 3.3\,MB per epoch at $n = 100$ and 66.5\,MB at $n = 2000$. Timings
-were single runs and are not reported.
+round, whether or not the round ever happens: 3.3\,MB per epoch at $n = 100$ and 66.5\,MB at $n = 2000$. Wrapping
+each share under a per-round ML-KEM key from a committed schedule~\cite{arlynx2026ceremony} would remove the
+pairwise setup at 1,120 bytes per recipient in every vote, which is 112\kB{} per vote at $n = 100$. That variant
+is arithmetic and is not built. Timings were single runs and are not reported.
 
 \para{Limits.} The layer seals a slot until its outcome can no longer lose, which may be long before any validator
 decides. It has no security proof. Three Isabelle statements are written: Lemma~\ref{lem:round}, the layer as an
@@ -643,8 +645,9 @@ also absorb any distance between a protocol's $\rho$ and the seed FIPS~203 would
 that $\rho$ is close to uniform.
 
 Whether a protocol realizes this functionality is outside this paper. The companion paper reports a perfect
-simulation of its key-generation session under adaptive corruption with erasures, with stated limits. That result
-is in the budgeted release game of this section. It is not composed with the consensus model or with the
+simulation of a model of its core session under adaptive corruption with erasures, including aborted attempts and
+blinded check values, with stated limits. It has no finished proof against parties that deviate. Its simulation
+result is in the budgeted release game of this section. It is not composed with the consensus model or with the
 random-oracle step below, so no single statement yet covers a protocol-generated key from end to end.
 
 \subsection{Consensus coupling}\label{sec:coupling}
@@ -830,6 +833,12 @@ the key once, which is why release is plain reconstruction and the work moves to
 generation~\cite{arlynx2026keygen}. Ladon~\cite{sedghighadikolaei2027ladon} applies a post-quantum threshold KEM to
 key management for confidential computing. We have read only its abstract.
 
+\para{Release without a shared key.} A second companion paper~\cite{arlynx2026ceremony} studies the construction
+with no key generation at all. Each validator commits to a schedule of its own ML-KEM keys, one per named event, a
+sender encapsulates one share to each validator's key, and a release is a seed. Ciphertexts are linear in the
+committee, and the sender chooses the threshold and the committee. Its members release only after their own
+decision, which is rule~(a) of this paper.
+
 \para{Finality before disclosure.} Lie and Marsh~\cite{lie2026finality} study authentication on a ledger whose
 verifier reads the finalized transcript. Their game, LA-EUF, places every honest event in a public pending pool
 before inclusion and lets the adversary order, censor and finalize. Finality is an abstract monotone prefix, with an
@@ -991,7 +1000,8 @@ conclusions and the six-round execution transfer to it by a separate argument. T
 \para{Rule (b).} Proposition~\ref{prop:later} is argued from a machine-checked statement and is not one. The
 coupled game for rule~(b) is proved for a fixed decapsulation function and not in the random-oracle model. The
 per-round layer has no proof, and the theories that state its consensus side were not yet checked. Rule~(b) needs a
-sharing of degree $2f$.
+sharing of degree $2f$. The companion protocol produces degree $f$, and reports two prototypes that aim at
+$2f$~\cite{arlynx2026keygen}.
 
 \para{Liveness and availability.} No theorem says that a decided slot's key becomes available. The slow path and
 the interplay of release with vote-extension rules are untested against a real chain.

@@ -75,10 +75,7 @@ their rows in the sections below.
 
 ### Pending before Zenodo (current list; replaces the list at the end)
 
-1. **Paper 2 reference is a placeholder.** `arlynx2026keygen` has my invented title "Dealer-Free Key Generation for
-   Threshold ML-KEM" and "in preparation". Set the real title, and check that paper 2 states what paper 1 attributes to
-   it: stock FIPS 203 keys, bits from opened squares, blame by replay, a perfect simulation under adaptive corruption
-   with erasures "with stated limits", sharing degree f.
+1. **Companion references are set; the companions' references to this paper are stale.** See "Revision 3a" below.
 2. **Companion archive does not exist.** The two sessions are committed in the workshop repository; `Round_Key.thy` and
    `Round_Pad.thy` are untracked there; the scripts are in lane directories; the review reports contain machine names
    and local paths and need a pass.
@@ -106,6 +103,47 @@ their rows in the sections below.
 14. **Length.** 14 pages, the top of the target. First candidates to cut: "Toward a quantum statement" (§5.1) and the
     ABC++ paragraph, about half a page together.
 15. **DOI line** under the affiliation once the deposit exists; **disclosure wording** is ember's to set.
+
+### Revision 3a (companion papers exist)
+
+Paper 2 is "Stock ML-KEM Keys Without a Dealer" (`PQTR/papers/threshold-mlkem/main.tex`, `7c907c0`); paper 3 is
+"Threshold Release Without a Ceremony" (`PQTR/papers/silent-release/main.tex`, `7689fc5`). `arlynx2026keygen` now
+carries paper 2's title and subtitle; new entry `arlynx2026ceremony` for paper 3.
+
+What paper 1 attributes to paper 2, checked against its text (READ-ME abstract, §1–§3, §5 "Blame by replay", §7.1
+"Unpacked", §8 "What is proved" with its theorem table, first paragraph of §11):
+
+| Paper 1 says | Paper 2 |
+|---|---|
+| dealer-free protocol, stock FIPS 203 key pairs | abstract; §3 "What stock means" (passes the input checks; not the standard's KeyGen; no seed form) |
+| each bit from the opened square of a shared uniform nonzero value | §3 "Bits", Lemma `square_and_bit` |
+| blame by replay | §5; Theorem "dispute rules" (the dispute theory is in the coupling session, as Table 5's caption says) |
+| functionality: public ρ, exact centred-binomial secret, Shamir sharing, opened squares in the view | table rows 1–3 (`mpc_pool_exact`, `mpc_release_secure`); sharing degree is f there, d in our game |
+| perfect simulation under adaptive corruption with erasures, with stated limits | rows 4–6. **Wording changed in §4.2**: it is "a model of its core session", "including aborted attempts and blinded check values", and "no finished proof against parties that deviate" (row 10: the instance failed its build). |
+| not composed with the consensus model or the oracle step | §8.5 "What the statements do not add up to" says the same |
+| built together at one revision | §8.5 last paragraph (13.5 minutes) |
+| degree f; two prototypes aiming at 2f | §2 "Goals", §11. Cited in §6 "Rule (b)". |
+
+Paper 3 is cited twice. Related work, new paragraph "Release without a shared key": per-member committed key
+schedules, one share per member, release is a seed, linear ciphertexts, sender-chosen threshold and committee, and its
+members release only after their own decision (READ-ME its abstract, §1, and the lines that cite this paper: 141,
+165–170, 836, 1126–1130). §3.4 "Cost": wrapping under a per-round ML-KEM key from a committed schedule would remove the
+pad grants at 1,120 B per recipient per vote, 112 kB per vote at n = 100. That figure is INFERRED in
+`pqtr-roundkey.md` §0 item 6 and §8 from the wire contract; the paper says "arithmetic and is not built". Paper 1 has
+no other mention of construction A or of sender-chosen release.
+
+**For the other two lanes (I did not edit their files):**
+- Paper 2's `arlynx2026when` entry has this paper's old subtitle ("... vote timing, a machine-checked reduction to
+  ML-KEM, and dealer-free key generation"). It is now "Post-quantum release on consensus outcomes: vote timing,
+  binding, and a machine-checked reduction to ML-KEM".
+- Paper 2 §1 says this paper "gives a short account of the protocol"; it now gives one paragraph (§2) and no account
+  of rounds. Paper 2 §8 says "Three sessions are described in the companion paper" (two are; the third is mentioned)
+  and "The companion paper states this theorem with five limits" (the adaptive theorem and its limits are no longer
+  in paper 1). "Row 3 is the companion paper's first theorem" is still right (Theorem 4, the first theorem
+  environment). Its sentence that paper 1 proves the derived-z step in the random-oracle model is right
+  (`derived_z_cca`).
+- Paper 3's uses of this paper (rule (a); precommits in different rounds; "the conditions of the companion paper")
+  all hold against the current text.
 
 ## Revision 2 (after `a6daaa5`)
 
