@@ -1,0 +1,11 @@
+| m | t | etx (slot) | cell adds | ticket key | release, all 4 | release {0,1} | release {0,2} | etx (ticket-bound) | stamp | seed release | etx (pads) | pad |
+| 16 | 11 | 18125 | 5339 | 1335 | 128 | 160 | 229 | 18120 | 4671 | 146 | 18591 | 3381 |
+m = 16: 0.1 s for everything, 4.4 ms to open with 11 releases; lane 10
+| 128 | 86 | 143565 | 5339 | 1335 | 128 | 160 | 229 | 143560 | 4671 | 146 | 147615 | 3381 |
+m = 128: 0.5 s for everything, 12.4 ms to open with 86 releases; lane 10
+| 255 | 170 | 285805 | 5339 | 1335 | 128 | 160 | 229 | 285800 | 4671 | 146 | 293919 | 3381 |
+m = 255: 1.7 s for everything, 37.2 ms to open with 170 releases; lane 10
+| 256 | 171 | 286925 | 5339 | 1335 | 128 | 160 | 229 | 286920 | 4671 | 146 | - | - |
+m = 256: 1.9 s for everything, 23.8 ms to open with 171 releases; lane 10
+| 512 | 342 | 573645 | 5339 | 1335 | 128 | 160 | 229 | 573640 | 4671 | 146 | - | - |
+m = 512: 5.2 s for everything, 162.7 ms to open with 342 releases; lane 10

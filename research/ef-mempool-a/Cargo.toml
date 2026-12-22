@@ -1,0 +1,24 @@
+# Prototype: an encrypted mempool in the shape of ethresear.ch topic 26040, on committed
+# ML-KEM schedules in place of threshold IBE. A separate workspace: nothing in `crates/`
+# depends on it. It reads `pqtr-sched` and `pqtr-core` and does not modify them.
+[workspace]
+
+[package]
+name = "ef-mempool-a"
+edition = "2024"
+version = "0.0.0"
+publish = false
+
+[dependencies]
+pqtr-sched = { path = "../../crates/pqtr-sched" }
+pqtr-core = { path = "../../crates/pqtr-core" }
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+zeroize = "1.9"
+getrandom = "0.4"
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+
+[profile.test]
+opt-level = 2

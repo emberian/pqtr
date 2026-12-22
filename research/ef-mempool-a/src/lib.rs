@@ -1,0 +1,18 @@
+//! An encrypted mempool in the shape of G. Herold's sketch (ethresear.ch
+//! topic 26040), with committed per-slot ML-KEM schedules in place of
+//! threshold IBE. A toy: a block tree with forks, tickets, a payload
+//! timeliness committee, the `etx_seen` bitfield, a release committee and
+//! a circuit breaker. See REPORT.md beside this crate.
+//!
+//! Three ways to bind a ciphertext to a fork are built:
+//! * [slot]: keys per (slot of the ticket block, ticket index), committed
+//!   ahead; a member releases the cover of the seen tickets.
+//! * [ticketbound]: keys per ticket, fetched from each member when the
+//!   ticket is made; a member releases one seed per seen ticket.
+//! * [shares]: the committed keys of [slot], but a member decapsulates the
+//!   one ciphertext on record and releases a pad bound to it.
+#![forbid(unsafe_code)]
+pub mod chain;
+pub mod shares;
+pub mod slot;
+pub mod ticketbound;

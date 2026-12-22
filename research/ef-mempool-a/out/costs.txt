@@ -1,0 +1,36 @@
+1. One encrypted transaction (threshold layer only, 32-byte payload)
+| N | t = ceil(2N/3) | to stall: N-t+1 | ML-KEM-768 wraps | in blobs | ML-KEM-512 wraps | compact wraps, static | compact wraps, two keys | C1 v2 IBE (n = 100 profile) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 67 | 34 | 112.2 kB | 0.86 | 80.2 kB | 7.8 kB | 14.2 kB | 74.4 kB |
+| 128 | 86 | 43 | 143.6 kB | 1.10 | 102.6 kB | 9.6 kB | 17.8 kB | 74.4 kB |
+| 256 | 171 | 86 | 286.9 kB | 2.19 | 205.0 kB | 17.8 kB | 34.2 kB | 74.4 kB |
+| 512 | 342 | 171 | 573.6 kB | 4.38 | 409.8 kB | 34.2 kB | 67.0 kB | 74.4 kB |
+| 1024 | 683 | 342 | 1.15 MB | 8.75 | 819.4 kB | 67.0 kB | 132.5 kB | 74.4 kB |
+| 2000 | 1334 | 667 | 2.24 MB | 17.09 | 1.60 MB | 129.4 kB | 257.4 kB | 74.4 kB |
+
+2. Per slot, k seen tickets: bytes that every validator must receive
+| N | k | encrypted transactions | Mbit/s over a 12 s slot | cover releases, all N (prefix, d = 13) | pad or seed releases, all N (32 B each) | ticket keys of the N-t members that may stay silent |
+|---:|---:|---:|---:|---:|---:|---:|
+| 128 | 16 | 2.30 MB | 1.5 | 86.0 kB | 65.5 kB | 795.6 kB |
+| 128 | 64 | 9.19 MB | 6.1 | 77.8 kB | 262.1 kB | 3.18 MB |
+| 128 | 256 | 36.75 MB | 24.5 | 69.6 kB | 1.05 MB | 12.73 MB |
+| 256 | 16 | 4.59 MB | 3.1 | 172.0 kB | 131.1 kB | 1.61 MB |
+| 256 | 64 | 18.36 MB | 12.2 | 155.6 kB | 524.3 kB | 6.44 MB |
+| 256 | 256 | 73.45 MB | 49.0 | 139.3 kB | 2.10 MB | 25.76 MB |
+| 512 | 16 | 9.18 MB | 6.1 | 344.1 kB | 262.1 kB | 3.22 MB |
+| 512 | 64 | 36.71 MB | 24.5 | 311.3 kB | 1.05 MB | 12.88 MB |
+| 512 | 256 | 146.85 MB | 97.9 | 278.5 kB | 4.19 MB | 51.53 MB |
+
+3. What a sender fetches before it can seal one ticket
+| N | slot keys with paths (1,271 + 32(bits + d), bits = 8, d = 13) | stamps, ML-DSA-65 signed | stamps, signature amortised over a batch (key 1,330 + 10 hashes) |
+|---:|---:|---:|---:|
+| 128 | 248.7 kB | 606.1 kB | 223.5 kB |
+| 256 | 497.4 kB | 1.21 MB | 447.0 kB |
+| 512 | 994.8 kB | 2.42 MB | 894.0 kB |
+
+4. What a member computes and publishes alone, per period of 8,192 slots
+| tickets per slot | ML-KEM key generations | at 40 us each | registry record | key table if materialised |
+|---:|---:|---:|---:|---:|
+| 64 | 524,288 | 21 s | 56 B | 0.62 GB |
+| 256 | 2,097,152 | 84 s | 56 B | 2.48 GB |
+| 1024 | 8,388,608 | 336 s | 56 B | 9.93 GB |
