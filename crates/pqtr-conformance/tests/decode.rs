@@ -282,6 +282,60 @@ fn vector_boards_agree() {
     assert!(decoded > 80 && refused > 20 && split > 40, "{decoded} decoded, {refused} refused, {split} split");
 }
 
+/// The joint decoder against the model of it (`decode_columns` of Release_Decoder.thy, whose
+/// row decoder is the search and whose located set is an argument). The model's result must
+/// not depend on the located set, and must be the code's: nothing located, the wrong columns
+/// located, and an arbitrary set located.
+#[test]
+fn joint_decoder_agrees_with_its_model() {
+    let Some(mut r) = Runner::start(&["decode_columns4"]) else { return };
+    let mut rng = Rng::new(0xdec0_0007);
+    let (mut decoded, mut refused) = (0, 0);
+    for case in 0..200 {
+        let n = rng.range(1, 11) as usize;
+        let k = rng.range(1, n as u64 + 2) as usize;
+        let xs = points(&mut rng, n);
+        let polys: Vec<Vec<u16>> = (0..4).map(|_| poly(&mut rng, k - 1)).collect();
+        let mut cols: Vec<Vec<u16>> = xs.iter().map(|&x| polys.iter().map(|p| eval(p, x)).collect()).collect();
+        let radius = n.saturating_sub(k) / 2;
+        let mut touched = std::collections::BTreeSet::new();
+        for m in 0..4 {
+            let e = rng.below(radius as u64 + 2) as usize;
+            if case % 2 == 0 && m > 0 {
+                continue;
+            }
+            for j in rng.subset(n, e.min(n)) {
+                cols[j][m] = (cols[j][m] + rng.range(1, Q as u64) as u16) % Q;
+                touched.insert(j);
+            }
+        }
+        let fxs: Vec<F> = xs.iter().map(|&x| F(x)).collect();
+        let fcols: Vec<Vec<F>> = cols.iter().map(|c| c.iter().map(|&v| F(v)).collect()).collect();
+        let refs: Vec<&[F]> = fcols.iter().map(|c| &c[..]).collect();
+        let got = decode_columns(&fxs, k, &[F(0), F(7)], &refs, b"model")
+            .map(|(vals, bad)| (vals.iter().map(|v| v.0).collect::<Vec<_>>(), bad.into_iter().collect::<Vec<_>>()));
+        let arbitrary = rng.subset(n, rng.clone().below(n as u64 + 1) as usize);
+        let touched: Vec<usize> = touched.into_iter().collect();
+        for located in [&[][..], &touched[..], &arbitrary[..]] {
+            let req = Req::new("decode_columns4").list(located).list(&xs).tok(k).lists(&cols).list([0, 7]);
+            let reply = r.call(req.as_str());
+            let mut reply = Reply::new(&reply);
+            let want = reply.opt(|r| {
+                let vals: Vec<u16> = r.list(|r| r.ints()).into_iter().flatten().map(|v| v as u16).collect();
+                let bad: Vec<usize> = r.ints().into_iter().map(|j| j as usize).collect();
+                (vals, bad)
+            });
+            reply.end();
+            assert_eq!(got, want, "case {case}: located = {located:?}, xs = {xs:?}, k = {k}, cols = {cols:?}");
+        }
+        match got {
+            Some(_) => decoded += 1,
+            None => refused += 1,
+        }
+    }
+    assert!(decoded > 60 && refused > 30, "{decoded} decoded, {refused} refused");
+}
+
 /// The interpolation matrix against the Lagrange interpolation polynomial.
 #[test]
 fn interpolation_agrees() {

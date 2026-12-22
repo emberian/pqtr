@@ -62,7 +62,11 @@ impl Runner {
     pub fn call(&mut self, request: &str) -> String {
         match self.try_call(request) {
             Ok(r) => r,
-            Err(e) => panic!("runner: {e}\nrequest: {request}"),
+            Err(e) => {
+                // a request can be thousands of tokens: show its start
+                let shown: String = request.chars().take(400).collect();
+                panic!("runner: {e}\nrequest ({} characters): {shown}", request.len())
+            }
         }
     }
 
@@ -72,7 +76,7 @@ impl Runner {
         self.stdin.flush().expect("runner stdin");
         let mut line = String::new();
         let n = self.stdout.read_line(&mut line).expect("runner stdout");
-        assert!(n > 0, "the runner exited; request: {request}");
+        assert!(n > 0, "the runner exited on a request of {} characters", request.len());
         let line = line.trim_end();
         match line.strip_prefix("ok") {
             Some(rest) => Ok(rest.trim_start().to_string()),
