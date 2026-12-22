@@ -309,13 +309,11 @@ impl Ntt62 {
         let zq = self.zq;
         let mut len = 1usize;
         while len < self.d {
-            let mut k = self.d / (2 * len);
-            for block in a.chunks_exact_mut(2 * len) {
+            for (k, block) in (self.d / (2 * len)..).zip(a.chunks_exact_mut(2 * len)) {
                 let zeta = Factor {
                     w: self.zw_inv[k],
                     shoup: self.zs_inv[k],
                 };
-                k += 1;
                 let (lo, hi) = block.split_at_mut(len);
                 for (x, y) in lo.iter_mut().zip(hi) {
                     // x, y < 2q on entry and on exit.

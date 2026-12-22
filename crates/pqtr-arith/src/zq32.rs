@@ -371,10 +371,8 @@ impl Ntt32 {
         let zq = self.zq;
         let mut len = self.d >> self.layers;
         while len < self.d {
-            let mut k = self.d / (2 * len);
-            for block in a.chunks_exact_mut(2 * len) {
+            for (k, block) in (self.d / (2 * len)..).zip(a.chunks_exact_mut(2 * len)) {
                 let zeta = self.zeta_inv(k);
-                k += 1;
                 let (lo, hi) = block.split_at_mut(len);
                 for (x, y) in lo.iter_mut().zip(hi) {
                     // x, y < 2q on entry and on exit.

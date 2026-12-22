@@ -17,8 +17,8 @@ CASES = [
     ("lib.rs", [("if seen[r.member]", "if false")], "tests::release_mutations"),
     ("cipher.rs", [("if c.header(&self.id, &tape) != header", "if false")],
      "cipher::tests::reauthenticated_absent_wrap"),
-    # Shares 2 and 3 are the same evaluation.
-    ("field.rs", [("(rows, targets)", "(rows, &targets.iter().map(|x| x & !1).collect::<Vec<_>>())")],
+    # Shares 14 and 31 are the same evaluation.
+    ("field.rs", [("(rows, targets)", "(rows, &targets.iter().map(|x| x & 14).collect::<Vec<_>>())")],
      "field::tests::privacy_rank"),
     # Registration. The first is the prototype's assumption: no proof checked.
     ("lib.rs", [("if !proof::Ctx::new(self, self.shape).verify(&statement, &columns, &posted.proof) {",

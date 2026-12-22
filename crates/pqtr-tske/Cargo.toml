@@ -15,3 +15,6 @@ zeroize = "1.9"
 # A read-only view of a consensus node's private state (`bft::Node::conformance_view`), for
 # the tests of pqtr-conformance that compare the node with the model's step function.
 conformance = []
+
+[lints]
+workspace = true

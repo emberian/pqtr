@@ -8,3 +8,10 @@ edition = "2021"
 [profile.release]
 opt-level = 3
 codegen-units = 1
+
+# The root workspace's lint table (scripts/lint-table.py compares them).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+needless_range_loop = "allow"

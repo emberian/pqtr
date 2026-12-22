@@ -16,3 +16,6 @@ pqtr-tske = { path = "../pqtr-tske", features = ["conformance"] }
 pqtr-sched = { path = "../pqtr-sched", features = ["conformance"] }
 pqtr-c1 = { path = "../pqtr-c1" }
 zeroize = "1.9"
+
+[lints]
+workspace = true

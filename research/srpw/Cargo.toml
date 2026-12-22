@@ -15,3 +15,10 @@ libm = "0.2"
 
 [profile.test]
 opt-level = 3
+
+# The root workspace's lint table (scripts/lint-table.py compares them).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+needless_range_loop = "allow"

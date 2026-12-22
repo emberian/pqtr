@@ -5,7 +5,11 @@ version.workspace = true
 publish.workspace = true
 
 [dependencies]
+pqtr-arith = { path = "../../../crates/pqtr-arith" }
 pqtr-core = { path = "../../../crates/pqtr-core" }
 pqtr-mpc = { path = "../../../crates/pqtr-mpc" }
 libcrux-sha3 = "0.0.13"
 getrandom = "0.4"
+
+[lints]
+workspace = true

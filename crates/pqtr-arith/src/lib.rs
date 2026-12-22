@@ -12,6 +12,7 @@
 
 pub mod gf16;
 pub mod linear2;
+pub mod rs;
 #[allow(unsafe_code)]
 pub mod simd;
 pub mod ternary;

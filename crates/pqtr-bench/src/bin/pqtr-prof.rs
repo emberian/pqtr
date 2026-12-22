@@ -11,6 +11,8 @@
 //! validator's check of every dealing of a session, in wall and CPU seconds for each thread
 //! count. `--pin` (Linux) spreads the process's threads over the listed CPUs, one each in
 //! turn, for cores that the scheduler does not balance (isolated benchmark cores).
+#![allow(unsafe_code)] // clocks and thread placement, by the operating system's calls
+
 use pqtr_bench::{cpu_secs, prefer_fast_cores};
 use pqtr_c1::dealing::{self, DealingSpec, Received};
 use pqtr_c1::gauss::ShakeRng;
@@ -92,7 +94,10 @@ fn c1(op: &str, n: usize, secs: f64) {
     } else {
         let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, &mut rng);
         repeat(
-            &format!("{op} {} n={n} (one dealing alone, with its challenges)", params.name),
+            &format!(
+                "{op} {} n={n} (one dealing alone, with its challenges)",
+                params.name
+            ),
             secs,
             |_| {
                 let got = dealing::receive(
@@ -194,7 +199,10 @@ fn c1_pool(op: &str, n: usize) {
     let start = Instant::now();
     let (roster, keys) = trusted_setup(n, &[7; 32]);
     let sh = ShamirCtx::new(params.q, n);
-    println!("{op}: setup for n={n} in {:.1} s", start.elapsed().as_secs_f64());
+    println!(
+        "{op}: setup for n={n} in {:.1} s",
+        start.elapsed().as_secs_f64()
+    );
     let recipient = n / 2;
     // The header and the recipient's envelope of each dealer; the rest of a dealing is
     // dropped as soon as it is made.
@@ -218,13 +226,21 @@ fn c1_pool(op: &str, n: usize) {
     let fresh = |made: Vec<(Signed<DealHeader>, Envelope)>| -> Vec<(Signed<DealHeader>, Envelope)> {
         made.into_iter()
             .map(|(h, e)| {
-                let Signed { body, signer, sig, .. } = h;
+                let Signed {
+                    body, signer, sig, ..
+                } = h;
                 (Signed::from_parts(body, signer, sig), e)
             })
             .collect()
     };
     made = fresh(made);
-    let hashed: usize = made[0].0.body.proofs.iter().map(|p| 32 + 8 * p.v_coeffs.len()).sum();
+    let hashed: usize = made[0]
+        .0
+        .body
+        .proofs
+        .iter()
+        .map(|p| 32 + 8 * p.v_coeffs.len())
+        .sum();
     let (valid, cpu) = cpu_secs(|| made.iter().filter(|(h, _)| h.verify(&roster)).count());
     assert_eq!(valid, count);
     println!(
@@ -253,7 +269,11 @@ fn c1_pool(op: &str, n: usize) {
                 digest = pqtr_core::keccak(&[&digest, &bytes]);
             }
         }
-        assert_eq!(*first.get_or_insert(digest), digest, "same shares for every thread count");
+        assert_eq!(
+            *first.get_or_insert(digest),
+            digest,
+            "same shares for every thread count"
+        );
         println!(
             "{op} {} n={n} dealings={count} threads={threads}: {wall:.3} s wall, {cpu:.3} CPU-s, {:.3} ms CPU per dealing",
             params.name,
@@ -372,7 +392,8 @@ fn tske(op: &str, n: usize, secs: f64) {
                 .map(|i| Validator::new(setup.clone(), i as u16, keys[i].clone(), [i as u8; 32]))
                 .collect();
             std::hint::black_box(
-                run_dkg(&setup, honest, &mut Silent, ([1; 32], [2; 32], [3; 32])).expect("honest run"),
+                run_dkg(&setup, honest, &mut Silent, ([1; 32], [2; 32], [3; 32]))
+                    .expect("honest run"),
             );
         },
     );

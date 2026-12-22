@@ -405,9 +405,10 @@ fn challenge(label: &[u8], seed: &Hash, n: usize) -> Vec<F> {
 fn closed_leaves(ch3: &Hash, p: &Params) -> Vec<usize> {
     let mut bytes = vec![0u8; 2 * p.tau];
     libcrux_sha3::shake128_ema(&mut bytes, &[b"slotkeys/v1/open".as_slice(), ch3].concat());
-    bytes
-        .chunks_exact(2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize & ((1 << p.log_n) - 1))
+    let (pairs, _) = bytes.as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|b| u16::from_le_bytes(*b) as usize & ((1 << p.log_n) - 1))
         .collect()
 }
 
@@ -1073,7 +1074,8 @@ mod tests {
         let st = statement(ek);
         let dealt = deal(&p, &st, &s, &mut Drbg::new([8; 32]), &test_pair_key);
         assert!(verify(&p, &st, &dealt.dealing).is_ok());
-        let mutations: Vec<Box<dyn Fn(&mut Dealing)>> = vec![
+        type Mutation = Box<dyn Fn(&mut Dealing)>;
+        let mutations: Vec<Mutation> = vec![
             Box::new(|d| d.commitments[0][0] ^= 1),
             Box::new(|d| d.combos[0][0] = d.combos[0][0] + ONE),
             Box::new(|d| d.combos[1][2] = d.combos[1][2] + ONE),

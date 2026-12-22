@@ -296,6 +296,7 @@ pub fn header_wire_bytes(spec: &DealingSpec) -> usize {
 /// dealing exactly as a v2 validator does (`dealing::receive`) and `on_share` gets the accepted
 /// x-shares. `dealers` limits how many committee members deal (for measuring one dealing of a
 /// large profile); a pool is usable only when all of them did.
+#[allow(clippy::too_many_arguments)] // a measurement harness: the setup, then what to run
 pub fn run_dealing(
     spec: &DealingSpec,
     shamir: &ShamirCtx,

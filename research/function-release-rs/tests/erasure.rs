@@ -1,6 +1,7 @@
 //! Erasure, as the allocator sees it. This binary runs under the crate's
 //! wiping allocator over a probe that keeps every live block in a list and
 //! looks at every block it gets back.
+#![allow(unsafe_code)] // the allocator
 use function_release::{Adversary, Config, Faults, Field, Mode, Order, Stock, Wiping};
 use pqtr_sched::{Kind, Slot, Tag};
 use std::alloc::{GlobalAlloc, Layout, System};

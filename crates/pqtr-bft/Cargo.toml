@@ -6,3 +6,6 @@ publish.workspace = true
 
 [dependencies]
 pqtr-core = { path = "../pqtr-core" }
+
+[lints]
+workspace = true

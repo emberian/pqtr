@@ -17,3 +17,6 @@ zeroize = "1.9"
 # Gives crates/pqtr-conformance public names for the crate-private functions it runs against
 # the models (`conformance` in src/lib.rs). Nothing else changes.
 conformance = []
+
+[lints]
+workspace = true

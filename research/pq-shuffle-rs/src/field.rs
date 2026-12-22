@@ -221,6 +221,7 @@ field!(G3, u8, 3, 0b1011, 1);
 field!(G8, u8, 8, 0x11d, 1);
 field!(G10, u16, 10, 0x409, 2);
 
+#[allow(unsafe_code)] // to move onto pqtr_arith::linear2
 mod kernel {
     #[cfg(target_arch = "x86_64")]
     mod x86 {

@@ -41,3 +41,6 @@ harness = false
 [[bench]]
 name = "arith"
 harness = false
+
+[lints]
+workspace = true

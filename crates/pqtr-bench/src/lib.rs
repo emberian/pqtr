@@ -6,6 +6,8 @@
 //! is the time the code actually ran. It still moves with cache pressure and
 //! with the core the scheduler picks, so compare figures from one run.
 
+#![allow(unsafe_code)] // clocks and thread placement, by the operating system's calls
+
 use criterion::Criterion;
 use criterion::measurement::{Measurement, ValueFormatter, WallTime};
 use std::time::Duration;

@@ -170,8 +170,10 @@ pub fn sample<E: Fe>(parts: &[&[u8]], count: usize) -> Vec<E> {
         let mut buf = vec![0u8; len];
         pqtr_core::shake256(parts, &mut buf);
         let limbs: Vec<F> = buf
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
             .filter(|&v| v < 19 * Q)
             .map(|v| F::reduce_u32(v as u32))
             .take(need)

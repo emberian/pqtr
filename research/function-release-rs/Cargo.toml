@@ -16,3 +16,10 @@ zeroize = "1.9"
 # The harness of tests/conformance.rs, which runs a batch against code generated from the
 # Isabelle model (crates/pqtr-conformance/scripts/build-runner.sh builds that runner).
 pqtr-conformance = { path = "../../crates/pqtr-conformance" }
+
+# The root workspace's lint table (scripts/lint-table.py compares them).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+needless_range_loop = "allow"

@@ -330,11 +330,16 @@ fn challenges_expanded_side_by_side_match_c1() {
             let mut packed = vec![vec![0u8; dim.div_ceil(4)]; count];
             let mut row = vec![0i8; dim];
             for j in 0..rows {
-                let mut outs: Vec<&mut [u8]> = packed.iter_mut().map(|b| b.as_mut_slice()).collect();
+                let mut outs: Vec<&mut [u8]> =
+                    packed.iter_mut().map(|b| b.as_mut_slice()).collect();
                 lanes.fill(&mut outs);
                 for (l, bytes) in packed.iter().enumerate() {
                     ternary::unpack_row(bytes, &mut row);
-                    assert_eq!(theirs[l].row(j), &row[..], "{rows}x{dim}, lane {l} of {count}");
+                    assert_eq!(
+                        theirs[l].row(j),
+                        &row[..],
+                        "{rows}x{dim}, lane {l} of {count}"
+                    );
                 }
             }
         }
@@ -378,7 +383,10 @@ fn check_pins(got: &[(String, String)]) {
             wrong += 1;
         }
     }
-    assert_eq!(wrong, 0, "outputs differ from the pinned digests (printed above)");
+    assert_eq!(
+        wrong, 0,
+        "outputs differ from the pinned digests (printed above)"
+    );
 }
 
 #[rustfmt::skip]
@@ -541,7 +549,8 @@ fn c1_v3s_outputs_are_pinned() {
         let tamper = |shares: &mut [Vec<u64>]| {
             shares[victim][dim - 1] = (shares[victim][dim - 1] + 1) % p.q;
         };
-        let dealers: [(&str, Option<&dyn Fn(&mut [Vec<u64>])>); 2] =
+        type Tamper<'a> = &'a dyn Fn(&mut [Vec<u64>]);
+        let dealers: [(&str, Option<Tamper>); 2] =
             [("honest", None), ("one-wrong-share", Some(&tamper))];
         for (label, tamper) in dealers {
             let mut stream = ShakeRng::from_parts(&[b"pin/deal", &seed]);
@@ -692,7 +701,11 @@ fn c1_dealings_are_pinned() {
                 // Someone else's envelope, and none.
                 receive(&mut pin, 0, Some(&dealt.envelopes[1]));
                 receive(&mut pin, 0, None);
-                let want = if label == "honest" { vec![] } else { vec![victim] };
+                let want = if label == "honest" {
+                    vec![]
+                } else {
+                    vec![victim]
+                };
                 assert_eq!(complaints, want, "{} {kind} {label}", p.name);
                 got.push((format!("dealing/{}/n{n}/{kind}/{label}", p.name), pin.hex()));
             }
@@ -756,8 +769,17 @@ fn dealings_checked_together_match_one_at_a_time() {
             let blocks = spec.blocks.len();
             // What each dealer does to the share or the envelope of `me`.
             let faults = [
-                "none", "share-first-block", "none", "share-last-block", "no-envelope", "none",
-                "other-envelope", "forged-header", "none", "garbled-envelope", "blinding-share",
+                "none",
+                "share-first-block",
+                "none",
+                "share-last-block",
+                "no-envelope",
+                "none",
+                "other-envelope",
+                "forged-header",
+                "none",
+                "garbled-envelope",
+                "blinding-share",
             ];
             let mut dealt = Vec::new();
             for (k, &dealer) in spec.dealers.iter().enumerate() {
@@ -800,10 +822,17 @@ fn dealings_checked_together_match_one_at_a_time() {
                     "blinding-share" => {
                         // A committed envelope whose blinding share is off by one: sealed
                         // again under the pairwise key, as only the dealer can.
-                        let mut mine: Vec<_> = d.openings.iter().map(|blk| blk[me].clone()).collect();
+                        let mut mine: Vec<_> =
+                            d.openings.iter().map(|blk| blk[me].clone()).collect();
                         mine[0].y_share[3] = (mine[0].y_share[3] + 1) % p.q;
                         let refs: Vec<_> = mine.iter().collect();
-                        let ct = dealing::seal_openings(&spec, &keys[dealer].pair_out[me], dealer, me, &refs);
+                        let ct = dealing::seal_openings(
+                            &spec,
+                            &keys[dealer].pair_out[me],
+                            dealer,
+                            me,
+                            &refs,
+                        );
                         d.envelopes[me].ct = std::sync::Arc::new(ct);
                         d.recommit(&sh, &keys[dealer]);
                     }
@@ -854,7 +883,12 @@ fn dealings_checked_together_match_one_at_a_time() {
                 for r in dealing::receive_many(&spec, &sh, &roster, &keys[me], &incoming, threads) {
                     pin_received(&mut together, &r);
                 }
-                assert_eq!(together.hex(), alone.hex(), "{} {kind}, {threads} threads", p.name);
+                assert_eq!(
+                    together.hex(),
+                    alone.hex(),
+                    "{} {kind}, {threads} threads",
+                    p.name
+                );
                 let mut state = DealingState::new(spec.clone());
                 let complaints = state.on_dealings(&sh, &roster, &keys[me], &incoming, threads);
                 assert_eq!(complaints.len(), complaints_alone.len());

@@ -1,46 +1,51 @@
 //! Reed–Solomon view of a vector of check values: is it a polynomial of degree at most `d` on
 //! the recipients' points, and if not, which positions are off (up to the unique-decoding radius).
 use crate::field::{Fe, eval};
+use pqtr_arith::rs::{Field, Points};
+use std::marker::PhantomData;
 
-pub struct Code<E: Fe> {
-    pub xs: Vec<E>,
-    pub degree: usize,
-    /// Barycentric weights `v_i = 1 / prod_{l != i} (x_i - x_l)`. For every polynomial `p` of
-    /// degree at most `n - 2`, `sum_i v_i p(x_i) = 0`; so `sum_i v_i x_i^j y_i` vanishes for
-    /// `j < n - degree - 1` exactly when `y` is a codeword.
-    weights: Vec<E>,
+struct Of<E>(PhantomData<E>);
+
+impl<E: Fe> Field for Of<E> {
+    type Element = E;
+    fn zero(&self) -> E {
+        E::ZERO
+    }
+    fn one(&self) -> E {
+        E::ONE
+    }
+    fn add(&self, a: E, b: E) -> E {
+        a.add(b)
+    }
+    fn sub(&self, a: E, b: E) -> E {
+        a.sub(b)
+    }
+    fn mul(&self, a: E, b: E) -> E {
+        a.mul(b)
+    }
+    fn inv(&self, a: E) -> E {
+        a.inv()
+    }
 }
 
-fn barycentric<E: Fe>(xs: &[E]) -> Vec<E> {
-    xs.iter()
-        .enumerate()
-        .map(|(i, &x)| {
-            xs.iter()
-                .enumerate()
-                .filter(|&(l, _)| l != i)
-                .fold(E::ONE, |a, (_, &y)| a.mul(x.sub(y)))
-                .inv()
-        })
-        .collect()
+pub struct Code<E: Fe> {
+    points: Points<Of<E>>,
+    degree: usize,
 }
 
 impl<E: Fe> Code<E> {
-    /// `None` unless there are more than `degree + 1` points: a polynomial of that degree passes
-    /// through any `degree + 1` values, so fewer points check nothing.
+    /// `None` unless the points are distinct and more than `degree + 1`: a polynomial of that
+    /// degree passes through any `degree + 1` values, so fewer points check nothing.
     pub fn new(xs: Vec<E>, degree: usize) -> Option<Self> {
         if xs.len() <= degree + 1 {
             return None;
         }
-        let weights = barycentric(&xs);
-        Some(Self {
-            xs,
-            degree,
-            weights,
-        })
+        let points = Points::new(Of(PhantomData), xs)?;
+        Some(Self { points, degree })
     }
 
     pub fn redundancy(&self) -> usize {
-        self.xs.len() - self.degree - 1
+        self.points.xs().len() - self.degree - 1
     }
 
     /// Errors located by [`Code::decode`]: half the redundancy.
@@ -48,28 +53,9 @@ impl<E: Fe> Code<E> {
         self.redundancy() / 2
     }
 
-    fn syndromes(&self, y: &[E], count: usize) -> Vec<E> {
-        let mut acc: Vec<E> = y
-            .iter()
-            .zip(&self.weights)
-            .map(|(&a, &w)| a.mul(w))
-            .collect();
-        let mut out = Vec::with_capacity(count);
-        for _ in 0..count {
-            out.push(acc.iter().fold(E::ZERO, |s, &a| s.add(a)));
-            for (a, &x) in acc.iter_mut().zip(&self.xs) {
-                *a = a.mul(x);
-            }
-        }
-        out
-    }
-
     /// Exact: do all values lie on one polynomial of degree at most `degree`?
     pub fn is_codeword(&self, y: &[E]) -> bool {
-        assert_eq!(y.len(), self.xs.len());
-        self.syndromes(y, self.redundancy())
-            .iter()
-            .all(|s| s.is_zero())
+        self.points.is_codeword(self.degree + 1, y)
     }
 
     /// `count` vectors of the dual code from public coins, for [`Code::passes`].
@@ -80,9 +66,10 @@ impl<E: Fe> Code<E> {
                 let mut parts: Vec<&[u8]> = coins.to_vec();
                 parts.push(&index);
                 let r: Vec<E> = crate::field::sample(&parts, self.redundancy());
-                self.xs
+                self.points
+                    .xs()
                     .iter()
-                    .zip(&self.weights)
+                    .zip(self.points.weights())
                     .map(|(&x, &w)| w.mul(eval(&r, x)))
                     .collect()
             })
@@ -101,94 +88,25 @@ impl<E: Fe> Code<E> {
     }
 
     /// The positions at which `y` differs from the codeword nearest to it, if that codeword is
-    /// within [`Code::radius`]. The answer is checked: every other position lies on one polynomial
-    /// of degree at most `degree`.
+    /// within [`Code::radius`]: every other position lies on one polynomial of degree at most
+    /// `degree`.
     pub fn decode(&self, y: &[E]) -> Option<Vec<usize>> {
-        assert_eq!(y.len(), self.xs.len());
-        let t = self.radius();
-        let s = self.syndromes(y, 2 * t);
-        if s.iter().all(|x| x.is_zero()) && self.redundancy() == 2 * t {
-            return Some(Vec::new());
-        }
-        // Berlekamp–Massey: the shortest recurrence S_j + L_1 S_{j-1} + ... + L_e S_{j-e} = 0.
-        let (mut c, mut b) = (vec![E::ONE], vec![E::ONE]);
-        let (mut l, mut m, mut bb) = (0usize, 1usize, E::ONE);
-        for i in 0..s.len() {
-            let mut delta = s[i];
-            for k in 1..=l.min(c.len() - 1) {
-                delta = delta.add(c[k].mul(s[i - k]));
-            }
-            if delta.is_zero() {
-                m += 1;
-                continue;
-            }
-            let prev = c.clone();
-            let coef = delta.mul(bb.inv());
-            if c.len() < b.len() + m {
-                c.resize(b.len() + m, E::ZERO);
-            }
-            for (k, &bk) in b.iter().enumerate() {
-                c[k + m] = c[k + m].sub(coef.mul(bk));
-            }
-            if 2 * l <= i {
-                l = i + 1 - l;
-                b = prev;
-                bb = delta;
-                m = 1;
-            } else {
-                m += 1;
-            }
-        }
-        if l > t {
-            return None;
-        }
-        c.truncate(l + 1);
-        c.resize(l + 1, E::ZERO);
-        // L(z) = prod (1 - x_k z): x_i is an error position iff sum_m L_m x_i^(l-m) = 0.
-        let reversed: Vec<E> = c.iter().rev().copied().collect();
-        let bad: Vec<usize> = (0..self.xs.len())
-            .filter(|&i| eval(&reversed, self.xs[i]).is_zero())
-            .collect();
-        if bad.len() != l {
-            return None;
-        }
-        // Check the claim directly on the remaining positions.
-        let good: Vec<usize> = (0..self.xs.len())
-            .filter(|i| bad.binary_search(i).is_err())
-            .collect();
-        let base: Vec<E> = good[..self.degree + 1]
-            .iter()
-            .map(|&i| self.xs[i])
-            .collect();
-        let w = barycentric(&base);
-        for &i in &good[self.degree + 1..] {
-            // Lagrange evaluation at x_i from the base points.
-            let x = self.xs[i];
-            let mut full = E::ONE;
-            for &b in &base {
-                full = full.mul(x.sub(b));
-            }
-            let mut acc = E::ZERO;
-            for (k, &b) in base.iter().enumerate() {
-                acc = acc.add(y[good[k]].mul(w[k]).mul(x.sub(b).inv()));
-            }
-            if acc.mul(full) != y[i] {
-                return None;
-            }
-        }
-        Some(bad)
+        self.points.errors(self.degree + 1, y)
     }
 
     /// The value at 0 of the polynomial through the first `degree + 1` positions.
     pub fn at_zero(&self, y: &[E]) -> E {
-        let base = &self.xs[..self.degree + 1];
-        let w = barycentric(base);
-        let full = base.iter().fold(E::ONE, |a, &b| a.mul(E::ZERO.sub(b)));
-        let mut acc = E::ZERO;
-        for (k, &b) in base.iter().enumerate() {
-            acc = acc.add(y[k].mul(w[k]).mul(E::ZERO.sub(b).inv()));
-        }
-        acc.mul(full)
+        // On those points and 0, the weighted values of the polynomial sum to zero.
+        let k = self.degree + 1;
+        let mut xs = self.points.xs()[..k].to_vec();
+        xs.push(E::ZERO);
+        let points = Points::new(Of(PhantomData), xs).expect("distinct nonzero points");
+        let (last, weights) = points.weights().split_last().expect("not empty");
+        let sum = y
+            .iter()
+            .zip(weights)
+            .fold(E::ZERO, |s, (&y, &w)| s.add(y.mul(w)));
+        E::ZERO.sub(sum).mul(last.inv())
     }
 }
 

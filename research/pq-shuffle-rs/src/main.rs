@@ -10,6 +10,7 @@ use pq_shuffle::{field::*, net::Sent, online::*, prep::{self, Adversary, Deviati
 use pqtr_core::sha3_256;
 use std::time::Instant;
 
+#[allow(unsafe_code)] // getrusage
 fn cpu() -> f64 {
     // SAFETY: getrusage fills the struct it is given.
     let u = unsafe {

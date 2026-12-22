@@ -12,3 +12,6 @@ libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["ml
 libcrux-sha3 = "0.0.13"
 getrandom = "0.4"
 zeroize = "1.9"
+
+[lints]
+workspace = true

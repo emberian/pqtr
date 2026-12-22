@@ -88,7 +88,7 @@ pub fn sample(input: &[u8], n: usize) -> Vec<F> {
         let mut bytes = vec![0u8; candidates.div_ceil(2) * 3];
         libcrux_sha3::shake128_ema(&mut bytes, input);
         let mut out = Vec::with_capacity(n);
-        for b in bytes.chunks_exact(3) {
+        for b in bytes.as_chunks::<3>().0 {
             let x = b[0] as u16 | ((b[1] as u16 & 15) << 8);
             let y = (b[1] as u16 >> 4) | ((b[2] as u16) << 4);
             if x < Q {

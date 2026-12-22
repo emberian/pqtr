@@ -7,6 +7,7 @@
 //! This test binary has its own global allocator. While a set of 32-byte
 //! values is being watched, every block that is freed is searched for each
 //! of them first.
+#![allow(unsafe_code)] // the allocator
 use pqtr_sched::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;

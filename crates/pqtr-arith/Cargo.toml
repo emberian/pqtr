@@ -6,3 +6,6 @@ publish.workspace = true
 description = "Modular arithmetic, transforms and ternary projections shared by the pqtr crates."
 
 [dependencies]
+
+[lints]
+workspace = true

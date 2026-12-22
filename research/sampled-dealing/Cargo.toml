@@ -14,3 +14,10 @@ lto = "thin"
 
 [profile.test]
 opt-level = 2
+
+# The root workspace's lint table (scripts/lint-table.py compares them).
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+needless_range_loop = "allow"

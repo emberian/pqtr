@@ -30,11 +30,10 @@ static UNPACK: [[i8; 4]; 256] = {
 /// Unpack `row.len()` entries from `row.len().div_ceil(4)` bytes.
 pub fn unpack_row(packed: &[u8], row: &mut [i8]) {
     assert_eq!(packed.len(), row.len().div_ceil(4));
-    let mut quads = row.chunks_exact_mut(4);
-    for (quad, &b) in (&mut quads).zip(packed) {
-        quad.copy_from_slice(&UNPACK[b as usize]);
+    let (quads, rest) = row.as_chunks_mut::<4>();
+    for (quad, &b) in quads.iter_mut().zip(packed) {
+        *quad = UNPACK[b as usize];
     }
-    let rest = quads.into_remainder();
     if let Some(&b) = packed.last() {
         let n = rest.len();
         rest.copy_from_slice(&UNPACK[b as usize][..n]);

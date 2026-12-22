@@ -7,6 +7,17 @@ edition = "2024"
 version = "0.0.0"
 publish = false
 
+# `unsafe` is allowed in two modules, by an attribute there: pqtr-arith's vector kernels and
+# pqtr-core's batched Keccak (README.md, "How to work in this repository").
+# Loops over an index stay loops where several arrays, a power or a position in a matrix share
+# the index: the arithmetic here is written the way the papers index it.
+# scripts/lint-table.py keeps the copies of this table in the other workspaces equal to it.
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+needless_range_loop = "allow"
+
 [profile.release]
 codegen-units = 1
 lto = "thin"

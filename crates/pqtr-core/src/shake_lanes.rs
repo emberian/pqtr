@@ -189,7 +189,8 @@ fn vector_group(inputs: &[&[u8]]) -> Option<Group> {
     None
 }
 
-/// The only `unsafe` code in this crate: calls into functions compiled for
+/// The only `unsafe` code in this crate, and one of the two places where the
+/// tree allows it (README.md): calls into functions compiled for
 /// AVX2. A [x4::State] is made only after AVX2 was detected, so its methods
 /// may make them.
 #[cfg(target_arch = "x86_64")]

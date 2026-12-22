@@ -107,7 +107,7 @@ fn transforms(c: &mut C) {
         g.bench_function(format!("deg{degree}/old-horner"), |b| {
             b.iter(|| {
                 let mut acc = vec![0u64; 384];
-                for coeff in v.chunks_exact(384).rev() {
+                for coeff in v.as_chunks::<384>().0.iter().rev() {
                     for (a, &c) in acc.iter_mut().zip(coeff) {
                         *a = m.add(m.mul(*a, alpha), c);
                     }
@@ -456,11 +456,7 @@ fn small_fields(c: &mut C) {
             b.iter_batched_ref(|| a.clone(), |v| ntt.forward(v), BatchSize::SmallInput)
         });
         g.bench_function("intt-256/tske", |b| {
-            b.iter_batched_ref(
-                || a_arr,
-                pqtr_tske::ring::intt,
-                BatchSize::SmallInput,
-            )
+            b.iter_batched_ref(|| a_arr, pqtr_tske::ring::intt, BatchSize::SmallInput)
         });
         g.bench_function("intt-256/new", |b| {
             b.iter_batched_ref(|| a.clone(), |v| ntt.inverse(v), BatchSize::SmallInput)

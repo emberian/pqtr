@@ -46,7 +46,9 @@ impl Shape<F> for MlKem768 {
     fn vals_from_signs(&self, signs: &[F]) -> Vec<F> {
         let half = F(2).inv();
         signs
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|s| (s[0] + s[1] - s[2] - s[3]) * half)
             .collect()
     }
