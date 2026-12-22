@@ -22,10 +22,11 @@
 
 ## What it costs (measured, honest validators)
 
-**What stands.** The byte counts for n = 16 to 100 were measured again at commit `2664a08`
-(2026-12-22) with `cargo run --release -p pqtr-mpc --example mpc_bench` and are unchanged from
-`b621674`. The row for n = 2000 was not run again and is stale, as it says itself. Times in this
-document are from `b621674` or earlier, on loaded machines.
+**What stands.** Everything for n = 16 to 100, and both release tables, was measured again at
+commit `615b990` (2026-12-22) with `sh crates/pqtr-mpc/research/bench.sh`. The byte counts of
+honest sessions are unchanged from `b621674`: finality of rounds, the acceptance rule of the
+release and the quorum of the opening add no byte to them. The row for n = 2000 key generation
+was not run again and is stale, as it says itself. Times are from a loaded machine.
 
 Unpacked protocol (`Params::new`):
 
@@ -45,9 +46,9 @@ Packed protocol (`Params::packed`; [reports/pqtr-mpc-pk.md](reports/pqtr-mpc-pk.
 
 All figures include the Merkle path and the leaf salt of every message and the signed round roots, which are costs per session: a path on each point-to-point message, and one ML-DSA-65 signature per validator and point-to-point round (two rounds unpacked, seven packed). A message a party addresses to itself is no longer counted. Every validator also downloads all chain posts; with the signed roots that is 25 kB per key at n = 100 in a session of 96 keys and 28 kB per key at n = 2000 in a session of 1,536 keys.
 
-What these figures leave out, at n = 100 with 96 keys per session (the packed report's §9.8): the largest sender sends 2.7 times the mean; one aborted session and its re-run put 46 MB on the chain (of which 42 MB are the dispute reveals; 85 and 81 MB before a dispute published each message once), and there are at most f of them, each excluding a validator; a withheld message costs 0.4 to 3 kB on the chain (the message, its salt and its path) and no re-run; the fallback of the opening costs 9.7 kB per key on the chain, and a member can cause it by its silence once per fault record; and the 817 chain posts of a session that are not signed roots are charged their body only (with an ML-DSA-65 signature each: 28 kB more chain per key). A packed session is 34 chain rounds and the wait before the opening, an unpacked one 10; 11 and 2 of them are the slots for complaints, which are empty in an honest session.
+What these figures leave out, at n = 100 with 96 keys per session (the packed report's §9.8): the largest sender sends 2.7 times the mean; one aborted session and its re-run put 46 MB on the chain (of which 42 MB are the dispute reveals; 85 and 81 MB before a dispute published each message once), and there are at most f of them, each excluding a validator; a withheld message costs 0.4 to 3 kB on the chain (the message, its salt and its path) and no re-run; the fallback of the opening costs 9.7 kB per key on the chain; a member that takes part in an opening and then goes silent causes it once per fault record, after which it posts its own opening on the chain in every session (97 B per key); and 12 of the 100 members staying out of the opening cause it for as long as they stay out, because the king's claim is taken only from 89 members, which is what makes it safe whoever is late ([reports/pqtr-mpc-improve.md](reports/pqtr-mpc-improve.md) §13.3); and the 817 chain posts of a session that are not signed roots are charged their body only (with an ML-DSA-65 signature each: 28 kB more chain per key). A packed session is 34 chain rounds and the wait before the opening, an unpacked one 10; 11 and 2 of them are the slots for complaints, which are empty in an honest session.
 
-Release of packed shares with every honest vote present succeeds however the f corrupt validators divide into silent and wrong: 15 ms at n = 100 and 6.6 s at n = 2000 when all f vote wrong (on a loaded machine). With honest votes missing as well, nothing is released below 2f + 1 right votes: at n = 100 that is every honest vote, at n = 2000 all but one. Such a release is refused in milliseconds at n = 100 and within seconds at n = 2000 (the list decoder is not asked for what could not be released).
+**What a release tolerates**, in both protocols: with c validators missing and e voting wrong (e ≤ f), the key is released if and only if c + e ≤ n − 2f − 1. That is 33 at n = 100 and 667 at n = 2000: f wrong votes need all 100 voters, or 1,999 of 2,000; with nobody wrong, 67 of 100 and 1,333 of 2,000 votes release ([reports/pqtr-mpc-improve.md](reports/pqtr-mpc-improve.md) §13.2, tested on both sides of the boundary). Release of packed shares on the boundary takes 14 ms at n = 100 and 5.5 s at n = 2000 when all f vote wrong (list decoding at multiplicity 3, on a loaded machine), and under a second when the wrong votes are within the unique radius. Past the boundary nothing is released: refused in milliseconds at n = 100 and in 1 to 5 s at n = 2000.
 
 Raw output is in [MPC_BENCH.txt](MPC_BENCH.txt); reproduce with `sh crates/pqtr-mpc/research/bench.sh`, or one table with `cargo run --release -p pqtr-mpc --example mpc_bench` (add `--n N --packed --keys K --detail` for one packed session split by round).
 - Unpacked, the payload per key is flat in n (n/(n−f) ≈ 1.5). Packed, it falls roughly as 1/n once sessions are large; small sessions pay for the storage step and for the transport (the report's §6).
@@ -57,5 +58,5 @@ Raw output is in [MPC_BENCH.txt](MPC_BENCH.txt); reproduce with `sh crates/pqtr-
 ## What is not implemented
 
 - **Resharing of packed shares to another committee, release anchors, a transport without per-message paths** (see the packed report's open items). The first packed version, which claimed 8 B votes and 7,899.7 B/key at n = 2000, was not actively secure and its figures came from a traffic model; the present packed protocol is a different one.
-- **A privacy threshold above f.**
+- **A privacy threshold above f.** A plan for a mode at 2f is in [mpc-2f-mode.md](mpc-2f-mode.md).
 - **Networking and the chain**, which are modelled: messages are function calls, and chain posts other than round roots are attributed to their author by the chain.

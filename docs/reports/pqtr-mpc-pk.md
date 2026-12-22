@@ -480,6 +480,7 @@ Tags as above. "The copy" is a private copy of the tree at commit `14dae8e` plus
 
 **P2-2.**
 - `Params::with_widths` admits a stored width only if `gs_params(n, D_s, n − f, 24)` exists. (200, 24, 24) and (200, 32, 24) are refused [RAN].
+- **These limits are not release conditions any more** (since f98527c a release needs 2f + 1 right votes: with f wrong votes that is all 100 voters, and 1,999 of 2,000). What a release tolerates, and the bound on hidden wrong votes that replaces the 10⁻³⁹ under P2-1 above, are in `pqtr-mpc-improve.md` §13.2. As written:
 - **Limits, restated** (they were 95 and 1,891 in §5.4, from the inequality alone): with f wrong votes among the votes present, release needs **96 of 100 and 1,904 of 2,000** votes [RAN `stated_release_limits…`, from the decoder's rule]. These are limits of the parameter rule. Near them the time is the limit: 96 of 100 takes 1.6 s at multiplicity 11; at n = 2000, 1,952 votes take 39 s at multiplicity 5, and 1,904 would need multiplicity 24, which was not run (§9.8).
 - `Params::packed(n)` now exists for every n from 4 to 3328: where slot points would meet member points (n ≥ 3074) it takes the next narrower width, down to the unpacked protocol at n = 3328. Default widths need multiplicity 4 at most [RAN for every n].
 

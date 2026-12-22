@@ -17,7 +17,8 @@ opened. That phase does not abort.
 What comes out: per key the encapsulation key `ek`, and for each validator a share of the
 NTT-domain secret `ŝ` and of 34 random field elements `r` from which ML-KEM's
 implicit-rejection value `z` is computed at release. A release takes at least `2f + 1` votes that
-lie on the decoded polynomials.
+lie on the decoded polynomials: with `c` validators missing and `e` voting wrong it succeeds
+exactly when `c + e <= n - 2f - 1` (33 at `n = 100`, 667 at `n = 2000`, in both protocols).
 
 Two generation protocols share one engine:
 
@@ -50,8 +51,10 @@ Source files:
 - Papers: `papers/threshold-mlkem` (the generation), `papers/consensus-release` (when a share may
   leave, and the release).
 - Reports: `docs/reports/pqtr-mpc-improve.md` (section 12 gives the release rule, silence, fault
-  records and message bounds), `docs/reports/pqtr-mpc-pk.md` (packed protocol),
-  `docs/reports/pqtr-mpc-fix.md` (unpacked protocol). Measurements: `docs/MPC_BENCH.md`.
+  records and message bounds; section 13 finality of rounds, what a release tolerates, and the
+  quorum of the packed opening), `docs/reports/pqtr-mpc-pk.md` (packed protocol),
+  `docs/reports/pqtr-mpc-fix.md` (unpacked protocol). Measurements: `docs/MPC_BENCH.md`. A plan
+  for a mode whose keys are private against `2f` validators: `docs/mpc-2f-mode.md` (not built).
 - Machine-checked statements, listed with their assumptions in the section "What is proved" of
   `papers/threshold-mlkem/main.tex`: the exact key distribution given every opened square
   (`mpc_pool_exact`), the release game (`mpc_release_secure`), adaptive corruption with erasures
@@ -70,6 +73,13 @@ Real (computed and checked by this code):
   slot of the plan and has the planned length, at most two per slot.
 - A message that does not arrive is asked for on the chain and answered there. Silence excludes a
   member and lists it as absent; only a post that the chain shows to be wrong is slashable.
+- The chain records which of its rounds are final and takes no post of a final round. A party
+  acts for a round only on a chain in which every earlier round is final, and a dispute is
+  judged only on a chain whose rounds are. A copy of the chain that is behind makes a party
+  wait; it cannot make an honest party post what the whole chain contradicts.
+- The king's claim of the public keys in a packed session is taken only if `t + Dc + 1` members
+  take part in the opening (89 of 100 at the default widths), which is safe whoever is late.
+  Otherwise the committed openings go on the chain.
 - A released key is checked against `ek` before it is given out; the tests also encapsulate and
   decapsulate with libcrux's ML-KEM.
 - A release vote is made only from a valid commit certificate (`SignedReleaseVote::sign_after_decision`).
@@ -95,10 +105,15 @@ Open or not covered:
 
 - Nothing is proved about the packed protocol, and no theorem covers every deviation in the
   unpacked one. The adversary in the tests is static.
-- Privacy is `f`: any `f + 1` validators can read an unpacked key before its release.
-- The king's claim of the public key in a packed session is safe only while corrupt and late
-  members together number at most `f`. With more late members, corrupt ones can have a made-up key
-  accepted (`docs/reports/pqtr-mpc-improve.md` section 12.4).
+- Privacy is `f`: any `f + 1` validators can read an unpacked key before its release. A mode with
+  privacy `2f` is planned and not built (`docs/mpc-2f-mode.md`).
+- More than `m - t - Dc - 1` members that stay out of packed openings (12 of 100) send every
+  opening to the chain, at about 10 kB of chain per key, for as long as they stay out. They
+  cannot change a key. No rule bounds this while the claim has to be safe whoever is late
+  (`docs/reports/pqtr-mpc-improve.md` section 13.3).
+- After a member is excluded for silence, the next session runs with a lower corrupt bound, so
+  the privacy of that session rests on the excluded member having been faulty and not merely
+  late (section 12.2 of the same report).
 - Packed shares cannot be reshared to another committee (`GenError::PackedReshare`), and
   resharing keeps no fault record after the run.
 - A dispute replays from seeds, so a seed cannot be erased before the checks pass.
@@ -106,9 +121,10 @@ Open or not covered:
   verifier recomputes in full.
 - Not constant-time as a whole. Field and extension arithmetic are written without branches on
   values, but sampling, the root table of the packed collector and the decoders depend on secret
-  or not yet public values. Erasure is in memory; some temporary copies are dropped without being
-  overwritten (rows C5, C7 and C8 of the crate's section in
-  `docs/reports/input-audit-2026-12-22.md`).
+  or not yet public values. Erasure is in memory; a party's kept shares and some temporary copies
+  are dropped without being overwritten (rows C7 and C8 of the crate's section in
+  `docs/reports/input-audit-2026-12-22.md`; which rows are fixed and which were judged not real
+  is in section 13.5 of `docs/reports/pqtr-mpc-improve.md`).
 - The crate has not had an outside audit.
 
 ## How to run
@@ -129,8 +145,10 @@ cargo bench -p pqtr-bench --bench mpc
 cargo test --release -p pqtr-conformance   # needs the runner described in docs/CONFORMANCE.md
 ```
 
-Mutation list: `crates/pqtr-mpc/research/mutations.py`. It edits the sources in place, runs the
-whole library suite once per entry and puts the file back, so run it in a private copy of the tree:
+Mutation list: `crates/pqtr-mpc/research/mutations.py` (64 entries, one exact replacement each).
+It edits the sources in place, runs the whole library suite once per entry and puts the file
+back, so run it in a private copy of the tree (the last run and its table are in section 13.7 of
+`docs/reports/pqtr-mpc-improve.md`):
 
 ```sh
 python3 crates/pqtr-mpc/research/mutations.py            # all, or name some: M05 M29

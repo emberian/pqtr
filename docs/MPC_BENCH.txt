@@ -1,33 +1,33 @@
-# pqtr-mpc at commit b621674 (2026-12-22), by crates/pqtr-mpc/research/bench.sh, measured while other builds ran on the machine: the times are upper bounds, the byte counts are exact (they move by a few bytes from run to run with the number of dead slots).
+# pqtr-mpc at commit 615b990 (2026-12-22), by crates/pqtr-mpc/research/bench.sh, measured while other builds ran on the machine (load average 41 to 47 on 24 threads at the end of the run): the times are upper bounds, the byte counts are exact (they move by a few bytes from run to run with the number of dead slots).
 
 $ mpc_bench
 | n | f | keys per chunk | stored width | keys | trials | sent B/validator/key | of which p2p | of which Merkle paths and leaf salts | of which own chain posts | chain B/key (all posts) | max validator B/key | vote B | signatures (session) | rounds | gen ms/key (all n simulated) | release ms |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 4 | 1 | 1 | 1 | 1 | 3 | 24884 | 14596 | 500 | 10289 | 41156 | 24901 | 1203 | 8 | 10 | 35.95 | 0.24 |
-| 7 | 2 | 1 | 1 | 1 | 3 | 27308 | 18014 | 1320 | 9294 | 65059 | 27310 | 1203 | 14 | 10 | 47.07 | 0.27 |
-| 16 | 5 | 1 | 1 | 1 | 3 | 31560 | 23012 | 4100 | 8548 | 136768 | 31577 | 1203 | 32 | 10 | 111.92 | 0.51 |
-| 16 | 5 | 1 | 1 | 8 | 2 | 21568 | 18987 | 512 | 2581 | 41295 | 21570 | 1203 | 32 | 10 | 85.22 | 0.49 |
-| 31 | 10 | 1 | 1 | 1 | 2 | 38057 | 29790 | 9800 | 8267 | 256269 | 38062 | 1203 | 62 | 10 | 273.33 | 0.82 |
-| 64 | 21 | 1 | 1 | 1 | 1 | 53126 | 45014 | 23940 | 8112 | 519200 | 53164 | 1203 | 128 | 10 | 1643.41 | 16.24 |
-| 100 | 33 | 1 | 1 | 1 | 1 | 72883 | 64823 | 42900 | 8060 | 805992 | 72905 | 1203 | 200 | 10 | 3127.12 | 6.45 |
-| 100 | 33 | 1 | 1 | 8 | 1 | 27519 | 25422 | 5362 | 2096 | 209622 | 27524 | 1203 | 200 | 10 | 1314.13 | 13.82 |
-| 16 | 5 | 2 | 1 | 2 | 3 | 44800 | 30009 | 5424 | 14791 | 236662 | 52793 | 1203 | 138 | 34 | 165.44 | 0.63 |
-| 16 | 5 | 2 | 1 | 16 | 2 | 24776 | 22860 | 678 | 1916 | 30657 | 26720 | 1203 | 138 | 34 | 89.09 | 0.59 |
-| 31 | 10 | 4 | 2 | 4 | 2 | 23735 | 17078 | 4028 | 6658 | 206390 | 34144 | 627 | 240 | 34 | 192.12 | 4.59 |
-| 31 | 10 | 4 | 2 | 32 | 1 | 13008 | 12141 | 504 | 867 | 26878 | 17636 | 627 | 240 | 34 | 122.26 | 0.51 |
-| 64 | 21 | 8 | 4 | 8 | 1 | 13135 | 10111 | 3255 | 3025 | 193571 | 19933 | 339 | 449 | 34 | 317.89 | 0.63 |
-| 100 | 33 | 12 | 8 | 12 | 1 | 9858 | 7921 | 3215 | 1936 | 193621 | 18824 | 195 | 673 | 34 | 217.04 | 0.95 |
-| 100 | 33 | 12 | 8 | 96 | 1 | 4617 | 4365 | 402 | 253 | 25281 | 12514 | 195 | 673 | 34 | 100.54 | 2.88 |
+| 4 | 1 | 1 | 1 | 1 | 3 | 24884 | 14596 | 500 | 10289 | 41156 | 24901 | 1203 | 8 | 10 | 39.15 | 0.38 |
+| 7 | 2 | 1 | 1 | 1 | 3 | 27308 | 18014 | 1320 | 9294 | 65059 | 27310 | 1203 | 14 | 10 | 60.40 | 0.41 |
+| 16 | 5 | 1 | 1 | 1 | 3 | 31560 | 23012 | 4100 | 8548 | 136768 | 31577 | 1203 | 32 | 10 | 181.17 | 1.78 |
+| 16 | 5 | 1 | 1 | 8 | 2 | 21568 | 18987 | 512 | 2581 | 41295 | 21570 | 1203 | 32 | 10 | 158.10 | 0.85 |
+| 31 | 10 | 1 | 1 | 1 | 2 | 38057 | 29790 | 9800 | 8267 | 256269 | 38062 | 1203 | 62 | 10 | 621.22 | 1.23 |
+| 64 | 21 | 1 | 1 | 1 | 1 | 53126 | 45014 | 23940 | 8112 | 519200 | 53164 | 1203 | 128 | 10 | 2149.78 | 38.84 |
+| 100 | 33 | 1 | 1 | 1 | 1 | 72883 | 64823 | 42900 | 8060 | 805992 | 72905 | 1203 | 200 | 10 | 2606.70 | 4.45 |
+| 100 | 33 | 1 | 1 | 8 | 1 | 27519 | 25422 | 5362 | 2096 | 209622 | 27524 | 1203 | 200 | 10 | 781.50 | 4.33 |
+| 16 | 5 | 2 | 1 | 2 | 3 | 44801 | 30010 | 5424 | 14791 | 236660 | 52740 | 1203 | 138 | 34 | 117.20 | 0.52 |
+| 16 | 5 | 2 | 1 | 16 | 2 | 24776 | 22860 | 678 | 1916 | 30659 | 26712 | 1203 | 138 | 34 | 71.62 | 0.70 |
+| 31 | 10 | 4 | 2 | 4 | 2 | 23736 | 17078 | 4028 | 6658 | 206392 | 34147 | 627 | 240 | 34 | 124.77 | 0.72 |
+| 31 | 10 | 4 | 2 | 32 | 1 | 13008 | 12141 | 504 | 867 | 26876 | 17636 | 627 | 240 | 34 | 70.84 | 0.84 |
+| 64 | 21 | 8 | 4 | 8 | 1 | 13135 | 10110 | 3255 | 3025 | 193570 | 19921 | 339 | 449 | 34 | 170.42 | 4.17 |
+| 100 | 33 | 12 | 8 | 12 | 1 | 9857 | 7921 | 3215 | 1936 | 193616 | 18820 | 195 | 673 | 34 | 238.69 | 1.19 |
+| 100 | 33 | 12 | 8 | 96 | 1 | 4617 | 4365 | 402 | 253 | 25281 | 12507 | 195 | 673 | 34 | 76.73 | 1.28 |
 
 $ mpc_bench --n 16 --packed --keys 16 --detail
 packed: n = 16, f = 5, ell = 2, stored width = 1, keys = 16 (8 chunks of 2), degrees D = 6, Dc = 7, Ds = 5 (2f = 10), 49536 rows, 16 collectors, 16 storage kings, compression levels [(37, 1339), (37, 37), (38, 1)] (groups x size), seeded dealing: true
-generation: 1.7 s for all 16 validators in one process (109.3 ms per key), 34 rounds, 138 signatures, 283 chain posts
+generation: 1.6 s for all 16 validators in one process (99.0 ms per key), 34 rounds, 138 signatures, 283 chain posts
 
 | round | messages | bodies B/validator/key | Merkle paths | leaf salts | signed roots | other chain posts |
 |---|---:|---:|---:|---:|---:|---:|
 | Deal | 240 | 7195.3 | 123.8 | 30.0 | 209.1 | 0.0 |
 | Square | 192 | 3483.0 | 99.0 | 24.0 | 209.1 | 0.0 |
-| Announce | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 5.1 |
+| Announce | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 5.2 |
 | Commit | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 12.0 |
 | Check | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 12.6 |
 | Roots | 240 | 8640.0 | 123.8 | 30.0 | 209.1 | 0.0 |
@@ -50,8 +50,8 @@ generation: 1.7 s for all 16 validators in one process (109.3 ms per key), 34 ro
 | all | 1120 | 22181.7 | 538.0 | 140.0 | 1803.2 | 113.0 |
 
 sent per validator per key: 24775.9 B = bodies 22181.7 + paths 538.0 + leaf salts 140.0 + signed roots 1803.2 + other posts 113.0
-chain per key (what every validator downloads): 30658.6 B = signed roots 28850.6 + other posts 1807.9 (of which the public key itself: 1152)
-largest sender: 26719.9 B per key (1.1 times the mean)
+chain per key (what every validator downloads): 30659.1 B = signed roots 28850.6 + other posts 1808.4 (of which the public key itself: 1152)
+largest sender: 26712.2 B per key (1.1 times the mean)
 chain posts: 138 signed roots and 145 others, charged their body only. With an ML-DSA-65 signature of its own on each of those: 1874.2 B more sent per validator per key, 29987.8 B more on the chain per key
 
 deal round bodies by purpose (from the message layout; B/validator/key):
@@ -69,13 +69,13 @@ release: vote 1203 B; all votes right 0.6 ms; 5 wrong votes of 16 0.7 ms (all 5 
 
 $ mpc_bench --n 100 --packed --keys 12 --detail
 packed: n = 100, f = 33, ell = 12, stored width = 8, keys = 12 (1 chunks of 12), degrees D = 44, Dc = 55, Ds = 40 (2f = 66), 6192 rows, 16 collectors, 16 storage kings, compression levels [(19, 326), (19, 18), (19, 1)] (groups x size), seeded dealing: true
-generation: 3.5 s for all 100 validators in one process (290.6 ms per key), 34 rounds, 673 signatures, 1490 chain posts
+generation: 3.0 s for all 100 validators in one process (253.6 ms per key), 34 rounds, 673 signatures, 1490 chain posts
 
 | round | messages | bodies B/validator/key | Merkle paths | leaf salts | signed roots | other chain posts |
 |---|---:|---:|---:|---:|---:|---:|
-| Deal | 9900 | 1785.3 | 1881.0 | 264.0 | 278.8 | 0.0 |
+| Deal | 9900 | 1785.6 | 1881.0 | 264.0 | 278.8 | 0.0 |
 | Square | 1408 | 681.7 | 153.2 | 37.5 | 278.8 | 0.0 |
-| Announce | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.9 |
+| Announce | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.8 |
 | Commit | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 16.0 |
 | Check | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 16.8 |
 | Roots | 1584 | 1520.6 | 301.0 | 42.2 | 44.6 | 0.0 |
@@ -95,11 +95,11 @@ generation: 3.5 s for all 100 validators in one process (290.6 ms per key), 34 r
 | KingPost | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 11.5 |
 | Claim | 0 | 0.0 | 0.0 | 0.0 | 0.0 | 1.8 |
 | OSend | 99 | 99.4 | 0.3 | 2.6 | 278.8 | 0.0 |
-| all | 16016 | 4705.7 | 2788.3 | 427.1 | 1876.0 | 60.2 |
+| all | 16016 | 4705.9 | 2788.3 | 427.1 | 1876.0 | 60.2 |
 
-sent per validator per key: 9857.2 B = bodies 4705.7 + paths 2788.3 + leaf salts 427.1 + signed roots 1876.0 + other posts 60.2
-chain per key (what every validator downloads): 193619.8 B = signed roots 187598.8 + other posts 6021.1 (of which the public key itself: 1152)
-largest sender: 18821.2 B per key (1.9 times the mean)
+sent per validator per key: 9857.5 B = bodies 4705.9 + paths 2788.3 + leaf salts 427.1 + signed roots 1876.0 + other posts 60.2
+chain per key (what every validator downloads): 193618.9 B = signed roots 187598.8 + other posts 6020.2 (of which the public key itself: 1152)
+largest sender: 18824.0 B per key (1.9 times the mean)
 chain posts: 673 signed roots and 817 others, charged their body only. With an ML-DSA-65 signature of its own on each of those: 2252.9 B more sent per validator per key, 225287.8 B more on the chain per key
 
 deal round bodies by purpose (from the message layout; B/validator/key):
@@ -111,13 +111,13 @@ deal round bodies by purpose (from the message layout; B/validator/key):
   randomness of z: 57.2
   square masks: 142.6
   double sharings: 174.1
-  (sum 1783.5; measured deal bodies 1785.3)
+  (sum 1783.5; measured deal bodies 1785.6)
 
-release: vote 195 B; all votes right 4.3 ms; 33 wrong votes of 100 14.8 ms (all 33 listed)
+release: vote 195 B; all votes right 1.3 ms; 33 wrong votes of 100 35.3 ms (all 33 listed)
 
 $ mpc_bench --n 100 --packed --keys 96 --detail
 packed: n = 100, f = 33, ell = 12, stored width = 8, keys = 96 (8 chunks of 12), degrees D = 44, Dc = 55, Ds = 40 (2f = 66), 49536 rows, 16 collectors, 16 storage kings, compression levels [(37, 1339), (37, 37), (38, 1)] (groups x size), seeded dealing: true
-generation: 9.3 s for all 100 validators in one process (96.8 ms per key), 34 rounds, 673 signatures, 1490 chain posts
+generation: 6.8 s for all 100 validators in one process (71.0 ms per key), 34 rounds, 673 signatures, 1490 chain posts
 
 | round | messages | bodies B/validator/key | Merkle paths | leaf salts | signed roots | other chain posts |
 |---|---:|---:|---:|---:|---:|---:|
@@ -146,8 +146,8 @@ generation: 9.3 s for all 100 validators in one process (96.8 ms per key), 34 ro
 | all | 16016 | 3962.6 | 348.5 | 53.4 | 234.5 | 18.3 |
 
 sent per validator per key: 4617.3 B = bodies 3962.6 + paths 348.5 + leaf salts 53.4 + signed roots 234.5 + other posts 18.3
-chain per key (what every validator downloads): 25281.4 B = signed roots 23449.8 + other posts 1831.6 (of which the public key itself: 1152)
-largest sender: 12507.9 B per key (2.7 times the mean)
+chain per key (what every validator downloads): 25280.2 B = signed roots 23449.8 + other posts 1830.3 (of which the public key itself: 1152)
+largest sender: 12513.6 B per key (2.7 times the mean)
 chain posts: 673 signed roots and 817 others, charged their body only. With an ML-DSA-65 signature of its own on each of those: 281.6 B more sent per validator per key, 28161.0 B more on the chain per key
 
 deal round bodies by purpose (from the message layout; B/validator/key):
@@ -161,50 +161,50 @@ deal round bodies by purpose (from the message layout; B/validator/key):
   double sharings: 44.6
   (sum 1291.9; measured deal bodies 1292.1)
 
-release: vote 195 B; all votes right 4.2 ms; 33 wrong votes of 100 43.3 ms (all 33 listed)
+release: vote 195 B; all votes right 1.0 ms; 33 wrong votes of 100 10.3 ms (all 33 listed)
 
 $ mpc_bench --n 31 --keys 1 --cheat
 a wrong dealt share, n = 31, ell = 1, keys = 1: attempts 2, first abort Some(Check(SquareCheck)), excluded {1}, slashed {1}, absent {}, pairs 0
-  sent per validator per key 104676 B (point to point 58172, chain 46504); chain in all 1.44 MB = 1441.6 kB per key; 19 rounds; 1458 ms
+  sent per validator per key 104676 B (point to point 58172, chain 46504); chain in all 1.44 MB = 1441.6 kB per key; 19 rounds; 957 ms
   of the chain: dispute reveals 0.97 MB, complaints 0 B, answers 0 B, openings of the fallback 0.0 kB (0.0 kB per key)
 
 $ mpc_bench --n 100 --keys 1 --cheat --withhold
 a wrong dealt share, n = 100, ell = 1, keys = 1: attempts 2, first abort Some(Check(SquareCheck)), excluded {1}, slashed {1}, absent {}, pairs 0
-  sent per validator per key 210495 B (point to point 128659, chain 81836); chain in all 8.18 MB = 8183.6 kB per key; 19 rounds; 7568 ms
+  sent per validator per key 210495 B (point to point 128659, chain 81836); chain in all 8.18 MB = 8183.6 kB per key; 19 rounds; 6657 ms
   of the chain: dispute reveals 6.69 MB, complaints 0 B, answers 0 B, openings of the fallback 0.0 kB (0.0 kB per key)
 a withheld deal, answered on the chain, n = 100, ell = 1, keys = 1: attempts 1, first abort None, excluded {}, slashed {}, absent {}, pairs 1
-  sent per validator per key 72883 B (point to point 64819, chain 8064); chain in all 0.81 MB = 806.4 kB per key; 11 rounds; 2852 ms
+  sent per validator per key 72883 B (point to point 64819, chain 8064); chain in all 0.81 MB = 806.4 kB per key; 11 rounds; 1980 ms
   of the chain: dispute reveals 0.00 MB, complaints 2 B, answers 440 B, openings of the fallback 0.0 kB (0.0 kB per key)
 false complaints about f senders in every round, n = 100, ell = 1, keys = 1: attempts 1, first abort None, excluded {}, slashed {}, absent {}, pairs 33
-  sent per validator per key 73142 B (point to point 64823, chain 8319); chain in all 0.83 MB = 831.9 kB per key; 12 rounds; 2638 ms
+  sent per validator per key 73142 B (point to point 64823, chain 8319); chain in all 0.83 MB = 831.9 kB per key; 12 rounds; 2478 ms
   of the chain: dispute reveals 0.00 MB, complaints 132 B, answers 25773 B, openings of the fallback 0.0 kB (0.0 kB per key)
 
 $ mpc_bench --n 100 --packed --keys 12 --cheat --withhold --fallback
 a wrong dealt share, n = 100, ell = 12, keys = 12: attempts 2, first abort Some(Check(Packed(Squares))), excluded {1}, slashed {1}, absent {}, pairs 0
-  sent per validator per key 27176 B (point to point 15617, chain 11559); chain in all 13.87 MB = 1155.9 kB per key; 64 rounds; 8314 ms
+  sent per validator per key 27176 B (point to point 15617, chain 11559); chain in all 13.87 MB = 1155.9 kB per key; 64 rounds; 6975 ms
   of the chain: dispute reveals 9.61 MB, complaints 0 B, answers 0 B, openings of the fallback 0.0 kB (0.0 kB per key)
 a withheld deal, answered on the chain, n = 100, ell = 12, keys = 12: attempts 1, first abort None, excluded {}, slashed {}, absent {}, pairs 1
-  sent per validator per key 9857 B (point to point 7921, chain 1937); chain in all 2.32 MB = 193.7 kB per key; 35 rounds; 3726 ms
-  of the chain: dispute reveals 0.00 MB, complaints 2 B, answers 581 B, openings of the fallback 0.0 kB (0.0 kB per key)
+  sent per validator per key 9857 B (point to point 7921, chain 1937); chain in all 2.32 MB = 193.7 kB per key; 35 rounds; 3217 ms
+  of the chain: dispute reveals 0.00 MB, complaints 2 B, answers 612 B, openings of the fallback 0.0 kB (0.0 kB per key)
 false complaints about f senders in every round, n = 100, ell = 12, keys = 12: attempts 1, first abort None, excluded {}, slashed {}, absent {}, pairs 33
-  sent per validator per key 9876 B (point to point 7921, chain 1955); chain in all 2.35 MB = 195.5 kB per key; 35 rounds; 3129 ms
-  of the chain: dispute reveals 0.00 MB, complaints 726 B, answers 21945 B, openings of the fallback 0.0 kB (0.0 kB per key)
+  sent per validator per key 9904 B (point to point 7921, chain 1983); chain in all 2.38 MB = 198.3 kB per key; 41 rounds; 3040 ms
+  of the chain: dispute reveals 0.00 MB, complaints 726 B, answers 55539 B, openings of the fallback 0.0 kB (0.0 kB per key)
 a withheld coin of the claim check, n = 100, ell = 12, keys = 12: attempts 1, first abort None, excluded {}, slashed {}, absent {1}, pairs 0
-  sent per validator per key 9956 B (point to point 7921, chain 2035); chain in all 2.44 MB = 203.5 kB per key; 35 rounds; 3365 ms
+  sent per validator per key 9956 B (point to point 7921, chain 2035); chain in all 2.44 MB = 203.5 kB per key; 35 rounds; 2818 ms
   of the chain: dispute reveals 0.00 MB, complaints 0 B, answers 0 B, openings of the fallback 120.5 kB (10.0 kB per key)
 
 $ mpc_bench --n 100 --packed --keys 96 --cheat --withhold --fallback
-a wrong dealt share, n = 100, ell = 12, keys = 96: attempts 2, first abort Some(Check(Packed(Randomness))), excluded {1}, slashed {1}, absent {}, pairs 0
-  sent per validator per key 13355 B (point to point 8573, chain 4782); chain in all 45.91 MB = 478.2 kB per key; 64 rounds; 29166 ms
+a wrong dealt share, n = 100, ell = 12, keys = 96: attempts 2, first abort Some(Check(Packed(Squares))), excluded {1}, slashed {1}, absent {}, pairs 0
+  sent per validator per key 13355 B (point to point 8573, chain 4782); chain in all 45.91 MB = 478.2 kB per key; 64 rounds; 21232 ms
   of the chain: dispute reveals 41.54 MB, complaints 0 B, answers 0 B, openings of the fallback 0.0 kB (0.0 kB per key)
 a withheld deal, answered on the chain, n = 100, ell = 12, keys = 96: attempts 1, first abort None, excluded {}, slashed {}, absent {}, pairs 1
-  sent per validator per key 4617 B (point to point 4364, chain 253); chain in all 2.43 MB = 25.3 kB per key; 35 rounds; 10060 ms
-  of the chain: dispute reveals 0.00 MB, complaints 2 B, answers 2252 B, openings of the fallback 0.0 kB (0.0 kB per key)
+  sent per validator per key 4617 B (point to point 4364, chain 253); chain in all 2.43 MB = 25.3 kB per key; 35 rounds; 7245 ms
+  of the chain: dispute reveals 0.00 MB, complaints 2 B, answers 2187 B, openings of the fallback 0.0 kB (0.0 kB per key)
 false complaints about f senders in every round, n = 100, ell = 12, keys = 96: attempts 1, first abort None, excluded {}, slashed {}, absent {}, pairs 33
-  sent per validator per key 4636 B (point to point 4365, chain 271); chain in all 2.60 MB = 27.1 kB per key; 36 rounds; 9043 ms
-  of the chain: dispute reveals 0.00 MB, complaints 726 B, answers 176539 B, openings of the fallback 0.0 kB (0.0 kB per key)
+  sent per validator per key 4620 B (point to point 4365, chain 256); chain in all 2.46 MB = 25.6 kB per key; 35 rounds; 7355 ms
+  of the chain: dispute reveals 0.00 MB, complaints 726 B, answers 28677 B, openings of the fallback 0.0 kB (0.0 kB per key)
 a withheld coin of the claim check, n = 100, ell = 12, keys = 96: attempts 1, first abort None, excluded {}, slashed {}, absent {1}, pairs 0
-  sent per validator per key 4714 B (point to point 4365, chain 349); chain in all 3.35 MB = 34.9 kB per key; 35 rounds; 8119 ms
+  sent per validator per key 4714 B (point to point 4365, chain 349); chain in all 3.35 MB = 34.9 kB per key; 35 rounds; 6294 ms
   of the chain: dispute reveals 0.00 MB, complaints 0 B, answers 0 B, openings of the fallback 926.9 kB (9.7 kB per key)
 
 $ mpc_bench --n 100 --release
@@ -212,34 +212,34 @@ release, n = 100, f = 33, stored width 8, degree 40, vote 195 B
 
 | silent | wrong | votes | right votes | multiplicity | ms | outcome |
 |---:|---:|---:|---:|---:|---:|---|
-| 0 | 0 | 100 | 100 | unique | 0.9 | released, 0 named |
-| 0 | 33 | 100 | 67 | 3 | 15.3 | released, 33 named |
-| 5 | 28 | 95 | 67 | 2 | 4.3 | released, 28 named |
+| 0 | 0 | 100 | 100 | unique | 1.1 | released, 0 named |
+| 0 | 33 | 100 | 67 | 3 | 13.6 | released, 33 named |
+| 5 | 28 | 95 | 67 | 2 | 3.9 | released, 28 named |
 | 11 | 22 | 89 | 67 | unique | 1.8 | released, 22 named |
-| 16 | 17 | 84 | 67 | unique | 1.5 | released, 17 named |
-| 22 | 11 | 78 | 67 | unique | 5.3 | released, 11 named |
-| 33 | 0 | 67 | 67 | unique | 0.6 | released, 0 named |
-| 0 | 33 | 99 | 66 | 4 | 9.7 | Uncorrectable |
-| 0 | 33 | 98 | 65 | 5 | 2.4 | Uncorrectable |
-| 0 | 33 | 96 | 63 | 11 | 4.0 | Uncorrectable |
-| 0 | 33 | 95 | 62 | above 24 | 2.8 | Uncorrectable |
+| 16 | 17 | 84 | 67 | unique | 3.6 | released, 17 named |
+| 22 | 11 | 78 | 67 | unique | 1.2 | released, 11 named |
+| 33 | 0 | 67 | 67 | unique | 0.5 | released, 0 named |
+| 0 | 33 | 99 | 66 | 4 | 10.2 | Uncorrectable |
+| 0 | 33 | 98 | 65 | 5 | 4.3 | Uncorrectable |
+| 0 | 33 | 96 | 63 | 11 | 2.7 | Uncorrectable |
+| 0 | 33 | 95 | 62 | above 24 | 2.4 | Uncorrectable |
 
 $ mpc_bench --n 2000 --release
 release, n = 2000, f = 666, stored width 128, degree 793, vote 60 B
 
 | silent | wrong | votes | right votes | multiplicity | ms | outcome |
 |---:|---:|---:|---:|---:|---:|---|
-| 0 | 0 | 2000 | 2000 | unique | 150.0 | released, 0 named |
-| 0 | 666 | 2000 | 1334 | 3 | 6617.8 | released, 666 named |
-| 111 | 555 | 1889 | 1334 | 2 | 2814.5 | released, 555 named |
-| 222 | 444 | 1778 | 1334 | unique | 1159.9 | released, 444 named |
-| 333 | 333 | 1667 | 1334 | unique | 859.9 | released, 333 named |
-| 444 | 222 | 1556 | 1334 | unique | 694.5 | released, 222 named |
-| 666 | 0 | 1334 | 1334 | unique | 195.1 | released, 0 named |
-| 0 | 666 | 1976 | 1310 | 4 | 6731.3 | Uncorrectable |
-| 0 | 666 | 1952 | 1286 | 5 | 1680.4 | Uncorrectable |
-| 0 | 666 | 1904 | 1238 | 24 | 1984.0 | Uncorrectable |
-| 0 | 666 | 1903 | 1237 | above 24 | 1074.4 | Uncorrectable |
+| 0 | 0 | 2000 | 2000 | unique | 206.4 | released, 0 named |
+| 0 | 666 | 2000 | 1334 | 3 | 5497.2 | released, 666 named |
+| 111 | 555 | 1889 | 1334 | 2 | 1564.4 | released, 555 named |
+| 222 | 444 | 1778 | 1334 | unique | 548.6 | released, 444 named |
+| 333 | 333 | 1667 | 1334 | unique | 460.8 | released, 333 named |
+| 444 | 222 | 1556 | 1334 | unique | 281.4 | released, 222 named |
+| 666 | 0 | 1334 | 1334 | unique | 75.0 | released, 0 named |
+| 0 | 666 | 1976 | 1310 | 4 | 4992.3 | Uncorrectable |
+| 0 | 666 | 1952 | 1286 | 5 | 1543.4 | Uncorrectable |
+| 0 | 666 | 1904 | 1238 | 24 | 1305.2 | Uncorrectable |
+| 0 | 666 | 1903 | 1237 | above 24 | 1110.6 | Uncorrectable |
 
 # Not run again on 2026-12-22, kept as measured on 2026-12-21 (before the complaint slots, the rows of r and the leaf salts: 34 rounds now, votes of 60 B, and 32 B more per point-to-point message):
 n = 2000, packed (one session per size; taken one commit before the wait before the opening became a round of its own, so these show 22 rounds; that round carries no traffic)

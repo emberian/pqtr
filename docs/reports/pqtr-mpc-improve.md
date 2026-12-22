@@ -764,3 +764,180 @@ Changed: `equivocation_in_dispute_is_blamed` (the second version is delivered to
 | (next) | this section |
 
 The edits to the two outline notes and to the design document were made without the bus lock on those files (a shell quoting mistake of mine; the lock was taken for the commit). No other lane had changed them [RAN `git diff`: only my lines].
+
+## 13. 2026-12-22 (third lane): finality, the release candidate, the opening's quorum, wiping
+
+Lane `mpc-code3`, after §12 and after the proof lane's report (`report-isa-mpc-sync.md` in the proof repository). Tags as in §11. "The build box" is the bench host; every test count, mutation result and measurement below was taken there on a synced copy of the working tree. Sections 11 and 12 stand as written except where this section says a rule changed.
+
+### 13.0 Status
+
+| Item of the brief | Status |
+|---|---|
+| 1. A stale view of the chain blames an honest party | Fixed. The chain says which rounds are final; a party acts only on a chain in which the earlier rounds are. Reproduced before the fix (§13.1). |
+| 2. Packed release: the first valid candidate | The rule is in (a candidate stands on 2f + 1 votes or is passed over). **The failure the proof lane found by reading does not reproduce and, by the algebra of §13.2, cannot.** Two further findings of the proof lane on the same loop did hold, one of them a release that fails with every honest vote present about once in 3,329 against chosen votes; both are fixed (draws per multiplicity; a pass that takes nothing is repeated). Limits restated and tested at n = 100 and n = 2000. |
+| 3. The guard of the packed opening | Changed to t + D_c + 1 members, which is safe whoever is late. **The bound the brief states (each member forces the fallback once) holds for members that take part and then defect, and cannot hold for members that stay out in numbers above m − t − D_c − 1** (§13.3, with the reason and a test of each). |
+| 4. Deviations the proof could not cover | Asked and answered: none of the three is blocked by the code; no change to `protocol.rs` is asked for (§13.6). Three other findings came back from the proof lane's forks and are fixed (§13.2, §13.4). |
+| 5. Timing and wiping suspects | C3, C5, C6, C9 (the seed), C10 fixed. C1, C2, C4 and C9 (field equality) judged not real; C7, C8, C11 real and not fixed, with reasons (§13.5). |
+| 6. Privacy against 2f | Plan only: `docs/mpc-2f-mode.md`. Not implemented. |
+| 7. README, suite, mutation list, bench | README corrected; suite and mutation list at the last commit (§13.7); `docs/MPC_BENCH.md` regenerated (§13.8). |
+
+### 13.1 Rounds are final or they are not (item 1)
+
+**The defect** [RAN before the fix, in a session driven by hand: `blamed: {1}`]. Party 0 withholds its deal to honest party 1; party 1 complains in time; party 0 answers on the chain. Party 1 is then stepped for the next round on a copy of the chain that holds the complaint round and not yet the answer round. It reads nothing for the slot, goes on without the deal, and its messages and posts reach the chain. The resolver reads the answer, replays party 1 on it, and finds that what party 1 sent contradicts the replay: an honest party slashed. `run_session` never hands a party such a copy; nothing in `Party` kept another driver from doing it.
+
+**The rule.**
+- `Chain` records which rounds are final (`Chain::finalize`, `is_final`) and admits no post of a final round (`Chain::push` returns `false`). A post names its round; a real chain would refuse it by its validity rule once the round's window is over.
+- The order of rounds is a public function of the plan: `Plan::sequence` (every schedule round; after each point-to-point round its complaint and its answer round, the latter closed empty when nobody complains), then `Plan::output_sequence`.
+- **A party acts for a round only on a chain in which every earlier round is final** (`Plan::final_before`, first statement of `Party::step`). Otherwise it sends and posts nothing and its state does not change.
+- `Party::complaints` returns `None` and closes nothing unless the round it is asked about is final; `Party::answers` returns nothing unless the complaint round is.
+- `Party::step_stored` closes the point-to-point rounds it is about to read, if `complaints` has not. So "a party presents the inbox it acted on" no longer depends on the order in which a driver calls it (the proof lane's F1).
+- `resolve_dispute` returns `None` for a chain in which a round of the abortable phase or the dispute round is not final. `Plan::check_passed` is false before the check round is final.
+- Not gated, because they are readers that the driver calls after it has closed the round: `public_coin`, `check_values`, `decode_open`, `Chain::carried_wrongly`, `public_view`. A deployment's driver has that one obligation left: to judge a coin, an unanswered complaint or an output post only once its round is final.
+
+**What happens to the party of the trace now** [RAN `a_party_that_is_handed_a_stale_chain_does_nothing_and_is_not_blamed`]: it does nothing on the stale copy; when its copy has caught up it acts, but the round is over and the chain does not take its root; the others' complaints about its messages stay unanswered, which is an omission; a dispute, if the session is taken that far, lists it as silent and blames nobody. Late is absent, as §12.2 says, and now for any driver.
+
+**Cost.** None in bytes. One set lookup per earlier round and step.
+
+### 13.2 Packed release (item 2)
+
+**The rule** (`release.rs`). A decoded block polynomial is taken only if **2f + 1 votes lie on it** and its key is valid, in the unique-decoding branch and for every candidate of the list decoder (`list_decode_columns(…, quorum, …)`: `good.len() >= quorum && accept(&out)`, where `good` is the set of votes on the decoded rows after hidden ones are corrected). A candidate that fails either test is passed over, and the search goes on with the next candidate, the next draw of weights and the next multiplicity. The final count over the blocks and the rows of r is unchanged. So "no candidate is taken on fewer than 2f + 1 votes" is a property of the function, which is the hypothesis the proof lane's availability statement lacked.
+
+**The reported failure does not reproduce** [RAN `packed_release_with_every_honest_vote_is_not_stopped_by_votes_on_other_polynomials`: the proof lane's schedule and a second one, 600 releases at n = 31 and 8 at n = 100, all release and name exactly the corrupt voters; the mutant without the count rule (M51) fails the test of the rule below and not this one]. Why [INFERRED, by the degree count]:
+- The corrupt votes of that schedule lie on P′ = T + Z·Z_S·c per block, with Z vanishing on the ℓ_s slots, Z_S on f − 1 honest points and c a constant: the degree f + ℓ_s − 1 is used up. In the one combination that is list decoded, P′ − T is (Σ w_r c_r)·Z·Z_S. It vanishes at the points of S only, or (one draw in 3,329) everywhere. "Two further honest votes agree, each with probability 1/3329" does not occur: those agreements are one event.
+- In general a candidate with the right slot values that is not T differs from it, in the combination, by Z·D with deg D ≤ f − 1. It meets at most f − 1 right votes unless D = 0, so at most 2f − 1 votes with f wrong ones, below the floor of 2f + 1 that the list decoder is asked for. If D = 0 the candidate's agreeing set holds every right vote, and the candidate is not within the unique radius of that set.
+- Votes through f + 1 honest points do put a second candidate on 2f + 1 votes into the list, beside the true one. Its slot values are wrong and `KeyValid` refuses it (the second schedule of the test).
+
+The rule is tested by itself [RAN `a_candidate_on_fewer_columns_than_the_quorum_is_passed_over`: a selector that admits only a decoy on nine votes; at a quorum of ten the decoder returns nothing, at nine the decoy].
+
+**What did hold: wrong votes that hide together** (proof lane, fork `-rel`, on 13cf42d). §9.1 of the packed report bounds the event "14 wrong votes hide in one draw" by C(e, 14)·3329⁻¹⁴ < 10⁻³⁹. That product assumes the votes hide independently. Voters that choose their errors as multiples of one vector hide all at once when the weights are orthogonal to it: **probability 1/3329 per draw**, and then the true candidate's agreeing set is every vote and it does not decode. The redraw is what saves the call, and the draws were counted over all multiplicities together.
+- Now **each multiplicity has eight draws of its own** (`DRAWS_PER_STAGE`). The 10⁻³⁹ of §9.1 is withdrawn.
+- [RAN `wrong_votes_that_hide_together_cost_a_draw_and_each_multiplicity_has_eight`: n = 31, ten votes wrong by multiples of one vector, weights handed to the decoder: with seven hiding draws at every multiplicity the key is released and the ten named; with eight, nothing is.]
+- **A hidden set can decode to something else, and then nothing asked for a new draw** (same fork, on 615b990). If the corrupt voters add δ_q·g(x) to block row q, with g of the stored degree vanishing at as many honest points, their votes lie on T + δg, which passes through those honest votes too. In a hiding draw the true candidate's agreeing set is every vote, and its nearest codeword is T + δg (27 votes away at n = 100, radius 29): it decodes, 73 votes lie on it, `KeyValid` refuses it. The loop drew again only when a candidate did *not* decode, so the pass ended; at the multiplicity that reaches the floor that ended the call: `Uncorrectable` with every honest vote present, about once in 3,329 releases against such votes, for stored widths of 3 or more (both default widths). **Now a pass that takes nothing is repeated if a candidate of its list did not decode or decoded to rows that some vote of its agreeing set is off.** At a multiplicity that reaches the right votes the true candidate is in every list, so a pass that loses it is always repeated, and eight are lost in a row with probability about 3329⁻⁸ against chosen votes [INFERRED; the proof lane's per-draw bound is e/((a − d)·3329)].
+- A candidate that is refused although every vote of its agreeing set lies on its rows costs no new draw: nothing is hidden in it (true rows with the same combination would have every right vote in that set and on those rows, and would be those rows). Without this exception the voters' own polynomial, which is in every list with 73 votes, would cost eight list decodings at every multiplicity of every release.
+- [RAN `hidden_wrong_votes_that_decode_to_another_polynomial_are_drawn_again`: n = 100, the votes above. With every draw hiding but the second one at the multiplicity that reaches 67 votes, the key is returned on that draw and the 33 named; that draw lists both polynomials, the other one first with 73 votes against 67. With clear draws the decoder uses one draw per multiplicity.]
+
+**The limits, as they are** (restating §9.1 of the packed report, whose "96 of 100 and 1,904 of 2,000" are limits of the list decoder's parameters and have not been release conditions since f98527c). With c validators missing and e voting wrong, e ≤ f:
+
+| | f | 2f + 1 | released if and only if | f wrong votes need | nobody wrong needs |
+|---|---:|---:|---|---|---|
+| n = 100, unpacked and packed | 33 | 67 | c + e ≤ 33 | all 100 voters | 67 voters |
+| n = 2000, unpacked and packed | 666 | 1,333 | c + e ≤ 667 | 1,999 of 2,000 | 1,333 voters |
+
+- Any mix on or inside the boundary releases the key and names exactly the wrong voters: at n = 100, for example, 33 wrong and none missing, 16 wrong and 17 missing, none wrong and 33 missing. One more missing voter in any of them and nothing is released (`Insufficient` below 2f + 1 votes, `Uncorrectable` otherwise), and nobody is named.
+- In the packed mode the same boundary holds because the list decoder reaches 2f + 1 right votes among any votes with at most f wrong at the default widths for these n (the proof lane's `release_reach_100`, `release_reach_2000`). For other n with honest votes missing the reach is not proved in general; the test of §12.1 allows for it.
+- [RAN `release_tolerates_exactly_n_minus_2f_minus_1_missing_or_wrong_voters`: both modes; n = 100 at (c, e) = (0, 33), (33, 0), (17, 16), (32, 1), (1, 32), (0, 0), each with one more missing where it is on the boundary; n = 2000 at (1, 666), (667, 0), (334, 333) and one more missing in each. 17 s.]
+- Time is not part of the condition but is what a caller meets first at n = 2000: f wrong votes among all voters decode at multiplicity 3 in seconds (§13.8).
+
+### 13.3 The packed opening (item 3)
+
+**The guard.** The king's claim of the public keys is taken only if **t + D_c + 1 members take part in the opening** (`Packed::opening_quorum`, `enough_take_part`): 9 of 10 at the smallest widths, 89 of 100 at the default ones. Of those at most t are corrupt, so D_c + 1 confirmations are honest **whoever is late**, and they fix the polynomial of degree D_c that the claim is checked against. The rule before (at most t members missing) left D_c + 1 honest confirmations only while corrupt and late members together were at most t; §12.4 ran the schedule in which a made-up key stood.
+- Who takes part is fixed by the round `OSend`, before the king posts. With too few, the king is not asked: the three rounds of the claim are closed empty and the openings go on the chain at once. A forced fallback costs the openings and no wasted rounds.
+- The coin of the claim check is made by the members that take part and are not benched; a claim is asked for only if those number more than t, so that one of them is honest.
+- [RAN `a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in`: the schedule of §12.4 (three honest members late, three corrupt ones with the king): the claim is not asked for, the openings go on the chain, the keys are right, nobody is slashed. With four late: the same. With one late, nine take part, the king posts a made-up key and the others fit their confirmations as far as a polynomial of degree 5 lets them: six honest confirmations refuse it, the keys are right, the three are slashed. Under the rule before (mutant M29) the made-up key stands.]
+
+**What a benched member is now.** Under the rule before, a benched member counted among the t that could be missing. Under this one only m − t − D_c − 1 members can be missing at all (1 of 10; 11 of 100), so a benched member that simply counted as missing would use that up for good: after two defections at n = 10 no claim could ever be taken again. So:
+- **A benched member takes part by posting its opening on the chain in `OSend`.** Everyone checks it against the member's commitment and fingerprint (`opening_is_authentic`). An authentic opening is a true point of the polynomial whoever posted it, and counts towards the quorum like a confirmation (`Packed::chain_opened`).
+- It is not asked for a coin or a confirmation and is not the king, as before, so it cannot hold anybody up. If it posts nothing it is missing; if it posts an opening that is not the committed one, or a round root, the chain shows a wrong post and it is slashed.
+- Its opening is on the chain once: in the fallback it is read from `OSend`.
+- Cost: one opening per benched member per session, 1/m of the fallback. At n = 100 with 96 keys that is 97 B per key and member, against 9.7 kB per key for the fallback [INFERRED from the length of an opening, 6,179 elements; the fallback is measured, §13.8].
+
+**Who is benched.** As before, a member that took part and then posted something wrong or nothing. New, by the coordinator's decision: **a member that stayed out of an opening which went to the chain because too few took part.** A member that stays out of an opening that enough others take part in is not benched.
+
+**The bound, and where it ends.**
+- *A member that takes part and then defects sends an opening to the chain once per fault record.* After that it has no coin and no confirmation to withhold. [RAN `a_member_sends_an_opening_to_the_chain_by_its_silence_once`: three corrupt members in turn, five sessions, three fallbacks; the benched ones post their openings and the claim is taken again in sessions four and five.]
+- *A member that was benched for staying out cannot send an opening to the chain later by defecting*, for the same reason. [RAN `a_member_that_stays_out_of_an_opening_is_benched_and_then_takes_part_on_the_chain`: two honest members late once; the next session carries their two openings on the chain and takes the claim; with one of them silent after that, the claim is still taken.]
+- **Not bounded, and not boundable while the claim is safe for any lateness: more than m − t − D_c − 1 members that stay out, for as long as they stay out** (2 of 10; 12 of 100), benched or not. Reason: the others see t + D_c or fewer members take part. That is what they would see if that many honest members were late and t corrupt ones took part, and there the honest confirmations are D_c or fewer and the corrupt ones can fit theirs to a made-up key. A rule that takes the claim in the first case takes it in the second. Counting benched members as presumed faulty would bound it, and would put the integrity of the public key back on the round bound. [RAN, second half of `a_member_sends_an_opening_to_the_chain_by_its_silence_once`: with one benched member silent the claim is taken; with two or three, every session goes to the chain.]
+- So the cost that corrupt members can impose for nothing is: 12 of 100 members silent in every opening make every session post its openings, 9.7 kB per key of chain at 96 keys. They cannot change a key or stop one. Removing even that needs a second way to open that is safe with fewer members, which is the release-with-anchors design of §12.1 applied to t̂ (the bit-slot prototype has it, `docs/mpc-2f-mode.md` §1); not built.
+- **A late honest member pays too**: benched once, it posts its opening on the chain in every later session of the record. When a record ends is the deployment's decision (§12.5).
+
+### 13.4 The square check must not open an unblinded pair (proof lane, fork `-sq`)
+
+The packed square check opens three values that are blinded by one random pair, folded in at the last level with a Lagrange weight at that level's challenge r. If r is one of the points of the real pairs, the weight is zero and the opened pair is a real one: a public combination of the bit candidates. Probability below total/3329¹³ per session (2⁻¹⁴⁸ at one chunk), so the privacy statement for the code carried that term. Goyal and Song's protocol aborts there, and now the code does: no check value is posted, the session ends with `AbortReason::ExposingChallenge`, nobody is blamed, and it is run again (`Packed::fold_exposes`). [RAN `the_random_pair_of_the_square_check_has_weight_zero_exactly_at_the_points_of_the_real_pairs`, for the predicate against the weights; the abort itself cannot be met by a test.]
+
+### 13.5 Timing and wiping (item 5; rows C1 to C11 of the input audit)
+
+Fixed:
+- **C3**: the range test of `s` and `e` in `KeyValid` looked at coefficients until the first one out of range. It now looks at all of them without a branch on a coefficient (`release::not_small`, tested on every field element). The leak was small (for the true key the old loop ran to the end as well; for a wrong candidate it stopped at a coefficient of something that is not the key), but the function is the one place that sees the key's coefficients one by one.
+- **C5**: `PkState::erase` dropped `ga`, `gb`, `gz`, `mul_open` and `fp_blind` without overwriting them. It overwrites them.
+- **C6**: the decoded `(ŝ, r)` lived in plain vectors. `decode_columns`, `decode_agreeing` and the list decoder return wiped buffers, every candidate included; `KeyValid`'s copy per candidate is wiped; `z` is wiped after it is copied into the key; the drawn weights of the list decoder are wiped.
+- **C9**, the seed: `Party::footprint` compares it without a branch.
+- **C10**: `Share`'s `Debug` prints the index and the length.
+
+Not real, and why:
+- **C1** (the collector's table lookup on `y = x²` in the packed mode): the squares are public in the unpacked protocol and are given to the adversary in every theorem; in the packed mode only a collector holds them because posting them would cost bytes, not because they are secret. The bit is the sign of `x`, which the lookup does not touch.
+- **C2** (rejection sampling on a secret stream): the number of retries depends on the rejected samples only, which are discarded.
+- **C4** (data-dependent control flow in the decoders): their inputs are votes, which are signed posts on a public chain.
+- **C9**, equality of field elements: the derived `==` is used on posted values, on votes, and to decide things that are then published (a vote that disagrees is named).
+
+Real and not fixed:
+- **C7**: a party's kept shares (`Party::output`, `Kept::stored`) and the maps that `lib.rs` and `pool.rs` build from them are plain vectors with no wipe on drop. The maps hold every validator's shares in one process, which only the harness does; the type a deployment stores a share in is `Share`, which is wiped. A wipe-on-drop for `Party` and `PkState` is small and was left out for budget, not for a reason.
+- **C8**: temporary copies inside a step (dealt rows, bits, clones of inbox bodies) are dropped unwiped before the erasure. They hold nothing that `Party::erase` does not also hold at that moment; after the erasure they are freed memory that was not overwritten.
+- **C11**: `BftHarness` derives its vote keys from public values. It is a harness; a deployment brings its keys.
+- None of C5 to C8 can be told from its absence by a test in safe Rust (the crate forbids `unsafe`), so none has a mutant.
+
+### 13.6 The proof lane: what blocks the three deviations, and the rules that changed
+
+**Item 4.** Asked of `mpc-proof4` at the start: what in the code is in the way of (a) a deviating set that grows inside an attempt, (b) deviations on the rows of r in the game, (c) the map from wire messages to error vectors. Its answer [READ, bus, 11:36Z and 11:58Z]: "nothing here failed because of the code".
+- (a) is proof work (a staged form of the lemma that lifts a statement for a fixed set to adaptive corruption). **It comes with a finding about the bound, not about the code** [the proof lane's, INFERRED there until its build is green]: if parties can be corrupted between the check coin and the check posts, the members that bind a check are those still honest when the values are posted, and an adversary that has read the challenge chooses which positions bind. The soundness term of a check is then (e + 1)/3329¹³ with e corruptions left, not 1/3329¹³. With e ≤ 666 that is below 2⁻¹⁴²; the statement for the code has to carry the factor.
+- (b) is proof work (a fifth error component; the check-level fact was proved).
+- (c): the deal round is proved against `receive_deals` as coded (what deviating dealers send, a missing or wrong-length message read as zeros with a complaint, is the honest rows plus one linear error over all extracted rows). Squares, announcements and check posts are proof work; where the model has dealt masks and the code pair streams, the model moves.
+- Offered and not built: a function under the `conformance` feature that returns, for a finished unpacked session, each honest member's held share per extracted row and the row extracted from the honest dealers alone, so that a test binds the model's error vectors to the code. The proof lane calls it a binding and not a blocker; its fork `mpc-proof4-dev2` has the shape it wants.
+
+**Rules that changed.** Sent on the bus with the commit of each (13cf42d, 615b990, 6f4ec59): finality and the functions that check it; `complaints` and `resolve_dispute` return an `Option`; the acceptance rule of the packed release and where the count sits; draws per multiplicity and when a pass is repeated; the quorum of the opening, on-chain openings of benched members, who is benched, what is and is not bounded; the abort on an exposing fold challenge. `pqtr_mpc::conformance::{replay, readable}` exist for the binding of the dispute rules.
+
+### 13.7 Tests and mutations
+
+**Suite** [RAN on the build box on the sources of `6f4ec59`, the last commit that changes the crate's sources: `cargo test --release -p pqtr-mpc --lib`]: **114 tests, all pass**, in 52 s. (104 before this section. New: the ten tests named in §13.1 to §13.5. Changed: `a_claim_is_taken_only_…` replaces `a_claim_is_not_taken_from_an_opening_that_too_many_members_are_missing_from`; `a_member_sends_an_opening_to_the_chain_by_its_silence_once` and `a_party_that_has_not_erased_by_delta_is_not_relied_on` follow the new quorum; the three hand drivers close their rounds.)
+
+**Mutations**: `crates/pqtr-mpc/research/mutations.py`, 64 entries (44 of §12.8, of which M29 is rewritten for the new guard, and M45 to M64).
+
+[The run of all 64 on the sources of `6f4ec59` was under way on the build box when this section was committed (baseline 114 passed); its table is in the commit that follows this one. Until then: M01 to M44 were last run at the commits §12.8 names, and M45 to M64 have not been run.]
+
+Not in the list: the count in the unique-decoding branch of the packed release (with 2f + 1 right votes a valid polynomial within the unique radius is the true one, and below that nothing is released either way, so the mutant is equivalent); the wiping changes (§13.5); the abort of §13.4 beyond its predicate.
+
+**Not run by this lane**: the tests of `crates/pqtr-conformance`. Its hand-driven session (`keybits_session.rs`) was changed to close its rounds and compiles against this crate on the build box; the model runner it compares with is built for the laptop, which takes no builds.
+
+### 13.8 Measurements
+
+`docs/MPC_BENCH.txt` and `docs/MPC_BENCH.md` are regenerated at `615b990` (`crates/pqtr-mpc/research/bench.sh`), all but the n = 2000 key generation, which is kept as measured on 2026-12-21. The build box had a load average of 41 to 47 on 24 threads: byte counts are exact, times are upper bounds.
+
+**Honest sessions are unchanged to the byte** from §12.9 [RAN]: unpacked, n = 100: 72,883 B sent per validator per key (27,519 with 8 keys); packed, n = 100: 9,857 B with 12 keys and 4,617 B with 96, chain 25,281 B per key; 10 and 34 rounds. Finality, the release rule and the quorum of the opening cost no bytes in a session where everybody takes part.
+
+**The opening** [RAN, `--fallback`, n = 100]: one member that withholds its coin of the claim check sends 926.9 kB of openings to the chain at 96 keys (9.7 kB per key) and 120.5 kB at 12 keys (10.0 kB per key), as before. One opening is 9,269 B at 96 keys, which is what a benched member posts in each later session: 97 B per key [INFERRED from the measured total of 100 openings]. The forced fallback of §13.3 (twelve members staying out) costs the same 9.7 kB per key and three chain rounds fewer; it was not run in the bench.
+
+**Release** [RAN, `--release`], packed shares, one key shared by a trusted dealer:
+
+| n | silent | wrong | votes | right votes | decoded | time | outcome |
+|---:|---:|---:|---:|---:|---|---:|---|
+| 100 | 0 | 0 | 100 | 100 | unique | 1.1 ms | released |
+| 100 | 0 | 33 | 100 | 67 | multiplicity 3 | 13.6 ms | released, 33 named |
+| 100 | 5 | 28 | 95 | 67 | multiplicity 2 | 3.9 ms | released, 28 named |
+| 100 | 11 to 33 | 22 to 0 | 89 to 67 | 67 | unique | 0.5 to 3.6 ms | released, all wrong named |
+| 100 | 0 | 33 | 99, 98, 96, 95 | 66 to 62 | not asked below 67 | 2 to 10 ms | `Uncorrectable` |
+| 2000 | 0 | 0 | 2,000 | 2,000 | unique | 0.2 s | released |
+| 2000 | 0 | 666 | 2,000 | 1,334 | multiplicity 3 | 5.5 s | released, 666 named |
+| 2000 | 111 | 555 | 1,889 | 1,334 | multiplicity 2 | 1.6 s | released, 555 named |
+| 2000 | 222 to 666 | 444 to 0 | 1,778 to 1,334 | 1,334 | unique | 0.1 to 0.5 s | released, all wrong named |
+| 2000 | 0 | 666 | 1,976, 1,952, 1,904, 1,903 | 1,310 to 1,237 | not asked below 1,333 | 1.1 to 5.0 s | `Uncorrectable` |
+
+The rows that release are on or inside the boundary c + e ≤ n − 2f − 1 of §13.2; the rows that do not are past it. (The bench's rows at n = 2000 have 1,334 right votes, one more than the quorum; the boundary itself is in the test of §13.2.)
+
+### 13.9 Open after this lane
+
+1. **A function that binds the model's error vectors to the code** (§13.6), and the Rust test that runs the proof lane's executable `blamed` and `silent` against `resolve_dispute` (the model side is written, `conformance::{replay, readable}` exist; the test belongs to `crates/pqtr-conformance`).
+2. **Members that stay out of openings** (§13.3) can make every packed session post its openings. Bounding that needs an opening that is safe with fewer members.
+3. **The privacy of a session after a silent exclusion** still rests on the round bound (§12.2: the corrupt bound falls for a silent party). The opening no longer does; this does. The mode of `docs/mpc-2f-mode.md` does not have the problem.
+4. **Wiping**: C7, C8 (§13.5).
+5. **Privacy against 2f**: plan only.
+6. **A deployment's driver** must judge coins, unanswered complaints and output posts only on final rounds (§13.1); `Party` and `resolve_dispute` check for themselves.
+7. **The paper** (`papers/threshold-mlkem`) and `docs/CONFORMANCE.md` describe the release and the opening as they were before this section; the rows of the conformance table for the packed release and for the dispute rules are with their lanes.
+8. Open items 2 to 6 and 9 of §12.10 stand.
+
+### 13.10 Commits and files of this section
+
+| Commit | |
+|---|---|
+| `13cf42d` | finality (`Chain`, `Plan::sequence`, `Party`); the acceptance rule of the packed release and the tolerance test; the quorum of the opening, on-chain openings of benched members; C3, C5, C6, C9, C10; `conformance::{replay, readable}` |
+| `615b990` | draws per multiplicity; the abort on an exposing fold challenge; `not_small`; the mutation list |
+| `6f4ec59` | a pass of the list decoder that may have lost the true candidate is repeated |
+| (next) | this section, `docs/mpc-2f-mode.md`, the README, `docs/MPC_BENCH.md` and `.txt` |
