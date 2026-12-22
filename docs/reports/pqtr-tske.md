@@ -6,6 +6,179 @@ Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and t
 
 Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
 
+## A target the setup enforces, shared kernels, one challenge for all dealers, bounded stores: 22 December 2026 (later)
+
+Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that carries this text. Added by the lane that followed the one below, with a second lane for the consensus and release files ("the audit lane"; its commits are d13297e and 665c4d7). Where a statement below disagrees with this section, this section describes the code. "The audit" is `docs/reports/input-audit-2026-12-22.md`, pqtr-tske section; "the proof lane" is the Isabelle lane, which was told every rule and constant named here with its commit.
+
+### Answers first
+
+- **A setup under the target is refused** (§1). Target: 128 Core-SVP bits of one contribution given every hint of the pool, on the pessimistic column. Three passes (127.8) are refused; one and two are admitted. Stale figures in the sections below are corrected in place.
+- **The audit's resource rows are fixed** (§2): B2 to B7 in `bft.rs` by the audit lane, B8 in `Validator::receive`. One rule there is new and is not "a message that was not delivered": how a seat that signs many prevotes in a round is counted.
+- **The kernels are `pqtr-arith`'s and the old code is gone** (§3), with every value unchanged. On a quiet core this alone moves one validator's work per key at n = 2000 from 2.18 s to 2.04 s: the receiver's and the dealer's parts fall by 2 to 4 times, and the board check gets slower (1.24 s to 1.46 s), because the scalar product is now a Barrett product without a branch.
+- **The common challenge is built, in the commit-then-open form, and holds up** (§4). With it one validator's work per key at n = 2000 is **1.31 s** (2.18 s before this round), the board check 0.77 s (1.24 s), the receiver's check of n dealers 0.17 s (0.52 s).
+- **What is left of the work is one thing** (§5): the degree-test challenge of phase 2 is still drawn per dealer, and that is 0.64 s of the 1.31 s. Not changed; the proof lane has been asked.
+- **Not done** (§8): that challenge; a constant-time review beyond the rows of the audit; the conformance tests were not run; the lagging-node gap in `bft.rs`.
+
+### 1. The target
+
+[READ `params.rs`; RAN the tests named]
+
+- `params::TARGET_BITS = 128.0`. It is measured on one honest dealer's contribution (s, e) given its t and the hints of every pass the pool provides for (p × 256 rows; a dealer corrupted after phase 6 gives up all of them). The figure is the lattice estimator's Core-SVP, the lower of primal uSVP and dual-hybrid, for the contribution narrowed by the isotropic bound. The column: the top singular value of the hint matrix taken as the largest among 2^64 seeds, because the last poster of phase 4 can try seeds. That bound for this matrix is still unproved (section below, §2).
+- `params::HINT_BITS`, per pass count, (unchosen matrix, pessimistic): (131.7, 129.9), (130.5, 128.8), (129.7, 127.8). `setup_refuses_a_pass_count_under_the_target` parses `research/params.out` and compares, so the table cannot drift from the estimator's output.
+- `Setup::with_masks` returns `SetupError::UnderTarget { masks }` when `hint_bits(masks) < TARGET_BITS`. Today that is three passes. `MAX_MASKS = 3` now means "passes the protocol has phases for". A test-only constructor (`Setup::below_target`) builds a three-pass setup for the test of the pass mechanism; no public constructor does.
+- Nothing else about a setup moves the figure: it does not depend on the roster, the dealer set or the slots.
+- **Consequences.** f corrupt seats burn at most f/2 pools (the section below said f/3 with three passes). The per-seed key bound is masks × 2^-129 with masks ≤ 2.
+- **Stale figures corrected in place** in the sections below, in `params.py`/`params.out` and in the design note: σ_y = 46.99 (was 47), `ETA_Y` = 4416 (4418), `EV2` = 827392, `BV2` = 2068480, every validator deals up to n = 2016 (2015), full threshold up to 2652 (2649), 129.9 with a chosen matrix (130.2), and the neighbouring moduli's ceilings 1151, 1514, 2293 (each was one lower). `lemma.out` labelled the constant 25.46 "64 sign candidates and 2^-2 to spare"; the crate draws 128, which leaves 2^-1 per pass. The constant is unchanged.
+- The paper notes have the list of lines of `main.tex` that still say otherwise (`papers/tske/OUTLINE-NOTES.md`, last section).
+
+### 2. The audit's resource rows
+
+**B8, `Validator::receive`** (9c7077f). [READ; RAN `an_opening_of_the_wrong_shape_is_refused_on_receipt`]
+- An opening is refused on arrival unless it has the lengths the setup gives one, reduced shares, and paths no deeper than the tree (`opening_shape_ok` and `Opening::bounded`). `receive` returns `Result<(), OpeningRefused>` (`NotGenerating`, `Channel`, `Shape`, `Full`, `Repeated`). A seat holds per dealer at most `INBOX_PER_DEALER` = 4 openings of one size.
+- The test sends six misshapen openings (2^20 extra shares, a short one, an unreduced share, an extra salt, an extra path, a path of 1000 siblings) and fills the allowance. At c9b46be the first five of them were stored. [READ of the old code; the test uses the new return type and was not run against it]
+
+**B2 to B7, `bft.rs` and `release.rs`** (d13297e, 665c4d7; the audit lane's account, its tags). Tests in `tests_bft.rs`.
+
+| Row | What changed | Bound and why | Test |
+|---|---|---|---|
+| B2 | No queue of unverified messages. Votes and proposals are verified on arrival; verified decisions for later heights are kept. | `HEIGHTS_AHEAD = 2` for votes and proposals, `DECISIONS_AHEAD = 8`, one decision per height. A node further behind needs only decisions. | `messages_for_later_heights_are_checked_before_they_are_kept` |
+| B3 | `decide` drains nothing; `progress` applies the stored decision of the height in its loop. | No recursion on delivery order. | `a_node_far_behind_catches_up_from_messages_in_any_order` |
+| B4 | Seat range, duplicate and room are checked before the signature. One piece of evidence per seat and kind. | `ROUND_WINDOW = 8` rounds above the node's own in full, a seat's latest `FAR_ROUNDS = 4` beyond, `VOTES_PER_SEAT = 2`, `VALUES_BY_NAME = 64`. | `a_seat_cannot_fill_a_node_with_votes`, `an_equivocators_votes_count_wherever_they_arrive` |
+| B5 | `Block::bounded`; a proposer truncates what it carries; far-round proposals share the seat's far places; proposals are stored with their hash and not rehashed. | `CARRIED_SLOTS = 255` per seat. | `a_proposer_cannot_fill_a_node_with_proposals` |
+| B6 | A release is stored only after its signature and its share verify, and is judged once. `Evidence::verify` compares before it checks signatures and accepts what it accepted. | `RELEASES_PER_SEAT = 2` per (pool, slot, seat), for slots from height − 1 to height + 2; block and certificate of the last `DECIDED_KEPT = 16` heights. | `releases_are_checked_once_and_kept_per_seat_and_slot` |
+| B7 | `checked_sub`; a precommit timeout at round 2^32 − 1 does nothing. | | `the_first_proposer_of_a_chain_from_height_zero_carries_nothing` |
+
+- **The one rule that changes what counts.** A cap of two votes per seat alone breaks liveness: a seat that prevotes three values in a round shows one node a quorum another never sees, and with f silent seats the height does not decide (both random-schedule tests failed that way [RAN by the audit lane]). So beyond a seat's two stored votes, up to 64 further prevoted values per round are recorded by value with the signature checked, and count as signed; past that the seat counts as a prevote for every value of the round. A quorum counted that way still has f+1 honest prevotes. Precommits count only as signed and held.
+- **Catching up.** Heights come from decisions (kept up to 8 ahead; in ascending order nothing needs keeping), rounds from the f+1 rule on the others' latest votes. The test delivers everything newest first to a node 5 heights and 12 rounds behind.
+- **Do the tests fail on the old code?** B2 to B6 by reading (the old code stored every such message; the tests read the new `Node::stored()`). B3's recursion by reading only. B7 only in a debug build.
+- **Typed errors** where a public function trusted its caller: `Chain::new`, `interpolate` (`CombineError::Slot`, `Seat`), `PoolPublic::new` (`Unfinished`), `encode_vote_shares` (`TooManyShares`); `public_functions_refuse_what_they_cannot_take`.
+- `Vote::verify` also requires `Layer::bounded(n)`: at most n corrections and tags, 2^20 bytes of payload.
+- Told to the harness lane (`crates/pqtr-bft`): what this crate needs to drop its own `bft.rs` (payloads on non-nil precommits bound to height, round and block; a hook at decision; late pools; the five evidence types, of which "two extensions on one value" and application-defined evidence it lacks; the deciding precommits in full at decision; a canonical commit digest; the liveness hole of a cap of two).
+
+### 3. Kernels
+
+[READ `field.rs`, `ring.rs`, `shamir.rs`, `dkg.rs`; RAN `tests_kernels`]
+
+| function | now | compared in `tests_kernels.rs` with the code it replaced |
+|---|---|---|
+| `field::{add, sub, neg, mul, center, from_i64}`, new `reduce` | `Zq32`'s, no branch on a value; one multiplication by ⌊2^64/q⌋ for sums | `field_operations_are_the_old_ones` (all pairs of 308 values, 2400 wide values against `%`, `fp_dot`) |
+| `ring::{ntt, intt}`, `poly_mul_hat`, `mat_vec`, `mat_t_vec`, `inner_hat` | `Ntt32` with the same root, `mul_lanes`, `mul_add_lanes` | `ring_transforms_and_products_are_the_old_ones` |
+| `Domain::eval_all` | `Fft32` built with the domain | `share_domain_evaluation_is_the_old_one` (n from 4 to 2016) |
+| `Projection::{derive, apply, add_transpose}` | rows of {0, 1, −1}; `ternary::row_dot` on three byte planes (`Limbs::with_bits(x, 20)`); `ternary::Accumulator` for c^T R | `the_projection_is_the_old_one` (every entry; extremes and random vectors) |
+| `Dealing::{combine, fingerprints}` | products summed in 64 bits, reduced once | `a_dealers_polynomials_are_the_old_ones` |
+
+- The replaced code lives in the test module and nowhere else. `pqtr-bench`'s comparison of these kernels with this crate would now compare them with themselves and is removed.
+- **A whole generation is unchanged byte for byte**: seven seats, four slots, digest of the board, the public keys and every key share, equal at d863c4d to what c9b46be gives (`a_generation_posts_the_bytes_it_posted_before`; the digest was computed on a copy of c9b46be). [RAN] The digest changed at 9c7077f, with the posts.
+- `dkg::deal_weights` has had no matrix in it since 343f46a (ROUND2.md names it from the code before); the transposes are in `projection_weights` and `t_weights`.
+- **Not switched:** `ntt_transpose` (public weights; no kernel), `lagrange_at_zero`, the scalar Horner of `fp_poly_eval`.
+
+### 4. One challenge for every dealer's ties
+
+[READ `dkg.rs`, `validator.rs`; RAN the tests named]
+
+**What is built** (the proof lane's design of §3 of the section below, bus #18590).
+- Phase 5: a dealer in the closed set adds to its post a commitment `tie` = H(leaf_0, …): leaf_0 hashes a salt, its t and its first projection of every slot; leaf_p a salt and the projection of pass p. The salts are drawn last from the dealer's stream, so a dealing for a given seed is otherwise what it was.
+- The seed of phase 5 covers those posts. `ct` and, per pass, `cv` are drawn from it once (`t_coeffs`, `proj_coeffs`). `Public` holds them with the same functionals as weights on a receiver's shares: `ww` (A^T ct through the transposed transform) and `pw` (cv^T R, and cv on the mask).
+- Phase 6 and a later pass's hint carry `TieOpening { salt, leaves }`. The verdict checks, in order: shape; that the leaves hash to the dealer's commitment and the leaf of the pass is the hash of what is posted (`Fault::TieCommitment` otherwise); the constants ⟨ct, t⟩ and ⟨cv, v⟩. A dealer with a fault is rebuilt from the receivers' openings and stays in the key, as before.
+- A receiver checks a dealer with three inner products: `h` as before, `wt(x_j) = ⟨ww, row⟩`, `w(x_j) = ⟨pw, row⟩`. The matrix is applied once per validator and pass, transposed, to the functional.
+- Nothing is visible earlier than before. Until its phase-6 post a dealer has shown a salted hash, and that post is still made by consuming the dealing.
+
+**Why it holds up.** [INFERRED; the proof lane's argument, checked by me against the code]
+- t and every pass's projection are fixed by the commitment before the functionals exist, so each tie has its q^-8 per dealer for functionals drawn once. Per seed: the last poster of phase 5 can redraw seed2, as it could redraw any seed.
+- The old form had a per-dealer Fiat–Shamir challenge over the posted t and v. `shifting_t_in_the_kernel_of_a_stale_challenge_is_caught` now runs the attack that the common challenge would allow without the commitment: a t shifted inside the kernel of the public `ct` passes both constants and every receiver's check, and is caught by the opening alone.
+- A dealer that rushes (picks t after seeing the honest posts of phase 6) fails the opening; one that commits to a false t or projection in phase 5 fails on the constant, or at the receivers' points if it fits the constant (`rushing_dealer_cannot_plant_a_trapdoor`, three variants; `an_oversized_contribution_…`).
+- **A false hint in a later pass** has its test now: `a_false_hint_in_a_later_pass_is_rebuilt`, three variants (not committed; committed, true tie; committed, fitted constant), each rebuilt, the pool completing with that dealer in the key.
+- `the_tie_commitment_binds_t_and_the_projections`: the leaf changes with any entry, the dealer, the pass and the salt; an opening needs all leaves, the committed root and the leaf of its pass.
+- **For the Isabelle model** (§4 of the section below, amended): phase 5 carries a hiding commitment per dealer, to be treated as the roots are; the functionals of the ties are part of π and no longer depend on the dealer or on what it posts; the dealer's state gains one salt per pass.
+
+**Cost.** Phase-5 post of a dealer +33 B, phase-6 post +97 B with two passes (+65 B with one), a hint +97 B. [RAN, §5]
+
+### 5. Measurements
+
+[RAN. One x86 core (Zen 5, 4.0 GHz), isolated, nothing else on it; wall time, one run each; the thread's processor clock does not tick on such a core. `measure_seat_*`: seat 0 runs every phase against a board with all n dealers' real posts, one slot. "Before" is c9b46be, "kernels" d863c4d, "now" 9c7077f; the two commits after it change no file of the generation. Each built from a copy of its commit.]
+
+**One validator's work per key, two passes provided for, nobody named (seconds):**
+
+| | n = 100 | | | n = 1000 | | | n = 2000 | | |
+|---|---|---|---|---|---|---|---|---|---|
+| | before | kernels | now | before | kernels | now | before | kernels | now |
+| sample, share, commit, post (phases 1, 2) | 0.011 | 0.010 | 0.010 | 0.088 | 0.064 | 0.066 | 0.176 | 0.129 | 0.128 |
+| **board check**: verdicts on the posts of phases 2, 5, 6 | 0.058 | 0.067 | 0.036 | 0.600 | 0.715 | 0.367 | 1.235 | 1.458 | 0.765 |
+| of which phase 2 (degree-test functionals, per dealer) | 0.028 | 0.029 | 0.030 | 0.288 | 0.303 | 0.326 | 0.580 | 0.619 | 0.637 |
+| check n openings (phase 3) | 0.003 | 0.006 | 0.003 | 0.036 | 0.044 | 0.054 | 0.089 | 0.114 | 0.113 |
+| signed sums, commitments (phase 5) | 0.003 | 0.003 | 0.005 | 0.018 | 0.018 | 0.029 | 0.033 | 0.040 | 0.044 |
+| its own phase-6 post | 0.020 | 0.011 | 0.007 | 0.048 | 0.021 | 0.017 | 0.081 | 0.038 | 0.032 |
+| check n dealers at its point (phase 7) | 0.022 | 0.004 | 0.002 | 0.237 | 0.073 | 0.049 | 0.522 | 0.213 | 0.170 |
+| matrix, signs, key shares, erase | 0.001 | 0.002 | 0.001 | 0.015 | 0.017 | 0.017 | 0.043 | 0.046 | 0.055 |
+| **in all** | **0.118** | **0.103** | **0.064** | **1.042** | **0.952** | **0.601** | **2.179** | **2.038** | **1.308** |
+
+- **Kernels alone:** the receiver's check 2.5 to 5 times faster, the dealer's phase-6 post 2 times, sharing 1.3 times. The board check got 18% slower and phase 3 25%: `field::mul` is a Barrett product now where the compiler had turned `% q` into one multiplication, and `t_weights` and the Horner evaluations are scalar products of public values. The trade is the audit's rows C1 and C2.
+- **The common challenge** removes `t_weights` and a projection of the receiver's row per dealer. What the board check still does per dealer is draw the degree-test functional: 0.64 s of 0.77 s at n = 2000, almost all of it SHAKE256 (68 kB of output per dealer).
+- Against the section below (5.1 s at n = 2000): that was processor time on a build box at load 45 to 91. The same code on the quiet core takes 2.18 s.
+
+**One pass, and a second pass after a named dealer (now, 9c7077f):**
+
+| | n = 100 | n = 1000 | n = 2000 |
+|---|---|---|---|
+| one pass provided for: work per key | 0.053 s | 0.505 s | pending |
+| two passes provided for, nobody named | 0.064 s | 0.601 s | 1.308 s |
+| two passes, seat 1 named in the first: first pass | 0.067 s | 0.549 s | pending |
+| the second pass on top (hint, n hints checked, own row opened, n rows of the named dealer judged) | 0.006 s | 0.076 s | pending |
+
+**Traffic per key and seat (one-slot pool; signatures of 3309 B per post not counted):**
+
+| | n = 100 | n = 1000 | n = 2000 |
+|---|---|---|---|
+| a dealer sends each seat privately, two passes / one | 6709 / 6069 B | 6805 / 6165 B | 6837 / 6197 B |
+| a dealer posts in phase 2 | 1375 B | 13375 B | 26695 B |
+| a validator posts in phase 5 (root; a dealer's commitment) | 68 B | 68 B | 68 B |
+| a dealer posts in phase 6, two passes / one | 7064 / 7032 B | 43064 / 43032 B | 83024 / pending B |
+| a validator reads from the board | 0.85 MB | 56.5 MB | 219.6 MB |
+| second pass after a named dealer: a dealer's hint; its row from the named dealer | 1824 B; 6716 B | 13824 B; 6812 B | pending |
+| second pass: read from the board | 0.85 MB more | 20.6 MB more | pending |
+| release share | 2923 B | 2923 B | 2923 B |
+
+- Cells marked pending: the run had not finished when this was written.
+- Private traffic and the release share are what they were. The board grows by 130 B per dealer and key with two passes.
+- The raw outputs are `research/measure-seat-*.out` (now) and, for before and kernels, in this table only.
+
+### 6. Wiping and timing rows
+
+**Fixed.** [READ]
+- C1, C2: `field::{add, sub, neg, mul, center, from_i64}` have no branch on a value and no `%`; `field::reduce` replaces `% q` on sums of products of shares (`fp_dot`, `combine`, `fingerprints`, `RoundBook::layer`). `kem::compress` divides by multiplication, compared for every x < q (`compress_is_the_rounded_quotient`).
+- C4: `holdings()` folds a key's bytes.
+- C7: `Drop for Validator` erases what `settle` erases; a seat that does not deal zeroizes its seed in phase 1.
+- C8, C13: `VoteShare` wipes share and salt on drop and its `Debug` shows pool and slot; the layer payload is `Zeroizing`. `Opening`'s `Debug` prints sizes.
+- C9: `pads`, the sums of `at()`, each share after its tag and `packed` in `tag` are wiped.
+- C10: `Xof::secret` is `Xof::new` for parts that include a secret; it reads one more block when dropped, so the reader's buffer keeps nothing that was used. Used for the dealer's stream, unreleased pads, `sealing_key`, `RoundSeeds::generate` and the KEM sender. `Xof::burn` is gone.
+- C11: a key share's salt is wiped with it; `mu` and the salt in `share_commit` are `Zeroizing`.
+- C12: the sender's coins, r, e1, e2, A^T r, ⟨t, r⟩, m, the key and the entropy are wiped.
+
+**Judged not worth fixing, and why.**
+- C3 (rejection sampling): the number of draws depends on the rejected candidates, which are independent of the accepted values.
+- C5 (derived `==` on openings and fingerprints): both sides of the first are known to the sending dealer, and a mismatch in the others publishes the opening.
+- C6 (`decrypt` branches on message bits): it runs only with a released key; there is no private decapsulation in this design. If one is ever added, this is where it leaks.
+- C11's trees: a tree is dropped as it is. Its leaves are hashes under salts and the salts are wiped; overwriting it needs a method on `pqtr_core::merkle::Tree`.
+- The two `expect`s on the KEM's sender side, and `PoolPublic::public_key` / `release::beacon`, which index by a caller's slot: local callers only.
+
+**What no test shows.** Freed memory cannot be read from safe code: `Drop for Validator`, the non-dealer's seed and the wipes of the audit lane's files are by reading. "A seat that does not deal keeps its seed" has no mutation entry for the same reason.
+
+### 7. Tests and mutations
+
+- `cargo test --release -p pqtr-tske --lib -- --skip measure` on a copy of 4df337c: **85 passed, 0 failed**, 14 measurements filtered out. [RAN; count checked] It was 67 at 76f34c9. A first attempt ended in the middle of compiling with a non-zero status and no error text; the second is the result. The audit lane saw the same once on the other build box.
+- `cargo check --release -p pqtr-bench -p pqtr-conformance --all-targets` is clean at 9c7077f. [RAN] **The conformance tests were not run**: their model runner is not built on the build boxes. [the audit lane, RAN]
+- `scripts/mutation-sites.py`: 144 entries, none stale. [RAN] 22 were stale after this round's changes and are repaired; 31 are new (11 for §1, §3, §4 and B8; 20 for the audit lane's rows).
+- `research/mutations.py` in four shards on copies of 4df337c: **pending**: the run had not finished when this was written.
+
+### 8. What remains
+
+- **The degree-test challenge of phase 2 per dealer.** Every dealer's shares are fixed by its phase-1 root before seed1 exists, so one functional could serve all dealers without a new commitment; it is half of what a validator still does per key. It changes a rule, and the proof lane's argument about the degree test's pad (`degree_test_pad`) has to allow it. Asked on the bus; no answer when this was written.
+- **Scalar products of public values**: a Shoup-form or table-of-powers evaluation for `fp_poly_eval` at the validator's own point (phase 3 and phase 7 are mostly that now), `ntt_transpose`, `lagrange_at_zero` (ROUND2.md item 6).
+- **`bft.rs`** (the audit lane): a node more than the window and the far rounds behind within one height loses the prevotes of the rounds it skipped and cannot prevote a re-proposal whose valid round is one of them, though it decides by certificate; a payload bound tighter than the format's 2^20 bytes needs to know how many slots a block may realise; 68 bytes per decided height are kept forever so that late pools can release past slots.
+- **The authentication layer** (docs/authentication-layer.md §8.1) is not adopted: posts, releases and votes are signed as before.
+- **No constant-time review** beyond the audit's rows; no assembly was read.
+- The measurement of a second pass has one named dealer. More than one, and a rebuilt hint at large n, were not measured.
+
 ## Generation that composes with release; a named dealer leaves the key: 22 December 2026
 
 Commits 343f46a, 46b977a, 018a541, 0f19a09, 76f34c9 and the one that carries this text. Added by the lane that followed the one below. Where a statement below disagrees with this section, this section describes the code. "The proof lane" is the Isabelle lane working on generation composed with release; its design note is `docs/tske-composable-generation.md` when it lands.

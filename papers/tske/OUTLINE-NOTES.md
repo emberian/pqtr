@@ -88,11 +88,31 @@ the passes is from the report's new top section §2 and the commit message, chec
    docstring, and the constants are double precision. Before deposit: an independent reading of §6 Step 5 and
    an interval-arithmetic run for Φ(2.3), Φ(2.35). In the paper's Step 5 the remainder bound "dominated by
    2e^{-κ²/64}" is for κ ≥ 40, u ≥ 1; `lemma.py` prints 2.78e-11 at κ = 40, u = 2.4.
-8. **Lemma, prior art.** The Hölder step is Ball's (cube sections); the report says so from memory and Ball's
-   paper is not in the local library, so the paper does not cite it and says "we have not searched the
-   probability literature". Find and cite: K. Ball, "Cube slicing in R^n" (Proc. AMS 1986) — title and venue
-   from MEMORY, unverified. Also unverified and uncited: Pinelis 1994 (the report's §1 tail bound for vector
-   sums). A small-ball / anti-concentration literature search for the {0, ±1} projection is owed.
+8. **Lemma, prior art: positioning pass of 22 Dec** (from `RELATED-WORK-NOTES.md`; each source re-opened).
+   - Ball, "Cube slicing in R^n", Proc. AMS 97(3), 1986, 465–473: now in paperbin and cited at Step 3. Read: Theorem 4's
+     proof (the separate case a_1 > 1/√2, Fourier inversion, Hölder with exponents a_i^{-2}, Lemma 3).
+   - Pinelis 1994, Ann. Probab. 22(4), 1679–1706 (paperbin, page images): Theorem 3.5 and the remark that a Hilbert
+     space is (2,1)-smooth, read. Cited in §5.1 for the tail of a signed sum of vectors of any shape. It is an upper
+     bound for every shape and does not say the equal shape is worst; the paper now says so. The code report's wording
+     "no shape does better than the equal one" is not supported by it.
+   - LEASH (Wang, Xiang, ePrint 2026/2898): §3.3 counterexample (a = 2^21, 100 ones, 27 zeros, q = 4294967197,
+     lower bound about 2^-126.89, "checked using exact integers") and Theorem 4.2 with its proof sketch, read. It is an
+     earlier proved lower-tail bound for the same entries (no shift, 1,024 rows, 120, 250u ≤ q, < 2^-164) and an
+     earlier refutation of the constant 30. Contribution (iii), §6 "Against the lemmas in use" and §12 now say so; the
+     claim is "the first proved bound we found that handles the shift, at 256 rows".
+   - LaBRADOR (Beullens, Seiler, ePrint 2022/1341): Lemmas 4.1 and 4.2 read (b ≤ q/125, no dimension, Berry–Esseen
+     plus the heuristic Lemma 4.1). "The lemma in use" is now "the shifted lemma in use".
+   - Das et al., ePrint 2022/1389: abstract and §1 read; cited as the named notion of high-threshold DKG.
+   - Also cited after reading abstracts only: Lattice Bingo 2026/2432, Pilvi 2025/1691; Squirrel 2022/694 abstract and
+     the rogue-key paragraph of §1.
+   - Espitau et al. credit their Lemma 2 to Nguyen's thesis ("Lemma 3.2.5 from [Ngu22]"); the thesis was not opened and
+     the paper still attributes the shifted form to Lyubashevsky et al. Lemma 2.9 alone. Add the thesis once read.
+   - **Still owed:** a search of the small-ball / anti-concentration literature for the {0, ±1} projection (the paper
+     says it was not done); Haagerup, "The best constant in the Khintchine inequality" (Studia Math. 1982), in Ball's
+     reference list, is the first place to look for the same device on sums of signs. Uncited from the literature
+     notes: Olingo, Hermine, Zhang et al. 2026/1627.
+   - The "we found no ..." sentences in contributions (i) and (ii) rest on the literature lane's title search of the
+     ePrint index through 2026/3410.
 9. **The binding argument (§4.3) and the key-norm theorem with passes (§5) are paper arguments.** `TSKE_Signs`
    has one pass and no naming rule; the multi-pass step in the proof of Theorem 3 is from the report top §2
    ("INFERRED" there). A cold reading of: the independence of the named set from the next matrix; the claim
@@ -307,3 +327,96 @@ local copies' own first-page notes where present (LNP22, HLMR) and otherwise MEM
   model up to memory hygiene; and the caller of `Validator::new` keeps the dealing's seed (the harness derives
   it), so a deployment must hand over the only copy. **This is a defect of the code against the model**: fix in
   the crate (Zeroizing buffers), then drop the caveat.
+
+## What the paper may now state (proof lane `tske-e2e`, 22 December, fourth Isabelle round)
+
+Source: `CR/lanes/L4-crypthol-games/report-isa-tske-4.md` (isa-4). Theories `CR/isabelle/tske_e2e/`. main.tex was
+not edited by that lane.
+
+**May be stated as machine-checked** (Isabelle2026 + AFP 2026-12-20; build in isa-4 §5):
+
+1. One theorem for generation as coded (rules R1 to R5) composed with release after decision, adaptive
+   corruption, degree 2f with f adaptive corruptions and f seats that hand over everything, the slot KEM over a
+   random oracle G (classical queries):
+   advantage <= slots x [ 2 (sum over candidates of two MLWE advantages + two Hint-MLWE advantages)
+   + 2 q_G/|M| + 2 q_G delta + 2 eps_k + 2 q_D gamma ].
+   Names: `tske_e2e_sealed_while_undecided`, `tske_e2e_sealed_once_decided_otherwise` (`TSKE_E2E.thy`). Every
+   adversary on the right is an explicit term. Under R1 the sum has one candidate (two MLWE advantages).
+2. The key generation of the composed theorem is the key generation the Hint-MLWE statement is about
+   (`keygen_eq`). The other dealers' contributions are a distribution on the public matrices, drawn without the
+   honest contribution; the sign of the honest contribution and the offset may depend on the honest projection.
+3. eps_k = N eps for the sign rule, inside that key generation (`key_norm_signs`): N = 128 candidates, eps the
+   detection lemma's error. With the projection matrix an answer of a random oracle that the adversary
+   evaluates on q_H boards before it settles: q_H N eps (`grinding_bound`, beside the composed game).
+4. gamma <= the largest probability of the coin distribution (`ct_spread_max`).
+5. delta <= (coefficients) x (bound for one coefficient) (`tail_union`).
+6. The advantage of any adversary is at most the sum over the dealers of the advantages of adversaries for
+   which that dealer is not corrupted before the opening (`least_dealer_adv`): log2(dealers) bits at most.
+
+**Must be stated as assumed or argued, not proved:**
+
+- Module-LWE and Hint-MLWE (games). The hint is everything the opening shows of an honest vector: with two
+  passes, 512 projection rows and the release fingerprint's constant.
+- The detection lemma (eps = 2^-136 at 256 rows, rho = 25.46, q >= 40 b): the crate's lemma, numerical supremum.
+- The tail of one noise coefficient: a weighted sum of independent centred binomials of parameter 2 is
+  sub-Gaussian with variance proxy 1. With it delta <= 2^-128.0 at NOISE_CAP = 12538 (the margin is 13.782
+  against 13.781; `params.py` does not subtract the e2 term, the floor covers it).
+- gamma < 2^-362 for the code's sampler (the theory's coin distribution is abstract).
+- "One candidate under R1", "eps_k doubles with two passes", and "no loss for the choice of the honest dealer"
+  are arguments. The proved loss for the dealer is the sum of item 6.
+
+**Limits to print with the theorem:**
+
+- The first stage's moves are a function of what the adversary has seen and do not query G; in the model the
+  second stage reaches G through the decapsulation interface.
+- Inside the composed game the projection matrices are independent of the dealing; the random-oracle statement
+  for the sign rule is separate (item 3).
+- No game contains every dealer's dealing: the session has one dealer and the others are a distribution.
+- The opening publishes more than the code posts; a pool abandoned after phase 6, the second pass, the
+  round-key path, hash commitments, and the AEAD under the KEM key are outside (isa-3 §5, isa-fo §9).
+- Classical random oracle only.
+
+**Numbers for §9** (isa-4 §4): eps_k <= 2^-129 per projection matrix, 2 x 2^-129 for two passes; q_H 2^-129
+under grinding (2^-65 at 2^64 boards); delta <= 2^-128.0; gamma < 2^-362; q_G/|M| with |M| = 2^256.
+
+**Changed under the paper's citations:** the FO locale's decryption takes the public key (`dec pk sk c`);
+`TSKE_FO.thy` is gone (isa-fo §2 asked for it). "Pending before deposit": the items that waited for the join of
+`TSKE_Compose` with the FO bound, for eps_k from the sign rule and for gamma are met by the above.
+
+## From the code lane, 22 December 2026 (after `c9b46be`): what the draft must follow
+
+Written by the code lane that followed `tske-pool`; `main.tex` is not edited by it. Tags as in the crate report:
+READ, RAN, INFERRED. Evidence: report top section of this date ("report 12-22b").
+
+**Commits.** `f9ac4f1` target refusal and stale figures; `d863c4d` arithmetic on `pqtr-arith` (no value changes);
+`d13297e`, `665c4d7` bounded consensus stores, checks before signatures (the audit lane); `9c7077f` one challenge
+for every dealer's ties, commit-then-open; `4df337c` mutation list.
+
+**Changes the text has to make.**
+1. *Passes.* A setup has one or two passes. Three are refused: the target is 128 Core-SVP bits on the pessimistic
+   column (hint matrix the worst of 2^64 seeds), and three passes give 127.8 there (129.7 on the other column).
+   `main.tex` l. 606 ("f/3 with three passes"), l. 1148 ("1 to 3 per pool"), l. 1241 ("The limit of three passes
+   rests on these interpolated figures", with 128.3) and l. 1374 describe three. The estimator figures are no
+   longer interpolated: 131.7/129.9 (one pass), 130.5/128.8 (two), 129.7/127.8 (three) [RAN by `tske-pool`,
+   `params.out`; the crate's table is compared with that file by a test]. f corrupt seats burn at most f/2 pools.
+2. *Stale figures.* l. 72, 137, 1130, 1178, 1258: 2015 is 2016. l. 1179: 2649 is 2652. l. 299, 1147, 1189, 1224,
+   1247: the mask's standard deviation is 46.99 (variance 2208, `ETA_Y` = 4416), not 47. l. 1212, 1258, 1535: the
+   one-pass figure with a chosen matrix is 129.9, not 130.2.
+3. *Phases 5 to 7.* The functionals of the two ties are drawn once from the seed of phase 5, for all dealers. A
+   dealer commits in phase 5, under a salt, to its t and to the projection of every pass (a hash of one leaf per
+   pass); its phase-6 post and a later pass's hint open the commitment; a post that does not open it is treated as
+   a missing post (the dealer is rebuilt and stays in the key). The per-dealer challenge H(seed2, dealer, t, v) is
+   gone. This is the proof lane's design (report 12-22 §3) as built. A receiver's check of n dealers is 3n inner
+   products with common weights, and the board check of phase 6 hashes each post once.
+4. *Sizes.* Phase-5 post of a dealer +33 B; phase-6 post +97 B with two passes (salt, two leaves, a length
+   byte); private traffic and release share unchanged [RAN, report 12-22b §5].
+5. *Lemma label.* `lemma.out` said "64 sign candidates and 2^-2 to spare" for the constant 25.46; the crate draws
+   128, so 2^-1 to spare per pass, and with two passes the per-seed bound is 2^-128 exactly. If the draft states
+   a margin, it is that one.
+6. *Consensus node.* What a node stores is bounded, and a seat that signs more than two votes of a kind in a
+   round is counted by a stated rule (report 12-22b §2). The paper's release claims do not depend on it; the
+   sentence "every distinct signed vote is kept" no longer describes the code, if the draft has it.
+
+**Not changed, and worth one sentence if the draft claims otherwise.** The degree-test challenge of phase 2 is
+still per dealer. The decryption-failure bound is a sub-Gaussian bound with a union over the 256 coefficients
+(`params.py`, `tau`), not an exact convolution [READ].
