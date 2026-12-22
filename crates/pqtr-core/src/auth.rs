@@ -200,11 +200,11 @@ impl Opening {
 
     /// Bytes on a wire that derives nothing from context: a flag byte, an
     /// index and a count per tree, and the hashes.
-    pub fn len(&self) -> usize {
+    pub fn wire_len(&self) -> usize {
         1 + 8 * (1 + usize::from(self.group.is_some())) + 32 * self.hashes()
     }
 
-    /// The wire form of that length, for an opening whose branches have
+    /// The wire form, [Opening::wire_len] bytes, for an opening whose branches have
     /// their [branch_len] hashes: flags (salt, group, other half), index and
     /// count of the leaf's tree and of the group's, then the hashes in the
     /// order salt, leaf siblings, group siblings, other half.
@@ -548,7 +548,7 @@ impl Delivery {
     }
 
     /// Bytes on a wire that derives nothing from context.
-    pub fn len(&self) -> usize {
+    pub fn wire_len(&self) -> usize {
         let group = self.group.as_ref();
         1 + 32 * (usize::from(self.salt.is_some()) + usize::from(self.other.is_some()))
             + group.map_or(0, |g| 8 + 32 * g.siblings.len())
@@ -582,12 +582,20 @@ impl Proof {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Evidence {
     /// Two different statements for one round.
-    DoubleRoot(Signed, Signed),
+    DoubleRoot(Box<Signed>, Box<Signed>),
     /// Two different bodies at one address.
-    DoubleMessage(Proof, Proof),
+    DoubleMessage(Box<Proof>, Box<Proof>),
 }
 
 impl Evidence {
+    pub fn double_root(a: &Signed, b: &Signed) -> Self {
+        Self::DoubleRoot(Box::new(a.clone()), Box::new(b.clone()))
+    }
+
+    pub fn double_message(a: &Proof, b: &Proof) -> Self {
+        Self::DoubleMessage(Box::new(a.clone()), Box::new(b.clone()))
+    }
+
     /// The validator this convicts, by index into `keys`.
     pub fn convicts(&self, keys: &[sig::VerifyKey]) -> Option<u32> {
         let (a, b) = match self {
@@ -619,7 +627,7 @@ pub enum Admission {
     Refused,
     /// Validly signed, and another statement is on record for the round. The
     /// record stands; the pair convicts its signer.
-    Conflict(Evidence),
+    Conflict(Box<Evidence>),
     /// Validly signed against a record that was admitted from a certificate.
     /// With that certificate it convicts its signer.
     Contradicts,
@@ -664,7 +672,7 @@ impl Roots {
                 Admission::Recorded
             }
             Some(known) if known.signature.is_empty() => Admission::Contradicts,
-            Some(known) => Admission::Conflict(Evidence::DoubleRoot(known.clone(), signed)),
+            Some(known) => Admission::Conflict(Box::new(Evidence::double_root(known, &signed))),
         }
     }
 
@@ -820,10 +828,10 @@ mod tests {
                     o.hashes(),
                     o.leaf.siblings.len() + if private { 4 } else { 1 }
                 );
-                assert_eq!(o.len(), 32 * o.hashes() + if private { 17 } else { 9 });
+                assert_eq!(o.wire_len(), 32 * o.hashes() + if private { 17 } else { 9 });
                 // One wire form: nothing shorter, nothing longer, no other flags.
                 let bytes = o.encode();
-                assert_eq!(bytes.len(), o.len());
+                assert_eq!(bytes.len(), o.wire_len());
                 let mut rest = &bytes[..];
                 assert_eq!(Opening::decode(&mut rest), Some(o.clone()));
                 assert!(rest.is_empty());
@@ -888,7 +896,10 @@ mod tests {
                 for (s, o) in mine.iter().zip(&openings) {
                     assert_eq!(*o, closed.opening(s.2).unwrap());
                 }
-                assert_eq!(d.len(), if to == PUBLIC { 33 } else { 1 + 64 + 8 + 64 });
+                assert_eq!(
+                    d.wire_len(),
+                    if to == PUBLIC { 33 } else { 1 + 64 + 8 + 64 }
+                );
                 assert_eq!(d.hashes(), if to == PUBLIC { 1 } else { 4 });
                 // One missing, reordered or foreign message and nothing opens.
                 let root_of = |m: &[_]| d.openings(sender, to, m).map(|r| r.0);
@@ -966,7 +977,7 @@ mod tests {
                 .proof(0, 4, &a, &sent[0].1, &real.opening(sent[0].2).unwrap())
                 .unwrap();
             assert!(real_proof.verify(&vks[0]));
-            let e = Evidence::DoubleMessage(real_proof, p);
+            let e = Evidence::double_message(&real_proof, &p);
             assert_eq!(e.convicts(&vks), None);
         }
         // An unknown validator, a missing or damaged signature.
@@ -1004,7 +1015,7 @@ mod tests {
         let Admission::Conflict(evidence) = roots.admit(b.clone()) else {
             panic!()
         };
-        assert_eq!(evidence, Evidence::DoubleRoot(a.clone(), b.clone()));
+        assert_eq!(*evidence, Evidence::double_root(&a, &b));
         assert_eq!(evidence.convicts(&vks), Some(2));
         // The first stands, and its messages are still what readers read.
         assert_eq!(roots.signed(2, 4), Some(&a));
@@ -1019,11 +1030,10 @@ mod tests {
             &sks[2],
         );
         assert!(matches!(roots.admit(c.clone()), Admission::Conflict(_)));
-        assert_eq!(Evidence::DoubleRoot(a.clone(), c).convicts(&vks), Some(2));
+        assert_eq!(Evidence::double_root(&a, &c).convicts(&vks), Some(2));
         // What does not convict: one statement twice; two rounds; two
         // validators; a statement its validator did not sign.
-        let pair =
-            |x: &Signed, y: &Signed| Evidence::DoubleRoot(x.clone(), y.clone()).convicts(&vks);
+        let pair = |x: &Signed, y: &Signed| Evidence::double_root(x, y).convicts(&vks);
         assert_eq!(pair(&a, &a), None);
         let later = Signed::sign(
             Statement {
@@ -1118,8 +1128,7 @@ mod tests {
         let one = proof(&closed, 4, first, b"one");
         let two = proof(&closed, 4, second, b"two");
         let three = proof(&later, 5, third, b"three");
-        let convicts =
-            |x: &Proof, y: &Proof| Evidence::DoubleMessage(x.clone(), y.clone()).convicts(&vks);
+        let convicts = |x: &Proof, y: &Proof| Evidence::double_message(x, y).convicts(&vks);
         assert_eq!(convicts(&one, &two), Some(2));
         assert_eq!(convicts(&two, &three), Some(2));
         // The same body twice is a retransmission.
@@ -1416,8 +1425,8 @@ mod tests {
         });
         let closed = t.close([9; 32]);
         let o = closed.opening(Handle { to: 2, at: 0 }).unwrap();
-        assert_eq!((o.other, o.hashes(), o.len()), (None, 1, 49));
-        assert_eq!(closed.delivery(2).unwrap().len(), 41);
+        assert_eq!((o.other, o.hashes(), o.wire_len()), (None, 1, 49));
+        assert_eq!(closed.delivery(2).unwrap().wire_len(), 41);
         let a = address(0, 1, 2, 0);
         assert_eq!(o.root(0, &a, b"m"), Some(closed.statement().root));
         // An empty half has one encoding: left out.
@@ -1431,7 +1440,7 @@ mod tests {
         let h = t.register(a, b"m").unwrap();
         let closed = t.close([9; 32]);
         let o = closed.opening(h).unwrap();
-        assert_eq!((o.other, o.hashes(), o.len()), (None, 0, 9));
+        assert_eq!((o.other, o.hashes(), o.wire_len()), (None, 0, 9));
         assert_eq!(o.root(0, &a, b"m"), Some(closed.statement().root));
         let spelled = Opening {
             other: Some(empty(true)),

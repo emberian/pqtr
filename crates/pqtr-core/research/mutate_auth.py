@@ -81,8 +81,9 @@ def instrument(root):
     disable('admit: signature', '!signed.verify(key)')
     disable('admit: known statement', 'known.is_some_and(|k| k.statement == signed.statement)')
     disable('admit: certificate record', 'known.signature.is_empty()')
-    change('admit: first root stands', 'Some(known) => Admission::Conflict(Evidence::DoubleRoot(known.clone(), signed)),',
-           'Some(known) => { let e = Evidence::DoubleRoot(known.clone(), signed.clone());'
+    change('admit: first root stands',
+           'Some(known) => Admission::Conflict(Box::new(Evidence::double_root(known, &signed))),',
+           'Some(known) => { let e = Box::new(Evidence::double_root(known, &signed));'
            ' if @ { self.rounds.insert(at, signed); } Admission::Conflict(e) }')
     disable('attested: roster', '(at.0 as usize) >= self.keys.len()')
     waive('attested: first root stands', 'signed.statement == statement')
