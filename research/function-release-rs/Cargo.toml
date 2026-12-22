@@ -1,0 +1,11 @@
+[package]
+name = "function-release"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+pqtr-sched = { path = "../../crates/pqtr-sched" }
+pqtr-core = { path = "../../crates/pqtr-core" }
