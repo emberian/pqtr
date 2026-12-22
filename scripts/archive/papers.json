@@ -1061,7 +1061,9 @@
   },
   "not_references": {},
   "superseded_sections": [
-   "True, in the old draft, and not in"
+   "True, in the old draft, and not in",
+   "superseded by the one list",
+   "Sentences that depended on work in flight"
   ],
   "exclude": {
    "^papers/": "another paper of the series"
@@ -1102,6 +1104,13 @@
     "saved": "lemma.out"
    },
    {
+    "id": "tables",
+    "shows": "the tables of measurements as sums of the saved outputs; the layer's sizes; the second iteration",
+    "cwd": "code/crates/pqtr-tske/research",
+    "cmd": "python3 -I tables.py",
+    "saved": "tables.out"
+   },
+   {
     "id": "seat-n100",
     "shows": "one validator's part of a key generation, n = 100: bytes, and times that depend on the machine",
     "cwd": "code",
@@ -1134,10 +1143,34 @@
     "mixed": true
    },
    {
+    "id": "layer-n100",
+    "shows": "the per-round layer in a precommit, n = 100",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib tests_roundkey::measure_layer_n100 -- --exact --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-layer-n100.out",
+    "mixed": true
+   },
+   {
+    "id": "layer-n2000",
+    "shows": "the same at n = 2000",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib tests_roundkey::measure_layer_n2000 -- --exact --ignored --nocapture",
+    "saved": "crates/pqtr-tske/research/measure-layer-n2000.out",
+    "mixed": true
+   },
+   {
+    "id": "seat-named-n2000",
+    "shows": "a second iteration at n = 2000 (twenty minutes; a second saved run is measure-seat-named-n2000-repeat.out)",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-tske --lib tests_measure::measure_seat_named_n2000 -- --exact --ignored --nocapture",
+    "by_name": "measures time; twenty minutes"
+   },
+   {
     "id": "tests",
     "shows": "the tests, by name",
     "cwd": "code",
-    "cmd": "cargo test --release -p pqtr-tske --lib -- --list"
+    "cmd": "cargo test --release -p pqtr-tske --lib -- --list",
+    "by_name": "a listing"
    }
   ]
  },
