@@ -918,6 +918,45 @@ fn regression_no_rerun_after_t_hat_is_visible() {
     }
 }
 
+/// Erasure (needed for adaptive security; `Adaptive_Core.thy`, requirement E1 with its ordering
+/// condition). An adversary that corrupts a party at any moment gets what that party still holds.
+/// Up to and including the check round every party holds its seed, its rows and its messages (the
+/// dispute replay needs them). When the first share of `t̂` becomes visible, every honest party has
+/// already erased all of that: the adversary watches the footprints of all parties in every round.
+#[test]
+fn every_honest_party_has_erased_before_any_share_of_t_hat_is_visible() {
+    let p = Params::new(10).unwrap();
+    let corrupt = BTreeSet::from([2usize, 7]);
+    let mut before = 0usize;
+    let mut after = 0usize;
+    let mut adv = adversary(&[2, 7], |ctx, _me, out| {
+        let t_hat_visible = ctx.chain.posts.iter().any(|post| post.round == Round::Open);
+        for (q, fp) in ctx.footprints {
+            if corrupt.contains(q) {
+                continue;
+            }
+            if ctx.round == Round::Open {
+                assert!(t_hat_visible, "the adversary moves after the honest parties of the round");
+                assert!(!fp.seed && fp.rows == 0 && fp.pair_seeds == 0 && fp.inbox == 0 && fp.outbox == 0, "party {q} still holds {fp:?} with shares of the public key on the chain");
+                after += 1;
+            } else {
+                assert!(!t_hat_visible);
+                if ctx.round == Round::Check {
+                    assert!(fp.seed && fp.rows > 6000 && fp.pair_seeds == 9 && fp.inbox > 0 && fp.outbox > 0, "party {q} erased before the checks were final: {fp:?}");
+                    before += 1;
+                }
+            }
+        }
+        // The adversary's own parties are not erased: it keeps what it knows.
+        assert!(ctx.corrupt_seeds.len() == 2);
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_eq!((before, after), (16, 16));
+    assert_eq!(out.report.attempts.len(), 1);
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
+}
+
 #[test]
 fn coin_withholding_is_blamed_from_the_chain() {
     let p = Params::new(7).unwrap();
@@ -1494,11 +1533,11 @@ fn challenges_depend_on_every_reveal() {
     let chain_with = |coins: &[[u8; 32]], reveal: bool| {
         let mut c = Chain::default();
         for (p, coin) in coins.iter().enumerate() {
-            c.posts.push(Post { round: Round::Commit, from: p, body: PostBody::Commit(coin_commitment(&plan.session, p, coin)) });
+            c.push(Post { round: Round::Commit, from: p, body: PostBody::Commit(coin_commitment(&plan.session, p, coin)) });
         }
         if reveal {
             for (p, coin) in coins.iter().enumerate() {
-                c.posts.push(Post { round: Round::Reveal, from: p, body: PostBody::Reveal(*coin) });
+                c.push(Post { round: Round::Reveal, from: p, body: PostBody::Reveal(*coin) });
             }
         }
         c

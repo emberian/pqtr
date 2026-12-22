@@ -32,12 +32,12 @@ use pqtr_core::{
     merkle::{self, Path, Tree},
     sha3_256, sig,
 };
-use std::cell::RefCell;
 use sha3::{
     Shake256,
     digest::{ExtendableOutput, Update, XofReader},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Mutex;
 
 /// Participant index inside one session's roster (all committees concatenated).
 pub type Pid = usize;
@@ -51,14 +51,67 @@ pub const BITS_PER_KEY: usize = 4 * 1536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Round {
-    Deal = 1,
-    Square = 2,
-    Announce = 3,
-    Commit = 4,
-    Reveal = 5,
-    Check = 6,
-    Open = 7,
-    Dispute = 8,
+    Deal,
+    Square,
+    Announce,
+    Commit,
+    Reveal,
+    Check,
+    Open,
+    Dispute,
+    // Rounds of the packed key generation (`crate::packed`).
+    /// Collectors send every member its evaluations of the root interpolants.
+    Roots,
+    /// Members send masked rows to the kings of the storage step.
+    TSend,
+    /// The kings return the reduced rows and the stored blocks.
+    TReturn,
+    /// Reveal of coin `i` (commit-reveal; all coins are committed in `Commit`).
+    Coin(u8),
+    /// Masked products of compression level `l` go to that level's king.
+    MulSend(u8),
+    /// The king of level `l` returns the reduced products.
+    MulReturn(u8),
+    /// The opening king posts the public keys.
+    KingPost,
+    /// Every member posts one combination of its opening shares.
+    Claim,
+    /// Fallback: every member posts its committed opening on the chain.
+    ChainOpen,
+    /// Members send their committed opening shares to the opening king.
+    OSend,
+}
+
+impl Round {
+    /// Does this round carry point-to-point messages (and so a signed round root)? The other
+    /// rounds carry one chain post per party.
+    pub fn is_p2p(self) -> bool {
+        matches!(self, Round::Deal | Round::Square | Round::Roots | Round::TSend | Round::TReturn | Round::MulSend(_) | Round::MulReturn(_) | Round::OSend)
+    }
+
+    /// The byte that stands for this round in Merkle leaves and signed digests.
+    pub fn code(self) -> u8 {
+        match self {
+            Round::Deal => 1,
+            Round::Square => 2,
+            Round::Announce => 3,
+            Round::Commit => 4,
+            Round::Reveal => 5,
+            Round::Check => 6,
+            Round::Open => 7,
+            Round::Dispute => 8,
+            Round::Roots => 9,
+            Round::TSend => 10,
+            Round::TReturn => 11,
+            Round::KingPost => 12,
+            Round::Claim => 13,
+            Round::ChainOpen => 14,
+            Round::OSend => 15,
+            Round::Coin(i) => 32 + (i & 31),
+            Round::MulSend(l) => 64 + (l & 31),
+            Round::MulReturn(l) => 96 + (l & 31),
+        }
+    }
 }
 
 /// A point-to-point message. It is authenticated by `path`: its position in the Merkle tree of
@@ -84,7 +137,7 @@ impl Msg {
         let mut out = Vec::with_capacity(64 + 2 * body.len());
         out.extend_from_slice(b"pqtr/mpc/v2/msg");
         out.extend_from_slice(session);
-        out.push(round as u8);
+        out.push(round.code());
         out.extend_from_slice(&(from as u32).to_le_bytes());
         out.extend_from_slice(&(to as u32).to_le_bytes());
         out.extend_from_slice(&(body.len() as u32).to_le_bytes());
@@ -123,6 +176,8 @@ pub struct DisputeReveal {
 pub enum PostBody {
     Fields(Vec<F>),
     Commit(Hash),
+    /// Packed key generation: the commitment to the opening shares, then one commitment per coin.
+    Commits(Vec<Hash>),
     Reveal([u8; 32]),
     Check { values: Vec<Ext>, complaint: bool },
     /// The signed Merkle root of everything the author sends point to point in this round.
@@ -137,6 +192,7 @@ impl PostBody {
         match self {
             PostBody::Fields(v) => (12 * v.len()).div_ceil(8),
             PostBody::Commit(_) | PostBody::Reveal(_) => 32,
+            PostBody::Commits(v) => 32 * v.len(),
             PostBody::Check { values, .. } => values.len() * EXT_BYTES + 1,
             PostBody::Root { sig, .. } => 32 + 4 + sig.len(),
             PostBody::Relay(m) => msg_wire_bytes(m) + 4,
@@ -149,7 +205,15 @@ impl PostBody {
 
 /// Body (12 bits per element) and Merkle path (leaf index and 32 bytes per level).
 fn msg_wire_bytes(m: &Msg) -> usize {
-    (12 * m.body.len()).div_ceil(8) + 4 + 32 * m.path.siblings.len()
+    msg_payload_bytes(m) + msg_path_bytes(m)
+}
+
+fn msg_payload_bytes(m: &Msg) -> usize {
+    (12 * m.body.len()).div_ceil(8)
+}
+
+fn msg_path_bytes(m: &Msg) -> usize {
+    4 + 32 * m.path.siblings.len()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,15 +232,32 @@ pub struct Post {
 #[derive(Clone, Debug, Default)]
 pub struct Chain {
     pub posts: Vec<Post>,
+    /// Position of the first non-relay post of each `(round, author)` among the first `indexed`
+    /// posts. Posts appended through [`Chain::push`] are indexed; otherwise `get` scans.
+    first: HashMap<(Round, Pid), usize>,
+    indexed: usize,
 }
 
 impl Chain {
+    pub fn push(&mut self, post: Post) {
+        if self.indexed == self.posts.len() {
+            if !matches!(post.body, PostBody::Relay(_)) {
+                self.first.entry((post.round, post.from)).or_insert(self.posts.len());
+            }
+            self.indexed += 1;
+        }
+        self.posts.push(post);
+    }
+
     /// `from`'s post of `round`: its first non-relay post made in that round. A post that carries a
     /// value outside `[0, q)` is malformed and counts as no post.
     pub fn get(&self, round: Round, from: Pid) -> Option<&PostBody> {
-        self.posts
-            .iter()
-            .find(|p| p.round == round && p.from == from && !matches!(p.body, PostBody::Relay(_)))
+        let found = if self.indexed == self.posts.len() {
+            self.first.get(&(round, from)).map(|&i| &self.posts[i])
+        } else {
+            self.posts.iter().find(|p| p.round == round && p.from == from && !matches!(p.body, PostBody::Relay(_)))
+        };
+        found
             .map(|p| &p.body)
             .filter(|body| match body {
                 PostBody::Fields(v) => canonical(v),
@@ -233,7 +314,7 @@ pub struct Pki {
     verifying: Vec<sig::VerifyKey>,
     /// Signatures already verified, by signed digest. Verification is a pure function; this only
     /// spares the simulation from verifying one root once per reader.
-    accepted: RefCell<BTreeMap<Hash, Vec<Vec<u8>>>>,
+    accepted: Mutex<BTreeMap<Hash, Vec<Vec<u8>>>>,
 }
 
 impl Pki {
@@ -243,11 +324,11 @@ impl Pki {
         let (verifying, signing) = (0..count)
             .map(|i| sig::keygen(&sha3_256(&[b"pqtr/mpc/v2/pki", tag, &master, &(i as u64).to_le_bytes()])))
             .unzip();
-        Self { signing, verifying, accepted: RefCell::new(BTreeMap::new()) }
+        Self { signing, verifying, accepted: Mutex::new(BTreeMap::new()) }
     }
 
     fn root_digest(session: &Hash, round: Round, from: Pid, count: u32, root: &Hash) -> Hash {
-        sha3_256(&[b"pqtr/mpc/v2/round-root", session, &[round as u8], &(from as u32).to_le_bytes(), &count.to_le_bytes(), root])
+        sha3_256(&[b"pqtr/mpc/v2/round-root", session, &[round.code()], &(from as u32).to_le_bytes(), &count.to_le_bytes(), root])
     }
 
     fn sign_root(&self, session: &Hash, round: Round, from: Pid, count: u32, root: &Hash) -> Vec<u8> {
@@ -258,12 +339,12 @@ impl Pki {
     pub fn verify_root(&self, session: &Hash, round: Round, from: Pid, count: u32, root: &Hash, sig: &[u8]) -> bool {
         let Some(key) = self.verifying.get(from) else { return false };
         let digest = Self::root_digest(session, round, from, count, root);
-        if self.accepted.borrow().get(&digest).is_some_and(|sigs| sigs.iter().any(|s| s == sig)) {
+        if self.accepted.lock().unwrap().get(&digest).is_some_and(|sigs| sigs.iter().any(|s| s == sig)) {
             return true;
         }
         let ok = key.verify(ROOT_SIG_CONTEXT, &digest, sig);
         if ok {
-            self.accepted.borrow_mut().entry(digest).or_default().push(sig.to_vec());
+            self.accepted.lock().unwrap().entry(digest).or_default().push(sig.to_vec());
         }
         ok
     }
@@ -400,11 +481,36 @@ impl Plan {
         }
     }
 
-    fn rounds_p2p(&self) -> &'static [Round] {
+    /// The rounds before the output phase, in order. Everything in them can be replayed in a
+    /// dispute; nothing after them can.
+    pub fn schedule(&self) -> Vec<Round> {
         match self.kind {
-            Kind::KeyGen { .. } => &[Round::Deal, Round::Square],
-            _ => &[Round::Deal],
+            Kind::KeyGen { .. } => vec![Round::Deal, Round::Square, Round::Announce, Round::Commit, Round::Reveal, Round::Check],
+            Kind::Refresh | Kind::Reshare => vec![Round::Deal, Round::Commit, Round::Reveal, Round::Check],
         }
+    }
+
+    fn rounds_p2p(&self) -> Vec<Round> {
+        self.schedule().into_iter().filter(|r| r.is_p2p()).collect()
+    }
+
+    /// The coin (by index) that is complete once `round` is over.
+    fn coin_of(&self, round: Round) -> Option<u8> {
+        match round {
+            Round::Reveal => Some(0),
+            Round::Coin(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    /// The coin with index `i`: `Err` lists the parties whose opening is missing or wrong.
+    pub(crate) fn coin(&self, chain: &Chain, i: u8) -> Result<Hash, BTreeSet<Pid>> {
+        debug_assert_eq!(i, 0);
+        public_coin(self, chain)
+    }
+
+    fn check(&self, chain: &Chain) -> Result<(), CheckFailure> {
+        check_values(self, chain)
     }
 
 }
@@ -490,6 +596,20 @@ pub struct Party<'p> {
     /// come from its tape; the others arrive with the deals.
     pair_seeds: BTreeMap<Pid, Vec<F>>,
     complaint: bool,
+    erased: bool,
+}
+
+/// What a party still holds, by size: what an adversary that corrupts it at this moment finds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Footprint {
+    /// The session seed (every tape, dealt polynomial and coin follows from it).
+    pub seed: bool,
+    /// Extracted rows of all dealt families.
+    pub rows: usize,
+    pub pair_seeds: usize,
+    /// Messages received and sent that are still stored.
+    pub inbox: usize,
+    pub outbox: usize,
 }
 
 impl<'p> Party<'p> {
@@ -501,7 +621,61 @@ impl<'p> Party<'p> {
                 pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
             }
         }
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false }
+    }
+
+    /// One round of this party's program: its point-to-point messages and its chain post.
+    /// `inbox(r)` gives the bodies it reads for the earlier point-to-point round `r`, one per
+    /// sender; `chain` is the chain as it stands. The session driver, the dispute replay and
+    /// adversaries that rerun a corrupt party's program all go through this one function.
+    pub fn step(&mut self, round: Round, inbox: &(dyn Fn(Round) -> BTreeMap<Pid, Vec<F>> + Sync), chain: &Chain) -> Outgoing {
+        let plan = self.plan;
+        let keygen = plan.keygen_rows().is_some();
+        let (p2p, post) = match round {
+            Round::Deal => (self.deal(), None),
+            Round::Square if keygen => {
+                self.receive_deals(&inbox(Round::Deal));
+                (self.squares(), None)
+            }
+            Round::Announce if keygen => (Vec::new(), self.announce(&inbox(Round::Square))),
+            Round::Commit => {
+                if !keygen {
+                    self.receive_deals(&inbox(Round::Deal));
+                }
+                (Vec::new(), Some(self.commit()))
+            }
+            Round::Reveal => (Vec::new(), Some(self.reveal())),
+            Round::Check => (Vec::new(), public_coin(plan, chain).ok().map(|coin| self.check(&derive_view(plan, chain, coin)))),
+            _ => (Vec::new(), None),
+        };
+        Outgoing { p2p, post, ..Outgoing::default() }
+    }
+
+    /// Erase everything that could explain this party's part in the session: the seed (and with it
+    /// every tape, dealt polynomial and coin), all extracted rows and the pair seeds. Called once
+    /// the check round is final on the chain and before any share of the public key leaves the
+    /// party; what the party keeps is handed to the caller before this.
+    pub fn erase(&mut self) {
+        use zeroize::Zeroize;
+        self.seed.zeroize();
+        for r in self.rows.iter_mut() {
+            r.zeroize();
+            r.clear();
+        }
+        for s in self.pair_seeds.values_mut() {
+            s.zeroize();
+        }
+        self.pair_seeds.clear();
+        self.erased = true;
+    }
+
+    pub fn footprint(&self) -> Footprint {
+        Footprint {
+            seed: !self.erased,
+            rows: self.rows.iter().map(Vec::len).sum(),
+            pair_seeds: self.pair_seeds.len(),
+            ..Footprint::default()
+        }
     }
 
     pub fn complaint(&self) -> bool {
@@ -990,29 +1164,18 @@ fn replay(
     seed: [u8; 32],
     inbox: &BTreeMap<Round, BTreeMap<Pid, Vec<F>>>,
     chain: &Chain,
-    coin: Option<Hash>,
 ) -> (BTreeMap<(Round, Pid), Vec<F>>, BTreeMap<Round, PostBody>) {
-    let empty = BTreeMap::new();
     let mut party = Party::new(plan, p, seed);
     let mut p2p = BTreeMap::new();
     let mut posts = BTreeMap::new();
-    for (to, body) in party.deal() {
-        p2p.insert((Round::Deal, to), body);
-    }
-    party.receive_deals(inbox.get(&Round::Deal).unwrap_or(&empty));
-    if plan.keygen_rows().is_some() {
-        for (to, body) in party.squares() {
-            p2p.insert((Round::Square, to), body);
+    for round in plan.schedule() {
+        let out = party.step(round, &|r| inbox.get(&r).cloned().unwrap_or_default(), chain);
+        for (to, body) in out.p2p {
+            p2p.insert((round, to), body);
         }
-        if let Some(post) = party.announce(inbox.get(&Round::Square).unwrap_or(&empty)) {
-            posts.insert(Round::Announce, post);
+        if let Some(post) = out.post {
+            posts.insert(round, post);
         }
-    }
-    posts.insert(Round::Commit, party.commit());
-    posts.insert(Round::Reveal, party.reveal());
-    if let Some(coin) = coin {
-        let view = derive_view(plan, chain, coin);
-        posts.insert(Round::Check, party.check(&view));
     }
     (p2p, posts)
 }
@@ -1033,7 +1196,6 @@ fn replay(
 pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
     let mut res = DisputeResult::default();
     let rounds = plan.rounds_p2p();
-    let coin = public_coin(plan, chain).ok();
     let mut reveals: BTreeMap<Pid, &DisputeReveal> = BTreeMap::new();
     for p in plan.participants() {
         match chain.get(Round::Dispute, p) {
@@ -1092,7 +1254,7 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
                 inbox.entry(round).or_default().insert(from, (*body).clone());
             }
         }
-        for &round in rounds {
+        for &round in &rounds {
             for from in plan.participants() {
                 if plan.relayed(from, p)
                     && let Some(m) = chain.relay(plan, pki, round, from, p)
@@ -1101,7 +1263,7 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
                 }
             }
         }
-        let (exp_p2p, exp_posts) = replay(plan, p, d.seed, &inbox, chain, coin);
+        let (exp_p2p, exp_posts) = replay(plan, p, d.seed, &inbox, chain);
         for ((round, to), body) in &exp_p2p {
             if plan.relayed(p, *to) {
                 match chain.relay(plan, pki, *round, p, *to) {
@@ -1149,6 +1311,9 @@ pub struct AdvCtx<'a> {
     pub sent: &'a BTreeMap<Pid, Vec<Msg>>,
     /// Seeds of corrupt parties (an adversary knows its own randomness and can rerun their programs).
     pub corrupt_seeds: BTreeMap<Pid, [u8; 32]>,
+    /// What every party still holds at this moment, by size: what corrupting it now would yield.
+    /// After the erasure step an honest party has no seed, no rows and no stored messages.
+    pub footprints: &'a BTreeMap<Pid, Footprint>,
     pki: &'a Pki,
     corrupt: &'a BTreeSet<Pid>,
 }
@@ -1237,6 +1402,8 @@ impl<G: FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing> Adversary for FnAdversary
 pub struct Traffic {
     pub p2p_bytes: BTreeMap<Pid, usize>,
     pub chain_bytes: BTreeMap<Pid, usize>,
+    /// The same bytes by round and kind, summed over all parties.
+    pub by_round: BTreeMap<Round, RoundTraffic>,
     pub signatures: usize,
     pub chain_posts: usize,
     pub rounds: usize,
@@ -1244,8 +1411,31 @@ pub struct Traffic {
     pub keys: usize,
 }
 
+/// Bytes of one round, summed over all parties. `payload + paths` is the point-to-point traffic;
+/// `roots + posts` is what went on the chain.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RoundTraffic {
+    /// Bodies of point-to-point messages.
+    pub payload: usize,
+    /// Merkle paths of point-to-point messages (index and siblings).
+    pub paths: usize,
+    /// Signed round roots (root, count, ML-DSA-65 signature).
+    pub roots: usize,
+    /// Every other chain post (including messages of disputed pairs relayed on the chain).
+    pub posts: usize,
+    pub messages: usize,
+}
+
 impl Traffic {
     pub fn add(&mut self, other: &Traffic) {
+        for (k, v) in &other.by_round {
+            let e = self.by_round.entry(*k).or_default();
+            e.payload += v.payload;
+            e.paths += v.paths;
+            e.roots += v.roots;
+            e.posts += v.posts;
+            e.messages += v.messages;
+        }
         for (k, v) in &other.p2p_bytes {
             *self.p2p_bytes.entry(*k).or_default() += v;
         }
@@ -1268,6 +1458,12 @@ impl Traffic {
     pub fn mean_p2p_bytes_per_party_per_key(&self) -> f64 {
         let parties = self.p2p_bytes.len().max(1) as f64;
         self.p2p_bytes.values().sum::<usize>() as f64 / parties / self.keys.max(1) as f64
+    }
+
+    /// All chain bytes of the run, divided by the number of keys: what every participant has to
+    /// download per key.
+    pub fn chain_total_per_key(&self) -> f64 {
+        self.chain_bytes.values().sum::<usize>() as f64 / self.keys.max(1) as f64
     }
 
     pub fn mean_chain_bytes_per_party_per_key(&self) -> f64 {
@@ -1306,9 +1502,185 @@ pub enum SessionResult {
     OutputUndecodable,
 }
 
+/// Apply `f` to every item, on several threads when there are many items (the per-party work of a
+/// large session). The order of the results is the order of the items.
+pub(crate) fn par_map<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let threads = if items.len() < 48 { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(12) };
+    if threads == 1 {
+        return items.into_iter().map(f).collect();
+    }
+    let n = items.len();
+    let cells: Vec<Mutex<Option<T>>> = items.into_iter().map(|t| Mutex::new(Some(t))).collect();
+    let results: Vec<Mutex<Option<R>>> = (0..n).map(|_| Mutex::new(None)).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i >= n {
+                        break;
+                    }
+                    let item = cells[i].lock().unwrap().take().expect("each item is taken once");
+                    *results[i].lock().unwrap() = Some(f(item));
+                }
+            });
+        }
+    });
+    results.into_iter().map(|r| r.into_inner().unwrap().expect("every item was processed")).collect()
+}
+
+/// The network and the chain of one session, and what the simulation holds on behalf of the
+/// parties: their seeds until they erase them, and the messages they stored.
+struct Net<'a> {
+    plan: &'a Plan,
+    pki: &'a Pki,
+    corrupt: BTreeSet<Pid>,
+    seeds: BTreeMap<Pid, [u8; 32]>,
+    chain: Chain,
+    inboxes: BTreeMap<Pid, Vec<Msg>>,
+    sent: BTreeMap<Pid, Vec<Msg>>,
+}
+
+impl Net<'_> {
+    fn inbox(&self, p: Pid, round: Round) -> BTreeMap<Pid, Vec<F>> {
+        inbox_map(self.plan, self.pki, &self.chain, self.inboxes.get(&p).map_or(&[][..], |v| &v[..]), p, round)
+    }
+
+    /// Every party's honest traffic for `round`.
+    fn step_all(&self, parties: &mut BTreeMap<Pid, Party<'_>>, round: Round) -> BTreeMap<Pid, Outgoing> {
+        let items: Vec<(Pid, &mut Party<'_>)> = parties.iter_mut().map(|(&p, party)| (p, party)).collect();
+        par_map(items, |(p, party)| (p, party.step(round, &|r| self.inbox(p, r), &self.chain))).into_iter().collect()
+    }
+
+    fn footprints(&self, parties: &BTreeMap<Pid, Party<'_>>) -> BTreeMap<Pid, Footprint> {
+        parties
+            .iter()
+            .map(|(&p, party)| {
+                let mut fp = party.footprint();
+                fp.seed &= self.seeds.contains_key(&p);
+                fp.inbox = self.inboxes.get(&p).map_or(0, Vec::len);
+                fp.outbox = self.sent.get(&p).map_or(0, Vec::len);
+                (p, fp)
+            })
+            .collect()
+    }
+
+    fn post(&mut self, round: Round, p: Pid, body: PostBody, traffic: &mut Traffic) {
+        let bytes = body.wire_bytes();
+        *traffic.chain_bytes.entry(p).or_default() += bytes;
+        traffic.chain_posts += 1;
+        let rt = traffic.by_round.entry(round).or_default();
+        match body {
+            PostBody::Root { .. } => rt.roots += bytes,
+            _ => rt.posts += bytes,
+        }
+        self.chain.push(Post { round, from: p, body });
+    }
+
+    /// Put one party's traffic of `round` on the network. `committed` is the Merkle commitment to
+    /// the party's messages, of which the first `delivered` are sent and the rest only committed
+    /// to, with the party's signature on the root.
+    fn deliver(&mut self, round: Round, p: Pid, delivered: usize, out: Outgoing, committed: Option<(Hash, u32, Vec<Msg>)>, sig: Option<Vec<u8>>, traffic: &mut Traffic) {
+        match (out.root, &committed, sig) {
+            (RootPost::Signed, Some((root, count, _)), Some(sig)) => {
+                traffic.signatures += 1;
+                self.post(round, p, PostBody::Root { root: *root, count: *count, sig }, traffic);
+            }
+            (RootPost::Raw(body), _, _) => self.post(round, p, body, traffic),
+            _ => {}
+        }
+        for (i, m) in committed.map_or_else(Vec::new, |c| c.2).into_iter().enumerate() {
+            let to = m.to;
+            if i >= delivered {
+                self.sent.entry(p).or_default().push(m);
+                continue;
+            }
+            if self.plan.relayed(p, to) {
+                self.sent.entry(p).or_default().push(m.clone());
+                *traffic.chain_bytes.entry(p).or_default() += msg_wire_bytes(&m) + 4;
+                traffic.chain_posts += 1;
+                traffic.by_round.entry(round).or_default().posts += msg_wire_bytes(&m) + 4;
+                self.chain.push(Post { round, from: p, body: PostBody::Relay(m) });
+            } else {
+                // A message a party keeps for itself is not traffic.
+                if to != p {
+                    *traffic.p2p_bytes.entry(p).or_default() += msg_wire_bytes(&m);
+                    let rt = traffic.by_round.entry(round).or_default();
+                    rt.payload += msg_payload_bytes(&m);
+                    rt.paths += msg_path_bytes(&m);
+                    rt.messages += 1;
+                }
+                self.sent.entry(p).or_default().push(m.clone());
+                self.inboxes.entry(to).or_default().push(m);
+            }
+        }
+        for m in out.inject {
+            *traffic.p2p_bytes.entry(p).or_default() += msg_wire_bytes(&m);
+            self.inboxes.entry(m.to).or_default().push(m);
+        }
+        if let Some(body) = out.post {
+            self.post(round, p, body, traffic);
+        }
+    }
+
+    /// One round: honest traffic first, then the adversary acts for corrupt parties (seeing the
+    /// honest traffic of the round), then everything is delivered.
+    fn round(&mut self, round: Round, outs: BTreeMap<Pid, Outgoing>, footprints: &BTreeMap<Pid, Footprint>, adv: &mut dyn Adversary, traffic: &mut Traffic) {
+        traffic.rounds += 1;
+        let (plan, pki) = (self.plan, self.pki);
+        let commit = |p: Pid, out: &mut Outgoing| {
+            let entries: Vec<(Pid, Vec<F>)> = std::mem::take(&mut out.p2p).into_iter().chain(std::mem::take(&mut out.withheld)).collect();
+            let committed = commit_round(&plan.session, round, p, &entries);
+            let sig = match (&out.root, &committed) {
+                (RootPost::Signed, Some((root, count, _))) => Some(pki.sign_root(&plan.session, round, p, *count, root)),
+                _ => None,
+            };
+            (committed, sig)
+        };
+        let (corrupt_outs, honest_outs): (Vec<_>, Vec<_>) = outs.into_iter().partition(|(p, _)| self.corrupt.contains(p));
+        let honest = par_map(honest_outs, |(p, mut out)| {
+            let delivered = out.p2p.len();
+            let (committed, sig) = commit(p, &mut out);
+            (p, out, delivered, committed, sig)
+        });
+        for (p, out, delivered, committed, sig) in honest {
+            self.deliver(round, p, delivered, out, committed, sig, traffic);
+        }
+        let mut tampered = Vec::new();
+        for (p, out) in corrupt_outs {
+            let corrupt_seeds = self.corrupt.iter().filter_map(|c| self.seeds.get(c).map(|s| (*c, *s))).collect();
+            let ctx = AdvCtx { plan, round, chain: &self.chain, inboxes: &self.inboxes, sent: &self.sent, corrupt_seeds, footprints, pki, corrupt: &self.corrupt };
+            tampered.push((p, adv.act(&ctx, p, out)));
+        }
+        for (p, mut out) in tampered {
+            let delivered = out.p2p.len();
+            let (committed, sig) = commit(p, &mut out);
+            self.deliver(round, p, delivered, out, committed, sig, traffic);
+        }
+    }
+
+    /// The erasure step. Called when the check round is final on the chain and before any party
+    /// sends or posts a share of the public key: every honest party erases its seed and rows, and
+    /// the messages it stored go with them. From here on the session cannot be replayed.
+    fn erase(&mut self, parties: &mut BTreeMap<Pid, Party<'_>>) {
+        for (p, party) in parties.iter_mut() {
+            if !self.corrupt.contains(p) {
+                party.erase();
+            }
+        }
+        let corrupt = &self.corrupt;
+        for (_, s) in self.seeds.iter_mut().filter(|(p, _)| !corrupt.contains(p)) {
+            *s = [0; 32];
+        }
+        self.seeds.retain(|p, _| corrupt.contains(p));
+        self.inboxes.retain(|p, _| corrupt.contains(p));
+        self.sent.retain(|p, _| corrupt.contains(p));
+    }
+}
+
 /// Run one session to completion.
 pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: OutputInput<'_>, traffic: &mut Traffic) -> SessionResult {
-    let corrupt = adv.corrupt();
     let participants = plan.participants();
     let mut seeds = BTreeMap::new();
     for &p in &participants {
@@ -1317,156 +1689,62 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
         seeds.insert(p, s);
     }
     let mut parties: BTreeMap<Pid, Party<'_>> = participants.iter().map(|&p| (p, Party::new(plan, p, seeds[&p]))).collect();
-    let mut chain = Chain::default();
-    let mut inboxes: BTreeMap<Pid, Vec<Msg>> = BTreeMap::new();
-    let mut sent: BTreeMap<Pid, Vec<Msg>> = BTreeMap::new();
+    let mut net = Net { plan, pki, corrupt: adv.corrupt(), seeds, chain: Chain::default(), inboxes: BTreeMap::new(), sent: BTreeMap::new() };
     traffic.sessions += 1;
 
-    // Generic round driver: honest traffic first, then the adversary acts for corrupt parties
-    // (seeing honest traffic of the round), then everything is delivered.
-    let run_round = |round: Round,
-                         outs: BTreeMap<Pid, Outgoing>,
-                         chain: &mut Chain,
-                         inboxes: &mut BTreeMap<Pid, Vec<Msg>>,
-                         sent: &mut BTreeMap<Pid, Vec<Msg>>,
-                         adv: &mut dyn Adversary,
-                         traffic: &mut Traffic| {
-        traffic.rounds += 1;
-        let deliver = |p: Pid, out: Outgoing, chain: &mut Chain, inboxes: &mut BTreeMap<Pid, Vec<Msg>>, sent: &mut BTreeMap<Pid, Vec<Msg>>, traffic: &mut Traffic| {
-            let delivered = out.p2p.len();
-            let entries: Vec<(Pid, Vec<F>)> = out.p2p.into_iter().chain(out.withheld).collect();
-            let post = |body: PostBody, chain: &mut Chain, traffic: &mut Traffic| {
-                *traffic.chain_bytes.entry(p).or_default() += body.wire_bytes();
-                traffic.chain_posts += 1;
-                chain.posts.push(Post { round, from: p, body });
-            };
-            let committed = commit_round(&plan.session, round, p, &entries);
-            match (out.root, &committed) {
-                (RootPost::Signed, Some((root, count, _))) => {
-                    traffic.signatures += 1;
-                    post(PostBody::Root { root: *root, count: *count, sig: pki.sign_root(&plan.session, round, p, *count, root) }, chain, traffic);
-                }
-                (RootPost::Raw(body), _) => post(body, chain, traffic),
-                _ => {}
-            }
-            for (i, m) in committed.map_or_else(Vec::new, |c| c.2).into_iter().enumerate() {
-                let to = m.to;
-                sent.entry(p).or_default().push(m.clone());
-                if i >= delivered {
-                    continue;
-                }
-                if plan.relayed(p, to) {
-                    *traffic.chain_bytes.entry(p).or_default() += msg_wire_bytes(&m) + 4;
-                    traffic.chain_posts += 1;
-                    chain.posts.push(Post { round, from: p, body: PostBody::Relay(m) });
-                } else {
-                    *traffic.p2p_bytes.entry(p).or_default() += msg_wire_bytes(&m);
-                    inboxes.entry(to).or_default().push(m);
-                }
-            }
-            for m in out.inject {
-                *traffic.p2p_bytes.entry(p).or_default() += msg_wire_bytes(&m);
-                inboxes.entry(m.to).or_default().push(m);
-            }
-            if let Some(body) = out.post {
-                post(body, chain, traffic);
-            }
-        };
-        let mut corrupt_outs = Vec::new();
-        for (p, out) in outs {
-            if corrupt.contains(&p) {
-                corrupt_outs.push((p, out));
-            } else {
-                deliver(p, out, chain, inboxes, sent, traffic);
-            }
+    // ---- Abortable phase: every round of the schedule, each coin drawn after what it checks. ----
+    for round in plan.schedule() {
+        let outs = net.step_all(&mut parties, round);
+        let fps = net.footprints(&parties);
+        net.round(round, outs, &fps, adv, traffic);
+        if let Some(i) = plan.coin_of(round)
+            && let Err(bad) = plan.coin(&net.chain, i)
+        {
+            return SessionResult::Aborted { reason: AbortReason::Coin, dispute: DisputeResult { blamed: bad, pairs: BTreeSet::new() } };
         }
-        let mut tampered = Vec::new();
-        for (p, out) in corrupt_outs {
-            let corrupt_seeds = corrupt.iter().filter_map(|c| seeds.get(c).map(|s| (*c, *s))).collect();
-            let ctx = AdvCtx { plan, round, chain, inboxes, sent, corrupt_seeds, pki, corrupt: &corrupt };
-            tampered.push((p, adv.act(&ctx, p, out)));
-        }
-        for (p, out) in tampered {
-            deliver(p, out, chain, inboxes, sent, traffic);
-        }
-    };
-
-    let inbox_of = |p: Pid, round: Round, inboxes: &BTreeMap<Pid, Vec<Msg>>, chain: &Chain| -> BTreeMap<Pid, Vec<F>> {
-        inbox_map(plan, pki, chain, inboxes.get(&p).map_or(&[][..], |v| &v[..]), p, round)
-    };
-
-    // Deal.
-    let outs = parties.iter().map(|(&p, party)| (p, Outgoing { p2p: party.deal(), post: None, ..Outgoing::default() })).collect();
-    run_round(Round::Deal, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-    for (&p, party) in parties.iter_mut() {
-        party.receive_deals(&inbox_of(p, Round::Deal, &inboxes, &chain));
     }
-    // Square and announce (key generation).
-    if plan.keygen_rows().is_some() {
-        let outs = parties.iter().map(|(&p, party)| (p, Outgoing { p2p: party.squares(), post: None, ..Outgoing::default() })).collect();
-        run_round(Round::Square, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-        let outs = parties
-            .iter_mut()
-            .map(|(&p, party)| {
-                let post = party.announce(&inbox_of(p, Round::Square, &inboxes, &chain));
-                (p, Outgoing { post, ..Outgoing::default() })
-            })
-            .collect();
-        run_round(Round::Announce, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-    }
-    // Coins, drawn after every checked value is fixed.
-    let outs = parties.iter().map(|(&p, party)| (p, Outgoing { p2p: Vec::new(), post: Some(party.commit()), ..Outgoing::default() })).collect();
-    run_round(Round::Commit, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-    let outs = parties.iter().map(|(&p, party)| (p, Outgoing { p2p: Vec::new(), post: Some(party.reveal()), ..Outgoing::default() })).collect();
-    run_round(Round::Reveal, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-    let coin = match public_coin(plan, &chain) {
-        Ok(c) => c,
-        Err(bad) => {
-            return SessionResult::Aborted {
-                reason: AbortReason::Coin,
-                dispute: DisputeResult { blamed: bad, pairs: BTreeSet::new() },
-            };
-        }
-    };
-    let mut view = derive_view(plan, &chain, coin);
-    let outs = parties.iter().map(|(&p, party)| (p, Outgoing { p2p: Vec::new(), post: Some(party.check(&view)), ..Outgoing::default() })).collect();
-    run_round(Round::Check, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-
-    if let Err(fail) = check_values(plan, &chain) {
+    if let Err(fail) = plan.check(&net.chain) {
         let outs = parties
             .keys()
             .map(|&p| {
                 let reveal = DisputeReveal {
-                    seed: seeds[&p],
-                    inbox: inboxes.get(&p).cloned().unwrap_or_default(),
-                    outbox: sent.get(&p).cloned().unwrap_or_default(),
+                    seed: net.seeds[&p],
+                    inbox: net.inboxes.get(&p).cloned().unwrap_or_default(),
+                    outbox: net.sent.get(&p).cloned().unwrap_or_default(),
                 };
-                (p, Outgoing { p2p: Vec::new(), post: Some(PostBody::Dispute(Box::new(reveal))), ..Outgoing::default() })
+                (p, Outgoing { post: Some(PostBody::Dispute(Box::new(reveal))), ..Outgoing::default() })
             })
             .collect();
-        run_round(Round::Dispute, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-        let dispute = resolve_dispute(plan, pki, &chain);
+        let fps = net.footprints(&parties);
+        net.round(Round::Dispute, outs, &fps, adv, traffic);
+        let dispute = resolve_dispute(plan, pki, &net.chain);
         return SessionResult::Aborted { reason: AbortReason::Check(fail), dispute };
     }
 
     // ---- Output phase: no abort from here on. ----
     match (&plan.kind, input) {
         (Kind::KeyGen { rhos, .. }, OutputInput::KeyGen) => {
+            let coin = plan.coin(&net.chain, 0).expect("the coin was drawn");
+            let mut view = derive_view(plan, &net.chain, coin);
             let Some(valid) = select_rows(plan, &view.y) else {
                 return SessionResult::Aborted { reason: AbortReason::InsufficientRows, dispute: DisputeResult::default() };
             };
             view.valid_rows = Some(valid);
+            // Each party computes what it keeps (its shares of ŝ) and what it will post (its
+            // shares of t̂). Then all of them erase, and only then does any share of t̂ appear.
             let mut s_hat = BTreeMap::new();
             let mut outs = BTreeMap::new();
             for (&p, party) in &parties {
                 if let Some((s, t)) = party.keygen_output(&view) {
                     s_hat.insert(p, s);
-                    outs.insert(p, Outgoing { p2p: Vec::new(), post: Some(PostBody::Fields(t)), ..Outgoing::default() });
+                    outs.insert(p, Outgoing { post: Some(PostBody::Fields(t)), ..Outgoing::default() });
                 }
             }
-            run_round(Round::Open, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
+            net.erase(&mut parties);
+            let fps = net.footprints(&parties);
+            net.round(Round::Open, outs, &fps, adv, traffic);
             let com = &plan.committees[0];
-            match decode_open(plan, &chain, com, rhos.len() * 768) {
+            match decode_open(plan, &net.chain, com, rhos.len() * 768) {
                 Some((t_hat, slashed)) => SessionResult::Done { value: OutputValue::KeyGen { t_hat, s_hat }, slashed },
                 None => SessionResult::OutputUndecodable,
             }
@@ -1488,10 +1766,11 @@ pub fn run_session(plan: &Plan, pki: &Pki, adv: &mut dyn Adversary, input: Outpu
             for &p in &old.members {
                 let mask = parties[&p].payload_rows(0);
                 let w: Vec<F> = stored.get(&p).map_or_else(Vec::new, |st| st.iter().zip(mask).map(|(&a, &b)| a + b).collect());
-                outs.insert(p, Outgoing { p2p: Vec::new(), post: Some(PostBody::Fields(w)), ..Outgoing::default() });
+                outs.insert(p, Outgoing { post: Some(PostBody::Fields(w)), ..Outgoing::default() });
             }
-            run_round(Round::Open, outs, &mut chain, &mut inboxes, &mut sent, adv, traffic);
-            let Some((w, slashed)) = decode_open(plan, &chain, old, rows) else {
+            let fps = net.footprints(&parties);
+            net.round(Round::Open, outs, &fps, adv, traffic);
+            let Some((w, slashed)) = decode_open(plan, &net.chain, old, rows) else {
                 return SessionResult::OutputUndecodable;
             };
             let mut out = BTreeMap::new();
