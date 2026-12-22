@@ -31,24 +31,28 @@ def instrument(root):
         ('receiver', 'mismatch(b, h)'),
     ]:
         disable('dealing', 'dealings', name, expr)
-    change('dealing', 'dealings', 'repair opening', 'open(&response.body[5..])?',
-           'open(if @ { packet } else { &response.body[5..] })?')
+    change('dealing', 'dealings', 'repair opening', 'read(self.p, kind, d, v, self.board, packet)',
+           'read(self.p, kind, d, v, self.board, if @ { &deals[&d].packets[v] } else {packet})')
     disable('dealing', 'quorum', 'quorum', 'qualified.len() < p.n - p.f')
-    disable('dealing', 'complaint_evidence', 'complaint signature', '!board.authentic(Kind::Complaint, v, msg)')
+    disable('dealing', 'complaint_evidence', 'complaint signature', '!board.readable(Kind::Complaint, v, PUBLIC, msg)')
     change('dealing', 'complaint_evidence', 'complaint target', 'msg.body.strip_prefix(&(d as u16).to_le_bytes())',
            'msg.body.strip_prefix(&(d as u16).to_le_bytes()).or_else(|| if @ {msg.body.get(2..)} else {None})')
-    for name, expr in [('bits', 'read(p, Kind::Bits, d, v, first, b)'),
-                       ('quotient', 'read(p, Kind::Quotient, d, v, second, h)')]:
+    for name, expr in [('bits', 'read(p, Kind::Bits, d, v, board, b)'),
+                       ('quotient', 'read(p, Kind::Quotient, d, v, board, h)')]:
         change('dealing', 'complaint_evidence', name + ' evidence', expr,
                expr + '.or_else(|| @.then(|| Row{bits:vec![],aux:vec![]}))')
     change('dealing', 'dealings', 'complaint merits', 'mismatch(&b, &h)', '@ || mismatch(&b, &h)')
 
-    change('wire', 'wire', 'signature', 'vk.verify(', '@ || vk.verify(')
-    change('wire', 'wire', 'session', '&self.session,', 'if @ { &[0;32] } else { &self.session },')
-    change('wire', 'wire', 'round', '&[kind as u8], &id(sender)', '&[if @ {0} else {kind as u8}], &id(sender)')
-    change('wire', 'wire', 'sender', '&id(sender), body', '&id(if @ {0} else {sender}), body')
-    change('wire', 'wire', 'dealer', '&id(dealer), &id(v)', '&id(if @ {0} else {dealer}), &id(v)')
-    change('wire', 'wire', 'path', '!path.verify(', '!@ && !path.verify(')
+    change('wire', 'missing_round_signature', 'signature', '!vk.verify(', '!@ && !vk.verify(')
+    change('wire', 'wire', 'session', 'CTX,\n            &self.session,', 'CTX, if @ { &[0;32] } else { &self.session },')
+    change('wire', 'wire', 'round', '&[kind as u8],\n            &id(sender),\n            &count',
+           '&[if @ {0} else {kind as u8}], &id(sender), &count')
+    change('wire', 'wire', 'sender', '&id(sender), &count', '&id(if @ {0} else {sender}), &count')
+    change('wire', 'wire', 'dealer', '&id(sender),\n            &id(to)', '&id(if @ {0} else {sender}), &id(to)')
+    change('wire', 'wire', 'path', 'msg.path.verify(', '@ || msg.path.verify(')
+    change('wire', 'wire', 'receiver', '&id(to),', '&id(if @ {0} else {to}),')
+    change('wire', 'wire', 'count', '&count.to_le_bytes()', '&(if @ {0} else {count}).to_le_bytes()')
+    disable('wire', 'wire', 'root replacement', 'self.roots.contains_key(&(kind, sender))')
     disable('wire', 'wire', 'packet length', 'packet.len() != size(p, kind)')
     disable('wire', 'wire', 'limbs', '!ring::decode_canonical(base, &mut bits)')
     disable('wire', 'wire', 'degree by format', 'bytes.len() != count * EXT_BYTES')
@@ -56,8 +60,8 @@ def instrument(root):
            'K::decode(b.try_into().unwrap()).or_else(|| @.then_some(K::ZERO))')
 
     for name, expr in [
-        ('open signature', '!board.authentic(Kind::Open, v, post)'),
-        ('commit signature', '!board.authentic(Kind::Commit, v, commit)'),
+        ('open signature', '!board.readable(Kind::Open, v, PUBLIC, post)'),
+        ('commit signature', '!board.readable(Kind::Commit, v, PUBLIC, commit)'),
         ('commitment', 'digest(b).as_slice() != commit.body'),
         ('opening length', 'b.len() != 32 + EXT_BYTES + 1152'),
         ('t encoding', '!ring::decode_canonical(&b[32 + EXT_BYTES..], &mut t)'),

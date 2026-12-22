@@ -39,8 +39,17 @@ enum Verdict {
 
 // Inputs are finalized signed posts and the public fingerprint, never
 // private inboxes, dealer coefficients, or a list of faulty validators.
-fn judge(board: &Board, v: usize, commit: &Signed, post: &Signed, r: &[K], expected: K) -> Verdict {
-    if !board.authentic(Kind::Open, v, post) || !board.authentic(Kind::Commit, v, commit) {
+fn judge(
+    board: &Board,
+    v: usize,
+    commit: &Message,
+    post: &Message,
+    r: &[K],
+    expected: K,
+) -> Verdict {
+    if !board.readable(Kind::Open, v, PUBLIC, post)
+        || !board.readable(Kind::Commit, v, PUBLIC, commit)
+    {
         return Verdict::Ignore;
     }
     let b = &post.body;
@@ -70,6 +79,8 @@ impl Round<'_> {
         let dual = a.dual(r);
         let mut total = vec![K::ZERO; self.p.k()];
         total[0] = dual.iter().fold(K::ZERO, |s, &w| s - w.scale(F(4)));
+        let mut complaints = vec![];
+        let mut published = vec![];
         for (j, dealer) in dealers.iter().enumerate() {
             let d = dealer.id;
             let mut poly: Vec<_> = dealer
@@ -96,20 +107,30 @@ impl Round<'_> {
                     if forged {
                         body[34] ^= 1;
                     }
-                    let complaint =
-                        self.board
-                            .post(Kind::ProjectionComplaint, v, &self.keys[v], body);
-                    let evidence = complaint
-                        .body
-                        .strip_prefix(&(d as u16).to_le_bytes())
-                        .and_then(|b| read(self.p, Kind::Bits, d, v, &dealer.first.root, b));
-                    if evidence.as_ref().is_some_and(mismatch) {
-                        return Err(Error::BadProjection(d));
-                    }
+                    complaints.push((v, body));
                 }
             }
-            for (s, y) in total.iter_mut().zip(poly) {
+            for (s, &y) in total.iter_mut().zip(&poly) {
                 *s = *s + y;
+            }
+            published.push(poly);
+        }
+        for (v, msg) in self
+            .board
+            .notices(Kind::ProjectionComplaint, self.keys, complaints)
+        {
+            let Some((id, b)) = msg.body.split_first_chunk::<2>() else {
+                continue;
+            };
+            let d = u16::from_le_bytes(*id) as usize;
+            let Ok(j) = dealers.binary_search_by_key(&d, |a| a.id) else {
+                continue;
+            };
+            let evidence = read(self.p, Kind::Bits, d, v, self.board, b);
+            let mismatch =
+                |row: &Row| a.projected(j, row, true, &dual) != at(&published[j], F(v as u16 + 1));
+            if evidence.as_ref().is_some_and(mismatch) {
+                return Err(Error::BadProjection(d));
             }
         }
         Ok(total)
@@ -139,7 +160,10 @@ impl Round<'_> {
             }
             pending.push((commit, body));
         }
-        let coin = chain.draw(Stage::CommittedT, pending.iter().map(|t| &t.0.signature))?;
+        let coin = chain.draw(
+            Stage::CommittedT,
+            (0..self.p.n).map(|v| self.board.record(Kind::Commit, v)),
+        )?;
         let r = K::sample_shake(b"bitslot/project", &[&coin], 768);
         let total = self.projections(dealers, &a, &r)?;
         let mut valid = vec![];
@@ -187,24 +211,12 @@ mod tests {
     use super::*;
     #[test]
     fn bitslot_judgment() {
-        let (board, keys) = crate::setup(16);
+        let (mut board, keys) = crate::setup(16);
         let r = vec![K::ONE; 768];
         for v in 0..16 {
-            let sign = |kind, b| board.sign(kind, v, &keys[v], b);
             let good = opening(&[F(0); 768], K::ZERO);
-            let commit = sign(Kind::Commit, digest(&good).to_vec());
-            let post = sign(Kind::Open, good.clone());
-            let decide = |c: &Signed, b: &Signed| judge(&board, v, c, b, &r, K::ZERO);
-            assert_eq!(decide(&commit, &post), Verdict::Valid(vec![F(0); 768]));
-            let mut forged = commit.clone();
-            forged.body[0] ^= 1;
-            assert_eq!(decide(&forged, &post), Verdict::Ignore);
-            let mut forged = post.clone();
-            forged.body[0] ^= 1;
-            assert_eq!(decide(&commit, &forged), Verdict::Ignore);
             let mut changed = good.clone();
-            changed[0] ^= 1; // only the salt changed: projection still matches
-            assert_eq!(decide(&commit, &sign(Kind::Open, changed)), Verdict::Blame);
+            changed[0] ^= 1;
             let mut wrong = good.clone();
             wrong[32 + EXT_BYTES] = 1;
             let mut bad_blind = good.clone();
@@ -213,10 +225,52 @@ mod tests {
             bad_t[32 + EXT_BYTES..34 + EXT_BYTES].fill(255);
             let mut long = good.clone();
             long.push(0);
-            for body in [wrong, bad_blind, bad_t, long, vec![]] {
-                let c = sign(Kind::Commit, digest(&body).to_vec());
-                assert_eq!(decide(&c, &sign(Kind::Open, body)), Verdict::Blame);
+            let bodies = [good.clone(), changed, wrong, bad_blind, bad_t, long, vec![]];
+            let commits = board.notices(
+                Kind::Commit,
+                &keys,
+                bodies
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| (v, digest(if i == 1 { &good } else { b }).to_vec()))
+                    .collect(),
+            );
+            let posts = board.notices(
+                Kind::Open,
+                &keys,
+                bodies.into_iter().map(|b| (v, b)).collect(),
+            );
+            let decide = |c: &Message, b: &Message| judge(&board, v, c, b, &r, K::ZERO);
+            let commit = &commits[0].1;
+            let post = &posts[0].1;
+            assert_eq!(decide(commit, post), Verdict::Valid(vec![F(0); 768]));
+            let mut forged = commit.clone();
+            forged.body[0] ^= 1;
+            assert_eq!(decide(&forged, post), Verdict::Ignore);
+            let mut forged = post.clone();
+            forged.body[0] ^= 1;
+            assert_eq!(decide(commit, &forged), Verdict::Ignore);
+            for i in 1..7 {
+                assert_eq!(decide(&commits[i].1, &posts[i].1), Verdict::Blame);
             }
         }
     }
+}
+
+#[test]
+fn bitslot_forged_message_blames_nobody() {
+    let (mut board, keys) = crate::setup(16);
+    let body = opening(&[F(0); 768], K::ZERO);
+    let c = board.post(Kind::Commit, 0, &keys[0], digest(&body).to_vec());
+    let real = board.post(Kind::Open, 0, &keys[0], body);
+    let fake = board.post(Kind::Open, 3, &keys[3], vec![1]);
+    assert!(!board.readable(Kind::Open, 0, PUBLIC, &fake));
+    assert_eq!(
+        judge(&board, 0, &c, &fake, &[K::ONE; 768], K::ZERO),
+        Verdict::Ignore
+    );
+    assert!(matches!(
+        judge(&board, 0, &c, &real, &[K::ONE; 768], K::ZERO),
+        Verdict::Valid(_)
+    ));
 }

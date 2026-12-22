@@ -45,15 +45,7 @@ enum Fault {
 
 fn setup(n: usize) -> (Board, Vec<sig::SigningKey>) {
     let (keys, secret) = (0..n).map(|_| sig::keygen(&fresh())).unzip();
-    (
-        Board {
-            session: fresh(),
-            keys,
-            public: 0,
-            private: vec![0; n],
-        },
-        secret,
-    )
+    (Board::new(keys), secret)
 }
 
 #[cfg(test)]
