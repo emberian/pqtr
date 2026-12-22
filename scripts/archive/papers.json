@@ -549,18 +549,72 @@
    "isa-audit3": "a lane name; its report is audit-3.md",
    "isa-consA2/build-b6.log": "an old build log; replaced by the archive's build record"
   },
-  "superseded_sections": [],
+  "superseded_sections": [
+   "Editorial pass",
+   "Title, style, build",
+   "Revision 2",
+   "Overlap with paper 1",
+   "^§\\d+ ",
+   "Pending before Zenodo",
+   "mpc-proof4: dispute theorem names"
+  ],
   "exclude": {
    "^papers/": "another paper of the series"
   },
   "sessions": [
-   "Release_E2E"
+   "Threshold_MLKEM_Release",
+   "MPC_Adaptive",
+   "MPC_Active",
+   "Consensus_Coupling",
+   "Release_E2E",
+   "Consensus_Models_E2E",
+   "Conformance_Threshold",
+   "Conformance_E2E",
+   "Conformance_Keybits",
+   "Conformance_Shared_Z"
   ],
   "crates": [
-   "crates/pqtr-mpc"
+   "crates/pqtr-mpc",
+   "crates/pqtr-conformance"
   ],
-  "files": {},
-  "reproduce": []
+  "files": {
+   "pqtr:docs/threshold-mlkem-checks/numbers.py": "prints the exact numbers of the text",
+   "pqtr:docs/threshold-mlkem-checks/numbers.out": "its output",
+   "pqtr:docs/MPC_BENCH.txt": "the saved measurements: traffic, aborted sessions, complaints, the opening on the chain, release times",
+   "pqtr:docs/MPC_BENCH.md": "the measurements, with what each table leaves out",
+   "pqtr:docs/CONFORMANCE.md": "what binds each model definition to the code"
+  },
+  "reproduce": [
+   {
+    "id": "numbers",
+    "shows": "sizes of shares, degrees and quorums, the error terms of the checks, the bounds of the packed release, the distance of z from uniform, and the ratio of the measured traffic",
+    "cwd": "code/docs/threshold-mlkem-checks",
+    "cmd": "python3 -I numbers.py",
+    "saved": "numbers.out"
+   },
+   {
+    "id": "bench",
+    "shows": "the traffic tables, an aborted session, complaints, the opening on the chain and the release times, at n = 16 to 100 and release at n = 2000",
+    "cwd": "code",
+    "cmd": "sh crates/pqtr-mpc/research/bench.sh",
+    "saved": "docs/MPC_BENCH.txt",
+    "by_name": "a Rust build and several minutes; times depend on the machine, byte counts move by a few bytes with the number of zero squares, and the last part of the saved file (key generation at n = 2000) is not regenerated"
+   },
+   {
+    "id": "tests",
+    "shows": "the tests that the notes name: the tolerance of a release on both sides of its boundary, the chosen z, blamed and absent validators, final rounds, the fault record, wrong shares hidden together",
+    "cwd": "code",
+    "cmd": "cargo test --release -p pqtr-mpc --lib -- release_tolerates_exactly the_release_boundary_is a_chosen_z_would silence_is_absence a_party_that_is_handed_a_stale_chain fault_records_outlive wrong_votes_that_hide_together hidden_wrong_votes_that_decode",
+    "by_name": "a Rust build; the tests print nothing but their names"
+   },
+   {
+    "id": "conformance",
+    "shows": "the tests that run the exported model functions beside the Rust code",
+    "cwd": "code",
+    "cmd": "crates/pqtr-conformance/scripts/test.sh",
+    "by_name": "needs Isabelle and the archive's isabelle/ directory; see the crate's README"
+   }
+  ]
  },
  "clearing-price": {
   "title": "A Clearing Price Without a Book",
