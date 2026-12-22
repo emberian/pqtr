@@ -17,9 +17,12 @@ orders and $P = 2^{19}-1$ for multi-unit orders.
   $(B, R, \ps)$. The trader of each accepted order receives $v_o$. In the residual mode, $v_o = \ind{L_o = \ps}\,q_o\turn_o$ in $\F$. In the fill-only mode
   $v_o$ is the fill.
 \end{enumerate}
-\emph{With abort.} If fewer than $2f+1$ honest validators hold shares, the adversary may abort the batch after it has received its
-outputs. The honest parties then learn what the signs opened so far determine about $\ps$. If the search had ended, a set of traders of the
-adversary's choice receive their results.
+\emph{With abort.} If the shares of fewer than $2f+1$ honest validators arrive in some round, the adversary may abort the batch, also after it has received $\ps$ and the
+results of the corrupt traders. If all shares arrive eventually, this requires that fewer than $2f+1$ honest validators hold shares. After an abort every honest party outputs only that the batch aborted: no price, and no trader a fill. This holds in both
+modes and for every round, the last one included. A round counts as decoded only if all its openings decode, so there is no abort in which some honest traders output a fill and others do not.
+
+The published shares remain public after an abort, and an observer can decode those openings that have enough correct shares. By Theorem~\ref{thm:correct}(b) their values are correct. They may determine a range for $\ps$, or $\ps$ itself
+if the search had ended, and in the last round a trader may find the opening of its own result among them. The protocol does not output these values. They are part of the adversary's view, which Theorem~\ref{thm:privacy} covers.
 
 \subsection{The price}\label{app:price}
 
@@ -209,8 +212,8 @@ Theory & Theorems & Content \\
 Table~\ref{tab:isabelle} lists the theorems. The lower part of the table concerns adversaries that deviate.
 
 \para{Real and ideal execution.} In \isa{malicious\_private}, $C$ is any set of at most $f$ of $n \ge 3f+1$ validators and $A$ any set of traders, both fixed in advance. The adversary chooses the corrupt validators' shares of all independently shared preprocessed values. It receives the replies to the traders in $A$. It chooses
-the sequence in which honest traders are served, with wrong or missing replies, and sees each masked order before the next step. It then chooses the masked orders of $A$ and which honest ones are included in the batch. In every round it sees all honest shares before it chooses the corrupt shares and which honest shares have arrived. If a round does not decode, the batch aborts
-and honest traders receive nothing. In the ideal execution the honest orders are given only to a functionality that returns the price, the results of $A$, and to each honest trader its fill. The theorem states that the adversary's view and the honest traders' outputs have the same joint distribution in both. \isa{malicious\_correct} states that no execution ends in an error,
+the sequence in which honest traders are served, with wrong or missing replies, and sees each masked order before the next step. It then chooses the masked orders of $A$ and which honest ones are included in the batch. In every round it sees all honest shares before it chooses the corrupt shares and which honest shares have arrived. If one opening of a round does not decode, the batch aborts,
+and there is no price and no fill among the honest outputs, as in the code and in Appendix~\ref{app:ideal}. In the ideal execution the honest orders are given only to a functionality that returns the price, the results of $A$, and to each honest trader its fill. The theorem states that the adversary's view and the honest traders' outputs have the same joint distribution in both. \isa{malicious\_correct} states that no execution ends in an error,
 that one that ends returns the price of a set of orders in which every accepted honest order is the one its trader gave, with the fills of~\eqref{eq:turn} for the honest traders, and that the batch ends if $2f+1$ honest shares are present whenever a round is decoded.
 
 \para{The view in residual mode.} \isa{clearing\_view} states the following. Let $\mathcal C$ be a list of at most $f$ validators and $A$ a set of traders. Let $X$ and $X'$ be sets of $B$ orders with limits
@@ -224,8 +227,7 @@ are the field conditions, $\beta \ge 1$, digits that cover the level, steps that
 \item \emph{Unpacking of replies.} The theorems assume that a trader recovers its random order from the packed values in the validators' replies. This is proved for a plain packing with one component per field element, and not for the packing of the code.
 \item \emph{Levels of the product check.} In \isa{product\_check\_sound} the levels of the check are given by their defining equations. That the code's folding procedure satisfies these equations was established by reading and is not proved.
 \end{itemize}
-There are smaller differences. The coefficients of the certificate in the fill-only mode are an arbitrary function of the opened random values, so the theorems say nothing about which errors the certificate detects. The model has a scalar $a_j$ also for the first digit of unit orders, where the code has none and the protocol uses none. The functionality of Appendix~\ref{app:ideal} gives honest parties partial results after an abort; the
-machine-checked one gives them nothing.
+There are smaller differences. The coefficients of the certificate in the fill-only mode are an arbitrary function of the opened random values, so the theorems say nothing about which errors the certificate detects. The model has a scalar $a_j$ also for the first digit of unit orders, where the code has none and the protocol uses none.
 
 The older model of \isa{clearing\_view} differs from the code in the names of shared values and in the order of openings inside a round, and it shares every value independently. In the code the entries of a vector sum to $1$, those of a scaled vector to its scalar, and
 a comparison's mask is the weighted sum of its tables. For $|C| = f$ that theorem carries over by a step on paper: the coalition's shares are uniform and independent of the opened values, and one conditions on shares that satisfy these
@@ -347,14 +349,14 @@ none & buyer & 0 / 0 & 0 / 0 & 0 / 0 & 0 / 0 \\
 A trader who learns the result before the others and can still cancel holds an option. Table~\ref{tab:abort} gives its value in a small model: one buyer and one seller with independent values uniform on six ticks, the price rule~\eqref{eq:price}, and a common
 shock (standard deviation, largest move) that changes both values between admission and result. The buyer bids its value, and the seller asks its best response. The other party does not react to the possibility of an abort.
 
-If the set of orders is fixed and prices do not move, the option has no value. Otherwise it is an option on the price move, and the deposit has to cover the largest move less the holder's margin. If the party that learns first may run the auction again against the
+If the set of orders is fixed and prices do not move, the option has no value. If prices move, it is an option on the move, and the deposit has to cover the largest move less the holder's margin. If the party that learns first may run the auction again against the
 same order, it also profits from the information. With three reruns and no price move, a seller whose counterparty has priority gains 0.361 ticks, all the surplus it did not already have. If the seller has priority it gains 0.194.
 
 In terms of prices, a Gaussian move at 100\% annual volatility over 12 seconds exceeds 19 basis points with probability $10^{-3}$ and 37 with probability $10^{-9}$. Over 60 seconds the figures are 43 and 83. Actual price moves have heavier tails, so
 these figures are lower bounds.
 
 In our protocol the set of orders is fixed before the first opening and no trader is needed afterwards, so a trader has no message to withhold. It can refuse to settle if its order did not lock the funds. The model does not value an
-abort by $f+1$ validators.
+abort by validators.
 
 \subsection{Deployment}\label{app:hosting}
 

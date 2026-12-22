@@ -213,3 +213,28 @@ This replaces the "Machine-checked" lines above and the line that Isabelle cover
 - The rest of the preprocessing, the channel, adaptive corruption and the composed statements for the protocol as built are proved on paper only.
 - The machine-checked model follows the code's rounds by reading. The conformance test covers the clamp mode's openings through an older model of the same clearing.
 - The theories are not committed. Cite a commit and a build at that commit.
+
+## What the code does when a batch aborts (22 December 2026)
+
+Read in `RS/src` (`lib.rs` `open_round`, `close`, `open_all`, `open_one`, `simulate`; `clear.rs` `run`, `batch`, `search`, `allocate`; `trial.rs`) at 5a3afb6 and in the browser demo's `wasm/src/lib.rs`. Read, not run.
+
+| Where it stops | Error | Reachable with at most f corrupt validators and correct preprocessing | Honest outputs, both modes |
+|---|---|---|---|
+| before any opening: parameters, the chain refuses, too little stock | `Invalid`, `Admission`, `Offline` | outside the clearing | none |
+| a round of the search | `Undecodable` | only if fewer than 2f + 1 honest shares arrive | none |
+| signs that no price explains | `Sign` | no (`malicious_correct`) | none |
+| a round of the fills before the last | `Undecodable` | as above | none |
+| the certificate is not 0 (`Mode::Bit` only) | `Certificate` | no (`malicious_correct`) | none |
+| the last round, some results decode and others do not | `Undecodable` | as above | none: `padded` is filled only after `open_all` has decoded the whole round |
+
+- `Config::simulate` returns the error and nothing else. A validator erases its stock and all computed shares (`run`), so an aborted batch cannot be resumed. A trader keeps its order and its pad.
+- `Config::trial`, the step-by-step interface for the demo, also returns the record of the run: the published shares, and in `public.price` the price if the search had ended (0 if it had not).
+  The demo shows no price and no fill for a stopped batch. This is a display of the public record, not an output of a party.
+- **The machine-checked functionality matches the code.** `opn` decodes a round only if every opening does, `Stall` carries no value, and `mapf` leaves it without price or fills, in both modes.
+  There is no defect of the model here. The paper adopts it (Appendix A.1), and says separately what an observer can still decode from the published shares.
+- **PROOF.md section 3, "With a stop", differs from the code** and should be changed by its owner: it gives honest parties the decoded signs and gives a set of owners their results. Corollaries 1 and 2 carry over to the paper's
+  functionality, because its honest outputs are those of section 3 with the partial results dropped, and dropping them cannot increase a distance.
+- No test stops a batch in the last round with some results decoded. One would bind the last row of the table.
+
+**The abort-option table** (Appendix B) was compared with `D1/REPORT.md` 1.5 and `D1/abort_option_least_price.out`, both priorities, all 24 pairs of value and deposit: all agree. It has 0.306 and 0.524, not the
+0.330 and 0.546 of the old draft. The gains with three reruns, 0.361 and 0.194, agree too.

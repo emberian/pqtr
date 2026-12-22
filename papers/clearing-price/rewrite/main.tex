@@ -399,7 +399,7 @@ share is. The price is~\eqref{eq:price} for the accepted orders, and the fills a
 validators hold shares, the batch terminates with the price and every fill once their shares have arrived.
 \rpart{Assumes.} Ideal preprocessing and private channels, at most $f$ corrupt validators, fixed in advance, that deviate arbitrarily, and a chain that fixes one string for each slot before the first opening.
 \rpart{Does not cover.} Termination when an honest validator was excluded in the preprocessing and $n = 3f+1$. The
-adversary can then abort the batch, also after it has learned the price.
+adversary can then abort the batch, also after it has learned the price and the corrupt traders' results. After an abort the honest parties output neither a price nor a fill.
 \end{res}
 
 \begin{res}[implemented protocol]\label{res:built}
