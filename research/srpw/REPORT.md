@@ -102,7 +102,7 @@ A member now posts, for an epoch of up to 256 slots, its pairs and **one proof t
 | Prove, one thread (loaded host) | 1.7 to 2.2 s | 1.6 to 1.8 s |
 | Verify, one thread | 73 to 102 ms | 63 to 85 ms |
 
-Rank 5 is specified because of the last table of this section: a member may register keys of the largest norm the proof admits, and at rank 4 that member's own wrap then fails to decode with a bound of 2⁻⁹⁸ per coefficient, short of the 2⁻¹²⁸ target; at rank 5 the bound is 2⁻¹⁵⁸.
+Rank 5 is specified because of the last table of this section: a member may register keys of the largest norm the proof admits, and at rank 4 that member's own wrap can then fail to decode with a bound of 2⁻⁹⁸ per coefficient (at N = 128, 512, 2,048), short of the 2⁻¹²⁸ target. At rank 5 **with c1 at 12 bits for every N** the bound is 2⁻¹⁵⁸ or better at every committee size. A referee (REFEREE.md) found that the crate as first committed today kept 11 bits at rank 5 for N in 129–256 and 513–1,024, where the worst key had only 11.15 to 11.72 standard deviations (2⁻⁹³·⁵ to 2⁻¹⁰³), worse than rank 4 at the same N. That is fixed: `Setup` now uses 12 bits at rank 5 always, which costs 160 B per ciphertext in those two ranges.
 
 The proof's size does not depend on the number of slots it covers [INFERRED from its layout; one size built]. It is 145 opened columns, each the size of one registered column, so a longer epoch amortises it further. That needs a change that is not built (below).
 
@@ -156,7 +156,7 @@ Why these bounds [INFERRED, from silent-tibe §4.3 and §4.4, READ]:
 
 ### Tests
 
-22 tests, 21 run by default [RAN on the final tree with `--include-ignored` and numpy from uv: 22 passed; clippy with warnings denied passes]. The proof and registration tests run at rank 5; the round trips run both ranks; the Python comparison is at rank 4, as the models are.
+23 tests, 22 run by default [RAN with `--include-ignored` and numpy from uv: 22 passed before the c1 change; after it, a filtered run of 13 on a second build host passed (the proof tests, the margin test, malformed registrations, committee limits, the release and ciphertext mutations, the absent-wrap test and `round_trip_16`); the round trips at 128 and 512, the full epoch and the Python comparison were not rerun after it, and none of them is at a committee size where the c1 width changed; clippy with warnings denied passes]. The proof and registration tests run at rank 5; the round trips run both ranks; the Python comparison is at rank 4, as the models are.
 
 | Test | What it shows |
 |---|---|
@@ -181,6 +181,8 @@ The round-trip tests of the earlier section build their committees from admitted
 - in prover and verifier together: no range check on the errors, none on the secrets;
 - g sent without its mask, which the zero-knowledge test catches;
 - a field element at or above q accepted inside a proof; a set padding bit accepted.
+
+After the c1 change one more case was added and run alone [RAN `python3 mutations.py worst`]: c1 back at 11 bits for every rank, which `the_worst_admitted_key_meets_the_failure_target` detects. The other 23 were not rerun after that change.
 
 The refusal of a field element at or above q inside a proof, and of non-zero padding bits, had no observable mutation in the first run of this section: flipping bytes of a finished proof fails at the hash before it reaches them. They are observable against a prover that hashes the other encoding from the start, which a verifier without the check accepts; `a_second_encoding_of_a_proof_is_refused` is that prover. The checks stay: they make the proof's bytes a function of the proof. Soundness does not need them (SOUNDNESS.md §6).
 
@@ -219,17 +221,33 @@ Rank 5 rows are the specified set; rank 4 rows are the comparison. The run is fr
 
 ### Parameters, and the margin with the worst admitted key
 
-The design is specified at [READ silent-tibe §4.1, §4.3; `src/lib.rs`]: R = Z_q[X]/(X²⁵⁶ + 1); **rank 5** (rank 4 below is the comparison); q = 16,760,833, 33,550,337 or 67,104,769 for N up to 128, 512, 2,048; ternary key secrets and errors; sender r and e1 Gaussian of width 15.9; flooding of standard deviation (15.9/√2π)·√(2KN)·512; c1 at 11 bits (rank 4) or 11 to 12 bits (rank 5); wraps at 2 bits. Stated security: core-SVP 94 to 100 on the key side and 125 on the ciphertext side at rank 4; 126 to 133 and 158 to 167 at rank 5. Rank 4 is 128 bits only in the gate-count model. No modulus, width or distribution is changed here; the choice between the two ranks the design reports carried is now made, for rank 5.
+The design is specified at [READ silent-tibe §4.1, §4.3; `src/lib.rs`]: R = Z_q[X]/(X²⁵⁶ + 1); **rank 5** (rank 4 below is the comparison); q = 16,760,833, 33,550,337 or 67,104,769 for N up to 128, 512, 2,048; ternary key secrets and errors; sender r and e1 Gaussian of width 15.9; flooding of standard deviation (15.9/√2π)·√(2KN)·512; c1 at 11 bits (rank 4) or 12 bits (rank 5, every N; the parameter table of silent-tibe §4.3 and the earlier section have 11 bits at some N); wraps at 2 bits. Stated security: core-SVP 94 to 100 on the key side and 125 on the ciphertext side at rank 4; 126 to 133 and 158 to 167 at rank 5. Rank 4 is 128 bits only in the gate-count model. No modulus, width or distribution is changed here; the choice between the two ranks the design reports carried is now made, for rank 5.
 
-**What the proof adds to the norm: nothing in range, a factor √3 in the worst case against the average.** The proof admits exactly the ternary keys. `silent-tibe/params.py` budgets the key at its average: z = x + c·y with variance 4/3 per coefficient. A member may post keys with every coefficient ±1, so that z has every coefficient ±2 and variance 4. The same Gaussian model [INFERRED; the script's formula with 4 in place of 4/3, at this crate's moduli and c1 widths]:
+**What the proof adds to the norm: nothing in range, a factor √3 in the worst case against the average.** The proof admits exactly the ternary keys. `silent-tibe/params.py` budgets the key at its average: z = x + c·y with variance 4/3 per coefficient. A member may post keys with every coefficient ±1. That alone does not give z coefficients of ±2: for x, y in {±1} each coefficient of z = x + c·y is ±2 for one sign of c and 0 for the other, so over a random challenge the variance is 2. Variance 4 needs x = c₀·y and a block whose challenge is c₀. The challenge has 512 values and is a hash of the block hash, so this happens once in 512 blocks unaided, and at will for whoever can grind a block hash. Variance 4 is therefore the worst case to budget for. The same Gaussian model [INFERRED; the script's formula with 4 in place of 4/3, at this crate's moduli, c1 widths and flooding; `tests::the_worst_admitted_key_meets_the_failure_target` asserts the rank 5 column at every N on either side of a change of modulus]:
 
-| K | N | honest key | worst admitted key |
-|---:|---:|---|---|
-| 4 | 128, 512, 2,048 | 15.4 standard deviations to the threshold, tail 2⁻¹⁷⁶ | 11.4, tail 2⁻⁹⁸ |
-| 5 | 128, 512, 2,048 | 16.6, tail 2⁻²⁰⁴ | 14.6, tail 2⁻¹⁵⁸ |
+| K | c1 bits | N | honest key | worst admitted key |
+|---:|---:|---:|---|---|
+| 5 | 12 | 128, 512, 2,048 (the largest N of each modulus) | 16.6 standard deviations to the threshold, tail 2⁻²⁰⁴ | 14.58 to 14.59, tail 2⁻¹⁵⁸ |
+| 5 | 12 | 16, 129, 256, 257, 513, 1,024, 1,025 | 21.9 to 32.8 | 17.8 to 22.3 |
+| 4 | 11 | 128, 512, 2,048 | 15.4, tail 2⁻¹⁷⁶ | 11.4, tail 2⁻⁹⁸ |
+| 4 | 11 | 256, 1,024 | 18.4 | 12.5, tail 2⁻¹¹⁶ |
+| 5 | 11, as first committed | 256, 1,024 | 16.4, tail 2⁻¹⁹⁹ | 11.15, tail 2⁻⁹³·⁵ |
+
+**Ciphertext sizes where the c1 width changed** [RAN `--example measure 256 1024` on a second build host; every timed opening checked its plaintext, so decryption works at 12 bits at these sizes]:
+
+| K | N | Mode | CT overhead B | with 11 bits of c1 |
+|---:|---:|:---|---:|---:|
+| 5 | 256 | Ramp | 2,960 | 2,800 |
+| 5 | 256 | Exact128 | 10,128 | 9,968 |
+| 5 | 1,024 | Ramp | 6,032 | 5,872 |
+| 5 | 1,024 | Exact128 | 34,704 | 34,544 |
+| 4 | 256 | Ramp | 2,448 | unchanged |
+| 4 | 1,024 | Ramp | 5,520 | unchanged |
+
+The sizes at N = 128, 512 and 2,048 in the tables above already had 12 bits at rank 5 and do not move.
 
 - This is the decryption of **that member's own wrap**, per coefficient. No other member's wrap moves, and the secrecy argument already takes the worst ternary key (L = 512).
-- What it can do: a quorum that includes the member's key rebuilds a wrong tape and refuses a valid ciphertext, while another quorum opens it. At rank 4 that is 2⁻⁹⁸ per wrap coefficient against a target of 13.1 standard deviations (2⁻¹²⁸): **short by 1.7 standard deviations, 30 bits**. At rank 5 the target holds with 1.5 to spare.
+- What it can do: a quorum that includes the member's key rebuilds a wrong tape and refuses a valid ciphertext, while another quorum opens it. At rank 4 that is 2⁻⁹⁸ per wrap coefficient against a target of 13.1 standard deviations (2⁻¹²⁸): **short by 1.7 standard deviations, 30 bits**, at the largest N of each modulus. At rank 5 with 12 bits the target holds with at least 1.48 to spare at every N from 16 to 2,048.
 - This is why rank 5 is the specified set. What would fix rank 4 without touching its lattice parameters: c1 at 12 bits in place of 11 (the c1 rounding term is what the key multiplies), 128 B more per ciphertext, giving 16.3 standard deviations for the worst key [INFERRED]. Not built.
 - The tail figures are from a Gaussian model of a sum of uniform rounding errors, which silent-tibe §4.5 item 3 already lists as owed.
 
