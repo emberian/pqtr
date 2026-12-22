@@ -420,3 +420,59 @@ for every dealer's ties, commit-then-open; `4df337c` mutation list.
 **Not changed, and worth one sentence if the draft claims otherwise.** The degree-test challenge of phase 2 is
 still per dealer. The decryption-failure bound is a sub-Gaussian bound with a union over the 256 coefficients
 (`params.py`, `tau`), not an exact convolution [READ].
+
+## From the consensus-release paper, 22 December 2026: the per-round key layer is this paper's now
+
+The paper "When May a Validator Release Its Share?" was written again from a blank page and no longer describes
+the per-round key layer. Its Section 3 has one sentence that points here (`arlynx2026tske` in its bibliography):
+the layer's construction, what is proved of it and its sizes belong to the paper where its code lives, which is
+this one (`PQTR/crates/pqtr-tske/src/roundkey.rs`, with `bft.rs`). Nothing was deleted. The text that moves is in
+`PQTR/papers/consensus-release/old/main-2026-12-22.tex`, Section 3.4 "A per-round key layer", with Table 3 and
+row (c) of Figure 2 (`old/figures/three-rules.tex`; the paper's own figure keeps rows (a) and (b) only).
+
+**What comes with it.**
+- *Construction* (old 3.4, Setup, Layer, Opening): a seed per enumerated (height, round) under one Merkle root
+  per validator; pads of 13 elements of a 20-bit field granted pairwise before the epoch; on a locked precommit,
+  the degree-2f polynomial through the pads of the first 2f + 1 seats, a sealing key from its value at zero,
+  corrections for the later seats, an 8-byte tag per seat, the validator's own seed of the round; opening from
+  2f + 1 seeds that match their tags; the slow path after the decision; the erasures at the decision.
+- *Why a seed is indexed by the round and not by the value*, and the lemma that honest precommits of one round
+  agree (`history_agrees`, `CR/isabelle/coupling/Round_Key.thy`).
+- *The partial proof* (old 3.4 "What is proved" and "Limits"): the layer is an instance of the vote-rule locale
+  (`round_key_rule_b`, `seed_exposure_is_locked_vote`); for a losing value at most 2f seats are corrupt or have
+  released their seed, at the end and in every earlier state (`losing_layers_sealed`,
+  `losing_layer_below_threshold`); the sharing hides the key from fewer seats than the threshold
+  (`pad_sharing_hides_secret`, `CR/isabelle/Round_Pad.thy`); one layer is secret in the random-oracle model with
+  the bound 2(q_K + n q_T)/S + 2 n q_P/D beside a one-time advantage (`layer_secrecy`,
+  `CR/isabelle/Round_Layer.thy`). **Not proved:** the composition with consensus. The proof lane's report of
+  22 December (`CR/lanes/L4-crypthol-games/report-isa-consA-rest.rk.md`) defines one joint game and splits the
+  hybrid over dealers and rounds into one-layer steps (`round_key_release_steps`); the bound of one step by
+  `layer_secrecy` is not written, and the report asks for one code change (a dealer's pads of a round go when its
+  layer is made). I read the head of that report only. State the result at that strength.
+- *The limits* (old 3.4 "Limits"): a slot is sealed only until its outcome can no longer lose; a dealer corrupted
+  before it decides holds the sealed shares itself; the three hashes are independent oracles; seeds of different
+  rounds are taken as independent where the code derives them from one master secret; a validator that grants
+  false pads loses only its own share of the fast path and cannot be shown to have lied; a certificate holds
+  exactly 2f + 1 votes, so one wrong sealed share forces the slow path unless shares verify one by one; the
+  private channel for grants is assumed; erasure is in memory.
+- *The tests* (old 3.4 "Tests"): the six rounds at n = 7 with every honest validator precommitting with a layer;
+  one seed per height in place of one per round opens the losing slot; the run in which the first certificate
+  opens the decided slot with no release message; twelve random schedules; the 23 removed mechanisms.
+- *Conformance* (`PQTR/docs/CONFORMANCE.md`): `Round_Key`'s `hstep`, `hpc`, `seed_out` and the instance's
+  `exposed` are bound to `Node::layer_for`, `RoundKeys::seeds` and `RoundKeys::open` by the test
+  `coupling_release`; `Round_Pad` is not bound.
+
+**The size table has to be measured again.** The old Table 3 (and this draft's figures taken from it: 8,437
+bytes for a precommit with its layer at n = 100 against 3,357 bare, 3.3 MB of pad grants per epoch of 1,024
+rounds; `research/measure-layer-n100.out`, `measure-layer-n2000.out`) understates the layer: its encoded size is
+larger than the table says, and a code lane is fixing the encoding. Do not carry the old numbers over. Measure
+after that fix, with the share of this paper inside the layer, and give the commit.
+
+**Sentences of this draft that now point the wrong way** (`main.tex`; not edited by this note): in "Release rule",
+"That paper also builds a hash-based second key layer per round, under which the share can ride on the precommit
+after all. The layer runs in the same code base and was measured with the shares of this paper"; the subsection
+"A share inside the precommit" ("The companion paper seals the share under a second, hash-based key"); and
+"The round-key layer" among the limits. The construction is to be stated here, and the citation of
+`arlynx2026when` kept for what that paper still shows: the six rounds, the two rules, and why a sender-named
+share cannot ride on a precommit without such a layer. The bibliography entry `arlynx2026when` has that paper's
+new subtitle ("Threshold key release on the outcome of BFT consensus").

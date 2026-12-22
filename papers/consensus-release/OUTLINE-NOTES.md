@@ -1,10 +1,12 @@
 # Paper 1: claims, evidence, pending
 
-Draft v0.1.0 of "When May a Validator Release Its Share?" (`main.tex`, `refs.bib`, `main.pdf`), written 21 December 2026
-revised the same night after the second Isabelle audit ("Revision 2"), and rebuilt on 22 December as paper 1 of two
-("Revision 3", which is current wherever it disagrees with anything below it).
+Draft v0.1.0 of "When May a Validator Release Its Share?", written 21 December 2026, revised the same night after
+the second Isabelle audit ("Revision 2"), rebuilt on 22 December as paper 1 of two ("Revision 3"), and written
+again from a blank page the same day ("Revision 5", which is current wherever it disagrees with anything below it:
+`main.tex`, `appendix.tex`, `refs.bib`, `main.pdf`; the earlier text is `old/main-2026-12-22.tex`).
 This file lists every claim in the draft with where its evidence is, then everything still pending. It is a working
-note for going through the draft, not part of the paper.
+note for going through the draft, not part of the paper. `PLAN.md`, `COMPARE.md` and `NOTES.md` beside it belong to
+Revision 5.
 
 Roots used below:
 - `CR/` = the consensus-release research directory: `docs/papers/consensus-release/` in the dregg-winter-workshop repository.
@@ -15,6 +17,102 @@ Tags: **RAN** a script, test or build produced it. **PROVED** an Isabelle theore
 grepped every name cited in the paper against the `.thy` files on 21 Dec; I did not rebuild the sessions). **READ-ME** I read
 the primary source for this draft. **READ-LANE** a research lane read it and I rely on its report. **ARGUED** reasoning
 only. **MEMORY** from my own recall, not checked against a source in this session.
+
+## Revision 5 (22 December 2026: the paper is the rewrite; one pending list)
+
+Current wherever it disagrees with a section below. `main.tex` with `appendix.tex` is now the paper written from a
+blank page (`PLAN.md` is its one-page plan, `COMPARE.md` sets it against the old draft, `NOTES.md` says how each
+statement was checked, what differs from the old draft, what is true and not placed, and which sentences depend on
+work in flight). The text that every section below this one describes is `old/main-2026-12-22.tex`, with its PDF
+and its two figures under `old/`; it reads the bibliography and the figure preamble from the paper's directory and
+builds in place. Section, theorem and table numbers below are those of the old draft.
+
+What the paper is now: 15 pages. Body of 6 with the references: the problem, six rounds, what they force, why
+the two rules suffice, from exposure to the KEM, what is proved (six results), related work, limits. Appendix A,
+full statements: the four transition systems, thirteen theorems with their names and theories, the statements
+with a random oracle, the release function, one status table with the ties to code. Appendix B, other protocols,
+argued. The per-round key layer is no longer in this paper: one sentence in Section 3 points to the companion
+paper on slot keys (`papers/tske`), and that paper's `OUTLINE-NOTES.md` has the note on what moved. Subtitle:
+"Threshold key release on the outcome of BFT consensus".
+
+Citations of this paper elsewhere. The bibliography entries `arlynx2026when` of `papers/threshold-mlkem`,
+`papers/silent-release` and `papers/tske` now carry the new subtitle; their texts were not touched and their PDFs
+not rebuilt. `papers/lattice-tibe` (`arlynx2026when`) and `papers/clearing-price` (`arlynx2026release`) still
+carry an old subtitle. Sentences in the companions that describe this paper and no longer hold: `papers/tske`
+`main.tex`, "That paper also builds a hash-based second key layer per round" and the subsection "A share inside
+the precommit" (the layer is that paper's now); `papers/threshold-mlkem` `main.tex`, the clause that cites this
+paper for a "key-recovery event" (the term is in Appendix A.7 only, for a key format the code no longer has).
+
+### Pending before deposit (the one list; every item still open, once)
+
+Sources of the items: the Revision 4 list and the Editorial-pass list below, which this list replaces, and this
+revision. An item that those lists carried and that is not here is closed or has left the paper, as said at the
+end.
+
+Proofs and archive
+1. **Own-name builds.** `Release_E2E`, `Consensus_Models` and `Consensus_Coupling` have been built only under
+   lane-private session names (the whole `ROOT` built green that way on the tree of 22 Dec 04:48). Build under the
+   real names from the tree that goes in the archive, and commit the sessions as built.
+2. **A cold reader for what audit-4 predates:** the integer-z chain (`Shared_Z` from `z_of` on, the last section
+   of `Coupled_Shared_Z`, `Composed_Shared_Z`), `Release_Decoder`, all of `consensus_models/`. And a cold check of
+   Appendix A against the theories: it was written from the theory files by one reader (`NOTES.md`, section 1).
+3. **Archive.** Theories with `ROOT`; the Tendermint and AptosBFT scripts with outputs; the consensus harness
+   with the conformance tests; the review reports after a pass for machine names and local paths; session sizes
+   and the build record in the archive README, not the paper.
+
+Defects, to fix by moving the proof (the paper states each as a limit)
+4. **The vote rule and the other two models have no end-to-end theorem for the code's key.** The chain without an
+   oracle is instantiated at `tstep` and the decision rule only. Instantiate `mpc_int_z` with `cstep` and `astep`
+   (premises `cbu_release_after_decision`, `a1u_release_after_decision`), and write the vote-rule locale over
+   `mpc_release` keys with (s-hat, t) at degree 2f. Then: Result 6, Appendix A.7, Table 2.
+5. **Seed expansion in the composed statement.** `uz_seeded` is proved in `mpc_shared_z`; `tendermint_core_int_z`
+   stops at `keys0c`. One instantiation closes it (Theorem A.11, second restriction).
+6. **Restrictions of Theorem A.11 that are the key-generation paper's to close:** passive first phase
+   (`core_active_secure` is not composed with consensus); all sessions before consensus; the model's view of a
+   corrupted validator; x uniform nonzero by assumption; packed sessions are not an instance. New on 22 December:
+   `e2e/Composed_Dealt.thy` (`dealt_tendermint_int_z_*`) is on disk with no report; read it, and if it stands,
+   the restriction "the sharing of t is one uniform sharing" goes (`NOTES.md`, section 4).
+7. **Release function (Appendix A.8): what is assumed.** `rd_exact`, `rd_complete` (Berlekamp-Massey), "zero
+   syndromes iff codeword" in `row_decode`, the key-validity predicate as a parameter, the interpolation taken as
+   the Lagrange interpolant. `tendermint_key_released` is for the ideal key table and no lemma exhibits a reachable
+   state that meets its hypothesis. The packed release is the key-generation paper's.
+8. **The six rounds as a run of the line-by-line model are not built**, and the step to proposers in turn is two
+   sentences of Section 2. Table 2 says "on paper".
+9. **Conformance, as cited** (Section 6, Table 2, the paragraph after it). Last run at `89dae4d` with uncommitted
+   edits of the crate owners in the tree. The harness bound to `tstep` is `pqtr-tske`'s `bft::Node`; `pqtr-bft`
+   has landed since and is bound to no model. Recheck difference D1, which the paper states: the `pqtr-bft` commit
+   message says a certificate now passes over votes that do not belong. `export_code` of `astep`, `wtstep`,
+   `cstep` passes; no test runs them against code.
+10. **CometBFT.** The model is a reading of `state.go`. Pin commits for the five branches in the reference.
+    `v1.x` is covered by argument only (the weighted model's early precommit).
+
+Sources and wording
+11. **The hvanz development.** Its README was read on 22 December (agreement and termination; TLA+ with TLAPS,
+    and Lean 4; proofs generated by AI tools; the TLA+ part clones `circlefin/formal-tendermint`). The layering
+    credit ("a log of received messages below the set of sent ones") comes from the header of
+    `Tendermint_Alg1.thy` and the consensus lane's report, not from a reading of the development. Decide whether
+    the citation should say how the proofs were made, and pin a commit.
+12. **Reading owed.** Boneh et al. in the ASIACRYPT text (the ePrint revision was read); Lie and Marsh beyond
+    the abstract, Theorem 3 and Corollary 2; the specifications behind Table 3 (HotStuff-2, Alpenglow, the Aptos
+    safety rules), which only the timing lane read; the sentence on FairyRing and the CometBFT vote-extension
+    path, carried over from the old draft.
+13. **Aptos snapshot** (Appendix B, "as read on 21 December 2026"): pin a commit in the reference.
+14. **"What is new" (Section 7)** wants a reader of the Tendermint and encrypted-mempool literature.
+15. **Companions.** The titles in this paper's bibliography are today's (`arlynx2026keygen`,
+    `arlynx2026ceremony`, `arlynx2026tske`); recheck at deposit. The stale sentences in the companions are listed
+    above. The key-generation paper's text still described a derived z on 22 December.
+16. **Stale comments for their owners.** `release.rs` states 2^-143.8 for the distance of z where `z_eps_34`
+    proves 2^-148; the header of `Coupled_Release.thy` and a comment in `Threshold_Release.thy` still describe a
+    hashed z.
+17. **The honest-proposer variant of the six rounds** (an independent simulation in which, at f = 1, honest
+    proposers make all six proposals). To state it: the script in the archive, a test at larger f, one sentence
+    in Section 2.
+18. **DOI line** once the deposit exists.
+
+Closed, or no longer this paper's. The subtitle is decided. The per-round layer (its hybrid to the consensus
+statement, its measurements, its erasures, `Round_Layer`, `Round_Pad`, `Round_Key`) went to `papers/tske`. The
+search limit and the search table, the three internal reviews as text, "produced in a few days", and the quantum
+paragraph are not in the paper; the review reports go in the archive under item 3.
 
 ## Revision 4 (22 December 2026: the paper follows the code's key and the theories as they now stand)
 
@@ -68,7 +166,7 @@ every theorem name the paper cites was read as a statement (not rebuilt by this 
   `arlynx2026keygen` carries the companion's current title.
 - Abstract: 150 words. PDF: 19 pages.
 
-### Pending before deposit (Revision 4; adds to the list under "Editorial pass", whose items 5 and 13 it replaces)
+### Pending before deposit (Revision 4; superseded by the one list under Revision 5)
 
 1. **Own-name builds.** `Release_E2E`, `Consensus_Models`, `Consensus_Coupling` (with `Round_Key`'s new theorem) and
    `Consensus_Release_A` (with `Round_Layer`) have been built only under lane-private session names. The whole
@@ -127,7 +225,7 @@ Isabelle/CryptHOL, or proved or argued on paper), real limits, and nothing about
 item removed from `main.tex` is listed here. Where this section and an older section disagree about what the paper
 says, this section is current. The PDF has 15 pages before and after.
 
-### Pending before deposit
+### Pending before deposit (Editorial pass; superseded by the one list under Revision 5)
 
 Process items that the paper no longer mentions. Each is to be finished or consciously waived before the deposit.
 
@@ -360,7 +458,7 @@ to the random oracle, and the build cited in §4.5 is the later one.
 Unchanged claims (six rounds, Tables 1, 2, 4, Theorems 4–7 and their caveats, Xiang et al., TrX, Aptos, FairyRing) keep
 their rows in the sections below.
 
-### Pending before Zenodo (current list; replaces the list at the end)
+### Pending before Zenodo (superseded by the one list under Revision 5)
 
 1. **Companion references are set; the companions' references to this paper are stale.** See "Revision 3a" below.
 2. **Companion archive does not exist.** The two sessions are committed in the workshop repository; `Round_Key.thy` and
@@ -860,3 +958,18 @@ Theories: `isabelle/consensus_models/` (session `Consensus_Models`): `Weighted`,
 round skip ignores proposers). If the paper says the Rust run "is a run of the pseudocode", that stays true (narrower
 code has fewer runs). It should not say the harness explores the algorithm's Byzantine-proposer schedules until the
 fixes or the shared harness (`crates/pqtr-bft`) land.
+
+## mpc-proof4: dispute theorem names (what the text may cite)
+
+22 December 2026, fork `mpc-proof4-disp`. Four theorem names cited in `papers/threshold-mlkem/main.tex` (lines 411, 421, 806) and in `papers/consensus-release/OUTLINE-NOTES.md` (the row "Dispute theorems and the relay defect…") exist in no theory. They are from the dispute model of the rules before complaints and answers (`coupling/Dispute.thy` as committed in dregg-winter-workshop `273000b4d`; `abort_names_corrupt` was never committed, its statement is in `lanes/L4-crypthol-games/report-isa-adaptive-2.md` §3.4). The model was rewritten for the code's rules of `2c69eea` by `mpc-proof-sync` and brought to `13cf42d` by this lane (`coupling/Dispute.thy`, `mpc_active/Abort_Blame.thy`, `mpc_adaptive/Replay_Read.thy`). No old name is kept as an alias: none of the four statements survives unchanged. The names in the right column exist in the model as this lane leaves it (theories in the workshop tree, uncommitted there).
+
+| Cited name | What it stated (old model) | Now | Cite instead |
+|---|---|---|---|
+| `unverified_relay_blames_honest` | An instance: on a relayed link, a party that reads a relay post without checking that it verifies, and follows its program on that inbox, is in `blamed`, because the resolver replays it on verified relays only. | **Does not exist.** The defect it showed was fixed in the code before `f98527c`, and since then the party and the resolver read through one rule (`inbox_map`, `Chain::relay`: only a readable relay posted in its round is read), so the model has one reading rule and no "unverified inbox" to state the instance about. | For "an unreadable relay is read by nobody": `reading.unreadable_or_late_relay_ignored` (`Replay_Read.thy`): `(⋀q m. q ∈ set posts ⟹ pfrom q = a ⟹ pbody q = Relay m ⟹ mto m = p ⟹ pround q ≠ r ∨ mround m ≠ r ∨ ¬ readable posts m) ⟹ crelay posts r a p = None`. For "the resolver replays a party on what it read": `dispute_rules.read_is_rinbox`: `honest_run C p s held ⟹ expects r a p ⟹ reading C (held r) p r a = rinbox C p r a`. For a theorem of the same kind about the current rules (an honest party is blamed when a hypothesis about what it saw fails): `stale_view_blames_honest` (`Dispute.thy`): `toy.honest_late stale_chain stale_view True True (λ_. [])`, `¬ toy.view_current stale_chain stale_view True`, `toy.post_differs stale_chain True`, `toy.blamed stale_chain True` (a party stepped on a chain that lacks a later-final answer round; true of the code up to `cc352b8`, excluded by `Party::step` since `13cf42d`: `stale_view_is_not_final`). The sentence of main.tex line 410–411 can only cite the old theory at its commit. |
+| `disputed_pair_not_delivered` | `disputed C p q ⟹ ¬ (delivered C p q ∧ delivered C q p)`: a pair made by a message that only its sender presents has an undelivered direction. | **Does not exist; its rule left the code.** `DisputeReveal` has no outbox since `9838691`, a sender's copy is never presented, and a pair is now the two members of a complaint on the chain (`Plan::complaint_pairs`, from `14dae8e`). The old kind of pair cannot arise: `dispute_rules.no_pair_from_a_replay`: `¬ odd_pair C p q`. | `dispute_rules.no_complaint_about_a_delivered_message`: `honest_live C b s held ⟹ (expects r a b ⟹ ¬ relayed a b ⟹ pick (held r) r a b ≠ None) ⟹ ¬ complained C r a b` (a party in time does not complain about a message it holds). |
+| `disputed_pair_has_corrupt` | `disputed C p q ⟹ (⋀a b. a ∈ H ⟹ b ∈ H ⟹ delivered C a b) ⟹ p ∉ H ∨ q ∉ H`. | **Replaced** (different notion of pair, and H is now "honest and in time", so the member outside H is corrupt or late). | `dispute_rules.pair_has_corrupt`: `(⋀p. p ∈ H ⟹ honest_live C p (sd p) (held p)) ⟹ (⋀a b r. a ∈ H ⟹ b ∈ H ⟹ expects r a b ⟹ ¬ relayed a b ⟹ pick (held b r) r a b ≠ None) ⟹ cpair C a b ⟹ a ∉ H ∨ b ∉ H`. Also `dispute_rules.complaint_has_corrupt_end` (same for one complaint) and `dispute.abort_pairs_have_corrupt` (for the pairs an abort reports). |
+| `abort_names_corrupt` | `check_fails (posts C) ⟹ (⋀p. p ∈ H ⟹ honest_view C p) ⟹ (⋀a b. a ∈ H ⟹ b ∈ H ⟹ delivered C a b) ⟹ (∃p. blamed C p ∧ p ∉ H) ∨ (∃p q. disputed C p q ∧ (p ∉ H ∨ q ∉ H))`. | **Replaced** (renamed and restated by `mpc-proof-sync` for the two sets `blamed`/`silent` of `9838691` and the three aborts). An abort now always names a party; a pair is never the only outcome. | `dispute.abort_names_faulty` (`Abort_Blame.thy`): `abort_fires w C ⟹ (⋀p. p ∈ H ⟹ honest_live_view C p) ⟹ (w = ACheck ⟹ (⋀p. p ∈ H ⟹ honest_view C p)) ⟹ abort_excluded w C ≠ {}` and `… ⟹ abort_excluded w C ∩ H = {}` (H = honest and in time; for `ACheck` the first conclusion rests on the locale hypothesis `complete`). That only corrupt parties are *blamed*: `dispute.abort_blames_corrupt`: `(⋀p. p ∈ Hl ⟹ late_live_view C p) ⟹ (w = ACheck ⟹ (⋀p. p ∈ Hl ⟹ late_view C p)) ⟹ abort_blamed w C ∩ Hl = {}`, and under the finality rule of `13cf42d` `dispute_ordered.abort_blames_corrupt_final`: `(⋀p. p ∈ Hl ⟹ final_view C p) ⟹ abort_blamed w C ∩ Hl = {}`. |
+
+Still valid names cited beside them: `honest_never_blamed` (`honest_view C p ⟹ ¬ blamed C p`; the party is honest and in time), `failed_check_names_someone` (now `check_fails (posts C) ⟹ ∃p. blamed C p ∨ silent C p`, under `complete`), `abort_spares_honest` (for `abort_excluded`, with the pair count).
+
+What the text can no longer say with these: Theorem "dispute rules" of main.tex (lines 414–419) and the sentence at 805–807 describe the earlier rules ("blames a party or yields a disputed pair"). For the rules as coded the three parts are: an honest party in time is in neither `blamed` nor `silent` (`honest_never_blamed`, `honest_never_silent`); no honest party, late ones included, is in `blamed` (`final_never_blamed`, for a party that acts only on final rounds, which `Party::step` enforces since `13cf42d`); every pair has a member that is corrupt or late (`pair_has_corrupt`); a failed check puts somebody into `blamed` or `silent` (`failed_check_names_someone`, given `complete`). The run: `run_of_sessions` (at most Σf sessions aborted for a reason, no honest party in time excluded, no honest party slashed).

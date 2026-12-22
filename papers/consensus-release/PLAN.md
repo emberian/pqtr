@@ -22,7 +22,7 @@ and the six rounds in which validators 0, 1 and 2 precommit a block u that reali
 the chain decides w. Every definition is shown on it: binding, exposure, each row of the table of rules, the
 locking argument (the binding (5, w) at the end), and the game.
 
-**Formal results and status.** MC: machine-checked in Isabelle/CryptHOL. P: argued on paper.
+**Formal results and status.** MC: machine-checked in Isabelle/CryptHOL. P: proved on paper.
 
 | # | Result | Status |
 |---|---|---|
@@ -47,26 +47,34 @@ locking argument (the binding (5, w) at the end), and the game.
    corruption, gives the vote rule; therefore the exposure bound holds in every execution.
 5. *From exposure to the KEM.* The scheme on half a page; the exposure bound makes the protocol game a release
    game with a budget; therefore security reduces to single-key IND-CCA with a factor M.
-6. *What is proved.* The six results, each as statement, assumptions and what it does not cover; one status
-   table; what binds the models to the code.
-7. *Limits.* Only what a user of the result must know.
+6. *What is proved.* The six results, each as statement, assumptions and what it does not cover; what binds the
+   models to the code.
+7. *Related work.* For each close work what it does and how this differs; what is new, new here, or known.
+8. *Limits.* Only what a user of the result must know.
 
-**In the current draft and not in the new paper.**
+Appendix A, *Full statements*: every theorem with its exact statement and its name, the models as transition
+systems, the statements the body only summarizes, and the one status table. Appendix B, *Other protocols*: the
+rule applied to AptosBFT, HotStuff-2 and Alpenglow, argued and not proved.
 
-| Current draft | Goes to |
+**Where everything in the old draft went** (revised 22 December, after the author's reading of the first cut:
+related work returns to the body, full statements and the other protocols go to appendices, the per-round layer to
+the paper where its code lives). The old draft is `old/main-2026-12-22.tex`.
+
+| Old draft | Goes to |
 |---|---|
-| Per-round key layer (3.4): setup, tests, cost table, five statements, limits | its own short companion note; until then the old draft and NOTES.md |
-| Other protocols (3.5, Table 4): AptosBFT, HotStuff-2, Alpenglow | notes; they are paper arguments and conjectures |
-| Earlier statements of the rule (3.6) | one credit sentence each, where first used |
-| Evidence list and search table (3.1, Table 2): replays, exhaustive search, Rust state machine | notes; the argument replaces the tests |
-| The release function and its decoder (4.5, Theorem 11) | companion paper on key generation, whose share format it concerns |
-| Random-oracle statements (4.6, Theorem 12, Corollary 13) | notes; they are for a key format the code no longer has |
-| Four models, heights, weights (4.3) | three models named in Result 2; weights and heights one sentence |
-| Key generation details (4.2) | companion paper; Result 6 states the composed bound and its restrictions |
-| The chain table (Table 5) and proof technique remarks | the two steps of Section 5 |
-| Related work (5) and the comparison with Lie and Marsh (5.1, Table 6) | nowhere in this paper; notes keep the text |
-| ABC++ ratifier, flexible consensus and rollback, quantum restatement | nowhere; notes |
-| What is not established (6), 7 paragraphs | "does not cover" of each result, and a short Limits |
-| Conclusion (7) | nowhere; the answer is in Sections 1 and 3 |
-| Figure 2 (three rules on a time line) | nowhere; two sentences in Limits say it |
-| Side remarks cut in the last step: the adversary signs nothing punishable, a slot key opens the whole slot, the pairing-based systems, the Ferveo design | NOTES.md |
+| Related work (5), earlier statements of the rule (3.6), the comparison with Lie and Marsh (5.1) | body, Section 7, two thirds of a page: what each close work does, how this differs, and what is new, new in this setting or known |
+| The note on a block-hash decryption context | one footnote in Section 7, for implementers |
+| Machine-checked statements in full (4.1 to 4.6), four models, weights, heights, the CometBFT lock rule, the simulation | Appendix A, each with its theorem and theory name |
+| The release function and its decoder (4.5, Theorem 11) | Appendix A.8 |
+| Random-oracle statements (4.6, Theorem 12, Corollary 13), and which statements use an oracle and why | Appendix A.7 |
+| Key generation: the ideal functionality, opened squares, seed expansion, the modelled session and its restrictions (4.2, 4.4) | Appendix A.6; the protocol itself is the companion paper's |
+| Status of each statement, and what ties models to code (4.3 last paragraph) | one table, Appendix A.9; the three ties stay as a list in Section 6 |
+| Other protocols (3.5, Table 4): AptosBFT, HotStuff-2, Alpenglow; what Aptos deploys; the CometBFT vote extension | Appendix B, every row labelled argued or replayed |
+| Figure 2 (three rules on a time line) | body, Section 3, with rows (a) and (b); row (c) is the per-round layer and goes with it |
+| Per-round key layer (3.4): setup, tests, cost table, five statements, limits | the companion paper on slot keys (`papers/tske`), where its code lives; one sentence in Section 3 points there |
+| The chain table (Table 5) and proof technique remarks | the two steps of Section 5; Appendix A.5 and A.6 name the steps |
+| What is not established (6), 7 paragraphs | "does not cover" of each result, the restrictions listed in Appendix A.6, and a short Limits |
+| Introduction contributions list, conclusion (7) | Sections 1 and 3, and "What is new" in Section 7 |
+| Evidence list and search table (3.1, Table 2): replays, exhaustive search, Rust state machine | the archive; Appendix B says what "replayed" means, Table 2 what the harness test runs |
+| ABC++ ratifier, flexible consensus and rollback, the quantum restatement, the Lie and Marsh table and "how the two compose", Fast Tendermint, threshold ML-KEM by other routes, batched threshold encryption | not in the paper; `old/main-2026-12-22.tex` Section 5 keeps the text, and `NOTES.md` section 3 lists them |
+| Side remarks: the adversary signs nothing punishable, an evidence rule on two outcomes would slash honest validators, a key named by height alone, the network-only adversary | not in the paper; `NOTES.md` section 3 |
