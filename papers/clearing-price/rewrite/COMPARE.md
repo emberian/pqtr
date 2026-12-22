@@ -6,7 +6,7 @@
 | | Old | New |
 |---|---|---|
 | Pages | 11 | 12: 6 of body with the start of the references, 6 of references and appendices |
-| Words | 8,452 | 8,323: body 4,759, appendices 3,566 |
+| Words | 8,452 | 8,459: body 4,766, appendices 3,693 |
 | Abstract, words | 150, counted by splitting on spaces (more if symbols are counted apart) | 149 on the same count |
 | Sections / subsections in the body | 10 / 18 | 10 / 3, unnumbered |
 | Formal statements in the body | 1 theorem, 2 claims argued and not proved, 3 lemmas | 6 results, in one section, each with assumptions and what it does not cover |

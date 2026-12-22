@@ -306,7 +306,7 @@ arrives (Result~\ref{res:correct}).
 validators, and well formed. The validators make them by a protocol among themselves. Every validator deals random sharings,
 the deals are audited, and a public matrix mixes them into sharings that no $f$ validators know. Products are taken with masked openings
 of degree $2f$, in the manner of Damg{\aa}rd and Nielsen~\cite{damgard2007scalable}, and all of them are then checked together with
-openings of degree $f$, after Goyal and Song~\cite{goyal2020malicious}. If a check fails, the parties publish their seeds and
+openings of degree $f$, after Goyal and Song~\cite{goyal2020malicious}. If a check fails or the random bits run out, the parties publish their seeds and
 everyone replays the attempt. Whoever deviated is named and left out, and the attempt is repeated. No order
 exists yet, so a failed attempt reveals nothing about one. Result~\ref{res:built} bounds the error.
 
@@ -402,7 +402,7 @@ With the preprocessing and the ML-KEM channel in place of the ideal ones, Result
 up to an error $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$, given in Appendix~\ref{app:statements}. The
 prepared material is well formed and secret up to $\eps_{\mathrm{prep}}$ even if honest validators were left out as late. If all honest
 messages are in time, no honest validator is left out, and the adversary can make at most $f(f+1)$ attempts fail.
-\rpart{Assumes.} SHA3-256 and SHAKE256 are random oracles, ML-KEM is IND-CCA secure, signatures are unforgeable, and corruption is static.
+\rpart{Assumes.} SHA3-256, SHAKE256 and Keccak-256 are random oracles, ML-KEM is IND-CCA secure, signatures are unforgeable, and corruption is static.
 \rpart{Does not cover.} The chain. Quantum queries to the oracles.
 \end{res}
 

@@ -1,6 +1,6 @@
 # Notes for the rewrite of "A Clearing Price Without a Book"
 
-Working notes, not part of the paper. PROOF = `research/function-release/PROOF.md` as repaired at 72e43b4; REFEREE beside it;
+Working notes, not part of the paper. PROOF = `research/function-release/PROOF.md` at 7c02d6d; REFEREE beside it;
 RS = `research/function-release-rs/REPORT.md`, last section, with its uncommitted text; THY = the theories of
 `isabelle/function_release` in the workshop repository.
 
@@ -12,9 +12,8 @@ RS = `research/function-release-rs/REPORT.md`, last section, with its uncommitte
 | Section 7, first item on the code | "The hidden-bit mode has no such comparison" | the same lane, if it exports the openings |
 | Table 5, A.7 | theorem names and hypotheses | the theories are not committed; the paper needs a commit and a build at it |
 | Abstract (0.78 MB), Tables 4 and 6, Section 8, B.3, B.4 | all traffic | measured at f457cff. Since 2664a08 the number of spare random bits and comparisons is computed, not fixed at 32 and 2 or 8, so the preprocessing columns can move slightly. Rerun the table at the archived commit |
-| Theorem A8, "one value for each place" | the code reads a round's public items as a whole | landed in 2664a08 and e3a8102. PROOF 8.2 and 12 still say "asked"; the proof lane should update them and re-read the code |
-| A.5, "at most 2^-24" for running out of random bits | the new spares | code comment and test at 2664a08. PROOF 8.2 has the older figures for fixed spares |
-| A.5, theta = 11, d = 13, levels 16, 16, 16, 8; 2^-162, 2^-127.8, q 2^-140.7 | the plan of the product check | recomputed by the referee at a7ef8dd. The number of products changes a little with the spares |
+| A.5, "whoever forced it is named and left out" | the replay of shortages | PROOF 8.5 at 7c02d6d, by argument. The test at hand uses another deviation, which a failed check names; a test with the deviation that doubles the rate of zero squares is not written |
+| A.5, theta = 11, d = 13, levels 16, 16, 16, 8; 2^-162, 2^-127.8, q 2^-140.7 | the plan of the product check | recomputed by the referee at 2664a08, unchanged by the new spares |
 | Section 7, 54 books; 4,096 pairs; 284 of 512 | tests | the comparison ran at 49566aa; RS still has a placeholder where its test record belongs. Rerun at the archived commit |
 | Results 2, 4, 5, 6 | proved on paper | one cold review, repairs applied; the repaired text has not been reviewed again |
 
@@ -47,6 +46,11 @@ RS = `research/function-release-rs/REPORT.md`, last section, with its uncommitte
 10. The unpublished-totals argument is made in the introduction for the design of Budish et al.; the old abstract made it for no one in particular.
 11. Rotating a shared table by a public difference is known from one-time truth tables. The old draft did not say so. The novelty claim is
     limited to auctions. The table-lookup literature is not surveyed beyond that.
+12. Shortages of random bits. The review first held that nobody can force one, and withdrew that. With an honest validator left out, corrupt
+    ones can double the rate of zero squares (PROOF 8.5: 4e-6 per attempt at 1,000 tickets; 0.01, 0.03 and 0.07 at 4,095 tickets in the
+    hidden-bit mode with 2^8, 2^16 and 2^24 levels). The replay names them. The 2^-24 of A.5 is for runs without errors only.
+13. One value for each place on the board is a property of the code since 2664a08 and e3a8102, and no longer an assumption of Theorem A8.
+14. PROOF 8.2 now counts the board's Keccak-256 among the random oracles; Result 5 and Corollary A10 name it.
 
 ## 4. True, in the old draft, and not in the new paper
 

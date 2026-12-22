@@ -120,7 +120,7 @@ true one at $f$ honest points, and let the other honest posts be late.
 The proofs for this section and the next are in the proof manuscript of the companion archive.
 
 \begin{thm}[preprocessing]\label{thm:prep}
-Let $n = 3f+1$, let the board be authenticated with one value for each place, and let the adversary be static with at most $f$ validators. Consider the material that a successful attempt
+Let $n = 3f+1$, let the board be authenticated, and let the adversary be static with at most $f$ validators. Consider the material that a successful attempt
 outputs, jointly with the adversary's view of all attempts. It is within $\eps_{\mathrm{prep}}$ of ideal material for shares of the adversary's choice at
 the corrupt validators, however many honest validators were left out for lateness. With $q$ oracle queries and $M$ attempts,
 \begin{multline*}
@@ -134,8 +134,12 @@ $\eps_{\mathrm{rel}} = 0$.
 Here $\theta$ is the number of audits of each dealer. The check of the products works in the extension of $\F$ of degree $d$, in $\ell_{\mathrm c}$ levels that fold $c_i$ chunks each.
 $\eps_{\mathrm{sig}}$ is the advantage of a signature forger. $\eps_{\mathrm{rel}} = M|H|(|H|-1)(\mathrm{Adv}^{\text{ind-cca}}_{\mathrm{KEM}} + q/2^{256})$ covers deals between honest validators that were lost and sent again, encrypted, over the
 board. For 1,000 unit orders with 2-bit digits at $f = 33$: $\theta = 11$, $d = 13$, four levels of 16, 16, 16 and 8 chunks. The check then errs with probability about $2^{-162}$ per
-attempt. The audits' term over $f(f+1)+1$ attempts is $2^{-127.8}$, and the third term is $q\cdot 2^{-140.7}$. An attempt also fails if it runs out of random
-bits. With honest parties this happens with probability at most $2^{-24}$. It costs an attempt and no security, and the adversary cannot force it.
+attempt. The audits' term over $f(f+1)+1$ attempts is $2^{-127.8}$, and the third term is $q\cdot 2^{-140.7}$. On the board, every reader takes all public posts of a sender in a round or none, with exactly one at each place that the
+protocol gives. A dealer therefore cannot commit to several coins and choose among them later.
+
+An attempt also fails if it runs out of random bits, because too many random squares are zero or too many comparison masks are rejected. If every party follows the protocol, this happens with probability at most $2^{-24}$ per
+attempt, for every batch size that the code accepts. Once an honest validator has been left out, corrupt ones can double the rate of zero squares. An attempt then runs out of squares with probability at most $4\cdot 10^{-6}$ for 1,000 unit orders at 256 levels when owners
+clamp, and about $0.07$ for 4,095 orders at $2^{24}$ levels in the hidden-bit mode. Such a failure is replayed like any other, and whoever forced it is named and left out. It costs an attempt and no security.
 
 \begin{lem}[channel]\label{lem:channel}
 Replacing the ideal channel by the ML-KEM channel changes the joint distribution of view and outputs by at most
@@ -146,7 +150,7 @@ over pairs of an honest owner's ticket and an honest validator. $\mathrm{Adv}^{\
 \end{lem}
 
 \begin{cor}[as built]\label{cor:built}
-Under the timing hypotheses of Theorem~\ref{thm:prep}, in the random-oracle model for SHA3-256 and SHAKE256, the protocol as built is within $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$ of the ideal execution, and
+Under the timing hypotheses of Theorem~\ref{thm:prep}, in the random-oracle model for SHA3-256, SHAKE256 and Keccak-256, the protocol as built is within $\eps_{\mathrm{prep}} + \eps_{\mathrm{ch}}$ of the ideal execution, and
 Theorem~\ref{thm:correct} holds except with that probability. Without those hypotheses, whenever the preprocessing outputs material, the same bound holds, with $\eps_{\mathrm{rel}}$, for the functionality with a stop.
 \end{cor}
 
