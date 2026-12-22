@@ -16,6 +16,174 @@ grepped every name cited in the paper against the `.thy` files on 21 Dec; I did 
 the primary source for this draft. **READ-LANE** a research lane read it and I rely on its report. **ARGUED** reasoning
 only. **MEMORY** from my own recall, not checked against a source in this session.
 
+## Editorial pass (22 December 2026, after Revision 3c)
+
+ember's instruction: process narration comes out of the paper; the paper states results (machine-checked in
+Isabelle/CryptHOL, or proved or argued on paper), real limits, and nothing about who checked what or when. Every
+item removed from `main.tex` is listed here. Where this section and an older section disagree about what the paper
+says, this section is current. The PDF has 15 pages before and after.
+
+### Pending before deposit
+
+Process items that the paper no longer mentions. Each is to be finished or consciously waived before the deposit.
+
+1. **Rebuild `Consensus_Coupling` under its own name with `Round_Key`** (old item 3). The two layer theories
+   (`Round_Key.thy`, `Round_Pad.thy`, 322 + 287 = 609 lines) were built without error under private session names
+   only, from files identical to the local ones. `Round_Pad` is listed in paper 3's session.
+2. **Cold reader for the statements newer than every review** (old item 16): `tm_exposed_binding_cannot_lose`
+   (Proposition 2), Theorem 8 (`tendermint_locked_vote_sealed_once_decided_otherwise`), Corollary 9 with the changed
+   termination hypothesis of `rom_red_lossless`, and the four layer statements of §3.4. The paper used to say so in
+   the abstract, §3.4, §4.5 and §6; it now calls them machine-checked and says nothing else.
+3. **Commit the two sessions as built** (old item 17) and assemble the companion archive (old item 2): theories
+   with `ROOT`, the Tendermint and AptosBFT scripts with outputs, the Rust harness, the review reports after a pass
+   for machine names and local paths. The reproducibility paragraph describes this archive and is unchanged.
+4. **Session sizes and build record, for the archive README and not the paper**: Release 11 theories, 4,629 lines
+   (game, Shamir, key distribution, oracle steps); Coupling 6 theories, 2,799 lines (Tendermint model, rules,
+   end-to-end bound; it also holds the dispute theory of paper 2). Last own-name build of both with paper 2's
+   key-generation sessions: 2 min 5 s and 51 s elapsed, six threads, shared server, Isabelle2026 with the AFP.
+5. **Pseudocode-to-model refinement is a paper argument** (old item 6), and so is the claim that the 60 events are
+   a run of the pseudocode. The paper says "argued on paper" and "checked on paper". The cross-check that did the
+   reading (lines 1–67 rule by rule, ten invariant clauses against the pseudocode, the f = 1 run through lines
+   11–67 with timers, receipt and round-robin proposers) is no longer described in the text; its report goes in the
+   archive. The CometBFT transfer is still only a reading; the paper now says it "is not established".
+6. **Search limit.** The seven-round search for f = 2 did not finish in 600 seconds. Table 2 shows what was
+   searched; the sentence is out.
+7. **Layer measurements** (old item 9): not repeated; timings were single runs and are not reported (sentence
+   removed). The inner share measured is the 2,794-byte share of the other scheme (still in the caption).
+8. **Three internal reviews** (the old §4.5): release theorem, six theories, rebuilt, no error, two limits and
+   eight smaller points of which seven addressed; the statements of §4.2–4.4 with the code and an earlier draft,
+   "no term hides an advantage", remaining finding the missing composition with key generation; the Tendermint
+   model against the pseudocode and CometBFT, which found the false "ever" in a draft of Proposition 1. All by AI
+   agents within the project; none external. The reports go in the archive.
+9. **"Produced in a few days"; no outside review** (the old §6 "Review" paragraph). Out of the paper; the
+   disclosure paragraph still says the preprint has had no external peer review.
+10. **Reading owed** (old item 13): the Ivy and TLA+ Tendermint developments (summaries only); the hvanz proofs
+    beyond the README (its README says AI tools generated the proofs and that the TLA+ part clones
+    `circlefin/formal-tendermint`: decide whether the citation should say so and pin a commit); the ASIACRYPT 2025
+    text of Boneh et al.; Lie–Marsh, ABC++, Orcaella, Lewis-Pye–Roughgarden and Fast Tendermint were read by the
+    related-work lane only. The sentences "We have read only its abstract" (Ladon), "We have not read those
+    developments beyond their summaries" and "we have not compared the two models line by line" are out of the
+    paper.
+11. **Aptos snapshot** (old item 12): the paper now says "As of 21 December 2026". Pin a commit in the reference.
+12. **Novelty sentence** (old item 11) still wants a reader of the Tendermint and encrypted-mempool literature.
+13. **New Isabelle results not yet in the text** (items 18–20 of the Revision 3 list: the bound without a random
+    oracle for z = G(r); the composition with the adaptive core session; conditional availability). They are built
+    under private names only. The paper's limits are worded as what this paper proves ("This paper does not compose
+    them", "This paper proves nothing about when a decided slot's key becomes available") so that they stay true
+    either way. Whoever takes those results into the text changes §4.2, §4.4 and §6.
+14. **The honest-proposer variant.** The second critique's Appendix B (`papers/critiques/glm.md`) is an independent
+    event-driven simulation of Algorithm 1 in which, at f = 1, all six proposals of Table 1 come from honest
+    proposers (table rounds placed at rounds 0, 1, 3, 5, 8, 11). I ran it; its assertions pass. The paper used to
+    say the execution "needs the corrupt validators' prevotes and at least two corrupt proposals"; it now says only
+    that it uses the corrupt prevotes. To state the stronger fact, put the script in the archive, test larger f,
+    and add one sentence to §3.1.
+15. **Subtitle.** "a machine-checked reduction to ML-KEM" while the KEM is abstract in the theorems (second
+    critique, item 1). The abstract, contribution (iv) and §4.4 say so. ember to decide whether the subtitle
+    changes; papers 2 and 3 cite this title.
+16. **DOI line** once the deposit exists (old item 15).
+
+### Text moved out of the paper, verbatim
+
+- Abstract: "The latest of them have had no independent reader."
+- §3.1 Evidence: "The seven-round search for $f=2$ did not finish in 600 seconds." and the fourth item, "An
+  internal cross-check stepped the $f = 1$ run by hand through lines 11--67 of the algorithm, including timer
+  scheduling, receipt of each proposal and round-robin proposers with honest-led rounds inserted. This check is a
+  reading and not a proof."
+- §3.4 Cost: "That variant is arithmetic and is not built. Timings were single runs and are not reported."
+- §3.4 What is proved: "The two theories were built without error under private session names. One of them has
+  since been added to the coupling session, and that session has not been rebuilt under its own name with it."
+- §3.4 Limits: "Writing the statements also found something in the code that the earlier argument had not
+  considered." (the finding itself, the published tags, stays.)
+- §4 head: "The statements of this section are in two Isabelle sessions built on CryptHOL (Table 5). Every
+  statement cited in this section by a name in typewriter is proved in full in those sessions." and Table 5
+  (sessions, theories, lines; item 4 above has the numbers).
+- §4.1: "An internal audit of these theories ranked it as the first of two findings that limit the theorem's
+  meaning ... The second was ideal key generation".
+- §4.3: "An internal cross-check went through lines 1--67 rule by rule on that basis and checked the ten clauses of
+  the invariant against the pseudocode directly. It found nothing narrower than the algorithm." and "The strict
+  guards are necessary conditions too." (the second was also wrong: see the critiques below.)
+- §4.5 "Trust in the development", whole subsection. Its first two sentences (small instances with an insecure toy
+  KEM show the locale assumptions are satisfiable) are now in the first caveat after Theorem 7. The rest:
+  "Three internal reviews by cold readers have examined the statements. The first read the six theories behind
+  Theorem 4 before reading any report, and rebuilt them. It found no error in the release theorem. It raised the
+  two limits named in Section 4.1 and eight smaller points, of which seven were then addressed and the eighth is
+  the scope of the game listed in Section 6. The second read the statements of Sections 4.2 to 4.4, the code they
+  describe and an earlier version of this paper. It found that the theorems mean what their names say and that no
+  term on the right-hand side of Theorem 7 hides an advantage. Its corrections to the text are applied, and its
+  remaining finding for this paper is the missing composition with a key-generation protocol. The third compared
+  the Tendermint model with the pseudocode and with CometBFT. It found the model no narrower than the pseudocode,
+  found that a draft of this paper stated Proposition 1 with "ever", which is false, and found that the model does
+  not cover CometBFT's lock rule. All three are reflected above. The reviews were carried out by AI agents within
+  the project, and none is an external review.
+  Three statements are newer than every review: the theorem behind Proposition 2, Theorem 8, and Corollary 9 with
+  the changed termination hypothesis it depends on. No cold reader has examined them. They are checked by the
+  prover, and we compared the wording here with the theory text.
+  The sessions were built with Isabelle2026 and the Archive of Formal Proofs. The last build covered both sessions
+  as described here, under their own names, together with the key-generation sessions of the companion paper, and
+  completed without error. It took 2 minutes 5 seconds for the release session and 51 seconds for the coupling
+  session, elapsed, with six threads on a shared server. The statements about the per-round layer (Section 3.4)
+  are in two further theories of 609 lines, which are not counted in Table 5. One is now listed in the coupling
+  session, and the other in the session of the companion paper on committed key schedules. Both were built without
+  error under private session names, from files identical to the released ones. The coupling session has not been
+  rebuilt under its own name since the theory was added. No cold reader has examined these statements either."
+- §5: "We have read only its abstract." (Ladon); "We have not read those developments beyond their summaries.";
+  "and we have not compared the two models line by line"; "We have not modelled or tested any of this." (now "None
+  of this is modelled or tested.")
+- §5.1, cut as a repetition of Table 7 (content, not process): "What each covers that the other does not. Theirs
+  covers quantum adversaries with state kept across cuts, concrete lifetime bounds, multi-user hybrids under
+  adaptive corruption, and integrity. Ours covers thresholds and the exact quorum condition, the consensus protocol
+  under adversarial scheduling with adaptive corruption, secrecy, and an execution that shows the binding is
+  necessary, with machine-checked statements. Censorship is explicit in their game. In ours it is included, because
+  the adversary may delay any message forever and no liveness is assumed. Neither paper proves liveness for
+  release. They state completeness separately under explicit bounds on inclusion and finalization delays."
+- §6 Model and pseudocode: "An internal reading suggests that both the conclusions and the six-round execution
+  transfer to it by a separate argument. That reading is unchecked."
+- §6 Review: "The code and proofs were produced in a few days. Apart from the internal reviews described, nothing
+  here has been reviewed by anyone outside the project, and the newest statements have had no reviewer at all."
+
+### The two outside critiques (`papers/critiques/carbon.md`, `glm.md`)
+
+Both read an earlier revision; several of their points (the Boneh et al. sentences in the abstract, Proposition 2
+not a theorem, rule (b) not lifted, the non-termination terms) were already closed by Revisions 3b and 3c.
+
+Applied, each after checking it:
+
+| Point | Check | Change |
+|---|---|---|
+| carbon 1.1: E(β) and equation (1) are wrong as defined ("never decided"; adaptive double count) | by argument: under rule (b) all 2f+1 honest validators can release with nothing decided, and 2f can release while honest when f of them are corrupted afterwards | §2: E(β) counts validators that release and stay honest, in an execution that decides something conflicting; "stays sealed for bindings that lose". §3.2 follows. |
+| carbon 1.2: the Alpenglow notarization row is wrong at 80% | read the v1.2 white paper, Table 6 (fast-finalization certificate: NotarVote, 80%), Definition 16 and Lemma 23 | row now "no at k = 60%; yes at k = 80%", reason cites the fast-finalization lemma; still "argued" |
+| carbon 1.3: the rule (b) theorem admits the challenge only after a conflicting decision | `Coupled_Release.thy`: "The challenge is allowed only for a slot such that a conflicting slot has been decided" | said in the abstract, §4.3 "Two forms", after Theorem 8 and in §6 "Rule (b)" |
+| carbon 1.4 (parts): field of the layer polynomial unstated; "32.5 per seat" mislabelled; factor 13 not derivable from Table 3; single-round cost framing; no per-share check for §2's shares | `roundkey.rs` (`LIMBS = 13`), `params.rs` (`Q_BITS = 20`), `pqtr-roundkey.md` (bare precommit 3,357 B), `bft.rs` (`verify_share` on the fast path) | §3.4: pad is 13 elements of a 20-bit prime field; label "per seat past 2f+1"; new row "Bare precommit 3,357"; one sentence on layers in every locked round plus a release when the fast path fails; one sentence that a wrong sealed share in a 2f+1 certificate forces the slow path unless shares verify one by one |
+| carbon 1.5(2): M multiplies every term, the abstract read otherwise | Theorem 7 | abstract and contribution (iv): "the number of slots times the sum of ..." |
+| carbon §3: Ladon described from its abstract | paperbin text: a TEE combines the partial results; public key 5.66 KB, ciphertext 5.97 KB | one sentence replaces "We have read only its abstract" |
+| carbon §3 and glm §3: missing lattice threshold KEMs, Shutter, batched threshold encryption, slashing proposals | bib entries marked VERIFIED in `CR/refs-notes.md`; the lattice sentence is paper 2's | `lapiha2025lattice`, `boudgoust2026indcca` (related work, threshold ML-KEM); `dziembowski2024shutter` (introduction, related work); `agarwal2025batched`, `agarwal2026btx` (related work); `luhn2022removing`, `wu2026slashable` (§6 Collusion) |
+| glm 1 (part): contribution (iv) says "ML-KEM key generation" for an abstract KEM | Theorem 7's first caveat | (iv) reworded as the abstract; the subtitle is left for ember (pending 15) |
+| glm 2: the conflict relation and the two example predicates | reading | §2: an outcome is the value of one fixed function X of the block; no block realizes two outcomes |
+| glm 3: "needs ... at least two corrupt proposals" is false | ran the referee's simulation (pending 14) | §1 and §3.1 no longer claim it |
+| glm 5: "The strict guards are necessary conditions too" is false | `Tendermint_Model.thy` header, lines 16–19 | replaced by what the strict mode requires |
+| glm 6: Proposition 1's sketch contradicts the wrong sentence | reading | "For r' = r this is impossible, because round r has 2f+1 prevotes for v" |
+| glm 9: "Four rounds expose 2f" has no general-f row in Table 2 | Table 2 | the sentence now names the rows |
+| glm 10: "stock FIPS 203 key pairs" with a derived z | §4.4 | §2: "key pairs in the FIPS 203 format" |
+| glm 11: "commits to A"; TrX is not deployed | reading | "precommits"; the sentence names the four systems and no longer says "deployed" |
+| glm §5 and carbon §5: §4.5 and the paragraph of §5.1 that repeats Table 7 | | removed (above) |
+
+Rejected or left, one line each:
+
+- carbon 1.2(2), "k ≥ 60%" and "k ≥ 2/3" violate condition 4: the rows give the secrecy condition; condition 4 and §3.2 already say the threshold must equal the quorum for the honest validators to open. Not changed.
+- carbon 1.2(3), binding to "slot" omits the block: a finalization vote follows the voter's notarization of one block; the row is an argued sketch and says so. Not changed.
+- carbon 1.4(4) Guruswami–Sudan arithmetic: not needed; the plain statement (2f+1 points, degree 2f, no redundancy) is in.
+- carbon 1.5(1), (3): already fixed before this pass (footnote only; companion title in the bib).
+- carbon §3, ABC versus ABC++: the paper attributes to ABC++ the remark that the unsampled ratifier is one all-to-all round, which is what the critique itself quotes from ABC++. No error.
+- carbon §3: Brzuska–Klooß–Woo, Quantum Cadence, Choudhuri et al., BEAT-MEV, Boneh–Laufer–Tas: not read by me; not added.
+- carbon §4.1, multi-challenge hybrid, and §4.2 / glm §4, a concrete bound on the key-recovery terms through trial decryption: new claims, not editorial. Left as limits (one challenge; key recovery unbounded).
+- carbon §5: cut the opened-squares step. It is the interface to paper 2 and is machine-checked. Kept.
+- carbon §5 and glm §5: move the per-round layer out, cut Table 7 and "Toward a quantum statement". Kept; ember has set no page limit. I cut only the paragraph that repeated Table 7. **ember to decide** whether §5.1 stays at this length.
+- glm 7, 8: closed by Revision 3b.
+- glm 12 (the archive does not exist): pending 3; the paragraph is ember's wording and unchanged.
+- glm 13 (hvanz citation): pending 10.
+- glm §3: Herold's design note, the FairyRing architecture page, Choudhuri et al. 2017, AIP-144's rejection of height keys: not checked by me; not added.
+- glm §5 "vocabulary" and "how a sender learns which slots have keys": not addressed.
+
 ## Revision 3 (22 December 2026: the paper is split; this is paper 1)
 
 **Read this section first. It supersedes every older row that it contradicts.** Paper 1 now keeps the timing and binding
@@ -111,6 +279,9 @@ their rows in the sections below.
 17. **The two sessions are uncommitted in their current form.** `threshold_mlkem/` and `coupling/` differ from
     `273000b4d` by the proof lane's additions. The paper's Table 5 has the new counts and names no revision. The
     companion archive (item 2) must take the theories as built on 22 Dec at 01:15, or a later build.
+18. *Closed in Isabelle, paper text not yet changed (22 Dec, lane `isa-noroacle`, `CR/lanes/L4-crypthol-games/report-isa-noroacle.md` §1).* The end-to-end bound without a random oracle, for z = G(r) with r a second shared vector: `tendermint_sealed_while_undecided_seeded`, `tendermint_sealed_once_decided_otherwise_seeded` (session `Release_E2E`, `e2e/Coupled_Shared_Z.thy`). Right-hand side M·(IND-CCA of seeded uniform-z key generation + 2 seed terms + 2 PRG terms for G); no key-recovery or non-termination term, no finite-ek restriction. Applies to the paper once the code derives z this way; r is modelled as further square-root bits.
+19. *Closed in Isabelle, paper text not yet changed (same report §2).* Item 8's "no composed statement with key generation": `core_tendermint_sealed_while_undecided`, `core_tendermint_sealed_once_decided_otherwise` (`e2e/Composed_Keygen.thy`) compose the adaptive core session (erasure, `Full_State` view, aborts) with the Tendermint model; restrictions listed in the report §2.5 (passive before the opening, all sessions open before consensus starts, total corruptions at most f). With z = G(r): `core_tendermint_shared_z_*`, whose only instance publishes one unrelated bit per coordinate of r (report §2.4).
+20. *Closed in Isabelle, paper text not yet changed (same report §3).* §8 "No theorem says that a decided slot's key becomes available": conditional robustness `released_key_available`, `tendermint_key_available` (`e2e/Availability.thy`). Conditional on the consensus state; no termination claim; the decoder is specified, not computed. `Release_E2E` is built under lane-private names only and has no cold reader.
 
 ### Revision 3c (per-round layer built; Boneh et al. reduced to a footnote)
 
