@@ -1,0 +1,23 @@
+completeness: 60 honest dealings (t1, t2) in {(3,2), (0,2), (5,4)}: every party accepts; g_c(alpha_i), u_c(alpha_i), u_c(0) = D_c v0 and (D R) x + D y = D v0 hold exactly
+malformed: one party's x-share off the polynomial: [ok, ok, ok, ok, CombinationMismatch, ok, ok]
+malformed: one party's y-share off the polynomial: [ok, CombinationMismatch, ok, ok, ok, ok, ok]
+malformed: one party's mask share off the polynomial: [ok, ok, ok, ok, ok, ok, CombinationMismatch]
+malformed: x shared at degree f + 1: [CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch]
+malformed: a coefficient of g changed after R was derived: [CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch, CombinationMismatch]
+malformed: a coefficient of u changed: [ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch]
+malformed: v0 changed after D was derived: [ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch]
+malformed: large secret, claimed v0 short and fixed before D: [ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch, ProjectionMismatch]
+malformed: large secret, true v0: [NormBoundExceeded, NormBoundExceeded, NormBoundExceeded, NormBoundExceeded, NormBoundExceeded, NormBoundExceeded, NormBoundExceeded]
+malformed: norm vector with an entry >= q: [Malformed, Malformed, Malformed, Malformed, Malformed, Malformed, Malformed]
+malformed: g with a missing coefficient: [Malformed, Malformed, Malformed, Malformed, Malformed, Malformed, Malformed]
+malformed: u with a constant term added: [Malformed, Malformed, Malformed, Malformed, Malformed, Malformed, Malformed]
+malformed: an opening that is not the committed one: [ok, ok, InvalidMerkleOpening, ok, ok, ok, ok]
+malformed: two parties' openings swapped: [InvalidMerkleOpening, InvalidMerkleOpening, ok, ok, ok, ok, ok]
+malformed: two sharings, one for parties 0-3 and one for 4-6: [ok, ok, ok, ok, CombinationMismatch, CombinationMismatch, CombinationMismatch]
+malformed: 15 kinds, each rejected as expected
+binding: an opening verifies only under its own session, block, dealer and party
+adversarial set, projected combinations only (q = 31, n = 10, f = 3, t2 = 1): 356 of 3000 dealings of arbitrary shares have 5 honest parties that accept shares of no one polynomial (rate 0.119; subsets / q^2 = 126/961 = 0.131)
+adversarial set, masked combinations (t1 = 8, bound 126 (M/q)^t1 = 8.5e-04 per dealing): 0 of 3000 dealings
+two certificates: holders (2, 3, 4, 7, 9) of the dealing found above give w = 19 and w' = 26; one honest zeta under each and the f = 3 corrupt points give s = 19 (true s = 19)
+agreement set: 1400 published g over 40 dealings of mixed shares: every agreement set holds shares of one polynomial
+all checks passed

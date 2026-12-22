@@ -1,0 +1,72 @@
+== 1. masked combinations t1 = least t with C(n-1, f+2) (M/q)^t <= 2^-192, M = 2d + 384 = 8576 ==
+P-R4096           n =  100 f =  33: log2 C(n-1, f+2) =    89.2; bits per combination log2(q/M) = 47.93; t1 =  6; term = 2^-198.4
+P-R4096           n = 1000 f = 333: log2 C(n-1, f+2) =   914.1; bits per combination log2(q/M) = 47.93; t1 = 24; term = 2^-236.3   (Setup::try_new refuses this (n, f) for the profile)
+P-R4096           n = 2000 f = 666: log2 C(n-1, f+2) =  1831.6; bits per combination log2(q/M) = 47.93; t1 = 43; term = 2^-229.5   (Setup::try_new refuses this (n, f) for the profile)
+P-R4096-spec-Q40  n =  100 f =  33: log2 C(n-1, f+2) =    89.2; bits per combination log2(q/M) = 47.93; t1 =  6; term = 2^-198.4
+P-R4096-spec-Q40  n = 1000 f = 333: log2 C(n-1, f+2) =   914.1; bits per combination log2(q/M) = 47.93; t1 = 24; term = 2^-236.3   (Setup::try_new refuses this (n, f) for the profile)
+P-R4096-spec-Q40  n = 2000 f = 666: log2 C(n-1, f+2) =  1831.6; bits per combination log2(q/M) = 47.93; t1 = 43; term = 2^-229.5   (Setup::try_new refuses this (n, f) for the profile)
+P-R4096-N2000     n =  100 f =  33: log2 C(n-1, f+2) =    89.2; bits per combination log2(q/M) = 48.93; t1 =  6; term = 2^-204.4   (Setup::try_new refuses this (n, f) for the profile)
+P-R4096-N2000     n = 1000 f = 333: log2 C(n-1, f+2) =   914.1; bits per combination log2(q/M) = 48.93; t1 = 23; term = 2^-211.3   (Setup::try_new refuses this (n, f) for the profile)
+P-R4096-N2000     n = 2000 f = 666: log2 C(n-1, f+2) =  1831.6; bits per combination log2(q/M) = 48.93; t1 = 42; term = 2^-223.6
+for the block p3 (M = 4480) the same t1 gives a smaller term; one t1 per session is used
+   (for 2^-256 per query at q of 62 bits: n = 100: t1 = 8)
+   (for 2^-256 per query at q of 62 bits: n = 1000: t1 = 24)
+   (for 2^-256 per query at q of 62 bits: n = 2000: t1 = 43)
+
+== 2. what the projected combinations alone leave open: subsets against q^(2 t2), t2 = 4 ==
+n =  100, q of 61 bits: log2 of expected accepting inconsistent (f+2)-sets for arbitrary shares = 89.2 - 488 = -398.8
+n =  100, q of 62 bits: log2 of expected accepting inconsistent (f+2)-sets for arbitrary shares = 89.2 - 496 = -406.8
+n = 1000, q of 61 bits: log2 of expected accepting inconsistent (f+2)-sets for arbitrary shares = 914.1 - 488 = 426.1
+n = 1000, q of 62 bits: log2 of expected accepting inconsistent (f+2)-sets for arbitrary shares = 914.1 - 496 = 418.1
+n = 2000, q of 61 bits: log2 of expected accepting inconsistent (f+2)-sets for arbitrary shares = 1831.6 - 488 = 1343.6
+n = 2000, q of 62 bits: log2 of expected accepting inconsistent (f+2)-sets for arbitrary shares = 1831.6 - 496 = 1335.6
+union over (f+2)-subsets against one separation event of probability 2^-384 (today's proof):
+n =  100: 89.2 - 384 = -294.8
+n = 1000: 914.1 - 384 = 530.1
+n = 2000: 1831.6 - 384 = 1447.6
+
+== 3. error terms per random-oracle query, and for Q queries ==
+P-R4096: combination term <= 2^-192 (by the choice of t1); detection 2^-192 (Lemma D, rho = 41.80); projected combinations q^-4 = 2^-244.0; separation (only when t1 = 0) 2^-384
+   Q = 2^64: hash collisions Q^2/2^255 = 2^-127; combination 2^-128; detection 2^-128; projected 2^-180.0; sum 2^-126.0
+   Q = 2^128: hash collisions Q^2/2^255 = 2^1; combination 2^-64; detection 2^-64; projected 2^-116.0; sum >= 1 (void)
+P-R4096-N2000: combination term <= 2^-192 (by the choice of t1); detection 2^-192 (Lemma D, rho = 41.80); projected combinations q^-4 = 2^-248.0; separation (only when t1 = 0) 2^-384
+   Q = 2^64: hash collisions Q^2/2^255 = 2^-127; combination 2^-128; detection 2^-128; projected 2^-184.0; sum 2^-126.0
+   Q = 2^128: hash collisions Q^2/2^255 = 2^1; combination 2^-64; detection 2^-64; projected 2^-120.0; sum >= 1 (void)
+
+== 4. proven slack (theorem.md Corollary D; one candidate per R-query, so no union) ==
+lambda = 128: rho = 61.19 (u = 2.15); (s', s), (p0, p1): B' = 6464.0 sigma, slack 9.130; p3: B' = 5154.5 sigma, slack 10.296
+lambda = 192: rho = 41.80 (u = 2.3); (s', s), (p0, p1): B' = 6464.0 sigma, slack 11.046; p3: B' = 5154.5 sigma, slack 12.457
+lambda = 256: rho = 23.60 (u = 2.75); (s', s), (p0, p1): B' = 6464.0 sigma, slack 14.701; p3: B' = 5154.5 sigma, slack 16.579
+if the polynomial were not fixed before R, a union over C(n-1, f+1) candidates would ask for lambda =
+   n = 100: 192 + 88.3
+   n = 1000: 192 + 913.1
+   n = 2000: 192 + 1830.6
+
+== 5. wire sizes (bytes): today, the design (t1 of section 1), projected combinations only (t1 = 0) ==
+P-R4096           n =  100 Prep (  67 dealers, t1 =  6): header   202,574 ->   14,450 (14.0x) | t1=0:  11,340 (18x); envelope 100,383 -> 100,475; received per validator 19.36 MiB -> 7.34 MiB (2.64x) | t1=0: 7.14 MiB (2.7x); sent per dealer 9.77 MiB -> 9.60 MiB
+P-R4096           n =  100 DKG  ( 100 dealers, t1 =  6): header   102,990 ->    8,928 (11.5x) | t1=0:   7,373 (14x); envelope 65,962 -> 66,008; received per validator 16.11 MiB -> 7.15 MiB (2.25x) | t1=0: 6.99 MiB (2.3x); sent per dealer 6.39 MiB -> 6.30 MiB
+P-R4096           n = 1000 Prep ( 667 dealers, t1 = 24): header 1,959,374 ->  151,884 (12.9x) | t1=0:  29,640 (66x); envelope 100,671 -> 101,037; received per validator 1.28 GiB -> 160.88 MiB (8.15x) | t1=0: 82.89 MiB (15.8x); sent per dealer 97.88 MiB -> 96.50 MiB
+P-R4096           n = 1000 DKG  (1000 dealers, t1 = 24): header   981,390 ->   77,645 (12.6x) | t1=0:  16,523 (59x); envelope 66,154 -> 66,337; received per validator 999.02 MiB -> 137.31 MiB (7.28x) | t1=0: 78.85 MiB (12.7x); sent per dealer 64.03 MiB -> 63.34 MiB
+P-R4096           n = 2000 Prep (1333 dealers, t1 = 43): header 3,909,422 ->  487,338 (8.0x) | t1=0:  49,952 (78x); envelope 100,767 -> 101,423; received per validator 4.98 GiB -> 748.46 MiB (6.81x) | t1=0: 191.60 MiB (26.6x); sent per dealer 195.93 MiB -> 193.91 MiB
+P-R4096           n = 2000 DKG  (2000 dealers, t1 = 43): header 1,956,414 ->  245,372 (8.0x) | t1=0:  26,679 (73x); envelope 66,218 -> 66,546; received per validator 3.77 GiB -> 594.94 MiB (6.48x) | t1=0: 177.19 MiB (21.8x); sent per dealer 128.17 MiB -> 127.16 MiB
+P-R4096-spec-Q40  n =  100 Prep (  67 dealers, t1 =  6): header   202,574 ->   14,450 (14.0x) | t1=0:  11,340 (18x); envelope 100,383 -> 100,475; received per validator 19.36 MiB -> 7.34 MiB (2.64x) | t1=0: 7.14 MiB (2.7x); sent per dealer 9.77 MiB -> 9.60 MiB
+P-R4096-spec-Q40  n =  100 DKG  ( 100 dealers, t1 =  6): header   102,990 ->    8,928 (11.5x) | t1=0:   7,373 (14x); envelope 65,962 -> 66,008; received per validator 16.11 MiB -> 7.15 MiB (2.25x) | t1=0: 6.99 MiB (2.3x); sent per dealer 6.39 MiB -> 6.30 MiB
+P-R4096-spec-Q40  n = 1000 Prep ( 667 dealers, t1 = 24): header 1,959,374 ->  151,884 (12.9x) | t1=0:  29,640 (66x); envelope 100,671 -> 101,037; received per validator 1.28 GiB -> 160.88 MiB (8.15x) | t1=0: 82.89 MiB (15.8x); sent per dealer 97.88 MiB -> 96.50 MiB
+P-R4096-spec-Q40  n = 1000 DKG  (1000 dealers, t1 = 24): header   981,390 ->   77,645 (12.6x) | t1=0:  16,523 (59x); envelope 66,154 -> 66,337; received per validator 999.02 MiB -> 137.31 MiB (7.28x) | t1=0: 78.85 MiB (12.7x); sent per dealer 64.03 MiB -> 63.34 MiB
+P-R4096-spec-Q40  n = 2000 Prep (1333 dealers, t1 = 43): header 3,909,422 ->  487,338 (8.0x) | t1=0:  49,952 (78x); envelope 100,767 -> 101,423; received per validator 4.98 GiB -> 748.46 MiB (6.81x) | t1=0: 191.60 MiB (26.6x); sent per dealer 195.93 MiB -> 193.91 MiB
+P-R4096-spec-Q40  n = 2000 DKG  (2000 dealers, t1 = 43): header 1,956,414 ->  245,372 (8.0x) | t1=0:  26,679 (73x); envelope 66,218 -> 66,546; received per validator 3.77 GiB -> 594.94 MiB (6.48x) | t1=0: 177.19 MiB (21.8x); sent per dealer 128.17 MiB -> 127.16 MiB
+P-R4096-N2000     n =  100 Prep (  67 dealers, t1 =  6): header   205,838 ->   14,630 (14.1x) | t1=0:  11,468 (18x); envelope 102,015 -> 102,109; received per validator 19.67 MiB -> 7.46 MiB (2.64x) | t1=0: 7.25 MiB (2.7x); sent per dealer 9.93 MiB -> 9.75 MiB
+P-R4096-N2000     n =  100 DKG  ( 100 dealers, t1 =  6): header   104,622 ->    9,018 (11.6x) | t1=0:   7,437 (14x); envelope 67,034 -> 67,081; received per validator 16.37 MiB -> 7.26 MiB (2.26x) | t1=0: 7.10 MiB (2.3x); sent per dealer 6.49 MiB -> 6.41 MiB
+P-R4096-N2000     n = 1000 Prep ( 667 dealers, t1 = 23): header 1,991,438 ->  149,140 (13.4x) | t1=0:  30,068 (66x); envelope 102,303 -> 102,661; received per validator 1.30 GiB -> 160.17 MiB (8.32x) | t1=0: 84.20 MiB (15.8x); sent per dealer 99.46 MiB -> 98.05 MiB
+P-R4096-N2000     n = 1000 DKG  (1000 dealers, t1 = 23): header   997,422 ->   76,273 (13.1x) | t1=0:  16,737 (60x); envelope 67,226 -> 67,405; received per validator 1015.33 MiB -> 137.02 MiB (7.41x) | t1=0: 80.07 MiB (12.7x); sent per dealer 65.06 MiB -> 64.36 MiB
+P-R4096-N2000     n = 2000 Prep (1333 dealers, t1 = 42): header 3,973,454 ->  484,932 (8.2x) | t1=0:  50,714 (78x); envelope 102,399 -> 103,051; received per validator 5.06 GiB -> 747.47 MiB (6.93x) | t1=0: 194.64 MiB (26.6x); sent per dealer 199.10 MiB -> 197.02 MiB
+P-R4096-N2000     n = 2000 DKG  (2000 dealers, t1 = 42): header 1,988,430 ->  244,169 (8.1x) | t1=0:  27,060 (73x); envelope 67,290 -> 67,616; received per validator 3.83 GiB -> 594.68 MiB (6.59x) | t1=0: 179.96 MiB (21.8x); sent per dealer 130.24 MiB -> 129.20 MiB
+
+== 6. operation counts against the measured kernels (docs/reports/pqtr-c1-v2.md section 9; batched-dealing.md section 4) ==
+hash of a header: 0.100 ms + 2.023 ms per MB; lazy multiply-add: 0.78 ns
+n = 100 design: header hash 0.13 ms; matrices 1.25; projections 0.50; masked combinations 78,336 multiply-adds = 0.06 ms; polynomials at the party's point 680 = 0.001 ms; rest 0.63; one dealing 2.57 ms (today 2.91); pool of 67: 0.17 CPU-s (today 0.19)
+n = 100 t1 = 0: header hash 0.12 ms; matrices 1.25; projections 0.50; masked combinations 0 multiply-adds = 0.00 ms; polynomials at the party's point 272 = 0.000 ms; rest 0.63; one dealing 2.50 ms (today 2.91); pool of 67: 0.17 CPU-s (today 0.19)
+n = 100 dealer: g costs 2,663,424 multiply-adds = 0.002 s; u by (D R) x_l + D y_l costs 1,775,616 = 0.001 s
+n = 2000 design: header hash 1.08 ms; matrices 1.35; projections 0.50; masked combinations 548,352 multiply-adds = 0.43 ms; polynomials at the party's point 61,364 = 0.048 ms; rest 0.50; one dealing 3.91 ms (today 10.9); pool of 1333: 5.21 CPU-s (today 14.53)
+n = 2000 t1 = 0: header hash 0.20 ms; matrices 1.35; projections 0.50; masked combinations 0 multiply-adds = 0.00 ms; polynomials at the party's point 5,336 = 0.004 ms; rest 0.50; one dealing 2.56 ms (today 10.9); pool of 1333: 3.41 CPU-s (today 14.53)
+n = 2000 dealer: g costs 365,750,784 multiply-adds = 0.286 s; u by (D R) x_l + D y_l costs 34,833,408 = 0.027 s
