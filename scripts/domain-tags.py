@@ -36,9 +36,19 @@ def crate_of(path):
 
 
 def collect():
-    files = subprocess.run(["git", "ls-files", "*.rs"], cwd=ROOT, capture_output=True, text=True, check=True)
+    files = subprocess.run(["git", "ls-files", "*.rs"], cwd=ROOT, capture_output=True, text=True)
+    if files.returncode == 0:
+        paths = files.stdout.split()
+    else:  # a copy of the tree without its .git directory
+        paths = sorted(
+            os.path.relpath(os.path.join(d, f), ROOT)
+            for d, _, fs in os.walk(ROOT)
+            if "/target" not in d
+            for f in fs
+            if f.endswith(".rs")
+        )
     uses = collections.defaultdict(list)  # tag -> [(crate, path, line)]
-    for path in files.stdout.split():
+    for path in paths:
         if TEST_FILE.search(path):
             continue
         try:
