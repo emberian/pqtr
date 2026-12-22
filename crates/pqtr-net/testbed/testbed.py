@@ -311,7 +311,8 @@ def summarize(out):
         "wire_received_per_height": round(rate("wire_received")),
         "wire_sent_per_height": round(rate("wire_sent")),
         "cpu_ms_total": round(rate("cpu_ms") * heights),
-        "target_ms": quantiles([r["heights"][-1]["decided"] for r in whole if r["heights"]]),
+        "target_ms": quantiles([h["decided"] for r in whole for h in r["heights"]
+                                if h["height"] == r["target"]]),
         "protocol": outcome(whole),
         "cpu_ms_per_height": round(rate("cpu_ms"), 1),
         "stored_per_height": round(rate("stored_bytes")),

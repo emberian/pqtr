@@ -120,7 +120,7 @@ and not stuck, for the reason in the first row.
 | 64 | 1 | loopback | 5.81 s | 207,104 + 30,144 | 225,984 + 67,392 | 1,141 |
 
 An earlier run of the first row took 0.78 s: one-host times move with the load of the host. In the
-96-key rows one height takes 4 to 10 s: a validator computes in the thread that runs consensus.
+96-key rows one height (the 11th) takes 4 to 9 s: a validator computes in the thread that runs consensus.
 Consensus itself is by far the larger part of the traffic: 4.3 MB per validator for the 14 heights at
 n = 16 with one key, against 74 kB of protocol.
 
@@ -130,7 +130,7 @@ it once.
 | Fault, n = 16, one key | Outcome |
 |---|---|
 | 5 silent | 49.6 s; the 11 hold one key; the silent are listed as rejected dealers and nobody is blamed |
-| Process killed at 1.5 s, restarted at 4 s (`wan5`) | The 15 others hold one key. The restarted validator follows the chain and has no share: its program keeps no protocol state on disk. The run took 22 s, since the others waited for it to finish |
+| Process killed at 1.5 s, restarted at 4 s (`wan5`) | The 15 others hold one key after 7.3 s. The restarted validator follows the chain and has no share: its program keeps no protocol state on disk. |
 | Halves cut from 1.5 to 7 s (`wan5`) | 11.8 s; all 16 hold one key |
 
 Still to run, when the hosts have free cores: consensus at n = 100 and 64 over three hosts, and key
