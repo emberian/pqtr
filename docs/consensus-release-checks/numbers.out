@@ -1,0 +1,6 @@
+share: 768 + 34 = 802 field elements of 12 bits = 9624 bits = 1,203 bytes
+evaluation points 1..n are distinct and nonzero in GF(3329) for n <= 3328
+zeta_34 = b(2^256 - b)/(N 2^256), N = 3329^34: log2 = -148.57; below 2^-148: True at 2^-148
+2 zeta_34: log2 = -147.57; below 2^-147: True
+six_rounds: 45 listed + 5 x 3 round changes = 60 events
+csix_rounds: 47 listed + 5 x 3 round changes = 62 events
