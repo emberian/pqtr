@@ -6,6 +6,11 @@
 #   scripts/check-all.sh test            every package's fast tests (heavy ones skipped by name, below)
 #   scripts/check-all.sh --only research/srpw check test
 #
+# The Mac takes no lane builds: run this on the shared Linux build box, through the remote runner,
+# on a clean export of a commit (`git archive`), one run at a time, and wait if the box is busy.
+# (Isabelle's launcher on the Mac refuses `build` for the same reason.) The stages lints and
+# mutations build nothing and may run anywhere.
+#
 # Before a commit that changes a public type: `scripts/check-all.sh check wasm`, and `test` for
 # the crates that use the type. A crate under research/ or demo/ is a workspace of its own, so
 # `cargo check --workspace` at the root does not see that it broke.

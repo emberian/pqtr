@@ -12,6 +12,11 @@ Several lines of work edit the tree at once, so what one leaves behind is what t
 
 - **Commit small and green, by named paths** (`git commit -- <paths>`). Never stage everything, and
   never stash or restore a file that somebody else may be editing.
+- **The Mac takes no lane builds.** Every `cargo check`, `clippy`, `test`, benchmark, mutation run and
+  `scripts/check-all.sh` goes to the shared Linux build box through the remote runner, on a clean
+  export of a commit (`git archive`), one at a time per line of work. If the box is busy, wait; do not
+  fall back to the Mac. Isabelle's launcher on the Mac refuses `build`. Editing, `rustfmt` and the two
+  Python checks below are fine there.
 - **Before a commit that changes a public type or function, run `scripts/check-all.sh check wasm`**,
   and `test` for the crates that use it. The crates under `research/` and `demo/` are workspaces of
   their own: `cargo check --workspace` at the root does not see that they broke.
