@@ -1,0 +1,88 @@
+{
+ "N": 4096,
+ "k": 3,
+ "w": 4,
+ "d": 8,
+ "T": 6,
+ "ell": 24,
+ "log2_q": 90.0,
+ "primes": [
+  1073692673,
+  1073668097,
+  1073651713
+ ],
+ "model_bits_per_round": 11.0,
+ "setup": {
+  "seconds": 36.356,
+  "cpu_seconds": 19.839,
+  "pointwise": 339738624,
+  "butterfly": 2123366400,
+  "decomp": 14155776,
+  "gates": 48
+ },
+ "encrypt": {
+  "seconds": 0.582,
+  "cpu_seconds": 0.412,
+  "pointwise": 7569408,
+  "butterfly": 47849472,
+  "decomp": 196608,
+  "gates": 0
+ },
+ "plain_chain_seconds": 4.7e-05,
+ "extract": {
+  "seconds": 39.395,
+  "cpu_seconds": 20.068,
+  "pointwise": 679477248,
+  "butterfly": 2123366400,
+  "decomp": 14155776,
+  "gates": 48
+ },
+ "decrypt": {
+  "seconds": 0.709,
+  "cpu_seconds": 0.181,
+  "pointwise": 2359296,
+  "butterfly": 15335424,
+  "decomp": 98304,
+  "gates": 0
+ },
+ "correct": true,
+ "noise_per_round": [
+  {
+   "round": 1,
+   "log2_max": 14.48,
+   "log2_rms": 12.58
+  },
+  {
+   "round": 2,
+   "log2_max": 25.29,
+   "log2_rms": 23.54
+  },
+  {
+   "round": 3,
+   "log2_max": 36.31,
+   "log2_rms": 34.44
+  },
+  {
+   "round": 4,
+   "log2_max": 47.22,
+   "log2_rms": 45.38
+  },
+  {
+   "round": 5,
+   "log2_max": 58.2,
+   "log2_rms": 56.26
+  },
+  {
+   "round": 6,
+   "log2_max": 69.23,
+   "log2_rms": 67.16
+  }
+ ],
+ "measured_bits_per_round_rms": 10.92,
+ "log2_decrypt_noise_max": 77.38,
+ "log2_q_over_4": 88.0,
+ "ciphertext_bytes": 10690592,
+ "extract_words_per_gate": 58392576,
+ "round_pointwise_on_encodings": 56623104,
+ "round_depth_mulmods": 1
+}

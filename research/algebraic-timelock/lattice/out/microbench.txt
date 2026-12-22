@@ -1,0 +1,25 @@
+gate: N=2048 k=1 ell=8: 1.311e5 mulmods in 0.038 ms  (0.29 ns each, 3.468e9 per second), one core
+round of d=128 gates, one core: 0.005 s   (public digit matrices: 0.13 GB per round, reused here from one gate)
+plain round, 128-bit state, one core: 7.363 ns  (checksum ad555f6a1c6ea4aa953d29fa6c3c095)
+ratio encoded round / plain round on one core: 6.570e5
+
+gate: N=4096 k=2 ell=8: 5.243e5 mulmods in 0.364 ms  (0.69 ns each, 1.442e9 per second), one core
+round of d=128 gates, one core: 0.047 s   (public digit matrices: 0.54 GB per round, reused here from one gate)
+plain round, 128-bit state, one core: 6.305 ns  (checksum ad555f6a1c6ea4aa953d29fa6c3c095)
+ratio encoded round / plain round on one core: 7.383e6
+
+gate: N=4096 k=3 ell=12: 1.769e6 mulmods in 0.623 ms  (0.35 ns each, 2.841e9 per second), one core
+round of d=128 gates, one core: 0.080 s   (public digit matrices: 1.81 GB per round, reused here from one gate)
+plain round, 128-bit state, one core: 6.307 ns  (checksum ad555f6b9718732a953d29fa6c3c095)
+ratio encoded round / plain round on one core: 1.264e7
+
+gate: N=8192 k=5 ell=20: 1.638e7 mulmods in 5.503 ms  (0.34 ns each, 2.977e9 per second), one core
+round of d=128 gates, one core: 0.704 s   (public digit matrices: 16.78 GB per round, reused here from one gate)
+plain round, 128-bit state, one core: 4.380 ns  (checksum ad555f6bdd8f9a5a953d29fa6c3c095)
+ratio encoded round / plain round on one core: 1.608e8
+
+gate: N=8192 k=7 ell=77: 3.400e8 mulmods in 286.262 ms  (0.84 ns each, 1.188e9 per second), one core
+round of d=128 gates, one core: 36.642 s   (public digit matrices: 348.15 GB per round, reused here from one gate)
+plain round, 128-bit state, one core: 5.664 ns  (checksum ad555f6ad34a545a953d29fa6c3c095)
+ratio encoded round / plain round on one core: 6.469e9
+

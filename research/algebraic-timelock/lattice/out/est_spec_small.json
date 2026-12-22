@@ -1,0 +1,347 @@
+[
+ {
+  "tag": "N1024_logq25",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 33554432,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N1024_logq26",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 67108864,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N1024_logq27",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 134217728,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N1024_logq28",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 268435456,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N2048_logq52",
+  "kind": "lwe",
+  "n": 2048,
+  "q": 4503599627370496,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N2048_logq54",
+  "kind": "lwe",
+  "n": 2048,
+  "q": 18014398509481984,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N2048_logq56",
+  "kind": "lwe",
+  "n": 2048,
+  "q": 72057594037927936,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N4096_logq90",
+  "kind": "lwe",
+  "n": 4096,
+  "q": 1237940039285380274899124224,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N4096_logq104",
+  "kind": "lwe",
+  "n": 4096,
+  "q": 20282409603651670423947251286016,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N4096_logq107",
+  "kind": "lwe",
+  "n": 4096,
+  "q": 162259276829213363391578010288128,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N4096_logq110",
+  "kind": "lwe",
+  "n": 4096,
+  "q": 1298074214633706907132624082305024,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N8192_logq180",
+  "kind": "lwe",
+  "n": 8192,
+  "q": 1532495540865888858358347027150309183618739122183602176,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N8192_logq210",
+  "kind": "lwe",
+  "n": 8192,
+  "q": 1645504557321206042154969182557350504982735865633579863348609024,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N8192_logq216",
+  "kind": "lwe",
+  "n": 8192,
+  "q": 105312291668557186697918027683670432318895095400549111254310977536,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ },
+ {
+  "tag": "N8192_logq222",
+  "kind": "lwe",
+  "n": 8192,
+  "q": 6739986666787659948666753771754907668409286105635143120275902562304,
+  "m": 33554432,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "D",
+   3.2
+  ],
+  "attacks": [
+   "usvp",
+   "rough_usvp",
+   "bdd",
+   "dual",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid"
+  ]
+ }
+]

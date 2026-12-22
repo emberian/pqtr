@@ -1,0 +1,38 @@
+depth model: inversion 330, square root 660 (GF(p) multiplications)
+chunk 0: GF(p^2) mul 85285 sq 62621 inv 37 sqrt 26 legendre 6; depth in 0 out 21223 (+21223)
+  GF(p) multiplications outside inversions and roots: 381097; work/depth = 18.0
+  phase 1 pushed kernel                    mul    1312 sq     653 inv   0 sqrt   0 legendre   0
+  phase 2 basis of F[2^f]                  mul    6619 sq    3300 inv   0 sqrt   5 legendre   6
+  phase 3 2D isogeny, 6 images             mul   39945 sq   35702 inv  30 sqrt  17 legendre   0
+  phase 4 sign fixing                      mul      54 sq      15 inv   0 sqrt   0 legendre   0
+  phase 5a pairings                        mul   19117 sq    9709 inv   5 sqrt   0 legendre   0
+  phase 5b discrete logs                   mul    3944 sq    6068 inv   0 sqrt   0 legendre   0
+  phase 7 double scalar mults              mul   11792 sq    6630 inv   0 sqrt   0 legendre   0
+  phase 8 chunk isogeny, 3 images, lift    mul    2502 sq     544 inv   2 sqrt   4 legendre   0
+chunk 1: GF(p^2) mul 81335 sq 60668 inv 36 sqrt 21 legendre 3; depth in 21223 out 41055 (+19832)
+  GF(p) multiplications outside inversions and roots: 365341; work/depth = 18.4
+chunk 2: GF(p^2) mul 81330 sq 60694 inv 36 sqrt 21 legendre 6; depth in 41055 out 60803 (+19748)
+  GF(p) multiplications outside inversions and roots: 365378; work/depth = 18.5
+chunk 3: GF(p^2) mul 81307 sq 60649 inv 36 sqrt 21 legendre 7; depth in 60803 out 80665 (+19862)
+  GF(p) multiplications outside inversions and roots: 365219; work/depth = 18.4
+chunk 4: GF(p^2) mul 82917 sq 61378 inv 36 sqrt 22 legendre 5; depth in 80665 out 100624 (+19959)
+  GF(p) multiplications outside inversions and roots: 371507; work/depth = 18.6
+depth model: inversion 0, square root 0 (GF(p) multiplications)
+chunk 0: GF(p^2) mul 85285 sq 62621 inv 37 sqrt 26 legendre 6; depth in 0 out 15613 (+15613)
+  GF(p) multiplications outside inversions and roots: 381097; work/depth = 24.4
+  phase 1 pushed kernel                    mul    1312 sq     653 inv   0 sqrt   0 legendre   0
+  phase 2 basis of F[2^f]                  mul    6619 sq    3300 inv   0 sqrt   5 legendre   6
+  phase 3 2D isogeny, 6 images             mul   39945 sq   35702 inv  30 sqrt  17 legendre   0
+  phase 4 sign fixing                      mul      54 sq      15 inv   0 sqrt   0 legendre   0
+  phase 5a pairings                        mul   19117 sq    9709 inv   5 sqrt   0 legendre   0
+  phase 5b discrete logs                   mul    3944 sq    6068 inv   0 sqrt   0 legendre   0
+  phase 7 double scalar mults              mul   11792 sq    6630 inv   0 sqrt   0 legendre   0
+  phase 8 chunk isogeny, 3 images, lift    mul    2502 sq     544 inv   2 sqrt   4 legendre   0
+chunk 1: GF(p^2) mul 81335 sq 60668 inv 36 sqrt 21 legendre 3; depth in 15613 out 30165 (+14552)
+  GF(p) multiplications outside inversions and roots: 365341; work/depth = 25.1
+chunk 2: GF(p^2) mul 81330 sq 60694 inv 36 sqrt 21 legendre 6; depth in 30165 out 44633 (+14468)
+  GF(p) multiplications outside inversions and roots: 365378; work/depth = 25.3
+chunk 3: GF(p^2) mul 81307 sq 60649 inv 36 sqrt 21 legendre 7; depth in 44633 out 59215 (+14582)
+  GF(p) multiplications outside inversions and roots: 365219; work/depth = 25.0
+chunk 4: GF(p^2) mul 82917 sq 61378 inv 36 sqrt 22 legendre 5; depth in 59215 out 73894 (+14679)
+  GF(p) multiplications outside inversions and roots: 371507; work/depth = 25.3

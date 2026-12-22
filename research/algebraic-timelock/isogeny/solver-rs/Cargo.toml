@@ -1,0 +1,29 @@
+# Port of the per-puzzle sequential path of the pqTLP solver (eprint 2026/2306) for measurement.
+# A separate workspace: nothing in `crates/` depends on it.
+[workspace]
+
+[package]
+name = "pqtlp-solver"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+num-bigint = "0.4"
+num-traits = "0.2"
+rand_core = "0.6"
+
+[dev-dependencies]
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+debug = false
+
+# quick iteration while developing
+[profile.dev-fast]
+inherits = "release"
+codegen-units = 16
+lto = false

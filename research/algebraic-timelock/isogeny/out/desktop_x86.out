@@ -1,0 +1,60 @@
+# desktop, Intel Core i9-12900, release build, vectors/p3.txt; other jobs were running (see load averages)
+ 20:42:44 up 9 days, 21:54,  load average: 27.99, 27.73, 22.11
+chunks 3 result MATCH
+full_chunk wall_ms min 15.102 median 30.912  cpu_ms min 15.103 median 30.917  samples 80
+  phase 1 pushed kernel                    min_ms    0.194 median_ms    0.395
+  phase 2 basis of F[2^f]                  min_ms    0.918 median_ms    1.973
+  phase 3 2D isogeny, 6 images             min_ms    7.841 median_ms   16.156
+  phase 4 sign fixing                      min_ms    0.009 median_ms    0.026
+  phase 5a pairings                        min_ms    2.871 median_ms    5.880
+  phase 5b discrete logs                   min_ms    0.922 median_ms    1.811
+  phase 7 double scalar mults              min_ms    1.792 median_ms    3.616
+  phase 8 chunk isogeny, 3 images, lift    min_ms    0.402 median_ms    0.835
+  phases, sum of minima: 14.948 ms
+last_chunk wall_ms min 0.435 median 0.873
+sage setup_cpu_s 20.6628
+sage pgen_cpu_s 2.4430
+sage solve_cpu_s 9.7631
+sage E_side_s 5.5837
+sage F_side_s 4.1708
+sage phase E:backtrack 0.0273
+sage phase E:basis_f_next 0.1882
+sage phase E:coords 0.9244
+sage phase E:dual 3.0289
+sage phase E:dual_eval 0.1116
+sage phase E:phi_chunk 0.9753
+sage phase E:walk_scalar+basis_u 0.3280
+sage phase F:2D_eval_full_basis 1.7941
+sage phase F:combos 0.0901
+sage phase F:phi'_chunk 1.9005
+sage phase F:push_full 0.0445
+sage phase F:sigma(K) 0.3417
+chained latency, ns: Fp mul 40.4  Fp sq 43.2  Fp2 mul 121.9  Fp2 sq 66.4  Fp2 inv 3688  Fp2 sq+sqrt 46334
+(check value 55)
+depth model: inversion 330, square root 660 (GF(p) multiplications)
+chunk 0: GF(p^2) mul 83747 sq 61907 inv 37 sqrt 25 legendre 6; depth in 0 out 21170 (+21170)
+  GF(p) multiplications outside inversions and roots: 375055; work/depth = 17.7
+  phase 1 pushed kernel                    mul    1312 sq     653 inv   0 sqrt   0 legendre   0
+  phase 2 basis of F[2^f]                  mul    5302 sq    2641 inv   0 sqrt   4 legendre   6
+  phase 3 2D isogeny, 6 images             mul   39945 sq   35702 inv  30 sqrt  17 legendre   0
+  phase 4 sign fixing                      mul      54 sq      15 inv   0 sqrt   0 legendre   0
+  phase 5a pairings                        mul   19117 sq    9709 inv   5 sqrt   0 legendre   0
+  phase 5b discrete logs                   mul    3891 sq    6068 inv   0 sqrt   0 legendre   0
+  phase 7 double scalar mults              mul   11624 sq    6575 inv   0 sqrt   0 legendre   0
+  phase 8 chunk isogeny, 3 images, lift    mul    2502 sq     544 inv   2 sqrt   4 legendre   0
+chunk 1: GF(p^2) mul 84189 sq 62057 inv 36 sqrt 23 legendre 11; depth in 21170 out 40980 (+19810)
+  GF(p) multiplications outside inversions and roots: 376681; work/depth = 19.0
+depth model: inversion 0, square root 0 (GF(p) multiplications)
+chunk 0: GF(p^2) mul 83747 sq 61907 inv 37 sqrt 25 legendre 6; depth in 0 out 15560 (+15560)
+  GF(p) multiplications outside inversions and roots: 375055; work/depth = 24.1
+  phase 1 pushed kernel                    mul    1312 sq     653 inv   0 sqrt   0 legendre   0
+  phase 2 basis of F[2^f]                  mul    5302 sq    2641 inv   0 sqrt   4 legendre   6
+  phase 3 2D isogeny, 6 images             mul   39945 sq   35702 inv  30 sqrt  17 legendre   0
+  phase 4 sign fixing                      mul      54 sq      15 inv   0 sqrt   0 legendre   0
+  phase 5a pairings                        mul   19117 sq    9709 inv   5 sqrt   0 legendre   0
+  phase 5b discrete logs                   mul    3891 sq    6068 inv   0 sqrt   0 legendre   0
+  phase 7 double scalar mults              mul   11624 sq    6575 inv   0 sqrt   0 legendre   0
+  phase 8 chunk isogeny, 3 images, lift    mul    2502 sq     544 inv   2 sqrt   4 legendre   0
+chunk 1: GF(p^2) mul 84189 sq 62057 inv 36 sqrt 23 legendre 11; depth in 15560 out 30090 (+14530)
+  GF(p) multiplications outside inversions and roots: 376681; work/depth = 25.9
+ 20:42:57 up 9 days, 21:54,  load average: 26.75, 27.47, 22.08

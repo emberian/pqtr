@@ -1,0 +1,33 @@
+A. What the prototype's target delays are on one core with the Rust port
+   chunk-steps = (T0/67) * T1; paper s/step = target / chunk-steps; port = chunk-steps * 15 ms
+    target      T0    T1 chunk-steps paper s/step  port, 1 core  ratio
+     1 min     201     9          27         2.22         0.4 s    148
+    10 min     603    28         252         2.38         3.8 s    159
+       1 h    1340    74        1480         2.43        22.2 s    162
+      12 h    4757   239       16969         2.55       4.2 min    170
+       1 d    6767   335       33835         2.55       8.5 min    170
+      1 wk   18090   874      235980         2.56      59.0 min    171
+      1 mo   37252  1817     1010252         2.57         4.2 h    171
+      1 yr  129913  6334    12281626         2.57         2.1 d    171
+   SageMath on our laptop: 3.68 CPU s per chunk, of which 59% depends only on the public walk
+   ratio to the port's 15 ms: 246
+
+B. Maker cost for S seconds of real secrecy against a solver whose chunk latency is L
+   chunk-steps n = S / L = c * T1; maker = c * setup + T1 * pgen, minimal at c = sqrt(n * pgen / setup)
+   maker figures are the SageMath prototype's: setup 6.92 CPU s per chunk, pgen 1.78 CPU s per puzzle
+    secrecy             solver latency  chunks      T1  maker (Sage)      size  1 laptop core opens in
+        1 h        one core, this port     248     966      57.3 min     3.9MB                   1.0 h
+        1 h         depth-limited, x18    1054    4098         4.1 h    16.3MB                  18.0 h
+        1 h         depth-limited, x25    1242    4829         4.8 h    19.3MB                   1.0 d
+        1 h     x25 and multiplier x10    3929   15272        15.1 h    60.9MB                  10.4 d
+        1 h     x25 and multiplier x30    6805   26452         1.1 d   105.5MB                  31.3 d
+        1 d        one core, this port    1217    4732         4.7 h    18.9MB                   1.0 d
+        1 d         depth-limited, x18    5165   20075        19.8 h    80.1MB                  18.0 d
+        1 d         depth-limited, x25    6086   23659        23.4 h    94.4MB                  25.0 d
+        1 d     x25 and multiplier x10   19247   74816         3.1 d   298.5MB                 250.0 d
+        1 d     x25 and multiplier x30   33337  129586         5.3 d   517.0MB                 750.0 d
+
+C. Hash-chain reference (leanSeal, as quoted in the timed-release design note)
+   maker 0.70 laptop-seconds per second of delay at an assumed 3.5 ns chip; one laptop core opens 6.6 delays late
+        1 h: maker 42.0 min, one core opens in 6.6 h
+        1 d: maker 16.8 h, one core opens in 6.6 d

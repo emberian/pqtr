@@ -1,0 +1,36 @@
+# laptop, Apple M2 Max, release build, vectors/p6.txt then p3.txt; the machine was heavily loaded (see load averages)
+20:48  up 11 days,  8:40, load averages: 160.48 204.07 176.10
+chunks 6 result MATCH
+full_chunk wall_ms min 15.571 median 32.712  cpu_ms min 15.572 median 18.432  samples 150
+  phase 1 pushed kernel                    min_ms    0.208 median_ms    0.222
+  phase 2 basis of F[2^f]                  min_ms    0.498 median_ms    0.748
+  phase 3 2D isogeny, 6 images             min_ms    8.600 median_ms   14.135
+  phase 4 sign fixing                      min_ms    0.006 median_ms    0.013
+  phase 5a pairings                        min_ms    3.019 median_ms    3.205
+  phase 5b discrete logs                   min_ms    0.949 median_ms    1.010
+  phase 7 double scalar mults              min_ms    1.838 median_ms    1.959
+  phase 8 chunk isogeny, 3 images, lift    min_ms    0.421 median_ms    0.448
+  phases, sum of minima: 15.539 ms
+last_chunk wall_ms min 0.460 median 0.481
+sage setup_cpu_s 41.4938
+sage pgen_cpu_s 1.7791
+sage solve_cpu_s 22.1026
+sage E_side_s 13.0850
+sage F_side_s 9.0079
+sage phase E:backtrack 0.0564
+sage phase E:basis_f_next 0.4701
+sage phase E:coords 2.3298
+sage phase E:dual 7.0462
+sage phase E:dual_eval 0.2814
+sage phase E:phi_chunk 2.2611
+sage phase E:walk_scalar+basis_u 0.6401
+sage phase F:2D_eval_full_basis 4.5757
+sage phase F:combos 0.2498
+sage phase F:phi'_chunk 3.3846
+sage phase F:push_full 0.1237
+sage phase F:sigma(K) 0.6741
+chunks 3 result MATCH
+full_chunk wall_ms min 16.154 median 34.329  cpu_ms min 16.154 median 18.784  samples 60
+chained latency, ns: Fp mul 39.9  Fp sq 50.2  Fp2 mul 137.0  Fp2 sq 87.0  Fp2 inv 3770  Fp2 sq+sqrt 41284
+(check value 55)
+20:48  up 11 days,  8:40, load averages: 156.47 198.87 175.17

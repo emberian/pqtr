@@ -1,0 +1,6 @@
+N=128 k=4 w=8 d=6 T=8  (toy size; structure only)
+tree result equals the round-by-round encodings: True; decrypts correctly: True
+round by round: depth T * (1 mulmod + 7 adds) = 8 mulmods + 56 adds on the critical path
+product tree:   depth T plain rounds, then (ceil(log2 T) + 1) * (1 mulmod + 7 adds) = 4 mulmods + 28 adds
+work: round by round 6.29e+06 slot products; tree 5.04e+09 slot products (matrix side 112)
+wall time here (one core, numpy): round by round 5.60 s, tree 73.85 s
