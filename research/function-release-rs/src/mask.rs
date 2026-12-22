@@ -342,9 +342,9 @@ impl Roster {
     pub fn payload<'a>(&self, order: &'a [u8]) -> Option<&'a [u8]> {
         order.strip_prefix(&self.header[..])
     }
-    fn leaf(&self, j: usize, ciphertext: &[u8]) -> Hash {
-        let body = [&self.header, &(j as u32).to_le_bytes()[..], ciphertext].concat();
-        merkle::leaf(&body)
+    /// The path to the contact fixes the validator's place.
+    fn leaf(&self, ciphertext: &[u8]) -> Hash {
+        merkle::leaf(&[&self.header, ciphertext].concat())
     }
     /// The owner's messages to the validators, and its side of the channel.
     /// `coins` supplies fresh encapsulation randomness; a simulation passes
@@ -358,7 +358,7 @@ impl Roster {
                 (ct.as_ref().to_vec(), Zeroizing::new(ss))
             })
             .unzip();
-        let leaves = cts.iter().enumerate().map(|(j, c)| self.leaf(j, c)).collect();
+        let leaves = cts.iter().map(|c| self.leaf(c)).collect();
         let tree = Tree::new(leaves).expect("at least one validator");
         let hellos = cts
             .into_iter()
@@ -391,7 +391,7 @@ impl Roster {
         hello: &Hello,
         shares: &[u32],
     ) -> Result<Vec<u8>, Bad> {
-        let leaf = self.leaf(j, &hello.ciphertext);
+        let leaf = self.leaf(&hello.ciphertext);
         let count = self.keys.len() as u32;
         if hello.path.index != j as u32 || !hello.path.verify(contact, count, leaf) {
             return Err(Bad::Contact);

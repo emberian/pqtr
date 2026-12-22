@@ -1,5 +1,7 @@
 # Function release in Rust
 
+**Read the last section first.** On 22 December orders became mask tickets. Items 1, 4, 5 and 6 of the section "Real delivery, signed rounds, …", the validity proof of the section before it, and the cost tables of both describe the previous format, which is deleted.
+
 ## 2026-12-21 — Price-only clearing and checked preprocessing
 
 **Summary.** Both fill modes and block orders run in a standalone Rust simulator with extension-field validity proofs. All 28 tests passed. Exact replay matched 4,096 same-price pairs and another 208 pairs with a rejected order. At 100 validators, 33 wrong or silent online posts left every decoded value unchanged. With 1,000 orders and 256 levels, online costs matched the model within 0.1 kB per validator. Checked preprocessing exceeded its upper estimates by 75% for unit clamping, 13% for hidden bits and 34% for blocks. Offline faults can abort before clearing. Private delivery, authenticated broadcast, ticket adjudication and unpredictable beacons remain ideal.
@@ -173,3 +175,131 @@ In the first mutation passes eight mutations survived, and a ninth was found on 
 | prep: wrong square root in the bit | `frel_preprocessing`, `frel_preprocessing_disputes`, `frel_preprocessing_identifiable_abort`, `frel_random_bit_view_exhaustive` |
 | prep: no exact high word | `frel_preprocessing_identifiable_abort` |
 | prep: no exact low word | `frel_preprocessing_identifiable_abort` |
+
+## 2026-12-22 — Mask tickets, one receipt per block, no validity round
+
+**Summary.** An order is now 94 bytes on chain, 2 of them the order itself, in place of 278 kB. The validators preprocess a random order for every ticket, its owner learns it privately and posts the difference. A reservation receipt covers a whole block of requests: 279 bytes per order when 1,000 requests share a block, in place of 169 kB. A batch of 1,000 puts 1.2 MB on chain in place of 448 MB. Nobody deals shares except the preprocessing, so an order cannot lie on two polynomials and cannot be malformed beyond its length and spare bits. The validity proof, the degree check, the shows, the exclusion rule and the wait for late posts are deleted. After the decision no result depends on when a post arrives. The cost is preprocessing: a validator sends about twice as much as before per batch.
+
+### What an order is
+
+[READ `mask.rs`, `clear.rs`, `prep.rs`.] The price level is written in digits of `Config::digit` bits. Behind each ticket the preprocessing deals, at degree f:
+
+| Sharing | Count, 256 levels, 4-bit digits | Used for |
+|---|---|---|
+| Indicator vector of a random digit, per digit | 2 × 16 | rotated by the public difference: the indicator of the order's digit |
+| Random side bit; random quantity bits (blocks) | 1; 8 | flipped by the public bits |
+| Random scalar a and a times the indicator, per digit after the first, and for the first with blocks | 1 × 17; 2 × 17 | multiplying an indicator by a secret with one post |
+| a times the side bit (blocks) | 1 | supply in units |
+| Random pad | 1 | the fill |
+
+- **Public.** The digits' differences, the side bit and the quantity bits, each masked: 9 bits for a unit order, 17 for a block. With the header (names the ticket, and a hash of the roster and the rules) that is 94 or 95 bytes, signed with the ticket's one-time key into a 780-byte cell.
+- **What the owner gets.** Two field elements from each validator: the mask's bits packed into one, and the pad. With a 16-byte authenticator that is 20 bytes per validator, 2 kB in all. It decodes as every opening does, correcting up to f wrong or missing answers.
+- **What is checked.** By the validators: the string's length, its spare bits, its header and its signature. Nothing else can be wrong. By the owner: each answer's authenticator, that values are canonical, and that 2f + 1 answers agree. If they do not, it posts nothing and its ticket is blank.
+- **What is not masked, because it no longer exists:** the limit vector (it is made from the indicators), the supply value, the proof and the degree-check mask.
+
+I first considered masking the old order coordinate by coordinate. That needs 1,038 random sharings per unit order, puts 1.7 kB on chain, and still needs the validity proof. The random order needs about 60, and no proof.
+
+**Digits.** One indicator vector over all 256 levels takes 247 secret products per ticket. Two 4-bit digits take 37, four 2-bit digits 13. Each further digit adds one round, in which each order's "units that reached this digit" are opened minus the scalar a: one post per order. The product with every entry of the next indicator is then linear.
+
+**The owner's channel.** The owner encapsulates to each validator's ML-KEM-768 key for the ticket. The funded request on chain carries the Merkle root of these ciphertexts, the contact. A validator answers only a ciphertext under the contact on record, at its own place, and only after a quorum has acknowledged the reservation. The answer is encrypted and authenticated with SHAKE256 and SHA3-256 under the shared secret, so it needs no signature. Someone that copies a request with another contact pays for a ticket and learns that ticket's mask, which is then its own; the owner sees the record and takes another ticket. All ticket keys are erased at the decision, before the first opening.
+
+A holding rule as in `ef-mempool-a` §7.4 is not needed. There a public ciphertext is useless unless enough members got their keys. Here the validators have their shares before the owner has anything, and an owner that posts has already decoded.
+
+### Is a sharing consistent by construction?
+
+Yes. `PROOF.md` §11 has the argument (a sketch).
+
+- **After the decision** there is no synchrony assumption. An opening is good as soon as 2f + 1 posts agree, however late the others are, and nobody is excluded. The batch ends when the honest posts have arrived.
+- **Consistency** needs none in the preprocessing either. The audit is accepted only with a post from every validator that is left, so whoever is left was checked. A validator that is late holds no share.
+- **Well-formedness** needs the preprocessing's synchrony bound. Products open words of degree 2f, which need 2f + 1 honest validators. If an honest validator is excluded for lateness at n = 3f + 1, the corrupt ones can falsify products, and an indicator need not be one. This is the assumption that remains. It lies before any order exists and may be hours long.
+- **Getting an order in** needs the network to deliver 2f + 1 answers and the cell before the lane closes. Failing that, the ticket is blank.
+
+`late_posts.py` as a test: an owner's whole move is one public string, so the test takes all 8 strings of a unit order at 4 levels, under both digit sizes, with each honest validator late in every round by 1, 4 or 1,000 blocks, and the corrupt one correct, wrong, silent or backing another order. Price and fills are always those of the string [RAN `late_honest_post_does_not_admit_a_two_faced_order`]. The attack's only remaining place is a preprocessing dealer. A dealer that gives one validator a bad share whose audit post is late gains nothing: that validator is out, and the dealer is named in the next attempt [RAN `frel_two_faced_dealer_and_a_late_audit`].
+
+### Receipts
+
+`pqtr-sched`'s `Receipt` now holds the grants of a block (reservation and funding reference), and each acknowledger signs their Merkle root, count and height once. The rule is the same: funded, a quorum with 2t > m, dated and recorded before the freeze. A receipt with one grant that the chain does not hold is refused whole. `Excerpt` shows one grant with its path; double-assignment evidence is two of them. The size is 168.9 kB per block that has requests plus 110 B per request, so requests should share blocks.
+
+### Measured costs
+
+[RAN `cargo run --release -- 1000 33`: n = 100, f = 33, 1,000 orders, 256 levels, seed 20261221, no faults. The driver checks the price and every fill against clear arithmetic.] Per validator per batch, sent, kB:
+
+| Mode | `fan` | `digit` | Rounds | Online values | Online signatures | Offline values | Offline signatures | Paths of deals | Total |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B, unit, before | 1 | – | 28 | 26.1 | 93.9 | 38.0 | 43.6 | 22.6 | 224.2 |
+| B, unit | 1 | 8 | 26 | 5.0 | 87.2 | 1,745.5 | 46.9 | 22.6 | 1,907.1 |
+| B, unit | 1 | 4 | 27 | 6.6 | 90.5 | 400.4 | 43.6 | 22.6 | 563.6 |
+| B, unit | 1 | 2 | 29 | 9.8 | 97.2 | 255.8 | 43.6 | 22.6 | 429.1 |
+| B, unit | 2 | 2 | 17 | 9.9 | 57.0 | 261.0 | 43.6 | 22.6 | 394.1 |
+| B, unit | 4 | 4 | 9 | 6.8 | 30.2 | 430.0 | 43.6 | 22.6 | 533.1 |
+| A, unit, before | 1 | – | 32 | 37.4 | 107.3 | 1,478.0 | 43.6 | 22.6 | 1,688.9 |
+| A, unit | 1 | 4 | 31 | 17.9 | 103.9 | 1,769.3 | 43.6 | 22.6 | 1,957.4 |
+| A, unit | 2 | 2 | 21 | 21.2 | 70.4 | 1,630.0 | 43.6 | 22.6 | 1,787.8 |
+| A, unit | 4 | 4 | 13 | 18.1 | 43.6 | 1,798.9 | 43.6 | 22.6 | 1,926.8 |
+| B, blocks, before | 1 | – | 28 | 31.0 | 93.9 | 180.4 | 53.6 | 22.6 | 381.5 |
+| B, blocks | 1 | 4 | 28 | 12.0 | 93.9 | 1,016.7 | 53.6 | 22.6 | 1,198.8 |
+| B, blocks | 1 | 2 | 30 | 16.7 | 100.6 | 692.8 | 53.6 | 22.6 | 886.4 |
+| B, blocks | 2 | 2 | 18 | 16.8 | 60.4 | 751.4 | 53.6 | 22.6 | 904.7 |
+| B, blocks | 4 | 4 | 10 | 12.3 | 33.5 | 1,338.9 | 53.6 | 22.6 | 1,460.9 |
+
+The smallest totals are the 4-way search on 2-bit digits for units and bisection on 2-bit digits for blocks. If the online roots ride in votes that are signed anyway, that column falls to 32 bytes a round and bisection is the smaller for units too.
+
+"Signatures" counts the 3,353-byte signed roots. Each validator also sends 20 kB of answers to the owners and gets 1.31 MB of their ciphertexts, in place of its 2.78 MB of the orders on chain. Preprocessing takes 13 rounds for units (14 with 8-bit digits) and 16 for blocks. The indicator vectors of the comparisons now save one product per level, which the "before" rows do not have.
+
+| Per order | Before | Now, unit | Now, blocks |
+|---|---:|---:|---:|
+| Order on chain | 278.1 kB (blocks 300.1) | 94 B | 95 B |
+| Cell: reservation, one-time signature, order | 278.8 kB (300.8) | 780 B | 781 B |
+| Request: reservation, funding, contact | not counted | 142 B | 142 B |
+| Receipt | 168.8 kB | 279 B with 1,000 requests in a block; 1.8 kB with 100 | the same |
+| Owner sends privately | – | 131.2 kB | 131.2 kB |
+| Owner gets privately | – | 2.0 kB | 2.1 kB |
+| Batch of 1,000, all on chain | 448 MB | 1.20 MB | 1.20 MB |
+
+Time for all parties in one process, on a bench machine under heavy load from other work: 31 to 62 s for the batch, 6 to 82 s for preprocessing. The batch took 170 to 237 s before.
+
+The "before" owner needed the validators' ticket keys, as now; that download (about 1.2 kB per validator) was not counted then and is not now.
+
+### What this deletes, and which tests replace it
+
+`proof.rs`, `seal.rs`, the extension field, the shows, `Config::delta` and the validity beacon are gone. The certificate keeps a beacon, opened in the round of the fills it weighs, so mode A loses a round.
+
+| Old test | Now |
+|---|---|
+| `soundness_error_exhaustive`, `extension_soundness`, `valid_order_validity_view_exhaustive` | `every_payload_is_a_well_formed_order`, `frel_every_payload_is_an_order`, `published_order_view_exhaustive` |
+| `inconsistent_sharing_is_rejected`, `two_polynomials_decode_two_ways` | `every_honest_subset_reads_the_same_order`, `frel_two_faced_dealer_and_a_late_audit` |
+| `malformed_*` | the same names, with strings that are not orders; they also check that no opening concerns a rejected order |
+| `without_validity_a_bad_order_gets_through` | `crooked_preprocessing_and_the_certificate` |
+| `bad_wrap_convicts_its_owner`, `false_complaints_…`, `sealed_orders_name_their_ticket_…`, `shows_are_checked_…` | `answers_go_to_the_contact_on_record`, `owners_decode_their_masks_or_stay_out` |
+| `beacon_follows_the_opened_coins`, `keys_are_erased_after_validity`, `late_posts_elsewhere_change_nothing` | `weights_follow_the_opened_coins`, `keys_are_erased_at_the_decision`, `late_posts_change_nothing` |
+| all others | ported with the same counts, the exact view tests included: they now also compare the published strings |
+| – | `digit_search_exhaustive`: the two-digit search over every scalar and mask at GF(7) |
+
+**Mutations.** 50 changes, each applied alone and run against the tests listed for it [RAN]. 48 fail a test on the final code. The other two:
+
+- The contact bound a validator's place twice, by the leaf and by the path's index. Removing either changed nothing, so I deleted it from the leaf. Removing the index check now fails a test.
+- Taking the steps inside a digit in reverse order is another correct search, so it is not a defect.
+
+| Group | Mutations that fail a test |
+|---|---|
+| Channel | contact not checked; place not checked; leaf without the header; authenticator not checked; non-canonical value accepted; answers before the acknowledgment; order header not checked |
+| Orders | spare bits ignored; longer strings accepted; wrong rotation; side bit, scaled side bit or scaled table not adjusted; order published unmasked |
+| Preprocessing | wrong last product; scalar reused as the pad; side bit scaled by another scalar; late audit post accepted; constants not compared |
+| Openings | decoding from f + 1 posts; a round closing before it decodes; a round waiting for everybody; a digit or a fill opened without its mask |
+| Search | block boundary off by one; units at the price counted above it; earlier digits forgotten; signs that no price explains accepted |
+| Certificate, keys, parameters | coins opened a round early; weights not from the coins; certificate not compared; keys kept after the decision; digit too wide for the field |
+| Receipts (`pqtr-sched`) | digest without the count or the height; leaf without the funding; repeats inside a list; tickets given before; memory of refused lists; funding or holder not compared; grants applied before all are checked; lanes not compared; future or late dates; quorum or distinct signers not checked; excerpt path not checked |
+
+The two receipt mutations "without the count" and "applied before all are checked" survived at first. The test now repeats the last grant of an odd list, which keeps the Merkle root, and puts the bad grant last.
+
+**Tests.** `cargo test --release --locked --lib` passed all 48 in 806 s on a loaded bench machine [RAN]. After that run I removed the double binding above and reran the 11 tests that touch the owner's channel, full runs, late posts and `same_view`; the exhaustive view tests were not run again for it.
+
+### What is still ideal, modelled or open
+
+- **The exact view tests deal ideal tickets**, for the reason given in the previous section. The real tickets are checked for values, shape, one-time use and consistency, not for the distribution of a corrupt validator's whole view.
+- **Well-formedness under a late honest validator in preprocessing** (above). Checking the products afterwards with openings of degree f would remove the assumption. Not built.
+- **Preprocessing is the largest cost.** 38% of the pairs it deals at 2-bit digits are used only as single random sharings, whose second half is wasted: dealing those alone would save about 14% of its values. Not built.
+- **The owner's 131 kB** is one ML-KEM ciphertext and path per validator per order. An owner that keeps a session with each validator would send almost nothing per order, but its tickets could then be linked to each other. Not built.
+- **A bad answer to an owner is not evidence.** The authenticator's key is shared, so the owner cannot prove who answered wrongly.
+- **Blank tickets.** A network that cuts honest owners off before the deadline thins the batch, as in any batch with a deadline.
+- One process, seeded randomness, the ticketed `Clock` lane in place of a kind that is never released, the model ledger, signatures counted apart from votes, settlement and adaptive corruption: as in the previous section.
