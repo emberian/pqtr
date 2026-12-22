@@ -186,6 +186,7 @@ fn wrong_and_missing_posts() {
 fn adversary_recomputes_honest_posts() {
     let c = cfg(8191, 2, 16, 0, Bit);
     let mut e = Engine::new(c, 11);
+    e.record = true;
     checked(&mut e, &random(c, 10, 5));
     for (p, corrupt) in e.view.posts.iter().zip(&e.view.corrupt) {
         let mut ys = vec![p.value.unwrap()];
@@ -389,60 +390,52 @@ fn opened(e: &Engine) -> Row {
     e.view.posts.iter().map(|p| p.value.unwrap()).collect()
 }
 
-// The test is on the entire observed view, including every individual
-// post. Replay has no targets, only the resulting private draw tape.
-fn pair(a: &Book, b: &Book, mode: Mode, seed: u64, member: usize, mutation: &str) -> Result<()> {
-    let bits = if mutation == "blocks" { 2 } else { 0 };
-    let c = cfg(31, 1, 4, bits, mode);
-    pair_in(c, a, b, seed, member, mutation)
-}
-fn pair_in(c: Config, a: &Book, b: &Book, seed: u64, member: usize, mutation: &str) -> Result<()> {
-    let new = || {
-        let mut e = Engine::new(c, seed);
-        e.set_corrupt(vec![member - 1]);
+// The test is on the entire observed view of a corrupt validator, on the
+// protocol that runs: in preprocessing every post, the deals to and from it
+// and who took part; then every post, its share of everything opened, the
+// published orders and what its own owners learned. The second run gets
+// nothing but the honest dealers' coins.
+fn first(c: Config, a: &Book, seed: u64, member: usize, mutation: &str, adv: &Adversary, then: &mut dyn FnMut(&view::First)) {
+    let setup = |e: &mut Engine| {
         e.fixture.leak = mutation == "excess";
         e.fixture.no_pad = mutation == "pad";
-        e
     };
-    let mut first = new();
-    let r = first.run(a)?;
-    let mut moved = new();
-    moved.fixture.forced = Some(opened(&first));
-    moved.fixture.forced_orders = first.view.orders.clone();
-    moved.run(b)?;
-    let mut replay = new();
-    replay.fixture.replay = Some(moved.tape.clone());
-    let got = replay.run(b)?;
-    assert_eq!(replay.tape, moved.tape);
-    assert_eq!(moved.view, first.view);
-    assert_eq!(replay.view, first.view);
-    assert_eq!(r.rejected, got.rejected);
+    let f = view::First::run(c, a, seed, &[member - 1], adv, &setup).unwrap();
+    then(&f)
+}
+fn again(first: &view::First, b: &Book) -> Result<()> {
+    let second = first.against(b)?;
+    let e = second.engine;
+    assert!(second.same_preprocessing);
+    assert_eq!(e.view, first.engine.view);
     let bad = b.iter().position(|o| o.malformed);
-    assert_eq!(got.rejected, bad.map(|i| (i, Error::Invalid)).into_iter().collect::<Vec<_>>());
-    check(&replay, b, &got, bad);
+    assert_eq!(second.outcome.rejected, bad.map(|i| (i, Error::Invalid)).into_iter().collect::<Vec<_>>());
+    assert_eq!(first.outcome.rejected, second.outcome.rejected);
+    check(&e, b, &second.outcome, bad);
     Ok(())
 }
-fn view_classes(n: usize, bits: usize, modes: &[Mode], second: usize) -> (usize, usize) {
-    let groups = classes(n, bits);
+fn small(mode: Mode, bits: usize) -> Config {
+    cfg(31, 1, 4, bits, mode)
+}
+fn view_classes(c: Config, n: usize, runs: [(u64, usize); 2], modes: &[Mode], adv: &Adversary) -> (usize, usize) {
+    let groups = classes(n, c.bits);
     let (mut same, mut cross) = (0, 0);
     for &mode in modes {
-        for (seed, member) in [(1, 4), (2, second)] {
+        for (seed, member) in runs {
             for (p, group) in &groups {
                 let a = &group[seed as usize % group.len()];
-                let kind = if bits > 0 { "blocks" } else { "" };
-                for b in group {
-                    pair(a, b, mode, seed, member, kind).unwrap();
-                    same += 1
-                }
-                for (q, others) in &groups {
-                    if q != p {
-                        assert_eq!(
-                            pair(a, &others[0], mode, seed, member, kind),
-                            Err(Error::Forcing)
-                        );
-                        cross += 1
+                first(Config { mode, ..c }, a, seed, member, "", adv, &mut |f| {
+                    for b in group {
+                        again(f, b).unwrap();
+                        same += 1
                     }
-                }
+                    for (q, others) in &groups {
+                        if q != p {
+                            assert_eq!(again(f, &others[0]), Err(Error::Forcing));
+                            cross += 1
+                        }
+                    }
+                })
             }
         }
     }
@@ -450,11 +443,24 @@ fn view_classes(n: usize, bits: usize, modes: &[Mode], second: usize) -> (usize,
 }
 #[test]
 fn view_depends_only_on_the_price() {
-    assert_eq!(view_classes(3, 0, &[Bit, Value], 1), (2048, 48))
+    let runs = [(1, 4), (2, 1)];
+    assert_eq!(view_classes(small(Bit, 0), 3, runs, &[Bit, Value], &Adversary::default()), (2048, 48))
+}
+/// The same with an honest validator excluded from preprocessing as late,
+/// so that two honest ones are left beside the corrupt one, and with two
+/// digits, whose scalars and openings the one-digit books do not have.
+#[test]
+fn view_without_a_late_validator_and_with_two_digits() {
+    let runs = [(1, 4), (2, 3)];
+    let late = Adversary { acts: vec![], late: vec![(0, 0)] };
+    assert_eq!(view_classes(small(Bit, 0), 2, runs, &[Bit, Value], &late), (256, 48));
+    let c = Config { digit: 1, ..small(Value, 0) };
+    assert_eq!(view_classes(c, 2, runs, &[Bit, Value], &Adversary::default()), (256, 48));
 }
 #[test]
 fn view_of_blocks_depends_only_on_the_price() {
-    assert_eq!(view_classes(2, 2, &[Value], 2), (2048, 24))
+    let runs = [(1, 4), (2, 2)];
+    assert_eq!(view_classes(small(Value, 2), 2, runs, &[Value], &Adversary::default()), (2048, 24))
 }
 #[test]
 fn view_with_the_adversarys_own_orders() {
@@ -475,16 +481,18 @@ fn view_with_the_adversarys_own_orders() {
         let mut count = 0;
         let mut split = 0;
         for (key, g) in &groups {
-            for b in g {
-                pair(&g[0], b, mode, 3, 4, "").unwrap();
-                count += 1
-            }
-            for (k, h) in &groups {
-                if k != key && k.0 == key.0 {
-                    assert_eq!(pair(&g[0], &h[0], mode, 3, 4, ""), Err(Error::Forcing));
-                    split += 1
+            first(small(mode, 0), &g[0], 3, 4, "", &Adversary::default(), &mut |f| {
+                for b in g {
+                    again(f, b).unwrap();
+                    count += 1
                 }
-            }
+                for (k, h) in &groups {
+                    if k != key && k.0 == key.0 {
+                        assert_eq!(again(f, &h[0]), Err(Error::Forcing));
+                        split += 1
+                    }
+                }
+            })
         }
         assert_eq!(count, 64);
         assert!(split > 0)
@@ -498,10 +506,12 @@ fn view_with_a_malformed_order_in_the_batch() {
             for b in &mut g {
                 b.insert(1, dot(limit, false).malformed())
             }
-            for b in g.iter().step_by(5) {
-                pair(&g[0], b, Bit, 4, 4, "").unwrap();
-                pairs += 1
-            }
+            first(small(Bit, 0), &g[0], 4, 4, "", &Adversary::default(), &mut |f| {
+                for b in g.iter().step_by(5) {
+                    again(f, b).unwrap();
+                    pairs += 1
+                }
+            })
         }
     }
     assert_eq!(pairs, 208)
@@ -511,13 +521,15 @@ fn mutations_change_the_view() {
     for (mutation, expected) in [("excess", 284), ("pad", 448)] {
         let mut changed = 0;
         for g in classes(3, 0).values() {
-            for b in g {
-                match pair(&g[0], b, Bit, 1, 4, mutation) {
-                    Ok(()) => (),
-                    Err(Error::Forcing) => changed += 1,
-                    Err(e) => panic!("{e:?}"),
+            first(small(Bit, 0), &g[0], 1, 4, mutation, &Adversary::default(), &mut |f| {
+                for b in g {
+                    match again(f, b) {
+                        Ok(()) => (),
+                        Err(Error::Forcing) => changed += 1,
+                        Err(e) => panic!("{e:?}"),
+                    }
                 }
-            }
+            })
         }
         assert_eq!(changed, expected)
     }
@@ -1114,14 +1126,16 @@ fn wide_search_matches_and_opens_only_the_price() {
     let c = Config { fan: 2, ..cfg(31, 1, 4, 0, Value) };
     let groups = classes(2, 0);
     for (p, g) in &groups {
-        for b in g {
-            pair_in(c, &g[0], b, 1, 4, "").unwrap();
-        }
-        for (q, h) in &groups {
-            if q != p {
-                assert_eq!(pair_in(c, &g[0], &h[0], 1, 4, ""), Err(Error::Forcing));
+        first(c, &g[0], 1, 4, "", &Adversary::default(), &mut |f| {
+            for b in g {
+                again(f, b).unwrap();
             }
-        }
+            for (q, h) in &groups {
+                if q != p {
+                    assert_eq!(again(f, &h[0]), Err(Error::Forcing));
+                }
+            }
+        })
     }
 }
 

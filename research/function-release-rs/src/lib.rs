@@ -22,6 +22,8 @@ mod mask;
 mod net;
 pub mod prep;
 mod trial;
+mod view;
+mod wipe;
 mod world;
 #[cfg(test)]
 use clear::Placed;
@@ -35,6 +37,7 @@ use pqtr_sched::{Kind, Member, Tag};
 pub use prep::{Adversary, Deviation, Stock, Traffic};
 use prep::{Table, Triple};
 pub use trial::{Faults, Trial};
+pub use wipe::Wiping;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use world::{Registry, World};
@@ -233,29 +236,35 @@ impl Config {
         let c = self.comparisons(b);
         2 * c + if self.mode == Mode::Bit { 2 * b } else { b }
     }
+    fn params(&self, b: usize) -> prep::Params {
+        prep::Params {
+            k: self.field,
+            f: self.f,
+            n: 3 * self.f + 1,
+            comparisons: self.comparisons(b),
+            triples: self.triples(b),
+            // Only the certificate needs coins.
+            coins: if self.mode == Mode::Bit { coins(self.field) } else { 0 },
+            tickets: b,
+            order: self.shape(),
+            fold: prep::FOLD,
+            sound: 128,
+        }
+    }
+    fn pki(&self) -> Arc<net::Pki> {
+        Registry::get(self.tag, 3 * self.f + 1, self.tickets).pki.clone()
+    }
     /// Run preprocessing among the validators for a batch of `b` orders.
     pub fn prepare(&self, b: usize, seed: u64, adv: &Adversary) -> Option<Stock> {
-        let n = 3 * self.f + 1;
-        let reg = Registry::get(self.tag, n, self.tickets);
-        prep::prepare(
-            prep::Params {
-                k: self.field,
-                f: self.f,
-                n,
-                comparisons: self.comparisons(b),
-                triples: self.triples(b),
-                // Only the certificate needs coins.
-                coins: if self.mode == Mode::Bit { coins(self.field) } else { 0 },
-                tickets: b,
-                order: self.shape(),
-                fold: prep::FOLD,
-                sound: 128,
-            },
-            &reg.pki,
-            &self.tag.encode(),
-            seed,
-            adv,
-        )
+        prep::prepare(self.params(b), &self.pki(), &self.tag.encode(), seed, adv)
+    }
+    /// The same, looked at.
+    fn traced(&self, b: usize, seed: u64, adv: &Adversary, mut look: prep::Look) -> Result<(Stock, prep::Look)> {
+        let stock = prep::attempts(self.params(b), &self.pki(), &self.tag.encode(), seed, adv, Some(&mut look));
+        Ok((stock.map_err(|_| Error::Offline)?, look))
+    }
+    fn couple(&self, b: usize, trace: &prep::couple::Trace, corrupt: &[usize], moves: &prep::couple::Moves) -> Option<prep::Look> {
+        prep::couple(self.params(b), &self.pki(), &self.tag.encode(), trace, corrupt, moves)
     }
     /// Run preprocessing, then the batch. The seed stands for every party's
     /// private randomness in this simulation and must never be treated as a
@@ -374,6 +383,11 @@ struct Engine {
     tape: Row,
     fixture: Fixture,
     pads: Row,
+    /// Keep the corrupt validators' shares of everything opened in the
+    /// view, past the end of the batch.
+    record: bool,
+    /// With `forced` and a stock: how its random values moved.
+    moves: prep::couple::Moves,
     stats: Outcome,
     /// What owners can prove about wrong answers.
     accusations: Vec<clear::Accusation>,
@@ -442,6 +456,8 @@ impl Engine {
             tape: vec![],
             fixture: Fixture::default(),
             pads: vec![],
+            record: false,
+            moves: Default::default(),
             stats: Outcome::default(),
             accusations: vec![],
             watch: None,
@@ -514,8 +530,8 @@ impl Engine {
         self.k.axpy(&mut r, 1, b);
         r
     }
-    // Translation of a single secret holding the observed f shares fixed.
-    // Only the ideal-dealer differential tests request this operation.
+    /// Move the secret behind an ideal dealer's sharing, holding the f
+    /// observed shares fixed.
     fn shift(&mut self, row: &mut Row, pos: usize, delta: u32) {
         self.tape[pos] = self.k.add(self.tape[pos], delta);
         self.nudge(row, delta);
@@ -532,7 +548,7 @@ impl Engine {
         if let Some(want) = &self.fixture.forced {
             self.k.sub(
                 want[self.view.posts.len() + offset],
-                self.code.checked(row).unwrap(),
+                self.secret(row),
             )
         } else {
             0
@@ -587,10 +603,8 @@ impl Engine {
             {
                 return Err(Error::Forcing);
             }
-            if self.stock.is_none() {
-                self.view
-                    .corrupt
-                    .push(self.corrupt.iter().map(|&i| it.row[i]).collect());
+            if self.record {
+                self.view.corrupt.push(self.corrupt.iter().map(|&i| it.row[i]).collect());
             }
             self.view.posts.push(Post {
                 round,
@@ -783,7 +797,9 @@ impl Engine {
         for (q, (_, _, x, y)) in reqs.iter().enumerate() {
             self.stats.products += 1;
             let t = if let Some(s) = &mut self.stock {
-                s.triples.pop().ok_or(Error::Offline)?
+                let mut t = s.triples.pop().ok_or(Error::Offline)?;
+                self.fit_triple(&mut t, x, y, 2 * q);
+                t
             } else {
                 let mut pair = vec![];
                 let mut secret = 1;
@@ -855,7 +871,9 @@ impl Engine {
         for (q, (_, x)) in reqs.iter().enumerate() {
             self.stats.comparisons += 1;
             let t = if let Some(s) = &mut self.stock {
-                s.tables.pop().ok_or(Error::Offline)?
+                let mut t = s.tables.pop().ok_or(Error::Offline)?;
+                self.fit_table(&mut t, x, q);
+                t
             } else {
                 let pos = self.tape.len();
                 let z = self.draw();

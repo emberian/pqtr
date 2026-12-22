@@ -68,33 +68,25 @@ impl Config {
     }
     /// The simulation argument on two books, run: clear `a`, then find
     /// private coins for the honest parties with which `b` produces the
-    /// same posts, and clear `b` with those coins and no other help. Both
-    /// runs use the ideal preprocessing distribution, dealt inside the
-    /// engine; the owners' channels, admission and signed rounds are real.
-    /// `watch` must be one of the last f validators, whose shares the
-    /// construction holds fixed. `Err(Forcing)` if no coins exist, which is
-    /// what books with different prices give.
+    /// same posts, and clear `b` with those coins and no other help. All of
+    /// it is the protocol, preprocessing included (`view`). `watch` must be
+    /// one of the last f validators, whose view the construction holds
+    /// fixed. `Err(Forcing)` if no coins exist, which is what books with
+    /// different prices give.
     pub fn same_view(self, a: &[Order], b: &[Order], seed: u64, watch: usize) -> Result<[Trial; 2]> {
         let n = 3 * self.f + 1;
         if !self.valid(a.len()) || a.len() != b.len() || !(n - self.f..n).contains(&watch) {
             return Err(Error::Invalid);
         }
-        let new = || {
-            let mut e = Engine::new(self, seed);
-            e.watch = Some(watch);
-            e
-        };
-        let mut first = new();
-        let r = first.run(a)?;
-        let values: Option<Row> = first.view.posts.iter().map(|p| p.value).collect();
-        let mut moved = new();
-        moved.fixture.forced = Some(values.ok_or(Error::Undecodable)?);
-        moved.fixture.forced_orders = first.view.orders.clone();
-        moved.run(b)?;
-        let mut second = new();
-        second.fixture.replay = Some(std::mem::take(&mut moved.tape));
-        let s = second.run(b)?;
-        Ok([first.finish(Ok(r)), second.finish(Ok(s))])
+        let corrupt: Vec<usize> = (n - self.f..n).collect();
+        let watching = |e: &mut Engine| e.watch = Some(watch);
+        let honest = Adversary::default();
+        let first = view::First::run(self, a, seed, &corrupt, &honest, &watching)?;
+        let second = first.against(b)?;
+        if !second.same_preprocessing || second.engine.view != first.engine.view {
+            return Err(Error::Forcing);
+        }
+        Ok([first.engine.finish(Ok(first.outcome)), second.engine.finish(Ok(second.outcome))])
     }
 }
 

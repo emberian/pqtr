@@ -1,6 +1,10 @@
-use function_release::{Config, Field, Mode, Order};
+use function_release::{Config, Field, Mode, Order, Wiping};
 use pqtr_sched::{Kind, Slot, Tag};
+use std::alloc::System;
 use std::time::Instant;
+
+#[global_allocator]
+static HEAP: Wiping<System> = Wiping(System);
 
 /// A signed statement standing alone (76 bytes and an ML-DSA-65 signature),
 /// and what the round costs when its root rides in a vote.

@@ -1,6 +1,7 @@
 use super::*;
 use mask::{Answer, Channel, Hello, Mask, Roster, Scale, WrongAnswer, read_answer};
 use pqtr_core::auth::Transcript;
+use view::At;
 use pqtr_sched::{Cell, Reservation, Ticket};
 use world::World;
 
@@ -20,17 +21,17 @@ pub(crate) struct Placed {
     at: Row,
     strict: Row,
     pad: Row,
-    /// Of the ideal dealer: what the exact view tests have to move.
+    /// What a forced run has to move, and how.
     ideal: Option<Ideal>,
 }
 
-/// Secrets and tape positions of an ideal ticket.
+/// The order behind a ticket, and where its random scalars and pad come from.
 pub(crate) struct Ideal {
     digits: Vec<u32>,
     side: u32,
-    scalars: Vec<Option<usize>>,
-    /// None for the adversary's own order: it knows the pad.
-    pad: Option<usize>,
+    scalars: Vec<Option<At>>,
+    /// Fixed for the adversary's own order: it knows the pad.
+    pad: At,
 }
 
 impl Placed {
@@ -140,7 +141,16 @@ impl Engine {
     }
 
     /// The batch: tickets and orders, the decision, the price, the fills.
+    /// When it ends, or stops, the validators erase their shares: the
+    /// stock's rest here, the tickets and all rows computed with them as
+    /// they go out of scope (see `wipe`).
     pub(crate) fn run(&mut self, orders: &[Order]) -> Result<Outcome> {
+        let end = self.batch(orders);
+        self.stock = None;
+        end
+    }
+
+    fn batch(&mut self, orders: &[Order]) -> Result<Outcome> {
         let Config { levels, bits, .. } = self.cfg;
         let max = if bits == 0 { 1 } else { (1 << bits) - 1 };
         let fits = |o: &Order| {
@@ -235,8 +245,8 @@ impl Engine {
         let ideal = Ideal {
             digits: real.digits,
             side: real.side,
-            scalars,
-            pad: (!o.mine).then_some(pad_pos),
+            scalars: scalars.into_iter().map(|p| p.map(At::Tape)).collect(),
+            pad: if o.mine { At::Fixed } else { At::Tape(pad_pos) },
         };
         (Mask { digits, side, quantity, scale, lot, pad }, ideal)
     }
@@ -251,7 +261,18 @@ impl Engine {
         let mut masks = vec![];
         for (i, o) in orders.iter().enumerate() {
             masks.push(match &mut stock {
-                Some(masks) => (masks.next().ok_or(Error::Offline)?, None),
+                Some(masks) => {
+                    let mut mask = masks.next().ok_or(Error::Offline)?;
+                    self.fit_mask(i, &mut mask, o);
+                    let real = Fields::of(&s, o.limit, o.sell, o.quantity);
+                    let ideal = Ideal {
+                        digits: real.digits,
+                        side: real.side,
+                        scalars: (0..s.digits().len()).map(|j| s.scaled(j).then_some(At::Stock)).collect(),
+                        pad: if o.mine { At::Fixed } else { At::Stock },
+                    };
+                    (mask, Some(ideal))
+                }
                 None => {
                     let (mask, ideal) = self.ideal_mask(i, o);
                     (mask, Some(ideal))
@@ -304,6 +325,9 @@ impl Engine {
                 Some(values) => {
                     let (mask, pad) = read_answer(k, &s, &values);
                     self.pads.push(pad);
+                    if self.stock.is_some() && o.mine {
+                        self.view.owner.extend(&values)
+                    }
                     let real = Fields::of(&s, o.limit, o.sell, o.quantity);
                     let mut bytes = real.minus(&s, &mask).encode(&s);
                     if o.malformed {
@@ -469,7 +493,16 @@ impl Engine {
                 // Move the scalar, and what was multiplied by it, to fit a
                 // forced opening.
                 let change = self.k.sub(0, self.delta(&self.sub(&d.at, &s.a), q));
-                self.shift(&mut s.a, ideal.scalars[j].unwrap(), change);
+                match ideal.scalars[j].unwrap() {
+                    At::Tape(at) => self.shift(&mut s.a, at, change),
+                    _ if change == 0 => (),
+                    _ => {
+                        self.nudge(&mut s.a, change);
+                        // The scalars of unscaled digits are not dealt.
+                        let first = usize::from(!self.cfg.shape().scaled(0));
+                        self.moves.tickets[d.i].scalars[j - first] = change
+                    }
+                }
                 self.nudge(&mut s.table[ideal.digits[j] as usize], change);
                 if j == 0
                     && let Some(lot) = d.lot.as_mut().filter(|_| ideal.side == 1)
@@ -633,11 +666,21 @@ impl Engine {
                 fill
             } else {
                 if self.fixture.forced.is_some()
-                    && let Some(at) = d.ideal.as_ref().and_then(|ideal| ideal.pad)
+                    && let Some(ideal) = &d.ideal
                 {
                     let delta = self.delta(&self.add(&fill, &d.pad), q);
-                    self.shift(&mut d.pad, at, delta);
-                    self.pads[d.i] = self.tape[at];
+                    match ideal.pad {
+                        At::Fixed => (),
+                        At::Tape(at) => {
+                            self.shift(&mut d.pad, at, delta);
+                            self.pads[d.i] = self.tape[at]
+                        }
+                        At::Stock => {
+                            self.nudge(&mut d.pad, delta);
+                            self.pads[d.i] = k.add(self.pads[d.i], delta);
+                            self.moves.tickets[d.i].pad = delta
+                        }
+                    }
                 }
                 self.add(&fill, &d.pad)
             };

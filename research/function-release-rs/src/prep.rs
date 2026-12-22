@@ -62,9 +62,13 @@ use crate::{
     net::{self, Board, Item, Pid, Pki},
 };
 use pqtr_core::{Hash, sha3_256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+pub(crate) mod couple;
+use couple::{Moves, Trace};
 
+#[derive(Clone)]
 pub struct Triple(pub Row, pub Row, pub Row);
+#[derive(Clone)]
 pub struct Table {
     pub mask: Row,
     pub hi: Vec<Row>,
@@ -95,7 +99,7 @@ pub struct Traffic {
     pub check_degree: usize,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Stock {
     pub triples: Vec<Triple>,
     pub tables: Vec<Table>,
@@ -263,13 +267,22 @@ fn check_plan(n: usize, fold: usize, d: usize, coins: usize) -> (usize, usize, V
     (pairs, singles, levels)
 }
 
+/// Entries of the two indicator vectors of a comparison mask, and the
+/// products of one candidate: its vectors and its reject.
+fn table_products(bits: usize, split: usize) -> usize {
+    (1 << split) + (1 << (bits - split)) - bits - 2 + 1
+}
+
 impl Params {
+    /// Every product but the check's own.
+    fn products(&self, s: &Shape) -> usize {
+        self.triples + s.draws + s.candidates * table_products(s.bits, s.split) + self.tickets * self.order.products()
+    }
     fn shape(&self, active: usize) -> Shape {
         let k = self.k;
         let bits = k.p.ilog2() as usize + 1;
         assert_eq!(k.p, (1 << bits) - 1);
         let split = bits.div_ceil(2);
-        let entries = (1 << split) + (1 << (bits - split));
         // Two spare tables for up to 64 comparisons where a reject has
         // probability <= 1/8191: three rejects in 66 have probability below
         // 10^-7. A shortage costs a fresh attempt before any order exists.
@@ -277,9 +290,9 @@ impl Params {
             self.comparisons + if self.comparisons <= 64 && bits >= 13 { 2 } else { 8 };
         let draws = bits * candidates + self.tickets * self.order.order_bits() + 32;
         // An indicator vector of w bits takes 2^w - w - 1 products.
-        let table = entries - bits - 2;
+        let table = table_products(bits, split);
         let products =
-            self.triples + draws + candidates * (table + 1) + self.tickets * self.order.products();
+            self.triples + draws + candidates * table + self.tickets * self.order.products();
         // At least 128 bits for one bad dealer's linear consistency test,
         // and for every challenge of the products' check.
         let checks = 128usize.div_ceil(k.p.ilog2() as usize);
@@ -373,6 +386,8 @@ struct Ctx<'a> {
     pki: &'a Pki,
     seeds: Vec<[u8; 32]>,
     relay: &'a BTreeSet<(Pid, Pid)>,
+    /// Draws of dealers whose coins are chosen one by one ([couple]).
+    tapes: &'a BTreeMap<Pid, Row>,
 }
 
 const DEAL: u32 = 1;
@@ -411,7 +426,10 @@ fn dealing(c: &Ctx, di: usize, seed: &[u8; 32], dev: &Adversary, honest: bool) -
     let xs: Row = c.active.iter().map(|&p| p as u32 + 1).collect();
     let a = Encoder::new(k, &xs, c.p.f);
     let b = Encoder::new(k, &xs, 2 * c.p.f);
-    let mut r = Draw::keyed(seed, b"pqtr/frel/v1/prep-deal");
+    let mut r = match c.tapes.get(&me) {
+        Some(tape) => Draw::scripted(tape.clone()),
+        None => Draw::keyed(seed, b"pqtr/frel/v1/prep-deal"),
+    };
     let mut bodies = vec![Vec::with_capacity(c.s.deal_len()); na];
     let victim = (0..na).find(|&i| i != di && !dev.corrupt(c.active[i]));
     for i in 0..c.s.chunks + c.s.checks {
@@ -509,13 +527,19 @@ trait Source {
     fn exchange(&mut self, round: u32, phase: Phase, items: &[(Deg, Row)]) -> Result<Row, Stop>;
     /// `sums[j]` is the sum of audit j's coefficients.
     fn audit(&mut self, posts: Vec<Row>, dealers: usize, sums: &[u32]) -> Result<(), Stop>;
-    /// The stream a challenge of the products' check is read from: SHAKE
-    /// keyed with the opened coins under the session. Nothing a party
-    /// chooses is hashed in.
+    /// After an exchange: the low halves of the pairs of its products.
+    fn settle(&mut self, _: &mut [Option<Row>]) {}
     fn challenge(&mut self, session: &Hash, coins: &[u32], what: &[u8]) -> Draw {
-        let words: Vec<u8> = coins.iter().flat_map(|v| v.to_le_bytes()).collect();
-        Draw::keyed(&sha3_256(&[b"pqtr/frel/v3/prep-check", session, &words]), what)
+        challenge(session, coins, what)
     }
+}
+
+/// The stream a challenge of the products' check is read from: SHAKE keyed
+/// with the opened coins under the session. Nothing a party chooses is
+/// hashed in.
+fn challenge(session: &Hash, coins: &[u32], what: &[u8]) -> Draw {
+    let words: Vec<u8> = coins.iter().flat_map(|v| v.to_le_bytes()).collect();
+    Draw::keyed(&sha3_256(&[b"pqtr/frel/v3/prep-check", session, &words]), what)
 }
 
 struct Live<'a, 'b> {
@@ -721,19 +745,64 @@ struct Received {
 }
 
 impl Ctx<'_> {
+    /// The coefficients of every audit: for the pairs and for the singles.
+    fn audit_weights(&self, coin: &Hash) -> (Vec<Row>, Vec<Row>) {
+        let (k, s) = (self.p.k, self.s);
+        let mut beacon = Draw::keyed(coin, b"pqtr/frel/v1/prep-audit");
+        let mut take = |n: usize| -> Vec<Row> { (0..s.checks).map(|_| (0..n).map(|_| beacon.next(k)).collect()).collect() };
+        let cs = take(s.chunks);
+        (cs, take(s.lone))
+    }
+
+    /// Step 4: the usable pairs and singles, from complete inboxes.
+    fn extract(&self, inbox: &Received) -> (Vec<(Row, Row)>, Vec<Row>) {
+        let (k, s) = (self.p.k, self.s);
+        let na = self.active.len();
+        let base = 2 * (s.chunks + s.checks);
+        // Mix every dealer's usable pairs; all deals are present after the
+        // audit. Products stay below 2^38, so sums of n of them fit in u64.
+        // One output row per active dealer beyond f: whoever was excluded,
+        // at least that many active dealers are honest, and the outputs are
+        // uniform given the others' deals only then.
+        let mut pairs = Vec::with_capacity(s.chunks * (na - self.p.f));
+        let mut singles = Vec::with_capacity(s.lone * (na - self.p.f));
+        let mut coeff = vec![1u32; na];
+        for _ in 0..na - self.p.f {
+            let mut l = vec![vec![0u64; na]; s.chunks];
+            let mut h = vec![vec![0u64; na]; s.chunks];
+            let mut o = vec![vec![0u64; na]; s.lone];
+            for (d, &c) in coeff.iter().enumerate() {
+                let c = c as u64;
+                for r in 0..na {
+                    let body = inbox.recv[d][r].as_ref().unwrap();
+                    for i in 0..s.chunks {
+                        l[i][r] += c * body[2 * i] as u64;
+                        h[i][r] += c * body[2 * i + 1] as u64;
+                    }
+                    for i in 0..s.lone {
+                        o[i][r] += c * body[base + i] as u64;
+                    }
+                }
+            }
+            let reduce = |v: Vec<u64>| -> Row { v.into_iter().map(|x| (x % k.p as u64) as u32).collect() };
+            for (l, h) in l.into_iter().zip(h) {
+                pairs.push((reduce(l), reduce(h)));
+            }
+            singles.extend(o.into_iter().map(reduce));
+            for (d, c) in coeff.iter_mut().enumerate() {
+                *c = k.mul(*c, self.active[d] as u32 + 1)
+            }
+        }
+        (pairs, singles)
+    }
+
     /// Steps 3–5 for every party at once, given their inboxes and the coin.
     fn compute(&self, inbox: &Received, coin: &Hash, src: &mut dyn Source) -> Result<Stock, Stop> {
         let k = self.p.k;
         let s = self.s;
         let na = self.active.len();
         // Audit posts: per dealer a complaint flag and 3 values per check.
-        let mut beacon = Draw::keyed(coin, b"pqtr/frel/v1/prep-audit");
-        let cs: Vec<Row> = (0..s.checks)
-            .map(|_| (0..s.chunks).map(|_| beacon.next(k)).collect())
-            .collect();
-        let ls: Vec<Row> = (0..s.checks)
-            .map(|_| (0..s.lone).map(|_| beacon.next(k)).collect())
-            .collect();
+        let (cs, ls) = self.audit_weights(coin);
         // Where the singles start in a deal.
         let base = 2 * (s.chunks + s.checks);
         let posts: Vec<Row> = (0..na)
@@ -769,40 +838,7 @@ impl Ctx<'_> {
             .collect();
         let sums: Row = cs.iter().map(|c| c.iter().fold(0, |a, &b| k.add(a, b))).collect();
         src.audit(posts, na, &sums)?;
-        // Mix every dealer's usable pairs; all deals are present after the
-        // audit. Products stay below 2^38, so sums of n of them fit in u64.
-        // One output row per active dealer beyond f: whoever was excluded,
-        // at least that many active dealers are honest, and the outputs are
-        // uniform given the others' deals only then.
-        let mut pairs = Vec::with_capacity(s.chunks * (na - self.p.f));
-        let mut singles = Vec::with_capacity(s.lone * (na - self.p.f));
-        let mut coeff = vec![1u32; na];
-        for _ in 0..na - self.p.f {
-            let mut l = vec![vec![0u64; na]; s.chunks];
-            let mut h = vec![vec![0u64; na]; s.chunks];
-            let mut o = vec![vec![0u64; na]; s.lone];
-            for (d, &c) in coeff.iter().enumerate() {
-                let c = c as u64;
-                for r in 0..na {
-                    let body = inbox.recv[d][r].as_ref().unwrap();
-                    for i in 0..s.chunks {
-                        l[i][r] += c * body[2 * i] as u64;
-                        h[i][r] += c * body[2 * i + 1] as u64;
-                    }
-                    for i in 0..s.lone {
-                        o[i][r] += c * body[base + i] as u64;
-                    }
-                }
-            }
-            let reduce = |v: Vec<u64>| -> Row { v.into_iter().map(|x| (x % k.p as u64) as u32).collect() };
-            for (l, h) in l.into_iter().zip(h) {
-                pairs.push((reduce(l), reduce(h)));
-            }
-            singles.extend(o.into_iter().map(reduce));
-            for (d, c) in coeff.iter_mut().enumerate() {
-                *c = k.mul(*c, self.active[d] as u32 + 1)
-            }
-        }
+        let (pairs, singles) = self.extract(inbox);
         let mut f = Factory::new(k, pairs, singles, AUDIT);
         let mut stock = Stock::default();
         // Round: triples and squares.
@@ -1092,13 +1128,14 @@ impl Factory {
         self.singles.pop().expect("singles provisioned")
     }
     /// One round. A batch with nothing in it takes none.
-    fn run(&mut self, b: Batch, src: &mut dyn Source) -> Result<Opened, Stop> {
+    fn run(&mut self, mut b: Batch, src: &mut dyn Source) -> Result<Opened, Stop> {
         if b.items.is_empty() {
             return Ok(Opened { values: vec![], lows: vec![] });
         }
         self.round += 1;
         self.posted += b.items.len();
         let values = src.exchange(self.round, self.phase, &b.items)?;
+        src.settle(&mut b.lows);
         let k = self.k;
         let lows: Vec<Option<Row>> = b
             .lows
@@ -1284,6 +1321,16 @@ impl Ctx<'_> {
         Ok(())
     }
 
+    /// A level's point: outside K, so at no node.
+    fn point(&self, draw: &mut Draw) -> Wide {
+        loop {
+            let r: Wide = (0..self.s.ext.d).map(|_| draw.next(self.p.k)).collect();
+            if !self.s.ext.in_base(&r) {
+                return r;
+            }
+        }
+    }
+
     /// One level of the check (Goyal and Song's Extend-Compress): `chunks`
     /// inner products of length l = ceil(len / chunks), chunk m holding the
     /// entries m l .. (m + 1) l of `a` and `b` and a claim; with `weights`,
@@ -1389,12 +1436,7 @@ impl Ctx<'_> {
         let out = f.run(batch, src)?;
         let coins: Row = coins.into_iter().map(|h| out.value(h)).collect();
         let mut draw = src.challenge(&self.session, &coins, b"point");
-        let point = loop {
-            let r: Wide = (0..ext.d).map(|_| draw.next(k)).collect();
-            if !ext.in_base(&r) {
-                break r;
-            }
-        };
+        let point = self.point(&mut draw);
         let at = ext.lagrange(chunks, &point);
         let side = |list: &[&[Row]], weighted: bool| -> Vec<Vec<Row>> {
             (0..l)
@@ -1423,12 +1465,38 @@ impl Ctx<'_> {
 /// parties' private randomness in this simulation; each party's seed for an
 /// attempt is derived from it and from nothing another party holds.
 pub fn prepare(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> Option<Stock> {
-    attempts(p, pki, tag, seed, adv).ok()
+    attempts(p, pki, tag, seed, adv, None).ok()
+}
+
+/// A run of [attempts] that is looked at: draws for some dealers of one
+/// attempt, and what the last attempt posted and dealt.
+#[derive(Default)]
+pub(crate) struct Look {
+    pub tapes: (u64, BTreeMap<Pid, Row>),
+    pub trace: Option<Trace>,
+}
+
+fn session(tag: &[u8], attempt: u64, active: &[Pid]) -> Hash {
+    sha3_256(&[
+        b"pqtr/frel/v1/prep-session",
+        tag,
+        &attempt.to_le_bytes(),
+        &active.iter().flat_map(|&q| (q as u32).to_le_bytes()).collect::<Vec<_>>(),
+    ])
+}
+
+/// The coins with which the honest dealers of a traced run make moved
+/// values under the same view ([couple]), for a second run of [attempts].
+pub(crate) fn couple(p: Params, pki: &Pki, tag: &[u8], trace: &Trace, corrupt: &[Pid], moves: &Moves) -> Option<Look> {
+    let none = BTreeMap::new();
+    let c = Ctx::new(p, pki, session(tag, trace.number, &trace.active), vec![], &trace.active, &trace.relay, &none);
+    Some(Look { tapes: (trace.number, c.couple(trace, corrupt, moves)?), trace: None })
 }
 
 /// [prepare], or every attempt made when no stock comes of it.
-pub fn attempts(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) -> Result<Stock, Vec<Attempt>> {
+pub(crate) fn attempts(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary, mut look: Option<&mut Look>) -> Result<Stock, Vec<Attempt>> {
     let n = p.n;
+    let none = BTreeMap::new();
     let mut active: Vec<Pid> = (0..n).collect();
     let mut relay = BTreeSet::new();
     let mut attempts = vec![];
@@ -1438,28 +1506,16 @@ pub fn attempts(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) ->
         if active.len() < 2 * p.f + 1 {
             return Err(attempts);
         }
-        let xs: Row = active.iter().map(|&q| q as u32 + 1).collect();
-        let session = sha3_256(&[
-            b"pqtr/frel/v1/prep-session",
-            tag,
-            &attempt.to_le_bytes(),
-            &active.iter().flat_map(|&q| (q as u32).to_le_bytes()).collect::<Vec<_>>(),
-        ]);
-        let c = Ctx {
-            p,
-            s: p.shape(active.len()),
-            low: Code::on(p.k, &xs, p.f),
-            high: Code::on(p.k, &xs, 2 * p.f),
-            seeds: active
-                .iter()
-                .map(|&q| Draw::new(seed, &session, q).bytes32())
-                .collect(),
-            active: active.clone(),
-            session,
-            pki,
-            relay: &relay,
-        };
-        let (result, blamed, pairs) = c.attempt(adv, attempt);
+        let session = session(tag, attempt, &active);
+        let seeds = active.iter().map(|&q| Draw::new(seed, &session, q).bytes32()).collect();
+        let tapes = look.as_ref().map(|l| &l.tapes).filter(|t| t.0 == attempt).map_or(&none, |t| &t.1);
+        let c = Ctx::new(p, pki, session, seeds, &active, &relay, tapes);
+        let mut trace = None;
+        let keep = look.is_some();
+        let (result, blamed, pairs) = c.attempt(adv, attempt, keep.then_some(&mut trace));
+        if let Some(l) = look.as_deref_mut() {
+            l.trace = trace
+        }
         let result = result.and_then(|s| {
             let short = s.tables.len() < p.comparisons || s.masks.len() < p.tickets;
             if short { Err(Failure::Short) } else { Ok(s) }
@@ -1527,10 +1583,34 @@ pub fn attempts(p: Params, pki: &Pki, tag: &[u8], seed: u64, adv: &Adversary) ->
     Err(attempts)
 }
 
-impl Ctx<'_> {
+impl<'a> Ctx<'a> {
+    fn new(
+        p: Params,
+        pki: &'a Pki,
+        session: Hash,
+        seeds: Vec<[u8; 32]>,
+        active: &[Pid],
+        relay: &'a BTreeSet<(Pid, Pid)>,
+        tapes: &'a BTreeMap<Pid, Row>,
+    ) -> Self {
+        let xs: Row = active.iter().map(|&q| q as u32 + 1).collect();
+        Self {
+            p,
+            s: p.shape(active.len()),
+            low: Code::on(p.k, &xs, p.f),
+            high: Code::on(p.k, &xs, 2 * p.f),
+            active: active.to_vec(),
+            session,
+            pki,
+            seeds,
+            relay,
+            tapes,
+        }
+    }
+
     /// One attempt: the stock, or the failure with whom it blames and which
     /// pairs it puts on the relay list.
-    fn attempt(&self, adv: &Adversary, number: u64) -> (Result<Stock, Failure>, BTreeSet<Pid>, BTreeSet<(Pid, Pid)>) {
+    fn attempt(&self, adv: &Adversary, number: u64, keep: Option<&mut Option<Trace>>) -> (Result<Stock, Failure>, BTreeSet<Pid>, BTreeSet<(Pid, Pid)>) {
         let k = self.p.k;
         let na = self.active.len();
         let mut live = Live {
@@ -1669,6 +1749,16 @@ impl Ctx<'_> {
                     path_bytes: t.path_bytes,
                     ..stock.traffic
                 };
+                if let Some(keep) = keep {
+                    *keep = Some(Trace {
+                        number,
+                        active: self.active.clone(),
+                        relay: self.relay.clone(),
+                        coin,
+                        rounds: live.t.rounds,
+                        recv: inbox.recv,
+                    })
+                }
                 (Ok(stock), BTreeSet::new(), BTreeSet::new())
             }
             Err(Stop::Missing(r, who)) => (Err(Failure::Missing(r)), who.into_iter().collect(), BTreeSet::new()),
@@ -2031,7 +2121,7 @@ mod tests {
             check(&s, 2);
             for late in [vec![(0, 0)], vec![(0, 0), (1, 1)]] {
                 let gone = late.len();
-                let a = attempts(p, &pki, b"t", 4, &Adversary { acts: acts.clone(), late }).err().unwrap();
+                let a = attempts(p, &pki, b"t", 4, &Adversary { acts: acts.clone(), late }, None).err().unwrap();
                 assert_eq!(a.len(), gone + 1, "{dev:?}");
                 assert!(a[..gone].iter().all(|x| x.failure == Some(Failure::Missing(AUDIT))));
                 assert!(matches!(a[gone].failure, Some(Failure::Check(_))), "{dev:?} {:?}", a[gone].failure);
@@ -2100,6 +2190,7 @@ mod tests {
             pki: &pki,
             seeds: vec![],
             relay: &relay,
+            tapes: &BTreeMap::new(),
         };
         let outside: Vec<Row> = (0..49u32).map(|x| vec![x % 7, x / 7]).filter(|r| r[1] != 0).collect();
         let (mut worst, mut patterns) = (0, 0);
