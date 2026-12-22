@@ -58,14 +58,22 @@ pub fn from_i64(x: i64) -> u32 {
     x.rem_euclid(Q as i64) as u32
 }
 
-/// A generator of Z_q^*. q - 1 = 2^14 * 3 * 13.
+/// A generator of Z_q^*: an element whose order divides (q - 1)/p for no
+/// prime p of q - 1.
 static GENERATOR: LazyLock<u32> = LazyLock::new(|| {
+    let mut primes = vec![];
+    let (mut rest, mut p) = (Q as u64 - 1, 2);
+    while rest > 1 {
+        if rest.is_multiple_of(p) {
+            primes.push(p);
+            while rest.is_multiple_of(p) {
+                rest /= p;
+            }
+        }
+        p += 1;
+    }
     (2..Q)
-        .find(|&g| {
-            [2u64, 3, 13]
-                .iter()
-                .all(|p| pow(g, (Q as u64 - 1) / p) != 1)
-        })
+        .find(|&g| primes.iter().all(|p| pow(g, (Q as u64 - 1) / p) != 1))
         .unwrap()
 });
 

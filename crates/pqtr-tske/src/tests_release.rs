@@ -360,9 +360,10 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
     }
 }
 
-/// A key near the worst norm the generation allows (33 aligned contributions
-/// at the proven bound on top of 67 honest ones) still decrypts. The margin
-/// printed is the largest decoding noise seen against q/4.
+/// A key near the worst norm the generation allows at n = 100 (33 aligned
+/// contributions at the proven bound on top of 67 honest ones) still
+/// decrypts. The margin printed is the largest decoding noise seen against
+/// q/4.
 #[test]
 fn decryption_survives_a_key_at_the_inflation_bound() {
     let slot = pqtr_core::Slot {
@@ -378,17 +379,32 @@ fn decryption_survives_a_key_at_the_inflation_bound() {
         s = vec_add(&s, &cbd_vec(&mut x, ETA));
         e = vec_add(&e, &cbd_vec(&mut x, ETA));
     }
-    // 33 dealers, each (s_i, e_i) with every coefficient 7: norm 317, just
-    // over the proven bound of 311, all pointing the same way.
-    for v in s.iter_mut().chain(e.iter_mut()) {
-        for c in v.iter_mut() {
-            *c = add(*c, 33 * 7);
-        }
+    // 33 dealers with the same (s_i, e_i), as long as the proven bound
+    // allows: every coefficient `base`, and the first `raised` one more.
+    let dim = 2 * K * N;
+    let base = (BETA_D / (dim as f64).sqrt()) as u32;
+    let raised = ((BETA_D * BETA_D - (base * base) as f64 * dim as f64) / (2 * base + 1) as f64)
+        .floor() as usize;
+    let one = ((base * base) as usize * dim + (2 * base as usize + 1) * raised) as f64;
+    assert!(one.sqrt() <= BETA_D && one.sqrt() > BETA_D - 0.1, "{one}");
+    for (i, c) in s
+        .iter_mut()
+        .chain(e.iter_mut())
+        .flat_map(|v| v.iter_mut())
+        .enumerate()
+    {
+        *c = add(*c, 33 * (base + (i < raised) as u32));
     }
     let a = crate::dkg::slot_matrix(&slot);
     let pk = PublicKey::new(slot, vec_add(&mat_vec(&a, &ntt_vec(&s)), &ntt_vec(&e)));
     let norm = (key_norm2(&pk, &s) as f64).sqrt();
-    assert!(norm > 0.95 * NOISE_CAP && norm <= NOISE_CAP, "{norm}");
+    // The honest sum is not aligned with the corrupt one, so the bound's
+    // triangle inequality leaves a few percent.
+    let allowed = inflation_bound(100, 33);
+    assert!(
+        norm > 0.95 * allowed && allowed <= NOISE_CAP,
+        "{norm} of {allowed}"
+    );
     assert!(key_valid(&pk, &s));
     let mut worst = 0u32;
     for trial in 0..300u32 {

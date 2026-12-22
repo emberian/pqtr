@@ -119,6 +119,13 @@ T = [("Kyber-768 sanity", "n=m=768, q=3329, CBD2", "kyber768-sanity", "β=624 �
      ("pqtr-tske crate, k=4", "key with hint, isotropic bound: σ=0.594", "tske-crate k=4 q=638977 key, hint isotropic sigma=0.594", "β=454 → 133", 132.6),
      ("pqtr-tske, k=5 alternative", "ct: n=1280, m=1536, CBD2", "tske-crate k=5 q=638977 ct (m=6*256, CBD2)", "β=662 → 193", 193.3),
      ("pqtr-tske, k=5 alternative", "key with hint, isotropic: σ=0.594", "tske-crate k=5 q=638977 key, hint isotropic sigma=0.594", "β=603 → 176", 176.1),
+     # the crate after its parameter change (spec: specs/tske_crate.json, written by research/params.py --estimator-spec)
+     ("pqtr-tske crate **after the change**, k=4, q=737281, σ_y=40", "ct: n=1024, m=1280, CBD2", "tske k=4 q=737281 ct (n=1024, m=1280, CBD2)", "β=493 → 144", 144.0),
+     ("pqtr-tske crate after the change, k=4", "key, one honest dealer: n=m=1024, CBD2", "tske k=4 q=737281 key, one honest dealer (n=m=1024, CBD2)", "β=493 → 144", 144.0),
+     ("pqtr-tske crate after the change, k=4", "key with hint, volume heuristic: σ=0.970", "tske k=4 q=737281 key, hint volume heuristic sigma=0.9696", "β=490 → 143.1", 143.1),
+     ("pqtr-tske crate after the change, k=4", "key with hint, isotropic bound: σ=0.678", "tske k=4 q=737281 key, hint isotropic sigma=0.6784", "β=459 → 134", 134.0),
+     ("pqtr-tske after the change, k=5 alternative", "ct: n=1280, m=1536, CBD2", "tske k=5 q=737281 ct (n=1280, m=1536, CBD2)", "β=654 → 191", 191.0),
+     ("pqtr-tske after the change, k=5 alternative", "key with hint, isotropic: σ=0.678", "tske k=5 q=737281 key, hint isotropic sigma=0.6784", "β=610 → 178", 178.1),
      ("L6 spec row k=4, q=151553 (recommended)", "ct: n=1024, m=1280, σ_r=1", "tske-spec k=4 q=151553 ct sigma_r=1", "β_ct=573 → 167", 167.3),
      ("L6 spec row k=4, q=151553", "key: n=m=1024, σ_h=8.2", "tske-spec k=4 q=151553 key sigma_h=8.2", "β_key=922 → 269", 269.2),
      ("L6 spec row k=3, q=133121", "ct: n=768, m=1024, σ_r=1", "tske-spec k=3 q=133121 ct sigma_r=1", "β_ct=403 → 118 ✗", 117.7),

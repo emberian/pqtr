@@ -3,33 +3,45 @@ usvp beta = 624 bits classical/quantum = 182 / 165
 
 == shortness proof (random projection, ENP24 Lemma 2 constants) ==
 log2 Pr[Bin(256,1/2) < 26] = -141.3
-m = 2048, sigma_d = 1.00, sigma_y = 32.0, E||v||^2 = 524288
-accept bound B_v = 793.2 (B_v^2 = 629146)
-proven bound beta_d = 2 B_v / sqrt(26) = 311.1; honest norm 45.3; slack gamma = 6.87
+m = 2048, sigma_d = 1.00, sigma_y = 40.0, E||v||^2 = 671744
+accept bound B_v = 897.8 (B_v^2 = 806093)
+proven bound beta_d = 2 B_v / sqrt(26) = 352.2; honest norm 45.3; slack gamma = 7.78
 honest dealer resample probability about Q(2.26) = 0.012
-ENP24 Lemma 2 stated range needs q >= 41*m*beta_d = 26123581 (2^24.6); see report for the gap
-hint leakage: s1(R^T R) about 1876; isotropic width factor (1 + s1/lam^2)^-1/2 = 0.594
-volume heuristic: 256 of 2048 directions shrink by sqrt(0.500); geometric-mean width factor 0.9576
+ENP24 Lemma 2 stated range needs q >= 41*m*beta_d = 29569886 (2^24.8); see report for the gap
+hint leakage: s1(R^T R) about 1876; isotropic width factor (1 + s1/lam^2)^-1/2 = 0.6784
+volume heuristic: 256 of 2048 directions shrink by sqrt(0.610); geometric-mean width factor 0.9696
 
 == inflation bound and modulus ==
 tau(2^-128) = 13.78
-n=16 all deal (f=5)          B_x =     1736   q >    102058 (2^16.64)
-n=100 all deal (f=33)        B_x =    10711   q >    629821 (2^19.26)
-committee of 34, 33 bad      B_x =    10321   q >    606877 (2^19.21)
-n=2000 all deal (f=666)      B_x =   209185   q >  12300066 (2^23.55)
-committee of 81, 80 bad      B_x =    24943   q >   1466669 (2^20.48)
-chosen q = 638977 (2^19.285), q-1 = 2^14 * 39
-noise capacity of q: B_x <= 10867; corrupt dealers supported with 1 honest: 34, with 67 honest: 33
+n=16 all deal (f=5)          B_x =     1941   q >    114124 (2^16.80)
+n=100 all deal (f=33)        B_x =    12066   q >    709461 (2^19.44)
+committee of 34, 33 bad      B_x =    11675   q >    686517 (2^19.39)
+n=2000 all deal (f=666)      B_x =   236520   q >  13907343 (2^23.73)
+committee of 81, 80 bad      B_x =    28227   q >   1659736 (2^20.66)
+chosen q = 737281 (2^19.492), q-1 = 2^14 * 45
+noise capacity of q: B_x <= 12539; corrupt dealers supported with 1 honest: 35, with 67 honest: 34
+params.rs: Q = 737281, ETA_Y = 3200, BV2 = 806092 (floor), BETA_D = 352.2 (rounded up), NOISE_CAP = 12538 (floor)
 
-== Core-SVP (hand formula) for the chosen q ==
-k=4: ciphertext side beta=500 (146/132); key side one honest dealer beta=500 (146/132); with hint (volume heuristic) beta=496; with hint (isotropic bound) beta=454 (133/120)
+== Core-SVP for the chosen q: hand formula (primal uSVP only), then the lattice estimator ==
+estimator output: docs/c1/scripts/rerun/out/tske_crate.jsonl
+k=4:
+  ct (n=1024, m=1280, CBD2)                            hand beta=493 (144/131) | Core-SVP usvp 144.0 / dual-hybrid 140.2; MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
+  key, one honest dealer (n=m=1024, CBD2)              hand beta=493 (144/131) | Core-SVP usvp 144.0 / dual-hybrid 140.2; MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
+  key, hint volume heuristic sigma=0.9696              hand beta=490 (143/130) | Core-SVP usvp 143.1 / dual-hybrid 139.3; MATZOV min 164.2 (dual_hybrid, of 8 attacks that returned)
+  key, hint isotropic sigma=0.6784                     hand beta=459 (134/122) | Core-SVP usvp 134.0 / dual-hybrid 129.9; MATZOV min 154.2 (dual_hybrid, of 7 attacks that returned)
      share = 2560 B, ciphertext KEM part = 2720 B (u at 20 bits, v at 5 bits)
-k=5: ciphertext side beta=662 (193/175); key side one honest dealer beta=662 (193/175); with hint (volume heuristic) beta=657; with hint (isotropic bound) beta=603 (176/160)
+k=5:
+  ct (n=1280, m=1536, CBD2)                            hand beta=654 (191/173) | Core-SVP usvp 191.0 / dual-hybrid 184.6
+  key, one honest dealer (n=m=1280, CBD2)              hand beta=654 (191/173) | Core-SVP usvp 191.0 / dual-hybrid 184.6
+  key, hint volume heuristic sigma=0.9696              hand beta=650 (190/172) | Core-SVP usvp 189.8 / dual-hybrid 183.5
+  key, hint isotropic sigma=0.6784                     hand beta=610 (178/162) | Core-SVP usvp 178.1 / dual-hybrid 170.3
      share = 3200 B, ciphertext KEM part = 3360 B (u at 20 bits, v at 5 bits)
+k=4, lowest Core-SVP over the four instances, estimator: 129.9
+  key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=24131) | Core-SVP lattice 391.9; MATZOV min 405.9 (lattice, of 1 attacks that returned)
 
 == KeyValid uniqueness: expected number of (ds, de) of norm <= 2 B_x with A ds + de = 0 ==
-log2(count) about 2638 (positive: KeyValid alone does not make the key unique)
-Gaussian heuristic of the q-ary lattice: 8753; a second key needs a vector of norm <= 21423 = 2.45 GH
+log2(count) about 2779 (positive: KeyValid alone does not make the key unique)
+Gaussian heuristic of the q-ary lattice: 9403; a second key needs a vector of norm <= 24131 = 2.57 GH
 
 == dealer sampling ==
 n=100 f=33 committee=34: Pr[no honest dealer] = 2^-inf

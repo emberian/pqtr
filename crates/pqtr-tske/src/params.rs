@@ -1,5 +1,6 @@
 //! One parameter set. The derivation is `research/params.py`; its output is
-//! `research/params.out`. Hardness figures there are hand Core-SVP formulas.
+//! `research/params.out`, which lists hand Core-SVP formulas (primal only)
+//! beside lattice-estimator figures that include the dual-hybrid attack.
 use crate::shamir::Domain;
 use crate::sig::VerifyKey;
 use pqtr_core::{Hash, Slot, keccak};
@@ -10,9 +11,10 @@ pub type Seat = u16;
 pub const N: usize = 256;
 /// Module rank.
 pub const K: usize = 4;
-/// 638977 = 39 * 2^14 + 1: NTT-friendly for the ring (512 | q-1) and for
-/// share domains of up to 2^14 seats.
-pub const Q: u32 = 638_977;
+/// 737281 = 45 * 2^14 + 1: NTT-friendly for the ring (512 | q-1) and for
+/// share domains of up to 2^14 seats. The smallest such prime that carries
+/// 33 aligned contributions of norm BETA_D beside 67 honest ones.
+pub const Q: u32 = 737_281;
 pub const Q_BITS: u32 = 20;
 /// Rows of the shortness projection (ENP24 section 6 uses 256).
 pub const ROWS: usize = 256;
@@ -21,19 +23,22 @@ pub const FP: usize = 8;
 /// Centered-binomial parameter of honest dealer secrets and of sender coins
 /// (standard deviation 1).
 pub const ETA: usize = 2;
-/// Centered-binomial parameter of the projection mask (standard deviation 32).
-pub const ETA_Y: usize = 2048;
+/// Centered-binomial parameter of the projection mask (standard deviation
+/// 40). The mask width sets how much of (s_i, e_i) the published projection
+/// leaks, and through BV2 and BETA_D how large q must be.
+pub const ETA_Y: usize = 3200;
 /// A dealing is accepted iff the squared norm of v = R x + y is at most this:
-/// 1.2 * 256 * (2048/2 + 1024).
-pub const BV2: u64 = 629_146;
-/// Norm bound on one accepted contribution (s_i, e_i): 2 sqrt(BV2) / sqrt(26).
-pub const BETA_D: f64 = 311.1;
+/// 1.2 * ROWS * (2KN/2 + ETA_Y/2), rounded down.
+pub const BV2: u64 = 806_092;
+/// Norm bound on one accepted contribution (s_i, e_i): 2 sqrt(BV2) / sqrt(26),
+/// rounded up.
+pub const BETA_D: f64 = 352.2;
 /// Honest contributions summed over h dealers have norm at most
 /// HONEST_SLACK * sqrt(h * 2KN).
 pub const HONEST_SLACK: f64 = 1.2;
 /// Largest key norm ||(s, e)|| for which decryption fails with probability at
-/// most 2^-128 at this q with v compressed to DV bits.
-pub const NOISE_CAP: f64 = 10_867.0;
+/// most 2^-128 at this q with v compressed to DV bits, rounded down.
+pub const NOISE_CAP: f64 = 12_538.0;
 /// Bits kept per coefficient of the ciphertext component v.
 pub const DV: u32 = 5;
 

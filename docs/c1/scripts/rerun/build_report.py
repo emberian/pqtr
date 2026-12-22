@@ -60,6 +60,17 @@ elif _inf(_v2.get("usvp")) and _v2.get("dsd") is None:
 else:
     v2_ntru_short = "NTRU: see section 7"
     v2_ntru_long = "NTRU: see section 7."
+# ---------- TSKE after its parameter change ----------
+def _core(tag, att):
+    v, _ = g.val(tag, att)
+    return "not run" if v is None else f"{v:.1f}"
+_new = [t for t in g.R if t.startswith("tske k=4 q=737281") and "SIS" not in t]
+_low = [v for t in _new for v in (g.val(t, "rough_usvp")[0], g.val(t, "rough_dual_hybrid")[0])]
+tske_new_low = "not run" if not _low or None in _low else f"{min(_low):.1f}"
+tske_new_iso = _core("tske k=4 q=737281 key, hint isotropic sigma=0.6784", "rough_dual_hybrid")
+tske_new_ct = _core("tske k=4 q=737281 ct (n=1024, m=1280, CBD2)", "rough_dual_hybrid")
+tske_new_sis = _core("tske k=4 q=737281 key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=24131)", "rough_lattice")
+
 doc = f"""# Lattice-estimator figures, rerun on real SageMath
 
 2026-12-21. Every "real" number below was produced by `malb/lattice-estimator` under SageMath 10.9 (`sage -python`, Python 3.14.3). Raw outputs, instance lists and the scripts are in `rerun/`; provenance of the two recovered scripts is in [`README.md`](README.md).
@@ -72,7 +83,7 @@ doc = f"""# Lattice-estimator figures, rerun on real SageMath
 | C1 v1 presets | **Reproduced to the printed digit.** `c1_params.py` prints the same output under real Sage as under the fake one, and the full attack set finds nothing cheaper. The figures are MATZOV gate counts; in Core-SVP the presets are at 100–108 bits (ciphertext) and 102–119 bits (key, column-hint convention) (§2). |
 | C1 v2 P-R4096 | **Core-SVP cross-checks confirmed within 0.6 bit.** In the estimator's MATZOV model: key 245.9, ciphertext 229.8, MSIS 308.7 bits. {v2_ntru_short} (§3, §7). |
 | L22 rank-1 profiles (degree 2304 / 2592) | **Core-SVP figures confirmed within 0.5 bit, as unstructured LWE.** The estimator knows nothing about the ring; see the caveat in §8. |
-| TSKE (`pqtr-tske`, L6 spec) | **Primal uSVP block sizes confirmed** (six exact, one off by one). The dual-hybrid attack, which the hand formula does not model, is 2.5–9 Core-SVP bits cheaper on the crate's and the recommended spec row's instances; the crate's conservative "isotropic hint" key bound falls to 127.2 (§5). |
+| TSKE (`pqtr-tske`, L6 spec) | **Primal uSVP block sizes confirmed** (six exact, one off by one). The dual-hybrid attack, which the hand formula does not model, is 2.5–9 Core-SVP bits cheaper on the crate's and the recommended spec row's instances; the crate's conservative "isotropic hint" key bound falls to 127.2 (§5). The crate has since changed parameters (q = 737281, σ_y = 40); every instance of the new set is at {tske_new_low} Core-SVP bits or more with dual-hybrid counted (§5, rows "after the change"). |
 | mmCipher-style compact wrap | **mmCipher-128 is not at 128 Core-SVP bits.** Its key MLWE is 126.4 bits in MATZOV and 99.9 in Core-SVP; at q ≈ 2^26 it is lower still (§6). |
 
 ## How to read the tables
@@ -150,6 +161,7 @@ Notes.
 - The hand formula is accurate: its block sizes β = 500, 496, 454, 662, 603, 573 equal those of `primal_usvp` under ADPS16, and 922 is off by one (923).
 - **Dual-hybrid is cheaper than primal on every instance except the two k = 3 rows with σ_r = 3 and 4**, and the hand formula has no dual attack. For the crate (k = 4, q = 638977): 141.9 Core-SVP bits instead of 146.0 on the ciphertext and on the one-honest-dealer key.
 - **With the conservative isotropic hint bound (σ = 0.594) the k = 4 key is at 127.2 Core-SVP bits**, below 128, and 151.7 in MATZOV. With the volume heuristic (σ = 0.958) it is 140.8.
+- **Follow-up, 2026-12-21, by the lane that changed the crate.** `pqtr-tske` now uses q = 737281 = 45·2^14 + 1 and a projection mask of σ_y = 40 (was 638977 and 32); the reasons and the alternatives tried are in `docs/reports/pqtr-tske.md`. The rows "after the change" are that parameter set: instance list `rerun/specs/tske_crate.json` (written by `research/params.py --estimator-spec`), raw output `rerun/out/tske_crate.jsonl`. The key under the isotropic hint bound (σ = 0.678) is at {tske_new_iso} Core-SVP bits by dual-hybrid; the ciphertext and the one-honest-dealer key drop from 141.9 to {tske_new_ct} because q grew. The k = 5 rows of the new set were run with the two Core-SVP attacks only. The key-uniqueness SIS instance of the report's §3 (n = 1024, m = 2048, norm 2·B_x = 24131) costs {tske_new_sis} Core-SVP bits.
 - The spec's quantum Core-SVP target (β ≥ 484 at 0.265·β) is met by primal uSVP on the crate ciphertext (β = 500). The dual-hybrid optimum has β = 486 with a guessing phase on top, so its quantum cost is not 0.265·486; I did not cost it quantumly.
 
 ## 6. mmCipher-style compact wraps (L17 §1.4)
@@ -211,7 +223,7 @@ Separately, for the L22 profiles: the trinomial ring has a larger expansion fact
 5. **`docs/c1/parameters.md` §2.3** ("`NTRU.primal_usvp` cost exceeds 2^500"). On the fake Sage the dense-sublattice estimate crashed (`OverflowError`), so the overstretched check was never actually run. On real Sage `primal_usvp` and `primal_dsd` return ∞ (§7). The conclusion holds; the sentence should cite the dense-sublattice result.
 6. **`docs/c1/parameters.md` §3, primes.** `c1_params.py` derives the largest primes ≡ 1 mod 512 (for example `0x1ffffffffffe01`); the table and `params.rs` list primes ≡ 1 mod 4096 (`0x1ffffffffe1001`). No effect on any estimate. The table's "primitive 512-th root ψ" values belong to whichever prime is kept.
 7. **`docs/c1/parameters.md` §2, K8 at larger q** ("`ct_bitsec = 126.9` at σ_r = 2.5 while `margin = +1.27` bits"). The script does not contain that configuration, so I could not rerun it.
-8. **TSKE (`research/params.py`, L6 spec §7, O9).** Add the dual-hybrid column. The crate's k = 4 key under the isotropic hint bound is at 127.2 Core-SVP bits.
+8. **TSKE (`research/params.py`, L6 spec §7, O9).** Add the dual-hybrid column. The crate's k = 4 key under the isotropic hint bound is at 127.2 Core-SVP bits. *Routed 2026-12-21 for the crate:* `params.py` prints the estimator's figures beside its hand formula, and the parameters were changed (§5, follow-up). The L6 spec's own table is unchanged.
 9. **L17 §1.4.** A compact-wrap mode built on mmCipher-128's dimensions is a 100-bit Core-SVP design. The gate "run the lattice estimator" is now run for the two MLWE instances; the correctness re-derivation for N_max = 2,048 is not.
 
 ## Not done

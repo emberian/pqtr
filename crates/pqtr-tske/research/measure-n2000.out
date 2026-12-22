@@ -1,7 +1,7 @@
-n = 2000, f = 666, degree = 1332, dealers = 34, slots = 1
-worst-case key norm 10321 of capacity 10867
+test tests_measure::measure_n2000 ... n = 2000, f = 666, degree = 1332, dealers = 34, slots = 1
+worst-case key norm 11677 of capacity 12538
 roster and setup: 0.1 s
-generation: 2.6 s wall for the whole network
+generation: 4.5 s wall for the whole network
   board commit              113696 B total,     3344.0 B per poster
   board deal               2025584 B total,    59576.0 B per poster
   board share-commit       6688000 B total,     3344.0 B per poster
@@ -13,6 +13,6 @@ per key:
   average sent per validator     215.6 kB
   a validator receives           210.7 kB privately and reads   9846.3 kB of board
 release: 2667 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.73 s, verify one 0.14 ms, verify all and combine 0.26 s
-key norm 259
-test tests_measure::measure_n2000 ... ok
+  sign all 1.04 s, verify one 0.16 ms, verify all and combine 0.33 s
+key norm 264
+ok

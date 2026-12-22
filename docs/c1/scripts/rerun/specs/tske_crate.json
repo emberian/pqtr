@@ -1,0 +1,147 @@
+[
+ {
+  "tag": "tske k=4 q=737281 ct (n=1024, m=1280, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1280,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, one honest dealer (n=m=1024, CBD2)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, hint volume heuristic sigma=0.9696",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.9696
+  ],
+  "Xe": [
+   "D",
+   0.9696
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key, hint isotropic sigma=0.6784",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 737281,
+  "m": 1024,
+  "Xs": [
+   "D",
+   0.6784
+  ],
+  "Xe": [
+   "D",
+   0.6784
+  ]
+ },
+ {
+  "tag": "tske k=4 q=737281 key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=24131)",
+  "kind": "sis",
+  "n": 1024,
+  "q": 737281,
+  "m": 2048,
+  "length_bound": 24131,
+  "norm": 2
+ },
+ {
+  "tag": "tske k=5 q=737281 ct (n=1280, m=1536, CBD2)",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 737281,
+  "m": 1536,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=5 q=737281 key, one honest dealer (n=m=1280, CBD2)",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 737281,
+  "m": 1280,
+  "Xs": [
+   "CBD",
+   2
+  ],
+  "Xe": [
+   "CBD",
+   2
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=5 q=737281 key, hint volume heuristic sigma=0.9696",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 737281,
+  "m": 1280,
+  "Xs": [
+   "D",
+   0.9696
+  ],
+  "Xe": [
+   "D",
+   0.9696
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ },
+ {
+  "tag": "tske k=5 q=737281 key, hint isotropic sigma=0.6784",
+  "kind": "lwe",
+  "n": 1280,
+  "q": 737281,
+  "m": 1280,
+  "Xs": [
+   "D",
+   0.6784
+  ],
+  "Xe": [
+   "D",
+   0.6784
+  ],
+  "attacks": [
+   "rough_usvp",
+   "rough_dual_hybrid"
+  ]
+ }
+]

@@ -10,6 +10,16 @@ fn rng(tag: &str) -> Xof {
 #[test]
 fn field_and_roots() {
     assert_eq!((Q - 1) % (1 << 14), 0);
+    assert!(Q < 1 << Q_BITS && (2..Q).take_while(|d| d * d <= Q).all(|d| Q % d != 0));
+    // Roots of unity have exactly their stated order: q - 1 = 2^14 * 3^2 * 5.
+    assert_eq!(Q - 1, (1 << 14) * 9 * 5);
+    for (order, primes) in [(Q as u64 - 1, &[2u64, 3, 5][..]), (1 << 14, &[2][..])] {
+        let w = root_of_unity(order);
+        assert_eq!(pow(w, order), 1);
+        for p in primes {
+            assert_ne!(pow(w, order / p), 1, "order {order}, prime {p}");
+        }
+    }
     let psi = root_of_unity(512);
     assert_eq!(pow(psi, 256), Q - 1);
     assert_eq!(mul(inv(12345), 12345), 1);
@@ -93,9 +103,37 @@ fn samplers_have_the_stated_widths() {
     let v2 = var(ETA, &mut x);
     assert!((v2 - 1.0).abs() < 0.05, "{v2}");
     let vy = var(ETA_Y, &mut x);
-    assert!((vy - 1024.0).abs() < 40.0, "{vy}");
+    assert!((vy / (ETA_Y as f64 / 2.0) - 1.0).abs() < 0.04, "{vy}");
     let mean = (0..m).map(|_| x.fq() as f64).sum::<f64>() / m as f64;
     assert!((mean / Q as f64 - 0.5).abs() < 0.01);
+}
+
+/// The constants of `params.rs` against the formulas of `research/params.py`:
+/// the acceptance bound, the proven contribution norm, the noise capacity of
+/// q, and that q carries the worst case of the roster sizes the crate is
+/// measured at.
+#[test]
+fn parameter_constants_follow_from_each_other() {
+    let dim = (2 * KN) as f64;
+    let expected_v2 = ROWS as f64 * (dim / 2.0 + ETA_Y as f64 / 2.0);
+    assert_eq!(BV2, (1.2 * expected_v2).floor() as u64);
+    let beta_d = 2.0 * (BV2 as f64).sqrt() / 26f64.sqrt();
+    assert!(BETA_D >= beta_d && BETA_D - beta_d < 0.1, "{beta_d}");
+    // tau(2^-128): a union bound over the N coefficients of a sub-Gaussian.
+    let tau = (2.0 * (2.0 * N as f64).ln() + 2.0 * 128.0 * 2f64.ln()).sqrt();
+    let cap = (0.25 - 0.5f64.powi(DV as i32 + 1)) * Q as f64 / tau;
+    assert!(NOISE_CAP <= cap && cap - NOISE_CAP < 1.0, "{cap}");
+    assert_eq!(HONEST_SLACK, 1.2);
+    // n = 100 with every validator dealing, and a committee of f + 1.
+    assert!(inflation_bound(100, 33) <= NOISE_CAP);
+    assert!(inflation_bound(34, 33) <= NOISE_CAP);
+    // q is the smallest prime of the form c * 2^14 + 1 that carries them.
+    let prime = |q: u32| (2..q).take_while(|d| d * d <= q).all(|d| q % d != 0);
+    let carries = |q: u32| cap * q as f64 / Q as f64 >= inflation_bound(100, 33);
+    let smallest = (1..)
+        .map(|c| c * (1 << 14) + 1)
+        .find(|&q| prime(q) && carries(q));
+    assert_eq!(smallest, Some(Q));
 }
 
 // ---- protocol tests ----

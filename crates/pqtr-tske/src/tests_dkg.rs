@@ -220,7 +220,7 @@ fn oversized_contribution_is_excluded_and_blamed() {
         let mut adv = Puppets::new(&world, "oversized", &corrupt);
         adv.before = Box::new(|phase, view, vals| {
             if phase == Phase::Commit {
-                // Every coefficient 8: norm 8 * sqrt(2048) = 362 > 311.
+                // Every coefficient 8: norm 8 * sqrt(2048) = 362 > 352.
                 let d = Dealing::generate_with(
                     view.setup,
                     6,
@@ -461,7 +461,10 @@ fn wraparound_vectors_fail_the_projection() {
         (0..2 * KN)
             .map(|i| if i % 2 == 0 { Q / 3 } else { Q - Q / 3 })
             .collect(),
-        (0..2 * KN).map(|_| 2 * 793).collect(),
+        // Twice the acceptance bound in every coordinate.
+        (0..2 * KN)
+            .map(|_| 2 * (BV2 as f64).sqrt() as u32)
+            .collect(),
         (0..2 * KN)
             .map(|_| from_i64(x.cbd(ETA_Y) as i64 * 40))
             .collect(),

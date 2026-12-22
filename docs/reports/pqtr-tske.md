@@ -6,6 +6,90 @@ Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and t
 
 Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
 
+## Parameter change, 21 December 2026 (later the same day): q = 737281, σ_y = 40
+
+Added by a later lane. The sections below describe the first parameter set and are unchanged apart from pointers to this note; where a number below disagrees with this note, this note describes the code.
+
+**Why.** The lattice estimator was run on real SageMath for the first time (`docs/c1/scripts/ESTIMATES.md` §5; raw rows in `docs/c1/scripts/rerun/out/tske.jsonl`) [READ]. It confirms the hand formula's primal block sizes and adds the dual-hybrid attack, which the hand formula does not have and which is cheaper on these instances. With it, the key under the isotropic hint bound of §7 item 2 was at 127.2 Core-SVP bits, and the ciphertext at 141.9 instead of 146.
+
+**What changed.** Two parameters, and the constants that follow from them. [RAN `research/params.py`; output in `research/params.out`]
+
+| | before | now |
+|---|---|---|
+| q | 638977 = 39·2^14 + 1 (2^19.29) | 737281 = 45·2^14 + 1 (2^19.49) |
+| projection mask σ_y (`ETA_Y`) | 32 (2048) | 40 (3200) |
+| accept ‖v‖² ≤ (`BV2`) | 629146 | 806092 |
+| proven contribution norm (`BETA_D`) | 311.1 | 352.2 |
+| slack against an honest contribution (45.3) | 6.87 | 7.78 |
+| key norm capacity (`NOISE_CAP`) | 10867 | 12538 |
+| worst case at n = 100, all dealing | 10711 | 12067 |
+| worst case for a committee of 34 | 10321 | 11677 |
+| isotropic hint width factor | 0.594 | 0.678 |
+| ENP24 Lemma 2 stated range (§7 item 1) | q ≥ 2^24.6 | q ≥ 2^24.8 |
+
+N, k, the secret and coin distributions, the 256 projection rows, the 5-bit v and the 20-bit packing of Z_q are unchanged.
+
+**Why these two.** A wider mask leaks less of (s_i, e_i) through the published projection, and it also lengthens the proven norm bound, so q has to carry more. [INFERRED] The first set used all the capacity of its q, and the primes of the form c·2^14 + 1 are sparse (557057, 638977, 737281, 786433), so the mask cannot move far without the modulus. What I tried, with the two Core-SVP attacks only [RAN on SageMath 10.9, estimator commit `6876cd0`; these exploratory rows are not in the repository]:
+
+| candidate | key, isotropic hint bound: primal / dual-hybrid | ciphertext, dual-hybrid | cost |
+|---|---|---|---|
+| first set: q = 638977, σ_y = 32 | 132.6 / 127.2 | 141.9 | |
+| same q, the widest mask it carries (σ_y = 32.9) | 132.9 / 127.7 | 141.9 | still below 128 |
+| q = 557057, σ_y = 32 | 134.0 / 128.6 | 143.7 | carries 29 aligned contributions, not 33: all-validator dealing only up to n = 90 |
+| q = 667649 = 163·2^12 + 1, σ_y = 35.8 | 133.7 / 129.4 | not run | share domains of at most 2^12 seats instead of 2^14 |
+| q = 737281, σ_y = 37.9 | 133.4 / 129.1 | 140.2 | |
+| **q = 737281, σ_y = 40** | **134.0 / 129.9** | **140.2** | **chosen** |
+| q = 737281, the widest mask it carries (σ_y = 42.3) | 134.9 / 130.5 | 140.2 | slack 8.06, 0.4% of the capacity left |
+| q = 786433, σ_y = 45.6 | 134.9 / 130.8 | 139.4 | |
+| k = 5 at the first set's q and σ_y | 176.1 / 167.1 | 186.7 | every share and ciphertext 25% larger (ESTIMATES.md §5) |
+
+q = 737281 is the nearest modulus that keeps the roster limit, the n = 100 capacity and every size. At it, σ_y = 40 leaves 1.9 bits above 128 and 3.8% of the capacity. A narrower mask would also pass (129.1 at σ_y = 37.9), but the dual-hybrid figures move by a few tenths of a bit with the optimiser's choice of guessing dimension, so I did not cut it closer.
+
+**The slack is not 6.87 any more.** The slack is 2·√(1.2·256/26)·√(1/2 + σ_y²/2048), a function of the mask width alone, so no change of the mask keeps it. [INFERRED] It is 7.78 now. What is kept is the correctness condition at the proven slack: q carries 33 aligned contributions of norm 352.2 beside 67 honest ones (12067 of 12538), at the same 2^-128 tail factor τ = 13.78 and with v at 5 bits. [RAN `params.py`; test `parameter_constants_follow_from_each_other`] Keeping 6.87 exactly would mean k = 5.
+
+**The new set on the estimator.** Full attack set of `LWE.estimate` for the four k = 4 instances. Instance list `docs/c1/scripts/rerun/specs/tske_crate.json`, written by `params.py --estimator-spec`; raw output `docs/c1/scripts/rerun/out/tske_crate.jsonl`; `params.py` prints these beside its hand numbers, and `ESTIMATES.md` §5 has the per-attack rows. [RAN]
+
+| instance (k = 4, q = 737281) | hand formula, primal | estimator Core-SVP: primal / dual-hybrid | estimator, MATZOV minimum |
+|---|---|---|---|
+| ciphertext: n = 1024, m = 1280, CBD_2 | β = 493, 144 | 144.0 / 140.2 | 164.9 (dual-hybrid) |
+| key, one honest dealer: n = m = 1024, CBD_2 | β = 493, 144 | 144.0 / 140.2 | 164.9 (dual-hybrid) |
+| key with hint, volume heuristic: σ = 0.970 | β = 490, 143 | 143.1 / 139.3 | 164.2 (dual-hybrid) |
+| key with hint, isotropic bound: σ = 0.678 | β = 459, 134 | 134.0 / 129.9 | 154.2 (dual-hybrid) |
+
+- The lowest Core-SVP figure is 129.9, on the key under the isotropic hint bound.
+- The ciphertext and the one-honest-dealer key lose 1.7 bits to the larger q (141.9 to 140.2). The ciphertext's primal block size is 493, still above the spec's 484 for 128 quantum bits; the dual-hybrid optimum is not costed quantumly, as before.
+- Key uniqueness (§3, §7 item 9): a second valid key is a vector of norm at most 2·12066 = 24131 in the q-ary lattice of dimension 2048. `SIS.lattice` costs that at 391.9 Core-SVP bits (399.2 for the first set, which had never been run).
+- With k = 5 at this q the four instances are at 170.3 to 184.6 Core-SVP bits (the two Core-SVP attacks only).
+
+**Sizes.** Nothing changes: q is still below 2^20. Every byte count of the four measurement runs is identical to the earlier output: board traffic, private shares, the 2667–2731 B release, the 2808 B ciphertext. [RAN `measure_n16`, `measure_n100`, `measure_n100_committee`, `measure_n2000`; outputs in `research/measure-*.out`] The timings in those files moved (generation 1.5 s to 2.1 s at n = 100) on a machine that other builds were using; I did not separate the wider mask's sampling cost from that.
+
+**Tests.** [RAN]
+- `cargo test --release -p pqtr-tske -- tests_bft tests_dkg tests_release tests:: --skip measure`: 27 pass. That is every test of the crate except the four measurements, because the modulus is under all of them.
+- New: `parameter_constants_follow_from_each_other` recomputes `BV2`, `BETA_D` and `NOISE_CAP` from the formulas of `params.py`, checks the two roster shapes the crate is measured at, and checks that q is the smallest prime of its family that carries them. `field_and_roots` now also checks that q is prime, below 2^20, and that roots of unity have exactly their order.
+- `decryption_survives_a_key_at_the_inflation_bound` builds its 33 aligned contributions from `BETA_D` (norm 352.19 each) instead of a fixed coefficient. Key norm 11624; over 300 ciphertexts the largest decoding noise was 0.303 of q/4 (0.329 before). As before, that is consistent with the budget and is not evidence for it.
+- The generator of Z_q^* is now found from the factorisation of q − 1 computed at start-up. It was a hard-coded list of the primes of 638976.
+
+Each constant put back to its old value, one at a time [RAN; applied in place, tests `tests::`, `decryption_survives`, `oversized_contribution`, `wraparound_vectors`, restored, sources compared byte for byte]:
+
+| mutation | tests that failed |
+|---|---|
+| q back to 638977 | `parameter_constants_follow_from_each_other` |
+| q = 786433, the next prime of the family | same |
+| `ETA_Y` back to 2048 | same |
+| `BV2` back to 629146 | same |
+| `BETA_D` back to 311.1 | same |
+| `NOISE_CAP` back to 10867 | same, and `decryption_survives_a_key_at_the_inflation_bound` |
+| generator search ignores the prime 5 (on the hard-coded list, before it was replaced) | none: the element found is the same one |
+
+Only the new test separates the two parameter sets. Nothing else in the suite depends on which consistent set is in force, which is what one would want, and it means the suite says nothing about hardness.
+
+**Not done, and unchanged caveats.**
+- The isotropic bound and the volume heuristic are still not proofs (§7 item 2), and no estimate treats the 256 projections as hints. 129.9 is the estimator's figure for a plain LWE instance at the narrowed width.
+- No exact decryption-failure probability (§7 item 5). No quantum costing of dual-hybrid.
+- §7 item 1 stands with new numbers: the lemma's stated range needs q ≥ 2^24.8 and q is 2^19.5. In its sketch the window is 898 instead of 793, and the third case starts at about 205 coordinates and norm above 8100.
+- The 25 mutations of §5 were not re-run. None of their source patterns is on a changed line.
+- The L6 specification's own instantiation table (other moduli, slack 1.5) is not touched. Its rows with dual-hybrid are in `ESTIMATES.md` §5.
+
 ## 0. The question, answered first
 
 > Can f+1 colluding validators who pool everything they saw during generation learn anything about an unreleased slot key, and can one corrupt dealer bias or trapdoor the key without being identified?
@@ -77,7 +161,7 @@ Phases (`dkg.rs` module comment): 1 Commit, 2 Deal, 3 Complain, 4 Answer, 5 Shar
 ### 2.3 Dealing
 
 - **Default: all validators deal.** At least n − f ≥ 2f+1 dealers are honest and every honest dealer is qualified, so no coalition of 2f contains every qualified dealer.
-- **Capacity.** A contribution is proven to have norm at most 311.1 against 45.3 for an honest one (slack 6.87; the spec's 1.5 was a placeholder). q = 638977 carries 33 aligned corrupt contributions. `Setup::new` rejects rosters whose worst case exceeds that: all-validator dealing is admitted up to n = 100. [RAN `params.py`]
+- **Capacity.** A contribution is proven to have norm at most 311.1 against 45.3 for an honest one (slack 6.87; the spec's 1.5 was a placeholder). q = 638977 carries 33 aligned corrupt contributions. `Setup::new` rejects rosters whose worst case exceeds that: all-validator dealing is admitted up to n = 100. [RAN `params.py`] *(First parameter set; now see the parameter change note at the top.)*
 - **Committee dealing** (`sample_dealers`): at most 34 dealers at this q, at any n. Trade-off, stated plainly: the collusion threshold drops to the committee's qualified size; a public committee is a bribery target; with a corrupt fraction of 1/3 the committee has no honest member with probability 2^-54.8 at n = 2000. [RAN `params.py`]
 - **Beacon signs (O3): analysed, not built.** Random ±1 signs replace the aligned term c·γ by τ·√c·γ, where τ is the tail factor of the sign sum. That is smaller only when c > τ²: more than 57 corrupt dealers at a one-shot failure probability of 2^-40, more than 179 at 2^-128. At capacity 33 it does nothing. [INFERRED; `params.out` last line]
 - **Batching.** Slots are generated in pools. Signatures, g and w are per dealer per pool; the share commitment is per validator per pool. The norm proof is per slot and cannot be batched across slots: one projection over K slots proves only the total norm, so a dealer could put √K times the bound into one slot. The spec's "the shortness proofs can be batched across the slots of an epoch" (§3.1) is wrong for the ℓ2 proof. [INFERRED]
@@ -96,7 +180,7 @@ Phases (`dkg.rs` module comment): 1 Commit, 2 Deal, 3 Complain, 4 Answer, 5 Shar
 
 ## 3. Parameters
 
-All numbers from `research/params.py`, output in `research/params.out`. [RAN] The script reproduces Kyber-768's primal block size (624 against a published 625) as a check of the formula.
+All numbers are those of the first parameter set, from `research/params.py` as it then was; q, the projection mask and the four constants that follow have changed since (note at the top). [RAN] The script reproduces Kyber-768's primal block size (624 against a published 625) as a check of the formula.
 
 | | value | reason |
 |---|---|---|
@@ -111,7 +195,7 @@ All numbers from `research/params.py`, output in `research/params.out`. [RAN] Th
 | release | 2560 B share + path, + 3309 B signature if not carried in a signed vote | measured 2667–2731 B [RAN] |
 | Core-SVP, hand formula | ciphertext side 500 (146 classical / 132 quantum bits); key side 496 or 454 as above | must be rerun |
 
-**To rerun with the lattice estimator before any use:** [INFERRED]
+**To rerun with the lattice estimator before any use:** [INFERRED] *(The first and third items have now been run, for both parameter sets: note at the top. The second and fourth have not.)*
 - MLWE with n = 1024, q = 638977, secret and error σ = 1, with 1024 samples (one dealer's key) and with 1280 (ciphertext), including dual and hybrid attacks, with the binomial distributions.
 - The same key instance with 256 approximate hints of noise σ_y = 32 on (s, e) (an LWE-with-hints estimate).
 - MSIS at norm 2·10711 in the q-ary lattice of dimension 2048 (2.45 times the Gaussian heuristic): `key_valid` does not make the key unique by counting (about 2^2638 short pairs are expected to exist), so uniqueness of a released key is computational.
@@ -144,7 +228,7 @@ What the board figures contain: [INFERRED from the encodings in `dkg.rs`; the to
 
 Against the spec's O1: its lower bound of n² key shares is 21 MB per slot at n = 100. This protocol sends 60.7 MB privately per slot with all 100 dealing, 20.6 MB with 34. [RAN]
 
-Decryption at the worst key norm: a key of norm 10457 (67 honest contributions plus 33 aligned ones of norm 317 each) decrypted 300 ciphertexts; the largest decoding noise over 76,800 coefficients was 0.329 of q/4. Test `decryption_survives_a_key_at_the_inflation_bound`. [RAN] That is consistent with a 2^-128 budget at 13.78 standard deviations, and is not evidence for it.
+Decryption at the worst key norm: a key of norm 10457 (67 honest contributions plus 33 aligned ones of norm 317 each) decrypted 300 ciphertexts; the largest decoding noise over 76,800 coefficients was 0.329 of q/4. Test `decryption_survives_a_key_at_the_inflation_bound`. [RAN] That is consistent with a 2^-128 budget at 13.78 standard deviations, and is not evidence for it. *(First parameter set; now see the parameter change note at the top.)*
 
 ## 5. Tests and mutations
 
@@ -201,13 +285,13 @@ The four requirements of the brief:
 
 ## 7. What is unproven
 
-1. **The norm proof at this modulus.** ENP24 Lemma 2 is stated for bounds b ≤ q/(82n), which for 2048 coordinates and b = 311 needs q ≥ 2^24.6. Here q = 2^19.3. [READ ENP24 §6 Lemma 2; RAN `params.py`] My argument for why detection still holds: [INFERRED, not a proof]
+1. **The norm proof at this modulus.** *(Numbers of the first parameter set; the new ones are in the note at the top.)* ENP24 Lemma 2 is stated for bounds b ≤ q/(82n), which for 2048 coordinates and b = 311 needs q ≥ 2^24.6. Here q = 2^19.3. [READ ENP24 §6 Lemma 2; RAN `params.py`] My argument for why detection still holds: [INFERRED, not a proof]
    - If some coordinate exceeds 2·793 in absolute value, each row lands within 793 of zero with probability at most 1/2, independently, by conditioning on the other entries of the row: 2^-256.
    - Otherwise, if ‖x‖₁ < q/2 − 793 there is no wrap-around and the integer lemma applies.
    - Otherwise x has at least about 200 coordinates and norm above 7000, and I only sketch that each row then lands in the window with probability below 1/2 (an anti-concentration bound with explicit constants is missing).
    - `wraparound_vectors_fail_the_projection` checks five wrap-around shapes over 200 projections each. That is a sanity check.
    - The conservative alternatives are q ≥ 2^24.6, which needs a larger module rank and ciphertext that I did not size, or one projection per ring element (8 times the projection and mask traffic, and q ≥ 41·256·110 ≈ 2^20.1 by the same arithmetic).
-2. **Hint leakage.** Each honest dealer publishes 256 noisy linear functions of (s_i, e_i). ENP24's reduction needs Gaussian secrets above smoothing; I use a centered binomial of σ = 1. The isotropic bound gives width 0.59 and block size 454; a volume heuristic gives 496. Neither is a proof for these distributions. [INFERRED]
+2. **Hint leakage.** Each honest dealer publishes 256 noisy linear functions of (s_i, e_i). ENP24's reduction needs Gaussian secrets above smoothing; I use a centered binomial of σ = 1. The isotropic bound gives width 0.59 and block size 454; a volume heuristic gives 496. Neither is a proof for these distributions. [INFERRED] *(First parameter set; now see the parameter change note at the top.)*
 3. **No security reduction is written.** Not for slot secrecy with this generation protocol, not for the simulation of the eight phases, not for adaptive corruption, not in the QROM. The Fiat–Shamir challenges are argued per attempt (2^-128 for the projection under item 1, q^-8 for fingerprints) with no grinding analysis beyond that.
 4. **The residual bias of §0.** Closing it needs the shares to be delivered, encrypted, in phase 1, so that a withdrawn contribution can be reconstructed.
 5. **Correctness** uses the sub-Gaussian bound of the spec. I argue but do not prove that the worst-case δ matters less here than in the spec's P8: nothing is decrypted before the key is public, so a decryption failure can leak nothing about a key that is still secret. [INFERRED]
@@ -218,7 +302,7 @@ The four requirements of the brief:
 
 ## 8. What I did not do
 
-- No lattice-estimator run; no Sage.
+- No lattice-estimator run; no Sage. *(Done since: note at the top.)*
 - No optimistic release-fingerprint path; no beacon signs; no cover-free extension (spec §3.5); no stock ML-KEM compatibility (O3); no compression of u.
 - No resharing to a new validator set, no weighted stake, no proactive refresh.
 - No encryption of private messages: the harness delivers them point to point and treats the channel as confidential and authenticated.
