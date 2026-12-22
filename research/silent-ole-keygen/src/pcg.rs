@@ -252,8 +252,10 @@ pub struct PcgStats {
     /// One public seed commitment per member and its outgoing pairwise setup traffic.
     /// Includes the base OT requests, replies, extension and punctures.
     pub setup_bits: Vec<u64>,
+    pub log_bytes: usize,
 }
 
+#[derive(Clone)]
 struct Log {
     members: [usize; 2],
     ot: Hash,
@@ -486,6 +488,7 @@ impl DealtPcg {
                             );
                             let ot_elapsed = start.elapsed();
                             let out = pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], change.filter(|m| !is_ot(m)));
+                            setup.finish().expect("record pair transcript");
                             for (side, who) in ids.into_iter().enumerate() {
                                 let (pp, mm) = (&out.prod[side], &out.mac[side]);
                                 let mut g = acc[who].lock().unwrap();
@@ -499,18 +502,7 @@ impl DealtPcg {
                                 g.bits += out.bits;
                             }
                             let mut g = shared.lock().unwrap();
-                            if prefixes.is_empty() {
-                                g.0.push(Log { members: ids, ot, transcript });
-                            } else {
-                                assert!(tamper.is_none());
-                                if at % 50 == 0 {
-                                    eprintln!(
-                                        "committee {size}, pair {at}/{} at {:.1}s",
-                                        pairs.len(),
-                                        start.elapsed().as_secs_f64()
-                                    );
-                                }
-                            }
+                            g.0.push(Log { members: ids, ot, transcript });
                             g.1 += out.keygen + ot_elapsed;
                             g.2 += out.expand;
                             g.3 = out.bits;
@@ -521,7 +513,7 @@ impl DealtPcg {
             prev = size;
             let mut shared = shared.lock().unwrap();
             let (keygen, expand, pair_side_bits) = (shared.1, shared.2, shared.3);
-            let logs = std::mem::take(&mut shared.0);
+            let logs = if size == members { std::mem::take(&mut shared.0) } else { shared.0.clone() };
             let nu = least_non_residue::<F>();
             let mut corr = Vec::new();
             let mut seed_bits = Vec::new();
@@ -541,8 +533,16 @@ impl DealtPcg {
                     delta: inputs[i].1,
                 });
             }
-            let stats =
-                PcgStats { pairs: size * (size - 1) / 2, keygen, expand, own, seed_bits, setup_bits, pair_side_bits };
+            let stats = PcgStats {
+                log_bytes: logs.iter().map(|log| log.transcript.bytes()).sum(),
+                pairs: size * (size - 1) / 2,
+                keygen,
+                expand,
+                own,
+                seed_bits,
+                setup_bits,
+                pair_side_bits,
+            };
             let pcg = DealtPcg {
                 params,
                 corr,
@@ -580,7 +580,7 @@ impl Correlations<F, Ext> for DealtPcg {
         self.commitments[i]
     }
     fn audit(&self) -> CorrAudit {
-        assert_eq!(self.logs.len(), self.stats.pairs, "benchmark omitted audit logs");
+        assert_eq!(self.logs.len(), self.stats.pairs);
         let mut bad: std::collections::BTreeSet<_> = self
             .seeds
             .iter()
@@ -597,8 +597,12 @@ impl Correlations<F, Ext> for DealtPcg {
             }
             let mut setup = PairSetup::replay(root_keys(&self.seeds, ids), log.ot, self.params.draws(), &log.transcript);
             generate_blocks(&self.params, &prg, &mut setup, ids.map(|i| &inputs[i]), None, |_, _, _, _| {});
-            if let Some(side) = setup.first_mismatch() {
-                bad.insert(ids[side]);
+            match setup.finish() {
+                Ok(Some(side)) => {
+                    bad.insert(ids[side]);
+                }
+                Ok(None) => {}
+                Err(()) => return CorrAudit::BadSource,
             }
         }
         if bad.is_empty() { CorrAudit::Consistent } else { CorrAudit::Deviators(bad) }
@@ -637,6 +641,10 @@ mod tests {
         assert_eq!(first.corr, second.corr);
         assert_eq!(first.commitments, second.commitments);
         assert_eq!(first.stats.setup_bits, second.stats.setup_bits);
+        assert_eq!(first.stats.log_bytes, 3 * 80);
+        first.logs[0].transcript.digest[0][0] ^= 1;
+        assert_eq!(first.audit(), CorrAudit::BadSource);
+        first.logs[0].transcript.digest[0][0] ^= 1;
         first.seeds[1][0] ^= 1;
         assert_eq!(first.audit(), CorrAudit::Deviators([1].into()));
     }

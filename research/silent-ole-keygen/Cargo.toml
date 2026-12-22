@@ -9,6 +9,7 @@ version = "0.0.0"
 publish = false
 
 [dependencies]
+blake3 = "1"
 cryprot-codes = "=0.2.3"
 cryprot-core = "0.3.2"
 pqtr-core = { path = "../../crates/pqtr-core" }

@@ -30,61 +30,113 @@ pub struct Fault {
     pub message: Message,
 }
 
-#[derive(Default)]
+/// A lossless simulator log. The deterministic sender program and its prior
+/// inputs predict every byte. Only actual differences need explicit storage.
+/// Replay rechecks both stream commitments after applying the sparse edits.
+#[derive(Default, Clone)]
 pub(crate) struct Transcript {
-    bytes: Vec<u8>,
     pub bits: [u64; 2],
+    pub digest: [Hash; 2],
+    edits: Vec<(u64, u128)>,
+}
+
+impl Transcript {
+    pub fn bytes(&self) -> usize {
+        80 + 24 * self.edits.len()
+    }
 }
 
 enum Mode<'a> {
     Record(&'a mut Transcript),
-    Replay { remaining: &'a [u8], first: Option<usize> },
+    Replay(&'a Transcript),
 }
 
 struct Wire<'a> {
     mode: Mode<'a>,
     fault: Option<Fault>,
+    stream: [blake3::Hasher; 2],
+    index: u64,
+    cursor: usize,
+    first: Option<usize>,
+    bits: [u64; 2],
 }
+
 impl Wire<'_> {
-    fn change(&mut self, side: usize, message: Message) -> bool {
-        if self.fault.is_some_and(|f| f.side == side && f.message == message) {
-            self.fault = None;
-            true
-        } else {
-            false
+    fn digest(&self) -> [Hash; 2] {
+        self.stream.each_ref().map(|h| *h.finalize().as_bytes())
+    }
+
+    fn finish(self) -> Result<Option<usize>, ()> {
+        let digest = self.digest();
+        match self.mode {
+            Mode::Record(log) => {
+                log.bits = self.bits;
+                log.digest = digest;
+                Ok(None)
+            }
+            Mode::Replay(log) => {
+                if self.cursor != log.edits.len() || self.bits != log.bits || digest != log.digest {
+                    return Err(());
+                }
+                Ok(self.first)
+            }
         }
     }
-    // Lengths and authenticated authors are implicit in the fixed schedule. The log stores
-    // whole bytes, while traffic counts packed bits.
-    fn send(&mut self, side: usize, bytes: &[u8], bits: u64) {
+
+    // Delta-code the channel relative to the sender program, including
+    // the actual inputs delivered by earlier messages. Store replacement
+    // values, never a conclusion about which party to blame.
+    fn deliver(&mut self, side: usize, kind: Message, expected: u128) -> u128 {
+        let index = self.index;
+        self.index += 1;
         match &mut self.mode {
             Mode::Record(log) => {
-                log.bits[side] += bits;
-                log.bytes.extend_from_slice(bytes);
-            }
-            Mode::Replay { remaining, first } => {
-                let (sent, rest) = remaining.split_at(bytes.len());
-                if sent != bytes {
-                    first.get_or_insert(side);
+                let mut sent = expected;
+                if self.fault.is_some_and(|f| f.side == side && f.message == kind) {
+                    self.fault = None;
+                    sent = match kind {
+                        Message::Choice => expected ^ 1,
+                        Message::FieldCorrection | Message::Last => (expected + 1) % 3329,
+                        _ => expected ^ 2,
+                    };
                 }
-                *remaining = rest;
+                if sent != expected {
+                    log.edits.push((index, sent));
+                }
+                sent
+            }
+            Mode::Replay(log) => {
+                if let Some(&(at, sent)) = log.edits.get(self.cursor) {
+                    if index == at {
+                        self.cursor += 1;
+                        if sent != expected {
+                            self.first.get_or_insert(side);
+                        }
+                        return sent;
+                    }
+                }
+                expected
             }
         }
     }
+
+    // The fixed protocol schedule fixes the message boundaries.
+    fn send(&mut self, side: usize, bytes: &[u8], bits: u64) {
+        self.bits[side] += bits;
+        self.stream[side].update(bytes);
+    }
     fn choice(&mut self, side: usize, bit: bool) -> usize {
-        let sent = bit ^ self.change(side, Message::Choice);
+        let sent = self.deliver(side, Message::Choice, bit as u128) != 0;
         self.send(side, &[sent as u8], 1);
         sent as usize
     }
     fn word(&mut self, side: usize, kind: Message, word: u128) -> u128 {
-        let sent = word ^ if self.change(side, kind) { 2 } else { 0 };
+        let sent = self.deliver(side, kind, word);
         self.send(side, &sent.to_le_bytes(), 128);
         sent
     }
     fn fields<const N: usize>(&mut self, side: usize, kind: Message, mut v: [F; N]) -> [F; N] {
-        if self.change(side, kind) {
-            v[0] = v[0] + F(1);
-        }
+        v[0] = F((self.deliver(side, kind, v[0].0 as u128) % 3329) as u16);
         for x in v {
             self.send(side, &x.0.to_le_bytes(), 12);
         }
@@ -111,7 +163,7 @@ pub(crate) struct PairSetup<'a> {
 
 impl<'a> PairSetup<'a> {
     fn new(roots: [Hash; 2], context: Hash, counts: [usize; 2], mode: Mode<'a>, fault: Option<Fault>) -> Self {
-        let mut wire = Wire { mode, fault };
+        let mut wire = Wire { mode, fault, stream: Default::default(), index: 0, cursor: 0, first: None, bits: [0; 2] };
         let seeds = roots.map(|r| crate::rng::h256(&[b"private OT coins", &context, &r]));
         let ot = std::array::from_fn(|sender| RandomOt::new(seeds, sender, counts[1 - sender], &mut wire));
         assert!(wire.fault.is_none(), "unknown OT sender");
@@ -127,16 +179,10 @@ impl<'a> PairSetup<'a> {
         Self::new(roots, context, counts, Mode::Record(log), fault)
     }
     pub fn replay(roots: [Hash; 2], context: Hash, counts: [usize; 2], log: &'a Transcript) -> Self {
-        Self::new(roots, context, counts, Mode::Replay { remaining: &log.bytes, first: None }, None)
+        Self::new(roots, context, counts, Mode::Replay(log), None)
     }
-    pub fn first_mismatch(&self) -> Option<usize> {
-        match self.wire.mode {
-            Mode::Replay { remaining, first } => {
-                debug_assert!(first.is_some() || remaining.is_empty());
-                first
-            }
-            Mode::Record(_) => panic!("not replaying"),
-        }
+    pub fn finish(self) -> Result<Option<usize>, ()> {
+        self.wire.finish()
     }
     pub fn inject(&mut self, fault: Fault) {
         self.wire.fault = Some(fault);
@@ -279,6 +325,8 @@ mod tests {
             }
         }
         assert_eq!(signs, [true, true]);
+        setup.finish().unwrap();
+        assert_eq!(log.bytes(), 80);
     }
 
     #[test]
@@ -297,10 +345,17 @@ mod tests {
                 generate(&mut pair);
                 pair.inject(Fault { side: 1 - side, message: Message::Last });
                 generate(&mut pair);
+                pair.finish().unwrap();
                 let mut replay = PairSetup::replay(roots, ot, [256; 2], &log);
                 generate(&mut replay);
                 generate(&mut replay);
-                assert_eq!(replay.first_mismatch(), Some(side));
+                assert_eq!(replay.finish().unwrap(), Some(side));
+                assert_eq!(log.bytes(), 128);
+                log.edits.clear();
+                let mut forged = PairSetup::replay(roots, ot, [256; 2], &log);
+                generate(&mut forged);
+                generate(&mut forged);
+                assert_eq!(forged.finish(), Err(()));
             }
         }
     }
