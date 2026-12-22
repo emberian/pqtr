@@ -2,6 +2,7 @@
 //!
 //! Only for honest registrations. No proof of knowledge, side-channel
 //! protection, persistent one-release guard or production sampler.
+mod cipher;
 mod field;
 mod ring;
 mod wire;
