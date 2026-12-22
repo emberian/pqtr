@@ -763,3 +763,61 @@ correction of 22 December.
 - §6 head count of theories: the session `Consensus_Release_A` now lists 34 theories.
 - Summed-release timings predate the signature (a release now costs one WOTS+C signature, a `combine` one
   verification per sum: 3,060 chain steps each). Not re-measured.
+
+## Revision 6 input (22 December 2026, lane `consA-rest`: the proofs and code changes after `consA-sync`; `main.tex` not edited by that lane)
+
+Sources: `CR/lanes/L4-crypthol-games/report-isa-consA-rest.md` and its part reports (`.hash`, `.tix`, `.sum`,
+`.rcpt`, `.rk`, `.code`, and the later `.sum2`, `.hash2`, `.tix2`, `.rk2`, `.rkc` where present). Every theorem
+named here is in session `Consensus_Release_A` of `CR/isabelle/ROOT` unless a session is named.
+Built under the sessions' own names on 22 December 07:27, from a copy whose theory files are byte-identical to `CR/isabelle/`:
+`Finished Consensus_Coupling (0:00:56 elapsed time, 0:01:56 cpu time, factor 2.08)` (9 theories),
+`Finished Consensus_Release_A (0:04:35 elapsed time, 0:11:49 cpu time, factor 2.58)` (49 theories; it now names
+`Consensus_Coupling` in a `sessions` line, for `Round_Joint`). The files and the two session entries are in
+`CR/isabelle/` and its `ROOT`; that tree is not committed. Parts still in work when this was written are marked
+"in work"; a dated addition below this section says how each ended.
+
+### Theorem names, by sentence of the rewrite (`rewrite/NOTES.md` section 3)
+
+| Piece | Theory: theorems | The paper may state | The paper must not state |
+|---|---|---|---|
+| Seed hash as a random oracle inside the late-corruption game | `Secrecy_Adaptive_Hash`: `adaptive_hash_hop`, `adaptive_hash_secrecy`, `adaptive_hash_secrecy_ind`; `Secrecy_Adaptive_Hash_GGM`: `adaptive_hash_secrecy_ggm`; instances `ex_hash`, `ex_hash_ggm` | machine-checked. The adversary sees with every key a hash of its seed, queries the hash before and after the ciphertext, opens seeds or tree nodes after the ciphertext. Bound: the late-corruption bound for plain IND-CPA (encapsulation key only), plus per key not opened from the start 2(n + q_H)/2^256 and, with tree-derived seeds, two tree advantages for the path to that key. One hiding term per honest key and challenge bit; no named hiding term is left | that the tree costs nothing for the hash (it costs one tree term per honest key and bit); quantum queries |
+| Policy chosen after the keys | `Secrecy_Adaptive_Hash_Policy`: `policy_secrecy`, `hp_split`; instance `ex_pol` | machine-checked: for a sender that chooses, after seeing the keys, among n policies of one shape (same gates and leaf positions, any committed key at any leaf), the bound is the sum of the fixed-policy bounds over the n policies. The bound in the number of honest committed keys is proved on paper only (below); its mechanization is in work | "the number of honest committed keys replaces the number of leaves" as a checked statement, unless the addition below says it was checked |
+| Several ciphertexts under late corruption | none yet (in work) | "on paper" stays: the argument of `pqtr-a-late-corruption.md` 5.4 | "machine-checked", unless the addition below says so |
+| Tickets with the seed-leaf hash as an oracle | `Hash_Inline`; `Tickets_Hash`: `hticket_static`, `hticket_adaptive_secrecy`, `hmulti_hybrid`, `hticket_multi_secrecy` | machine-checked. Ticket named by the adversary after it has seen every table: the sum over the 2^bits tickets of the envelope's random-oracle bound under plain IND-CPA, the tree terms, and 2·m·(m + c + m·2^bits + q_H)/2^256 (m honest, c corrupted roster members). n + 1 ciphertexts to tickets of one tag under one policy: n + 1 times that, q_H enlarged by n. The hiding term is closed and counted once per honest member and bit: "two hiding terms per key" and the count of eight go | a policy per challenge (in work) |
+| Tickets under late corruption | `Tickets_Late`: `ticket_late_secrecy`, `cov_master`, `policy_members`, `cov_other_ticket`, `cov_release`, `cov_lane`, `cov_outcome`, `kept_state` | machine-checked for a ticket fixed before the keys: members are corrupted adaptively after the ciphertext; a member that has not resolved the lane counts against the policy; a member that has resolved it, other tickets' keys and releases that spare the ticket cost nothing. The same for a ticket named by the adversary is in work | the ticket named after the tables together with corruption after the ciphertext, unless the addition below says so |
+| Summed release, a member corrupted between its key and its release | `Route_M_Late`: `late_static`, `late_split`, `late_secure`, `late_ind_cca`; instance in `Route_M_Late_Instance`. The bound without the factor (pad as a random oracle) is in work | machine-checked with a factor: the advantage is at most the static bound summed over the sets of fewer than t members that contain the initially corrupted ones (5 sets at n = 4, t = 2; 99 at n = 7, t = 5; 7,099 at n = 13, t = 9). The code's pad is already a hash of the KEM secret, the order digest and the member's position (no code change was needed); the checked proof of `late_ind_cca` uses it as a PRF | a bound independent of the committee size, unless the addition below says so; late corruption with the code's key tree, dealer seed and signed release |
+| Summed release, interleaved tags | `Route_M_Interleave`: `route_m_interleaved`, `route_m_interleaved_ind_cca` | machine-checked: sealings and batches of the tags in any order the adversary chooses, at the bound for tags in order (the sum over the tags of the single-tag bound), no premise on the adversary | interleaving with the keys of the tags from one tree per member (keys are independent per tag in the statement) |
+| Several ciphertexts per recipient key | `Recipient_Multi`: `recipient_multi`, `recipient_multi_cca`, `single_is_multi` | machine-checked: n ciphertexts to one recipient key, the recipient's decryption of everything else throughout: n times the single-ciphertext bound, each term for an explicit adversary | recipient anonymity |
+| The whole cascade | `Cascade_Whole`: `cascade_unlinkable`, `cascade_unlinkable_layer` (locale `cascade`; `hl` is `Cascade::hide` written out); instance in `Cascade_Instances` | machine-checked: one honest mixer at any position, the adversary plays every other mixer, sees every hidden value and chooses the honest mixer's batch; for N honest buyers no reassignment of their commitments is detected except with advantage at most N − 1 times the one-layer bound (a reassignment is a product of at most N − 1 swaps; the game takes the swaps as given) | robustness; privacy for a buyer whose item an adversary drops from the batch (the game ends there; the buyer must discard the list) |
+| Seed hashes of keys that decapsulate (code) | no theory; pqtr `48e58b3`, `12435bf`, `75e6bd0`, `25f2e2d`, `36f18b5` | the leaf of a `Sealed` tag commits the keys and one fixed value, no function of a seed; the mempool prototype's pad and private-delivery lanes are sealed lanes; no key of the crate or its dependents decapsulates before its seed is released. The model of such a key publishes the encapsulation key alone, which is what the code now publishes | a secrecy theorem for a ciphertext opened by t pads or by privately delivered keys (the mempool's two bindings have none) |
+| Ticket mutation list | `research/mutate_tickets.py` at `75e6bd0` | 68 mutations (7 re-anchored, 12 for the receipt rules of `7949932`, 8 for sealed tags): 68 killed, 0 survived, on the sources of `48e58b3` (equal to HEAD `d4ea99b` for the crate). One survivor of the first run of the new entries (`excerpt-dated-after-freeze`) got a test and was killed on re-run. The pass ran in two parts: 8 on one box under `swarm-build`, 60 in a build slot on the other; log of the 60 in `CR/lanes/L4-crypthol-games/consA-rest-logs/`. `tests/anon.rs` 1 passed, `tests/rows.rs` 3 passed, in one invocation with the library (95 tests) | |
+
+### The bound that is true for a policy chosen after the keys (rewrite's Result 5)
+
+Two statements, and the paper should say which is which.
+
+- *Machine-checked* (`policy_secrecy`): the sender chooses after the keys among n policies of one shape; the
+  bound is the sum over the n policies of the fixed-policy bound. It grows with the family, so it is of use for
+  a sender that picks among a few policies and says nothing for "any policy over the committed keys".
+- *Proved on paper* (`pqtr-a-late-corruption.md` 5.3): the bound of the late-corruption theorem with its sum
+  over the leaves of the policy replaced by a sum over the N honest committed keys in scope: for each such key
+  two IND-CPA advantages of explicit reductions, 2(q_P0 + q_P1)δ, the tree terms for the path to the key and,
+  with the seed hash as an oracle, the hiding term 2(n + q_H)/2^256; the two global terms are unchanged. The
+  argument: a reduction is indexed by a key, not by a leaf; it places its challenge key before the policy is
+  named and its challenge encapsulation at the leaf that holds that key, if the named policy has one; a policy
+  cannot hold a key twice (`Access::new` refuses a repeated key hash: read in `src/envelope.rs`), so the bad
+  events of a run are covered by the events of the keys in the named policy, and the union bound runs over
+  the N keys. What the mechanization needs beyond this is the game with the policy as a value of the run
+  (`report-isa-consA-rest.hash.md` section 6). So the rewrite's sentence "the number of honest committed keys in
+  scope replaces the number of leaves" is the true bound and stays "on paper"; beside it the paper can cite
+  `policy_secrecy` as the checked special case.
+
+### Pending-before-deposit items this closes or changes
+
+- Item 1 (ticket mutation list): closed, numbers above; the footnote of the test table can go.
+- Item 2 (seed hashes of ticket keys that decapsulate): closed on the code side as above; no theorem is claimed.
+- Item 3 (checked theory still open): see the table; what is left open is listed in the lane report's last
+  section.
+- Item 7 (test counts): pqtr-sched at `48e58b3`: lib 48, tickets 17, anon 1, rows 3, extensions 12, protocol 11,
+  erasure 3, none failed.
+- Item 10 (README sentence): the sentence is replaced by a list of what is machine-checked and what is not (see the addition below for the commit).
