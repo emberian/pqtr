@@ -1,0 +1,128 @@
+[
+ {
+  "tag": "mmCipher-128 keys: MLWE n=m=4*256, q=2^25-2^12+1, ternary",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 33550337,
+  "m": 1024,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "T"
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid"
+  ]
+ },
+ {
+  "tag": "mmCipher-128 hint-reduced: MLWE n=1024, m=(4+1024)*256, q=2^25-2^12+1, D(7.888)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 33550337,
+  "m": 263168,
+  "Xs": [
+   "D",
+   7.888
+  ],
+  "Xe": [
+   "D",
+   7.888
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid"
+  ]
+ },
+ {
+  "tag": "compact-wrap N_max=2048: hint-reduced MLWE n=1024, m=(4+2048)*256, q=2^25-2^12+1, D(7.888)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 33550337,
+  "m": 525312,
+  "Xs": [
+   "D",
+   7.888
+  ],
+  "Xe": [
+   "D",
+   7.888
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid"
+  ]
+ },
+ {
+  "tag": "compact-wrap N_max=2048 at q~2^26: keys ternary n=m=1024, q=67104769",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 67104769,
+  "m": 1024,
+  "Xs": [
+   "T"
+  ],
+  "Xe": [
+   "T"
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid"
+  ]
+ },
+ {
+  "tag": "compact-wrap N_max=2048 at q~2^26: hint-reduced n=1024, m=(4+2048)*256, D(7.888)",
+  "kind": "lwe",
+  "n": 1024,
+  "q": 67104769,
+  "m": 525312,
+  "Xs": [
+   "D",
+   7.888
+  ],
+  "Xe": [
+   "D",
+   7.888
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid"
+  ]
+ }
+]

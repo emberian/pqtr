@@ -1,0 +1,75 @@
+sage.all: <sage-10.9>/local/lib/python3.14/site-packages/sage/all.py estimator: <scratch>/runs/amber_head/estimator/estimator/__init__.py
+## instance LWEParameters(n=2048, q=1125899906842624, Xs=D(σ=1.00), Xe=D(σ=1.00), m=6144, tag='ciphertext')
+##   arora-gb       rop=2^inf  {}
+##   bkw            rop=2^371.85  {}
+##   usvp           rop=2^134.16  {'beta': 362, 'd': 3958}
+##   bdd            rop=2^133.17  {'beta': 358, 'd': 4006, 'eta': 386}
+##   bdd_hybrid     rop=2^133.20  {'beta': 358, 'd': 4069, 'zeta': 0, 'eta': 386}
+##   bdd_mitm_hybrid rop=2^249.70  {'beta': 363, 'd': 4088, 'zeta': 0, 'eta': 2}
+##   dual           rop=2^136.34  {'beta': 366, 'd': 4099}
+##   dual_hybrid    rop=2^133.61  {'beta': 356, 'zeta': 10}
+##   (took 459s)
+## instance LWEParameters(n=2048, q=1125899906842624, Xs=D(σ=0.61), Xe=D(σ=0.61), m=2048, tag='public key')
+##   arora-gb       rop=2^inf  {'zeta': 0}
+##   bkw            rop=2^370.47  {}
+##   usvp           rop=2^130.26  {'beta': 348, 'd': 3895}
+##   bdd            rop=2^129.28  {'beta': 344, 'd': 3952, 'eta': 372}
+##   bdd_hybrid     rop=2^129.30  {'beta': 344, 'd': 4014, 'zeta': 0, 'eta': 372}
+##   bdd_mitm_hybrid rop=2^238.78  {'beta': 349, 'd': 4033, 'zeta': 0, 'eta': 2}
+##   dual_hybrid    rop=2^128.89  {'beta': 339, 'zeta': 20}
+##   (took 550s)
+## instance LWEParameters(n=2048, q=1125899906842624, Xs=D(σ=1.00), Xe=D(σ=1.00), m=6144, tag='ciphertext')
+##   arora-gb       rop=2^inf  {}
+##   bkw            rop=2^371.85  {}
+##   usvp           rop=2^134.16  {'beta': 362, 'd': 3958}
+##   bdd            rop=2^133.17  {'beta': 358, 'd': 4006, 'eta': 386}
+##   bdd_hybrid     rop=2^133.20  {'beta': 358, 'd': 4069, 'zeta': 0, 'eta': 386}
+##   bdd_mitm_hybrid rop=2^249.70  {'beta': 363, 'd': 4088, 'zeta': 0, 'eta': 2}
+##   dual           rop=2^136.34  {'beta': 366, 'd': 4099}
+##   dual_hybrid    rop=2^133.61  {'beta': 356, 'zeta': 10}
+##   (took 277s)
+## instance LWEParameters(n=2048, q=1125899906842624, Xs=D(σ=0.72), Xe=D(σ=0.72), m=2048, tag='public key')
+##   arora-gb       rop=2^inf  {'zeta': 0}
+##   bkw            rop=2^370.91  {}
+##   usvp           rop=2^131.41  {'beta': 352, 'd': 4007}
+##   bdd            rop=2^130.50  {'beta': 348, 'd': 3971, 'eta': 380}
+##   bdd_hybrid     rop=2^130.52  {'beta': 348, 'd': 4030, 'zeta': 0, 'eta': 380}
+##   bdd_mitm_hybrid rop=2^244.94  {'beta': 353, 'd': 4049, 'zeta': 0, 'eta': 2}
+##   dual_hybrid    rop=2^130.32  {'beta': 344, 'zeta': 20}
+##   (took 481s)
+## instance LWEParameters(n=4096, q=1125899906842624, Xs=D(σ=0.50), Xe=D(σ=0.50), m=12288, tag='ciphertext')
+##   arora-gb       rop=2^inf  {'zeta': 0}
+##   bkw            rop=2^622.48  {}
+##   usvp           rop=2^276.49  {'beta': 869, 'd': 7720}
+##   bdd            rop=2^275.13  {'beta': 863, 'd': 7824, 'eta': 900}
+##   bdd_hybrid     rop=2^275.14  {'beta': 863, 'd': 7890, 'zeta': 0, 'eta': 900}
+##   bdd_mitm_hybrid rop=2^496.20  {'beta': 869, 'd': 7477, 'zeta': 437, 'eta': 2}
+##   dual_hybrid    rop=2^267.18  {'beta': 831, 'zeta': 10}
+##   (took 1047s)
+## instance LWEParameters(n=4096, q=1125899906842624, Xs=D(σ=0.43), Xe=D(σ=0.43), m=4096, tag='public key')
+##   arora-gb       rop=2^inf  {'zeta': 0}
+##   bkw            rop=2^607.23  {}
+##   usvp           rop=2^273.97  {'beta': 860, 'd': 7694}
+##   bdd            rop=2^272.62  {'beta': 854, 'd': 7836, 'eta': 891}
+##   bdd_hybrid     rop=2^272.62  {'beta': 854, 'd': 7859, 'zeta': 0, 'eta': 891}
+##   bdd_mitm_hybrid rop=2^380.46  {'beta': 861, 'd': 7285, 'zeta': 598, 'eta': 2}
+##   dual_hybrid    rop=2^263.68  {'beta': 819, 'zeta': 0}
+##   (took 908s)
+## instance LWEParameters(n=4096, q=1125899906842624, Xs=D(σ=0.50), Xe=D(σ=0.50), m=12288, tag='ciphertext')
+##   arora-gb       rop=2^inf  {'zeta': 0}
+##   bkw            rop=2^622.48  {}
+##   usvp           rop=2^276.49  {'beta': 869, 'd': 7720}
+##   bdd            rop=2^275.13  {'beta': 863, 'd': 7824, 'eta': 900}
+##   bdd_hybrid     rop=2^275.14  {'beta': 863, 'd': 7890, 'zeta': 0, 'eta': 900}
+##   bdd_mitm_hybrid rop=2^496.20  {'beta': 869, 'd': 7477, 'zeta': 437, 'eta': 2}
+##   dual_hybrid    rop=2^267.18  {'beta': 831, 'zeta': 10}
+##   (took 414s)
+## instance LWEParameters(n=4096, q=1125899906842624, Xs=D(σ=0.43), Xe=D(σ=0.43), m=4096, tag='public key')
+##   arora-gb       rop=2^inf  {'zeta': 0}
+##   bkw            rop=2^605.64  {}
+##   usvp           rop=2^273.97  {'beta': 860, 'd': 7683}
+##   bdd            rop=2^272.61  {'beta': 854, 'd': 7788, 'eta': 891}
+##   bdd_hybrid     rop=2^272.62  {'beta': 854, 'd': 7859, 'zeta': 0, 'eta': 891}
+##   bdd_mitm_hybrid rop=2^378.93  {'beta': 861, 'd': 7282, 'zeta': 601, 'eta': 2}
+##   dual_hybrid    rop=2^263.68  {'beta': 819, 'zeta': 0}
+##   (took 521s)

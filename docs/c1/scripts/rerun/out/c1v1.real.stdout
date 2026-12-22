@@ -1,0 +1,48 @@
+=== K8_TIGHT_128 (2026/021 conventions) (n=100, t=67, f=33, active_v3s=False) ===
+  q = 9007199254740481 (0x1ffffffffffe01, log2=53.0000, q mod 512 = 1, psi = 5304589329351765)
+  beta = 2^42, M_decomp = 1024, Q_rel = 2^46
+  ModNTRU cond: sigma'_p' = 2^29.00 >= 2^27.88 -> True
+  sigma_0 (col d=256, w/ factor 2) = 1.731 (smoothing>=3.10: False) -> ek_bitsec = 129.3 (bdd)
+  sigma_0 (mat D=2048, w/ factor 2) = 0.612 -> ek_bitsec_mat = 121.7 (dual_hybrid)
+  ct_bitsec (sigma_r=1.5) = 128.3 (bdd)
+  msis_bitsec (2*B_z=2^47.73 < q=True) = 160.2 (lattice)
+  B_z = 2^46.73, noise_gauss = 2^50.25, noise_bd = 2^48.54
+  noise_total = 2^50.64 vs q/4 = 2^51.00 (margin = -0.36 bits, OK=True)
+  Sizes: mpk=61504 B (60.1 KiB), ct_kem=31328 B (30.6 KiB), Pre=(32B cmt + 13568 B), Rel=40704 B (compact=27136 B)
+
+=== K9_PROVABLE_TIGHT_128 (n=100, t=67, f=33, active_v3s=False) ===
+  q = 72057594037913089 (0xffffffffffc601, log2=56.0000, q mod 512 = 1, psi = 20820860991964563)
+  beta = 2^44, M_decomp = 2048, Q_rel = 2^46
+  ModNTRU cond: sigma'_p' = 2^31.00 >= 2^29.38 -> True
+  sigma_0 (col d=256, w/ factor 2) = 3.284 (smoothing>=3.10: True) -> ek_bitsec = 143.4 (bdd)
+  sigma_0 (mat D=2048, w/ factor 2) = 1.101 -> ek_bitsec_mat = 134.9 (bdd)
+  ct_bitsec (sigma_r=1.25) = 135.8 (bdd)
+  msis_bitsec (2*B_z=2^50.40 < q=True) = 172.3 (lattice)
+  B_z = 2^49.40, noise_gauss = 2^53.43, noise_bd = 2^51.35
+  noise_total = 2^53.74 vs q/4 = 2^54.00 (margin = -0.26 bits, OK=True)
+  Sizes: mpk=83008 B (81.1 KiB), ct_kem=37248 B (36.4 KiB), Pre=(32B cmt + 16128 B), Rel=48384 B (compact=32256 B)
+
+=== K10_ACTIVE_V3S_128 (n=100, t=67) (n=100, t=67, f=33, active_v3s=True) ===
+  q = 2305843009213687297 (0x1fffffffffffe601, log2=61.0000, q mod 512 = 1, psi = 502364153934162438)
+  beta = 2^49, M_decomp = 2048, Q_rel = 2^46
+  ModNTRU cond: sigma'_p' = 2^33.34 >= 2^31.88 -> True
+  sigma_0 (col d=256, w/ factor 2) = 3.318 (smoothing>=3.10: True) -> ek_bitsec = 146.1 (bdd)
+  sigma_0 (mat D=2048, w/ factor 2) = 1.074 -> ek_bitsec_mat = 137.8 (bdd)
+  ct_bitsec (sigma_r=0.85) = 136.3 (bdd)
+  msis_bitsec (2*B_z=2^55.94 < q=True) = 168.8 (lattice)
+  B_z = 2^54.94, noise_gauss = 2^58.49, noise_bd = 2^55.70
+  noise_total = 2^58.68 vs q/4 = 2^59.00 (margin = -0.32 bits, OK=True)
+  Sizes: mpk=118464 B (115.7 KiB), ct_kem=47232 B (46.1 KiB), Pre=(32B cmt + 19520 B), Rel=58560 B (compact=39040 B)
+
+=== K10_ACTIVE_V3S_N2000 (n=2000, t=1334) (n=2000, t=1334, f=666, active_v3s=True) ===
+  q = 4611686018427379201 (0x3fffffffffffde01, log2=62.0000, q mod 512 = 1, psi = 2873993007009568492)
+  beta = 2^50, M_decomp = 2048, Q_rel = 2^38
+  ModNTRU cond: sigma'_p' = 2^33.66 >= 2^32.38 -> True
+  sigma_0 (col d=256, w/ factor 2) = 3.251 (smoothing>=3.10: True) -> ek_bitsec = 143.3 (bdd)
+  sigma_0 (mat D=2048, w/ factor 2) = 1.033 -> ek_bitsec_mat = 135.2 (bdd)
+  ct_bitsec (sigma_r=1.0) = 135.0 (bdd)
+  msis_bitsec (2*B_z=2^56.57 < q=True) = 167.7 (lattice)
+  B_z = 2^55.57, noise_gauss = 2^59.35, noise_bd = 2^57.35
+  noise_total = 2^59.67 vs q/4 = 2^60.00 (margin = -0.33 bits, OK=True)
+  Sizes: mpk=121664 B (118.8 KiB), ct_kem=49184 B (48.0 KiB), Pre=(32B cmt + 19840 B), Rel=59520 B (compact=39680 B)
+

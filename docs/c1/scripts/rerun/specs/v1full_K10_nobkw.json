@@ -1,0 +1,108 @@
+[
+ {
+  "tag": "v1 K10 ek col (n=m=2560, sigma0=3.318)",
+  "kind": "lwe",
+  "n": 2560,
+  "q": 2305843009213616129,
+  "m": 2560,
+  "Xs": [
+   "D",
+   3.318
+  ],
+  "Xe": [
+   "D",
+   3.318
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid",
+   "lattice",
+   "rough_lattice"
+  ]
+ },
+ {
+  "tag": "v1 K10 ct (n=2560, m=3n+256, sigma_r=0.85)",
+  "kind": "lwe",
+  "n": 2560,
+  "q": 2305843009213616129,
+  "m": 7936,
+  "Xs": [
+   "D",
+   0.85
+  ],
+  "Xe": [
+   "D",
+   0.85
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid",
+   "lattice",
+   "rough_lattice"
+  ]
+ },
+ {
+  "tag": "v1 K10 ek mat (n=m=2560, sigma0=1.074)",
+  "kind": "lwe",
+  "n": 2560,
+  "q": 2305843009213616129,
+  "m": 2560,
+  "Xs": [
+   "D",
+   1.074
+  ],
+  "Xe": [
+   "D",
+   1.074
+  ],
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid",
+   "lattice",
+   "rough_lattice"
+  ]
+ },
+ {
+  "tag": "v1 K10 MSIS (n=2560, m=3n, 2B_z)",
+  "kind": "sis",
+  "n": 2560,
+  "q": 2305843009213616129,
+  "m": 7680,
+  "length_bound": 6.91288518514893e+16,
+  "norm": 2,
+  "attacks": [
+   "usvp",
+   "bdd",
+   "dual",
+   "rough_usvp",
+   "arora-gb",
+   "dual_hybrid",
+   "rough_dual_hybrid",
+   "bdd_hybrid",
+   "bdd_mitm_hybrid",
+   "lattice",
+   "rough_lattice"
+  ]
+ }
+]

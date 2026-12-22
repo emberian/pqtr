@@ -1,0 +1,187 @@
+# C1 v2 — corrected specification (Profile R)
+
+Status: design for implementation. It replaces `docs/c1/definitions_and_games.md` §1–2 for new code. The v1 documents are left unchanged.
+Tags: [READ] source and location; [RAN] command and result; [INFERRED] our own reasoning.
+This document was written by the auditor of v1 (the L20 audit, finding labels P0-1 … P2 below), after the audit.
+
+## 0. What changed from v1, and why
+
+| # | v1 | v2 | Reason (audit finding) |
+|---|---|---|---|
+| 1 | t = 2f+1 | **t = f+1** | Reed–Solomon (RS) radius ⌊(n−t)/2⌋ = f/2 < f broke three steps: the master public key, w, and the key (P0-1, P0-3). At t = f+1 the radius is f. |
+| 2 | B̂ from the first t vk_i (code); RS "or complaints" (spec) | P_B accepted only when ≥ 2f+1 broadcast vk_i lie on one degree-f polynomial | One corrupt vk hijacked mpk [RAN `audit_dkg_single_corrupt_vk_hijacks_master_key`] |
+| 3 | rank k = 8–10 over d = 256, k×k "ModNTRU" H₂(id) | **rank 1 over d = 4096**, ring NTRU h(id) ∈ R_q, as in 2026/021 at a larger degree | The k×k trapdoor in v1 had no source (P1-5). d = 2048 is too weak at the q the dealing slack forces (params.md §2) |
+| 4 | ω on Prevote/Precommit per (h, view); Precommit "certifies H(w)" (circular) | **ω and ζ only after local decision**, one pool per height; w fixed by 2f+1 agreeing ω | Circularity (P1-1); erase-on-timeout vs Tendermint's commit rule (P1-2); L19 §2.1 |
+| 5 | Unauthenticated `FinalityCert` | Decision certificate = 2f+1 consensus signatures; W-certificate = 2f+1 signed ω on one polynomial | [RAN `audit_commit_mode_release_accepts_unauthenticated_steered_cert`] (P1-3) |
+| 6 | C1-Fork2 (8-bit shift) and fork claims | **Dropped.** No fork claims | At t = f+1, any f+1 colluders hold S anyway. Forks need f+1. Fork2 was broken [RAN `audit_fork2_shift_collision_grinding_recovers_s`] (P1-4) |
+| 7 | VerParity as robustness | RS decoding at radius f, plus attribution after decoding. VerParity optional, an erasure pre-filter only | Kernel-preserving errors pass VerParity (P0-3) |
+| 8 | V3S, 64 projections | **384 projections**, Fiat–Shamir bound to the session | ENP24 uses 256 for 2^{-128} per challenge; 64 is grindable (P1-6) |
+| 9 | ν_b > 0 (bit-dropped public key) | **ν_b = 0** | The MLWE step was applied to B̂_full while encryption used the dropped B̂ (P2). At rank 1, b is a single ring element, so this costs 31 KB |
+| 10 | Claimed |C| ≤ t−1 | Proved for |C| ≤ f, static, active | P0-2 |
+
+## 1. Threshold decision: t = f+1, and what it buys and costs
+
+Setting: n ≥ 3f+1 validators, at most f Byzantine (the consensus bound). The sharing degree is t−1 = f.
+
+**Why f+1.** For any sharing with errors at up to f positions among n = 3f+1 points, two degree-(t−1) polynomials can each agree with 2f+1 points only if t−1 ≥ f+1 [INFERRED; L12 §2.1 gives the same fact for degree 2f, READ]. So:
+- for t ≤ f+1, "2f+1 points on one polynomial" certifies the true polynomial: at least f+1 of those points are honest and determine it;
+- for t ≥ f+2, no rule based only on agreement can resolve f errors.
+
+Without per-share verification, f+1 is the largest robust threshold [INFERRED].
+- v1's t = 2f+1 had no affordable per-share verification for ω (ω is linear in pool shares with an identity-dependent map) or for ζ (ζ contains the long-term [S]_i·c0). L12 notes that its own commit-and-fingerprint Route F "does not carry to … C1" [READ L12 §3.2, last bullet].
+
+**Secrecy against coalitions.**
+- Active, static |C| ≤ f: secure (theorem.md Theorem 1).
+- Passive (honest-but-curious, bribed, or compromised key storage), up to t−1 = f: covered by the same theorem.
+- Any f+1 validators who pool their long-term shares reconstruct the master trapdoor S. That is a silent, total, permanent break of every past and future ciphertext under this mpk.
+  - This is the same collusion level as threshold ML-KEM with L9's degree-f generation (L12 §4.2 rung G0) [READ].
+  - It is **below L19's recommendation** of release at the finalization quorum 2f+1 for bribery cost [READ L19 §6 item 2].
+  - Mitigations that are in scope:
+    - epoch re-keying (a new DKG every E heights bounds the loss to one epoch);
+    - proactive resharing of S without changing mpk (degree-f resharing is linear; not specified here);
+    - value caps per epoch.
+- **Profile Q (t = 2f+1) is not specified as secure here.** §11 lists what would make it work.
+
+## 2. Algebra
+
+- R = Z[X]/(X^d + 1), d = 4096. Prime q ≡ 1 (mod 2d), q < 2^62 (params.md §3: q ≈ 2^61). R_q = R/qR.
+- Decomp_β : Z_q → Z×Z as in v1 [READ defs §2]: c = β·c0 + c1, |c1| ≤ β/2, |c0| ≤ M := ⌈(q−1)/(2β)⌉. Applied coefficient-wise.
+- Random oracles, domain-separated: H_a (a ∈ R_q from a seed), H_t (t ∈ R_q), H_id (id ↦ h_id ∈ R_q), G_fo, H_R (V3S challenge matrices).
+- Trapdoor shape (2026/021 Eq. (6) [READ 021 §3]):
+  - A = [1 | a | b] ∈ R_q^{1×3}, with b = β − (a·s + s′), s, s′ ∈ R;
+  - s̃ = (s′, s, 1)ᵀ, so A·s̃ = β;
+  - F_id = [1 | a | b | h_id].
+- **Identity block trapdoor.** In the proof only, h_id for id ≠ id* is a ring-NTRU public key g·f^{-1} with a Falcon-style basis T_id of Λ⊥([1 | h_id]), ‖T_id‖_GS ≤ 1.17·√q.
+  - This is 2026/021 Lemma 6 / Def. 1 [READ 021 l.351-372], instantiated at degree 4096.
+  - The NTRUSolve completion is the standard field-norm recursion. Falcon specifies it for n ≤ 1024; the recursion is degree-generic [INFERRED]. It is needed only by the security reduction, never by the protocol, so the implementer does not have to build it. A test vector at d = 4096 is still requested (tests.md R-12) to show the reduction's object exists.
+
+## 3. Roles and phases
+
+| Phase | When | Who | Messages |
+|---|---|---|---|
+| DKG | once per epoch, synchronous (ENP24's model) | all n | V3S dealings, complaints, vk_i |
+| Prep(π) | ahead of time (window of W heights), or on demand | committee V_π, f+1 distinct validators | V3S dealings of p_π |
+| Consensus for h | unchanged Tendermint | all | proposals, votes, decision certificate DC_h |
+| Pre(h) | after local decision of h | every validator | signed ω_i(h) |
+| W-cert(h) | when 2f+1 consistent ω(h) are seen | anyone | none (derived) |
+| Rel(h) | after DC_h and W-cert(h) | every validator | signed ζ_i(h) |
+| Comb(h) | anyone | — | none (derived) |
+
+**Pool assignment: one pool per height.** π = π(h) is a deterministic function of h, e.g. π(h) = h within the epoch. Rounds do not consume pools. Pools are never bound to a round, so view changes neither burn pools nor create late-commit hazards (§6).
+
+## 4. DKG (per epoch)
+
+1. **Seeds.** Commit-reveal salt over the qualified dealer set gives ρ_a, ρ_t; a = H_a(ρ_a), t = H_t(ρ_t) [READ ENP24 Alg. 7–9 pattern].
+2. **Dealing.** Each dealer j samples s_j, s′_j ← D_{R, σ_s,deal} and deals degree-f Shamir shares at nonzero points α_i, with an ENP24 V3S proof.
+   - It uses l_V3S = 384 ternary projections.
+   - The Fiat–Shamir challenge is H_R("c1v2/dkg", epoch, j, root_j).
+   - The norm bound is as in ENP24 Alg. 2.
+   - Complaints follow ENP24 Alg. 8–9: a valid complaint disqualifies the dealer. A complaint opens only the complainer's own leaf, which is a share the adversary already holds if the complainer is corrupt.
+   - Qualified set: V_dkg, |V_dkg| ≥ n − f.
+3. **Aggregation.** [s]_i = Σ_{j∈V_dkg} [s_j]_i, and likewise [s′]_i.
+4. **Verification shares.** Each validator broadcasts the signed value vk_i := [s′]_i + a·[s]_i ∈ R_q.
+5. **Public key (fixes P0-1).** Let P_B be the unique polynomial of degree ≤ f that agrees with at least 2f+1 of the broadcast vk_i.
+   - Decoding: Berlekamp–Welch or Gao over all received vk_i, accepted only if the agreement is ≥ 2f+1.
+   - Then b := β − P_B(0).
+   - Liveness: under the DKG's synchrony all 2f+1 honest vk_i arrive.
+   - Uniqueness: two degree-f polynomials share at most f points, so at most one polynomial has 2f+1 agreements among n = 3f+1 points, and it contains ≥ f+1 honest points, so it is the honest one [INFERRED].
+   - Any signed vk_j off P_B is evidence against j.
+6. **Output.** mpk = (ρ_a, ρ_t, b), with b at full precision (ν_b = 0); sk_i = ([s′]_i, [s]_i). vk_i = P_B(α_i) may be kept for the optional VerParity filter. Publishing all vk_i leaks nothing beyond b [INFERRED, L20 audit §6: P_B's higher coefficients are a′_l + a·a_l, with a′_l uniform].
+
+**The implementation must not** interpolate P_B from any fixed subset (P0-1).
+
+## 5. Prep(π) (per pool, identity-independent)
+
+1. Committee V_π: f+1 distinct validators, chosen by a public rule such as round-robin. At least one is honest.
+2. Each dealer j ∈ V_π samples p0_j, p1_j ← D_{R, σ_p,deal} and p3_j ← D_{R, σ_p′,deal}.
+   - It deals degree-f Shamir shares of each, with two separate V3S proofs: one for (p0, p1) at width σ_p,deal and one for p3 at σ_p′,deal, keeping each block isotropic [READ v1 code dkg.rs:671 does the same].
+   - It uses l_V3S = 384 and challenge H_R("c1v2/prep", epoch, π, j, root).
+3. Complaints as in the DKG. The qualified set V_π^q (≥ 1 honest) is fixed by a decided block, or by a signed quorum certificate of 2f+1 acknowledgements.
+4. State: st_{i,π} = ([p0]_i, [p1]_i, [p3]_i), summed over V_π^q. Status: `Unused`.
+5. Optional bandwidth saving (implementation choice): PRG-seeded shares for f recipients.
+
+## 6. Consensus integration (Tendermint; L19 §2.1)
+
+- The key name is id_h = (chain_id, epoch, h, X), where X is the outcome digest of the block decided at height h. The sender cannot know the round, so by L19 §2.1's general rule **nothing key-related may ride on a vote of height h**. Release happens after local decision [READ L19 §2.1 "Where the sender must name the key without knowing the round, release after local decision"; L12 §1.3].
+- v2 goes one step further: **ω is also sent only after local decision.** ω is not key material, but sending it before decision is what caused v1's two-w-per-pool and steering problems.
+- **Decision certificate DC_h** = the proposal digest for (h, r*, v) plus 2f+1 valid consensus signatures on PRECOMMIT(h, r*, id(v)) for some round r*. The Tendermint decision rule accepts any round r*, and DC_h may arrive late [READ arXiv:1807.04938 Alg. 1, via L12 §1.3].
+  - Every validator, combiner and light client verifies DC_h's signatures. Signatures are post-quantum (ML-DSA in the reference profile).
+  - X = X(v) is derived from the decided block, never taken from the message.
+- **Pool lifetime.** st_{i,π(h)} is kept until validator i has sent Rel(h), then erased. **There is no erasure on view timeout.** Because pools belong to heights rather than rounds, a decision in any round r* (including one delivered after the validator moved to r*+1) finds the pool intact.
+  - v1's per-(h, view) pools with erase-on-timeout let an f-coalition make a decided height unreleasable (P1-2).
+- **Message carriage.** Two options, equally secure:
+  - (a) **Standalone.** PreMsg(h) right after local decision; RelMsg(h) once W-cert(h) is known. Release latency: decision + 2 message delays.
+  - (b) **Pipelined into h+1**, the CometBFT vote-extension pattern. ω_i(h) is carried on validator i's prevotes of height h+1; ζ_i(h) on its precommits of h+1. By its h+1 precommit a validator has seen 2f+1 h+1 prevotes, but they may include corrupt ω, so it attaches ζ only once W-cert(h) holds and otherwise sends ζ standalone. Release completes with the decision of h+1, with zero added consensus messages.
+  - **Vote validity must never depend on ω or ζ validity.** An extension that fails to decode is ignored, not a reason to reject the vote. Otherwise f validators gain a veto (P0-3, griefing).
+- **Latency cost versus v1's claim.** v1 claimed release at decision + 1 delay, but its precommit step was circular (P1-1). v2 releases at decision + 2 delays (a), or one block later at no extra messages (b).
+
+## 7. Pre(h): ω after decision
+
+On local decision with a verified DC_h, validator i:
+1. derives id_h and h_id = H_id(id_h);
+2. checks st_{i,π(h)} is `Unused`, or `Locked(id_h)` for a retransmission; otherwise aborts and alarms;
+3. sets the status to `Locked(id_h)`;
+4. computes ω_i = [p0]_i + a·[p1]_i + h_id·[p3]_i ∈ R_q;
+5. sends PreMsg = Sign_i(h, π(h), id_h, digest(DC_h), ω_i).
+
+**W-certificate.** WC_h is a set of ≥ 2f+1 PreMsgs for (h, id_h) from distinct validators whose ω values lie on one polynomial W of degree ≤ f. It defines w_h := W(0).
+- With |C| ≤ f, W is unique and equals the honest polynomial; the argument is as in §4 step 5. So w_h = w_true (= L_id·p_π), and Δw = 0 always [INFERRED].
+- Decoding: collect PreMsgs and run Berlekamp–Welch on everything received; accept once agreement is ≥ 2f+1.
+- Liveness: all 2f+1 honest PreMsgs eventually arrive (partial synchrony, after GST).
+- A signed ω_j off W is attributable evidence.
+
+**Why no commitment is needed.** v1's C1-Commit stopped corrupt validators from choosing ω′ after seeing honest ones. At t = f+1 a corrupt polynomial can gather at most f honest + f corrupt = 2f < 2f+1 points, so steering is impossible regardless of order [INFERRED]. v1's Attack 1 needed 34 + 33 = 67 agreements at degree 66 [READ v1 proof §1.1].
+
+**One identity per pool.** Honest validators send ω for pool π(h) only for the decided id_h, and consensus safety (|C| ≤ f) gives a unique decided id_h. So the adversary learns at most one w per pool, and the pool is never re-locked to another identity. This is exactly what v1's Hyb_4 silently assumed (P0-2) [INFERRED].
+
+## 8. Rel(h): one message after decision
+
+Given verified DC_h and WC_h, validator i:
+1. computes (c0, c1) := Decomp_β(t − w_h);
+2. computes z0_i := [p0]_i + [s′]_i·c0, z1_i := [p1]_i + [s]_i·c0, z3_i := [p3]_i;
+3. erases st_{i,π(h)} (status `Consumed`);
+4. sends RelMsg = Sign_i(h, id_h, digest(DC_h), digest(WC_h), z1_i, z3_i).
+   - z0_i is sent only in the "full" format, used by the optional VerParity pre-filter.
+   - The compact format (z1, z3) suffices, because the first block is recovered algebraically (v1 §2.7, unchanged and sound [RAN v1 tests]).
+
+ζ_i depends on no co-releaser set (releaser-oblivious). No other condition triggers Rel: no unsigned or self-assembled certificate (P1-3).
+
+## 9. Comb(h): robust and attributable
+
+Input: any set of RelMsgs for (h, id_h).
+1. Treat each coordinate of (z1, z3) as an interleaved RS codeword of degree ≤ f over the senders' evaluation points.
+2. Decode with a common error locator (Berlekamp–Welch or Gao on random linear combinations of columns, then verify on all columns, as v1 `decode_joint_rs`).
+3. Accept the polynomial when ≥ 2f+1 received shares agree with it.
+4. Set (z1, z3) := the value at 0, then z_full0 := t − a·z1 − b·c0 − h_id·z3 (mod± q).
+5. Return z̄ = (z_full0, z1, c0, z3) if KeyValid holds: F_id·z̄ = t and ‖z̄‖₂ ≤ B_z. Any RelMsg off the accepted polynomial is signed evidence against its sender.
+
+Guarantee (theorem.md Theorem 3): with |C| ≤ f, Comb succeeds once all honest RelMsgs have arrived. Corrupt senders may send nothing, garbage, or kernel-preserving shifts; at degree f all of these are within radius (2e + s ≤ 2f).
+
+VerParity (optional): with vk_i and ω_i available, drop shares failing z0 + a·z1 + h_id·z3 = ω + vk·c0 before decoding. This only reduces decoding work; correctness does not rely on it.
+
+## 10. Encryption and decryption
+
+As v1 §2.3 and §2.8, specialised to rank 1 and ν_b = 0 [READ v1 defs §2.3, §2.8]:
+- Coins: (K, coins) = G_fo("c1v2/fo", H(mpk), id, msg).
+- Ciphertext:
+  - u0 = a·r + e0;
+  - u1 = ⌊b·r + e1⌉_{ν_u1};
+  - u2 = ⌊h_id·r + e2⌉_{ν_u2};
+  - v = ⌊t·r + e′ + Encode(msg)⌉_{ν_v}, of which only the first 256 coefficients are sent [READ 021 l.1685 coefficient dropping].
+- Dec: KeyValid, then decode v − (u0·z1 + u1·c0 + u2·z3), FO re-encryption check, then the key-committing AEAD.
+- G-CONS: v1 Proposition 1 carries over (the FO check plus min-entropy of u0).
+
+## 11. What would be needed for Profile Q (t = 2f+1)
+
+Recorded so that nobody ships t = 2f+1 believing it is covered. [INFERRED]
+
+1. **mpk.** Per-dealer public contributions b_j = a·s_j + s′_j, each checked by a projected-polynomial fingerprint under a beacon chosen after dealing (Route F style), with no reconstruction.
+   - This needs a per-dealer Hint-RLWE hybrid: secret width σ′_s per dealer, not √h·σ′_s, so σ_s,deal must rise to about 16.
+   - Cheap, because s·c0 ≪ p.
+2. **Release.** At degree 2f, syndrome decoding gives z ∈ z_naive + V with dim V ≤ f.
+   - The linear constraint F_id·z̄ = t removes the part of V outside ker F.
+   - What is left lies in ker F, where short vectors are MSIS solutions, so BDD in dimension ≈ f + 70 finds the unique short z̄ (L12 Route D, adapted).
+   - Plausible; unproven; unbuilt.
+3. **w — the missing piece.** At degree 2f, ω cannot be certified by agreement unless all n are present. A withholding validator forces a dealer-anchored dispute on every height. In that dispute the dealers of V_π open projected ω-polynomials under a post-ω beacon: about 4 MB and 2 extra delays per height.
+   - No cheaper mechanism is known to us.
+   - Until one exists, Profile Q has no guaranteed release.

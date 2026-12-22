@@ -1,0 +1,15 @@
+[
+ {"tag":"kyber768-sanity","kind":"lwe","n":768,"q":3329,"m":768,"Xs":["CBD",2],"Xe":["CBD",2],"attacks":["usvp","rough_usvp","bdd","dual","dual_hybrid","rough_dual_hybrid"]},
+ {"tag":"tske-crate k=4 q=638977 ct (m=5*256, CBD2)","kind":"lwe","n":1024,"q":638977,"m":1280,"Xs":["CBD",2],"Xe":["CBD",2]},
+ {"tag":"tske-crate k=4 q=638977 key, one honest dealer (CBD2)","kind":"lwe","n":1024,"q":638977,"m":1024,"Xs":["CBD",2],"Xe":["CBD",2]},
+ {"tag":"tske-crate k=4 q=638977 key, hint volume heuristic sigma=0.958","kind":"lwe","n":1024,"q":638977,"m":1024,"Xs":["D",0.958],"Xe":["D",0.958]},
+ {"tag":"tske-crate k=4 q=638977 key, hint isotropic sigma=0.594","kind":"lwe","n":1024,"q":638977,"m":1024,"Xs":["D",0.594],"Xe":["D",0.594]},
+ {"tag":"tske-crate k=5 q=638977 ct (m=6*256, CBD2)","kind":"lwe","n":1280,"q":638977,"m":1536,"Xs":["CBD",2],"Xe":["CBD",2]},
+ {"tag":"tske-crate k=5 q=638977 key, hint isotropic sigma=0.594","kind":"lwe","n":1280,"q":638977,"m":1280,"Xs":["D",0.594],"Xe":["D",0.594]},
+ {"tag":"tske-spec k=4 q=151553 ct sigma_r=1","kind":"lwe","n":1024,"q":151553,"m":1280,"Xs":["CBD",2],"Xe":["CBD",2]},
+ {"tag":"tske-spec k=4 q=151553 key sigma_h=8.2","kind":"lwe","n":1024,"q":151553,"m":1024,"Xs":["D",8.2],"Xe":["D",8.2]},
+ {"tag":"tske-spec k=3 q=133121 ct sigma_r=1","kind":"lwe","n":768,"q":133121,"m":1024,"Xs":["CBD",2],"Xe":["CBD",2]},
+ {"tag":"tske-spec k=3 q=394241 ct sigma_r=3","kind":"lwe","n":768,"q":394241,"m":1024,"Xs":["D",3.0],"Xe":["D",3.0]},
+ {"tag":"tske-spec k=3 q=310273 ct sigma_r=4","kind":"lwe","n":768,"q":310273,"m":1024,"Xs":["D",4.0],"Xe":["D",4.0]},
+ {"tag":"tske-spec k=4 q=844289 ct sigma_r=1 (w=32)","kind":"lwe","n":1024,"q":844289,"m":1280,"Xs":["CBD",2],"Xe":["CBD",2]}
+]

@@ -1,0 +1,592 @@
+"""Minimal exact mpmath/scipy/fractions shim for sage.all used by malb/lattice-estimator."""
+
+from fractions import Fraction
+from functools import lru_cache
+import math
+import mpmath
+from scipy.optimize import brentq
+from scipy.special import zeta as _scipy_zeta
+from scipy.stats import chi2, beta as _scipy_beta
+
+oo = float("inf")
+pi = math.pi
+e = math.e
+euler_gamma = float(mpmath.euler)
+
+
+def cached_function(fn):
+    return lru_cache(maxsize=None)(fn)
+
+
+class _PrecisionFloat:
+    """Arbitrary-precision real wrapper matching Sage RealField(prec) interface."""
+
+    __slots__ = ("_val", "_prec")
+
+    def __init__(self, val, prec=53):
+        self._prec = prec
+        with mpmath.workprec(prec):
+            if isinstance(val, _PrecisionFloat):
+                self._val = +val._val
+            elif isinstance(val, Fraction):
+                self._val = mpmath.mpf(val.numerator) / mpmath.mpf(val.denominator)
+            else:
+                self._val = mpmath.mpf(val)
+
+    def prec(self):
+        return self._prec
+
+    def n(self, prec=None):
+        return float(self._val) if prec is None else _PrecisionFloat(self._val, prec)
+
+    def is_NaN(self):
+        return mpmath.isnan(self._val)
+
+    def is_infinity(self):
+        return mpmath.isinf(self._val)
+
+    def parent(self):
+        return RealField(self._prec)
+
+    def _wrap(self, other):
+        if isinstance(other, _PrecisionFloat):
+            p = max(self._prec, other._prec)
+            return other._val, p
+        with mpmath.workprec(self._prec):
+            if isinstance(other, Fraction):
+                return mpmath.mpf(other.numerator) / mpmath.mpf(other.denominator), self._prec
+            return mpmath.mpf(other), self._prec
+
+    def __float__(self):
+        return float(self._val)
+
+    def __array__(self, dtype=None, copy=None):
+        import numpy as np
+        return np.asarray(float(self._val), dtype=dtype)
+
+    def __int__(self):
+        return int(self._val)
+
+    def __repr__(self):
+        with mpmath.workprec(self._prec):
+            return str(self._val)
+
+    def __neg__(self):
+        return _PrecisionFloat(-self._val, self._prec)
+
+    def __pos__(self):
+        return self
+
+    def __abs__(self):
+        return _PrecisionFloat(abs(self._val), self._prec)
+
+    def __add__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(self._val + ov, p)
+
+    def __radd__(self, other):
+        return self.__add__(other)
+
+    def __sub__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(self._val - ov, p)
+
+    def __rsub__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(ov - self._val, p)
+
+    def __mul__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(self._val * ov, p)
+
+    def __rmul__(self, other):
+        return self.__mul__(other)
+
+    def __truediv__(self, other):
+        ov, p = self._wrap(other)
+        if ov == 0:
+            return oo if self._val >= 0 else -oo
+        with mpmath.workprec(p):
+            return _PrecisionFloat(self._val / ov, p)
+
+    def __floordiv__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return int(mpmath.floor(self._val / ov))
+
+    def __rfloordiv__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return int(mpmath.floor(ov / self._val))
+
+    def __mod__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(self._val % ov, p)
+
+    def __ceil__(self):
+        with mpmath.workprec(self._prec):
+            return int(mpmath.ceil(self._val))
+
+    def __floor__(self):
+        with mpmath.workprec(self._prec):
+            return int(mpmath.floor(self._val))
+
+    def __round__(self, ndigits=None):
+        if ndigits is None:
+            with mpmath.workprec(self._prec):
+                return int(mpmath.nint(self._val))
+        return builtins_round(float(self._val), ndigits)
+
+    def __rtruediv__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(ov / self._val, p)
+
+    def __pow__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(self._val ** ov, p)
+
+    def __rpow__(self, other):
+        ov, p = self._wrap(other)
+        with mpmath.workprec(p):
+            return _PrecisionFloat(ov ** self._val, p)
+
+    def __lt__(self, other):
+        if other == oo:
+            return float(self._val) < oo
+        ov, _ = self._wrap(other)
+        return self._val < ov
+
+    def __le__(self, other):
+        if other == oo:
+            return True
+        ov, _ = self._wrap(other)
+        return self._val <= ov
+
+    def __gt__(self, other):
+        if other == oo:
+            return False
+        ov, _ = self._wrap(other)
+        return self._val > ov
+
+    def __ge__(self, other):
+        if other == oo:
+            return float(self._val) == oo
+        ov, _ = self._wrap(other)
+        return self._val >= ov
+
+    def __eq__(self, other):
+        try:
+            ov, _ = self._wrap(other)
+            return self._val == ov
+        except Exception:
+            return False
+
+    def __hash__(self):
+        return hash(float(self._val))
+
+
+class _FastFloat(float):
+    """C-speed IEEE-754 float with Sage .n(), .prec(), .parent() methods and auto-promotion for huge ints."""
+
+    def prec(self):
+        return 53
+
+    def n(self, prec=None):
+        return float(self) if (prec is None or prec <= 53) else _PrecisionFloat(float(self), prec)
+
+    def is_NaN(self):
+        return math.isnan(float(self))
+
+    def is_infinity(self):
+        return math.isinf(float(self))
+
+    def parent(self):
+        return RR
+
+    def __mul__(self, other):
+        if isinstance(other, _PrecisionFloat):
+            return _PrecisionFloat(float(self), other._prec) * other
+        if isinstance(other, int) and other.bit_length() > 950:
+            return _PrecisionFloat(float(self), 53) * other
+        return _FastFloat(float.__mul__(self, other))
+
+    def __rmul__(self, other):
+        return self.__mul__(other)
+
+    def __truediv__(self, other):
+        if isinstance(other, _PrecisionFloat):
+            return _PrecisionFloat(float(self), other._prec) / other
+        if isinstance(other, int) and other.bit_length() > 950:
+            return _PrecisionFloat(float(self), 53) / other
+        if other == 0:
+            return oo if float(self) >= 0 else -oo
+        return _FastFloat(float.__truediv__(self, other))
+
+    def __rtruediv__(self, other):
+        if isinstance(other, _PrecisionFloat):
+            return other / _PrecisionFloat(float(self), other._prec)
+        if isinstance(other, int) and other.bit_length() > 950:
+            return _PrecisionFloat(other, 53) / _PrecisionFloat(float(self), 53)
+        return _FastFloat(float.__rtruediv__(self, other))
+
+    def __add__(self, other):
+        if isinstance(other, _PrecisionFloat):
+            return _PrecisionFloat(float(self), other._prec) + other
+        if isinstance(other, int) and other.bit_length() > 950:
+            return _PrecisionFloat(float(self), 53) + other
+        return _FastFloat(float.__add__(self, other))
+
+    def __radd__(self, other):
+        return self.__add__(other)
+
+
+class RealField:
+    def __init__(self, prec=53):
+        self._prec = prec
+
+    def prec(self):
+        return self._prec
+
+    def __call__(self, x):
+        if self._prec <= 53 and not isinstance(x, _PrecisionFloat):
+            if isinstance(x, Fraction):
+                return _FastFloat(x.numerator / x.denominator)
+            if isinstance(x, int) and x.bit_length() > 1000:
+                return _PrecisionFloat(x, 128)
+            return _FastFloat(x)
+        return _PrecisionFloat(x, self._prec)
+
+
+class _RDF:
+    def __call__(self, x):
+        return _FastFloat(x)
+
+    def pi(self):
+        return _FastFloat(math.pi)
+
+
+RR = RealField(53)
+RDF = _RDF()
+
+
+def ZZ(x):
+    if isinstance(x, _PrecisionFloat):
+        return int(mpmath.nint(x._val))
+    return int(x)
+
+
+def QQ(x):
+    if isinstance(x, Fraction):
+        return x
+    if isinstance(x, int):
+        return Fraction(x, 1)
+    return Fraction(x)
+
+
+def parent(x):
+    if isinstance(x, _PrecisionFloat):
+        return x.parent()
+    return float
+
+
+def sqrt(x):
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            return _PrecisionFloat(mpmath.sqrt(x._val), x._prec)
+    if isinstance(x, int) and x.bit_length() > 1000:
+        with mpmath.workprec(128):
+            return float(mpmath.sqrt(x))
+    return math.sqrt(float(x))
+
+
+def exp(x):
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            return _PrecisionFloat(mpmath.exp(x._val), x._prec)
+    xf = float(x)
+    if xf > 709.0:
+        with mpmath.workprec(128):
+            return _PrecisionFloat(mpmath.exp(x), 128)
+    return _FastFloat(math.exp(xf))
+
+
+def log(x, base=None):
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            res = mpmath.log(x._val) if base is None else mpmath.log(x._val) / mpmath.log(base)
+            if x._prec <= 128:
+                return _FastFloat(float(res))
+            return _PrecisionFloat(res, x._prec)
+    if isinstance(x, Fraction):
+        with mpmath.workprec(128):
+            lx = mpmath.log(x.numerator) - mpmath.log(x.denominator)
+            return _FastFloat(lx if base is None else lx / mpmath.log(base))
+    if isinstance(x, int):
+        return _FastFloat(math.log(x) if base is None else math.log(x, float(base)))
+    xf = float(x)
+    if xf == oo:
+        return oo
+    if xf <= 0.0:
+        return -oo if xf == 0.0 else float("nan")
+    return _FastFloat(math.log(xf) if base is None else math.log(xf, float(base)))
+
+
+def ceil(x):
+    if x == oo or x == -oo:
+        return x
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            c = mpmath.ceil(x._val)
+            if abs(c) > mpmath.mpf(2) ** 900:
+                return _PrecisionFloat(c, max(x._prec, 128))
+            return int(c)
+    res = math.ceil(x)
+    if isinstance(res, int) and res.bit_length() > 900:
+        return _PrecisionFloat(res, 128)
+    return res
+
+
+def floor(x):
+    if x == oo or x == -oo:
+        return x
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            c = mpmath.floor(x._val)
+            if abs(c) > mpmath.mpf(2) ** 900:
+                return _PrecisionFloat(c, max(x._prec, 128))
+            return int(c)
+    res = math.floor(x)
+    if isinstance(res, int) and res.bit_length() > 900:
+        return _PrecisionFloat(res, 128)
+    return res
+
+
+def round(x, ndigits=None):
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            if ndigits is None:
+                return int(mpmath.nint(x._val))
+            return float(builtins_round(float(x._val), ndigits))
+    return builtins_round(x) if ndigits is None else builtins_round(x, ndigits)
+
+
+builtins_round = __builtins__["round"] if isinstance(__builtins__, dict) else __builtins__.round
+
+
+def binomial(n, k):
+    n_i = int(round(n))
+    k_i = int(round(k))
+    if k_i < 0 or k_i > n_i:
+        return 0
+    res = math.comb(n_i, k_i)
+    if res.bit_length() > 950:
+        return _PrecisionFloat(res, 128)
+    return res
+
+
+def erf(x):
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            return _PrecisionFloat(mpmath.erf(x._val), x._prec)
+    return math.erf(float(x))
+
+
+def tanh(x):
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            return _PrecisionFloat(mpmath.tanh(x._val), x._prec)
+    return math.tanh(float(x))
+
+
+def coth(x):
+    if isinstance(x, _PrecisionFloat):
+        with mpmath.workprec(x._prec):
+            return _PrecisionFloat(mpmath.coth(x._val), x._prec)
+    return 1.0 / math.tanh(float(x))
+
+
+def zeta(x):
+    return float(_scipy_zeta(float(x)))
+
+
+def prod(iterable, start=1):
+    acc = start
+    for item in iterable:
+        acc = acc * item
+    return acc
+
+
+def find_root(f, a, b, xtol=1e-12, rtol=1e-12, maxiter=500):
+    fa = float(f(a))
+    fb = float(f(b))
+    if fa == 0.0:
+        return float(a)
+    if fb == 0.0:
+        return float(b)
+    if fa * fb > 0:
+        # Subdivide interval in case of non-monotone bracket (matching Sage behavior)
+        steps = 64
+        xs = [a + (b - a) * i / steps for i in range(steps + 1)]
+        fs = [float(f(x)) for x in xs]
+        for i in range(steps):
+            if fs[i] == 0.0:
+                return float(xs[i])
+            if fs[i] * fs[i + 1] < 0:
+                return float(brentq(lambda t: float(f(t)), xs[i], xs[i + 1], xtol=xtol, rtol=rtol, maxiter=maxiter))
+        raise RuntimeError(f"f appears to have no root on [{a}, {b}] (fa={fa}, fb={fb})")
+    return float(brentq(lambda t: float(f(t)), a, b, xtol=xtol, rtol=rtol, maxiter=maxiter))
+
+
+class RealDistribution:
+    def __init__(self, kind, params):
+        self._kind = kind
+        if kind == "chisquared":
+            self._df = float(params)
+        elif kind == "beta":
+            self._a, self._b = float(params[0]), float(params[1])
+        else:
+            raise ValueError(f"Unsupported distribution {kind}")
+
+    def cum_distribution_function(self, x):
+        if self._kind == "chisquared":
+            return float(chi2.cdf(float(x), self._df))
+        return float(_scipy_beta.cdf(float(x), self._a, self._b))
+
+    def cum_distribution_function_inv(self, p):
+        if self._kind == "chisquared":
+            return float(chi2.ppf(float(p), self._df))
+        return float(_scipy_beta.ppf(float(p), self._a, self._b))
+
+
+class _TruncSeries:
+    """Exact truncated formal power series over Z/Q modulo z^prec."""
+
+    __slots__ = ("coeffs", "prec")
+
+    def __init__(self, coeffs, prec):
+        self.prec = prec
+        c = list(coeffs[:prec])
+        if len(c) < prec:
+            c.extend([0] * (prec - len(c)))
+        self.coeffs = c
+
+    def add_bigoh(self, prec):
+        return _TruncSeries(self.coeffs, min(self.prec, prec))
+
+    def __getitem__(self, idx):
+        return self.coeffs[idx] if 0 <= idx < self.prec else 0
+
+    def __sub__(self, other):
+        if not isinstance(other, _TruncSeries):
+            other = _TruncSeries([other], self.prec)
+        p = min(self.prec, other.prec)
+        return _TruncSeries([self.coeffs[i] - other.coeffs[i] for i in range(p)], p)
+
+    def __rsub__(self, other):
+        return _TruncSeries([other], self.prec) - self
+
+    def __add__(self, other):
+        if not isinstance(other, _TruncSeries):
+            other = _TruncSeries([other], self.prec)
+        p = min(self.prec, other.prec)
+        return _TruncSeries([self.coeffs[i] + other.coeffs[i] for i in range(p)], p)
+
+    def __radd__(self, other):
+        return self.__add__(other)
+
+    def __mul__(self, other):
+        if not isinstance(other, _TruncSeries):
+            return _TruncSeries([c * other for c in self.coeffs], self.prec)
+        p = min(self.prec, other.prec)
+        out = [0] * p
+        ac = self.coeffs
+        bc = other.coeffs
+        nz_a = [(i, ac[i]) for i in range(p) if ac[i] != 0]
+        nz_b = [(j, bc[j]) for j in range(p) if bc[j] != 0]
+        for i, ai in nz_a:
+            max_j = p - i
+            for j, bj in nz_b:
+                if j >= max_j:
+                    break
+                out[i + j] += ai * bj
+        return _TruncSeries(out, p)
+
+    def __rmul__(self, other):
+        return self.__mul__(other)
+
+    def __pow__(self, exp_n):
+        k = int(exp_n)
+        if k < 0:
+            return self._inv() ** (-k)
+        # Fast exact sparse binomial expansion for (1 - c * z^d)^k
+        nz = [(i, c) for i, c in enumerate(self.coeffs) if c != 0]
+        if len(nz) == 2 and nz[0] == (0, 1):
+            d, c = nz[1]
+            out = [0] * self.prec
+            max_j = (self.prec - 1) // d
+            for j in range(min(k, max_j) + 1):
+                out[j * d] = math.comb(k, j) * (c ** j)
+            return _TruncSeries(out, self.prec)
+        res = _TruncSeries([1], self.prec)
+        base = self
+        while k > 0:
+            if k & 1:
+                res = res * base
+            k >>= 1
+            if k:
+                base = base * base
+        return res
+
+    def _inv(self):
+        p = self.prec
+        a = self.coeffs
+        if a[0] == 0:
+            raise ZeroDivisionError("Power series non-unit")
+        nz = [(i, c) for i, c in enumerate(a) if c != 0]
+        if nz == [(0, 1), (1, -1)]:
+            return _TruncSeries([1] * p, p)
+        inv0 = 1 if a[0] == 1 else (-1 if a[0] == -1 else Fraction(1, a[0]))
+        b = [0] * p
+        b[0] = inv0
+        nz_a = [(j, a[j]) for j in range(1, p) if a[j] != 0]
+        for i in range(1, p):
+            s = 0
+            for j, aj in nz_a:
+                if j > i:
+                    break
+                s += aj * b[i - j]
+            b[i] = -s * inv0
+        return _TruncSeries(b, p)
+
+    def __truediv__(self, other):
+        if not isinstance(other, _TruncSeries):
+            return _TruncSeries([c // other if (isinstance(c, int) and isinstance(other, int) and c % other == 0) else Fraction(c, other) for c in self.coeffs], self.prec)
+        nz = [(i, c) for i, c in enumerate(other.coeffs) if c != 0]
+        # Fast exact division by (1 - z)^n == multiplication by sum_{j>=0} comb(n-1+j, j) z^j
+        if len(nz) > 0 and other.coeffs[0] == 1:
+            return self * other._inv()
+        return self * other._inv()
+
+
+class PowerSeriesRing:
+    def __init__(self, base_ring, name="z", default_prec=20):
+        self._prec = default_prec
+
+    def gen(self):
+        return _TruncSeries([0, 1], self._prec)
+
+    def __call__(self, val):
+        if isinstance(val, _TruncSeries):
+            return _TruncSeries(val.coeffs, self._prec)
+        return _TruncSeries([val], self._prec)
+
+
+def line(*args, **kwargs):
+    return None

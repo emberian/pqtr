@@ -1,0 +1,26 @@
+sage.all: <carbon-scratch>/venv/lib/python3.12/site-packages/sage/all.py estimator: <scratch>/runs/amber_fake/estimator/estimator/__init__.py
+## instance LWEParameters(n=2048, q=1125899906842624, Xs=D(σ=1.00), Xe=D(σ=1.00), m=6144, tag='ciphertext')
+##   arora-gb       rop=2^inf  {}
+##   usvp           rop=2^134.16  {'beta': 362, 'd': 3958}
+##   bdd            rop=2^133.17  {'beta': 358, 'd': 4006, 'eta': 386}
+##   bdd_hybrid     rop=2^133.20  {'beta': 358, 'd': 4069, 'zeta': 0, 'eta': 386}
+##   bdd_mitm_hybrid rop=2^nan  {'beta': 187, 'd': 2897, 'zeta': 468, 'eta': 2}
+##   dual           rop=2^136.34  {'beta': 366, 'd': 4099}
+##   dual_hybrid    rop=2^133.61  {'beta': 356, 'zeta': 10}
+##   (took 1190s)
+Traceback (most recent call last):
+  File "<scratch>/runs/amber_fake/../amber_wrap.py", line 21, in <module>
+    runpy.run_path("amber_sec.py", run_name="__main__")
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "amber_sec.py", line 473, in <module>
+    TPKE(**params).latex_print()
+    ^^^^^^^^^^^^^^
+  File "<string>", line 20, in __init__
+  File "amber_sec.py", line 175, in __post_init__
+    self._ciphertext_hardness_()
+  File "amber_sec.py", line 198, in _ciphertext_hardness_
+    self.ct_bitsec = int(log(min(hardness[x]["rop"] for x in hardness), 2))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: math domain error

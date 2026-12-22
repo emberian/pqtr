@@ -6,14 +6,20 @@ one regression test that guards it, and expects that test to FAIL. The source fi
 after every run, whatever happens.
 
 Usage (from the workspace root):
-    python3 crates/pqtr-c1/scripts/mutate.py [--only NAME] [--backup-dir DIR]
+    python3 crates/pqtr-c1/scripts/mutate.py [--only NAME[,NAME...]] [--backup-dir DIR]
 
 Exit status 0 if every mutation is killed (its test fails), 1 otherwise. Do not run other
 cargo commands on this crate while it runs: the working tree is temporarily mutated.
+
+The runner refuses to start while another copy holds its lock, or while the crate's sources
+differ from git (a mutation left behind by a run that was killed with SIGKILL). On SIGTERM or
+SIGINT it restores the file before exiting.
 """
 import argparse
+import fcntl
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -142,8 +148,16 @@ MUTATIONS = [
 
 def run_test(test_filter):
     cmd = ["cargo", "test", "--release", "--offline", "-p", "pqtr-c1", test_filter]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    out = proc.stdout
+    # cargo runs in its own process group so that a SIGTERM to this runner can stop it and its
+    # compilers before the source file is restored.
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            start_new_session=True)
+    try:
+        out, _ = proc.communicate()
+    except BaseException:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait()
+        raise
     compiled = "error: could not compile" not in out and "error[E" not in out
     ran = "running 0 tests" not in out and "test result" in out
     failed = proc.returncode != 0 and "FAILED" in out
@@ -152,14 +166,29 @@ def run_test(test_filter):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--only")
+    ap.add_argument("--only", help="comma-separated mutation names")
     ap.add_argument("--backup-dir")
     args = ap.parse_args()
+    # One runner at a time: two runners mutating the same files corrupt each other's results
+    # and can write a mutation back as the "original".
+    lock = open(__file__, "rb")
+    try:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("another mutate.py run holds the lock")
+    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--", SRC]).returncode != 0:
+        sys.exit(f"{SRC} differs from HEAD (a leftover mutation, or uncommitted work); not starting")
+    # Turn SIGTERM into an exception so that the `finally` below restores the source file.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     backup_dir = args.backup_dir or tempfile.mkdtemp(prefix="pqtr-c1-mutate-")
     os.makedirs(backup_dir, exist_ok=True)
+    only = set(args.only.split(",")) if args.only else None
+    unknown = (only or set()) - {m[0] for m in MUTATIONS}
+    if unknown:
+        ap.error(f"unknown mutation(s): {', '.join(sorted(unknown))}")
     results = []
     for name, rel, old, new, test_filter, what in MUTATIONS:
-        if args.only and args.only != name:
+        if only and name not in only:
             continue
         path = os.path.join(SRC, rel)
         with open(path) as fh:

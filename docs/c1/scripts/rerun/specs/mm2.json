@@ -1,0 +1,4 @@
+[
+ {"tag":"compact-wrap what-if: keys ternary n=m=5*256, q=2^25-2^12+1","kind":"lwe","n":1280,"q":33550337,"m":1280,"Xs":["T"],"Xe":["T"],"attacks":["usvp","bdd","dual","rough_usvp","dual_hybrid","rough_dual_hybrid"]},
+ {"tag":"compact-wrap what-if: keys ternary n=m=6*256, q=2^25-2^12+1","kind":"lwe","n":1536,"q":33550337,"m":1536,"Xs":["T"],"Xe":["T"],"attacks":["usvp","bdd","dual","rough_usvp","dual_hybrid","rough_dual_hybrid"]}
+]

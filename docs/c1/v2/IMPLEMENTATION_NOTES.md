@@ -1,0 +1,183 @@
+# C1 v2 — implementation notes
+
+Written by the lane that implemented `spec.md` in `crates/pqtr-c1`. This file lists every place where the specification was wrong, silent, or more expensive than its tables say, and every place where the code does something the specification does not state. Nothing here changes `spec.md`, `theorem.md`, `params.md` or `tests.md`.
+
+Tags: [READ] source and location; [RAN] command and result; [INFERRED] our own reasoning.
+Test names refer to `crates/pqtr-c1/src/tests/`; run one with `cargo test --release -p pqtr-c1 <name>`.
+
+## 0. Summary
+
+Open issues that affect a security or liveness claim:
+
+| # | Issue | Effect |
+|---|---|---|
+| A1 | The V3S proofs run modulo q. For the mask dealings the bound to prove is above the modulus range of the projection lemma (ENP24 Lemma 2, or its sharper form 2026/1920 Lemma 4.1); ENP24 itself switches to a larger dealing modulus q_V3S for this reason. The lemma's "2^-128 per challenge" also rests on a χ² model. | The norm bound on a malicious dealer's mask is not proved. Decryption correctness and `KeyValid` against malicious dealers rest on it. Open; §2.1. |
+| A2 | The slack of the V3S (accepted norm over honest norm). `params.md` budgets 8. What the check proves, given the lemma: 15.6 at 2^-128 per challenge and 20.4 at 2^-192 (§2.2; the first figure was found independently by the prior-constructs review). At those slacks `params.md`'s profile keeps 0.41 and 0.08 bits of decryption margin. | **Parameters changed.** `C1Params::P_R4096` lowers the release budget from 2^40 to 2^36. Margin: 1.45 bits at slack 15.6 and 1.33 bits at 20.6, at unchanged sizes and unchanged q. `params.md`'s values are kept as `P_R4096_SPEC_Q40` for comparison. R-13 measures both. |
+| A3 | At n = 2000 the profile of `params.md` fails the worst-case decryption budget by 2 to 4 bits. | A separate profile is derived in §5 (q = 2^62, release budget 2^30). It is not in `params.md`. |
+| A4 | A Prep qualified set fixed by "2f+1 acknowledgements" does not give every honest validator a share. | Only the broadcast-channel variant is implemented; see §2.3. |
+| A5 | Dealing traffic per validator is about three times what `params.md` §4 lists, because every validator receives every dealer's V3S proof. | 9.8 MiB per pool at n = 100; about 2.7 GiB per pool at n = 2000. See §4. |
+
+Everything else below is either a small correction or a choice the specification left open.
+
+## 1. Where the code differs from the text of the specification
+
+1. **Complaints (spec §4 step 2, §5 step 3).** The spec says "Complaints follow ENP24 Alg. 8–9 … A complaint opens only the complainer's own leaf". ENP24's algorithms broadcast every ciphertext and a complaint reveals the long-term pairwise key [READ 2024/959 §5, "Signed pairwise keys", Alg. 8 line 7]. `params.md` §4 counts shares as sent pairwise. The code does this instead (`dealing.rs`):
+   - The dealer broadcasts a signed header: the V3S proofs and the root of a Merkle tree whose leaf i commits to (hash of the session key, hash of the ciphertext) for validator i. The ciphertext goes to validator i only.
+   - The session key is derived from the pairwise key and the session identifier. Opening it reveals nothing about other sessions.
+   - A validator whose committed envelope does not decrypt to valid openings broadcasts an `Open` complaint: ciphertext, path, session key. Everyone repeats the check. A true complaint is signed evidence against the dealer; a false one is signed evidence against the complainer.
+   - A validator with no committed envelope, or whose envelope is committed under a key that is not the pairwise session key, broadcasts a `Missing` complaint. The dealer must answer by opening that validator's leaf in public. No answer: the dealer is dropped, with no evidence object (nobody can prove an omission).
+   - A dealer is qualified when its header is valid, no `Open` complaint against it is true and every `Missing` complaint is answered. This is a function of broadcast messages only.
+   - [RAN `c1v2_dealing_complaints_blame_only_the_guilty`: a committed bad ciphertext, an inconsistent sharing, a withheld envelope (answered and unanswered), a false `Open` complaint and a false `Missing` complaint; the qualified set is the same at every honest validator and only corrupt validators are named by evidence.]
+2. **Salts (spec §4 step 1).** The salt is committed in the round-1 header and revealed in round 2. A qualified dealer that does not reveal contributes the zero salt; it is not disqualified. The adversary's choice (reveal or not, per corrupt dealer) is the same power as withdrawing a dealing and does not change any share [INFERRED]. ENP24 puts the salt in the clear in round 1 [READ 2024/959 Alg. 7 line 2, 9], which lets a rushing dealer grind the seed freely; commit-reveal bounds the choice to 2^f seeds.
+3. **digest(DC_h) and digest(WC_h) (spec §7, §8).** Two validators can hold different decision certificates for one decision (another round, other signers), so `digest(DC_h)` in a PreMsg or RelMsg is not comparable across validators. It is carried as the sender's claim only. Certificates group messages by (h, id_h). `digest(WC_h)` is defined as H(h, id_h, w_h), which every W-certificate of the height agrees on.
+4. **Quorum when n > 3f + 1.** The consensus quorum is the smallest Q with 2Q − n ≥ f + 1; it equals 2f + 1 at n = 3f + 1 and is 1334 at n = 2000, f = 666. The certificate rule for vk, ω and ζ stays "2f + 1 points on one polynomial of degree ≤ f": that needs only f + 1 honest points among them [INFERRED].
+5. **DKG abort.** `dkg_round4` aborts when fewer than n − f dealers qualified (spec §4 step 2 states the bound; C4 of the theorem needs f + 1 honest dealers). With at most f corrupt validators it never triggers. [RAN `c1v2_dkg_needs_n_minus_f_qualified_dealers`]
+6. **Values that arrive after a certificate exists.** A validator that already holds a certificate still checks a late ω or ζ against the certified polynomial and records evidence if it is off. Without this, a corrupt validator that speaks last is never attributed. [RAN `c1v2_attribution_of_off_polynomial_shares`; mutation `no-late-attribution` is killed by it.]
+7. **Decomp ties.** `Decomp_β` rounds ties away from zero, as 2026/021 Algorithm 1 and the v1 definitions state [READ 2026/021 Alg. 1; `docs/c1/definitions_and_games.md` §2]. The v1 code rounded −β/2 to c0 = 0. [RAN `c1v2_decomp_ties_follow_algorithm_1`]
+8. **Not implemented (the spec marks them optional).** The full release format with z0 and the VerParity pre-filter (spec §9); PRG-seeded shares (spec §5 step 5); proactive resharing and epoch re-keying (spec §1).
+9. **Not implemented (the spec lists them as alternatives).** Prep "on demand" (spec §3) and a Prep qualified set fixed by acknowledgements (§2.3 below). A validator that has no pool for a decided height refuses to release it and records the refusal.
+10. **Setup.** The pairwise symmetric keys and signature keys come from `msg::trusted_setup`, which hands each validator its own keys. ENP24 assumes the same setup [READ 2024/959 §5]. A deployment has to establish the pairwise keys under a KEM; that step is not in the crate.
+11. **Extensions asked for by the coordinator after the sibling review (L22).**
+    - The ring degree and the modulus are fields of `C1Params`, not constants. Only power-of-two degrees are implemented (§6).
+    - A combiner can post the key (`PostedKey`: z1, c0, z3 at their natural widths; 49.7 KB at P-R4096). Every reader rebuilds the first block from F_id·z̄ = t and checks the norm. [RAN `c1v2_releaser_oblivious_and_subset_agreement`]
+    - Slot-bound identities (`Config::slot_bound`): the identity of a pool is (chain, epoch, height), ω is exchanged when the pool is dealt, and ζ is the only message after the decision. Secrecy is the content-identity game with the identity forced [L22 §3.1, INFERRED there]. [RAN `c1v2_slot_bound_release_is_one_message_after_decision`]
+    - Each pool is dealt in its own V3S sharings. Pools are never packed into one sharing.
+
+## 2. Issues in the specification
+
+### 2.1 The V3S modulus (A1)
+
+- ENP24's large-norm lemma is stated for a bound b ≤ q/(82n), with n the ring degree and vectors of length 2n [READ 2024/959 Lemma 2]. ENP24 §6.4: "in order to use Lemma 2, we need to fulfill the condition b ≤ q/(82n). It would be inefficient to increase q in the entire scheme for this, and we instead introduce q_V3S a multiple of q, for use during V3S secret sharing" [READ 2024/959 §6.4; Table 2 lists ⌈log q_V3S⌉ = 65–70].
+- The sharper form, 2026/1920 Lemma 4.1, needs B ≤ q/(4·√(α·β·M)) for vectors of length M, with α and β the lower and upper χ² constants at 2λ + 1 bits [READ 2026/1920 Lemma 4.1 and the paragraph after its proof]. At 384 rows and λ = 128: α = 33.9 [RAN, `v3s::proven_slack`], β ≈ 584 [INFERRED, Chernoff], so B ≤ q/(563·√M).
+- In v2 the mask dealing has M = 8192. The bound to prove is the slack times the honest norm σ_p,deal·√M.
+
+  | | bound to prove | allowed by ENP24 Lemma 2 at q = 2^61 | allowed by 2026/1920 Lemma 4.1 | q_V3S needed (Lemma 4.1) |
+  |---|---|---|---|---|
+  | `params.md` (σ_p,deal = 2^39.05), slack 15.6 | 2^49.5 | 2^42.6 | 2^45.4 | 2^65.2 |
+  | `P_R4096` (σ_p,deal = 2^37.05), slack 15.6 | 2^47.5 | 2^42.6 | 2^45.4 | 2^63.2 |
+
+- For the trapdoor dealing (σ_s,deal = 6.3) the bound is about 2^13 and both conditions hold.
+- The prior-constructs review (§1.3 there) adds that the source lemma, LNP22 Lemma 2.9, rests on a Gaussian substitution whose intermediate claim is false for a 1-sparse vector, and that a rigorous dimension-free statement exists (2026/2898 Thm 4.2, 1,024 rows) [READ in that review, not checked by us].
+- What this means [INFERRED]: no attack is known to us. For secrets with ‖x‖₁ < q/4 the projection R·x does not wrap modulo q, and the integer argument applies. A secret with one very large coordinate is caught row by row whatever the modulus. Between the two there are vectors for which we have no proof; their projections are close to uniform modulo q and fail the norm check in practice.
+- Fix: share modulo q_V3S = q·q′ (CRT components, q′ a small prime above n), prove the norm there, and reduce shares modulo q afterwards, as ENP24 does. With `P_R4096` a 64-bit dealing modulus is enough. Cost: a few more bits per share coefficient and a second, small-prime sharing. **Not implemented.** The spec has to say which lemma and which modulus.
+
+### 2.2 The V3S slack γ, the blinding width and the bound B_R (A2)
+
+- **B_R.** `params.md` §1 item 5 takes σ_y = 2·√B_R·σ_deal with B_R ≥ s₁(RᵀR). The v1 code used B_R = N/2 [READ v1 `v3s.rs` `v3s_blinding_sigma`]. That is below the true value: for 384 × 8192 the measured s₁(RᵀR) is 5964, for 384 × 4096 it is 3451 [RAN `c1v2_v3s_spectral_bound`], against N/2 = 4096 and 2048. The code uses B_R = (√N + √384 + 13.32)²/2 = 7617 and 4696 (variance-1/2 entries, Gaussian-matrix tail term for 2^-128) [INFERRED formula; RAN that the measured values are below it]. A proved tail bound for ternary matrices is still owed.
+- **Acceptance bound.** B′ = 1.6·√(384·(N/2 + 4·B_R))·σ_deal: 1.6 times the honest root-mean-square norm of R·x + y. An honest dealer whose own proof fails resamples y (ENP24 Alg. 7 line 5).
+- **Measured slack.** A dealer that sets y = 0 and deals a flat ±c vector passes with c up to 4.75·σ_deal to 5·σ_deal (two runs at two widths), that is about 5 times the honest norm, without retrying more than six times [RAN `c1v2_decryption_noise_worst_case_dealers`].
+- **Slack with grinding** [INFERRED, χ² model of the projection]. The norm² of R·x is about (‖x‖²/2)·χ²₃₈₄. Retrying the dealing until the challenge is favourable multiplies the accepted norm by about 1.22 at 2^20 tries, 1.44 at 2^64 and 1.75 at 2^128. So the slack a real cheater reaches is about 6, 7 and 8.5. The budget of 8 in `params.md` is about the 2^128-work point of this model. The proven slack below is twice that because the lemma loses the factor 2 ("one half of the norm").
+- **Proven slack** (given the lemma; `v3s::proven_slack`, [RAN in R-13]). 2026/1920 Lemma 4.1: an accepted dealing has ‖x‖ < 2B′/√(2α), where 2α is the 2^-(2λ+1) quantile of χ² with 384 degrees of freedom. The quantile is 67.8 at λ = 128 and 39.7 at λ = 192. With the code's B′ = 5,829·σ_deal for M = 8192:
+
+  | per-challenge failure | slack, M = 8192 (p0, p1) | slack, M = 4096 (p3) |
+  |---|---|---|
+  | 2^-128 | 15.64 | 17.17 |
+  | 2^-192 (2^64 challenge queries) | 20.43 | 22.44 |
+
+  The first figure is the one the prior-constructs review reports (15.6). The second is what `params.md` §5 item 3 asks for (soundness Q_R·p with Q_R = 2^64). Scaling ENP24 Lemma 2's "26 of 256 rows at one half of the norm" to 39 of 384 rows gives 20.6, the same figure.
+- **Margins.** The noise bound is the Gaussian-like part at tail factor 13.93 plus the bounded rounding of v (2^55). q/4 = 2^59. [INFERRED arithmetic with the formulas of `params.md` §1; R-13 measures the root-mean-square noise in each case and agrees, report §4.3.]
+
+  | slack | `params.md` (Q = 2^40) | `P_R4096` (Q = 2^36) |
+  |---|---|---|
+  | 4.75 (measured, no retries) | 2^57.61, margin 1.39 | 2^57.35, margin 1.65 |
+  | 8 (`params.md`'s budget) | 2^57.94, margin 1.06 | 2^57.39, margin 1.61 |
+  | 15.6 | 2^58.59, margin 0.41 | 2^57.55, margin 1.45 |
+  | 20.6 | 2^58.92, margin 0.08 | 2^57.67, margin 1.33 |
+
+  With the cruder accounting that applies the tail factor to the rounding of v as well, `params.md`'s profile is at 2^59.0 at slack 15.6, which is the "margin is gone" of the review.
+- **The change.** The mask width is set by the release budget Q (C4): σ_p,deal ∝ √Q. Lowering Q from 2^40 to 2^36 takes two bits off the mask term and leaves the c1 term (β/√12·√d per coefficient, 2^53.2) as the largest. Sizes, q and the hardness estimates are unchanged; σ′_p′, C2 and C3 are unchanged; C4 holds by construction. Q = 2^36 is about 2,200 years at one release per second. The alternative, one more bit of q, costs 1.5 KB of ciphertext and gives 0.8 bits at slack 20.6.
+- **What the code does with the slack.** `C1Params::gamma_dec = 20.6` is the slack the noise budget covers, and R-13 fails if `proven_slack` at 2^-192 exceeds it. `C1Params::gamma_key = 23` sets the `KeyValid` bound B_z (it covers 22.44 for p3), so that no dealing that passes V3S can make an honestly combined key fail the norm check; 2·B_z < q still holds (B_z = 2^54.54 at n = 100).
+- **64 rows.** With 64 rows a secret 1.4 times above the no-retry threshold passes after 1080 tries; with 384 rows 6000 tries find nothing (about 2^-50 per try in the χ² model) [RAN `c1v2_v3s_64_rows_is_grindable`].
+
+### 2.3 Prep under partial synchrony (A4)
+
+Spec §5 step 3: the qualified set is "fixed by a decided block, or by a signed quorum certificate of 2f+1 acknowledgements".
+
+- With 2f + 1 acknowledgements, up to f honest validators may hold no valid share from a qualified dealer. Their ω and ζ are then missing or wrong. With f corrupt validators silent, only f + 1 points remain, below the 2f + 1 a certificate needs. Guaranteed release fails [INFERRED].
+- The complaint rounds need every honest validator's complaint to be seen before the set is fixed. The code runs Prep as a three-round session on a broadcast channel (the same code as the DKG), which is the "decided block" variant with the chain as the channel and a window long enough for every honest complaint and answer to be included.
+- The spec should state the window and what happens to a pool whose window closes before GST. As implemented, such a pool is simply not installed at a validator that has no share, and that validator cannot release the height.
+
+### 2.4 Smaller corrections
+
+1. **B_z formula.** `params.md` §1 item 8 gives B_z ≈ √(2‖p0‖² + d·M² + ‖p3‖²). The first block of the key is z0 + c1 with |c1| ≤ β/2, so ‖c1‖₂ can reach (β/2)·√d = 2^54 at P-R4096, larger than the worst-case ‖p0‖. `Setup::b_z` includes it.
+2. **Where the decryption noise comes from.** The largest single term by root-mean-square is the rounding of v: ν_v = 56 gives |δ_v| ≤ 2^55 with root-mean-square 2^54.2, above the c1 term (2^53.2 per coefficient) and, at `P_R4096`, the mask term (2^53.0 at slack 20.6). It is bounded, so it enters the bound as 2^55 and not through the tail factor. `params.md` §4 treats the bit-drop terms as "≈ 2^55" corrections. Measured root-mean-square noise with `params.md`'s widths: 2^54.45 at slack 4.75 and 2^54.58 at slack 8 [RAN R-13, 2^16 encryptions]. Lowering ν_v by one bit costs 32 B of ciphertext and gains about 0.1 bit.
+3. **Hint bound tail (R-14).** With Q′ samples the largest embedding sum exceeds Q′·d·(2M+1)²/12 by a factor up to 1 + δ, δ = √(2·ln(2^128·d)/Q′) under an exponential model of |c(ζ)|² [INFERRED]. At Q = 2^36, δ = 5.3·10^-5; at Q = 2^30, 4.3·10^-4. Measured at Q′ = 2^16: 1.0134 against an allowance of 1.0544; at Q′ = 2^20: 1.0031 against 1.0136 [RAN `c1v2_hint_bound_tail`].
+4. **Gaussian sampler (R-16).** The narrow sampler stores 192-bit cumulative thresholds computed in 256-bit fixed point and cuts the tail at 14.2σ. The wide sampler is the radix-2 convolution Σ 2^j·x_j with a base width in [5, 11.2), chosen so that the output width is exactly the requested one. The kernel lattice of (1, 2, …, 2^(L−1)) has the basis 2e_j − e_{j+1} of norm √5, and the base width is above √5·η(Z) = 4.76 [INFERRED from the linear-image theorem of 2020/337; RAN `c1v2_gaussian_sampler_precision`]. v1's radix-8 ladder with two free top weights had neither property: its width was off by up to 0.26 % and its kernel lattice was not checked.
+5. **Decoder cost under attack.** A validator re-runs the decoder each time a new signed value arrives after the first 2f + 1. With f corrupt values arriving first, that is up to f + 1 runs of a quadratic algorithm (0.6 s each at n = 2000 [RAN `c1v2_profile_decode`]). The combination coefficients are derived from a hash of all messages, so they change with every arrival. Validator-private coefficients would make the combinations incremental; evidence would still be checked with public coins. Not done.
+6. **Late validators.** A validator buffers ω and ζ for the height it is deciding and the next one. There is no retransmission or state-sync protocol in the crate.
+7. **Evidence of signing for an undecided identity.** A signed ω for an identity that was not decided is not turned into an evidence object. It would need the verifier to hold the decision certificate.
+
+## 3. Mechanisms and the tests that fail without them
+
+Each row was run by `crates/pqtr-c1/scripts/mutate.py`, which edits one line, runs the one test and restores the file. The log is in `docs/reports/pqtr-c1-v2.md`.
+
+| Mechanism removed | Test that fails |
+|---|---|
+| 2f + 1 agreement for certificates | `c1v2_w_certificate_agreement_rule` |
+| degree f | `c1v2_release_robust_to_f_kernel_preserving_shares` |
+| mpk from the decoded polynomial | `c1v2_dkg_single_corrupt_vk_cannot_set_mpk` |
+| decision certificate verified; quorum counted | `c1v2_release_rejects_unauthenticated_or_forged_decision` |
+| W-certificate verified | same |
+| one identity per pool | `c1v2_no_fork2_path_and_one_identity_per_pool` |
+| pool kept across timeouts | `c1v2_pool_survives_late_round_decision` |
+| ω only after decision | `c1v2_no_key_material_or_omega_before_decision`, `c1v2_l12_four_round_schedule_exposes_nothing` |
+| vote validity independent of extensions | `c1v2_vote_validity_independent_of_extensions` |
+| 384 rows; session-bound challenge; norm check | `c1v2_v3s_384_rows_and_fs_binding` |
+| share consistency check; complaints judged | `c1v2_dealing_complaints_blame_only_the_guilty` |
+| n − f dealer minimum | `c1v2_dkg_needs_n_minus_f_qualified_dealers` |
+| late attribution | `c1v2_attribution_of_off_polynomial_shares` |
+| FO re-encryption check | `c1v2_releaser_oblivious_and_subset_agreement` |
+| decoding combiner | `c1v2_release_robust_to_f_kernel_preserving_shares` |
+| Decomp ties; 192-bit thresholds | `c1v2_decomp_ties_follow_algorithm_1`; `c1v2_gaussian_sampler_precision` |
+| ζ gated on the height's own decision | `c1v2_slot_bound_release_is_one_message_after_decision` |
+
+## 4. Traffic, counted per receiver (A5)
+
+`params.md` §4 lists "pool inbound per validator per height (34 dealers) ≈ 3.19 MB". That counts the shares. Every validator also receives every dealer's header, which carries the V3S projection polynomials: 384·(f + 1) field elements per proof, two proofs per Prep dealing. L22 §2.3 found the same omission in v1's accounting.
+
+Measured from the messages the code builds [RAN `cargo run --release -p pqtr-c1 --example c1v2_bench`]:
+
+| | n = 100, P-R4096 | n = 2000, P-R4096-N2000 |
+|---|---|---|
+| DKG header (one dealer, broadcast) | 103.0 KB | 1.99 MB |
+| DKG envelope (one dealer to one validator) | 66.0 KB | 67.3 KB |
+| DKG received per validator | 16.1 MiB | 3.9 GiB |
+| Prep header | 202.6 KB | 3.97 MB |
+| Prep envelope | 100.4 KB | 102.4 KB |
+| Prep received per validator per pool | 9.82 MiB | 2.6 GiB |
+| Prep sent per committee member per pool | 9.77 MiB | 199 MiB |
+
+The n = 2000 column is arithmetic on the measured message sizes of that run (667 dealers × (3.97 MB + 102.4 KB)); the report gives the run itself. At n = 2000 the broadcast part is 97 % of what a validator receives. The V3S proof as specified (ENP24's shape with 384 rows) is the cost to change first: L22 §3.2 (a) proposes one combined polynomial per proof, which would cut the header to a few field elements per degree.
+
+## 5. A profile for n = 2000 (A3)
+
+`params.md` has one profile, for n = 100. At n = 2000 the committee has 667 dealers and 666 of them can be malicious. With `params.md`'s widths the margin (split as in §2.2) is −2.0 bits at slack 4.75, −2.75 at 8 and −4.1 at 20.6 [INFERRED arithmetic].
+
+`C1Params::P_R4096_N2000`, derived with the formulas of `docs/c1/v2/scripts/v2.py` [RAN, same formulas with these inputs]:
+
+| Item | Value |
+|---|---|
+| q | 2^62 − 65535 (prime, ≡ 1 mod 8192) |
+| M, β | 2^11, 2^50 |
+| Q | 2^30 releases per key (34 years at one per second) |
+| σ̃_p (needed) | 2^33.36 |
+| σ′_p′ (needed) | 2^32.39; taken 2^32.5 |
+| σ_p,deal | 2^34.22 |
+| σ_p′,deal | 2^33.16 |
+| ν_u1, ν_u2, ν_v | 33, 2, 57 |
+| noise bound | 2^58.38 at slack 4.75, 2^58.47 at 8, 2^58.75 at 15.6, 2^58.95 at 20.6, against q/4 = 2^60 |
+| margin | 1.62, 1.53, 1.25 and 1.05 bits |
+| core-SVP, key / ciphertext | 219.0 / 204.4 bits |
+| ciphertext | 77.5 KB; mpk 31.8 KB |
+
+Not checked for this profile: an R-13 run (the measured noise at worst-case dealers), the MSIS estimate at its B_z, and the lattice estimator. The n = 2000 measurement run in the report was started before this adjustment, with Q = 2^34 (σ_p,deal = 2^36.04); sizes do not depend on the widths.
+
+## 6. Candidate profiles, not adopted
+
+Recorded at the coordinator's request; none is implemented.
+
+1. **3-smooth ring degree** (L22 §3.4). Degree 4096 leaves about 80 unused core-SVP bits at P-R4096 (223 / 207 against a 128-bit target). Cyclotomics of conductor 2^a·3^b have degree 2304 or 2592 with modulus X^d − X^(d/2) + 1; L22 estimates 37–46 KiB ciphertexts at 107–132 core-SVP bits. The crate takes d and q as parameters but its transform is radix-2 for X^d + 1 only. A 3-smooth ring needs a mixed-radix transform, a prime q ≡ 1 modulo the conductor, and a check of the expansion factor in the noise bounds. The reduction's NTRU trapdoor over such rings is in 2021/1486 App. B.3 [READ by L22, not by us].
+2. **Combined V3S polynomial** (L22 §3.2 (a)): one random combination of the 384 projection polynomials instead of all of them. Needs a new soundness proof.
+3. **Extraction dealing** (L22 §3.2 (c)): all n validators deal once and a public coin derives several pools.
+4. **Slot-bound identities and a posted key** are implemented as options (§1 item 11) and are not the default.
+5. **Chain-side levers on the dealing slack** (prior-constructs review §3.5; its estimate is about 1.3 bits of noise margin for C1, not recomputed by us). A decryption-failure target of 2^-40 instead of 2^-128, on the argument that failures are public; and a challenge matrix drawn from a chain coin after the dealers commit, in place of Fiat–Shamir, so that the per-challenge failure need only be 2^-40 for one attempt and the slack falls. The second needs a coin that is unpredictable when dealers commit and a rule for an honest dealer whose own proof fails under the coin.
