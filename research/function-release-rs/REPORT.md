@@ -97,7 +97,7 @@ The posts of a round depend on the values decoded in the round before, so those 
 
 ### Measured costs
 
-`cargo run --release -- 1000 33`: n = 100, f = 33, 1,000 orders, 256 levels, seed 20261221, no faults, on a Linux x86-64 machine. kB = 1,000 bytes. The driver checks the price and every owner's fill against clear arithmetic. The table was measured at commit 0e6c2c7. Its `fan` 1 rows also give the costs of the earlier revision 2713488, which has bisection only: the hidden-bit and block rows were measured there too and all byte and round counts are equal.
+`cargo run --release -- 1000 33`: n = 100, f = 33, 1,000 orders, 256 levels, seed 20261221, no faults, on a Linux x86-64 machine. kB = 1,000 bytes. The driver checks the price and every owner's fill against clear arithmetic. The table was measured at commit 0e6c2c7. Its `fan` 1 rows also give the costs of the earlier revision 2713488, which has bisection only: I measured the whole block row and the offline part of the hidden-bit row there too, and those counts are equal; for the rest I rely on the unchanged code path.
 
 Per validator per batch, kB:
 
