@@ -50,6 +50,18 @@ pub trait Disclosure: sealed::Sealed {
         ticket: Option<Ticket>,
         key_hash: &Hash,
     ) -> Result<Zeroizing<[u8; 64]>, Error>;
+    /// The key pair offered for such a position: regenerated from the
+    /// seed, unless the disclosure carries a decapsulation key
+    /// ([crate::KeyOpening]). Whatever this returns, the position opens
+    /// only if its encapsulation key is the policy's, byte for byte.
+    #[doc(hidden)]
+    fn pair_at(
+        &self,
+        ticket: Option<Ticket>,
+        key_hash: &Hash,
+    ) -> Result<kem::MlKem768KeyPair, Error> {
+        Ok(kem::generate_key_pair(*self.seed_at(ticket, key_hash)?))
+    }
 }
 
 impl<D: Disclosure + ?Sized> Disclosure for &D {
@@ -64,6 +76,9 @@ impl<D: Disclosure + ?Sized> Disclosure for &D {
     }
     fn seed_at(&self, t: Option<Ticket>, key_hash: &Hash) -> Result<Zeroizing<[u8; 64]>, Error> {
         (**self).seed_at(t, key_hash)
+    }
+    fn pair_at(&self, t: Option<Ticket>, key_hash: &Hash) -> Result<kem::MlKem768KeyPair, Error> {
+        (**self).pair_at(t, key_hash)
     }
 }
 
@@ -559,8 +574,7 @@ impl Access {
             }
             // A seed that misses the key its own leaf commits is a
             // FraudProof (TicketFraud for a ticket).
-            let seed = r.seed_at(roster.ticket, &m.key_hash)?;
-            let pair = kem::generate_key_pair(*seed);
+            let pair = r.pair_at(roster.ticket, &m.key_hash)?;
             if pair.pk() != m.key.as_ref() {
                 return Err(Error::KeyMismatch);
             }
