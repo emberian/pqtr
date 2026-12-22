@@ -183,6 +183,37 @@ fn committee_limits() {
     assert!(setup.committee(42, &pairs, 16, Mode::Ramp).is_ok());
 }
 
+/// Standard deviations between a wrap coefficient and its decoding
+/// threshold, in the Gaussian model of the design's parameter script,
+/// for a key whose coefficients have variance `key`: 4/3 for an honest
+/// key, 4 for the worst the proof admits (x = c0 * y with entries +-1,
+/// on a block whose challenge is c0).
+fn margin(s: &Setup, key: f64) -> f64 {
+    let (q, k, d) = (s.ring.q as f64, s.k as f64, D as f64);
+    let sender = 15.9 / std::f64::consts::TAU.sqrt();
+    let flood = sender * (s.n as f64 * 2.0 * k).sqrt() * 2.0 * d;
+    let rounding = q / (1u64 << s.du) as f64 / 12f64.sqrt() * (k * d * key).sqrt();
+    let cross = (2.0 * k * d * key).sqrt() * sender;
+    (q / 8.0) / (flood * flood + rounding * rounding + cross * cross).sqrt()
+}
+
+/// 13.1 standard deviations is the design's 2^-128 two-sided tail. The
+/// specified set meets it for the worst admitted key on both sides of
+/// every change of modulus. The rank 4 comparison misses it at the
+/// largest committee of each modulus.
+#[test]
+fn the_worst_admitted_key_meets_the_failure_target() {
+    for n in [16, 128, 129, 256, 257, 512, 513, 1024, 1025, 2048] {
+        let s = Setup::new([0; 32], n).unwrap();
+        assert!(margin(&s, 4.0) >= 14.5, "{n}: {}", margin(&s, 4.0));
+        assert!(margin(&s, 4.0 / 3.0) >= 16.6);
+    }
+    for n in [128, 512, 2048] {
+        let four = Setup::comparison_rank_4([0; 32], n).unwrap();
+        assert!(margin(&four, 4.0) < 11.5 && margin(&four, 4.0 / 3.0) >= 13.1, "{n}");
+    }
+}
+
 /// The reference size: 256 slots under one proof per member, checked with
 /// the standard shape, then used at both ends of the epoch.
 #[test]

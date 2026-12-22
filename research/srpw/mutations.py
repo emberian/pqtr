@@ -1,5 +1,9 @@
-"""Run focused tests against one source change at a time in a scratch crate."""
+"""Run focused tests against one source change at a time in a scratch crate.
+
+`python3 mutations.py [word]` runs only the cases whose test name contains the word.
+"""
 from pathlib import Path
+import sys
 import shutil
 import subprocess
 import tempfile
@@ -41,6 +45,8 @@ CASES = [
      "proof::tests::a_changed_combination_or_quotient_is_refused"),
     ("proof.rs", [("&& f.ext_scale(&f.eval_ext(g, eta), vanish) == targets.1", "&& true")],
      "proof::tests::a_witness_that_is_not_ternary_has_no_proof"),
+    ("lib.rs", [("let du = if k == 5 { 12 } else { 11 };", "let du = 11;")],
+     "tests::the_worst_admitted_key_meets_the_failure_target"),
     # A proof would have a second encoding: an element written as itself
     # plus q, or a padding bit set.
     ("proof.rs", [("        if x >= f.q {\n            return None;\n        }\n", "")],
@@ -59,6 +65,10 @@ CASES = [
                   ("*slot = f.ext_add(slot, &blind(i + 1, d));", "let _ = slot;")],
      "proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins"),
 ]
+
+
+if len(sys.argv) > 1:
+    CASES = [case for case in CASES if sys.argv[1] in case[-1]]
 
 
 def run(root, name, expect_pass):

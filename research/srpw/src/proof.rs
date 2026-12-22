@@ -82,7 +82,7 @@ impl Shape {
         self.t as f64 * (self.n() as f64 / self.passing() as f64).log2()
     }
     pub fn challenge_bits(&self, q: u32) -> f64 {
-        EXT as f64 * (q as f64).log2() - ((2 * self.n() + 1) as f64).log2()
+        EXT as f64 * (q as f64).log2() - (self.n() as f64).log2()
     }
     /// Up to 256 slots, at 2^-128 per stage for the three moduli.
     pub fn standard() -> Self {

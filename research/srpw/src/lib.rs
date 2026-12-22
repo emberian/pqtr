@@ -116,10 +116,14 @@ impl Setup {
         Self::with_rank(seed, n, RANK)
     }
 
-    /// Rank 4, for comparison only. A member may register keys with every
-    /// coefficient at +-1; at rank 4 the bound on a decoding failure of
-    /// that member's own wrap is then 2^-98, short of the 2^-128 target.
-    /// Rank 5 keeps 2^-158.
+    /// Rank 4, for comparison only. A member may register x = c0 * y with
+    /// every coefficient at +-1, so that its key for a block whose
+    /// challenge is c0 has every coefficient at +-2. At rank 4 and the
+    /// largest committee of each modulus (128, 512, 2048) the bound on a
+    /// decoding failure of that member's own wrap is then 2^-98, short
+    /// of the 2^-128 target (13.1 standard deviations). Rank 5 with
+    /// 12 bits of c1 keeps at least 14.5 standard deviations at every
+    /// committee size.
     pub fn comparison_rank_4(seed: Hash, n: usize) -> Result<Self, Error> {
         Self::with_rank(seed, n, 4)
     }
@@ -133,11 +137,10 @@ impl Setup {
             129..=512 => 25,
             _ => 26,
         };
-        let du = if k == 5 && (n <= 128 || (257..=512).contains(&n) || n > 1024) {
-            12
-        } else {
-            11
-        };
+        // Rank 5 keeps 12 bits of c1 at every committee size: with 11, the
+        // worst key a member may register misses the failure target for
+        // n in 129..=256 and 513..=1024.
+        let du = if k == 5 { 12 } else { 11 };
         let ring = Ring::new(bits);
         let field = zq::Field::new(ring.q as u32, bits);
         let shape = proof::Shape::standard();
