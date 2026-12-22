@@ -1,0 +1,14 @@
+{
+  "name": "five regions",
+  "regions": ["us-east", "us-west", "eu-west", "ap-northeast", "sa-east"],
+  "one_way_ms": [
+    [0.5, 31, 35, 73, 58],
+    [31, 0.5, 65, 49, 88],
+    [35, 65, 0.5, 103, 89],
+    [73, 49, 103, 0.5, 128],
+    [58, 88, 89, 128, 0.5]
+  ],
+  "jitter": 0.05,
+  "loss": 0.001,
+  "uplink_mbit": 1000
+}

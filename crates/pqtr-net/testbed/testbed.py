@@ -93,7 +93,10 @@ def tunnels(hosts, places, spec):
             if any(g.spec.get("tunnel") for g in hosts[:k]):
                 sys.exit("hosts with a tunnel go last in --on")
             continue
-        command = SSH + ["-N", "-o", "ExitOnForwardFailure=yes"]
+        # A connection of its own: through a shared one (ControlMaster) the
+        # forwards would outlive this process.
+        command = SSH + ["-N", "-o", "ExitOnForwardFailure=yes",
+                         "-o", "ControlMaster=no", "-o", "ControlPath=none"]
         for seat, place in enumerate(places):
             if place is h:
                 continue
@@ -147,11 +150,16 @@ def execute(args):
     places = spread(args.n, hosts)
     spec = make_spec(args, places)
     faults = [f for text in args.kill for f in fault(text)]
-    loads = {h.name: h.load() for h in hosts}
-    for name, (load, cpus) in loads.items():
-        print(f"{name}: load {load:.1f} on {cpus} cpus", flush=True)
-        if load > args.max_load * cpus:
-            sys.exit(f"{name} is busy; nothing was started")
+    patience = time.time() + args.wait
+    while True:
+        loads = {h.name: h.load() for h in hosts}
+        busy = [name for name, (load, cpus) in loads.items() if load > args.max_load * cpus]
+        if not busy:
+            break
+        if time.time() > patience:
+            sys.exit(f"busy, nothing was started: {loads}")
+        time.sleep(10)
+    print(f"load and cpus: {loads}", flush=True)
 
     out = os.path.abspath(args.out)
     os.makedirs(out)
@@ -184,7 +192,9 @@ def execute(args):
             h.run(f"tar -C {h.dir} -xzf -", tar(files))
         for h in hosts:
             wrap = h.spec.get("wrap", "")
-            h.run(f"cd {h.dir} && nohup {wrap} python3 agent.py . > agent.log 2>&1 < /dev/null &")
+            # Only the redirected command goes to the background: a list
+            # would keep the ssh session open until the run is over.
+            h.run(f"cd {h.dir} && {{ nohup {wrap} python3 agent.py . > agent.log 2>&1 < /dev/null & }}")
         del committee["validators"]
         meta = {"args": vars(args), "spec": committee, "loads": loads,
                 "places": [p.name for p in places]}
@@ -245,7 +255,8 @@ def summarize(out):
     done = [r for r in active if r["finished"]]
     # A process that was restarted measures only its second life.
     whole = [r for r in done if r["restored"] == 0]
-    heights = meta["spec"]["heights"]
+    # A protocol may take more heights than were asked for.
+    heights = max((r["target"] for r in done), default=meta["spec"]["heights"])
 
     def per_height(side, field):
         def flow(r):
@@ -283,7 +294,7 @@ def summarize(out):
         for k, v in r["refused"].items():
             refused[k] = refused.get(k, 0) + v
     return {
-        "run": os.path.basename(out),
+        "run": os.path.basename(os.path.normpath(out)),
         "n": len(meta["places"]),
         "hosts": {h: meta["places"].count(h) for h in dict.fromkeys(meta["places"])},
         "loads": meta["loads"],
@@ -299,6 +310,9 @@ def summarize(out):
         "sent_per_height": {k: round(per_height("sent", k)) for k in kinds},
         "wire_received_per_height": round(rate("wire_received")),
         "wire_sent_per_height": round(rate("wire_sent")),
+        "cpu_ms_total": round(rate("cpu_ms") * heights),
+        "target_ms": quantiles([r["heights"][-1]["decided"] for r in whole if r["heights"]]),
+        "protocol": outcome(whole),
         "cpu_ms_per_height": round(rate("cpu_ms"), 1),
         "stored_per_height": round(rate("stored_bytes")),
         "syncs_per_height": round(rate("syncs"), 1),
@@ -313,6 +327,17 @@ def summarize(out):
         "failed": {s: c for s, c in codes.items() if c != 0},
         "left": left,
     }
+
+
+def outcome(reports):
+    """What the protocol's reports say in short: errors, blame, bytes."""
+    results = [r["protocol"]["result"] for r in reports if r["protocol"]]
+    if not results:
+        return None
+    distinct = lambda k: sorted({json.dumps(x.get(k)) for x in results})
+    return {k: distinct(k) for k in ("error", "keys", "blamed", "rejected", "posted", "private")} | {
+        "framed_posted": statistics.mean(r["protocol"]["posted"] for r in reports),
+        "framed_private": statistics.mean(r["protocol"]["private"] for r in reports)}
 
 
 def table(dirs):
@@ -349,6 +374,7 @@ def main():
     r.add_argument("--linger", type=int, default=15000)
     r.add_argument("--limit", type=int, default=300000)
     r.add_argument("--max-load", type=float, default=1.0, help="refuse a host above this load per cpu")
+    r.add_argument("--wait", type=int, default=0, help="seconds to wait for a busy host")
     r.add_argument("--label")
     r.add_argument("--out", required=True)
     t = sub.add_parser("table")
