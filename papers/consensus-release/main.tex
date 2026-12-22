@@ -60,7 +60,7 @@
 \vspace{0.6ex}
 {\small\noindent\textbf{Abstract.}\quad
 A BFT blockchain can hold a threshold decryption key for each future outcome and release it once that outcome is
-decided, so that a ciphertext opens only if its outcome is committed. We study when a validator may safely publish its key share. We show that the natural rule, attaching the
+decided, so that a ciphertext can be decrypted only if its outcome is decided. We study when a validator may safely publish its key share. We show that the natural rule, attaching the
 share to a Tendermint precommit under a key indexed by height and value, is insecure for every reconstruction threshold:
 in a six-round execution, an adversary controlling $f$ of $n = 3f+1$ validators and the message schedule obtains the
 shares of all honest validators for a value that is never decided, while no honest validator deviates from the

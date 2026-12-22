@@ -61,9 +61,9 @@ its access structure in advance. We study a construction with no joint setup. Ea
 ML-KEM-768 key pair per named future event from a 32-byte master secret and publishes a Merkle commitment to the
 resulting key schedule. A sender chooses an arbitrary monotone formula of threshold gates over members and events,
 possibly spanning committees that never interacted, secret-shares a message key along it, and encapsulates one share to
-each selected public key. To open an event, a member releases a 64-byte seed that anyone can verify against the
+each selected public key. To release the key of an event, a member publishes a 64-byte seed that anyone can verify against the
 commitment. We prove in Isabelle/CryptHOL that all parties
-who open a ciphertext obtain the same result, even for a maliciously formed ciphertext, and that the scheme is
+who decrypt a ciphertext obtain the same result, even for a maliciously formed ciphertext, and that the scheme is
 confidential in the random-oracle model under the IND-CPA security of the KEM, including, for a single challenge
 ciphertext, when members are corrupted adaptively after the ciphertext is published. An extension with one key per
 reserved ticket keeps transactions that a block omits confidential. As an encrypted mempool for Ethereum, the scheme
