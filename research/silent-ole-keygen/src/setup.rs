@@ -1,10 +1,11 @@
-//! Pairwise DPF setup in the ideal random-OT hybrid.
-//! The simulator routes messages in a fixed order. Only the OT source samples joint coins.
+//! Pairwise DPF setup with silent random OT.
+//! The simulator routes messages in a fixed order. Each party derives its OT tape from its own seed.
 //! A replay checks each message up to the first mismatch, so all inputs to the two programs
 //! through that send are identical to the ones in the recorded run.
 use crate::{
     dpf::{DpfKey, Prg, Scratch},
     field::L5,
+    ot::{Channel, RandomOt},
     rng::{Hash, Rng},
 };
 use pqtr_mpc::{
@@ -14,6 +15,7 @@ use pqtr_mpc::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
+    OtCorrection,
     Choice,
     StringCorrection,
     Level,
@@ -90,43 +92,42 @@ impl Wire<'_> {
     }
 }
 
-/// Ideal random OT standing in for silent OT. Only the sender receives both pads.
-/// The receiver gets a uniform bit and its pad. The simulator can reopen the tape for audit.
-struct IdealOt(Rng);
-struct Receiver<T> {
-    bit: bool,
-    pad: T,
-}
-impl IdealOt {
-    fn draw<T: Copy>(&mut self, sample: impl Fn(&mut Rng) -> T) -> ([T; 2], Receiver<T>) {
-        let pads = [sample(&mut self.0), sample(&mut self.0)];
-        let bit = self.0.u64() & 1 != 0;
-        (pads, Receiver { bit, pad: pads[bit as usize] })
+impl Channel for Wire<'_> {
+    fn send(&mut self, side: usize, bytes: &[u8]) {
+        self.send(side, bytes, bytes.len() as u64 * 8);
+    }
+    fn correction(&mut self, side: usize, v: u128) -> u128 {
+        self.word(side, Message::OtCorrection, v)
     }
 }
 
 /// Pair sides always follow committee-member order, including the reverse MAC direction.
 pub(crate) struct PairSetup<'a> {
     wire: Wire<'a>,
-    ot: IdealOt,
+    ot: [RandomOt; 2],
     roots: [Rng; 2],
     scratch: [Scratch; 2],
 }
 
 impl<'a> PairSetup<'a> {
-    fn new(roots: [Hash; 2], ot: Hash, mode: Mode<'a>) -> Self {
-        Self {
-            wire: Wire { mode, fault: None },
-            ot: IdealOt(Rng::new(&[b"ideal random OT", &ot])),
-            roots: roots.map(|seed| Rng::new(&[b"DPF roots", &seed])),
-            scratch: Default::default(),
-        }
+    fn new(roots: [Hash; 2], context: Hash, counts: [usize; 2], mode: Mode<'a>, fault: Option<Fault>) -> Self {
+        let mut wire = Wire { mode, fault };
+        let seeds = roots.map(|r| crate::rng::h256(&[b"private OT coins", &context, &r]));
+        let ot = std::array::from_fn(|sender| RandomOt::new(seeds, sender, counts[1 - sender], &mut wire));
+        assert!(wire.fault.is_none(), "unknown OT sender");
+        Self { wire, ot, roots: roots.map(|seed| Rng::new(&[b"DPF roots", &seed])), scratch: Default::default() }
     }
-    pub fn record(roots: [Hash; 2], ot: Hash, log: &'a mut Transcript) -> Self {
-        Self::new(roots, ot, Mode::Record(log))
+    pub fn record(
+        roots: [Hash; 2],
+        context: Hash,
+        counts: [usize; 2],
+        log: &'a mut Transcript,
+        fault: Option<Fault>,
+    ) -> Self {
+        Self::new(roots, context, counts, Mode::Record(log), fault)
     }
-    pub fn replay(roots: [Hash; 2], ot: Hash, log: &'a Transcript) -> Self {
-        Self::new(roots, ot, Mode::Replay { remaining: &log.bytes, first: None })
+    pub fn replay(roots: [Hash; 2], context: Hash, counts: [usize; 2], log: &'a Transcript) -> Self {
+        Self::new(roots, context, counts, Mode::Replay { remaining: &log.bytes, first: None }, None)
     }
     pub fn first_mismatch(&self) -> Option<usize> {
         match self.wire.mode {
@@ -143,7 +144,7 @@ impl<'a> PairSetup<'a> {
 
     /// XOR shares of a receiver bit times a sender string, in side order.
     fn bit_string(&mut self, receiver: usize, bit: bool, word: u128) -> [u128; 2] {
-        let (pads, r) = self.ot.draw(Rng::u128);
+        let (pads, r) = self.ot[1 - receiver].draw(Rng::u128);
         let e = self.wire.choice(receiver, r.bit ^ bit);
         let correction = self.wire.word(1 - receiver, Message::StringCorrection, pads[0] ^ pads[1] ^ word);
         let mut shares = [0; 2];
@@ -158,7 +159,7 @@ impl<'a> PairSetup<'a> {
         let mut out = [[F(0); N]; 2];
         for j in 0..12 {
             let bit = (x.0 >> j) & 1 != 0;
-            let (pads, r) = self.ot.draw(|rng| std::array::from_fn::<_, N, _>(|_| rng.field::<F>()));
+            let (pads, r) = self.ot[1 - receiver].draw(|rng| std::array::from_fn::<_, N, _>(|_| rng.field::<F>()));
             let e = self.wire.choice(receiver, r.bit ^ bit);
             let correction = self.wire.fields(
                 1 - receiver,
@@ -256,7 +257,7 @@ mod tests {
         let prg = Prg::new();
         let mut rng = Rng::new(&[b"DPF test"]);
         let mut log = Transcript::default();
-        let mut setup = PairSetup::record([[1; 32], [2; 32]], [3; 32], &mut log);
+        let mut setup = PairSetup::record([[1; 32], [2; 32]], [3; 32], [16384; 2], &mut log, None);
         let mut signs = [false; 2];
         for depth in [0, 1, 4, 9] {
             for pos in 0..(1 << depth).min(16) {
@@ -290,13 +291,13 @@ mod tests {
                 let mut log = Transcript::default();
                 let roots = [[4; 32], [5; 32]];
                 let ot = [6; 32];
-                let mut pair = PairSetup::record(roots, ot, &mut log);
+                let mut pair = PairSetup::record(roots, ot, [256; 2], &mut log, None);
                 let generate = |s: &mut PairSetup| s.generate(&prg, 5, [14, 27], [[F(42); 5]; 2]);
                 pair.inject(Fault { side, message });
                 generate(&mut pair);
                 pair.inject(Fault { side: 1 - side, message: Message::Last });
                 generate(&mut pair);
-                let mut replay = PairSetup::replay(roots, ot, &log);
+                let mut replay = PairSetup::replay(roots, ot, [256; 2], &log);
                 generate(&mut replay);
                 generate(&mut replay);
                 assert_eq!(replay.first_mismatch(), Some(side));

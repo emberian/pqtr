@@ -8,8 +8,8 @@
 //! Five ordered Frobenius products per pair suffice to recover all fifteen quadratic monomials.
 //! Each ordered pair also shares Delta_j times limb zero of xi_i.
 //!
-//! Every member commits to a private seed before sending any setup messages. The ideal
-//! random OT service can reopen its correlations on abort, for pairwise transcript replay.
+//! Every member commits to a private seed before sending any setup messages. The pairwise
+//! OT and DPF messages can be regenerated from the two opened member seeds.
 use crate::{
     corr::{CorrAudit, Correlations, MemberCorr},
     dpf::{self, DpfKey, Prg, Scratch},
@@ -47,6 +47,14 @@ impl QaParams {
     /// Positions per coset.
     pub fn coset(&self) -> usize {
         self.n() >> self.log_t
+    }
+    /// OT draws per receiver. Every tree consumes one OT per level in each
+    /// direction, twelve per direction for tau, and 60 in the payload direction.
+    fn draws(&self) -> [usize; 2] {
+        let terms = self.c * self.t();
+        let products = 5 * terms * terms;
+        let shared = (products + 2 * terms) * (12 + self.depth() as usize);
+        [shared + 60 * (products + terms), shared + 60 * terms]
     }
     /// Tree depth of one point function: one position per leaf.
     pub fn depth(&self) -> u32 {
@@ -242,7 +250,7 @@ pub struct PcgStats {
     pub seed_bits: Vec<u64>,
     pub pair_side_bits: u64,
     /// One public seed commitment per member and its outgoing pairwise setup traffic.
-    /// Excludes the ideal OT service.
+    /// Includes the base OT requests, replies, extension and punctures.
     pub setup_bits: Vec<u64>,
 }
 
@@ -388,7 +396,7 @@ fn pair(
 
 impl DealtPcg {
     /// Repeatable simulator wrapper. Only the harness sees the master tape. Protocol
-    /// participants use separate batch seeds and private outputs of ideal random OT.
+    /// participants use separate batch seeds and private OT coins.
     pub fn deal(
         params: QaParams,
         members: usize,
@@ -398,19 +406,19 @@ impl DealtPcg {
         threads: usize,
     ) -> Self {
         let seeds = (0..members).map(|i| h256(&[b"simulated private seed", tape, &(i as u64).to_le_bytes()])).collect();
-        Self::from_seeds(params, seeds, public_seed, h256(&[b"simulated OT service", tape]), tamper, threads)
+        Self::from_seeds(params, seeds, public_seed, h256(&[b"OT context", tape]), tamper, threads)
     }
 
-    /// Independently supplied private batch seeds. The OT tape belongs to the ideal service.
+    /// Independently supplied private batch seeds. The OT context is public domain separation.
     pub fn from_seeds(
         params: QaParams,
         seeds: Vec<Hash>,
         public_seed: &[u8],
-        ot_tape: Hash,
+        ot_context: Hash,
         tamper: Option<Tamper>,
         threads: usize,
     ) -> Self {
-        Self::prefixes(params, seeds, public_seed, ot_tape, tamper, threads, &[], |_| {})
+        Self::prefixes(params, seeds, public_seed, ot_context, tamper, threads, &[], |_| {})
     }
 
     /// Benchmark nested committees on a common tape. Each pair is generated and
@@ -420,7 +428,7 @@ impl DealtPcg {
         params: QaParams,
         seeds: Vec<Hash>,
         public_seed: &[u8],
-        ot_tape: Hash,
+        ot_context: Hash,
         tamper: Option<Tamper>,
         threads: usize,
         prefixes: &[usize],
@@ -464,12 +472,20 @@ impl DealtPcg {
                             };
                             let Some(&(i, j)) = pairs.get(at) else { break };
                             let ids = [i, j];
-                            let ot =
-                                h256(&[b"OT service pair", &ot_tape, &(i as u64).to_le_bytes(), &(j as u64).to_le_bytes()]);
+                            let ot = h256(&[b"OT pair", &ot_context, &(i as u64).to_le_bytes(), &(j as u64).to_le_bytes()]);
                             let mut transcript = Transcript::default();
-                            let mut setup = PairSetup::record(root_keys(&seeds, ids), ot, &mut transcript);
-                            let out =
-                                pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], tamper.filter(|m| m.pair == (i, j)));
+                            let change = tamper.filter(|m| m.pair == (i, j));
+                            let is_ot = |m: &Tamper| m.fault.message == crate::setup::Message::OtCorrection;
+                            let start = Instant::now();
+                            let mut setup = PairSetup::record(
+                                root_keys(&seeds, ids),
+                                ot,
+                                p.draws(),
+                                &mut transcript,
+                                change.filter(is_ot).map(|m| m.fault),
+                            );
+                            let ot_elapsed = start.elapsed();
+                            let out = pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], change.filter(|m| !is_ot(m)));
                             for (side, who) in ids.into_iter().enumerate() {
                                 let (pp, mm) = (&out.prod[side], &out.mac[side]);
                                 let mut g = acc[who].lock().unwrap();
@@ -495,7 +511,7 @@ impl DealtPcg {
                                     );
                                 }
                             }
-                            g.1 += out.keygen;
+                            g.1 += out.keygen + ot_elapsed;
                             g.2 += out.expand;
                             g.3 = out.bits;
                         }
@@ -579,7 +595,7 @@ impl Correlations<F, Ext> for DealtPcg {
             if ids.iter().any(|&i| h256(&[b"batch commitment", &self.seeds[i]]) != self.commitments[i]) {
                 continue;
             }
-            let mut setup = PairSetup::replay(root_keys(&self.seeds, ids), log.ot, &log.transcript);
+            let mut setup = PairSetup::replay(root_keys(&self.seeds, ids), log.ot, self.params.draws(), &log.transcript);
             generate_blocks(&self.params, &prg, &mut setup, ids.map(|i| &inputs[i]), None, |_, _, _, _| {});
             if let Some(side) = setup.first_mismatch() {
                 bad.insert(ids[side]);
@@ -623,6 +639,21 @@ mod tests {
         assert_eq!(first.stats.setup_bits, second.stats.setup_bits);
         first.seeds[1][0] ^= 1;
         assert_eq!(first.audit(), CorrAudit::Deviators([1].into()));
+    }
+
+    #[test]
+    fn replay_attributes_silent_ot_messages() {
+        let p = QaParams { log_n: 8, c: 2, log_t: 1 };
+        for side in 0..2 {
+            let change = Tamper {
+                pair: (0, 1),
+                set: Set::Product(0),
+                key: 0,
+                fault: Fault { side, message: crate::setup::Message::OtCorrection },
+            };
+            let corr = DealtPcg::deal(p, 2, b"public", b"test OT", Some(change), 1);
+            assert_eq!(corr.audit(), CorrAudit::Deviators([side].into()));
+        }
     }
 
     #[test]

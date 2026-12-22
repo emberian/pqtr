@@ -126,7 +126,7 @@ fn online() {
 }
 
 fn full(threads: usize) {
-    println!("## one key end to end with expanded seeds (ideal random OT), c = 4, t = 16, N = 2^13");
+    println!("## one key end to end with expanded seeds (silent random OT), c = 4, t = 16, N = 2^13");
     let shape = MlKem768::new();
     let large = std::env::args().any(|a| a == "large");
     let n = if large { 100 } else { 7 };
@@ -169,7 +169,7 @@ fn full(threads: usize) {
         params,
         seeds,
         b"public",
-        h256(&[b"simulated OT service", tape]),
+        h256(&[b"OT context", tape]),
         None,
         threads,
         &sizes[..sizes.len() - 1],

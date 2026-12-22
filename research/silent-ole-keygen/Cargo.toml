@@ -9,6 +9,9 @@ version = "0.0.0"
 publish = false
 
 [dependencies]
+cryprot-codes = "=0.2.3"
+cryprot-core = "0.3.2"
+pqtr-core = { path = "../../crates/pqtr-core" }
 getrandom = "0.4"
 pqtr-mpc = { path = "../../crates/pqtr-mpc" }
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
