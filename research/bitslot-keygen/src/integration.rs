@@ -3,7 +3,7 @@ use libcrux_ml_kem::mlkem768 as kem;
 use std::time::Instant;
 
 fn check(out: &Output) {
-    let n = out.shares.len();
+    let n = out.n;
     let k = Params::new(n).k();
     let ids: Vec<_> = (0..n).collect();
     let all = out.release(&ids).unwrap();
@@ -117,7 +117,8 @@ fn bitslot_release_checks() {
     use pqtr_mpc::field::F;
     let mut out = Output {
         ek: [0; 1184],
-        shares: vec![vec![F(0); 768]; 16],
+        n: 16,
+        shares: (0..16).map(|v| (v, vec![F(0); 768])).collect(),
         bytes: honest_bytes(16),
         blamed: vec![],
         rejected: vec![],
@@ -127,9 +128,9 @@ fn bitslot_release_checks() {
     assert!(matches!(out.release(&ids[..10]), Err(Error::TooFew)));
     assert!(matches!(out.release(&[3, 3]), Err(Error::Inconsistent)));
     assert!(matches!(out.release(&[16]), Err(Error::Inconsistent)));
-    out.shares[15][0] = F(1);
+    out.shares.get_mut(&15).unwrap()[0] = F(1);
     assert!(out.release(&ids).is_err());
-    out.shares[15].pop();
+    out.shares.get_mut(&15).unwrap().pop();
     assert!(matches!(out.release(&[15]), Err(Error::Inconsistent)));
     let mut e = [F(0); 768];
     e[17] = F(5);
@@ -202,9 +203,8 @@ fn sweep(n: usize, keys: usize, sessions: usize) {
     );
     // The same heights with nothing in the RATIFYs.
     let idle = wire::Net::new(n);
-    let board = Board::new(idle.clone());
     for _ in 0..run.shared.rounds {
-        wire::block(&idle, board.close());
+        wire::block(&idle, wire::close(&idle));
     }
     let (with, without) = (run.consensus, idle.traffic());
     // Votes carry no root; how many arrive before the run stops varies.

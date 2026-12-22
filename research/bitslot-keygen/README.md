@@ -61,19 +61,39 @@ Real (computed and checked by this code):
   and checks that the coefficients of s and of e lie in [-4, 4] (`src/key.rs`).
 - Byte counts are the lengths of the messages built, and the sweep asserts that they equal the
   formula `batch_bytes` (`src/integration.rs`, `bitslot_measure`).
+- A validator runs as a program of its own. `bitslot-node` (`src/node.rs`,
+  `src/bin/bitslot-node.rs`) plays one seat over `crates/pqtr-net`: it holds that seat's signing
+  key, randomness, inbox and share and nobody else's, and runs the same `session` as the simulation
+  on a board of one party (`Board::party` in `src/wire.rs`). Its broadcasts ride in its RATIFY, its
+  private messages go over its encrypted links, and both are read against the statement on record.
+  `tests/party.rs` runs 13 such validators as threads over TCP on loopback (honest, with stripes,
+  and with one silent) and checks that the shares they report lie on one polynomial and give a key
+  that decapsulates (`node::check`). Runs as separate processes on several machines are in
+  `docs/reports/pqtr-net.md`.
 
 Assumed, simulated or left out:
 
-- One process holds every validator: all signing keys, all inboxes and all shares
-  (`setup` and `Output::shares` in `src/lib.rs`).
-- Consensus is `pqtr_bft`: every validator runs a node on a simulated network that delivers within
-  three time units, a statement is the RATIFY of a height, and it counts when the next block has it
-  on record. All nodes are honest in consensus here, and message bodies travel beside the chain in
-  memory. The coin is still a callback of a model with heights of its own
+- In the simulation, which every test under `src/` and every figure of REPORT.md uses, one process
+  holds every validator: all signing keys, all inboxes and all shares (`setup` and
+  `Output::shares` in `src/lib.rs`). `bitslot-node` holds one validator's. It writes that
+  validator's share of the first key into its report so that a run can be checked, which a
+  validator that means it would not do.
+- Consensus is `pqtr_bft`. In the simulation every validator runs a node on a simulated network
+  that delivers within three time units, a statement is the RATIFY of a height, and it counts when
+  the next block has it on record. All nodes are honest in consensus here, and message bodies
+  travel beside the chain in memory. The coin is still a callback of a model with heights of its own
   that "must supply truthful availability data and fresh unpredictable randomness"; a dishonest
   provider can relabel an old value. The provider used in the tests draws operating-system
-  randomness on demand (`src/coin.rs`; REPORT.md, "Coin interface").
-- Private channels are in memory. Private packets are not encrypted (REPORT.md, "What remains").
+  randomness on demand (`src/coin.rs`; REPORT.md, "Coin interface"). In `bitslot-node` the coin of
+  a round is derived from the digest of the block that records the round's statements
+  (`node::provider`). The proposer of that block has some influence on it: it stands in for a
+  randomness beacon and is not one.
+- Private channels are in memory in the simulation, and private packets are not encrypted there
+  (REPORT.md, "What remains"). Between `bitslot-node` processes they travel on the links of
+  `pqtr-net`, which encrypt; a validator whose request for a missing row is not on record in time
+  ends without a share (`Error::Unheard`), and the others go on without it.
+- `bitslot-node` keeps no protocol state on disk: a validator that is restarted during a session
+  follows the chain and has no share.
 - Release is for honest shares only: there is no decoder against wrong secret shares
   (`src/key.rs`, comment on `release`; REPORT.md, "What remains").
 - The key is not distributed as FIPS 203 key generation prescribes: its coefficients are sums of
@@ -103,6 +123,12 @@ From the repository root:
 
 ```sh
 cargo test --manifest-path research/bitslot-keygen/Cargo.toml --release --locked --lib bitslot_ -- --test-threads=1
+```
+
+The validators over TCP on loopback are an integration test of their own (about a minute):
+
+```sh
+cargo test --manifest-path research/bitslot-keygen/Cargo.toml --release --locked --test party
 ```
 
 Every test name starts with `bitslot_`. `Cargo.toml` sets `opt-level = 3` for the test profile as

@@ -11,11 +11,15 @@ use pqtr_mpc::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Rows of one dealer, by receiver.
+pub type Rows = BTreeMap<usize, Row>;
+
 pub struct Accepted {
     pub id: usize,
-    pub polynomial: Vec<Row>,
+    /// Of a dealer played here.
+    pub polynomial: Option<Vec<Row>>,
     pub first: Deal,
-    pub inbox: Vec<Row>,
+    pub inbox: Rows,
 }
 pub struct Round<'a> {
     pub p: Params,
@@ -27,12 +31,16 @@ pub struct Round<'a> {
 
 impl Round<'_> {
     // One request round, then one repair round. A relayed packet still
-    // has to open under the statement of the ORIGINAL dealing round.
+    // has to open under the statement of the ORIGINAL dealing round. Which
+    // dealers remain follows from the record alone: those that signed for
+    // the round and answered every request on it. The rows are those of
+    // the validators played here.
     async fn deliver(
         &mut self,
         kind: Kind,
-        deals: &BTreeMap<usize, Deal>,
-    ) -> BTreeMap<usize, Vec<Row>> {
+        among: Vec<usize>,
+        deals: &mut BTreeMap<usize, Deal>,
+    ) -> Result<BTreeMap<usize, Rows>, Error> {
         let (request, reply) = match kind {
             Kind::Bits => (Kind::MissingBits, Kind::RepairBits),
             Kind::Quotient => (Kind::MissingQuotient, Kind::RepairQuotient),
@@ -40,31 +48,42 @@ impl Round<'_> {
         };
         let mut requests = vec![];
         let mut inboxes = BTreeMap::new();
-        for (&d, deal) in deals {
-            let mut rows = Vec::new();
-            for (v, packet) in deal.packets.iter().enumerate() {
+        for d in among {
+            if self.board.on_record(kind, d).is_none() {
+                continue;
+            }
+            let mut rows = Rows::new();
+            for v in self.board.here() {
                 let lost = self.faults.contains(&Fault::Lost(d, v, kind));
-                let row = if lost {
-                    None
-                } else {
-                    read(self.p, kind, d, v, self.board, packet)
-                };
-                if row.is_none() {
-                    requests.push((v, (d as u16).to_le_bytes().to_vec()));
+                let packet = deals.get(&d).and_then(|deal| deal.packets.get(&v));
+                let row = packet
+                    .filter(|_| !lost)
+                    .and_then(|packet| read(self.p, kind, d, v, self.board, packet));
+                match row {
+                    Some(row) => {
+                        rows.insert(v, row);
+                    }
+                    None => requests.push((v, (d as u16).to_le_bytes().to_vec())),
                 }
-                rows.push(row);
             }
             inboxes.insert(d, rows);
         }
+        let mut open = BTreeSet::new();
         let mut repairs = vec![];
         for (v, msg) in self.board.notices(request, requests).await {
             let Ok(id) = msg.body.try_into() else {
                 continue;
             };
             let d = u16::from_le_bytes(id) as usize;
-            let Some(deal) = deals.get(&d) else { continue };
+            if !inboxes.contains_key(&d) || !open.insert((d, v)) || !self.board.is_here(d) {
+                continue;
+            }
+            // A dealer that sent nothing has nothing to repair with.
+            let Some(packet) = deals.get(&d).and_then(|deal| deal.packets.get(&v)) else {
+                continue;
+            };
             let mut body = (v as u16).to_le_bytes().to_vec();
-            body.extend(deal.packets[v].encode());
+            body.extend(packet.encode());
             if self.faults.contains(&Fault::BadRepair(d, v)) {
                 body[2] ^= 1
             }
@@ -76,17 +95,30 @@ impl Round<'_> {
                 continue;
             };
             let v = u16::from_le_bytes(*id) as usize;
-            if let Some(row) = inboxes.get_mut(&d).and_then(|rows| rows.get_mut(v))
-                && row.is_none()
+            if open.contains(&(d, v))
                 && let Some(relayed) = Message::decode(packet, size(self.p, kind, d, v))
+                && let Some(row) = read(self.p, kind, d, v, self.board, &relayed)
             {
-                *row = read(self.p, kind, d, v, self.board, &relayed);
+                open.remove(&(d, v));
+                if self.board.is_here(v)
+                    && let Some(rows) = inboxes.get_mut(&d)
+                {
+                    rows.entry(v).or_insert(row);
+                    // What it complains with, if it comes to that.
+                    let deal = deals.entry(d).or_default();
+                    deal.packets.entry(v).or_insert(relayed);
+                }
             }
         }
-        inboxes
-            .into_iter()
-            .filter_map(|(d, rows)| Some((d, rows.into_iter().collect::<Option<_>>()?)))
-            .collect()
+        for (d, _) in open {
+            inboxes.remove(&d);
+        }
+        // A request that missed its block was not answered.
+        let here = self.board.here().len();
+        if inboxes.values().any(|rows| rows.len() != here) {
+            return Err(Error::Unheard);
+        }
+        Ok(inboxes)
     }
 
     pub async fn qualify<C: FnMut(Request) -> Coin>(
@@ -96,7 +128,7 @@ impl Round<'_> {
         let p = self.p;
         let mut polynomials = BTreeMap::new();
         let mut dealt = vec![];
-        for d in 0..p.n {
+        for d in self.board.here() {
             let mut polynomial = deal(p);
             if self.faults.contains(&Fault::NonBit(d)) {
                 polynomial[0].bits[0] = F(2);
@@ -119,7 +151,9 @@ impl Round<'_> {
             polynomials.insert(d, polynomial);
         }
         let mut first = self.board.deal(Kind::Bits, dealt).await;
-        let mut inboxes = self.deliver(Kind::Bits, &first).await;
+        let mut inboxes = self
+            .deliver(Kind::Bits, (0..p.n).collect(), &mut first)
+            .await?;
         let seed = chain.draw(
             Stage::Bits,
             inboxes.keys().map(|&d| self.board.record(Kind::Bits, d)),
@@ -127,14 +161,15 @@ impl Round<'_> {
         let rho = K::sample_shake(b"bitslot/rho", &[&seed], p.l);
         let mut quotients = BTreeMap::new();
         let mut dealt = vec![];
-        for &d in inboxes.keys() {
+        for d in inboxes.keys().copied().filter(|d| self.board.is_here(*d)) {
             let mut h = quotient(p, &polynomials[&d][0], &rho);
             let (h, rows) = crate::seeded::share(p, d, Kind::Quotient, h.remove(0));
             dealt.push((d, rows));
             quotients.insert(d, h);
         }
-        let second = self.board.deal(Kind::Quotient, dealt).await;
-        let proofs = self.deliver(Kind::Quotient, &second).await;
+        let mut second = self.board.deal(Kind::Quotient, dealt).await;
+        let among = inboxes.keys().copied().collect();
+        let proofs = self.deliver(Kind::Quotient, among, &mut second).await?;
         let seed = chain.draw(
             Stage::Quotient,
             proofs.keys().map(|&d| self.board.record(Kind::Quotient, d)),
@@ -142,14 +177,14 @@ impl Round<'_> {
         let ch = Challenge::new(p.m, &seed);
         let mut pending = vec![];
         let mut bodies = vec![];
-        for (d, inbox) in proofs {
+        for d in proofs.keys().copied().filter(|d| self.board.is_here(*d)) {
             let answers: Vec<_> = polynomials[&d]
                 .iter()
                 .zip(&quotients[&d])
                 .map(|(b, h)| ch.answers(b, h))
                 .collect();
             bodies.push((d, encode(&answers[0])));
-            pending.push((d, inbox, answers));
+            pending.push((d, answers));
         }
         let posts = self.board.posts(Kind::Answers, bodies).await;
         fn answered(board: &Board, d: usize, post: &Message) -> bool {
@@ -157,15 +192,14 @@ impl Round<'_> {
         }
         let seed = chain.draw(
             Stage::Answers,
-            pending
+            posts
                 .iter()
-                .zip(&posts)
-                .filter(|(t, post)| answered(self.board, t.0, post))
-                .map(|(t, _)| self.board.record(Kind::Answers, t.0)),
+                .filter(|(d, post)| proofs.contains_key(d) && answered(self.board, **d, post))
+                .map(|(d, _)| self.board.record(Kind::Answers, *d)),
         )?;
         let beta = K::sample_shake(b"bitslot/beta", &[&seed], p.l + 1);
         let mut bodies = vec![];
-        for (d, _, answers) in &pending {
+        for (d, answers) in &pending {
             let mut poly: Vec<_> = answers.iter().map(|y| dot_ext(&beta, y)).collect();
             crate::seeded::coefficients(p, *d, &mut poly);
             if self.faults.contains(&Fault::Constant(*d)) {
@@ -176,9 +210,12 @@ impl Round<'_> {
         let combined = self.board.posts(Kind::Combined, bodies).await;
         let mut polys = BTreeMap::new();
         let mut complaints = vec![];
-        for (((d, inbox, _), post), signed) in pending.into_iter().zip(posts).zip(combined) {
-            if !answered(self.board, d, &post)
-                || !self.board.readable(Kind::Combined, d, PUBLIC, &signed)
+        for (d, inbox) in proofs {
+            let (Some(post), Some(signed)) = (posts.get(&d), combined.get(&d)) else {
+                continue;
+            };
+            if !answered(self.board, d, post)
+                || !self.board.readable(Kind::Combined, d, PUBLIC, signed)
             {
                 continue;
             }
@@ -191,15 +228,16 @@ impl Round<'_> {
             if !ch.identity(&rho, &a) || poly[0] != dot_ext(&beta, &a) {
                 continue;
             }
-            for (v, (b, h)) in inboxes[&d].iter().zip(&inbox).enumerate() {
+            for ((&v, b), h) in inboxes[&d].iter().zip(inbox.values()) {
                 let mismatch = |b: &Row, h: &Row| {
                     dot_ext(&beta, &ch.answers(b, h)) != at(&poly, F(v as u16 + 1))
                 };
                 let forged = self.faults.contains(&Fault::ForgeComplaint(d, v));
                 if mismatch(b, h) || forged || self.faults.contains(&Fault::FalseComplaint(d, v)) {
                     let mut body = (d as u16).to_le_bytes().to_vec();
-                    body.extend(first[&d].packets[v].encode());
-                    body.extend(second[&d].packets[v].encode());
+                    for deals in [&first, &second] {
+                        body.extend(deals[&d].packets[&v].encode());
+                    }
                     if forged {
                         body[2] ^= 1;
                     }
@@ -226,8 +264,8 @@ impl Round<'_> {
         for d in polys.into_keys().filter(|d| !rejected.contains(d)) {
             qualified.push(Accepted {
                 id: d,
-                polynomial: polynomials.remove(&d).unwrap(),
-                first: first.remove(&d).unwrap(),
+                polynomial: polynomials.remove(&d),
+                first: first.remove(&d).unwrap_or_default(),
                 inbox: inboxes.remove(&d).unwrap(),
             });
         }
@@ -277,14 +315,14 @@ fn uphold(
 fn bitslot_complaint_evidence() {
     let p = Params::new(16);
     let mut board = crate::setup(p.n);
-    let net = board.net.clone();
+    let net = board.net();
     let b = deal(p);
     let h = quotient(p, &b[0], &vec![K::ONE; p.l]);
     let rows = crate::seeded::share(p, 1, Kind::Bits, b[0].clone()).1;
     let first = block(&net, board.deal(Kind::Bits, vec![(1, rows)]));
     let rows = crate::seeded::share(p, 1, Kind::Quotient, h[0].clone()).1;
     let second = block(&net, board.deal(Kind::Quotient, vec![(1, rows)]));
-    let (first, second) = (&first[&1].packets[2], &second[&1].packets[2]);
+    let (first, second) = (&first[&1].packets[&2], &second[&1].packets[&2]);
     let mut body = 1u16.to_le_bytes().to_vec();
     body.extend(first.encode());
     body.extend(second.encode());

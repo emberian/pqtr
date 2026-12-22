@@ -32,11 +32,12 @@ def instrument(root):
     ]:
         disable('dealing', 'dealings', name, expr)
     change('dealing', 'dealings', 'repair opening', 'read(self.p, kind, d, v, self.board, &relayed)',
-           'read(self.p, kind, d, v, self.board, if @ { &deals[&d].packets[v] } else { &relayed })')
+           'read(self.p, kind, d, v, self.board, if @ { &deals[&d].packets[&v] } else { &relayed })')
+    change('dealing', 'dealings', 'unanswered request', '            inboxes.remove(&d);\n', '            if !@ { inboxes.remove(&d); }\n')
     change('dealing', 'round_without_statement', 'answers without a statement',
            'board.readable(Kind::Answers, d, PUBLIC, post)', '(@ || board.readable(Kind::Answers, d, PUBLIC, post))')
     disable('dealing', 'round_without_statement', 'combined polynomial without a statement',
-            '!self.board.readable(Kind::Combined, d, PUBLIC, &signed)')
+            '!self.board.readable(Kind::Combined, d, PUBLIC, signed)')
     disable('dealing', 'quorum', 'quorum', 'qualified.len() < p.n - p.f')
     disable('dealing', 'complaint_evidence', 'complaint signature', '!board.readable(Kind::Complaint, v, PUBLIC, msg)')
     change('dealing', 'complaint_evidence', 'complaint target', 'msg.body.strip_prefix(&(d as u16).to_le_bytes())',
@@ -53,8 +54,8 @@ def instrument(root):
     change('wire', 'statements', 'kind', 'kind: kind as u32,', 'kind: if @ { 0 } else { kind as u32 },')
     change('wire', 'statements', 'receiver', 'to: to as u32,', 'to: if @ { 0 } else { to as u32 },')
     change('wire', 'statements', 'index', '&self.address(kind, to, msg.index),', '&self.address(kind, to, if @ { 0 } else { msg.index }),')
-    change('wire', 'statements', 'sender', 'sender as u32,\n            slot(round),', 'if @ { 0 } else { sender as u32 },\n            slot(round),')
-    change('wire', 'wire', 'opening', 'self.net.0.borrow().roots.readable(', '@ || self.net.0.borrow().roots.readable(')
+    change('wire', 'statements', 'sender', 'sender as u32,\n                slot(round),', 'if @ { 0 } else { sender as u32 },\n                slot(round),')
+    change('wire', 'wire', 'opening', '            roots.readable(', '            @ || roots.readable(')
     change('wire', 'wire', 'carried message length', '.filter(|_| input.is_empty())', '.filter(|_| @ || input.is_empty())')
     disable('wire', 'wire', 'row length', 'body.len() != size(p, kind, dealer, v)')
     change('wire', 'wire', 'row statement', '!board.readable(kind, dealer, v, packet)', '!@ && !board.readable(kind, dealer, v, packet)')
@@ -75,10 +76,10 @@ def instrument(root):
     change('opening', 'judgment', 'blind encoding', 'K::decode(b[32..32 + EXT_BYTES].try_into().unwrap())',
            'K::decode(b[32..32 + EXT_BYTES].try_into().unwrap()).or_else(|| @.then_some(K::ZERO))')
     disable('opening', 'round_without_statement', 'projection without a statement',
-            '!self.board.readable(Kind::Projection, d, PUBLIC, &msg)')
+            '!self.board.readable(Kind::Projection, d, PUBLIC, msg)')
     change('opening', 'round_without_statement', 'commitment in the checkpoint',
-           '.filter(|&v| self.board.readable(Kind::Commit, v, PUBLIC, &commits[v]))',
-           '.filter(|&v| @ || self.board.readable(Kind::Commit, v, PUBLIC, &commits[v]))')
+           '.filter(|(v, msg)| self.board.readable(Kind::Commit, **v, PUBLIC, msg))',
+           '.filter(|(v, msg)| @ || self.board.readable(Kind::Commit, **v, PUBLIC, msg))')
     disable('opening', 'projection_complaint', 'dealer tag', 'mismatch(row)')
     disable('opening', 'projection_complaint', 'tag complaint', 'evidence.as_ref().is_some_and(mismatch)')
     change('stripes','stripe_replay','stripe path','!board.readable(Kind::Slice, v, i, msg)','!@ && !board.readable(Kind::Slice, v, i, msg)')
@@ -104,13 +105,11 @@ def instrument(root):
     ]:
         disable('key', 'release_checks', name, expr)
     for name, expr in [
-        ('index', 'v >= p.n'), ('distinct', '|| seen[v]'), ('width', 'self.shares[v].len() != 768'),
         ('sender', '!kem::validate_public_key(&pk)'),
     ]:
-        if expr.startswith('||'):
-            change('lib', 'release_checks', name, expr, '|| (!@ && seen[v])')
-        else:
-            disable('lib', 'release_checks', name, expr)
+        disable('lib', 'release_checks', name, expr)
+    change('lib', 'release_checks', 'distinct', 'seen[v] = true;', 'seen[v] = !@;')
+    change('lib', 'release_checks', 'width', '.filter(|s| s.len() == 768)', '.filter(|s| @ || s.len() == 768)')
     with (root / 'src/lib.rs').open('a') as lib:
         lib.write("""
 fn omit(i:usize) -> bool {

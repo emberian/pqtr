@@ -104,7 +104,7 @@ fn bitslot_seeded_rows() {
     };
     let p = Params::new(16);
     let mut board = crate::setup(p.n);
-    let net = board.net.clone();
+    let net = board.net();
     let mut polys = vec![];
     let mut dealt = vec![];
     for d in 0..p.n {
@@ -116,7 +116,7 @@ fn bitslot_seeded_rows() {
         dealt.push((d, bodies));
     }
     for (d, out) in block(&net, board.deal(Kind::Bits, dealt)) {
-        for (v, b) in out.packets.iter().enumerate() {
+        for (&v, b) in &out.packets {
             assert_eq!(b.body.len(), size(p, Kind::Bits, d, v));
             let row = read(p, Kind::Bits, d, v, &board, b).unwrap();
             assert_eq!(K::from_base(row.bits[0]), at(&polys[d], F(v as u16 + 1)));

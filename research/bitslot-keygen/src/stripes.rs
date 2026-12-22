@@ -9,6 +9,7 @@ use pqtr_mpc::{
     ring,
     sharing::{dot_base_ext, interpolate, parties},
 };
+use std::collections::BTreeMap;
 
 const HEADER: usize = 32 + EXT_BYTES;
 
@@ -65,8 +66,8 @@ fn confirms(p: Params, values: &[K], target: K) -> bool {
 /// sender's own valid opening. Never attribute a failed aggregate check.
 #[derive(Default)]
 pub struct Audit {
-    claims: Vec<(usize, Message)>,
-    confirmations: Vec<Message>,
+    claims: BTreeMap<usize, Message>,
+    confirmations: BTreeMap<usize, Message>,
     weights: Vec<K>,
 }
 impl Audit {
@@ -87,7 +88,7 @@ impl Audit {
             }
         }
         for (v, row) in valid {
-            if let Some(msg) = self.confirmations.get(*v)
+            if let Some(msg) = self.confirmations.get(v)
                 && board.readable(Kind::Confirm, *v, PUBLIC, msg)
                 && msg.body != encode(&[dot_base_ext(row, &self.weights)])
             {
@@ -102,18 +103,19 @@ impl Round<'_> {
     pub async fn striped<C: FnMut(Request) -> Coin>(
         &mut self,
         chain: &mut Chain<C>,
-        posts: &[Vec<Message>],
-        local: &[Vec<F>],
+        posts: &BTreeMap<usize, BTreeMap<usize, Message>>,
+        local: &[(usize, Vec<F>)],
         audit: &mut Audit,
     ) -> Result<Option<Vec<F>>, Error> {
         let p = self.p;
         // Every receiver that can rebuild its stripe claims it.
         let mut claims = vec![];
-        for i in 0..p.n {
-            let points: Option<Vec<_>> = posts
-                .iter()
-                .enumerate()
-                .map(|(v, msgs)| Some((v, slice(p, self.board, v, i, msgs.get(i)?)?)))
+        for i in self.board.here() {
+            let points: Option<Vec<_>> = (0..p.n)
+                .map(|v| {
+                    let msg = posts.get(&v)?.get(&i)?;
+                    Some((v, slice(p, self.board, v, i, msg)?))
+                })
                 .collect();
             let Some(Ok(mut stripe)) = points.map(|points| reconstruct(p.k(), &points)) else {
                 continue;
@@ -123,9 +125,7 @@ impl Round<'_> {
             }
             claims.push((i, fields(&stripe)));
         }
-        let senders: Vec<_> = claims.iter().map(|c| c.0).collect();
-        let posted = self.board.posts(Kind::Claim, claims).await;
-        audit.claims = senders.into_iter().zip(posted).collect();
+        audit.claims = self.board.posts(Kind::Claim, claims).await;
         if audit.claims.len() != p.n {
             return Ok(None);
         }
@@ -146,16 +146,19 @@ impl Round<'_> {
         audit.weights = K::sample_shake(b"bitslot/confirm", &[&seed], candidate.len());
         let weights = &audit.weights;
         let mut bodies = vec![];
-        for (v, t) in local.iter().enumerate() {
+        for (v, t) in local {
             let mut y = dot_base_ext(t, weights);
-            if self.faults.contains(&Fault::BadConfirm(v)) {
+            if self.faults.contains(&Fault::BadConfirm(*v)) {
                 y = y + K::ONE;
             }
-            bodies.push((v, encode(&[y])));
+            bodies.push((*v, encode(&[y])));
         }
         audit.confirmations = self.board.posts(Kind::Confirm, bodies).await;
         let mut values = vec![];
-        for (v, msg) in audit.confirmations.iter().enumerate() {
+        for v in 0..p.n {
+            let Some(msg) = audit.confirmations.get(&v) else {
+                return Ok(None);
+            };
             if !self.board.readable(Kind::Confirm, v, PUBLIC, msg) {
                 return Ok(None);
             }

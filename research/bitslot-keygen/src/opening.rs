@@ -18,6 +18,7 @@ use pqtr_mpc::{
     ring,
     sharing::dot_base_ext,
 };
+use std::collections::BTreeMap;
 
 fn digest(body: &[u8]) -> Hash {
     keccak(&[b"bitslot/t", body])
@@ -43,7 +44,7 @@ fn judge(
     board: &Board,
     v: usize,
     commit: &Message,
-    posts: &[Message],
+    posts: &[&Message],
     r: &[K],
     expected: K,
 ) -> Verdict {
@@ -91,8 +92,10 @@ impl Round<'_> {
         let mut bodies = vec![];
         for (j, dealer) in dealers.iter().enumerate() {
             let d = dealer.id;
-            let mut poly: Vec<_> = dealer
-                .polynomial
+            let Some(polynomial) = &dealer.polynomial else {
+                continue;
+            };
+            let mut poly: Vec<_> = polynomial
                 .iter()
                 .map(|row| a.projected(j, row, true, &dual))
                 .collect();
@@ -105,20 +108,21 @@ impl Round<'_> {
         let posts = self.board.posts(Kind::Projection, bodies).await;
         let mut complaints = vec![];
         let mut published = vec![];
-        for ((j, dealer), msg) in dealers.iter().enumerate().zip(posts) {
+        for (j, dealer) in dealers.iter().enumerate() {
             let d = dealer.id;
-            if !self.board.readable(Kind::Projection, d, PUBLIC, &msg) {
+            let msg = posts.get(&d).ok_or(Error::BadProjection(d))?;
+            if !self.board.readable(Kind::Projection, d, PUBLIC, msg) {
                 return Err(Error::BadProjection(d));
             }
             let poly = decode(&msg.body, self.p.k()).ok_or(Error::BadProjection(d))?;
-            for (v, row) in dealer.inbox.iter().enumerate() {
+            for (&v, row) in &dealer.inbox {
                 let mismatch =
                     |b: &Row| a.projected(j, b, true, &dual) != at(&poly, F(v as u16 + 1));
                 let forged = self.faults.contains(&Fault::ForgeTagComplaint(d, v));
                 if mismatch(row) || forged || self.faults.contains(&Fault::FalseTagComplaint(d, v))
                 {
                     let mut body = (d as u16).to_le_bytes().to_vec();
-                    body.extend(dealer.first.packets[v].encode());
+                    body.extend(dealer.first.packets[&v].encode());
                     if forged {
                         body[2] ^= 1;
                     }
@@ -150,6 +154,46 @@ impl Round<'_> {
         Ok(total)
     }
 
+    /// One round in which every validator posts the slices it sent, each
+    /// with what opens it under the statement of the round it was sent in:
+    /// it cannot show others than it sent. The receivers could show them
+    /// too, but one that keeps silent would leave every opening incomplete.
+    async fn relay(
+        &mut self,
+        posts: BTreeMap<usize, BTreeMap<usize, Message>>,
+    ) -> BTreeMap<usize, BTreeMap<usize, Message>> {
+        let mut bodies = vec![];
+        for v in self.board.here() {
+            let mut body = vec![];
+            for (i, m) in posts.get(&v).into_iter().flatten() {
+                body.extend((*i as u16).to_le_bytes());
+                body.extend((m.body.len() as u32).to_le_bytes());
+                body.extend(m.encode());
+            }
+            bodies.push((v, body));
+        }
+        let mut result = BTreeMap::new();
+        for (v, msg) in self.board.posts(Kind::Relay, bodies).await {
+            if !self.board.readable(Kind::Relay, v, PUBLIC, &msg) {
+                continue;
+            }
+            let mut slices = BTreeMap::new();
+            let mut rest = &msg.body[..];
+            while let Some((id, tail)) = rest.split_first_chunk::<2>()
+                && let Some((len, tail)) = tail.split_first_chunk::<4>()
+            {
+                rest = tail;
+                let i = u16::from_le_bytes(*id) as usize;
+                let Some(m) = Message::take(&mut rest, u32::from_le_bytes(*len) as usize) else {
+                    break;
+                };
+                slices.insert(i, m);
+            }
+            result.insert(v, slices);
+        }
+        result
+    }
+
     pub async fn open<C: FnMut(Request) -> Coin>(
         &mut self,
         chain: &mut Chain<C>,
@@ -157,51 +201,55 @@ impl Round<'_> {
         seed: Hash,
     ) -> Result<Vec<super::Output>, Error> {
         let a = Assignment::new(self.p, dealers.len(), seed);
-        let mut shares = vec![];
+        let mut shares = BTreeMap::new();
         let mut bodies = vec![];
         let mut local = vec![];
-        for v in 0..self.p.n {
-            let (s, mut t, blind) = a.local(dealers.iter().map(|d| &d.inbox[v]));
-            shares.push(s);
-            local.push(t.clone());
+        for v in self.board.here() {
+            let (s, mut t, blind) = a.local(dealers.iter().map(|d| &d.inbox[&v]));
+            shares.insert(v, s);
+            local.push((v, t.clone()));
             if self.faults.contains(&Fault::CommittedWrong(v)) {
                 let last = t.len() - 1;
                 t[last] = t[last] + F(1);
             }
-            bodies.push(opening(&t, blind));
+            bodies.push((v, opening(&t, blind)));
         }
-        let digests = bodies.iter().map(|b| digest(b).to_vec()).enumerate();
+        let digests = bodies.iter().map(|(v, b)| (*v, digest(b).to_vec()));
         let commits = self.board.posts(Kind::Commit, digests.collect()).await;
-        for (v, body) in bodies.iter_mut().enumerate() {
-            if self.faults.contains(&Fault::Wrong(v)) {
+        for (v, body) in &mut bodies {
+            if self.faults.contains(&Fault::Wrong(*v)) {
                 body[32 + EXT_BYTES] ^= 1;
             }
         }
         let coin = chain.draw(
             Stage::CommittedT,
-            (0..self.p.n)
-                .filter(|&v| self.board.readable(Kind::Commit, v, PUBLIC, &commits[v]))
-                .map(|v| self.board.record(Kind::Commit, v)),
+            commits
+                .iter()
+                .filter(|(v, msg)| self.board.readable(Kind::Commit, **v, PUBLIC, msg))
+                .map(|(v, _)| self.board.record(Kind::Commit, *v)),
         )?;
         let r = K::sample_shake(b"bitslot/project", &[&coin], self.p.keys * 768);
         let total = self.projections(dealers, &a, &r).await?;
         let striped = crate::stripes::use_stripes(self.p);
-        let mut posts: Vec<Vec<Message>> = if striped {
-            let split = |(v, body): (usize, &Vec<u8>)| {
+        // By sender and receiver; an opening for all has one receiver.
+        let mut posts: BTreeMap<usize, BTreeMap<usize, Message>> = if striped {
+            let split = |(v, body): &(usize, Vec<u8>)| {
                 let slices = crate::stripes::split(self.p, body);
-                (v, slices.into_iter().map(|s| s.1).collect())
+                (*v, slices.into_iter().map(|s| s.1).collect())
             };
-            let slices = bodies.iter().enumerate().map(split).collect();
+            let slices = bodies.iter().map(split).collect();
             let dealt = self.board.deal(Kind::Slice, slices).await;
-            dealt.into_values().map(|d| d.packets).collect()
+            dealt.into_iter().map(|(v, d)| (v, d.packets)).collect()
         } else {
-            let bodies = bodies.into_iter().enumerate().collect();
             let opened = self.board.posts(Kind::Open, bodies).await;
-            opened.into_iter().map(|m| vec![m]).collect()
+            let one = |(v, m)| (v, BTreeMap::from([(PUBLIC, m)]));
+            opened.into_iter().map(one).collect()
         };
-        for (v, msgs) in posts.iter_mut().enumerate() {
-            if self.faults.contains(&Fault::Forged(v)) {
-                msgs[0].body[0] ^= 1;
+        for (v, msgs) in &mut posts {
+            if self.faults.contains(&Fault::Forged(*v))
+                && let Some(mut first) = msgs.first_entry()
+            {
+                first.get_mut().body[0] ^= 1;
             }
         }
         let mut blamed = vec![];
@@ -214,20 +262,20 @@ impl Round<'_> {
         let t = if let Some(t) = fast {
             t
         } else {
+            if striped {
+                // Everybody shows what it sent.
+                posts = self.relay(posts).await;
+            }
             let mut valid = vec![];
-            for (v, post) in posts.iter().enumerate() {
-                if striped {
-                    // Disputes relay every original packet with its original path.
-                    self.board.public += post
-                        .iter()
-                        .map(|m| m.body.len() + 32 * m.opening.hashes())
-                        .sum::<usize>();
-                }
+            for (&v, post) in &posts {
+                let Some(commit) = commits.get(&v) else {
+                    continue;
+                };
                 match judge(
                     self.board,
                     v,
-                    &commits[v],
-                    post,
+                    commit,
+                    &post.values().collect::<Vec<_>>(),
                     &r,
                     at(&total, F(v as u16 + 1)),
                 ) {
@@ -249,7 +297,7 @@ impl Round<'_> {
             .collect();
         let bytes = super::Bytes {
             posted: self.board.public,
-            private: self.board.private[0],
+            private: self.board.private[self.board.here().start],
         };
         Ok(a.rho
             .iter()
@@ -260,9 +308,10 @@ impl Round<'_> {
                 ek[1152..].copy_from_slice(rho);
                 super::Output {
                     ek,
+                    n: self.p.n,
                     shares: shares
                         .iter()
-                        .map(|v| v[i * 768..][..768].to_vec())
+                        .map(|(v, s)| (*v, s[i * 768..][..768].to_vec()))
                         .collect(),
                     rejected: rejected.clone(),
                     blamed: blamed.clone(),
@@ -279,7 +328,7 @@ mod tests {
     #[test]
     fn bitslot_judgment() {
         let mut board = crate::setup(16);
-        let net = board.net.clone();
+        let net = board.net();
         let r = vec![K::ONE; 768];
         for v in 0..16 {
             let good = opening(&[F(0); 768], K::ZERO);
@@ -302,9 +351,7 @@ mod tests {
             let commits = block(&net, board.notices(Kind::Commit, digests));
             let bodies = bodies.into_iter().map(|b| (v, b)).collect();
             let posts = block(&net, board.notices(Kind::Open, bodies));
-            let decide = |c: &Message, b: &Message| {
-                judge(&board, v, c, std::slice::from_ref(b), &r, K::ZERO)
-            };
+            let decide = |c: &Message, b: &Message| judge(&board, v, c, &[b], &r, K::ZERO);
             let commit = &commits[0].1;
             let post = &posts[0].1;
             assert_eq!(decide(commit, post), Verdict::Valid(vec![F(0); 768]));
@@ -324,21 +371,21 @@ mod tests {
 #[test]
 fn bitslot_forged_message_blames_nobody() {
     let mut board = crate::setup(16);
-    let net = board.net.clone();
+    let net = board.net();
     let body = opening(&[F(0); 768], K::ZERO);
     let c = block(&net, board.post(Kind::Commit, 0, digest(&body).to_vec()));
     // In one round 0 opens, and 3 sends an opening of its own making. Each
     // is under its own sender's statement.
     let mut posts = block(&net, board.posts(Kind::Open, vec![(0, body), (3, vec![1])]));
-    let (fake, real) = (posts.pop().unwrap(), posts.pop().unwrap());
+    let (fake, real) = (posts.remove(&3).unwrap(), posts.remove(&0).unwrap());
     assert!(board.readable(Kind::Open, 3, PUBLIC, &fake));
     assert!(!board.readable(Kind::Open, 0, PUBLIC, &fake));
     assert_eq!(
-        judge(&board, 0, &c, &[fake], &[K::ONE; 768], K::ZERO),
+        judge(&board, 0, &c, &[&fake], &[K::ONE; 768], K::ZERO),
         Verdict::Ignore
     );
     assert!(matches!(
-        judge(&board, 0, &c, &[real], &[K::ONE; 768], K::ZERO),
+        judge(&board, 0, &c, &[&real], &[K::ONE; 768], K::ZERO),
         Verdict::Valid(_)
     ));
 }

@@ -18,6 +18,7 @@ pub use pqtr_bft::sim::Traffic;
 use pqtr_core::sig;
 use proof::Params;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 pub use wire::Shared;
 use wire::{Board, Kind, Net, fresh};
 
@@ -27,6 +28,9 @@ pub enum Error {
     TooFew,
     BadProjection(usize),
     Inconsistent,
+    /// This validator asked for a missing row and its request is not on
+    /// record: it holds no share, and the others go on without it.
+    Unheard,
 }
 impl From<Stage> for Error {
     fn from(stage: Stage) -> Self {
@@ -71,7 +75,7 @@ mod tests {
     fn bitslot_dealings() {
         let p = Params::new(16);
         let mut board = setup(p.n);
-        let net = board.net.clone();
+        let net = board.net();
         let mut chain = coin::Chain {
             height: 0,
             head: board.session,
@@ -119,6 +123,7 @@ mod tests {
 }
 
 mod key;
+pub mod node;
 mod opening;
 mod seeded;
 mod stripes;
@@ -135,26 +140,29 @@ pub struct Output {
     pub blamed: Vec<usize>,
     /// Total for the whole session. Divide once by the number of outputs.
     pub bytes: Bytes,
-    shares: Vec<Vec<pqtr_mpc::field::F>>,
+    n: usize,
+    /// Of the validators this program plays.
+    shares: BTreeMap<usize, Vec<pqtr_mpc::field::F>>,
 }
 
 impl Output {
-    pub fn shares(&self) -> &[Vec<pqtr_mpc::field::F>] {
+    pub fn shares(&self) -> &BTreeMap<usize, Vec<pqtr_mpc::field::F>> {
         &self.shares
     }
 
-    /// The simulation holds all validators. Select distinct participants
-    /// for honest release after publication of their stored ŝ shares.
+    /// Honest release from the ŝ shares that distinct participants have
+    /// published. The simulation holds them all.
     pub fn release(&self, ids: &[usize]) -> Result<[u8; 2400], Error> {
-        let p = Params::new(self.shares.len());
+        let p = Params::new(self.n);
         let mut seen = vec![false; p.n];
         let mut points = vec![];
         for &v in ids {
-            if v >= p.n || seen[v] || self.shares[v].len() != 768 {
+            let share = self.shares.get(&v).filter(|s| s.len() == 768);
+            let (Some(share), Some(false)) = (share, seen.get(v)) else {
                 return Err(Error::Inconsistent);
-            }
+            };
             seen[v] = true;
-            points.push((v, self.shares[v].clone()));
+            points.push((v, share.clone()));
         }
         key::release(&self.ek, &key::reconstruct(p.k(), &points)?)
     }

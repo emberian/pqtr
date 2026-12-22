@@ -14,7 +14,7 @@
 use super::proof::{Params, Row};
 use pqtr_bft::{
     chain::{Chain, Config},
-    msg::{Extension, Slot},
+    msg::Extension,
     node::App,
     sim::{Members, Rng, Sim, Traffic},
 };
@@ -27,10 +27,12 @@ use pqtr_mpc::{
     field::F,
     ring,
 };
+use pqtr_net::rounds::{Party, slot};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     future::Future,
+    ops::Range,
     pin::Pin,
     rc::Rc,
     task::{Context, Poll, Waker},
@@ -61,6 +63,7 @@ pub enum Kind {
     Slice,
     Claim,
     Confirm,
+    Relay,
 }
 
 pub const PUBLIC: usize = auth::PUBLIC as usize;
@@ -146,16 +149,6 @@ pub struct Net(RefCell<Inner>);
 /// The height whose RATIFY closes a round.
 fn height(round: u64) -> u64 {
     round + 1
-}
-
-/// The number of that RATIFY's slot, which is the round its statement names.
-fn slot(round: u64) -> u64 {
-    let height = height(round);
-    Slot {
-        height,
-        round: None,
-    }
-    .number()
 }
 
 fn transcripts(n: usize, round: u64) -> Vec<Transcript> {
@@ -322,6 +315,14 @@ pub struct Close {
     round: u64,
 }
 
+/// Wait for the open round to end.
+pub fn close(net: &Rc<Net>) -> Close {
+    Close {
+        net: net.clone(),
+        round: net.0.borrow().round,
+    }
+}
+
 impl Future for Close {
     type Output = ();
     fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
@@ -337,12 +338,22 @@ impl Future for Close {
 pub struct Sent {
     sender: usize,
     round: u64,
-    items: Vec<(Vec<u8>, u32, Handle)>,
+    items: Vec<(usize, Vec<u8>, u32, Handle)>,
+}
+
+/// Who a session is played by.
+#[derive(Clone)]
+enum Players {
+    /// One program that holds every validator, on a simulated network.
+    All(Rc<Net>),
+    /// One validator's process: it has its own secrets, and of the others
+    /// what is on record and what they sent it.
+    One(Party),
 }
 
 pub struct Board {
     pub session: Hash,
-    pub net: Rc<Net>,
+    players: Players,
     // The round in which this session sent each kind.
     when: BTreeMap<Kind, u64>,
     /// Fault injection: this validator signs no RATIFY in the round in which
@@ -355,9 +366,19 @@ pub struct Board {
 impl Board {
     pub fn new(net: Rc<Net>) -> Self {
         let n = net.0.borrow().sim.nodes.len();
+        Self::of(fresh(), Players::All(net), n)
+    }
+
+    /// One validator's view of a session that all of them know by this name.
+    pub fn party(party: Party, session: Hash) -> Self {
+        let n = party.n();
+        Self::of(session, Players::One(party), n)
+    }
+
+    fn of(session: Hash, players: Players, n: usize) -> Self {
         Self {
-            session: fresh(),
-            net,
+            session,
+            players,
             when: BTreeMap::new(),
             unsigned: vec![],
             public: 0,
@@ -374,30 +395,68 @@ impl Board {
         }
     }
 
+    /// The simulated network of a session that plays everybody.
+    #[cfg(test)]
+    pub fn net(&self) -> Rc<Net> {
+        match &self.players {
+            Players::All(net) => net.clone(),
+            Players::One(_) => panic!("one validator has no network of its own"),
+        }
+    }
+
+    /// The validators this program plays.
+    pub fn here(&self) -> Range<usize> {
+        match &self.players {
+            Players::All(_) => 0..self.private.len(),
+            Players::One(p) => p.seat() as usize..p.seat() as usize + 1,
+        }
+    }
+
+    pub fn is_here(&self, v: usize) -> bool {
+        self.here().contains(&v)
+    }
+
+    /// Did the validator sign for the round in which this kind was sent?
+    pub fn on_record(&self, kind: Kind, sender: usize) -> Option<Hash> {
+        let round = *self.when.get(&kind)?;
+        match &self.players {
+            Players::All(net) => {
+                let net = net.0.borrow();
+                let signed = net.roots.signed(sender as u32, slot(round))?;
+                Some(signed.statement.digest())
+            }
+            Players::One(party) => party.statement(sender as u32, round),
+        }
+    }
+
     /// The statement that covers what `sender` sent of this kind.
     pub fn record(&self, kind: Kind, sender: usize) -> Hash {
-        let net = self.net.0.borrow();
-        let signed = net.roots.signed(sender as u32, slot(self.when[&kind]));
-        signed.unwrap().statement.digest()
+        self.on_record(kind, sender).unwrap()
     }
 
     pub fn readable(&self, kind: Kind, sender: usize, to: usize, msg: &Message) -> bool {
         let Some(&round) = self.when.get(&kind) else {
             return false;
         };
-        self.net.0.borrow().roots.readable(
-            sender as u32,
-            slot(round),
-            &self.address(kind, to, msg.index),
-            &msg.body,
-            &msg.opening,
-        )
+        let read = |roots: &Roots| {
+            roots.readable(
+                sender as u32,
+                slot(round),
+                &self.address(kind, to, msg.index),
+                &msg.body,
+                &msg.opening,
+            )
+        };
+        match &self.players {
+            Players::All(net) => read(&net.0.borrow().roots),
+            Players::One(party) => party.with_roots(read),
+        }
     }
 
     /// Register what `sender` sends of this kind in the open round: a
     /// private message per receiver, or broadcasts to [PUBLIC].
-    pub fn send(&mut self, kind: Kind, sender: usize, entries: Entries) -> Sent {
-        let mut net = self.net.0.borrow_mut();
+    fn send(&mut self, net: &Net, kind: Kind, sender: usize, entries: Entries) -> Sent {
+        let mut net = net.0.borrow_mut();
         let round = net.round;
         self.when.insert(kind, round);
         if self.unsigned.contains(&(sender, kind)) {
@@ -415,7 +474,7 @@ impl Board {
             } else {
                 self.private[to] += body.len();
             }
-            items.push((body, *index, handle));
+            items.push((to, body, *index, handle));
             *index += 1;
         }
         Sent {
@@ -425,56 +484,119 @@ impl Board {
         }
     }
 
-    /// Wait for the open round to end.
-    pub fn close(&self) -> Close {
-        Close {
-            net: self.net.clone(),
-            round: self.net.0.borrow().round,
-        }
-    }
-
     /// The messages of an ended round, as their receivers hold them.
-    pub fn take(&self, sent: Sent) -> Vec<Message> {
-        let net = self.net.0.borrow();
+    fn take(net: &Net, sent: Sent) -> Vec<(usize, Message)> {
+        let net = net.0.borrow();
         let closed = net.closed[sent.round as usize][sent.sender].as_ref();
         let opening = |h| closed.unwrap().opening(h).unwrap();
-        let message = |(body, index, handle)| Message {
-            body,
-            index,
-            opening: opening(handle),
+        let message = |(to, body, index, handle)| {
+            let opening = opening(handle);
+            let msg = Message {
+                body,
+                index,
+                opening,
+            };
+            (to, msg)
         };
         sent.items.into_iter().map(message).collect()
     }
 
-    /// One round in which each listed sender sends its entries.
+    /// One round in which each listed sender sends its entries. The senders
+    /// are validators played here; what comes back is from everybody, by
+    /// sender: every broadcast, what was sent to a validator here, and all
+    /// that a validator here sent itself. Each message with its receiver.
     pub async fn publish(
         &mut self,
         kind: Kind,
         senders: Vec<(usize, Entries)>,
-    ) -> Vec<(usize, Vec<Message>)> {
-        let sent: Vec<_> = senders
-            .into_iter()
-            .map(|(from, entries)| (from, self.send(kind, from, entries)))
-            .collect();
-        self.close().await;
-        sent.into_iter()
-            .map(|(from, sent)| (from, self.take(sent)))
-            .collect()
+    ) -> BTreeMap<usize, Vec<(usize, Message)>> {
+        debug_assert!(senders.iter().all(|s| self.is_here(s.0)));
+        match self.players.clone() {
+            Players::All(net) => {
+                let sent: Vec<_> = senders
+                    .into_iter()
+                    .map(|(from, entries)| (from, self.send(&net, kind, from, entries)))
+                    .collect();
+                close(&net).await;
+                sent.into_iter()
+                    .map(|(from, sent)| (from, Self::take(&net, sent)))
+                    .collect()
+            }
+            Players::One(party) => self.exchange(&party, kind, senders).await,
+        }
     }
 
-    /// One round with one broadcast per listed sender.
-    pub async fn posts(&mut self, kind: Kind, bodies: Vec<(usize, Vec<u8>)>) -> Vec<Message> {
+    async fn exchange(
+        &mut self,
+        party: &Party,
+        kind: Kind,
+        senders: Vec<(usize, Entries)>,
+    ) -> BTreeMap<usize, Vec<(usize, Message)>> {
+        self.when.insert(kind, party.round());
+        for (_, entries) in senders {
+            let mut count = BTreeMap::new();
+            for (to, body) in entries {
+                let index = count.entry(to).or_insert(0u32);
+                assert!(party.send(self.address(kind, to, *index), body));
+                *index += 1;
+            }
+        }
+        let round = party.end_round().await;
+        let me = party.seat();
+        let mut result = BTreeMap::<usize, Vec<_>>::new();
+        let mine = |a: &Address| a.session == self.session && a.kind == kind as u32;
+        let to = |a: &Address| match a.to {
+            auth::PUBLIC => PUBLIC,
+            v => v as usize,
+        };
+        // Its own private messages come with the openings it holds.
+        let others = party.received(round).into_iter();
+        let others = others.filter(|m| m.from != me || m.address.to == auth::PUBLIC);
+        let own = party.sent(round).into_iter();
+        let own = own.filter(|m| m.address.to != auth::PUBLIC);
+        for m in others.chain(own).filter(|m| mine(&m.address)) {
+            let msg = Message {
+                body: m.body,
+                index: m.address.index,
+                opening: m.opening,
+            };
+            let to = to(&m.address);
+            if to == PUBLIC {
+                self.public += msg.body.len();
+            } else if to == me as usize {
+                self.private[to] += msg.body.len();
+            }
+            let from = result.entry(m.from as usize).or_default();
+            from.push((to, msg));
+        }
+        result
+    }
+
+    /// One round with one broadcast per sender: the first of each.
+    pub async fn posts(
+        &mut self,
+        kind: Kind,
+        bodies: Vec<(usize, Vec<u8>)>,
+    ) -> BTreeMap<usize, Message> {
         let senders = bodies
             .into_iter()
             .map(|(from, body)| (from, vec![(PUBLIC, body)]))
             .collect();
         let round = self.publish(kind, senders).await;
-        round.into_iter().flat_map(|(_, msgs)| msgs).collect()
+        let first = |msgs: Vec<(usize, Message)>| {
+            let mut all = msgs.into_iter();
+            all.find(|(to, m)| *to == PUBLIC && m.index == 0)
+        };
+        let round = round.into_iter();
+        round
+            .filter_map(|(from, msgs)| Some((from, first(msgs)?.1)))
+            .collect()
     }
 
     #[cfg(test)]
     pub async fn post(&mut self, kind: Kind, sender: usize, body: Vec<u8>) -> Message {
-        self.posts(kind, vec![(sender, body)]).await.pop().unwrap()
+        let mut all = self.posts(kind, vec![(sender, body)]).await;
+        all.remove(&sender).unwrap()
     }
 
     /// Sparse complaint and repair rounds. The first two body bytes
@@ -490,8 +612,8 @@ impl Board {
         }
         let mut result = vec![];
         for (from, msgs) in self.publish(kind, groups.into_iter().collect()).await {
-            for msg in msgs {
-                if self.readable(kind, from, PUBLIC, &msg) {
+            for (to, msg) in msgs {
+                if to == PUBLIC && self.readable(kind, from, PUBLIC, &msg) {
                     result.push((from, msg));
                 }
             }
@@ -511,10 +633,16 @@ impl Board {
             .map(|(d, rows)| (d, rows.into_iter().enumerate().collect()))
             .collect();
         let round = self.publish(kind, senders).await;
-        round
-            .into_iter()
-            .map(|(d, packets)| (d, Deal { packets }))
-            .collect()
+        let packets = |msgs: Vec<(usize, Message)>| {
+            let first = msgs
+                .into_iter()
+                .filter(|(to, m)| *to != PUBLIC && m.index == 0);
+            Deal {
+                packets: first.collect(),
+            }
+        };
+        let round = round.into_iter();
+        round.map(|(d, msgs)| (d, packets(msgs))).collect()
     }
 }
 
@@ -536,8 +664,11 @@ pub fn fields(v: &[F]) -> Vec<u8> {
     buf
 }
 
+/// What one dealer sent, by receiver: to the validators played here, and
+/// to all of them if the dealer is.
+#[derive(Default)]
 pub struct Deal {
-    pub packets: Vec<Message>,
+    pub packets: BTreeMap<usize, Message>,
 }
 
 /// Bytes of the body of a dealing row.
@@ -593,7 +724,7 @@ mod tests {
     #[test]
     fn bitslot_missing_round_signature() {
         let mut board = crate::setup(16);
-        let net = board.net.clone();
+        let net = board.net();
         net.mute(7);
         let kind = Kind::Complaint;
         let senders = (0..16)
@@ -603,7 +734,7 @@ mod tests {
         for (d, msgs) in round {
             assert_eq!(statement(&net, d, 0).is_some(), d != 7);
             for (msg, to) in msgs.iter().zip([PUBLIC, PUBLIC, 3]) {
-                assert_eq!(board.readable(kind, d, to, msg), d != 7);
+                assert_eq!(board.readable(kind, d, to, &msg.1), d != 7);
             }
         }
         assert_eq!(net.shared().statements, 15);
@@ -615,7 +746,7 @@ mod tests {
     #[test]
     fn bitslot_statements() {
         let mut board = crate::setup(16);
-        let net = board.net.clone();
+        let net = board.net();
         let msg = block(&net, board.post(Kind::Commit, 3, vec![1]));
         assert!(board.readable(Kind::Commit, 3, PUBLIC, &msg));
         // The statement is 3's RATIFY of height 1, on record in block 2.
@@ -639,15 +770,13 @@ mod tests {
             (4, vec![(1, vec![1])]),
         ];
         let mut msgs = block(&net, board.publish(Kind::Slice, senders));
-        let msg = msgs.pop().unwrap().1.pop().unwrap();
-        let mut tardy = msgs.pop().unwrap().1;
-        let mut false_root = msgs.pop().unwrap().1;
-        let (tardy, false_root) = (tardy.remove(0), false_root.remove(0));
+        let mut only = |v| msgs.remove(&v).unwrap().remove(0).1;
+        let (msg, tardy, false_root) = (only(4), only(7), only(3));
         assert!(!board.readable(Kind::Slice, 3, PUBLIC, &false_root));
         assert_eq!(statement(&net, 3, 1).unwrap().statement.root, [0; 32]);
         assert_eq!(statement(&net, 3, 0), Some(first));
         assert!(!board.readable(Kind::Slice, 7, PUBLIC, &tardy));
-        block(&net, board.close());
+        block(&net, close(&net));
         let on_record = |net: &Net| {
             let net = net.0.borrow();
             let chain = net.sim.nodes[0].as_ref().unwrap().chain();
@@ -672,16 +801,19 @@ mod tests {
         assert!(board.readable(Kind::Slice, 4, 1, &msg));
         // Two kinds with one body to one receiver in one round, under one
         // statement: neither opens as the other.
-        let slice = board.send(Kind::Slice, 6, vec![(1, vec![1])]);
-        let bits = board.send(Kind::Bits, 6, vec![(1, vec![1])]);
-        block(&net, board.close());
-        let (slice, bits) = (board.take(slice).remove(0), board.take(bits).remove(0));
+        let slice = board.send(&net, Kind::Slice, 6, vec![(1, vec![1])]);
+        let bits = board.send(&net, Kind::Bits, 6, vec![(1, vec![1])]);
+        block(&net, close(&net));
+        let (slice, bits) = (
+            Board::take(&net, slice).remove(0).1,
+            Board::take(&net, bits).remove(0).1,
+        );
         assert!(board.readable(Kind::Slice, 6, 1, &slice));
         assert!(board.readable(Kind::Bits, 6, 1, &bits));
         assert!(!board.readable(Kind::Bits, 6, 1, &slice));
         assert!(!board.readable(Kind::Slice, 6, 1, &bits));
         let msg = slice;
-        let _ = board.send(Kind::Slice, 4, vec![(1, vec![1])]);
+        let _ = board.send(&net, Kind::Slice, 4, vec![(1, vec![1])]);
         block(&net, board.post(Kind::Slice, 5, vec![1]));
         assert!(!board.readable(Kind::Slice, 6, 1, &msg));
     }
@@ -690,7 +822,7 @@ mod tests {
     fn bitslot_wire() {
         let p = Params::new(16);
         let mut board = crate::setup(p.n);
-        let net = board.net.clone();
+        let net = board.net();
         let poly = deal(p);
         let mut rows: Vec<_> = pqtr_mpc::sharing::parties(p.n)
             .into_iter()
@@ -699,7 +831,7 @@ mod tests {
         let kind = Kind::Bits;
         let explicit = |rows: &[Row]| rows.iter().map(crate::seeded::explicit).collect();
         let mut deals = block(&net, board.deal(kind, vec![(3, explicit(&rows))]));
-        let mut packet = deals.remove(&3).unwrap().packets.remove(0);
+        let mut packet = deals.remove(&3).unwrap().packets.remove(&0).unwrap();
         let ok = |board: &Board, d, v, m: &Message| read(p, kind, d, v, board, m).is_some();
         assert!(ok(&board, 3, 0, &packet));
         assert!(!ok(&board, 4, 0, &packet));
@@ -726,14 +858,14 @@ mod tests {
         // A longer row under a valid statement is refused by its length.
         rows[0].aux.push(K::ONE);
         let long = block(&net, board.deal(kind, vec![(4, explicit(&rows))]));
-        assert!(board.readable(kind, 4, 0, &long[&4].packets[0]));
-        assert!(!ok(&board, 4, 0, &long[&4].packets[0]));
-        assert!(ok(&board, 4, 1, &long[&4].packets[1]));
+        assert!(board.readable(kind, 4, 0, &long[&4].packets[&0]));
+        assert!(!ok(&board, 4, 0, &long[&4].packets[&0]));
+        assert!(ok(&board, 4, 1, &long[&4].packets[&1]));
         rows[0].aux.pop();
         rows[0].bits[0] = F(3329);
         let msg = block(&net, board.deal(kind, vec![(5, explicit(&rows))]));
-        assert!(board.readable(kind, 5, 0, &msg[&5].packets[0]));
-        assert!(!ok(&board, 5, 0, &msg[&5].packets[0]));
+        assert!(board.readable(kind, 5, 0, &msg[&5].packets[&0]));
+        assert!(!ok(&board, 5, 0, &msg[&5].packets[&0]));
         assert!(decode(&[0; EXT_BYTES + 1], 1).is_none());
         assert!(decode(&[255; EXT_BYTES], 1).is_none());
     }
