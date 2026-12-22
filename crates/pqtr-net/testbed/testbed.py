@@ -14,8 +14,9 @@ HOSTS.json is a file of yours, not of this repository:
 `ssh` null is this machine. `bind` must be a loopback or private address;
 the node refuses any other. A host with `"tunnel": true` is not on the
 others' network: it binds loopback, goes last in --on so that its seats dial
-the others and never the reverse, and reaches them through the ssh
-connection of this script (`ssh -R`, bound to loopback there). `most` caps the processes the host is given
+the others and never the reverse, and reaches them through ssh connections
+of this script (`ssh -R`, bound to loopback there; one for every 250 links,
+and all of that host's traffic passes through this machine). `most` caps the processes the host is given
 whatever is asked for. `wrap` goes before the command, for a memory cap.
 
 A run copies the committee file and the host's own keys to a fresh
@@ -37,6 +38,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"]
+# Connections one ssh process of a tunnel carries at most.
+CARRIED = 250
 
 
 class Host:
@@ -97,6 +100,7 @@ def tunnels(hosts, places, spec):
         # forwards would outlive this process.
         command = SSH + ["-N", "-o", "ExitOnForwardFailure=yes",
                          "-o", "ControlMaster=no", "-o", "ControlPath=none"]
+        forwards = []
         for seat, place in enumerate(places):
             if place is h:
                 continue
@@ -105,8 +109,14 @@ def tunnels(hosts, places, spec):
             address = spec["validators"][seat]["address"]
             local = "127.0.0.1:" + address.rsplit(":", 1)[1]
             routes.append({"from": h.name, "seat": seat, "address": local})
-            command += ["-R", f"{local}:{address}"]
-        started.append(command + [h.spec["ssh"]])
+            forwards += ["-R", f"{local}:{address}"]
+        # Every seat of the host dials through every forward, and one ssh
+        # process carries a bounded number of connections (an ssh that waits
+        # with select() ends at descriptor 1024): several processes share them.
+        seats = sum(place is h for place in places)
+        each = 2 * max(1, CARRIED // seats)
+        started += [command + forwards[k:k + each] + [h.spec["ssh"]]
+                    for k in range(0, len(forwards), each)]
     return routes, started
 
 
@@ -165,8 +175,12 @@ def execute(args):
     os.makedirs(out)
     first = hosts[0]
     spec["routes"], commands = tunnels(hosts, places, spec)
-    links = [subprocess.Popen(c, stdin=subprocess.DEVNULL) for c in commands]
+    links = []
     try:
+        for c in commands:
+            # One at a time: a server drops some of many logins begun at once.
+            links.append(subprocess.Popen(c, stdin=subprocess.DEVNULL))
+            time.sleep(0.5)
         if links:
             time.sleep(3)
             if any(p.poll() is not None for p in links):
