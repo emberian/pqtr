@@ -747,10 +747,26 @@ fn regression_reshare_bad_old_side_mask_blames_new_dealer() {
 }
 
 /// One random deviation of a corrupt party (or none): a changed, dropped, doubled or withheld
-/// message, a changed or missing post, a tampered dispute reveal, a wrong or missing round root,
-/// or a message put into somebody's inbox re-addressed, in another sender's name, or altered.
+/// message, a false complaint, a withheld or altered answer to a complaint, a changed or missing
+/// post, a tampered dispute reveal, a wrong or missing round root, or a message put into
+/// somebody's inbox re-addressed, in another sender's name, or altered.
 pub(crate) fn fuzz_tamper(arng: &mut Rng, aggressiveness: u64, n: usize, ctx: &AdvCtx<'_>, party: Pid, mut out: Outgoing) -> Outgoing {
     if !arng.chance(aggressiveness, 8) {
+        return out;
+    }
+    // Complaints and answers: a false complaint about some senders, expected or not; an answer
+    // withheld or altered.
+    if matches!(ctx.round, Round::Complain(_)) && arng.chance(1, 2) {
+        out.post = Some(PostBody::Complain((0..n).filter(|_| arng.chance(1, 4)).collect()));
+        return out;
+    }
+    if matches!(ctx.round, Round::Answer(_)) && !out.relays.is_empty() && arng.chance(1, 2) {
+        let i = arng.below(out.relays.len());
+        if arng.chance(1, 2) {
+            out.relays.remove(i);
+        } else if let Some(x) = out.relays[i].body.first_mut() {
+            *x = *x + F(1);
+        }
         return out;
     }
     match arng.below(9) {

@@ -245,6 +245,9 @@ fn a_party_that_complains_about_more_than_could_be_corrupt_is_excluded() {
     let (out, _) = run(fixed(), 2, &[0, 1], |ctx, me, mut out| {
         match ctx.round {
             Round::Complain(0) if me == 0 && first(ctx) => out.post = Some(PostBody::Complain((1..10).collect())),
+            // Members 7, 8 and 9 send collector 0 no square shares. A complaint about a message
+            // nobody is to send counts for nothing (they could not answer it).
+            Round::Complain(1) if me == 0 && first(ctx) => out.post = Some(PostBody::Complain(vec![7, 8, 9])),
             Round::Coin(0) if me == 1 => out.post = None,
             _ => {}
         }
@@ -385,6 +388,8 @@ fn refresh_and_resharing_erase_and_session_identifiers_are_public() {
     let context = sha3_256(&[b"pqtr/mpc/v2/pool", &beacon.0, &slot.encode()]);
     assert_eq!(sessions[0], p.keygen_session(&context, &[derive_rho(beacon, slot)], 0));
     assert_eq!(sessions[0], sessions[1], "the same public context gives the same session");
+    let id = |context: u8, rho: u8, attempt: usize| p.keygen_session(&[context; 32], &[[rho; 32]], attempt);
+    assert!(id(1, 1, 0) != id(2, 1, 0) && id(1, 1, 0) != id(1, 2, 0) && id(1, 1, 0) != id(1, 1, 1) && id(1, 1, 0) != Params::new(10).unwrap().keygen_session(&[1; 32], &[[1; 32]], 0));
     assert!(sessions[2] != sessions[3] && sessions[3] != sessions[4] && sessions[2] != sessions[0]);
     // Two refreshes of 6 honest parties, a resharing of 6 + 10: each seen at the check, at the
     // erasure, and (resharing) at the opening.
