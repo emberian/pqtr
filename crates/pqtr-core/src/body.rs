@@ -66,7 +66,10 @@ fn seal_transcript_is_fixed() {
     let lengths = (0..=300).chain([511, 512, 513, 1023, 1024, 4103, 65_539, 65_600]);
     for (i, len) in lengths.enumerate() {
         let mut key = [0u8; 32];
-        super::shake256(&[b"seal-transcript/key", &(i as u64).to_le_bytes()], &mut key);
+        super::shake256(
+            &[b"seal-transcript/key", &(i as u64).to_le_bytes()],
+            &mut key,
+        );
         let body = seal(&key, &(len as u32).to_le_bytes(), &msg[..len]).unwrap();
         sha3::digest::Update::update(&mut transcript, &body);
     }

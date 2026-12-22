@@ -14,6 +14,12 @@ dependencies at all (`Cargo.toml`).
 - `src/ternary.rs`: matrices over {-1, 0, +1} packed two bits per entry, acting on vectors of
   `Z_q`: unpacking, `row_dot`, `apply`, and `Accumulator` for a projection built column by column.
   These are the random projections of verifiable short secret sharing.
+- `src/gf16.rs`: GF(2^16) for Shamir sharing: a public factor times secret elements, sums of secret
+  rows under public weights, Lagrange weights and evaluation at many points (`docs/perf/GF16.md`).
+- `src/linear2.rs`: a public GF(2)-linear map on slices of bytes or 16-bit words, the kernel of
+  every binary field.
+- `src/rs.rs`: the positions at which a Reed-Solomon word differs from the codeword within the
+  unique-decoding radius, over any field, with values in an extension of the points' field.
 - `src/simd/`: AVX2 kernels (x86-64, chosen at run time) and NEON kernels (aarch64) behind the
   modules above.
 
@@ -24,19 +30,12 @@ dependencies at all (`Cargo.toml`).
 - `docs/perf/ROUND2.md`: sections "Switching over to the platform layer" and "One arithmetic
   layer" say which code in each crate a kernel is meant to replace.
 
-No paper draws on this crate. `papers/tske/OUTLINE-NOTES.md` (item 12) and
-`docs/reports/pqtr-tske.md` (section of 22 December 2026) both record the switch of `pqtr-tske` to
-these kernels as not done.
+No paper draws on this crate.
 
-Who calls it, read from the manifests and imports in the tree:
-
-- `pqtr-c1` lists it in `Cargo.toml` and imports `zq62::Ntt62` (`src/ring.rs`), `zq62::Fft62`
-  (`src/shamir.rs`), and `zq62::{Factor, Zq62}` with `ternary::{Accumulator, Limbs}`
-  (`src/v3s.rs`).
-- `pqtr-bench` lists it and calls every module, in its benchmarks and in `tests/equivalence.rs`.
-- `pqtr-mpc`, `pqtr-tske` and `pqtr-sched` do not list it and import nothing from it. `zq32`
-  (`Zq32`, `Ntt32`, `Fft32`) is therefore called only from `pqtr-bench`.
-- No crate under `research/` or `demo/` lists it.
+Who calls it: `pqtr-c1` and `pqtr-tske` for transforms and projections; `pqtr-sched`,
+`research/ef-mempool-a` and `research/srpw` for GF(2^16); `research/sampled-dealing` (`sparse`) for
+error location; `pqtr-bench` for all of it. `pqtr-mpc` has its own transform, sharing and decoder,
+and four more crates their own decoders; `docs/perf/ROUND2.md` lists what is to move.
 
 ## What is real and what is assumed
 
@@ -63,6 +62,7 @@ Assumed, or left to the caller:
   arguments" is a statement of the module comments about the source (`src/zq62.rs`,
   `src/zq32.rs`, `src/ternary.rs`, `src/simd/mod.rs`). No test or tool in this repository measures
   timing or inspects the compiled code.
+- `rs` runs in time that depends on the word it decodes.
 - Moduli, factors, lengths and transform sizes are treated as public. Building a factor, `pow` and
   inversion are documented as not constant time and are for public values only.
 - The modulus must be prime wherever an inverse or a root is used; primality is not checked.
@@ -79,8 +79,7 @@ Assumed, or left to the caller:
 
 ## Whether it describes the current scheme
 
-It is not a scheme. Of the protocol crates only `pqtr-c1` runs on it today (see "Who calls it"
-above); the others still use their own arithmetic.
+It is not a scheme.
 
 ## How to run
 
@@ -90,7 +89,7 @@ From the repository root:
 cargo test --manifest-path crates/pqtr-arith/Cargo.toml
 ```
 
-Fifteen tests in the four source files; none is marked `#[ignore]`. Setting
+The tests are in the source files; none is marked `#[ignore]`. Setting
 `PQTR_ARITH_BACKEND=portable` in the environment turns the vector kernels off for the whole
 process; `the_cpu_gets_its_kernels` then checks nothing, and the dispatch tests compare the
 portable code with itself.

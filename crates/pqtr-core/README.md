@@ -107,7 +107,8 @@ Assumed, or left to the caller:
   leaf salt derives from it. Statements are signed with the empty FIPS 204 context and carry their
   domain in the signed bytes (`src/auth.rs`).
 - `unsafe` code: the calls into `libcrux-sha3`'s AVX2 functions, made only after AVX2 was detected
-  at run time (`src/shake_lanes.rs`). Everything else is under `#![deny(unsafe_code)]`.
+  at run time (`src/shake_lanes.rs`). It is one of the two library modules of the tree where `unsafe`
+  is allowed (the other is `pqtr-arith`'s `simd`); everything else is under `#![deny(unsafe_code)]`.
 - The vector SHAKE path takes inputs shorter than one block (136 bytes) of equal length within a
   group; other lanes run on the scalar code (`src/shake_lanes.rs`).
 
