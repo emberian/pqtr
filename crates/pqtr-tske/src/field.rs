@@ -153,14 +153,18 @@ impl Xof {
         }
     }
 
+    /// `len` calls of [Self::fq]: the same values, and the stream left at the
+    /// same place. Each read is of as many 3-byte candidates as values are
+    /// still missing, so nothing past the last accepted candidate is consumed.
     pub fn fq_vec(&mut self, len: usize) -> Vec<u32> {
         let mut out = Vec::with_capacity(len);
-        let mut buf = [0u8; 3 * 512];
+        let mut buf = vec![0u8; 3 * len];
         while out.len() < len {
-            self.0.read(&mut buf);
-            for c in buf.chunks_exact(3) {
+            let want = &mut buf[..3 * (len - out.len())];
+            self.0.read(want);
+            for c in want.chunks_exact(3) {
                 let x = (c[0] as u32 | (c[1] as u32) << 8 | (c[2] as u32) << 16) & 0xF_FFFF;
-                if x < Q && out.len() < len {
+                if x < Q {
                     out.push(x);
                 }
             }
@@ -198,5 +202,22 @@ impl Xof {
         let (a, b) = buf.split_at(eta / 8);
         let ones = |s: &[u8]| s.iter().map(|x| x.count_ones() as i32).sum::<i32>();
         ones(a) - ones(b)
+    }
+}
+
+#[test]
+fn fq_vec_is_repeated_fq() {
+    for len in [0usize, 1, 2, 66, 280, 1000] {
+        let (mut a, mut b) = (
+            Xof::new(&[b"fq_vec", &[len as u8]]),
+            Xof::new(&[b"fq_vec", &[len as u8]]),
+        );
+        let want: Vec<u32> = (0..len).map(|_| a.fq()).collect();
+        assert_eq!(b.fq_vec(len), want);
+        assert_eq!(
+            a.bytes::<16>(),
+            b.bytes::<16>(),
+            "stream position after {len} values"
+        );
     }
 }
