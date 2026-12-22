@@ -105,16 +105,16 @@ few bytes can each validator send?
   $2^{-64}$ after 83 (Theorem~\ref{thm:bound}, Table~\ref{tab:layers}). The proof is on paper. It combines a known
   Fourier identity for public schedules~\cite{anari2026sampling,mironov2026mixing} with bounds on Kostka ratios for
   every shape.
-\item \textbf{A protocol with guaranteed output} at $t < n/3$ in which every online message is a share or an opened
-  value, with one preprocessed coin and one opened vector per switch (Section~\ref{sec:protocol}). An opening sends
-  the part of a Reed--Solomon codeword that carries the values first and the redundancy only when a check fails.
+\item \textbf{A protocol with guaranteed output} at $t < n/3$ that spends one preprocessed coin and opens one
+  vector per switch (Section~\ref{sec:protocol}). An opening sends the part of a Reed--Solomon codeword that carries
+  the values first and the redundancy only when a check fails.
 \item \textbf{A security statement.} Relative to ideal preprocessing, an ideal beacon and agreement on the inputs,
   the online phase realises an ideal shuffle against an adaptive adversary, with no erasures
   (Theorem~\ref{thm:protocol}). With real channels to the senders the statement needs a random oracle
   (Corollary~\ref{cor:channel}). The preprocessing that we run is claimed for static corruption only.
 \item \textbf{Measured costs} of a single-process implementation in Rust, preprocessing included. At $n = 100$,
-  $M = 4{,}096$, 32-byte items and $2^{-40}$, a validator sends \tSys\MB{} in all: \pSys\MB{} of preprocessing
-  and \oSys\MB{} online (Section~\ref{sec:cost}).
+  $M = 4{,}096$, 32-byte items and $2^{-40}$, a validator sends \tSys\MB{} in all: \pSys\MB{} of preprocessing,
+  \oSys\MB{} online and 1.1\MB{} for keys and masks (Section~\ref{sec:cost}). At $n = 1{,}000$ it sends 53\MB.
 \item \textbf{A comparison} with published committee shuffles at the same size (Section~\ref{sec:compare}).
   Counting preprocessing, this design sends the fewest bytes among those with $t < n/3$ and a robust online
   phase. It uses the most rounds of any but AsynchroMix, and several designs send less online.
@@ -599,7 +599,7 @@ total. A committee that already votes in rounds could carry the 32-byte roots in
 
 \para{Local work} is linear in $M\ell R$ per validator online: a few field multiplications per share and element,
 and the encoding of the redundancy only when it is sent. Preprocessing is dominated by the extraction, which is
-linear in $n$ per sharing. We report no timings: the runs shared a machine.
+linear in $n$ per sharing. We report no timings.
 
 \section{Comparison}\label{sec:compare}
 

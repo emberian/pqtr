@@ -227,10 +227,6 @@ session, &0u32.to_le_bytes(), masked])
     if e.right.len() < enough {
 ---
     if e.right.len() < dim {
-=== evidence: a witness counts twice, and the accused may be one @ online.rs
-        if m.0.from == e.wrong.0.from || rows[m.0.from].replace(row).is_some() {
----
-        if rows[m.0.from].replace(row).is_some() && false {
 === evidence: messages of any round and reader @ online.rs
         (m.round == round && m.item.to == to && board
 ---

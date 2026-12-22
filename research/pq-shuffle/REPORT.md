@@ -2,6 +2,8 @@
 
 Design-and-prototype lane, 21–22 December 2026. Nothing here changes a crate. The prototype is Python: exact mixing computations, a share-by-share simulation of construction A with an ideal preprocessing dealer, toy checks of construction B, and a cost model. There is no transport, consensus or preprocessing protocol. The mixing bound and the security statement are in `PROOF.md`; this report gives the design, the costs and the verdicts.
 
+**Later (22 December):** the costs in this report are the model's. The Rust build measures them and has since lowered them: 28.0 MB sent per validator at n = 100 for the whole shuffle, with openings that send the values first (`../pq-shuffle-rs/REPORT.md`, second pass; `PROOF.md` §7.4). The comparison with prior designs at the same size is `compare.py` and the paper draft in `papers/shuffle`.
+
 Tags. [READ source, place] = read in this lane. [RAN] = run here; scripts and outputs are in this directory. [INFERRED] = my reasoning or arithmetic, checked by nobody else. [MEMORY] = recalled, not re-read. [PROVED n] = proved in PROOF.md, statement n. [REFEREE] = from the referee's report, `REFEREE.md`, whose corrections are folded in here.
 
 Names. n validators, at most t corrupt, n = 3t + 1 (n = 100, t = 33; n = 1,000, t = 333). M items of L bytes; M = 4,096, L = 32 B unless stated. F is the field of the sharing, with more than n elements; an item is ℓ elements of F. A *layer* is one perfect matching of the M positions with a secret fair coin per matched pair. A *round* is one batched robust opening, which is two message steps. "The question" is problem C of pqois `docs/design/open-problems.md`, properties S1–S7.

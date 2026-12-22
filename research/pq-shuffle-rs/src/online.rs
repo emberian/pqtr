@@ -269,9 +269,9 @@ pub struct Evidence {
 }
 
 /// Validator `who` if the evidence convicts it. Every message must be
-/// signed, from distinct validators, of one step and to one reader. The
-/// `right` ones must be enough that t of them being wrong still leaves the
-/// codeword fixed by honest ones.
+/// signed, of one step and to one reader. The `right` ones must all lie on
+/// one codeword and come from enough validators that t of them being wrong
+/// still leaves the codeword fixed by honest ones.
 pub fn judge<F: Gf>(cfg: &Config, pki: &Pki, e: &Evidence) -> Option<Pid> {
     // With elements of a byte or more, a body's length fixes how many it has.
     assert!(F::W >= 8);
@@ -290,11 +290,10 @@ pub fn judge<F: Gf>(cfg: &Config, pki: &Pki, e: &Evidence) -> Option<Pid> {
             .then(|| F::unpack(&m.item.body, len))
     };
     let accused = read(&e.wrong)?;
+    // A validator named twice, or the accused among its own witnesses,
+    // needs no rule: every witness must agree, and each fills one row.
     for m in &e.right {
-        let row = read(m)??;
-        if m.0.from == e.wrong.0.from || rows[m.0.from].replace(row).is_some() {
-            return None;
-        }
+        rows[m.0.from] = Some(read(m)??);
     }
     let view: Vec<Option<&[F::E]>> = rows.iter().map(|r| r.as_deref()).collect();
     if e.right.len() < enough {
@@ -1286,12 +1285,47 @@ mod tests {
         for i in &inputs {
             assert_eq!(Input::decode(&i.encode()).as_ref(), Some(i));
         }
-        let posted = [bent, own, moved, unasked, inputs[0].clone(), inputs[1].clone(), inputs[0].clone()];
+        // One holder for two slots, which no honest sender asks for: its
+        // input for slot 5 is still not an input for slot 6.
+        let (twice, r5) = Sender::new(5, &[3; 32], &c.session, c.pki());
+        let r6 = Request { slot: 6, ..r5.clone() };
+        let shares = c.masks(&[(&twice, &r5)], &HONEST).unwrap();
+        c.masks(&[(&twice, &r6)], &HONEST).unwrap();
+        let fifth = twice.input::<F>(&c.cfg, &c.session, &[7, 8, 9], &shares[0]).unwrap();
+        let mut replayed = fifth.clone();
+        replayed.slot = 6;
+        let posted = [bent, own, moved, unasked, inputs[0].clone(), inputs[1].clone(), inputs[0].clone(), replayed, fifth];
         let out = c.close(&posted).mix(B, &HONEST).ok().unwrap();
-        assert_eq!(out.empty, (2..16).collect::<Vec<_>>());
+        assert_eq!(out.empty, [2, 3, 4].into_iter().chain(6..16).collect::<Vec<_>>());
         let mut got: Vec<Vec<u8>> = out.items.into_iter().filter(|x| *x != [0; 3]).collect();
         got.sort();
-        assert_eq!(got, [[1, 2, 3], [4, 5, 6]]);
+        assert_eq!(got, [[1, 2, 3], [4, 5, 6], [7, 8, 9]]);
+    }
+
+    /// A sender takes its mask from 2t + 1 agreeing shares and from no
+    /// fewer: t + 1 shares, t of them wrong, lie on a polynomial too.
+    #[test]
+    fn a_sender_waits_for_two_t_plus_one_agreeing_shares() {
+        let mut c = Committee::<F>::new(cfg(Auth::Mac), b"t", &[7; 32], &prep::Adversary::default()).unwrap();
+        let (s, r) = Sender::new(0, &[1; 32], &c.session, c.pki());
+        let got = c.masks(&[(&s, &r)], &HONEST).unwrap().remove(0);
+        // The same sender again: its keys are a function of its seed.
+        let sender = || Sender::new(0, &[1; 32], &c.session, c.pki());
+        let post = |rows: &dyn Fn(usize, &[u8]) -> Option<Vec<u8>>| {
+            let seen: Vec<Option<Zeroizing<Vec<u8>>>> = got.iter().enumerate().map(|(j, g)| rows(j, g.as_ref().unwrap()).map(Zeroizing::new)).collect();
+            sender().0.input::<F>(&c.cfg, &c.session, &[0, 0, 0], &seen).map(|i| i.masked)
+        };
+        let wrong = |g: &[u8]| g.iter().map(|x| x ^ 1).collect::<Vec<u8>>();
+        let mask = post(&|_, g| Some(g.to_vec())).expect("seven right shares");
+        // Five right shares; five right and two wrong.
+        assert_eq!(post(&|j, g| (j < 5).then(|| g.to_vec())), Some(mask.clone()));
+        assert_eq!(post(&|j, g| Some(if j < 2 { wrong(g) } else { g.to_vec() })), Some(mask));
+        // Four right; three right; one right and two wrong; three right
+        // and two wrong.
+        assert_eq!(post(&|j, g| (j < 4).then(|| g.to_vec())), None);
+        assert_eq!(post(&|j, g| (j < 3).then(|| g.to_vec())), None);
+        assert_eq!(post(&|j, g| (j < 3).then(|| if j < 2 { wrong(g) } else { g.to_vec() })), None);
+        assert_eq!(post(&|j, g| (j < 5).then(|| if j < 2 { wrong(g) } else { g.to_vec() })), None);
     }
 
     /// The opened beacon depends on the preprocessed coins alone: other
@@ -1351,6 +1385,105 @@ mod tests {
         x.wrong = b.right.iter().find(|m| a.right.iter().all(|w| w.0.from != m.0.from)).unwrap_or(&b.right[0]).clone();
         x.wrong.0.round += 1;
         assert_eq!(convict(&x), None);
+        // A frame across readers. In one step an honest validator's shares
+        // for two readers lie on two polynomials, so its share for one
+        // reader is off the witnesses' shares for another. Validator 2 lies
+        // to reader 3 only and validator 6 to reader 4 only, which leaves
+        // signed witnesses for both readers of the first step.
+        let apart: &Tamper = &|_, p, q, b| {
+            if (p, q) == (2, 3) || (p, q) == (6, 4) {
+                b.as_mut().unwrap()[0] ^= 1
+            }
+        };
+        let (_, r) = run(cfg, &prep::Adversary::default(), &Corrupt { who: &[2, 6], tamper: apart }, B);
+        let (a, b) = (&r.evidence[0], &r.evidence[1]);
+        assert_eq!(a.wrong.0.round, b.wrong.0.round);
+        assert_ne!(a.wrong.0.item.to, b.wrong.0.item.to);
+        let honest = a.right.iter().find(|m| ![2, 6].contains(&m.0.from) && b.right.iter().all(|w| w.0.from != m.0.from));
+        let mut x = b.clone();
+        x.wrong = honest.expect("a witness of one reader only").clone();
+        assert_eq!(convict(&x), None);
+    }
+
+    /// The judge reads signed messages of one step and reader and compares.
+    /// Seven validators sign shares of one polynomial for reader 3. An
+    /// honest share with five witnesses convicts nobody; a signed wrong
+    /// share convicts its author; a wrong share under the honest root is
+    /// not a message of its author's.
+    #[test]
+    fn the_judge_compares_signed_messages() {
+        let cfg = cfg(Auth::Signed);
+        let pki = Pki::new(&[1; 32], 7);
+        let session = [2; 32];
+        let poly = [[3u8, 250], [77, 1], [9, 200]];
+        let share = |p: usize| -> Vec<u8> {
+            (0..2).map(|i| (0..3).fold(0, |v, c| v ^ F::mul(poly[c][i], F::pow(point::<F>(p), c)))).collect()
+        };
+        let signed = |p: usize, body: Vec<u8>| {
+            let sheaf = Sheaf::new(&session, 5, p, vec![Item { to: Some(3), body }]);
+            (sheaf.message(0), sheaf.sign(&pki, &session, Chain::single(5)))
+        };
+        let right: Vec<(Message, Root)> = (0..7).map(|p| signed(p, share(p))).collect();
+        let judge = |wrong: (Message, Root), right: &[(Message, Root)]| {
+            judge::<F>(&cfg, &pki, &Evidence { session, wrong, right: right.to_vec() })
+        };
+        assert_eq!(judge(right[0].clone(), &right[1..6]), None);
+        let mut lie = share(0);
+        lie[1] ^= 1;
+        assert_eq!(judge(signed(0, lie.clone()), &right[1..6]), Some(0));
+        let mut forged = right[0].clone();
+        forged.0.item.body = lie;
+        assert_eq!(judge(forged, &right[1..6]), None);
+        // Four witnesses are too few, even when all seven agree.
+        assert_eq!(judge(right[0].clone(), &right[1..5]), None);
+    }
+
+    /// The check of a systematic opening needs 2t + 1 agreeing posts. With
+    /// t + 1 the two corrupt validators could make a reader accept a wrong
+    /// value: carrier 1 gives reader 5 another symbol, and 1 and 4 post, for
+    /// the hash of what reader 5 then holds, the points that put its own
+    /// share on a polynomial with the constant it expects. Reader 5 has
+    /// three agreeing posts and not five, asks for the rest, and the list
+    /// is the honest one.
+    #[test]
+    fn systematic_check_needs_two_t_plus_one_posts() {
+        let cfg = Config { opening: Opening::Systematic, ..cfg(Auth::Mac) };
+        let quiet = prep::Adversary::default();
+        // An honest run, to read what the first layer opens: rounds 2 and 3.
+        let mut c = Committee::<F>::new(cfg, b"t", &[5; 32], &quiet).unwrap();
+        let list: Vec<(u32, Vec<u8>)> = items(14).into_iter().enumerate().map(|(i, x)| (i as u32, x)).collect();
+        let inputs = send(&mut c, &list, &HONEST);
+        let session = c.session;
+        c.log = Some(vec![]);
+        let mut closed = c.close(&inputs);
+        let want = closed.run(B, &HONEST).expect("an output");
+        let log = closed.c.log.take().unwrap();
+        // Step 1: validator p's seven bodies, of which those to the carriers
+        // 0, 1 and 2 are its shares of the values. Step 2: the values.
+        let mine: Vec<u8> = (0..3).flat_map(|k| log[5 * 7 + k].clone()).collect();
+        let mut held: Vec<u8> = (0..3).flat_map(|k| log[49 + k].clone()).collect();
+        let width = log[49].len();
+        held[width] ^= 1;
+        let reps = prep::repetitions::<F>();
+        let h = sha3_256(&[b"pqtr/shuffle/v1/opened", &session, &4u32.to_le_bytes(), &held]);
+        let combine = prep::Combine::<F>::new(&h, b"opening", reps, 1, held.len());
+        // Through (0, the constant reader 5 expects), (5, its own post) and
+        // (1, zero): the value at validator 4.
+        let w = lagrange::<F>(&[0, point::<F>(5), point::<F>(1)], &[point::<F>(4)]);
+        let fourth: Vec<u8> = (0..reps)
+            .map(|j| F::mul(w[0][0], combine.apply(j, &[&held])) ^ F::mul(w[0][1], combine.apply(j, &[&mine])))
+            .collect();
+        let post = |x: Vec<u8>| [x, h.to_vec()].concat();
+        let (first, fourth) = (post(vec![0; reps]), post(fourth));
+        let tamper: &Tamper = &|r, p, q, b| match (r, p, q) {
+            (3, 1, 5) => b.as_mut().unwrap()[0] ^= 1,
+            (4, 1, 5) => *b = Some(first.clone()),
+            (4, 4, 5) => *b = Some(fourth.clone()),
+            _ => {}
+        };
+        let (got, r) = run(cfg, &quiet, &Corrupt { who: &[1, 4], tamper }, B);
+        assert_eq!(got, want);
+        assert_eq!(r.completed, 1);
     }
 
     /// Exact privacy at toy size, over the protocol's own code, in GF(2^8),
