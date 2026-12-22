@@ -17,14 +17,18 @@
 //! - Every party is a [`protocol::Party`] holding only its own state; the adversary replaces
 //!   corrupt parties' traffic arbitrarily ([`protocol::Adversary`]); blame is computed only from
 //!   chain posts and from messages that open under a Merkle root their sender signed with ML-DSA-65
-//!   ([`protocol::resolve_dispute`]).
+//!   ([`protocol::resolve_dispute`]). The leaves of those trees are salted.
 //! - Every check uses coins drawn by commit-reveal after the checked values are fixed.
 //! - A message that does not arrive is asked for and answered on the chain, inside the session.
-//!   Every aborted session blames a corrupt party, so corrupt parties end at most `f` sessions.
+//! - Silence is absence, in both phases. A party with nothing on the chain where something was
+//!   due is listed as absent, and in the abortable phase it is excluded from the re-run; a party
+//!   that a round reached late looks the same, so nobody is slashed for it. Only a post that the
+//!   chain shows to be wrong is slashable. Every aborted session excludes a party that is corrupt
+//!   or late, of which there are at most `f`, so at most `f` sessions are aborted; with a fault
+//!   record that outlives the run ([`faults`]) that is a bound for the life of the record.
 //! - Once the checks have passed, every party erases its seed, rows and messages, and only then
-//!   does anything of `t̂` leave it. Nothing aborts after that. A party that posts something wrong
-//!   in the output phase is slashed; one that posts nothing (as a party does that finality
-//!   reached late) is listed as absent.
+//!   does anything of `t̂` leave it. Nothing aborts after that. A member that takes part in a
+//!   packed opening and then sends it to the chain by its silence can do so once per record.
 //! - `z` comes from shared randomness: with every key the session makes 34 sharings of degree `f`
 //!   of uniform field elements `r` (dealt and extracted like every other sharing, never opened),
 //!   which are stored and released with the shares of `ŝ`, and `z` is `r` read as an integer

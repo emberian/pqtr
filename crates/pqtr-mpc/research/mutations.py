@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Mutation runs for the rules of 2026-12-22 (release count, silence against wrong posts, fault
+records, the bench of the opening, the claim guard, salted leaves, closed rounds).
+
+Each mutant is one exact replacement in one source file. The runner applies it, runs the lib
+tests of the crate, records which tests fail, and puts the file back. A mutant that fails no
+test is a check the suite cannot tell from a broken one.
+
+Run from the repository root, in a private copy of the tree (the sources are edited in place):
+
+    python3 crates/pqtr-mpc/research/mutations.py            # all
+    python3 crates/pqtr-mpc/research/mutations.py M05 M29    # some
+
+Add a mutant here with every new check.
+"""
+import re
+import subprocess
+import sys
+
+SRC = "crates/pqtr-mpc/src/"
+CMD = ["cargo", "test", "--release", "-p", "pqtr-mpc", "--lib"]
+
+# (id, what breaks, file, old, new)
+MUTANTS = [
+    ("M01", "release: no quorum on the agreeing votes", "release.rs",
+     "        if agreeing < self.release_quorum() {\n            return Err(ReleaseError::Uncorrectable);",
+     "        if agreeing < 1 {\n            return Err(ReleaseError::Uncorrectable);"),
+    ("M02", "coin: a missing commitment or reveal is filed as a wrong post", "protocol.rs",
+     "        if wrong { self.wrong.insert(p) } else { self.missing.insert(p) };",
+     "        if wrong || true { self.wrong.insert(p) } else { self.missing.insert(p) };"),
+    ("M03", "coin: a reveal that does not open, or a commitment that is not one, is filed as missing", "protocol.rs",
+     "        if wrong { self.wrong.insert(p) } else { self.missing.insert(p) };",
+     "        if wrong && false { self.wrong.insert(p) } else { self.missing.insert(p) };"),
+    ("M04", "coin: a commitment post that is not a commitment is filed as missing", "protocol.rs",
+     "let wrong = if committed { chain.posted(reveal_round, p) } else { chain.posted(Round::Commit, p) };",
+     "let wrong = if committed { chain.posted(reveal_round, p) } else { false };"),
+    ("M05", "a message due on the chain and not readable there is never a wrong post", "protocol.rs",
+     "        if self.signed_root(plan, pki, round, from).is_none() {\n            return self.posted(round, from);\n        }\n        self.posts",
+     "        if self.signed_root(plan, pki, round, from).is_none() {\n            return self.posted(round, from);\n        }\n        false && self.posts"),
+    ("M06", "an unanswered complaint is always a wrong post", "protocol.rs",
+     "if self.chain.carried_wrongly(plan, pki, answer, round, from, to) { fault.blamed.insert(from) }",
+     "if true || self.chain.carried_wrongly(plan, pki, answer, round, from, to) { fault.blamed.insert(from) }"),
+    ("M07", "a root post without its author's signature is an omission", "protocol.rs",
+     "            return self.posted(round, from);\n        }\n        self.posts",
+     "            return false;\n        }\n        self.posts"),
+    ("M08", "dispute: no reveal is a wrong post", "protocol.rs",
+     "            _ if chain.posted(Round::Dispute, p) => {\n                res.blamed.insert(p);\n            }\n            _ => {\n                res.silent.insert(p);",
+     "            _ if chain.posted(Round::Dispute, p) => {\n                res.blamed.insert(p);\n            }\n            _ => {\n                res.blamed.insert(p);"),
+    ("M09", "dispute: a post that is no reveal is an omission", "protocol.rs",
+     "            _ if chain.posted(Round::Dispute, p) => {\n                res.blamed.insert(p);",
+     "            _ if chain.posted(Round::Dispute, p) => {\n                res.silent.insert(p);"),
+    ("M10", "dispute: a missing chain post is a wrong post", "protocol.rs",
+     "                Some(found) if found == post => {}\n                _ if chain.posted(*round, p) => {",
+     "                Some(found) if found == post => {}\n                _ if true => {"),
+    ("M11", "dispute: a chain post that differs from the replay is an omission", "protocol.rs",
+     "                Some(found) if found == post => {}\n                _ if chain.posted(*round, p) => {",
+     "                Some(found) if found == post => {}\n                _ if false => {"),
+    ("M12", "dispute: a recipient that neither complained nor presents is not excluded", "protocol.rs",
+     "                None if plan.expects(*round, p, *to) => {\n                    res.silent.insert(*to);",
+     "                None if plan.expects(*round, p, *to) => {"),
+    ("M13", "dispute: a recipient that neither complained nor presents is blamed (the rule before)", "protocol.rs",
+     "                None if plan.expects(*round, p, *to) => {\n                    res.silent.insert(*to);",
+     "                None if plan.expects(*round, p, *to) => {\n                    res.blamed.insert(*to);"),
+    ("M14", "dispute: a relay that is missing from the chain is a wrong post", "protocol.rs",
+     "                    None if !chain.carried_wrongly(plan, pki, posted_in, *round, p, *to) => {",
+     "                    None if false => {"),
+    ("M15", "a party with a wrong post is also listed as silent", "protocol.rs",
+     "        silent.retain(|p| !blamed.contains(p));",
+     "        silent.retain(|p| !blamed.contains(p) || true);"),
+    ("M16", "driver: silent parties are not excluded", "lib.rs",
+     "                report.excluded.extend(dispute.excluded());",
+     "                report.excluded.extend(dispute.blamed.iter().copied());"),
+    ("M17", "driver: silent parties are slashed", "lib.rs",
+     "                report.slashed.extend(dispute.blamed.iter().copied());\n                report.absent",
+     "                report.slashed.extend(dispute.excluded());\n                report.absent"),
+    ("M18", "driver: the corrupt bound falls only for slashed parties", "lib.rs",
+     "            bounds.push(f[c] - gone);",
+     "            bounds.push(f[c] - gone.min(members.iter().filter(|p| report.slashed.contains(p)).count()));"),
+    ("M19", "dispute: two readable messages for one slot blame nobody", "protocol.rs",
+     "                    Some(prev) if **prev != m.body => {\n                        res.blamed.insert(m.from);\n                    }",
+     "                    Some(prev) if **prev != m.body => {}"),
+    ("M20", "record: a run does not start from the excluded members of the record", "lib.rs",
+     "let mut report = RunReport { excluded: record.excluded, pairs: record.pairs, ..RunReport::default() };",
+     "let mut report = RunReport { pairs: record.pairs, ..RunReport::default() };"),
+    ("M21", "record: an aborted attempt is not written to the record", "lib.rs",
+     "                faults.add(&FaultRecord { excluded: gone, slashed: dispute.blamed.clone(), pairs: dispute.pairs.clone(), benched: BTreeSet::new() });",
+     ""),
+    ("M22", "record: a wrong post in an output phase does not exclude its author later", "lib.rs",
+     "faults.add(&FaultRecord { excluded: slashed.clone(), slashed: slashed.clone(), pairs: pairs.clone(), benched: benched.clone() });",
+     "faults.add(&FaultRecord { excluded: BTreeSet::new(), slashed: slashed.clone(), pairs: pairs.clone(), benched: benched.clone() });"),
+    ("M23", "record: bytes after an encoding are accepted", "faults.rs",
+     "        if !rest.is_empty() || pairs.len() % 2 != 0",
+     "        if pairs.len() % 2 != 0"),
+    ("M24", "record: a run does not start from the pairs of the record", "lib.rs",
+     "let mut report = RunReport { excluded: record.excluded, pairs: record.pairs, ..RunReport::default() };",
+     "let mut report = RunReport { excluded: record.excluded, ..RunReport::default() };"),
+    ("M25", "opening: a benched member counts as taking part", "packed.rs",
+     "(0..self.m()).filter(|&j| !self.benched.contains(&j) && matches!(chain.get(Round::OSend, self.mem[j]), Some(PostBody::Root { .. }))).collect()",
+     "(0..self.m()).filter(|&j| matches!(chain.get(Round::OSend, self.mem[j]), Some(PostBody::Root { .. }))).collect()"),
+    ("M26", "opening: a benched king stays the king", "packed.rs",
+     "            self.open_king = king;\n        }\n    }",
+     "            let _ = king;\n        }\n    }"),
+    ("M27", "opening: nobody is benched for sending it to the chain", "packed.rs",
+     "let benched = slashed.union(&absent).filter(|p| took_part.contains(p)).copied().collect();",
+     "let benched = slashed.union(&absent).filter(|p| took_part.contains(p) && false).copied().collect();"),
+    ("M28", "opening: a benched member still reveals its coin of the claim check", "packed.rs",
+     "            if party.erased && !pk.benched.contains(&me) {",
+     "            if party.erased {"),
+    ("M29", "opening: the claim is accepted with more than t members missing (N15)", "packed.rs",
+     "        if ready.len() + self.t < self.m() {\n            return None;\n        }",
+     ""),
+    ("M30", "leaves: the leaf does not contain the salt", "protocol.rs",
+     "        out.extend_from_slice(salt);\n        out\n    }",
+     "        let _ = salt;\n        out\n    }"),
+    ("M31", "leaves: every salt is zero", "protocol.rs",
+     "        getrandom::fill(salt).expect(\"OS randomness\");\n    }\n    let leaves",
+     "        let _ = salt;\n    }\n    let leaves"),
+    ("M32", "a message from a validator outside the session is read", "protocol.rs",
+     "    plan.committee_of(m.from).is_some()\n        && canonical(&m.body)",
+     "    canonical(&m.body)"),
+    ("M33", "a message of a closed round is stored", "protocol.rs",
+     "        if !self.closed.contains(&m.round) {\n            self.inbox.push(m);\n        }",
+     "        self.inbox.push(m);"),
+    ("M34", "opening: a member that was not in the opening is benched for the fallback too", "packed.rs",
+     "let benched = slashed.union(&absent).filter(|p| took_part.contains(p)).copied().collect();",
+     "let benched = slashed.union(&absent).copied().collect();"),
+    ("M35", "release: 2f agreeing votes are enough", "lib.rs",
+     "    pub fn release_quorum(self) -> usize {\n        2 * self.f + 1\n    }",
+     "    pub fn release_quorum(self) -> usize {\n        2 * self.f\n    }"),
+]
+
+
+def run_tests():
+    out = subprocess.run(CMD, capture_output=True, text=True)
+    text = out.stdout + out.stderr
+    failed = sorted(set(re.findall(r"^test (\S+) \.\.\. FAILED", text, re.M)))
+    passed = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", text)
+    built = passed is not None
+    return built, failed, (passed.group(0) if passed else text[-2000:])
+
+
+def main():
+    wanted = set(sys.argv[1:])
+    built, failed, summary = run_tests()
+    print(f"baseline: {summary}", flush=True)
+    if not built or failed:
+        sys.exit("the unmutated suite does not pass")
+    survivors = []
+    print("\n| Mutant | What it breaks | Failing tests |\n|---|---|---|", flush=True)
+    for ident, what, name, old, new in MUTANTS:
+        if wanted and ident not in wanted:
+            continue
+        path = SRC + name
+        source = open(path).read()
+        if source.count(old) != 1:
+            sys.exit(f"{ident}: the text to replace occurs {source.count(old)} times in {name}")
+        open(path, "w").write(source.replace(old, new))
+        try:
+            built, failed, summary = run_tests()
+        finally:
+            open(path, "w").write(source)
+        if not built:
+            result = "DOES NOT BUILD: " + summary.strip().splitlines()[-1]
+        elif failed:
+            short = [t.split("::")[-1] for t in failed]
+            result = ", ".join(f"`{t}`" for t in short[:4]) + (f" and {len(short) - 4} more" if len(short) > 4 else "")
+        else:
+            result = "**none**"
+            survivors.append(ident)
+        print(f"| {ident} | {what} | {result} |", flush=True)
+    print(f"\nsurvivors: {survivors if survivors else 'none'}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

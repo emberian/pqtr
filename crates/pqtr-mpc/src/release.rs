@@ -36,10 +36,12 @@
 //! with a body sealed under that value and decide at release, after reading the slot, whether
 //! the transaction exists; two parties that saw different sets of votes would also hold
 //! different keys for one `ek`. Binding `r` to each vote instead (a salted hash of the share
-//! posted before the coins, with a per-key fingerprint checked at degree `f`) would make wrong
-//! shares of `r` detectable one by one, at 52 bytes per validator per key of public record. It
-//! would not remove the need for every honest vote when `f` votes are wrong in `ŝ`, so it pays
-//! only for the whole share, in place of decoding.
+//! posted before the coins, with a per-key fingerprint checked at its degree) would make wrong
+//! shares of `r` detectable one by one, at 52 bytes per validator per key of public record. For
+//! `r` alone it buys nothing: a voter can still be wrong in `ŝ`, and decoding `ŝ` against `e`
+//! wrong votes needs as many votes as before. The same 52 bytes bind the whole share, and then
+//! any `degree + 1` valid votes release and no decoder is needed. That is a different release
+//! (anchors in place of decoding), which is not what is built here.
 use crate::{
     Params,
     ext::Ext,
@@ -193,7 +195,8 @@ impl Params {
                 // A unique decoding whose key is not valid may be a wrong polynomial within the
                 // unique radius of the votes (the degree is above f): look further.
                 Some((s, bad)) if key_valid(&s) => (s, bad),
-                _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k), &key_valid, ek).ok_or(ReleaseError::Uncorrectable)?,
+                // A candidate on fewer than `2f + 1` votes could not be released: it is not looked for.
+                _ => list_decode_columns(&xs, k - 1, &slots, &cols, votes.len().saturating_sub(self.f).max(k).max(self.release_quorum()), &key_valid, ek).ok_or(ReleaseError::Uncorrectable)?,
             };
             // The rows of `r` have degree `f` and are decoded uniquely, by the same rule.
             let r_cols: Vec<&[F]> = votes.iter().map(|v| &v.data[blocks..]).collect();

@@ -47,7 +47,7 @@ fn run(p: Params, keys: usize, trials: usize) {
         signed = tr.signatures;
         rounds = tr.rounds;
         chain_all = tr.chain_total_per_key();
-        paths = tr.by_round.values().map(|r| r.paths).sum::<usize>() as f64 / n as f64 / keys as f64;
+        paths = tr.by_round.values().map(|r| r.paths + r.salts).sum::<usize>() as f64 / n as f64 / keys as f64;
         let k0 = &out.keys[0];
         let t1 = Instant::now();
         let dk = p.release(&k0.ek, &k0.shares).unwrap();
@@ -76,7 +76,7 @@ fn run(p: Params, keys: usize, trials: usize) {
     );
 }
 
-const HEADER: &str = "| n | f | keys per chunk | stored width | keys | trials | sent B/validator/key | of which p2p | of which Merkle paths | of which own chain posts | chain B/key (all posts) | max validator B/key | vote B | signatures (session) | rounds | gen ms/key (all n simulated) | release ms |\n|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|";
+const HEADER: &str = "| n | f | keys per chunk | stored width | keys | trials | sent B/validator/key | of which p2p | of which Merkle paths and leaf salts | of which own chain posts | chain B/key (all posts) | max validator B/key | vote B | signatures (session) | rounds | gen ms/key (all n simulated) | release ms |\n|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|";
 
 /// One packed run in detail: where the bytes go.
 fn detail(p: Params, keys: usize) {
@@ -106,21 +106,22 @@ fn detail(p: Params, keys: usize) {
     let tr = &out.report.traffic;
     let per = |bytes: usize| bytes as f64 / n as f64 / keys as f64;
     println!("generation: {secs:.1} s for all {n} validators in one process ({:.1} ms per key), {} rounds, {} signatures, {} chain posts", secs * 1000.0 / keys as f64, tr.rounds, tr.signatures, tr.chain_posts);
-    println!("\n| round | messages | bodies B/validator/key | Merkle paths | signed roots | other chain posts |\n|---|---:|---:|---:|---:|---:|");
-    let (mut payload, mut paths, mut roots, mut posts, mut messages) = (0, 0, 0, 0, 0);
+    println!("\n| round | messages | bodies B/validator/key | Merkle paths | leaf salts | signed roots | other chain posts |\n|---|---:|---:|---:|---:|---:|---:|");
+    let (mut payload, mut paths, mut salts, mut roots, mut posts, mut messages) = (0, 0, 0, 0, 0, 0);
     for (round, r) in &tr.by_round {
-        println!("| {round:?} | {} | {:.1} | {:.1} | {:.1} | {:.1} |", r.messages, per(r.payload), per(r.paths), per(r.roots), per(r.posts));
+        println!("| {round:?} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |", r.messages, per(r.payload), per(r.paths), per(r.salts), per(r.roots), per(r.posts));
         payload += r.payload;
         paths += r.paths;
+        salts += r.salts;
         roots += r.roots;
         posts += r.posts;
         messages += r.messages;
     }
-    println!("| all | {messages} | {:.1} | {:.1} | {:.1} | {:.1} |", per(payload), per(paths), per(roots), per(posts));
-    println!("\nsent per validator per key: {:.1} B = bodies {:.1} + paths {:.1} + signed roots {:.1} + other posts {:.1}", per(payload + paths + roots + posts), per(payload), per(paths), per(roots), per(posts));
+    println!("| all | {messages} | {:.1} | {:.1} | {:.1} | {:.1} | {:.1} |", per(payload), per(paths), per(salts), per(roots), per(posts));
+    println!("\nsent per validator per key: {:.1} B = bodies {:.1} + paths {:.1} + leaf salts {:.1} + signed roots {:.1} + other posts {:.1}", per(payload + paths + salts + roots + posts), per(payload), per(paths), per(salts), per(roots), per(posts));
     println!("chain per key (what every validator downloads): {:.1} B = signed roots {:.1} + other posts {:.1} (of which the public key itself: 1152)", (roots + posts) as f64 / keys as f64, roots as f64 / keys as f64, posts as f64 / keys as f64);
     let worst = (0..n).map(|i| tr.p2p_bytes.get(&i).copied().unwrap_or(0) + tr.chain_bytes.get(&i).copied().unwrap_or(0)).max().unwrap();
-    println!("largest sender: {:.1} B per key ({:.1} times the mean)", worst as f64 / keys as f64, worst as f64 * n as f64 / (payload + paths + roots + posts) as f64);
+    println!("largest sender: {:.1} B per key ({:.1} times the mean)", worst as f64 / keys as f64, worst as f64 * n as f64 / (payload + paths + salts + roots + posts) as f64);
     let unsigned = tr.chain_posts - tr.signatures;
     println!(
         "chain posts: {} signed roots and {unsigned} others, charged their body only. With an ML-DSA-65 signature of its own on each of those: {:.1} B more sent per validator per key, {:.1} B more on the chain per key",
@@ -237,7 +238,8 @@ fn release(p: Params) {
         let mult = (1..=24).find(|&s| gs_params(m, d, right, s).is_some());
         // The work of a decoding grows with the fourth power of the multiplicity; at a large n the
         // rows near the decoder's limit would run for hours.
-        if !unique && n > 500 && mult.is_none_or(|s| s > 5) {
+        // (Below the release quorum nothing is decoded at a high multiplicity: the release refuses.)
+        if !unique && n > 500 && mult.is_none_or(|s| s > 5) && right >= p.release_quorum() {
             println!("| {silent} | {wrong} | {m} | {right} | {} | not run | |", mult.map_or("above 24".into(), |s| s.to_string()));
             return;
         }
@@ -257,7 +259,8 @@ fn release(p: Params) {
         run(silent, f - silent, 0);
     }
     // Honest votes missing as well, with all f corrupt votes wrong: up to the last number of votes
-    // that is decodable at all, and one below it.
+    // that is decodable at all, and one below it. A release needs 2f + 1 right votes, so these
+    // rows are refused whenever fewer are left (always at n = 3f + 1), whatever the decoder could do.
     let fewest = (d + 1..=n).find(|&m| 2 * f + d + 1 <= m || gs_params(m, d, m - f, 24).is_some()).unwrap();
     for missing in [(n - fewest) / 4, (n - fewest) / 2, n - fewest, n - fewest + 1] {
         run(0, f, missing);

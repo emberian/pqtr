@@ -31,9 +31,11 @@
 //!    session's re-run and listed as absent; a party that a round reached late looks like that,
 //!    so nobody is slashed for it. Only a post that the chain shows to be wrong is slashable
 //!    ([`DisputeResult`]). Every aborted session excludes a party that is corrupt or late, and of
-//!    those there are at most `f`, so at most `f` sessions are aborted. An honest party that
-//!    misses a round stops posting in that session: it will be excluded, and what it would post
-//!    on a view that came late could differ from its replay.
+//!    those there are at most `f`, so at most `f` sessions are aborted. What keeps a late honest
+//!    party from being blamed: it acts on a round of the chain only once that round is final, and
+//!    it stores no message of a point-to-point round after it has closed that round
+//!    ([`Party::complaints`]). Its posts are then its program's output on the inbox it presents,
+//!    whenever they arrive; lateness shows as something missing and as nothing else.
 //! 2. **Output (never aborts).** After the checks pass, each party erases everything that could
 //!    explain its part in the session. Then, unpacked, it posts its share of the output (`t̂` for key
 //!    generation, `W = X + M` for resharing) on the chain and everyone Reed–Solomon decodes it at
@@ -162,9 +164,19 @@ impl Round {
     }
 }
 
+/// Bytes of the salt in the Merkle leaf of a point-to-point message.
+pub const LEAF_SALT: usize = 32;
+
 /// A point-to-point message. It is authenticated by `path`: its position in the Merkle tree of
 /// everything its sender committed to in that round, whose root the sender signed and posted on the
 /// chain ([`PostBody::Root`]).
+///
+/// The leaf is a hash of the message with `salt`, which the sender draws afresh for every
+/// message and sends with it. Roots are public and the path of one message holds hashes over the
+/// others, so without the salt a leaf could be tested against a guess of a message (a body of
+/// one field element has 3,329 values), and a party that erased its messages but kept shares
+/// from which they can be recomputed would still be tied to the roots. The recipient stores the
+/// salt with the message and erases both together.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Msg {
     pub session: Hash,
@@ -172,17 +184,18 @@ pub struct Msg {
     pub from: Pid,
     pub to: Pid,
     pub body: Vec<F>,
+    pub salt: [u8; LEAF_SALT],
     pub path: Path,
 }
 
 impl Msg {
     /// The Merkle leaf of this message.
     fn leaf(&self) -> Hash {
-        merkle::leaf(&Self::leaf_bytes(&self.session, self.round, self.from, self.to, &self.body))
+        merkle::leaf(&Self::leaf_bytes(&self.session, self.round, self.from, self.to, &self.body, &self.salt))
     }
 
-    fn leaf_bytes(session: &Hash, round: Round, from: Pid, to: Pid, body: &[F]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(64 + 2 * body.len());
+    fn leaf_bytes(session: &Hash, round: Round, from: Pid, to: Pid, body: &[F], salt: &[u8; LEAF_SALT]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(96 + 2 * body.len());
         out.extend_from_slice(b"pqtr/mpc/v2/msg");
         out.extend_from_slice(session);
         out.push(round.code());
@@ -192,22 +205,28 @@ impl Msg {
         for x in body {
             out.extend_from_slice(&x.0.to_le_bytes());
         }
+        out.extend_from_slice(salt);
         out
     }
 }
 
-/// Commit to the messages `from` sends in `round`: one Merkle leaf per `(to, body)` entry, in order
-/// of recipient. Returns the root, the leaf count and the messages with their paths (`None` if
-/// there is nothing to send). The sender signs `(session, round, from, count, root)` once.
+/// Commit to the messages `from` sends in `round`: one salted Merkle leaf per `(to, body)` entry,
+/// in order of recipient, each with a fresh salt. Returns the root, the leaf count and the
+/// messages with their salts and paths (`None` if there is nothing to send). The sender signs
+/// `(session, round, from, count, root)` once.
 pub fn commit_round(session: &Hash, round: Round, from: Pid, entries: &[(Pid, Vec<F>)]) -> Option<(Hash, u32, Vec<Msg>)> {
     let mut order: Vec<usize> = (0..entries.len()).collect();
     order.sort_by_key(|&i| entries[i].0);
-    let leaves = order.iter().map(|&i| merkle::leaf(&Msg::leaf_bytes(session, round, from, entries[i].0, &entries[i].1))).collect();
+    let mut salts = vec![[0u8; LEAF_SALT]; entries.len()];
+    for salt in salts.iter_mut() {
+        getrandom::fill(salt).expect("OS randomness");
+    }
+    let leaves = order.iter().map(|&i| merkle::leaf(&Msg::leaf_bytes(session, round, from, entries[i].0, &entries[i].1, &salts[i]))).collect();
     let tree = Tree::new(leaves)?;
     let mut msgs: Vec<Option<Msg>> = vec![None; entries.len()];
     for (pos, &i) in order.iter().enumerate() {
         let (to, body) = entries[i].clone();
-        msgs[i] = Some(Msg { session: *session, round, from, to, body, path: tree.path(pos as u32)? });
+        msgs[i] = Some(Msg { session: *session, round, from, to, body, salt: salts[i], path: tree.path(pos as u32)? });
     }
     Some((tree.root(), entries.len() as u32, msgs.into_iter().collect::<Option<Vec<_>>>()?))
 }
@@ -256,9 +275,9 @@ impl PostBody {
     }
 }
 
-/// Body (12 bits per element) and Merkle path (leaf index and 32 bytes per level).
+/// Body (12 bits per element), leaf salt, and Merkle path (leaf index and 32 bytes per level).
 fn msg_wire_bytes(m: &Msg) -> usize {
-    msg_payload_bytes(m) + msg_path_bytes(m)
+    msg_payload_bytes(m) + LEAF_SALT + msg_path_bytes(m)
 }
 
 fn msg_payload_bytes(m: &Msg) -> usize {
@@ -383,11 +402,13 @@ fn canonical(v: &[F]) -> bool {
 }
 
 /// A point-to-point message a party may act on, and the only kind the dispute resolver considers:
-/// with a canonical body, and opening under the Merkle root that its sender signed and posted on
-/// the chain in the message's round. The leaf and the signed digest both contain the session, so a
-/// message of another session does not open.
-fn readable(plan: &Plan, pki: &Pki, chain: &Chain, m: &Msg) -> bool {
-    canonical(&m.body)
+/// from a participant of the session, with a canonical body, and opening (with its salt) under
+/// the Merkle root that its sender signed and posted on the chain in the message's round. The
+/// leaf and the signed digest both contain the session, so a message of another session does not
+/// open.
+pub(crate) fn readable(plan: &Plan, pki: &Pki, chain: &Chain, m: &Msg) -> bool {
+    plan.committee_of(m.from).is_some()
+        && canonical(&m.body)
         && chain
             .signed_root(plan, pki, m.round, m.from)
             .is_some_and(|(root, count)| m.path.verify(&root, count, m.leaf()))
@@ -799,10 +820,13 @@ pub struct Party<'p> {
     /// its shares of `ŝ` and of `t̂`. Refresh and resharing: its rows of the checked masks, and
     /// nothing to post.
     output: Option<(Vec<F>, Vec<F>)>,
-    /// The messages this party received and those it committed to under its round roots. They
-    /// are what it publishes if the session is discarded, and they go when it erases.
+    /// The messages this party received and those it committed to under its round roots. The
+    /// received ones are what it publishes if the session is discarded; all go when it erases.
     inbox: Vec<Msg>,
     outbox: Vec<Msg>,
+    /// The point-to-point rounds this party has closed: it has looked at what it holds of them
+    /// and posted what is missing. A message of a closed round that arrives later is not stored.
+    closed: BTreeSet<Round>,
     /// Packed key generation: this party's state.
     pub(crate) pk: Option<Box<crate::packed::PkState>>,
 }
@@ -833,12 +857,19 @@ impl<'p> Party<'p> {
                 pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
             }
         }
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), pk: None }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), closed: BTreeSet::new(), pk: None }
     }
 
-    /// Store a message that was delivered to this party.
+    /// Store a message that was delivered to this party, unless its round is closed
+    /// ([`Party::complaints`]). The inbox a party presents in a dispute is then the inbox it
+    /// acted on: if its complaint about a message did not make it to the chain in time and the
+    /// message arrives afterwards, the party neither read it nor presents it, and the resolver
+    /// finds an omission (no complaint, no copy) and not a party whose posts contradict its
+    /// inbox.
     pub fn receive(&mut self, m: Msg) {
-        self.inbox.push(m);
+        if !self.closed.contains(&m.round) {
+            self.inbox.push(m);
+        }
     }
 
     /// Store a message this party committed to under one of its round roots.
@@ -854,7 +885,10 @@ impl<'p> Party<'p> {
         let out = self.step(round, &|r| inbox_map(plan, pki, chain, &inbox, me, r), chain);
         if self.erased && !was_erased {
             // The party erased in this step: the messages it was reading go too.
-            inbox.iter_mut().for_each(|m| m.body.zeroize());
+            inbox.iter_mut().for_each(|m| {
+                m.body.zeroize();
+                m.salt.zeroize();
+            });
         } else {
             self.inbox = inbox;
         }
@@ -869,7 +903,9 @@ impl<'p> Party<'p> {
 
     /// After the point-to-point round `round`: the senders whose message this party expected on a
     /// direct link and does not hold in readable form. It posts them ([`PostBody::Complain`]).
-    pub fn complaints(&self, round: Round, pki: &Pki, chain: &Chain) -> Vec<Pid> {
+    /// This closes the round: what the party holds of it now is what it will read and present.
+    pub fn complaints(&mut self, round: Round, pki: &Pki, chain: &Chain) -> Vec<Pid> {
+        self.closed.insert(round);
         let plan = self.plan;
         let have: BTreeSet<Pid> = self.inbox.iter().filter(|m| m.round == round && m.to == self.me && readable(plan, pki, chain, m)).map(|m| m.from).collect();
         plan.participants().into_iter().filter(|&from| from != self.me && plan.expects(round, from, self.me) && !plan.relayed(from, self.me) && !have.contains(&from)).collect()
@@ -962,6 +998,7 @@ impl<'p> Party<'p> {
         }
         for m in self.inbox.iter_mut().chain(self.outbox.iter_mut()) {
             m.body.zeroize();
+            m.salt.zeroize();
         }
         self.inbox.clear();
         self.outbox.clear();
@@ -1605,8 +1642,9 @@ fn replay(
 /// that every round reached in time is neither blamed nor silent: only what it committed to
 /// opens under its roots, its posts are what its replay produces on the inbox it used, and it
 /// presents every message it did not complain about. An honest party that a round reached late
-/// can be silent, and is never blamed, provided it stops posting in the session once it has
-/// missed a round (what it would post later could differ from its replay).
+/// can be silent and is never blamed: the inbox it presents is the inbox it acted on (a message
+/// that arrives after it closed the round is not stored, [`Party::receive`]), so its posts are
+/// what the replay gives, and what it did not post in time is missing and nothing more.
 pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> DisputeResult {
     let mut res = DisputeResult::default();
     let rounds = plan.rounds_p2p();
@@ -1815,9 +1853,10 @@ impl<G: FnMut(&AdvCtx<'_>, Pid, Outgoing) -> Outgoing> Adversary for FnAdversary
 }
 
 /// Per-participant traffic, honest accounting: 12-bit field elements, 20-byte extension elements,
-/// 32-byte hashes, and everything that authenticates point-to-point messages: a 4-byte index and
-/// 32 bytes per tree level of Merkle path in each message, and per sender and round one posted
-/// root (36 bytes) with its ML-DSA-65 signature (3,309 bytes). `signatures` counts those.
+/// 32-byte hashes, and everything that authenticates point-to-point messages: a 32-byte leaf salt,
+/// a 4-byte index and 32 bytes per tree level of Merkle path in each message, and per sender and
+/// round one posted root (36 bytes) with its ML-DSA-65 signature (3,309 bytes). `signatures`
+/// counts those.
 #[derive(Clone, Debug, Default)]
 pub struct Traffic {
     pub p2p_bytes: BTreeMap<Pid, usize>,
@@ -1831,14 +1870,16 @@ pub struct Traffic {
     pub keys: usize,
 }
 
-/// Bytes of one round, summed over all parties. `payload + paths` is the point-to-point traffic;
-/// `roots + posts` is what went on the chain.
+/// Bytes of one round, summed over all parties. `payload + paths + salts` is the point-to-point
+/// traffic; `roots + posts` is what went on the chain.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RoundTraffic {
     /// Bodies of point-to-point messages.
     pub payload: usize,
     /// Merkle paths of point-to-point messages (index and siblings).
     pub paths: usize,
+    /// Leaf salts of point-to-point messages ([`LEAF_SALT`] bytes each).
+    pub salts: usize,
     /// Signed round roots (root, count, ML-DSA-65 signature).
     pub roots: usize,
     /// Every other chain post (including messages of disputed pairs relayed on the chain).
@@ -1852,6 +1893,7 @@ impl Traffic {
             let e = self.by_round.entry(*k).or_default();
             e.payload += v.payload;
             e.paths += v.paths;
+            e.salts += v.salts;
             e.roots += v.roots;
             e.posts += v.posts;
             e.messages += v.messages;
@@ -2047,6 +2089,7 @@ impl Net<'_> {
                     let rt = traffic.by_round.entry(round).or_default();
                     rt.payload += msg_payload_bytes(&m);
                     rt.paths += msg_path_bytes(&m);
+                    rt.salts += LEAF_SALT;
                     rt.messages += 1;
                 }
                 self.keep_received(m);
@@ -2112,7 +2155,7 @@ impl Net<'_> {
     fn settle(&mut self, round: Round, adv: &mut dyn Adversary, traffic: &mut Traffic) -> Result<(), DisputeResult> {
         let Some((complain, answer)) = self.plan.complaint_rounds(round) else { return Ok(()) };
         let (plan, pki, chain) = (self.plan, self.pki, &self.chain);
-        let items: Vec<(Pid, &Party<'_>)> = self.parties.iter().map(|(&p, party)| (p, party)).collect();
+        let items: Vec<(Pid, &mut Party<'_>)> = self.parties.iter_mut().map(|(&p, party)| (p, party)).collect();
         let outs = par_map(items, |(p, party)| {
             let missing = party.complaints(round, pki, chain);
             (p, Outgoing { post: (!missing.is_empty()).then_some(PostBody::Complain(missing)), ..Outgoing::default() })

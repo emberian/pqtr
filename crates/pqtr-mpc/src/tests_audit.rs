@@ -840,63 +840,80 @@ fn audit_fuzz_with_late_parties() {
 // ============================================================================
 
 /// The guard on the claim: it is accepted only if at most `t` members are missing from the
-/// opening. Inside the model (corrupt and late members together at most `t`) that always holds.
-/// Here it does not: finality reaches four honest members late, and the three corrupt ones
-/// include the opening king. The three honest members in the opening fix only three points of the
-/// polynomial that the confirmations have to lie on, which has degree 5, so the corrupt members
-/// can fit their confirmations to a public key the king made up. The guard refuses the claim
-/// because too few took part, the openings go on the chain, and the key is the right one; the
-/// king and the two that confirmed its claim are slashed, and the late members are only absent.
-/// Without the guard the made-up key would stand.
+/// opening. Inside the model (corrupt and late members together at most `t`) that always holds,
+/// and at least `m - t > Dc` honest members confirm, which fixes the polynomial of the claim
+/// check. Outside it the corrupt members can fit their confirmations to a public key the king
+/// made up, whenever the honest members in the opening are `Dc` or fewer: the polynomial has
+/// degree 5 here, and it has to pass through their confirmations and through two slot values.
+///
+/// - Finality reaches four honest members late, and the three corrupt ones include the opening
+///   king. Six of ten take part: the guard refuses the claim, the openings go on the chain, the
+///   key is the right one, the king and the two that confirmed its claim are slashed, and the
+///   late members are only absent. Without the guard the made-up key would stand.
+/// - **What the guard does not cover.** With three honest members late, seven take part, which
+///   is `m - t`: the guard lets the claim through, four honest confirmations do not fix a
+///   polynomial of degree 5, and the made-up key stands. That is three corrupt and three late of
+///   ten, twice what the model allows. The condition that would hold for any number of late
+///   members is `t + Dc + 1` members in the opening (nine of ten here; 89 of 100 at the default
+///   widths), at the price of a chain fallback whenever more are missing.
 #[test]
 fn a_claim_is_not_taken_from_an_opening_that_too_many_members_are_missing_from() {
     use crate::sharing::dot_base_ext;
     let p = fixed();
     let corrupt = BTreeSet::from([3usize, 4, 5]);
-    let late = BTreeSet::from([6usize, 7, 8, 9]);
-    let honest_ready = [0usize, 1, 2];
-    let mut fitted = 0;
-    let inner = adversary(&[3, 4, 5], |ctx, me, mut out| {
-        let pk = ctx.plan.packed();
-        assert_eq!((pk.t, pk.dc, pk.open_king), (3, 5, 3));
-        match ctx.round {
-            Round::KingPost if me == 3 => {
-                let Some(PostBody::Fields(claim)) = out.post.as_mut() else { panic!("the king has the openings it needs") };
-                claim[0] = claim[0] + F(1);
+    for late in [BTreeSet::from([6usize, 7, 8, 9]), BTreeSet::from([7usize, 8, 9])] {
+        let honest_ready: Vec<usize> = (0..10).filter(|j| !corrupt.contains(j) && !late.contains(j)).collect();
+        let mut fitted = 0;
+        let inner = adversary(&[3, 4, 5], |ctx, me, mut out| {
+            let pk = ctx.plan.packed();
+            assert_eq!((pk.t, pk.dc, pk.open_king), (3, 5, 3));
+            match ctx.round {
+                Round::KingPost if me == 3 => {
+                    let Some(PostBody::Fields(claim)) = out.post.as_mut() else { panic!("the king has the openings it needs") };
+                    claim[0] = claim[0] + F(1);
+                }
+                Round::Claim => {
+                    // The polynomial through the honest confirmations and through the values that
+                    // the king's claim needs on the two slots.
+                    let Some(PostBody::Fields(claim)) = ctx.chain.get(Round::KingPost, 3) else { panic!() };
+                    let eta = pk.eta2(&pk.claim_coin_value(ctx.plan, ctx.chain).unwrap());
+                    let mut points: Vec<F> = honest_ready.iter().map(|&j| pk.alpha[j]).collect();
+                    points.extend_from_slice(&pk.beta);
+                    assert!(points.len() <= pk.dc + 1);
+                    let mut values: Vec<Ext> = honest_ready
+                        .iter()
+                        .map(|&j| match ctx.chain.get(Round::Claim, j) {
+                            Some(PostBody::Check { values, .. }) => values[0],
+                            _ => panic!("honest member {j} confirms"),
+                        })
+                        .collect();
+                    values.extend((0..pk.ell).map(|u| claim.chunks_exact(pk.ell).zip(&eta).fold(Ext::ZERO, |a, (row, e)| a + e.scale(row[u]))));
+                    let at = interpolate(&points, &[pk.alpha[me]]);
+                    out.post = Some(PostBody::Check { values: vec![dot_base_ext(&at, &values)], complaint: false });
+                    fitted += 1;
+                }
+                _ => {}
             }
-            Round::Claim => {
-                // The polynomial through the honest confirmations and through the values that the
-                // king's claim needs on the slots: 3 + 2 points, degree 4.
-                let Some(PostBody::Fields(claim)) = ctx.chain.get(Round::KingPost, 3) else { panic!() };
-                let eta = pk.eta2(&pk.claim_coin_value(ctx.plan, ctx.chain).unwrap());
-                let mut points: Vec<F> = honest_ready.iter().map(|&j| pk.alpha[j]).collect();
-                points.extend_from_slice(&pk.beta);
-                let mut values: Vec<Ext> = honest_ready
-                    .iter()
-                    .map(|&j| match ctx.chain.get(Round::Claim, j) {
-                        Some(PostBody::Check { values, .. }) => values[0],
-                        _ => panic!("honest member {j} confirms"),
-                    })
-                    .collect();
-                values.extend((0..pk.ell).map(|u| claim.chunks_exact(pk.ell).zip(&eta).fold(Ext::ZERO, |a, (row, e)| a + e.scale(row[u]))));
-                let at = interpolate(&points, &[pk.alpha[me]]);
-                out.post = Some(PostBody::Check { values: vec![dot_base_ext(&at, &values)], complaint: false });
-                fitted += 1;
+            out
+        });
+        let mut adv = Delaying { inner, late: late.clone() };
+        let out = p.generate_keys(&[random32(), random32()], &mut adv).unwrap();
+        assert_eq!(fitted, 3);
+        let r = &out.report;
+        assert_eq!(r.attempts.len(), 1);
+        let honest_shares = |k: &GeneratedKey| -> Vec<Share> { k.shares.iter().filter(|s| !corrupt.contains(&s.index())).cloned().collect() };
+        if late.len() > 3 {
+            assert!(r.traffic.by_round.contains_key(&Round::ChainOpen), "the claim was taken from six of ten members");
+            assert_eq!((&r.slashed, &r.absent), (&corrupt, &late));
+            for k in &out.keys {
+                assert_eq!(k.shares.len(), 10);
+                assert_key_ok(p, &k.ek, &k.shares, &corrupt);
             }
-            _ => {}
+        } else {
+            assert!(!r.traffic.by_round.contains_key(&Round::ChainOpen) && r.slashed.is_empty(), "outside the model the guard lets this claim through");
+            assert!(p.release(&out.keys[0].ek, &honest_shares(&out.keys[0])).is_err(), "the first public key is the king's, and no shared key belongs to it");
+            assert!(p.release(&out.keys[1].ek, &honest_shares(&out.keys[1])).is_ok());
         }
-        out
-    });
-    let mut adv = Delaying { inner, late: late.clone() };
-    let out = p.generate_keys(&[random32(), random32()], &mut adv).unwrap();
-    assert_eq!(fitted, 3);
-    let r = &out.report;
-    assert_eq!(r.attempts.len(), 1);
-    assert!(r.traffic.by_round.contains_key(&Round::ChainOpen), "the claim was taken from six of ten members");
-    assert_eq!((&r.slashed, &r.absent), (&corrupt, &late));
-    for k in &out.keys {
-        assert_eq!(k.shares.len(), 10);
-        assert_key_ok(p, &k.ek, &k.shares, &corrupt);
     }
 }
 
@@ -1021,4 +1038,96 @@ fn fault_records_outlive_a_run_and_a_restart() {
     let (r, holders, first) = run(&mut restarted, wrong_output);
     assert_eq!(first, None, "no corrupt member is left in the session");
     assert_eq!((r.attempts.len(), &r.excluded, holders), (1, &corrupt, vec![0, 1, 2, 5, 6]));
+}
+
+// ============================================================================
+// Salted leaves; the inbox a party presents is the inbox it used
+// ============================================================================
+
+/// The Merkle leaf of a point-to-point message is salted, and the salt travels with the message.
+/// - Two commitments to the same messages have different roots.
+/// - A message opens under its sender's signed root with its own salt and with no other.
+/// - A leaf does not confirm a guess of its message: for a body of one field element, none of
+///   the 3,329 candidates opens under the root with a salt the guesser can choose, and exactly
+///   one does with the salt that came with the message.
+/// - A message whose sender is not a participant of the session is not read, even under a root
+///   that carries that validator's signature.
+#[test]
+fn merkle_leaves_of_messages_are_salted() {
+    use crate::protocol::{Chain, Pki, Post, commit_round, readable};
+    let p = Params::new(7).unwrap();
+    let session = random32();
+    let plan = p.keygen_plan(session, &[random32()], (0..6).collect(), 2, BTreeSet::new());
+    let pki = Pki::new(b"salt", 7);
+    let entries = vec![(1usize, vec![F(1234)]), (2, vec![F(7), F(8)]), (4, vec![F(9); 5])];
+    let (root, count, msgs) = commit_round(&session, Round::Deal, 0, &entries).unwrap();
+    let (other_root, _, other) = commit_round(&session, Round::Deal, 0, &entries).unwrap();
+    assert_ne!(root, other_root, "the same messages, committed twice");
+    assert!(msgs.iter().zip(&other).all(|(a, b)| a.body == b.body && a.salt != b.salt));
+    assert_eq!(msgs.iter().map(|m| m.salt).collect::<BTreeSet<_>>().len(), 3, "one salt per message");
+    let mut chain = Chain::default();
+    chain.push(Post { round: Round::Deal, from: 0, body: PostBody::Root { root, count, sig: pki.sign_root(&session, Round::Deal, 0, count, &root) } });
+    for (m, twin) in msgs.iter().zip(&other) {
+        assert!(readable(&plan, &pki, &chain, m));
+        assert!(!readable(&plan, &pki, &chain, twin), "the same message under another salt");
+        let mut flipped = m.clone();
+        flipped.salt[31] ^= 1;
+        assert!(!readable(&plan, &pki, &chain, &flipped));
+    }
+    // The guess: every one-element body, with the salt of the message and without it.
+    let target = &msgs[0];
+    let opens = |body: u16, salt: [u8; 32]| readable(&plan, &pki, &chain, &crate::protocol::Msg { body: vec![F(body)], salt, ..target.clone() });
+    assert_eq!((0..Q).filter(|&b| opens(b, target.salt)).collect::<Vec<_>>(), vec![1234]);
+    assert_eq!((0..Q).filter(|&b| opens(b, [0; 32]) || opens(b, other[0].salt)).count(), 0, "a leaf confirms a guess of the message");
+    // Validator 6 is not in this session (the plan has members 0 to 5).
+    let (root6, count6, from6) = commit_round(&session, Round::Deal, 6, &entries).unwrap();
+    chain.push(Post { round: Round::Deal, from: 6, body: PostBody::Root { root: root6, count: count6, sig: pki.sign_root(&session, Round::Deal, 6, count6, &root6) } });
+    assert!(chain.signed_root(&plan, &pki, Round::Deal, 6).is_some());
+    assert!(!readable(&plan, &pki, &chain, &from6[0]), "a message of a validator that is not in the session");
+}
+
+/// The inbox a party presents in a dispute is the inbox it acted on (found by the proof lane on
+/// the dispute rules). Party 4 runs the honest program, but its complaint about a deal that
+/// corrupt 3 withheld does not make it to the chain in time; it goes on without that deal, as its
+/// program says. Then 3 delivers the deal, readable, under its root of the deal round. If 4
+/// stored it, the dispute would find a message 4 never complained about, replay 4 on it, and
+/// find that everything 4 sent afterwards contradicts the replay: slashed, for being late. A
+/// party closes a round when it posts what is missing of it, and stores nothing of that round
+/// afterwards. The dispute then finds no complaint and no copy: 4 is excluded as silent.
+#[test]
+fn a_message_that_arrives_after_its_round_was_closed_is_not_stored() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize, 4]);
+    let mut late_delivery = 0;
+    let mut adv = adversary(&[3, 4], |ctx, me, mut out| {
+        if !ctx.plan.committees[0].members.contains(&4) {
+            return out;
+        }
+        match (me, ctx.round) {
+            (3, Round::Deal) => {
+                let at = out.p2p.iter().position(|(to, _)| *to == 4).unwrap();
+                let m = out.p2p.remove(at);
+                out.withheld.push(m);
+            }
+            (4, Round::Complain(0)) => {
+                assert!(matches!(&out.post, Some(PostBody::Complain(list)) if list == &vec![3]), "4's program complains about 3");
+                out.post = None;
+            }
+            (3, Round::Square) => {
+                out.inject.push(ctx.sent[&3].iter().find(|m| m.round == Round::Deal && m.to == 4).cloned().unwrap());
+                late_delivery += 1;
+            }
+            _ => {}
+        }
+        out
+    });
+    let out = p.generate_keys(&[random32()], &mut adv).unwrap();
+    assert_eq!(late_delivery, 1);
+    let r = &out.report;
+    assert_blame_sound(r, &corrupt);
+    assert_eq!(r.attempts.len(), 2);
+    assert_eq!(r.attempts[0].reason, Some(AbortReason::Check(crate::protocol::CheckFailure::Complaint(4))), "4 ran without the deal and says so");
+    assert_eq!((&r.attempts[0].dispute.silent, r.attempts[0].dispute.blamed.len()), (&BTreeSet::from([4]), 0), "no complaint on the chain and no copy presented: an omission");
+    assert_eq!((&r.excluded, &r.absent, r.slashed.len()), (&BTreeSet::from([4]), &BTreeSet::from([4]), 0));
+    assert_key_ok(p, &out.keys[0].ek, &out.keys[0].shares, &corrupt);
 }

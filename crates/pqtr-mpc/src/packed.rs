@@ -1604,6 +1604,15 @@ impl Packed {
     /// claim-check posts lie on one polynomial of degree `Dc`, and its slot values equal the same
     /// combination of the posted rows. While corrupt and late members together are at most `t`,
     /// at least `m - t > Dc` honest members take part, and their posts fix that polynomial.
+    ///
+    /// The count is exact only inside that model. What fixes the polynomial is `Dc + 1` honest
+    /// members in the opening; with `t` corrupt members in it and more than `m - 2t - Dc - 1`
+    /// honest ones late (two of ten at the smallest widths, twelve of a hundred at the default
+    /// ones), the corrupt members can fit their posts to a claim of the king's making, and this
+    /// function accepts it as long as no more than `t` are missing. A condition that holds for
+    /// any number of late members is `t + Dc + 1` members in the opening; it sends the opening to
+    /// the chain whenever more than `m - t - Dc - 1` members are missing, corrupt ones included,
+    /// who could then force that in every session at no cost. Not adopted here.
     pub fn claim_accepted(&self, plan: &Plan, chain: &Chain) -> Option<Vec<F>> {
         let rows = self.chunks * COEF;
         let ready = self.ready(chain);

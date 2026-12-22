@@ -1902,8 +1902,9 @@ fn a_message_said_to_be_missing_is_answered_on_the_chain_or_its_recipient_is_exc
 }
 
 /// A corrupt sender commits to two versions of a message for one recipient under one signed root
-/// and delivers both, the second one late. The recipient acts on the first and presents both in
-/// the dispute: two readable messages for one slot, which their sender signed.
+/// and delivers both in the round. The recipient acts on the first and presents both in the
+/// dispute: two readable messages for one slot, which their sender signed. (A second version
+/// that arrives after the round is not stored, and one that is never delivered harms nobody.)
 #[test]
 fn equivocation_in_dispute_is_blamed() {
     let p = Params::new(7).unwrap();
@@ -1913,18 +1914,14 @@ fn equivocation_in_dispute_is_blamed() {
             Round::Deal if party == 4 => {
                 let mut alt = out.p2p.iter().find(|(to, _)| *to == 1).unwrap().1.clone();
                 alt[0] = alt[0] + F(1);
-                out.withheld.push((1, alt));
+                out.p2p.push((1, alt));
             }
             Round::Check if party == 5 => {
                 if let Some(PostBody::Check { complaint, .. }) = out.post.as_mut() {
                     *complaint = true;
                 }
             }
-            Round::Square if party == 4 => {
-                let versions: Vec<&crate::protocol::Msg> = ctx.sent[&4].iter().filter(|m| m.round == Round::Deal && m.to == 1).collect();
-                assert_eq!(versions.len(), 2);
-                out.inject.push(versions[1].clone());
-            }
+            Round::Square if party == 4 => assert_eq!(ctx.sent[&4].iter().filter(|m| m.round == Round::Deal && m.to == 1).count(), 2),
             _ => {}
         }
         out
