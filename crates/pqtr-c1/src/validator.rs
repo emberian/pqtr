@@ -21,7 +21,7 @@ use crate::dealing::{
 };
 use crate::gauss::ShakeRng;
 use crate::ibe::{IdentityKey, MasterPubKey, Mpk};
-use crate::msg::{Hasher, Roster, Signable, Signed, ValidatorKeys};
+use crate::msg::{Hasher, Roster, Signed, ValidatorKeys};
 use crate::params::{Mechanism, Setup};
 use crate::release::{
     self, Certified, CombineError, OffPolynomial, PoolError, PoolRecord, PoolShare, PoolState,
@@ -67,23 +67,22 @@ pub enum Out {
     Timer(Timeout),
 }
 
-/// The dealer's salt, revealed after every header is on the channel (DKG round 2).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SaltReveal {
-    pub session: SessionId,
-    pub dealer: usize,
-    pub salt: [u8; 32],
-}
-
-impl Signable for SaltReveal {
-    const CTX: &'static [u8] = b"c1v2/salt";
-    fn body_digest(&self) -> Hash {
-        Hasher::new(Self::CTX)
-            .bytes(&self.session.bytes())
-            .u64(self.dealer as u64)
-            .hash(&self.salt)
-            .finish()
-    }
+/// The public seeds of an epoch: `rho = H(chain, epoch, roster)`, `rho_a` and `rho_t` derived
+/// from it. `a = H_a(rho_a)` and `t = H_t(rho_t)` are therefore fixed before any dealer deals,
+/// and no message of the DKG can move them.
+///
+/// Seeds built from salts that the dealers commit and reveal (ENP24's pattern) would be fixed
+/// only after the dealings: a corrupt dealer could then choose, with every honest dealing on
+/// the channel, among up to `3^f` seeds (withdraw, reveal, or withhold its salt), and an honest
+/// validator that saw a different set of reveals would compute its `vk` under another `a`,
+/// which gives its long-term share away (theorem.md, "The order of the DKG").
+pub fn public_seeds(setup: &Setup, roster: &Roster) -> (Hash, [u8; 32], [u8; 32]) {
+    let rho = Hasher::new(b"c1v2/rho")
+        .u64(setup.chain_id)
+        .u64(setup.epoch)
+        .hash(&roster.id)
+        .finish();
+    (rho, keccak(&[b"c1v2/rho_a", &rho]), keccak(&[b"c1v2/rho_t", &rho]))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +91,9 @@ pub enum DkgError {
     TooFewQualifiedDealers { have: usize, need: usize },
     /// This validator holds no share from a qualified dealer.
     MissingShare,
+    /// A dealer whose shares this validator accepted has no verdict yet. `vk` is made only
+    /// from a closed transcript.
+    SessionOpen,
     /// No polynomial has `2f + 1` of the broadcast `vk_i` on it (yet).
     Mpk(DecodeError),
 }
@@ -118,7 +120,15 @@ impl Evidence {
     /// Check the evidence from public data alone.
     pub fn verify(&self, setup: &Setup, shamir: &ShamirCtx, roster: &Roster) -> bool {
         match self {
-            Self::Dealing(spec, e) => e.verify(spec, shamir, roster),
+            // The spec travels with the evidence only to name the session. Every shape in it
+            // (blocks, rows, degree, dealers) must be the one this verifier derives itself.
+            Self::Dealing(spec, e) => {
+                let local = match spec.session.kind {
+                    SessionKind::Dkg => DealingSpec::dkg(setup),
+                    SessionKind::Prep => DealingSpec::prep(setup, spec.session.pool),
+                };
+                *spec == local && e.verify(&local, shamir, roster)
+            }
             Self::Vk(e) => e.verify(setup, shamir, roster),
             Self::Omega(e) => e.verify(setup, shamir, roster),
             Self::Zeta(e) => e.verify(setup, shamir, roster),
@@ -219,9 +229,10 @@ pub struct Validator {
     pub shamir: Arc<ShamirCtx>,
     seed: [u8; 32],
     sessions: BTreeMap<SessionId, SessionRun>,
-    dkg_rho: Option<Hash>,
-    dkg_seeds: Option<([u8; 32], [u8; 32])>,
-    a: Option<NttPoly>,
+    /// The public seeds of the epoch ([`public_seeds`]).
+    dkg_rho: Hash,
+    dkg_seeds: ([u8; 32], [u8; 32]),
+    a: NttPoly,
     sk: Option<SkShare>,
     pub mpk: Option<Arc<Mpk>>,
     pools: BTreeMap<u64, PoolState>,
@@ -252,6 +263,8 @@ impl Validator {
         seed: [u8; 32],
     ) -> Self {
         let index = keys.index;
+        let (rho, rho_a, rho_t) = public_seeds(&setup, &roster);
+        let a = ring.expand_a(&rho_a);
         Self {
             tm: Tendermint::new(&setup, &roster, index),
             setup,
@@ -263,9 +276,9 @@ impl Validator {
             shamir,
             seed,
             sessions: BTreeMap::new(),
-            dkg_rho: None,
-            dkg_seeds: None,
-            a: None,
+            dkg_rho: rho,
+            dkg_seeds: (rho_a, rho_t),
+            a,
             sk: None,
             mpk: None,
             pools: BTreeMap::new(),
@@ -293,9 +306,9 @@ impl Validator {
         self.sk.as_ref()
     }
 
-    /// `a = H_a(rho_a)` once the DKG seeds are fixed.
-    pub fn dkg_a(&self) -> Option<&NttPoly> {
-        self.a.as_ref()
+    /// `a = H_a(rho_a)`, fixed by the epoch's public seeds.
+    pub fn dkg_a(&self) -> &NttPoly {
+        &self.a
     }
 
     pub fn pool_state(&self, pool: u64) -> Option<&PoolState> {
@@ -322,10 +335,6 @@ impl Validator {
         keccak(&[b"c1v2/deal-seed", &self.seed, &session.bytes()])
     }
 
-    fn dkg_salt(&self, session: &SessionId) -> [u8; 32] {
-        keccak(&[b"c1v2/dkg-salt", &self.seed, &session.bytes()])
-    }
-
     fn session_mut(&mut self, spec: &DealingSpec) -> &mut SessionRun {
         self.sessions.entry(spec.session).or_insert_with(|| SessionRun {
             state: DealingState::new(spec.clone()),
@@ -338,12 +347,7 @@ impl Validator {
     fn my_dealing(&self, spec: &DealingSpec, seed: &[u8; 32]) -> Dealt {
         let mut rng = ShakeRng::from_parts(&[b"c1v2/dealing", seed]);
         let secrets = dealing::sample_secrets(spec, &self.shamir, &mut rng);
-        let salt_commit = if spec.session.kind == SessionKind::Dkg {
-            dealing::salt_commitment(&spec.session, self.index, &self.dkg_salt(&spec.session))
-        } else {
-            [0u8; 32]
-        };
-        dealing::deal(spec, &self.shamir, &self.keys, &secrets, None, salt_commit, &mut rng)
+        dealing::deal(spec, &self.shamir, &self.keys, &secrets, None, &mut rng)
     }
 
     /// Round 1 of a dealing session, for a dealer of that session.
@@ -469,32 +473,18 @@ impl Validator {
             .unwrap_or_default()
     }
 
-    /// DKG round 2: reveal the salt committed in this validator's header.
-    pub fn dkg_salt_reveal(&self) -> Signed<SaltReveal> {
-        let session = DealingSpec::dkg(&self.setup).session;
-        Signed::sign(
-            SaltReveal {
-                session,
-                dealer: self.index,
-                salt: self.dkg_salt(&session),
-            },
-            self.index,
-            &self.keys.sig_sk,
-        )
-    }
-
-    /// DKG round 4, after every dealer is settled: derive the seeds from the salts of the
-    /// qualified dealers, aggregate the shares and broadcast `vk_i = [s']_i + a [s]_i`.
+    /// DKG round 4, after every dealer is settled: aggregate the shares of the qualified dealers
+    /// and broadcast `vk_i = [s']_i + a [s]_i`.
     ///
-    /// A qualified dealer that did not reveal its salt contributes the zero salt. Its choice to
-    /// reveal or not gives the adversary one bit per corrupt dealer over the seed, the same
-    /// power as withdrawing the dealing, and does not change the shares.
-    pub fn dkg_round4(
-        &mut self,
-        headers: &BTreeMap<usize, Arc<Signed<DealHeader>>>,
-        salts: &[Arc<Signed<SaltReveal>>],
-    ) -> Result<Signed<VkMsg>, DkgError> {
+    /// This is the first message of an honest validator that depends on `a s + s'`. It is made
+    /// only here, after the session's transcript has closed and the qualified set is final, so
+    /// the corrupt dealers' part of the key is fixed before anything that depends on the honest
+    /// part is visible (theorem.md, "The order of the DKG").
+    pub fn dkg_round4(&mut self) -> Result<Signed<VkMsg>, DkgError> {
         let spec = DealingSpec::dkg(&self.setup);
+        if self.sessions.get(&spec.session).expect("DKG session ran").state.has_open_verdicts() {
+            return Err(DkgError::SessionOpen);
+        }
         let run = self.sessions.remove(&spec.session).expect("DKG session ran");
         let qualified = run.state.all_qualified();
         if !run.state.without_share.is_empty() {
@@ -511,40 +501,17 @@ impl Validator {
                 need,
             });
         }
-        let mut h = Hasher::new(b"c1v2/rho").bytes(&spec.session.bytes());
-        for &j in &qualified {
-            let commit = headers[&j].body.salt_commit;
-            let salt = salts
-                .iter()
-                .find(|s| {
-                    s.signer == j
-                        && s.body.dealer == j
-                        && s.body.session == spec.session
-                        && dealing::salt_commitment(&spec.session, j, &s.body.salt) == commit
-                        && s.verify(&self.roster)
-                })
-                .map(|s| s.body.salt)
-                .unwrap_or([0u8; 32]);
-            h = h.u64(j as u64).hash(&salt);
-        }
-        let rho = h.finish();
-        let rho_a = keccak(&[b"c1v2/rho_a", &rho]);
-        let rho_t = keccak(&[b"c1v2/rho_t", &rho]);
-        let a = self.ring.expand_a(&rho_a);
         let d = self.ring.d;
         let agg = run.state.into_aggregate();
         let s_prime = Poly(agg[0][..d].to_vec());
         let s = Poly(agg[0][d..].to_vec());
-        let vk = self.ring.add(&s_prime, &self.ring.mul(&a, &s));
+        let vk = self.ring.add(&s_prime, &self.ring.mul(&self.a, &s));
         self.sk = Some(SkShare { s_prime, s });
-        self.a = Some(a);
-        self.dkg_rho = Some(rho);
-        self.dkg_seeds = Some((rho_a, rho_t));
         Ok(Signed::sign(
             VkMsg {
                 chain: self.setup.chain_id,
                 epoch: self.setup.epoch,
-                rho,
+                rho: self.dkg_rho,
                 vk,
             },
             self.index,
@@ -555,8 +522,8 @@ impl Validator {
     /// DKG output (spec §4 step 5): `b = beta - P_B(0)` for the one polynomial of degree `<= f`
     /// that at least `2f + 1` broadcast `vk_i` lie on. Never interpolates a fixed subset.
     pub fn dkg_finish(&mut self, vks: &[Arc<Signed<VkMsg>>]) -> Result<(), DecodeError> {
-        let rho = self.dkg_rho.expect("round 4 ran");
-        let (rho_a, rho_t) = self.dkg_seeds.expect("round 4 ran");
+        let rho = self.dkg_rho;
+        let (rho_a, rho_t) = self.dkg_seeds;
         let reference = VkMsg {
             chain: self.setup.chain_id,
             epoch: self.setup.epoch,
@@ -694,7 +661,7 @@ impl Validator {
         result?;
         let share = share.unwrap();
         let ring = &self.ring;
-        let a = self.a.as_ref().expect("DKG finished");
+        let a = &self.a;
         let h_id = ring.expand_h_id(id);
         let omega = ring.add(
             &share.p0,
@@ -724,8 +691,13 @@ impl Validator {
     /// Spec §8: with `w_h` certified, compute ζ and erase the pool share.
     fn make_rel(&mut self, height: u64, id: &[u8], dc_digest: Hash, w: &Poly) -> Result<Arc<Signed<RelMsg>>, PoolError> {
         let pool = self.setup.pool_of_height(height);
-        if self.releases >= self.setup.release_budget() {
+        if !self.setup.pool_within_budget(pool) {
             return Err(PoolError::BudgetExhausted);
+        }
+        // A validator whose DKG ended in an error (`dkg_round4` or `dkg_finish`) has no share
+        // or no key. Checked before the pool is taken out, so the pool state is not lost.
+        if self.mpk.is_none() || self.sk.is_none() {
+            return Err(PoolError::NoMasterKey);
         }
         let state = self.pools.remove(&pool).ok_or(PoolError::NoPool)?;
         let share = match state {
@@ -741,8 +713,8 @@ impl Validator {
             }
         };
         let ring = &self.ring;
-        let mpk = self.mpk.as_ref().expect("DKG finished");
-        let sk = self.sk.as_ref().expect("DKG finished");
+        let mpk = self.mpk.as_ref().expect("checked above");
+        let sk = self.sk.as_ref().expect("checked above");
         let (c0, _c1) = ring.decomp(&ring.sub(&mpk.t, w));
         let z1 = ring.add(&share.p1, &ring.mul(&ring.ntt(&sk.s), &c0));
         let z3 = share.p3.clone();

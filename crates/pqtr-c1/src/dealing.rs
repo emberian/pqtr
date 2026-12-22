@@ -111,8 +111,6 @@ pub struct DealHeader {
     pub dealer: usize,
     pub proofs: Vec<V3sProof>,
     pub env_root: Hash,
-    /// Commitment to the dealer's salt (DKG); zero for Prep.
-    pub salt_commit: Hash,
 }
 
 impl Signable for DealHeader {
@@ -125,7 +123,7 @@ impl Signable for DealHeader {
         for p in &self.proofs {
             h = h.hash(&p.root).u64s(&p.v_coeffs);
         }
-        h.hash(&self.env_root).hash(&self.salt_commit).finish()
+        h.hash(&self.env_root).finish()
     }
 }
 
@@ -356,15 +354,6 @@ pub fn seal_openings(
     body::seal(&key, &envelope_aad(&spec.session, dealer, recipient), &pt).expect("seal")
 }
 
-pub fn salt_commitment(session: &SessionId, dealer: usize, salt: &[u8; 32]) -> Hash {
-    keccak(&[
-        b"c1v2/salt-commit",
-        &session.bytes(),
-        &(dealer as u32).to_le_bytes(),
-        salt,
-    ])
-}
-
 /// What a dealer produces in round 1.
 pub struct Dealt {
     pub header: Signed<DealHeader>,
@@ -423,7 +412,6 @@ pub fn deal(
     keys: &ValidatorKeys,
     secrets: &[Vec<u64>],
     blindings: Option<&[Vec<u64>]>,
-    salt_commit: Hash,
     rng: &mut ShakeRng,
 ) -> Dealt {
     deal_inner(
@@ -436,7 +424,6 @@ pub fn deal(
             tamper: None,
         },
         true,
-        salt_commit,
         rng,
     )
 }
@@ -448,10 +435,9 @@ pub fn deal_cheating(
     keys: &ValidatorKeys,
     secrets: &[Vec<u64>],
     cheat: &Cheat,
-    salt_commit: Hash,
     rng: &mut ShakeRng,
 ) -> Dealt {
-    deal_inner(spec, shamir, keys, secrets, cheat, false, salt_commit, rng)
+    deal_inner(spec, shamir, keys, secrets, cheat, false, rng)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -462,7 +448,6 @@ fn deal_inner(
     secrets: &[Vec<u64>],
     cheat: &Cheat,
     retry: bool,
-    salt_commit: Hash,
     rng: &mut ShakeRng,
 ) -> Dealt {
     let blindings = cheat.blindings;
@@ -526,7 +511,6 @@ fn deal_inner(
             dealer,
             proofs,
             env_root: tree.root(),
-            salt_commit,
         },
         dealer,
         &keys.sig_sk,
@@ -1098,6 +1082,12 @@ impl DealingState {
         }
         self.qualified.push(dealer);
         self.qualified.sort_unstable();
+    }
+
+    /// Whether a dealer whose shares this party accepted still has no verdict: the session's
+    /// transcript is not closed for this party.
+    pub fn has_open_verdicts(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// Every dealer the transcript qualifies, whether or not this party holds its share.

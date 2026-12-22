@@ -253,14 +253,13 @@ fn dealings(c: &mut C) {
                         &keys[dealer],
                         black_box(&secrets),
                         None,
-                        [0; 32],
                         r,
                     )
                 },
                 BatchSize::SmallInput,
             )
         });
-        let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [0; 32], &mut r);
+        let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, &mut r);
         // The header checks (the harness keeps the signature's verdict), the envelope, and
         // both blocks with their challenge matrices.
         g.bench_function(format!("{label}/receive/n{n}"), |b| {

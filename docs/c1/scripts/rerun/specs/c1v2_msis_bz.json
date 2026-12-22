@@ -1,0 +1,20 @@
+[
+ {
+  "tag": "v2 P-R4096 MSIS on [1 | a | b - beta] (h=4096, w=12288, length bound 2*b_z = 2^55.32; gamma_key=12.6, n=100, f=33, sigma_p_deal=142401000000)",
+  "kind": "sis",
+  "n": 4096,
+  "q": 2305843009213554689,
+  "m": 12288,
+  "length_bound": 4.489198452098656e+16,
+  "norm": 2
+ },
+ {
+  "tag": "v2 P-R4096-N2000 MSIS on [1 | a | b - beta] (h=4096, w=12288, length bound 2*b_z = 2^56.44; gamma_key=12.6, n=2000, f=666, sigma_p_deal=19938100000)",
+  "kind": "sis",
+  "n": 4096,
+  "q": 4611686018427322369,
+  "m": 12288,
+  "length_bound": 9.75374285205942e+16,
+  "norm": 2
+ }
+]

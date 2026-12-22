@@ -402,3 +402,38 @@ Commits `1e168a6` (the old code's outputs fixed by digest), `b886610` (the switc
 - The whole-network `c1v2_bench` runs of §4.1 and §4.2 were not repeated.
 - A pool on more than three quiet cores. The three-core figure is 2.8 times the one-core figure; what twelve give was not measurable on the machine as loaded.
 - Two findings of a read-only audit of this crate, reported to this lane while it was finishing: `make_rel` panics (`expect("DKG finished")`) at a validator whose DKG ended in an error, and `consensus` keeps a `RoundState` for every round number a signer of the current height votes in. Both are in the code [READ]; neither is touched here. Who fixes them is being settled with the proof lane.
+
+## 10. 2026-12-22: the secrecy proof written out, and what it changed
+
+Lane `c1-proof`. The proof is `docs/c1/v2/theorem.md`; the figures in force are `docs/c1/v2/params.md` §7; the list of code changes with their tests and mutations is `docs/c1/v2/IMPLEMENTATION_NOTES.md` §7; the consistency and liveness statements are `docs/c1/v2/consistency-liveness.md`; the Isabelle side is `report-isa-c1-2.md` in the consensus-release lanes.
+
+### 10.1 Answers first
+
+1. **Secrecy is proved on paper in full, for the code as it now is.** Every hybrid is written out and each cited lemma was read against its source. Machine-checked on top of the earlier order-change theorem: the Hint-RLWE hop and the RLWE hop as equalities with the games of the shared lattice theories, the NTRU hops, and their composition in the aggregate game. Paper-only: the setup hybrid, the programmed H_id with its factor Q_id, the G_fo and AEAD steps, and the lattice facts themselves.
+2. **Four things in the code could not be proved as they were, and were changed.**
+   - The DKG's seeds came from the dealers' salts: a corrupt dealer chose among up to 3^f seeds after the honest dealings, and an honest validator with a different view of the reveals gave its share away. Now a and t come from H(chain, epoch, roster), and vk is made only from a closed transcript.
+   - The V3S norm proof ran outside its lemma's modulus range for the masks. Now it rests on a detection lemma whose condition is q ≥ 40·b (no dimension), which every dealing of both profiles meets by a factor 2^14 or more; the proven slack is 11.05 and 12.46 instead of 20.4 and 22.4, and B_R is a proved bound.
+   - The release budget was a count per validator; the adversary gets a hint for every pool in which one honest validator releases, up to (n − f)·Q of them. Now the budget bounds the pool index.
+   - `b_z` was below the worst combined key by 4.6 % (5.6 % at n = 2000). Now it is the triangle bound.
+3. **Parameters agree across code, estimates and documents**, with one residue: timings (§4) are not re-measured after the blinding width rose 12 to 15 %.
+4. **Not closed.** `KeyValid` bounds only the total norm, so "every vector that passes decrypts" is false and two holders of different valid keys can disagree on accept or reject; guaranteed release under partial synchrony (A7, A8) has schedules that defeat it and rules that would restore it, not implemented.
+
+### 10.2 Tests and mutations at this state [RAN on the build host, 2026-12-22]
+
+- `cargo test --release -p pqtr-c1 --lib c1v2_ -- --skip n100 --skip c1v2_decryption_noise_worst_case_dealers`: 50 passed, 2 ignored, 3 filtered out (55 tests in the library).
+- By name: `c1v2_decryption_noise_worst_case_dealers` and `c1v2_release_robust_to_f_kernel_preserving_shares_n100`: 2 passed. Margins at 2^11 encryptions per case: P-R4096 1.64, 1.61, 1.59, 1.53 bits at slack 5.25, 8, 9.13, 12.6; P-R4096-N2000 1.54, 1.49, 1.38 at 8, 9.13, 12.6; the Q = 2^40 profile 1.06 and 0.76 at 8 and 11.05.
+- `c1v2_ntru_trapdoor_d4096_reduction_object` (ignored by default), run once on the bench host before the last two code changes, which do not touch it: ‖T‖_GS = 1.1958·√q, first candidate, 12.9 s.
+- `cargo test --release -p pqtr-bench --test equivalence -- c1_ dealings_checked_together`: 6 passed. The 12 `dealing/…` digests were re-recorded in this commit (the header digest lost the salt commitment, the blinding width follows B_R, the mask widths moved); the transform, challenge, sharing and V3S digests are unchanged.
+- `mutate.py` in a synced copy: the full run, **39 of 39 killed**; then the four mutations added after it (`vk-from-open-transcript`, `rel-without-key-check`, `evidence-trusts-sender-spec`, `future-rounds-unbounded`) with `--only`, **4 of 4 killed**. 43 mutations in all.
+- New tests: `c1v2_dkg_seeds_are_public_and_fixed_before_dealing`, `c1v2_dkg_vk_only_from_a_closed_transcript`, `c1v2_theorem_conditions_hold_at_the_profiles`, `c1v2_validator_without_dkg_output_refuses_rel`, `c1v2_dealing_evidence_is_checked_against_the_local_spec`, `c1v2_future_round_state_is_bounded_per_signer`. Changed: `c1v2_release_budget_is_enforced` (pool index), `c1v2_profile_must_cover_n_and_f` (modulus range), `c1v2_v3s_64_rows_is_grindable` (it ground at a ratio where success in 6000 tries was a matter of the seed).
+
+### 10.3 Sizes
+
+A DKG header is 32 bytes smaller and the salt reveal (one signed broadcast per dealer) is gone. Nothing else changes in size: the proof polynomials are full field elements whatever the blinding width.
+
+### 10.4 Not done
+
+- The two extra checks in `key_valid`; a certificate or an agreed place for a posted key.
+- The liveness rules of `consistency-liveness.md` §2.7, and tests for the two adversary-only-release schedules found there.
+- Timings after the width changes; NTRU estimated under the generator's output law.
+- A cold reading of `theorem.md` and of the new Isabelle statements by a reader who did not write them.

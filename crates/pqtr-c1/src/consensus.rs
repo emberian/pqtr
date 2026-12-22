@@ -362,10 +362,74 @@ impl Tendermint {
         {
             return;
         }
+        if !self.admit_round(p.signer, b.round) {
+            return;
+        }
         let rs = self.rounds.entry(b.round).or_default();
         if rs.proposal.is_none() {
             rs.proposal = Some(p);
         }
+    }
+
+    /// Whether a message of `signer` for `round` of the current height is stored.
+    ///
+    /// Rounds up to the current one are always stored. Above it, a signer has messages in at
+    /// most one round, the highest it has spoken in: a message for a higher round evicts its
+    /// messages in lower future rounds, and one for a lower future round is dropped. So the
+    /// state for future rounds is at most one round per signer, whatever rounds the messages
+    /// name (a round is a `u32` the sender chooses).
+    ///
+    /// Why this rule and not a window above the current round: a validator that fell behind
+    /// before GST catches up through line 55 (`f + 1` validators in one higher round), however
+    /// far ahead the others are, and a window would drop exactly those messages. An honest
+    /// validator's latest messages are in its current round, so once the honest validators
+    /// that are not behind share a round, their `2f >= f + 1` latest messages are all kept in
+    /// it. A lower-round message that arrives after a higher one of the same signer is lost;
+    /// what it could have completed is a decision in that lower round, and a decision reaches
+    /// a late validator as a decision certificate.
+    fn admit_round(&mut self, signer: usize, round: u32) -> bool {
+        if round <= self.round {
+            return true;
+        }
+        let speaks = |rs: &RoundState| {
+            rs.prevotes.contains_key(&signer)
+                || rs.precommits.contains_key(&signer)
+                || rs.proposal.as_ref().is_some_and(|p| p.signer == signer)
+        };
+        let highest = self
+            .rounds
+            .range(self.round + 1..)
+            .filter(|(_, rs)| speaks(rs))
+            .map(|(&r, _)| r)
+            .next_back();
+        match highest {
+            Some(h) if round < h => false,
+            Some(h) if round > h => {
+                let lower: Vec<u32> = self.rounds.range(self.round + 1..round).map(|(&r, _)| r).collect();
+                for r in lower {
+                    let rs = self.rounds.get_mut(&r).unwrap();
+                    rs.prevotes.remove(&signer);
+                    rs.precommits.remove(&signer);
+                    if rs.proposal.as_ref().is_some_and(|p| p.signer == signer) {
+                        rs.proposal = None;
+                    }
+                    if rs.prevotes.is_empty() && rs.precommits.is_empty() && rs.proposal.is_none() {
+                        self.rounds.remove(&r);
+                    }
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
+    /// Number of rounds of the current height that hold any state.
+    pub fn stored_rounds(&self) -> usize {
+        self.rounds.len()
+    }
+
+    pub fn round(&self) -> u32 {
+        self.round
     }
 
     fn store_vote(&mut self, v: Arc<Signed<Vote>>) {
@@ -382,6 +446,9 @@ impl Tendermint {
             return;
         }
         if b.height != self.height || v.signer >= self.n {
+            return;
+        }
+        if !self.admit_round(v.signer, b.round) {
             return;
         }
         let rs = self.rounds.entry(b.round).or_default();

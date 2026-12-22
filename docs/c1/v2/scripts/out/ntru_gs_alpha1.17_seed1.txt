@@ -1,0 +1,31 @@
+== P_R4096: q = 2305843009213554689, alpha = 1.17, sigma = 19629342.72, 20000 trials, seed 1
+  ||(f,g)|| / sqrt(q): mean 1.1699, min 1.1323, max 1.2100
+  second norm / sqrt(q): mean 1.2078, median 1.2043
+  ||T||_GS / sqrt(q): min 1.1582, 1% 1.1694, 10% 1.1797, 25% 1.1888, median 1.2043, 75% 1.2228, 90% 1.2429, 99% 1.3023, max 2.0758
+     <= 1.1700 sqrt(q):   253 of 20000  (1.26 %; rejected 98.73 %)
+     <= 1.1900 sqrt(q):  5345 of 20000  (26.73 %; rejected 73.28 %)
+     <= 1.2000 sqrt(q):  8576 of 20000  (42.88 %; rejected 57.12 %)
+     <= 1.2100 sqrt(q): 11729 of 20000  (58.65 %; rejected 41.35 %)
+     <= 1.2200 sqrt(q): 14347 of 20000  (71.73 %; rejected 28.26 %)
+     <= 1.2285 sqrt(q): 16132 of 20000  (80.66 %; rejected 19.34 %)
+     <= 1.2300 sqrt(q): 16357 of 20000  (81.78 %; rejected 18.22 %)
+     <= 1.2400 sqrt(q): 17725 of 20000  (88.62 %; rejected 11.38 %)
+     <= 1.2500 sqrt(q): 18550 of 20000  (92.75 %; rejected 7.25 %)
+     <= 1.2600 sqrt(q): 19077 of 20000  (95.39 %; rejected 4.62 %)
+     <= 1.2666 sqrt(q): 19301 of 20000  (96.50 %; rejected 3.50 %)
+== P_R4096_N2000: q = 4611686018427322369, alpha = 1.17, sigma = 27760082.70, 20000 trials, seed 1
+  ||(f,g)|| / sqrt(q): mean 1.1699, min 1.1321, max 1.2038
+  second norm / sqrt(q): mean 1.2090, median 1.2048
+  ||T||_GS / sqrt(q): min 1.1594, 1% 1.1695, 10% 1.1800, 25% 1.1893, median 1.2048, 75% 1.2234, 90% 1.2442, 99% 1.3174, max 2.0935
+     <= 1.1700 sqrt(q):   234 of 20000  (1.17 %; rejected 98.83 %)
+     <= 1.1900 sqrt(q):  5246 of 20000  (26.23 %; rejected 73.77 %)
+     <= 1.2000 sqrt(q):  8496 of 20000  (42.48 %; rejected 57.52 %)
+     <= 1.2100 sqrt(q): 11568 of 20000  (57.84 %; rejected 42.16 %)
+     <= 1.2200 sqrt(q): 14193 of 20000  (70.97 %; rejected 29.04 %)
+     <= 1.2285 sqrt(q): 15989 of 20000  (79.94 %; rejected 20.05 %)
+     <= 1.2300 sqrt(q): 16248 of 20000  (81.24 %; rejected 18.76 %)
+     <= 1.2400 sqrt(q): 17588 of 20000  (87.94 %; rejected 12.06 %)
+     <= 1.2500 sqrt(q): 18462 of 20000  (92.31 %; rejected 7.69 %)
+     <= 1.2600 sqrt(q): 18996 of 20000  (94.98 %; rejected 5.02 %)
+     <= 1.2666 sqrt(q): 19220 of 20000  (96.10 %; rejected 3.90 %)
+timeout 110 python3 ntru_gs.py sample --trials 20000 --seed 1  9.90s user 0.19s system 43% cpu 23.225 total

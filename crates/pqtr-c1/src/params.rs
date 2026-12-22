@@ -37,12 +37,12 @@ pub struct C1Params {
     /// `log2` of the number of releases one master key is budgeted for.
     pub log2_releases: u32,
     /// Slack (accepted norm over honest norm) of a malicious dealer that the decryption-noise
-    /// budget covers (params.md §1 item 6). 20.6 is what the V3S check proves at 384 rows and
-    /// 2^-192 per challenge (`v3s::proven_slack`).
+    /// budget covers (params.md §1 item 6). It is at least what the V3S check proves at 384
+    /// rows and 2^-192 per challenge for every block (`v3s::proven_slack`: 11.1 for the pair
+    /// `(p0, p1)`, 12.5 for `p3`).
     pub gamma_dec: f64,
-    /// Slack used for the `KeyValid` norm bound. It is the largest secret a V3S proof can hide
-    /// under the scaled large-norm lemma (IMPLEMENTATION_NOTES §V3S), so no dealing that passes
-    /// V3S makes an honest combination fail the norm check.
+    /// Slack used for the `KeyValid` norm bound. It covers the same proven slack, so no dealing
+    /// that passes V3S makes an honest combination fail the norm check.
     pub gamma_key: f64,
     /// The largest Byzantine bound `f` the decryption-noise budget was derived for (`f`
     /// malicious Prep dealers at slack `gamma_dec`).
@@ -61,6 +61,9 @@ pub enum SetupError {
     TooManyFaults { f: usize, max_f: usize },
     /// The profile needs at least `need` honest DKG dealers; `n - 2f` is `have`.
     TooFewHonestDealers { have: usize, need: usize },
+    /// The modulus is below the range in which the V3S check proves a norm for one of the
+    /// dealings (`v3s::modulus_covers`).
+    ModulusBelowDetectionRange,
 }
 
 impl C1Params {
@@ -74,15 +77,15 @@ impl C1Params {
         q_bits: 61,
         beta_bits: 49,
         sigma_s_deal: 6.324_555_320_336_759, // 4 * sqrt(2.5)
-        sigma_p_deal: 142_396_757_250.0,     // 2^37.05
+        sigma_p_deal: 142_401_000_000.0,     // 2^37.05, the least width for (C4) at 2^36 releases
         sigma_p_prime_deal: 6_790_939_566.0, // 2^32 * sqrt(2.5)
         sigma_r: 1.0,
         nu_u1: 33,
         nu_u2: 5,
         nu_v: 56,
         log2_releases: 36,
-        gamma_dec: 20.6,
-        gamma_key: 23.0,
+        gamma_dec: 12.6,
+        gamma_key: 12.6,
         max_f: 33,
         min_honest_dkg_dealers: 34,
     };
@@ -105,15 +108,15 @@ impl C1Params {
         q_bits: 62,
         beta_bits: 50,
         sigma_s_deal: 6.324_555_320_336_759,
-        sigma_p_deal: 19_934_814_683.0,      // 2^34.22
+        sigma_p_deal: 19_938_100_000.0,      // 2^34.21, the least width for (C4) at 2^30 releases
         sigma_p_prime_deal: 9_603_838_836.0, // 2^32.5 * sqrt(2.5)
         sigma_r: 1.0,
         nu_u1: 33,
         nu_u2: 2,
         nu_v: 57,
         log2_releases: 30,
-        gamma_dec: 20.6,
-        gamma_key: 23.0,
+        gamma_dec: 12.6,
+        gamma_key: 12.6,
         max_f: 666,
         min_honest_dkg_dealers: 667,
     };
@@ -144,6 +147,19 @@ impl C1Params {
         (self.d * self.q_bits as usize).div_ceil(8)
     }
 
+    /// Whether `q` is inside the range of the detection lemma for the three dealings
+    /// `(s', s)`, `(p0, p1)` and `p3`, so that a dealing that passes V3S has the norm
+    /// `v3s::proven_norm` (theorem.md Lemma D).
+    pub fn modulus_covers_dealings(&self) -> bool {
+        [
+            (2 * self.d, self.sigma_s_deal),
+            (2 * self.d, self.sigma_p_deal),
+            (self.d, self.sigma_p_prime_deal),
+        ]
+        .iter()
+        .all(|&(dim, sigma)| crate::v3s::modulus_covers(self.q, V3S_ROWS, dim, sigma))
+    }
+
     /// `rho_a || rho_t || b`, with `b` at full precision.
     #[inline]
     pub const fn mpk_bytes(&self) -> usize {
@@ -166,6 +182,57 @@ impl C1Params {
 /// Smoothing parameter of `Z` in standard-deviation units at `eps = 2^-128`:
 /// `sqrt(ln(2 (1 + 1/eps)) / pi) / sqrt(2 pi)`.
 pub const ETA_Z_SIGMA: f64 = 2.128_5;
+
+/// The bound on the smoothing parameter of `Z^n` in standard-deviation units at
+/// `eps = 2^-128`: `sqrt(ln(2 n (1 + 1/eps)) / pi) / sqrt(2 pi)` (theorem.md §0).
+pub fn eta_zn(n: usize) -> f64 {
+    let ln = (2.0 * n as f64).ln() + 128.0 * std::f64::consts::LN_2;
+    (ln / std::f64::consts::PI).sqrt() / (2.0 * std::f64::consts::PI).sqrt()
+}
+
+/// Largest Gram-Schmidt norm, over `sqrt(q)`, of an identity trapdoor that the reduction of
+/// the secrecy theorem accepts (theorem.md condition (C2)). The generated degree-4096 basis of
+/// test R-12 measures 1.196.
+pub const NTRU_GS_BOUND: f64 = 1.24;
+
+impl C1Params {
+    /// Width of a dealt secret given its V3S proof: `sigma_deal / sqrt(2.5)` (theorem.md
+    /// Lemma L, with the blinding width of `v3s::sigma_y`).
+    pub fn post_proof_width(sigma_deal: f64) -> f64 {
+        sigma_deal / 2.5f64.sqrt()
+    }
+
+    /// The bound `B_hint` on `s_1(sum_i M(c_i)^T M(c_i))` over the release budget, which fails
+    /// with probability at most `2^-128`: `Q d (2M + 1)^2 / 12 (1 + delta)` with
+    /// `d exp(-Q (delta - ln(1 + delta))) = 2^-128` (theorem.md Lemma B).
+    pub fn b_hint(&self) -> f64 {
+        let q_rel = 2f64.powi(self.log2_releases as i32);
+        let target = 128.0 * std::f64::consts::LN_2 + (self.d as f64).ln();
+        let (mut lo, mut hi) = (0.0f64, 1.0f64);
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            if q_rel * (mid - mid.ln_1p()) < target {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        let m = (2 * self.m_decomp() + 1) as f64;
+        q_rel * self.d as f64 * m * m / 12.0 * (1.0 + hi)
+    }
+
+    /// The RLWE width `sigma_0` that the Hint-RLWE reduction reaches with these widths
+    /// (theorem.md condition (C4)): `1 / sigma_0^2 = 2 (1 / sigma_s^2 + B_hint / sigma~_p^2)`
+    /// with `sigma_s^2` the sum over `min_honest_dkg_dealers` honest dealers and
+    /// `sigma~_p^2 = sigma'_p^2 - sigma'_p'^2`. The condition is `sigma_0 >= sqrt(2) eta(Z^d)`.
+    pub fn hint_rlwe_sigma0(&self) -> f64 {
+        let s = Self::post_proof_width(self.sigma_s_deal);
+        let p = Self::post_proof_width(self.sigma_p_deal);
+        let pp = Self::post_proof_width(self.sigma_p_prime_deal);
+        let inv = 2.0 * (1.0 / (self.min_honest_dkg_dealers as f64 * s * s) + self.b_hint() / (p * p - pp * pp));
+        inv.sqrt().recip()
+    }
+}
 
 /// A deployment: the parameter set and the validator set shape.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -194,6 +261,9 @@ impl Setup {
                 have: n - 2 * f,
                 need: params.min_honest_dkg_dealers,
             });
+        }
+        if !params.modulus_covers_dealings() {
+            return Err(SetupError::ModulusBelowDetectionRange);
         }
         Ok(Self::outside_profile(params, n, f))
     }
@@ -272,6 +342,19 @@ impl Setup {
         1u64 << self.params.log2_releases.min(63)
     }
 
+    /// Whether a ζ may be sent for this pool: only the pools `0 .. release_budget()` are ever
+    /// released under one master key.
+    ///
+    /// The bound of theorem.md is in the number of pools for which any honest validator sends
+    /// a ζ: one honest ζ and the `f` shares of the corrupt validators already determine the
+    /// released key, a hint on the long-term secret. A count kept by each validator does not
+    /// bound that number: with the network's help different validators spend their counts on
+    /// different heights, up to `(n - f)` times the budget. A bound on the pool index does.
+    #[inline]
+    pub fn pool_within_budget(&self, pool: u64) -> bool {
+        pool < self.release_budget()
+    }
+
     /// Pool used by height `h` (spec §3: one pool per height).
     #[inline]
     pub fn pool_of_height(&self, h: u64) -> u64 {
@@ -289,7 +372,11 @@ impl Setup {
         let c1 = (p.beta() as f64) * 0.5 * d.sqrt();
         let c0 = (p.m_decomp() as f64) * d.sqrt();
         // z_full0 = p0 + s' c0 + c1, z1 = p1 + s c0; the s-terms are below 2^-10 of l_p.
-        1.01 * (2.0 * l_p * l_p + c1 * c1 + 2.0 * l_p * c1 + c0 * c0 + l_p3 * l_p3).sqrt()
+        // ||(p0, p1)|| <= sqrt(2) l_p, and c1 may be aligned with it (the malicious dealers'
+        // part can sit in p0 alone, with the sign pattern of c1): the first two blocks are
+        // bounded by the triangle inequality, (sqrt(2) l_p + c1)^2, not by a typical cross term.
+        let masks = 2f64.sqrt() * l_p + c1;
+        1.01 * (masks * masks + c0 * c0 + l_p3 * l_p3).sqrt()
     }
 }
 

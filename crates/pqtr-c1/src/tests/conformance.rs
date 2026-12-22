@@ -46,10 +46,10 @@ fn oversized_dealers(sim: &mut Sim, spec_is_dkg: bool, pool: u64) -> Result<(), 
             .into_iter()
             .map(|s| s.iter().map(|&c| ctx.shamir.m.from_centered(ctx.shamir.m.to_centered(c) * 64)).collect())
             .collect();
-        *dealt = dealing::deal_cheating(ctx.spec, ctx.shamir, ctx.keys, &secrets, &Cheat::default(), dealt.header.body.salt_commit, &mut rng);
+        *dealt = dealing::deal_cheating(ctx.spec, ctx.shamir, ctx.keys, &secrets, &Cheat::default(), &mut rng);
     }));
     if spec_is_dkg {
-        sim.run_dkg_with(&mut hooks, None, None).2
+        sim.run_dkg_with(&mut hooks, None).2
     } else {
         sim.run_prep_with(pool, &mut hooks);
         Ok(())

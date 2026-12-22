@@ -1,0 +1,27 @@
+== Lemma R: B_R >= s_1(R^T R) except with probability 2^-128 ==
+rows 384 dim 8192: B_R = 9602.0 (delta = 0.038, r = 2.1695); the Gaussian-matrix formula used before gave 7616.9
+rows 384 dim 4096: B_R = 6244.8 (delta = 0.050, r = 2.7519); the Gaussian-matrix formula used before gave 4696.3
+rows 384 dim 512: B_R = 2523.8 (delta = 0.091, r = 8.1459); the Gaussian-matrix formula used before gave 1542.5
+rows 384 dim 256: B_R = 2121.0 (delta = 0.104, r = 13.3027); the Gaussian-matrix formula used before gave 1196.4
+
+== Lemma D at 384 rows, q >= 40 b ==
+lambda = 128: rho = 61.19 (u = 2.15, PHI + eps = 0.563438); proved norm over typical projection: sqrt(rows/2/rho) = 1.7714
+lambda = 192: rho = 41.80 (u = 2.3, PHI + eps = 0.550486); proved norm over typical projection: sqrt(rows/2/rho) = 2.1432
+
+== what the V3S check proves: ||x|| < B'/sqrt(rho), in units of sigma_deal sqrt(dim) ==
+dim 8192 (s', s) and (p0, p1): B' = 6464.0 sigma_deal; lambda = 128: slack 9.130; proved norm 826.3 sigma_deal; modulus condition q >= 33054 sigma_deal
+dim 8192 (s', s) and (p0, p1): B' = 6464.0 sigma_deal; lambda = 192: slack 11.046; proved norm 999.8 sigma_deal; modulus condition q >= 39992 sigma_deal
+dim 4096 p3: B' = 5154.5 sigma_deal; lambda = 128: slack 10.296; proved norm 658.9 sigma_deal; modulus condition q >= 26358 sigma_deal
+dim 4096 p3: B' = 5154.5 sigma_deal; lambda = 192: slack 12.457; proved norm 797.3 sigma_deal; modulus condition q >= 31890 sigma_deal
+
+== the modulus condition for the profiles of params.rs (lambda = 192) ==
+P-R4096 (s', s): proved norm b = 2^12.63; q / b = 2^48.37 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096 (p0, p1): proved norm b = 2^47.02; q / b = 2^13.98 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096 p3: proved norm b = 2^42.30; q / b = 2^18.70 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N2000 (s', s): proved norm b = 2^12.63; q / b = 2^49.37 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N2000 (p0, p1): proved norm b = 2^44.18; q / b = 2^17.82 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+P-R4096-N2000 p3: proved norm b = 2^42.80; q / b = 2^19.20 (needs >= 40 = 2^5.32); eps_q(u = 2.3) at this ratio = 0.0e+00
+
+== honest dealer: Pr[own proof fails] (Lemma L step 3) ==
+dim 8192: Pr[||x||^2 > 1.33 sigma^2 dim] <= 2^-264.9; below that, B'^2 = 2.481 x rows x (1.33 dim/2 + 4 B_R) and Pr[retry] <= 2^-158.6
+dim 4096: Pr[||x||^2 > 1.33 sigma^2 dim] <= 2^-132.4; below that, B'^2 = 2.498 x rows x (1.33 dim/2 + 4 B_R) and Pr[retry] <= 2^-161.3

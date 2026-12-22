@@ -14,7 +14,7 @@ use crate::release::{PoolError, PoolState, PreMsg};
 use crate::ring::{NttPoly, Poly, RingCtx};
 use crate::shamir::ShamirCtx;
 use crate::sim::{DealingDelays, DealingHooks, Sim};
-use crate::validator::{NetMsg, PrepError, Trace, VoteMsg};
+use crate::validator::{Evidence, NetMsg, PrepError, Trace, VoteMsg};
 use pqtr_core::sig::SIG_LEN;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -510,30 +510,145 @@ fn c1v2_profile_must_cover_n_and_f() {
         Some(SetupError::TooFewHonestDealers { have: 4, need: 34 })
     );
     assert_eq!(Setup::try_new(C1Params::P_R4096, 99, 33).err(), Some(SetupError::Shape));
+    // A mask dealing so wide that the norm the V3S check would prove is above q / 40: outside
+    // the range of the detection lemma (theorem.md Lemma D), so no norm is proved for it.
+    let wide = C1Params { sigma_p_deal: 2f64.powi(47), ..C1Params::P_R4096 };
+    assert!(crate::v3s::proven_norm(384, 8192, wide.sigma_p_deal, 192) * 40.0 > wide.q as f64);
+    assert_eq!(Setup::try_new(wide, 100, 33).err(), Some(SetupError::ModulusBelowDetectionRange));
+    let at_edge = C1Params { sigma_p_deal: 2f64.powi(45), ..C1Params::P_R4096 };
+    assert!(Setup::try_new(at_edge, 100, 33).is_ok());
     assert_eq!(Setup::try_new(C1Params::P_R4096_N2000, 2047, 682).err(), Some(SetupError::TooManyFaults { f: 682, max_f: 666 }));
     // The committee and the qualified minimum.
     let s = Setup::new(C1Params::P_R4096, 100, 33);
     assert_eq!((s.committee(7).len(), s.prep_min_qualified()), (67, 34));
 }
 
-/// Audit P2-5, second half. A validator sends at most `2^log2_releases` ζ under one master key.
+/// A validator whose DKG ended in an error holds no long-term share. When a height it holds a
+/// pool for is decided and certified, it refuses ζ and keeps the pool; it does not panic. (Before
+/// the check, `make_rel` took the pool out of the map and then unwrapped the missing share.)
+#[test]
+fn c1v2_validator_without_dkg_output_refuses_rel() {
+    let setup = toy(4, 1);
+    // Validator 3 runs the honest code; the simulator lists it as faulty so that the DKG goes
+    // on without it. Dealer 0's envelope for it is late, and so is its complaint.
+    let mut sim = Sim::new(setup, &[3], b"no-dkg-output");
+    sim.dealing_delays.envelopes.insert((0, 3));
+    sim.dealing_delays.complaints.insert((3, 0));
+    sim.run_dkg();
+    sim.dealing_delays = Default::default();
+    assert!(sim.validators[3].sk_share().is_none(), "validator 3 has no share");
+    sim.run_prep(1);
+    assert!(matches!(sim.validators[3].pool_state(1), Some(PoolState::Unused(_))));
+    sim.start_consensus(1, 1);
+    sim.run(1_000_000);
+    assert_released(&sim, 1);
+    let v = &sim.validators[3];
+    assert!(v.has_decided(1));
+    assert_eq!(sent_rel(v, 1), 0);
+    assert!(v.trace.contains(&Trace::PoolRefused { height: 1, reason: PoolError::NoMasterKey }));
+    assert!(matches!(v.pool_state(1), Some(PoolState::Locked { .. })), "the pool is kept");
+}
+
+/// Dealing evidence is checked against the spec the verifier derives, never the one it carries:
+/// a spec with another shape is refused before any of its numbers is used.
+#[test]
+fn c1v2_dealing_evidence_is_checked_against_the_local_spec() {
+    let setup = toy(4, 1);
+    let mut sim = Sim::new(setup, &[3], b"evidence-spec");
+    let mut hooks = DealingHooks::default();
+    hooks.round1 = Some(Box::new(|ctx, dealt, _| {
+        let mut ct = (*dealt.envelopes[0].ct).clone();
+        ct[100] ^= 1;
+        dealt.envelopes[0].ct = Arc::new(ct);
+        dealt.recommit(ctx.shamir, ctx.keys);
+    }));
+    let (_, _, res) = sim.run_dkg_with(&mut hooks, None);
+    res.unwrap();
+    let ev = sim.validators[0]
+        .evidence
+        .iter()
+        .find(|e| matches!(e, Evidence::Dealing(..)))
+        .cloned()
+        .expect("validator 0 holds evidence against dealer 3");
+    assert!(ev.verify(&sim.setup, &sim.shamir, &sim.roster));
+    let Evidence::Dealing(spec, inner) = ev else { unreachable!() };
+    // The same evidence under a spec whose degree would overflow `rows * (degree + 1)`, and
+    // under one with a different width or dealer set.
+    let mut huge = spec.clone();
+    huge.blocks[0].degree = 1 << 63;
+    huge.blocks[0].rows = 2;
+    let mut wide = spec.clone();
+    wide.blocks[0].sigma_deal *= 2.0;
+    let mut fewer = spec.clone();
+    fewer.dealers.pop();
+    for bad in [huge, wide, fewer] {
+        assert!(!Evidence::Dealing(bad, inner.clone()).verify(&sim.setup, &sim.shamir, &sim.roster));
+    }
+}
+
+/// A signer chooses the round number of its votes. For rounds above the validator's own, at
+/// most one round per signer is stored, so f signers cannot grow the state; and the messages
+/// that let a validator catch up (f + 1 signers in one higher round) are still kept.
+#[test]
+fn c1v2_future_round_state_is_bounded_per_signer() {
+    use crate::consensus::Vote;
+    let setup = toy(7, 2);
+    let mut sim = boot(setup, &[5, 6], &[1], b"round-bound");
+    sim.start_consensus(1, 1);
+    let vote = |sim: &Sim, z: usize, round: u32| {
+        let vote = Arc::new(sim.adv_sign(
+            z,
+            Vote { domain: sim.domain(), kind: VoteKind::Prevote, height: 1, round, block_id: None },
+        ));
+        NetMsg::Vote(VoteMsg { vote, ext: None })
+    };
+    // Two corrupt signers vote in 3000 different rounds each, up to the top of the range.
+    for k in 0..3000u32 {
+        for z in [5usize, 6] {
+            let round = if k % 2 == 0 { 10 + k } else { u32::MAX - k };
+            let m = vote(&sim, z, round);
+            sim.deliver_direct(z, 0, &m);
+        }
+    }
+    let tm = &sim.validators[0].tm;
+    assert!(tm.stored_rounds() <= tm.round() as usize + 1 + 2, "{} rounds stored", tm.stored_rounds());
+    // Each signer's highest round is the one kept; a later vote below it is dropped.
+    assert!(tm.has_vote_from(VoteKind::Prevote, u32::MAX - 1, 5));
+    assert!(!tm.has_vote_from(VoteKind::Prevote, u32::MAX - 2999, 5));
+    assert!(!tm.has_vote_from(VoteKind::Prevote, 10, 5));
+    let m = vote(&sim, 5, 40);
+    sim.deliver_direct(5, 0, &m);
+    assert!(!sim.validators[0].tm.has_vote_from(VoteKind::Prevote, 40, 5));
+    // The run is not disturbed: the height is decided and released.
+    sim.run(1_000_000);
+    assert_released(&sim, 1);
+}
+
+/// Audit P2-5, second half, as corrected with the proof: ζ is sent only for the pools
+/// `0 .. 2^log2_releases`, whatever a validator has released before. (A count per validator, the
+/// first form of this rule, lets the network spread the validators' counts over different
+/// heights: every height at which one honest validator releases gives the adversary a hint.)
 #[test]
 fn c1v2_release_budget_is_enforced() {
     let params = C1Params { log2_releases: 1, ..C1Params::TOY_D256 };
     let setup = Setup::new(params, 4, 1);
     assert_eq!(setup.release_budget(), 2);
     let mut sim = boot(setup, &[], &[1, 2, 3], b"budget");
+    assert!(setup.pool_within_budget(1) && !setup.pool_within_budget(2));
     sim.start_consensus(1, 3);
     sim.run(1_000_000);
     assert_released(&sim, 1);
-    assert_released(&sim, 2);
     for v in &sim.validators {
-        assert!(v.has_decided(3));
-        assert_eq!(v.releases(), 2);
-        assert_eq!(sent_rel(v, 3), 0);
-        assert!(v.trace.contains(&Trace::PoolRefused { height: 3, reason: PoolError::BudgetExhausted }));
-        assert!(matches!(v.pool_state(3), Some(PoolState::Locked { .. })), "the share is kept, not released");
-        assert!(key_of(v, 3).is_none());
+        assert_eq!(v.releases(), 1);
+        // Pools 2 and 3 are outside the budget for every validator, although each of them has
+        // released only once.
+        for h in [2u64, 3] {
+            assert!(v.has_decided(h));
+            assert_eq!(sent_rel(v, h), 0);
+            assert!(v.trace.contains(&Trace::PoolRefused { height: h, reason: PoolError::BudgetExhausted }));
+            assert!(matches!(v.pool_state(h), Some(PoolState::Locked { .. })), "the share is kept, not released");
+            assert!(key_of(v, h).is_none());
+        }
     }
 }
 

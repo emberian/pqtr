@@ -436,18 +436,18 @@ const PINNED: &[(&str, &str)] = &[
     ("challenge/384x4096", "73b07f1264c37f4dcd3dd5efdcaba499767d7f595e708382ba4a93d58daf31b0"),
     ("challenge/384x8192", "88c09b66cf2f25d46c509621b096e030b4b8526437725fc9396f28a3a44a752b"),
     ("challenge/5x1001", "762299062702221804de2dce826c48d26e7164d9124c55b094b1c51e9010b0ff"),
-    ("dealing/TOY-D256/n7/dkg/honest", "c98915fe152eaa068474d9d7c4feda25dfdfa6d79805aa7ea60ffc6bc2021fee"),
-    ("dealing/TOY-D256/n7/dkg/one-wrong-share", "8bf2247235da9ecca99899a51b4ed3e84682d634446ae17a52bae87ff6b0d092"),
-    ("dealing/TOY-D256/n7/prep/honest", "b8c2d09c924ef07513c4c6962199e6994ec919975ef1edf5a038327b059522f9"),
-    ("dealing/TOY-D256/n7/prep/one-wrong-share", "ff7f98eacd6256bfa80f6ddd89e925fe2befb2e01fff790a070683edf6781b65"),
-    ("dealing/P-R4096/n10/dkg/honest", "6dc0d3465e9e8ff52c850dc324078ade7d0f20b7f5c3f0618ea7e6f8d9fb4c1f"),
-    ("dealing/P-R4096/n10/dkg/one-wrong-share", "72b09fd86e5684e78bc9e5e67b5256a296d24b76a0eef8a7d72902a273cca395"),
-    ("dealing/P-R4096/n10/prep/honest", "3ad29b57604c7143ed7d7cf8a7b8f0f28c000f97aa4c285b8fa200d6299a02cc"),
-    ("dealing/P-R4096/n10/prep/one-wrong-share", "d0a62d73b91c578aad6007be13c8042536f71dc638e37bb0742b81ba10202102"),
-    ("dealing/P-R4096-N2000/n13/dkg/honest", "be2587c6fb3795650de36fcddabb45cb2e1ffec38c6460df2b5883732559860b"),
-    ("dealing/P-R4096-N2000/n13/dkg/one-wrong-share", "e12e9f388dfedea212f1997f6a155b499ab0822f0cba52110a075a70c6a14cdf"),
-    ("dealing/P-R4096-N2000/n13/prep/honest", "5e78beea2630b69c17d7a30436803ded5ff0960f80858414d404511be1f379cb"),
-    ("dealing/P-R4096-N2000/n13/prep/one-wrong-share", "89d747a8f8acfce86fcaa12cdecb21fc5789ffca0d31953c25a4cbfc1b728375"),
+    ("dealing/TOY-D256/n7/dkg/honest", "c3ffd96a490e9c378e83d8e67c67a7f8170209049b5cad34b67d00609db18649"),
+    ("dealing/TOY-D256/n7/dkg/one-wrong-share", "d06f25f024b33d9e20c0a88636db8ebb2003dc973f62efa93fd839f19a88e6f4"),
+    ("dealing/TOY-D256/n7/prep/honest", "e5cc844a9c2f19f3a09a04a1c53f4e903afc48e6f129bae49cb079cbd7e335f2"),
+    ("dealing/TOY-D256/n7/prep/one-wrong-share", "490ffb24eebd9d7da4830eba1d499abc2bf2b26d4d78221db2919e339766b6db"),
+    ("dealing/P-R4096/n10/dkg/honest", "afda3a9163477cba4d7f6c96a086d76a69485c9222b47209faf2e91cde791787"),
+    ("dealing/P-R4096/n10/dkg/one-wrong-share", "91ad8d9f6784ce1c8d4b489fcfcb3e91c8f5fb2c9267df3343ef16df0a66f416"),
+    ("dealing/P-R4096/n10/prep/honest", "650f0611d5c0a8eb3e6047602a1ce2c0cbbb599fbd118f66d2bc5c658b97e1b8"),
+    ("dealing/P-R4096/n10/prep/one-wrong-share", "67cca0fedfac639f8586f266fa21fa5861b3494ba45578d65c7fdfc9cfa36ded"),
+    ("dealing/P-R4096-N2000/n13/dkg/honest", "c524a353add00a2b8252fa9f067ebb17aaaeaff1609b4748c27253140fe29c7b"),
+    ("dealing/P-R4096-N2000/n13/dkg/one-wrong-share", "ab1ab3d1054ad419d1b2a345510bebdbc278a7ba85ce77005a3feca77e7b74e8"),
+    ("dealing/P-R4096-N2000/n13/prep/honest", "a6f5e8399411c0c6ddce555e12e5d074715b10654be62e6acbca4c8a8785ef36"),
+    ("dealing/P-R4096-N2000/n13/prep/one-wrong-share", "a0f3b9ad31268cae5d08fc9c69c593a64056bef57fab8d11b49e2c0a7f89b9da"),
     ("share/TOY-D256/n4/deg1", "31a56b235028a1b1f667a0eb1b3fae0e1a9e89891eea11b3ea7338275297760f"),
     ("share/P-R4096/n10/deg3", "f4baf5bfbec0ca1a0f9bd7f8fe910770b573edd19fb8e205ef0db27e36bfcc94"),
     ("share/P-R4096/n100/deg33", "073eac4675b88698ae5c0f3f1ee541cbc3e3832c3ebf3da4d6d89f78824b41dd"),
@@ -696,13 +696,13 @@ fn c1_dealings_are_pinned() {
                 let mut stream = ShakeRng::from_parts(&[b"pin/dealing", kind.as_bytes()]);
                 let secrets = dealing::sample_secrets(&spec, &sh, &mut stream);
                 let dealt = if label == "honest" {
-                    dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [3; 32], &mut stream)
+                    dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, &mut stream)
                 } else {
                     let cheat = Cheat {
                         blindings: None,
                         tamper: Some(&tamper),
                     };
-                    dealing::deal_cheating(&spec, &sh, &keys[dealer], &secrets, &cheat, [3; 32], &mut stream)
+                    dealing::deal_cheating(&spec, &sh, &keys[dealer], &secrets, &cheat, &mut stream)
                 };
                 let mut pin = Pin::new("dealing");
                 pin.bytes(&dealt.header.digest())
@@ -830,9 +830,9 @@ fn dealings_checked_together_match_one_at_a_time() {
                     tamper: Some(&tamper),
                 };
                 let mut d = if fault.starts_with("share-") {
-                    dealing::deal_cheating(&spec, &sh, &keys[dealer], &secrets, &cheat, [1; 32], &mut stream)
+                    dealing::deal_cheating(&spec, &sh, &keys[dealer], &secrets, &cheat, &mut stream)
                 } else {
-                    dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [1; 32], &mut stream)
+                    dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, &mut stream)
                 };
                 match fault {
                     "forged-header" => {

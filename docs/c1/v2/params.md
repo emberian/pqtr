@@ -137,3 +137,67 @@ Done for P-R4096 except the two items under "Also required" (`docs/c1/scripts/ES
 Also required:
 - an exact decryption-failure computation (convolution of the actual distributions) at κ = 128, including the worst-case malicious-dealer configuration;
 - Falcon NTRUSolve at d = 4096: existence and quality of a basis with ‖T‖_GS ≤ 1.17·√q. The reduction needs it; the protocol does not.
+
+## 7. The figures in force (2026-12-22)
+
+Sections 1 to 6 are the derivation as first written and are kept for the record. Where they differ from this section, this section and `crates/pqtr-c1/src/params.rs` are right. Every figure below is computed from the constants of `params.rs` by code or by a script that reads them.
+
+### 7.1 Widths and conditions [RAN `c1v2_theorem_conditions_hold_at_the_profiles`]
+
+| | P-R4096 (n = 100, f = 33) | P-R4096-N2000 (n = 2000, f = 666) |
+|---|---|---|
+| q | 2^61 − 139263 | 2^62 − 65535 |
+| β, M | 2^49, 2048 | 2^50, 2048 |
+| release budget Q (pool indices below Q are released) | 2^36 | 2^30 |
+| σ_s,deal; σ′_s | 6.32; 4 | 6.32; 4 |
+| σ_p,deal; σ′_p | 142,401,000,000 = 2^37.05; 2^36.390 | 19,938,100,000 = 2^34.21; 2^33.554 |
+| σ_p′,deal; σ′_p′ | 2^32.66; 2^32 | 2^33.16; 2^32.5 |
+| σ̃_p | 2^36.389 | 2^33.363 |
+| B_hint (theorem.md Lemma B, tail included) | 2^68.416 | 2^62.416 |
+| (C4): σ₀, against √2·η̄(4096) = 3.146824 | 3.146834 | 3.146830 |
+| (C2): σ′_p′ against γ_T·√q·η̄(8192), γ_T = 1.24 | holds; the largest γ_T it allows is 1.2666 | the same |
+| (C1): σ′ against √2·η̄ = 3.158 | 4 | 4 |
+| (C3): σ̃_p·σ′_p′/σ′_p against η̄(4096) = 2.225 | 2^32.0 | 2^32.3 |
+
+σ_p,deal is the least width that meets (C4) with the tail of the hint bound; the values of §3 and of `IMPLEMENTATION_NOTES.md` §5 met it only without the tail and were 0.003 % and 0.016 % lower.
+
+(C2) and the trapdoor. §1 item 3 wrote 1.17·√q; the reduction's generator at d = 4096 measures 1.1958·√q on its first candidate (1.1981 for the N2000 modulus), so 1.17 was never the constant. The reduction keeps a candidate only if its Gram–Schmidt norm is at most `NTRU_GS_BOUND` = 1.24 times √q, f is a unit and NTRUSolve succeeds. Of 40,000 sampled candidates per modulus 88.5 % and 88.1 % are within 1.24 (80 % within the old test's 1.2285, 96 % within 1.2666); about a quarter of the candidates have no NTRU completion (both resultants even); about 65 % are kept. [RAN `docs/c1/v2/scripts/ntru_gs.py`, outputs under `scripts/out/`; the first 200 candidates are the Rust generator's own stream, the 40,000 are rounded normals.] The NTRU assumption of Theorem 1 is about the law of the kept keys; the estimator row below is for independent Gaussian (f, g).
+
+### 7.2 V3S [RAN `docs/c1/v2/scripts/detection.py`; theorem.md Lemmas R, L, D]
+
+| | (s′, s) and (p₀, p₁), dimension 8192 | p₃, dimension 4096 |
+|---|---|---|
+| B_R (proved, fails with probability ≤ 2^-128) | 9602 | 6245 |
+| measured s₁(RᵀR) | 5964 | 3451 |
+| acceptance bound B′ | 6464·σ_deal | 5155·σ_deal |
+| proved norm at 2^-192 per challenge; slack | 999.8·σ_deal; 11.05 | 797.3·σ_deal; 12.46 |
+| at 2^-128 per challenge | slack 9.13 | slack 10.30 |
+| modulus condition q ≥ 40·(proved norm): q over proved norm | 2^48.4 (s); 2^13.98 (masks, n = 100); 2^17.8 (n = 2000) | 2^18.7; 2^19.2 |
+| honest dealer redraws its blinding | ≤ 2^-158 | ≤ 2^-132 |
+
+`gamma_dec = gamma_key = 12.6` covers both blocks. A flat secret with zero blinding passes up to 5.25 times the honest norm without retrying [RAN R-13].
+
+### 7.3 The key bound and decryption failure
+
+- B_z (`Setup::b_z`, the triangle bound of theorem.md §7): 2^54.40 at (100, 33) and 2^55.53 at (2000, 666); 2·B_z/q = 0.021 and 0.023.
+- **Decryption failure, proved** [RAN `docs/c1/v2/scripts/decfail.py`; the statement and proof are in its docstring and in `docs/c1/scripts/ESTIMATES.md` §10]. For every key with ‖z̄‖₂ ≤ B_z, ‖c₀‖∞ ≤ M and ‖z₃‖₂ ≤ B₃ := (f·γ + 1.5·√(f+1))·σ_p′,deal·√d, γ = 12.6, and every honest ciphertext whose coins are independent of the key, decryption fails with probability at most **2^-142.5 (P-R4096) and 2^-177.0 (P-R4096-N2000)**. The bound is a Chernoff bound on the exact noise expression of `ibe::kem_encrypt` / `kem_decaps_raw` / `rounding_bias`: the encryption sampler is 1.0000248-subgaussian (exact moment comparison), the rounding errors of u₁ and u₂ are treated as functions of the corresponding error term with no independence assumption, and the rounding of v and the residual means enter as a bounded shift. With the earlier, smaller B_z the same bound was 2^-159.9 and 2^-201.2. Under the usual heuristic that the rounding errors are uniform and independent the figures are 2^-369 and 2^-304.
+- This replaces the extrapolation of §1 item 7 (a measured root-mean-square noise times 13.93). The measured margins remain as a cross-check [RAN R-13, 2^11 encryptions per case, 2026-12-22, with the widths before the 0.003 % change]: P-R4096 1.66, 1.61, 1.58, 1.52 bits at slack 5.25, 8, 9.13, 12.6; P-R4096-N2000 1.55, 1.50, 1.37 bits at 8, 9.13, 12.6.
+- **What the bound is not.** (i) `KeyValid` checks only the total norm; it does not check ‖c₀‖∞ ≤ M or ‖z₃‖₂ ≤ B₃. Combined keys satisfy both (Decomp, and Corollary D), so the bound holds for every key the protocol produces, but not for every vector that passes `KeyValid` (`consistency-liveness.md` Proposition K3). Adding the two checks to `key_valid` would close that; it is not done. (ii) The key must be independent of the coins. Dealers who deal a pool after a ciphertext for its identity is public, and can predict the identity, can align their masks with the coins; no unconditional bound exists there (‖r‖·B_z ≈ 2^60.3 > q/4). Such a sender only makes its own ciphertext undecryptable for everyone.
+
+### 7.4 Estimates [RAN on SageMath 10.9, lattice-estimator `6876cd0`; `docs/c1/scripts/ESTIMATES.md` §10; specs and logs under `docs/c1/scripts/rerun/`]
+
+| Instance | P-R4096: MATZOV; Core-SVP (primal / dual-hybrid) | P-R4096-N2000 |
+|---|---|---|
+| key RLWE, n = m = 4096, σ₀ of (C4) | 245.9; 222.8 / 221.6 | 241.2; 218.1 / 217.0 |
+| ciphertext RLWE, σ_r = 1, m = 4096 and m = 12544 (identical) | 229.8; 207.3 / 204.7 | 226.0; 203.2 / 200.6 |
+| MSIS on [1 \| a \| b − β], ℓ₂ bound 2·B_z = 2^55.40 and 2^56.53 | 298.3; 276.2 | 289.9; 267.5 |
+| NTRU, Gaussian (f, g) at 1.17·√(q/2d) | `primal_usvp` and the dense-sublattice attack find nothing below the estimator's ceiling (β ≤ 1754) | the same |
+
+The MSIS row of §3 (308.7 / 287.0) was run at 2^54.6, below the code's bound. The n = 2000 column had no estimator run before; the hand figures of `IMPLEMENTATION_NOTES.md` §5 (219.0 / 204.4) were 0.9 and 1.2 bits high.
+
+### 7.5 Still owed
+
+- NTRU under the law the trapdoor generator actually outputs (after the three acceptance tests), and a quantum cost model for any row.
+- The two extra checks in `key_valid` (7.3 (i)).
+- Table 4 of the paper and the n = 2000 timings were taken before the blinding width rose by 12 to 15 % (B_R) and before the mask widths moved; sizes do not change (the proof polynomials are full field elements), times should be re-measured.
+

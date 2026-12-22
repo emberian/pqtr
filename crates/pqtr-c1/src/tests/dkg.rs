@@ -26,7 +26,7 @@ fn run_single_vk_attack(setup: Setup) -> (Sim, usize, Poly, Poly, Result<(), cra
     let (tp, tt) = (t_prime.clone(), t.clone());
     let mut hook = move |sim: &Sim, me: usize, honest: &[Arc<Signed<VkMsg>>], mine: Signed<VkMsg>| {
         let ring = &sim.ring;
-        let a = sim.validators[me].dkg_a().unwrap();
+        let a = sim.validators[me].dkg_a();
         let first_t: Vec<usize> = (0..=f).collect();
         let rows: Vec<&[u64]> = first_t
             .iter()
@@ -48,8 +48,88 @@ fn run_single_vk_attack(setup: Setup) -> (Sim, usize, Poly, Poly, Result<(), cra
         );
         Some(sim.adv_sign(me, VkMsg { vk, ..mine.body.clone() }))
     };
-    let (_, _, res) = sim.run_dkg_with(&mut DealingHooks::default(), None, Some(&mut hook));
+    let (_, _, res) = sim.run_dkg_with(&mut DealingHooks::default(), Some(&mut hook));
     (sim, j, t_prime, t, res)
+}
+
+/// The seeds of `a` and `t` are a function of (chain, epoch, roster): every validator holds `a`
+/// before the first dealing, and which corrupt dealings count does not move it (theorem.md,
+/// "The order of the DKG"). A corrupt dealer that withdraws its dealing changes `b` and nothing
+/// else of the public key.
+#[test]
+fn c1v2_dkg_seeds_are_public_and_fixed_before_dealing() {
+    let setup = toy(10, 3);
+    let mut keys = Vec::new();
+    for withdraw in [false, true] {
+        let mut sim = Sim::new(setup, &[8, 9], b"seeds");
+        let (rho, rho_a, rho_t) = crate::validator::public_seeds(&sim.setup, &sim.roster);
+        // Before any message of the DKG.
+        for v in &sim.validators {
+            assert_eq!(v.dkg_a(), &sim.ring.expand_a(&rho_a));
+        }
+        let mut hooks = DealingHooks::default();
+        if withdraw {
+            // Corrupt 8 says it has no envelope from corrupt dealer 9, and 9 does not answer:
+            // 9 decides, after every honest dealing is on the channel, that its own is out.
+            hooks.round2 = Some(Box::new(|ctx, complaints| {
+                if ctx.me == 8 {
+                    complaints.push(Signed::sign(
+                        dealing::Complaint {
+                            session: ctx.spec.session,
+                            complainer: 8,
+                            dealer: 9,
+                            kind: ComplaintKind::Missing,
+                        },
+                        8,
+                        &ctx.keys.sig_sk,
+                    ));
+                }
+            }));
+            hooks.round3 = Some(Box::new(|ctx, answers| {
+                if ctx.me == 9 {
+                    answers.clear();
+                }
+            }));
+        }
+        let (report, vks, res) = sim.run_dkg_with(&mut hooks, None);
+        res.unwrap();
+        assert_eq!(report.verdicts[&9].qualified, !withdraw);
+        assert!(vks.iter().all(|m| m.body.rho == rho));
+        let key = sim.validators[0].mpk.as_ref().unwrap().key.clone();
+        assert_eq!((key.rho_a, key.rho_t), (rho_a, rho_t));
+        keys.push(key);
+    }
+    assert_ne!(keys[0].b, keys[1].b, "the withdrawn dealing is not in the key");
+    // Another epoch and another roster have other seeds.
+    let other_epoch = Sim::new(Setup { epoch: setup.epoch + 1, ..setup }, &[], b"seeds");
+    let a = other_epoch.ring.expand_a(&keys[0].rho_a);
+    assert_ne!(other_epoch.validators[0].dkg_a(), &a);
+    let other_roster = Sim::new(setup, &[], b"seeds-other-roster");
+    assert_ne!(other_roster.validators[0].dkg_a(), &a);
+}
+
+/// No `vk` while a verdict is open: `vk_i` is the first message that depends on `a s + s'`,
+/// and the set of dealings that count must be final before it exists (theorem.md §5).
+#[test]
+fn c1v2_dkg_vk_only_from_a_closed_transcript() {
+    let setup = toy(4, 1);
+    let mut sim = Sim::new(setup, &[], b"vk-order");
+    let spec = DealingSpec::dkg(&setup);
+    let dealt: Vec<_> = (0..4).map(|j| sim.validators[j].deal_round1(&spec)).collect();
+    let headers: Vec<_> = dealt.iter().map(|d| Arc::new(d.header.clone())).collect();
+    for d in &dealt {
+        assert!(sim.validators[0].deal_round2(&spec, &d.header, Some(&d.envelopes[0])).is_none());
+    }
+    // Three verdicts are in, the fourth dealer's is still open.
+    for h in &headers[..3] {
+        assert!(sim.validators[0].deal_settle(&spec, h, &[], &[]).qualified);
+    }
+    assert!(matches!(sim.validators[0].dkg_round4(), Err(crate::validator::DkgError::SessionOpen)));
+    assert!(sim.validators[0].sk_share().is_none(), "no share was aggregated");
+    // Once the transcript is closed the same call gives vk.
+    assert!(sim.validators[0].deal_settle(&spec, &headers[3], &[], &[]).qualified);
+    let vk = sim.validators[0].dkg_round4().unwrap();
+    assert!(vk.verify(&sim.roster));
 }
 
 /// tests.md R-1.
@@ -111,7 +191,7 @@ fn c1v2_dkg_single_corrupt_vk_cannot_set_mpk() {
         let (tp, tt) = (t_prime.clone(), t.clone());
         let mut hook = move |sim: &Sim, me: usize, honest: &[Arc<Signed<VkMsg>>], mine: Signed<VkMsg>| {
             let ring = &sim.ring;
-            let a = sim.validators[me].dkg_a().unwrap();
+            let a = sim.validators[me].dkg_a();
             let target = ring.add(&ring.mul(a, &tt), &tp);
             let mut xs = vec![0u64];
             let mut rows: Vec<&[u64]> = vec![target.0.as_slice()];
@@ -122,7 +202,7 @@ fn c1v2_dkg_single_corrupt_vk_cannot_set_mpk() {
             let vk = Poly(lagrange_eval(ring.m, &xs, &rows, sim.shamir.alphas[me]));
             Some(sim.adv_sign(me, VkMsg { vk, ..mine.body.clone() }))
         };
-        let (_, vks, res) = sim.run_dkg_with(&mut DealingHooks::default(), None, Some(&mut hook));
+        let (_, vks, res) = sim.run_dkg_with(&mut DealingHooks::default(), Some(&mut hook));
         // All n values delivered: the true polynomial has 2f + 1 points, the other one 2f.
         res.unwrap();
         let (s_prime, s) = honest_trapdoor(&sim);
@@ -194,7 +274,6 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
                     ctx.keys,
                     &secrets,
                     &Cheat { blindings: None, tamper: Some(&tamper) },
-                    dealt.header.body.salt_commit,
                     &mut rng,
                 );
             }
@@ -254,7 +333,7 @@ fn c1v2_dealing_complaints_blame_only_the_guilty() {
                 }
             }));
         }
-        let (report, _, res) = sim.run_dkg_with(&mut hooks, None, None);
+        let (report, _, res) = sim.run_dkg_with(&mut hooks, None);
         res.unwrap();
         let spec = DealingSpec::dkg(&setup);
 
@@ -399,11 +478,10 @@ fn c1v2_v3s_384_rows_and_fs_binding() {
             ctx.keys,
             &secrets,
             &Cheat::default(),
-            dealt.header.body.salt_commit,
             &mut rng,
         );
     }));
-    let (report, _, res) = sim.run_dkg_with(&mut hooks, None, None);
+    let (report, _, res) = sim.run_dkg_with(&mut hooks, None);
     res.unwrap();
     assert!(!report.verdicts[&6].qualified);
     for &i in &sim.honest() {
@@ -444,11 +522,16 @@ fn grind(rows: usize, ratio: f64, tries: usize) -> Option<usize> {
 /// finds nothing (the chance per try is about 2^-50 in the chi-square model).
 #[test]
 fn c1v2_v3s_64_rows_is_grindable() {
+    // A flat secret 1.3 times above the no-retry threshold passes one try with probability
+    // 2^-8.1 at 64 rows and 2^-36.5 at 384 rows (chi-square with that many degrees of freedom),
+    // so 6000 tries find one with probability 1 - 2^-32 and 2^-24. (At 1.4 times, the ratio this
+    // test used first, the 64-row probability is 1/3700 per try and the outcome of 6000 tries
+    // was a matter of the seed.)
     let budget = 6000;
-    let found = grind(64, 1.4, budget);
+    let found = grind(64, 1.3, budget);
     eprintln!("64 rows: oversized dealing accepted after {found:?} tries");
     assert!(found.is_some(), "64 rows: grinding should succeed within the budget");
-    assert_eq!(grind(384, 1.4, budget), None, "384 rows: grinding must not succeed");
+    assert_eq!(grind(384, 1.3, budget), None, "384 rows: grinding must not succeed");
 }
 
 /// tests.md R-11: `nu_b = 0`, mpk round-trips, and encryption depends on every bit of `b`.

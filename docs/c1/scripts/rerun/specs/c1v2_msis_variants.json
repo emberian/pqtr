@@ -1,0 +1,38 @@
+[
+ {
+  "tag": "v2 P-R4096 MSIS at twice the triangle-inequality key bound (not the code's b_z): 2*B = 2^55.40",
+  "kind": "sis",
+  "n": 4096,
+  "q": 2305843009213554689,
+  "m": 12288,
+  "length_bound": 4.744366110947411e+16,
+  "norm": 2
+ },
+ {
+  "tag": "v2 P-R4096-N2000 MSIS at twice the triangle-inequality key bound (not the code's b_z): 2*B = 2^56.53",
+  "kind": "sis",
+  "n": 4096,
+  "q": 4611686018427322369,
+  "m": 12288,
+  "length_bound": 1.0403693415464083e+17,
+  "norm": 2
+ },
+ {
+  "tag": "v2 P-R4096 SIS on [1 | a | b | h_id] (two KeyValid keys of one identity): h=4096, w=16384, 2*b_z=2^55.32",
+  "kind": "sis",
+  "n": 4096,
+  "q": 2305843009213554689,
+  "m": 16384,
+  "length_bound": 4.489198452098656e+16,
+  "norm": 2
+ },
+ {
+  "tag": "v2 P-R4096-N2000 SIS on [1 | a | b | h_id] (two KeyValid keys of one identity): h=4096, w=16384, 2*b_z=2^56.44",
+  "kind": "sis",
+  "n": 4096,
+  "q": 4611686018427322369,
+  "m": 16384,
+  "length_bound": 9.75374285205942e+16,
+  "norm": 2
+ }
+]

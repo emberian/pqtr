@@ -1,0 +1,2 @@
+400 candidates (alpha = 1.17, seed 1), 42 primes = 1 mod 8192 below 2097152 (first: [40961, 65537, 114689, 147457])
+  resultants both even: 95 (23.8 %); otherwise a common odd prime in the list: 1 (0.2 %); neither: 304 (76.0 %)

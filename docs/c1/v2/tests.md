@@ -47,11 +47,15 @@ Rules:
   - A ×64 oversized secret is rejected.
   - Mutation: 64 rows. A recorded grinding transcript (generate one offline at small parameters) must then pass, documenting the weakness.
 - **R-11 `c1v2_dkg_rank1_mpk_full_precision`.** Assert ν_b = 0 and mpk round-trip. Assert encryption uses b exactly (no lifted b̂).
-- **R-12 `c1v2_ntru_trapdoor_d4096_reduction_object` (proof support, may be `#[ignore]` with a recorded run).** Generate a Falcon-type (f, g, F, G) at d = 4096 and check ‖T‖_GS ≤ 1.17·√q·(1 + 0.05).
+- **R-12 `c1v2_ntru_trapdoor_d4096_reduction_object` (proof support, may be `#[ignore]` with a recorded run).** Run the trapdoor generator of the reduction at d = 4096: Falcon-type (f, g) kept only if ‖T‖_GS ≤ γ_T·√q with γ_T = `NTRU_GS_BOUND`, the constant of condition (C2); complete to (F, G) and check the equation.
 - **R-13 `c1v2_decryption_noise_worst_case_dealers`.** f dealers at γ = 8 times the honest V3S norm, in the most aligned configuration the V3S accepts. Measure the max |noise| over 2^16 encryptions and assert below q/4 with the margin params.md predicts. Rerun after any parameter change.
 - **R-14 `c1v2_hint_bound_tail`.** Empirically check max over embeddings of Σ_{i≤Q′}|c_i(ζ)|² against B_hint scaled to Q′ = 2^20 samples. A cheap sanity check on the (1+o(1)) factor.
 - **R-15 `c1v2_releaser_oblivious_and_subset_agreement`.** Port of v1's honest end-to-end and FO tests: disjoint 2f+1 subsets give byte-identical keys; a malleated ciphertext is rejected by every key.
 - **R-16 `c1v2_gaussian_sampler_precision`.** The narrow CDT must use ≥ 106-bit thresholds, or the comment must be corrected and a Rényi argument recorded. v1 claimed two-limb precision but used a single f64 [READ v1 gauss.rs:110-124]. Chi-square test at σ ∈ {4, 18}. Check the wide-sampler kernel-smoothing condition for the actual weight vectors.
+- **R-17 `c1v2_dkg_seeds_are_public_and_fixed_before_dealing`** (added 2026-12-22). Every validator holds a = H_a(ρ) with ρ = H(chain, epoch, roster) before the first DKG message; a corrupt dealer that withdraws its dealing after the honest ones are on the channel changes b and neither seed; another epoch and another roster have other seeds. Mutation: the seeds do not bind the roster.
+- **`c1v2_dkg_vk_only_from_a_closed_transcript`** (added 2026-12-22). A validator with one dealer's verdict open refuses to make vk and aggregates nothing; with the transcript closed the same call gives vk. Mutation: the refusal removed.
+- **R-18 `c1v2_theorem_conditions_hold_at_the_profiles`** (added 2026-12-22). Conditions (C1) to (C4) of theorem.md evaluated from the constants of both profiles, (C4) with the tail allowance of the hint bound and (C2) with `NTRU_GS_BOUND`; a mask width half a percent narrower fails (C4).
+- **`c1v2_profile_must_cover_n_and_f`** also asserts (2026-12-22) that a profile whose modulus is below the range of the detection lemma (q < 40 times the norm the V3S check proves) is refused. Mutation: the check removed.
 
 ## C. What a test run must report
 

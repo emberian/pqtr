@@ -64,13 +64,40 @@ impl SessionId {
     }
 }
 
-/// Bound `B_R` on `s_1(R^T R)` for a `rows x dim` challenge with entries 0 (prob. 1/2) and
-/// ±1 (prob. 1/4 each): `((sqrt(dim) + sqrt(rows) + 13.32)^2) / 2`. The entries have variance
-/// 1/2 and 13.32 = sqrt(2 ln 2^128) is the Gaussian-matrix tail term. [INFERRED; checked
-/// empirically by `c1v2_v3s_spectral_bound`.]
+/// Bound `B_R` on `s_1(R^T R)` for a `rows x dim` challenge with independent entries 0
+/// (prob. 1/2) and ±1 (prob. 1/4 each). It fails with probability at most `2^-128` over the
+/// challenge (theorem.md Lemma R).
+///
+/// For a unit vector `u`, `||R^T u||^2` is a sum of `dim` independent squares of variables
+/// whose moment generating function is at most `exp(theta^2 / 4)` (one entry has
+/// `cosh^2(theta / 2)`), so `Pr[||R^T u||^2 >= r dim / 2] <= exp(-(dim / 2)(r - 1 - ln r))`.
+/// A `delta`-net of the unit sphere of `R^rows` has at most `(1 + 2 / delta)^rows` points and
+/// `s_1(R) <= max over the net / (1 - delta)`. The bound is the least value over `delta`.
 pub fn b_r(rows: usize, dim: usize) -> f64 {
-    let s = (dim as f64).sqrt() + (rows as f64).sqrt() + 13.32;
-    0.5 * s * s
+    static CACHE: std::sync::Mutex<Vec<((usize, usize), f64)>> = std::sync::Mutex::new(Vec::new());
+    let mut cache = CACHE.lock().unwrap();
+    if let Some(&(_, b)) = cache.iter().find(|(k, _)| *k == (rows, dim)) {
+        return b;
+    }
+    let half = dim as f64 / 2.0;
+    let mut best = f64::INFINITY;
+    for i in 10..=120 {
+        let delta = i as f64 / 1000.0;
+        let tau = 128.0 * std::f64::consts::LN_2 + rows as f64 * (1.0 + 2.0 / delta).ln();
+        // The r > 1 with (dim / 2)(r - 1 - ln r) = tau.
+        let (mut lo, mut hi) = (1.0f64, 1e9f64);
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            if half * (mid - 1.0 - mid.ln()) < tau {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        best = best.min(half * hi / ((1.0 - delta) * (1.0 - delta)));
+    }
+    cache.push(((rows, dim), best));
+    best
 }
 
 /// Blinding width `sigma_y = 2 sqrt(B_R) sigma_deal` (params.md §1 item 5), which leaves the
@@ -85,50 +112,40 @@ pub fn norm_bound(rows: usize, dim: usize, sigma_deal: f64) -> f64 {
     1.6 * ((rows as f64) * (0.5 * dim as f64 + 4.0 * b_r(rows, dim))).sqrt() * sigma_deal
 }
 
-/// `log2` of the chi-square distribution function with `k` degrees of freedom at `x`, for `x`
-/// below the mean (series of the lower incomplete gamma function).
-fn log2_chi2_cdf(k: usize, x: f64) -> f64 {
-    let a = k as f64 / 2.0;
-    let z = x / 2.0;
-    let (mut term, mut sum) = (1.0f64, 1.0f64);
-    for n in 1..10_000 {
-        term *= z / (a + n as f64);
-        sum += term;
-        if term < 1e-18 * sum {
-            break;
-        }
-    }
-    // ln Gamma(a + 1) by Stirling's series; a >= 32 here.
-    let b = a + 1.0;
-    let ln_gamma = (b - 0.5) * b.ln() - b + 0.5 * (2.0 * std::f64::consts::PI).ln() + 1.0 / (12.0 * b)
-        - 1.0 / (360.0 * b * b * b);
-    (-z + a * z.ln() - ln_gamma + sum.ln()) / std::f64::consts::LN_2
+/// Constants of the detection lemma (theorem.md Lemma D), from
+/// `docs/c1/v2/scripts/detection.py`: `(rows, lambda, rho)` with
+/// `Pr_R[||R x + y mod q||^2 <= rho b^2] <= 2^-lambda` for every `x` with `||x|| >= b`, every
+/// `y`, and `q >= 40 b`. `rho` is rounded down to 0.01.
+const DETECTION_RHO: [(usize, u32, f64); 2] = [(384, 128, 61.19), (384, 192, 41.80)];
+
+/// The lemma's condition on the modulus: `q >= DETECTION_MODULUS_RATIO * b`, where `b` is the
+/// norm it proves. It does not involve the dimension.
+pub const DETECTION_MODULUS_RATIO: f64 = 40.0;
+
+fn detection_rho(rows: usize, lambda: u32) -> f64 {
+    DETECTION_RHO
+        .iter()
+        .find(|(r, l, _)| *r == rows && *l == lambda)
+        .map(|t| t.2)
+        .expect("detection constant tabulated for this number of rows and this tail")
 }
 
-/// The slack the V3S check proves: every accepted dealing has
-/// `||x||_2 < proven_slack * sigma_deal * sqrt(dim)`, except with probability `2^-lambda` per
-/// challenge.
-///
-/// From the projection lemma in the form of 2026/1920 Lemma 4.1: if `||x|| >= B` then
-/// `||R x + y mod q|| >= sqrt(2 alpha) B / 2` except with probability `2^-lambda`, where
-/// `2 alpha` is the `2^-(2 lambda + 1)` quantile of the chi-square distribution with `rows`
-/// degrees of freedom (the lemma's heuristic model of `||R' x||^2`). The lemma also needs
-/// `B <= q / (4 sqrt(alpha beta dim))`, which the mask dealings do not meet modulo `q`
-/// (IMPLEMENTATION_NOTES §2.1).
+/// The norm the V3S check proves: every accepted dealing has `||x||_2 < proven_norm`, except
+/// with probability `2^-lambda` per challenge (theorem.md Lemma D with `b = B' / sqrt(rho)`).
+/// `x` is the vector of centred representatives of the dealt secret.
+pub fn proven_norm(rows: usize, dim: usize, sigma_deal: f64, lambda: u32) -> f64 {
+    norm_bound(rows, dim, sigma_deal) / detection_rho(rows, lambda).sqrt()
+}
+
+/// [`proven_norm`] over the honest norm `sigma_deal sqrt(dim)`.
 pub fn proven_slack(rows: usize, dim: usize, lambda: u32) -> f64 {
-    let target = -((2 * lambda + 1) as f64);
-    let (mut lo, mut hi) = (1e-6f64, rows as f64);
-    for _ in 0..200 {
-        let mid = 0.5 * (lo + hi);
-        if log2_chi2_cdf(rows, mid) < target {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let two_alpha = lo;
-    // B' in units of sigma_deal, over the honest norm sqrt(dim) in the same units.
-    2.0 * norm_bound(rows, dim, 1.0) / two_alpha.sqrt() / (dim as f64).sqrt()
+    proven_norm(rows, dim, 1.0, lambda) / (dim as f64).sqrt()
+}
+
+/// Whether the modulus is inside the range of the detection lemma for a dealing of this
+/// shape and width, at the tail the soundness bound uses (`2^-192` per challenge).
+pub fn modulus_covers(q: u64, rows: usize, dim: usize, sigma_deal: f64) -> bool {
+    q as f64 >= DETECTION_MODULUS_RATIO * proven_norm(rows, dim, sigma_deal, 192)
 }
 
 /// The ternary challenge matrix, one `i8` per entry, row-major.

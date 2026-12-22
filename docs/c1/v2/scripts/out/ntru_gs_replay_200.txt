@@ -1,0 +1,31 @@
+== P_R4096: d = 4096, q = 2305843009213554689, sigma = 19629342.72 (base table sigma = 8.105998, 22 digits), accept at 1.24 sqrt(q)
+  candidate 1: ||(f,g)|| = 1.1687 sqrt(q), second norm = 1.1958 sqrt(q), ||T||_GS = 1.1958 sqrt(q)
+  recorded R-12 run:   ||(f,g)|| = 1.1687 sqrt(q), ||T||_GS = 1.1958 sqrt(q)
+  candidate 2: ||(f,g)|| = 1.1654 sqrt(q), second norm = 1.2137 sqrt(q), ||T||_GS = 1.2137 sqrt(q)
+  candidate 3: ||(f,g)|| = 1.1608 sqrt(q), second norm = 1.2071 sqrt(q), ||T||_GS = 1.2071 sqrt(q)
+  candidate 4: ||(f,g)|| = 1.1804 sqrt(q), second norm = 1.2179 sqrt(q), ||T||_GS = 1.2179 sqrt(q)
+  candidate 5: ||(f,g)|| = 1.1678 sqrt(q), second norm = 1.2006 sqrt(q), ||T||_GS = 1.2006 sqrt(q)  [f(1), g(1) both even: no NTRUSolve solution]
+  candidate 6: ||(f,g)|| = 1.1767 sqrt(q), second norm = 1.1622 sqrt(q), ||T||_GS = 1.1767 sqrt(q)
+  candidate 7: ||(f,g)|| = 1.1741 sqrt(q), second norm = 1.1691 sqrt(q), ||T||_GS = 1.1741 sqrt(q)  [f(1), g(1) both even: no NTRUSolve solution]
+  candidate 8: ||(f,g)|| = 1.1788 sqrt(q), second norm = 1.2470 sqrt(q), ||T||_GS = 1.2470 sqrt(q)  [above the bound]
+  200 candidates: ||T||_GS / sqrt(q) min 1.1669, median 1.2017, max 1.3435
+     <= 1.2285 sqrt(q): 165 of 200 (82.5 %)
+     <= 1.2400 sqrt(q): 177 of 200 (88.5 %)
+     <= 1.2500 sqrt(q): 185 of 200 (92.5 %)
+     <= 1.2666 sqrt(q): 191 of 200 (95.5 %)
+     f(1) and g(1) both even: 49 of 200 (24.5 %); within 1.24 and not both even: 130 of 200 (65.0 %)
+== P_R4096_N2000: d = 4096, q = 4611686018427322369, sigma = 27760082.70 (base table sigma = 5.731806, 23 digits), accept at 1.24 sqrt(q)
+  candidate 1: ||(f,g)|| = 1.1724 sqrt(q), second norm = 1.1981 sqrt(q), ||T||_GS = 1.1981 sqrt(q)
+  candidate 2: ||(f,g)|| = 1.1686 sqrt(q), second norm = 1.1914 sqrt(q), ||T||_GS = 1.1914 sqrt(q)
+  candidate 3: ||(f,g)|| = 1.1662 sqrt(q), second norm = 1.2204 sqrt(q), ||T||_GS = 1.2204 sqrt(q)
+  candidate 4: ||(f,g)|| = 1.1544 sqrt(q), second norm = 1.2027 sqrt(q), ||T||_GS = 1.2027 sqrt(q)  [f(1), g(1) both even: no NTRUSolve solution]
+  candidate 5: ||(f,g)|| = 1.1776 sqrt(q), second norm = 1.2097 sqrt(q), ||T||_GS = 1.2097 sqrt(q)  [f(1), g(1) both even: no NTRUSolve solution]
+  candidate 6: ||(f,g)|| = 1.1793 sqrt(q), second norm = 1.1883 sqrt(q), ||T||_GS = 1.1883 sqrt(q)  [f(1), g(1) both even: no NTRUSolve solution]
+  candidate 7: ||(f,g)|| = 1.1978 sqrt(q), second norm = 1.2168 sqrt(q), ||T||_GS = 1.2168 sqrt(q)
+  candidate 8: ||(f,g)|| = 1.1651 sqrt(q), second norm = 1.1956 sqrt(q), ||T||_GS = 1.1956 sqrt(q)
+  200 candidates: ||T||_GS / sqrt(q) min 1.1668, median 1.2026, max 1.3519
+     <= 1.2285 sqrt(q): 168 of 200 (84.0 %)
+     <= 1.2400 sqrt(q): 185 of 200 (92.5 %)
+     <= 1.2500 sqrt(q): 192 of 200 (96.0 %)
+     <= 1.2666 sqrt(q): 198 of 200 (99.0 %)
+     f(1) and g(1) both even: 50 of 200 (25.0 %); within 1.24 and not both even: 139 of 200 (69.5 %)

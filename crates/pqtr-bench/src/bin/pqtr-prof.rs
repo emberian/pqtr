@@ -86,12 +86,11 @@ fn c1(op: &str, n: usize, secs: f64) {
                 &keys[dealer],
                 &secrets,
                 None,
-                [0; 32],
                 &mut rng,
             ));
         });
     } else {
-        let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [0; 32], &mut rng);
+        let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, &mut rng);
         repeat(
             &format!("{op} {} n={n} (one dealing alone, with its challenges)", params.name),
             secs,
@@ -205,7 +204,7 @@ fn c1_pool(op: &str, n: usize) {
             let dealer = dealer[0];
             let mut rng = ShakeRng::from_parts(&[b"prof-pool", &(dealer as u32).to_le_bytes()]);
             let secrets = dealing::sample_secrets(&spec, &sh, &mut rng);
-            let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, [0; 32], &mut rng);
+            let dealt = dealing::deal(&spec, &sh, &keys[dealer], &secrets, None, &mut rng);
             vec![(dealt.header, dealt.envelopes[recipient].clone())]
         })
     });

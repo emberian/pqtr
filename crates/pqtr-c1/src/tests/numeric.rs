@@ -224,9 +224,12 @@ fn c1v2_decryption_noise_worst_case_dealers() {
     let slack_128 = v3s::proven_slack(block.rows, block.dim, 128);
     let slack_192 = v3s::proven_slack(block.rows, block.dim, 192);
     eprintln!("proven slack of the mask dealing: {slack_128:.2} at 2^-128 per challenge, {slack_192:.2} at 2^-192");
-    assert!((slack_128 - 15.64).abs() < 0.05 && (slack_192 - 20.43).abs() < 0.05);
-    assert!(slack_192 <= params.gamma_dec, "the noise budget covers the proven slack");
-    assert!(v3s::proven_slack(384, 4096, 192) <= params.gamma_key, "the KeyValid bound covers it too");
+    assert!((slack_128 - 9.13).abs() < 0.05 && (slack_192 - 11.05).abs() < 0.05);
+    let slack_p3 = v3s::proven_slack(384, 4096, 192);
+    assert!((slack_p3 - 12.45).abs() < 0.05);
+    assert!(slack_192.max(slack_p3) <= params.gamma_dec, "the noise budget covers the proven slack");
+    assert!(slack_192.max(slack_p3) <= params.gamma_key, "the KeyValid bound covers it too");
+    assert!(params.modulus_covers_dealings(), "q is inside the range of the detection lemma");
 
     // What the check really lets through for the mask dealing, without retrying.
     // (The acceptance test does not depend on the sharing degree; use a 4-party sharing.)
@@ -244,15 +247,53 @@ fn c1v2_decryption_noise_worst_case_dealers() {
     let spec = C1Params::P_R4096_SPEC_Q40;
     assert!(noise_margin(spec, 100, 33, 8.0, encs) > 0.8);
     let at_proven = noise_margin(spec, 100, 33, slack_192, encs);
-    assert!(at_proven < 0.4, "params.md's profile has margin {at_proven} at the proven slack");
+    assert!(at_proven < 1.0, "params.md's profile has margin {at_proven} at the proven slack");
 
     // The n = 2000 profile, 666 malicious committee members (IMPLEMENTATION_NOTES §5 predicts
     // 1.53, 1.25 and 1.05 bits).
     let n2000 = C1Params::P_R4096_N2000;
-    assert!(v3s::proven_slack(block.rows, block.dim, 192) <= n2000.gamma_dec);
+    assert!(slack_192.max(slack_p3) <= n2000.gamma_dec.min(n2000.gamma_key));
+    assert!(n2000.modulus_covers_dealings());
     for gamma in [8.0, slack_128, n2000.gamma_dec] {
         let margin = noise_margin(n2000, 2000, 666, gamma, encs);
         assert!(margin > 0.9, "P-R4096-N2000: {margin} bits at slack {gamma}");
+    }
+}
+
+/// The conditions (C1) to (C4) of theorem.md hold at the constants of the two profiles, with
+/// the tail allowance of the hint bound included in (C4).
+#[test]
+fn c1v2_theorem_conditions_hold_at_the_profiles() {
+    use crate::params::{NTRU_GS_BOUND, eta_zn};
+    for params in [C1Params::P_R4096, C1Params::P_R4096_N2000] {
+        let d = params.d;
+        let s = C1Params::post_proof_width(params.sigma_s_deal);
+        let p = C1Params::post_proof_width(params.sigma_p_deal);
+        let pp = C1Params::post_proof_width(params.sigma_p_prime_deal);
+        // (C1) the part of a dealt secret that the proof leaves hidden is a Gaussian.
+        assert!(s.min(p) >= 2f64.sqrt() * eta_zn(2 * d) && pp >= 2f64.sqrt() * eta_zn(d));
+        // (C2) identity smoothing under the trapdoor quality the reduction accepts.
+        let c2 = NTRU_GS_BOUND * (params.q as f64).sqrt() * eta_zn(2 * d);
+        assert!(pp >= c2, "{}: sigma'_p' = 2^{:.3} < 2^{:.3}", params.name, pp.log2(), c2.log2());
+        // (C3) the two halves of a mask.
+        let tilde = (p * p - pp * pp).sqrt();
+        assert!(tilde * pp / p >= eta_zn(d));
+        // (C4) Hint-RLWE.
+        let sigma0 = params.hint_rlwe_sigma0();
+        let need = 2f64.sqrt() * eta_zn(d);
+        eprintln!(
+            "{}: sigma'_s {s:.3}, sigma'_p 2^{:.4}, sigma'_p' 2^{:.4}, sigma~_p 2^{:.4}, B_hint 2^{:.4}, sigma_0 {sigma0:.6} (needs {need:.6}); (C2) allows a trapdoor up to {:.4} sqrt(q)",
+            params.name,
+            p.log2(),
+            pp.log2(),
+            tilde.log2(),
+            params.b_hint().log2(),
+            pp / (params.q as f64).sqrt() / eta_zn(2 * d),
+        );
+        assert!(sigma0 >= need, "{}: sigma_0 = {sigma0} < {need}", params.name);
+        // The width is the least one: half a percent less fails.
+        let narrower = C1Params { sigma_p_deal: params.sigma_p_deal * 0.995, ..params };
+        assert!(narrower.hint_rlwe_sigma0() < need);
     }
 }
 
@@ -474,12 +515,14 @@ fn gs_norm(f: &[Z], g: &[Z], q: f64) -> (f64, f64) {
     (norm2(f, g), second.sqrt())
 }
 
-/// Sample Falcon-type `(f, g)` of total norm about `1.17 sqrt(q)`, complete it to `(F, G)`, and
-/// check the equation and the basis quality. Returns `(||(f,g)||, GS norm, ||(F,G)||, attempts)`.
-fn ntru_trapdoor(params: C1Params, d: usize, slack: f64) -> (f64, f64, f64, usize) {
+/// The trapdoor generator of the reduction (theorem.md, Hyb3): sample Falcon-type `(f, g)` of
+/// total norm about `1.17 sqrt(q)`, keep it if the Gram-Schmidt norm of the basis is at most
+/// `NTRU_GS_BOUND sqrt(q)` (the constant of condition (C2)), complete it to `(F, G)`, and check
+/// the equation. Returns `(||(f,g)||, GS norm, ||(F,G)||, attempts)`.
+fn ntru_trapdoor(params: C1Params, d: usize) -> (f64, f64, f64, usize) {
     let q = params.q;
     let qf = q as f64;
-    let target = 1.17 * qf.sqrt();
+    let accept = crate::params::NTRU_GS_BOUND * qf.sqrt();
     let sampler = GaussianSampler::new(1.17 * (qf / (2.0 * d as f64)).sqrt());
     let ring = RingCtx::new(C1Params { d, ..params });
     let mut rng = ShakeRng::from_parts(&[b"ntru", &(d as u64).to_le_bytes()]);
@@ -492,7 +535,7 @@ fn ntru_trapdoor(params: C1Params, d: usize, slack: f64) -> (f64, f64, f64, usiz
         let g: Vec<Z> = gi.iter().map(|&x| Z::from(x)).collect();
         let (first, second) = gs_norm(&f, &g, qf);
         let gs = first.max(second);
-        if gs > target * slack {
+        if gs > accept {
             continue;
         }
         // h = g / f mod q exists: f is a unit of R_q.
@@ -524,17 +567,17 @@ fn ntru_trapdoor(params: C1Params, d: usize, slack: f64) -> (f64, f64, f64, usiz
 #[test]
 fn c1v2_ntru_trapdoor_small_degree() {
     let params = C1Params::P_R4096;
-    let target = 1.17 * (params.q as f64).sqrt();
+    let accept = crate::params::NTRU_GS_BOUND * (params.q as f64).sqrt();
     for d in [256usize, 512] {
-        let (fg, gs, big, attempts) = ntru_trapdoor(params, d, 1.05);
+        let (fg, gs, big, attempts) = ntru_trapdoor(params, d);
         eprintln!("d = {d}: ||(f,g)|| = {:.3} sqrt(q), GS = {:.3} sqrt(q), ||(F,G)|| = {:.3} sqrt(q), {attempts} attempt(s)",
             fg / (params.q as f64).sqrt(), gs / (params.q as f64).sqrt(), big / (params.q as f64).sqrt());
-        assert!(gs <= target * 1.05);
+        assert!(gs <= accept);
     }
 }
 
 /// tests.md R-12: a Falcon-type `(f, g, F, G)` at d = 4096 for the P-R4096 modulus, with
-/// `||T||_GS <= 1.17 sqrt(q) (1 + 0.05)`. Proof support only; the protocol never builds it.
+/// `||T||_GS <= NTRU_GS_BOUND sqrt(q)`. Proof support only; the protocol never builds it.
 /// Ignored by default (about a minute of big-integer arithmetic); the recorded run is in
 /// docs/reports/pqtr-c1-v2.md.
 #[test]
@@ -543,7 +586,7 @@ fn c1v2_ntru_trapdoor_d4096_reduction_object() {
     let params = C1Params::P_R4096;
     let sqrt_q = (params.q as f64).sqrt();
     let t0 = std::time::Instant::now();
-    let (fg, gs, big, attempts) = ntru_trapdoor(params, 4096, 1.05);
+    let (fg, gs, big, attempts) = ntru_trapdoor(params, 4096);
     eprintln!(
         "d = 4096, q = {}: ||(f,g)|| = {:.4} sqrt(q), ||T||_GS = {:.4} sqrt(q), ||(F,G)|| = {:.2} sqrt(q), {attempts} attempt(s), {:?}",
         params.q,
@@ -552,5 +595,5 @@ fn c1v2_ntru_trapdoor_d4096_reduction_object() {
         big / sqrt_q,
         t0.elapsed()
     );
-    assert!(gs <= 1.17 * sqrt_q * 1.05);
+    assert!(gs <= crate::params::NTRU_GS_BOUND * sqrt_q);
 }

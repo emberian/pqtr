@@ -256,3 +256,71 @@ Separately, for the L22 profiles: the trinomial ring has a larger expansion fact
 - **Quantum cost models.** All figures are classical.
 - **The ring-structured attacks of §8** are not costed for any instance.
 - **mmCipher**: no correctness bound and no parameter search for N_max = 2,048.
+
+## 10. C1 v2 at the constants of `params.rs` (2026-12-22)
+
+Both profiles of `crates/pqtr-c1/src/params.rs` as of 2026-12-22 (`gamma_key = gamma_dec = 12.6`; `sigma_p_deal` = 142,401,000,000 for P-R4096 and 19,938,100,000 for P-R4096-N2000). Same estimator, commit and cost models as §3 and §7: SageMath 10.9, `malb/lattice-estimator` at `6876cd0`, `rerun/est.py` (MATZOV with the GSA shape; Core-SVP = `RC.ADPS16`), `rerun/ntru_gen.py` for NTRU. Instance lists are `rerun/specs/c1v2_*.json`, raw outputs `rerun/out/c1v2_*.jsonl`. For C1 v2 this section also covers the first two entries of "Not done" above. What replaces what:
+
+- **MSIS.** §3 ran it at 2B_z = 2^54.6 (`v2/params.md`'s B_z). `KeyValid` enforces `Setup::b_z()`; the kernel vector has norm at most 2·`b_z()`. `v2/scripts/decfail.py` computes `b_z()` with the operations of `params.rs` (`key_norms`; `--check-params` compares its constants with the source): 2·b_z = 4.489198452098656·10^16 = 2^55.32 at (n, f) = (100, 33) and 9.75374285205942·10^16 = 2^56.44 at (2000, 666).
+- **Key RLWE.** §3 ran it at σ0 = 3.147. `C1Params::hint_rlwe_sigma0()`, recomputed in Python with the formulas of `params.rs`, is 3.14683369 (P-R4096) and 3.14683008 (N2000), against the required √2·η̄(4096) = 3.14682371. The rows below are at those values; the figures equal the ones at 3.147 to two decimals.
+- **Ciphertext RLWE, P-R4096.** §3's rows are at q = 2305843009213554689 = 2^61 − 139263 = `0x1fff_ffff_fffd_e001`, the code's modulus, and σ_r = 1. Not rerun; repeated here.
+- **P-R4096-N2000** (q = 4611686018427322369 = 2^62 − 65535) had no run.
+
+### P-R4096, (n, f) = (100, 33), q = 2305843009213554689
+
+| Instance | Parameters as passed | MATZOV min | MATZOV per attack (bits) | Core-SVP: usvp / dual-hybrid | Raw output |
+|---|---|---|---|---|---|
+| key RLWE | `LWE.Parameters(n=4096, q, Xs=Xe=D(3.1468336926261036), m=4096)` | **245.88** (bdd) | usvp 246.94 (β=763), bdd 245.88 (β=758), bdd_hybrid 245.88, bdd_mitm_hybrid 585.73, dual 250.41, dual_hybrid 246.60, arora-gb ∞, bkw n/a | 222.80 (β=763) / 221.63 (β=759) | `c1v2_ek_sigma0.jsonl` |
+| ciphertext RLWE, u0 only | `LWE.Parameters(n=4096, q, Xs=Xe=D(1.0), m=4096)` | **229.83** (dual_hybrid) | usvp 232.13 (β=710), bdd 231.16, bdd_hybrid 231.17, bdd_mitm_hybrid 534.14, dual 235.31, dual_hybrid 229.83 (β=698), arora-gb ∞, bkw 693.88 | 207.32 (β=710) / 204.74 (β=701) | `v2_ct_u0.jsonl` (§3) |
+| ciphertext RLWE, all samples at σ_r | `LWE.Parameters(n=4096, q, Xs=Xe=D(1.0), m=12544)` | **229.83** (dual_hybrid) | as the row above | 207.32 / 204.74 | `v2_ct_full.jsonl` (§3) |
+| MSIS on [1 \| a \| b − β] at 2·b_z | `SIS.Parameters(n=4096, q, length_bound=4.489198452098656e16, m=12288, norm=2)` | **299.42** (SIS.lattice, β=950, d=9033) | lattice 299.42 | 277.40 / — | `c1v2_msis_bz.jsonl` |
+| NTRU, TrapGen's (f, g) | `NTRU.Parameters(n=4096, q, Xs=Xe=D(19629342.72))`, σ = 1.17·√(q/2n) | no attack found | `primal_usvp` ∞, `primal_dsd` ∞ (no solution with β ≤ 1754) | — | `ntru.jsonl` (§7) |
+
+### P-R4096-N2000, (n, f) = (2000, 666), q = 4611686018427322369
+
+| Instance | Parameters as passed | MATZOV min | MATZOV per attack (bits) | Core-SVP: usvp / dual-hybrid | Raw output |
+|---|---|---|---|---|---|
+| key RLWE | `LWE.Parameters(n=4096, q, Xs=Xe=D(3.146830075444105), m=4096)` | **241.24** (bdd) | usvp 242.45 (β=747), bdd 241.24 (β=742), bdd_hybrid 241.24, bdd_mitm_hybrid 566.95, dual 245.67, dual_hybrid 242.07, arora-gb ∞, bkw n/a | 218.12 (β=747) / 216.96 (β=743) | `c1v2_n2000_ek_sigma0.jsonl` (at 3.147: `c1v2_n2000_ek.jsonl`, same figures but bdd_mitm_hybrid 566.98) |
+| ciphertext RLWE, u0 only | `LWE.Parameters(n=4096, q, Xs=Xe=D(1.0), m=4096)` | **226.03** (dual_hybrid) | usvp 228.18 (β=696), bdd 227.09 (β=691), bdd_hybrid 227.10, bdd_mitm_hybrid 515.57, dual 231.15, dual_hybrid 226.03 (β=684), arora-gb ∞, bkw 704.71 | 203.23 (β=696) / 200.60 (β=687) | `c1v2_n2000_ct_u0.jsonl` |
+| ciphertext RLWE, all samples at σ_r | `LWE.Parameters(n=4096, q, Xs=Xe=D(1.0), m=12544)` | **226.03** (dual_hybrid) | identical to the row above, attack by attack | 203.23 / 200.60 | `c1v2_n2000_ct_full.jsonl` |
+| MSIS on [1 \| a \| b − β] at 2·b_z | `SIS.Parameters(n=4096, q, length_bound=9.75374285205942e16, m=12288, norm=2)` | **291.29** (SIS.lattice, β=921, d=8999) | lattice 291.29 | 268.93 / — | `c1v2_msis_bz.jsonl` |
+| NTRU, TrapGen's (f, g) | `NTRU.Parameters(n=4096, q, Xs=Xe=D(27760082.70))`, σ = 1.17·√(q/2n) | no attack found | `primal_usvp` ∞, `primal_dsd` ∞ (no solution with β ≤ 1754) | `primal_usvp` ∞, `primal_dsd` ∞ under ADPS16 | `c1v2_n2000_ntru.jsonl` |
+
+Notes.
+- **MSIS moved by 9.3 bits** for P-R4096 (308.68 → 299.42 MATZOV, 287.04 → 277.40 Core-SVP) because the bound went from 2^54.6 to 2^55.32. It is not the binding instance in either profile.
+- The same SIS bound on four columns, [1 | a | b | h_id] with m = 16384, which is the instance behind "two different keys that pass `KeyValid` for one identity", gives the same figures (the optimal sublattice dimension is about 9000): `c1v2_msis_variants.jsonl`.
+- `Setup::b_z()` adds the mask and the c1 term as 2·l_p² + 2·l_p·c1 + c1². With every malicious dealer's norm in p0 and c1 at ±β/2 in the direction of p0, the triangle inequality gives (√2·l_p + c1)², which is 4.6 % (n = 100) and 5.6 % (n = 2000) above `b_z()`. At twice that larger bound (2^55.40 and 2^56.53) MSIS is 298.29 / 276.23 and 289.89 / 267.47 bits (`c1v2_msis_variants.jsonl`).
+- **NTRU.** The estimator's `possibly_overstretched` flag is set, as for every row of §7; with the actual width the ratio of 2026/021 Eq. (33) is 2^9.83 above 1 for both moduli. The estimate is for independent Gaussian (f, g) at TrapGen's width, not for the law after TrapGen's acceptance test (below).
+
+### The trapdoor generator and condition (C2)
+
+`v2/scripts/ntru_gs.py`; outputs in `v2/scripts/out/`.
+
+- (C2) is σ′_{p′} ≥ γ_T·√q·η̄(8192) with η̄(8192) = 2.233017 and σ′_{p′} = `sigma_p_prime_deal`/√2.5 = 2^32 (2^32.5). The largest γ_T it admits is 1.266639 for both profiles.
+- `ntru_gs.py replay` rebuilds the generator's SHAKE256 stream and table sampler. Its first candidate for P-R4096 is the basis of the recorded R-12 run (‖(f, g)‖ = 1.1687·√q, ‖T‖_GS = 1.1958·√q); for the N2000 modulus the first candidate has ‖T‖_GS = 1.1981·√q. Of the first 200 candidates of each stream, 177 and 185 are within 1.24·√q.
+- Distribution over 2 × 20,000 candidates per modulus (`ntru_gs.py sample`, seeds 1 and 2, coefficients drawn as rounded normals): median 1.204·√q, 1 % quantile 1.170, 99 % quantile 1.30 to 1.32, largest 3.58.
+
+  | bound on ‖T‖_GS / √q | within, P-R4096 modulus | within, N2000 modulus |
+  |---|---|---|
+  | 1.17 | 1.2 % | 1.2 % |
+  | 1.2285 (= 1.17·1.05, the earlier acceptance rule) | 80.5 % | 80.1 % |
+  | 1.24 (`NTRU_GS_BOUND`) | 88.5 % (35,398 of 40,000) | 88.1 % (35,245 of 40,000) |
+  | 1.25 | 92.6 % | 92.5 % |
+  | 1.2666 (the most (C2) admits) | 96.3 % | 96.2 % |
+
+- NTRUSolve has no solution when the resultants of f and g share a prime. Both are even when f(1) and g(1) are even: one candidate in four (49 and 50 of the 200 replayed). A common odd prime needs a prime p ≡ 1 (mod 8192), the smallest being 40961; summing (1 − (1 − 1/p)^d)² over them gives 1.7 %. In 400 sampled candidates, 95 had both resultants even and 1 more shared an odd prime below 2^21 (`ntru_gs.py solvable`).
+- So TrapGen with the rule "‖T‖_GS ≤ 1.24·√q, f a unit, NTRUSolve succeeds" keeps about 65 % of its candidates: 88.3 % pass the norm test and 73.7 % of those have coprime resultants.
+- Wider secrets tighten the norm: at 1.19, 1.20 and 1.22 in place of 1.17 the share within 1.24·√q is 95.4 %, 97.0 % and 96.7 % (`out/ntru_gs_alpha*.txt`). Not adopted; it would change the width in the NTRU assumption.
+
+### Decryption failure
+
+`v2/scripts/decfail.py` (output `v2/scripts/out/decfail.txt`) replaces the extrapolated figure (root-mean-square noise times 13.93 plus 2^(ν_v − 1)) by a Chernoff bound on the laws the code samples from. For a key fixed independently of the encryption coins, with ‖z‖₂ ≤ `b_z()`, |c0|∞ ≤ M and ‖z3‖₂ ≤ (f·γ + 1.5·√(f+1))·σ_p′,deal·√d, the probability that an honestly made ciphertext decrypts wrongly is at most:
+
+| | no assumption on the rounding errors | rounding errors independent and uniform (hypothesis (H) of the script) | largest slack γ with 2^-128 (no assumption / under (H)) |
+|---|---|---|---|
+| P-R4096, γ = 12.6 | 2^-159.9 | 2^-412.9 | 14.56 / 55.94 |
+| P-R4096-N2000, γ = 12.6 | 2^-201.2 | 2^-346.4 | 17.64 / 37.90 |
+
+The norm check alone gives no bound: a vector of norm `b_z()` concentrated in c0 or in z3 is multiplied by rounding errors of size 2^32 or 2^4 (2^1 at n = 2000). The statement and the steps of its proof are in the docstring of `decfail.py`; `decfail.py --selftest` checks the noise identity against a transcription of `kem_encrypt` and `kem_decaps_raw` at degree 32.
+
+**Note added by the proof lane, 2026-12-22, after this section was written.** `Setup::b_z()` now is the triangle bound named above ((√2·l_p + c1)² in place of 2·l_p² + 2·l_p·c1 + c1²): b_z = 2^54.40 and 2^55.53. The rows in force are therefore the "triangle bound" variants of this section: MSIS 298.29 / 276.23 (P-R4096, 2·b_z = 2^55.40) and 289.89 / 267.47 (P-R4096-N2000, 2^56.53); decryption failure (A) 2^-142.5 and 2^-177.0. `docs/c1/v2/params.md` §7 carries them.

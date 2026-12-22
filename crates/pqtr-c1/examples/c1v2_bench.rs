@@ -72,7 +72,7 @@ fn single_party_dealing_costs(setup: &Setup) {
         let mut rng = ShakeRng::from_parts(&[b"bench-single", label.as_bytes()]);
         let t0 = Instant::now();
         let secrets = dealing::sample_secrets(&spec, &shamir, &mut rng);
-        let dealt = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, [0; 32], &mut rng);
+        let dealt = dealing::deal(&spec, &shamir, &keys[dealer], &secrets, None, &mut rng);
         println!("op.{label}_deal_s = {:.3} (one dealer, one thread)", t0.elapsed().as_secs_f64());
         let t0 = Instant::now();
         let reps = 5;

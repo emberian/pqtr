@@ -21,7 +21,7 @@ use crate::release::{SharePoint, VkMsg};
 use crate::ring::RingCtx;
 use crate::shamir::{DecodeError, ShamirCtx};
 use crate::v3s;
-use crate::validator::{DkgError, Evidence, Extension, NetMsg, Out, SaltReveal, Validator};
+use crate::validator::{DkgError, Evidence, Extension, NetMsg, Out, Validator};
 use pqtr_core::{keccak, sig};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -553,30 +553,18 @@ impl Sim {
     }
 
     /// The DKG (spec §4). `vk_hook` lets the adversary replace a corrupt validator's `vk`
-    /// message after seeing the honest ones; `salt_hook` lets it withhold a salt.
+    /// message after seeing the honest ones.
     #[allow(clippy::type_complexity)]
     pub fn run_dkg_with(
         &mut self,
         hooks: &mut DealingHooks,
-        mut salt_hook: Option<&mut dyn FnMut(usize) -> bool>,
         mut vk_hook: Option<&mut dyn FnMut(&Sim, usize, &[Arc<Signed<VkMsg>>], Signed<VkMsg>) -> Option<Signed<VkMsg>>>,
     ) -> (DealingReport, Vec<Arc<Signed<VkMsg>>>, Result<(), DkgError>) {
         let spec = DealingSpec::dkg(&self.setup);
         let report = self.run_dealing(&spec, hooks);
-        // Round 2 also carries the salt reveals; they depend on nothing but the commitments.
-        let mut salts: Vec<Arc<Signed<SaltReveal>>> = Vec::new();
-        for v in &self.validators {
-            let reveal = !self.corrupt.contains(&v.index)
-                || salt_hook.as_mut().map(|h| h(v.index)).unwrap_or(true);
-            if reveal {
-                salts.push(Arc::new(v.dkg_salt_reveal()));
-            }
-        }
         let threads = self.threads;
-        let headers = &report.headers;
-        let salts_ref = &salts;
         let produced: Vec<Result<Signed<VkMsg>, DkgError>> =
-            par_map_mut(&mut self.validators, threads, |_, v| v.dkg_round4(headers, salts_ref));
+            par_map_mut(&mut self.validators, threads, |_, v| v.dkg_round4());
         let mut vks: Vec<Arc<Signed<VkMsg>>> = Vec::new();
         let mut corrupt_vks = Vec::new();
         for (i, m) in produced.into_iter().enumerate() {
@@ -602,7 +590,7 @@ impl Sim {
     }
 
     pub fn run_dkg(&mut self) -> DealingReport {
-        let (report, _, res) = self.run_dkg_with(&mut DealingHooks::default(), None, None);
+        let (report, _, res) = self.run_dkg_with(&mut DealingHooks::default(), None);
         res.expect("an honest DKG completes");
         report
     }

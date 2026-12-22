@@ -33,6 +33,16 @@ The audit of `crates/pqtr-c1` at `bffd646` (`c1v2-audit/audit.md`, findings P0-1
 | 16 | Dec decodes v − u·z | Dec first removes the mean of the rounding terms (§10) | Found while measuring the n = 2000 noise; the audit confirmed the fix |
 | 17 | (unstated) | A profile is used only for the (n, f) it was derived for; each validator counts its releases against Q; the encryptor draws the KEM seed itself (§10, params.md) | P2 |
 
+### 0.2 Revision with the written-out proof (2026-12-22)
+
+| # | Before | Now | Reason |
+|---|---|---|---|
+| 18 | a, t from the dealers' committed salts | **a, t from the public label (chain_id, epoch, roster)**; no salt in the header, no reveal message (§4 step 1) | theorem.md §5; audit P2-8 |
+| 19 | vk_i "broadcast" with no order stated | vk_i only after the DKG transcript has closed (§4 step 4) | theorem.md §5 |
+| 20 | V3S norm from ENP24 Lemma 2 / 2026/1920 Lemma 4.1, outside its modulus range for the masks; B_R from a Gaussian-matrix formula | **Norm from a detection lemma whose modulus condition is q ≥ 40·b, with no dimension in it; B_R a proved bound**; `Setup::try_new` refuses a profile outside the range (theorem.md Lemmas D and R) | IMPLEMENTATION_NOTES A1, A2 |
+| 22 | each validator counts its ζ against Q | **ζ only for pool indices below Q** (`Setup::pool_within_budget`) | a per-validator count lets the network spread the counts over (n − f)·Q heights, each of which gives a hint (theorem.md Lemma Q) |
+| 21 | (C4) checked without the tail of the hint bound; (C2) written with 1.17·√q | σ_p,deal is the least width meeting (C4) with the tail; (C2) uses the bound γ_T = 1.24 that the reduction's trapdoor generator enforces | params.md §7 |
+
 ## 1. Threshold decision: t = f+1, and what it buys and costs
 
 Setting: n ≥ 3f+1 validators, at most f Byzantine (the consensus bound). The sharing degree is t−1 = f.
@@ -85,7 +95,8 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
 
 ## 4. DKG (per epoch)
 
-1. **Seeds.** Commit-reveal salt over the qualified dealer set gives ρ_a, ρ_t; a = H_a(ρ_a), t = H_t(ρ_t) [READ ENP24 Alg. 7–9 pattern].
+1. **Seeds.** ρ = H(chain_id, epoch, roster digest); ρ_a and ρ_t are derived from ρ; a = H_a(ρ_a), t = H_t(ρ_t). They are public and fixed before any dealing, and no DKG message enters them (`validator::public_seeds`).
+   - Until 2026-12-22 the seeds were a hash of salts that the qualified dealers committed and revealed (ENP24's pattern, Alg. 7–9). A corrupt dealer then chose among up to 3^f seeds after the honest dealings were on the channel, the reduction of Theorem 1 had no fixed a to embed its challenge in, and an honest validator that saw a different set of reveals published its vk under another a, which gives its share away (theorem.md §5).
 2. **Dealing.** Each dealer j samples s_j, s′_j ← D_{R, σ_s,deal} and deals degree-f Shamir shares at nonzero points α_i, with an ENP24 V3S proof.
    - It uses l_V3S = 384 ternary projections.
    - The Fiat–Shamir challenge is H_R("c1v2/dkg", epoch, j, root_j).
@@ -97,7 +108,7 @@ Without per-share verification, f+1 is the largest robust threshold [INFERRED].
      - What becomes public: an honest i opens an envelope only when a dealer committed to a bad one, so every published key is between two validators of whom one is corrupt. **No share dealt by an honest dealer to an honest validator ever appears in a transcript, whatever messages are late.** A dealer never opens a share in public (ENP24's footnote variant "the dealer answers by broadcasting the share of the plaintiff" would publish an honest share whenever an envelope is late).
    - Qualified set: V_dkg, |V_dkg| ≥ n − f.
 3. **Aggregation.** [s]_i = Σ_{j∈V_dkg} [s_j]_i, and likewise [s′]_i.
-4. **Verification shares.** Each validator broadcasts the signed value vk_i := [s′]_i + a·[s]_i ∈ R_q.
+4. **Verification shares.** After the dealing session has closed and V_dkg is final, each validator that holds a share of every qualified dealer broadcasts the signed value vk_i := [s′]_i + a·[s]_i ∈ R_q. No honest validator sends vk_i earlier: it is the first message that depends on a·s + s′, and the corrupt dealers' part of the key must be fixed before it is visible (theorem.md §5).
 5. **Public key (fixes P0-1).** Let P_B be the unique polynomial of degree ≤ f that agrees with at least 2f+1 of the broadcast vk_i.
    - Decoding: Berlekamp–Welch or Gao over all received vk_i, accepted only if the agreement is ≥ 2f+1.
    - Then b := β − P_B(0).

@@ -1,0 +1,39 @@
+params.rs agrees with this script
+== P_R4096  (n = 100, f = 33, d = 4096, q = 2305843009213554689 = 2^61.000000)
+  sampler at sigma_r = 1: support |x| <= 15, variance 0.999999788768, sub-Gaussian proxy v = 1.000024843364; largest distance of a table entry from D_Z,sigma: 2^-186.3
+  slack gamma = 12.6: B_z = 2^54.3971 (2 B_z = 2^55.3971), B_3 = 2^47.3907, M = 2048, tau = (q-1)/4 = 2^59.0000
+  u1 rounding (nu = 33): mu_1 = 4294967295.5, w_1 = 1.84467e+19  [mu from |delta - 1/2| <= 2^(nu-1) - 1/2]
+  u2 rounding (nu = 5): mu_3 = 13.353851, w_3 = 272.250410  [mu exact over all x; largest at x = 13 mod 2^5 (x = 13, at the edge of [0, q))]
+  (A) no assumption: Lam = 2^57.6729 = 2^55 + 3.603e+16 + 1.577e+17 + 1, sqrt(W) = 2^54.4092, (tau - Lam)/sqrt(W) = 14.493
+      failure probability per ciphertext <= 2^-142.5
+  (B) under (H):     sqrt(W) = 2^54.4009, tau/sqrt(W) = 24.236, optimal s = 9.571e-16, failure probability per ciphertext <= 2^-369.5
+  largest slack with x >= 128: (A) 13.52, (B) 48.98
+     gamma =  4.75: (A) x =   331.3   (B) x =   505.7   B_z = 2^54.176
+     gamma =  8.00: (A) x =   236.7   (B) x =   441.7   B_z = 2^54.272
+     gamma =  9.13: (A) x =   209.8   (B) x =   422.2   B_z = 2^54.303
+     gamma = 11.05: (A) x =   170.0   (B) x =   391.8   B_z = 2^54.356
+     gamma = 12.46: (A) x =   144.8   (B) x =   371.4   B_z = 2^54.393
+     gamma = 12.60: (A) x =   142.5   (B) x =   369.5   B_z = 2^54.397
+     gamma = 15.64: (A) x =    98.8   (B) x =   330.9   B_z = 2^54.474
+     gamma = 20.60: (A) x =    49.5   (B) x =   279.4   B_z = 2^54.592
+  keys with ||z||_2 <= B_z and |c0|_inf <= M but no bound on z3:   (A) none   (B) none
+  keys with ||z||_2 <= B_z and ||z3||_2 <= B_3 but no bound on c0: (A) none   (B) none
+== P_R4096_N2000  (n = 2000, f = 666, d = 4096, q = 4611686018427322369 = 2^62.000000)
+  sampler at sigma_r = 1: support |x| <= 15, variance 0.999999788768, sub-Gaussian proxy v = 1.000024843364; largest distance of a table entry from D_Z,sigma: 2^-186.3
+  slack gamma = 12.6: B_z = 2^55.5299 (2 B_z = 2^56.5299), B_3 = 2^52.2023, M = 2048, tau = (q-1)/4 = 2^60.0000
+  u1 rounding (nu = 33): mu_1 = 4294967295.5, w_1 = 1.84467e+19  [mu from |delta - 1/2| <= 2^(nu-1) - 1/2]
+  u2 rounding (nu = 2): mu_3 = 0.566838, w_3 = 6.250062  [mu exact over all x; largest at x = 0 mod 2^2 (x = 0, at the edge of [0, q))]
+  (A) no assumption: Lam = 2^58.0387 = 2^56 + 3.603e+16 + 1.88e+17 + 1, sqrt(W) = 2^55.5666, (tau - Lam)/sqrt(W) = 16.058
+      failure probability per ciphertext <= 2^-177.0
+  (B) under (H):     sqrt(W) = 2^55.5388, tau/sqrt(W) = 22.027, optimal s = 3.954e-16, failure probability per ciphertext <= 2^-304.4
+  largest slack with x >= 128: (A) 16.10, (B) 33.45
+     gamma =  4.75: (A) x =   369.1   (B) x =   467.7   B_z = 2^55.231
+     gamma =  8.00: (A) x =   271.6   (B) x =   387.9   B_z = 2^55.362
+     gamma =  9.13: (A) x =   244.4   (B) x =   364.7   B_z = 2^55.405
+     gamma = 11.05: (A) x =   204.4   (B) x =   329.5   B_z = 2^55.475
+     gamma = 12.46: (A) x =   179.3   (B) x =   306.6   B_z = 2^55.525
+     gamma = 12.60: (A) x =   177.0   (B) x =   304.4   B_z = 2^55.530
+     gamma = 15.64: (A) x =   133.6   (B) x =   262.6   B_z = 2^55.632
+     gamma = 20.60: (A) x =    84.0   (B) x =   210.2   B_z = 2^55.784
+  keys with ||z||_2 <= B_z and |c0|_inf <= M but no bound on z3:   (A) none   (B) 2^-134.1
+  keys with ||z||_2 <= B_z and ||z3||_2 <= B_3 but no bound on c0: (A) none   (B) none

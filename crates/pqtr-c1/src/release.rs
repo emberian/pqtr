@@ -72,6 +72,9 @@ pub enum PoolError {
     /// This validator has sent as many ζ under the current master key as the parameter set
     /// budgets for (theorem.md C4). It sends no more until the key is replaced.
     BudgetExhausted,
+    /// This validator has no master public key or no long-term share: its DKG ended in an
+    /// error. It keeps the pool and sends no ζ.
+    NoMasterKey,
 }
 
 /// What the chain records about a finished Prep session: the pool and its qualified dealers.
