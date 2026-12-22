@@ -1,0 +1,32 @@
+
+running 1 test
+test tests_measure::measure_seat_n100 ... n = 100, f = 33, degree = 66, every seat deals, 1 slot; collusion threshold 66
+projection budget 4.9% of what a sign candidate accepts
+roster and setup: 0.0 s
+seat 0, one validator's work per key:
+  phase 1: sample, share to n seats, commit                     0.011 s cpu     0.009 s wall
+  phase 2: public post and n private openings                   0.000 s cpu     0.001 s wall
+  verdict on phase 2 (n dealers' fingerprint functionals)       0.000 s cpu     0.029 s wall
+  phase 3: check n openings against commitments and posts       0.039 s cpu     0.006 s wall
+  verdict on phase 4 (projection matrix)                        0.000 s cpu     0.001 s wall
+  phase 5: signed sums under 128 candidates, commit             0.000 s cpu     0.003 s wall
+  phase 6: release fingerprint, projection, its fingerprint     0.001 s cpu     0.011 s wall
+  verdict on phase 6                                            0.000 s cpu     0.038 s wall
+  phase 7: check n dealers' fingerprints and projections        0.000 s cpu     0.004 s wall
+  verdict on phase 8 (choice of signs)                          0.052 s cpu     0.001 s wall
+  at the verdict: key shares, erase                             0.000 s cpu     0.000 s wall
+projections: ||v||^2 from 649686 to 1029320 (mean 827392, a dealer is named above 2068480)
+signs: candidate 0 of 128; signed sum 2.18% of what is accepted (4002348764)
+per key, per dealer (signatures of 3309 B per post not counted):
+  sends privately           670.9 kB (6709 B to each seat)
+  receives privately        670.9 kB
+  posts, phase 1               33 B
+  posts, phase 2             1375 B (one polynomial per pool)
+  posts, phase 5               35 B (per pool)
+  posts, phase 6             6967 B (t, release fingerprint, projection; two polynomials per pool)
+  reads from the board      841.0 kB, and 1323.6 kB of signatures (four posts per seat)
+release: 2923 B per validator plus a 3309 B signature, verified in 0.15 ms; ciphertext 2808 B for an empty message
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 3.33s
+

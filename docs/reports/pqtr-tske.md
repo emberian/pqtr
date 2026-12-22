@@ -6,6 +6,175 @@ Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and t
 
 Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
 
+## The mutation list in full, an early release in either order, a layer's bytes as signed: 22 December 2026 (third round)
+
+Commits 1761ca8 (code, tests, mutation list) and the one that carries this text. Added by the lane that finished what the section below left open ("the finishing lane"). Where a statement below disagrees with this section, this section describes the code. The same commit carries another lane's change to the round keys (`RoundBook::layer` destroys the round's pads and seeds when it has made the layer; `Node::layer_for` takes no block): that lane's account is §12 of `docs/reports/pqtr-roundkey.md`, and nothing here is about it except the mutation table, which ran its entries too.
+
+### Answers first
+
+- **The surviving mutation was a lost test, not a changed rule** (§1). "EarlyRelease accepts a release carried one height later" changes what `Evidence::verify` accepts. Until d13297e a node chose its evidence by calling `verify` on every pair of a stored release and a decided block, so the tests saw the mutated rule through the node. Since d13297e a node compares for itself and `verify` is what a third party runs; no test gave `verify` a release carried at a legitimate height. The comparison was the same `≤` in all three places before and after. It is one function now (`is_early`), the test hands `verify` both kinds of carried release, and the entry is killed, with a second entry for the other direction.
+- **One thing about early releases was wrong and is changed** (§1): a node that received a release *after* the block that carried it early dropped it unjudged when the slot was more than two heights ahead of the node, or when the seat already had two releases of the slot there. It had the release and the block in hand. It judges such a release now, and still does not store it. `Evidence::verify`, the rule about what is evidence, is unchanged.
+- **The two entries that did not build are repaired and killed** (§2).
+- **The whole list** (§3): 158 entries, **158 killed, none survived, none failed to build**, on a copy of the committed tree, with the suite at 93 passed and 0 failed. The run before it, on the tree as the section below left it, was 141 killed, 1 survived, 2 not built, of 144.
+- **The audit rows B2 to B8** (§4): every fix has an entry that puts the old behaviour back, and each is killed. Two tests did not fail without their fix and are replaced or joined by ones that do: B3's recursion (the old test passes with the recursion back) and B7's round overflow (no test).
+- **A layer's bytes** (§5): `Layer::wire_len` counted limbs at 20 bits and short lengths; the encoding a vote signs writes limbs in 4 bytes and lengths in 8. It is now the length of that encoding. The round-key part of a precommit is 2,896 B at n = 100 and 51,064 B at n = 2000 (was reported as 2,234 and 38,039). The pad grants per validator per epoch are what they were (3.3 MB, 66.5 MB).
+- **The two measurements at n = 2000** (§6): one pass provided for, 1.16 s per key; a first pass that names a dealer, 1.21 s; the second pass on top, 0.21 s. The last figure did not repeat: two of four runs took 0.92 s and 1.35 s for it.
+- **Not done** (§8): the list of §8 of the section below, unchanged; the paper texts that quote the old layer sizes; a cause for the spread of the second-pass timing.
+
+### 1. Early releases
+
+[READ `bft.rs` at 76f34c9, d13297e and now; RAN the tests and entries named]
+
+**What the entry plants.** In `Evidence::verify`, `EarlyRelease` accepts a release that a decided block carries at or below the slot's height. The entry makes that "at or below the height after the slot's". The height after is where an honest proposer carries the honest releases of a height, so under the mutation anyone convicts every honest seat.
+
+**Why it was killed at 76f34c9 and survived at 4df337c.**
+- At 76f34c9 `on_release` and `decide` built a `LosingRelease` and an `EarlyRelease` for every pair (stored release, decided block) and kept what `Evidence::verify` accepted. The mutated rule put honest seats into `node.evidence`, and `assert_evidence_names_only` failed in the random schedules.
+- d13297e (row B6) stopped the pairing: a node now finds an early release by its own comparison, in `decide` for the releases it holds and in `on_release` through the digests its kept blocks carried, and stores the evidence without running `verify` on it. The comparison then stood in three places and the entry changed one, the one no node calls.
+- No test called that one on a release carried at a legitimate height. `losing_and_early…` tries every honest release against every decided block, but its block of height 2 is a corrupt proposer's and carried the early release only; the random schedules run `verify` on what the node selected and nothing else.
+
+**Is the rule right?** [INFERRED] Yes, and it did not change.
+- *Never an honest seat.* An honest node signs a release of slot (h, o) inside `decide` of height h, and the release names the decided block and the digest of its certificate. A decided block of height h is that block, which existed before the release and cannot contain the digest of a message that contains its own hash. A decided block of a lower height was decided earlier still. So no decided block at or below h carries an honest release of a slot of h; the block of h + 1 does, and is not evidence.
+- *Never missing one.* A release is provably early only through a block that carries it: nothing else fixes when it existed. Every decided block at or below the slot's height that carries it convicts, with no bound on the distance between the two heights.
+
+**What changed.**
+- `is_early(carried, slot)` is the comparison, used by `Evidence::verify`, `on_release` and `decide`. An entry on it changes all three.
+- `losing_and_early…`: the block of height 2 also carries an honest release of height 1. `verify` must name seat 3 for the release of a slot of height 2 in that block and nobody for the honest one.
+- Entries: "EarlyRelease accepts a release carried one height later" (killed by that test and by both random-schedule tests) and the new "EarlyRelease misses a release carried at its slot's own height" (`<` for `≤`; killed by that test).
+
+**What a node records, which did change.** [READ; RAN `an_early_release_is_evidence_whichever_comes_first`]
+- The two orders. A node that holds the release when the carrying block is decided judges it in `decide`. A node that receives it afterwards judges it in `on_release` against the blocks it keeps. The second path had no test: its entry ("a release that arrives after the block that carried it is not judged") is killed by the new test and by none of `losing_and_early…`, `releases_are_checked_once…` and the random schedules.
+- **The defect.** In the second order `on_release` returned before it looked at the release when the slot was more than `HEIGHTS_AHEAD` above the node, or when the seat had `RELEASES_PER_SEAT` releases of the slot there (or one naming the same block). A corrupt proposer can carry a release of any later slot, and a seat can fill its own two places first. The node had both halves of the evidence and recorded nothing.
+- **Now** a release whose digest a kept decided block carries at or below its slot's height is judged before those bounds, once per seat and slot (a seat already accused of it is not looked at again). It is stored only if it would have been stored anyway, so the bounds of row B6 hold as they were. The new test covers both cases, and its three entries are in the table (§3).
+- **What a node still does not record**, and why that stays. If the release reaches a node only *before* the block that will carry it, and its slot is more than `HEIGHTS_AHEAD` ahead, the node drops it and has nothing to judge when the block is decided, unless the release reaches it again. Keeping such releases would be the unbounded store of row B6: two releases of about 6 kB per seat and slot, for every slot of every pool held. Whoever holds the release and the block can still convict: `verify` has no such bound. A node also keeps a carried digest only as long as the block (`DECIDED_KEPT` = 16 heights).
+- A release that is signed before the decision and never carried in a block at or below its height is not evidence of anything under this rule, as before; if it names another block than the decided one it is a `LosingRelease` at the decision.
+- Told to the proof lane: the rule of evidence is unchanged; what a node records gained the two cases.
+
+### 2. The two entries that did not build
+
+[RAN: both killed]
+
+| entry | replacement now | killed by |
+|---|---|---|
+| share released with the precommit instead of after the decision | the block is read from `self.cur.proposals[&round]`, where d13297e keeps proposals | `a_precommitted_block_that_loses_stays_sealed`, `six_rounds_without_round_keys_release_after_the_decision` |
+| layer rides on the prevote of a fresh proposal as well | `self.layer_for()` on the prevote of line 22 | `six_rounds_of_relocking_leave_the_losing_slot_sealed`, `random_byzantine_schedules_with_round_keys_never_open_a_losing_slot` |
+
+- Each plants the rule it planted before: a bare share leaves at the precommit; a sealed share leaves on a vote that locks nothing.
+- `scripts/mutation-sites.py` checks that the text to replace is in the sources. It cannot check the replacement, so an entry can go on naming a place and stop building. The runner reports that as NO BUILD and never as survived; the table below has a column for it.
+
+### 3. The whole list
+
+[RAN: `python3 -I crates/pqtr-tske/research/mutations.py --shard=K/8`, K = 0 to 7, eight copies of the tree of 1761ca8 on a build box, each with its own target directory; the copy was compared with the committed sources file by file before the run. Output: `research/mutations.out`]
+
+| file | entries | killed | survived | not built | no run |
+|---|---|---|---|---|---|
+| `bft.rs` | 53 | 53 | 0 | 0 | 0 |
+| `dkg.rs` | 44 | 44 | 0 | 0 | 0 |
+| `roundkey.rs` | 18 | 18 | 0 | 0 | 0 |
+| `validator.rs` | 17 | 17 | 0 | 0 | 0 |
+| `params.rs` | 13 | 13 | 0 | 0 | 0 |
+| `release.rs` | 8 | 8 | 0 | 0 | 0 |
+| `kem.rs` | 3 | 3 | 0 | 0 | 0 |
+| `pool.rs` | 1 | 1 | 0 | 0 | 0 |
+| `field.rs` | 1 | 1 | 0 | 0 | 0 |
+| **all** | **158** | **158** | **0** | **0** | **0** |
+
+- Every shard's control run after it restored the sources passed. No entry was skipped for a stale anchor (`scripts/mutation-sites.py`: 160 places, none stale; two entries change two places each).
+- **The run before this one**, by the lane of the section below on copies of 4df337c: 144 entries, 141 killed, 1 survived, 2 not built; the three are §1 and §2. Every one of the other 141 is killed again here.
+- **Where the 158 come from:** the 144; less one that the round-key lane dropped as the same mutation as another ("granted pads of a decided height are kept by the node"); plus that lane's four ("making a layer leaves the round's pads", "… the round's stand-in seed", "a second layer for a round is made again", "making a layer destroys nothing of the round"); plus eleven of this lane: the second early-release entry, three for what a node records of an early release when it arrives after the block, one for when it is held at the decision, five that revert audit fixes (§4), and the layer's wire length (§5).
+- No survivor is left to explain. What the list does not plant is in §4 (costs that no test observes) and in §6 of the section below (wipes of freed memory).
+
+### 4. The audit rows, each fix reverted
+
+[RAN: the entries are rows of the table of §3; the tests are in `tests_bft.rs` and `tests_audit.rs`]
+
+| Row | Entry that puts the old behaviour back | Test that fails with it |
+|---|---|---|
+| B2 | a vote of a later height is kept without its signature being checked | `messages_for_later_heights_are_checked_before_they_are_kept` |
+| B2 | a decision of a later height is kept without its certificate being checked | the same, and `a_certificate_below_quorum_releases_nothing` |
+| B2 | votes and proposals of any later height are kept | the same |
+| B2 | decisions of any later height are kept | `decisions_are_kept_for_the_next_heights_only` (new) |
+| B3 | every later decision is kept, and a decision applies the next from inside itself | `decisions_newest_first_are_applied_without_a_deeper_stack` (new): the test process dies of a stack overflow |
+| B4 | every distinct vote of a seat is kept in full; a seat's further prevoted values are recorded without bound; a seat holds a place in every round beyond the window; a seat is accused again for every pair | `a_seat_cannot_fill_a_node_with_votes` |
+| B4 | a prevote recorded by value does not count; a seat with more prevoted values than a node records counts only for those | `an_equivocators_votes_count_wherever_they_arrive` |
+| B5 | a block may carry any number of releases; a seat holds a place in every round beyond the window | `a_proposer_cannot_fill_a_node_with_proposals` |
+| B6 | a seat's releases of a slot are kept without bound; releases of decided heights are never dropped; a proposer carries releases whose share does not verify | `releases_are_checked_once_and_kept_per_seat_and_slot` |
+| B6 | releases of slots of any later height are kept | `a_release_of_a_slot_far_ahead_is_not_kept` (new) |
+| B7 | the proposer of height 0 subtracts one from its height | `the_first_proposer_of_a_chain_from_height_zero_carries_nothing`, in the debug profile |
+| B7 | a precommit timeout in the last round starts round 0 | `a_precommit_timeout_in_the_last_round_changes_nothing` (new) |
+| B8 | an opening is not checked for shape on receipt; a path of any depth passes the receipt check; no allowance on a dealer's channel | `an_opening_of_the_wrong_shape_is_refused_on_receipt` |
+
+- **B3.** `a_node_far_behind_catches_up_from_messages_in_any_order` passes with the recursion back, because five heights are five frames. The new test hands a node the valid decisions of 3000 heights newest first on a thread with 1 MiB of stack. With the fix it keeps eight, applies them with the decision of its own height, and takes the rest in ascending order. With the old shape (every later decision kept; `decide` applying the next one from inside itself) the thread overflows. The runner counts a test process that dies on a signal as a kill and prints the signal.
+- **B7, the subtraction.** In a release build the old code wrapped and carried nothing, so no test can fail there; the entry runs the test in the debug profile, after running it there without the mutation.
+- **B7, the round.** There was no test. Wrapping to round 0 is not harmless in a release build: the others' votes bring the node straight back to the last round, where it votes a second time. In the test it had prevoted nil on a timeout and then prevotes the proposal that arrived late: two prevotes of one honest seat in one round.
+- **What no entry reverts**, because nothing observable depends on it: the order of the cheap checks and the signature in `admit_vote` and `Evidence::verify` (rows B4, B6), and proposals stored with their hash (B5). Those are costs, and the tests do not count signature checks.
+- The runner (`research/mutations.py`) learned three things for this: an entry may change several places at once, an entry may ask for the debug profile, and a test process that dies on a signal is a kill.
+
+### 5. A layer's bytes
+
+[READ `roundkey.rs`; RAN `a_layers_wire_length_is_the_length_of_its_encoding`, `measure_layer_n100`, `measure_layer_n2000`]
+
+**What was wrong.** Since 0f19a09 the digest a vote signs is over `Layer::encode`, which writes every correction limb in 4 bytes and every list length in 8, so that no two layers share a signature. `Layer::wire_len` went on counting limbs at 20 bits and lengths of 2 and 4 bytes. The two measurements assert that the two agree and panicked; the saved outputs were from before.
+
+**What is on the wire** is the encoding that is signed: the crate has no other encoding of a layer and no decoder. `wire_len` is now its length, part by part. The test compares the two for 320 combinations of list lengths and for the layers a validator builds at n = 4, 7, 10 and 100; the entry that counts corrections at 20 bits again is killed by it.
+
+**Two more things the old outputs had wrong**, both in the measurement and not in the code. The sealed share is 32 bytes longer than the saved outputs say, because a vote share carries the salt of its leaf. And the measurement gave the share the Merkle path of a tree of 64 leaves, where the share tree of a 64-slot pool has 64 × 128 (one leaf per slot and sign candidate): 13 siblings, not 6. A release is now counted by `SignedRelease::wire_len`.
+
+| bytes | n = 100 (f = 33) | n = 2000 (f = 666) | was reported |
+|---|---|---|---|
+| seed and Merkle path (1,024 rounds) | 364 | 364 | 357 |
+| corrections, 8 + 52 per seat past 2f + 1 | 1,724 | 34,692 | 1,075; 21,680 |
+| tags, 8 + 8 per seat | 808 | 16,008 | 802; 16,002 |
+| **round-key part of a precommit** | **2,896** | **51,064** | 2,234; 38,039 |
+| sealed payload, one slot share (payload 3,050) | 3,106 | 3,106 | 2,846 |
+| sealed payload, two slot shares | 6,155 | 6,155 | 5,639 |
+| layer, one slot share | 6,002 | 54,170 | 5,080; 40,885 |
+| precommit with that layer (signature 3,309, header 48) | 9,359 | 57,527 | 8,437; 44,242 |
+| bare precommit | 3,357 | 3,357 | 3,357 |
+| release after the decision, with its signature | 6,424 | 6,424 | 6,168 |
+| bare precommit and signed release | 9,781 | 9,781 | 9,525 |
+| pad grants sent per validator per epoch | 3.3 MB | 66.5 MB | the same |
+
+**Which stated costs change.** [INFERRED from the table]
+- *Per validator per epoch: nothing.* The pad grants are 13 limbs of 20 bits per pair and enumerated round, 32.5 B, sent once and privately. They are in no layer and no signature. The figure is computed from the limb count: the crate has no encoder for a grant either, and `RoundBook::receive` takes only reduced limbs, so 20 bits a limb is what a grant needs.
+- *Per vote.* The round-key part is 380 + 52 (n − 2f − 1) + 8n bytes, about 25.3 B per validator for large n (was 18.8).
+- At n = 100 a precommit with its layer is still smaller than a bare precommit and a signed release, by 422 B (was 1,088).
+- The two are equal near n = 115 (was 155): the round-key part must stay under 3,318 B.
+- At n = 2000 a precommit with its layer is 17 times a bare one (was 13): 2000 of them are 115 MB per round for each validator (was 88 MB), against 6.7 MB of bare precommits and 12.8 MB of releases.
+- Times, alone on one isolated core, one run each: a layer is built in 0.2 ms at n = 100 and 36 ms at n = 2000, and opened in 0.1 to 0.2 ms and 1.9 ms after the first of a seat set (0.3 to 0.7 ms and 10 ms for the first). The 36 ms is the n − 2f − 1 corrections, each an interpolation through 2f + 1 pads of 13 limbs.
+- **Not taken:** limbs at 20 bits on the wire. `Vote::verify` now refuses a layer with an unreduced limb before it hashes anything, so a packed encoding would be injective on every layer that is accepted, and 13.0 kB shorter at n = 2000. It needs a decoder that refuses what `well_formed` refuses, and the digest would then cover fewer bytes than the struct holds. Nobody has asked for it.
+- Outputs: `research/measure-layer-n100.out`, `-n2000.out`. Texts that still quote the old figures are listed in §8.
+
+### 6. The measurements at n = 2000
+
+[RAN; the conditions of §5 of the section below: one x86 core at 4.0 GHz, isolated, wall time]
+
+| | n = 2000 | runs |
+|---|---|---|
+| one pass provided for: work per key | 1.16 s | 1.165 s and 1.155 s, each alone on its core; 1.372 s with three such processes on the three isolated cores |
+| two passes, seat 1 named in the first: first pass | 1.21 s | 1.210 s; 1.405 s; 1.416 s and 1.445 s (two of three in parallel) |
+| the second pass on top | 0.21 s | 0.212 s and 0.217 s; 0.920 s; 1.349 s |
+| a dealer posts in phase 6, two passes / one | 83,024 / 82,992 B | exact |
+| second pass: a dealer's hint; its row from the named dealer | 27,144 B; 6,844 B | exact |
+| second pass: read from the board | 68.0 MB more | exact |
+
+- The cells of the tables below carry the first run of each kind, with these figures beside it.
+- **The times at this size are good to about 20%, and the second pass is not settled.** Phase by phase the four runs with a named dealer agree within 2% except where one run takes several times longer in one or two phases: phase 7 in one (0.355 s against 0.168 s), the dealer's phase-6 post in the two parallel ones (0.13 to 0.16 s against 0.03 s), and the second pass's check of n hints in two (0.59 and 0.62 s against 0.058 s). The 1.21 s is the one first pass without such a phase, and the 0.21 s the two second passes without one.
+- [INFERRED, not measured] The slow phases are not the arithmetic: the same binary on the same pinned core does the same work. When the slowest run was taken the host had under 1 GB of memory available and was swapping, with other projects' jobs holding 68 GB; the second pass maps memory afresh for 2000 hints and 2000 rows. No run counted page faults, so this is a guess with one observation behind it.
+- With three processes of this size at once on the three isolated cores the figures were 15 to 20% higher (one run of each kind). The three cores share a 16 MB cache and the memory bus; I did not separate the two. The figures of the section below for n = 2000 were taken with one or two such neighbours.
+- Outputs: `research/measure-seat-one-pass-n2000.out` (1.165 s), `measure-seat-named-n2000.out` (first pass 1.210 s, second 0.920 s) and `measure-seat-named-n2000-repeat.out` (1.416 s, 0.212 s). The raw outputs behind the "before" and "kernels" columns of the section below are now saved too: `measure-seat-before-n*.out`, `measure-seat-kernels-n*.out`.
+
+### 7. Housekeeping
+
+- The earlier lane's copies of c9b46be, d863c4d, 9c7077f and 4df337c on the two build boxes, with their build trees, and the four source copies they were made from are removed (about 600 MB), each after its listing was read and when no process had its directory or a file of it open. The bench host's quiet mode was left on while another lane's benchmark ran under it; its own timer has since ended it.
+- `cargo test --release -p pqtr-tske --lib -- --skip measure` on the same copy: **93 passed, 0 failed**, 14 measurements filtered out. [RAN; count checked] It was 85 at 4df337c: six new tests of this lane and two of the round-key lane. The conformance tests were not run: their runner is not on the build boxes, and the round-key lane's change to `crates/pqtr-conformance/tests/tm/mod.rs` was compiled only.
+
+### 8. What remains
+
+- Everything in §8 of the section below: the per-dealer degree-test challenge, the scalar products of public values, the three `bft.rs` items, the authentication layer, the constant-time review, more than one named dealer.
+- **Texts that quote the old layer sizes**, for their owners: `papers/tske/main.tex` ("a precommit at n = 100 is 8,437 bytes"), the layer table and the paragraph after it in the earlier draft of paper 1 (`papers/consensus-release`: 2,234; 38,039; 8,437; 44,242; 9,525; "near n = 155"; "about 13 times"), `docs/reports/pqtr-roundkey.md` §0 item 5 and §7, and two critique files under `papers/critiques`. The corrected table is in both papers' `OUTLINE-NOTES.md`.
+- **The second-pass time at n = 2000** wants a run that counts page faults per phase, on a host with memory to spare.
+- **What a node does not record of an early release** (§1): a release seen only before the block that carries it, for a slot more than two heights ahead.
+
 ## A target the setup enforces, shared kernels, one challenge for all dealers, bounded stores: 22 December 2026 (later)
 
 Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that carries this text. Added by the lane that followed the one below, with a second lane for the consensus and release files ("the audit lane"; its commits are d13297e and 665c4d7). Where a statement below disagrees with this section, this section describes the code. "The audit" is `docs/reports/input-audit-2026-12-22.md`, pqtr-tske section; "the proof lane" is the Isabelle lane, which was told every rule and constant named here with its commit.
@@ -17,7 +186,7 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 - **The kernels are `pqtr-arith`'s and the old code is gone** (§3), with every value unchanged. On a quiet core this alone moves one validator's work per key at n = 2000 from 2.18 s to 2.04 s: the receiver's and the dealer's parts fall by 2 to 4 times, and the board check gets slower (1.24 s to 1.46 s), because the scalar product is now a Barrett product without a branch.
 - **The common challenge is built, in the commit-then-open form, and holds up** (§4). With it one validator's work per key at n = 2000 is **1.31 s** (2.18 s before this round), the board check 0.77 s (1.24 s), the receiver's check of n dealers 0.17 s (0.52 s).
 - **What is left of the work is one thing** (§5): the degree-test challenge of phase 2 is still drawn per dealer, and that is 0.64 s of the 1.31 s. Not changed; the proof lane has been asked.
-- **Mutations** (§7): 141 of 144 killed. Open: one survivor and two entries that do not build, all three in `bft.rs`, not repaired by this lane.
+- **Mutations** (§7): 141 of 144 killed. Open: one survivor and two entries that do not build, all three in `bft.rs`, not repaired by this lane. (Repaired since: the section above.)
 - **Not done** (§8): that challenge; a constant-time review beyond the rows of the audit; the conformance tests were not run; the lagging-node gap in `bft.rs`.
 
 ### 1. The target
@@ -121,10 +290,10 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 
 | | n = 100 | n = 1000 | n = 2000 |
 |---|---|---|---|
-| one pass provided for: work per key | 0.053 s | 0.505 s | 1.165 s |
+| one pass provided for: work per key | 0.053 s | 0.505 s | 1.165 s (again: 1.155 s) |
 | two passes provided for, nobody named | 0.064 s | 0.601 s | 1.308 s |
 | two passes, seat 1 named in the first: first pass | 0.067 s | 0.549 s | 1.210 s |
-| the second pass on top (hint, n hints checked, own row opened, n rows of the named dealer judged) | 0.006 s | 0.076 s | 0.920 s (see below) |
+| the second pass on top (hint, n hints checked, own row opened, n rows of the named dealer judged) | 0.006 s | 0.076 s | 0.21 s in two later runs; 0.920 s in this one (see below) |
 
 **Traffic per key and seat (one-slot pool; signatures of 3309 B per post not counted):**
 
@@ -139,9 +308,9 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 | second pass: read from the board | 0.85 MB more | 20.6 MB more | 68.0 MB more |
 | release share | 2923 B | 2923 B | 2923 B |
 
-- **The second pass at n = 2000 is not a clean figure.** Two of its lines are out of scale with n = 1000 and with the same work elsewhere: checking n hints took 0.587 s (0.017 s at n = 1000; the three checks of phase 7 took 0.168 s in the same run), and the erase at the end 0.168 s (0.007 s in the other runs at n = 2000). The other four lines sum to 0.165 s. The mutation run was using the machine's other cores at the time; I did not rerun it or find the cause. Read 0.92 s as an upper bound.
+- **The second pass at n = 2000 is not a clean figure.** Two of its lines are out of scale with n = 1000 and with the same work elsewhere: checking n hints took 0.587 s (0.017 s at n = 1000; the three checks of phase 7 took 0.168 s in the same run), and the erase at the end 0.168 s (0.007 s in the other runs at n = 2000). The other four lines sum to 0.165 s. The mutation run was using the machine's other cores at the time; I did not rerun it or find the cause. Read 0.92 s as an upper bound. (Rerun three times since: §6 of the section above. Two runs gave 0.21 s with every line in scale and one 1.35 s; the cause is not established.)
 - Private traffic and the release share are what they were. The board grows by 130 B per dealer and key with two passes.
-- The raw outputs are `research/measure-seat-*.out` (now) and, for before and kernels, in this table only.
+- The raw outputs are `research/measure-seat-*.out` (now), `measure-seat-before-*.out` and `measure-seat-kernels-*.out`.
 
 ### 6. Wiping and timing rows
 
@@ -172,7 +341,7 @@ Commits f9ac4f1, d863c4d, d13297e, 665c4d7, 9c7077f, 4df337c and the one that ca
 - `research/mutations.py` in four shards on copies of 4df337c: **141 of 144 killed**; each shard's control run after restoring the source passed. [RAN; output `research/mutations.out`] The three that are open are all in `bft.rs`, from d13297e:
   - *survived*: "EarlyRelease accepts a release carried one height later" (`block.height <= slot.round + 1`); its tests `random_byzantine…` and `losing_and_early…` ran and passed. It was killed at 76f34c9.
   - *do not build*: "share released with the precommit instead of after the decision" and "layer rides on the prevote of a fresh proposal as well". Their replacement text names a variable `p` that d13297e renamed; the site checker matches anchors, not replacements. A mutation that does not build plants nothing, so the two rules they stand for are untested by the list until repaired.
-  - Not repaired by this lane. The lane that follows (`tske-finish` on the bus) has uncommitted repairs of all three in the working tree.
+  - Not repaired by this lane. Repaired since: §1 and §2 of the section above.
 
 ### 8. What remains
 

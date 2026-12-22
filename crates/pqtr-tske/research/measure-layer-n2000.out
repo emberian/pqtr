@@ -1,16 +1,16 @@
 n = 2000, f = 666, threshold = 1333, epoch = 256 heights x 4 rounds = 1024 seeds per validator
 setup (interpolation table): 0.02 s
-seed commitment: 2.4 ms per validator
-pad grant, one holder to one dealer: 33280 B (32.5 B per enumerated round), 1.85 ms to derive
+seed commitment: 2.7 ms per validator
+pad grant, one holder to one dealer: 33280 B (32.5 B per enumerated round), 1.27 ms to derive
 pad grants per validator per epoch: 66.5 MB sent and as much received, pairwise and private
 layer with 1 slot share(s) of a 64-slot pool:
-  seed and path 357 B, corrections 21680 B, tags 16002 B: round-key part 38039 B
-  sealed shares 2846 B (payload 2794 B)
-  layer 40885 B = 20.4 B per validator; with the vote's signature (3309 B) and header the precommit is 44242 B
-  build 13.11 ms; open 14.29 ms for the first layer of a seat set, 5.65 ms for each further one
+  seed and path 364 B, corrections 34692 B, tags 16008 B: round-key part 51064 B
+  sealed shares 3106 B (payload 3050 B)
+  layer 54170 B = 27.1 B per validator; with the vote's signature (3309 B) and header the precommit is 57527 B
+  build 35.99 ms; open 10.07 ms for the first layer of a seat set, 1.89 ms for each further one
 layer with 2 slot share(s) of a 64-slot pool:
-  seed and path 357 B, corrections 21680 B, tags 16002 B: round-key part 38039 B
-  sealed shares 5639 B (payload 5587 B)
-  layer 43678 B = 21.8 B per validator; with the vote's signature (3309 B) and header the precommit is 47035 B
-  build 9.17 ms; open 13.68 ms for the first layer of a seat set, 6.07 ms for each further one
-bare precommit: 3357 B; release after decision: 2859 B plus its signature
+  seed and path 364 B, corrections 34692 B, tags 16008 B: round-key part 51064 B
+  sealed shares 6155 B (payload 6099 B)
+  layer 57219 B = 28.6 B per validator; with the vote's signature (3309 B) and header the precommit is 60576 B
+  build 35.50 ms; open 10.04 ms for the first layer of a seat set, 1.90 ms for each further one
+bare precommit: 3357 B; release after decision: 3115 B plus its signature
