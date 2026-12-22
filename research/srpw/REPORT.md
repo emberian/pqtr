@@ -1,5 +1,7 @@
 # S with ramp-packed sliced wraps
 
+The section of 2026-12-22 at the end adds the proof of well-formed keys and changes the registration calls. The section of 2026-12-21 is kept as written; where it says registrations are assumed honest, the later section replaces it.
+
 ## 2026-12-21 · Rust implementation and measurements
 
 ### Result
@@ -82,3 +84,154 @@ As a sizing target, allow a proof to add 10% of the pair stream. At K = 5 and N 
 At 256 slots a hypothetical 64 KiB batch proof adds 3.33% at rank 5 or 4.17% at rank 4 (N = 128). For comparison, the 26 KB per-key figure in [S §4.5](../silent-tibe/REPORT.md) would cost about 13.3 MB per member for 512 columns if paid separately. These are budgets and a baseline, **not measured batch proof sizes**. The next decision needs a concrete proof, its extraction argument, and prover and verifier costs for that million-coefficient witness. No proof was built.
 
 Other open items are S's adaptive-release argument, a justified failure tail, and implementation hardening. The rounded floating-point normals, table-based field arithmetic and ordinary memory handling are research choices. No constant-time, secure erasure or crash-persistent one-use guarantee is provided. The measured round trips cannot establish a rare-event bound.
+
+## 2026-12-22 · Proof that registered keys are well formed
+
+Tags: [READ] read in this lane, [RAN] run in this lane on a shared Linux build host, [INFERRED] this lane's reasoning or arithmetic, checked by nobody.
+
+### Result
+
+A member now posts, for an epoch of up to 256 slots, its pairs and **one proof that every column is Āᵀx + x′ with x and x′ ternary**. `Setup::admit` checks it, and `Setup::committee` accepts only admitted registrations. The proof uses hashes only and adds no slack: the bound it proves is the bound honest keys satisfy.
+
+| | rank 4 | rank 5 |
+|---|---|---|
+| Proof, per member per epoch of 256 slots (N = 128 / 512 / 2,048) | 553 / 578 / 594 kB | 668 / 688 / 723 kB |
+| Per slot | 2.2 to 2.3 kB | 2.6 to 2.8 kB |
+| Added to the pair stream | 35 % | 34 % |
+| Against the 64 KiB guess above | 8.4 to 9.1 times | 10.2 to 11.0 times |
+| Prove, one thread (loaded host) | 1.6 to 1.8 s | 1.7 to 2.2 s |
+| Verify, one thread | 63 to 85 ms | 73 to 102 ms |
+
+The proof's size does not depend on the number of slots it covers [INFERRED from its layout; one size built]. It is 145 opened columns, each the size of one registered column, so a longer epoch amortises it further. That needs a change that is not built (below).
+
+Not done: a run that shows a malformed key reading other members' wraps. The harm is argued below and not demonstrated; see "What is not done".
+
+### The statement, and which bounds matter
+
+For member i, epoch e, slots σ₀..σ₀+E−1 and posted pairs (a_s, b_s): **there are x_s, y_s with every coefficient of x_s, a_s − Āᵀx_s, y_s and b_s − Āᵀy_s in {−1, 0, 1}.** Exact, for all 2E columns at once.
+
+Why these bounds [INFERRED, from silent-tibe §4.3 and §4.4, READ]:
+- The sender's wrap for member i is ⟨u_i, r⟩ + noise + share, with one r for all members. If u_i = Āᵀz + z′, the wrap is ⟨z, c1⟩ plus the hint ⟨z′, r⟩ − ⟨z, e1⟩ plus flooding, and the flooding is sized for hints of l1 norm at most 512 per ring element: B = N·2K·L², L = 512.
+- So **both** norms matter. A large z′ gives a large multiple of r. A large z gives a large multiple of e1, which with c1 is as good. A column that is not near the lattice at all (z′ arbitrary) is the same failure at full scale: the wrap of that member is then a rounded linear form in r chosen by the member, read through two bits per coefficient.
+- Ternary x, x′, y, y′ give z = x + c·y and z′ = x′ + c·y′ with l1 norm at most 512, which is the L the flooding assumes. A proof with slack s in the infinity norm would multiply L, the flooding and so the modulus by s. This proof has s = 1.
+- Knowledge matters beside the bound: the reduction needs the openings of the corrupt members' keys to write their hints. A key copied from an honest member has an opening its poster does not know. The proof is bound to the member and epoch, so it cannot be reposted, and a poster without the opening has no proof.
+- What the proof does not show: that the keys are distributed as honest keys are. A member may post keys with every coefficient ±1. That is inside the flooding bound, and it costs correctness of that member's own wrap only (see "Parameters").
+
+### The proof system
+
+**Choice.** VOLE-in-the-head as in `sampled-dealing/slotkeys` commits every witness element once per repetition. Here the witness is 2·K·256·E elements of Z_q at 25 bits: 524,288 at rank 4. With 13 to 20 repetitions that is 21 to 33 MB per member per epoch, 13 to 20 times the pairs [INFERRED]. So the proof is sublinear instead: interleaved Reed–Solomon rows with Merkle-committed columns [READ eprint 2022/1608, §4.1–4.7 of the extracted text], with the row test taken at the unique decoding radius [READ eprint 2020/654, Theorems 1.2 and 1.6 and Remark 1.2].
+
+**Layout.** This is where the statement's shape is used [INFERRED as a construction].
+- Row r holds coefficient r of every secret column, as the values on a subgroup S of order ℓ = 512 of a polynomial p_r of degree below k = ℓ + t. The t extra coefficients are random.
+- A column of the encoded matrix is then p(η) in Z_q^(256K), a ring vector. The matching column of the error rows is C(η) − Āᵀp(η), where C is the same encoding of the public columns. **The errors are never committed**, and the relation to Ā needs no separate test: the verifier applies Āᵀ to each opened column itself.
+- The verifier draws α and γ in the degree-6 extension of Z_q and receives
+  - w = B₀ + Σ α_r p_r + Σ α_{m+i} b_i, of degree below k;
+  - g = (Σ γ_r (p_r³ − p_r) + Σ γ_{m+r} (e_r³ − e_r)) / (X^ℓ − 1) + b₁ + X^ℓ b₂ + X^{2ℓ} b₃.
+- It opens t columns and checks both at each. Sending the quotient g forces the cubic sum to vanish on S, which says every coefficient is a root of v³ = v.
+- B₀, b₁, b₂, b₃ are committed random rows over the extension. The b_i are rows of the tested code, so the mask of g is a polynomial wherever the rows agree with codewords. Ligero masks its quadratic test with an untested row of higher degree; with that, my count of passing columns was (1 + 3k/n)/2 of the columns, against (1 + k/n)/2 here, which is 192 queries against 145.
+- Moduli: the three primes have 2-adicity 12 or 14, so the code lives on two cosets of the subgroup of order 4,096 (n = 8,192 columns) and S inside that subgroup. The extension is Z_q[T]/(T⁶ − T − a) with the least a that passes Rabin's test, checked at construction; T⁶ − a is reducible at the 25-bit prime.
+
+**Parameters** (`Shape::standard`, the same for the three moduli): ℓ = 512, n = 8,192, t = 145, k = 657, g of 1,681 coefficients, 24 blinding rows beside the 256K witness rows. Hash: SHAKE256 with 32-byte digests, 16-byte salts on the leaves.
+
+**Soundness against a grinding prover** [INFERRED; this is the lesson of the slotkeys proof, whose first parameters priced the stages as one].
+- Challenges: ch1 = H(statement, Merkle root) gives α and γ. ch2 = H(ch1, w, g) gives the t columns. The statement digest holds the setup domain, member, epoch number, first slot, slot count, the shape and every pair.
+- Stage 1, over α and γ. With e = ⌊(n − k − 1)/2⌋: a matrix more than e columns from the code yields a combination within e of a codeword with probability at most n/q⁶ (Theorem 1.6, extension field by Remark 1.2); a column off the decoded rows passes the first check against the honest w with probability 1/q⁶; rows that decode to a non-ternary witness or error give a sum vanishing on S with probability 1/q⁶. Total at most (2n + 1)/q⁶ = 2⁻¹³⁰ at the 24-bit prime, smaller at the others.
+- Stage 2, over the columns. If no stage-1 event happened and the statement is false, at most max(n − e − 1, k − 1 + e, 4ℓ + t − 1) = 4,424 of 8,192 columns pass, whatever w and g are. 145 queries: 2⁻¹²⁸·⁹. One query fewer falls short [RAN `the_standard_shape_gives_128_bits_at_each_stage`].
+- A prover that grinds retries stage 1 by changing the commitment and stage 2 by changing w or g. Each try at either stage succeeds with probability at most 2⁻¹²⁸, so the cost is the smaller of the two stage costs and not their product. Both are 2¹²⁸.
+- **Grinding across the batch gains nothing** because there is no per-slot object to grind: one commitment, one α and γ, one set of columns for all 512 columns of keys. One false coefficient in one slot makes the one cubic sum false. Changing any pair changes the statement digest and so ch1; that is one more stage-1 try.
+- Extraction: the witness is decoded from the committed columns, which the random oracle's queries fix, so it does not rewind and holds with many proofs open [INFERRED, not written out].
+- Not analysed: the quantum random oracle model.
+
+**Zero knowledge.** Honest-verifier, perfect for the algebraic view [RAN, exact]. `every_passing_view_comes_from_exactly_one_choice_of_coins` draws a view from public data alone (uniform opened columns, then w and g uniform among those that pass at them), computes the prover's coins that give exactly that view for the real witness, and runs the prover on them: the same view comes out. Coins and passing views have the same number of free field elements (asserted), so the prover's map is a bijection and its view is uniform whatever the witness. This is at 16 columns and 4 queries with the real ring and moduli. Outside the check: the Merkle root and closed leaves (hidden by salted hashes), and the step from chosen to hashed challenges. It needs ℓ + 2 ≥ 2t, which `Shape::check` asserts.
+
+### Wiring
+
+- `Setup::register(&Epoch, member)` returns a `Registration` (pairs in slot order, one proof) and one `Secret` per slot.
+- `Setup::admit(&Epoch, member, &Registration)` returns `Admitted` or `Error::Registration(member)`. `Admitted` has no other constructor.
+- `Setup::committee(slot, &[Admitted], t, mode)` requires seat i to hold member i's registration, one epoch for all, and the slot inside it.
+- The pair bytes, releases and ciphertext header are unchanged: the Python comparison still matches byte for byte [RAN `python_reference`, with numpy supplied by `uv run --with numpy`].
+
+### Tests
+
+21 tests, 20 run by default [RAN on the final tree: 20 passed, 1 ignored; `python_reference` passed separately; clippy with warnings denied passes].
+
+| Test | What it shows |
+|---|---|
+| `tests::a_full_epoch_at_full_strength` | 16 members register 256 slots each at the standard shape and are admitted; a ciphertext for the last and for the first slot opens; a secret of another slot is refused; rank 5 and the 25- and 26-bit moduli admit an honest registration |
+| `tests::malformed_registrations_name_their_member` | at 256 slots and the standard shape, each refused with `Registration(member)`: a secret coefficient of 2 with a consistent key; an error coefficient of 2, and of −40; a pair not under Ā; a pair written with one coefficient plus q; another member's pairs with that member's proof, and with a proof from one's own witness; one's own registration under another epoch number, first slot, slot count or identity; pairs or proof cut or changed |
+| `tests::committee_limits` | a slot outside the epoch, a short or empty roster, a member admitted for another epoch, a registration in another member's seat |
+| `proof::tests::every_part_of_a_proof_is_checked` | at the three moduli and both ranks: a flipped bit in the root, w, g, an opened column, its masks, its salt, its path, the next opening, the last byte; a cut or extended proof; another statement, public column or shape |
+| `proof::tests::a_changed_combination_or_quotient_is_refused` | a prover that shifts w or g before the queries are drawn, and is otherwise consistent |
+| `proof::tests::a_witness_that_is_not_ternary_has_no_proof` | witness off by one, key off by three, secret 2 with its key, a column that is no key: the prover has no proof, and the proof it would send is refused |
+| `proof::tests::every_passing_view_comes_from_exactly_one_choice_of_coins` | zero knowledge, as above |
+| `zq::tests::*` | Barrett reduction, the transform against direct evaluation, the extension's modulus irreducible and two reducible ones refused |
+
+The round-trip tests of the earlier section build their committees from admitted registrations too. They use a proof shape with four queries (`tests::quick`, test builds only), because they register up to 1,024 members and are about encryption.
+
+**Mutations** [RAN `python3 mutations.py`]: nine baseline tests pass, then **21 of 21 source changes are detected**, each by the named test failing (a build failure cannot count). The four of the earlier section, and 17 new:
+- `admit` without the proof check. This is the prototype's assumption, and `malformed_registrations_name_their_member` fails under it;
+- the statement without the member, without the epoch number, without the first slot;
+- pairs accepted with entries at or above q;
+- `committee` without the seat check, without the epoch check, without the slot check;
+- in the proof's verifier: no Merkle check, trailing bytes accepted, one query in place of t, no check of w, no check of g (two tests);
+- in prover and verifier together: no range check on the errors, none on the secrets;
+- g sent without its mask, which the zero-knowledge test catches.
+
+Two verifier checks have no mutation that a test can see [INFERRED]: the refusal of a field element at or above q inside a proof, and of non-zero padding bits. Both byte strings are hashed (into ch2, or into a leaf), so another encoding of the same proof already fails there. They keep the encoding unique.
+
+### Measured
+
+[RAN `cargo run --locked --release --example keyproof`; one thread; median of five; the host had a load average near 56 on 20 threads, so read times to one digit. Sizes are exact for the run; the count of distinct opened columns varies by one or two.]
+
+| K | N | pair B | pairs per epoch B | proof B | proof B per slot | register ms | of which keys ms | admit ms |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 128 | 6,144 | 1,572,864 | 553,484 | 2,162 | 1,766 | 46 | 85 |
+| 4 | 512 | 6,400 | 1,638,400 | 577,678 | 2,257 | 1,595 | 52 | 65 |
+| 4 | 2,048 | 6,656 | 1,703,936 | 594,458 | 2,322 | 1,577 | 42 | 63 |
+| 5 | 128 | 7,680 | 1,966,080 | 667,652 | 2,608 | 1,718 | 83 | 73 |
+| 5 | 512 | 8,000 | 2,048,000 | 688,371 | 2,689 | 1,793 | 64 | 80 |
+| 5 | 2,048 | 8,320 | 2,129,920 | 722,774 | 2,823 | 2,206 | 97 | 102 |
+
+- Where the bytes go, rank 4 at N = 128: 143 opened columns of 3,576 B (3,144 B of column, 16 B of salt, 13 hashes of path), 11.8 kB of w, 30.3 kB of g.
+- A node that checks a whole committee's registrations spends 8 to 13 s per epoch at N = 128 and about 2 to 3.5 minutes at N = 2,048, on one thread [INFERRED from the admit column].
+- The prover is 20 to 40 times key generation. It is unoptimised: 3,100 transforms of size 4,096, 657 applications of Āᵀ through the ring code's division-based reduction, and 27 MB of hashing.
+
+**Per slot, whole committee**, ramp wraps, X encrypted transactions, proof amortised over 256 slots [INFERRED arithmetic from the measured sizes and the table of the earlier section].
+
+| K | N | registration per member per slot | X = 10, no proof | X = 10, 64 KiB guess | X = 10, measured | X = 100, measured |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4 | 128 | 8,306 B | 0.85 MB | 0.89 MB | 1.13 MB | 1.31 MB |
+| 4 | 512 | 8,657 B | 3.51 MB | 3.64 MB | 4.66 MB | 4.98 MB |
+| 4 | 2,048 | 8,978 B | 14.51 MB | 15.04 MB | 19.27 MB | 20.14 MB |
+| 5 | 128 | 10,288 B | 1.07 MB | 1.10 MB | 1.40 MB | 1.62 MB |
+| 5 | 512 | 10,689 B | 4.38 MB | 4.51 MB | 5.76 MB | 6.12 MB |
+| 5 | 2,048 | 11,143 B | 18.12 MB | 18.65 MB | 23.91 MB | 24.82 MB |
+
+- **Against the 64 KiB guess**: the proof is 8.4 to 11 times larger. It adds a third to registration where the guess added 3 to 4 %. By silent-tibe §4.5's own test ("tens of KB per member per epoch, S stands; per column, S falls back") this is neither: it is per epoch and constant in the epoch's length, at hundreds of kB.
+- **Against construction A with private delivery** (ef-mempool-a §7.8 [READ]: 4.3 kB public ciphertext and 1.43 MB received per validator per slot at N = 128 with 64 transactions): S with ramp wraps and the proof is a 1.9 kB ciphertext and 1.24 MB per slot at rank 4 (1.06 MB registration, 49 kB releases, 124 kB ciphertexts), 1.53 MB at rank 5 [INFERRED]. Without the proof it was 0.96 MB. The proof takes most of S's margin over A at rank 4 and all of it at rank 5; S keeps its smaller ciphertext, its per-identity release and no point-to-point messages.
+
+### Parameters, and the margin with the worst admitted key
+
+The design is specified at [READ silent-tibe §4.1, §4.3; `src/lib.rs`]: R = Z_q[X]/(X²⁵⁶ + 1); rank 4 or 5; q = 16,760,833, 33,550,337 or 67,104,769 for N up to 128, 512, 2,048; ternary key secrets and errors; sender r and e1 Gaussian of width 15.9; flooding of standard deviation (15.9/√2π)·√(2KN)·512; c1 at 11 bits (rank 4) or 11 to 12 bits (rank 5); wraps at 2 bits. Stated security: core-SVP 94 to 100 on the key side and 125 on the ciphertext side at rank 4; 126 to 133 and 158 to 167 at rank 5. Rank 5 is the candidate for 128 bits; rank 4 is 128 only in the gate-count model. Nothing here changes any of these.
+
+**What the proof adds to the norm: nothing in range, a factor √3 in the worst case against the average.** The proof admits exactly the ternary keys. `silent-tibe/params.py` budgets the key at its average: z = x + c·y with variance 4/3 per coefficient. A member may post keys with every coefficient ±1, so that z has every coefficient ±2 and variance 4. The same Gaussian model [INFERRED; the script's formula with 4 in place of 4/3, at this crate's moduli and c1 widths]:
+
+| K | N | honest key | worst admitted key |
+|---:|---:|---|---|
+| 4 | 128, 512, 2,048 | 15.4 standard deviations to the threshold, tail 2⁻¹⁷⁶ | 11.4, tail 2⁻⁹⁸ |
+| 5 | 128, 512, 2,048 | 16.6, tail 2⁻²⁰⁴ | 14.6, tail 2⁻¹⁵⁸ |
+
+- This is the decryption of **that member's own wrap**, per coefficient. No other member's wrap moves, and the secrecy argument already takes the worst ternary key (L = 512).
+- What it can do: a quorum that includes the member's key rebuilds a wrong tape and refuses a valid ciphertext, while another quorum opens it. At rank 4 that is 2⁻⁹⁸ per wrap coefficient against a target of 13.1 standard deviations (2⁻¹²⁸): **short by 1.7 standard deviations, 30 bits**. At rank 5 the target holds with 1.5 to spare.
+- What fixes it at rank 4 without touching the lattice parameters: c1 at 12 bits in place of 11 (the c1 rounding term is what the key multiplies), 128 B more per ciphertext, giving 16.3 standard deviations for the worst key [INFERRED]. Or rank 5 as it stands. Not changed here.
+- The tail figures are from a Gaussian model of a sum of uniform rounding errors, which silent-tibe §4.5 item 3 already lists as owed.
+
+### What is not done
+
+- **The bad case as a run.** The brief asked for a test, written first, in which a member with malformed keys learns from other members' ciphertexts. It is not in the crate. My turn was cut off by a safety stop when I was about to write it, and I did not try again. What stands in its place: the argument above [INFERRED], L17's earlier run of the rogue-key attack against mmCipher's parameters [READ via silent-tibe §4.4, not rerun], and the mutation that removes the proof check from `admit`, under which `malformed_registrations_name_their_member` fails: that is the prototype's behaviour, and the test's first failure.
+- **A measured forging rate at toy parameters** (the analogue of slotkeys' test that a false claim passes exactly when the prover's bet is right). Not written, for the same reason. So the count of 4,424 passing columns is an argument, checked only as arithmetic.
+- **Review.** The soundness argument is mine, from two papers' theorems. Nobody has read it. The masking of g by tested rows is the part that is not in Ligero.
+- **Epochs longer than 256 slots.** The cubic sum is interpolated on one coset of order 4,096, which holds for ℓ = 512 only. Two cosets and a 2×2 solve would lift it. Until then a longer epoch is several proofs.
+- **Smaller proofs.** A Merkle multiproof saves about 25 kB. A sumcheck over the same commitment with a free row layout would open columns of 256 to 512 entries, for about 300 kB [INFERRED, unsized beyond that], at the price of a zero-knowledge sumcheck. Below that needs a different commitment; these moduli rule out a plain FRI domain.
+- **Prover speed**, threads, constant time, erasure of the witness and coins.
+- The measurement example of the earlier section now registers through proofs, on all cores, and takes committee sizes as arguments. Rerun at N = 128 only: the sizes match the earlier table [RAN `--example measure 128`]. Its timings at 512 and 2,048 were not rerun.
