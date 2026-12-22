@@ -1,0 +1,304 @@
+\section{Secondary material}\label{app:secondary}
+
+Each part says whether its content is proved, argued, measured or arithmetic. Sizes are lengths of encoded
+messages produced by the code and are exact. Times are single runs on machines under other load and should be
+read as upper bounds; they exclude networks, consensus and any cost of putting data on a chain.
+
+\subsection{Summed release}\label{app:sum}
+
+In a batch auction a committee should reveal the sum of the sealed orders and no single order. This is a second
+way to release from the same schedules: the members publish a function of what they decapsulate, and never a
+seed.
+
+\para{Construction.} A trader with a vector $x$ over $\GF(p)$, $p = 2^{32} - 5$, publishes $y = x + r$ and
+shares the mask $r$ among the members at threshold $t$, one wrap each. The lane of the tag resolves to a
+\emph{batch} of orders. Each member decapsulates its wraps of that batch in private, adds its shares, releases
+only the sum, and punctures the key. Any $t$ correct sums give the sum of the masks and hence of the vectors,
+and Berlekamp--Welch decoding corrects up to $(m - t)/2$ wrong sums among $m$.
+
+\para{What is proved.} The masked vectors, all sums and the shares of fewer than $t$ members depend on the
+orders only through their sum, for every field and size (Statement~\ref{stm:sumview}). Against an adversary that
+chooses the batch, the signed sums of the honest members show the honest vectors only through their sum over the
+honest orders in the batch (Statement~\ref{stm:sum}); for several tags, when they are played one after another
+(Statement~\ref{stm:sumtags}).
+
+\para{What it needs of the KEM.} Here the members' committed keys decapsulate ciphertexts that others chose,
+and the members publish a function of the result. The mode needs IND-CCA security of the KEM for those keys,
+where seed release needs IND-CPA. For the reason given in Section~\ref{sec:late}, the leaf of such a key holds no
+hash of its seed. It holds the hash of a one-time signature key.
+
+\para{Four rules, three of which were missing at first.} Two of the gaps leaked single orders, and the third
+left the same leak to the caller. We report them because each is a rule that a design of this kind needs, and
+because the second and third were found by stating the mode as a game.
+
+\emph{Pads are keyed to the order.} As first built, every pad was keyed to a digest shared by all orders of a
+policy, and a batch refused only a byte-identical repeat. An outsider copied an honest order's wraps under a
+masked vector $y'$ of its own. Every member then removed the pad from the honest share twice, and a batch of the
+two decoded to $2x + y' - y$, which gives $x$. Now each pad is keyed to a digest of the order's header, masked
+vector and KEM ciphertexts, and a batch in which one KEM ciphertext is addressed to one member twice is refused
+before anyone decapsulates.
+
+\emph{Pads are added in the field.} The masked shares are outside the order digest, since a pad cannot key
+itself, so a copy of an honest order with one masked share altered passes the batch rule in place of the
+original. When the pad was an exclusive-or into the bytes of the share, a member whose masked share had every
+bit flipped summed $4 - s$ in place of $s$. Its sum then missed the polynomial through the other members' sums
+by $4 - 2s$, which gives $s$. With $t - 1$ corrupted members, or with $t$ members flipped and $n \ge 2t$, the
+order came out alone, and a test recovered one at $n = 4$, $t = 2$. The proof went through for a pad added in
+the field and failed for the pad as built. Now a wrap carries $s + v \bmod p$, with $v$ drawn by rejection from
+$X$ over the member's KEM secret, the order digest and the member's position. An altered word moves that
+member's sum by the difference, which the builder knows and could have added with an order of its own
+(Statement~\ref{stm:twobatch}). The batch check also refuses any word at or above $p$, so removing a pad cannot
+fail and whether a member releases depends on the batch's bytes alone.
+
+\emph{One batch per lane.} The library first took the batch from its caller. Puncturing limits a member to one
+sum. It does not give all members the same batch. If $t$ members sum a batch and $t$ others sum it without one
+order, both totals decode, and their difference is that order's mask (Statement~\ref{stm:twobatch}). Corrupted
+members count on both sides, so the attack works whenever $n - |C| \ge 2(t - |C|)$ for a corrupted set $C$, and
+a test runs it with real keys at $n = 4$, $t = 2$. So the batch is the outcome of the lane. The block that lists
+a tag's orders fixes their batch digest, before the lane's deadline and at most once, and the lane's decision
+carries the digest once that block is committed locally. A member sums the batch with that digest, and refuses
+any other before it decapsulates anything, which leaves it able to sum the right one. That all honest members
+then sum one batch is the agreement of the chain on the committed block, and it is the premise of
+Statement~\ref{stm:sum}.
+
+\emph{Sums are signed.} The release carries a signature of the committed one-time key over the batch digest and
+the sum. Two differing signed sums of one member convict it, and so does one signed sum for a batch that the
+lane did not fix. The combiner refuses an unsigned sum.
+
+\para{What remains by design} (argued). The sharing is not verified. A signed sum is its member's statement
+and not a correct sum: a builder can shift any member's sum by an amount that it knows, and so spoil a batch or
+have error correction drop an honest member's sum. With $t = 3$ of seven members, altered shares at two members
+are corrected and at three the batch does not decode. Nothing proves that an order's values are in range or
+funded. A batch stuffed with the adversary's own orders reveals the one honest order through the sum. And $t$
+members that keep their keys can sum a second batch in private, which leaves no evidence.
+
+\para{Outside the statements.} A member corrupted between key generation and its release: the pad is a
+pseudorandom function of the KEM secret there and not a random oracle, so the wraps commit to the shares and the
+argument of Section~\ref{sec:late} does not apply. Tags whose orders and batches interleave. Honest orders
+chosen one after another. Decoding. That an honest member cannot be convicted by a forged sum is the one-time
+unforgeability of its signature key, and is not a theorem of the development.
+
+\para{Cost} (measured). With 256 values per order and a batch of 100 orders, an order is 34.9\kB{} at
+$n = 16$ and 212\kB{} at $n = 100$. A member's release is a sum of 1,024 bytes and a signature of 608. A
+member's sum took 7.4 and 35\,ms and combining 5.7 and 37\,ms, before the pads were changed and the signature
+added; a signature check is 3,060 hash calls, and combining makes one per sum.
+
+\subsection{Release to a recipient, and branches}\label{app:modes}
+
+\para{Release to a recipient.} The header carries one more ML-KEM ciphertext $c_R$, to a recipient's key with
+fresh coins, and the body key becomes $X(K \cat \mathit{ss}_R \cat h)$. The policy layer stays publicly
+checkable: anyone verifies the releases and the re-encryption of every wrap. The body opens only for the
+recipient, even when every member has released. The coins of $c_R$ cannot come from $K$, since $K$ becomes
+public. The ciphertext does not name the recipient, and a sender who seals to another key passes the public
+check. The mode adds 1,088 bytes: 113,288 bytes at $n = 100$. The recipient's key is long-lived and decapsulates
+whatever is sent to it, and Statement~\ref{stm:recipient} is for that attack, with the adversary choosing $K$,
+which covers a party that holds every member's seed. A recipient that holds no satisfying set of releases is
+covered on paper only. Nothing is claimed about hiding who the recipient is.
+
+\para{Branch sealing.} A sender seals one payload per outcome of a lane. Each payload is framed with a flag and
+a length and padded to the longest, and a missing branch is a dummy of the same length. After resolution one
+branch opens. The others stay sealed against members that erased (Statement~\ref{stm:branch}, for two outcomes
+fixed in advance).
+
+\subsection{Shared encapsulation randomness}\label{app:shared}
+
+The natural compact scheme has one matrix per slot, member keys $t_i = A s_i + e_i$, one shared ciphertext part
+$u = A^{\!\top} r + e_1$ and a part $v_i = t_i^{\top} r + e_{2,i} + \lceil q/2 \rfloor m_i$ per member, with the
+parameters of ML-KEM-768. Its ciphertext would be about $1{,}126 + 128\,n$ bytes. Both attacks were run on a
+numerical model of it (measured).
+
+\para{Rogue keys.} A member registers the public vector $(333, 0, 0)$. Its own part $v_i$ then encodes the first
+polynomial of $r$ with candidates spaced 333 apart against noise of about $\pm 106$, and decoding recovers it
+exactly. Three such members recovered $r$ and opened the shares of all five honest recipients.
+
+\para{Honest keys, opened members.} A member whose secret key is known yields a noisy linear equation over the
+integers in the shared randomness. Least squares over the opened members recovered 537 of the 768 coefficients
+of $r$ from 64 members, 765 from 512, and all 768 from 1,024, after which every unopened member's share
+decrypted. Lattice methods should need fewer and were not tried.
+
+Proofs of well-formed keys would stop the first attack and not the second (argued). Noise large enough to hide
+the signal does not fit under the modulus 3329. mmCipher batches lattice encryption of different messages to
+different keys near the optimal rate, with its own parameters and for well-formed
+keys~\cite{wang2025mmcipher}.
+
+\subsection{Tickets}\label{app:tickets}
+
+\begin{table}[t]
+\caption{Ticket release per member, 4,096 tickets, one tag in the schedule (measured). Minimum, mean and maximum
+over 1,000 random draws. A prefix with $k$ holes is the first $1{,}024 + k$ tickets with $k$ of them left out
+at random.}\label{tab:cover}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Listed tickets & Nodes & Bytes \\
+\midrule
+prefix of 1,024 & 1 & 192 \\
+prefix, 1 hole & 1 / 11 / 11 & 192 / 881 / 882 \\
+prefix, 8 holes & 36 / 51 / 57 & 1,903 / 2,479 / 2,712 \\
+prefix, 32 holes & 115 / 137 / 153 & 5,466 / 6,346 / 6,968 \\
+random 256 & 236 / 248 / 255 & 33,862 / 36,024 / 37,681 \\
+random 1,024 & 866 / 892 / 927 & 79,877 / 82,483 / 85,590 \\
+random 2,048 & 1,420 / 1,471 / 1,511 & 98,266 / 101,555 / 104,337 \\
+all 4,096 & 1 & 128 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Release sizes} (measured). Table~\ref{tab:cover}. For the same 1,024 tickets a random set costs 430 times
+the bytes of a prefix: 82\kB{} per member, 8.2\MB{} over 100 members. Releasing 1,024 random tickets took
+18\,ms per member and verifying the release 4\,ms. That no cover node reaches an unlisted ticket was also run
+for all 65,535 non-empty subsets of a 16-ticket space.
+
+\para{Costs elsewhere} (measured). A member generates $M$ keys per ticketed tag, 144 to 212\,ms for 4,096. A
+sender fetches the $n$ keys of its ticket with their paths, 1,655 bytes each. The ciphertext grows by 5 bytes.
+Sealing 32 bytes to 100 members' ticket keys took 2 to 5\,ms and opening with 67 releases 4 to 8\,ms.
+
+\para{Admission keys.} A cell signed with ML-DSA-65 would add 5,339 bytes. The one-time key is
+WOTS+C~\cite{hulsing2022sphincsc} with 24 hash chains of 24-byte values and $w = 256$, a salt that the signer
+searches for until the 24 digest digits sum to 3,060, and no checksum chains: among digit vectors with one sum,
+the only one that is at least a given vector everywhere is that vector. The holder is a hash of the public seed
+and the chain ends, and a verifier rebuilds it, so no public key travels. A signature is 608 bytes. By our
+estimate (argued), inverting a chain costs about $2^{192}$ hash calls classically and finding a second salt and
+message with the same digits about $2^{182}$, each halved in the exponent by Grover search; the tight argument
+is that of~\cite{hulsing2022sphincsc} and was not redone for these parameters. The cost moves to validators:
+checking a cell is 3,060 hash calls, about 4\,ms, so a block of 1,024 cells costs each validator about four
+seconds of one core (measured). With $w = 16$ a signature would be 1,184 bytes and checking about an eighth of
+that (arithmetic).
+
+\para{Receipts.} One receipt covers all requests of a block. Each acknowledger signs once, over the Merkle root
+of the block's grants, their number and a height before the freeze, and signs a block's list whole or not at
+all. A receipt for $R$ reservations with $a$ signatures is $14 + 110R + 3{,}311a$ bytes: 168.9\kB{} for 51
+signatures, and 110 bytes per reservation. The chain records a receipt whole and refuses it whole if one of its
+grants is not on record. On a chain view that honoured a second receipt for a ticket, the first holder's
+excluded order opens; a test shows that harm as well as the evidence.
+
+\para{Rows.} A sender needs the keys of one ticket from all members: 165.5\kB{} at $n = 100$ with one path per
+member. A \emph{row} commits all members' key hashes for one ticket, one tree holds the rows, and the sender
+needs one path: 118.8\kB, of which 118.4 are the keys. Both ways of checking give the same policy digest. The
+registry derives the row record from the members' own commitments. A wrong record would hand an attacker a
+member's share in every ciphertext sealed by it, so the check is public: deriving needs 131\kB{} of key hashes
+per member and no key, and a record that is not the derived one is refuted by one entry against the member's own
+path, 1,142 bytes. Deriving a row record from the columns of 100 members took 3 seconds.
+
+\para{An interface for sender anonymity.} The reservation, the ticket in the header and the admission key are
+public. Hiding the sender needs admission keys that cannot be linked to their buyer, a way for reservations and
+cells to travel without an address, and a private fetch of one row. Only the first is built, up to an
+interface. Accounts buy one-time keys in public, each under a hiding value, and a \emph{mint} publishes the list
+of key commitments in ascending order; a listed key signs a spend that names a tag and the cell's holder. The
+mint has two implementations. A stub holds a one-time pad per key and knows every link; with it, for four keys
+bought by three accounts, the whole public view is byte for byte the same under all 24 assignments of keys to
+purchases (measured). The second is a cascade of mixers, each of which removes one ML-KEM layer from the whole
+batch, sorts, and erases its key. One honest layer hides which of two honest items holds which key
+(Statement~\ref{stm:mixer}). The cascade as a whole has no proof, any mixer can stop it, and nothing handles a
+dropped item. A robust mint is a shuffle of the list among the committee, which a companion paper
+treats~\cite{arlynx2026shuffle}; it is not connected to this library. A list of 4,096 keys was minted through
+the cascade in 0.9 seconds. Whatever the mint, the network address that a spend, a request or a cell arrives
+from, the party that serves a row, and the number of keys that an account bought stay linkable.
+
+\subsection{The mempool}\label{app:mempool}
+
+\para{Member cost} (arithmetic from the measured key-generation time). One key per ticket per slot is about 84
+seconds of one core for a period of 8,192 slots with 256 tickets each. The full key table would be 2.5\,GB per
+member per period; a member can regenerate one slot's table in about 10\,ms and need not store it.
+
+\para{Bindings for two blocks in one slot} (built and tested, unless said otherwise; none has a proof). A
+counting argument suggests that a scheme from committed keys cannot have all of: keys fixed before the block
+exists; no message from a member between the block and the encryption; a release that does not depend on the
+ciphertext; and a release for one block that opens nothing sealed for another block of the same slot. With
+finitely many keys two block hashes must share a key, and the proposer chooses both. The argument is wrong: two
+block hashes that share one member's key expose one share, and opening needs $t$.
+\begin{itemize}
+\item \emph{Hashed slot keys} (not built; arithmetic). Each member commits $L$ keys per slot and uses, for a
+  block with hash $\mathit{id}$, the key at index $H(i \cat s \cat \mathit{id}) \bmod L$. A release for the
+  winning block gives away the victim's share at member $i$ only if the two block hashes select the same index
+  there. With $f$ corrupted members that must happen at $t - f$ honest members. For $n = 128$, $t = 86$ and
+  $f = 42$ that is 44 of 86 positions, with probability $2^{-139.5}$ for one pair of hashes at $L = 32$; an
+  adversary that tries $2^{80}$ pairs is left with about $2^{-60}$. For $n = 512$ it is $2^{-211}$ at $L = 8$. All four properties then hold, the fourth
+  computationally. The cost is $L$ key generations and $L$ times the tables, and the release opens every
+  ciphertext addressed to the block, so unseen tickets are no longer sealed unless leaves are nested per
+  ticket.
+\item \emph{A refusal rule.} A member that holds two signed headers for a slot refuses the slot for good and
+  erases its lane. It holds if $n - t + 1$ members learn of both blocks before they release: with seven members
+  at threshold five, three informed members keep the losing ticket sealed and two do not.
+\item \emph{Keys per ticket, fetched when the ticket is made.} A member derives a key from the ticket's hash and
+  answers the sender with a signed message of 4,671 bytes. Two blocks of a slot then share nothing. The member
+  sends a message, but before the ticket lands.
+\item \emph{A pad per ciphertext.} A member keeps the seed, decapsulates its own wrap of the encrypted
+  transaction on record, and publishes the 32-byte pad. The header carries a label that the member computes
+  from its own chain, so a ciphertext copied under the other block is refused. The member reads ciphertexts,
+  and the KEM must be IND-CCA secure.
+\item \emph{Private key delivery} (Section~\ref{sec:mempool}).
+\end{itemize}
+
+\begin{table}[t]
+\caption{Private key delivery (measured). Bytes for a 32-byte payload. Seal includes $n$ encapsulations. Check
+is a validator's work per ticket given $K$.}\label{tab:private}
+\centering\small
+\begin{tabular}{@{}rrrrrr@{}}
+\toprule
+$n$ & $t$ & Public & Delivery & Seal & Check \\
+ & & bytes & bytes & ms & ms \\
+\midrule
+128 & 86 & 4,257 & 2,105 & 7 & 0.9 \\
+256 & 171 & 8,353 & 2,137 & 25 & 5.7 \\
+512 & 342 & 16,545 & 2,169 & 45 & 18 \\
+2,048 & 1,366 & 65,697 & 2,233 & 167 & 110 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Private key delivery in numbers.} Table~\ref{tab:private}. The public header is 81 bytes: a label
+$H(\text{hash of } B_0 \cat j \cat \text{ticket})$, $t$, $n$ and the root. The ticket's one-time key signs the
+header and, separately, the rest. A member stores a key only after six checks: the delivery names its position;
+the block is known and has that ticket, and the header's label, $t$ and $n$ are right; the ticket's holder
+signed the header; no key is held for this context yet; the lane still exists; and the decapsulated key hashes
+to the leaf that the path and the signed root name. Seventeen failing cases in the test leave no state behind.
+Taking a delivery took about 5\,ms. A sender's deliveries are 269\kB{} in all at $n = 128$.
+
+\para{Failures that are told apart.} If opening fails, the opener asks for paths. A key whose path does not
+lead to the header's root is skipped and its signature is evidence, so exactly $t$ good keys open against
+$n - t$ liars. And $t$ keys with valid paths that do not open the ciphertext prove to every validator that the
+sender sealed wrongly; the ticket is then not executed and no member is blamed.
+
+\para{Per slot} (arithmetic from measured message sizes). With 64 encrypted transactions at $n = 128$, of the
+1.43\MB{} that every validator receives, encrypted transactions are 0.31\MB. The rest is the members' two
+signed messages per slot, holdings and responses, and 0.85\MB{} of that is ML-DSA-65 signatures. If a member put
+a Merkle root of its statements into a consensus vote that it signs anyway, the 0.85\MB{} would become 8\kB{}
+and the total 0.60\MB{} per slot; that assumes every member votes in both slots and does not count the votes. With two aggregated certificates
+instead, the total would be 0.81\MB.
+The deliveries, 17\MB{} per slot in total, each cross the network once to one member.
+
+\para{What is not established for private delivery.} The security statement itself: a labelled threshold scheme
+with ML-KEM as an IND-CCA transport, a public bit that says whether a delivery matched, adaptive release of the
+delivered keys, and erasure. Deliveries that fail under a valid header cost a member a decapsulation each and
+are not rate-limited. Two valid encrypted transactions for one ticket are not treated.
+
+\subsection{Measurements of the scheme}\label{app:eval}
+
+\begin{table}[t]
+\caption{The scheme of Section~\ref{sec:scheme}, one roster, 32-byte plaintext, threshold
+$\lfloor 2n/3 \rfloor + 1$ (measured). The last row is two of three guardians and 67 of 100 validators.}
+\label{tab:a}
+\centering\small
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+$n$ & $t$ & Bytes & Seal ms & Open ms \\
+\midrule
+16 & 11 & 18,120 & 0.21 & 0.56 \\
+100 & 67 & 112,200 & 1.60 & 3.67 \\
+128 & 86 & 143,560 & 2.11 & 4.80 \\
+2,000 & 1,334 & 2,240,200 & 66.4 & 192.5$^{*}$ \\
+$3 + 100$ & & 115,601 & 1.69 & 3.77 \\
+\bottomrule
+\end{tabular}
+
+\smallskip
+{\footnotesize $^{*}$ Measured before a change that cut opening by 12 to 21\% at smaller $n$.}
+\end{table}
+
+Table~\ref{tab:a} gives ciphertext sizes and times. Opening costs about twice sealing because it regenerates
+the keys of the releasing members and re-encapsulates every wrap. Times exclude key retrieval, the checks of key
+paths and the creation of releases. A release is 594 bytes in a schedule of 10,000 tags and 690 in one of
+100,000, and checking one took 4 to 5 microseconds. Committing 10,000 tags took 244\,ms, almost all of it key
+generation, and 100,000 about 4 seconds. Resolving a lane took 0.3\,ms. After 1,000 resolved lanes a member's
+state was 192 nodes, about 12.9\kB.
