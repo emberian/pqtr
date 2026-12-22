@@ -77,3 +77,70 @@ Three serial release-mode runs on the designated timing host, two tests passed e
 ### What remains
 
 The driver models finalized delivery, private channels and a trusted coin source in memory. Production integration needs real finality and availability evidence, message scheduling and deadlines, durable dispute evidence, secret erasure and retry handling for a pre-opening abort. Release assumes honest published secret shares. There is no Byzantine release decoder here. A formal privacy and soundness argument for the complete transcript, including repairs, projection blinds and selective aborts, remains open. The prototype establishes functional interoperability and observed attribution in the tested cases.
+
+## 2026-12-21 · Round 2 · Bandwidth across a session
+
+At n = 100 the busiest validator received **50,958 bytes per key at 96 keys**, down 56.5× from 2,880,300 in round 1. At n = 16 the figure was **23,239 bytes per key**. At 100, the remaining gap to the study's roughly 24 kB comes principally from 31,022 bytes of ML-DSA signatures per key. Session batching makes the largest difference. One key still costs 2,821,692 bytes at 100.
+
+### Measurements
+
+Each entry below is a complete generated session. Private and public columns are measured bytes per session including self slots. The per-key peak uses the receiver with the largest download. The mean divides the actual stripe payloads evenly for accounting. All posts, signatures and authentication paths count. Chain addressing, finality, randomness delivery, transport and pre-existing public keys remain outside the count. No faults were injected for timings.
+
+| n | Keys | L × M per dealer | Private peak | Public | Mean B/key | Peak B/key | Session seconds |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 32 × 48 | 28,784 | 409,008 | 437,792 | 437,792 | 0.587 |
+| 16 | 8 | 81 × 152 | 156,224 | 521,360 | 84,601 | 84,698 | 1.946 |
+| 16 | 96 | 288 × 512 | 1,541,936 | 688,976 | 23,231 | 23,239 | 11.479 |
+| 100 | 1 | 12 × 16 | 81,392 | 2,740,300 | 2,821,692 | 2,821,692 | 2.421 |
+| 100 | 8 | 32 × 48 | 221,896 | 3,336,116 | 444,135 | 444,752 | 7.063 |
+| 100 | 96 | 96 × 192 | 1,326,432 | 3,565,492 | 50,906 | 50,958 | 42.516 |
+
+These are single wall-clock samples from the final serial release-mode sweep on the designated timing host. They include all parties, signing key generation and the shared verification board, excluding compilation, subsequent release checks and network delay. A previous seeded sweep before adding the final dispute attribution checks gave the same byte counts and 33.42 s for the 100 × 96 session. Host load varies. A sweep before enabling seeds measured 73,953 B/key at 100 × 96 and 47,950 at 16 × 96.
+
+### Changes in protocol order
+
+1. **One root per active sender per round.** As in [the MPC report, §9](../../docs/reports/pqtr-mpc-improve.md), leaves bind session, round, sender, recipient and body. ML-DSA-65 signs session, round, sender, count and root. The board verifies once on admission, rejects replacement and looks up that exact slot for `readable`. Readers also enforce the relevant length and canonical field encoding. A missing signature leaves no admitted root. A disputed packet cannot supply its own root. Delivery, repair, both complaint types and opening replay use the same lookup. A repair must pass both its own public round and the original private path.
+2. **One proof across the pool.** For B keys, deal at least B × ceil(1536 / floor((n−f)/8)) bits per dealer. Choose M in multiples of eight to minimize 2L + M, for L rows sufficient to cover the pool. All dealers finish the first commitments before ρ, all quotient commitments before r and all answers before β. Each dealer supplies one quotient and one combined answer polynomial. Every bit still participates in the proof. Randomness for the matrix, flips and permutations is separated by key index after qualification. Each dealer consumes successive unused bits across the batch. The same threshold and f-dealer reserve apply.
+3. **One committed opening across keys.** Each party commits once to its whole vector of t̂ shares, one salt and one summed blind. The post-commitment coin produces an independent weight per coordinate of that vector. A single masked projection polynomial per dealer suffices for that one check. Only the public polynomials need conversion from dealer evaluation points to common monomial coefficients.
+4. **Remove the replicated opening.** When cheaper, send one signed-tree stripe of each opening to each validator. Each validator checks all rows for its stripe and posts the interpolated stripe. Only once these claims are fixed does a sixth coin choose the projection for confirmations. All n confirmations must lie on one degree-2f polynomial with constant equal to the projected claim. The k honest points needed to determine the polynomial exist under the stated fault bound. Checking only the first k would miss contradictory surplus posts. An inconsistency triggers public replay of the original opening packets and paths. Recovered t̂ checks signed claims, and an authentic opening checks its sender's confirmation. A forgery supplies no blame. One-key sessions retain the cheaper direct opening.
+5. **Remove explicit random rows.** Each dealer fixes the value at zero and independently seeds 2f private evaluations per dealing round with 32-byte SHAKE seeds. Remaining points are interpolated and sent explicitly. Cyclic rotation balances the count of full rows exactly. The seed replaces the salt and payload at its own point. The design now relies on pseudorandom expansion for those shares. No seed is shared across recipients or rounds. A receiver opening a complaint reveals just its own packet.
+
+Dense paths derive their index and count from the roster. Broadcast singletons have empty paths and derive the signed root from the body. Sparse complaints share a tree per sender and carry an index and siblings. Public matrix seeds derive from the assignment coin, with no per-key transmission. The whole opening has one 52-byte header, carried in stripe zero. This is why receiver zero has the peak count. Every other stripe differs in payload by at most one three-byte pair before the header.
+
+### Reconciliation
+
+Let h = ceil(log₂ n), k = 2f+1, and B be the batch size. The two dealings cost each receiver
+
+```text
+2n(32 + 32h) + (n−2f)[1.5 LM + 20(L + M + 2)].
+```
+
+Direct publication costs n[7 × 3309 + 64 + 20(L + 1 + 2k) + 32 + 52 + 1152B]. For stripes replace n(52 + 1152B) with n(32 + 2 × 3309 + 20) + 1152B in public traffic. Add n[32h + 52 + 3 floor(384B/n)] to receiver zero's private traffic. For the mean use 32nh + 52 + 1152B instead. The sweep asserts the measured peak equals `batch_bytes` on every generated key. Each output's `bytes` reports the entire session, so divide only once.
+
+At 100 × 96 the 900 round signatures cost 2,978,100 bytes, leaving 19,936 B/key of other traffic at peak. The [study's §2.8](../folded-and-bitslot/REPORT.md) modeled a 1,000-key dealing, a smaller proof field, fully explicit rows and no signed opening protocol. This prototype uses 13-limb extension elements, reserves capacity for f exclusions, and includes the actual opening and signatures. Seeded rows counterbalance some of those costs. The observed 50,958 B/key is about 2.1× the 24.4 kB comparison figure. The cost of the extra confirmation round is included.
+
+### Verification
+
+```sh
+cargo test --release --locked --lib bitslot_ -- --test-threads=1
+python3 mutate.py
+cargo test --release --locked --lib bitslot_measure -- --ignored --nocapture --test-threads=1
+```
+
+The final filtered suite passed 20 tests with one measurement test reserved for the separate timing command. That command passed its one selected test. The original 14 tests listed above passed along with these additions.
+
+| Test | Result |
+| --- | --- |
+| `bitslot_forged_message_blames_nobody` | A message from another signer's valid tree is unreadable under the target's name. The real opening still works. |
+| `bitslot_missing_round_signature` | Both messages of the unsigned sender are silent. All 15 other senders remain readable. |
+| `bitslot_batch_proof` | Honest 8- and 96-key pools pass. A non-bit at the end of the reserved pool fails. |
+| `bitslot_batch_dispute` | A wrong last coordinate before commitment identifies poster 7 and all eight keys open after replay. |
+| `bitslot_stripe_replay` | False claim, false surplus confirmation and altered packet trigger replay. Only the two signed deviations yield blame. |
+| `bitslot_seeded_rows` | Every rotated dealer position agrees with polynomial evaluation and byte counts. |
+| `bitslot_measure` | Six sessions, 210 distinct-within-session keys, three stock libcrux round trips each, 630 total. All keys also release from two threshold subsets and the full committee. |
+
+The root-only mutation run detected 43/43 omissions. The seeded and striped run detected 46/46. The final run detected **48/48**, retaining the original checks and adding receiver binding, signed count, root replacement, stripe path, claim verification, surplus confirmations and both attribution checks. Each instrumented process runs one filtered test after unmutated controls. These are selected omissions, with test panics counted as failures.
+
+### Remaining work
+
+The simulation assumes finalized chain slots, trusted coin availability heights and private channels. It holds all participants in memory, handles up to 96 keys, and replays every signed opening packet on a dispute. The benchmark covers honest sessions. It does not price worst-case replay, prove transcript privacy or implement Byzantine secret-share release. The next bandwidth experiment I recommend is a larger streamed session that retains round authentication while amortizing the nine signatures per party over more keys. At 96 keys those signatures alone exceed the earlier model at n = 100.
