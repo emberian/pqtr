@@ -7,6 +7,19 @@ point estimates with 95% intervals from 10 flat samples, 300 ms warmup and a
 1 s measurement target extended to fit at least 10 iterations. The machine was
 shared (load average about 7 on 12 cores). Treat the last digits as descriptive.
 
+**Status against `cd42b48` (checked 2026-12-22, not re-measured).** Every table below was measured
+at commit `4af7e14` (2026-12-21). All four measured tables are stale: each bench calls code that
+later commits changed, and `benches/schedule.rs` itself has changed. Byte counts may have moved
+as well as times.
+
+| Table | Stale since | Commits that changed what it measures |
+|---|---|---|
+| Per message | `8349f37` | `8349f37` ticketed lanes, `0985c8c` a decapsulation key opens a roster position, `8ec0d39` context read from the header, `ef85f5a` ChaCha20 on NEON (seal and open times), `9848907` cells of one size |
+| Per validator | `8349f37` | `8349f37` ticketed lanes, `bde1f3f` ticket vector, `1b21b90` a member sums only its lane's batch (`master.rs`, `schedule.rs`) |
+| Extensions | `8349f37` | as "Per message", and `8c42050` ticket rows (`policy.rs`) |
+| Linear release | `b47171a` | `b47171a` a copied order no longer isolates an honest one, `3ed4f9d` the pad is added in the field, `1b21b90` a member signs its sum, `ef85f5a` ChaCha20 on NEON |
+| Shared randomness (not used) | not measured | a calculation; unaffected |
+
 ## Per message
 
 32 plaintext bytes and sender context `auction`. Threshold is floor(2n/3)+1.

@@ -22,6 +22,13 @@
 
 ## What it costs (measured, honest validators)
 
+**Status against `cd42b48` (checked 2026-12-22, not re-measured).** The tables were measured at
+commit `b621674`. One commit has changed `crates/pqtr-mpc/src` since (`2c69eea`, a planning check
+that refuses a key generation with fewer than `2 * degree + 1` honest members); it changes no
+message of a run that is planned, so the tables stand. The one stale row is the packed row for
+n = 2000, which says so itself: it was measured on 2026-12-21, before the 34 rows of `r` per key
+and the leaf salts.
+
 Unpacked protocol (`Params::new`):
 
 | n | f | B sent per validator per key | of which chain | release B per vote |
