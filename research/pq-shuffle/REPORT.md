@@ -2,7 +2,7 @@
 
 Design-and-prototype lane, 21–22 December 2026. Nothing here changes a crate. The prototype is Python: exact mixing computations, a share-by-share simulation of construction A with an ideal preprocessing dealer, toy checks of construction B, and a cost model. There is no transport, consensus or preprocessing protocol. The mixing bound and the security statement are in `PROOF.md`; this report gives the design, the costs and the verdicts.
 
-Tags. [READ source, place] = read in this lane. [RAN] = run here; scripts and outputs are in this directory. [INFERRED] = my reasoning or arithmetic, checked by nobody else. [MEMORY] = recalled, not re-read. [PROVED n] = proved in PROOF.md, statement n; no one else has read the proof.
+Tags. [READ source, place] = read in this lane. [RAN] = run here; scripts and outputs are in this directory. [INFERRED] = my reasoning or arithmetic, checked by nobody else. [MEMORY] = recalled, not re-read. [PROVED n] = proved in PROOF.md, statement n. [REFEREE] = from the referee's report, `REFEREE.md`, whose corrections are folded in here.
 
 Names. n validators, at most t corrupt, n = 3t + 1 (n = 100, t = 33; n = 1,000, t = 333). M items of L bytes; M = 4,096, L = 32 B unless stated. F is the field of the sharing, with more than n elements; an item is ℓ elements of F. A *layer* is one perfect matching of the M positions with a secret fair coin per matched pair. A *round* is one batched robust opening, which is two message steps. "The question" is problem C of pqois `docs/design/open-problems.md`, properties S1–S7.
 
@@ -27,9 +27,9 @@ Names. n validators, at most t corrupt, n = 3t + 1 (n = 100, t = 33; n = 1,000, 
 |---|---|---|---|
 | schedule P, proved | **61 layers** | **83** | 147 |
 | uniform matchings only, proved | 102 | 150 | 278 |
-| butterfly passes only (the first version of this report) | 60 if Conjecture 1 holds; 64 was the design value | 72; 88 | 120; 152 |
+| butterfly passes only (the first version of this report), **not proved** | 60 if Conjecture 1′ holds; 64 was the design value | 72; 88 | 120; 152 |
 
-For λ ≥ 43, R = log₂M + λ + 7. The pair term that sets this is exact, so no χ² argument can do better for schedule P.
+At M = 4,096, R = log₂M + λ + 7 for λ ≥ 45; at λ = 42, 43 and 44 it is 62, 63 and 64. The term that sets the count is the pair representation's exact contribution to the expected χ² of the full permutation. So no bound that goes through that χ² can do better for schedule P; other routes are not excluded.
 
 **Costs at M = 4,096, 32-byte items, λ = 40, per validator.** [RAN `costs.out`, on the pqtr-mpc unit costs used by function-release]
 
@@ -38,7 +38,7 @@ For λ ≥ 43, R = log₂M + λ + 7. The pair term that sets this is exact, so n
 | A, schedule P, GF(2⁸) | 100 | 61 | 63 | 16–24 MB | 24 MB |
 | A, schedule P, GF(2¹⁰) | 1,000 | 61 | 63 | 17–24 MB | 25 MB |
 | A, schedule P, GF(2⁶¹ − 1) (the first version's field) | 100 | 61 | 63 | 28–39 MB | 31 MB |
-| A, butterfly passes only, four layers per round, GF(2⁸); needs Conjecture 1 | 100 | 60 | 17 | 16–26 MB | 12.5 MB |
+| A, butterfly passes only, four layers per round, GF(2⁸); **unproved**, needs Conjecture 1′ | 100 | 60 | 17 | 16–26 MB | 12.5 MB |
 | B, verified permute-in-turn, 34 mixers | 100 | — | 102 | 731–846 MB | 39 MB |
 | B, 334 mixers | 1,000 | — | 1,002 | 7.2–8.4 GB | 385 MB |
 | AsynchroMix switching network [READ via L24 §5.2] | 100 | 144 | 144 | — | 113 MB, ε not stated |
@@ -47,10 +47,18 @@ At λ = 64, schedule P takes 83 layers, 85 rounds, 22–32 MB of preprocessing a
 
 **What is still open.**
 - **The preprocessing is assumed, not built.** Coins, bit-products and masks at n = 100 with guaranteed output are costed with pqtr-mpc's unit costs. This is now the largest unknown.
-- **Rounds.** The proved schedule needs 63 sequential rounds, because uniform matchings cannot be fused into multi-layer rounds. The 17-round version uses butterfly passes only and rests on Conjecture 1 (a butterfly pass is at least as good as log₂M uniform layers on every representation), which holds for all 22 representations at M = 8 and is otherwise open.
-- **The proof has had no second reader.** Every identity and lemma was checked exactly at small M (PROOF §6).
+- **Rounds.** The proved schedule needs 63 sequential rounds, because uniform matchings cannot be fused into multi-layer rounds. The 17-round, 12.5 MB version uses butterfly passes only and is unproved. The conjecture it first rested on, b_λ ≤ c_λ^L, is **false** from M = 16 on [REFEREE §3]. It now rests on the weaker Conjecture 1′, b_λ ≤ max(c_λ, 2^{−M/2})^L, which would give the same counts. That is open, tested on every shape at M = 8 and on some at M = 16.
+- **The proof has had one reader** besides its author [REFEREE]. The repaired opening rule and view argument in PROOF §7 were written by that reader and have not been read by another.
 
-**A possible by-product.** Czumaj's central open problem (STOC 2015) is whether almost every switching network of logarithmic depth generates an almost random permutation of all n elements; he proves it for (1 − ε)n elements and gives O(log²n) depth for all n [READ his Theorems 3.5, 3.6 and conclusion]. Theorem 2(a) is a statement of that kind with explicit constants, depth 2·log₂M + 2λ for expected distance 2^−λ, at the three sizes computed. I have not done the asymptotic evaluation of the bound for all M, checked that his model is exactly ours, or searched for later work. It should be checked before anything is claimed.
+**What is new here,** as far as a short literature search shows [REFEREE §6; PROOF §8]:
+- the hybrid schedule, one relabelled butterfly pass followed by uniform public matchings;
+- the bounds on the Kostka ratios for every shape;
+- the explicit layer counts at finite M and λ;
+- the argument against adaptive corruption without erasures, given ideal preprocessing.
+
+What is not new: the architecture is AsynchroMix's (eprint 2019/883). Butterfly passes are the Thorp shuffle, studied by Morris and others. The Fourier identity for public projector layers is in Anari (arXiv 2605.29566) and Mironov (arXiv 2611.03959).
+
+**Czumaj's open problem.** Theorem 2(a) at three sizes does not answer it, and nothing is claimed here. PROOF §9 states the question and holds an unverified argument towards it.
 
 **Exact uniformity is available, at a price: construction B.** t + 1 mixers apply secret permutations in turn, each verified by a fully linear proof on the shared data and skipped if it fails. It is exact, but each mixer knows its permutation (it needs erasure and holds only against a static adversary), it takes Ω(t) sequential steps, and its preprocessing is about 30 times A's at n = 100 and over 300 times at n = 1,000 (§4). §2.2 shows that Ω(t) sequential steps are forced for any composition of known permutations.
 
@@ -123,10 +131,10 @@ Output: M·ℓ openings, published as the list.
 
 [PROVED Theorem 3, relative to ideal preprocessing and an ideal beacon]
 
-- **S1 privacy.** The adversary's view is the published masked inputs, the beacon output, the opened values e = d − v, the output list and at most t validators' shares. Given the beacon output and the list, the rest is uniform and independent of the coins. So its knowledge of the permutation is the law of the coin network given the public matchings, which is within 2^−λ of uniform on average over the beacon.
+- **S1 privacy.** The adversary's view is the published masked inputs, the beacon output, the posts of every opening (so the whole polynomials of the values e = d − v and of the output list) and at most t validators' shares. Given the beacon output and the list, the rest is uniform and independent of the coins. So its knowledge of the permutation is the law of the coin network given the public matchings, which is within 2^−λ of uniform on average over the beacon.
 - **Adaptive corruption, without erasure.** No validator ever holds a coin, a permutation or a mask in the clear. A validator's whole state is shares, and the shares of any t validators can be explained for any permutation. This is the gap open-problems lists for keys that outlive an epoch [READ §C.2]; A closes it within the threshold. Construction B and SLIDE do not: their honest mixer knows its permutation.
 - **S2 fairness.** No party influences the coins or the matchings. A beacon whose last revealer can choose among k values multiplies the advantage by at most k.
-- **S3 no selective failure.** Every opening is decoded correcting t wrong or withheld posts. The output is exactly the coin network applied to the published inputs. [RAN `cmm.out`: n = 7, t = 2, M = 16, two-element items, 12 layers of schedule P. Corrupt validators posted garbage, withheld, or were told by the simulator every opening touching a chosen victim's item and corrupted exactly those. In all twelve runs the output was the inputs under the coin permutation.] t + 1 coordinated wrong posts can move an opened value [RAN, same file]. The threshold is exactly t, as in function release [READ research/function-release/REPORT.md §0].
+- **S3 no selective failure.** An opening is accepted when 2t + 1 posts agree on one polynomial of degree t, so t wrong or withheld posts can neither change it nor stop it. The output is exactly the coin network applied to the published inputs. [RAN `cmm.out`: n = 7, t = 2, M = 16, two-element items, 12 layers of schedule P. Corrupt validators posted garbage, withheld, or were told by the simulator every opening touching a chosen victim's item and corrupted exactly those. In all twelve runs the output was the inputs under the coin permutation.] t + 1 coordinated wrong posts can move an opened value [RAN, same file]. The threshold is exactly t, as in function release [READ research/function-release/REPORT.md §0].
 - **S4 correctness** follows from at most t misbehaving. It is not publicly verifiable to outsiders beyond the posts being decodable.
 - **S5.** Online there is no computational assumption. Masks reach senders over ML-KEM channels, so against an adversary that records traffic the inputs are as private as ML-KEM [READ L24 §5.2 for the same caveat]. No other message needs a private channel: every other online message is a share of a value about to be public [PROVED §7.3].
 - **S6.** §3.5.
@@ -136,7 +144,7 @@ Theorem 3 assumes the preprocessing. Beerliová-Trubíniová and Hirt give one w
 
 ### 3.3 Liveness and timing
 
-Each layer is one batched opening. In the batch, n − 2t values are expanded to n by a public matrix, validator i collects the shares of the i-th combination and decodes it, then sends the result to all, and everyone decodes the n results [READ Beerliová-Trubíniová–Hirt, ReconsPubl as used in ComputationPhase]. That is two message steps, each needing n − t replies, so no layer needs a timeout [INFERRED]. Schedule P at λ = 40 is 63 rounds, 126 message steps, after the inputs close.
+Each layer is one batched opening. In the batch, n − 2t values are expanded to n by a public matrix, validator i collects the shares of the i-th combination and decodes it, then sends the result to all, and everyone decodes the n results [READ Beerliová-Trubíniová–Hirt, ReconsPubl as used in ComputationPhase]. That is two message steps. In each, a value is accepted when 2t + 1 of the received posts lie on one polynomial of degree t; at least t + 1 of those are honest, so it is the right one. The first n − t = 2t + 1 posts may include t wrong ones and then do not decode, so a validator goes on collecting until 2t + 1 agree. That always happens once the honest posts have arrived, so no layer needs a timeout [PROVED Theorem 3]. The simulation in `cmm.py` decodes from all n posts at once and does not exercise late honest posts. Schedule P at λ = 40 is 63 rounds, 126 message steps, after the inputs close.
 
 ### 3.4 How many layers
 
@@ -148,17 +156,19 @@ Each layer is one batched opening. In the batch, n − 2t values are expanded to
 | 4,096 | 12 + 49 = 61 | 12 + 71 = 83 | 147 | shapes with three cells below the first row at λ = 40; pairs above |
 | 16,384 | 14 + 54 = 68 | 14 + 72 = 86 | 150 | bulk shapes at λ = 40; pairs above |
 
-- After the butterfly pass every single item is exactly uniform, and the expected χ² of a pair is exactly (log₂M − 1)/M. Each uniform matching layer then multiplies the pair term by a factor just above ¼. That is one bit of distance per layer, and gives R′ = λ + 7 at M = 4,096.
+- After the butterfly pass every single item is exactly uniform, and the expected χ² of a pair's positions is exactly (log₂M − 1)/M. Each uniform matching layer then multiplies it by a factor just above ¼. In the full-permutation χ², which sets the count, the pair representation's term is larger by M(M − 3)/2. That is one bit of distance per layer, and gives R′ = λ + 7 at M = 4,096 for λ ≥ 45.
 - With uniform matchings only, a single item gains half a bit per layer and the count is 2·log₂M + 2λ − 2. This is tight: the formula gives 90 layers for one item to reach 2^−40 at M = 4,096, the number measured in the first version [RAN `mixing_large.out`, `spectrum.out` §4].
 - The entropy floor is log₂(M!)/(M/2) layers: 21.1 at M = 4,096.
 - For the order of the marginal: with uniform matchings, 1, 2, 4, 6 and 8 items need 90, 91, 92, 93 and 93 layers for 2^−40 at M = 4,096, exactly in expected χ² [RAN `spectrum.out` §4]. Order costs about one layer per doubling.
 
-**Measured, and what the proof says about it.** [RAN `mixing_exact.out`, `mixing_large.out`, `mixing_korder.out`] The first version used butterfly passes only and measured a burn-in of log₂M layers followed by 1.15–1.25 bits per layer on marginals of up to four items, fitted as log₂M + λ/1.15: 47 layers at λ = 40 and 68 at λ = 64. The exact pair term for that schedule gives 48 and 66 layers, so the fit was measuring pairs correctly. Beyond pairs the proof credits a whole butterfly pass with one layer (Lemma 7), which is why it cannot cover that schedule. Conjecture 1 would give 60 and 72 layers.
+**Measured, and what the proof says about it.** [RAN `mixing_exact.out`, `mixing_large.out`, `mixing_korder.out`] The first version used butterfly passes only and measured a burn-in of log₂M layers followed by 1.15–1.25 bits per layer on marginals of up to four items, fitted as log₂M + λ/1.15: 47 layers at λ = 40 and 68 at λ = 64. The exact pair term for that schedule gives 48 and 66 layers, so the fit was measuring pairs correctly. Beyond pairs the proof credits a whole butterfly pass with one layer (Lemma 7), which is why it cannot cover that schedule. Conjecture 1′, which is open, would give 60 and 72 layers.
 
 **The literature.**
 - Czumaj: almost every switching network of depth c·log n almost randomly permutes any (1 − ε)n elements, with distance O(n^−c₁) and unspecified constants; an explicit network of depth O(log²n) for all n elements; the case ε = 0 at logarithmic depth is his central open problem [READ STOC 2015, Theorems 3.5, 3.6, 1.1 and conclusion; proofs not read].
 - Swap-or-not: with the round keys revealed, q of N cards are within (2N^{3/2}/(r+2))·((q+N)/2N)^{r/2+1} after r rounds [READ Hoang–Morris–Rogaway, Theorem 3 and its proof]. The proof conditions each card on the trajectories of the earlier ones, which is why it gives nothing at q = N. Mix-and-cut repairs that at Θ(log²N − log N·log ε) rounds [READ eprint 2013/560 §2]; its constants give about 4,600 rounds at N = 4,096 and ε = 2^−40.
-- Delayed path coupling (Czumaj, Kanarek, Kutyłowski, Loryś) [READ abstract only].
+- Delayed path coupling (Czumaj, Kanarek, Kutyłowski, Loryś, SODA 1999) [REFEREE: statements read]: O(log n) layers when the matchings are hidden randomness (Theorem 2.1); for almost every fixed sequence of matchings, 0–1 inputs only (Theorem 2.3).
+- The Thorp shuffle, which is butterfly passes without relabelling: O(log³M) steps (Morris 2013, arXiv 0912.2759), and Θ(log M) with constant 1,600 in an OpenAI preprint of 26 September 2026 [REFEREE: abstract and introduction read, proof not checked]. Neither gives an explicit error at our sizes. Partial decks: Morris, Rogaway and Stegers, CRYPTO 2009, Theorem 1.
+- Random public pairs instead of matchings: Anari (arXiv 2605.29566) and Mironov (arXiv 2611.03959), who proves 2M·ln M + O(M) switches for the full permutation given the public schedule. The identity of our Theorem 1 for projector layers is in both.
 
 ### 3.5 Cost and optimisation
 
@@ -170,7 +180,7 @@ Per switch on an item of ℓ elements: preprocessing is one coin (sharing, produ
 
 **2. Layers per round.** [INFERRED; not simulated] s consecutive butterfly layers act on closed blocks of 2^s positions as one permutation matrix Q whose entries are products of coins. Preprocess [Q] and [Q·v]; online, open x − v once per element and compute Q(x − v) + [Q·v]. Per position per s layers this costs (s − 1)·2^{s−1} extra products for Q, independent of the item length, and the same bit-products as before; online openings fall by s/2. The first version of this report charged 4^s·ℓ products for Q·v, which was wrong by a large factor. With s = 4: one round per four layers, half the online bytes, at most 13 % more preprocessing.
 - Uniform matchings do not fuse: the union of a few random matchings is connected. So schedule P fuses only its pass (54 rounds instead of 63).
-- Butterfly passes only, fused by four, is 17 rounds and 12.5 MB online at λ = 40, if Conjecture 1 holds.
+- Butterfly passes only, fused by four, is 17 rounds and 12.5 MB online at λ = 40. The layer count is unproved and needs Conjecture 1′.
 
 **3. Silent-OLE preprocessing.** [READ research/silent-ole-keygen/REPORT.md §0, §4.3–4.4; arithmetic INFERRED] That prototype makes products inside an additive committee from short seeds and hands values to all validators through double sharings, at about 1.3 elements per value per validator. Used here, every correlated value (the coin, each v, each s·v) would be handed over that way, with no product protocol among the validators.
 - Preprocessing traffic for schedule P at λ = 40 would be about 11 MB, against 16–24 MB: a third to a half less.
@@ -181,7 +191,7 @@ Per switch on an item of ℓ elements: preprocessing is one coin (sharing, produ
 - n = 100: k = 2 gives privacy against 31, k = 4 against 27, k = 8 against 19.
 - n = 1,000: k = 8 gives 319, k = 16 gives 303, k = 32 gives 271.
 - Slots must stay aligned between the two sharings a layer pairs. A butterfly pass can be laid out so (two repackings per pass). A uniform matching cannot without repacking every layer, which costs more than it saves.
-- Verdict: usable only with butterfly passes, so only under Conjecture 1, and it trades privacy threshold for bytes. At n = 1,000 the trade is mild (303 of 1,000 for a sixteenth of the bytes). Not adopted in the proved design.
+- Verdict: usable only with butterfly passes, so only under the unproved Conjecture 1′, and it trades privacy threshold for bytes. At n = 1,000 the trade is mild (303 of 1,000 for a sixteenth of the bytes). Not adopted in the proved design.
 
 **Costs, per validator, M = 4,096, 32-byte items.** [RAN `costs.out`]
 
@@ -193,9 +203,9 @@ Per switch on an item of ℓ elements: preprocessing is one coin (sharing, produ
 | P, proved | 1,000, GF(2¹⁰) | 64 | 83 | 85 | 23–33 MB | 34 MB |
 | P, pass fused by 4 | 100, GF(2⁸) | 40 | 61 | 54 | 16–24 MB | 22 MB |
 | U, proved | 100, GF(2⁸) | 40 | 102 | 104 | 27–39 MB | 40 MB |
-| H, needs Conjecture 1, fused by 4 | 100, GF(2⁸) | 40 | 60 | 17 | 16–26 MB | 12.5 MB |
-| H, needs Conjecture 1, fused by 4 | 100, GF(2⁸) | 64 | 72 | 20 | 19–31 MB | 15 MB |
-| H, needs Conjecture 1, fused by 4 | 1,000, GF(2¹⁰) | 40 | 60 | 17 | 18–28 MB | 13 MB |
+| H, unproved (needs Conjecture 1′), fused by 4 | 100, GF(2⁸) | 40 | 60 | 17 | 16–26 MB | 12.5 MB |
+| H, unproved (needs Conjecture 1′), fused by 4 | 100, GF(2⁸) | 64 | 72 | 20 | 19–31 MB | 15 MB |
+| H, unproved (needs Conjecture 1′), fused by 4 | 1,000, GF(2¹⁰) | 40 | 60 | 17 | 18–28 MB | 13 MB |
 
 Other sizes for schedule P at n = 100: M = 1,024 is 4–5 MB and 6 MB at λ = 40; M = 16,384 is 72–105 MB and 109 MB.
 
@@ -203,11 +213,13 @@ Local work is O(R·M·ℓ) field operations: negligible.
 
 ### 3.6 Relation to AsynchroMix
 
+The architecture is AsynchroMix's: Lu et al., "HoneyBadgerMPC and AsynchroMix", CCS 2019, eprint 2019/883.
+
 The arithmetic shape is the same: Shamir at t < n/3, coin switches, robust openings, asynchronous online. There are four differences.
-1. The network is one relabelled butterfly pass followed by uniformly random matchings, all public and from the beacon, not a fixed log²M butterfly. Its depth is log₂M + λ + 7 for a proved 2^−λ.
+1. The network is one relabelled butterfly pass followed by uniformly random matchings, all public and from the beacon, not a fixed log²M butterfly. Its depth is 61 layers for a proved 2^−40 at M = 4,096, and log₂M + λ + 7 for λ ≥ 45, against log₂²M = 144 with no stated error.
 2. The substrate is information-theoretic post-quantum (the pqtr-mpc preprocessing). AsynchroMix's as built uses pairing or discrete-log commitments [READ via L24 §5.2].
 3. Validity is made vacuous by the choice of item space.
-4. The analysis is of the distance given the public matchings, which is the one that matters, and it is exact for single items and pairs.
+4. The analysis is of the distance given the public matchings, which is the one that matters, and its single-item and pair terms are exact.
 
 ## 4. Construction B: verified permute-in-turn
 
@@ -256,9 +268,9 @@ A and B both cost in proportion to L. At L = 1.5 kB, schedule P at M = 4,096 and
 
 ## 7. Open problems and next experiments
 
-1. **Conjecture 1**: a butterfly pass is at least as good as log₂M uniform matching layers on every representation (b_λ ≤ c_λ^L in PROOF's notation). It is what separates 63 rounds from 17, and it would allow packed sharing. First steps: the exact value at three items, by the method of Lemma 6; the conjecture at M = 16 on the representations with at most four cells below the first row.
+1. **Conjecture 1′**: b_λ ≤ max(c_λ, 2^{−M/2})^L for a butterfly pass, in PROOF's notation. The stronger b_λ ≤ c_λ^L of the first version is false from M = 16 on. Conjecture 1′ is what separates 63 rounds from 17, and it would allow packed sharing. First steps: every shape at M = 16; a proof at three items, where the values are known numerically (PROOF §5).
 2. **The preprocessing at n = 100 with guaranteed output**: coins, bit-products, masks, in GF(2⁸) with checks in an extension. The unit costs are assumed from pqtr-mpc, not measured for this use. This is now the main gap between the design and a system.
-3. **A second reader for PROOF.md**, and a check of Theorem 2(a) against Czumaj's open problem and later literature.
+3. **A reader for the parts of PROOF.md the referee wrote**: the repaired argument in §7, and the unverified §9.
 4. **A Rust prototype** of A on the pqtr-mpc substrate at n = 100, M = 4,096: measure bytes and wall time against the model's 63 rounds and roughly 45 MB.
 5. **The asymptotic form of Theorem 2.** The bound is evaluated numerically at three sizes. The worst counting term needs about 43, 49 and 55 layers at M = 1,024, 4,096 and 16,384, which is growth like 3·log₂M; a closed form was not derived.
 6. **Beacon grinding**: the factor k of §3.2 is a worst case; what a last revealer's choice is really worth was not computed.
@@ -277,11 +289,12 @@ Read:
 - Kim–Kim–Cheon eprint 2012/301, abstract;
 - function-release REPORT §0 and cost_model.py; silent-ole-keygen REPORT §0–§4.4.
 
-Not read: the delayed path coupling paper beyond its abstract; Damgård–Nielsen 2007; Karuta beyond what open-problems quotes; anything after 2015 on Czumaj's open problem.
+Not read by this lane: the delayed path coupling paper beyond its abstract; Damgård–Nielsen 2007; Karuta beyond what open-problems quotes; anything after 2015 on Czumaj's open problem. The referee read some of the later work; `REFEREE.md` §6 says what and how far.
 
 ## Files
 
-- `PROOF.md`: the identity, the lemmas, the bound, the conjecture, the protocol theorem.
+- `PROOF.md`: the identity, the lemmas, the bound, the withdrawn and the open conjecture, the protocol theorem, what is new, and an unverified section.
+- `REFEREE.md`: the referee's report on the first version of `PROOF.md`.
 - `spectrum.py`, `.out`: exact checks of PROOF.md at small M (identity at M = 4, 6, 8; butterfly factors at M = 8; every lemma on every partition of M ≤ 20 or 24; marginals by formula at M = 256 and 4,096).
 - `bound.py`, `.out`: the layer counts of Theorem 2 at M = 1,024, 4,096, 16,384.
 - `costs.py`, `.out`: the cost model.

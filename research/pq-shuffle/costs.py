@@ -4,7 +4,8 @@
 Layer counts come from bound.out (PROOF.md Theorem 2 and its corollaries):
   P  one relabelled butterfly pass + uniformly random matchings   proved
   U  uniformly random matchings only                             proved
-  H  butterfly passes only                                        conditional on Conjecture 1
+  H  butterfly passes only                                        UNPROVED: needs Conjecture 1'
+     (PROOF.md section 3.2; the first version's Conjecture 1 is false)
 
 Unit costs, per validator, in field elements (pqtr-mpc unit costs as used by
 research/function-release/cost_model.py):
@@ -134,7 +135,7 @@ def main():
                 R = U_LAYERS[(M, lam)]
                 row(f"U proved, {gf}", n, M, lam, R, mix(n, M, item, R, "small"))
                 R = H_LAYERS[(M, lam)]
-                row(f"H conditional, {gf}, fused by 4", n, M, lam, R,
+                row(f"H UNPROVED, {gf}, fused by 4", n, M, lam, R,
                     mix(n, M, item, R, "small", fused_layers=R))
             R = P_LAYERS[(4096, lam)]
             s, l = silent(100, 4096, item, R)
@@ -158,7 +159,7 @@ def main():
         lo, hi, on, rounds = pit(n, 4096, 32)
         print(f"  n = {n}: {(n - 1) // 3 + 1} mixers, {rounds} rounds, prep {mb(lo):.0f}-{mb(hi):.0f} MB, online {mb(on):.0f} MB")
     print()
-    print("Packed sharing (schedule H only; design, not simulated): k items per sharing,")
+    print("Packed sharing (schedule H only, so UNPROVED; design, not simulated): k items per sharing,")
     print("robust against t, private against t_p = n - 2t - 2k + 1; switch costs divide by about k.")
     for n in (100, 1000):
         t = (n - 1) // 3

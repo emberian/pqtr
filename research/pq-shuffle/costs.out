@@ -7,12 +7,12 @@ M = 4096 items of 32 B, lambda = 40
   P proved, GF(2^8)                              100      61      63     16.2-23.6         24.4
   P proved, GF(2^8), pass fused by 4             100      61      54     16.2-24.2         22.1
   U proved, GF(2^8)                              100     102     104     26.9-39.3         40.2
-  H conditional, GF(2^8), fused by 4             100      60      17     16.2-26.2         12.5
+  H UNPROVED, GF(2^8), fused by 4                100      60      17     16.2-26.2         12.5
   P proved, GF(2^61-1)                          1000      61      63     28.4-39.2         31.1
   P proved, GF(2^10)                            1000      61      63     16.7-24.3         25.2
   P proved, GF(2^10), pass fused by 4           1000      61      54     16.9-25.2         22.9
   U proved, GF(2^10)                            1000     102     104     27.8-40.5         41.6
-  H conditional, GF(2^10), fused by 4           1000      60      17     17.5-28.3         12.9
+  H UNPROVED, GF(2^10), fused by 4              1000      60      17     17.5-28.3         12.9
   P with silent-OLE preprocessing (not built): about 11.3 MB of preprocessing traffic, GF(3329), 22 elements per item; online unchanged
 
 M = 4096 items of 32 B, lambda = 64
@@ -21,12 +21,12 @@ M = 4096 items of 32 B, lambda = 64
   P proved, GF(2^8)                              100      83      85     22.0-32.0         32.9
   P proved, GF(2^8), pass fused by 4             100      83      76     22.0-32.6         30.6
   U proved, GF(2^8)                              100     150     152     39.5-57.8         58.7
-  H conditional, GF(2^8), fused by 4             100      72      20     19.4-31.4         14.8
+  H UNPROVED, GF(2^8), fused by 4                100      72      20     19.4-31.4         14.8
   P proved, GF(2^61-1)                          1000      83      85     38.6-53.3         41.9
   P proved, GF(2^10)                            1000      83      85     22.7-33.0         34.0
   P proved, GF(2^10), pass fused by 4           1000      83      76     22.9-33.9         31.6
   U proved, GF(2^10)                            1000     150     152     40.9-59.5         60.7
-  H conditional, GF(2^10), fused by 4           1000      72      20     21.0-33.9         15.3
+  H UNPROVED, GF(2^10), fused by 4              1000      72      20     21.0-33.9         15.3
   P with silent-OLE preprocessing (not built): about 15.4 MB of preprocessing traffic, GF(3329), 22 elements per item; online unchanged
 
 Other sizes, schedule P, small field, n = 100:
@@ -48,7 +48,7 @@ Construction B, verified permute-in-turn, M = 4096 items of 32 B:
   n = 100: 34 mixers, 102 rounds, prep 731-846 MB, online 39 MB
   n = 1000: 334 mixers, 1002 rounds, prep 7249-8381 MB, online 385 MB
 
-Packed sharing (schedule H only; design, not simulated): k items per sharing,
+Packed sharing (schedule H only, so UNPROVED; design, not simulated): k items per sharing,
 robust against t, private against t_p = n - 2t - 2k + 1; switch costs divide by about k.
   n = 100: k = 1: t_p = 33, k = 2: t_p = 31, k = 4: t_p = 27, k = 8: t_p = 19, k = 16: t_p = 3
   n = 1000: k = 1: t_p = 333, k = 2: t_p = 331, k = 4: t_p = 327, k = 8: t_p = 319, k = 16: t_p = 303, k = 32: t_p = 271, k = 64: t_p = 207

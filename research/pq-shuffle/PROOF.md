@@ -6,9 +6,10 @@ Status of each part:
 - Theorem 1 and Lemmas 2–8 are proved here in full. The proofs use standard facts of the representation theory of the symmetric group, named where used.
 - Theorem 2 combines them. Its layer counts at M = 1,024, 4,096 and 16,384 are computed by `bound.py` in floating point [RAN `bound.out`].
 - Every identity and lemma was also checked exactly at small M [RAN `spectrum.out`, §6].
-- Conjecture 1 is not proved.
+- Conjecture 1 of the first version is **withdrawn**: it is false from M = 16 on (§3.2). A weaker Conjecture 1′ replaces it and is open.
 - Theorem 3 (the protocol) is proved relative to an ideal preprocessing functionality and an ideal beacon. The argument is given in full; it is a short one because every message is either public or a share.
-- Nothing here has been read by anyone else.
+- One referee has read §§1–7 and recomputed the table independently (`REFEREE.md`). The corrections are folded in here. The referee wrote the repaired opening rule and view argument of §7 and all of §9, and nobody else has read those.
+- §8 says what is new and what is not. §9 is unverified.
 
 ## 0. Results
 
@@ -16,15 +17,15 @@ Status of each part:
 
 **Theorem 2, at M = 4,096.** The adversary's advantage at telling the permutation from a uniform one, given all the public matchings, is at most 2^−λ with
 
-| λ | schedule P, proved | uniform matchings only, proved | butterfly passes only |
+| λ | schedule P, proved | uniform matchings only, proved | butterfly passes only, **not proved** |
 |---|---|---|---|
-| 40 | 12 + 49 = **61 layers** | 102 | 60, if Conjecture 1 holds |
-| 64 | 12 + 71 = **83 layers** | 150 | 72, if Conjecture 1 holds |
-| 128 | 12 + 135 = **147 layers** | 278 | 120, if Conjecture 1 holds |
+| 40 | 12 + 49 = **61 layers** | 102 | 60, if Conjecture 1′ holds |
+| 64 | 12 + 71 = **83 layers** | 150 | 72, if Conjecture 1′ holds |
+| 128 | 12 + 135 = **147 layers** | 278 | 120, if Conjecture 1′ holds |
 
-In words, at M = 4,096: R = log₂M + λ + 7 for λ ≥ 43, and log₂M + 49 below that, where the terms beyond pairs take over. The first report's design value was 2·log₂M + λ (64 and 88) for butterfly passes only, on measurements; the proved schedule needs fewer layers than that value.
+At M = 4,096, R = log₂M + λ + 7 for λ ≥ 45. Below that the terms beyond pairs take over: 61 layers at λ = 40 and 41, then 62, 63 and 64 at λ = 42, 43 and 44. The first report's design value was 2·log₂M + λ (64 and 88) for butterfly passes only, on measurements; the proved schedule needs fewer layers than that value.
 
-**What is not proved.** For the first report's schedule, butterfly passes only, the method gives the exact contribution of single items and of pairs and nothing useful beyond pairs. Conjecture 1 would close it.
+**What is not proved.** For the first report's schedule, butterfly passes only, the method gives the exact contribution of single items and of pairs and nothing useful beyond pairs. Conjecture 1′ would close it. It is open, and the evidence for it is at M = 8 and 16 only.
 
 ## 1. Setting
 
@@ -46,7 +47,7 @@ In words, at M = 4,096: R = log₂M + λ + 7 for λ ≥ 43, and log₂M + 49 bel
 
     E_τ χ²_τ = Σ_{λ ⊢ M, λ ≠ (M)} f_λ² · Π_{t=1}^{T} β_t(λ),     β_t(λ) = ‖ν̂_t(λ)‖²_F / f_λ,
 
-where ‖·‖_F is the Frobenius norm. Equivalently β_t(λ) = E[χ_λ(u·u′⁻¹)]/f_λ for u, u′ independent with law ν_t.
+where ‖·‖_F is the Frobenius norm. For layers that are projectors this identity is known: it is in the proof of Theorem 3 of Anari (arXiv 2605.29566), for random public transpositions, and in collision form in Lemma 2.1 of Mironov (arXiv 2611.03959). Equivalently β_t(λ) = E[χ_λ(u·u′⁻¹)]/f_λ for u, u′ independent with law ν_t.
 
 *Proof.* By the Plancherel formula for S_M, M!·Σ_σ P(σ)² = Σ_λ f_λ·tr(P̂(λ)P̂(λ)*). The transform of a convolution is the product of transforms, and round t has transform A_t = ρ_λ(τ_t) ν̂_t(λ) ρ_λ(τ_t)*. So P̂_τ(λ) = A_T ⋯ A₁ and
 
@@ -113,6 +114,8 @@ Lemma 4 is sharp for long first rows (2^−j to within a factor 1 + O(j²/M)). L
 
 ### 3.2 A butterfly pass
 
+One butterfly pass is exactly L = log₂M steps of the Thorp shuffle, up to the order of the bits: a Thorp step is a coin layer on one bit followed by a rotation of the position bits, and L rotations cancel. Passes repeated without relabelling are the Thorp shuffle (§8). The relabelled chain used here is a different chain.
+
 **Lemma 6 (the pass on single items and pairs).** For the butterfly gadget ν_B write b_λ = β(λ). Then
 
     b_{(M−1,1)} = 0,     b_{(M−2,1,1)} = 0,     b_{(M−2,2)} = 2(L−1) / (M²(M−3)).
@@ -135,7 +138,21 @@ So Σ_δ q_D(δ)² = (1 + 2^−h)/M.
 
 Lemma 7 credits a whole pass with one layer. It is all that is proved beyond pairs.
 
-**Conjecture 1.** b_λ ≤ c_λ^L for every λ: a butterfly pass is at least as good as L uniform matching layers on every representation. [RAN `spectrum.out`: true for all 22 partitions of 8, largest ratio 0.77.]
+**Conjecture 1 (withdrawn: false).** The first version conjectured b_λ ≤ c_λ^L for every λ, having checked it at M = 8. It fails at every power of two M ≥ 16, on the shape λ = (2ⁿ), where
+
+    b_λ / c_λ^L = (Cat(n)/2ⁿ)^{L−1},     Cat(n) = C(2n, n)/(n+1).
+
+*Proof.* K_{λ,(2^n)} = 1 and f_λ = Cat(n), so c_λ = 1/Cat(n). The representation is the sign twist of (n, n), realised in n spins up and n down out of 2n. The invariant vector of a matching layer is there the product of n singlets along the matching. Two consecutive matchings e_k, e_{k+1} form n/2 cycles of length four, and singlet products along two perfect matchings whose union has r cycles have squared inner product 4^{r−n}, here 2^{−n}. The pass is a product of L projectors of rank one, so ‖ν̂_B‖²_F = 2^{−n(L−1)} and b_λ = 2^{−n(L−1)}/Cat(n). ∎
+
+The ratio is (14/16)² = 0.77 at M = 8, the largest one in `spectrum.out`; (1430/256)³ = 174 at M = 16, confirmed by multiplying the layer matrices (`REFEREE.md` §3); and about 2^22337 at M = 4,096.
+
+**Conjecture 1′ (open).** b_λ ≤ max(c_λ, 2^{−n})^L for every λ.
+
+What was tested:
+- M = 8: every shape. Largest ratio 0.77.
+- M = 16: every two-row shape, the three shapes with j = 3, and (2⁸). Largest ratio 0.46. The other shapes at M = 16 were not tested, and nothing was tested for all shapes beyond M = 8.
+
+The first conjecture also passed at M = 8, so this is weak evidence.
 
 ### 3.3 How much mass each shape class carries
 
@@ -168,7 +185,7 @@ In both cases E_τ TV_τ ≤ ½·√(E_τ χ²_τ).
 
 *Proof.* Theorem 1 with Lemma 2 gives the equalities. For (a) the terms with j ≤ 2 are exact by Lemma 3 and the rest are bounded group by group with Lemmas 4, 5 and 8. For (b), Lemma 6 removes (M−1,1) and (M−2,1,1) and gives f₂²b₂ = (M−3)(L−1)/2, and Lemma 7 bounds b_λ by c_λ for j ≥ 3. ∎
 
-**Corollary (computed).** [RAN `bound.out`] Least number of layers for which Theorem 2 gives E_τ TV_τ ≤ 2^−λ:
+**Corollary (computed).** [RAN `bound.out`] Least number of layers for which Theorem 2 gives E_τ TV_τ ≤ 2^−λ, with the ratio-1.08 grid of λ₂ in `bound.py`. All 18 counts were recomputed independently (`REFEREE.md` §2). Where the bulk binds, the count can move by one layer with the grid; the theorem holds for every grid.
 
 | M | λ | P: L + R′ | binding term | U | entropy floor |
 |---|---|---|---|---|---|
@@ -177,18 +194,18 @@ In both cases E_τ TV_τ ≤ ½·√(E_τ χ²_τ).
 | 16,384 | 40 / 64 / 128 | 68 / 86 / 150 | bulk at λ = 40, then pairs | 106 / 154 / 282 | 25.1 |
 
 Reading the terms.
-- **Pairs.** ((M−3)(L−1)/2)·c₂^{R′} with c₂ just above ¼. It gives R′ ≥ λ − 1 + ½·log₂((M−3)(L−1)/2), which is λ + 6.2 at M = 4,096. This term is exact, not a bound: by (2) the pair marginal has exactly this expected χ². So schedule P cannot be shown to need fewer than about λ + log₂M layers by any χ² argument.
+- **Pairs.** ((M−3)(L−1)/2)·c₂^{R′} with c₂ just above ¼. It gives R′ ≥ λ − 1 + ½·log₂((M−3)(L−1)/2), which is λ + 6.2 at M = 4,096. This is the exact contribution f₂²b₂c₂^{R′} of the pair representation (M−2, 2) to the expected χ² of the *full permutation*. The χ² of the pair marginal is smaller by the factor f₂ = M(M−3)/2: by (2) it is ((L−1)/M)·c₂^{R′}. All terms of the full expected χ² are non-negative, so no bound that goes through ½·√(E χ²) of the full permutation can give fewer layers than this term does. Other routes to the total variation are not excluded.
 - **j = 3.** About (M⁶/6)·8^{−(R′+1)}. It needs R′ ≥ 2·log₂M + ⅔·λ − 2.5, which exceeds the pair term when λ is below about 6·log₂M − 26 (46 at M = 4,096). This is where Lemma 7's loss shows: the pass counts as one layer.
 - **Bulk.** Shapes with first row near 0.37·M and a long second row, where neither Lemma 4 nor Lemma 5 is good. They need R′ + 1 of about 49 at M = 4,096 and 55 at 16,384, almost independently of λ. The truth for these shapes is much smaller; this is slack in the lemmas.
 - **Entropy floor.** Any network needs at least log₂(M!) coins, so at least log₂(M!)/n layers.
 - **U is tight in its exponent.** By (2) a single item has E χ² = (M−1)·c₁^R exactly with c₁ just below ½: uniform public matchings really gain half a bit per layer on one item. [RAN `spectrum.out` §4: the formula gives 90 layers to 2^−40 for one item at M = 4,096, the number measured in `mixing_large.out`.]
 
-**What the theorem says about butterfly passes only.** With p passes, E χ² = Σ f_λ² b_λ^p. Lemma 6 gives the pair term exactly: ((M−3)(L−1)/2)·(2(L−1)/(M²(M−3)))^{p−1}. Each further pass multiplies it by 2^−31.5 at M = 4,096, so pairs alone need p ≥ (2λ + 44)/31.5 passes: 4 passes (48 layers) at λ = 40 and 6 passes at λ = 64 (5.5, or 66 layers, if a part pass counted). For j ≥ 3 only Lemma 7 is available, and it would need about 50 passes. Under Conjecture 1 the bound becomes G(pL) plus the pair term: 5 passes (60 layers) at λ = 40 and 6 passes (72 layers) at λ = 64 for M = 4,096 [RAN `bound.out`]. The first report's measured fit (47 and 68 layers) is what the exact pair term alone gives; the proof is missing only the shapes beyond pairs.
+**What the theorem says about butterfly passes only.** With p passes, E χ² = Σ f_λ² b_λ^p. Lemma 6 gives the pair term exactly: ((M−3)(L−1)/2)·(2(L−1)/(M²(M−3)))^{p−1}. Each further pass multiplies it by 2^−31.5 at M = 4,096, so pairs alone need p ≥ (2λ + 44)/31.5 passes: 4 passes (48 layers) at λ = 40 and 6 passes at λ = 64 (5.5, or 66 layers, if a part pass counted). For j ≥ 3 only Lemma 7 is available, and it would need about 50 passes. Under Conjecture 1′ the bound becomes G(pL) plus the pair term plus at most M!·2^{−npL} for the shapes with c_λ < 2^{−n}, which is below 2^−50000 at M = 4,096 and p ≥ 4. That gives 5 passes (60 layers) at λ = 40, 6 passes (72 layers) at λ = 64 and 10 passes (120 layers) at λ = 128. **These counts are not proved.** They are the ones `bound.out` prints under "conditional on Conjecture 1"; the extra term does not change them. The first report's measured fit (47 and 68 layers) is what the exact pair term alone gives.
 
 ## 5. What would improve it
 
-1. **Conjecture 1**, or any bound b_λ ≤ c_λ^s with s > 1 for j ≥ 3. It would let every layer be a butterfly layer, which matters because butterfly layers fuse into rounds (REPORT §4) and uniform matchings do not.
-2. **Exact b_λ at j = 3.** The same computation as Lemma 6 for three items. It would move the λ = 40 count at M = 4,096 from 61 to about 59.
+1. **Conjecture 1′**, or any bound that credits a pass with more than one layer for j ≥ 3 and is summable against f_λ². It would let every layer be a butterfly layer, which matters because butterfly layers fuse into rounds (REPORT §3.5) and uniform matchings do not.
+2. **Exact b_λ at j = 3.** The same computation as Lemma 6 for three items. Computed values fit f_λb_λM² = 2L(L−3) for (M−3, 3) at M = 8 to 64, and (L−1)(L−2)/2 for (M−3, 2, 1) and 0 for (M−3, 1, 1, 1) at M = 8 to 32 (`REFEREE.md` §1; not proved). With them and a finer λ₂ grid the λ = 40 count at M = 4,096 goes from 61 to 60.
 3. **A better bulk lemma.** One exists in spirit: c_λ = E_T[2^{−s(T)}·1{T has no vertical odd pair}] over uniform standard tableaux T, where s(T) counts the odd pairs (2i−1, 2i) that are not adjacent in a row. (Swapping the entries of such a pair is a free involution on the tableaux.) Turning this into numbers needs a tail bound on the number of row-adjacent pairs.
 4. **L1 instead of L2.** Every bound here goes through χ². For pairs the χ² is exact, so the only remaining gain for schedule P is the gap between TV and ½√χ².
 
@@ -198,19 +215,19 @@ Reading the terms.
 - **Theorem 1, uniform matchings.** Σ f_λ² c_λ^R equals M!·(Tᴿδ)(id) − 1 for the exact two-copy operator T on S_M at M = 4, 6, 8 and R = 1..24, to relative error 10^−7 or better.
 - **Theorem 1, butterfly.** At M = 8 the law of u·u′⁻¹ was enumerated (4,096² pairs) and b_λ computed from the character table (Murnaghan–Nakayama). Σ f_λ² b_λ^p is 8.84375 at p = 1, and the mean of the exact χ² over 200 sampled relabellings is 8.84375; at p = 2 and 3 the formula gives 7.29·10^−2 and 8.48·10^−4, and 400 samples give 7.15·10^−2 and 8.58·10^−4.
 - **Lemma 6.** b = 0 at (7,1) and (6,1,1); b_{(6,2)} = 1/80 = 2(L−1)/(M²(M−3)).
-- **Lemma 7 and Conjecture 1** at M = 8: largest b_λ/c_λ is 0.042; largest b_λ/c_λ³ is 0.77.
+- **Lemma 7** at M = 8: largest b_λ/c_λ is 0.042. The largest b_λ/c_λ³ is 0.77, at (2,2,2,2); this was the only check of the withdrawn Conjecture 1.
 - **Lemmas 3, 4, 5** on every partition of M = 8, 12, 16, 20 (and 24 for the one-parameter forms): no violation. The largest c_λ is (n−1)/(2n−1) each time. The count N(M, j, b) agrees with enumeration at M = 12.
 - **Theorem 2(b)** at M = 8: with 12 matching layers the exact value is 2.67·10^−6 and the bound 4.63·10^−6.
 - **Equation (2)** against the earlier simulations of one sampled sequence: at M = 128, k = 2, R = 50 the measured −log₂TV was 23.38 and the formula's −log₂(½√Eχ²) is 22.29; at k = 3, 22.15 against 22.00; at M = 32, k = 4, R = 60, 29.89 against 28.94.
 - **Marginals at M = 256 and 4,096 for uniform matchings, exact by (2):** layers until ½√Eχ² ≤ 2^−40 are 86, 87, 88, 89, 89 for k = 1, 2, 4, 6, 8 at M = 256, and 90, 91, 92, 93, 93 at M = 4,096. The order of the marginal costs one layer per doubling of k.
 
-Not checked: `bound.py` is floating point through log-gamma. A change of one layer needs a relative error near 1 in a sum; the functions used are accurate to about 10^−13.
+`bound.py` is floating point through log-gamma. The independent recomputation used extended precision without log-gamma and gives the same counts.
 
 ## 7. The protocol
 
 ### 7.1 Model
 
-- n validators, t < n/3. Shamir sharing at degree t over a field F with more than n elements. Synchronous rounds are not needed online; the validators wait for n − t posts.
+- n validators, t < n/3. Shamir sharing at degree t over a field F with more than n elements. Synchronous rounds are not needed online. **Opening rule:** a validator accepts an opening when 2t + 1 of the posts it has received lie on one polynomial of degree at most t, and it goes on collecting posts until that happens.
 - The adversary corrupts validators adaptively, up to t in total, and any number of senders. It is unbounded and rushing. Honest parties erase nothing.
 - **F_prep**, the preprocessing functionality, deals to the validators degree-t sharings of: a uniform mask vector r_i ∈ F^ℓ for each of M input slots; for each switch a fair coin s ∈ {0,1} with ℓ uniform v_k and the products s·v_k. Corrupt validators may choose their own shares; the secrets are chosen by the functionality. On request it sends validator j's shares of r_i to sender i.
 - **F_beacon** outputs uniform public randomness (one permutation and R′ matchings) after the set of inputs is fixed.
@@ -223,20 +240,21 @@ Not checked: `bound.py` is floating point through log-gamma. A change of one lay
 
 1. **Privacy (S1).** There is a simulator that, given only what F_shuffle gives the adversary, produces a view whose distance from the real one is at most ε. So the adversary learns about the permutation only what the published list and its own items reveal.
 2. **Unbiased permutation (S2).** The output is π_τ applied to the inputs, where π_τ has the law P_τ of the network, on which no party has any influence, and E_τ‖P_τ − U‖_TV ≤ ε.
-3. **Guaranteed output and no selective failure (S3).** Every honest validator outputs the same list, in a fixed number of rounds, whatever the corrupt validators do. Every input published before the close appears in it exactly once.
+3. **Guaranteed output and no selective failure (S3).** Every honest validator outputs the same list, whatever the corrupt validators do. The number of openings is fixed, and each one ends once the posts of the honest validators have arrived. Every input published before the close appears in it exactly once.
 4. **Correctness (S4).** The list is a permutation of the inputs.
 5. **Assumptions (S5).** None beyond the hybrids and the channels.
 6. **Valid inputs (S7).** Every element of F^ℓ is a valid input; nothing is rejected.
 
 *Proof.*
 
-*Correctness and output.* Every value the protocol opens is a degree-t codeword of length n with at most t wrong or missing symbols, so every honest validator decodes it to the same, correct value (n ≥ 3t + 1). By induction over the layers each validator's shares are shares of x after the permutation given by the coins so far: for a switch, e = (x_b − x_a) − v is opened correctly, [s·d] = e·[s] + [s·v] is a sharing of s·(x_b − x_a), and adding it to x_a and subtracting it from x_b swaps the pair exactly when s = 1. An honest sender decodes its mask correctly for the same reason, so its x_i = c_i + r_i is the value it chose. This gives 3, 4 and the first part of 2.
+*Correctness and output.* Every value the protocol opens is shared by a polynomial of degree at most t. If 2t + 1 posts lie on one such polynomial, at least t + 1 of them are honest, and those fix it: an accepted opening is correct, and the same for every honest validator. It is always reached, because the n − t ≥ 2t + 1 honest posts all arrive in the end. (The first n − t posts alone are not enough: t of them can be wrong, and correcting t errors among 2t + 1 posts is impossible.) By induction over the layers each validator's shares are shares of x after the permutation given by the coins so far: for a switch, e = (x_b − x_a) − v is opened correctly, [s·d] = e·[s] + [s·v] is a sharing of s·(x_b − x_a), and adding it to x_a and subtracting it from x_b swaps the pair exactly when s = 1. An honest sender applies the same rule to the shares of its mask, so its x_i = c_i + r_i is the value it chose. This gives 3, 4 and the first part of 2.
 
-*The view.* The adversary's view consists of: the published c_i; the beacon output τ; every opened e; the output list y; the shares held by validators it has corrupted; the masks and inputs of senders it has corrupted. Claim: given (τ, y, the corrupt senders' inputs), the rest of the view has a law that does not depend on the honest inputs or on the coins, and can be sampled.
+*The view.* The adversary's view consists of: the published c_i; the beacon output τ; for every opened e and every output value, the honest validators' posts, hence the whole sharing polynomial and not only its value; the shares held by validators it has corrupted; the inputs of senders it has corrupted, and the whole polynomials of their masks. Claim: given (τ, y, the corrupt senders' inputs), the rest of the view has a law that does not depend on the honest inputs or on the coins, and can be sampled.
 - c_i = x_i − r_i for an honest sender is uniform, since r_i is uniform and the adversary holds at most t shares of it.
 - Each opened e = d − v is uniform and independent of everything else, since each v is uniform, used once, and never opened.
-- Every share a validator holds is a fixed public linear combination of F_prep sharings and opened values. For any set of at most t validators, the shares of each F_prep sharing are uniform and independent of its secret. So when a validator is corrupted the simulator samples its F_prep shares uniformly, subject to the linear constraints that every value already opened imposes on the shares of the corrupted set; these constraints are consistent because fewer than t + 1 shares are involved. No erasure is needed, because an honest validator's state is exactly these shares.
-- When a sender is corrupted the simulator learns x_i from F_shuffle and sets r_i = x_i − c_i.
+- *The polynomials.* Fix a set T of t validators that contains the corrupted ones. A polynomial of degree at most t is determined by its value at 0 and its values at T, and for each F_prep sharing the values at T are uniform and independent of the secret. Every polynomial the protocol opens is a public linear combination of F_prep sharings and constants (the coefficients are the opened e, the c_i and τ), so it is determined by the shares at T and its own value at 0. So the whole view is a function of four things: the uniform shares at T; the uniform values e and c_i; the list y; and the inputs of corrupted senders. None of them depends on the coins given (τ, y, the corrupt senders' inputs). The simulator samples the shares at T and computes every honest post from them by interpolation.
+- *Adaptivity.* The law above is the same for every choice of T. So the simulator can fix T in advance, and when a validator outside it is corrupted, sample that validator's shares conditionally on everything already shown, for a set T′ that contains all corrupted validators. No erasure is needed, because an honest validator's state is exactly these shares.
+- When a sender is corrupted the simulator learns x_i from F_shuffle and sets r_i = x_i − c_i; the polynomial of r_i then follows from its shares at T.
 
 *The hybrid.* In the real execution y = π_τ(x) with π_τ ~ P_τ independent of the rest of the view given τ, by the claim. In the ideal execution y = π(x) with π uniform. The simulator runs the sampling above. The two executions differ only in the law of the permutation, and τ is drawn after the inputs are fixed and independently of the coins, so the distance between the views is at most E_τ‖P_τ − U‖_TV ≤ ε. This gives 1 and 2. ∎
 
@@ -244,7 +262,49 @@ Not checked: `bound.py` is floating point through log-gamma. A change of one lay
 
 - **F_prep is assumed.** Beerliová-Trubíniová and Hirt give a protocol with perfect security against an adaptive adversary at t < n/3 that produces random sharings and multiplication triples at O(n) elements per triple, in the synchronous model with broadcast [READ their abstract and §2 model]. Coins and bit-products are built from those by standard steps. That protocol was not instantiated or costed here beyond pqtr-mpc's unit costs, and its composition with the online phase is asserted, not proved.
 - **The channels.** Privacy of the masks handed to senders is as strong as the channel. With ML-KEM channels a recorded transcript is as strong as ML-KEM. Nothing else online needs a private channel: every other message is a share of a value that is about to be public.
-- **The beacon.** An adversary that can choose among k beacon outputs multiplies ε by at most k. A beacon that is predictable before the inputs close breaks unbiasedness of position only for inputs chosen afterwards; privacy is unaffected, because the bound holds for every fixed input.
+- **The beacon.** An adversary that can choose among k beacon outputs multiplies ε by at most k. A beacon that is only predictable before the inputs close costs nothing: E_τ TV_τ bounds the whole permutation given τ, so it covers inputs chosen as a function of τ.
 - **More than t corrupt validators.** t + 1 can read everything and move any opened value.
 - **Intersection across runs, timing, and who submitted at all** are outside the functionality.
 - **Public verifiability.** An outsider can check that posts decode, not that the output is right.
+
+## 8. What is known and what is new
+
+**Known.**
+- *The identity for projector layers.* Anari, "Sampling Directed Eulerian Tours in O(m^{3/2}) Time" (arXiv 2605.29566, May 2026), proof of Theorem 3: conditional on random public transpositions, the expected squared norm at λ is f_λ·α_λ^R, by Schur's lemma and the projector property. Mironov, "Mixing Time of the Random-Pair Monte Shuffle" (arXiv 2611.03959, November 2026), Lemma 2.1, has it as a collision identity, explains the factor of two against the hidden-schedule chain, and proves 2M·ln M + O(M) switches for random public pairs, with log-depth networks as a consequence. Theorem 1 extends the identity to arbitrary relabelled gadgets, which is a short step.
+- *Butterfly passes.* They are the Thorp shuffle (Thorp 1973). Its mixing time in steps, for M = 2^L: polynomial in L (Morris, SIAM J. Comput. 2008, arXiv math/0507307); O(L⁴) (Morris, Ann. Probab. 2009, arXiv 0802.0339); O(L³) (Morris, Combin. Probab. Comput. 2013, arXiv 0912.2759); O(L^{5/3}) (Jiang, arXiv 2610.18884, October 2026); Θ(L), with 1600·L steps sufficing as L → ∞ (OpenAI, "Optimal-order mixing of the Thorp shuffle", preprint, 26 September 2026; abstract and introduction read, proof not checked). None of these gives an explicit error at M = 4,096. The unproved 60-layer count of §4 would be far stronger in constants, not in order, and is for the relabelled chain.
+- *The network with secret shared coins.* Lu et al., "HoneyBadgerMPC and AsynchroMix" (CCS 2019, eprint 2019/883): Shamir shares at t < n/3, coin switches from preprocessed shared bits, robust openings, a butterfly network iterated log₂M times, "nearly uniform" with no stated error.
+
+**What is new here,** as far as a short literature search shows:
+- the hybrid schedule: one relabelled butterfly pass, which removes single items exactly and leaves the pair term at (L−1)/M, followed by uniform public matchings;
+- the bounds on the Kostka ratios c_λ for every shape (Lemmas 4 and 5);
+- the explicit layer counts at finite M and λ that follow;
+- the security argument against adaptive corruption without erasures, given ideal preprocessing (Theorem 3).
+
+## 9. UNVERIFIED: towards Czumaj's question
+
+**Status: unverified. The argument in this section has not yet been read by a second reader.** The referee wrote it. Nothing elsewhere in this document or in REPORT.md relies on it.
+
+**His question.** Artur Czumaj, "Random Permutations using Switching Networks", Proc. 47th ACM Symposium on Theory of Computing (STOC 2015), pp. 703–712, doi 10.1145/2746539.2746629, section "Final comments":
+
+> The central open problem left in this paper is whether one can extend our results to ε = 0, that is, whether one can show that almost every switching network of logarithmic depth can be used to almost randomly permute any set of n elements, that is, to generate an almost random permutation. We conjecture that this claim is true.
+
+**His model.** His n is the number of elements, our M. A network of depth d is a sequence (M₀, …, M_{d−1}) of perfect matchings of {1, …, n}. Each matching edge {i, j} exchanges the items at i and j independently with probability ½. "Almost every" is all but an O(n^−2) fraction of the sequences, and "almost randomly" is total variation distance O(n^−c₁) for any constant c₁ (his Theorem 3.5, for (1 − ε)n elements). The network is fixed; only the switches are random. This is schedule U given τ.
+
+**Candidate proposition.** Let M ≥ 8 be even, s ≥ 0, and R ≥ 150·(log₂M + s). For R independent uniform public matchings, E_τ χ²_τ ≤ 2^{−2s}.
+
+*Argument.* By Theorem 2(a) the quantity is Σ_{λ≠(M)} f_λ²c_λ^R. Let j = M − λ₁.
+1. *j = 1.* The term is (M−1)²c₁^R ≤ M²·2^{−R}.
+2. *2 ≤ j ≤ n/2.* Let B be a uniform j-subset of the M positions and d the number of matched pairs inside B.
+   - A pattern of content with d doubled and j − 2d single values comes from 2^{j−2d} subsets, so T(n, j)/C(M, j) = 2^{−j}·E[4^d].
+   - E[C(d, i)] = C(n, i)·(j)_{2i}/(M)_{2i} ≤ (j²/4n)^i/i!. So E[4^d] = Σ_i 3^i·E[C(d, i)] ≤ exp(3j²/4n) ≤ exp(3j/8).
+   - N(M, j, b) ≥ N(M, j, j) = C(M, j)·(1 − j/(λ₁+1)) ≥ (2/3)·C(M, j).
+   - By Lemma 4, c_λ ≤ 1.5·2^{−0.458j} ≤ 2^{−j/7}. By Lemma 8 the mass at j is at most C(M, j)²·j! ≤ M^{2j}. These shapes contribute at most Σ_{j≥2} (M²·2^{−R/7})^j.
+3. *j > n/2,* so a = λ₁ < 3M/4. Take b = a in Lemma 5. A shape of size m with rows at most a has content sum at most (a−1)m/2, so ρ_{a,a}(m) ≤ (a−1)/(m−1) ≤ a/m. At least M/16 of the values m = M, M−2, … lie in [7M/8, M], and for them the factor is at most ½(1 + 6/7) = 13/14. So c_λ ≤ (13/14)^{M/16} ≤ 2^{−M/150}, and these shapes contribute at most M!·2^{−MR/150} ≤ (M!/M^M)·2^{−sM}.
+
+With R ≥ 150·(log₂M + s) the three parts are at most M^{−148}·2^{−150s}, 2·M^{−38}·2^{−42s} and 0.0024·2^{−8s}. Their sum is below 2^{−2s}. ∎ (unverified)
+
+**What would follow in his model.** Take s = (c₁ + 2)·log₂n. Then E_τ TV_τ ≤ ½·n^{−(c₁+2)}, and by Markov's inequality all but a ½·n^{−2} fraction of the networks of depth 150·(c₁ + 3)·log₂n permute all n elements to within n^{−c₁} of uniform. This would answer the quoted question positively. It says nothing about his further question, an explicit network of logarithmic depth.
+
+**What was checked.** The two shape inequalities, c_λ ≤ 2^{−j/7} for 2 ≤ j ≤ n/2 and c_λ ≤ (13/14)^{M/16} for j > n/2, hold on every partition of M = 8, 12, …, 28 (`REFEREE.md` §5).
+
+**What is needed before any claim.** An independent reading of this section together with Lemmas 4, 5 and 8, and a proper literature search. Mironov's table lists random perfect-matching networks as known only for a fixed fraction of the elements.
