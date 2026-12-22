@@ -10,7 +10,7 @@
 # the crates that use the type. A crate under research/ or demo/ is a workspace of its own, so
 # `cargo check --workspace` at the root does not see that it broke.
 #
-# Stages: check        cargo check --workspace --all-targets
+# Stages: check        cargo check --workspace --all-targets, with --locked where there is a lock file
 #         clippy       cargo clippy --workspace --all-targets --no-deps
 #         fmt          cargo fmt -p <each package of the workspace> -- --check
 #         lints        scripts/lint-table.py: one lint table, `unsafe` only where it is allowed
@@ -236,7 +236,8 @@ for ws in $(workspaces); do
   m="$ws/Cargo.toml"
   for stage in $stages; do
     case "$stage" in
-      check)  run_stage "$ws" check cargo check --manifest-path "$m" --workspace --all-targets ;;
+      # A lock file that a dependency's manifest has outrun is an error here.
+      check)  run_stage "$ws" check cargo check $([ -f "$ws/Cargo.lock" ] && echo --locked) --manifest-path "$m" --workspace --all-targets ;;
       clippy) run_stage "$ws" clippy cargo clippy --manifest-path "$m" --workspace --all-targets --no-deps ;;
       fmt)
         # Named packages only: `--all` would also format path dependencies outside the workspace.
