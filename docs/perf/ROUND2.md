@@ -23,13 +23,14 @@ Two rules for all of it:
 The platform half of round two is done (measured in PROFILE.md, section "Vector
 kernels and batched Keccak"): vector kernels in `pqtr-arith` chosen at run time,
 batched SHAKE256 in `pqtr-core`, ChaCha20 on NEON. A crate gets them by calling
-the shared code; nothing in pqtr-c1, pqtr-mpc, pqtr-tske or pqtr-sched does yet.
+the shared code. pqtr-c1 does since 2026-12-22 (measured in
+docs/reports/pqtr-c1-v2.md §9); pqtr-mpc, pqtr-tske and pqtr-sched do not yet.
 Every call below gives the bytes the crate's own code gives today (compared in
 `crates/pqtr-bench/tests/equivalence.rs` or in the kernel's tests), so each
 switch is a local change plus deleting the old code. Nothing here needs a
 build flag: default x86 builds find AVX2 at run time, aarch64 builds use NEON.
 
-**pqtr-c1**
+**pqtr-c1** (all four done, 2026-12-22; `fast_v3s` is now `pqtr_c1::v3s`)
 
 - `ring::RingCtx::{ntt, inv_ntt}`: `Ntt62::new(q, d, psi)` with the same `psi`
   (`primitive_root_of_unity(m, 2d)`), `forward`/`inverse` in place on the
@@ -100,7 +101,10 @@ Waiting for ember's decision.
 
 ## pqtr-c1
 
-Order by effect on a validator's work per pool.
+Order by effect on a validator's work per pool. Done on 2026-12-22: items 1, 2,
+3 and 5, and the kernels of item 4 (not its threads). With them, most of a
+dealing check at n = 2000 is hashing the 4 MB header, which no item below
+covers (docs/c1/v2/batched-dealing.md §4 and §5).
 
 1. **Challenge expansion** (`v3s::Challenge::derive`). Replace the per-entry loop
    by `pqtr_arith::ternary::unpack_row`. Measured 3.5 times faster for a 384 x 8192

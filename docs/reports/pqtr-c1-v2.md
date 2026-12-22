@@ -332,3 +332,73 @@ The audit's four tests are ported in `tests/audit_v2.rs`. Three are attacks and 
 | `audit_v2_rounding_bias_is_the_mean` | `c1v2_rounding_bias_is_the_mean` | corrected noise has zero mean | — |
 
 Cost of the P0-1 fix: a Prep committee of 2f + 1 instead of f + 1, so Prep traffic and checking per pool double (§4.1).
+
+## 9. 2026-12-22: the crate on the shared kernels, and a pool checked on all cores
+
+Commits `1e168a6` (the old code's outputs fixed by digest), `b886610` (the switch), `cd42b48` (the pool measurement) and the one that adds this section. Everything below is for the crate at `b886610`; the proof lane's changes to the dealing (the DKG seeds, the detection lemma behind `proven_slack`) came after it and are not in these figures. The question of one shared challenge per pool is answered in `docs/c1/v2/batched-dealing.md`; §9.4 has the verdict.
+
+### 9.1 What changed
+
+- `ring`: the transform is `pqtr_arith::zq62::Ntt62`. `shamir`: one `Fft62` evaluation per coordinate. `v3s`: the dealer accumulates its projections column by column (`ternary::Accumulator`); a party's check is dot products on byte planes (`ternary::row_dot`) and a table of the powers of its point. The process-wide memo of challenge matrices is gone. `pqtr-bench/src/fast_v3s.rs` is deleted: it is the crate's code now.
+- `v3s::verify_shares` checks the shares several dealers gave one party and reads their challenge matrices side by side from four-way SHAKE256 (`pqtr_core::shake_lanes`). `dealing::receive_many`, `DealingState::on_dealings` and `Validator::deal_round2_many` take the dealings of a session together, a few at a time, on a given number of threads (`std::thread::scope`; the workspace has no rayon). The result for each dealing is the one it gets alone; complaints are signed and the state changes in the order of the input, so nothing depends on the thread count. Blame is untouched: `judge_open` runs the same check on one dealing.
+- The old projection branched on the sign of a sum of secret values; the new code has no branch or index that depends on a share or a coefficient. [READ the new `v3s.rs` and the kernels' module comments]
+- **Same outputs.** [RAN] `crates/pqtr-bench/tests/equivalence.rs` holds 34 digests that the old code produced at `1e168a6` and the new code reproduces at `b886610`: transforms; challenge matrices; sharings with the position the dealer leaves its random stream at; V3S proofs with every opening and the verdicts on nine kinds of bad opening or proof, for an honest dealer and one that commits to a wrong share, up to one block at n = 2000; whole DKG and Prep dealings (signed header, every envelope, what each recipient makes of them), for TOY-D256, P-R4096 and P-R4096-N2000. `dealings_checked_together_match_one_at_a_time` compares a session of honest dealers and seven kinds of faulty ones checked together on 1, 2, 3 and 16 threads, and in reverse order, with the same dealings checked one at a time: shares, complaints with their signatures, aggregates. 14 tests in that file pass at both commits.
+- One difference, outside what the protocol can reach: `v3s::verify_share` called on a proof with a coefficient ≥ q evaluated its polynomial with unreduced values before; now it evaluates it modulo q. Every caller checks the header first (`verify_public` rejects such a proof). [READ `dealing.rs`: `header_valid` precedes each call]
+- **Tests** [RAN on the sources of `b886610`, and again from a clean export of `ed7b89f`]: `cargo test --release -p pqtr-c1 -- --skip n100`: 46 passed, 2 ignored, 1 filtered out, both times (the second on another x86 machine, an Intel one, where the same 34 digests come out). By name, once, on the sources of `b886610`: `c1v2_release_robust_to_f_kernel_preserving_shares_n100` passed (418 s on the loaded host); the two ignored tests (`c1v2_ntru_trapdoor_d4096_reduction_object`, `c1v2_profile_decode`) passed.
+- **Mutations** [RAN `mutate.py` in a synced copy whose sources were checked by digest against `b886610`]: 36 of 36 killed, each by the test the list names (the list has had 36 entries since `19ebaa3`; §3.1 shows the run of 35). The `v3s-no-projection-check` mutation was rewritten for the new comparison line; the other patterns are unchanged.
+
+### 9.2 Measurements
+
+[RAN] One isolated x86 core (Zen 5, pinned at 4.0 GHz, the machine busy on its other cores at a load average of 45 to 150), CPU time, `pqtr-prof` and the `c1` benchmark of `crates/pqtr-bench`. "Before" is `1e168a6` built in its own target directory; "after" is `b886610`. P-R4096 at n = 100 (f = 33, committee 67); P-R4096-N2000 at n = 2000 (f = 666, committee 1333).
+
+| | n = 100 before | after | n = 2000 before | after |
+|---|---:|---:|---:|---:|
+| Prep: one dealing, dealer | 265 ms | 122 ms | 5.54 s | 1.86 s |
+| Prep: check one dealing, header digest and signature kept by the harness (what §4 and docs/perf measured) | 4.36 + 7.01 = 11.4 ms | 4.00 ms | 8.65 + 6.71 = 15.4 ms | 4.26 ms |
+| the same inside a pool (four challenges side by side) | | 2.40 ms | | 2.77 ms |
+| hash the header and verify its signature (same code before and after) | 0.51 ms | 0.51 ms | 8.14 ms | 8.14 ms |
+| **Prep: one dealing as it comes from the network** | 11.9 ms | **2.91 ms** | 23.5 ms | **10.9 ms** |
+| **Prep: one pool, one thread** | 0.80 s | **0.196 s** | 31.3 s | **14.5 s** |
+| **Prep: one pool, three threads, wall** | | **0.074 s** | | **5.15 s** |
+| DKG: one dealing, dealer | 172 ms | 80 ms | | |
+| DKG: check one dealing inside the session, from the network | | 1.87 ms | | |
+| ring product | 461 us | 45.8 us | 457 us | 45.3 us |
+| release: encrypt / decrypt | 3.15 / 6.97 ms | 1.87 / 2.44 ms | | |
+| release: `key_valid` / check a posted key | 1.59 / 1.63 ms | 0.225 / 0.268 ms | | |
+
+- "Before" figures in the two bold rows are sums: the check with the challenge memoised, the expansion (`c1-challenge`), and the header line. The "after" pools are measured whole (67 and 1333 dealings, each from its own dealer); the "before" pools are 67 and 1333 times the per-dealing sum.
+- The release rows are from the benchmark's P-R4096 group; the ring is the same size in both profiles. What a validator computes at release (one ring product for ζ, `key_valid` for a posted or combined key) is transforms, so it follows these rows. The decoder (certify, combine) is not changed by this work.
+- `RingCtx::new` went from 0.09 to 1.8 ms (the transform's tables hold a precomputed quotient per root); it runs once per process.
+
+**A pool on several cores** [RAN `pqtr-prof c1-prep-pool --pin 1,2,3` at `cd42b48`: wall time of `dealing::receive_many` for one validator, on the three isolated cores, one thread pinned to each (the scheduler does not balance those cores). The one-thread and three-thread figures are each two runs, which agree to 1%; the two-thread figures are one run. The machine's other 12 cores were held at a load average of 100 to 150 by other jobs throughout. A run on them gave 0.29 to 0.78 s for the n = 100 pool with no pattern in the thread count, and the n = 2000 run there was stopped; neither is in the table.]
+
+| | 1 thread | 2 threads | 3 threads | 3 against 1 |
+|---|---:|---:|---:|---:|
+| n = 100: the pool of 67 dealings | 0.196 s | 0.105 s | 0.074 s | 2.6 |
+| n = 2000: 96 dealings of a pool | 1.05 s | 0.53 s | 0.37 s | 2.8 |
+| n = 2000: the pool of 1333 dealings | 14.54 s | | 5.15 s | 2.8 |
+
+- CPU time per dealing rises 5% from one thread to three (10.9 to 11.5 ms at n = 2000). Not investigated; the three cores share one cache, and most of the work is hashing 4 MB per dealing. [INFERRED]
+- The shares accepted are the same bytes for every thread count (the profiler compares a digest of them between runs; the equivalence test compares complaints and aggregates as well).
+- Not measured: more than three cores. `Validator::deal_round2_many` takes the thread count from its caller; `par::available_threads()` gives the machine's.
+
+### 9.3 Found while measuring
+
+- **The earlier per-dealing figures leave out hashing the header.** A signed message keeps its digest and the verdict on its signature (`msg::Signed`), and the harness and the profiler check the object the dealer signed. A validator that receives a header hashes it: 8.14 ms at n = 2000 for a 3.97 MB header, more than everything else in the check after this change (2.77 ms). The pool figures above include it. The measurements in §4 and in docs/perf/PROFILE.md ("check one dealing") do not.
+- With it, a validator's CPU time per Prep pool at n = 2000 is 14.5 s (31.3 s before), not the 4.9 s docs/perf projected from the parts it measured; the parts themselves came out as projected or better (3.7 ms projected without the header, 2.77 ms measured).
+
+### 9.4 One shared challenge per pool: verdict
+
+- One random combination of the dealings in place of a check per dealing is not sound: the norm test is not linear, a sum hides large values that cancel, and a failed combination blames nobody.
+- One shared matrix with per-dealer projection polynomials and norm tests is sound by the same lemma, given a matrix fixed after every commitment. It saves about 17% of a pool's CPU time at n = 2000 (about 60% at n = 100), costs a round in Prep, and needs either an unbiasable beacon or 10 more bits of soundness per challenge (at `b886610`: slack 21.3 against `gamma_dec` = 20.6). **Not implemented.**
+- The larger saving is in the proof itself (one norm vector and four combined polynomials per block in place of 384 polynomials, after lane report L22 §3.2(a)): an estimated 10.9 to 2.5 ms per dealing and 5.3 GB to 63 MB of headers per pool at n = 2000, with no new round. It changes the header format and one term of the theorem; the soundness argument is written out in the note and has not been audited. **Not implemented; needs a decision.**
+
+### 9.5 Not done
+
+- The dealer still runs on one thread (docs/perf/ROUND2.md item 4, second half).
+- Hashing four headers side by side (a Keccak-256 entry in `pqtr_core::shake_lanes`), which would cut the 8 ms without a protocol change.
+- docs/perf/ROUND2.md items 6 to 8 (envelopes and bit packing, Gaussian sampling, decoding).
+- No measurement on aarch64: everything above is x86 with AVX2 found at run time. The kernels' portable and NEON paths are covered by `pqtr-arith`'s own tests, not by a run of this crate's suite on that target.
+- The whole-network `c1v2_bench` runs of §4.1 and §4.2 were not repeated.
+- A pool on more than three quiet cores. The three-core figure is 2.8 times the one-core figure; what twelve give was not measurable on the machine as loaded.
+- Two findings of a read-only audit of this crate, reported to this lane while it was finishing: `make_rel` panics (`expect("DKG finished")`) at a validator whose DKG ended in an error, and `consensus` keeps a `RoundState` for every round number a signer of the current height votes in. Both are in the code [READ]; neither is touched here. Who fixes them is being settled with the proof lane.
