@@ -17,10 +17,31 @@
 //! sends validator k its share of the k-th symbol, k decodes and sends the
 //! symbol to all, and everyone decodes the codeword. Both decodings accept
 //! when enough whole rows lie on one codeword: 2t + 1 on a polynomial of
-//! degree t, and n - t symbols on the outer code. Then at least as many
+//! degree t, and n - t symbols on the outer code, whose polynomials have
+//! degree n - 2t - 1. (At n = 3t + 1 both are 2t + 1 posts at degree t; for
+//! larger n, 2t + 1 symbols would not fix the outer word.) Then at least as many
 //! honest ones as fix the word are among them, so the value is right; and
 //! the honest ones alone suffice, so nobody waits for a timeout. Decoding
 //! n - t arbitrary posts would not do (REFEREE.md, section 4).
+//!
+//! **What the run shows, as the ideal functionality must** (READER-3.md, G1):
+//! - who asked for a slot and which slots were filled, as they are filled;
+//! - after the close, the list of empty slots, each of which counts as a
+//!   zero item; then the output list, in the order of a random permutation;
+//! - the item of a sender corrupted at any time. One corrupted before it
+//!   posts can still change its item.
+//!
+//! A corrupt sender's item is fixed by its post: c + r, with r the mask
+//! that the validators hold. An honest sender is in the list if 2t + 1
+//! honest mask shares reach it and its post is in before the close: that,
+//! and agreement on the posts at the close, needs a synchronous input phase
+//! and is the caller's. Everything after the close is asynchronous.
+//!
+//! **t counts over all time.** The validators' shares are not erased by the
+//! protocol, so t + 1 members of one committee who are ever corrupted, even
+//! long after, can recompute that batch's permutation. This process drops
+//! used shares from memory; a deployment should wipe them as a second line
+//! of defence.
 use crate::{code::*, draw::Stream, field::*, net::*, par, prep, schedule::*};
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{Hash, sha3_256};
@@ -46,8 +67,10 @@ pub enum Beacon {
     /// 32 bytes from outside. The caller owes: uniform, independent of the
     /// validators' secrets, and nobody's choice. An adversary that picks
     /// one of k values multiplies the distance from uniform by at most k.
-    /// Being predictable before the inputs close costs nothing: the bound
-    /// covers inputs chosen as a function of the matchings.
+    /// Being predictable before the inputs close costs nothing by itself:
+    /// the bound covers inputs chosen as a function of the matchings. But
+    /// whoever can then delay the close or force a rerun until it likes the
+    /// matchings is choosing, and k counts its tries.
     Given(Hash),
     /// Preprocessed uniform sharings, opened now. No t validators predict
     /// or bias them.
@@ -258,9 +281,11 @@ pub struct Closed<F: Gf> {
 }
 
 pub struct Output<F: Gf> {
-    /// By position. `empty` of them are the zeros of empty slots.
+    /// By position.
     pub items: Vec<Vec<F::E>>,
-    pub empty: usize,
+    /// The slots without an input. Each put a zero item into the mix, not
+    /// told apart from a sender's own zero.
+    pub empty: Vec<u32>,
     pub report: Report,
 }
 
@@ -389,7 +414,7 @@ impl<F: Gf> Committee<F> {
         for (j, s) in sheaves.iter().enumerate() {
             if let Some((s, r)) = s {
                 board.post(&self.pki, &self.session, r.clone());
-                self.report.masks[j] += s.sent(SEAL.min(s.items[0].body.len()));
+                self.report.masks[j] += s.sent(SEAL);
             }
         }
         self.report.chain += senders.len() * (4 + 1184 + 32);
@@ -653,7 +678,7 @@ impl<F: Gf> Closed<F> {
         match items {
             Some(items) => Ok(Output {
                 items,
-                empty: self.inputs.iter().filter(|i| i.is_none()).count(),
+                empty: (0..).zip(&self.inputs).filter(|i| i.1.is_none()).map(|i| i.0).collect(),
                 report: self.c.report,
             }),
             None => Err(self.c.report),
@@ -783,7 +808,7 @@ mod tests {
         let session = c.session;
         let pki = Pki::new(&sha3_256(&[b"pki", &[5; 32]]), cfg.n);
         let out = c.close(&inputs).mix(beacon, adv).ok().expect("an output");
-        assert_eq!(out.empty, 2);
+        assert_eq!(out.empty, [14, 15]);
         if let Beacon::Given(b) = beacon {
             let at = network(cfg.schedule.m, &cfg.schedule.matchings(&b), &bits);
             for (pos, &from) in at.iter().enumerate() {
@@ -805,9 +830,11 @@ mod tests {
     /// two of seven validators post or withhold changes it.
     #[test]
     fn output_is_the_coin_permutation_whatever_t_validators_do() {
-        for auth in [Auth::Signed, Auth::Mac] {
+        // n = 3t + 1 and n = 3t + 2.
+        for (auth, n) in [(Auth::Signed, 7), (Auth::Mac, 7), (Auth::Signed, 8), (Auth::Mac, 8)] {
             let quiet = prep::Adversary::default();
-            let (want, r) = run(cfg(auth), &quiet, &HONEST, B);
+            let cfg = Config { n, ..cfg(auth) };
+            let (want, r) = run(cfg, &quiet, &HONEST, B);
             assert!(r.evidence.is_empty());
             // Nine layers and the output, two steps each.
             assert_eq!(r.steps, 20);
@@ -835,7 +862,7 @@ mod tests {
             };
             for (name, tamper) in [("garbage", garbage), ("withhold", withhold), ("bit", one_bit), ("reader", one_reader), ("short", short), ("mixed", mixed)] {
                 for who in [[0, 1], [2, 6]] {
-                    let (got, r) = run(cfg(auth), &quiet, &Corrupt { who: &who, tamper }, B);
+                    let (got, r) = run(cfg, &quiet, &Corrupt { who: &who, tamper }, B);
                     assert_eq!(got, want, "{name}");
                     let named: BTreeSet<Pid> = r.evidence.iter().map(|e| e.wrong.0.from).collect();
                     // Signed wrong posts convict both; silence and MACs
@@ -908,7 +935,7 @@ mod tests {
         }
         let inputs = send(&mut c, &list, &HONEST);
         let out = c.close(&inputs).mix(Beacon::Opened, &HONEST).ok().unwrap();
-        assert_eq!(out.empty, 0);
+        assert!(out.empty.is_empty());
         let mut want: Vec<Vec<u8>> = list.into_iter().map(|x| x.1).collect();
         let mut got = out.items;
         want.sort();
@@ -945,7 +972,7 @@ mod tests {
         }
         let posted = [bent, own, moved, unasked, inputs[0].clone(), inputs[1].clone(), inputs[0].clone()];
         let out = c.close(&posted).mix(B, &HONEST).ok().unwrap();
-        assert_eq!(out.empty, 14);
+        assert_eq!(out.empty, (2..16).collect::<Vec<_>>());
         let mut got: Vec<Vec<u8>> = out.items.into_iter().filter(|x| *x != [0; 3]).collect();
         got.sort();
         assert_eq!(got, [[1, 2, 3], [4, 5, 6]]);

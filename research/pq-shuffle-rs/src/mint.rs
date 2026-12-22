@@ -68,7 +68,7 @@ impl<F: Gf> Mint for ShuffleMint<F> {
         match c.close(&inputs).mix(Beacon::Opened, &HONEST) {
             Ok(out) => {
                 // The empty slots came out as that many zeros.
-                let mut empty = out.empty;
+                let mut empty = out.empty.len();
                 let list = out.items.iter().filter_map(|x| from_item::<F>(x)).filter(|h| {
                     let skip = *h == [0; 32] && empty > 0;
                     empty -= skip as usize;

@@ -291,6 +291,42 @@ mod tests {
         }
         assert_eq!(run(&rows, 5), Some((77, vec![0, 1])));
     }
+    /// The outer code of a batched opening at n = 3t + 1 and n = 3t + 2, at
+    /// the boundary: t corrupt symbols on a second polynomial that meets the
+    /// true one at as many honest points as it can. With one honest symbol
+    /// late, n - t agreeing symbols are not there and nothing is accepted;
+    /// when it comes, the right word is. At n = 3t + 2 a count of 2t + 1
+    /// accepts the lie.
+    #[test]
+    fn outer_word_needs_n_minus_t_agreeing_symbols() {
+        type F = G8;
+        let t = 2;
+        for n in [3 * t + 1, 3 * t + 2] {
+            let k = n - 2 * t;
+            let f: Vec<u8> = (0..k as u8).map(|i| 90 + 13 * i).collect();
+            let w = word::<F>(&f, n);
+            // The lie meets the truth at honest validators t, …, t + k - 2.
+            let meets: Vec<u8> = (t..t + k - 1).map(point::<F>).collect();
+            let lie = |x: u8| meets.iter().fold(1, |a, &m| F::mul(a, F::add(x, m)));
+            let mut y = w.clone();
+            for (p, y) in y.iter_mut().enumerate().take(t) {
+                *y ^= lie(point::<F>(p));
+            }
+            let run = |late: bool, agree: usize| {
+                let rows: Vec<Option<&[u8]>> = (0..n).map(|p| (!late || p + 1 < n).then(|| &y[p..p + 1])).collect();
+                decode::<F>(&rows, k, agree, &[0]).map(|d| d.values[0][0])
+            };
+            assert_eq!(run(true, n - t), None);
+            assert_eq!(run(false, n - t), Some(f[0]));
+            // The lie has t + k - 1 = n - t - 1 symbols: 2t at n = 3t + 1,
+            // and 2t + 1 one validator later.
+            let only: Vec<Option<&[u8]>> = (0..n).map(|p| (p < t + k - 1).then(|| &y[p..p + 1])).collect();
+            let got = decode::<F>(&only, k, n - t - 1, &[0]).map(|d| d.values[0][0]);
+            assert_eq!(got, Some(f[0] ^ lie(0)));
+            assert_eq!(decode::<F>(&only, k, n - t, &[0]).map(|d| d.values[0][0]), None);
+            assert_eq!(n - t - 1 == 2 * t + 1, n == 3 * t + 2);
+        }
+    }
     fn lie_secret(f: &[u8]) -> u8 {
         f[0] ^ G8::mul(3, 4)
     }

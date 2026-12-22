@@ -13,7 +13,7 @@
 use crate::draw::Stream;
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_core::{
-    Hash, body,
+    Hash,
     merkle::{self, Path, Tree},
     sha3_256, shake256,
     sig::{self, SigningKey, VerifyKey},
@@ -29,8 +29,8 @@ const CONTEXT: &[u8] = b"pqtr/shuffle/v1/round-root";
 pub const ROOT: usize = 36 + sig::SIG_LEN;
 pub const MAC: usize = 16;
 pub const KEM: usize = 1088;
-/// ML-KEM ciphertext, key commitment and tag around a sealed plaintext.
-pub const SEAL: usize = KEM + body::OVERHEAD;
+/// What sealing adds to a plaintext.
+pub const SEAL: usize = KEM;
 
 /// Bytes one validator sends. `board_*` counts a post once; `sent` charges
 /// it n - 1 times, as if each validator sent its posts to all others.
@@ -259,32 +259,47 @@ impl Pki {
         }
         ok
     }
-    pub fn unseal(&self, i: Pid, ad: &[u8], sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
-        unseal(&self.kem[i], ad, sealed)
+    pub fn unseal(&self, i: Pid, context: &[u8], sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        unseal(&self.kem[i], context, sealed)
     }
 }
 
-fn seal_key(ss: &[u8; 32], ct: &[u8]) -> Zeroizing<[u8; 32]> {
-    let mut k = Zeroizing::new([0; 32]);
-    shake256(&[b"pqtr/shuffle/v1/seal", ss, ct], &mut *k);
-    k
+fn xor_pad(ss: &[u8; 32], context: &[u8], ct: &[u8], text: &mut [u8]) {
+    let mut pad = Zeroizing::new(vec![0; text.len()]);
+    let len = (context.len() as u64).to_le_bytes();
+    shake256(&[b"pqtr/shuffle/v1/pad", ss, &len, context, ct], &mut pad);
+    for (a, b) in text.iter_mut().zip(pad.iter()) {
+        *a ^= b
+    }
 }
 
-/// One ML-KEM-768 encapsulation and one body seal. A function of its
-/// arguments, so whoever learns `coins` and `plain` can recompute it.
-pub fn seal(to: &[u8; 1184], coins: Hash, ad: &[u8], plain: &[u8]) -> Vec<u8> {
+/// One ML-KEM-768 encapsulation, and the plaintext XOR a SHAKE256 pad of
+/// the shared secret, the context and the ciphertext: construction A's wrap.
+/// It is a function of its arguments, so whoever learns `coins` and `plain`
+/// can recompute it.
+///
+/// There is no tag and no key commitment, on purpose. A sealed body is a
+/// leaf under its author's signed root, which authenticates it. And with
+/// the pad a random oracle, the body is a uniform string that says nothing
+/// about the plaintext until the shared secret is known, so a simulator can
+/// fix the plaintext late, when a key is revealed (READER-3.md, G6). An
+/// authenticated cipher under a committed key would tie it down at once.
+pub fn seal(to: &[u8; 1184], coins: Hash, context: &[u8], plain: &[u8]) -> Vec<u8> {
     let (ct, ss) = kem::encapsulate(&kem::MlKem768PublicKey::from(*to), coins);
     let ss = Zeroizing::new(ss);
-    let mut out = Vec::with_capacity(plain.len() + SEAL);
-    out.extend_from_slice(ct.as_ref());
-    out.extend(body::seal(&seal_key(&ss, ct.as_ref()), ad, plain).expect("a body of ordinary length"));
+    let mut out = [ct.as_ref(), plain].concat();
+    xor_pad(&ss, context, ct.as_ref(), &mut out[KEM..]);
     out
 }
 
-pub fn unseal(pair: &kem::MlKem768KeyPair, ad: &[u8], sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+/// None only for a body shorter than a KEM ciphertext. A body sealed to
+/// another key or context opens to noise.
+pub fn unseal(pair: &kem::MlKem768KeyPair, context: &[u8], sealed: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
     let (ct, rest) = sealed.split_first_chunk::<KEM>()?;
     let ss = Zeroizing::new(kem::decapsulate(pair.private_key(), &(*ct).into()));
-    body::open(&seal_key(&ss, ct), ad, rest).ok().map(Zeroizing::new)
+    let mut out = Zeroizing::new(rest.to_vec());
+    xor_pad(&ss, context, ct, &mut out);
+    Some(out)
 }
 
 /// The public board of one session.
@@ -437,9 +452,28 @@ mod tests {
         let c = seal(pki.kem_key(1), [3; 32], b"ad", b"hello");
         assert_eq!(c.len(), 5 + SEAL);
         assert_eq!(pki.unseal(1, b"ad", &c).unwrap().as_slice(), b"hello");
-        assert!(pki.unseal(0, b"ad", &c).is_none());
-        assert!(pki.unseal(1, b"ae", &c).is_none());
+        assert_ne!(pki.unseal(0, b"ad", &c).unwrap().as_slice(), b"hello");
+        assert_ne!(pki.unseal(1, b"ae", &c).unwrap().as_slice(), b"hello");
+        assert!(pki.unseal(1, b"ad", &c[..KEM - 1]).is_none());
         assert_eq!(c, seal(pki.kem_key(1), [3; 32], b"ad", b"hello"));
+    }
+
+    /// Nothing in a sealed body commits to the plaintext once the pad is
+    /// free: for one KEM ciphertext, one body is the seal of any plaintext
+    /// under the pad that differs by their XOR. So the body has the same
+    /// distribution for every plaintext, and the KEM ciphertext does not
+    /// depend on it at all. (That the pad may be fixed late is the random
+    /// oracle's part, which no test can show.)
+    #[test]
+    fn a_seal_is_the_plaintext_xor_one_pad() {
+        let pki = Pki::new(&[1; 32], 1);
+        let zero = seal(pki.kem_key(0), [3; 32], b"ad", &[0; 40]);
+        for x in [[0xffu8; 40], std::array::from_fn(|i| i as u8)] {
+            let c = seal(pki.kem_key(0), [3; 32], b"ad", &x);
+            assert_eq!(c.len(), zero.len());
+            assert_eq!(c[..KEM], zero[..KEM]);
+            assert!((0..40).all(|i| c[KEM + i] ^ zero[KEM + i] == x[i]));
+        }
     }
 
     #[test]

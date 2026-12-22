@@ -90,8 +90,12 @@ pub enum Deviation {
     Deal,
     /// A pair whose two sharings have different constants.
     Link,
-    /// Bytes that do not open, sealed to one honest recipient.
+    /// A changed byte in the body sealed to one honest recipient: it opens
+    /// to a wrong share.
     Garble,
+    /// A deal not delivered to one honest recipient, and an answer to its
+    /// complaint with another plaintext than the committed one.
+    Bluff,
     /// A wrong first element in this round (2 to 7).
     Wrong(u32),
     /// A message of the wrong length in this round (2 to 7).
@@ -451,7 +455,8 @@ impl Ctx<'_> {
                             item.body = seal(self.pki.kem_key(to), [9; 32], &self.ad(me, to), &dealt.plain[ri]);
                         }
                     }
-                    let arrived = !(first && run.does(me, Deviation::Hide(DEAL)));
+                    let bluff = first && run.does(me, Deviation::Bluff);
+                    let arrived = !bluff && !(first && run.does(me, Deviation::Hide(DEAL)));
                     let got = (arrived && board.readable(&self.session, DEAL, me, &item, &sheaf.path(i)))
                         .then(|| self.pki.unseal(to, &self.ad(me, to), &item.body))
                         .flatten()
@@ -459,13 +464,17 @@ impl Ctx<'_> {
                     if got.is_none() {
                         // The dealer's answer: plaintext and coins. Anyone
                         // recomputes the ciphertext and its leaf.
+                        let mut plain = dealt.plain[ri].clone();
+                        if bluff {
+                            plain[0] ^= 1
+                        }
                         let answer = (!run.does(me, Deviation::Mute)).then(|| Item {
                             to: Some(to),
-                            body: seal(self.pki.kem_key(to), dealt.coins[ri], &self.ad(me, to), &dealt.plain[ri]),
+                            body: seal(self.pki.kem_key(to), dealt.coins[ri], &self.ad(me, to), &plain),
                         });
                         let good = answer
                             .filter(|a| board.readable(&self.session, DEAL, me, a, &sheaf.path(i)))
-                            .and_then(|_| self.parse(di, ri, &dealt.plain[ri]));
+                            .and_then(|_| self.parse(di, ri, &plain));
                         unread.push((ri, 32 + dealt.plain[ri].len() + path_bytes(na), good.is_some()));
                         shares.push(good);
                     } else {
@@ -1015,6 +1024,12 @@ pub(crate) mod tests {
         let got = run(P, &[]);
         assert_eq!(got.attempts.len(), 1);
         assert!(got.attempts[0].complaints.is_empty());
+        // n = 3t + 2: one more validator than t needs.
+        let p = Params { n: 8, ..P };
+        assert_eq!(run(p, &[]).attempts.len(), 1);
+        for dev in [Deal, Link, Wrong(COIN_VALUES), Wrong(PRODUCT_SHARES), Wrong(CHECK), Silent(REVEAL)] {
+            assert_eq!(run(p, &[(7, dev)]).attempts[0].blamed, vec![7], "{dev:?}");
+        }
         // Larger, and in the other field: about half the coins are ones.
         let p = Params { n: 10, t: 3, switches: 4000, limbs: 1, extra: 1 };
         let pki = Pki::new(&[3; 32], p.n);
@@ -1030,7 +1045,8 @@ pub(crate) mod tests {
         for (who, dev, disputed) in [
             (0, Deal, true),
             (6, Link, true),
-            (3, Garble, false),
+            (3, Garble, true),
+            (3, Bluff, false),
             (1, Wrong(COIN_SHARES), true),
             (2, Wrong(COIN_VALUES), true),
             (4, Wrong(PRODUCT_SHARES), true),
@@ -1086,6 +1102,9 @@ pub(crate) mod tests {
         // A false seed does not regenerate the deal root.
         assert_eq!(run(P, &[(1, Wrong(CHECK)), (1, Lie)]).attempts[0].blamed, vec![1]);
         assert_eq!(run(P, &[(1, Wrong(CHECK)), (1, Hush)]).attempts[0].blamed, vec![1]);
+        // Nothing can be recomputed without a seed, so whoever keeps it back
+        // is named, whether or not it broke the check.
+        assert_eq!(run(P, &[(1, Wrong(COIN_VALUES)), (5, Hush)]).attempts[0].blamed, vec![5]);
         // An accomplice that lies about its seed takes the blame first; the
         // other follows in the next attempt.
         let got = run(P, &[(1, Wrong(COIN_VALUES)), (5, Lie)]);
@@ -1113,7 +1132,7 @@ pub(crate) mod tests {
             let acts: Vec<(Pid, Deviation)> = (0..1 + rng.below(8))
                 .map(|_| {
                     let r = 1 + rng.below(7);
-                    let dev = match rng.below(12) {
+                    let dev = match rng.below(13) {
                         0 => Deal,
                         1 => Link,
                         2 => Garble,
@@ -1124,6 +1143,7 @@ pub(crate) mod tests {
                         8 => Swap(r),
                         9 => Mute,
                         10 => Complain(r),
+                        11 => Bluff,
                         _ => [Lie, Hush][rng.below(2) as usize],
                     };
                     (if rng.below(2) == 0 { a } else { b }, dev)

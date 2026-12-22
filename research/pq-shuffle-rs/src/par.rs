@@ -10,6 +10,9 @@ pub fn threads() -> usize {
 }
 
 pub fn map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if threads() == 1 || n <= 1 {
+        return (0..n).map(f).collect();
+    }
     let next = AtomicUsize::new(0);
     let out: Vec<Mutex<Option<T>>> = (0..n).map(|_| Mutex::new(None)).collect();
     std::thread::scope(|s| {

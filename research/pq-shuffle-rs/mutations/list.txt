@@ -58,9 +58,9 @@ the replacement.
 ---
                 body,
 === seal does not bind its context @ net.rs
-    body::open(&seal_key(&ss, ct), ad, rest).ok().map(Zeroizing::new)
+    shake256(&[b"pqtr/shuffle/v1/pad", ss, &len, context, ct], &mut pad);
 ---
-    body::open(&seal_key(&ss, ct), &[], rest).or(body::open(&seal_key(&ss, ct), ad, rest)).or(body::open(&seal_key(&ss, ct), b"ad", rest)).ok().map(Zeroizing::new)
+    shake256(&[b"pqtr/shuffle/v1/pad", ss, &len, ct], &mut pad);
 === schedule: a second butterfly pass keeps the first relabelling @ schedule.rs
                 if bit == 0 || !pass {
 ---
@@ -179,6 +179,10 @@ the replacement.
         self.step(adv, &out, outer, n - t, width, &nodes)
 ---
         self.step(adv, &out, outer, outer, width, &nodes)
+=== online: the outer opening accepts 2t + 1 symbols whatever n is @ online.rs
+        self.step(adv, &out, outer, n - t, width, &nodes)
+---
+        self.step(adv, &out, outer, (2 * t + 1).max(outer), width, &nodes)
 === online: the openings wait for everybody @ online.rs
         let symbols = self.step(adv, &out, t + 1, 2 * t + 1, width, &[F::E::default()]);
 ---
