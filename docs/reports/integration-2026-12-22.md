@@ -336,3 +336,199 @@ what the script avoids.
   except where an owner answered.
 - The heavy tests named in §1 were not run.
 - Constant-time claims were not tested by any tool; the audit lists suspects.
+
+---
+
+# Second pass, 22 December 2026 (later the same day)
+
+This pass applies the decisions of §7 and continues §5. Tags as above. "The build box" is the
+same x86-64 machine; every result tagged [RAN] below is from it unless it says otherwise.
+
+## 10. Whole-tree result at `b09becf`
+
+`scripts/check-all.sh check clippy fmt lints mutations wasm test` on a copy of that commit made
+with `git archive` [RAN]. Toolchain 1.99.1 for everything (`rust-toolchain.toml`).
+
+| Crate | check | clippy | rustfmt | fast tests |
+|---|---|---|---|---|
+| pqtr-arith | clean | clean | clean | 36 pass |
+| pqtr-bench | clean | clean | 1 files differ | 13 pass |
+| pqtr-c1 | clean | 53 warnings | clean | 69 pass, 3 ignored, 4 skipped by name |
+| pqtr-core | clean | clean | clean | 17 pass |
+| pqtr-mpc | clean | 70 warnings | 16 files differ | 113 pass, 1 skipped by name |
+| pqtr-tske | clean | 4 warnings | clean | 93 pass, 14 ignored |
+| pqtr-bft | clean | clean | clean | 55 pass |
+| pqtr-conformance | clean | 2 warnings | clean | 73 pass |
+| pqtr-sched | clean | 2 warnings | 9 files differ | 97 pass |
+| pqtr-net | clean | clean | clean | 15 pass |
+| clearing-price-demo (`demo/clearing-price/wasm`) | clean | clean | clean | 0 pass |
+| pqtlp-solver (`research/algebraic-timelock/isogeny/solver-rs`) | clean | clean | clean | 2 pass |
+| atl-lattice-microbench (`research/algebraic-timelock/lattice/microbench`) | clean | clean | clean | 0 pass |
+| bitslot-keygen (`research/bitslot-keygen`) | clean | 10 warnings | clean | 26 pass, 2 ignored |
+| c1-nonce-matrix (`research/c1-nonce-matrix`) | clean | clean | clean | 5 pass |
+| ef-mempool-a (`research/ef-mempool-a`) | clean | clean | clean | 40 pass |
+| function-release (`research/function-release-rs`) | clean | clean | clean | 63 pass, 1 ignored |
+| pq-shuffle (`research/pq-shuffle-rs`) | clean | 21 warnings | 10 files differ | 36 pass |
+| slotkeys (`research/sampled-dealing`) | clean | clean | clean | 17 pass |
+| sparse (`research/sampled-dealing`) | clean | clean | clean | 24 pass, 3 ignored |
+| silent-ole-keygen (`research/silent-ole-keygen`) | clean | clean | clean | 36 pass, 2 ignored |
+| srpw (`research/srpw`) | clean | clean | clean | 22 pass, 1 ignored |
+
+In words:
+
+- **Everything compiles, and every fast test of every crate passes** (852 tests, none failing;
+  the conformance crate's 73 are passes without a comparison, see §12).
+- **`lints` and `mutations` pass**: every manifest carries the one lint table, and each of the 870
+  entries of fifteen mutation lists names exactly one place in the sources (a sixteenth list checks
+  its own sites and does too). The lists were not run (§17).
+- **Clippy: 15 of 22 packages are clean.** The counts are cargo's, per build target, so one site in library code
+  counts twice. Not clean: pqtr-mpc 70 (43 sites; its line of work did not release the crate),
+  pqtr-c1 53 (36 sites; the tool's own fixes did not compile there, and its owner then took the
+  crate back), pq-shuffle 21 (11 sites; owner silent), bitslot-keygen 10 (5 sites; another line's
+  uncommitted work is in its files), pqtr-tske 4 (three complex types), pqtr-conformance 2 (one
+  method name), pqtr-sched 2 (one complex type in a test).
+- **rustfmt: 18 of 22 packages are clean.** pqtr-mpc (16 files), pqtr-sched (9) and pq-shuffle
+  (10) wait for their owners' word (§11). The one file of pqtr-bench was this pass's own edit and
+  is formatted in the commit after this one.
+- The demo builds for wasm32 and has no tests of its own; its browser check was not run.
+
+After this commit and before this section was written, pqtr-c1's owner landed two commits of its
+own (`cc5496b`, `b87366f`); they are not in the table.
+
+## 11. Decided and applied
+
+- **`unsafe`** (§7.1). The exception is in the README's standard for a crate and in pqtr-core's
+  README and source: `unsafe` is allowed in pqtr-arith's `simd` module and in pqtr-core's batched
+  Keccak, each behind a run-time check of the CPU feature, and in no other library code. The lint
+  table denies `unsafe_code` in every package; the two modules allow it by attribute.
+  `scripts/lint-table.py` fails on any other file that allows it, except the measurement programs
+  and test allocators it names. Two library files do not meet the rule (§15).
+- **Toolchain** (§7.3). `rust-toolchain.toml` pins 1.99.1 with clippy, rustfmt and the wasm32
+  target. The laptop, the build box and the second build machine all had exactly that already
+  [RAN `rustup toolchain list`, `component list` on each]; nothing was installed anywhere.
+- **Lints** (§7.4). One table, `[workspace.lints]` in the root manifest, repeated by the standalone
+  crates and compared by `scripts/lint-table.py`. `needless_range_loop` is allowed for the whole
+  tree: 35 sites at the time, nearly all matrix, transform and interpolation code that indexes
+  several arrays by one variable as the papers do. `int_plus_one` is allowed too, so that a
+  threshold stays in the form of its theorem (`2 * f + 1 <= m`). Nothing else is allowed.
+- **Formatting** (§7.2). Default `rustfmt`. Done, each in one commit with its mutation list checked
+  entry by entry: pqtr-core, pqtr-bft, pqtr-tske, pqtr-c1, pqtr-conformance, pqtr-bench, srpw,
+  c1-nonce-matrix (pqtr-arith, pqtr-net and the crates of §3 were clean). Each owned crate was
+  formatted only after its owner said on the message bus that nothing of theirs was uncommitted.
+  **Not done: pqtr-mpc, pqtr-sched and pq-shuffle-rs**, whose owners had not said so when this
+  pass ended. So `scripts/check-all.sh fmt` does not pass yet.
+- **No builds on the laptop.** Written into the README and the header of `scripts/check-all.sh`.
+
+## 12. Gates
+
+- `scripts/mutation-sites.py` reads every mutation list (four shapes of list) and reports the
+  entries whose text is no longer in the sources exactly once. It builds nothing and takes a
+  second. On its first run at a commit it found 22 stale entries (pqtr-tske 14, pqtr-sched 8)
+  [RAN]: 22 mechanisms that the lists no longer tested. `--repair` rewrites an entry that moved by
+  layout alone; it repaired 11 of the 12 entries that this pass's formatting moved, and the
+  twelfth (a token changed by a lint fix) was rewritten by hand.
+- `scripts/check-all.sh` has four more stages: `lints`, `mutations`, `conformance` (the tests
+  against the Isabelle models, with the runner required) and `demo` (the demo's `build.sh`, then
+  `check.mjs` in a browser on a copy of the page). The last two are recorded as "not run" where
+  their tools are missing; **neither was run in this pass**. `check` now passes `--locked`, so a
+  stale lock file fails it.
+- The README has the section "How to work in this repository" and the standard for a crate.
+- **A correction to §1.** Where the models' runner is absent, as on the build box, the tests of
+  pqtr-conformance pass without comparing anything. Its passes in both tables of §1 and in §10
+  are of that kind.
+
+## 13. One implementation of each thing
+
+| What | State | How old and new were compared |
+|---|---|---|
+| GF(2^16): pqtr-sched, ef-mempool-a, srpw | one, `pqtr_arith::gf16` over `pqtr_arith::linear2`; the three copies are deleted, two of them with tables indexed by secrets | shares of the first two pinned to digests their old code produced, up to (t, n) = (667, 2000) and (4, 65535), as tests that stay; srpw on seven shapes up to n = 2000 before its code was deleted [RAN] |
+| Reed-Solomon error location: sparse, pqtr-sched, function-release-rs, pqtr-c1 | `pqtr_arith::rs`; four decoders deleted (Berlekamp-Massey, two Berlekamp-Welch eliminations, Gao) | old beside new, same positions or none: 9,360, 320,000, 100,000 and 40,000 random words, with errors from none to two beyond the radius [RAN]. `rs` itself: every word over GF(5) at five points, every dimension |
+| The same in pqtr-mpc and pq-shuffle-rs | not moved | — |
+| NTT and Horner: pqtr-tske | on pqtr-arith, by its own line of work (`d863c4d`) | its `tests_kernels.rs` |
+| NTT, Horner, sampling: pqtr-mpc | not moved | — |
+| Signed round roots: bitslot-keygen, function-release-rs | on `pqtr_core::auth`, by their own lines of work | — |
+| Signed round roots: pqtr-mpc, pq-shuffle-rs | not moved; the change is described per crate in `docs/authentication-layer.md` §8, which their owners were pointed to again | — |
+| GF(2^8), GF(2^10) nibble kernels with `unsafe`: pq-shuffle-rs | not moved; `linear2::{Map8, Map16}` are those kernels | — |
+
+What stays apart, and why, is in `docs/perf/ROUND2.md`, last section: each caller keeps its own
+rule for what a decoded word is worth (how many rows must agree, which combination of columns is
+decoded, whom to blame), and pqtr-mpc's list decoder beyond the radius is another problem.
+
+Three things to know about the moves:
+
+- **srpw is slower for one word per member**: 5.2 to 23.9 ms at n = 2000 on x86-64, and within a
+  fifth of the old time for eight words. The old time was bought with lookups indexed by shares.
+  Splitting and reconstruction in pqtr-sched are up to 3.5 times faster at the sizes measured and
+  a tenth of a microsecond slower with one or two shares (`docs/perf/GF16.md`; shared machines,
+  so ratios, not digits).
+- **function-release-rs: an assertion is new.** Its rule accepts up to m − (2f + 1) wrong posts
+  among m present, which is within the unique-decoding radius only while there are at most 3f + 1
+  parties. Every caller builds 3f + 1 points, and `Code::decode` now asserts it. The owner was
+  asked whether more parties can occur and had not answered.
+- **pqtr-mpc was not touched at all**: its line of work was changing the crate throughout and did
+  not release it. It keeps its transform, its sharing, two Berlekamp-Massey decoders and its root
+  board, and it has the most lint sites left.
+
+## 14. Also done
+
+- **c1-nonce-matrix, audit B1.** A share of the wrong shape or with an unreduced coefficient is
+  left out before decoding and its sender is named with those off the polynomial; a test covers a
+  coefficient of `u64::MAX`, a share that is right modulo q but not reduced, wrong lengths, and two
+  polynomials whose lengths are wrong and whose total is right [RAN]. The crate had stopped
+  building at `42c08c5`.
+- **READMEs** for the seven crates that lacked one. They were written by reading the sources and
+  reports, not by running anything. pqtr-c1's owner corrected two sentences and has since revised
+  that README with its own commit; the other owners were asked to read theirs. Writing them turned up some thirty places where a report, a paper or
+  a module comment says what the code no longer does; each went to its owner (message bus,
+  22 December, from `integrator2`).
+- **`docs/BENCH.md`, `docs/MPC_BENCH.md`.** Byte counts were measured again at `2664a08` and are
+  unchanged (the n = 2000 row of the second was not run). Every timing table now names the commit
+  it measures and the commits since that changed what it times. No timing was re-measured.
+- **Lock files.** Three standalone crates' lock files were stale (see §16).
+
+## 15. For ember
+
+1. **`research/function-release-rs/src/wipe.rs`** is a wiping allocator in library code: `unsafe`
+   by nature, outside the two allowed places. Allow a third place, or wipe by type (`zeroize`) as
+   the other crates do. `scripts/lint-table.py` lists it as open and does not fail on it.
+2. **`research/pq-shuffle-rs/src/field.rs`** has its own `unsafe` vector kernels. They break the
+   rule until the crate moves onto `linear2`; its owner did not answer in this pass.
+3. **srpw's slowdown** (§13): accept it, or give `Nodes::evaluate` a vector path.
+4. **Who owns pqtr-conformance.** Its line of work ended and nobody succeeded it.
+
+## 16. Mistakes of this pass
+
+- **Stale lock files.** Giving pqtr-sched a dependency on pqtr-arith made the lock file of every
+  standalone crate that uses pqtr-sched stale; `cargo --locked` then refuses the crate. Another
+  line of work noticed it in function-release-rs. All are repaired, and `check` now fails on one.
+- **Builds on the laptop.** Until the rule against it, this pass ran `cargo test` there several
+  times while it was heavily loaded.
+- **A comparison that did not run, twice.** For pqtr-c1 the old-against-new test was reported as
+  "0 passed" by two runs: once because the file holding it was not copied, once because an
+  unpacked file kept an older modification time and cargo did not rebuild. Neither was taken as a
+  pass; the change landed after a third run printed its counts.
+- **A crate formatted under a second owner's feet.** pqtr-c1 was formatted on the word of one of
+  its lines of work that nothing was uncommitted, with a clean working tree. A second line held a
+  large change to the same files in a private copy and asked for the crate to be skipped two
+  seconds after the commit landed. It moved its change onto the formatted files itself and landed
+  it; nothing was lost. The rule "when the owner says so" needs every line that holds a crate to
+  be known, and this pass knew of one.
+- **A mutation entry that the tests did not notice.** The entry written for srpw's new
+  interpolation survived its first run. It was changed and is detected [RAN, that entry alone].
+
+## 17. Not done, not checked
+
+- pqtr-mpc, pq-shuffle-rs: nothing of §13; not formatted. pqtr-sched: not formatted.
+- Clippy is not at zero: see §10. In pqtr-c1 the tool's own fixes did not compile and none was
+  applied.
+- **No mutation list was run to the end in this pass.** Every entry of every list names one place
+  (`mutations` in §10), which says the mutation would be planted, not that a test fails. For
+  pqtr-tske, pqtr-c1 and srpw the sources under the lists changed here (formatting, lint fixes, a
+  decoder); srpw's list was run as far as its fourth entry.
+- The stages `conformance` and `demo` were written and not run. The demo's wasm32 check passes.
+- The four adoption patches for round roots were not written by this pass; `auth`'s author had
+  already written and sent them.
+- No timing table was re-measured. Constant-time claims of the new kernels are by construction and
+  by reading; no tool measured them.
+- The heavy tests named in §1 were not run.
+- This pass's own trees and build outputs on both build machines were removed when it ended.
