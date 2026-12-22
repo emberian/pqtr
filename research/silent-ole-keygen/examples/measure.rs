@@ -3,7 +3,7 @@
 //!
 //! `cargo run --release --example measure -- pcg online full short` for a bounded sample.
 //! `pcg log_n=18` selects one (4,16) batch. The full 100-validator run is opt-in
-//! (`full large`) because it retains every pair transcript until the online checks finish.
+//! (`full large`) and reuses the smaller committee expansions in each larger one.
 use libcrux_ml_kem::mlkem768 as kem;
 use pqtr_mpc::{
     ext::{EXT_DEG, Ext},
@@ -38,7 +38,7 @@ fn check_key(s: &mut Session<F, Ext>) {
 }
 
 fn pcg() {
-    println!("## correlation generator: one pair, one thread");
+    println!("## correlation generator: one pair, one thread, CPU time");
     println!(
         "c t log2(N) | keys/batch | seed per pair side (kB) | per key (B) | setup (s) | expand per side (s) | per key per pair side (ms)"
     );
@@ -46,6 +46,9 @@ fn pcg() {
     for (c, log_t) in [(4usize, 4u32), (2, 6)] {
         for log_n in [13u32, 16, 18, 20] {
             if selected.is_some_and(|n| log_n != n || c != 4) {
+                continue;
+            }
+            if std::env::args().any(|x| x == "sample") && (log_n > 18 || c != 4) {
                 continue;
             }
             if std::env::args().any(|x| x == "short") && (log_n > 16 || c != 4) {
@@ -56,6 +59,13 @@ fn pcg() {
             assert!(consistent(&[dealt.member(0), dealt.member(1)], params.n(), params.n(), 4));
             let keys = (params.n() as f64 * (1.0 - 1.0 / 3329.0) / SLOTS_PER_KEY as f64).floor().max(1.0);
             let side = dealt.stats.expand.as_secs_f64() / 2.0;
+            let st = &dealt.stats;
+            let setup_bytes = st.setup_bits.iter().sum::<u64>() as f64 / 16.0 / keys;
+            println!(
+                "mean setup per partner per key {setup_bytes:.2} B, {:.3} ms, transcript {} B before signatures",
+                st.keygen.as_secs_f64() * 500.0 / keys,
+                st.log_bytes
+            );
             println!(
                 "setup bits by member {:?}, seed bits per pair side {}, per member {}",
                 dealt.stats.setup_bits, dealt.stats.pair_side_bits, dealt.stats.seed_bits[0]
@@ -89,6 +99,11 @@ fn report(name: &str, n: usize, members: usize, s: &Session<F, Ext>, wall: f64) 
         generation(member),
         s.traffic.stage(Stage::Products, member),
         s.public.zero_opens[member].len()
+    );
+    println!(
+        "generation signatures across validators {}, ML-DSA bytes/signature {}",
+        s.traffic.signatures - n,
+        pqtr_core::sig::SIG_LEN
     );
     if members < n {
         println!("{name} n={n} committee={members} | validator outside: {}", line(outsider));
@@ -138,9 +153,9 @@ fn full(threads: usize) {
         let dealt = start.elapsed().as_secs_f64();
         assert!(consistent(&(0..members).map(|i| corr.member(i)).collect::<Vec<_>>(), params.n(), params.n(), 4));
         let st = &corr.stats;
-        println!("setup bits by member {:?}", st.setup_bits);
+        println!("setup bits by member {:?}, pair logs {} bytes before signatures", st.setup_bits, st.log_bytes);
         println!(
-            "dealt committee={members}: {} pairs, wall {dealt:.0} s on {threads} threads; seed per member {:.1} MB; expansion per member (its {} pair sides) {:.2} s; setup per pair {:.3} s",
+            "dealt committee={members}: {} pairs, wall {dealt:.0} s on {threads} threads; seed per member {:.1} MB; expansion CPU per member (its {} pair sides) {:.2} s; setup CPU per pair {:.3} s",
             st.pairs,
             kb(st.seed_bits[0]) / 1000.0,
             members - 1,

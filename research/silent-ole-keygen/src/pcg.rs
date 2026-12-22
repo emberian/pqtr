@@ -23,10 +23,7 @@ use pqtr_mpc::{
     field::F,
 };
 
-use std::{
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::{sync::Mutex, time::Duration};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct QaParams {
@@ -243,7 +240,7 @@ struct Acc {
 #[derive(Clone, Debug, Default)]
 pub struct PcgStats {
     pub pairs: usize,
-    /// Setup and expansion times summed over both parties and all pairs.
+    /// Setup and expansion CPU times summed over both parties and all pairs.
     pub keygen: Duration,
     pub expand: Duration,
     pub own: Duration,
@@ -377,10 +374,10 @@ fn pair(
     let mut bits = 0;
     let mut prod = [vec![[L5::ZERO; 3]; n], vec![[L5::ZERO; 3]; n]];
     let mut mac = [vec![Ext::ZERO; n], vec![Ext::ZERO; n]];
-    let begin = Instant::now();
+    let begin = cpu_time::ThreadTime::now();
     generate_blocks(p, prg, setup, inputs, tamper, |set, ba, bb, keys| {
         bits += keys.iter().map(|(_, ks)| ks[0].bits()).sum::<u64>();
-        let start = Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let width = if matches!(set, Set::Product(_)) { L_DEG } else { L_DEG * EXT_DEG };
         for side in 0..2 {
             let mut u = vec![vec![F(0); n]; width];
@@ -464,7 +461,7 @@ impl DealtPcg {
         let n = p.n();
         let a = PublicA::derive(p, public_seed);
         let prg = Prg::new();
-        let start = Instant::now();
+        let start = cpu_time::ThreadTime::now();
         let commitments: Vec<_> = seeds.iter().map(|s| h256(&[b"batch commitment", s])).collect();
         let context = h256(&[
             b"pair session",
@@ -520,7 +517,7 @@ impl DealtPcg {
                             let mut transcript = Transcript::default();
                             let change = tamper.filter(|m| m.pair == (i, j));
                             let is_ot = |m: &Tamper| m.fault.message == crate::setup::Message::OtCorrection;
-                            let start = Instant::now();
+                            let start = cpu_time::ThreadTime::now();
                             let mut setup = PairSetup::record(
                                 root_keys(&seeds, ids),
                                 ot,
@@ -531,7 +528,7 @@ impl DealtPcg {
                             let ot_elapsed = start.elapsed();
                             let out = pair(p, &a, &prg, &mut setup, [&inputs[i], &inputs[j]], change.filter(|m| !is_ot(m)));
                             setup.finish().expect("record pair transcript");
-                            let signing = Instant::now();
+                            let signing = cpu_time::ThreadTime::now();
                             let signatures = std::array::from_fn(|side| {
                                 let hash = pair_digest(&context, ids, side, &ot, &commitments, &transcript);
                                 let signature = identities.sign(ids[side], &hash);
@@ -721,6 +718,23 @@ mod tests {
         first.seed_signatures[1][0] ^= 1;
         first.seeds[1][0] ^= 1;
         assert_eq!(first.audit(), CorrAudit::Deviators([1].into()));
+    }
+
+    #[test]
+    fn prefix_snapshot_matches_separate_committee_and_replays() {
+        let p = QaParams { log_n: 6, c: 1, log_t: 1 };
+        let tape = vec![[1; 32], [2; 32], [3; 32]];
+        let alone = DealtPcg::from_seeds(p, tape[..2].to_vec(), b"public", [5; 32], None, 1);
+        let mut visits = 0;
+        let full = DealtPcg::prefixes(p, tape, b"public", [5; 32], None, 2, &[2], |part| {
+            visits += 1;
+            assert_eq!(part.corr, alone.corr);
+            assert_eq!(part.stats.setup_bits, alone.stats.setup_bits);
+            assert_eq!(part.audit(), CorrAudit::Consistent);
+        });
+        assert_eq!(visits, 1);
+        assert_eq!(full.audit(), CorrAudit::Consistent);
+        assert!(consistent(&full.corr.iter().collect::<Vec<_>>(), p.n(), p.n(), 4));
     }
 
     #[test]
