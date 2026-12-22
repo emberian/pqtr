@@ -22,6 +22,17 @@ const fn ct_sub_q(x: u64, q: u64) -> u64 {
 impl ModCtx {
     pub const fn new(q: u64) -> Self {
         assert!(q > (1u64 << 50) && q < (1u64 << 62) && (q & 1) == 1);
+        Self::of(q)
+    }
+
+    /// A field below the range of every profile, for tests of the algebra at toy size.
+    #[cfg(test)]
+    pub(crate) const fn toy(q: u64) -> Self {
+        assert!(q > 2 && q < (1u64 << 50) && (q & 1) == 1);
+        Self::of(q)
+    }
+
+    const fn of(q: u64) -> Self {
         let q_bits = 64 - q.leading_zeros();
         let barrett_mu = (1u128 << (2 * q_bits)) / (q as u128);
         Self {

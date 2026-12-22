@@ -166,5 +166,49 @@ def main():
         print(f"n = {n} dealer: g costs {dealer_g:,d} multiply-adds = {dealer_g * muladd / 1000:.3f} s; "
               f"u by (D R) x_l + D y_l costs {dealer_u:,d} = {dealer_u * muladd / 1000:.3f} s")
 
+def sizes_built(n, f, q_bits, blocks, dealers, t1):
+    """The sizes of crates/pqtr-c1 as built: one tree and one family of masked combinations per
+    dealing. Header: the root and t1 (f+1) + B (ROWS + T2 f) elements in one packed run
+    (v3s::proof_wire_bytes). Opening: each block's x and y shares packed separately, the mask
+    share, one salt and one path (v3s::opening_wire_bytes, the length dealing::encode_openings
+    writes)."""
+    dep = depth(n)
+    header = HEADER_FIXED + 32 + packed(t1 * (f + 1) + len(blocks) * (ROWS + T2 * f), q_bits)
+    env_pt = sum(packed(dim, q_bits) + packed(ROWS, q_bits) for dim in blocks) + packed(t1, q_bits) + 32 + 5 + 32 * dep
+    envelope = 25 + 8 + (env_pt + 48) + 4 + 32 * dep
+    return header, envelope, dealers * (header + envelope), header + n * envelope
+
+def as_built():
+    """Section 7: the referee's item 8 as implemented. One family of masked combinations for
+    the whole dealing, over the M = sum of (dim + ROWS) coordinates of all its blocks."""
+    print("\n== 7. as built: one family of masked combinations per dealing (REFEREE.md section 10 item 8), one tree per dealing ==")
+    print("t1 = least t with C(n-1, f+2) M^t 2^192 <= q^t, M = sum over the blocks of (dim + 384): 13,056 for Prep, 8,576 for the DKG")
+    for name, q, q_bits, max_f, need in PROFILES:
+        for n, f in SHAPES:
+            covered = f <= max_f and n - 2 * f >= need
+            for session, blocks, dealers in (("Prep", PREP_BLOCKS, 2 * f + 1), ("DKG", DKG_BLOCKS, n)):
+                m = sum(dim + ROWS for dim in blocks)
+                t1 = 0
+                while comb(n - 1, f + 2) * m ** t1 * 2 ** TAIL > q ** t1:
+                    t1 += 1
+                term = log2(comb(n - 1, f + 2)) - t1 * (log2(q) - log2(m))
+                old = sizes(n, f, q_bits, blocks, dealers, 0, True)
+                new = sizes_built(n, f, q_bits, blocks, dealers, t1)
+                print(f"{name:17s} n = {n:4d} {session:4s} ({dealers:4d} dealers): M = {m:6,d}; t1 = {t1:2d} (term 2^{term:.1f}); "
+                      f"header {old[0]:>9,d} -> {new[0]:>8,d} ({old[0] / new[0]:.1f}x); envelope {old[1]:,d} -> {new[1]:,d}; "
+                      f"received per validator {fmt(old[2])} -> {fmt(new[2])} ({old[2] / new[2]:.2f}x); "
+                      f"sent per dealer {fmt(old[3])} -> {fmt(new[3])}"
+                      f"{'' if covered else '   (outside the profile)'}")
+    print("operation counts for one Prep dealing as built (multiply-adds):")
+    for (n, f, name) in ((100, 33, "P-R4096"), (2000, 666, "P-R4096-N2000")):
+        q = dict((p[0], p[1]) for p in PROFILES)[name]
+        m = sum(dim + ROWS for dim in PREP_BLOCKS)
+        t1 = 0
+        while comb(n - 1, f + 2) * m ** t1 * 2 ** TAIL > q ** t1:
+            t1 += 1
+        print(f"n = {n}: receiver, masked combinations t1 M = {t1 * m:,d}; polynomials at its point t1 (f+1) + 2 T2 f = {t1 * (f + 1) + 2 * T2 * f:,d}; "
+              f"dealer, g: t1 M (f+1) = {t1 * m * (f + 1):,d}; u: T2 M (f+1) = {T2 * m * (f + 1):,d}")
+
 if __name__ == "__main__":
     main()
+    as_built()

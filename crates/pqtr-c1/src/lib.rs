@@ -9,6 +9,7 @@
 
 pub mod consensus;
 pub mod dealing;
+pub mod dealproof;
 pub mod field;
 pub mod gauss;
 pub mod ibe;

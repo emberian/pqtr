@@ -65,8 +65,18 @@ fn is_zero(p: &[u64]) -> bool {
 
 impl ShamirCtx {
     pub fn new(q: u64, n: usize) -> Self {
+        Self::over(ModCtx::new(q), n)
+    }
+
+    /// Sharing over a toy field ([`ModCtx::toy`]).
+    #[cfg(test)]
+    pub(crate) fn toy(q: u64, n: usize) -> Self {
+        Self::over(ModCtx::toy(q), n)
+    }
+
+    fn over(m: ModCtx, n: usize) -> Self {
         assert!((1..2048).contains(&n));
-        let m = ModCtx::new(q);
+        let q = m.q;
         let n_fft = (n + 1).next_power_of_two().max(4);
         let omega = primitive_root_of_unity(m, n_fft as u64);
         let mut alphas = Vec::with_capacity(n);
