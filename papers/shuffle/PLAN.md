@@ -43,7 +43,7 @@ two values, four symbols, two of them the values.
 
 **Where the previous draft's material goes.**
 
-| Previous draft (`old/main.tex`) | Goes to |
+| Previous draft (`old/main-2026-12-22.tex`) | Goes to |
 |---|---|
 | Lemmas on the factors, proofs | Appendix A.1 |
 | "What is not proved", the conjecture, butterfly-only counts | Appendix B.1, one sentence in body 3 |

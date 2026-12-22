@@ -8,7 +8,7 @@ Tags: **RAN-ME** I ran it for this draft. **RAN** an earlier pass ran it; I did 
 
 ## State (22 December 2026, finishing pass)
 
-`main.tex` and `appendix.tex` follow `PLAN.md`; the first draft is `old/main.tex`; `TERMS.md` lists the vocabulary. The body has Results 1 to 5 (mixing, reconstruction, online protocol, channel to senders, preprocessing); Appendix A has the exact statements and proofs, Appendix B the secondary material. In the claims table below, "Thm", "Lemma" and "Cor" numbers of the mixing part are the first draft's; the statements are the same ones, now in Appendix A.
+`main.tex` and `appendix.tex` follow `PLAN.md`; the first draft is `old/main-2026-12-22.tex`; `TERMS.md` lists the vocabulary. The body has Results 1 to 5 (mixing, reconstruction, online protocol, channel to senders, preprocessing); Appendix A has the exact statements and proofs, Appendix B the secondary material. In the claims table below, "Thm", "Lemma" and "Cor" numbers of the mixing part are the first draft's; the statements are the same ones, now in Appendix A.
 
 What the finishing pass changed, with its evidence:
 - **A cold reading of the two new arguments and of the remark at the conjecture**: `PS/REFEREE-2.md`. Lemma 9(b) of `PS/PROOF.md` was false for the output opening as built (senders could choose items after the check's coefficients); the check's hash now covers the earlier openings, in `RS/src/online.rs` (`opened_hash`, `Committee::accepted`), in `PS/PROOF.md` §7.4 and in the paper (Section 4.3, Result 2, Lemma on reconstruction). Corollary 4 has two more terms (Merkle root, one-time signature), in `PS/PROOF.md` §7.3 and in Result 4. The remark on the "Signed tensor densities" preprint is corrected in `PS/PROOF.md` §3.2 and Appendix B.1.
