@@ -2,6 +2,16 @@
 
 22 December 2026. Tags: [READ] read in the source or paper named, [RAN] run here, [INFERRED] argued or computed, not run.
 
+## Third pass: a reading of the new arguments against the code (22 December 2026, last)
+
+`research/pq-shuffle/REFEREE-2.md` is the report. What changed here:
+
+- **The check of a systematic opening hashes what was accepted before** (`Committee::accepted`, `opened_hash` in `src/online.rs`). With a hash of the candidate alone, senders could choose their items after the coefficients of a wrong output list were known. `systematic_check_coefficients_follow_the_inputs` builds that attack against the old hash and checks that the build refuses the wrong list. No message changes its length: bytes are as measured before.
+- **A timer that runs out is not a message step.** When a validator among the first withholds, the others hold no candidate and send no check: 252 steps for 63 openings, where the simulation counted 315 [RAN, `measurements/n100-silent.out`, rerun]. `systematic_check_refuses_wrong_values` has the case.
+- 37 tests; all pass in one run of the whole suite on the final code [RAN, x86-64 Linux, `cargo test --lib`: 37 passed, 205 s; this is the one unfiltered run of the pass]. `measurements/tests.out` lists them.
+- `measurements/run.sh` regenerates `n100.out` and `n100-silent.out`; `measurements/table.py` prints every figure the paper takes from the saved runs (`measurements/table.out`).
+- Mutations: 68 in the list, the whole list run once: 67 fail a test, one survives and is explained (`mutations/result.txt`, and the table at the end).
+
 ## Second pass: costs down (22 December 2026, later)
 
 Asked: can the costs go down further, soundly? Yes, by 45 % at the same items and the same proved error. All figures are bytes **sent** by one validator at n = 100, M = 4,096, λ = 40, MACs online [RAN, x86-64 Linux, `measurements/n100.out`].
@@ -237,13 +247,13 @@ The model has 16.7–24.3 MB and 25.2 MB for 61 layers. The six-layer run took 4
 
 `python3 mutations/run.py WORKDIR [WORKERS] [NAME-REGEX | @FILE]` applies each entry of `mutations/list.txt` alone to a private copy and runs the tests; the three slow tests run only if the others pass.
 
-66 mutations. 65 fail a test and one survives with an explanation [RAN, second pass, x86-64 Linux]. All of the first pass's 55 were run again, the 20 that had never run included, with 11 new ones for the code of the second pass.
+68 mutations. 67 fail a test and one survives with an explanation [RAN, third pass, 22 December, x86-64 Linux: the whole list in one run on the final code, 37 tests; the run's table is below and in `mutations/result.txt`]. The second pass had 66, of which 59 had not been run again after six tests were added; the third pass added two for its own changes (the check's hash covering the earlier openings; a timer not counted as a step).
 
 | Mutation | Failing tests |
 |---|---|
-| opening: accept on fewer agreeing posts than asked | `batches_decode_with_t_wrong_rows`, `opening_waits_for_two_t_plus_one_agreeing_posts`, `outer_word_needs_n_minus_t_agreeing_symbols` and 2 more |
+| opening: accept on fewer agreeing posts than asked | `batches_decode_with_t_wrong_rows`, `opening_waits_for_two_t_plus_one_agreeing_posts`, `outer_word_needs_n_minus_t_agreeing_symbols`, `a_sender_waits_for_two_t_plus_one_agreeing_shares`, `evidence_never_convicts_an_honest_validator`, `opened_beacon_is_fixed_by_preprocessing` |
 | decoder: accept a quotient that leaves a remainder | `batches_decode_with_t_wrong_rows` |
-| readable: no path check | `forged_messages_are_unreadable`, `prep_complaints_are_settled_on_the_board`, `prep_deviations_name_their_author` |
+| readable: no path check | `forged_messages_are_unreadable`, `the_judge_compares_signed_messages`, `prep_complaints_are_settled_on_the_board`, `prep_deviations_name_their_author` |
 | board admits roots without a valid signature | `chained_roots_hang_on_the_first`, `forged_messages_are_unreadable` |
 | board keeps the last root | `forged_messages_are_unreadable` |
 | root signature does not bind the round | `forged_messages_are_unreadable` |
@@ -257,7 +267,7 @@ The model has 16.7–24.3 MB and 25.2 MB for 61 layers. The six-layer run took 4
 | schedule: random matchings reuse one permutation | `layers_are_perfect_matchings_of_the_right_kind` |
 | schedule: the pass is not relabelled | `layers_are_perfect_matchings_of_the_right_kind` |
 | schedule: biased permutations | `beacon_permutations_are_uniform_at_four` |
-| prep: the coin is the wrong function of the root | `mint_lists_every_key_once`, `every_vector_is_accepted`, `evidence_never_convicts_an_honest_validator` and 9 more |
+| prep: the coin is the wrong function of the root | `mint_lists_every_key_once`, `every_vector_is_accepted`, `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `slots_belong_to_their_holders`, `systematic_check_needs_two_t_plus_one_posts`, `systematic_check_refuses_wrong_values`, `t_plus_one_validators_break_an_opening`, `prep_complaints_are_settled_on_the_board`, `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
 | prep: more outputs per deal than honest dealers | `t_validators_view_is_the_same_for_every_coin_vector` |
 | prep: reveal not checked against its commitment | `prep_deviations_name_their_author` |
 | prep: singles not checked | `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
@@ -273,20 +283,25 @@ The model has 16.7–24.3 MB and 25.2 MB for 61 layers. The six-layer run took 4
 | prep: a reader takes messages of any length | `prep_deviations_name_their_author` |
 | prep: a reader takes unreadable messages | `prep_complaints_are_settled_on_the_board` |
 | prep: a deal with bytes left over is read | `prep_seeds_and_deals_are_bound_to_their_attempt` |
-| prep: a dispute blames every round with a difference | `excluded_validators_are_absent_online`, `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent` and 1 more |
+| prep: a dispute blames every round with a difference | `excluded_validators_are_absent_online`, `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
 | prep: a dispute forgives a missing seed | `prep_disputes_name_liars_and_the_silent` |
 | prep: attempts share their seeds | `prep_seeds_and_deals_are_bound_to_their_attempt` |
-| online: the inner opening accepts t + 1 agreeing posts | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing` and 1 more |
-| online: the outer opening accepts n - 2t symbols | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing` and 1 more |
+| online: the inner opening accepts t + 1 agreeing posts | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `systematic_check_refuses_wrong_values` |
+| online: the outer opening accepts n - 2t symbols | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `t_plus_one_validators_break_an_opening` |
 | online: the outer opening accepts 2t + 1 symbols whatever n is | `output_is_the_coin_permutation_whatever_t_validators_do` |
-| online: the openings wait for everybody | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing` and 2 more |
+| online: the openings wait for everybody | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `systematic_check_refuses_wrong_values`, `t_plus_one_validators_break_an_opening` |
+| online: a sender accepts t + 1 agreeing shares of its mask | `a_sender_waits_for_two_t_plus_one_agreeing_shares` |
 | prep: one mask v per switch, used for every element | `t_validators_view_is_the_same_for_every_coin_vector` |
-| online: only one of the two positions moves | `mint_lists_every_key_once`, `every_vector_is_accepted`, `evidence_never_convicts_an_honest_validator` and 5 more |
+| online: only one of the two positions moves | `mint_lists_every_key_once`, `every_vector_is_accepted`, `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `slots_belong_to_their_holders`, `systematic_check_needs_two_t_plus_one_posts`, `systematic_check_refuses_wrong_values`, `t_plus_one_validators_break_an_opening` |
 | online: the beacon opens the masks of slot 0 | `t_validators_view_is_the_same_for_every_coin_vector` |
 | online: a slot is given out twice | `slots_belong_to_their_holders` |
 | online: a slot is given out twice in one batch | `slots_belong_to_their_holders` |
 | online: an input's signature is not checked | `mint_lists_every_key_once`, `slots_belong_to_their_holders` |
+| online: an input's signature does not bind the slot | `slots_belong_to_their_holders` |
 | evidence: fewer witnesses | `evidence_never_convicts_an_honest_validator` |
+| evidence: messages of any round and reader | `evidence_never_convicts_an_honest_validator` |
+| evidence: messages not checked against signed roots | `the_judge_compares_signed_messages` |
+| evidence: convicts without comparing | `the_judge_compares_signed_messages` |
 | mint: every zero item is dropped | `mint_lists_every_key_once` |
 | mint: any schedule is taken | `mint_is_full_at_m_keys_and_wants_the_proved_shape` |
 | mint: an item over 32 bytes is cut | `items_are_32_bytes_in_either_field` |
@@ -296,18 +311,16 @@ The model has 16.7–24.3 MB and 25.2 MB for 61 layers. The six-layer run took 4
 | answer: the tag does not bind the context | `answers_bind_secret_context_and_ciphertext`, `slots_belong_to_their_holders` |
 | online: a validator answers any ciphertext for a slot | `slots_belong_to_their_holders` |
 | online: an ask does not name its validator | `slots_belong_to_their_holders` |
-| opening: the check accepts whatever the combination is | `systematic_check_refuses_wrong_values` |
-| opening: a majority of n - 2t agreeing symbols is taken | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing` and 1 more |
-| opening: nobody asks for the rest | `systematic_check_refuses_wrong_values` |
-| opening: the values always sit with the same validators | `output_is_the_coin_permutation_whatever_t_validators_do` |
-| online: a sender accepts t + 1 agreeing shares of its mask | `a_sender_waits_for_two_t_plus_one_agreeing_shares` |
-| online: an input's signature does not bind the slot | `slots_belong_to_their_holders` |
-| evidence: messages of any round and reader | `evidence_never_convicts_an_honest_validator` |
-| evidence: messages not checked against signed roots | `the_judge_compares_signed_messages` |
-| evidence: convicts without comparing | `the_judge_compares_signed_messages` |
+| opening: the check accepts whatever the combination is | `systematic_check_coefficients_follow_the_inputs`, `systematic_check_refuses_wrong_values` |
 | opening: the check accepts t + 1 agreeing posts | `systematic_check_needs_two_t_plus_one_posts` |
+| opening: check posts made for other values count | **SURVIVES** |
+| opening: a majority of n - 2t agreeing symbols is taken | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `t_plus_one_validators_break_an_opening` |
+| opening: nobody asks for the rest | `systematic_check_coefficients_follow_the_inputs`, `systematic_check_needs_two_t_plus_one_posts`, `systematic_check_refuses_wrong_values` |
+| opening: the values always sit with the same validators | `output_is_the_coin_permutation_whatever_t_validators_do` |
+| opening: the check's hash does not cover the earlier openings | `systematic_check_coefficients_follow_the_inputs` |
+| online: a timer that runs out counts as a message step | `systematic_check_refuses_wrong_values` |
 
-**How the runs were made.** The first 59 rows ran on the code of commit 4bf25bc. Seven mutations survived that run: five because no test reached the check, two for the reasons below. Tests were added for the five and for one more (`a_sender_waits_for_two_t_plus_one_agreeing_shares`, the slot replay in `slots_belong_to_their_holders`, the frame across readers in `evidence_never_convicts_an_honest_validator`, `the_judge_compares_signed_messages`, `systematic_check_needs_two_t_plus_one_posts`), and those six mutations were run again on the code with the new tests: the last six rows. The first 59 were not run again after the tests were added; the added tests and the deleted check below do not touch what they mutate.
+**How the run was made.** All 68 entries in one run of the runner, four workers, each on a private copy of the final code of the third pass, with `SHUFFLE_THREADS=1`. The second pass's account of its two partial runs is in this file's history.
 
 **Survives, explained: "opening: check posts made for other values count".** With this mutation a validator counts check posts whatever hash they carry. An honest post made for another candidate is a share of another random combination. To make t + 1 of them and the expected constant lie on one polynomial the adversary must find candidates whose hashes give combinations that fit, in 19 field elements at once: a generalised birthday search over 152 bits, with one list per honest validator. That is far below the 2¹³³ the check is meant to give, so the hash in the post is needed (PROOF.md §7.4), and far above what a test can run. No test fails.
 

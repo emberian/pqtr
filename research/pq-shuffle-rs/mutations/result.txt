@@ -1,0 +1,73 @@
+python3 mutations/run.py WORKDIR 4, on the code of 22 December 2026 (37 tests). One row per entry of list.txt, in its order:
+the tests that fail with the mutation applied, or SURVIVES.
+
+| Mutation | Failing tests |
+|---|---|
+| opening: accept on fewer agreeing posts than asked | `batches_decode_with_t_wrong_rows`, `opening_waits_for_two_t_plus_one_agreeing_posts`, `outer_word_needs_n_minus_t_agreeing_symbols`, `a_sender_waits_for_two_t_plus_one_agreeing_shares`, `evidence_never_convicts_an_honest_validator`, `opened_beacon_is_fixed_by_preprocessing` |
+| decoder: accept a quotient that leaves a remainder | `batches_decode_with_t_wrong_rows` |
+| readable: no path check | `forged_messages_are_unreadable`, `the_judge_compares_signed_messages`, `prep_complaints_are_settled_on_the_board`, `prep_deviations_name_their_author` |
+| board admits roots without a valid signature | `chained_roots_hang_on_the_first`, `forged_messages_are_unreadable` |
+| board keeps the last root | `forged_messages_are_unreadable` |
+| root signature does not bind the round | `forged_messages_are_unreadable` |
+| leaf does not bind the recipient | `forged_messages_are_unreadable` |
+| leaf does not bind the session | `forged_messages_are_unreadable` |
+| MAC not checked | `macs_bind_everything` |
+| MAC does not bind the round | `macs_bind_everything` |
+| MAC does not bind the direction | `macs_bind_everything` |
+| seal does not bind its context | `seals_open_for_their_recipient_and_context_only` |
+| schedule: a second butterfly pass keeps the first relabelling | `layers_are_perfect_matchings_of_the_right_kind` |
+| schedule: random matchings reuse one permutation | `layers_are_perfect_matchings_of_the_right_kind` |
+| schedule: the pass is not relabelled | `layers_are_perfect_matchings_of_the_right_kind` |
+| schedule: biased permutations | `beacon_permutations_are_uniform_at_four` |
+| prep: the coin is the wrong function of the root | `mint_lists_every_key_once`, `every_vector_is_accepted`, `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `slots_belong_to_their_holders`, `systematic_check_needs_two_t_plus_one_posts`, `systematic_check_refuses_wrong_values`, `t_plus_one_validators_break_an_opening`, `prep_complaints_are_settled_on_the_board`, `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
+| prep: more outputs per deal than honest dealers | `t_validators_view_is_the_same_for_every_coin_vector` |
+| prep: reveal not checked against its commitment | `prep_deviations_name_their_author` |
+| prep: singles not checked | `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
+| prep: a pair's constants not compared | `prep_deviations_name_their_author`, `prep_gives_bits_and_products` |
+| prep: opened words not compared with the published values | `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
+| prep: exactness not checked | `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
+| prep: no sacrificed single in the check | `t_validators_view_is_the_same_for_every_coin_vector` |
+| prep: no sacrificed pair in the check | `t_validators_view_is_the_same_for_every_coin_vector` |
+| prep: any number of complaints is answered | `prep_complaints_are_settled_on_the_board` |
+| prep: a deal's answer not checked against the committed leaf | `prep_deviations_name_their_author` |
+| prep: an unanswered complaint names nobody | `prep_complaints_are_settled_on_the_board` |
+| prep: a malformed answer is accepted | `prep_deviations_name_their_author` |
+| prep: a reader takes messages of any length | `prep_deviations_name_their_author` |
+| prep: a reader takes unreadable messages | `prep_complaints_are_settled_on_the_board` |
+| prep: a deal with bytes left over is read | `prep_seeds_and_deals_are_bound_to_their_attempt` |
+| prep: a dispute blames every round with a difference | `excluded_validators_are_absent_online`, `prep_deviations_name_their_author`, `prep_disputes_name_liars_and_the_silent`, `prep_gives_bits_and_products` |
+| prep: a dispute forgives a missing seed | `prep_disputes_name_liars_and_the_silent` |
+| prep: attempts share their seeds | `prep_seeds_and_deals_are_bound_to_their_attempt` |
+| online: the inner opening accepts t + 1 agreeing posts | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `systematic_check_refuses_wrong_values` |
+| online: the outer opening accepts n - 2t symbols | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `t_plus_one_validators_break_an_opening` |
+| online: the outer opening accepts 2t + 1 symbols whatever n is | `output_is_the_coin_permutation_whatever_t_validators_do` |
+| online: the openings wait for everybody | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `systematic_check_refuses_wrong_values`, `t_plus_one_validators_break_an_opening` |
+| online: a sender accepts t + 1 agreeing shares of its mask | `a_sender_waits_for_two_t_plus_one_agreeing_shares` |
+| prep: one mask v per switch, used for every element | `t_validators_view_is_the_same_for_every_coin_vector` |
+| online: only one of the two positions moves | `mint_lists_every_key_once`, `every_vector_is_accepted`, `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `slots_belong_to_their_holders`, `systematic_check_needs_two_t_plus_one_posts`, `systematic_check_refuses_wrong_values`, `t_plus_one_validators_break_an_opening` |
+| online: the beacon opens the masks of slot 0 | `t_validators_view_is_the_same_for_every_coin_vector` |
+| online: a slot is given out twice | `slots_belong_to_their_holders` |
+| online: a slot is given out twice in one batch | `slots_belong_to_their_holders` |
+| online: an input's signature is not checked | `mint_lists_every_key_once`, `slots_belong_to_their_holders` |
+| online: an input's signature does not bind the slot | `slots_belong_to_their_holders` |
+| evidence: fewer witnesses | `evidence_never_convicts_an_honest_validator` |
+| evidence: messages of any round and reader | `evidence_never_convicts_an_honest_validator` |
+| evidence: messages not checked against signed roots | `the_judge_compares_signed_messages` |
+| evidence: convicts without comparing | `the_judge_compares_signed_messages` |
+| mint: every zero item is dropped | `mint_lists_every_key_once` |
+| mint: any schedule is taken | `mint_is_full_at_m_keys_and_wants_the_proved_shape` |
+| mint: an item over 32 bytes is cut | `items_are_32_bytes_in_either_field` |
+| chain: any one-time signature is taken once the first root is there | `chained_roots_hang_on_the_first` |
+| chain: the first root's signature does not cover the holders | `chained_roots_hang_on_the_first` |
+| answer: the tag is not checked | `answers_bind_secret_context_and_ciphertext`, `slots_belong_to_their_holders` |
+| answer: the tag does not bind the context | `answers_bind_secret_context_and_ciphertext`, `slots_belong_to_their_holders` |
+| online: a validator answers any ciphertext for a slot | `slots_belong_to_their_holders` |
+| online: an ask does not name its validator | `slots_belong_to_their_holders` |
+| opening: the check accepts whatever the combination is | `systematic_check_coefficients_follow_the_inputs`, `systematic_check_refuses_wrong_values` |
+| opening: the check accepts t + 1 agreeing posts | `systematic_check_needs_two_t_plus_one_posts` |
+| opening: check posts made for other values count | **SURVIVES** |
+| opening: a majority of n - 2t agreeing symbols is taken | `evidence_never_convicts_an_honest_validator`, `excluded_validators_are_absent_online`, `opened_beacon_is_fixed_by_preprocessing`, `t_plus_one_validators_break_an_opening` |
+| opening: nobody asks for the rest | `systematic_check_coefficients_follow_the_inputs`, `systematic_check_needs_two_t_plus_one_posts`, `systematic_check_refuses_wrong_values` |
+| opening: the values always sit with the same validators | `output_is_the_coin_permutation_whatever_t_validators_do` |
+| opening: the check's hash does not cover the earlier openings | `systematic_check_coefficients_follow_the_inputs` |
+| online: a timer that runs out counts as a message step | `systematic_check_refuses_wrong_values` |

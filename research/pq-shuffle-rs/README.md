@@ -103,6 +103,7 @@ crate under WORKDIR and leaves the sources here alone. It replaces the `copy<i>`
 python3 mutations/run.py WORKDIR [WORKERS] [NAME-REGEX | @FILE of names]
 ```
 
-`REPORT.md` has the recorded results, which do not cover every entry. Whether
+`mutations/result.txt` is the last run of the whole list (22 December 2026: 67 of 68 fail a test, one survives and
+`REPORT.md` explains it). Whether
 every entry still names one place in the sources, from the repository root:
 `python3 scripts/mutation-sites.py research/pq-shuffle-rs/mutations/list.txt`.
