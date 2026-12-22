@@ -1,0 +1,18 @@
+[package]
+name = "pqtr-net"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqtr-core = { path = "../pqtr-core" }
+pqtr-bft = { path = "../pqtr-bft" }
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+getrandom = "0.4"
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
+# poll(2), a connect that does not block, and the CPU clock of the process,
+# without unsafe code here. Already below tempfile in this lockfile.
+rustix = { version = "1", features = ["event", "net", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"

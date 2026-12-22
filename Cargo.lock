@@ -917,6 +917,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-net"
+version = "0.0.0"
+dependencies = [
+ "chacha20poly1305",
+ "getrandom",
+ "libcrux-ml-kem",
+ "pqtr-bft",
+ "pqtr-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "pqtr-sched"
 version = "0.0.0"
 dependencies = [

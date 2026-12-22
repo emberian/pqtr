@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod chain;
+pub mod codec;
 pub mod evidence;
 pub mod follow;
 pub mod machine;
