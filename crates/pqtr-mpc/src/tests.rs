@@ -1269,8 +1269,8 @@ fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
 /// The release guard (audit P2-3). With more than `f` corrupt validators two certificates for one
 /// round can exist. A validator that signs through its guard releases under the first and refuses
 /// the second, also after a restart; the same certificate again is fine; so is another round.
-/// A crash in the middle of a write leaves a torn record whose signature was never made; a damaged
-/// record elsewhere stops the validator.
+/// A crash in the middle of a write leaves a short tail whose signature was never made; a damaged
+/// record of full length, the last one included, stops the validator.
 #[test]
 fn release_guard_releases_one_outcome_per_round_across_restarts() {
     use crate::guard::{GuardError, ReleaseGuard};
@@ -1310,16 +1310,36 @@ fn release_guard_releases_one_outcome_per_round_across_restarts() {
     let vote_b = SignedReleaseVote::sign_after_decision(&h.signers[3], &h.roster, 4, &cert_b, &share(slot(1, 1))).unwrap();
     assert_eq!(ForkEquivocationEvidence { vote_a: vote_a.clone(), vote_b }.verify(&h.roster), Some(3));
 
-    // A torn last record is ignored, and the round it was for is still free.
-    let mut bytes = std::fs::read(&path).unwrap();
-    std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(&[7u8; 96]).unwrap();
-    let guard = ReleaseGuard::open(&path).unwrap();
+    // A short tail (a write cut off by a crash) is dropped, the round it was for is still free,
+    // and the next record starts on a record boundary.
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::OpenOptions::new().append(true).open(&path).unwrap().write_all(&[7u8; 95]).unwrap();
+    let mut guard = ReleaseGuard::open(&path).unwrap();
     assert_eq!(guard.released(slot(2, 0)), Some((1, [3; 32])));
     assert_eq!(guard.released(slot(3, 0)), None);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 2 * 96);
+    let cert_third = cert(slot(3, 0), [4; 32]);
+    guard.sign_release(&h.signers[3], &h.roster, 4, &cert_third, &share(slot(1, 0))).unwrap();
     drop(guard);
-    // A damaged record that is not the last: no signing at all.
-    bytes[40] ^= 1;
-    std::fs::write(&path, &bytes).unwrap();
+    let three = std::fs::read(&path).unwrap();
+    assert_eq!(three.len(), 3 * 96);
+    assert_eq!(ReleaseGuard::open(&path).unwrap().released(slot(3, 1)), Some((0, [4; 32])));
+    // A last record of full length that fails its checksum is not a torn write: it may have been
+    // synced and signed under. Dropping it would free round 3 for another outcome. No signing.
+    let mut damaged_last = three.clone();
+    damaged_last[2 * 96 + 40] ^= 1;
+    std::fs::write(&path, &damaged_last).unwrap();
+    assert!(matches!(ReleaseGuard::open(&path), Err(GuardError::Damaged { record: 2 })));
+    assert_eq!(std::fs::read(&path).unwrap(), damaged_last, "a damaged log is left as it is");
+    // So is a full record of anything else at the end.
+    let mut garbage_last = bytes.clone();
+    garbage_last.extend_from_slice(&[0u8; 96]);
+    std::fs::write(&path, &garbage_last).unwrap();
+    assert!(matches!(ReleaseGuard::open(&path), Err(GuardError::Damaged { record: 2 })));
+    // A damaged record that is not the last: no signing either.
+    let mut damaged_first = bytes;
+    damaged_first[40] ^= 1;
+    std::fs::write(&path, &damaged_first).unwrap();
     assert!(matches!(ReleaseGuard::open(&path), Err(GuardError::Damaged { record: 0 })));
     std::fs::remove_file(&path).unwrap();
 }

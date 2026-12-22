@@ -8,9 +8,14 @@
 //! signature exists. If the record cannot be written, nothing is signed.
 //!
 //! The log is append-only. A record is 96 bytes: chain, epoch, round, outcome, the block hash, and
-//! a 32-byte checksum. A torn last record (a crash during the write) is ignored: its signature was
-//! never made. A damaged record anywhere else makes the log unusable and the validator must not
-//! sign until an operator has looked at it.
+//! a 32-byte checksum. A short tail (fewer than 96 bytes after the last whole record) is a write
+//! that a crash cut off: it is dropped, and its signature was never made. A record of full length
+//! that fails its checksum is never dropped, the last one included: it may be a record that was
+//! synced and signed under and damaged afterwards, and forgetting it would let the validator sign
+//! another outcome at that height. Such a log is unusable and the validator must not sign until an
+//! operator has looked at it. (On a file system that can show a file at its new length before the
+//! data of an append is written, a crash during an append can leave such a record; that stops the
+//! validator, which is the safe side.)
 //!
 //! The idea and the write-ahead discipline are from the second Carbon lane's uncompiled `signer.rs`
 //! (`docs/carbon-mining.md` §1 A11); this version has no signature counter, no way around the guard,
@@ -31,7 +36,7 @@ const RECORD: usize = 96;
 pub enum GuardError {
     /// The log could not be read or written; nothing was signed.
     Io(io::Error),
-    /// A record that is not the last one fails its checksum.
+    /// A record of full length fails its checksum.
     Damaged { record: usize },
     /// This validator has already released another outcome (or the same outcome on another block)
     /// at this height.
@@ -73,23 +78,19 @@ impl ReleaseGuard {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).map_err(GuardError::Io)?;
         let mut released = BTreeMap::new();
-        let whole = bytes.len() / RECORD;
         let mut good = 0;
         for (i, r) in bytes.chunks_exact(RECORD).enumerate() {
             let u64_at = |at: usize| u64::from_le_bytes(r[at..at + 8].try_into().unwrap());
             let slot = Slot { chain_id: u64_at(0), epoch: u64_at(8), round: u64_at(16), outcome: u32::from_le_bytes(r[24..28].try_into().unwrap()) };
             let block: Hash = r[32..64].try_into().unwrap();
             if record(slot, &block)[..] != r[..] {
-                // Only a write that never finished may be damaged, and only at the very end.
-                if i + 1 == whole && bytes.len() % RECORD == 0 {
-                    break;
-                }
                 return Err(GuardError::Damaged { record: i });
             }
             released.insert((slot.chain_id, slot.epoch, slot.round), (slot.outcome, block));
             good += 1;
         }
-        // Drop a torn tail, so that the next record starts on a record boundary.
+        // Drop a short tail (a write that never finished), so that the next record starts on a
+        // record boundary.
         if bytes.len() != good * RECORD {
             file.set_len((good * RECORD) as u64).map_err(GuardError::Io)?;
             file.sync_all().map_err(GuardError::Io)?;
