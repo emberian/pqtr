@@ -640,6 +640,12 @@ rogue members' keys reveal the shared randomness. See
 The field loops use fixed bit masks and public indices. Commitment
 comparison uses constant-time equality. Authentication results are
 observable. Owned secret buffers use zeroization on drop, and libcrux owns
-private key cleanup. Released seeds and returned plaintext belong to the
+private key cleanup. A puncture builds the new node list from copies and
+drops the old one with its nodes in place, so every node value the master
+held is wiped where it was stored before that memory is freed; a test
+allocator checks this on every freed block (`tests/erasure.rs`). As first
+built the nodes were moved out of the list, the wipe hit the moved copies,
+and the punctured ancestor and subtree stayed in the freed buffer. Released
+seeds and returned plaintext belong to the
 caller. Compiler temporaries, registers and machine-level timing across
 targets have no blanket guarantee.

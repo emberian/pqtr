@@ -3,7 +3,9 @@
 //! disjoint subtree roots. Puncturing a prefix replaces the root covering it
 //! with the siblings along the way down and erases the rest, so the state
 //! afterwards holds no node from which a seed under that prefix can be
-//! derived. Seeds outside the prefix are unchanged.
+//! derived. Seeds outside the prefix are unchanged. Every node value the
+//! master held before a puncture is wiped where it was stored before that
+//! storage is freed (tests/erasure.rs reads what the allocator gets back).
 //!
 //! Prefixes are stored with room for 32 more bits below a tag's node. A
 //! ticketed tag (`tickets`) hangs its ticket subtree there: one ML-KEM key
@@ -420,11 +422,22 @@ impl Master {
     }
 
     pub(crate) fn puncture_prefix(&mut self, path: &Wide, bits: usize) {
-        let mut out = Vec::with_capacity(self.nodes.len() + bits);
-        for node in self.nodes.drain(..) {
-            if node.bits <= bits && agree(&node.prefix, path, node.bits) {
+        let ancestor = |n: &Node| n.bits <= bits && agree(&n.prefix, path, n.bits);
+        // Room for every node of the new state: an ancestor of the prefix
+        // leaves at most `bits` siblings. So `out` never grows, and no
+        // buffer of node values is freed by a reallocation.
+        let ancestors = self.nodes.iter().filter(|n| ancestor(n)).count();
+        let mut out = Vec::with_capacity(self.nodes.len() + ancestors * bits);
+        // The new state is built from copies while every stored node stays
+        // where it is. The old list is then dropped with its nodes in
+        // place, and dropping a node wipes its value where it lies. Taking
+        // the nodes out of the list first (`drain`) would wipe the copies
+        // that were taken out and free the buffer with the punctured
+        // ancestor and subtree still in it.
+        for node in self.nodes.iter() {
+            if ancestor(node) {
                 // An ancestor of the punctured subtree: keep the co-path.
-                let mut v = node.value;
+                let mut v = node.value.clone();
                 for d in node.bits..bits {
                     let b = bit(path, d);
                     let mut prefix = truncate(path, d + 1);
@@ -437,10 +450,14 @@ impl Master {
                     v = child(&v, b);
                 }
             } else if !(bits <= node.bits && agree(&node.prefix, path, bits)) {
-                out.push(node);
+                out.push(Node {
+                    bits: node.bits,
+                    prefix: node.prefix,
+                    value: node.value.clone(),
+                });
             }
             // Otherwise the node lies inside the punctured subtree and is
-            // dropped, which zeroizes it.
+            // not copied.
         }
         self.nodes = out;
     }

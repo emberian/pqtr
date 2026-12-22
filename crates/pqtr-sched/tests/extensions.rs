@@ -650,7 +650,9 @@ fn linear_release_needs_one_shot_and_erasure() {
             chain.verify_wrong_batch(&policy, &forged),
             Err(Error::BadSignature)
         );
-        let pair = SumEquivocation(first.clone(), forged);
+        let pair = SumEquivocation(first.clone(), forged.clone());
+        assert_eq!(policy.verify_equivocation(&pair), Err(Error::BadSignature));
+        let pair = SumEquivocation(forged, first.clone());
         assert_eq!(policy.verify_equivocation(&pair), Err(Error::BadSignature));
     }
     let mixed = SumEquivocation(honest[0].clone(), leaked[1].clone());
