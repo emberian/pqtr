@@ -316,3 +316,117 @@ fn v3s_prover_and_check_match_c1() {
         }
     }
 }
+
+/// `Zq32` at GF(3329): ML-KEM's seven-layer transform, sharing by Horner at
+/// many points, and dot products, against pqtr-mpc.
+#[test]
+fn small_field_kernels_match_mpc() {
+    use pqtr_arith::zq32::{Ntt32, Zq32};
+    use pqtr_mpc::field::F;
+    let mut rng = Rng(7);
+    let q = 3329u32;
+    let zq = Zq32::new(q);
+    let ntt = Ntt32::new(q, 256, 7, 17);
+    let mut inputs = vec![vec![0u32; 256], vec![q - 1; 256]];
+    for _ in 0..50 {
+        inputs.push(
+            elements(&mut rng, q as u64, 256)
+                .into_iter()
+                .map(|v| v as u32)
+                .collect(),
+        );
+    }
+    let to_f = |v: &[u32]| v.iter().map(|&x| F(x as u16)).collect::<Vec<F>>();
+    for a in &inputs {
+        let mut want = to_f(a);
+        pqtr_mpc::ring::ntt(&mut want);
+        let mut got = a.clone();
+        ntt.forward(&mut got);
+        assert_eq!(to_f(&got), want);
+        pqtr_mpc::ring::inverse(&mut want);
+        ntt.inverse(&mut got);
+        assert_eq!(to_f(&got), want);
+        assert_eq!(&got, a);
+    }
+    for n in [4usize, 16, 100, 2000] {
+        let points: Vec<F> = (1..=n as u16).map(F).collect();
+        let factors: Vec<_> = points.iter().map(|x| zq.factor(x.0 as u32)).collect();
+        for degree in [1usize, 5, 33, 666] {
+            let coeffs: Vec<u32> = elements(&mut rng, q as u64, degree + 1)
+                .into_iter()
+                .map(|v| v as u32)
+                .collect();
+            let want =
+                pqtr_mpc::sharing::shamir_shares(F(coeffs[0] as u16), &to_f(&coeffs[1..]), &points);
+            // Highest coefficient first; the secret last.
+            let mut acc = vec![0u32; n];
+            for &c in coeffs.iter().rev() {
+                zq.horner_step(&mut acc, &factors, c);
+            }
+            assert_eq!(to_f(&acc), want, "n {n} degree {degree}");
+            let weights: Vec<_> = acc.iter().map(|&w| zq.factor(w)).collect();
+            let values: Vec<u32> = points.iter().map(|x| x.0 as u32).collect();
+            assert_eq!(
+                F(zq.dot_fixed(&weights, &values) as u16),
+                pqtr_mpc::sharing::dot(&acc_f(&acc), &points)
+            );
+        }
+    }
+    fn acc_f(v: &[u32]) -> Vec<F> {
+        v.iter().map(|&x| F(x as u16)).collect()
+    }
+}
+
+/// `Zq32` at q = 737281: the ring transform, products in the transform
+/// domain, and evaluation on the share domain, against pqtr-tske.
+#[cfg(feature = "tske")]
+#[test]
+fn small_field_kernels_match_tske() {
+    use pqtr_arith::zq32::{Fft32, Ntt32, Zq32};
+    use pqtr_tske::field::{mul, root_of_unity};
+    use pqtr_tske::params::{N, Q};
+    use pqtr_tske::shamir::Domain;
+    let mut rng = Rng(8);
+    let zq = Zq32::new(Q);
+    let ntt = Ntt32::new(Q, N, N.trailing_zeros(), root_of_unity(2 * N as u64));
+    let mut inputs = vec![vec![0u32; N], vec![Q - 1; N]];
+    for _ in 0..50 {
+        inputs.push(
+            elements(&mut rng, Q as u64, N)
+                .into_iter()
+                .map(|v| v as u32)
+                .collect(),
+        );
+    }
+    for (a, b) in inputs.iter().zip(inputs.iter().rev()) {
+        let mut want: [u32; N] = a.as_slice().try_into().unwrap();
+        pqtr_tske::ring::ntt(&mut want);
+        let mut got = a.clone();
+        ntt.forward(&mut got);
+        assert_eq!(got, want);
+        let mut prod = got.clone();
+        zq.mul_lanes(&mut prod, b);
+        let want_prod: Vec<u32> = got.iter().zip(b).map(|(&x, &y)| mul(x, y)).collect();
+        assert_eq!(prod, want_prod);
+        pqtr_tske::ring::intt(&mut want);
+        ntt.inverse(&mut got);
+        assert_eq!(got, want);
+        assert_eq!(&got, a);
+    }
+    for n in [3usize, 16, 100, 2000] {
+        let domain = Domain::new(n);
+        let fft = Fft32::new(Q, domain.size, root_of_unity(domain.size as u64));
+        for degree in [0usize, 1, 33, 666].map(|d| d.min(domain.size - 1)) {
+            let coeffs: Vec<u32> = elements(&mut rng, Q as u64, degree + 1)
+                .into_iter()
+                .map(|v| v as u32)
+                .collect();
+            let mut want = vec![0u32; domain.size];
+            domain.eval_all(&coeffs, &mut want);
+            let mut got = vec![0u32; domain.size];
+            got[..coeffs.len()].copy_from_slice(&coeffs);
+            fft.evaluate(&mut got);
+            assert_eq!(got, want, "n {n} degree {degree}");
+        }
+    }
+}

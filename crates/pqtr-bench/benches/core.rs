@@ -2,6 +2,7 @@
 //! sealing, ML-DSA-65.
 use criterion::{BatchSize, Throughput, criterion_group, criterion_main};
 use pqtr_bench::{CpuTime, Rng};
+use pqtr_core::shake_lanes::ShakeLanes;
 use pqtr_core::{Hash, body, keccak, merkle, sha3_256, shake256, sig};
 use std::hint::black_box;
 
@@ -32,6 +33,33 @@ fn hashing(c: &mut C) {
         g.bench_function(format!("squeeze-{out_len}B"), |b| {
             b.iter(|| shake256(&[b"bench", black_box(&seed)], &mut out))
         });
+    }
+    g.finish();
+    // Independent streams side by side: `portable` squeezes each lane with the
+    // scalar Keccak, `vector` with the four-way (AVX2) or two-way (NEON) one.
+    // Throughput counts the bytes of all lanes.
+    let mut g = c.benchmark_group("core/shake-lanes");
+    for (lanes, len) in [(4usize, 1088usize), (4, 786_432)] {
+        let seeds: Vec<[u8; 63]> = (0..lanes).map(|_| rng.bytes()).collect();
+        let inputs: Vec<&[u8]> = seeds.iter().map(|s| s.as_slice()).collect();
+        let mut bufs = vec![vec![0u8; len]; lanes];
+        g.throughput(Throughput::Bytes((lanes * len) as u64));
+        for (name, make) in [
+            (
+                "portable",
+                ShakeLanes::portable as fn(&[&[u8]]) -> ShakeLanes,
+            ),
+            ("vector", ShakeLanes::new),
+        ] {
+            g.bench_function(format!("x{lanes}-{len}B/{name}"), |b| {
+                b.iter(|| {
+                    let mut s = make(black_box(&inputs));
+                    let mut outs: Vec<&mut [u8]> =
+                        bufs.iter_mut().map(|v| v.as_mut_slice()).collect();
+                    s.fill(&mut outs);
+                })
+            });
+        }
     }
     g.finish();
 }

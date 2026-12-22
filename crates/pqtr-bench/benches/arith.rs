@@ -191,6 +191,33 @@ fn projections(c: &mut C) {
             new_expand(ctr)
         })
     });
+    // Four matrices at once, as a validator can expand the challenges of four
+    // dealings: the same rows, from four streams squeezed side by side.
+    // The figure is for all four.
+    g.bench_function("expand/new-four-lanes", |b| {
+        use pqtr_core::shake_lanes::{ShakeLanes, framed};
+        b.iter(|| {
+            let inputs: Vec<Vec<u8>> = (0..4u64)
+                .map(|l| {
+                    ctr += 1;
+                    framed(&[b"c1v2/H_R/expand", &(ctr + l).to_le_bytes()])
+                })
+                .collect();
+            let refs: Vec<&[u8]> = inputs.iter().map(|v| v.as_slice()).collect();
+            let mut lanes = ShakeLanes::new(&refs);
+            let mut mats = vec![vec![0i8; rows * dim]; 4];
+            let mut packed = vec![vec![0u8; dim.div_ceil(4)]; 4];
+            for r in 0..rows {
+                let mut outs: Vec<&mut [u8]> =
+                    packed.iter_mut().map(|v| v.as_mut_slice()).collect();
+                lanes.fill(&mut outs);
+                for (m, p) in mats.iter_mut().zip(&packed) {
+                    ternary::unpack_row(p, &mut m[r * dim..(r + 1) * dim]);
+                }
+            }
+            mats
+        })
+    });
     g.bench_function("expand/stream-only", |b| {
         b.iter(|| {
             let mut stream = ShakeRng::from_parts(&[b"c1v2/H_R/expand", &[0u8; 32]]);
@@ -401,9 +428,114 @@ fn v3s_block(c: &mut C) {
     g.finish();
 }
 
+/// `Zq32` beside the pqtr-mpc (GF(3329)) and pqtr-tske (q = 737281) code it
+/// can replace: `old` is the crate's code, `new` the kernel.
+fn small_fields(c: &mut C) {
+    use pqtr_arith::zq32::{Fft32, Ntt32, Zq32};
+    use pqtr_mpc::field::F;
+    let mut rng = Rng(43);
+    let mut g = c.benchmark_group("arith/gf3329");
+    let ntt = Ntt32::new(3329, 256, 7, 17);
+    let a: Vec<u32> = (0..256).map(|_| rng.below(3329) as u32).collect();
+    let a_f: Vec<F> = a.iter().map(|&x| F(x as u16)).collect();
+    g.bench_function("ntt-256/old", |b| {
+        b.iter_batched_ref(
+            || a_f.clone(),
+            |v| pqtr_mpc::ring::ntt(v),
+            BatchSize::SmallInput,
+        )
+    });
+    g.bench_function("ntt-256/new", |b| {
+        b.iter_batched_ref(|| a.clone(), |v| ntt.forward(v), BatchSize::SmallInput)
+    });
+    g.bench_function("inverse-256/old", |b| {
+        b.iter_batched_ref(
+            || a_f.clone(),
+            |v| pqtr_mpc::ring::inverse(v),
+            BatchSize::SmallInput,
+        )
+    });
+    g.bench_function("inverse-256/new", |b| {
+        b.iter_batched_ref(|| a.clone(), |v| ntt.inverse(v), BatchSize::SmallInput)
+    });
+    let zq = Zq32::new(3329);
+    for (n, degree) in [(100usize, 33usize), (2000, 666)] {
+        let points: Vec<F> = (1..=n as u16).map(F).collect();
+        let factors: Vec<_> = points.iter().map(|x| zq.factor(x.0 as u32)).collect();
+        let coeffs: Vec<u32> = (0..=degree).map(|_| rng.below(3329) as u32).collect();
+        let coeffs_f: Vec<F> = coeffs.iter().map(|&x| F(x as u16)).collect();
+        g.bench_function(format!("share-n{n}-deg{degree}/old"), |b| {
+            b.iter(|| {
+                pqtr_mpc::sharing::shamir_shares(coeffs_f[0], black_box(&coeffs_f[1..]), &points)
+            })
+        });
+        g.bench_function(format!("share-n{n}-deg{degree}/new"), |b| {
+            b.iter(|| {
+                let mut acc = vec![0u32; n];
+                for &c in black_box(&coeffs).iter().rev() {
+                    zq.horner_step(&mut acc, &factors, c);
+                }
+                acc
+            })
+        });
+    }
+    g.finish();
+
+    #[cfg(feature = "tske")]
+    {
+        use pqtr_tske::field::root_of_unity;
+        use pqtr_tske::params::{N, Q};
+        use pqtr_tske::shamir::Domain;
+        let mut g = c.benchmark_group("arith/zq737281");
+        let ntt = Ntt32::new(Q, N, N.trailing_zeros(), root_of_unity(2 * N as u64));
+        let a: Vec<u32> = (0..N).map(|_| rng.below(Q as u64) as u32).collect();
+        let a_arr: [u32; N] = a.as_slice().try_into().unwrap();
+        g.bench_function("ntt-256/old", |b| {
+            b.iter_batched_ref(|| a_arr, |v| pqtr_tske::ring::ntt(v), BatchSize::SmallInput)
+        });
+        g.bench_function("ntt-256/new", |b| {
+            b.iter_batched_ref(|| a.clone(), |v| ntt.forward(v), BatchSize::SmallInput)
+        });
+        g.bench_function("intt-256/old", |b| {
+            b.iter_batched_ref(
+                || a_arr,
+                |v| pqtr_tske::ring::intt(v),
+                BatchSize::SmallInput,
+            )
+        });
+        g.bench_function("intt-256/new", |b| {
+            b.iter_batched_ref(|| a.clone(), |v| ntt.inverse(v), BatchSize::SmallInput)
+        });
+        let zq = Zq32::new(Q);
+        g.bench_function("mul-256/old", |b| {
+            b.iter(|| pqtr_tske::ring::poly_mul_hat(black_box(&a_arr), &a_arr))
+        });
+        g.bench_function("mul-256/new", |b| {
+            b.iter_batched_ref(|| a.clone(), |v| zq.mul_lanes(v, &a), BatchSize::SmallInput)
+        });
+        for n in [100usize, 2000] {
+            let domain = Domain::new(n);
+            let fft = Fft32::new(Q, domain.size, root_of_unity(domain.size as u64));
+            let coeffs: Vec<u32> = (0..=n / 3).map(|_| rng.below(Q as u64) as u32).collect();
+            let mut buf = vec![0u32; domain.size];
+            g.bench_function(format!("eval-all-n{n}/old"), |b| {
+                b.iter(|| domain.eval_all(black_box(&coeffs), &mut buf))
+            });
+            g.bench_function(format!("eval-all-n{n}/new"), |b| {
+                b.iter(|| {
+                    buf[..coeffs.len()].copy_from_slice(black_box(&coeffs));
+                    buf[coeffs.len()..].fill(0);
+                    fft.evaluate(&mut buf)
+                })
+            });
+        }
+        g.finish();
+    }
+}
+
 criterion_group! {
     name = benches;
     config = pqtr_bench::criterion();
-    targets = transforms, projections, v3s_block
+    targets = transforms, projections, v3s_block, small_fields
 }
 criterion_main!(benches);

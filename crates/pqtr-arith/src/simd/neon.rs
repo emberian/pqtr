@@ -2,9 +2,12 @@
 //! NEON; the functions are `unsafe` because they read and write through raw
 //! pointers within the bounds their caller in `super` has checked.
 //!
-//! There are no kernels here for `q < 2^62`: NEON multiplies 32-bit halves
-//! two lanes at a time, and the scalar 64-bit multiplier of an Apple core
-//! (with `umulh`) is faster than that for Shoup products.
+//! There are no kernels here for `q < 2^62`. NEON has no 64-bit lane
+//! multiply, so a Shoup product takes about ten 32-bit multiplies per two
+//! lanes, against two `mul` and one `umulh` per lane in the scalar code; by
+//! instruction count that is at most 1.3 times faster on an M2 (not
+//! measured), and the portable transform there already runs at 1.3 ns per
+//! butterfly.
 
 use crate::zq32::{Factor32, Zq32};
 use core::arch::aarch64::*;

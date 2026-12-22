@@ -18,6 +18,86 @@ Two rules for all of it:
   the V3S prover and check made only so they could be measured; it moves into
   `pqtr-c1` and is deleted from the bench crate.
 
+## Switching over to the platform layer
+
+The platform half of round two is done (measured in PROFILE.md, section "Vector
+kernels and batched Keccak"): vector kernels in `pqtr-arith` chosen at run time,
+batched SHAKE256 in `pqtr-core`, ChaCha20 on NEON. A crate gets them by calling
+the shared code; nothing in pqtr-c1, pqtr-mpc, pqtr-tske or pqtr-sched does yet.
+Every call below gives the bytes the crate's own code gives today (compared in
+`crates/pqtr-bench/tests/equivalence.rs` or in the kernel's tests), so each
+switch is a local change plus deleting the old code. Nothing here needs a
+build flag: default x86 builds find AVX2 at run time, aarch64 builds use NEON.
+
+**pqtr-c1**
+
+- `ring::RingCtx::{ntt, inv_ntt}`: `Ntt62::new(q, d, psi)` with the same `psi`
+  (`primitive_root_of_unity(m, 2d)`), `forward`/`inverse` in place on the
+  coefficient `Vec<u64>`. x86: 232 to 18.4 us forward, 97 to 22.7 us inverse.
+- `v3s::Challenge::derive`: for the dealings a validator checks, group four
+  (two suffice on aarch64; `shake_lanes::width()` says which) and expand them
+  together: `ShakeLanes::new(&[framed(&[b"c1v2/H_R/expand", &key]); ...])`, then
+  per row `fill` `dim / 4` bytes into each lane and `ternary::unpack_row` each.
+  `framed` is exactly `ShakeRng::from_parts`'s input, and `fill` returns that
+  stream's bytes in order, so the matrices are equal. x86: 4.9 ms to 0.99 ms per
+  8192-column matrix. Drop the process-wide memo in the same change (it
+  serialises a parallel check).
+- `v3s::verify_share`: `ternary::Limbs::with_bits(&opening.x_share, q_bits)`
+  once per opening, `ternary::row_dot` per row (AVX2 byte planes), and
+  `Zq62::mul_add_lazy` with the party's power table, as
+  `pqtr-bench/src/fast_v3s.rs` does; move `fast_v3s` into pqtr-c1 and delete
+  it from the bench crate. x86 at n = 2000: 5.33 to 0.62 ms per 8192-column share.
+- `v3s::deal_cheating` / `shamir::share_with_coeffs`: `Fft62::evaluate` per
+  coordinate and `ternary::Accumulator` for the projections (fast_v3s again).
+  x86 at n = 2000: 3.62 to 0.71 s per 8192-column block.
+
+**pqtr-mpc**
+
+- `ring::{ntt, inverse}`: `Ntt32::new(3329, 256, 7, 17)` on the coefficients as
+  `u32` (`F(x)` to `x as u32` and back). x86 1.00 to 0.15 us; M2 0.64 to 0.3 us.
+  Not on the profile; worth it only where it is in a loop.
+- `sharing::shamir_shares`: precompute `zq.factor(x)` for the points once per
+  session, then `zq.horner_step(&mut acc, &factors, c)` for the randomizer
+  coefficients highest first and the secret last (`Zq32::new(3329)`). x86:
+  14.6 to 0.78 us at n = 100, 6.5 to 0.26 ms at n = 2000. This is item 2 of the
+  pqtr-mpc list below, done.
+- `sharing::dot` with public weights: `zq.dot_fixed(&weights_as_factors, &values)`.
+- The pairwise mask streams of `Party::squares` and the challenge coefficients
+  of `derive_view`: `ShakeLanes` over the streams one party draws at the same
+  time; the per-crate rejection sampling then runs on each lane's bytes as now.
+  The vector path takes inputs under 136 bytes, equal within a group of
+  four (x86) or two (aarch64); other lanes fall back to scalar Keccak.
+
+**pqtr-tske**
+
+- `ring::{ntt, intt}`: `Ntt32::new(Q, N, 8, root_of_unity(2 * N as u64))`.
+  `poly_mul_hat` and `mat_vec`: `zq.mul_lanes`, `zq.mul_add_lanes` with
+  `Zq32::new(Q)`. x86: 1.55 to 0.18 us per transform, 0.157 to 0.060 us per
+  product. On the M2 the product gains nothing (the `%` by a constant already
+  vectorises); keep the transforms' 2 times there.
+- `shamir::Domain::eval_all`: `Fft32::new(Q, size, root_of_unity(size))` built
+  once with the domain, `evaluate` on the zero-padded coefficients. x86: 19.5 to
+  4.3 us at n = 2000.
+- `dkg::deal_weights` and `Projection::apply` (90% of the board check): the
+  ternary kernels with `Zq62::new(Q as u64)` and `Limbs::with_bits(x, Q_BITS)`,
+  which uses three byte planes for 20-bit values; `ternary::Accumulator` where
+  the transpose `c^T R` is built column by column. Not measured at TSKE's shape:
+  the C1 shape runs at 0.11 ns per matrix entry with AVX2 and eight planes, and
+  three planes are about 3/8 of that work, against 2.2 ns per entry in
+  `Projection::apply` today (estimated 20 times or more).
+- `Xof::fq_vec`: done (reads only what it needs; ember's decision).
+
+**pqtr-sched**: nothing from this layer. Its GF(2^16) sharing needs a
+carry-less multiply (`PCLMULQDQ`/`PMULL`), which would go in `pqtr-arith::simd`
+beside the others.
+
+**ML-DSA (all crates).** `fips204` stays. The candidate replacement is
+`libcrux-ml-dsa`, from the same project as the `libcrux-ml-kem` and
+`libcrux-sha3` already in the tree, with AVX2 and NEON code and parts verified
+with hax and F*. It must reproduce the current signatures byte for byte (the
+deterministic signing of FIPS 204; the round-one transcript check applies).
+Waiting for ember's decision.
+
 ## pqtr-c1
 
 Order by effect on a validator's work per pool.
@@ -26,8 +106,9 @@ Order by effect on a validator's work per pool.
    by `pqtr_arith::ternary::unpack_row`. Measured 3.5 times faster for a 384 x 8192
    matrix (4.57 ms to 1.29 ms); it is about 70% of the time to check one dealing.
    What remains is SHAKE256 output (1.02 of the 1.29 ms). A validator checks
-   hundreds of dealings, so two expansions can share one two-way Keccak
-   (`libcrux_sha3::neon::x2`, four-way on AVX2): estimated another 1.6 times.
+   hundreds of dealings, so expansions can share one batched Keccak
+   (`pqtr_core::shake_lanes`, above): measured 2.0 times per matrix on x86 with
+   four lanes, 1.3 to 1.5 on the M2 with two.
    Also drop the process-wide memo (a `Mutex` around up to 1 GiB): a validator
    expands each matrix once, and the mutex serialises a parallel check.
 2. **Share check** (`v3s::verify_share`). `ternary::row_dot` for `R x` (measured
@@ -130,17 +211,12 @@ already linear.
 
 - Done: `sha3` with `asm` (ARMv8 SHA3 extension), measured 1.41 times on every
   Keccak, SHA3 and SHAKE call on the Mac.
-- **ChaCha20 with NEON.** The `chacha20` crate uses its portable code on aarch64
-  unless built with `--cfg chacha20_force_neon`. Measured 1.40 times on sealing
-  102 kB (236 to 168 microseconds). It is a `rustflags` entry in
-  `.cargo/config.toml` for `cfg(target_arch = "aarch64")`, which rebuilds
-  everything once for everyone, so it waits for a quiet tree.
-- **AVX2 on x86.** The x86 build uses the baseline instruction set, and the
-  vectorisable loops (ternary products, limb products, lane-wise modular
-  additions) run 2 to 4 times slower there than on the M2, which gets NEON by
-  default. Either build validators with `-C target-cpu=x86-64-v3`, or select
-  AVX2 versions of the few hot kernels at run time (which needs `unsafe` in one
-  small module of `pqtr-arith`). Estimated 2 times on those loops; not measured.
+- Done: **ChaCha20 with NEON**, `--cfg chacha20_force_neon` for aarch64 in
+  `.cargo/config.toml` (1.40 times on sealing 102 kB). A `RUSTFLAGS` variable
+  replaces config rustflags, so whoever sets one must keep the cfg in it.
+- Done: **AVX2 on x86, chosen at run time** in `pqtr-arith::simd`; no build
+  flag. 1.7 to 5 times on the kernels (PROFILE.md).
+- Done: **batched SHAKE256**, `pqtr_core::shake_lanes`.
 - **ML-DSA-65.** `fips204` expands the public matrix on every call and has no
   vector code: 81 microseconds to verify, about 1.1 ms to sign.
   Release paths are counts of verifications. Options, none measured: verify in
@@ -150,7 +226,9 @@ already linear.
   fixed by the standard, so a replacement must reproduce the current bytes; the
   transcript check used for the Keccak change (PROFILE.md) applies unchanged.
 - **Merkle trees** are one Keccak call per node with 10% overhead around the
-  permutation; nothing to gain without a batched permutation. Building large
+  permutation. The batched permutation now exists (`shake_lanes` holds the
+  SHAKE256 form; Keccak-256 has another rate and padding, so a tree needs a
+  `keccak256` four-way entry beside it). Building large
   trees in parallel belongs in the callers that have many leaves to hash.
 
 ## One arithmetic layer
@@ -164,28 +242,32 @@ GF(2^16)), three Reed-Solomon decoders (Berlekamp-Massey in mpc, Gao in c1,
 Berlekamp-Welch in sched), two ternary projections (c1 and tske), and a
 SHAKE-to-field sampler in each crate.
 
-`pqtr-arith` is where one of each goes. It has no dependencies and no `unsafe`;
-it holds today:
+`pqtr-arith` is where one of each goes. It has no dependencies; its `unsafe`
+code is all in `simd`. It holds today:
 
 | Module | What | Replaces |
 |---|---|---|
+| `simd` | AVX2 (run-time) and NEON kernels behind the modules below | nothing; same values as the portable code |
+| `zq32` | `Zq32` (Shoup, Barrett), `Ntt32` (complete or ML-KEM's 7 layers), `Fft32`, lane-wise products, Horner at many points, dot products | `pqtr-mpc::ring::{ntt, inverse}`, `sharing::shamir_shares`; `pqtr-tske::ring::{ntt, intt, poly_mul_hat}`, `shamir::Domain::eval_all` |
 | `zq62` | `Zq62` (Barrett for general products, Shoup form for fixed factors), `Ntt62`, `Fft62`, lazy accumulation | `pqtr-c1::field` (hot paths), `ring::{ntt, inv_ntt}`, `shamir::fft_in_place`, Horner loops |
 | `ternary` | two-bit unpacking, `row_dot`, `apply`, `Accumulator` | `pqtr-c1::v3s::Challenge::{derive, apply_mod_q}` |
 
 To add, in this order (each with its equality test against the code it replaces):
 
-1. `zq32`: a prime below 2^31 in Montgomery form with `u32` lanes; the 256-point
-   negacyclic transform for q = 737281 and the radix-2 domain evaluation. Then
-   `ternary` generic over the limb source so that tske's projection and
-   `deal_weights` use it.
-2. `f3329`: 16-bit Montgomery lanes, many-point evaluation, lazy dot products.
-   The ML-KEM transform stays as it is unless a profile shows it.
+1. Done: `zq32` (Shoup's form rather than Montgomery, so values stay canonical
+   and the tables are those of `zq62`), with the 256-point transforms and the
+   domain evaluation; `ternary::Limbs::with_bits` gives tske's 20-bit values
+   three byte planes.
+2. GF(3329): covered by `zq32` in 32-bit lanes (many-point evaluation, dot
+   products, the ML-KEM transform). 16-bit lanes would double the width again;
+   only worth a separate module if a profile still shows mpc sharing after the
+   switch-over.
 3. `shamir`: sharing on a multiplicative domain (one transform per coordinate,
    batched writes), Lagrange weights with batch inversion, for both domain-based
-   crates. Sharing on points 1..n stays in mpc with the `f3329` kernels.
+   crates. Sharing on points 1..n stays in mpc on `Zq32::horner_step`.
 4. `xof`: a buffered SHAKE reader with exact-count rejection sampling for 12, 20
-   and 62-bit moduli, and the two-way and four-way batched form for independent
-   streams. The byte layout of each existing sampler is kept by a per-crate
+   and 62-bit moduli (the batched form for independent streams is done, in
+   `pqtr_core::shake_lanes`). The byte layout of each existing sampler is kept by a per-crate
    adapter, since those layouts are fixed by what peers recompute.
 5. `rs`: one unique decoder (Gao, as in c1) over a small field trait, once the
    three callers agree on the interface. Last, because the decoders are not on

@@ -30,6 +30,15 @@ crate, is in [ROUND2.md](ROUND2.md).
   pqtr-mpc SHAKE256 is 40% of key generation.
 - No per-validator loop in any crate uses more than one core, and the x86 build
   uses no instruction set beyond the baseline.
+- Round two, platform layer (section [Vector kernels and batched
+  Keccak](#vector-kernels-and-batched-keccak)): `pqtr-arith` picks AVX2 at run
+  time on x86 and NEON on aarch64, with identical outputs. On the quiet x86 core
+  one V3S block at n = 2000 is proved in 0.71 s instead of 1.17 s and a share
+  checked in 0.62 ms instead of 2.75 ms (against the round-one kernels; the
+  pqtr-c1 code takes 3.62 s and 5.33 ms); four SHAKE256 streams squeeze 2.8 times
+  faster side by side. Composed, a Prep dealing check at n = 2000 is about 3.7 ms
+  (17.9 ms in pqtr-c1 today, 9.0 ms with the round-one kernels) and a dealing
+  about 1.8 s (6.1 s, 2.6 s). The protocol crates do not call any of it yet.
 
 ## How these were measured
 
@@ -371,6 +380,112 @@ than 5% and 7 by more than 10%, the largest being the fixed-factor products (3.7
 and the old expansion (5.6 ms then, 4.7 ms now). The n = 2000 figures were 4 to
 10% lower in the first pass. Read the x86 figures as good to 10%.
 
+## Vector kernels and batched Keccak
+
+Measured 2026-12-21. x86: the quiet Zen 5 core as above (cores 1 to 3 of
+`bench-mode`, 4.0 GHz, one benchmark process per core, 2 s per benchmark), the
+default `x86_64-unknown-linux-gnu` build: AVX2 is found at run time, no
+`-C target-cpu`. Each kernel row is one binary run twice at the same time on
+two of the cores, with `PQTR_ARITH_BACKEND=portable` on one, so "portable" is
+the round-one code on the same build. M2: the loaded laptop, two runs
+interleaved, 1 s per benchmark; the two runs differ by up to 25% on single
+figures, so read its ratios to about 20%. Every median is in
+`bench-x86-simd.tsv` and `bench-m2-simd.tsv`.
+
+Equal outputs: `pqtr-arith`'s tests compare every kernel with the portable code
+on random and extreme inputs (on x86 with AVX2 and on the M2 with NEON), and
+check the portable code against wide-integer arithmetic;
+`crates/pqtr-bench/tests/equivalence.rs` compares the transforms, sharing and
+products of `Zq32` with pqtr-mpc and pqtr-tske, and the `Zq62` and ternary
+kernels with pqtr-c1 as before. Batched SHAKE is compared with single-stream
+SHAKE256 lane by lane (pqtr-core tests, x86 four-way and M2 two-way).
+
+### pqtr-arith on x86, portable against AVX2
+
+| Operation | pqtr-c1 / crate code | portable | AVX2 | AVX2 gain |
+|---|---:|---:|---:|---:|
+| forward transform, degree 4096, q < 2^62 | 232 us | 36.2 us | 18.4 us | 1.97 |
+| inverse transform | 97.4 us | 37.6 us | 22.7 us | 1.66 |
+| evaluate one sharing polynomial at 2048 points | 90.8 us (with sampling) | 17.4 us | 9.5 us | 1.82 |
+| evaluate 384 polynomials of degree 666 at a point | 2.28 ms | 334 us | 203 us | 1.65 |
+| apply a 384 x 8192 challenge to one vector | 2.54 ms | 1.76 ms | 0.35 ms | 4.98 |
+| project 667 coefficient vectors, 256 columns (accumulator) | 56.5 ms | 17.6 ms | 5.26 ms | 3.35 |
+| V3S block, n = 100: prove | 153 ms | 76.1 ms | 56.0 ms | 1.36 |
+| V3S block, n = 100: check one share | 2.72 ms | 1.91 ms | 0.52 ms | 3.67 |
+| V3S block, n = 2000: prove (`pqtr-prof`) | 3.62 s | 1.17 s | 0.709 s | 1.65 |
+| V3S block, n = 2000: check one share (`pqtr-prof`) | 5.33 ms | 2.75 ms | 0.623 ms | 4.41 |
+| GF(3329) ML-KEM transform, 256 | 1.00 us | 0.75 us | 0.154 us | 4.85 |
+| its inverse | 1.08 us | 0.79 us | 0.167 us | 4.74 |
+| GF(3329) shares, 100 points, degree 33 | 14.6 us | 2.63 us | 0.78 us | 3.36 |
+| GF(3329) shares, 2000 points, degree 666 | 6.54 ms | 1.03 ms | 0.256 ms | 4.04 |
+| Z_737281 transform, 256 | 1.55 us | 1.03 us | 0.179 us | 5.75 |
+| its inverse | 1.74 us | 1.05 us | 0.195 us | 5.38 |
+| Z_737281 pointwise product, 256 | 0.157 us | 0.336 us | 0.060 us | 5.63 |
+| Z_737281 evaluation on the share domain, n = 100 | 0.87 us | 0.66 us | 0.24 us | 2.72 |
+| the same, n = 2000 | 19.5 us | 11.7 us | 4.3 us | 2.74 |
+
+The "crate code" column is the same run's figure for pqtr-c1, pqtr-mpc or
+pqtr-tske. The portable `Zq32` product (a Barrett reduction for any `q`) is
+slower than pqtr-tske's `%` by a constant, which the compiler turns into a
+multiplication; with AVX2 it is 2.6 times faster than that. The prover at
+n = 2000 gains less than its parts because a fifth of it is hashing the share
+leaves.
+
+### pqtr-arith on the M2, portable against NEON
+
+NEON kernels exist for `Zq32` only (see `simd/neon.rs` for why there are none
+for `q < 2^62`); the `Zq62` and ternary code is the portable code, which the
+compiler already vectorises there.
+
+| Operation | crate code | portable | NEON | NEON gain |
+|---|---:|---:|---:|---:|
+| GF(3329) transform, 256 | 0.64 us | 0.53 us | 0.29 to 0.35 us | 1.5 to 1.8 |
+| its inverse | 0.73 us | 0.48 to 0.59 us | 0.36 to 0.40 us | 1.4 to 1.5 |
+| GF(3329) shares, 100 points, degree 33 | 16.7 us | 1.54 us | 1.17 us | 1.2 to 1.3 |
+| GF(3329) shares, 2000 points, degree 666 | 7.8 ms | 0.58 ms | 0.47 to 0.54 ms | 1.1 to 1.2 |
+| Z_737281 transform, 256 | 1.26 us | 0.78 us | 0.37 to 0.41 us | 2.0 to 2.1 |
+| its inverse | 1.84 us | 0.68 to 0.71 us | 0.37 to 0.42 us | 1.6 to 1.9 |
+| Z_737281 pointwise product, 256 | 0.14 us | 0.21 us | 0.18 us | 1.2 |
+| Z_737281 evaluation on the share domain, n = 2000 | 18.4 us | 8.1 us | 4.7 to 6.0 us | 1.4 to 1.7 |
+
+### Batched Keccak (`pqtr_core::shake_lanes`)
+
+| Operation | one stream at a time | side by side | Gain |
+|---|---:|---:|---:|
+| x86: four streams of 786,432 bytes (one 384 x 8192 challenge each) | 7.00 ms | 2.48 ms | 2.82 |
+| x86: four streams of 1088 bytes | 10.9 us | 3.6 us | 3.01 |
+| M2: four streams of 786,432 bytes (two two-way permutations) | 3.80 ms | 2.53 ms | 1.50 |
+| M2: four streams of 1088 bytes | 6.2 us | 3.6 us | 1.74 |
+| x86: expand four 384 x 8192 challenges, per matrix | 1.99 ms | 0.99 ms | 2.0 |
+| M2: the same, per matrix | 1.37 ms | 0.94 to 1.08 ms | 1.3 to 1.5 |
+
+The expansion rows include the two-bit unpacking (0.35 ms of the 0.99 on x86).
+
+### ChaCha20
+
+`.cargo/config.toml` sets `chacha20_force_neon` for aarch64 targets: sealing
+102 kB 1.40 times faster on the M2 (measured in round one). A new pqtr-core
+test fixes the digest of seals of 309 lengths; the x86 AVX2 backend and the
+aarch64 NEON backend both give it.
+
+### One Prep dealing at n = 2000 on x86, composed
+
+From the measured parts above and the round-one split of the check (1.2 ms
+outside the V3S blocks) and of the dealing (0.73 s outside them); the
+4096-column block scaled from the 8192-column one by the round-one ratio.
+
+| | pqtr-c1 today | round-one kernels | with AVX2 and four-lane SHAKE |
+|---|---:|---:|---:|
+| expand both challenges | 7.9 ms | 3.0 ms | 1.5 ms |
+| check the two shares | 8.8 ms | 4.7 ms | 1.0 ms |
+| the rest of the check | 1.2 ms | 1.2 ms | 1.2 ms |
+| **check one dealing** | **17.9 ms** | **9.0 ms** | **3.7 ms** |
+| check a pool of 667 / 1333 dealings | 11.9 / 23.9 CPU-s | 6.0 / 12.0 | 2.5 / 4.9 |
+| deal: the two V3S blocks | 5.33 s | 1.86 s | 1.03 s |
+| **deal** | **6.06 s** | **2.6 s** | **1.8 s** |
+
+Threads (ranked item 3) divide the pool figures further.
+
 ## Ranked by effect on what a validator pays
 
 "Measured" ratios are from the tables above; the others are estimates.
@@ -383,8 +498,8 @@ and the old expansion (5.6 ms then, 4.7 ms now). The n = 2000 figures were 4 to
 | 4 | `deal_weights` and `Projection::apply` as vector products | TSKE board check: 90% of 1.91 s (x86) | 10 (estimated) | round two |
 | 5 | V3S prover: Shoup transforms, batched share writes, column-wise projection; then threads | C1 dealer: 5.3 of 6.1 s (x86) | 2.8 x86, 1.67 M2 (measured); then 6 (estimated) | kernel in pqtr-arith |
 | 6 | Keccak on the SHA3 instructions | every hash on aarch64; 40% of mpc generation | 1.41 (measured) | landed |
-| 7 | Build for AVX2 on x86, or choose at run time | every vectorisable loop: projections, limb products, lane-wise additions | 2 (estimated from the M2 to x86 gap) | round two |
-| 8 | Batched SHAKE256 for independent streams | C1 expansion after 2 (78% hash); mpc mask streams | 1.6 (estimated) | round two |
+| 7 | Build for AVX2 on x86, or choose at run time | every vectorisable loop: projections, limb products, lane-wise additions | 1.7 to 5 on x86 (measured, above) | kernels in pqtr-arith, chosen at run time |
+| 8 | Batched SHAKE256 for independent streams | C1 expansion after 2 (78% hash); mpc mask streams | 2.8 x86, 1.5 M2 on the hash (measured) | `pqtr_core::shake_lanes` |
 | 9 | Many-point evaluation in 16-bit lanes; parity checks computed once | mpc `Party::deal` (16% at n = 100); release at large n | 20 on sharing (estimated) | round two |
 | 10 | ML-DSA verification: in parallel, then a faster implementation | TSKE and C1 release (101 of 119 us per release on x86) | 6 in wall time (estimated) | round two |
 
@@ -394,7 +509,19 @@ transforms); ChaCha20 with NEON on aarch64 (1.40, measured); Gaussian sampling
 at `sigma_p_deal` (a fifth to a quarter of the dealer's time at n = 100); exact-length SHAKE
 reads in `Xof::fq_vec`.
 
-## What changed in this round
+## What changed
+
+Round two, platform layer:
+
+- `crates/pqtr-arith/src/simd/` (the crate's only `unsafe` code): AVX2 and NEON
+  kernels, chosen once per process; `PQTR_ARITH_BACKEND=portable` turns them off.
+- `crates/pqtr-arith/src/zq32.rs`: `Zq32`, `Ntt32`, `Fft32` for GF(3329) and
+  Z_737281.
+- `crates/pqtr-core/src/shake_lanes.rs`: batched SHAKE256 on libcrux-sha3.
+- `.cargo/config.toml`: ChaCha20 on NEON for aarch64.
+- `crates/pqtr-tske/src/field.rs`: `Xof::fq_vec` reads only what it needs.
+
+Round one:
 
 - `crates/pqtr-core/Cargo.toml`: `sha3` with the `asm` feature. Identical
   outputs (transcript above), pqtr-core's tests pass.

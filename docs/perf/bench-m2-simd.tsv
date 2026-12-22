@@ -1,0 +1,55 @@
+# M2 Max under load (CPU time), same binary: median in microseconds with PQTR_ARITH_BACKEND=portable, with NEON, ratio; two runs interleaved, run 1 then run 2
+run1	arith/ntt-4096/forward/old	66.630	51.344	1.30
+run1	arith/ntt-4096/forward/new	26.468	26.461	1.00
+run1	arith/ntt-4096/inverse/old	76.199	81.329	0.94
+run1	arith/ntt-4096/inverse/new	31.830	31.633	1.01
+run1	arith/share-coordinate/n2000/new-evaluate	15.608	14.946	1.04
+run1	arith/challenge-384x8192/expand/new	1231.900	1368.300	0.90
+run1	arith/challenge-384x8192/expand/new-four-lanes	4023.600	3747.500	1.07
+run1	arith/gf3329/ntt-256/old	0.640	0.658	0.97
+run1	arith/gf3329/ntt-256/new	0.531	0.293	1.81
+run1	arith/gf3329/inverse-256/old	0.730	0.658	1.11
+run1	arith/gf3329/inverse-256/new	0.484	0.356	1.36
+run1	arith/gf3329/share-n100-deg33/old	16.674	15.681	1.06
+run1	arith/gf3329/share-n100-deg33/new	1.536	1.165	1.32
+run1	arith/gf3329/share-n2000-deg666/old	7810.900	8188.700	0.95
+run1	arith/gf3329/share-n2000-deg666/new	579.940	473.190	1.23
+run1	arith/zq737281/ntt-256/old	1.262	1.407	0.90
+run1	arith/zq737281/ntt-256/new	0.781	0.370	2.11
+run1	arith/zq737281/intt-256/old	1.836	1.752	1.05
+run1	arith/zq737281/intt-256/new	0.714	0.374	1.91
+run1	arith/zq737281/mul-256/old	0.141	0.167	0.85
+run1	arith/zq737281/mul-256/new	0.206	0.180	1.15
+run1	arith/zq737281/eval-all-n100/old	0.790	0.827	0.95
+run1	arith/zq737281/eval-all-n100/new	0.465	0.240	1.93
+run1	arith/zq737281/eval-all-n2000/old	18.357	20.214	0.91
+run1	arith/zq737281/eval-all-n2000/new	8.114	4.721	1.72
+run2	arith/ntt-4096/forward/old	65.981	59.038	1.12
+run2	arith/ntt-4096/forward/new	31.285	24.320	1.29
+run2	arith/ntt-4096/inverse/old	78.768	62.431	1.26
+run2	arith/ntt-4096/inverse/new	33.182	30.258	1.10
+run2	arith/share-coordinate/n2000/new-evaluate	16.971	15.939	1.06
+run2	arith/challenge-384x8192/expand/new	1380.800	1374.100	1.00
+run2	arith/challenge-384x8192/expand/new-four-lanes	4313.700	4273.300	1.01
+run2	arith/gf3329/ntt-256/old	0.790	0.749	1.05
+run2	arith/gf3329/ntt-256/new	0.536	0.349	1.53
+run2	arith/gf3329/inverse-256/old	0.763	0.831	0.92
+run2	arith/gf3329/inverse-256/new	0.593	0.399	1.49
+run2	arith/gf3329/share-n100-deg33/old	18.026	17.627	1.02
+run2	arith/gf3329/share-n100-deg33/new	1.757	1.442	1.22
+run2	arith/gf3329/share-n2000-deg666/old	8607.100	8397.800	1.02
+run2	arith/gf3329/share-n2000-deg666/new	583.460	537.610	1.09
+run2	arith/zq737281/ntt-256/old	1.522	1.460	1.04
+run2	arith/zq737281/ntt-256/new	0.802	0.408	1.97
+run2	arith/zq737281/intt-256/old	1.754	1.927	0.91
+run2	arith/zq737281/intt-256/new	0.675	0.415	1.63
+run2	arith/zq737281/mul-256/old	0.155	0.184	0.84
+run2	arith/zq737281/mul-256/new	0.243	0.188	1.29
+run2	arith/zq737281/eval-all-n100/old	0.754	0.916	0.82
+run2	arith/zq737281/eval-all-n100/new	0.490	0.267	1.84
+run2	arith/zq737281/eval-all-n2000/old	17.454	20.901	0.84
+run2	arith/zq737281/eval-all-n2000/new	8.484	6.008	1.41
+run1	core/shake-lanes/x4-1088B/portable	6.233
+run1	core/shake-lanes/x4-1088B/vector	3.592
+run1	core/shake-lanes/x4-786432B/portable	3801.400
+run1	core/shake-lanes/x4-786432B/vector	2533.400

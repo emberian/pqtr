@@ -1,0 +1,59 @@
+# x86 (Zen 5, isolated core, 4.0 GHz), same binary: median in microseconds with PQTR_ARITH_BACKEND=portable, then with the AVX2 kernels, then the ratio
+arith/mul-4096/old-barrett	12.053	11.977	1.01
+arith/mul-4096/new-barrett	12.379	12.377	1.00
+arith/mul-4096/new-fixed-factor	4.941	5.136	0.96
+arith/ntt-4096/forward/old	232.010	228.220	1.02
+arith/ntt-4096/forward/new	36.227	18.361	1.97
+arith/ntt-4096/inverse/old	97.432	96.538	1.01
+arith/ntt-4096/inverse/new	37.573	22.698	1.66
+arith/share-coordinate/n100/old-sample-and-evaluate	5.076	4.961	1.02
+arith/share-coordinate/n100/sample-only	0.089	0.095	0.93
+arith/share-coordinate/n100/new-evaluate	0.785	0.481	1.63
+arith/share-coordinate/n2000/old-sample-and-evaluate	90.752	89.554	1.01
+arith/share-coordinate/n2000/sample-only	10.624	10.686	0.99
+arith/share-coordinate/n2000/new-evaluate	17.389	9.533	1.82
+arith/evaluate-384-rows/deg33/old-horner	37.186	37.580	0.99
+arith/evaluate-384-rows/deg33/new-power-table	18.026	11.856	1.52
+arith/evaluate-384-rows/deg666/old-horner	2280.400	2283.600	1.00
+arith/evaluate-384-rows/deg666/new-power-table	333.700	202.510	1.65
+arith/challenge-384x8192/expand/old	4899.500	4829.200	1.01
+arith/challenge-384x8192/expand/new	1972.900	1986.000	0.99
+arith/challenge-384x8192/expand/new-four-lanes	4114.700	3959.700	1.04
+arith/challenge-384x8192/expand/stream-only	1635.700	1637.000	1.00
+arith/challenge-384x8192/apply/old	2543.500	2546.800	1.00
+arith/challenge-384x8192/apply/new	1759.100	353.220	4.98
+arith/project-coefficients/34-vectors-x-256-cols/old	2887.900	2888.300	1.00
+arith/project-coefficients/34-vectors-x-256-cols/new-per-vector	1868.700	508.280	3.68
+arith/project-coefficients/34-vectors-x-256-cols/new-accumulator	1573.400	1078.700	1.46
+arith/project-coefficients/667-vectors-x-256-cols/old	56507.000	56451.000	1.00
+arith/project-coefficients/667-vectors-x-256-cols/new-per-vector	36859.000	9904.900	3.72
+arith/project-coefficients/667-vectors-x-256-cols/new-accumulator	17603.000	5256.400	3.35
+arith/v3s-block/deal/n100/old	153420.000	153390.000	1.00
+arith/v3s-block/deal/n100/new	76103.000	55989.000	1.36
+arith/v3s-block/verify-share/n100/old	2724.900	2724.100	1.00
+arith/v3s-block/verify-share/n100/new	1908.500	519.840	3.67
+arith/gf3329/ntt-256/old	0.998	0.997	1.00
+arith/gf3329/ntt-256/new	0.748	0.154	4.85
+arith/gf3329/inverse-256/old	1.083	1.074	1.01
+arith/gf3329/inverse-256/new	0.791	0.167	4.74
+arith/gf3329/share-n100-deg33/old	14.569	14.042	1.04
+arith/gf3329/share-n100-deg33/new	2.633	0.784	3.36
+arith/gf3329/share-n2000-deg666/old	6537.300	6370.900	1.03
+arith/gf3329/share-n2000-deg666/new	1032.700	255.550	4.04
+arith/zq737281/ntt-256/old	1.553	1.520	1.02
+arith/zq737281/ntt-256/new	1.030	0.179	5.75
+arith/zq737281/intt-256/old	1.738	1.700	1.02
+arith/zq737281/intt-256/new	1.049	0.195	5.38
+arith/zq737281/mul-256/old	0.157	0.158	1.00
+arith/zq737281/mul-256/new	0.336	0.060	5.63
+arith/zq737281/eval-all-n100/old	0.869	0.865	1.00
+arith/zq737281/eval-all-n100/new	0.657	0.242	2.72
+arith/zq737281/eval-all-n2000/old	19.467	20.067	0.97
+arith/zq737281/eval-all-n2000/new	11.745	4.283	2.74
+# core/shake-lanes: one median each (portable and vector are separate benchmarks)
+core/shake-lanes/x4-1088B/portable	10.893
+core/shake-lanes/x4-1088B/vector	3.617
+core/shake-lanes/x4-786432B/portable	6996.400
+core/shake-lanes/x4-786432B/vector	2477.600
+pqtr-prof/c1-v3s/n2000/deal	1169608	709065	1.65
+pqtr-prof/c1-v3s/n2000/verify-share	2750	623	4.41
