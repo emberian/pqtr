@@ -1,0 +1,50 @@
+% The six rounds at f = 1. \act{row y}{round}{prevote}{precommit}; n is nil, - is no message.
+% Checked against the event list six_rounds of the Isabelle development (Tendermint_Model) and
+% against the saved output of the replay script at f = 1.
+\begin{tikzpicture}[x=1cm,y=1cm]
+\def\rx#1{3.75+2.2*#1}
+\tikzset{
+  vote/.style={draw,minimum width=5.6mm,minimum height=4.4mm,inner sep=0pt,font=\scriptsize},
+  vu/.style={vote}, vw/.style={vote,fill=black!25}, vn/.style={vote,draw=black!40,densely dotted,text=black!60},
+  v-/.style={vote,draw=none},
+}
+\def\txt#1{\csname vt#1\endcsname}
+\expandafter\def\csname vtu\endcsname{$u$}\expandafter\def\csname vtw\endcsname{$w$}
+\expandafter\def\csname vtn\endcsname{nil}\expandafter\def\csname vt-\endcsname{}
+\def\act#1#2#3#4{%
+  \node[v#3] at ({\rx{#2}-0.36},#1) {\txt{#3}};
+  \node[v#4] at ({\rx{#2}+0.36},#1) {\txt{#4}};}
+% #1 row, #2 first round, #3 last round, #4 fill, #5 text: a lock taken in round #2 and held through round #3
+\def\held#1#2#3#4#5{\draw[fill=#4] ({\rx{#2}+0.36},#1-0.29) rectangle ({\rx{#3}+0.98},#1-0.62);
+  \node[font=\scriptsize,anchor=west,inner sep=1.5pt] at ({\rx{#2}+0.36},#1-0.455) {#5};}
+\def\shareout#1#2{\fill ({\rx{#2}+0.80},#1+0.06) circle (0.075);
+  \draw ({\rx{#2}+0.64},#1+0.06) -- ({\rx{#2}+0.80},#1+0.06);}
+\foreach \r/\p in {0/{(u,-1)},1/{(w,-1)},2/{(u,0)},3/{(w,1)},4/{(u,2)},5/{(w,3)}} {
+  \node[font=\footnotesize\bfseries] at ({\rx{\r}},1.42) {Round \r};
+  \node[font=\footnotesize] at ({\rx{\r}},1.02) {$\p$};
+  \node[lbl,text=black!65] at ({\rx{\r}-0.36},0.55) {prev.};
+  \node[lbl,text=black!65] at ({\rx{\r}+0.36},0.55) {prec.};
+}
+\foreach \r in {0,...,6} \draw[black!30] ({\rx{\r}-1.1},1.65) -- ({\rx{\r}-1.1},-5.35);
+\node[anchor=west,align=left] at (0,1.02) {Proposal: value,\\[-1pt]valid round};
+\foreach \y/\t in {0/{Validator 0},-1.15/{Validator 1},-2.3/{Validator 2},-3.45/{Validator 3 (corrupt)}}
+  \node[anchor=west] at (0,\y) {\t};
+\act{0}{0}{u}{u}\act{0}{1}{n}{n}\act{0}{2}{u}{n}\act{0}{3}{w}{n}\act{0}{4}{u}{n}\act{0}{5}{w}{w}
+\act{-1.15}{0}{u}{n}\act{-1.15}{1}{w}{n}\act{-1.15}{2}{u}{u}\act{-1.15}{3}{n}{n}\act{-1.15}{4}{u}{n}\act{-1.15}{5}{w}{w}
+\act{-2.3}{0}{n}{n}\act{-2.3}{1}{w}{n}\act{-2.3}{2}{n}{n}\act{-2.3}{3}{w}{n}\act{-2.3}{4}{n}{u}\act{-2.3}{5}{n}{n}
+\act{-3.45}{0}{u}{-}\act{-3.45}{1}{w}{-}\act{-3.45}{2}{u}{-}\act{-3.45}{3}{w}{-}\act{-3.45}{4}{u}{-}\act{-3.45}{5}{w}{w}
+\held{0}{0}{4}{white}{locked on $u$ at round 0}
+\held{0}{5}{5}{black!25}{}
+\held{-1.15}{2}{4}{white}{locked on $u$ at round 2}
+\held{-1.15}{5}{5}{black!25}{}
+\held{-2.3}{4}{5}{white}{locked on $u$ at round 4}
+\node[lbl] at ({\rx{5}+0.67},-0.455) {$w$, 5};
+\node[lbl] at ({\rx{5}+0.67},-1.605) {$w$, 5};
+\shareout{0}{0}\shareout{-1.15}{2}\shareout{-2.3}{4}
+\draw[black!30] (0,-4.0) -- ({\rx{6}-1.1},-4.0);
+\node[anchor=west,align=left] at (0,-4.42) {Adversary's shares\\[-1pt]of $(100,A)$};
+\foreach \r/\s in {0/2,1/2,2/3,3/3,4/4,5/4} \node at ({\rx{\r}},-4.42) {\s};
+\node[anchor=west] at (0,-5.1) {Decided};
+\foreach \r in {0,...,4} \node at ({\rx{\r}},-5.1) {--};
+\node[draw,fill=black!25,inner sep=2.5pt] at ({\rx{5}},-5.1) {$w$};
+\end{tikzpicture}
