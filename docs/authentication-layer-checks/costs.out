@@ -1,0 +1,47 @@
+1. One round, received by one validator (bytes)
+   n | own signature per root | (a) root in a flat vote, marginal | (a)+(e) certificate, whole | (d) one-time key in a tree of 1,024
+      16 |    53.5 kB |    0.5 kB |  108.0 kB |    15.4 kB
+      31 |   103.6 kB |    1.0 kB |  108.5 kB |    29.8 kB
+     100 |   334.1 kB |    3.2 kB |  110.7 kB |    96.0 kB
+     128 |   427.6 kB |    4.1 kB |  111.6 kB |   122.9 kB
+    1000 |    3.34 MB |   32.0 kB |  141.4 kB |   960.0 kB
+    2000 |    6.68 MB |   64.0 kB |  175.8 kB |    1.92 MB
+   a certificate is smaller than a list of signed roots from n = 33
+
+2. An opening (hashes of 32 B) for one private message, g recipients, s sessions in the round
+   g=  100 s=1: to its recipient, per sender and round 256 B for all 1; shown to a third party 256 B (+32 if the sender also broadcast)
+   g=  100 s=8: to its recipient, per sender and round 256 B for all 8; shown to a third party 352 B (+32 if the sender also broadcast)
+   g= 2000 s=1: to its recipient, per sender and round 384 B for all 1; shown to a third party 384 B (+32 if the sender also broadcast)
+   g= 2000 s=8: to its recipient, per sender and round 384 B for all 8; shown to a third party 480 B (+32 if the sender also broadcast)
+
+3. function-release-rs, n = 100, 1,000 orders (REPORT.md, mask tickets, B unit, fan 2, digit 2)
+   sent per validator per batch: 394.1 kB now (57.0 kB online and 43.6 kB offline signed roots), 294.5 kB with roots in votes
+   received signed roots per validator per batch: 9.96 MB now, 95.0 kB as roots
+   receipt per block: 168.8 kB now, a Merkle path of a grant with roots in votes
+
+4. ef-mempool-a section 7, gossip per slot, 64 tickets
+   N=128: 1.43 MB now, 847.1 kB of it signatures; 595.8 kB with roots in attestations; 810.7 kB with two certificates
+   N=2048: 22.18 MB now, 13.55 MB of it signatures; 8.76 MB with roots in attestations; 8.98 MB with two certificates
+
+5. pq-shuffle-rs (sent per validator, a board post charged n - 1 times)
+   n=100: 2.65 MB of the 51.4 MB (MACs online) is signed roots; 25.3 kB as roots
+   n=100, signed online: 93.9 MB now; the 126 online steps under tags, closed by the statements of the heights they span, cost 3168 B per height more than MACs alone (22.2 kB over 7 heights)
+   n=1,000: 24 MB of 43 MB of preprocessing is signatures (the report's estimate); 255.7 kB as roots
+
+6. pqtr-mpc packed sessions (docs/reports/pqtr-mpc-pk.md sections 5, 6)
+   n=100: 673 signed roots per session, 2.25 MB downloaded per validator; 21.5 kB as roots in votes
+   n=2000: 11974 signed roots per session, 40.05 MB downloaded per validator; 383.2 kB as roots in votes
+
+7. pqtr-tske (docs/reports/pqtr-tske.md: four signed posts per seat per pool)
+   n=100: 1.32 MB of signatures read per pool; 12.8 kB as roots
+   n=1000: 13.24 MB of signatures read per pool; 128.0 kB as roots
+   n=2000: 26.47 MB of signatures read per pool; 256.0 kB as roots
+
+8. Smaller signatures that stand alone (bytes)
+   ML-DSA-65                              signature  3309  key  1952  stateless; in use
+   ML-DSA-44                              signature  2420  key  1312  stateless; category 2
+   FN-DSA-512                             signature   666  key   897  stateless; category 1; floating-point sampler
+   WOTS+C, w = 256, 24-byte values        signature   608  key    32  one message per key
+   the same under a tree of 1,024 keys    signature   928  key    32  one message per leaf; leaf = round
+   WOTS+C, w = 16                         signature  1184  key    32  one message per key; an eighth of the hashing
+   SLH-DSA-128s                           signature  7856  key    32  stateless; larger
