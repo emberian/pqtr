@@ -13,8 +13,10 @@ pub(crate) struct Placed {
     /// into "units here, if every digit above is the price's".
     pub digits: Vec<Vec<Row>>,
     scale: Vec<Option<Scale>>,
-    /// The side bit; for blocks `reach` turns it into units.
+    /// The side bit; for blocks `reach` turns `supply` into units while `sell`
+    /// stays the 0/1 side indicator `[\varsigma_o]`.
     pub supply: Row,
+    pub sell: Row,
     lot: Option<Row>,
     /// Units whose digits so far are the price's, and units above the price
     /// so far.
@@ -73,9 +75,11 @@ impl Placed {
             }
             q
         };
+        let sell = flip(public.side, &mask.side, &one);
         Self {
             i,
-            supply: flip(public.side, &mask.side, &one),
+            supply: sell.clone(),
+            sell,
             digits: mask
                 .digits
                 .into_iter()
@@ -113,6 +117,7 @@ impl Placed {
             i,
             digits: vec![units],
             scale: vec![None],
+            sell: supply.clone(),
             supply,
             lot: None,
             at: vec![1; n],
@@ -800,6 +805,14 @@ impl Engine {
     /// like the others, from one more place in the sequence. R_o only falls;
     /// the place where it stops being positive names an order at the price
     /// and stays hidden (`turning`).
+    /// Side-aware crossing priority at `p*`: split each order's marginal units
+    /// `at_o = q_o[L_o = p*]` into real sell supply `y_o^sell = at_o * sell_o`
+    /// (one Beaver product per order) and real buy demand `y_o^buy = at_o - y_o^sell`.
+    /// Starting from `left = added + S - D_>(p*) = added + A_<=(p*) - B_>(p*)`,
+    /// ration `y_o^buy` in forward slot order `0..b` first and unsold `y_o^sell`
+    /// buy-backs in reverse slot order `(0..b).rev()` second, so all crossing
+    /// volume `min(B(p*), A(p*) + added)` trades, the shorter side at `p*`
+    /// fills 100%, and forward slot priority rations only the longer side.
     pub(crate) fn clamp(
         &mut self,
         live: &[Placed],
@@ -807,6 +820,20 @@ impl Engine {
         bound: u32,
     ) -> Result<Vec<Row>> {
         let k = self.k;
+        let side_reqs: Vec<_> = live
+            .iter()
+            .map(|d| ("side", d.i, d.at.clone(), d.sell.clone()))
+            .collect();
+        let at_sell = if side_reqs.is_empty() {
+            vec![]
+        } else {
+            self.products(side_reqs)?
+        };
+        let at_buy: Vec<Row> = live
+            .iter()
+            .zip(&at_sell)
+            .map(|(d, s)| self.sub(&d.at, s))
+            .collect();
         let mut seqs = vec![];
         for b in books {
             let mut left = self.constant(b.added);
@@ -814,10 +841,14 @@ impl Engine {
                 k.axpy(&mut left, 1, &live[o].supply);
                 k.axpy(&mut left, k.p - 1, &live[o].strict)
             }
-            let mut r = Vec::with_capacity(b.orders.len() + 1);
+            let mut r = Vec::with_capacity(2 * b.orders.len() + usize::from(b.unsold));
             for &o in &b.orders {
                 r.push(left.clone());
-                left = self.sub(&left, &live[o].at);
+                left = self.sub(&left, &at_buy[o]);
+            }
+            for &o in b.orders.iter().rev() {
+                r.push(left.clone());
+                left = self.sub(&left, &at_sell[o]);
             }
             if b.unsold {
                 r.push(left)
@@ -861,24 +892,31 @@ impl Engine {
             if !b.unsold {
                 kept.push(self.constant(0));
             }
+            let m_b = b.orders.len();
             for (at, &o) in b.orders.iter().enumerate() {
-                fills[o] = self.add(&live[o].strict, &self.sub(&kept[at], &kept[at + 1]))
+                let rev = 2 * m_b - 1 - at;
+                let buy_take = self.sub(&kept[at], &kept[at + 1]);
+                let sell_keep = self.sub(&kept[rev], &kept[rev + 1]);
+                fills[o] = self.add(&live[o].strict, &self.add(&buy_take, &sell_keep))
             }
         }
         Ok(fills)
     }
 
-    /// The fills of every book (see `clamp`), the certificate in mode `Bit`,
-    /// and the padded results.
+    /// The fills of every book (see `clamp`), the extension-field certificate
+    /// in mode `Bit` (`GF(8191^13)` at `p = 8191`, `8191^-13 ≈ 2^-169`), and
+    /// the padded results.
     fn allocate(&mut self, live: Vec<Placed>, books: &[Book], bound: u32) -> Result<()> {
         let k = self.k;
         let fills = self.clamp(&live, books, bound)?;
         if self.cfg.mode == Mode::Bit {
             // The certificate: units are conserved, and every fill of a unit
-            // order is all of it or nothing. The fills are a fixed function of
-            // the stock and the orders once the posts before this round are
-            // in, and posts of this round are corrected: the coins can open
-            // with the products.
+            // order is all of it or nothing, weighted in the extension field
+            // K = GF(p^d) \ {0} (d = 13 at p = 8191, error <= 1/(p^d - 1)).
+            // The fills are a fixed function of the stock and the orders once
+            // the posts before this round are in, and posts of this round are
+            // corrected: the coins can open with the products.
+            let ext = cert_ext(k);
             let reqs: Vec<_> = live
                 .iter()
                 .zip(&fills)
@@ -891,31 +929,44 @@ impl Engine {
             let coins = self.coins(2 * reqs.len())?;
             let (terms, coins) = self.products_and(reqs, coins)?;
             let mut weights = self.weights_from(&coins);
-            let mut weight = || loop {
-                let x = weights.next(k);
-                if x != 0 {
-                    break x;
+            let mut weight = || -> Wide {
+                loop {
+                    let w: Wide = (0..ext.d).map(|_| weights.next(k)).collect();
+                    if w.iter().any(|&x| x != 0) {
+                        break w;
+                    }
                 }
             };
             // Each book sells what it had. Coupled books may leave units
             // the venue added unsold at price 0, so for them the sum is not
             // checked: the certificate is a check of one book.
-            let mut acc = self.constant(0);
+            let mut acc = vec![self.constant(0); ext.d];
             for b in books.iter().filter(|b| !b.unsold) {
                 let mut conservation = self.constant(k.sub(0, b.added));
                 for &o in &b.orders {
                     k.axpy(&mut conservation, 1, &self.sub(&fills[o], &live[o].supply));
                 }
-                k.axpy(&mut acc, weight(), &conservation);
+                let gamma = weight();
+                for (limb, &w) in acc.iter_mut().zip(&gamma) {
+                    k.axpy(limb, w, &conservation);
+                }
             }
             for term in terms {
-                k.axpy(&mut acc, weight(), &term)
+                let gamma = weight();
+                for (limb, &w) in acc.iter_mut().zip(&gamma) {
+                    k.axpy(limb, w, &term);
+                }
             }
-            let cert = self.open_one("certificate", 0, &acc)?;
-            if cert != 0 {
+            let cert_items = acc
+                .into_iter()
+                .enumerate()
+                .map(|(c, row)| open("certificate", c, row))
+                .collect();
+            let cert = self.open_all(cert_items)?;
+            if cert.iter().any(|&v| v != 0) {
                 return Err(Error::Certificate);
             }
-            self.stats.certificate = Some(cert);
+            self.stats.certificate = Some(0);
         }
         let mut items = vec![];
         for (q, (mut d, fill)) in live.into_iter().zip(fills).enumerate() {

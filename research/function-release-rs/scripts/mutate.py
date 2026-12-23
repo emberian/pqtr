@@ -76,14 +76,14 @@ M = [
     ("clamp: blocks before the marked one dropped", "src/clear.rs", "reqs.push((\"keep\", reqs.len(), t.u[j + 1].clone(), r[o].clone()))", "reqs.push((\"keep\", reqs.len(), self.constant(0), r[o].clone()))", "matches_reference blocks_match"),
     ("clamp: first place of the marked block dropped", "src/clear.rs", "                    t.picked[o].clone()\n                };", "                    self.constant(0)\n                };", "matches_reference blocks_match"),
     ("clamp: one comparison short in the stock", "src/lib.rs", "            self.count + self.size - 1\n", "            self.count + self.size - 2\n", "checked_stock"),
-    ("certificate: not compared", "src/clear.rs", "            if cert != 0 {", "            if false {", "crooked_preprocessing"),
+    ("certificate: not compared", "src/clear.rs", "            if cert.iter().any(|&v| v != 0) {", "            if false {", "crooked_preprocessing"),
     # Coupled books (goods.rs).
     ("coupled: units left unsold assumed sold", "src/clear.rs", "                    unsold: true,", "                    unsold: false,", "coupled_books_match"),
     ("coupled: the raise not clamped", "src/goods.rs", ".map(|(g, (s, x))| (\"raise\", g, s, x))", ".map(|(g, (_, x))| (\"raise\", g, self.constant(1), x))", "coupled_books_match"),
     ("coupled: a counterfactual price opened", "src/goods.rs", "        let (low, high) = counts.split_at(c.goods);\n", "        let (low, high) = counts.split_at(c.goods);\n        self.open_all(low.iter().map(|x| open(\"leak\", 0, x.clone())).collect())?;\n", "coupled_view"),
     ("coupled: book index unchecked", "src/clear.rs", "            || orders.iter().any(|o| o.good >= goods)\n", "\n", "coupled_parameters"),
     ("coupled: one digit not required", "src/lib.rs", "                    || self.shape().digits().len() != 1\n", "", "coupled_parameters"),
-    ("coupled: stock for the kindest split", "src/goods.rs", ".map(|m| row[n - m] + f(Clamp::of(m + 1)))\n                        .max()", ".map(|m| row[n - m] + f(Clamp::of(m + 1)))\n                        .min()", "coupled_books_with_the_checked_stock"),
+    ("coupled: stock for the kindest split", "src/goods.rs", ".map(|m| row[n - m] + f(Clamp::of(2 * m + 1)))\n                        .max()", ".map(|m| row[n - m] + f(Clamp::of(2 * m + 1)))\n                        .min()", "coupled_books_with_the_checked_stock"),
     ("coupled: signs not checked", "src/goods.rs", "            if signs[above..].iter().any(|&b| b != 0) {", "            if false {", "coupled_prices_add_up", "a guard: no crooked level vector tried made the hidden counts non-monotone in y (coupled_prices_add_up_under_crooked_preprocessing)"),
     ("coupled: price off the grid kept", "src/goods.rs", "        if prices.iter().any(|&p| p as usize >= t) {", "        if false {", "coupled_prices_add_up", "a guard: the prices telescope to the set's price, below T, whatever the counts"),
     # Erasure.

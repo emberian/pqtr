@@ -28,7 +28,7 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Schedule {
     pub m: usize,
-    /// Positions per block: 2 (switches) or 4.
+    /// Positions per block: 2 (switches), 4, or 16.
     pub block: usize,
     pub layers: usize,
     pub kind: Kind,
@@ -39,8 +39,9 @@ pub struct Schedule {
 /// (B, M, lambda, layers). B = 2: PROOF.md Theorem 2, recomputed by the
 /// referee. B = 4: Theorem B2 with Lemma B10 for the shapes with j = 3,
 /// computed by `pq-shuffle/block_bound.py` (exact integers; output
-/// `block_bound-exact3.out`).
-const PROVED: [(usize, usize, u32, usize); 21] = [
+/// `block_bound-exact3.out`). B = 16: Theorem B2 (`block_bound.py` /
+/// `docs/horizon/05-block-shuffle.md` section 2.6).
+const PROVED: [(usize, usize, u32, usize); 27] = [
     (2, 1024, 40, 56),
     (2, 1024, 64, 80),
     (2, 1024, 128, 144),
@@ -62,8 +63,15 @@ const PROVED: [(usize, usize, u32, usize); 21] = [
     (4, 16384, 40, BLOCK4[6]),
     (4, 16384, 64, BLOCK4[7]),
     (4, 16384, 128, BLOCK4[8]),
+    (16, 256, 40, BLOCK16[0]),
+    (16, 256, 64, BLOCK16[1]),
+    (16, 256, 128, BLOCK16[2]),
+    (16, 4096, 40, BLOCK16[3]),
+    (16, 4096, 64, BLOCK16[4]),
+    (16, 4096, 128, BLOCK16[5]),
 ];
 const BLOCK4: [usize; 9] = [28, 40, 72, 29, 41, 73, 32, 43, 75];
+const BLOCK16: [usize; 6] = [13, 19, 35, 15, 21, 37];
 
 impl Schedule {
     /// None for block sizes, sizes and targets that the bound has not been
@@ -80,7 +88,7 @@ impl Schedule {
     }
     /// The proved shape with a caller's layer count: no claim attached.
     pub fn custom(m: usize, block: usize, layers: usize) -> Self {
-        assert!(matches!(block, 2 | 4) && Self::digits(m, block).is_some());
+        assert!(matches!(block, 2 | 4 | 16) && Self::digits(m, block).is_some());
         Self {
             m,
             block,
@@ -185,6 +193,10 @@ mod tests {
         assert_eq!(Schedule::proved(4096, 4, 40).unwrap().layers, 29);
         assert_eq!(Schedule::proved(4096, 4, 64).unwrap().layers, 41);
         assert_eq!(Schedule::proved(1024, 4, 40).unwrap().layers, 28);
+        assert_eq!(Schedule::proved(4096, 16, 40).unwrap().layers, 15);
+        assert_eq!(Schedule::proved(4096, 16, 64).unwrap().layers, 21);
+        assert_eq!(Schedule::proved(4096, 16, 128).unwrap().layers, 37);
+        assert_eq!(Schedule::proved(256, 16, 40).unwrap().layers, 13);
         assert_eq!(Schedule::proved(4096, 2, 41), None);
         assert_eq!(Schedule::proved(4096, 8, 40), None);
         assert_eq!(Schedule::proved(64, 2, 40), None);

@@ -10,8 +10,10 @@ pub type Seat = u16;
 
 /// Ring degree: R_q = Z_q[X]/(X^256 + 1).
 pub const N: usize = 256;
-/// Module rank.
+/// Default module rank (classical 128-bit Core-SVP target).
 pub const K: usize = 4;
+/// Quantum-parity module rank (>= 150 quantum Core-SVP bits, ML-KEM-768 parity).
+pub const K5: usize = 5;
 /// 737281 = 45 * 2^14 + 1: NTT-friendly for the ring (512 | q-1) and for
 /// share domains of up to 2^14 seats. The smallest such prime whose noise
 /// capacity carries 2000 validators all dealing ([projection_budget]).
@@ -72,6 +74,11 @@ pub const ACCEPT_MARGIN: f64 = 1.5;
 pub const DV: u32 = 5;
 
 pub const KN: usize = K * N;
+pub const K5_KN: usize = K5 * N;
+/// Mean squared norm and per-dealer bound for the rank-5 quantum-parity profile:
+/// ROWS * (2 * 1280 / 2 + 4416 / 2) = 892928, BV2 = 2232320.
+pub const K5_EV2: u64 = (ROWS * (K5_KN + ETA_Y.eta() / 2)) as u64;
+pub const K5_BV2: u64 = 5 * K5_EV2 / 2;
 /// Coordinates a dealer shares per slot: s, e, the projection mask y, the
 /// release-fingerprint mask mu and the degree-test mask z.
 pub const OFF_S: usize = 0;
@@ -100,16 +107,110 @@ pub const MAX_MASKS: usize = 3;
 /// singular value of the hint matrix taken as the largest among 2^64
 /// seeds, because the last poster of phase 4 can try seeds.
 pub const TARGET_BITS: f64 = 128.0;
-/// Per number of passes, 1 to [MAX_MASKS]: that figure for a matrix nobody
-/// chose, and on the pessimistic column (`research/params.out`, the
-/// section on hint sets; a test compares). Three passes are under the
-/// target.
+/// Quantum Core-SVP target (0.265 * beta) of the rank-5 profile: ML-KEM-768
+/// parity (>= 150 quantum Core-SVP bits across up to 3 hint passes).
+pub const QUANTUM_TARGET_BITS: f64 = 150.0;
+/// Per number of passes, 1 to [MAX_MASKS]: classical Core-SVP figure (0.292 * beta)
+/// for a matrix nobody chose, and on the pessimistic column (`research/params.out`,
+/// the section on hint sets; a test compares). Three passes are under [TARGET_BITS].
 pub const HINT_BITS: [(f64, f64); MAX_MASKS] = [(131.7, 129.9), (130.5, 128.8), (129.7, 127.8)];
+/// Quantum Core-SVP bits (0.265 * beta) of a rank-4 contribution for 1 to [MAX_MASKS]
+/// passes: unground and on the 2^64-ground column (`research/params.out`).
+pub const HINT_QUANTUM_BITS: [(f64, f64); MAX_MASKS] =
+    [(119.2, 117.9), (118.5, 116.9), (117.7, 115.8)];
+/// Classical Core-SVP bits (0.292 * beta) of a rank-5 contribution for 1 to [MAX_MASKS]
+/// passes (`research/params.out`).
+pub const K5_HINT_BITS: [(f64, f64); MAX_MASKS] =
+    [(171.8, 169.4), (170.0, 167.7), (168.8, 165.9)];
+/// Quantum Core-SVP bits (0.265 * beta) of a rank-5 contribution for 1 to [MAX_MASKS]
+/// passes (`research/params.out`): all >= 150.0 quantum Core-SVP bits.
+pub const K5_HINT_QUANTUM_BITS: [(f64, f64); MAX_MASKS] =
+    [(155.8, 153.7), (154.2, 152.1), (153.2, 150.5)];
 
-/// Core-SVP bits of a contribution in a pool of `masks` passes, on the
+/// Module rank profile of a pool generation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rank {
+    /// Rank 4 (`n = 1024`): >= 128.8 classical Core-SVP bits (116.9 quantum) at 2 passes,
+    /// carrying up to `n = 2016` all-dealing at `q = 737281`.
+    #[default]
+    K4 = 4,
+    /// Rank 5 (`n = 1280`): >= 152.1 quantum Core-SVP bits (167.7 classical) at 2 passes
+    /// (>= 150.5 quantum at 3 passes), carrying up to `n = 1868` all-dealing (and
+    /// `n = 2457` full `2f` threshold) at `q = 737281`.
+    K5 = 5,
+}
+
+impl Rank {
+    pub const fn k(self) -> usize {
+        self as usize
+    }
+
+    pub const fn kn(self) -> usize {
+        self.k() * N
+    }
+
+    pub const fn ev2(self) -> u64 {
+        match self {
+            Self::K4 => EV2,
+            Self::K5 => K5_EV2,
+        }
+    }
+
+    pub const fn bv2(self) -> u64 {
+        match self {
+            Self::K4 => BV2,
+            Self::K5 => K5_BV2,
+        }
+    }
+
+    pub const fn target_bits(self) -> f64 {
+        match self {
+            Self::K4 => TARGET_BITS,
+            Self::K5 => QUANTUM_TARGET_BITS,
+        }
+    }
+
+    pub fn hint_classical_bits(self, masks: usize) -> Option<f64> {
+        let table = match self {
+            Self::K4 => &HINT_BITS,
+            Self::K5 => &K5_HINT_BITS,
+        };
+        Some(table.get(masks.checked_sub(1)?)?.1)
+    }
+
+    pub fn hint_quantum_bits(self, masks: usize) -> Option<f64> {
+        let table = match self {
+            Self::K4 => &HINT_QUANTUM_BITS,
+            Self::K5 => &K5_HINT_QUANTUM_BITS,
+        };
+        Some(table.get(masks.checked_sub(1)?)?.1)
+    }
+
+    /// The Core-SVP figure checked against [`Self::target_bits`]: classical for
+    /// [`Self::K4`], quantum (`0.265 * beta`) for [`Self::K5`].
+    pub fn admitted_bits(self, masks: usize) -> Option<f64> {
+        match self {
+            Self::K4 => self.hint_classical_bits(masks),
+            Self::K5 => self.hint_quantum_bits(masks),
+        }
+    }
+
+    pub fn projection_budget(self, dealers: usize, f: usize) -> f64 {
+        let bad = f.min(dealers);
+        HONEST_SUM * (dealers - bad) as f64 * self.ev2() as f64 + bad as f64 * self.bv2() as f64
+    }
+}
+
+/// Core-SVP bits of a rank-4 contribution in a pool of `masks` passes, on the
 /// column [TARGET_BITS] is measured on.
 pub fn hint_bits(masks: usize) -> Option<f64> {
-    Some(HINT_BITS.get(masks.checked_sub(1)?)?.1)
+    Rank::K4.hint_classical_bits(masks)
+}
+
+/// Quantum Core-SVP bits (`0.265 * beta`) of a rank-4 contribution in a pool
+/// of `masks` passes, on the 2^64-ground column.
+pub fn hint_quantum_bits(masks: usize) -> Option<f64> {
+    Rank::K4.hint_quantum_bits(masks)
 }
 
 /// A slot with this outcome is released when its round decides anything.
@@ -143,6 +244,7 @@ pub enum SetupError {
 /// Public description of one pool generation. Everything a validator needs to
 /// interpret the board.
 pub struct Setup {
+    pub rank: Rank,
     pub chain_id: u64,
     pub epoch: u64,
     pub pool: u32,
@@ -201,8 +303,7 @@ pub fn privacy_threshold(n: usize, dealers: usize) -> usize {
 /// committed. What grows with the number of dealers is the size of that
 /// signed sum, and with it the chance that a candidate is refused.
 pub fn projection_budget(dealers: usize, f: usize) -> f64 {
-    let bad = f.min(dealers);
-    HONEST_SUM * (dealers - bad) as f64 * EV2 as f64 + bad as f64 * BV2 as f64
+    Rank::K4.projection_budget(dealers, f)
 }
 
 impl Setup {
@@ -284,6 +385,57 @@ impl Setup {
         )
     }
 
+    /// A rank-5 quantum-parity pool (`>= 150` quantum Core-SVP bits, ML-KEM-768
+    /// parity) with the full `2f` collusion threshold and [`MASKS`] passes.
+    pub fn new_k5(
+        chain_id: u64,
+        epoch: u64,
+        pool: u32,
+        roster: Vec<VerifyKey>,
+        dealers: Vec<Seat>,
+        slots: Vec<Slot>,
+    ) -> Result<Self, SetupError> {
+        let full = 2 * (roster.len().saturating_sub(1) / 3);
+        Self::with_rank(
+            Rank::K5,
+            chain_id,
+            epoch,
+            pool,
+            roster,
+            dealers,
+            slots,
+            full,
+            MASKS,
+        )
+    }
+
+    /// Build a pool setup for module rank `rank` ([`Rank::K4`] or [`Rank::K5`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_rank(
+        rank: Rank,
+        chain_id: u64,
+        epoch: u64,
+        pool: u32,
+        roster: Vec<VerifyKey>,
+        dealers: Vec<Seat>,
+        slots: Vec<Slot>,
+        privacy: usize,
+        masks: usize,
+    ) -> Result<Self, SetupError> {
+        Self::with_rank_target(
+            rank,
+            chain_id,
+            epoch,
+            pool,
+            roster,
+            dealers,
+            slots,
+            privacy,
+            masks,
+            rank.target_bits(),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn with_target(
         chain_id: u64,
@@ -296,7 +448,34 @@ impl Setup {
         masks: usize,
         target: f64,
     ) -> Result<Self, SetupError> {
-        let Some(bits) = hint_bits(masks) else {
+        Self::with_rank_target(
+            Rank::K4,
+            chain_id,
+            epoch,
+            pool,
+            roster,
+            dealers,
+            slots,
+            privacy,
+            masks,
+            target,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn with_rank_target(
+        rank: Rank,
+        chain_id: u64,
+        epoch: u64,
+        pool: u32,
+        roster: Vec<VerifyKey>,
+        dealers: Vec<Seat>,
+        slots: Vec<Slot>,
+        privacy: usize,
+        masks: usize,
+        target: f64,
+    ) -> Result<Self, SetupError> {
+        let Some(bits) = rank.admitted_bits(masks) else {
             return Err(SetupError::Masks);
         };
         if bits < target {
@@ -326,7 +505,7 @@ impl Setup {
         let mut sorted = slots.clone();
         sorted.sort();
         if slots.is_empty()
-            || slots.len() > u32::MAX as usize
+            || slots.len() > (1usize << 31) - 1
             || sorted.windows(2).any(|w| w[0] == w[1])
             || slots
                 .iter()
@@ -334,7 +513,7 @@ impl Setup {
         {
             return Err(SetupError::Slots);
         }
-        if ACCEPT_MARGIN * projection_budget(dealers.len(), f) > AGG2 as f64 {
+        if ACCEPT_MARGIN * rank.projection_budget(dealers.len(), f) > AGG2 as f64 {
             return Err(SetupError::Inflation);
         }
         let mut h = vec![];
@@ -354,8 +533,13 @@ impl Setup {
         for k in &roster {
             h.extend(keccak(&[&k.bytes()]));
         }
-        let id = keccak(&[b"pqtr/tske/v1/setup", &h]);
+        let domain_tag: &[u8] = match rank {
+            Rank::K4 => b"pqtr/tske/v1/setup",
+            Rank::K5 => b"pqtr/tske/v1/setup/k5",
+        };
+        let id = keccak(&[domain_tag, &h]);
         Ok(Self {
+            rank,
             chain_id,
             epoch,
             pool,
@@ -365,12 +549,51 @@ impl Setup {
             privacy: have,
             masks,
             dealers,
-            matrices: slots.iter().map(crate::dkg::slot_matrix).collect(),
+            matrices: slots
+                .iter()
+                .map(|s| crate::dkg::slot_matrix_rank(s, rank.k()))
+                .collect(),
             slots,
             roster,
             domain: Domain::new(n),
             id,
         })
+    }
+
+    pub const fn k(&self) -> usize {
+        self.rank.k()
+    }
+
+    pub const fn kn(&self) -> usize {
+        self.rank.kn()
+    }
+
+    pub const fn ev2(&self) -> u64 {
+        self.rank.ev2()
+    }
+
+    pub const fn bv2(&self) -> u64 {
+        self.rank.bv2()
+    }
+
+    pub const fn off_e(&self) -> usize {
+        self.kn()
+    }
+
+    pub const fn off_y0(&self) -> usize {
+        2 * self.kn()
+    }
+
+    pub const fn off_mu(&self) -> usize {
+        self.off_y0() + ROWS
+    }
+
+    pub const fn off_z(&self) -> usize {
+        self.off_mu() + FP
+    }
+
+    pub const fn slot_base(&self) -> usize {
+        self.off_z() + FP
     }
 
     pub fn is_dealer(&self, seat: Seat) -> bool {
@@ -384,14 +607,14 @@ impl Setup {
 
     /// Coordinates a dealer shares per slot.
     pub fn slot_coords(&self) -> usize {
-        SLOT_BASE + (self.masks - 1) * ROWS
+        self.slot_base() + (self.masks - 1) * ROWS
     }
 
     /// Within a slot, the projection mask of `pass`.
     pub fn off_y(&self, pass: usize) -> usize {
         match pass {
-            0 => OFF_Y,
-            _ => SLOT_BASE + (pass - 1) * ROWS,
+            0 => self.off_y0(),
+            _ => self.slot_base() + (pass - 1) * ROWS,
         }
     }
 

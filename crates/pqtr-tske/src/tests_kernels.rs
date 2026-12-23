@@ -113,23 +113,27 @@ mod old {
     }
 
     pub fn mat_vec(a: &Matrix, s: &PolyVec) -> PolyVec {
-        std::array::from_fn(|r| {
-            let mut acc = ZERO;
-            for c in 0..K {
-                acc = poly_add(&acc, &poly_mul_hat(&a[r][c], &s[c]));
-            }
-            acc
-        })
+        (0..K)
+            .map(|r| {
+                let mut acc = ZERO;
+                for c in 0..K {
+                    acc = poly_add(&acc, &poly_mul_hat(&a[r][c], &s[c]));
+                }
+                acc
+            })
+            .collect()
     }
 
     pub fn mat_t_vec(a: &Matrix, r: &PolyVec) -> PolyVec {
-        std::array::from_fn(|c| {
-            let mut acc = ZERO;
-            for row in 0..K {
-                acc = poly_add(&acc, &poly_mul_hat(&a[row][c], &r[row]));
-            }
-            acc
-        })
+        (0..K)
+            .map(|c| {
+                let mut acc = ZERO;
+                for row in 0..K {
+                    acc = poly_add(&acc, &poly_mul_hat(&a[row][c], &r[row]));
+                }
+                acc
+            })
+            .collect()
     }
 
     pub fn inner_hat(a: &PolyVec, b: &PolyVec) -> Poly {
@@ -382,13 +386,15 @@ fn ring_transforms_and_products_are_the_old_ones() {
     }
     for round in 0..12 {
         let pick = |x: &mut Xof| -> PolyVec {
-            std::array::from_fn(|_| match round {
-                0 => [Q - 1; N],
-                1 => [0; N],
-                _ => poly(&x.fq_vec(N)),
-            })
+            (0..K)
+                .map(|_| match round {
+                    0 => [Q - 1; N],
+                    1 => [0; N],
+                    _ => poly(&x.fq_vec(N)),
+                })
+                .collect()
         };
-        let m: Matrix = std::array::from_fn(|_| pick(&mut x));
+        let m: Matrix = (0..K).map(|_| pick(&mut x)).collect();
         let (s, r) = (pick(&mut x), pick(&mut x));
         assert_eq!(ring::mat_vec(&m, &s), old::mat_vec(&m, &s));
         assert_eq!(ring::mat_t_vec(&m, &r), old::mat_t_vec(&m, &r));

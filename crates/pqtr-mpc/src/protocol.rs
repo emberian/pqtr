@@ -72,6 +72,7 @@ use pqtr_core::{
     merkle::{self, Path, Tree},
     sha3_256, sig,
 };
+use libcrux_ml_kem::mlkem768;
 use sha3::{
     Shake256,
     digest::{ExtendableOutput, Update, XofReader},
@@ -235,28 +236,54 @@ pub fn commit_round(session: &Hash, round: Round, from: Pid, entries: &[(Pid, Ve
     Some((tree.root(), entries.len() as u32, msgs.into_iter().collect::<Option<Vec<_>>>()?))
 }
 
-/// Everything a party publishes in a dispute: its seed and the messages it received. A message
-/// is published once, by its recipient: what a party sent is recomputed from its seed and inbox
-/// and compared with the copy the recipient holds, which opens under the sender's signed root.
+/// An on-chain relay of a point-to-point message, sealed to its recipient's pre-committed
+/// one-time ML-KEM-768 public key for `(session, round, from -> to)`.
+///
+/// `leaf` and `path` open publicly under `from`'s signed [`PostBody::Root`] of `round`, while the
+/// 32-byte message salt and the canonical field elements of the body are encrypted inside
+/// `sealed_body` (`pqtr_core::body::seal`), so the public board reveals nothing about the share.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SealedRelay {
+    pub session: Hash,
+    pub round: Round,
+    pub from: Pid,
+    pub to: Pid,
+    pub leaf: Hash,
+    pub path: Path,
+    pub kem_ct: Box<[u8; 1088]>,
+    pub sealed_body: Vec<u8>,
+}
+
+/// Everything a party publishes in a dispute: its seed, the direct messages it received, the
+/// one-time 64-byte ML-KEM-768 leaf seeds of any relayed or complained incoming slots, and the
+/// leaf salts and encapsulation coins of any outgoing relays it posted on the chain.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DisputeReveal {
     pub seed: [u8; 32],
     pub inbox: Vec<Msg>,
+    pub relay_seeds: BTreeMap<(Round, Pid), [u8; 64]>,
+    pub sent_relays: BTreeMap<(Round, Pid), ([u8; LEAF_SALT], [u8; 32])>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PostBody {
     Fields(Vec<F>),
     Commit(Hash),
-    /// Packed key generation: the commitment to the opening shares, then one commitment per coin.
+    /// Packed key generation: the commitment to the opening shares, then one commitment per coin,
+    /// the anchor root, and the pre-coin check commitment root.
     Commits(Vec<Hash>),
     Reveal([u8; 32]),
-    Check { values: Vec<Ext>, complaint: bool },
+    Check {
+        values: Vec<Ext>,
+        complaint: bool,
+        proof: Option<Box<crate::ligero::PrecoinOpening>>,
+    },
     /// The signed Merkle root of everything the author sends point to point in this round.
     Root { root: Hash, count: u32, sig: Vec<u8> },
-    /// A point-to-point message carried on the chain instead: between a pair with an earlier
-    /// complaint, or as the answer to a complaint.
-    Relay(Msg),
+    /// A point-to-point message carried on the chain instead, sealed to its recipient's one-time
+    /// ML-KEM-768 relay key: between a pair with an earlier complaint, or as the answer to a
+    /// complaint.
+    Relay(SealedRelay),
     /// The senders whose message of a point-to-point round the author expected and does not hold.
     Complain(Vec<Pid>),
     Dispute(Box<DisputeReveal>),
@@ -269,7 +296,10 @@ impl PostBody {
     pub fn well_formed(&self) -> bool {
         match self {
             PostBody::Fields(v) => canonical(v),
-            PostBody::Check { values, .. } => values.iter().all(|e| canonical(&e.0)),
+            PostBody::Check { values, proof, .. } => {
+                values.iter().all(|e| canonical(&e.0))
+                    && proof.as_ref().is_none_or(|p| p.well_formed())
+            }
             PostBody::Complain(list) => list.windows(2).all(|w| w[0] < w[1]),
             _ => true,
         }
@@ -280,15 +310,23 @@ impl PostBody {
             PostBody::Fields(v) => (12 * v.len()).div_ceil(8),
             PostBody::Commit(_) | PostBody::Reveal(_) => 32,
             PostBody::Commits(v) => 32 * v.len(),
-            PostBody::Check { values, .. } => values.len() * EXT_BYTES + 1,
+            PostBody::Check { values, proof, .. } => {
+                values.len() * EXT_BYTES + 1 + proof.as_ref().map_or(0, |p| p.wire_bytes())
+            }
             PostBody::Root { sig, .. } => 32 + 4 + sig.len(),
-            PostBody::Relay(m) => msg_wire_bytes(m) + 4,
+            PostBody::Relay(sr) => sealed_relay_wire_bytes(sr),
             PostBody::Complain(v) => 2 * v.len(),
             PostBody::Dispute(d) => {
                 32 + d.inbox.iter().map(|m| msg_wire_bytes(m) + 8).sum::<usize>()
+                    + 68 * d.relay_seeds.len()
+                    + 68 * d.sent_relays.len()
             }
         }
     }
+}
+
+fn sealed_relay_wire_bytes(sr: &SealedRelay) -> usize {
+    32 + 4 + 32 * sr.path.siblings.len() + 1088 + sr.sealed_body.len() + 4
 }
 
 /// Body (12 bits per element), leaf salt, and Merkle path (leaf index and 32 bytes per level).
@@ -386,19 +424,44 @@ impl Chain {
         found.body.well_formed().then_some(&found.body)
     }
 
-    /// The message `from` sent to `to` in `round` over the chain (a disputed pair's link): the first
-    /// relay post that `from` made **in that round** and that is readable. Anything else `from`
-    /// posts as a relay is ignored: a relay that does not open under its signed root, of another
-    /// session, or posted after the round in which the recipient needed it.
-    pub fn relay(&self, plan: &Plan, pki: &Pki, round: Round, from: Pid, to: Pid) -> Option<&Msg> {
-        self.carried(plan, pki, round, round, from, to)
+    /// The sealed relay `from` sent to `to` in `round` over the chain (a disputed pair's link):
+    /// the first relay post that `from` made **in that round** whose outer Merkle path opens under
+    /// `from`'s signed root. Decryption requires `to`'s one-time leaf seed.
+    pub fn relay(&self, plan: &Plan, pki: &Pki, round: Round, from: Pid, to: Pid) -> Option<&SealedRelay> {
+        self.carried_outer(plan, pki, round, round, from, to)
     }
 
-    /// The answer to `to`'s complaint about `from`'s message of `round`: the first readable relay
-    /// of that message that `from` posted in the answer round.
-    pub fn answer(&self, plan: &Plan, pki: &Pki, round: Round, from: Pid, to: Pid) -> Option<&Msg> {
+    /// The sealed answer to `to`'s complaint about `from`'s message of `round`: the first
+    /// outer-valid relay of that message that `from` posted in the answer round.
+    pub fn answer(&self, plan: &Plan, pki: &Pki, round: Round, from: Pid, to: Pid) -> Option<&SealedRelay> {
         let (_, answer) = plan.complaint_rounds(round)?;
-        self.carried(plan, pki, answer, round, from, to)
+        self.carried_outer(plan, pki, answer, round, from, to)
+    }
+
+    /// Decrypt the message `from` relayed to `to` in `posted_in` for `round`, using `to`'s
+    /// one-time 64-byte leaf seed `d_seed`.
+    pub fn open_carried(
+        &self,
+        plan: &Plan,
+        pki: &Pki,
+        posted_in: Round,
+        round: Round,
+        from: Pid,
+        to: Pid,
+        d_seed: &[u8; 64],
+    ) -> Option<Msg> {
+        self.posts.iter().find_map(|p| match &p.body {
+            PostBody::Relay(sr)
+                if p.round == posted_in
+                    && p.from == from
+                    && sr.round == round
+                    && sr.from == from
+                    && sr.to == to =>
+            {
+                open_sealed_relay(plan, pki, self, sr, d_seed)
+            }
+            _ => None,
+        })
     }
 
     /// There is no readable message from `from` to `to` of `round` on the chain where one was due
@@ -406,8 +469,8 @@ impl Chain {
     /// complaint). Is that a wrong post of `from`, and not only a missing one?
     /// - `from`'s post of `round` is not a root with its signature: it posted, under its name,
     ///   something its program never posts.
-    /// - Its signed root is there, and it posted a message for this slot that does not open
-    ///   under that root: a message it never committed to.
+    /// - Its signed root is there, and it posted a relay for this slot that fails outer Merkle
+    ///   verification or fails decryption under `to`'s verified dispute leaf seed.
     ///
     /// With no post in `round`, or no message for the slot in `posted_in`, there is only an
     /// omission, which a party that the round reached late shows too.
@@ -415,14 +478,83 @@ impl Chain {
         if self.signed_root(plan, pki, round, from).is_none() {
             return self.posted(round, from);
         }
-        self.posts.iter().any(|p| matches!(&p.body, PostBody::Relay(m) if p.round == posted_in && p.from == from && m.round == round && m.from == from && m.to == to && !readable(plan, pki, self, m)))
+        self.posts.iter().any(|p| matches!(&p.body, PostBody::Relay(sr) if p.round == posted_in && p.from == from && sr.round == round && sr.from == from && sr.to == to && (!outer_readable(plan, pki, self, sr) || self.dispute_rejects_relay(plan, pki, sr))))
     }
 
-    fn carried(&self, plan: &Plan, pki: &Pki, posted_in: Round, round: Round, from: Pid, to: Pid) -> Option<&Msg> {
+    fn dispute_rejects_relay(&self, plan: &Plan, pki: &Pki, sr: &SealedRelay) -> bool {
+        let Some(PostBody::Dispute(d)) = self.get(Round::Dispute, sr.to) else {
+            return false;
+        };
+        let Some(d_seed) = d.relay_seeds.get(&(sr.round, sr.from)) else {
+            return false;
+        };
+        pki.verify_relay_seed(&plan.session, sr.round, sr.from, sr.to, d_seed)
+            && open_sealed_relay(plan, pki, self, sr, d_seed).is_none()
+    }
+
+    fn carried_outer(&self, plan: &Plan, pki: &Pki, posted_in: Round, round: Round, from: Pid, to: Pid) -> Option<&SealedRelay> {
         self.posts.iter().find_map(|p| match &p.body {
-            PostBody::Relay(m) if p.round == posted_in && p.from == from && m.round == round && m.from == from && m.to == to && readable(plan, pki, self, m) => Some(m),
+            PostBody::Relay(sr) if p.round == posted_in && p.from == from && sr.round == round && sr.from == from && sr.to == to && outer_readable(plan, pki, self, sr) => Some(sr),
             _ => None,
         })
+    }
+
+    /// Inspect a `SealedRelay` on a finalized dispute chain using the verified dispute reveals
+    /// (`to`'s verified leaf seed if present, or `from`'s `(salt, enc_coins)` otherwise).
+    pub fn inspect_disputed_relay(&self, plan: &Plan, pki: &Pki, sr: &SealedRelay) -> Option<Msg> {
+        if !outer_readable(plan, pki, self, sr) {
+            return None;
+        }
+        if let Some(PostBody::Dispute(d)) = self.get(Round::Dispute, sr.to)
+            && let Some(d_seed) = d.relay_seeds.get(&(sr.round, sr.from))
+            && pki.verify_relay_seed(&plan.session, sr.round, sr.from, sr.to, d_seed)
+        {
+            return open_sealed_relay(plan, pki, self, sr, d_seed);
+        }
+        if let Some(PostBody::Dispute(d)) = self.get(Round::Dispute, sr.from) {
+            let mut inbox: BTreeMap<Round, BTreeMap<Pid, Vec<F>>> = BTreeMap::new();
+            for m in &d.inbox {
+                if m.to == sr.from && readable(plan, pki, self, m) {
+                    inbox.entry(m.round).or_default().insert(m.from, m.body.clone());
+                }
+            }
+            for &r in &plan.rounds_p2p() {
+                for sender in plan.participants() {
+                    if (plan.relayed(sender, sr.from) || plan.complained(self, r, sender, sr.from))
+                        && let Some(d_seed) = d.relay_seeds.get(&(r, sender))
+                        && pki.verify_relay_seed(&plan.session, r, sender, sr.from, d_seed)
+                    {
+                        let posted_in = if plan.relayed(sender, sr.from) {
+                            r
+                        } else {
+                            plan.complaint_rounds(r).map_or(r, |(_, ans)| ans)
+                        };
+                        if let Some(m) = self.open_carried(plan, pki, posted_in, r, sender, sr.from, d_seed) {
+                            inbox.entry(r).or_default().insert(sender, m.body);
+                        }
+                    }
+                }
+            }
+            let (exp_p2p, _) = replay(plan, sr.from, d.seed, &inbox, self);
+            if let (Some(body), Some(&(salt, coins))) = (
+                exp_p2p.get(&(sr.round, sr.to)),
+                d.sent_relays.get(&(sr.round, sr.to)),
+            ) {
+                let candidate = Msg {
+                    session: sr.session,
+                    round: sr.round,
+                    from: sr.from,
+                    to: sr.to,
+                    body: body.clone(),
+                    salt,
+                    path: sr.path.clone(),
+                };
+                if candidate.leaf() == sr.leaf && &seal_relay_with(pki, &candidate, coins) == sr {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
     }
 
     /// Did `from` post anything but relays in `round`, well formed or not?
@@ -464,13 +596,156 @@ pub(crate) fn readable(plan: &Plan, pki: &Pki, chain: &Chain, m: &Msg) -> bool {
 
 /// Context string of round-root signatures inside ML-DSA.
 const ROOT_SIG_CONTEXT: &[u8] = b"pqtr/mpc/v2/round-root";
+/// Context string of per-round one-time ML-KEM-768 relay-key schedule roots inside ML-DSA.
+const RELAY_KEY_SIG_CONTEXT: &[u8] = b"pqtr/mpc/v2/relay-key-root";
 
-/// ML-DSA-65 keys of all participants (`pqtr_core::sig`). The signing keys never leave the engine:
-/// honest parties' roots are signed by it, and an adversary can sign only as corrupt parties
-/// ([`AdvCtx::sign_root`]).
+fn expected_sealed_body_len(body_len: usize) -> usize {
+    pqtr_core::body::OVERHEAD + LEAF_SALT + 4 + crate::ligero::pack_fields_bytes(body_len)
+}
+
+fn relay_aad(session: &Hash, round: Round, from: Pid, to: Pid, leaf: &Hash) -> [u8; 73] {
+    let mut out = [0u8; 73];
+    out[..32].copy_from_slice(session);
+    out[32] = round.code();
+    out[33..37].copy_from_slice(&(from as u32).to_le_bytes());
+    out[37..41].copy_from_slice(&(to as u32).to_le_bytes());
+    out[41..73].copy_from_slice(leaf);
+    out
+}
+
+/// Publicly checkable outer validity of a [`SealedRelay`]: its sender is in the session, its
+/// ciphertext length matches the plan's message length, and its outer Merkle path opens `sr.leaf`
+/// under `sr.from`'s signed root of `sr.round`.
+pub(crate) fn outer_readable(plan: &Plan, pki: &Pki, chain: &Chain, sr: &SealedRelay) -> bool {
+    sr.session == plan.session
+        && plan.committee_of(sr.from).is_some()
+        && plan
+            .body_len(sr.round, sr.from, sr.to)
+            .is_some_and(|len| sr.sealed_body.len() == expected_sealed_body_len(len))
+        && chain
+            .signed_root(plan, pki, sr.round, sr.from)
+            .is_some_and(|(root, count)| sr.path.verify(&root, count, sr.leaf))
+}
+
+/// Seal `m` to recipient `m.to`'s committed one-time ML-KEM-768 relay public key for
+/// `(m.session, m.round, m.from -> m.to)`.
+pub fn seal_relay_with(pki: &Pki, m: &Msg, enc_coins: [u8; 32]) -> SealedRelay {
+    let entry = pki
+        .relay_public_key(&m.session, m.round, m.from, m.to)
+        .expect("recipient has a committed relay key");
+    assert!(entry.verify(pki, &m.session, m.round, m.from, m.to));
+    let ek = mlkem768::MlKem768PublicKey::from(*entry.pk);
+    let (ct, ss) = mlkem768::encapsulate(&ek, enc_coins);
+    let aead_key = sha3_256(&[b"pqtr/mpc/v2/relay-aead", ss.as_ref()]);
+    let leaf = m.leaf();
+    let aad = relay_aad(&m.session, m.round, m.from, m.to, &leaf);
+    let packed = crate::ligero::pack_fields(&m.body);
+    let mut plain = Vec::with_capacity(LEAF_SALT + 4 + packed.len());
+    plain.extend_from_slice(&m.salt);
+    plain.extend_from_slice(&(m.body.len() as u32).to_le_bytes());
+    plain.extend_from_slice(&packed);
+    let sealed_body = pqtr_core::body::seal(&aead_key, &aad, &plain).expect("fresh key");
+    SealedRelay {
+        session: m.session,
+        round: m.round,
+        from: m.from,
+        to: m.to,
+        leaf,
+        path: m.path.clone(),
+        kem_ct: Box::new(ct.as_ref().try_into().expect("ML-KEM-768 ciphertext")),
+        sealed_body,
+    }
+}
+
+/// Open and authenticate `sr` using recipient `sr.to`'s 64-byte leaf seed `d_seed`: verifies outer
+/// Merkle inclusion under `sr.from`'s signed root, decapsulates and opens `sealed_body`, checks
+/// canonical field encoding and plan length, and checks that the decrypted `(salt, body)` hashes
+/// to `sr.leaf`.
+pub fn open_sealed_relay(
+    plan: &Plan,
+    pki: &Pki,
+    chain: &Chain,
+    sr: &SealedRelay,
+    d_seed: &[u8; 64],
+) -> Option<Msg> {
+    if !outer_readable(plan, pki, chain, sr) {
+        return None;
+    }
+    let want_len = plan.body_len(sr.round, sr.from, sr.to)?;
+    let kp = mlkem768::generate_key_pair(*d_seed);
+    let ct = mlkem768::MlKem768Ciphertext::from(*sr.kem_ct);
+    let ss = mlkem768::decapsulate(kp.private_key(), &ct);
+    let aead_key = sha3_256(&[b"pqtr/mpc/v2/relay-aead", ss.as_ref()]);
+    let aad = relay_aad(&sr.session, sr.round, sr.from, sr.to, &sr.leaf);
+    let plain = pqtr_core::body::open(&aead_key, &aad, &sr.sealed_body).ok()?;
+    if plain.len() < LEAF_SALT + 4 {
+        return None;
+    }
+    let salt: [u8; LEAF_SALT] = plain[..LEAF_SALT].try_into().ok()?;
+    let len = u32::from_le_bytes(plain[LEAF_SALT..LEAF_SALT + 4].try_into().ok()?) as usize;
+    if len != want_len {
+        return None;
+    }
+    let body = crate::ligero::unpack_fields(&plain[LEAF_SALT + 4..], len)?;
+    let msg = Msg {
+        session: sr.session,
+        round: sr.round,
+        from: sr.from,
+        to: sr.to,
+        body,
+        salt,
+        path: sr.path.clone(),
+    };
+    (msg.leaf() == sr.leaf).then_some(msg)
+}
+
+/// Public Merkle-committed entry for validator `to`'s one-time ML-KEM-768 relay key for
+/// `(session, round, from -> to)`.
+#[derive(Clone, Debug)]
+pub struct RelayKeyEntry {
+    pub pk: Box<[u8; 1184]>,
+    pub seed_commit: Hash,
+    pub path: Path,
+    pub root: Hash,
+    pub count: u32,
+    pub sig: Vec<u8>,
+}
+
+impl RelayKeyEntry {
+    pub fn verify(&self, pki: &Pki, session: &Hash, round: Round, from: Pid, to: Pid) -> bool {
+        let Some(vk) = pki.verifying.get(to) else {
+            return false;
+        };
+        if self.sig.len() != sig::SIG_LEN {
+            return false;
+        }
+        let digest = Pki::relay_root_digest(session, round, to, self.count, &self.root);
+        let leaf = Pki::relay_key_leaf(session, round, from, to, &self.pk, &self.seed_commit);
+        self.path.index == from as u32
+            && self.path.verify(&self.root, self.count, leaf)
+            && vk.verify(RELAY_KEY_SIG_CONTEXT, &digest, &self.sig)
+    }
+}
+
+struct RelaySchedule {
+    root: Hash,
+    count: u32,
+    sig: Vec<u8>,
+    tree: Tree,
+    pks: Vec<Box<[u8; 1184]>>,
+    seed_commits: Vec<Hash>,
+}
+
+/// ML-DSA-65 keys and pre-committed one-time ML-KEM-768 relay-key trees of all participants.
+/// Private signing keys and relay master secrets never leave the engine: honest parties' roots are
+/// signed by it, an adversary can sign or read relay secrets only as corrupt parties
+/// ([`AdvCtx::sign_root`]), and third parties verify dispute leaf-seed openings against the
+/// committed Merkle roots ([`Pki::verify_relay_seed`]).
 pub struct Pki {
     signing: Vec<sig::SigningKey>,
     verifying: Vec<sig::VerifyKey>,
+    relay_masters: Vec<[u8; 32]>,
+    relay_trees: Mutex<BTreeMap<(Hash, Round, Pid), RelaySchedule>>,
     /// Verdicts already reached, by signed digest: the signatures found valid and those found
     /// invalid. Verification is a pure function, so this changes no answer. A root is asked
     /// about once for every message under it and by every reader; a root whose signature was
@@ -495,7 +770,153 @@ impl Pki {
         let (verifying, signing) = (0..count)
             .map(|i| sig::keygen(&sha3_256(&[b"pqtr/mpc/v2/pki", tag, &master, &(i as u64).to_le_bytes()])))
             .unzip();
-        Self { signing, verifying, verdicts: Mutex::new(BTreeMap::new()), verifications: Default::default() }
+        let relay_masters = (0..count)
+            .map(|i| sha3_256(&[b"pqtr/mpc/v2/relay-master", tag, &master, &(i as u64).to_le_bytes()]))
+            .collect();
+        Self {
+            signing,
+            verifying,
+            relay_masters,
+            relay_trees: Mutex::new(BTreeMap::new()),
+            verdicts: Mutex::new(BTreeMap::new()),
+            verifications: Default::default(),
+        }
+    }
+
+    pub(crate) fn derive_relay_leaf_seed(&self, session: &Hash, round: Round, from: Pid, to: Pid) -> [u8; 64] {
+        let mut out = [0u8; 64];
+        pqtr_core::shake256(
+            &[
+                b"pqtr/mpc/v2/relay-leaf-seed",
+                &self.relay_masters[to],
+                session,
+                &[round.code()],
+                &(from as u32).to_le_bytes(),
+                &(to as u32).to_le_bytes(),
+            ],
+            &mut out,
+        );
+        out
+    }
+
+    fn relay_seed_commit(session: &Hash, round: Round, from: Pid, to: Pid, d_seed: &[u8; 64]) -> Hash {
+        sha3_256(&[
+            b"pqtr/mpc/v2/relay-seed-commit",
+            session,
+            &[round.code()],
+            &(from as u32).to_le_bytes(),
+            &(to as u32).to_le_bytes(),
+            d_seed,
+        ])
+    }
+
+    fn relay_key_leaf(
+        session: &Hash,
+        round: Round,
+        from: Pid,
+        to: Pid,
+        pk: &[u8; 1184],
+        seed_commit: &Hash,
+    ) -> Hash {
+        merkle::leaf(&[
+            b"pqtr/mpc/v2/relay-key-leaf".as_slice(),
+            session,
+            &[round.code()],
+            &(from as u32).to_le_bytes(),
+            &(to as u32).to_le_bytes(),
+            pk,
+            seed_commit,
+        ].concat())
+    }
+
+    fn relay_root_digest(session: &Hash, round: Round, to: Pid, count: u32, root: &Hash) -> Hash {
+        sha3_256(&[
+            b"pqtr/mpc/v2/relay-key-root",
+            session,
+            &[round.code()],
+            &(to as u32).to_le_bytes(),
+            &count.to_le_bytes(),
+            root,
+        ])
+    }
+
+    fn ensure_relay_schedule(&self, session: &Hash, round: Round, to: Pid) {
+        if self.relay_trees.lock().unwrap().contains_key(&(*session, round, to)) {
+            return;
+        }
+        let n = self.verifying.len();
+        let mut pks = Vec::with_capacity(n);
+        let mut seed_commits = Vec::with_capacity(n);
+        let mut leaves = Vec::with_capacity(n);
+        for from in 0..n {
+            let d_seed = self.derive_relay_leaf_seed(session, round, from, to);
+            let kp = mlkem768::generate_key_pair(d_seed);
+            let pk = Box::new(*kp.pk());
+            let sc = Self::relay_seed_commit(session, round, from, to, &d_seed);
+            leaves.push(Self::relay_key_leaf(session, round, from, to, &pk, &sc));
+            pks.push(pk);
+            seed_commits.push(sc);
+        }
+        let tree = Tree::new(leaves).expect("non-empty roster");
+        let root = tree.root();
+        let count = n as u32;
+        let sig = self.signing[to].sign(
+            RELAY_KEY_SIG_CONTEXT,
+            &Self::relay_root_digest(session, round, to, count, &root),
+        );
+        self.relay_trees.lock().unwrap().insert(
+            (*session, round, to),
+            RelaySchedule { root, count, sig, tree, pks, seed_commits },
+        );
+    }
+
+    /// Publicly fetch validator `to`'s committed one-time ML-KEM-768 relay key and Merkle opening
+    /// for `(session, round, from -> to)`.
+    pub fn relay_public_key(
+        &self,
+        session: &Hash,
+        round: Round,
+        from: Pid,
+        to: Pid,
+    ) -> Option<RelayKeyEntry> {
+        let n = self.verifying.len();
+        if from >= n || to >= n {
+            return None;
+        }
+        self.ensure_relay_schedule(session, round, to);
+        let guard = self.relay_trees.lock().unwrap();
+        let sched = guard.get(&(*session, round, to))?;
+        Some(RelayKeyEntry {
+            pk: sched.pks[from].clone(),
+            seed_commit: sched.seed_commits[from],
+            path: sched.tree.path(from as u32)?,
+            root: sched.root,
+            count: sched.count,
+            sig: sched.sig.clone(),
+        })
+    }
+
+    /// Publicly verify a 64-byte leaf seed revealed by `to` in `Round::Dispute` against `to`'s
+    /// signed Merkle relay-key root for `(session, round, from -> to)`.
+    pub fn verify_relay_seed(
+        &self,
+        session: &Hash,
+        round: Round,
+        from: Pid,
+        to: Pid,
+        d_seed: &[u8; 64],
+    ) -> bool {
+        let Some(entry) = self.relay_public_key(session, round, from, to) else {
+            return false;
+        };
+        if !entry.verify(self, session, round, from, to) {
+            return false;
+        }
+        if Self::relay_seed_commit(session, round, from, to, d_seed) != entry.seed_commit {
+            return false;
+        }
+        let kp = mlkem768::generate_key_pair(*d_seed);
+        kp.pk() == &*entry.pk
     }
 
     fn root_digest(session: &Hash, round: Round, from: Pid, count: u32, root: &Hash) -> Hash {
@@ -817,7 +1238,11 @@ impl Plan {
         }
         match (round, post) {
             (Round::Commit, PostBody::Commits(v)) => PostBody::Commits(v[..1.min(v.len())].to_vec()),
-            (Round::Check, PostBody::Check { values, complaint }) => PostBody::Check { values: values[..self.anchor_values_at(p).min(values.len())].to_vec(), complaint: *complaint },
+            (Round::Check, PostBody::Check { values, complaint, proof }) => PostBody::Check {
+                values: values[..self.anchor_values_at(p).min(values.len())].to_vec(),
+                complaint: *complaint,
+                proof: proof.clone(),
+            },
             _ => post.clone(),
         }
     }
@@ -1155,6 +1580,13 @@ pub struct Party<'p> {
     /// Refresh: this member's stored shares before the refresh, in the pool's layout (all keys'
     /// blocks, then all keys' rows of `r`). A private input: no dispute publishes it.
     stored_in: Vec<F>,
+    /// One-time 64-byte ML-KEM-768 leaf seeds used for incoming relayed or complained slots
+    /// `(round, sender)`, published only if the session enters `Round::Dispute` and zeroized at
+    /// `Round::Erase`.
+    relay_seeds: BTreeMap<(Round, Pid), [u8; 64]>,
+    /// Outgoing `(leaf_salt, enc_coins)` for relayed or answered slots `(round, recipient)`,
+    /// zeroized at `Round::Erase`.
+    sent_relays: BTreeMap<(Round, Pid), ([u8; LEAF_SALT], [u8; 32])>,
 }
 
 /// What a party still holds, by size: what an adversary that corrupts it at this moment finds.
@@ -1183,7 +1615,7 @@ impl<'p> Party<'p> {
                 pair_seeds.insert(other, (0..PAIR_SEED).map(|_| tape.field()).collect());
             }
         }
-        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), closed: BTreeSet::new(), held: BTreeMap::new(), pk: None, anchor: None, anchored: Vec::new(), stored_in: Vec::new() }
+        Self { plan, me, seed, rows: vec![Vec::new(); plan.types.len()], pair_seeds, complaint: false, erased: false, output: None, inbox: Vec::new(), outbox: Vec::new(), closed: BTreeSet::new(), held: BTreeMap::new(), pk: None, anchor: None, anchored: Vec::new(), stored_in: Vec::new(), relay_seeds: BTreeMap::new(), sent_relays: BTreeMap::new() }
     }
 
     /// Messages a party stores per slot `(round, sender)`: the one it reads, and one more with
@@ -1242,9 +1674,28 @@ impl<'p> Party<'p> {
         let (plan, me, was_erased) = (self.plan, self.me, self.erased);
         if let Some(before) = plan.rounds_before(round).filter(|rounds| rounds.iter().all(|r| chain.is_final(*r))) {
             self.closed.extend(before.into_iter().filter(|r| r.is_p2p()));
+            if !self.erased {
+                for &r in &self.closed {
+                    for from in plan.participants() {
+                        if plan.relayed(from, me) || plan.complained(chain, r, from, me) {
+                            self.relay_seeds
+                                .entry((r, from))
+                                .or_insert_with(|| pki.derive_relay_leaf_seed(&plan.session, r, from, me));
+                        }
+                    }
+                }
+            }
         }
         let mut inbox = std::mem::take(&mut self.inbox);
-        let out = self.step(round, &|r| inbox_map(plan, pki, chain, &inbox, me, r), chain);
+        let mut relay_seeds = self.relay_seeds.clone();
+        let out = self.step(
+            round,
+            &|r| inbox_map_with_seeds(plan, pki, chain, &inbox, &relay_seeds, me, r),
+            chain,
+        );
+        for v in relay_seeds.values_mut() {
+            v.zeroize();
+        }
         if self.erased && !was_erased {
             // The party erased in this step: the messages it was reading go too.
             inbox.iter_mut().for_each(|m| {
@@ -1257,10 +1708,31 @@ impl<'p> Party<'p> {
         out
     }
 
-    /// What this party publishes when the session is discarded: its seed and the messages it
-    /// received.
+    /// Seal an outgoing message `m` for on-chain relay, recording `(m.salt, enc_coins)` until
+    /// `Round::Erase`.
+    pub fn seal_relay(&mut self, pki: &Pki, posted_in: Round, m: &Msg) -> SealedRelay {
+        let label = [
+            b"relay-enc".as_slice(),
+            &[posted_in.code(), m.round.code()],
+            &(m.to as u64).to_le_bytes(),
+        ]
+        .concat();
+        let enc_coins = Tape::new(&self.plan.session, &self.seed, &label).bytes32();
+        self.sent_relays
+            .entry((m.round, m.to))
+            .or_insert((m.salt, enc_coins));
+        seal_relay_with(pki, m, enc_coins)
+    }
+
+    /// What this party publishes when the session is discarded: its seed, the direct messages it
+    /// received, and the one-time relay openings of any relayed or complained slots.
     pub fn dispute_reveal(&self) -> DisputeReveal {
-        DisputeReveal { seed: self.seed, inbox: self.inbox.clone() }
+        DisputeReveal {
+            seed: self.seed,
+            inbox: self.inbox.clone(),
+            relay_seeds: self.relay_seeds.clone(),
+            sent_relays: self.sent_relays.clone(),
+        }
     }
 
     /// After the point-to-point round `round`: the senders whose message this party expected on a
@@ -1390,6 +1862,15 @@ impl<'p> Party<'p> {
         self.anchored.clear();
         self.stored_in.zeroize();
         self.stored_in.clear();
+        for s in self.relay_seeds.values_mut() {
+            s.zeroize();
+        }
+        self.relay_seeds.clear();
+        for (salt, coins) in self.sent_relays.values_mut() {
+            salt.zeroize();
+            coins.zeroize();
+        }
+        self.sent_relays.clear();
         self.inbox.clear();
         self.outbox.clear();
         self.held.clear();
@@ -1715,7 +2196,7 @@ impl<'p> Party<'p> {
                 values.push(crate::anchor::fingerprint(&crate::anchor::rho(&view.coin, b, a.share_len), share, opening.mask));
             }
         }
-        PostBody::Check { values, complaint }
+        PostBody::Check { values, complaint, proof: None }
     }
 
     /// The blind of the square check at this party's point `x`: per coordinate `c` of the
@@ -1884,11 +2365,20 @@ pub fn public_view(plan: &Plan, chain: &Chain) -> Option<PublicView> {
 }
 
 /// The point-to-point bodies `p` acts on in `round`, one per sender: on a direct link the first
-/// readable message among `msgs` (what `p` received), on a relayed link [`Chain::relay`], and where
-/// `p` complained on the chain [`Chain::answer`]. Unreadable messages are ignored, so the sender
-/// counts as silent. [`resolve_dispute`] rebuilds a party's inbox by the same rules from the
-/// party's presented inbox and the chain.
-pub fn inbox_map(plan: &Plan, pki: &Pki, chain: &Chain, msgs: &[Msg], p: Pid, round: Round) -> BTreeMap<Pid, Vec<F>> {
+/// readable message among `msgs` (what `p` received), on a relayed link [`Chain::open_carried`]
+/// decrypted with `p`'s one-time leaf seed in `relay_seeds`, and where `p` complained on the chain
+/// the decrypted answer in `Round::Answer`. Unreadable or undecryptable messages are ignored, so
+/// the sender counts as silent. [`resolve_dispute`] rebuilds a party's inbox by the same rules
+/// from the party's presented inbox, verified relay leaf seeds, and the chain.
+pub fn inbox_map_with_seeds(
+    plan: &Plan,
+    pki: &Pki,
+    chain: &Chain,
+    msgs: &[Msg],
+    relay_seeds: &BTreeMap<(Round, Pid), [u8; 64]>,
+    p: Pid,
+    round: Round,
+) -> BTreeMap<Pid, Vec<F>> {
     let mut map = BTreeMap::new();
     for m in msgs {
         if m.round == round && m.to == p && !plan.relayed(m.from, p) && readable(plan, pki, chain, m) {
@@ -1897,19 +2387,32 @@ pub fn inbox_map(plan: &Plan, pki: &Pki, chain: &Chain, msgs: &[Msg], p: Pid, ro
     }
     for from in plan.participants() {
         if plan.relayed(from, p)
-            && let Some(m) = chain.relay(plan, pki, round, from, p)
+            && let Some(d_seed) = relay_seeds.get(&(round, from))
+            && let Some(m) = chain.open_carried(plan, pki, round, round, from, p, d_seed)
         {
-            map.insert(from, m.body.clone());
+            map.insert(from, m.body);
         }
     }
     // Where `p` complained, the sender's answer on the chain is the message, whatever `p` holds.
     for from in plan.complained_about(chain, round, p) {
-        match chain.answer(plan, pki, round, from, p) {
-            Some(m) => map.insert(from, m.body.clone()),
+        let opened = plan
+            .complaint_rounds(round)
+            .and_then(|(_, answer)| {
+                let d_seed = relay_seeds.get(&(round, from))?;
+                chain.open_carried(plan, pki, answer, round, from, p, d_seed)
+            });
+        match opened {
+            Some(m) => map.insert(from, m.body),
             None => map.remove(&from),
         };
     }
     map
+}
+
+/// Direct-only public inbox reader (without `p`'s private relay leaf seeds, on-chain encrypted
+/// relays to `p` remain opaque).
+pub fn inbox_map(plan: &Plan, pki: &Pki, chain: &Chain, msgs: &[Msg], p: Pid, round: Round) -> BTreeMap<Pid, Vec<F>> {
+    inbox_map_with_seeds(plan, pki, chain, msgs, &BTreeMap::new(), p, round)
 }
 
 fn derive_view(plan: &Plan, chain: &Chain, coin: Hash) -> PublicView {
@@ -1959,7 +2462,7 @@ pub(crate) fn check_values(plan: &Plan, chain: &Chain) -> Result<(), CheckFailur
     let mut posted: BTreeMap<Pid, &Vec<Ext>> = BTreeMap::new();
     for p in plan.participants() {
         match chain.get(Round::Check, p) {
-            Some(PostBody::Check { values, complaint }) => {
+            Some(PostBody::Check { values, complaint, proof: None }) => {
                 if *complaint {
                     return Err(CheckFailure::Complaint(p));
                 }
@@ -2167,7 +2670,38 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> Option<DisputeR
     for p in plan.participants() {
         match chain.get(Round::Dispute, p) {
             Some(PostBody::Dispute(d)) => {
-                reveals.insert(p, d);
+                let mut seeds_ok = true;
+                for (&(round, from), d_seed) in &d.relay_seeds {
+                    if !rounds.contains(&round)
+                        || !(plan.relayed(from, p) || plan.complained(chain, round, from, p))
+                        || !pki.verify_relay_seed(&plan.session, round, from, p, d_seed)
+                    {
+                        seeds_ok = false;
+                        break;
+                    }
+                }
+                if seeds_ok {
+                    for &round in &rounds {
+                        for from in plan.participants() {
+                            let has_outer = if plan.relayed(from, p) {
+                                chain.relay(plan, pki, round, from, p).is_some()
+                            } else if plan.complained(chain, round, from, p) {
+                                chain.answer(plan, pki, round, from, p).is_some()
+                            } else {
+                                false
+                            };
+                            if has_outer && !d.relay_seeds.contains_key(&(round, from)) {
+                                seeds_ok = false;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if seeds_ok {
+                    reveals.insert(p, d);
+                } else {
+                    res.blamed.insert(p);
+                }
             }
             _ if chain.posted(Round::Dispute, p) => {
                 res.blamed.insert(p);
@@ -2205,14 +2739,19 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> Option<DisputeR
         for &round in &rounds {
             for from in plan.participants() {
                 let carried = if plan.relayed(from, p) {
-                    chain.relay(plan, pki, round, from, p)
+                    d.relay_seeds
+                        .get(&(round, from))
+                        .and_then(|s| chain.open_carried(plan, pki, round, round, from, p, s))
                 } else if plan.complained(chain, round, from, p) {
-                    chain.answer(plan, pki, round, from, p)
+                    plan.complaint_rounds(round).and_then(|(_, answer)| {
+                        let s = d.relay_seeds.get(&(round, from))?;
+                        chain.open_carried(plan, pki, answer, round, from, p, s)
+                    })
                 } else {
                     None
                 };
                 if let Some(m) = carried {
-                    inbox.entry(round).or_default().insert(from, m.body.clone());
+                    inbox.entry(round).or_default().insert(from, m.body);
                 }
             }
         }
@@ -2220,7 +2759,29 @@ pub fn resolve_dispute(plan: &Plan, pki: &Pki, chain: &Chain) -> Option<DisputeR
         for ((round, to), body) in &exp_p2p {
             if plan.relayed(p, *to) || plan.complained(chain, *round, p, *to) {
                 let posted_in = if plan.relayed(p, *to) { *round } else { plan.complaint_rounds(*round).map_or(*round, |(_, answer)| answer) };
-                match chain.carried(plan, pki, posted_in, *round, p, *to) {
+                let opened = if let Some(to_rev) = reveals.get(to) {
+                    to_rev
+                        .relay_seeds
+                        .get(&(*round, p))
+                        .and_then(|s| chain.open_carried(plan, pki, posted_in, *round, p, *to, s))
+                } else if let Some(sr) = chain.carried_outer(plan, pki, posted_in, *round, p, *to) {
+                    d.sent_relays.get(&(*round, *to)).and_then(|&(salt, coins)| {
+                        let candidate = Msg {
+                            session: sr.session,
+                            round: *round,
+                            from: p,
+                            to: *to,
+                            body: body.clone(),
+                            salt,
+                            path: sr.path.clone(),
+                        };
+                        (candidate.leaf() == sr.leaf && &seal_relay_with(pki, &candidate, coins) == sr)
+                            .then_some(candidate)
+                    })
+                } else {
+                    None
+                };
+                match opened {
                     Some(m) if &m.body == body => {}
                     None if !chain.carried_wrongly(plan, pki, posted_in, *round, p, *to) => {
                         res.silent.insert(p);
@@ -2285,8 +2846,41 @@ pub struct AdvCtx<'a> {
 
 impl AdvCtx<'_> {
     /// The point-to-point bodies `party` acts on in `round`, as its honest program reads them.
+    /// Relay leaf seeds are available only for corrupt `party` (`None`/opaque for honest parties).
     pub fn inbox(&self, party: Pid, round: Round) -> BTreeMap<Pid, Vec<F>> {
-        inbox_map(self.plan, self.pki, self.chain, self.inboxes.get(&party).map_or(&[][..], |v| &v[..]), party, round)
+        let mut seeds = BTreeMap::new();
+        if self.corrupt.contains(&party) {
+            for from in self.plan.participants() {
+                if self.plan.relayed(from, party) || self.plan.complained(self.chain, round, from, party) {
+                    seeds.insert(
+                        (round, from),
+                        self.pki.derive_relay_leaf_seed(&self.plan.session, round, from, party),
+                    );
+                }
+            }
+        }
+        inbox_map_with_seeds(
+            self.plan,
+            self.pki,
+            self.chain,
+            self.inboxes.get(&party).map_or(&[][..], |v| &v[..]),
+            &seeds,
+            party,
+            round,
+        )
+    }
+
+    /// Seal a message as a corrupt sender (`None` for honest senders).
+    pub fn seal_relay(&self, m: &Msg) -> Option<SealedRelay> {
+        let seed = self.corrupt_seeds.get(&m.from)?;
+        let label = [
+            b"relay-enc".as_slice(),
+            &[self.round.code(), m.round.code()],
+            &(m.to as u64).to_le_bytes(),
+        ]
+        .concat();
+        let coins = Tape::new(&m.session, seed, &label).bytes32();
+        Some(seal_relay_with(self.pki, m, coins))
     }
 
     /// Sign an arbitrary round root as a corrupt party (`None` for honest parties).
@@ -2608,7 +3202,12 @@ impl Net<'_> {
                 continue;
             }
             if self.plan.relayed(p, to) {
-                self.post(round, p, PostBody::Relay(m), traffic);
+                let sr = self
+                    .parties
+                    .get_mut(&p)
+                    .expect("sender in session")
+                    .seal_relay(self.pki, round, &m);
+                self.post(round, p, PostBody::Relay(sr), traffic);
             } else {
                 // A message a party keeps for itself is not traffic.
                 if to != p {
@@ -2630,7 +3229,12 @@ impl Net<'_> {
             self.keep_received(m);
         }
         for m in out.relays {
-            self.post(round, p, PostBody::Relay(m), traffic);
+            let sr = self
+                .parties
+                .get_mut(&p)
+                .expect("sender in session")
+                .seal_relay(self.pki, round, &m);
+            self.post(round, p, PostBody::Relay(sr), traffic);
         }
         if let Some(body) = out.post {
             self.post(round, p, body, traffic);

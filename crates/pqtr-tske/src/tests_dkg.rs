@@ -96,7 +96,9 @@ fn pooled_view_of_2f_colluders_fits_every_key_with_the_same_public_key() {
         let base = b * setup.slot_coords();
         // Any change of s, compensated in e, y, mu and z so that t, v and
         // the constant terms of the fingerprints stay put.
-        let ds: PolyVec = std::array::from_fn(|_| std::array::from_fn(|_| x.fq()));
+        let ds: PolyVec = (0..K)
+            .map(|_| std::array::from_fn(|_| x.fq()))
+            .collect();
         let a_ds = intt_vec(&mat_vec(&slot_matrix(&setup.slots[b]), &ntt_vec(&ds)));
         let de: Vec<u32> = flat(&a_ds).map(neg).collect();
         delta[base + OFF_S..base + OFF_S + KN].copy_from_slice(&flat(&ds).collect::<Vec<_>>());
@@ -217,10 +219,10 @@ fn collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_ot
         beacons("committee"),
     )
     .unwrap();
-    let mut pooled = [[0u32; N]; K];
+    let mut pooled = zero_vec(K);
     for (seat, s) in own {
         pooled = match out.pool.signs[0].negative(seat) {
-            true => std::array::from_fn(|k| poly_sub(&pooled[k], &s[k])),
+            true => vec_sub(&pooled, &s),
             false => vec_add(&pooled, &s),
         };
     }
@@ -447,6 +449,104 @@ fn a_false_hint_in_a_later_pass_is_rebuilt() {
     }
 }
 
+/// The audit's stall of every batch. With two masks, two colluding dealers
+/// abandon a pool: seat 6's contribution is named in the first pass, seat 5's
+/// second mask in the second. A committee that generates the next pool with
+/// the same dealers is stalled the same way, every time (the control: three
+/// attempts, three stalls). With the committee's fault record, persisted
+/// through `pqtr_core::durable` before the next setup is made and read back
+/// from it, the next pool deals without seats 5 and 6 and completes; the
+/// record holds exactly the named seats.
+#[test]
+fn colluding_dealers_cannot_abandon_every_pool_in_turn() {
+    use crate::faults::FaultRecord;
+    use pqtr_core::durable::{MemStore, Name, Record, Store};
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct Faults;
+    impl Name for Faults {
+        fn name(&self) -> String {
+            "faults".into()
+        }
+        fn parse(name: &str) -> Option<Self> {
+            (name == "faults").then_some(Faults)
+        }
+    }
+    let (vks, keys) = roster(b"batches", 7);
+    let corrupt = [5, 6];
+    // One attempt at a pool with `dealers`; the colluders misbehave when they deal.
+    let attempt = |pool: u32, dealers: Vec<Seat>| {
+        let setup =
+            Setup::below_target(9, 1, pool, vks.clone(), dealers, slots(1..2, &[0, 1]), 4, 2)
+                .unwrap();
+        let world = World {
+            setup: Arc::new(setup),
+            keys: keys.clone(),
+        };
+        let mut adv = Puppets::new(&world, "batches", &corrupt);
+        adv.before = Box::new(|phase, view, vals| {
+            if phase != Phase::Commit {
+                return;
+            }
+            let wide = |_: usize, pass: usize| (pass == 1).then(|| vec![1500u32; ROWS]);
+            let long = aligned_secret(8);
+            let (none, keep) = (|_: usize, _: usize| None, |_: usize, _: &mut [u32]| {});
+            if view.setup.dealers.contains(&6) {
+                let d6 =
+                    Dealing::generate_with(view.setup, 6, &mut rng("b-6"), &long, &none, &keep);
+                puppet(vals, 6).dealing = Some(d6);
+            }
+            if view.setup.dealers.contains(&5) {
+                let d5 =
+                    Dealing::generate_with(view.setup, 5, &mut rng("b-5"), &|_| None, &wide, &keep);
+                puppet(vals, 5).dealing = Some(d5);
+            }
+        });
+        let honest = world.honest_except("batches", &corrupt);
+        run_dkg(
+            &world.setup,
+            &world.keys,
+            honest,
+            &mut adv,
+            beacons("batches"),
+        )
+    };
+    // Without a record: every pool is abandoned.
+    for pool in 0..3 {
+        let gone = attempt(pool, (0..7).collect()).err().expect("abandoned");
+        assert_eq!(gone.stall, Stall::Oversized, "pool {pool}");
+    }
+    // With the record.
+    let disk = MemStore::<Faults>::new();
+    let mut w = disk.clone();
+    let mut record = FaultRecord::default();
+    record.persist(&mut Record::new(&mut w, Faults)).unwrap();
+    let mut done = None;
+    for pool in 0..3 {
+        let read = FaultRecord::decode(&disk.get(Faults).unwrap().unwrap()).unwrap();
+        assert_eq!(read, record);
+        match attempt(pool, read.dealers(7)) {
+            Ok(out) => {
+                done = Some((pool, out));
+                break;
+            }
+            Err(gone) => {
+                assert!(record.add(&gone.faults));
+                record.persist(&mut Record::new(&mut w, Faults)).unwrap();
+            }
+        }
+    }
+    let (pool, out) = done.expect("a pool completes");
+    assert_eq!(pool, 1);
+    assert_eq!(
+        record.excluded.iter().copied().collect::<Vec<Seat>>(),
+        vec![5, 6]
+    );
+    assert_eq!(out.pool.qualified, (0..5).collect::<Vec<Seat>>());
+    assert!(out.faults.is_empty());
+    assert_eq!(FaultRecord::decode(&record.encode()), Some(record.clone()));
+    assert_eq!(FaultRecord::decode(&record.encode()[..5]), None);
+}
+
 /// Corrupt dealers named one after the other each leave the key, and the
 /// pool completes. Seat 6 commits a contribution eight times too long and
 /// is named in the first pass. Seat 5 commits an honest contribution and a
@@ -531,27 +631,52 @@ fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
 #[test]
 fn setup_refuses_a_pass_count_under_the_target() {
     let out = include_str!("../research/params.out");
-    let figure = |passes: usize, chosen: bool| -> f64 {
-        let head = format!("  {passes} hint set{}, ", if passes > 1 { "s" } else { "" });
+    let parse_row = |prefix: &str, passes: usize, chosen: bool| -> ((f64, f64), (f64, f64)) {
+        let head = format!(
+            "{prefix}{passes} hint set{}, ",
+            if passes > 1 { "s" } else { "" }
+        );
         let line = out
             .lines()
             .find(|l| l.starts_with(&head) && l.contains("chosen among 2^64") == chosen)
             .expect("a row per pass count and column");
-        let bits = |key: &str| -> f64 {
+        let pair = |key: &str| -> (f64, f64) {
             let rest = &line[line.find(key).expect("both attacks") + key.len()..];
-            rest.split_whitespace().next().unwrap().parse().unwrap()
+            let classical: f64 = rest.split_whitespace().next().unwrap().parse().unwrap();
+            let qrest = &rest[rest.find("(quantum ").expect("quantum Core-SVP printed") + 9..];
+            let quantum: f64 = qrest
+                .split(')')
+                .next()
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            (classical, quantum)
         };
-        bits("usvp ").min(bits("dual-hybrid "))
+        let (uc, uq) = pair("usvp ");
+        let (dc, dq) = pair("dual-hybrid ");
+        ((uc.min(dc), uq.min(dq)), (uc, dc))
     };
     for passes in 1..=MAX_MASKS {
-        assert_eq!(
-            HINT_BITS[passes - 1],
-            (figure(passes, false), figure(passes, true))
+        let ((c0, q0), _) = parse_row("  ", passes, false);
+        let ((c1, q1), _) = parse_row("  ", passes, true);
+        assert_eq!(HINT_BITS[passes - 1], (c0, c1));
+        assert_eq!(HINT_QUANTUM_BITS[passes - 1], (q0, q1));
+        assert_eq!(hint_bits(passes), Some(c1));
+        assert_eq!(hint_quantum_bits(passes), Some(q1));
+
+        let ((k5_c0, k5_q0), _) = parse_row("  k=5, ", passes, false);
+        let ((k5_c1, k5_q1), _) = parse_row("  k=5, ", passes, true);
+        assert_eq!(K5_HINT_BITS[passes - 1], (k5_c0, k5_c1));
+        assert_eq!(K5_HINT_QUANTUM_BITS[passes - 1], (k5_q0, k5_q1));
+        assert!(
+            k5_q1 >= QUANTUM_TARGET_BITS,
+            "k=5 pass {passes}: {k5_q1} < {QUANTUM_TARGET_BITS}"
         );
-        assert_eq!(hint_bits(passes), Some(figure(passes, true)));
     }
     assert_eq!((hint_bits(0), hint_bits(MAX_MASKS + 1)), (None, None));
     assert_eq!(TARGET_BITS, 128.0);
+    assert_eq!(QUANTUM_TARGET_BITS, 150.0);
     let (vks, _) = roster(b"target", 7);
     let make = |masks: usize| {
         let all = (0..7).collect();
@@ -560,10 +685,114 @@ fn setup_refuses_a_pass_count_under_the_target() {
     assert_eq!(make(1), Ok(1));
     assert_eq!(make(MASKS), Ok(2));
     assert_eq!(make(3), Err(SetupError::UnderTarget { masks: 3 }));
+    // Rank::K5 meets the >= 150-bit quantum target across all 1..=3 passes.
+    for masks in 1..=MAX_MASKS {
+        let all = (0..7).collect();
+        let s5 = Setup::with_rank(
+            Rank::K5,
+            9,
+            1,
+            0,
+            vks.clone(),
+            all,
+            slots(1..2, &[0]),
+            4,
+            masks,
+        )
+        .unwrap();
+        assert_eq!((s5.rank, s5.k(), s5.kn()), (Rank::K5, 5, 1280));
+        assert!(s5.rank.hint_quantum_bits(masks).unwrap() >= QUANTUM_TARGET_BITS);
+    }
     // Whatever the default constructors build is at the target.
     let all: Vec<Seat> = (0..7).collect();
     let default = Setup::new(9, 1, 0, vks.clone(), all, slots(1..2, &[0])).unwrap();
     assert!(hint_bits(default.masks).unwrap() >= TARGET_BITS);
+}
+
+#[test]
+fn rank_k5_quantum_parity_profile_and_comparison() {
+    use std::time::Instant;
+    let n = 7usize;
+    let (vks, keys) = roster(b"k4-vs-k5", n);
+    let dealers: Vec<Seat> = (0..n as Seat).collect();
+    let slot_list = slots(1..3, &[0]);
+
+    let run_profile = |rank: Rank| {
+        let t0 = Instant::now();
+        let setup = Arc::new(
+            Setup::with_rank(
+                rank,
+                9,
+                1,
+                0,
+                vks.clone(),
+                dealers.clone(),
+                slot_list.clone(),
+                2 * ((n - 1) / 3),
+                MASKS,
+            )
+            .unwrap(),
+        );
+        let world = World {
+            setup: setup.clone(),
+            keys: keys.clone(),
+        };
+        let mut out = run_dkg(
+            &setup,
+            &keys,
+            world.honest_except("k4-vs-k5", &[]),
+            &mut Silent,
+            beacons("k4-vs-k5"),
+        )
+        .unwrap();
+        let dkg_ms = t0.elapsed().as_secs_f64() * 1e3;
+        let pk = out.pool.public_key(0);
+        assert_eq!(pk.t.len(), rank.k());
+        let ct = encrypt_with(&pk, b"quantum parity payload", b"ad", &[7; 32]);
+        let releases = release_all(&mut out, 0);
+        for r in &releases {
+            assert_eq!(verify(&out.pool, r), Ok(()));
+        }
+        let encoded = encode_vote_shares(&[releases[0].1.clone()]).unwrap();
+        let decoded = decode_vote_shares(&encoded).unwrap();
+        assert_eq!(decoded, vec![releases[0].1.clone()]);
+        assert_eq!(encoded.len() - 1, releases[0].1.wire_len());
+        let sk = combine(&out.pool, 0, &releases[..setup.d + 1]).unwrap();
+        assert_eq!(sk.len(), rank.k());
+        assert!(key_valid(&pk, &sk));
+        assert_eq!(
+            decrypt(&pk, &sk, &ct, b"ad").unwrap(),
+            b"quantum parity payload"
+        );
+        (
+            setup.slot_coords(),
+            out.traffic.private,
+            out.traffic.board.iter().sum::<u64>(),
+            releases[0].1.wire_len(),
+            ct.wire_len(),
+            dkg_ms,
+        )
+    };
+
+    let (coords4, priv4, board4, rel4, ct4, ms4) = run_profile(Rank::K4);
+    let (coords5, priv5, board5, rel5, ct5, ms5) = run_profile(Rank::K5);
+    // Exact byte comparison: k=5 adds 256 Z_q coordinates (+640 B at 20 bits)
+    // to t, release share, and ciphertext u, and 512 coordinates (+1280 B/slot)
+    // to each private deal opening.
+    assert_eq!((coords4, coords5), (2576, 3088));
+    assert_eq!(rel5 - rel4, 640);
+    assert_eq!(ct5 - ct4, 640);
+    assert!(priv5 > priv4 && board5 > board4);
+    // Roster ceiling at q = 737281 for Rank::K5: n = 1868 all-dealing, 1869 refused.
+    let carries_k5 = |n_roster: usize| {
+        let f = (n_roster - 1) / 3;
+        ACCEPT_MARGIN * Rank::K5.projection_budget(n_roster, f) <= AGG2 as f64
+    };
+    assert!((4..=1868).all(carries_k5));
+    assert!(!carries_k5(1869));
+    println!(
+        "k=4 vs k=5 (n=7, 2 slots, 2 passes): coords/slot {coords4} vs {coords5}, private {priv4} vs {priv5} B, board {board4} vs {board5} B, release {rel4} vs {rel5} B, ct {ct4} vs {ct5} B, dkg {ms4:.1} vs {ms5:.1} ms"
+    );
 }
 
 /// The three beacons of a generation taken from an earlier pool: each is
@@ -677,17 +906,17 @@ fn true_t(world: &World, tag: &str, seat: Seat) -> Vec<PolyVec> {
 /// true t.
 fn assert_keys_are_signed_sums(out: &Outcome, known: &[(Seat, Vec<PolyVec>)]) {
     for b in 0..out.pool.setup.slots.len() {
-        let mut t = [[0u32; N]; K];
+        let mut t = zero_vec(out.pool.setup.k());
         for &seat in &out.pool.qualified {
             let tj = match known.iter().find(|(s, _)| *s == seat) {
-                Some((_, t)) => t[b],
+                Some((_, t)) => t[b].clone(),
                 None => match out.board.get(Phase::Fingerprint, seat) {
-                    Some(Body::Fingerprint { t, .. }) => t[b],
+                    Some(Body::Fingerprint { t, .. }) => t[b].clone(),
                     _ => panic!("dealer {seat} posted no t"),
                 },
             };
             t = match out.pool.signs[b].negative(seat) {
-                true => std::array::from_fn(|k| poly_sub(&t[k], &tj[k])),
+                true => vec_sub(&t, &tj),
                 false => vec_add(&t, &tj),
             };
         }
@@ -736,7 +965,7 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
             // Everyone else's t of slot 0: the honest posts of the phase, as
             // sent, and the other puppet's. (The signs are not known yet; the
             // dealer aims at the plain sum.)
-            let mut others = [[0u32; N]; K];
+            let mut others = zero_vec(K);
             let honest = view.pending.iter().map(|p| p.body.clone());
             for body in honest.chain(body_of(moves, 5)) {
                 if let Body::Fingerprint { t, .. } = body {
@@ -753,7 +982,7 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
             else {
                 unreachable!()
             };
-            t[0] = std::array::from_fn(|k| poly_sub(&target[k], &others[k]));
+            t[0] = (0..K).map(|k| poly_sub(&target[k], &others[k])).collect();
             if variant < 2 {
                 t = shifted(vals).0;
                 open = claim_opening(vals, view, 6, 0, &t, &v);
@@ -1360,7 +1589,7 @@ fn the_tie_commitment_binds_t_and_the_projections() {
     let setup = &world.setup;
     let seed = keccak(&[b"seed"]);
     let v = vec![vec![0i32; ROWS]; 2];
-    let t = vec![[[0u32; N]; K]; 2];
+    let t = vec![zero_vec(K); 2];
     let salt = [5u8; 32];
     let base = tie_leaf(setup, 3, 0, &salt, &t, &v);
     let cv = proj_coeffs(setup, &seed, 0);

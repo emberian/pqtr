@@ -234,6 +234,16 @@ fn digest(session: &Hash, round: u32, from: Pid, count: u32, root: &Hash, next: 
     ])
 }
 
+fn carrier_digest(session: &Hash, round: u32, from: Pid, body: &[u8]) -> Hash {
+    sha3_256(&[
+        b"pqtr/shuffle/v1/carrier",
+        session,
+        &round.to_le_bytes(),
+        &(from as u32).to_le_bytes(),
+        body,
+    ])
+}
+
 impl Pki {
     pub fn new(seed: &Hash, n: usize) -> Self {
         let keys = crate::par::map(n, |i| {
@@ -286,6 +296,26 @@ impl Pki {
     fn round_key(&self, session: &Hash, from: Pid, round: u32) -> OneTimeKey {
         let seed = Stream::new(b"round-key", &[&self.once[from], session, &round.to_le_bytes()]).seed();
         OneTimeKey::from_seed(Zeroizing::new(seed))
+    }
+    /// Sign a public online carrier broadcast in `carrier_round` under `from`'s
+    /// pre-committed WOTS+C one-time key.
+    pub fn sign_carrier(&self, session: &Hash, carrier_round: u32, from: Pid, body: &[u8]) -> OneTimeSignature {
+        self.round_key(session, from, carrier_round).sign(&carrier_digest(session, carrier_round, from, body))
+    }
+    /// Verify a public online carrier broadcast against the WOTS+C holder
+    /// committed in `from`'s round-0 setup root (caching verified pairs once
+    /// in this process, matching `Pki::verify`).
+    pub fn verify_carrier(&self, holder: &Hash, session: &Hash, carrier_round: u32, from: Pid, body: &[u8], sig: &OneTimeSignature) -> bool {
+        let d = carrier_digest(session, carrier_round, from, body);
+        let key = sha3_256(&[b"wots", holder, &d, &sig.encode()]);
+        if self.checked.lock().unwrap().contains(&key) {
+            return true;
+        }
+        let ok = sig.verify(holder, &d);
+        if ok {
+            self.checked.lock().unwrap().insert(key);
+        }
+        ok
     }
     /// The signature of a round's root within its chain, and the holders
     /// that the chain's first root lists.

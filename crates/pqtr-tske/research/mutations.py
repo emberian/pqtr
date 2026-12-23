@@ -21,7 +21,7 @@ import subprocess, sys, re, os
 SRC = "crates/pqtr-tske/src/"
 
 MUTATIONS = [
-    ("a projection over the per-dealer bound names nobody", "dkg.rs", "norm2(&v[b]) > BV2)", "norm2(&v[b]) > u64::MAX)",
+    ("a projection over the per-dealer bound names nobody", "dkg.rs", "norm2(&v[b]) > bv2)", "norm2(&v[b]) > u64::MAX)",
      ["oversized_contribution", "committing_a_kernel_vector"]),
     ('the constant of the tie of t is not checked against the posted t', 'dkg.rs',
      '            if wt[0] != t_functional(&self.ct, t) {',
@@ -134,7 +134,7 @@ MUTATIONS = [
      "if key_valid(&pp.public_key(slot), &s) {", "if true {",
      ["interpolation_refuses"]),
     ("Setup skips the capacity check", "params.rs",
-     "if ACCEPT_MARGIN * projection_budget(dealers.len(), f) > AGG2 as f64 {", "if false {",
+     "if ACCEPT_MARGIN * rank.projection_budget(dealers.len(), f) > AGG2 as f64 {", "if false {",
      ["setup_admits_every_validator"]),
     ("rebuild interpolates openings without the degree test", "dkg.rs",
      "                        && dp.degree_ok(setup, o)\n                    {\n                        found.entry(from).or_insert(o);",
@@ -172,7 +172,7 @@ MUTATIONS = [
      "                    true => fp_poly_sub(&mut psi, &self.hs[&i][b]),", "                    true => fp_poly_add(&mut psi, &self.hs[&i][b]),",
      ["honest_generation"]),
     ("signs not applied to the public key", "dkg.rs",
-     "                    true => std::array::from_fn(|k| poly_sub(&t[k], &ti[k])),", "                    true => vec_add(&t, ti),",
+     "                    true => vec_sub(&t, ti),", "                    true => vec_add(&t, ti),",
      ["honest_generation", "a_dealer_silent"]),
     ("signs not applied in the validators' committed sums", "validator.rs",
      ".map(|(t, m)| from_i64(*t as i64 - 2 * *m as i64))", ".map(|(t, m)| from_i64(*t as i64 + 0 * *m as i64))",
@@ -281,7 +281,7 @@ MUTATIONS = [
      "                .map(|b| Projection::derive(setup, &self.seed_signs, b, self.pass))", "                .map(|b| Projection::derive(setup, &self.seed_signs, b, 0))",
      ["oversized_contribution", "named_in_turn"]),
     ("a later pass reuses the first mask", "params.rs",
-     "            _ => SLOT_BASE + (pass - 1) * ROWS,", "            _ => OFF_Y,",
+     "            _ => self.slot_base() + (pass - 1) * ROWS,", "            _ => self.off_y0(),",
      ["named_in_turn"]),
     ("the named dealers' part is not taken out of the combined key", "release.rs",
      "    for (acc, x) in s.iter_mut().zip(&pp.correction[slot]) {\n        *acc = crate::field::sub(*acc, *x);", "    for (acc, x) in s.iter_mut().zip(&pp.correction[slot]) {\n        let _ = (&acc, x);",
@@ -367,6 +367,17 @@ MUTATIONS = [
      "            8 + 4 * LIMBS * self.corrections.len(),",
      "            8 + packed_len(self.corrections.len() * LIMBS, Q_BITS),",
      ["a_layers_wire_length"]),
+    # The committee's fault record across pools (src/faults.rs).
+    ("a named dealer deals in the next pool", "faults.rs",
+     "            .filter(|s| !self.excluded.contains(s))", "            .filter(|_| true)",
+     ["colluding_dealers_cannot_abandon"]),
+    ("a generation's faults are not recorded", "faults.rs",
+     "                .filter(|(_, f)| !f.is_empty())",
+     "                .filter(|_| false)",
+     ["colluding_dealers_cannot_abandon"]),
+    ("a record of another length is read", "faults.rs",
+     "        if rest.len() != 4 * len {", "        if rest.len() < 4 * len {",
+     ["colluding_dealers_cannot_abandon"]),
     # Release on the shared harness (src/app.rs). The old node's entries on
     # its own consensus code went with src/bft.rs; pqtr-bft's list covers
     # the harness.
@@ -442,6 +453,9 @@ MUTATIONS = [
     ("add_pool takes a pool of another epoch at a held height", "app.rs",
      "        } else if self.pools.iter().any(other_epoch) {", "        } else if false {",
      ["takes_only_its_chains_pools"]),
+    ("add_pool takes a pool dealt by an excluded seat", "app.rs",
+     "            .any(|s| self.faults.excluded.contains(s))", "            .any(|_| false)",
+     ["releaser_excludes_faulted_dealers_across_pools"]),
     ("add_pool keeps the shares of decided heights", "app.rs",
      "                Some(_) => book.erase(i),", "                Some(_) => {}",
      ["takes_only_its_chains_pools"]),

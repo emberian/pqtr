@@ -415,6 +415,9 @@ pub fn run_dkg_on(
         verdict = public.after_hint_reveal(setup, &board);
     }
     if let Err(stall) = verdict {
+        for node in chain.sim.nodes.iter_mut().flatten() {
+            node.app.record_faults(&public.faults);
+        }
         honest.iter_mut().for_each(Validator::abandon);
         return Err(Abandoned {
             stall,

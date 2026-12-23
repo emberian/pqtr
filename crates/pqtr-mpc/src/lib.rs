@@ -55,6 +55,7 @@ pub mod ext;
 pub mod faults;
 pub mod field;
 pub mod guard;
+pub mod ligero;
 pub mod packed;
 pub mod pool;
 pub mod protocol;
@@ -548,6 +549,11 @@ pub mod conformance {
     /// sender signed on `chain`?
     pub fn readable(plan: &Plan, pki: &crate::protocol::Pki, chain: &crate::protocol::Chain, m: &crate::protocol::Msg) -> bool {
         crate::protocol::readable(plan, pki, chain, m)
+    }
+
+    /// Seal a message to its recipient's pre-committed one-time ML-KEM-768 relay key.
+    pub fn seal_relay(pki: &crate::protocol::Pki, m: &crate::protocol::Msg, coins: [u8; 32]) -> crate::protocol::SealedRelay {
+        crate::protocol::seal_relay_with(pki, m, coins)
     }
 }
 

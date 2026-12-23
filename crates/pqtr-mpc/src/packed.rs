@@ -247,6 +247,8 @@ pub struct Pub0 {
     pub eta: Vec<Ext>,
     /// One weight per sharing of the randomness behind `z`.
     pub zeta: Vec<Ext>,
+    /// One weight per degree-`D` double-sharing element of the square check.
+    pub delta: Vec<Ext>,
 }
 
 fn rotate(start: usize, len: usize, m: usize) -> Vec<usize> {
@@ -410,11 +412,15 @@ impl Packed {
         for c in &collectors {
             shapes.push((vec![free_comp(class(&c.basis, 2 * d - ell, 0, 0))], c.rows.len()));
         }
-        // Double sharings per level: the same slots at degree `D` (all) and `2D` (the king's basis).
-        for lv in &levels {
+        // Double sharings per level: the same slots at degree `D` (all) and `2D` (the king's basis),
+        // plus `EXT_DEG` fresh degree-`D` sharings on level 0 to blind `phi_dbl`, and one trailing
+        // family of `EXT_DEG` degree-`f` sharings to blind the unique-decoding `MulReturn` check.
+        for (li, lv) in levels.iter().enumerate() {
+            let extra = if li == 0 { EXT_DEG } else { 0 };
             let comps = vec![free_comp(class(&all, d, 0, ell)), Comp { class: class(&lv.basis, 2 * d, ell, 0), link: (0..ell).map(|v| (0, v)).collect() }];
-            shapes.push((comps, EXT_DEG * lv.products()));
+            shapes.push((comps, EXT_DEG * lv.products() + extra));
         }
+        shapes.push((vec![free_comp(class(&all, f, 0, 0))], EXT_DEG));
         let fams: Vec<Family> = shapes
             .into_iter()
             .enumerate()
@@ -495,6 +501,18 @@ impl Packed {
 
     fn fam_dbl(&self, level: usize) -> usize {
         FMASK + self.collectors.len() + level
+    }
+
+    fn fam_mr_blind(&self) -> usize {
+        FMASK + self.collectors.len() + self.levels.len()
+    }
+
+    fn total_dbl_elems(&self) -> usize {
+        self.levels.iter().map(|lv| lv.products() * EXT_DEG).sum()
+    }
+
+    fn total_mr_elems(&self) -> usize {
+        self.total_dbl_elems()
     }
 
     /// Does dealer `i` send member `j` a stream seed?
@@ -579,6 +597,7 @@ impl Packed {
             psi: s(b"pqtr/mpc/v2/pk-psi", self.ell),
             eta: s(b"pqtr/mpc/v2/pk-eta", self.chunks * COEF),
             zeta: s(b"pqtr/mpc/v2/pk-zeta", self.chunks * self.ell * crate::release::Z_ELEMS),
+            delta: s(b"pqtr/mpc/v2/pk-delta", self.total_dbl_elems()),
         });
         *guard = Some((*coin, p.clone()));
         p
@@ -909,12 +928,16 @@ pub struct PkState {
     gs_level: usize,
     /// As a king of a level: the opened products.
     mul_open: Vec<Ext>,
+    /// Received `MulReturn` shares across levels, checked at degree `f` in `Round::Check`.
+    mul_recv: Vec<F>,
+    /// Honest-committer pre-coin linear commitment state from `Round::Commit` to `Round::Check`.
+    precoin: Option<crate::ligero::PrecoinState>,
     pub kept: Option<Kept>,
 }
 
 impl PkState {
     pub fn rows_held(&self) -> usize {
-        self.ext.iter().flatten().map(Vec::len).sum::<usize>() + self.u.len() + self.c.len() + self.s_hat.len() + self.e_hat.len() + self.s_red.len() + self.stored.len() + self.t_hat.len() + self.ga.len() + self.gb.len()
+        self.ext.iter().flatten().map(Vec::len).sum::<usize>() + self.u.len() + self.c.len() + self.s_hat.len() + self.e_hat.len() + self.s_red.len() + self.stored.len() + self.t_hat.len() + self.ga.len() + self.gb.len() + self.mul_recv.len()
     }
 
     /// Wipe everything but what is kept. Every vector and value of the state is overwritten
@@ -926,11 +949,14 @@ impl PkState {
         for v in self.ext.iter_mut().flatten() {
             v.zeroize();
         }
-        for v in [&mut self.coll_y, &mut self.u, &mut self.c, &mut self.s_hat, &mut self.e_hat, &mut self.tiles_open, &mut self.s_red, &mut self.stored, &mut self.t_hat, &mut self.salt] {
+        for v in [&mut self.coll_y, &mut self.u, &mut self.c, &mut self.s_hat, &mut self.e_hat, &mut self.tiles_open, &mut self.s_red, &mut self.stored, &mut self.t_hat, &mut self.salt, &mut self.mul_recv] {
             v.zeroize();
         }
         for v in [&mut self.ga, &mut self.gb, &mut self.mul_open] {
             v.zeroize();
+        }
+        if let Some(mut pc) = self.precoin.take() {
+            pc.wipe();
         }
         self.gz.zeroize();
         self.fp_blind.zeroize();
@@ -1427,6 +1453,11 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
             let tree = pqtr_core::merkle::Tree::new(leaves).expect("at least one key");
             commits.push(tree.root());
             st.anchor = parts.into_iter().enumerate().map(|(b, (salt, mask))| crate::anchor::Opening { mask, salt, path: tree.path(b as u32).expect("a leaf per key") }).collect();
+            let mut witness = pk.precoin_witness(st);
+            let (precoin_root, precoin_state) = crate::ligero::PrecoinState::commit(&session, party.me, &party.seed, &witness);
+            witness.zeroize();
+            commits.push(precoin_root);
+            st.precoin = Some(precoin_state);
             post = Some(PostBody::Commits(commits));
         }
         // The coin of the claim check belongs to the opening: only a party that has erased reveals it.
@@ -1513,7 +1544,8 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
                 for (b, opening) in st.anchor.iter().enumerate() {
                     values.push(crate::anchor::fingerprint(&crate::anchor::rho(&coin, b, len), &pk.stored_share(st, b), opening.mask));
                 }
-                post = Some(PostBody::Check { values, complaint: party.complaint | complaint });
+                let proof = pk.open_precoin(party.plan, chain, party.me, st, &values);
+                post = Some(PostBody::Check { values, complaint: party.complaint | complaint, proof: proof.map(Box::new) });
                 // What survives the erasure step: per requested key, its blocks and its shares of `r`.
                 st.kept = Some(Kept {
                     stored: (0..pk.keys).flat_map(|key| pk.stored_share(st, key)).collect(),
@@ -1551,7 +1583,7 @@ pub(crate) fn step(party: &mut Party<'_>, pk: &Packed, round: Round, inbox: &(dy
             if let (Some(k), Ok(coin)) = (&st.kept, pk.claim_coin_value(party.plan, chain)) {
                 let eta = pk.eta2(&coin);
                 let chi = k.opening[SEED_LEN + EXT_DEG..].iter().zip(&eta).fold(Ext::ZERO, |a, (&t, e)| a + e.scale(t));
-                post = Some(PostBody::Check { values: vec![chi], complaint: false });
+                post = Some(PostBody::Check { values: vec![chi], complaint: false, proof: None });
             }
         }
         Round::ChainOpen => post = st.kept.as_ref().map(|k| PostBody::Fields(k.opening.clone())),
@@ -1596,6 +1628,7 @@ fn gs_advance(pk: &Packed, st: &mut PkState, level: usize, inbox: &(dyn Fn(Round
             vec![F(0); np * EXT_DEG]
         }
     };
+    st.mul_recv.extend_from_slice(&body);
     let dbl = &st.ext[pk.fam_dbl(level - 1)][0];
     let h: Vec<Ext> = (0..np).map(|e| ext_of(&body[e * EXT_DEG..]) - ext_of(&dbl[e * EXT_DEG..])).collect();
     let (a, b, z) = if level == 1 { lv.fold(&st.ga, &st.ext[FX][0][..pk.rows], st.gz, &h, r) } else { lv.fold(&st.ga, &st.gb, st.gz, &h, r) };
@@ -1652,16 +1685,23 @@ pub enum PackedCheck {
     Fingerprint,
     /// Some sharing of the randomness behind `z` is not of degree `f`.
     Randomness,
+    /// A validator's check values do not open its pre-coin linear commitment (`Round::Commit`).
+    PrecoinBinding,
 }
 
-/// The ten posted values per member and the fingerprint of each key's anchor, checked.
+/// The ten posted values per member, the fingerprint of each key's anchor, and each member's
+/// pre-coin linear commitment opening, checked.
 pub fn check_values(plan: &Plan, pk: &Packed, chain: &Chain) -> Result<(), crate::protocol::CheckFailure> {
     use crate::protocol::CheckFailure;
     let mut cols: Vec<Vec<Ext>> = vec![Vec::with_capacity(pk.m()); 10 + pk.keys];
+    let mut proofs: Vec<(&[Ext], &crate::ligero::PrecoinOpening)> = Vec::with_capacity(pk.m());
     for &p in &pk.mem {
         match chain.get(Round::Check, p) {
             Some(PostBody::Check { complaint: true, .. }) => return Err(CheckFailure::Complaint(p)),
-            Some(PostBody::Check { values, .. }) if values.len() == 10 + pk.keys => cols.iter_mut().zip(values).for_each(|(c, &v)| c.push(v)),
+            Some(PostBody::Check { values, proof: Some(pr), .. }) if values.len() == 10 + pk.keys => {
+                cols.iter_mut().zip(values).for_each(|(c, &v)| c.push(v));
+                proofs.push((values, pr));
+            }
             _ => return Err(CheckFailure::Missing(p)),
         }
     }
@@ -1702,6 +1742,44 @@ pub fn check_values(plan: &Plan, pk: &Packed, chain: &Chain) -> Result<(), crate
             return Err(CheckFailure::Anchor { key });
         }
     }
+    // Extra degree checks (`phi_dbl` at degree D, `phi_mr` at unique-decoding degree f) and
+    // honest-committer pre-coin linear commitment verification for every member.
+    if proofs.iter().any(|(_, pr)| pr.extra.len() != 2) {
+        return fail(PackedCheck::PrecoinBinding);
+    }
+    let dbl_col: Vec<Ext> = proofs.iter().map(|(_, pr)| pr.extra[0]).collect();
+    let mr_col: Vec<Ext> = proofs.iter().map(|(_, pr)| pr.extra[1]).collect();
+    if opened(&pk.alpha, &dbl_col, pk.d, honest, &[]).is_none() {
+        return fail(PackedCheck::Squares);
+    }
+    if opened(&pk.alpha, &mr_col, pk.f, honest, &[]).is_none() {
+        return fail(PackedCheck::Squares);
+    }
+    let Some(coins) = pk.all_check_coins(plan, chain) else {
+        return fail(PackedCheck::PrecoinBinding);
+    };
+    let transcript = pk.precoin_transcript(&plan.session, &coins);
+    for (&who, (values, pr)) in pk.mem.iter().zip(&proofs) {
+        let Some(root) = pk.precoin_root(chain, who) else {
+            return fail(PackedCheck::PrecoinBinding);
+        };
+        let bound = pk.bound_check_slice(values, pr.extra[0]);
+        let rho = crate::ligero::binding_weights(&plan.session, who, &root, &transcript, &bound);
+        let target = bound.iter().zip(&rho).fold(Ext::ZERO, |a, (&v, &r)| a + v * r);
+        let coeffs = pk.precoin_coeffs(&coins, &rho);
+        if !crate::ligero::verify_opening(
+            &plan.session,
+            who,
+            &root,
+            &transcript,
+            &bound,
+            target,
+            &coeffs,
+            pr,
+        ) {
+            return fail(PackedCheck::PrecoinBinding);
+        }
+    }
     Ok(())
 }
 
@@ -1725,7 +1803,7 @@ impl Packed {
                     .map(|p| {
                         self.index_of(p)?;
                         let root = match chain.get(Round::Commit, p) {
-                            Some(PostBody::Commits(c)) if c.len() == self.claim_coin() as usize + 3 => *c.last()?,
+                            Some(PostBody::Commits(c)) if c.len() == self.claim_coin() as usize + 4 => c[self.claim_coin() as usize + 2],
                             _ => return None,
                         };
                         match chain.get(Round::Check, p) {
@@ -1902,5 +1980,265 @@ impl Packed {
             out.extend((0..COEF).map(|i| rows[(chunk * COEF + i) * self.ell + u]));
         }
         out
+    }
+
+    /// Number of base-field check inputs committed in `Round::Commit` before `Coin(0)`.
+    pub fn precoin_witness_len(&self) -> usize {
+        let z = crate::release::Z_ELEMS;
+        let cc = self.chunks * COEF;
+        cc // s_hat
+            + cc // s_red
+            + self.chunks * self.ell * self.tpc // stored
+            + (2 * self.ell_s + self.ell) * EXT_DEG // FTILE check blinds
+            + cc // t_hat
+            + EXT_DEG // fp_blind
+            + (self.rows + 2 * EXT_DEG) // FX (bit candidates + random pair)
+            + (self.chunks * self.ell * z + EXT_DEG) // FZ
+            + self.keys * EXT_DEG // FANCHOR masks
+            + (self.total_dbl_elems() + EXT_DEG) // degree-D double sharings + blind
+    }
+
+    pub(crate) fn precoin_witness(&self, st: &PkState) -> Vec<F> {
+        let mut w = Vec::with_capacity(self.precoin_witness_len());
+        w.extend_from_slice(&st.s_hat);
+        w.extend_from_slice(&st.s_red);
+        w.extend_from_slice(&st.stored);
+        for comp in 0..(2 * self.ell_s + self.ell) {
+            for limb in 0..EXT_DEG {
+                w.push(st.ext[FTILE][comp][self.tiles + limb]);
+            }
+        }
+        w.extend_from_slice(&st.t_hat);
+        w.extend_from_slice(&st.fp_blind.0);
+        w.extend_from_slice(&st.ext[FX][0]);
+        w.extend_from_slice(&st.ext[FZ][0]);
+        w.extend_from_slice(&st.ext[FANCHOR][0]);
+        for l in 0..self.levels.len() {
+            let n = self.levels[l].products() * EXT_DEG;
+            w.extend_from_slice(&st.ext[self.fam_dbl(l)][0][..n]);
+        }
+        let n0 = self.levels[0].products() * EXT_DEG;
+        w.extend_from_slice(&st.ext[self.fam_dbl(0)][0][n0..n0 + EXT_DEG]);
+        debug_assert_eq!(w.len(), self.precoin_witness_len());
+        w
+    }
+
+    pub(crate) fn precoin_root(&self, chain: &Chain, p: Pid) -> Option<Hash> {
+        match chain.get(Round::Commit, p) {
+            Some(PostBody::Commits(c)) if c.len() == self.claim_coin() as usize + 4 => {
+                c.get(self.claim_coin() as usize + 3).copied()
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn all_check_coins(&self, plan: &Plan, chain: &Chain) -> Option<Vec<Hash>> {
+        (0..=self.levels.len() as u8)
+            .map(|i| public_coin(plan, chain, i).ok())
+            .collect()
+    }
+
+    pub(crate) fn precoin_transcript(&self, session: &Hash, coins: &[Hash]) -> Hash {
+        let mut raw = Vec::with_capacity(32 * coins.len());
+        for c in coins {
+            raw.extend_from_slice(c);
+        }
+        sha3_256(&[b"pqtr/mpc/v2/pk-precoin-coins", session, &raw])
+    }
+
+    pub(crate) fn bound_check_slice(&self, values: &[Ext], phi_dbl: Ext) -> Vec<Ext> {
+        let mut out = Vec::with_capacity(8 + self.keys);
+        out.extend_from_slice(&values[2..8]); // phi_in, phi_red, phi_out, phi_fp, ga[0], gb[0]
+        out.push(values[9]); // phi_z
+        out.extend_from_slice(&values[10..10 + self.keys]); // anchors
+        out.push(phi_dbl);
+        out
+    }
+
+    /// Public `K`-linear coefficients mapping `precoin_witness` to `sum_i rho[i] * bound[i]`.
+    pub(crate) fn precoin_coeffs(&self, coins: &[Hash], rho: &[Ext]) -> Vec<Ext> {
+        let basis_mul = |w: Ext, limb: usize| -> Ext {
+            let mut b = [F(0); EXT_DEG];
+            b[limb] = F(1);
+            w * Ext(b)
+        };
+        let p0 = self.pub0(&coins[0]);
+        let z_elems = crate::release::Z_ELEMS;
+        let cc = self.chunks * COEF;
+        let stored_len = self.chunks * self.ell * self.tpc;
+        let ftile_len = (2 * self.ell_s + self.ell) * EXT_DEG;
+        let fx_len = self.rows + 2 * EXT_DEG;
+        let fz_len = self.chunks * self.ell * z_elems + EXT_DEG;
+        let anchor_len = self.keys * EXT_DEG;
+
+        let off_s_hat = 0;
+        let off_s_red = off_s_hat + cc;
+        let off_stored = off_s_red + cc;
+        let off_ftile = off_stored + stored_len;
+        let off_t_hat = off_ftile + ftile_len;
+        let off_fp = off_t_hat + cc;
+        let off_fx = off_fp + EXT_DEG;
+        let off_fz = off_fx + fx_len;
+        let off_anchor = off_fz + fz_len;
+        let off_dbl = off_anchor + anchor_len;
+
+        let mut coeffs = vec![Ext::ZERO; self.precoin_witness_len()];
+        let row_at = |tile: usize, r: usize| tile / self.tpc * COEF + tile % self.tpc * self.ell_s + r;
+
+        // [0..3] phi_in, phi_red, phi_out + FTILE blinds
+        for (tile, &tau) in p0.tau.iter().enumerate() {
+            let r0 = rho[0] * tau;
+            let r1 = rho[1] * tau;
+            for (r, &th) in p0.theta.iter().enumerate() {
+                let idx = row_at(tile, r);
+                coeffs[off_s_hat + idx] = coeffs[off_s_hat + idx] + r0 * th;
+                coeffs[off_s_red + idx] = coeffs[off_s_red + idx] + r1 * th;
+            }
+            let r2 = rho[2] * tau;
+            for (key, &ps) in p0.psi.iter().enumerate() {
+                let idx = (tile / self.tpc * self.ell + key) * self.tpc + tile % self.tpc;
+                coeffs[off_stored + idx] = coeffs[off_stored + idx] + r2 * ps;
+            }
+        }
+        for (r, &th) in p0.theta.iter().enumerate() {
+            let w0 = rho[0] * th;
+            let w1 = rho[1] * th;
+            for limb in 0..EXT_DEG {
+                coeffs[off_ftile + r * EXT_DEG + limb] = basis_mul(w0, limb);
+                coeffs[off_ftile + (self.ell_s + r) * EXT_DEG + limb] = basis_mul(w1, limb);
+            }
+        }
+        for (key, &ps) in p0.psi.iter().enumerate() {
+            let w2 = rho[2] * ps;
+            for limb in 0..EXT_DEG {
+                coeffs[off_ftile + (2 * self.ell_s + key) * EXT_DEG + limb] = basis_mul(w2, limb);
+            }
+        }
+
+        // [3] phi_fp
+        for (i, &eta) in p0.eta.iter().enumerate() {
+            coeffs[off_t_hat + i] = rho[3] * eta;
+        }
+        for limb in 0..EXT_DEG {
+            coeffs[off_fp + limb] = basis_mul(rho[3], limb);
+        }
+
+        // [4..6] st.ga[0] and st.gb[0] backward through the compression levels
+        let mut wa = vec![rho[4]];
+        let mut wb = vec![rho[5]];
+        for level in (1..=self.levels.len()).rev() {
+            let lv = &self.levels[level - 1];
+            let r = fold_challenge(&coins[level]);
+            let li = lagrange_at(lv.total, r);
+            let mut prev_a = vec![Ext::ZERO; lv.total * lv.size];
+            let mut prev_b = vec![Ext::ZERO; lv.total * lv.size];
+            for t in 0..lv.size {
+                for (i, &l) in li.iter().enumerate() {
+                    prev_a[i * lv.size + t] = wa[t] * l;
+                    prev_b[i * lv.size + t] = wb[t] * l;
+                }
+            }
+            if level == self.levels.len() {
+                let w_ra = prev_a[lv.n_in];
+                let w_rb = prev_b[lv.n_in];
+                for limb in 0..EXT_DEG {
+                    coeffs[off_fx + self.rows + limb] = basis_mul(w_ra, limb);
+                    coeffs[off_fx + self.rows + EXT_DEG + limb] = basis_mul(w_rb, limb);
+                }
+            }
+            prev_a.truncate(lv.n_in);
+            prev_b.truncate(lv.n_in);
+            wa = prev_a;
+            wb = prev_b;
+        }
+        for row in 0..self.rows {
+            coeffs[off_fx + row] = wa[row] * p0.gamma[row] + wb[row];
+        }
+
+        // [6] phi_z
+        for (i, &zeta) in p0.zeta.iter().enumerate() {
+            coeffs[off_fz + i] = rho[6] * zeta;
+        }
+        for limb in 0..EXT_DEG {
+            coeffs[off_fz + p0.zeta.len() + limb] = basis_mul(rho[6], limb);
+        }
+
+        // [7 .. 7 + keys] anchors
+        let share_len = self.tpc + z_elems;
+        for key in 0..self.keys {
+            let rk = rho[7 + key];
+            let arho = crate::anchor::rho(&coins[0], key, share_len);
+            for t in 0..self.tpc {
+                let idx = off_stored + key * self.tpc + t;
+                coeffs[idx] = coeffs[idx] + rk * arho[t];
+            }
+            for z in 0..z_elems {
+                let idx = off_fz + key * z_elems + z;
+                coeffs[idx] = coeffs[idx] + rk * arho[self.tpc + z];
+            }
+            for limb in 0..EXT_DEG {
+                coeffs[off_anchor + key * EXT_DEG + limb] = basis_mul(rk, limb);
+            }
+        }
+
+        // [7 + keys] phi_dbl
+        let rdbl = rho[7 + self.keys];
+        for (i, &d) in p0.delta.iter().enumerate() {
+            coeffs[off_dbl + i] = rdbl * d;
+        }
+        for limb in 0..EXT_DEG {
+            coeffs[off_dbl + p0.delta.len() + limb] = basis_mul(rdbl, limb);
+        }
+
+        coeffs
+    }
+
+    pub(crate) fn open_precoin(
+        &self,
+        plan: &Plan,
+        chain: &Chain,
+        who: Pid,
+        st: &PkState,
+        values: &[Ext],
+    ) -> Option<crate::ligero::PrecoinOpening> {
+        let pc = st.precoin.as_ref()?;
+        let coins = self.all_check_coins(plan, chain)?;
+        let p0 = self.pub0(&coins[0]);
+        let n0 = self.levels[0].products() * EXT_DEG;
+        let blind_dbl = ext_of(&st.ext[self.fam_dbl(0)][0][n0..n0 + EXT_DEG]);
+        let mut phi_dbl = blind_dbl;
+        let mut cursor = 0;
+        for l in 0..self.levels.len() {
+            let n = self.levels[l].products() * EXT_DEG;
+            for &v in &st.ext[self.fam_dbl(l)][0][..n] {
+                phi_dbl = phi_dbl + p0.delta[cursor].scale(v);
+                cursor += 1;
+            }
+        }
+        let last_coin = *coins.last()?;
+        let zeta_mr = Ext::sample_shake(b"pqtr/mpc/v2/pk-mr", &[&last_coin], self.total_mr_elems());
+        let blind_mr = ext_of(&st.ext[self.fam_mr_blind()][0]);
+        let phi_mr = st
+            .mul_recv
+            .iter()
+            .zip(&zeta_mr)
+            .fold(blind_mr, |a, (&v, z)| a + z.scale(v));
+
+        let transcript = self.precoin_transcript(&plan.session, &coins);
+        let bound = self.bound_check_slice(values, phi_dbl);
+        let rho = crate::ligero::binding_weights(&plan.session, who, &pc.root(), &transcript, &bound);
+        let coeffs = self.precoin_coeffs(&coins, &rho);
+        if cfg!(debug_assertions) {
+            let witness = self.precoin_witness(st);
+            let target = bound.iter().zip(&rho).fold(Ext::ZERO, |a, (&v, &r)| a + v * r);
+            let dot_val = witness
+                .iter()
+                .zip(&coeffs)
+                .fold(Ext::ZERO, |a, (&w, &c)| a + c.scale(w));
+            debug_assert_eq!(dot_val, target, "precoin linear map mismatch");
+        }
+        let mut opening = pc.open(&plan.session, who, &transcript, &bound, &coeffs);
+        opening.extra = vec![phi_dbl, phi_mr];
+        Some(opening)
     }
 }

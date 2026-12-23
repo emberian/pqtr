@@ -670,7 +670,7 @@ fn shares_leave_after_the_decision_and_open_from_the_record() {
     assert_eq!(block2.record().ratifies.len(), 5);
     for node in st.honest() {
         let key = node.app.keys.get(&slot).expect("opened from the record");
-        assert_eq!(Ok(*key), combine(&st.pool, won, &st.released(won)));
+        assert_eq!(Ok(key.clone()), combine(&st.pool, won, &st.released(won)));
     }
     st.assert_evidence_names_only(&[3, 4]);
 }
@@ -1044,7 +1044,7 @@ give prevote 0 from 0 1 2 5 3 to 0 1 2 5",
     st.vote(4, Kind::Precommit, 1, 0, Some(b.id()), vec![]);
     st.play("give precommit 0 from 0 1 2 5 3 to 0 1 2 5");
     let won = st.pool.setup.slots[st.slot(1, 0)];
-    let fast = st.node(0).app.fast_keys[&won];
+    let fast = st.node(0).app.fast_keys[&won].clone();
     let votes: Vec<Vote> = st
         .sim()
         .log
@@ -1275,7 +1275,7 @@ fn shares_recorded_far_apart_in_height_still_open_the_slot() {
     st.settle(first + 3, 13);
     let keys: Vec<PolyVec> = [0, 1, 5, 6]
         .iter()
-        .map(|&s| *st.node(s).app.key(&slot).expect("the slot opens"))
+        .map(|&s| st.node(s).app.key(&slot).expect("the slot opens").clone())
         .collect();
     assert!(keys.windows(2).all(|w| w[0] == w[1]));
     let pk = late.pool.public_key(0);
@@ -1469,7 +1469,7 @@ pub(crate) fn random_schedules(rounds: Option<u32>) {
                     assert!(opened.is_ok(), "seed {seed}");
                     let s = st.pool.setup.slots[slot];
                     for node in st.honest() {
-                        assert_eq!(node.app.key(&s).copied(), opened.ok(), "seed {seed}");
+                        assert_eq!(node.app.key(&s), opened.as_ref().ok(), "seed {seed}");
                     }
                     if released.is_empty() {
                         paths.0 += 1;
@@ -2116,10 +2116,10 @@ fn generation_and_release_share_one_chain() {
     let done = |s: &Sim<Releaser>| s.honest().all(|(_, n)| n.height() > from + 1);
     chain.sim.run(&mut Rng(1), 3, 1 << 22, done).unwrap();
     let slot = out.pool.setup.slots[0];
-    let key = chain.sim.nodes[0].as_ref().unwrap().app.keys[&slot];
+    let key = &chain.sim.nodes[0].as_ref().unwrap().app.keys[&slot];
     let pk = out.pool.public_key(0);
     let ct = encrypt_with(&pk, b"after generation", b"", &[4; 32]);
-    assert_eq!(decrypt(&pk, &key, &ct, b"").unwrap(), b"after generation");
+    assert_eq!(decrypt(&pk, key, &ct, b"").unwrap(), b"after generation");
 }
 
 /// What a caller can hand the public functions of the pool, the release and
@@ -2157,4 +2157,233 @@ fn public_functions_refuse_what_they_cannot_take() {
     // Data that is no list of shares is no release.
     assert_eq!(decode_vote_shares(&[1, 2, 3]), None);
     assert_eq!(outcome_item(7), 7u32.to_le_bytes().to_vec());
+}
+
+/// Across pools on one chain, a validator's `Releaser` remembers every dealer
+/// named in an earlier pool or generation and refuses any later pool whose
+/// dealer set includes an excluded seat.
+#[test]
+fn releaser_excludes_faulted_dealers_across_pools() {
+    let tag = "multi-pool-faults";
+    let (vks, keys) = roster(tag.as_bytes(), 7);
+    let mut chain = OnChain::new(CHAIN, vks.clone(), keys.clone());
+    let corrupt = [6 as Seat];
+
+    // Pool 0: seat 6 commits an oversized contribution, is named in pass 1,
+    // and the pool completes in pass 2 without seat 6 in the key.
+    let from0 = chain.height() + 14;
+    let setup0 = Arc::new(
+        Setup::new(
+            CHAIN,
+            1,
+            0,
+            vks.clone(),
+            (0..7).collect(),
+            slots(from0..from0 + 1, &[0]),
+        )
+        .unwrap(),
+    );
+    let world0 = World {
+        setup: setup0.clone(),
+        keys: keys.clone(),
+    };
+    let mut adv0 = Puppets::new(&world0, tag, &corrupt);
+    adv0.before = Box::new(|phase, view, vals| {
+        if phase == crate::dkg::Phase::Commit {
+            let mut x = Xof::new(&[b"oversized-pool0"]);
+            let long = |_: usize| Some(vec![8u32; 2 * KN]);
+            let d = crate::validator::Dealing::generate_with(
+                view.setup,
+                6,
+                &mut x,
+                &long,
+                &|_, _| None,
+                &|_, _| {},
+            );
+            puppet(vals, 6).dealing = Some(d);
+        }
+    });
+    let mut out0 = run_dkg_on(
+        &mut chain,
+        &setup0,
+        world0.honest_except(tag, &corrupt),
+        &mut adv0,
+        beacons("pool0"),
+    )
+    .unwrap();
+    assert_eq!(out0.pool.named, vec![6]);
+    for book in std::mem::take(&mut out0.books) {
+        let node = chain.sim.nodes[book.seat as usize].as_mut().unwrap();
+        let c = node.chain().clone();
+        node.app.add_pool(&c, out0.pool.clone(), book).unwrap();
+    }
+
+    // A later pool that still includes seat 6 among its dealers must be refused
+    // by every honest validator's Releaser.
+    let from1 = from0 + 20;
+    let bad_setup = Arc::new(
+        Setup::new(
+            CHAIN,
+            1,
+            1,
+            vks.clone(),
+            (0..7).collect(),
+            slots(from1..from1 + 1, &[0]),
+        )
+        .unwrap(),
+    );
+    let bad_world = World {
+        setup: bad_setup.clone(),
+        keys: keys.clone(),
+    };
+    let mut bad_out = run_dkg(
+        &bad_setup,
+        &keys,
+        bad_world.honest_except(tag, &[]),
+        &mut Silent,
+        beacons("pool1-bad"),
+    )
+    .unwrap();
+    for book in std::mem::take(&mut bad_out.books) {
+        if corrupt.contains(&book.seat) {
+            continue;
+        }
+        let node = chain.sim.nodes[book.seat as usize].as_mut().unwrap();
+        let c = node.chain().clone();
+        assert_eq!(
+            node.app
+                .add_pool(&c, bad_out.pool.clone(), book)
+                .err()
+                .map(|r| r.why),
+            Some(PoolError::ExcludedDealer),
+            "seat {} accepted a pool dealt by already-named dealer 6",
+            node.app.seat
+        );
+    }
+
+    // Next attempt on chain (1-pass pool with `dealers(7)` = 0..6): seat 5
+    // commits an oversized contribution, abandoning the pool and adding 5 to
+    // every Releaser's fault record.
+    let corrupt2 = [5 as Seat, 6 as Seat];
+    let dealers1 = chain.sim.nodes[0].as_ref().unwrap().app.dealers(7);
+    assert_eq!(dealers1, vec![0, 1, 2, 3, 4, 5]);
+    let from_ab = chain.height() + 20;
+    let setup_ab = Arc::new(
+        Setup::with_masks(
+            CHAIN,
+            1,
+            2,
+            vks.clone(),
+            dealers1,
+            slots(from_ab..from_ab + 1, &[0]),
+            4,
+            1,
+        )
+        .unwrap(),
+    );
+    let world_ab = World {
+        setup: setup_ab.clone(),
+        keys: keys.clone(),
+    };
+    let mut adv_ab = Puppets::new(&world_ab, tag, &corrupt2);
+    adv_ab.before = Box::new(|phase, view, vals| {
+        if phase == crate::dkg::Phase::Commit {
+            let mut x = Xof::new(&[b"oversized-pool-ab"]);
+            let long = |_: usize| Some(vec![8u32; 2 * KN]);
+            let d = crate::validator::Dealing::generate_with(
+                view.setup,
+                5,
+                &mut x,
+                &long,
+                &|_, _| None,
+                &|_, _| {},
+            );
+            puppet(vals, 5).dealing = Some(d);
+        }
+    });
+    let gone = run_dkg_on(
+        &mut chain,
+        &setup_ab,
+        world_ab.honest_except(tag, &corrupt2),
+        &mut adv_ab,
+        beacons("pool-ab"),
+    )
+    .err()
+    .expect("abandoned on seat 5");
+    assert_eq!(gone.stall, crate::dkg::Stall::Oversized);
+
+    // Every honest Releaser now excludes both 5 and 6, persists the record,
+    // and generates + accepts + releases pool 3 dealt by 0..5.
+    for s in 0..5usize {
+        assert_eq!(
+            chain.sim.nodes[s].as_ref().unwrap().app.dealers(7),
+            vec![0, 1, 2, 3, 4]
+        );
+    }
+    use pqtr_core::durable::{MemStore, Name, Record, Store};
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+    struct FaultKey;
+    impl Name for FaultKey {
+        fn name(&self) -> String {
+            "faults".into()
+        }
+        fn parse(name: &str) -> Option<Self> {
+            (name == "faults").then_some(FaultKey)
+        }
+    }
+    let mut store = MemStore::<FaultKey>::new();
+    chain.sim.nodes[0]
+        .as_ref()
+        .unwrap()
+        .app
+        .persist_faults(&mut Record::new(&mut store, FaultKey))
+        .unwrap();
+    let persisted = store.get(FaultKey).unwrap().unwrap();
+    assert_eq!(
+        crate::faults::FaultRecord::decode(&persisted)
+            .unwrap()
+            .dealers(7),
+        vec![0, 1, 2, 3, 4]
+    );
+
+    let from3 = chain.height() + 14;
+    let setup3 = Arc::new(
+        Setup::new(
+            CHAIN,
+            1,
+            3,
+            vks,
+            vec![0, 1, 2, 3, 4],
+            slots(from3..from3 + 1, &[0]),
+        )
+        .unwrap(),
+    );
+    let world3 = World {
+        setup: setup3.clone(),
+        keys,
+    };
+    let mut adv3 = Puppets::new(&world3, tag, &corrupt2);
+    let mut out3 = run_dkg_on(
+        &mut chain,
+        &setup3,
+        world3.honest_except(tag, &corrupt2),
+        &mut adv3,
+        beacons("pool3"),
+    )
+    .unwrap();
+    for book in std::mem::take(&mut out3.books) {
+        let node = chain.sim.nodes[book.seat as usize].as_mut().unwrap();
+        let c = node.chain().clone();
+        node.app.add_pool(&c, out3.pool.clone(), book).unwrap();
+        node.app.sessions = false;
+    }
+    let open: BTreeMap<Seat, Option<Hash>> = (0..7).map(|s| (s, None)).collect();
+    chain.close(&open);
+    let done = |s: &Sim<Releaser>| s.honest().all(|(_, n)| n.height() > from3 + 1);
+    chain.sim.run(&mut Rng(1), 3, 1 << 22, done).unwrap();
+    let slot3 = out3.pool.setup.slots[0];
+    let key3 = &chain.sim.nodes[0].as_ref().unwrap().app.keys[&slot3];
+    let pk3 = out3.pool.public_key(0);
+    let ct3 = encrypt_with(&pk3, b"clean rotation", b"", &[9; 32]);
+    assert_eq!(decrypt(&pk3, key3, &ct3, b"").unwrap(), b"clean rotation");
 }

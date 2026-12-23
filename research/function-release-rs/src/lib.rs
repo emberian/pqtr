@@ -256,6 +256,12 @@ pub fn coins(k: Field) -> usize {
     128usize.div_ceil(k.p.ilog2() as usize)
 }
 
+/// Extension field for the mode-`Bit` equilibrium certificate (`GF(8191^13)` at `p = 8191`,
+/// `8191^-13 ≈ 2^-169` soundness, 13 limbs = 169 bits ≈ 21.1 B).
+pub(crate) fn cert_ext(k: Field) -> Ext {
+    Ext::new(k, 136)
+}
+
 /// The board round of the answers to the owners, before the first opening.
 const ANSWERS: u32 = 0;
 /// Statement round of the batch's round 0. Preprocessing attempts use lower
@@ -321,17 +327,18 @@ impl Config {
             Some(c) => c.counts(b, self.max_units(), self.levels, self.fan).0,
             None => {
                 let search: usize = self.steps().iter().flatten().map(|s| (1 << s) - 1).sum();
-                search + Clamp::of(b).comparisons()
+                search + Clamp::of(2 * b).comparisons()
             }
         }
     }
-    /// Two products for each table lookup, the clamp's (and the coupled
-    /// search's), and the certificate's one per order.
+    /// Two products for each table lookup, one side-splitting product per
+    /// order, the clamp's (and the coupled search's), and the certificate's
+    /// one per order.
     fn triples(&self, b: usize) -> usize {
         let c = self.comparisons(b);
         let products = match self.coupling {
             Some(c) => c.counts(b, self.max_units(), self.levels, self.fan).1,
-            None => Clamp::of(b).products(),
+            None => b + Clamp::of(2 * b).products(),
         };
         2 * c + products + if self.mode == Mode::Bit { b } else { 0 }
     }
@@ -942,6 +949,7 @@ impl Engine {
         )
     }
 
+    #[cfg(test)]
     fn open_one(&mut self, label: &'static str, index: usize, row: &Row) -> Result<u32> {
         match self
             .open_round(vec![open(label, index, row.clone())])?

@@ -56,56 +56,65 @@ n      f     aligned, beta=352   aligned, beta=170   signs at 2^-128     proved 
 == Core-SVP for the chosen q: hand formula (primal uSVP only), then the lattice estimator ==
 estimator output: docs/c1/scripts/rerun/out/tske_crate.jsonl, tske_scale.jsonl, tske_passes.jsonl
 k=4:
-  ct (n=1024, m=1280, CBD2)                            hand beta=493 (144/131) | Core-SVP usvp 144.0 / dual-hybrid 140.2; MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
-  key, one honest dealer (n=m=1024, CBD2)              hand beta=493 (144/131) | Core-SVP usvp 144.0 / dual-hybrid 140.2; MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
-  key, hint volume heuristic sigma=0.9765              hand beta=491 (143/130) | Core-SVP usvp 143.4 / dual-hybrid 139.6; MATZOV min 164.5 (dual_hybrid, of 8 attacks that returned)
-  key, hint isotropic sigma=0.7353                     hand beta=466 (136/123) | Core-SVP usvp 136.1 / dual-hybrid 131.7; MATZOV min 156.1 (dual_hybrid, of 7 attacks that returned)
+  ct (n=1024, m=1280, CBD2)                            hand beta=493 (144/131) | Core-SVP usvp 144.0 (quantum 130.6) / dual-hybrid 140.2 (quantum 127.2); MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
+  key, one honest dealer (n=m=1024, CBD2)              hand beta=493 (144/131) | Core-SVP usvp 144.0 (quantum 130.6) / dual-hybrid 140.2 (quantum 127.2); MATZOV min 164.9 (dual_hybrid, of 8 attacks that returned)
+  key, hint volume heuristic sigma=0.9765              hand beta=491 (143/130) | Core-SVP usvp 143.4 (quantum 130.1) / dual-hybrid 139.6 (quantum 126.7); MATZOV min 164.5 (dual_hybrid, of 8 attacks that returned)
+  key, hint isotropic sigma=0.7353                     hand beta=466 (136/123) | Core-SVP usvp 136.1 (quantum 123.5) / dual-hybrid 131.7 (quantum 119.2); MATZOV min 156.1 (dual_hybrid, of 7 attacks that returned)
      share = 2560 B, ciphertext KEM part = 2720 B (u at 20 bits, v at 5 bits)
 k=5:
-  ct (n=1280, m=1536, CBD2)                            hand beta=654 (191/173) | Core-SVP usvp 191.0 / dual-hybrid 184.6
-  key, one honest dealer (n=m=1280, CBD2)              hand beta=654 (191/173) | Core-SVP usvp 191.0 / dual-hybrid 184.6
-  key, hint volume heuristic sigma=0.9765              hand beta=651 (190/173) | Core-SVP usvp 190.1 / dual-hybrid 183.8
-  key, hint isotropic sigma=0.7353                     hand beta=619 (181/164) | Core-SVP usvp 180.8 / dual-hybrid 173.1
+  ct (n=1280, m=1536, CBD2)                            hand beta=654 (191/173) | Core-SVP usvp 191.0 (quantum 173.3) / dual-hybrid 184.6 (quantum 167.5)
+  key, one honest dealer (n=m=1280, CBD2)              hand beta=654 (191/173) | Core-SVP usvp 191.0 (quantum 173.3) / dual-hybrid 184.6 (quantum 167.5)
+  key, hint volume heuristic sigma=0.9765              hand beta=651 (190/173) | Core-SVP usvp 190.1 (quantum 172.5) / dual-hybrid 183.8 (quantum 166.7)
+  key, hint isotropic sigma=0.7353                     hand beta=619 (181/164) | Core-SVP usvp 180.8 (quantum 164.0) / dual-hybrid 173.1 (quantum 156.9)
      share = 3200 B, ciphertext KEM part = 3360 B (u at 20 bits, v at 5 bits)
-k=4, lowest Core-SVP over the four instances, estimator: 131.7
-  key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=25076) | Core-SVP lattice 386.3; MATZOV min 400.6 (lattice, of 1 attacks that returned)
+k=4, lowest Core-SVP over the four instances, estimator: 131.7 classical / 119.2 quantum
+k=5, lowest Core-SVP over the four instances, estimator: 173.1 classical / 156.9 quantum
+  key uniqueness, SIS (n=1024, m=2048, norm 2*B_x=25076) | Core-SVP lattice 386.3 (quantum 350.6); MATZOV min 400.6 (lattice, of 1 attacks that returned)
 
-== a contribution with the hints of 1, 2 and 3 projection passes (Core-SVP attacks only) ==
-  1 hint set, isotropic sigma=0.7353                                             | Core-SVP usvp 136.1 / dual-hybrid 131.7
-  1 hint set, matrices chosen among 2^64, isotropic sigma=0.6850                 | Core-SVP usvp 134.3 / dual-hybrid 129.9
-  2 hint sets, isotropic sigma=0.6995                                            | Core-SVP usvp 134.9 / dual-hybrid 130.5
-  2 hint sets, matrices chosen among 2^64, isotropic sigma=0.6519                | Core-SVP usvp 133.2 / dual-hybrid 128.8
-  3 hint sets, isotropic sigma=0.6733                                            | Core-SVP usvp 134.0 / dual-hybrid 129.7
-  3 hint sets, matrices chosen among 2^64, isotropic sigma=0.6278                | Core-SVP usvp 132.3 / dual-hybrid 127.8
-target: 128 bits on the right-hand rows (matrices chosen among 2^64), the lower of the two attacks (TARGET_BITS, HINT_BITS)
-the crate's default is 2 passes (MASKS); the protocol has phases for 3 (MAX_MASKS), and Setup refuses 3 as under the target
+== a contribution with the hints of 1, 2 and 3 projection passes (Core-SVP attacks only: classical 0.292*beta / quantum 0.265*beta) ==
+  1 hint set, isotropic sigma=0.7353                                             | Core-SVP usvp 136.1 (quantum 123.5) / dual-hybrid 131.7 (quantum 119.2)
+  1 hint set, matrices chosen among 2^64, isotropic sigma=0.6850                 | Core-SVP usvp 134.3 (quantum 121.9) / dual-hybrid 129.9 (quantum 117.9)
+  2 hint sets, isotropic sigma=0.6995                                            | Core-SVP usvp 134.9 (quantum 122.4) / dual-hybrid 130.5 (quantum 118.5)
+  2 hint sets, matrices chosen among 2^64, isotropic sigma=0.6519                | Core-SVP usvp 133.2 (quantum 120.8) / dual-hybrid 128.8 (quantum 116.9)
+  3 hint sets, isotropic sigma=0.6733                                            | Core-SVP usvp 134.0 (quantum 121.6) / dual-hybrid 129.7 (quantum 117.7)
+  3 hint sets, matrices chosen among 2^64, isotropic sigma=0.6278                | Core-SVP usvp 132.3 (quantum 120.0) / dual-hybrid 127.8 (quantum 115.8)
+k=4 target: 128.0 classical bits on the right-hand rows (matrices chosen among 2^64), the lower of the two attacks (TARGET_BITS, HINT_BITS; quantum HINT_QUANTUM_BITS is 117.9 / 116.9 / 115.8)
+the crate's default is k=4 with 2 passes (MASKS); the protocol has phases for 3 (MAX_MASKS), and Setup refuses 3 at k=4 as under 128.0 classical bits
+k=5 quantum-parity profile (Rank::K5, >= 150.0 quantum Core-SVP bits = ML-KEM-768 parity):
+  m = 2560, E||v||^2 = 892928, BV2 = 2232320; q = 737281 carries every validator dealing up to n = 1868, full 2f threshold up to n = 2457
+  k=5, 1 hint set, isotropic sigma=0.7063                                        | Core-SVP usvp 179.6 (quantum 163.0) / dual-hybrid 171.8 (quantum 155.8)
+  k=5, 1 hint set, matrices chosen among 2^64, isotropic sigma=0.6582            | Core-SVP usvp 177.2 (quantum 160.9) / dual-hybrid 169.4 (quantum 153.7)
+  k=5, 2 hint sets, isotropic sigma=0.6720                                       | Core-SVP usvp 177.8 (quantum 161.4) / dual-hybrid 170.0 (quantum 154.2)
+  k=5, 2 hint sets, matrices chosen among 2^64, isotropic sigma=0.6266           | Core-SVP usvp 175.8 (quantum 159.5) / dual-hybrid 167.7 (quantum 152.1)
+  k=5, 3 hint sets, isotropic sigma=0.6470                                       | Core-SVP usvp 176.7 (quantum 160.3) / dual-hybrid 168.8 (quantum 153.2)
+  k=5, 3 hint sets, matrices chosen among 2^64, isotropic sigma=0.6038           | Core-SVP usvp 174.6 (quantum 158.5) / dual-hybrid 165.9 (quantum 150.5)
 
 == other parameter points (Core-SVP attacks only) ==
-  k=4 q=737281 key, hint isotropic sigma=0.6850                  hand beta=460 (134) | Core-SVP usvp 134.3 / dual-hybrid 129.9
-  k=4 q=737281 key, hint isotropic sigma=0.6784                  hand beta=459 (134) | Core-SVP usvp 134.0 / dual-hybrid 129.9; MATZOV min 154.2 (dual_hybrid, of 7 attacks that returned)
-  k=4 q=737281 key, hint isotropic sigma=0.6249                  hand beta=452 (132) | Core-SVP usvp 132.0 / dual-hybrid 127.5
-  k=4 q=557057 ct (n=1024, m=1280, CBD2)                         hand beta=506 (148) | Core-SVP usvp 147.8 / dual-hybrid 143.7
-  k=4 q=557057 key, one honest dealer (n=m=1024, CBD2)           hand beta=506 (148) | Core-SVP usvp 147.8 / dual-hybrid 143.7
-  k=4 q=557057 key, hint isotropic sigma=0.7353                  hand beta=478 (140) | Core-SVP usvp 139.6 / dual-hybrid 134.6
-  k=4 q=557057 key, hint isotropic sigma=0.6850                  hand beta=472 (138) | Core-SVP usvp 137.8 / dual-hybrid 132.7
-  k=4 q=557057 key, hint isotropic sigma=0.7622                  hand beta=481 (140) | Core-SVP usvp 140.4 / dual-hybrid 135.4
-  k=4 q=557057 key, hint isotropic sigma=0.7143                  hand beta=475 (139) | Core-SVP usvp 138.7 / dual-hybrid 133.8
-  k=4 q=638977 ct (n=1024, m=1280, CBD2)                         hand beta=500 (146) | Core-SVP usvp 146.0 / dual-hybrid 141.9
-  k=4 q=638977 key, hint isotropic sigma=0.6565                  hand beta=462 (135) | Core-SVP usvp 134.9 / dual-hybrid 130.4
-  k=4 q=638977 key, hint isotropic sigma=0.6022                  hand beta=455 (133) | Core-SVP usvp 132.9 / dual-hybrid 127.7
-  k=4 q=638977 key, hint isotropic sigma=0.7353                  hand beta=472 (138) | Core-SVP usvp 137.8 / dual-hybrid 133.0
-  k=4 q=638977 key, hint isotropic sigma=0.6850                  hand beta=466 (136) | Core-SVP usvp 136.1 / dual-hybrid 131.2
-  k=4 q=786433 ct (n=1024, m=1280, CBD2)                         hand beta=490 (143) | Core-SVP usvp 143.1 / dual-hybrid 139.4
-  k=4 q=786433 key, hint isotropic sigma=0.7353                  hand beta=463 (135) | Core-SVP usvp 135.2 / dual-hybrid 131.1
-  k=4 q=786433 key, hint isotropic sigma=0.6850                  hand beta=457 (133) | Core-SVP usvp 133.4 / dual-hybrid 129.4
-  k=4 q=2572289 ct (n=1024, m=1280, CBD2)                        hand beta=442 (129) | Core-SVP usvp 129.1 / dual-hybrid 126.1
-  k=4 q=2572289 key, hint isotropic sigma=0.6784                 hand beta=413 (121) | Core-SVP usvp 120.6 / dual-hybrid 116.9
-  k=5 q=2572289 ct (n=1280, m=1536, CBD2)                        hand beta=588 (172) | Core-SVP usvp 171.7 / dual-hybrid 166.8
-  k=5 q=2572289 key, hint isotropic sigma=0.6784                 hand beta=552 (161) | Core-SVP usvp 161.2 / dual-hybrid 155.1
-  k=4 q=3588097 ct (n=1024, m=1280, CBD2)                        hand beta=429 (125) | Core-SVP usvp 125.3 / dual-hybrid 122.8
-  k=4 q=3588097 key, hint isotropic sigma=0.6784                 hand beta=402 (117) | Core-SVP usvp 117.4 / dual-hybrid 114.4
-  k=5 q=3588097 ct (n=1280, m=1536, CBD2)                        hand beta=573 (167) | Core-SVP usvp 167.3 / dual-hybrid 162.7
-  k=5 q=3588097 key, hint isotropic sigma=0.6784                 hand beta=538 (157) | Core-SVP usvp 157.1 / dual-hybrid 151.1
+  k=4 q=737281 key, hint isotropic sigma=0.6850                  hand beta=460 (134/122) | Core-SVP usvp 134.3 (quantum 121.9) / dual-hybrid 129.9 (quantum 117.9)
+  k=4 q=737281 key, hint isotropic sigma=0.6784                  hand beta=459 (134/122) | Core-SVP usvp 134.0 (quantum 121.6) / dual-hybrid 129.9 (quantum 117.9); MATZOV min 154.2 (dual_hybrid, of 7 attacks that returned)
+  k=4 q=737281 key, hint isotropic sigma=0.6249                  hand beta=452 (132/120) | Core-SVP usvp 132.0 (quantum 119.8) / dual-hybrid 127.5 (quantum 115.5)
+  k=4 q=557057 ct (n=1024, m=1280, CBD2)                         hand beta=506 (148/134) | Core-SVP usvp 147.8 (quantum 134.1) / dual-hybrid 143.7 (quantum 129.8)
+  k=4 q=557057 key, one honest dealer (n=m=1024, CBD2)           hand beta=506 (148/134) | Core-SVP usvp 147.8 (quantum 134.1) / dual-hybrid 143.7 (quantum 129.8)
+  k=4 q=557057 key, hint isotropic sigma=0.7353                  hand beta=478 (140/127) | Core-SVP usvp 139.6 (quantum 126.7) / dual-hybrid 134.6 (quantum 121.9)
+  k=4 q=557057 key, hint isotropic sigma=0.6850                  hand beta=472 (138/125) | Core-SVP usvp 137.8 (quantum 125.1) / dual-hybrid 132.7 (quantum 120.3)
+  k=4 q=557057 key, hint isotropic sigma=0.7622                  hand beta=481 (140/127) | Core-SVP usvp 140.4 (quantum 127.5) / dual-hybrid 135.4 (quantum 122.7)
+  k=4 q=557057 key, hint isotropic sigma=0.7143                  hand beta=475 (139/126) | Core-SVP usvp 138.7 (quantum 125.9) / dual-hybrid 133.8 (quantum 121.4)
+  k=4 q=638977 ct (n=1024, m=1280, CBD2)                         hand beta=500 (146/132) | Core-SVP usvp 146.0 (quantum 132.5) / dual-hybrid 141.9 (quantum 128.8)
+  k=4 q=638977 key, hint isotropic sigma=0.6565                  hand beta=462 (135/122) | Core-SVP usvp 134.9 (quantum 122.4) / dual-hybrid 130.4 (quantum 117.7)
+  k=4 q=638977 key, hint isotropic sigma=0.6022                  hand beta=455 (133/121) | Core-SVP usvp 132.9 (quantum 120.6) / dual-hybrid 127.7 (quantum 115.8)
+  k=4 q=638977 key, hint isotropic sigma=0.7353                  hand beta=472 (138/125) | Core-SVP usvp 137.8 (quantum 125.1) / dual-hybrid 133.0 (quantum 120.6)
+  k=4 q=638977 key, hint isotropic sigma=0.6850                  hand beta=466 (136/123) | Core-SVP usvp 136.1 (quantum 123.5) / dual-hybrid 131.2 (quantum 118.7)
+  k=4 q=786433 ct (n=1024, m=1280, CBD2)                         hand beta=490 (143/130) | Core-SVP usvp 143.1 (quantum 129.8) / dual-hybrid 139.4 (quantum 126.4)
+  k=4 q=786433 key, hint isotropic sigma=0.7353                  hand beta=463 (135/123) | Core-SVP usvp 135.2 (quantum 122.7) / dual-hybrid 131.1 (quantum 118.5)
+  k=4 q=786433 key, hint isotropic sigma=0.6850                  hand beta=457 (133/121) | Core-SVP usvp 133.4 (quantum 121.1) / dual-hybrid 129.4 (quantum 117.4)
+  k=4 q=2572289 ct (n=1024, m=1280, CBD2)                        hand beta=442 (129/117) | Core-SVP usvp 129.1 (quantum 117.1) / dual-hybrid 126.1 (quantum 114.2)
+  k=4 q=2572289 key, hint isotropic sigma=0.6784                 hand beta=413 (121/109) | Core-SVP usvp 120.6 (quantum 109.4) / dual-hybrid 116.9 (quantum 105.7)
+  k=5 q=2572289 ct (n=1280, m=1536, CBD2)                        hand beta=588 (172/156) | Core-SVP usvp 171.7 (quantum 155.8) / dual-hybrid 166.8 (quantum 151.3)
+  k=5 q=2572289 key, hint isotropic sigma=0.6784                 hand beta=552 (161/146) | Core-SVP usvp 161.2 (quantum 146.3) / dual-hybrid 155.1 (quantum 140.7)
+  k=4 q=3588097 ct (n=1024, m=1280, CBD2)                        hand beta=429 (125/114) | Core-SVP usvp 125.3 (quantum 113.7) / dual-hybrid 122.8 (quantum 111.3)
+  k=4 q=3588097 key, hint isotropic sigma=0.6784                 hand beta=402 (117/107) | Core-SVP usvp 117.4 (quantum 106.5) / dual-hybrid 114.4 (quantum 103.1)
+  k=5 q=3588097 ct (n=1280, m=1536, CBD2)                        hand beta=573 (167/152) | Core-SVP usvp 167.3 (quantum 151.8) / dual-hybrid 162.7 (quantum 147.6)
+  k=5 q=3588097 key, hint isotropic sigma=0.6784                 hand beta=538 (157/143) | Core-SVP usvp 157.1 (quantum 142.6) / dual-hybrid 151.1 (quantum 137.0)
 first three rows: this mask with a matrix chosen among 2^64 (sigma=0.6850); a mask of 40 (0.6784), and it with such a matrix (0.6249)
 q = 557057 carries n = 1000 with every validator dealing, at sigma_y up to 51 (sigma=0.7622, ground 0.7143)
 q = 638977 carries n = 2000 only with a mask of sigma_y <= 37.7 (sigma=0.6565, ground 0.6022), and n = 1514 at this mask; q = 786433 carries n = 2293 at this mask
@@ -114,8 +123,11 @@ q = 2572289 and 3588097 are what signs alone, bounded by their 2^-128 tail, woul
 == sizes per key by roster (bytes; every validator deals; one slot of a large pool) ==
 n      q        k  dealer sends each receiver   dealer sends in all   dealer posts   release share   ciphertext
 100    737281   4  6069                         0.61 MB               4316           2891            2808
+100    737281   5  7349                         0.73 MB               4956           3531            3448
 1000   557057   4  6165                         6.17 MB               16316          2891            2808
 1000   737281   4  6165                         6.17 MB               16316          2891            2808
+1000   737281   5  7445                         7.45 MB               16956          3531            3448
+1868   737281   5  7477                         13.97 MB              28516          3531            3448
 2000   737281   4  6197                         12.39 MB              29636          2891            2808
 2000   3588097  5  8185                         16.37 MB              33262          3851            3768
 (dealer posts: t, a root, the release fingerprint of 2f+1 elements of Z_q^8 and the projection; the three polynomials

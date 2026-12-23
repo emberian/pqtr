@@ -99,13 +99,13 @@ Output $p=\mathit{pre}$.
 
 **Beaver product** (`products_and`) of $[x],[y]$ with a triple: open $d=x-a$, $e=y-b$; $[xy]=[ab]+d[b]+e[a]+de$.
 
-**Fills** (`clamp`, `allocate`; since 23 December, see §12). Over the live tickets in ticket order $o=0..B-1$ put $[R_o]=\sum_{o'}([\mathit{sup}_{o'}]-[\mathit{strict}_{o'}])-\sum_{o'<o}[\mathit{at}_{o'}]$, the units left when $o$'s turn comes, and $M_B=0$. Cut the slots into $m=\lceil B/s\rceil$ blocks of $s=\lceil\sqrt B\,\rceil$ (the last possibly short); slot $o$ is place $o\bmod s$ of block $\lfloor o/s\rfloor$.
+**Fills** (`clamp`, `allocate`; since 23 December, see §12). Over the live tickets in ticket order $o=0..B-1$, split each order's marginal units $[\mathit{at}_o]$ into real sell supply $[y_o^{\rm sell}]=[\mathit{at}_o]\cdot[\varsigma_o]$ (one Beaver product per order, label `side`) and real buy demand $[y_o^{\rm buy}]=[\mathit{at}_o]-[y_o^{\rm sell}]$. Starting from $[\mathit{left}]=\sum_{o'}([\mathit{sup}_{o'}]-[\mathit{strict}_{o'}])=A_\le(p^\star)-B_>(p^\star)$, form the non-increasing length-$2B$ residual sequence $[R_0],\dots,[R_{2B-1}]$ that subtracts $[y_o^{\rm buy}]$ in forward slot order $o=0..B-1$ first and $[y_o^{\rm sell}]$ in reverse slot order $o=B-1..0$ second, with $M_{2B}=0$ (or $2B+1$ entries with $M_{2B}$ computed when free disposal at price $0$ applies). Cut the $2B$ places into $m=\lceil 2B/s\rceil$ blocks of $s=\lceil\sqrt{2B}\,\rceil$ (the last possibly short); place $k$ is offset $k\bmod s$ of block $\lfloor k/s\rfloor$.
 1. $[u_j]=$ C3 on $[R_{js}]$ with bound $BQ$ for every block $j$, not opened (labels `block`, `block-high`, `block-low`). $[e_j]=[u_j]-[u_{j+1}]$, with $[u_m]=0$.
-2. In one round, $[P_o]=[e_{\lfloor o/s\rfloor}]\cdot[R_o]$ for every slot (`select`); $[\bar R_q]=\sum_{o\equiv q}[P_o]$ for each place $q<s$.
+2. In one round, $[P_k]=[e_{\lfloor k/s\rfloor}]\cdot[R_k]$ for every place (`select`); $[\bar R_q]=\sum_{k\equiv q}[P_k]$ for each offset $q<s$.
 3. $[v_q]=$ C3 on $[\bar R_q]$ with bound $BQ$ for $q=1..s-1$, not opened (`slot`, `slot-high`, `slot-low`).
-4. In one round, for every slot $o$ in block $j$ at place $q$: $[u_{j+1}]\cdot[R_o]$ unless $j$ is the last block (`keep`), and $[v_q]\cdot[P_o]$ unless $q=0$ (`clip`). $[M_o]$ is their sum, with $[P_o]$ in place of the second product when $q=0$.
-5. $[c_o]=[\mathit{strict}_o]+[M_o]-[M_{o+1}]$.
-- *Bit* (unit orders): in one round, the Beaver differences of $(c_o-\mathit{strict}_o)(\mathit{at}_o-(c_o-\mathit{strict}_o))$ and the coins; with nonzero weights $\gamma$ expanded from the coins, open $\mathit{cert}=\gamma_0\sum_o(c_o-\mathit{sup}_o)+\sum_o\gamma_o(c_o-\mathit{strict}_o)(\mathit{at}_o-c_o+\mathit{strict}_o)$ and stop with an error if it is not zero.
+4. In one round, for every place $k$ in block $j$ at offset $q$: $[u_{j+1}]\cdot[R_k]$ unless $j$ is the last block (`keep`), and $[v_q]\cdot[P_k]$ unless $q=0$ (`clip`). $[M_k]$ is their sum, with $[P_k]$ in place of the second product when $q=0$.
+5. $[c_o]=[\mathit{strict}_o]+([M_o]-[M_{o+1}])+([M_{2B-1-o}]-[M_{2B-o}])$: all crossing volume $\min(B(p^\star),A(p^\star))$ trades, the shorter side at $p^\star$ fills $100\%$, and forward slot priority rations only the longer side (earlier-slot buyers acquire $[M_o]-[M_{o+1}]$ first; earlier-slot sellers have $[M_{2B-1-o}]-[M_{2B-o}]=0$ unsold buy-back so they sell first).
+- *Bit* (unit orders): in one round, the Beaver differences of $(c_o-\mathit{strict}_o)(\mathit{at}_o-(c_o-\mathit{strict}_o))$ and the coins; with nonzero extension-field weights $\gamma_0,\gamma_o\in\mathbb K^\times$ ($\mathbb K=\mathrm{GF}(P^d)$, $d=13$ at $P=8191$, soundness $(P^d-1)^{-1}\approx2^{-169}$, $13$ limbs $\approx21.1\text{ B}$) expanded from the coins, open all $d$ limbs of $\mathit{cert}=\gamma_0\sum_o(c_o-\mathit{sup}_o)+\sum_o\gamma_o(c_o-\mathit{strict}_o)(\mathit{at}_o-c_o+\mathit{strict}_o)\in\mathbb K$ and stop with an error if any limb is nonzero.
 - Open $z_o=c_o+\pi_o$ for every live $o$.
 
 Before 23 December mode `Value` opened $z_o=\mathit{at}_o\mathit{turn}_o+\pi_o$, with $\mathit{turn}_o=R_o$, and the owner clamped; mode `Bit` ran C3 on every $R_o$. The first let two owners around a third read its quantity (§7.2); both are replaced by the steps above, which are the same in both modes.
@@ -114,14 +114,14 @@ Before 23 December mode `Value` opened $z_o=\mathit{at}_o\mathit{turn}_o+\pi_o$,
 
 **Ending and stopping.** The batch ends when the last round, the one of the $z_o$, has decoded. Only then does the protocol output anything: the price to everyone, and to each owner its result. If the batch stops, in whatever round and in either mode, honest parties output that it stopped and nothing else, and the validators erase the stock and every row computed from it, so it cannot be resumed [READ `Config::simulate`, `Engine::run`, `batch`, `allocate` at 5a3afb6: `simulate` returns the error alone, and the padded results are recorded only after `open_all` has decoded the whole last round]. The posts made before a stop stay on the board, and anyone can decode those openings that have $2f+1$ agreeing posts. That is public data and part of the adversary's view, not an output. `Config::trial`, the interface for the demo, returns that record, with the price if the search had ended, beside the error.
 
-**Rounds.** One per scaled digit, three per step, and for the fills seven: two for each of the clamp's two sets of comparisons, its two rounds of products, and the results; mode `Bit` adds two (the certificate's products with the coins, and the certificate). For $B=1$ there is one block of one slot and the second set of comparisons is empty.
+**Rounds.** One per scaled digit, three per step, and for the fills eight: one for `side`, two for each of the clamp's two sets of comparisons, its two rounds of products, and the results; mode `Bit` adds two (the certificate's products with the coins, and the $d$-limb extension certificate).
 
 ## 3. The ideal functionality $\mathcal F_{\rm price}^{\rm mode}$
 
 0. *Before the decision.* When a ticket is reserved, the adversary learns it with everything the chain shows of it: its place in the order, its one-time holder key, funding reference and contact. It learns when a ticket has a string. At most $B_{\max}$ tickets are reserved, with $2\max(B_{\max},1)\,Q+1\le P$; further reservations are refused. (The code returns `Invalid` for a whole batch above the cap, so the chain has to refuse them.)
 1. Each honest owner of a reserved ticket gives a well-formed order. The simulator gives, for each corrupted owner's ticket, a well-formed order or $\bot$; and it may name honest tickets to blank. It learns nothing about an order by doing so.
-2. $R$ is the set of tickets with $\bot$, blanked, or not reserved; the book is the rest in ticket order, $B$ its size. Compute $p^\star$, $\mathit{left}=S-D_>(p^\star)$, $\mathit{turn}_o=\mathit{left}-\sum_{o'<o}q_{o'}[L_{o'}=p^\star]$.
-3. Give everyone $(B,R,p^\star)$. Give the owner of each live $o$ its fill $y_o=q_o[L_o>p^\star]+[L_o=p^\star]\min(\max(\mathit{turn}_o,0),q_o)$, in both modes. (Until 23 December mode `Value` gave $[L_o=p^\star]\,q_o\,\mathit{turn}_o\in\mathbb F$ instead. That is what the code opened, so the simulation went through, and it is the leak of §7.2: the functionality had been written to fit it.)
+2. $R$ is the set of tickets with $\bot$, blanked, or not reserved; the book is the rest in ticket order, $B$ its size. Compute $p^\star$, $\mathit{left}=S-D_>(p^\star)=A_\le(p^\star)-B_>(p^\star)$, forward buyer turns $\mathit{turn}_o^{\rm buy}=\mathit{left}-\sum_{o'<o}q_{o'}[L_{o'}=p^\star\wedge\varsigma_{o'}=0]$, and reverse seller buy-back turns $\mathit{turn}_o^{\rm sell}=\mathit{left}-B_=(p^\star)-\sum_{o'>o}q_{o'}[L_{o'}=p^\star\wedge\varsigma_{o'}=1]$.
+3. Give everyone $(B,R,p^\star)$. Give the owner of each live $o$ its post-clearing holding $y_o=q_o[L_o>p^\star]+[L_o=p^\star\wedge\varsigma_o=0]\min(\max(\mathit{turn}_o^{\rm buy},0),q_o)+[L_o=p^\star\wedge\varsigma_o=1]\min(\max(\mathit{turn}_o^{\rm sell},0),q_o)$, in both modes (buyers trade $y_o$ units; sellers trade $q_o-y_o$ units, so full crossing volume $\min(B_\ge(p^\star),A_\le(p^\star))$ trades). (Until 23 December mode `Value` gave $[L_o=p^\star]\,q_o\,\mathit{turn}_o\in\mathbb F$ instead. That is what the code opened, so the simulation went through, and it is the leak of §7.2: the functionality had been written to fit it.)
 
 There is no abort, given that $2f+1$ honest validators hold shares. With delivery in time the simulator blanks no honest ticket.
 
@@ -207,12 +207,12 @@ $$u_{j+1}R_o+(q=0\ ?\ P_o : v_qP_o)=\max(R_o,0).$$
 | 4 | $c=\mathit{ex}_h+r$, each comparison of the search | step | masked | that table's $r$; $\mathit{ex}_h=E(\lambda_j(h))$ |
 | 5 | $d,e$ of a product inside C3 | step | masked | the triple's $a,b$; the factors are table sums fixed by $r$ and $c$ |
 | 6 | sign $\sigma$ at value $h$ of digit $j$ | step | determined | $[\lambda_j(h)<p^\star]$ (Lemmas 7(a), 8(a)); $h$ follows from earlier signs |
-| 7 | $c=R_{js}+r$ of each block's comparison, and the $d,e$ inside | fills | masked | that table's $r$; the triples' $a,b$ |
-| 8 | $d,e$ of $e_j\cdot R_o$ (`select`) | fills | masked | the triple's $a,b$ |
-| 9 | $c=\bar R_q+r$ of each place's comparison, the $d,e$ inside, and the $d,e$ of $u_{j+1}R_o$ and $v_qP_o$ (`keep`, `clip`) | fills | masked | $r$; $a,b$ |
+| 7 | $d,e$ of $\mathit{at}_o\cdot\varsigma_o$ (`side`), $c=R_{js}+r$ of each block's comparison, and the $d,e$ inside | fills | masked | the triples' $a,b$; that table's $r$ |
+| 8 | $d,e$ of $e_j\cdot R_k$ (`select`) | fills | masked | the triple's $a,b$ |
+| 9 | $c=\bar R_q+r$ of each place's comparison, the $d,e$ inside, and the $d,e$ of $u_{j+1}R_k$ and $v_qP_k$ (`keep`, `clip`) | fills | masked | $r$; $a,b$ |
 | 10 | `Bit`: coins | fills | masked | the coin itself ($\phi=0$) |
 | 11 | `Bit`: $d,e$ of the certificate's products | fills | masked | $a,b$ |
-| 12 | `Bit`: $\mathit{cert}$ | fills | determined | $0$ (Theorem 3(d)) |
+| 12 | `Bit`: $\mathit{cert}\in\mathbb K=\mathrm{GF}(P^d)$ ($d$ limbs) | fills | determined | $0^d$ (Theorem 3(d)) |
 | 13 | $z_o$, honest owner | fills | masked | $\pi_o$ |
 | 14 | $z_o$, corrupted owner | fills | determined | $y_o+\pi_o$: its ideal output and its own pad |
 
@@ -273,7 +273,7 @@ $\mathcal S$ samples exactly this, so the views are identically distributed. The
 3. *Owners.* An owner needs $2f+1$ agreeing answers and its cell on chain before the close; otherwise its ticket is blank. Nothing about its order is exposed, but whoever can cut owners off can thin a batch (Theorem 2(e) then applies to the thin batch).
 4. *The chain.* One decision, one string per ticket.
 
-**The certificate under faulty preprocessing**, outside the assumptions: unchanged from the earlier manuscript. If some term is nonzero the certificate opens $0$ with probability at most $1/(P-1)$ over the weights; it does not check ticket priority or that the price is the least one.
+**The certificate under faulty preprocessing**, outside the assumptions: if some conservation or argmax term is nonzero in $\mathbb F$, the degree-$d$ extension certificate in $\mathbb K=\mathrm{GF}(P^d)$ ($d=13$ at $P=8191$) opens $0^d$ with probability at most $1/(P^d-1)\approx8191^{-13}\approx2^{-169}$ over the weights; it does not check ticket priority or that the price is the least one.
 
 ## 7. What the price says (Theorem 2)
 
@@ -608,6 +608,8 @@ The fills are now computed inside (§2, Lemmas 13 and 14) and the functionality 
 | Spares are sized to the batch | A chance shortage was likelier than $10^{-7}$ for the largest batches; now at most $2^{-24}$ for all, §8.2; no security effect | landed, 2664a08 |
 
 | The fill is computed inside, $c_o=\mathit{strict}_o+\max(R_o,0)-\max(R_{o+1},0)$ by a hidden block search, in both modes; the owner reads its fill | In mode `Value` each owner at the price learned the units left at its turn, and two owners on either side of a victim's ticket read its quantity exactly (§7.2, finding 13 of the 23 December audit); the functionality had been written to state the leak | landed 23 December; the mechanization lags (§11.6) |
+| Side-aware crossing priority at $p^\star$ (`side` product $[y_o^{\rm sell}]=[\mathit{at}_o\varsigma_o]$ + length-$2B$ `[forward buyers, reverse sellers]` clamp) | Side-blind buy-back priority at $p^\star$ let a seller in Slot 0 buy back its own unit ahead of a crossing buyer in Slot 1 at the same limit, causing zero trade between willing crossing orders; now full $\min(B_\ge(p^\star),A_\le(p^\star))$ trades, the shorter side fills $100\%$, and forward slot order rations only the longer side | landed 23 December |
+| Mode-`Bit` fill-only equilibrium certificate lifted from $\mathbb F_{8191}$ to $\mathbb F_{8191^{13}}$ (`Ext::new(k, 136)`, 13 limbs $\approx 21.1\text{ B}$) | Base-field weights had cancellation error $1/8190\approx2^{-13}$; nonzero weights in $\mathbb F_{8191^{13}}^\times$ reduce certificate soundness error to $(8191^{13}-1)^{-1}\approx2^{-169}$ in the same round | landed 23 December |
 
 Until 23 December nothing in the clearing itself (`clear.rs`, `lib.rs`) had to change for Theorems 1 and 3; the clamp is the first change there, and it changes the functionality, not only the code.
 

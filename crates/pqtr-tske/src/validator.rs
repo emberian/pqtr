@@ -40,9 +40,7 @@ use crate::dkg::{
     tie_commitment, tie_leaf,
 };
 use crate::field::{Fp, Xof, add, from_i64, reduce};
-use crate::params::{
-    CANDIDATES, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, ROWS, SLOT_BASE, Seat, Setup,
-};
+use crate::params::{CANDIDATES, ETA, ETA_Y, FP, N, OFF_S, ROWS, Seat, Setup};
 use crate::ring::{PolyVec, mat_vec, ntt, vec_add};
 use pqtr_core::Hash;
 use pqtr_core::merkle::{Path, Tree};
@@ -158,10 +156,16 @@ impl Dealing {
                     shares[j * coords + c] = buf[j];
                 }
             };
+        let (kn, off_y0, off_mu, slot_base) = (
+            setup.kn(),
+            setup.off_y0(),
+            setup.off_mu(),
+            setup.slot_base(),
+        );
         for b in 0..slots {
             let base = b * setup.slot_coords();
             let chosen = secret(b).map(Zeroizing::new);
-            for c in 0..2 * KN {
+            for c in 0..2 * kn {
                 let honest = from_i64(rng.cbd(ETA) as i64);
                 let value = chosen.as_ref().map_or(honest, |x| x[c]);
                 share_coord(&mut coef, &mut shares, base + c, value, rng);
@@ -170,9 +174,9 @@ impl Dealing {
             for r in 0..ROWS {
                 let honest = from_i64(rng.cbd(ETA_Y) as i64);
                 let value = chosen.as_ref().map_or(honest, |y| y[r]);
-                share_coord(&mut coef, &mut shares, base + OFF_Y + r, value, rng);
+                share_coord(&mut coef, &mut shares, base + off_y0 + r, value, rng);
             }
-            for c in OFF_MU..SLOT_BASE {
+            for c in off_mu..slot_base {
                 let secret = rng.fq();
                 share_coord(&mut coef, &mut shares, base + c, secret, rng);
             }
@@ -240,11 +244,15 @@ impl Dealing {
     pub fn secret(&self, setup: &Setup, b: usize) -> (PolyVec, PolyVec) {
         let w = setup.d + 1;
         let at = |off: usize| -> PolyVec {
-            std::array::from_fn(|k| {
-                std::array::from_fn(|i| self.coef[(b * setup.slot_coords() + off + k * N + i) * w])
-            })
+            (0..setup.k())
+                .map(|k| {
+                    std::array::from_fn(|i| {
+                        self.coef[(b * setup.slot_coords() + off + k * N + i) * w]
+                    })
+                })
+                .collect()
         };
-        (at(OFF_S), at(crate::params::OFF_E))
+        (at(OFF_S), at(setup.off_e()))
     }
 
     /// The polynomial whose coefficient l is the functional `weights` applied
@@ -300,14 +308,14 @@ impl Dealing {
     /// Per slot, the centered projection R (s, e) + y of the contribution,
     /// with the matrices and the mask of `pass`.
     pub fn projection(&self, setup: &Setup, projs: &[Projection], pass: usize) -> Vec<Vec<i32>> {
-        let w = setup.d + 1;
+        let (w, dim) = (setup.d + 1, 2 * setup.kn());
         projs
             .iter()
             .enumerate()
             .map(|(b, proj)| {
                 let base = b * setup.slot_coords();
                 let x: Zeroizing<Vec<u32>> =
-                    Zeroizing::new((0..2 * KN).map(|c| self.coef[(base + c) * w]).collect());
+                    Zeroizing::new((0..dim).map(|c| self.coef[(base + c) * w]).collect());
                 let mut rx = proj.apply(&x);
                 let v: Vec<u32> = (0..ROWS)
                     .map(|r| add(rx[r], self.coef[(base + setup.off_y(pass) + r) * w]))
@@ -415,23 +423,23 @@ impl Dealing {
 
     /// Phase 6: per slot, <rho, S(Y)> + M(Y).
     pub fn fingerprints(&self, setup: &Setup, rho2: &[Vec<u32>]) -> Vec<Vec<Fp>> {
-        let w = setup.d + 1;
+        let (w, kn, off_mu) = (setup.d + 1, setup.kn(), setup.off_mu());
         (0..setup.slots.len())
             .map(|b| {
                 let base = b * setup.slot_coords();
-                // As in [Self::combine]: KN products and one mask per sum.
+                // As in [Self::combine]: kn products and one mask per sum.
                 let mut acc = Zeroizing::new(vec![0u64; FP * w]);
-                for i in 0..KN {
+                for i in 0..kn {
                     let row = &self.coef[(base + OFF_S + i) * w..][..w];
                     for a in 0..FP {
-                        let wt = rho2[b][a * KN + i] as u64;
+                        let wt = rho2[b][a * kn + i] as u64;
                         for (sum, &x) in acc[a * w..(a + 1) * w].iter_mut().zip(row) {
                             *sum += wt * x as u64;
                         }
                     }
                 }
                 for a in 0..FP {
-                    let row = &self.coef[(base + OFF_MU + a) * w..][..w];
+                    let row = &self.coef[(base + off_mu + a) * w..][..w];
                     for (sum, &x) in acc[a * w..(a + 1) * w].iter_mut().zip(row) {
                         *sum += x as u64;
                     }
@@ -732,14 +740,15 @@ impl Validator {
     /// This validator's shares of slot `b` from each qualified dealer: the
     /// KN coordinates of s, then the release mask.
     fn slot_rows(&self, public: &Public, b: usize) -> Option<Vec<(Seat, Vec<u32>)>> {
+        let (kn, off_mu) = (self.setup.kn(), self.setup.off_mu());
         let base = b * self.setup.slot_coords();
         public
             .qualified
             .iter()
             .map(|&i| {
                 let o = self.opening_from(public, i)?;
-                let mut row = o.shares[base + OFF_S..base + OFF_S + KN].to_vec();
-                row.extend(&o.shares[base + OFF_MU..base + OFF_MU + FP]);
+                let mut row = o.shares[base + OFF_S..base + OFF_S + kn].to_vec();
+                row.extend(&o.shares[base + off_mu..base + off_mu + FP]);
                 Some((i, row))
             })
             .collect()
@@ -765,8 +774,9 @@ impl Validator {
         // The sums below are this seat's key shares under every candidate;
         // only the one in force is ever kept, and that is computed again at
         // the verdict.
+        let kn = setup.kn();
         for (b, rows) in self.rows.iter().enumerate() {
-            let mut total = Zeroizing::new(vec![0u64; KN + FP]);
+            let mut total = Zeroizing::new(vec![0u64; kn + FP]);
             for (_, row) in rows {
                 for (acc, x) in total.iter_mut().zip(row) {
                     *acc += *x as u64;
@@ -774,7 +784,7 @@ impl Validator {
             }
             for cand in 0..CANDIDATES {
                 let signs = Signs::derive(&setup, &public.seed_signs, b, cand);
-                let mut minus = Zeroizing::new(vec![0u64; KN + FP]);
+                let mut minus = Zeroizing::new(vec![0u64; kn + FP]);
                 for (i, row) in rows {
                     if signs.negative(*i) {
                         for (acc, x) in minus.iter_mut().zip(row) {
@@ -789,14 +799,14 @@ impl Validator {
                         .map(|(t, m)| from_i64(*t as i64 - 2 * *m as i64))
                         .collect(),
                 );
-                let mu: Zeroizing<Fp> = Zeroizing::new(std::array::from_fn(|a| sum[KN + a]));
+                let mu: Zeroizing<Fp> = Zeroizing::new(std::array::from_fn(|a| sum[kn + a]));
                 let salt = Zeroizing::new(share_salt(&self.salt_key, b, cand));
                 leaves.push(share_leaf(
                     &setup,
                     b,
                     cand,
                     self.seat,
-                    &sum[..KN],
+                    &sum[..kn],
                     &mu,
                     &salt,
                 ));
@@ -907,10 +917,11 @@ impl Validator {
 
     /// The key share of slot `b` under the signs the verdict settled on.
     fn key_share(&self, public: &Public, b: usize) -> Option<KeyShare> {
+        let kn = self.setup.kn();
         let signs = public.signs.get(b)?;
-        let mut s = vec![0u32; KN];
+        let mut s = vec![0u32; kn];
         for (i, row) in self.rows.get(b)? {
-            for (acc, x) in s.iter_mut().zip(&row[..KN]) {
+            for (acc, x) in s.iter_mut().zip(&row[..kn]) {
                 *acc = match signs.negative(*i) {
                     true => crate::field::sub(*acc, *x),
                     false => add(*acc, *x),

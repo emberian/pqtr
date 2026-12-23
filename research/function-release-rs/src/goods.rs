@@ -84,9 +84,10 @@ impl Coupling {
         cmp += 2 * k * level.comparisons() + k - 1;
         mul += 2 * k * levels + k - 1;
         // The fills, for the worst split of b orders among K books; each
-        // book's sequence has one more place, for units left unsold.
+        // book's sequence has 2n side-aware places plus one for units left
+        // unsold, plus one side-splitting product per order.
         let (c, m) = worst_split(k, b);
-        (cmp + c, mul + m)
+        (cmp + c, mul + b + m)
     }
 }
 
@@ -94,12 +95,12 @@ impl Coupling {
 /// need for b orders in all, over every split of the orders among the books.
 fn worst_split(k: usize, b: usize) -> (usize, usize) {
     let best = |f: &dyn Fn(Clamp) -> usize| {
-        let mut row: Vec<usize> = (0..=b).map(|n| f(Clamp::of(n + 1))).collect();
+        let mut row: Vec<usize> = (0..=b).map(|n| f(Clamp::of(2 * n + 1))).collect();
         for _ in 1..k {
             row = (0..=b)
                 .map(|n| {
                     (0..=n)
-                        .map(|m| row[n - m] + f(Clamp::of(m + 1)))
+                        .map(|m| row[n - m] + f(Clamp::of(2 * m + 1)))
                         .max()
                         .unwrap_or(0)
                 })

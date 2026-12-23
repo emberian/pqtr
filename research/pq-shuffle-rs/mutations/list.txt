@@ -61,27 +61,27 @@ the replacement.
     shake256(&[b"pqtr/shuffle/v1/pad", ss, &len, context, ct], &mut pad);
 ---
     shake256(&[b"pqtr/shuffle/v1/pad", ss, &len, ct], &mut pad);
-=== schedule: a second butterfly pass keeps the first relabelling @ schedule.rs
-                if bit == 0 || !pass {
+=== schedule: a second pass keeps the first relabelling @ schedule.rs
+                if digit == 0 || !pass {
 ---
                 if l == 0 || !pass {
-=== schedule: random matchings reuse one permutation @ schedule.rs
-                if bit == 0 || !pass {
+=== schedule: random partitions reuse one permutation @ schedule.rs
+                if digit == 0 || !pass {
 ---
-                if bit == 0 {
+                if digit == 0 {
 === schedule: the pass is not relabelled @ schedule.rs
-                    butterfly(&perm, bit)
+                if pass { radix(&perm, self.block, digit) } else { perm.clone() }
 ---
-                    butterfly(&(0..self.m as u32).collect::<Vec<_>>(), bit)
+                if pass { radix(&(0..self.m as u32).collect::<Vec<_>>(), self.block, digit) } else { perm.clone() }
 === schedule: biased permutations @ draw.rs
             p.swap(i, self.below(i as u32 + 1) as usize)
 ---
             p.swap(i, self.below(n as u32) as usize)
 === prep: the coin is the wrong function of the root @ prep.rs
-            F::add_assign(&mut s, &mixed[i].low[..k]);
+            F::add_assign(&mut s, &mixed[i].low[..kc]);
             s
 ---
-            F::add_assign(&mut s, &mixed[i].low[..k]);
+            F::add_assign(&mut s, &mixed[i].low[..kc]);
             s.iter_mut().for_each(|x| *x = F::mul(*x, F::el(2)));
             s
 === prep: more outputs per deal than honest dealers @ prep.rs
@@ -191,18 +191,19 @@ the replacement.
 decode::<F>(&rows, cfg.t + 1, 2 * cfg.t + 1, &[F::E::default()])?
 ---
 decode::<F>(&rows, cfg.t + 1, cfg.t + 1, &[F::E::default()])?
-=== prep: one mask v per switch, used for every element @ prep.rs
+=== prep: one mask v per block, used for every element @ prep.rs
             singles: mix(inbox.iter().map(|x| &x[i].low[..s]).collect(), s, p.singles()),
 ---
             singles: {
                 let mut x = mix(inbox.iter().map(|x| &x[i].low[..s]).collect(), s, p.singles());
-                (1..p.limbs).for_each(|l| x.copy_within(0..p.switches, l * p.switches));
+                let chunk = p.blocks() * p.kappa();
+                (1..p.limbs).for_each(|l| x.copy_within(0..chunk, l * chunk));
                 x
             },
-=== online: only one of the two positions moves @ online.rs
-                            x[b as usize] = F::add(x[b as usize], d);
+=== online: only the last position of a block moves @ online.rs
+                                x[b[r] as usize] = y;
 ---
-                            let _ = b;
+                                let _ = y;
 === online: the beacon opens the masks of slot 0 @ online.rs
                 let at = m * l;
 ---
@@ -245,7 +246,7 @@ board.readable(&e.session, round, m.from, &m.item, &m.path))
                     let skip = *h == [0; 32];
                     empty = empty.max(1);
 === mint: any schedule is taken @ mint.rs
- && committee.cfg.schedule.kind == Kind::PassThenMatchings;
+ && committee.cfg.schedule.kind == Kind::PassThenPartitions;
 ---
 ;
 === mint: an item over 32 bytes is cut @ mint.rs
@@ -309,3 +310,49 @@ board.readable(&e.session, round, m.from, &m.item, &m.path))
         self.report.steps += sent as usize;
 ---
         self.report.steps += 1;
+=== sampler: every candidate is kept, invertible or not @ prep.rs
+        let mut kept: Vec<usize> = (0..cands).filter(|&c| z[4 * c] == F::one()).take(p.blocks()).collect();
+---
+        let mut kept: Vec<usize> = (0..cands).filter(|_| true).take(p.blocks()).collect();
+=== sampler: the check leaves out the sampler's words @ prep.rs
+                x = F::add(x, c.apply(j, &[sampler]));
+---
+                let _ = (c, sampler);
+=== sampler: the determinant is opened without its zero mask @ prep.rs
+                out.push(F::add(det[c], F::add(high[i][4 * c], low[i][4 * c])));
+---
+                out.push(det[c]);
+=== sampler: the determinant misses a product @ prep.rs
+            F::hadamard(&mut det, &col(3), &col(4));
+---
+            let _ = col(3);
+=== sampler: a row of Q is not the indicator of its image @ prep.rs
+                    for (k, e) in [F::add(u, px), F::add(w, px), px].into_iter().enumerate() {
+---
+                    for (k, e) in [F::add(u, px), F::add(u, px), px].into_iter().enumerate() {
+=== sampler: a short attempt is used @ prep.rs
+        if short {
+---
+        if false && short {
+=== sampler: fewer candidates than 2^-short asks for @ prep.rs
+        let coeff = (48 * self.short as u128 * 6_931_472).div_ceil(10_000_000);
+---
+        let coeff = 0 * (48 * self.short as u128 * 6_931_472).div_ceil(10_000_000);
+=== sampler: a short attempt blames somebody @ prep.rs
+            Err(Stop::Short) => BTreeSet::new(),
+---
+            Err(Stop::Short) => active.iter().copied().take(1).collect(),
+=== online: one mask v per block, used for every k @ online.rs
+                            let v = &s.v[((el * layers + i) * kappa + k) * width..][..width];
+---
+                            let v = &s.v[((el * layers + i) * kappa) * width..][..width];
+=== online: the last position of a block is not the block's sum minus the others @ online.rs
+                            x[b[kappa] as usize] = last;
+---
+                            x[b[kappa] as usize] = x0;
+=== schedule: the radix layer takes the wrong digit @ schedule.rs
+    let stride = block.pow(k as u32);
+    (0..perm.len())
+---
+    let stride = block.pow(0 * k as u32);
+    (0..perm.len())

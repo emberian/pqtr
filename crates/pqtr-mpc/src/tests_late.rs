@@ -95,7 +95,7 @@ fn check_round(plan: &Plan, honest: &[Vec<Ext>], late: &[Pid], degrees: &[usize]
         }
     }
     for (p, values) in posts.into_iter().enumerate() {
-        chain.push(Post { round: Round::Check, from: p, body: PostBody::Check { values, complaint: false } });
+        chain.push(Post { round: Round::Check, from: p, body: PostBody::Check { values, complaint: false, proof: None } });
     }
     chain
 }
@@ -126,7 +126,7 @@ fn view(plan: &Plan, parties: &[Party<'_>], basis: &[Pid], wrong: Option<usize>,
 
 fn posts(parties: &[Party<'_>], view: &PublicView) -> Vec<Vec<Ext>> {
     parties.iter().map(|party| match party.check(view) {
-        PostBody::Check { values, complaint: false } => values,
+        PostBody::Check { values, complaint: false, .. } => values,
         _ => panic!("an honest party complained"),
     }).collect()
 }

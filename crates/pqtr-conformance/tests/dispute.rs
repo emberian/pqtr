@@ -174,11 +174,13 @@ fn act(dev: Dev, ctx: &AdvCtx<'_>, me: Pid, mut out: Outgoing) -> Outgoing {
                     commit_round(&ctx.plan.session, Round::Deal, me, &entries).unwrap();
                 let mut m = msgs.into_iter().find(|m| m.to == 0).unwrap();
                 m.path.siblings[0][0] ^= 1;
-                out.post = Some(PostBody::Relay(m));
+                let mut sr = ctx.seal_relay(&m).unwrap();
+                sr.path = m.path;
+                out.post = Some(PostBody::Relay(sr));
             }
         }
         (Dev::RelayLate, Round::Square) => {
-            out.post = Some(PostBody::Relay(deal_to_0(ctx).remove(0)));
+            out.post = Some(PostBody::Relay(ctx.seal_relay(&deal_to_0(ctx).remove(0)).unwrap()));
         }
         _ => {}
     }
@@ -321,13 +323,28 @@ impl Tables {
                 }
             }
         }
+        let relay_as_msg = |sr: &pqtr_mpc::protocol::SealedRelay| -> Msg {
+            chain.inspect_disputed_relay(plan, pki, sr).unwrap_or_else(|| Msg {
+                session: sr.session,
+                round: sr.round,
+                from: sr.from,
+                to: sr.to,
+                body: Vec::new(),
+                salt: [0u8; 32],
+                path: sr.path.clone(),
+            })
+        };
         // every message that occurs on the chain, and the readable ones among them
-        let mut all: Vec<&Msg> = vec![];
+        let mut relay_decoded: Vec<Msg> = vec![];
         for post in &chain.posts {
-            match &post.body {
-                PostBody::Relay(m) => all.push(m),
-                PostBody::Dispute(d) => all.extend(&d.inbox),
-                _ => {}
+            if let PostBody::Relay(sr) = &post.body {
+                relay_decoded.push(relay_as_msg(sr));
+            }
+        }
+        let mut all: Vec<&Msg> = relay_decoded.iter().collect();
+        for post in &chain.posts {
+            if let PostBody::Dispute(d) = &post.body {
+                all.extend(&d.inbox);
             }
         }
         let vs: Vec<&Msg> = all
@@ -354,12 +371,12 @@ impl Tables {
                 .iter()
                 .find(|q| q.round == round && q.from == p && !matches!(q.body, PostBody::Relay(_)))
         };
-        let relays = |round: Round, p: Pid| -> Vec<&Msg> {
+        let relays = |round: Round, p: Pid| -> Vec<Msg> {
             chain
                 .posts
                 .iter()
                 .filter_map(|q| match &q.body {
-                    PostBody::Relay(m) if q.round == round && q.from == p => Some(m),
+                    PostBody::Relay(sr) if q.round == round && q.from == p => Some(relay_as_msg(sr)),
                     _ => None,
                 })
                 .collect()
@@ -387,7 +404,7 @@ impl Tables {
                 }
                 let rs = relays(r, p);
                 if !rs.is_empty() {
-                    let ms = t.msgs(rs);
+                    let ms = t.msgs(&rs);
                     rel.push(format!("{} {p} {ms}", code(r)));
                 }
                 if let Some((complain, answer)) = plan.complaint_rounds(r) {
@@ -401,7 +418,7 @@ impl Tables {
                     }
                     let rs = relays(answer, p);
                     if !rs.is_empty() {
-                        let ms = t.msgs(rs);
+                        let ms = t.msgs(&rs);
                         an.push(format!("{} {p} {ms}", code(r)));
                     }
                 }

@@ -62,18 +62,26 @@ fn reference(b: &[Order]) -> (usize, Row, u32) {
     let p = (0..).find(|&p| demand(p) <= supply).unwrap();
     let mut left = supply - demand(p);
     let turn = left;
-    let fills = b
-        .iter()
-        .map(|o| match o.limit.cmp(&p) {
-            std::cmp::Ordering::Greater => o.quantity,
-            std::cmp::Ordering::Equal => {
-                let at = left.min(o.quantity);
-                left -= at;
-                at
-            }
-            std::cmp::Ordering::Less => 0,
-        })
-        .collect();
+    let mut fills = vec![0; b.len()];
+    for (i, o) in b.iter().enumerate() {
+        if o.limit > p {
+            fills[i] = o.quantity;
+        }
+    }
+    for (i, o) in b.iter().enumerate() {
+        if o.limit == p && !o.sell {
+            let at = left.min(o.quantity);
+            left -= at;
+            fills[i] += at;
+        }
+    }
+    for (i, o) in b.iter().enumerate().rev() {
+        if o.limit == p && o.sell {
+            let keep = left.min(o.quantity);
+            left -= keep;
+            fills[i] += keep;
+        }
+    }
     assert_eq!(left, 0);
     (p, fills, turn)
 }
@@ -219,7 +227,7 @@ fn reject(bits: usize, mode: Mode, n: usize) {
             let r = e.run(&b).unwrap();
             check(&e, &b, &r, Some(j));
             assert_eq!(r.rejected, vec![(j, Error::Invalid)]);
-            let per_order = ["take", "argmax", "fill", "digit", "quantity"];
+            let per_order = ["take", "side", "argmax", "fill", "digit", "quantity"];
             assert!(
                 e.view
                     .posts
@@ -382,14 +390,14 @@ fn counts() {
             let mut e = Engine::new(c, 2);
             let r = e.run(&b).unwrap();
             check(&e, &b, &r, None);
-            assert_eq!(r.comparisons, 4 + Clamp::of(n).comparisons());
+            assert_eq!(r.comparisons, 4 + Clamp::of(2 * n).comparisons());
             let clamp = e
                 .view
                 .posts
                 .iter()
                 .filter(|p| ["select", "keep", "clip"].contains(&p.label))
                 .count();
-            assert_eq!(clamp, 2 * Clamp::of(n).products());
+            assert_eq!(clamp, 2 * Clamp::of(2 * n).products());
             assert_eq!(r.entries, 192 * r.comparisons);
             assert_eq!(
                 e.view.posts.len(),
@@ -399,7 +407,7 @@ fn counts() {
                     + 4
                     + 2 * r.products
                     + n
-                    + usize::from(mode == Bit)
+                    + if mode == Bit { cert_ext(c.field).d } else { 0 }
             )
         }
     }
@@ -413,10 +421,10 @@ fn checked_stock_end_to_end() {
         let mut e = Engine::new(c, 3);
         e.pads = sim.pads;
         check(&e, &b, &sim.public, None);
-        // Three rounds per step; the clamp's two comparisons of two rounds
-        // and its two rounds of products; the fills; and the certificate's
-        // products and its opening.
-        assert_eq!(sim.public.rounds(), 9 + 7 + if mode == Bit { 2 } else { 0 });
+        // Three rounds per step; the side-splitting product, the clamp's two
+        // comparisons of two rounds and its two rounds of products; the fills;
+        // and the certificate's products and its opening.
+        assert_eq!(sim.public.rounds(), 9 + 8 + if mode == Bit { 2 } else { 0 });
         assert_eq!(sim.online.roots, sim.public.rounds());
         assert!(sim.public.faulty.is_empty());
     }
@@ -1331,7 +1339,8 @@ fn weights_follow_the_opened_coins() {
         let round = of("coin").next().unwrap().round;
         assert!(of("coin").chain(of("argmax")).all(|p| p.round == round));
         assert!(
-            of("select")
+            of("side")
+                .chain(of("select"))
                 .chain(of("keep"))
                 .chain(of("clip"))
                 .all(|p| p.round < round)
@@ -1443,7 +1452,7 @@ fn wide_search_matches_and_opens_only_the_price() {
                 // were; the clamp has six and the results one, and the
                 // certificate two more.
                 let last = e.view.posts.iter().map(|p| p.round).max().unwrap();
-                assert_eq!(last, rounds + 5 + if mode == Bit { 2 } else { 0 });
+                assert_eq!(last, rounds + 6 + if mode == Bit { 2 } else { 0 });
             }
         }
     }
@@ -1772,4 +1781,125 @@ fn view_around_a_victim_depends_only_on_its_own_fills() {
     );
     assert_eq!(count, 32);
     assert!(split > 0)
+}
+
+/// Regression for #4a (Side-Aware Crossing Priority): Seller Bob (`sell = true`, ask 4) in Slot 0
+/// ahead of Buyer Alice (`sell = false`, bid 4) in Slot 1 must trade 100% of crossing volume
+/// (`p* = 4`, Bob post-clearing holding `x_0 = 0` so 1 unit sold, Alice `x_1 = 1` so 1 unit
+/// bought), and multi-unit crossing books fill 100% of the shorter side while rationing only the
+/// longer side in slot-sequence priority.
+#[test]
+fn crossing_seller_ahead_of_buyer_at_clearing_price_trades() {
+    let book = vec![Order::new(4, true, 1), Order::new(4, false, 1)];
+    for mode in [Bit, Value] {
+        let c = cfg(8191, 1, 8, 0, mode);
+        let mut e = Engine::new(c, 42);
+        let r = e.run(&book).unwrap();
+        assert_eq!(r.price, 4);
+        let holdings: Vec<u32> = (0..book.len())
+            .map(|i| Order::read(e.k, r.padded[i].unwrap(), e.pads[i]))
+            .collect();
+        // Seller Bob (Slot 0) sells 1 -> keeps 0; Buyer Alice (Slot 1) buys 1 -> holds 1.
+        assert_eq!(
+            holdings,
+            vec![0, 1],
+            "Seller Bob (Slot 0, ask 4) must trade with Buyer Alice (Slot 1, bid 4), not buy back his own unit!"
+        );
+    }
+
+    // Multi-unit blocks: shorter side fills 100%, longer side rationed in forward slot priority.
+    let c_blk = cfg(8191, 1, 8, 3, Value);
+    // Sellers are longer side (5 + 3 = 8 > 6): Buyer (Slot 2) fills 6, Seller 0 sells 5 (x_0 = 0),
+    // Seller 1 sells 1 (x_1 = 3 - 1 = 2 unsold).
+    let sellers_long = vec![
+        Order::new(4, true, 5),
+        Order::new(4, true, 3),
+        Order::new(4, false, 6),
+    ];
+    let mut e1 = Engine::new(c_blk, 43);
+    let r1 = e1.run(&sellers_long).unwrap();
+    assert_eq!(r1.price, 4);
+    let h1: Vec<u32> = (0..3)
+        .map(|i| Order::read(e1.k, r1.padded[i].unwrap(), e1.pads[i]))
+        .collect();
+    assert_eq!(h1, vec![0, 2, 6]);
+
+    // Buyers are longer side (3 + 5 = 8 > 4): Seller 0 sells 4 (x_0 = 0), Buyer 1 buys 3 (x_1 = 3),
+    // Buyer 2 buys 1 (x_2 = 1).
+    let buyers_long = vec![
+        Order::new(4, true, 4),
+        Order::new(4, false, 3),
+        Order::new(4, false, 5),
+    ];
+    let mut e2 = Engine::new(c_blk, 44);
+    let r2 = e2.run(&buyers_long).unwrap();
+    assert_eq!(r2.price, 4);
+    let h2: Vec<u32> = (0..3)
+        .map(|i| Order::read(e2.k, r2.padded[i].unwrap(), e2.pads[i]))
+        .collect();
+    assert_eq!(h2, vec![0, 3, 1]);
+}
+
+/// Verification for #4b (`GF(8191^13)` Fill-Only Equilibrium Check): `Mode::Bit` over `GF(8191)`
+/// checks conservation and per-order argmax orthogonality across all 13 limbs of `GF(8191^13)`
+/// (`13 * 13 = 169` bits = `21.125 B`, soundness `1 / (8191^13 - 1) ≈ 2^-169`), passing valid
+/// clearings with 13 zero limbs and rejecting both forged non-binary marginal fills (`argmax != 0`)
+/// and forged non-conserving fills (`sum x_o - S != 0` with `argmax == 0`) with nonzero extension
+/// limbs outside the base field `GF(8191)`.
+#[test]
+fn extension_f8191_13_certificate_rejects_forged_non_equilibrium_fills() {
+    let c = cfg(8191, 1, 4, 0, Bit);
+    let ext = cert_ext(c.field);
+    assert_eq!(ext.d, 13);
+    assert_eq!((ext.d * 13).div_ceil(8), 22); // 169 bits = 21.125 B
+
+    // Valid clearing opens all 13 extension limbs of `"certificate"` to 0.
+    let valid_book = vec![dot(2, true), dot(2, false), dot(1, true), dot(3, false)];
+    let mut e_ok = Engine::new(c, 99);
+    let r_ok = e_ok.run(&valid_book).unwrap();
+    assert_eq!(r_ok.certificate, Some(0));
+    let cert_ok: Vec<u32> = e_ok
+        .view
+        .posts
+        .iter()
+        .filter(|p| p.label == "certificate")
+        .map(|p| p.value.unwrap())
+        .collect();
+    assert_eq!(cert_ok, vec![0; 13]);
+
+    // Case 1: crooked marginal fill violating `(x_o - s_o)(s_o + y_o - x_o) = 0`.
+    let mut e_bad_argmax = Engine::new(c, 100);
+    e_bad_argmax.fixture.crooked = Some((4, vec![0, 0, 0, 3]));
+    let bad_book1 = vec![
+        dot(2, true),
+        dot(1, true),
+        dot(0, true),
+        dot(3, false),
+        dot(0, false),
+    ];
+    assert_eq!(e_bad_argmax.run(&bad_book1).unwrap_err(), Error::Certificate);
+    let cert_bad1: Vec<u32> = e_bad_argmax
+        .view
+        .posts
+        .iter()
+        .filter(|p| p.label == "certificate")
+        .map(|p| p.value.unwrap())
+        .collect();
+    assert_eq!(cert_bad1.len(), 13);
+    assert!(cert_bad1[1..].iter().any(|&v| v != 0), "must use full GF(8191^13) extension limbs");
+
+    // Case 2: crooked strict fill where every `(x_o - s_o)(s_o + y_o - x_o) == 0` identically,
+    // violating ONLY conservation `sum x_o - S != 0` (`5000 != 0`).
+    let mut e_bad_cons = Engine::new(c, 101);
+    e_bad_cons.fixture.crooked = Some((0, vec![0, 0, 5000, 0]));
+    assert_eq!(e_bad_cons.run(&[dot(0, false)]).unwrap_err(), Error::Certificate);
+    let cert_bad2: Vec<u32> = e_bad_cons
+        .view
+        .posts
+        .iter()
+        .filter(|p| p.label == "certificate")
+        .map(|p| p.value.unwrap())
+        .collect();
+    assert_eq!(cert_bad2.len(), 13);
+    assert!(cert_bad2[1..].iter().any(|&v| v != 0), "conservation check must span GF(8191^13)");
 }

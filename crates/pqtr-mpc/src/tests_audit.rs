@@ -735,7 +735,7 @@ fn a_claim_is_taken_only_from_an_opening_that_enough_members_take_part_in() {
                         .collect();
                     values.extend((0..pk.ell).map(|u| claim.chunks_exact(pk.ell).zip(&eta).fold(Ext::ZERO, |a, (row, e)| a + e.scale(row[u]))));
                     let at = interpolate(&points, &[pk.alpha[me]]);
-                    out.post = Some(PostBody::Check { values: vec![dot_base_ext(&at, &values)], complaint: false });
+                    out.post = Some(PostBody::Check { values: vec![dot_base_ext(&at, &values)], complaint: false, proof: None });
                     fitted += 1;
                 }
                 _ => {}
@@ -966,7 +966,8 @@ fn a_step_closes_the_rounds_it_reads_and_nothing_is_decided_on_a_round_that_is_n
     let answers = table.parties[3].answers(Round::Deal, &table.chain);
     assert_eq!(answers.iter().map(|m| (m.from, m.to)).collect::<Vec<_>>(), vec![(3, 2)]);
     for m in answers {
-        table.chain.push(Post { round: answer, from: 3, body: PostBody::Relay(m) });
+        let sr = table.parties[3].seal_relay(&table.pki, answer, &m);
+        table.chain.push(Post { round: answer, from: 3, body: PostBody::Relay(sr) });
     }
     table.chain.finalize(answer);
     // Party 1 is stepped for the next round. That reads the deal round, which is closed by it.
@@ -1347,7 +1348,8 @@ impl<'p> Table<'p> {
         chain.finalize(complain);
         for p in 0..parties.len() {
             for m in parties[p].answers(round, views.get(&p).unwrap_or(chain)) {
-                chain.push(Post { round: answer, from: p, body: PostBody::Relay(m) });
+                let sr = parties[p].seal_relay(pki, answer, &m);
+                chain.push(Post { round: answer, from: p, body: PostBody::Relay(sr) });
             }
         }
         chain.finalize(answer);
@@ -1447,5 +1449,169 @@ fn the_random_pair_of_the_square_check_has_weight_zero_exactly_at_the_points_of_
     assert!(!exposing_challenge(total, Ext(limbs)) && !lagrange_at(total, Ext(limbs))[total - 1].is_zero());
     // An honest session does not meet such a challenge, and has the abort reason if it did.
     let _ = AbortReason::ExposingChallenge;
+}
+
+/// Verification for #2 (Sealed `PostBody::Relay`): 1 delayed P2P deal between two honest seats
+/// (`dealer = 2 -> recipient = 3` at unpacked `n = 7, f = 2`, and `dealer = 4 -> recipient = 5` at
+/// packed `n = 10, f = 3`) posts `PostBody::Relay(SealedRelay)` encrypted under recipient's
+/// pre-committed one-time ML-KEM-768 key. No raw share or salt bytes appear on the public board,
+/// `f` corrupt parties cannot decrypt or read the honest recipient's relayed share, and honest
+/// recipient decrypts seamlessly and completes keygen.
+#[test]
+fn delayed_honest_deal_relayed_on_chain_is_sealed() {
+    let p = Params::new(7).unwrap();
+    let plan = p.keygen_plan(random32(), &[random32()], (0..7).collect(), 2, BTreeSet::new());
+    let mut table = Table::new(&plan, b"sealed-relay-verify");
+    let none = std::collections::BTreeMap::new();
+    let all = [0usize, 1, 2, 3, 4, 5, 6];
+
+    let raw_body_2_to_3 = table.parties[2]
+        .deal()
+        .into_iter()
+        .find(|&(to, _)| to == 3)
+        .unwrap()
+        .1;
+    let raw_packed = crate::ligero::pack_fields(&raw_body_2_to_3);
+
+    // Drop 1 P2P message between honest dealer 2 and honest recipient 3.
+    table.act(Round::Deal, &all, &none, &BTreeSet::from([(2, 3)]));
+    table.chain.finalize(Round::Deal);
+    let complaints = table.settle(Round::Deal, &none);
+    assert_eq!(complaints, BTreeSet::from([(2, 3)]));
+
+    let sr = table
+        .chain
+        .answer(&plan, &table.pki, Round::Deal, 2, 3)
+        .expect("outer-valid sealed relay on chain")
+        .clone();
+    assert_eq!((sr.from, sr.to, sr.round), (2, 3, Round::Deal));
+    // Public board contains no plaintext share bytes, and corrupt parties' seeds cannot open `sr`.
+    assert!(
+        !sr.sealed_body.windows(raw_packed.len()).any(|w| w == raw_packed),
+        "raw packed share bytes must never appear inside SealedRelay"
+    );
+    for wrong_to in [0usize, 1] {
+        let wrong_seed = table.pki.derive_relay_leaf_seed(&plan.session, Round::Deal, 2, wrong_to);
+        assert!(!table.pki.verify_relay_seed(&plan.session, Round::Deal, 2, 3, &wrong_seed));
+        assert!(crate::protocol::open_sealed_relay(&plan, &table.pki, &table.chain, &sr, &wrong_seed).is_none());
+    }
+    // Public inbox_map without recipient 3's private leaf seed cannot read 2's share.
+    assert!(!crate::protocol::inbox_map(&plan, &table.pki, &table.chain, &[], 3, Round::Deal).contains_key(&2));
+
+    // Complete the session: honest recipient 3 decrypted `sr` under its one-time key and agrees on all checks.
+    for round in [Round::Square, Round::Announce, Round::Commit, Round::Reveal, Round::Check] {
+        table.act(round, &all, &none, &BTreeSet::new());
+        table.chain.finalize(round);
+        if round.is_p2p() {
+            table.settle(round, &none);
+        }
+    }
+    assert_eq!(crate::protocol::check_values(&plan, &table.chain), Ok(()));
+
+    // Packed mode as well: pre-relayed pair `(4, 5)` between two honest seats completes in 1 attempt
+    // with sealed relays on-chain and erased relay seeds at `Round::Erase`.
+    let pk_params = pk(10, 2, 2);
+    let mut store = MemoryFaults(FaultRecord {
+        pairs: BTreeSet::from([(4, 5)]),
+        ..FaultRecord::default()
+    });
+    let mut adv = adversary(&[0, 1, 2], |ctx, _me, out| {
+        if ctx.round == Round::Square {
+            // Adversary querying honest 5's inbox gets no decrypted relay share from 4.
+            assert!(!ctx.inbox(5, Round::Deal).contains_key(&4));
+        }
+        out
+    });
+    let out = pk_params
+        .generate_keys_with(&random32(), &[random32(), random32()], &mut adv, &mut store)
+        .unwrap();
+    assert_eq!(out.report.attempts.len(), 1);
+    assert!(out.report.slashed.is_empty() && out.report.excluded.is_empty());
+    for k in &out.keys {
+        assert_key_ok(pk_params, k, &BTreeSet::from([0, 1, 2]));
+    }
+}
+
+/// Third-party slashability of sealed relays in `Round::Dispute`:
+/// 0. Corrupt sender `3` posts an outer-valid `SealedRelay` (valid Merkle leaf & path under `3`'s
+///    signed `Root`) whose `sealed_body` ciphertext is corrupted. Honest recipient `0` rejects it,
+///    complains in `Round::Check`, reveals its single 64-byte leaf seed for `(Round::Deal, 3 -> 0)`
+///    in `DisputeReveal`, and `resolve_dispute` verifies `0`'s seed against `0`'s committed Merkle
+///    root and slashes `3` (never blaming `0`).
+/// 1. Corrupt recipient `3` receives a valid `SealedRelay` from honest dealer `0`, spoils `Check`
+///    to force `Round::Dispute`, and flips 1 bit in its revealed 64-byte `relay_seeds` leaf seed
+///    to try to frame `0`'s relay as undecryptable. `Pki::verify_relay_seed` rejects `3`'s forged
+///    seed, and `resolve_dispute` slashes `3` while honest `0` is vindicated via `sent_relays`.
+#[test]
+fn malicious_sealed_relay_and_forged_seed_reveal_are_slashed() {
+    let p = Params::new(7).unwrap();
+    let corrupt = BTreeSet::from([3usize]);
+    // Case 0: corrupt sender 3 posts outer-valid SealedRelay with garbled AEAD ciphertext.
+    let mut store0 = MemoryFaults(FaultRecord {
+        pairs: BTreeSet::from([(0, 3)]),
+        ..FaultRecord::default()
+    });
+    let mut garbled = false;
+    let mut adv0 = adversary(&[3], |ctx, me, mut out| {
+        if me == 3 && ctx.round == Round::Deal && ctx.plan.relayed(0, 3) {
+            let entries: Vec<_> = out.p2p.iter().cloned().collect();
+            let (root, count, msgs) =
+                crate::protocol::commit_round(&ctx.plan.session, Round::Deal, 3, &entries).unwrap();
+            let sig = ctx.sign_root(Round::Deal, 3, count, &root).unwrap();
+            out.p2p.clear();
+            out.root = crate::protocol::RootPost::Raw(PostBody::Root { root, count, sig });
+            for m in msgs {
+                if m.to == 0 {
+                    let mut sr = ctx.seal_relay(&m).unwrap();
+                    *sr.sealed_body.last_mut().unwrap() ^= 1;
+                    out.post = Some(PostBody::Relay(sr));
+                    garbled = true;
+                } else {
+                    out.inject.push(m);
+                }
+            }
+        }
+        out
+    });
+    let out0 = p
+        .generate_keys_with(&random32(), &[random32()], &mut adv0, &mut store0)
+        .unwrap();
+    assert!(garbled);
+    assert_blame_sound(&out0.report, &corrupt);
+    assert_eq!(out0.report.attempts.len(), 2);
+    assert_eq!(out0.report.attempts[0].dispute.blamed, corrupt);
+    assert!(out0.report.attempts[0].dispute.silent.is_empty());
+    assert_eq!(out0.report.slashed, corrupt);
+
+    // Case 1: corrupt recipient 3 tampers with its revealed 64-byte leaf seed in Dispute.
+    let mut store1 = MemoryFaults(FaultRecord {
+        pairs: BTreeSet::from([(0, 3)]),
+        ..FaultRecord::default()
+    });
+    let mut forged_seed = false;
+    let mut adv1 = adversary(&[3], |ctx, me, mut out| {
+        if me == 3 && ctx.round == Round::Check && ctx.plan.committees[0].members.contains(&3) {
+            if let Some(PostBody::Check { values, .. }) = out.post.as_mut() {
+                values[0].0[0] = values[0].0[0] + F(1);
+            }
+        }
+        if me == 3 && ctx.round == Round::Dispute {
+            if let Some(PostBody::Dispute(d)) = out.post.as_mut()
+                && let Some(seed) = d.relay_seeds.get_mut(&(Round::Deal, 0))
+            {
+                seed[0] ^= 1;
+                forged_seed = true;
+            }
+        }
+        out
+    });
+    let out1 = p
+        .generate_keys_with(&random32(), &[random32()], &mut adv1, &mut store1)
+        .unwrap();
+    assert!(forged_seed);
+    assert_blame_sound(&out1.report, &corrupt);
+    assert_eq!(out1.report.attempts[0].dispute.blamed, corrupt);
+    assert!(out1.report.attempts[0].dispute.silent.is_empty());
+    assert_eq!(out1.report.slashed, corrupt);
 }
 

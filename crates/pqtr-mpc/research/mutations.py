@@ -244,6 +244,12 @@ MUTANTS = [
     ("A12", "pool: a member whose anchor record is void keeps a share", "pool.rs",
      "                .filter(|(p, _)| anchor.records.get(index_of(**p)).is_some_and(Option::is_some))\n",
      ""),
+    ("R01", "dispute: a forged relay leaf seed in a dispute reveal is accepted unchecked", "protocol.rs",
+     "                        || !pki.verify_relay_seed(&plan.session, round, from, p, d_seed)",
+     "                        || false"),
+    ("P01", "packed engine: pre-coin linear commitment opening is not verified", "packed.rs",
+     "        if !crate::ligero::verify_opening(",
+     "        if false && !crate::ligero::verify_opening("),
 ]
 
 def run_tests(filters=()):

@@ -86,16 +86,27 @@ fn main() {
         };
         assert_eq!(out.price, (0..256).find(|&j| above(j) <= supply).unwrap());
         supply -= above(out.price);
+        let mut want = vec![0u32; orders.len()];
         for (i, o) in orders.iter().enumerate() {
-            let fill = if o.limit == out.price {
+            if o.limit > out.price {
+                want[i] = o.quantity;
+            }
+        }
+        for (i, o) in orders.iter().enumerate() {
+            if o.limit == out.price && !o.sell {
                 let take = supply.min(o.quantity);
                 supply -= take;
-                take
-            } else if o.limit > out.price {
-                o.quantity
-            } else {
-                0
-            };
+                want[i] += take;
+            }
+        }
+        for (i, o) in orders.iter().enumerate().rev() {
+            if o.limit == out.price && o.sell {
+                let keep = supply.min(o.quantity);
+                supply -= keep;
+                want[i] += keep;
+            }
+        }
+        for (i, fill) in want.into_iter().enumerate() {
             assert_eq!(
                 Order::read(cfg.field, out.padded[i].unwrap(), sim.pads[i]),
                 fill

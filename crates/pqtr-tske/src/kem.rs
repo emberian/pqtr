@@ -2,11 +2,11 @@
 //! (Fujisaki-Okamoto with explicit rejection), and a key-committing AEAD.
 //! Decryption happens only once the slot key is public.
 use crate::field::{Xof, add, center, mul, sub};
-use crate::params::{DV, ETA, K, N, NOISE_CAP, Q, Q_BITS};
+use crate::params::{DV, ETA, N, NOISE_CAP, Q, Q_BITS};
 use crate::pool::PublicKey;
 use crate::ring::{
-    PolyVec, cbd_poly, cbd_vec, flat, inner_hat, intt, intt_vec, mat_t_vec, mat_vec, norm2,
-    ntt_vec, pack_bits, packed_len, poly_sub, vec_add,
+    Poly, PolyVec, cbd_poly, cbd_vec_rank, flat, inner_hat, intt, intt_vec, mat_t_vec, mat_vec,
+    norm2, ntt_vec, pack_bits, packed_len, vec_add, vec_sub,
 };
 use pqtr_core::{Slot, body, keccak};
 use zeroize::Zeroize;
@@ -31,7 +31,7 @@ pub enum DecError {
 
 impl Ciphertext {
     pub fn wire_len(&self) -> usize {
-        Slot::LEN + packed_len(K * N, Q_BITS) + packed_len(N, DV) + self.body.len()
+        Slot::LEN + packed_len(self.u.len() * N, Q_BITS) + packed_len(N, DV) + self.body.len()
     }
 }
 
@@ -55,15 +55,16 @@ fn decompress(c: u8) -> u32 {
 /// that m is a secret: the sender's own, against the m that decryption
 /// with a released key has just recovered.
 fn encapsulate(pk: &PublicKey, m: &[u8; 32], sender: bool) -> ([u8; 32], PolyVec, [u8; N]) {
+    let k = pk.t.len();
     let parts: [&[u8]; 3] = [b"pqtr/tske/v1/G", m, &pk.digest];
     let mut g = match sender {
         true => Xof::secret(&parts),
         false => Xof::new(&parts),
     };
     let key: [u8; 32] = g.bytes();
-    let mut coins = cbd_vec(&mut g, ETA);
+    let mut coins = cbd_vec_rank(&mut g, ETA, k);
     let mut r = ntt_vec(&coins);
-    let mut e1 = cbd_vec(&mut g, ETA);
+    let mut e1 = cbd_vec_rank(&mut g, ETA, k);
     let mut e2 = cbd_poly(&mut g, ETA);
     let mut atr_hat = mat_t_vec(&pk.matrix(), &r);
     let mut atr = intt_vec(&atr_hat);
@@ -86,7 +87,7 @@ fn encapsulate(pk: &PublicKey, m: &[u8; 32], sender: bool) -> ([u8; 32], PolyVec
     (key, u, v)
 }
 
-fn aad(slot: &Slot, u: &PolyVec, v: &[u8; N], ad: &[u8]) -> [u8; 32] {
+fn aad(slot: &Slot, u: &[Poly], v: &[u8; N], ad: &[u8]) -> [u8; 32] {
     let mut packed = vec![];
     pack_bits(flat(u), Q_BITS, &mut packed);
     keccak(&[
@@ -126,14 +127,18 @@ pub fn encrypt(pk: &PublicKey, msg: &[u8], ad: &[u8]) -> Ciphertext {
 /// `s` is the released slot key in the coefficient domain.
 pub fn decrypt(
     pk: &PublicKey,
-    s: &PolyVec,
+    s: &[Poly],
     ct: &Ciphertext,
     ad: &[u8],
 ) -> Result<Vec<u8>, DecError> {
     if ct.slot != pk.slot {
         return Err(DecError::WrongSlot);
     }
-    if flat(&ct.u).any(|x| x >= Q) || ct.v.iter().any(|&c| c >= 1 << DV) {
+    if ct.u.len() != pk.t.len()
+        || s.len() != pk.t.len()
+        || flat(&ct.u).any(|x| x >= Q)
+        || ct.v.iter().any(|&c| c >= 1 << DV)
+    {
         return Err(DecError::Malformed);
     }
     let mut su = inner_hat(&ntt_vec(s), &ntt_vec(&ct.u));
@@ -153,20 +158,20 @@ pub fn decrypt(
 }
 
 /// The error e = t - A s of a candidate key, in the coefficient domain.
-pub fn key_error(pk: &PublicKey, s: &PolyVec) -> PolyVec {
+pub fn key_error(pk: &PublicKey, s: &[Poly]) -> PolyVec {
     let as_hat = mat_vec(&pk.matrix(), &ntt_vec(s));
-    let mut e: PolyVec = std::array::from_fn(|i| poly_sub(&pk.t[i], &as_hat[i]));
+    let mut e = vec_sub(&pk.t, &as_hat);
     e.iter_mut().for_each(intt);
     e
 }
 
 /// ||(s, t - A s)||^2.
-pub fn key_norm2(pk: &PublicKey, s: &PolyVec) -> u64 {
+pub fn key_norm2(pk: &PublicKey, s: &[Poly]) -> u64 {
     norm2(flat(s)) + norm2(flat(&key_error(pk, s)))
 }
 
 /// The key is short enough that honest ciphertexts decrypt.
-pub fn key_valid(pk: &PublicKey, s: &PolyVec) -> bool {
+pub fn key_valid(pk: &PublicKey, s: &[Poly]) -> bool {
     key_norm2(pk, s) as f64 <= NOISE_CAP * NOISE_CAP
 }
 

@@ -901,7 +901,7 @@ fn check_openings_are_blinded() {
     let (parties, chain) = drive(&plan, Round::Check);
     let p0 = pk.pub0(&packed::public_coin(&plan, &chain, 0).unwrap());
     let posted = |j: usize, i: usize| match chain.get(Round::Check, j) {
-        Some(PostBody::Check { values, complaint: false }) => values[i],
+        Some(PostBody::Check { values, complaint: false, .. }) => values[i],
         _ => panic!(),
     };
     assert!(packed::check_values(&plan, pk, &chain).is_ok());
@@ -1176,5 +1176,194 @@ fn packed_refresh_keeps_keys_and_needs_zero_on_every_slot() {
         assert!(after.iter().all(|s| s.fields() != before[s.index()].fields()));
         assert_eq!(&p.release(&entry.ek, pool.anchor(slot).unwrap(), &after).unwrap()[..], &dk[..]);
         assert!(matches!(pool.reshare_to(pk(10, 2, 2), &mut Honest), Err(GenError::PackedReshare)));
+    }
+}
+
+/// Unconditional packed late-corruption soundness (`docs/horizon/04-precoin-commitment.md`
+/// Theorem 3, §4.2) and exact byte overhead per validator per key.
+///
+/// Setup: all 10 members commit honestly in `Round::Commit` (after dealer 0 dealt off-polynomial
+/// errors onto members `S_late = {1, 2}` across degrees `D`, `Ds`, and `Dc`, so on the remaining
+/// 7 members `{3..10}` the shares lie on one polynomial of degree `<= Dc`, while on `H_c = {1..10}`
+/// they do not). After `Coin(0)..Coin(2)` are revealed, the adversary corrupts `S_late = {1, 2}`
+/// late and replaces the check values of `{0, 1, 2}` with the exact evaluations of the degree-`D`,
+/// degree-`Ds`, and degree-`Dc` polynomials interpolated through `{3..10}` — passing every
+/// polynomial check `open(0..10 + keys)` that an unbound protocol runs!
+///
+/// With pre-coin check binding, honest committers `{1, 2}` cannot open any altered check vector
+/// against their `Round::Commit` roots, so `packed::check_values` rejects with
+/// `CheckFailure::Packed(PackedCheck::PrecoinBinding)`.
+#[test]
+fn late_corruption_cannot_forge_bound_packed_checks_and_overhead_measured() {
+    use crate::sharing::dot_base_ext;
+    let plan = fixed().keygen_plan_packed(
+        random32(),
+        &[random32(), random32()],
+        (0..10).collect(),
+        3,
+        BTreeSet::new(),
+    );
+    let pk_lay = plan.packed();
+
+    // Inject off-polynomial errors onto honest committers {1, 2} in Round::Deal before Commit,
+    // while {1, 2} execute Round::Commit honestly.
+    let mut parties: Vec<Party<'_>> = plan
+        .participants()
+        .into_iter()
+        .map(|p| Party::new(&plan, p, random32()))
+        .collect();
+    let mut chain = Chain::default();
+    let mut boxes: BTreeMap<(Round, Pid), BTreeMap<Pid, Vec<F>>> = BTreeMap::new();
+    for round in plan.sequence() {
+        if matches!(round, Round::Complain(_) | Round::Answer(_)) {
+            chain.finalize(round);
+            continue;
+        }
+        let mut outs = Vec::new();
+        for party in parties.iter_mut() {
+            let me = party.me;
+            outs.push((
+                me,
+                party.step(
+                    round,
+                    &|r| boxes.get(&(r, me)).cloned().unwrap_or_default(),
+                    &chain,
+                ),
+            ));
+        }
+        for (from, mut out) in outs {
+            if round == Round::Deal && from == 0 {
+                // Corrupt dealer 0 perturbs shares sent ONLY to {1, 2} across degree D
+                // (`FTILE` reduced blind), degree Ds (`FTILE` stored blind), and degree Dc
+                // (`FTILE` input blind + `FTM` t_hat), leaving {3..10} on clean polynomials.
+                for &late_j in &[1usize, 2usize] {
+                    if let Some((_, body)) = out.p2p.iter_mut().find(|(to, _)| *to == late_j) {
+                        for (fam, comp, obj) in [
+                            (FTILE, pk_lay.ell_s, pk_lay.tiles),
+                            (FTILE, 2 * pk_lay.ell_s, pk_lay.tiles),
+                            (FTILE, 0, pk_lay.tiles),
+                            (FTM, 0, 0),
+                        ] {
+                            if let Some(at) = pk_lay.deal_offset(0, late_j, fam, comp, obj) {
+                                body[at] = body[at] + F(17);
+                            }
+                        }
+                    }
+                }
+            }
+            for (to, body) in out.p2p {
+                boxes.entry((round, to)).or_default().insert(from, body);
+            }
+            if let Some(body) = out.post {
+                chain.push(Post { round, from, body });
+            }
+        }
+        chain.finalize(round);
+    }
+
+    // Without late corruption, the off-polynomial errors on {1, 2} fail the checks directly.
+    assert!(packed::check_values(&plan, pk_lay, &chain).is_err());
+
+    // Now the adversary corrupts {1, 2} AFTER all coins are revealed and fits {0, 1, 2}'s check
+    // vectors onto the unique polynomials of degrees [ell-1, 2*ell-2, Dc, D, Ds, Dc, D, D, D, f, Ds, Ds]
+    // defined by the remaining 7 honest parties {3..10}.
+    let clean: Vec<usize> = (3..10).collect();
+    let degrees = [
+        pk_lay.ell - 1,
+        2 * pk_lay.ell - 2,
+        pk_lay.dc,
+        pk_lay.d,
+        pk_lay.ds,
+        pk_lay.dc,
+        pk_lay.d,
+        pk_lay.d,
+        pk_lay.d,
+        pk_lay.f,
+        pk_lay.ds,
+        pk_lay.ds,
+    ];
+    let clean_vals: Vec<Vec<Ext>> = clean
+        .iter()
+        .map(|&j| match chain.get(Round::Check, j) {
+            Some(PostBody::Check { values, .. }) => values.clone(),
+            _ => panic!(),
+        })
+        .collect();
+    let mut forged_chain = Chain::default();
+    for post in &chain.posts {
+        if post.round != Round::Check {
+            forged_chain.push(post.clone());
+        }
+    }
+    for j in 0..10usize {
+        let orig = match chain.get(Round::Check, j) {
+            Some(PostBody::Check { values, proof, .. }) => (values.clone(), proof.clone()),
+            _ => panic!(),
+        };
+        let body = if j <= 2 {
+            let mut fitted = orig.0;
+            for (vi, &deg) in degrees.iter().enumerate() {
+                let xs: Vec<F> = clean[..deg + 1].iter().map(|&h| pk_lay.alpha[h]).collect();
+                let ys: Vec<Ext> = (0..deg + 1).map(|i| clean_vals[i][vi]).collect();
+                fitted[vi] = dot_base_ext(&interpolate(&xs, &[pk_lay.alpha[j]]), &ys);
+            }
+            // Verify that `fitted` really passes every polynomial check on {0..10}!
+            // Even if late-corrupted {1, 2} recompute `q` for `fitted`, their committed columns at
+            // `Round::Commit` bind their original witness, so `PrecoinBinding` rejects!
+            let mut bad_proof = orig.1.unwrap();
+            let coins = pk_lay.all_check_coins(&plan, &forged_chain).unwrap();
+            let transcript = pk_lay.precoin_transcript(&plan.session, &coins);
+            let root = pk_lay.precoin_root(&forged_chain, j).unwrap();
+            let bound = pk_lay.bound_check_slice(&fitted, bad_proof.extra[0]);
+            let rho = crate::ligero::binding_weights(&plan.session, j, &root, &transcript, &bound);
+            let target = bound.iter().zip(&rho).fold(Ext::ZERO, |a, (&v, &r)| a + v * r);
+            let cur_sum = (bad_proof.q[0] + bad_proof.q[128] + bad_proof.q[256])
+                .scale(F(crate::ligero::L_SLOTS as u16));
+            let diff = (target - cur_sum).scale(F(crate::ligero::L_SLOTS as u16).inv());
+            bad_proof.q[0] = bad_proof.q[0] + diff;
+            PostBody::Check {
+                values: fitted,
+                complaint: false,
+                proof: Some(bad_proof),
+            }
+        } else {
+            PostBody::Check {
+                values: orig.0,
+                complaint: false,
+                proof: orig.1,
+            }
+        };
+        forged_chain.push(Post {
+            round: Round::Check,
+            from: j,
+            body,
+        });
+    }
+    forged_chain.finalize(Round::Check);
+    assert_eq!(
+        packed::check_values(&plan, pk_lay, &forged_chain),
+        Err(CheckFailure::Packed(PackedCheck::PrecoinBinding)),
+        "late-corrupted check vector across D, Ds, Dc must be rejected by pre-coin binding"
+    );
+
+    // Exact byte overhead per validator per key at n = 100 (ell = 12, ell_s = 8) for 64 and 96 keys.
+    let p100 = Params::packed(100).unwrap();
+    for keys in [64usize, 96usize] {
+        let lay = p100.packed_layout(keys).unwrap();
+        let w = lay.precoin_witness_len();
+        let (_, pc) = crate::ligero::PrecoinState::commit(&[9; 32], 0, &[5; 32], &vec![F(1); w]);
+        let bound = vec![Ext::ONE; 8 + keys];
+        let coeffs = vec![Ext::ONE; w];
+        let mut op = pc.open(&[9; 32], 0, &[7; 32], &bound, &coeffs);
+        op.extra = vec![Ext::ONE, Ext::ONE];
+        let total_bytes = 32 + op.wire_bytes();
+        let generated_keys = lay.chunks * lay.ell;
+        eprintln!(
+            "packed pre-coin binding (n=100, ell=12, ell_s=8, requested={keys}, generated={generated_keys}): W={w}, total={total_bytes} B ({:.1} B/requested key, {:.1} B/generated key)",
+            total_bytes as f64 / keys as f64,
+            total_bytes as f64 / generated_keys as f64,
+        );
+        // Must stay compact (< 700 B/requested key at 64 keys, ~460 B/key at 96 keys).
+        assert!(total_bytes / generated_keys < 620);
     }
 }

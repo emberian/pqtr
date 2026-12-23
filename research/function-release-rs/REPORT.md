@@ -684,8 +684,31 @@ non-monotone in `y`.
   at the price is the lever; not designed.
 - **Blocks pay for the 19-bit comparison tables**; a four-digit table is the obvious next step.
 - **Settlement is a design**; BIND, SETTLE, the program and the bridge are not written.
-- **The demonstration page is stale.** `demo/clearing-price/wasm` compiles against the new interface
-  (checked for `wasm32-unknown-unknown` on the build box), but `engine.js` was not rebuilt: the build
-  box has no `wasm-opt`, and `check.mjs` needs Chromium. The page still runs the old engine, whose
-  options say "owners clamp".
+### 9. Side-aware crossing priority and $\mathbb F_{8191^{13}}$ equilibrium certificate (23 December)
+
+1. **Side-aware crossing priority (`src/clear.rs`, `src/lib.rs`, `src/goods.rs`).** Applying
+   Klemperer's buy-back reduction to slot priority at $p^\star$ treated a seller's buy-back at
+   $L_o = p^\star$ identically to a buyer's bid: when Seller Bob (`sell = true`, ask $4$) held Slot 0
+   ahead of Buyer Alice (`sell = false`, bid $4$) in Slot 1, Bob consumed $\mathit{left} = 1$ first
+   ($x_0 = 1$, 0 sold; $x_1 = 0$, 0 bought) so zero trade occurred between crossing orders. `Placed`
+   now retains the unscaled side bit $[\varsigma_o]$ (`Placed::sell`), and `clamp` computes
+   $[y_o^{\rm sell}] = [\mathit{at}_o \cdot \varsigma_o]$ (one Beaver product per live order, label
+   `side`, +1 round) and $[y_o^{\rm buy}] = [\mathit{at}_o] - [y_o^{\rm sell}]$, feeding the single
+   non-increasing length-$2B$ residual sequence (forward $[y_o^{\rm buy}]$ for $o = 0..B-1$, then
+   reverse $[y_o^{\rm sell}]$ for $o = B-1..0$; length $2B+1$ for coupled books with free disposal)
+   into `turnings`. Setting $x_o = \mathit{strict}_o + (M_o - M_{o+1}) + (M_{2B-1-o} - M_{2B-o})$
+   trades full crossing volume $\min(B_\ge(p^\star), A_\le(p^\star))$, fills $100\%$ of the shorter
+   side at $p^\star$, and rations only the longer side in forward slot order $0, 1, \dots$ while
+   preserving $|R_k| \le BQ$ and exact conservation $\sum_o x_o = S$
+   [RAN `crossing_seller_ahead_of_buyer_at_clearing_price_trades`, `matches_reference_exhaustive`,
+   `coupled_books_with_the_checked_stock`].
+2. **$\mathbb F_{8191^{13}}$ fill-only equilibrium certificate (`src/clear.rs`, `src/lib.rs`).**
+   Mode `Bit` now draws nonzero challenge weights $\gamma_0, \gamma_1, \dots, \gamma_B \in
+   \mathbb F_{8191^{13}}^\times$ (`Ext::new(k, 136)`, $d = 13$) from `weights_from(&coins)` and opens
+   all 13 extension limbs of $\gamma_0(\sum_o x_o - S) + \sum_o \gamma_o(x_o - s_o)(s_o + y_o - x_o)$
+   in one round (`13 × 13 bits = 169 bits ≈ 21.1 B` per validator), lifting soundness error from
+   $1/8190 \approx 2^{-13}$ to $(8191^{13} - 1)^{-1} \approx 2^{-169}$
+   [RAN `extension_f8191_13_certificate_rejects_forged_non_equilibrium_fills`,
+   `crooked_preprocessing_and_the_certificate`].
+
 

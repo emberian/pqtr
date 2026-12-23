@@ -122,7 +122,12 @@ pub struct Rounds {
 }
 impl Rounds {
     pub const fn of(block: usize) -> Self {
-        let s = if block == 2 { 0 } else { 2 };
+        let s = match block {
+            2 => 0,
+            4 => 2,
+            16 => 40,
+            _ => panic!("unsupported block size"),
+        };
         Self { product_shares: 4 + s, product_values: 5 + s, reveal: 6 + s, check: 7 + s, total: 7 + s as usize }
     }
 }
@@ -327,6 +332,27 @@ impl Params {
         }
         lo as usize
     }
+    /// Candidates for a rejection-sampled index in `{0..s-1}` drawn from
+    /// `2^w` values (`B = 16` Fisher-Yates step `m = s - 1`), keeping failure
+    /// probability below `2^-(short + 4)` per step (`< 2^-short` over 11 steps).
+    pub(crate) fn step_candidates(&self, s: usize) -> usize {
+        let n = self.blocks() as u128;
+        let two_w = s.next_power_of_two() as u128;
+        let su = s as u128;
+        if su == two_w {
+            return n as usize;
+        }
+        let target = if self.short == 0 { 0 } else { self.short as u128 + 4 };
+        let coeff = (2 * two_w * su * target * 6_931_472).div_ceil(10_000_000);
+        let ok = |k: u128| su * k > two_w * n && (su * k - two_w * n).pow(2) >= coeff * k;
+        let (mut lo, mut hi) = (n, 4 * n + 64 * coeff + 64);
+        assert!(ok(hi));
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if ok(mid) { hi = mid } else { lo = mid + 1 }
+        }
+        lo as usize
+    }
     /// Coins and sampler words per candidate.
     fn coins_per(&self) -> usize {
         if self.block == 2 { 1 } else { 6 }
@@ -335,9 +361,43 @@ impl Params {
         if self.block == 2 { 0 } else { 4 }
     }
     pub(crate) fn coins(&self) -> usize {
+        if self.block == 16 {
+            return (1..=15usize)
+                .map(|m| {
+                    let s = m + 1;
+                    let w = s.next_power_of_two().ilog2() as usize;
+                    w * self.step_candidates(s)
+                })
+                .sum();
+        }
         self.candidates() * self.coins_per()
     }
     pub(crate) fn sampler_words(&self) -> usize {
+        if self.block == 16 {
+            let mut total = 0usize;
+            for m in 1..=15usize {
+                let s = m + 1;
+                let two_w = s.next_power_of_two();
+                let w = two_w.ilog2() as usize;
+                let c = self.step_candidates(s);
+                let ra = match w {
+                    1 => 0,
+                    2 | 3 => c,
+                    4 => 2 * c,
+                    _ => unreachable!(),
+                };
+                let rb_tensor = match w {
+                    1 | 2 => 0,
+                    3 => 3 * c,
+                    4 => 9 * c,
+                    _ => unreachable!(),
+                };
+                let rb_bad = if s < two_w { c } else { 0 };
+                total += ra + rb_tensor + rb_bad;
+            }
+            // 14 Fisher-Yates inner steps (m = 2..=15) + 4 Lagrange power doubling rounds (15 * 14).
+            return total + (119 + 210) * self.blocks();
+        }
         self.candidates() * self.sampler_per()
     }
     fn singles(&self) -> usize {
@@ -867,10 +927,14 @@ impl Ctx<'_> {
         // The permutation matrices: a coin per switch, or the sampler.
         let (qs, zs, q, short) = if p.block == 2 {
             (vec![vec![]; na], vec![], bits, false)
-        } else {
+        } else if p.block == 4 {
             let low: Vec<&[F::E]> = mixed.iter().map(|m| &m.low[kc..kc + ks]).collect();
             let high: Vec<&[F::E]> = mixed.iter().map(|m| &m.high[kc..kc + ks]).collect();
             self.sample::<F>(run, &low, &high, &bits)?
+        } else {
+            let low: Vec<&[F::E]> = mixed.iter().map(|m| &m.low[kc..kc + ks]).collect();
+            let high: Vec<&[F::E]> = mixed.iter().map(|m| &m.high[kc..kc + ks]).collect();
+            self.sample_16::<F>(run, &low, &high, &bits)?
         };
         // Products: w_i = sum_k Q_ik v_k, opened masked.
         let (kappa, lw) = (p.kappa(), p.layers * p.width);
@@ -1041,6 +1105,413 @@ impl Ctx<'_> {
         Ok((words, z, q, short))
     }
 
+    /// B = 16: exact uniform permutation-matrix sampler (`docs/horizon/05-block-shuffle.md`
+    /// section 4.3 (ii)): two-round one-hot indicator tensors with zero-masked range rejection,
+    /// inside-out Fisher-Yates walk over distinct field labels `alpha_0..alpha_15`, and 4-round
+    /// doubling powers evaluated on the Lagrange basis `Q_{ik} = L_k(y_i)` (`i < 15, k >= 1`).
+    #[allow(clippy::type_complexity)]
+    fn sample_16<F: Gf>(
+        &self,
+        run: &mut Run,
+        low: &[&[F::E]],
+        high: &[&[F::E]],
+        bits: &[Vec<F::E>],
+    ) -> Result<(Vec<Vec<F::E>>, Vec<F::E>, Vec<Vec<F::E>>, bool), Stop> {
+        let p = self.p;
+        let na = self.na();
+        let blocks = p.blocks();
+        let ks = p.sampler_words();
+        let mut qs = vec![Vec::with_capacity(ks); na];
+        let mut zs = Vec::with_capacity(ks);
+        let mut cur_round = SAMPLER_SHARES;
+        let mut pair_at = 0usize;
+
+        let mut open_masked = |words_unmasked: Vec<Vec<F::E>>, zero_mask: &[bool]| -> Result<(Vec<F::E>, Vec<Vec<F::E>>), Stop> {
+            let len = words_unmasked[0].len();
+            let masked = par::map(na, |pi| {
+                let mut w = words_unmasked[pi].clone();
+                for j in 0..len {
+                    w[j] = F::add(w[j], high[pi][pair_at + j]);
+                    if zero_mask[j] {
+                        w[j] = F::add(w[j], low[pi][pair_at + j]);
+                    }
+                }
+                w
+            });
+            for pi in 0..na {
+                qs[pi].extend_from_slice(&masked[pi]);
+            }
+            let z = self.open_words::<F>(run, cur_round, &masked)?;
+            cur_round += 2;
+            zs.extend_from_slice(&z);
+            let unmasked_deg_t = par::map(na, |pi| {
+                (0..len)
+                    .map(|j| {
+                        if zero_mask[j] {
+                            F::E::default()
+                        } else {
+                            F::add(z[j], low[pi][pair_at + j])
+                        }
+                    })
+                    .collect::<Vec<_>>()
+            });
+            pair_at += len;
+            Ok((z, unmasked_deg_t))
+        };
+
+        // Slice coin bits per Fisher-Yates step m = 1..=15.
+        let mut bit_off = [0usize; 16];
+        let mut cands = [0usize; 16];
+        let mut widths = [0usize; 16];
+        let mut cur_bit = 0usize;
+        for m in 1..=15usize {
+            let s = m + 1;
+            widths[m] = s.next_power_of_two().ilog2() as usize;
+            cands[m] = p.step_candidates(s);
+            bit_off[m] = cur_bit;
+            cur_bit += widths[m] * cands[m];
+        }
+        debug_assert_eq!(cur_bit, p.coins());
+        let coin_slice = |pi: usize, m: usize, b: usize| -> &[F::E] {
+            let c = cands[m];
+            &bits[pi][bit_off[m] + b * c..bit_off[m] + (b + 1) * c]
+        };
+
+        // Round A: 2-bit products b0*b1 (m >= 2) and b2*b3 (m >= 8).
+        let ra_len: usize = (2..=15).map(|m| if widths[m] == 4 { 2 * cands[m] } else { cands[m] }).sum();
+        let ra_unmasked = par::map(na, |pi| {
+            let mut out = Vec::with_capacity(ra_len);
+            for m in 2..=15 {
+                let c = cands[m];
+                let mut p01 = vec![F::E::default(); c];
+                F::hadamard(&mut p01, coin_slice(pi, m, 0), coin_slice(pi, m, 1));
+                out.extend(p01);
+                if widths[m] == 4 {
+                    let mut p23 = vec![F::E::default(); c];
+                    F::hadamard(&mut p23, coin_slice(pi, m, 2), coin_slice(pi, m, 3));
+                    out.extend(p23);
+                }
+            }
+            out
+        });
+        let (_, ra_t) = open_masked(ra_unmasked, &vec![false; ra_len])?;
+
+        // Build 4-way one-hot vectors u[0..4] (m >= 2) and v[0..4] (m >= 8) per party and step.
+        let four_way = |b0: &[F::E], b1: &[F::E], b01: &[F::E]| -> [Vec<F::E>; 4] {
+            let c = b0.len();
+            let mut u1 = b0.to_vec();
+            F::add_assign(&mut u1, b01);
+            let mut u2 = b1.to_vec();
+            F::add_assign(&mut u2, b01);
+            let u3 = b01.to_vec();
+            let mut u0 = vec![F::one(); c];
+            F::add_assign(&mut u0, b0);
+            F::add_assign(&mut u0, b1);
+            F::add_assign(&mut u0, b01);
+            [u0, u1, u2, u3]
+        };
+        let mut u_step: Vec<Vec<[Vec<F::E>; 4]>> = vec![vec![]; 16];
+        let mut v_step: Vec<Vec<[Vec<F::E>; 4]>> = vec![vec![]; 16];
+        let mut at_a = 0usize;
+        for m in 2..=15 {
+            let c = cands[m];
+            u_step[m] = (0..na)
+                .map(|pi| four_way(coin_slice(pi, m, 0), coin_slice(pi, m, 1), &ra_t[pi][at_a..at_a + c]))
+                .collect();
+            at_a += c;
+            if widths[m] == 4 {
+                v_step[m] = (0..na)
+                    .map(|pi| four_way(coin_slice(pi, m, 2), coin_slice(pi, m, 3), &ra_t[pi][at_a..at_a + c]))
+                    .collect();
+                at_a += c;
+            }
+        }
+        debug_assert_eq!(at_a, ra_len);
+
+        // Round B: full 3-bit / 4-bit tensor products + zero-masked rejection bits `bad`.
+        let mut rb_zero = Vec::new();
+        for m in 1..=15usize {
+            let s = m + 1;
+            let two_w = s.next_power_of_two();
+            let c = cands[m];
+            let tensor = match widths[m] {
+                1 | 2 => 0,
+                3 => 3 * c,
+                4 => 9 * c,
+                _ => unreachable!(),
+            };
+            rb_zero.extend(std::iter::repeat_n(false, tensor));
+            if s < two_w {
+                rb_zero.extend(std::iter::repeat_n(true, c));
+            }
+        }
+        let rb_len = rb_zero.len();
+        let rb_unmasked = par::map(na, |pi| {
+            let mut out = Vec::with_capacity(rb_len);
+            for m in 1..=15usize {
+                let s = m + 1;
+                let two_w = s.next_power_of_two();
+                let c = cands[m];
+                match widths[m] {
+                    1 => {}
+                    2 => {
+                        if s < two_w {
+                            // s == 3: bad = u_3.
+                            out.extend_from_slice(&u_step[m][pi][3]);
+                        }
+                    }
+                    3 => {
+                        let b2 = coin_slice(pi, m, 2);
+                        for a in 1..=3 {
+                            let mut prod = vec![F::E::default(); c];
+                            F::hadamard(&mut prod, b2, &u_step[m][pi][a]);
+                            out.extend(prod);
+                        }
+                        if s < two_w {
+                            let mut u_hi = vec![F::E::default(); c];
+                            for a in (s - 4)..4 {
+                                F::add_assign(&mut u_hi, &u_step[m][pi][a]);
+                            }
+                            let mut bad = vec![F::E::default(); c];
+                            F::hadamard(&mut bad, b2, &u_hi);
+                            out.extend(bad);
+                        }
+                    }
+                    4 => {
+                        for vb in 1..=3 {
+                            for ua in 1..=3 {
+                                let mut prod = vec![F::E::default(); c];
+                                F::hadamard(&mut prod, &u_step[m][pi][ua], &v_step[m][pi][vb]);
+                                out.extend(prod);
+                            }
+                        }
+                        if s < two_w {
+                            let mut bad = vec![F::E::default(); c];
+                            for j in s..16 {
+                                F::hadamard(&mut bad, &u_step[m][pi][j % 4], &v_step[m][pi][j / 4]);
+                            }
+                            out.extend(bad);
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            out
+        });
+        let (rb_z, rb_t) = open_masked(rb_unmasked, &rb_zero)?;
+
+        // Filter kept candidates and assemble kept one-hot indicators h_step[m][pi][k][bi].
+        let mut short = false;
+        let mut h_step: Vec<Vec<Vec<Vec<F::E>>>> = vec![vec![]; 16];
+        let mut at_b = 0usize;
+        for m in 1..=15usize {
+            let s = m + 1;
+            let two_w = s.next_power_of_two();
+            let c = cands[m];
+            let tensor_off = at_b;
+            let tensor_cnt = match widths[m] {
+                1 | 2 => 0,
+                3 => 3,
+                4 => 9,
+                _ => unreachable!(),
+            };
+            at_b += tensor_cnt * c;
+            let kept: Vec<usize> = if s == two_w {
+                (0..blocks).collect()
+            } else {
+                let bad_slice = &rb_z[at_b..at_b + c];
+                at_b += c;
+                let mut k: Vec<usize> = (0..c).filter(|&idx| bad_slice[idx] == F::E::default()).take(blocks).collect();
+                if k.len() < blocks {
+                    short = true;
+                    let fill: Vec<usize> = (0..c).filter(|idx| !k.contains(idx)).take(blocks - k.len()).collect();
+                    k.extend(fill);
+                }
+                k
+            };
+            let pick = |src: &[F::E]| -> Vec<F::E> { kept.iter().map(|&idx| src[idx]).collect() };
+            h_step[m] = (0..na)
+                .map(|pi| {
+                    let full: Vec<Vec<F::E>> = match widths[m] {
+                        1 => {
+                            let h1 = pick(coin_slice(pi, m, 0));
+                            let mut h0 = vec![F::one(); blocks];
+                            F::add_assign(&mut h0, &h1);
+                            vec![h0, h1]
+                        }
+                        2 => (0..4).map(|a| pick(&u_step[m][pi][a])).collect(),
+                        3 => {
+                            let u: Vec<Vec<F::E>> = (0..4).map(|a| pick(&u_step[m][pi][a])).collect();
+                            let b2 = pick(coin_slice(pi, m, 2));
+                            let p_hi: Vec<Vec<F::E>> = (0..3)
+                                .map(|idx| pick(&rb_t[pi][tensor_off + idx * c..tensor_off + (idx + 1) * c]))
+                                .collect();
+                            let mut h4 = b2;
+                            for p_a in &p_hi {
+                                F::add_assign(&mut h4, p_a);
+                            }
+                            let mut h = vec![vec![F::E::default(); blocks]; 8];
+                            h[0] = u[0].clone();
+                            F::add_assign(&mut h[0], &h4);
+                            h[4] = h4;
+                            for a in 1..=3 {
+                                let p_a = p_hi[a - 1].clone();
+                                let mut ha = u[a].clone();
+                                F::add_assign(&mut ha, &p_a);
+                                h[4 + a] = p_a;
+                                h[a] = ha;
+                            }
+                            h
+                        }
+                        4 => {
+                            let u: Vec<Vec<F::E>> = (0..4).map(|a| pick(&u_step[m][pi][a])).collect();
+                            let v: Vec<Vec<F::E>> = (0..4).map(|b| pick(&v_step[m][pi][b])).collect();
+                            let mut h = vec![vec![F::E::default(); blocks]; 16];
+                            for vb in 1..=3 {
+                                for ua in 1..=3 {
+                                    let idx = (vb - 1) * 3 + (ua - 1);
+                                    h[ua + 4 * vb] = pick(&rb_t[pi][tensor_off + idx * c..tensor_off + (idx + 1) * c]);
+                                }
+                            }
+                            for ua in 1..=3 {
+                                let mut row = u[ua].clone();
+                                for vb in 1..=3 {
+                                    F::add_assign(&mut row, &h[ua + 4 * vb]);
+                                }
+                                h[ua] = row;
+                            }
+                            for vb in 1..=3 {
+                                let mut row = v[vb].clone();
+                                for ua in 1..=3 {
+                                    F::add_assign(&mut row, &h[ua + 4 * vb]);
+                                }
+                                h[4 * vb] = row;
+                            }
+                            let mut row0 = vec![F::one(); blocks];
+                            for h_j in &h[1..16] {
+                                F::add_assign(&mut row0, h_j);
+                            }
+                            h[0] = row0;
+                            h
+                        }
+                        _ => unreachable!(),
+                    };
+                    full.into_iter().take(s).collect()
+                })
+                .collect();
+        }
+        debug_assert_eq!(at_b, rb_len);
+
+        // Inside-out Fisher-Yates walk on labels alpha_k = F::el(k), k = 0..15.
+        // Step m = 1 needs 0 products because y_0 = alpha_0 = 0 and alpha_1 = 1.
+        let mut y: Vec<Vec<Vec<F::E>>> = (0..na)
+            .map(|pi| {
+                let mut rows = vec![vec![F::E::default(); blocks]; 16];
+                rows[0] = h_step[1][pi][0].clone();
+                rows[1] = h_step[1][pi][1].clone();
+                rows
+            })
+            .collect();
+        for m in 2..=15 {
+            let alpha_m = F::el(m);
+            let fy_len = m * blocks;
+            let fy_unmasked = par::map(na, |pi| {
+                let mut out = Vec::with_capacity(fy_len);
+                for k in 0..m {
+                    let mut pk = vec![F::E::default(); blocks];
+                    F::hadamard(&mut pk, &h_step[m][pi][k], &y[pi][k]);
+                    out.extend(pk);
+                }
+                out
+            });
+            let (_, fy_t) = open_masked(fy_unmasked, &vec![false; fy_len])?;
+            for pi in 0..na {
+                let mut ym = vec![F::E::default(); blocks];
+                F::axpy(&mut ym, alpha_m, &h_step[m][pi][m]);
+                for k in 0..m {
+                    let pk = &fy_t[pi][k * blocks..(k + 1) * blocks];
+                    F::add_assign(&mut ym, pk);
+                    F::add_assign(&mut y[pi][k], pk);
+                    F::axpy(&mut y[pi][k], alpha_m, &h_step[m][pi][k]);
+                }
+                y[pi][m] = ym;
+            }
+        }
+
+        // 4-round doubling powers y_i^2..y_i^15 for rows i = 0..14 (row 15 is free).
+        let row_blocks = 15 * blocks;
+        let mut pow: Vec<Vec<Vec<F::E>>> = vec![vec![vec![]; na]; 16];
+        for pi in 0..na {
+            let mut y1 = Vec::with_capacity(row_blocks);
+            for i in 0..15 {
+                y1.extend_from_slice(&y[pi][i]);
+            }
+            pow[1][pi] = y1;
+        }
+        for &(base, count) in &[(1usize, 1usize), (2, 2), (4, 4), (8, 7)] {
+            let plen = count * row_blocks;
+            let p_unmasked = par::map(na, |pi| {
+                let mut out = Vec::with_capacity(plen);
+                for e in 1..=count {
+                    let mut prod = vec![F::E::default(); row_blocks];
+                    F::hadamard(&mut prod, &pow[e][pi], &pow[base][pi]);
+                    out.extend(prod);
+                }
+                out
+            });
+            let (_, p_t) = open_masked(p_unmasked, &vec![false; plen])?;
+            for e in 1..=count {
+                for pi in 0..na {
+                    pow[base + e][pi] = p_t[pi][(e - 1) * row_blocks..e * row_blocks].to_vec();
+                }
+            }
+        }
+        debug_assert_eq!(pair_at, ks);
+        debug_assert_eq!(cur_round, p.rounds().product_shares);
+
+        // Precompute Lagrange basis polynomials L_k(Y) for k = 1..15 on alpha_0..alpha_15.
+        let lag: Vec<[F::E; 16]> = (1..16)
+            .map(|k| {
+                let ak = F::el(k);
+                let mut poly = [F::E::default(); 16];
+                poly[0] = F::one();
+                let mut deg = 0usize;
+                for j in (0..16).filter(|&j| j != k) {
+                    let aj = F::el(j);
+                    let inv = F::inv(F::add(ak, aj));
+                    let mut next = [F::E::default(); 16];
+                    for d in 0..=deg {
+                        next[d] = F::add(next[d], F::mul(poly[d], F::mul(aj, inv)));
+                        next[d + 1] = F::add(next[d + 1], F::mul(poly[d], inv));
+                    }
+                    poly = next;
+                    deg += 1;
+                }
+                debug_assert_eq!(poly[0], F::E::default());
+                poly
+            })
+            .collect();
+
+        let (kappa, wd) = (15usize, p.width);
+        let q = par::map(na, |pi| {
+            let mut q = vec![F::E::default(); blocks * kappa * kappa];
+            for i in 0..kappa {
+                for (k_idx, poly) in lag.iter().enumerate() {
+                    let mut entry = vec![F::E::default(); blocks];
+                    for e in 1..=15 {
+                        F::axpy(&mut entry, poly[e], &pow[e][pi][i * blocks..(i + 1) * blocks]);
+                    }
+                    for (bi, &val) in entry.iter().enumerate() {
+                        let (layer, b) = (bi / wd, bi % wd);
+                        q[(layer * kappa * kappa + i * kappa + k_idx) * wd + b] = val;
+                    }
+                }
+            }
+            q
+        });
+        Ok((qs, zs, q, short))
+    }
+
     /// For a test that enters after the deal: every party's first root of
     /// the chain, over a stand-in deal.
     #[cfg(test)]
@@ -1122,7 +1593,7 @@ fn exact<F: Gf>(pts: &[F::E], word: &[F::E], dim: usize) -> Option<F::E> {
 /// 2^-40) blames nobody and is followed by another.
 pub fn prepare<F: Gf>(p: Params, pki: &Pki, tag: &[u8], secrets: &[Hash], active: &[Pid], adv: &Adversary) -> Option<Prepared<F>> {
     assert!(p.n > 3 * p.t && p.t > 0 && p.n < 1 << F::W && pki.len() == p.n);
-    assert!(active.is_sorted() && p.blocks() > 0 && p.limbs > 0 && matches!(p.block, 2 | 4));
+    assert!(active.is_sorted() && p.blocks() > 0 && p.limbs > 0 && matches!(p.block, 2 | 4 | 16));
     let mut active = active.to_vec();
     let mut attempts = vec![];
     let mut sent = vec![Sent::default(); p.n];

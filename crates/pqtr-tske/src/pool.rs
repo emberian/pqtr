@@ -1,6 +1,6 @@
 //! The public result of one generation: a pool of slot public keys with the
 //! data that makes every release share checkable.
-use crate::dkg::{Public, Signs, slot_matrix};
+use crate::dkg::{Public, Signs, slot_matrix_rank};
 use crate::field::Fp;
 use crate::params::{Q_BITS, Seat, Setup};
 use crate::ring::{Matrix, PolyVec, flat, pack_bits};
@@ -52,7 +52,7 @@ impl PublicKey {
     }
 
     pub fn matrix(&self) -> Matrix {
-        slot_matrix(&self.slot)
+        slot_matrix_rank(&self.slot, self.t.len())
     }
 }
 
@@ -92,7 +92,7 @@ impl PoolPublic {
     }
 
     pub fn public_key(&self, slot: usize) -> PublicKey {
-        PublicKey::new(self.setup.slots[slot], self.t[slot])
+        PublicKey::new(self.setup.slots[slot], self.t[slot].clone())
     }
 
     pub fn slot_index(&self, slot: &Slot) -> Option<usize> {

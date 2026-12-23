@@ -25,8 +25,12 @@
 //! record. A slot opens when 2f+1 RATIFYs on this node's chain carry valid
 //! shares of it ([Releaser::keys]). What else a recorded RATIFY shows
 //! becomes evidence (`evidence`).
+use crate::dkg::Fault;
 use crate::evidence::Evidence;
+use crate::faults::FaultRecord;
 use crate::params::{OUTCOME_ANY, Seat};
+use pqtr_core::durable::Durable;
+use std::io;
 use crate::pool::PoolPublic;
 use crate::release::{
     ReleaseError, VoteShare, decode_vote_shares, encode_vote_shares, interpolate, verify_share,
@@ -80,6 +84,9 @@ pub enum PoolError {
     /// A pool already held, of another epoch, has a slot at one of this
     /// pool's heights.
     Epoch,
+    /// One of the pool's dealers was named for misbehaviour in an earlier
+    /// generation on this committee's fault record ([`Releaser::faults`]).
+    ExcludedDealer,
 }
 
 /// A refused pool's book, handed back with its shares.
@@ -212,6 +219,9 @@ pub struct Releaser {
     pub outcome: u32,
     pub pools: Vec<Arc<PoolPublic>>,
     pub books: Vec<ShareBook>,
+    /// Dealers named across generations of this committee: later pools must
+    /// deal without them ([`FaultRecord::dealers`]).
+    pub faults: FaultRecord,
     /// With round keys the validator's locked precommits carry a layer.
     pub round_book: Option<RoundBook>,
     /// Slot keys read off the precommits that decided a height.
@@ -252,6 +262,7 @@ impl Releaser {
             outcome: 0,
             pools: vec![],
             books: vec![],
+            faults: FaultRecord::default(),
             round_book: None,
             fast_keys: BTreeMap::new(),
             keys: BTreeMap::new(),
@@ -320,12 +331,19 @@ impl Releaser {
             Some(PoolError::Book)
         } else if self.pools.iter().any(other_epoch) {
             Some(PoolError::Epoch)
+        } else if setup
+            .dealers
+            .iter()
+            .any(|s| self.faults.excluded.contains(s))
+        {
+            Some(PoolError::ExcludedDealer)
         } else {
             None
         };
         if let Some(why) = why {
             return Err(Refused { why, book });
         }
+        self.faults.excluded.extend(pool.named.iter().copied());
         for (i, slot) in setup.slots.clone().iter().enumerate() {
             match chain.at(slot.round) {
                 Some(d) if realises(&d.block, slot) => self.due.push((setup.id, i)),
@@ -336,6 +354,23 @@ impl Releaser {
         self.pools.push(pool);
         self.books.push(book);
         Ok(())
+    }
+
+    /// Record every seat a generation holds evidence against, completed or
+    /// abandoned. Returns true if [`Self::faults`] grew.
+    pub fn record_faults(&mut self, faults: &BTreeMap<Seat, Vec<Fault>>) -> bool {
+        self.faults.add(faults)
+    }
+
+    /// Eligible dealers for the next pool of a roster of `n` seats.
+    pub fn dealers(&self, n: usize) -> Vec<Seat> {
+        self.faults.dealers(n)
+    }
+
+    /// Persist [`Self::faults`] to durable storage before making the next
+    /// pool's setup.
+    pub fn persist_faults(&self, store: &mut dyn Durable) -> io::Result<()> {
+        self.faults.persist(store)
     }
 
     /// Whether this validator still holds its share of the slot.
@@ -597,7 +632,7 @@ impl App for Releaser {
                 .collect();
             for (i, slot) in slots {
                 if let Some(key) = p.and_then(|p| fast.keys.get(&(p, i))) {
-                    self.fast_keys.insert(slot, *key);
+                    self.fast_keys.insert(slot, key.clone());
                 } else if realises(&d.block, &slot) {
                     self.due.push((book.setup.id, i));
                     continue;

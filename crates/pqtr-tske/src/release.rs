@@ -4,7 +4,7 @@
 use crate::dkg::{share_leaf, share_leaf_index};
 use crate::field::{Fp, add, fp_dot, fp_sub, mul};
 use crate::kem::key_valid;
-use crate::params::{CANDIDATES, KN, Q_BITS, Seat, Setup};
+use crate::params::{CANDIDATES, K5_KN, KN, Q_BITS, Seat, Setup};
 use crate::pool::PoolPublic;
 use crate::ring::{
     PolyVec, all_reduced, flat, pack_bits, pack_fq, packed_len, unpack_bits, vec_from_flat,
@@ -87,19 +87,30 @@ impl std::fmt::Debug for VoteShare {
     }
 }
 
+const SLOT_K5_TAG: u32 = 1 << 31;
+
 /// The payload of a layer. It holds the shares in the clear: the caller
 /// seals it and overwrites it.
 pub fn encode_vote_shares(shares: &[VoteShare]) -> Result<Vec<u8>, TooManyShares> {
     let count = u8::try_from(shares.len()).map_err(|_| TooManyShares)?;
     let mut out = vec![count];
     for s in shares {
+        if s.slot >= SLOT_K5_TAG {
+            out.zeroize();
+            return Err(TooManyShares);
+        }
         let depth = u8::try_from(s.path.siblings.len()).map_err(|_| TooManyShares);
         let Ok(depth) = depth else {
             out.zeroize();
             return Err(TooManyShares);
         };
+        let wire_slot = if s.share.len() == K5_KN {
+            s.slot | SLOT_K5_TAG
+        } else {
+            s.slot
+        };
         out.extend(s.pool);
-        out.extend(s.slot.to_le_bytes());
+        out.extend(wire_slot.to_le_bytes());
         pack_bits(s.share.iter().copied(), Q_BITS, &mut out);
         out.extend(s.path.index.to_le_bytes());
         out.push(depth);
@@ -114,8 +125,13 @@ pub fn decode_vote_shares(mut input: &[u8]) -> Option<Vec<VoteShare>> {
     let mut out = Vec::with_capacity(count as usize);
     for _ in 0..count {
         let pool = take(&mut input)?;
-        let slot = u32::from_le_bytes(take(&mut input)?);
-        let share = unpack_bits(&mut input, Q_BITS, KN)?;
+        let raw_slot = u32::from_le_bytes(take(&mut input)?);
+        let (slot, len) = if raw_slot & SLOT_K5_TAG != 0 {
+            (raw_slot & !SLOT_K5_TAG, K5_KN)
+        } else {
+            (raw_slot, KN)
+        };
+        let share = unpack_bits(&mut input, Q_BITS, len)?;
         let index = u32::from_le_bytes(take(&mut input)?);
         let [depth] = take(&mut input)?;
         let siblings = (0..depth)
@@ -179,7 +195,7 @@ pub fn verify_share(
     let setup = &pp.setup;
     if slot >= setup.slots.len()
         || seat as usize >= setup.n
-        || share.len() != KN
+        || share.len() != setup.kn()
         || !all_reduced(share)
     {
         return Err(ReleaseError::Shape);
@@ -247,7 +263,7 @@ pub fn interpolate(
     }
     let seats: Vec<Seat> = valid.keys().copied().take(need).collect();
     let lambda = setup.domain.lagrange_at_zero(&seats);
-    let mut s = vec![0u32; KN];
+    let mut s = vec![0u32; setup.kn()];
     for (seat, l) in seats.iter().zip(&lambda) {
         for (acc, x) in s.iter_mut().zip(valid[seat]) {
             *acc = add(*acc, mul(*l, *x));
@@ -271,7 +287,7 @@ pub fn interpolate(
 /// the corrupt dealers pick one of up to 2^(their number) keys for the pool.
 /// They cannot compute the beacon of any of them, since each also holds the
 /// honest dealers' secrets.
-pub fn beacon(pp: &PoolPublic, slot: usize, s: &PolyVec) -> Hash {
+pub fn beacon(pp: &PoolPublic, slot: usize, s: &[crate::ring::Poly]) -> Hash {
     let mut packed = vec![];
     pack_fq(&flat(s).collect::<Vec<_>>(), &mut packed);
     keccak(&[
@@ -324,7 +340,7 @@ pub enum BeaconPoint {
 pub fn generation_beacon(
     prev: &PoolPublic,
     slot: usize,
-    key: &PolyVec,
+    key: &[crate::ring::Poly],
     next: &Setup,
     point: BeaconPoint,
 ) -> Option<Hash> {

@@ -22,6 +22,7 @@
 pub mod app;
 pub mod dkg;
 pub mod evidence;
+pub mod faults;
 pub mod field;
 pub mod kem;
 pub mod params;

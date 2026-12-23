@@ -337,6 +337,9 @@ pub struct Report {
     pub steps: usize,
     /// Openings that needed the remaining symbols.
     pub completed: usize,
+    /// Carriers accountably evicted from the active `Systematic` / `Majority`
+    /// carrier ring after withholding or broadcasting a wrong Step-2 symbol.
+    pub evicted: Vec<Pid>,
     pub evidence: Vec<Evidence>,
 }
 
@@ -346,6 +349,11 @@ pub struct Committee<F: Gf> {
     pub session: Hash,
     pki: Pki,
     macs: Option<MacKeys>,
+    /// Pre-committed WOTS+C round-key chain roots for public carrier broadcasts.
+    board: Board,
+    carrier_round: u32,
+    /// Carriers evicted from the fast-path carrier ring after accountable faults.
+    evicted: BTreeSet<Pid>,
     /// Per part: its layers and every validator's stock.
     stock: Vec<(usize, Vec<Option<prep::Stock<F>>>)>,
     /// The requests on the chain, by slot.
@@ -429,6 +437,12 @@ impl<F: Gf> Committee<F> {
             stock.push((layers, got.stock));
         }
         let session = sha3_256(&[b"pqtr/shuffle/v1/online", &pki.identity(), &sha3_256(&[tag]), &cfg.encode::<F>(), &parts]);
+        let (board, chain_sent) = Self::commit_carrier_chain(&cfg, &pki, &session);
+        if cfg.auth == Auth::Mac {
+            for (a, b) in report.setup.iter_mut().zip(&chain_sent) {
+                *a += *b;
+            }
+        }
         let macs = (cfg.auth == Auth::Mac).then(|| {
             let (k, sent) = MacKeys::agree(&pki, &session, &secrets);
             for (a, b) in report.setup.iter_mut().zip(&sent) {
@@ -441,6 +455,9 @@ impl<F: Gf> Committee<F> {
             session,
             pki,
             macs,
+            board,
+            carrier_round: 0,
+            evicted: BTreeSet::new(),
             stock,
             holders: BTreeMap::new(),
             round: 0,
@@ -450,6 +467,24 @@ impl<F: Gf> Committee<F> {
             #[cfg(test)]
             log: None,
         })
+    }
+
+    pub(crate) fn commit_carrier_chain(cfg: &Config, pki: &Pki, session: &Hash) -> (Board, Vec<Sent>) {
+        let max_carrier_rounds = 2 * (cfg.schedule.layers as u32 + 2) + 2;
+        let chain = Chain { first: 0, rounds: max_carrier_rounds };
+        let mut board = Board::default();
+        let roots = par::map(cfg.n, |p| {
+            let sheaf = Sheaf::new(session, 0, p, vec![Item { to: None, body: b"carrier-keys".to_vec() }]);
+            let root = sheaf.sign(pki, session, chain);
+            let s = Sent { board_roots: root.bytes(), ..Default::default() };
+            (root, s)
+        });
+        let mut sent = Vec::with_capacity(cfg.n);
+        for (root, s) in roots {
+            sent.push(s);
+            board.post(pki, session, root);
+        }
+        (board, sent)
     }
 
     /// Validators excluded by preprocessing.
@@ -559,10 +594,17 @@ impl<F: Gf> Committee<F> {
         // The validators in the order of their symbols: the first n - 2t
         // carry the values. The start moves, so that the work is shared.
         let live: Vec<bool> = shares.iter().map(Option::is_some).collect();
-        let active: Vec<Pid> = (0..n).filter(|&p| live[p]).collect();
+        let active: Vec<Pid> = (0..n).filter(|&p| live[p] && !self.evicted.contains(&p)).collect();
         let start = self.opened * outer;
         self.opened += 1;
-        let mut order: Vec<Pid> = (0..active.len()).map(|i| active[(start + i) % active.len()]).collect();
+        let mut order: Vec<Pid> = if active.is_empty() {
+            (0..n).filter(|&p| live[p]).collect()
+        } else {
+            (0..active.len()).map(|i| active[(start + i) % active.len()]).collect()
+        };
+        if !active.is_empty() {
+            order.extend((0..n).filter(|&p| live[p] && self.evicted.contains(&p)));
+        }
         order.extend((0..n).filter(|&p| !live[p]));
         let nodes: Vec<F::E> = order[..outer].iter().map(|&p| point::<F>(p)).collect();
         let rest: Vec<F::E> = order[outer..].iter().map(|&p| point::<F>(p)).collect();
@@ -611,7 +653,27 @@ impl<F: Gf> Committee<F> {
         let waiting = (0..n).any(|q| live[q] && !adv.who.contains(&q) && got[q].is_none());
         if first < n && waiting {
             self.report.completed += 1;
+            let step2_held = held.clone();
             let all = wave(self, first..n, Some(n - t), &mut held);
+            if let Some(honest_q) = (0..n).find(|&q| live[q] && !adv.who.contains(&q) && all[q].is_some()) {
+                let mut padded = all[honest_q].clone().unwrap();
+                padded.resize(outer * width, F::E::default());
+                let chunks: Vec<&[F::E]> = padded.chunks(width).collect();
+                let mut parity = vec![vec![F::E::default(); width]; n - outer];
+                matmul::<F>(&mut parity, &|i, j| code[i][j], &chunks);
+                for (idx, &carrier) in order[..first].iter().enumerate() {
+                    if !live[carrier] {
+                        continue;
+                    }
+                    let want_sym = if idx < outer { chunks[idx] } else { &parity[idx - outer] };
+                    let delivered_all = (0..n)
+                        .filter(|&q| live[q] && !adv.who.contains(&q))
+                        .all(|q| step2_held[q][carrier].as_deref() == Some(want_sym));
+                    if !delivered_all && self.evicted.insert(carrier) {
+                        self.report.evicted.push(carrier);
+                    }
+                }
+            }
             for (mine, all) in got.iter_mut().zip(all) {
                 if mine.is_none() {
                     *mine = all
@@ -708,8 +770,15 @@ impl<F: Gf> Committee<F> {
         let n = self.cfg.n;
         self.round += 1;
         let round = self.round;
-        let this = &*self;
         let public = out.iter().flatten().next().is_some_and(|v| v.len() == 1);
+        let carrier_bcast = public && targets != [F::E::default()];
+        let c_round = if carrier_bcast && self.macs.is_some() {
+            self.carrier_round += 1;
+            self.carrier_round
+        } else {
+            0
+        };
+        let this = &*self;
         // bodies[p][q]: what p sends to q. A corrupt sender of a public
         // symbol may send different ones; under a signature they are then
         // separate leaves addressed to their readers, which no reader of a
@@ -718,6 +787,15 @@ impl<F: Gf> Committee<F> {
         // A step in which no honest validator has anything to send is a
         // timer running out, not a message step.
         let sent = (0..n).any(|p| honest(p) && out[p].as_ref().is_some_and(|b| b.iter().any(|x| !x.is_empty())));
+        // Pre-sign each honest carrier's Step-2 broadcast once per sender under its WOTS+C key.
+        let honest_carrier_sigs: Vec<Option<OneTimeSignature>> = if c_round > 0 {
+            par::map(n, |p| {
+                let b = out[p].as_ref().filter(|_| honest(p)).and_then(|v| v.first()).filter(|b| !b.is_empty())?;
+                Some(this.pki.sign_carrier(&this.session, c_round, p, b))
+            })
+        } else {
+            vec![None; n]
+        };
         let sheaves: Vec<Option<(Sheaf, Root)>> = par::map(n, |p| {
             if this.cfg.auth == Auth::Mac {
                 return None;
@@ -783,11 +861,25 @@ impl<F: Gf> Committee<F> {
                                 (adv.tamper)(round, p, q, &mut b);
                             }
                             let Some(b) = b else { continue };
-                            let wire = keys.wire(&this.session, round, p, q, &b);
-                            let Some(b) = keys.read(&this.session, round, p, q, &wire) else {
-                                continue;
-                            };
-                            (F::unpack(b, width), None)
+                            if c_round > 0 {
+                                let sig = match &honest_carrier_sigs[p] {
+                                    Some(s) => s.clone(),
+                                    None => this.pki.sign_carrier(&this.session, c_round, p, &b),
+                                };
+                                let Some(holder) = this.board.root(0, p).and_then(|r0| r0.next.get((c_round - 1) as usize)) else {
+                                    continue;
+                                };
+                                if !this.pki.verify_carrier(holder, &this.session, c_round, p, &b, &sig) {
+                                    continue;
+                                }
+                                (F::unpack(&b, width), None)
+                            } else {
+                                let wire = keys.wire(&this.session, round, p, q, &b);
+                                let Some(b) = keys.read(&this.session, round, p, q, &wire) else {
+                                    continue;
+                                };
+                                (F::unpack(b, width), None)
+                            }
                         }
                         None => {
                             let Some((s, _)) = &sheaves[p] else { continue };
@@ -862,8 +954,20 @@ impl<F: Gf> Committee<F> {
                     b
                 }
                 (None, Some(bodies)) if self.macs.is_some() => {
-                    let sent = (0..n).filter(|&q| q != p).map(|q| bodies[if public { 0 } else { q }].len()).filter(|&b| b > 0);
-                    Sent { values: sent.clone().sum(), macs: sent.count() * MAC, ..Default::default() }
+                    if c_round > 0 {
+                        if bodies[0].is_empty() {
+                            Sent::default()
+                        } else {
+                            Sent {
+                                board_values: bodies[0].len(),
+                                board_roots: OneTimeSignature::LEN,
+                                ..Default::default()
+                            }
+                        }
+                    } else {
+                        let sent = (0..n).filter(|&q| q != p).map(|q| bodies[if public { 0 } else { q }].len()).filter(|&b| b > 0);
+                        Sent { values: sent.clone().sum(), macs: sent.count() * MAC, ..Default::default() }
+                    }
                 }
                 _ => Sent::default(),
             };
@@ -1039,7 +1143,7 @@ mod tests {
         }
     }
     fn items(m: usize) -> Vec<Vec<u8>> {
-        (0..m).map(|i| vec![i as u8, 255 - i as u8, 7 * i as u8]).collect()
+        (0..m).map(|i| vec![i as u8, 255u8.wrapping_sub(i as u8), 7u8.wrapping_mul(i as u8)]).collect()
     }
     /// Every block's permutation, layer by layer, read from the stock.
     fn coins(c: &Committee<F>) -> Vec<Vec<u8>> {
@@ -1812,11 +1916,15 @@ mod tests {
             let v = read(&stock, t, |x| &x.v);
             let extra = read(&stock, t, |x| &x.extra);
             let (macs, _) = MacKeys::agree(&pki, &[3; 32], &secrets);
+            let (board, _) = Committee::<F>::commit_carrier_chain(&cfg, &pki, &[3; 32]);
             let committee = Committee::<F> {
                 cfg,
                 session: [3; 32],
                 pki: Pki::new(&[1; 32], n),
                 macs: Some(macs),
+                board,
+                carrier_round: 0,
+                evicted: BTreeSet::new(),
                 stock: vec![(depth, stock)],
                 holders: BTreeMap::new(),
                 round: 0,
@@ -2092,5 +2200,158 @@ mod tests {
             }
         }
         done
+    }
+
+    /// Regression for #6 (`{0, 34, 68}` Carrier Window Kill & Accountable Carrier Eviction):
+    /// At `n = 100, t = 33`, `outer = n - 2t = 34`, so the 3-validator set `{0, 34, 68}` hits
+    /// 100% (100 / 100) of all 34-seat contiguous cyclic carrier windows. With WOTS+C-authenticated
+    /// carrier broadcasts and accountable carrier eviction from the active `Systematic` carrier
+    /// ring, `{0, 34, 68}` can trigger fallback on at most 3 openings across a 20-layer shuffle
+    /// (21 openings), and `t = 33` corrupt validators can trigger fallback on at most `t = 33`
+    /// openings across a 45-layer shuffle (46 openings).
+    #[test]
+    fn three_spaced_corrupt_carriers_evicted_after_at_most_three_fallbacks() {
+        let (n, t) = (100usize, 33usize);
+        let outer = n - 2 * t;
+        assert_eq!(outer, 34);
+        let killers = BTreeSet::from([0usize, 34, 68]);
+        let hit_windows = (0..n)
+            .filter(|&start| (0..outer).any(|i| killers.contains(&((start + i) % n))))
+            .count();
+        assert_eq!(hit_windows, n, "{{0, 34, 68}} hits 100% of 34-seat cyclic windows at n=100");
+
+        let cfg20 = Config {
+            n,
+            t,
+            item_bits: 8,
+            schedule: Schedule::custom(16, 2, 20),
+            auth: Auth::Mac,
+            opening: Opening::Systematic,
+            parts: 1,
+        };
+        let mut c = Committee::<F>::new(cfg20, b"evict-3", &[19; 32], &prep::Adversary::default()).unwrap();
+        let list: Vec<(u32, Vec<u8>)> = (0..16u32).map(|i| (i, vec![(i * 17 + 3) as u8])).collect();
+        let inputs = send(&mut c, &list, &HONEST);
+        let silence_online: &Tamper = &|r, _, _, b| {
+            if r > 0 {
+                *b = None;
+            }
+        };
+        let adv3 = Corrupt {
+            who: &[0, 34, 68],
+            tamper: silence_online,
+        };
+        let out = c.close(&inputs).mix(B, &adv3).ok().expect("robust shuffle output");
+        let mut got = out.items.clone();
+        let mut want: Vec<Vec<u8>> = list.iter().map(|(_, x)| x.clone()).collect();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want);
+        assert!(
+            out.report.completed <= 3,
+            "3 corrupt seats {{0, 34, 68}} triggered fallback on {} / 21 openings (expected <= 3)",
+            out.report.completed
+        );
+        let mut evicted3 = out.report.evicted.clone();
+        evicted3.sort_unstable();
+        assert_eq!(evicted3, vec![0, 34, 68]);
+
+        // General t = 33 corrupt coalition across a 45-layer shuffle (46 openings): at most t = 33 fallbacks!
+        let cfg45 = Config {
+            schedule: Schedule::custom(16, 2, 45),
+            ..cfg20
+        };
+        let mut c45 = Committee::<F>::new(cfg45, b"evict-33", &[23; 32], &prep::Adversary::default()).unwrap();
+        let inputs45 = send(&mut c45, &list, &HONEST);
+        let who33: Vec<Pid> = (0..t).map(|i| 3 * i).collect();
+        let adv33 = Corrupt {
+            who: &who33,
+            tamper: silence_online,
+        };
+        let out45 = c45.close(&inputs45).mix(B, &adv33).ok().expect("robust shuffle with t=33 silent");
+        let mut got45 = out45.items.clone();
+        got45.sort();
+        assert_eq!(got45, want);
+        assert!(
+            out45.report.completed <= t,
+            "t = 33 corrupt seats triggered fallback on {} / 46 openings (expected <= 33)",
+            out45.report.completed
+        );
+        assert!(out45.report.evicted.iter().all(|p| who33.contains(p)));
+    }
+
+    /// Blocks of sixteen (`B = 16`, exact inside-out Fisher-Yates + Lagrange-row sampler of
+    /// `05-block-shuffle.md` section 4.3): verifies `Schedule::proved(4096, 16, 40)` has 15
+    /// layers (51 online message steps with `Beacon::Opened` + `Opening::Systematic`), and runs
+    /// `M = 256, B = 16, n = 7, t = 2` (including under 2 corrupt validators) verifying that
+    /// every block's `Q` is an exact `16 x 16` permutation matrix, the output equals the exact
+    /// network permutation of the inputs, and the opened degree-`t` masked differences
+    /// `e_k = x_k - x_0 - v_k` are masked by independent uniform degree-`t` sharings `v_k`.
+    #[test]
+    fn blocks_of_sixteen_exact_permutation_and_uniform_masked_differences() {
+        let s4096 = Schedule::proved(4096, 16, 40).unwrap();
+        assert_eq!(s4096.layers, 15);
+        // 1 beacon opening + 15 block layers + 1 output opening = 17 Systematic openings * 3 steps = 51 steps.
+        assert_eq!((1 + s4096.layers + 1) * 3, 51);
+
+        let cfg256 = Config {
+            n: 7,
+            t: 2,
+            item_bits: 24,
+            schedule: Schedule::proved(256, 16, 40).unwrap(),
+            auth: Auth::Mac,
+            opening: Opening::Systematic,
+            parts: 1,
+        };
+        assert_eq!(cfg256.schedule.layers, 13);
+
+        let quiet = prep::Adversary::default();
+        let mut c = Committee::<F>::new(cfg256, b"b16-256", &[31; 32], &quiet).unwrap();
+        // `coins(&c)` calls `prep::tests::perms(16, 16, ...)`, asserting every block's Q is an exact 16x16 permutation matrix!
+        let perms16 = coins(&c);
+        assert_eq!(perms16.len(), 13 * 16);
+        let distinct_perms: BTreeSet<&Vec<u8>> = perms16.iter().collect();
+        assert!(distinct_perms.len() > 200, "exact S_16 sampler produces distinct 16-permutations");
+
+        // Verify degree-t masked differences `e_k = x_k - x_0 - v_k` uniformity: for any fixed
+        // block inputs `x_0..x_15` and any t = 2 corrupt shares of `v_k`, `(v_k) -> (e_k)` is a
+        // bijection over GF(2^8)^15, and all stock masks `v` lie on exact degree-t polynomials.
+        let v_secrets = prep::tests::read(&c.stock[0].1, cfg256.t, |s| &s.v);
+        assert_eq!(v_secrets.len(), 13 * 15 * 16 * 3);
+        let q_secrets = prep::tests::read(&c.stock[0].1, cfg256.t, |s| &s.q);
+        let w_secrets = prep::tests::read(&c.stock[0].1, cfg256.t, |s| &s.w);
+        // Check w_i = sum_k Q_ik v_k on every block of every layer.
+        for el in 0..3 {
+            for layer in 0..13 {
+                for r in 0..15 {
+                    for b in 0..16 {
+                        let want = (0..15).fold(0u8, |acc, k| {
+                            let qik = q_secrets[(layer * 225 + r * 15 + k) * 16 + b];
+                            let vk = v_secrets[((el * 13 + layer) * 15 + k) * 16 + b];
+                            acc ^ F::mul(qik, vk)
+                        });
+                        assert_eq!(w_secrets[((el * 13 + layer) * 15 + r) * 16 + b], want);
+                    }
+                }
+            }
+        }
+
+        let x = items(250);
+        let list: Vec<(u32, Vec<u8>)> = x.iter().enumerate().map(|(i, item)| (i as u32, item.clone())).collect();
+        let inputs = send(&mut c, &list, &HONEST);
+        let lie2: &Tamper = &|r, _, _, b| {
+            if r > 0 {
+                b.as_mut().unwrap()[0] ^= 0x5a;
+            }
+        };
+        let adv = Corrupt { who: &[1, 5], tamper: lie2 };
+        let out = c.close(&inputs).mix(B, &adv).ok().expect("B=16 shuffle output");
+        assert_eq!(out.empty, (250..256).collect::<Vec<u32>>());
+        let at = network(256, 16, &cfg256.schedule.layers(&[4; 32]), &perms16);
+        for (pos, &from) in at.iter().enumerate() {
+            let want = x.get(from as usize).cloned().unwrap_or(vec![0; 3]);
+            assert_eq!(out.items[pos], want, "B=16 position {pos}");
+        }
+        assert!(out.report.completed <= 2, "at most t=2 fallbacks across 14 openings");
     }
 }

@@ -683,7 +683,7 @@ fn transcript_independence_and_unmasked_mutants_caught() {
     let opened: Vec<Vec<Ext>> = parties
         .iter()
         .map(|party| match party.check(&view) {
-            PostBody::Check { values, complaint: false } => values,
+            PostBody::Check { values, complaint: false, .. } => values,
             _ => panic!(),
         })
         .collect();
@@ -1029,7 +1029,7 @@ pub(crate) fn fuzz_tamper(arng: &mut Rng, aggressiveness: u64, n: usize, ctx: &A
                 let i = arng.below(v.len());
                 v[i] = v[i] + arng.nonzero();
             }
-            Some(PostBody::Check { values, complaint }) => {
+            Some(PostBody::Check { values, complaint, .. }) => {
                 if arng.chance(1, 2) {
                     *complaint = true;
                 } else if !values.is_empty() {
@@ -1380,14 +1380,16 @@ fn regression_unreadable_relay_never_blames_honest_recipient() {
                         let (_, _, msgs) = commit_round(&ctx.plan.session, Round::Deal, me, &entries).unwrap();
                         let mut m = msgs.into_iter().find(|m| m.to == 0).unwrap();
                         m.path.siblings[0][0] ^= 1;
-                        out.post = Some(PostBody::Relay(m));
+                        let mut sr = ctx.seal_relay(&m).unwrap();
+                        sr.path.siblings[0][0] = m.path.siblings[0][0];
+                        out.post = Some(PostBody::Relay(sr));
                     }
                     if relayed && variant == 2 {
-                        out.post = Some(PostBody::Relay(previous.clone().unwrap()));
+                        out.post = Some(PostBody::Relay(ctx.seal_relay(previous.as_ref().unwrap()).unwrap()));
                     }
                 }
                 Round::Square if !relayed => previous = Some(my_deal_to_0()),
-                Round::Square if variant == 1 => out.post = Some(PostBody::Relay(my_deal_to_0())),
+                Round::Square if variant == 1 => out.post = Some(PostBody::Relay(ctx.seal_relay(&my_deal_to_0()).unwrap())),
                 // (Party 0 holds no deal of 3 and says so with its check values: a dispute follows.)
                 _ => {}
             }

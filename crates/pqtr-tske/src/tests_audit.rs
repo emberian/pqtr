@@ -314,7 +314,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(!reshaped(|o| o.paths[0].siblings.push([0; 32])));
     assert!(reshaped(|o| o.shares.truncate(3)));
     let fingerprint = |polys: usize, len: usize| Body::Fingerprint {
-        t: vec![[[0; N]; K]],
+        t: vec![vec![[0; N]; K]],
         wt: vec![[0; FP]; 5],
         h: vec![vec![[0; FP]; len]; polys],
         v: vec![vec![0; ROWS]],
@@ -325,7 +325,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(!admitted(fingerprint(2, 5)));
     assert!(!admitted(fingerprint(1, 6)));
     let keyed = |slots: usize, len: usize| Body::Fingerprint {
-        t: vec![[[0; N]; K]; slots],
+        t: vec![vec![[0; N]; K]; slots],
         wt: vec![[0; FP]; len],
         h: vec![vec![[0; FP]; 5]],
         v: vec![vec![0; ROWS]],
@@ -336,7 +336,7 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     assert!(!admitted(keyed(2, 5)));
     assert!(!admitted(keyed(1, 6)));
     let projection = |slots: usize, rows: usize, len: usize| Body::Fingerprint {
-        t: vec![[[0; N]; K]],
+        t: vec![vec![[0; N]; K]],
         wt: vec![[0; FP]; 5],
         h: vec![vec![[0; FP]; 5]],
         v: vec![vec![0; rows]; slots],

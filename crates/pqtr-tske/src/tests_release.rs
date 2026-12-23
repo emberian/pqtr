@@ -440,8 +440,8 @@ fn decryption_survives_a_key_at_the_noise_capacity() {
         outcome: 0,
     };
     let mut x = rng("worst-key");
-    let mut s = [[0u32; N]; K];
-    let mut e = [[0u32; N]; K];
+    let mut s = zero_vec(K);
+    let mut e = zero_vec(K);
     for _ in 0..67 {
         s = vec_add(&s, &cbd_vec(&mut x, ETA));
         e = vec_add(&e, &cbd_vec(&mut x, ETA));

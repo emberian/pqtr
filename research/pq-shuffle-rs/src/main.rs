@@ -120,11 +120,17 @@ fn bench<F: Gf>(n: usize, m: usize, schedule: Schedule, auth: Auth, opening: Ope
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let [n, m, layers, auth, parts, rest @ ..] = &a[..] else {
-        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold] [b4]");
+        eprintln!("usage: pq-shuffle N M LAMBDA|LAYERSx signed|mac PARTS [fault] [BYTES] [majority|systematic] [withhold] [b4|b16]");
         std::process::exit(2);
     };
     let (n, m): (usize, usize) = (n.parse().unwrap(), m.parse().unwrap());
-    let block = if rest.iter().any(|f| f == "b4") { 4 } else { 2 };
+    let block = if rest.iter().any(|f| f == "b16") {
+        16
+    } else if rest.iter().any(|f| f == "b4") {
+        4
+    } else {
+        2
+    };
     let schedule = match layers.strip_suffix('x') {
         Some(l) => Schedule::custom(m, block, l.parse().unwrap()),
         None => Schedule::proved(m, block, layers.parse().unwrap()).expect("a size and target with a proved layer count"),

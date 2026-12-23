@@ -77,7 +77,7 @@ fn field_and_ring(c: &mut C) {
         b.iter(|| ring::expand_a(black_box(&[4; 32])))
     });
     let m = ring::expand_a(&[4; 32]);
-    let s: PolyVec = std::array::from_fn(|_| poly(&mut rng));
+    let s: PolyVec = (0..K).map(|_| poly(&mut rng)).collect();
     g.bench_function("mat-vec", |b| {
         b.iter(|| ring::mat_vec(black_box(&m), black_box(&s)))
     });

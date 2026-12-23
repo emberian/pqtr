@@ -45,14 +45,15 @@
 //! sign vectors that add them up, and those candidates are passed over.
 //! A dealer whose own projection is over BV2 is named, and the pool is
 //! abandoned: removing it would let the corrupt dealers choose, after R and
-//! the signs are known, which of their contributions stay.
+//! the signs are known, which of their contributions stay. The committee's
+//! fault record (`faults::FaultRecord`) keeps every named dealer out of the
+//! pools generated after it, so that colluding dealers cannot abandon every
+//! pool in turn.
 use crate::field::{Fp, Xof, ZQ, ZQ62, add, center, fp_add, fp_dot, from_i64, mul};
-use crate::params::{
-    AGG2, BV2, CANDIDATES, FP, KN, N, OFF_E, OFF_MU, OFF_S, OFF_Z, Q_BITS, ROWS, Seat, Setup,
-};
+use crate::params::{AGG2, CANDIDATES, FP, K, N, OFF_S, Q_BITS, ROWS, Seat, Setup};
 use crate::ring::{
-    Matrix, Poly, PolyVec, all_reduced, expand_a, flat, ntt_transpose, pack_bits, pack_fq,
-    packed_len, poly_sub, vec_add,
+    Matrix, Poly, PolyVec, all_reduced, expand_a_rank, flat, ntt_transpose, pack_bits, pack_fq,
+    packed_len, vec_add, vec_sub, zero_vec,
 };
 use crate::shamir::{fp_interpolate, fp_poly_add, fp_poly_eval, fp_poly_sub};
 use pqtr_arith::ternary::{Accumulator, Limbs, row_dot};
@@ -358,6 +359,7 @@ impl Body {
             } => {
                 open.leaves.len() <= crate::params::MAX_MASKS
                     && t.len() <= slots
+                    && t.iter().all(|tv| tv.len() <= setup.k())
                     && wt.len() <= width
                     && h.len() <= slots
                     && h.iter().all(|p| p.len() <= width)
@@ -502,7 +504,9 @@ impl Body {
                 open,
             } => {
                 opening(open)
-                    + t.len() * packed_len(KN, Q_BITS)
+                    + t.iter()
+                        .map(|tv| packed_len(tv.len() * N, Q_BITS))
+                        .sum::<usize>()
                     + fp_len(wt.len())
                     + h.iter().map(|p| fp_len(p.len())).sum::<usize>()
                     + v.iter().map(|v| packed_len(v.len(), 12)).sum::<usize>()
@@ -712,9 +716,14 @@ impl Board {
     }
 }
 
-/// The matrix for slot `index` of this pool.
+/// The rank-4 matrix for `slot`.
 pub fn slot_matrix(slot: &Slot) -> Matrix {
-    expand_a(&slot_rho(slot))
+    slot_matrix_rank(slot, K)
+}
+
+/// The `k x k` matrix for `slot`.
+pub fn slot_matrix_rank(slot: &Slot, k: usize) -> Matrix {
+    expand_a_rank(&slot_rho(slot), k)
 }
 
 pub fn slot_rho(slot: &Slot) -> [u8; 32] {
@@ -755,12 +764,13 @@ pub fn commit_root(setup: &Setup, dealer: Seat, slot_roots: &[Hash]) -> Hash {
 /// domain. Shares of s and e are shares of A s + e on the same polynomial
 /// degree, because the map is linear.
 pub fn t_share(a_hat: &Matrix, shares: &[u32]) -> Vec<u32> {
+    let kn = a_hat.len() * N;
     let part = |off: usize| -> PolyVec {
-        let mut v = crate::ring::vec_from_flat(&shares[off..off + KN]);
+        let mut v = crate::ring::vec_from_flat(&shares[off..off + kn]);
         v.iter_mut().for_each(crate::ring::ntt);
         v
     };
-    let t = vec_add(&crate::ring::mat_vec(a_hat, &part(OFF_S)), &part(OFF_E));
+    let t = vec_add(&crate::ring::mat_vec(a_hat, &part(OFF_S)), &part(kn));
     flat(&t).collect()
 }
 
@@ -787,7 +797,7 @@ pub fn share_leaf(
     mu: &Fp,
     salt: &[u8; 32],
 ) -> Hash {
-    let mut packed = Zeroizing::new(Vec::with_capacity(packed_len(KN + FP, Q_BITS)));
+    let mut packed = Zeroizing::new(Vec::with_capacity(packed_len(s.len() + FP, Q_BITS)));
     pack_fq(s, &mut packed);
     pack_fq(mu, &mut packed);
     keccak(&[
@@ -806,21 +816,21 @@ pub fn share_leaf_index(slot: usize, cand: usize) -> u32 {
     (slot * CANDIDATES + cand) as u32
 }
 
-/// The shortness projection R in {0, +1, -1}^(256 x 2048) of one slot: an
+/// The shortness projection R in {0, +1, -1}^(256 x 2kn) of one slot: an
 /// entry is zero with probability 1/2. One matrix for every dealer, derived
 /// from the seed that exists once phase 4 has closed.
 pub struct Projection {
-    /// ROWS rows of 2KN entries.
+    dim: usize,
+    /// ROWS rows of `dim = 2 * setup.kn()` entries.
     rows: Vec<i8>,
 }
-
-const DIM: usize = 2 * KN;
-const WORDS: usize = DIM / 64;
 
 impl Projection {
     /// The matrix of `slot` in pass `pass`. Every pass has its own, all
     /// from the one seed.
     pub fn derive(setup: &Setup, seed: &Hash, slot: usize, pass: usize) -> Self {
+        let dim = 2 * setup.kn();
+        let words_per_row = dim / 64;
         let mut x = Xof::new(&[
             b"pqtr/tske/v1/projection",
             &setup.id,
@@ -829,40 +839,40 @@ impl Projection {
             &(pass as u32).to_le_bytes(),
         ]);
         let words = |x: &mut Xof| {
-            (0..ROWS * WORDS)
+            (0..ROWS * words_per_row)
                 .map(|_| u64::from_le_bytes(x.bytes()))
                 .collect()
         };
-        // Entry (r, c): bit c of row r of the first ROWS * WORDS words says
-        // whether it is nonzero, the same bit of the next ROWS * WORDS its
+        // Entry (r, c): bit c of row r of the first ROWS * words_per_row words says
+        // whether it is nonzero, the same bit of the next ROWS * words_per_row its
         // sign.
         let nonzero: Vec<u64> = words(&mut x);
         let sign: Vec<u64> = words(&mut x);
-        let mut rows = vec![0i8; ROWS * DIM];
+        let mut rows = vec![0i8; ROWS * dim];
         for (w, (nz, sg)) in nonzero.iter().zip(&sign).enumerate() {
             for (bit, entry) in rows[64 * w..64 * w + 64].iter_mut().enumerate() {
                 *entry = (nz >> bit & 1) as i8 * (1 - 2 * (sg >> bit & 1) as i8);
             }
         }
-        Self { rows }
+        Self { dim, rows }
     }
 
-    /// Row `r`: 2KN entries in {0, 1, -1}.
+    /// Row `r`: `2 * setup.kn()` entries in {0, 1, -1}.
     pub fn row(&self, r: usize) -> &[i8] {
-        &self.rows[r * DIM..(r + 1) * DIM]
+        &self.rows[r * self.dim..(r + 1) * self.dim]
     }
 
-    /// R x mod q for x of 2KN reduced entries, which may be a secret's: the
+    /// R x mod q for x of `2 * setup.kn()` reduced entries, which may be a secret's: the
     /// work does not depend on them.
     pub fn apply(&self, x: &[u32]) -> [u32; ROWS] {
-        assert_eq!(x.len(), DIM);
+        assert_eq!(x.len(), self.dim);
         let wide = Zeroizing::new(x.iter().map(|&v| v as u64).collect::<Vec<u64>>());
         let limbs = Limbs::with_bits(&wide, Q_BITS);
         std::array::from_fn(|r| row_dot(ZQ62, self.row(r), &limbs) as u32)
     }
 
     /// Adds c^T R, for each of the FP functionals, onto `weights` (FP rows of
-    /// 2KN entries are addressed through `at`). `c` is FP rows of ROWS
+    /// `2 * setup.kn()` entries are addressed through `at`). `c` is FP rows of ROWS
     /// entries.
     pub fn add_transpose(
         &self,
@@ -872,12 +882,12 @@ impl Projection {
     ) {
         // Column `col` of R against the FP functionals at once: row r of R
         // is the column that is fed with the FP values c[.][r].
-        let mut acc = Accumulator::new(ZQ62, DIM, FP);
+        let mut acc = Accumulator::new(ZQ62, self.dim, FP);
         for r in 0..ROWS {
             let values: [u64; FP] = std::array::from_fn(|a| c[a * ROWS + r] as u64);
             acc.feed(self.row(r).iter().copied(), &values);
         }
-        for col in 0..DIM {
+        for col in 0..self.dim {
             for (a, &sum) in acc.row(col).iter().enumerate() {
                 let w = &mut weights[at(a, col)];
                 *w = add(*w, sum as u32);
@@ -974,10 +984,11 @@ pub fn deal_weights(setup: &Setup, challenge: &Hash) -> Vec<u32> {
     let slots = setup.slots.len();
     let coords = setup.coords();
     let mut wg = Xof::new(&[b"pqtr/tske/v1/cx", challenge]).fq_vec(FP * coords);
+    let off_z = setup.off_z();
     for a in 0..FP {
         for b in 0..slots {
             for a2 in 0..FP {
-                wg[a * coords + b * setup.slot_coords() + OFF_Z + a2] = (a == a2) as u32;
+                wg[a * coords + b * setup.slot_coords() + off_z + a2] = (a == a2) as u32;
             }
         }
     }
@@ -985,15 +996,16 @@ pub fn deal_weights(setup: &Setup, challenge: &Hash) -> Vec<u32> {
 }
 
 /// The coefficients of the functional that ties every dealer's t to its
-/// shares: FP rows of slots * KN weights on t. One for all dealers, from
+/// shares: FP rows of slots * kn weights on t. One for all dealers, from
 /// the seed of phase 5: each dealer's t was fixed by its commitment before.
 pub fn t_coeffs(setup: &Setup, seed2: &Hash) -> Vec<u32> {
-    Xof::new(&[b"pqtr/tske/v1/ct", seed2]).fq_vec(FP * setup.slots.len() * KN)
+    Xof::new(&[b"pqtr/tske/v1/ct", seed2]).fq_vec(FP * setup.slots.len() * setup.kn())
 }
 
 /// The functional `ct` on the shared coordinates: <ct, A s + e> as weights
 /// on (s, e), FP rows of `coords`.
 pub fn t_weights(setup: &Setup, ct: &[u32]) -> Vec<u32> {
+    let (k, kn, off_e) = (setup.k(), setup.kn(), setup.off_e());
     let slots = setup.slots.len();
     let coords = setup.coords();
     let mut ww = vec![0u32; FP * coords];
@@ -1001,18 +1013,18 @@ pub fn t_weights(setup: &Setup, ct: &[u32]) -> Vec<u32> {
         let a_hat = &setup.matrices[b];
         let base = b * setup.slot_coords();
         for a in 0..FP {
-            let c = &ct[(a * slots + b) * KN..(a * slots + b + 1) * KN];
+            let c = &ct[(a * slots + b) * kn..(a * slots + b + 1) * kn];
             let crow = |row: usize| -> Poly { std::array::from_fn(|i| c[row * N + i]) };
-            for col in 0..crate::params::K {
+            for col in 0..k {
                 let mut u = [0u32; N];
-                for row in 0..crate::params::K {
+                for row in 0..k {
                     ZQ.mul_add_lanes(&mut u, &crow(row), &a_hat[row][col]);
                 }
                 ntt_transpose(&mut u);
                 ww[a * coords + base + OFF_S + col * N..][..N].copy_from_slice(&u);
                 let mut e = crow(col);
                 ntt_transpose(&mut e);
-                ww[a * coords + base + OFF_E + col * N..][..N].copy_from_slice(&e);
+                ww[a * coords + base + off_e + col * N..][..N].copy_from_slice(&e);
             }
         }
     }
@@ -1021,7 +1033,7 @@ pub fn t_weights(setup: &Setup, ct: &[u32]) -> Vec<u32> {
 
 /// The value the functional `ct` takes on t.
 pub fn t_functional(ct: &[u32], t: &[PolyVec]) -> Fp {
-    let flat_t: Vec<u32> = t.iter().flat_map(flat).collect();
+    let flat_t: Vec<u32> = t.iter().flat_map(|tv| flat(tv)).collect();
     fp_dot(ct, &flat_t)
 }
 
@@ -1076,9 +1088,10 @@ pub fn opening_projection(
     pass: usize,
 ) -> Vec<u32> {
     let mut out = Vec::with_capacity(projs.len() * ROWS);
+    let dim = 2 * setup.kn();
     for (b, proj) in projs.iter().enumerate() {
         let base = b * setup.slot_coords();
-        let rx = proj.apply(&o.shares[base..base + 2 * KN]);
+        let rx = proj.apply(&o.shares[base..base + dim]);
         let y = base + setup.off_y(pass);
         out.extend((0..ROWS).map(|r| add(rx[r], o.shares[y + r])));
     }
@@ -1145,7 +1158,8 @@ pub fn fingerprint_well_formed(
     let slots = setup.slots.len();
     let poly = |p: &[Fp]| p.len() == setup.d + 1 && p.iter().all(|f| all_reduced(f));
     t.len() == slots
-        && t.iter().all(|t| t.iter().all(|p| all_reduced(p)))
+        && t.iter()
+            .all(|t| t.len() == setup.k() && t.iter().all(|p| all_reduced(p)))
         && poly(wt)
         && h.len() == slots
         && h.iter().all(|p| poly(p))
@@ -1178,10 +1192,11 @@ impl FpPublic {
 
 /// <rho, s> + mu for one slot of an opening.
 pub fn opening_fingerprint(setup: &Setup, rho: &[u32], o: &Opening, slot: usize) -> Fp {
+    let (kn, off_mu) = (setup.kn(), setup.off_mu());
     let base = slot * setup.slot_coords();
-    let mu: Fp = std::array::from_fn(|a| o.shares[base + OFF_MU + a]);
+    let mu: Fp = std::array::from_fn(|a| o.shares[base + off_mu + a]);
     fp_add(
-        &fp_dot(rho, &o.shares[base + OFF_S..base + OFF_S + KN]),
+        &fp_dot(rho, &o.shares[base + OFF_S..base + OFF_S + kn]),
         &mu,
     )
 }
@@ -1237,7 +1252,7 @@ pub enum Stall {
     NoDealer,
     /// Every pass the pool has named a dealer whose projection is over
     /// BV2. The faults name them all; the pool has no keys and is generated
-    /// again without them.
+    /// again without them (`faults::FaultRecord`).
     Oversized,
     /// No sign candidate of this slot was accepted. With every projection
     /// within BV2 each candidate fails with probability at most
@@ -1476,7 +1491,7 @@ impl Public {
         self.rho2 = (0..setup.slots.len())
             .map(|b| {
                 Xof::new(&[b"pqtr/tske/v1/rho2", &self.seed2, &(b as u32).to_le_bytes()])
-                    .fq_vec(FP * KN)
+                    .fq_vec(FP * setup.kn())
             })
             .collect();
         // Every dealer's t and projections are fixed by its commitment in a
@@ -1657,9 +1672,10 @@ impl Public {
                     fp_interpolate(&xs, &ys)
                 })
                 .collect();
+            let kn = setup.kn();
             let lambda = setup.domain.lagrange_at_zero(&seats);
             let mut v0 = vec![0u32; slots * ROWS];
-            let mut t0 = vec![0u32; slots * KN];
+            let mut t0 = vec![0u32; slots * kn];
             for ((_, o), l) in chosen.iter().zip(&lambda) {
                 for (acc, x) in v0
                     .iter_mut()
@@ -1670,12 +1686,12 @@ impl Public {
                 for b in 0..slots {
                     let row = &o.shares[b * setup.slot_coords()..(b + 1) * setup.slot_coords()];
                     let share = t_share(&setup.matrices[b], row);
-                    for (acc, ts) in t0[b * KN..].iter_mut().zip(share) {
+                    for (acc, ts) in t0[b * kn..].iter_mut().zip(share) {
                         *acc = add(*acc, mul(*l, ts));
                     }
                 }
             }
-            let t = t0.chunks(KN).map(crate::ring::vec_from_flat).collect();
+            let t = t0.chunks(kn).map(crate::ring::vec_from_flat).collect();
             self.ts.insert(i, t);
             hs.insert(i, h);
             self.v.insert(i, v0.chunks(ROWS).map(centered).collect());
@@ -1725,6 +1741,7 @@ impl Public {
     /// next matrix is another output of the same seed, so it is independent
     /// of the set it tests. Otherwise the signs of each slot are chosen.
     fn conclude(&mut self, setup: &Setup, board: &Board) -> Result<Step, Stall> {
+        let (kn, bv2) = (setup.kn(), setup.bv2());
         let slots = setup.slots.len();
         let norm2 = |v: &[i32]| v.iter().map(|&x| (x as i64 * x as i64) as u64).sum::<u64>();
         let oversized: Vec<(Seat, usize)> = self
@@ -1732,7 +1749,7 @@ impl Public {
             .iter()
             .flat_map(|i| {
                 let v = &self.v[i];
-                (0..slots).filter(|&b| norm2(&v[b]) > BV2).map(|b| (*i, b))
+                (0..slots).filter(|&b| norm2(&v[b]) > bv2).map(|b| (*i, b))
             })
             .collect();
         if !oversized.is_empty() {
@@ -1768,10 +1785,10 @@ impl Public {
             }
             let seats: Vec<Seat> = found.keys().copied().take(setup.d + 1).collect();
             let lambda = setup.domain.lagrange_at_zero(&seats);
-            let mut s0 = vec![vec![0u32; KN]; slots];
+            let mut s0 = vec![vec![0u32; kn]; slots];
             for (seat, l) in seats.iter().zip(&lambda) {
                 for (b, acc) in s0.iter_mut().enumerate() {
-                    let row = &found[seat].shares[b * setup.slot_coords()..][..KN];
+                    let row = &found[seat].shares[b * setup.slot_coords()..][..kn];
                     for (a, x) in acc.iter_mut().zip(row) {
                         *a = add(*a, mul(*l, *x));
                     }
@@ -1792,9 +1809,9 @@ impl Public {
             // validator's committed share, and so the fingerprint it is
             // checked against, is the signed sum over all qualified ones:
             // the difference is public.
-            let mut t = [[0u32; N]; crate::params::K];
+            let mut t = zero_vec(setup.k());
             let mut psi = vec![[0u32; FP]; setup.d + 1];
-            let mut correction = vec![0u32; KN];
+            let mut correction = vec![0u32; kn];
             for &i in &self.qualified {
                 let negative = signs.negative(i);
                 match negative {
@@ -1812,7 +1829,7 @@ impl Public {
                 }
                 let ti = &self.ts[&i][b];
                 t = match negative {
-                    true => std::array::from_fn(|k| poly_sub(&t[k], &ti[k])),
+                    true => vec_sub(&t, ti),
                     false => vec_add(&t, ti),
                 };
             }

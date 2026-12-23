@@ -304,11 +304,11 @@ fn honest_generation_release_and_decryption() {
     let negative = |b: usize, seat: Seat| signs[b].negative(seat);
     let mut minus = 0;
     for b in 0..4 {
-        let mut s = [[0u32; N]; K];
+        let mut s = zero_vec(K);
         for (seat, secret) in secrets.iter().enumerate() {
-            let signed = match negative(b, seat as Seat) {
-                true => secret[b].map(|p| p.map(neg)),
-                false => secret[b],
+            let signed: PolyVec = match negative(b, seat as Seat) {
+                true => secret[b].iter().map(|p| p.map(neg)).collect(),
+                false => secret[b].clone(),
             };
             s = vec_add(&s, &signed);
             minus += negative(b, seat as Seat) as usize;

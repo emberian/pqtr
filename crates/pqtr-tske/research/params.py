@@ -327,22 +327,23 @@ def scale_instances():
 # A pool makes up to three projection passes, each under its own matrix and
 # mask, and a dealer corrupted after its phase-6 post gives up the hints of
 # all of them. p sets of ROWS hints are one matrix of p * ROWS rows.
-def pass_iso(p, ground=False):
-    s1_ = (sqrt(p * ROWS) + sqrt(m) + (u64 if ground else 0)) ** 2 / 2
+def pass_iso(p, ground=False, k=K):
+    m_ = 2 * k * N
+    s1_ = (sqrt(p * ROWS) + sqrt(m_) + (u64 if ground else 0)) ** 2 / 2
     return iso_of(lam, s1_)
-def pass_instances():
+def pass_instances(k=K):
     out = []
     for p in (1, 2, 3):
         for ground in (False, True):
-            x_ = round(pass_iso(p, ground), 4)
+            x_ = round(pass_iso(p, ground, k), 4)
             tag = "tske k=%d q=%d key, %d hint set%s%s, isotropic sigma=%.4f" % (
-                K, q, p, "s" if p > 1 else "", ", matrices chosen among 2^64" if ground else "", x_)
-            out.append(lwe(tag, K * N, K * N, ["D", x_], q, True))
+                k, q, p, "s" if p > 1 else "", ", matrices chosen among 2^64" if ground else "", x_)
+            out.append(lwe(tag, k * N, k * N, ["D", x_], q, True))
     return out
 
 if SPEC_ONLY or SCALE_SPEC or PASSES_SPEC:
     sys.stdout = sys.__stdout__
-    json.dump(pass_instances() if PASSES_SPEC else scale_instances() if SCALE_SPEC else instances(4) + [UNIQUE] + instances(5),
+    json.dump(pass_instances(4) + pass_instances(5) if PASSES_SPEC else scale_instances() if SCALE_SPEC else instances(4) + [UNIQUE] + instances(5),
               sys.stdout, indent=1)
     print()
     sys.exit(0)
@@ -365,10 +366,19 @@ def estimated(rows, tag):
     def val(name):
         r = a.get(name)
         return None if r is None or r.get("log2_rop") is None else r["log2_rop"]
+    def qval(name):
+        r = a.get(name)
+        return None if r is None or r.get("beta") is None else bits(r["beta"])[1]
     parts = []
     for name, label in (("rough_usvp", "usvp"), ("rough_dual_hybrid", "dual-hybrid"), ("rough_lattice", "lattice")):
         if name in a:
-            parts.append("%s %s" % (label, "%.1f" % val(name) if val(name) is not None else "none found"))
+            v, qv = val(name), qval(name)
+            if v is None:
+                parts.append("%s none found" % label)
+            elif qv is not None:
+                parts.append("%s %.1f (quantum %.1f)" % (label, v, qv))
+            else:
+                parts.append("%s %.1f" % (label, v))
     out = "Core-SVP " + " / ".join(parts)
     finite = {k: val(k) for k in MATZOV if val(k) is not None}
     if finite:
@@ -382,11 +392,16 @@ def core_svp(rows, tag):
     vals = [a[x]["log2_rop"] for x in ("rough_usvp", "rough_dual_hybrid") if x in a and a[x].get("log2_rop") is not None]
     return min(vals) if len(vals) == 2 else None
 
+def quantum_core_svp(rows, tag):
+    a = rows.get(tag, {})
+    vals = [bits(a[x]["beta"])[1] for x in ("rough_usvp", "rough_dual_hybrid") if x in a and a[x].get("beta") is not None]
+    return min(vals) if len(vals) == 2 else None
+
 print()
 print("== Core-SVP for the chosen q: hand formula (primal uSVP only), then the lattice estimator ==")
 rows = estimator_rows()
 print("estimator output: %s" % ("docs/c1/scripts/rerun/out/tske_crate.jsonl, tske_scale.jsonl, tske_passes.jsonl" if rows else "not found"))
-worst = None
+worst, qworst = {}, {}
 for k in (4, 5):
     n = k * N
     hand = [usvp_beta(n, (k + 1) * N, q, sigma_r, sigma_r), usvp_beta(n, n, q, 1.0, 1.0),
@@ -395,27 +410,41 @@ for k in (4, 5):
     for inst, beta in zip(instances(k), hand):
         est = estimated(rows, inst["tag"])
         print("  %-52s hand beta=%d (%.0f/%.0f) | %s" % (inst["tag"].split("q=%d " % q)[1], beta, *bits(beta), est))
-        c_ = core_svp(rows, inst["tag"])
-        if k == K and c_ is not None:
-            worst = c_ if worst is None else min(worst, c_)
+        c_, qc_ = core_svp(rows, inst["tag"]), quantum_core_svp(rows, inst["tag"])
+        if c_ is not None:
+            worst[k] = c_ if k not in worst else min(worst[k], c_)
+        if qc_ is not None:
+            qworst[k] = qc_ if k not in qworst else min(qworst[k], qc_)
     logq = ceil(log2(q))
     print("     share = %d B, ciphertext KEM part = %d B (u at %d bits, v at %d bits)" % (
         k * N * logq // 8, (k * N * logq + N * dv) // 8, logq, dv))
-print("k=%d, lowest Core-SVP over the four instances, estimator: %s" % (K, "%.1f" % worst if worst is not None else "not run"))
+for k in (4, 5):
+    print("k=%d, lowest Core-SVP over the four instances, estimator: %s classical / %s quantum" % (
+        k, "%.1f" % worst[k] if k in worst else "not run", "%.1f" % qworst[k] if k in qworst else "not run"))
 print("  %s | %s" % (UNIQUE["tag"].split("q=%d " % q)[1], estimated(rows, UNIQUE["tag"])))
 
 print()
-print("== a contribution with the hints of 1, 2 and 3 projection passes (Core-SVP attacks only) ==")
-for inst in pass_instances():
+print("== a contribution with the hints of 1, 2 and 3 projection passes (Core-SVP attacks only: classical 0.292*beta / quantum 0.265*beta) ==")
+for inst in pass_instances(4):
     print("  %-78s | %s" % (inst["tag"].split("key, ")[1], estimated(rows, inst["tag"])))
-print("target: 128 bits on the right-hand rows (matrices chosen among 2^64), the lower of the two attacks (TARGET_BITS, HINT_BITS)")
-print("the crate's default is 2 passes (MASKS); the protocol has phases for 3 (MAX_MASKS), and Setup refuses 3 as under the target")
+print("k=4 target: 128.0 classical bits on the right-hand rows (matrices chosen among 2^64), the lower of the two attacks (TARGET_BITS, HINT_BITS; quantum HINT_QUANTUM_BITS is 117.9 / 116.9 / 115.8)")
+print("the crate's default is k=4 with 2 passes (MASKS); the protocol has phases for 3 (MAX_MASKS), and Setup refuses 3 at k=4 as under 128.0 classical bits")
+print("k=5 quantum-parity profile (Rank::K5, >= 150.0 quantum Core-SVP bits = ML-KEM-768 parity):")
+ev2_k5 = ROWS * (5 * N + ETA_Y // 2)
+bv2_k5 = int(C_OWN * ev2_k5)
+carried_k5 = RHO * cap * cap / (MARGIN * ev2_k5)
+all_k5 = max(n_ for n_ in range(4, 3000) if budget(n_, (n_ - 1) // 3) <= carried_k5)
+full_k5 = max(n_ for n_ in range(4, 3500) if budget(2 * ((n_ - 1) // 3) + 1, (n_ - 1) // 3) <= carried_k5)
+print("  m = %d, E||v||^2 = %d, BV2 = %d; q = %d carries every validator dealing up to n = %d, full 2f threshold up to n = %d" % (
+    2 * 5 * N, ev2_k5, bv2_k5, q, all_k5, full_k5))
+for inst in pass_instances(5):
+    print("  k=5, %-73s | %s" % (inst["tag"].split("key, ")[1], estimated(rows, inst["tag"])))
 
 print()
 print("== other parameter points (Core-SVP attacks only) ==")
 for inst in scale_instances():
     beta = usvp_beta(inst["n"], inst["m"], inst["q"], *(2 * [1.0 if inst["Xs"][0] == "CBD" else inst["Xs"][1]]))
-    print("  %-62s hand beta=%d (%.0f) | %s" % (inst["tag"][5:], beta, bits(beta)[0], estimated(rows, inst["tag"])))
+    print("  %-62s hand beta=%d (%.0f/%.0f) | %s" % (inst["tag"][5:], beta, *bits(beta), estimated(rows, inst["tag"])))
 print("first three rows: this mask with a matrix chosen among 2^64 (sigma=%.4f); a mask of 40 (%.4f), and it with such a matrix (%.4f)" % (
     ISO_G, ISO_40, ISO_40G))
 print("q = %d carries n = 1000 with every validator dealing, at sigma_y up to %d (sigma=%.4f, ground %.4f)" % (
@@ -438,7 +467,7 @@ def sizes(n_, q_, k=K):
     ct = (k * N * logq + N * dv) // 8 + 48 + 40
     return share, board, release, ct
 print("n      q        k  dealer sends each receiver   dealer sends in all   dealer posts   release share   ciphertext")
-for n_, q_, k in ((100, q, 4), (1000, Q1000, 4), (1000, q, 4), (2000, q, 4), (2000, SIGN_ONLY[2000], 5)):
+for n_, q_, k in ((100, q, 4), (100, q, 5), (1000, Q1000, 4), (1000, q, 4), (1000, q, 5), (1868, q, 5), (2000, q, 4), (2000, SIGN_ONLY[2000], 5)):
     sh, bd, rel, ct = sizes(n_, q_, k)
     print("%-6d %-8d %d  %-27d  %-20s  %-13d  %-14d  %d" % (
         n_, q_, k, sh, "%.2f MB" % (sh * n_ / 1e6), bd, rel, ct))

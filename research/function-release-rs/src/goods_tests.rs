@@ -62,21 +62,28 @@ fn reference(b: &[Order], goods: usize, levels: usize, set: usize) -> (Vec<usize
                 let mut left: Vec<i64> = (0..goods)
                     .map(|g| supply(g) + y - bid(g, &|l| l > p[g]))
                     .collect();
-                let fills = b
-                    .iter()
-                    .map(|o| {
-                        let g = o.good;
-                        match o.limit.cmp(&p[g]) {
-                            std::cmp::Ordering::Greater => o.quantity,
-                            std::cmp::Ordering::Equal => {
-                                let take = left[g].clamp(0, o.quantity as i64);
-                                left[g] -= take;
-                                take as u32
-                            }
-                            std::cmp::Ordering::Less => 0,
-                        }
-                    })
-                    .collect();
+                let mut fills = vec![0; b.len()];
+                for (i, o) in b.iter().enumerate() {
+                    if o.limit > p[o.good] {
+                        fills[i] = o.quantity;
+                    }
+                }
+                for (i, o) in b.iter().enumerate() {
+                    let g = o.good;
+                    if o.limit == p[g] && !o.sell {
+                        let take = left[g].clamp(0, o.quantity as i64);
+                        left[g] -= take;
+                        fills[i] += take as u32;
+                    }
+                }
+                for (i, o) in b.iter().enumerate().rev() {
+                    let g = o.good;
+                    if o.limit == p[g] && o.sell {
+                        let keep = left[g].clamp(0, o.quantity as i64);
+                        left[g] -= keep;
+                        fills[i] += keep as u32;
+                    }
+                }
                 for g in 0..goods {
                     assert!(
                         left[g] == 0 || (p[g] == 0 && left[g] > 0),
