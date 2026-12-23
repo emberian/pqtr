@@ -475,6 +475,7 @@ fn generation_digest(tag: &str) -> String {
     let world = World::new(tag, 7, None, slots(1..3, &[0, 1]));
     let out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except(tag, &[]),
         &mut Silent,
         beacons(tag),

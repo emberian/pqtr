@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     beacon::derive_rho,
-    bft::{BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote, ForkEquivocationEvidence, InvalidShareEvidence, SignedReleaseVote, VoteVerifyError},
+    bft::{Harness, InvalidShareEvidence, VoteVerifyError, encode_release, instance, released_share},
     ext::{EXT_DEG, Ext},
     field::{F, Q},
     pool::KeyPool,
@@ -853,13 +853,12 @@ fn regression_evidence_cannot_frame_honest_validator() {
     let m = interpolate(&xs, &[F(1), F(2), F(6), F(7)]);
     assert!(m.chunks_exact(3).all(|c| dot(c, &[F(0); 3]) == F(0)));
 
-    let h = BftHarness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
+    let h = Harness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
+    let cfg = h.sim.cfg.clone();
     let slot = Slot { chain_id: 5, epoch: 1, round: 1, outcome: 0 };
     let (entry, path, count) = h.pool.inclusion_proof(slot).unwrap();
     let shares: Vec<Share> = (0..n).map(|v| h.pool.validator_share(slot, v).unwrap()).collect();
-    let bh = [9u8; 32];
-    let commits = (0..CommitCertificate::quorum_size(n)).map(|v| CommitVote::sign(&h.signers[v], 0, slot, bh)).collect();
-    let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits };
+    let digest = [9u8; 32];
     let mut rng = Rng::new();
     let corrupt = [0usize, 1];
     let honest_witnesses = [2usize, 3, 4];
@@ -874,9 +873,9 @@ fn regression_evidence_cannot_frame_honest_validator() {
             if corrupt.contains(&v) {
                 data[768 + 3] = data[768 + 3] + q(F((v + 1) as u16));
             }
-            SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap()
+            release_ratify(&h, v, 1, digest, slot, &Share::from_raw(v, data))
         };
-        let four: Vec<Share> = [0usize, 1, 2, 3].iter().map(|&v| p.parse_share(v, &vote(v).share_payload).unwrap()).collect();
+        let four: Vec<Share> = [0usize, 1, 2, 3].iter().map(|&v| released_share(p, &cfg, &vote(v), slot).unwrap()).collect();
         assert_ne!(shared_r(p, &four[1..])[3], shared_r(p, &shares)[3], "the four witnesses agree on another r");
         assert_eq!(shared_r(p, &four[1..]), shared_r(p, &four[..3]));
         for accused in 4..n {
@@ -884,17 +883,17 @@ fn regression_evidence_cannot_frame_honest_validator() {
                 pool_entry: entry.clone(),
                 entry_path: path.clone(),
                 pool_count: count,
-                accused_vote: vote(accused),
-                witness_votes: [0usize, 1, 2, 3].iter().map(|&v| vote(v)).collect(),
+                accused: vote(accused),
+                witnesses: [0usize, 1, 2, 3].iter().map(|&v| vote(v)).collect(),
             };
-            assert_eq!(ev.verify(p, &h.pool.root(), &h.roster), None, "honest {accused} framed on a row of r");
+            assert_eq!(ev.verify(p, &h.pool.root(), &cfg), None, "honest {accused} framed on a row of r");
         }
         // Five witnesses, three of them honest, fix the row: a validator whose share of it is off
         // is convicted (voter 0, by the honest five), and nobody else is.
-        let honest_five: Vec<SignedReleaseVote> = (2..7).map(vote).collect();
-        let ev = |accused: usize| InvalidShareEvidence { pool_entry: entry.clone(), entry_path: path.clone(), pool_count: count, accused_vote: vote(accused), witness_votes: honest_five.clone() };
-        assert_eq!(ev(0).verify(p, &h.pool.root(), &h.roster), Some(0));
-        assert_eq!(ev(6).verify(p, &h.pool.root(), &h.roster), None);
+        let honest_five: Vec<pqtr_bft::msg::Ratify> = (2..7).map(vote).collect();
+        let ev = |accused: usize| InvalidShareEvidence { pool_entry: entry.clone(), entry_path: path.clone(), pool_count: count, accused: vote(accused), witnesses: honest_five.clone() };
+        assert_eq!(ev(0).verify(p, &h.pool.root(), &cfg), Some(0));
+        assert_eq!(ev(6).verify(p, &h.pool.root(), &cfg), None);
     }
     // Corrupt witnesses sign shares shifted by a random degree-f polynomial with Q(0) = 0 (which keeps
     // ŝ, so KeyValid still passes), plus fully random shifts.
@@ -909,19 +908,19 @@ fn regression_evidence_cannot_frame_honest_validator() {
                 let row = rng.below(768);
                 data[row] = if trial % 2 == 0 { data[row] + q(F((v + 1) as u16)) } else { data[row] + rng.nonzero() };
             }
-            votes.push(SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap());
+            votes.push(release_ratify(&h, v, 1, digest, slot, &Share::from_raw(v, data)));
         }
         for accused in 5..n {
-            let mut witnesses: Vec<SignedReleaseVote> = corrupt.iter().map(|&v| votes[v].clone()).collect();
+            let mut witnesses: Vec<pqtr_bft::msg::Ratify> = corrupt.iter().map(|&v| votes[v].clone()).collect();
             witnesses.extend(honest_witnesses.iter().map(|&v| votes[v].clone()));
             let ev = InvalidShareEvidence {
                 pool_entry: entry.clone(),
                 entry_path: path.clone(),
                 pool_count: count,
-                accused_vote: votes[accused].clone(),
-                witness_votes: witnesses,
+                accused: votes[accused].clone(),
+                witnesses,
             };
-            assert_eq!(ev.verify(p, &h.pool.root(), &h.roster), None, "honest {accused} framed");
+            assert_eq!(ev.verify(p, &h.pool.root(), &cfg), None, "honest {accused} framed");
         }
     }
 }
@@ -1499,87 +1498,55 @@ fn regression_message_delivered_after_its_round_never_blames_the_recipient() {
     }
 }
 
-/// Validator signatures have no state to lose. A signer rebuilt from its seed after a restart has
-/// the same public key and signs safely: there is no one-time leaf or counter that could start
-/// again at zero (the earlier hash-based signer kept its leaf counter in memory, so a restart
-/// signed a second message under leaf 0). A signature is a function of the key and the digest, has
-/// a fixed length with no index field, and binds its digest and its signer.
-#[test]
-fn restarted_signer_has_no_state_to_reuse() {
-    use crate::bft::{ValidatorSigner, VoteSignature};
-    let seed = random32();
-    let digest = |i: u32| sha3_256(&[b"vote", &i.to_le_bytes()]);
-    let first = ValidatorSigner::from_seed(3, seed);
-    let pk = first.public_key();
-    let before: Vec<VoteSignature> = (0..3).map(|i| first.sign_digest(&digest(i))).collect();
-    drop(first); // the restart: every byte of signer memory is gone
-
-    let restarted = ValidatorSigner::from_seed(3, seed);
-    assert_eq!(restarted.public_key().bytes(), pk.bytes());
-    let after: Vec<VoteSignature> = (0..40).map(|i| restarted.sign_digest(&digest(100 + i))).collect();
-    for (i, s) in before.iter().enumerate() {
-        assert!(s.verify(&pk, &digest(i as u32)));
-        assert!(!s.verify(&pk, &digest(100 + i as u32)), "a signature binds its digest");
-        assert_eq!(&restarted.sign_digest(&digest(i as u32)), s, "signing is a function of key and digest");
+/// A RATIFY of the harness that releases `share` of `slot` at `height` on the chain `digest`,
+/// signed by member `seat`.
+pub(crate) fn release_ratify(h: &Harness, seat: usize, height: u64, digest: [u8; 32], slot: Slot, share: &Share) -> pqtr_bft::msg::Ratify {
+    pqtr_bft::msg::Ratify {
+        instance: instance(h.chain_id),
+        epoch: 0,
+        height,
+        closing: [0; 32],
+        digest,
+        seat: seat as u32,
+        ext: pqtr_bft::msg::Extension { root: None, data: encode_release(slot, share) },
+        sig: Default::default(),
     }
-    for (i, s) in after.iter().enumerate() {
-        assert!(s.verify(&pk, &digest(100 + i as u32)), "no signature budget and no leaf to exhaust");
-        assert_eq!(s.encode().len(), VoteSignature::LEN, "no index or path travels with a signature");
-        assert_eq!(VoteSignature::decode(&mut &s.encode()[..]).as_ref(), Some(s));
-    }
-    assert!(VoteSignature::decode(&mut &after[0].encode()[1..]).is_none());
-    // Another validator index or another seed is another key.
-    for other in [ValidatorSigner::from_seed(4, seed), ValidatorSigner::from_seed(3, random32())] {
-        assert_ne!(other.public_key().bytes(), pk.bytes());
-        assert!(!before[0].verify(&other.public_key(), &digest(0)));
-        assert!(!other.sign_digest(&digest(0)).verify(&pk, &digest(0)));
-    }
+    .signed_by(&h.sim.members.secret[seat])
 }
 
-/// A vote its validator did not sign is worth nothing wherever votes are consumed: in a commit
-/// certificate, as slashing evidence against that validator, and as a release share.
+/// A release its validator did not sign is worth nothing: altered after signing, relabelled as
+/// another validator's, of another slot, or in the RATIFY of another height. (Forged votes in a
+/// commit and as evidence are `pqtr_bft`'s: `Subject::quorum` passes them over and
+/// `Evidence::DoubleVote` does not convict on them.)
 #[test]
-fn forged_votes_are_rejected_in_certificates_as_evidence_and_as_shares() {
-    let (n, p) = (7, Params::new(7).unwrap());
-    let h = BftHarness::new(11, 1, p, BeaconValue([5; 32]), &[50], 2, &mut Honest).unwrap();
-    let slot = Slot { chain_id: 11, epoch: 1, round: 50, outcome: 0 };
-    let other = Slot { outcome: 1, ..slot };
-    let (bh, bh_other) = (sha3_256(&[b"a"]), sha3_256(&[b"b"]));
-    let q = CommitCertificate::quorum_size(n);
-    let commits: Vec<CommitVote> = (0..q).map(|v| CommitVote::sign(&h.signers[v], 0, slot, bh)).collect();
-    let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits: commits.clone() };
-    assert!(cert.verify(&h.roster, n));
-
-    // Certificate: a member's vote replaced by one signed with another key, and a sub-quorum
-    // padded with a vote in the name of an absent validator.
-    let in_name_of = |signer: usize, name: u32, slot: Slot, bh: [u8; 32]| {
-        let mut v = CommitVote::sign(&h.signers[signer], 0, slot, bh);
-        v.validator = name;
-        v
+fn a_release_its_validator_did_not_sign_is_worth_nothing() {
+    let p = Params::new(7).unwrap();
+    let mut h = Harness::new(11, 1, p, BeaconValue([5; 32]), &[1], 2, &mut Honest).unwrap();
+    let fin = h.finalize_outcome(1, 0, &[]).unwrap();
+    let slot = fin.winning_slot;
+    let cfg = h.sim.cfg.clone();
+    let of = |seat: usize| {
+        h.sim.log.iter().find_map(|(m, x)| match x {
+            pqtr_bft::msg::Msg::Ratify(r) if *m == seat && r.height == 1 => Some(r.clone()),
+            _ => None,
+        })
     };
-    let mut replaced = cert.clone();
-    replaced.commits[0] = in_name_of(6, 0, slot, bh);
-    assert!(!replaced.verify(&h.roster, n));
-    let mut padded = cert.clone();
-    padded.commits[q - 1] = in_name_of(0, 6, slot, bh);
-    assert!(!padded.verify(&h.roster, n));
-
-    // Evidence: a real conflicting pair slashes; a forged second vote does not.
-    let real_pair = CommitEquivocationEvidence { vote_a: commits[0].clone(), vote_b: CommitVote::sign(&h.signers[0], 0, other, bh_other) };
-    assert_eq!(real_pair.verify(&h.roster), Some(0));
-    let framed = CommitEquivocationEvidence { vote_a: commits[0].clone(), vote_b: in_name_of(6, 0, other, bh_other) };
-    assert_eq!(framed.verify(&h.roster), None);
-
-    // Release share: the payload changed after signing, and a vote relabelled as another validator's.
-    let vote = SignedReleaseVote::sign_after_decision(&h.signers[0], &h.roster, n, &cert, &h.pool.validator_share(slot, 0).unwrap()).unwrap();
-    assert!(vote.parse_verified_share(p, &h.roster, slot, &bh).is_ok());
-    assert_eq!(SignedReleaseVote::decode(&vote.encode()), Some(vote.clone()));
-    let mut tampered = vote.clone();
-    tampered.share_payload[0] ^= 1;
-    assert_eq!(tampered.parse_verified_share(p, &h.roster, slot, &bh).err(), Some(VoteVerifyError::BadSignature));
-    let mut relabelled = SignedReleaseVote::sign_after_decision(&h.signers[1], &h.roster, n, &cert, &h.pool.validator_share(slot, 1).unwrap()).unwrap();
-    relabelled.validator = 0;
-    assert_eq!(relabelled.parse_verified_share(p, &h.roster, slot, &bh).err(), Some(VoteVerifyError::BadSignature));
+    let r = of(0).unwrap();
+    assert!(released_share(p, &cfg, &r, slot).is_ok());
+    let mut tampered = r.clone();
+    let last = tampered.ext.data.len() - 1;
+    tampered.ext.data[last] ^= 1;
+    assert_eq!(released_share(p, &cfg, &tampered, slot).err(), Some(VoteVerifyError::BadSignature));
+    let mut relabelled = of(1).unwrap();
+    relabelled.seat = 0;
+    assert_eq!(released_share(p, &cfg, &relabelled, slot).err(), Some(VoteVerifyError::BadSignature));
+    assert_eq!(released_share(p, &cfg, &r, Slot { outcome: 1, ..slot }).err(), Some(VoteVerifyError::WrongSlot));
+    let share = h.pool.validator_share(slot, 2).unwrap();
+    let premature = release_ratify(&h, 2, 0, [0; 32], slot, &share);
+    assert_eq!(released_share(p, &cfg, &premature, slot).err(), Some(VoteVerifyError::WrongHeight));
+    let mut empty = r.clone();
+    empty.ext.data.clear();
+    assert_eq!(released_share(p, &cfg, &empty, slot).err(), Some(VoteVerifyError::NotARelease));
 }
 
 /// Messages a party could not have acted on are ignored in a dispute. Corrupt 3 forces a first
@@ -1643,39 +1610,32 @@ fn regression_forged_or_foreign_messages_in_a_dispute_are_ignored() {
     }
 }
 
-/// The release guard (audit P2-3). With more than `f` corrupt validators two certificates for one
-/// round can exist. A validator that signs through its guard releases under the first and refuses
-/// the second, also after a restart; the same certificate again is fine; so is another round.
-/// A crash in the middle of a write leaves a short tail whose signature was never made; a damaged
-/// record of full length, the last one included, stops the validator.
+/// The release guard (audit P2-3). With more than `f` corrupt validators, or a validator restored
+/// from an older disk, two decisions for one height can exist. A validator whose guard has a
+/// release recorded for a height releases no other outcome there, also after a restart; the same
+/// release again is fine; so is another height. A crash in the middle of a write leaves a short
+/// tail whose release never happened; a damaged record of full length, the last one included,
+/// stops the validator. On the chain: a validator whose guard holds another outcome for a height
+/// puts no share into its RATIFY of that height.
 #[test]
 fn release_guard_releases_one_outcome_per_round_across_restarts() {
     use crate::guard::{GuardError, ReleaseGuard};
     use std::io::Write;
-    let p = Params::new(4).unwrap();
-    let h = BftHarness::new(9, 2, p, BeaconValue([3; 32]), &[1, 2], 2, &mut Honest).unwrap();
     let slot = |round: u64, outcome: u32| Slot { chain_id: 9, epoch: 2, round, outcome };
-    // Enough validators sign both outcomes of round 1 for two certificates to exist.
-    let cert = |s: Slot, block: [u8; 32]| {
-        let commits = (0..CommitCertificate::quorum_size(4)).map(|v| CommitVote::sign(&h.signers[v], 0, s, block)).collect();
-        CommitCertificate { consensus_round: 0, decided_slot: s, finalized_block_hash: block, commits }
-    };
-    let (cert_a, cert_b, cert_next) = (cert(slot(1, 0), [1; 32]), cert(slot(1, 1), [2; 32]), cert(slot(2, 1), [3; 32]));
-    let share = |s: Slot| h.pool.validator_share(s, 3).unwrap();
     let path = std::env::temp_dir().join(format!("pqtr-release-guard-{}", random32().iter().map(|b| format!("{b:02x}")).collect::<String>()));
 
     let mut guard = ReleaseGuard::open(&path).unwrap();
-    let vote_a = guard.sign_release(&h.signers[3], &h.roster, 4, &cert_a, &share(slot(1, 0))).unwrap();
-    assert!(vote_a.verify_signature(&h.roster));
+    guard.admit(slot(1, 0), &[1; 32]).unwrap();
     assert_eq!(guard.released(slot(1, 1)), Some((0, [1; 32])));
-    assert!(matches!(guard.sign_release(&h.signers[3], &h.roster, 4, &cert_b, &share(slot(1, 1))), Err(GuardError::Conflict { released_outcome: 0, .. })));
+    assert!(matches!(guard.admit(slot(1, 1), &[2; 32]), Err(GuardError::Conflict { released_outcome: 0, .. })));
+    assert!(matches!(guard.admit(slot(1, 0), &[2; 32]), Err(GuardError::Conflict { released_outcome: 0, .. })));
     drop(guard);
 
     // After a restart the validator has no memory but the log.
     let mut guard = ReleaseGuard::open(&path).unwrap();
-    assert!(matches!(guard.sign_release(&h.signers[3], &h.roster, 4, &cert_b, &share(slot(1, 1))), Err(GuardError::Conflict { released_outcome: 0, .. })));
-    assert_eq!(guard.sign_release(&h.signers[3], &h.roster, 4, &cert_a, &share(slot(1, 0))).unwrap(), vote_a);
-    guard.sign_release(&h.signers[3], &h.roster, 4, &cert_next, &share(slot(2, 1))).unwrap();
+    assert!(matches!(guard.admit(slot(1, 1), &[2; 32]), Err(GuardError::Conflict { released_outcome: 0, .. })));
+    guard.admit(slot(1, 0), &[1; 32]).unwrap();
+    guard.admit(slot(2, 1), &[3; 32]).unwrap();
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 2 * 96);
     #[cfg(unix)]
     {
@@ -1683,9 +1643,6 @@ fn release_guard_releases_one_outcome_per_round_across_restarts() {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
     drop(guard);
-    // Without the guard the same validator signs both, which is the pair of votes that slashes it.
-    let vote_b = SignedReleaseVote::sign_after_decision(&h.signers[3], &h.roster, 4, &cert_b, &share(slot(1, 1))).unwrap();
-    assert_eq!(ForkEquivocationEvidence { vote_a: vote_a.clone(), vote_b }.verify(&h.roster), Some(3));
 
     // A short tail (a write cut off by a crash) is dropped, the round it was for is still free,
     // and the next record starts on a record boundary.
@@ -1695,30 +1652,47 @@ fn release_guard_releases_one_outcome_per_round_across_restarts() {
     assert_eq!(guard.released(slot(2, 0)), Some((1, [3; 32])));
     assert_eq!(guard.released(slot(3, 0)), None);
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 2 * 96);
-    let cert_third = cert(slot(3, 0), [4; 32]);
-    guard.sign_release(&h.signers[3], &h.roster, 4, &cert_third, &share(slot(1, 0))).unwrap();
+    guard.admit(slot(3, 0), &[4; 32]).unwrap();
     drop(guard);
     let three = std::fs::read(&path).unwrap();
     assert_eq!(three.len(), 3 * 96);
     assert_eq!(ReleaseGuard::open(&path).unwrap().released(slot(3, 1)), Some((0, [4; 32])));
     // A last record of full length that fails its checksum is not a torn write: it may have been
-    // synced and signed under. Dropping it would free round 3 for another outcome. No signing.
+    // synced and released under. Dropping it would free round 3 for another outcome.
     let mut damaged_last = three.clone();
     damaged_last[2 * 96 + 40] ^= 1;
     std::fs::write(&path, &damaged_last).unwrap();
     assert!(matches!(ReleaseGuard::open(&path), Err(GuardError::Damaged { record: 2 })));
     assert_eq!(std::fs::read(&path).unwrap(), damaged_last, "a damaged log is left as it is");
-    // So is a full record of anything else at the end.
     let mut garbage_last = bytes.clone();
     garbage_last.extend_from_slice(&[0u8; 96]);
     std::fs::write(&path, &garbage_last).unwrap();
     assert!(matches!(ReleaseGuard::open(&path), Err(GuardError::Damaged { record: 2 })));
-    // A damaged record that is not the last: no signing either.
     let mut damaged_first = bytes;
     damaged_first[40] ^= 1;
     std::fs::write(&path, &damaged_first).unwrap();
     assert!(matches!(ReleaseGuard::open(&path), Err(GuardError::Damaged { record: 0 })));
-    std::fs::remove_file(&path).unwrap();
+    let _ = std::fs::remove_file(&path);
+
+    // On the chain. Validator 3's guard already holds outcome 1 of height 1 on another block.
+    let p = Params::new(4).unwrap();
+    let mut h = Harness::new(9, 2, p, BeaconValue([3; 32]), &[1, 2], 2, &mut Honest).unwrap();
+    let path = std::env::temp_dir().join(format!("pqtr-release-guard-{}", random32().iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    let mut guard = ReleaseGuard::open(&path).unwrap();
+    guard.admit(slot(1, 1), &[9; 32]).unwrap();
+    h.sim.nodes[3].as_mut().unwrap().app.guard = Some(guard);
+    let fin = h.finalize_outcome(1, 0, &[]).unwrap();
+    let app = &h.sim.nodes[3].as_ref().unwrap().app;
+    assert!(matches!(app.refused[..], [(s, GuardError::Conflict { released_outcome: 1, .. })] if s == slot(1, 0)));
+    let carried: BTreeSet<usize> = h.sim.log.iter().filter_map(|(m, x)| match x {
+        pqtr_bft::msg::Msg::Ratify(r) if r.height == 1 && !r.ext.data.is_empty() => Some(*m),
+        _ => None,
+    }).collect();
+    assert_eq!(carried, BTreeSet::from([0, 1, 2]), "validator 3 released nothing");
+    // Its guard now refuses height 1 for any outcome; three releases open the key at n = 4.
+    let entry = h.pool.public_entry(fin.winning_slot).unwrap();
+    assert!(validate_dk_against_ek(&entry.ek, &fin.dk).is_ok());
+    let _ = std::fs::remove_file(&path);
 }
 
 /// A forger does everything the scheme lets it do with its own key, in the name of an honest party.
@@ -1973,81 +1947,156 @@ fn proactive_refresh_keeps_key_and_blames_bad_mask_dealer() {
 // BFT layer
 // ============================================================================
 
+/// A pool on a chain of 16 validators (f = 5). Height 1 decides outcome 0 while five corrupt
+/// validators release shifted shares: the key opens from the record, the five are named, and the
+/// evidence against each verifies and needs 2f + 1 witnesses. The other outcome stays sealed, and
+/// a late attempt to release it finds the height decided. Height 2 then forks among more than f
+/// validators that sign RATIFYs on two chains: each equivocator is convicted by its two RATIFYs,
+/// and each branch's releases open that branch's key.
 #[test]
 fn end_to_end_bft_rounds_sealed_sibling_evidence_and_fork() {
     let p = Params::new(16).unwrap(); // f = 5
     let boot = IteratedHashDelay::evaluate(42, 1, &[0x11; 32], 32).verify(42, 1, &[0x11; 32], 32).unwrap();
-    let mut harness = BftHarness::new(42, 1, p, boot, &[100, 101], 2, &mut Honest).unwrap();
-    let r100_0 = Slot { chain_id: 42, epoch: 1, round: 100, outcome: 0 };
-    let r100_1 = Slot { chain_id: 42, epoch: 1, round: 100, outcome: 1 };
-    let tx0 = harness.seal_to_slot(r100_0, random32(), b"round 100 outcome 0").unwrap();
-    let tx1 = harness.seal_to_slot(r100_1, random32(), b"round 100 outcome 1").unwrap();
-    let all: Vec<usize> = (0..16).collect();
+    let mut harness = Harness::new(42, 1, p, boot, &[1, 2], 2, &mut Honest).unwrap();
+    let r1_0 = Slot { chain_id: 42, epoch: 1, round: 1, outcome: 0 };
+    let r1_1 = Slot { chain_id: 42, epoch: 1, round: 1, outcome: 1 };
+    let tx0 = harness.seal_to_slot(r1_0, random32(), b"round 1 outcome 0").unwrap();
+    let tx1 = harness.seal_to_slot(r1_1, random32(), b"round 1 outcome 1").unwrap();
     let bad = [(11, F(101)), (12, F(202)), (13, F(303)), (14, F(404)), (15, F(505))];
-    let fin = harness.finalize_outcome(100, 0, sha3_256(&[b"block-100"]), &all, &bad).unwrap();
+    let fin = harness.finalize_outcome(1, 0, &bad).unwrap();
     assert_eq!(fin.bad_validators, vec![11, 12, 13, 14, 15]);
     assert_eq!(fin.fraud_proofs.len(), 5);
+    let cfg = harness.sim.cfg.clone();
     for (proof, &v) in fin.fraud_proofs.iter().zip(&[11usize, 12, 13, 14, 15]) {
-        assert_eq!(proof.verify(p, &harness.pool.root(), &harness.roster), Some(v));
+        assert_eq!(proof.verify(p, &harness.pool.root(), &cfg), Some(v));
         let mut short = proof.clone();
-        short.witness_votes.truncate(2 * p.f() - 1);
-        assert_eq!(short.verify(p, &harness.pool.root(), &harness.roster), None);
+        short.witnesses.truncate(2 * p.f());
+        assert_eq!(short.verify(p, &harness.pool.root(), &cfg), None);
     }
-    assert_eq!(tx0.decapsulate_and_open(&fin.dk).unwrap(), b"round 100 outcome 0");
+    assert_eq!(tx0.decapsulate_and_open(&fin.dk).unwrap(), b"round 1 outcome 0");
     let next = Slot { chain_id: 42, epoch: 2, round: 200, outcome: 0 };
     assert_ne!(derive_rho(fin.next_beacon, next), derive_rho(boot, next));
-    assert!(harness.pool.is_erased_sibling(r100_1));
+    assert!(harness.sim.honest().all(|(_, n)| !n.app.holds_share(&r1_1)));
     assert!(tx1.decapsulate_and_open(&fin.dk).is_err());
-    assert_eq!(harness.finalize_outcome(100, 1, sha3_256(&[b"late"]), &all, &[]).err(), Some(ReleaseError::Insufficient));
+    assert_eq!(harness.finalize_outcome(1, 1, &[]).err(), Some(ReleaseError::Insufficient));
 
-    let r101_a = Slot { chain_id: 42, epoch: 1, round: 101, outcome: 0 };
-    let r101_b = Slot { chain_id: 42, epoch: 1, round: 101, outcome: 1 };
-    let ta = harness.seal_to_slot(r101_a, random32(), b"fork A").unwrap();
-    let tb = harness.seal_to_slot(r101_b, random32(), b"fork B").unwrap();
-    let fork = harness
-        .simulate_equivocating_fork(101, 0, sha3_256(&[b"A"]), &[0, 1, 2, 3, 4], 1, sha3_256(&[b"B"]), &[5, 6, 7, 8, 9], &[10, 11, 12, 13, 14, 15])
-        .unwrap();
-    assert_eq!(fork.attributed_equivocators, vec![10, 11, 12, 13, 14, 15]);
-    for (proof, &v) in fork.equivocation_proofs.iter().zip(&[10usize, 11, 12, 13, 14, 15]) {
-        assert_eq!(proof.verify(&harness.roster), Some(v));
+    // The fork of height 2, signed by hand: 5 honest validators on each branch and 6 that sign
+    // both. Two chains of height 2 exist only with more than f faulty.
+    let r2_a = Slot { chain_id: 42, epoch: 1, round: 2, outcome: 0 };
+    let r2_b = Slot { chain_id: 42, epoch: 1, round: 2, outcome: 1 };
+    let ta = harness.seal_to_slot(r2_a, random32(), b"fork A").unwrap();
+    let tb = harness.seal_to_slot(r2_b, random32(), b"fork B").unwrap();
+    let (da, db) = (sha3_256(&[b"A"]), sha3_256(&[b"B"]));
+    let equivocators = [10usize, 11, 12, 13, 14, 15];
+    let branch = |honest: std::ops::Range<usize>, slot: Slot, digest: [u8; 32]| -> Vec<pqtr_bft::msg::Ratify> {
+        honest.chain(equivocators).map(|v| release_ratify(&harness, v, 2, digest, slot, &harness.pool.validator_share(slot, v).unwrap())).collect()
+    };
+    let (votes_a, votes_b) = (branch(0..5, r2_a, da), branch(5..10, r2_b, db));
+    let roster = cfg.roster(2).unwrap();
+    for (a, b) in votes_a[5..].iter().zip(&votes_b[5..]) {
+        let pair = pqtr_bft::evidence::Evidence::DoubleRatify(Box::new((a.clone(), b.clone())));
+        assert_eq!(pair.convicts(&cfg.instance, roster), vec![a.seat]);
     }
-    assert_eq!(ta.decapsulate_and_open(&fork.dk_branch_a.unwrap()).unwrap(), b"fork A");
-    assert_eq!(tb.decapsulate_and_open(&fork.dk_branch_b.unwrap()).unwrap(), b"fork B");
+    // Honest validators of different branches convict nobody.
+    let cross = pqtr_bft::evidence::Evidence::DoubleRatify(Box::new((votes_a[0].clone(), votes_b[0].clone())));
+    assert!(cross.convicts(&cfg.instance, roster).is_empty());
+    let open = |votes: &[pqtr_bft::msg::Ratify], slot: Slot| {
+        let shares: Vec<Share> = votes.iter().map(|r| released_share(p, &cfg, r, slot).unwrap()).collect();
+        p.release_attributed(&harness.pool.public_entry(slot).unwrap().ek, &shares).unwrap().dk
+    };
+    assert_eq!(ta.decapsulate_and_open(&open(&votes_a, r2_a)).unwrap(), b"fork A");
+    assert_eq!(tb.decapsulate_and_open(&open(&votes_b, r2_b)).unwrap(), b"fork B");
 }
 
+/// A share that goes on record after the key has opened is judged too. Validator 15 is taken over
+/// before height 1 and stays silent; the key opens from the other fifteen RATIFYs in block 2.
+/// Then 15 signs a RATIFY of height 1 with its share shifted, and block 3 records it: every honest
+/// node names 15 with evidence that verifies against the RATIFYs that opened the key. Its true
+/// share, recorded late in the same way, names nobody.
+#[test]
+fn a_bad_share_recorded_after_the_key_opened_is_evidence() {
+    let p = Params::new(16).unwrap(); // f = 5
+    for (shift, named) in [(F(9), vec![15usize]), (F(0), vec![])] {
+        let mut h = Harness::new(17, 1, p, BeaconValue([0x17; 32]), &[1, 2], 1, &mut Honest).unwrap();
+        assert!(h.sim.corrupt(15).is_some());
+        let fin = h.finalize_outcome(1, 0, &[]).unwrap();
+        let slot = fin.winning_slot;
+        assert!(h.sim.honest().all(|(_, n)| n.app.keys.contains_key(&slot) && n.app.evidence.is_empty()));
+        let chain = h.sim.honest().next().unwrap().1.chain().clone();
+        let mut share = h.pool.validator_share(slot, 15).unwrap();
+        for x in share.data.iter_mut() {
+            *x = *x + shift;
+        }
+        let r = pqtr_bft::msg::Ratify {
+            instance: instance(17),
+            epoch: 0,
+            height: 1,
+            closing: chain.digest(0).unwrap(),
+            digest: chain.digest(1).unwrap(),
+            seat: 15,
+            ext: pqtr_bft::msg::Extension { root: None, data: encode_release(slot, &share) },
+            sig: Default::default(),
+        };
+        let msg = h.sim.sign_ratify(15, r);
+        h.sim.inject(15, msg);
+        h.run_until(3);
+        let cfg = h.sim.cfg.clone();
+        for (_, node) in h.sim.honest() {
+            let on_record = (2..=3).any(|k| node.chain().at(k).unwrap().block.record().ratifies.iter().any(|x| x.seat == 15));
+            assert!(on_record, "the late RATIFY is on record");
+            assert_eq!(node.app.bad.get(&slot).cloned().unwrap_or_default(), named);
+            let convicted: Vec<usize> = node.app.evidence.iter().filter_map(|e| e.verify(p, &h.pool.root(), &cfg)).collect();
+            assert_eq!(convicted, named);
+        }
+    }
+}
+
+/// Release follows the validator's own decision on the chain. Precommits of one validator for two
+/// blocks in two rounds are no evidence (re-locking); in one round they are. A commit below the
+/// quorum decides nothing and releases nothing. A share in a RATIFY of another height is no
+/// release of the slot.
 #[test]
 fn certificate_gated_release_and_relock_not_slashed() {
+    use pqtr_bft::machine::Kind;
+    use pqtr_bft::msg::{Commit, Msg, Vote};
     let p = Params::new(16).unwrap();
-    let mut h = BftHarness::new(99, 1, p, BeaconValue([0x77; 32]), &[200], 2, &mut Honest).unwrap();
-    let slot_v = Slot { chain_id: 99, epoch: 1, round: 200, outcome: 0 };
-    let slot_vp = Slot { chain_id: 99, epoch: 1, round: 200, outcome: 1 };
-    let block_v = sha3_256(&[b"v"]);
-    let block_vp = sha3_256(&[b"vp"]);
+    let mut h = Harness::new(99, 1, p, BeaconValue([0x77; 32]), &[1], 2, &mut Honest).unwrap();
+    let slot_v = Slot { chain_id: 99, epoch: 1, round: 1, outcome: 0 };
+    let slot_vp = Slot { chain_id: 99, epoch: 1, round: 1, outcome: 1 };
     let tx_vp = h.seal_to_slot(slot_vp, random32(), b"winning").unwrap();
+    let cfg = h.sim.cfg.clone();
+    let roster = cfg.roster(1).unwrap().clone();
+    let precommit = |seat: usize, round: u32, block: [u8; 32]| {
+        let v = Vote::new(Kind::Precommit, cfg.instance, 0, 1, round, Some(block), seat as u32, Default::default());
+        v.signed_by(&h.sim.members.secret[seat])
+    };
+    let (bv, bvp) = (sha3_256(&[b"v"]), sha3_256(&[b"vp"]));
     for i in 0..5 {
-        let a = CommitVote::sign(&h.signers[i], 0, slot_v, block_v);
-        let b = CommitVote::sign(&h.signers[i], 1, slot_vp, block_vp);
-        assert_eq!(CommitEquivocationEvidence { vote_a: a, vote_b: b }.verify(&h.roster), None);
+        let relock = pqtr_bft::evidence::Evidence::DoubleVote(Box::new((precommit(i, 0, bv), precommit(i, 1, bvp))));
+        assert!(relock.convicts(&cfg.instance, &roster).is_empty());
     }
-    let few: Vec<CommitVote> = (0..10).map(|i| CommitVote::sign(&h.signers[i], 2, slot_v, block_v)).collect();
-    let under = CommitCertificate { consensus_round: 2, decided_slot: slot_v, finalized_block_hash: block_v, commits: few };
-    assert!(!under.verify(&h.roster, 16));
-    let sh = h.pool.validator_share(slot_v, 0).unwrap();
-    assert_eq!(SignedReleaseVote::sign_after_decision(&h.signers[0], &h.roster, 16, &under, &sh), None);
-    let a = CommitVote::sign(&h.signers[11], 0, slot_v, block_v);
-    let b = CommitVote::sign(&h.signers[11], 0, slot_vp, block_vp);
-    assert_eq!(CommitEquivocationEvidence { vote_a: a, vote_b: b }.verify(&h.roster), Some(11));
-    let commits: Vec<CommitVote> = (0..11).map(|i| CommitVote::sign(&h.signers[i], 3, slot_vp, block_vp)).collect();
-    let cert = CommitCertificate { consensus_round: 3, decided_slot: slot_vp, finalized_block_hash: block_vp, commits };
-    assert!(cert.verify(&h.roster, 16));
-    let sh = h.pool.validator_share(slot_vp, 0).unwrap();
-    let mut vote = SignedReleaseVote::sign_after_decision(&h.signers[0], &h.roster, 16, &cert, &sh).unwrap();
-    assert_eq!(vote.carrier_height, 201);
-    vote.carrier_height = 200;
-    assert_eq!(vote.parse_verified_share(p, &h.roster, slot_vp, &block_vp).err(), Some(VoteVerifyError::PrematureCarrierHeight));
-    let fin = h.finalize_outcome(200, 1, block_vp, &(0..11).collect::<Vec<_>>(), &[]).unwrap();
+    let same_round = pqtr_bft::evidence::Evidence::DoubleVote(Box::new((precommit(11, 0, bv), precommit(11, 0, bvp))));
+    assert_eq!(same_round.convicts(&cfg.instance, &roster), vec![11]);
+    // Ten precommits of a block at n = 16 (quorum 11): no node decides on them.
+    let block = {
+        let node = h.sim.honest().next().unwrap().1;
+        let header = pqtr_bft::msg::Header { instance: cfg.instance, epoch: 0, height: 1, parent: node.chain().head(), maker: 1, round: 0 };
+        std::sync::Arc::new(pqtr_bft::msg::Block::new(header, vec![crate::bft::outcome_item(0)], Default::default(), None).unwrap())
+    };
+    let few: Vec<Vote> = (0..10).map(|i| precommit(i, 0, pqtr_bft::machine::Value::id(&*block))).collect();
+    assert!(!Commit { round: 0, votes: few.clone() }.decides(&block, &roster));
+    let i = h.sim.log.len();
+    h.sim.log.push((0, Msg::Commit { block: block.clone(), commit: Commit { round: 0, votes: few } }));
+    for m in 1..16 {
+        assert_eq!(h.sim.deliver(i, m), Some(Err(pqtr_bft::node::Reject::Commit)));
+    }
+    assert!(h.sim.honest().all(|(_, n)| n.chain().height() == 0));
+    let share = h.pool.validator_share(slot_v, 0).unwrap();
+    let premature = release_ratify(&h, 0, 2, [0; 32], slot_v, &share);
+    assert_eq!(released_share(p, &cfg, &premature, slot_v).err(), Some(VoteVerifyError::WrongHeight));
+    let fin = h.finalize_outcome(1, 1, &[]).unwrap();
     assert_eq!(tx_vp.decapsulate_and_open(&fin.dk).unwrap(), b"winning");
-    assert!(h.pool.is_erased_sibling(slot_v));
+    assert!(h.sim.honest().all(|(_, n)| !n.app.holds_share(&slot_v)));
 }
 
 /// Challenges are unknown until every participant has revealed: before the reveal round the view

@@ -1,21 +1,17 @@
-//! Regressions from the first cold audit of this crate: the bindings that
-//! keep evidence from naming an honest seat, which dealer sets `Setup`
-//! admits, the private inbox, the board's size limits, and what a node does
-//! with a pool that is not its chain's or that arrives late.
-use crate::bft::*;
+//! Regressions from the first cold audit of this crate: which dealer sets
+//! `Setup` admits, the private inbox, the board's size limits. The audit's
+//! consensus and release rows are in `tests_app`, or went with the crate's
+//! own consensus node to `pqtr-bft`.
 use crate::dkg::*;
 use crate::field::add;
 use crate::params::*;
-use crate::pool::PoolPublic;
 use crate::release::*;
 use crate::sim::*;
 use crate::tests::*;
-use crate::tests_bft::*;
 use crate::validator::{INBOX_PER_DEALER, Validator};
+use pqtr_core::keccak;
 use pqtr_core::merkle::Path;
-use pqtr_core::{Hash, Slot, keccak};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 /// f or fewer dealers are refused whatever the caller asks; between f+1 and
 /// 2f the caller must have asked for no more than the set gives; the pool
@@ -121,14 +117,14 @@ fn dealt(tag: &str) -> Dealt {
     let world = World::new(tag, 7, None, slots(1..2, &[0]));
     let setup = world.setup.clone();
     let mut vals = world.honest_except(tag, &[]);
-    let mut board = Board::default();
+    let mut board = Board::new(&setup);
     for v in vals.iter_mut() {
-        assert!(board.post(&setup, v.commit().unwrap()));
+        assert!(post(&mut board, &world, v.commit().unwrap()));
     }
     board.beacon1 = keccak(&[b"beacon1", tag.as_bytes()]);
     let public = Public::after_commit(&setup, &board);
     for v in vals.iter_mut() {
-        assert!(board.post(&setup, v.deal(&public).unwrap()));
+        assert!(post(&mut board, &world, v.deal(&public).unwrap()));
     }
     Dealt {
         world,
@@ -158,12 +154,12 @@ impl Dealt {
         self.public.after_deal(&setup, &self.board);
         for v in self.vals.iter_mut() {
             if let Some(p) = v.complain(&self.public) {
-                assert!(self.board.post(&setup, p));
+                assert!(post(&mut self.board, &self.world, p));
             }
         }
         for v in self.vals.iter_mut() {
             if let Some(p) = v.answer(&self.board, &self.public) {
-                assert!(self.board.post(&setup, p));
+                assert!(post(&mut self.board, &self.world, p));
             }
         }
         let missing = match self.board.get(Phase::Complain, seat) {
@@ -263,6 +259,7 @@ fn forged_openings_ahead_of_the_honest_ones_change_nothing() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("audit-forge", &corrupt),
         &mut adv,
         beacons("audit-forge"),
@@ -280,8 +277,10 @@ fn board_refuses_posts_longer_than_any_honest_one() {
     // n = 7: 7 dealers, sharing polynomials of 5 coefficients, paths of depth 3.
     let world = World::new("audit-board", 7, None, slots(1..2, &[0]));
     let setup = &world.setup;
-    let admitted =
-        |body: Body| Board::default().post(setup, Post::sign(setup, 1, &world.keys[1], body));
+    let admitted = |body: Body| {
+        let p = Post { from: 1, body };
+        Board::new(setup).post_alone(setup, p, &world.keys[1])
+    };
     let opening = Opening {
         dealer: 0,
         to: 1,
@@ -370,15 +369,16 @@ fn interpolation_refuses_shares_that_do_not_give_the_slot_key() {
     let world = World::new("audit-combine", 7, None, slots(1..2, &[0, 1]));
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("audit-combine", &[]),
         &mut Silent,
         beacons("audit-combine"),
     )
     .unwrap();
     let shares_of = |out: &mut Outcome, slot: usize| -> BTreeMap<Seat, Vec<u32>> {
-        release_all(out, &world, slot)
+        release_all(out, slot)
             .into_iter()
-            .map(|r| (r.rel.seat, r.rel.share))
+            .map(|(seat, s)| (seat, s.share.clone()))
             .collect()
     };
     let (mut zero, one) = (shares_of(&mut out, 0), shares_of(&mut out, 1));
@@ -392,491 +392,6 @@ fn interpolation_refuses_shares_that_do_not_give_the_slot_key() {
     let first = zero.get_mut(&0).unwrap();
     first[0] = add(first[0], 1);
     assert_eq!(run(0, &zero), Err(CombineError::InvalidKey));
-}
-
-/// A certificate made of one seat's vote repeated is not a quorum.
-#[test]
-fn a_certificate_of_one_seats_vote_repeated_is_rejected() {
-    let (vks, keys) = roster(b"audit-cert", 7);
-    let chain = Chain {
-        chain_id: 9,
-        roster: vks,
-    };
-    let block = Block {
-        chain_id: 9,
-        height: 1,
-        parent: [0; 32],
-        outcome: 1,
-        carried: vec![],
-        nonce: 1,
-    };
-    let vote = |seat: Seat| {
-        let id = Some(block.hash());
-        Vote::sign(9, &keys[seat as usize], seat, VoteKind::Precommit, 1, 0, id)
-    };
-    let cert = |votes: Vec<Vote>| Cert {
-        height: 1,
-        round: 0,
-        block: block.hash(),
-        votes,
-    };
-    assert!(cert((0..5).map(vote).collect()).verify(&chain));
-    assert!(!cert(vec![vote(3); 5]).verify(&chain));
-    let mut padded: Vec<Vote> = (0..4).map(vote).collect();
-    padded.push(vote(0));
-    assert!(!cert(padded).verify(&chain));
-}
-
-/// An honest release relabelled with another block or slot no longer carries
-/// a valid signature, and a block without a quorum certificate convicts
-/// nobody: none of these is evidence against the releasing seat.
-#[test]
-fn a_relabelled_honest_release_is_not_evidence() {
-    let tag = "audit-relabel";
-    let world = World::new(tag, 7, None, slots(1..2, &[0, 1]));
-    let honest = world.honest_except(tag, &[]);
-    let mut out = run_dkg(&world.setup, honest, &mut Silent, beacons(tag)).unwrap();
-    let chain = Chain {
-        chain_id: 9,
-        roster: world.setup.roster.clone(),
-    };
-    let pools: Vec<Arc<PoolPublic>> = vec![out.pool.clone()];
-    let block = Block {
-        chain_id: 9,
-        height: 1,
-        parent: [0; 32],
-        outcome: 0,
-        carried: vec![],
-        nonce: 1,
-    };
-    let votes: Vec<Vote> = (0..7u16)
-        .map(|s| {
-            let id = Some(block.hash());
-            Vote::sign(9, &world.keys[s as usize], s, VoteKind::Precommit, 1, 0, id)
-        })
-        .collect();
-    let cert = Cert {
-        height: 1,
-        round: 0,
-        block: block.hash(),
-        votes,
-    };
-    assert!(cert.decides(&chain, &block));
-    let r = out.books[0]
-        .release(&world.keys[0], 0, block.hash(), cert.digest())
-        .unwrap();
-    let losing = |release: &SignedRelease, block: &Block| {
-        Evidence::LosingRelease {
-            release: release.clone(),
-            block: block.clone(),
-            cert: cert.clone(),
-        }
-        .verify(&chain, &pools)
-    };
-    assert_eq!(losing(&r, &block), None);
-    let mut moved = r.clone();
-    moved.rel.block = keccak(&[b"other"]);
-    assert_eq!(losing(&moved, &block), None);
-    let mut slot_moved = r.clone();
-    slot_moved.rel.slot = 1;
-    let bad = Evidence::BadRelease(slot_moved.clone());
-    assert_eq!(bad.verify(&chain, &pools), None);
-    assert_eq!(losing(&slot_moved, &block), None);
-    // A block that realises the other outcome, with a certificate that is
-    // for another block.
-    let fork = Block {
-        nonce: 2,
-        outcome: 1,
-        ..block.clone()
-    };
-    assert_eq!(losing(&r, &fork), None);
-    // The rule does fire when the release is re-signed for the other block.
-    let mut resigned = moved.clone();
-    resigned.sig = world.keys[0].sign(&resigned.rel.digest());
-    assert_eq!(losing(&resigned, &block), Some(0));
-}
-
-/// A vote moved to another round no longer verifies, and a block without a
-/// quorum certificate that carries an honest release is not EarlyRelease
-/// evidence.
-#[test]
-fn votes_bind_the_round_and_early_release_needs_a_certificate() {
-    let (vks, keys) = roster(b"audit-vote", 7);
-    let chain = Chain {
-        chain_id: 9,
-        roster: vks,
-    };
-    let mut v = Vote::sign(9, &keys[2], 2, VoteKind::Precommit, 1, 0, Some([7; 32]));
-    assert!(v.verify(&chain));
-    v.round = 1;
-    assert!(!v.verify(&chain));
-
-    let tag = "audit-early";
-    let world = World::new(tag, 7, None, slots(1..2, &[0]));
-    let honest = world.honest_except(tag, &[]);
-    let mut out = run_dkg(&world.setup, honest, &mut Silent, beacons(tag)).unwrap();
-    let chain = Chain {
-        chain_id: 9,
-        roster: world.setup.roster.clone(),
-    };
-    let pools: Vec<Arc<PoolPublic>> = vec![out.pool.clone()];
-    let r = out.books[0]
-        .release(&world.keys[0], 0, [1; 32], [2; 32])
-        .unwrap();
-    let carrier = Block {
-        chain_id: 9,
-        height: 1,
-        parent: [0; 32],
-        outcome: 0,
-        carried: vec![r.rel.digest()],
-        nonce: 3,
-    };
-    let early = |votes: Vec<Vote>| {
-        Evidence::EarlyRelease {
-            release: r.clone(),
-            block: carrier.clone(),
-            cert: Cert {
-                height: 1,
-                round: 0,
-                block: carrier.hash(),
-                votes,
-            },
-        }
-        .verify(&chain, &pools)
-    };
-    assert_eq!(early(vec![]), None);
-    // With a real certificate the same block is evidence: the rule is live.
-    let votes = (0..7u16)
-        .map(|s| {
-            let id = Some(carrier.hash());
-            Vote::sign(9, &world.keys[s as usize], s, VoteKind::Precommit, 1, 0, id)
-        })
-        .collect();
-    assert_eq!(early(votes), Some(0));
-}
-
-/// A pool for the stage's roster with its own chain, epoch and slots.
-fn pool_for(
-    world: &World,
-    tag: &str,
-    (chain_id, epoch, pool): (u64, u64, u32),
-    rounds: std::ops::Range<u64>,
-    outcomes: &[u32],
-) -> Outcome {
-    let slots = rounds
-        .flat_map(|round| {
-            outcomes.iter().map(move |&outcome| Slot {
-                chain_id,
-                epoch,
-                round,
-                outcome,
-            })
-        })
-        .collect();
-    let roster = world.setup.roster.clone();
-    let setup = Setup::new(chain_id, epoch, pool, roster, (0..7).collect(), slots).unwrap();
-    let world = World {
-        setup: Arc::new(setup),
-        keys: world.keys.clone(),
-    };
-    let honest = world.honest_except(tag, &[]);
-    run_dkg(&world.setup, honest, &mut Silent, beacons(tag)).unwrap()
-}
-
-/// A node takes a pool only if it is its chain's, dealt by its roster, with
-/// its own book, and at heights no held pool of another epoch claims. A
-/// decision leaves another chain's shares alone. A pool that arrives after
-/// one of its heights was decided is settled on arrival: the realised slot's
-/// share is released for the decided block, the others are destroyed.
-#[test]
-fn a_node_takes_only_its_chains_pools_and_settles_late_ones() {
-    // Seat 2 proposes height 2 and is corrupt, so the chain stops after 1.
-    let mut st = stage("audit-pools", &[2]);
-    let foreign = pool_for(&st.world, "audit-foreign", (8, 1, 0), 1..2, &[0, 5]);
-    let other_epoch = pool_for(&st.world, "audit-epoch", (9, 2, 0), 1..2, &[5, 6]);
-    let mut late = pool_for(&st.world, "audit-late-pool", (9, 1, 1), 1..3, &[5, 6]);
-    let strangers = World::new("audit-strangers", 7, None, slots(5..6, &[0]));
-    let honest = strangers.honest_except("audit-strangers", &[]);
-    let dealt_by_strangers = run_dkg(
-        &strangers.setup,
-        honest,
-        &mut Silent,
-        beacons("audit-strangers"),
-    )
-    .unwrap();
-    let book_of = |out: Outcome, seat: Seat| {
-        let book = out.books.into_iter().find(|b| b.seat == seat).unwrap();
-        (out.pool, book)
-    };
-
-    // Seat 1 proposes height 1; make its block realise outcome 5.
-    st.net.nodes[1].as_mut().unwrap().outcome = 5;
-    let node = st.net.nodes[0].as_mut().unwrap();
-    let refused = |node: &mut Node, (pool, book): (Arc<PoolPublic>, _)| {
-        let r = node.add_pool(pool, book).unwrap_err();
-        assert_eq!(r.book.shares.len(), r.book.setup.slots.len());
-        (r.why, r.book)
-    };
-    let (why, foreign_book) = refused(node, book_of(foreign, 0));
-    assert_eq!(why, PoolError::Chain);
-    assert_eq!(
-        refused(node, book_of(dealt_by_strangers, 0)).0,
-        PoolError::Chain
-    );
-    assert_eq!(refused(node, book_of(other_epoch, 0)).0, PoolError::Epoch);
-    let seat3 = late.books.iter().position(|b| b.seat == 3).unwrap();
-    let wrong_seat = late.books.remove(seat3);
-    assert_eq!(
-        refused(node, (late.pool.clone(), wrong_seat)).0,
-        PoolError::Book
-    );
-    assert_eq!((node.pools.len(), node.books.len()), (1, 1));
-
-    // A book that got in without `add_pool`: a decision must not touch it.
-    node.books.push(foreign_book);
-    st.net.start();
-    st.net.flood();
-    let node = st.net.nodes[0].as_mut().unwrap();
-    let (b1, c1) = node.decided[&1].clone();
-    assert_eq!((b1.outcome, node.height), (5, 2));
-    assert_eq!(node.books[1].shares.len(), 2);
-    assert_eq!(node.books[0].setup.slots_of_round(1).count(), 3);
-    assert!(
-        node.books[0]
-            .shares
-            .keys()
-            .all(|&i| node.books[0].setup.slots[i].round == 2)
-    );
-
-    // The late pool has slots (1, 5), (1, 6), (2, 5), (2, 6).
-    let slot = |round, outcome| Slot {
-        chain_id: 9,
-        epoch: 1,
-        round,
-        outcome,
-    };
-    let (pool, book) = book_of(late, 0);
-    let sent = node.add_pool(pool.clone(), book).unwrap();
-    let [Msg::Release(r)] = &sent[..] else {
-        panic!("one release expected, got {}", sent.len());
-    };
-    assert_eq!(pool.setup.slots[r.rel.slot as usize], slot(1, 5));
-    assert_eq!((r.rel.block, r.rel.cert), (b1.hash(), c1.digest()));
-    assert_eq!(verify_release(&pool, r), Ok(()));
-    assert!(!node.holds_share(&slot(1, 5)) && !node.holds_share(&slot(1, 6)));
-    assert!(node.holds_share(&slot(2, 5)) && node.holds_share(&slot(2, 6)));
-    for ev in [
-        Evidence::LosingRelease {
-            release: r.clone(),
-            block: b1.clone(),
-            cert: c1.clone(),
-        },
-        Evidence::EarlyRelease {
-            release: r.clone(),
-            block: b1.clone(),
-            cert: c1.clone(),
-        },
-        Evidence::BadRelease(r.clone()),
-    ] {
-        assert_eq!(ev.verify(&st.net.chain, std::slice::from_ref(&pool)), None);
-    }
-}
-
-/// An honest proposer carries at most one release per seat and slot, and
-/// only releases whose share verifies. Before height 1 is decided corrupt
-/// seat 3 signs two good releases of one of its slots, naming different
-/// blocks, and a release of another with a wrong share.
-#[test]
-fn a_proposer_carries_one_verified_release_per_seat_and_slot() {
-    // Seats 1 and 2 propose heights 1 and 2; seat 3 would propose height 3.
-    let mut st = stage("audit-carried", &[3]);
-    let key3 = st.world.keys[3].clone();
-    let (slot, any) = (st.slot(1, 0), st.slot(1, ANY));
-    let book = st.loot.get_mut(&3).unwrap();
-    let first = book.release(&key3, slot, [1; 32], [0; 32]).unwrap();
-    let other = book.release(&key3, any, [1; 32], [0; 32]).unwrap();
-    let resign = |r: &SignedRelease, change: fn(&mut Release)| {
-        let mut r = r.clone();
-        change(&mut r.rel);
-        r.sig = key3.sign(&r.rel.digest());
-        r
-    };
-    let second = resign(&first, |rel| rel.block = [2; 32]);
-    let wrong = resign(&other, |rel| rel.share[0] ^= 1);
-    assert_eq!(verify_release(&st.pool, &second), Ok(()));
-    assert_eq!(verify_release(&st.pool, &wrong), Err(ReleaseError::Share));
-    for r in [&first, &second, &wrong] {
-        st.net.inject(3, Msg::Release(r.clone()));
-    }
-    st.net.flood();
-    st.net.start();
-    st.net.flood();
-    let carried = st
-        .net
-        .log
-        .iter()
-        .find_map(|(from, m)| match m {
-            Msg::Proposal(p) if *from == 2 && p.block.height == 2 => Some(p.block.carried.clone()),
-            _ => None,
-        })
-        .expect("seat 2 proposed height 2");
-    let has = |r: &SignedRelease| carried.contains(&r.rel.digest());
-    assert!(!has(&wrong));
-    assert!(has(&first) ^ has(&second));
-    // Its own two releases of height 1 are there, and the list is within
-    // seven seats times the three slots of the height.
-    let own = st.net.log.iter().filter(|(from, m)| {
-        *from == 2 && matches!(m, Msg::Release(r) if carried.contains(&r.rel.digest()))
-    });
-    assert_eq!(own.count(), 2);
-    assert!(carried.len() <= 7 * 3);
-    st.assert_evidence_names_only(&[3]);
-}
-
-/// Row B6 of the input audit, the upper end of what a node keeps: a release
-/// of a slot more than [HEIGHTS_AHEAD] heights above the node's own is
-/// dropped, however well it verifies. Neither a block of the next height nor
-/// the decision of the node's height has a use for it.
-#[test]
-fn a_release_of_a_slot_far_ahead_is_not_kept() {
-    let mut st = stage("audit-far-slot", &[3]);
-    let edge = 1 + HEIGHTS_AHEAD;
-    let mut later = pool_for(&st.world, "audit-far-pool", (9, 1, 1), edge..edge + 2, &[0]);
-    let mut take = |seat: Seat| {
-        let at = later.books.iter().position(|b| b.seat == seat).unwrap();
-        later.books.remove(at)
-    };
-    let (mut book3, book0) = (take(3), take(0));
-    let pool = later.pool.clone();
-    let slot_at = |round| {
-        let slot = Slot {
-            chain_id: 9,
-            epoch: 1,
-            round,
-            outcome: 0,
-        };
-        pool.slot_index(&slot).unwrap()
-    };
-    let key3 = st.world.keys[3].clone();
-    let near = book3
-        .release(&key3, slot_at(edge), [1; 32], [0; 32])
-        .unwrap();
-    let far = book3
-        .release(&key3, slot_at(edge + 1), [1; 32], [0; 32])
-        .unwrap();
-    assert_eq!(verify_release(&pool, &far), Ok(()));
-    let node = st.net.nodes[0].as_mut().unwrap();
-    assert!(node.add_pool(pool.clone(), book0).unwrap().is_empty());
-    let before = node.stored().releases;
-    assert_eq!(node.height + HEIGHTS_AHEAD, edge);
-    node.handle(&Msg::Release(far));
-    assert_eq!(node.stored().releases, before);
-    node.handle(&Msg::Release(near));
-    assert_eq!(node.stored().releases, before + 1);
-}
-
-/// A release that a decided block carries at or below its slot's height is
-/// evidence whichever comes first, the release or the decision of the block:
-/// a node that holds the release judges it at the decision, and one that
-/// sees it afterwards judges it against the blocks it keeps, also when the
-/// slot is further ahead than the releases it stores, and when the seat's
-/// places for the slot are taken by other releases.
-#[test]
-fn an_early_release_is_evidence_whichever_comes_first() {
-    // Seat 1 proposes height 1 and seat 3 height 3; both are corrupt, so
-    // the honest nodes decide heights 1 and 2 and stay at height 3.
-    let z = [1u16, 3];
-    let mut st = stage("audit-early-order", &z);
-    let honest = [0u16, 2, 4, 5, 6];
-    let far_round = 3 + HEIGHTS_AHEAD + 1;
-    let mut later = pool_for(
-        &st.world,
-        "audit-early-far",
-        (9, 1, 1),
-        far_round..far_round + 1,
-        &[0],
-    );
-    let mut book3 = None;
-    for book in later.books.drain(..) {
-        match st.net.nodes[book.seat as usize].as_mut() {
-            Some(node) => assert!(node.add_pool(later.pool.clone(), book).unwrap().is_empty()),
-            None if book.seat == 3 => book3 = Some(book),
-            None => {}
-        }
-    }
-    let pools = [st.pool.clone(), later.pool.clone()];
-    let key3 = st.world.keys[3].clone();
-    // Before any height is decided seat 3 signs a release of a slot of
-    // height 2, twice more under other blocks, and a release of a slot
-    // further ahead than a node keeps releases for.
-    let near_slot = st.slot(2, 1);
-    let near = st
-        .loot
-        .get_mut(&3)
-        .unwrap()
-        .release(&key3, near_slot, [1; 32], [0; 32])
-        .unwrap();
-    let other = |block: u8| {
-        let mut r = near.clone();
-        r.rel.block = [block; 32];
-        r.sig = key3.sign(&r.rel.digest());
-        r
-    };
-    let far = book3.unwrap().release(&key3, 0, [1; 32], [0; 32]).unwrap();
-    let near_at = st.net.inject(3, Msg::Release(near.clone()));
-    let others_at = [2, 3].map(|block| st.net.inject(3, Msg::Release(other(block))));
-    let far_at = st.net.inject(3, Msg::Release(far.clone()));
-    let far_again = st.net.inject(3, Msg::Release(far.clone()));
-    st.net.start();
-    // Seat 0 has both before the block that carries them. Seat 2 has the
-    // two that no block carries, which fill seat 3's places for the slot.
-    st.net.deliver(near_at, 0);
-    st.net.deliver(far_at, 0);
-    others_at.iter().for_each(|&at| st.net.deliver(at, 2));
-    let b1 = Block {
-        chain_id: 9,
-        height: 1,
-        parent: st.genesis,
-        outcome: 0,
-        carried: vec![near.rel.digest(), far.rel.digest()],
-        nonce: 1,
-    };
-    st.propose(1, 0, b1.clone(), -1);
-    st.net.deliver_where(
-        &honest,
-        |_, m| !matches!(m, Msg::Release(r) if r.rel.seat == 3),
-    );
-    let node = |st: &Stage, seat: Seat| -> (u64, Vec<(Hash, u32)>) {
-        let node = st.net.nodes[seat as usize].as_ref().unwrap();
-        assert_eq!(node.decided[&1].0, b1);
-        let mut early = vec![];
-        for ev in &node.evidence {
-            assert_eq!(ev.verify(&st.net.chain, &pools), Some(3), "{ev:?}");
-            if let Evidence::EarlyRelease { release, block, .. } = ev {
-                assert_eq!(*block, b1);
-                early.push((release.rel.pool, release.rel.slot));
-            }
-        }
-        (node.height, early)
-    };
-    let (near_key, far_key) = ((near.rel.pool, near.rel.slot), (far.rel.pool, far.rel.slot));
-    // Seat 0 held the nearer release at the decision; the other it had
-    // dropped. Seat 2 holds no release that a block carries.
-    assert_eq!(node(&st, 0), (3, vec![near_key]));
-    assert_eq!(node(&st, 2), (3, vec![]));
-    // Seat 2 sees the nearer one after the decision, its places taken: it
-    // is judged and not kept.
-    let places = |st: &Stage| st.net.nodes[2].as_ref().unwrap().stored().releases;
-    assert_eq!(places(&st), 5 * 2 + RELEASES_PER_SEAT);
-    st.net.deliver(near_at, 2);
-    assert_eq!(node(&st, 2).1, vec![near_key]);
-    assert_eq!(places(&st), 5 * 2 + RELEASES_PER_SEAT);
-    // The other reaches seat 0 again, its slot still too far ahead to keep.
-    assert!(3 + HEIGHTS_AHEAD < far_round);
-    let held = st.net.nodes[0].as_ref().unwrap().stored().releases;
-    st.net.deliver(far_again, 0);
-    assert_eq!(node(&st, 0).1, vec![near_key, far_key]);
-    assert_eq!(st.net.nodes[0].as_ref().unwrap().stored().releases, held);
 }
 
 /// Row B8 of the input audit. An opening is checked for size and shape when

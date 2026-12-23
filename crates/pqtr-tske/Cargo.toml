@@ -6,14 +6,15 @@ publish.workspace = true
 
 [dependencies]
 pqtr-arith = { path = "../pqtr-arith" }
+pqtr-bft = { path = "../pqtr-bft" }
 pqtr-core = { path = "../pqtr-core" }
 sha3 = { version = "0.10.9", features = ["zeroize"] }
 getrandom = "0.4"
 zeroize = "1.9"
 
 [features]
-# A read-only view of a consensus node's private state (`bft::Node::conformance_view`), for
-# the tests of pqtr-conformance that compare the node with the model's step function.
+# Empty since the crate's own consensus node is gone (its tests now drive pqtr-bft). Kept until
+# pqtr-conformance no longer names it.
 conformance = []
 
 [lints]

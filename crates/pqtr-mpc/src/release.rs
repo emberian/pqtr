@@ -104,7 +104,7 @@ pub enum ReleaseError {
 pub struct ReleaseReport {
     pub dk: Zeroizing<[u8; 2400]>,
     /// Validators whose shares disagree with the decoded key (slashable: their signed votes plus `ek`
-    /// prove it, see `bft::InvalidShareEvidence`).
+    /// prove it, see `bft::InvalidShareEvidence`, over their RATIFYs).
     pub bad_validators: Vec<usize>,
     /// Number of votes that lie on the decoded polynomials.
     pub agreeing: usize,

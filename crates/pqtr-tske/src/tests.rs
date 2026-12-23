@@ -196,7 +196,7 @@ use std::sync::Arc;
 
 pub(crate) struct World {
     pub setup: Arc<Setup>,
-    pub keys: Vec<Arc<crate::sig::SigningKey>>,
+    pub keys: Vec<Arc<pqtr_core::sig::SigningKey>>,
 }
 
 pub(crate) fn slots(rounds: std::ops::Range<u64>, outcomes: &[u32]) -> Vec<Slot> {
@@ -229,12 +229,7 @@ impl World {
 
     pub fn validator(&self, tag: &str, seat: Seat) -> Validator {
         let seed = keccak(&[b"test-validator-seed", tag.as_bytes(), &seat.to_le_bytes()]);
-        Validator::new(
-            self.setup.clone(),
-            seat,
-            self.keys[seat as usize].clone(),
-            seed,
-        )
+        Validator::new(self.setup.clone(), seat, seed)
     }
 
     pub fn validators(&self, tag: &str, seats: impl IntoIterator<Item = Seat>) -> Vec<Validator> {
@@ -249,6 +244,13 @@ impl World {
     }
 }
 
+/// Post on a board read without a chain: under a statement the seat signs
+/// for the post alone.
+pub(crate) fn post(board: &mut Board, world: &World, p: Post) -> bool {
+    let key = world.keys[p.from as usize].clone();
+    board.post_alone(&world.setup, p, &key)
+}
+
 pub(crate) fn beacons(tag: &str) -> (Hash, Hash, Hash) {
     (
         keccak(&[b"beacon1", tag.as_bytes()]),
@@ -257,12 +259,20 @@ pub(crate) fn beacons(tag: &str) -> (Hash, Hash, Hash) {
     )
 }
 
-pub(crate) fn release_all(out: &mut Outcome, world: &World, slot: usize) -> Vec<SignedRelease> {
-    let (block, cert) = (keccak(&[b"block"]), keccak(&[b"cert"]));
+/// Every honest seat hands out its share of the slot, as its RATIFY would.
+pub(crate) fn release_all(out: &mut Outcome, slot: usize) -> Vec<(Seat, VoteShare)> {
     out.books
         .iter_mut()
-        .filter_map(|b| b.release(&world.keys[b.seat as usize], slot, block, cert))
+        .filter_map(|b| Some((b.seat, b.take(slot)?)))
         .collect()
+}
+
+pub(crate) fn verify(
+    pool: &crate::pool::PoolPublic,
+    r: &(Seat, VoteShare),
+) -> Result<(), ReleaseError> {
+    let (seat, s) = r;
+    verify_share(pool, s.slot as usize, *seat, &s.share, &s.salt, &s.path)
 }
 
 #[test]
@@ -278,7 +288,14 @@ fn honest_generation_release_and_decryption() {
             (0..4).map(|b| d.secret(&world.setup, b).0).collect()
         })
         .collect();
-    let mut out = run_dkg(&world.setup, vals, &mut Silent, beacons("honest")).unwrap();
+    let mut out = run_dkg(
+        &world.setup,
+        &world.keys,
+        vals,
+        &mut Silent,
+        beacons("honest"),
+    )
+    .unwrap();
     assert!(out.faults.is_empty() && out.absent.is_empty() && out.rebuilt.is_empty());
     assert_eq!(out.pool.qualified, (0..7).collect::<Vec<Seat>>());
     // Every key is the sum of the seven contributions under the pool's
@@ -296,12 +313,13 @@ fn honest_generation_release_and_decryption() {
             s = vec_add(&s, &signed);
             minus += negative(b, seat as Seat) as usize;
         }
-        let releases = release_all(&mut out, &world, b);
+        let releases = release_all(&mut out, b);
         assert_eq!(combine(&out.pool, b, &releases).unwrap(), s);
     }
     assert!((1..28).contains(&minus), "{minus} of 28 signs are minus");
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("honest", &[]),
         &mut Silent,
         beacons("honest"),
@@ -314,10 +332,10 @@ fn honest_generation_release_and_decryption() {
         b"sender",
         &[5; 32],
     );
-    let releases = release_all(&mut out, &world, 2);
+    let releases = release_all(&mut out, 2);
     assert_eq!(releases.len(), 7);
     for r in &releases {
-        assert_eq!(verify_release(&out.pool, r), Ok(()));
+        assert_eq!(verify(&out.pool, r), Ok(()));
     }
     let need = world.setup.d + 1;
     assert_eq!(
@@ -345,15 +363,15 @@ fn honest_generation_release_and_decryption() {
         Err(DecError::Reencryption)
     );
     // The key of another slot does not open it.
-    let rel3 = release_all(&mut out, &world, 3);
+    let rel3 = release_all(&mut out, 3);
     let other = combine(&out.pool, 3, &rel3).unwrap();
     assert!(decrypt(&pk, &other, &ct, b"sender").is_err());
     assert_ne!(beacon(&out.pool, 2, &sk), beacon(&out.pool, 3, &other));
     println!(
-        "traffic {:?} ct {} B release {:?}",
+        "traffic {:?} ct {} B release {} B",
         out.traffic,
         ct.wire_len(),
-        releases[0].wire_len()
+        releases[0].1.wire_len()
     );
 }
 
@@ -388,7 +406,7 @@ pub(crate) fn puppet(vals: &mut [Validator], seat: Seat) -> &mut Validator {
     vals.iter_mut().find(|v| v.seat == seat).unwrap()
 }
 
-/// Replace the post of `seat` in `moves` with a freshly signed one.
+/// Replace the post of `seat` in `moves` with another.
 pub(crate) fn repost(moves: &mut Moves, vals: &[Validator], seat: Seat, body: Body) {
     moves.posts.retain(|p| p.from != seat);
     moves
@@ -551,13 +569,13 @@ pub(crate) fn assert_honest_outcome(world: &World, out: &mut Outcome, corrupt: &
     for slot in 0..setup.slots.len() {
         let pk = out.pool.public_key(slot);
         let ct = encrypt_with(&pk, b"payload", b"", &[slot as u8; 32]);
-        let releases = release_all(out, world, slot);
+        let releases = release_all(out, slot);
         for r in &releases {
             assert_eq!(
-                verify_release(&out.pool, r),
+                verify(&out.pool, r),
                 Ok(()),
                 "honest release of seat {} rejected",
-                r.rel.seat
+                r.0
             );
         }
         let sk =

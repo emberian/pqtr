@@ -1207,18 +1207,18 @@ fn few_votes_never_attribute_an_honest_voter() {
 /// verify against any honest validator. Evidence against a validator that did vote a wrong share does.
 #[test]
 fn packed_evidence_cannot_frame_an_honest_validator() {
-    use crate::bft::{BftHarness, CommitCertificate, CommitVote, InvalidShareEvidence, SignedReleaseVote};
+    use crate::bft::{Harness, InvalidShareEvidence};
+    use crate::tests::release_ratify;
     use pqtr_core::Slot;
     let p = pk(10, 2, 2);
     let (n, f) = (10usize, 3usize);
     assert_eq!(p.evidence_min_witnesses(), 2 * f + 1);
-    let h = BftHarness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
+    let h = Harness::new(5, 1, p, BeaconValue([1; 32]), &[1], 1, &mut Honest).unwrap();
+    let cfg = h.sim.cfg.clone();
     let slot = Slot { chain_id: 5, epoch: 1, round: 1, outcome: 0 };
     let (entry, path, count) = h.pool.inclusion_proof(slot).unwrap();
     let shares: Vec<Share> = (0..n).map(|v| h.pool.validator_share(slot, v).unwrap()).collect();
-    let bh = [9u8; 32];
-    let commits = (0..CommitCertificate::quorum_size(n)).map(|v| CommitVote::sign(&h.signers[v], 0, slot, bh)).collect();
-    let cert = CommitCertificate { consensus_round: 0, decided_slot: slot, finalized_block_hash: bh, commits };
+    let digest = [9u8; 32];
     let alpha = |v: usize| F((v + 1) as u16);
     let corrupt = [0usize, 1, 2];
     let honest_witnesses = [3usize, 4, 5, 6];
@@ -1236,22 +1236,22 @@ fn packed_evidence_cannot_frame_an_honest_validator() {
                 let block = if trial % 2 == 0 { common } else { rng.below(p.blocks()) };
                 data[block] = data[block] + if trial % 2 == 0 { delta(alpha(v)) } else { F(1) };
             }
-            SignedReleaseVote::sign_after_decision(&h.signers[v], &h.roster, n, &cert, &Share::from_raw(v, data)).unwrap()
+            release_ratify(&h, v, 1, digest, slot, &Share::from_raw(v, data))
         };
-        let votes: Vec<SignedReleaseVote> = (0..n).map(vote).collect();
+        let votes: Vec<pqtr_bft::msg::Ratify> = (0..n).map(vote).collect();
         let evidence = |accused: usize, witnesses: &[usize]| InvalidShareEvidence {
             pool_entry: entry.clone(),
             entry_path: path.clone(),
             pool_count: count,
-            accused_vote: votes[accused].clone(),
-            witness_votes: witnesses.iter().map(|&v| votes[v].clone()).collect(),
+            accused: votes[accused].clone(),
+            witnesses: witnesses.iter().map(|&v| votes[v].clone()).collect(),
         };
         for accused in 7..n {
             let witnesses: Vec<usize> = corrupt.iter().chain(&honest_witnesses).copied().collect();
-            assert_eq!(evidence(accused, &witnesses).verify(p, &h.pool.root(), &h.roster), None, "honest {accused} framed");
+            assert_eq!(evidence(accused, &witnesses).verify(p, &h.pool.root(), &cfg), None, "honest {accused} framed");
         }
-        assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8, 9]).verify(p, &h.pool.root(), &h.roster), Some(0), "true evidence must verify");
-        assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8]).verify(p, &h.pool.root(), &h.roster), None, "2f witnesses are not enough");
+        assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8, 9]).verify(p, &h.pool.root(), &cfg), Some(0), "true evidence must verify");
+        assert_eq!(evidence(0, &[3, 4, 5, 6, 7, 8]).verify(p, &h.pool.root(), &cfg), None, "2f witnesses are not enough");
     }
 }
 

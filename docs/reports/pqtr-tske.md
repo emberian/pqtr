@@ -6,6 +6,30 @@ Tags: **[READ]** I read it at the place named. **[RAN]** I ran the command and t
 
 Sources are named by lane: "L6 spec" is the TSKE specification, "L12", "L19" the full-quorum and timing reports, "L20", "L21" the two cold audits. ENP24 is Espitau–Niot–Prest, eprint 2024/959.
 
+## On the shared harness and the authentication layer: 22 December 2026 (migration)
+
+Lane `migrate`. The full account, with the before/after byte tables, is
+`docs/reports/migrate-2026-12-22.md`; this section is what a reader of this report needs. Where a
+statement below disagrees with this section, this section describes the code.
+
+- **`src/bft.rs` and `src/sig.rs` are gone.** Consensus is `pqtr-bft`; release is its application
+  (`src/app.rs`, `Releaser`); the release rules' evidence is `src/evidence.rs`. The §§ below that
+  describe the old node's stores, its first-proposal rule, rows B2 to B7 and their tests describe
+  code that no longer exists.
+- **A release is a share in the validator's RATIFY**, after its own decision, bound to the chain
+  digest the RATIFY states (not to the node's certificate, which differs between honest nodes).
+  Others' shares are read off the chain's record. The early-release rule of §1 of the section
+  below has no counterpart: see "Evidence over RATIFYs" in the migration report.
+- **Generation runs on the chain, one phase per height**, and a post is a leaf of its seat's
+  transcript under the root its RATIFY carries (`pqtr_core::auth`). Posts carry no signatures.
+  The generation digest is unchanged.
+- **Measured**: per validator per pool, 1.32 MB of signatures read become 16.4 kB (12.8 kB of
+  roots, 3.6 kB of openings) at n = 100; 26.47 MB become 328 kB at n = 2000. Consensus during the
+  eight heights of a generation costs 16.4 MB per validator at n = 100.
+- **Tests**: 82 (was 93); 19 of the 31 removed are ported onto the harness in `tests_app.rs`, 12
+  tested the old node's stores. Mutation list: 57 entries on removed code out, 34 on the new rules
+  in, 135 in all (result in the migration report).
+
 ## The mutation list in full, an early release in either order, a layer's bytes as signed: 22 December 2026 (third round)
 
 Commits 1761ca8 (code, tests, mutation list) and the one that carries this text. Added by the lane that finished what the section below left open ("the finishing lane"). Where a statement below disagrees with this section, this section describes the code. The same commit carries another lane's change to the round keys (`RoundBook::layer` destroys the round's pads and seeds when it has made the layer; `Node::layer_for` takes no block): that lane's account is §12 of `docs/reports/pqtr-roundkey.md`, and nothing here is about it except the mutation table, which ran its entries too.

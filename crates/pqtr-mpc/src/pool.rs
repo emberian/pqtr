@@ -115,6 +115,11 @@ impl KeyPool {
         path.verify(root, total_count, entry.leaf_hash())
     }
 
+    /// Every slot of the pool, live or not.
+    pub fn slots(&self) -> Vec<Slot> {
+        self.entries.keys().copied().collect()
+    }
+
     pub fn has_live_shares(&self, slot: Slot) -> bool {
         self.entries.get(&slot).is_some_and(|e| e.shares.is_some())
     }

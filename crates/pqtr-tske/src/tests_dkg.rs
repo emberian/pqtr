@@ -180,13 +180,14 @@ fn collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_ot
     let world = World::new("threshold", 7, None, slots(1..2, &[0]));
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("threshold", &[]),
         &mut Silent,
         beacons("threshold"),
     )
     .unwrap();
     let pk = out.pool.public_key(0);
-    let releases = release_all(&mut out, &world, 0);
+    let releases = release_all(&mut out, 0);
     assert_eq!(
         combine(&out.pool, 0, &releases[..4]),
         Err(CombineError::TooFew { valid: 4, need: 5 })
@@ -208,7 +209,14 @@ fn collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_ot
             v.dealing.as_ref().unwrap().secret(&world.setup, 0).0,
         ));
     }
-    let mut out = run_dkg(&world.setup, vals, &mut Silent, beacons("committee")).unwrap();
+    let mut out = run_dkg(
+        &world.setup,
+        &world.keys,
+        vals,
+        &mut Silent,
+        beacons("committee"),
+    )
+    .unwrap();
     let mut pooled = [[0u32; N]; K];
     for (seat, s) in own {
         pooled = match out.pool.signs[0].negative(seat) {
@@ -221,7 +229,7 @@ fn collusion_threshold_is_2f_plus_one_with_all_dealing_and_the_committee_size_ot
         key_valid(&pk2, &pooled),
         "f+1 = 3 colluding dealers hold the key of a 3-dealer pool"
     );
-    let releases = release_all(&mut out, &world, 0);
+    let releases = release_all(&mut out, 0);
     assert_eq!(combine(&out.pool, 0, &releases).unwrap(), pooled);
     assert!(!key_valid(&pk, &pooled));
 }
@@ -304,6 +312,7 @@ fn an_oversized_contribution_is_named_and_leaves_the_key() {
         });
         let mut out = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except("oversized", &corrupt),
             &mut adv,
             beacons("oversized"),
@@ -419,6 +428,7 @@ fn a_false_hint_in_a_later_pass_is_rebuilt() {
         });
         let mut out = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except("false-hint", &corrupt),
             &mut adv,
             beacons("false-hint"),
@@ -480,6 +490,7 @@ fn dealers_named_in_turn_leave_the_key_and_the_pool_completes() {
         });
         let result = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except("named", &corrupt),
             &mut adv,
             beacons("named"),
@@ -563,6 +574,7 @@ fn beacons_come_from_released_keys_of_an_earlier_pool() {
     let world = World::new("beacon-source", 7, None, slots(1..4, &[OUTCOME_ANY, 0]));
     let mut first = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("beacon-source", &[]),
         &mut Silent,
         beacons("genesis"),
@@ -575,7 +587,7 @@ fn beacons_come_from_released_keys_of_an_earlier_pool() {
         keys,
     };
     let mut key_of = |slot: usize| {
-        let releases = release_all(&mut first, &world, slot);
+        let releases = release_all(&mut first, slot);
         combine(&first.pool, slot, &releases).unwrap()
     };
     // Slots 0, 2 and 4 are the rounds' any-outcome slots.
@@ -608,6 +620,7 @@ fn beacons_come_from_released_keys_of_an_earlier_pool() {
     );
     let mut out = run_dkg(
         &next.setup,
+        &next.keys,
         next.honest_except("beacon-next", &[]),
         &mut Silent,
         found,
@@ -640,6 +653,7 @@ fn a_contribution_of_twice_the_honest_length_stays_in() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("double", &corrupt),
         &mut adv,
         beacons("double"),
@@ -719,11 +733,11 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
                 &mat_vec(&slot_matrix(&setup.slots[0]), &ntt_vec(&s_star)),
                 &ntt_vec(&e_star),
             );
-            // Everyone else's t of slot 0: the honest posts on the board and
-            // the other puppet's. (The signs are not known yet; the dealer
-            // aims at the plain sum.)
+            // Everyone else's t of slot 0: the honest posts of the phase, as
+            // sent, and the other puppet's. (The signs are not known yet; the
+            // dealer aims at the plain sum.)
             let mut others = [[0u32; N]; K];
-            let honest = view.board.phase(Phase::Fingerprint).map(|p| p.body.clone());
+            let honest = view.pending.iter().map(|p| p.body.clone());
             for body in honest.chain(body_of(moves, 5)) {
                 if let Body::Fingerprint { t, .. } = body {
                     others = vec_add(&others, &t[0]);
@@ -767,6 +781,7 @@ fn rushing_dealer_cannot_plant_a_trapdoor() {
         });
         let mut out = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except("trapdoor", &corrupt),
             &mut adv,
             beacons("trapdoor"),
@@ -854,6 +869,7 @@ fn shifting_t_in_the_kernel_of_a_stale_challenge_is_caught() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("kernel", &corrupt),
         &mut adv,
         beacons("kernel"),
@@ -892,6 +908,7 @@ fn a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict() {
     });
     let out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("erase", &corrupt),
         &mut adv,
         beacons("erase"),
@@ -940,10 +957,8 @@ fn a_dealer_erases_before_its_t_is_posted_and_a_seat_at_the_verdict() {
     assert!(me.commit().is_none() && me.opening_for(0).is_none());
     assert_eq!(me.holdings(), erased);
     let mut book = me.finish();
-    let r = book
-        .release(&world.keys[6], 0, [1; 32], [2; 32])
-        .expect("a share of slot 0");
-    assert_eq!(verify_release(&out.pool, &r), Ok(()));
+    let r = book.take(0).expect("a share of slot 0");
+    assert_eq!(verify(&out.pool, &(6, r)), Ok(()));
     // A seat that never reached the verdict has no key share, and one whose
     // generation was abandoned holds nothing.
     let mut early = world.validator("erase", 6);
@@ -1039,6 +1054,7 @@ fn committing_a_kernel_vector_of_a_guessed_projection_is_caught() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("projection", &corrupt),
         &mut adv,
         beacons("projection"),
@@ -1202,6 +1218,7 @@ fn a_release_under_another_sign_candidate_is_rejected() {
     });
     let out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("other-candidate", &corrupt),
         &mut adv,
         beacons("other-candidate"),
@@ -1221,34 +1238,23 @@ fn a_release_under_another_sign_candidate_is_rejected() {
                 };
             }
         }
-        let rel = Release {
+        let s = VoteShare {
             pool: world.setup.id,
             slot: 0,
-            seat: 0,
-            block: [1; 32],
-            cert: [2; 32],
             share,
             path: opens[cand].0.clone(),
             salt: opens[cand].1,
         };
-        let sig = world.keys[0].sign(&rel.digest());
-        SignedRelease { rel, sig }
+        (0, s)
     };
     let chosen = out.pool.cand[0] as usize;
-    assert_eq!(verify_release(&out.pool, &release(chosen)), Ok(()));
+    assert_eq!(verify(&out.pool, &release(chosen)), Ok(()));
     // The leaf is salted: the right share under another salt does not open it.
     let mut unsalted = release(chosen);
-    unsalted.rel.salt = [0; 32];
-    unsalted.sig = world.keys[0].sign(&unsalted.rel.digest());
-    assert_eq!(
-        verify_release(&out.pool, &unsalted),
-        Err(ReleaseError::Share)
-    );
+    unsalted.1.salt = [0; 32];
+    assert_eq!(verify(&out.pool, &unsalted), Err(ReleaseError::Share));
     for other in [(chosen + 1) % CANDIDATES, (chosen + 77) % CANDIDATES] {
-        assert_eq!(
-            verify_release(&out.pool, &release(other)),
-            Err(ReleaseError::Share)
-        );
+        assert_eq!(verify(&out.pool, &release(other)), Err(ReleaseError::Share));
     }
 }
 
@@ -1271,6 +1277,7 @@ fn a_dealer_silent_after_the_signs_stays_in_the_key() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("withdraw", &corrupt),
         &mut adv,
         beacons("withdraw"),
@@ -1307,6 +1314,7 @@ fn the_signs_depend_on_the_board_and_the_beacon() {
         known.1 = keccak(&[beacon.as_bytes()]);
         let out = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except("sign-seed", &corrupt),
             &mut adv,
             known,
@@ -1423,6 +1431,7 @@ fn dealing_changed_after_commitment_is_rejected() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("swap", &corrupt),
         &mut adv,
         beacons("swap"),
@@ -1462,6 +1471,7 @@ fn withheld_shares_must_be_opened_correctly_on_the_board() {
         });
         let mut out = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except("withheld", &corrupt),
             &mut adv,
             beacons("withheld"),
@@ -1491,14 +1501,13 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
     let corrupt = [0];
     let known = beacons("guess");
     let mut forged_shares = None;
-    let keys = world.keys.clone();
     let mut adv = Puppets::new(&world, "guess", &corrupt);
     adv.after = Box::new(|phase, view, vals, moves| {
         if phase != Phase::ShareCommit {
             return;
         }
         let setup = view.setup;
-        let mut board = view.board.clone();
+        let mut board = view.board.preview(setup, view.pending);
         board.beacon2 = known.2;
         let mut guess = Public {
             seed_signs: view.public.seed_signs,
@@ -1549,6 +1558,7 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("guess", &corrupt),
         &mut adv,
         known,
@@ -1557,22 +1567,20 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
     drop(adv);
     let (mut wrongs, tree) = forged_shares.unwrap();
     let cand = out.pool.cand[0] as usize;
-    let rel = Release {
-        pool: world.setup.id,
-        slot: 0,
-        seat: 0,
-        block: [1; 32],
-        cert: [2; 32],
-        share: wrongs.swap_remove(cand),
-        path: tree.path(share_leaf_index(0, cand)).unwrap(),
-        salt: [7; 32],
-    };
-    let sig = keys[0].sign(&rel.digest());
-    let forged = SignedRelease { rel, sig };
-    let honest = release_all(&mut out, &world, 0);
+    let forged = (
+        0,
+        VoteShare {
+            pool: world.setup.id,
+            slot: 0,
+            share: wrongs.swap_remove(cand),
+            path: tree.path(share_leaf_index(0, cand)).unwrap(),
+            salt: [7; 32],
+        },
+    );
+    let honest = release_all(&mut out, 0);
     let truth = combine(&out.pool, 0, &honest).unwrap();
     assert_eq!(
-        verify_release(&out.pool, &forged),
+        verify(&out.pool, &forged),
         Err(ReleaseError::Share),
         "a wrong share passed release verification"
     );
@@ -1581,35 +1589,59 @@ fn a_share_committed_against_a_guessed_release_challenge_is_rejected() {
     assert_eq!(combine(&out.pool, 0, &all), Ok(truth));
 }
 
-/// The board admits a post only with its sender's signature, and one per
-/// seat and phase.
+/// The board admits a post only when it opens under the statement its
+/// sender signed for the phase's round, and one per seat and phase.
 #[test]
-fn board_admits_one_signed_post_per_seat_and_phase() {
+fn board_admits_one_post_per_seat_and_phase_under_its_statement() {
     let world = World::new("board", 4, None, slots(1..2, &[0]));
     let setup = &world.setup;
-    let mut board = Board::default();
-    let body = Body::Commit { root: [7; 32] };
-    let forged = Post {
-        from: 1,
-        body: body.clone(),
-        sig: world.keys[0].sign(&Post::digest(setup, 1, &body)),
+    let mut board = Board::new(setup);
+    let round = board.round(Phase::Commit);
+    // Seat 0 registers a post and signs its round. Seat 1 signs a round
+    // with another post. Seat 0's post, claimed for seat 1, opens under
+    // nothing seat 1 signed.
+    let mine = Post {
+        from: 0,
+        body: Body::Commit { root: [7; 32] },
     };
-    assert!(!board.post(setup, forged));
-    let mut moved = Post::sign(setup, 0, &world.keys[0], body.clone());
-    moved.from = 1;
-    assert!(!board.post(setup, moved));
-    assert!(board.post(setup, Post::sign(setup, 1, &world.keys[1], body.clone())));
-    assert!(!board.post(
-        setup,
-        Post::sign(setup, 1, &world.keys[1], Body::Commit { root: [8; 32] })
+    let theirs = Post {
+        from: 1,
+        body: Body::Commit { root: [9; 32] },
+    };
+    let (closed, openings) = seal(0, round, [1; 32], &[(setup, &mine)]).unwrap();
+    let (closed1, openings1) = seal(1, round, [2; 32], &[(setup, &theirs)]).unwrap();
+    board.admit(closed.sign(&world.keys[0]));
+    let moved = Post {
+        from: 1,
+        body: mine.body.clone(),
+    };
+    // Seat 1 has not signed its round yet: its own post is not read.
+    assert!(!board.post(setup, theirs.clone(), &openings1[0]));
+    board.admit(closed1.sign(&world.keys[1]));
+    assert!(!board.post(setup, moved.clone(), &openings[0]));
+    assert!(!board.post(setup, moved, &openings1[0]));
+    assert!(board.post(setup, theirs, &openings1[0]));
+    // A second post of seat 1 in the phase, under a statement it signs for
+    // it, is refused: the first statement on record stands, and one post
+    // per seat and phase.
+    assert!(!post(
+        &mut board,
+        &world,
+        Post {
+            from: 1,
+            body: Body::Commit { root: [8; 32] }
+        }
     ));
     assert!(!board.post(
         setup,
         Post {
             from: 9,
-            body,
-            sig: vec![]
-        }
+            body: mine.body.clone()
+        },
+        &openings[0]
     ));
-    assert_eq!(board.phase(Phase::Commit).count(), 1);
+    // Seat 0's own post, under its own statement.
+    assert!(board.post(setup, mine, &openings[0]));
+    assert_eq!(board.phase(Phase::Commit).count(), 2);
+    assert!(board.statement(Phase::Commit, 2).is_none());
 }

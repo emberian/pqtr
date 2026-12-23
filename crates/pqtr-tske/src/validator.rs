@@ -1,6 +1,7 @@
 //! One validator's side of key generation. A `Validator` holds its own
-//! signing key, its own dealing and the shares addressed to it, and reads
-//! everything else from the board.
+//! dealing and the shares addressed to it, and reads everything else from
+//! the board. It signs nothing: its posts are authenticated by the
+//! statement its consensus node signs for the round (`dkg::seal`).
 //!
 //! The private openings must arrive in time. A receiver that holds no
 //! committed opening from a dealer when the Complain phase opens says so on
@@ -13,7 +14,8 @@
 //! the timing condition; that is not built.
 //!
 //! What a seat holds, and when it lets go of it. A corruption of the seat
-//! yields exactly this, beside its signing key ([Validator::holdings]).
+//! yields exactly this, beside the signing key of its consensus node
+//! ([Validator::holdings]).
 //!
 //! - As dealer, from phase 1 until its phase-6 post: its dealing (every
 //!   sharing polynomial, hence its contribution and every receiver's
@@ -42,7 +44,6 @@ use crate::params::{
     CANDIDATES, ETA, ETA_Y, FP, KN, N, OFF_MU, OFF_S, OFF_Y, ROWS, SLOT_BASE, Seat, Setup,
 };
 use crate::ring::{PolyVec, mat_vec, ntt, vec_add};
-use crate::sig::SigningKey;
 use pqtr_core::Hash;
 use pqtr_core::merkle::{Path, Tree};
 use std::collections::BTreeMap;
@@ -508,7 +509,8 @@ pub enum Stage {
 }
 
 /// What a seat holds of a generation at this moment: the answer to what a
-/// corruption of it would yield, beside its signing key.
+/// corruption of it would yield, beside the signing key of its consensus
+/// node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Holdings {
     /// The seed its dealing is derived from.
@@ -533,7 +535,6 @@ pub struct Holdings {
 pub struct Validator {
     pub setup: Arc<Setup>,
     pub seat: Seat,
-    pub(crate) key: Arc<SigningKey>,
     seed: [u8; 32],
     pub(crate) salt_key: [u8; 32],
     stage: Stage,
@@ -554,12 +555,11 @@ pub struct Validator {
 }
 
 impl Validator {
-    pub fn new(setup: Arc<Setup>, seat: Seat, key: Arc<SigningKey>, seed: [u8; 32]) -> Self {
+    pub fn new(setup: Arc<Setup>, seat: Seat, seed: [u8; 32]) -> Self {
         let salt_key = pqtr_core::keccak(&[b"pqtr/tske/v1/share-salt-key", &seed, &setup.id]);
         Self {
             setup,
             seat,
-            key,
             seed,
             salt_key,
             stage: Stage::Generating,
@@ -573,8 +573,13 @@ impl Validator {
         }
     }
 
+    /// A post of this seat. What authenticates it is the seat's statement
+    /// of the round, which its consensus node signs (`dkg::seal`).
     pub(crate) fn post(&self, body: Body) -> Post {
-        Post::sign(&self.setup, self.seat, &self.key, body)
+        Post {
+            from: self.seat,
+            body,
+        }
     }
 
     pub fn stage(&self) -> Stage {

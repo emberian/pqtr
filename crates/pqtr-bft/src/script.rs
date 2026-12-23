@@ -47,7 +47,12 @@ pub struct Player<A> {
     height: u64,
     powers: Vec<u64>,
     rule: LockRule,
+    instance: Hash,
+    keys: Keys,
 }
+
+/// The members' keys for a roster of n seats.
+pub type Keys = Box<dyn Fn(usize) -> Members>;
 
 /// Line number and what was wrong.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,29 +80,57 @@ pub fn play<A: App>(
     text: &str,
     app: impl FnMut(usize) -> A + Clone,
 ) -> Result<Player<A>, ScriptError> {
+    play_with(
+        text,
+        keccak(&[b"script"]),
+        Box::new(|n| Members::new(n, 0)),
+        app,
+    )
+}
+
+/// Play a script on an instance of the caller's and with its keys: for an
+/// application whose state is bound to both, as a key generation's is.
+pub fn play_with<A: App>(
+    text: &str,
+    instance: Hash,
+    keys: Keys,
+    app: impl FnMut(usize) -> A + Clone,
+) -> Result<Player<A>, ScriptError> {
     let mut p = Player {
         sim: None,
         names: BTreeMap::new(),
         height: 1,
         powers: vec![],
         rule: LockRule::Algorithm1,
+        instance,
+        keys,
     };
-    for (i, line) in text.lines().enumerate() {
-        let words: Vec<&str> = line
-            .split('#')
-            .next()
-            .unwrap_or("")
-            .split_whitespace()
-            .collect();
-        if !words.is_empty() {
-            p.line(&words, app.clone())
-                .map_err(|e| ScriptError(i + 1, format!("{}: {e}", words.join(" "))))?;
-        }
-    }
+    p.more(text, app)?;
     Ok(p)
 }
 
 impl<A: App> Player<A> {
+    /// Play more lines on what has been played.
+    pub fn more(
+        &mut self,
+        text: &str,
+        app: impl FnMut(usize) -> A + Clone,
+    ) -> Result<(), ScriptError> {
+        for (i, line) in text.lines().enumerate() {
+            let words: Vec<&str> = line
+                .split('#')
+                .next()
+                .unwrap_or("")
+                .split_whitespace()
+                .collect();
+            if !words.is_empty() {
+                self.line(&words, app.clone())
+                    .map_err(|e| ScriptError(i + 1, format!("{}: {e}", words.join(" "))))?;
+            }
+        }
+        Ok(())
+    }
+
     fn sim(&mut self) -> Step<&mut Sim<A>> {
         self.sim.as_mut().ok_or("no `net` yet".into())
     }
@@ -123,10 +156,10 @@ impl<A: App> Player<A> {
     }
 
     fn build(&mut self, app: impl FnMut(usize) -> A) -> Step<()> {
-        let members = Members::new(self.powers.len(), 0);
+        let members = (self.keys)(self.powers.len());
         let seats: Vec<_> = self.powers.iter().copied().enumerate().collect();
         let roster = members.roster(&seats).map_err(|e| format!("{e:?}"))?;
-        let mut cfg = Config::new(keccak(&[b"script"]), roster);
+        let mut cfg = Config::new(self.instance, roster);
         cfg.rule = self.rule;
         cfg.limits.round_window = 64;
         self.sim = Some(Sim::new(Arc::new(cfg), members, app).map_err(|e| format!("{e:?}"))?);

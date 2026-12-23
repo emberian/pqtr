@@ -4,11 +4,10 @@
 //! `shamir_eval` (Shamir.thy) at the field of the code.
 mod tske_util;
 use pqtr_conformance::{Req, Rng, Runner};
-use pqtr_core::keccak;
 use pqtr_tske::dkg::{share_leaf, share_leaf_index};
 use pqtr_tske::field::{Fp, Xof, fp_add, fp_dot, fp_sub};
 use pqtr_tske::params::{CANDIDATES, FP, KN, Q, Seat};
-use pqtr_tske::release::{ReleaseError, SignedRelease, interpolate, verify_share};
+use pqtr_tske::release::{ReleaseError, VoteShare, interpolate, verify_share};
 use pqtr_tske::ring::flat;
 use pqtr_tske::shamir::{Domain, fp_interpolate, fp_poly_eval, poly_eval};
 use pqtr_tske::validator::Dealing;
@@ -85,21 +84,20 @@ fn share_verification_agrees() {
     let Some(mut r) = Runner::start(NEEDS) else {
         return;
     };
-    let (setup, keys, mut out) = tske_util::pool("share", 4, 2);
+    let (setup, _, mut out) = tske_util::pool("share", 4, 2);
     let pp = out.pool.clone();
-    let (block, cert) = (keccak(&[b"block"]), keccak(&[b"cert"]));
     let leaves = (setup.slots.len() * CANDIDATES) as u32;
     let mut rng = Rng::new(0x7153_1002);
     for slot in 0..setup.slots.len() {
-        let releases: Vec<SignedRelease> = out
+        let releases: Vec<(Seat, VoteShare)> = out
             .books
             .iter_mut()
-            .filter_map(|b| b.release(&keys[b.seat as usize], slot, block, cert))
+            .filter_map(|b| Some((b.seat, b.take(slot)?)))
             .collect();
         assert_eq!(releases.len(), setup.n);
         let cand = pp.cand[slot] as usize;
-        for rel in releases.iter().map(|r| &r.rel) {
-            let seat = rel.seat;
+        for (seat, rel) in &releases {
+            let seat = *seat;
             let psi = fp_poly_eval(&pp.psi[slot], setup.domain.points[seat as usize]);
             let model_accepts = |r: &mut Runner, share: &[u32]| {
                 let mask = model_fp(r, "tk_mask_of", &pp.rho2[slot], &psi, share);
@@ -134,17 +132,16 @@ fn rebuilt_key_agrees() {
     let Some(mut r) = Runner::start(NEEDS) else {
         return;
     };
-    let (setup, keys, mut out) = tske_util::pool("rebuild", 7, 1);
+    let (setup, _, mut out) = tske_util::pool("rebuild", 7, 1);
     let pp = out.pool.clone();
     assert!(
         pp.correction[0].iter().all(|&c| c == 0),
         "no dealer was named"
     );
-    let (block, cert) = (keccak(&[b"block"]), keccak(&[b"cert"]));
-    let releases: Vec<SignedRelease> = out
+    let releases: Vec<(Seat, VoteShare)> = out
         .books
         .iter_mut()
-        .filter_map(|b| b.release(&keys[b.seat as usize], 0, block, cert))
+        .filter_map(|b| Some((b.seat, b.take(0)?)))
         .collect();
     let d = setup.d;
     // Two choices of 2f + 1 seats; the key does not depend on the choice.
@@ -153,8 +150,8 @@ fn rebuilt_key_agrees() {
         assert_eq!(seats.len(), d + 1);
         let valid: BTreeMap<Seat, &[u32]> = releases
             .iter()
-            .filter(|r| seats.contains(&r.rel.seat))
-            .map(|r| (r.rel.seat, r.rel.share.as_slice()))
+            .filter(|(seat, _)| seats.contains(seat))
+            .map(|(seat, r)| (*seat, r.share.as_slice()))
             .collect();
         let key: Vec<u32> = flat(&interpolate(&pp, 0, &valid).expect("2f + 1 shares")).collect();
         let order: Vec<Seat> = valid.keys().copied().collect();

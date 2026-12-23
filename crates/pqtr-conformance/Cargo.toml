@@ -14,6 +14,7 @@ pqtr-mpc = { path = "../pqtr-mpc", features = ["conformance"] }
 pqtr-arith = { path = "../pqtr-arith" }
 pqtr-tske = { path = "../pqtr-tske", features = ["conformance"] }
 pqtr-sched = { path = "../pqtr-sched", features = ["conformance"] }
+pqtr-bft = { path = "../pqtr-bft" }
 pqtr-c1 = { path = "../pqtr-c1" }
 zeroize = "1.9"
 

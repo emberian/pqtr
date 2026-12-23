@@ -5,13 +5,13 @@ use pqtr_bench::{CpuTime, Rng};
 use pqtr_core::{Slot, keccak};
 use pqtr_tske::dkg::{Phase, Projection, Public, opening_committed};
 use pqtr_tske::field::{self, Fp, Xof};
+use pqtr_tske::kem;
 use pqtr_tske::params::{FP, K, KN, N, Q, Setup};
-use pqtr_tske::release::{SignedRelease, combine, verify_release};
+use pqtr_tske::release::{VoteShare, combine, verify_share};
 use pqtr_tske::ring::{self, Poly, PolyVec};
 use pqtr_tske::shamir::{Domain, fp_interpolate, fp_poly_eval, poly_eval};
 use pqtr_tske::sim::{Outcome, Silent, roster, run_dkg};
 use pqtr_tske::validator::{Dealing, Validator};
-use pqtr_tske::{kem, sig};
 use std::hint::black_box;
 use std::sync::Arc;
 
@@ -136,7 +136,6 @@ fn shamir(c: &mut C) {
 struct World {
     setup: Arc<Setup>,
     out: Outcome,
-    keys: Vec<Arc<sig::SigningKey>>,
 }
 
 fn world(n: usize, slots: usize) -> World {
@@ -155,7 +154,7 @@ fn world(n: usize, slots: usize) -> World {
     let honest: Vec<Validator> = (0..n)
         .map(|i| {
             let seed = keccak(&[b"bench-seed", tag.as_bytes(), &(i as u32).to_le_bytes()]);
-            Validator::new(setup.clone(), i as u16, keys[i].clone(), seed)
+            Validator::new(setup.clone(), i as u16, seed)
         })
         .collect();
     let beacons = (
@@ -163,8 +162,8 @@ fn world(n: usize, slots: usize) -> World {
         keccak(&[b"beacon-signs"]),
         keccak(&[b"beacon2"]),
     );
-    let out = run_dkg(&setup, honest, &mut Silent, beacons).expect("honest run");
-    World { setup, out, keys }
+    let out = run_dkg(&setup, &keys, honest, &mut Silent, beacons).expect("honest run");
+    World { setup, out }
 }
 
 fn dealing(c: &mut C) {
@@ -224,7 +223,8 @@ fn dealing(c: &mut C) {
         });
         let _ = Phase::Commit;
     }
-    // Whole network in one process, all phases, all validators (uses every core).
+    // Whole network in one process, all phases, all validators (uses every
+    // core), each phase one height of a consensus chain among them.
     let n = 16;
     let tag = format!("bench-{n}");
     let (vks, keys) = roster(tag.as_bytes(), n);
@@ -246,13 +246,19 @@ fn dealing(c: &mut C) {
     g.bench_function("run-dkg/n16/slots2", |b| {
         b.iter(|| {
             let honest: Vec<Validator> = (0..n)
-                .map(|i| Validator::new(setup.clone(), i as u16, keys[i].clone(), [i as u8; 32]))
+                .map(|i| Validator::new(setup.clone(), i as u16, [i as u8; 32]))
                 .collect();
-            run_dkg(&setup, honest, &mut Silent, ([1; 32], [2; 32], [3; 32]))
-                .unwrap()
-                .pool
-                .qualified
-                .len()
+            run_dkg(
+                &setup,
+                &keys,
+                honest,
+                &mut Silent,
+                ([1; 32], [2; 32], [3; 32]),
+            )
+            .unwrap()
+            .pool
+            .qualified
+            .len()
         })
     });
     g.finish();
@@ -264,18 +270,18 @@ fn release(c: &mut C) {
         let mut w = world(n, 2);
         let pp = w.out.pool.clone();
         let pk = pp.public_key(0);
-        let block = keccak(&[b"block"]);
-        let cert = keccak(&[b"cert"]);
-        let releases: Vec<SignedRelease> = w
+        let releases: Vec<(u16, VoteShare)> = w
             .out
             .books
             .iter_mut()
-            .enumerate()
-            .map(|(i, book)| book.release(&w.keys[i], 0, block, cert).expect("share"))
+            .map(|book| (book.seat, book.take(0).expect("share")))
             .collect();
         let need = w.setup.d + 1;
+        // A release rides in its seat's RATIFY, whose signature consensus
+        // checks: what is left to verify is the share.
         g.bench_function(format!("verify-release/n{n}"), |b| {
-            b.iter(|| verify_release(&pp, black_box(&releases[0])).unwrap())
+            let (seat, s) = &releases[0];
+            b.iter(|| verify_share(&pp, 0, *seat, black_box(&s.share), &s.salt, &s.path).unwrap())
         });
         g.bench_function(format!("combine/n{n}/{need}-releases"), |b| {
             b.iter(|| combine(&pp, 0, black_box(&releases[..need])).unwrap())

@@ -1,6 +1,6 @@
-//! Release of a slot key: one signed message per validator, bound to the
-//! block and certificate that decided the slot; public verification of each
-//! share against the commitments made at generation; exact combination.
+//! Release of a slot key: the share a validator hands out (in its RATIFY,
+//! `app`), public verification of each share against the commitments made
+//! at generation, exact combination.
 use crate::dkg::{share_leaf, share_leaf_index};
 use crate::field::{Fp, add, fp_dot, fp_sub, mul};
 use crate::kem::key_valid;
@@ -10,39 +10,15 @@ use crate::ring::{
     PolyVec, all_reduced, flat, pack_bits, pack_fq, packed_len, unpack_bits, vec_from_flat,
 };
 use crate::shamir::fp_poly_eval;
-use crate::sig::{SIG_LEN, SigningKey};
 use crate::validator::ShareBook;
 use pqtr_core::merkle::Path;
 use pqtr_core::{Hash, keccak, take};
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Release {
-    /// `Setup::id` of the pool.
-    pub pool: Hash,
-    /// Index of the slot in the pool.
-    pub slot: u32,
-    pub seat: Seat,
-    /// The decided block that realises the slot, and its commit certificate.
-    pub block: Hash,
-    pub cert: Hash,
-    pub share: Vec<u32>,
-    pub path: Path,
-    /// The salt of the committed leaf.
-    pub salt: [u8; 32],
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SignedRelease {
-    pub rel: Release,
-    pub sig: Vec<u8>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseError {
     Shape,
-    Signature,
     /// The validator posted no share commitment at generation.
     NoCommitment,
     /// The share is not the one committed, or the committed one is not on
@@ -70,43 +46,10 @@ pub enum CombineError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TooManyShares;
 
-impl Release {
-    pub fn digest(&self) -> Hash {
-        let mut enc = vec![];
-        enc.extend(self.slot.to_le_bytes());
-        enc.extend(self.seat.to_le_bytes());
-        enc.extend(self.block);
-        enc.extend(self.cert);
-        enc.extend((self.share.len() as u32).to_le_bytes());
-        pack_bits(self.share.iter().copied(), 32, &mut enc);
-        enc.extend(self.path.index.to_le_bytes());
-        self.path.siblings.iter().for_each(|h| enc.extend(h));
-        enc.extend(self.salt);
-        keccak(&[b"pqtr/tske/v1/release", &self.pool, &enc])
-    }
-}
-
-impl SignedRelease {
-    /// Bytes on the wire. The signature is listed separately because a
-    /// release that rides in a signed vote extension shares the vote's.
-    pub fn wire_len(&self) -> (usize, usize) {
-        let r = &self.rel;
-        (
-            32 + 4
-                + 2
-                + 64
-                + packed_len(r.share.len(), Q_BITS)
-                + 5
-                + 32 * r.path.siblings.len()
-                + 32,
-            SIG_LEN,
-        )
-    }
-}
-
-/// A key share with no signature of its own: it rides inside a signed vote.
-/// Until the vote's layer opens it is as secret as the share in the book,
-/// so a copy is overwritten when it is dropped.
+/// A key share with no signature of its own: it rides inside a signed vote,
+/// sealed in a precommit's layer or bare in a RATIFY (`app`). Until it is
+/// released it is as secret as the share in the book, so a copy is
+/// overwritten when it is dropped.
 #[derive(Clone, PartialEq, Eq)]
 pub struct VoteShare {
     pub pool: Hash,
@@ -121,6 +64,14 @@ impl Drop for VoteShare {
     fn drop(&mut self) {
         self.share.zeroize();
         self.salt.zeroize();
+    }
+}
+
+impl VoteShare {
+    /// Bytes of this share in a payload ([encode_vote_shares]), beside the
+    /// payload's one-byte count.
+    pub fn wire_len(&self) -> usize {
+        32 + 4 + packed_len(self.share.len(), Q_BITS) + 4 + 1 + 32 * self.path.siblings.len() + 32
     }
 }
 
@@ -195,53 +146,23 @@ impl ShareBook {
         })
     }
 
-    /// Sign and hand out the share of `slot`, removing it from the book.
-    pub fn release(
-        &mut self,
-        key: &SigningKey,
-        slot: usize,
-        block: Hash,
-        cert: Hash,
-    ) -> Option<SignedRelease> {
+    /// Hand out the share of `slot` bare, removing it from the book: it
+    /// leaves in a signed RATIFY (`app`).
+    pub fn take(&mut self, slot: usize) -> Option<VoteShare> {
         let mut share = self.shares.remove(&slot)?;
-        let rel = Release {
+        Some(VoteShare {
             pool: self.setup.id,
             slot: slot as u32,
-            seat: self.seat,
-            block,
-            cert,
             share: std::mem::take(&mut share.s),
             path: share.path.clone(),
             salt: share.salt,
-        };
-        let sig = key.sign(&rel.digest());
-        Some(SignedRelease { rel, sig })
+        })
     }
 
     /// Destroy the share of a slot that can no longer be released.
     pub fn erase(&mut self, slot: usize) {
         self.shares.remove(&slot);
     }
-}
-
-/// The signature is the seat's, and the share is the one the seat committed
-/// to at generation and lies on the key's sharing.
-pub fn verify_release(pp: &PoolPublic, r: &SignedRelease) -> Result<(), ReleaseError> {
-    let setup = &pp.setup;
-    let rel = &r.rel;
-    let b = rel.slot as usize;
-    if rel.pool != setup.id
-        || b >= setup.slots.len()
-        || rel.seat as usize >= setup.n
-        || rel.share.len() != KN
-        || !all_reduced(&rel.share)
-    {
-        return Err(ReleaseError::Shape);
-    }
-    if !setup.roster[rel.seat as usize].verify(&rel.digest(), &r.sig) {
-        return Err(ReleaseError::Signature);
-    }
-    verify_share(pp, b, rel.seat, &rel.share, &rel.salt, &rel.path)
 }
 
 /// The share is the one the seat committed to at generation and lies on the
@@ -280,21 +201,24 @@ pub fn verify_share(
     Ok(())
 }
 
-/// Reconstruct the slot key from any 2f+1 verified releases. Releases that
-/// fail verification are ignored; the result does not depend on which valid
-/// ones are present.
+/// Reconstruct the slot key from any 2f+1 shares that verify, given with the
+/// seat that released each. Shares that fail [verify_share] are ignored, and
+/// so is a seat's second share; the result does not depend on which valid
+/// ones are present. Who vouches for each (its RATIFY) is the caller's to
+/// check.
 pub fn combine(
     pp: &PoolPublic,
     slot: usize,
-    releases: &[SignedRelease],
+    shares: &[(Seat, VoteShare)],
 ) -> Result<PolyVec, CombineError> {
     let mut valid: BTreeMap<Seat, &[u32]> = BTreeMap::new();
-    for r in releases {
-        if r.rel.slot as usize == slot
-            && !valid.contains_key(&r.rel.seat)
-            && verify_release(pp, r).is_ok()
+    for (seat, s) in shares {
+        if s.pool == pp.setup.id
+            && s.slot as usize == slot
+            && !valid.contains_key(seat)
+            && verify_share(pp, slot, *seat, &s.share, &s.salt, &s.path).is_ok()
         {
-            valid.insert(r.rel.seat, &r.rel.share);
+            valid.insert(*seat, &s.share);
         }
     }
     interpolate(pp, slot, &valid)

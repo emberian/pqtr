@@ -55,9 +55,10 @@ use crate::ring::{
     packed_len, poly_sub, vec_add,
 };
 use crate::shamir::{fp_interpolate, fp_poly_add, fp_poly_eval, fp_poly_sub};
-use crate::sig::{SIG_LEN, SigningKey};
 use pqtr_arith::ternary::{Accumulator, Limbs, row_dot};
+use pqtr_core::auth::{self, Address, Admission, Closed, PUBLIC, Roots, Signed, Transcript};
 use pqtr_core::merkle::{Path, Tree};
+use pqtr_core::sig::SigningKey;
 use pqtr_core::{Hash, Slot, keccak};
 use std::collections::{BTreeMap, BTreeSet};
 use zeroize::{Zeroize, Zeroizing};
@@ -266,11 +267,14 @@ impl TieOpening {
     }
 }
 
+/// What a seat posts on a board in one phase. It carries no signature: it is
+/// a broadcast leaf of the seat's transcript of the phase's round
+/// (`pqtr_core::auth`), and it is read only when it opens under the
+/// statement on record for its seat and that round ([Board::post]).
 #[derive(Clone, Debug)]
 pub struct Post {
     pub from: Seat,
     pub body: Body,
-    pub sig: Vec<u8>,
 }
 
 impl Opening {
@@ -471,7 +475,7 @@ impl Body {
     }
 
     /// Size of the compact wire form of a well-formed message (field elements
-    /// at 20 bits, projection entries at 12 bits), without the signature.
+    /// at 20 bits, projection entries at 12 bits).
     pub fn wire_len(&self) -> usize {
         let fp_len = |n: usize| packed_len(n * FP, Q_BITS);
         let os = |os: &[Opening]| 4 + os.iter().map(Opening::wire_len).sum::<usize>();
@@ -515,23 +519,69 @@ impl Post {
         keccak(&[b"pqtr/tske/v1/post", &setup.id, &from.to_le_bytes(), &enc])
     }
 
-    pub fn sign(setup: &Setup, from: Seat, key: &SigningKey, body: Body) -> Self {
-        let sig = key.sign(&Self::digest(setup, from, &body));
-        Self { from, body, sig }
+    /// The place of a post in its seat's transcript: one per pool and phase,
+    /// to everybody.
+    pub fn address(setup: &Setup, phase: Phase) -> Address {
+        Address {
+            session: setup.id,
+            kind: phase as u32,
+            to: PUBLIC,
+            index: 0,
+        }
     }
 
+    /// The bytes registered and read.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut enc = vec![];
+        self.body.encode(&mut enc);
+        enc
+    }
+
+    /// Seat and body on the wire. The opening that authenticates it is
+    /// counted apart ([Board::wire_bytes]).
     pub fn wire_len(&self) -> usize {
-        2 + self.body.wire_len() + SIG_LEN
+        2 + self.body.wire_len()
     }
 }
 
-/// Authenticated broadcast with agreement: every validator sees the same
-/// posts. One post per sender per phase; unsigned posts and posts longer
-/// than any honest one ([Body::bounded]) are not admitted.
-#[derive(Default, Clone)]
+/// One seat's posts of one round, on any number of boards, registered in
+/// one transcript. The closed round's root goes into the seat's statement of
+/// the round (in a deployment its RATIFY); each post comes with what opens
+/// it. None if two posts share a board and phase. Posts are broadcasts and
+/// so unsalted: `seed` salts nothing here and need not be secret.
+pub fn seal(
+    from: Seat,
+    round: u64,
+    seed: Hash,
+    posts: &[(&Setup, &Post)],
+) -> Option<(Closed, Vec<auth::Opening>)> {
+    let mut transcript = Transcript::new(from as u32, round, seed);
+    let mut handles = vec![];
+    for (setup, post) in posts {
+        let address = Post::address(setup, post.body.phase());
+        handles.push(transcript.register(address, &post.bytes())?);
+    }
+    let closed = transcript.close([0; 32]);
+    let openings = handles
+        .into_iter()
+        .map(|h| closed.opening(h))
+        .collect::<Option<Vec<_>>>()?;
+    Some((closed, openings))
+}
+
+/// Broadcast with agreement: every validator reads the same posts. One post
+/// per seat per phase. A post is admitted when it opens under the statement
+/// its seat signed for the phase's round, the first one on record
+/// ([Board::admit]); posts longer than any honest one ([Body::bounded]) are
+/// not admitted.
+#[derive(Clone)]
 pub struct Board {
     posts: [BTreeMap<Seat, Post>; PHASES],
     digests: [BTreeMap<Seat, Hash>; PHASES],
+    openings: [BTreeMap<Seat, auth::Opening>; PHASES],
+    roots: Roots,
+    /// The statement round in which each phase's posts are sent.
+    rounds: [u64; PHASES],
     /// Published after phase 1 closes.
     pub beacon1: Hash,
     /// Published after phase 4 closes: it goes into the seed of the
@@ -542,21 +592,93 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn post(&mut self, setup: &Setup, post: Post) -> bool {
-        let phase = post.body.phase() as usize;
+    /// An empty board for the roster of `setup`. Until [Board::open] says
+    /// otherwise, phase k is sent in round k.
+    pub fn new(setup: &Setup) -> Self {
+        Self {
+            posts: Default::default(),
+            digests: Default::default(),
+            openings: Default::default(),
+            roots: Roots::new(setup.roster.clone()),
+            rounds: std::array::from_fn(|k| k as u64),
+            beacon1: [0; 32],
+            beacon_signs: [0; 32],
+            beacon2: [0; 32],
+        }
+    }
+
+    /// The phase's posts are sent in this statement round.
+    pub fn open(&mut self, phase: Phase, round: u64) {
+        self.rounds[phase as usize] = round;
+    }
+
+    pub fn round(&self, phase: Phase) -> u64 {
+        self.rounds[phase as usize]
+    }
+
+    /// A statement on record: the chain's, read off its blocks. Verified
+    /// here once; the first for a seat and round stands.
+    pub fn admit(&mut self, signed: Signed) -> Admission {
+        self.roots.admit(signed)
+    }
+
+    /// The statement on record for a seat in the round of a phase.
+    pub fn statement(&self, phase: Phase, seat: Seat) -> Option<&Signed> {
+        self.roots.signed(seat as u32, self.round(phase))
+    }
+
+    pub fn post(&mut self, setup: &Setup, post: Post, opening: &auth::Opening) -> bool {
+        let phase = post.body.phase();
+        let at = phase as usize;
         if post.from as usize >= setup.n
-            || self.posts[phase].contains_key(&post.from)
+            || self.posts[at].contains_key(&post.from)
             || !post.body.bounded(setup)
+            || !self.roots.readable(
+                post.from as u32,
+                self.round(phase),
+                &Post::address(setup, phase),
+                &post.bytes(),
+                opening,
+            )
         {
             return false;
         }
         let digest = Post::digest(setup, post.from, &post.body);
-        if !setup.roster[post.from as usize].verify(&digest, &post.sig) {
-            return false;
-        }
-        self.digests[phase].insert(post.from, digest);
-        self.posts[phase].insert(post.from, post);
+        self.digests[at].insert(post.from, digest);
+        self.openings[at].insert(post.from, opening.clone());
+        self.posts[at].insert(post.from, post);
         true
+    }
+
+    /// Post under a statement the seat signs for this post alone, in place
+    /// of its vote of the round: for a board read without a chain (one
+    /// seat's measurement, tests of the verdict).
+    pub fn post_alone(&mut self, setup: &Setup, post: Post, key: &SigningKey) -> bool {
+        let round = self.round(post.body.phase());
+        let seed = keccak(&[
+            b"pqtr/tske/v1/post-alone",
+            &setup.id,
+            &post.from.to_le_bytes(),
+        ]);
+        let Some((closed, openings)) = seal(post.from, round, seed, &[(setup, &post)]) else {
+            return false;
+        };
+        self.admit(closed.sign(key));
+        self.post(setup, post, &openings[0])
+    }
+
+    /// The board as it will read once these posts are on record, for a
+    /// rushing adversary that sees the honest posts of a phase before it
+    /// sends its own. Nothing here is authenticated.
+    #[cfg(test)]
+    pub(crate) fn preview(&self, setup: &Setup, posts: &[Post]) -> Self {
+        let mut board = self.clone();
+        for p in posts {
+            let at = p.body.phase() as usize;
+            board.digests[at].insert(p.from, Post::digest(setup, p.from, &p.body));
+            board.posts[at].insert(p.from, p.clone());
+        }
+        board
     }
 
     pub fn get(&self, phase: Phase, seat: Seat) -> Option<&Body> {
@@ -580,11 +702,13 @@ impl Board {
         keccak(&[b"pqtr/tske/v1/board", &acc])
     }
 
-    pub fn wire_bytes(&self, phase: Phase) -> u64 {
-        self.posts[phase as usize]
-            .values()
-            .map(|p| p.wire_len() as u64)
-            .sum()
+    /// Bytes of the admitted posts of a phase: seats and bodies, and the
+    /// openings that authenticate them. The statements are counted apart.
+    pub fn wire_bytes(&self, phase: Phase) -> (u64, u64) {
+        let at = phase as usize;
+        let posts = self.posts[at].values().map(|p| p.wire_len() as u64);
+        let openings = self.openings[at].values().map(|o| o.wire_len() as u64);
+        (posts.sum(), openings.sum())
     }
 }
 
@@ -1062,8 +1186,9 @@ pub fn opening_fingerprint(setup: &Setup, rho: &[u32], o: &Opening, slot: usize)
     )
 }
 
-/// Misbehaviour that the board proves: the signed posts involved are the
-/// evidence, and anyone recomputes the verdict from them.
+/// Misbehaviour that the board proves: the posts involved, each with its
+/// opening and its seat's statement of the round, are the evidence, and
+/// anyone recomputes the verdict from them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
     /// Phase-2 post does not match the commitment or is malformed.

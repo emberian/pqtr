@@ -390,15 +390,23 @@ fn tske(op: &str, n: usize, secs: f64) {
         return;
     }
     repeat(
-        &format!("tske-dkg n={n} slots={slots} (whole network, all cores)"),
+        &format!(
+            "tske-dkg n={n} slots={slots} (whole network, all cores, each phase a height of consensus)"
+        ),
         secs,
         |_| {
             let honest: Vec<Validator> = (0..n)
-                .map(|i| Validator::new(setup.clone(), i as u16, keys[i].clone(), [i as u8; 32]))
+                .map(|i| Validator::new(setup.clone(), i as u16, [i as u8; 32]))
                 .collect();
             std::hint::black_box(
-                run_dkg(&setup, honest, &mut Silent, ([1; 32], [2; 32], [3; 32]))
-                    .expect("honest run"),
+                run_dkg(
+                    &setup,
+                    &keys,
+                    honest,
+                    &mut Silent,
+                    ([1; 32], [2; 32], [3; 32]),
+                )
+                .expect("honest run"),
             );
         },
     );

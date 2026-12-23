@@ -300,9 +300,8 @@ pub const MAX_INNER: usize = 1 << 20;
 impl Layer {
     /// Every correction limb is reduced, the seed path is no deeper than
     /// its 32-bit index allows, and no list is longer than a 16-bit count
-    /// (the payload, a 32-bit one) can say. A vote whose layer fails this
-    /// is not a vote: [crate::bft::Vote::verify] refuses it before anything
-    /// reads the layer.
+    /// (the payload, a 32-bit one) can say. [Layer::decode] reads no
+    /// precommit's data as a layer that fails this.
     pub fn well_formed(&self) -> bool {
         self.opening.path.siblings.len() <= MAX_SEED_DEPTH
             && self.corrections.len() <= u16::MAX as usize
@@ -312,16 +311,15 @@ impl Layer {
     }
 
     /// No list is longer than in an honest layer on a roster of `n` seats.
-    /// A longer one is refused with [Self::well_formed], before anything
-    /// is hashed or stored.
+    /// [Layer::decode] refuses a longer one before it allocates the list.
     pub fn bounded(&self, n: usize) -> bool {
         self.corrections.len() <= n && self.tags.len() <= n && self.inner.len() <= MAX_INNER
     }
 
     /// The layer on the wire: an injective encoding of whatever the sender
     /// put in it, valid or not. Every list carries its length in 8 bytes
-    /// and every limb is written in 4. The digest a vote signs is over
-    /// this, so no two layers share a signature. (Limbs packed at Q_BITS
+    /// and every limb is written in 4. A precommit carries this as its data
+    /// and signs it, so no two layers share a signature. (Limbs packed at Q_BITS
     /// run into each other when one is not reduced, and a length cut to a
     /// shorter field wraps.)
     pub fn encode(&self) -> Vec<u8> {
@@ -342,6 +340,51 @@ impl Layer {
         len(self.inner.len(), &mut out);
         out.extend(&self.inner);
         out
+    }
+
+    /// The inverse of [Self::encode] on layers that are [Self::well_formed]
+    /// and [Self::bounded] for `n` seats, with nothing after them. Any other
+    /// input is refused before a list is allocated, so a decoded layer
+    /// encodes to exactly the bytes it was read from: the signature over the
+    /// bytes of a precommit's data is a signature over one layer.
+    pub fn decode(mut input: &[u8], n: usize) -> Option<Self> {
+        let len = |input: &mut &[u8], most: usize| -> Option<usize> {
+            let l = u64::from_le_bytes(pqtr_core::take(input)?);
+            usize::try_from(l).ok().filter(|l| *l <= most)
+        };
+        let seed = pqtr_core::take(&mut input)?;
+        let index = u32::from_le_bytes(pqtr_core::take(&mut input)?);
+        let depth = len(&mut input, MAX_SEED_DEPTH)?;
+        let siblings = (0..depth)
+            .map(|_| pqtr_core::take(&mut input))
+            .collect::<Option<Vec<Hash>>>()?;
+        let count = len(&mut input, n)?;
+        let mut corrections = Vec::with_capacity(count);
+        for _ in 0..count {
+            let mut limbs = [0; LIMBS];
+            for x in &mut limbs {
+                *x = u32::from_le_bytes(pqtr_core::take(&mut input)?);
+            }
+            corrections.push(limbs);
+        }
+        let count = len(&mut input, n)?;
+        let tags = (0..count)
+            .map(|_| pqtr_core::take(&mut input))
+            .collect::<Option<Vec<_>>>()?;
+        let inner_len = len(&mut input, MAX_INNER)?;
+        if input.len() != inner_len {
+            return None;
+        }
+        let layer = Self {
+            opening: SeedOpening {
+                seed,
+                path: Path { index, siblings },
+            },
+            corrections,
+            tags,
+            inner: input.to_vec(),
+        };
+        layer.well_formed().then_some(layer)
     }
 
     pub fn digest(&self) -> Hash {

@@ -139,7 +139,7 @@ fn forged_r_votes(p: Params, shares: &[Share], voters: &[usize], through: &[usiz
 fn the_release_boundary_is_2f_plus_1_right_votes_in_both_modes() {
     for n in 4..=3328usize {
         let f = (n - 1) / 3;
-        let (quorum, commit) = (2 * f + 1, crate::bft::CommitCertificate::quorum_size(n));
+        let (quorum, commit) = (2 * f + 1, pqtr_bft::roster::Powers::equal(n).unwrap().quorum() as usize);
         assert!(quorum <= commit && (quorum == commit) == (n == 3 * f + 1), "a commit certificate has at least a release quorum of signers (n = {n})");
     }
     let unpacked = |n: usize| Params::new(n).unwrap();

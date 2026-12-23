@@ -695,3 +695,49 @@ a rule the code does not have". Both are done:
   rounds are independent in the model; every seat not corrupted at the start granted its true pads (the
   stand-in pad for a missing grant is in `layer_secrecy` only); classical queries; the query counts are per
   layer. The conformance test `coupling_release` was not run after `1761ca8`.
+
+## From the migration lane, 22 December 2026: TSKE on the shared harness and the authentication layer
+
+Lane `migrate`; the code is on branch `migrate` (0c7e5ec) until it lands on `dev`; the account is
+`docs/reports/migrate-2026-12-22.md`. What changed for the paper, and what it must now say:
+
+- **Consensus is `crates/pqtr-bft`**, not the crate's own node. The rules the paper states about
+  Tendermint are pqtr-bft's (Algorithm 1 rule for rule; every vote on record; a RATIFY per
+  validator and height). "A node keeps at most …" statements about the old `bft.rs` (rows B2 to
+  B7 of the input audit) no longer describe this code.
+- **A release is a share inside the validator's RATIFY**, signed by it, sent after the validator's
+  own decision, and bound to the digest of the chain the RATIFY states, not to a block and a
+  commit certificate. Reason: two honest nodes can decide one block on different sets of 2f + 1
+  precommits, so a binding to "the" certificate differed between honest nodes; the chain digest
+  does not. Every sentence of the form "the release names the decided block and the digest of its
+  certificate" must change.
+- **Evidence**, as built (`src/evidence.rs`): `OtherChain` (a RATIFY carrying a share that states
+  another digest than a quorum certificate of its height), `NotRealised` (a share of a slot the
+  block at its height on the RATIFY's own chain does not realise, with the path that shows that
+  block), `EarlyRelease` (a share in a RATIFY of a lower height than its slot's; it convicts on
+  the RATIFY alone), `BadRelease`, `WrongLayer`; double votes are the harness's. The machine-checked
+  `losing_release_never_names_honest` is about the old LosingRelease over (block, certificate). The
+  case it covered, a release naming a block that is not decided, is now `OtherChain`, whose
+  soundness rests on the same condition (at most F faulty power: a quorum certificate states the
+  decided chain). The proof lane should restate it over RATIFYs or the paper must say it covers
+  the old binding only.
+- **The old early-release rule has no counterpart.** "A release carried by a decided block at or
+  below its slot's height" cannot happen: a block records RATIFYs of decided heights only, so a
+  RATIFY of height h is on record in block h + 1 at the earliest. A RATIFY of the slot's own
+  height signed before the decision is invisible to every rule, as the old unsigned-early case
+  was; one of a lower height convicts.
+- **When a slot opens.** On the slow path a node opens a slot from the RATIFYs that block h + 1
+  records: one height after the decision, by the same record for parties and judges. A node that
+  decided on a commit whose layers did not suffice reads the deciding precommits on record as well
+  (two honest nodes can differ here; the random schedules found it).
+- **Generation posts carry no signature.** A post is a broadcast leaf of its seat's transcript of
+  the round, the root rides in the seat's RATIFY, and the board reads a post when it opens under
+  the statement block h + 1 records; one phase per height. Every post, public key and key share is
+  the bytes it was (the pinned generation digest is unchanged).
+- **Numbers** (exact, per validator per pool): at n = 100, 1.32 MB of signatures read become
+  12.8 kB of roots and 3.6 kB of openings; at n = 2000, 26.47 MB become 256 kB and 72 kB. A release
+  is 2,889 B inside a RATIFY at n = 100 (2,857 B with one slot) instead of 2,955 B and a 3,309 B
+  signature. The precommit around a round-key layer is pqtr-bft's, 47 B longer than before
+  (9,406 B with one share at n = 100). Running consensus for the eight generation heights costs
+  each validator 16.4 MB at n = 100 (blocks, votes, RATIFYs), against 2.6 MB of board; that is the
+  chain's cost, paid once by whatever runs on those heights.

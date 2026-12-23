@@ -1,16 +1,18 @@
+test measure_layer_n100 ...
 n = 100, f = 33, threshold = 67, epoch = 256 heights x 4 rounds = 1024 seeds per validator
 setup (interpolation table): 0.00 s
-seed commitment: 2.7 ms per validator
-pad grant, one holder to one dealer: 33280 B (32.5 B per enumerated round), 1.26 ms to derive
+seed commitment: 2.3 ms per validator
+pad grant, one holder to one dealer: 33280 B (32.5 B per enumerated round), 1.09 ms to derive
 pad grants per validator per epoch: 3.3 MB sent and as much received, pairwise and private
 layer with 1 slot share(s) of a 64-slot pool:
   seed and path 364 B, corrections 1724 B, tags 808 B: round-key part 2896 B
   sealed shares 3106 B (payload 3050 B)
-  layer 6002 B = 60.0 B per validator; with the vote's signature (3309 B) and header the precommit is 9359 B
-  build 0.15 ms; open 0.67 ms for the first layer of a seat set, 0.10 ms for each further one
+  layer 6002 B = 60.0 B per validator; with the vote's signature (3309 B) and header the precommit is 9406 B
+  build 0.12 ms; open 0.15 ms for the first layer of a seat set, 0.08 ms for each further one
 layer with 2 slot share(s) of a 64-slot pool:
   seed and path 364 B, corrections 1724 B, tags 808 B: round-key part 2896 B
   sealed shares 6155 B (payload 6099 B)
-  layer 9051 B = 90.5 B per validator; with the vote's signature (3309 B) and header the precommit is 12408 B
-  build 0.23 ms; open 0.27 ms for the first layer of a seat set, 0.20 ms for each further one
-bare precommit: 3357 B; release after decision: 3115 B plus its signature
+  layer 9051 B = 90.5 B per validator; with the vote's signature (3309 B) and header the precommit is 12455 B
+  build 0.11 ms; open 0.11 ms for the first layer of a seat set, 0.08 ms for each further one
+bare precommit: 3404 B; a share released after the decision: 3049 B in the RATIFY, which is 3430 B with its signature and no share
+ok

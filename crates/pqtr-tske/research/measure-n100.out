@@ -1,38 +1,22 @@
-test tests_measure::measure_n100 ... n = 100, f = 33, degree = 66, dealers = 100, slots = 2
+test measure_n100 ...
+n = 100, f = 33, degree = 66, dealers = 100, slots = 2
 key norm capacity 12538; projection budget 4.9% of what a sign candidate accepts
 collusion threshold 66 of 2f = 66
-roster and setup: 0.1 s
-generation: 9.8 s wall for the whole network
-  board commit              334400 B total,     3344.0 B per poster
-  board deal               1117600 B total,    11176.0 B per poster
-  board share-commit        334400 B total,     3344.0 B per poster
-  board fingerprint         810000 B total,     8100.0 B per poster
-  private shares         121300000 B total
+roster and setup: 0.0 s
+generation: 8.0 s wall for the whole network
+  board commit              3500 B of posts (    35.0 B per poster),    900 B of openings; before:    330900 B of signatures
+  board deal              140700 B of posts (  1407.0 B per poster),    900 B of openings; before:    330900 B of signatures
+  board share-commit        6800 B of posts (    68.0 B per poster),    900 B of openings; before:    330900 B of signatures
+  board fingerprint      1134800 B of posts ( 11348.0 B per poster),    900 B of openings; before:    330900 B of signatures
+  private shares         134100000 B total
+  statements on record that cover posts: 400 (12800 B of roots in RATIFYs the nodes sign anyway); before: 400 signed posts, 1323600 B of signatures
+  consensus, received by seat 0 over the generation's heights: blocks 8230656 B, votes 5407140 B, RATIFYs 2730024 B, commits 0 B
 per key:
-  a dealer sends                 606.5 kB privately and    11.31 kB to the board
-  a non-dealer sends             1.672 kB (its share commitment, amortised over the pool)
-  average sent per validator     619.5 kB
-  a validator receives           606.5 kB privately and reads   1298.2 kB of board
-release: 2923 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.06 s, verify one 0.25 ms, verify all and combine 0.02 s
+  a dealer sends                 670.5 kB privately and     6.39 kB to the board
+  a non-dealer sends             0.034 kB (its share commitment, amortised over the pool)
+  average sent per validator     677.0 kB
+  a validator receives           670.5 kB privately and reads    651.1 kB of board: posts 642.9 kB, openings 1.8 kB, roots 6.4 kB (before: 661.8 kB of signatures)
+release: 2889 B per validator in its RATIFY, whose signature it shares (before: 34 B more and a 3309 B signature of its own); ciphertext 2808 B for an empty message
+  take all 0.00 s, verify one 0.02 ms, verify all and combine 0.00 s
 key norm 454
-machine: 24 cores, shared with other lanes; load average 57.02 when the test started, 56.85 when it ended
-test tests_measure::measure_n100_committee ... n = 100, f = 33, degree = 66, dealers = 34, slots = 2
-key norm capacity 12538; projection budget 2.6% of what a sign candidate accepts
-collusion threshold 33 of 2f = 66
-roster and setup: 0.1 s
-generation: 4.1 s wall for the whole network
-  board commit              113696 B total,     3344.0 B per poster
-  board deal                379984 B total,    11176.0 B per poster
-  board share-commit        334400 B total,     3344.0 B per poster
-  board fingerprint         275400 B total,     8100.0 B per poster
-  private shares          41242000 B total
-per key:
-  a dealer sends                 606.5 kB privately and    11.31 kB to the board
-  a non-dealer sends             1.672 kB (its share commitment, amortised over the pool)
-  average sent per validator     211.7 kB
-  a validator receives           206.2 kB privately and reads    551.7 kB of board
-release: 2923 B per validator plus a 3309 B signature; ciphertext 2808 B for an empty message
-  sign all 0.09 s, verify one 0.23 ms, verify all and combine 0.03 s
-key norm 265
-machine: 24 cores, shared with other lanes; load average 56.85 when the test started, 56.94 when it ended
+ok

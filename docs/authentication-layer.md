@@ -243,7 +243,7 @@ Costs from `costs.py` `[RAN]`, on inputs read from the reports named in §0. "In
 | **encrypted mempool, private delivery** | (a): holding and response are leaves of two consecutive attestations | 847 kB of 1.43 MB per slot at N = 128; 13.55 of 22.18 MB at N = 2,048 | 8.2 kB (total 0.60 MB); 131 kB (total 8.76 MB) | `Withheld` is two proofs in place of two signatures. If members do not vote every slot: two certificates, 0.81 MB and 8.98 MB in total. |
 | **coin-matching mix** | (b) online, closed by the votes of the heights the steps span; (a) for preprocessing and masks | 2.65 MB of 51.4 MB with MACs online; 43 MB more if every online step were signed | 25 kB; and 3.2 kB per height online | Regains what "anything sent under a MAC leaves no proof" gave up, for committed posts: the bad message and 2t + 1 that agree are evidence once the statement is on record. At n = 1,000 the report estimates 24 of 43 MB of preprocessing as signatures; they become 0.26 MB. |
 | **pqtr-mpc** (packed and unpacked) | (a) | 673 signed roots, 2.25 MB received per session at n = 100; 11,974 and 40.05 MB at n = 2,000 | 21.5 kB; 383 kB | This is decision 1 of pqtr-mpc-pk §6 (roots as bare chain posts) without giving up a signature on them. Paths fall only among sessions that share rounds. |
-| **pqtr-tske** | (a); release shares in the vote, as its report already assumes | four signed posts per seat per pool: 1.32 MB at n = 100, 26.5 MB at n = 2,000 | 12.8 kB; 256 kB | "One signed post per seat and phase" is one statement per round. |
+| **pqtr-tske** | (a); release shares in the vote, as its report already assumes | four signed posts per seat per pool: 1.32 MB at n = 100, 26.5 MB at n = 2,000 | 12.8 kB; 256 kB. **Measured** (moved, `docs/reports/migrate-2026-12-22.md`): 16.4 kB; 328 kB, with the openings | "One signed post per seat and phase" is one statement per round. Releases ride in the RATIFY's data and its signature; generation runs one phase per height. |
 | **pqtr-sched** admission keys, cells, spends | (d), as now | 608 B each | unchanged | A client has no vote. |
 
 ### 8.1 Adoption steps
@@ -260,11 +260,7 @@ Costs from `costs.py` `[RAN]`, on inputs read from the reports named in §0. "In
 7. The Isabelle model of `readable` (a path under the root the sender signed for the round) keeps its shape.
 8. A statement is verified once, when it is admitted, and never again per message. That is the remedy the input audit proposes for its finding B2 on `Pki::verify_root` `[READ docs/reports/input-audit-2026-12-22.md, pqtr-mpc B2]`.
 
-**pqtr-tske** (`dkg.rs`, `release.rs`, `bft.rs`, `sig.rs`).
-1. A board post (`dkg.rs`, signed near line 388, admitted near 423) becomes a broadcast leaf at `Address { session: pool, kind: phase, to: PUBLIC, index: 0 }`; "one signed post per seat and phase" is `Roots::readable`.
-2. A release (`release.rs`, signed near 172, verified near 196) is a broadcast leaf of the vote that carries it. `LosingRelease`, `EarlyRelease` and `BadRelease` hold an `auth::Proof` in place of a release and its signature.
-3. `Vote::digest` (`bft.rs` near 147) becomes the statement's `context`.
-4. `sig.rs` signs with one fixed context string; for certificates the statement's empty context is used and nothing else changes.
+**pqtr-tske**: done (`docs/reports/migrate-2026-12-22.md`). As built: (1) a board post is a broadcast leaf at `Address { session: pool, kind: phase, to: PUBLIC, index: 0 }` and the board reads it with `Roots::readable` (`dkg::seal`, `Board::admit`, `Board::post`); (2) a release is not a leaf: its share rides in the RATIFY's `Extension::data`, which the RATIFY signs, and the evidence holds the RATIFY (`evidence.rs`); (3) the vote is pqtr-bft's; (4) `sig.rs` is gone, since nothing in the crate signs any more.
 
 **pqtr-sched** (`reservation.rs`).
 1. `Acknowledger::ack` (signs the grants' root, count and height near line 216) registers them as a broadcast leaf in the acknowledger's transcript of that height. A `Receipt` holds, per acknowledger, an opening and a reference to the statement (or the signed statement, 3,309 bytes as now, for a reader without the chain).
@@ -291,15 +287,20 @@ Costs from `costs.py` `[RAN]`, on inputs read from the reports named in §0. "In
 
 Signature bytes a validator handles, now and with roots in votes:
 
-| | Now | In votes | Factor |
-|---|---:|---:|---:|
-| function release, per batch, received | 9.96 MB | 95 kB | 105 |
-| function release receipts, per block | 168.8 kB | 2 to 5 kB of openings (51 of 41 to 105 B) | 30 to 80 |
-| bit-slot key generation, per session, n = 100 | 2.98 MB | 28.8 kB | 103 |
-| encrypted mempool, per slot, N = 128 | 847 kB | 8.2 kB | 103 |
-| mix preprocessing and masks, n = 100, sent to all | 2.65 MB | 25 kB | 105 |
-| pqtr-mpc packed session, n = 100 / 2,000 | 2.25 MB / 40.05 MB | 21.5 kB / 383 kB | 105 |
-| pqtr-tske pool, n = 100 / 2,000 | 1.32 MB / 26.5 MB | 12.8 kB / 256 kB | 103 |
+| | Now | In votes, projected | Measured | Factor |
+|---|---:|---:|---:|---:|
+| function release, per batch, received | 9.96 MB | 95 kB | | 105 |
+| function release receipts, per block | 168.8 kB | 2 to 5 kB of openings (51 of 41 to 105 B) | | 30 to 80 |
+| bit-slot key generation, per session, n = 100 | 2.98 MB | 28.8 kB | 28.8 kB (§7) | 103 |
+| encrypted mempool, per slot, N = 128 | 847 kB | 8.2 kB | | 103 |
+| mix preprocessing and masks, n = 100, sent to all | 2.65 MB | 25 kB | | 105 |
+| pqtr-mpc packed session, n = 100 / 2,000 | 2.25 MB / 40.05 MB | 21.5 kB / 383 kB | | 105 |
+| pqtr-tske pool, n = 100 / 2,000 | 1.32 MB / 26.5 MB | 12.8 kB / 256 kB | 16.4 kB / 328 kB: the roots as projected and 3.6 kB / 72 kB of openings, 9 B per post | 81 |
+
+"Measured" is the code moved onto the layer, run (`docs/reports/migrate-2026-12-22.md`). For
+pqtr-tske the projection had left out the openings: a reader of a seat's posts gets, beside the
+root, what places the post in the seat's tree of the round, 9 bytes for a seat that sent one
+broadcast in the round.
 
 Every factor but the receipts' is 3,309 + 32 or 36 over 32, because every one of these signatures was a signature on one root. The whole-protocol effect is smaller and differs by protocol: function release sends 25% less; a bit-slot key costs 2.5 times less; mempool gossip per slot falls 2.4 times; a packed pqtr-mpc session at n = 2,000 downloads 40 MB less against bodies of a few kB per key.
 
@@ -307,7 +308,7 @@ Every factor but the receipts' is 3,309 + 32 or 36 over 32, because every one of
 
 ## 10. Open
 
-1. **The root rides on a real harness in one protocol.** `crates/pqtr-bft` carries it in the precommit or in the RATIFY of a height, records every validator's vote and takes late ones for some heights; bit-slot key generation runs on it (`research/bitslot-keygen/REPORT.md`, round 4). In a chain of the Tendermint shape the root belongs in the RATIFY: a round then takes one height. A root in the precommit of height h is on record in block h + 1, and by the time that block is decided the precommit of h + 1 is signed, so the answer waits for h + 2. A validator with no RATIFY pays two heights a round. pqtr-mpc and pqtr-tske still use their own harnesses.
+1. **The root rides on a real harness in one protocol.** `crates/pqtr-bft` carries it in the precommit or in the RATIFY of a height, records every validator's vote and takes late ones for some heights; bit-slot key generation runs on it (`research/bitslot-keygen/REPORT.md`, round 4). In a chain of the Tendermint shape the root belongs in the RATIFY: a round then takes one height. A root in the precommit of height h is on record in block h + 1, and by the time that block is decided the precommit of h + 1 is signed, so the answer waits for h + 2. A validator with no RATIFY pays two heights a round. pqtr-tske runs on it now (generation one phase per height, releases in RATIFYs; `docs/reports/migrate-2026-12-22.md`); pqtr-mpc and pqtr-c1 still use their own harnesses.
 2. **Is a second body at one address slashable, or only blame?** The evidence exists either way. A restarted validator can produce it honestly (§2.4 item 3).
 3. **Tags are built and tested in the component and used by no protocol yet.** The mix is the first candidate.
 4. **Certificates**: `admit_attested` takes the caller's word that the aggregate verified. No Dovetail verifier is linked.

@@ -3,7 +3,7 @@
 //! beside lattice-estimator figures that include the dual-hybrid attack.
 use crate::field::Cbd;
 use crate::shamir::Domain;
-use crate::sig::VerifyKey;
+use pqtr_core::sig::VerifyKey;
 use pqtr_core::{Hash, Slot, keccak};
 
 pub type Seat = u16;

@@ -60,10 +60,7 @@ pub mod sharing;
 
 pub use beacon::{BeaconError, BeaconValue, BootstrapOutcome, CommitRevealBootstrap, IteratedHashDelay};
 pub use bft::{
-    BftHarness, CommitCertificate, CommitEquivocationEvidence, CommitVote,
-    FinalizedRoundOutcome, ForkEquivocationEvidence, ForkSimulationReport, InvalidShareEvidence,
-    SealedSlotTx, SignedReleaseVote, ValidatorPubKey, ValidatorRoster, ValidatorSigner, VoteSignature,
-    VoteVerifyError,
+    FinalizedRoundOutcome, Harness, InvalidShareEvidence, Releaser, SealedSlotTx, VoteVerifyError,
 };
 pub use faults::{FaultRecord, FaultStore, MemoryFaults};
 pub use guard::{GuardError, ReleaseGuard};

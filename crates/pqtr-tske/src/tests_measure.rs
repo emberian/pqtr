@@ -9,8 +9,33 @@ use crate::release::*;
 use crate::sim::*;
 use crate::tests::*;
 use pqtr_core::keccak;
+use pqtr_core::sig::SIG_LEN;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// What a release carried on its own before it rode in the RATIFY, beside
+/// what rides now (pool, slot, share, path, salt): its seat, the block and
+/// the certificate's digest. And it had a signature of its own.
+const RELEASE_BEFORE_MORE: usize = 2 + 32 + 32;
+
+fn phase_of(k: usize) -> Phase {
+    [
+        Phase::Commit,
+        Phase::Deal,
+        Phase::Complain,
+        Phase::Answer,
+        Phase::ShareCommit,
+        Phase::Fingerprint,
+        Phase::FpComplain,
+        Phase::Reveal,
+        Phase::Hint1,
+        Phase::HintComplain1,
+        Phase::HintReveal1,
+        Phase::Hint2,
+        Phase::HintComplain2,
+        Phase::HintReveal2,
+    ][k]
+}
 
 fn measure(n: usize, dealers: Option<usize>, slots_per_pool: usize) {
     let tag = format!("measure-{n}");
@@ -41,6 +66,7 @@ fn measure(n: usize, dealers: Option<usize>, slots_per_pool: usize) {
     let start = Instant::now();
     let mut out = run_dkg(
         &setup,
+        &world.keys,
         world.honest_except(&tag, &[]),
         &mut Silent,
         beacons(&tag),
@@ -65,17 +91,38 @@ fn measure(n: usize, dealers: Option<usize>, slots_per_pool: usize) {
         "fp-complain",
         "reveal",
     ];
-    for (name, bytes) in names.iter().zip(t.board) {
+    let posters = |name: &str| if name.starts_with("share") { n } else { c } as u64;
+    let mut before_sigs = 0;
+    for (i, name) in names.iter().enumerate() {
+        let (bytes, opened) = (t.board[i], t.openings[i]);
         if bytes > 0 {
+            let count = posters(name);
+            before_sigs += count * SIG_LEN as u64;
             println!(
-                "  board {name:13} {:>12} B total, {:>10.1} B per poster",
+                "  board {name:13} {:>10} B of posts ({:>8.1} B per poster), {:>6} B of openings; before: {:>9} B of signatures",
                 bytes,
-                bytes as f64 / if name.starts_with("share") { n } else { c } as f64
+                bytes as f64 / count as f64,
+                opened,
+                count * SIG_LEN as u64,
             );
         }
     }
     println!("  private shares      {:>12} B total", t.private);
     let board: u64 = t.board.iter().sum();
+    let openings: u64 = t.openings.iter().sum();
+    let roots = 32 * t.statements;
+    println!(
+        "  statements on record that cover posts: {} ({} B of roots in RATIFYs the nodes sign anyway); before: {} signed posts, {} B of signatures",
+        t.statements,
+        roots,
+        before_sigs / SIG_LEN as u64,
+        before_sigs
+    );
+    let cons = &t.consensus;
+    println!(
+        "  consensus, received by seat 0 over the generation's heights: blocks {} B, votes {} B, RATIFYs {} B, commits {} B",
+        cons.blocks, cons.votes, cons.ratifies, cons.commits
+    );
     let dealer_board = t.board[Phase::Commit as usize]
         + t.board[Phase::Deal as usize]
         + t.board[Phase::Fingerprint as usize];
@@ -94,28 +141,33 @@ fn measure(n: usize, dealers: Option<usize>, slots_per_pool: usize) {
         kb(per_key(t.total()) / n as f64)
     );
     println!(
-        "  a validator receives      {:>10.1} kB privately and reads {:>8.1} kB of board",
+        "  a validator receives      {:>10.1} kB privately and reads {:>8.1} kB of board: posts {:.1} kB, openings {:.1} kB, roots {:.1} kB (before: {:.1} kB of signatures)",
         kb(per_key(t.private) / n as f64),
-        kb(per_key(board))
+        kb(per_key(board + openings + roots)),
+        kb(per_key(board)),
+        kb(per_key(openings)),
+        kb(per_key(roots)),
+        kb(per_key(before_sigs)),
     );
 
     let pk = out.pool.public_key(0);
     let ct = encrypt_with(&pk, b"", b"", &[3; 32]);
     let start = Instant::now();
-    let releases = release_all(&mut out, &world, 0);
+    let releases = release_all(&mut out, 0);
     let signing = start.elapsed();
-    let (body, sig) = releases[0].wire_len();
+    let body = releases[0].1.wire_len();
     let start = Instant::now();
-    assert!(verify_release(&out.pool, &releases[0]).is_ok());
+    assert!(verify(&out.pool, &releases[0]).is_ok());
     let one = start.elapsed();
     let start = Instant::now();
     let key = combine(&out.pool, 0, &releases).unwrap();
     println!(
-        "release: {body} B per validator plus a {sig} B signature; ciphertext {} B for an empty message",
+        "release: {body} B per validator in its RATIFY, whose signature it shares (before: {} B more and a {SIG_LEN} B signature of its own); ciphertext {} B for an empty message",
+        RELEASE_BEFORE_MORE,
         ct.wire_len()
     );
     println!(
-        "  sign all {:.2} s, verify one {:.2} ms, verify all and combine {:.2} s",
+        "  take all {:.2} s, verify one {:.2} ms, verify all and combine {:.2} s",
         signing.as_secs_f64(),
         one.as_secs_f64() * 1e3,
         start.elapsed().as_secs_f64()
@@ -222,13 +274,29 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
         total.set((c + cpu, w + wall));
         println!("  {label:<58}{cpu:>9.3} s cpu {wall:>9.3} s wall")
     };
-    let size = |p: &Post| p.wire_len() - crate::sig::SIG_LEN;
+    let size = |p: &Post| p.wire_len();
     let known = beacons(&tag);
-    let mut board = Board::default();
+    let mut board = Board::new(&setup);
     let mut others: Vec<Seat> = (1..n as Seat).collect();
+    // Every post opens under a statement its seat signs for it alone, in
+    // place of its RATIFY of the round: the statement's 32-byte root is what
+    // the post costs beyond its body. The signatures are made in parallel;
+    // the board admits each statement and post in order.
     let post_all = |board: &mut Board, mine: Option<Post>, theirs: Vec<Post>| {
-        for p in mine.into_iter().chain(theirs) {
-            assert!(board.post(&setup, p));
+        let mut all: Vec<Post> = mine.into_iter().chain(theirs).collect();
+        let phase = all[0].body.phase();
+        let round = board.round(phase);
+        let sealed = par_map(&mut all, |p| {
+            let seed = keccak(&[b"measure-round-seed", &p.from.to_le_bytes()]);
+            let (closed, openings) = crate::dkg::seal(p.from, round, seed, &[(&setup, p)]).unwrap();
+            (
+                closed.sign(&world.keys[p.from as usize]),
+                openings.into_iter().next().unwrap(),
+            )
+        });
+        for (p, (signed, opening)) in all.into_iter().zip(sealed) {
+            board.admit(signed);
+            assert!(board.post(&setup, p, &opening));
         }
     };
     // Another seat, as it is after phase 1. A dealing is 30 MB at n = 2000
@@ -428,20 +496,18 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
         PoolPublic::new(setup.clone(), public).expect("the verdict named every slot's signs"),
     );
     let mut book = me.finish();
-    let release = book
-        .release(&world.keys[0], 0, keccak(&[b"block"]), keccak(&[b"cert"]))
-        .unwrap();
+    let release = (0, book.take(0).unwrap());
     let start = Stamp::now();
-    assert!(verify_release(&pool, &release).is_ok());
-    let verify = start.wall.elapsed();
-    let (body, sig) = release.wire_len();
+    assert!(verify(&pool, &release).is_ok());
+    let verified = start.wall.elapsed();
+    let body = release.1.wire_len();
     let ct = encrypt_with(&pool.public_key(0), b"", b"", &[3; 32]);
 
     let kb = |x: u64| x as f64 / 1000.0;
-    println!(
-        "per key, per dealer (signatures of {} B per post not counted):",
-        crate::sig::SIG_LEN
-    );
+    let openings: u64 = (0..crate::dkg::PHASES)
+        .map(|k| board.wire_bytes(phase_of(k)).1)
+        .sum();
+    println!("per key, per dealer (statements and signatures separated):");
     println!(
         "  sends privately    {:>12.1} kB ({:.0} B to each seat)",
         kb(private),
@@ -466,20 +532,24 @@ fn measure_seat(n: usize, masks: usize, named: bool) {
     );
     let posts = 33 + deal_bytes + share_commit_bytes + fingerprint_bytes;
     println!(
-        "  reads from the board {:>10.1} kB, and {:.1} kB of signatures (four posts per seat)",
+        "  reads from the board {:>10.1} kB of posts, {:.1} kB of openings and {:.1} kB of roots (four statements per seat, in RATIFYs signed anyway); before: {:.1} kB of signatures (four signed posts per seat)",
         kb((n * posts) as u64),
-        kb((n * 4 * crate::sig::SIG_LEN) as u64)
+        kb(openings),
+        kb((n * 4 * 32) as u64),
+        kb((n * 4 * SIG_LEN) as u64)
     );
     if named {
         println!(
-            "  second pass: posts {hint_bytes} B (hint) and {reveal_bytes} B (its row from the named dealer); reads {:.1} kB more, and {:.1} kB of signatures",
+            "  second pass: posts {hint_bytes} B (hint) and {reveal_bytes} B (its row from the named dealer); reads {:.1} kB more and {:.1} kB of roots; before: {:.1} kB of signatures",
             kb((n * (hint_bytes + reveal_bytes)) as u64),
-            kb((n * 2 * crate::sig::SIG_LEN) as u64)
+            kb((n * 2 * 32) as u64),
+            kb((n * 2 * SIG_LEN) as u64)
         );
     }
     println!(
-        "release: {body} B per validator plus a {sig} B signature, verified in {:.2} ms; ciphertext {} B for an empty message",
-        verify.as_secs_f64() * 1e3,
+        "release: {body} B per validator in its RATIFY, verified in {:.2} ms (before: {} B more and a {SIG_LEN} B signature of its own); ciphertext {} B for an empty message",
+        verified.as_secs_f64() * 1e3,
+        RELEASE_BEFORE_MORE,
         ct.wire_len()
     );
 }

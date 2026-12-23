@@ -232,6 +232,28 @@ fn c1a_honest_session_unchanged() {
     }
 }
 
+/// What a corruption hands over once a Prep session has closed with a pool: the long-term share,
+/// the seat's share of the new pool, and nothing of the session that made it (no partial pool,
+/// no buffered envelope, no aggregate of received shares). The kept copy of its own dealing is
+/// `c1a_dealer_after_window_cannot_open_its_envelopes`'s subject.
+#[test]
+fn c1a_view_after_a_session_holds_its_pool_share_only() {
+    let mut sim = boot(toy(4, 1), &[], &[], b"e1-view-after");
+    let spec = DealingSpec::prep(&sim.setup, 1);
+    sim.run_prep(1);
+    for v in &sim.validators {
+        let view = v.corruption_view();
+        assert!(view.sk.is_some(), "the long-term share stays");
+        assert_eq!(
+            view.pools.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![1]
+        );
+        assert!(view.partial.iter().all(|(p, _)| *p != 1));
+        assert!(view.envelopes.is_empty());
+        assert!(view.sessions.iter().all(|(id, ..)| *id != spec.session));
+    }
+}
+
 /// A corrupt dealer commits, for honest receiver 0, to a key that is not the pair's: receiver
 /// 0's key misses the commitment, it files `KeyMismatch`, the dealer stays silent in round 3,
 /// and every validator disqualifies it. With the dealer answering with a key that matches the

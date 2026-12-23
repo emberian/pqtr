@@ -769,6 +769,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqtr-bft"
+version = "0.0.0"
+dependencies = [
+ "pqtr-core",
+]
+
+[[package]]
 name = "pqtr-core"
 version = "0.0.0"
 dependencies = [
@@ -787,6 +794,7 @@ dependencies = [
  "getrandom",
  "libcrux-ml-kem",
  "libcrux-sha3",
+ "pqtr-bft",
  "pqtr-core",
  "sha3",
  "subtle",

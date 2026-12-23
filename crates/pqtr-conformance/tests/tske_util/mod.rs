@@ -2,7 +2,7 @@
 #![allow(dead_code)]
 use pqtr_core::{Slot, keccak};
 use pqtr_tske::params::{Seat, Setup};
-use pqtr_tske::sig::SigningKey;
+use pqtr_core::sig::SigningKey;
 use pqtr_tske::sim::{Outcome, Silent, roster, run_dkg};
 use pqtr_tske::validator::Validator;
 use std::sync::Arc;
@@ -55,7 +55,7 @@ pub fn pool(tag: &str, n: usize, slot_count: u64) -> (Arc<Setup>, Vec<Arc<Signin
                 tag.as_bytes(),
                 &seat.to_le_bytes(),
             ]);
-            Validator::new(setup.clone(), seat, keys[seat as usize].clone(), seed)
+            Validator::new(setup.clone(), seat, seed)
         })
         .collect();
     let beacons = (
@@ -63,7 +63,7 @@ pub fn pool(tag: &str, n: usize, slot_count: u64) -> (Arc<Setup>, Vec<Arc<Signin
         keccak(&[b"beacon-signs", tag.as_bytes()]),
         keccak(&[b"beacon2", tag.as_bytes()]),
     );
-    let out = match run_dkg(&setup, honest, &mut Silent, beacons) {
+    let out = match run_dkg(&setup, &keys, honest, &mut Silent, beacons) {
         Ok(out) => out,
         Err(e) => panic!("generation abandoned: {:?}", e.stall),
     };

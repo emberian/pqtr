@@ -395,7 +395,8 @@ impl Block {
         self.items.len() as u32 + u32::from(self.handoff.is_some())
     }
 
-    pub(crate) fn leaf(&self) -> Hash {
+    /// The block's leaf in the tree of its chain ([InChain::holds]).
+    pub fn leaf(&self) -> Hash {
         block_leaf(&self.id, &self.statements, self.count())
     }
 

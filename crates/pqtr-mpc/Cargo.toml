@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 pqtr-core = { path = "../pqtr-core" }
+pqtr-bft = { path = "../pqtr-bft" }
 libcrux-sha3 = "0.0.13"
 libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] }
 sha3 = { version = "0.10.9", features = ["zeroize"] }

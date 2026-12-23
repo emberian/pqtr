@@ -635,6 +635,7 @@ pub enum Admission {
 
 /// A reader's record of the statements of each validator and round. The
 /// first one admitted for a round stands.
+#[derive(Clone)]
 pub struct Roots {
     keys: Vec<sig::VerifyKey>,
     rounds: BTreeMap<(u32, u64), Signed>,

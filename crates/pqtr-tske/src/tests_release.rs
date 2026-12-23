@@ -1,7 +1,7 @@
 //! Release robustness, the fingerprint phases, blame, and decryption at the
 //! worst key norm.
-use crate::bft::{Chain, Evidence};
 use crate::dkg::*;
+use crate::evidence::Evidence;
 use crate::field::*;
 use crate::kem::*;
 use crate::params::*;
@@ -17,10 +17,10 @@ fn rng(tag: &str) -> Xof {
     Xof::new(&[b"test-release", tag.as_bytes()])
 }
 
-/// f corrupt validators sign wrong shares, including shares that sit on
-/// another polynomial of degree 2f with the same constant term. Each is
-/// rejected on its own, the key comes out unchanged, and the signed wrong
-/// share is evidence against its signer and nobody else.
+/// f corrupt validators sign wrong shares into their RATIFYs, including
+/// shares that sit on another polynomial of degree 2f with the same constant
+/// term. Each is rejected on its own, the key comes out unchanged, and the
+/// signed wrong share is evidence against its signer and nobody else.
 #[test]
 fn corrupt_release_shares_are_rejected_and_attributed() {
     let world = World::new("bad-release", 7, None, slots(1..2, &[0, 1]));
@@ -28,6 +28,7 @@ fn corrupt_release_shares_are_rejected_and_attributed() {
     let mut adv = Puppets::new(&world, "bad-release", &corrupt);
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("bad-release", &corrupt),
         &mut adv,
         beacons("bad-release"),
@@ -35,53 +36,60 @@ fn corrupt_release_shares_are_rejected_and_attributed() {
     .unwrap();
     assert!(out.faults.is_empty());
     let mut books: Vec<ShareBook> = adv.vals.into_iter().map(Validator::finish).collect();
-    let (block, cert) = (keccak(&[b"block"]), keccak(&[b"cert"]));
-    let honest = release_all(&mut out, &world, 0);
+    let honest = release_all(&mut out, 0);
     let truth = combine(&out.pool, 0, &honest).unwrap();
 
     let setup = &world.setup;
     let mut forged = vec![];
     // Seat 0: its share moved along Delta(Y) = Y * Z(Y), which vanishes at 0
     // and at f+1 honest points (the framing shift of a degree-2f code).
-    let mut r0 = books[0].release(&world.keys[0], 0, block, cert).unwrap();
+    let mut r0 = books[0].take(0).unwrap();
     let x0 = point(setup, 0);
     let delta = [2u16, 3, 4]
         .iter()
         .fold(x0, |acc, &j| mul(acc, sub(x0, point(setup, j))));
-    for (i, s) in r0.rel.share.iter_mut().enumerate() {
+    for (i, s) in r0.share.iter_mut().enumerate() {
         *s = add(*s, mul(delta, 1 + i as u32));
     }
-    r0.sig = world.keys[0].sign(&r0.rel.digest());
-    forged.push(r0);
+    forged.push((0, r0));
     // Seat 1: noise.
-    let mut r1 = books[1].release(&world.keys[1], 0, block, cert).unwrap();
-    r1.rel.share = rng("garbage").fq_vec(KN);
-    r1.sig = world.keys[1].sign(&r1.rel.digest());
-    forged.push(r1);
+    let mut r1 = books[1].take(0).unwrap();
+    r1.share = rng("garbage").fq_vec(KN);
+    forged.push((1, r1));
 
-    let chain = Chain {
-        chain_id: 9,
-        roster: setup.roster.clone(),
+    // Each goes into its seat's RATIFY, signed.
+    let cfg = crate::tests_app::config(&world);
+    let ratify = |(seat, s): &(Seat, VoteShare)| {
+        let r = pqtr_bft::msg::Ratify {
+            instance: cfg.instance,
+            epoch: 0,
+            height: 1,
+            closing: [0; 32],
+            digest: keccak(&[b"chain"]),
+            seat: u32::from(*seat),
+            ext: pqtr_bft::msg::Extension {
+                root: None,
+                data: encode_vote_shares(std::slice::from_ref(s)).unwrap(),
+            },
+            sig: Default::default(),
+        };
+        r.signed_by(&world.keys[*seat as usize])
     };
     let pools = [out.pool.clone()];
+    let bad = |ratify| Evidence::BadRelease { ratify, share: 0 }.verify(9, &cfg, &pools);
     for r in &forged {
-        assert_eq!(verify_release(&out.pool, r), Err(ReleaseError::Share));
-        assert_eq!(
-            Evidence::BadRelease(r.clone()).verify(&chain, &pools),
-            Some(r.rel.seat)
-        );
+        assert_eq!(verify(&out.pool, r), Err(ReleaseError::Share));
+        assert_eq!(bad(ratify(r)), Some(r.0));
     }
     for r in &honest {
-        assert_eq!(Evidence::BadRelease(r.clone()).verify(&chain, &pools), None);
+        assert_eq!(bad(ratify(r)), None);
     }
     // A share nobody signed is not evidence against anyone.
-    let mut unsigned = honest[0].clone();
-    unsigned.rel.share[0] = add(unsigned.rel.share[0], 1);
-    assert_eq!(
-        verify_release(&out.pool, &unsigned),
-        Err(ReleaseError::Signature)
-    );
-    assert_eq!(Evidence::BadRelease(unsigned).verify(&chain, &pools), None);
+    let mut unsigned = ratify(&honest[0]);
+    let mut altered = honest[0].1.clone();
+    altered.share[0] = add(altered.share[0], 1);
+    unsigned.ext.data = encode_vote_shares(&[altered]).unwrap();
+    assert_eq!(bad(unsigned), None);
 
     let mut all = forged;
     all.extend(honest);
@@ -172,6 +180,7 @@ fn wrong_or_missing_release_fingerprints_are_rebuilt() {
         });
         let mut out = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except("fingerprint", &corrupt),
             &mut adv,
             beacons("fingerprint"),
@@ -218,6 +227,7 @@ fn false_complaints_blame_the_complainer() {
     });
     let mut out = run_dkg(
         &world.setup,
+        &world.keys,
         world.honest_except("accuse", &corrupt),
         &mut adv,
         beacons("accuse"),
@@ -407,6 +417,7 @@ fn honest_validators_are_never_blamed_under_random_misbehaviour() {
         });
         let mut out = run_dkg(
             &world.setup,
+            &world.keys,
             world.honest_except(&tag, &corrupt),
             &mut adv,
             beacons(&tag),

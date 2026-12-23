@@ -1,904 +1,13 @@
-//! The per-round two-layer key: what the layers on precommits open, for whom,
-//! and when.
-use crate::bft::*;
+//! The per-round two-layer key: what a layer opens, for whom, and when. What
+//! the layers on precommits do in consensus is in `tests_app`.
 use crate::field::Xof;
-use crate::kem::*;
 use crate::params::*;
 use crate::release::*;
-use crate::ring::PolyVec;
 use crate::roundkey::*;
-use crate::tests_bft::*;
+use pqtr_core::keccak;
 use pqtr_core::merkle::Path;
-use pqtr_core::{Hash, Slot, keccak};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-
-fn round_setup(rounds: u32) -> RoundSetup {
-    RoundSetup::new(9, 1, 7, 1, 2, rounds).unwrap()
-}
-
-impl Stage {
-    fn keys(&self) -> &Arc<RoundKeys> {
-        self.round_keys.as_ref().expect("a stage with round keys")
-    }
-
-    /// The payload an honest validator would seal for `block`.
-    fn loot_payload(&self, seat: Seat, block: &Block) -> Vec<u8> {
-        let book = &self.loot[&seat];
-        let shares: Vec<VoteShare> = book
-            .setup
-            .slots_of_round(block.height)
-            .filter(|(_, s)| s.outcome == block.outcome || s.outcome == ANY)
-            .filter_map(|(i, _)| book.vote_share(i))
-            .collect();
-        encode_vote_shares(&shares).unwrap()
-    }
-
-    /// A corrupt seat's precommit for `block` whose layer seals `payload`.
-    /// The seat keeps its round book whole: it makes as many layers for a
-    /// round as it likes.
-    pub(crate) fn precommit_sealing(
-        &mut self,
-        seat: Seat,
-        round: u32,
-        block: &Block,
-        payload: &[u8],
-    ) -> usize {
-        let bind = Binding {
-            chain_id: 9,
-            height: block.height,
-            round,
-            seat,
-            block: block.hash(),
-        };
-        let layer = self.round_loot[&seat].layer_unspent(&bind, payload);
-        let v = Vote::sign_with_layer(
-            9,
-            &self.world.keys[seat as usize],
-            seat,
-            VoteKind::Precommit,
-            block.height,
-            round,
-            Some(block.hash()),
-            layer,
-        );
-        self.net.inject(seat, Msg::Vote(v))
-    }
-
-    /// A corrupt seat's precommit for `block` with the layer an honest
-    /// holder of its books would attach.
-    pub(crate) fn precommit_with_layer(&mut self, seat: Seat, round: u32, block: &Block) -> usize {
-        let payload = self.loot_payload(seat, block);
-        self.precommit_sealing(seat, round, block, &payload)
-    }
-
-    /// Every share of `slot` that the layers in the log yield, on votes of
-    /// any kind. The public opens each layer with the seeds released for its
-    /// round. The adversary adds the corrupt seats' own seeds of that round.
-    fn layer_shares(&self, slot: usize, adversary: bool) -> BTreeMap<Seat, Vec<u32>> {
-        let keys = self.keys();
-        let layered: Vec<(&Vote, &Layer, Binding)> = self
-            .net
-            .log
-            .iter()
-            .filter_map(|(_, m)| match m {
-                Msg::Vote(v) => Some((v, v.layer.as_ref()?, v.binding(9)?)),
-                _ => None,
-            })
-            .collect();
-        let mut have = BTreeMap::new();
-        let mut rounds = BTreeMap::new();
-        for (vote, layer, bind) in &layered {
-            let (height, round) = (vote.height, vote.round);
-            let (seeds, cache) = rounds.entry((height, round)).or_insert_with(|| {
-                // Any seed in the log that is the committed one for this
-                // round, whichever vote carried it.
-                let mut seeds = keys.seeds(
-                    height,
-                    round,
-                    layered
-                        .iter()
-                        .filter(|(v, ..)| v.height == height)
-                        .map(|(v, l, _)| (v.seat, *l)),
-                );
-                if adversary {
-                    for (seat, book) in &self.round_loot {
-                        let own = keys.setup.index(height, round);
-                        if let Some(o) = own.and_then(|i| book.seeds.open(i)) {
-                            seeds.insert(*seat, o.seed);
-                        }
-                    }
-                }
-                (seeds, LagrangeCache::new())
-            });
-            let Ok(opened) = keys.open(bind, layer, seeds, cache) else {
-                continue;
-            };
-            for s in decode_vote_shares(&opened.payload).unwrap_or_default() {
-                if s.pool == self.pool.setup.id
-                    && s.slot as usize == slot
-                    && verify_share(&self.pool, slot, vote.seat, &s.share, &s.salt, &s.path).is_ok()
-                {
-                    have.entry(vote.seat).or_insert(s.share.clone());
-                }
-            }
-        }
-        have
-    }
-
-    fn open_with(
-        &self,
-        slot: usize,
-        mut have: BTreeMap<Seat, Vec<u32>>,
-    ) -> Result<PolyVec, CombineError> {
-        for r in self.net.releases(&self.pool, slot) {
-            if verify_release(&self.pool, &r).is_ok() {
-                have.entry(r.rel.seat).or_insert(r.rel.share);
-            }
-        }
-        let valid = have.iter().map(|(s, x)| (*s, x.as_slice())).collect();
-        interpolate(&self.pool, slot, &valid)
-    }
-
-    /// What anyone can open from the log: bare releases and layers.
-    pub(crate) fn public_opens(&self, slot: usize) -> Result<PolyVec, CombineError> {
-        self.open_with(slot, self.layer_shares(slot, false))
-    }
-
-    /// Everything the adversary can put together for a slot: the corrupt
-    /// seats' shares, every bare release, and every share it can unseal from
-    /// any vote with every seed it has seen or holds.
-    pub(crate) fn adversary_opens_layers(&self, slot: usize) -> Result<PolyVec, CombineError> {
-        let mut have = self.layer_shares(slot, true);
-        for (seat, book) in &self.loot {
-            if let Some(s) = book.vote_share(slot) {
-                have.insert(*seat, s.share.clone());
-            }
-        }
-        self.open_with(slot, have)
-    }
-
-    fn honest_precommits(&self, honest: &[Seat], id: Hash) -> Vec<(Seat, u32, bool)> {
-        self.net
-            .log
-            .iter()
-            .filter_map(|(s, m)| match m {
-                Msg::Vote(v)
-                    if v.kind == VoteKind::Precommit
-                        && v.block == Some(id)
-                        && honest.contains(s) =>
-                {
-                    Some((*s, v.round, v.layer.is_some()))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// Every layer an honest validator has sent at height 1 so far, tried
-    /// with everything that validator's state yields for the layer's round
-    /// now: the pads it was granted and its stand-in pads. None opens.
-    /// Returns (seat, round) of the layers tried, in the order sent.
-    fn own_layers_stay_closed(&self) -> Vec<(Seat, u32)> {
-        let Some(keys) = self.round_keys.as_ref() else {
-            return vec![];
-        };
-        let need = keys.setup.threshold();
-        let mut tried = vec![];
-        for (seat, msg) in &self.net.log {
-            let Msg::Vote(v) = msg else { continue };
-            let (Some(layer), Some(bind)) = (v.layer.as_ref(), v.binding(9)) else {
-                continue;
-            };
-            let Some(node) = self.net.honest().find(|n| n.seat == *seat) else {
-                continue;
-            };
-            if v.height != 1 {
-                continue;
-            }
-            let book = node.round_book.as_ref().unwrap();
-            let index = keys.setup.index(1, v.round).unwrap();
-            assert_eq!(
-                keys.open_with_pads(&bind, layer, book.held(index), &mut LagrangeCache::new())
-                    .err(),
-                Some(LayerError::TooFew { valid: 0, need }),
-                "seat {} round {}",
-                node.seat,
-                v.round
-            );
-            tried.push((*seat, v.round));
-        }
-        tried
-    }
-}
-
-const G0: [Seat; 2] = [1, 3];
-const G1: [Seat; 2] = [2, 5];
-const G2: [Seat; 1] = [0];
-const Z: [Seat; 2] = [4, 6];
-const HONEST: [Seat; 5] = [0, 1, 2, 3, 5];
-
-/// Height 1 through the six rounds in which every honest validator
-/// precommits u and w is decided (the any-f execution of the timing lane).
-/// Honest groups G0 (f), G1 (f), G2 (1); corrupt Z (f). Rounds 0, 1, 2 and 4
-/// have honest proposers that propose what the algorithm tells them; Z leads
-/// rounds 3 and 5. Z prevotes the proposed value once per round, precommits
-/// only to complete the decision of w, and signs one value per round. Returns
-/// (u, w).
-fn six_rounds(st: &mut Stage) -> (Block, Block) {
-    use VoteKind::*;
-    let g01: Vec<Seat> = G0.iter().chain(&G1).copied().collect();
-    let g02: Vec<Seat> = G0.iter().chain(&G2).copied().collect();
-    let g12: Vec<Seat> = G1.iter().chain(&G2).copied().collect();
-    let with_z = |seats: &[Seat]| -> Vec<Seat> { seats.iter().chain(&Z).copied().collect() };
-    let z_prevotes = |st: &mut Stage, round: u32, block: &Block| {
-        Z.iter().for_each(|&s| {
-            st.vote(s, Prevote, 1, round, Some(block.hash()));
-        });
-    };
-    let time_out = |st: &mut Stage, seats: &[Seat], t: Timeout| {
-        seats.iter().for_each(|&s| st.net.timeout(s, t));
-    };
-    // The honest precommits of the round reach everyone, nothing is decided,
-    // and the round ends. No validator's state opens a layer it has sent.
-    let advance = |st: &mut Stage, round: u32| {
-        st.own_layers_stay_closed();
-        st.net
-            .deliver_where(&HONEST, votes(Precommit, round, &HONEST));
-        time_out(st, &HONEST, Timeout::Precommit);
-        assert!(
-            st.net
-                .honest()
-                .all(|n| n.round == round + 1 && n.height == 1)
-        );
-    };
-    // These seats see 2f+1 prevotes of the round, too few of them for the
-    // proposed block, and precommit nil when their timer fires.
-    let miss_the_polka = |st: &mut Stage, round: u32, seats: &[Seat]| {
-        st.net.deliver_where(seats, votes(Prevote, round, &HONEST));
-        time_out(st, seats, Timeout::Prevote);
-    };
-    st.net.nodes[1].as_mut().unwrap().outcome = 0;
-    st.net.nodes[2].as_mut().unwrap().outcome = 1;
-    st.net.start();
-
-    // Round 0. Seat 1 proposes u. G0, G1 and Z prevote it; G0 sees the polka
-    // and locks u.
-    let u = block_of(&st.net, 0);
-    st.net.deliver_where(&g01, proposal(0));
-    time_out(st, &G2, Timeout::Propose);
-    z_prevotes(st, 0, &u);
-    st.net.deliver_where(&G0, votes(Prevote, 0, &with_z(&g01)));
-    miss_the_polka(st, 0, &g12);
-    advance(st, 0);
-
-    // Round 1. Seat 2 proposes w. G1, G2 and Z prevote it: a polka that no
-    // honest validator sees in time.
-    let w = block_of(&st.net, 1);
-    assert_eq!((u.outcome, w.outcome), (0, 1));
-    st.net.deliver_where(&g12, proposal(1));
-    time_out(st, &G0, Timeout::Propose);
-    z_prevotes(st, 1, &w);
-    miss_the_polka(st, 1, &HONEST);
-    advance(st, 1);
-
-    // Round 2. Seat 3 (G0) re-proposes u, its valid value, justified by
-    // round 0. G0, G1 and Z prevote it; G1 sees the polka and locks u.
-    assert_eq!(proposed_in(&st.net, 2), (u.clone(), 0));
-    st.net.deliver_where(&G1, votes(Prevote, 0, &Z));
-    st.net.deliver_where(&g01, proposal(2));
-    time_out(st, &G2, Timeout::Propose);
-    z_prevotes(st, 2, &u);
-    st.net.deliver_where(&G1, votes(Prevote, 2, &with_z(&g01)));
-    miss_the_polka(st, 2, &g02);
-    advance(st, 2);
-
-    // Round 3. Z re-proposes w, justified by round 1. G0 may prevote it
-    // (locked in round 0, before the polka of round 1) and G2 is unlocked:
-    // a second unseen polka for w.
-    st.propose(4, 3, w.clone(), 1);
-    st.net.deliver_where(&g02, votes(Prevote, 1, &Z));
-    st.net.deliver_where(&g02, proposal(3));
-    time_out(st, &G1, Timeout::Propose);
-    z_prevotes(st, 3, &w);
-    miss_the_polka(st, 3, &HONEST);
-    advance(st, 3);
-
-    // Round 4. Seat 5 (G1) re-proposes u, justified by round 2. G0, G1 and
-    // Z prevote it; G2, which prevoted nil, sees the polka and locks u.
-    assert_eq!(proposed_in(&st.net, 4), (u.clone(), 2));
-    st.net.deliver_where(&G0, votes(Prevote, 2, &Z));
-    st.net.deliver_where(&g01, proposal(4));
-    time_out(st, &G2, Timeout::Propose);
-    z_prevotes(st, 4, &u);
-    st.net.deliver_where(&G2, proposal(4));
-    st.net.deliver_where(&G2, votes(Prevote, 4, &with_z(&g01)));
-    miss_the_polka(st, 4, &g01);
-    advance(st, 4);
-
-    // Round 5. Z re-proposes w, justified by round 3. G0 and G1 may prevote
-    // it, see the polka and precommit w; Z completes the decision.
-    st.propose(6, 5, w.clone(), 3);
-    st.net.deliver_where(&g01, votes(Prevote, 3, &Z));
-    st.net.deliver_where(&g01, proposal(5));
-    time_out(st, &G2, Timeout::Propose);
-    z_prevotes(st, 5, &w);
-    st.net.deliver_where(&g01, votes(Prevote, 5, &with_z(&g01)));
-    // Every honest validator has precommitted u, G0 and G1 have precommitted
-    // w, and nobody has decided. A validator taken over now does not open a
-    // layer it sent: what it held of the layer's round went when it made the
-    // layer. With a seed per round G0 and G1 sent a second layer in round 5;
-    // with a seed per height their one seed was spent on the first.
-    assert!(st.net.honest().all(|n| n.decided.is_empty()));
-    if st.round_keys.is_some() {
-        let sent = st.own_layers_stay_closed();
-        let for_u: Vec<(Seat, u32)> = sent.iter().copied().filter(|x| x.1 < 5).collect();
-        assert_eq!(for_u, vec![(1, 0), (3, 0), (2, 2), (5, 2), (0, 4)]);
-        let per_round = st.keys().setup.index(1, 5) != st.keys().setup.index(1, 0);
-        assert_eq!(sent.len(), if per_round { 9 } else { 5 });
-        Z.iter().for_each(|&s| {
-            st.precommit_with_layer(s, 5, &w);
-        });
-    } else {
-        Z.iter().for_each(|&s| {
-            st.vote(s, Precommit, 1, 5, Some(w.hash()));
-        });
-    }
-    st.net.flood();
-
-    // The premise: every honest validator precommitted u, at most f of them
-    // in any one round, and w was decided.
-    let for_u = st.honest_precommits(&HONEST, u.hash());
-    assert_eq!(
-        for_u.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(),
-        vec![(1, 0), (3, 0), (2, 2), (5, 2), (0, 4)],
-    );
-    for node in st.net.honest() {
-        assert_eq!(node.decided[&1].0, w, "seat {} decided w", node.seat);
-    }
-    (u, w)
-}
-
-/// The block and valid round of the proposal of a round of height 1.
-fn proposed_in(net: &Net, round: u32) -> (Block, i64) {
-    net.log
-        .iter()
-        .find_map(|(_, m)| match m {
-            Msg::Proposal(p) if p.round == round && p.block.height == 1 => {
-                Some((p.block.clone(), p.valid_round))
-            }
-            _ => None,
-        })
-        .unwrap()
-}
-
-const LOSING: Slot = Slot {
-    chain_id: 9,
-    epoch: 1,
-    round: 1,
-    outcome: 0,
-};
-
-/// Every honest validator's precommit for u carried its share of slot
-/// (1, outcome of u) under its key of that round. No round saw more than f
-/// honest precommits for u, so no round's seeds reach 2f+1, and the
-/// adversary ends with its own f shares. The decided slot opens from the
-/// certificate, with no release sent.
-#[test]
-fn six_rounds_of_relocking_leave_the_losing_slot_sealed() {
-    let mut st = stage_with("six-rounds", &Z, Some(round_setup(6)));
-    let (u, w) = six_rounds(&mut st);
-    assert!(
-        st.honest_precommits(&HONEST, u.hash()).iter().all(|x| x.2),
-        "every honest precommit for u carried a layer"
-    );
-    let (lost, won, any) = (st.slot(1, 0), st.slot(1, 1), st.slot(1, ANY));
-    assert_eq!(
-        st.adversary_opens_layers(lost),
-        Err(CombineError::TooFew { valid: 2, need: 5 })
-    );
-    // A validator corrupted after the decision has nothing left to give:
-    // neither its share of the losing slot nor any seed of the height.
-    for node in st.net.honest() {
-        assert!(!node.holds_share(&LOSING));
-        let book = node.round_book.as_ref().unwrap();
-        for round in 0..6 {
-            let index = st.keys().setup.index(1, round).unwrap();
-            assert!(book.seeds.open(index).is_none(), "seat {}", node.seat);
-        }
-    }
-    // Nor the sealing keys of the layers it sent. What it held of a round,
-    // the pads it was granted (every seat's share of its own key) and its
-    // stand-in seed, went when it made the round's layer: `six_rounds` took
-    // every honest validator's state after its precommits and before the
-    // decision. The rounds in which it sent no layer went at the decision.
-    // Its own layers stay closed to whoever takes its state, then and now.
-    let own_layers = st.own_layers_stay_closed();
-    assert!(own_layers.len() >= 9, "every honest validator sent a layer");
-    for node in st.net.honest() {
-        let book = node.round_book.as_ref().unwrap();
-        for round in 0..6 {
-            let index = st.keys().setup.index(1, round).unwrap();
-            for m in 0..7 {
-                assert_eq!(
-                    book.granted(m, index),
-                    Some([0; LIMBS]),
-                    "seat {}",
-                    node.seat
-                );
-            }
-        }
-    }
-
-    // The decided slot: no bare release, and the certificate alone opens it.
-    assert!(st.net.releases(&st.pool, won).is_empty());
-    assert!(st.net.releases(&st.pool, any).is_empty());
-    let (block, cert) = st.net.honest().next().unwrap().decided[&1].clone();
-    assert_eq!((block.clone(), cert.round), (w.clone(), 5));
-    let opened = open_cert(&st.net.chain, st.keys(), &[st.pool.clone()], &block, &cert);
-    let pk = st.pool.public_key(won);
-    let ct = encrypt_with(&pk, b"bid", b"", &[1; 32]);
-    assert_eq!(
-        decrypt(&pk, &opened.keys[&(0, won)], &ct, b"").unwrap(),
-        b"bid"
-    );
-    assert!(opened.keys.contains_key(&(0, any)));
-    for node in st.net.honest() {
-        assert_eq!(
-            node.fast_keys[&st.pool.setup.slots[won]],
-            opened.keys[&(0, won)]
-        );
-    }
-
-    // Re-locking is not misbehaviour: nothing names an honest seat, and an
-    // honest validator's two precommits of different rounds are no evidence.
-    st.assert_evidence_names_only(&Z);
-    let of_seat_1: Vec<Vote> = st
-        .net
-        .log
-        .iter()
-        .filter_map(|(s, m)| match m {
-            Msg::Vote(v)
-                if *s == 1
-                    && v.height == 1
-                    && v.kind == VoteKind::Precommit
-                    && v.layer.is_some() =>
-            {
-                Some(v.clone())
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        of_seat_1
-            .iter()
-            .map(|v| (v.round, v.block))
-            .collect::<Vec<_>>(),
-        vec![(0, Some(u.hash())), (5, Some(w.hash()))]
-    );
-    let pair = Evidence::DoubleVote(of_seat_1[0].clone(), of_seat_1[1].clone());
-    assert_eq!(pair.verify(&st.net.chain, &[st.pool.clone()]), None);
-}
-
-/// The counterexample the round binding answers. With one seed per height,
-/// released with the precommit of any round, the same six rounds hand the
-/// adversary every honest seed and with them every honest share of the
-/// losing slot, while the other outcome is decided.
-#[test]
-fn six_rounds_open_the_losing_slot_when_the_seed_ignores_the_round() {
-    let mut st = stage_with("six-rounds-free", &Z, Some(round_setup(6).round_free()));
-    six_rounds(&mut st);
-    let lost = st.slot(1, 0);
-    let key = st
-        .adversary_opens_layers(lost)
-        .expect("a round-free seed opens the losing slot");
-    let pk = st.pool.public_key(lost);
-    let ct = encrypt_with(&pk, b"sealed to the outcome that lost", b"", &[2; 32]);
-    assert_eq!(
-        decrypt(&pk, &key, &ct, b"").unwrap(),
-        b"sealed to the outcome that lost"
-    );
-    // Without the corrupt seats' own shares and seeds it opens just as well:
-    // the honest votes alone carry it.
-    assert!(st.public_opens(lost).is_ok());
-}
-
-/// The layer's collusion threshold is f: f corrupt seats and one seat that
-/// leaks its seeds read a losing slot when f honest validators precommitted
-/// the losing block in one round. Release after the decision does not have
-/// this limit.
-///
-/// The six rounds again. Seat 2 follows the protocol to the end, and the
-/// adversary has what seat 2 held when the height began: its round seeds
-/// and its slot shares. In round 0 seats 1 and 3 precommitted u. Their two
-/// seeds and the corrupt seats' two are 2f, and the two layers stay closed.
-/// Seat 2's seed of round 0 is the (2f+1)-th: both layers open. The two
-/// shares in them, the corrupt seats' two and seat 2's own are 2f+1 shares
-/// of the losing slot, and they give its key, which decrypts.
-#[test]
-fn one_curious_seat_opens_a_losing_slot() {
-    const CURIOUS: Seat = 2;
-    let mut st = stage_with("six-rounds-curious", &Z, Some(round_setup(6)));
-    let lost = st.slot(1, 0);
-    let keys = st.keys().clone();
-    let index = keys.setup.index(1, 0).unwrap();
-    let (leaked_seed, leaked_share) = {
-        let node = st.net.nodes[CURIOUS as usize].as_ref().unwrap();
-        let book = node.round_book.as_ref().unwrap();
-        (
-            book.seeds.open(index).unwrap(),
-            node.books[0].vote_share(lost).unwrap(),
-        )
-    };
-    let (u, w) = six_rounds(&mut st);
-    assert_eq!((u.outcome, w.outcome), (0, 1));
-    // Seat 2 behaved as an honest validator does: it precommitted u once, in
-    // round 2, and released nothing for the slot that lost.
-    let for_u = st.honest_precommits(&[CURIOUS], u.hash());
-    assert_eq!(for_u, vec![(CURIOUS, 2, true)]);
-    assert!(st.net.releases(&st.pool, lost).is_empty());
-
-    // The layers honest validators sent for u in round 0, and the seeds of
-    // round 0 the adversary has without seat 2: every one a logged layer
-    // carries, and the corrupt seats' own.
-    let logged: Vec<(Seat, Layer, Binding)> = st
-        .net
-        .log
-        .iter()
-        .filter_map(|(_, m)| match m {
-            Msg::Vote(v) if v.height == 1 => Some((v.seat, v.layer.clone()?, v.binding(9)?)),
-            _ => None,
-        })
-        .collect();
-    let for_u: Vec<&(Seat, Layer, Binding)> = logged
-        .iter()
-        .filter(|(seat, _, bind)| {
-            HONEST.contains(seat) && bind.round == 0 && bind.block == u.hash()
-        })
-        .collect();
-    assert_eq!(for_u.iter().map(|x| x.0).collect::<Vec<_>>(), G0);
-    let mut seeds = keys.seeds(1, 0, logged.iter().map(|(seat, layer, _)| (*seat, layer)));
-    for (seat, book) in &st.round_loot {
-        seeds.insert(*seat, book.seeds.open(index).unwrap().seed);
-    }
-    assert_eq!(seeds.keys().copied().collect::<Vec<_>>(), [1, 3, 4, 6]);
-    let mut cache = LagrangeCache::new();
-    for (_, layer, bind) in &for_u {
-        assert_eq!(
-            keys.open(bind, layer, &seeds, &mut cache).err(),
-            Some(LayerError::TooFew { valid: 4, need: 5 })
-        );
-    }
-    assert_eq!(
-        st.adversary_opens_layers(lost),
-        Err(CombineError::TooFew { valid: 2, need: 5 })
-    );
-
-    // With seat 2's seed of round 0 both layers open, and each holds its
-    // sender's committed share of the losing slot.
-    assert!(keys.seed_ok(CURIOUS, 1, 0, &leaked_seed));
-    seeds.insert(CURIOUS, leaked_seed.seed);
-    let mut have: BTreeMap<Seat, Vec<u32>> = BTreeMap::new();
-    for (seat, layer, bind) in &for_u {
-        let opened = keys.open(bind, layer, &seeds, &mut cache).unwrap();
-        let shares = decode_vote_shares(&opened.payload).unwrap();
-        let s = shares
-            .iter()
-            .find(|s| s.pool == st.pool.setup.id && s.slot as usize == lost)
-            .expect("the layer holds a share of the losing slot");
-        assert!(verify_share(&st.pool, lost, *seat, &s.share, &s.salt, &s.path).is_ok());
-        have.insert(*seat, s.share.clone());
-    }
-    // The corrupt seats' own shares and the one seat 2 handed over.
-    for (seat, book) in &st.loot {
-        have.insert(*seat, book.vote_share(lost).unwrap().share.clone());
-    }
-    let s = &leaked_share;
-    assert!(verify_share(&st.pool, lost, CURIOUS, &s.share, &s.salt, &s.path).is_ok());
-    have.insert(CURIOUS, leaked_share.share.clone());
-    assert_eq!(have.keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4, 6]);
-    let valid = have.iter().map(|(s, x)| (*s, x.as_slice())).collect();
-    let key = interpolate(&st.pool, lost, &valid).expect("2f+1 shares of the losing slot");
-    let pk = st.pool.public_key(lost);
-    let ct = encrypt_with(&pk, b"sealed to the outcome that lost", b"", &[2; 32]);
-    assert_eq!(
-        decrypt(&pk, &key, &ct, b"").unwrap(),
-        b"sealed to the outcome that lost"
-    );
-}
-
-/// The same six rounds with the share bare on the precommit is the timing
-/// lane's finding; here it is the layer-free baseline: no layers, release
-/// after decision, and the losing slot stays sealed because no share left.
-#[test]
-fn six_rounds_without_round_keys_release_after_the_decision() {
-    let mut st = stage("six-rounds-slow", &Z);
-    six_rounds(&mut st);
-    let (lost, won) = (st.slot(1, 0), st.slot(1, 1));
-    assert!(st.net.releases(&st.pool, lost).is_empty());
-    assert!(combine(&st.pool, won, &st.net.releases(&st.pool, won)).is_ok());
-    assert_eq!(
-        st.adversary_opens(lost),
-        Err(CombineError::TooFew { valid: 2, need: 5 })
-    );
-}
-
-/// With 2f+1 honest validators and f silent ones, the slot opens from the
-/// precommits that decide the block: the first decision message in the log
-/// already carries the key, and no validator ever sends a release.
-#[test]
-fn the_fast_path_opens_with_the_deciding_precommits_and_no_other_message() {
-    let z = [3u16, 4];
-    let mut st = stage_with("fast", &z, Some(round_setup(4)));
-    st.net.start();
-    st.net.flood();
-    assert!(
-        st.net
-            .log
-            .iter()
-            .all(|(_, m)| !matches!(m, Msg::Release(_))),
-        "a release was sent"
-    );
-    let first = st
-        .net
-        .log
-        .iter()
-        .position(|(_, m)| matches!(m, Msg::Decided { .. }))
-        .unwrap();
-    assert!(
-        st.net.log[..first]
-            .iter()
-            .all(|(_, m)| matches!(m, Msg::Proposal(_) | Msg::Vote(_))),
-        "something other than proposals and votes preceded the decision"
-    );
-    let Msg::Decided { block, cert } = st.net.log[first].1.clone() else {
-        unreachable!()
-    };
-    assert_eq!((block.height, block.outcome, cert.round), (1, 0, 0));
-    assert!(cert.decides(&st.net.chain, &block));
-    let (won, any, lost) = (st.slot(1, 0), st.slot(1, ANY), st.slot(1, 1));
-    let opened = open_cert(&st.net.chain, st.keys(), &[st.pool.clone()], &block, &cert);
-    // Exactly the threshold: the five honest votes.
-    assert_eq!(opened.valid[&(0, won)], 5);
-    let pk = st.pool.public_key(won);
-    let ct = encrypt_with(&pk, b"bid", b"", &[1; 32]);
-    assert_eq!(
-        decrypt(&pk, &opened.keys[&(0, won)], &ct, b"").unwrap(),
-        b"bid"
-    );
-    assert!(opened.keys.contains_key(&(0, any)));
-    assert!(!opened.keys.contains_key(&(0, lost)));
-    assert!(opened.evidence.is_empty());
-    for node in st.net.honest() {
-        assert!(node.fast_keys.contains_key(&st.pool.setup.slots[won]));
-        for outcome in [0, 1, ANY] {
-            assert!(!node.holds_share(&Slot { outcome, ..LOSING }));
-        }
-    }
-    assert_eq!(
-        st.adversary_opens_layers(lost),
-        Err(CombineError::TooFew { valid: 2, need: 5 })
-    );
-    // One vote fewer and the same certificate opens nothing.
-    let mut short = cert.clone();
-    short.votes.pop();
-    let opened = open_cert(&st.net.chain, st.keys(), &[st.pool.clone()], &block, &short);
-    assert!(opened.keys.is_empty());
-    // The layer is under the vote's signature.
-    let mut stripped = cert.votes[0].clone();
-    assert!(stripped.verify(&st.net.chain));
-    stripped.layer = None;
-    assert!(!stripped.verify(&st.net.chain));
-    let mut swapped = cert.votes[0].clone();
-    swapped.layer = cert.votes[1].layer.clone();
-    assert!(!swapped.verify(&st.net.chain));
-    st.assert_evidence_names_only(&z);
-}
-
-/// The slow path. Four honest validators precommit the block with layers;
-/// the fifth misses the polka. A corrupt seat completes the certificate with
-/// its true seed over a share that is not its committed one. The certificate
-/// then carries five seeds, so every layer opens, but only four valid
-/// shares: every honest node falls back to a release after its decision,
-/// and the slot opens from the releases.
-#[test]
-fn the_slow_path_releases_after_the_decision_when_too_few_layers_are_valid() {
-    use VoteKind::*;
-    let z = [3u16, 4];
-    let (most, last) = ([0u16, 1, 2, 5], [6u16]);
-    let honest = [0u16, 1, 2, 5, 6];
-    let mut st = stage_with("slow", &z, Some(round_setup(4)));
-    st.net.start();
-    let b = block_of(&st.net, 0);
-    st.net.deliver_where(&honest, proposal(0));
-    st.net.deliver_where(&most, votes(Prevote, 0, &honest));
-    st.net
-        .deliver_where(&last, votes(Prevote, 0, &[0, 1, 2, 6]));
-    st.vote(3, Prevote, 1, 0, None);
-    st.net.deliver_where(&last, votes(Prevote, 0, &[3]));
-    st.net.timeout(6, Timeout::Prevote);
-    // Seat 4 seals its share of the slot with one coefficient changed.
-    let mut bad = st.loot[&4].vote_share(st.slot(1, b.outcome)).unwrap();
-    bad.share[5] = (bad.share[5] + 1) % Q;
-    st.precommit_sealing(4, 0, &b, &encode_vote_shares(&[bad]).unwrap());
-    st.net.flood();
-
-    let (block, cert) = st.net.nodes[0].as_ref().unwrap().decided[&1].clone();
-    assert_eq!((block.clone(), cert.round), (b, 0));
-    let won = st.slot(1, block.outcome);
-    let opened = open_cert(&st.net.chain, st.keys(), &[st.pool.clone()], &block, &cert);
-    assert_eq!(opened.valid[&(0, won)], 4);
-    assert!(opened.keys.is_empty());
-    let layers = cert
-        .votes
-        .iter()
-        .filter_map(|v| Some((v.seat, v.layer.as_ref()?)));
-    assert_eq!(st.keys().seeds(1, 0, layers).len(), 5);
-    for node in st.net.honest() {
-        assert!(node.fast_keys.keys().all(|s| s.round != 1));
-    }
-    let releases = st.net.releases(&st.pool, won);
-    assert_eq!(releases.len(), 5);
-    let key = combine(&st.pool, won, &releases).unwrap();
-    let pk = st.pool.public_key(won);
-    let ct = encrypt_with(&pk, b"bid", b"", &[1; 32]);
-    assert_eq!(decrypt(&pk, &key, &ct, b"").unwrap(), b"bid");
-    assert_eq!(
-        st.adversary_opens_layers(st.slot(1, 1 - block.outcome)),
-        Err(CombineError::TooFew { valid: 2, need: 5 })
-    );
-    st.assert_evidence_names_only(&z);
-}
-
-/// A round past the enumerated ones has no round key: its precommits carry
-/// no layer and the decision is followed by releases.
-#[test]
-fn a_round_without_a_round_key_takes_the_slow_path() {
-    let z = [3u16, 4];
-    let honest = [0u16, 1, 2, 5, 6];
-    let mut st = stage_with("unenumerated", &z, Some(round_setup(1)));
-    st.net.start();
-    for t in [Timeout::Propose, Timeout::Prevote, Timeout::Precommit] {
-        honest.iter().for_each(|&s| st.net.timeout(s, t));
-        st.net
-            .deliver_where(&honest, |_, m| matches!(m, Msg::Vote(_)));
-    }
-    assert!(st.net.honest().all(|n| n.round == 1 && n.height == 1));
-    st.net.flood();
-    let (block, cert) = st.net.honest().next().unwrap().decided[&1].clone();
-    assert_eq!(cert.round, 1);
-    assert!(cert.votes.iter().all(|v| v.layer.is_none()));
-    let won = st.slot(1, block.outcome);
-    assert!(combine(&st.pool, won, &st.net.releases(&st.pool, won)).is_ok());
-    // Height 2 decides in its round 0, which has a key: no release for it.
-    let (block2, cert2) = st.net.honest().next().unwrap().decided[&2].clone();
-    assert_eq!(cert2.round, 0);
-    assert!(
-        st.net
-            .releases(&st.pool, st.slot(2, block2.outcome))
-            .is_empty()
-    );
-    assert!(st.public_opens(st.slot(2, block2.outcome)).is_ok());
-}
-
-/// Two kinds of evidence. A validator that signs precommits for two values
-/// in one round, each with a layer, has signed a double vote. A validator
-/// whose one precommit seals a share of a slot its block does not realise is
-/// convicted by the vote and the sealing key. Neither rule names an honest
-/// validator.
-#[test]
-fn layers_for_two_values_in_one_round_are_evidence() {
-    let z = [3u16, 4];
-    let mut st = stage_with("two-values", &z, Some(round_setup(4)));
-    st.net.start();
-    let b = block_of(&st.net, 0);
-    assert_eq!(b.outcome, 0);
-    let other = Block {
-        outcome: 1,
-        nonce: 77,
-        ..b.clone()
-    };
-    // Seat 3: two precommits in round 0, for b and for another block.
-    let first = st.precommit_with_layer(3, 0, &b);
-    let second = st.precommit_with_layer(3, 0, &other);
-    // Seat 4: one precommit for b that also seals its share of the slot of
-    // the other outcome.
-    let both = {
-        let book = &st.loot[&4];
-        let shares: Vec<VoteShare> = [st.slot(1, 0), st.slot(1, 1)]
-            .iter()
-            .map(|&i| book.vote_share(i).unwrap())
-            .collect();
-        encode_vote_shares(&shares).unwrap()
-    };
-    st.precommit_sealing(4, 0, &b, &both);
-    st.net.flood();
-
-    let pools = [st.pool.clone()];
-    let chain = st.net.chain.clone();
-    for node in st.net.honest() {
-        assert_eq!(node.decided[&1].0, b);
-        let named: BTreeSet<(Seat, bool)> = node
-            .evidence
-            .iter()
-            .map(|ev| {
-                (
-                    ev.verify(&chain, &pools).unwrap(),
-                    matches!(ev, Evidence::WrongLayer { .. }),
-                )
-            })
-            .collect();
-        assert_eq!(
-            named,
-            BTreeSet::from([(3, false), (4, true)]),
-            "seat {}",
-            node.seat
-        );
-    }
-    let (Msg::Vote(a), Msg::Vote(c)) = (&st.net.log[first].1, &st.net.log[second].1) else {
-        unreachable!()
-    };
-    assert!(a.layer.is_some() && c.layer.is_some());
-    assert_eq!(
-        a.layer.as_ref().unwrap().opening,
-        c.layer.as_ref().unwrap().opening
-    );
-
-    // What is not evidence: an honest vote with its true sealing key, the
-    // guilty vote with another key, or against another block.
-    let (block, cert) = st.net.honest().next().unwrap().decided[&1].clone();
-    let layers = cert
-        .votes
-        .iter()
-        .filter_map(|v| Some((v.seat, v.layer.as_ref()?)));
-    let seeds = st.keys().seeds(1, 0, layers);
-    let key_of = |v: &Vote| {
-        st.keys()
-            .open(
-                &v.binding(9).unwrap(),
-                v.layer.as_ref().unwrap(),
-                &seeds,
-                &mut LagrangeCache::new(),
-            )
-            .unwrap()
-            .key
-    };
-    let honest_vote = cert.votes.iter().find(|v| v.seat == 0).unwrap().clone();
-    let guilty = cert.votes.iter().find(|v| v.seat == 4).unwrap().clone();
-    let wrong = |vote: &Vote, block: &Block, key: [u8; 32]| Evidence::WrongLayer {
-        vote: vote.clone(),
-        block: block.clone(),
-        key,
-    };
-    assert_eq!(
-        wrong(&guilty, &block, key_of(&guilty)).verify(&chain, &pools),
-        Some(4)
-    );
-    assert_eq!(
-        wrong(&honest_vote, &block, key_of(&honest_vote)).verify(&chain, &pools),
-        None
-    );
-    assert_eq!(
-        wrong(&guilty, &block, key_of(&honest_vote)).verify(&chain, &pools),
-        None
-    );
-    assert_eq!(
-        wrong(&guilty, &other, key_of(&guilty)).verify(&chain, &pools),
-        None
-    );
-    let mut unsigned = guilty.clone();
-    unsigned.sig[0] ^= 1;
-    assert_eq!(
-        wrong(&unsigned, &block, key_of(&guilty)).verify(&chain, &pools),
-        None
-    );
-    // The guilty seat's share of the decided slot still counts; its share of
-    // the other slot is its own to give away and opens nothing.
-    assert_eq!(
-        st.adversary_opens_layers(st.slot(1, 1)),
-        Err(CombineError::TooFew { valid: 2, need: 5 })
-    );
-}
 
 /// A seat's seeds for an epoch of [epoch_books], from its test master.
 fn epoch_seeds(setup: &Arc<RoundSetup>, seat: Seat) -> RoundSeeds {
@@ -1532,15 +641,6 @@ fn vote_shares_round_trip() {
     assert_eq!(decode_vote_shares(&[0]), Some(vec![]));
 }
 
-/// The random schedules of `tests_bft`, with round keys on rounds 0 and 1
-/// of each height and corrupt precommits that carry real layers half of the
-/// time. The decided slot opens from what is public; the losing one does not
-/// open for an adversary that also uses its own seeds.
-#[test]
-fn random_byzantine_schedules_with_round_keys_never_open_a_losing_slot() {
-    random_schedules(Some(2));
-}
-
 /// Bytes a layer adds to a precommit, and the time to build and open one.
 fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
     use std::time::Instant;
@@ -1648,32 +748,41 @@ fn measure_layer(n: usize, heights: u32, rounds: u32, pool_slots: usize) {
             "  layer {} B = {:.1} B per validator; with the vote's signature ({} B) and header the precommit is {} B",
             outer + inner,
             (outer + inner) as f64 / n as f64,
-            crate::sig::SIG_LEN,
-            outer + inner + crate::sig::SIG_LEN + 48,
+            pqtr_core::sig::SIG_LEN,
+            precommit(layer.encode()).wire_len(),
         );
         println!(
             "  build {build:.2} ms; open {first:.2} ms for the first layer of a seat set, {next:.2} ms for each further one"
         );
     }
     let one = share(&mut x, 0);
-    let release = SignedRelease {
-        rel: Release {
-            pool: one.pool,
-            slot: one.slot,
-            seat: 0,
-            block: [0; 32],
-            cert: [0; 32],
-            share: one.share.clone(),
-            path: one.path.clone(),
-            salt: one.salt,
-        },
-        sig: vec![],
-    };
     println!(
-        "bare precommit: {} B; release after decision: {} B plus its signature",
-        crate::sig::SIG_LEN + 48,
-        release.wire_len().0,
+        "bare precommit: {} B; a share released after the decision: {} B in the RATIFY, which is {} B with its signature and no share",
+        precommit(vec![]).wire_len(),
+        one.wire_len(),
+        ratify(vec![]).wire_len(),
     );
+}
+
+/// A precommit of `pqtr_bft` with this data, as it goes on the wire.
+fn precommit(data: Vec<u8>) -> pqtr_bft::msg::Vote {
+    let ext = pqtr_bft::msg::Extension { root: None, data };
+    let kind = pqtr_bft::machine::Kind::Precommit;
+    pqtr_bft::msg::Vote::new(kind, [0; 32], 0, 1, 0, Some([0; 32]), 0, ext)
+}
+
+/// A RATIFY of `pqtr_bft` with this data.
+fn ratify(data: Vec<u8>) -> pqtr_bft::msg::Ratify {
+    pqtr_bft::msg::Ratify {
+        instance: [0; 32],
+        epoch: 0,
+        height: 1,
+        closing: [0; 32],
+        digest: [0; 32],
+        seat: 0,
+        ext: pqtr_bft::msg::Extension { root: None, data },
+        sig: Default::default(),
+    }
 }
 
 #[test]
@@ -1741,21 +850,17 @@ fn a_layers_wire_length_is_the_length_of_its_encoding() {
     }
 }
 
-/// Two layers that differ are two messages: they have different digests,
-/// and a signature on a vote with one is not a signature on the vote with
-/// the other. The pair below is the one an encoding that packs limbs at 20
-/// bits confuses: a limb of 2^20 beside a 0, and a 0 beside a 1. With that
-/// confusion anyone could turn one honest vote into evidence of a double
-/// vote. A layer with an unreduced limb, or with a list longer than its
-/// length field on the wire can say, is refused before its signature is
-/// looked at.
+/// Two layers that differ are two messages: their encodings differ, so a
+/// precommit signed over one is not a precommit over the other. The pair
+/// below is the one an encoding that packs limbs at 20 bits confuses: a limb
+/// of 2^20 beside a 0, and a 0 beside a 1. With that confusion anyone could
+/// turn one honest vote into evidence of a double vote. A precommit's data
+/// is read as a layer only if it is the encoding of a well-formed one with
+/// nothing after it, so each accepted layer has one encoding.
 #[test]
 fn layers_that_differ_never_share_a_digest_or_a_signature() {
-    let (vks, keys) = crate::sim::roster(b"layer-digest", 4);
-    let chain = Chain {
-        chain_id: 9,
-        roster: vks,
-    };
+    let members = pqtr_bft::sim::Members::new(4, 9);
+    let roster = members.equal().unwrap();
     let base = Layer {
         opening: SeedOpening {
             seed: [3; 32],
@@ -1773,22 +878,13 @@ fn layers_that_differ_never_share_a_digest_or_a_signature() {
         change(&mut l);
         l
     };
-    let vote = |seat: Seat, layer: &Layer| {
-        let block = Some([7; 32]);
-        let key = &keys[seat as usize];
-        Vote::sign_with_layer(
-            9,
-            key,
-            seat,
-            VoteKind::Precommit,
-            5,
-            0,
-            block,
-            Some(layer.clone()),
-        )
+    let vote = |seat: u32, layer: &Layer| {
+        let mut v = precommit(layer.encode());
+        v.seat = seat;
+        v.signed_by(&members.secret[seat as usize])
     };
     // Seat 1 signs a vote with an honest layer. The same signature under the
-    // other layer must not be a vote, and the two together no evidence.
+    // other layer is not a vote, and the two together are no evidence.
     let honest = with(&|l| l.corrections[0][1] = 1);
     let forged = with(&|l| l.corrections[0][0] = 1 << 20);
     assert_ne!(
@@ -1796,28 +892,40 @@ fn layers_that_differ_never_share_a_digest_or_a_signature() {
         forged.digest(),
         "one digest for two layers"
     );
+    assert_ne!(honest.encode(), forged.encode());
     let signed = vote(1, &honest);
-    assert!(signed.verify(&chain));
+    assert!(signed.verify(&roster));
     let mut relabelled = signed.clone();
-    relabelled.layer = Some(forged);
-    assert!(!relabelled.verify(&chain), "a relabelled vote verifies");
-    let evidence = Evidence::DoubleVote(signed, relabelled);
-    assert_eq!(
-        evidence.verify(&chain, &[]),
-        None,
+    relabelled.ext.data = forged.encode();
+    assert!(!relabelled.verify(&roster), "a relabelled vote verifies");
+    let pair = pqtr_bft::evidence::Evidence::DoubleVote(Box::new((signed, relabelled)));
+    assert!(
+        pair.convicts(&[0; 32], &roster).is_empty(),
         "an honest seat is framed"
     );
-    // Not votes, even under their sender's own signature.
+    // Every accepted layer decodes from its encoding and from nothing else.
+    for l in [&base, &honest, &forged] {
+        if l.well_formed() {
+            assert_eq!(Layer::decode(&l.encode(), 4).as_ref(), Some(l));
+            let mut longer = l.encode();
+            longer.push(0);
+            assert_eq!(Layer::decode(&longer, 4), None);
+            let shorter = &l.encode()[..l.encode().len() - 1];
+            assert_eq!(Layer::decode(shorter, 4), None);
+        }
+    }
+    assert!(!forged.well_formed() && Layer::decode(&forged.encode(), 4).is_none());
+    // Not layers, whatever signature covers them.
     for bad in [
         with(&|l| l.corrections[1][LIMBS - 1] = Q),
         with(&|l| l.opening.path.siblings = vec![[0; 32]; MAX_SEED_DEPTH + 1]),
         with(&|l| l.opening.path.siblings = vec![[0; 32]; 256]),
-        with(&|l| l.tags = vec![[0; TAG_LEN]; 1 << 16]),
-        with(&|l| l.corrections = vec![[0; LIMBS]; 1 << 16]),
+        with(&|l| l.tags = vec![[0; TAG_LEN]; 5]),
+        with(&|l| l.corrections = vec![[0; LIMBS]; 5]),
+        with(&|l| l.inner = vec![0; MAX_INNER + 1]),
     ] {
-        assert!(!bad.well_formed());
         assert_ne!(bad.digest(), base.digest());
-        assert!(!vote(2, &bad).verify(&chain));
+        assert_eq!(Layer::decode(&bad.encode(), 4), None);
     }
-    assert!(base.well_formed() && vote(2, &base).verify(&chain));
+    assert!(base.well_formed() && vote(2, &base).verify(&roster));
 }
